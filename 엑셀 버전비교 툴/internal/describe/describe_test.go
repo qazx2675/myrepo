@@ -279,10 +279,8 @@ func TestSheets(t *testing.T) {
 	_, items := compare(t, a, b, []diff.SheetPair{{Old: "Old", New: "New"}, {New: "Fresh"}, {Old: "Gone"}})
 	expect(t, items,
 		"시트 이름 변경: 'Old' → 'New'",
-		"시트 'Fresh' 추가 (3개 행)",
-		"1~3행 추가 (3개 행)",
-		"시트 'Gone' 삭제 (3개 행)",
-		"1~3행 삭제 (3개 행)",
+		"시트 'Fresh' 추가: 1~3행 추가 (3개 행)",
+		"시트 'Gone' 삭제: 1~3행 삭제 (3개 행)",
 		"이전 파일의 시트 'X': 비교에서 제외(내용 비교 안 함)",
 		"최신 파일의 시트 'Y': 비교에서 제외(내용 비교 안 함)")
 	if len(items) == 7 && (items[5].SheetIndex != -1 || items[2].SheetIndex != 1 ||

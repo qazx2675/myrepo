@@ -3,6 +3,7 @@ package diff
 import (
 	"cmp"
 	"slices"
+	"strconv"
 
 	"excel-diff/internal/reader"
 )
@@ -33,6 +34,16 @@ type column struct {
 	header int32   // 열의 첫 번째 값
 	unique bool    // 첫 번째 값이 같은 열이 이 시트에 하나뿐
 	values []int32 // 값 multiset(정렬됨). 행 순서의 영향을 받지 않는다
+	named  bool    // 첫 번째 값이 숫자가 아니다
+	nums   int     // 첫 번째를 뺀 값 중 숫자의 수
+}
+
+// labelled 는 숫자 열 위에 글자가 있어 첫 행이 머리글이라고 볼 수 있는 열이다.
+func (c column) labelled() bool { return c.named && 2*c.nums > len(c.values)-1 }
+
+func isNumber(key string) bool {
+	_, err := strconv.ParseFloat(key, 64)
+	return err == nil
 }
 
 // columns 는 열 번호 오름차순으로 돌려준다.
@@ -46,7 +57,9 @@ func columns(rows []reader.Row, in interner) []column {
 			if !ok {
 				k = len(cols)
 				at[c.Col] = k
-				cols = append(cols, column{num: c.Col, header: v})
+				cols = append(cols, column{num: c.Col, header: v, named: !isNumber(c.Key)})
+			} else if isNumber(c.Key) {
+				cols[k].nums++
 			}
 			cols[k].values = append(cols[k].values, v)
 		}
@@ -176,6 +189,16 @@ func alignCols(a, b []column, oldKey, newKey int) []ColPair {
 		}
 	}
 	reorderTwins(links, a, b)
+	headed := slices.ContainsFunc(links, func(l link) bool {
+		return findColumn(a, l.o).labelled() && findColumn(b, l.n).labelled()
+	})
+	// replaced 는 같은 자리의 두 열이 "삭제 + 추가"인지 알려준다. 머리글 행이 있는 표에서
+	// 두 열의 머리글이 다르고 같은 값이 하나도 없으면 서로 다른 열이다. 머리글 행이 있다는
+	// 근거가 없으면 첫 값은 데이터일 수 있으므로 수정으로 둔다.
+	replaced := func(o, n int) bool {
+		x, y := findColumn(a, o), findColumn(b, n)
+		return headed && x.named && y.named && len(x.values) > 1 && len(y.values) > 1 && colScore(x, y) == 0
+	}
 
 	// 상대 순서가 유지된 짝을 기준으로 남은 열을 같은 위치의 수정으로 짝짓는다.
 	w := make([]weighted, len(links))
@@ -214,7 +237,7 @@ func alignCols(a, b []column, oldKey, newKey int) []ColPair {
 		slices.SortStableFunc(near, func(x, y scored) int { return cmp.Compare(x.dist, y.dist) })
 		var here []link
 		for _, c := range near {
-			if usedOld[c.i] || usedNew[c.j] ||
+			if usedOld[c.i] || usedNew[c.j] || replaced(c.i, c.j) ||
 				slices.ContainsFunc(here, func(h link) bool { return (h.o < c.i) != (h.n < c.j) }) {
 				continue
 			}
@@ -227,13 +250,13 @@ func alignCols(a, b []column, oldKey, newKey int) []ColPair {
 		}
 		for _, o := range olds {
 			n := from.n + (o - from.o)
-			if !usedOld[o] && to.n-from.n >= to.o-from.o && n < to.n && !usedNew[n] {
+			if !usedOld[o] && to.n-from.n >= to.o-from.o && n < to.n && !usedNew[n] && !slices.Contains(news, n) {
 				pair(o, n, 0)
 			}
 		}
 		for _, n := range news {
 			o := from.o + (n - from.n)
-			if !usedNew[n] && to.o-from.o >= to.n-from.n && o < to.o && !usedOld[o] {
+			if !usedNew[n] && to.o-from.o >= to.n-from.n && o < to.o && !usedOld[o] && !slices.Contains(olds, o) {
 				pair(o, n, 0)
 			}
 		}
@@ -282,12 +305,14 @@ func alignCols(a, b []column, oldKey, newKey int) []ColPair {
 	return out
 }
 
+// findColumn 은 열 번호 num 인 열을 돌려준다. num 은 cols 에 있어야 한다.
+func findColumn(cols []column, num int) column {
+	i, _ := slices.BinarySearchFunc(cols, num, func(c column, n int) int { return cmp.Compare(c.num, n) })
+	return cols[i]
+}
+
 // reorderTwins 는 내용이 똑같은 열끼리는 순서대로 짝지어 거짓 이동을 막는다.
 func reorderTwins(links []link, a, b []column) {
-	find := func(cols []column, num int) column {
-		i, _ := slices.BinarySearchFunc(cols, num, func(c column, n int) int { return cmp.Compare(c.num, n) })
-		return cols[i]
-	}
 	equal := func(x, y column) bool { return x.header == y.header && slices.Equal(x.values, y.values) }
 	done := make([]bool, len(links))
 	for i := range links {
@@ -296,7 +321,7 @@ func reorderTwins(links []link, a, b []column) {
 		}
 		group := []int{i}
 		for j := i + 1; j < len(links); j++ {
-			if !done[j] && equal(find(a, links[i].o), find(a, links[j].o)) && equal(find(b, links[i].n), find(b, links[j].n)) {
+			if !done[j] && equal(findColumn(a, links[i].o), findColumn(a, links[j].o)) && equal(findColumn(b, links[i].n), findColumn(b, links[j].n)) {
 				group = append(group, j)
 				done[j] = true
 			}

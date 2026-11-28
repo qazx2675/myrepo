@@ -320,7 +320,7 @@ func TestSpecial(t *testing.T) {
 	if s, cell := linkOf(t, f, "이동"); s != c || !strings.HasPrefix(cell, "G") || color(t, f, s, cell) != fillColors[fillMoved] {
 		t.Error("이동 링크", s, cell)
 	}
-	if s, cell := linkOf(t, f, "시트 '삭제됨' 삭제"); s != "삭제됨_비교" || cell != "A1" {
+	if s, cell := linkOf(t, f, "시트 '삭제됨' 삭제"); s != "삭제됨_비교" {
 		t.Error("시트 링크", s, cell)
 	}
 	filter := false

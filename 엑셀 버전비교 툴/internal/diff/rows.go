@@ -669,11 +669,22 @@ func (a *aligner) identities(ids []ident) {
 // 같은 값의 식별 열이 없으며, 어느 식별 열의 두 값이 각각 상대 파일에 없으면 삭제 + 추가이다.
 // 식별 값의 오타만 고친 행은 내용이 비슷하므로 해당하지 않는다.
 func (a *aligner) apart(ids []ident, o, n int, sim float64) bool {
-	if sim >= gapSimilarity {
+	if sim >= gapSimilarity || a.titles(o, n) {
 		return false
 	}
 	same, apart, _ := a.votes(ids, o, n)
 	return same == 0 && apart > 0
+}
+
+// titles 는 o, n 이 여러 열짜리 표에서 같은 열에 칸 하나만 있는 행(병합 제목, 구분 줄)인지
+// 알려준다. 이런 칸은 식별 열에 있어도 식별 값이 아니므로 내용이 바뀌면 수정이다.
+func (a *aligner) titles(o, n int) bool {
+	x, y := a.old.vec[o], a.new.vec[n]
+	if len(x) != 1 || len(y) != 1 || x[0].col != y[0].col {
+		return false
+	}
+	wide := func(row []term) bool { return len(row) > 1 }
+	return slices.ContainsFunc(a.old.vec, wide) && slices.ContainsFunc(a.new.vec, wide)
 }
 
 // result 는 좌우 배치 순서의 행 짝 목록을 만든다.

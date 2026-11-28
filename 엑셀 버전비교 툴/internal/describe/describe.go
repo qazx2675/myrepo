@@ -262,6 +262,8 @@ func (s *sheetBuilder) sheetItem() {
 	q := func(sh *reader.Sheet) string { return "'" + visible(sh.Name, false) + "'" }
 	it := Item{Kind: KindStructure}
 	switch {
+	case (sd.Old == nil || sd.New == nil) && len(sd.Rows) > 0:
+		return // 추가·삭제 시트는 행 항목이 시트 이름과 함께 알린다
 	case sd.Old == nil:
 		it.NewPos, it.NewValue = "시트 전체", sd.New.Name
 		it.Text = fmt.Sprintf("시트 %s 추가 (%d개 행)", q(sd.New), len(sd.Rows))
@@ -538,6 +540,12 @@ func (s *sheetBuilder) flush() {
 	}
 	if u.unknown > 0 {
 		it.Text += fmt.Sprintf(", 값 확인 불가 %d개 포함", u.unknown)
+	}
+	switch {
+	case s.sd.Old == nil:
+		it.Text = "시트 '" + visible(s.sd.New.Name, false) + "' 추가: " + it.Text
+	case s.sd.New == nil:
+		it.Text = "시트 '" + visible(s.sd.Old.Name, false) + "' 삭제: " + it.Text
 	}
 	s.emit(it)
 }
