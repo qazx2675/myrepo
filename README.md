@@ -105,6 +105,12 @@ go test ./...
 옵션은 목록 파일 앞뒤 어디에 써도 됩니다. `-targets list` 도 그대로 쓸 수 있습니다(별칭).
 래퍼를 쓰려면 `cd scripts && ./run_ip_change.sh [-check] [-fix-gateway] [-bond-mode lacp] [-p]`.
 
+**`-h` (`-help`, `--help`)** 로 상황별 사용 안내를 볼 수 있습니다. 목록 파일 없이 실행해도 나옵니다. 기본 실행, `-check`, DHCP 전환, `-p`, 예전 게이트웨이(y/N·`-fix-gateway`), `-rollback`, bond(`-bond-mode lacp`), gossh 못 찾을 때까지 **실제 실행 결과 예시**와 함께 목록 파일 형식·옵션·결과 상태 뜻·백업 위치·안전 규칙을 담았습니다. 길어서 터미널에서는 자동으로 `less` 로 쪽 단위 표시하며(`IP_CHANGE_NOPAGER=1` 이면 끔), `./bin/ip-change-engine_os8 -h | less -S` 처럼 직접 넘겨도 됩니다.
+
+```bash
+./bin/ip-change-engine_os8 -h
+```
+
 SSH 는 등록된 키를 먼저 씁니다. 키 인증이 실패한 노드는 FAIL(`키 인증 실패(패스워드 필요)`)로
 표시되고, `-p` 로 다시 실행하면 패스워드를 한 번 묻고(입력이 화면에 보이지 않음) **실패한 노드만**
 다시 시도합니다. 키로 접속된 노드는 다시 실행하지 않습니다.
@@ -259,6 +265,7 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 
 | 플래그 | 기본값 | 설명 |
 |---|---|---|
+| `-h`, `-help`, `--help` | | 상황별 사용 안내(실제 출력 예시 포함)를 보여 주고 종료(종료 코드 0). 목록 파일 없이 실행해도 같은 안내가 나옴(종료 코드 1) |
 | `<목록파일>` | (필수) | 대상 목록 파일(`hostname 변경될ip`). `-targets <파일>` 도 같은 뜻(별칭) |
 | `-config` | `./ip_change.conf`, 실행 파일 옆 `conf/ip_change.conf` | 설정 파일 경로. 없어도 동작 |
 | `-check` | `false` | 바꿀 내용만 보여주고 노드에는 아무것도 쓰지 않음(CHECK 결과) |
@@ -302,6 +309,7 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 | 폴더/파일 | 역할 |
 |---|---|
 | `setup.sh` | 폐쇄망 오프라인 빌드 |
+| `cmd/ip-change-engine/help.go` | `-h` 안내문(`helpText`)과 페이저 출력. 예시 출력은 실제 실행 결과이므로 출력 형식을 바꾸면 이 파일도 다시 확인 |
 | `cmd/ip-change-engine/main.go` | CLI 진입점. 대상 로드 → 스크립트 생성 → gossh 호출 → 결과 표·결과 파일 출력, 예전 게이트웨이 질문 |
 | `internal/target/` | `{user}.txt`(`hostname 변경될ip`) 파싱, 게이트웨이(`.1`) 계산 |
 | `internal/config/` | `ip_change.conf`(평문 key=value) 파싱 |

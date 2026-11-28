@@ -5,6 +5,7 @@
 // gossh 로 밀어넣습니다. 서비스 재시작은 하지 않습니다.
 //
 // 사용법: ip-change-engine_os8 [옵션] <목록파일>   (옵션은 목록파일 앞뒤 어디에나 둘 수 있음)
+// 도움말: ip-change-engine_os8 -h  (help.go — 상황별 안내와 실제 출력 예시)
 package main
 
 import (
@@ -62,9 +63,14 @@ func usage() {
 	fmt.Fprintln(out, "       ip-change-engine_os8 -rollback list  (되돌리기)")
 	fmt.Fprintln(out, "옵션:")
 	flag.PrintDefaults()
+	fmt.Fprintln(out, "상황별 사용 안내(실제 출력 예시 포함): ip-change-engine_os8 -h")
 }
 
 func main() {
+	if helpRequested(os.Args[1:]) {
+		printHelp()
+		os.Exit(0)
+	}
 	var (
 		confPath   = flag.String("config", "", "설정 파일 경로 (생략 시 ./ip_change.conf, 실행파일 옆 conf/ip_change.conf; 없어도 동작)")
 		targetPath = flag.String("targets", "", "대상 목록 파일 경로 (목록파일을 인자로 주는 것과 같음)")
@@ -97,8 +103,8 @@ func main() {
 	if list == "" {
 		switch flag.NArg() {
 		case 0:
-			fmt.Fprintln(os.Stderr, color.BoldRed("오류: 목록파일을 지정하십시오."))
-			usage()
+			fmt.Fprintln(os.Stderr, color.BoldRed("오류: 목록파일을 지정하십시오. (상황별 사용 안내를 아래에 보여 줍니다)"))
+			printHelp()
 			os.Exit(1)
 		case 1:
 			list = flag.Arg(0)
