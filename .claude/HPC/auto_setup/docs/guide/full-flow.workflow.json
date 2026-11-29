@@ -1,0 +1,701 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "auto_setup 사용법: 설치 요청부터 완료까지",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "output": ".archify/workflow-auto-setup-usage-20261129-084347/auto-setup-usage.html",
+    "repository": {
+      "url": "https://github.com/qazx2675/myrepo",
+      "revision": "ad1d9649fd08c0a668274510773c6d1f2fefac41"
+    },
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "사용자가 실행·확인"
+        },
+        "backend": {
+          "label": "데몬이 자동 처리"
+        },
+        "security": {
+          "label": "사람이 조치"
+        },
+        "database": {
+          "label": "결과 저장"
+        },
+        "external": {
+          "label": "crontab 자동 실행"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "prepare",
+        "label": "1. 데몬이 켜지는 방식",
+        "focus": [
+          "cron",
+          "daemon",
+          "collect"
+        ],
+        "note": "crontab 이 매분 ensure 를 실행하고, 데몬이 꺼져 있으면 다시 켠다."
+      },
+      {
+        "id": "auto",
+        "label": "2. 평소 흐름 (자동)",
+        "focus": [
+          "awx",
+          "collect",
+          "backup",
+          "monitor",
+          "ready",
+          "compare",
+          "run",
+          "done",
+          "result"
+        ],
+        "note": "01 만 실행하면 설정체크 + 설정수정까지 자동으로 진행된다."
+      },
+      {
+        "id": "action",
+        "label": "3. 사람이 조치할 때",
+        "focus": [
+          "monitor",
+          "recheck",
+          "ready",
+          "release",
+          "compare",
+          "restore",
+          "run",
+          "manual",
+          "done"
+        ],
+        "note": "정체는 g, 보류는 u, 복원 대기는 l, 실패는 c."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "user",
+      "label": "시작과 확인"
+    },
+    {
+      "id": "watch",
+      "label": "데몬: 접수와 설치 감시"
+    },
+    {
+      "id": "after",
+      "label": "데몬: READY 이후 처리"
+    },
+    {
+      "id": "action",
+      "label": "사람이 조치 (TUI 화면 2 키)",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "awx",
+    "collect",
+    "backup",
+    "monitor",
+    "ready",
+    "compare",
+    "run",
+    "done",
+    "result"
+  ],
+  "nodes": [
+    {
+      "id": "cron",
+      "lane": "user",
+      "col": 0,
+      "type": "external",
+      "label": "crontab 등록",
+      "sublabel": "매분 ensure 실행",
+      "explanation": "os8_mgmt 의 root crontab 에 등록되어 매분 /usr/local/bin/auto_setup ensure 를 실행한다. 사용자가 데몬을 직접 켤 필요가 없다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/setup.sh",
+          "line": 37,
+          "end_line": 50,
+          "label": "crontab 등록"
+        }
+      ],
+      "icon": "clock"
+    },
+    {
+      "id": "awx",
+      "lane": "user",
+      "col": 1,
+      "type": "frontend",
+      "label": "AWX 01 실행",
+      "sublabel": "직접 또는 TUI w → 1",
+      "explanation": "02 가 성공하면 01 이 호스트 목록을 queue 파일로 남긴다. auto_setup_host 가 비어 있으면 로컬 queue 에 쓰고, 채워져 있으면 gossh 로 그 서버(os8_mgmt)의 queue 에 보낸다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/awx_script/01.AWX_nodeinfo_V2.sh",
+          "line": 879,
+          "end_line": 905,
+          "label": "queue 전달"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/menu_tui.go",
+          "line": 54,
+          "end_line": 58,
+          "label": "w 메뉴"
+        }
+      ]
+    },
+    {
+      "id": "tui",
+      "lane": "user",
+      "col": 3,
+      "type": "frontend",
+      "label": "상태 보기",
+      "sublabel": "auto_setup",
+      "tag": "텍스트: --plain",
+      "explanation": "터미널에서는 TUI, 파이프에서는 텍스트 표로 나온다. 화면 1 에서 그룹을 고르고 Enter 를 누르면 화면 2(호스트표)가 열린다. 조치 키는 화면 2 에서 쓴다. os6_mgmt 의 원격 클라이언트에서도 같은 상태를 볼 수 있다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/main.go",
+          "line": 165,
+          "end_line": 176,
+          "label": "명령 분기"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 786,
+          "end_line": 812,
+          "label": "화면 2 키"
+        }
+      ]
+    },
+    {
+      "id": "checkonly",
+      "lane": "user",
+      "col": 4,
+      "type": "frontend",
+      "label": "설정체크만",
+      "sublabel": "h → t · 수정 안 함",
+      "explanation": "그룹 전체를 점검만 한다. 설정을 고치지 않고 호스트도 완료로 바꾸지 않는다. 요청하면 데몬이 실행하고 결과 창에 보여 준다. os6_mgmt 의 TUI 에서 누르면 os6_mgmt 에서 바로 실행한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 800,
+          "end_line": 801,
+          "label": "t 키"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1487,
+          "end_line": 1488,
+          "label": "완료 처리 제외"
+        }
+      ]
+    },
+    {
+      "id": "result",
+      "lane": "user",
+      "col": 5,
+      "type": "frontend",
+      "label": "결과 확인",
+      "sublabel": "code NNNN",
+      "tag": "TUI: h → v",
+      "explanation": "auto_setup code NNNN 으로 결과를 본다. 4자리 code 는 TUI 의 최근 run 또는 로그의 run 완료 줄에 나온다. h → v 는 그 그룹의 가장 최근 수동 실행 결과를 보여 준다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/main.go",
+          "line": 236,
+          "end_line": 252,
+          "label": "조회 명령"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 802,
+          "end_line": 803,
+          "label": "v 키"
+        }
+      ]
+    },
+    {
+      "id": "daemon",
+      "lane": "watch",
+      "col": 0,
+      "type": "backend",
+      "label": "데몬 실행",
+      "sublabel": "꺼져 있으면 시작",
+      "explanation": "ensure 는 데몬이 켜져 있으면 그대로 두고, 꺼져 있으면 백그라운드로 시작한다. auto_setup --stop 으로 꺼도 다음 cron 실행 때 다시 켜진다. 설정을 바꾼 뒤에는 auto_setup --restart 로 다시 시작한다. 데몬은 os8_mgmt 에서만 돈다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/ensure.go",
+          "line": 49,
+          "end_line": 77,
+          "label": "ensure"
+        }
+      ]
+    },
+    {
+      "id": "collect",
+      "lane": "watch",
+      "col": 1,
+      "type": "backend",
+      "label": "작업 접수",
+      "sublabel": "5초마다 queue 확인",
+      "explanation": "queue 파일을 읽어 jobs 에 작업을 만들고 호스트를 대기 단계로 둔다. 같은 호스트가 다시 전달되면 이전 작업에서 빼고, 이전의 LDAP 백업을 새 작업으로 옮긴다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1615,
+          "end_line": 1662,
+          "label": "queue 수거"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 478,
+          "end_line": 503,
+          "label": "중복 전달 정리"
+        }
+      ]
+    },
+    {
+      "id": "backup",
+      "lane": "watch",
+      "col": 2,
+      "type": "backend",
+      "label": "LDAP 백업",
+      "sublabel": "옛 OS 가 켜져 있을 때",
+      "tag": "실패해도 계속",
+      "explanation": "ping 이 되고 아직 설치가 시작되지 않은 호스트만 백업한다. 일시적 실패는 60초 간격으로 최대 10회까지 시도한다. 백업이 없어도 설치 감시는 계속한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 659,
+          "end_line": 730,
+          "label": "전달 시점 백업"
+        }
+      ]
+    },
+    {
+      "id": "monitor",
+      "lane": "watch",
+      "col": 3,
+      "type": "backend",
+      "label": "설치 감시",
+      "sublabel": "ping 10초 · 확인 30초",
+      "explanation": "ping 과 준비확인으로 배포중, 설치중, 부팅확인 단계를 구분한다. os8_mgmt 에서 안 보이면 os6_mgmt 설정이 있을 때 그쪽을 거쳐 확인한다. 설치 시작 후 60분이 넘어도 READY 가 아니면 정체로 표시한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 573,
+          "end_line": 582,
+          "label": "감시 주기"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1086,
+          "end_line": 1122,
+          "label": "설치 단계 판정"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/model.go",
+          "line": 102,
+          "end_line": 105,
+          "label": "정체 판정"
+        }
+      ]
+    },
+    {
+      "id": "ready",
+      "lane": "watch",
+      "col": 4,
+      "type": "backend",
+      "label": "READY",
+      "sublabel": "새 OS 부팅 확인",
+      "explanation": "작업을 전달한 뒤 부팅했고, 설치 중이나 옛 OS 가 아니면 READY 다. 설치 시작 후 stuck_hold_hours(기본 24시간)를 넘겨 READY 가 되면 보류하며, 이때는 LDAP 비교와 자동 체크를 하지 않는다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1101,
+          "end_line": 1148,
+          "label": "READY 와 보류"
+        }
+      ]
+    },
+    {
+      "id": "compare",
+      "lane": "after",
+      "col": 4,
+      "type": "backend",
+      "label": "LDAP 비교",
+      "sublabel": "체크는 안 기다림",
+      "tag": "기본은 읽기 전용",
+      "explanation": "백업이 있는 호스트만 비교한다. binddn uid 가 다르거나, OS 종류가 바뀌었거나, 새 OS 에 binddn 이 없으면 복원 대기로 표시한다. conf 에 ldap_auto_restore=y 를 넣으면 바로 복원한다. 복원 대기 중에도 자동 체크는 진행된다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 747,
+          "end_line": 778,
+          "label": "비교 또는 자동 복원"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/ldapbk.go",
+          "line": 1248,
+          "end_line": 1256,
+          "label": "비교만 수행"
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "lane": "after",
+      "col": 5,
+      "type": "backend",
+      "label": "자동 체크 + 수정",
+      "sublabel": "os_check -auto",
+      "tag": "최대 4개 동시",
+      "explanation": "첫 실행은 모두 READY 이거나 첫 READY 후 7분이 지나면 시작한다. 그 뒤 늦게 READY 된 호스트는 3분간 모아서 실행한다. 동시 실행 수는 max_runs 로 바꾸며 기본은 4 다. 결과가 나오지 않은 READY 호스트는 다시 시도하고, 연속 3회 실패하면 제외한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1188,
+          "end_line": 1256,
+          "label": "7분·3분 대기"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1366,
+          "end_line": 1373,
+          "label": "3회 실패 제외"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/main.go",
+          "line": 59,
+          "end_line": 59,
+          "label": "동시 실행 수"
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "lane": "watch",
+      "col": 5,
+      "type": "database",
+      "label": "완료 · code 저장",
+      "sublabel": "codes/NNNN.txt",
+      "explanation": "체크 결과가 나온 호스트를 완료로 바꾸고 4자리 code 로 결과를 저장한다. 체크에서 FAIL 이 나와도 완료가 될 수 있으므로 결과를 확인한다. 모든 호스트가 완료되거나 실패로 제외되면 작업을 종료한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1351,
+          "end_line": 1363,
+          "label": "완료 처리"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1558,
+          "end_line": 1592,
+          "label": "작업 종료"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/runner.go",
+          "line": 148,
+          "end_line": 153,
+          "label": "code 파일 저장"
+        }
+      ]
+    },
+    {
+      "id": "recheck",
+      "lane": "action",
+      "col": 2,
+      "type": "security",
+      "label": "지금 재확인",
+      "sublabel": "h → g",
+      "explanation": "완료되지 않은 호스트를 os8_mgmt 에서 확인하고, 응답이 없으면 os6_mgmt 를 거쳐 다시 확인한다. 둘 다 응답이 없으면 단계는 바뀌지 않는다. 명령: auto_setup request recheck <jobid> <yml 또는 *>. os6_mgmt 의 TUI 에서 누르면 os6_mgmt 에서 바로 확인한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/requests.go",
+          "line": 608,
+          "end_line": 660,
+          "label": "재확인 순서"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 804,
+          "end_line": 805,
+          "label": "g 키"
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "lane": "action",
+      "col": 3,
+      "type": "security",
+      "label": "보류 해제",
+      "sublabel": "h → u",
+      "explanation": "서버 상태를 확인한 뒤 해제한다. 해제하면 바로 준비확인을 다시 하고, READY 가 되면 LDAP 비교와 자동 체크로 이어진다. 명령: auto_setup request release <jobid> <yml 또는 *>.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/requests.go",
+          "line": 201,
+          "end_line": 262,
+          "label": "보류 해제"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 808,
+          "end_line": 809,
+          "label": "u 키"
+        }
+      ]
+    },
+    {
+      "id": "restore",
+      "lane": "action",
+      "col": 4,
+      "type": "security",
+      "label": "LDAP 복원",
+      "sublabel": "l · 서비스 재시작",
+      "explanation": "다시 비교한 뒤 필요하면 복원한다. OS 7 과 8 사이가 바뀌었으면 설정 파일을 양방향으로 변환한다. 복원 후 LDAP, autofs, 시각 동기화, nscd 서비스를 재시작한다. ldap_share_dir 설정이 필요하다. 종료된 작업도 복원할 수 있다. 명령: auto_setup request ldap-restore <jobid> <호스트, yml 또는 *>.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/requests.go",
+          "line": 268,
+          "end_line": 345,
+          "label": "복원 요청"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/ldapbk.go",
+          "line": 1258,
+          "end_line": 1280,
+          "label": "비교 후 복원"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 810,
+          "end_line": 811,
+          "label": "l 키"
+        }
+      ]
+    },
+    {
+      "id": "manual",
+      "lane": "action",
+      "col": 5,
+      "type": "security",
+      "label": "수동 체크 + 수정",
+      "sublabel": "h → c",
+      "explanation": "완료된 호스트를 포함해 그룹 전체에 실행한다. 실패한 뒤가 아니어도 쓸 수 있다. 체크 결과가 나온 호스트는 현재 단계와 상관없이 완료가 된다. 명령: auto_setup request manual-run <jobid> <yml>. os6_mgmt 의 TUI 에서 누르면 os6_mgmt 에서 바로 실행한다.",
+      "sources": [
+        {
+          "path": ".claude/HPC/auto_setup/requests.go",
+          "line": 408,
+          "end_line": 437,
+          "label": "요청 접수"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/daemon.go",
+          "line": 1487,
+          "end_line": 1500,
+          "label": "완료 처리"
+        },
+        {
+          "path": ".claude/HPC/auto_setup/tui.go",
+          "line": 798,
+          "end_line": 799,
+          "label": "c 키"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-cron",
+      "from": "cron",
+      "to": "daemon",
+      "label": "매분 확인"
+    },
+    {
+      "id": "e-daemon",
+      "from": "daemon",
+      "to": "collect"
+    },
+    {
+      "id": "e-queue",
+      "from": "awx",
+      "to": "collect",
+      "label": "queue 파일",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "e-backup",
+      "from": "collect",
+      "to": "backup",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-monitor",
+      "from": "backup",
+      "to": "monitor",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-ready",
+      "from": "monitor",
+      "to": "ready",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-compare",
+      "from": "ready",
+      "to": "compare",
+      "label": "정상 READY",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-run",
+      "from": "compare",
+      "to": "run",
+      "label": "7분 · 3분 대기",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-done",
+      "from": "run",
+      "to": "done",
+      "label": "결과 나옴",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-result",
+      "from": "done",
+      "to": "result",
+      "label": "code",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-status",
+      "from": "monitor",
+      "to": "tui",
+      "label": "단계 표시",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-t",
+      "from": "tui",
+      "to": "checkonly",
+      "label": "점검만"
+    },
+    {
+      "id": "e-t-result",
+      "from": "checkonly",
+      "to": "result",
+      "label": "결과 창"
+    },
+    {
+      "id": "e-recheck",
+      "from": "recheck",
+      "to": "monitor",
+      "label": "단계 갱신",
+      "variant": "dashed",
+      "role": "return"
+    },
+    {
+      "id": "e-stuck",
+      "from": "monitor",
+      "to": "recheck",
+      "label": "정체",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "e-hold",
+      "from": "ready",
+      "to": "release",
+      "label": "늦은 READY",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "e-release",
+      "from": "release",
+      "to": "compare",
+      "label": "READY 재확인 후",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "e-restore",
+      "from": "compare",
+      "to": "restore",
+      "label": "복원 대기",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "e-fail",
+      "from": "run",
+      "to": "manual",
+      "label": "3회 실패",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-manual",
+      "from": "manual",
+      "to": "done",
+      "label": "결과 나옴",
+      "variant": "dashed",
+      "role": "return",
+      "fromSide": "right",
+      "toSide": "right",
+      "route": "outside-right",
+      "labelSegment": 1,
+      "labelDx": 24
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "자주 쓰는 명령",
+      "items": [
+        "auto_setup: 상태 화면 (-user 이름: 내 작업만)",
+        "auto_setup status: 작업별 진행과 jobid",
+        "auto_setup code NNNN: 결과 보기",
+        "auto_setup --restart: 설정 변경 후 데몬 재시작 (os8_mgmt)",
+        "tail -f /tmp/auto_setup/auto_setup.log: 로그 보기"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "TUI 기본 키",
+      "items": [
+        "Enter 호스트표(화면 2) · ← 돌아가기",
+        "f 정체·보류·실패만 · a 전체 보기",
+        "r 새로고침 · ? 도움말 · q 뒤로 또는 종료",
+        "h 호스트 작업 · w AWX·신규 설치 · s gossh 작업 · x 단독 체크"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "주의할 점",
+      "items": [
+        "수동 체크(c, t)는 완료된 호스트를 포함해 그룹 전체에 실행",
+        "h → d (수동 완료)는 체크 없이 완료로 바꾸므로 끝난 호스트에만 사용",
+        "진행률은 완료 대수만 계산하므로 설치 중에는 0% 가 정상"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "LDAP 복원 미리 확인",
+      "items": [
+        "ldaptest 폴더에서 ./test list: 백업과 OS 7·8 변환 파일 생성",
+        "./test list 대상서버: 서버 1대 백업을 실제 대상에 적용 (yes 확인)",
+        "out 폴더에 bindpw 가 평문으로 있으므로 확인 후 삭제"
+      ]
+    }
+  ]
+}
