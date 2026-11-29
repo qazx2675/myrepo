@@ -69,6 +69,8 @@ SPEC_DIR 을 찾는 순서: `-s` → `vm-param-check/SPEC_DIR` (있으면) → `
 
 ## 2. 사용 방법
 
+처음 쓴다면 [docs/howto/v2-vm-howto.html](docs/howto/v2-vm-howto.html)(순서대로 따라 하기, 파일을 받아 브라우저로 열기)부터 보세요. 원본은 같은 폴더의 `v2-vm-howto.archify.md` 입니다.
+
 도구별 사용법은 하위 README를 참고하세요. 공통으로 준비할 파일은 다음과 같습니다.
 
 | 파일 | 내용 |
@@ -110,6 +112,7 @@ V2/
 ├── README.md                              # 이 문서
 ├── WORKFLOW.md / workflow.svg             # 전체 작업 흐름도 (mermaid / SVG)
 ├── docs/svg/                              # 명령·도구별 흐름도 SVG (목록: docs/svg/README.md)
+├── docs/howto/                            # 따라하기 페이지(v2-vm-howto.html)·전체 흐름도(v2-vm-usage.html) — 브라우저로 열기
 ├── ARCHITECTURE.md / PR_CHECKLIST.md      # 폴더별 역할 / 수정·배포 전 체크리스트
 ├── setup.sh                               # 전체 오프라인 빌드 (OS6 면 bin_os6/ 설치)
 ├── build_os6.sh / bin_os6/                # OS6 용 실행파일 빌드 스크립트 / 미리 빌드한 실행파일(.gz)
