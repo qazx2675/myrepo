@@ -55,6 +55,12 @@ type Item struct {
 	cont                bool
 }
 
+// Rows, Changes, Cols 는 이 항목이 담은 diff.SheetDiff 의 Rows·Changes·Cols 첨자이다.
+// 나뉜 항목은 첫 조각만 가진다.
+func (it *Item) Rows() []int    { return it.rows }
+func (it *Item) Changes() []int { return it.changes }
+func (it *Item) Cols() []int    { return it.cols }
+
 // Describe 는 비교 결과를 변경내역 항목으로 바꾼다. pairs 는 diff.Compare 에 준 것으로
 // 키 열(행 이름표)을 알기 위해서만 쓰며 nil 이어도 된다.
 //
@@ -131,19 +137,7 @@ func newSide(s *reader.Sheet, keyCol int) side {
 	if s == nil || len(s.Rows) == 0 {
 		return side{}
 	}
-	// 머리글은 처음 10개 행 중 칸이 충분히 채워진 첫 행(한 칸짜리 제목 행은 건너뜀).
-	top := s.Rows[:min(10, len(s.Rows))]
-	widest := 0
-	for i := range top {
-		widest = max(widest, len(top[i].Cells))
-	}
-	out := side{labelCol: keyCol}
-	for i := range top {
-		if len(top[i].Cells) >= max(min(2, widest), (widest+1)/2) {
-			out.header = &top[i]
-			break
-		}
-	}
+	out := side{header: HeaderRow(s), labelCol: keyCol}
 	if keyCol <= 0 {
 		for i := range s.Rows {
 			if c := s.Rows[i].Cells[0].Col; out.labelCol <= 0 || c < out.labelCol {
@@ -152,6 +146,17 @@ func newSide(s *reader.Sheet, keyCol int) side {
 		}
 	}
 	return out
+}
+
+// HeaderRow 는 머리글로 보는 행(diff.HeaderIndex)이며 없으면 nil 이다.
+func HeaderRow(s *reader.Sheet) *reader.Row {
+	if s == nil {
+		return nil
+	}
+	if i := diff.HeaderIndex(s.Rows); i >= 0 {
+		return &s.Rows[i]
+	}
+	return nil
 }
 
 func cellAt(row *reader.Row, col int) *reader.Cell {

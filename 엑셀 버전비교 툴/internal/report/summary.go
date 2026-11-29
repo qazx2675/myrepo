@@ -28,20 +28,88 @@ var legend = []struct {
 	name string
 	text string
 }{
-	{styleKey{fill: fillModified}, "노랑", "수정"},
-	{styleKey{fill: fillAdded}, "초록", "추가"},
-	{styleKey{fill: fillDeleted}, "빨강", "삭제"},
-	{styleKey{fill: fillMoved}, "파랑", "이동(이동한 행의 값이 바뀐 셀은 노랑 등 변경 색)"},
+	{styleKey{fill: fillModified}, "노랑", "수정. 변경표시 시트의 칸에는 '이전 → 최신' (이전은 회색 취소선, 최신은 굵게)"},
+	{styleKey{fill: fillAdded}, "초록", "추가된 행·열"},
+	{styleKey{fill: fillDeleted, strike: true}, "빨강", "삭제된 행·열 (변경표시 시트에서는 원래 자리에 취소선으로 표시)"},
+	{styleKey{fill: fillMoved}, "파랑", "이동한 행 (그 행에서 값이 바뀐 칸은 노랑)"},
 	{styleKey{fill: fillUnknown}, "주황", "값 확인 불가"},
-	{styleKey{hidden: true}, "회색 기울임", "원본에서 숨김인 행·열(결과에서는 숨기지 않음)"},
+	{styleKey{hidden: true}, "회색 기울임", "원본에서 숨김인 행·열 (결과에서는 숨기지 않음)"},
+}
+
+// sheetLabel 은 요약에 적는 시트 이름이다.
+func sheetLabel(s *reader.Sheet) string {
+	switch {
+	case s == nil:
+		return "(없음)"
+	case s.Hidden:
+		return s.Name + " (숨김)"
+	}
+	return s.Name
+}
+
+// sentence 는 시트 하나의 변화를 한 문장으로 적는다.
+func sentence(p *sheetPlan) string {
+	sd := p.sd
+	s := sd.Summary
+	var parts []string
+	add := func(n int, format string) {
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf(format, n))
+		}
+	}
+	switch {
+	case sd.Old == nil:
+		parts = append(parts, fmt.Sprintf("시트 추가 (%d행)", len(sd.Rows)))
+	case sd.New == nil:
+		parts = append(parts, fmt.Sprintf("시트 삭제 (%d행)", len(sd.Rows)))
+	default:
+		if sd.Renamed() {
+			parts = append(parts, fmt.Sprintf("시트 이름 변경 '%s' → '%s'", sd.Old.Name, sd.New.Name))
+		}
+		unknown := 0 // 확인 불가 셀만 있는 행은 변경표시 시트의 상태처럼 따로 센다
+		for r, pair := range sd.Rows {
+			if pair.Status == diff.StatusModified {
+				if state, _ := p.state(r); state == stateUnknown {
+					unknown++
+				}
+			}
+		}
+		add(s.RowsModified-unknown, "수정 %d행")
+		add(unknown, stateUnknown+" %d행")
+		add(s.RowsAdded, "추가 %d행")
+		add(s.RowsDeleted, "삭제 %d행")
+		if s.RowsMoved > 0 {
+			moved := fmt.Sprintf("이동 %d행", s.RowsMoved)
+			if s.RowsMovedModified > 0 {
+				moved += fmt.Sprintf("(그중 값 변경 %d행)", s.RowsMovedModified)
+			}
+			parts = append(parts, moved)
+		}
+		add(s.ColsAdded, "열 추가 %d")
+		add(s.ColsDeleted, "열 삭제 %d")
+		add(s.ColsMoved, "열 이동 %d")
+	}
+	add(s.UnknownCells, "값 확인 불가 셀 %d")
+	switch {
+	case len(parts) == 0:
+		return "변경 없음"
+	case !p.changed && sd.Old != nil && sd.New != nil:
+		parts = append(parts, "내용 변경 없음")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // writeSummary 는 요약 시트를 쓴다. 행 한도를 넘으면 "요약2" 시트를 뒤에 더 만든다.
 func (w *writer) writeSummary(names namer) error {
 	res := w.src.Result
 	var rows [][]any
+	type link struct {
+		row, col int
+		sheet    string
+	}
+	var links []link
 	name, part := summaryName, 1
-	widths := []float64{24, 24, 24, 12, 12, 12, 12, 14, 12, 12, 12, 12, 12, 12, 14, 40}
+	widths := []float64{24, 40, 16, 12, 12, 12, 12, 14, 12, 12, 12, 12, 12, 12, 14, 40}
 	bold, header := styleKey{bold: true}, styleKey{fill: fillHeader, bold: true}
 
 	// add 는 한 행을 붙인다. 값은 문자열 또는 int 이다.
@@ -54,6 +122,15 @@ func (w *writer) writeSummary(names namer) error {
 		}
 		rows = append(rows, values)
 	}
+	// addLink 는 마지막 행의 col 열에 sheet 로 가는 바로가기를 단다.
+	addLink := func(col int, text, sheet string) {
+		row := &rows[len(rows)-1]
+		for len(*row) < col {
+			*row = append(*row, nil)
+		}
+		(*row)[col-1] = w.text(name, col, len(rows), text, styleKey{link: true})
+		links = append(links, link{len(rows), col, sheet})
+	}
 	section := func(title string) {
 		add(styleKey{})
 		add(bold, title)
@@ -63,9 +140,43 @@ func (w *writer) writeSummary(names namer) error {
 	add(styleKey{}, "이전 파일", w.src.OldName)
 	add(styleKey{}, "최신 파일", w.src.NewName)
 	add(styleKey{}, "생성 시각", w.src.Created.Format("2006-01-02 15:04:05"))
-	add(styleKey{}, "변경내역 항목 수", len(w.src.Items))
+	add(styleKey{}, "변경내역 항목 수", fmt.Sprintf("%d건", len(w.src.Items)))
 	if len(w.src.Items) == 0 {
 		add(bold, "변경 사항이 없습니다.")
+	}
+
+	section("여기부터 보세요")
+	add(styleKey{}, "바뀐 시트마다 '시트명_변경표시' 시트가 있습니다. 원본 모양 그대로 바뀐 칸에 색과 '이전 → 최신'을 표시합니다.")
+	add(styleKey{}, "변경표시 시트의 '상태' 열 필터로 수정·추가·삭제·이동 행만 골라 볼 수 있고, 상태 칸을 누르면 변경내역의 해당 줄로 갑니다.")
+	add(header, "시트", "바뀐 내용", "바로가기")
+	for _, p := range w.sheets {
+		sd := p.sd
+		label := sheetLabel(sd.New)
+		if sd.New == nil {
+			label = sheetLabel(sd.Old)
+		}
+		text := sentence(p)
+		widths[1] = max(widths[1], min(float64(textWidth(text, 120))*1.05+2, 120))
+		add(styleKey{}, label, text)
+		if len(p.marked) > 0 {
+			addLink(3, "변경표시 보기", p.marked[0])
+		}
+	}
+	for _, side := range []struct {
+		label string
+		names []string
+	}{{"이전", res.ExcludedOld}, {"최신", res.ExcludedNew}} {
+		for _, n := range side.names {
+			add(styleKey{}, n, side.label+" 파일의 시트: 비교에서 제외(내용 비교 안 함)")
+		}
+	}
+	add(bold, "전체 변경내역", fmt.Sprintf("%d건 (번호·위치·이전값·최신값·한글 설명)", len(w.src.Items)))
+	addLink(3, "변경내역 보기", w.logs[0])
+
+	section("색 범례")
+	for _, l := range legend {
+		num := len(rows) + 1
+		rows = append(rows, []any{w.text(name, 1, num, l.name, l.k), w.text(name, 2, num, l.text, styleKey{})})
 	}
 
 	section("시트별 건수")
@@ -77,15 +188,6 @@ func (w *writer) writeSummary(names namer) error {
 	}
 	for _, p := range w.sheets {
 		sd := p.sd
-		sheetName := func(s *reader.Sheet) string {
-			switch {
-			case s == nil:
-				return "(없음)"
-			case s.Hidden:
-				return s.Name + " (숨김)"
-			}
-			return s.Name
-		}
 		state := "비교"
 		switch {
 		case sd.Old == nil:
@@ -94,9 +196,18 @@ func (w *writer) writeSummary(names namer) error {
 			state = "시트 삭제"
 		case sd.Renamed():
 			state = "시트 이름 변경"
+		case !p.changed:
+			state = "변경 없음"
 		}
-		values := append([]any{sheetName(sd.Old), sheetName(sd.New), state}, counts(sd.Summary)...)
-		add(styleKey{}, append(values, strings.Join(p.names(), ", "))...)
+		sheets := strings.Join(append(append([]string(nil), p.marked...), p.names()...), ", ")
+		if sheets == "" {
+			sheets = "(내용 변경이 없어 만들지 않음)"
+			if sd.Old == nil || sd.New == nil {
+				sheets = "(빈 시트라 만들지 않음)"
+			}
+		}
+		values := append([]any{sheetLabel(sd.Old), sheetLabel(sd.New), state}, counts(sd.Summary)...)
+		add(styleKey{}, append(values, sheets)...)
 	}
 	s := res.Summary
 	add(bold, append([]any{"합계", "",
@@ -104,8 +215,26 @@ func (w *writer) writeSummary(names namer) error {
 
 	section("시트·열 변화")
 	none := true
+	// 추가·삭제 시트는 행이 있으면 시트 항목이 없으므로 시트 목록에서 직접 적는다.
+	whole := func(sd *diff.SheetDiff) bool { return sd.Old == nil || sd.New == nil }
+	for _, p := range w.sheets {
+		sd := p.sd
+		if !whole(sd) {
+			continue
+		}
+		sh, verb := sd.New, "추가"
+		if sh == nil {
+			sh, verb = sd.Old, "삭제"
+		}
+		text := fmt.Sprintf("시트 '%s' %s (%d개 행)", sh.Name, verb, len(sd.Rows))
+		if sh.Hidden {
+			text += " [시트(숨김)]"
+		}
+		add(styleKey{}, sh.Name, text)
+		none = false
+	}
 	for _, it := range w.src.Items {
-		if it.Kind == describe.KindStructure && it.SheetIndex >= 0 {
+		if it.Kind == describe.KindStructure && it.SheetIndex >= 0 && !whole(w.sheets[it.SheetIndex].sd) {
 			add(styleKey{}, it.Sheet, it.Text)
 			none = false
 		}
@@ -135,12 +264,6 @@ func (w *writer) writeSummary(names namer) error {
 		}
 	}
 
-	section("색 범례")
-	for _, l := range legend {
-		num := len(rows) + 1
-		rows = append(rows, []any{w.text(name, 1, num, l.name, l.k), w.text(name, 2, num, l.text, styleKey{})})
-	}
-
 	section("비교 범위")
 	for _, line := range scope {
 		add(styleKey{}, line)
@@ -148,6 +271,9 @@ func (w *writer) writeSummary(names namer) error {
 
 	section("Excel 한계로 분할·축약한 내용")
 	notes := w.notes
+	if w.plain > 0 {
+		notes = append(notes, fmt.Sprintf("변경 칸이 많아(%d개 초과) 변경표시 시트의 나머지 %d칸은 취소선·굵게 없이 '이전 → 최신' 글자만 적었습니다", richMax, w.plain))
+	}
 	if len(rows)+len(notes)+2 > maxRows {
 		notes = append(notes, "요약이 행 한도를 넘어 '요약2' 이후 시트에 이어집니다")
 	}
@@ -182,6 +308,13 @@ func (w *writer) writeSummary(names namer) error {
 			}
 			if err := setRow(sw, i+1, values); err != nil {
 				return err
+			}
+		}
+		for _, l := range links {
+			if l.row > start && l.row <= start+maxRows {
+				if err := w.link(name, l.col, l.row-start, l.sheet, 1, 1); err != nil {
+					return err
+				}
 			}
 		}
 		if err := sw.Flush(); err != nil {

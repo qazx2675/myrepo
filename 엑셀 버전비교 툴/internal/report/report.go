@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/xuri/excelize/v2"
@@ -96,8 +97,12 @@ type writer struct {
 	styles map[styleKey]int
 	err    error // 서식 생성 오류
 
-	sheets []*sheetPlan
-	logs   []string // 변경내역 시트 이름
+	sheets  []*sheetPlan
+	logs    []string // 변경내역 시트 이름
+	itemRow []int    // 항목 첨자 -> 변경내역 전체에서 첫 행의 순번(0부터)
+	runs    []excelize.RichTextRun
+	rich    int // 서식 있는 글자로 쓴 변경 칸 수
+	plain   int // richMax 를 넘어 서식 없이 쓴 변경 칸 수
 
 	progress     func(done, total int)
 	done, total  int
@@ -124,22 +129,12 @@ func (w *writer) step() {
 }
 
 func (w *writer) build() error {
-	rows := len(w.src.Items)
-	for i := range w.src.Result.Sheets {
-		sd := &w.src.Result.Sheets[i]
-		rows += len(sd.Rows)
-		if sd.Old != nil {
-			rows += len(sd.Old.Rows)
-		}
-		if sd.New != nil {
-			rows += len(sd.New.Rows)
-		}
-	}
-	w.total = max(rows, 1)
-	w.report(0)
-
-	// 시트를 보이는 순서대로 먼저 만든다. 요약은 분할·축약 내용을 모두 안 뒤에 쓴다.
+	// 시트를 보이는 순서대로 먼저 만든다: 요약, 변경표시, 변경내역, 비교·Before·After.
+	// 요약은 분할·축약 내용을 모두 안 뒤에 쓴다.
 	if err := w.f.SetSheetName("Sheet1", summaryName); err != nil {
+		return err
+	}
+	if err := w.f.SetDocProps(&excelize.DocProperties{Creator: "엑셀 버전비교 툴", Title: "엑셀 버전비교 결과"}); err != nil {
 		return err
 	}
 	names := newNamer(summaryName, logName)
@@ -158,9 +153,32 @@ func (w *writer) build() error {
 	for i := range w.src.Result.Sheets {
 		w.sheets = append(w.sheets, w.plan(&w.src.Result.Sheets[i], names))
 	}
-	all := w.logs
+	w.itemLinks()
+
+	rows := len(logRows)
 	for _, p := range w.sheets {
-		all = append(all[:len(all):len(all)], p.names()...)
+		if !p.changed {
+			continue
+		}
+		sd := p.sd
+		rows += 2 * len(sd.Rows) // 변경표시, 비교
+		if sd.Old != nil {
+			rows += len(sd.Old.Rows)
+		}
+		if sd.New != nil {
+			rows += len(sd.New.Rows)
+		}
+	}
+	w.total = max(rows, 1)
+	w.report(0)
+
+	var all []string
+	for _, p := range w.sheets {
+		all = append(all, p.marked...)
+	}
+	all = append(all, w.logs...)
+	for _, p := range w.sheets {
+		all = append(all, p.names()...)
 	}
 	for _, name := range all {
 		if _, err := w.f.NewSheet(name); err != nil {
@@ -168,6 +186,11 @@ func (w *writer) build() error {
 		}
 	}
 
+	for _, p := range w.sheets {
+		if err := w.writeMarkedSheets(p); err != nil {
+			return fmt.Errorf("시트 '%s': %w", p.sd.Name(), err)
+		}
+	}
 	if err := w.writeLog(logRows); err != nil {
 		return err
 	}
@@ -180,6 +203,34 @@ func (w *writer) build() error {
 		return err
 	}
 	return w.err
+}
+
+// itemLinks 는 변경표시 시트의 행·칸에서 변경내역 항목으로 가는 표를 채운다.
+func (w *writer) itemLinks() {
+	for i := range w.src.Items {
+		it := &w.src.Items[i]
+		if it.SheetIndex < 0 || !w.sheets[it.SheetIndex].changed {
+			continue
+		}
+		p := w.sheets[it.SheetIndex]
+		for _, r := range it.Rows() {
+			if p.rowItem[r] == 0 {
+				p.rowItem[r] = int32(i + 1)
+			}
+		}
+		for _, c := range it.Changes() {
+			if p.changeItem[c] == 0 {
+				p.changeItem[c] = int32(i + 1)
+			}
+		}
+	}
+}
+
+// logAt 은 항목 첨자 i 의 첫 변경내역 행 위치이다.
+func (w *writer) logAt(i int) (sheet string, row int) {
+	per := maxRows - 1
+	n := w.itemRow[i]
+	return w.logs[n/per], n%per + 2
 }
 
 // stream 은 틀 고정과 열 너비를 설정한 스트림을 연다. 둘 다 첫 행보다 먼저 써야 한다.
@@ -218,10 +269,32 @@ func (w *writer) stream(name string, freezeRows, freezeCols int, widths []float6
 	return sw, nil
 }
 
-func setRow(sw *excelize.StreamWriter, row int, values []any) error {
+func setRow(sw *excelize.StreamWriter, row int, values []any, opts ...excelize.RowOpts) error {
 	cell, err := excelize.CoordinatesToCellName(1, row)
 	if err != nil {
 		return err
 	}
-	return sw.SetRow(cell, values)
+	return sw.SetRow(cell, values, opts...)
+}
+
+// location 은 내부 하이퍼링크 대상 "'시트'!A1" 이다.
+func location(sheet string, col, row int) (string, error) {
+	cell, err := excelize.CoordinatesToCellName(col, row)
+	if err != nil {
+		return "", err
+	}
+	return "'" + strings.ReplaceAll(sheet, "'", "''") + "'!" + cell, nil
+}
+
+// link 는 내부 하이퍼링크를 단다. 스트림으로 쓰는 중인 시트에도 쓸 수 있다.
+func (w *writer) link(sheet string, col, row int, target string, targetCol, targetRow int) error {
+	at, err := excelize.CoordinatesToCellName(col, row)
+	if err != nil {
+		return err
+	}
+	loc, err := location(target, targetCol, targetRow)
+	if err != nil {
+		return err
+	}
+	return w.f.SetCellHyperLink(sheet, at, loc, "Location")
 }

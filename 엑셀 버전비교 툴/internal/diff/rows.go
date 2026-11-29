@@ -35,6 +35,7 @@ type side struct {
 	sig   []int32  // vec 가 같으면 같은 번호. 0 은 짝지은 열에 값이 없음
 	mate  []int    // 짝의 첨자, -1 은 없음
 	fixed []bool   // 키 열 때문에 자동 정렬에서 제외
+	head  int      // 머리글 행 첨자(행이 없으면 0)
 }
 
 func (s *side) free(i int) bool { return s.mate[i] < 0 && !s.fixed[i] }
@@ -62,7 +63,7 @@ func newAligner(oldRows, newRows []reader.Row, cols []ColPair, in interner) *ali
 	var buf []byte
 	build := func(rows []reader.Row, at map[int]int32) side {
 		s := side{rows: rows, vec: make([][]term, len(rows)), sig: make([]int32, len(rows)),
-			mate: make([]int, len(rows)), fixed: make([]bool, len(rows))}
+			mate: make([]int, len(rows)), fixed: make([]bool, len(rows)), head: max(HeaderIndex(rows), 0)}
 		for i := range rows {
 			s.mate[i] = -1
 			v := make([]term, 0, len(rows[i].Cells))
@@ -676,15 +677,28 @@ func (a *aligner) apart(ids []ident, o, n int, sim float64) bool {
 	return same == 0 && apart > 0
 }
 
-// titles 는 o, n 이 여러 열짜리 표에서 같은 열에 칸 하나만 있는 행(병합 제목, 구분 줄)인지
+// titles 는 o, n 이 두 파일 모두 머리글 행보다 위에서 같은 열에 칸 하나만 있는 행(병합 제목)인지
 // 알려준다. 이런 칸은 식별 열에 있어도 식별 값이 아니므로 내용이 바뀌면 수정이다.
+// 머리글 행 아래의 칸 하나짜리 행은 식별 열의 값이면 식별 값으로 본다.
 func (a *aligner) titles(o, n int) bool {
 	x, y := a.old.vec[o], a.new.vec[n]
-	if len(x) != 1 || len(y) != 1 || x[0].col != y[0].col {
-		return false
+	return o < a.old.head && n < a.new.head && len(x) == 1 && len(y) == 1 && x[0].col == y[0].col
+}
+
+// HeaderIndex 는 머리글로 보는 행의 첨자이다. 처음 10개 행 중 칸이 충분히 채워진 첫 행이며
+// (한 칸짜리 제목 행은 건너뜀) 행이 없으면 -1 이다.
+func HeaderIndex(rows []reader.Row) int {
+	top := rows[:min(10, len(rows))]
+	widest := 0
+	for i := range top {
+		widest = max(widest, len(top[i].Cells))
 	}
-	wide := func(row []term) bool { return len(row) > 1 }
-	return slices.ContainsFunc(a.old.vec, wide) && slices.ContainsFunc(a.new.vec, wide)
+	for i := range top {
+		if len(top[i].Cells) >= max(min(2, widest), (widest+1)/2) {
+			return i
+		}
+	}
+	return -1
 }
 
 // result 는 좌우 배치 순서의 행 짝 목록을 만든다.

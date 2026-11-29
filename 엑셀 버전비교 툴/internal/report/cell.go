@@ -20,6 +20,8 @@ var (
 )
 
 const (
+	fontFamily = "맑은 고딕"
+	fontSize   = 11
 	cutMark    = "…(잘림)"
 	cutListMax = 20 // 요약에 위치를 적는 축약 셀 수
 )
@@ -111,8 +113,8 @@ const (
 var fillColors = [...]string{"", "FFF2A8", "C6EFCE", "FFC7CE", "BDD7EE", "F4B183", "D9D9D9", "808080"}
 
 type styleKey struct {
-	fill                     fill
-	hidden, bold, wrap, link bool
+	fill                             fill
+	hidden, bold, wrap, link, strike bool
 }
 
 func (w *writer) style(k styleKey) int {
@@ -126,14 +128,14 @@ func (w *writer) style(k styleKey) int {
 	if k.fill != fillNone {
 		s.Fill = excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{fillColors[k.fill]}}
 	}
-	font := excelize.Font{Family: "맑은 고딕", Size: 11, Bold: k.bold, Italic: k.hidden}
+	font := excelize.Font{Family: fontFamily, Size: fontSize, Bold: k.bold, Italic: k.hidden, Strike: k.strike}
 	if k.hidden {
 		font.Color = "6B6B6B"
 	}
 	if k.link {
 		font.Color, font.Underline = "0563C1", "single"
 	}
-	if k.bold || k.hidden || k.link {
+	if k.bold || k.hidden || k.link || k.strike {
 		s.Font = &font
 	}
 	if k.wrap {

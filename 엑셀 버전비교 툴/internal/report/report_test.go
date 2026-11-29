@@ -228,9 +228,15 @@ func TestSpecial(t *testing.T) {
 
 	list := f.GetSheetList()
 	t.Log(strings.Join(list, " / "))
-	// 요약, 변경내역, 짝 5개×3, 추가·삭제 시트×2
-	if len(list) != 2+5*3+2*2 || list[0] != "요약" || list[1] != "변경내역" {
+	// 요약, 변경내역, 짝 5개×4(변경표시·비교·Before·After), 추가·삭제 시트×3
+	// 순서: 요약, 모든 변경표시, 변경내역, 비교·Before·After
+	if len(list) != 2+5*4+2*3 || list[0] != "요약" || list[1] != "요약_변경표시" || list[8] != "변경내역" || list[9] != "요약_비교" {
 		t.Fatal("시트 목록", len(list), list)
+	}
+	for _, n := range list[1:8] {
+		if !strings.HasSuffix(n, markSuffix) {
+			t.Error("변경표시 시트 순서", n)
+		}
 	}
 	seen := map[string]bool{}
 	for _, n := range list {
@@ -239,7 +245,7 @@ func TestSpecial(t *testing.T) {
 		}
 		seen[fold(n)] = true
 	}
-	for _, n := range []string{"요약_비교", "요약_Before", "요약_After", "O'Brien & <x>_비교", "삭제됨_Before", "추가됨_After"} {
+	for _, n := range []string{"요약_비교", "요약_Before", "요약_After", "O'Brien & <x>_비교", "삭제됨_Before", "추가됨_After", "추가됨_변경표시", "삭제됨_변경표시"} {
 		if !seen[fold(n)] {
 			t.Error("시트 없음", n)
 		}
@@ -305,22 +311,29 @@ func TestSpecial(t *testing.T) {
 	if strings.Join(rows[0], "|") != strings.Join(logHeader, "|") || len(rows) != out.Items+1 {
 		t.Error("변경내역", len(rows), rows[0])
 	}
-	if s, cell := linkOf(t, f, "'10' → '11'"); s != c || value(t, f, s, cell) != "11" {
+	// 바로가기는 변경표시 시트로 간다. A 상태 | B 이전 행 | C 최신 행 | D~G 원본 A~D
+	m := "요약_변경표시"
+	if s, cell := linkOf(t, f, "'10' → '11'"); s != m || cell != "F3" {
 		t.Error("수정 링크", s, cell)
 	}
-	if s, cell := linkOf(t, f, "3행 삭제"); s != c || !strings.HasPrefix(cell, "B") || value(t, f, s, cell) != "a2" {
+	want(t, f, m, "F3", "10 → 11", fillModified)
+	want(t, f, m, "A3", "수정", fillModified)
+	want(t, f, m, "B3", "2 (숨김)", fillModified)
+	want(t, f, m, "D3", "a1", fillNone)
+	want(t, f, m, "E3", "=SUM(A1)", fillNone)
+	if s, cell := linkOf(t, f, "3행 삭제"); s != m || !strings.HasPrefix(cell, "D") || value(t, f, s, cell) != "a2" {
 		t.Error("삭제 링크", s, cell)
 	} else {
 		row := cell[1:]
-		want(t, f, c, "A"+row, "3", fillDeleted)
-		want(t, f, c, "E"+row, "지울 행", fillDeleted)
-		want(t, f, c, "G"+row, "", fillNone)
-		want(t, f, c, "H"+row, "", fillNone)
+		want(t, f, m, "A"+row, "삭제", fillDeleted)
+		want(t, f, m, "B"+row, "3", fillDeleted)
+		want(t, f, m, "C"+row, "", fillDeleted)
+		want(t, f, m, "G"+row, "지울 행", fillDeleted)
 	}
-	if s, cell := linkOf(t, f, "이동"); s != c || !strings.HasPrefix(cell, "G") || color(t, f, s, cell) != fillColors[fillMoved] {
+	if s, cell := linkOf(t, f, "이동"); s != m || !strings.HasPrefix(cell, "A") || value(t, f, s, cell) != "이동" || color(t, f, s, cell) != fillColors[fillMoved] {
 		t.Error("이동 링크", s, cell)
 	}
-	if s, cell := linkOf(t, f, "시트 '삭제됨' 삭제"); s != "삭제됨_비교" {
+	if s, cell := linkOf(t, f, "시트 '삭제됨' 삭제"); s != "삭제됨_변경표시" || cell != "D2" {
 		t.Error("시트 링크", s, cell)
 	}
 	filter := false
@@ -394,6 +407,15 @@ func TestEdgeAndNoOverwrite(t *testing.T) {
 	if v := value(t, f, s, "L3"); !strings.HasPrefix(v, "⟨U+0001⟩") || !strings.HasSuffix(v, cutMark) || length(v) > describe.Limit {
 		t.Error("축약", length(v))
 	}
+	// 변경표시: D~H 가 원본 A~E
+	m := "a_b_c_변경표시"
+	want(t, f, m, "E2", "1.00 (실제값 1.001) → 1.00 (실제값 1.002)", fillModified)
+	want(t, f, m, "F2", "값 확인 불가 → 3", fillUnknown)
+	want(t, f, m, "H2", "(실제값 5) → (실제값 6)", fillModified)
+	want(t, f, m, "A2", "수정", fillModified)
+	if v := value(t, f, m, "G2"); !strings.HasPrefix(v, "x → ⟨U+0001⟩") || !strings.HasSuffix(v, "전체 값은 변경내역 1번") || length(v) > describe.Limit {
+		t.Error("변경표시 축약", length(v))
+	}
 	// 변경내역은 자르지 않고 나눈다
 	rows, err := f.GetRows(logName)
 	must(t, err)
@@ -451,7 +473,7 @@ func TestLimits(t *testing.T) {
 	list := strings.Join(f.GetSheetList(), ",")
 	t.Log(list, out.Items)
 	// 13행 / 4행 = 4조각, 열 5 / 3 = 2조각
-	for _, s := range []string{"S_비교", "S_비교8", "변경내역2", "요약2"} {
+	for _, s := range []string{"S_비교", "S_비교8", "변경내역2", "요약2", "S_변경표시", "S_변경표시3"} {
 		if !strings.Contains(list, s) {
 			t.Error("분할 시트 없음", s)
 		}
@@ -479,7 +501,11 @@ func TestLimits(t *testing.T) {
 	want(t, f, "S_비교8", "E2", "최신 행", fillHeader)
 	want(t, f, "S_비교8", "E3", "13", fillAdded)
 	want(t, f, "S_비교8", "G3", "5", fillAdded)
-	for _, s := range []string{"행 한도를 넘어", "열 한도를 넘어", "하이퍼링크 한도", "변경내역이 시트당"} {
+	// 변경표시: 행 조각 3(5행씩). 마지막 추가 행(13행)은 셋째 조각의 4행
+	want(t, f, "S_변경표시3", "A4", "추가", fillAdded)
+	want(t, f, "S_변경표시3", "C4", "13", fillAdded)
+	want(t, f, "S_변경표시3", "D4", "추가1", fillAdded)
+	for _, s := range []string{"행 한도를 넘어", "열 한도를 넘어", "하이퍼링크 한도", "변경내역이 시트당", "변경표시 시트가 행 한도", "상태 칸에는 바로가기를"} {
 		if !strings.Contains(summary, s) {
 			t.Errorf("요약에 %q 없음\n%s", s, summary)
 		}

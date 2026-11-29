@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"excel-diff/internal/reader"
@@ -58,6 +59,31 @@ func TestRenamedOrRewrittenColumnStays(t *testing.T) {
 		}
 		if s := res.Summary; s.ColsAdded != 0 || s.ColsDeleted != 0 {
 			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
+// 머리글 행 아래에서 식별 열 칸만 있는 행이 다른 ID 로 바뀌면 삭제 + 추가이고,
+// 식별 열이 아닌 열의 구분 줄은 내용이 바뀌면 수정이다.
+func TestSingleCellRowBelowHeader(t *testing.T) {
+	for _, c := range []struct {
+		name                     string
+		col                      int
+		added, deleted, modified int
+	}{{"ID만 있는 행", 0, 1, 1, 0}, {"구분 줄", 1, 0, 0, 1}} {
+		book := func(v string) *reader.Workbook {
+			rows := replaceRows("목록", "랙번호", "R")
+			row := make([]string, 4)
+			row[c.col] = v
+			return replaceBook(slices.Insert(rows, 30, row))
+		}
+		old, new := book("S-900"), book("S-901")
+		res, err := Compare(old, new, DefaultPairs(old, new), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := res.Summary; s.RowsAdded != c.added || s.RowsDeleted != c.deleted || s.RowsModified != c.modified {
+			t.Errorf("%s: %+v", c.name, s)
 		}
 	}
 }

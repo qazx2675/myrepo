@@ -48,6 +48,37 @@ func values(ch diff.CellChange) (before, after string, n note) {
 	return value(o, n.oldKey), value(c, n.newKey), n
 }
 
+// Marked 는 변경 표시 칸에 "이전 → 최신" 으로 쓰는 두 문자열이다. 빈 값은 "(빈 값)",
+// 확인 불가는 "값 확인 불가" 이고, 화면 표시가 같거나 비어 있으면 실제값을 병기한다.
+// 공백·줄바꿈만 다르면 보이지 않는 문자를 설명과 같은 기호로 바꾼다.
+func Marked(ch diff.CellChange) (before, after string) {
+	_, _, n := values(ch)
+	show := func(c *reader.Cell, key bool) string {
+		switch {
+		case c == nil:
+			return emptyText
+		case c.Unknown:
+			return unknownText
+		}
+		s := c.Display
+		if n.spaces {
+			s = visible(s, true)
+		}
+		if key {
+			k := c.Key
+			if n.spaces {
+				k = visible(k, true)
+			}
+			if s == "" {
+				return "(실제값 " + k + ")"
+			}
+			s += " (실제값 " + k + ")"
+		}
+		return s
+	}
+	return show(ch.Old, n.oldKey), show(ch.New, n.newKey)
+}
+
 // phrase 는 설명의 "'전' → '후' [종류]" 부분이다.
 func phrase(ch diff.CellChange, n note) string {
 	o, c := ch.Old, ch.New

@@ -19,7 +19,15 @@ const (
 
 // sheetPlan 은 시트 짝 하나의 결과 시트 이름과 바로가기에 쓰는 위치 표이다.
 type sheetPlan struct {
-	sd            *diff.SheetDiff
+	sd      *diff.SheetDiff
+	changed bool // 내용이 바뀌어 결과 시트를 만든다. false 면 아래 시트 이름이 모두 없다
+
+	// 변경표시 시트. 열 조각 c, 행 조각 r 의 이름은 marked[c*markRowParts+r]
+	marked                                 []string
+	markRowParts, markPerRows, markPerCols int
+	rowItem                                []int32 // 행 첨자 -> 변경내역 항목 첨자+1 (0 은 없음)
+	changeItem                             []int32 // 변경 첨자 -> 변경내역 항목 첨자+1
+
 	compare       []string // 열 조각 c, 행 조각 r 의 이름은 compare[c*rowParts+r]
 	before, after string   // 그쪽 시트가 없으면 ""
 	rowParts      int
@@ -41,8 +49,47 @@ func (p *sheetPlan) names() []string {
 	return out
 }
 
+// contentChanged 는 시트 내용(행·열·셀)에 변경이 있는지 알려준다. 시트 이름 변경은 보지 않는다.
+func contentChanged(sd *diff.SheetDiff) bool {
+	if len(sd.Changes) > 0 {
+		return true
+	}
+	for _, r := range sd.Rows {
+		if r.Status != diff.StatusSame {
+			return true
+		}
+	}
+	for _, c := range sd.Cols {
+		if c.Status != diff.StatusSame {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *writer) plan(sd *diff.SheetDiff, names namer) *sheetPlan {
-	p := &sheetPlan{sd: sd, perRows: maxRows - headerRows, perCols: (maxCols - 3) / 2}
+	p := &sheetPlan{sd: sd, changed: contentChanged(sd), perRows: maxRows - headerRows, perCols: (maxCols - 3) / 2,
+		markPerRows: maxRows - 1, markPerCols: maxCols - markFixed}
+	if !p.changed {
+		return p
+	}
+	p.markRowParts = max(1, (len(sd.Rows)+p.markPerRows-1)/p.markPerRows)
+	markColParts := max(1, (len(sd.Cols)+p.markPerCols-1)/p.markPerCols)
+	for i := range markColParts * p.markRowParts {
+		suffix := markSuffix
+		if i > 0 {
+			suffix += fmt.Sprint(i + 1)
+		}
+		p.marked = append(p.marked, names.name(sd.Name(), suffix))
+	}
+	if p.markRowParts > 1 {
+		w.notes = append(w.notes, fmt.Sprintf("시트 '%s': 변경표시 시트가 행 한도를 넘어 %d행 단위로 나눴습니다", sd.Name(), p.markPerRows))
+	}
+	if markColParts > 1 {
+		w.notes = append(w.notes, fmt.Sprintf("시트 '%s': 변경표시 시트가 열 한도를 넘어 열 %d개 단위로 나눴습니다", sd.Name(), p.markPerCols))
+	}
+	p.rowItem, p.changeItem = make([]int32, len(sd.Rows)), make([]int32, len(sd.Changes))
+
 	p.rowParts = max(1, (len(sd.Rows)+p.perRows-1)/p.perRows)
 	colParts := max(1, (len(sd.Cols)+p.perCols-1)/p.perCols)
 	for i := range colParts * p.rowParts {
@@ -194,6 +241,9 @@ func (d *rowData) load(p *sheetPlan, r int) {
 }
 
 func (w *writer) writeSheets(p *sheetPlan) error {
+	if !p.changed {
+		return nil
+	}
 	for i, name := range p.compare {
 		c0 := i / p.rowParts * p.perCols
 		r0 := i % p.rowParts * p.perRows
