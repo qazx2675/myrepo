@@ -12,7 +12,6 @@ V2(`VMsetup` + `vm-param-check`)의 스크립트·도구마다 흐름도 SVG 를
 
 | 파일 | 명령 | 설명 |
 |---|---|---|
-| [`setup.svg`](setup.svg) | `bash setup.sh [도구…]` · `-l` · `-c` · `--os6` | OS8 오프라인 빌드(`GOPROXY=off`, `-mod=vendor`) / OS6 는 `bin_os6/*.gz` 설치 |
 | [`passwd_update.svg`](passwd_update.svg) | `./passwd_update.sh [-esxi] [-id] · -list` | vCenter·ESXi 비밀번호를 `secret/` 에 암호화 저장 |
 | [`vswitch_pgname.svg`](vswitch_pgname.svg) | `vswitch_pgname.sh <vswitch_user.txt>` | 포트그룹 칸의 IP → `<폴더명>-cae-a-b-c-0` (원본 `.bak`) |
 
@@ -38,7 +37,6 @@ V2(`VMsetup` + `vm-param-check`)의 스크립트·도구마다 흐름도 SVG 를
 | [`vm_param_check.svg`](vm_param_check.svg) | `vm-param-check` | 기대값(옵션·스펙·제외 키) → 2단계 조회 → 항목별 체크 → CSV |
 | [`vm_param_check_fix.svg`](vm_param_check_fix.svg) | `vm-param-check -fix` | 교정 계획 → 게이트 → dry-run → y/N → 적용 → 재검증 |
 | [`update_deploy.svg`](update_deploy.svg) | `update_deploy.sh [-n]` | 인터넷 서버 — standalone 브랜치로 제자리 갱신, 사용자 파일 보존 |
-| [`update_package.svg`](update_package.svg) | `make_update_package.sh` → `update.sh [-n]` | 폐쇄망 — 체크섬·`-demo` 확인 후 바뀐 파일만 교체 |
 
 ## 고칠 때
 

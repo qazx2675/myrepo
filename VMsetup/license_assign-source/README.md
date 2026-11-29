@@ -11,15 +11,11 @@
 ⚠️ **주의사항 (Disclaimer)**
 본 로그 분석 관련 스크립트 및 툴은 100% 신뢰하기보다는 참고용(보조 도구)으로 사용하는 것을 권장합니다. 설정 변경 스크립트의 경우, 설정 변경 후 무작위로 서버 몇 대를 골라 실제로 변경되었는지 직접 확인하는 절차가 반드시 필요합니다.
 
-## 1. 빌드 방법
+## 1. 설치 방법
 
 `vendor/`를 포함하고 있어 폐쇄망에서도 오프라인 빌드가 됩니다(`license` 패키지 포함).
 
-```bash
-cd "myrepo/.claude/VM/VM_setup/license_assign-source"
-bash setup.sh
-# 빌드 완료: .../license_assign-source/license_assign
-```
+실행파일 `license_assign` 이 이 폴더에 함께 들어 있어 빌드 없이 씁니다(linux/amd64 정적 빌드). 실행 권한이 없으면 `chmod +x license_assign`.
 
 ## 2. 사용 방법
 
@@ -93,7 +89,6 @@ license_assign-source/
 ├── README.md        # 이 문서
 ├── main.go          # 라이선스 평가판 탐지 + 대화형 할당 로직 전체
 ├── go.mod / go.sum    # Go 모듈 정의 파일
-├── setup.sh         # vendor 패키지로 폐쇄망에서도 빌드하는 스크립트
-├── license_assign   # setup.sh로 빌드된 실행 바이너리
+├── license_assign   # 빌드된 실행 바이너리 (저장소에 포함)
 └── vendor/          # 빌드에 필요한 Go 의존성 패키지 모음 (서드파티, 문서화 대상 제외)
 ```

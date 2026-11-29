@@ -19,7 +19,7 @@ vCenter에 있는 VM들이 고성능(High Performance) 설정 기준(CPU/메모�
 ### 필요 환경
 
 - Go 1.21 이상 (Rocky Linux에서 Go 1.26.5 기준으로 빌드·검증 완료)
-- **인터넷 불필요** — 의존성(`github.com/vmware/govmomi` 등)은 `V2/govendor/govmomi-0.39.0`에 있고 `setup.sh`가 `vendor`로 링크합니다. V2 폴더를 통째로 옮기면 폐쇄망에서도 바로 빌드됩니다. (폴더명 자동매칭 기능도 기존에 이미 vendor에 있던 `property` 패키지만 추가로 쓰므로, `vendor/`를 새로 채울 필요가 없습니다.)
+- **빌드 불필요** — 실행파일 `vm-param-check` 가 이 폴더에 함께 들어 있습니다(linux/amd64 정적 빌드). 의존성 원본은 `V2/govendor/govmomi-0.39.0`.
 - vCenter 접속 계정 (Reconfigure 권한 필요 — `-fix`로 실제 설정을 바꾸려면)
 
 ### 다운로드
@@ -40,10 +40,9 @@ tar czf vm-param-check.tar.gz ".claude/VM/vm-param-check-usability-improvement/v
 ### 빌드 (인터넷 여부와 무관 — vendor/ 포함되어 있음)
 
 ```bash
-cd ".claude/VM/vm-param-check-usability-improvement/vm-param-check"
-bash setup.sh
+chmod +x vm-param-check   # 실행 권한이 없을 때만
 ```
-`setup.sh` 스크립트를 실행하면 내부적으로 `-mod=vendor` 플래그를 사용하여 인터넷에서 새로 받지 않고 `vendor/` 안의 소스만 그대로 씁니다.
+빌드는 필요 없습니다.
 
 의존성을 최신화하고 싶을 때만(인터넷 되는 환경에서):
 ```bash
@@ -56,17 +55,7 @@ go build -o vm-param-check .
 인터넷이 되는 환경에서 이 폴더를 통째로 압축해서 그대로 옮기면 됩니다 — `go.mod`/`go.sum`/`vendor/`가 전부 포함되어 있어서 부분 복사 없이 폴더 전체를 옮기는 게 핵심입니다.
 
 ```bash
-# 1) 인터넷 되는 곳에서
-cd myrepo
-tar czf vm-param-check.tar.gz ".claude/VM/vm-param-check-usability-improvement/vm-param-check"
-
-# 2) USB/scp 등으로 폐쇄망 서버로 파일 복사
-scp vm-param-check.tar.gz user@폐쇄망서버:/path/to/dest/
-
-# 3) 폐쇄망 서버에서 압축 해제 후 빌드
-tar xzf vm-param-check.tar.gz
-cd ".claude/VM/vm-param-check-usability-improvement/vm-param-check"
-bash setup.sh
+chmod +x vm-param-check   # 실행 권한이 없을 때만
 ```
 
 이 3단계만 하면 폐쇄망에서 인터넷 연결 없이 바로 빌드·실행됩니다. Go 자체가 안 깔려 있으면 Go 배포 바이너리(예: `go1.26.5.linux-amd64.tar.gz`)를 미리 받아서 `/usr/local/go`에 풀고 `PATH`에 `/usr/local/go/bin`을 추가하면 됩니다(이 단계도 인터넷 불필요, tar.gz 파일만 있으면 됨).
@@ -463,7 +452,6 @@ vm-param-check/
 ├── demo.go            # -demo 모드 (합성 VM 3대로 동작 확인)
 ├── scaletest.go       # -scale 모드 (합성 VM N대로 대량 환경 시뮬레이션)
 ├── go.mod / go.sum      # Go 모듈 정의 파일
-├── setup.sh           # vendor 패키지로 폐쇄망에서도 빌드하는 스크립트
 ├── folder_setup.sh    # 스펙 디렉터리/틀을 대화형으로 생성하는 보조 스크립트
 ├── 01.vm_setting_check_insert.sh  # 체크+교정 실행을 변수 설정만으로 감싸주는 보조 스크립트
 ├── real_test.sh / scale_test.sh  # 실 vCenter/스케일 테스트용 실행 스크립트

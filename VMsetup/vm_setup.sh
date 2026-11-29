@@ -174,13 +174,12 @@ while :; do
   warn "인프라 값은 비어 있지 않아야 하고 공백을 포함할 수 없습니다."
 done
 
-# ---------- 필요한 실행파일 (없으면 vendor 로 오프라인 빌드) ----------
-# V2 의 setup.sh 로 만든다 — OS6 이면 빌드 대신 bin_os6/ 의 실행파일을 제자리에 복사한다.
+# ---------- 필요한 실행파일 (저장소에 빌드돼 들어 있다) ----------
 ensure_bin() {
   local bin="$1" name="$2"
   [ -x "$bin" ] && return 0
-  info "$(basename "$bin") 실행파일이 없어 준비합니다 (setup.sh $name)..."
-  bash "$HERE/../setup.sh" "$name" >/dev/null || die "준비 실패: $name — bash $HERE/../setup.sh $name 로 확인하세요"
+  [ -f "$bin" ] && die "$name 에 실행 권한이 없습니다: chmod +x $bin"
+  die "$name 실행파일이 없습니다: $bin — 저장소의 같은 경로에서 복사하세요"
 }
 ensure_bin "$CHECK_BIN" vm-param-check
 for t in main_conn vm_create vswitch_setting affinity_setting lpage_setting pci_passthrough nic_assign mac_info power_setting license_assign; do

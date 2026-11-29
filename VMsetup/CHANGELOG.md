@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-11-29 — 실행파일을 압축 없이 소스 폴더에 포함, 빌드 스크립트 삭제
+
+- **실행파일**: 13개(`VMsetup/*-source/<도구>` 12개, `vm-param-check`)를 현재 소스로 다시 빌드(Go 1.26.5, linux/amd64 정적)해 압축 없이 커밋. `bin_os6/`·`bin_os8/`(*.gz) 삭제 — **OS6 용 실행파일은 더 이상 제공하지 않음**.
+- **삭제**: 루트·도구별 `setup.sh`, `build_os6.sh`, `make_update_package.sh`, `docs/svg/setup.svg`·`update_package.svg`. `govendor/` 와 `license_assign-source/vendor/` 는 유지.
+- **스크립트**: `vm_setup.sh`, `01.vm_setting_check_insert.sh`, `folder_setup.sh` 의 자동 빌드를 "실행파일이 없으면 오류 안내 후 중단"으로 바꿈.
+- **CI·문서**: 워크플로는 `govendor` 를 직접 링크해 빌드. README·ARCHITECTURE·PR_CHECKLIST·`UPDATE_PCI_PASSTHROUGH.md` 갱신. 일부 흐름도 SVG 의 빌드 문구는 아직 갱신하지 않음.
+
+---
+
 ## 2026-11-02 — pci_passthrough: vCenter 클러스터에서 `QueryConfigTarget 실패: ... parameter was not correct: host` 대응
 
 - **증상**: 회사 vCenter(클러스터 `Task_Maintenance` 안 호스트)에서 `pci_passthrough -ev01Pci mellanox -vcTargetIP <vCenter>` 가 `BMev01 실패: 0000:06:00.0 QueryConfigTarget 실패: ServerFaultCode: A specified parameter was not correct: host` 로 멈춤. 같은 명령을 ESXi 직접 접속(`-vcTargetIP <ESXi IP> -id root`)으로 하면 연결·부팅 정상, vSphere Client 의 PCI 디바이스 추가도 정상 → vCenter 가 VM EnvironmentBrowser 의 호스트 지정 조회만 거부.

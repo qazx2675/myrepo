@@ -12,16 +12,15 @@
 ```bash
 # 1) 저장소를 받고 실제 도구 폴더로 이동 (인터넷 필요, 딱 이번 한 번만)
 git clone https://github.com/qazx2675/myrepo.git myrepo
-cd "myrepo/.claude/VM/vm-param-check-usability-improvement/vm-param-check"
+cd "myrepo/.claude/VM/V2/vm-param-check-usability-improvement/vm-param-check"
 
-# 2) 빌드 (인터넷 불필요 — vendor/에 의존성이 전부 포함되어 있음)
-bash setup.sh
+# 2) 실행파일이 들어 있으므로 빌드하지 않는다
 
 # 3) 실제 인프라 없이 동작만 먼저 확인 (아무것도 안 건드림)
 ./vm-param-check -demo
 ```
 
-여기까지 되면 빌드는 끝났습니다. 이제 실제 vCenter를 체크하려면 다음과 같이 합니다.
+여기까지 되면 준비는 끝났습니다. 이제 실제 vCenter를 체크하려면 다음과 같이 합니다.
 
 ```bash
 # 4) vCenter 인증 정보
@@ -73,19 +72,18 @@ mkdir -p ./SPEC_DIR
   --out=result.csv
 ```
 
-**폐쇄망(오프라인) 서버에 옮겨서 쓰려면** 1~2번 대신, 인터넷 되는 곳에서 이 폴더 전체를 압축해 USB/scp로 옮긴 뒤 그 서버에서 `bash setup.sh`만 실행하면 됩니다 — 더 자세한 절차와 각 옵션의 의미는 아래 "사용법" 절의 하위 문서를 참고하세요.
+**폐쇄망(오프라인) 서버에 옮겨서 쓰려면** V2 폴더를 통째로 USB/scp로 옮깁니다. 빌드는 필요 없습니다. 각 옵션의 의미는 아래 "사용법" 절의 하위 문서를 참고하세요.
 
-> **V2 안의 사본입니다.** 의존성은 `V2/govendor/govmomi-0.39.0`을 `setup.sh`가 `vendor`로 링크해서 쓰므로, V2 폴더를 통째로 옮기면 오프라인 빌드가 됩니다(이 폴더만 떼어 가면 링크 대상이 없어 빌드되지 않음). 이 폴더만 따로 쓰려면 vendor가 실제 파일로 들어 있는 **독립 브랜치 `vm-param-check-standalone`**을 받으세요(아래 "인터넷이 되는 서버 갱신하기" 절).
+> **V2 안의 사본입니다.** 의존성 원본은 `V2/govendor/govmomi-0.39.0` 이고, 실행파일은 이 폴더의 `vm-param-check/` 에 함께 들어 있습니다.
 
 ### 폐쇄망 서버 갱신하기 (`update.sh`) — 실행 파일만 교체
 
 폐쇄망 서버는 GitHub에 접속할 수 없으므로, 인터넷이 되는 빌드 서버에서 **업데이트 패키지**를 만들어 USB/nfs로 가져가고 폐쇄망 서버에서는 `update.sh`만 실행합니다. `git`, `go`, 인터넷이 필요 없습니다. 바뀐 파일(지금은 `vm-param-check` 실행 파일)만 교체하고, 사용 중인 디렉토리의 나머지(`01.vm_setting_check_insert.sh`, `vcenter.txt`, `SPEC_DIR/`, 대상 목록 등)는 하나도 건드리지 않습니다.
 
-```bash
-# [인터넷 되는 빌드 서버 — Go 필요] 패키지 만들기
-bash make_update_package.sh          # -> dist/vm-param-check-update-YYYYMMDD-HHMM.tar.gz (정적 빌드, linux/amd64)
+> V2 에서는 업데이트 패키지를 만드는 스크립트를 삭제했습니다. 실행파일만 바꾸려면 새 `vm-param-check` 파일을 사용 중인 디렉토리에 덮어쓰면 됩니다. `update.sh` 는 예전에 만든 패키지가 있을 때만 씁니다.
 
-# [폐쇄망 서버] 패키지를 가져가서 압축을 풀고
+```bash
+# [폐쇄망 서버] 예전에 만든 패키지를 풀고
 tar xzf vm-param-check-update-YYYYMMDD-HHMM.tar.gz
 cd vm-param-check-update-YYYYMMDD-HHMM
 bash update.sh -n "/내가/사용중인/디렉토리"   # 미리보기(아무것도 안 바꿈)
@@ -96,7 +94,7 @@ bash update.sh "/내가/사용중인/디렉토리"      # 실제 교체
 - **교체 전에 확인**합니다: 패키지가 깨지지 않았는지(`SHA256SUMS`), 새 실행 파일이 이 서버에서 실제로 실행되는지(`-demo`, vCenter 접속 안 함). 실행이 안 되면 아무것도 바꾸지 않고 중단합니다.
 - **이전 실행 파일은 백업**합니다: `<디렉토리>.update_backup.<시각>/`. 되돌리려면 그 안의 `vm-param-check`를 다시 복사하면 됩니다.
 - `01.*`, `vcenter.txt`, `SPEC_DIR/`, `*.csv`, `*.log`는 패키지에 같은 이름이 들어 있어도 건너뜁니다. 바뀐 게 없으면 "이미 최신"으로 끝납니다.
-- 실행 파일은 정적 빌드라서 서버의 glibc 버전이 달라도 돌아갑니다. x86_64가 아니면 `GOARCH=arm64 bash make_update_package.sh`처럼 바꿔서 만드세요.
+- 실행 파일은 정적 빌드라서 서버의 glibc 버전이 달라도 돌아갑니다(x86_64 용).
 
 ### 인터넷이 되는 서버 갱신하기 (`update_deploy.sh`)
 
@@ -158,7 +156,6 @@ vm-param-check-usability-improvement/
 ├── CHANGELOG.md                 # 날짜별 변경 이력
 ├── 계획서.md                      # 설계 배경/검증 근거 문서
 ├── update.sh                    # [폐쇄망] 업데이트 패키지의 바뀐 파일(실행 파일)만 사용 중인 디렉토리에 반영. 나머지는 건드리지 않음
-├── make_update_package.sh       # 폐쇄망으로 가져갈 업데이트 패키지(update.sh + 실행 파일 + 체크섬)를 빌드 서버에서 만듦
 ├── update_deploy.sh             # [인터넷 되는 서버] 배포 경로를 사용자 파일은 그대로 두고 제자리 갱신 + 재빌드(독립 브랜치 vm-param-check-standalone에서 받음)
 └── vm-param-check/              # 실제 도구 소스코드 (스펙 자동매칭, 2단계 조회 등 개선사항 포함), 상세는 하위 README 참고
     ├── README.md                 # 하위 도구 사용법 문서 (옵션 설명, 튜토리얼)
@@ -166,7 +163,6 @@ vm-param-check-usability-improvement/
     ├── main.go                   # CLI 진입점 (옵션 파싱, -specRoot 병합, 실행 흐름)
     ├── demo.go                   # -demo 모드 (합성 VM으로 동작만 확인, vCenter 미접속)
     ├── scaletest.go              # -scale 모드 (대량 인벤토리 성능 측정용)
-    ├── setup.sh                  # vendor 패키지로 폐쇄망에서도 빌드하는 스크립트
     ├── folder_setup.sh           # -initFolder 대화형 래퍼 스크립트
     ├── 01.vm_setting_check_insert.sh  # 체크/-fix 실행 래퍼 스크립트(이중 확인 포함)
     ├── real_test.sh              # 실 vCenter 대상 테스트 스크립트

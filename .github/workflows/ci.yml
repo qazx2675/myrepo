@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version: '1.27.0' }
       - name: 오프라인 빌드 (govendor 링크)
-        run: GOPROXY=off bash setup.sh
+        run: ln -sfn ../../govendor/govmomi-0.39.0 vendor && GOPROXY=off go build -mod=vendor -o /dev/null .
       - run: GOPROXY=off go vet -mod=vendor ./...
       - run: GOPROXY=off go test -mod=vendor ./...
 
@@ -36,7 +36,9 @@ jobs:
           export GOPROXY=off
           for d in *-source; do
             echo "== $d"
-            (cd "$d" && bash setup.sh && go vet -mod=vendor ./...)
+            # license_assign 은 자체 vendor/ 를 쓰고, 나머지는 공유 govendor 를 링크한다
+            [ "$d" = license_assign-source ] || ln -sfn ../../govendor/govmomi-0.55.1-standard "$d/vendor"
+            (cd "$d" && go build -mod=vendor -o /dev/null . && go vet -mod=vendor ./...)
           done
       - name: nic_assign 단위 테스트
         run: cd nic_assign-source && GOPROXY=off go test -mod=vendor ./...

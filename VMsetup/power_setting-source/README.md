@@ -6,15 +6,9 @@ VM 이 아니라 **호스트** 설정입니다(vSphere Client: 호스트 > 구�
 ⚠️ **주의사항 (Disclaimer)**
 설정 변경 스크립트이므로, 실행 후 무작위로 서버 몇 대를 골라 실제로 "고성능"으로 바뀌었는지 직접 확인하세요.
 
-## 1. 빌드 방법
+## 1. 설치 방법
 
-```bash
-cd V2/VMsetup/power_setting-source
-bash setup.sh          # 또는 V2 폴더에서: bash setup.sh power_setting
-# 빌드 완료: .../power_setting-source/power_setting
-```
-
-`setup.sh`가 V2 공유 의존성(`../../govendor/govmomi-0.55.1-standard`)을 `vendor`로 링크하므로 폐쇄망에서도 빌드됩니다.
+실행파일 `power_setting` 이 이 폴더에 함께 들어 있어 빌드 없이 씁니다(linux/amd64 정적 빌드). 실행 권한이 없으면 `chmod +x power_setting`.
 
 ## 2. 사용 방법
 

@@ -75,8 +75,8 @@ if [ -z "$user" ]; then
 fi
 
 if [ ! -x ./vm-param-check ]; then
-  echo "vm-param-check 바이너리가 없어 먼저 빌드합니다..."
-  bash setup.sh
+  echo "vm-param-check 실행파일이 없거나 실행 권한이 없습니다: $(pwd)/vm-param-check (저장소의 같은 경로에서 복사하거나 chmod +x)" >&2
+  exit 1
 fi
 
 # ===== vm_setup.sh 로 만든 직후: 그때 쓴 스펙 폴더를 물어보지 않고 그대로 쓴다 =====
