@@ -68,6 +68,8 @@ type biosFlow struct {
 	canceled bool   // 대상·프로파일 고르기에서 취소
 	declined bool   // 수정 단계에서 취소·거절함 → 다음 종료(q q)는 다시 묻지 않고 끝 (새로 비교하면 다시 물음)
 	applied  bool   // 설정 적용을 시도함 → 종료 때 요약의 "설정:" 줄을 settable() 로 덮어쓰지 않음
+	// appliedNotes 는 설정 적용을 시도한 수정 단계마다의 setNote 입니다 (요약에 모두 찍는다).
+	appliedNotes []string
 	// unchecked 는 설정을 보냈지만 재점검 결과를 아직 합치지 못한 호스트(점검 결과 순번)입니다. 있으면 결과가 적용 전 값이라 다시 설정하지 않음.
 	unchecked map[int]bool
 	// alignBack 은 대표서버 기준 맞추기 체크 목록에서 Esc 를 눌렀음을 editStep 에 알립니다 (수정 방법 선택으로 한 단계 뒤).
@@ -128,16 +130,26 @@ func (f *biosFlow) run() error {
 	ui := f.ui
 	ui.SetText("BIOS 점검", flowIntro)
 	var prof *Profile
+	var prepErr error // 대상 입력으로 돌아간 prepare 오류 (그 뒤 취소하면 이 오류로 끝낸다)
 	for prof == nil {
 		targets, ok := f.askTargets()
 		if !ok {
+			if prepErr != nil && !ui.Quit() {
+				return prepErr
+			}
 			f.canceled = true
 			return nil
 		}
 		rc, err := prepare(f.a.O, targets, "")
 		if err != nil {
-			return err
+			if f.a.UserSet { // 대상을 옵션으로 줬으면 다시 물을 단계가 없다
+				return err
+			}
+			prepErr = err
+			ui.SetMessage(err.Error()) // 빈 파일·칸 3개 이상 등: 친 내용은 남긴 채 대상 입력으로
+			continue
 		}
+		prepErr = nil
 		f.rc = rc
 		p, ok, err := f.askProfile()
 		if err != nil {
@@ -202,13 +214,15 @@ func (f *biosFlow) run() error {
 			}
 			break
 		}
-		if f.editStep() {
+		applied := f.editStep()
+		if applied {
 			f.applied = true
+			f.appliedNotes = append(f.appliedNotes, f.setNote) // 뒤의 수정 단계가 setNote 를 덮어써도 적용 기록은 요약에 남긴다
 		} else {
 			f.declined = true
 		}
 		ui.SwitchTab(ui.Tab()) // 미리보기·설정 결과 글 보기 → 결과 보기
-		if f.applied {
+		if applied {
 			ui.SetMessage("설정: " + f.setNote + " — q 두 번: 종료, e: 수정 단계")
 		} else if f.setNote != "" {
 			ui.SetMessage(f.setNote + " — 결과 보기로 돌아왔습니다 (q 두 번: 종료, e: 수정 단계)")
@@ -539,8 +553,11 @@ func (f *biosFlow) compareStep(again bool) bool {
 		}
 		return false
 	}
+	if !f.compareWith(ref) { // 실패·취소면 앞 결과와 그 대표 직접 고르기를 그대로 둔다
+		return false
+	}
 	f.autoPick = nil // 기준을 (다시) 골랐으면 앞의 대표 직접 고르기는 버린다 — c 키 재비교는 compareWith 를 바로 부른다
-	return f.compareWith(ref)
+	return true
 }
 
 // compareWith 는 정해진 기준으로 비교 → CSV → 전체 설정 비교 화면에 결과를 넣습니다 (compareStep 의 뒷부분, c 키 재비교도 씀).
@@ -664,8 +681,11 @@ func (f *biosFlow) repickKey() bool {
 	} else {
 		pick[id] = targetID(f.u.Snaps[si].Target)
 	}
+	if !f.compareWith(compareRef{Auto: true, AutoPick: pick}) { // 실패·취소면 화면의 비교(f.cmp)와 맞게 앞 고르기 유지
+		return false
+	}
 	f.autoPick = pick
-	return f.compareWith(compareRef{Auto: true, AutoPick: pick})
+	return true
 }
 
 // xmodelNote 는 전체비교 직후 모델이 다른 대상 계획을 잡아 두고(f.xplans) x 키를 켭니다. 묻지 않는다 — 안내 문구만 돌려줍니다 (계획이 없으면 "").
@@ -876,11 +896,12 @@ func (f *biosFlow) alignStep() bool {
 	}()
 	if f.cmp == nil { // 전체비교를 아직 안 했으면 대표서버 자동 지정으로 먼저 비교 (읽은 스냅샷만 씀, 접속 없음)
 		ui.SwitchTab(1)
-		f.autoPick = nil
 		if !f.compareWith(compareRef{Auto: true}) {
+			ui.SwitchTab(prev) // f.cmp 가 nil 이라 defer 가 되돌리지 않는다 — 빈 전체 설정 비교 탭에 남지 않게
 			f.setNote = "대표서버 자동 지정 비교를 하지 못해 맞추지 않았습니다"
 			return false
 		}
+		f.autoPick = nil
 	}
 	cands := buildAlignCands(f.rc.Conf, f.u, f.cmp)
 	if cands.Msg != "" {
@@ -1233,7 +1254,7 @@ func (f *biosFlow) recheckHostsFor(idx []int, profileOnly bool) {
 		defer p.Stop()
 		re, err = runUnified(&sub, unifiedOpts{
 			Profile: f.u.Check.prof, ResultDir: filepath.Join(f.u.Check.Dir, "recheck"), HostsPath: f.a.O.hosts, Ignore: f.a.Ignore,
-			Collect: progStage{P: p, Idx: 1, Name: "접속·조회"}, Cancel: j.Canceled(),
+			Collect: progStage{P: p, Idx: 1, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: true, // 종료 때 user2 생성 제안이 새 결과로도 나오게
 		})
 		return nil
 	})
@@ -1246,9 +1267,13 @@ func (f *biosFlow) recheckHostsFor(idx []int, profileOnly bool) {
 		f.warns = append(f.warns, "재점검 결과 파일 기록 중 오류: "+err.Error())
 	}
 	done := 0
+	wasUnchecked := false // 설정 뒤 재점검하지 못했던 호스트를 이번에 읽음 → 적용 전 스냅샷의 비교(f.cmp)는 낡았다
 	for k, i := range idx {
 		if h := re.Check.Hosts[k]; h.Status != StatusCanceled && h.Status != StatusSkippedAuthStop {
 			f.u.Check.Hosts[i], f.u.Snaps[i] = h, re.Snaps[k]
+			if f.unchecked[i] {
+				wasUnchecked = true
+			}
 			delete(f.unchecked, i)
 			done++
 		}
@@ -1260,7 +1285,7 @@ func (f *biosFlow) recheckHostsFor(idx []int, profileOnly bool) {
 	if done == 0 {
 		return
 	}
-	if f.cmp != nil && !profileOnly {
+	if f.cmp != nil && (!profileOnly || wasUnchecked) {
 		f.cmp = nil
 		f.xplans, f.xdone = nil, false
 		ui.SwitchTab(1)
@@ -1334,8 +1359,15 @@ func (f *biosFlow) summary(w io.Writer) {
 				f.cmp.RefCanceled, f.countCmp(StatusRefCanceled), StatusRefCanceled)
 		}
 	}
-	if f.setNote != "" {
-		fmt.Fprintf(w, "설정: %s\n", f.setNote)
+	for _, n := range f.appliedNotes {
+		fmt.Fprintf(w, "설정: %s\n", n)
+	}
+	if n := len(f.appliedNotes); f.setNote != "" && (n == 0 || f.setNote != f.appliedNotes[n-1]) {
+		if n > 0 { // 적용한 뒤 다시 들어간 수정 단계의 결과 (취소·할 일 없음 등)
+			fmt.Fprintf(w, "설정(마지막 시도): %s\n", f.setNote)
+		} else {
+			fmt.Fprintf(w, "설정: %s\n", f.setNote)
+		}
 	}
 	for _, n := range f.profNote {
 		fmt.Fprintf(w, "프로파일 변경: %s\n", n)

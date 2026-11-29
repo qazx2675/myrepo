@@ -1227,6 +1227,35 @@ func newTUIRigChunks(t *testing.T, chunks ...string) (*TUI, *tuiRig) {
 	})
 }
 
+// chunkReader 는 정해진 덩어리로 나눠 읽히는 입력입니다 (읽기 경계 시험용).
+type chunkReader struct{ chunks []string }
+
+func (c *chunkReader) Read(p []byte) (int, error) {
+	if len(c.chunks) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, c.chunks[0])
+	c.chunks = c.chunks[1:]
+	return n, nil
+}
+
+// 붙여넣기 끝 표시의 ESC 와 "[201~" 사이에서 읽기가 끊겨도 끝 표시로 읽어야 합니다 (Esc 키·"[201~" 글자가 되면 안 됨).
+func TestTUIReadKeysPasteEndSplit(t *testing.T) {
+	u, _ := newTUIRigReader(t, &chunkReader{chunks: []string{"\x1b[200~ab", "\rcd\x1b", "[201~", "x"}}, nil)
+	var got []tuiKey
+	for k := range u.keys {
+		if k.k == tkEOF {
+			break
+		}
+		got = append(got, k)
+	}
+	want := []tuiKey{{k: tkRune, r: 'a', paste: true}, {k: tkRune, r: 'b', paste: true}, {k: tkEnter, paste: true},
+		{k: tkRune, r: 'c', paste: true}, {k: tkRune, r: 'd', paste: true}, {k: tkRune, r: 'x'}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("키 %v want %v", got, want)
+	}
+}
+
 func TestTUIParseKeysPasteMarkers(t *testing.T) {
 	got := tuiParseKeys([]byte("\x1b[200~a\r\x1b[201~"))
 	want := []tuiKey{{k: tkPasteStart}, {k: tkRune, r: 'a'}, {k: tkEnter}, {k: tkPasteEnd}}
@@ -1242,8 +1271,18 @@ func TestTUIParseKeysPasteMarkers(t *testing.T) {
 		in   string
 		tail int
 	}{{"ab", -1}, {"ab\x1b", -1}, {"ab\x1b[", 2}, {"ab\x1b[20", 2}, {"\x1b[200~", -1}, {"a\x1b[200~b", -1}, {"a\x1b[200~\x1b[2", 7}, {"\x1bO", 0}} {
-		if i := tuiIncompleteTail([]byte(c.in)); i != c.tail {
+		if i := tuiIncompleteTail([]byte(c.in), false); i != c.tail {
 			t.Errorf("tuiIncompleteTail(%q)=%d want %d", c.in, i, c.tail)
+		}
+	}
+	// 붙여넣기가 열려 있으면 끝의 혼자 온 ESC 는 끝 표시(ESC [ 201 ~)의 앞부분일 수 있어 남긴다.
+	for _, c := range []struct {
+		in      string
+		inPaste bool
+		tail    int
+	}{{"ab\x1b", true, 2}, {"\x1b[200~ab\x1b", false, 8}, {"\x1b[201~ab\x1b", true, -1}, {"ab\x1b[", true, 2}, {"ab", true, -1}} {
+		if i := tuiIncompleteTail([]byte(c.in), c.inPaste); i != c.tail {
+			t.Errorf("tuiIncompleteTail(%q, %t)=%d want %d", c.in, c.inPaste, i, c.tail)
 		}
 	}
 }

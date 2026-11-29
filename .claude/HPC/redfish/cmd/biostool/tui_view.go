@@ -337,7 +337,7 @@ func (u *TUI) readKeys() {
 		n, err := u.env.In.Read(buf)
 		data := append(pending, buf[:n]...)
 		pending = nil
-		if i := tuiIncompleteTail(data); i >= 0 && err == nil { // 읽기 경계에서 잘린 ESC 시퀀스는 다음 읽기와 이어 파싱
+		if i := tuiIncompleteTail(data, inPaste); i >= 0 && err == nil { // 읽기 경계에서 잘린 ESC 시퀀스는 다음 읽기와 이어 파싱
 			pending = append([]byte(nil), data[i:]...)
 			data = data[:i]
 		}

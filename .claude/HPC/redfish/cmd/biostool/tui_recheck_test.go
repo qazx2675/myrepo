@@ -100,9 +100,10 @@ func TestBiosFlowRecheckAfterSetMergesSentHosts(t *testing.T) {
 	if merged == 0 {
 		t.Errorf("합친 결과 CSV 가 요약 목록에 없음: %v", fr.f.csvs)
 	}
-	// 요약: 재점검 결과가 건수에 반영 (b 가 difference → PENDING_OK 라 OK)
+	// 요약: 재점검 결과가 건수에 반영 (b 가 difference → PENDING_OK 라 OK). 두 번째 수정 단계에서 거절해도
+	// 앞에서 설정을 보낸 기록은 남고, 거절은 마지막 시도로 따로 찍힌다.
 	out := fr.out.String()
-	for _, w := range []string{"대상 2대 점검 — OK 2 · difference 0", "설정: 설정하지 않았습니다"} {
+	for _, w := range []string{"대상 2대 점검 — OK 2 · difference 0", "설정: Pending 확인 1대", "설정(마지막 시도): 설정하지 않았습니다"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("요약에 %q 없음:\n%s", w, out)
 		}

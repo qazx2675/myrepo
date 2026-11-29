@@ -735,6 +735,38 @@ func TestWriteResultCSVsCancel(t *testing.T) {
 	}
 }
 
+// 대상 파일이 비어 prepare 가 실패하면 TUI 를 끝내지 않고 안내와 함께 대상 입력으로 돌아간다 (친 경로는 미리 채움).
+// 다시 고른 파일로는 그대로 점검한다.
+func TestBiosFlowTargetsFilePrepareErrorAsksAgain(t *testing.T) {
+	_, ua := startAllSrv(t, "hpe-dl360gen11", nil)
+	e, o := flowEnv(t, "")
+	swapFlowPlan(t, func(*Config, *unifiedRun, *compareResult) *setPlan { return &setPlan{} }, nil)
+	empty := e.writeFile("empty.txt")
+	good := e.writeFile("targets.txt", ua)
+	script := []flowStep{
+		{"targets", "1"},
+		{"targets-file", strings.Repeat("\x7f", len("user.txt")) + empty + "\r"},
+		{"targets", "1"}, // prepare 오류 → 대상 입력으로 (TUI 는 그대로)
+		{"targets-file", strings.Repeat("\x7f", len(empty)) + good + "\r"},
+		{"targets-xml-file", "\r"},
+		{"profile", "2"},
+		{"profile-result", "qq"},
+	}
+	fr, err := runFlowT(t, biosTUIArgs{O: o}, "", script, map[string]string{"preview-empty": "q"})
+	if err != nil {
+		t.Fatalf("흐름 오류: %v", err)
+	}
+	if fmt.Sprint(fr.steps) != fmt.Sprint(flowNames(script)) {
+		t.Errorf("단계 = %v", fr.steps)
+	}
+	if !strings.Contains(fr.screen(), "대상이 비어 있습니다") {
+		t.Error("prepare 오류 안내가 그려져야 함")
+	}
+	if out := fr.out.String(); o.user != good || !strings.Contains(out, "대상 1대 점검") {
+		t.Errorf("대상 파일 = %q, 요약:\n%s", o.user, out)
+	}
+}
+
 // 대상 고르기에서 취소 → 접속하지 않고 끝, 요약은 "취소했습니다".
 func TestBiosFlowCancelAtTargets(t *testing.T) {
 	e, o := flowEnv(t, "")
