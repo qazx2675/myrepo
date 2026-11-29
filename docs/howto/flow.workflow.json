@@ -1,0 +1,435 @@
+{
+ "schema_version": 2,
+ "diagram_type": "workflow",
+ "meta": {
+  "title": "V2 VM 설치 사용 방법",
+  "locale": "ko",
+  "quality_profile": "showcase",
+  "output": "v2-vm-usage.html",
+  "repository": {
+   "url": "https://github.com/qazx2675/myrepo",
+   "revision": "ad1d9649fd08c0a668274510773c6d1f2fefac41"
+  },
+  "legend": {
+   "mode": "hidden"
+  }
+ },
+ "lanes": [
+  {
+   "id": "prep",
+   "label": "① 사전 준비"
+  },
+  {
+   "id": "input",
+   "label": "② 실행 중 입력"
+  },
+  {
+   "id": "run",
+   "label": "③ 자동 실행"
+  },
+  {
+   "id": "after",
+   "label": "④ 상황별 대처",
+   "variant": "exception"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "pw",
+   "lane": "prep",
+   "col": 0,
+   "type": "security",
+   "label": "비밀번호 등록",
+   "sublabel": "passwd_update.sh",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 46,
+     "end_line": 55
+    }
+   ],
+   "tag": "처음 한 번"
+  },
+  {
+   "id": "files",
+   "lane": "prep",
+   "col": 1,
+   "type": "database",
+   "label": "작업 파일 2개",
+   "sublabel": "<user>.txt · vswitch_<user>.txt",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 32,
+     "end_line": 40
+    },
+    {
+     "path": ".claude/VM/V2/VMsetup/vm_setup.sh",
+     "line": 191,
+     "end_line": 196
+    }
+   ],
+   "tag": "IP로 적으면 폴더명 물음"
+  },
+  {
+   "id": "spec",
+   "lane": "prep",
+   "col": 2,
+   "type": "database",
+   "label": "스펙 확인",
+   "sublabel": "SPEC_DIR 스펙·affinity",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 61,
+     "end_line": 63
+    }
+   ]
+  },
+  {
+   "id": "start",
+   "lane": "input",
+   "col": 2,
+   "type": "frontend",
+   "label": "실행·user 선택",
+   "sublabel": "./vm_setup.sh [-u user]",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 48,
+     "end_line": 60
+    }
+   ]
+  },
+  {
+   "id": "info",
+   "lane": "input",
+   "col": 3,
+   "type": "frontend",
+   "label": "설치 정보 입력",
+   "sublabel": "OS 버전 · 인프라",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/vm_setup.sh",
+     "line": 164,
+     "end_line": 174
+    }
+   ]
+  },
+  {
+   "id": "assign",
+   "lane": "input",
+   "col": 4,
+   "type": "frontend",
+   "label": "할당 확인",
+   "sublabel": "스펙·포트그룹 표 y/n",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/vm_setup.sh",
+     "line": 724,
+     "end_line": 772
+    }
+   ],
+   "tag": "CAE 번호 y/N"
+  },
+  {
+   "id": "confirm",
+   "lane": "input",
+   "col": 5,
+   "type": "security",
+   "label": "계획 확인 y",
+   "sublabel": "vCenter 선택·비밀번호",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/vm_setup.sh",
+     "line": 940,
+     "end_line": 968
+    }
+   ],
+   "tag": "-n 은 계획까지만"
+  },
+  {
+   "id": "host",
+   "lane": "run",
+   "col": 0,
+   "type": "backend",
+   "label": "BM 등록·포트그룹",
+   "sublabel": "main_conn · vswitch",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 67,
+     "end_line": 68
+    }
+   ]
+  },
+  {
+   "id": "vm",
+   "lane": "run",
+   "col": 1,
+   "type": "backend",
+   "label": "VM 생성",
+   "sublabel": "MAC 조사·전원 고성능",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 168,
+     "end_line": 168
+    }
+   ],
+   "tag": "스펙마다"
+  },
+  {
+   "id": "tune",
+   "lane": "run",
+   "col": 2,
+   "type": "backend",
+   "label": "affinity · lpage",
+   "sublabel": "-del_* · 스펙 제외 키",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 101,
+     "end_line": 112
+    }
+   ],
+   "tag": "스펙마다"
+  },
+  {
+   "id": "pci",
+   "lane": "run",
+   "col": 3,
+   "type": "backend",
+   "label": "PCI 패스스루",
+   "sublabel": "pci-evNN 있을 때만",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 132,
+     "end_line": 143
+    }
+   ],
+   "tag": "전원 ON"
+  },
+  {
+   "id": "lic",
+   "lane": "run",
+   "col": 4,
+   "type": "frontend",
+   "label": "라이선스·태그",
+   "sublabel": "번호 선택(q 취소)",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 69,
+     "end_line": 70
+    }
+   ]
+  },
+  {
+   "id": "check",
+   "lane": "run",
+   "col": 5,
+   "type": "security",
+   "label": "스펙 체크",
+   "sublabel": "[일치] / [차이]",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 71,
+     "end_line": 71
+    }
+   ]
+  },
+  {
+   "id": "fail",
+   "lane": "after",
+   "col": 1,
+   "type": "external",
+   "label": "단계 실패",
+   "sublabel": "원인 수정 → 다시 실행",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 68,
+     "end_line": 68
+    }
+   ],
+   "tag": "어느 단계든 멈춤"
+  },
+  {
+   "id": "resume",
+   "lane": "after",
+   "col": 3,
+   "type": "external",
+   "label": "호스트 재부팅",
+   "sublabel": "pci_resume_<k>.sh",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/VMsetup/README.md",
+     "line": 143,
+     "end_line": 143
+    }
+   ],
+   "tag": "종료코드 3"
+  },
+  {
+   "id": "fix",
+   "lane": "after",
+   "col": 5,
+   "type": "frontend",
+   "label": "교정·재체크",
+   "sublabel": "01...sh -fromSetup -fix",
+   "sources": [
+    {
+     "path": ".claude/VM/V2/vm-param-check-usability-improvement/vm-param-check/01.vm_setting_check_insert.sh",
+     "line": 29,
+     "end_line": 35
+    },
+    {
+     "path": ".claude/VM/V2/vm-param-check-usability-improvement/vm-param-check/01.vm_setting_check_insert.sh",
+     "line": 83,
+     "end_line": 108
+    }
+   ],
+   "tag": "vm-param-check 폴더"
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "from": "pw",
+   "to": "files",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e2",
+   "from": "files",
+   "to": "spec",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e3",
+   "from": "spec",
+   "to": "start",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e4",
+   "from": "start",
+   "to": "info",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e5",
+   "from": "info",
+   "to": "assign",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e6",
+   "from": "assign",
+   "to": "confirm",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e7",
+   "from": "confirm",
+   "to": "host",
+   "variant": "emphasis",
+   "label": "실행 시작"
+  },
+  {
+   "id": "e8",
+   "from": "host",
+   "to": "vm",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e9",
+   "from": "vm",
+   "to": "tune",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e10",
+   "from": "tune",
+   "to": "pci",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e11",
+   "from": "pci",
+   "to": "lic",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e12",
+   "from": "lic",
+   "to": "check",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f1",
+   "from": "vm",
+   "to": "fail",
+   "variant": "security",
+   "label": "실패",
+   "role": "error"
+  },
+  {
+   "id": "f2",
+   "from": "pci",
+   "to": "resume",
+   "variant": "dashed",
+   "label": "재부팅 필요",
+   "role": "branch"
+  },
+  {
+   "id": "f3",
+   "from": "check",
+   "to": "fix",
+   "variant": "dashed",
+   "label": "차이",
+   "role": "branch"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "자주 쓰는 실행",
+   "items": [
+    "./vm_setup.sh -u <user> -n : 계획만 확인 (vCenter 변경 없음)",
+    "./vm_setup.sh -u <user> -v <vCenter IP> : vCenter 직접 지정",
+    "-del_affinity / -del_lpage : 해당 설정 삭제, 체크는 '값 없어야 OK'"
+   ]
+  },
+  {
+   "dot": "violet",
+   "title": "스펙 선택 키",
+   "items": [
+    "pci-evNN=mellanox : ev VM 마다 PCI 장치 1개 연결",
+    "tag-DEPT_NAME / PURPOSE / VM_TYPE : VM 사용자 지정 특성",
+    "evNN_del_affinity=y, all_del_lpage=y : ev 별 또는 전체 제외"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "진행 화면 키",
+   "items": [
+    "↑/↓ 단계 이동, Enter 로 단계 로그 보기",
+    "[종료] 줄에서 Enter 두 번 : 종료",
+    "Ctrl+C 3번(5초 안) : 실행 중단"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "결과·로그, 단독 체크",
+   "items": [
+    "run_<user>/logs, run.log, check_<번호>.log·csv",
+    "나중에 단독 체크: vm-param-check 폴더에서 bash 01.vm_setting_check_insert.sh",
+    "이때 <user>.txt 는 VM 이름 목록 (VMsetup 의 BM 목록과 다름)"
+   ]
+  }
+ ]
+}
