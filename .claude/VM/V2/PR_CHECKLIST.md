@@ -4,7 +4,7 @@ V2(VMsetup + vm-param-check + SPEC_DIR)를 배포하거나 수정하기 전 확�
 
 ## 빌드 / 정적 분석
 
-- [ ] 폐쇄망 기준 빌드 성공 — V2 루트 `bash setup.sh` (11개 전부 OK), V2 폴더만 복사한 곳에서도 확인 (`unshare -rn bash setup.sh` 로 네트워크를 끊고도 성공)
+- [ ] 소스를 고쳤으면 실행파일을 다시 빌드해 함께 커밋 (vendor 만 사용, `GOPROXY=off`). 빌드 예: `cd <도구 폴더> && ln -sfn ../../govendor/govmomi-0.55.1-standard vendor && CGO_ENABLED=0 GOFLAGS=-mod=vendor go build -trimpath -ldflags "-s -w" -o <도구> .` — `license_assign` 은 자체 `vendor/`, `vm-param-check` 는 `govmomi-0.39.0`. 실행 권한(100755) 확인
 - [ ] `gofmt -l` 출력 없음 (변경한 Go 파일)
 - [ ] `go vet -mod=vendor ./...` 통과
 - [ ] 테스트 통과 — `vm-param-check`: `go test -mod=vendor ./...`, `nic_assign-source`: `go test -mod=vendor .`

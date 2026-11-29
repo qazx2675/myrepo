@@ -12,8 +12,8 @@ SPEC_DIR="./SPEC_DIR"
 [ -d "$SPEC_DIR" ] || { [ -d ../../SPEC_DIR ] && SPEC_DIR="../../SPEC_DIR"; }
 
 if [ ! -x ./vm-param-check ]; then
-  echo "vm-param-check 바이너리가 없어 먼저 빌드합니다..."
-  bash setup.sh
+  echo "vm-param-check 실행파일이 없거나 실행 권한이 없습니다: $(pwd)/vm-param-check (저장소의 같은 경로에서 복사하거나 chmod +x)" >&2
+  exit 1
 fi
 
 mkdir -p "$SPEC_DIR"

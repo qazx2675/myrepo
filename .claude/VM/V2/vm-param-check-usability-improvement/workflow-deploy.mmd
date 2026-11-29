@@ -1,7 +1,7 @@
 flowchart TD
     subgraph S1["폐쇄망 서버"]
         direction TB
-        P1["make_update_package.sh<br/>정적 빌드 + SHA256SUMS"] -- "USB / nfs" --> P2["tar xzf 패키지"] --> P3["update.sh -n → update.sh<br/>체크섬·-demo 확인 후 실행 파일만 교체, 백업"]
+        P1["미리 만든 업데이트 패키지<br/>SHA256SUMS"] -- "USB / nfs" --> P2["tar xzf 패키지"] --> P3["update.sh -n → update.sh<br/>체크섬·-demo 확인 후 실행 파일만 교체, 백업"]
     end
     subgraph S2["인터넷 되는 서버"]
         direction TB

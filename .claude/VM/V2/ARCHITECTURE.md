@@ -3,11 +3,9 @@
 | 폴더/파일 | 역할 |
 |---|---|
 | `README.md` | V2 전체 소개, 빌드/배치/사용 순서 |
-| `setup.sh` | **전체 오프라인 빌드** — 각 도구의 setup.sh 를 한 번에 돌리고 요약 (`-l` 목록, `-c` 정리, 도구 이름으로 일부만). OS6(또는 `--os6`)면 빌드 대신 `bin_os6/*.gz` 를 제자리에 푼다 |
-| `build_os6.sh`, `bin_os6/` | OS6(커널 2.6.32)용 빌드 — Go 1.20 + govmomi vendor 사본 패치(slices/min/reflect.TypeFor). 결과는 gzip 으로 커밋 |
-| `bin_os8/`, `UPDATE_PCI_PASSTHROUGH.md` | OS8 용 미리 빌드한 실행파일 중 **바뀐 도구만**(pci_passthrough, vm-param-check, affinity_setting, lpage_setting, gzip) / Go 없는 기존 설치 서버에 변경분만 반영하는 방법. `setup.sh` 는 `bin_os8/` 를 읽지 않는다 |
+| `*-source/<도구>`, `vm-param-check/vm-param-check` | 빌드해서 함께 올린 실행파일(linux/amd64 정적, Go 1.26.5). 소스를 고치면 다시 빌드해 같이 커밋 |
 | `passwd_update.sh`, `secret_lib.sh` | vCenter/ESXi 비밀번호를 `secret/key` 로 암호화(`openssl enc -aes-256-cbc -md sha256`) 저장·갱신 / 풀기 함수. `secret/` 은 git 제외 |
-| `govendor/govmomi-0.55.1-standard/` | VMsetup 도구들이 공유하는 오프라인 의존성 (각 `setup.sh`가 `vendor`로 링크) |
+| `govendor/govmomi-0.55.1-standard/` | VMsetup 도구들이 공유하는 오프라인 의존성 (빌드할 때 도구 폴더에 `vendor` 로 링크) |
 | `govendor/govmomi-0.39.0/` | vm-param-check 의존성 |
 | `vcenter.txt` (git 제외, 예시 `vcenter.txt.example`) | vCenter 목록 — `vm_setup.sh`가 번호로 고르게 보여준다(없으면 vm-param-check 폴더의 `vcenter.txt`) |
 | `SPEC_DIR/` | **공유 스펙** — `<CAE폴더명>/<CAE폴더명>_spec.txt`(+affinity 파일). git에는 예시만 |
@@ -41,8 +39,7 @@
 - **"VM 생성 옵션을 추가해달라"** → `vm_create-source/main.go`
 - **"다른 vCenter 구조(데이터센터/폴더)에서 안 된다"** → 해당 도구의 데이터센터 조회 부분(`ContainerView`로 RootFolder부터 조회하는지 확인)
 - **"vm_setup.sh 에 질문/출력을 추가해달라"** → `vm_setup.sh` (색: `info/warn/hdr` 함수, 질문: `prompt/ask_yn`). stdin 순서가 바뀌면 `검증/vmsetup_test.sh` 입력도 같이 고친다
-- **"PCI 벤더 값 규칙을 바꿔달라"** → `pci_passthrough-source/main.go` 와 `vm-param-check/checker/pci.go` 의 `MatchPCIVendor` 를 **똑같이** 고친다(도구가 붙인 장치를 체크가 같은 규칙으로 판정) → `bin_os6/`·`bin_os8/` 다시 빌드
-- **"OS6 에서 안 뜬다"** → `build_os6.sh` 의 `patch_govmomi` (govmomi 가 새 Go 문법을 더 쓰면 패치 추가) → `bin_os6/` 다시 빌드
+- **"PCI 벤더 값 규칙을 바꿔달라"** → `pci_passthrough-source/main.go` 와 `vm-param-check/checker/pci.go` 의 `MatchPCIVendor` 를 **똑같이** 고친다(도구가 붙인 장치를 체크가 같은 규칙으로 판정) → 두 실행파일을 다시 빌드해 함께 커밋
 - **"호스트를 못 찾는다(FQDN/짧은 이름)"** → `vm_create`의 `lookupHost`, `vswitch_setting`의 `lookupHost` (정확한 이름 → 짧은 이름 비교, 두 도구가 같은 규칙)
 
 ## 작업 흐름도
@@ -51,7 +48,7 @@
 
 ```mermaid
 flowchart TD
-    A["V2 폴더를 /home 에 배치<br/>govendor · SPEC_DIR · VMsetup · vm-param-check"] --> B["bash setup.sh<br/>13개 도구 오프라인 빌드"]
+    A["V2 폴더를 /home 에 배치<br/>실행파일 포함"] --> B["passwd_update.sh<br/>비밀번호 등록"]
     B --> C{"vswitch_{user}.txt 포트그룹 칸이 IP?"}
     C -- 예 --> C1["vswitch_pgname.sh<br/>IP → 폴더명-cae-a-b-c-0 변환"] --> D
     C -- 아니오 --> D["./vm_setup.sh -u {user}"]

@@ -10,18 +10,11 @@
 ⚠️ **주의사항 (Disclaimer)**
 본 로그 분석 관련 스크립트 및 툴은 100% 신뢰하기보다는 참고용(보조 도구)으로 사용하는 것을 권장합니다. 설정 변경 스크립트의 경우, 설정 변경 후 무작위로 서버 몇 대를 골라 실제로 변경되었는지 직접 확인하는 절차가 반드시 필요합니다.
 
-## 1. 빌드 및 설치 방법
+## 1. 설치 방법
 
-의존성이 `../govendor/`에 들어 있으므로 **V2 폴더만 받아도 인터넷 없이 빌드**됩니다(`setup.sh`가 `../../govendor/<버전>`을 `vendor`로 링크하고 `-mod=vendor`로 빌드). `vm_setup.sh`는 실행 파일이 없으면 스스로 빌드합니다.
+각 `*-source/` 폴더에 빌드된 실행파일이 함께 들어 있어 **빌드 없이 바로 씁니다**(linux/amd64 정적 빌드, OS8 기준). 실행 권한이 빠졌으면 `chmod +x <도구>-source/<도구>`.
 
-```bash
-cd VMsetup
-bash ../setup.sh                          # V2 루트의 전체 빌드 스크립트 (도구 하나만: cd <도구>-source && bash setup.sh)
-```
-
-요구사항: Go 1.26.5 이상, Linux(Rocky Linux 8에서 검증).
-
-서버 배치: V2 폴더를 통째로 둡니다(예: `/home/V2`). `vm_setup.sh`는 폴더 안의 상대 위치(`../SPEC_DIR`, `../setup.sh`, `../secret_lib.sh`, `../vm-param-check-usability-improvement`)로 나머지를 찾습니다. OS6 서버에서는 `bash ../setup.sh`가 빌드 대신 `../bin_os6/` 실행파일을 설치합니다.
+서버 배치: V2 폴더를 통째로 둡니다(예: `/home/V2`). `vm_setup.sh`는 폴더 안의 상대 위치(`../SPEC_DIR`, `../secret_lib.sh`, `../vm-param-check-usability-improvement`)로 나머지를 찾습니다.
 
 ## 2. 사용 방법
 
@@ -211,7 +204,7 @@ VMsetup/
 ├── <user>.txt                  # (사용자 파일, git 제외) BM 목록
 ├── run_<user>/                 # (자동 생성, git 제외) 이번 실행의 worklist/hostgroup/vswitch 입력 사본 + last_vcenter(이전 실행 vCenter)
 │                               #   + pci_resume_<번호>.sh (PCI 단계에서 호스트 재부팅이 필요했을 때만, 재부팅 뒤 이어하기)
-└── *-source/                   # 도구별 Go 소스 + setup.sh (+ README.md)
+└── *-source/                   # 도구별 Go 소스 + 실행파일 (+ README.md)
 ```
 
 알려진 한계:

@@ -9,15 +9,9 @@ extraConfig까지 **일괄 설정**하는 도구입니다. (원본 파이프라�
 ⚠️ **주의사항 (Disclaimer)**
 본 로그 분석 관련 스크립트 및 툴은 100% 신뢰하기보다는 참고용(보조 도구)으로 사용하는 것을 권장합니다. 설정 변경 스크립트의 경우, 설정 변경 후 무작위로 서버 몇 대를 골라 실제로 변경되었는지 직접 확인하는 절차가 반드시 필요합니다.
 
-## 1. 빌드 방법
+## 1. 설치 방법
 
-`setup.sh`가 V2 공유 의존성(`../../govendor/govmomi-0.55.1-standard`)을 `vendor`로 링크해서 빌드하므로 폐쇄망에서도 오프라인 빌드가 됩니다.
-
-```bash
-cd "myrepo/.claude/VM/VM_setup/vm_create-source"
-bash setup.sh
-# 빌드 완료: .../vm_create-source/vm_create
-```
+실행파일 `vm_create` 이 이 폴더에 함께 들어 있어 빌드 없이 씁니다(linux/amd64 정적 빌드). 실행 권한이 없으면 `chmod +x vm_create`.
 
 ## 2. 사용 방법
 
@@ -139,7 +133,6 @@ vm_create-source/
 ├── README.md      # 이 문서
 ├── main.go        # 호스트별 VM 동적 생성 + CPU/메모리/Shares/부트옵션 일괄 설정 로직 전체
 ├── go.mod / go.sum  # Go 모듈 정의 파일
-├── setup.sh       # vendor 패키지로 폐쇄망에서도 빌드하는 스크립트
-├── vm_create      # setup.sh로 빌드된 실행 바이너리
-└── vendor        # setup.sh가 만드는 링크 (../../govendor/govmomi-0.55.1-standard, git 제외)
+├── vm_create      # 빌드된 실행 바이너리 (저장소에 포함)
+└── vendor        # 빌드할 때 만드는 링크 (git 제외)
 ```

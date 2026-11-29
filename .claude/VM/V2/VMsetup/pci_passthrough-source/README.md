@@ -6,15 +6,9 @@ BM(ESXi 호스트)마다 `<BM짧은이름>evNN` VM 에 **PCI 패스스루 장치
 ⚠️ **주의사항 (Disclaimer)**
 VM 전원을 끄고 켜며 호스트 패스스루 설정을 바꾸는 스크립트입니다. 실행 후 무작위로 VM 몇 대를 골라 장치가 붙어 있고 게스트에서 장치가 보이는지 직접 확인하세요.
 
-## 1. 빌드 방법
+## 1. 설치 방법
 
-```bash
-cd V2/VMsetup/pci_passthrough-source
-bash setup.sh
-# 빌드 완료: .../pci_passthrough-source/pci_passthrough
-```
-
-`setup.sh`가 V2 공유 의존성(`../../govendor/govmomi-0.55.1-standard`)을 `vendor`로 링크하므로 폐쇄망에서도 빌드됩니다.
+실행파일 `pci_passthrough` 이 이 폴더에 함께 들어 있어 빌드 없이 씁니다(linux/amd64 정적 빌드). 실행 권한이 없으면 `chmod +x pci_passthrough`.
 
 ## 2. 사용 방법
 
