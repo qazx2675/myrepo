@@ -159,3 +159,32 @@ Go 단위 테스트: list 파싱, 버전과 파일 연결, nvidia-smi·dcgmi 출
 4. DCGM(repo 토글과 trap / localinstall, cuda 교체, 판정)
 5. bash 래퍼, os8 바이너리 빌드, README
 6. VM 환경 구성(NFS/autofs, 가짜 도구, 가짜 rpm repo) → T1–T10
+
+## 10. 예정 작업: rpm 으로 설치된 드라이버 안내 (미구현)
+
+> **상태: 자료를 기다리는 중.** 2026-11-30 에 요청을 받아 기록만 했다. 실제 rpm 설치 서버의 패키지 이름을 확인한 뒤 구현한다.
+
+**요구사항**: 현재 드라이버가 `.run` 이 아니라 rpm 으로 설치된 서버이면 메시지를 출력한다.
+
+**지금 동작** (최신 nvidia-installer 소스와 535.129.03·550.54.14·570.86.16·580.95.05 의 `misc.c` 를 확인함. 실제 rpm 설치 서버에서는 시험하지 않음)
+
+- 도구는 rpm 드라이버를 확인하거나 삭제하지 않고 `.run -s` 를 실행한다.
+- 대상에 `/usr/lib/nvidia/alternate-install-present` 가 있으면 설치 프로그램의 기본 선택이 중단이라 `-s` 설치가 실패한다. 모듈을 내리고 재시도해도 같다.
+- 이 파일이 없으면 이 검사로는 막히지 않아 rpm 을 남긴 채 설치될 수 있다(`alternate-install-available` 만 있을 때도 기본 선택은 계속). 이때는 재부팅 뒤 이전 rpm 모듈이 로드되어 라이브러리와 버전이 달라지거나, 나중에 rpm 을 업데이트·삭제할 때 `.run` 이 설치한 파일이 바뀔 수 있다.
+- 요청 버전과 같은 버전이 rpm 으로 설치돼 있으면 기본으로 건너뛰므로 rpm 설치가 그대로 남는다.
+
+**구현 전에 받을 자료** (rpm 설치 서버 1대, 조회만 함)
+
+```bash
+rpm -qa | grep -iE 'nvidia|cuda-drivers' | sort
+ls -l /usr/lib/nvidia/alternate-install-* 2>/dev/null
+```
+
+**구현할 범위**: 현황 수집에서 rpm 드라이버를 찾아 서버별 패키지 목록과 함께 메시지를 출력한다. 요청 버전과 같은 서버에도 표시한다.
+`nvidia-container-toolkit`, `nvidia-fabricmanager`, DCGM 은 드라이버 rpm 으로 보지 않는다.
+
+**아직 정하지 않은 것** (구현 전에 확인)
+
+- 메시지만 보여 주고 계속 설치할지, 그 서버를 설치에서 뺄지
+- rpm 삭제 기능을 넣을지. 넣는다면 한 번 묻고, `rpm -e --test` 를 통과한 경우에만 삭제한다. 삭제한 뒤 설치에 실패하면 드라이버가 없는 상태가 될 수 있다.
+- `--no-check-for-alternate-installs` 로 검사만 끄는 방법은 rpm 이 그대로 남으므로 쓰지 않는다.
