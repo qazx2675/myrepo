@@ -11,8 +11,11 @@ NVIDIA 드라이버(`.run`) + CUDA 버전별 DCGM 4 일괄 설치 도구(`gpu_in
 - `fig4_install_progress.png` : 드라이버 · DCGM 4 · `/etc/rc.local` 병렬 실행 (①~④)
 - `fig5_result_and_faillist.png` : 최종 결과 표 및 `fail_list` / `fail_list.retry` (①~③)
 - `fig6_help_and_retry.png` : 도움말(`-h`) · 상세 로그(`lsof`) · 실패 호스트 재시도 (①~③)
+- `gpu_install_guide.xhtml` : 전체 설치 흐름과 실패 시 시도하는 조치 안내(별도 페이지용 본문, rpm 드라이버 안내 계획 포함)
+- `guide_install_flow.png`, `guide_recovery_flow.png` : 위 안내에 들어가는 흐름도
 
 ## Confluence 적용 방법
 
-1. Confluence 페이지 편집 모드에서 위 PNG 6장을 페이지 첨부파일로 업로드합니다.
+1. Confluence 페이지 편집 모드에서 `fig1`~`fig6` PNG 6장을 페이지 첨부파일로 업로드합니다.
 2. Source Editor(`<>`)를 열고 `gpu_install_confluence.xhtml` 전체 내용을 붙여넣은 뒤 저장합니다.
+3. `gpu_install_guide.xhtml` 은 다른 페이지에 같은 방법으로 붙여넣고 `guide_*.png` 2장을 그 페이지에 첨부합니다.
