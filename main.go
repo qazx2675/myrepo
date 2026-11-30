@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -22,107 +24,111 @@ const (
 )
 
 type optionDoc struct {
-	flag, arg, summary string
-	detail             []string
+	flag, arg, def, summary string
+	detail                  []string
 }
 
 var optionDocs = []optionDoc{
-	{"w", "<파일>", "호스트 목록 파일 (병렬 SCP 모드)", []string{
+	{"w", "<파일>", "(선택*)", "호스트 목록 파일 (병렬 SCP 모드, *미지정 시 단일 scp 모드)", []string{
 		"한 줄에 호스트 하나, 또는 쉼표/공백으로 여러 개를 나열할 수 있습니다. # 으로 시작하는 줄은 주석입니다.",
 		"범위 표기를 지원합니다: esxi[0001-0020], qwer[2660,2671,2826-2829], hostname[0001-0002]ev[01-03]",
 		"중복 호스트는 자동으로 제거됩니다. -w 파일, -w=파일, -w^파일, -w파일 형태 모두 가능합니다.",
 		"-w 없이 'goscp 파일 호스트:/경로' 로 실행하면 표준 scp 와 같은 단일 호스트 고속 모드로 동작합니다.",
 	}},
-	{"r", "", "디렉토리 재귀 복사", []string{
+	{"r", "", "false", "디렉토리 재귀 복사", []string{
 		"로컬 디렉토리와 하위 파일·권한 구조를 유지해 원격으로 복사합니다.",
 	}},
-	{"u", "<계정>", "SSH 접속 계정 (기본 root)", []string{
+	{"u", "<계정>", "root", "SSH 접속 계정", []string{
 		"단일 scp 모드에서 'user@host:/경로' 를 쓰면 그 계정이 우선합니다.",
 	}},
-	{"p", "<비밀번호>", "SSH 비밀번호 (키 인증 실패 시에만 사용)", []string{
+	{"p", "<비밀번호>", "(없음)", "SSH 비밀번호 (키 인증 실패 시에만 폴백)", []string{
 		"SSH 키 인증을 항상 먼저 시도하고, 키로 접속되지 않는 호스트에만 이 비밀번호를 사용합니다.",
 	}},
-	{"askpass", "", "시작 시 비밀번호를 화면에 보이지 않게 입력받음", []string{
+	{"askpass", "", "false", "시작 시 비밀번호를 화면에 보이지 않게 입력받음", []string{
 		"셸 히스토리에 비밀번호를 남기지 않으려 할 때 사용합니다.",
 	}},
-	{"i", "<키파일>", "SSH 개인키 경로 (미지정 시 자동 탐색)", []string{
+	{"i", "<키파일>", "(자동탐색)", "SSH 개인키 경로", []string{
 		"지정하지 않으면 ~/.ssh/id_ed25519 → id_ecdsa → id_rsa 순서로 찾습니다.",
 	}},
-	{"P", "<포트>", "SSH 포트 (기본 22)", []string{
+	{"P", "<포트>", "22", "SSH 포트 번호", []string{
 		"호스트 파일에 host:포트 형태로 적은 호스트는 그 포트를 우선 사용합니다.",
 	}},
-	{"c", "<N>", "동시 전송 수 (기본 200)", []string{
+	{"c", "<N>", "200", "동시 전송 수 (용량별 자동 상한 적용)", []string{
 		"총 전송 용량에 따라 자동 상한이 적용됩니다: <1MB: 200 / 1~50MB: 50 / 50~500MB: 10 / 500MB+: 3.",
 	}},
-	{"cf", "<N>", "동시 전송 수 강제 지정 (용량·/user/ 자동 제한 무시)", []string{
+	{"cf", "<N>", "0", "동시 전송 수 강제 지정 (용량·/user/ 자동 제한 무시)", []string{
 		"용량별 안전장치 상한을 무시하고 지정한 수량으로 병렬 전송합니다.",
 	}},
-	{"t", "<초>", "SSH 접속 제한시간 (기본 15초, 파일 전송 중엔 미적용)", []string{
+	{"t", "<초>", "15", "SSH 접속 제한시간(초, 전송 중엔 미적용)", []string{
 		"TCP 연결 + SSH 핸드셰이크 + 로그인까지만 적용되며, 로그인 후 대용량 전송 중에는 끊기지 않습니다.",
 	}},
-	{"mkdir", "", "원격 디렉토리가 없을 때 묻지 않고 자동 생성 (mkdir -p)", []string{
+	{"mkdir", "", "false", "원격 디렉토리 부재 시 묻지 않고 자동 생성", []string{
 		"미지정 시 디렉토리가 없는 호스트를 모아둔 뒤 작업 말미에 생성 후 재전송할지(y/N) 묻습니다.",
 	}},
-	{"no-bak", "", "기존 원격 파일 .bak 백업 생략", []string{
+	{"no-bak", "", "false", "기존 원격 파일 .bak 백업 생략", []string{
 		"기본값은 원격에 파일이 이미 존재하면 <파일명>.bak 으로 백업한 뒤 원자적으로 교체합니다.",
 	}},
-	{"allow-empty", "", "0바이트(빈 파일) 전송 허용", []string{
+	{"allow-empty", "", "false", "0바이트(빈 파일) 전송 허용", []string{
 		"실수로 빈 파일로 원격 설정을 덮어쓰는 사고를 막기 위해 기본적으로 0바이트 원본은 차단됩니다.",
 	}},
-	{"b", "", "결과가 같은 호스트끼리 묶어서 출력 (clush -b 방식)", []string{
+	{"b", "", "false", "결과가 같은 호스트끼리 묶어서 출력 (clush -b)", []string{
 		"전송 완료 메시지 본문이 같은 호스트를 svr[01-10] 처럼 묶어 한 번만 출력합니다.",
 	}},
-	{"m", "", "행리스트보기 (60초 이상 걸리는 호스트 확인)", []string{
+	{"m", "", "false", "행리스트보기 (60초 이상 진행 중 호스트 확인)", []string{
 		"실행 중 Enter 를 누르면 60초 이상 전송 중이거나 완료된 호스트와 진행시간을 보여줍니다.",
 	}},
-	{"pm", "", "OS 설치중 감지 + /user/svrauto 경로 접근 점검", []string{
+	{"pm", "", "false", "OS 설치중 감지 + /user/svrauto 경로 접근 점검", []string{
 		"~/.profile 에 anaconda 가 있으면 OS 설치중으로 제외(<호스트파일>_os_install)합니다.",
 	}},
-	{"script", "", "요약·색상·질문 없이 순수 결과만 출력", []string{
+	{"script", "", "false", "요약·색상·질문 없이 순수 결과만 출력", []string{
 		"자동화 스크립트에서 호출할 때 사용합니다. 대화형 비밀번호/디렉토리 생성 질문도 생략됩니다.",
 	}},
-	{"dnlgjawkrdjqghkrdls", "", "치명적 시스템 경로 덮어쓰기 및 공유 스토리지 다중 쓰기 승인", []string{
+	{"dnlgjawkrdjqghkrdls", "", "false", "치명 경로 덮어쓰기 및 공유 스토리지 다중 쓰기 승인", []string{
 		"/etc/passwd, /etc/shadow, /boot/*, / 등 치명 경로와 NFS/autofs 다중 쓰기는 기본 차단됩니다.",
 		"이 옵션을 주면 대상 호스트 재입력 대조 및 y/N 확인 후 전송합니다.",
 	}},
 }
 
-func printUsage() {
-	name := filepath.Base(os.Args[0])
+func optionLabel(d optionDoc) string {
+	if d.arg == "" {
+		return "-" + d.flag
+	}
+	return "-" + d.flag + " " + d.arg
+}
+
+func buildUsageText(name string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s - 고속 병렬 SCP 및 단일 SCP 배포 도구 (gossh 인증·결과파일 규칙 호환)\n\n", name)
 	fmt.Fprintf(&b, "사용법 (병렬 모드): %s -w <호스트파일> [옵션] <로컬경로...> <원격경로>\n", name)
 	fmt.Fprintf(&b, "사용법 (단일 모드): %s [옵션] <로컬경로...> [user@]호스트:<원격경로>\n", name)
-	fmt.Fprintf(&b, "  예) %s -w hosts.txt ./app.conf /etc/myapp/app.conf\n", name)
-	fmt.Fprintf(&b, "  예) %s -w hosts.txt -r -P 2222 ./pkg /opt/pkg\n", name)
-	fmt.Fprintf(&b, "  예) %s ./app.conf node001:/root\n\n", name)
+	fmt.Fprintf(&b, "옵션별 실제 사용 예시: %s -h <옵션> [<옵션> ...]   (예: %s -h -b, %s -h r, %s -h scp)\n\n", name, name, name, name)
 
-	label := func(d optionDoc) string {
-		if d.arg == "" {
-			return "-" + d.flag
-		}
-		return "-" + d.flag + " " + d.arg
-	}
-	b.WriteString("[옵션 요약]\n")
-	width := 0
+	b.WriteString("[옵션 표]\n")
+	optW := displayWidth("옵션")
+	defW := displayWidth("기본값")
 	for _, d := range optionDocs {
-		if w := displayWidth(label(d)); w > width {
-			width = w
+		if w := displayWidth(optionLabel(d)); w > optW {
+			optW = w
+		}
+		if w := displayWidth(d.def); w > defW {
+			defW = w
 		}
 	}
+	fmt.Fprintf(&b, "  %s  %s  %s\n", padRight("옵션", optW), padRight("기본값", defW), "설명")
+	fmt.Fprintf(&b, "  %s  %s  %s\n", strings.Repeat("-", optW), strings.Repeat("-", defW), strings.Repeat("-", 44))
 	for _, d := range optionDocs {
-		fmt.Fprintf(&b, "  %s  %s\n", padRight(label(d), width), d.summary)
+		fmt.Fprintf(&b, "  %s  %s  %s\n", padRight(optionLabel(d), optW), padRight(d.def, defW), d.summary)
 	}
+	fmt.Fprintf(&b, "\n※ 각 옵션의 상세 동작과 실제 출력 예시는 '%s -h <옵션>' 으로 확인하세요.\n", name)
+	return b.String()
+}
 
-	b.WriteString("\n[옵션 상세]\n")
-	for _, d := range optionDocs {
-		fmt.Fprintf(&b, "  %s\n", label(d))
-		fmt.Fprintf(&b, "      %s\n", d.summary)
-		for _, line := range d.detail {
-			fmt.Fprintf(&b, "      %s\n", line)
-		}
-	}
-	fmt.Fprint(os.Stderr, b.String())
+func printUsage() {
+	printUsageTo(os.Stderr, filepath.Base(os.Args[0]))
+}
+
+func printUsageTo(w io.Writer, name string) {
+	fmt.Fprint(w, buildUsageText(name))
 }
 
 type runSummary struct {
@@ -224,19 +230,24 @@ func runCLI(argv []string) int {
 	scriptMode := fs.Bool("script", false, "요약·색상·질문 없이 결과만 출력")
 	dangerConfirm := fs.Bool("dnlgjawkrdjqghkrdls", false, "치명 경로 덮어쓰기 및 공유 스토리지 다중 쓰기 승인")
 
-	if len(argv) == 1 || (len(argv) == 2 && isHelpArg(argv[1])) {
-		printUsage()
-		if len(argv) == 1 {
-			return 1
-		}
+	binName := filepath.Base(argv[0])
+	if len(argv) == 1 {
+		printUsageTo(os.Stderr, binName)
+		return 1
+	}
+	if len(argv) == 2 && isHelpArg(argv[1]) {
+		printUsageTo(os.Stdout, binName)
 		return 0
 	}
 	if len(argv) > 2 && isHelpArg(argv[1]) {
-		return runHelpExamples(argv[2:])
+		return runHelpExamples(binName, argv[2:])
 	}
 
-	fs.Usage = printUsage
+	fs.Usage = func() { printUsageTo(os.Stderr, binName) }
 	if err := fs.Parse(preprocessArgs(argv[1:])); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 1
 	}
 
@@ -247,7 +258,7 @@ func runCLI(argv []string) int {
 
 	args := fs.Args()
 	if len(args) < 2 {
-		printUsage()
+		printUsageTo(os.Stderr, binName)
 		return 1
 	}
 
@@ -258,7 +269,7 @@ func runCLI(argv []string) int {
 		rt, ok := parseRemoteTarget(args[len(args)-1])
 		if !ok {
 			fmt.Fprintln(os.Stderr, "-w <호스트파일> 을 지정하거나 'goscp [옵션] <로컬경로> [user@]호스트:<원격경로>' 형식으로 실행하세요.")
-			printUsage()
+			printUsageTo(os.Stderr, binName)
 			return 1
 		}
 		singleMode = true
@@ -314,11 +325,7 @@ func runCLI(argv []string) int {
 
 	// 치명 경로 덮어쓰기 가드
 	if isDangerousRemotePath(remoteDest) && !*dangerConfirm {
-		fmt.Fprintln(os.Stderr, colorize(colorRed, "================================================================"))
-		fmt.Fprintln(os.Stderr, colorize(colorRed, " [경고] 시스템 치명 경로 덮어쓰기가 감지되었습니다!"))
-		fmt.Fprintln(os.Stderr, colorize(colorRed, "================================================================"))
-		fmt.Fprintf(os.Stderr, " 대상 원격 경로 : %s\n", remoteDest)
-		fmt.Fprintln(os.Stderr, " 실행을 원하신다면 '-dnlgjawkrdjqghkrdls' 옵션을 추가하세요.")
+		printDangerBlocked(remoteDest)
 		return 1
 	}
 

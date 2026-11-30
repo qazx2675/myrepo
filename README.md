@@ -50,6 +50,17 @@ cd ".claude/공통/goscp"
 ./goscp a.sh b.sh hostname:
 ```
 
+### 2.3 옵션표 및 옵션별 실제 사용 예시 (`-h`)
+```bash
+# 전체 옵션표 확인
+./goscp -h
+
+# 특정 옵션의 상세 설명·사용법·실제 출력 예시 확인
+./goscp -h -b
+./goscp -h r
+./goscp -h scp
+```
+
 ---
 
 ## 3. 인증 및 재시도 규칙 (`gossh` 동일)

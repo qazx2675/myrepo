@@ -135,6 +135,15 @@ func isDangerousRemotePath(remotePath string) bool {
 	return false
 }
 
+// printDangerBlocked는 치명 경로 덮어쓰기 시 -dnlgjawkrdjqghkrdls 없이 실행했을 때의 차단 안내를 출력한다.
+func printDangerBlocked(remoteDest string) {
+	fmt.Fprintln(os.Stderr, colorize(colorRed, "================================================================"))
+	fmt.Fprintln(os.Stderr, colorize(colorRed, " [경고] 시스템 치명 경로 덮어쓰기가 감지되었습니다!"))
+	fmt.Fprintln(os.Stderr, colorize(colorRed, "================================================================"))
+	fmt.Fprintf(os.Stderr, " 대상 원격 경로 : %s\n", remoteDest)
+	fmt.Fprintln(os.Stderr, " 실행을 원하신다면 '-dnlgjawkrdjqghkrdls' 옵션을 추가하세요.")
+}
+
 // confirmDangerHosts는 치명 경로 복사 시 -dnlgjawkrdjqghkrdls 승인 확인(호스트 재입력 대조 + y/N)을 수행한다.
 // 반환값: -1 = 승인(진행), 0/1 = 종료 코드.
 func confirmDangerHosts(hosts []string, remotePath string) int {

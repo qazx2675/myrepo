@@ -8,7 +8,7 @@ goscp/
 ├── guard.go         # 용량별 동시성 자동 상한, 0바이트/치명경로 가드, 호스트 재입력 대조
 ├── transfer.go      # 로컬 매니페스트(SHA-256 1회 계산/메모리 캐시), preflight, 원자적 전송, 3중 검증
 ├── progress.go      # 터미널 진행률 고정줄, -m 행리스트, -b 묶음 출력, Ctrl+C 인터럽트 제어
-├── helpexample.go   # goscp -h <옵션> 도움말 및 예시 출력
+├── helpexample.go   # goscp -h <옵션> 도움말 및 실제 출력 예시 (helpexample_test.go 검증)
 ├── term_linux.go    # Linux 터미널 raw/cbreak/비밀번호 에코 제어
 ├── term_other.go    # 비-Linux 빌드용 대체 구현
 ├── goscp_test.go    # 내장 다중 SSH 서버 기반 E2E 및 안전장치 자동화 테스트
