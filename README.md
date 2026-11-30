@@ -3,7 +3,7 @@
 `gossh`의 인증·호스트 범위 확장·진행률·실패 결과파일 규칙을 그대로 따르는 **고속 병렬 SCP 및 단일 SCP 배포 도구**입니다.
 외부 `scp`/`sftp` 바이너리에 의존하지 않고 Go SSH 세션 위에서 메모리 캐시 스트리밍(64MB 이하) 및 원자적 교체를 수행하며, 전송 후 **최종 도착 경로·바이트 크기·SHA-256 해시**를 3중 검증합니다.
 
-> 폴더 및 파일별 구조는 [ARCHITECTURE.md](ARCHITECTURE.md), 설계 계획은 [PLAN.md](PLAN.md)를 참고하세요.
+> 폴더 및 파일별 구조는 [ARCHITECTURE.md](ARCHITECTURE.md), 설계 계획은 [PLAN.md](PLAN.md), 시각적 사용·동작 안내는 [docs/guide/goscp-guide.html](docs/guide/goscp-guide.html)을 참고하세요.
 
 ---
 
