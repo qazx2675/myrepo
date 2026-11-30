@@ -33,6 +33,16 @@
 
 ---
 
+## archify 원본을 XHTML 로 바꾸기
+
+[`tools/archify2xhtml/`](./tools/archify2xhtml/README.md) 는 archify 원본(`*.archify.md`)을 `.xhtml` 과 첨부용 PNG 로 바꾸는 공용 스크립트입니다.
+
+```bash
+node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --name <문서이름>
+```
+
+---
+
 ## 프로젝트별 문서 목차 (총 18개)
 
 ### HPC (13개)
