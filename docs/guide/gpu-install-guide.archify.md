@@ -1,0 +1,153 @@
+# gpu_install은 어떻게 설치하고, 실패하면 무엇을 하나요? {#gpu-install-guide}
+
+첫 설치가 실패하면 서비스를 멈추고 NVIDIA 모듈을 내린 뒤 **한 번만 다시 설치**합니다. 강제 종료에 `y`로 답한 서버에서는 GPU를 쓰는 프로세스도 다시 종료합니다.
+
+- 설치가 겹치지 않도록, 결과를 모르거나 제한시간 38분을 넘기면 다시 설치하지 않습니다.[](source:install-code)
+- 멈춘 서비스와 컨테이너는 드라이버 설치가 성공하든 실패하든 다시 켭니다. 원격 작업의 결과를 모를 때는 켜지 않습니다.
+- 두 번째 설치도 실패하면 GPU를 쓰는 프로세스와 모듈, 설치 로그의 `ERROR`를 화면에 보여 줍니다.
+- RPM으로 설치된 드라이버를 알려 주는 기능은 **아직 없으며** 계획서에만 적혀 있습니다.
+
+@answer scope="2026-11-30 코드 기준 · VM의 가짜 드라이버로 시험 · 실제 GPU 서버에서는 시험하지 않음"
+@meta locale=ko
+@source install-code title="install.go: 설치와 재시도" path=install.go lines=223:321
+@source kill-code title="gpuproc.go: 프로세스 종료와 모듈 언로드" path=gpuproc.go lines=109:191
+@source free-code title="gpuproc.go: 서비스 중지와 모듈 언로드 함수" path=gpuproc.go lines=39:100
+@source nv-installer title="nvidia-installer 580.95.05 misc.c" url=https://github.com/NVIDIA/nvidia-installer/blob/580.95.05/misc.c
+
+## 전체 설치는 어떤 순서로 진행되나요? {#overall}
+
+@workflow id=install-flow title="gpu_install 전체 설치 흐름"
+| role frontend | 사용자 확인 |
+| role backend | 자동 작업 |
+| role external | 결과 |
+| lane ready | 준비와 확인 |
+| lane run | 서버별 설치 |
+| lane finish | 마무리 |
+| warn | 버전과 시작 확인 | frontend | ready |
+| survey | 서버 상태 수집 | backend | ready |
+| ask | 재설치와 종료 확인 | frontend | ready |
+| check | 설치 조건 확인 | backend | run |
+| send | 설치 파일 준비 | backend | run |
+| driver | 드라이버 설치 | backend | run |
+| verify | 버전 확인 | backend | finish |
+| dcgm | DCGM 설치와 확인 | backend | finish |
+| rc | rc.local 실행 | backend | finish |
+| result | 결과와 실패 목록 | external | finish |
+| warn > survey | |
+| survey > ask | |
+| ask > check | |
+| check > send | |
+| send > driver | |
+| driver > verify | |
+| verify > dcgm | |
+| dcgm > rc | |
+| rc > result | |
+
+@steps id=install-steps
+| s-warn | 버전과 시작 확인 | 빨간 경고와 대상 목록을 확인하고 `y`를 입력합니다. | install-flow | warn |
+| s-survey | 서버 상태 수집 | 드라이버, 마운트, DCGM, 컴퓨트 모드와 GPU 프로세스를 조사합니다. | install-flow | survey |
+| s-ask | 재설치와 종료 확인 | 같은 버전은 노란색으로 위에 표시하고 기본으로 건너뜁니다. GPU 프로세스가 있으면 종료할지 묻습니다. | install-flow | ask |
+| s-check | 설치 조건 확인 | GPU가 없으면 건너뜁니다. `kernel-devel`이나 `gcc`가 없으면 실패 처리합니다. `nouveau`는 내립니다. | install-flow | check |
+| s-send | 설치 파일 준비 | mount 서버는 autofs의 파일을 그대로 씁니다. scp 서버에는 `goscp`로 보냅니다. | install-flow | send |
+| s-driver | 드라이버 설치 | 종료를 승인한 서버는 먼저 프로세스와 모듈을 정리합니다. 실패하면 아래 질문의 실패 처리 순서를 따릅니다. | install-flow | driver |
+| s-verify | 버전 확인 | `nvidia-smi` 버전이 요청과 다르면 실패 처리합니다. | install-flow | verify |
+| s-dcgm | DCGM 설치와 확인 | CUDA 12 또는 13에 맞춰 설치합니다. 그 밖의 CUDA와 `--skip-dcgm`에서는 설치하지 않습니다. | install-flow | dcgm |
+| s-rc | rc.local 실행 | 드라이버와 DCGM 단계에서 실패하지 않은 서버에서만 실행합니다. | install-flow | rc |
+| s-result | 결과와 실패 목록 | 실패한 서버를 `fail_list`와 `fail_list.retry`에 저장합니다. | install-flow | result |
+
+## 드라이버 설치가 실패하면 무엇을 시도하나요? {#recovery}
+
+@workflow id=recovery-flow title="드라이버 설치 실패 처리"
+| role frontend | 판단 |
+| role backend | 자동 조치 |
+| role external | 종료 결과 |
+| lane first | 첫 설치 |
+| lane retry | 정리와 재설치 |
+| lane close | 마무리 |
+| approved | 강제 종료를 승인했나? | frontend | first |
+| clean | 프로세스·모듈 정리 | backend | first |
+| install | 첫 설치 | backend | first |
+| reason | 실패 유형은? | frontend | retry |
+| again | 다시 정리 | backend | retry |
+| second | 한 번 더 설치 | backend | retry |
+| restore | 멈춘 서비스 다시 켜기 | backend | close |
+| next | 버전 확인으로 이동 | external | close |
+| stop | 재시도하지 않음 | external | close |
+| why | 실패 원인 표시 | external | close |
+| approved > clean | 예 |
+| approved > install | 아니요 |
+| clean > install | 정리됨 |
+| install > next | 성공 | emphasis |
+| install > reason | 실패 |
+| reason > again | 일반 실패 |
+| reason > stop | 결과 모름·시간 초과 | security |
+| again > second | |
+| second > restore | 성공 | emphasis |
+| restore > next | |
+| second > why | 실패 | security |
+
+@steps id=recovery-steps
+| r-clean | 프로세스·모듈 정리 | `y`로 답한 서버에서만 합니다. 되살리는 서비스를 멈추고 TERM, KILL, 모듈 언로드를 최대 3번 반복합니다. 프로세스가 남으면 설치하지 않습니다. | recovery-flow | clean |
+| r-install | 첫 설치 | `.run -s`를 실행합니다. 앞에서 서비스를 멈췄다면 성공해도 다시 켭니다. | recovery-flow | install |
+| r-reason | 실패 유형은? | 종료코드를 받지 못했거나 124·137이면 멈춥니다. 다른 종료코드이면 다시 정리합니다. | recovery-flow | reason |
+| r-again | 다시 정리 | 승인한 서버는 프로세스와 모듈을 정리합니다. 승인하지 않은 서버는 NVIDIA 서비스·데몬과 모듈만 정리합니다. 이때 프로세스가 남거나 결과를 모르면 다시 설치하지 않습니다. | recovery-flow | again |
+| r-second | 한 번 더 설치 | 같은 `.run`을 한 번 더 실행합니다. 결과를 모르거나 시간을 넘기면 원인 진단 없이 실패 처리합니다. | recovery-flow | second |
+| r-restore | 멈춘 서비스 다시 켜기 | 정리하며 멈춘 서비스가 있으면 실패한 서버에서도 켭니다. 원격 작업의 결과를 모르면 켜지 않습니다. | recovery-flow | restore |
+| r-why | 실패 원인 표시 | 화면의 `원인:` 줄과 호스트 로그에 남깁니다. | recovery-flow | why |
+
+## GPU와 모듈은 어떻게 정리하나요? {#cleanup}
+
+표의 “승인 필요”는 강제 종료 질문에 `y`로 답한 서버에서만 한다는 뜻입니다.[](source:kill-code)
+
+| 막는 원인 | 시도하는 조치 | 승인 |
+| --- | --- | --- |
+| NVIDIA 서비스와 데몬 | 서비스를 멈추고, systemd 밖에서 실행한 데몬도 종료합니다.[](source:free-code) | 필요 없음 |
+| GPU를 쓰는 프로세스 | `/dev/nvidia*`, NVIDIA의 `/dev/dri`와 메모리 매핑을 찾습니다. TERM을 보내고 10초 뒤에도 남으면 KILL을 보냅니다. | 승인 필요 {caution:작업이 끊김} |
+| 자동으로 되살아나는 서비스 | GPU를 직접 쓰는 서비스와 화면 관리자를 멈춥니다. 프로세스가 되살아나면 그 프로세스를 직접 띄운 서비스도 멈춥니다. | 승인 필요 |
+| 재시작 정책이 있는 컨테이너 | 다시 살아나면 `docker`나 `podman`으로 멈춥니다. | 승인 필요 |
+| NVIDIA 콘솔 화면 | 콘솔을 잠시 분리하고 모듈을 내린 뒤 다시 연결합니다. | 필요 없음 |
+| 의존 모듈이나 persistence mode | 의존하는 모듈부터 내립니다. 그래도 남으면 `nvidia-smi -pm 0` 뒤 다시 내립니다. | 필요 없음 |
+
+@callout level=warning title="자동으로 해결하지 못하는 경우"
+| D 상태 프로세스는 강제 종료할 수 없으므로, 계속 D 상태이면 재부팅해야 합니다. |
+| 쿠버네티스, 스케줄러, SSH, cron 같은 공용 서비스는 멈추지 않습니다. 먼저 노드를 drain하거나 스케줄러에서 빼 두세요. |
+| 직접 실행한 job은 다시 시작되지 않습니다. systemd 밖에서 실행한 NVIDIA 데몬도 이 도구가 다시 켜지 않습니다. |
+
+## 실패 메시지가 나오면 어떻게 하나요? {#messages}
+
+| 실패 메시지 | 뜻 | 할 일 |
+| --- | --- | --- |
+| `gpu in use(not killed)` | 강제 종료 질문에 `n`으로 답했습니다. | job을 끝내고 다시 실행합니다. |
+| `gpu process kill failed` | 프로세스가 남았거나 정리 결과를 받지 못했습니다. | 원인과 서버 상태를 확인합니다. |
+| `unload result unknown(no retry)` | 모듈을 내린 결과를 받지 못했습니다. | 원격 작업이 끝났는지 확인합니다. |
+| `install result unknown(no retry)` | 설치 결과를 받지 못했습니다. | 설치가 아직 실행 중인지 먼저 확인합니다. |
+| `install timeout(no retry)` | 38분을 넘겼거나 강제 종료됐습니다. | 설치 로그를 확인합니다. |
+| `install failed(retry after unload)` | 두 번째 설치도 실패했습니다. | `원인:` 줄을 확인합니다. |
+| `version mismatch(...)` | 설치 뒤 버전이 요청과 다릅니다. | 로드된 모듈과 라이브러리를 확인합니다. |
+
+## RPM으로 설치된 드라이버는 어떻게 처리하나요? {#rpm-plan}
+
+@callout level=open-question title="계획만 있고 아직 구현하지 않음"
+| RPM 드라이버를 찾으면 메시지를 출력할 예정입니다. 실제 서버의 패키지 이름을 확인한 뒤 구현합니다. |
+| 메시지만 보여 주고 계속할지, 설치에서 뺄지, RPM을 삭제할지는 정하지 않았습니다. |
+
+지금은 RPM 드라이버를 확인하거나 삭제하지 않습니다. 구현하기 전까지 해당 서버는 list에서 빼 두세요. 아래 결과는 NVIDIA 설치 프로그램의 소스를 확인한 것이며 실제 서버에서는 시험하지 않았습니다.[](source:nv-installer)
+
+| 서버 상태 | 지금 예상되는 결과 |
+| --- | --- |
+| `alternate-install-present` 있음 | 설치가 중단되고 재시도도 실패합니다. {bad:설치 안 됨} |
+| `alternate-install-present` 없음 | 이 검사로는 막히지 않아 RPM을 남긴 채 설치될 수 있습니다. {caution:충돌 위험} |
+| 같은 버전이 RPM으로 설치됨 | 기본으로 건너뛰어 RPM 설치가 그대로 남습니다. |
+
+```bash title="RPM 설치 서버 1대에서 확인(조회만 함)"
+rpm -qa | grep -iE 'nvidia|cuda-drivers' | sort
+ls -l /usr/lib/nvidia/alternate-install-* 2>/dev/null
+```
+
+## 다시 실행하기 전에 무엇을 확인하나요? {#checklist}
+
+- [ ] 대상 서버에서 이전 설치나 정리 작업이 실행 중이 아닌지 확인합니다.
+- [ ] 화면의 `원인:` 줄과 `logs/<날짜시각>/<호스트>.log`를 확인합니다.
+- [ ] `/run/gpu_install.stopped`가 있으면, 원격 작업이 끝난 뒤 적힌 서비스와 컨테이너를 확인하고 켭니다.
+- [ ] 스케줄러에서 서버를 빼고 사용자에게 작업을 저장해 달라고 요청합니다.
+- [ ] `fail_list.retry`를 다른 이름으로 복사한 뒤, 서버 1대로 먼저 실행합니다.

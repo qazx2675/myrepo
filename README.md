@@ -135,6 +135,8 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 - `systemctl enable` + `restart nvidia-dcgm` 후 **`is-active` + `is-enabled` + `dcgmi discovery -l` 에 GPU 1개 이상**이어야 정상입니다.
   아니면 `dcgm inactive`, `dcgm not enabled`, `dcgm no gpu`, `dcgm missing(...)` 등의 사유로 fail 입니다.
 
+> 전체 설치 흐름과 실패했을 때 시도하는 조치는 `docs/guide/gpu-install-guide.html` 을 브라우저로 열어 보세요.
+
 ## 8. 결과와 로그
 
 - 최종 표: `HOST | 방식 | 이전→설치버전 | CUDA | DCGM | dcgm상태 | 결과`
