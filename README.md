@@ -294,6 +294,44 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 | `network_scripts_dir` | `/etc/sysconfig/network-scripts` | 기본값과 다르게 적었을 때만 강제 경로가 되어 이 디렉토리만 찾음 |
 | `rhel9_path` | (비움) | 채우면, 노드 OS 메이저 버전이 9 이상일 때 이 디렉토리만 찾음 |
 
+### `ip_change.sh` (대화형 실행 스크립트)
+
+리포지토리 맨 위의 `ip_change.sh` 는 엔진을 감싸 **계정 선택 → 점검 → 확인 → 적용 → 이력 기록**을 한 번에 해 주는 bash 스크립트입니다.
+(bash 4.4 이상, RHEL 8 에서 동작. 엔진과 같이 노드의 설정 파일만 고치며 재시작·재부팅은 하지 않습니다.)
+기존 `scripts/run_ip_change.sh` 는 그대로 있습니다.
+
+```bash
+chmod +x ip_change.sh               # 처음 한 번
+./ip_change.sh                      # 계정 메뉴 -> 점검 -> 적용할까요? (y/N) -> 적용
+IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
+./ip_change.sh -h                   # 사용법
+```
+
+- **계정 선택**: 메뉴(`user_route` 폴더의 `info_mn.sh` / `info.sh`)로 번호를 고르거나, 환경변수 `IPC_USER`(영문/숫자/`.` `_` `-`)로 건너뜁니다.
+  값이 잘못되면 경고 후 메뉴로 진행합니다. 저장소의 `user_route` 는 비어 있으니 사용 환경에서 채우십시오(비어 있으면 `IPC_USER` 필요).
+- **대상 목록**: 스크립트 폴더의 `${user}.txt` (엔진 목록 파일과 같은 형식, `hostname 새IP`, `#` 주석·빈 줄 가능).
+  없으면 양식을 만들고 "작성 후 다시 실행" 안내와 함께 종료합니다. 형식 오류(칸 수, IPv4, 중복 hostname)는 줄 번호와 함께 보여 주고 종료합니다.
+- **흐름**: 대상 표(번호·hostname·새 IP) → `engine -check` → `적용할까요? (y/N)` → y 이면 적용, N 이면 "취소" 후 종료(이력 없음).
+  `-rollback` 을 주면 점검 없이 대상 표 → `되돌릴까요? (y/N)` → 되돌리기. `-check` 만 주면 점검만 하고 끝납니다.
+- **엔진 옵션 전달**: 스크립트 인자는 모두 엔진으로 넘어갑니다(`-p`, `-fix-gateway`, `-bond-mode X`, `-gossh X`, `-rollback` ...).
+  `-p` 는 점검 실행과 적용 실행에서 패스워드를 각각 물으므로 **두 번** 물을 수 있습니다.
+- **질문 입력**: y/N 은 `/dev/tty` 에서 읽고, 엔진의 게이트웨이 y/N 질문과 `-p` 패스워드 입력도 그대로 동작합니다.
+- **환경변수**: `IPC_USER`(계정), `IPC_ENGINE`(엔진 경로, 기본 `bin/ip-change-engine_os8` → `./ip-change-engine_os8`).
+- **원복 방법 안내**: 작업이 끝나면 항상 화면 끝에 "원복 방법"을 출력합니다. 적용 후에는 `./ip_change.sh -rollback`(또는 `IPC_USER=<계정> ./ip_change.sh -rollback`), 호스트별 백업 STAMP, 복원 대상(노드의 `/var/lib/ip_change/backup/<STAMP>/` 설정 파일, 재부팅 때 적용되고 지금 떠 있는 IP 는 바뀌지 않음)을 보여 줍니다. 이미 새 IP 로 재부팅한 노드는 목록의 hostname 이 지금 접속 가능한 새 IP 를 가리켜야 합니다. 되돌리기 후에는 다시 적용하는 방법(`./ip_change.sh` 재실행), 취소(N)·점검만 했을 때는 "원복할 내용 없음" 한 줄을 보여 줍니다.
+- **로그**: `LOG/${user}.log` 에 화면 전체를 이어 씁니다(색상 코드 제거).
+- **이력**: `LOG/ip_change_history.log` 는 모든 계정이 같이 쓰는 파일로, 적용/되돌리기 한 번에 호스트당 한 줄을 `flock` 으로 보호해 덧붙입니다(`-check` 는 기록 안 함).
+
+```
+2026-11-30 16:02:11 | user=kim | host=node01 | 10.0.0.5 -> 10.0.0.15 | OK
+2026-11-30 16:02:11 | user=kim | host=node02 | 10.0.0.6 -> 10.0.0.16 | OK (already)
+2026-11-30 16:05:40 | user=kim | host=node01 | - -> - | ROLLBACK OK | STAMP=20261130070655
+```
+
+  마지막 칸은 엔진의 호스트별 결과입니다. WARN/FAIL 은 엔진 비고가 `| note=...` 로 붙고, 접속 실패 등으로 실행되지 못한 호스트도 FAIL 한 줄이 남습니다(기존 IP 는 `-`).
+  되돌리기의 IP 방향은 엔진 결과표에 없어 `- -> -` 이고, 복원한 백업 STAMP 를 적습니다.
+  `예전 게이트웨이 고침` 결과는 이력에 따로 적지 않습니다(호스트 줄은 WARN 으로 남음).
+  엔진의 결과 파일(`ip_change_result_*.txt`, `ip_change_check_*.txt`)은 스크립트 폴더에 쌓입니다.
+
 ### `scripts/run_ip_change.sh`
 
 | 옵션 | 설명 |

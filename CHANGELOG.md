@@ -1,5 +1,15 @@
 # CHANGELOG.md — ip_change
 
+## 2026-11-30 — ip_change.sh (대화형 실행 스크립트) 추가
+
+- 리포지토리 맨 위에 `ip_change.sh` 추가: 계정 선택(메뉴 또는 `IPC_USER`) → `${user}.txt` 검증(없으면 양식 생성) → `-check` → `적용할까요? (y/N)` → 적용 → 결과 → 이력 기록. `-rollback` 도 같은 방식으로 지원.
+- 스크립트 인자는 엔진 옵션으로 그대로 전달(`-p`, `-fix-gateway`, `-bond-mode`, `-gossh` ...). `-p` 는 점검·적용에서 패스워드를 두 번 물을 수 있음. `-h` 로 스크립트 사용법.
+- 화면 전체를 `LOG/${user}.log` 에(색상 코드 제거), 적용/되돌리기 결과를 호스트당 한 줄로 `LOG/ip_change_history.log` 에 `flock` 으로 덧붙임. `-check` 는 기록하지 않음.
+- 질문은 `/dev/tty` 에서 읽어 tee 로 출력이 가도 동작. 엔진의 게이트웨이 y/N·`-p` 입력도 그대로 동작함(시험 확인).
+- `.gitignore` 에 `LOG/` 와 엔진 결과 파일(`ip_change_result_*.txt`, `ip_change_check_*.txt`) 추가.
+- 적용이 끝나면 항상 "원복 방법" 블록 출력(`./ip_change.sh -rollback`, `IPC_USER=<계정>` 형태, `-rollback-to <STAMP>`, 호스트별 백업 STAMP). 되돌리기 후에는 다시 적용 방법, 취소(N) 시에는 "원복할 내용 없음" 한 줄.
+- 엔진·`scripts/run_ip_change.sh` 동작은 바뀌지 않음.
+
 ## 2026-11-29 — -h 상황별 사용 안내
 
 - `-h`, `-help`, `--help` (그리고 목록 파일 없이 실행)에서 한글 사용 안내를 보여 줌. 기본 실행·`-check`·DHCP 전환·`-p`·예전 게이트웨이(y/N, `-fix-gateway`)·`-rollback`·bond(`-bond-mode lacp`)·gossh 못 찾을 때 상황별로 명령과 **실제 실행 결과 예시**를 싣고, 목록 파일 형식·옵션 전체·결과 상태(OK/WARN/FAIL/already)·백업 위치·안전 규칙(재시작·재부팅 없음, 재부팅 뒤 적용)·종료 코드를 설명. 새 `cmd/ip-change-engine/help.go`.

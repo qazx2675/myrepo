@@ -5,3 +5,8 @@ conf/ip_change.conf
 bin/*
 !bin/*_os6
 !bin/*_os8
+
+# ip_change.sh 실행 기록과 엔진 결과 파일
+LOG/
+ip_change_result_*.txt
+ip_change_check_*.txt
