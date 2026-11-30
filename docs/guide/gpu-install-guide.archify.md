@@ -3,8 +3,8 @@
 첫 설치가 실패하면 서비스를 멈추고 NVIDIA 모듈을 내린 뒤 **한 번만 다시 설치**합니다. 강제 종료에 `y`로 답한 서버에서는 GPU를 쓰는 프로세스도 다시 종료합니다.
 
 - 설치가 겹치지 않도록, 결과를 모르거나 제한시간 38분을 넘기면 다시 설치하지 않습니다.[](source:install-code)
-- 멈춘 서비스와 컨테이너는 드라이버 설치가 성공하든 실패하든 다시 켭니다. 원격 작업의 결과를 모를 때는 켜지 않습니다.
-- 두 번째 설치도 실패하면 GPU를 쓰는 프로세스와 모듈, 설치 로그의 `ERROR`를 화면에 보여 줍니다.
+- 멈춘 서비스와 컨테이너는 드라이버 설치가 실패해도 다시 켜지만, 원격 작업의 결과를 모르면 켜지 않습니다. 두 번째 설치도 일반 실패로 끝나면 원인을 화면에 보여 줍니다.
+- 실행할 때 번호로 고른 user의 `{user}.txt`에 적힌 서버를 작업하고, 서버별 결과를 `LOG/history.log`에 한 줄씩 남깁니다.
 - RPM으로 설치된 드라이버를 알려 주는 기능은 **아직 없으며** 계획서에만 적혀 있습니다.
 
 @answer scope="2026-11-30 코드 기준 · VM의 가짜 드라이버로 시험 · 실제 GPU 서버에서는 시험하지 않음"
@@ -12,6 +12,8 @@
 @source install-code title="install.go: 설치와 재시도" path=install.go lines=223:321
 @source kill-code title="gpuproc.go: 프로세스 종료와 모듈 언로드" path=gpuproc.go lines=109:191
 @source free-code title="gpuproc.go: 서비스 중지와 모듈 언로드 함수" path=gpuproc.go lines=39:100
+@source select-code title="gpu_install.sh: user 선택과 대상 목록" path=gpu_install.sh lines=58:94
+@source history-code title="history.go: 작업 이력" path=history.go lines=23:103
 @source nv-installer title="nvidia-installer 580.95.05 misc.c" url=https://github.com/NVIDIA/nvidia-installer/blob/580.95.05/misc.c
 
 ## 전체 설치는 어떤 순서로 진행되나요? {#overall}
@@ -23,16 +25,18 @@
 | lane ready | 준비와 확인 |
 | lane run | 서버별 설치 |
 | lane finish | 마무리 |
+| user | user 선택 | frontend | ready |
 | warn | 버전과 시작 확인 | frontend | ready |
 | survey | 서버 상태 수집 | backend | ready |
 | ask | 재설치와 종료 확인 | frontend | ready |
 | check | 설치 조건 확인 | backend | run |
 | send | 설치 파일 준비 | backend | run |
 | driver | 드라이버 설치 | backend | run |
-| verify | 버전 확인 | backend | finish |
+| verify | 버전 확인 | backend | run |
 | dcgm | DCGM 설치와 확인 | backend | finish |
 | rc | rc.local 실행 | backend | finish |
 | result | 결과와 실패 목록 | external | finish |
+| user > warn | |
 | warn > survey | |
 | survey > ask | |
 | ask > check | |
@@ -44,6 +48,7 @@
 | rc > result | |
 
 @steps id=install-steps
+| s-user | user 선택 | 메뉴에서 번호를 입력하면 그 user의 `{user}.txt`를 대상으로 씁니다. 파일을 직접 지정하면 그 파일을 쓰지만, 이력에 남길 user는 고릅니다. | install-flow | user |
 | s-warn | 버전과 시작 확인 | 빨간 경고와 대상 목록을 확인하고 `y`를 입력합니다. | install-flow | warn |
 | s-survey | 서버 상태 수집 | 드라이버, 마운트, DCGM, 컴퓨트 모드와 GPU 프로세스를 조사합니다. | install-flow | survey |
 | s-ask | 재설치와 종료 확인 | 같은 버전은 노란색으로 위에 표시하고 기본으로 건너뜁니다. GPU 프로세스가 있으면 종료할지 묻습니다. | install-flow | ask |
@@ -53,7 +58,35 @@
 | s-verify | 버전 확인 | `nvidia-smi` 버전이 요청과 다르면 실패 처리합니다. | install-flow | verify |
 | s-dcgm | DCGM 설치와 확인 | CUDA 12 또는 13에 맞춰 설치합니다. 그 밖의 CUDA와 `--skip-dcgm`에서는 설치하지 않습니다. | install-flow | dcgm |
 | s-rc | rc.local 실행 | 드라이버와 DCGM 단계에서 실패하지 않은 서버에서만 실행합니다. | install-flow | rc |
-| s-result | 결과와 실패 목록 | 실패한 서버를 `fail_list`와 `fail_list.retry`에 저장합니다. | install-flow | result |
+| s-result | 결과와 실패 목록 | 실패한 서버를 `fail_list`와 `fail_list.retry`에 저장합니다. 이력은 이 단계를 기다리지 않고 서버별 작업이 끝날 때마다 남깁니다. | install-flow | result |
+
+## user와 작업 이력은 어떻게 관리하나요? {#user-history}
+
+처음에 `gpu_install.sh`의 `USER_ROUTE`에 `info_mn.sh`와 `info.sh`가 있는 폴더를 적습니다. `01.AWX_nodeinfo`의 `user_route`와 같은 값입니다.[](source:select-code)
+
+| 파일 | 위치 | 내용 |
+| --- | --- | --- |
+| `{user}.txt` | `gpu_install.sh`와 같은 폴더 | 작업 전에 한 줄에 하나씩 `호스트 [버전]`을 적습니다. |
+| `LOG/history.log` | `gpu_install.sh`와 같은 폴더 | 모든 user의 이력을 서버마다 한 줄씩 이어서 남깁니다. |
+| `fail_list`, `fail_list.retry`, `logs/` | 실행한 폴더 | 여러 user가 동시에 작업할 때는 각자 다른 폴더에서 실행합니다. 같은 폴더에서는 실패 목록을 서로 덮어쓰거나 지울 수 있습니다. |
+
+```text title="LOG/history.log 예시"
+2026-11-30 10:12:08 user=kim gpu01 550.54.14 -> 580.65.06 성공
+2026-11-30 10:14:55 user=kim gpu02 550.54.14 -> 580.65.06 성공(이후 단계 실패: dcgm inactive)
+2026-11-30 10:16:31 user=lee gpu03 없음/미확인 -> 580.65.06 실패(no gcc)
+2026-11-30 10:20:02 user=lee gpu04 535.183.01 -> 580.65.06 취소(대상 서버에서 결과 확인 필요)
+```
+
+한 줄에는 시각, user, 서버, 이전 버전, **요청한 버전**, 결과가 순서대로 들어갑니다.[](source:history-code)
+
+| 결과 | 뜻 |
+| --- | --- |
+| `성공` | 드라이버가 요청한 버전으로 설치됐습니다. 이후 DCGM이나 rc.local에서 실패하면 사유를 덧붙입니다. |
+| `실패(사유)` | 요청한 버전으로 설치된 것을 확인하지 못했습니다. 실제 버전은 다를 수 있습니다. |
+| `취소(...)` | Ctrl+C나 세션 끊김으로 취소할 때 작업 중이던 서버입니다. 대상 서버를 확인해야 합니다. |
+| 기록 없음 | 건너뛴 서버, DCGM만 작업한 서버, 작업을 시작하지 않은 서버입니다. 프로그램이 강제 종료(SIGKILL)되거나 관리 서버가 꺼져도 작업 중이던 서버는 남지 않습니다. |
+
+이력 파일을 열 수 없으면 설치를 시작하지 않습니다.
 
 ## 드라이버 설치가 실패하면 무엇을 시도하나요? {#recovery}
 
@@ -131,7 +164,7 @@
 | RPM 드라이버를 찾으면 메시지를 출력할 예정입니다. 실제 서버의 패키지 이름을 확인한 뒤 구현합니다. |
 | 메시지만 보여 주고 계속할지, 설치에서 뺄지, RPM을 삭제할지는 정하지 않았습니다. |
 
-지금은 RPM 드라이버를 확인하거나 삭제하지 않습니다. 구현하기 전까지 해당 서버는 list에서 빼 두세요. 아래 결과는 NVIDIA 설치 프로그램의 소스를 확인한 것이며 실제 서버에서는 시험하지 않았습니다.[](source:nv-installer)
+지금은 RPM 드라이버를 확인하거나 삭제하지 않습니다. 구현하기 전까지 해당 서버는 대상 목록에서 빼 두세요. 아래 결과는 NVIDIA 설치 프로그램의 소스를 확인한 것이며 실제 서버에서는 시험하지 않았습니다.[](source:nv-installer)
 
 | 서버 상태 | 지금 예상되는 결과 |
 | --- | --- |
@@ -147,6 +180,7 @@ ls -l /usr/lib/nvidia/alternate-install-* 2>/dev/null
 ## 다시 실행하기 전에 무엇을 확인하나요? {#checklist}
 
 - [ ] 대상 서버에서 이전 설치나 정리 작업이 실행 중이 아닌지 확인합니다.
+- [ ] `LOG/history.log`에 `취소`나 `실패`로 남은 서버의 실제 드라이버 버전을 확인합니다.
 - [ ] 화면의 `원인:` 줄과 `logs/<날짜시각>/<호스트>.log`를 확인합니다.
 - [ ] `/run/gpu_install.stopped`가 있으면, 원격 작업이 끝난 뒤 적힌 서비스와 컨테이너를 확인하고 켭니다.
 - [ ] 스케줄러에서 서버를 빼고 사용자에게 작업을 저장해 달라고 요청합니다.
