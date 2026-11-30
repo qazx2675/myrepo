@@ -50,14 +50,22 @@ state() {
 }
 history_n() { t 'grep -c " run " /var/lib/fakegpu/history 2>/dev/null || echo 0'; }
 
+# 가짜 user 메뉴 (이력은 $ROOT/LOG/history.log 에 user=gitest 로 남는다)
+UR="$ROOT/test/out/user"
+mkdir -p "$UR"
+echo 'echo "1) gitest"' > "$UR/info_mn.sh"
+echo '[ "$1" = 1 ] && echo gitest' > "$UR/info.sh"
+
 # gpu_install.sh 를 맨 위 변수만 바꾼 사본으로 실행: run_gi <입력> <MOUNT_USER> [gpu_install 인자...]
+# user 는 가짜 메뉴(test/out/user)에서 1번(gitest)을 고르고, 인자가 없으면 list 를 넘긴다.
 # list 는 $W/list, 결과는 $W/out.txt, 종료코드는 RC
 run_gi() {
     local input="$1" mu="$2"
     shift 2
-    sed -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$mu\"|" \
+    [ $# -eq 0 ] && set -- list
+    sed -e "s|^USER_ROUTE=\"\"|USER_ROUTE=\"$UR\"|" -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$mu\"|" \
         "$ROOT/gpu_install.sh" > "$ROOT/.gi_test.sh"
-    (cd "$W" && printf "$input" | bash "$ROOT/.gi_test.sh" "$@" > out.txt 2>&1)
+    (cd "$W" && printf "1\n$input" | bash "$ROOT/.gi_test.sh" "$@" > out.txt 2>&1)
     RC=$?
     rm -f "$ROOT/.gi_test.sh"
 }
@@ -170,9 +178,9 @@ T7b() { # DCGM 설치(dnf) 중 Ctrl-C 두 번(3초 안) → 원격 trap 이 rhel
     reset_target
     t 'touch /var/lib/fakegpu/dcgm_slow'
     begin T7b "$TGT 550.163.01\n"
-    sed -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$MU\"|" \
+    sed -e "s|^USER_ROUTE=\"\"|USER_ROUTE=\"$UR\"|" -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$MU\"|" \
         "$ROOT/gpu_install.sh" > "$ROOT/.gi_test.sh"
-    (cd "$W" && printf 'y\n' | setsid bash "$ROOT/.gi_test.sh" > out.txt 2>&1) &
+    (cd "$W" && printf '1\ny\n' | setsid bash "$ROOT/.gi_test.sh" list > out.txt 2>&1) &
     local seen=0 i pg
     for i in $(seq 120); do
         if t 'grep -q "^enabled=1" /etc/yum.repos.d/rhel.repo'; then seen=1; break; fi

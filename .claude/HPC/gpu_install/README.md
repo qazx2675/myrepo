@@ -26,7 +26,7 @@ autofs 가 마운트되는 서버와 안 되는 서버가 **같은 결과**(같�
 | `gpu_install.sh` | 실행 편의 스크립트 (인자 처리만 하고 바이너리를 실행) |
 | `gpu_install_os8` | RHEL 8 / Rocky 8 관리 서버용 Linux amd64 정적 바이너리 (`CGO_ENABLED=0`) |
 | `goscp` | 파일 전송 도구의 정적 바이너리 (`goscp-standalone` 브랜치 `bd5a7e49` 와 같은 파일. 브랜치에만 있고 master 에는 없음) |
-| `list.example` | list 예시 |
+| `list.example` | `{user}.txt`(list) 예시 |
 
 1. `gpu_install.sh`, `gpu_install_os8`, `goscp` 를 **같은 폴더**에 두고 관리 서버로 복사합니다 (실행 권한: `chmod +x gpu_install_os8 goscp`).
 2. 관리 서버에 `gossh`(저장소 [`.claude/공통/gossh`](../../공통/gossh/) 의 `gossh_os8`)가 있어야 합니다. 대상 서버에 root 로 접속할 수 있어야 합니다.
@@ -43,12 +43,19 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o gpu
 
 | 변수 | 의미 |
 |---|---|
+| `USER_ROUTE` | user 메뉴 스크립트 `info_mn.sh`, `info.sh` 가 있는 디렉토리. `01.AWX_nodeinfo` 의 `user_route` 와 같은 값 |
 | `AUTOFS_PATH` | GPU 설치파일(`NVIDIA-Linux-x86_64-<버전>.run`)이 있는 autofs 디렉토리. 인자로 주면 인자가 우선 |
 | `MOUNT_USER` | 마운트 판정용 계정. 대상 서버에서 `/user/<MOUNT_USER>` 가 붙는지 확인. 비우면 전부 scp 방식 |
 | `GOSSH` | gossh 경로. 비우면 PATH 에서 찾음 |
 | `GOSCP` | goscp 경로. 비우면 같은 폴더, 없으면 PATH 에서 찾음 |
 
-## 3. list 형식
+## 3. user 선택과 대상 목록 ({user}.txt)
+
+1. `gpu_install.sh` 와 같은 폴더에 `{user}.txt` 를 만들고 작업할 서버를 적습니다.
+2. 실행하면 `info_mn.sh` 메뉴가 나옵니다. 번호를 입력하면 `info.sh <번호>` 로 user 를 정하고 그 user 의 `{user}.txt` 를 대상으로 씁니다.
+3. list 파일을 인자로 주면 `{user}.txt` 대신 그 파일을 씁니다. 이때도 이력에 남길 user 는 고릅니다.
+
+번호가 잘못됐거나 대상 파일이 없으면 시작하지 않고 멈춥니다(종료코드 2).
 
 ```
 gpu01                 # 버전 없음 → 실행할 때 한 번 묻고, 버전 없는 줄 전체에 적용
@@ -63,11 +70,11 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 ## 4. 실행
 
 ```bash
-bash gpu_install.sh [list파일(기본 ./list)] [autofs경로(기본 AUTOFS_PATH)] [-p 동시대수(기본 100)] [--skip-dcgm]
+bash gpu_install.sh [list파일(기본 {user}.txt)] [autofs경로(기본 AUTOFS_PATH)] [-p 동시대수(기본 100)] [--skip-dcgm]
 ```
 
 ```bash
-# AUTOFS_PATH 를 채워 둔 경우: ./list 를 최대 100대 동시에
+# AUTOFS_PATH 를 채워 둔 경우: 번호로 고른 user 의 {user}.txt 를 최대 100대 동시에
 bash gpu_install.sh
 
 # 경로·list·동시 대수를 직접 지정
@@ -100,8 +107,8 @@ bash gpu_install.sh fail_list.retry
 `bash gpu_install.sh -h` 로 준비 사항, list 형식, 진행 순서, 결과 파일, 종료코드를 볼 수 있습니다.
 
 AUTOFS_PATH 와 인자가 모두 비어 있으면 사용법을 출력하고 종료합니다. 종료코드는 Go 바이너리의 것을 그대로 씁니다
-(`0` 정상, `1` 실패 호스트 있음 또는 오류, `2` 스크립트 인자 오류, `130` 취소).
-`fail_list`, `logs/` 는 **실행한 곳(현재 디렉토리)** 에 생깁니다.
+(`0` 정상, `1` 실패 호스트 있음 또는 오류, `2` 스크립트 인자·user 선택 오류, `130` 취소).
+`fail_list`, `logs/` 는 **실행한 곳(현재 디렉토리)** 에, `LOG/history.log` 는 **`gpu_install.sh` 와 같은 폴더**에 생깁니다.
 
 ## 5. 동작 흐름
 
@@ -145,4 +152,19 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 - 실패가 없으면 두 파일을 만들지 않고(이전 실행이 남긴 파일은 지움), 실패가 있으면 화면에도 출력하고 종료코드는 1 입니다.
 - 호스트별 원격 출력 전체: `logs/<날짜시각>/<host>.log`
 
-`logs/`, `fail_list`, `fail_list.retry`, `list` 는 `.gitignore` 대상입니다.
+### 작업 이력: `LOG/history.log`
+
+모든 user 의 이력을 한 파일에 이어서 씁니다. 서버의 드라이버 작업이 끝날 때마다 한 줄을 남깁니다(DCGM·rc.local 단계까지 끝난 시각).
+
+```
+2026-11-30 16:18:02 user=kim gpu01 535.129.03 -> 580.95.05 성공
+2026-11-30 16:20:11 user=kim gpu02 550.54.14 -> 580.95.05 실패(no gcc)
+```
+
+- 형식은 `시각 user=이름 호스트 이전버전 -> 요청버전 결과` 입니다. 드라이버가 없거나 버전을 읽지 못한 서버의 이전 버전은 `없음/미확인` 입니다.
+- 결과는 드라이버 기준입니다. 드라이버는 설치됐지만 DCGM·rc.local 이 실패하면 `성공(이후 단계 실패: 사유)` 로 적습니다. 이 서버도 `fail_list` 에는 남습니다.
+- 취소하면 작업 중이던 서버를 `취소(대상 서버에서 결과 확인 필요)` 로 적습니다. 관리 서버가 꺼지거나 프로그램이 강제 종료(SIGKILL)되면 작업 중이던 서버는 남지 않습니다.
+- 건너뛴 서버, DCGM 만 작업한 서버, 작업을 시작하지 않은 서버(접속 실패, GPU 프로세스 종료를 거절한 서버 등)는 적지 않습니다.
+- 이력 파일을 열 수 없으면 설치를 시작하지 않습니다.
+
+`logs/`, `LOG/`, `fail_list`, `fail_list.retry`, `list`, `{user}.txt` 는 `.gitignore` 대상입니다.

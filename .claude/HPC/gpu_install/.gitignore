@@ -4,5 +4,7 @@ fail_list
 fail_list.retry
 # VM 시나리오 실행 결과 (test/run_scenarios.sh)
 test/out/
-# 현장 대상 목록 (샘플은 list.example)
+# 현장 대상 목록 (샘플은 list.example)과 작업 이력
+/*.txt
+LOG/
 list

@@ -30,7 +30,7 @@ GOSCP=""         # goscp 경로 (비우면 같은 폴더, 없으면 PATH 에서 
 ### 2.2 사용법
 
 ```bash
-bash gpu_install.sh [list파일(기본 ./list)] [autofs경로(기본 AUTOFS_PATH)] [-p 동시대수(기본 100)] [--skip-dcgm]
+bash gpu_install.sh [list파일(기본 {user}.txt)] [autofs경로(기본 AUTOFS_PATH)] [-p 동시대수(기본 100)] [--skip-dcgm]
 ```
 
 ## 3. list 형식과 버전 결정
@@ -107,7 +107,8 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 | nouveau | 언로드 후 진행 (안 되면 fail) |
 | rc.local | 설치 성공 서버에서만 실행. 없으면 건너뜀, +x 없으면 bash, 실패 시 fail_list |
 | Go/bash | bash = 오케스트레이션, 질문·병렬·판정은 Go |
-| 병렬·인자 | 기본 100대(최대 450), list 는 첫 번째 인자(기본 ./list). scp 전송은 goscp 크기별 기준으로 제한 |
+| user·이력 | nodeinfo 처럼 `info_mn.sh`/`info.sh` 로 user 를 번호로 고르고 `{user}.txt` 를 대상으로 읽음. 이력은 공용 `LOG/history.log` 에 서버별 한 줄(시각, user, 호스트, 이전 -> 요청 버전, 결과) |
+| 병렬·인자 | 기본 100대(최대 450), list 는 첫 번째 인자(기본은 고른 user 의 `{user}.txt`). scp 전송은 goscp 크기별 기준으로 제한 |
 | DCGM 건너뛰기 | `--skip-dcgm`. 설치된 DCGM 삭제는 한 번 묻고 전체 적용 |
 | 취소 | Ctrl+C 를 3초 안에 두 번. gossh·goscp 는 별도 프로세스 그룹으로 실행해 첫 Ctrl+C 에 끊기지 않게 한다 |
 | GPU 사용 job | 한 번 묻고 y 면 설치 직전 TERM → KILL, n 이면 설치하지 않고 fail |
