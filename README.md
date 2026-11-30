@@ -359,5 +359,6 @@ IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
 | `internal/color/` | 관리 노드 출력에만 쓰는 ANSI 색상(성공=녹색, 실패=굵은 빨강). 대상 노드로 전송되는 스크립트 출력에는 적용하지 않음 |
 | `scripts/run_ip_change.sh` | 관리자용 래퍼. 계정 선택(`select_user_context`, 빈 자리) → 엔진 실행 |
 | `conf/*.sample` | 설정·대상 목록 예시. 실제 값 파일은 `.gitignore` 로 커밋 차단 |
+| `docs/guide/` | 흐름도 안내 페이지(`ip-change-guide.html`)와 그 원본(`ip-change-guide.archify.md`). `ip_change.sh` 전체 흐름, 노드에서 일어나는 일, 결과 상태, 되돌리기를 그림과 표로 설명 |
 
 자세한 파일별 역할과 수정 요청별 참고 위치는 [ARCHITECTURE.md](ARCHITECTURE.md) 를 보십시오.

@@ -9,6 +9,7 @@
 - `.gitignore` 에 `LOG/` 와 엔진 결과 파일(`ip_change_result_*.txt`, `ip_change_check_*.txt`) 추가.
 - 적용이 끝나면 항상 "원복 방법" 블록 출력(`./ip_change.sh -rollback`, `IPC_USER=<계정>` 형태, `-rollback-to <STAMP>`, 호스트별 백업 STAMP). 되돌리기 후에는 다시 적용 방법, 취소(N) 시에는 "원복할 내용 없음" 한 줄.
 - 엔진·`scripts/run_ip_change.sh` 동작은 바뀌지 않음.
+- Confluence 문서·흐름도 안내 갱신: 새 `docs/guide/ip-change-guide.archify.md`·`ip-change-guide.html`(결론 먼저, `ip_change.sh` 전체 흐름과 노드에서 일어나는 일·되돌리기 흐름도, 결과 상태 표). 코드 동작은 바뀌지 않음.
 
 ## 2026-11-29 — -h 상황별 사용 안내
 
