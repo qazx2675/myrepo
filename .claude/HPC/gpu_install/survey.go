@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,6 +30,9 @@ type HostStatus struct {
 	UserMount     bool            // /user/<MOUNT_USER> 접근 가능
 	RunReadable   map[string]bool // 버전별 <autofs>/<run> 읽기 가능
 	BaseURLs      []string        // /etc/yum.repos.d/rhel.repo 의 baseurl
+	CMode         map[int]string  // GPU 번호별 현재 컴퓨트 모드
+	RcModes       []string        // /etc/rc.local 의 컴퓨트 모드 설정 줄
+	GPUProcs      []string        // GPU 를 쓰는 프로세스 ("PID 사용자 실행시간 이름")
 	DCGM          DcgmState       // nvidia-dcgm·DCGM 패키지 현재 상태 (같은 버전 재실행 때 DCGM 만 맞출지 판단)
 	Err           string
 }
@@ -71,6 +75,8 @@ echo "GI_FM=$(rpm -qa 2>/dev/null | grep -i fabricmanager | head -n 1)"
 			" >/dev/null 2>&1; then echo GI_RUN=" + v + ":1; else echo GI_RUN=" + v + ":0; fi\n")
 	}
 	b.WriteString("sed -n 's/^[[:space:]]*baseurl[[:space:]]*=[[:space:]]*//p' /etc/yum.repos.d/rhel.repo 2>/dev/null | sed 's/^/GI_BASEURL=/'\n")
+	b.WriteString(cmodeScript)
+	b.WriteString(gpuProcScript)
 	b.WriteString(dcgmStateScript)
 	b.WriteString("echo " + mkEnd + "\n")
 	return b.String()
@@ -137,6 +143,18 @@ func parseSurvey(stdout, stderr string, hosts []string) map[string]*HostStatus {
 			if val != "" {
 				st.BaseURLs = append(st.BaseURLs, val)
 			}
+		case "GI_CMODE":
+			idx, mode, _ := strings.Cut(val, ",")
+			if g, err := strconv.Atoi(idx); err == nil && cmodeName(mode) != "" {
+				if st.CMode == nil {
+					st.CMode = map[int]string{}
+				}
+				st.CMode[g] = cmodeName(mode)
+			}
+		case "GI_RCMODE":
+			st.RcModes = append(st.RcModes, val)
+		case "GI_GPUPROC":
+			st.GPUProcs = append(st.GPUProcs, val)
 		default:
 			st.DCGM.set(k, val)
 		}

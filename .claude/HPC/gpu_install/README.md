@@ -1,7 +1,7 @@
 # gpu_install
 
 list 에 적은 GPU 서버들에 지정한 **NVIDIA 드라이버(.run)** 를 설치하고, 설치된 드라이버의 CUDA 버전(nvidia-smi 기준)에
-맞는 **DCGM 4** 를 설치·활성화하는 도구. 원격 실행은 [`gossh`](../../공통/gossh/README.md), 파일 전송은 `scp` 를 쓴다.
+맞는 **DCGM 4** 를 설치·활성화하는 도구. 원격 실행은 [`gossh`](../../공통/gossh/README.md), 파일 전송은 `goscp` 를 쓴다(아래에서 "scp 방식" 은 파일을 보내 설치하는 방식을 뜻한다).
 autofs 가 마운트되는 서버와 안 되는 서버가 **같은 결과**(같은 드라이버 + 버전에 맞는 DCGM + nvidia-dcgm 동작)가 되도록 만든다.
 
 > 계획과 결정 사항은 [PLAN.md](PLAN.md) 를 참고하세요.
@@ -10,7 +10,8 @@ autofs 가 마운트되는 서버와 안 되는 서버가 **같은 결과**(같�
 > - **실제로 작업 가능한 장비**(서비스 중지·드레인 완료)에만 실행하세요. 시작할 때 빨간 경고와 함께 `y` 확인을 받습니다.
 > - **재부팅하지 않습니다.** 모듈 교체만으로 `nvidia-smi` 가 새 버전을 보고해야 하며, 안 되면 사용자가 직접 재부팅해야 합니다.
 > - **fabricmanager**(NVSwitch 장비)는 자동 설치하지 않습니다. 드라이버와 버전을 맞춰야 한다는 경고만 표시합니다.
-> - 모듈을 못 내리면 점유 프로세스(`lsof /dev/nvidia*`)를 로그에 남기고 fail 로 처리합니다. 프로세스를 kill 하지 않습니다.
+> - 모듈을 못 내리면 점유 프로세스(`lsof /dev/nvidia*`)를 로그에 남기고 fail 로 처리합니다.
+> - **GPU 를 쓰는 프로세스(job)** 는 목록을 보여 주고 `y` 로 답한 경우에만 강제 종료합니다. 설치 직전에 다시 찾아 종료하므로 그 사이 새로 시작한 job 도 포함됩니다.
 > - 도구는 참고용 보조 수단입니다. 작업 후 서버 몇 대에 직접 접속해 `nvidia-smi`, `systemctl status nvidia-dcgm` 을 확인하세요.
 
 ---
@@ -24,10 +25,11 @@ autofs 가 마운트되는 서버와 안 되는 서버가 **같은 결과**(같�
 |---|---|
 | `gpu_install.sh` | 실행 편의 스크립트 (인자 처리만 하고 바이너리를 실행) |
 | `gpu_install_os8` | RHEL 8 / Rocky 8 관리 서버용 Linux amd64 정적 바이너리 (`CGO_ENABLED=0`) |
+| `goscp` | 파일 전송 도구의 정적 바이너리 (`goscp-standalone` 브랜치 `bd5a7e49` 와 같은 파일. 브랜치에만 있고 master 에는 없음) |
 | `list.example` | list 예시 |
 
-1. `gpu_install.sh`, `gpu_install_os8` 를 **같은 폴더**에 두고 관리 서버로 복사합니다 (실행 권한: `chmod +x gpu_install_os8`).
-2. 관리 서버에 `gossh`(저장소 [`.claude/공통/gossh`](../../공통/gossh/) 의 `gossh_os8`)와 `scp` 가 있어야 합니다. 대상 서버에 root 로 접속할 수 있어야 합니다.
+1. `gpu_install.sh`, `gpu_install_os8`, `goscp` 를 **같은 폴더**에 두고 관리 서버로 복사합니다 (실행 권한: `chmod +x gpu_install_os8 goscp`).
+2. 관리 서버에 `gossh`(저장소 [`.claude/공통/gossh`](../../공통/gossh/) 의 `gossh_os8`)가 있어야 합니다. 대상 서버에 root 로 접속할 수 있어야 합니다.
 
 소스를 고쳤다면 인터넷이 되는 곳에서 다시 빌드해 바이너리를 함께 커밋합니다 (Go 1.25 호환, 표준 라이브러리만 사용).
 
@@ -44,6 +46,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o gpu
 | `AUTOFS_PATH` | GPU 설치파일(`NVIDIA-Linux-x86_64-<버전>.run`)이 있는 autofs 디렉토리. 인자로 주면 인자가 우선 |
 | `MOUNT_USER` | 마운트 판정용 계정. 대상 서버에서 `/user/<MOUNT_USER>` 가 붙는지 확인. 비우면 전부 scp 방식 |
 | `GOSSH` | gossh 경로. 비우면 PATH 에서 찾음 |
+| `GOSCP` | goscp 경로. 비우면 같은 폴더, 없으면 PATH 에서 찾음 |
 
 ## 3. list 형식
 
@@ -60,24 +63,44 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 ## 4. 실행
 
 ```bash
-bash gpu_install.sh [autofs경로(기본 AUTOFS_PATH)] [list파일(기본 ./list)] [-p 동시대수(기본 10)]
+bash gpu_install.sh [list파일(기본 ./list)] [autofs경로(기본 AUTOFS_PATH)] [-p 동시대수(기본 100)] [--skip-dcgm]
 ```
 
 ```bash
-# AUTOFS_PATH 를 채워 둔 경우: ./list 를 10대씩 동시에
+# AUTOFS_PATH 를 채워 둔 경우: ./list 를 최대 100대 동시에
 bash gpu_install.sh
 
 # 경로·list·동시 대수를 직접 지정
-bash gpu_install.sh /autofs/nvidia ./list_a -p 5
+bash gpu_install.sh ./list_a /autofs/nvidia -p 5
+
+# DCGM 은 설치하지 않음 (설치된 DCGM 은 삭제할지 물어봄)
+bash gpu_install.sh list2 --skip-dcgm
 
 # 실패한 호스트만 다시
-bash gpu_install.sh /autofs/nvidia fail_list.retry
+bash gpu_install.sh fail_list.retry
 ```
+
+- **동시 실행**: `-p` 는 mount·scp 서버를 합친 동시 처리 대수입니다(기본 100, 최대 450). mount 서버가 많으면 NFS 부하를 확인하며 늘리세요.
+- **scp 전송**: 전송만 goscp 기준으로 따로 제한합니다(1MB 미만 200대, 50MB 미만 50대, 500MB 미만 10대, 500MB 이상 3대).
+  제한은 크기 구간마다 따로 적용하며, 서버마다 요청한 버전의 파일을 따로 보냅니다.
+- **컴퓨트 모드 비교**: 현황표 아래에 현재 GPU 컴퓨트 모드와 `/etc/rc.local` 의 `nvidia-smi -c`(`--compute-mode`) 설정을 비교해
+  `같음(정상)`, `매치 안 됨`(빨간색)으로 표시합니다. 보여 주기만 합니다. `nvidia-smi -c 3 || nvidia-smi -c 1` 은 현재 모드가
+  3(Exclusive_Process)이면 정상이고, 1(Exclusive_Thread)이면 `확인 필요(구형이면 정상)` 입니다. 최신 드라이버는 `-c 1` 도 3 으로 설정하므로
+  `-c 1` 만 있어도 현재 3 이면 정상으로 봅니다. 변수나 `-i`(GPU 지정)를 쓴 설정은 `확인 필요` 로 표시하고, `if` 조건이나 다른 스크립트 호출은 해석하지 않습니다.
+- **GPU 사용 프로세스**: 설치할 서버에서 `/dev/nvidia*` 를 쓰는 프로세스가 있으면 한 번 묻습니다. `y` 면 설치 직전에 TERM(10초 뒤에도 남으면 KILL),
+  `n` 이면 그 서버는 `gpu in use(not killed)` 로 fail 처리합니다. 끝까지 남으면 `gpu process kill failed` 로 fail 하고 설치하지 않습니다.
+- **`--skip-dcgm`**: 설치된 DCGM(3·4)이 있으면 한 번 묻고, `y` 면 드라이버를 건너뛰는 서버도 포함해 삭제합니다. 다른 패키지가 DCGM 을
+  필요로 하면 `dcgm uninstall failed` 로 fail 하고 드라이버도 설치하지 않습니다. 재실행할 때도 이 옵션을 붙여야 DCGM 을 설치하지 않습니다.
+- **취소**: Ctrl+C 를 **3초 안에 두 번** 눌러야 취소됩니다(종료코드 130). 한 번만 누르면 안내만 나오고 전송·설치는 계속됩니다.
+  취소하면 관리 서버의 gossh·goscp 는 끝나지만 이미 시작한 설치는 대상 서버에서 계속될 수 있고, `fail_list` 는 새로 쓰지 않습니다.
+  세션이 끊기거나(SIGHUP) SIGTERM 을 받으면 바로 취소합니다.
+- **재시도 안 함**: 설치 결과를 모르면 `install result unknown(no retry)`, 38분을 넘기거나 강제 종료되면 `install timeout(no retry)` 입니다.
+  앞의 경우 설치가 아직 실행 중일 수 있으니 대상 서버를 확인한 뒤 다시 실행하세요. scp 방식이면 `/tmp/gpu_install` 의 `.run` 도 남습니다.
 
 `bash gpu_install.sh -h` 로 준비 사항, list 형식, 진행 순서, 결과 파일, 종료코드를 볼 수 있습니다.
 
 AUTOFS_PATH 와 인자가 모두 비어 있으면 사용법을 출력하고 종료합니다. 종료코드는 Go 바이너리의 것을 그대로 씁니다
-(`0` 정상, `1` 실패 호스트 있음 또는 오류, `2` 스크립트 인자 오류).
+(`0` 정상, `1` 실패 호스트 있음 또는 오류, `2` 스크립트 인자 오류, `130` 취소).
 `fail_list`, `logs/` 는 **실행한 곳(현재 디렉토리)** 에 생깁니다.
 
 ## 5. 동작 흐름
@@ -116,7 +139,7 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 
 - 최종 표: `HOST | 방식 | 이전→설치버전 | CUDA | DCGM | dcgm상태 | 결과`
 - `fail_list`: `hostname 요청버전 사유` (예: `gpu01 550.163.01 module busy(retry failed)`)
-- `fail_list.retry`: `hostname 버전` 형식이라 그대로 list 로 다시 쓸 수 있습니다 (`bash gpu_install.sh <경로> fail_list.retry`).
+- `fail_list.retry`: `hostname 버전` 형식이라 그대로 list 로 다시 쓸 수 있습니다 (`bash gpu_install.sh fail_list.retry`).
 - 실패가 없으면 두 파일을 만들지 않고(이전 실행이 남긴 파일은 지움), 실패가 있으면 화면에도 출력하고 종료코드는 1 입니다.
 - 호스트별 원격 출력 전체: `logs/<날짜시각>/<host>.log`
 

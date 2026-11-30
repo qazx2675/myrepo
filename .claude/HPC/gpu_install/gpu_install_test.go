@@ -12,12 +12,16 @@ import (
 
 func TestParseArgs(t *testing.T) {
 	c, err := ParseArgs([]string{"/a"})
-	if err != nil || c.AutofsPath != "/a" || c.ListFile != "./list" || c.Parallel != 10 {
+	if err != nil || c.AutofsPath != "/a" || c.ListFile != "./list" || c.Parallel != 100 || c.SkipDcgm {
 		t.Fatalf("기본값: %+v %v", c, err)
 	}
 	c, err = ParseArgs([]string{"-p", "3", "/a", "l.txt", "-mount-user", "u1", "-gossh", "/x/gossh"})
 	if err != nil || c.Parallel != 3 || c.ListFile != "l.txt" || c.MountUser != "u1" || c.Gossh != "/x/gossh" {
 		t.Fatalf("전체: %+v %v", c, err)
+	}
+	c, err = ParseArgs([]string{"/a", "--skip-dcgm", "-p", "1000", "-goscp", "/x/goscp"})
+	if err != nil || !c.SkipDcgm || c.Parallel != maxParallel || c.Goscp != "/x/goscp" {
+		t.Fatalf("skip-dcgm: %+v %v", c, err)
 	}
 	for _, bad := range [][]string{{}, {"/a", "-p"}, {"/a", "-p", "0"}, {"/a", "-p", "x"}, {"/a", "-z"}, {"/a", "b", "c"}} {
 		if _, err := ParseArgs(bad); err == nil {

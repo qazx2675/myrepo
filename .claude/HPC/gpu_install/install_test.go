@@ -24,6 +24,9 @@ type fakeHost struct {
 	startOut  string   // nvidia-dcgm 기동·확인 출력 (비우면 정상 상태)
 	depOut    []string // rpm -U --test 출력, 호출마다 하나씩 (다 쓰면 부족분 없음)
 	rcLocal   int      // /etc/rc.local 종료코드
+
+	uninstallRC int // DCGM 삭제 종료코드
+	killRC      int // GPU 사용 프로세스 종료 결과
 }
 
 // goodDcgm 은 major 기준 정상인 dcgmStateScript 출력이다.
@@ -44,6 +47,10 @@ func (f *fakeHost) use(t *testing.T) {
 		switch {
 		case script == rcLocalScript:
 			return "rc.local out", f.rcLocal, nil
+		case script == gpuKillScript:
+			return "", f.killRC, nil
+		case script == dcgmUninstallScript:
+			return "", f.uninstallRC, nil
 		case script == dcgmStartScript:
 			if f.startOut != "" {
 				return f.startOut, 0, nil
@@ -61,7 +68,7 @@ func (f *fakeHost) use(t *testing.T) {
 				return f.dcgmOut, f.dcgmRC, nil
 			}
 			return "GI_REPO_RESTORED=1", f.dcgmRC, nil
-		case strings.HasPrefix(script, "sh "):
+		case strings.HasPrefix(script, installCmd):
 			rc := f.installRC[0]
 			f.installRC = f.installRC[1:]
 			return "installer out", rc, nil
@@ -74,7 +81,7 @@ func (f *fakeHost) use(t *testing.T) {
 		}
 		return "", 0, nil
 	}
-	copyFile = func(local, host, dir string, timeout time.Duration) error {
+	copyFile = func(cfg *Config, local, host, dir string, timeout time.Duration) error {
 		f.copied = append(f.copied, filepath.ToSlash(local)+" "+host+":"+dir)
 		return f.scpErr
 	}
@@ -92,7 +99,7 @@ func (f *fakeHost) kinds() []string {
 	var k []string
 	for _, s := range f.scripts {
 		switch {
-		case strings.HasPrefix(s, "sh "):
+		case strings.HasPrefix(s, installCmd):
 			k = append(k, s)
 		case strings.Contains(s, "rmmod nouveau"):
 			k = append(k, "nouveau")
@@ -102,6 +109,12 @@ func (f *fakeHost) kinds() []string {
 			k = append(k, "rpm-test")
 		case strings.HasPrefix(s, "rm -f"):
 			k = append(k, s)
+		case s == gpuKillScript:
+			k = append(k, "kill-jobs")
+		case s == dcgmUninstallScript:
+			k = append(k, "dcgm-uninstall")
+		case s == "systemctl start nvidia-dcgm":
+			k = append(k, "dcgm-resume")
 		case s == unloadScript:
 			k = append(k, "unload")
 		case s == diagScript:
@@ -131,7 +144,7 @@ func newTarget(method string, st *HostStatus) *Target {
 	return &Target{Entry: Entry{"gpu01", "550.54.14"}, Status: st, Method: method}
 }
 
-const mountRun = "sh '/auto/NVIDIA-Linux-x86_64-550.54.14.run' -s"
+const mountRun = installCmd + "'/auto/NVIDIA-Linux-x86_64-550.54.14.run' -s"
 
 func TestInstallMountOK(t *testing.T) {
 	f := &fakeHost{installRC: []int{0}, driver: "550.54.14"}
@@ -161,7 +174,7 @@ func TestInstallScpRetry(t *testing.T) {
 	if tg.Fail != "" {
 		t.Fatalf("%+v", tg)
 	}
-	tmpRun := "sh '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run' -s"
+	tmpRun := installCmd + "'/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run' -s"
 	want := []string{"mkdir", tmpRun, "unload", tmpRun, "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
 	if got := f.kinds(); !reflect.DeepEqual(got, want) {
 		t.Errorf("%q", got)

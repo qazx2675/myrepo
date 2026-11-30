@@ -16,7 +16,7 @@ autofs가 마운트되는 서버와 마운트되지 않는 서버 모두 **같�
 | `gpu_install_os8` | `CGO_ENABLED=0` 정적 빌드 바이너리 (폐쇄망용, 커밋 대상) |
 | `test/` | 가짜 nvidia.run / nvidia-smi / DCGM rpm, VM 테스트 스크립트 |
 
-원격 실행은 저장소의 `gossh`(`gossh -w hosts "cmd"`)를 서브프로세스로 호출한다. 파일 전송은 `scp`. 접속 계정은 **root** 이다.
+원격 실행은 저장소의 `gossh`(`gossh -w hosts "cmd"`)를 서브프로세스로 호출한다. 파일 전송은 `goscp`(서버마다 단일 모드로 실행). 접속 계정은 **root** 이다.
 
 ### 2.1 bash 맨 위 변수
 
@@ -24,12 +24,13 @@ autofs가 마운트되는 서버와 마운트되지 않는 서버 모두 **같�
 AUTOFS_PATH=""   # GPU 설치파일(.run)이 있는 autofs 디렉토리 (기본값)
 MOUNT_USER=""    # 마운트 판정용 특정 계정 → 대상 서버에서 /user/${MOUNT_USER} 가 붙는지 확인
 GOSSH=""         # gossh 경로 (비우면 PATH 에서 찾음)
+GOSCP=""         # goscp 경로 (비우면 같은 폴더, 없으면 PATH 에서 찾음)
 ```
 
 ### 2.2 사용법
 
 ```bash
-bash gpu_install.sh [autofs경로(기본 AUTOFS_PATH)] [list파일(기본 ./list)] [-p 동시대수(기본 10)]
+bash gpu_install.sh [list파일(기본 ./list)] [autofs경로(기본 AUTOFS_PATH)] [-p 동시대수(기본 100)] [--skip-dcgm]
 ```
 
 ## 3. list 형식과 버전 결정
@@ -49,8 +50,11 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
    `y` 를 입력해야 진행한다.
 1. **현황 수집 (gossh 1회)**: hostname, 현재 드라이버 버전(nvidia-smi), CUDA 버전, 마운트 여부, 사전점검 항목.
 2. **마운트 판정**: root로 `timeout 10 ls /user/${MOUNT_USER}` 가 성공하고 `<autofs경로>/<run파일>` 을 읽을 수 있으면 **mount**, 아니면 **scp** 로 분류한다. 결과는 화면에 표시한다.
+   - 현재 GPU 컴퓨트 모드와 `/etc/rc.local` 설정을 서버별로 비교해 보여 준다(바꾸지는 않는다).
 3. **재설치 확인**: 이미 드라이버가 깔린 서버를 `hostname 현재버전 → 요청버전` 으로 출력한다.
    `a`(전체) / `s`(골라서) / `n`(건너뛰기) 중에서 고르게 한다. 현재 버전과 요청 버전이 같은 서버는 기본으로 건너뛴다.
+   - 설치할 서버에 GPU 를 쓰는 프로세스가 있으면 강제 종료할지 한 번 묻는다. n 이면 그 서버는 fail 이다.
+   - `--skip-dcgm` 이면 설치된 DCGM 을 삭제할지 한 번 묻는다(드라이버를 건너뛰는 서버 포함).
 4. **사전점검**
    - GPU 존재: `lspci` 에 NVIDIA 장치가 없으면 건너뛰고 결과에 표시한다.
    - kernel-devel(현재 커널) / gcc: 없으면 fail로 처리하고 사유를 기록한다.
@@ -58,10 +62,11 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
    - fabricmanager: NVSwitch 장비이거나 nvidia-fabricmanager가 설치되어 있으면, 버전을 드라이버와 맞춰야 한다는 **경고**를 표시한다. 자동으로 설치하지는 않는다.
 5. **드라이버 설치**
    - mount: `gossh` 로 `sh <autofs경로>/NVIDIA-Linux-x86_64-<ver>.run -s` 를 실행한다.
-   - scp: 관리 서버가 autofs 경로에서 `.run` 을 `scp` 로 대상의 `/tmp/gpu_install/` 에 보낸 뒤 `sh /tmp/gpu_install/<run> -s` 를 실행한다. 끝나면 파일을 지운다.
+   - scp: 관리 서버가 autofs 경로에서 `.run` 을 `goscp` 로 대상의 `/tmp/gpu_install/` 에 보낸 뒤 `sh /tmp/gpu_install/<run> -s` 를 실행한다. 끝나면 파일을 지운다.
 6. **실패하면 모듈 언로드 후 1회 재시도**: 서비스 `nvidia-dcgm`, `nvidia-persistenced`, `nvidia-fabricmanager` 를 중지한다.
    이어서 `rmmod nvidia_drm nvidia_modeset nvidia_uvm nvidia`(그리고 nouveau)를 실행한 뒤 재시도한다.
-   다시 실패하면 `lsof /dev/nvidia*`(점유 프로세스)와 설치 로그(`/var/log/nvidia-installer.log` 끝부분)를 남기고 **fail_list** 로 보낸다. 프로세스를 kill하지는 않는다.
+   다시 실패하면 `lsof /dev/nvidia*`(점유 프로세스)와 설치 로그(`/var/log/nvidia-installer.log` 끝부분)를 남기고 **fail_list** 로 보낸다. 프로세스는 질문에 y 로 답한 서버에서 설치 직전에만 종료한다.
+   설치 결과를 모르거나(SSH 끊김 등) 제한시간(38분)을 넘기면 설치가 겹치지 않게 재시도하지 않는다.
 7. **CUDA 판정**: 설치 후 `nvidia-smi` 의 `CUDA Version: X.Y` 에서 major 값을 읽는다.
    - 12 또는 13이면 DCGM 단계로 간다.
    - 그 밖의 값이면 **DCGM을 건너뛰고** 경고를 표시한다(드라이버는 성공으로 처리).
@@ -102,7 +107,10 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 | nouveau | 언로드 후 진행 (안 되면 fail) |
 | rc.local | 설치 성공 서버에서만 실행. 없으면 건너뜀, +x 없으면 bash, 실패 시 fail_list |
 | Go/bash | bash = 오케스트레이션, 질문·병렬·판정은 Go |
-| 병렬·인자 | 기본 10대, list 는 두 번째 인자(기본 ./list) |
+| 병렬·인자 | 기본 100대(최대 450), list 는 첫 번째 인자(기본 ./list). scp 전송은 goscp 크기별 기준으로 제한 |
+| DCGM 건너뛰기 | `--skip-dcgm`. 설치된 DCGM 삭제는 한 번 묻고 전체 적용 |
+| 취소 | Ctrl+C 를 3초 안에 두 번. gossh·goscp 는 별도 프로세스 그룹으로 실행해 첫 Ctrl+C 에 끊기지 않게 한다 |
+| GPU 사용 job | 한 번 묻고 y 면 설치 직전 TERM → KILL, n 이면 설치하지 않고 fail |
 
 ## 7. 가정 (구현 중 확인 필요)
 

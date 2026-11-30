@@ -42,7 +42,7 @@ func runGossh(cfg *Config, hosts []string, cmd string, timeout time.Duration) (s
 	c.Stdout = &so
 	c.Stderr = &se
 	c.WaitDelay = 5 * time.Second
-	err = c.Run()
+	err = runChild(c)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ctx.Err() == nil && (so.Len() > 0 || se.Len() > 0) {
 		err = nil
