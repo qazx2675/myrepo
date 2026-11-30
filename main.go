@@ -86,8 +86,14 @@ func run(args []string) error {
 	if err := os.MkdirAll(cfg.LogDir, 0o755); err != nil {
 		return err
 	}
+	if err := hist.open(cfg.History, cfg.User); err != nil {
+		return fmt.Errorf("이력 파일을 열 수 없습니다: %w", err)
+	}
 	fmt.Printf("호스트별 로그: %s\n", cfg.LogDir)
-	RunParallel(ts, cfg.Parallel, func(t *Target) { installHost(cfg, t) })
+	if cfg.History != "" {
+		fmt.Printf("작업 이력: %s\n", cfg.History)
+	}
+	RunParallel(ts, cfg.Parallel, func(t *Target) { hist.track(t, func() { installHost(cfg, t) }) })
 	fmt.Println()
 	PrintResults(os.Stdout, ts)
 	fs := Failed(ts)

@@ -74,7 +74,7 @@ func watchInterrupt() {
 				fmt.Fprintln(os.Stderr, "\n취소하려면 3초 안에 Ctrl+C 를 한 번 더 누르세요. (작업은 계속 진행 중입니다)")
 				continue
 			}
-			cancelAll()
+			hist.cancel(cancelAll)
 			fmt.Fprintln(os.Stderr, "\n취소했습니다. 이미 시작한 설치는 대상 서버에서 계속될 수 있으니 확인하세요. (fail_list 는 새로 쓰지 않았습니다)")
 			os.Exit(130)
 		}

@@ -4,8 +4,8 @@ package main
 const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)와 CUDA 에 맞는 DCGM 4 를 한 번에 설치합니다 (gossh/scp, 폐쇄망용)
 
 사용법: bash gpu_install.sh [list파일] [autofs경로] [-p 동시대수] [--skip-dcgm]
-  예) bash gpu_install.sh                                  (AUTOFS_PATH 와 ./list 사용, 최대 100대 동시)
-  예) bash gpu_install.sh list2                            (list2 사용, 경로는 AUTOFS_PATH)
+  예) bash gpu_install.sh                                  (번호로 고른 user 의 {user}.txt 와 AUTOFS_PATH 사용)
+  예) bash gpu_install.sh list2                            ({user}.txt 대신 list2 사용, 경로는 AUTOFS_PATH)
   예) bash gpu_install.sh list2 /autofs/nvidia -p 5        (list·경로·동시 대수 지정)
   예) bash gpu_install.sh list2 --skip-dcgm                (DCGM 은 설치하지 않음)
   예) bash gpu_install.sh fail_list.retry                  (실패한 호스트만 다시)
@@ -13,6 +13,7 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
 [준비]
   1. gpu_install.sh, gpu_install_os8, goscp 를 같은 폴더에 두고 관리 서버에서 root 로 실행합니다.
   2. gpu_install.sh 맨 위 변수를 채웁니다.
+       USER_ROUTE   user 메뉴 스크립트(info_mn.sh, info.sh)가 있는 디렉토리 (01.AWX_nodeinfo 의 user_route 와 같은 값)
        AUTOFS_PATH  .run 파일이 있는 autofs 디렉토리 (인자로 주면 인자가 우선)
        MOUNT_USER   마운트 판정 계정. 대상에서 /user/<계정> 이 붙으면 mount 방식, 아니면 scp 방식 (비우면 전부 scp)
        GOSSH        gossh 경로 (비우면 PATH 에서 찾음)
@@ -21,12 +22,16 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
   4. 대상 서버: 관리 서버에서 root 로 키 접속, 현재 커널의 kernel-devel 과 gcc,
      DCGM rpm 이 있는 /etc/yum.repos.d/rhel.repo (baseurl=file://..., enabled=0)
 
-[list 파일]  한 줄에 '호스트 [드라이버버전]', # 뒤는 주석
+[user 선택]  실행하면 info_mn.sh 메뉴를 보여 주고 번호를 받아 info.sh <번호> 로 user 를 정합니다.
+    대상은 gpu_install.sh 와 같은 폴더의 {user}.txt 에서 읽습니다 (미리 만들어 두세요).
+    list파일을 직접 주면 {user}.txt 대신 그 파일을 읽습니다. 이때도 이력에 남길 user 는 고릅니다.
+
+[{user}.txt, list 파일]  한 줄에 '호스트 [드라이버버전]', # 뒤는 주석
     gpu01                 버전 없음 → 실행할 때 .run 목록을 보여 주고 한 번만 묻고, 버전 없는 줄 전체에 적용
     gpu02 570.172.08      이 호스트는 이 버전으로 설치
 
 [옵션]
-  list파일     설치 대상 목록 (기본 ./list)
+  list파일     설치 대상 목록 (기본 {user}.txt)
   autofs경로   .run 파일 디렉토리 (기본 AUTOFS_PATH)
   -p <N>       동시 처리 대수 (기본 100, 최대 450). scp 전송만 goscp 기준으로 따로 제한
                (1MB 미만 200대, 50MB 미만 50대, 500MB 미만 10대, 500MB 이상 3대)
@@ -64,9 +69,13 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
   logs/<날짜시각>/<호스트>.log   호스트별 원격 출력 전체
   fail_list                      '호스트 요청버전 사유'
   fail_list.retry                '호스트 버전' (그대로 list 로 다시 실행)
+  아래 이력은 gpu_install.sh 와 같은 폴더에 생기며, 모든 user 가 한 파일에 이어서 씁니다
+  LOG/history.log                드라이버 작업이 끝날 때마다 서버별로 한 줄:
+                                 '날짜 시각 user=이름 호스트 이전버전 -> 요청버전 결과'
+                                 (건너뛴 서버, 작업을 시작하지 않은 서버, DCGM 만 작업한 서버는 남기지 않음)
 
 [종료코드]
-  0 모두 성공   1 실패한 호스트가 있거나 오류   2 gpu_install.sh 인자 오류   130 Ctrl+C 등으로 취소
+  0 모두 성공   1 실패한 호스트가 있거나 오류   2 gpu_install.sh 인자·user 선택 오류   130 Ctrl+C 등으로 취소
 
 [주의]
   Ctrl+C 는 3초 안에 두 번 눌러야 취소됩니다. 취소해도 이미 시작한 설치는 대상 서버에서 계속될 수 있습니다.
