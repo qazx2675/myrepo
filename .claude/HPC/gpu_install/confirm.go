@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	red   = "\033[31m"
-	reset = "\033[0m"
+	red    = "\033[31m"
+	yellow = "\033[33m"
+	reset  = "\033[0m"
 )
 
 // 설치 방식
@@ -127,23 +128,32 @@ func dash(s string) string {
 // AskReinstall 은 이미 드라이버가 깔린 호스트를 "hostname 현재 → 요청" 으로 보여 주고
 // a(전체)/s(골라서)/n(건너뛰기) 를 묻는다. 현재와 요청 버전이 같은 호스트는 a 에서도 건너뛰고,
 // s 에서 번호로 고른 경우에만 다시 설치한다. 선택되지 않은 호스트는 Skip 을 채운다.
+// 같은 버전(기본 건너뜀)은 노란색으로 위에, 버전이 바뀌는 호스트는 아래에 list 순서로 보여 준다.
 func AskReinstall(in *bufio.Reader, out io.Writer, ts []*Target) error {
-	var cand []*Target
+	var cand, change []*Target
+	hostW, verW := 0, 0
 	for _, t := range ts {
-		if t.Fail == "" && t.Skip == "" && t.Status.Driver != "" {
+		if t.Fail != "" || t.Skip != "" || t.Status.Driver == "" {
+			continue
+		}
+		hostW, verW = max(hostW, len(t.Host)), max(verW, len(t.Status.Driver))
+		if t.Status.Driver == t.Version {
 			cand = append(cand, t)
+		} else {
+			change = append(change, t)
 		}
 	}
+	cand = append(cand, change...)
 	if len(cand) == 0 {
 		return nil
 	}
 	fmt.Fprintln(out, "이미 드라이버가 설치된 서버:")
 	for i, t := range cand {
-		same := ""
+		line := fmt.Sprintf("%*d) %-*s %-*s → %s", len(strconv.Itoa(len(cand))), i+1, hostW, t.Host, verW, t.Status.Driver, t.Version)
 		if t.Status.Driver == t.Version {
-			same = "  (같은 버전, 기본 건너뜀)"
+			line = yellow + line + "  (같은 버전, 기본 건너뜀)" + reset
 		}
-		fmt.Fprintf(out, "  %d) %s %s → %s%s\n", i+1, t.Host, t.Status.Driver, t.Version, same)
+		fmt.Fprintf(out, "  %s\n", line)
 	}
 	for {
 		fmt.Fprint(out, "재설치 a(전체)/s(골라서)/n(건너뛰기): ")
