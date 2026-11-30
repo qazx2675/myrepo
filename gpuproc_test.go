@@ -1,0 +1,72 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestAskKillJobs(t *testing.T) {
+	mk := func() []*Target {
+		st := func(procs ...string) *HostStatus { return &HostStatus{GPUs: 8, GPUProcs: procs} }
+		return []*Target{
+			{Entry: Entry{"busy", "1"}, Status: st("123 kim 01:02 python3")},
+			{Entry: Entry{"idle", "1"}, Status: st()},
+			{Entry: Entry{"skipped", "1"}, Status: st("9 a 00:01 x"), Skip: skipSameVersion},
+			{Entry: Entry{"down", "1"}, Status: st("9 a 00:01 x"), Fail: "응답 없음"},
+		}
+	}
+	var out bytes.Buffer
+	ts := mk()
+	if err := AskKillJobs(bufio.NewReader(strings.NewReader("\ny\n")), &out, ts); err != nil {
+		t.Fatal(err)
+	}
+	if !ts[0].KillJobs || ts[0].Fail != "" || ts[1].KillJobs || ts[2].KillJobs || ts[3].KillJobs {
+		t.Errorf("y: %+v", ts[0])
+	}
+	if s := out.String(); !strings.Contains(s, "123 kim 01:02 python3") || strings.Contains(s, "skipped") || !strings.Contains(s, "1대") {
+		t.Errorf("%s", s)
+	}
+	ts = mk()
+	if err := AskKillJobs(bufio.NewReader(strings.NewReader("n\n")), &out, ts); err != nil || ts[0].KillJobs ||
+		ts[0].Fail != "gpu in use(not killed)" || ts[1].Fail != "" || ts[2].Fail != "" {
+		t.Errorf("n: %v %+v", err, ts[0])
+	}
+	if err := AskKillJobs(bufio.NewReader(strings.NewReader("")), &out, mk()); err == nil {
+		t.Error("EOF 는 오류여야 함")
+	}
+	out.Reset()
+	if err := AskKillJobs(bufio.NewReader(strings.NewReader("")), &out, mk()[1:]); err != nil || out.Len() != 0 {
+		t.Errorf("대상이 없으면 묻지 않아야 함: %v %s", err, out.String())
+	}
+}
+
+func TestKillJobs(t *testing.T) {
+	for _, c := range []struct {
+		rc    int
+		fail  string
+		kinds []string
+	}{
+		{0, "", []string{"kill-jobs", mountRun, "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
+		{1, "gpu process kill failed", []string{"kill-jobs"}},
+	} {
+		f := &fakeHost{installRC: []int{0}, driver: "550.54.14", killRC: c.rc}
+		f.use(t)
+		tg := newTarget(methodMount, okStatus())
+		tg.KillJobs = true
+		installHost(&Config{AutofsPath: "/auto"}, tg)
+		if tg.Fail != c.fail || !reflect.DeepEqual(f.kinds(), c.kinds) {
+			t.Errorf("rc=%d: fail=%q %q", c.rc, tg.Fail, f.kinds())
+		}
+	}
+}
+
+func TestParseGPUProcs(t *testing.T) {
+	out := "h1: GI_BEGIN\nh1: GI_GPUPROC=12 kim 01:02 python3\nh1: GI_GPUPROC=34 lee 2-03:04:05 train\nh1: GI_END\n"
+	st := parseSurvey(out, "", []string{"h1"})["h1"]
+	if !reflect.DeepEqual(st.GPUProcs, []string{"12 kim 01:02 python3", "34 lee 2-03:04:05 train"}) {
+		t.Errorf("%+v", st)
+	}
+}

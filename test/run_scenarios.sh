@@ -166,7 +166,7 @@ T7a() { # dnf 실패(repo 경로 없음) → fail, rhel.repo enabled=0 복구
     chk "trap 복구 표식" 'grep -q "GI_REPO_RESTORED=1" $W/logs/*/$TGT.log'
     end "$(cat $W/fail_list)"
 }
-T7b() { # DCGM 설치(dnf) 중 Ctrl-C → 원격 trap 이 rhel.repo 를 0 으로 복구
+T7b() { # DCGM 설치(dnf) 중 Ctrl-C 두 번(3초 안) → 원격 trap 이 rhel.repo 를 0 으로 복구
     reset_target
     t 'touch /var/lib/fakegpu/dcgm_slow'
     begin T7b "$TGT 550.163.01\n"
@@ -180,7 +180,10 @@ T7b() { # DCGM 설치(dnf) 중 Ctrl-C → 원격 trap 이 rhel.repo 를 0 으로
     done
     sleep 3
     pg=$(pgrep -f "gpu_install_os8 $AP" | head -n 1)
-    [ -n "$pg" ] && kill -INT -- -"$(ps -o pgid= -p "$pg" | tr -d ' ')"
+    if [ -n "$pg" ]; then
+        local g; g=$(ps -o pgid= -p "$pg" | tr -d ' ')
+        kill -INT -- -"$g"; sleep 1; kill -INT -- -"$g"
+    fi
     wait
     rm -f "$ROOT/.gi_test.sh"
     echo "  (Ctrl-C 보냄: pid=$pg, repo enabled=1 관찰=$seen) 원격 정리 대기"
@@ -279,7 +282,7 @@ T10() { # 인자로 다른 autofs 경로 → 그 경로의 .run (mount 와 scp �
         reset_target
         [ $mode = scp ] && automount_off
         begin "T10-$mode" "$TGT\n"
-        run_gi "1\ny\n" "$MU" "$AP_ALT"
+        run_gi "1\ny\n" "$MU" list "$AP_ALT"
         chk "종료코드 0" '[ $RC -eq 0 ]'
         chk "버전 목록이 다른 경로(575 하나)" 'has "1) 575.57.08" && ! has "550.163.01"'
         chk "방식 $mode" 'grep -E "^$TGT +.* $mode( |$)" $W/out.txt | grep -q .'

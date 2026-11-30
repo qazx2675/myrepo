@@ -48,7 +48,7 @@ type DcgmState struct {
 	Active  string            // systemctl is-active nvidia-dcgm
 	Enabled string            // systemctl is-enabled nvidia-dcgm
 	GPUs    int               // dcgmi discovery -l 의 GPU 수
-	Pkgs    map[string]string // 설치된 datacenter-gpu-manager-4-* 이름 → 버전
+	Pkgs    map[string]string // 설치된 datacenter-gpu-manager* 이름 → 버전 (DCGM 3 포함)
 }
 
 // dcgmStateScript 는 DcgmState 를 "GI_DCGM_*=값" 줄로 찍는다.
@@ -57,7 +57,7 @@ echo "GI_DCGM_ENABLED=$(systemctl is-enabled nvidia-dcgm 2>/dev/null)"
 if command -v dcgmi >/dev/null 2>&1; then
   echo "GI_DCGM_FOUND=$(timeout 30 dcgmi discovery -l 2>&1 | grep -iE 'GPUs? found' | head -n 1)"
 fi
-rpm -qa --qf '%{NAME} %{VERSION}\n' 'datacenter-gpu-manager-4-*' 2>/dev/null | sort | sed 's/^/GI_DCGM_PKG=/'
+rpm -qa --qf '%{NAME} %{VERSION}\n' 'datacenter-gpu-manager*' 2>/dev/null | sort | sed 's/^/GI_DCGM_PKG=/'
 `
 
 // dcgmStartScript 는 nvidia-dcgm 을 enable·restart 하고 dcgmi 가 GPU 를 볼 때까지(최대 약 30초) 기다린 뒤 상태를 찍는다.
@@ -408,7 +408,9 @@ func dcgmSendDeps(cfg *Config, t *Target, l *hostLog, send func(string) bool, re
 		}
 		if idx == nil {
 			var err error
-			if idx, err = LoadRepoIndex(t.Status.BaseURLs); err != nil {
+			if idx, err = cfg.repos.get(strings.Join(t.Status.BaseURLs, "\n"), func() (repoIndex, error) {
+				return LoadRepoIndex(t.Status.BaseURLs)
+			}); err != nil {
 				t.Fail = err.Error()
 				l.say("fail: %s (rhel.repo baseurl: %s)", t.Fail, dash(strings.Join(t.Status.BaseURLs, " ")))
 				return false
@@ -434,7 +436,9 @@ func dcgmSendDeps(cfg *Config, t *Target, l *hostLog, send func(string) bool, re
 
 // dcgmScp 는 관리 서버에서 최신 DCGM rpm 을 찾아 보내고 부족한 의존성 rpm 도 보낸 뒤 localinstall 하고 지운다.
 func dcgmScp(cfg *Config, t *Target, l *hostLog, major int) bool {
-	files, err := FindDcgmRPMs(t.Status.BaseURLs, dcgmPackages(major))
+	files, err := cfg.rpms.get(strconv.Itoa(major)+"\n"+strings.Join(t.Status.BaseURLs, "\n"), func() ([]string, error) {
+		return FindDcgmRPMs(t.Status.BaseURLs, dcgmPackages(major))
+	})
 	if err != nil {
 		t.Fail = err.Error()
 		l.say("fail: %s (rhel.repo baseurl: %s)", t.Fail, dash(strings.Join(t.Status.BaseURLs, " ")))
@@ -458,7 +462,7 @@ func dcgmScp(cfg *Config, t *Target, l *hostLog, major int) bool {
 	}()
 	send := func(f string) bool {
 		l.say("scp: %s → %s/", f, remoteTmp)
-		if err := copyFile(f, t.Host, remoteTmp, shortTimeout); err != nil {
+		if err := copyFile(cfg, f, t.Host, remoteTmp, shortTimeout); err != nil {
 			l.write("scp 오류: " + err.Error() + "\n")
 			t.Fail = "dcgm scp failed"
 			l.say("fail: DCGM rpm scp 실패 (%v)", err)

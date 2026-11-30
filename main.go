@@ -35,6 +35,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	watchInterrupt()
 	entries, err := LoadList(cfg.ListFile)
 	if err != nil {
 		return err
@@ -42,6 +43,11 @@ func run(args []string) error {
 	in := bufio.NewReader(os.Stdin)
 	if err := ResolveVersions(cfg.AutofsPath, entries, in, os.Stdout); err != nil {
 		return err
+	}
+	fmt.Printf("동시 실행 수: 최대 %d대 (-p 옵션으로 변경할 수 있습니다. 예: bash gpu_install.sh list -p 50, 최대 %d)\n", cfg.Parallel, maxParallel)
+	fmt.Println("scp 전송은 goscp 기준으로 제한합니다: 1MB 미만 200대, 50MB 미만 50대, 500MB 미만 10대, 500MB 이상 3대")
+	if cfg.SkipDcgm {
+		fmt.Println("--skip-dcgm: DCGM 을 설치하지 않습니다. 설치된 DCGM 을 삭제할지는 현황 수집 뒤에 묻습니다.")
 	}
 	if !ConfirmStart(in, os.Stdout, entries) {
 		fmt.Println("취소했습니다.")
@@ -57,10 +63,25 @@ func run(args []string) error {
 	}
 	ts := BuildTargets(entries, sts)
 	PrintStatus(os.Stdout, ts)
+	PrintComputeModes(os.Stdout, ts)
 	if err := AskReinstall(in, os.Stdout, ts); err != nil {
 		return err
 	}
-	MarkDcgmRepair(os.Stdout, ts)
+	if err := AskKillJobs(in, os.Stdout, ts); err != nil {
+		return err
+	}
+	if cfg.SkipDcgm {
+		if err := AskRemoveDcgm(in, os.Stdout, ts); err != nil {
+			return err
+		}
+	} else {
+		MarkDcgmRepair(os.Stdout, ts)
+	}
+	if needGoscp(ts) {
+		if cfg.Goscp, err = findGoscp(cfg); err != nil {
+			return fmt.Errorf("scp 방식 서버에 필요한 goscp 를 찾을 수 없습니다 (gpu_install_os8 과 같은 폴더에 두거나 gpu_install.sh 의 GOSCP 를 채우세요): %w", err)
+		}
+	}
 	cfg.LogDir = filepath.Join("logs", time.Now().Format("20060102_150405"))
 	if err := os.MkdirAll(cfg.LogDir, 0o755); err != nil {
 		return err

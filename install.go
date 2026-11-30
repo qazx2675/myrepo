@@ -2,11 +2,9 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -25,13 +23,17 @@ const (
 	installTimeout = 40 * time.Minute
 )
 
+// installCmd 는 .run 을 원격에서 제한시간(38분)을 걸어 실행하는 명령의 앞부분이다. installTimeout 보다 짧게 잡아
+// 원격 설치가 먼저 끝나게 한다(관리 서버의 gossh 만 끊기면 원격 설치는 계속 돈다).
+const installCmd = "timeout -k 30 2280 sh "
+
 // 원격 스크립트 끝에 찍는 종료코드 표식
 const mkRC = "GI_RC="
 
 // 테스트에서 바꿔 끼운다.
 var (
 	remoteRun = runOnHost
-	copyFile  = scpFile
+	copyFile  = goscpFile
 )
 
 // 화면 출력은 여러 호스트가 동시에 쓰므로 줄 단위로 잠근다.
@@ -145,19 +147,6 @@ func parseRemote(stdout, stderr, host string) (string, int, error) {
 	return out, rc, nil
 }
 
-// scpFile 은 관리 서버의 local 파일을 root@host:dir/ 로 보낸다.
-func scpFile(local, host, dir string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	c := exec.CommandContext(ctx, "scp", "-q", "-o", "BatchMode=yes", local, "root@"+host+":"+dir+"/")
-	c.WaitDelay = 5 * time.Second
-	out, err := c.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
 // precheck 는 사전점검이다. 진행하면 true. 건너뛰거나 fail 이면 t.Skip/t.Fail 을 채우고 false.
 func precheck(cfg *Config, t *Target, l *hostLog) bool {
 	st := t.Status
@@ -193,7 +182,7 @@ func precheck(cfg *Config, t *Target, l *hostLog) bool {
 	return true
 }
 
-// unloadScript 는 nvidia 관련 서비스를 멈추고 모듈을 내린다. 프로세스는 kill 하지 않는다.
+// unloadScript 는 nvidia 관련 서비스를 멈추고 모듈을 내린다. 프로세스 종료는 killJobs 에서만 한다.
 // 결과는 다음 설치 시도로 판정하므로 여기서는 실패해도 끝까지 진행한다.
 const unloadScript = `for s in nvidia-dcgm nvidia-persistenced nvidia-fabricmanager; do
   systemctl stop "$s" 2>/dev/null
@@ -234,8 +223,10 @@ func parseVerify(out string) (driver, cuda string) {
 
 // installDriver 는 .run 을 -s 로 설치하고, 실패하면 서비스 중지·모듈 언로드 후 1회 재시도한다.
 // 그래도 실패하면 lsof·설치 로그를 호스트 로그에 남기고 t.Fail 을 채운다.
+// 결과를 모르거나(SSH 끊김 등) 제한시간을 넘기면 설치가 겹치지 않게 재시도하지 않는다.
 func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 	run := remoteRunFile(cfg.AutofsPath, t.Version)
+	unknown := false // 설치 결과를 모르면 아직 쓰는 중일 수 있어 .run 을 지우지 않는다
 	if t.Method == methodScp {
 		local := RunFile(cfg.AutofsPath, t.Version)
 		l.say("scp: %s → %s/", local, remoteTmp)
@@ -244,24 +235,51 @@ func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 			l.say("fail: %s", t.Fail)
 			return false
 		}
-		if err := copyFile(local, t.Host, remoteTmp, installTimeout); err != nil {
+		if err := copyFile(cfg, local, t.Host, remoteTmp, installTimeout); err != nil {
 			l.write("scp 오류: " + err.Error() + "\n")
 			t.Fail = "scp failed"
 			l.say("fail: scp 실패 (%v)", err)
 			return false
 		}
 		run = path.Join(remoteTmp, path.Base(run))
-		defer l.run(cfg, "설치파일 삭제", "rm -f "+shQuote(run), shortTimeout)
+		defer func() {
+			if !unknown {
+				l.run(cfg, "설치파일 삭제", "rm -f "+shQuote(run), shortTimeout)
+			}
+		}()
 	}
-	cmd := "sh " + shQuote(run) + " -s"
+	if t.KillJobs && !killJobs(cfg, t, l) {
+		return false
+	}
+	cmd := installCmd + shQuote(run) + " -s"
+	// stopped 는 재시도하면 안 되는 실패면 t.Fail 을 채우고 true 를 돌려준다.
+	stopped := func(rc int) bool {
+		switch {
+		case rc < 0:
+			unknown = true
+			t.Fail = "install result unknown(no retry)"
+			l.say("fail: 설치 결과를 받지 못했습니다. 설치가 아직 실행 중일 수 있어 재시도하지 않습니다(대상 서버를 확인하세요)")
+		case rc == 124 || rc == 137:
+			t.Fail = "install timeout(no retry)"
+			l.say("fail: 설치가 제한시간 38분을 넘겼거나 강제 종료됐습니다(rc=%d). 재시도하지 않습니다", rc)
+		}
+		return t.Fail != ""
+	}
 	l.say("드라이버 %s 설치 중 (%s)", t.Version, t.Method)
-	if _, rc := l.run(cfg, "드라이버 설치", cmd, installTimeout); rc == 0 {
+	_, rc := l.run(cfg, "드라이버 설치", cmd, installTimeout)
+	if rc == 0 {
 		return true
+	}
+	if stopped(rc) {
+		return false
 	}
 	l.say("설치 실패 → nvidia 서비스 중지·모듈 언로드 후 1회 재시도")
 	l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, shortTimeout)
-	if _, rc := l.run(cfg, "드라이버 설치(재시도)", cmd, installTimeout); rc == 0 {
+	if _, rc = l.run(cfg, "드라이버 설치(재시도)", cmd, installTimeout); rc == 0 {
 		return true
+	}
+	if stopped(rc) {
+		return false
 	}
 	l.run(cfg, "실패 진단", diagScript, shortTimeout)
 	t.Fail = "install failed(retry after unload)"
@@ -274,6 +292,13 @@ func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 func installHost(cfg *Config, t *Target) {
 	l := openHostLog(cfg.LogDir, t.Host)
 	defer l.close()
+	if t.RemoveDcgm && !removeDCGM(cfg, t, l) {
+		return
+	}
+	if t.RemoveOnly {
+		t.NewDriver, t.NewCUDA = t.Status.Driver, t.Status.CUDA
+		return
+	}
 	if t.DcgmOnly {
 		t.NewDriver, t.NewCUDA = t.Status.Driver, t.Status.CUDA
 		l.say("드라이버 %s 는 같은 버전이라 건너뛰고 DCGM 만 맞춥니다", t.NewDriver)
@@ -291,7 +316,11 @@ func installHost(cfg *Config, t *Target) {
 		return
 	}
 	l.say("드라이버 %s 설치 완료 (CUDA %s)", t.NewDriver, dash(t.NewCUDA))
-	installDCGM(cfg, t, l)
+	if cfg.SkipDcgm {
+		keepDCGM(cfg, t, l)
+	} else {
+		installDCGM(cfg, t, l)
+	}
 	if t.Fail == "" {
 		runRcLocal(cfg, t, l)
 	}

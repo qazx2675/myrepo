@@ -2,6 +2,7 @@
 # 가짜 nvidia-smi (gpu_install 테스트 VM 전용). 상태는 /var/lib/fakegpu 에 있다.
 #   version/cuda : 설치된 드라이버·CUDA 버전 (가짜 .run 이 기록)
 #   modules      : '로드된' nvidia 모듈 목록 (nvidia 가 없으면 드라이버와 통신 실패)
+#   cmode        : 컴퓨트 모드 (기본 Default)
 #   gpus         : GPU 수 (기본 1), nogpu 가 있으면 GPU 없음
 S=/var/lib/fakegpu
 ver=$(cat $S/version 2>/dev/null)
@@ -14,6 +15,9 @@ n=$(cat $S/gpus 2>/dev/null || echo 1)
 case "$*" in
     *--query-gpu=driver_version*)
         for i in $(seq "$n"); do echo "$ver"; done
+        exit 0 ;;
+    *--query-gpu=index,compute_mode*)
+        for i in $(seq 0 $((n - 1))); do echo "$i, $(cat $S/cmode 2>/dev/null || echo Default)"; done
         exit 0 ;;
 esac
 echo "$(date)"

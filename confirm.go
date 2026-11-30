@@ -35,6 +35,10 @@ type Target struct {
 	DcgmOnly bool       // 같은 버전이라 드라이버는 건너뛰고 DCGM 만 맞춘다
 	Dcgm     *DcgmState // DCGM 설치 뒤 확인한 상태 (DCGM 단계를 안 했으면 nil)
 	DcgmNote string     // DCGM 을 건너뛴 사유 (예: skip(CUDA 11.4))
+
+	KillJobs   bool // 설치 직전에 GPU 를 쓰는 프로세스를 강제 종료한다
+	RemoveDcgm bool // --skip-dcgm 에서 설치된 DCGM 을 삭제한다
+	RemoveOnly bool // 드라이버는 건너뛰고 DCGM 삭제만 한다
 }
 
 // 같은 버전이라 건너뛸 때의 Skip 사유
@@ -87,6 +91,9 @@ func notes(st *HostStatus) string {
 	}
 	if st.Nouveau {
 		n = append(n, "nouveau 로드됨")
+	}
+	if len(st.GPUProcs) > 0 {
+		n = append(n, fmt.Sprintf("GPU 사용 프로세스 %d개", len(st.GPUProcs)))
 	}
 	if st.NVSwitch || st.FabricManager != "" {
 		n = append(n, "fabricmanager 버전을 드라이버와 맞춰야 함")
