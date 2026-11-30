@@ -42,11 +42,14 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
                    같음(정상) / 매치 안 됨 으로 표시 (보여 주기만 함). -c 3 || -c 1 은 현재 3 이면 정상
   4. 재설치 확인   이미 설치된 서버를 'hostname 현재버전 → 요청버전' 으로 보여 주고
                    a(전체 재설치) / s(골라서) / n(건너뜀). 같은 버전은 기본 건너뜀(DCGM 이 비정상이면 DCGM 만 복구)
-     job 종료 확인 설치할 서버에 GPU(/dev/nvidia*)를 쓰는 프로세스가 있으면 목록을 보여 주고 한 번 질문
-                   y: 설치 직전에 다시 찾아 종료(TERM, 10초 뒤에도 남으면 KILL) / n: 그 서버는 설치 안 함(fail)
+     job 종료 확인 설치할 서버에 GPU(/dev/nvidia*, /dev/dri)를 쓰는 프로세스가 있으면 목록을 보여 주고 한 번 질문
+                   y: 설치 직전에 다시 찾아 종료(TERM, 10초 뒤에도 남으면 KILL)하고 바로 모듈을 내림(최대 3회).
+                      되살리는 서비스·컨테이너도 잠시 멈춤(D 상태 프로세스는 재부팅해야 함)
+                   n: 그 서버는 설치 안 함(fail)
   5. 드라이버 설치 mount: 대상에서 sh <autofs경로>/<run> -s
                    scp  : .run 을 goscp 로 대상 /tmp/gpu_install 에 보내 실행 후 삭제
                    실패하면 nvidia-dcgm·persistenced·fabricmanager 중지, nvidia 모듈 rmmod 후 1회 재시도
+                   (y 로 답한 서버는 프로세스도 다시 종료). 멈춘 서비스·컨테이너는 끝나면 다시 켬
                    (결과를 모르거나 38분을 넘기면 설치가 겹치지 않게 재시도하지 않고 fail)
   6. DCGM 설치     nvidia-smi 의 CUDA 12/13 에 맞는 datacenter-gpu-manager-4 패키지 4종 (cuda12↔13 바뀌면 교체)
                    mount: rhel.repo 를 설치하는 동안만 enabled=1 (성공·실패·중단 모두 0 으로 복구)
@@ -67,5 +70,5 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
 [주의]
   Ctrl+C 는 3초 안에 두 번 눌러야 취소됩니다. 취소해도 이미 시작한 설치는 대상 서버에서 계속될 수 있습니다.
   재부팅하지 않습니다. fabricmanager(NVSwitch)는 자동 설치하지 않고 경고만 합니다.
-  모듈을 못 내리면 점유 프로세스(lsof)를 로그에 남기고 fail 처리합니다. 프로세스는 위 질문에 y 로 답한 서버에서만 종료합니다.
+  모듈을 못 내리면 원인을 화면과 로그에 남기고 fail 처리합니다. NVIDIA 관리 데몬을 뺀 프로세스는 위 질문에 y 로 답한 서버에서만 종료합니다.
 `

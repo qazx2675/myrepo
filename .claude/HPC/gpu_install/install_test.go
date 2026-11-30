@@ -27,6 +27,8 @@ type fakeHost struct {
 
 	uninstallRC int // DCGM 삭제 종료코드
 	killRC      int // GPU 사용 프로세스 종료 결과
+	kill2RC     int // 첫 설치가 실패한 뒤 다시 종료한 결과
+	unloadRC    int // 모듈 언로드 결과
 }
 
 // goodDcgm 은 major 기준 정상인 dcgmStateScript 출력이다.
@@ -47,8 +49,12 @@ func (f *fakeHost) use(t *testing.T) {
 		switch {
 		case script == rcLocalScript:
 			return "rc.local out", f.rcLocal, nil
-		case script == gpuKillScript:
+		case script == gpuKillScript(0):
 			return "", f.killRC, nil
+		case script == gpuKillScript(1):
+			return "", f.kill2RC, nil
+		case script == unloadScript:
+			return "", f.unloadRC, nil
 		case script == dcgmUninstallScript:
 			return "", f.uninstallRC, nil
 		case script == dcgmStartScript:
@@ -109,8 +115,12 @@ func (f *fakeHost) kinds() []string {
 			k = append(k, "rpm-test")
 		case strings.HasPrefix(s, "rm -f"):
 			k = append(k, s)
-		case s == gpuKillScript:
+		case s == gpuKillScript(0):
 			k = append(k, "kill-jobs")
+		case s == gpuKillScript(1):
+			k = append(k, "kill-again")
+		case s == restoreScript:
+			k = append(k, "restore")
 		case s == dcgmUninstallScript:
 			k = append(k, "dcgm-uninstall")
 		case s == "systemctl start nvidia-dcgm":
@@ -175,7 +185,7 @@ func TestInstallScpRetry(t *testing.T) {
 		t.Fatalf("%+v", tg)
 	}
 	tmpRun := installCmd + "'/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run' -s"
-	want := []string{"mkdir", tmpRun, "unload", tmpRun, "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
+	want := []string{"mkdir", tmpRun, "unload", tmpRun, "restore", "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
 	if got := f.kinds(); !reflect.DeepEqual(got, want) {
 		t.Errorf("%q", got)
 	}
@@ -194,15 +204,17 @@ func TestInstallRetryFailed(t *testing.T) {
 	if tg.Fail != "install failed(retry after unload)" {
 		t.Fatalf("%+v", tg)
 	}
-	if got := f.kinds(); !reflect.DeepEqual(got, []string{mountRun, "unload", mountRun, "diag"}) {
+	if got := f.kinds(); !reflect.DeepEqual(got, []string{mountRun, "unload", mountRun, "diag", "restore"}) {
 		t.Errorf("%q", got)
 	}
 	b, _ := os.ReadFile(filepath.Join(cfg.LogDir, "gpu01.log"))
 	if !strings.Contains(string(b), "nv-hostengine 123") {
 		t.Errorf("로그에 lsof 없음: %s", b)
 	}
-	if strings.Contains(unloadScript, "kill") || strings.Contains(diagScript, "kill") {
-		t.Error("프로세스 kill 금지")
+	for _, s := range []string{unloadScript, diagScript} {
+		if strings.Contains(s, "stop_owner") || strings.Contains(s, "kill -$sig") {
+			t.Error("승인 없이 사용자 프로세스를 종료하면 안 됨")
+		}
 	}
 }
 

@@ -21,6 +21,7 @@ const remoteTmp = "/tmp/gpu_install"
 const (
 	shortTimeout   = 5 * time.Minute
 	installTimeout = 40 * time.Minute
+	killTimeout    = 15 * time.Minute
 )
 
 // installCmd 는 .run 을 원격에서 제한시간(38분)을 걸어 실행하는 명령의 앞부분이다. installTimeout 보다 짧게 잡아
@@ -182,18 +183,16 @@ func precheck(cfg *Config, t *Target, l *hostLog) bool {
 	return true
 }
 
-// unloadScript 는 nvidia 관련 서비스를 멈추고 모듈을 내린다. 프로세스 종료는 killJobs 에서만 한다.
+// unloadScript 는 NVIDIA 서비스·관리 데몬을 멈추고 모듈을 내린다. 사용자 프로세스 종료는 killJobs 에서만 한다.
 // 결과는 다음 설치 시도로 판정하므로 여기서는 실패해도 끝까지 진행한다.
-const unloadScript = `for s in nvidia-dcgm nvidia-persistenced nvidia-fabricmanager; do
-  systemctl stop "$s" 2>/dev/null
-done
-for m in nvidia_peermem nv_peer_mem nvidia_fs gdrdrv nvidia_vgpu_vfio nvidia_drm nvidia_modeset nvidia_uvm nvidia nouveau; do
-  if lsmod | grep -q "^$m "; then rmmod "$m"; fi
-done
+const unloadScript = gpuFreeFunc + `stop_daemons
+unload
 lsmod | grep -E '^(nvidia|nouveau)' || true`
 
-// diagScript 는 재시도도 실패했을 때 남길 점유 프로세스와 설치 로그 끝부분이다.
-const diagScript = `echo '--- lsof /dev/nvidia*'
+// diagScript 는 재시도도 실패했을 때 남길 점유 프로세스와 설치 로그 끝부분이다. 원인은 GI_WHY= 줄로도 찍는다.
+const diagScript = gpuFreeFunc + `why
+grep 'ERROR' /var/log/nvidia-installer.log 2>/dev/null | tail -n 3 | sed 's/^/GI_WHY=설치 로그 /'
+echo '--- lsof /dev/nvidia*'
 shopt -s nullglob
 set -- /dev/nvidia* /dev/nvidia-caps/*
 if [ $# -gt 0 ]; then timeout 60 lsof -b -nP "$@" 2>&1; fi
@@ -248,8 +247,24 @@ func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 			}
 		}()
 	}
-	if t.KillJobs && !killJobs(cfg, t, l) {
-		return false
+	// 멈춘 서비스는 설치가 끝나면 다시 켠다. 원격 작업이 아직 돌고 있을 수 있으면 켜지 않는다.
+	touched := false
+	defer func() {
+		if !touched {
+			return
+		}
+		if unknown {
+			l.say("경고: 원격 작업이 실행 중일 수 있어 멈춘 서비스를 다시 켜지 않았습니다(대상 서버의 %s 확인)", stopStateFile)
+			return
+		}
+		restoreStopped(cfg, l)
+	}()
+	if t.KillJobs {
+		touched = true
+		if rc := killJobs(cfg, t, l, 0); rc != 0 {
+			unknown = rc < 0
+			return false
+		}
 	}
 	cmd := installCmd + shQuote(run) + " -s"
 	// stopped 는 재시도하면 안 되는 실패면 t.Fail 을 채우고 true 를 돌려준다.
@@ -274,16 +289,34 @@ func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 		return false
 	}
 	l.say("설치 실패 → nvidia 서비스 중지·모듈 언로드 후 1회 재시도")
-	l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, shortTimeout)
+	touched = true
+	if t.KillJobs {
+		if rc := killJobs(cfg, t, l, 1); rc != 0 {
+			unknown = rc < 0
+			if !unknown {
+				l.run(cfg, "실패 진단", diagScript, shortTimeout)
+			}
+			return false
+		}
+	} else if _, rc := l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, killTimeout); rc < 0 {
+		unknown = true
+		t.Fail = "unload result unknown(no retry)"
+		l.say("fail: 모듈 언로드 결과를 받지 못해 재시도하지 않습니다(대상 서버를 확인하세요)")
+		return false
+	}
 	if _, rc = l.run(cfg, "드라이버 설치(재시도)", cmd, installTimeout); rc == 0 {
 		return true
 	}
 	if stopped(rc) {
 		return false
 	}
-	l.run(cfg, "실패 진단", diagScript, shortTimeout)
+	out, _ := l.run(cfg, "실패 진단", diagScript, shortTimeout)
 	t.Fail = "install failed(retry after unload)"
-	l.say("fail: 재시도도 실패했습니다. 점유 프로세스(lsof)와 설치 로그는 호스트 로그를 보세요")
+	l.say("fail: 재시도도 실패했습니다. 전체 내용은 호스트 로그를 보세요")
+	l.sayWhy(out)
+	if !t.KillJobs && strings.Contains(out, "GI_WHY=프로세스") {
+		l.say("  종료를 승인받지 않은 프로세스입니다. fail_list.retry 로 다시 실행하면 강제 종료할지 묻습니다")
+	}
 	return false
 }
 

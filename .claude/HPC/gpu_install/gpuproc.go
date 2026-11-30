@@ -8,17 +8,94 @@ import (
 	"strings"
 )
 
-// gpuPidsFunc 는 /dev/nvidia* 를 열고 있는 PID 를 찍는 bash 함수다. 이 도구가 systemctl 로 멈추는
-// DCGM·persistenced·fabricmanager 는 뺀다. 조사를 끝내지 못하면(timeout) 실패를 돌려준다.
+// gpuPidsFunc 는 GPU 장치(/dev/nvidia*, nvidia 의 /dev/dri/*)를 열거나 메모리에 매핑한 PID 를 찍는 bash 함수다.
+// 이 도구가 따로 멈추는 DCGM·persistenced·fabricmanager 는 뺀다(인자가 all 이면 포함). systemd-logind 처럼
+// 화면 장치를 대신 열어 두는 시스템 프로세스는 항상 뺀다. maps 는 멈춘 프로세스 때문에 읽기가 끝나지 않을 수
+// 있어 백그라운드로 읽고 최대 20초만 기다린다.
 const gpuPidsFunc = `gpu_pids() {
-  local fds p c
-  fds=$(timeout 60 find /proc/[0-9]*/fd -lname '/dev/nvidia*' 2>/dev/null)
-  [ $? -eq 124 ] && return 1
-  for p in $(printf '%s\n' "$fds" | cut -d/ -f3 | sort -un); do
+  local f g d n p c
+  local -a q=(-lname '/dev/nvidia*')
+  for d in /sys/class/drm/card[0-9]* /sys/class/drm/renderD[0-9]*; do
+    n=$(readlink "$d/device/driver" 2>/dev/null) || continue
+    [ "${n##*/}" = nvidia ] && q+=(-o -lname "/dev/dri/${d##*/}")
+  done
+  f=$(mktemp /tmp/gpu_install_pids.XXXXXX) || return 1
+  grep -ls --line-buffered ' /dev/nvidia' /proc/[0-9]*/maps >"$f" 2>/dev/null </dev/null &
+  g=$!
+  for n in $(seq 200); do kill -0 $g 2>/dev/null || break; sleep 0.1; done
+  kill -9 $g 2>/dev/null
+  for p in $({ cat "$f"; timeout 60 find /proc/[0-9]*/fd \( "${q[@]}" \) 2>/dev/null; } | cut -d/ -f3 | sort -un); do
     c=$(cat "/proc/$p/comm" 2>/dev/null) || continue
-    case "$c" in nv-hostengine|nvidia-persiste*|nv-fabricmanage*) continue ;; esac
+    case "$c" in
+      systemd|systemd-*|sshd|sshd-*|dbus-*) continue ;;
+      nv-hostengine|nvidia-persiste*|nv-fabricmanage*) [ "$1" = all ] || continue ;;
+    esac
     echo "$p"
   done
+  rm -f "$f"
+}
+`
+
+// stopStateFile 에는 이 도구가 멈춘 서비스·컨테이너를 적어 두었다가 설치가 끝나면 다시 켠다(/run 은 root 만 쓴다).
+const stopStateFile = "/run/gpu_install.stopped"
+
+// gpuFreeFunc 는 서비스 중지·모듈 언로드·점유 원인 출력에 쓰는 bash 함수 모음이다.
+const gpuFreeFunc = gpuPidsFunc + `state=` + stopStateFile + `
+record() { grep -qxF "$1" $state 2>/dev/null || echo "$1" >>$state; }
+stop_unit() {
+  local id
+  case "$(systemctl is-active "$1" 2>/dev/null)" in active|activating|reloading) ;; *) return ;; esac
+  id=$(systemctl show -p Id "$1" | cut -d= -f2)
+  record "unit ${id:-$1}"
+  echo "--- 서비스 중지: ${id:-$1}"
+  timeout 60 systemctl stop "$1"
+}
+# NVIDIA 관리 데몬. systemd 밖에서(rc.local 등) 띄운 것도 끝낸다.
+stop_daemons() {
+  local s n=0
+  for s in nvidia-persistenced nvidia-fabricmanager nvidia-dcgm dcgm; do stop_unit $s; done
+  pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' || return 0
+  while [ $n -lt 5 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' >/dev/null; do sleep 1; n=$((n+1)); done
+  pkill -KILL -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage'
+}
+loaded() { lsmod | grep -q '^nvidia '; }
+# 이 모듈을 쓰는 모듈부터 내린다.
+rm_mod() {
+  local h
+  for h in /sys/module/$1/holders/*; do [ -e "$h" ] && rm_mod "${h##*/}"; done
+  rmmod "$1"
+}
+rm_mods() {
+  local m
+  for m in nvidia_peermem nv_peer_mem nvidia_fs gdrdrv nvidia_vgpu_vfio nvidia_drm nvidia_modeset nvidia_uvm nvidia nouveau; do
+    if lsmod | grep -q "^$m "; then rm_mod "$m"; fi
+  done
+}
+# 콘솔 화면이 nvidia-drm 을 쓰면 프로세스가 없어도 모듈이 안 내려가므로 잠시 떼었다가 다시 붙인다.
+unload() {
+  local v b=
+  if grep -qi nvidia /proc/fb 2>/dev/null; then
+    for v in /sys/class/vtconsole/vtcon*; do
+      if grep -qi frame "$v/name" && [ "$(cat "$v/bind")" = 1 ]; then echo 0 >"$v/bind"; b="$b $v"; fi
+    done
+  fi
+  rm_mods
+  if loaded; then
+    timeout -k 5 30 nvidia-smi -pm 0
+    rm_mods
+  fi
+  for v in $b; do echo 1 >"$v/bind"; done 2>/dev/null
+}
+# 화면에 보여 줄 점유 원인(GI_WHY= 줄)
+why() {
+  local p s
+  for p in $(gpu_pids all); do
+    s=$(ps -o pid=,user:32=,stat=,comm= -p "$p" | tr -s ' ' | sed 's/^ //')
+    [ -n "$s" ] || continue
+    echo "GI_WHY=프로세스 $s $(tail -n 1 "/proc/$p/cgroup" 2>/dev/null | cut -d: -f3-)"
+    case "$(ps -o stat= -p "$p")" in D*) echo "GI_WHY=PID $p 는 D 상태라 kill 로 끝낼 수 없습니다. 재부팅이 필요합니다" ;; esac
+  done
+  lsmod | awk '$1=="nvidia" {print "GI_WHY=모듈 nvidia 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
 }
 `
 
@@ -29,24 +106,86 @@ const gpuProcScript = gpuPidsFunc + `for p in $(gpu_pids); do
 done
 `
 
-// gpuKillScript 는 실행하는 시점에 GPU 를 쓰는 프로세스를 다시 찾아 TERM 을 보내고, 10초 뒤에도 남은 것은
-// KILL 한다. 현황 때의 PID 는 다른 프로세스가 다시 쓸 수 있어 쓰지 않는다. 그래도 남아 있으면 1 로 끝난다.
-const gpuKillScript = "(\n" + gpuPidsFunc + `
-for sig in TERM KILL; do
-  pids=$(gpu_pids) || exit 1
-  [ -z "$pids" ] && exit 0
-  echo "--- kill -$sig"
-  ps -o pid,user:32,etime,args -p "$(echo $pids | tr ' ' ',')"
-  kill -$sig $pids 2>/dev/null
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    sleep 1
-    pids=$(gpu_pids) || exit 1
-    [ -z "$pids" ] && exit 0
+// gpuKillFunc 는 GPU 를 쓰는 프로세스를 되살리는 서비스·컨테이너를 멈추는 bash 함수다(y 로 답한 서버에서만 쓴다).
+// 다른 작업까지 끊지 않게 서비스는 그 프로세스가 본체(MainPID)일 때만 멈추고, 다시 살아났을 때($2=1)는
+// 본체가 바로 아래에 띄운 경우와 재시작 정책이 있는 docker·podman 컨테이너도 멈춘다.
+// 접속·스케줄러·컨테이너 엔진처럼 여러 작업이 함께 쓰는 서비스는 멈추지 않는다.
+const gpuKillFunc = `stop_owner() {
+  local cg u m e id pol
+  case "$(cat "/proc/$1/comm" 2>/dev/null)" in
+    X|Xorg|Xwayland|gnome-shell|kwin_*) stop_unit display-manager.service ;;
+    nvidia-cuda-mps) pkill -x nvidia-cuda-mps ;;
+  esac
+  cg=$(cat "/proc/$1/cgroup" 2>/dev/null) || return
+  u=$(printf '%s\n' "$cg" | sed -nE 's#^[0-9]+:(name=systemd)?:/system\.slice/(.*/)?([^/]+\.service)(/.*)?$#\3#p' | head -n 1)
+  case "$u" in
+    ''|systemd-*|dbus*|ssh*|cron*|atd*|rc-local*|NetworkManager*|autofs*|docker*|containerd*|podman*|crio*|kube*|k3s*|rke2*|slurm*|pbs*|lsf*|sge*|gridengine*|supervisor*) ;;
+    *)
+      m=$(systemctl show -p MainPID "$u" | cut -d= -f2)
+      if [ "$m" = "$1" ] || { [ "$2" = 1 ] && [ "${m:-0}" != 0 ] && [ "$(ps -o ppid= -p "$1" | tr -d ' ')" = "$m" ]; }; then
+        stop_unit "$u"
+      fi ;;
+  esac
+  [ "$2" = 1 ] || return
+  id=$(printf '%s\n' "$cg" | grep -oE '[0-9a-f]{64}' | head -n 1)
+  [ -n "$id" ] || return
+  for e in docker podman; do
+    command -v $e >/dev/null || continue
+    pol=$(timeout 20 $e inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$id" 2>/dev/null) || continue
+    case "$pol" in
+      ''|no) ;;
+      *) record "$e $id"; echo "--- 컨테이너 중지: $e $id"; timeout 60 $e stop -t 10 "$id" ;;
+    esac
+    return
   done
+}
+`
+
+// gpuKillScript 는 실행하는 시점에 GPU 를 쓰는 프로세스를 다시 찾아 TERM, 10초 뒤에도 남으면 KILL 하고
+// 다시 살아나기 전에 바로 모듈을 내린다(최대 3회). 현황 때의 PID 는 다른 프로세스가 다시 쓸 수 있어 쓰지 않는다.
+// again=1 은 설치가 한 번 실패한 뒤라 프로세스가 다시 살아난 것으로 본다. 모듈을 못 내렸고 프로세스가 남으면 1 이다.
+func gpuKillScript(again int) string {
+	return "(\n" + gpuFreeFunc + gpuKillFunc + fmt.Sprintf("again=%d\n", again) + `
+for round in 1 2 3; do
+  echo "--- GPU 비우기 $round/3"
+  stop_daemons
+  pids=$(gpu_pids)
+  if [ -n "$pids" ]; then
+    ps -o pid,user:32,etime,args -p "$(echo $pids | tr ' ' ',')"
+    for p in $pids; do stop_owner $p $again; done
+    for sig in TERM KILL; do
+      pids=$(gpu_pids)
+      [ -z "$pids" ] && break
+      echo "--- kill -$sig" $pids
+      kill -$sig $pids 2>/dev/null
+      for i in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 1
+        pids=$(gpu_pids)
+        [ -z "$pids" ] && break 2
+      done
+    done
+  fi
+  unload
+  loaded || exit 0
+  again=1
 done
-echo "--- 종료되지 않은 프로세스"
-ps -o pid,user:32,stat,etime,args -p "$(echo $pids | tr ' ' ',')"
-exit 1
+why
+[ -z "$(gpu_pids)" ]
+)`
+}
+
+// restoreScript 는 이 도구가 멈춘 서비스·컨테이너를 다시 켠다. 못 켠 것은 GI_WHY= 줄로 찍는다.
+const restoreScript = `(
+state=` + stopStateFile + `
+[ -s $state ] || exit 0
+rc=0
+while read -r k n; do
+  echo "--- 다시 시작: $k $n"
+  if [ "$k" = unit ]; then timeout 90 systemctl start "$n" </dev/null; else timeout 90 "$k" start "$n" </dev/null; fi ||
+    { echo "GI_WHY=$n"; rc=1; }
+done <$state
+rm -f $state
+exit $rc
 )`
 
 // AskKillJobs 는 드라이버를 설치할 서버에서 GPU 를 쓰는 프로세스를 보여 주고 강제 종료할지 한 번만 묻는다.
@@ -69,6 +208,7 @@ func AskKillJobs(in *bufio.Reader, out io.Writer, ts []*Target) error {
 		}
 	}
 	fmt.Fprintln(out, "y 를 입력하면 위 서버에서 설치 직전에 GPU 를 쓰는 프로세스를 모두 강제 종료합니다(그 사이 새로 시작한 것도 포함).")
+	fmt.Fprintln(out, "프로세스를 다시 띄우는 서비스(화면 관리자 gdm 포함)·컨테이너도 멈추며, 그 안의 다른 작업도 끊깁니다. 멈춘 서비스·컨테이너는 설치가 끝나면 다시 켭니다.")
 	fmt.Fprintln(out, "n 을 입력하면 위 서버는 설치하지 않습니다."+reset)
 	for {
 		fmt.Fprintf(out, "위 %d대의 프로세스를 강제 종료하고 설치할까요? y/n: ", len(cand))
@@ -92,13 +232,34 @@ func AskKillJobs(in *bufio.Reader, out io.Writer, ts []*Target) error {
 	}
 }
 
-// killJobs 는 GPU 를 쓰는 프로세스를 종료한다. 남아 있으면 t.Fail 을 채우고 false(설치하지 않는다).
-func killJobs(cfg *Config, t *Target, l *hostLog) bool {
-	l.say("GPU 사용 프로세스 강제 종료 중")
-	if _, rc := l.run(cfg, "GPU 사용 프로세스 강제 종료", gpuKillScript, shortTimeout); rc != 0 {
+// killJobs 는 GPU 를 쓰는 프로세스를 종료하고 모듈을 내린다. 프로세스가 남으면 t.Fail 을 채우고
+// rc!=0 을 돌려준다(설치하지 않는다). rc<0 이면 원격 스크립트가 아직 돌고 있을 수 있다.
+func killJobs(cfg *Config, t *Target, l *hostLog, again int) int {
+	l.say("GPU 사용 프로세스 강제 종료·모듈 언로드 중")
+	out, rc := l.run(cfg, "GPU 사용 프로세스 강제 종료·모듈 언로드", gpuKillScript(again), killTimeout)
+	if rc != 0 {
 		t.Fail = "gpu process kill failed"
-		l.say("fail: GPU 사용 프로세스를 모두 종료하지 못했습니다. 남은 프로세스는 호스트 로그를 보세요")
-		return false
+		l.say("fail: GPU 사용 프로세스를 모두 종료하지 못했습니다(rc=%d)", rc)
+		l.sayWhy(out)
 	}
-	return true
+	return rc
+}
+
+// sayWhy 는 원격 출력의 GI_WHY= 줄을 화면에도 보여 준다(최대 10줄, 전체는 호스트 로그에 있다).
+func (l *hostLog) sayWhy(out string) {
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(line, "GI_WHY="); ok && n < 10 {
+			l.say("  원인: %s", v)
+			n++
+		}
+	}
+}
+
+// restoreStopped 는 설치하느라 멈춘 서비스·컨테이너를 다시 켠다. 못 켜도 설치 결과는 바꾸지 않는다.
+func restoreStopped(cfg *Config, l *hostLog) {
+	if out, rc := l.run(cfg, "멈춘 서비스 다시 시작", restoreScript, killTimeout); rc != 0 {
+		l.say("경고: 멈춘 서비스·컨테이너를 모두 다시 켜지 못했습니다. 대상 서버에서 확인하세요")
+		l.sayWhy(out)
+	}
 }
