@@ -153,7 +153,7 @@ func TestAskReinstall(t *testing.T) {
 	}{
 		{"a\n", []string{"", "같은 버전 설치됨", "", "", ""}},
 		{"n\n", []string{"재설치 안 함", "같은 버전 설치됨", "", "", "재설치 안 함"}},
-		{"x\ns\n9\n2, 3\n", []string{"재설치 안 함", "", "", "", ""}},
+		{"x\ns\n9\n1, 3\n", []string{"재설치 안 함", "", "", "", ""}},
 	}
 	for _, c := range cases {
 		ts := reinstallTargets()
@@ -164,7 +164,8 @@ func TestAskReinstall(t *testing.T) {
 		if got := skips(ts); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: %q", c.in, got)
 		}
-		if !strings.Contains(out.String(), "2) b 580 → 580  (같은 버전, 기본 건너뜀)") || strings.Contains(out.String(), ") c ") {
+		// 같은 버전은 노란색으로 위에, 버전이 바뀌는 서버는 색 없이 아래에 나온다.
+		if !strings.Contains(out.String(), "\n  "+yellow+"1) b 580 ") || !strings.Contains(out.String(), "→ 580  (같은 버전, 기본 건너뜀)"+reset+"\n  2) a ") || strings.Contains(out.String(), ") c ") {
 			t.Errorf("목록: %s", out.String())
 		}
 	}
