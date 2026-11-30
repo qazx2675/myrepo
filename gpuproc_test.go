@@ -45,14 +45,19 @@ func TestAskKillJobs(t *testing.T) {
 
 func TestKillJobs(t *testing.T) {
 	for _, c := range []struct {
-		rc    int
-		fail  string
-		kinds []string
+		rc, rc2 int
+		install []int
+		fail    string
+		kinds   []string
 	}{
-		{0, "", []string{"kill-jobs", mountRun, "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
-		{1, "gpu process kill failed", []string{"kill-jobs"}},
+		{0, 0, []int{0}, "", []string{"kill-jobs", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
+		{0, 0, []int{1, 0}, "", []string{"kill-jobs", mountRun, "kill-again", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
+		{0, 1, []int{1}, "gpu process kill failed", []string{"kill-jobs", mountRun, "kill-again", "diag", "restore"}},
+		{0, -1, []int{1}, "gpu process kill failed", []string{"kill-jobs", mountRun, "kill-again"}},
+		{1, 0, nil, "gpu process kill failed", []string{"kill-jobs", "restore"}},
+		{-1, 0, nil, "gpu process kill failed", []string{"kill-jobs"}},
 	} {
-		f := &fakeHost{installRC: []int{0}, driver: "550.54.14", killRC: c.rc}
+		f := &fakeHost{installRC: c.install, driver: "550.54.14", killRC: c.rc, kill2RC: c.rc2}
 		f.use(t)
 		tg := newTarget(methodMount, okStatus())
 		tg.KillJobs = true
@@ -60,6 +65,16 @@ func TestKillJobs(t *testing.T) {
 		if tg.Fail != c.fail || !reflect.DeepEqual(f.kinds(), c.kinds) {
 			t.Errorf("rc=%d: fail=%q %q", c.rc, tg.Fail, f.kinds())
 		}
+	}
+}
+
+func TestUnloadUnknown(t *testing.T) {
+	f := &fakeHost{installRC: []int{1}, unloadRC: -1}
+	f.use(t)
+	tg := newTarget(methodMount, okStatus())
+	installHost(&Config{AutofsPath: "/auto"}, tg)
+	if tg.Fail != "unload result unknown(no retry)" || !reflect.DeepEqual(f.kinds(), []string{mountRun, "unload"}) {
+		t.Errorf("fail=%q %q", tg.Fail, f.kinds())
 	}
 }
 

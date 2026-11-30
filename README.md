@@ -10,8 +10,8 @@ autofs 가 마운트되는 서버와 안 되는 서버가 **같은 결과**(같�
 > - **실제로 작업 가능한 장비**(서비스 중지·드레인 완료)에만 실행하세요. 시작할 때 빨간 경고와 함께 `y` 확인을 받습니다.
 > - **재부팅하지 않습니다.** 모듈 교체만으로 `nvidia-smi` 가 새 버전을 보고해야 하며, 안 되면 사용자가 직접 재부팅해야 합니다.
 > - **fabricmanager**(NVSwitch 장비)는 자동 설치하지 않습니다. 드라이버와 버전을 맞춰야 한다는 경고만 표시합니다.
-> - 모듈을 못 내리면 점유 프로세스(`lsof /dev/nvidia*`)를 로그에 남기고 fail 로 처리합니다.
-> - **GPU 를 쓰는 프로세스(job)** 는 목록을 보여 주고 `y` 로 답한 경우에만 강제 종료합니다. 설치 직전에 다시 찾아 종료하므로 그 사이 새로 시작한 job 도 포함됩니다.
+> - 모듈을 못 내리면 원인(점유 프로세스·모듈, 설치 로그의 ERROR)을 화면과 로그에 남기고 fail 로 처리합니다. D 상태 프로세스는 종료할 수 없어 재부팅해야 합니다.
+> - **GPU 를 쓰는 프로세스(job)** 는 목록을 보여 주고 `y` 로 답한 경우에만 강제 종료합니다. 설치 직전에 다시 찾아 종료하므로 그 사이 새로 시작한 job 도 포함됩니다. 프로세스를 되살리는 서비스·컨테이너도 멈추며(그 안의 다른 작업도 끊김), 설치가 끝나면 다시 켭니다. systemd 밖에서 띄운 `nv-hostengine`·`nvidia-persistenced`·`nv-fabricmanager` 는 job 이 아니라서 묻지 않고 종료하며 다시 켜지 않습니다.
 > - 도구는 참고용 보조 수단입니다. 작업 후 서버 몇 대에 직접 접속해 `nvidia-smi`, `systemctl status nvidia-dcgm` 을 확인하세요.
 
 ---
@@ -87,8 +87,8 @@ bash gpu_install.sh fail_list.retry
   `같음(정상)`, `매치 안 됨`(빨간색)으로 표시합니다. 보여 주기만 합니다. `nvidia-smi -c 3 || nvidia-smi -c 1` 은 현재 모드가
   3(Exclusive_Process)이면 정상이고, 1(Exclusive_Thread)이면 `확인 필요(구형이면 정상)` 입니다. 최신 드라이버는 `-c 1` 도 3 으로 설정하므로
   `-c 1` 만 있어도 현재 3 이면 정상으로 봅니다. 변수나 `-i`(GPU 지정)를 쓴 설정은 `확인 필요` 로 표시하고, `if` 조건이나 다른 스크립트 호출은 해석하지 않습니다.
-- **GPU 사용 프로세스**: 설치할 서버에서 `/dev/nvidia*` 를 쓰는 프로세스가 있으면 한 번 묻습니다. `y` 면 설치 직전에 TERM(10초 뒤에도 남으면 KILL),
-  `n` 이면 그 서버는 `gpu in use(not killed)` 로 fail 처리합니다. 끝까지 남으면 `gpu process kill failed` 로 fail 하고 설치하지 않습니다.
+- **GPU 사용 프로세스**: 설치할 서버에서 `/dev/nvidia*`(nvidia 의 `/dev/dri/*` 포함)를 쓰는 프로세스가 있으면 한 번 묻습니다. `y` 면 설치 직전에 TERM(10초 뒤에도 남으면 KILL),
+  `n` 이면 그 서버는 `gpu in use(not killed)` 로 fail 처리합니다. 종료한 뒤 바로 모듈을 내리고(최대 3회), 첫 설치가 실패하면 재시도 전에 한 번 더 합니다. 끝까지 남으면 원인을 보여 주고 `gpu process kill failed` 로 fail 합니다. 쿠버네티스가 되살리는 컨테이너는 멈추지 않으므로 노드를 먼저 drain 하세요. 멈춘 서비스·컨테이너는 `/run/gpu_install.stopped` 에 적어 두며, 작업 결과를 모르거나 중간에 취소하면 다시 켜지 않을 수 있습니다.
 - **`--skip-dcgm`**: 설치된 DCGM(3·4)이 있으면 한 번 묻고, `y` 면 드라이버를 건너뛰는 서버도 포함해 삭제합니다. 다른 패키지가 DCGM 을
   필요로 하면 `dcgm uninstall failed` 로 fail 하고 드라이버도 설치하지 않습니다. 재실행할 때도 이 옵션을 붙여야 DCGM 을 설치하지 않습니다.
 - **취소**: Ctrl+C 를 **3초 안에 두 번** 눌러야 취소됩니다(종료코드 130). 한 번만 누르면 안내만 나오고 전송·설치는 계속됩니다.
@@ -110,7 +110,7 @@ AUTOFS_PATH 와 인자가 모두 비어 있으면 사용법을 출력하고 종�
 3. **재설치 확인**: 이미 드라이버가 있는 서버를 `hostname 현재버전 → 요청버전` 으로 보여 주고 `a`(전체) / `s`(골라서) / `n`(건너뛰기)를 고릅니다.
    현재 버전과 요청 버전이 같으면 기본으로 건너뜁니다. 단, 같은 버전인데 DCGM 이 비정상이면 드라이버는 건너뛰고 DCGM 만 다시 맞춥니다.
 4. **사전점검**: `lspci` 에 NVIDIA 가 없으면 건너뜀 / kernel-devel(현재 커널)·gcc 없으면 fail / nouveau 가 로드돼 있으면 `rmmod` 후 진행(실패하면 fail) / fabricmanager 있으면 경고.
-5. **드라이버 설치**: `.run -s`. 실패하면 `nvidia-dcgm`, `nvidia-persistenced`, `nvidia-fabricmanager` 를 중지하고 `rmmod` 한 뒤 **1회 재시도**합니다. 그래도 실패하면 점유 프로세스와 `/var/log/nvidia-installer.log` 끝부분을 남기고 fail.
+5. **드라이버 설치**: `.run -s`. 실패하면 `nvidia-dcgm`, `nvidia-persistenced`, `nvidia-fabricmanager` 를 중지하고(nvidia-drm 콘솔도 잠시 떼고, 의존하는 모듈부터) `rmmod` 한 뒤 **1회 재시도**합니다. 그래도 실패하면 점유 프로세스와 `/var/log/nvidia-installer.log` 끝부분을 남기고 fail.
 6. **CUDA 판정**: 설치 후 `nvidia-smi` 의 `CUDA Version` major 가 12 또는 13 이면 DCGM 으로 갑니다. 그 밖이면 **DCGM 을 건너뛰고 경고**(드라이버는 성공).
 7. **DCGM 설치**와 8. **서비스 기동·판정**은 아래 6~7절을 봅니다.
 9. **rc.local 실행**: 드라이버·DCGM 까지 성공한 서버에서만 `/etc/rc.local` 을 실행합니다. 파일이 없으면 건너뛰고, 실행 권한이 없으면 `bash /etc/rc.local` 로 실행합니다(최대 10분).
