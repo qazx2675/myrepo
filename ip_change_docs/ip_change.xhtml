@@ -1,217 +1,500 @@
-<ac:structured-macro ac:name="info">
-  <ac:rich-text-body>
-    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">Confluence Intelligence 사용 권장</ac:parameter><ac:rich-text-body><p>이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오. 질문 예시는 1절에 있습니다.</p></ac:rich-text-body></ac:structured-macro>
 
-<ac:structured-macro ac:name="warning">
-  <ac:rich-text-body>
-    <p><strong>표준 프로세스(AWX)를 먼저 쓰십시오.</strong> IP 변경은 표준 프로세스(AWX)로 하는 것이 원칙입니다. <code>ip_change</code> 는 너무 바쁘거나 AWX 로 실행할 수 없는 서버에만 쓰십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p><strong>표준 프로세스(AWX)를 먼저 쓰십시오.</strong> IP 변경은 표준 프로세스(AWX)로 하는 것이 원칙입니다. <code>ip_change</code> 는 너무 바쁘거나 AWX 로 실행할 수 없는 서버에만 쓰십시오.</p></ac:rich-text-body></ac:structured-macro>
 
-<ac:structured-macro ac:name="info">
-  <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>ip_change</code> 입니다. 실행 파일은 <code>bin/ip-change-engine</code>(엔진)과 <code>scripts/run_ip_change.sh</code>(래퍼) 입니다.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>ip_change</code> 입니다. 실행 파일은 <code>ip_change.sh</code>(대화형 스크립트, 권장)와 <code>ip-change-engine_os8</code>(엔진)입니다. 이 문서는 2026-11-30 코드 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
 
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
-<table>
-  <thead>
-    <tr><th>항목</th><th>내용</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>도구 이름</td><td><code>ip_change</code> (엔진 <code>ip-change-engine</code>)</td></tr>
-    <tr><td>하는 일</td><td>여러 RHEL 서버의 IP 와 게이트웨이를 한 번에 바꿉니다. <code>ifcfg-*</code> 파일에서 <code>IPADDR</code> 와 <code>GATEWAY</code> 두 키만 바꿉니다. 다른 줄은 그대로 둡니다.</td></tr>
-    <tr><td>실행 명령</td><td><code>./bin/ip-change-engine -targets conf/&lt;계정명&gt;.txt -u root -i ~/.ssh/id_rsa</code></td></tr>
-    <tr><td>입력 파일</td><td><code>conf/&lt;계정명&gt;.txt</code> — 한 줄에 <code>호스트이름 새IP</code></td></tr>
-    <tr><td>게이트웨이</td><td>새 IP 의 마지막 숫자를 <code>1</code> 로 바꾼 값입니다 (예: <code>3.3.3.3</code> → <code>3.3.3.1</code>). <code>/24</code> 서브넷을 전제로 합니다.</td></tr>
-    <tr><td>네트워크 재시작</td><td>하지 않습니다. 파일만 바꿉니다. 새 IP 는 네트워크 재시작 또는 재부팅 때 반영됩니다.</td></tr>
-    <tr><td>백업</td><td>바꾸기 전에 <code>&lt;ifcfg파일&gt;.bak.&lt;STAMP&gt;</code> 를 만듭니다. <code>-rollback</code> 으로 되돌립니다.</td></tr>
-    <tr><td>미리보기(dry-run)</td><td>없습니다. 그래서 1~2대에 먼저 적용합니다 (4절).</td></tr>
-    <tr><td>필요 환경</td><td>관리 서버: <code>bin/ip-change-engine</code>(RHEL 6 은 <code>bin/ip-change-engine_os6</code>), <code>gossh</code> v2. 대상 서버: SSH 접속 가능, <code>bash</code>, <code>awk</code>, <code>sed</code>, <code>hostname -I</code> 또는 <code>ip</code></td></tr>
-    <tr><td>다른 도구와의 관계</td><td><code>auto_setup</code> 의 <code>m</code> 메뉴(<code>1 IP 변경</code>, <code>3 IP+LDAP 변경</code>, <code>4 원복</code>)가 <code>ip-change-engine</code> 을 실행합니다.</td></tr>
-  </tbody>
-</table>
 
-<ac:structured-macro ac:name="note">
-  <ac:rich-text-body>
-    <p><strong>SSH 로 접속할 수 없는 VM 은 이 도구를 쓸 수 없습니다.</strong> <code>ip_change</code> 는 <code>gossh</code>(SSH)로 접속합니다. IP 가 잘못 할당되어 네트워크가 끊긴 RHEL 8.10 VM 은 <strong>vm-ip-change</strong>(vCenter API IP 자동변경) 도구를 쓰십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>도구 이름</td><td><code>ip_change</code> (대화형 스크립트 <code>ip_change.sh</code>, 엔진 <code>ip-change-engine_os8</code>)</td></tr><tr><td>하는 일</td><td>RHEL 6~10 노드의 IPv4 주소와 게이트웨이를 설정 파일에서 일괄 변경합니다. 필요한 줄만 바꾸고 다른 줄과 주석은 그대로 둡니다.</td></tr><tr><td>권장 실행 방법</td><td><code>./ip_change.sh</code> (계정 선택 → 대상 표 → 점검 → <code>y/N</code> → 적용 → 결과 → 이력). 5절을 보십시오.</td></tr><tr><td>엔진 직접 실행</td><td><code>./ip-change-engine_os8 list</code> (<code>list</code> 는 대상 목록 파일). 6절을 보십시오.</td></tr><tr><td>입력 파일</td><td><code>&lt;user&gt;.txt</code> 또는 <code>list</code> — 한 줄에 <code>hostname 새IP</code></td></tr><tr><td>어떤 NIC 를 바꾸나</td><td>관리 노드가 SSH 로 접속한 IP 를 가진 장치 하나입니다. 값이 없으면 기본 경로(default route)의 장치입니다. <code>usb0</code>, <code>virbr0</code> 는 고르지 않습니다.</td></tr><tr><td>무엇을 지원하나</td><td>static IP 갱신, DHCP → 고정 IP 전환, 설정 파일이 없을 때 새 프로필 생성(ethernet, bond, VLAN). ifcfg 와 NetworkManager keyfile 을 모두 다룹니다.</td></tr><tr><td>게이트웨이</td><td>새 IP 의 마지막 옥텟을 <code>1</code> 로 바꾼 값입니다 (예: <code>3.3.3.3</code> → <code>3.3.3.1</code>).</td></tr><tr><td>언제 적용되나</td><td><strong>다음 재부팅 때</strong> 적용됩니다. <code>ip_change</code> 는 설정 파일만 바꿉니다.</td></tr><tr><td>하지 않는 일</td><td>네트워크 서비스·NetworkManager 재시작, 노드 재부팅, <code>nmcli</code> 쓰기 명령(modify/load/reload/up/down), DNS·<code>/etc/resolv.conf</code>·<code>/etc/hosts</code> 변경.</td></tr><tr><td>백업</td><td>바꾸기 전에 노드의 <code>/var/lib/ip_change/backup/&lt;STAMP&gt;/</code> 에 원래 경로 그대로 복사하고 <code>manifest</code> 를 적습니다. 설정 폴더에는 백업 파일을 두지 않습니다.</td></tr><tr><td>미리보기</td><td><code>-check</code> 가 있습니다. 노드에 아무것도 쓰지 않고 바뀔 줄만 보여 줍니다.</td></tr><tr><td>되돌리기</td><td><code>./ip_change.sh -rollback</code> 또는 <code>./ip-change-engine_os8 -rollback list</code></td></tr><tr><td>결과 상태</td><td>OK, WARN, FAIL, CHECK. 이미 새 값이면 방식 칸에 <code>already</code> 가 표시됩니다.</td></tr><tr><td>필요 환경</td><td>관리 노드: <code>ip_change.sh</code>(bash 4.4 이상), <code>ip-change-engine_os8</code>, <code>gossh</code> v2. 대상 노드: SSH 접속, <code>bash</code>, <code>awk</code>, <code>sed</code>, <code>hostname -I</code> 또는 <code>ip</code>.</td></tr><tr><td>RHEL 10</td><td>keyfile 양식(새 프로필 생성·keyfile 변경)은 <strong>잠정안</strong>입니다. 사용자 요청에 따라 바뀔 수 있습니다.</td></tr><tr><td>신뢰 수준</td><td>참고용 보조 도구입니다. 적용 뒤 몇 대는 직접 접속해 설정이 반영됐는지(재부팅 뒤 IP 포함) 확인하십시오.</td></tr></tbody></table>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
-<table>
-  <thead>
-    <tr><th>하고 싶은 일</th><th>실행 명령</th><th>서버 변경 여부</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>1~2대에 먼저 IP 를 바꾼다</td><td><code>./bin/ip-change-engine -targets conf/canary.txt -u root -i ~/.ssh/id_rsa</code></td><td>있음</td></tr>
-    <tr><td>목록 전체의 IP 를 바꾼다</td><td><code>./bin/ip-change-engine -config conf/ip_change.conf -targets conf/testuser.txt -u root -i ~/.ssh/id_rsa</code></td><td>있음</td></tr>
-    <tr><td>래퍼로 IP 를 바꾼다</td><td><code>cd scripts; GOSSH_ARGS="-i ~/.ssh/id_rsa" ./run_ip_change.sh</code></td><td>있음</td></tr>
-    <tr><td>가장 최근 백업으로 되돌린다</td><td><code>./bin/ip-change-engine -targets conf/rollback_hosts.txt -rollback -u root -i ~/.ssh/id_rsa</code></td><td>있음</td></tr>
-    <tr><td>특정 백업 시점으로 되돌린다</td><td><code>./bin/ip-change-engine -targets conf/rollback_hosts.txt -rollback -rollback-to &lt;STAMP&gt; -u root -i ~/.ssh/id_rsa</code></td><td>있음</td></tr>
-    <tr><td><code>auto_setup</code> 화면에서 IP 를 바꾼다</td><td><code>auto_setup</code> TUI → <code>m</code> → <code>1 IP 변경</code> (5절 참고)</td><td>있음</td></tr>
-    <tr><td>IP 와 LDAP 을 같이 바꾼다</td><td><code>auto_setup</code> TUI → <code>m</code> → <code>3 IP+LDAP 변경</code></td><td>있음</td></tr>
-  </tbody>
-</table>
+<ac:structured-macro ac:name="note"><ac:rich-text-body><p><strong>SSH 로 접속할 수 없는 VM 은 이 도구를 쓸 수 없습니다.</strong> <code>ip_change</code> 는 <code>gossh</code>(SSH)로 접속합니다. IP 가 잘못 할당되어 네트워크가 끊긴 RHEL 8.10 VM 은 <strong>vm-ip-change</strong>(vCenter API IP 자동변경) 도구를 쓰십시오.</p></ac:rich-text-body></ac:structured-macro>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
-<ol>
-  <li>관리 서버의 <code>ip_change</code> 폴더로 이동합니다.</li>
-  <li>실행 권한을 줍니다: <code>chmod +x bin/ip-change-engine bin/ip-change-engine_os6 scripts/*.sh</code></li>
-  <li><code>gossh</code> 가 v2 인지 확인합니다: <code>gossh -h | grep -E '\-cf|\-b'</code>. v1 은 명령의 따옴표를 잘라 원격 실행이 깨집니다.</li>
-  <li>(선택) 설정 파일을 복사합니다: <code>cp conf/ip_change.conf.sample conf/ip_change.conf</code>. 파일이 없으면 기본값 <code>/etc/sysconfig/network-scripts</code> 를 씁니다.</li>
-  <li>대상 목록을 만듭니다: <code>cp conf/testuser.txt.sample conf/&lt;계정명&gt;.txt</code>. 한 줄에 <code>호스트이름 새IP</code> 를 적습니다.</li>
-</ol>
-<ac:structured-macro ac:name="code">
-  <ac:parameter ac:name="language">text</ac:parameter>
-  <ac:plain-text-body><![CDATA[hostname1 3.3.3.3
-hostname2 2.2.2.2]]></ac:plain-text-body>
-</ac:structured-macro>
-<ac:structured-macro ac:name="note">
-  <ac:rich-text-body>
-    <p><strong>래퍼(<code>run_ip_change.sh</code>)를 쓰려면 먼저 수정해야 합니다.</strong> <code>select_user_context()</code> 함수는 비어 있습니다. 이 함수에 계정 선택 코드를 넣고 <code>RUN_USER</code> 에 계정명을 넣으십시오. 그러면 래퍼가 <code>conf/${RUN_USER}.txt</code> 를 읽습니다.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<h2>1. Confluence Intelligence 에 이렇게 질문하세요</h2>
 
-<h2>3. ip_change 는 무엇을 어떻게 바꾸나?</h2>
-<table>
-  <thead>
-    <tr><th>항목</th><th>내용</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>찾는 파일</td><td><code>/etc/sysconfig/network-scripts</code>(<code>network_scripts_dir</code>)의 <code>ifcfg-*</code> 중에서 <code>IPADDR=&lt;현재 IP&gt;</code> 인 파일. RHEL 9 이상에서 <code>rhel9_path</code> 를 지정하면 그 폴더를 씁니다.</td></tr>
-    <tr><td>현재 IP 판별</td><td>서버 인터페이스에 실제로 할당된 주소를 읽습니다(<code>hostname -I</code>, 실패하면 <code>ip -4 addr</code>). <code>/etc/hosts</code> 와 DNS 는 쓰지 않습니다.</td></tr>
-    <tr><td>바꾸는 키</td><td><code>IPADDR</code> 와 <code>GATEWAY</code> 두 개만. <code>BOOTPROTO</code>, <code>DEVICE</code>, <code>DNS1</code> 등은 그대로 둡니다.</td></tr>
-    <tr><td>게이트웨이 계산</td><td>새 IP 의 마지막 숫자를 <code>1</code> 로 바꿉니다. 넷마스크는 확인하지 않습니다.</td></tr>
-    <tr><td>네트워크 재시작</td><td>하지 않습니다. SSH 연결은 끊기지 않습니다.</td></tr>
-    <tr><td>지원하지 않는 형식</td><td>NetworkManager keyfile(<code>.nmconnection</code>)은 지원하지 않습니다. <code>ifcfg</code>(<code>KEY=VALUE</code>) 형식만 지원합니다.</td></tr>
-  </tbody>
-</table>
+<p>Confluence Intelligence 에게 아래처럼 질문하면 <code>ip_change</code> 문서에서 해당 절을 찾아 답합니다. <code>&lt;hostname&gt;</code>, <code>&lt;새 IP&gt;</code>, <code>&lt;user&gt;</code> 는 실제 값으로 바꿔 쓰십시오. 질문에 도구 이름 <code>ip_change</code> 를 넣으면 답이 더 정확합니다.</p>
 
-<h2>4. 표준 적용 절차는 무엇인가? (안전 순서)</h2>
-<p><code>ip-change-engine</code> 에는 <code>-dry-run</code> 이 없습니다. 아래 순서를 꼭 지키십시오.</p>
-<ol>
-  <li>대상 서버에 접속되는지 확인합니다: <code>gossh -w conf/canary_hosts.txt "hostname -I"</code></li>
-  <li>1~2대만 담은 목록(<code>conf/canary.txt</code>)으로 먼저 적용합니다: <code>./bin/ip-change-engine -targets conf/canary.txt -u root -i ~/.ssh/id_rsa</code></li>
-  <li>그 서버에 접속하고 <code>ifcfg-*</code> 의 <code>IPADDR</code>, <code>GATEWAY</code>, 백업 파일(<code>.bak.&lt;STAMP&gt;</code>)을 확인합니다.</li>
-  <li>전체 목록으로 적용합니다: <code>./bin/ip-change-engine -config conf/ip_change.conf -targets conf/&lt;계정명&gt;.txt -u root -i ~/.ssh/id_rsa</code></li>
-  <li>서버 몇 대를 무작위로 골라 직접 확인합니다.</li>
-  <li>계획한 시간에 네트워크를 재시작하거나 재부팅합니다. 새 IP 로 통신되는지 확인합니다.</li>
-</ol>
-<p>출력 예시 (성공은 초록, 실패는 굵은 빨강):</p>
-<ac:structured-macro ac:name="code">
-  <ac:parameter ac:name="language">text</ac:parameter>
-  <ac:plain-text-body><![CDATA[작업 대상:
-  hostname1             -> 3.3.3.3
-  hostname2             -> 2.2.2.2
+<table class="wrapped"><tbody><tr><th>상황</th><th>질문 예시</th><th>답이 있는 절</th></tr><tr><td>처음 사용</td><td><code>ip_change</code> 를 처음 쓰려면 무엇을 준비하나요?</td><td>4절</td></tr><tr><td>처음 사용</td><td><code>ip_change.sh</code> 는 어떤 순서로 실행되나요?</td><td>5절</td></tr><tr><td>IP 바꾸기</td><td><code>ip_change</code> 로 <code>&lt;hostname&gt;</code> 의 IP 를 <code>&lt;새 IP&gt;</code> 로 바꾸려면?</td><td>5절, 7.1절</td></tr><tr><td>IP 바꾸기</td><td><code>ip_change</code> 의 <code>&lt;user&gt;.txt</code> 는 어떻게 쓰나요?</td><td>5절</td></tr><tr><td>미리보기</td><td><code>ip_change</code> 로 적용하기 전에 바뀔 내용만 보려면?</td><td>7.2절</td></tr><tr><td>DHCP 서버</td><td><code>ip_change</code> 로 DHCP 서버를 고정 IP 로 바꾸려면?</td><td>7.3절</td></tr><tr><td>비밀번호 서버</td><td><code>ip_change</code> 에서 키 인증이 안 되는 서버는 어떻게 하나요?</td><td>7.4절</td></tr><tr><td>여러 대</td><td><code>ip_change</code> 로 여러 서버를 한 번에 바꾸려면?</td><td>5절, 7.5절</td></tr><tr><td>옛 게이트웨이</td><td><code>ip_change</code> 결과에 "예전 게이트웨이가 남아 있음" WARN 이 나오면?</td><td>7.6절</td></tr><tr><td>bond</td><td><code>ip_change</code> 로 bond 장치에 새 프로필을 만들려면?</td><td>7.7절</td></tr><tr><td>결과 읽기</td><td><code>ip_change</code> 결과 표의 각 칸은 무슨 뜻인가요?</td><td>9절</td></tr><tr><td>상태 의미</td><td><code>ip_change</code> 의 OK, WARN, FAIL 은 무슨 뜻인가요?</td><td>9절</td></tr><tr><td>되돌리기</td><td><code>ip_change</code> 로 바꾼 IP 를 되돌리려면?</td><td>10절</td></tr><tr><td>로그 확인</td><td><code>ip_change</code> 이력과 로그는 어디에 있나요?</td><td>11절</td></tr><tr><td>재부팅 후</td><td><code>ip_change</code> 적용 뒤 재부팅하면 무엇을 확인하나요?</td><td>8절, 14절</td></tr><tr><td>오류 메시지</td><td><code>ip_change</code> 에서 "gossh 를 찾지 못했습니다" 오류는 무슨 뜻인가요?</td><td>14절</td></tr><tr><td>오류 메시지</td><td><code>ip_change</code> 에서 "키 인증 실패(패스워드 필요)" 는 무슨 뜻인가요?</td><td>14절</td></tr><tr><td>옵션</td><td><code>ip_change</code> 엔진의 <code>-check</code>, <code>-p</code>, <code>-rollback</code> 옵션은 무엇을 하나요?</td><td>12절</td></tr><tr><td>안전</td><td><code>ip_change</code> 는 서비스를 재시작하거나 재부팅하나요?</td><td>0절, 8절, 15절</td></tr><tr><td>어느 NIC</td><td><code>ip_change</code> 는 어떤 NIC 를 바꾸나요?</td><td>8절</td></tr><tr><td>RHEL 10</td><td><code>ip_change</code> 는 RHEL 10 을 지원하나요?</td><td>0절, 8절</td></tr></tbody></table>
+
+<h2>2. 용어는 무슨 뜻인가요?</h2>
+
+<table class="wrapped"><tbody><tr><th>용어</th><th>뜻</th></tr><tr><td><code>ip_change</code></td><td>이 도구의 이름입니다. 대화형 스크립트와 엔진을 합쳐서 부릅니다.</td></tr><tr><td><code>ip_change.sh</code></td><td>엔진을 감싸는 대화형 실행 스크립트(래퍼)입니다. 권장 실행 방법입니다.</td></tr><tr><td>엔진 (<code>ip-change-engine_os8</code>)</td><td>노드에 접속해 설정 파일을 바꾸는 실행 파일입니다. RHEL 8 용 정적 바이너리입니다.</td></tr><tr><td>노드</td><td>IP 를 바꿀 대상 서버입니다.</td></tr><tr><td>관리 노드</td><td><code>ip_change</code> 를 실행하는 서버입니다.</td></tr><tr><td><code>gossh</code></td><td>관리 노드에서 여러 노드에 SSH 로 명령을 보내는 도구입니다. v2 를 씁니다.</td></tr><tr><td><code>&lt;user&gt;.txt</code></td><td><code>ip_change.sh</code> 가 읽는 대상 목록입니다. <code>&lt;user&gt;</code> 는 작업 계정 이름입니다.</td></tr><tr><td><code>list</code></td><td>엔진을 직접 실행할 때 첫 인자로 주는 대상 목록 파일입니다. 형식은 <code>&lt;user&gt;.txt</code> 와 같습니다.</td></tr><tr><td>점검 (<code>-check</code>)</td><td>노드에 아무것도 쓰지 않고 바뀔 내용만 보여 주는 실행입니다. 결과는 CHECK 입니다.</td></tr><tr><td>적용</td><td>노드의 설정 파일을 실제로 바꾸는 실행입니다.</td></tr><tr><td>STAMP</td><td>백업 이름입니다. 적용한 시각(<code>YYYYmmddHHMMSS</code>)입니다. 예: <code>20261128232421</code>.</td></tr><tr><td><code>manifest</code></td><td>백업 폴더 안의 목록 파일입니다. 한 줄에 <code>modified</code> 또는 <code>created</code> 와 경로를 적습니다.</td></tr><tr><td>방식</td><td>결과 표의 칸입니다. <code>static</code>, <code>dhcp-&gt;static</code>, <code>new-file</code>, <code>already</code> 중 하나입니다.</td></tr><tr><td>ifcfg</td><td><code>/etc/sysconfig/network-scripts/ifcfg-*</code> 설정 파일 형식입니다. RHEL 6~9 에서 씁니다.</td></tr><tr><td>keyfile</td><td><code>/etc/NetworkManager/system-connections/*.nmconnection</code> 설정 파일 형식입니다. RHEL 10 에서 씁니다.</td></tr><tr><td>원복 방법</td><td><code>ip_change.sh</code> 가 작업 끝에 보여 주는 되돌리기 안내입니다.</td></tr><tr><td>이력</td><td><code>LOG/ip_change_history.log</code> 입니다. 적용과 되돌리기마다 호스트당 한 줄을 남깁니다.</td></tr></tbody></table>
+
+<h2>3. 어떤 일을 하려면 어떤 명령을 실행하나요? (명령 찾기)</h2>
+
+<table class="wrapped"><tbody><tr><th>하고 싶은 일</th><th>실행 명령</th><th>노드 변경 여부</th></tr><tr><td>메뉴를 따라 IP 를 바꾼다 (권장)</td><td><code>./ip_change.sh</code></td><td>점검 뒤 <code>y</code> 일 때만</td></tr><tr><td>계정을 지정해서 바꾼다</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh</code></td><td>점검 뒤 <code>y</code> 일 때만</td></tr><tr><td>바뀔 내용만 본다 (점검)</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -check</code></td><td>없음</td></tr><tr><td>키 인증이 안 되는 노드가 있다</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -p</code></td><td>점검 뒤 <code>y</code> 일 때만</td></tr><tr><td>예전 게이트웨이도 묻지 않고 고친다</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -fix-gateway</code></td><td>점검 뒤 <code>y</code> 일 때만</td></tr><tr><td>bond 를 LACP(802.3ad)로 만든다</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -bond-mode lacp</code></td><td>점검 뒤 <code>y</code> 일 때만</td></tr><tr><td>가장 최근 백업으로 되돌린다</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -rollback</code></td><td><code>y</code> 일 때만</td></tr><tr><td>특정 백업으로 되돌린다</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -rollback -rollback-to &lt;STAMP&gt;</code></td><td><code>y</code> 일 때만</td></tr><tr><td>엔진으로 직접 적용한다</td><td><code>./ip-change-engine_os8 list</code></td><td>있음</td></tr><tr><td>엔진으로 직접 점검한다</td><td><code>./ip-change-engine_os8 -check list</code></td><td>없음</td></tr><tr><td>엔진으로 직접 되돌린다</td><td><code>./ip-change-engine_os8 -rollback list</code></td><td>있음</td></tr><tr><td>사용법을 본다</td><td><code>./ip_change.sh -h</code> (스크립트), <code>./ip-change-engine_os8 -h</code> (엔진, 실제 출력 예시 포함)</td><td>없음</td></tr><tr><td><code>auto_setup</code> 화면에서 IP 를 바꾼다</td><td><code>auto_setup</code> TUI → <code>m</code> → <code>1 IP 변경</code> (13절)</td><td>있음</td></tr></tbody></table>
+
+<h2>4. 처음 사용하기 전에 무엇을 준비하나요?</h2>
+
+<ol><li>관리 노드에서 <code>ip_change</code> 폴더를 준비합니다. 저장소의 <code>ip-change-standalone</code> 브랜치를 내려받습니다: <code>git clone -b ip-change-standalone https://github.com/qazx2675/myrepo.git ip_change</code></li><li>RHEL 8 관리 노드는 빌드하지 않아도 됩니다. <code>bin/ip-change-engine_os8</code> 이 미리 빌드한 정적 바이너리입니다. 다른 환경은 <code>./setup.sh</code> 로 빌드합니다(Go 필요, 인터넷 불필요).</li><li>실행 권한을 줍니다: <code>chmod +x ip_change.sh bin/ip-change-engine_os8</code></li><li><code>gossh</code> 가 v2 인지 확인합니다: <code>gossh -h | grep -E "\-cf|\-b"</code>. v1 은 명령의 따옴표를 잘라 원격 실행이 깨집니다.</li><li><code>gossh</code> 가 자동으로 찾아지는 위치에 있는지 확인합니다. 순서는 <code>-gossh &lt;경로&gt;</code>, 환경변수 <code>IP_CHANGE_GOSSH</code>, 엔진 옆의 <code>gossh_os8</code> 또는 <code>gossh</code>, <code>PATH</code> 입니다.</li><li><code>ip_change.sh</code> 위쪽의 <code>user_route</code> 를 사용 환경의 계정 메뉴 폴더(<code>info_mn.sh</code>, <code>info.sh</code>)로 채웁니다. 비어 있으면 메뉴를 쓸 수 없으므로 <code>IPC_USER=&lt;user&gt;</code> 로 계정을 지정합니다.</li><li>대상 노드에 SSH 키 인증이 되는지 확인합니다. 안 되는 노드는 <code>-p</code> 로 패스워드를 줍니다(7.4절).</li><li>(선택) <code>conf/ip_change.conf</code> 는 보통 필요 없습니다. 노드의 설정 파일 위치가 표준과 다를 때만 만듭니다(12절).</li></ol>
+
+<h2>5. ip_change.sh 로 IP 를 바꾸려면? (권장 흐름)</h2>
+
+<p><code>ip_change.sh</code> 는 <code>ip_change</code> 의 대화형 실행 스크립트입니다. 엔진 <code>ip-change-engine_os8</code> 을 감싸서 계정 선택, 점검, 확인, 적용, 이력 기록을 한 번에 합니다. 설정 파일만 바꾸며 재시작과 재부팅은 하지 않습니다.</p>
+
+<ol><li><code>./ip_change.sh</code> 를 실행합니다. 계정 메뉴가 나오면 번호를 입력합니다. 메뉴 없이 진행하려면 <code>IPC_USER=&lt;user&gt; ./ip_change.sh</code> 를 실행합니다.</li><li>스크립트 폴더의 <code>&lt;user&gt;.txt</code> 를 읽습니다. 파일이 없으면 양식을 만들고 "작성 후 다시 실행" 안내와 함께 종료합니다. 양식을 채운 뒤 다시 실행합니다.</li><li>대상 표(번호, hostname, 새 IP)를 확인합니다. 줄 형식 오류(칸 수, IPv4, 중복 hostname)가 있으면 줄 번호와 함께 보여 주고 종료합니다.</li><li><code>engine -check</code> 점검 결과를 읽습니다. WARN 과 FAIL 을 먼저 확인합니다.</li><li><code>적용할까요? (y/N)</code> 에 <code>y</code> 를 입력하면 적용합니다. 그냥 Enter 나 <code>N</code> 이면 "취소" 후 종료하며 이력을 남기지 않습니다.</li><li>결과 표와 요약(전체·OK·WARN·FAIL)을 읽습니다.</li><li>화면 끝의 "원복 방법" 안내를 확인합니다. 호스트별 백업 STAMP 가 나옵니다.</li><li>재부팅 뒤 몇 대는 직접 접속해 IP 를 확인합니다.</li></ol>
+
+<h3>5.1 &lt;user&gt;.txt 는 어떻게 쓰나요?</h3>
+
+<p><code>ip_change.sh</code> 의 대상 목록 <code>&lt;user&gt;.txt</code> 는 스크립트와 같은 폴더에 둡니다. 한 줄에 <code>hostname 새IP</code> 를 공백으로 구분해 씁니다. 빈 줄과 <code>#</code> 로 시작하는 줄은 무시합니다. 같은 hostname 을 두 번 쓰면 안 됩니다. <code>-rollback</code> 일 때는 hostname 만 써도 됩니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">&lt;user&gt;.txt 예</ac:parameter><ac:plain-text-body><![CDATA[# hostname  새 IP
+node01 10.0.0.15
+node02 10.0.0.16]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li>hostname 은 <code>gossh</code> 가 접속할 수 있는 이름이면서, 노드의 <code>hostname</code> 명령 결과(짧은 이름 또는 FQDN)와 같아야 합니다.</li><li>게이트웨이는 적지 않습니다. 새 IP 의 마지막 옥텟을 <code>1</code> 로 바꿔 씁니다.</li><li>넷마스크는 기존 설정을 유지합니다. DHCP 에서 전환할 때는 현재 장치의 prefix 를 씁니다.</li></ul>
+
+<h3>5.2 ip_change.sh 에 어떤 옵션과 환경변수를 줄 수 있나요?</h3>
+
+<table class="wrapped"><tbody><tr><th>이름</th><th>뜻</th></tr><tr><td><code>-h</code></td><td><code>ip_change.sh</code> 사용법을 보여 주고 종료합니다.</td></tr><tr><td><code>-check</code></td><td>점검만 하고 끝냅니다. 적용 질문과 이력이 없습니다.</td></tr><tr><td><code>-rollback</code></td><td>점검 없이 대상 표 → <code>되돌릴까요? (y/N)</code> → 되돌리기를 합니다.</td></tr><tr><td><code>-p</code>, <code>-fix-gateway</code>, <code>-bond-mode X</code>, <code>-gossh X</code>, <code>-rollback-to &lt;STAMP&gt;</code></td><td>엔진에 그대로 전달합니다. <code>-p</code> 는 점검과 적용에서 패스워드를 각각 물으므로 <strong>두 번</strong> 물을 수 있습니다.</td></tr><tr><td><code>IPC_USER</code></td><td>작업 계정(영문/숫자/<code>.</code> <code>_</code> <code>-</code>)입니다. 주면 메뉴를 건너뜁니다. 값이 잘못되면 경고 후 메뉴로 진행합니다.</td></tr><tr><td><code>IPC_ENGINE</code></td><td>엔진 경로입니다. 기본은 <code>bin/ip-change-engine_os8</code>, 없으면 <code>./ip-change-engine_os8</code> 입니다.</td></tr></tbody></table>
+
+<p>대상 목록 파일은 스크립트가 알아서 엔진에 넘기므로 인자로 따로 쓰지 마십시오. 질문(<code>y/N</code>)은 <code>/dev/tty</code> 에서 읽으므로 로그 기록 중에도 동작합니다.</p>
+
+<h2>6. 엔진 ip-change-engine_os8 을 직접 실행하려면?</h2>
+
+<p><code>ip-change-engine_os8</code> 은 <code>ip_change</code> 의 엔진입니다. 대상 목록 파일(<code>list</code>)을 <strong>첫 번째 인자</strong>로 줍니다. 설정 파일과 <code>-targets</code> 는 필요 없습니다. 옵션은 목록 파일 앞뒤 어디에 써도 됩니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">엔진 기본 명령</ac:parameter><ac:plain-text-body><![CDATA[./ip-change-engine_os8 list              # 변경 적용 (list = 대상 목록 파일)
+./ip-change-engine_os8 -check list       # 바꿀 내용만 보기 (노드에 아무것도 쓰지 않음)
+./ip-change-engine_os8 -p list           # 키 인증이 실패한 노드에만 패스워드를 물어 다시 시도
+./ip-change-engine_os8 -rollback list    # 변경 되돌리기
+./ip-change-engine_os8 -h                # 상황별 사용 안내 (실제 출력 예시 포함)]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li><code>-targets list</code> 도 같은 뜻입니다(별칭).</li><li><code>-h</code> 는 목록 파일 없이 실행해도 안내가 나옵니다(종료 코드 1). 터미널에서는 자동으로 <code>less</code> 로 쪽 단위 표시합니다. 끄려면 <code>IP_CHANGE_NOPAGER=1</code> 을 씁니다.</li><li>실행이 끝나면 결과 표와 요약을 출력하고, 같은 표를 <code>./ip_change_result_&lt;YYYYmmdd_HHMMSS&gt;.txt</code> 로 저장합니다. <code>-check</code> 는 <code>./ip_change_check_&lt;YYYYmmdd_HHMMSS&gt;.txt</code> 로 저장합니다.</li></ul>
+
+<p><code>scripts/run_ip_change.sh</code> 래퍼도 있습니다. <code>cd scripts &amp;&amp; ./run_ip_change.sh [-check] [-fix-gateway] [-bond-mode lacp] [-p]</code> 로 실행합니다. 계정 선택 함수 <code>select_user_context()</code> 는 비어 있으므로 채워서 <code>RUN_USER</code> 를 지정해야 합니다. 새로 쓸 때는 <code>ip_change.sh</code> 를 권장합니다.</p>
+
+<h2>7. 상황별로 ip_change 를 어떻게 실행하나요?</h2>
+
+<p>아래 출력 예시는 <code>ip-change-engine_os8 -h</code> 의 실제 실행 결과입니다. hostname 과 IP 는 시험 환경 값입니다. <code>ip_change.sh</code> 도 같은 엔진 표를 보여 줍니다.</p>
+
+<h3>7.1 처음 IP 를 바꾸려면? (기본 실행)</h3>
+
+<p><code>ip_change</code> 로 IP 를 바꾸려면 먼저 점검(<code>-check</code>)으로 계획을 보고, 이상이 없으면 적용합니다. <code>ip_change.sh</code> 는 이 순서를 자동으로 따릅니다. 엔진을 직접 쓰면 <code>./ip-change-engine_os8 list</code> 를 실행합니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 list 의 출력</ac:parameter><ac:plain-text-body><![CDATA[IP 변경  대상=3대  목록=list
+작업 대상:
+  t-static8            -> 10.77.1.11
+  t-dhcp8              -> 10.77.1.12
+  t-key9               -> 10.77.1.13
 ------------------------------------------------------------
-hostname1             192.168.1.10 -> 3.3.3.3   (GW 3.3.3.1)
-hostname2             192.168.1.11 -> 2.2.2.2   (GW 2.2.2.1)]]></ac:plain-text-body>
-</ac:structured-macro>
+hostname  | 결과 | 기존IP -> 새IP             | 장치 | 방식         | OS         | 설정파일                                                 | 비고
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+t-dhcp8   | OK   | 172.29.58.12 -> 10.77.1.12 | eth0 | dhcp->static | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0                | BACKUP=20261128232421
+t-key9    | OK   | 172.29.58.13 -> 10.77.1.13 | eth0 | static       | Rocky 9.6  | /etc/NetworkManager/system-connections/eth0.nmconnection | BACKUP=20261128232421
+t-static8 | OK   | 172.29.58.11 -> 10.77.1.11 | eth0 | static       | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0                | BACKUP=20261128232421
 
-<h2>5. <code>auto_setup</code> 의 <code>m</code> 메뉴로 IP 를 바꾸려면? (<code>os8_mgmt</code> 전용)</h2>
-<ol>
-  <li><code>/etc/auto_setup/auto_setup.conf</code> 에 <code>enable_ip_change=y</code> 를 씁니다. 또는 <code>auto_setup --admin</code> 으로 엽니다.</li>
-  <li>(선택) <code>ip_engine=/경로/ip-change-engine</code> 을 씁니다. 비우면 <code>auto_setup</code> 과 같은 폴더, 그다음 <code>PATH</code> 에서 찾습니다. 보통 <code>/usr/local/bin/ip-change-engine</code> 에 둡니다.</li>
-  <li><code>ip_change.conf</code> 는 <code>auto_setup.conf</code> 와 같은 폴더 또는 <code>/etc/auto_setup/ip_change.conf</code> 에서 읽습니다.</li>
-  <li>TUI 에서 <code>m</code> → <code>1 IP 변경</code>(또는 <code>3 IP+LDAP 변경</code>)을 고릅니다.</li>
-  <li>실행 user 를 고릅니다.</li>
-  <li><code>호스트이름 새IP</code> 목록을 붙여 넣고 <code>Ctrl+D</code> 를 누릅니다. 구분 기호는 공백·탭·쉼표·<code>=</code>·<code>-&gt;</code> 를 씁니다.</li>
-  <li>미리보기에서 게이트웨이(<code>.1</code>)와 "진행 중 job 중복" 경고를 확인합니다.</li>
-  <li>정확히 <code>yes</code> 를 입력합니다.</li>
-</ol>
-<ul>
-  <li><code>auto_setup</code> 은 <code>os8_mgmt</code> 에서 먼저 실행합니다. 응답하지 않은 서버만 <code>os6_mgmt</code> 를 거쳐 한 번 더 실행합니다.</li>
-  <li>실행 중에 진행 화면(<code>-monitor</code>)이 나옵니다. <code>Ctrl+X</code> → <code>y</code> 로 멈춥니다.</li>
-  <li>결과는 <code>&lt;상태폴더&gt;/changes/&lt;user&gt;/&lt;YYYYmmddHHMMSS&gt;_ip.json</code> 에 저장합니다.</li>
-  <li><code>3 IP+LDAP 변경</code> 은 IP 를 먼저 바꿉니다. IP 변경에 실패한 서버는 LDAP 을 건너뜁니다.</li>
-</ul>
+총 3대   OK 3   WARN 0   FAIL 0
+결과 파일: ./ip_change_result_20261128_182421.txt]]></ac:plain-text-body></ac:structured-macro>
 
-<h2>6. 잘못 바꿨으면 어떻게 되돌리나? (롤백)</h2>
-<ol>
-  <li>되돌릴 서버 목록을 만듭니다. 한 줄에 호스트 이름만 적어도 됩니다.</li>
-  <li>가장 최근 백업으로 되돌립니다: <code>./bin/ip-change-engine -targets conf/rollback_hosts.txt -rollback -u root -i ~/.ssh/id_rsa</code></li>
-  <li>특정 시점으로 되돌리려면 <code>-rollback-to &lt;STAMP&gt;</code> 를 추가합니다.</li>
-</ol>
-<ul>
-  <li>한 서버에 최신 STAMP 백업이 있는 <code>ifcfg</code> 파일이 둘 이상이면 <code>-rollback-to</code> 로 시점을 지정해야 합니다.</li>
-  <li>롤백 뒤에도 <code>.bak.*</code> 백업 파일은 지우지 않습니다.</li>
-  <li><code>auto_setup</code> 의 <code>m</code> → <code>4 원복</code> 은 그 user 의 지난 IP 변경 기록으로 가장 최근 백업을 복원합니다. 원복한 기록에는 <code>ip_rolled_back</code> 표시를 붙이고 다음 목록에서 뺍니다. 과거 특정 시점은 엔진을 직접 실행하십시오.</li>
-</ul>
+<p>이미 새 IP 로 바뀐 노드를 다시 실행하면 파일과 백업을 건드리지 않고 방식 칸에 <code>already</code> 를 표시합니다.</p>
 
-<h2>7. 옵션·설정 참고표</h2>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">같은 명령을 다시 실행했을 때 (already)</ac:parameter><ac:plain-text-body><![CDATA[IP 변경  대상=3대  목록=list
+작업 대상:
+  t-static8            -> 10.77.1.11
+  t-dhcp8              -> 10.77.1.12
+  t-key9               -> 10.77.1.13
+------------------------------------------------------------
+hostname  | 결과 | 기존IP -> 새IP             | 장치 | 방식    | OS         | 설정파일                                                 | 비고
+---------------------------------------------------------------------------------------------------------------------------------------------
+t-dhcp8   | OK   | 172.29.58.12 -> 10.77.1.12 | eth0 | already | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0                |
+t-key9    | OK   | 172.29.58.13 -> 10.77.1.13 | eth0 | already | Rocky 9.6  | /etc/NetworkManager/system-connections/eth0.nmconnection |
+t-static8 | OK   | 172.29.58.11 -> 10.77.1.11 | eth0 | already | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0                |
 
-<h3>7.1 <code>bin/ip-change-engine</code> 옵션</h3>
-<table>
-  <thead>
-    <tr><th>옵션</th><th>기본값</th><th>뜻</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><code>-targets</code></td><td>(필수)</td><td>대상 목록 파일 (<code>호스트이름 새IP</code>). <code>-rollback</code> 때는 호스트 이름만 있어도 됩니다.</td></tr>
-    <tr><td><code>-config</code></td><td><code>./ip_change.conf</code></td><td>설정 파일. 없으면 기본값을 씁니다.</td></tr>
-    <tr><td><code>-gossh</code></td><td><code>gossh</code></td><td><code>gossh</code> 실행 파일 경로</td></tr>
-    <tr><td><code>-u</code> / <code>-p</code> / <code>-i</code> / <code>-P</code></td><td><code>root</code> / 없음 / 없음 / <code>22</code></td><td>SSH 계정 / 비밀번호 / 개인키 / 포트</td></tr>
-    <tr><td><code>-c</code> / <code>-t</code></td><td><code>0</code> (gossh 기본값)</td><td>동시 접속 수 / 접속 시간 제한(초)</td></tr>
-    <tr><td><code>-remote-path</code></td><td><code>/root/ip_change_apply.sh</code></td><td>서버에 잠시 둘 스크립트 경로. 실행 뒤 지웁니다.</td></tr>
-    <tr><td><code>-rollback</code></td><td>꺼짐</td><td>백업(<code>&lt;ifcfg&gt;.bak.&lt;STAMP&gt;</code>)으로 되돌립니다.</td></tr>
-    <tr><td><code>-rollback-to</code></td><td>없음</td><td>되돌릴 STAMP. 없으면 가장 최근 백업입니다.</td></tr>
-    <tr><td><code>-monitor</code></td><td>꺼짐</td><td>60초가 넘으면 서버별 진행 화면을 보여 줍니다. 5초 안에 Ctrl+C 3회면 종료합니다(종료 코드 130, 롤백 없음).</td></tr>
-  </tbody>
-</table>
+총 3대   OK 3   WARN 0   FAIL 0
+결과 파일: ./ip_change_result_20261128_182422.txt]]></ac:plain-text-body></ac:structured-macro>
 
-<h3>7.2 설정 키</h3>
-<table>
-  <thead>
-    <tr><th>위치</th><th>키</th><th>기본값</th><th>뜻</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><code>conf/ip_change.conf</code></td><td><code>network_scripts_dir</code></td><td><code>/etc/sysconfig/network-scripts</code></td><td><code>ifcfg-*</code> 를 찾을 폴더</td></tr>
-    <tr><td><code>conf/ip_change.conf</code></td><td><code>rhel9_path</code></td><td>비움</td><td>RHEL 9 이상에서만 쓸 폴더 (<code>ifcfg</code> 형식만)</td></tr>
-    <tr><td><code>run_ip_change.sh</code></td><td><code>-config</code> / <code>CONFIG</code></td><td><code>../conf/ip_change.conf</code></td><td>엔진에 넘길 설정 파일</td></tr>
-    <tr><td><code>run_ip_change.sh</code></td><td><code>GOSSH_ARGS</code></td><td>없음</td><td>엔진에 넘길 SSH 인자 (예: <code>-i ~/.ssh/id_rsa</code>)</td></tr>
-    <tr><td><code>auto_setup.conf</code></td><td><code>enable_ip_change</code></td><td>꺼짐</td><td><code>y</code>/<code>yes</code>/<code>1</code>/<code>true</code> 이면 <code>m</code> 메뉴에 IP 변경·원복을 보여 줍니다.</td></tr>
-    <tr><td><code>auto_setup.conf</code></td><td><code>ip_engine</code></td><td>비움</td><td><code>ip-change-engine</code> 전체 경로</td></tr>
-  </tbody>
-</table>
+<h3>7.2 적용하기 전에 바뀔 내용만 보려면? (-check)</h3>
 
-<h2>8. 문제가 생기면?</h2>
-<ul>
-  <li><strong>"ifcfg 파일을 찾지 못함" 실패:</strong> 서버가 <code>.nmconnection</code> 형식만 쓰거나, <code>ifcfg</code> 의 <code>IPADDR</code> 가 현재 IP 와 다릅니다. 서버에서 <code>hostname -I</code> 와 <code>ifcfg-*</code> 를 직접 비교하십시오.</li>
-  <li><strong>게이트웨이가 틀렸다:</strong> 서브넷이 <code>/24</code> 가 아닙니다. 이 도구는 항상 <code>.1</code> 을 씁니다. 롤백한 뒤 직접 수정하십시오.</li>
-  <li><strong>적용했는데 IP 가 안 바뀌었다:</strong> 정상입니다. 네트워크를 재시작하지 않기 때문입니다. 네트워크 재시작 또는 재부팅 뒤에 반영됩니다.</li>
-  <li><strong>원격 실행이 이상하게 실패한다:</strong> <code>gossh</code> 가 v1 인지 확인하십시오. v2 를 쓰십시오.</li>
-  <li><strong>OS 설치 감시 중인 서버를 바꿨다:</strong> <code>auto_setup</code> 의 상태 추적이 끊길 수 있습니다. 진행 중 job 과 겹치지 않게 하십시오.</li>
-</ul>
-<ac:structured-macro ac:name="warning">
-  <ac:rich-text-body>
-    <p><strong>결과를 직접 확인하십시오.</strong> 성공 출력(초록 <code>OK</code>)만 믿지 마십시오. 적용과 롤백 뒤에는 서버 몇 대를 무작위로 골라 <code>ifcfg-*</code> 의 <code>IPADDR</code>, <code>GATEWAY</code>, 백업 파일을 직접 확인하십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<p><code>ip_change</code> 의 <code>-check</code> 는 노드에 아무것도 쓰지 않습니다. 결과는 CHECK 이고, 맨 아래에 노드·파일별로 바뀔 줄(<code>변경 계획</code>)이 나옵니다.</p>
 
-<h2>9. 자주 묻는 질문 (FAQ)</h2>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 -check list 의 출력</ac:parameter><ac:plain-text-body><![CDATA[점검(-check, 아무것도 쓰지 않음)  대상=3대  목록=list
+작업 대상:
+  t-static8            -> 10.77.1.11
+  t-dhcp8              -> 10.77.1.12
+  t-key9               -> 10.77.1.13
+------------------------------------------------------------
+hostname  | 결과  | 기존IP -> 새IP             | 장치 | 방식         | OS         | 설정파일                                                 | 비고
+---------------------------------------------------------------------------------------------------------------------------------------------------
+t-dhcp8   | CHECK | 172.29.58.12 -> 10.77.1.12 | eth0 | dhcp->static | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0                |
+t-key9    | CHECK | 172.29.58.13 -> 10.77.1.13 | eth0 | static       | Rocky 9.6  | /etc/NetworkManager/system-connections/eth0.nmconnection |
+t-static8 | CHECK | 172.29.58.11 -> 10.77.1.11 | eth0 | static       | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0                |
 
-<p><strong>Q. ip_change 는 무엇을 하는 도구인가요?</strong><br/>
-A. 여러 RHEL 서버의 <code>ifcfg-*</code> 파일에서 <code>IPADDR</code> 와 <code>GATEWAY</code> 만 바꾸는 도구입니다. 실행 파일은 <code>bin/ip-change-engine</code> 입니다.</p>
+변경 계획 (-check: 노드에는 아무것도 쓰지 않았습니다)
+[t-dhcp8]
+  /etc/sysconfig/network-scripts/ifcfg-eth0: BOOTPROTO=none
+  /etc/sysconfig/network-scripts/ifcfg-eth0: IPADDR=10.77.1.12
+  /etc/sysconfig/network-scripts/ifcfg-eth0: NETMASK=255.255.255.0
+  /etc/sysconfig/network-scripts/ifcfg-eth0: GATEWAY=10.77.1.1
+[t-key9]
+  /etc/NetworkManager/system-connections/eth0.nmconnection: address1=10.77.1.13/24
+  /etc/NetworkManager/system-connections/eth0.nmconnection: gateway=10.77.1.1
+[t-static8]
+  /etc/sysconfig/network-scripts/ifcfg-eth0: IPADDR=10.77.1.11
+  /etc/sysconfig/network-scripts/ifcfg-eth0: GATEWAY=10.77.1.1
 
-<p><strong>Q. 서버 IP 를 바꾸려면 어떤 도구를 쓰나요?</strong><br/>
-A. 먼저 AWX 표준 프로세스를 쓰십시오. AWX 로 할 수 없으면 SSH 가 되는 서버는 <code>ip_change</code>, SSH 가 안 되는 VM 은 <code>vm-ip-change</code> 를 씁니다.</p>
+총 3대   OK 0   WARN 0   FAIL 0   CHECK 3
+결과 파일: ./ip_change_check_20261128_182420.txt]]></ac:plain-text-body></ac:structured-macro>
 
-<p><strong>Q. 미리보기(dry-run)가 있나요?</strong><br/>
-A. 없습니다. 1~2대에 먼저 적용하고 확인한 뒤 전체에 적용하십시오. <code>auto_setup</code> 의 <code>m</code> 메뉴는 미리보기 화면을 보여 줍니다.</p>
+<h3>7.3 DHCP 서버를 고정 IP 로 바꾸려면?</h3>
 
-<p><strong>Q. 적용하면 바로 새 IP 로 바뀌나요?</strong><br/>
-A. 아니요. 파일만 바꿉니다. 네트워크 재시작 또는 재부팅 뒤에 새 IP 가 됩니다.</p>
+<p><code>ip_change</code> 는 DHCP 노드도 같은 명령으로 처리합니다. 방식 칸에 <code>dhcp-&gt;static</code> 이 보입니다. ifcfg 는 <code>BOOTPROTO=none</code> 으로 바꾸고 <code>IPADDR</code>, <code>NETMASK</code>, <code>GATEWAY</code> 를 넣습니다. keyfile 은 <code>[ipv4]</code> 의 <code>method=manual</code>, <code>address1</code>, <code>gateway</code> 를 씁니다.</p>
 
-<p><strong>Q. 게이트웨이는 어떻게 정하나요?</strong><br/>
-A. 새 IP 의 마지막 숫자를 <code>1</code> 로 바꿉니다. <code>/24</code> 서브넷이 아니면 쓰지 마십시오.</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">DHCP 노드 점검 (-check)</ac:parameter><ac:plain-text-body><![CDATA[점검(-check, 아무것도 쓰지 않음)  대상=1대  목록=list
+작업 대상:
+  t-dhcp8              -> 10.77.1.12
+------------------------------------------------------------
+hostname | 결과  | 기존IP -> 새IP             | 장치 | 방식         | OS         | 설정파일                                  | 비고
+-----------------------------------------------------------------------------------------------------------------------------------
+t-dhcp8  | CHECK | 172.29.58.12 -> 10.77.1.12 | eth0 | dhcp->static | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0 |
 
-<p><strong>Q. 되돌리려면?</strong><br/>
-A. <code>./bin/ip-change-engine -targets &lt;목록&gt; -rollback -u root -i ~/.ssh/id_rsa</code> 를 실행합니다.</p>
+변경 계획 (-check: 노드에는 아무것도 쓰지 않았습니다)
+[t-dhcp8]
+  /etc/sysconfig/network-scripts/ifcfg-eth0: BOOTPROTO=none
+  /etc/sysconfig/network-scripts/ifcfg-eth0: IPADDR=10.77.1.12
+  /etc/sysconfig/network-scripts/ifcfg-eth0: NETMASK=255.255.255.0
+  /etc/sysconfig/network-scripts/ifcfg-eth0: GATEWAY=10.77.1.1
 
-<p><strong>Q. RHEL 9 서버도 되나요?</strong><br/>
-A. <code>ifcfg</code> 파일을 쓰는 서버만 됩니다. <code>.nmconnection</code> 만 쓰는 서버는 지원하지 않습니다.</p>
+총 1대   OK 0   WARN 0   FAIL 0   CHECK 1
+결과 파일: ./ip_change_check_20261128_182436.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li>DHCP 가 주던 DNS 는 쓰지 않으므로 재부팅 뒤 <code>/etc/resolv.conf</code> 에서 사라질 수 있습니다. 변경 후 DNS 설정을 따로 확인하십시오.</li><li>이 장치용 설정 파일이 아예 없으면 새 프로필을 만들고 방식 칸에 <code>new-file</code> 을 표시합니다(RHEL 6~9 는 ifcfg, RHEL 10 은 keyfile). 7.7절을 보십시오.</li></ul>
+
+<h3>7.4 키 인증이 안 되는 서버(비밀번호 서버)는 어떻게 하나요? (-p)</h3>
+
+<p><code>ip_change</code> 는 SSH 등록 키를 먼저 씁니다. 키 인증이 안 되는 노드는 <code>-p</code> 없이 실행하면 FAIL 입니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 list (키 인증 실패)</ac:parameter><ac:plain-text-body><![CDATA[IP 변경  대상=1대  목록=list
+작업 대상:
+  t-pw                 -> 10.77.1.18
+------------------------------------------------------------
+hostname | 결과 | 기존IP -> 새IP | 장치 | 방식 | OS | 설정파일 | 비고
+----------------------------------------------------------------------------------------------------------------------------
+t-pw     | FAIL | -              | -    | -    | -  | -        | 키 인증 실패(패스워드 필요) — -p 옵션으로 다시 실행하십시오
+
+총 1대   OK 0   WARN 0   FAIL 1
+결과 파일: ./ip_change_result_20261128_182436.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<p><code>-p</code> 를 붙이면 패스워드를 한 번 묻습니다(입력은 화면에 보이지 않음). 키 인증이 실패한 노드에만 그 패스워드로 다시 시도합니다. 키로 접속된 노드는 다시 실행하지 않습니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 -p list 의 출력</ac:parameter><ac:plain-text-body><![CDATA[IP 변경  대상=1대  목록=list
+작업 대상:
+  t-pw                 -> 10.77.1.18
+------------------------------------------------------------
+키 인증이 실패한 1대의 SSH 패스워드:
+hostname | 결과 | 기존IP -> 새IP             | 장치 | 방식   | OS         | 설정파일                                  | 비고
+---------------------------------------------------------------------------------------------------------------------------------------------
+t-pw     | OK   | 172.29.58.18 -> 10.77.1.18 | eth0 | static | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0 | BACKUP=20261128232439
+
+총 1대   OK 1   WARN 0   FAIL 0
+결과 파일: ./ip_change_result_20261128_182439.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li>패스워드는 <code>gossh</code> 인자로 넘어가므로 실행 중 관리 노드의 프로세스 목록(<code>ps</code>)에 보일 수 있습니다. 공용 관리 노드에서는 주의하십시오.</li><li>패스워드까지 틀리면 비고에 "키 인증과 패스워드 인증 모두 실패했습니다" 가 나옵니다.</li><li>다른 계정·포트·키 파일은 <code>-u &lt;계정&gt;</code>, <code>-P &lt;포트&gt;</code>, <code>-i &lt;키 파일&gt;</code> 로 지정합니다.</li><li><code>ip_change.sh -p</code> 는 점검과 적용에서 패스워드를 각각 물으므로 두 번 입력할 수 있습니다.</li></ul>
+
+<h3>7.5 여러 서버를 한 번에 바꾸려면?</h3>
+
+<p><code>ip_change</code> 는 대상 목록의 모든 노드를 한 번에 처리합니다. <code>&lt;user&gt;.txt</code>(또는 <code>list</code>)에 <code>hostname 새IP</code> 를 한 줄에 하나씩 적습니다. 결과 표는 hostname 순서로 한 줄씩 나옵니다. 대량 적용 전에 1~2대로 먼저 시험하십시오. 동시 접속 수는 <code>-c &lt;N&gt;</code>, 접속 제한시간은 <code>-t &lt;초&gt;</code> 로 조정합니다(기본은 <code>gossh</code> 기본값).</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">여러 서버 목록 예 (list)</ac:parameter><ac:plain-text-body><![CDATA[# hostname  변경될IP
+t-static8 10.77.1.11
+t-dhcp8   10.77.1.12]]></ac:plain-text-body></ac:structured-macro>
+
+<h3>7.6 "예전 게이트웨이가 남아 있음" WARN 이 나오면?</h3>
+
+<p><code>/etc/sysconfig/network</code> 의 <code>GATEWAY</code> 나 <code>route-&lt;장치&gt;</code> 파일에 옛 게이트웨이가 남아 있으면, ifcfg 가 새 게이트웨이로 바뀌어도 재부팅 뒤 옛 값이 다시 쓰일 수 있습니다. 그래서 <code>ip_change</code> 는 그 노드를 WARN 으로 두고 이 파일들을 처음에는 건드리지 않습니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 list (옛 게이트웨이 WARN)</ac:parameter><ac:plain-text-body><![CDATA[IP 변경  대상=1대  목록=list
+작업 대상:
+  t-oldgw              -> 10.77.1.17
+------------------------------------------------------------
+hostname | 결과 | 기존IP -> 새IP             | 장치 | 방식   | OS         | 설정파일                                  | 비고
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+t-oldgw  | WARN | 172.29.58.17 -> 10.77.1.17 | eth0 | static | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-eth0 | 예전 게이트웨이(172.29.58.1)가 남아 있음; OLDGW=172.29.58.1; GWFIX=/etc/sysconfig/network; BACKUP=20261128232453
+
+총 1대   OK 0   WARN 1   FAIL 0
+결과 파일: ./ip_change_result_20261128_182453.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<p>터미널에서 실행하면 끝에 한 번 묻습니다. <code>y</code> 를 누르면 그 노드에만 두 번째 작업을 보내 백업한 뒤 옛 게이트웨이를 새 게이트웨이로 바꿉니다. 그냥 Enter 는 <code>N</code> 입니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">y 를 눌렀을 때</ac:parameter><ac:plain-text-body><![CDATA[총 1대   OK 0   WARN 1   FAIL 0
+
+예전 게이트웨이가 남은 파일이 있습니다:
+  t-oldgw              172.29.58.1 -> 10.77.1.1
+      /etc/sysconfig/network
+이 파일들의 옛 게이트웨이도 함께 바꿀까요? [y/N] y
+
+예전 게이트웨이 고침 결과
+hostname | 결과 | 고친 파일              | STAMP          | 비고
+----------------------------------------------------------------
+t-oldgw  | OK   | /etc/sysconfig/network | 20261128232457 |
+결과 파일: ./ip_change_result_20261128_182500.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<p>표준입력이 터미널이 아니면(파이프, cron) 묻지 않고 WARN 으로만 남깁니다. 묻지 않고 바로 고치려면 <code>-fix-gateway</code> 를 씁니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 -fix-gateway list 의 출력</ac:parameter><ac:plain-text-body><![CDATA[예전 게이트웨이 고침 결과
+hostname | 결과 | 고친 파일              | STAMP          | 비고
+----------------------------------------------------------------
+t-oldgw  | OK   | /etc/sysconfig/network | 20261128232457 |
+결과 파일: ./ip_change_result_20261128_182500.txt
+
+- 표준입력이 터미널이 아니면(파이프·cron 등) 묻지 않고 WARN 으로만 남깁니다.
+- 묻지 않고 바로 고치려면 -fix-gateway:
+
+  $ ./ip-change-engine_os8 -fix-gateway list
+
+예전 게이트웨이 고침 결과
+hostname | 결과 | 고친 파일              | STAMP          | 비고
+----------------------------------------------------------------
+t-oldgw  | OK   | /etc/sysconfig/network | 20261128232503 |
+결과 파일: ./ip_change_result_20261128_182503.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<h3>7.7 bond 장치에 새 프로필을 만들려면? (-bond-mode lacp)</h3>
+
+<p>SSH 로 접속한 장치가 <code>bond0</code> 인데 설정 파일이 없으면 <code>ip_change</code> 가 새 프로필을 만듭니다. <code>bond0</code> 용 파일 하나와, bond 에 속한 포트마다 포트 파일(<code>MASTER=bond0</code>, <code>SLAVE=yes</code>)을 만듭니다. 기본 모드는 <code>active-backup</code> 입니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">bond 점검 (-check)</ac:parameter><ac:plain-text-body><![CDATA[hostname | 결과  | 기존IP -> 새IP             | 장치  | 방식     | OS         | 설정파일                                   | 비고
+---------------------------------------------------------------------------------------------------------------------------------
+t-bond   | CHECK | 172.29.58.15 -> 10.77.1.15 | bond0 | new-file | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-bond0 |
+
+변경 계획 (-check: 노드에는 아무것도 쓰지 않았습니다)
+/etc/sysconfig/network-scripts/ifcfg-bond0: DEVICE=bond0
+/etc/sysconfig/network-scripts/ifcfg-bond0: NAME=bond0
+/etc/sysconfig/network-scripts/ifcfg-bond0: TYPE=Bond
+/etc/sysconfig/network-scripts/ifcfg-bond0: BONDING_MASTER=yes
+/etc/sysconfig/network-scripts/ifcfg-bond0: BONDING_OPTS="mode=active-backup miimon=100"
+...]]></ac:plain-text-body></ac:structured-macro>
+
+<p>802.3ad(LACP)로 만들려면 <code>-bond-mode lacp</code> 를 줍니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 -bond-mode lacp list 의 출력</ac:parameter><ac:plain-text-body><![CDATA[hostname | 결과 | 기존IP -> 새IP             | 장치  | 방식     | OS         | 설정파일                                   | 비고
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+t-bond   | WARN | 172.29.58.15 -> 10.77.1.15 | bond0 | new-file | Rocky 8.10 | /etc/sysconfig/network-scripts/ifcfg-bond0 | bond 모드 불일치 (현재 active-backup, 파일 802.3ad); 포트 파일 생성: eth0; BACKUP=20261128232507
+
+총 1대   OK 0   WARN 1   FAIL 0
+결과 파일: ./ip_change_result_20261128_182507.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li>위 WARN 은 정상 동작입니다. 지금 떠 있는 bond 는 active-backup 인데 파일에는 802.3ad 를 썼으므로 "재부팅하면 모드가 바뀐다"고 알려 주는 것입니다. 스위치 쪽 LACP 설정이 준비된 뒤에 재부팅하십시오.</li><li>bond 포트 파일은 <code>/sys/class/net/bond0/bonding/slaves</code> 의 포트 중 파일이 없는 것만 만듭니다.</li><li>VLAN 장치는 <code>TYPE=Vlan</code>(keyfile 은 <code>type=vlan</code>)으로 만듭니다. bridge 와 team 은 만들지 않고 FAIL(<code>unsupported device type for a new profile</code>)입니다.</li></ul>
+
+<h3>7.8 gossh 를 못 찾을 때는 어떻게 하나요?</h3>
+
+<p><code>ip_change</code> 의 원격 실행은 <code>gossh</code>(v2)로 합니다. 찾는 순서는 1) <code>-gossh &lt;경로&gt;</code>, 2) 환경변수 <code>IP_CHANGE_GOSSH</code>, 3) 엔진 옆의 <code>gossh_os8</code> 또는 <code>gossh</code>, 4) <code>PATH</code> 입니다. 못 찾으면 아무 노드에도 접속하지 않고 멈춥니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">gossh 를 못 찾을 때의 오류</ac:parameter><ac:plain-text-body><![CDATA[오류: gossh 를 찾지 못했습니다. -gossh <경로> 또는 환경변수 IP_CHANGE_GOSSH=<경로> 를 지정하십시오.
+
+오류: gossh 실행 파일이 없거나 실행할 수 없습니다: /nonexist   # -gossh 로 준 경로가 틀렸을 때]]></ac:plain-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">해결 방법</ac:parameter><ac:plain-text-body><![CDATA[./ip-change-engine_os8 -gossh /usr/local/bin/gossh list
+export IP_CHANGE_GOSSH=/usr/local/bin/gossh
+./ip-change-engine_os8 -check list]]></ac:plain-text-body></ac:structured-macro>
+
+<h2>8. ip_change 는 무엇을 바꾸고 무엇을 바꾸지 않나요?</h2>
+
+<h3>8.1 ip_change 는 어떤 NIC 를 바꾸나요?</h3>
+
+<p><code>ip_change</code> 는 관리 노드가 접속한 IP(<code>SSH_CONNECTION</code> 의 세 번째 값)를 가진 장치 <strong>하나만</strong> 바꿉니다. <code>SSH_CONNECTION</code> 이 비어 있으면 기본 경로의 장치를 씁니다. 그래서 <code>usb0</code>, <code>virbr0</code> 처럼 SSH 세션을 나르지 않는 장치는 선택되지 않습니다. 장치가 UP/LOWER_UP 이 아니면 파일은 바꾸되 WARN(<code>link down</code>)으로 표시합니다.</p>
+
+<h3>8.2 ip_change 는 설정 파일을 어떻게 찾나요?</h3>
+
+<p><code>ip_change</code> 는 IP 값이 아니라 <strong>장치 이름</strong>으로 찾습니다. 그래서 두 번째 실행도 같은 파일을 찾습니다. 순서는 다음과 같습니다.</p>
+
+<ol><li><code>conf/ip_change.conf</code> 에 <code>network_scripts_dir</code> 또는 <code>rhel9_path</code> 를 지정했으면 그 디렉토리만 찾습니다(강제 경로).</li><li><code>nmcli</code>(읽기 조회)가 있고 NetworkManager 가 돌면 활성 프로필의 파일을 씁니다. <code>/run</code> 아래 메모리 전용이면 "파일 없음" 입니다.</li><li><code>/etc/sysconfig/network-scripts/ifcfg-*</code> 중 <code>DEVICE</code> 가 장치와 같은 것을 씁니다. <code>DEVICE</code> 가 없으면 파일명, <code>HWADDR</code> 로 찾습니다.</li><li><code>/etc/NetworkManager/system-connections/*.nmconnection</code> 중 <code>interface-name</code> 또는 <code>mac-address</code> 가 맞는 것을 씁니다.</li></ol>
+
+<p>백업, <code>.rpmnew</code>, <code>.rpmsave</code>, <code>.orig</code>, <code>~</code> 파일은 무시합니다. 같은 장치 파일이 둘 이상이면 활성 프로필의 파일을 고르고 나머지는 "경쟁 프로필"로 보아 WARN 입니다.</p>
+
+<h3>8.3 ip_change 는 어떤 상황에서 어떻게 바꾸나요?</h3>
+
+<table class="wrapped"><tbody><tr><th>상황</th><th>동작</th><th>방식 칸</th></tr><tr><td>고정 IP(static)</td><td>새 IP·게이트웨이로 갱신합니다. 넷마스크는 그대로 둡니다.</td><td><code>static</code></td></tr><tr><td>DHCP 인터페이스</td><td><strong>고정 IP 로 전환</strong>합니다. ifcfg <code>BOOTPROTO=none</code>, keyfile <code>method=manual</code>. IP·넷마스크·게이트웨이를 기록합니다.</td><td><code>dhcp-&gt;static</code></td></tr><tr><td>이 장치용 설정 파일이 없음</td><td><strong>새 프로필 파일을 만듭니다.</strong> ifcfg 또는 keyfile 입니다.</td><td><code>new-file</code></td></tr><tr><td>이미 새 IP 로 바뀐 노드</td><td>파일을 건드리지 않고 백업도 만들지 않습니다.</td><td><code>already</code></td></tr></tbody></table>
+
+<ul><li>형식은 RHEL 6~9 가 ifcfg, RHEL 10 이 keyfile 입니다. 기존 파일이 있으면 그 형식 그대로 고칩니다.</li><li>ifcfg 는 CRLF 도 인식하며, 수정한 파일은 LF 로 저장합니다.</li><li>keyfile 은 <code>[ipv4]</code> 섹션만 바꿉니다. 게이트웨이는 <code>address1</code> 줄이 아니라 별도 <code>gateway=</code> 줄입니다. 파일 모드 600·소유자 root 를 유지합니다.</li></ul>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">DHCP → 고정 전환 예 (ifcfg)</ac:parameter><ac:plain-text-body><![CDATA[BOOTPROTO=none
+IPADDR=3.3.3.3
+NETMASK=255.255.255.0
+GATEWAY=3.3.3.1]]></ac:plain-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">DHCP → 고정 전환 예 (keyfile)</ac:parameter><ac:plain-text-body><![CDATA[[ipv4]
+method=manual
+address1=3.3.3.3/24
+gateway=3.3.3.1]]></ac:plain-text-body></ac:structured-macro>
+
+<h3>8.4 ip_change 가 하지 않는 일은 무엇인가요?</h3>
+
+<ul><li>네트워크 서비스, NetworkManager 등 어떤 데몬도 재시작하지 않습니다.</li><li>노드를 재부팅하지 않습니다. 실행 중인 인터페이스에 새 주소를 적용하지도 않습니다.</li><li><code>nmcli</code> 쓰기 명령(modify, load, reload, up, down)을 쓰지 않습니다. 읽기 조회만 합니다.</li><li>DNS 설정, <code>/etc/resolv.conf</code>, <code>/etc/hosts</code> 를 건드리지 않습니다.</li></ul>
+
+<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">RHEL 10 은 잠정안입니다</ac:parameter><ac:rich-text-body><p>RHEL 10 keyfile 양식(새 프로필 생성·keyfile 변경)은 잠정안이며, 이후 사용자 요청에 따라 바뀔 수 있습니다. RHEL 10 노드는 1대로 먼저 시험하십시오.</p></ac:rich-text-body></ac:structured-macro>
+
+<h3>8.5 적용 뒤 재부팅 전에 무엇을 조심하나요?</h3>
+
+<ul><li>NetworkManager 는 재부팅 전까지 <strong>메모리의 옛 값</strong>을 유지합니다. 재부팅 전에 <code>nmcli connection up</code> 등으로 그 프로필을 건드리면 옛 값이 되살아날 수 있습니다. 비고에 <code>재부팅 전 nmcli 로 이 프로필을 건드리지 마십시오</code> 가 표시됩니다.</li><li>DHCP → 고정으로 바꾸면 DNS 를 쓰지 않으므로 재부팅 뒤 <code>/etc/resolv.conf</code> 에서 DHCP 가 주던 네임서버가 사라질 수 있습니다.</li><li>다른 브랜치(예: master 통합 스크립트)의 결과 파서는 WARN 상태를 모를 수 있습니다.</li></ul>
+
+<h2>9. 결과 표와 OK·WARN·FAIL 은 어떻게 읽나요?</h2>
+
+<p><code>ip_change</code> 는 실행 후 결과 표와 요약(전체·OK·WARN·FAIL)을 출력합니다. 같은 표(색상 없음)를 <code>./ip_change_result_&lt;YYYYmmdd_HHMMSS&gt;.txt</code> 로 저장합니다. 표의 칸은 <code>hostname | 결과 | 기존IP -&gt; 새IP | 장치 | 방식 | OS | 설정파일 | 비고</code> 입니다.</p>
+
+<table class="wrapped"><tbody><tr><th>결과</th><th>뜻</th><th>할 일</th></tr><tr><td><strong>OK</strong></td><td>재부팅 뒤에도 새 IP 를 유지할 조건을 모두 만족합니다.</td><td>재부팅 뒤 몇 대는 직접 접속해 확인합니다.</td></tr><tr><td><strong>OK (already)</strong></td><td>이미 새 IP·게이트웨이·고정 방식이라 건드리지 않았습니다. 백업이 없습니다.</td><td>할 일 없음</td></tr><tr><td><strong>WARN</strong></td><td>파일은 바뀌었지만 점검 하나가 걸렸습니다. 비고에 어느 점검인지 나옵니다.</td><td>비고를 읽고 조치합니다.</td></tr><tr><td><strong>FAIL</strong></td><td>실패입니다. 쓴 뒤 검증에서 틀리면 백업을 되돌리고 FAIL 로 표시합니다. 접속 실패, 키 인증 실패, <code>gossh</code> 응답 없음도 FAIL 입니다.</td><td>비고를 읽습니다. 키 인증 실패는 <code>-p</code> 로 다시 실행합니다.</td></tr><tr><td><strong>CHECK</strong></td><td><code>-check</code> 결과입니다. 파일과 백업은 바뀌지 않았습니다.</td><td>바뀔 줄(변경 계획)을 확인합니다.</td></tr></tbody></table>
+
+<h3>9.1 WARN 은 어떤 점검에서 걸리나요?</h3>
+
+<table class="wrapped"><tbody><tr><th>점검</th><th>걸리면</th><th>OK 조건</th></tr><tr><td>① 파일에 새 IP·게이트웨이·고정 방식</td><td>틀리면 백업을 되돌리고 <strong>FAIL</strong></td><td>파일에 모두 있음</td></tr><tr><td>② 넷마스크(<code>NETMASK</code>/<code>PREFIX</code>/주소의 prefix)</td><td>틀리면 백업을 되돌리고 <strong>FAIL</strong></td><td>맞음</td></tr><tr><td>③ 부팅 때 시작(<code>ONBOOT</code>, <code>autoconnect</code>)</td><td><strong>WARN</strong> (<code>ONBOOT=no</code>, <code>autoconnect=false</code>)</td><td><code>ONBOOT</code> 가 no 아님, <code>autoconnect</code> 가 false 아님</td></tr><tr><td>④ 경쟁 프로필</td><td><strong>WARN</strong></td><td>같은 장치를 쓰는 다른 프로필 없음</td></tr><tr><td>⑤ 장치 링크</td><td><strong>WARN</strong> (<code>link down</code>)</td><td>장치 UP/LOWER_UP</td></tr><tr><td>⑥ 예전 게이트웨이</td><td><strong>WARN</strong></td><td><code>/etc/sysconfig/network</code>, <code>route-&lt;장치&gt;</code> 에 옛 게이트웨이 없음</td></tr></tbody></table>
+
+<p>그 밖에 bond 모드 불일치(<code>현재 active-backup, 파일 802.3ad</code>)도 WARN 입니다. 비고의 <code>BACKUP=&lt;STAMP&gt;</code> 는 이 실행의 백업 이름입니다.</p>
+
+<h3>9.2 방식 칸의 값은 무엇을 뜻하나요?</h3>
+
+<table class="wrapped"><tbody><tr><th>방식</th><th>뜻</th></tr><tr><td><code>static</code></td><td>고정 IP 값을 갱신했습니다.</td></tr><tr><td><code>dhcp-&gt;static</code></td><td>DHCP 에서 고정 IP 로 전환했습니다.</td></tr><tr><td><code>new-file</code></td><td>설정 파일을 새로 만들었습니다.</td></tr><tr><td><code>already</code></td><td>이미 새 값이라 건드리지 않았습니다.</td></tr></tbody></table>
+
+<h3>9.3 종료 코드는 무엇인가요?</h3>
+
+<table class="wrapped"><tbody><tr><th>종료 코드</th><th>뜻</th></tr><tr><td>0</td><td>정상입니다. WARN 이 있어도 0 입니다.</td></tr><tr><td>1</td><td>사용법·옵션·목록 파일 오류, 또는 <code>gossh</code> 를 찾지 못했습니다.</td></tr><tr><td>2</td><td>FAIL 노드가 하나라도 있습니다. 롤백·게이트웨이 고침 포함입니다.</td></tr></tbody></table>
+
+<h2>10. 바꾼 IP 를 되돌리려면? (백업과 롤백)</h2>
+
+<h3>10.1 ip_change 의 백업은 어디에 있나요?</h3>
+
+<p><code>ip_change</code> 는 바꾸기 전에 항상 백업합니다. 백업은 노드의 <code>/var/lib/ip_change/backup/&lt;STAMP&gt;/</code> 아래에 바뀐 파일의 원래 전체 경로로 복사됩니다. 예: <code>/var/lib/ip_change/backup/20261128232403/etc/sysconfig/network-scripts/ifcfg-eth0</code>. 같은 폴더의 <code>manifest</code> 에 <code>modified</code> 또는 <code>created</code> 와 경로가 한 줄씩 있습니다. 설정 폴더(<code>network-scripts</code> 등)에는 백업 파일을 두지 않습니다. 백업은 지우지 않고 남깁니다.</p>
+
+<h3>10.2 되돌리는 명령은 무엇인가요?</h3>
+
+<table class="wrapped"><tbody><tr><th>하려는 일</th><th>명령</th></tr><tr><td>가장 최근 백업으로 되돌린다 (<code>ip_change.sh</code>)</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -rollback</code></td></tr><tr><td>특정 백업으로 되돌린다 (<code>ip_change.sh</code>)</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh -rollback -rollback-to &lt;STAMP&gt;</code></td></tr><tr><td>엔진으로 직접 되돌린다</td><td><code>./ip-change-engine_os8 -rollback list</code></td></tr><tr><td>엔진으로 특정 STAMP 를 되돌린다</td><td><code>./ip-change-engine_os8 -rollback -rollback-to &lt;STAMP&gt; list</code></td></tr></tbody></table>
+
+<ul><li><code>-rollback</code> 의 목록 파일은 <code>hostname</code> 한 컬럼만 있어도 됩니다. <code>-check</code> 와는 함께 쓸 수 없습니다.</li><li><code>modified</code> 는 백업을 원래 경로로 복사합니다. <code>created</code>(<code>new-file</code>)는 만든 파일을 백업 폴더로 <code>&lt;이름&gt;.removed</code> 로 옮깁니다. 다시 읽어 OK/FAIL 을 보고합니다.</li><li>백업 폴더가 없으면 예전 방식(<code>&lt;파일&gt;.bak.&lt;STAMP&gt;</code>)으로 복원합니다.</li><li>복원 뒤에도 백업 폴더는 지우지 않습니다.</li></ul>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">./ip-change-engine_os8 -rollback list 의 출력</ac:parameter><ac:plain-text-body><![CDATA[롤백 대상=3대  STAMP=(가장 최근)
+------------------------------------------------------------
+hostname  | 결과 | STAMP          | 복원 | 제거 | 비고
+---------------------------------------------------------------------------------------------------------------
+t-dhcp8   | OK   | 20261128232421 | 1    | 0    | 복원=/etc/sysconfig/network-scripts/ifcfg-eth0
+t-key9    | OK   | 20261128232421 | 1    | 0    | 복원=/etc/NetworkManager/system-connections/eth0.nmconnection
+t-static8 | OK   | 20261128232421 | 1    | 0    | 복원=/etc/sysconfig/network-scripts/ifcfg-eth0
+
+총 3대   OK 3   FAIL 0]]></ac:plain-text-body></ac:structured-macro>
+
+<p>표의 <code>복원</code> 은 되돌린 파일 수, <code>제거</code> 는 <code>ip_change</code> 가 새로 만들어서 지운 파일 수(<code>new-file</code>)입니다.</p>
+
+<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">되돌려도 설정 파일만 돌아갑니다</ac:parameter><ac:rich-text-body><p>롤백도 설정 파일만 되돌립니다. 노드를 재시작하지 않습니다. 지금 떠 있는 IP 는 바뀌지 않고, 복원한 설정은 재부팅 때 적용됩니다.</p><p>이미 새 IP 로 재부팅한 노드는 옛 IP 로 접속되지 않습니다. 목록의 hostname 이 지금 접속 가능한 새 IP 를 가리켜야 합니다(<code>/etc/hosts</code> 또는 DNS 확인).</p></ac:rich-text-body></ac:structured-macro>
+
+<h3>10.3 ip_change.sh 의 "원복 방법" 안내는 무엇인가요?</h3>
+
+<p><code>ip_change.sh</code> 는 작업이 끝나면 항상 화면 끝에 "원복 방법" 을 출력합니다. 적용 후에는 <code>./ip_change.sh -rollback</code>(또는 <code>IPC_USER=&lt;user&gt; ./ip_change.sh -rollback</code>), 호스트별 백업 STAMP, 복원 대상을 보여 줍니다. 되돌리기 후에는 다시 적용하는 방법(<code>./ip_change.sh</code> 재실행)을 보여 줍니다. 취소(<code>N</code>)나 점검만 했을 때는 "원복할 내용 없음" 한 줄을 보여 줍니다.</p>
+
+<h2>11. ip_change 의 로그와 이력은 어디에 있나요?</h2>
+
+<table class="wrapped"><tbody><tr><th>파일</th><th>내용</th></tr><tr><td><code>LOG/&lt;user&gt;.log</code></td><td><code>ip_change.sh</code> 화면 전체를 이어 씁니다. 색상 코드는 제거합니다.</td></tr><tr><td><code>LOG/ip_change_history.log</code></td><td>모든 계정이 같이 쓰는 이력입니다. 적용 또는 되돌리기 한 번에 호스트당 한 줄을 <code>flock</code> 으로 보호해 덧붙입니다. <code>-check</code> 는 기록하지 않습니다.</td></tr><tr><td><code>ip_change_result_&lt;시각&gt;.txt</code></td><td>엔진의 결과 표(스크립트 폴더). <code>-check</code> 는 <code>ip_change_check_&lt;시각&gt;.txt</code>.</td></tr><tr><td>노드의 <code>/var/lib/ip_change/backup/&lt;STAMP&gt;/</code></td><td>백업과 <code>manifest</code>.</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">이력 로그 한 줄의 형식</ac:parameter><ac:plain-text-body><![CDATA[2026-11-30 16:02:11 | user=kim | host=node01 | 10.0.0.5 -> 10.0.0.15 | OK
+2026-11-30 16:02:11 | user=kim | host=node02 | 10.0.0.6 -> 10.0.0.16 | OK (already)
+2026-11-30 16:05:40 | user=kim | host=node01 | - -> - | ROLLBACK OK | STAMP=20261130070655]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li>마지막 칸은 엔진의 호스트별 결과(OK, OK (already), WARN, FAIL)입니다.</li><li>WARN 과 FAIL 은 엔진 비고가 <code>| note=...</code> 로 뒤에 붙습니다.</li><li>접속 실패 등으로 실행되지 못한 호스트도 FAIL 한 줄이 남습니다. 기존 IP 는 <code>-</code> 입니다.</li><li>되돌리기의 IP 방향은 엔진 결과표에 없어 <code>- -&gt; -</code> 이고, 복원한 백업 STAMP 를 적습니다.</li><li><code>예전 게이트웨이 고침</code> 결과는 이력에 따로 적지 않습니다. 호스트 줄은 WARN 으로 남습니다.</li></ul>
+
+<h2>12. 옵션·설정 참고표</h2>
+
+<h3>12.1 ip-change-engine_os8 옵션</h3>
+
+<p>사용법은 <code>ip-change-engine_os8 [옵션] &lt;목록파일&gt;</code> 입니다. 목록 파일은 옵션이 아닌 첫 인자입니다.</p>
+
+<table class="wrapped"><tbody><tr><th>플래그</th><th>기본값</th><th>설명</th></tr><tr><td><code>-h</code>, <code>-help</code>, <code>--help</code></td><td></td><td>상황별 사용 안내(실제 출력 예시 포함)를 보여 주고 종료합니다(종료 코드 0). 목록 파일 없이 실행해도 같은 안내가 나옵니다(종료 코드 1).</td></tr><tr><td><code>&lt;목록파일&gt;</code></td><td>(필수)</td><td>대상 목록 파일(<code>hostname 변경될ip</code>). <code>-targets &lt;파일&gt;</code> 도 같은 뜻(별칭).</td></tr><tr><td><code>-check</code></td><td><code>false</code></td><td>바꿀 내용만 보여 줍니다. 노드에는 아무것도 쓰지 않습니다(CHECK 결과).</td></tr><tr><td><code>-p</code></td><td><code>false</code></td><td><strong>불리언.</strong> 키 인증이 실패한 노드에만 쓸 패스워드를 묻습니다(입력 숨김).</td></tr><tr><td><code>-rollback</code></td><td><code>false</code></td><td>변경을 되돌립니다. 각 노드의 최근 백업 STAMP 를 복원합니다.</td></tr><tr><td><code>-rollback-to</code></td><td>(없음)</td><td>되돌릴 백업 STAMP 를 지정합니다. 미지정이면 가장 최근 백업입니다.</td></tr><tr><td><code>-fix-gateway</code></td><td><code>false</code></td><td>예전 게이트웨이가 남은 파일을 묻지 않고 함께 고칩니다.</td></tr><tr><td><code>-bond-mode</code></td><td><code>active-backup</code></td><td>새로 만드는 bond 의 모드입니다. <code>active-backup</code> 또는 <code>lacp</code>(802.3ad).</td></tr><tr><td><code>-gossh</code></td><td>(자동 탐색)</td><td><code>gossh</code> 실행 파일 경로입니다. 순서: <code>-gossh</code> → 환경변수 <code>IP_CHANGE_GOSSH</code> → 엔진 옆 <code>gossh_os8</code>/<code>gossh</code> → <code>PATH</code>.</td></tr><tr><td><code>-config</code></td><td><code>./ip_change.conf</code>, 실행 파일 옆 <code>conf/ip_change.conf</code></td><td>설정 파일 경로입니다. 없어도 동작합니다.</td></tr><tr><td><code>-u</code></td><td><code>root</code></td><td>SSH 접속 계정</td></tr><tr><td><code>-i</code></td><td>(없음)</td><td>SSH 키 파일 경로</td></tr><tr><td><code>-P</code></td><td><code>22</code></td><td>SSH 포트</td></tr><tr><td><code>-c</code></td><td><code>0</code>(gossh 기본값)</td><td><code>gossh</code> 동시 접속 수</td></tr><tr><td><code>-t</code></td><td><code>0</code>(gossh 기본값)</td><td><code>gossh</code> 접속 타임아웃(초)</td></tr><tr><td><code>-remote-path</code></td><td><code>/root/ip_change_apply.sh</code></td><td>노드에 잠깐 두는 스크립트 경로입니다. 실행 뒤 삭제됩니다.</td></tr><tr><td><code>-monitor</code></td><td><code>false</code></td><td>60초가 지나도 안 끝나면 <code>/dev/tty</code> 에 호스트별 진행 화면을 띄웁니다. <code>Ctrl+C</code> 는 5초 안에 3번 눌러야 종료합니다(종료 코드 130, 되돌리기 없음). 통합 스크립트가 켭니다.</td></tr></tbody></table>
+
+<h3>12.2 설정 키 (conf/ip_change.conf, 선택 사항)</h3>
+
+<p><code>conf/ip_change.conf</code> 는 보통 필요 없습니다. 노드가 설정 파일을 스스로 찾습니다. 노드의 설정 위치가 표준과 다를 때만 강제 경로를 지정합니다.</p>
+
+<table class="wrapped"><tbody><tr><th>키</th><th>기본값</th><th>설명</th></tr><tr><td><code>network_scripts_dir</code></td><td><code>/etc/sysconfig/network-scripts</code></td><td>기본값과 다르게 적었을 때만 강제 경로가 되어 이 디렉토리만 찾습니다.</td></tr><tr><td><code>rhel9_path</code></td><td>(비움)</td><td>채우면, 노드 OS 메이저 버전이 9 이상일 때 이 디렉토리만 찾습니다.</td></tr></tbody></table>
+
+<h3>12.3 환경변수</h3>
+
+<table class="wrapped"><tbody><tr><th>이름</th><th>쓰는 곳</th><th>뜻</th></tr><tr><td><code>IPC_USER</code></td><td><code>ip_change.sh</code></td><td>작업 계정. 주면 메뉴를 건너뜁니다.</td></tr><tr><td><code>IPC_ENGINE</code></td><td><code>ip_change.sh</code></td><td>엔진 경로</td></tr><tr><td><code>IP_CHANGE_GOSSH</code></td><td>엔진</td><td><code>gossh</code> 경로</td></tr><tr><td><code>IP_CHANGE_NOPAGER</code></td><td>엔진 <code>-h</code></td><td><code>1</code> 이면 <code>less</code> 없이 그냥 출력</td></tr><tr><td><code>GOSSH_ARGS</code></td><td><code>scripts/run_ip_change.sh</code></td><td>엔진에 그대로 전달할 <code>gossh</code> 플래그 (예: <code>GOSSH_ARGS="-i ~/.ssh/id_rsa"</code>)</td></tr></tbody></table>
+
+<h2>13. auto_setup 의 m 메뉴로 IP 를 바꾸려면? (os8_mgmt 전용)</h2>
+
+<ac:structured-macro ac:name="note"><ac:rich-text-body><p>이 절은 <code>ip_change</code> 개편(2026-11-28) 전에 정리한 내용입니다. 개편 후 <code>auto_setup</code> 의 동작은 이 문서에서 다시 확인하지 않았습니다. <code>auto_setup</code> 문서를 함께 확인하십시오.</p></ac:rich-text-body></ac:structured-macro>
+
+<ol><li><code>/etc/auto_setup/auto_setup.conf</code> 에 <code>enable_ip_change=y</code> 를 씁니다. 또는 <code>auto_setup --admin</code> 으로 엽니다.</li><li>(선택) <code>ip_engine=/경로/ip-change-engine</code> 을 씁니다. 비우면 <code>auto_setup</code> 과 같은 폴더, 그다음 <code>PATH</code> 에서 찾습니다. 보통 <code>/usr/local/bin/ip-change-engine</code> 에 둡니다.</li><li>TUI 에서 <code>m</code> → <code>1 IP 변경</code>(또는 <code>3 IP+LDAP 변경</code>)을 고릅니다.</li><li>실행 user 를 고릅니다.</li><li><code>호스트이름 새IP</code> 목록을 붙여 넣고 <code>Ctrl+D</code> 를 누릅니다.</li><li>미리보기에서 게이트웨이(<code>.1</code>)와 "진행 중 job 중복" 경고를 확인합니다.</li><li>정확히 <code>yes</code> 를 입력합니다.</li></ol>
+
+<ul><li><code>auto_setup</code> 은 <code>os8_mgmt</code> 에서 먼저 실행합니다. 응답하지 않은 서버만 <code>os6_mgmt</code> 를 거쳐 한 번 더 실행합니다.</li><li><code>3 IP+LDAP 변경</code> 은 IP 를 먼저 바꿉니다. IP 변경에 실패한 서버는 LDAP 을 건너뜁니다.</li></ul>
+
+<h2>14. 문제가 생기면?</h2>
+
+<h3>14.1 ip_change 오류 메시지는 무슨 뜻이고 무엇을 하나요?</h3>
+
+<table class="wrapped"><tbody><tr><th>메시지·증상</th><th>뜻</th><th>할 일</th></tr><tr><td><code>gossh 를 찾지 못했습니다. -gossh &lt;경로&gt; 또는 환경변수 IP_CHANGE_GOSSH=&lt;경로&gt; 를 지정하십시오.</code></td><td><code>gossh</code> 를 자동 탐색으로 찾지 못했습니다. 아무 노드에도 접속하지 않았습니다.</td><td><code>-gossh &lt;경로&gt;</code> 또는 <code>IP_CHANGE_GOSSH</code> 를 지정합니다(7.8절).</td></tr><tr><td><code>gossh 실행 파일이 없거나 실행할 수 없습니다: &lt;경로&gt;</code></td><td><code>-gossh</code> 로 준 경로가 틀렸습니다.</td><td>경로와 실행 권한을 확인합니다.</td></tr><tr><td><code>키 인증 실패(패스워드 필요) — -p 옵션으로 다시 실행하십시오</code></td><td>노드에서 SSH 키 인증이 안 됩니다.</td><td><code>-p</code> 를 붙여 다시 실행합니다(7.4절).</td></tr><tr><td><code>키 인증과 패스워드 인증 모두 실패했습니다</code></td><td>패스워드도 틀렸습니다.</td><td>계정(<code>-u</code>)과 패스워드를 확인합니다.</td></tr><tr><td><code>ip_change.sh</code> 가 "양식을 만들었습니다 … 작성 후 다시 실행"</td><td><code>&lt;user&gt;.txt</code> 가 없어 양식만 만들고 종료했습니다.</td><td><code>hostname 새IP</code> 를 채우고 다시 실행합니다.</td></tr><tr><td><code>ip_change.sh</code> 가 "N행: … 형식이 아닙니다 / 유효한 IPv4 가 아닙니다 / 중복됩니다"</td><td><code>&lt;user&gt;.txt</code> 의 해당 줄에 오류가 있습니다.</td><td>줄 번호의 줄을 고칩니다.</td></tr><tr><td>"계정 선택 메뉴를 쓸 수 없습니다"</td><td><code>user_route</code> 가 비어 있거나 <code>info_mn.sh</code>, <code>info.sh</code> 가 없습니다.</td><td><code>IPC_USER=&lt;user&gt; ./ip_change.sh</code> 로 지정하거나 <code>user_route</code> 를 채웁니다.</td></tr><tr><td>"엔진을 찾을 수 없습니다" / "엔진에 실행 권한이 없습니다"</td><td><code>bin/ip-change-engine_os8</code> 가 없거나 실행할 수 없습니다.</td><td><code>IPC_ENGINE=&lt;경로&gt;</code> 를 지정하거나 <code>chmod +x</code> 합니다.</td></tr><tr><td>노드가 목록에 없다고 나옴</td><td>목록의 hostname 이 노드의 <code>hostname</code> 명령 결과와 다릅니다.</td><td>이름을 맞춥니다(짧은 이름 또는 FQDN).</td></tr><tr><td><code>unsupported device type for a new profile</code></td><td>bridge, team 등 새 프로필을 만들 수 없는 장치입니다.</td><td>설정 파일을 직접 만듭니다.</td></tr><tr><td>WARN <code>link down</code></td><td>장치가 UP/LOWER_UP 이 아닙니다. 파일은 바뀌었습니다.</td><td>링크 상태를 확인합니다.</td></tr><tr><td>WARN <code>예전 게이트웨이(...)가 남아 있음</code></td><td><code>/etc/sysconfig/network</code> 또는 <code>route-&lt;장치&gt;</code> 에 옛 게이트웨이가 있습니다.</td><td><code>y</code> 로 답하거나 <code>-fix-gateway</code> 를 씁니다(7.6절).</td></tr><tr><td>WARN <code>bond 모드 불일치</code></td><td>지금 bond 모드와 파일의 모드가 다릅니다.</td><td>스위치 설정을 확인한 뒤 재부팅합니다(7.7절).</td></tr><tr><td>WARN <code>재부팅 전 nmcli 로 이 프로필을 건드리지 마십시오</code></td><td>NetworkManager 가 메모리의 옛 값을 유지합니다.</td><td>재부팅 전에 <code>nmcli connection up</code> 등을 쓰지 않습니다.</td></tr><tr><td>FAIL 인데 파일이 원래대로임</td><td>쓴 뒤 검증이 틀려 백업을 자동으로 되돌렸습니다.</td><td>비고를 읽고 원인을 고쳐 다시 실행합니다.</td></tr></tbody></table>
+
+<h3>14.2 적용 뒤 재부팅하면 무엇을 확인하나요?</h3>
+
+<ol><li><code>ip_change</code> 결과가 OK 인 노드 몇 대를 고릅니다. WARN 노드는 비고를 먼저 해결합니다.</li><li>노드를 재부팅합니다. <code>ip_change</code> 는 재부팅하지 않습니다.</li><li>새 IP 로 SSH 접속합니다.</li><li><code>ip addr</code> 로 새 IP 와 넷마스크를 확인합니다.</li><li><code>ip route</code> 로 기본 경로의 게이트웨이를 확인합니다.</li><li>DHCP 에서 전환한 노드는 <code>/etc/resolv.conf</code> 의 네임서버를 확인합니다.</li></ol>
+
+<h2>15. 안전 규칙은 무엇인가요?</h2>
+
+<ul><li>설정 파일만 바꿉니다. 서비스·NetworkManager 재시작, 재부팅, <code>nmcli</code> 쓰기가 없습니다.</li><li>새 IP 는 다음 재부팅 때 적용됩니다.</li><li>필요한 줄만 바꾸고 파일 전체를 덮어쓰지 않습니다. 다른 줄과 주석은 그대로 둡니다.</li><li>바꾸기 전에 항상 백업합니다. <code>-check</code> 는 아무것도 쓰지 않습니다.</li><li>DNS 설정, <code>/etc/resolv.conf</code>, <code>/etc/hosts</code> 는 건드리지 않습니다.</li><li><code>ip_change</code> 를 100% 믿지 말고 보조 도구로 쓰십시오. 적용 뒤 몇 대는 직접 접속해 설정이 반영됐는지(재부팅 뒤 IP 포함) 확인하십시오.</li><li>1~2대에 먼저 적용한 뒤 목록 전체를 적용하십시오.</li></ul>
+
+<h2>16. 자주 묻는 질문 (FAQ)</h2>
+
+<h3><code>ip_change</code> 는 IP 를 바로 바꾸나요? 재부팅이 필요한가요?</h3>
+
+<p><code>ip_change</code> 는 설정 파일만 바꿉니다. 새 IP 는 노드를 다음에 재부팅할 때 적용됩니다. <code>ip_change</code> 는 재부팅하지 않습니다.</p>
+
+<h3><code>ip_change</code> 는 네트워크 서비스를 재시작하나요?</h3>
+
+<p>아니요. 네트워크 서비스, NetworkManager, 어떤 데몬도 재시작하지 않습니다.</p>
+
+<h3><code>ip_change</code> 에 미리보기가 있나요?</h3>
+
+<p>있습니다. <code>./ip_change.sh -check</code> 또는 <code>./ip-change-engine_os8 -check list</code> 가 노드에 아무것도 쓰지 않고 바뀔 줄만 보여 줍니다(7.2절).</p>
+
+<h3><code>ip_change</code> 는 DHCP 서버도 바꾸나요?</h3>
+
+<p>바꿉니다. 고정 IP 로 전환합니다. 방식 칸에 <code>dhcp-&gt;static</code> 이 나옵니다(7.3절).</p>
+
+<h3><code>ip_change</code> 는 설정 파일이 없는 장치도 처리하나요?</h3>
+
+<p>처리합니다. ethernet, bond, VLAN 은 새 프로필을 만들고 방식 칸에 <code>new-file</code> 을 표시합니다. bridge 와 team 은 FAIL 입니다.</p>
+
+<h3>게이트웨이는 어떻게 정하나요?</h3>
+
+<p>새 IP 의 마지막 옥텟을 <code>1</code> 로 바꾼 값입니다. 예: <code>10.77.1.12</code> → <code>10.77.1.1</code>. 목록에는 적지 않습니다.</p>
+
+<h3>어떤 RHEL 버전을 지원하나요?</h3>
+
+<p>RHEL 6~10 입니다. RHEL 6~9 는 ifcfg, RHEL 10 은 keyfile 을 씁니다. RHEL 10 keyfile 양식은 잠정안입니다.</p>
+
+<h3>키 인증이 안 되는 노드가 있으면 어떻게 하나요?</h3>
+
+<p><code>-p</code> 로 실행합니다. 패스워드를 한 번 묻고, 키 인증이 실패한 노드에만 씁니다(7.4절).</p>
+
+<h3><code>ip_change.sh</code> 와 <code>ip-change-engine_os8</code> 중 무엇을 쓰나요?</h3>
+
+<p>보통 <code>ip_change.sh</code> 를 쓰십시오. 점검, 확인, 이력, 원복 안내를 자동으로 합니다. 엔진은 자동화나 단순 실행에 직접 씁니다.</p>
+
+<h3><code>ip_change.sh</code> 에서 <code>N</code> 을 입력하면 무엇이 바뀌나요?</h3>
+
+<p>아무것도 바뀌지 않습니다. "취소" 후 종료하며 이력도 남기지 않습니다.</p>
+
+<h3>이미 새 IP 로 바뀐 노드에 다시 실행하면?</h3>
+
+<p>파일과 백업을 건드리지 않고 <code>OK (already)</code> 로 표시합니다.</p>
+
+<h3>되돌리려면 어떻게 하나요?</h3>
+
+<p><code>IPC_USER=&lt;user&gt; ./ip_change.sh -rollback</code> 입니다. 노드별 가장 최근 백업을 복원합니다. 설정 파일만 돌아가며 재부팅 때 적용됩니다(10절).</p>
+
+<h3>백업은 어디에 있나요? 자동으로 지워지나요?</h3>
+
+<p>노드의 <code>/var/lib/ip_change/backup/&lt;STAMP&gt;/</code> 에 있습니다. 복원 뒤에도 지우지 않습니다.</p>
+
+<h3>이력은 어디서 보나요?</h3>
+
+<p><code>LOG/ip_change_history.log</code> 에 호스트당 한 줄이 있습니다. 화면 전체는 <code>LOG/&lt;user&gt;.log</code> 입니다(11절).</p>
+
+<h3>WARN 이 나왔는데 IP 는 바뀐 건가요?</h3>
+
+<p>파일은 바뀌었습니다. 다만 재부팅 뒤에도 새 IP 를 유지할 조건 중 하나가 걸렸습니다. 비고를 읽고 해결하십시오(9절).</p>
+
+<h3>SSH 가 안 되는 VM 은 어떻게 하나요?</h3>
+
+<p><code>ip_change</code> 는 쓸 수 없습니다. RHEL 8.10 VM 은 vm-ip-change(vCenter API)를 쓰십시오.</p>
+
+<h3>AWX 가 있는데 <code>ip_change</code> 를 써도 되나요?</h3>
+
+<p>표준 프로세스(AWX)를 먼저 쓰십시오. AWX 로 실행할 수 없는 서버에만 <code>ip_change</code> 를 쓰십시오.</p>

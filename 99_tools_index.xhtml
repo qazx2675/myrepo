@@ -31,7 +31,7 @@
     <tr><td>서버 OS 설정을 체크하고 기준과 다르면 수정한다</td><td><code>config_check</code></td><td><code>bash config_check.sh</code></td><td>auto_setup·setup_check 가 내부에서 사용합니다.</td></tr>
     <tr><td>OS 배포 뒤 상태 점검 → 설정 적용 → 재점검을 단독 스크립트로 한다</td><td><code>OS 환경설정 체크</code></td><td><code>./os_check_final_annotated.sh</code></td><td>config_check 와 연계가 없는 단독 스크립트입니다.</td></tr>
     <tr><td>서버에 CPU 부하테스트를 하고 결과를 판정한다</td><td><code>stress-test</code></td><td><code>bash stress_run.sh user.txt</code></td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
-    <tr><td>서버 IP·게이트웨이를 바꾼다 (SSH 접속이 되는 서버)</td><td><code>ip_change</code></td><td><code>./bin/ip-change-engine -targets conf/&lt;계정명&gt;.txt</code></td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
+    <tr><td>서버 IP·게이트웨이를 바꾼다 (SSH 접속이 되는 서버)</td><td><code>ip_change</code></td><td><code>./ip_change.sh</code> (엔진 직접: <code>./ip-change-engine_os8 list</code>)</td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>VM IP 를 바꾼다 (SSH 접속이 안 되는 RHEL 8.10 VM)</td><td><code>vm-ip-change</code></td><td><code>./bin/vm-ip-change -vcenter vcenter.txt -list list.txt</code></td><td>vCenter API 와 VMware Tools 로 바꿉니다.</td></tr>
     <tr><td>서버에 LDAP·DNS·NTP·autofs 설정을 적용한다</td><td><code>ldap_setting</code></td><td><code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt;</code></td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>서버의 LDAP·DNS·NTP·autofs 설정이 맞는지 확인한다 (읽기 전용)</td><td><code>ldap_check</code></td><td><code>bash ldap_check.sh</code> (여러 서버: <code>gossh -script -w hosts.txt</code>)</td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
@@ -79,7 +79,7 @@
     <tr><td><code>config_check</code></td><td>HPC</td><td>OS 설정 체크 → 설정 적용 → 재체크 → 벤더 코멘트 생성</td><td>함</td><td>-</td></tr>
     <tr><td><code>dirmap</code></td><td>공통</td><td>자주 쓰는 디렉터리 트리를 한글 설명과 함께 출력</td><td>안 함</td><td>-</td></tr>
     <tr><td><code>gossh</code></td><td>공통</td><td>여러 서버에 SSH 명령을 병렬 실행하고 결과를 묶어 보여 줌 (<code>pdsh</code> 이름으로도 실행)</td><td>명령에 따라 다름</td><td>위험 명령은 기본으로 막습니다. 파일 전송(SCP)은 지원하지 않습니다.</td></tr>
-    <tr><td><code>ip_change</code></td><td>HPC</td><td>ifcfg 의 <code>IPADDR</code>·<code>GATEWAY</code> 만 바꾸는 일괄 IP 변경</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
+    <tr><td><code>ip_change</code></td><td>HPC</td><td>RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 바꾸는 일괄 IP 변경(<code>ip_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_check</code></td><td>HPC</td><td>LDAP·DNS·NTP·autofs 설정 7종을 읽기 전용으로 확인</td><td>안 함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_setting</code></td><td>HPC</td><td>사이트별 LDAP·DNS·NTP·autofs 설정을 적용하고 필요한 서비스만 재시작</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>OS 환경설정 체크</code></td><td>HPC</td><td>OS 배포 뒤 점검 → 설정 적용 → 재점검을 하는 단독 스크립트</td><td>함</td><td>-</td></tr>

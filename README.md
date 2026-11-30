@@ -42,7 +42,7 @@
 | `H1` | `T4` | [`auto_setup_docs/`](./auto_setup_docs/README.md) | [`auto_setup.xhtml`](./auto_setup_docs/auto_setup.xhtml) | AWX OS 설치 완료 후 ping·준비확인을 감시해 LDAP 복원·`config_check.sh` 자동 실행, TUI 상태판/변경 메뉴 제공. 늦게 READY 된 서버(`stuck_hold_hours`, 기본 24h)는 `보류` 후 `h`→`u` 로 해제 |
 | `H2` | `T5` | [`awx_script_docs/`](./awx_script_docs/README.md) | [`awx_script.xhtml`](./awx_script_docs/awx_script.xhtml) | HPC 노드정보 수집·가공 → AWX 인벤토리/DHCP/PXE 일괄 등록 Bash Suite |
 | `H4` | `T3` | [`config_check_docs/`](./config_check_docs/README.md) | [`config_check.xhtml`](./config_check_docs/config_check.xhtml) | OS 체크 → `y`/`n`/`set` 환경설정 적용 → 재체크 → 벤더 코멘트 생성 Bash 도구 |
-| `H7` | `T3` | [`ip_change_docs/`](./ip_change_docs/README.md) | [`ip_change.xhtml`](./ip_change_docs/ip_change.xhtml) | RHEL ifcfg 파일 내 `IPADDR`·`GATEWAY` 키만 안전하게 갱신하는 일괄 IP/GW 변경 바이너리 |
+| `H7` | `T3` | [`ip_change_docs/`](./ip_change_docs/README.md) | [`ip_change.xhtml`](./ip_change_docs/ip_change.xhtml) | RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 일괄 변경(DHCP 전환·새 프로필·백업·롤백)하는 엔진 + 대화형 `ip_change.sh` (흐름도 안내 `ip_change_guide.xhtml` 과 PNG 2장 포함) |
 | `H8` | `T1` | [`ldap_check_docs/`](./ldap_check_docs/README.md) | [`ldap_check.xhtml`](./ldap_check_docs/ldap_check.xhtml) | LDAP·DNS·NTP·autofs 7종 설정 정합성을 읽기 전용으로 검증하는 단독 Bash(RHEL 6~10) |
 | `H9` | `T3` | [`ldap_setting_docs/`](./ldap_setting_docs/README.md) | [`ldap_setting.xhtml`](./ldap_setting_docs/ldap_setting.xhtml) | 사이트별 LDAP·DNS·NTP·autofs 설정 키 갱신 및 서비스 재시작/롤백 실행 바이너리 |
 | `H10` | `T3` | [`OS_환경설정_체크_docs/`](./OS_환경설정_체크_docs/README.md) | [`os_config_check.xhtml`](./OS_환경설정_체크_docs/os_config_check.xhtml) | OS 배포 후 상태 점검·환경설정 적용·재점검 일괄 Bash |
