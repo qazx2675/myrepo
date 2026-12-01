@@ -10,8 +10,71 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+var progressInterval = 5 * time.Second
+
+// lineWriter 는 io.Writer 를 구현해 스트리밍 출력을 줄 단위로 onLine 콜백에 전달하고
+// 총 바이트 수 및 진단용 앞부분 스니펫(최대 1024바이트)을 함께 기록한다.
+type lineWriter struct {
+	mu      sync.Mutex
+	buf     []byte
+	total   int
+	snippet bytes.Buffer
+	onLine  func(string)
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.total += len(p)
+	if w.snippet.Len() < 1024 {
+		rem := 1024 - w.snippet.Len()
+		if len(p) < rem {
+			rem = len(p)
+		}
+		w.snippet.Write(p[:rem])
+	}
+	w.buf = append(w.buf, p...)
+	for {
+		idx := bytes.IndexByte(w.buf, '\n')
+		if idx < 0 {
+			break
+		}
+		line := strings.TrimRight(string(w.buf[:idx]), "\r")
+		w.buf = w.buf[idx+1:]
+		if w.onLine != nil {
+			w.onLine(line)
+		}
+	}
+	return len(p), nil
+}
+
+func (w *lineWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.buf) > 0 {
+		line := strings.TrimRight(string(w.buf), "\r")
+		w.buf = nil
+		if w.onLine != nil {
+			w.onLine(line)
+		}
+	}
+}
+
+func (w *lineWriter) Total() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.total
+}
+
+func (w *lineWriter) Snippet() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.snippet.String()
+}
 
 func hasSSHKey(home string) bool {
 	if home == "" {
@@ -90,9 +153,9 @@ type InfraResult struct {
 }
 
 // runGossh 는 hostnames 로 임시 hostfile 을 만들고 gossh 를 1회 실행한 뒤
-// pdsh 형식(`hostname: 결과`) 출력을 hostname -> 라인들 로 파싱해 돌려준다.
-// withConc 가 true 면 `-c <concurrency>` 를 붙인다(설정값 조사에만).
-func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (lines map[string][]string, globalErr bool, timedOut bool) {
+// pdsh 형식(`hostname: 결과`) 출력을 스트리밍으로 파싱해 돌려준다.
+// 실행 중 progressInterval 마다 stderr 진행률과 onTick 스냅샷을 갱신한다.
+func runGossh(cfg *Config, hostnames []string, script string, withConc bool, stage string, onTick func(partial map[string][]string)) (lines map[string][]string, globalErr bool, timedOut bool) {
 	lines = map[string][]string{}
 
 	hostfile, err := os.CreateTemp("", "survey-hosts-*.txt")
@@ -127,6 +190,7 @@ func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (li
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, cfg.GosshBin, args...)
+	cmd.WaitDelay = 500 * time.Millisecond
 	envHome := os.Getenv("HOME")
 	passwdHome := ""
 	if u, uerr := user.Current(); uerr == nil {
@@ -136,17 +200,77 @@ func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (li
 		fmt.Fprintf(os.Stderr, "[gossh] HOME=%q/.ssh 키 없음 -> HOME=%q 으로 보정\n", envHome, altHome)
 		cmd.Env = withHomeEnv(os.Environ(), altHome)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
 
-	for _, raw := range append(splitLines(stdout.String()), splitLines(stderr.String())...) {
+	targetSet := make(map[string]bool, len(hostnames))
+	for _, h := range hostnames {
+		targetSet[h] = true
+	}
+
+	var mu sync.Mutex
+	seen := make(map[string]bool, len(hostnames))
+	onLine := func(raw string) {
 		host, rest, ok := parsePdshLine(raw)
 		if !ok {
-			continue
+			return
 		}
+		mu.Lock()
 		lines[host] = append(lines[host], rest)
+		if targetSet[host] {
+			seen[host] = true
+		}
+		mu.Unlock()
+	}
+
+	stdoutW := &lineWriter{onLine: onLine}
+	stderrW := &lineWriter{onLine: onLine}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+
+	start := time.Now()
+	done := make(chan struct{})
+	var tickerWG sync.WaitGroup
+	if len(hostnames) > 0 && progressInterval > 0 {
+		tickerWG.Add(1)
+		go func() {
+			defer tickerWG.Done()
+			tk := time.NewTicker(progressInterval)
+			defer tk.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tk.C:
+					mu.Lock()
+					doneCnt := len(seen)
+					var snap map[string][]string
+					if onTick != nil {
+						snap = make(map[string][]string, len(lines))
+						for k, v := range lines {
+							cp := make([]string, len(v))
+							copy(cp, v)
+							snap[k] = cp
+						}
+					}
+					mu.Unlock()
+					pct := doneCnt * 100 / len(hostnames)
+					elapsed := int(time.Since(start).Seconds())
+					fmt.Fprintf(os.Stderr, "[진행] %s: %d/%d대 응답 (%d%%, %ds)\n", stage, doneCnt, len(hostnames), pct, elapsed)
+					if onTick != nil {
+						onTick(snap)
+					}
+				}
+			}
+		}()
+	}
+
+	runErr := cmd.Run()
+	close(done)
+	tickerWG.Wait()
+	stdoutW.Flush()
+	stderrW.Flush()
+
+	if len(hostnames) > 0 {
+		fmt.Fprintf(os.Stderr, "[완료] %s: %d/%d대 응답 (%ds)\n", stage, len(seen), len(hostnames), int(time.Since(start).Seconds()))
 	}
 
 	if ctx.Err() == context.DeadlineExceeded {
@@ -157,9 +281,9 @@ func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (li
 	if runErr != nil {
 		fmt.Fprintf(os.Stderr, "[gossh] 종료 오류: %v\n", runErr)
 	}
-	if stdout.Len() == 0 {
+	if stdoutW.Total() == 0 {
 		// 출력이 아예 없으면 stderr 앞부분을 보여준다 (플래그 미지원 등)
-		if e := strings.TrimSpace(stderr.String()); e != "" {
+		if e := strings.TrimSpace(stderrW.Snippet()); e != "" {
 			if len(e) > 500 {
 				e = e[:500] + " ...(생략)"
 			}
@@ -169,20 +293,22 @@ func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (li
 		}
 	}
 
-	return lines, runErr != nil && stdout.Len() == 0, false
+	return lines, runErr != nil && stdoutW.Total() == 0, false
 }
 
-// Collect 는 `gossh -c <concurrency> -w <hostfile> -script "<config_value>"` 를 1회 실행하고
-// 각 호스트의 auto.appl 매칭 행에서 설정값을 뽑는다.
-func Collect(cfg *Config, hostnames []string) map[string]CollectResult {
+// parseCollectResult 는 호스트별 gossh 출력 라인을 CollectResult 로 해석한다.
+// pendingNote 가 비어있지 않으면(실행 중 중간 스냅샷) 아직 출력이 없는 호스트를 해당 사유(예: "조사중")로 표시한다.
+func parseCollectResult(hostnames []string, lines map[string][]string, globalErr, timedOut bool, pendingNote string) map[string]CollectResult {
 	res := make(map[string]CollectResult, len(hostnames))
-	lines, globalErr, timedOut := runGossh(cfg, hostnames, cfg.ConfigValue, true)
-
 	for _, h := range hostnames {
 		hl := lines[h]
 		// 접속 실패 흔적(ssh 에러 등)이 있으면 접속불가/타임아웃.
 		if note := detectError(hl); note != "" {
 			res[h] = CollectResult{Note: note}
+			continue
+		}
+		if len(hl) == 0 && pendingNote != "" {
+			res[h] = CollectResult{Note: pendingNote}
 			continue
 		}
 		// 배치 상한 시간 초과로 중단된 경우 미응답 호스트는 타임아웃 처리.
@@ -202,6 +328,24 @@ func Collect(cfg *Config, hostnames []string) map[string]CollectResult {
 	return res
 }
 
+// CollectWithProgress 는 설정값 조사를 실행하며 진행 중 스냅샷을 onProgress 로 전달한다.
+func CollectWithProgress(cfg *Config, hostnames []string, stage string, onProgress func(map[string]CollectResult)) map[string]CollectResult {
+	var onTick func(map[string][]string)
+	if onProgress != nil {
+		onTick = func(partial map[string][]string) {
+			onProgress(parseCollectResult(hostnames, partial, false, false, "조사중"))
+		}
+	}
+	lines, globalErr, timedOut := runGossh(cfg, hostnames, cfg.ConfigValue, true, stage, onTick)
+	return parseCollectResult(hostnames, lines, globalErr, timedOut, "")
+}
+
+// Collect 는 `gossh -c <concurrency> -w <hostfile> -script "<config_value>"` 를 1회 실행하고
+// 각 호스트의 auto.appl 매칭 행에서 설정값을 뽑는다.
+func Collect(cfg *Config, hostnames []string) map[string]CollectResult {
+	return CollectWithProgress(cfg, hostnames, "설정값(appl)", nil)
+}
+
 // CollectInfra 는 `gossh -w <hostfile> -script "bash <infra_net>"` 를 1회 실행하고
 // 각 호스트 출력(`hostname: 출력값`)의 출력값에 infra_regex 를 적용한다. 설정값(A)·VM(B) 모두 사용.
 //   - infra_regex 미매칭(예: "FAIL ldap Undefined") 또는 스크립트 없음(no such file) 호스트는
@@ -216,7 +360,7 @@ func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
 	if len(hostnames) == 0 || strings.TrimSpace(cfg.InfraNet) == "" {
 		return res
 	}
-	lines, _, _ := runGossh(cfg, hostnames, "bash "+cfg.InfraNet, true)
+	lines, _, _ := runGossh(cfg, hostnames, "bash "+cfg.InfraNet, true, "인프라망", nil)
 
 	var fallback []string
 	for _, h := range hostnames {
@@ -242,7 +386,7 @@ func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
 	}
 
 	if strings.TrimSpace(cfg.InfraFallbackCmd) != "" && len(fallback) > 0 {
-		fl, _, _ := runGossh(cfg, fallback, cfg.InfraFallbackCmd, true)
+		fl, _, _ := runGossh(cfg, fallback, cfg.InfraFallbackCmd, true, "인프라 fallback", nil)
 		for _, h := range fallback {
 			hl := fl[h]
 			if len(hl) == 0 || detectError(hl) != "" {
