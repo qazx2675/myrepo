@@ -82,8 +82,10 @@ dbg "[server_a].bin    = $A_BIN"
 dbg "[server_a].gossh_bin = ${A_GOSSH:-(없음 → B 의 [gossh].bin 사용)}"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/survey.XXXXXX")"
+PROGRESS_FILE="${SCRIPT_DIR}/result_progress.tsv"
 ok=0
 finish() {
+  if (( ok )); then rm -f "$PROGRESS_FILE"; fi
   if (( ok )) && ! (( DEBUG )); then rm -rf "$WORK"
   else echo "[info] 작업 디렉토리 보존: $WORK" >&2; fi
 }
@@ -122,7 +124,7 @@ fi
 
 B_OUT="$WORK/b"; mkdir -p "$B_OUT"
 ulimit -n 8192 2>/dev/null || ulimit -n 4096 2>/dev/null || true
-( cd "$B_OUT" && "$BIN" )
+( cd "$B_OUT" && SURVEY_PROGRESS_FILE="$PROGRESS_FILE" "$BIN" )
 shopt -s nullglob; B_FILES=( "$B_OUT"/result_*.tsv ); shopt -u nullglob
 (( ${#B_FILES[@]} )) || { echo "[error] B 조사 결과 파일이 없습니다" >&2; exit 1; }
 B_MAIN=""

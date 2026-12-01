@@ -370,3 +370,71 @@ func TestWithHomeEnv(t *testing.T) {
 		t.Errorf("withHomeEnv append = %v", got2)
 	}
 }
+
+func TestWriteTSVAtomic(t *testing.T) {
+	dir := t.TempDir()
+	atomicPath := filepath.Join(dir, "progress.tsv")
+	plainPath := filepath.Join(dir, "plain.tsv")
+	rows := [][]string{
+		{"web01", "A센터", "운영", "nas-a:/appl", "infra", "O", ""},
+		{"web02", "B센터", "운영", "", "", "", "조사중"},
+	}
+	if err := WriteTSVAtomic(atomicPath, rows); err != nil {
+		t.Fatalf("WriteTSVAtomic err = %v", err)
+	}
+	if err := WriteTSV(plainPath, rows); err != nil {
+		t.Fatalf("WriteTSV err = %v", err)
+	}
+	got, err := os.ReadFile(atomicPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(plainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("WriteTSVAtomic mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+	if _, err := os.Stat(atomicPath + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("tmp file should not remain: %v", err)
+	}
+}
+
+func TestCollectLiveProgress(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake gossh runs on unix")
+	}
+	dir := t.TempDir()
+	fakeGossh := filepath.Join(dir, "fake_gossh.sh")
+	script := `#!/bin/sh
+echo "h1: /appl nas-a:/appl"
+sleep 0.2
+echo "h2: /appl nas-b:/appl"
+`
+	if err := os.WriteFile(fakeGossh, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := progressInterval
+	progressInterval = 50 * time.Millisecond
+	defer func() { progressInterval = orig }()
+
+	cfg := &Config{
+		GosshBin:     fakeGossh,
+		GosshConc:    10,
+		GosshTimeout: 10,
+		ConfigValue:  "uname",
+	}
+	var sawPartial bool
+	res := CollectWithProgress(cfg, []string{"h1", "h2"}, "테스트", func(partial map[string]CollectResult) {
+		if partial["h1"].ConfigValue == "nas-a:/appl" && partial["h2"].Note == "조사중" {
+			sawPartial = true
+		}
+	})
+	if !sawPartial {
+		t.Errorf("expected mid-run progress snapshot with h1 done and h2 조사중")
+	}
+	if res["h1"].ConfigValue != "nas-a:/appl" || res["h2"].ConfigValue != "nas-b:/appl" {
+		t.Errorf("final results unexpected: %+v", res)
+	}
+}

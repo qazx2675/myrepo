@@ -20,7 +20,7 @@ func DetectESXi(cfg *Config, hosts []string) map[string]bool {
 	if len(hosts) == 0 {
 		return res
 	}
-	lines, _, _ := runGossh(cfg, hosts, "uname", true)
+	lines, _, _ := runGossh(cfg, hosts, "uname", true, "ESXi 판별", nil)
 	for _, h := range hosts {
 		if strings.Contains(strings.ToLower(strings.Join(lines[h], "\n")), "vmkernel") {
 			res[h] = true
