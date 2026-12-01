@@ -2,8 +2,11 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestParsePdshLine(t *testing.T) {
@@ -190,8 +193,13 @@ func TestDetectError(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"ssh: Could not resolve hostname bm01ev09: Name or service not known", "DNS 미등록"},
 		{"dial tcp: lookup bm01ev09 on 10.0.0.1:53: no such host", "DNS 미등록"},
+		{"ERROR: DNS 조회 실패: lookup bm01 on 10.0.0.1:53: no such host", "DNS 미등록"},
 		{"ssh: connect to host x port 22: Connection timed out", "타임아웃"},
+		{"ERROR: SSH 접속 실패: dial tcp 10.0.0.1:22: i/o timeout", "타임아웃"},
 		{"ssh: connect to host x port 22: Connection refused", "접속불가"},
+		{"ERROR: SSH 접속 실패: dial tcp 10.0.0.1:22: socket: too many open files", "접속불가"},
+		{"ERROR: SSH 접속 실패: read tcp: connection reset by peer", "접속불가"},
+		{"ERROR: SSH 접속 실패: dial tcp 10.0.0.1:22: connect: network is unreachable", "접속불가"},
 		{"/appl -ro nas-a:/x", ""},
 	}
 	for _, c := range cases {
@@ -237,5 +245,128 @@ func TestFallbackRegexUid(t *testing.T) {
 func TestNormalizeField(t *testing.T) {
 	if got := normalizeField("a\tb\nc\r"); got != "a b c" {
 		t.Errorf("normalizeField = %q, want %q", got, "a b c")
+	}
+}
+
+func TestLoadConfigClamp(t *testing.T) {
+	dir := t.TempDir()
+	overPath := filepath.Join(dir, "over.toml")
+	overBody := `
+[input]
+asset_file = "/tmp/a.txt"
+[gossh]
+concurrency = 2000
+timeout = 100
+retry_timeout = 90
+[scripts]
+config_value = "uname"
+`
+	if err := os.WriteFile(overPath, []byte(overBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(overPath)
+	if err != nil {
+		t.Fatalf("LoadConfig(over) err = %v", err)
+	}
+	if cfg.GosshConc != maxGosshConc {
+		t.Errorf("GosshConc = %d, want %d", cfg.GosshConc, maxGosshConc)
+	}
+	if cfg.GosshTimeout != maxGosshTimeout {
+		t.Errorf("GosshTimeout = %d, want %d", cfg.GosshTimeout, maxGosshTimeout)
+	}
+	if cfg.GosshRetryTimeout != maxGosshRetryTimeout {
+		t.Errorf("GosshRetryTimeout = %d, want %d", cfg.GosshRetryTimeout, maxGosshRetryTimeout)
+	}
+
+	okPath := filepath.Join(dir, "ok.toml")
+	okBody := `
+[input]
+asset_file = "/tmp/a.txt"
+[gossh]
+concurrency = 300
+timeout = 10
+retry_timeout = 20
+[scripts]
+config_value = "uname"
+`
+	if err := os.WriteFile(okPath, []byte(okBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg2, err := LoadConfig(okPath)
+	if err != nil {
+		t.Fatalf("LoadConfig(ok) err = %v", err)
+	}
+	if cfg2.GosshConc != 300 || cfg2.GosshTimeout != 10 || cfg2.GosshRetryTimeout != 20 {
+		t.Errorf("normal values modified: %+v", cfg2)
+	}
+}
+
+func TestCollectBatchTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake gossh runs on unix")
+	}
+	dir := t.TempDir()
+	fakeGossh := filepath.Join(dir, "fake_gossh.sh")
+	script := `#!/bin/sh
+echo "h1: /appl nas-a:/appl"
+sleep 5
+`
+	if err := os.WriteFile(fakeGossh, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := batchTimeoutFn
+	batchTimeoutFn = func(_, _ int) time.Duration { return 150 * time.Millisecond }
+	defer func() { batchTimeoutFn = orig }()
+
+	cfg := &Config{
+		GosshBin:     fakeGossh,
+		GosshConc:    10,
+		GosshTimeout: 10,
+		ConfigValue:  "uname",
+	}
+	res := Collect(cfg, []string{"h1", "h2"})
+	if res["h1"].ConfigValue != "nas-a:/appl" || !res["h1"].Reached {
+		t.Errorf("h1 = %+v, want ConfigValue=nas-a:/appl Reached=true", res["h1"])
+	}
+	if res["h2"].Note != "타임아웃" || res["h2"].Reached {
+		t.Errorf("h2 = %+v, want Note=타임아웃 Reached=false", res["h2"])
+	}
+}
+
+func TestResolveGosshHome(t *testing.T) {
+	dir := t.TempDir()
+	envHome := filepath.Join(dir, "envhome")
+	pwHome := filepath.Join(dir, "pwhome")
+	if err := os.MkdirAll(filepath.Join(envHome, ".ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(pwHome, ".ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pwHome, ".ssh", "id_rsa"), []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := resolveGosshHome(envHome, pwHome); got != pwHome {
+		t.Errorf("resolveGosshHome(%q, %q) = %q, want %q", envHome, pwHome, got, pwHome)
+	}
+
+	if err := os.WriteFile(filepath.Join(envHome, ".ssh", "id_ed25519"), []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveGosshHome(envHome, pwHome); got != "" {
+		t.Errorf("resolveGosshHome with existing key = %q, want empty", got)
+	}
+}
+
+func TestWithHomeEnv(t *testing.T) {
+	got := withHomeEnv([]string{"PATH=/bin", "HOME=/root"}, "/")
+	if len(got) != 2 || got[0] != "PATH=/bin" || got[1] != "HOME=/" {
+		t.Errorf("withHomeEnv replace = %v", got)
+	}
+
+	got2 := withHomeEnv([]string{"PATH=/bin"}, "/")
+	if len(got2) != 2 || got2[1] != "HOME=/" {
+		t.Errorf("withHomeEnv append = %v", got2)
 	}
 }

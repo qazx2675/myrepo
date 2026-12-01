@@ -5,10 +5,10 @@
 asset_file = "/root/HPC/조사/asset_list.txt"   # 표1 텍스트 경로. 탭(\t) 구분: 자산ID<TAB>hostname<TAB>상태<TAB>위치
 
 [gossh]
-bin         = "/usr/local/bin/gossh"
-concurrency = 4000                             # gossh 동시 실행 수 (-c). 설정값(appl) 조사에만 적용
-timeout       = 10                             # gossh 타임아웃 초 (-t). 지우면 gossh 기본값 사용
-retry_timeout = 30                             # 재조사(DNS 미등록/타임아웃, VM 제외) 시 쓸 긴 타임아웃 초
+bin           = "/usr/local/bin/gossh"
+concurrency   = 400                            # gossh 동시 실행 수 (-c, 상한 500)
+timeout       = 10                             # gossh 타임아웃 초 (-t, 상한 20). 지우면 gossh 기본값 사용
+retry_timeout = 20                             # 재조사(DNS 미등록/타임아웃, VM 제외) 타임아웃 초 (상한 30)
 extra_args    = ""                             # 필요 시 추가 플래그
 
 [scripts]
@@ -75,8 +75,8 @@ host    = "a-server"
 user    = "root"
 # A·B 공유 디렉토리(같은 경로). 이 아래에 A 용 바이너리와 conf/ 가 있어야 한다.
 dir     = "/user/autofs1/조사"
-# A(RHEL6)에서 돌릴 바이너리 파일명 (dir 아래). B 것과 겹치지 않게. 기본 survey.
-bin     = "survey-rhel6"
+# A에서 돌릴 바이너리 파일명 (dir 아래). B 것과 겹치지 않게 하려면 다른 이름 지정. 기본 survey.
+bin     = "survey"
 # A 서버의 gossh 경로. A 에도 gossh 가 있어야 조사가 된다(survey 가 gossh 를 호출).
 # 비우면 위 [gossh].bin 을 그대로 쓴다. A 의 gossh 위치가 B 와 다르면 여기 지정.
 gossh_bin = ""

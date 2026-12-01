@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Changed
+- **비정상 지연 방지 상한 및 기본값 조정**:
+  - `survey` (`config.go`): `defaultGosshConc` 4000 → 400. `concurrency` 상한 500,
+    `timeout` 상한 20초, `retry_timeout` 상한 30초 적용(초과 설정 시 경고 후 상한값 사용).
+  - `conf/conf.toml`: 기본 `concurrency = 400`, `retry_timeout = 20`, `[server_a].bin = "survey"` 로 갱신.
+  - `run_survey.sh`: 실행 직전 `ulimit -n 8192` 시도, `conf_get` 의 CRLF(`\r`) 제거,
+    `$HOME/.ssh` 미존재 시 `/etc/passwd` 홈 자동 보정.
+  - `survey` (`collect.go`): `gossh` 무수정으로 동작하도록 `$HOME/.ssh` 키가 없을 때
+    `/etc/passwd` 홈(또는 `/`)으로 자식 `HOME` 보정 및 `CollectInfra`/`fallback` 에도 `-c` 상한 적용.
+- **OS6(RHEL6) 지원 제거**: `dist/survey-rhel6` 삭제 및 `update.sh` 보존 목록에서 제거.
+
+### Fixed
+- **원격 명령 hang 시 survey 전체가 무한 대기하던 문제**: `runGossh` 에 배치 상한 시간
+  (`exec.CommandContext`, 기본 `max(120, min(600, timeout*3 + N/2))`초)을 적용해 초과 시
+  중단하고 미응답 호스트를 `타임아웃` 으로 처리한다.
+- **실패 호스트 중복 조사**: `CollectInfra` 가 1차 `Collect` 에서 미응답(`!Reached`)이었던
+  호스트까지 다시 조사하던 문제를 수정해 응답 호스트(`Reached`)만 인프라망 조사에 넘긴다.
+- **`detectError` 누락 패턴 보강**: `gossh` 의 `SSH 접속 실패`, `too many open files`,
+  `DNS 조회 실패`, `connection reset`, `network is unreachable` 출력을 미응답/에러로
+  정확히 분류해 불필요한 `DetectESXi` 진입을 차단한다.
+- **`SurveyVMs` 직렬 DNS 병목**: ESXi VM 후보 DNS 조회를 32개 워커 병렬 + 3초 타임아웃으로 변경.
+
 ### Added
 - A 재조사 단계에 `========== 4) A 서버 재조사 ==========` 배너와 판정값
   (`enabled` / `host` / 대상 수 / 자산행 수)을 **항상** 출력. 어느 분기로 가든 사유가 보인다.

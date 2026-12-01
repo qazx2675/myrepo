@@ -2,12 +2,79 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
+
+func hasSSHKey(home string) bool {
+	if home == "" {
+		return false
+	}
+	for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
+		st, err := os.Stat(filepath.Join(home, ".ssh", name))
+		if err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveGosshHome 은 현재 HOME/.ssh 에 키가 없을 때 /etc/passwd 홈(또는 "/")에서
+// SSH 키를 찾아 gossh 에 넘길 HOME 보정값을 돌려준다. 보정이 불필요하면 "".
+func resolveGosshHome(envHome, passwdHome string) string {
+	if hasSSHKey(envHome) {
+		return ""
+	}
+	if passwdHome != "" && passwdHome != envHome && hasSSHKey(passwdHome) {
+		return passwdHome
+	}
+	if envHome != "/" && passwdHome != "/" && hasSSHKey("/") {
+		return "/"
+	}
+	return ""
+}
+
+func withHomeEnv(env []string, home string) []string {
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "HOME=") {
+			out = append(out, "HOME="+home)
+			replaced = true
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, "HOME="+home)
+	}
+	return out
+}
+
+// defaultBatchTimeout 은 gossh 1회 배치 전체 실행에 대한 상한 시간을 계산한다.
+// 원격 명령이 autofs/LDAP hang 등으로 영구 대기할 때 survey 전체가 멈추는 것을 방지한다.
+func defaultBatchTimeout(hostCount, timeoutSec int) time.Duration {
+	if timeoutSec <= 0 {
+		timeoutSec = 15
+	}
+	sec := timeoutSec*3 + hostCount/2
+	if sec < 120 {
+		sec = 120
+	}
+	if sec > 600 {
+		sec = 600
+	}
+	return time.Duration(sec) * time.Second
+}
+
+var batchTimeoutFn = defaultBatchTimeout
 
 // CollectResult 는 설정값(appl) gossh 수집 결과다.
 type CollectResult struct {
@@ -25,12 +92,12 @@ type InfraResult struct {
 // runGossh 는 hostnames 로 임시 hostfile 을 만들고 gossh 를 1회 실행한 뒤
 // pdsh 형식(`hostname: 결과`) 출력을 hostname -> 라인들 로 파싱해 돌려준다.
 // withConc 가 true 면 `-c <concurrency>` 를 붙인다(설정값 조사에만).
-func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (lines map[string][]string, globalErr bool) {
+func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (lines map[string][]string, globalErr bool, timedOut bool) {
 	lines = map[string][]string{}
 
 	hostfile, err := os.CreateTemp("", "survey-hosts-*.txt")
 	if err != nil {
-		return lines, true
+		return lines, true, false
 	}
 	defer os.Remove(hostfile.Name())
 	for _, h := range hostnames {
@@ -48,19 +115,44 @@ func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (li
 	if strings.TrimSpace(cfg.GosshArgs) != "" {
 		args = append(args, strings.Fields(cfg.GosshArgs)...)
 	}
-	// 일부 gossh 빌드(RHEL6용)는 -script 인자가 따옴표 문자로 끝나면
-	// 자체 인자 파싱이 깨진다. 끝에 공백 한 칸을 붙이면 정상 동작하고,
-	// 정상 shell 명령에는 영향이 없다 (sh -c "cmd " == sh -c "cmd").
+	// 일부 gossh 빌드는 -script 인자가 따옴표 문자로 끝나면 자체 인자 파싱이 깨지는
+	// 구버전 회피를 위해 끝에 공백 한 칸을 붙인다 (sh -c "cmd " == sh -c "cmd").
 	args = append(args, "-w", hostfile.Name(), "-script", script+" ")
 
 	// 실제 실행한 명령줄을 남긴다 (gossh 버전/플래그 차이 진단용)
 	fmt.Fprintf(os.Stderr, "[gossh] %s %s  (대상 %d대)\n", cfg.GosshBin, strings.Join(args, " "), len(hostnames))
 
-	cmd := exec.Command(cfg.GosshBin, args...)
+	limit := batchTimeoutFn(len(hostnames), cfg.GosshTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, cfg.GosshBin, args...)
+	envHome := os.Getenv("HOME")
+	passwdHome := ""
+	if u, uerr := user.Current(); uerr == nil {
+		passwdHome = u.HomeDir
+	}
+	if altHome := resolveGosshHome(envHome, passwdHome); altHome != "" {
+		fmt.Fprintf(os.Stderr, "[gossh] HOME=%q/.ssh 키 없음 -> HOME=%q 으로 보정\n", envHome, altHome)
+		cmd.Env = withHomeEnv(os.Environ(), altHome)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
+
+	for _, raw := range append(splitLines(stdout.String()), splitLines(stderr.String())...) {
+		host, rest, ok := parsePdshLine(raw)
+		if !ok {
+			continue
+		}
+		lines[host] = append(lines[host], rest)
+	}
+
+	if ctx.Err() == context.DeadlineExceeded {
+		fmt.Fprintf(os.Stderr, "[gossh] 배치 상한 시간(%v) 초과로 중단 — 미응답 호스트 타임아웃 처리\n", limit)
+		return lines, false, true
+	}
 
 	if runErr != nil {
 		fmt.Fprintf(os.Stderr, "[gossh] 종료 오류: %v\n", runErr)
@@ -77,27 +169,25 @@ func runGossh(cfg *Config, hostnames []string, script string, withConc bool) (li
 		}
 	}
 
-	for _, raw := range append(splitLines(stdout.String()), splitLines(stderr.String())...) {
-		host, rest, ok := parsePdshLine(raw)
-		if !ok {
-			continue
-		}
-		lines[host] = append(lines[host], rest)
-	}
-	return lines, runErr != nil && stdout.Len() == 0
+	return lines, runErr != nil && stdout.Len() == 0, false
 }
 
 // Collect 는 `gossh -c <concurrency> -w <hostfile> -script "<config_value>"` 를 1회 실행하고
 // 각 호스트의 auto.appl 매칭 행에서 설정값을 뽑는다.
 func Collect(cfg *Config, hostnames []string) map[string]CollectResult {
 	res := make(map[string]CollectResult, len(hostnames))
-	lines, globalErr := runGossh(cfg, hostnames, cfg.ConfigValue, true)
+	lines, globalErr, timedOut := runGossh(cfg, hostnames, cfg.ConfigValue, true)
 
 	for _, h := range hostnames {
 		hl := lines[h]
 		// 접속 실패 흔적(ssh 에러 등)이 있으면 접속불가/타임아웃.
 		if note := detectError(hl); note != "" {
 			res[h] = CollectResult{Note: note}
+			continue
+		}
+		// 배치 상한 시간 초과로 중단된 경우 미응답 호스트는 타임아웃 처리.
+		if len(hl) == 0 && timedOut {
+			res[h] = CollectResult{Note: "타임아웃"}
 			continue
 		}
 		// gossh 자체가 통째로 실패했으면 실행 실패.
@@ -123,10 +213,10 @@ func Collect(cfg *Config, hostnames []string) map[string]CollectResult {
 //   - infra_net 이 비어 있으면 조사하지 않는다(인프라망 열 공란).
 func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
 	res := make(map[string]InfraResult, len(hostnames))
-	if strings.TrimSpace(cfg.InfraNet) == "" {
+	if len(hostnames) == 0 || strings.TrimSpace(cfg.InfraNet) == "" {
 		return res
 	}
-	lines, _ := runGossh(cfg, hostnames, "bash "+cfg.InfraNet, false)
+	lines, _, _ := runGossh(cfg, hostnames, "bash "+cfg.InfraNet, true)
 
 	var fallback []string
 	for _, h := range hostnames {
@@ -152,7 +242,7 @@ func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
 	}
 
 	if strings.TrimSpace(cfg.InfraFallbackCmd) != "" && len(fallback) > 0 {
-		fl, _ := runGossh(cfg, fallback, cfg.InfraFallbackCmd, false)
+		fl, _, _ := runGossh(cfg, fallback, cfg.InfraFallbackCmd, true)
 		for _, h := range fallback {
 			hl := fl[h]
 			if len(hl) == 0 || detectError(hl) != "" {
@@ -211,17 +301,22 @@ func detectError(lines []string) string {
 		strings.Contains(joined, "nodename nor servname"),
 		strings.Contains(joined, "temporary failure in name resolution"),
 		strings.Contains(joined, "no such host"),
+		strings.Contains(joined, "dns 조회 실패"),
 		strings.Contains(joined, "server misbehaving"):
 		return "DNS 미등록"
 	case strings.Contains(joined, "timed out"), strings.Contains(joined, "timeout"):
 		return "타임아웃"
 	case strings.Contains(joined, "connection refused"),
 		strings.Contains(joined, "connection closed"),
+		strings.Contains(joined, "connection reset"),
 		strings.Contains(joined, "no route to host"),
+		strings.Contains(joined, "network is unreachable"),
+		strings.Contains(joined, "too many open files"),
 		strings.Contains(joined, "permission denied"),
 		strings.Contains(joined, "could not resolve"),
 		strings.Contains(joined, "name or service not known"),
 		strings.Contains(joined, "host key verification failed"),
+		strings.Contains(joined, "ssh 접속 실패"),
 		strings.Contains(joined, "ssh:"):
 		return "접속불가"
 	}

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
 	"strings"
+	"sync"
+	"time"
 )
 
 // vmPerEsxi 는 ESXi 한 대당 만드는 VM 후보 수다. 규칙 고정(<esxi>ev01 ~ ev03).
@@ -17,7 +20,7 @@ func DetectESXi(cfg *Config, hosts []string) map[string]bool {
 	if len(hosts) == 0 {
 		return res
 	}
-	lines, _ := runGossh(cfg, hosts, "uname", true)
+	lines, _, _ := runGossh(cfg, hosts, "uname", true)
 	for _, h := range hosts {
 		if strings.Contains(strings.ToLower(strings.Join(lines[h], "\n")), "vmkernel") {
 			res[h] = true
@@ -34,7 +37,9 @@ func vmName(esxi string, n int) string {
 // dnsResolvable 은 host 가 DNS(또는 /etc/hosts)로 해석되는지 확인한다.
 // gossh 에러 텍스트 파싱에 의존하지 않고, 존재하지 않는 VM 을 조사 전에 걸러내기 위함.
 func dnsResolvable(host string) bool {
-	addrs, err := net.LookupHost(host)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupHost(ctx, host)
 	return err == nil && len(addrs) > 0
 }
 
@@ -44,18 +49,43 @@ func dnsResolvable(host string) bool {
 //   - 어떤 ESXi 의 조사 대상 VM 이 하나도 없으면(전부 미해석) 그 ESXi 이름으로 "접속불가" 1행.
 //   - 타임아웃 VM 은 딱 1회 재조사한다(무한 루프 방지).
 func SurveyVMs(cfg *Config, esxiHosts []string, assets map[string]AssetRow) [][]string {
-	var vmNames []string
-	vmsByEsxi := map[string][]string{}
+	type vmCand struct {
+		esxi string
+		name string
+	}
+	cands := make([]vmCand, 0, len(esxiHosts)*vmPerEsxi)
 	for _, e := range esxiHosts {
 		for i := 1; i <= vmPerEsxi; i++ {
-			v := vmName(e, i)
-			if !dnsResolvable(v) {
-				fmt.Fprintf(os.Stderr, "[info] VM %s DNS 미해석 → 조사 제외\n", v)
-				continue
-			}
-			vmNames = append(vmNames, v)
-			vmsByEsxi[e] = append(vmsByEsxi[e], v)
+			cands = append(cands, vmCand{esxi: e, name: vmName(e, i)})
 		}
+	}
+
+	resolved := make([]bool, len(cands))
+	if len(cands) > 0 {
+		const dnsWorkers = 32
+		sem := make(chan struct{}, dnsWorkers)
+		var wg sync.WaitGroup
+		for i, c := range cands {
+			wg.Add(1)
+			go func(idx int, name string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				resolved[idx] = dnsResolvable(name)
+			}(i, c.name)
+		}
+		wg.Wait()
+	}
+
+	var vmNames []string
+	vmsByEsxi := map[string][]string{}
+	for i, c := range cands {
+		if !resolved[i] {
+			fmt.Fprintf(os.Stderr, "[info] VM %s DNS 미해석 → 조사 제외\n", c.name)
+			continue
+		}
+		vmNames = append(vmNames, c.name)
+		vmsByEsxi[c.esxi] = append(vmsByEsxi[c.esxi], c.name)
 	}
 
 	collected := map[string]CollectResult{}

@@ -11,7 +11,13 @@ import (
 )
 
 // defaultGosshConc 는 conf 에 concurrency 가 없을 때 쓰는 gossh 동시 실행 수(-c)다.
-const defaultGosshConc = 4000
+// 비정상적인 대량 소켓 고갈 및 타임아웃 누적을 막기 위한 상한도 함께 둔다.
+const (
+	defaultGosshConc     = 400
+	maxGosshConc         = 500
+	maxGosshTimeout      = 20
+	maxGosshRetryTimeout = 30
+)
 
 // MountRule 은 설정값의 mountpoint 이름별 "정상 위치" 를 나타낸다.
 type MountRule struct {
@@ -152,6 +158,18 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("conf: infra_fallback_regex 컴파일 실패: %w", rerr)
 		}
 		cfg.InfraFallbackRe = re
+	}
+	if cfg.GosshConc > maxGosshConc {
+		fmt.Fprintf(os.Stderr, "[warn] conf: concurrency=%d -> 상한 %d 적용\n", cfg.GosshConc, maxGosshConc)
+		cfg.GosshConc = maxGosshConc
+	}
+	if cfg.GosshTimeout > maxGosshTimeout {
+		fmt.Fprintf(os.Stderr, "[warn] conf: timeout=%d -> 상한 %d초 적용\n", cfg.GosshTimeout, maxGosshTimeout)
+		cfg.GosshTimeout = maxGosshTimeout
+	}
+	if cfg.GosshRetryTimeout > maxGosshRetryTimeout {
+		fmt.Fprintf(os.Stderr, "[warn] conf: retry_timeout=%d -> 상한 %d초 적용\n", cfg.GosshRetryTimeout, maxGosshRetryTimeout)
+		cfg.GosshRetryTimeout = maxGosshRetryTimeout
 	}
 	return cfg, nil
 }

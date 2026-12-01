@@ -60,10 +60,10 @@ func main() {
 	}
 	esxiSet := DetectESXi(cfg, noneHosts)
 
-	// 인프라 조사는 ESXi 물리장비를 제외하고 진행한다
+	// 인프라 조사는 ESXi 물리장비 및 접속 실패(미응답) 호스트를 제외하고 진행한다
 	var infraHosts []string
 	for _, h := range hostnames {
-		if !esxiSet[h] {
+		if !esxiSet[h] && collected[h].Reached {
 			infraHosts = append(infraHosts, h)
 		}
 	}
@@ -103,10 +103,10 @@ func main() {
 			esxiSet[h] = true
 		}
 
-		// 인프라 조사는 여기서도 ESXi 를 제외한다
+		// 인프라 조사는 여기서도 ESXi 및 접속 실패 호스트를 제외한다
 		var retryInfra []string
 		for _, h := range retryHosts {
-			if !esxiSet[h] {
+			if !esxiSet[h] && collected[h].Reached {
 				retryInfra = append(retryInfra, h)
 			}
 		}

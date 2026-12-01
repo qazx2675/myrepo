@@ -43,6 +43,7 @@ TS="$(date +%Y%m%d_%H%M)"
 # ── conf 읽기 (Go 가 무시하는 bash 전용 섹션 포함) ──────────────────────────
 conf_get() { # <section> <key>
   awk -v s="[$1]" -v k="$2" '
+    { sub(/\r$/, "") }
     /^[[:space:]]*#/            { next }
     /^[[:space:]]*\[/           { cur=$0; sub(/[[:space:]]+$/,"",cur); next }
     cur==s && $0 ~ ("^[[:space:]]*" k "[[:space:]]*=") {
@@ -106,7 +107,21 @@ else
 fi
 
 # ── 2) B 조사 ────────────────────────────────────────────────────────────
+# crontab 등에서 HOME=/root 인데 실제 키가 /etc/passwd 홈(/.ssh 등)에 있는 경우 보정
+if [[ ! -f "${HOME%/}/.ssh/id_ed25519" && ! -f "${HOME%/}/.ssh/id_ecdsa" && ! -f "${HOME%/}/.ssh/id_rsa" ]]; then
+  _pw_home="$(getent passwd "$(id -un 2>/dev/null)" 2>/dev/null | awk -F: '{print $6}')"
+  for _cand in "$_pw_home" "/"; do
+    [[ -z "$_cand" ]] && continue
+    if [[ -f "${_cand%/}/.ssh/id_ed25519" || -f "${_cand%/}/.ssh/id_ecdsa" || -f "${_cand%/}/.ssh/id_rsa" ]]; then
+      export HOME="$_cand"
+      echo "[info] SSH 키 기준 HOME 보정: $HOME" >&2
+      break
+    fi
+  done
+fi
+
 B_OUT="$WORK/b"; mkdir -p "$B_OUT"
+ulimit -n 8192 2>/dev/null || ulimit -n 4096 2>/dev/null || true
 ( cd "$B_OUT" && "$BIN" )
 shopt -s nullglob; B_FILES=( "$B_OUT"/result_*.tsv ); shopt -u nullglob
 (( ${#B_FILES[@]} )) || { echo "[error] B 조사 결과 파일이 없습니다" >&2; exit 1; }
