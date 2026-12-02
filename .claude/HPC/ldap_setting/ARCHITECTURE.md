@@ -7,14 +7,23 @@
 | `test_all.sh` | 왕복 회귀 테스트. 적용 후 `../ldap_check/ldap_check.sh` 로 검사 |
 | `cmd/ldap-config-engine/main.go` | CLI 진입점. 플래그 파싱 → 자산 로드 → 사이트별 스크립트 생성 → gossh 호출 → 결과 집계 |
 | `internal/config/` | `ldap_config.conf`(평문 key=value) 파싱과 검증. storage 고유성·uri_order 참조 무결성을 여기서 잡음 |
-| `internal/asset/` | 자산현황(`hostname<TAB>site`) 파싱 + `-host-file` 용 순수 호스트 목록(`LoadHostList`) 파싱. 자산현황은 site 판정의 유일한 근거, 호스트 목록은 그중 무엇을 고를지만 결정 |
+| `internal/config/vip.go`, `cmd/ldap-config-engine/nodes.go` | VIP 대역 설정(`infra.<이름>.vip.*`) 파싱·검증, 노드 IP 확인(gossh `SSH_CONNECTION`)과 (사이트, 대역) 묶음, `NODE` 줄(README 3.1-a) |
+| `internal/tui/`, `cmd/ldap-config-engine/manual.go` | 수동 입력 7단계 화면(README 3.1-c). `keys.go` 키·붙여넣기 해석, `model.go` 상태와 검사, `view.go` 그리기, `width.go` 한글 폭, `screen.go` 화면 출력, `tty_linux.go` 터미널과 신호. `manual.go` 는 옵션, 결과 파일, 종료 코드 |
+| `internal/config/validate.go`, `draft.go`, `save_linux.go` | 입력값 검사, 새 인프라를 설정 내용에 더하고 다시 읽어 비교(`verifyFile`), 잠금·백업·교체 |
+| `test_tui.sh`, `test_tui.py`, `testdata/ptyterm.py` | 수동 입력 PTY 시험. `ptyterm.py` 는 출력으로 화면을 그려 비교하는 시험용 터미널 |
+| `internal/asset/` | 자산현황(`hostname<TAB>site`) 파싱 + `-host-file`(`hostname` 또는 `hostname 새IP`) 파싱(`LoadHostIPs`, `LoadHostList`). 자산현황은 site 판정의 유일한 근거, 호스트 목록은 그중 무엇을 고를지만 결정 |
 | `internal/render/render.go` | 사이트별 값을 bash 변수 헤더로 만들고 `lib_common.sh` + `apply_body.sh` 를 이어붙임. 되돌리기 스크립트(`RollbackScript`)도 여기서 조립 |
 | `internal/render/lib_common.sh` | apply·rollback 공용. 로그, 변경 추적, OS 판정, **서비스 재시작 표**. 이 표가 두 곳으로 갈라지면 반드시 어긋나므로 여기 한 곳에만 둡니다 |
+| `internal/render/restart_lib.sh`, `mv_appl_body.sh` | 서비스 재시작 방법(apply·rollback·mv_appl.sh 공용)과 노드에 만드는 `/root/mv_appl.sh` 의 본체 |
+| `internal/render/check.go`, `cmd/ldap-config-engine/check.go` | 묶음별 기대값 + `ldap_check.sh` 로 체크 스크립트를 만들고(`-check`), 결과를 판정·출력(README 3.1-b) |
+| `test_service.sh` | 컨테이너 시험(OS 6, 7 흉내, 8, 9, 실제 systemd·gossh·tcsh). 재시작, mv_appl.sh, 마운트 응답 없음 |
 | `internal/render/rollback_body.sh` | 되돌리기 본체. `<파일>.bak.<시점>` 조회·복원 후 대응 서비스만 재시작. 파일을 삭제하지는 않음 |
 | `internal/render/apply_body.sh` | **실제 설정을 바꾸는 본체.** 노드에서 OS/s4 판정, 키 단위 갱신, 백업, 변경된 파일에 대응하는 서비스만 재시작 |
 | `internal/remote/` | gossh 호출. base64 로 인코딩해 원격 주입하고 `<host>: <내용>` 출력을 파싱 |
 | `scripts/deploy_ldap.sh` | 관리자용 래퍼. 계정 선택 → 엔진 실행 → 전 노드 검증 |
-| `scripts/run.sh` | 대화형 실행 래퍼. 계정 선택(목록 비어있는 골격) → conf 에서 읽은 인프라 메뉴 선택 → DRY-RUN → `yes` 확인 → 적용. 검증은 하지 않음 |
+| `ldap_change.sh` | **대화형 실행 스크립트**(`scripts/run.sh` 를 대체, `ip_change.sh` 와 같은 방식). 계정 선택(`user_route`, `LDAPC_USER`) → 대상(`{user}.txt`, `-hosts`) → 인프라 선택/수동 입력(`-manual-input`) → 재시작·이동 질문 → dry-run → 요약 → 적용 → 적용에 성공한 노드만 체크. `-check`, `-rollback`, `-p`, `-h [주제]`. 엔진은 별도 프로세스 그룹으로 돌리고(신호로 즉시 중단), 설정은 권한 600 복사본 하나를 한 번의 실행 내내 씀. 화면에만 색을 입히고 엔진의 parseable 줄(`NODE\|`, `CHECK\|`, `SITE\|` 등)은 화면에서 뺌 |
+| `test_change.sh`, `test_change.py`, `testdata/fakegossh.sh`, `testdata/fakeip.sh` | `ldap_change.sh`, `ip_change.sh` 를 PTY 에서 돌려 보는 시험. 진짜 엔진 + 가짜 gossh(노드는 fixture 폴더) + 가짜 IP 엔진 |
+| `test_link_ssh.sh`, `test_link_ssh.py` | IP 연계 → LDAP 적용(이동) → 안내된 gossh/-check 를 그대로 실행하는 전체 흐름을 실제 gossh/SSH 와 컨테이너 노드로 시험 |
 | `scripts/add_infra_from_ldapconf.sh` | 보조 도구. 기존 `ldap.conf` 에서 URI/BINDDN/BINDPW 를 읽어 conf 에 `infra.<이름>.*` 블록을 이어붙임. dns/ntp/site/storage/mountpoint 는 ldap.conf 에 없어 TODO 로만 남김 |
 | `conf/*.sample` | 설정·자산 예시. 실제 값 파일은 `.gitignore` 로 커밋 차단 |
 | `교육자료.html` | 제작 과정 기록 |
@@ -32,6 +41,10 @@
 | "되돌리기 동작 변경" | `internal/render/rollback_body.sh` |
 | "되돌리기 CLI 변경" | `cmd/ldap-config-engine/main.go` 의 `runRollback` |
 | "`-no-restart` 동작 변경" | `internal/render/render.go` 의 `noRestartLib`(헤더 `NO_RESTART=1` + `restart_svc`·`sss_cache` 덮어쓰기). `lib_common.sh` 는 고치지 않음 — 고치면 플래그 없이도 생성 스크립트가 바뀜. auto_setup 이 원복 때 항상 켬, 독립 실행 기본은 종전과 동일 |
+| "VIP 대역·노드 IP 확인 변경" | `internal/config/vip.go`, `cmd/ldap-config-engine/nodes.go`, `internal/remote/remote.go`(`BuildProbeCommand`, `ParseProbe`), `../ldap_check/ldap_check.sh` 의 `dnsntp_matches`. 시험: `test_all.sh` [35], `test_vip_ssh.sh`(실제 SSH) |
+| "양식의 {bindpw} 자리 규칙 변경" | `internal/config/template.go` 의 `SecretKeyEnd`·`checkBindpwPlacement` 와 `internal/render/lib_common.sh` 의 `mask_secrets`(`key_end`) **두 곳이 같은 규칙**. `TestSecretKeyEndMatchesAwk` 가 같은 줄로 비교 |
+| "수동 입력 화면의 칸이나 안내 변경" | `internal/tui/model.go`(칸, 설명, 예시, 검사)와 `view.go`. `TestEveryFieldVisible` 이 80x24 에서 모든 칸이 보이는지 확인 |
+| "인프라 설정에 키 추가" | 위의 conf 스키마 파일과 `internal/config/draft.go` 의 `pairs`, `internal/tui/model.go` 의 `Draft`. 빠뜨리면 `compare` 가 저장을 막음 |
 | "자산현황 형식 변경" | `internal/asset/asset.go` |
 
 ## 반드시 지킬 것
@@ -57,7 +70,7 @@
 9. **롤백은 파일을 삭제하지 않습니다.** 적용이 새로 만든 파일은 백업이 없는데, 이를 지우는
    것은 위험하므로 `NO-BACKUP` 으로 보고만 합니다.
 10. **자산현황(`conf/assets.txt`)과 작업 대상 목록(`{user}.txt`, `-host-file`)을 혼동하지
-    마십시오.** site 판정은 **항상** 자산현황에서만 이뤄집니다. `-host-file` / `run.sh`
+    마십시오.** site 판정은 **항상** 자산현황에서만 이뤄집니다. `-host-file` / `ldap_change.sh`
     의 `{계정명}.txt` 는 그중 어떤 호스트를 고를지만 정하는 순수 hostname 목록이며,
     여기에 site 정보를 넣거나 이 파일을 site 판정에 쓰면 안 됩니다. 실제로 이 둘을
     섞어 써서 자산현황이 우회되는 문제가 있었습니다.

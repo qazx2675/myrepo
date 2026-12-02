@@ -26,3 +26,22 @@ flowchart TD
 ![작업 흐름도](workflow.svg)
 
 </details>
+
+## 대화형 실행 — ldap_change.sh (적용, 체크, 되돌리기)
+
+`ldap_change.sh` 가 위 흐름을 묻는 대로 답하며 실행합니다 (`scripts/run.sh` 대체). `-h` 로 옵션과 주제별 설명을 볼 수 있습니다.
+
+```mermaid
+flowchart TD
+    A["ldap_change.sh [-check | -rollback] [-hosts 파일] [-p]"] --> B{"-h 가 있나?"}
+    B -- 예 --> H["도움말만 보여 주고 끝 (종료 코드 0, 모르는 주제는 2)"]
+    B -- 아니오 --> C["엔진·gossh·설정·자산현황·ldap_check.sh 를 모두 확인 (질문 전)"]
+    C --> D["user 선택(LDAPC_USER 또는 메뉴) → 대상 확인<br/>{user}.txt 또는 -hosts 파일(work/ 폴더에 hostname 파일 + targets.txt)"]
+    D --> E["인프라 선택 또는 수동 입력(TUI)<br/>설정은 권한 600 복사본 하나를 끝까지 사용"]
+    E --> F["재시작 Y/N → (N) auto.appl 을 /root 로 이동 Y/N"]
+    F --> G["dry-run → 요약(대상·인프라·사이트·URI 순서·IP/VIP·양식) → 적용할까요? y/N"]
+    G --> I["적용 → 적용에 성공한 노드만 체크<br/>실패 노드는 따로 표시, 일부 실패면 종료 코드 3"]
+    I --> J["다음 할 일: 이동했다면 gossh mv_appl.sh 와 -check 명령(절대경로) 안내"]
+```
+
+IP 변경 툴과 연계할 때는 `ip_change.sh` 가 OK 노드의 "hostname 새IP" 를 넘겨 이 스크립트를 `-hosts` 로 실행합니다 (`../ip_change/WORKFLOW.md`).

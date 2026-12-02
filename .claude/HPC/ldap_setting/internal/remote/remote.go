@@ -8,9 +8,11 @@ package remote
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"sort"
@@ -84,8 +86,14 @@ func WriteHostFile(hosts []string) (string, func(), error) {
 // 이상 이어진 조각이 아예 생기지 않아 이 우연한 일치를 원천 차단할 수
 // 있습니다. 원격에서는 pipe 로 공백만 지운 뒤 그대로 복호화합니다 —
 // 공백은 base64 원문에 없는 문자라 안전하게 구분자로 쓸 수 있습니다.
+//
+// 스크립트는 gzip 으로 압축해 크기를 줄입니다. 압축을 푸는 명령은 안쪽 base64 에만
+// 들어가므로 위 규칙(따옴표 없음, 세 글자 이상 이어진 조각 없음)은 그대로입니다.
+// 노드에서 압축을 끝까지 풀었을 때만(gzip 이 CRC 까지 확인) 스크립트를 실행하고,
+// gzip 이 없거나 실패하면 일부만 풀린 스크립트를 실행하지 않고 FAIL 을 남깁니다.
+// 안쪽 명령은 { } 로 묶어, 명령이 잘려 도착하면 한 부분도 실행되지 않게 합니다.
 func BuildCommand(script string, o Options) string {
-	b64 := base64.StdEncoding.EncodeToString([]byte(script))
+	b64 := base64.StdEncoding.EncodeToString(compress(script))
 	path := o.RemotePath
 	if path == "" {
 		path = "/root/ldap_apply.sh"
@@ -100,10 +108,74 @@ func BuildCommand(script string, o Options) string {
 	}
 
 	inner := fmt.Sprintf(
-		"umask 077; echo %s | base64 -d > %s && chmod 600 %s && %sbash %s; rc=$?; rm -f %s; exit $rc",
+		"{ umask 077; if echo %s | base64 -d | gzip -dc > %s; then chmod 600 %s && %sbash %s; rc=$?; "+
+			"else rc=1; echo 'APPLY|FAIL|스크립트 압축을 풀지 못했습니다 (gzip 설치와 디스크 여유 공간을 확인하십시오)'; "+
+			"echo \"RESULT|$(hostname -s 2>/dev/null || hostname)|FAIL|gzip\"; fi; rm -f %s; exit $rc; }\n",
 		b64, path, path, env, path, path)
+	return wrapCommand(inner)
+}
+
+// wrapCommand 는 안쪽 명령을 base64 로 감싸 로그인 셸(bash, csh, tcsh)이 어떻게 해석해도 같게 실행되는 한 줄로 만듭니다.
+func wrapCommand(inner string) string {
 	innerB64 := base64.StdEncoding.EncodeToString([]byte(inner))
 	return fmt.Sprintf("echo %s | tr -d ' ' | base64 -d | bash", spaceOut(innerB64))
+}
+
+// ProbeMarker 는 IP 확인 명령이 결과 줄 앞에 붙이는 표시입니다. 로그인 때 나오는 다른 출력과 섞여도
+// 이 표시가 붙은 줄만 읽습니다.
+const ProbeMarker = "IPPROBE|"
+
+// BuildProbeCommand 는 노드가 이 접속에서 쓴 자기 쪽 IP 를 알아내는 명령을 만듭니다.
+// 아무것도 바꾸지 않고(파일 쓰기, 서비스 조작 없음) 환경변수 SSH_CONNECTION 만 읽어 한 줄로 알려줍니다.
+// SSH_CONNECTION 은 "접속자IP 접속자포트 노드IP 노드포트" 이고 세 번째가 이 접속에 쓰인 노드 쪽 IP 입니다.
+// BuildCommand 와 같은 방식으로 감싸므로 로그인 셸이 csh 여도 동작합니다.
+func BuildProbeCommand() string {
+	return wrapCommand("echo \"" + ProbeMarker + "${SSH_CONNECTION:-}\"\n")
+}
+
+// ParseProbe 는 IP 확인 명령의 결과 줄에서 노드 쪽 IP 를 꺼냅니다. IPv4 로 바꿀 수 있는
+// IPv6(::ffff:a.b.c.d)는 IPv4 로 돌려주고, 그 밖의 IPv6 나 읽을 수 없는 값은 오류입니다.
+func ParseProbe(lines []string) (netip.Addr, error) {
+	for _, l := range lines {
+		rest, ok := strings.CutPrefix(l, ProbeMarker)
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		if len(f) < 3 {
+			return netip.Addr{}, fmt.Errorf("SSH_CONNECTION 값을 읽지 못했습니다")
+		}
+		a, err := netip.ParseAddr(f[2])
+		if err != nil {
+			return netip.Addr{}, fmt.Errorf("노드 쪽 주소 %q 를 읽지 못했습니다", f[2])
+		}
+		if a = a.Unmap(); !a.Is4() {
+			return netip.Addr{}, fmt.Errorf("노드 쪽 주소 %s 가 IPv4 가 아닙니다", a)
+		}
+		return a, nil
+	}
+	return netip.Addr{}, fmt.Errorf("IP 확인 결과 줄(%s)이 없습니다", strings.TrimSuffix(ProbeMarker, "|"))
+}
+
+// compress 는 스크립트를 gzip 으로 압축합니다. 메모리에만 쓰므로 실패하지 않습니다.
+func compress(script string) []byte {
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	_, _ = zw.Write([]byte(script))
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+// MaxCommandBytes 는 gossh 에 넘기는 명령 한 줄의 최대 크기(120KB)입니다.
+// 리눅스는 인자 하나를 128KB 까지만 받으므로 여유를 두고 막습니다.
+const MaxCommandBytes = 120 * 1024
+
+// CheckSize 는 완성된 명령이 최대 크기를 넘는지 봅니다. 노드를 건드리기 전에 모든 명령에 대해 부릅니다.
+func CheckSize(command string) error {
+	if len(command) > MaxCommandBytes {
+		return fmt.Errorf("전송할 명령이 %d바이트로 최대 %d바이트(120KB)를 넘습니다", len(command), MaxCommandBytes)
+	}
+	return nil
 }
 
 // spaceOut 은 base64 문자열을 두 글자씩 끊어 공백으로 이어붙입니다.

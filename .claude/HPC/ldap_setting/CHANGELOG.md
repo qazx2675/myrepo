@@ -1,5 +1,51 @@
 # CHANGELOG — ldap_setting
 
+## IP 연계 6단계 — ldap_change.sh, IP 연계, 옵션별 도움말
+
+- `ldap_change.sh`(신규): `scripts/run.sh` 를 대체(`run.sh` 삭제). `ip_change.sh` 와 같은 방식의 대화형 스크립트로 적용, `-check`, `-rollback`, `-hosts <파일>`, `-p`, `-h [옵션|주제]`.
+  계정은 `user_route` 메뉴 또는 `LDAPC_USER`, 엔진은 OS 에 맞는 `_os6`/`_os8`(없으면 `bin/ldap-config-engine`, `LDAPC_ENGINE` 으로 지정 가능), gossh 는 `GOSSH`.
+  필요한 파일은 질문 전에 모두 확인. 재시작과 이동 질문은 기본값이 없고, 입력이 끝나면(터미널 없음) 아무것도 바꾸지 않고 멈춤.
+- 한 번의 실행은 같은 설정만 씀: 설정 파일을 권한 600 임시 복사본으로 만들어 dry-run, 적용, 체크가 모두 읽음. 신호(INT, TERM, HUP, QUIT)로 멈춰도 복사본을 지우고, 적용 도중이면 "노드가 이미 바뀌었을 수 있다"고 알림(종료 코드 130/143).
+- 수동 입력은 엔진 종료 코드와 결과 파일의 `status=` 가 맞을 때만 이어서 진행. 이번만 사용하면 끝날 때 "나중에 체크하려면 다시 입력" 안내. `-check` 에서도 수동 입력 가능.
+- `-hosts`: 파일 전체를 먼저 검사하고 `work/{계정}_{시각}.{무작위}/`(IP 연계는 `{계정}_ip_...`, 권한 700)에 `{계정}.txt`(hostname)와 `targets.txt`(새 IP)를 저장. 원래 `{계정}.txt` 는 그대로. `{계정}.txt` 의 둘째 칸은 오류.
+- dry-run 결과로 사이트, VIP, 양식, 마스킹된 diff 를 보이고 한 번에 요약(대상, 인프라, 사이트별 URI 순서와 appl 값, 노드별 IP·VIP, 양식, 재시작, auto.appl)한 뒤 y/N. dry-run 실패 노드는 눈에 띄게 보이고 사용자가 결정.
+  적용에 성공한 노드(OK, 변경 없음)만 새 IP 를 유지한 채 체크. 실패 노드는 따로 표시하고 종료 코드 3.
+- 이동 후 안내: 절대경로와 복사해서 그대로 실행되는 따옴표로 `gossh -w <대상 파일> "bash /root/mv_appl.sh"`, `-check`(`-hosts targets.txt` 포함), 새 IP 와 hostname 확인, 실패 노드 안내.
+- 화면에만 색(기본 사이트·WARN·보류 노란색, FAIL 빨간색, `NO_COLOR` 지킴). 엔진의 parseable 줄은 화면에서 빼고 같은 정보를 표로 보임. `LOG/{계정}.log` 는 권한 600, 색 코드 없음.
+- `-p`: 비밀번호를 `/dev/tty` 로 가려서 입력받아 셸 변수로만 들고 엔진 `-p` 로 넘김. 인자, 환경변수, 파일, LOG 에 없음.
+- 도움말: 모든 옵션과 주제(`run`, `manual`, `site`, `vip`, `template`, `mv_appl`, `link`)에 설명, 실행 명령, 진행 순서, 출력 예시(시험에서 나온 실제 출력), 주의할 점. `-h` 는 어디에 있어도 도움말만 보임(`-rollback -h` 는 전체 도움말).
+- 엔진: `-show-sites`(노드가 쓰는 사이트마다 `SITE|사이트|order=|uris=|storage=|mountpoint=|wappl_mount=` 줄, README 3.1-a). `ldap_change.sh` 의 요약이 읽음. 다른 출력은 바뀌지 않음.
+- IP 연계: `LDAPC_USER`, `LDAPC_FROM_IP`, `LDAPC_LINK_OUT`, `LDAPC_COLOR` 환경변수 (README 2.1-a, `ldap_change.sh -h link`). 이 스크립트는 IP 툴을 호출하지 않음.
+- 시험: `test_change.sh`(PTY, 진짜 엔진 + 가짜 gossh/IP 엔진), `test_link_ssh.sh`(실제 gossh/SSH, 컨테이너), `test_all.sh` 의 메뉴 시험은 `ldap_change.sh` 로 바꿈. `scripts/deploy_ldap.sh` 는 그대로이며 한계(양식, VIP, 이동, 마운트 체크 미지원)를 문서에 적음.
+
+## IP 연계 5단계 — 수동 입력 화면과 안전한 저장
+
+- `-manual-input -config <설정> -manual-out <결과 파일>`: 새 인프라를 7단계 화면(`/dev/tty`)에서 입력해 저장하거나 이번만 사용. 종료 코드(저장 0, 이번만 10, 취소 11, 오류 1)와 결과 파일 형식은 README 3.1-c.
+- `internal/tui`(신규, 표준 라이브러리만): 키 해석, 상태, 그리기는 순수 함수이고 터미널 처리는 `Run` 에만 있음. 대체 화면을 쓰고, 취소·신호·패닉에도 터미널을 되돌리며 읽지 않은 입력은 버림. 여러 줄이나 제어문자가 든 붙여넣기는 이유를 알리고 버림.
+- 저장(`internal/config/draft.go`, `save_linux.go`): 잠금 파일, 최신 내용 다시 읽기, 빈 공통 순서를 원래 줄에 채우기, 전용 양식 복사, 다시 읽어 전체 비교(셸의 첫 번째 값 포함), 백업, rename. 값이 다른 중복 공통 순서 키가 있으면 시작하지 않음.
+- 입력 검사(`validate.go`)는 설정 파일을 읽을 때와 같은 함수를 씀(VIP 이름·대역, URI 순서). 인프라가 하나도 없는 설정에도 첫 인프라를 추가할 수 있음(엔진은 종전대로 오류).
+- `.gitignore`: 설정 백업, 잠금, 임시 파일, 이번만 쓰는 설정 제외(`ldap_check/` 도 같음).
+- 시험: `internal/tui`, `internal/config` 단위 시험(실제 `ldap_check.sh` 의 `conf_get` 과 비교)과 `test_tui.sh`(실제 PTY, strace SIGKILL, 디스크 부족·쓰기 금지 컨테이너).
+
+## IP 연계 4단계 — 재시작, auto.appl 이동, mv_appl.sh, 롤백, 체크
+
+- `-appl-mode legacy|inplace|move`, `-restart`. 지정하지 않으면 기존 방식 그대로(이미 대기 중인 예전 내용을 롤백용으로 백업하고, 새 방식의 대기 파일이 남아 있으면 치우는 것만 추가). 같이 쓸 수 없는 옵션은 접속 전에 막음.
+- `/root/mv_appl.sh`: 표시 줄과 SHA-256 으로 이 툴의 파일인지 확인. 지우는 것은 `/root/mv_appl.sh` 하나뿐. 실패하거나 끊겨도 다시 실행하면 이어서 처리.
+- `restart_lib.sh`: OS 6 은 `service`/`chkconfig`, OS 7 이상은 `systemctl`. apply, rollback, mv_appl.sh 가 같이 씀. systemctl 이 없거나 응답하지 않으면 건너뛰지 않고 FAIL(롤백도 같음).
+- 롤백: 대기 파일과 원복 스크립트(기존 방식 포함)를 이름만 바꿔 치움. 이동한 상태에서도 그 시점의 auto.appl 을 되돌림.
+- `-check`: 묶음별 기대값만 보내 비교하고 /appl 마운트를 확인. 출력 형식은 README 3.1-b.
+- VIP 이름으로 default, none 을 쓸 수 없음.
+- 시험: `test_all.sh` [36]~[41], `test_service.sh`(컨테이너, 실제 systemd·gossh·tcsh), `../ldap_check/test_mount_kill.sh`.
+
+## IP 연계 3단계 — VIP 대역, -host-file 의 새 IP, {bindpw} 자리 검사
+
+- `infra.<이름>.vip.<VIP 이름>.net/.dns/.ntp`: 노드 IP 가 속한 대역의 DNS/NTP 를 기본값 대신 적용. 겹침·잘못된 CIDR·호스트 비트·DNS/NTP 누락·4개 이상·모르는 `vip.*` 키는 모아서 보고하고 노드를 건드리기 전에 중단.
+- `-host-file` 은 `hostname` 또는 `hostname 새IP`. IP 가 없는 노드는 VIP 인프라에서만 gossh 로 접속에 쓰인 노드 IP(SSH_CONNECTION 세 번째 값)를 확인. 확인하지 못한 노드는 FAIL(변경 없음). 롤백·백업 조회는 확인하지 않음.
+- (사이트, 대역)별 묶음, `NODE|...` 줄(`-show-nodes`, VIP 인프라는 항상), `-print-script` 는 기본값 + 안내. VIP 없는 인프라의 출력은 그대로.
+- 양식의 `{bindpw}` 는 mask_secrets 가 항상 가리는 자리에만 허용(같은 줄의 비밀번호 키 뒤, autofs_ldap_auth.conf 는 따옴표 안). 아니면 파일:줄 오류. Go 의 키 규칙(`SecretKeyEnd`)은 awk 와 같은 줄로 비교하는 시험이 있음.
+- `ldap_check.sh`: DNS 와 NTP 가 같은 묶음(기본값 또는 VIP 대역 하나)이면 정상.
+- 시험: `test_all.sh` [34][35], `test_vip_ssh.sh`(실제 gossh/SSH, ipldap-* 컨테이너), `../ldap_check/test_check.sh` [14].
+
 ## 2026-10-12 — `-no-restart` 플래그 · go.mod `go 1.20`
 
 - `-no-restart` 플래그 추가(기본 false). 켜면 apply·rollback 스크립트 헤더에

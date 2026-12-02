@@ -1,6 +1,7 @@
 package asset
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,17 +103,52 @@ func TestLoadHostListEmpty(t *testing.T) {
 	}
 }
 
-// 탭(hostname\tsite)이 들어와도 LoadHostList 는 site 를 잘라내지 않고
-// 줄 전체를 하나의 '호스트'로 취급합니다 — 이 파일에 site 를 넣는 것 자체가
-// 잘못된 사용이므로, 조용히 파싱해주지 않고 명백히 이상한 값으로 남겨
-// 사용자가 바로 알아채게 합니다.
-func TestLoadHostListDoesNotSplitTabs(t *testing.T) {
-	list, err := LoadHostList(write(t, "svr001\ta1\n"))
+// 두 번째 열은 새 IP 이므로, 자산현황 형식(hostname\tsite)을 넣으면 site 를 IP 로 읽지 못해
+// 줄 번호와 함께 오류로 멈춥니다 — 이 파일에 site 를 넣는 것은 잘못된 사용이므로
+// 조용히 파싱해주지 않고 사용자가 바로 알아채게 합니다.
+func TestLoadHostListRejectsSiteColumn(t *testing.T) {
+	p := write(t, "svr000\nsvr001\ta1\n")
+	_, err := LoadHostList(p)
+	if err == nil || !strings.Contains(err.Error(), p+":2: ") || !strings.Contains(err.Error(), "svr001") {
+		t.Fatalf("자산현황 형식을 넣었는데 줄 번호와 함께 멈추지 않았습니다: %v", err)
+	}
+}
+
+// -host-file 은 'hostname' 또는 'hostname 새IP' 이고, 한 줄 열의 구분은 공백이나 탭이다.
+func TestLoadHostIPs(t *testing.T) {
+	list, err := LoadHostIPs(write(t, "# 주석\nsvr001\nsvr002 10.1.10.5\n  svr003\t10.1.20.7  \nsvr002   10.1.10.5\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || !strings.Contains(list[0], "\t") {
-		t.Fatalf("탭을 분리해버렸습니다(자산현황 형식과 혼동 방지 실패): %v", list)
+	want := []HostIP{{"svr001", "", 2}, {"svr002", "10.1.10.5", 3}, {"svr003", "10.1.20.7", 4}}
+	if len(list) != len(want) {
+		t.Fatalf("%+v", list)
+	}
+	for i := range want {
+		if list[i] != want[i] {
+			t.Errorf("%d: %+v, 기대 %+v", i, list[i], want[i])
+		}
+	}
+}
+
+// 잘못된 IP, 열이 많은 줄, 같은 호스트의 서로 다른 IP 는 줄 번호와 함께 오류다.
+func TestLoadHostIPsErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		line int
+	}{
+		"IP 형식":         {"svr001\nsvr002 10.1.10.999\n", 2},
+		"IP 아님":         {"svr001 vip1\n", 1},
+		"IPv6":          {"svr001\nsvr002\nsvr003 fe80::1\n", 3},
+		"열이 세 개":        {"svr001 10.1.10.5 extra\n", 1},
+		"같은 호스트 다른 IP":  {"svr001 10.1.10.5\nsvr002\nsvr001 10.1.10.6\n", 3},
+		"IP 있는 줄과 없는 줄": {"svr001 10.1.10.5\nsvr001\n", 2},
+	} {
+		p := write(t, tc.text)
+		_, err := LoadHostIPs(p)
+		if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf("%s:%d: ", p, tc.line)) {
+			t.Errorf("%s: 줄 %d 의 오류가 필요합니다: %v", name, tc.line, err)
+		}
 	}
 }
 
@@ -124,5 +160,20 @@ func TestGroupBySite(t *testing.T) {
 	g := GroupBySite(e)
 	if len(g["a1"]) != 2 || len(g["a2"]) != 1 {
 		t.Fatalf("그룹 결과: %v", g)
+	}
+}
+
+// 자산현황에서 읽은 항목은 사이트의 출처가 자산현황이다 (기본 사이트·BM 이름은 호출한 쪽이 표시).
+func TestLoadSetsSource(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "assets.txt")
+	if err := os.WriteFile(p, []byte("svr001\tMR\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	es, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 1 || es[0].Source != FromAsset {
+		t.Errorf("Source = %+v", es)
 	}
 }

@@ -55,7 +55,13 @@ if [ ! -f "$CONF" ]; then
     exit 2
 fi
 
-if grep -q "^infra\.${INFRA}\." "$CONF"; then
+# 양식 블록(@template ~ @end) 안의 내용은 설정으로 읽지 않습니다.
+if awk '
+    { t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t\r]+$/, "", t) }
+    t ~ /^@template([ \t]|$)/ { inside = 1; next }
+    inside { if (t == "@end") inside = 0; next }
+    { print }
+' "$CONF" | grep -q "^infra\.${INFRA}\."; then
     echo "오류: '$INFRA' 인프라가 $CONF 에 이미 있습니다. 중복 등록을 막기 위해 중단합니다."
     echo "      다른 이름을 쓰거나, 기존 블록을 직접 지우고 다시 실행하십시오."
     exit 1

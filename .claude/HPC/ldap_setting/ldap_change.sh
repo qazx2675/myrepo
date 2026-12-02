@@ -1,0 +1,1433 @@
+#!/bin/bash
+###############################################################################
+# ldap_change.sh — ldap-config-engine 을 감싸는 대화형 실행 스크립트 (ip_change.sh 와 같은 방식)
+#
+# 흐름
+#   1. 작업 계정(user) 선택      : 메뉴 또는 환경변수 LDAPC_USER
+#   2. 대상 목록 ${user}.txt       : hostname 한 줄에 하나 (없으면 양식을 만들어 주고 종료)
+#                                  -hosts <파일> 이면 그 파일(hostname 또는 "hostname 새IP")을 씀
+#   3. 저장된 인프라 선택 또는 수동 입력 -> 서비스 재시작 Y/N -> (N 이면) auto.appl 이동 Y/N
+#   4. dry-run -> 요약 -> "적용할까요? (y/N)" -> 적용 -> 적용에 성공한 노드만 체크 -> 안내
+#      (-check : 체크만, -rollback : 되돌리기)
+#
+# 이 스크립트는 IP 변경 툴(ip_change.sh)을 호출하지 않습니다. 반대로 ip_change.sh 가 이 스크립트를
+# 이어서 실행할 수 있습니다(환경변수 LDAPC_FROM_IP 등, ./ldap_change.sh -h link).
+#
+# 자세한 사용법: ./ldap_change.sh -h
+###############################################################################
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+orig_pwd=$PWD
+cd "$(dirname "$self")" || exit 1
+script_dir=$PWD
+umask 077
+
+# 계정 선택 메뉴 스크립트(info_mn.sh / info.sh)가 있는 폴더. 사용 환경에 맞게 채우십시오.
+# 비워 두면 메뉴를 쓸 수 없으므로 환경변수 LDAPC_USER 로 계정을 지정해야 합니다.
+user_route=""
+
+# ldap_check.sh 가 있는 폴더. 비워 두면 이 폴더의 ../ldap_check 입니다.
+ldap_check_dir=""
+
+CONF_FILE="$script_dir/conf/ldap_config.conf"
+ASSETS_FILE="$script_dir/conf/assets.txt"
+
+if [[ -z ${NO_COLOR:-} && ( -t 1 || -n ${LDAPC_COLOR:-} ) ]]; then
+	C_CYAN=$'\033[36m'; C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_RST=$'\033[0m'
+else
+	C_CYAN=""; C_RED=""; C_YEL=""; C_RST=""
+fi
+log()  { printf '%s[%s] %s%s\n' "$C_CYAN" "$(date '+%F %T')" "$*" "$C_RST"; }
+err()  { printf '%s%s%s\n' "$C_RED" "$*" "$C_RST" >&2; }
+warn() { printf '%s%s%s\n' "$C_YEL" "$*" "$C_RST"; }
+# 경로가 복사해서 그대로 실행되도록 따옴표 처리해서 보여 줌
+q() { printf '%q' "$1"; }
+
+###############################################################################
+# 인자 훑기: -h 는 어디에 있든 도움말만 보여 주고 끝낸다 (user·엔진·설정 파일 없이도 동작)
+###############################################################################
+ARGS=("$@")
+for ((i = 0; i < ${#ARGS[@]}; i++)); do
+	case "${ARGS[$i]}" in
+		-h|-help|--help) show_help_and_exit=1; help_topic=${ARGS[$((i + 1))]:-}; break ;;
+	esac
+done
+
+###############################################################################
+# 도움말 (-h): user·엔진·설정 파일 없이도 볼 수 있다. 예시 출력은 시험 환경에서 실제로 나온 것이다 (값은 모두 시험용).
+###############################################################################
+help_topics_line() {
+	echo "  옵션  : check  rollback  hosts  p  h"
+	echo "  주제  : run  manual  site  vip  template  mv_appl  link"
+}
+
+help_general() {
+	cat <<'EOF'
+사용법: ./ldap_change.sh [옵션]
+
+LDAP 인증, DNS, NTP, auto.appl 설정을 여러 노드에 적용하고 체크하는 ldap-config-engine 을
+묻는 대로 답하면서 실행할 수 있게 감싼 스크립트입니다. (ip_change.sh 와 같은 방식)
+
+옵션
+  (옵션 없음)      기본 실행: 대상 확인 -> 인프라 선택 -> 재시작 질문 -> dry-run -> 요약 -> 적용 -> 체크   (-h run)
+  -check           적용하지 않고 지금 노드의 설정과 /appl 마운트가 선택한 인프라와 같은지 체크만 함      (-h check)
+  -rollback        가장 최근 백업으로 되돌림 (재시작 여부만 묻고 확인 후 실행)                          (-h rollback)
+  -hosts <파일>    대상 목록을 파일로 지정. "hostname" 또는 "hostname 새IP" 한 줄에 하나               (-h hosts)
+  -p               SSH 비밀번호를 가려서 입력받아 gossh 에 사용 (키 인증이면 필요 없음)                  (-h p)
+  -h [옵션|주제]   이 도움말. 어느 위치에 있든 도움말만 보여 주고 아무것도 실행하지 않음              (-h h)
+
+도움말 주제 (./ldap_change.sh -h <주제>, 앞의 - 는 생략 가능: -h check 와 -h -check 는 같음)
+EOF
+	help_topics_line
+	cat <<'EOF'
+    run       기본 실행의 진행 순서와 질문       manual    수동 입력 화면(새 인프라 만들기)
+    site      사이트, URI 순서, appl 값          vip       VIP 대역별 DNS/NTP
+    template  설정 파일 양식(@template)         mv_appl   재시작 없이 auto.appl 을 /root 로 옮기기
+    link      IP 변경 툴(ip_change.sh)과 연계
+
+환경변수
+  LDAPC_USER     작업 계정(영문/숫자/. _ -). 주면 계정 메뉴를 건너뜀. 값이 잘못되면 경고 후 메뉴로 진행
+  LDAPC_ENGINE   엔진 실행 파일 경로 (기본: 이 OS 에 맞는 bin/ldap-config-engine_os6 또는 _os8, 없으면 bin/ldap-config-engine)
+  GOSSH          gossh 실행 파일 경로 (기본 gossh)
+  NO_COLOR       비어 있지 않으면 화면에 색을 쓰지 않음 (색은 화면에만 쓰고 LOG 에는 넣지 않음)
+  LDAPC_FROM_IP, LDAPC_LINK_OUT, LDAPC_COLOR   ip_change.sh 가 연계할 때 정해 주는 값 (-h link)
+
+종료 코드   0 정상 / 1 준비 또는 입력 오류(노드를 바꾸기 전에 멈춤 포함) / 2 잘못된 옵션 / 3 일부 노드의 적용·체크 실패
+            Ctrl+C 130, kill(TERM) 143. 사용자가 y/N 에서 N 으로 취소하면 0 입니다.
+
+파일 (모두 이 스크립트가 있는 폴더 기준, 다른 곳에서 실행해도 같음)
+  ./<계정>.txt                   대상 목록(hostname 만). 없으면 양식을 만들고 끝냄
+  conf/ldap_config.conf          인프라 설정 (bindpw 가 있으므로 권한 600, git 제외)
+  conf/assets.txt                자산현황 "hostname<TAB>사이트"
+  work/<계정>_<시각>.<무작위>/   -hosts 로 실행할 때마다 만드는 폴더 (<계정>.txt, targets.txt)
+  LOG/<계정>.log                 화면에 나온 내용(색 제거, 권한 600). bindpw 와 비밀번호는 남기지 않음
+  ../ldap_check/ldap_check.sh    체크에 쓰는 스크립트 (위쪽 ldap_check_dir 로 위치를 바꿀 수 있음)
+EOF
+}
+
+help_run() {
+	cat <<'EOF'
+[run] 기본 실행
+
+설명
+  대상 노드에 선택한 인프라의 LDAP, DNS, NTP, auto.appl 설정을 적용하고, 적용에 성공한 노드만 체크합니다.
+  적용 전에 반드시 dry-run 으로 무엇이 바뀔지 보여 주고, 요약을 확인한 뒤 y 를 눌러야 노드가 바뀝니다.
+
+실행 명령
+  $ ./ldap_change.sh
+  $ LDAPC_USER=kim ./ldap_change.sh
+
+진행 순서
+  1) 계정 선택(메뉴 또는 LDAPC_USER) 과 ./<계정>.txt 확인. 없으면 양식을 만들고 끝냄
+  2) 저장된 인프라 중에서 번호로 선택하거나, 마지막 번호(수동 입력)로 새 인프라를 만듦      (-h manual)
+  3) "서비스를 재시작할까요? (Y/N)"   기본값이 없어 Enter 만 누르면 다시 묻습니다
+       Y -> 적용 후 autofs, sssd 또는 nslcd, chronyd 또는 ntpd 를 재시작
+       N -> "auto.appl 을 /root 로 옮겨 둘까요? (Y/N)"                                      (-h mv_appl)
+  4) dry-run: 노드의 파일은 바꾸지 않고 사이트, VIP 대역, 양식, 바뀔 내용(비밀번호는 가림)을 보여 줌
+  5) 요약(대상, 인프라, 사이트별 URI 순서, 노드별 IP·VIP, 양식, 재시작, auto.appl) 과 "적용할까요? (y/N)"
+  6) 적용 -> 적용에 성공한(OK, 변경 없음) 노드만 체크 -> 실패한 노드는 따로 표시 -> 다음 할 일 안내
+
+출력 예시
+  =============================== 적용 요약 ===============================
+   계정          : tester
+   대상          : /opt/ldap_setting/tester.txt  (3대)
+   인프라        : n3  (설정: /opt/ldap_setting/conf/ldap_config.conf)
+   서비스 재시작 : 함 (적용이 성공한 노드)
+   auto.appl     : /etc/auto.appl 에 바로 적용
+   사이트별 (노드 수, URI 순서와 최종 URI, appl 값)
+    DSR-B    1대
+             URI 순서 : uri3,uri2,uri1  ->  ldap://10.30.0.3/ ldap://10.30.0.2/ ldap://10.30.0.1/
+             appl     : storage=n3-dsrb  /appl=/appl_dsrb  /wappl=-
+    HPC      1대 (기본 사이트 적용 1대)
+             URI 순서 : uri3,uri1,uri2  ->  ldap://10.30.0.3/ ldap://10.30.0.1/ ldap://10.30.0.2/
+             appl     : storage=n3-hpc  /appl=/appl_hpc  /wappl=-
+    MR       1대
+             URI 순서 : uri2,uri1,uri3  ->  ldap://10.30.0.2/ ldap://10.30.0.1/ ldap://10.30.0.3/
+             appl     : storage=n3-mr  /appl=/appl_mr  /wappl=/wappl_mr
+   노드별 사이트와 IP (VIP 대역 판단)
+    svr001                 MR       IP -                                  기본 DNS/NTP
+    svr002                 DSR-B    IP -                                  기본 DNS/NTP
+    zz1                    HPC      IP -                                  기본 DNS/NTP  <- 자산현황에 없어 기본 사이트 적용
+   양식          : 사용 안 함 (기본 방식)
+   dry-run 결과  : OK 3대, 변경 없음 0대, 실패 0대
+  =========================================================================
+  위 내용으로 실제 적용할까요? (y/N): y
+  (입력: y)
+     ...
+  =============================== 적용 결과 ===============================
+   적용 성공 3대 (OK 3, 변경 없음 0), 실패 0대
+     ...
+  설정 파일  OK 3대, FAIL 0대
+  마운트     OK 3대, WARN 0대, 보류 0대, FAIL 0대
+  최종 결과  OK 3대, WARN 0대, 보류 0대, FAIL 0대
+
+주의할 점
+  - dry-run 에서 실패한 노드가 있으면 빨갛게 보여 주고 계속할지 묻습니다. 계속하면 그 노드는 바뀌지 않거나 다시 실패합니다.
+  - 일부 노드가 실패하면 종료 코드는 3 입니다. 성공한 노드는 되돌리지 않습니다 (-rollback 으로 직접 되돌림).
+  - Ctrl+C 나 kill 로 멈추면, 적용 도중이었는지에 따라 "노드는 그대로" 또는 "일부 노드가 이미 바뀌었을 수 있음" 이라고 알립니다.
+  - 임시 설정 복사본은 권한 700 폴더에만 만들고 끝나면(신호로 멈춰도) 지웁니다. SIGKILL 은 정리할 수 없습니다.
+  - 엔진은 SSH 비밀번호를 명령행 인자로 받아 gossh 에 넘기므로 실행 중에는 관리 서버의 프로세스 목록에서 보일 수 있습니다.
+    키 인증을 쓰고, 믿을 수 있는 관리 서버에서만 실행하십시오.
+  - 실제 LDAP 로그인, id 조회는 확인하지 않습니다. 설정 파일과 /appl 마운트만 확인합니다.
+EOF
+}
+
+help_check() {
+	cat <<'EOF'
+[-check] 체크만 하기
+
+설명
+  노드를 바꾸지 않고, 노드의 설정 파일과 /appl 마운트가 선택한 인프라, 사이트, VIP 대역의 값과 같은지 확인합니다.
+  인프라를 추측하지 않고 고른 인프라의 값과만 비교하므로, DNS 나 storage 가 같은 인프라가 있어도 헷갈리지 않습니다.
+
+실행 명령
+  $ ./ldap_change.sh -check
+  $ LDAPC_USER=kim ./ldap_change.sh -check -hosts hosts.txt
+
+진행 순서
+  1) 계정, 대상 확인 -> 인프라 선택(수동 입력도 가능) -> auto.appl 위치 선택
+       1) /etc/auto.appl   재시작했거나 mv_appl.sh 로 원복한 뒤. /appl 마운트(df)까지 확인
+       2) /root/auto.appl  이동만 하고 mv_appl.sh 를 실행하기 전. 파일만 확인하고 마운트는 보류
+  2) 노드마다 설정 파일 결과와 마운트 결과를 따로 보여 주고 집계
+
+출력 예시
+  [2026-11-30 14:13:05] 체크 실행: 인프라 n3, auto.appl etc
+  경고: 자산현황에서 못 찾아 default_site("HPC") 적용 (1대): zz1
+  인프라=n3  대상=3대  사이트=DSR-B,HPC,MR  모드=체크 (변경 없음)  auto.appl=/etc/auto.appl
+  ----------------------------------------------------------------------
+  [DSR-B] 1대 → gossh 전송
+  [HPC] 1대 → gossh 전송
+  [MR] 1대 → gossh 전송
+  svr001           OK    infra=n3 site=MR  dns/ntp=기본  auto.appl: /etc/auto.appl 기준
+  svr002           FAIL  다른 파일: /etc/chrony.conf  (infra=n3 site=DSR-B  dns/ntp=기본  auto.appl: /etc/auto.appl 기준)
+        /etc/chrony.conf: server(NTP)
+  zz1              OK    infra=n3 site=HPC  dns/ntp=기본  auto.appl: /etc/auto.appl 기준  assets.txt 에 없음 → 기본 사이트 HPC 적용
+
+  svr001           마운트 OK    /appl = n3-mr:/appl_mr
+  svr002           마운트 OK    /appl = n3-dsrb:/appl_dsrb
+  zz1              마운트 OK    /appl = n3-hpc:/appl_hpc
+  ----------------------------------------------------------------------
+  설정 파일  OK 2대, FAIL 1대
+  마운트     OK 3대, WARN 0대, 보류 0대, FAIL 0대
+  최종 결과  OK 2대, WARN 0대, 보류 0대, FAIL 1대
+
+주의할 점
+  - 종료 코드는 FAIL 이 있으면 3, WARN 과 보류만 있으면 0 입니다 (설정 파일 FAIL 이든 마운트 FAIL 이든 그 노드는 FAIL).
+  - 색: 기본 사이트를 적용한 노드, WARN, 보류는 노란색, FAIL 은 빨간색 (화면에만).
+  - 마운트가 달라도 /appl 을 강제로 해제하거나 서비스를 재시작하지 않습니다. 노드마다 15초까지만 기다립니다.
+  - -check 에서 수동 입력을 고르면 마지막 화면에서 저장하지 않고(이번만 사용) 체크할 수 있고, 다음에 체크하려면 같은 값을 다시 입력해야 합니다.
+    '저장'을 고르면 그 인프라가 설정 파일에 추가됩니다.
+  - 새 IP 로 재부팅하기 전에 VIP 노드를 체크하려면 -hosts 로 targets.txt 를 주십시오 (-h vip, -h hosts).
+  - 양식(@template)을 쓰는 노드는 완성된 내용의 SHA-256 으로 전체를 비교합니다. ldap_check.sh 단독 실행은 양식을 비교하지 않으므로
+    양식을 쓰는 노드는 이 -check 로 확인하십시오.
+EOF
+}
+
+help_rollback() {
+	cat <<'EOF'
+[-rollback] 가장 최근 백업으로 되돌리기
+
+설명
+  적용 때 노드에 남긴 백업 중 가장 최근 시점으로 설정 파일을 되돌립니다. 대기 중이던 auto.appl 이동 파일(/root/auto.appl)과
+  mv_appl.sh 도 치웁니다. 인프라는 묻지 않고, 서비스 재시작 여부만 묻습니다.
+
+실행 명령
+  $ ./ldap_change.sh -rollback
+  $ LDAPC_USER=kim ./ldap_change.sh -rollback -hosts hosts.txt
+
+진행 순서
+  1) 계정, 대상 확인
+  2) "서비스를 재시작할까요? (Y/N)"  기본값 없음. N 이면 엔진에 -no-restart 를 줍니다 (되돌린 파일은 다음 재시작 때 반영)
+  3) 되돌리기 dry-run -> "되돌릴까요? (y/N)" -> 되돌리기 실행
+
+출력 예시
+  [2026-11-30 14:13:10] 되돌리기 dry-run (파일은 바꾸지 않음)
+  되돌리기(가장 최근 시점)  대상=2대  모드=DRY-RUN (실제 변경 없음)
+  ----------------------------------------------------------------------
+    svr001                   OK
+    svr002                   OK
+  ----------------------------------------------------------------------
+  OK           2대
+
+  되돌릴까요? (y/N): y
+  (입력: y)
+  [2026-11-30 14:13:11] 되돌리기 실행
+  되돌리기(가장 최근 시점)  대상=2대  모드=적용
+  ----------------------------------------------------------------------
+    svr001                   OK
+    svr002                   OK
+  ----------------------------------------------------------------------
+  OK           2대
+
+  ★ 되돌리기가 끝났습니다. 대상 서버 중 무작위로 몇 대에 직접 접속해
+    설정이 실제로 복원됐는지 반드시 눈으로 확인하십시오.
+  [2026-11-30 14:13:11] 되돌리기 종료: 모두 성공
+
+주의할 점
+  - -rollback -h 는 되돌리지 않고 도움말만 보여 줍니다 (-h 가 어디에 있든 도움말만 보여 주며, 전체 도움말이 나옵니다).
+  - -hosts 파일에 새 IP 가 있어도 되돌리기에는 쓰지 않습니다 (IP 는 VIP 대역 판단에만 쓰이고 되돌리기에는 필요 없음).
+  - 되돌린 뒤에는 이전 인프라의 값이 노드에 있으므로, 확인하려면 -check 에서 그 인프라를 고르십시오.
+  - 노드에 백업이 없으면 그 노드는 FAIL 이 되고 종료 코드는 3 입니다.
+EOF
+}
+
+help_hosts() {
+	cat <<'EOF'
+[-hosts <파일>] 대상 목록을 파일로 지정
+
+설명
+  기본 대상 ./<계정>.txt 대신 지정한 파일을 씁니다. 한 줄에 "hostname" 또는 "hostname 새IP" (# 주석, 빈 줄 가능).
+  새 IP 는 VIP 대역을 정하는 데 쓰입니다 (재부팅 전이라 노드의 현재 IP 가 아직 옛 IP 일 때). IP 변경 툴이 연계할 때 이 옵션을 씁니다.
+
+실행 명령
+  $ ./ldap_change.sh -hosts hosts.txt
+  $ ./ldap_change.sh -check -hosts hosts.txt
+
+진행 순서
+  1) 파일을 읽어 모두 검사합니다 (형식, hostname, IPv4, 중복). 오류가 있으면 줄 번호와 이유를 보여 주고 노드와 폴더를 건드리지 않고 종료 코드 1
+  2) 적용(기본 실행)이면 work/<계정>_<시각>.<무작위>/ 폴더(권한 700)를 만들고 두 파일을 저장합니다 (연계 실행은 <계정>_ip_<시각>.<무작위>)
+       <계정>.txt   hostname 만 (gossh -w 용)
+       targets.txt  hostname 과 새 IP (다시 실행, 체크용. 새 IP 가 없으면 hostname 만)
+  3) 이후는 기본 실행과 같음. 원래 ./<계정>.txt 는 바꾸지 않습니다.
+
+출력 예시
+   대상          : /opt/ldap_setting/work/tester_20261130_141248.EkhwpI/targets.txt (원본: /home/admin/hosts.txt)  (3대, 새 IP 포함)
+     ...
+  $ ls tester_20261130_141248.EkhwpI/
+  targets.txt  tester.txt
+  $ cat tester_20261130_141248.EkhwpI/targets.txt
+  svr001 10.1.10.5
+  svr002 10.9.9.9
+  svr003
+  (권한: 폴더 700, 파일 600)
+
+주의할 점
+  - 상대 경로는 이 스크립트를 부른 곳(현재 폴더) 기준입니다. 이전 실행의 targets.txt 를 그대로 -hosts 로 줄 수 있습니다 (새 폴더에 복사).
+  - ./<계정>.txt 에 둘째 칸(IP)을 쓰면 오류입니다. 새 IP 는 -hosts 파일에만 씁니다.
+  - 가능한 조합: -hosts 와 -check, -rollback, -p 모두 가능. -check 와 -rollback 에 -hosts 를 주면 work 폴더를 만들지 않고 그 파일을 읽기만 합니다.
+    -check 와 -rollback 은 함께 쓸 수 없고(종료 코드 2), -hosts 는 한 번만 쓸 수 있습니다.
+  - 같은 초에 두 번 실행해도 폴더 이름의 무작위 부분 때문에 겹치지 않습니다. 취소(N)해도 폴더는 남습니다.
+EOF
+}
+
+help_p() {
+	cat <<'EOF'
+[-p] SSH 비밀번호 입력
+
+설명
+  키 인증이 안 되는 노드에 접속할 때 SSH 비밀번호를 입력받아 gossh 에 씁니다. 모든 엔진 호출(dry-run, 적용, 체크, 되돌리기)에 같은 비밀번호를 씁니다.
+
+실행 명령
+  $ ./ldap_change.sh -p
+  $ ./ldap_change.sh -check -p
+
+진행 순서
+  1) 시작하자마자 "SSH 비밀번호" 를 물음 (/dev/tty, 입력해도 화면에 나오지 않음). 터미널이 없으면 오류로 종료
+  2) 이후는 평소와 같음
+
+출력 예시
+  SSH 비밀번호 (입력해도 보이지 않습니다): 
+  -p : 비밀번호를 입력받았습니다 (어디에도 기록하지 않음)
+
+주의할 점
+  - 비밀번호는 LOG, 화면, 파일, 이 스크립트의 인자와 환경변수에 남기지 않습니다. 셸 변수로만 들고 있다가 엔진의 -p 인자로 넘깁니다.
+  - 엔진이 gossh 를 실행할 때 비밀번호가 프로세스 목록에 보일 수 있습니다 (엔진의 기존 한계). 되도록 키 인증을 쓰십시오.
+  - IP 변경 툴에서 -p 로 시작해 LDAP 로 이어지면 LDAP 툴이 비밀번호를 다시 묻습니다 (둘 사이에 넘기지 않음).
+  - 이동 후 안내에 나오는 gossh 명령에는 비밀번호가 없습니다. 비밀번호로 접속하는 노드는 직접 -p 를 붙이십시오.
+EOF
+}
+
+help_h() {
+	cat <<'EOF'
+[-h] 도움말
+
+설명
+  옵션 목록과 주제별 설명을 보여 줍니다. user 선택, 엔진, 설정 파일 없이도 동작하고 아무것도 실행하지 않습니다.
+
+실행 명령
+  $ ./ldap_change.sh -h
+  $ ./ldap_change.sh -h check
+  $ ./ldap_change.sh -h -check
+  $ ./ldap_change.sh -rollback -h
+
+진행 순서
+  -h 만 주면 전체 도움말, -h 다음에 옵션 이름(- 는 생략 가능)이나 주제를 주면 그 설명을 보여 줍니다.
+  -h 는 명령줄 어디에 있어도 도움말만 보여 줍니다. -h 바로 다음 인자가 주제입니다.
+
+출력 예시 (모르는 주제)
+  $ ./ldap_change.sh -h zzz
+  [X] 알 수 없는 도움말 주제입니다: zzz
+      사용할 수 있는 주제 (./ldap_change.sh -h <주제>, 앞의 - 는 생략 가능):
+    옵션  : check  rollback  hosts  p  h
+    주제  : run  manual  site  vip  template  mv_appl  link
+  (종료 코드 2)
+
+주의할 점
+  - -rollback -h 처럼 다른 옵션 뒤에 -h 를 써도 되돌리지 않고 전체 도움말을 보여 줍니다 (-rollback 설명은 -h rollback).
+  - 모르는 주제는 오류와 목록을 보여 주고 종료 코드 2, 도움말을 정상으로 보여 주면 0 입니다.
+  - 모르는 옵션(예: -x)은 도움말이 아니라 오류입니다 (종료 코드 2).
+EOF
+}
+
+help_manual() {
+	cat <<'EOF'
+[manual] 수동 입력 (새 인프라 만들기)
+
+설명
+  인프라 선택 화면의 마지막 번호입니다. 7단계 화면에서 LDAP, DNS/NTP, VIP, 사이트별 URI 순서와 appl 값을 입력해 새 인프라를 만들고,
+  설정 파일에 저장하거나 이번만 사용합니다. 처음 쓰는 사람도 입력할 수 있게 단계, 예시, [필수]/[선택], 미리보기를 보여 줍니다.
+
+실행 명령
+  $ ./ldap_change.sh
+  (인프라 목록에서 마지막 번호 "수동 입력" 을 고릅니다)
+
+진행 순서
+  1/7 시작 방법(기준 인프라 선택 또는 직접 입력)  2/7 LDAP  3/7 기본 DNS/NTP  4/7 VIP  5/7 사이트  6/7 기본 사이트  7/7 최종 확인
+  7/7 에서 "저장할까요?" y -> 이름 입력 -> 저장 / n -> 이번만 사용. 끝나면 이 스크립트가 결과를 확인하고 이어서 진행합니다.
+  키: Enter 또는 Tab 다음, Shift-Tab 이전, Esc 이전 단계(첫 단계에서는 취소 확인), Ctrl+C 취소 확인
+
+출력 예시
+  [2026-11-30 14:13:16] 수동 입력 화면을 시작합니다 (화면은 터미널에만 나오며 LOG 에는 남지 않습니다)
+     (7단계 입력 화면: 입력 내용은 /dev/tty 에만 나오고 LOG 에는 남지 않음)
+  수동 입력한 인프라 'man1' 를 설정 파일에 저장했습니다.
+
+주의할 점
+  - 화면은 /dev/tty 에만 나오므로 LOG 에 남지 않습니다. bindpw 는 요약, diff, LOG, 엔진의 인자에 나오지 않습니다.
+  - 저장하면 설정 파일을 고치지 않고 바로 선택해 적용할 수 있습니다. 공통 URI 순서가 비어 있으면 입력한 순서를 공통 순서로 저장합니다.
+  - 이번만 사용하면 권한 600 임시 설정으로 이번 작업만 하고, 끝나면 지웁니다. 나중에 -check 하려면 같은 값을 다시 입력해야 하며 끝날 때 알려 줍니다.
+  - 종료 코드와 결과 파일의 status 가 서로 맞지 않으면(엔진 오류 등) 노드를 건드리지 않고 중단합니다. 취소하면 인프라 선택으로 돌아갑니다.
+  - 화면은 80x24 이상이어야 합니다. NO_COLOR 를 지정하면 색을 쓰지 않습니다.
+EOF
+}
+
+help_site() {
+	cat <<'EOF'
+[site] 사이트, URI 순서, appl 값
+
+설명
+  사이트는 MR, DSR-B, DSR-C, HPC 4개이고 URI(uri1~uri3)와는 별개입니다. 노드의 사이트는 conf/assets.txt 에서 찾고,
+  사이트마다 URI 순서와 storage, /appl, /wappl 값을 따로 적용합니다.
+
+실행 명령
+  $ ./ldap_change.sh
+  $ ./ldap_change.sh -check
+
+진행 순서
+  노드의 사이트를 찾는 순서: 1) assets.txt  2) ev01~ev03 을 뗀 물리 서버 이름  3) 인프라별 default_site  4) 공통 default_site
+  3), 4) 를 적용한 노드는 요약과 체크에서 노란색으로 표시합니다. 기본 사이트가 필요한데 없거나 그 인프라에 없는 사이트이면 한 대도 바꾸기 전에 멈춥니다.
+  URI 순서는 infra.<이름>.site.<사이트>.uri_order -> site.<사이트>.uri_order 순서로 찾습니다. 없으면 적용 전에 멈추고 입력할 항목을 알려 줍니다.
+
+출력 예시
+   사이트별 (노드 수, URI 순서와 최종 URI, appl 값)
+    DSR-B    1대
+             URI 순서 : uri3,uri2,uri1  ->  ldap://10.30.0.3/ ldap://10.30.0.2/ ldap://10.30.0.1/
+             appl     : storage=n3-dsrb  /appl=/appl_dsrb  /wappl=-
+    HPC      1대 (기본 사이트 적용 1대)
+             URI 순서 : uri3,uri1,uri2  ->  ldap://10.30.0.3/ ldap://10.30.0.1/ ldap://10.30.0.2/
+             appl     : storage=n3-hpc  /appl=/appl_hpc  /wappl=-
+    MR       1대
+             URI 순서 : uri2,uri1,uri3  ->  ldap://10.30.0.2/ ldap://10.30.0.1/ ldap://10.30.0.3/
+             appl     : storage=n3-mr  /appl=/appl_mr  /wappl=/wappl_mr
+
+주의할 점
+  - 사이트 이름은 대소문자까지 정확히 비교합니다. assets.txt 와 다르면 적용 전에 멈춥니다.
+  - storage 는 한 인프라 안에서 사이트마다 달라야 합니다 (체크가 사이트를 판별하는 값).
+  - uri3 이 NONE 이면 URI 순서에서 빼고 2개만 적용합니다.
+  - 요약의 URI 순서는 엔진이 실제로 적용할 최종 순서입니다 (설정 파일 양식의 {uri1}~{uri3} 도 이 순서).
+EOF
+}
+
+help_vip() {
+	cat <<'EOF'
+[vip] VIP 대역별 DNS/NTP
+
+설명
+  노드의 IP 가 인프라에 설정된 VIP 대역(IPv4 CIDR)에 속하면 그 대역의 DNS/NTP 를 기본값 대신 씁니다. URI 와 appl 은 바뀌지 않습니다.
+  VIP 설정이 없는 인프라는 IP 를 확인하지 않고 기본 DNS/NTP 를 씁니다.
+
+실행 명령
+  $ ./ldap_change.sh -hosts hosts.txt
+  $ ./ldap_change.sh -check -hosts hosts.txt
+
+진행 순서
+  노드 IP 를 정하는 순서: 1) -hosts 파일의 새 IP  2) 없으면 gossh 로 접속해 접속에 쓰인 노드 쪽 IP 를 읽음 (csh 로그인 셸도 동작)
+  3) (사이트, VIP 대역)별로 노드를 묶어 적용  4) IP 를 확인하지 못한 노드는 바꾸지 않고 FAIL
+  요약의 노드별 줄에 IP 와 그 출처(대상 파일의 새 IP / 접속에 쓴 노드 IP), 선택된 대역(기본 DNS/NTP, VIP vip1 ...)이 나옵니다.
+
+출력 예시
+   노드별 사이트와 IP (VIP 대역 판단)
+    svr001                 MR       IP 10.1.10.5 (대상 파일의 새 IP)            VIP vip1
+    svr002                 DSR-B    IP 10.9.9.9 (대상 파일의 새 IP)             기본 DNS/NTP
+    svr003                 DSR-C    IP 10.1.10.9 (접속에 쓴 노드 IP)            VIP vip1
+
+주의할 점
+  - IP 변경 직후에는 노드가 아직 옛 IP 로 동작하므로, 재부팅 전에 단독으로 실행하면 옛 IP 로 대역을 잘못 고를 수 있습니다.
+    그래서 연계 실행은 hostname 과 새 IP 를 targets.txt 에 저장하고, 다시 실행하거나 체크할 때 -hosts <targets.txt> 를 쓰도록 안내합니다.
+  - IP 를 확인하지 못한 노드가 있으면 그 노드만 FAIL(빨간색)이고 종료 코드는 3 입니다.
+  - 대역이 겹치거나 CIDR 이 틀리거나 DNS/NTP 가 없으면 적용 전에 이유를 보여 주고 한 대도 바꾸지 않고 멈춥니다.
+EOF
+}
+
+help_template() {
+	cat <<'EOF'
+[template] 설정 파일 양식
+
+설명
+  conf/ldap_config.conf 에 @template <파일 경로> [infra=<이름>] ... @end 블록을 쓰면 그 파일 전체를 양식대로 만들어 적용합니다.
+  양식이 없으면 기본 방식(필요한 항목만 바꿈)입니다. 적용 순서: 인프라 전용 양식 -> 공통 양식 -> 기본 방식.
+  변수: {uri1}~{uri3} {binddn} {bindpw} {dns1}~{dns3} {ntp1}~{ntp3} {storage} {mountpoint} {wappl_mount}
+
+실행 명령
+  $ ./ldap_change.sh
+  $ ./ldap_change.sh -check
+
+진행 순서
+  요약의 "양식으로 전체를 바꾸는 파일" 에 양식을 쓰는 파일이 나옵니다. dry-run 은 같은 값을 쓰는 노드 묶음마다 대표 1대의 diff 를
+  보여 주며 기존 파일을 포함해 비밀번호를 모두 가립니다. 체크는 완성된 내용의 SHA-256 으로 전체를 비교하고 다른 파일 이름을 보여 줍니다.
+
+출력 예시
+   양식으로 전체를 바꾸는 파일
+    /etc/openldap/ldap.conf (n3 전용 양식)
+    /etc/resolv.conf (공통 양식)
+   dry-run 결과  : OK 2대, 변경 없음 0대, 실패 0대
+     ...
+  [MR] 양식 파일 변경 내용 (대표 노드 svr001, 비밀번호는 **** 로 가림):
+      --- /etc/openldap/ldap.conf (현재)
+      +++ /etc/openldap/ldap.conf (변경 후)
+      @@ -1,3 +1,4 @@
+      -# ldap.conf
+       BASE dc=example,dc=com
+      -URI ldap://old/
+      +URI ldap://10.30.0.2/ ldap://10.30.0.1/ ldap://10.30.0.3/
+      +binddn uid=svc,ou=user,ou=system,dc=example,dc=com
+      +bindpw ****
+      --- /etc/resolv.conf (현재)
+      +++ /etc/resolv.conf (변경 후)
+      @@ -1,2 +1,3 @@
+       search example.com
+      -nameserver 8.8.8.8
+      +nameserver 10.30.1.1
+      +nameserver 10.30.1.2
+
+주의할 점
+  - 양식을 쓸 수 있는 파일은 9개입니다: /etc/openldap/ldap.conf, /etc/autofs.conf, /etc/autofs_ldap_auth.conf, /etc/sssd/sssd.conf, /etc/nslcd.conf,
+    /etc/resolv.conf, /etc/chrony.conf, /etc/ntp.conf, /etc/auto.appl. sudo-ldap.conf 는 쓸 수 없습니다.
+  - 양식이 있는 파일은 백업한 뒤 전체를 바꾸므로 양식에 없는 기존 설정은 사라집니다. sssd.conf 등은 노드별 설정을 확인한 뒤 쓰십시오.
+  - 모르는 변수, 닫지 않은 블록, 없는 인프라, 같은 범위의 중복 양식은 파일명과 줄 번호를 보여 주고 적용 전에 멈춥니다.
+  - 변수가 비면 그 줄의 앞 공백이나 쉼표도 지우고, 줄의 변수가 모두 비면 줄을 뺍니다. {wappl_mount} 가 비면 그 줄을 뺍니다.
+  - 완성된 명령이 120KB 를 넘으면 적용 전에 멈춥니다. 예전 엔진은 양식을 읽지 못하므로 새 설정 파일을 예전 엔진과 공유하지 마십시오.
+EOF
+}
+
+help_mv_appl() {
+	cat <<'EOF'
+[mv_appl] 재시작 없이 auto.appl 을 /root 로 옮기기
+
+설명
+  재시작 질문에 N 을 답하면 "auto.appl 을 /root 로 옮겨 둘까요?" 를 묻습니다. Y 이면 새 auto.appl 은 /root/auto.appl 에 두고
+  /etc/auto.appl 은 치우며(기존 파일은 롤백용으로 백업), 나중에 /root/mv_appl.sh 를 실행할 때 원복과 서비스 재시작을 합니다.
+
+실행 명령
+  $ ./ldap_change.sh
+  (재시작 N, 이동 Y 를 답합니다)
+
+진행 순서
+  재시작 Y             /etc/auto.appl 에 바로 적용 + 서비스 재시작.           체크 기준 /etc/auto.appl
+  재시작 N + 이동 Y    /root/auto.appl 에 두고 mv_appl.sh 때 재시작.          체크 기준 /root/auto.appl (마운트는 보류)
+  재시작 N + 이동 N    /etc/auto.appl 에 적용, 재시작 안 함.                  체크 기준 /etc/auto.appl (마운트가 다르면 WARN)
+  이동했다면 끝에 아래 안내를 절대경로와 복사해서 실행할 수 있는 따옴표로 보여 줍니다. 안내된 gossh 명령을 그대로 실행하면
+  /root/auto.appl 이 /etc/auto.appl 로 옮겨지고 서비스가 재시작되며 /root/mv_appl.sh 만 지워집니다.
+
+출력 예시
+  [2026-11-30 14:12:38] auto.appl 이동 후 할 일
+  /etc/auto.appl 이 /root 로 이동되었습니다.
+  네트워크 작업이 끝난 뒤 실행하십시오:
+    gossh -w /opt/ldap_setting/tester.txt "bash /root/mv_appl.sh"
+  원복이 끝나면 /appl 마운트까지 확인하십시오. auto.appl 위치는 /etc/auto.appl 을 선택합니다:
+    LDAPC_USER=tester /opt/ldap_setting/ldap_change.sh -check
+  적용에 실패한 노드에는 /root/mv_appl.sh 가 없을 수 있습니다 (위 gossh 가 그 노드에서 오류를 냄).
+  새 IP 로 재부팅한 뒤에는 대상 파일의 hostname 이 새 IP 로 연결되는지(/etc/hosts 또는 DNS)를 먼저 확인하십시오.
+
+주의할 점
+  - 네트워크 작업(IP 변경과 재부팅)이 끝난 뒤에 실행하십시오. 새 IP 로 재부팅한 뒤에는 대상 파일의 hostname 이 새 IP 로 연결되는지 먼저 확인하십시오.
+  - 적용에 실패한 노드에는 mv_appl.sh 가 없을 수 있습니다. 원복 후에는 안내된 -check (auto.appl 위치는 /etc/auto.appl)로 /appl 마운트까지 확인하십시오.
+  - 이 툴이 만들지 않은 /root/auto.appl 이나 /root/mv_appl.sh 가 있으면 그 노드는 아무것도 바꾸지 않고 FAIL 입니다.
+  - 이동 후 체크에서 /appl 마운트는 보류(노란색)이고 종료 코드는 0 입니다. mv_appl.sh 를 실행한 뒤 다시 체크해야 마운트까지 확인됩니다.
+  - scripts/deploy_ldap.sh 는 새 양식, VIP, 이 이동 방식을 지원하지 않습니다. 적용과 체크에는 이 스크립트를 쓰십시오.
+EOF
+}
+
+help_link() {
+	cat <<'EOF'
+[link] IP 변경 툴(ip_change.sh)과 연계
+
+설명
+  ip_change.sh 위쪽의 ldap_change_tool 에 이 스크립트의 절대경로를 적으면, IP 적용이 끝난 뒤 결과가 OK 인 노드(OK (already) 포함)만
+  "LDAP 변경도 이어서 진행할까요? (y/N)" 로 이어서 진행합니다. 이 스크립트는 IP 툴을 부르지 않습니다.
+
+실행 명령
+  $ ./ldap_change.sh -hosts hosts.txt
+  (ip_change.sh 가 하는 호출과 같은 형태입니다. 사람이 직접 쓸 때도 같습니다)
+
+진행 순서
+  1) ip_change.sh 가 OK 노드의 "hostname 새IP" 를 임시 파일에 저장하고 LDAPC_USER=<계정> LDAPC_FROM_IP=1 로 이 스크립트를 -hosts <임시 파일> 로 실행
+  2) 이 스크립트는 work/<계정>_ip_<시각>.<무작위>/ 에 <계정>.txt(hostname 만), targets.txt(새 IP 포함)를 저장 (원래 ./<계정>.txt 는 그대로)
+  3) 재시작 질문 앞에 "재부팅 전에 재시작하면 인증과 autofs 가 멈출 수 있다" 는 경고를 보여 줌. 노드는 기존 IP 로 접속해 적용하고 VIP 대역은 새 IP 로 판단
+  4) 끝나면 ip_change.sh 가 종료 코드를 정리: IP 가 실패했으면 IP 종료 코드, 아니면 LDAP 종료 코드. LDAP 이 실패하면 IP 는 되돌리지 않고
+     targets.txt 로 다시 실행하는 명령을 보여 줌
+
+출력 예시
+  [2026-11-30 14:13:50] LDAP 변경 연계
+    LDAP 변경 대상 (IP 결과가 OK 또는 OK (already)): 2대
+      svr001                       10.1.10.5
+      svr002                       10.1.20.7
+    제외한 노드 (WARN/FAIL 이거나 결과표에 없음): 2대
+      svr003 (WARN)
+      svr004 (FAIL)
+  LDAP 변경도 이어서 진행할까요? (y/N) y
+  (입력: y)
+     ...
+  [!] IP 변경 연계 실행입니다. 노드는 아직 기존 IP 로 동작 중이고 새 IP 는 재부팅 때 적용됩니다.
+      지금 서비스를 재시작하면 기존 네트워크에서 새 LDAP/DNS/NTP 서버에 연결하지 못해
+      인증과 autofs 가 멈출 수 있습니다. 재부팅 전에는 보통 N(재시작 안 함)을 고르십시오.
+     ...
+  [2026-11-30 14:13:51] LDAP 변경 종료 (종료 코드 0)
+
+주의할 점
+  - 연계용 환경변수: LDAPC_USER(계정), LDAPC_FROM_IP(연계 실행임: 경고 표시와 폴더 이름 <계정>_ip_...), LDAPC_LINK_OUT(만든 targets.txt 경로를 적을 파일),
+    LDAPC_COLOR(IP 툴 화면이 터미널일 때 색 유지). 직접 실행할 때는 쓰지 마십시오.
+  - IP 툴에 -p 를 줬다면 이 스크립트에도 -p 가 가고 비밀번호는 다시 입력합니다 (둘 사이에 넘기지 않음).
+  - 재부팅 전에 이 스크립트를 다시 실행하거나 체크할 때는 -hosts <targets.txt> 를 쓰십시오 (옛 IP 로 VIP 대역을 잘못 고르지 않게).
+  - 같은 폴더 안에서 ip_change.sh 와 이 스크립트를 따로 설치해도 됩니다. ldap_change_tool 에는 절대경로를 적으십시오.
+EOF
+}
+
+show_help() {
+	local t=${1:-}
+	t=${t#-}; t=${t#-}
+	case "$t" in
+		"") help_general ;;
+		h|help) help_h ;;
+		check) help_check ;;
+		rollback) help_rollback ;;
+		hosts) help_hosts ;;
+		p) help_p ;;
+		run) help_run ;;
+		manual) help_manual ;;
+		site) help_site ;;
+		vip) help_vip ;;
+		template) help_template ;;
+		mv_appl) help_mv_appl ;;
+		link) help_link ;;
+		*)
+			printf '%s\n' "[X] 알 수 없는 도움말 주제입니다: $1"
+			echo "    사용할 수 있는 주제 (./ldap_change.sh -h <주제>, 앞의 - 는 생략 가능):"
+			help_topics_line
+			return 2 ;;
+	esac
+	return 0
+}
+
+if [[ -n ${show_help_and_exit:-} ]]; then
+	show_help "$help_topic"
+	exit $?
+fi
+
+###############################################################################
+# 옵션 해석 (모르는 옵션과 맞지 않는 조합은 종료 코드 2)
+###############################################################################
+MODE=apply          # apply | check | rollback
+HOSTS_ARG=""
+USE_P=0
+bad_usage() {
+	err "[X] $1"
+	err "    사용할 수 있는 옵션: -check  -rollback  -hosts <파일>  -p  -h [옵션 또는 주제]"
+	err "    자세한 설명: ./ldap_change.sh -h"
+	exit 2
+}
+set -- "${ARGS[@]}"
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-check|--check)
+			[[ $MODE == rollback ]] && bad_usage "-check 와 -rollback 은 함께 쓸 수 없습니다."
+			MODE=check ;;
+		-rollback|--rollback)
+			[[ $MODE == check ]] && bad_usage "-check 와 -rollback 은 함께 쓸 수 없습니다."
+			MODE=rollback ;;
+		-hosts|--hosts)
+			[[ $# -lt 2 || -z $2 ]] && bad_usage "-hosts 에는 파일 경로가 필요합니다."
+			[[ -n $HOSTS_ARG ]] && bad_usage "-hosts 는 한 번만 쓸 수 있습니다."
+			HOSTS_ARG=$2; shift ;;
+		-p|--p) USE_P=1 ;;
+		*) bad_usage "알 수 없는 옵션 또는 인자입니다: $1" ;;
+	esac
+	shift
+done
+# -hosts 의 상대 경로는 이 스크립트를 부른 곳(실행 위치) 기준이다. 위에서 스크립트 폴더로 옮겼으므로 되돌려 해석한다.
+if [[ -n $HOSTS_ARG && $HOSTS_ARG != /* ]]; then
+	HOSTS_ARG="$orig_pwd/$HOSTS_ARG"
+fi
+
+###############################################################################
+# 필요한 파일을 모두 확인 (질문을 하기 전에)
+###############################################################################
+find_engine() {
+	local os_major="" want c
+	if [[ -n ${LDAPC_ENGINE:-} ]]; then
+		ENGINE=$LDAPC_ENGINE
+		return 0
+	fi
+	if [[ -r /etc/os-release ]]; then
+		os_major=$(sed -n 's/^VERSION_ID="\{0,1\}\([0-9][0-9]*\).*/\1/p' /etc/os-release | head -1)
+	fi
+	if [[ -z $os_major && -r /etc/redhat-release ]]; then
+		os_major=$(sed -n 's/.*release \([0-9][0-9]*\).*/\1/p' /etc/redhat-release | head -1)
+	fi
+	want=os8
+	[[ -n $os_major && $os_major -le 6 ]] && want=os6
+	for c in "$script_dir/bin/ldap-config-engine_$want" "$script_dir/bin/ldap-config-engine"; do
+		if [[ -f $c ]]; then ENGINE=$c; return 0; fi
+	done
+	ENGINE="$script_dir/bin/ldap-config-engine_$want"
+	return 1
+}
+
+PRE_ERR=0
+pre_fail() { err "[X] $*"; PRE_ERR=1; }
+find_engine || pre_fail "엔진을 찾을 수 없습니다: $ENGINE (bin/ldap-config-engine_os6, _os8 또는 setup.sh 로 만든 bin/ldap-config-engine). LDAPC_ENGINE=<경로> 로 지정할 수도 있습니다."
+if [[ -f $ENGINE && ! -x $ENGINE ]]; then
+	pre_fail "엔진에 실행 권한이 없습니다: $ENGINE  (chmod +x 하십시오)"
+elif [[ -x $ENGINE ]]; then
+	ENGINE_HELP=$("$ENGINE" -h 2>&1)
+	for flag in -show-sites -appl-mode -check-script -manual-input; do
+		[[ $ENGINE_HELP == *"$flag"* ]] || { pre_fail "엔진이 $flag 를 지원하지 않는 예전 버전입니다: $ENGINE  (setup.sh 로 다시 빌드하십시오)"; break; }
+	done
+fi
+GOSSH="${GOSSH:-gossh}"
+command -v "$GOSSH" >/dev/null 2>&1 || pre_fail "gossh 를 찾을 수 없습니다 ($GOSSH). PATH 에 없으면 GOSSH=/usr/local/bin/gossh 처럼 절대경로로 지정하십시오."
+[[ -f $CONF_FILE ]] || pre_fail "설정 파일이 없습니다: $CONF_FILE  (conf/ldap_config.conf.sample 을 복사해 채우십시오)"
+[[ -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname<TAB>site\" 형식, conf/assets.txt.sample 참고)"
+CHECK_SCRIPT=""
+if [[ $MODE != rollback ]]; then
+	[[ -n $ldap_check_dir ]] && CHECK_SCRIPT="$ldap_check_dir/ldap_check.sh" || CHECK_SCRIPT="$script_dir/../ldap_check/ldap_check.sh"
+	[[ -f $CHECK_SCRIPT ]] || pre_fail "체크 스크립트를 찾을 수 없습니다: $CHECK_SCRIPT  (ldap_check 폴더를 함께 설치하거나 위쪽의 ldap_check_dir 를 채우십시오)"
+	[[ -f $CHECK_SCRIPT ]] && CHECK_SCRIPT=$(cd "$(dirname "$CHECK_SCRIPT")" && printf '%s/%s' "$PWD" "$(basename "$CHECK_SCRIPT")")
+fi
+if [[ -n $HOSTS_ARG && ! -f $HOSTS_ARG ]]; then
+	pre_fail "-hosts 파일을 찾을 수 없습니다: $HOSTS_ARG"
+elif [[ -n $HOSTS_ARG && ! -r $HOSTS_ARG ]]; then
+	pre_fail "-hosts 파일을 읽을 수 없습니다: $HOSTS_ARG"
+fi
+[[ $PRE_ERR -eq 0 ]] || exit 1
+if [[ $USE_P -eq 1 ]] && ! ( : </dev/tty ) 2>/dev/null; then
+	err "[X] -p 는 비밀번호를 입력받을 터미널이 필요합니다."
+	exit 1
+fi
+
+###############################################################################
+# 작업 계정 선택
+###############################################################################
+# 질문은 /dev/tty 에서 읽는다 (stdout 이 tee 로 가도 동작). 터미널이 없으면 stdin.
+# 입력이 끝났으면(EOF) 1 을 돌려준다. 답은 ANSWER 에 담고 화면(로그)에 "(입력: ...)" 으로 남긴다.
+ask_line() {
+	ANSWER=""
+	printf '%s' "$1"
+	if ( : </dev/tty ) 2>/dev/null; then
+		IFS= read -r ANSWER </dev/tty || { echo; return 1; }
+	else
+		IFS= read -r ANSWER || { echo; return 1; }
+	fi
+	echo "(입력: ${ANSWER})"
+	return 0
+}
+die_eof() {
+	err "[X] 입력이 끝났습니다(터미널 없음 또는 EOF). 아무것도 바꾸지 않고 멈춥니다."
+	exit 1
+}
+
+user() {
+	user=""
+	if [[ -n ${LDAPC_USER:-} && $LDAPC_USER =~ ^[A-Za-z0-9._-]+$ ]]; then
+		user=$LDAPC_USER
+		echo "user : ${user} (LDAPC_USER)"
+		return 0
+	fi
+	[[ -n ${LDAPC_USER:-} ]] && warn "[!] LDAPC_USER 가 올바르지 않아 메뉴로 진행합니다"
+	if [[ -z $user_route || ! -f $user_route/info_mn.sh || ! -f $user_route/info.sh ]]; then
+		err "[X] 계정 선택 메뉴를 쓸 수 없습니다. (user_route='${user_route}')"
+		err "    LDAPC_USER=<계정> ./ldap_change.sh 로 지정하거나, 스크립트 위쪽의 user_route 를 채우십시오."
+		return 1
+	fi
+	bash "$user_route/info_mn.sh"
+	ask_line "Input Number: " || die_eof
+	user=$(bash "$user_route/info.sh" "$ANSWER")
+}
+user
+[[ -z $user ]] && { err "[X] user 값이 없습니다 (user 함수 확인)"; exit 1; }
+if [[ ! $user =~ ^[A-Za-z0-9._-]+$ ]]; then
+	err "[X] user 값이 올바르지 않습니다: '${user}' (영문/숫자/. _ - 만 허용)"
+	exit 1
+fi
+
+###############################################################################
+# 화면 출력을 LOG/${user}.log 에도 남김 (파일에는 색상 코드 제거, 권한 600)
+###############################################################################
+mkdir -p LOG || { err "[X] LOG 폴더를 만들 수 없습니다"; exit 1; }
+LOGFILE="LOG/${user}.log"
+: >>"$LOGFILE" && chmod 600 "$LOGFILE" || { err "[X] $LOGFILE 을 쓸 수 없습니다"; exit 1; }
+# tee 와 sed 는 Ctrl+C 를 무시하게 띄운다. 그래야 Ctrl+C 로 중단할 때 마지막 안내(노드가 바뀌었을 수 있음)가 화면과 LOG 에 남는다.
+trap '' INT QUIT
+exec > >(tee >(sed -u -E 's/\x1b\[[0-9;?]*[A-Za-z]//g' >>"$LOGFILE")) 2>&1
+
+# 비밀이 들어갈 수 있는 임시 파일(설정 복사본 등)은 모두 이 폴더 안에만 만들고 끝날 때 지운다 (권한 700)
+TMPD=$(mktemp -d) || { err "[X] 임시 폴더를 만들 수 없습니다"; exit 1; }
+chmod 700 "$TMPD"
+STAGE=prepare   # prepare -> dryrun -> apply -> check (apply 부터는 노드가 이미 바뀌었을 수 있음)
+PW=""
+ONCE=0
+cleanup() {
+	rm -rf "$TMPD"
+	sleep 0.5   # tee 가 남은 출력을 다 내보낼 시간을 조금 줌
+}
+kill_jobs() {
+	local p
+	for p in $(jobs -p 2>/dev/null); do
+		kill -TERM -- "-$p" 2>/dev/null
+		kill -TERM "$p" 2>/dev/null
+	done
+}
+on_signal() {
+	trap - INT TERM HUP QUIT
+	exec 2>/dev/null   # 중단된 작업을 bash 가 "Terminated" 로 알리는 줄을 화면과 LOG 에 남기지 않음
+	kill_jobs
+	echo
+	case $STAGE in
+	apply|check)
+		printf '%s%s%s\n' "$C_RED" "[!] $1 로 중단했습니다. 적용 도중이었으므로 일부 노드가 이미 바뀌었을 수 있습니다." "$C_RST"
+		printf '%s%s%s\n' "$C_RED" "    상태 확인: LDAPC_USER=${user} $(q "$self") -check ${TARGETS_SHOW:+-hosts $(q "$TARGETS_SHOW")}" "$C_RST"
+		printf '%s%s%s\n' "$C_RED" "    되돌리려면: LDAPC_USER=${user} $(q "$self") -rollback ${TARGETS_SHOW:+-hosts $(q "$TARGETS_SHOW")}" "$C_RST" ;;
+	*)
+		log "$1 로 중단했습니다. 노드를 바꾸기 전이었으므로 노드는 그대로입니다." ;;
+	esac
+	exit "$2"
+}
+trap cleanup EXIT
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+trap 'on_signal QUIT 131' QUIT
+
+# 화면에만 색을 입히고 다른 프로그램이 읽는 줄(NODE|, CHECK| 등)은 화면에서 뺀다 (원본은 임시 폴더에 남겨 읽음)
+AWKF="$TMPD/screen.awk"
+cat >"$AWKF" <<'AWKEOF'
+{
+	l = $0
+	c = ""
+	if (l ~ /^(NODE|NODERESULT|CHECK|CHECKSUM|SITE)[|]/) next
+	if (l ~ /^경고:/) c = yl
+	else if (l ~ /assets\.txt 에 없/) c = yl
+	else if (l ~ /^(FAIL|NORESULT|UNREACHABLE) +[0-9]+대/) c = rd
+	else if (l ~ /^ +[^ ]+ +(FAIL|NORESULT|UNREACHABLE)$/) c = rd
+	else if (l ~ /^[^ ]+ +(마운트 )?FAIL( |$)/) c = rd
+	else if (l ~ /^[^ ]+ +(마운트 )?(WARN|HOLD|보류)( |$)/) c = yl
+	else if (l ~ /^(WARN|보류) [0-9]+대:/) c = yl
+	else if (l ~ /^(설정 파일|마운트|최종 결과) / && l ~ /FAIL [1-9][0-9]*대/) c = rd
+	else if (l ~ /^(마운트|최종 결과) / && (l ~ /WARN [1-9][0-9]*대/ || l ~ /보류 [1-9][0-9]*대/)) c = yl
+	if (l ~ /^-+$/) { if (dash) next; dash = 1 } else dash = 0
+	if (c != "") print c l rs; else print l
+	fflush()
+}
+AWKEOF
+
+# run_engine <원본 출력 파일> <엔진 인자...>
+#   출력은 색을 입혀 화면과 LOG 에 보내고, 원본은 첫 인자 파일에 둔다. 종료 코드는 ERC.
+#   엔진은 별도 프로세스 그룹에서 돌려, 신호를 받으면 바로 멈출 수 있게 한다.
+run_engine() {
+	local out=$1 pid; shift
+	rm -f "$out" "$out.rc"
+	set -m
+	{ TMPDIR="$TMPD" "$ENGINE" "$@" 2>&1; echo $? >"$out.rc"; } | tee "$out" | awk -v cy="$C_CYAN" -v rd="$C_RED" -v yl="$C_YEL" -v rs="$C_RST" -f "$AWKF" &
+	pid=$!
+	set +m
+	wait "$pid"
+	ERC=$(cat "$out.rc" 2>/dev/null)
+	[[ $ERC =~ ^[0-9]+$ ]] || ERC=1
+	return 0
+}
+
+# 엔진 인자(공통). 비밀번호는 -p 를 썼을 때만, 셸 변수에만 있다가 엔진 인자로 넘어간다.
+engine_common() {
+	ENGC=(-config "$CONF_RUN" -assets "$ASSETS_FILE" -gossh "$GOSSH")
+	[[ -n $PW ]] && ENGC+=(-p "$PW")
+	return 0
+}
+
+if [[ $USE_P -eq 1 ]]; then
+	printf '%s' "SSH 비밀번호 (입력해도 보이지 않습니다): " >/dev/tty
+	IFS= read -r -s PW </dev/tty
+	echo >/dev/tty
+	if [[ -z $PW ]]; then err "[X] 비밀번호가 비어 있습니다."; exit 1; fi
+	echo "-p : 비밀번호를 입력받았습니다 (어디에도 기록하지 않음)"
+fi
+
+echo
+log "ldap_change.sh 시작  user=${user}  모드=${MODE}  엔진=${ENGINE}"
+
+###############################################################################
+# 대상 목록
+###############################################################################
+TARGET="$script_dir/${user}.txt"
+
+make_template() {
+	cat >"$TARGET" <<EOF
+# ${user} 작업 대상 목록  (ldap_change.sh 가 읽는 파일)
+#
+# 형식: 한 줄에 hostname 하나
+#   - hostname 은 conf/assets.txt(자산현황)의 hostname 과 같게 씁니다. 사이트는 거기서 찾습니다.
+#   - '#' 로 시작하는 줄과 빈 줄은 무시합니다.
+#   - 같은 hostname 을 두 번 쓰면 안 됩니다.
+#   - 새 IP 를 함께 쓰려면(VIP 대역 판단) 이 파일이 아니라 ./ldap_change.sh -hosts <파일> 을 쓰십시오.
+#
+# 예)
+# node01
+# node02
+
+EOF
+}
+
+T_HOST=(); T_IP=()
+# parse_targets <파일> <새 IP 허용 0|1> : 0=정상, 1=유효한 줄 없음, 2=형식 오류(오류 줄을 화면에 보임)
+parse_targets() {
+	local file=$1 allow_ip=$2
+	T_HOST=(); T_IP=()
+	local -A seen=()
+	local line lineno=0 nbad=0 n ip ok o h0
+	local -a flds
+	while IFS= read -r line || [[ -n $line ]]; do
+		lineno=$((lineno + 1))
+		line=${line%$'\r'}
+		line="${line#"${line%%[![:space:]]*}"}"
+		line="${line%"${line##*[![:space:]]}"}"
+		[[ -z $line || $line == \#* ]] && continue
+		read -r -a flds <<<"$line"
+		n=${#flds[@]}
+		h0=${flds[0]}
+		if [[ $n -ge 2 && $allow_ip -eq 0 ]]; then
+			err "  ${lineno}행: '${line}'  -> 둘째 칸이 있습니다. ${user}.txt 에는 hostname 만 씁니다."
+			err "          새 IP 를 함께 쓰려면 -hosts <파일> 을 쓰십시오 (./ldap_change.sh -h hosts)"
+			nbad=$((nbad + 1)); continue
+		fi
+		if [[ $n -gt 2 ]]; then
+			err "  ${lineno}행: '${line}'  -> \"hostname\" 또는 \"hostname 새IP\" 형식이 아닙니다 (칸 ${n}개)"
+			nbad=$((nbad + 1)); continue
+		fi
+		if [[ ! $h0 =~ ^[A-Za-z0-9._-]+$ ]]; then
+			err "  ${lineno}행: '${line}'  -> hostname 이 올바르지 않습니다"
+			nbad=$((nbad + 1)); continue
+		fi
+		ip="-"
+		if [[ $n -eq 2 ]]; then
+			ip=${flds[1]}; ok=1
+			if [[ $ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+				for o in "${BASH_REMATCH[@]:1}"; do ((10#$o > 255)) && ok=0; done
+			else
+				ok=0
+			fi
+			if [[ $ok -ne 1 ]]; then
+				err "  ${lineno}행: '${line}'  -> 유효한 IPv4 가 아닙니다: ${ip}"
+				nbad=$((nbad + 1)); continue
+			fi
+		fi
+		if [[ -n ${seen[$h0]:-} ]]; then
+			err "  ${lineno}행: '${line}'  -> hostname '${h0}' 이 중복됩니다 (${seen[$h0]}행과 같음)"
+			nbad=$((nbad + 1)); continue
+		fi
+		seen[$h0]=$lineno
+		T_HOST+=("$h0"); T_IP+=("$ip")
+	done <"$file"
+	[[ $nbad -gt 0 ]] && return 2
+	[[ ${#T_HOST[@]} -eq 0 ]] && return 1
+	return 0
+}
+
+# write_hostfile <경로> <새 IP 포함 0|1> : T_HOST/T_IP 를 한 줄에 하나로 쓴다 (권한 600)
+write_hostfile() {
+	local f=$1 withip=$2 i
+	: >"$f" && chmod 600 "$f" || return 1
+	for i in "${!T_HOST[@]}"; do
+		if [[ $withip -eq 1 && ${T_IP[$i]} != "-" ]]; then
+			printf '%s %s\n' "${T_HOST[$i]}" "${T_IP[$i]}" >>"$f"
+		else
+			printf '%s\n' "${T_HOST[$i]}" >>"$f"
+		fi
+	done
+}
+
+HOSTS_NEWIP=0   # 대상에 새 IP 가 하나라도 있으면 1
+SRC_LABEL=""    # 요약에 보일 대상 파일
+HOSTS_NAMES=""  # gossh -w 에 쓸 hostname 만 있는 파일(절대경로)
+TARGETS_SHOW="" # -check 때 -hosts 로 다시 쓸 파일(절대경로). -hosts 로 실행했을 때만
+RUN_DIR=""
+if [[ -n $HOSTS_ARG ]]; then
+	parse_targets "$HOSTS_ARG" 1
+	rc=$?
+	if [[ $rc -eq 2 ]]; then
+		err "[X] -hosts 파일에 형식 오류가 있습니다: $HOSTS_ARG  (한 줄에 \"hostname\" 또는 \"hostname 새IP\")"
+		err "    위 줄을 고친 뒤 다시 실행하십시오. 노드는 바꾸지 않았습니다."
+		exit 1
+	elif [[ $rc -eq 1 ]]; then
+		err "[X] -hosts 파일에 유효한 대상 줄이 없습니다: $HOSTS_ARG"
+		exit 1
+	fi
+	for ip in "${T_IP[@]}"; do [[ $ip != "-" ]] && HOSTS_NEWIP=1; done
+	SRC_LABEL="$HOSTS_ARG"
+	if [[ $MODE == apply ]]; then
+		# 실행마다 따로 폴더를 만든다 (같은 초에 두 번 실행해도 이름이 겹치지 않음). 기존 ${user}.txt 는 건드리지 않는다.
+		mkdir -p "$script_dir/work" && chmod 700 "$script_dir/work" || { err "[X] work 폴더를 만들 수 없습니다"; exit 1; }
+		tag=""; [[ -n ${LDAPC_FROM_IP:-} ]] && tag="_ip"
+		RUN_DIR=$(mktemp -d "$script_dir/work/${user}${tag}_$(date +%Y%m%d_%H%M%S).XXXXXX") || { err "[X] 실행 폴더를 만들 수 없습니다"; exit 1; }
+		chmod 700 "$RUN_DIR"
+		write_hostfile "$RUN_DIR/${user}.txt" 0 && write_hostfile "$RUN_DIR/targets.txt" 1 || { err "[X] 실행 폴더에 대상 파일을 쓸 수 없습니다"; exit 1; }
+		HOSTS_NAMES="$RUN_DIR/${user}.txt"
+		TARGETS_SHOW="$RUN_DIR/targets.txt"
+		if [[ -n ${LDAPC_FROM_IP:-} ]]; then SRC_LABEL="$TARGETS_SHOW (IP 변경 툴이 넘긴 OK 노드)"; else SRC_LABEL="$TARGETS_SHOW (원본: $HOSTS_ARG)"; fi
+		[[ -n ${LDAPC_LINK_OUT:-} ]] && printf 'targets=%s\n' "$TARGETS_SHOW" >"$LDAPC_LINK_OUT" 2>/dev/null
+	else
+		TARGETS_SHOW="$HOSTS_ARG"
+	fi
+else
+	if [[ ! -f $TARGET ]]; then
+		make_template
+		warn "[!] ${user}.txt 가 없어 양식을 만들었습니다: $TARGET"
+		warn "    파일을 열어 hostname 을 한 줄에 하나씩 작성한 뒤 다시 실행하십시오. (작성 후 다시 실행)"
+		exit 1
+	fi
+	parse_targets "$TARGET" 0
+	rc=$?
+	if [[ $rc -eq 2 ]]; then
+		err "[X] ${user}.txt 에 형식 오류가 있습니다. 위 줄을 고친 뒤 다시 실행하십시오. 노드는 바꾸지 않았습니다."
+		exit 1
+	elif [[ $rc -eq 1 ]]; then
+		warn "[!] ${user}.txt 에 유효한 대상 줄이 없습니다. hostname 을 작성한 뒤 다시 실행하십시오. (작성 후 다시 실행)"
+		exit 1
+	fi
+	SRC_LABEL="$TARGET"
+	HOSTS_NAMES="$TARGET"
+fi
+# 엔진에 넘길 대상 파일은 실행 중에 바뀌지 않도록 임시 폴더에 복사해 쓴다
+HF_RUN="$TMPD/hosts.txt"
+write_hostfile "$HF_RUN" 1 || { err "[X] 임시 대상 파일을 쓸 수 없습니다"; exit 1; }
+
+echo
+log "대상 목록: ${SRC_LABEL}  (${#T_HOST[@]}대)"
+printf '  %-6s %-28s %s\n' "번호" "hostname" "새 IP"
+for i in "${!T_HOST[@]}"; do
+	printf '  %-6s %-28s %s\n' "$((i + 1))" "${T_HOST[$i]}" "${T_IP[$i]}"
+done
+echo
+
+###############################################################################
+# 설정 파일 복사본, 인프라 선택, 수동 입력
+###############################################################################
+# 이번 실행의 모든 단계(dry-run, 적용, 체크)는 같은 내용의 설정을 써야 하므로, 설정 파일을 권한 600 으로 복사해
+# 두고 그 복사본만 쓴다 (다른 실행이 수동 입력으로 설정 파일을 바꿔도 이번 실행은 영향받지 않음).
+CONF_RUN="$TMPD/ldap_config.conf"
+cp "$CONF_FILE" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 설정 파일을 읽을 수 없습니다: $CONF_FILE"; exit 1; }
+
+# 양식 블록(@template ~ @end) 안의 내용은 설정으로 읽지 않는다.
+list_infras() {
+	awk '
+		{ t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t\r]+$/, "", t) }
+		t ~ /^@template([ \t]|$)/ { inside = 1; next }
+		inside { if (t == "@end") inside = 0; next }
+		{ print }
+	' "$CONF_RUN" | sed -n 's/^[[:space:]]*infra\.\([^.]*\)\..*$/\1/p' | sort -u
+}
+
+# 수동 입력(엔진 -manual-input): 종료 코드와 결과 파일의 status 가 서로 맞을 때만 이어서 진행한다.
+manual_input() {
+	local d res rc line st="" inf="" cfg="" n=0 bad=0 mpid
+	d=$(mktemp -d "$TMPD/manual.XXXXXX") && chmod 700 "$d" || { err "[X] 수동 입력용 임시 폴더를 만들 수 없습니다"; exit 1; }
+	res="$d/result"
+	echo
+	log "수동 입력 화면을 시작합니다 (화면은 터미널에만 나오며 LOG 에는 남지 않습니다)"
+	if [[ $MODE == check ]]; then
+		echo "  참고: 마지막 확인 화면에서 '저장' 을 고르면 설정 파일에 새 인프라가 추가됩니다."
+		echo "        저장하지 않고(이번만 사용) 체크한 값은 다음 -check 때 같은 값을 다시 입력해야 합니다."
+	fi
+	"$ENGINE" -manual-input -config "$CONF_FILE" -manual-out "$res" &
+	mpid=$!
+	wait "$mpid"
+	rc=$?
+	if [[ -f $res && ! -L $res ]]; then
+		while IFS= read -r line; do
+			n=$((n + 1))
+			case $line in
+				status=*) st=${line#status=} ;;
+				infra=*) inf=${line#infra=} ;;
+				config=*) cfg=${line#config=} ;;
+				*) bad=1 ;;
+			esac
+		done <"$res"
+		[[ $n -eq 3 ]] || bad=1
+	else
+		bad=1
+	fi
+	if [[ $rc -eq 11 && $st == cancelled && $bad -eq 0 ]]; then
+		rm -rf "$d"
+		warn "[!] 수동 입력을 취소했습니다. 인프라 선택으로 돌아갑니다."
+		return 1
+	fi
+	if [[ $bad -eq 0 && $rc -eq 0 && $st == saved && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$CONF_FILE")" ]]; then
+		cp "$CONF_FILE" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 저장된 설정 파일을 읽을 수 없습니다"; exit 1; }
+		INFRA=$inf
+		echo "수동 입력한 인프라 '${INFRA}' 를 설정 파일에 저장했습니다."
+	elif [[ $bad -eq 0 && $rc -eq 10 && $st == once && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$d/ldap_config.once.conf")" ]]; then
+		cp "$cfg" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 이번만 쓰는 설정을 읽을 수 없습니다"; exit 1; }
+		INFRA=$inf
+		ONCE=1
+		echo "수동 입력한 인프라 '${INFRA}' 를 이번만 사용합니다 (설정 파일에는 저장하지 않았습니다)."
+	else
+		err "[X] 수동 입력 결과를 믿을 수 없어 중단합니다: 종료 코드 ${rc}, status='${st}', infra='${inf}'. 노드는 바꾸지 않았습니다."
+		exit 1
+	fi
+	rm -rf "$d"
+	if ! list_infras | grep -qx -- "$INFRA"; then
+		err "[X] 수동 입력한 인프라 '${INFRA}' 를 설정에서 찾을 수 없어 중단합니다. 노드는 바꾸지 않았습니다."
+		exit 1
+	fi
+	return 0
+}
+
+INFRA=""
+choose_infra() {
+	local -a names=()
+	local name n manual
+	while true; do
+		names=()
+		while IFS= read -r name; do [[ -n $name ]] && names+=("$name"); done < <(list_infras)
+		echo "=== 대상 인프라 선택 ==="
+		n=0
+		for name in "${names[@]}"; do
+			n=$((n + 1))
+			echo "  ${n}) ${name}"
+		done
+		manual=$((n + 1))
+		echo "  ${manual}) 수동 입력 (새 인프라를 입력 화면에서 만들기)"
+		ask_line "선택 (번호): " || die_eof
+		if [[ ! $ANSWER =~ ^[0-9]+$ ]] || ((10#$ANSWER < 1 || 10#$ANSWER > manual)); then
+			warn "[!] 1~${manual} 사이의 번호를 입력하십시오."
+			continue
+		fi
+		if [[ $((10#$ANSWER)) -eq $manual ]]; then
+			manual_input && return 0
+			continue
+		fi
+		INFRA=${names[$((10#$ANSWER - 1))]}
+		return 0
+	done
+}
+
+# Y/N 질문: 기본값이 없어 Enter 만 누르거나 잘못 답하면 다시 묻는다. Y 면 0, N 이면 1.
+ask_yn_strict() {
+	while true; do
+		ask_line "$1" || die_eof
+		case $ANSWER in
+			y|Y|yes|YES|Yes) return 0 ;;
+			n|N|no|NO|No) return 1 ;;
+		esac
+		warn "[!] Y 또는 N 으로 답하십시오 (Enter 만으로는 진행하지 않습니다)."
+	done
+}
+# y/N 확인: Enter 는 N
+ask_yn() {
+	ask_line "$1" || die_eof
+	[[ $ANSWER == y || $ANSWER == Y || $ANSWER == yes || $ANSWER == YES ]]
+}
+
+# 재시작 질문 (apply 와 rollback). IP 연계 실행이면 먼저 경고한다.
+RESTART=N
+ask_restart() {
+	if [[ -n ${LDAPC_FROM_IP:-} ]]; then
+		warn "[!] IP 변경 연계 실행입니다. 노드는 아직 기존 IP 로 동작 중이고 새 IP 는 재부팅 때 적용됩니다."
+		warn "    지금 서비스를 재시작하면 기존 네트워크에서 새 LDAP/DNS/NTP 서버에 연결하지 못해"
+		warn "    인증과 autofs 가 멈출 수 있습니다. 재부팅 전에는 보통 N(재시작 안 함)을 고르십시오."
+	fi
+	if ask_yn_strict "서비스(autofs, sssd 또는 nslcd, chronyd 또는 ntpd)를 재시작할까요? (Y/N): "; then RESTART=Y; else RESTART=N; fi
+}
+
+# 엔진 원본 출력에서 필요한 부분을 뽑는 함수들 (NODE|, SITE|, NODERESULT| 줄)
+nodes_table() {   # $1=원본 출력
+	awk -F'|' -v yl="$C_YEL" -v rd="$C_RED" -v rs="$C_RST" '
+	function val(x) { sub(/^[a-z_]+=/, "", x); return x }
+	/^NODE[|]/ {
+		h = $2; site = val($3); src = val($4); ip = val($5); ips = val($6); vip = val($7)
+		note = ""; c = ""
+		if (src == "default") { note = "  <- 자산현황에 없어 기본 사이트 적용"; c = yl }
+		else if (src == "bm") note = "  (ev 를 뗀 물리 서버 이름으로 찾음)"
+		if (vip == "none") { note = "  <- IP 를 확인하지 못해 바꾸지 않음"; c = rd }
+		ipinfo = ip
+		if (ips == "file") ipinfo = ip " (대상 파일의 새 IP)"
+		else if (ips == "probe") ipinfo = ip " (접속에 쓴 노드 IP)"
+		else if (ips == "none") ipinfo = "-"
+		vtxt = (vip == "default") ? "기본 DNS/NTP" : (vip == "none" ? "-" : "VIP " vip)
+		printf "%s  %-22s %-8s IP %-34s %s%s%s\n", c, h, site, ipinfo, vtxt, note, (c != "" ? rs : "")
+	}' "$1"
+}
+sites_table() {   # $1=원본 출력
+	awk -F'|' '
+	function val(x) { sub(/^[a-z_]+=/, "", x); return x }
+	/^NODE[|]/ { s = val($3); cnt[s]++; if (val($4) == "default") dflt[s]++ }
+	/^SITE[|]/ { n++; name[n] = $2; ord[n] = val($3); uris[n] = val($4); stor[n] = val($5); mp[n] = val($6); wa[n] = val($7) }
+	END {
+		for (i = 1; i <= n; i++) {
+			s = name[i]
+			printf "  %-8s %d대%s\n", s, cnt[s], (dflt[s] > 0 ? " (기본 사이트 적용 " dflt[s] "대)" : "")
+			printf "           URI 순서 : %s  ->  %s\n", ord[i], uris[i]
+			printf "           appl     : storage=%s  /appl=%s  /wappl=%s\n", stor[i], mp[i], wa[i]
+		}
+	}' "$1"
+}
+template_lines() {   # $1=원본 출력
+	awk '/^양식으로 전체를 바꾸는 파일/ { on = 1; next } on && /^  \// { print; next } { on = 0 }' "$1"
+}
+status_hosts() {   # $1=원본 출력, $2=정규식(상태): 그 상태인 호스트를 한 줄에 하나로
+	awk -F'|' -v re="$2" '/^NODERESULT[|]/ { st = $3; sub(/^status=/, "", st); if (st ~ re) print $2 }' "$1"
+}
+status_count() {   # $1=원본 출력, $2=상태
+	awk -F'|' -v want="$2" '/^NODERESULT[|]/ { st = $3; sub(/^status=/, "", st); if (st == want) n++ } END { print n + 0 }' "$1"
+}
+
+# 옛 호스트에 새 IP 가 있으면 유지한 채, 이름이 $1 파일에 있는 호스트만 남긴 대상 파일을 $2 에 만든다
+subset_hostfile() {
+	awk 'NR == FNR { ok[$1] = 1; next } ($1 in ok)' "$1" "$HF_RUN" >"$2" && chmod 600 "$2"
+}
+
+###############################################################################
+# 결과 안내 (공통 함수)
+###############################################################################
+# 이동 후 안내: 절대경로와 복사해서 그대로 실행되는 따옴표로 보여 준다
+print_move_notes() {
+	local gs=$GOSSH names
+	[[ $gs == */* ]] && gs=$(readlink -f "$gs")
+	names=$HOSTS_NAMES
+	echo
+	log "auto.appl 이동 후 할 일"
+	echo "/etc/auto.appl 이 /root 로 이동되었습니다."
+	echo "네트워크 작업이 끝난 뒤 실행하십시오:"
+	echo "  $(q "$gs") -w $(q "$names") \"bash /root/mv_appl.sh\""
+	[[ $USE_P -eq 1 ]] && echo "  (비밀번호로 접속하는 노드는 gossh 에 -p 를 붙이십시오. 이 스크립트는 비밀번호를 기록하지 않았습니다.)"
+	echo "원복이 끝나면 /appl 마운트까지 확인하십시오. auto.appl 위치는 /etc/auto.appl 을 선택합니다:"
+	echo "  $(check_cmd)"
+	echo "적용에 실패한 노드에는 /root/mv_appl.sh 가 없을 수 있습니다 (위 gossh 가 그 노드에서 오류를 냄)."
+	echo "새 IP 로 재부팅한 뒤에는 대상 파일의 hostname 이 새 IP 로 연결되는지(/etc/hosts 또는 DNS)를 먼저 확인하십시오."
+}
+check_cmd() {
+	local c="LDAPC_USER=${user} $(q "$self") -check"
+	[[ -n $TARGETS_SHOW ]] && c+=" -hosts $(q "$TARGETS_SHOW")"
+	[[ $USE_P -eq 1 ]] && c+=" -p"
+	printf '%s' "$c"
+}
+print_once_note() {
+	[[ $ONCE -eq 1 ]] || return 0
+	echo
+	warn "[!] 인프라 '${INFRA}' 는 저장하지 않고 이번만 사용했습니다. 나중에 -check 로 확인하려면 수동 입력으로 같은 값을 다시 입력해야 합니다."
+}
+print_hostlist() { local h; for h in "$@"; do echo "    $h"; done; }
+
+###############################################################################
+# 모드별 실행
+###############################################################################
+FINAL=0
+NEWIP_TXT=""; [[ $HOSTS_NEWIP -eq 1 ]] && NEWIP_TXT=", 새 IP 포함"
+
+if [[ $MODE == rollback ]]; then
+	warn "[!] 위 ${#T_HOST[@]}대를 각 노드의 가장 최근 백업으로 되돌립니다 (설정 파일만 복원, 대기 중인 auto.appl 이동 파일도 치웁니다)."
+	ask_restart
+	RB_OPT=()
+	[[ $RESTART == N ]] && RB_OPT=(-no-restart)
+	engine_common
+	STAGE=dryrun
+	log "되돌리기 dry-run (파일은 바꾸지 않음)"
+	run_engine "$TMPD/rb_dry.out" "${ENGC[@]}" -host-file "$HF_RUN" -rollback "${RB_OPT[@]}" -dry-run
+	if [[ $ERC -eq 1 ]]; then err "[X] 되돌리기를 시작하지 못했습니다. 노드는 바꾸지 않았습니다."; exit 1; fi
+	echo
+	ask_yn "되돌릴까요? (y/N): " || { echo "취소"; log "취소했으므로 노드에 아무것도 바꾸지 않았습니다."; exit 0; }
+	STAGE=apply
+	log "되돌리기 실행"
+	run_engine "$TMPD/rb.out" "${ENGC[@]}" -host-file "$HF_RUN" -rollback "${RB_OPT[@]}"
+	STAGE=prepare
+	if [[ $ERC -eq 0 ]]; then
+		log "되돌리기 종료: 모두 성공"
+	elif [[ $ERC -eq 2 ]]; then
+		err "[!] 일부 노드의 되돌리기가 실패했습니다 (위 FAIL 노드 확인)."; FINAL=3
+	else
+		err "[X] 되돌리기 중 오류 (종료 코드 ${ERC})."; FINAL=1
+	fi
+	if [[ $RESTART == N ]]; then echo "서비스는 재시작하지 않았습니다. 되돌린 설정은 서비스를 재시작해야 반영됩니다."; fi
+	echo "되돌린 뒤 확인하려면 $(check_cmd) 를 쓰십시오 (되돌린 값은 이전 인프라의 값이므로 그 인프라를 고르십시오)."
+	exit "$FINAL"
+fi
+
+choose_infra
+echo
+log "선택한 인프라: ${INFRA}"
+
+if [[ $MODE == check ]]; then
+	echo
+	echo "=== 체크할 auto.appl 위치 ==="
+	echo "  1) /etc/auto.appl   (재시작했거나 mv_appl.sh 로 원복한 뒤: /appl 마운트까지 확인)"
+	echo "  2) /root/auto.appl  (이동만 하고 mv_appl.sh 실행 전: 파일만 확인하고 마운트는 보류)"
+	while true; do
+		ask_line "선택 (1 또는 2): " || die_eof
+		case $ANSWER in 1) CHECK_APPL=etc; break ;; 2) CHECK_APPL=root; break ;; esac
+		warn "[!] 1 또는 2 를 입력하십시오."
+	done
+	engine_common
+	STAGE=check
+	log "체크 실행: 인프라 ${INFRA}, auto.appl ${CHECK_APPL}"
+	run_engine "$TMPD/check.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$HF_RUN" -check -check-script "$CHECK_SCRIPT" -appl-file "$CHECK_APPL" -show-nodes
+	STAGE=prepare
+	case $ERC in
+		0) log "체크 종료: FAIL 없음 (WARN 이나 보류가 있으면 위 안내를 확인하십시오)" ;;
+		2) err "[!] 체크에서 FAIL 이 있습니다 (위 노드 확인)."; FINAL=3 ;;
+		*) err "[X] 체크를 하지 못했습니다 (종료 코드 ${ERC})."; FINAL=1 ;;
+	esac
+	print_once_note
+	exit "$FINAL"
+fi
+
+# ---- apply ----
+ask_restart
+if [[ $RESTART == Y ]]; then
+	APPL_MODE=inplace; ENG_RESTART=(-restart); CHECK_APPL=etc; NO_RESTART_CHECK=0
+	APPL_TXT="/etc/auto.appl 에 바로 적용"
+	RESTART_TXT="함 (적용이 성공한 노드)"
+elif ask_yn_strict "재시작하지 않으므로 새 auto.appl 을 /root/auto.appl 로 옮겨 두고 나중에 mv_appl.sh 로 적용할까요? (Y/N): "; then
+	APPL_MODE=move; ENG_RESTART=(); CHECK_APPL=root; NO_RESTART_CHECK=0
+	APPL_TXT="/root/auto.appl 로 이동 (원복과 재시작은 나중에 /root/mv_appl.sh)"
+	RESTART_TXT="안 함 (mv_appl.sh 를 실행할 때 재시작)"
+else
+	APPL_MODE=inplace; ENG_RESTART=(); CHECK_APPL=etc; NO_RESTART_CHECK=1
+	APPL_TXT="/etc/auto.appl 에 바로 적용 (서비스에는 재시작 전까지 반영되지 않음)"
+	RESTART_TXT="안 함"
+fi
+
+engine_common
+STAGE=dryrun
+echo
+log "dry-run: 무엇이 바뀔지 먼저 확인합니다 (노드의 파일은 바꾸지 않습니다)"
+run_engine "$TMPD/dry.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$HF_RUN" -appl-mode "$APPL_MODE" "${ENG_RESTART[@]}" -dry-run -show-nodes -show-sites
+DRY_RC=$ERC
+if [[ $DRY_RC -ne 0 && $DRY_RC -ne 2 ]]; then
+	err "[X] dry-run 이 설정 또는 옵션 오류로 중단됐습니다 (종료 코드 ${DRY_RC}). 위 메시지를 확인하십시오. 노드는 바꾸지 않았습니다."
+	exit 1
+fi
+
+D_OK=$(status_count "$TMPD/dry.out" OK); D_NC=$(status_count "$TMPD/dry.out" NOCHANGE)
+mapfile -t D_BAD < <(status_hosts "$TMPD/dry.out" 'FAIL|NORESULT|UNREACHABLE')
+echo
+echo "=============================== 적용 요약 ==============================="
+echo " 계정          : ${user}"
+echo " 대상          : ${SRC_LABEL}  (${#T_HOST[@]}대${NEWIP_TXT})"
+if [[ $ONCE -eq 1 ]]; then
+	echo " 인프라        : ${INFRA}  (수동 입력, 이번만 사용 - 설정 파일에 저장하지 않음)"
+else
+	echo " 인프라        : ${INFRA}  (설정: ${CONF_FILE})"
+fi
+echo " 서비스 재시작 : ${RESTART_TXT}"
+echo " auto.appl     : ${APPL_TXT}"
+echo " 사이트별 (노드 수, URI 순서와 최종 URI, appl 값)"
+sites_table "$TMPD/dry.out"
+echo " 노드별 사이트와 IP (VIP 대역 판단)"
+nodes_table "$TMPD/dry.out"
+tl=$(template_lines "$TMPD/dry.out")
+if [[ -n $tl ]]; then
+	echo " 양식으로 전체를 바꾸는 파일"
+	printf '%s\n' "$tl"
+else
+	echo " 양식          : 사용 안 함 (기본 방식)"
+fi
+echo " dry-run 결과  : OK ${D_OK}대, 변경 없음 ${D_NC}대, 실패 ${#D_BAD[@]}대"
+echo "========================================================================="
+if [[ ${#D_BAD[@]} -gt 0 ]]; then
+	err "[!] dry-run 에서 실패한 노드가 있습니다 (자세한 이유는 위 dry-run 출력):"
+	for h in "${D_BAD[@]}"; do err "    $h"; done
+	warn "    계속 적용하면 이 노드들은 바뀌지 않거나 다시 실패할 수 있습니다. 진행 여부를 선택하십시오."
+fi
+if ! ask_yn "위 내용으로 실제 적용할까요? (y/N): "; then
+	echo "취소"
+	log "취소했으므로 노드에 아무것도 바꾸지 않았습니다."
+	print_once_note
+	exit 0
+fi
+
+STAGE=apply
+echo
+log "적용 실행"
+run_engine "$TMPD/apply.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$HF_RUN" -appl-mode "$APPL_MODE" "${ENG_RESTART[@]}" -show-nodes
+APPLY_RC=$ERC
+if [[ $APPLY_RC -ne 0 && $APPLY_RC -ne 2 ]]; then
+	STAGE=prepare
+	err "[X] 적용이 설정 또는 옵션 오류로 중단됐습니다 (종료 코드 ${APPLY_RC}). 위 메시지를 확인하십시오."
+	err "    엔진이 한 대도 바꾸지 않고 멈췄다면 노드는 그대로입니다. 확실하지 않으면 -check 로 확인하십시오."
+	exit 1
+fi
+status_hosts "$TMPD/apply.out" '^(OK|NOCHANGE)$' >"$TMPD/ok.list"
+mapfile -t A_BAD < <(status_hosts "$TMPD/apply.out" 'FAIL|NORESULT|UNREACHABLE')
+A_OKN=$(wc -l <"$TMPD/ok.list" | tr -d ' ')
+# 결과 줄(NODERESULT)이 없는 대상도 실패로 본다. 엔진이 실패로 끝났거나 성공이 확인되지 않은 대상이 있으면 성공으로 끝내지 않는다.
+while IFS= read -r h; do
+	A_BAD+=("$h (결과 없음)")
+done < <(printf '%s\n' "${T_HOST[@]}" | awk -F'|' 'FILENAME != "-" { if ($1 == "NODERESULT") seen[$2] = 1; next } !($1 in seen)' "$TMPD/apply.out" -)
+[[ ${#A_BAD[@]} -gt 0 || $APPLY_RC -ne 0 || $A_OKN -ne ${#T_HOST[@]} ]] && FINAL=3
+
+echo
+echo "=============================== 적용 결과 ==============================="
+echo " 적용 성공 ${A_OKN}대 (OK $(status_count "$TMPD/apply.out" OK), 변경 없음 $(status_count "$TMPD/apply.out" NOCHANGE)), 실패 ${#A_BAD[@]}대"
+if [[ ${#A_BAD[@]} -gt 0 ]]; then
+	err " 적용에 실패한 노드 (체크하지 않음, 이 노드들은 설정이 바뀌지 않았거나 일부만 바뀌었을 수 있습니다):"
+	for h in "${A_BAD[@]}"; do err "    $h"; done
+fi
+echo "========================================================================="
+
+if [[ $A_OKN -gt 0 ]]; then
+	subset_hostfile "$TMPD/ok.list" "$TMPD/chk_hosts.txt" || { err "[X] 체크용 대상 파일을 만들 수 없습니다"; FINAL=1; }
+	STAGE=check
+	echo
+	log "적용에 성공한 ${A_OKN}대만 체크합니다 (auto.appl 기준: ${CHECK_APPL})"
+	CHK_OPT=()
+	[[ $NO_RESTART_CHECK -eq 1 ]] && CHK_OPT=(-applied-no-restart)
+	run_engine "$TMPD/check.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$TMPD/chk_hosts.txt" -check -check-script "$CHECK_SCRIPT" -appl-file "$CHECK_APPL" "${CHK_OPT[@]}" -show-nodes
+	case $ERC in
+		0) ;;
+		2) err "[!] 체크에서 FAIL 이 있습니다 (위 노드 확인)."; FINAL=3 ;;
+		*) err "[X] 체크를 하지 못했습니다 (종료 코드 ${ERC}). 적용은 이미 끝났으므로 -check 로 다시 확인하십시오."; FINAL=3 ;;
+	esac
+else
+	err "[!] 적용에 성공한 노드가 없어 체크하지 않았습니다."
+	FINAL=3
+fi
+STAGE=prepare
+
+###############################################################################
+# 다음 할 일
+###############################################################################
+if [[ $APPL_MODE == move ]]; then
+	[[ $A_OKN -gt 0 ]] && print_move_notes
+elif [[ $NO_RESTART_CHECK -eq 1 && $A_OKN -gt 0 ]]; then
+	echo
+	warn "[!] 서비스를 재시작하지 않았습니다. 설정은 재시작(또는 재부팅) 뒤에 반영됩니다."
+	echo "    재시작한 뒤 /appl 마운트까지 확인하십시오: $(check_cmd)   (auto.appl 위치는 /etc/auto.appl)"
+fi
+if [[ $FINAL -ne 0 && $A_OKN -gt 0 ]]; then
+	echo
+	echo "되돌리려면: LDAPC_USER=${user} $(q "$self") -rollback${TARGETS_SHOW:+ -hosts $(q "$TARGETS_SHOW")}"
+fi
+print_once_note
+if [[ $FINAL -ne 0 ]]; then
+	err "[!] 일부 노드가 실패했습니다. 종료 코드 ${FINAL}"
+else
+	log "모두 끝났습니다. 대상 서버 중 몇 대에 직접 접속해 설정이 반영됐는지 눈으로 확인하십시오 (실제 LDAP 로그인은 확인하지 않았습니다)."
+fi
+exit "$FINAL"

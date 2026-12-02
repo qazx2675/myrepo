@@ -17,6 +17,9 @@
 - [ ] `conf/ldap_config.conf` / `conf/assets.txt` 실물(bindpw 포함)이 커밋에 들어가지 않았는지 확인
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 옵션 표 갱신 필요 여부 확인
+- [ ] `ldap_change.sh` 를 고쳤다면: `bash -n ldap_change.sh`, `bash test_change.sh`(전체), 도움말(`-h` 모든 옵션·주제)의 설명과 예시 출력이 실제와 같은지, `bash test_link_ssh.sh`(podman 이 있는 장비)
+- [ ] `ldap_change.sh` 가 비밀번호(bindpw, SSH 비밀번호)를 LOG, 화면, 임시 파일, 인자, 환경변수에 남기지 않는지 (`test_change.sh` 마지막의 검색이 0건)
+- [ ] `ip_change.sh` 연계(`ldap_change_tool`)를 건드렸다면 두 툴의 연계 시험(`test_change.sh link_*`)과 `../ip_change` 문서도 같이 고쳤는지
 
 - [ ] `-host-file` 을 쓸 때 site 판정이 **항상** `-assets`(자산현황)에서 이뤄지는지, 호스트 목록 파일에 site 정보가 새어 들어가지 않는지 확인
 - [ ] `update.sh` 로 갱신해도 `conf/ldap_config.conf`, `conf/assets.txt` 실제 값이 바뀌지 않는지 확인

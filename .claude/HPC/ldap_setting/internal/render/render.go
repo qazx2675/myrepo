@@ -6,6 +6,7 @@ package render
 
 import (
 	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -15,20 +16,26 @@ import (
 //go:embed lib_common.sh
 var libCommon string
 
+//go:embed restart_lib.sh
+var restartLib string
+
+//go:embed mv_appl_body.sh
+var mvApplBody string
+
 //go:embed apply_body.sh
 var applyBody string
 
 //go:embed rollback_body.sh
 var rollbackBody string
 
-// noRestartLib 는 -no-restart 일 때만 lib_common.sh 바로 뒤에 붙습니다.
+// noRestartLib 는 -no-restart 일 때만 restart_lib.sh 바로 뒤에 붙습니다.
 //
-// lib_common.sh 를 고치면 플래그를 안 줘도 생성 스크립트가 바뀌므로, 그 파일은
+// 재시작 코드를 고치면 플래그를 안 줘도 생성 스크립트가 바뀌므로, 그 파일은
 // 그대로 두고 restart_svc 와 sss_cache 만 덮어씁니다. 재시작 표(restart_for_changed)는
 // lib_common.sh 한 곳에 그대로 남고, 표가 고른 서비스가 SKIP-RESTART 로 기록됩니다.
 const noRestartLib = `###############################################################################
 # NO_RESTART=1 (-no-restart) : 서비스를 재시작하지 않습니다 (sss_cache -E 도 생략).
-# lib_common.sh 의 restart_svc 를 덮어씁니다. 재시작 표는 lib_common.sh 그대로입니다.
+# restart_lib.sh 의 restart_svc 를 덮어씁니다. 재시작 표는 lib_common.sh 그대로입니다.
 ###############################################################################
 
 restart_svc()
@@ -40,9 +47,36 @@ restart_svc()
 sss_cache() { :; }
 `
 
+// ApplMode 는 새 auto.appl 을 어디에 두는지입니다.
+type ApplMode string
+
+const (
+	// ApplLegacy 는 기존 방식입니다(/etc/auto.appl.bak 에 대기, /root/auto_appl_restore.sh 로 원복).
+	ApplLegacy ApplMode = "legacy"
+	// ApplInplace 는 /etc/auto.appl 에 바로 적용합니다.
+	ApplInplace ApplMode = "inplace"
+	// ApplMove 는 /root/auto.appl 에 두고, /root/mv_appl.sh 로 원복과 재시작을 합니다.
+	ApplMove ApplMode = "move"
+)
+
 // ApplyScript 는 (인프라, 사이트) 조합 하나에 대한 apply 스크립트 전문을 만듭니다.
 // noRestart 면 헤더에 NO_RESTART=1 을 넣고 서비스 재시작을 막습니다(false 면 종전과 같은 바이트).
+// auto.appl 은 기존 방식으로 처리합니다.
 func ApplyScript(in config.Infra, s4 config.S4Rule, site string, noRestart bool) (string, error) {
+	return ApplyScriptMode(in, s4, site, noRestart, ApplLegacy, false)
+}
+
+// ApplyScriptMode 는 ApplyScript 에 auto.appl 처리 방식과 재시작 여부를 더한 것입니다.
+// 재시작은 /etc/auto.appl 에 바로 적용할 때(ApplInplace)만 할 수 있습니다.
+func ApplyScriptMode(in config.Infra, s4 config.S4Rule, site string, noRestart bool, mode ApplMode, restart bool) (string, error) {
+	switch mode {
+	case ApplLegacy, ApplInplace, ApplMove:
+	default:
+		return "", fmt.Errorf("알 수 없는 auto.appl 처리 방식: %q", mode)
+	}
+	if restart && (mode != ApplInplace || noRestart) {
+		return "", fmt.Errorf("재시작은 auto.appl 을 /etc 에 바로 적용할 때(inplace)만 할 수 있습니다")
+	}
 	st, ok := in.Sites[site]
 	if !ok {
 		return "", fmt.Errorf("인프라 %q 에 사이트 %q 가 정의되어 있지 않습니다", in.Name, site)
@@ -51,6 +85,11 @@ func ApplyScript(in config.Infra, s4 config.S4Rule, site string, noRestart bool)
 	uris := in.URIList(site)
 	if len(uris) == 0 {
 		return "", fmt.Errorf("인프라 %q 사이트 %q: 사용할 URI 가 하나도 없습니다", in.Name, site)
+	}
+
+	files, err := RenderTemplates(in, site)
+	if err != nil {
+		return "", err
 	}
 
 	var b strings.Builder
@@ -79,12 +118,20 @@ func ApplyScript(in config.Infra, s4 config.S4Rule, site string, noRestart bool)
 	writeVar(&b, "S4_PREFIX", s4.Prefix)
 	writeVar(&b, "S4_NSLCD", boolVar(hasService(s4, "nslcd")))
 	writeVar(&b, "S4_NTP", boolVar(hasService(s4, "ntp")))
+	writeTemplates(&b, files)
+	writeVar(&b, "APPL_MODE", string(mode))
+	writeVar(&b, "RESTART", boolVar(restart))
+	if mode == ApplMove {
+		writeVar(&b, "MV_APPL_B64", base64.StdEncoding.EncodeToString([]byte("\n"+restartLib+"\n"+mvApplBody)))
+	}
 	if noRestart {
 		b.WriteString("NO_RESTART=1\n")
 	}
 
 	b.WriteString("\n")
 	b.WriteString(libCommon)
+	b.WriteString("\n")
+	b.WriteString(restartLib)
 	b.WriteString("\n")
 	if noRestart {
 		b.WriteString(noRestartLib)
@@ -135,6 +182,8 @@ func RollbackScript(mode RollbackMode, stamp string, noRestart bool) (string, er
 	}
 	b.WriteString("\n")
 	b.WriteString(libCommon)
+	b.WriteString("\n")
+	b.WriteString(restartLib)
 	b.WriteString("\n")
 	if noRestart {
 		b.WriteString(noRestartLib)
