@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Changed
+- **VM 동적 자동 탐색 (`ev01`~수량 무관)**:
+  - 고정 `vmPerEsxi = 3` (`ev01~ev03`) 제한을 제거하고 `<esxi>ev01` 부터 배치 단위 병렬 DNS 조회로
+    **연속 3회 미등록** 시 해당 ESXi 의 최대 VM 으로 판단하도록 변경 (`ev20` 이상도 자동 인식,
+    와일드카드 DNS 무한 루프 방지 상한 200대).
+  - 일시적 DNS 지연(타임아웃) 시 1회 재시도 후 미등록 판정.
+  - 탐색 중 5초 간격 `[진행] VM 탐색: X/N ESXi 완료 (VM M대 발견, Ts)` 및 완료 요약 로그 출력
+    (미등록 VM 개별 로그 제거). VM 수집 단계(`VM 설정값(appl)`, `VM 인프라망`, `VM 재조사`)도 스테이지명 구분 출력.
+  - 일반서버와 동일하게 미응답(`!Reached`) VM 은 `CollectInfra` 대상에서 제외하고, VM 타임아웃
+    재조사에도 `[gossh].retry_timeout` 을 적용.
 - **비정상 지연 방지 상한 및 기본값 조정**:
   - `survey` (`config.go`): `defaultGosshConc` 4000 → 400. `concurrency` 상한 500,
     `timeout` 상한 20초, `retry_timeout` 상한 30초 적용(초과 설정 시 경고 후 상한값 사용).

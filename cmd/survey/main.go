@@ -144,8 +144,8 @@ func main() {
 	infra := CollectInfra(cfg, infraHosts)
 	saveProgress("인프라망 완료", collected, esxiSet, infra)
 
-	// 일반서버(표1, VM 제외) 재조사: DNS 미등록/타임아웃 은 1회 더 시도.
-	// 재조사는 답을 더 기다리도록 retry_timeout(설정 시)을 쓴다.
+	// 일반서버(표1) 재조사: DNS 미등록/타임아웃 은 1회 더 시도.
+	// 재조사는 답을 더 기다리도록 retry_timeout(설정 시)을 쓴다(VM 타임아웃 재조사에도 적용).
 	var retryHosts []string
 	for _, h := range hostnames {
 		if esxiSet[h] {
@@ -209,7 +209,7 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "[info] 완료: 성공 %d / 실패 %d -> %s\n", okCnt, failCnt, out)
 
-	// ESXi 가 있으면 그 VM(<esxi>ev01~ev03)을 별도 파일로 조사
+	// ESXi 가 있으면 그 VM(<esxi>ev01~자동 탐색)을 별도 파일로 조사
 	if len(esxiSet) > 0 {
 		var esxiHosts []string
 		for _, h := range hostnames {
