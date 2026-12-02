@@ -1,4 +1,7 @@
 *.sh text eol=lf
-*.py text eol=lf
-*.txt text eol=lf
+*.go text eol=lf
+*.mod text eol=lf
 *.md text eol=lf
+*.example text eol=lf
+*.txt text eol=lf
+bin/* binary

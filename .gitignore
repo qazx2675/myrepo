@@ -1,0 +1,5 @@
+worklist.txt
+logs/
+*.tmp
+!bin/iloraid
+!bin/iloraid_os6
