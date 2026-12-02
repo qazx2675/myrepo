@@ -1,7 +1,7 @@
 # 수정계획서 — LDAP 변경 툴 개선 및 IP 변경 연계
 
 - 작성일: 2026-11-30 (2차 인터뷰와 /appl 마운트 확인 요청 반영, 최종안)
-- 상태: **구현 완료, 전체 재시험 진행 전** (U-10, M-13 미확인)
+- 상태: **구현 완료, 자동 테스트 전체 통과** (2026-12-02, 배포 바이너리 기준. U-10, M-13 미확인)
 - 기준 소스: LDAP = origin/master 의 .claude/HPC/ldap_setting, ldap_check / IP = origin/ip-change-standalone (203bb6c5)
 
 ## 1. 결정 사항
