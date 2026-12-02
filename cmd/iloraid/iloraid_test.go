@@ -339,7 +339,28 @@ func (m *mockILO) handler() http.Handler {
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"Members": members})
 
 		case r.URL.Path == "/redfish/v1/Systems/1/Storage/DE041000/Volumes" && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{"Members": []interface{}{}})
+			// Gen11 SR HBA/Raw drives expose RAIDType=None, VolumeType=RawDevice (must NOT trigger conflict or DELETE)
+			var hbaVols []interface{}
+			for i := 1; i <= 8; i++ {
+				hbaVols = append(hbaVols, map[string]interface{}{
+					"@odata.id":  fmt.Sprintf("/redfish/v1/Systems/1/Storage/DE041000/Volumes/raw%d", i),
+					"Id":         fmt.Sprintf("raw%d", i),
+					"Name":       fmt.Sprintf("HBA_Raw_%d", i),
+					"RAIDType":   "None",
+					"VolumeType": "RawDevice",
+					"Links": map[string]interface{}{
+						"Drives": []interface{}{
+							map[string]string{"@odata.id": fmt.Sprintf("/redfish/v1/Systems/1/Storage/DE041000/Drives/sas%d", i)},
+						},
+					},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"Members": hbaVols})
+
+		case strings.HasPrefix(r.URL.Path, "/redfish/v1/Systems/1/Storage/DE041000/Volumes/raw") && r.Method == http.MethodDelete:
+			// Simulate Gen11 SR rejecting DELETE on HBA/Raw volume with 405
+			w.WriteHeader(405)
+			_, _ = w.Write([]byte(`{"error":{"message":"Method Not Allowed for RawDevice"}}`))
 
 		case r.URL.Path == "/redfish/v1/Systems/1/Storage/DE041000/Volumes" && r.Method == http.MethodPost:
 			var body map[string]interface{}
@@ -507,6 +528,20 @@ func TestGen11MixedProtocolRanges(t *testing.T) {
 	phys, err := ParseDiskRange("1I:1:1-1I:1:8", ctrl)
 	if err != nil || len(phys) != 8 {
 		t.Fatalf("physical range failed: %v %d", err, len(phys))
+	}
+
+	// Verify Gen11 HBA/Raw (RAIDType=None) does NOT trigger conflict or DELETE (405)
+	menu := buildControllerMenu([]ServerInventory{inv})
+	sumHBA := BuildExecutionPlans([]ServerInventory{inv}, menu, "auto", "sda-sdh", "0", "combined", "", 0, false)
+	if sumHBA.ConflictCount != 0 || sumHBA.ReadyCount != 1 || sumHBA.HBARawHosts != 1 {
+		t.Fatalf("expected HBA/Raw to be READY without conflict, got %+v", sumHBA)
+	}
+	resHBA := ApplyHost(context.Background(), c, sumHBA.Plans[0])
+	if resHBA.Status != "APPLIED" {
+		t.Fatalf("expected Gen11 HBA/Raw POST to succeed without DELETE 405, got %+v", resHBA)
+	}
+	if len(m.deletes) != 0 || len(m.postPayloads) != 1 {
+		t.Fatalf("expected 0 deletes and 1 post, got deletes=%v posts=%d", m.deletes, len(m.postPayloads))
 	}
 }
 

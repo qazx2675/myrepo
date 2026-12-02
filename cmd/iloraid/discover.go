@@ -23,6 +23,7 @@ type DriveInfo struct {
 	CapacityHuman   string   `json:"capacity_human"`
 	Status          string   `json:"status"`
 	AssignedVolumes []string `json:"assigned_volumes"`
+	HBARawVolumes   []string `json:"hba_raw_volumes"`
 }
 
 type VolumeInfo struct {
@@ -31,6 +32,7 @@ type VolumeInfo struct {
 	ODataID       string   `json:"odata_id"`
 	UniqueID      string   `json:"unique_id"`
 	RAIDType      string   `json:"raid_type"`
+	IsHBARaw      bool     `json:"is_hba_raw"`
 	CapacityBytes int64    `json:"capacity_bytes"`
 	DriveRefs     []string `json:"drive_refs"`
 }
@@ -322,7 +324,15 @@ func parseRedfishVolume(raw map[string]interface{}) VolumeInfo {
 	if name == "" {
 		name = id
 	}
-	raid := strVal(raw, "RAIDType", "Raid")
+	rawRaid := strVal(raw, "RAIDType", "Raid")
+	rawVolType := strVal(raw, "VolumeType")
+	raid := rawRaid
+	if raid == "" {
+		raid = rawVolType
+	}
+	rtLow := strings.ToLower(strings.TrimSpace(rawRaid))
+	vtLow := strings.ToLower(strings.TrimSpace(rawVolType))
+	isHBARaw := (rtLow == "none") || (rtLow == "" && vtLow == "rawdevice")
 	capBytes := int64Val(raw, "CapacityBytes")
 	if capBytes <= 0 {
 		if gib := int64Val(raw, "CapacityGiB"); gib > 0 {
@@ -350,30 +360,36 @@ func parseRedfishVolume(raw map[string]interface{}) VolumeInfo {
 		ODataID:       odataID,
 		UniqueID:      strVal(raw, "VolumeUniqueIdentifier"),
 		RAIDType:      raid,
+		IsHBARaw:      isHBARaw,
 		CapacityBytes: capBytes,
 		DriveRefs:     refs,
 	}
 }
 
 func linkDrivesAndVolumes(drives []DriveInfo, volumes []VolumeInfo) {
-	refToVols := make(map[string][]string)
+	type volTag struct {
+		label    string
+		isHBARaw bool
+	}
+	refToVols := make(map[string][]volTag)
 	for _, v := range volumes {
 		label := v.Name
 		if label == "" {
 			label = v.ID
 		}
-		if v.RAIDType != "" {
+		if v.RAIDType != "" && !v.IsHBARaw {
 			label = label + "(" + v.RAIDType + ")"
 		}
 		for _, r := range v.DriveRefs {
 			key := strings.ToLower(strings.TrimSpace(r))
 			if key != "" {
-				refToVols[key] = append(refToVols[key], label)
+				refToVols[key] = append(refToVols[key], volTag{label: label, isHBARaw: v.IsHBARaw})
 			}
 		}
 	}
 	for i := range drives {
-		seen := make(map[string]bool)
+		seenAssigned := make(map[string]bool)
+		seenHBA := make(map[string]bool)
 		candidates := []string{
 			strings.ToLower(strings.TrimSpace(drives[i].ODataID)),
 			strings.ToLower(strings.TrimSpace(drives[i].Location)),
@@ -383,10 +399,17 @@ func linkDrivesAndVolumes(drives []DriveInfo, volumes []VolumeInfo) {
 			if c == "" {
 				continue
 			}
-			for _, lbl := range refToVols[c] {
-				if !seen[lbl] {
-					seen[lbl] = true
-					drives[i].AssignedVolumes = append(drives[i].AssignedVolumes, lbl)
+			for _, tag := range refToVols[c] {
+				if tag.isHBARaw {
+					if !seenHBA[tag.label] {
+						seenHBA[tag.label] = true
+						drives[i].HBARawVolumes = append(drives[i].HBARawVolumes, tag.label)
+					}
+				} else {
+					if !seenAssigned[tag.label] {
+						seenAssigned[tag.label] = true
+						drives[i].AssignedVolumes = append(drives[i].AssignedVolumes, tag.label)
+					}
 				}
 			}
 		}

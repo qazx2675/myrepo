@@ -46,6 +46,7 @@ type ServerPlan struct {
 	SettingsURI       string             `json:"settings_uri,omitempty"`
 	VolumesURI        string             `json:"volumes_uri,omitempty"`
 	SelectedLocations []string           `json:"selected_locations"`
+	HBARawCount       int                `json:"hba_raw_count,omitempty"`
 	DeleteVolumes     []PlanDeleteVolume `json:"delete_volumes"`
 	CreateVolumes     []PlanCreateVolume `json:"create_volumes"`
 }
@@ -56,6 +57,7 @@ type PlanSummary struct {
 	DeleteCount    int
 	ConflictCount  int
 	ErrorCount     int
+	HBARawHosts    int
 	HasDeletes     bool
 	RemediationMsg string
 }
@@ -317,6 +319,8 @@ func PrintControllerDrives(w io.Writer, invs []ServerInventory, sel string, menu
 			vols := "-"
 			if len(d.AssignedVolumes) > 0 {
 				vols = strings.Join(d.AssignedVolumes, ", ")
+			} else if len(d.HBARawVolumes) > 0 {
+				vols = "[HBA/Raw]"
 			}
 			media := d.MediaType
 			if media == "" {
@@ -538,6 +542,9 @@ func findConflictingVolumes(selected []DriveInfo, ctrl ControllerInfo) []PlanDel
 
 	var conflicts []PlanDeleteVolume
 	for _, v := range ctrl.Volumes {
+		if v.IsHBARaw || strings.EqualFold(strings.TrimSpace(v.RAIDType), "None") {
+			continue
+		}
 		hit := false
 		for _, r := range v.DriveRefs {
 			lr := strings.ToLower(strings.TrimSpace(r))
@@ -625,6 +632,12 @@ func BuildExecutionPlans(
 
 		for _, d := range drives {
 			p.SelectedLocations = append(p.SelectedLocations, d.LocationShort)
+			if len(d.HBARawVolumes) > 0 {
+				p.HBARawCount++
+			}
+		}
+		if p.HBARawCount > 0 {
+			summary.HBARawHosts++
 		}
 
 		conflicts := findConflictingVolumes(drives, ctrl)
@@ -739,6 +752,9 @@ func PrintPlanPreview(w io.Writer, sum PlanSummary) {
 			fmt.Fprintf(w, "%-6d | %-17s | %-9s | %-18s | %-6d | %s (예: %s)\n",
 				counts[k], p.Status, p.Generation, p.Backend, len(p.CreateVolumes), truncStr(note, 40), p.IP)
 		}
+	}
+	if sum.HBARawHosts > 0 {
+		fmt.Fprintf(w, "\n[안내] %d대 서버에 HBA/Raw(RAIDType=None) 디스크가 포함되어 있습니다 — DELETE 없이 RAID 생성(POST) 시 컨트롤러가 자동 전환합니다. (OS 디스크 포함 여부 주의)\n", sum.HBARawHosts)
 	}
 }
 

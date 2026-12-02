@@ -162,7 +162,7 @@ func ApplyHost(ctx context.Context, client *Client, plan ServerPlan) ApplyResult
 
 	// redfish_storage (Gen10 Plus MR/RDE, Gen11 iLO 6)
 	for _, dv := range plan.DeleteVolumes {
-		if dv.ODataID == "" {
+		if dv.ODataID == "" || strings.EqualFold(strings.TrimSpace(dv.RAIDType), "None") {
 			continue
 		}
 		if _, _, err := client.Delete(ctx, dv.ODataID); err != nil {
