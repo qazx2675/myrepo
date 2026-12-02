@@ -1,0 +1,18 @@
+# 실제 운영값(bindpw 포함)이 들어가는 파일은 절대 커밋하지 않습니다.
+conf/ldap_config.conf
+conf/assets.txt
+# 설정 백업, 저장 잠금 파일, 저장 중 임시 파일, 이번만 쓰는 설정 (모두 bindpw 가 들어가거나 설정 옆에 생김)
+*.bak.*
+.*.lock
+.*.tmp.*
+ldap_config.once.conf
+*.txt
+!*.txt.sample
+!conf/*.sample
+bin/*
+!bin/*_os6
+!bin/*_os8
+
+# ldap_change.sh 실행 기록, -hosts 실행 폴더(hostname 과 새 IP), 계정별 대상 목록
+LOG/
+work/

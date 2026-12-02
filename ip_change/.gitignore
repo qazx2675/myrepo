@@ -1,0 +1,15 @@
+# 실제 작업 대상(hostname/IP)이 들어가는 파일은 절대 커밋하지 않습니다.
+conf/*.txt
+conf/ip_change.conf
+!conf/*.sample
+bin/*
+!bin/*_os6
+!bin/*_os8
+
+# ip_change.sh 실행 기록과 엔진 결과 파일
+LOG/
+ip_change_result_*.txt
+ip_change_check_*.txt
+
+# 계정별 작업 대상 목록(hostname 과 새 IP)
+/*.txt
