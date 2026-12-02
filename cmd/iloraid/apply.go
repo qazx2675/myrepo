@@ -15,8 +15,27 @@ type ApplyResult struct {
 	PowerState     string `json:"power_state"`
 	Backend        string `json:"backend"`
 	Status         string `json:"status"` // "APPLIED" | "REBOOT_REQUIRED" | "SKIPPED" | "FAILED"
+	Stage          string `json:"stage,omitempty"`
+	ErrorCode      string `json:"error_code,omitempty"`
 	RebootRequired bool   `json:"reboot_required"`
 	Message        string `json:"message"`
+}
+
+func errorCodeFromErr(err error, fallback string) string {
+	var rfErr *RFError
+	if errors.As(err, &rfErr) {
+		switch rfErr.Status {
+		case StatusTimeout, StatusUnreachable, StatusAuthFail, StatusBMCError:
+			return rfErr.Status
+		}
+		if rfErr.HTTP != 0 {
+			return fmt.Sprintf("HTTP_%d", rfErr.HTTP)
+		}
+		if rfErr.Status != "" {
+			return rfErr.Status
+		}
+	}
+	return fallback
 }
 
 func sscRaidString(lvl string) string {
@@ -107,15 +126,32 @@ func ApplyHost(ctx context.Context, client *Client, plan ServerPlan) ApplyResult
 		PowerState: plan.PowerState,
 		Backend:    plan.Backend,
 	}
-	if plan.Status != "READY" && plan.Status != "READY_WITH_DELETE" {
+	if plan.Status == "CONFLICT" {
 		res.Status = "SKIPPED"
+		res.Stage = "PLAN"
+		res.ErrorCode = "CONFLICT"
+		res.Message = plan.Reason
+		return res
+	}
+	if plan.Status != "READY" && plan.Status != "READY_WITH_DELETE" {
+		res.Status = "FAILED"
+		res.Stage = plan.Stage
+		if res.Stage == "" {
+			res.Stage = "PLAN"
+		}
+		res.ErrorCode = plan.ErrorCode
+		if res.ErrorCode == "" {
+			res.ErrorCode = "PLAN_ERROR"
+		}
 		res.Message = plan.Reason
 		return res
 	}
 
 	if err := client.Login(ctx); err != nil {
 		res.Status = "FAILED"
-		res.Message = client.redact(err.Error())
+		res.Stage = "APPLY"
+		res.ErrorCode = errorCodeFromErr(err, "LOGIN_FAIL")
+		res.Message = fmt.Sprintf("로그인 실패: %s", client.redact(err.Error()))
 		return res
 	}
 
@@ -135,14 +171,18 @@ func ApplyHost(ctx context.Context, client *Client, plan ServerPlan) ApplyResult
 			liveBody, err = client.GetJSON(ctx, settingsURI)
 			if err != nil {
 				res.Status = "FAILED"
-				res.Message = fmt.Sprintf("SmartStorageConfig 조회 실패: %s", client.redact(err.Error()))
+				res.Stage = "APPLY"
+				res.ErrorCode = errorCodeFromErr(err, "SSC_GET_FAIL")
+				res.Message = fmt.Sprintf("SmartStorageConfig 조회 실패(%s): %s", configURI, client.redact(err.Error()))
 				return res
 			}
 		}
 		var liveMap map[string]interface{}
 		if err := json.Unmarshal(liveBody, &liveMap); err != nil {
 			res.Status = "FAILED"
-			res.Message = "SmartStorageConfig JSON 파싱 실패"
+			res.Stage = "APPLY"
+			res.ErrorCode = "SSC_PARSE_FAIL"
+			res.Message = fmt.Sprintf("SmartStorageConfig JSON 파싱 실패: %v", err)
 			return res
 		}
 
@@ -150,7 +190,9 @@ func ApplyHost(ctx context.Context, client *Client, plan ServerPlan) ApplyResult
 		_, respBody, err := client.PutJSON(ctx, settingsURI, payload)
 		if err != nil {
 			res.Status = "FAILED"
-			res.Message = fmt.Sprintf("SmartStorageConfig 적용 실패: %s", client.redact(err.Error()))
+			res.Stage = "APPLY"
+			res.ErrorCode = errorCodeFromErr(err, "SSC_PUT_FAIL")
+			res.Message = fmt.Sprintf("SmartStorageConfig 적용 실패(PUT %s): %s", settingsURI, client.redact(err.Error()))
 			return res
 		}
 		_ = respBody
@@ -167,7 +209,9 @@ func ApplyHost(ctx context.Context, client *Client, plan ServerPlan) ApplyResult
 		}
 		if _, _, err := client.Delete(ctx, dv.ODataID); err != nil {
 			res.Status = "FAILED"
-			res.Message = fmt.Sprintf("기존 볼륨(%s) 삭제 실패: %s", dv.Name, client.redact(err.Error()))
+			res.Stage = "APPLY"
+			res.ErrorCode = errorCodeFromErr(err, "DELETE_FAIL")
+			res.Message = fmt.Sprintf("기존 볼륨(%s, %s) 삭제 실패: %s", dv.Name, dv.ODataID, client.redact(err.Error()))
 			return res
 		}
 	}
@@ -178,7 +222,10 @@ func ApplyHost(ctx context.Context, client *Client, plan ServerPlan) ApplyResult
 		_, respBody, err := client.PostJSON(ctx, plan.VolumesURI, body)
 		if err != nil {
 			res.Status = "FAILED"
-			res.Message = fmt.Sprintf("볼륨 %d/%d 생성 실패: %s", idx+1, len(plan.CreateVolumes), client.redact(err.Error()))
+			res.Stage = "APPLY"
+			res.ErrorCode = errorCodeFromErr(err, "CREATE_FAIL")
+			res.Message = fmt.Sprintf("볼륨 %d/%d 생성 실패(RAID%s, POST %s): %s",
+				idx+1, len(plan.CreateVolumes), cv.RAIDType, plan.VolumesURI, client.redact(err.Error()))
 			return res
 		}
 		low := strings.ToLower(string(respBody))
@@ -209,6 +256,8 @@ func RebootHost(ctx context.Context, client *Client, target ServerPlan) ApplyRes
 	}
 	if err := client.Login(ctx); err != nil {
 		res.Status = "FAILED"
+		res.Stage = "REBOOT"
+		res.ErrorCode = errorCodeFromErr(err, "LOGIN_FAIL")
 		res.Message = client.redact(err.Error())
 		return res
 	}
@@ -231,15 +280,21 @@ func RebootHost(ctx context.Context, client *Client, target ServerPlan) ApplyRes
 		var rfErr *RFError
 		if errors.As(err2, &rfErr) {
 			res.Status = "FAILED"
+			res.Stage = "REBOOT"
+			res.ErrorCode = errorCodeFromErr(err2, "REBOOT_FAIL")
 			res.Message = rfErr.Error()
 			return res
 		}
 		res.Status = "FAILED"
+		res.Stage = "REBOOT"
+		res.ErrorCode = errorCodeFromErr(err2, "REBOOT_FAIL")
 		res.Message = client.redact(err2.Error())
 		return res
 	}
 	if err != nil {
 		res.Status = "FAILED"
+		res.Stage = "REBOOT"
+		res.ErrorCode = errorCodeFromErr(err, "REBOOT_FAIL")
 		res.Message = client.redact(err.Error())
 		return res
 	}

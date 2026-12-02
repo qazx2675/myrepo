@@ -19,18 +19,19 @@ import (
 )
 
 type mockILO struct {
-	mu           sync.Mutex
-	gen          string // "gen10", "gen10plus", "gen11"
-	powerState   string
-	supportsExp  bool
-	expectUser   string
-	expectPass   string
-	writes       []string
-	putPayloads  []map[string]interface{}
-	postPayloads []map[string]interface{}
-	deletes      []string
-	reboots      []string
-	calls        int64
+	mu                 sync.Mutex
+	gen                string // "gen10", "gen10plus", "gen11"
+	powerState         string
+	supportsExp        bool
+	failPostOnConflict bool
+	expectUser         string
+	expectPass         string
+	writes             []string
+	putPayloads        []map[string]interface{}
+	postPayloads       []map[string]interface{}
+	deletes            []string
+	reboots            []string
+	calls              int64
 }
 
 func (m *mockILO) handler() http.Handler {
@@ -305,8 +306,16 @@ func (m *mockILO) handler() http.Handler {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			m.mu.Lock()
 			m.writes = append(m.writes, "POST:"+r.URL.Path)
-			m.postPayloads = append(m.postPayloads, body)
+			failNow := m.failPostOnConflict && len(m.deletes) == 0
+			if !failNow {
+				m.postPayloads = append(m.postPayloads, body)
+			}
 			m.mu.Unlock()
+			if failNow {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte(`{"error":{"message":"Selected drive is already used by existing volume OldData"}}`))
+				return
+			}
 			w.WriteHeader(201)
 			_, _ = w.Write([]byte(`{"@odata.id":"/redfish/v1/Systems/1/Storage/DE040000/Volumes/2"}`))
 
@@ -672,4 +681,119 @@ func TestScale500HostsDiscoveryApplyAndDryRun(t *testing.T) {
 		t.Fatalf("expected reboot triggered, got %v", m10.reboots)
 	}
 	_ = io.Discard
+}
+
+func TestStyler(t *testing.T) {
+	on := Styler{enabled: true}
+	if got := on.Red("ERR"); got != "\033[31mERR\033[0m" {
+		t.Fatalf("unexpected enabled Red output: %q", got)
+	}
+	if got := on.BoldRed("FAIL"); got != "\033[1;31mFAIL\033[0m" {
+		t.Fatalf("unexpected enabled BoldRed output: %q", got)
+	}
+	off := Styler{enabled: false}
+	if got := off.Red("ERR"); got != "ERR" {
+		t.Fatalf("unexpected disabled Red output: %q", got)
+	}
+	var buf bytes.Buffer
+	if newStyler(&buf).enabled {
+		t.Fatalf("bytes.Buffer should not enable ANSI color by default")
+	}
+}
+
+func TestResultListsAndForceTrySkipped(t *testing.T) {
+	// 1) Gen11 성공 서버
+	mOK := &mockILO{gen: "gen11", supportsExp: true, expectUser: "admin", expectPass: "Secret1"}
+	_, hostOK := startMockServer(t, mOK)
+
+	// 2) Gen10Plus NVMe 기존 볼륨 충돌 서버 (삭제 없이 강제 POST 시 400 반환)
+	mConf := &mockILO{gen: "gen10plus", powerState: "On", supportsExp: true, failPostOnConflict: true, expectUser: "admin", expectPass: "Secret1"}
+	_, hostConf := startMockServer(t, mConf)
+
+	// 3) 연결 불가 서버
+	hostDead := "127.0.0.1:1"
+
+	tmpDir := t.TempDir()
+	wlPath := filepath.Join(tmpDir, "worklist.txt")
+	if err := os.WriteFile(wlPath, []byte(strings.Join([]string{hostOK, hostConf, hostDead}, "\n")), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, _ := os.Getwd()
+	_ = os.Chdir(tmpDir)
+	defer func() { _ = os.Chdir(origWD) }()
+
+	// 첫 실행: 1-8번 디스크 선택 -> Gen11(1-8 SAS) 성공, Gen10Plus(1-8 NVMe Bay1/Bay2 충돌 -> CONFLICT), dead(UNREACHABLE -> ERROR)
+	// 입력 순서:
+	//   ID: admin
+	//   ctrl: auto
+	//   range: 1-8
+	//   raid: 0
+	//   mode: 1
+	//   충돌 처리: 1 (스킵하고 정상만 진행)
+	//   적용 확인: y
+	//   스킵 강제 시도: 2 (삭제 없이 그대로 강제 시도 -> 400 실패 -> FAILED 기록)
+	cfg, err := parseArgs([]string{"-w", wlPath, "-f", "4", "--dial-timeout", "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	passFn := func(p string, r *bufio.Reader) (string, error) { return "Secret1", nil }
+	stdinData := "admin\nauto\n1-8\n0\n1\n1\ny\n2\n"
+	code := runInteractive(cfg, strings.NewReader(stdinData), &stdout, &stderr, passFn)
+	if code != 1 {
+		t.Fatalf("expected exit code 1 because of failures, got %d\nstdout=%s\nstderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	// Find generated log dir
+	matches, err := filepath.Glob(filepath.Join(tmpDir, "logs", "raid_*"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected 1 log dir, got %v (err=%v)", matches, err)
+	}
+	logDir := matches[0]
+
+	readTrim := func(name string) string {
+		b, rerr := os.ReadFile(filepath.Join(logDir, name))
+		if rerr != nil {
+			t.Fatalf("failed to read %s: %v", name, rerr)
+		}
+		s := string(b)
+		if strings.Contains(s, "\x1b[") {
+			t.Fatalf("%s must not contain ANSI escape codes: %q", name, s)
+		}
+		return s
+	}
+
+	succ := readTrim("success_ips.txt")
+	if strings.TrimSpace(succ) != hostOK {
+		t.Fatalf("expected success_ips.txt=%q, got %q", hostOK, succ)
+	}
+
+	deadList := readTrim("timeout_unreachable_ips.txt")
+	if strings.TrimSpace(deadList) != hostDead {
+		t.Fatalf("expected timeout_unreachable_ips.txt=%q, got %q", hostDead, deadList)
+	}
+
+	failList := readTrim("failed_ips.txt")
+	if !strings.Contains(failList, hostDead) || !strings.Contains(failList, hostConf) {
+		t.Fatalf("expected failed_ips.txt to contain both dead(%s) and force-tried conflict(%s), got:\n%s", hostDead, hostConf, failList)
+	}
+
+	failDetail := readTrim("failed_detail.txt")
+	if (!strings.Contains(failDetail, "DISCOVERY/UNREACHABLE") && !strings.Contains(failDetail, "DISCOVERY/TIMEOUT")) || !strings.Contains(failDetail, "APPLY/HTTP_400") {
+		t.Fatalf("expected detailed stage/code in failed_detail.txt, got:\n%s", failDetail)
+	}
+	if !strings.Contains(failDetail, "OldData") {
+		t.Fatalf("expected full untruncated error detail in failed_detail.txt, got:\n%s", failDetail)
+	}
+
+	// 스킵 강제 시도 후 스킵은 0대가 되어야 하므로 skipped_ips.txt는 존재하지 않아야 함
+	if _, statErr := os.Stat(filepath.Join(logDir, "skipped_ips.txt")); statErr == nil {
+		t.Fatalf("skipped_ips.txt should be removed after all skipped hosts were retried")
+	}
+
+	outStr := stdout.String()
+	if !strings.Contains(outStr, "스킵 장비 강제 시도 반영 후 최종 결과 요약") || !strings.Contains(outStr, "실패 / 실행 불가 상세 내역 (2대)") {
+		t.Fatalf("unexpected stdout summary:\n%s", outStr)
+	}
 }

@@ -39,6 +39,8 @@ type ServerPlan struct {
 	Generation        string             `json:"generation"`
 	PowerState        string             `json:"power_state"`
 	Status            string             `json:"status"` // "READY" | "READY_WITH_DELETE" | "CONFLICT" | "ERROR"
+	Stage             string             `json:"stage,omitempty"`
+	ErrorCode         string             `json:"error_code,omitempty"`
 	Reason            string             `json:"reason,omitempty"`
 	Backend           string             `json:"backend"`
 	ControllerLabel   string             `json:"controller_label"`
@@ -177,7 +179,9 @@ func inventorySignature(inv ServerInventory) string {
 }
 
 func PrintDiscoverySummary(w io.Writer, invs []ServerInventory, menu []ControllerMenuEntry) (okCount int, heterogeneous bool) {
+	st := newStyler(w)
 	errCount := 0
+	errByCode := make(map[string]int)
 	type sigGroup struct {
 		sig    string
 		sample ServerInventory
@@ -191,6 +195,11 @@ func PrintDiscoverySummary(w io.Writer, invs []ServerInventory, menu []Controlle
 			okCount++
 		} else {
 			errCount++
+			code := inv.Status
+			if code == "" {
+				code = "ERROR"
+			}
+			errByCode[code]++
 		}
 		sig := inventorySignature(inv)
 		if idx, ok := sigIdx[sig]; ok {
@@ -209,14 +218,20 @@ func PrintDiscoverySummary(w io.Writer, invs []ServerInventory, menu []Controlle
 	}
 	heterogeneous = okGroupCount > 1
 
-	fmt.Fprintf(w, "\n=== 사전 조회 요약 (전체 %d대 | 정상 %d대 | 오류 %d대) ===\n", len(invs), okCount, errCount)
+	okPart := st.Green(fmt.Sprintf("정상 %d대", okCount))
+	errPart := fmt.Sprintf("오류 %d대", errCount)
+	if errCount > 0 {
+		errPart = st.BoldRed(errPart)
+	}
+	fmt.Fprintf(w, "\n=== 사전 조회 요약 (전체 %d대 | %s | %s) ===\n", len(invs), okPart, errPart)
 
 	if len(invs) <= 30 {
 		fmt.Fprintf(w, "%-16s | %-24s | %-9s | %-18s | %-6s | %s\n", "IP", "모델", "세대", "백엔드", "디스크", "상태 / 컨트롤러")
 		fmt.Fprintln(w, strings.Repeat("-", 110))
 		for _, inv := range invs {
 			if inv.Status != StatusOK {
-				fmt.Fprintf(w, "%-16s | %-24s | %-9s | %-18s | %-6s | [%s] %s\n", inv.IP, "-", "-", "-", "-", inv.Status, inv.Error)
+				line := fmt.Sprintf("%-16s | %-24s | %-9s | %-18s | %-6s | [%s] %s", inv.IP, "-", "-", "-", "-", inv.Status, inv.Error)
+				fmt.Fprintln(w, st.Red(line))
 				continue
 			}
 			var ctrls []string
@@ -251,8 +266,9 @@ func PrintDiscoverySummary(w io.Writer, invs []ServerInventory, menu []Controlle
 		for _, g := range groups {
 			inv := g.sample
 			if inv.Status != StatusOK {
-				fmt.Fprintf(w, "%-6d | %-9s | %-24s | %-18s | %s (예: %s)\n",
-					len(g.ips), inv.Status, "-", truncStr(inv.Status, 18), truncStr(inv.Error, 46), g.ips[0])
+				line := fmt.Sprintf("%-6d | %-9s | %-24s | %-18s | %s (예: %s)",
+					len(g.ips), inv.Status, "-", truncStr(inv.Status, 18), truncStr(inv.Error, 60), g.ips[0])
+				fmt.Fprintln(w, st.Red(line))
 				continue
 			}
 			var ctrls []string
@@ -272,10 +288,22 @@ func PrintDiscoverySummary(w io.Writer, invs []ServerInventory, menu []Controlle
 			fmt.Fprintf(w, "%-6d | %-9s | %-24s | %-18s | %s (예: %s)\n",
 				len(g.ips), inv.Generation, truncStr(inv.Model, 24), backend, strings.Join(ctrls, ", "), g.ips[0])
 		}
+		if errCount > 0 {
+			var codes []string
+			for k := range errByCode {
+				codes = append(codes, k)
+			}
+			sort.Strings(codes)
+			var parts []string
+			for _, c := range codes {
+				parts = append(parts, fmt.Sprintf("%s: %d대", c, errByCode[c]))
+			}
+			fmt.Fprintln(w, st.Red(fmt.Sprintf(" - 조회 오류 유형별 집계: %s", strings.Join(parts, ", "))))
+		}
 	}
 
 	if heterogeneous {
-		fmt.Fprintln(w, "\n[경고] 서버 간 세대/컨트롤러/디스크 구성이 서로 다른 장비가 섞여 있습니다!")
+		fmt.Fprintln(w, st.Yellow("\n[경고] 서버 간 세대/컨트롤러/디스크 구성이 서로 다른 장비가 섞여 있습니다!"))
 		fmt.Fprintln(w, "       'auto' 컨트롤러 선택 시 각 서버 세대·컨트롤러에 맞춰 자동 매핑됩니다.")
 	}
 
@@ -571,6 +599,48 @@ func findConflictingVolumes(selected []DriveInfo, ctrl ControllerInfo) []PlanDel
 	return conflicts
 }
 
+func buildCreateVolumes(drives []DriveInfo, backend, raidLevel, raid0Mode, namePrefix string, stripeBytes int) []PlanCreateVolume {
+	driveRef := func(d DriveInfo) string {
+		if backend == "smartstorageconfig" {
+			return d.Location
+		}
+		return d.ODataID
+	}
+
+	var vols []PlanCreateVolume
+	if raidLevel == "0" && raid0Mode == "per-disk" {
+		for idx, d := range drives {
+			vName := ""
+			if namePrefix != "" {
+				vName = fmt.Sprintf("%s_%d", namePrefix, idx+1)
+			}
+			vols = append(vols, PlanCreateVolume{
+				Name:        vName,
+				RAIDType:    "0",
+				StripBytes:  stripeBytes,
+				DriveRefs:   []string{driveRef(d)},
+				DriveLabels: []string{d.LocationShort},
+			})
+		}
+		return vols
+	}
+
+	var refs []string
+	var labels []string
+	for _, d := range drives {
+		refs = append(refs, driveRef(d))
+		labels = append(labels, d.LocationShort)
+	}
+	vols = append(vols, PlanCreateVolume{
+		Name:        namePrefix,
+		RAIDType:    raidLevel,
+		StripBytes:  stripeBytes,
+		DriveRefs:   refs,
+		DriveLabels: labels,
+	})
+	return vols
+}
+
 func BuildExecutionPlans(
 	invs []ServerInventory,
 	menu []ControllerMenuEntry,
@@ -591,6 +661,11 @@ func BuildExecutionPlans(
 		}
 		if inv.Status != StatusOK {
 			p.Status = "ERROR"
+			p.Stage = "DISCOVERY"
+			p.ErrorCode = inv.Status
+			if p.ErrorCode == "" {
+				p.ErrorCode = "DISCOVERY_ERROR"
+			}
 			p.Reason = inv.Error
 			summary.ErrorCount++
 			summary.Plans = append(summary.Plans, p)
@@ -600,6 +675,8 @@ func BuildExecutionPlans(
 		ctrl, err := selectController(inv, ctrlSel, menu)
 		if err != nil {
 			p.Status = "ERROR"
+			p.Stage = "PLAN"
+			p.ErrorCode = "NO_CONTROLLER"
 			p.Reason = err.Error()
 			summary.ErrorCount++
 			summary.Plans = append(summary.Plans, p)
@@ -617,6 +694,8 @@ func BuildExecutionPlans(
 		drives, err := ParseDiskRange(rangeSpec, ctrl)
 		if err != nil {
 			p.Status = "ERROR"
+			p.Stage = "PLAN"
+			p.ErrorCode = "DISK_RANGE"
 			p.Reason = err.Error()
 			summary.ErrorCount++
 			summary.Plans = append(summary.Plans, p)
@@ -624,6 +703,8 @@ func BuildExecutionPlans(
 		}
 		if err := ValidateRAIDLevel(raidLevel, len(drives)); err != nil {
 			p.Status = "ERROR"
+			p.Stage = "PLAN"
+			p.ErrorCode = "RAID_INVALID"
 			p.Reason = err.Error()
 			summary.ErrorCount++
 			summary.Plans = append(summary.Plans, p)
@@ -640,6 +721,8 @@ func BuildExecutionPlans(
 			summary.HBARawHosts++
 		}
 
+		p.CreateVolumes = buildCreateVolumes(drives, ctrl.Backend, raidLevel, raid0Mode, namePrefix, stripeBytes)
+
 		conflicts := findConflictingVolumes(drives, ctrl)
 		if len(conflicts) > 0 && !forceDelete {
 			var names []string
@@ -647,6 +730,8 @@ func BuildExecutionPlans(
 				names = append(names, fmt.Sprintf("%s(%s)", c.Name, c.RAIDType))
 			}
 			p.Status = "CONFLICT"
+			p.Stage = "PLAN"
+			p.ErrorCode = "CONFLICT"
 			p.Reason = fmt.Sprintf("기존 볼륨 점유 중: %s", strings.Join(names, ", "))
 			p.DeleteVolumes = conflicts
 			summary.ConflictCount++
@@ -664,52 +749,42 @@ func BuildExecutionPlans(
 		}
 		summary.ReadyCount++
 
-		driveRef := func(d DriveInfo) string {
-			if ctrl.Backend == "smartstorageconfig" {
-				return d.Location
-			}
-			return d.ODataID
-		}
-
-		if raidLevel == "0" && raid0Mode == "per-disk" {
-			for idx, d := range drives {
-				vName := ""
-				if namePrefix != "" {
-					vName = fmt.Sprintf("%s_%d", namePrefix, idx+1)
-				}
-				p.CreateVolumes = append(p.CreateVolumes, PlanCreateVolume{
-					Name:        vName,
-					RAIDType:    "0",
-					StripBytes:  stripeBytes,
-					DriveRefs:   []string{driveRef(d)},
-					DriveLabels: []string{d.LocationShort},
-				})
-			}
-		} else {
-			var refs []string
-			var labels []string
-			for _, d := range drives {
-				refs = append(refs, driveRef(d))
-				labels = append(labels, d.LocationShort)
-			}
-			p.CreateVolumes = append(p.CreateVolumes, PlanCreateVolume{
-				Name:        namePrefix,
-				RAIDType:    raidLevel,
-				StripBytes:  stripeBytes,
-				DriveRefs:   refs,
-				DriveLabels: labels,
-			})
-		}
-
 		summary.Plans = append(summary.Plans, p)
 	}
 
 	return summary
 }
 
+func colorizePlanLine(st Styler, status, line string) string {
+	switch status {
+	case "ERROR":
+		return st.Red(line)
+	case "CONFLICT":
+		return st.Yellow(line)
+	case "READY", "READY_WITH_DELETE":
+		return st.Green(line)
+	default:
+		return line
+	}
+}
+
 func PrintPlanPreview(w io.Writer, sum PlanSummary) {
-	fmt.Fprintf(w, "\n=== 실행 계획 요약 (적용 가능: %d대 | 삭제 포함: %d대 | 충돌 차단: %d대 | 오류: %d대) ===\n",
-		sum.ReadyCount, sum.DeleteCount, sum.ConflictCount, sum.ErrorCount)
+	st := newStyler(w)
+	readyPart := st.Green(fmt.Sprintf("적용 가능: %d대", sum.ReadyCount))
+	delPart := fmt.Sprintf("삭제 포함: %d대", sum.DeleteCount)
+	if sum.DeleteCount > 0 {
+		delPart = st.Yellow(delPart)
+	}
+	confPart := fmt.Sprintf("충돌 차단: %d대", sum.ConflictCount)
+	if sum.ConflictCount > 0 {
+		confPart = st.Yellow(confPart)
+	}
+	errPart := fmt.Sprintf("오류: %d대", sum.ErrorCount)
+	if sum.ErrorCount > 0 {
+		errPart = st.BoldRed(errPart)
+	}
+	fmt.Fprintf(w, "\n=== 실행 계획 요약 (%s | %s | %s | %s) ===\n",
+		readyPart, delPart, confPart, errPart)
 
 	if len(sum.Plans) <= 30 {
 		fmt.Fprintf(w, "%-16s | %-9s | %-18s | %-17s | %-6s | %s\n", "IP", "세대", "백엔드", "상태", "생성수", "대상 디스크 / 비고")
@@ -720,17 +795,34 @@ func PrintPlanPreview(w io.Writer, sum PlanSummary) {
 				note = fmt.Sprintf("[삭제 %d건 후 생성] %s", len(p.DeleteVolumes), note)
 			}
 			if p.Reason != "" {
-				note = p.Reason
+				if p.Stage != "" || p.ErrorCode != "" {
+					note = fmt.Sprintf("[%s/%s] %s", p.Stage, p.ErrorCode, p.Reason)
+				} else {
+					note = p.Reason
+				}
 			}
-			fmt.Fprintf(w, "%-16s | %-9s | %-18s | %-17s | %-6d | %s\n",
-				p.IP, p.Generation, p.Backend, p.Status, len(p.CreateVolumes), truncStr(note, 45))
+			createCnt := len(p.CreateVolumes)
+			if p.Status == "CONFLICT" || p.Status == "ERROR" {
+				createCnt = 0
+			}
+			noteStr := note
+			if p.Status != "ERROR" {
+				noteStr = truncStr(note, 55)
+			}
+			line := fmt.Sprintf("%-16s | %-9s | %-18s | %-17s | %-6d | %s",
+				p.IP, p.Generation, p.Backend, p.Status, createCnt, noteStr)
+			fmt.Fprintln(w, colorizePlanLine(st, p.Status, line))
 		}
 	} else {
 		// Group summary for large fleets (500+)
 		counts := make(map[string]int)
 		samples := make(map[string]ServerPlan)
 		for _, p := range sum.Plans {
-			key := fmt.Sprintf("%s|%s|%s|%d", p.Status, p.Generation, p.Backend, len(p.CreateVolumes))
+			createCnt := len(p.CreateVolumes)
+			if p.Status == "CONFLICT" || p.Status == "ERROR" {
+				createCnt = 0
+			}
+			key := fmt.Sprintf("%s|%s|%s|%d|%s|%s", p.Status, p.Generation, p.Backend, createCnt, p.Stage, p.ErrorCode)
 			counts[key]++
 			if _, ok := samples[key]; !ok {
 				samples[key] = p
@@ -745,12 +837,22 @@ func PrintPlanPreview(w io.Writer, sum PlanSummary) {
 		fmt.Fprintln(w, strings.Repeat("-", 105))
 		for _, k := range keys {
 			p := samples[k]
+			createCnt := len(p.CreateVolumes)
+			if p.Status == "CONFLICT" || p.Status == "ERROR" {
+				createCnt = 0
+			}
 			note := strings.Join(p.SelectedLocations, ",")
 			if p.Reason != "" {
-				note = p.Reason
+				if p.Stage != "" || p.ErrorCode != "" {
+					note = fmt.Sprintf("[%s/%s] %s", p.Stage, p.ErrorCode, p.Reason)
+				} else {
+					note = p.Reason
+				}
 			}
-			fmt.Fprintf(w, "%-6d | %-17s | %-9s | %-18s | %-6d | %s (예: %s)\n",
-				counts[k], p.Status, p.Generation, p.Backend, len(p.CreateVolumes), truncStr(note, 40), p.IP)
+			noteStr := truncStr(note, 55)
+			line := fmt.Sprintf("%-6d | %-17s | %-9s | %-18s | %-6d | %s (예: %s)",
+				counts[k], p.Status, p.Generation, p.Backend, createCnt, noteStr, p.IP)
+			fmt.Fprintln(w, colorizePlanLine(st, p.Status, line))
 		}
 	}
 	if sum.HBARawHosts > 0 {

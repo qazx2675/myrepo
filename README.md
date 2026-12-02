@@ -68,10 +68,18 @@ cd ilo-raid
    - `0`(RAID 0) 선택 시 선택 가능:
      - `1) 전체 통합 RAID 0` (선택한 디스크 전체를 1개 볼륨으로 묶음)
      - `2) 디스크별 개별 RAID 0` (1디스크 = 1볼륨, 예: 8개 디스크 -> 8개 볼륨)
-6. **기존 볼륨 충돌 보호**:
-   - `--force-delete` 없이 기존 볼륨이 할당된 디스크를 선택하면 해당 장비를 보호 차단하고 `--force-delete` 사용 안내를 출력합니다.
-   - `--force-delete` 지정 시 적용 전 `DELETE` 입력을 한 번 더 확인합니다.
-7. **결과 및 선택적 재부팅**:
+6. **기존 볼륨 충돌 보호 및 스킵 장비 강제 시도**:
+   - `--force-delete` 없이 기존 볼륨이 할당된 디스크를 선택하면 해당 장비를 보호 차단하고, 제외(`SKIPPED`) 진행 / 볼륨 삭제 후 진행 / 중단 중 선택할 수 있습니다.
+   - 제외(`SKIPPED`)로 넘긴 장비가 있더라도 `[4/4]` 결과 확인 뒤 **"스킵된 장비 강제 시도"**를 선택해 삭제 없이 시도하거나 삭제 후 재생성할 수 있으며, 거부 시 `FAILED`로 분류되어 실패 목록에 기록됩니다.
+7. **결과 리스트 자동 저장 및 선택적 재부팅**:
+   - 실행 종료 후 `logs/raid_YYYYMMDD_HHMMSS/` 폴더에 결과별 IP 리스트가 자동 저장됩니다:
+     - `success_ips.txt`: RAID 구성 성공 IP (`APPLIED` + `REBOOT_REQUIRED`)
+     - `failed_ips.txt`: 실패/실행불가 전체 IP (조회 실패, 계획 오류, 적용 실패)
+     - `timeout_unreachable_ips.txt`: 타임아웃(`TIMEOUT`) 및 연결 불가(`UNREACHABLE`) IP (`bash raid0.sh -w ...` 로 재시도 가능)
+     - `failed_detail.txt`: 단계/오류코드(`DISCOVERY/TIMEOUT`, `APPLY/HTTP_400` 등) 및 비절단 상세 사유
+     - `skipped_ips.txt`: 충돌로 제외된 IP (스킵이 남은 경우 생성)
+     - `apply_results.txt` / `discovery_summary.txt`: 전체 상세 표
+   - 터미널에서는 실패/오류 항목을 빨간색으로 강조 표시합니다(`NO_COLOR=1`로 비활성화 가능).
    - Gen10(`SmartStorageConfig`) 등 재부팅이 필요한 장비가 있으면 **먼저 재부팅 대상 서버 목록(IP, 모델, 세대)을 출력**한 뒤 일괄 재부팅 여부(`y/N`)를 묻습니다.
 
 ---

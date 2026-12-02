@@ -15,11 +15,19 @@ func runProgressReporter(label string, total int, doneCnt, okCnt, failCnt *int64
 	var wg sync.WaitGroup
 	wg.Add(1)
 	start := time.Now()
+	st := newStyler(out)
 	isTTY := false
 	if f, ok := out.(*os.File); ok {
 		if fi, err := f.Stat(); err == nil {
 			isTTY = (fi.Mode() & os.ModeCharDevice) != 0
 		}
+	}
+	fmtFail := func(f int64) string {
+		s := fmt.Sprintf("실패: %d", f)
+		if f > 0 {
+			return st.Red(s)
+		}
+		return s
 	}
 
 	go func() {
@@ -33,11 +41,11 @@ func runProgressReporter(label string, total int, doneCnt, okCnt, failCnt *int64
 				o := atomic.LoadInt64(okCnt)
 				f := atomic.LoadInt64(failCnt)
 				if isTTY {
-					fmt.Fprintf(out, "\r  [%s] %d/%d 완료 (성공: %d, 실패: %d, 경과: %.1fs)          \n",
-						label, d, total, o, f, time.Since(start).Seconds())
+					fmt.Fprintf(out, "\r  [%s] %d/%d 완료 (성공: %d, %s, 경과: %.1fs)          \n",
+						label, d, total, o, fmtFail(f), time.Since(start).Seconds())
 				} else {
-					fmt.Fprintf(out, "  [%s] %d/%d 완료 (성공: %d, 실패: %d, 경과: %.1fs)\n",
-						label, d, total, o, f, time.Since(start).Seconds())
+					fmt.Fprintf(out, "  [%s] %d/%d 완료 (성공: %d, %s, 경과: %.1fs)\n",
+						label, d, total, o, fmtFail(f), time.Since(start).Seconds())
 				}
 				return
 			case <-ticker.C:
@@ -45,8 +53,8 @@ func runProgressReporter(label string, total int, doneCnt, okCnt, failCnt *int64
 					d := atomic.LoadInt64(doneCnt)
 					o := atomic.LoadInt64(okCnt)
 					f := atomic.LoadInt64(failCnt)
-					fmt.Fprintf(out, "\r  [%s] %d/%d 진행 중 (성공: %d, 실패: %d, 경과: %.1fs)   ",
-						label, d, total, o, f, time.Since(start).Seconds())
+					fmt.Fprintf(out, "\r  [%s] %d/%d 진행 중 (성공: %d, %s, 경과: %.1fs)   ",
+						label, d, total, o, fmtFail(f), time.Since(start).Seconds())
 				}
 			}
 		}
@@ -201,7 +209,7 @@ func ApplyFleet(
 			defer wg.Done()
 			for idx := range jobs {
 				p := plans[idx]
-				if p.Status != "READY" && p.Status != "READY_WITH_DELETE" {
+				if p.Status == "CONFLICT" {
 					results[idx] = ApplyResult{
 						IP:         p.IP,
 						Model:      p.Model,
@@ -209,9 +217,35 @@ func ApplyFleet(
 						PowerState: p.PowerState,
 						Backend:    p.Backend,
 						Status:     "SKIPPED",
+						Stage:      "PLAN",
+						ErrorCode:  "CONFLICT",
 						Message:    p.Reason,
 					}
 					atomic.AddInt64(&doneCnt, 1)
+					continue
+				}
+				if p.Status != "READY" && p.Status != "READY_WITH_DELETE" {
+					stage := p.Stage
+					if stage == "" {
+						stage = "PLAN"
+					}
+					code := p.ErrorCode
+					if code == "" {
+						code = "PLAN_ERROR"
+					}
+					results[idx] = ApplyResult{
+						IP:         p.IP,
+						Model:      p.Model,
+						Generation: p.Generation,
+						PowerState: p.PowerState,
+						Backend:    p.Backend,
+						Status:     "FAILED",
+						Stage:      stage,
+						ErrorCode:  code,
+						Message:    p.Reason,
+					}
+					atomic.AddInt64(&doneCnt, 1)
+					atomic.AddInt64(&failCnt, 1)
 					continue
 				}
 				c := NewClient(p.IP, user, pass, dialTimeout, reqTimeout, writeTimeout)
