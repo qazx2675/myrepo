@@ -346,21 +346,16 @@ func Collect(cfg *Config, hostnames []string) map[string]CollectResult {
 	return CollectWithProgress(cfg, hostnames, "설정값(appl)", nil)
 }
 
-// CollectInfra 는 `gossh -w <hostfile> -script "bash <infra_net>"` 를 1회 실행하고
-// 각 호스트 출력(`hostname: 출력값`)의 출력값에 infra_regex 를 적용한다. 설정값(A)·VM(B) 모두 사용.
-//   - infra_regex 미매칭(예: "FAIL ldap Undefined") 또는 스크립트 없음(no such file) 호스트는
-//     infra_fallback_cmd(기본 binddn) 로 한 번 더 조사해 infra_fallback_regex 를 적용한다.
-//   - 폴백 출력이 있으면 infra_fallback_regex 로 값을 뽑고, 못 뽑으면 폴백 원본 줄(binddn) 그대로 기록.
-//   - 폴백 응답이 아예 없을 때만:
-//       스크립트 없음  -> Note "인프라 스크립트 없음"
-//       매칭 실패      -> Note "인프라 확인필요(<원본 출력>)"  (공백으로 두지 않음)
-//   - infra_net 이 비어 있으면 조사하지 않는다(인프라망 열 공란).
-func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
+// CollectInfraWithStage 는 CollectInfra 와 동일하되 [진행]/[완료] 로그의 스테이지명을 지정한다.
+func CollectInfraWithStage(cfg *Config, hostnames []string, stage string) map[string]InfraResult {
 	res := make(map[string]InfraResult, len(hostnames))
 	if len(hostnames) == 0 || strings.TrimSpace(cfg.InfraNet) == "" {
 		return res
 	}
-	lines, _, _ := runGossh(cfg, hostnames, "bash "+cfg.InfraNet, true, "인프라망", nil)
+	if stage == "" {
+		stage = "인프라망"
+	}
+	lines, _, _ := runGossh(cfg, hostnames, "bash "+cfg.InfraNet, true, stage, nil)
 
 	var fallback []string
 	for _, h := range hostnames {
@@ -386,7 +381,11 @@ func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
 	}
 
 	if strings.TrimSpace(cfg.InfraFallbackCmd) != "" && len(fallback) > 0 {
-		fl, _, _ := runGossh(cfg, fallback, cfg.InfraFallbackCmd, true, "인프라 fallback", nil)
+		fbStage := stage + " fallback"
+		if stage == "인프라망" {
+			fbStage = "인프라 fallback"
+		}
+		fl, _, _ := runGossh(cfg, fallback, cfg.InfraFallbackCmd, true, fbStage, nil)
 		for _, h := range fallback {
 			hl := fl[h]
 			if len(hl) == 0 || detectError(hl) != "" {
@@ -404,6 +403,19 @@ func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
 		}
 	}
 	return res
+}
+
+// CollectInfra 는 `gossh -w <hostfile> -script "bash <infra_net>"` 를 1회 실행하고
+// 각 호스트 출력(`hostname: 출력값`)의 출력값에 infra_regex 를 적용한다. 설정값(A)·VM(B) 모두 사용.
+//   - infra_regex 미매칭(예: "FAIL ldap Undefined") 또는 스크립트 없음(no such file) 호스트는
+//     infra_fallback_cmd(기본 binddn) 로 한 번 더 조사해 infra_fallback_regex 를 적용한다.
+//   - 폴백 출력이 있으면 infra_fallback_regex 로 값을 뽑고, 못 뽑으면 폴백 원본 줄(binddn) 그대로 기록.
+//   - 폴백 응답이 아예 없을 때만:
+//       스크립트 없음  -> Note "인프라 스크립트 없음"
+//       매칭 실패      -> Note "인프라 확인필요(<원본 출력>)"  (공백으로 두지 않음)
+//   - infra_net 이 비어 있으면 조사하지 않는다(인프라망 열 공란).
+func CollectInfra(cfg *Config, hostnames []string) map[string]InfraResult {
+	return CollectInfraWithStage(cfg, hostnames, "인프라망")
 }
 
 func splitLines(s string) []string {

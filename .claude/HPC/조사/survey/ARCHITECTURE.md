@@ -31,7 +31,7 @@
 | "O/X 판정 기준 바꿔줘" | `cmd/survey/rule.go` — `ApplStatus` |
 | "설정값 없음 판정 기준" | `cmd/survey/collect.go` — `extractConfigValue`(`/` 시작 행만), `Collect` |
 | "ESXi 판별 방법 바꿔줘" | `cmd/survey/vm.go` — `DetectESXi` (현재 `uname` → `VMkernel`) |
-| "VM 이름 규칙 / 개수 바꿔줘" | `cmd/survey/vm.go` — `vmName`, `vmPerEsxi` |
+| "VM 이름 규칙 / 탐색 기준 바꿔줘" | `cmd/survey/vm.go` — `vmName`, `vmStopAfterMisses`, `vmMaxPerEsxi` |
 | "출력 컬럼 추가/순서 변경" | `cmd/survey/output.go` — `tsvHeader`, `cmd/survey/main.go` 의 행 조립 |
 | "표1 양식이 달라 (구분자/컬럼)" | `cmd/survey/asset.go` — `LoadAsset` (현재 탭 구분) |
 

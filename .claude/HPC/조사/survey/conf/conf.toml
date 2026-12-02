@@ -8,7 +8,7 @@ asset_file = "/root/HPC/조사/asset_list.txt"   # 표1 텍스트 경로. 탭(\t
 bin           = "/usr/local/bin/gossh"
 concurrency   = 400                            # gossh 동시 실행 수 (-c, 상한 500)
 timeout       = 10                             # gossh 타임아웃 초 (-t, 상한 20). 지우면 gossh 기본값 사용
-retry_timeout = 20                             # 재조사(DNS 미등록/타임아웃, VM 제외) 타임아웃 초 (상한 30)
+retry_timeout = 20                             # 재조사(일반서버 DNS 미등록/타임아웃, VM 타임아웃) 타임아웃 초 (상한 30)
 extra_args    = ""                             # 필요 시 추가 플래그
 
 [scripts]
