@@ -77,7 +77,8 @@ func (w *worker) stopped() bool {
 }
 
 // watchStop 은 done 이 닫힐 때까지 stopPoll 마다 중지 요청을 확인한다(외부 명령 중에도 취소하려고).
-func (w *worker) watchStop(done <-chan struct{}) {
+// wake 면(-auto) 새로고침(재판정) 요청 파일이 있는 동안 쉬는 워커를 깨운다(받는 쪽은 루프 맨 위에서 요청을 가져간다).
+func (w *worker) watchStop(done <-chan struct{}, wake bool) {
 	t := time.NewTicker(stopPoll)
 	defer t.Stop()
 	for {
@@ -87,6 +88,12 @@ func (w *worker) watchStop(done <-chan struct{}) {
 		case <-t.C:
 			if w.stopped() {
 				return
+			}
+			if wake && rejudgeRequested(w.dir) {
+				select {
+				case wakeCh <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}
@@ -152,9 +159,9 @@ func (w *worker) pick(f func(r *hostRow) bool) []string {
 	return out
 }
 
-// fixTargets: 설정체크 X, 출력없음, 또는 OS_CHECK_SH 가 있는데 '-'(체크 실행 실패).
+// fixTargets: 설정체크 X, 결과 없음(접속안됨·체크경로없음 등), 또는 OS_CHECK_SH 가 있는데 '-'(체크 실행 실패).
 func (w *worker) fixTargets() []string {
-	return w.pick(func(r *hostRow) bool { return r.Check == "X" || r.Check == noOutput || !w.checkOK(r.Check) })
+	return w.pick(func(r *hostRow) bool { return r.Check == "X" || isNoResult(r.Check) || !w.checkOK(r.Check) })
 }
 
 // cpuRetryMaxLoad 는 CPU X 호스트의 1분 부하가 이 값 미만이어야 "이전 CPU 테스트가 멈춘 것"으로 보고 재실행 후보로 삼는다.
@@ -244,10 +251,10 @@ func (w *worker) run() {
 			}
 		}
 	})
-	// 중지 요청은 외부 명령 중에도 보고 취소한다
+	// 중지 요청은 외부 명령 중에도 보고 취소한다(-auto 는 새로고침 요청이 오면 쉬던 것도 깨운다)
 	done := make(chan struct{})
 	defer close(done)
-	go w.watchStop(done)
+	go w.watchStop(done, w.st.Auto != nil)
 	if resume {
 		w.logf("재기동: %s 단계 — 진행 중이던 명령은 다시 실행하지 않고 재체크부터 합니다", stageName(w.st.Stage))
 	}
@@ -460,6 +467,9 @@ func (w *worker) askQ(stage int, text string, inputs []inputField, keys ...strin
 		}
 		a := takeAnswer(w.dir)
 		if a == nil {
+			if takeRejudgeReq(w.dir) {
+				w.refreshJudge(stage)
+			}
 			continue
 		}
 		if a.ID != id || !ok[a.Choice] {
@@ -477,6 +487,29 @@ func (w *worker) askQ(stage int, text string, inputs []inputField, keys ...strin
 		w.logf("답 %s: %s", id, a.Choice)
 		return a.Choice, a.Values
 	}
+}
+
+// refreshJudge 는 질문을 기다리는 동안 화면의 새로고침(재판정) 요청을 받아 표만 다시 판정한다(질문은 그대로 두고, 그사이 온 답은 끝난 뒤 처리).
+func (w *worker) refreshJudge(stage int) {
+	w.logf("화면에서 새로고침(재판정) 요청을 받았습니다")
+	wait := stageName(stage) + " 단계 — 답을 기다리는 중"
+	w.update(func(s *runState) {
+		s.Busy = true
+		s.Detail = stageName(stage) + " 단계 — 새로고침(재판정) 중, 끝나면 답을 처리합니다"
+	})
+	jr, err := w.ex.Judge()
+	if err != nil {
+		w.logf("새로고침(재판정) 실패: %v", err)
+	}
+	w.update(func(s *runState) {
+		if err == nil {
+			w.apply(s, jr)
+		} else {
+			s.LastError = "새로고침(재판정) 실패: " + errText(err)
+		}
+		s.Busy = false
+		s.Detail = wait
+	})
 }
 
 // askEnd 는 stress-ng 종료 시각(5개 값)을 묻는다. 값을 stress_end 에 기록해 "연,월,일,시,분" 으로 돌려준다.
@@ -721,7 +754,7 @@ func (w *worker) summary(stage int) string {
 		}
 		cnt[r.Check]++
 	}
-	return fmt.Sprintf("완료 %d대(제외 %d): 설정체크 O %d, X %d, 출력없음 %d, - %d", done, excl, cnt["O"], cnt["X"], cnt[noOutput], cnt["-"])
+	return fmt.Sprintf("완료 %d대(제외 %d): 설정체크 O %d, X %d, 결과없음 %d, - %d", done, excl, cnt["O"], cnt["X"], countNoResult(cnt), cnt["-"])
 }
 
 func (w *worker) listSummary(name string, hosts []string, ok func(r *hostRow) bool) string {
@@ -754,6 +787,7 @@ func (w *worker) listSummary(name string, hosts []string, ok func(r *hostRow) bo
 // rejudge 는 판정을 다시 돌려 표를 갱신한다. 실패하면 r/s 를 묻는다(r 이면 다시 판정). 중지했으면 false.
 func (w *worker) rejudge(stage int) bool {
 	for {
+		takeRejudgeReq(w.dir) // 이번 판정이 화면의 새로고침 요청도 처리한다
 		w.update(func(s *runState) { s.Busy = true; s.Detail = stageName(stage) + " — 판정(재체크) 중" })
 		jr, err := w.ex.Judge()
 		if err == nil {
@@ -784,7 +818,7 @@ func (w *worker) apply(s *runState, jr *judgeResult) {
 	for _, h := range jr.Hosts {
 		r := old[h.Host]
 		r.Host, r.Status, r.Check, r.CPU, r.Stress, r.HT, r.OS = h.Host, h.Status, h.Check, h.CPU, h.Stress, h.HT, h.OS
-		r.Note = w.notes[strings.ToLower(h.Host)]
+		r.Note = joinNote(w.notes[strings.ToLower(h.Host)], h.CheckNote)
 		r.VendorX = h.VendorUnknown
 		if r.CPU == "O" {
 			r.CPURetry = false

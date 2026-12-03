@@ -207,6 +207,10 @@ func runExisting(dir, hostArg string, st *runState, userFlag string, d runDeps) 
 		if userFlag != "" && userFlag != st.User {
 			fmt.Fprintf(d.err, "알림: 이미 진행 중인 작업이라 -user 는 무시합니다(사용자: %s)\n", st.User)
 		}
+		// 다시 붙으면 표가 마지막 판정 그대로라 낡아 있을 수 있으므로 워커에 재판정을 요청한다(Ctrl-L 과 같음)
+		if err := writeRejudgeReq(dir); err == nil {
+			fmt.Fprintln(d.err, "알림: 최신 상태로 보이도록 워커에 재판정을 요청했습니다(판정이 끝나면 표가 바뀝니다)")
+		}
 	case st.Finished():
 		fmt.Fprintf(d.err, "알림: 끝난 작업입니다(%s). 처음부터 다시 하려면 -new 를 붙여 실행하세요(이전 상태는 .old-<시각> 으로 보관): new_setup -run -new %s\n", st.Detail, hostArg)
 	default:

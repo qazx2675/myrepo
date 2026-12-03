@@ -269,8 +269,8 @@ func docCheckExplain(r *docReport, a doctorArgs, d doctorDeps, env *docEnvInfo, 
 		return "-"
 	}
 	script := expandPath(conf.OSCheckSh)
-	r.info("설정체크 열은 관리서버에서 이 명령으로 만듭니다(임시 폴더, targets.txt 에 이 호스트 한 줄):\nbash %s %s new_setup targets.txt\n결과 파일 check.res_new_setup 의 이 호스트 줄 중 첫 토큰이 OK/FAIL/INFO 같은 결과 줄만 세어 FAIL 이 있으면 X, 줄이 있고 FAIL 이 없으면 O, 결과 줄이 없으면 '%s'(체크 경로 미마운트 등). OS_CHECK_EXCLUDE 에 든 문구가 호스트명에 있으면 O",
-		script, ccCheck, noOutput)
+	r.info("설정체크 열은 관리서버에서 이 명령으로 만듭니다(임시 폴더, targets.txt 에 이 호스트 한 줄):\nbash %s %s new_setup targets.txt\n결과 파일 check.res_new_setup 의 이 호스트 줄 중 첫 토큰이 OK/FAIL/INFO 같은 결과 줄만 세어 FAIL 이 있으면 X, 줄이 있고 FAIL 이 없으면 O, 결과 줄이 없으면 원인 값(%s/%s/%s/%s/%s, 그 밖에는 %s). usb0 가 든 FAIL 줄은 세지 않고 비고에 '%s'. OS_CHECK_EXCLUDE 에 든 문구가 호스트명에 있으면 O",
+		script, ccCheck, ccOff, ccRefused, ccInstall, ccNoSvr, ccNoPath, noOutput, usb0Note)
 	if !a.check {
 		r.info("실제 값을 보려면 -check 를 주세요(config_check.sh -auto-check 만 실행, 수정 모드는 실행하지 않음). 이번에는 열 값을 '-' 로 표시합니다")
 		return "-"

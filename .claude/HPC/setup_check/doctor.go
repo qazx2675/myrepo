@@ -165,7 +165,8 @@ func realDoctorDeps() doctorDeps {
 			return so.String(), all, err
 		},
 		checkRun: func(conf config, script, gossh string, hosts []string) (map[string]string, error) {
-			return runConfigCheck(conf, script, gossh, hosts, ccCheck, "new_setup", io.Discard)
+			v, _, err := runConfigCheck(conf, script, gossh, hosts, ccCheck, "new_setup", io.Discard)
+			return v, err
 		},
 		remoteRun: func(host, script string) (string, error) {
 			cmd, err := sshCommand(host, script)

@@ -93,7 +93,10 @@ main (new_setup [-c 설정파일] [-er 장애목록파일] <호스트파일>)
         임시 폴더에 완료 장비만 targets.txt 로 기록
         bash <OS_CHECK_SH> -auto-check new_setup targets.txt   (config_check.sh 가 gossh -pm 으로 각 장비에서 run.sh pd 실행)
         -auto-check 미지원 스크립트 → 실행하지 않고 설정체크 '-' + stderr 경고
-        check.res_new_setup 호스트별: FAIL 줄 있음 → X / 줄 있고 FAIL 없음 → O / 줄 없음 → 출력없음
+        check.res_new_setup 호스트별: FAIL 줄 있음 → X / 줄 있고 FAIL 없음 → O / 줄 없음 → 원인 값
+          (targets.txt_res_off·_res_cancel → 접속안됨, _res_refsed → ssh거부, _os_install → OS설치중, _nosvrauto → svrauto없음,
+           셸 오류 "No such file" 만 → 체크경로없음, 그 밖 → 결과없음. isNoResult 로 묶어 봄, 옛 "출력없음" 포함)
+        usb0 가 든 FAIL 줄은 세지 않음(비고 "usb0 무시", hostResult.CheckNote → hostRow.Note 에 장애 목록 사유 뒤로 붙음)
         OS_CHECK_EXCLUDE 문자열이 hostname 에 포함 → 무조건 O
         화면 출력은 <호스트파일>_new_setup.log 에 이어 붙이고 임시 폴더 삭제
 
@@ -137,8 +140,10 @@ new_setup -run  (run.go)
      단계는 그대로 question{Kind:"busy", r/x} 를 띄움(qmu 로 한 번에 하나) → 답을 stdin 에 "r\n"/"x\n" → 질문 동안 runCmdHold 로 STRESS_TIMEOUT 일시정지(재개하면 처음부터 다시 잼).
      중지 요청이면 x. stdin 은 exec.StdinPipe 라 프로세스가 끝나면 닫힘(stress-test 쪽은 EOF = x).
 
-상태 폴더: state.json(워커만 씀, 원자 기록) / answer.json(TUI → 워커) / stop.req / worker.pid·lock / worker.log / lists/ / result.txt
-TUI (tui.go, render.go): state.json 을 1초마다 읽어 그림, 키를 누를 때는 다시 읽지 않음(stateCache 로 수정 시각·크기 같으면 재파싱 안 함), 맨 아래에 worker.log 끝 8줄 로그 창(tailLines: 끝 64KB 만 읽음, logHeight/logPane 순수 함수, l 로 토글), 키 c r x s y n S f l q ? g G Space b Ctrl-L, 입력 칸 Enter Tab ← → Backspace Esc
+상태 폴더: state.json(워커만 씀, 원자 기록) / answer.json(TUI → 워커) / stop.req / rejudge.req(새로고침 요청, TUI·다시 붙기 → 워커) / worker.pid·lock / worker.log / lists/ / result.txt
+새로고침: Ctrl-L 또는 워커가 살아 있을 때 다시 붙기 → rejudge.req. 워커는 판정을 시작할 때 이 파일을 지우며(takeRejudgeReq), -auto 는 루프 맨 위에서 받아 바로 판정(watchStop 이 wakeCh 로 Sleep 을 깨움, 제한 시간 뒤에도 판정만),
+  그 밖에는 질문을 기다리는 askQ 루프에서 refreshJudge(질문은 그대로) 또는 다음 단계의 rejudge. -auto 판정에서 설정수정 포기 호스트가 O 가 되면 포기를 풂
+TUI (tui.go, render.go): state.json 을 1초마다 읽어 그림, 키를 누를 때는 다시 읽지 않음(stateCache 로 수정 시각·크기 같으면 재파싱 안 함. 단 읽을 때 수정 시각이 2초 안쪽이면 다음에도 다시 읽음 — 초 단위 수정 시각 대비, Ctrl-L 은 캐시를 버리고 바로 읽음), 맨 아래에 worker.log 끝 8줄 로그 창(tailLines: 끝 64KB 만 읽음, logHeight/logPane 순수 함수, l 로 토글), 키 c r x s y n S f l q ? g G Space b Ctrl-L, 입력 칸 Enter Tab ← → Backspace Esc
 render.go: keyHints 는 지금 쓸 수 있는 키만 주고 wrapItems 로 두 줄까지 줄바꿈, inputLines 는 종료 시각을 한 줄 양식(지금 칸 반전)으로 그림, helpLines 는 ? 도움말 문구
 ```
 

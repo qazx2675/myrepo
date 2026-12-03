@@ -416,7 +416,7 @@ func TestWorkerRetryAndExclude(t *testing.T) {
 		t.Errorf("CPU 는 b 만: %v", f.events)
 	}
 	b, _ := os.ReadFile(filepath.Join(w.dir, resultFile))
-	if !strings.Contains(string(b), "a|완료|출력없음|NOTRUN|NOTRUN|ON|4.18|팬 소음, 제외\n") {
+	if !strings.Contains(string(b), "a|완료|"+noOutput+"|NOTRUN|NOTRUN|ON|4.18|팬 소음, 제외\n") {
 		t.Errorf("result.txt 제외 표시:\n%s", b)
 	}
 }
