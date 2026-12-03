@@ -86,6 +86,10 @@ func (w *worker) runAuto() {
 		}
 		a.pollBusy() // 인벤토리 사용 중 질문의 답(받으면 보류된 launch 를 이어 간다)
 		a.reap()
+		if takeRejudgeReq(w.dir) { // 화면의 새로고침(Ctrl-L·다시 붙기): 다음 할 일보다 먼저 판정을 다시 돌려 표를 갱신
+			w.logf("화면에서 새로고침(재판정) 요청을 받았습니다")
+			needJudge = true
+		}
 		now := w.ex.Now()
 		au := w.st.Auto
 		if !au.Ending && !now.Before(au.Start.Add(w.conf.AutoLimit)) {
@@ -96,6 +100,11 @@ func (w *worker) runAuto() {
 		}
 		if au.Ending && len(a.pend) > 0 { // 보류된 launch 는 x 로 끝낸다(stress-test 가 그 묶음을 중단)
 			a.cancelBusy("제한 시간이 지나 새 launch 를 하지 않으므로 x(이 묶음 중단)로 답합니다")
+			continue
+		}
+		if needJudge && au.Ending { // 제한 시간 뒤에도 새로고침 요청이면 표는 다시 판정한다(새 작업은 시작하지 않음)
+			needJudge = false
+			a.judge()
 			continue
 		}
 		if len(au.Batch) > 0 && !now.Before(au.BatchNext) { // ④ 이미 launch 한 묶음 판정은 제한 시간 뒤에도 한다
@@ -377,6 +386,7 @@ func (a *autoRun) nothingLeft() bool {
 // judge 는 판정(재체크)을 한 번 한다. 설정수정을 3회 하고도 체크가 O 가 아닌 호스트는 포기로 두고 대기열을 고친다.
 func (a *autoRun) judge() bool {
 	w := a.w
+	takeRejudgeReq(w.dir) // 이번 판정이 화면의 새로고침 요청도 처리한다
 	w.update(func(s *runState) { s.Busy = true; s.Detail = "자동 진행 — 판정(재체크) 중" })
 	jr, err := w.ex.Judge()
 	if err != nil {
@@ -386,12 +396,17 @@ func (a *autoRun) judge() bool {
 		a.jfail = true
 		return false
 	}
-	var gave, vendor []string
+	var gave, vendor, back []string
 	w.update(func(s *runState) {
 		w.apply(s, jr)
 		s.Busy = false
 		for i := range s.Hosts {
 			r := &s.Hosts[i]
+			// 설정수정을 포기했던 호스트가 다시 판정해 O 가 됐으면(현장에서 고침, usb0 FAIL 무시 등) 포기를 풀고 다시 대기열로
+			if r.GaveUp == "설정수정" && r.Status == stDone && !r.Excluded && w.checkOK(r.Check) {
+				r.GaveUp, r.AutoErr, r.FixTries = "", "", 0
+				back = append(back, r.Host)
+			}
 			if active(r) && !w.checkOK(r.Check) && r.FixTries >= autoMaxTries {
 				r.GaveUp = "설정수정"
 				r.AutoErr = "설정체크 " + r.Check
@@ -411,6 +426,9 @@ func (a *autoRun) judge() bool {
 	}
 	if len(gave) > 0 {
 		w.logf("설정수정 %d회 뒤에도 설정체크가 O 가 아니어서 포기 %d대: %s", autoMaxTries, len(gave), strings.Join(gave, " "))
+	}
+	if len(back) > 0 {
+		w.logf("설정체크가 O 가 되어 포기를 풀고 다시 진행 %d대: %s", len(back), strings.Join(back, " "))
 	}
 	return true
 }

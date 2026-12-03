@@ -143,7 +143,7 @@ node05|설치정지|-|-|-|-|-|
 |---|---|
 | 1 hostname | 호스트파일의 이름 |
 | 2 상태 | `완료` / `디스크미인식` / `설치정지` / `OS설치중` / `접속불가` |
-| 3 설정체크 | `O` / `X` / `출력없음` / `-` |
+| 3 설정체크 | `O` / `X` / 결과 없음 사유(`접속안됨` `ssh거부` `OS설치중` `svrauto없음` `체크경로없음` `결과없음`) / `-` |
 | 4 CPU테스트 | `O` / `X` / `NOTRUN` |
 | 5 stress-ng | `O` / `NOTRUN` |
 | 6 H/T | `ON` / `OFF` / `-` |
@@ -262,7 +262,7 @@ CPU_AMD_LINE=Result
 
 | 열 | 의미 | 판정 규칙 |
 |---|---|---|
-| 설정체크 | 관리서버에서 `config_check.sh -auto-check` 로 점검한 결과 | 해당 호스트 결과 줄 중 첫 토큰이 `FAIL` 인 줄이 있으면 `X`, 줄이 있고 FAIL 이 없으면 `O`, 줄이 하나도 없으면 `출력없음`. `OS_CHECK_EXCLUDE` 문자열이 hostname 에 포함되면 위와 무관하게 `O`. `OS_CHECK_SH` 가 비었거나 `-auto-check` 미지원·실행 실패면 `-`. `-run` 에서는 `OS_CHECK_SH` 가 비었을 때의 `-` 만 통과로 보고, 있는데 `-` 이면 실행 실패라 통과가 아님 |
+| 설정체크 | 관리서버에서 `config_check.sh -auto-check` 로 점검한 결과 | 해당 호스트 결과 줄 중 첫 토큰이 `FAIL` 인 줄이 있으면 `X`, 줄이 있고 FAIL 이 없으면 `O`, 줄이 하나도 없으면 원인 값(3.5). **`usb0` 가 든 FAIL 줄은 세지 않습니다**(부하테스트와 무관해 무시, 비고에 `usb0 무시`). 다른 FAIL 이 함께 있으면 그대로 `X`. `OS_CHECK_EXCLUDE` 문자열이 hostname 에 포함되면 위와 무관하게 `O`. `OS_CHECK_SH` 가 비었거나 `-auto-check` 미지원·실행 실패면 `-`. `-run` 에서는 `OS_CHECK_SH` 가 비었을 때의 `-` 만 통과로 보고, 있는데 `-` 이면 실행 실패라 통과가 아님 |
 | CPU테스트 | CPU 진단 로그에 성공 문구가 있는지 | `/proc/cpuinfo` 의 `vendor_id` 로 벤더 판별. 그 벤더의 로그 파일이 **없으면 `NOTRUN`**(부하테스트를 아직 안 함). Intel: `CPU_INTEL_LOG` 에 `CPU_INTEL_OK` 가 있으면 `O`(`CPU_INTEL_LINE` 을 지정하면 그 문자열이 든 줄만 검사해 모두 성공 문구 포함). AMD: 기본 규칙은 `CPU_AMD_LOG`(`/var/cpudiag/results.json`)에서 `Result` 가 든 줄이 1개 이상이고 모두 `PASS` 를 포함하면 `O`. 그 외(문구 없음·줄 없음·LOG 비움·벤더 불명)는 `X` |
 | stress-ng | 부하 테스트를 돌린 흔적 | `/var/log/messages` 와 로테이션된 `messages-*`(압축 안 된 것)에 `stress-ng` 가 있으면 `O`, 없으면 `NOTRUN` |
 | H/T | 하이퍼스레딩 | `lscpu` 의 `Thread(s) per core:` 가 2 이상이면 `ON`, 1 이면 `OFF`, 값을 못 얻으면 `-` |
@@ -274,7 +274,16 @@ CPU_AMD_LINE=Result
 - 임시 작업 폴더를 만들어 `targets.txt` 에 **완료 장비만** 쓰고 `bash <OS_CHECK_SH> -auto-check new_setup targets.txt` 를 실행합니다. 결과는 작업 폴더의 `check.res_new_setup` 에서 호스트별로 읽고, 끝나면 임시 폴더를 지웁니다. 화면 출력은 `<호스트파일>_new_setup.log` 에 이어 붙입니다.
 - `config_check.sh` 는 **`-auto-check` 를 지원해야 합니다**(환경설정 수정·재점검·완료기록 없이 체크만 수행). 스크립트에 `-auto-check` 문자열이 없으면(구버전) 사용자 선택 메뉴에서 멈추므로 실행하지 않고 설정체크 열을 `-` 로 두고 stderr 에 경고합니다.
 - gossh 가 필요합니다(`GOSSH` 폴더가 실행 시 PATH 앞에 추가됨). `OS_CHECK_SH` 와 같은 폴더에 `dhcp.sh` 가 있으면 작업 폴더로 링크합니다.
-- 결과 `출력없음` 은 config_check 결과 파일에 그 호스트의 체크 결과 줄(첫 단어가 `OK`/`FAIL`/`INFO` 처럼 영문 대문자)이 하나도 없을 때입니다(접속 실패, 체크 스크립트 경로 미마운트 — 보통 `nosvrauto=` 로 집계됨). 경로가 없어 "bash: …: No such file or directory" 같은 셸 오류 줄만 남은 경우도 `출력없음` 입니다.
+- config_check 결과 파일에 그 호스트의 체크 결과 줄(첫 단어가 `OK`/`FAIL`/`INFO` 처럼 영문 대문자)이 하나도 없으면, 예전의 `출력없음` 대신 원인을 값으로 보입니다(모두 통과가 아니며 설정수정 대상).
+
+  | 값 | 뜻 |
+  |---|---|
+  | `접속안됨` | config_check 의 gossh 가 접속하지 못함(타임아웃·DNS 실패·취소, `pingX=`) |
+  | `ssh거부` | 22번 포트 거부 등(`pingO_sshx=`) |
+  | `OS설치중` | `~/.profile` 에 anaconda(`os_install=`) |
+  | `svrauto없음` | 접속은 되나 `/user/svrauto` 없음(`nosvrauto=`) |
+  | `체크경로없음` | "bash: …: No such file or directory" 같은 셸 오류 줄만 남음(체크 스크립트 경로 미마운트) |
+  | `결과없음` | 접속은 됐는데 결과 줄이 하나도 없음(위 어느 것도 아님) |
 
 ### 3.6 로그 파일
 
@@ -419,7 +428,7 @@ bash new_setup.sh -run [-new] [-c <설정파일>] [-er <장애목록파일>] [-u
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | 호스트표 스크롤 |
 | `g` `G` | 표 처음 / 끝 |
 | `Space` `b` | 한 화면 아래 / 위 |
-| `Ctrl-L` | 화면 다시 그리기 |
+| `Ctrl-L` | **새로고침**: state.json 을 바로 다시 읽고 화면을 다시 그립니다. 워커가 살아 있으면 재판정(재체크)도 요청해, 판정이 끝나면 표 값(설정체크·CPU·stress-ng)이 바뀝니다. `-auto` 는 몇 초 안에, 그 밖에는 질문을 기다리는 중이거나 다음 단계를 시작할 때 판정합니다. 워커가 실행 중이 아니면 다시 읽기만 합니다. 같은 명령으로 **다시 붙을 때도**(워커 실행 중) 같은 요청을 자동으로 보냅니다 |
 | `q` | 화면만 나가기(작업은 계속) |
 | `?` | 도움말 |
 | 그 밖의 키 | 쓸 수 없는 키면 한 줄 알림(`쓸 수 없는 키입니다 — ? 도움말`). 두벌식 한글 자모와 Caps Lock 은 같은 키로 봅니다 |
