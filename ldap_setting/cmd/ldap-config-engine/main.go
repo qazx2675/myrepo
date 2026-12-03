@@ -21,20 +21,23 @@ import (
 
 func main() {
 	var (
-		confPath     = flag.String("config", "./ldap_config.conf", "설정 파일 경로")
-		assetPath    = flag.String("assets", "./assets.txt", "자산현황 파일 경로 (hostname site, 탭 또는 공백 구분)")
-		infraName    = flag.String("infra", "", "대상 인프라 이름 (필수). 실수 방지를 위해 기본값 없음")
-		onlySite     = flag.String("site", "", "이 사이트만 처리 (비우면 전체)")
-		onlyHost     = flag.String("host", "", "이 호스트 하나만 처리 (비우면 전체)")
-		hostListPath = flag.String("host-file", "", "이 파일에 나열된 호스트만 처리 (한 줄에 'hostname' 또는 'hostname 새IP', site 정보 없음). 사이트는 항상 -assets 에서 조회합니다. 새 IP 는 VIP 대역 판단에 씁니다")
-		dryRun       = flag.Bool("dry-run", false, "실제로 바꾸지 않고 바뀔 내용만 보고")
-		printScript  = flag.Bool("print-script", false, "apply 스크립트만 표준출력으로 찍고 종료 (-site 필요)")
-		root         = flag.String("root", "", "원격에서 기록할 루트 (테스트용. 비우면 실제 /etc)")
-		defaultSite  = flag.String("default-site", "", "자산현황에서 못 찾은 호스트에 적용할 site (conf 의 default_site 를 덮어씀)")
-		withMonitor  = flag.Bool("monitor", false, "60초가 지나도 안 끝나면 /dev/tty 에 호스트별 진행 화면을 띄우고, Ctrl+C 는 5초 안에 3번 눌러야 종료 (통합 스크립트가 켬)")
-		showNodes    = flag.Bool("show-nodes", false, "노드마다 NODE|호스트|site=..|site_src=..|ip=..|ip_src=..|vip=.. 줄을 출력 (VIP 대역이 있는 인프라는 항상 출력)")
-		showSites    = flag.Bool("show-sites", false, "노드가 쓰는 사이트마다 SITE|사이트|order=..|uris=..|storage=..|mountpoint=..|wappl_mount=.. 줄을 출력 (ldap_change.sh 의 요약용)")
-		noRestart    = flag.Bool("no-restart", false, "서비스를 재시작하지 않음(sss_cache -E 도 생략). 되돌린 파일의 서비스는 SKIP-RESTART 로만 기록 (auto_setup 이 원복 때 켬)")
+		confPath         = flag.String("config", "./ldap_config.conf", "설정 파일 경로")
+		assetPath        = flag.String("assets", "./assets.txt", "자산현황 파일 경로 (hostname site, 탭 또는 공백 구분)")
+		infraName        = flag.String("infra", "", "대상 인프라 이름 (필수). 실수 방지를 위해 기본값 없음")
+		cccNum           = flag.String("ccc-num", "", "CCC 전용 인프라(kind = ccc)에 넣을 번호(1~3자리 숫자, 예: 12). CCC 인프라는 필수, 일반 인프라는 지정 불가")
+		onlySite         = flag.String("site", "", "이 사이트만 처리 (비우면 전체)")
+		onlyHost         = flag.String("host", "", "이 호스트 하나만 처리 (비우면 전체)")
+		hostListPath     = flag.String("host-file", "", "이 파일에 나열된 호스트만 처리 (한 줄에 'hostname' 또는 'hostname 새IP', site 정보 없음). 사이트는 -site-file 이 있으면 먼저 보고 없으면 -assets 에서 조회합니다. 새 IP 는 VIP 대역 판단에 씁니다")
+		siteFilePath     = flag.String("site-file", "", "이번 실행에만 쓸 호스트별 사이트 파일 ('hostname 사이트', 탭 또는 공백 구분). 자산현황(-assets)보다 먼저 봅니다")
+		listUnknownHosts = flag.Bool("list-unknown-hosts", false, "대상 중 자산현황에 없는 호스트와 인프라의 선택 가능 사이트, 기본 사이트만 출력하고 종료 (노드 접속 없음)")
+		dryRun           = flag.Bool("dry-run", false, "실제로 바꾸지 않고 바뀔 내용만 보고")
+		printScript      = flag.Bool("print-script", false, "apply 스크립트만 표준출력으로 찍고 종료 (-site 필요)")
+		root             = flag.String("root", "", "원격에서 기록할 루트 (테스트용. 비우면 실제 /etc)")
+		defaultSite      = flag.String("default-site", "", "자산현황에서 못 찾은 호스트에 적용할 site (conf 의 default_site 를 덮어씀)")
+		withMonitor      = flag.Bool("monitor", false, "60초가 지나도 안 끝나면 /dev/tty 에 호스트별 진행 화면을 띄우고, Ctrl+C 는 5초 안에 3번 눌러야 종료 (통합 스크립트가 켬)")
+		showNodes        = flag.Bool("show-nodes", false, "노드마다 NODE|호스트|site=..|site_src=..|ip=..|ip_src=..|vip=.. 줄을 출력 (VIP 대역이 있는 인프라는 항상 출력)")
+		showSites        = flag.Bool("show-sites", false, "노드가 쓰는 사이트마다 SITE|사이트|order=..|uris=..|storage=..|mountpoint=..|wappl_mount=.. 줄을 출력 (ldap_change.sh 의 요약용)")
+		noRestart        = flag.Bool("no-restart", false, "서비스를 재시작하지 않음(sss_cache -E 도 생략). 되돌린 파일의 서비스는 SKIP-RESTART 로만 기록 (auto_setup 이 원복 때 켬)")
 
 		applMode = flag.String("appl-mode", "", "새 auto.appl 을 두는 방식: legacy(기본. /etc/auto.appl.bak 에 대기, /root/auto_appl_restore.sh 로 원복), inplace(/etc/auto.appl 에 바로 적용), move(/root/auto.appl 로 이동, /root/mv_appl.sh 로 원복과 재시작)")
 		restart  = flag.Bool("restart", false, "적용한 뒤 노드의 서비스를 재시작 (바뀐 파일이 없어도 재시작, 파일 적용에 실패한 노드는 제외). -appl-mode inplace 에만 쓸 수 있음")
@@ -44,7 +47,8 @@ func main() {
 		applFile         = flag.String("appl-file", "", "-check 에서 비교할 auto.appl: etc(/etc/auto.appl, /appl 마운트도 확인), root(/root/auto.appl, 마운트는 확인하지 않고 보류)")
 		appliedNoRestart = flag.Bool("applied-no-restart", false, "-check 를 '재시작도 이동도 하지 않은 적용' 직후에 실행함. 마운트가 달라도 FAIL 대신 WARN (-appl-file etc 에만 쓸 수 있음)")
 
-		manualInput  = flag.Bool("manual-input", false, "새 인프라를 7단계 화면(/dev/tty)에서 입력해 설정 파일에 저장하거나 이번만 사용 (-config, -manual-out 만 함께 쓸 수 있음)")
+		manualInput  = flag.Bool("manual-input", false, "새 인프라를 화면(/dev/tty)에서 입력해 설정 파일에 저장하거나 이번만 사용 (-config, -manual-out, -manual-kind 만 함께 쓸 수 있음)")
+		manualKind   = flag.String("manual-kind", "full", "-manual-input 의 화면 종류: full(기본. 7단계 설정 추가), once(일회성 적용, 저장 안 함), ccc(CCC 설정 추가)")
 		manualResult = flag.String("manual-out", "", "-manual-input 의 결과 파일(새로 만듦). 실행한 사용자만 쓰는 폴더(700) 안이어야 하고, '이번만 사용' 설정도 이 폴더에 만듦 (폴더는 부른 쪽이 삭제)")
 
 		listBackups = flag.Bool("list-backups", false, "각 노드에 남아 있는 백업 시점 목록만 조회 (변경 없음)")
@@ -61,12 +65,12 @@ func main() {
 		remotePath  = flag.String("remote-path", "/root/ldap_apply.sh", "원격에 떨어뜨릴 스크립트 경로")
 	)
 	flag.Parse()
-	if err := checkManualFlags(*manualInput, *manualResult); err != nil {
+	if err := checkManualFlags(*manualInput, *manualResult, *manualKind); err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		os.Exit(1)
 	}
 	if *manualInput {
-		os.Exit(runManual(*confPath, *manualResult))
+		os.Exit(runManual(*confPath, *manualResult, *manualKind))
 	}
 
 	// 되돌리기 방식은 셋 중 하나만 지정할 수 있습니다.
@@ -87,8 +91,9 @@ func main() {
 	}
 
 	o := opts{
-		confPath: *confPath, assetPath: *assetPath, infraName: *infraName,
-		onlySite: *onlySite, onlyHost: *onlyHost, hostListPath: *hostListPath, dryRun: *dryRun,
+		confPath: *confPath, assetPath: *assetPath, infraName: *infraName, cccNum: *cccNum,
+		onlySite: *onlySite, onlyHost: *onlyHost, hostListPath: *hostListPath, siteFilePath: *siteFilePath,
+		listUnknownHosts: *listUnknownHosts, dryRun: *dryRun,
 		printScript: *printScript, root: *root, defaultSite: *defaultSite, monitor: *withMonitor,
 		noRestart: *noRestart, showNodes: *showNodes, showSites: *showSites, rbMode: rbMode, rbStamp: *rollbackTo,
 		applMode: *applMode, restart: *restart,
@@ -111,23 +116,26 @@ func main() {
 }
 
 type opts struct {
-	confPath     string
-	assetPath    string
-	infraName    string
-	onlySite     string
-	onlyHost     string
-	hostListPath string
-	dryRun       bool
-	printScript  bool
-	root         string
-	defaultSite  string
-	monitor      bool
-	noRestart    bool
-	showNodes    bool
-	showSites    bool
-	rbMode       render.RollbackMode
-	rbStamp      string
-	remote       remote.Options
+	confPath         string
+	assetPath        string
+	infraName        string
+	cccNum           string
+	onlySite         string
+	onlyHost         string
+	hostListPath     string
+	siteFilePath     string
+	listUnknownHosts bool
+	dryRun           bool
+	printScript      bool
+	root             string
+	defaultSite      string
+	monitor          bool
+	noRestart        bool
+	showNodes        bool
+	showSites        bool
+	rbMode           render.RollbackMode
+	rbStamp          string
+	remote           remote.Options
 
 	applMode string // 지정하지 않으면 빈 문자열(기존 방식)
 	restart  bool
@@ -148,6 +156,21 @@ func (o opts) validate() error {
 	if o.rbMode != "" && (o.applMode != "" || o.restart) {
 		return fmt.Errorf("-appl-mode 와 -restart 는 적용할 때만 쓸 수 있습니다 (롤백에서는 -no-restart 만 쓸 수 있음)")
 	}
+	if o.rbMode != "" && o.cccNum != "" {
+		return fmt.Errorf("-ccc-num 은 롤백과 함께 쓸 수 없습니다")
+	}
+	if o.rbMode != "" && o.siteFilePath != "" {
+		return fmt.Errorf("-site-file 은 롤백과 함께 쓸 수 없습니다")
+	}
+	if o.listUnknownHosts {
+		if o.rbMode != "" || o.check || o.printScript || o.dryRun || o.applMode != "" || o.restart || o.noRestart {
+			return fmt.Errorf("-list-unknown-hosts 는 롤백, -check, -print-script, -dry-run, -appl-mode, -restart, -no-restart 와 함께 쓸 수 없습니다")
+		}
+		if o.checkScript != "" || o.applFile != "" || o.appliedNoRestart {
+			return fmt.Errorf("-check-script, -appl-file, -applied-no-restart 는 -check 와 함께만 쓸 수 있습니다")
+		}
+		return nil
+	}
 	if o.restart && render.ApplMode(o.applMode) != render.ApplInplace {
 		return fmt.Errorf("-restart 는 -appl-mode inplace 와 함께만 쓸 수 있습니다")
 	}
@@ -166,10 +189,10 @@ func (o opts) validate() error {
 	if o.checkScript == "" {
 		return fmt.Errorf("-check 에는 -check-script <ldap_check.sh 경로> 가 필요합니다")
 	}
-	if o.applFile != "etc" && o.applFile != "root" {
+	if o.applFile != "" && o.applFile != "etc" && o.applFile != "root" {
 		return fmt.Errorf("-check 에는 -appl-file etc 또는 -appl-file root 가 필요합니다")
 	}
-	if o.appliedNoRestart && o.applFile != "etc" {
+	if o.appliedNoRestart && o.applFile == "root" {
 		return fmt.Errorf("-applied-no-restart 는 -appl-file etc 와 함께만 쓸 수 있습니다")
 	}
 	return nil
@@ -201,6 +224,22 @@ func run(o opts) error {
 	if err := in.Ready(); err != nil {
 		return err
 	}
+	in, err = resolveCCC(in, o.cccNum, o.applMode)
+	if err != nil {
+		return err
+	}
+	if o.listUnknownHosts {
+		return runListUnknownHosts(o, cfg, in)
+	}
+	if o.check {
+		if in.IsCCC() {
+			if o.applFile == "root" {
+				return fmt.Errorf("인프라 %q 는 CCC 전용 인프라(/appl 미사용)여서 -appl-file root 를 쓸 수 없습니다", in.Name)
+			}
+		} else if o.applFile == "" {
+			return fmt.Errorf("-check 에는 -appl-file etc 또는 -appl-file root 가 필요합니다")
+		}
+	}
 
 	// 자산현황에 없는 호스트에 쓸 사이트: -default-site → 인프라별 default_site → 공통 default_site.
 	// 이 값을 쓰는 대상이 있을 때만 아래 checkDefaultSite 에서 검사합니다.
@@ -229,6 +268,9 @@ func run(o opts) error {
 		return err
 	}
 	if err := checkDefaultSite(targets, in); err != nil {
+		return err
+	}
+	if err := checkSiteFile(targets, in); err != nil {
 		return err
 	}
 
@@ -260,20 +302,33 @@ func run(o opts) error {
 	if o.dryRun {
 		mode = "DRY-RUN (실제 변경 없음)"
 	}
-	fmt.Printf("인프라=%s  대상=%d대  사이트=%s  모드=%s\n",
-		in.Name, len(targets), strings.Join(sites, ","), mode)
+	if in.IsCCC() {
+		fmt.Printf("인프라=%s (CCC 번호=%s)  대상=%d대  사이트=%s  모드=%s\n",
+			in.Name, o.cccNum, len(targets), strings.Join(sites, ","), mode)
+	} else {
+		fmt.Printf("인프라=%s  대상=%d대  사이트=%s  모드=%s\n",
+			in.Name, len(targets), strings.Join(sites, ","), mode)
+	}
 	if o.applMode != "" {
-		fmt.Println(applSummary(o))
+		fmt.Println(applSummary(in, o))
 	}
 	if o.root != "" {
 		fmt.Printf("경고: -root=%s 로 실제 /etc 가 아닌 곳에 기록합니다 (테스트 모드)\n", o.root)
 	}
-	if len(in.Templates) > 0 {
+	var tmplPaths []string
+	for _, p := range config.TemplatePaths {
+		if in.IsCCC() && p == "/etc/auto.appl" {
+			continue
+		}
+		if _, ok := in.Templates[p]; ok {
+			tmplPaths = append(tmplPaths, p)
+		}
+	}
+	if len(tmplPaths) > 0 {
 		fmt.Println("양식으로 전체를 바꾸는 파일 (OS 와 s4 예외에 따라 그 노드가 쓰는 파일만 적용):")
-		for _, p := range config.TemplatePaths {
-			if t, ok := in.Templates[p]; ok {
-				fmt.Printf("  %s (%s 양식)\n", p, t.Scope())
-			}
+		for _, p := range tmplPaths {
+			t := in.Templates[p]
+			fmt.Printf("  %s (%s 양식)\n", p, t.Scope())
 		}
 	}
 	if in.HasVIP() || o.showNodes {
@@ -341,7 +396,7 @@ func run(o opts) error {
 				fmt.Println(red(fmt.Sprintf("  %-24s UNREACHABLE (gossh 응답 없음)", h)))
 			}
 		}
-		if o.dryRun && len(in.Templates) > 0 {
+		if o.dryRun && len(tmplPaths) > 0 {
 			printTemplateDiff(site, results)
 		}
 	}
@@ -394,13 +449,35 @@ func applyScript(in config.Infra, s4 config.S4Rule, site string, o opts) (string
 	return render.ApplyScriptMode(in, s4, site, o.noRestart, mode, o.restart)
 }
 
+// resolveCCC 는 CCC 인프라와 -ccc-num 조합을 검사하고, CCC 인프라면 {N} 을 번호로 바꾼 사본을 돌려줍니다.
+func resolveCCC(in config.Infra, cccNum, applMode string) (config.Infra, error) {
+	if in.IsCCC() {
+		if cccNum == "" {
+			return config.Infra{}, fmt.Errorf("인프라 %q 는 CCC 전용 인프라(kind = ccc)이므로 -ccc-num <1~3자리 숫자> 를 지정해야 합니다", in.Name)
+		}
+		if render.ApplMode(applMode) == render.ApplMove {
+			return config.Infra{}, fmt.Errorf("인프라 %q 는 CCC 전용 인프라(/appl 미사용)여서 -appl-mode move 를 쓸 수 없습니다", in.Name)
+		}
+		return in.WithCCCNumber(cccNum)
+	}
+	if cccNum != "" {
+		return config.Infra{}, fmt.Errorf("인프라 %q 는 일반 인프라여서 -ccc-num 을 지정할 수 없습니다", in.Name)
+	}
+	return in, nil
+}
+
 // applSummary 는 auto.appl 처리 방식과 재시작 여부를 보여주는 줄입니다.
-func applSummary(o opts) string {
-	appl := map[render.ApplMode]string{
-		render.ApplLegacy:  "/etc/auto.appl.bak 에 대기 (원복: /root/auto_appl_restore.sh)",
-		render.ApplInplace: "/etc/auto.appl 에 바로 적용",
-		render.ApplMove:    "/root/auto.appl 로 이동 (원복과 재시작: /root/mv_appl.sh)",
-	}[render.ApplMode(o.applMode)]
+func applSummary(in config.Infra, o opts) string {
+	var appl string
+	if in.IsCCC() {
+		appl = "사용 안 함 (CCC: 기존 /etc/auto.appl 백업 이동, /etc/auto.master 정리)"
+	} else {
+		appl = map[render.ApplMode]string{
+			render.ApplLegacy:  "/etc/auto.appl.bak 에 대기 (원복: /root/auto_appl_restore.sh)",
+			render.ApplInplace: "/etc/auto.appl 에 바로 적용",
+			render.ApplMove:    "/root/auto.appl 로 이동 (원복과 재시작: /root/mv_appl.sh)",
+		}[render.ApplMode(o.applMode)]
+	}
 	restart := "안 함"
 	if o.restart {
 		restart = "함"
@@ -521,6 +598,121 @@ func checkDefaultSite(targets []asset.Entry, in config.Infra) error {
 		site, in.Name, strings.Join(in.SiteNames(), ", "), strings.Join(hosts, ", "))
 }
 
+// checkSiteFile 은 -site-file 로 지정한 사이트가 인프라에 정의되어 있는지 확인합니다.
+func checkSiteFile(targets []asset.Entry, in config.Infra) error {
+	for _, e := range targets {
+		if e.Source == asset.FromSiteFile {
+			if _, ok := in.Sites[e.Site]; !ok {
+				return fmt.Errorf("-site-file 의 호스트 %q 에 지정한 사이트 %q 가 인프라 %q 에 정의되어 있지 않습니다 (정의된 사이트: %s)",
+					e.Host, e.Site, in.Name, strings.Join(in.SiteNames(), ", "))
+			}
+		}
+	}
+	return nil
+}
+
+// runListUnknownHosts 는 대상 중 자산현황에서 찾을 수 없는 호스트와
+// 선택한 인프라에서 쓸 수 있는 사이트, 기본 사이트를 출력하고 종료합니다(노드 접속 없음).
+//
+//	UNKNOWN|<호스트>
+//	SITES|<사이트1,사이트2,...>
+//	DEFAULT_SITE|<기본 사이트 또는 빈 값>
+func runListUnknownHosts(o opts, cfg *config.Config, in config.Infra) error {
+	unknowns, err := findUnknownHosts(o)
+	if err != nil {
+		return err
+	}
+	for _, h := range unknowns {
+		fmt.Printf("UNKNOWN|%s\n", h)
+	}
+	fmt.Printf("SITES|%s\n", strings.Join(orderedSiteNames(in.SiteNames()), ","))
+	ds := cfg.DefaultSiteFor(in, o.defaultSite)
+	if _, ok := in.Sites[ds]; !ok {
+		ds = ""
+	}
+	fmt.Printf("DEFAULT_SITE|%s\n", ds)
+	return nil
+}
+
+// orderedSiteNames 는 표준 사이트(MR, DSR-B, DSR-C, HPC)를 먼저 두고 나머지는 이름순으로 정렬합니다.
+func orderedSiteNames(names []string) []string {
+	have := map[string]bool{}
+	for _, n := range names {
+		have[n] = true
+	}
+	var out, rest []string
+	for _, std := range config.StandardSites {
+		if have[std] {
+			out = append(out, std)
+			delete(have, std)
+		}
+	}
+	for n := range have {
+		rest = append(rest, n)
+	}
+	sort.Strings(rest)
+	return append(out, rest...)
+}
+
+// findUnknownHosts 는 -host-file 대상 중 -site-file 과 자산현황(-assets, ev01~03 BM 이름 조회 포함)
+// 어디에서도 찾을 수 없는 호스트를 입력 순서대로 돌려줍니다.
+func findUnknownHosts(o opts) ([]string, error) {
+	entries, err := asset.Load(o.assetPath)
+	if err != nil {
+		return nil, fmt.Errorf("자산현황 파일: %w", err)
+	}
+	overrides, _, err := loadSiteOverrides(o.siteFilePath)
+	if err != nil {
+		return nil, err
+	}
+	if o.hostListPath == "" {
+		return nil, nil
+	}
+	wanted, err := asset.LoadHostIPs(o.hostListPath)
+	if err != nil {
+		return nil, fmt.Errorf("작업 대상 목록(-host-file): %w", err)
+	}
+	byAll := map[string]asset.Entry{}
+	for _, e := range entries {
+		byAll[e.Host] = e
+	}
+	var unknown []string
+	for _, w := range wanted {
+		h := w.Host
+		if o.onlyHost != "" && h != o.onlyHost {
+			continue
+		}
+		if _, ok := overrides[h]; ok {
+			continue
+		}
+		if _, ok := byAll[h]; ok {
+			continue
+		}
+		if base, ok := asset.StripEV(h); ok {
+			if _, ok := byAll[base]; ok {
+				continue
+			}
+		}
+		unknown = append(unknown, h)
+	}
+	return unknown, nil
+}
+
+func loadSiteOverrides(path string) (map[string]asset.Entry, []asset.Entry, error) {
+	if path == "" {
+		return nil, nil, nil
+	}
+	list, err := asset.LoadSiteFile(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("임시 사이트 파일(-site-file): %w", err)
+	}
+	m := make(map[string]asset.Entry, len(list))
+	for _, e := range list {
+		m[e.Host] = e
+	}
+	return m, list, nil
+}
+
 // templateDiffPrefix 는 노드가 양식 파일의 diff(비밀번호를 가린 것)를 보낼 때 줄 앞에 붙입니다.
 const templateDiffPrefix = "TDIFF|"
 
@@ -574,45 +766,73 @@ func ldapMonitorLabel(lines []string) (string, bool) {
 	}
 }
 
-// loadTargets 는 자산현황(-assets)을 유일한 사이트 판정 기준으로 읽고,
+// loadTargets 는 -site-file(있으면 우선)과 자산현황(-assets)을 사이트 판정 기준으로 읽고,
 // -site / -host / -host-file 필터를 적용합니다.
 //
 // -host-file 은 "어떤 호스트를 고를지" 만 정할 뿐, site 는 절대 이 파일에서
-// 가져오지 않습니다 — site 는 항상 -assets(자산현황) 또는 defaultSite 에서 옵니다.
+// 가져오지 않습니다 — site 는 항상 -site-file → -assets(자산현황) → defaultSite 순서로 옵니다.
 //
-// -host-file 의 호스트가 자산현황에 없으면 아래 순서로 fallback 합니다.
-//  1. 이름 그대로 조회
-//  2. ev01~ev03 접미사를 떼고 BM 이름으로 재조회 (site 만 BM 것을 쓰고,
+// -host-file 의 호스트를 찾는 순서:
+//  1. -site-file (이번 실행에만 지정한 사이트)
+//  2. 자산현황(-assets) 이름 그대로 조회
+//  3. ev01~ev03 접미사를 떼고 BM 이름으로 재조회 (site 만 BM 것을 쓰고,
 //     SSH 대상 이름은 원래 VM 이름을 유지)
-//  3. defaultSite 적용 (경고 출력)
-//  4. keepUnmatched 면 site 없이 그대로 포함(롤백용), 아니면 아무것도 바꾸기 전에 오류로 멈춤
+//  4. defaultSite 적용 (경고 출력)
+//  5. keepUnmatched 면 site 없이 그대로 포함(롤백용), 아니면 아무것도 바꾸기 전에 오류로 멈춤
 //
-// 각 항목의 Source 에는 사이트를 어디서 찾았는지(자산현황, BM 이름, 기본 사이트)를 남깁니다.
+// 각 항목의 Source 에는 사이트를 어디서 찾았는지(site_file, 자산현황, BM 이름, 기본 사이트)를 남깁니다.
 func loadTargets(o opts, defaultSite string, keepUnmatched bool) ([]asset.Entry, error) {
 	entries, err := asset.Load(o.assetPath)
 	if err != nil {
 		return nil, fmt.Errorf("자산현황 파일: %w", err)
 	}
-
-	var targets []asset.Entry
-	for _, e := range entries {
-		if o.onlySite != "" && e.Site != o.onlySite {
-			continue
-		}
-		if o.onlyHost != "" && e.Host != o.onlyHost {
-			continue
-		}
-		targets = append(targets, e)
+	overrides, overrideList, err := loadSiteOverrides(o.siteFilePath)
+	if err != nil {
+		return nil, err
 	}
 
-	if o.hostListPath != "" {
+	var targets []asset.Entry
+	if o.hostListPath == "" {
+		usedOverride := map[string]bool{}
+		for _, e := range entries {
+			if ov, ok := overrides[e.Host]; ok {
+				e = ov
+				usedOverride[e.Host] = true
+			}
+			if o.onlySite != "" && e.Site != o.onlySite {
+				continue
+			}
+			if o.onlyHost != "" && e.Host != o.onlyHost {
+				continue
+			}
+			targets = append(targets, e)
+		}
+		for _, ov := range overrideList {
+			if usedOverride[ov.Host] {
+				continue
+			}
+			if o.onlySite != "" && ov.Site != o.onlySite {
+				continue
+			}
+			if o.onlyHost != "" && ov.Host != o.onlyHost {
+				continue
+			}
+			targets = append(targets, ov)
+		}
+	} else {
 		wanted, err := asset.LoadHostIPs(o.hostListPath)
 		if err != nil {
 			return nil, fmt.Errorf("작업 대상 목록(-host-file): %w", err)
 		}
 		// byHost: -site/-host 필터가 걸린 대상 (정확 일치용)
 		byHost := map[string]asset.Entry{}
-		for _, e := range targets {
+		for _, e := range entries {
+			if o.onlySite != "" && e.Site != o.onlySite {
+				continue
+			}
+			if o.onlyHost != "" && e.Host != o.onlyHost {
+				continue
+			}
 			byHost[e.Host] = e
 		}
 		// byAll: 필터 전 전체 자산현황 (ev 축약 BM 조회용 — 필터를 우회하는
@@ -626,6 +846,13 @@ func loadTargets(o opts, defaultSite string, keepUnmatched bool) ([]asset.Entry,
 		var viaEV, viaDefault, missing []string
 		for _, w := range wanted {
 			h := w.Host
+			if ov, ok := overrides[h]; ok {
+				if (o.onlyHost == "" || h == o.onlyHost) && (o.onlySite == "" || ov.Site == o.onlySite) {
+					ov.IP = w.IP
+					filtered = append(filtered, ov)
+				}
+				continue
+			}
 			if e, ok := byHost[h]; ok {
 				e.IP = w.IP
 				filtered = append(filtered, e)

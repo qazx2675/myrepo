@@ -48,6 +48,9 @@ func RenderTemplates(in config.Infra, site string) ([]File, error) {
 	}
 	var out []File
 	for _, path := range config.TemplatePaths {
+		if in.IsCCC() && path == "/etc/auto.appl" {
+			continue
+		}
 		t, ok := in.Templates[path]
 		if !ok {
 			continue

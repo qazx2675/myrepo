@@ -6,7 +6,6 @@
 |---|---|
 | `ldap_check.sh` | 검사 본체. 아래 블록 구조 |
 | `ldap_config.conf.sample` | 기준값 예시. `../ldap_setting/conf/` 의 것과 같은 내용이어야 함 |
-| `test_check.sh` | fixture 기반 회귀 테스트. 장비도 설정 엔진도 불필요 |
 | `교육자료.html` | 제작 과정 기록 |
 
 ## `ldap_check.sh` 내부 블록

@@ -70,7 +70,7 @@ if [ "$APPL_MODE" != "legacy" ] && [ -z "$(file_sha /dev/null)" ]; then
     exit 1
 fi
 inspect_pending
-if [ "$APPL_MODE" != "legacy" ] && [ "$PEND" = "foreign" ]; then
+if [ "${IS_CCC:-0}" != "1" ] && [ "$APPL_MODE" != "legacy" ] && [ "$PEND" = "foreign" ]; then
     fail "$PEND_WHY 은(는) 이 툴이 만든 파일이 아닙니다. 아무것도 바꾸지 않았습니다"
     echo "RESULT|$NODE_HOST|FAIL|foreign"
     exit 1
@@ -104,6 +104,7 @@ snapshot_appl()
 {
     local src bak="$ROOT/etc/auto.appl.bak.$STAMP"
     [ "$SNAP_DONE" = "1" ] && return 0
+    [ "${IS_CCC:-0}" = "1" ] && { SNAP_DONE=1; return 0; }
     src="$(effective_appl)"
     if [ "$APPL_MODE" = "legacy" ] && [ "$src" = "$ROOT/etc/auto.appl" ]; then
         return 0
@@ -157,7 +158,8 @@ commit_file()
 
     # 안전장치: 원본에 내용이 있었는데 결과가 비었다면 편집 로직이 깨진 것이므로
     # 절대 반영하지 않습니다. (awk 오류 등으로 파일을 날려먹는 사고 방지)
-    if [ -s "$real" ] && [ ! -s "$tmp" ]; then
+    # 단 allow_empty(CCC 에서 auto.master 의 유일한 줄을 지우는 경우)는 허용합니다.
+    if [ "$how" != "allow_empty" ] && [ -s "$real" ] && [ ! -s "$tmp" ]; then
         rm -f "$tmp"
         fail "생성 결과가 비어 있어 반영하지 않았습니다: $logical"
         return 1
@@ -849,16 +851,133 @@ move_appl()
     log CHANGED "/etc/auto.appl (새 내용은 /root/auto.appl 로 이동, 원복: /root/mv_appl.sh)"
 }
 
-case "$APPL_MODE" in
-    inplace) apply_appl_inplace ;;
-    move)    apply_appl_move ;;
-    *)
-        # 새 방식의 대기 파일이 남아 있으면, 나중에 예전 설정으로 돌아가지 않게 치웁니다.
-        if apply_auto_appl && [ "$PEND" != "foreign" ]; then
-            retire_new_pending
-        fi
-        ;;
-esac
+# /etc/auto.master 에 /etc/auto.appl 을 가리키는 주석 아닌 줄(두 번째 필드가 /etc/auto.appl)이 있는지 봅니다.
+has_auto_master_appl()
+{
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            n = split(line, f)
+            if (n >= 2 && substr(f[1], 1, 1) != "#" && f[2] == "/etc/auto.appl") {
+                found = 1
+                exit 0
+            }
+        }
+        END { exit (found ? 0 : 1) }
+    ' "$1"
+}
+
+# 일반/일회성 인프라: /etc/auto.master 에 /etc/auto.appl 을 가리키는 주석 아닌 줄이 없으면
+# "/- /etc/auto.appl" 한 줄을 추가합니다(추가 전 백업, 로그). 이미 있으면 그대로 둡니다.
+ensure_auto_master_appl()
+{
+    local logical=/etc/auto.master
+    local real="$ROOT$logical"
+    local tmp
+
+    if exists "$real" && [ ! -f "$real" ]; then
+        fail "일반 파일이 아니라 바꾸지 않았습니다: $logical"
+        return 1
+    fi
+    # auto.master 가 없는 노드(autofs 미설치 등)에는 새로 만들지 않습니다.
+    # 적용이 새로 만든 파일은 롤백이 지우지 않으므로, 만들면 롤백 후에도 남습니다.
+    if ! exists "$real"; then
+        log INFO "$logical 이 없어 /- /etc/auto.appl 줄을 추가하지 않았습니다"
+        return 0
+    fi
+    if has_auto_master_appl "$real"; then
+        log SAME "$logical"
+        return 0
+    fi
+
+    tmp="$(mktemp)" || { fail "임시파일 생성 실패: $logical"; return 1; }
+    awk '{ print } END { print "/- /etc/auto.appl" }' "$real" > "$tmp" || {
+        rm -f "$tmp"; fail "임시파일 쓰기 실패: $logical"; return 1
+    }
+    commit_file "$logical" "$tmp"
+}
+
+# CCC 전용: /etc/auto.appl 이 있으면 /etc/auto.appl.bak.<STAMP> 로 옮깁니다.
+# 이미 없으면 건너뛰고 로그에 남깁니다(멱등).
+remove_auto_appl_ccc()
+{
+    local logical=/etc/auto.appl
+    local real="$ROOT$logical"
+
+    if ! exists "$real"; then
+        log SAME "$logical (CCC: 파일 없음, 건너뜀)"
+        retire_new_pending && retire_legacy_pending
+        return 0
+    fi
+    if [ ! -f "$real" ]; then
+        fail "일반 파일이 아니라 이동하지 않았습니다: $logical"
+        return 1
+    fi
+    if [ "$DRYRUN" = "1" ]; then
+        log WOULD-CHANGE "$logical (CCC: $logical.bak.$STAMP 로 이동)"
+        mark_changed "$logical"
+        retire_new_pending && retire_legacy_pending
+        return 0
+    fi
+    mv -f "$real" "$real.bak.$STAMP" || { fail "백업 이동 실패: $logical"; return 1; }
+    mark_changed "$logical"
+    log CHANGED "$logical (CCC: $logical.bak.$STAMP 로 이동)"
+    retire_new_pending && retire_legacy_pending
+}
+
+# CCC 전용: /etc/auto.master 에서 /etc/auto.appl 을 가리키는 주석 아닌 줄(두 번째 필드가 /etc/auto.appl)을
+# 지웁니다. 지우기 전에 기존 백업 규칙으로 백업합니다. 파일이나 해당 줄이 없으면 건너뜁니다(멱등).
+remove_auto_master_appl()
+{
+    local logical=/etc/auto.master
+    local real="$ROOT$logical"
+    local tmp
+
+    if ! exists "$real"; then
+        log SAME "$logical (CCC: 파일 없음, 건너뜀)"
+        return 0
+    fi
+    if [ ! -f "$real" ]; then
+        fail "일반 파일이 아니라 바꾸지 않았습니다: $logical"
+        return 1
+    fi
+    if ! has_auto_master_appl "$real"; then
+        log SAME "$logical (CCC: /etc/auto.appl 항목 없음, 건너뜀)"
+        return 0
+    fi
+
+    tmp="$(mktemp)" || { fail "임시파일 생성 실패: $logical"; return 1; }
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            n = split(line, f)
+            if (n >= 2 && substr(f[1], 1, 1) != "#" && f[2] == "/etc/auto.appl") next
+            print
+        }
+    ' "$real" > "$tmp" || {
+        rm -f "$tmp"; fail "임시파일 쓰기 실패: $logical"; return 1
+    }
+    commit_file "$logical" "$tmp" allow_empty
+}
+
+if [ "${IS_CCC:-0}" = "1" ]; then
+    remove_auto_appl_ccc
+    remove_auto_master_appl
+else
+    case "$APPL_MODE" in
+        inplace) apply_appl_inplace ;;
+        move)    apply_appl_move ;;
+        *)
+            # 새 방식의 대기 파일이 남아 있으면, 나중에 예전 설정으로 돌아가지 않게 치웁니다.
+            if apply_auto_appl && [ "$PEND" != "foreign" ]; then
+                retire_new_pending
+            fi
+            ;;
+    esac
+    ensure_auto_master_appl
+fi
 
 ###############################################################################
 # 8. 서비스 재시작 (RESTART=1 일 때만, 바뀐 파일이 없어도 재시작)
@@ -873,11 +992,15 @@ if [ "$RESTART" = "1" ]; then
         done
     fi
 else
-    case "$APPL_MODE" in
-        inplace) log INFO "서비스 재시작 안 함" ;;
-        move)    log INFO "서비스 재시작 안 함. auto.appl 원복과 재시작은 /root/mv_appl.sh" ;;
-        *)       log INFO "서비스 재시작 안 함. auto.appl 원복은 /root/auto_appl_restore.sh" ;;
-    esac
+    if [ "${IS_CCC:-0}" = "1" ]; then
+        log INFO "서비스 재시작 안 함"
+    else
+        case "$APPL_MODE" in
+            inplace) log INFO "서비스 재시작 안 함" ;;
+            move)    log INFO "서비스 재시작 안 함. auto.appl 원복과 재시작은 /root/mv_appl.sh" ;;
+            *)       log INFO "서비스 재시작 안 함. auto.appl 원복은 /root/auto_appl_restore.sh" ;;
+        esac
+    fi
 fi
 
 ###############################################################################

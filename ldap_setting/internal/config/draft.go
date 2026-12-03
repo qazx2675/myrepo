@@ -128,14 +128,21 @@ func (d Draft) pairs() []keyValue {
 	in := d.Infra
 	var out []keyValue
 	add := func(k, v string) { out = append(out, keyValue{"infra." + in.Name + "." + k, v}) }
+	if in.Kind != "" {
+		add("kind", in.Kind)
+	}
 	for _, k := range uriKeys {
-		add(k, in.URI[k])
+		if v := in.URI[k]; v != "" || !in.IsCCC() {
+			add(k, v)
+		}
 	}
 	add("binddn", in.BindDN)
 	add("bindpw", in.BindPW)
 	add("dns", strings.Join(in.DNS, ", "))
 	add("ntp", strings.Join(in.NTP, ", "))
-	add("default_site", in.DefaultSite)
+	if in.DefaultSite != "" || !in.IsCCC() {
+		add("default_site", in.DefaultSite)
+	}
 	for _, v := range in.VIPs {
 		net := ""
 		if v.Net.IsValid() {
@@ -145,28 +152,48 @@ func (d Draft) pairs() []keyValue {
 		add("vip."+v.Name+".dns", strings.Join(v.DNS, ", "))
 		add("vip."+v.Name+".ntp", strings.Join(v.NTP, ", "))
 	}
-	for _, name := range d.SiteList {
-		s := in.Sites[name]
-		sp := "site." + name + "."
-		if d.Own[name] {
-			add(sp+"uri_order", strings.Join(s.URIOrder, ","))
-		}
-		add(sp+"storage", s.Storage)
-		add(sp+"mountpoint", s.Mountpoint)
-		if s.WapplMount != "" {
-			add(sp+"wappl_mount", s.WapplMount)
+	if !in.IsCCC() {
+		for _, name := range d.SiteList {
+			s := in.Sites[name]
+			sp := "site." + name + "."
+			if d.Own[name] {
+				add(sp+"uri_order", strings.Join(s.URIOrder, ","))
+			}
+			add(sp+"storage", s.Storage)
+			add(sp+"mountpoint", s.Mountpoint)
+			if s.WapplMount != "" {
+				add(sp+"wappl_mount", s.WapplMount)
+			}
 		}
 	}
 	return out
 }
 
+// commonNames 는 새로 저장할 공통 순서의 사이트 이름입니다(SiteList 순서가 먼저, 나머지는 이름순).
+func (d Draft) commonNames() []string {
+	seen := map[string]bool{}
+	var out, rest []string
+	for _, name := range d.SiteList {
+		if len(d.Common[name]) > 0 && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for name, order := range d.Common {
+		if len(order) > 0 && !seen[name] {
+			seen[name] = true
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	return append(out, rest...)
+}
+
 // Lines 는 화면에 보일 설정 줄입니다(새로 저장할 공통 순서 포함).
 func (d Draft) Lines() []string {
 	var out []string
-	for _, name := range d.SiteList {
-		if o := d.Common[name]; len(o) > 0 {
-			out = append(out, commonOrderKey(name)+" = "+strings.Join(o, ","))
-		}
+	for _, name := range d.commonNames() {
+		out = append(out, commonOrderKey(name)+" = "+strings.Join(d.Common[name], ","))
 	}
 	for _, kv := range d.pairs() {
 		out = append(out, kv.key+" = "+kv.value)
@@ -177,7 +204,20 @@ func (d Draft) Lines() []string {
 // checkStale 은 최종 확인에서 본 공통 순서와 양식이 지금 설정 c 와도 같은지 봅니다.
 func (d Draft) checkStale(c *Config) error {
 	var what []string
-	for _, name := range d.SiteList {
+	names := append([]string{}, d.SiteList...)
+	seen := map[string]bool{}
+	for _, n := range names {
+		seen[n] = true
+	}
+	var extra []string
+	for n := range d.Common {
+		if !seen[n] {
+			extra = append(extra, n)
+		}
+	}
+	sort.Strings(extra)
+	names = append(names, extra...)
+	for _, name := range names {
 		cur := c.SiteOrders[name]
 		want, isNew := d.Common[name]
 		if isNew && len(cur) == 0 || !isNew && d.Own[name] {
@@ -223,6 +263,16 @@ func (d Draft) Check(c *Config) error {
 	if _, dup := c.Infras[d.Infra.Name]; dup {
 		return &DupNameError{d.Infra.Name}
 	}
+	if d.Infra.IsCCC() {
+		if len(d.Own) > 0 {
+			return fmt.Errorf("infra %q: CCC 인프라에는 인프라 전용 uri_order 를 쓸 수 없습니다", d.Infra.Name)
+		}
+		for _, s := range d.Infra.Sites {
+			if s.Storage != "" || s.Mountpoint != "" || s.WapplMount != "" {
+				return fmt.Errorf("infra %q: CCC 인프라에는 사이트별 storage/mountpoint/wappl_mount 를 쓸 수 없습니다", d.Infra.Name)
+			}
+		}
+	}
 	raw := map[string]string{}
 	for k, v := range c.raw {
 		raw[k] = v
@@ -252,6 +302,9 @@ func (d Draft) compare(c *Config) error {
 		return err
 	}
 	want := d.Infra
+	if want.IsCCC() && len(want.Sites) == 0 {
+		want.Sites = got.Sites
+	}
 	got.Templates, want.Templates = plainMap(got.Templates), plainMap(want.Templates)
 	got.VIPs, want.VIPs = sortedVIPs(got.VIPs), sortedVIPs(want.VIPs)
 	g, w := reflect.ValueOf(got), reflect.ValueOf(want)
@@ -353,7 +406,7 @@ func (d Draft) compose(data string, c *Config) string {
 	}
 	put("")
 	put("# 수동 입력으로 추가한 인프라: " + d.Infra.Name)
-	for _, name := range d.SiteList {
+	for _, name := range d.commonNames() {
 		k := commonOrderKey(name)
 		if v, ok := added[k]; ok && !filled[k] {
 			put(k + " = " + v)
@@ -443,8 +496,9 @@ func (d Draft) verifyFile(path, newData, oldData string, old *Config) error {
 	for name, o := range old.Infras {
 		n := nc.Infras[name]
 		n.Templates, o.Templates = plainMap(n.Templates), plainMap(o.Templates)
-		if len(o.OrderProblems) > 0 {
+		if len(o.OrderProblems) > 0 || (o.IsCCC() && len(d.Common) > 0) {
 			// 공통 순서가 비어 쓸 수 없던 인프라는 순서가 채워지면서 달라질 수 있습니다(원래 값은 위에서 비교).
+			// CCC 인프라도 새 공통 순서가 채워지면 사이트 목록이 함께 늘어납니다(원래 키는 위에서 비교).
 			n.OrderProblems, o.OrderProblems = nil, nil
 			n.Sites, o.Sites = nil, nil
 		}

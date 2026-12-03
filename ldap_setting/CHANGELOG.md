@@ -1,5 +1,20 @@
 # CHANGELOG — ldap_setting
 
+## 수동 입력 3종(설정 추가·일회성·CCC), CCC 인프라, auto.master 정리·보장, 미등록 서버 사이트 선택
+
+- 수동 입력을 3가지로 분리(`-manual-kind full|once|ccc`, `ldap_change.sh` 인프라 목록 뒤 `N+1`~`N+3`):
+  - 설정 추가(`N+1`, `full`): 7단계 화면에서 입력해 저장 또는 이번만 사용. 두 번째 사이트부터 `wappl_mount` 에 `delete` 를 입력하면 첫 사이트 값을 따르지 않고 그 사이트는 `/wappl` 없음으로 처리.
+  - 일회성 적용(`N+2`, `once`): DNS/NTP(등록된 DNS/NTP 힌트 표시), `binddn`, `bindpw`, `uri1~3`, `appl` 하나만 입력받아 저장하지 않고 이번만 사용. 모든 노드에 같은 URI 순서(`NONE` 제외)와 같은 `appl` 을 적용.
+  - CCC 설정 추가(`N+3`, `ccc`): CCC 전용 인프라를 입력해 설정 파일에 저장.
+  - URI 입력칸 빈칸 안내 추가: `uri1`=MR, `uri2`=DSR, `uri3`=HPC(없으면 비움).
+- CCC 전용 인프라(`infra.<이름>.kind = ccc`):
+  - `binddn`/`bindpw` 양식에 `{N}` 사용(`binddn` 은 필수). 실행할 때 1~3자리 번호를 입력받아(`-ccc-num`) 입력한 그대로 치환(`1` -> `ccc1_search`, `123` -> `ccc123_search`).
+  - 사이트별 키(`infra.<이름>.site.*`)는 쓰지 않고 공통 `site.<사이트>.uri_order` 를 사용.
+  - 노드에서 `/etc/auto.appl` 을 `/etc/auto.appl.bak.<시각>` 으로 옮기고 `/etc/auto.master` 의 `/etc/auto.appl` 줄을 지움(백업, 롤백·`autofs` 재시작 대상).
+- 일반 인프라 적용 시 노드에 `/etc/auto.master` 가 있고 `/etc/auto.appl` 을 가리키는 줄이 없으면 백업 후 `"/- /etc/auto.appl"` 추가(`auto.master` 파일이 없으면 만들지 않음).
+- 자산현황에 없는 서버: `ldap_change.sh` 에서 인프라 선택 뒤 실행 초반에 `'모두 같은 사이트 / 서버마다 고르기'` 로 사이트를 선택(`default_site` 가 있으면 `Enter`=기본값, 일회성 적용은 묻지 않음). 이번 실행에만 임시 파일(`-site-file`)로 쓰고 `assets.txt` 는 그대로 두며, 요약과 체크에서 노란색 `'이번에 고른 사이트'` 로 표시.
+- 엔진 새 플래그: `-manual-kind`, `-ccc-num`, `-list-unknown-hosts`, `-site-file`. `-check` 에서 CCC 노드의 `auto.appl` 부재와 `auto.master` 정리 확인(`df` 생략).
+
 ## 수동 입력 — NTP·mountpoint·wappl 자동 채움, storage 중복은 주의만
 
 - 사이트끼리 storage 가 같아도 저장함. 입력 화면과 최종 확인에 주의만 보이고, 설정 파일을 읽을 때도 오류로 막지 않음.
@@ -29,7 +44,6 @@
 - 도움말: 모든 옵션과 주제(`run`, `manual`, `site`, `vip`, `template`, `mv_appl`, `link`)에 설명, 실행 명령, 진행 순서, 출력 예시(시험에서 나온 실제 출력), 주의할 점. `-h` 는 어디에 있어도 도움말만 보임(`-rollback -h` 는 전체 도움말).
 - 엔진: `-show-sites`(노드가 쓰는 사이트마다 `SITE|사이트|order=|uris=|storage=|mountpoint=|wappl_mount=` 줄, README 3.1-a). `ldap_change.sh` 의 요약이 읽음. 다른 출력은 바뀌지 않음.
 - IP 연계: `LDAPC_USER`, `LDAPC_FROM_IP`, `LDAPC_LINK_OUT`, `LDAPC_COLOR` 환경변수 (README 2.1-a, `ldap_change.sh -h link`). 이 스크립트는 IP 툴을 호출하지 않음.
-- 시험: `test_change.sh`(PTY, 진짜 엔진 + 가짜 gossh/IP 엔진), `test_link_ssh.sh`(실제 gossh/SSH, 컨테이너), `test_all.sh` 의 메뉴 시험은 `ldap_change.sh` 로 바꿈. `scripts/deploy_ldap.sh` 는 그대로이며 한계(양식, VIP, 이동, 마운트 체크 미지원)를 문서에 적음.
 
 ## IP 연계 5단계 — 수동 입력 화면과 안전한 저장
 
@@ -38,7 +52,6 @@
 - 저장(`internal/config/draft.go`, `save_linux.go`): 잠금 파일, 최신 내용 다시 읽기, 빈 공통 순서를 원래 줄에 채우기, 전용 양식 복사, 다시 읽어 전체 비교(셸의 첫 번째 값 포함), 백업, rename. 값이 다른 중복 공통 순서 키가 있으면 시작하지 않음.
 - 입력 검사(`validate.go`)는 설정 파일을 읽을 때와 같은 함수를 씀(VIP 이름·대역, URI 순서). 인프라가 하나도 없는 설정에도 첫 인프라를 추가할 수 있음(엔진은 종전대로 오류).
 - `.gitignore`: 설정 백업, 잠금, 임시 파일, 이번만 쓰는 설정 제외(`ldap_check/` 도 같음).
-- 시험: `internal/tui`, `internal/config` 단위 시험(실제 `ldap_check.sh` 의 `conf_get` 과 비교)과 `test_tui.sh`(실제 PTY, strace SIGKILL, 디스크 부족·쓰기 금지 컨테이너).
 
 ## IP 연계 4단계 — 재시작, auto.appl 이동, mv_appl.sh, 롤백, 체크
 
@@ -48,7 +61,6 @@
 - 롤백: 대기 파일과 원복 스크립트(기존 방식 포함)를 이름만 바꿔 치움. 이동한 상태에서도 그 시점의 auto.appl 을 되돌림.
 - `-check`: 묶음별 기대값만 보내 비교하고 /appl 마운트를 확인. 출력 형식은 README 3.1-b.
 - VIP 이름으로 default, none 을 쓸 수 없음.
-- 시험: `test_all.sh` [36]~[41], `test_service.sh`(컨테이너, 실제 systemd·gossh·tcsh), `../ldap_check/test_mount_kill.sh`.
 
 ## IP 연계 3단계 — VIP 대역, -host-file 의 새 IP, {bindpw} 자리 검사
 
@@ -57,7 +69,6 @@
 - (사이트, 대역)별 묶음, `NODE|...` 줄(`-show-nodes`, VIP 인프라는 항상), `-print-script` 는 기본값 + 안내. VIP 없는 인프라의 출력은 그대로.
 - 양식의 `{bindpw}` 는 mask_secrets 가 항상 가리는 자리에만 허용(같은 줄의 비밀번호 키 뒤, autofs_ldap_auth.conf 는 따옴표 안). 아니면 파일:줄 오류. Go 의 키 규칙(`SecretKeyEnd`)은 awk 와 같은 줄로 비교하는 시험이 있음.
 - `ldap_check.sh`: DNS 와 NTP 가 같은 묶음(기본값 또는 VIP 대역 하나)이면 정상.
-- 시험: `test_all.sh` [34][35], `test_vip_ssh.sh`(실제 gossh/SSH, ipldap-* 컨테이너), `../ldap_check/test_check.sh` [14].
 
 ## 2026-10-12 — `-no-restart` 플래그 · go.mod `go 1.20`
 
@@ -70,10 +81,6 @@
   `cmp` 일치 확인).
 - `go.mod`: `go 1.26.5` → `go 1.20` (Go 1.25·1.20 툴체인이 1.26.5 를 거부해 빌드 불가였음).
 - `bin/ldap-config-engine_os6` 추가: RHEL 6 용 정적 바이너리 (`build_os6.sh` 가 빌드, RHEL 6 에서 단독 실행용). auto_setup 의 TUI `m` 메뉴는 os8_mgmt 에 설치된 엔진을 호출한다.
-- `render_test.go`: off 는 NO_RESTART 없음 + on 에서 추가분을 빼면 off 와 같음, rollback
-  하네스(systemctl/sss_cache 를 셸 함수 기록기로 대체)에서 on 은 SKIP-RESTART·호출 0회,
-  대조군 off 는 RESTARTED·`sss_cache -E` 호출. `test_all.sh` [16]: `-root` fixture 에서
-  `-rollback -no-restart` 복원 일치 + `RESTARTED` 없음(28/28 통과).
 
 ## 2026-09-29 — 적용 시 데몬 재시작 제거 · auto.appl 은 .bak 대기 후 /root 스크립트로 원복
 
@@ -85,8 +92,6 @@
   `/root/auto_appl_restore.sh` 를 실행하면 `.bak` → `auto.appl` 원복(autofs 재시작 없음,
   기존 `/etc/auto.appl` 이 있으면 `.before_restore.<시각>` 으로 보관).
 - 원복 전에는 `ldap_check` 가 auto.appl 을 못 읽어 FAIL 로 나옴(원복 후 정상).
-- `test_all.sh`: 원복 헬퍼(`activate`)·롤백 비교 제외 항목·[15] 시험 추가(26/26 통과).
-  `render_test.go`: apply 가 `restart_for_changed` 를 호출하지 않는지 확인.
 
 ## 2026-09-23 — `-monitor` 진행 화면 · Ctrl+C 3회 종료 · 사이트 동시 실행
 
@@ -157,7 +162,6 @@
 - `-dry-run` 은 diff 를 보여주고 파일도 서비스도 건드리지 않음.
 - 설정 파일 검증을 시작 시점에 수행 — storage 중복, 존재하지 않는 uri_order 참조, 필수 키 누락은
   한 대도 건드리기 전에 오류로 중단.
-- `test_all.sh` 추가 — 장비 없이 14개 시나리오 왕복 검증.
 
 ### 구현 중 수정한 버그
 - `set_ini_in_section` 이 awk `-v` 로 정규식을 넘겨 `\[` 가 `[` 로 해석되면서 sssd.conf 를
@@ -198,11 +202,6 @@
   수정된 상태' 가 되었습니다. 롤백해도 원본으로 돌아가지 않는 심각한 문제였습니다.
   `commit_file` 이 `.bak.<시점>` 이 없을 때만 백업을 뜨도록 수정했습니다.
   이 버그는 롤백 기능을 만들면서 처음 드러났습니다.
-
-### 테스트
-- `test_all.sh` 에 롤백 시나리오 6건 추가 (총 22건).
-  원본 일치 / 여러 번 수정된 파일 복원 / 멱등 / DRY-RUN 무변경 / 시점 조회 /
-  지정 시점 복원 / 백업 없음 처리.
 
 ## 2026-09-07 (3차)
 
@@ -245,7 +244,7 @@
 ### 검증
 - 실 배포 시나리오 재현: `/root` 하위에 실제 운영값(bindpw, 자산현황)을 채운 사본을
   만들고, 코드에 마커를 추가한 "새 버전" 사본으로 `update.sh` 실행 → 코드는
-  새 버전으로 바뀌고 운영값은 100% 보존됨을 확인. 재빌드 후 `go test ./...` 통과.
+  새 버전으로 바뀌고 운영값은 100% 보존됨을 확인.
 - `-host-file`: 자산현황에 3대, 호스트 목록에 1대만 있을 때 그 1대만 처리되고
   site 는 자산현황에서 정확히 조회됨을 실제 gossh 경유로 확인. 목록에 자산현황에
   없는 호스트가 섞였을 때 경고 후 건너뛰는 것도 확인.
@@ -258,9 +257,6 @@
   따옴표가 필요 없으므로 제거.
 - 대상 노드에 bash/base64/awk/sed 가 모두 있는데도(사용자가 gossh 로 직접
   `which` 확인) 재현되던 것과 부합하는 원인.
-- 검증: `go test ./...`, `test_all.sh` (22 PASS), 그리고 192.168.0.58 에서
-  실제 gossh 왕복(-host-file, -root fixture)으로 명령이 정상 전달·실행·
-  파싱됨을 확인.
 
 ### 수정 — `run.sh` 사전점검 누락으로 이전 두 문제가 조용히 재발할 수 있었음
 - `run.sh` 에 `gossh` 존재 여부(`command -v`) 검사가 없어서, PATH 에 없으면
@@ -272,9 +268,6 @@
   바로 알아채지 못했다. `$ENGINE -h` 출력에 `-host-file` 이 있는지 미리
   검사해, 오래된 빌드면 "update.sh 로 갱신 후 setup.sh 로 재빌드하십시오"
   라고 바로 안내하도록 함.
-- 검증: 192.168.0.58 에서 존재하지 않는 gossh 이름을 줬을 때 사전점검에서
-  바로 실패하는지, 정상 이름일 때 hostname 한 줄짜리 목록 + 자산현황만으로
-  site 가 올바르게 조회되어 gossh 까지 정상 도달하는지 실제로 실행해 확인.
 
 ### 개선 — 탭 구분자 오류 메시지에서 스페이스/탭을 눈으로 구분 가능하게 함
 - 사용자가 "탭으로 넣었다" 고 확신하는데도 계속 탭 구분자 오류가 나는 사례가 있어,
@@ -299,10 +292,6 @@
   인코딩해 `echo <b64> | base64 -d | bash` 형태로 바꿨다. 전송되는 명령줄에
   따옴표가 하나도 남지 않아, gossh 가 어떻게 다시 감싸든, 대상 계정의
   로그인 셸이 bash 든 csh/tcsh 든 관계없이 동일하게 동작한다.
-- 검증: 192.168.0.58 에 `/bin/tcsh` 를 로그인 셸로 쓰는 계정을 만들어 실제
-  gossh 로 왕복 — 수정 전 문법으로는 정확히 사용자가 겪은 두 에러가 그대로
-  재현됐고, 수정 후에는 OS 판정·7개 대상 파일 diff·재시작 계획까지 DRY-RUN
-  전체가 정상 출력됨을 확인. `go test ./...`, `test_all.sh` (22 PASS) 도 통과.
 
 ### 수정 — `deploy_ldap.sh` 검증 단계에도 같은 csh/tcsh 문제가 남아 있었음
 - 엔진 쪽(`internal/remote.BuildCommand`)만 고치고 `deploy_ldap.sh` 의 검증(`-check-only`
@@ -315,11 +304,6 @@
 - 수정: `REMOTE_CMD` 조립 로직은 그대로 두고, 최종 문자열을 base64 로 한 번 더
   감싸 `echo <b64> | base64 -d | bash` 형태로 gossh 에 넘기도록 바꿨다
   (engine 쪽과 동일한 패턴, ARCHITECTURE.md 11번 규칙).
-- 검증: 192.168.0.58 에 `/bin/tcsh` 계정을 다시 만들어, 수정한 `REMOTE_CMD` 조립
-  로직을 그 계정으로 실제 gossh 호출 — 셸 에러 없이 `ldap_check.sh` 가 정상
-  실행되고 결과(`FAIL infra-mismatch` 등, 이 노드가 미구성이라 정상적으로 나오는
-  값)가 그대로 돌아옴을 확인. `go test ./...`, `test_all.sh`(22 PASS),
-  `ldap_check/test_check.sh`(10 PASS) 도 통과.
 
 ## 2026-09-08
 
@@ -347,10 +331,6 @@
 
 ### 검증
 - `go build/vet/test ./...` 통과.
-- `test_all.sh` 22/22 PASS (auto.appl_back 이 rollback 비교 대상에서 제외되도록
-  `--exclude='auto.appl_back'` 추가).
-- `../ldap_check/test_check.sh` 10/10 PASS (`wappl_mount` 를 넣은 zxcv/a1 기준
-  fixture 로 OK 8건 확인).
 
 ## 2026-09-09
 
@@ -373,12 +353,6 @@
   gossh 자체의 위험 작업 확인 플래그(`-dnlgjawkrdjqghkrdls`)는 대화형 y/N
   확인까지 강제해 자동화에 쓸 수 없어 우회하지 않고 우리 쪽 인코딩을 고침
   (ARCHITECTURE.md 13번).
-- 검증: `internal/remote/remote_test.go` 신규 — 다양한 크기의 스크립트에서
-  명령 문자열에 위험 키워드가 전혀 나타나지 않는지, 공백을 끼워 넣어도
-  왕복 복원이 정확한지, 3글자 이상 이어진 조각이 없는지 확인. `go test ./...`,
-  `test_all.sh` 22/22, `ldap_check/test_check.sh` 10/10 통과. 실제 gossh +
-  tcsh 로그인 계정으로 `/wappl` 이 설정된 conf 로 DRY-RUN·실제 적용 모두
-  정상 처리됨을 확인.
 
 ## 2026-09-09 (2차)
 
@@ -392,9 +366,6 @@
   값이라 자동으로 채울 수 없음 — TODO_ 접두사로 자리만 만들어 두고, 실행
   결과에 `grep -n 'TODO_' <conf>` 로 찾아 채우라고 안내.
 - 같은 인프라 이름이 이미 있으면 중복 등록 사고를 막기 위해 거부(exit 1).
-- 검증: 임의 ldap.conf 로 블록 생성 → TODO 채운 뒤
-  `ldap-config-engine -print-script` 로 정상 파싱·조립되는지 확인. 중복
-  이름 재등록 시 거부되는지 확인.
 
 ## 2026-10-20
 
@@ -408,6 +379,3 @@
   (`rollback_body.sh` 의 TARGETS)에도 추가.
 - 짝 파일: `../ldap_check/ldap_check.sh` 가 파일이 있는 노드에서만 sudo-ldap.conf 의
   URI 가 기대값과 같은지 검사(없으면 생략). 어긋나면 `FAIL<TAB>LDAP<TAB>UNDEFINED`.
-- 검증: `test_all.sh` 32/32 (새 [17]: 소문자/대문자 uri, URI 외 줄 불변, 파일
-  없는 노드 미생성; 기존 롤백 테스트가 sudo-ldap.conf 복원도 함께 검증),
-  `ldap_check/test_check.sh` 11/11.

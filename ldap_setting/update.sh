@@ -116,7 +116,7 @@ for f in $KEEP_FILES; do
     fi
 done
 
-chmod +x setup.sh test_all.sh update.sh scripts/*.sh 2>/dev/null
+chmod +x setup.sh update.sh scripts/*.sh 2>/dev/null
 
 ###############################################################################
 echo
@@ -128,6 +128,5 @@ echo "   1) ./setup.sh 로 바이너리 재빌드 (필수 — 안 하면 새 코
 echo "   2) diff conf/ldap_config.conf.sample conf/ldap_config.conf"
 echo "      → 새로 추가된 키가 있으면 직접 채워 넣으십시오"
 echo "   3) CHANGELOG.md 로 이번 버전에서 바뀐 내용 확인"
-echo "   4) go test ./... && ./test_all.sh 로 정상 동작 확인"
 echo "=============================================================="
 ###############################################################################

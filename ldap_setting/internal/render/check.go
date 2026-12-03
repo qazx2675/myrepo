@@ -9,7 +9,10 @@ import (
 )
 
 // checkExpectFlag 는 기대값 지정 모드를 켜는 변수입니다. 이 이름이 없는 ldap_check.sh 는 예전 파일입니다.
-const checkExpectFlag = "LDAP_CHECK_EXPECT"
+const (
+	checkExpectFlag = "LDAP_CHECK_EXPECT"
+	checkCCCFlag    = "EX_IS_CCC"
+)
 
 // MountMode 는 체크에서 /appl 마운트를 어떻게 판정하는지입니다(ldap_check.sh 의 EX_MOUNT_MODE).
 type MountMode string
@@ -18,6 +21,7 @@ const (
 	MountStrict MountMode = "strict" // 다르면 FAIL
 	MountSoft   MountMode = "soft"   // 재시작도 이동도 하지 않은 적용 직후: 다르면 WARN
 	MountHold   MountMode = "hold"   // /root 로 이동한 상태: df 를 실행하지 않고 보류
+	MountSkip   MountMode = "skip"   // CCC 인프라: /appl 미사용이므로 df 를 실행하지 않음
 )
 
 // CheckScript 는 (인프라, 사이트) 하나의 기대값을 checkSh(ldap_check.sh 내용) 앞에 붙인 체크 스크립트를 만듭니다.
@@ -26,6 +30,9 @@ const (
 func CheckScript(checkSh string, in config.Infra, s4 config.S4Rule, site, applPath string, mount MountMode) (string, error) {
 	if !strings.Contains(checkSh, checkExpectFlag) {
 		return "", fmt.Errorf("기대값 지정 체크를 지원하지 않는 예전 ldap_check.sh 입니다")
+	}
+	if in.IsCCC() && !strings.Contains(checkSh, checkCCCFlag) {
+		return "", fmt.Errorf("CCC 체크를 지원하지 않는 예전 ldap_check.sh 입니다")
 	}
 	v, err := ValuesFor(in, site)
 	if err != nil {
@@ -54,6 +61,7 @@ func CheckScript(checkSh string, in config.Infra, s4 config.S4Rule, site, applPa
 		{"EX_WAPPL", v.WapplMount},
 		{"EX_SHA", strings.Join(sums, "\n")},
 		{"EX_APPL", applPath},
+		{checkCCCFlag, boolVar(in.IsCCC())},
 		{"EX_MOUNT_MODE", string(mount)},
 		{"EX_S4_ENABLED", fmt.Sprint(s4.Enabled)},
 		{"EX_S4_PREFIX", s4.Prefix},

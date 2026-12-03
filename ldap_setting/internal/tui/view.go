@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"ldap-automation/internal/config"
@@ -17,12 +18,20 @@ const (
 	Error
 	Notice
 	Dim
+	Hint // 빈 칸 안에 강조해서 보일 안내
 )
+
+// Span 은 한 줄 안의 바이트 범위 [Start, End) 에 적용할 스타일입니다.
+type Span struct {
+	Start, End int
+	Style      Style
+}
 
 // Line 은 화면의 한 줄입니다.
 type Line struct {
 	Text  string
 	Style Style
+	Spans []Span
 }
 
 // Frame 은 화면 전체입니다. 커서 위치는 1부터이며, 0 이면 커서를 숨깁니다.
@@ -34,7 +43,9 @@ type Frame struct {
 	focusEnd   int
 }
 
-func (f *Frame) add(style Style, text string) { f.Lines = append(f.Lines, Line{text, style}) }
+func (f *Frame) add(style Style, text string) {
+	f.Lines = append(f.Lines, Line{Text: text, Style: style})
+}
 
 func (f *Frame) addWrap(style Style, text, indent string, w int) {
 	for _, l := range wrap(text, w, indent) {
@@ -100,14 +111,48 @@ func (m *Model) View() Frame {
 		f.Row = 0
 	}
 	for i := range f.Lines {
-		f.Lines[i].Text = cut(f.Lines[i].Text, m.w)
+		cutText := cut(f.Lines[i].Text, m.w)
+		if cutText != f.Lines[i].Text {
+			f.Lines[i].Text = cutText
+			if len(f.Lines[i].Spans) > 0 {
+				lim := len(cutText)
+				if lim > 0 && cutText[lim-1] == '>' {
+					lim--
+				}
+				f.Lines[i].Spans = clampSpans(f.Lines[i].Spans, lim)
+			}
+		}
 	}
 	return f
 }
 
+func clampSpans(spans []Span, limit int) []Span {
+	var out []Span
+	for _, sp := range spans {
+		if sp.Start >= limit {
+			continue
+		}
+		if sp.End > limit {
+			sp.End = limit
+		}
+		if sp.Start < sp.End {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
 // header 는 단계 번호가 있는 제목 줄입니다.
 func (m *Model) header(f *Frame) {
-	f.add(Title, fmt.Sprintf("LDAP 인프라 수동 입력   [%d/7] %s", m.step, stepNames[m.step]))
+	pos, total := m.stepPos()
+	title := "LDAP 인프라 수동 입력"
+	switch m.kind {
+	case KindOnce:
+		title = "LDAP 일회성 적용 (저장 안 함)"
+	case KindCCC:
+		title = "LDAP CCC 인프라 추가"
+	}
+	f.add(Title, fmt.Sprintf("%s   [%d/%d] %s", title, pos, total, m.stepTitle(m.step)))
 }
 
 // foot 은 화면 아래의 안내와 키입니다.
@@ -141,7 +186,11 @@ func (m *Model) startItems() []string {
 	items := []string{"직접 입력 (빈칸에서 시작)"}
 	for _, n := range m.names {
 		in := m.cfg.Infras[n]
-		items = append(items, fmt.Sprintf("%s   (DNS %s, 사이트 %s)", n, strings.Join(in.DNS, ", "), strings.Join(sortSites(in.SiteNames()), ", ")))
+		if in.IsCCC() {
+			items = append(items, fmt.Sprintf("%s (CCC)   (DNS %s)", n, strings.Join(in.DNS, ", ")))
+		} else {
+			items = append(items, fmt.Sprintf("%s   (DNS %s, 사이트 %s)", n, strings.Join(in.DNS, ", "), strings.Join(sortSites(in.SiteNames()), ", ")))
+		}
 	}
 	return items
 }
@@ -233,11 +282,14 @@ func notes(f *Frame, fd *field, full bool, w int) {
 	if fd.err != "" {
 		add(Error, "    [오류] "+fd.err+"  예: "+fd.example)
 	}
-	if fd.note != "" && fd.value() == "" {
+	if fd.note != "" && len(fd.val) == 0 {
 		add(Notice, "    [확인] "+fd.note)
 	}
-	if fd.follow != "" && fd.value() == "" {
+	if fd.follow != "" && len(fd.val) == 0 {
 		add(Notice, "    [자동] "+fd.follow)
+	}
+	if fd.auto != "" {
+		add(Notice, "    [자동] "+fd.auto)
 	}
 	if fd.warn != "" {
 		add(Notice, "    [주의] "+fd.warn)
@@ -245,9 +297,8 @@ func notes(f *Frame, fd *field, full bool, w int) {
 }
 
 // fieldRows 는 입력칸 전체를 그립니다(스크롤하기 전).
-func (m *Model) fieldRows() Frame {
+func (m *Model) fieldRows(slots []slot) Frame {
 	var f Frame
-	slots := m.slots(m.step)
 	focus := m.focus[m.step]
 	if len(slots) == 0 {
 		if m.step == stepVIP {
@@ -263,6 +314,21 @@ func (m *Model) fieldRows() Frame {
 	if m.step == stepLDAP {
 		m.ldapForm(&f, focus)
 	}
+	if m.kind == KindOnce && m.step == stepNet {
+		if m.dnsHint != "" {
+			f.add(Notice, cut(m.dnsHint, m.w))
+		}
+		if m.ntpHint != "" {
+			f.add(Notice, cut(m.ntpHint, m.w))
+		}
+		if len(f.Lines) > 0 {
+			f.pinned = len(f.Lines)
+		}
+	}
+	if m.step == stepCCCName && len(m.names) > 0 {
+		f.add(Dim, cut("[참고] 이미 있는 인프라: "+strings.Join(m.names, ", "), m.w))
+		f.pinned = len(f.Lines)
+	}
 	group := -1
 	for i, s := range slots {
 		if (m.step == stepVIP || m.step == stepSite) && s.group != group {
@@ -274,20 +340,38 @@ func (m *Model) fieldRows() Frame {
 			style, sign = Focus, "> "
 		}
 		if m.step == stepLDAP {
-			v, _ := window(s.f.val, 0, m.w-32)
-			f.add(style, strings.TrimRight(sign+pad(s.f.label, 8)+need(s.f)+" "+pad(s.f.mark(), 9)+v, " "))
-		} else {
-			const at = 2 + 15 + 7
-			w := m.w - at - 2 - 10
-			cur := 0
-			if i == focus {
-				cur = s.f.cur
+			prefix := sign + pad(s.f.label, 8) + need(s.f) + " " + pad(s.f.mark(), 9)
+			if len(s.f.val) == 0 && s.f.placeholder != "" {
+				ph := cut(s.f.placeholder, m.w-width(prefix))
+				text := prefix + ph
+				f.Lines = append(f.Lines, Line{
+					Text:  text,
+					Style: style,
+					Spans: []Span{{Start: len(prefix), End: len(text), Style: Hint}},
+				})
+			} else {
+				v, _ := window(s.f.val, 0, m.w-32)
+				f.add(style, strings.TrimRight(prefix+v, " "))
 			}
-			v, col := window(s.f.val, cur, w)
+		} else {
+			prefix := sign + pad(s.f.label, 15) + need(s.f) + " "
+			at := width(prefix)
+			w := m.w - at - 2 - 10
+			if w < 10 {
+				w = 10
+			}
+			var v string
+			var col int
 			if len(s.f.val) == 0 && i != focus && s.f.follow != "" {
 				v = cut(pad("(자동) 비우면 따라감", w), w)
+			} else {
+				cur := 0
+				if i == focus {
+					cur = s.f.cur
+				}
+				v, col = window(s.f.val, cur, w)
 			}
-			f.add(style, sign+pad(s.f.label, 15)+need(s.f)+" ["+v+"] "+s.f.mark())
+			f.add(style, prefix+"["+v+"] "+s.f.mark())
 			if i == focus {
 				f.Row, f.Col = len(f.Lines), at+1+col+1
 			}
@@ -303,12 +387,13 @@ func (m *Model) fieldRows() Frame {
 	return f
 }
 
-// ldapForm 은 2단계의 양식입니다. 칸 앞뒤의 고정된 부분(ldap://, /, uid=, 뒷부분)은 바꿀 수 없습니다.
+// ldapForm 은 LDAP 단계의 양식입니다. 칸 앞뒤의 고정된 부분(ldap://, /, uid=, 뒷부분)은 바꿀 수 없습니다.
 //
 //	URI ldap://[uri1]/ ldap://[uri2]/ ldap://[uri3]/
 //	binddn uid=[binddn],<뒷부분>
 //	bindpw [bindpw]
 func (m *Model) ldapForm(f *Frame, focus int) {
+	var spans []Span
 	box := func(line string, i, w int) string {
 		fd := &m.ldap[i]
 		cur := 0
@@ -316,12 +401,18 @@ func (m *Model) ldapForm(f *Frame, focus int) {
 			cur = fd.cur
 		}
 		v, col := window(fd.val, cur, w)
-		if i == 2 && len(fd.val) == 0 && i != focus {
-			v = cut(pad("없으면 빈칸", w), w)
+		ph := ""
+		if len(fd.val) == 0 {
+			ph = fd.boxHint(w)
 		}
 		line += "["
 		if i == focus {
 			f.Row, f.Col = len(f.Lines)+1, width(line)+col+1
+		}
+		if ph != "" {
+			start := len(line)
+			spans = append(spans, Span{Start: start, End: start + len(ph), Style: Hint})
+			v = pad(ph, w)
 		}
 		return line + v + "]"
 	}
@@ -330,7 +421,8 @@ func (m *Model) ldapForm(f *Frame, focus int) {
 	for i := 0; i < 3; i++ {
 		line = box(line+" ldap://", i, w) + "/"
 	}
-	f.add(Plain, line)
+	f.Lines = append(f.Lines, Line{Text: line, Style: Plain, Spans: spans})
+	spans = nil
 	suffix := "," + m.cfg.BindDNSuffix
 	w = m.w - width("binddn uid=[]") - width(suffix)
 	if w > 40 {
@@ -348,7 +440,14 @@ func (m *Model) ldapForm(f *Frame, focus int) {
 func (m *Model) viewForm() Frame {
 	var f Frame
 	m.header(&f)
-	cur := m.current()
+	slots := m.slots(m.step)
+	var cur *slot
+	if len(slots) > 0 {
+		if m.focus[m.step] >= len(slots) {
+			m.focus[m.step] = len(slots) - 1
+		}
+		cur = &slots[m.focus[m.step]]
+	}
 	switch {
 	case cur != nil:
 		fd := cur.f
@@ -362,10 +461,15 @@ func (m *Model) viewForm() Frame {
 		f.add(Plain, "예: MR, DSR-B, DSR-C, HPC")
 	}
 
-	keys := []string{"Enter/Tab 다음 칸(마지막 칸은 다음 단계)", "Shift-Tab 이전 칸", "방향키 이동", "Backspace 지우기", "Esc 이전 단계", "Ctrl+C 취소"}
+	pos, total := m.stepPos()
+	escKey := "Esc 이전 단계"
+	if pos == 1 {
+		escKey = "Esc 취소"
+	}
+	keys := []string{"Enter/Tab 다음 칸(마지막 칸은 다음 단계)", "Shift-Tab 이전 칸", "방향키 이동", "Backspace 지우기", escKey, "Ctrl+C 취소"}
 	switch {
 	case m.step == stepVIP && cur == nil:
-		keys = []string{"Enter/Tab 다음 단계", "Ctrl+N 대역 추가", "Esc 이전 단계", "Ctrl+C 취소"}
+		keys = []string{"Enter/Tab 다음 단계", "Ctrl+N 대역 추가", escKey, "Ctrl+C 취소"}
 	case m.step == stepVIP:
 		keys = append(keys, "Ctrl+N 대역 추가", "Ctrl+D 대역 삭제", "PgUp/PgDn 대역 이동")
 	case m.step == stepSite:
@@ -373,12 +477,12 @@ func (m *Model) viewForm() Frame {
 	}
 	msg := m.msg
 	if m.msg == "" && m.stepErr == "" {
-		m.msg = m.hint()
+		m.msg = m.hint(slots)
 	}
 	foot := m.foot(keys...)
 	m.msg = msg
 
-	rows, preview := m.fieldRows(), m.preview()
+	rows, preview := m.fieldRows(slots), m.preview(cur)
 	room := m.h - len(f.Lines) - len(foot) - 2 // 구분선 2줄
 	pn := room - len(rows.Lines)
 	if pn < 3 {
@@ -401,7 +505,7 @@ func (m *Model) viewForm() Frame {
 	}
 
 	title := "입력"
-	if n := len(m.slots(m.step)); n > 0 {
+	if n := len(slots); n > 0 {
 		title = fmt.Sprintf("입력 칸 %d/%d", m.focus[m.step]+1, n)
 		if m.step == stepVIP || m.step == stepSite {
 			title += " - " + cut(m.groupTitle(cur.group), 34)
@@ -427,7 +531,7 @@ func (m *Model) viewForm() Frame {
 
 	ptitle := "완성될 설정 미리보기"
 	if pn < len(preview) {
-		ptitle += "  (일부만 표시, 전체는 7단계에서 확인)"
+		ptitle += fmt.Sprintf("  (일부만 표시, 전체는 %d단계에서 확인)", total)
 	}
 	f.add(Plain, rule(ptitle, m.w))
 	for _, l := range preview[:pn] {
@@ -438,9 +542,9 @@ func (m *Model) viewForm() Frame {
 }
 
 // hint 는 다른 안내가 없을 때 보일 확인 사항입니다.
-func (m *Model) hint() string {
+func (m *Model) hint(slots []slot) string {
 	var out []string
-	for _, s := range m.slots(m.step) {
+	for _, s := range slots {
 		if s.f.mark() == "<기준값>" {
 			out = append(out, "<기준값>은 기준 인프라 "+m.baseName()+" 에서 가져왔습니다. 꼭 확인하십시오.")
 			break
@@ -457,48 +561,207 @@ func (m *Model) hint() string {
 	return strings.Join(out, " ")
 }
 
-// preview 는 지금 단계에서 완성될 설정입니다. 현재 칸과 관련된 줄을 먼저 보여줍니다.
-func (m *Model) preview() []string {
-	const p = "infra.<이름>."
-	var want []string
-	cur := m.current()
-	var head []string
-	switch m.step {
-	case stepLDAP:
-		want = []string{p + "uri", p + "bind"}
-		if m.focus[stepLDAP] >= 3 {
-			want = []string{p + "bind"}
+func (m *Model) previewName() string {
+	switch m.kind {
+	case KindOnce:
+		return m.onceName()
+	case KindCCC:
+		if v := m.name.value(); v != "" {
+			return v
 		}
+	}
+	return "<이름>"
+}
+
+func wrapPreview(lines []string, w int) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, wrap(l, w, "    ")...)
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
+}
+
+func hasPrefixDotRunes(rs []rune, prefix string) bool {
+	i := 0
+	for _, r := range prefix {
+		if i >= len(rs) || rs[i] != r {
+			return false
+		}
+		i++
+	}
+	return i < len(rs) && rs[i] == '.'
+}
+
+// preview 는 지금 단계에서 완성될 설정입니다. 현재 칸과 관련된 줄을 먼저 보여줍니다.
+func (m *Model) preview(cur *slot) []string {
+	pname := m.previewName()
+	p := "infra." + pname + "."
+	switch m.step {
+	case stepCCCName:
+		return []string{cut(p+"kind = "+config.KindCCC, m.w)}
+	case stepLDAP:
+		var lines []string
+		if m.kind == KindCCC && strings.Contains(m.ldap[3].value(), config.CCCPlaceholder) {
+			ex := strings.ReplaceAll(m.ldap[3].value(), config.CCCPlaceholder, "12")
+			lines = append(lines, "예시 ({N}=12): uid="+ex+","+m.cfg.BindDNSuffix)
+		}
+		if m.focus[stepLDAP] < 3 {
+			u := m.uris()
+			for _, k := range []string{"uri1", "uri2", "uri3"} {
+				if v := u[k]; v != "" || m.kind != KindCCC {
+					lines = append(lines, p+k+" = "+v)
+				}
+			}
+		}
+		lines = append(lines,
+			p+"binddn = uid="+m.ldap[3].value()+","+m.cfg.BindDNSuffix,
+			p+"bindpw = "+m.ldap[4].value(),
+		)
+		return wrapPreview(lines, m.w)
 	case stepNet:
-		want = []string{p + "dns", p + "ntp"}
+		lines := []string{
+			p + "dns = " + strings.Join(values(m.net[:3]), ", "),
+			p + "ntp = " + strings.Join(ntpOr(m.net[:3], m.net[3:]), ", "),
+		}
+		return wrapPreview(lines, m.w)
 	case stepVIP:
 		if cur == nil {
 			return []string{"VIP 설정 없음"}
 		}
-		want = []string{p + "vip." + m.vips[cur.group].name.value() + "."}
+		vname := m.vips[cur.group].name.value()
+		var lines []string
+		for _, v := range m.vips {
+			if !equalRunesString(v.name.val, vname) && !hasPrefixDotRunes(v.name.val, vname) {
+				continue
+			}
+			vn := v.name.value()
+			net, _ := config.ParseVIPNet(v.net.value())
+			netStr := ""
+			if net.IsValid() {
+				netStr = net.String()
+			}
+			vp := p + "vip." + vn + "."
+			lines = append(lines,
+				vp+"net = "+netStr,
+				vp+"dns = "+strings.Join(values(v.dns[:]), ", "),
+				vp+"ntp = "+strings.Join(ntpOr(v.dns[:], v.ntp[:]), ", "),
+			)
+		}
+		return wrapPreview(lines, m.w)
 	case stepSite:
 		if cur == nil {
 			return []string{"사이트 없음"}
 		}
 		name := m.sites[cur.group].name.value()
-		want = []string{"site." + name + ".", p + "site." + name + "."}
-		d := m.Draft("<이름>")
-		head = append(head, "최종 URI: "+finalURIs(d.Infra, name))
-	}
-	var out []string
-	for _, l := range append(head, m.Draft("<이름>").Lines()...) {
-		ok := strings.HasPrefix(l, "최종 URI: ")
-		for _, w := range want {
-			ok = ok || strings.HasPrefix(l, w)
+		dotted := false
+		for _, s := range m.sites {
+			if !equalRunesString(s.name.val, name) && hasPrefixDotRunes(s.name.val, name) {
+				dotted = true
+				break
+			}
 		}
-		if ok {
-			out = append(out, wrap(l, m.w, "    ")...)
+		if dotted {
+			d := m.Draft(pname)
+			want := []string{"site." + name + ".", p + "site." + name + "."}
+			lines := []string{"최종 URI: " + finalURIs(d.Infra, name)}
+			for _, l := range d.Lines() {
+				for _, w := range want {
+					if strings.HasPrefix(l, w) {
+						lines = append(lines, l)
+						break
+					}
+				}
+			}
+			return wrapPreview(lines, m.w)
+		}
+		var site config.Site
+		var own bool
+		var common []string
+		count := 0
+		commonOrder := m.commonOrder(name)
+		for g, s := range m.sites {
+			if !equalRunesString(s.name.val, name) {
+				continue
+			}
+			count++
+			order := config.ParseOrder(s.order.value())
+			site = config.Site{
+				Name:       name,
+				URIOrder:   order,
+				Storage:    s.storage.value(),
+				Mountpoint: m.siteValue(g, siteMount),
+				WapplMount: m.siteValue(g, siteWappl),
+			}
+			switch {
+			case s.own:
+				own = true
+				if commonOrder == "" {
+					common = config.ParseOrder(s.common.value())
+				}
+			case commonOrder == "":
+				common = order
+			case strings.Join(order, ",") != commonOrder:
+				own = true
+			}
+		}
+		lines := []string{"최종 URI: " + finalURIsFor(m.uris(), site.URIOrder)}
+		if len(common) > 0 {
+			lines = append(lines, "site."+name+".uri_order = "+strings.Join(common, ","))
+		}
+		sp := p + "site." + name + "."
+		for i := 0; i < count; i++ {
+			if own {
+				lines = append(lines, sp+"uri_order = "+strings.Join(site.URIOrder, ","))
+			}
+			lines = append(lines,
+				sp+"storage = "+site.Storage,
+				sp+"mountpoint = "+site.Mountpoint,
+			)
+			if site.WapplMount != "" {
+				lines = append(lines, sp+"wappl_mount = "+site.WapplMount)
+			}
+		}
+		return wrapPreview(lines, m.w)
+	case stepAppl:
+		ord := m.onceURIOrder()
+		appl := "/appl = " + m.appl[0].value() + ":" + m.appl[1].value()
+		if len(m.appl[2].val) > 0 {
+			appl += "   /wappl = " + m.appl[0].value() + ":" + m.appl[2].value()
+		} else {
+			appl += "   /wappl = 없음"
+		}
+		return []string{
+			cut("URI 순서: "+strings.Join(ord, ",")+"  ->  "+finalURIsFor(m.uris(), ord), m.w),
+			cut(appl+" (모든 대상 노드에 동일 적용)", m.w),
+		}
+	case stepCCCOrder:
+		if cur == nil || cur.group >= len(m.cccOrders) {
+			return []string{""}
+		}
+		sname := m.cccOrders[cur.group].name
+		ord := config.ParseOrder(m.cccOrders[cur.group].order.value())
+		return []string{
+			cut("최종 URI ("+sname+"): "+finalURIsFor(m.uris(), ord), m.w),
+			cut("site."+sname+".uri_order = "+strings.Join(ord, ","), m.w),
 		}
 	}
-	if len(out) == 0 {
-		out = []string{""}
+	return []string{""}
+}
+
+func finalURIsFor(uris map[string]string, order []string) string {
+	var list []string
+	for _, key := range order {
+		if v := uris[key]; v != "" && v != "NONE" {
+			list = append(list, v)
+		}
 	}
-	return out
+	if len(list) > 0 {
+		return strings.Join(list, " ")
+	}
+	return "(URI 순서를 입력하면 표시됩니다)"
 }
 
 func finalURIs(in config.Infra, site string) string {
@@ -511,56 +774,128 @@ func finalURIs(in config.Infra, site string) string {
 // reviewLines 는 최종 확인에 보일 내용 전체입니다.
 func (m *Model) reviewLines() []Line {
 	var f Frame
-	d := m.Draft("<이름>")
+	d := m.Draft(m.previewName())
 	in := d.Infra
 	w := m.w
 	f.add(Title, "[입력한 값]")
+	switch m.kind {
+	case KindOnce:
+		f.addWrap(Notice, "종류: 일회성 적용 (저장하지 않음, 사이트 구분 없이 모든 노드에 같은 값 적용)", "        ", w)
+	case KindCCC:
+		ex := strings.ReplaceAll(m.ldap[3].value(), config.CCCPlaceholder, "12")
+		f.addWrap(Plain, "이름    "+in.Name, "        ", w)
+		f.addWrap(Notice, fmt.Sprintf("종류: CCC (실행할 때 숫자를 입력, 예: {N}=12 -> %s)", ex), "        ", w)
+	}
 	var uris []string
 	for _, k := range []string{"uri1", "uri2", "uri3"} {
 		uris = append(uris, k+"="+in.URI[k])
 	}
 	f.addWrap(Plain, "URI     "+strings.Join(uris, " "), "        ", w)
+	if m.kind == KindOnce {
+		ord := m.onceURIOrder()
+		f.addWrap(Plain, "URI 순서 "+strings.Join(ord, ",")+"  ->  "+finalURIs(in, d.SiteList[0]), "        ", w)
+	}
 	f.addWrap(Plain, "binddn  "+in.BindDN, "        ", w)
 	f.addWrap(Plain, "bindpw  "+in.BindPW, "        ", w)
 	f.addWrap(Plain, "DNS     "+strings.Join(in.DNS, ", "), "        ", w)
 	f.addWrap(Plain, "NTP     "+strings.Join(in.NTP, ", ")+followMark(len(values(m.net[3:])) == 0, "DNS 값을 따름"), "        ", w)
-	if len(in.VIPs) == 0 {
-		f.add(Plain, "VIP     사용 안 함")
-	}
-	for i, v := range in.VIPs {
-		f.addWrap(Plain, fmt.Sprintf("VIP     %s %s  DNS %s  NTP %s", v.Name, v.Net, strings.Join(v.DNS, ", "), strings.Join(v.NTP, ", "))+
-			followMark(i < len(m.vips) && len(values(m.vips[i].ntp[:])) == 0, "DNS 값을 따름"), "        ", w)
-	}
-	f.addWrap(Plain, "기본 사이트  "+in.DefaultSite, "        ", w)
-	if m.baseName() != "" {
-		f.addWrap(Notice, "기준 인프라 "+m.baseName()+" 에서 가져온 값이 이 작업에 맞는지 꼭 확인하십시오.", "", w)
-	}
-
-	f.add(Title, "[사이트별 최종 URI 와 appl]")
-	for _, name := range d.SiteList {
-		s := in.Sites[name]
-		how := "공통 순서 사용"
-		switch {
-		case d.Own[name] && len(d.Common[name]) > 0:
-			how = "이 인프라 전용으로 저장, 공통 순서는 " + strings.Join(d.Common[name], ",") + " 로 새로 저장"
-		case d.Own[name]:
-			how = "이 인프라 전용으로 저장"
-		case len(d.Common[name]) > 0:
-			how = "공통 순서로 새로 저장"
+	if m.kind == KindOnce {
+		appl := "/appl = " + m.appl[0].value() + ":" + m.appl[1].value()
+		if m.appl[2].value() != "" {
+			appl += "   /wappl = " + m.appl[0].value() + ":" + m.appl[2].value()
+		} else {
+			appl += "   /wappl = 없음"
 		}
-		f.addWrap(Plain, name+"  "+finalURIs(in, name), "    ", w)
-		f.addWrap(Plain, "    순서 "+strings.Join(s.URIOrder, ",")+" ("+how+")", "         ", w)
-		g := m.siteIndex(name)
-		appl := "    /appl = " + s.Storage + ":" + s.Mountpoint + followMark(m.followed(g, siteMount), "첫 사이트 값")
-		if s.WapplMount != "" {
-			appl += "   /wappl = " + s.Storage + ":" + s.WapplMount + followMark(m.followed(g, siteWappl), "첫 사이트 값")
+		f.addWrap(Plain, "appl    "+appl, "        ", w)
+	} else {
+		if len(in.VIPs) == 0 {
+			f.add(Plain, "VIP     사용 안 함")
 		}
-		f.addWrap(Plain, appl, "         ", w)
-		for h, o := range d.SiteList {
-			if o != name && in.Sites[o].Storage == s.Storage {
-				f.addWrap(Notice, fmt.Sprintf("    주의: 사이트 %s 와 storage 가 같습니다 (저장은 됨)", d.SiteList[h]), "         ", w)
-				break
+		for i, v := range in.VIPs {
+			f.addWrap(Plain, fmt.Sprintf("VIP     %s %s  DNS %s  NTP %s", v.Name, v.Net, strings.Join(v.DNS, ", "), strings.Join(v.NTP, ", "))+
+				followMark(i < len(m.vips) && len(values(m.vips[i].ntp[:])) == 0, "DNS 값을 따름"), "        ", w)
+		}
+	}
+	if m.kind == KindFull {
+		f.addWrap(Plain, "기본 사이트  "+in.DefaultSite, "        ", w)
+		if m.baseName() != "" {
+			f.addWrap(Notice, "기준 인프라 "+m.baseName()+" 에서 가져온 값이 이 작업에 맞는지 꼭 확인하십시오.", "", w)
+		}
+		f.add(Title, "[사이트별 최종 URI 와 appl]")
+		siteIdx := make(map[string]int, len(m.sites))
+		for g, s := range m.sites {
+			sn := s.name.value()
+			if _, ok := siteIdx[sn]; !ok {
+				siteIdx[sn] = g
 			}
+		}
+		type namePair struct{ first, second string }
+		byStorage := make(map[string]namePair, len(d.SiteList))
+		for _, o := range d.SiteList {
+			st := in.Sites[o].Storage
+			if p, ok := byStorage[st]; !ok {
+				byStorage[st] = namePair{first: o}
+			} else if p.second == "" && o != p.first {
+				p.second = o
+				byStorage[st] = p
+			}
+		}
+		for _, name := range d.SiteList {
+			s := in.Sites[name]
+			how := "공통 순서 사용"
+			switch {
+			case d.Own[name] && len(d.Common[name]) > 0:
+				how = "이 인프라 전용으로 저장, 공통 순서는 " + strings.Join(d.Common[name], ",") + " 로 새로 저장"
+			case d.Own[name]:
+				how = "이 인프라 전용으로 저장"
+			case len(d.Common[name]) > 0:
+				how = "공통 순서로 새로 저장"
+			}
+			f.addWrap(Plain, name+"  "+finalURIs(in, name), "    ", w)
+			f.addWrap(Plain, "    순서 "+strings.Join(s.URIOrder, ",")+" ("+how+")", "         ", w)
+			g, ok := siteIdx[name]
+			if !ok {
+				g = -1
+			}
+			appl := "    /appl = " + s.Storage + ":" + s.Mountpoint + followMark(m.followed(g, siteMount), "첫 사이트 값")
+			if s.WapplMount != "" {
+				appl += "   /wappl = " + s.Storage + ":" + s.WapplMount + followMark(m.followed(g, siteWappl), "첫 사이트 값")
+			} else if m.wapplDeleted(g) {
+				appl += "   /wappl = <없음: delete>"
+			}
+			f.addWrap(Plain, appl, "         ", w)
+			if p := byStorage[s.Storage]; p.second != "" {
+				other := p.first
+				if other == name {
+					other = p.second
+				}
+				f.addWrap(Notice, fmt.Sprintf("    주의: 사이트 %s 와 storage 가 같습니다 (저장은 됨)", other), "         ", w)
+			}
+		}
+	} else if m.kind == KindCCC {
+		f.add(Title, "[사이트별 공통 URI 순서]")
+		orders := map[string][]string{}
+		for name, ord := range m.cfg.SiteOrders {
+			orders[name] = ord
+		}
+		for name, ord := range d.Common {
+			orders[name] = ord
+		}
+		names := make([]string, 0, len(orders))
+		for name := range orders {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		names = sortSites(names)
+		for _, name := range names {
+			ord := orders[name]
+			how := "기존 공통 순서 사용"
+			if len(d.Common[name]) > 0 {
+				how = "공통 순서로 새로 저장"
+			}
+			tmp := config.Infra{URI: in.URI, Sites: map[string]config.Site{name: {Name: name, URIOrder: ord}}}
+			f.addWrap(Plain, name+"  "+finalURIs(tmp, name), "    ", w)
+			f.addWrap(Plain, "    순서 "+strings.Join(ord, ",")+" ("+how+")", "         ", w)
 		}
 	}
 
@@ -578,7 +913,11 @@ func (m *Model) reviewLines() []Line {
 		}
 	}
 
-	f.add(Title, "[설정 파일에 들어갈 줄]")
+	if m.kind == KindOnce {
+		f.add(Title, "[임시 설정에 들어갈 줄]")
+	} else {
+		f.add(Title, "[설정 파일에 들어갈 줄]")
+	}
 	for _, l := range d.Lines() {
 		f.addWrap(Dim, l, "    ", w)
 	}
@@ -604,18 +943,26 @@ func (m *Model) siteIndex(name string) int {
 
 // followed 는 사이트 g 의 칸이 비어 있어 첫 사이트 값을 쓰는지 봅니다.
 func (m *Model) followed(g, which int) bool {
-	return g > 0 && m.sites[g].pick(which).value() == "" && m.sites[0].pick(which).value() != ""
+	return g > 0 && len(m.sites[g].pick(which).val) == 0 && len(m.sites[0].pick(which).val) > 0
 }
 
 const reviewAsk = "저장할까요?  y = 저장(이름 입력)   n = 저장하지 않고 이번만 사용"
 
 // reviewFoot 은 최종 확인의 질문과 키입니다.
 func (m *Model) reviewFoot() []Line {
-	return append([]Line{{reviewAsk, Focus}}, m.foot("y 저장", "n 이번만 사용", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
+	switch m.kind {
+	case KindOnce:
+		return append([]Line{{Text: "이 값으로 이번만 적용할까요?  y = 이번만 사용 (저장하지 않음)   Esc = 이전 단계", Style: Focus}},
+			m.foot("y 이번만 사용", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
+	case KindCCC:
+		return append([]Line{{Text: "설정에 CCC 인프라를 저장할까요?  y = 저장   Esc = 이전 단계", Style: Focus}},
+			m.foot("y 저장", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
+	}
+	return append([]Line{{Text: reviewAsk, Style: Focus}}, m.foot("y 저장", "n 이번만 사용", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
 }
 
-func (m *Model) clampScroll() {
-	max := len(m.reviewLines()) - (m.h - 4 - len(m.reviewFoot()))
+func (m *Model) clampScrollTo(lineCount, footCount int) {
+	max := lineCount - (m.h - 4 - footCount)
 	if m.scroll > max {
 		m.scroll = max
 	}
@@ -624,14 +971,27 @@ func (m *Model) clampScroll() {
 	}
 }
 
+func (m *Model) clampScroll() {
+	m.clampScrollTo(len(m.reviewLines()), len(m.reviewFoot()))
+}
+
 func (m *Model) viewReview() Frame {
 	var f Frame
 	m.header(&f)
-	f.add(Plain, "뜻: 아래 값을 모두 확인한 뒤 저장할지 고르십시오. [필수]")
-	f.add(Plain, "예: 다음에도 쓸 인프라이면 y, 이번 작업에만 쓸 값이면 n")
+	switch m.kind {
+	case KindOnce:
+		f.add(Plain, "뜻: 아래 값을 확인한 뒤 이번만 적용할지 고르십시오(저장 안 함). [필수]")
+		f.add(Plain, "예: 값이 맞으면 y, 고칠 곳이 있으면 Esc 로 이전 단계")
+	case KindCCC:
+		f.add(Plain, "뜻: 아래 CCC 인프라 값을 모두 확인한 뒤 설정 파일에 저장할지 고르십시오. [필수]")
+		f.add(Plain, "예: 값이 맞으면 y, 고칠 곳이 있으면 Esc 로 이전 단계")
+	default:
+		f.add(Plain, "뜻: 아래 값을 모두 확인한 뒤 저장할지 고르십시오. [필수]")
+		f.add(Plain, "예: 다음에도 쓸 인프라이면 y, 이번 작업에만 쓸 값이면 n")
+	}
 	foot := m.reviewFoot()
-	m.clampScroll()
 	lines := m.reviewLines()
+	m.clampScrollTo(len(lines), len(foot))
 	room := m.h - len(f.Lines) - 1 - len(foot)
 	end := m.scroll + room
 	if end > len(lines) {
@@ -676,7 +1036,11 @@ func (m *Model) viewDialog() Frame {
 		body(Plain, "이유: "+m.text)
 		f.add(Plain, "")
 		body(Plain, "권장: Esc 로 나가서 원인을 해결한 뒤 다시 실행하십시오.")
-		body(Plain, "계속할 수도 있습니다. 마지막에 '이번만 사용'을 고르면 저장하지 않고 이번 작업에 쓸 수 있습니다. 그사이 원인을 해결하면 저장도 할 수 있습니다.")
+		if m.kind == KindFull {
+			body(Plain, "계속할 수도 있습니다. 마지막에 '이번만 사용'을 고르면 저장하지 않고 이번 작업에 쓸 수 있습니다. 그사이 원인을 해결하면 저장도 할 수 있습니다.")
+		} else {
+			body(Plain, "계속할 수도 있습니다. 그사이 원인을 해결하면 저장할 수 있습니다.")
+		}
 		keys = []string{"Enter 계속 입력", "Esc 취소"}
 	case dlgBase:
 		body(Notice, "시작 방법을 바꾸면 2~6단계에 입력한 값이 모두 사라지고 새로 채워집니다.")
@@ -716,9 +1080,13 @@ func (m *Model) viewDialog() Frame {
 	case dlgSame:
 		body(Error, "[오류] 저장하지 않았습니다. 인프라 "+m.text+" 와 URI, binddn, bindpw 가 모두 같습니다.")
 		body(Plain, "이미 있는 인프라 "+m.text+" 를 쓰십시오 (Ctrl+C 로 나간 뒤 목록에서 선택). 같은 LDAP 값을 두 번 저장하면 체크 스크립트가 두 인프라를 구분할 수 없습니다.")
-		body(Plain, "LDAP 값을 잘못 넣었다면 Esc 를 누르고 2단계에서 고치십시오.")
-		body(Plain, "이번 작업에만 쓸 값이라면 o 를 누르십시오. 저장하지 않으므로 다른 체크에는 영향이 없습니다.")
-		keys = []string{"o 이번만 사용", "Esc 최종 확인으로", "Ctrl+C 취소"}
+		body(Plain, "LDAP 값을 잘못 넣었다면 Esc 를 누르고 LDAP 단계에서 고치십시오.")
+		if m.kind == KindFull {
+			body(Plain, "이번 작업에만 쓸 값이라면 o 를 누르십시오. 저장하지 않으므로 다른 체크에는 영향이 없습니다.")
+			keys = []string{"o 이번만 사용", "Esc 최종 확인으로", "Ctrl+C 취소"}
+		} else {
+			keys = []string{"Esc 최종 확인으로", "Ctrl+C 취소"}
+		}
 	case dlgStale:
 		body(Error, "[오류] 아직 저장하지 않았습니다. 입력하는 동안 다른 사람이 설정 파일을 바꿨습니다.")
 		for _, l := range strings.Split(m.text, "\n") {
@@ -736,8 +1104,13 @@ func (m *Model) viewDialog() Frame {
 		body(Plain, "이유: "+m.text)
 		f.add(Plain, "")
 		body(Plain, "설정 파일과 입력한 값은 그대로 있습니다. 원인을 해결한 뒤 r 을 누르면 다시 시도합니다.")
-		body(Plain, "r = 다시 시도   o = 이번만 사용   c = 취소")
-		keys = []string{"r 다시 시도", "o 이번만 사용", "c 취소", "Esc 최종 확인으로"}
+		if m.kind == KindFull {
+			body(Plain, "r = 다시 시도   o = 이번만 사용   c = 취소")
+			keys = []string{"r 다시 시도", "o 이번만 사용", "c 취소", "Esc 최종 확인으로"}
+		} else {
+			body(Plain, "r = 다시 시도   c = 취소")
+			keys = []string{"r 다시 시도", "c 취소", "Esc 최종 확인으로"}
+		}
 	}
 	m.finish(&f, m.foot(keys...))
 	return f

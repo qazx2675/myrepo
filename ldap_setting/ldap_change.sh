@@ -80,7 +80,7 @@ LDAP 인증, DNS, NTP, auto.appl 설정을 여러 노드에 적용하고 체크�
 EOF
 	help_topics_line
 	cat <<'EOF'
-    run       기본 실행의 진행 순서와 질문       manual    수동 입력 화면(새 인프라 만들기)
+    run       기본 실행의 진행 순서와 질문       manual    수동 입력 화면(설정 추가/일회성/CCC)
     site      사이트, URI 순서, appl 값          vip       VIP 대역별 DNS/NTP
     template  설정 파일 양식(@template)         mv_appl   재시작 없이 auto.appl 을 /root 로 옮기기
     link      IP 변경 툴(ip_change.sh)과 연계
@@ -119,10 +119,11 @@ help_run() {
 
 진행 순서
   1) 계정 선택(메뉴 또는 LDAPC_USER) 과 ./<계정>.txt 확인. 없으면 양식을 만들고 끝냄
-  2) 저장된 인프라 중에서 번호로 선택하거나, 마지막 번호(수동 입력)로 새 인프라를 만듦      (-h manual)
+  2) 저장된 인프라 중에서 번호로 선택하거나, 수동 입력(설정 추가/일회성 적용/CCC 설정 추가)을 고름 (-h manual)
+     CCC 인프라는 1~3자리 번호를 입력하고, 자산현황에 없는 서버가 있으면 이번 실행용 사이트를 고름(일회성 제외, -h site)
   3) "서비스를 재시작할까요? (Y/N)"   기본값이 없어 Enter 만 누르면 다시 묻습니다
        Y -> 적용 후 autofs, sssd 또는 nslcd, chronyd 또는 ntpd 를 재시작
-       N -> "auto.appl 을 /root 로 옮겨 둘까요? (Y/N)"                                      (-h mv_appl)
+       N -> 일반 인프라는 "auto.appl 을 /root 로 옮겨 둘까요? (Y/N)" (CCC 인프라는 묻지 않음) (-h mv_appl)
   4) dry-run: 노드의 파일은 바꾸지 않고 사이트, VIP 대역, 양식, 바뀔 내용(비밀번호는 가림)을 보여 줌
   5) 요약(대상, 인프라, 사이트별 URI 순서, 노드별 IP·VIP, 양식, 재시작, auto.appl) 과 "적용할까요? (y/N)"
   6) 적용 -> 적용에 성공한(OK, 변경 없음) 노드만 체크 -> 실패한 노드는 따로 표시 -> 다음 할 일 안내
@@ -185,7 +186,8 @@ help_check() {
   $ LDAPC_USER=kim ./ldap_change.sh -check -hosts hosts.txt
 
 진행 순서
-  1) 계정, 대상 확인 -> 인프라 선택(수동 입력도 가능) -> auto.appl 위치 선택
+  1) 계정, 대상 확인 -> 인프라 선택(수동 입력도 가능, CCC 는 번호 입력) -> (자산현황에 없는 서버가 있으면 사이트 선택)
+     -> 일반 인프라는 auto.appl 위치 선택 (CCC 인프라는 묻지 않고 auto.appl 없음·auto.master 정리를 확인)
        1) /etc/auto.appl   재시작했거나 mv_appl.sh 로 원복한 뒤. /appl 마운트(df)까지 확인
        2) /root/auto.appl  이동만 하고 mv_appl.sh 를 실행하기 전. 파일만 확인하고 마운트는 보류
   2) 노드마다 설정 파일 결과와 마운트 결과를 따로 보여 주고 집계
@@ -213,10 +215,10 @@ help_check() {
 
 주의할 점
   - 종료 코드는 FAIL 이 있으면 3, WARN 과 보류만 있으면 0 입니다 (설정 파일 FAIL 이든 마운트 FAIL 이든 그 노드는 FAIL).
-  - 색: 기본 사이트를 적용한 노드, WARN, 보류는 노란색, FAIL 은 빨간색 (화면에만).
+  - 색: 기본 사이트나 이번에 고른 사이트를 적용한 노드, WARN, 보류는 노란색, FAIL 은 빨간색 (화면에만).
   - 마운트가 달라도 /appl 을 강제로 해제하거나 서비스를 재시작하지 않습니다. 노드마다 15초까지만 기다립니다.
-  - -check 에서 수동 입력을 고르면 마지막 화면에서 저장하지 않고(이번만 사용) 체크할 수 있고, 다음에 체크하려면 같은 값을 다시 입력해야 합니다.
-    '저장'을 고르면 그 인프라가 설정 파일에 추가됩니다.
+  - -check 에서도 수동 입력(설정 추가/일회성 적용/CCC 설정 추가)을 고를 수 있습니다. 저장하지 않고(일회성 적용 또는 '이번만 사용')
+    체크한 값은 다음에 체크하려면 같은 값을 다시 입력해야 합니다. '저장'을 고르면 그 인프라가 설정 파일에 추가됩니다.
   - 새 IP 로 재부팅하기 전에 VIP 노드를 체크하려면 -hosts 로 targets.txt 를 주십시오 (-h vip, -h hosts).
   - 양식(@template)을 쓰는 노드는 완성된 내용의 SHA-256 으로 전체를 비교합니다. ldap_check.sh 단독 실행은 양식을 비교하지 않으므로
     양식을 쓰는 노드는 이 -check 로 확인하십시오.
@@ -228,7 +230,7 @@ help_rollback() {
 [-rollback] 가장 최근 백업으로 되돌리기
 
 설명
-  적용 때 노드에 남긴 백업 중 가장 최근 시점으로 설정 파일을 되돌립니다. 대기 중이던 auto.appl 이동 파일(/root/auto.appl)과
+  적용 때 노드에 남긴 백업 중 가장 최근 시점으로 설정 파일(auto.appl, auto.master 포함)을 되돌립니다. 대기 중이던 auto.appl 이동 파일(/root/auto.appl)과
   mv_appl.sh 도 치웁니다. 인프라는 묻지 않고, 서비스 재시작 여부만 묻습니다.
 
 실행 명령
@@ -371,31 +373,38 @@ EOF
 
 help_manual() {
 	cat <<'EOF'
-[manual] 수동 입력 (새 인프라 만들기)
+[manual] 수동 입력 (설정 추가 / 일회성 적용 / CCC 설정 추가)
 
 설명
-  인프라 선택 화면의 마지막 번호입니다. 7단계 화면에서 LDAP, DNS/NTP, VIP, 사이트별 URI 순서와 appl 값을 입력해 새 인프라를 만들고,
-  설정 파일에 저장하거나 이번만 사용합니다. 처음 쓰는 사람도 입력할 수 있게 단계, 예시, [필수]/[선택], 미리보기를 보여 줍니다.
+  인프라 선택 화면의 저장된 인프라 번호 뒤에 수동 입력 세 항목이 있습니다.
+    N+1) 수동 입력 / 설정 추가     : 7단계 화면에서 LDAP, DNS/NTP, VIP, 사이트별 URI 순서와 appl 값을 입력해 저장하거나 이번만 사용
+    N+2) 수동 입력 / 일회성 적용   : DNS/NTP(등록된 DNS/NTP 참고 힌트), binddn, bindpw, uri1~3, appl 하나만 입력해 저장 없이 이번만 사용.
+                                     모든 노드에 같은 URI 순서(NONE 제외)·같은 appl 을 적용하며 미등록 서버 사이트도 묻지 않음
+    N+3) 수동 입력 / CCC 설정 추가 : CCC 전용 인프라(infra.<이름>.kind = ccc, binddn/bindpw 의 {N} 양식, 사이트별 키 없음)를 설정 파일에 저장
+  처음 쓰는 사람도 입력할 수 있게 단계, 예시, [필수]/[선택], 빈칸 안내(uri1=MR, uri2=DSR, uri3=HPC·없으면 비움), 미리보기를 보여 줍니다.
 
 실행 명령
   $ ./ldap_change.sh
-  (인프라 목록에서 마지막 번호 "수동 입력" 을 고릅니다)
+  (인프라 목록 뒤의 수동 입력 세 항목 중 하나를 고릅니다. -check 에서도 같습니다)
 
 진행 순서
-  1/7 시작 방법(기준 인프라 선택 또는 직접 입력)  2/7 LDAP  3/7 기본 DNS/NTP  4/7 VIP  5/7 사이트  6/7 기본 사이트  7/7 최종 확인
-  7/7 에서 "저장할까요?" y -> 이름 입력 -> 저장 / n -> 이번만 사용. 끝나면 이 스크립트가 결과를 확인하고 이어서 진행합니다.
+  설정 추가(N+1)      1/7 시작 방법  2/7 LDAP  3/7 기본 DNS/NTP  4/7 VIP  5/7 사이트  6/7 기본 사이트  7/7 최종 확인(y 저장 / n 이번만 사용)
+  일회성 적용(N+2)    1/4 LDAP  2/4 DNS/NTP(등록된 DNS/NTP 참고 표시)  3/4 appl  4/4 최종 확인(y 이번만 사용)
+  CCC 설정 추가(N+3)  인프라 이름 -> LDAP(binddn 에 {N} 필수) -> 기본 DNS/NTP -> VIP -> (비어 있는 공통 URI 순서) -> 최종 확인(y 저장)
   키: Enter 또는 Tab 다음, Shift-Tab 이전, Esc 이전 단계(첫 단계에서는 취소 확인), Ctrl+C 취소 확인
 
 출력 예시
-  [2026-11-30 14:13:16] 수동 입력 화면을 시작합니다 (화면은 터미널에만 나오며 LOG 에는 남지 않습니다)
-     (7단계 입력 화면: 입력 내용은 /dev/tty 에만 나오고 LOG 에는 남지 않음)
+  [2026-11-30 14:13:16] 수동 입력 화면을 시작합니다 (설정 추가, 화면은 터미널에만 나오며 LOG 에는 남지 않습니다)
+     (입력 화면: 입력 내용은 /dev/tty 에만 나오고 LOG 에는 남지 않음)
   수동 입력한 인프라 'man1' 를 설정 파일에 저장했습니다.
 
 주의할 점
   - 화면은 /dev/tty 에만 나오므로 LOG 에 남지 않습니다. bindpw 는 요약, diff, LOG, 엔진의 인자에 나오지 않습니다.
   - 저장하면 설정 파일을 고치지 않고 바로 선택해 적용할 수 있습니다. 공통 URI 순서가 비어 있으면 입력한 순서를 공통 순서로 저장합니다.
-  - 이번만 사용하면 권한 600 임시 설정으로 이번 작업만 하고, 끝나면 지웁니다. 나중에 -check 하려면 같은 값을 다시 입력해야 하며 끝날 때 알려 줍니다.
-  - 종료 코드와 결과 파일의 status 가 서로 맞지 않으면(엔진 오류 등) 노드를 건드리지 않고 중단합니다. 취소하면 인프라 선택으로 돌아갑니다.
+  - 일회성 적용(또는 설정 추가의 '이번만 사용')은 권한 600 임시 설정으로 이번 작업만 하고, 끝나면 지웁니다. 나중에 -check 하려면 같은 값을 다시 입력해야 합니다.
+  - 설정 추가(N+1)에서 두 번째 사이트부터 mountpoint, wappl_mount 를 비우면 첫 사이트 값을 따라가고, wappl_mount 에 delete 를 입력하면 그 사이트는 /wappl 없음으로 처리합니다.
+  - 저장된 CCC 인프라는 목록에 "(CCC)" 로 표시되며, 실행할 때 1~3자리 번호를 입력한 그대로 {N} 에 넣습니다 (1 -> ccc1_search, 123 -> ccc123_search).
+  - 종료 코드와 결과 파일의 status/kind 가 서로 맞지 않으면(엔진 오류 등) 노드를 건드리지 않고 중단합니다. 취소하면 인프라 선택으로 돌아갑니다.
   - 화면은 80x24 이상이어야 합니다. NO_COLOR 를 지정하면 색을 쓰지 않습니다.
 EOF
 }
@@ -413,9 +422,11 @@ help_site() {
   $ ./ldap_change.sh -check
 
 진행 순서
-  노드의 사이트를 찾는 순서: 1) assets.txt  2) ev01~ev03 을 뗀 물리 서버 이름  3) 인프라별 default_site  4) 공통 default_site
-  3), 4) 를 적용한 노드는 요약과 체크에서 노란색으로 표시합니다. 기본 사이트가 필요한데 없거나 그 인프라에 없는 사이트이면 한 대도 바꾸기 전에 멈춥니다.
-  URI 순서는 infra.<이름>.site.<사이트>.uri_order -> site.<사이트>.uri_order 순서로 찾습니다. 없으면 적용 전에 멈추고 입력할 항목을 알려 줍니다.
+  노드의 사이트를 찾는 순서: 1) assets.txt  2) ev01~ev03 을 뗀 물리 서버 이름
+  위 두 곳에 없는 서버가 있으면 인프라 선택 뒤 '모두 같은 사이트 / 서버마다 고르기' 로 이번 실행용 사이트를 고릅니다
+  (default_site 가 있으면 Enter=기본값, assets.txt 는 그대로, 일회성 적용은 묻지 않음). 요약과 체크에서 노란색 '이번에 고른 사이트' 로 표시합니다.
+  엔진을 직접 실행할 때는 -site-file -> assets.txt(BM 포함) -> 인프라별 default_site -> 공통 default_site 순서입니다.
+  URI 순서는 infra.<이름>.site.<사이트>.uri_order -> site.<사이트>.uri_order 순서로 찾습니다(CCC 인프라는 공통 site.<사이트>.uri_order 만 사용).
 
 출력 예시
    사이트별 (노드 수, URI 순서와 최종 URI, appl 값)
@@ -431,7 +442,9 @@ help_site() {
 
 주의할 점
   - 사이트 이름은 대소문자까지 정확히 비교합니다. assets.txt 와 다르면 적용 전에 멈춥니다.
-  - storage 는 한 인프라 안에서 사이트마다 달라야 합니다 (체크가 사이트를 판별하는 값).
+  - 사이트끼리 storage 가 같아도 되며, 체크는 mountpoint 와 URI 순서로 사이트를 구분합니다.
+  - 일반 인프라는 노드에 /etc/auto.master 가 있고 /etc/auto.appl 줄이 없으면 "/- /etc/auto.appl" 을 추가합니다(파일이 없으면 만들지 않음).
+  - CCC 인프라(infra.<이름>.kind = ccc)는 사이트별 키 없이 공통 URI 순서만 쓰고, 노드의 /etc/auto.appl 을 .bak.<시각> 으로 옮기며 /etc/auto.master 의 /etc/auto.appl 줄을 지웁니다.
   - uri3 이 NONE 이면 URI 순서에서 빼고 2개만 적용합니다.
   - 요약의 URI 순서는 엔진이 실제로 적용할 최종 순서입니다 (설정 파일 양식의 {uri1}~{uri3} 도 이 순서).
 EOF
@@ -699,7 +712,7 @@ if [[ -f $ENGINE && ! -x $ENGINE ]]; then
 	pre_fail "엔진에 실행 권한이 없습니다: $ENGINE  (chmod +x 하십시오)"
 elif [[ -x $ENGINE ]]; then
 	ENGINE_HELP=$("$ENGINE" -h 2>&1)
-	for flag in -show-sites -appl-mode -check-script -manual-input; do
+	for flag in -show-sites -appl-mode -check-script -manual-input -manual-kind -ccc-num -list-unknown-hosts -site-file; do
 		[[ $ENGINE_HELP == *"$flag"* ]] || { pre_fail "엔진이 $flag 를 지원하지 않는 예전 버전입니다: $ENGINE  (setup.sh 로 다시 빌드하십시오)"; break; }
 	done
 fi
@@ -785,6 +798,12 @@ chmod 700 "$TMPD"
 STAGE=prepare   # prepare -> dryrun -> apply -> check (apply 부터는 노드가 이미 바뀌었을 수 있음)
 PW=""
 ONCE=0
+ONCE_FLAT=0
+IS_CCC=0
+CCC_NUM=""
+CCC_ACCT=""
+SITE_FILE=""
+PICKED_SITES_SUMMARY=""
 cleanup() {
 	rm -rf "$TMPD"
 	sleep 0.5   # tee 가 남은 출력을 다 내보낼 시간을 조금 줌
@@ -825,10 +844,10 @@ cat >"$AWKF" <<'AWKEOF'
 	c = ""
 	if (l ~ /^(NODE|NODERESULT|CHECK|CHECKSUM|SITE)[|]/) next
 	if (l ~ /^경고:/) c = yl
-	else if (l ~ /assets\.txt 에 없/) c = yl
 	else if (l ~ /^(FAIL|NORESULT|UNREACHABLE) +[0-9]+대/) c = rd
 	else if (l ~ /^ +[^ ]+ +(FAIL|NORESULT|UNREACHABLE)$/) c = rd
 	else if (l ~ /^[^ ]+ +(마운트 )?FAIL( |$)/) c = rd
+	else if (l ~ /assets\.txt 에 없|이번에 고른 사이트/) c = yl
 	else if (l ~ /^[^ ]+ +(마운트 )?(WARN|HOLD|보류)( |$)/) c = yl
 	else if (l ~ /^(WARN|보류) [0-9]+대:/) c = yl
 	else if (l ~ /^(설정 파일|마운트|최종 결과) / && l ~ /FAIL [1-9][0-9]*대/) c = rd
@@ -859,6 +878,8 @@ run_engine() {
 engine_common() {
 	ENGC=(-config "$CONF_RUN" -assets "$ASSETS_FILE" -gossh "$GOSSH")
 	[[ -n $PW ]] && ENGC+=(-p "$PW")
+	[[ -n ${CCC_NUM:-} ]] && ENGC+=(-ccc-num "$CCC_NUM")
+	[[ -n ${SITE_FILE:-} ]] && ENGC+=(-site-file "$SITE_FILE")
 	return 0
 }
 
@@ -1044,18 +1065,206 @@ list_infras() {
 	' "$CONF_RUN" | sed -n 's/^[[:space:]]*infra\.\([^.]*\)\..*$/\1/p' | sort -u
 }
 
-# 수동 입력(엔진 -manual-input): 종료 코드와 결과 파일의 status 가 서로 맞을 때만 이어서 진행한다.
+is_ccc_infra() {
+	local target=$1
+	awk -v target="$target" '
+		{ t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t\r]+$/, "", t) }
+		t ~ /^@template([ \t]|$)/ { inside = 1; next }
+		inside { if (t == "@end") inside = 0; next }
+		t == "" || t ~ /^#/ { next }
+		{
+			i = index(t, "=")
+			if (i == 0) next
+			k = substr(t, 1, i - 1); v = substr(t, i + 1)
+			sub(/[ \t]+$/, "", k); sub(/^[ \t]+/, "", v)
+			if (k == "infra." target ".kind") kind = v
+		}
+		END { exit (kind == "ccc" ? 0 : 1) }
+	' "$CONF_RUN"
+}
+
+# CCC 인프라의 binddn 에서 {N} 을 번호로 바꾼 뒤 계정(첫 RDN 의 값, 예: ccc12_search)을 구한다.
+ccc_binddn_acct() {
+	local target=$1 num=$2
+	awk -v target="$target" -v num="$num" '
+		{ t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t\r]+$/, "", t) }
+		t ~ /^@template([ \t]|$)/ { inside = 1; next }
+		inside { if (t == "@end") inside = 0; next }
+		t == "" || t ~ /^#/ { next }
+		{
+			i = index(t, "=")
+			if (i == 0) next
+			k = substr(t, 1, i - 1); v = substr(t, i + 1)
+			sub(/[ \t]+$/, "", k); sub(/^[ \t]+/, "", v)
+			if (k == "infra." target ".binddn") val = v
+		}
+		END {
+			while ((p = index(val, "{N}")) > 0) {
+				val = substr(val, 1, p - 1) num substr(val, p + 3)
+			}
+			sub(/,.*$/, "", val)
+			if (index(val, "=") > 0) sub(/^[^=]*=/, "", val)
+			print val
+		}
+	' "$CONF_RUN"
+}
+
+ask_ccc_num() {
+	while true; do
+		ask_line "CCC 번호(1~3자리 숫자)를 입력하십시오 (예: 12 -> ccc12_search): " || die_eof
+		if [[ $ANSWER =~ ^[0-9]{1,3}$ ]]; then
+			CCC_NUM=$ANSWER
+			break
+		fi
+		warn "[!] 1~3자리 숫자만 입력하십시오 (예: 1, 12, 007)."
+	done
+	CCC_ACCT=$(ccc_binddn_acct "$INFRA" "$CCC_NUM")
+}
+
+# 자산현황(assets.txt)에 없는 대상 서버가 있으면 실행 초반에 이번 실행용 사이트를 고르게 한다.
+# assets.txt 는 바꾸지 않고 임시 파일($TMPD/picked_sites.txt)로만 엔진에 넘긴다.
+PICKED_SITE=""
+print_site_choices() {
+	local i s
+	for ((i = 0; i < ${#avail_sites[@]}; i++)); do
+		s=${avail_sites[$i]}
+		if [[ -n $def_site && $s == "$def_site" ]]; then
+			echo "  $((i + 1))) ${s} (기본값)"
+		else
+			echo "  $((i + 1))) ${s}"
+		fi
+	done
+}
+ask_site_choice() {
+	local label=$1 prompt ns=${#avail_sites[@]}
+	if [[ -n $def_site ]]; then
+		prompt="${label} (번호, Enter=${def_site}): "
+	else
+		prompt="${label} (번호): "
+	fi
+	while true; do
+		ask_line "$prompt" || die_eof
+		if [[ -z $ANSWER ]]; then
+			if [[ -n $def_site ]]; then
+				PICKED_SITE=$def_site
+				return 0
+			fi
+			warn "[!] 기본 사이트가 없습니다. 1~${ns} 사이의 번호를 입력하십시오."
+			continue
+		fi
+		if [[ $ANSWER =~ ^[0-9]+$ ]] && ((10#$ANSWER >= 1 && 10#$ANSWER <= ns)); then
+			PICKED_SITE=${avail_sites[$((10#$ANSWER - 1))]}
+			return 0
+		fi
+		warn "[!] 1~${ns} 사이의 번호를 입력하십시오."
+	done
+}
+ask_unknown_sites() {
+	SITE_FILE=""
+	PICKED_SITES_SUMMARY=""
+	local out="$TMPD/unknown.out" line rc
+	local -a unk_hosts=() avail_sites=() picked_sites=()
+	local def_site="" sites_csv=""
+	engine_common
+	TMPDIR="$TMPD" "$ENGINE" "${ENGC[@]}" -infra "$INFRA" -host-file "$HF_RUN" -list-unknown-hosts >"$out" 2>"$out.err"
+	rc=$?
+	if [[ $rc -ne 0 ]]; then
+		[[ -s $out.err ]] && cat "$out.err" >&2
+		err "[X] 자산현황에 없는 서버를 확인하지 못했습니다 (종료 코드 ${rc}). 노드는 바꾸지 않았습니다."
+		exit 1
+	fi
+	while IFS= read -r line || [[ -n $line ]]; do
+		line=${line%$'\r'}
+		case "$line" in
+			UNKNOWN\|*) unk_hosts+=("${line#UNKNOWN|}") ;;
+			SITES\|*) sites_csv=${line#SITES|} ;;
+			DEFAULT_SITE\|*) def_site=${line#DEFAULT_SITE|} ;;
+		esac
+	done <"$out"
+	[[ ${#unk_hosts[@]} -eq 0 ]] && return 0
+
+	IFS=',' read -r -a avail_sites <<<"$sites_csv"
+	if [[ ${#avail_sites[@]} -eq 0 ]]; then
+		err "[X] 인프라 '${INFRA}' 에서 선택할 수 있는 사이트가 없습니다."
+		exit 1
+	fi
+
+	local n=${#unk_hosts[@]} preview="" limit=5 i pick_mode=1
+	for ((i = 0; i < n && i < limit; i++)); do
+		[[ -n $preview ]] && preview+=", "
+		preview+="${unk_hosts[$i]}"
+	done
+	if ((n > limit)); then
+		preview+=" 외 $((n - limit))대"
+	fi
+	echo
+	warn "자산현황에 없는 서버 ${n}대: ${preview}"
+	if ((n > 1)); then
+		echo "  1) 모두 같은 사이트"
+		echo "  2) 서버마다 고르기"
+		while true; do
+			ask_line "선택 (1 또는 2): " || die_eof
+			case $ANSWER in
+				1) pick_mode=1; break ;;
+				2) pick_mode=2; break ;;
+			esac
+			warn "[!] 1 또는 2 를 입력하십시오."
+		done
+	fi
+
+	echo "쓸 수 있는 사이트 (이번 실행에만 적용, assets.txt 는 바꾸지 않습니다):"
+	print_site_choices
+	if ((n == 1)); then
+		ask_site_choice "${unk_hosts[0]} 사이트 선택"
+		picked_sites=("$PICKED_SITE")
+	elif [[ $pick_mode -eq 1 ]]; then
+		ask_site_choice "모두 적용할 사이트 선택"
+		for ((i = 0; i < n; i++)); do
+			picked_sites+=("$PICKED_SITE")
+		done
+	else
+		for ((i = 0; i < n; i++)); do
+			ask_site_choice "[$((i + 1))/${n}] ${unk_hosts[$i]} 사이트 선택"
+			picked_sites+=("$PICKED_SITE")
+		done
+	fi
+
+	SITE_FILE="$TMPD/picked_sites.txt"
+	: >"$SITE_FILE" && chmod 600 "$SITE_FILE" || { err "[X] 임시 사이트 파일을 만들 수 없습니다"; exit 1; }
+	for ((i = 0; i < n; i++)); do
+		printf '%s %s\n' "${unk_hosts[$i]}" "${picked_sites[$i]}" >>"$SITE_FILE"
+		[[ -n $PICKED_SITES_SUMMARY ]] && PICKED_SITES_SUMMARY+=", "
+		PICKED_SITES_SUMMARY+="${unk_hosts[$i]}=${picked_sites[$i]}"
+	done
+	log "자산현황에 없어 이번에 고른 사이트: ${PICKED_SITES_SUMMARY}"
+}
+
+# 수동 입력(엔진 -manual-input): 종료 코드와 결과 파일의 status/kind 가 서로 맞을 때만 이어서 진행한다.
 manual_input() {
-	local d res rc line st="" inf="" cfg="" n=0 bad=0 mpid
+	local want_kind=${1:-full} kind_label
+	local d res rc line st="" inf="" cfg="" kd="" n=0 bad=0 mpid
+	case $want_kind in
+		full) kind_label="설정 추가" ;;
+		once) kind_label="일회성 적용" ;;
+		ccc)  kind_label="CCC 설정 추가" ;;
+		*)    err "[X] 알 수 없는 수동 입력 종류입니다: $want_kind"; exit 1 ;;
+	esac
 	d=$(mktemp -d "$TMPD/manual.XXXXXX") && chmod 700 "$d" || { err "[X] 수동 입력용 임시 폴더를 만들 수 없습니다"; exit 1; }
 	res="$d/result"
 	echo
-	log "수동 입력 화면을 시작합니다 (화면은 터미널에만 나오며 LOG 에는 남지 않습니다)"
+	log "수동 입력 화면을 시작합니다 (${kind_label}, 화면은 터미널에만 나오며 LOG 에는 남지 않습니다)"
 	if [[ $MODE == check ]]; then
-		echo "  참고: 마지막 확인 화면에서 '저장' 을 고르면 설정 파일에 새 인프라가 추가됩니다."
-		echo "        저장하지 않고(이번만 사용) 체크한 값은 다음 -check 때 같은 값을 다시 입력해야 합니다."
+		case $want_kind in
+			once)
+				echo "  참고: 일회성 적용은 설정 파일에 저장하지 않습니다. 다음 -check 때 같은 값을 다시 입력해야 합니다." ;;
+			ccc)
+				echo "  참고: CCC 설정을 저장하면 설정 파일에 새 CCC 인프라가 추가됩니다." ;;
+			*)
+				echo "  참고: 마지막 확인 화면에서 '저장' 을 고르면 설정 파일에 새 인프라가 추가됩니다."
+				echo "        저장하지 않고(이번만 사용) 체크한 값은 다음 -check 때 같은 값을 다시 입력해야 합니다." ;;
+		esac
 	fi
-	"$ENGINE" -manual-input -config "$CONF_FILE" -manual-out "$res" &
+	"$ENGINE" -manual-input -manual-kind "$want_kind" -config "$CONF_FILE" -manual-out "$res" &
 	mpid=$!
 	wait "$mpid"
 	rc=$?
@@ -1066,29 +1275,37 @@ manual_input() {
 				status=*) st=${line#status=} ;;
 				infra=*) inf=${line#infra=} ;;
 				config=*) cfg=${line#config=} ;;
+				kind=*) kd=${line#kind=} ;;
 				*) bad=1 ;;
 			esac
 		done <"$res"
-		[[ $n -eq 3 ]] || bad=1
+		[[ $n -eq 4 && ( $kd == full || $kd == once || $kd == ccc ) && $kd == "$want_kind" ]] || bad=1
 	else
 		bad=1
 	fi
 	if [[ $rc -eq 11 && $st == cancelled && $bad -eq 0 ]]; then
 		rm -rf "$d"
-		warn "[!] 수동 입력을 취소했습니다. 인프라 선택으로 돌아갑니다."
+		warn "[!] 수동 입력을 취소했습니다 (종류: ${kd}). 인프라 선택으로 돌아갑니다."
 		return 1
 	fi
-	if [[ $bad -eq 0 && $rc -eq 0 && $st == saved && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$CONF_FILE")" ]]; then
+	if [[ $bad -eq 0 && $rc -eq 0 && $st == saved && ( $kd == full || $kd == ccc ) && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$CONF_FILE")" ]]; then
 		cp "$CONF_FILE" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 저장된 설정 파일을 읽을 수 없습니다"; exit 1; }
 		INFRA=$inf
-		echo "수동 입력한 인프라 '${INFRA}' 를 설정 파일에 저장했습니다."
-	elif [[ $bad -eq 0 && $rc -eq 10 && $st == once && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$d/ldap_config.once.conf")" ]]; then
+		if [[ $kd == ccc ]]; then
+			echo "수동 입력한 인프라 '${INFRA}' (CCC) 를 설정 파일에 저장했습니다."
+		else
+			echo "수동 입력한 인프라 '${INFRA}' 를 설정 파일에 저장했습니다."
+		fi
+		log "수동 입력 결과: 종류=${kd}, 상태=${st}, 인프라=${INFRA}"
+	elif [[ $bad -eq 0 && $rc -eq 10 && $st == once && ( $kd == full || $kd == once ) && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$d/ldap_config.once.conf")" ]]; then
 		cp "$cfg" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 이번만 쓰는 설정을 읽을 수 없습니다"; exit 1; }
 		INFRA=$inf
 		ONCE=1
+		[[ $kd == once ]] && ONCE_FLAT=1
 		echo "수동 입력한 인프라 '${INFRA}' 를 이번만 사용합니다 (설정 파일에는 저장하지 않았습니다)."
+		log "수동 입력 결과: 종류=${kd}, 상태=${st}, 인프라=${INFRA}"
 	else
-		err "[X] 수동 입력 결과를 믿을 수 없어 중단합니다: 종료 코드 ${rc}, status='${st}', infra='${inf}'. 노드는 바꾸지 않았습니다."
+		err "[X] 수동 입력 결과를 믿을 수 없어 중단합니다: 종료 코드 ${rc}, status='${st}', kind='${kd}', infra='${inf}'. 노드는 바꾸지 않았습니다."
 		exit 1
 	fi
 	rm -rf "$d"
@@ -1102,7 +1319,7 @@ manual_input() {
 INFRA=""
 choose_infra() {
 	local -a names=()
-	local name n manual
+	local name n m_full m_once m_ccc sel
 	while true; do
 		names=()
 		while IFS= read -r name; do [[ -n $name ]] && names+=("$name"); done < <(list_infras)
@@ -1110,20 +1327,35 @@ choose_infra() {
 		n=0
 		for name in "${names[@]}"; do
 			n=$((n + 1))
-			echo "  ${n}) ${name}"
+			if is_ccc_infra "$name"; then
+				echo "  ${n}) ${name} (CCC)"
+			else
+				echo "  ${n}) ${name}"
+			fi
 		done
-		manual=$((n + 1))
-		echo "  ${manual}) 수동 입력 (새 인프라를 입력 화면에서 만들기)"
+		m_full=$((n + 1))
+		m_once=$((n + 2))
+		m_ccc=$((n + 3))
+		echo "  ${m_full}) 수동 입력 / 설정 추가"
+		echo "  ${m_once}) 수동 입력 / 일회성 적용 (저장하지 않음)"
+		echo "  ${m_ccc}) 수동 입력 / CCC 설정 추가 (설정 파일에 저장)"
 		ask_line "선택 (번호): " || die_eof
-		if [[ ! $ANSWER =~ ^[0-9]+$ ]] || ((10#$ANSWER < 1 || 10#$ANSWER > manual)); then
-			warn "[!] 1~${manual} 사이의 번호를 입력하십시오."
+		if [[ ! $ANSWER =~ ^[0-9]+$ ]] || ((10#$ANSWER < 1 || 10#$ANSWER > m_ccc)); then
+			warn "[!] 1~${m_ccc} 사이의 번호를 입력하십시오."
 			continue
 		fi
-		if [[ $((10#$ANSWER)) -eq $manual ]]; then
-			manual_input && return 0
+		sel=$((10#$ANSWER))
+		if [[ $sel -eq $m_full ]]; then
+			manual_input full && return 0
+			continue
+		elif [[ $sel -eq $m_once ]]; then
+			manual_input once && return 0
+			continue
+		elif [[ $sel -eq $m_ccc ]]; then
+			manual_input ccc && return 0
 			continue
 		fi
-		INFRA=${names[$((10#$ANSWER - 1))]}
+		INFRA=${names[$((sel - 1))]}
 		return 0
 	done
 }
@@ -1164,6 +1396,7 @@ nodes_table() {   # $1=원본 출력
 		h = $2; site = val($3); src = val($4); ip = val($5); ips = val($6); vip = val($7)
 		note = ""; c = ""
 		if (src == "default") { note = "  <- 자산현황에 없어 기본 사이트 적용"; c = yl }
+		else if (src == "site_file") { note = "  <- 자산현황에 없어 이번에 고른 사이트 적용"; c = yl }
 		else if (src == "bm") note = "  (ev 를 뗀 물리 서버 이름으로 찾음)"
 		if (vip == "none") { note = "  <- IP 를 확인하지 못해 바꾸지 않음"; c = rd }
 		ipinfo = ip
@@ -1177,14 +1410,23 @@ nodes_table() {   # $1=원본 출력
 sites_table() {   # $1=원본 출력
 	awk -F'|' '
 	function val(x) { sub(/^[a-z_]+=/, "", x); return x }
-	/^NODE[|]/ { s = val($3); cnt[s]++; if (val($4) == "default") dflt[s]++ }
+	/^NODE[|]/ {
+		s = val($3); cnt[s]++
+		if (val($4) == "default") dflt[s]++
+		else if (val($4) == "site_file") picked[s]++
+	}
 	/^SITE[|]/ { n++; name[n] = $2; ord[n] = val($3); uris[n] = val($4); stor[n] = val($5); mp[n] = val($6); wa[n] = val($7) }
 	END {
 		for (i = 1; i <= n; i++) {
 			s = name[i]
-			printf "  %-8s %d대%s\n", s, cnt[s], (dflt[s] > 0 ? " (기본 사이트 적용 " dflt[s] "대)" : "")
+			extra = ""
+			if (dflt[s] > 0) extra = extra (extra != "" ? ", " : "") "기본 사이트 적용 " dflt[s] "대"
+			if (picked[s] > 0) extra = extra (extra != "" ? ", " : "") "이번에 고른 사이트 " picked[s] "대"
+			printf "  %-8s %d대%s\n", s, cnt[s], (extra != "" ? " (" extra ")" : "")
 			printf "           URI 순서 : %s  ->  %s\n", ord[i], uris[i]
-			printf "           appl     : storage=%s  /appl=%s  /wappl=%s\n", stor[i], mp[i], wa[i]
+			if (stor[i] != "" || mp[i] != "") {
+				printf "           appl     : storage=%s  /appl=%s  /wappl=%s\n", stor[i], mp[i], wa[i]
+			}
 		}
 	}' "$1"
 }
@@ -1272,20 +1514,36 @@ fi
 choose_infra
 echo
 log "선택한 인프라: ${INFRA}"
+if is_ccc_infra "$INFRA"; then
+	IS_CCC=1
+	ask_ccc_num
+	log "CCC 번호: ${CCC_NUM} (binddn 계정: ${CCC_ACCT})"
+fi
+if [[ $ONCE_FLAT -eq 0 ]]; then
+	ask_unknown_sites
+fi
 
 if [[ $MODE == check ]]; then
-	echo
-	echo "=== 체크할 auto.appl 위치 ==="
-	echo "  1) /etc/auto.appl   (재시작했거나 mv_appl.sh 로 원복한 뒤: /appl 마운트까지 확인)"
-	echo "  2) /root/auto.appl  (이동만 하고 mv_appl.sh 실행 전: 파일만 확인하고 마운트는 보류)"
-	while true; do
-		ask_line "선택 (1 또는 2): " || die_eof
-		case $ANSWER in 1) CHECK_APPL=etc; break ;; 2) CHECK_APPL=root; break ;; esac
-		warn "[!] 1 또는 2 를 입력하십시오."
-	done
+	if [[ $IS_CCC -eq 1 ]]; then
+		CHECK_APPL=etc
+	else
+		echo
+		echo "=== 체크할 auto.appl 위치 ==="
+		echo "  1) /etc/auto.appl   (재시작했거나 mv_appl.sh 로 원복한 뒤: /appl 마운트까지 확인)"
+		echo "  2) /root/auto.appl  (이동만 하고 mv_appl.sh 실행 전: 파일만 확인하고 마운트는 보류)"
+		while true; do
+			ask_line "선택 (1 또는 2): " || die_eof
+			case $ANSWER in 1) CHECK_APPL=etc; break ;; 2) CHECK_APPL=root; break ;; esac
+			warn "[!] 1 또는 2 를 입력하십시오."
+		done
+	fi
 	engine_common
 	STAGE=check
-	log "체크 실행: 인프라 ${INFRA}, auto.appl ${CHECK_APPL}"
+	if [[ $IS_CCC -eq 1 ]]; then
+		log "체크 실행: 인프라 ${INFRA} (CCC 번호 ${CCC_NUM})"
+	else
+		log "체크 실행: 인프라 ${INFRA}, auto.appl ${CHECK_APPL}"
+	fi
 	run_engine "$TMPD/check.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$HF_RUN" -check -check-script "$CHECK_SCRIPT" -appl-file "$CHECK_APPL" -show-nodes
 	STAGE=prepare
 	case $ERC in
@@ -1299,7 +1557,17 @@ fi
 
 # ---- apply ----
 ask_restart
-if [[ $RESTART == Y ]]; then
+if [[ $IS_CCC -eq 1 ]]; then
+	APPL_MODE=inplace; CHECK_APPL=etc
+	APPL_TXT="사용 안 함 (CCC: /etc/auto.appl 백업 이동, /etc/auto.master 정리)"
+	if [[ $RESTART == Y ]]; then
+		ENG_RESTART=(-restart); NO_RESTART_CHECK=0
+		RESTART_TXT="함 (적용이 성공한 노드)"
+	else
+		ENG_RESTART=(); NO_RESTART_CHECK=1
+		RESTART_TXT="안 함"
+	fi
+elif [[ $RESTART == Y ]]; then
 	APPL_MODE=inplace; ENG_RESTART=(-restart); CHECK_APPL=etc; NO_RESTART_CHECK=0
 	APPL_TXT="/etc/auto.appl 에 바로 적용"
 	RESTART_TXT="함 (적용이 성공한 노드)"
@@ -1332,12 +1600,22 @@ echo " 계정          : ${user}"
 echo " 대상          : ${SRC_LABEL}  (${#T_HOST[@]}대${NEWIP_TXT})"
 if [[ $ONCE -eq 1 ]]; then
 	echo " 인프라        : ${INFRA}  (수동 입력, 이번만 사용 - 설정 파일에 저장하지 않음)"
+elif [[ $IS_CCC -eq 1 ]]; then
+	echo " 인프라        : ${INFRA} (CCC)  (설정: ${CONF_FILE})"
+	echo " CCC 번호      : ${CCC_NUM} (binddn 계정: ${CCC_ACCT})"
 else
 	echo " 인프라        : ${INFRA}  (설정: ${CONF_FILE})"
 fi
+if [[ -n $PICKED_SITES_SUMMARY ]]; then
+	echo " 자산현황에 없어 이번에 고른 사이트: ${PICKED_SITES_SUMMARY}"
+fi
 echo " 서비스 재시작 : ${RESTART_TXT}"
 echo " auto.appl     : ${APPL_TXT}"
-echo " 사이트별 (노드 수, URI 순서와 최종 URI, appl 값)"
+if [[ $IS_CCC -eq 1 ]]; then
+	echo " 사이트별 (노드 수, URI 순서와 최종 URI)"
+else
+	echo " 사이트별 (노드 수, URI 순서와 최종 URI, appl 값)"
+fi
 sites_table "$TMPD/dry.out"
 echo " 노드별 사이트와 IP (VIP 대역 판단)"
 nodes_table "$TMPD/dry.out"
@@ -1395,7 +1673,11 @@ if [[ $A_OKN -gt 0 ]]; then
 	subset_hostfile "$TMPD/ok.list" "$TMPD/chk_hosts.txt" || { err "[X] 체크용 대상 파일을 만들 수 없습니다"; FINAL=1; }
 	STAGE=check
 	echo
-	log "적용에 성공한 ${A_OKN}대만 체크합니다 (auto.appl 기준: ${CHECK_APPL})"
+	if [[ $IS_CCC -eq 1 ]]; then
+		log "적용에 성공한 ${A_OKN}대만 체크합니다 (CCC 번호: ${CCC_NUM})"
+	else
+		log "적용에 성공한 ${A_OKN}대만 체크합니다 (auto.appl 기준: ${CHECK_APPL})"
+	fi
 	CHK_OPT=()
 	[[ $NO_RESTART_CHECK -eq 1 ]] && CHK_OPT=(-applied-no-restart)
 	run_engine "$TMPD/check.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$TMPD/chk_hosts.txt" -check -check-script "$CHECK_SCRIPT" -appl-file "$CHECK_APPL" "${CHK_OPT[@]}" -show-nodes
@@ -1415,6 +1697,9 @@ STAGE=prepare
 ###############################################################################
 if [[ $APPL_MODE == move ]]; then
 	[[ $A_OKN -gt 0 ]] && print_move_notes
+elif [[ $IS_CCC -eq 1 && $RESTART == N && $A_OKN -gt 0 ]]; then
+	echo
+	warn "[!] 서비스를 재시작하지 않았습니다. 설정은 재시작(또는 재부팅) 뒤에 반영됩니다."
 elif [[ $NO_RESTART_CHECK -eq 1 && $A_OKN -gt 0 ]]; then
 	echo
 	warn "[!] 서비스를 재시작하지 않았습니다. 설정은 재시작(또는 재부팅) 뒤에 반영됩니다."

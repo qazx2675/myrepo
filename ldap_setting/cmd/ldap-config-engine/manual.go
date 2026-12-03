@@ -39,31 +39,51 @@ func (s *manualStore) Once(d config.Draft) error { return d.WriteOnce(s.conf, s.
 func (s *manualStore) Reload() (*config.Config, error) { return config.ReadForInput(s.conf) }
 
 // checkManualFlags 는 -manual-input 과 함께 쓸 수 없는 옵션을 찾습니다.
-func checkManualFlags(manual bool, out string) error {
+func checkManualFlags(manual bool, out, kind string) error {
+	kindSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "manual-kind" {
+			kindSet = true
+		}
+	})
 	if !manual {
 		if out != "" {
 			return fmt.Errorf("-manual-out 은 -manual-input 과 함께만 쓸 수 있습니다")
+		}
+		if kindSet {
+			return fmt.Errorf("-manual-kind 는 -manual-input 과 함께만 쓸 수 있습니다")
 		}
 		return nil
 	}
 	var err error
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name != "manual-input" && f.Name != "manual-out" && f.Name != "config" {
-			err = fmt.Errorf("-manual-input 에는 -config 와 -manual-out 만 함께 쓸 수 있습니다: -%s", f.Name)
+		if f.Name != "manual-input" && f.Name != "manual-out" && f.Name != "manual-kind" && f.Name != "config" {
+			err = fmt.Errorf("-manual-input 에는 -config, -manual-out, -manual-kind 만 함께 쓸 수 있습니다: -%s", f.Name)
 		}
 	})
 	if err == nil && out == "" {
 		err = fmt.Errorf("-manual-input 에는 -manual-out <결과 파일> 이 필요합니다")
 	}
+	if err == nil {
+		switch tui.Kind(kind) {
+		case "", tui.KindFull, tui.KindOnce, tui.KindCCC:
+		default:
+			err = fmt.Errorf("-manual-kind 는 full, once, ccc 중 하나여야 합니다: %q", kind)
+		}
+	}
 	return err
 }
 
-// runManual 은 7단계 입력 화면을 띄우고 종료 코드를 돌려줍니다.
+// runManual 은 수동 입력 화면을 띄우고 종료 코드를 돌려줍니다.
 // 화면과 키는 /dev/tty 만 씁니다. 비밀번호는 표준출력, 표준오류, 결과 파일에 쓰지 않습니다.
-func runManual(confPath, outPath string) (code int) {
+func runManual(confPath, outPath, kind string) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		return exitError
+	}
+	k := tui.Kind(kind)
+	if k == "" {
+		k = tui.KindFull
 	}
 	tty, err := tui.Open()
 	if err != nil {
@@ -91,7 +111,7 @@ func runManual(confPath, outPath string) (code int) {
 			fmt.Fprintf(os.Stderr, "오류: 내부 오류로 수동 입력을 끝냈습니다. 설정 파일에 저장됐는지 확인하십시오.\n%s", debug.Stack())
 			status, infra, path, code = "error", "", "", exitError
 		}
-		if err := out.write(status, infra, path); err != nil {
+		if err := out.write(status, infra, path, string(k)); err != nil {
 			fmt.Fprintf(os.Stderr, "오류: 결과 파일을 쓰지 못했습니다 (결과: %s, 인프라: %s): %v\n", status, infra, err)
 			code = exitError
 		}
@@ -102,10 +122,12 @@ func runManual(confPath, outPath string) (code int) {
 		return fail(fmt.Errorf("지금 설정 파일에 문제가 있어 수동 입력을 시작하지 않습니다: %w", err))
 	}
 	problem := ""
-	if err := config.CheckWritable(conf); err != nil {
-		problem = config.ErrorText(err)
+	if k != tui.KindOnce {
+		if err := config.CheckWritable(conf); err != nil {
+			problem = config.ErrorText(err)
+		}
 	}
-	m := tui.New(cfg, problem)
+	m := tui.NewKind(cfg, problem, k)
 	act, err := tui.Run(tty, m, store, os.Getenv("NO_COLOR") == "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)
@@ -165,8 +187,8 @@ func newManualOut(path string) (*manualOut, error) {
 	return &manualOut{f, once}, nil
 }
 
-func (o *manualOut) write(status, infra, conf string) error {
-	if _, err := fmt.Fprintf(o.f, "status=%s\ninfra=%s\nconfig=%s\n", status, infra, conf); err != nil {
+func (o *manualOut) write(status, infra, conf, kind string) error {
+	if _, err := fmt.Fprintf(o.f, "status=%s\ninfra=%s\nconfig=%s\nkind=%s\n", status, infra, conf, kind); err != nil {
 		return err
 	}
 	return o.f.Sync()

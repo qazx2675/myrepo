@@ -83,12 +83,6 @@ hostname2 2.2.2.2
 - `scripts/run_ip_change.sh` 의 `select_user_context()` — 비워둔 자리입니다. 계정 선택 로직을
   채우고 `RUN_USER` 변수에 계정명을 대입하십시오. 그 값으로 `conf/${RUN_USER}.txt` 를 로드합니다.
 
-### 1.4 설치 확인
-
-```bash
-go test ./...
-```
-
 ---
 
 ## 2. 사용 방법

@@ -23,20 +23,24 @@
 #    site.<사이트>.uri_order 가 있으면 그것을, 없으면 공통 site.<사이트>.uri_order 를 씁니다.)
 #
 # 출력   한 줄 요약만 찍습니다.
-#          정상: INFO<TAB>LDAP<TAB><infra><TAB><site>
-#          실패: FAIL<TAB>LDAP<TAB>UNDEFINED  (원인은 이 스크립트 안에서만 판정, 밖으로는 안 찍음)
+#          일반 정상: INFO<TAB>LDAP<TAB><infra><TAB><site>
+#          일반 실패: FAIL<TAB>LDAP<TAB>UNDEFINED  (원인은 이 스크립트 안에서만 판정, 밖으로는 안 찍음)
+#          CCC 정상 : INFO<TAB>LDAP<TAB><infra><TAB><site><TAB>CCC 번호 <N>
+#          CCC 실패 : FAIL<TAB>LDAP<TAB><infra><TAB><사유>  (비밀번호 값은 출력하지 않음)
 # 종료코드  0 = 전부 OK,  1 = 설정 불일치,  2 = 판별 불가 또는 파일 없음
 #
 # jq 를 쓰지 않습니다. 설정 파일이 평문 key=value 이기 때문입니다.
+# CCC 인프라(infra.<이름>.kind = ccc)의 사이트 판별에는 자산현황 파일(LDAP_ASSETS, 기본값 같은 폴더의 assets.txt)을 씁니다.
 #
 # 기대값 지정 모드 (LDAP_CHECK_EXPECT=1)
 #   ldap-config-engine -check 만 씁니다. 엔진이 이 파일 앞에 그 노드 묶음의 기대값(EX_*)을 붙여 보냅니다.
-#   인프라를 추측하지 않고 설정 파일도 읽지 않습니다. 파일을 비교한 뒤 /appl 마운트도 확인합니다.
+#   인프라를 추측하지 않고 설정 파일도 읽지 않습니다. 파일을 비교한 뒤 /appl 마운트도 확인합니다(CCC 는 /appl 미사용).
 #   이 파일만 단독으로 실행하면 위의 한 줄 출력 그대로이고 df 는 실행하지 않습니다.
 ###############################################################################
 
 LDAP_CHECK_EXPECT="${LDAP_CHECK_EXPECT:-0}"
 CONFIG_FILE="${LDAP_CONFIG:-$(dirname "$0")/ldap_config.conf}"
+ASSETS_FILE="${LDAP_ASSETS:-$(dirname "$0")/assets.txt}"
 ROOT="${ROOT:-}"
 
 if [ "$LDAP_CHECK_EXPECT" != "1" ] && [ ! -f "$CONFIG_FILE" ]; then
@@ -196,8 +200,10 @@ ACTUAL_WAPPL_MOUNT="$(awk '$1 ~ /^\/wappl/ { t=$3; sub(/^[^:/]*[:]/,"",t); if (t
 #   EX_DNS EX_NTP      한 줄에 하나씩
 #   EX_SHA             양식 파일마다 "<경로> <SHA-256>" 한 줄. 여기 있는 파일은 내용 전체를 비교
 #   EX_APPL            비교할 auto.appl (/etc/auto.appl 또는 /root/auto.appl)
+#   EX_IS_CCC          1 이면 CCC 인프라 (/etc/auto.appl 부재와 /etc/auto.master 정리 확인, df 생략)
 #   EX_MOUNT_MODE      strict = 다르면 FAIL, soft = 재시작하지 않은 직후라 WARN,
-#                      hold   = /root 로 이동한 상태라 df 를 실행하지 않고 보류(HOLD)
+#                      hold   = /root 로 이동한 상태라 df 를 실행하지 않고 보류(HOLD),
+#                      skip   = CCC 인프라라 /appl 을 쓰지 않아 df 생략
 #
 # 출력 (엔진이 읽는 줄. 비밀번호 등 설정값은 넣지 않음)
 #   NCHK|WHY|<파일>|<다른 항목>
@@ -205,7 +211,7 @@ ACTUAL_WAPPL_MOUNT="$(awk '$1 ~ /^\/wappl/ { t=$3; sub(/^[^:/]*[:]/,"",t); if (t
 #   NCHK|FILES|<OK|FAIL>|<다른 파일(쉼표로 구분) 또는 ->
 #   NCHK|MOUNT|<OK|WARN|HOLD|FAIL>|<이유>|<현재>|<설정>|<안내>
 #   RESULT|<호스트>|<OK|WARN|HOLD|FAIL>
-# MOUNT 의 이유: same, mismatch, unmounted, timeout, noappl, badappl, error, moved
+# MOUNT 의 이유: same, mismatch, unmounted, timeout, noappl, badappl, error, moved, ccc
 ###############################################################################
 
 EX_DIFF=""
@@ -319,6 +325,23 @@ $out
 ENTRY_EOF
 }
 
+# /etc/auto.master 에 /etc/auto.appl 을 가리키는 주석 아닌 줄(두 번째 필드가 /etc/auto.appl)이 있는지 봅니다.
+has_auto_master_appl()
+{
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            n = split(line, f)
+            if (n >= 2 && substr(f[1], 1, 1) != "#" && f[2] == "/etc/auto.appl") {
+                found = 1
+                exit 0
+            }
+        }
+        END { exit (found ? 0 : 1) }
+    ' "$1"
+}
+
 expect_files()
 {
     local f a logical
@@ -370,6 +393,21 @@ expect_files()
     f="$TIME_FILE"
     if begin_file $f; then
         same_set "$EX_NTP" "$ACTUAL_NTP" || differ $f "server(NTP)"
+    fi
+
+    # CCC 인프라: /etc/auto.appl 은 없어야 정상, /etc/auto.master 에 /etc/auto.appl 줄이 남으면 FAIL
+    if [ "${EX_IS_CCC:-0}" = "1" ]; then
+        if [ -e "$ROOT/etc/auto.appl" ] || [ -L "$ROOT/etc/auto.appl" ]; then
+            differ /etc/auto.appl "CCC 노드에 auto.appl 이 남아 있음"
+        fi
+        if [ -e "$ROOT/etc/auto.master" ] || [ -L "$ROOT/etc/auto.master" ]; then
+            if [ ! -r "$ROOT/etc/auto.master" ]; then
+                differ /etc/auto.master "읽을 수 없음"
+            elif has_auto_master_appl "$ROOT/etc/auto.master"; then
+                differ /etc/auto.master "/etc/auto.appl 을 가리키는 줄이 남아 있음"
+            fi
+        fi
+        return
     fi
 
     # auto.appl 은 고른 위치의 파일을 보고, 양식은 항상 /etc/auto.appl 이름으로 찾습니다.
@@ -572,6 +610,10 @@ mount_check()
 {
     local f="$ROOT/etc/auto.appl" want srv pth out rc rows fs on err csrv cpth colon cur
 
+    if [ "${EX_IS_CCC:-0}" = "1" ] || [ "$EX_MOUNT_MODE" = "skip" ]; then
+        put_mount OK ccc - - "CCC 노드는 /appl 을 사용하지 않음"
+        return
+    fi
     if [ "$EX_MOUNT_MODE" = "hold" ]; then
         put_mount HOLD moved - - "/etc/auto.appl 이 /root 로 이동됨 → mv_appl.sh 실행 후 다시 체크"
         return
@@ -688,6 +730,132 @@ fi
 #   사이트는 그 인프라 안에서 auto.appl 의 storage 로 정합니다(같은 storage 의 사이트가 여럿이면 mountpoint, URI 순서 순으로 맞는 쪽).
 ###############################################################################
 
+# is_ccc_infra <인프라> : infra.<이름>.kind = ccc 여부
+is_ccc_infra()
+{
+    [ "$(conf_get "infra.$1.kind")" = "ccc" ]
+}
+
+# 공통 site.<사이트>.uri_order 에 값이 들어 있는 사이트 이름들
+common_site_names()
+{
+    printf '%s\n' "$CONF_TEXT" \
+        | sed -n 's/^[[:space:]]*site\.\([^.[:space:]]*\)\.uri_order[[:space:]]*=[[:space:]]*\([^[:space:]].*\)$/\1/p' \
+        | sort -u
+}
+
+# asset_site <호스트명> : 자산현황 파일에서 사이트를 찾습니다(엔진과 같은 규칙).
+#   구분자는 탭 또는 공백, 중복 호스트는 마지막 줄 우선. 없으면 끝의 ev01~ev03 을 떼고 재조회.
+asset_site()
+{
+    local host="$1"
+    [ -n "$ASSETS_FILE" ] && [ -f "$ASSETS_FILE" ] && [ -r "$ASSETS_FILE" ] || return 1
+    awk -v host="$host" '
+        {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            sub(/[ \t\r]+$/, "", line)
+            if (line == "" || substr(line, 1, 1) == "#") next
+            n = split(line, f)
+            if (n == 2) site[f[1]] = f[2]
+        }
+        END {
+            if (host in site) { print site[host]; exit 0 }
+            if (length(host) > 4) {
+                suf = substr(host, length(host) - 3)
+                if (suf == "ev01" || suf == "ev02" || suf == "ev03") {
+                    base = substr(host, 1, length(host) - 4)
+                    if (base in site) { print site[base]; exit 0 }
+                }
+            }
+            exit 1
+        }
+    ' "$ASSETS_FILE"
+}
+
+# ere_escape <문자열> : ERE 정규식 메타문자를 리터럴로 이스케이프해 ERE_ESC 에 넣습니다.
+ERE_ESC=""
+ere_escape()
+{
+    local s="$1" i c len="${#1}"
+    ERE_ESC=""
+    for ((i = 0; i < len; i++)); do
+        c="${s:i:1}"
+        case "$c" in
+            '\'|'.'|'['|']'|'^'|'$'|'*'|'+'|'?'|'('|')'|'{'|'}'|'|') ERE_ESC="$ERE_ESC\\$c" ;;
+            *) ERE_ESC="$ERE_ESC$c" ;;
+        esac
+    done
+}
+
+# ccc_subst <양식> <번호> : 양식의 모든 {N} 을 번호로 바꿉니다.
+ccc_subst()
+{
+    local rest="$1" num="$2" out=""
+    while :; do
+        case "$rest" in
+            *"{N}"*)
+                out="$out${rest%%"{N}"*}""$num"
+                rest="${rest#*"{N}"}"
+                ;;
+            *)
+                out="$out$rest"
+                break
+                ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+
+# ccc_match_binddn <양식> <실제값> : 양식의 {N} 을 1~3자리 숫자로 바꾼 정규식과 일치하면
+#   CCC_NUM 에 추출한 숫자 N 을 넣고 0, 아니면 비우고 1.
+CCC_NUM=""
+ccc_match_binddn()
+{
+    local tmpl="$1" actual="$2" rest="$1" re="^" part has_ph=0 num=""
+    CCC_NUM=""
+    [ -n "$tmpl" ] && [ -n "$actual" ] || return 1
+    while :; do
+        case "$rest" in
+            *"{N}"*)
+                has_ph=1
+                part="${rest%%"{N}"*}"
+                ere_escape "$part"
+                re="$re$ERE_ESC([0-9]{1,3})"
+                rest="${rest#*"{N}"}"
+                ;;
+            *)
+                ere_escape "$rest"
+                re="$re$ERE_ESC\$"
+                break
+                ;;
+        esac
+    done
+    [ "$has_ph" = "1" ] || return 1
+    if [[ $actual =~ $re ]]; then
+        num="${BASH_REMATCH[1]}"
+        if [ "$(ccc_subst "$tmpl" "$num")" = "$actual" ]; then
+            CCC_NUM="$num"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# ccc_uri_set_matches <인프라> : ldap.conf 의 URI 집합이 그 인프라의 uri1~3(NONE 제외)과 같은가
+ccc_uri_set_matches()
+{
+    local i="$1" k v expect_uris=""
+    for k in uri1 uri2 uri3; do
+        v="$(conf_get "infra.$i.$k")"
+        [ -z "$v" ] && continue
+        [ "$v" = "NONE" ] && continue
+        expect_uris="$expect_uris$v
+"
+    done
+    same_set "$expect_uris" "$ACTUAL_URIS"
+}
+
 # ldap_matches <인프라> : ldap.conf 의 URI 집합 + binddn + bindpw 가 그 인프라 값과 같은가
 ldap_matches()
 {
@@ -704,11 +872,14 @@ ldap_matches()
         [ "$(conf_get "infra.$i.bindpw")" = "$ACTUAL_BINDPW" ]
 }
 
-# site_order <인프라> <사이트> : 그 사이트의 URI 순서(쉼표 구분). 인프라 전용 순서가 없으면 공통 순서.
+# site_order <인프라> <사이트> : 그 사이트의 URI 순서(쉼표 구분).
+#   CCC 인프라는 사이트별 키가 없으므로 항상 공통 site.<사이트>.uri_order 를 씁니다.
 site_order()
 {
-    local o
-    o="$(conf_list "infra.$1.site.$2.uri_order")"
+    local o=""
+    if ! is_ccc_infra "$1"; then
+        o="$(conf_list "infra.$1.site.$2.uri_order")"
+    fi
     [ -n "$o" ] || o="$(conf_list "site.$2.uri_order")"
     printf '%s\n' "$o"
 }
@@ -756,8 +927,10 @@ fi
 INFRA=""
 SITE=""
 SET=""
+IS_CCC=0
 if [ "$ONE_STORAGE" = "1" ]; then
     for i in $INFRAS; do
+        is_ccc_infra "$i" && continue
         dnsntp_matches "$i" || continue
         ldap_matches "$i" || continue
         # storage 가 같은 사이트가 여럿이면 mountpoint 가 맞는 사이트, 그다음 URI 순서까지 맞는 사이트를 고릅니다.
@@ -781,9 +954,170 @@ if [ "$ONE_STORAGE" = "1" ]; then
     done
 fi
 
+# 일반 인프라로 판별되지 않았으면 CCC 인프라(kind = ccc)를 확인합니다.
+# DNS/NTP 가 맞는 CCC 인프라 중 URI 집합과 binddn 양식이 맞는 것을 우선 고르고,
+# 없으면 DNS/NTP 가 맞는 첫 CCC 인프라를 골라 사유를 보고합니다.
+if [ -z "$INFRA" ]; then
+    ccc_fallback=""
+    ccc_fallback_set=""
+    for i in $INFRAS; do
+        is_ccc_infra "$i" || continue
+        dnsntp_matches "$i" || continue
+        if [ -z "$ccc_fallback" ]; then
+            ccc_fallback="$i"
+            ccc_fallback_set="$DNSNTP_SET"
+        fi
+        if ccc_uri_set_matches "$i" && ccc_match_binddn "$(conf_get "infra.$i.binddn")" "$ACTUAL_BINDDN"; then
+            INFRA="$i"
+            SET="$DNSNTP_SET"
+            IS_CCC=1
+            break
+        fi
+    done
+    if [ -z "$INFRA" ] && [ -n "$ccc_fallback" ]; then
+        INFRA="$ccc_fallback"
+        SET="$ccc_fallback_set"
+        IS_CCC=1
+    fi
+fi
+
 if [ -z "$INFRA" ]; then
     echo "FAIL	LDAP	UNDEFINED"
     exit 1
+fi
+
+###############################################################################
+# CCC 인프라 최종 검사 (kind = ccc)
+###############################################################################
+if [ "$IS_CCC" = "1" ]; then
+    RC=0
+    CCC_REASONS=""
+    ccc_fail()
+    {
+        CCC_REASONS="${CCC_REASONS:+$CCC_REASONS, }$1"
+        RC=1
+    }
+
+    # 사이트 판별: 자산현황(호스트명, ev01~ev03 BM) -> 인프라 default_site -> 공통 default_site -> 공통 URI 순서 일치
+    SITE="$(asset_site "$NODE_HOST" 2>/dev/null)"
+    [ -n "$SITE" ] || SITE="$(conf_get "infra.$INFRA.default_site")"
+    [ -n "$SITE" ] || SITE="$(conf_get "default_site")"
+    if [ -z "$SITE" ]; then
+        for s in $(common_site_names); do
+            if [ -n "$ACTUAL_URI_LINE" ] && [ "$(site_uri_line "$INFRA" "$s")" = "$ACTUAL_URI_LINE" ]; then
+                SITE="$s"
+                break
+            fi
+        done
+    fi
+
+    EXPECT_URI_LINE=""
+    if [ -z "$SITE" ]; then
+        ccc_fail "사이트를 판별할 수 없음"
+    else
+        EXPECT_URI_LINE="$(site_uri_line "$INFRA" "$SITE")"
+        if [ -z "$EXPECT_URI_LINE" ]; then
+            ccc_fail "사이트 $SITE 의 공통 uri_order 가 없음"
+        fi
+    fi
+
+    # binddn / bindpw 양식 검사 (비밀번호 값은 출력하지 않음)
+    BINDDN_TMPL="$(conf_get "infra.$INFRA.binddn")"
+    BINDPW_TMPL="$(conf_get "infra.$INFRA.bindpw")"
+    EXPECT_BINDDN=""
+    EXPECT_BINDPW=""
+    if ccc_match_binddn "$BINDDN_TMPL" "$ACTUAL_BINDDN"; then
+        EXPECT_BINDDN="$ACTUAL_BINDDN"
+        EXPECT_BINDPW="$(ccc_subst "$BINDPW_TMPL" "$CCC_NUM")"
+    else
+        ccc_fail "binddn 양식 불일치"
+        case "$BINDPW_TMPL" in
+            *"{N}"*) ;;
+            *) EXPECT_BINDPW="$BINDPW_TMPL" ;;
+        esac
+    fi
+
+    # DNS/NTP 기대값: 판별 때 맞았던 묶음(인프라 기본값 또는 VIP 대역 하나)
+    if [ -n "$SET" ]; then
+        EXPECT_DNS="$(conf_list "infra.$INFRA.vip.$SET.dns")"
+        EXPECT_NTP="$(conf_list "infra.$INFRA.vip.$SET.ntp")"
+    else
+        EXPECT_DNS="$(conf_list "infra.$INFRA.dns")"
+        EXPECT_NTP="$(conf_list "infra.$INFRA.ntp")"
+    fi
+
+    # 1. resolv.conf
+    same_set "$EXPECT_DNS" "$ACTUAL_DNS" || ccc_fail "resolv.conf 불일치"
+
+    # 2. chrony.conf / ntp.conf
+    same_set "$EXPECT_NTP" "$ACTUAL_NTP" || ccc_fail "$(basename "$TIME_FILE") 불일치"
+
+    # 3. ldap.conf (URI 순서, bindpw)
+    if [ -n "$EXPECT_URI_LINE" ] && [ "$ACTUAL_URI_LINE" != "$EXPECT_URI_LINE" ]; then
+        ccc_fail "ldap.conf URI 순서 불일치"
+    fi
+    if [ -n "$EXPECT_BINDPW" ] && [ "$ACTUAL_BINDPW" != "$EXPECT_BINDPW" ]; then
+        ccc_fail "bindpw 불일치"
+    fi
+
+    # 4. autofs.conf
+    AUTOFS_URI="$(sed -n 's/^[[:space:]]*ldap_uri[[:space:]]*=[[:space:]]*//p' \
+                    "$ROOT/etc/autofs.conf" 2>/dev/null | head -n1 | sed 's/^"//; s/"[[:space:]]*$//')"
+    if [ -n "$EXPECT_URI_LINE" ] && [ "$AUTOFS_URI" != "$EXPECT_URI_LINE" ]; then
+        ccc_fail "autofs.conf 불일치"
+    fi
+
+    # 5. autofs_ldap_auth.conf
+    AUTH_USER="$(sed -n 's/^\(.*[[:space:]]\)\{0,1\}user="\([^"]*\)".*/\2/p' \
+                    "$ROOT/etc/autofs_ldap_auth.conf" 2>/dev/null | head -n1 | xml_unescape)"
+    AUTH_SECRET="$(sed -n 's/^\(.*[[:space:]]\)\{0,1\}secret="\([^"]*\)".*/\2/p' \
+                    "$ROOT/etc/autofs_ldap_auth.conf" 2>/dev/null | head -n1 | xml_unescape)"
+    if { [ -n "$EXPECT_BINDDN" ] && [ "$AUTH_USER" != "$EXPECT_BINDDN" ]; } ||
+       { [ -n "$EXPECT_BINDPW" ] && [ "$AUTH_SECRET" != "$EXPECT_BINDPW" ]; }; then
+        ccc_fail "autofs_ldap_auth.conf 불일치"
+    fi
+
+    # 6. nslcd.conf 또는 sssd.conf
+    if [ "$AUTH_KIND" = "nslcd" ]; then
+        N_URI="$(awk 'tolower($1)=="uri" { $1=""; sub(/^[ \t]+/,""); print; exit }' "$ROOT$AUTH_FILE" 2>/dev/null)"
+        N_DN="$(awk  'tolower($1)=="binddn" { $1=""; sub(/^[ \t]+/,""); print; exit }' "$ROOT$AUTH_FILE" 2>/dev/null)"
+        N_PW="$(awk  'tolower($1)=="bindpw" { $1=""; sub(/^[ \t]+/,""); print; exit }' "$ROOT$AUTH_FILE" 2>/dev/null)"
+        if { [ -n "$EXPECT_URI_LINE" ] && [ "$N_URI" != "$EXPECT_URI_LINE" ]; } ||
+           { [ -n "$EXPECT_BINDDN" ] && [ "$N_DN" != "$EXPECT_BINDDN" ]; } ||
+           { [ -n "$EXPECT_BINDPW" ] && [ "$N_PW" != "$EXPECT_BINDPW" ]; }; then
+            ccc_fail "nslcd.conf 불일치"
+        fi
+    else
+        S_URI="$(ini_values "$ROOT$AUTH_FILE" ldap_uri '[domain/' 2>/dev/null | head -n1)"
+        S_DN="$(ini_values "$ROOT$AUTH_FILE" ldap_default_bind_dn '[domain/' 2>/dev/null | head -n1)"
+        S_PW="$(ini_values "$ROOT$AUTH_FILE" ldap_default_authtok '[domain/' 2>/dev/null | head -n1)"
+        if { [ -n "$EXPECT_URI_LINE" ] && [ "$S_URI" != "$EXPECT_URI_LINE" ]; } ||
+           { [ -n "$EXPECT_BINDDN" ] && [ "$S_DN" != "$EXPECT_BINDDN" ]; } ||
+           { [ -n "$EXPECT_BINDPW" ] && [ "$S_PW" != "$EXPECT_BINDPW" ]; }; then
+            ccc_fail "sssd.conf 불일치"
+        fi
+    fi
+
+    # 7. /etc/auto.appl 은 없는 것이 정상, 있으면 FAIL
+    if [ -e "$ROOT/etc/auto.appl" ] || [ -L "$ROOT/etc/auto.appl" ]; then
+        ccc_fail "CCC 노드에 auto.appl 이 남아 있음"
+    fi
+
+    # 8. /etc/auto.master 에 /etc/auto.appl 을 가리키는 주석 아닌 줄이 있으면 FAIL
+    if [ -e "$ROOT/etc/auto.master" ] || [ -L "$ROOT/etc/auto.master" ]; then
+        if [ ! -r "$ROOT/etc/auto.master" ]; then
+            ccc_fail "auto.master 를 읽을 수 없음"
+        elif has_auto_master_appl "$ROOT/etc/auto.master"; then
+            ccc_fail "auto.master 에 /etc/auto.appl 줄이 남아 있음"
+        fi
+    fi
+
+    if [ "$RC" = "0" ]; then
+        echo "INFO	LDAP	$INFRA	$SITE	CCC 번호 $CCC_NUM"
+    else
+        echo "FAIL	LDAP	$INFRA	$CCC_REASONS"
+    fi
+    exit $RC
 fi
 
 RC=0

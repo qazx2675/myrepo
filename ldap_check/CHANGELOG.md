@@ -1,5 +1,13 @@
 # CHANGELOG — ldap_check
 
+## CCC 인프라 검사와 LDAP_ASSETS 환경변수
+
+- CCC 전용 인프라(`infra.<이름>.kind = ccc`) 검사 추가(기대값 지정 모드와 단독 실행 모두):
+  - 단독 실행 시 사이트는 자산현황(`LDAP_ASSETS` 환경변수, 기본값은 스크립트와 같은 디렉터리의 `assets.txt`, `ev01~ev03` BM 조회 포함) -> `infra.<이름>.default_site` -> 공통 `default_site` -> 공통 `site.<사이트>.uri_order` 의 URI 순서 일치 순으로 판별.
+  - `auto.appl` 은 없어야 정상(남아 있으면 FAIL), `auto.master` 에 `/etc/auto.appl` 줄이 남으면 FAIL. 기대값 지정 모드에서 `/appl` 마운트 확인(`df`)은 생략.
+  - `binddn` 양식과 1~3자리 번호(`{N}`)를 확인하고, `bindpw` 는 같은 번호를 넣은 값과 비교(비밀번호 값은 출력하지 않음).
+  - 단독 실행 출력: 정상은 `INFO<TAB>LDAP<TAB><infra><TAB><site><TAB>CCC 번호 <N>`, 실패는 `FAIL<TAB>LDAP<TAB><infra><TAB><사유>`.
+
 ## storage 가 같은 사이트 판별
 
 - 한 인프라 안에서 storage 가 같은 사이트가 여럿이면 auto.appl 의 mountpoint 가 맞는 사이트, 그다음 ldap.conf 의 URI 순서가 맞는 사이트를 고름. 예전에는 첫 사이트를 골랐음.
@@ -8,12 +16,10 @@
 
 - 엔진의 `-check` 가 쓰는 기대값 지정 모드(`LDAP_CHECK_EXPECT=1`): 인프라를 추측하지 않고, 설정 파일도 읽지 않음. 다른 파일 이름만 표시하고 설정값은 표시하지 않음. 단독 실행의 동작과 한 줄 출력은 그대로이고 df 를 실행하지 않음.
 - /appl 마운트 확인: df 와 getent 를 합쳐 노드마다 15초까지만 기다림. 종료 신호는 이 스크립트가 만든 작업인 것이 확인될 때만 보냄(PID, 부모, 시작 시각, 프로세스 그룹 확인).
-- `test_mount_kill.sh` 추가: 상관없는 프로세스가 살아 있는지 확인(새 프로세스 그룹을 만들지 못한 경우 포함, bash 4.1 가능).
 
 ## IP 연계 3단계 — VIP 대역
 
 - DNS/NTP 는 인프라 기본값, 또는 그 인프라의 VIP 대역(`infra.<이름>.vip.<VIP 이름>.dns/.ntp`) 하나의 값과 **둘 다** 같아야 한다. 노드 IP 가 대역에 속하는지는 보지 않는다. 출력은 그대로(한 줄).
-- `test_check.sh` [14] 추가, 샘플에 VIP 예(주석) 추가(ldap_setting 샘플과 동일).
 
 ## 2026-09-07
 
@@ -28,7 +34,6 @@
 - NTP 소스는 `server` 와 `pool` 을 모두 셈.
 - 출력을 탭 구분으로 통일해 gossh 결과 집계가 가능하도록 함.
 - 종료 코드 정의: 0 전부 OK / 1 설정 불일치 / 2 판별 불가.
-- `test_check.sh` 추가 — 장비 없이 10개 시나리오 검증.
 
 ### 알려진 제약
 - 설정 파일의 내용만 검사합니다. 서비스 기동 상태나 실제 LDAP 바인드 성공 여부는 확인하지 않습니다.
@@ -42,10 +47,6 @@
 - `infra.$INFRA.site.$SITE.wappl_mount` 가 설정된 사이트에서만 `/wappl` 의
   mountpoint 를 검사(선택 항목 — 미설정 사이트는 지금처럼 검사하지 않음).
 - `ldap_config.conf.sample` 에 `wappl_mount` 예시 추가(zxcv/a1).
-
-### 검증
-- `test_check.sh` 10/10 PASS. 기준 fixture(zxcv/a1)에 `/wappl` 줄을 추가하고
-  OK 건수 기대값을 7→8 로 갱신.
 
 ## 2026-09-09 (2차)
 
@@ -63,14 +64,9 @@
   집계 로직도 새 포맷(`INFO<TAB>LDAP`/`FAIL<TAB>LDAP`)에 맞춰 갱신. gossh 는
   exit code 가 0 이 아니면 그 줄 앞에 `ERROR: ` 를 추가로 붙이므로, 접두사와
   무관하게 토큰만으로 매칭하도록 함.
-- 검증: `test_check.sh` 전체를 새 포맷 기준으로 갱신, 9/9 통과.
-  `../ldap_setting/test_all.sh` 도 이 스크립트를 호출하므로 함께 갱신, 22/22
-  통과. 실제 gossh + tcsh 계정으로 성공/실패 양쪽 모두 원문 그대로 확인
-  (`INFO	LDAP	zxcv	a1`, `ERROR: FAIL	LDAP	UNDEFINED`).
 
 ## 2026-10-20
 
 ### 신규 — sudo-ldap.conf 검사
 - `/etc/sudo-ldap.conf` 가 있는 노드에서만 URI 가 `ldap.conf` 기대값과 같은지 검사
   (`ldap_setting` 이 같은 URI 를 쓰도록 바꾼 것과 짝). 파일이 없으면 생략.
-- `test_check.sh` 11/11 (어긋남 → FAIL, 파일 없음 → INFO).

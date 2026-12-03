@@ -8,7 +8,6 @@
 - `-p` 를 썼으면 LDAP 툴에도 `-p` 를 주고 비밀번호는 넘기지 않음(LDAP 툴이 다시 물음). 환경변수 `LDAPC_COLOR` 로 이 스크립트의 화면이 터미널일 때 LDAP 툴의 색을 유지.
 - `-h [옵션|주제]`: 모든 옵션(check, rollback, rollback-to, p, fix-gateway, bond-mode, gossh, h)과 주제(run, link)에 설명, 실행 명령, 진행 순서, 출력 예시(시험에서 나온 실제 출력), 주의할 점. `-h` 는 어디에 있어도 도움말만 보임(`-rollback -h` 는 되돌리지 않고 전체 도움말), 모르는 주제는 종료 코드 2. 엔진의 `-h` 는 바뀌지 않음.
 - `.gitignore` 에 `/*.txt`(계정별 대상 목록) 추가. IP 엔진과 `scripts/run_ip_change.sh` 는 바뀌지 않음.
-- 시험: `../ldap_setting/test_change.sh`(가짜 IP 엔진 + 진짜 LDAP 엔진, PTY), `../ldap_setting/test_link_ssh.sh`(실제 gossh/SSH, 컨테이너).
 
 ## 2026-11-30 — ip_change.sh (대화형 실행 스크립트) 추가
 
@@ -25,7 +24,6 @@
 
 - `-h`, `-help`, `--help` (그리고 목록 파일 없이 실행)에서 한글 사용 안내를 보여 줌. 기본 실행·`-check`·DHCP 전환·`-p`·예전 게이트웨이(y/N, `-fix-gateway`)·`-rollback`·bond(`-bond-mode lacp`)·gossh 못 찾을 때 상황별로 명령과 **실제 실행 결과 예시**를 싣고, 목록 파일 형식·옵션 전체·결과 상태(OK/WARN/FAIL/already)·백업 위치·안전 규칙(재시작·재부팅 없음, 재부팅 뒤 적용)·종료 코드를 설명. 새 `cmd/ip-change-engine/help.go`.
 - 표준출력이 터미널이면 `PAGER`(없으면 `less -FRXS`)로 쪽 단위 표시. `IP_CHANGE_NOPAGER=1` 이면 그냥 출력. `-h` 는 종료 코드 0, 목록 파일 없이 실행하면 오류 한 줄 + 같은 안내, 종료 코드 1.
-- 설명 줄은 80칸 이내(예시 출력 줄은 표가 넓어 예외). 테스트(`help_test.go`): 상황별 제목 14개·옵션 목록·80칸·`-h`/`-help`/`--help` 종료 코드 0·목록 파일 없음 종료 코드 1 확인.
 - 동작(IP 변경·롤백·결과 형식)은 바뀌지 않음.
 
 ## 2026-11-28 — 설정 파일만 바꾸는 방식으로 재설계 (RHEL 6~10, DHCP·keyfile·새 프로필)

@@ -14,11 +14,12 @@ import (
 	"strings"
 )
 
-// 사이트를 어디서 찾았는지(Entry.Source). 기본 사이트를 쓴 노드는 나중에 노란색으로 표시합니다.
+// 사이트를 어디서 찾았는지(Entry.Source). 기본 사이트나 이번에 고른 사이트를 쓴 노드는 나중에 노란색으로 표시합니다.
 const (
-	FromAsset   = "asset"   // 자산현황에 그 이름으로 적혀 있음
-	FromBM      = "bm"      // ev01~ev03 을 뗀 물리 서버 이름으로 찾음
-	FromDefault = "default" // 못 찾아 기본 사이트(default_site)를 적용함
+	FromAsset    = "asset"     // 자산현황에 그 이름으로 적혀 있음
+	FromBM       = "bm"        // ev01~ev03 을 뗀 물리 서버 이름으로 찾음
+	FromDefault  = "default"   // 못 찾아 기본 사이트(default_site)를 적용함
+	FromSiteFile = "site_file" // -site-file 로 이번 실행에만 지정함
 )
 
 // Entry 는 자산현황 한 줄입니다.
@@ -26,7 +27,7 @@ type Entry struct {
 	Host   string
 	Site   string
 	Line   int
-	Source string // FromAsset, FromBM, FromDefault. 사이트가 없는 항목은 빈 문자열
+	Source string // FromAsset, FromBM, FromDefault, FromSiteFile. 사이트가 없는 항목은 빈 문자열
 
 	// IP 는 -host-file 의 두 번째 열로 받은 새 IP 입니다. 없으면 빈 문자열입니다.
 	IP string
@@ -72,6 +73,53 @@ func Load(path string) ([]Entry, error) {
 		}
 		seen[host] = len(out)
 		out = append(out, Entry{Host: host, Site: site, Line: line, Source: FromAsset})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: 유효한 항목이 없습니다", path)
+	}
+	return out, nil
+}
+
+// LoadSiteFile 은 -site-file ('hostname 사이트', 탭 또는 공백 구분)을 읽습니다.
+// 빈 줄과 '#' 주석 줄은 건너뛰며, 칸 수가 틀리거나 같은 호스트에 서로 다른 사이트가
+// 적혀 있으면 줄 번호와 함께 오류를 돌려줍니다.
+func LoadSiteFile(path string) ([]Entry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var out []Entry
+	seen := map[string]int{} // host -> out 안의 위치
+	sc := bufio.NewScanner(f)
+	line := 0
+	for sc.Scan() {
+		line++
+		s := strings.TrimRight(sc.Text(), " \t\r")
+		if strings.TrimSpace(s) == "" || strings.HasPrefix(strings.TrimSpace(s), "#") {
+			continue
+		}
+		cols := strings.Fields(s)
+		if len(cols) != 2 {
+			return nil, fmt.Errorf("%s:%d: \"hostname site\" 두 칸이어야 합니다(지금 %d칸). 구분자는 탭 또는 공백입니다.\n"+
+				"  내용(스페이스=·, 탭=→로 표시): %s",
+				path, line, len(cols), visualizeWhitespace(s))
+		}
+		host, site := cols[0], cols[1]
+		if idx, dup := seen[host]; dup {
+			prev := out[idx]
+			if prev.Site != site {
+				return nil, fmt.Errorf("%s:%d: 호스트 %q 가 %d번째 줄과 다른 사이트로 적혀 있습니다 (%s, %s)",
+					path, line, host, prev.Line, prev.Site, site)
+			}
+			continue
+		}
+		seen[host] = len(out)
+		out = append(out, Entry{Host: host, Site: site, Line: line, Source: FromSiteFile})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err

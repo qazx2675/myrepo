@@ -256,5 +256,37 @@ infra.qwer.site.a4.mountpoint = /appl4
 
 
 ###############################################################################
+# CCC 전용 인프라 예시 (infra.<이름>.kind = ccc)
+#
+#   CCC 인프라는 일반 인프라와 달리 숫자 자리 {N} 이 들어간 binddn / bindpw 양식을
+#   쓰며, 실행할 때 입력한 1~3자리 숫자(예: 1 → ccc1_search, 007 → ccc007_search)로
+#   {N} 을 바꿉니다.
+#   - infra.<이름>.kind = ccc 를 지정합니다 (생략하면 일반 인프라, 다른 값은 오류).
+#   - binddn 에는 {N} 이 반드시 있어야 합니다. bindpw 에는 없어도 됩니다.
+#   - 사이트별 storage / mountpoint / wappl_mount / uri_order 키는 쓸 수 없습니다(있으면 오류).
+#     URI 순서는 위의 공통 site.<사이트>.uri_order 를 사용합니다.
+#   - VIP 대역(infra.<이름>.vip.*)은 일반 인프라와 같이 지정할 수 있습니다.
+#   - 아래 예의 맨 앞 '# ' 를 지우고 실제 값으로 바꿔 사용하십시오.
+###############################################################################
+
+# infra.ccc_sample.kind   = ccc
+# infra.ccc_sample.dns    = 10.10.3.10, 10.10.3.11
+# infra.ccc_sample.ntp    = 10.20.3.10, 10.20.3.11
+#
+# infra.ccc_sample.uri1   = ldap://10.10.3.20/
+# infra.ccc_sample.uri2   = ldap://10.10.3.21/
+# infra.ccc_sample.uri3   = ldap://10.10.3.22/
+#
+# infra.ccc_sample.binddn = uid=ccc{N}_search,ou=user,ou=system,dc=example,dc=com
+# infra.ccc_sample.bindpw = CHANGE_ME_Ccc{N}
+#
+# infra.ccc_sample.default_site = MR
+#
+# infra.ccc_sample.vip.vip1.net = 10.3.10.0/24
+# infra.ccc_sample.vip.vip1.dns = 10.3.1.1, 10.3.1.2
+# infra.ccc_sample.vip.vip1.ntp = 10.3.2.1, 10.3.2.2
+
+
+###############################################################################
 # INFRA 3 이후는 위와 같은 형식으로 계속 추가하면 됩니다.
 ###############################################################################
