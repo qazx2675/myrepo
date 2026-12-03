@@ -55,7 +55,7 @@ chmod 600 conf/ldap_config.conf
 - `conf/ldap_config.conf` — 인프라별 DNS/NTP/LDAP 값과 사이트 규칙.
   **bindpw 가 평문이므로 커밋 금지** (`.gitignore` 등록됨).
   이 파일은 `../ldap_check/ldap_config.conf` 와 **같은 내용이어야 합니다.**
-- `conf/assets.txt` — 자산현황. `hostname<TAB>site` 한 줄에 하나.
+- `conf/assets.txt` — 자산현황. `hostname site` 한 줄에 하나 (구분자는 탭 또는 공백).
 
 ```
 svr001	a1
@@ -298,7 +298,7 @@ ROOT=/tmp/fixture bash ../ldap_check/ldap_check.sh
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
 | `-config` | `./ldap_config.conf` | 설정 파일 경로 |
-| `-assets` | `./assets.txt` | 자산현황 파일 (`hostname<TAB>site`) |
+| `-assets` | `./assets.txt` | 자산현황 파일 (`hostname site`, 탭 또는 공백) |
 | `-infra` | *(없음, 필수)* | 대상 인프라 이름. **기본값을 두지 않습니다** — 다른 인프라 값을 실수로 밀어 넣는 사고를 막기 위해서입니다 |
 | `-site` | *(전체)* | 이 사이트만 처리 |
 | `-host` | *(전체)* | 이 호스트 하나만 처리. 소수 노드 선행 검증에 사용 |
@@ -443,8 +443,8 @@ rm -rf "$d"
 | `infra.<이름>.site.<사이트>.storage` | `auto.appl` 의 storage 이름. **인프라 안에서 고유해야 합니다** (사이트 판별 키) |
 | `infra.<이름>.site.<사이트>.mountpoint` | `auto.appl` 의 원격 경로 |
 
-시작 시 설정 파일을 검증합니다. storage 중복, `uri_order` 가 없는 URI 를 가리키는 경우,
-필수 키 누락은 **한 대도 건드리기 전에** 오류로 멈춥니다.
+시작 시 설정 파일을 검증합니다. `uri_order` 가 없는 URI 를 가리키는 경우,
+필수 키 누락은 **한 대도 건드리기 전에** 오류로 멈춥니다. 사이트끼리 storage 가 같아도 오류가 아닙니다(체크는 mountpoint 와 URI 순서로 사이트를 구분).
 
 ---
 

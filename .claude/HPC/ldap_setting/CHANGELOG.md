@@ -1,5 +1,18 @@
 # CHANGELOG — ldap_setting
 
+## 수동 입력 — NTP·mountpoint·wappl 자동 채움, storage 중복은 주의만
+
+- 사이트끼리 storage 가 같아도 저장함. 입력 화면과 최종 확인에 주의만 보이고, 설정 파일을 읽을 때도 오류로 막지 않음.
+  체크(ldap_check.sh)는 storage 가 같은 사이트가 여럿이면 mountpoint, 그다음 URI 순서가 맞는 사이트를 고름. 엔진의 다른 사이트 표시도 노드 사이트의 storage 와 다를 때만 함.
+- NTP 칸을 모두 비우면 DNS 값을 그대로 씀(기본값, VIP 대역 모두). NTP 1 은 필수가 아님.
+- 두 번째 사이트부터 mountpoint, wappl_mount 를 비우면 첫 사이트 값을 씀. 첫 사이트에 mountpoint 가 있으면 아래 사이트의 mountpoint 는 필수가 아님.
+- 자동으로 따라가는 칸은 빈칸에 "(자동) 비우면 따라감", 현재 칸 아래에 [자동] 안내(따라갈 값)를 보이고, 최종 확인에서 값 뒤에 <자동: ...> 로 표시. 설정 파일에는 실제 값을 적음.
+
+## 자산현황 구분자 — 탭과 공백 모두 허용
+
+- `conf/assets.txt` 의 hostname 과 사이트 사이 구분자로 탭뿐 아니라 공백도 받음(섞이거나 여러 개여도 됨). 예전에는 공백이면 오류였음.
+  한 줄이 두 칸이 아니면(사이트 없음, 칸이 더 있음) 줄 번호와 함께 공백·탭을 보이게 표시해 오류로 멈춤.
+
 ## IP 연계 6단계 — ldap_change.sh, IP 연계, 옵션별 도움말
 
 - `ldap_change.sh`(신규): `scripts/run.sh` 를 대체(`run.sh` 삭제). `ip_change.sh` 와 같은 방식의 대화형 스크립트로 적용, `-check`, `-rollback`, `-hosts <파일>`, `-p`, `-h [옵션|주제]`.

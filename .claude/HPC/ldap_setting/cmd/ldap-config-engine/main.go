@@ -22,7 +22,7 @@ import (
 func main() {
 	var (
 		confPath     = flag.String("config", "./ldap_config.conf", "설정 파일 경로")
-		assetPath    = flag.String("assets", "./assets.txt", "자산현황 파일 경로 (hostname<TAB>site)")
+		assetPath    = flag.String("assets", "./assets.txt", "자산현황 파일 경로 (hostname site, 탭 또는 공백 구분)")
 		infraName    = flag.String("infra", "", "대상 인프라 이름 (필수). 실수 방지를 위해 기본값 없음")
 		onlySite     = flag.String("site", "", "이 사이트만 처리 (비우면 전체)")
 		onlyHost     = flag.String("host", "", "이 호스트 하나만 처리 (비우면 전체)")

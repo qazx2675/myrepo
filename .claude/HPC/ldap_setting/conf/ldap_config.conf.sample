@@ -201,7 +201,7 @@ infra.zxcv.bindpw = CHANGE_ME_zxcv
 # --- 사이트별 규칙 ---
 #   uri_order   : ldap.conf / autofs.conf 에 기록할 URI 순서 (검사도 이 순서로 엄격 비교).
 #                 이 인프라 전용 순서이며, 줄을 생략하면 위의 공통 site.<사이트>.uri_order 를 씁니다.
-#   storage     : /etc/auto.appl 의 storage 이름. 인프라 안에서 고유해야 함(사이트 판별 키)
+#   storage     : /etc/auto.appl 의 storage 이름(사이트 판별 키). 사이트끼리 같아도 되며, 그때 체크는 mountpoint 와 URI 순서로 사이트를 구분
 #   mountpoint  : /etc/auto.appl 의 /appl 원격 경로
 #   wappl_mount : /etc/auto.appl 의 /wappl 원격 경로. 이 사이트에 /wappl 이 없으면
 #                 아예 비워두거나 줄 자체를 생략하면 됩니다(그러면 /wappl 줄을 만들지 않음)

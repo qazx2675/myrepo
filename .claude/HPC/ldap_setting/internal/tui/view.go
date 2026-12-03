@@ -236,6 +236,12 @@ func notes(f *Frame, fd *field, full bool, w int) {
 	if fd.note != "" && fd.value() == "" {
 		add(Notice, "    [확인] "+fd.note)
 	}
+	if fd.follow != "" && fd.value() == "" {
+		add(Notice, "    [자동] "+fd.follow)
+	}
+	if fd.warn != "" {
+		add(Notice, "    [주의] "+fd.warn)
+	}
 }
 
 // fieldRows 는 입력칸 전체를 그립니다(스크롤하기 전).
@@ -278,6 +284,9 @@ func (m *Model) fieldRows() Frame {
 				cur = s.f.cur
 			}
 			v, col := window(s.f.val, cur, w)
+			if len(s.f.val) == 0 && i != focus && s.f.follow != "" {
+				v = cut(pad("(자동) 비우면 따라감", w), w)
+			}
 			f.add(style, sign+pad(s.f.label, 15)+need(s.f)+" ["+v+"] "+s.f.mark())
 			if i == focus {
 				f.Row, f.Col = len(f.Lines), at+1+col+1
@@ -514,12 +523,13 @@ func (m *Model) reviewLines() []Line {
 	f.addWrap(Plain, "binddn  "+in.BindDN, "        ", w)
 	f.addWrap(Plain, "bindpw  "+in.BindPW, "        ", w)
 	f.addWrap(Plain, "DNS     "+strings.Join(in.DNS, ", "), "        ", w)
-	f.addWrap(Plain, "NTP     "+strings.Join(in.NTP, ", "), "        ", w)
+	f.addWrap(Plain, "NTP     "+strings.Join(in.NTP, ", ")+followMark(len(values(m.net[3:])) == 0, "DNS 값을 따름"), "        ", w)
 	if len(in.VIPs) == 0 {
 		f.add(Plain, "VIP     사용 안 함")
 	}
-	for _, v := range in.VIPs {
-		f.addWrap(Plain, fmt.Sprintf("VIP     %s %s  DNS %s  NTP %s", v.Name, v.Net, strings.Join(v.DNS, ", "), strings.Join(v.NTP, ", ")), "        ", w)
+	for i, v := range in.VIPs {
+		f.addWrap(Plain, fmt.Sprintf("VIP     %s %s  DNS %s  NTP %s", v.Name, v.Net, strings.Join(v.DNS, ", "), strings.Join(v.NTP, ", "))+
+			followMark(i < len(m.vips) && len(values(m.vips[i].ntp[:])) == 0, "DNS 값을 따름"), "        ", w)
 	}
 	f.addWrap(Plain, "기본 사이트  "+in.DefaultSite, "        ", w)
 	if m.baseName() != "" {
@@ -540,11 +550,18 @@ func (m *Model) reviewLines() []Line {
 		}
 		f.addWrap(Plain, name+"  "+finalURIs(in, name), "    ", w)
 		f.addWrap(Plain, "    순서 "+strings.Join(s.URIOrder, ",")+" ("+how+")", "         ", w)
-		appl := "    /appl = " + s.Storage + ":" + s.Mountpoint
+		g := m.siteIndex(name)
+		appl := "    /appl = " + s.Storage + ":" + s.Mountpoint + followMark(m.followed(g, siteMount), "첫 사이트 값")
 		if s.WapplMount != "" {
-			appl += "   /wappl = " + s.Storage + ":" + s.WapplMount
+			appl += "   /wappl = " + s.Storage + ":" + s.WapplMount + followMark(m.followed(g, siteWappl), "첫 사이트 값")
 		}
 		f.addWrap(Plain, appl, "         ", w)
+		for h, o := range d.SiteList {
+			if o != name && in.Sites[o].Storage == s.Storage {
+				f.addWrap(Notice, fmt.Sprintf("    주의: 사이트 %s 와 storage 가 같습니다 (저장은 됨)", d.SiteList[h]), "         ", w)
+				break
+			}
+		}
 	}
 
 	f.add(Title, "[사용할 양식]")
@@ -566,6 +583,28 @@ func (m *Model) reviewLines() []Line {
 		f.addWrap(Dim, l, "    ", w)
 	}
 	return f.Lines
+}
+
+// followMark 는 최종 확인에서 비워 두어 자동으로 따라간 값을 표시합니다.
+func followMark(on bool, what string) string {
+	if on {
+		return "  <자동: " + what + ">"
+	}
+	return ""
+}
+
+func (m *Model) siteIndex(name string) int {
+	for g, s := range m.sites {
+		if s.name.value() == name {
+			return g
+		}
+	}
+	return -1
+}
+
+// followed 는 사이트 g 의 칸이 비어 있어 첫 사이트 값을 쓰는지 봅니다.
+func (m *Model) followed(g, which int) bool {
+	return g > 0 && m.sites[g].pick(which).value() == "" && m.sites[0].pick(which).value() != ""
 }
 
 const reviewAsk = "저장할까요?  y = 저장(이름 입력)   n = 저장하지 않고 이번만 사용"

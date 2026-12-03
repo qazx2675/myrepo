@@ -407,6 +407,44 @@ else
 fi
 
 ###############################################################################
+###############################################################################
+echo "[15] storage 가 같은 사이트가 둘이면 mountpoint 와 URI 순서로 사이트를 고른다"
+###############################################################################
+
+SCONF="$WORK/ss.conf"
+cp ldap_config.conf.sample "$SCONF"
+{
+    echo
+    echo "infra.ss.dns    = 10.60.1.1"
+    echo "infra.ss.ntp    = 10.60.1.1"
+    echo "infra.ss.uri1   = ldap://10.60.0.1/"
+    echo "infra.ss.uri2   = ldap://10.60.0.2/"
+    echo "infra.ss.binddn = $DN"
+    echo "infra.ss.bindpw = CHANGE_ME_ss"
+    echo "infra.ss.site.s1.uri_order  = uri1,uri2"
+    echo "infra.ss.site.s1.storage    = shst"
+    echo "infra.ss.site.s1.mountpoint = /appl_a"
+    echo "infra.ss.site.s2.uri_order  = uri2,uri1"
+    echo "infra.ss.site.s2.storage    = shst"
+    echo "infra.ss.site.s2.mountpoint = /appl_b"
+} >> "$SCONF"
+scheck() { LDAP_CONFIG="$SCONF" ROOT="$1" bash "$CHECK" 2>&1; }
+
+make_fx "$WORK/ss1" 'ldap://10.60.0.1/ ldap://10.60.0.2/' "$DN" CHANGE_ME_ss CHANGE_ME_ss "10.60.1.1" "10.60.1.1" shst /appl_a
+out="$(scheck "$WORK/ss1")"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tss\ts1')" ]; then
+    ok "같은 storage, /appl_a 와 uri1,uri2 → s1"
+else
+    ng "같은 storage 사이트 판별 실패 (s1, rc=$rc)" "$out"
+fi
+make_fx "$WORK/ss2" 'ldap://10.60.0.2/ ldap://10.60.0.1/' "$DN" CHANGE_ME_ss CHANGE_ME_ss "10.60.1.1" "10.60.1.1" shst /appl_b
+out="$(scheck "$WORK/ss2")"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tss\ts2')" ]; then
+    ok "같은 storage, /appl_b 와 uri2,uri1 → s2 (첫 사이트로 잘못 고르지 않음)"
+else
+    ng "같은 storage 사이트 판별 실패 (s2, rc=$rc)" "$out"
+fi
+
 echo
 echo "=============================="
 echo " PASS: $PASS   FAIL: $FAIL"

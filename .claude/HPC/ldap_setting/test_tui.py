@@ -550,9 +550,11 @@ def u05_errors():
     fields(t, [u'uri1,uri2,uri3', u'same', u'/a', u''], first=2, total=20)
     fields(t, [None, u'uri1,uri2'], first=6, total=20)
     t.wait(u'입력 칸 8/20')
-    bad(u'same', u'storage 와 같습니다')
-    fields(t, [u's2'], first=8, total=20)
+    t.send(u'\x1b[F' + u'\x7f' * 60 + u'same')      # storage 가 같아도 막지 않고 주의만 보인다
+    t.send(ENTER)
     t.wait(u'입력 칸 9/20')
+    t.wait(u'storage 가 같습니다')
+    t.wait(u'비우면 첫 사이트 MR 의 값을 씁니다: /a')  # 두 번째 사이트의 mountpoint 는 비우면 첫 사이트 값을 따른다
     bad(u'appl', u'/ 로 시작하는')
     for name, after in ((u'DSR-B', u'사이트 2/3: DSR-C'), (u'DSR-C', u'사이트 2/2: HPC'), (u'HPC', u'사이트 1/1: MR')):
         t.send(u'\x04')                              # 쓰지 않는 사이트는 삭제한다. 삭제한 자리로 온 사이트로 간다

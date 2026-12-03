@@ -406,8 +406,11 @@ func TestErrors(t *testing.T) {
 	m.sites[1].storage.set("s1")
 	m.sites[1].name.set("MR")
 	m.validStep(stepSite)
-	if m.sites[0].mountpoint.err == "" || m.sites[1].storage.err == "" || m.sites[1].name.err == "" {
-		t.Error("경로 형식, storage 중복, 사이트 이름 중복을 알려야 합니다")
+	if m.sites[0].mountpoint.err == "" || m.sites[1].name.err == "" {
+		t.Error("경로 형식, 사이트 이름 중복을 알려야 합니다")
+	}
+	if m.sites[1].storage.err != "" || m.sites[1].storage.warn == "" {
+		t.Errorf("storage 중복은 막지 않고 주의만 보여야 합니다: err=%q warn=%q", m.sites[1].storage.err, m.sites[1].storage.warn)
 	}
 	// 삭제하면 그 자리로 온 다음 사이트로 갑니다. 마지막 사이트를 삭제하면 바로 앞 사이트로 갑니다.
 	m.sites[1].name.set("B")
@@ -426,6 +429,67 @@ func TestErrors(t *testing.T) {
 	press(m, KeyFill)
 	if len(m.sites) != 4 {
 		t.Error("네 사이트를 한 번에 추가해야 합니다")
+	}
+}
+
+// NTP 를 비우면 DNS 를, 두 번째 사이트부터 mountpoint/wappl_mount 를 비우면 첫 사이트 값을 씁니다.
+// storage 가 같아도 저장은 막지 않고 주의만 보입니다.
+func TestAutoFollow(t *testing.T) {
+	m := newModel(t, confText(), "base")
+	for i := 3; i < 6; i++ {
+		m.net[i].set("")
+	}
+	for i := range m.vips[0].ntp {
+		m.vips[0].ntp[i].set("")
+	}
+	if m.sites[0].name.value() != "a1" || m.sites[1].name.value() != "a2" {
+		t.Fatalf("사이트 순서: %s %s", m.sites[0].name.value(), m.sites[1].name.value())
+	}
+	m.sites[1].mountpoint.set("")
+	m.sites[1].storage.set("stor1")
+	for _, s := range m.sites {
+		s.common.set("uri1,uri2,uri3")
+	}
+	for _, step := range []int{stepNet, stepVIP, stepSite} {
+		if !m.validStep(step) {
+			var errs []string
+			for _, s := range m.slots(step) {
+				if s.f.err != "" {
+					errs = append(errs, s.f.label+": "+s.f.err)
+				}
+			}
+			t.Fatalf("%d 단계가 통과하지 않았습니다: %v", step, errs)
+		}
+	}
+	if m.net[3].follow == "" || m.vips[0].ntp[0].follow == "" || m.sites[1].mountpoint.follow == "" || m.sites[1].wappl.follow == "" {
+		t.Error("비워 두면 따라갈 값을 알려야 합니다")
+	}
+	if m.sites[0].mountpoint.follow != "" || !m.sites[0].mountpoint.required {
+		t.Error("첫 사이트는 따라갈 값이 없고 mountpoint 가 필수여야 합니다")
+	}
+	if m.sites[1].storage.warn == "" {
+		t.Error("storage 가 같다는 주의가 있어야 합니다")
+	}
+	d := m.Draft("new1")
+	if got := strings.Join(d.Infra.NTP, ","); got != "10.9.1.1,10.9.1.2" {
+		t.Errorf("NTP 가 DNS 를 따라가지 않았습니다: %s", got)
+	}
+	if got := strings.Join(d.Infra.VIPs[0].NTP, ","); got != "10.9.11.1" {
+		t.Errorf("VIP NTP 가 DNS 를 따라가지 않았습니다: %s", got)
+	}
+	a2 := d.Infra.Sites["a2"]
+	if a2.Mountpoint != "/appl1" || a2.WapplMount != "/wappl1" {
+		t.Errorf("a2 가 첫 사이트 값을 따라가지 않았습니다: %+v", a2)
+	}
+	if !m.followed(1, siteMount) || !m.followed(1, siteWappl) || m.followed(0, siteMount) {
+		t.Error("최종 확인의 자동 표시가 맞지 않습니다")
+	}
+	// 직접 넣은 값은 그대로 씁니다.
+	m.sites[1].mountpoint.set("/appl2")
+	m.net[3].set("10.9.2.9")
+	d = m.Draft("new1")
+	if d.Infra.Sites["a2"].Mountpoint != "/appl2" || strings.Join(d.Infra.NTP, ",") != "10.9.2.9" {
+		t.Errorf("직접 넣은 값을 쓰지 않았습니다: %+v %v", d.Infra.Sites["a2"], d.Infra.NTP)
 	}
 }
 

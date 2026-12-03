@@ -245,7 +245,6 @@ func (in Infra) validate() error {
 	if len(in.Sites) == 0 {
 		return fmt.Errorf("site 정의가 하나도 없습니다")
 	}
-	seen := map[string]string{}
 	for _, s := range in.SiteNames() {
 		site := in.Sites[s]
 		if site.Storage == "" {
@@ -254,11 +253,7 @@ func (in Infra) validate() error {
 		if site.Mountpoint == "" {
 			return fmt.Errorf("site %q: mountpoint 가 비어 있습니다", s)
 		}
-		// storage 는 사이트 판별 키라서 인프라 안에서 고유해야 합니다.
-		if prev, dup := seen[site.Storage]; dup {
-			return fmt.Errorf("storage %q 가 site %q 와 site %q 에 중복됩니다", site.Storage, prev, s)
-		}
-		seen[site.Storage] = s
+		// storage 가 같은 사이트가 있어도 됩니다. 체크는 storage 가 같은 사이트를 mountpoint 와 URI 순서로 구분합니다.
 		// 인프라에 직접 적은 순서는 일부만 써도 됩니다. 단 같은 URI 를 두 번 쓸 수는 없습니다.
 		// (순서를 적지 않은 사이트는 공통 순서를 쓰므로 여기서 따지지 않고 resolveOrders 가 봅니다)
 		used := map[string]bool{}

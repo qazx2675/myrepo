@@ -98,7 +98,7 @@ EOF
 파일 (모두 이 스크립트가 있는 폴더 기준, 다른 곳에서 실행해도 같음)
   ./<계정>.txt                   대상 목록(hostname 만). 없으면 양식을 만들고 끝냄
   conf/ldap_config.conf          인프라 설정 (bindpw 가 있으므로 권한 600, git 제외)
-  conf/assets.txt                자산현황 "hostname<TAB>사이트"
+  conf/assets.txt                자산현황 "hostname 사이트" (탭 또는 공백)
   work/<계정>_<시각>.<무작위>/   -hosts 로 실행할 때마다 만드는 폴더 (<계정>.txt, targets.txt)
   LOG/<계정>.log                 화면에 나온 내용(색 제거, 권한 600). bindpw 와 비밀번호는 남기지 않음
   ../ldap_check/ldap_check.sh    체크에 쓰는 스크립트 (위쪽 ldap_check_dir 로 위치를 바꿀 수 있음)
@@ -706,7 +706,7 @@ fi
 GOSSH="${GOSSH:-gossh}"
 command -v "$GOSSH" >/dev/null 2>&1 || pre_fail "gossh 를 찾을 수 없습니다 ($GOSSH). PATH 에 없으면 GOSSH=/usr/local/bin/gossh 처럼 절대경로로 지정하십시오."
 [[ -f $CONF_FILE ]] || pre_fail "설정 파일이 없습니다: $CONF_FILE  (conf/ldap_config.conf.sample 을 복사해 채우십시오)"
-[[ -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname<TAB>site\" 형식, conf/assets.txt.sample 참고)"
+[[ -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고)"
 CHECK_SCRIPT=""
 if [[ $MODE != rollback ]]; then
 	[[ -n $ldap_check_dir ]] && CHECK_SCRIPT="$ldap_check_dir/ldap_check.sh" || CHECK_SCRIPT="$script_dir/../ldap_check/ldap_check.sh"

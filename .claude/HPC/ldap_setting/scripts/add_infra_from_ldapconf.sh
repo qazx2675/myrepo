@@ -126,7 +126,7 @@ fi
     echo "infra.${INFRA}.binddn = ${BINDDN}"
     echo "infra.${INFRA}.bindpw = ${BINDPW}"
     echo ""
-    echo "# site 는 최소 1개 필요합니다. storage 는 이 인프라 안에서 고유해야 합니다."
+    echo "# site 는 최소 1개 필요합니다. storage 는 사이트끼리 다르게 쓰는 것을 권합니다(같아도 됨)."
     echo "infra.${INFRA}.site.TODO_SITE.uri_order   = uri1,uri2,uri3"
     echo "infra.${INFRA}.site.TODO_SITE.storage     = TODO_STORAGE"
     echo "infra.${INFRA}.site.TODO_SITE.mountpoint  = TODO_MOUNTPOINT"
