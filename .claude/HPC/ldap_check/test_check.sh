@@ -445,6 +445,230 @@ else
     ng "같은 storage 사이트 판별 실패 (s2, rc=$rc)" "$out"
 fi
 
+###############################################################################
+echo "[16] CCC 정상 (auto.appl 없음, 번호 12, 자산현황 사이트 판정 및 ev01 BM 조회)"
+###############################################################################
+
+CCC_CONF="$WORK/ccc.conf"
+sed \
+    -e 's/^site\.MR\.uri_order .*/site.MR.uri_order    = uri2,uri1,uri3/' \
+    -e 's/^site\.DSR-B\.uri_order .*/site.DSR-B.uri_order = uri3,uri2,uri1/' \
+    -e 's/^site\.DSR-C\.uri_order .*/site.DSR-C.uri_order = uri1,uri3,uri2/' \
+    -e 's/^site\.HPC\.uri_order .*/site.HPC.uri_order   = uri3,uri1,uri2/' \
+    -e 's/^# \(infra\.ccc_sample\.\)/\1/' \
+    ldap_config.conf.sample > "$CCC_CONF"
+
+CCC_ASSETS="$WORK/ccc_assets.txt"
+printf '# CCC 테스트 자산현황 (탭/공백 혼용)\nccc-node01\tDSR-B\nccc-node02   MR\n' > "$CCC_ASSETS"
+
+mkdir -p "$WORK/fakebin"
+printf '#!/bin/sh\necho "${TEST_HOST:-ccc-node01}"\n' > "$WORK/fakebin/hostname"
+chmod +x "$WORK/fakebin/hostname"
+
+ccc_check()
+{
+    PATH="$WORK/fakebin:$PATH" TEST_HOST="${2:-ccc-node01}" \
+        LDAP_CONFIG="${3:-$CCC_CONF}" LDAP_ASSETS="${4:-$CCC_ASSETS}" \
+        ROOT="$1" bash "$CHECK" 2>&1
+}
+
+# make_ccc_fx <디렉터리> <URI 줄> <binddn> <bindpw>
+make_ccc_fx()
+{
+    local d="$1" uris="$2" dn="$3" pw="$4"
+    rm -rf "$d"; mkdir -p "$d/etc/openldap" "$d/etc/sssd"
+    echo "Rocky Linux release 8.10 (Green Obsidian)" > "$d/etc/redhat-release"
+    printf '# ldap.conf\nBASE dc=example,dc=com\nURI %s\nbinddn %s\nbindpw %s\n' "$uris" "$dn" "$pw" > "$d/etc/openldap/ldap.conf"
+    printf '[ autofs ]\nldap_uri = "%s"\n' "$uris" > "$d/etc/autofs.conf"
+    printf '<?xml version="1.0" ?>\n<autofs_ldap_sasl_conf\n    user="%s"\n    secret="%s"\n/>\n' "$dn" "$pw" > "$d/etc/autofs_ldap_auth.conf"
+    printf '[sssd]\n\n[domain/example.com]\nldap_uri = %s\nldap_default_bind_dn = %s\nldap_default_authtok = %s\n' "$uris" "$dn" "$pw" > "$d/etc/sssd/sssd.conf"
+    printf 'nameserver 10.10.3.10\nnameserver 10.10.3.11\n' > "$d/etc/resolv.conf"
+    printf 'server 10.20.3.10 iburst\nserver 10.20.3.11 iburst\n' > "$d/etc/chrony.conf"
+    printf '# auto.master\n/misc /etc/auto.misc\n# /- /etc/auto.appl\n' > "$d/etc/auto.master"
+}
+
+CCC_URI_MR='ldap://10.10.3.21/ ldap://10.10.3.20/ ldap://10.10.3.22/'
+CCC_URI_DSRB='ldap://10.10.3.22/ ldap://10.10.3.21/ ldap://10.10.3.20/'
+CCC_URI_DSRC='ldap://10.10.3.20/ ldap://10.10.3.22/ ldap://10.10.3.21/'
+CCC_URI_HPC='ldap://10.10.3.22/ ldap://10.10.3.20/ ldap://10.10.3.21/'
+CCC_DN12='uid=ccc12_search,ou=user,ou=system,dc=example,dc=com'
+CCC_PW12='CHANGE_ME_Ccc12'
+
+make_ccc_fx "$WORK/ccc_good" "$CCC_URI_DSRB" "$CCC_DN12" "$CCC_PW12"
+out="$(ccc_check "$WORK/ccc_good" ccc-node01)"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tccc_sample\tDSR-B\tCCC 번호 12')" ] &&
+   ! printf '%s\n' "$out" | grep -qF "$CCC_PW12"; then
+    ok "CCC 정상(auto.appl 없음, 번호 12, DSR-B) → INFO + CCC 번호 12, 비밀번호 미출력"
+else
+    ng "CCC 정상 판정 실패 (rc=$rc)" "$out"
+fi
+
+out="$(ccc_check "$WORK/ccc_good" ccc-node01ev01)"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tccc_sample\tDSR-B\tCCC 번호 12')" ]; then
+    ok "CCC VM(ev01) → BM(ccc-node01) 사이트(DSR-B) 판정"
+else
+    ng "CCC ev01 BM 판정 실패 (rc=$rc)" "$out"
+fi
+
+###############################################################################
+echo "[17] CCC 인데 /etc/auto.appl 이 남아 있으면 FAIL (사유 표시)"
+###############################################################################
+
+cp -a "$WORK/ccc_good" "$WORK/ccc_appl"
+printf '/appl\t-ro,hard,tcp,vers=3\told:/appl1\n' > "$WORK/ccc_appl/etc/auto.appl"
+out="$(ccc_check "$WORK/ccc_appl" ccc-node01)"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -q "^FAIL	LDAP	ccc_sample	.*CCC 노드에 auto.appl 이 남아 있음"; then
+    ok "CCC auto.appl 잔존 → FAIL + 사유 표시"
+else
+    ng "CCC auto.appl 잔존 감지 실패 (rc=$rc)" "$out"
+fi
+
+###############################################################################
+echo "[18] CCC 인데 /etc/auto.master 에 /etc/auto.appl 줄이 남아 있으면 FAIL"
+###############################################################################
+
+cp -a "$WORK/ccc_good" "$WORK/ccc_master"
+printf '/-\t/etc/auto.appl\t--timeout=60\n' >> "$WORK/ccc_master/etc/auto.master"
+out="$(ccc_check "$WORK/ccc_master" ccc-node01)"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -q "^FAIL	LDAP	ccc_sample	.*auto.master"; then
+    ok "CCC auto.master 에 /etc/auto.appl 줄 잔존 → FAIL"
+else
+    ng "CCC auto.master 잔존 감지 실패 (rc=$rc)" "$out"
+fi
+
+###############################################################################
+echo "[19] CCC binddn 양식 불일치 및 정규식 메타문자 리터럴 이스케이프"
+###############################################################################
+
+make_ccc_fx "$WORK/ccc_dn4" "$CCC_URI_DSRB" 'uid=ccc1234_search,ou=user,ou=system,dc=example,dc=com' 'CHANGE_ME_Ccc1234'
+out="$(ccc_check "$WORK/ccc_dn4" ccc-node01)"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -q "^FAIL	LDAP	ccc_sample	.*binddn 양식 불일치"; then
+    ok "CCC binddn 4자리 숫자 → FAIL (binddn 양식 불일치)"
+else
+    ng "CCC binddn 4자리 불일치 감지 실패 (rc=$rc)" "$out"
+fi
+
+make_ccc_fx "$WORK/ccc_dnstr" "$CCC_URI_DSRB" 'uid=cccab_search,ou=user,ou=system,dc=example,dc=com' 'CHANGE_ME_Cccab'
+out="$(ccc_check "$WORK/ccc_dnstr" ccc-node01)"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -q "^FAIL	LDAP	ccc_sample	.*binddn 양식 불일치"; then
+    ok "CCC binddn 영문자 → FAIL (binddn 양식 불일치)"
+else
+    ng "CCC binddn 영문자 불일치 감지 실패 (rc=$rc)" "$out"
+fi
+
+# 양식에 정규식 메타문자(.)가 있을 때 임의 문자로 매칭되면 안 됩니다.
+CCC_META_CONF="$WORK/ccc_meta.conf"
+sed 's/uid=ccc{N}_search/uid=ccc.{N}_search/' "$CCC_CONF" > "$CCC_META_CONF"
+make_ccc_fx "$WORK/ccc_meta_bad" "$CCC_URI_DSRB" 'uid=cccX12_search,ou=user,ou=system,dc=example,dc=com' "$CCC_PW12"
+make_ccc_fx "$WORK/ccc_meta_ok" "$CCC_URI_DSRB" 'uid=ccc.12_search,ou=user,ou=system,dc=example,dc=com' "$CCC_PW12"
+out1="$(ccc_check "$WORK/ccc_meta_bad" ccc-node01 "$CCC_META_CONF")"; rc1=$?
+out2="$(ccc_check "$WORK/ccc_meta_ok" ccc-node01 "$CCC_META_CONF")"; rc2=$?
+if [ "$rc1" = "1" ] && printf '%s\n' "$out1" | grep -q "binddn 양식 불일치" &&
+   [ "$rc2" = "0" ] && [ "$out2" = "$(printf 'INFO\tLDAP\tccc_sample\tDSR-B\tCCC 번호 12')" ]; then
+    ok "CCC binddn 양식의 메타문자(.) 리터럴 이스케이프 확인"
+else
+    ng "CCC binddn 메타문자 처리 오류 ($rc1/$rc2)" "$out1 / $out2"
+fi
+
+###############################################################################
+echo "[20] CCC bindpw 불일치 → FAIL (비밀번호 값은 출력하지 않음)"
+###############################################################################
+
+make_ccc_fx "$WORK/ccc_pwbad" "$CCC_URI_DSRB" "$CCC_DN12" 'CHANGE_ME_Ccc99'
+out="$(ccc_check "$WORK/ccc_pwbad" ccc-node01)"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -q "^FAIL	LDAP	ccc_sample	.*bindpw 불일치" &&
+   ! printf '%s\n' "$out" | grep -qF "CHANGE_ME_Ccc"; then
+    ok "CCC bindpw 불일치 → FAIL, 비밀번호 미출력"
+else
+    ng "CCC bindpw 불일치 감지 실패 또는 비밀번호 노출 (rc=$rc)" "$out"
+fi
+
+###############################################################################
+echo "[21] CCC 자산현황에 없는 호스트의 사이트 판정 (인프라 default_site → 공통 default_site → 공통 URI 순서 → FAIL)"
+###############################################################################
+
+# 1) 인프라 default_site = MR
+make_ccc_fx "$WORK/ccc_def_mr" "$CCC_URI_MR" "$CCC_DN12" "$CCC_PW12"
+out="$(ccc_check "$WORK/ccc_def_mr" ccc-unknown01)"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tccc_sample\tMR\tCCC 번호 12')" ]; then
+    ok "CCC 미등록 호스트 → 인프라 default_site(MR) 판정"
+else
+    ng "CCC 인프라 default_site 판정 실패 (rc=$rc)" "$out"
+fi
+
+# 2) 인프라 default_site 없음 → 공통 default_site = HPC
+CCC_CDEF_CONF="$WORK/ccc_cdef.conf"
+sed '/^infra\.ccc_sample\.default_site/d' "$CCC_CONF" > "$CCC_CDEF_CONF"
+echo "default_site = HPC" >> "$CCC_CDEF_CONF"
+make_ccc_fx "$WORK/ccc_def_hpc" "$CCC_URI_HPC" "$CCC_DN12" "$CCC_PW12"
+out="$(ccc_check "$WORK/ccc_def_hpc" ccc-unknown01 "$CCC_CDEF_CONF")"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tccc_sample\tHPC\tCCC 번호 12')" ]; then
+    ok "CCC 미등록 호스트 → 공통 default_site(HPC) 판정"
+else
+    ng "CCC 공통 default_site 판정 실패 (rc=$rc)" "$out"
+fi
+
+# 3) default_site 모두 없음 → URI 순서가 공통 순서와 일치하는 사이트(DSR-C) 판정
+CCC_NODEF_CONF="$WORK/ccc_nodef.conf"
+sed '/^infra\.ccc_sample\.default_site/d' "$CCC_CONF" > "$CCC_NODEF_CONF"
+make_ccc_fx "$WORK/ccc_uri_dsrc" "$CCC_URI_DSRC" "$CCC_DN12" "$CCC_PW12"
+out="$(ccc_check "$WORK/ccc_uri_dsrc" ccc-unknown01 "$CCC_NODEF_CONF")"; rc=$?
+if [ "$rc" = "0" ] && [ "$out" = "$(printf 'INFO\tLDAP\tccc_sample\tDSR-C\tCCC 번호 12')" ]; then
+    ok "CCC default_site 없음 → 공통 URI 순서 일치 사이트(DSR-C) 판정"
+else
+    ng "CCC URI 순서 사이트 판정 실패 (rc=$rc)" "$out"
+fi
+
+# 4) default_site 없고 URI 순서도 어떤 공통 사이트와도 다르면 FAIL (사유 표시)
+make_ccc_fx "$WORK/ccc_uri_bad" 'ldap://10.10.3.20/ ldap://10.10.3.21/ ldap://10.10.3.22/' "$CCC_DN12" "$CCC_PW12"
+out="$(ccc_check "$WORK/ccc_uri_bad" ccc-unknown01 "$CCC_NODEF_CONF")"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -q "^FAIL	LDAP	ccc_sample	.*사이트를 판별할 수 없음"; then
+    ok "CCC 사이트 판별 불가 → FAIL + 사유 표시"
+else
+    ng "CCC 사이트 판별 불가 처리 오류 (rc=$rc)" "$out"
+fi
+
+###############################################################################
+echo "[22] CCC 기대값 지정 모드 (LDAP_CHECK_EXPECT=1, EX_IS_CCC=1)"
+###############################################################################
+
+ccc_expect_check()
+{
+    PATH="$WORK/fakebin:$PATH" TEST_HOST="ccc-node01" \
+        LDAP_CHECK_EXPECT=1 EX_IS_CCC=1 EX_MOUNT_MODE=skip EX_APPL="-" \
+        EX_URI_LINE="$CCC_URI_DSRB" EX_BINDDN="$CCC_DN12" EX_BINDPW="$CCC_PW12" \
+        EX_DNS="$(printf '10.10.3.10\n10.10.3.11')" EX_NTP="$(printf '10.20.3.10\n10.20.3.11')" \
+        EX_STORAGE="" EX_MOUNT="" EX_WAPPL="" EX_SHA="" \
+        EX_S4_ENABLED=true EX_S4_PREFIX=s4 EX_S4_SERVICES=nslcd,ntp \
+        ROOT="$1" bash "$CHECK" 2>&1
+}
+
+out="$(ccc_expect_check "$WORK/ccc_good")"; rc=$?
+if [ "$rc" = "0" ] && printf '%s\n' "$out" | grep -qx 'NCHK|FILES|OK|-' &&
+   printf '%s\n' "$out" | grep -q '^NCHK|MOUNT|OK|ccc|' &&
+   printf '%s\n' "$out" | grep -qx 'RESULT|ccc-node01|OK'; then
+    ok "CCC 기대값 지정 모드: 정상 노드 → FILES OK, MOUNT OK(ccc), RESULT OK"
+else
+    ng "CCC 기대값 지정 모드 정상 판정 오류 (rc=$rc)" "$out"
+fi
+
+out="$(ccc_expect_check "$WORK/ccc_appl")"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -qx 'NCHK|FILES|FAIL|/etc/auto.appl' &&
+   printf '%s\n' "$out" | grep -q 'CCC 노드에 auto.appl 이 남아 있음' &&
+   printf '%s\n' "$out" | grep -qx 'RESULT|ccc-node01|FAIL'; then
+    ok "CCC 기대값 지정 모드: auto.appl 잔존 → FAIL"
+else
+    ng "CCC 기대값 지정 모드 auto.appl 잔존 감지 실패 (rc=$rc)" "$out"
+fi
+
+out="$(ccc_expect_check "$WORK/ccc_master")"; rc=$?
+if [ "$rc" = "1" ] && printf '%s\n' "$out" | grep -qx 'NCHK|FILES|FAIL|/etc/auto.master' &&
+   printf '%s\n' "$out" | grep -qx 'RESULT|ccc-node01|FAIL'; then
+    ok "CCC 기대값 지정 모드: auto.master 줄 잔존 → FAIL"
+else
+    ng "CCC 기대값 지정 모드 auto.master 잔존 감지 실패 (rc=$rc)" "$out"
+fi
+
 echo
 echo "=============================="
 echo " PASS: $PASS   FAIL: $FAIL"

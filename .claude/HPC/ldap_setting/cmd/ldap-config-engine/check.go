@@ -67,7 +67,7 @@ func parseCheck(n *node, lines []string, in config.Infra) checkResult {
 			c.why = append(c.why, f[2]+": "+f[3])
 		case f[1] == "STORAGE":
 			// storage 가 같은 사이트가 여럿일 수 있으므로, 노드의 사이트 storage 와 다를 때만 다른 사이트로 봅니다.
-			if in.Sites[n.Site].Storage != f[2] {
+			if !in.IsCCC() && in.Sites[n.Site].Storage != f[2] {
 				for _, name := range in.SiteNames() {
 					if in.Sites[name].Storage == f[2] {
 						c.nodeSite = name
@@ -117,6 +117,8 @@ func runCheck(o opts, cfg *config.Config, in config.Infra, nodes []*node, sites 
 	}
 	applPath, mount := "/etc/auto.appl", render.MountStrict
 	switch {
+	case in.IsCCC():
+		applPath, mount = "-", render.MountSkip
 	case o.applFile == "root":
 		applPath, mount = "/root/auto.appl", render.MountHold
 	case o.appliedNoRestart:
@@ -128,8 +130,13 @@ func runCheck(o opts, cfg *config.Config, in config.Infra, nodes []*node, sites 
 	}
 	o.remote.RemotePath += ".check"
 
-	fmt.Printf("인프라=%s  대상=%d대  사이트=%s  모드=체크 (변경 없음)  auto.appl=%s\n",
-		in.Name, len(nodes), strings.Join(sites, ","), applPath)
+	if in.IsCCC() {
+		fmt.Printf("인프라=%s (CCC 번호=%s)  대상=%d대  사이트=%s  모드=체크 (변경 없음)  auto.appl=미사용 (CCC)\n",
+			in.Name, o.cccNum, len(nodes), strings.Join(sites, ","))
+	} else {
+		fmt.Printf("인프라=%s  대상=%d대  사이트=%s  모드=체크 (변경 없음)  auto.appl=%s\n",
+			in.Name, len(nodes), strings.Join(sites, ","), applPath)
+	}
 	if o.root != "" {
 		fmt.Printf("경고: -root=%s 로 실제 /etc 가 아닌 곳을 확인합니다 (테스트 모드)\n", o.root)
 	}
@@ -188,17 +195,18 @@ func runCheck(o opts, cfg *config.Config, in config.Infra, nodes []*node, sites 
 	for _, n := range nodes {
 		results = append(results, byHost[n.Host])
 	}
-	if printCheck(results, in.Name, applPath, mount) {
+	if printCheck(results, in, o.cccNum, applPath, mount, o.appliedNoRestart) {
 		os.Exit(2)
 	}
 	return nil
 }
 
 // printCheck 는 체크 결과를 사람이 읽는 줄과 다른 프로그램이 읽는 줄로 출력하고, FAIL 이 있으면 true 를 돌려줍니다.
-func printCheck(results []checkResult, infra, applPath string, mount render.MountMode) bool {
+func printCheck(results []checkResult, in config.Infra, cccNum, applPath string, mount render.MountMode, appliedNoRestart bool) bool {
 	count := map[string]int{}
 	byReason := map[string]int{}
 	byDefault := 0
+	restartPending := mount == render.MountSoft || mount == render.MountHold || (mount == render.MountSkip && appliedNoRestart)
 	for _, c := range results {
 		count["files"+c.files]++
 		count["mount"+c.mount]++
@@ -209,7 +217,7 @@ func printCheck(results []checkResult, infra, applPath string, mount render.Moun
 		if c.node.Source == asset.FromDefault {
 			byDefault++
 		}
-		fmt.Println(c.filesLine(infra, applPath))
+		fmt.Println(c.filesLine(in, cccNum, applPath))
 		for _, w := range c.why {
 			fmt.Printf("      %s\n", w)
 		}
@@ -226,14 +234,14 @@ func printCheck(results []checkResult, infra, applPath string, mount render.Moun
 
 	fmt.Println(strings.Repeat("-", 70))
 	for _, c := range results {
-		fmt.Println(c.line(infra, applPath))
+		fmt.Println(c.line(in.Name, applPath))
 	}
 	// 형식을 바꾸지 마십시오(README 3.1-b).
 	fmt.Printf("CHECKSUM|nodes=%d|files_ok=%d|files_fail=%d|mount_ok=%d|mount_warn=%d|mount_hold=%d|mount_fail=%d|ok=%d|warn=%d|hold=%d|fail=%d|default_site=%d|restart_pending=%s\n",
 		len(results), count["filesOK"], count["filesFAIL"],
 		count["mountOK"], count["mountWARN"], count["mountHOLD"], count["mountFAIL"],
 		count["finalOK"], count["finalWARN"], count["finalHOLD"], count["finalFAIL"],
-		byDefault, yesNo(mount != render.MountStrict))
+		byDefault, yesNo(restartPending))
 
 	fmt.Println(strings.Repeat("-", 70))
 	fmt.Printf("설정 파일  OK %d대, FAIL %d대\n", count["filesOK"], count["filesFAIL"])
@@ -244,7 +252,7 @@ func printCheck(results []checkResult, infra, applPath string, mount render.Moun
 	if byDefault > 0 {
 		fmt.Println(yellow(fmt.Sprintf("assets.txt 에 없어 기본 사이트를 적용한 노드 %d대: 사이트가 맞는지 확인하십시오.", byDefault)))
 	}
-	if mount != render.MountStrict {
+	if restartPending {
 		fmt.Println(yellow("서비스에 아직 반영되지 않음: 재시작하지 않은 상태입니다."))
 	}
 	if n := count["mountWARN"]; n > 0 {
@@ -259,7 +267,11 @@ func printCheck(results []checkResult, infra, applPath string, mount render.Moun
 	if byReason["timeout"] > 0 || count["mountWARN"] > 0 && anyReason(results, "timeout") {
 		fmt.Println("응답 없는 노드: df 또는 이름 조회에 종료 신호를 보냈습니다. 커널에서 대기 중이면 바로 종료되지 않을 수 있습니다.")
 	}
-	fmt.Println("설정 파일과 /appl 마운트를 확인했습니다. 실제 LDAP 로그인은 확인하지 않습니다.")
+	if in.IsCCC() {
+		fmt.Println("설정 파일과 auto.appl/auto.master 정리를 확인했습니다. 실제 LDAP 로그인은 확인하지 않습니다.")
+	} else {
+		fmt.Println("설정 파일과 /appl 마운트를 확인했습니다. 실제 LDAP 로그인은 확인하지 않습니다.")
+	}
 	if len(results) > 0 && count["finalOK"] == len(results) {
 		fmt.Println("모두 OK")
 	}
@@ -276,7 +288,7 @@ func anyReason(results []checkResult, reason string) bool {
 }
 
 // filesLine 은 설정 파일 결과를 사람이 읽는 줄입니다. FAIL 은 빨간색, 기본 사이트를 적용한 노드는 노란색입니다.
-func (c checkResult) filesLine(infra, applPath string) string {
+func (c checkResult) filesLine(in config.Infra, cccNum, applPath string) string {
 	n := c.node
 	if c.problem != "" {
 		return red(fmt.Sprintf("%-16s FAIL  %s", n.Host, c.problem))
@@ -285,12 +297,19 @@ func (c checkResult) filesLine(infra, applPath string) string {
 	if set == "" {
 		set = "기본"
 	}
-	s := fmt.Sprintf("infra=%s site=%s  dns/ntp=%s  auto.appl: %s 기준", infra, n.Site, set, applPath)
-	if applPath != "/etc/auto.appl" {
-		s += "으로 체크 (/etc 로 원복 전)"
+	var s string
+	if in.IsCCC() {
+		s = fmt.Sprintf("infra=%s (CCC 번호 %s) site=%s  dns/ntp=%s  auto.appl: 미사용 (CCC)", in.Name, cccNum, n.Site, set)
+	} else {
+		s = fmt.Sprintf("infra=%s site=%s  dns/ntp=%s  auto.appl: %s 기준", in.Name, n.Site, set, applPath)
+		if applPath != "/etc/auto.appl" {
+			s += "으로 체크 (/etc 로 원복 전)"
+		}
 	}
 	if n.Source == asset.FromDefault {
 		s += "  assets.txt 에 없음 → 기본 사이트 " + n.Site + " 적용"
+	} else if n.Source == asset.FromSiteFile {
+		s += "  이번에 고른 사이트 " + n.Site + " 적용"
 	}
 	if c.files != stOK {
 		what := "다른 파일: " + strings.Join(c.diff, ", ")
@@ -300,7 +319,7 @@ func (c checkResult) filesLine(infra, applPath string) string {
 		return red(fmt.Sprintf("%-16s FAIL  %s  (%s)", n.Host, what, s))
 	}
 	s = fmt.Sprintf("%-16s OK    %s", n.Host, s)
-	if n.Source == asset.FromDefault {
+	if n.Source == asset.FromDefault || n.Source == asset.FromSiteFile {
 		return yellow(s)
 	}
 	return s
@@ -322,6 +341,9 @@ func (c checkResult) mountLine(mount render.MountMode) string {
 	}
 	switch c.mount {
 	case stOK:
+		if c.reason == "ccc" {
+			return host + "마운트 OK    (CCC: /appl 미사용)"
+		}
 		return host + "마운트 OK    /appl = " + c.current
 	case stHold:
 		return yellow(host + "마운트 보류  " + detail)
@@ -334,7 +356,7 @@ func (c checkResult) mountLine(mount render.MountMode) string {
 // line 은 노드의 체크 결과를 한 줄로 나타냅니다. 다른 프로그램이 읽으므로 형식을 바꾸지 마십시오(README 3.1-b).
 //
 //	CHECK|<호스트>|status=<OK|WARN|HOLD|FAIL>|files=<OK|FAIL>|diff=<파일,파일 또는 ->|infra=..|site=..|
-//	site_src=<asset|bm|default>|node_site=<다른 사이트 또는 ->|vip=<default|VIP 이름|none>|appl=<경로>|
+//	site_src=<asset|bm|default|site_file>|node_site=<다른 사이트 또는 ->|vip=<default|VIP 이름|none>|appl=<경로>|
 //	mount=<OK|WARN|HOLD|FAIL>|mount_reason=..|mount_cur=<현재 또는 ->|mount_want=<설정 또는 ->
 //
 // site, site_src, vip 의 값은 NODE 줄과 같습니다. (실제로는 줄을 나누지 않습니다)

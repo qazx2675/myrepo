@@ -1,5 +1,20 @@
 # CHANGELOG — ldap_setting
 
+## 수동 입력 3종(설정 추가·일회성·CCC), CCC 인프라, auto.master 정리·보장, 미등록 서버 사이트 선택
+
+- 수동 입력을 3가지로 분리(`-manual-kind full|once|ccc`, `ldap_change.sh` 인프라 목록 뒤 `N+1`~`N+3`):
+  - 설정 추가(`N+1`, `full`): 7단계 화면에서 입력해 저장 또는 이번만 사용. 두 번째 사이트부터 `wappl_mount` 에 `delete` 를 입력하면 첫 사이트 값을 따르지 않고 그 사이트는 `/wappl` 없음으로 처리.
+  - 일회성 적용(`N+2`, `once`): DNS/NTP(등록된 DNS/NTP 힌트 표시), `binddn`, `bindpw`, `uri1~3`, `appl` 하나만 입력받아 저장하지 않고 이번만 사용. 모든 노드에 같은 URI 순서(`NONE` 제외)와 같은 `appl` 을 적용.
+  - CCC 설정 추가(`N+3`, `ccc`): CCC 전용 인프라를 입력해 설정 파일에 저장.
+  - URI 입력칸 빈칸 안내 추가: `uri1`=MR, `uri2`=DSR, `uri3`=HPC(없으면 비움).
+- CCC 전용 인프라(`infra.<이름>.kind = ccc`):
+  - `binddn`/`bindpw` 양식에 `{N}` 사용(`binddn` 은 필수). 실행할 때 1~3자리 번호를 입력받아(`-ccc-num`) 입력한 그대로 치환(`1` -> `ccc1_search`, `123` -> `ccc123_search`).
+  - 사이트별 키(`infra.<이름>.site.*`)는 쓰지 않고 공통 `site.<사이트>.uri_order` 를 사용.
+  - 노드에서 `/etc/auto.appl` 을 `/etc/auto.appl.bak.<시각>` 으로 옮기고 `/etc/auto.master` 의 `/etc/auto.appl` 줄을 지움(백업, 롤백·`autofs` 재시작 대상).
+- 일반 인프라 적용 시 노드에 `/etc/auto.master` 가 있고 `/etc/auto.appl` 을 가리키는 줄이 없으면 백업 후 `"/- /etc/auto.appl"` 추가(`auto.master` 파일이 없으면 만들지 않음).
+- 자산현황에 없는 서버: `ldap_change.sh` 에서 인프라 선택 뒤 실행 초반에 `'모두 같은 사이트 / 서버마다 고르기'` 로 사이트를 선택(`default_site` 가 있으면 `Enter`=기본값, 일회성 적용은 묻지 않음). 이번 실행에만 임시 파일(`-site-file`)로 쓰고 `assets.txt` 는 그대로 두며, 요약과 체크에서 노란색 `'이번에 고른 사이트'` 로 표시.
+- 엔진 새 플래그: `-manual-kind`, `-ccc-num`, `-list-unknown-hosts`, `-site-file`. `-check` 에서 CCC 노드의 `auto.appl` 부재와 `auto.master` 정리 확인(`df` 생략).
+
 ## 수동 입력 — NTP·mountpoint·wappl 자동 채움, storage 중복은 주의만
 
 - 사이트끼리 storage 가 같아도 저장함. 입력 화면과 최종 확인에 주의만 보이고, 설정 파일을 읽을 때도 오류로 막지 않음.

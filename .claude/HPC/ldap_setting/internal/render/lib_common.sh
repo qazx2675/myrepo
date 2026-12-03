@@ -291,6 +291,7 @@ restart_for_changed()
     changed_has /etc/autofs.conf            && need_autofs=1
     changed_has /etc/autofs_ldap_auth.conf  && need_autofs=1
     changed_has /etc/auto.appl              && need_autofs=1
+    changed_has /etc/auto.master            && need_autofs=1
 
     if changed_has /etc/nslcd.conf; then
         restart_svc nslcd

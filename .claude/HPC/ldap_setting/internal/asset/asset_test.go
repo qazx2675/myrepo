@@ -195,3 +195,35 @@ func TestLoadSetsSource(t *testing.T) {
 		t.Errorf("Source = %+v", es)
 	}
 }
+
+func TestLoadSiteFile(t *testing.T) {
+	p := write(t, "# 이번 실행 전용 사이트\n\nzz1 MR\nzz2\tHPC\nzz1   MR\n")
+	es, err := LoadSiteFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 2 || es[0].Host != "zz1" || es[0].Site != "MR" || es[0].Source != FromSiteFile ||
+		es[1].Host != "zz2" || es[1].Site != "HPC" || es[1].Source != FromSiteFile {
+		t.Fatalf("LoadSiteFile 결과: %+v", es)
+	}
+}
+
+func TestLoadSiteFileErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		line int
+	}{
+		"칸 하나":          {"zz1\n", 1},
+		"칸 세 개":         {"zz1 MR extra\n", 1},
+		"같은 호스트 다른 사이트": {"zz1 MR\nzz2 HPC\nzz1 DSR-B\n", 3},
+	} {
+		p := write(t, tc.text)
+		_, err := LoadSiteFile(p)
+		if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf("%s:%d: ", p, tc.line)) {
+			t.Errorf("%s: 줄 %d 의 오류가 필요합니다: %v", name, tc.line, err)
+		}
+	}
+	if _, err := LoadSiteFile(write(t, "\n# 주석뿐\n")); err == nil {
+		t.Fatal("빈 파일인데 오류가 나지 않았습니다")
+	}
+}

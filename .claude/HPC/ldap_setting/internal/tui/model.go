@@ -7,9 +7,21 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"ldap-automation/internal/config"
+)
+
+// Kind 는 수동 입력 화면의 종류입니다.
+type Kind string
+
+const (
+	KindFull Kind = "full" // 설정 추가 (7단계, 저장 또는 이번만 사용)
+	KindOnce Kind = "once" // 일회성 적용 (저장하지 않음, 사이트 구분 없음)
+	KindCCC  Kind = "ccc"  // CCC 설정 추가 (설정 파일에 저장, {N} 양식)
 )
 
 // 화면의 최소 크기입니다.
@@ -29,17 +41,33 @@ const (
 	stepSite
 	stepDefault
 	stepReview
+	stepAppl     // 일회성 적용: storage, mountpoint, wappl_mount
+	stepCCCName  // CCC 설정 추가: 인프라 이름
+	stepCCCOrder // CCC 설정 추가: 비어 있는 공통 URI 순서
 )
 
-var stepNames = []string{"", "시작 방법", "LDAP", "기본 DNS/NTP", "VIP", "사이트", "기본 사이트", "최종 확인"}
+var stepNames = map[int]string{
+	stepStart:    "시작 방법",
+	stepLDAP:     "LDAP",
+	stepNet:      "기본 DNS/NTP",
+	stepVIP:      "VIP",
+	stepSite:     "사이트",
+	stepDefault:  "기본 사이트",
+	stepReview:   "최종 확인",
+	stepAppl:     "appl",
+	stepCCCName:  "인프라 이름",
+	stepCCCOrder: "공통 URI 순서",
+}
 
 // field 는 입력칸 하나입니다.
 type field struct {
-	label    string
-	help     string
-	example  string
-	required bool
-	check    func(string) string
+	label            string
+	help             string
+	example          string
+	placeholder      string // 빈 칸 안에 강조해서 보일 안내
+	shortPlaceholder string // 좁은 칸에서 대신 쓸 짧은 안내
+	required         bool
+	check            func(string) string
 
 	val []rune
 	cur int
@@ -50,7 +78,21 @@ type field struct {
 	ack    bool   // note 를 확인하지 않은 선택 칸: 비워 두려면 Enter 를 한 번 더 눌러야 함
 	err    string
 	follow string // 비워 두면 자동으로 쓸 값의 안내(refresh 가 채움). 비어 있으면 따라갈 값이 없음
+	auto   string // 값이 있을 때도 보이는 [자동] 안내(refresh 가 채움), 예: wappl_mount 의 delete
 	warn   string // 저장은 막지 않는 주의(refresh 가 채움)
+}
+
+func (f *field) boxHint(w int) string {
+	if f.placeholder == "" {
+		return ""
+	}
+	if width(f.placeholder) <= w {
+		return f.placeholder
+	}
+	if f.shortPlaceholder != "" && width(f.shortPlaceholder) <= w {
+		return f.shortPlaceholder
+	}
+	return cut(f.placeholder, w)
 }
 
 func (f *field) value() string { return string(f.val) }
@@ -69,11 +111,25 @@ func (f *field) prefill(s, origin string) {
 	}
 }
 
+func equalRunesString(rs []rune, s string) bool {
+	i := 0
+	for _, r := range s {
+		if r == utf8.RuneError {
+			return string(rs) == s
+		}
+		if i >= len(rs) || rs[i] != r {
+			return false
+		}
+		i++
+	}
+	return i == len(rs)
+}
+
 func (f *field) mark() string {
 	switch {
 	case f.origin == "":
 		return ""
-	case f.value() == f.orig:
+	case equalRunesString(f.val, f.orig):
 		return "<" + f.origin + ">"
 	}
 	return "<수정함>"
@@ -113,6 +169,11 @@ type siteForm struct {
 	auto string // 마지막으로 자동으로 채운 공통 순서
 }
 
+type cccOrderForm struct {
+	name  string
+	order field
+}
+
 // 화면을 대신하는 확인 창입니다.
 type dialog int
 
@@ -140,6 +201,7 @@ const (
 
 // Model 은 화면 상태 전체입니다.
 type Model struct {
+	kind    Kind
 	cfg     *config.Config
 	names   []string // 기준으로 고를 수 있는 인프라
 	w, h    int
@@ -154,31 +216,209 @@ type Model struct {
 	base   int // 값을 채운 줄. 아직 없으면 -1
 	edited bool
 
-	ldap  [5]field
-	net   [6]field
-	vips  []*vipForm
-	sites []*siteForm
+	ldap      [5]field
+	net       [6]field
+	appl      [3]field // 일회성 적용 전용(storage, mountpoint, wappl_mount)
+	vips      []*vipForm
+	sites     []*siteForm
+	cccOrders []*cccOrderForm // CCC 전용: 비어 있는 공통 URI 순서
+
+	dnsHint, ntpHint string // 기존 설정의 DNS/NTP 참고 안내(일회성 적용)
 
 	focus       map[int]int // 단계별 현재 칸
 	defaultName string      // 6단계에서 고른 사이트
 	fromBase    string      // 기준 인프라의 기본 사이트
-	scroll      int         // 7단계 스크롤
+	scroll      int         // 최종 확인 스크롤
 	name        field
 	once        bool // 실패한 작업이 '이번만 사용' 이었는지
 	draft       config.Draft
 }
 
-// New 는 첫 화면을 만듭니다. saveProblem 이 있으면(저장할 수 없는 이유) 입력하기 전에 알립니다.
+// New 는 첫 화면(설정 추가)을 만듭니다. saveProblem 이 있으면(저장할 수 없는 이유) 입력하기 전에 알립니다.
 func New(cfg *config.Config, saveProblem string) *Model {
-	m := &Model{cfg: cfg, names: cfg.InfraNames(), w: minWidth, h: minHeight, step: stepStart, base: -1, focus: map[int]int{}}
-	m.name = field{label: "인프라 이름", required: true, check: config.CheckName, example: "new1"}
-	if len(m.names) > 0 {
-		m.choice = 1
+	return NewKind(cfg, saveProblem, KindFull)
+}
+
+// NewKind 는 지정한 종류(full, once, ccc)의 첫 화면을 만듭니다.
+func NewKind(cfg *config.Config, saveProblem string, kind Kind) *Model {
+	if kind == "" {
+		kind = KindFull
 	}
-	if saveProblem != "" {
-		m.dlg, m.text = dlgNotice, saveProblem
+	m := &Model{
+		kind:  kind,
+		cfg:   cfg,
+		names: cfg.InfraNames(),
+		w:     minWidth,
+		h:     minHeight,
+		base:  -1,
+		focus: map[int]int{},
+	}
+	m.dnsHint, m.ntpHint = m.buildNetHints()
+	switch kind {
+	case KindOnce:
+		m.step = stepLDAP
+		m.name = field{label: "인프라 이름", required: true, check: config.CheckName, example: "manual"}
+		m.initLDAP(false)
+		m.initNet("모든 대상 노드가 쓸")
+		m.initAppl()
+	case KindCCC:
+		m.step = stepCCCName
+		m.name = field{
+			label:    "인프라 이름",
+			required: true,
+			check:    config.CheckName,
+			help:     "설정 파일에 저장할 CCC 인프라 이름입니다. 나중에 목록에서 이 이름을 고릅니다. 영문, 숫자, _, - 만 쓰십시오.",
+			example:  "ccc1",
+		}
+		m.initLDAP(true)
+		m.initNet("VIP 대역에 속하지 않는 노드가 쓸")
+		m.initCCCOrders()
+		if saveProblem != "" {
+			m.dlg, m.text = dlgNotice, saveProblem
+		}
+	default:
+		m.kind = KindFull
+		m.step = stepStart
+		m.name = field{label: "인프라 이름", required: true, check: config.CheckName, example: "new1"}
+		if len(m.names) > 0 {
+			m.choice = 1
+		}
+		if saveProblem != "" {
+			m.dlg, m.text = dlgNotice, saveProblem
+		}
 	}
 	return m
+}
+
+func (m *Model) steps() []int {
+	switch m.kind {
+	case KindOnce:
+		return []int{stepLDAP, stepNet, stepAppl, stepReview}
+	case KindCCC:
+		if len(m.cccOrders) > 0 {
+			return []int{stepCCCName, stepLDAP, stepNet, stepVIP, stepCCCOrder, stepReview}
+		}
+		return []int{stepCCCName, stepLDAP, stepNet, stepVIP, stepReview}
+	default:
+		return []int{stepStart, stepLDAP, stepNet, stepVIP, stepSite, stepDefault, stepReview}
+	}
+}
+
+func (m *Model) stepPos() (pos, total int) {
+	steps := m.steps()
+	for i, s := range steps {
+		if s == m.step {
+			return i + 1, len(steps)
+		}
+	}
+	return 1, len(steps)
+}
+
+func (m *Model) stepTitle(step int) string {
+	if m.kind == KindOnce && step == stepNet {
+		return "DNS/NTP"
+	}
+	return stepNames[step]
+}
+
+func (m *Model) buildNetHints() (dnsHint, ntpHint string) {
+	var ds, ns []string
+	for _, name := range m.cfg.InfraNames() {
+		in := m.cfg.Infras[name]
+		if len(in.DNS) > 0 {
+			ds = append(ds, name+"="+strings.Join(in.DNS, ", "))
+		}
+		if len(in.NTP) > 0 {
+			ns = append(ns, name+"="+strings.Join(in.NTP, ", "))
+		}
+	}
+	if len(ds) > 0 {
+		dnsHint = "[참고] 등록된 DNS: " + strings.Join(ds, " | ")
+	}
+	if len(ns) > 0 {
+		ntpHint = "[참고] 등록된 NTP: " + strings.Join(ns, " | ")
+	}
+	return dnsHint, ntpHint
+}
+
+func checkCCCUID(s string) string {
+	if msg := config.CheckUID(s); msg != "" {
+		return msg
+	}
+	if !strings.Contains(s, config.CCCPlaceholder) {
+		return fmt.Sprintf("CCC binddn 양식에는 숫자 자리 %s 가 반드시 있어야 합니다", config.CCCPlaceholder)
+	}
+	return ""
+}
+
+func (m *Model) initLDAP(ccc bool) {
+	m.ldap = [5]field{
+		{
+			label: "uri1", required: true, check: config.CheckURIHost,
+			help: "첫 번째 LDAP 서버입니다. " + helpURI, example: "10.0.0.11 또는 ldap1.example.com:389",
+			placeholder: "MR URI 입력", shortPlaceholder: "MR URI 입력",
+		},
+		{
+			label: "uri2", required: true, check: config.CheckURIHost,
+			help: "두 번째 LDAP 서버입니다. " + helpURI, example: "10.0.0.12",
+			placeholder: "DSR URI 입력", shortPlaceholder: "DSR URI 입력",
+		},
+		{
+			label: "uri3", check: config.CheckURIHost,
+			help: "세 번째 LDAP 서버입니다. 없으면 비워 두십시오(NONE 으로 저장). " + helpURI, example: "10.0.0.13 또는 빈칸",
+			placeholder: "HPC URI 입력 (없으면 비움)", shortPlaceholder: "HPC URI 입력",
+		},
+		{
+			label: "binddn", required: true, check: config.CheckUID,
+			help: "LDAP 에 접속할 계정 이름입니다. 앞의 uid= 와 뒷부분은 자동으로 붙습니다.", example: "svc",
+		},
+		{
+			label: "bindpw", required: true, check: config.CheckBindPW,
+			help: "위 계정의 비밀번호입니다. 화면에 그대로 보이니 주위를 확인하십시오. 앞뒤에는 공백을 쓸 수 없습니다.", example: "CHANGE_ME (실제 비밀번호를 입력)",
+		},
+	}
+	if ccc {
+		m.ldap[3].check = checkCCCUID
+		m.ldap[3].help = "CCC LDAP 계정 양식입니다. 숫자 자리 {N} 이 반드시 들어가야 하며 앞의 uid= 와 뒷부분은 자동으로 붙습니다."
+		m.ldap[3].example = "ccc{N}_search"
+		m.ldap[4].help = "CCC 계정의 비밀번호 양식입니다. 필요하면 {N} 을 넣으십시오. 화면에 그대로 보이니 주위를 확인하십시오. 앞뒤에는 공백을 쓸 수 없습니다."
+		m.ldap[4].example = "21_Ccc{N}"
+	}
+}
+
+func (m *Model) initNet(what string) {
+	dns, ntp := dnsFields(what), ntpFields(what)
+	copy(m.net[:3], dns[:])
+	copy(m.net[3:], ntp[:])
+}
+
+func (m *Model) initAppl() {
+	m.appl = [3]field{
+		{label: "storage", required: true, check: config.CheckStorage, help: "/appl 을 제공하는 스토리지 이름입니다. 사이트 구분 없이 모든 대상 노드에 적용합니다.", example: "stor-once"},
+		{label: "mountpoint", required: true, check: config.CheckMount, help: "/appl 에 연결할 스토리지의 경로입니다. 사이트 구분 없이 모든 대상 노드에 적용합니다.", example: "/appl"},
+		{label: "wappl_mount", check: config.CheckMount, help: "/wappl 에 연결할 스토리지의 경로입니다. 비워 두면 /wappl 줄을 만들지 않습니다.", example: "/wappl 또는 빈칸"},
+	}
+}
+
+func (m *Model) initCCCOrders() {
+	m.cccOrders = nil
+	sites := m.cfg.CommonSites()
+	if len(sites) == 0 {
+		sites = config.StandardSites
+	}
+	for _, name := range sites {
+		if m.commonOrder(name) == "" {
+			m.cccOrders = append(m.cccOrders, &cccOrderForm{
+				name: name,
+				order: field{
+					label:    name + " URI 순서",
+					required: true,
+					help:     fmt.Sprintf("사이트 %s 의 공통 URI 순서가 비어 있습니다. 모든 인프라가 함께 쓰는 공통 순서로 저장합니다. uri3 이 없어도 uri3 까지 적어 두면 다른 인프라에도 쓸 수 있습니다.", name),
+					example:  exOrder,
+				},
+			})
+		}
+	}
 }
 
 // SetSize 는 터미널 크기를 알립니다.
@@ -229,19 +469,8 @@ func (m *Model) begin() {
 	m.focus = map[int]int{}
 	m.vips, m.sites, m.defaultName, m.fromBase = nil, nil, "", ""
 
-	m.ldap = [5]field{
-		{label: "uri1", required: true, help: "첫 번째 LDAP 서버입니다. " + helpURI, example: "10.0.0.11 또는 ldap1.example.com:389"},
-		{label: "uri2", required: true, help: "두 번째 LDAP 서버입니다. " + helpURI, example: "10.0.0.12"},
-		{label: "uri3", help: "세 번째 LDAP 서버입니다. 없으면 비워 두십시오(NONE 으로 저장). " + helpURI, example: "10.0.0.13 또는 빈칸"},
-		{label: "binddn", required: true, check: config.CheckUID, help: "LDAP 에 접속할 계정 이름입니다. 앞의 uid= 와 뒷부분은 자동으로 붙습니다.", example: "svc"},
-		{label: "bindpw", required: true, check: config.CheckBindPW, help: "위 계정의 비밀번호입니다. 화면에 그대로 보이니 주위를 확인하십시오. 앞뒤에는 공백을 쓸 수 없습니다.", example: "CHANGE_ME (실제 비밀번호를 입력)"},
-	}
-	for i := 0; i < 3; i++ {
-		m.ldap[i].check = config.CheckURIHost
-	}
-	dns, ntp := dnsFields("VIP 대역에 속하지 않는 노드가 쓸"), ntpFields("VIP 대역에 속하지 않는 노드가 쓸")
-	copy(m.net[:3], dns[:])
-	copy(m.net[3:], ntp[:])
+	m.initLDAP(false)
+	m.initNet("VIP 대역에 속하지 않는 노드가 쓸")
 
 	if m.base == 0 {
 		names := m.cfg.CommonSites()
@@ -284,16 +513,26 @@ func (m *Model) begin() {
 		fill3(f.ntp[:], v.NTP, "기준값")
 		m.vips = append(m.vips, f)
 	}
-	for _, name := range sortSites(in.SiteNames()) {
-		s := in.Sites[name]
-		f := m.addSite(name)
-		f.name.prefill(name, "기준값")
-		f.storage.prefill(s.Storage, "기준값")
-		f.mountpoint.prefill(s.Mountpoint, "기준값")
-		f.wappl.prefill(s.WapplMount, "기준값")
-		if own := m.cfg.OwnOrder(in.Name, name); len(own) > 0 {
-			f.own, f.auto = true, ""
-			f.order.prefill(strings.Join(own, ","), "기준값")
+	if in.IsCCC() {
+		names := m.cfg.CommonSites()
+		if len(names) == 0 {
+			names = config.StandardSites
+		}
+		for _, n := range names {
+			m.addSite(n)
+		}
+	} else {
+		for _, name := range sortSites(in.SiteNames()) {
+			s := in.Sites[name]
+			f := m.addSite(name)
+			f.name.prefill(name, "기준값")
+			f.storage.prefill(s.Storage, "기준값")
+			f.mountpoint.prefill(s.Mountpoint, "기준값")
+			f.wappl.prefill(s.WapplMount, "기준값")
+			if own := m.cfg.OwnOrder(in.Name, name); len(own) > 0 {
+				f.own, f.auto = true, ""
+				f.order.prefill(strings.Join(own, ","), "기준값")
+			}
 		}
 	}
 	m.fromBase = m.cfg.DefaultSiteFor(in, "")
@@ -372,7 +611,7 @@ func (m *Model) addSite(name string) *siteForm {
 		common:     field{label: "공통 URI 순서", required: true, help: "이 사이트의 공통 순서가 비어 있습니다. 다른 인프라도 쓸 값으로 저장합니다. 위의 URI 순서와 따로 저장합니다.", example: exOrder},
 		storage:    field{label: "storage", required: true, check: config.CheckStorage, help: "/appl 을 제공하는 스토리지 이름입니다. 사이트마다 다르게 쓰는 것을 권합니다(같아도 저장은 됩니다).", example: "stor-" + strings.ToLower(exampleSite(name))},
 		mountpoint: field{label: "mountpoint", required: true, check: config.CheckMount, help: "/appl 에 연결할 스토리지의 경로입니다. 두 번째 사이트부터는 비우면 첫 사이트 값을 씁니다.", example: "/appl_mr"},
-		wappl:      field{label: "wappl_mount", check: config.CheckMount, help: "/wappl 에 연결할 스토리지의 경로입니다. /wappl 을 쓰지 않으면 비워 두십시오. 두 번째 사이트부터는 비우면 첫 사이트 값을 씁니다.", example: "/wappl_mr 또는 빈칸"},
+		wappl:      field{label: "wappl_mount", check: config.CheckMount, help: "/wappl 에 연결할 스토리지의 경로입니다. /wappl 을 쓰지 않으면 비워 두십시오. 두 번째 사이트부터 비우면 첫 사이트 값을 쓰고, /wappl 이 필요 없으면 delete 를 입력하십시오.", example: "/wappl_mr 또는 빈칸"},
 	}
 	f.order = field{label: "URI 순서", required: true, example: exOrder}
 	f.name.set(name)
@@ -390,9 +629,11 @@ func exampleSite(name string) string {
 
 func (m *Model) commonOrder(site string) string { return strings.Join(m.cfg.SiteOrders[site], ",") }
 
+func (m *Model) hasCommonOrder(site string) bool { return len(m.cfg.SiteOrders[site]) > 0 }
+
 // syncOrder 는 사이트 이름에 맞는 공통 순서를 채웁니다. 사용자가 고친 순서와 기준 인프라의 전용 순서는 그대로 둡니다.
 func (m *Model) syncOrder(f *siteForm) {
-	if f.own || f.order.value() != f.auto {
+	if f.own || !equalRunesString(f.order.val, f.auto) {
 		return
 	}
 	f.auto = m.commonOrder(f.name.value())
@@ -402,18 +643,22 @@ func (m *Model) syncOrder(f *siteForm) {
 
 // needsCommon 은 전용 순서와 별도로 비어 있는 공통 순서도 입력받아야 하는지 봅니다.
 func (m *Model) needsCommon(f *siteForm) bool {
-	return f.own && m.commonOrder(f.name.value()) == ""
+	return f.own && !m.hasCommonOrder(f.name.value())
 }
 
-func (m *Model) orderHelp(f *siteForm) string {
+func orderHelpFor(own, hasCommon bool) string {
 	const all = " uri3 이 없어도 uri3 까지 적어 두면 다른 인프라에도 쓸 수 있습니다."
 	switch {
-	case f.own:
+	case own:
 		return "LDAP 서버에 접속할 순서입니다. 기준 인프라의 전용 순서라 이 인프라에만 저장합니다. 값이 있는 URI 를 모두 쓰십시오."
-	case m.commonOrder(f.name.value()) == "":
+	case !hasCommon:
 		return "LDAP 서버에 접속할 순서입니다. 비어 있던 공통 순서로 저장해 모든 인프라가 함께 씁니다." + all
 	}
 	return "LDAP 서버에 접속할 순서입니다. 공통 순서를 고치면 이 인프라에만 저장합니다. 값이 있는 URI 를 모두 쓰십시오."
+}
+
+func (m *Model) orderHelp(f *siteForm) string {
+	return orderHelpFor(f.own, m.hasCommonOrder(f.name.value()))
 }
 
 // slot 은 화면에 나오는 입력칸과 그 칸이 속한 묶음(VIP 대역, 사이트)입니다.
@@ -424,34 +669,55 @@ type slot struct {
 
 // slots 는 지금 단계의 입력칸을 순서대로 돌려줍니다.
 func (m *Model) slots(step int) []slot {
-	m.refreshAuto()
+	m.refreshAutoFor(step)
+	return m.stepSlots(step)
+}
+
+// stepSlots 는 자동 안내를 다시 계산하지 않고 지금 단계의 입력칸 목록만 돌려줍니다.
+func (m *Model) stepSlots(step int) []slot {
 	var out []slot
-	add := func(g int, fs ...*field) {
-		for _, f := range fs {
-			out = append(out, slot{f, g})
-		}
-	}
 	switch step {
 	case stepLDAP:
+		out = make([]slot, 0, len(m.ldap))
 		for i := range m.ldap {
-			add(0, &m.ldap[i])
+			out = append(out, slot{&m.ldap[i], 0})
 		}
 	case stepNet:
+		out = make([]slot, 0, len(m.net))
 		for i := range m.net {
-			add(0, &m.net[i])
+			out = append(out, slot{&m.net[i], 0})
 		}
 	case stepVIP:
+		out = make([]slot, 0, len(m.vips)*8)
 		for g, v := range m.vips {
-			add(g, &v.name, &v.net, &v.dns[0], &v.dns[1], &v.dns[2], &v.ntp[0], &v.ntp[1], &v.ntp[2])
+			out = append(out,
+				slot{&v.name, g}, slot{&v.net, g},
+				slot{&v.dns[0], g}, slot{&v.dns[1], g}, slot{&v.dns[2], g},
+				slot{&v.ntp[0], g}, slot{&v.ntp[1], g}, slot{&v.ntp[2], g},
+			)
 		}
 	case stepSite:
+		out = make([]slot, 0, len(m.sites)*6)
 		for g, s := range m.sites {
-			s.order.help = m.orderHelp(s)
-			add(g, &s.name, &s.order)
-			if m.needsCommon(s) {
-				add(g, &s.common)
+			hasCommon := m.hasCommonOrder(s.name.value())
+			s.order.help = orderHelpFor(s.own, hasCommon)
+			out = append(out, slot{&s.name, g}, slot{&s.order, g})
+			if s.own && !hasCommon {
+				out = append(out, slot{&s.common, g})
 			}
-			add(g, &s.storage, &s.mountpoint, &s.wappl)
+			out = append(out, slot{&s.storage, g}, slot{&s.mountpoint, g}, slot{&s.wappl, g})
+		}
+	case stepAppl:
+		out = make([]slot, 0, len(m.appl))
+		for i := range m.appl {
+			out = append(out, slot{&m.appl[i], 0})
+		}
+	case stepCCCName:
+		out = []slot{{&m.name, 0}}
+	case stepCCCOrder:
+		out = make([]slot, 0, len(m.cccOrders))
+		for g, o := range m.cccOrders {
+			out = append(out, slot{&o.order, g})
 		}
 	}
 	return out
@@ -479,6 +745,8 @@ func (m *Model) validate(step int, s slot) bool {
 	case v == "" && f.ack:
 		f.ack = false
 		f.err = "기준 인프라에는 값이 있었습니다. 비워 두려면 Enter 를 한 번 더 누르십시오"
+	case step == stepSite && m.wapplDeleted(s.group) && s.f == &m.sites[s.group].wappl:
+		// 두 번째 사이트부터 wappl_mount 에 delete 를 넣으면 /wappl 을 만들지 않습니다.
 	case v != "" && f.check != nil:
 		f.err = f.check(v)
 	}
@@ -492,7 +760,7 @@ func (m *Model) validate(step int, s slot) bool {
 func (m *Model) validateWith(step int, s slot) string {
 	gap := func(list []field) string {
 		for i := 1; i < len(list); i++ {
-			if s.f == &list[i] && list[i-1].value() == "" {
+			if s.f == &list[i] && len(list[i-1].val) == 0 {
 				return list[i-1].label + " 칸이 비어 있습니다. 앞 칸부터 채우십시오"
 			}
 		}
@@ -504,31 +772,45 @@ func (m *Model) validateWith(step int, s slot) string {
 		return gap(m.net[:3]) + gap(m.net[3:])
 	case stepVIP:
 		me := m.vips[s.group]
-		for g, o := range m.vips {
-			if g == s.group {
-				continue
+		switch s.f {
+		case &me.name:
+			for g, o := range m.vips {
+				if g != s.group && equalRunesString(o.name.val, v) {
+					return "다른 대역과 이름이 같습니다. 대역마다 다른 이름을 쓰십시오"
+				}
 			}
-			if s.f == &me.name && o.name.value() == v {
-				return "다른 대역과 이름이 같습니다. 대역마다 다른 이름을 쓰십시오"
-			}
-			if s.f == &me.net {
-				a, _ := config.ParseVIPNet(v)
+			return ""
+		case &me.net:
+			a, _ := config.ParseVIPNet(v)
+			for g, o := range m.vips {
+				if g == s.group {
+					continue
+				}
 				if b, msg := config.ParseVIPNet(o.net.value()); msg == "" && a.Overlaps(b) {
 					return fmt.Sprintf("%s 의 대역 %s 과 겹칩니다", o.name.value(), b)
 				}
 			}
+			return ""
 		}
 		return gap(me.dns[:]) + gap(me.ntp[:])
 	case stepSite:
 		me := m.sites[s.group]
-		for g, o := range m.sites {
-			if g != s.group && s.f == &me.name && o.name.value() == v {
-				return "다른 사이트와 이름이 같습니다"
+		if s.f == &me.name {
+			for g, o := range m.sites {
+				if g != s.group && equalRunesString(o.name.val, v) {
+					return "다른 사이트와 이름이 같습니다"
+				}
 			}
 		}
 		if s.f == &me.order || s.f == &me.common {
 			return config.CheckOrder(config.ParseOrder(v), config.Infra{URI: m.uris()})
 		}
+	case stepCCCName:
+		if _, dup := m.cfg.Infras[v]; dup {
+			return "이미 있는 이름입니다. 덮어쓰지 않으니 다른 이름을 입력하십시오"
+		}
+	case stepCCCOrder:
+		return config.CheckOrder(config.ParseOrder(v), config.Infra{URI: m.uris()})
 	}
 	return ""
 }
@@ -597,59 +879,244 @@ func (s *siteForm) pick(which int) *field {
 	return &s.wappl
 }
 
+func isDeleteRunes(rs []rune) bool {
+	start, end := 0, len(rs)
+	for start < end && unicode.IsSpace(rs[start]) {
+		start++
+	}
+	for end > start && unicode.IsSpace(rs[end-1]) {
+		end--
+	}
+	if end-start != 6 {
+		return false
+	}
+	const target = "delete"
+	for i := 0; i < 6; i++ {
+		r := rs[start+i]
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		if r != rune(target[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// wapplDeleted 는 두 번째 사이트부터 wappl_mount 칸에 delete 를 넣어 /wappl 을 만들지 않기로 했는지 봅니다.
+func (m *Model) wapplDeleted(g int) bool {
+	return g > 0 && g < len(m.sites) && isDeleteRunes(m.sites[g].wappl.val)
+}
+
 // siteValue 는 사이트 g 의 mountpoint 또는 wappl_mount 입니다. 두 번째 사이트부터는 비어 있으면 첫 사이트 값을 씁니다.
+// wappl_mount 에 delete 를 입력하면 첫 사이트 값을 따르지 않고 빈 값을 돌려줍니다.
 func (m *Model) siteValue(g, which int) string {
-	if v := m.sites[g].pick(which).value(); v != "" || g == 0 {
-		return v
+	if which == siteWappl && m.wapplDeleted(g) {
+		return ""
+	}
+	if f := m.sites[g].pick(which); len(f.val) > 0 || g == 0 {
+		return f.value()
 	}
 	return m.sites[0].pick(which).value()
 }
 
-// refreshAuto 는 비워 두면 따라갈 값(follow), 저장을 막지 않는 주의(warn), 따라갈 값이 있어 필수가 아닌 칸을 다시 계산합니다.
-func (m *Model) refreshAuto() {
-	ntp := func(dns, ntp []field) {
-		ntp[0].follow = ""
-		if d := values(dns); len(d) > 0 {
-			ntp[0].follow = "NTP 를 모두 비우면 DNS 값을 그대로 씁니다: " + strings.Join(d, ", ")
+func refreshNTP(dns, ntp []field) {
+	ntp[0].follow = ""
+	if d := values(dns); len(d) > 0 {
+		ntp[0].follow = "NTP 를 모두 비우면 DNS 값을 그대로 씁니다: " + strings.Join(d, ", ")
+	}
+}
+
+func (m *Model) refreshSitesAuto() {
+	var mountFollow, wapplFollow string
+	if len(m.sites) > 0 {
+		firstName := m.sites[0].name.value()
+		if v := m.sites[0].mountpoint.value(); v != "" {
+			mountFollow = fmt.Sprintf("비우면 첫 사이트 %s 의 값을 씁니다: %s", firstName, v)
+		}
+		if v := m.sites[0].wappl.value(); v != "" {
+			wapplFollow = fmt.Sprintf("비우면 첫 사이트 %s 의 값을 씁니다: %s (쓰지 않으려면 delete)", firstName, v)
 		}
 	}
-	ntp(m.net[:3], m.net[3:])
-	for _, v := range m.vips {
-		ntp(v.dns[:], v.ntp[:])
+	type dupIdx struct{ first, second int }
+	byStorage := make(map[string]dupIdx, len(m.sites))
+	storages := make([]string, len(m.sites))
+	for g, s := range m.sites {
+		st := s.storage.value()
+		storages[g] = st
+		if st == "" {
+			continue
+		}
+		if p, ok := byStorage[st]; !ok {
+			byStorage[st] = dupIdx{first: g, second: -1}
+		} else if p.second < 0 {
+			p.second = g
+			byStorage[st] = p
+		}
 	}
 	for g, s := range m.sites {
-		for _, which := range []int{siteMount, siteWappl} {
-			f := s.pick(which)
-			f.follow = ""
-			if g > 0 {
-				if v := m.sites[0].pick(which).value(); v != "" {
-					f.follow = fmt.Sprintf("비우면 첫 사이트 %s 의 값을 씁니다: %s", m.sites[0].name.value(), v)
-				}
-			}
+		if g > 0 {
+			s.mountpoint.follow = mountFollow
+			s.wappl.follow = wapplFollow
+		} else {
+			s.mountpoint.follow = ""
+			s.wappl.follow = ""
+		}
+		if m.wapplDeleted(g) {
+			s.wappl.auto = "delete: 이 사이트는 /wappl 을 만들지 않습니다"
+		} else {
+			s.wappl.auto = ""
 		}
 		s.mountpoint.required = s.mountpoint.follow == ""
 		s.storage.warn = ""
-		for h, o := range m.sites {
-			if h != g && s.storage.value() != "" && o.storage.value() == s.storage.value() {
-				s.storage.warn = fmt.Sprintf("사이트 %s 와 storage 가 같습니다. 저장은 되지만, 체크는 storage 가 같은 사이트를 mountpoint 와 URI 순서로 구분합니다", o.name.value())
-				break
+		if st := storages[g]; st != "" {
+			if p := byStorage[st]; p.second >= 0 {
+				h := p.first
+				if h == g {
+					h = p.second
+				}
+				s.storage.warn = fmt.Sprintf("사이트 %s 와 storage 가 같습니다. 저장은 되지만, 체크는 storage 가 같은 사이트를 mountpoint 와 URI 순서로 구분합니다", m.sites[h].name.value())
 			}
 		}
 	}
 }
 
+// refreshAutoFor 는 해당 단계 화면에 쓰이는 자동 안내만 다시 계산합니다.
+func (m *Model) refreshAutoFor(step int) {
+	switch step {
+	case stepNet:
+		refreshNTP(m.net[:3], m.net[3:])
+	case stepVIP:
+		for _, v := range m.vips {
+			refreshNTP(v.dns[:], v.ntp[:])
+		}
+	case stepSite:
+		m.refreshSitesAuto()
+	}
+}
+
+// refreshAuto 는 비워 두면 따라갈 값(follow), 저장을 막지 않는 주의(warn), 따라갈 값이 있어 필수가 아닌 칸을 다시 계산합니다.
+func (m *Model) refreshAuto() {
+	refreshNTP(m.net[:3], m.net[3:])
+	for _, v := range m.vips {
+		refreshNTP(v.dns[:], v.ntp[:])
+	}
+	m.refreshSitesAuto()
+}
+
 func values(list []field) []string {
 	var out []string
-	for _, f := range list {
-		if v := f.value(); v != "" {
-			out = append(out, v)
+	for i := range list {
+		if len(list[i].val) > 0 {
+			out = append(out, list[i].value())
 		}
 	}
 	return out
 }
 
+// onceSites 는 일회성 적용(once)에서 같은 값을 넣을 사이트 목록입니다.
+// 표준 사이트, 공통 순서 사이트, 기존 인프라의 사이트, 공통 default_site 를 모두 포함합니다.
+func (m *Model) onceSites() []string {
+	seen := map[string]bool{}
+	var out, rest []string
+	add := func(s string) {
+		if s == "" || seen[s] || config.CheckName(s) != "" {
+			return
+		}
+		seen[s] = true
+		if contains(config.StandardSites, s) {
+			out = append(out, s)
+		} else {
+			rest = append(rest, s)
+		}
+	}
+	for _, s := range config.StandardSites {
+		add(s)
+	}
+	for _, s := range m.cfg.CommonSites() {
+		add(s)
+	}
+	for _, name := range m.cfg.InfraNames() {
+		for _, s := range m.cfg.Infras[name].SiteNames() {
+			add(s)
+		}
+	}
+	add(m.cfg.DefaultSite)
+	sort.Strings(rest)
+	return append(out, rest...)
+}
+
+// onceURIOrder 는 일회성 적용에서 모든 노드에 똑같이 쓸 URI 순서입니다(NONE 제외).
+func (m *Model) onceURIOrder() []string {
+	if m.ldap[2].value() != "" {
+		return []string{"uri1", "uri2", "uri3"}
+	}
+	return []string{"uri1", "uri2"}
+}
+
 // Draft 는 지금까지 입력한 값으로 새 인프라를 만듭니다. 미리보기와 저장이 같이 씁니다.
 func (m *Model) Draft(name string) config.Draft {
+	if m.kind == KindOnce {
+		sites := m.onceSites()
+		order := m.onceURIOrder()
+		d := config.Draft{
+			Infra: config.Infra{
+				Name:        name,
+				DNS:         values(m.net[:3]),
+				NTP:         ntpOr(m.net[:3], m.net[3:]),
+				URI:         m.uris(),
+				BindDN:      "uid=" + m.ldap[3].value() + "," + m.cfg.BindDNSuffix,
+				BindPW:      m.ldap[4].value(),
+				Sites:       map[string]config.Site{},
+				DefaultSite: sites[0],
+				Templates:   m.cfg.TemplatesFor("", name),
+			},
+			SiteList: sites,
+			Own:      map[string]bool{},
+			Common:   map[string][]string{},
+		}
+		for _, s := range sites {
+			d.Infra.Sites[s] = config.Site{
+				Name:       s,
+				URIOrder:   order,
+				Storage:    m.appl[0].value(),
+				Mountpoint: m.appl[1].value(),
+				WapplMount: m.appl[2].value(),
+			}
+			d.Own[s] = true
+		}
+		return d
+	}
+	if m.kind == KindCCC {
+		d := config.Draft{
+			Infra: config.Infra{
+				Name:      name,
+				Kind:      config.KindCCC,
+				DNS:       values(m.net[:3]),
+				NTP:       ntpOr(m.net[:3], m.net[3:]),
+				URI:       m.uris(),
+				BindDN:    "uid=" + m.ldap[3].value() + "," + m.cfg.BindDNSuffix,
+				BindPW:    m.ldap[4].value(),
+				Templates: m.cfg.TemplatesFor("", name),
+			},
+			Common: map[string][]string{},
+		}
+		for _, v := range m.vips {
+			net, _ := config.ParseVIPNet(v.net.value())
+			d.Infra.VIPs = append(d.Infra.VIPs, config.VIP{
+				Name: v.name.value(), Net: net,
+				DNS: values(v.dns[:]), NTP: ntpOr(v.dns[:], v.ntp[:]),
+			})
+		}
+		for _, o := range m.cccOrders {
+			if m.commonOrder(o.name) == "" {
+				if ord := config.ParseOrder(o.order.value()); len(ord) > 0 {
+					d.Common[o.name] = ord
+				}
+			}
+		}
+		return d
+	}
 	d := config.Draft{
 		Infra: config.Infra{
 			Name: name, DNS: values(m.net[:3]), NTP: ntpOr(m.net[:3], m.net[3:]), URI: m.uris(),
@@ -697,22 +1164,30 @@ func (m *Model) onceName() string {
 
 // review 는 모든 단계를 다시 검사하고 최종 확인으로 갑니다. 틀린 곳이 있으면 그 단계로 갑니다.
 func (m *Model) review() {
-	for step := stepLDAP; step <= stepDefault; step++ {
+	steps := m.steps()
+	checkSteps := steps[:len(steps)-1]
+	for _, step := range checkSteps {
+		if step == stepStart {
+			continue
+		}
 		if !m.validStep(step) {
 			m.step = step
 			return
 		}
 	}
-	if err := m.Draft(m.onceName()).Check(m.cfg); err != nil {
-		m.step, m.stepErr = stepDefault, "설정 검사: "+err.Error()
+	draftName := m.onceName()
+	if m.kind == KindCCC {
+		draftName = m.name.value()
+	}
+	if err := m.Draft(draftName).Check(m.cfg); err != nil {
+		m.step, m.stepErr = checkSteps[len(checkSteps)-1], "설정 검사: "+err.Error()
 		return
 	}
 	m.step, m.scroll = stepReview, 0
 }
 
 func (m *Model) nextStep() {
-	switch m.step {
-	case stepStart:
+	if m.step == stepStart {
 		if m.base != m.choice {
 			if m.base >= 0 && m.edited {
 				m.dlg = dlgBase
@@ -721,16 +1196,20 @@ func (m *Model) nextStep() {
 			m.begin()
 		}
 		m.step = stepLDAP
-	case stepDefault:
+		return
+	}
+	steps := m.steps()
+	pos, total := m.stepPos()
+	if pos >= total-1 {
 		m.review()
-	default:
-		if !m.validStep(m.step) {
-			return
-		}
-		m.step++
-		if m.step == stepDefault && !contains(m.siteNames(), m.defaultName) {
-			m.defaultName = m.sites[0].name.value()
-		}
+		return
+	}
+	if !m.validStep(m.step) {
+		return
+	}
+	m.step = steps[pos]
+	if m.step == stepDefault && !contains(m.siteNames(), m.defaultName) {
+		m.defaultName = m.sites[0].name.value()
 	}
 }
 
@@ -774,10 +1253,11 @@ func (m *Model) Update(ev Event) Action {
 		return m.updateDialog(ev, key)
 	}
 	if ev.Key == KeyEsc {
-		if m.step == stepStart {
+		pos, _ := m.stepPos()
+		if pos <= 1 {
 			m.cancel = true
 		} else {
-			m.step--
+			m.step = m.steps()[pos-2]
 		}
 		return ActNone
 	}
@@ -796,7 +1276,7 @@ func (m *Model) Update(ev Event) Action {
 			m.defaultName = names[at]
 		}
 	case stepReview:
-		m.updateReview(ev, key)
+		return m.updateReview(ev, key)
 	default:
 		m.updateForm(ev)
 	}
@@ -832,16 +1312,27 @@ func (m *Model) move(ev Event, at, n int) int {
 	return at
 }
 
-func (m *Model) updateReview(ev Event, key string) {
+func (m *Model) updateReview(ev Event, key string) Action {
 	switch {
+	case key == "y" && m.kind == KindOnce:
+		m.once = true
+		m.draft = m.Draft(m.onceName())
+		return ActOnce
+	case key == "y" && m.kind == KindCCC:
+		d := m.Draft(m.name.value())
+		if same := m.cfg.SameLDAP(d.Infra); same != "" {
+			m.dlg, m.text = dlgSame, same
+			return ActNone
+		}
+		return m.startSave()
 	case key == "y":
 		m.draft = m.Draft(m.onceName())
 		if same := m.cfg.SameLDAP(m.draft.Infra); same != "" {
 			m.dlg, m.text = dlgSame, same
-			return
+			return ActNone
 		}
 		m.dlg = dlgName
-	case key == "n":
+	case key == "n" && m.kind == KindFull:
 		m.dlg = dlgOnce
 	case ev.Key == KeyUp:
 		m.scroll--
@@ -856,9 +1347,17 @@ func (m *Model) updateReview(ev Event, key string) {
 	case ev.Key == KeyEnd:
 		m.scroll = 1 << 20
 	default:
-		m.msg = "y(저장) 또는 n(이번만 사용)을 누르십시오 (한글이 입력되면 한/영 키를 누르십시오)"
+		switch m.kind {
+		case KindOnce:
+			m.msg = "y(이번만 사용) 또는 Esc(이전 단계)를 누르십시오 (한글이 입력되면 한/영 키를 누르십시오)"
+		case KindCCC:
+			m.msg = "y(저장) 또는 Esc(이전 단계)를 누르십시오 (한글이 입력되면 한/영 키를 누르십시오)"
+		default:
+			m.msg = "y(저장) 또는 n(이번만 사용)을 누르십시오 (한글이 입력되면 한/영 키를 누르십시오)"
+		}
 	}
 	m.clampScroll()
+	return ActNone
 }
 
 // editText 는 칸 안의 편집 키를 처리합니다. 처리하지 않는 키이면 false 입니다.
@@ -897,7 +1396,14 @@ func (m *Model) editText(f *field, ev Event) bool {
 }
 
 func (m *Model) updateForm(ev Event) {
-	cur := m.current()
+	slots := m.stepSlots(m.step)
+	var cur *slot
+	if len(slots) > 0 {
+		if m.focus[m.step] >= len(slots) {
+			m.focus[m.step] = len(slots) - 1
+		}
+		cur = &slots[m.focus[m.step]]
+	}
 	switch {
 	case ev.Key == KeyAdd && m.step == stepVIP:
 		m.addVIP()
@@ -928,9 +1434,10 @@ func (m *Model) updateForm(ev Event) {
 		}
 		return
 	}
-	last := len(m.slots(m.step)) - 1
+	last := len(slots) - 1
 	switch ev.Key {
 	case KeyEnter, KeyTab:
+		m.refreshAutoFor(m.step)
 		if !m.validate(m.step, *cur) {
 			return
 		}
@@ -952,14 +1459,18 @@ func (m *Model) updateForm(ev Event) {
 		if ev.Key == KeyPgDn {
 			g = cur.group + 1
 		}
-		m.focusGroup(g)
+		m.focusGroupSlots(slots, g)
 	default:
 		m.msg = "이 단계에서는 쓰지 않는 키입니다"
 	}
 }
 
 func (m *Model) focusGroup(g int) {
-	for i, s := range m.slots(m.step) {
+	m.focusGroupSlots(m.stepSlots(m.step), g)
+}
+
+func (m *Model) focusGroupSlots(slots []slot, g int) {
+	for i, s := range slots {
 		if s.group == g {
 			m.focus[m.step] = i
 			return
@@ -1021,7 +1532,7 @@ func (m *Model) updateDialog(ev Event, key string) Action {
 		m.removeGroup()
 	case (dlg == dlgBase || dlg == dlgRemove) && key == "n":
 		m.dlg = dlgNone
-	case dlg == dlgOnce && key == "y", (dlg == dlgSame || dlg == dlgFail) && key == "o":
+	case dlg == dlgOnce && key == "y", (dlg == dlgSame || dlg == dlgFail) && key == "o" && m.kind == KindFull:
 		m.once = true
 		m.draft = m.Draft(m.onceName())
 		return ActOnce
@@ -1102,6 +1613,7 @@ func (m *Model) Failed(err error, latest *config.Config, reason string) {
 func (m *Model) refresh(c *config.Config) {
 	base := m.baseName()
 	m.cfg, m.names = c, c.InfraNames()
+	m.dnsHint, m.ntpHint = m.buildNetHints()
 	m.choice, m.base = 0, 0
 	for i, n := range m.names {
 		if n == base {
@@ -1115,5 +1627,14 @@ func (m *Model) refresh(c *config.Config) {
 			s.auto = o
 			s.order.prefill(o, "공통값")
 		}
+	}
+	if m.kind == KindCCC {
+		var keep []*cccOrderForm
+		for _, o := range m.cccOrders {
+			if m.commonOrder(o.name) == "" {
+				keep = append(keep, o)
+			}
+		}
+		m.cccOrders = keep
 	}
 }

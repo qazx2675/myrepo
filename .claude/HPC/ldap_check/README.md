@@ -48,6 +48,7 @@ chmod 600 /user/asdf/ldap_config.conf
 마운트가 안 되는 노드가 있어도 괜찮습니다. `../ldap_setting/scripts/deploy_ldap.sh` 가
 그런 노드에는 스크립트를 `/root` 로 밀어 넣고 실행한 뒤 지웁니다.
 
+<!-- dev-only -->
 ### 1.4 설치 확인
 
 ```bash
@@ -55,6 +56,8 @@ chmod 600 /user/asdf/ldap_config.conf
 ```
 
 실제 장비 없이 fixture 로 10개 시나리오를 검증합니다. `PASS: 10 FAIL: 0` 이 나와야 합니다.
+
+<!-- /dev-only -->
 
 ---
 
@@ -98,6 +101,7 @@ gossh -script -w hosts.txt "bash /user/asdf/ldap_check.sh" \
   | grep 'FAIL' | cut -d: -f1 | sort -u > ng_hosts.txt
 ```
 
+<!-- dev-only -->
 ### 2.4 실제 장비 없이 시험하기
 
 `ROOT` 를 주면 `/etc` 대신 그 아래를 검사합니다.
@@ -105,6 +109,8 @@ gossh -script -w hosts.txt "bash /user/asdf/ldap_check.sh" \
 ```bash
 ROOT=/tmp/fixture LDAP_CONFIG=./ldap_config.conf bash ldap_check.sh
 ```
+
+<!-- /dev-only -->
 
 ---
 
@@ -117,6 +123,7 @@ ROOT=/tmp/fixture LDAP_CONFIG=./ldap_config.conf bash ldap_check.sh
 | 환경변수 | 기본값 | 설명 |
 |---|---|---|
 | `LDAP_CONFIG` | 스크립트와 같은 디렉터리의 `ldap_config.conf` | 기준값 설정 파일 경로 |
+| `LDAP_ASSETS` | 스크립트와 같은 디렉터리의 `assets.txt` | 자산현황 파일 경로 (`hostname site`, 탭 또는 공백). CCC 노드의 사이트 판별에 사용 |
 | `ROOT` | *(빈값 = 실제 `/etc`)* | 검사 대상 루트. fixture 시험용 |
 
 ### 3.2 종료 코드
@@ -142,20 +149,31 @@ FAIL	/unknown	infra-mismatch	dns+ntp=zxcv ldap=zxcv appl=qwer
 `dns+ntp` / `ldap` / `appl` 중 어느 축이 어긋났는지 바로 보입니다. `?` 는 그 축으로
 아예 인프라를 특정하지 못했다는 뜻입니다.
 
+단독 실행 한 줄 출력에서 CCC 전용 인프라(`infra.<이름>.kind = ccc`) 노드는 다음과 같이 나옵니다(비밀번호 값은 출력하지 않음):
+
+```
+INFO	LDAP	<infra>	<site>	CCC 번호 <N>
+FAIL	LDAP	<infra>	<사유>
+```
+
 ### 3.4 `ldap_config.conf` 키
 
 | 키 | 설명 |
 |---|---|
+| `site.<사이트>.uri_order` | 사이트별 공통 URI 순서 (`uri1,uri2,uri3`). 인프라 전용 순서가 없는 일반 인프라와 CCC 인프라가 사용 |
+| `default_site` / `infra.<이름>.default_site` | 자산현황에서 못 찾은 CCC 노드에 쓸 기본 사이트 (인프라별 값이 공통값보다 우선) |
 | `s4.enabled` | `true` 면 hostname 접두사 예외 규칙을 켭니다 |
 | `s4.prefix` | 예외를 적용할 hostname 접두사 (예: `s4`) |
 | `s4.services` | `nslcd` = sssd 대신 nslcd 검사, `ntp` = chrony 대신 ntp 검사 |
+| `infra.<이름>.kind` | 생략하면 일반 인프라, `ccc` 면 CCC 전용 인프라 (사이트별 `infra.<이름>.site.*` 키 없음) |
 | `infra.<이름>.dns` | 인프라 판별 키 1. 쉼표 구분, **순서 무관** 집합 비교 |
 | `infra.<이름>.ntp` | 인프라 판별 키 2. 쉼표 구분, **순서 무관** |
 | `infra.<이름>.uri1~3` | LDAP 서버. `NONE` 이면 검사에서 완전히 제외 |
-| `infra.<이름>.binddn` / `bindpw` | 바인드 자격증명. 파일 내용과 문자열 비교 |
+| `infra.<이름>.binddn` / `bindpw` | 바인드 자격증명. CCC 인프라는 `binddn` 에 `{N}` 필수(`bindpw` 는 선택) |
 | `infra.<이름>.site.<사이트>.uri_order` | 그 사이트의 URI 순서. **순서까지 엄격 비교** |
 | `infra.<이름>.site.<사이트>.storage` | `auto.appl` 의 storage 이름. **사이트 판별 키** |
 | `infra.<이름>.site.<사이트>.mountpoint` | `auto.appl` 의 원격 경로 |
+| `infra.<이름>.site.<사이트>.wappl_mount` | `auto.appl` 의 `/wappl` 원격 경로 (설정된 사이트만 검사) |
 
 > 이 파일은 `../ldap_setting/conf/ldap_config.conf.sample` 과 **같은 내용이어야 합니다.**
 > 설정하는 쪽과 검사하는 쪽이 다른 기준을 보면 안 됩니다.
@@ -189,6 +207,14 @@ FAIL	/unknown	infra-mismatch	dns+ntp=zxcv ldap=zxcv appl=qwer
 사이트는 **`auto.appl` 의 storage 로 결정**합니다. URI 순서는 사이트끼리 겹칠 수 있어
 (특히 `uri3 = NONE` 일 때 a1 과 a4 가 같아집니다) 판별 키로 쓸 수 없고,
 사이트가 정해진 뒤 그 기대 순서와 맞는지 **검증에만** 씁니다.
+
+### CCC 인프라(`infra.<이름>.kind = ccc`) 검사
+
+일반 인프라로 판별되지 않으면 DNS/NTP(기본값 또는 VIP 대역)가 맞는 CCC 인프라를 확인합니다(엔진 `-check` 의 기대값 지정 모드도 아래 규칙으로 검사하며 `/appl` 마운트 확인은 생략).
+
+- **사이트 판별**: 자산현황(`LDAP_ASSETS`, 끝의 `ev01~ev03` 을 뗀 BM 이름 포함) → `infra.<이름>.default_site` → 공통 `default_site` → 공통 `site.<사이트>.uri_order` 로 만든 URI 순서 일치 순으로 찾습니다.
+- **자격증명 확인**: `binddn` 이 양식의 `{N}`(1~3자리 숫자, 입력 그대로 치환: `1` → `ccc1_search`, `123` → `ccc123_search`)과 맞는지 보고 추출한 번호를 구한 뒤, `bindpw` 는 같은 번호를 넣은 값과 비교합니다(비밀번호 값은 출력하지 않음).
+- **autofs 정리 확인**: `/etc/auto.appl` 은 없어야 정상이고 남아 있으면 FAIL 입니다. `/etc/auto.master` 에 `/etc/auto.appl` 을 가리키는 주석 아닌 줄이 남아 있으면 FAIL 입니다.
 
 ### OS 분기
 

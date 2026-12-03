@@ -24,6 +24,7 @@ type Site struct {
 // Infra 는 DNS/NTP 로 구분되는 인프라 하나입니다.
 type Infra struct {
 	Name   string
+	Kind   string // 비어 있으면 일반 인프라, KindCCC("ccc") 면 CCC 전용 인프라
 	DNS    []string
 	NTP    []string
 	URI    map[string]string // "uri1" -> "ldap://.../" , 값이 NONE 이면 제외 대상
@@ -179,6 +180,7 @@ func buildInfra(raw map[string]string, name string) (Infra, error) {
 	p := "infra." + name + "."
 	in := Infra{
 		Name:   name,
+		Kind:   raw[p+"kind"],
 		DNS:    splitList(raw[p+"dns"]),
 		NTP:    splitList(raw[p+"ntp"]),
 		URI:    map[string]string{},
@@ -194,26 +196,40 @@ func buildInfra(raw map[string]string, name string) (Infra, error) {
 		}
 	}
 
-	for k := range raw {
-		// infra.<이름>.site.<사이트>.<속성>
-		rest, ok := strings.CutPrefix(k, p+"site.")
-		if !ok {
-			continue
+	if in.IsCCC() {
+		var siteKeys []string
+		for k := range raw {
+			if k == p+"site" || strings.HasPrefix(k, p+"site.") {
+				siteKeys = append(siteKeys, k)
+			}
 		}
-		site, _, ok := strings.Cut(rest, ".")
-		if !ok || site == "" {
-			continue
+		if len(siteKeys) > 0 {
+			sort.Strings(siteKeys)
+			return Infra{}, fmt.Errorf("infra %q: CCC 인프라에는 사이트별 키를 쓸 수 없습니다: %s (공통 site.<사이트>.uri_order 를 사용합니다)",
+				name, strings.Join(siteKeys, ", "))
 		}
-		if _, done := in.Sites[site]; done {
-			continue
-		}
-		sp := p + "site." + site + "."
-		in.Sites[site] = Site{
-			Name:       site,
-			URIOrder:   splitList(raw[sp+"uri_order"]),
-			Storage:    raw[sp+"storage"],
-			Mountpoint: raw[sp+"mountpoint"],
-			WapplMount: raw[sp+"wappl_mount"],
+	} else {
+		for k := range raw {
+			// infra.<이름>.site.<사이트>.<속성>
+			rest, ok := strings.CutPrefix(k, p+"site.")
+			if !ok {
+				continue
+			}
+			site, _, ok := strings.Cut(rest, ".")
+			if !ok || site == "" {
+				continue
+			}
+			if _, done := in.Sites[site]; done {
+				continue
+			}
+			sp := p + "site." + site + "."
+			in.Sites[site] = Site{
+				Name:       site,
+				URIOrder:   splitList(raw[sp+"uri_order"]),
+				Storage:    raw[sp+"storage"],
+				Mountpoint: raw[sp+"mountpoint"],
+				WapplMount: raw[sp+"wappl_mount"],
+			}
 		}
 	}
 
@@ -224,6 +240,11 @@ func buildInfra(raw map[string]string, name string) (Infra, error) {
 }
 
 func (in Infra) validate() error {
+	switch in.Kind {
+	case "", KindCCC:
+	default:
+		return fmt.Errorf("kind %q 는 쓸 수 없습니다 (ccc 만 지정하거나 생략하십시오)", in.Kind)
+	}
 	if len(in.DNS) == 0 {
 		return fmt.Errorf("dns 가 비어 있습니다")
 	}
@@ -241,6 +262,12 @@ func (in Infra) validate() error {
 	}
 	if _, ok := in.URI["uri1"]; !ok {
 		return fmt.Errorf("uri1 이 없습니다")
+	}
+	if in.IsCCC() {
+		if !strings.Contains(in.BindDN, CCCPlaceholder) {
+			return fmt.Errorf("CCC 인프라의 binddn 에는 숫자 자리 %s 가 반드시 있어야 합니다", CCCPlaceholder)
+		}
+		return nil
 	}
 	if len(in.Sites) == 0 {
 		return fmt.Errorf("site 정의가 하나도 없습니다")
@@ -313,6 +340,38 @@ func isURIKey(s string) bool {
 // 공통 순서는 값이 있는 URI(NONE 제외)를 하나도 빼면 안 됩니다. 순서를 정할 수 없는 사이트는
 // OrderProblems 에 입력 안내를 남기고, 그 인프라만 Ready 에서 막힙니다.
 func (c *Config) resolveOrders(in Infra) Infra {
+	if in.IsCCC() {
+		sites := make(map[string]Site, len(c.SiteOrders))
+		if len(c.SiteOrders) == 0 {
+			if cs := c.CommonSites(); len(cs) > 0 {
+				for _, name := range cs {
+					in.OrderProblems = append(in.OrderProblems, commonOrderKey(name))
+				}
+			} else {
+				in.OrderProblems = append(in.OrderProblems, "site.<사이트>.uri_order")
+			}
+			in.Sites = sites
+			return in
+		}
+		names := make([]string, 0, len(c.SiteOrders))
+		for name := range c.SiteOrders {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			common := c.SiteOrders[name]
+			s := Site{Name: name}
+			if missing := missingURIs(in, common); len(missing) > 0 {
+				in.OrderProblems = append(in.OrderProblems,
+					fmt.Sprintf("site.%s.uri_order 에 %s 가 빠져 있습니다", name, strings.Join(missing, ", ")))
+			} else {
+				s.URIOrder = common
+			}
+			sites[name] = s
+		}
+		in.Sites = sites
+		return in
+	}
 	sites := make(map[string]Site, len(in.Sites))
 	for _, name := range in.SiteNames() {
 		s := in.Sites[name]

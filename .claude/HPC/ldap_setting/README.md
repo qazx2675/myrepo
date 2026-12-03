@@ -62,6 +62,7 @@ svr001	a1
 svr002	a3
 ```
 
+<!-- dev-only -->
 ### 1.4 설치 확인
 
 ```bash
@@ -72,6 +73,8 @@ bash test_change.sh      # ldap_change.sh, ip_change.sh 의 질문, 화면, LOG,
 
 `test_all.sh` 는 적용 결과를 `../ldap_check/ldap_check.sh` 로 검사하므로 **그 디렉터리가 함께 있어야 합니다.**
 다른 위치에 뒀다면 `CHECK=<경로> ./test_all.sh` 로 지정하십시오.
+
+<!-- /dev-only -->
 
 ### 1.5 이미 배포된 서버의 코드만 갱신하기 — `update.sh`
 
@@ -109,7 +112,7 @@ cd /root/ldap_setting
 ### 2.1 표준 절차 — 반드시 이 순서로
 
 > 적용, 체크, 되돌리기는 묻는 대로 답하며 쓸 수 있는 **`./ldap_change.sh`**(2.1-a)를 권장합니다. 아래 `deploy_ldap.sh` 방식은
-> 새 설정 파일 양식, VIP 대역, auto.appl 이동, `/appl` 마운트 체크를 지원하지 않습니다 (3.2).
+> 새 설정 파일 양식, VIP 대역, CCC 인프라, auto.appl 이동, `/appl` 마운트 체크를 지원하지 않습니다 (3.2).
 
 ```bash
 # 1) 무엇이 바뀔지 먼저 확인 (파일을 건드리지 않음)
@@ -156,8 +159,9 @@ cd /root/ldap_setting
 **진행 순서** (적용)
 
 ```
-user 선택 -> 대상 확인 -> 저장된 인프라 선택 또는 수동 입력(마지막 번호)
-  -> 서비스 재시작 Y/N -> (N) auto.appl 을 /root 로 이동 Y/N      (기본값 없음, Enter 만 누르면 다시 묻습니다)
+user 선택 -> 대상 확인 -> 저장된 인프라 선택 또는 수동 입력(N+1 설정 추가 / N+2 일회성 적용 / N+3 CCC 설정 추가)
+  -> (CCC 인프라면) 1~3자리 번호 입력 -> (자산현황에 없는 서버가 있으면, 일회성 제외) 이번 실행용 사이트 선택
+  -> 서비스 재시작 Y/N -> (N 이고 일반 인프라면) auto.appl 을 /root 로 이동 Y/N   (기본값 없음, Enter 만 누르면 다시 묻습니다)
   -> dry-run(사이트, VIP, 양식, 바뀔 내용) -> 요약 -> "적용할까요? (y/N)"
   -> 적용 -> 적용에 성공한 노드만 체크 -> 실패한 노드는 따로 표시 -> 다음 할 일 안내
 ```
@@ -187,11 +191,20 @@ user 선택 -> 대상 확인 -> 저장된 인프라 선택 또는 수동 입력(
 `-check` 와 `-rollback` 에 `-hosts` 를 주면 work 폴더를 만들지 않고 읽기만 합니다. 가능한 조합: `-hosts` 는 `-check`, `-rollback`, `-p` 와 모두 쓸 수 있고
 `-check` 와 `-rollback` 은 함께 쓸 수 없습니다(종료 코드 2). 모르는 옵션도 종료 코드 2 입니다.
 
-**수동 입력**: 인프라 목록의 마지막 번호입니다(`3.1-c`). 끝나면 엔진의 종료 코드와 결과 파일의 `status=` 가 서로 맞을 때만 이어서 진행하고,
-맞지 않으면 노드를 건드리지 않고 중단합니다. 저장했으면 설정 파일을 고치지 않고 바로 적용하며, 저장하지 않았으면(이번만 사용) 권한 600 임시 설정으로
-이번 작업만 하고 끝나면 지우며 "나중에 -check 하려면 같은 값을 다시 입력해야 한다"고 알려 줍니다. `-check` 에서도 수동 입력을 고를 수 있어
-이번만 사용한 값을 같은 방법으로 다시 입력해 체크할 수 있고(저장 여부는 TUI 마지막 화면에서 사용자가 고르므로 의도하지 않은 저장은 없음),
-저장을 고르면 새 인프라가 설정 파일에 추가됩니다.
+**수동 입력**: 저장된 인프라 목록 뒤에 세 가지가 있습니다(`3.1-c`): `N+1` 설정 추가(7단계 화면에서 입력해 저장하거나 이번만 사용),
+`N+2` 일회성 적용(DNS/NTP·binddn·bindpw·uri1~3·appl 하나만 입력, 등록된 DNS/NTP 힌트 표시, 저장하지 않고 모든 노드에 같은 URI 순서와 appl 적용),
+`N+3` CCC 설정 추가(`infra.<이름>.kind = ccc`, `{N}` 양식, 사이트별 키 없음, 설정 파일에 저장). 끝나면 엔진의 종료 코드와 결과 파일의 `status=`·`kind=` 가
+서로 맞을 때만 이어서 진행하고, 맞지 않으면 노드를 건드리지 않고 중단합니다. 저장했으면 설정 파일을 고치지 않고 바로 적용하며, 저장하지 않았으면(일회성 적용
+또는 이번만 사용) 권한 600 임시 설정으로 이번 작업만 하고 끝나면 지우며 "나중에 -check 하려면 같은 값을 다시 입력해야 한다"고 알려 줍니다. `-check` 에서도
+수동 입력 세 가지를 모두 고를 수 있습니다.
+
+**자산현황에 없는 서버**: 인프라 선택 뒤 실행 초반에(적용과 `-check` 모두, 일회성 적용은 묻지 않음) 자산현황(`conf/assets.txt`, `ev01~ev03` 을 뗀 BM 이름 포함)에
+없는 대상 서버가 있으면 `'모두 같은 사이트 / 서버마다 고르기'` 로 사이트를 고릅니다(`default_site` 가 있으면 `Enter`=기본값). 이번 실행에만 임시 파일(`-site-file`)로
+쓰며 `assets.txt` 는 바꾸지 않고, 요약과 체크에서 노란색 `'이번에 고른 사이트'` 로 표시합니다.
+
+**CCC 인프라**: 목록에 `(CCC)` 로 표시되며 고르면 1~3자리 번호를 입력받아 `binddn`/`bindpw` 의 `{N}` 에 입력 그대로 넣습니다(`1` → `ccc1_search`, `123` → `ccc123_search`).
+재시작 `N` 이어도 `auto.appl` 이동 질문(`-check` 에서는 위치 질문)을 하지 않고, 노드의 `/etc/auto.appl` 을 `/etc/auto.appl.bak.<시각>` 으로 옮기며 `/etc/auto.master` 의
+`/etc/auto.appl` 줄을 지웁니다.
 
 **한 번의 실행에서는 같은 설정**을 씁니다. 설정 파일을 권한 600 의 임시 복사본으로 만들어 dry-run, 적용, 체크가 모두 그 복사본을 읽으므로, 실행 중에
 다른 사람이 설정 파일을 바꿔도(수동 입력 저장 등) 이번 실행은 영향받지 않습니다. 복사본은 끝나면(`Ctrl+C`, `kill` 포함) 지웁니다.
@@ -200,7 +213,7 @@ user 선택 -> 대상 확인 -> 저장된 인프라 선택 또는 수동 입력(
 `130` Ctrl+C / `143` kill. 적용 도중에 멈추면 "일부 노드가 이미 바뀌었을 수 있다"고 알리고 `-check` 와 `-rollback` 명령을 보여 줍니다.
 
 **화면과 LOG**: 엔진이 다른 프로그램을 위해 내는 줄(`NODE|`, `CHECK|` 등)은 화면에 보이지 않고, 같은 정보를 사람이 읽는 표로 보여 줍니다.
-색은 화면에만 씁니다(기본 사이트를 적용한 노드, WARN, 보류는 노란색 / FAIL 은 빨간색, `NO_COLOR` 를 지정하면 끔). `LOG/{계정}.log`(권한 600)에는 색 코드가
+색은 화면에만 씁니다(기본 사이트나 이번에 고른 사이트를 적용한 노드, WARN, 보류는 노란색 / FAIL 은 빨간색, `NO_COLOR` 를 지정하면 끔). `LOG/{계정}.log`(권한 600)에는 색 코드가
 없고 bindpw 와 비밀번호가 남지 않습니다.
 
 **`-p`**: 시작할 때 `/dev/tty` 로 비밀번호를 가려서 입력받아 셸 변수에만 두었다가 엔진의 `-p` 인자로 넘깁니다. 이 스크립트의 인자, 환경변수, 파일, LOG 에는 없습니다.
@@ -210,7 +223,7 @@ user 선택 -> 대상 확인 -> 저장된 인프라 선택 또는 수동 입력(
 `../ip_change/README.md`). 이 스크립트는 IP 툴을 호출하지 않습니다. 연계할 때 쓰는 환경변수: `LDAPC_USER`(계정), `LDAPC_FROM_IP`(연계 실행: 재시작 질문 앞 경고와 폴더 이름),
 `LDAPC_LINK_OUT`(만든 `targets.txt` 경로를 적을 파일), `LDAPC_COLOR`(색 유지). 직접 실행할 때는 쓰지 않습니다.
 
-**`scripts/deploy_ldap.sh` 의 한계**: 이 스크립트는 그대로 두었지만 새 설정 파일 양식(`@template`), VIP 대역, 사이트별 공통 URI 순서, auto.appl 이동 방식, `/appl` 마운트 체크,
+**`scripts/deploy_ldap.sh` 의 한계**: 이 스크립트는 그대로 두었지만 새 설정 파일 양식(`@template`), VIP 대역, CCC 인프라(`kind = ccc`), 사이트별 공통 URI 순서, auto.appl 이동 방식, `/appl` 마운트 체크,
 인프라를 지정한 체크를 지원하지 않습니다. **적용과 체크에는 `ldap_change.sh` 를 쓰십시오.** (`deploy_ldap.sh` 는 예전 방식으로 쓰던 곳을 위해 남겨 둔 것입니다.)
 `scripts/run.sh` 는 삭제되었고 `ldap_change.sh` 가 대신합니다.
 
@@ -280,6 +293,7 @@ OK           85대
   없어 되돌릴 수 없습니다. 삭제는 위험하므로 하지 않고 `NO-BACKUP` 으로 보고만 합니다.
   필요하면 직접 지우십시오.
 
+<!-- dev-only -->
 ### 2.5 실제 장비 없이 시험하기
 
 `-root` 를 주면 `/etc` 대신 그 아래에 기록하고, **서비스도 재시작하지 않습니다.**
@@ -288,6 +302,8 @@ OK           85대
 ./bin/ldap-config-engine ... -infra zxcv -root /tmp/fixture
 ROOT=/tmp/fixture bash ../ldap_check/ldap_check.sh
 ```
+
+<!-- /dev-only -->
 
 ---
 
@@ -300,11 +316,18 @@ ROOT=/tmp/fixture bash ../ldap_check/ldap_check.sh
 | `-config` | `./ldap_config.conf` | 설정 파일 경로 |
 | `-assets` | `./assets.txt` | 자산현황 파일 (`hostname site`, 탭 또는 공백) |
 | `-infra` | *(없음, 필수)* | 대상 인프라 이름. **기본값을 두지 않습니다** — 다른 인프라 값을 실수로 밀어 넣는 사고를 막기 위해서입니다 |
+| `-ccc-num` | *(없음)* | CCC 전용 인프라(`kind = ccc`)에 넣을 번호(1~3자리 숫자, 예: `12`). 입력 그대로 `{N}` 에 치환. CCC 인프라는 필수, 일반 인프라·롤백에는 지정 불가 |
 | `-site` | *(전체)* | 이 사이트만 처리 |
 | `-host` | *(전체)* | 이 호스트 하나만 처리. 소수 노드 선행 검증에 사용 |
-| `-host-file` | *(전체)* | 이 파일에 나열된 호스트만 처리 (한 줄에 `hostname` 또는 `hostname 새IP`, **site 정보 없음**). site 는 항상 `-assets` 에서 조회. 자산현황에 없는 호스트는 경고 후 건너뜀. 새 IP 는 IPv4 이고 VIP 대역 판단(아래 3.1-a)에만 쓴다. 잘못된 IP·열 3개 이상·같은 호스트의 다른 IP 는 줄 번호와 함께 노드를 건드리기 전에 멈춤 |
+| `-host-file` | *(전체)* | 이 파일에 나열된 호스트만 처리 (한 줄에 `hostname` 또는 `hostname 새IP`, **site 정보 없음**). site 는 `-site-file` → `-assets`(BM 포함) → `default_site` 순으로 조회. 새 IP 는 IPv4 이고 VIP 대역 판단(아래 3.1-a)에만 쓴다. 잘못된 IP·열 3개 이상·같은 호스트의 다른 IP 는 줄 번호와 함께 노드를 건드리기 전에 멈춤 |
+| `-site-file` | *(없음)* | 이번 실행에만 쓸 호스트별 사이트 파일 (`hostname 사이트`, 탭 또는 공백). `-assets` 보다 먼저 조회. 롤백과 함께 쓸 수 없음 |
+| `-list-unknown-hosts` | `false` | `-host-file` 대상 중 자산현황(`-assets`, `ev01~ev03` BM, `-site-file` 포함)에 없는 호스트(`UNKNOWN\|`), 선택 가능 사이트(`SITES\|`), 기본 사이트(`DEFAULT_SITE\|`)만 출력하고 종료 (노드 접속 없음) |
+| `-default-site` | *(없음)* | 자산현황에서 못 찾은 호스트에 쓸 기본 사이트 (`conf` 의 `default_site` 를 덮어씀) |
 | `-show-nodes` | `false` | 노드마다 `NODE` 줄(3.1-a)을 출력. VIP 대역이 있는 인프라는 이 옵션 없이도 항상 출력 |
 | `-show-sites` | `false` | 노드가 쓰는 사이트마다 `SITE` 줄(3.1-a)을 출력. `ldap_change.sh` 의 요약(URI 순서, appl 값)이 읽음 |
+| `-manual-input` | `false` | 수동 입력 화면(`/dev/tty`)을 실행 (3.1-c). `-config`, `-manual-out`, `-manual-kind` 만 함께 쓸 수 있음 |
+| `-manual-kind` | `full` | `-manual-input` 의 화면 종류: `full`(7단계 설정 추가), `once`(일회성 적용, 저장 안 함), `ccc`(CCC 설정 추가) |
+| `-manual-out` | *(없음)* | `-manual-input` 의 결과 파일 경로(권한 700 폴더 안에 새로 생성) |
 | `-dry-run` | `false` | 파일을 바꾸지 않고 바뀔 내용(diff)만 보고. 서비스도 재시작하지 않음 |
 | `-print-script` | `false` | 생성될 적용 스크립트를 표준출력으로 찍고 종료. `-site` 필요 |
 | `-root` | *(빈값 = 실제 `/etc`)* | 원격에서 기록할 루트. 테스트용. **값이 있으면 서비스 재시작을 건너뜁니다** |
@@ -337,7 +360,7 @@ ROOT=/tmp/fixture bash ../ldap_check/ldap_check.sh
 `NODE` 줄(다른 프로그램이 읽는 형식. 바꾸지 마십시오). 결과 요약 앞, `----` 줄 위에 호스트당 한 줄:
 
 ```
-NODE|<호스트>|site=<사이트>|site_src=<asset|bm|default>|ip=<IP 또는 ->|ip_src=<file|probe|none>|vip=<default|VIP 이름|none>
+NODE|<호스트>|site=<사이트>|site_src=<asset|bm|default|site_file>|ip=<IP 또는 ->|ip_src=<file|probe|none>|vip=<default|VIP 이름|none>
 ```
 
 `-show-sites` 를 주면 `-show-nodes` 와 같은 자리에 노드가 쓰는 사이트마다 한 줄씩(사이트 이름순) `SITE` 줄도 나옵니다. bindpw 는 없습니다.
@@ -346,7 +369,7 @@ NODE|<호스트>|site=<사이트>|site_src=<asset|bm|default>|ip=<IP 또는 ->|i
 SITE|<사이트>|order=<uri1,uri2,..>|uris=<최종 URI, 공백으로 구분>|storage=<값>|mountpoint=<값>|wappl_mount=<값 또는 ->
 ```
 
-`site_src`: 자산현황 이름 / ev01~ev03 을 뗀 BM 이름 / 기본 사이트(노란색 표시 대상). `ip_src`: `-host-file` / gossh 접속 확인 / 알 수 없음(VIP 가 없는 인프라는 확인하지 않음). `vip`: `default` 인프라 기본값, 대역 이름, `none` IP 를 확인하지 못해 바꾸지 않는 노드.
+`site_src`: 자산현황 이름 / ev01~ev03 을 뗀 BM 이름 / 기본 사이트 / `-site-file` 로 이번에 고른 사이트(`default`, `site_file` 은 노란색 표시 대상). `ip_src`: `-host-file` / gossh 접속 확인 / 알 수 없음(VIP 가 없는 인프라는 확인하지 않음). `vip`: `default` 인프라 기본값, 대역 이름, `none` IP 를 확인하지 못해 바꾸지 않는 노드.
 
 ### 3.1-b auto.appl 처리 방식, 재시작, 체크
 
@@ -362,18 +385,20 @@ SITE|<사이트>|order=<uri1,uri2,..>|uris=<최종 URI, 공백으로 구분>|sto
 - inplace 와 move 는 이 툴이 만들지 않은 `/root/auto.appl`, `/root/mv_appl.sh` 가 있으면 아무것도 바꾸지 않고 FAIL 로 끝납니다. mv_appl.sh 의 표시 줄과 기록된 SHA-256 으로 구분합니다.
 - 이전 대기 파일(기존 방식 포함)과 원복 스크립트는 지우지 않고 `/root/<이름>.old.<시각>` 으로 남깁니다. 롤백도 같습니다.
 - inplace 와 move 는 바뀐 파일이 있는 모든 시점에 그때의 auto.appl 도 백업합니다.
+- 일반 인프라(일회성 포함) 적용 시 노드에 `/etc/auto.master` 가 있고 `/etc/auto.appl` 을 가리키는 주석 아닌 줄이 없으면 백업 후 `"/- /etc/auto.appl"` 줄을 추가합니다(`auto.master` 파일이 없으면 새로 만들지 않음).
+- CCC 인프라(`kind = ccc`)는 `/appl` 을 쓰지 않으므로 `-appl-mode move` 를 쓸 수 없고, 노드의 `/etc/auto.appl` 을 `/etc/auto.appl.bak.<시각>` 으로 옮기며 `/etc/auto.master` 에서 `/etc/auto.appl` 줄을 지웁니다(모두 백업·롤백 대상).
 
-**체크**: `-check -check-script <ldap_check.sh> -appl-file etc|root`. 대상·사이트·VIP 묶음은 적용과 같고, 노드의 설정 파일은 바꾸지 않습니다. 재시작도 이동도 하지 않은 적용 직후에는 `-applied-no-restart` 를 붙입니다(마운트 다름·미마운트·응답 없음이 WARN 이 됨). `root` 이면 df 를 실행하지 않고 보류(HOLD)입니다.
+**체크**: `-check -check-script <ldap_check.sh> -appl-file etc|root`. 대상·사이트·VIP 묶음은 적용과 같고, 노드의 설정 파일은 바꾸지 않습니다. 재시작도 이동도 하지 않은 적용 직후에는 `-applied-no-restart` 를 붙입니다(마운트 다름·미마운트·응답 없음이 WARN 이 됨). `root` 이면 df 를 실행하지 않고 보류(HOLD)입니다. CCC 인프라는 `-appl-file root` 를 쓸 수 없으며 `/etc/auto.appl` 없음과 `/etc/auto.master` 정리를 확인하고 df 는 생략합니다(`mount=OK`, `mount_reason=ccc`).
 
 **다른 프로그램이 읽는 줄** (각각 한 줄이며 색을 넣지 않음). NODERESULT 는 적용할 때 `-appl-mode` 를 지정한 경우에만 나옵니다.
 
 ```
 NODERESULT|<호스트>|status=<OK|NOCHANGE|FAIL|NORESULT|UNREACHABLE>|appl_mode=<방식>|restart=<yes|no>|dry_run=<yes|no>
-CHECK|<호스트>|status=<OK|WARN|HOLD|FAIL>|files=<OK|FAIL>|diff=<파일,파일 또는 ->|infra=<인프라>|site=<사이트>|site_src=<asset|bm|default>|node_site=<다른 사이트 또는 ->|vip=<default|VIP 이름|none>|appl=</etc/auto.appl|/root/auto.appl>|mount=<OK|WARN|HOLD|FAIL>|mount_reason=<이유>|mount_cur=<현재 또는 ->|mount_want=<설정 또는 ->
+CHECK|<호스트>|status=<OK|WARN|HOLD|FAIL>|files=<OK|FAIL>|diff=<파일,파일 또는 ->|infra=<인프라>|site=<사이트>|site_src=<asset|bm|default|site_file>|node_site=<다른 사이트 또는 ->|vip=<default|VIP 이름|none>|appl=</etc/auto.appl|/root/auto.appl|->|mount=<OK|WARN|HOLD|FAIL>|mount_reason=<이유>|mount_cur=<현재 또는 ->|mount_want=<설정 또는 ->
 CHECKSUM|nodes=N|files_ok=N|files_fail=N|mount_ok=N|mount_warn=N|mount_hold=N|mount_fail=N|ok=N|warn=N|hold=N|fail=N|default_site=N|restart_pending=<yes|no>
 ```
 
-- `mount_reason`: same(같음), mismatch(다름), unmounted(미마운트), timeout(15초 안에 응답 없음), noappl(파일이나 /appl 줄 없음), badappl(읽을 수 없는 형식), error(확인 실행 실패), moved(이동한 상태), noresult(노드의 결과를 받지 못함).
+- `mount_reason`: same(같음), mismatch(다름), unmounted(미마운트), timeout(15초 안에 응답 없음), noappl(파일이나 /appl 줄 없음), badappl(읽을 수 없는 형식), error(확인 실행 실패), moved(이동한 상태), ccc(CCC 노드라 /appl 미사용), noresult(노드의 결과를 받지 못함).
 - `node_site`: 노드의 auto.appl 이 같은 인프라의 다른 사이트 값일 때 그 사이트.
 - 종료 코드: 체크는 FAIL 이 있으면 2(WARN·HOLD 만 있으면 0), 설정이나 옵션 오류는 1. 적용은 FAIL·NORESULT·UNREACHABLE 이 있으면 2.
 - mv_appl.sh 는 `MVAPPL|...` 줄과 `RESULT|<호스트>|<OK|FAIL>|mv_appl` 을 출력하며, 실패하면 종료 코드 1입니다.
@@ -382,21 +407,27 @@ CHECKSUM|nodes=N|files_ok=N|files_fail=N|mount_ok=N|mount_warn=N|mount_hold=N|mo
 
 ```bash
 d="$(mktemp -d)"                      # 부른 쪽이 만들고 끝나면 지우는 폴더 (권한 700)
-./bin/ldap-config-engine -manual-input -config conf/ldap_config.conf -manual-out "$d/result"; rc=$?
+./bin/ldap-config-engine -manual-input -manual-kind full -config conf/ldap_config.conf -manual-out "$d/result"; rc=$?
 # ... 결과 사용 ...
 rm -rf "$d"
 ```
 
-새 인프라를 7단계 화면에서 입력합니다. 화면과 키는 `/dev/tty` 만 쓰므로 표준출력을 LOG 로 보내도 화면 내용은 남지 않습니다. `-config`, `-manual-out` 외의 옵션은 함께 쓸 수 없습니다.
+새 인프라를 `/dev/tty` 화면에서 입력합니다. 표준출력을 LOG 로 보내도 화면 내용은 남지 않습니다. `-config`, `-manual-out`, `-manual-kind` 외의 옵션은 함께 쓸 수 없습니다.
+
+- `-manual-kind` 화면 종류 (`ldap_change.sh` 인프라 목록 뒤의 `N+1`~`N+3` 에 대응):
+  - `full` (기본, `N+1` 설정 추가): 7단계 화면에서 LDAP, DNS/NTP, VIP, 사이트, 기본 사이트를 입력해 저장(`0`/`saved`)하거나 이번만 사용(`10`/`once`). 두 번째 사이트부터 `mountpoint`, `wappl_mount` 를 비우면 첫 사이트 값을 따라가고, `wappl_mount` 에 `delete` 를 입력하면 그 사이트는 `/wappl` 을 만들지 않습니다.
+  - `once` (`N+2` 일회성 적용): 4단계 화면에서 LDAP(`uri1~3`, `binddn`, `bindpw`), DNS/NTP(등록된 인프라의 DNS/NTP 힌트 표시), `appl` 하나(`storage`, `mountpoint`, `wappl_mount`)만 입력받아 저장하지 않고 이번만 사용(`10`/`once`)합니다. 모든 대상 노드에 같은 URI 순서(`NONE` 제외)와 같은 `appl` 을 적용합니다.
+  - `ccc` (`N+3` CCC 설정 추가): CCC 전용 인프라(`kind = ccc`, `binddn` 에 `{N}` 필수·`bindpw` 에 `{N}` 선택, 사이트 칸 없음, 비어 있는 공통 URI 순서만 입력)를 설정 파일에 저장(`0`/`saved`)합니다.
+- URI 입력칸에는 빈칸 안내(`uri1`=MR, `uri2`=DSR, `uri3`=HPC·없으면 비움)를 보여 주며, NTP 칸을 모두 비우면 DNS 값을 그대로 씁니다.
 
 | 종료 코드 | `status=` | 뜻 |
 |---|---|---|
-| 0 | `saved` | 저장함. `config=` 은 `-config` 로 준 설정(절대경로) |
-| 10 | `once` | 이번만 사용. `config=` 은 결과 파일과 같은 폴더의 `ldap_config.once.conf`(권한 600, 설정 전체). 폴더를 지우면 함께 지워짐 |
+| 0 | `saved` | 저장함 (`full`, `ccc`). `config=` 은 `-config` 로 준 설정(절대경로) |
+| 10 | `once` | 이번만 사용 (`full`, `once`). `config=` 은 결과 파일과 같은 폴더의 `ldap_config.once.conf`(권한 600, 설정 전체). 폴더를 지우면 함께 지워짐 |
 | 11 | `cancelled` | 취소. SIGTERM, SIGHUP, SIGQUIT 를 받았거나 터미널이 끊긴 경우도 같음 |
 | 1 | `error` 또는 결과 파일 없음 | 터미널·`-manual-out`·옵션·설정 파일 오류(이유는 표준오류). 옵션 이름이 틀리면 2 |
 
-- 결과 파일은 항상 `status=`, `infra=`, `config=` 세 줄이며 비밀번호는 없습니다. 저장과 이번만 사용이 아니면 `infra`, `config` 는 비어 있습니다. **종료 코드가 0 이나 10 이고 `status` 도 맞을 때만** 이어서 진행하십시오. SIGKILL 로 끝나면 파일이 비어 있을 수 있습니다. 저장하는 중에 받은 신호는 저장이 끝난 뒤의 결과(`saved`)로 알립니다.
+- 결과 파일은 항상 `status=`, `infra=`, `config=`, `kind=` 네 줄이며 비밀번호는 없습니다. 저장과 이번만 사용이 아니면 `infra`, `config` 는 비어 있습니다. **종료 코드가 0 이나 10 이고 `status`·`kind` 도 맞을 때만** 이어서 진행하십시오. SIGKILL 로 끝나면 파일이 비어 있을 수 있습니다. 저장하는 중에 받은 신호는 저장이 끝난 뒤의 결과(`saved`)로 알립니다.
 - 결과 파일의 폴더는 실행한 사용자 소유이고 권한이 700 이어야 하며, 링크는 안 됩니다. 결과 파일이나 `ldap_config.once.conf` 가 이미 있으면(링크 포함) 시작하지 않습니다.
 - 확인 순서: 터미널 → `-manual-out` → 지금 설정(오류이거나, 같은 공통 순서 키가 다른 값으로 중복되면 줄 번호를 알리고 중단) → 쓰기 확인. 쓸 수 없으면 입력하기 전에 이유를 보여주며, 그래도 계속해 이번만 사용할 수 있습니다.
 - 양식에 맞지 않는 기준값(`ldaps://` 주소, `uid=<계정>,<binddn_suffix>` 가 아닌 binddn 등)은 바꾸거나 가져오지 않습니다. 원래 값을 화면에 보여주고 새로 입력받으며, uri3 을 비워 두려면 한 번 더 확인합니다.
@@ -408,7 +439,7 @@ rm -rf "$d"
 
 ### 3.2 `scripts/deploy_ldap.sh`
 
-> **한계**: 새 설정 파일 양식(`@template`), VIP 대역, 사이트별 공통 URI 순서, auto.appl 이동 방식, `/appl` 마운트 체크, 인프라를 지정한 체크를 지원하지 않습니다.
+> **한계**: 새 설정 파일 양식(`@template`), VIP 대역, CCC 인프라(`kind = ccc`), 사이트별 공통 URI 순서, auto.appl 이동 방식, `/appl` 마운트 체크, 인프라를 지정한 체크를 지원하지 않습니다.
 > 적용과 체크에는 `ldap_change.sh`(2.1-a)를 쓰십시오. 이 스크립트는 예전 방식으로 쓰던 곳을 위해 남겨 둔 것입니다.
 
 | 옵션 | 설명 |
@@ -432,16 +463,21 @@ rm -rf "$d"
 
 | 키 | 설명 |
 |---|---|
+| `binddn_suffix` | 수동 입력에서 `uid=<계정>,` 뒤에 붙일 기본 접미사 |
+| `site.<사이트>.uri_order` | 사이트별 공통 URI 순서 (`uri1,uri2,uri3`). 인프라 전용 순서가 없는 일반 인프라와 CCC 인프라가 사용 |
+| `default_site` / `infra.<이름>.default_site` | 자산현황에서 못 찾은 호스트에 쓸 기본 사이트 (인프라별 값이 공통값보다 우선) |
 | `s4.enabled` | `true` 면 hostname 접두사 예외 규칙을 켭니다 |
 | `s4.prefix` | 예외를 적용할 hostname 접두사 (예: `s4`) |
 | `s4.services` | `nslcd` = sssd 대신 nslcd 설정, `ntp` = chrony 대신 ntp 설정 |
+| `infra.<이름>.kind` | 생략하면 일반 인프라, `ccc` 면 CCC 전용 인프라 (다른 값은 오류). CCC 인프라는 사이트별 키(`infra.<이름>.site.*`)를 쓸 수 없음 |
 | `infra.<이름>.dns` | 이 인프라의 DNS. 쉼표 구분 |
 | `infra.<이름>.ntp` | 이 인프라의 NTP. 쉼표 구분 |
 | `infra.<이름>.uri1~3` | LDAP 서버. `NONE` 이면 설정에서 완전히 제외 |
-| `infra.<이름>.binddn` / `bindpw` | 바인드 자격증명 |
-| `infra.<이름>.site.<사이트>.uri_order` | 그 사이트에 기록할 URI 순서. `uri1,uri2,uri3` 처럼 키 이름으로 씀 |
-| `infra.<이름>.site.<사이트>.storage` | `auto.appl` 의 storage 이름. **인프라 안에서 고유해야 합니다** (사이트 판별 키) |
-| `infra.<이름>.site.<사이트>.mountpoint` | `auto.appl` 의 원격 경로 |
+| `infra.<이름>.binddn` / `bindpw` | 바인드 자격증명. CCC 인프라는 `binddn` 에 `{N}` 필수(`bindpw` 는 선택)이며 실행 시 `-ccc-num` 의 1~3자리 숫자를 그대로 넣음 |
+| `infra.<이름>.site.<사이트>.uri_order` | 그 사이트의 인프라 전용 URI 순서. 생략하면 공통 `site.<사이트>.uri_order` 사용 |
+| `infra.<이름>.site.<사이트>.storage` | `auto.appl` 의 storage 이름 (사이트 판별 키) |
+| `infra.<이름>.site.<사이트>.mountpoint` | `auto.appl` 의 `/appl` 원격 경로 |
+| `infra.<이름>.site.<사이트>.wappl_mount` | `auto.appl` 의 `/wappl` 원격 경로 (비우거나 생략하면 `/wappl` 줄을 만들지 않음) |
 
 시작 시 설정 파일을 검증합니다. `uri_order` 가 없는 URI 를 가리키는 경우,
 필수 키 누락은 **한 대도 건드리기 전에** 오류로 멈춥니다. 사이트끼리 storage 가 같아도 오류가 아닙니다(체크는 mountpoint 와 URI 순서로 사이트를 구분).
@@ -493,21 +529,22 @@ RHEL 버전과 hostname(s4) 판정은 노드 현장에서 이뤄지므로, 같�
 | `ldap.conf`, `resolv.conf` | 없음 |
 | `nslcd.conf` | `nslcd` |
 | `sssd.conf` | `sss_cache -E` 후 `sssd` |
-| `autofs.conf`, `autofs_ldap_auth.conf`, `auto.appl` | `autofs` |
+| `autofs.conf`, `autofs_ldap_auth.conf`, `auto.appl`, `auto.master` | `autofs` |
 | `ntp.conf` | `ntpd` |
 | `chrony.conf` | `chronyd` |
 
-### 적용 대상 7개 파일
+### 적용 대상 파일
 
 | # | 경로 | 기록 내용 |
 |---|---|---|
-| 1 | `/etc/openldap/ldap.conf` | `URI`(사이트 순서), `BINDDN`, `BINDPW` |
+| 1 | `/etc/openldap/ldap.conf` | `URI`(사이트 순서), `binddn`, `bindpw` |
 | 2 | `/etc/autofs_ldap_auth.conf` | `user=`, `secret=` (XML, 퍼미션 600) |
 | 3 | `/etc/autofs.conf` | `ldap_uri="..."` — ldap.conf 와 동일 순서 |
 | 4 | `/etc/nslcd.conf` 또는 `/etc/sssd/sssd.conf` | OS·s4 규칙에 따라 분기. 퍼미션 600 |
 | 5 | `/etc/resolv.conf` | `nameserver` 줄 |
 | 6 | `/etc/ntp.conf` 또는 `/etc/chrony.conf` | `server` 줄 (`pool` 줄은 제거) |
-| 7 | `/etc/auto.appl.bak` (원복 후 `/etc/auto.appl`) | `/appl` 줄의 storage·mountpoint. 원복은 `/root/auto_appl_restore.sh` |
+| 7 | `/etc/auto.appl` (`-appl-mode` 에 따라 `.bak` 대기 또는 `/root/auto.appl` 이동) | `/appl` 과 선택 `/wappl` 줄. CCC 인프라는 기존 파일을 `.bak.<시각>` 으로 옮김 |
+| 8 | `/etc/auto.master` (파일이 있는 노드만) | 일반 인프라는 `/etc/auto.appl` 줄이 없으면 `/- /etc/auto.appl` 추가(파일이 없으면 만들지 않음). CCC 인프라는 `/etc/auto.appl` 줄 제거 |
 
 ---
 

@@ -32,7 +32,8 @@ TARGETS="/etc/openldap/ldap.conf
 /etc/resolv.conf
 /etc/ntp.conf
 /etc/chrony.conf
-/etc/auto.appl"
+/etc/auto.appl
+/etc/auto.master"
 
 #------------------------------------------------------------------------------
 # 이 노드에 남아 있는 백업 시점(STAMP) 전체를 새 것부터 나열

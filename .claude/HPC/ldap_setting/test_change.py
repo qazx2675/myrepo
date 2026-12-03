@@ -75,6 +75,8 @@ class S(object):
         self.t = Term(argv, env=env, rows=rows, cols=cols, cwd=cwd)
         self.pos = 0
         self.name = name
+        self.auto_site = True   # 자산현황에 없는 서버의 사이트 질문에 기본값(Enter)으로 답함
+        self._auto_at = -1
     def raw(self):
         return self.t.raw.decode('utf-8', 'replace')
     def plain(self):
@@ -87,6 +89,8 @@ class S(object):
             if i >= 0:
                 self.pos = i + len(s)
                 return p
+            if self.auto_site and self._auto_site(p, s):
+                continue
             if time.time() > end:
                 break
             if not self.t.pump(0.05):
@@ -96,6 +100,22 @@ class S(object):
                     return p
                 break
         raise AssertionError('화면에서 기다린 내용이 없음: %r\n%s' % (s, self.plain()[-2500:]))
+    def _auto_site(self, p, want):
+        """기다리는 글자가 아닌 '자산현황에 없는 서버' 사이트 질문이 화면 끝에 있으면 기본값으로 답한다."""
+        if len(p) <= self._auto_at or want in p[self.pos:]:
+            return False
+        tail = p[max(self.pos, self._auto_at):]
+        if '자산현황에 없는 서버' not in tail:
+            return False
+        if re.search(u'사이트 선택 \\(번호, Enter=[^)]*\\): $', p):
+            ans = ''
+        elif p.endswith(u'2) 서버마다 고르기\n선택 (1 또는 2): '):
+            ans = '1'
+        else:
+            return False
+        self._auto_at = len(p)
+        self.send(ans)
+        return True
     def send(self, s):
         self.t.send(s + '\n')
     def key(self, s):
@@ -476,7 +496,7 @@ def colors():
     targets(['svr001', 'zz1'])
     s = apply_run(name='colors_nn', restart='N', move='N', e={'NO_COLOR': ''})
     rc = s.finish(); raw = s.raw(); p = s.plain()
-    ye = esc_in(raw, r'기본 사이트')
+    ye = esc_in(raw, r'기본 사이트|이번에 고른 사이트')
     warn = esc_in(raw, r'마운트 WARN')
     check(any(c == '33' and 'zz1' in l for c, l in ye) and len(warn) >= 1 and all(c == '33' for c, l in warn),
           'M-04 색: 기본 사이트 적용 노드와 마운트 WARN 은 노란색', '%s\n%s' % (ye, warn))
@@ -525,6 +545,37 @@ def flow_move():
     rc3 = s2.finish(); p3 = s2.plain()
     check(rc3 == 0 and '마운트 OK' in p3 and re.search(r'svr001 +OK', p3) and '모두 OK' in p3,
           'M-06 안내된 -check 를 그대로 실행하면 이동 후 마운트가 같아 OK', p3[-1200:])
+
+@test
+def unknown_sites():
+    """자산현황에 없는 서버: 실행 초반에 사이트를 고르고(이번 실행만), 잘못된 입력은 다시 묻고, assets.txt 는 그대로"""
+    reset_fixtures(hosts=('svr001', 'zz1', 'zz2'))
+    targets(['svr001', 'zz1', 'zz2'])
+    s = ldap(name='unknown_sites'); s.auto_site = False
+    s.expect(Q_INFRA); s.send('1')
+    s.expect('자산현황에 없는 서버 2대: zz1, zz2')
+    s.expect('선택 (1 또는 2): '); s.send('3'); s.expect('1 또는 2 를 입력'); s.expect('선택 (1 또는 2): '); s.send('2')
+    s.expect('[1/2] zz1 사이트 선택 (번호, Enter=HPC): '); s.send('9'); s.expect('사이의 번호를 입력')
+    s.expect('(번호, Enter=HPC): '); s.send('2')
+    s.expect('[2/2] zz2 사이트 선택 (번호, Enter=HPC): '); s.send('')
+    s.expect(Q_RESTART); s.send('N'); s.expect(Q_MOVE); s.send('N'); s.expect(Q_APPLY); s.send('y')
+    rc = s.finish(); p = s.plain()
+    check(rc == 0 and 'n3-dsrb:/appl_dsrb' in fx('zz1', 'etc/auto.appl') and 'n3-hpc:/appl_hpc' in fx('zz2', 'etc/auto.appl')
+          and 'n3-mr:/appl_mr' in fx('svr001', 'etc/auto.appl'),
+          '자산현황에 없는 서버마다 고른 사이트(zz1=DSR-B, 기본값 Enter zz2=HPC)로 적용, 등록된 서버는 자산현황 그대로', 'rc=%s\n%s' % (rc, p[-2000:]))
+    check('자산현황에 없어 이번에 고른 사이트: zz1=DSR-B, zz2=HPC' in logtxt(), 'LOG 에 이번에 고른 사이트가 남음')
+    check(rd(os.path.join(L, 'conf', 'assets.txt')) == ASSETS and tmp_left() == [], 'assets.txt 는 바뀌지 않고 임시 파일이 남지 않음', tmp_left())
+    # 모두 같은 사이트
+    reset_fixtures(hosts=('zz1', 'zz2'))
+    targets(['zz1', 'zz2'])
+    s = ldap(name='unknown_sites_all'); s.auto_site = False
+    s.expect(Q_INFRA); s.send('1')
+    s.expect('선택 (1 또는 2): '); s.send('1')
+    s.expect('모두 적용할 사이트 선택 (번호, Enter=HPC): '); s.send('1')
+    s.expect(Q_RESTART); s.send('N'); s.expect(Q_MOVE); s.send('N'); s.expect(Q_APPLY); s.send('N')
+    rc = s.finish(); p = s.plain()
+    check(rc == 0 and 'zz1=MR, zz2=MR' in p and 'n3-mr' not in fx('zz1', 'etc/auto.appl'),
+          '모두 같은 사이트를 고르면 요약에 보이고, 적용 N 이면 노드는 그대로', 'rc=%s\n%s' % (rc, p[-2000:]))
 
 @test
 def flow_nn_and_noop():
@@ -679,7 +730,7 @@ def check_mode():
     sig0 = fxsig(['svr001', 'svr002', 'zz1'])
     s = ldap(['-check'], name='check_ok'); s.expect(Q_INFRA); s.send('1'); s.expect('선택 (1 또는 2): '); s.send('1')
     rc = s.finish(); p = s.plain()
-    check(rc == 0 and '모두 OK' in p and fxsig(['svr001', 'svr002', 'zz1']) == sig0  and re.search(r'zz1 +OK .*기본 사이트 HPC', p) and any(c == '33' for c, l in esc_in(s.raw(), 'zz1')),
+    check(rc == 0 and '모두 OK' in p and fxsig(['svr001', 'svr002', 'zz1']) == sig0  and re.search(r'zz1 +OK .*(기본 사이트|이번에 고른 사이트) HPC', p) and any(c == '33' for c, l in esc_in(s.raw(), 'zz1')),
           '-check: 모두 OK 면 종료 코드 0, 노드는 바뀌지 않음, 기본 사이트 노드는 노란색', 'rc=%s\n%s' % (rc, p[-1500:]))
     # 설정 파일 하나가 다르면 FAIL (파일명 표시, 비밀번호 표시 없음)
     with open(FB + '/svr002/etc/chrony.conf', 'a') as f:
@@ -867,8 +918,9 @@ def tui_to_review(t, uid, pw, order=u'uri1,uri2,uri3'):
     t.wait(u'[6/7]'); t.send(ENTER)
     t.wait(u'[7/7]')
 
-def manual_choice(s, n_infras=2):
-    s.expect(Q_INFRA); s.send(str(n_infras + 1))
+def manual_choice(s, n_infras=2, offset=1):
+    # N+1: 설정 추가(full), N+2: 일회성 적용(once), N+3: CCC 설정 추가(ccc)
+    s.expect(Q_INFRA); s.send(str(n_infras + offset))
 
 @test
 def manual_save_then_apply():
@@ -952,10 +1004,9 @@ def manual_bad_result():
     cases = [('0', 'once', '종료 코드 0, status=\'once\''), ('10', 'saved', '종료 코드 10, status=\'saved\''), ('7', 'saved', '종료 코드 7')]
     good = True
     for rc_, st, want in cases:
-        wr(fake, '#!/bin/bash\nout=""\nwhile [ $# -gt 0 ]; do [ "$1" = -manual-out ] && out="$2"; shift; done\n'
-           'printf "status=%s\\ninfra=zz\\nconfig=/nonexistent\\n" > "$out"\nexit ' + rc_ + '\n' % st if False else
+        wr(fake,
            '#!/bin/bash\nif [ "$1" = -h ]; then "$REAL_ENGINE" -h; exit; fi\nout=""\nwhile [ $# -gt 0 ]; do [ "$1" = -manual-out ] && out="$2"; shift; done\n'
-           'printf "status=' + st + '\\ninfra=zz\\nconfig=/nonexistent\\n" > "$out"\nexit ' + rc_ + '\n', 0o755)
+           'printf "status=' + st + '\\ninfra=zz\\nconfig=/nonexistent\\nkind=full\\n" > "$out"\nexit ' + rc_ + '\n', 0o755)
         n = len(gossh_calls())
         s = ldap(e={'LDAPC_ENGINE': fake}); manual_choice(s)
         rc = s.finish(); p = s.plain()
@@ -967,6 +1018,99 @@ def manual_bad_result():
     wr(fake, '#!/bin/bash\nif [ "$1" = -h ]; then "$REAL_ENGINE" -h; exit; fi\nexit 0\n', 0o755)
     s = ldap(e={'LDAPC_ENGINE': fake}); manual_choice(s); rc = s.finish()
     check(rc == 1 and '믿을 수 없어 중단' in s.plain(), '수동 입력 결과 파일이 없으면 중단')
+
+@test
+def ccc_apply():
+    """CCC 인프라 선택 -> 번호 입력(형식 검사, 선행 0 유지) -> mv_appl 질문 없음 -> 요약 -> 적용(auto.appl 이동, auto.master 정리, 멱등) + 일반 인프라 auto.master 추가"""
+    Q_CCC = 'CCC 번호(1~3자리 숫자)를 입력하십시오 (예: 12 -> ccc12_search): '
+    ccc_block = u'''
+infra.ccc1.kind   = ccc
+infra.ccc1.dns    = 10.90.1.1, 10.90.1.2
+infra.ccc1.ntp    = 10.90.2.1
+infra.ccc1.uri1   = ldap://10.90.0.1/
+infra.ccc1.uri2   = ldap://10.90.0.2/
+infra.ccc1.uri3   = NONE
+infra.ccc1.binddn = uid=ccc{N}_search,ou=user,ou=system,dc=example,dc=com
+infra.ccc1.bindpw = %(pw)s_{N}
+infra.ccc1.default_site = MR
+''' % {'pw': FAKE_BINDPW}
+    conf = os.path.join(L, 'conf', 'ldap_config.conf')
+    orig_master = '# auto.master\n/misc /etc/auto.misc\n# /- /etc/auto.appl\n/- /etc/auto.appl\n'
+    try:
+        wr(conf, CONF + ccc_block, 0o600)
+        reset_fixtures()
+        for h in ('svr001', 'svr002'):
+            wr(os.path.join(FB, h, 'etc', 'auto.master'), orig_master)
+        targets(['svr001', 'svr002'])
+        sig0 = fxsig(['svr001', 'svr002'])
+
+        # 1) 목록에서 CCC 선택 -> 잘못된 번호 재입력 -> 007 -> 재시작 N(mv_appl 질문 없음) -> 요약 확인 -> 취소
+        s = ldap(name='ccc_summary')
+        s.expect('  1) ccc1 (CCC)')
+        s.expect(Q_INFRA); s.send('1')
+        s.expect(Q_CCC); s.send('abc')
+        s.expect('1~3자리 숫자만 입력하십시오')
+        s.expect(Q_CCC); s.send('1234')
+        s.expect('1~3자리 숫자만 입력하십시오')
+        s.expect(Q_CCC); s.send('007')
+        s.expect(Q_RESTART); s.send('N')
+        s.expect(Q_APPLY); s.send('N')
+        rc = s.finish(); p = s.plain()
+        check(rc == 0 and 'ccc1 (CCC)' in p and '007 (binddn 계정: ccc007_search)' in p
+              and Q_MOVE not in p and FAKE_BINDPW not in p and fxsig(['svr001', 'svr002']) == sig0,
+              'CCC: 잘못된 번호 재입력, 007 선행 0 유지, 재시작 N 에서 mv_appl 질문 없음, 요약 표시, 비밀번호 미노출, 취소 시 노드 불변',
+              'rc=%s\n%s' % (rc, p[-1500:]))
+
+        # 2) CCC 실제 적용(번호 12, 재시작 Y) -> auto.appl 백업 이동, auto.master 정리, LDAP/DNS/NTP 반영
+        s = ldap(name='ccc_apply_y')
+        s.expect(Q_INFRA); s.send('1')
+        s.expect(Q_CCC); s.send('12')
+        s.expect(Q_RESTART); s.send('Y')
+        s.expect(Q_APPLY); s.send('y')
+        rc = s.finish(); p = s.plain()
+        appl_baks = glob.glob(FB + '/svr001/etc/auto.appl.bak.*')
+        master_baks = glob.glob(FB + '/svr001/etc/auto.master.bak.*')
+        got_master = fx('svr001', 'etc/auto.master')
+        got_ldap1 = fx('svr001', 'etc/openldap/ldap.conf')
+        got_ldap2 = fx('svr002', 'etc/openldap/ldap.conf')
+        check(rc == 0 and '12 (binddn 계정: ccc12_search)' in p
+              and not os.path.exists(FB + '/svr001/etc/auto.appl') and len(appl_baks) == 1
+              and len(master_baks) == 1 and got_master == '# auto.master\n/misc /etc/auto.misc\n# /- /etc/auto.appl\n'
+              and 'uid=ccc12_search,ou=user,ou=system,dc=example,dc=com' in got_ldap1
+              and (FAKE_BINDPW + '_12') in got_ldap1
+              and 'URI ldap://10.90.0.2/ ldap://10.90.0.1/' in got_ldap1
+              and 'URI ldap://10.90.0.2/ ldap://10.90.0.1/' in got_ldap2
+              and FAKE_BINDPW not in p and FAKE_BINDPW not in logtxt(),
+              'CCC 적용: /etc/auto.appl 백업 이동, /etc/auto.master 정리, 공통 site URI 순서 및 binddn/bindpw 치환 적용',
+              'rc=%s baks=%s/%s master=%r\n%s' % (rc, appl_baks, master_baks, got_master, p[-1500:]))
+
+        # 3) 같은 번호로 2차 적용 -> 멱등(변경 없음 2대, 추가 백업 없음)
+        s = ldap(name='ccc_apply_again')
+        s.expect(Q_INFRA); s.send('1')
+        s.expect(Q_CCC); s.send('12')
+        s.expect(Q_RESTART); s.send('Y')
+        s.expect(Q_APPLY); s.send('y')
+        rc = s.finish(); p = s.plain()
+        check(rc == 0 and '변경 없음 2대' in p
+              and len(glob.glob(FB + '/svr001/etc/auto.appl.bak.*')) == 1
+              and len(glob.glob(FB + '/svr001/etc/auto.master.bak.*')) == 1,
+              'CCC 2차 적용: 멱등(변경 없음 2대, 추가 백업 없음)', 'rc=%s\n%s' % (rc, p[-1200:]))
+    finally:
+        wr(conf, CONF, 0o600)
+
+    # 4) 일반 인프라 적용: /etc/auto.master 에 활성 /etc/auto.appl 줄이 없으면 백업 후 "/- /etc/auto.appl" 추가, 2차 실행은 멱등
+    reset_fixtures()
+    targets(['svr001'])
+    no_appl_master = '/misc /etc/auto.misc\n# /- /etc/auto.appl\n'
+    wr(os.path.join(FB, 'svr001', 'etc', 'auto.master'), no_appl_master)
+    s = apply_run(infra='n3', restart='Y', name='normal_automaster_1'); rc = s.finish()
+    got_m = fx('svr001', 'etc/auto.master')
+    mbaks = glob.glob(FB + '/svr001/etc/auto.master.bak.*')
+    check(rc == 0 and got_m == no_appl_master + '/- /etc/auto.appl\n' and len(mbaks) == 1,
+          '일반 인프라: /etc/auto.master 에 "/- /etc/auto.appl" 추가 및 백업', 'rc=%s m=%r baks=%s' % (rc, got_m, mbaks))
+    s = apply_run(infra='n3', restart='Y', name='normal_automaster_2'); rc = s.finish(); p = s.plain()
+    check(rc == 0 and '변경 없음 1대' in p and fx('svr001', 'etc/auto.master') == no_appl_master + '/- /etc/auto.appl\n',
+          '일반 인프라 2차 적용: /etc/auto.master 중복 추가 없이 멱등', 'rc=%s\n%s' % (rc, p[-1000:]))
 
 ###############################################################################
 # 신호 (Ctrl+C, kill)
@@ -1136,7 +1280,7 @@ def link_colors():
     ip_targets(['svr001 10.1.10.5', 'zz1 10.1.10.6']); ipmap([('svr001', 'OK'), ('zz1', 'OK')])
     s = ip_flow_to_link(name='link_color', e={'NO_COLOR': ''})
     ldap_part(s); rc = s.finish(); raw = s.raw()
-    ye = esc_in(raw, r'기본 사이트')
+    ye = esc_in(raw, r'기본 사이트|이번에 고른 사이트')
     check(rc == 0 and any(c == '33' and 'zz1' in l for c, l in ye), '연계 실행에서도 기본 사이트 노드가 노란색으로 나옴', str(ye))
     reset_fixtures(infra='nv')
     s = ip_flow_to_link(name='link_nocolor', e={'NO_COLOR': '1'}); ldap_part(s); s.finish()

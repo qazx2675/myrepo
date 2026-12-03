@@ -1,5 +1,13 @@
 # CHANGELOG — ldap_check
 
+## CCC 인프라 검사와 LDAP_ASSETS 환경변수
+
+- CCC 전용 인프라(`infra.<이름>.kind = ccc`) 검사 추가(기대값 지정 모드와 단독 실행 모두):
+  - 단독 실행 시 사이트는 자산현황(`LDAP_ASSETS` 환경변수, 기본값은 스크립트와 같은 디렉터리의 `assets.txt`, `ev01~ev03` BM 조회 포함) -> `infra.<이름>.default_site` -> 공통 `default_site` -> 공통 `site.<사이트>.uri_order` 의 URI 순서 일치 순으로 판별.
+  - `auto.appl` 은 없어야 정상(남아 있으면 FAIL), `auto.master` 에 `/etc/auto.appl` 줄이 남으면 FAIL. 기대값 지정 모드에서 `/appl` 마운트 확인(`df`)은 생략.
+  - `binddn` 양식과 1~3자리 번호(`{N}`)를 확인하고, `bindpw` 는 같은 번호를 넣은 값과 비교(비밀번호 값은 출력하지 않음).
+  - 단독 실행 출력: 정상은 `INFO<TAB>LDAP<TAB><infra><TAB><site><TAB>CCC 번호 <N>`, 실패는 `FAIL<TAB>LDAP<TAB><infra><TAB><사유>`.
+
 ## storage 가 같은 사이트 판별
 
 - 한 인프라 안에서 storage 가 같은 사이트가 여럿이면 auto.appl 의 mountpoint 가 맞는 사이트, 그다음 ldap.conf 의 URI 순서가 맞는 사이트를 고름. 예전에는 첫 사이트를 골랐음.

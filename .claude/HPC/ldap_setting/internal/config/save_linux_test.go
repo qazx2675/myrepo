@@ -489,3 +489,83 @@ func TestFirstInfra(t *testing.T) {
 	}
 	checkShell(t, p, d, old)
 }
+
+// CCC 인프라도 Save / WriteOnce 로 저장하고 다시 읽었을 때 왕복이 같아야 합니다.
+func TestSaveCCC(t *testing.T) {
+	p, old := newConf(t, saveConf)
+	d := Draft{
+		Infra: Infra{
+			Name:        "ccc1",
+			Kind:        KindCCC,
+			DNS:         []string{"10.10.3.10", "10.10.3.11"},
+			NTP:         []string{"10.20.3.10"},
+			URI:         map[string]string{"uri1": "ldap://10.10.3.20/", "uri2": "ldap://10.10.3.21/", "uri3": "NONE"},
+			BindDN:      "uid=ccc{N}_search,ou=user,ou=system,dc=example,dc=com",
+			BindPW:      "21_Ccc{N}",
+			DefaultSite: "MR",
+			VIPs: []VIP{
+				{Name: "vip1", Net: netip.MustParsePrefix("10.3.10.0/24"), DNS: []string{"10.3.1.1"}, NTP: []string{"10.3.2.1"}},
+			},
+			Templates: old.TemplatesFor("", "ccc1"),
+		},
+		Common: map[string][]string{
+			"MR":  {"uri1", "uri2", "uri3"},
+			"HPC": {"uri2", "uri1", "uri3"},
+		},
+	}
+	if _, warn, err := d.Save(p); err != nil || warn != "" {
+		t.Fatalf("CCC Save 실패: %v %s", err, warn)
+	}
+	checkShell(t, p, d, old)
+
+	nc, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.compare(nc); err != nil {
+		t.Fatal(err)
+	}
+	orig := nc.Infras["ccc1"]
+	if !orig.IsCCC() || orig.BindDN != d.Infra.BindDN || orig.BindPW != d.Infra.BindPW {
+		t.Fatalf("다시 읽은 CCC 값이 다릅니다: %+v", orig)
+	}
+
+	// 읽은 CCC 인프라를 다시 저장해도 왕복이 같아야 합니다.
+	d2 := Draft{Infra: orig}
+	d2.Infra.Name = "ccc2"
+	d2.Infra.BindPW = "21_Ccc{N}_v2"
+	if _, warn, err := d2.Save(p); err != nil || warn != "" {
+		t.Fatalf("CCC 재저장 실패: %v %s", err, warn)
+	}
+	nc2, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d2.compare(nc2); err != nil {
+		t.Fatal(err)
+	}
+
+	// 기존 CCC 인프라가 있는 상태에서 다른 인프라가 새 공통 순서를 추가해도 저장할 수 있어야 합니다.
+	d3 := saveDraft(nc2, "new1")
+	d3.Infra.Sites["HPC"] = Site{Name: "HPC", URIOrder: []string{"uri2", "uri1", "uri3"}, Storage: "stor-hpc", Mountpoint: "/appl_hpc"}
+	d3.Common = map[string][]string{"X9": {"uri1", "uri2"}}
+	if _, warn, err := d3.Save(p); err != nil || warn != "" {
+		t.Fatalf("CCC 공존 상태에서 새 공통 순서 저장 실패: %v %s", err, warn)
+	}
+
+	// WriteOnce 도 CCC 인프라를 쓸 수 있어야 합니다.
+	out := filepath.Join(t.TempDir(), "once_ccc")
+	d4 := Draft{Infra: orig}
+	d4.Infra.Name = "manual_ccc"
+	d4.Infra.Sites = nil
+	if err := d4.WriteOnce(p, out); err != nil {
+		t.Fatalf("CCC WriteOnce 실패: %v", err)
+	}
+	onceCfg, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !onceCfg.Infras["manual_ccc"].IsCCC() {
+		t.Errorf("WriteOnce 의 kind 가 유지되지 않았습니다: %+v", onceCfg.Infras["manual_ccc"])
+	}
+}

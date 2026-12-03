@@ -132,7 +132,7 @@ class Run(object):
         self.no_leak()
         if status:
             res = dict(l.split('=', 1) for l in read(self.res).decode('utf-8').splitlines())
-            check(sorted(res) == ['config', 'infra', 'status'], u'결과 파일 형식', str(res))
+            check(sorted(res) == ['config', 'infra', 'kind', 'status'], u'결과 파일 형식', str(res))
             check(res['status'] == status, u'결과 %s' % res, err)
             check(os.stat(self.res).st_mode & 0o777 == 0o600, u'결과 파일 권한')
             return res
@@ -888,12 +888,12 @@ def paste_and_keys():
     for s in (u'\x1b[200~a\r%s\r\x1b[201~' % evil, u'\x1b[200~a\x03b\x1b[201~', u'\x1b[200~a\tb\x1b[201~'):
         t.send(s)
         t.wait(u'붙여넣기를 입력하지 않았습니다')
-        check(u'ldap://[              ]' in t.text(), u'붙여넣은 내용이 들어감', t.text())
+        check(u'ldap://[MR URI 입력   ]' in t.text(), u'붙여넣은 내용이 들어감', t.text())
         t.send(DOWN + UP)
         t.wait(u'붙여넣기를 입력하지 않았습니다', gone=True)
     t.send(u'a\r%s\r' % evil)                        # 표시 없는 여러 줄 붙여넣기
     t.wait(u'여러 줄이나 제어문자가 함께')
-    check(u'ldap://[              ]' in t.text(), u'여러 줄이 들어감', t.text())
+    check(u'ldap://[MR URI 입력   ]' in t.text(), u'여러 줄이 들어감', t.text())
     t.send(u'\x1b[200~10.0')                         # 나뉘어 도착한 붙여넣기
     t.pump(0.1)
     t.send(u'.0.11\x1b[20')
@@ -969,6 +969,8 @@ def interface():
     refused(['-manual-input', '-config', conf, '-manual-out', os.path.join(d2, 'r')], u'이미 있는 파일')
     refused(['-manual-input', '-config', conf], u'-manual-out')
     refused(['-manual-out', res], u'-manual-input')
+    refused(['-manual-kind', 'once'], u'-manual-input')
+    refused(['-manual-input', '-config', conf, '-manual-out', res, '-manual-kind', 'bad'], u'-manual-kind')
     refused(['-manual-input', '-manual-out', res, '-config', conf, '-dry-run'], u'-dry-run')
 
     # 설정에 문제가 있으면 화면을 띄우기 전에 이유를 알리고 멈춘다.

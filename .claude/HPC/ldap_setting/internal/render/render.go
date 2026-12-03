@@ -77,6 +77,9 @@ func ApplyScriptMode(in config.Infra, s4 config.S4Rule, site string, noRestart b
 	if restart && (mode != ApplInplace || noRestart) {
 		return "", fmt.Errorf("재시작은 auto.appl 을 /etc 에 바로 적용할 때(inplace)만 할 수 있습니다")
 	}
+	if in.IsCCC() && mode == ApplMove {
+		return "", fmt.Errorf("CCC 인프라는 /appl 을 쓰지 않아 auto.appl 이동 방식(move)을 쓸 수 없습니다")
+	}
 	st, ok := in.Sites[site]
 	if !ok {
 		return "", fmt.Errorf("인프라 %q 에 사이트 %q 가 정의되어 있지 않습니다", in.Name, site)
@@ -105,6 +108,7 @@ func ApplyScriptMode(in config.Infra, s4 config.S4Rule, site string, noRestart b
 
 	writeVar(&b, "INFRA", in.Name)
 	writeVar(&b, "SITE", site)
+	writeVar(&b, "IS_CCC", boolVar(in.IsCCC()))
 	writeVar(&b, "URI_LINE", strings.Join(uris, " "))
 	writeVar(&b, "BINDDN", in.BindDN)
 	writeVar(&b, "BINDPW", in.BindPW)
