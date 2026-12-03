@@ -685,7 +685,7 @@ fi
 #
 #   DNS/NTP 나 LDAP 값을 여러 인프라가 같이 쓰더라도, 세 가지가 모두 맞는 인프라만 고릅니다.
 #   세 가지가 한 인프라에서 모두 맞지 않으면(인프라가 섞인 노드) 판별하지 않고 FAIL 입니다.
-#   사이트는 그 인프라 안에서 auto.appl 의 storage 로 정합니다.
+#   사이트는 그 인프라 안에서 auto.appl 의 storage 로 정합니다(같은 storage 의 사이트가 여럿이면 mountpoint, URI 순서 순으로 맞는 쪽).
 ###############################################################################
 
 # ldap_matches <인프라> : ldap.conf 의 URI 집합 + binddn + bindpw 가 그 인프라 값과 같은가
@@ -711,6 +711,19 @@ site_order()
     o="$(conf_list "infra.$1.site.$2.uri_order")"
     [ -n "$o" ] || o="$(conf_list "site.$2.uri_order")"
     printf '%s\n' "$o"
+}
+
+# site_uri_line <인프라> <사이트> : 그 사이트의 기대 ldap.conf uri 줄 (NONE 은 건너뜀)
+site_uri_line()
+{
+    local k v line=""
+    for k in $(site_order "$1" "$2"); do
+        v="$(conf_get "infra.$1.$k")"
+        [ -z "$v" ] && continue
+        [ "$v" = "NONE" ] && continue
+        line="$line${line:+ }$v"
+    done
+    printf '%s\n' "$line"
 }
 
 # dnsntp_matches <인프라> : 노드의 DNS 와 NTP 가 같은 묶음(인프라 기본값 또는 VIP 대역 하나)의 값과 모두 같은가.
@@ -747,14 +760,23 @@ if [ "$ONE_STORAGE" = "1" ]; then
     for i in $INFRAS; do
         dnsntp_matches "$i" || continue
         ldap_matches "$i" || continue
+        # storage 가 같은 사이트가 여럿이면 mountpoint 가 맞는 사이트, 그다음 URI 순서까지 맞는 사이트를 고릅니다.
+        best="" best_score=-1
         for s in $(site_names "$i"); do
-            if [ "$(conf_get "infra.$i.site.$s.storage")" = "$ACTUAL_STORAGE" ]; then
-                INFRA="$i"
-                SITE="$s"
-                SET="$DNSNTP_SET"
-                break
+            [ "$(conf_get "infra.$i.site.$s.storage")" = "$ACTUAL_STORAGE" ] || continue
+            score=0
+            [ "$(conf_get "infra.$i.site.$s.mountpoint")" = "$ACTUAL_MOUNT" ] && score=$((score + 2))
+            [ "$(site_uri_line "$i" "$s")" = "$ACTUAL_URI_LINE" ] && score=$((score + 1))
+            if [ "$score" -gt "$best_score" ]; then
+                best="$s"
+                best_score=$score
             fi
         done
+        if [ -n "$best" ]; then
+            INFRA="$i"
+            SITE="$best"
+            SET="$DNSNTP_SET"
+        fi
         [ -n "$INFRA" ] && break
     done
 fi

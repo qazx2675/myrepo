@@ -25,5 +25,5 @@ chmod +x scripts/*.sh
 echo
 echo '완료. 다음으로 진행하십시오:'
 echo '  1) conf/ldap_config.conf.sample 을 conf/ldap_config.conf 로 복사해 실제 값으로 채우기'
-echo '  2) conf/assets.txt 에 "hostname<TAB>site" 목록 채우기'
+echo '  2) conf/assets.txt 에 "hostname site" 목록 채우기 (탭 또는 공백)'
 echo '  3) ./scripts/deploy_ldap.sh -infra <인프라명> -dry-run'

@@ -1,6 +1,6 @@
 // Package asset 는 자산현황 텍스트 파일을 읽습니다.
 //
-// 형식: 한 줄에 "hostname<TAB>site" 하나씩.
+// 형식: 한 줄에 "hostname site" 하나씩. 구분자는 탭이든 공백이든(여러 개도) 됩니다.
 //
 //	svr001	a1
 //	svr002	a3
@@ -52,17 +52,14 @@ func Load(path string) ([]Entry, error) {
 			continue
 		}
 
-		host, site, ok := strings.Cut(s, "\t")
-		if !ok {
-			return nil, fmt.Errorf("%s:%d: 탭(\\t) 구분자가 없습니다 — 스페이스는 구분자로 인정하지 않습니다.\n"+
+		// 탭과 공백을 모두 구분자로 봅니다(섞여 있거나 여러 개여도 됨).
+		cols := strings.Fields(s)
+		if len(cols) != 2 {
+			return nil, fmt.Errorf("%s:%d: \"hostname site\" 두 칸이어야 합니다(지금 %d칸). 구분자는 탭 또는 공백입니다.\n"+
 				"  내용(스페이스=·, 탭=→로 표시): %s",
-				path, line, visualizeWhitespace(s))
+				path, line, len(cols), visualizeWhitespace(s))
 		}
-		host = strings.TrimSpace(host)
-		site = strings.TrimSpace(site)
-		if host == "" || site == "" {
-			return nil, fmt.Errorf("%s:%d: hostname 또는 site 가 비어 있습니다: %q", path, line, s)
-		}
+		host, site := cols[0], cols[1]
 		// 같은 호스트가 여러 줄 있으면 마지막 줄을 최신 정보로 봅니다.
 		// 자산현황은 사람이 이어 붙여 쓰는 파일이라, 나중에 적은 줄이 옳습니다.
 		// (예전에는 중복을 오류로 막았지만, 그러면 갱신된 자산현황을 못 쓰게 됩니다.)
@@ -193,8 +190,8 @@ func ipLabel(ip string) string {
 	return ip
 }
 
-// visualizeWhitespace 는 스페이스와 탭을 눈에 보이는 기호로 바꿔, 사용자가
-// "탭인 줄 알았는데 사실 스페이스였다" 를 에러 메시지만 보고 바로 알 수 있게 합니다.
+// visualizeWhitespace 는 스페이스와 탭을 눈에 보이는 기호로 바꿔, 칸 수가 틀린 줄을
+// 에러 메시지만 보고 바로 알 수 있게 합니다.
 func visualizeWhitespace(s string) string {
 	return strings.NewReplacer(" ", "·", "\t", "→").Replace(s)
 }

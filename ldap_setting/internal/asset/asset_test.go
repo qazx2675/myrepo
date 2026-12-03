@@ -27,15 +27,33 @@ func TestLoadTabSeparated(t *testing.T) {
 	}
 }
 
-// 구분자가 탭이므로 공백으로만 나뉜 줄은 오류여야 합니다.
-func TestSpaceSeparatedRejected(t *testing.T) {
-	_, err := Load(write(t, "svr001 a1\n"))
-	if err == nil {
-		t.Fatal("공백 구분인데 통과했습니다")
+// 구분자는 탭이든 공백이든(섞이거나 여러 개여도) 같게 읽어야 합니다.
+func TestSpaceOrTabSeparated(t *testing.T) {
+	e, err := Load(write(t, "svr001 a1\nsvr002\t a2\n  svr003   \t\ta3  \nsvr004\ta4\n"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// "탭인 줄 알았는데 사실 스페이스" 를 사용자가 에러 메시지만 보고 알 수 있어야 합니다.
-	if !strings.Contains(err.Error(), "svr001·a1") {
-		t.Fatalf("스페이스를 눈에 보이게 표시하지 않았습니다: %v", err)
+	want := []string{"svr001=a1", "svr002=a2", "svr003=a3", "svr004=a4"}
+	if len(e) != len(want) {
+		t.Fatalf("파싱 결과: %+v", e)
+	}
+	for i, w := range want {
+		if got := e[i].Host + "=" + e[i].Site; got != w {
+			t.Fatalf("%d 번째: %s, 기대 %s", i, got, w)
+		}
+	}
+}
+
+// 칸이 두 개가 아니면 오류이고, 공백과 탭을 눈에 보이게 표시해야 합니다.
+func TestWrongColumnCountRejected(t *testing.T) {
+	for _, body := range []string{"svr001\n", "svr001 a1 extra\n"} {
+		if _, err := Load(write(t, body)); err == nil {
+			t.Fatalf("칸 수가 틀렸는데 통과했습니다: %q", body)
+		}
+	}
+	_, err := Load(write(t, "svr001 a1\tx\n"))
+	if err == nil || !strings.Contains(err.Error(), "svr001·a1→x") {
+		t.Fatalf("공백과 탭을 눈에 보이게 표시하지 않았습니다: %v", err)
 	}
 }
 

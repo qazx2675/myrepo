@@ -6,12 +6,12 @@
 | `update.sh` | 실 배포본의 코드만 새 버전으로 갱신. `conf/ldap_config.conf`·`conf/assets.txt` 를 백업 후 복원해 보존 |
 | `test_all.sh` | 왕복 회귀 테스트. 적용 후 `../ldap_check/ldap_check.sh` 로 검사 |
 | `cmd/ldap-config-engine/main.go` | CLI 진입점. 플래그 파싱 → 자산 로드 → 사이트별 스크립트 생성 → gossh 호출 → 결과 집계 |
-| `internal/config/` | `ldap_config.conf`(평문 key=value) 파싱과 검증. storage 고유성·uri_order 참조 무결성을 여기서 잡음 |
+| `internal/config/` | `ldap_config.conf`(평문 key=value) 파싱과 검증. uri_order 참조 무결성을 여기서 잡음(storage 는 사이트끼리 같아도 됨) |
 | `internal/config/vip.go`, `cmd/ldap-config-engine/nodes.go` | VIP 대역 설정(`infra.<이름>.vip.*`) 파싱·검증, 노드 IP 확인(gossh `SSH_CONNECTION`)과 (사이트, 대역) 묶음, `NODE` 줄(README 3.1-a) |
 | `internal/tui/`, `cmd/ldap-config-engine/manual.go` | 수동 입력 7단계 화면(README 3.1-c). `keys.go` 키·붙여넣기 해석, `model.go` 상태와 검사, `view.go` 그리기, `width.go` 한글 폭, `screen.go` 화면 출력, `tty_linux.go` 터미널과 신호. `manual.go` 는 옵션, 결과 파일, 종료 코드 |
 | `internal/config/validate.go`, `draft.go`, `save_linux.go` | 입력값 검사, 새 인프라를 설정 내용에 더하고 다시 읽어 비교(`verifyFile`), 잠금·백업·교체 |
 | `test_tui.sh`, `test_tui.py`, `testdata/ptyterm.py` | 수동 입력 PTY 시험. `ptyterm.py` 는 출력으로 화면을 그려 비교하는 시험용 터미널 |
-| `internal/asset/` | 자산현황(`hostname<TAB>site`) 파싱 + `-host-file`(`hostname` 또는 `hostname 새IP`) 파싱(`LoadHostIPs`, `LoadHostList`). 자산현황은 site 판정의 유일한 근거, 호스트 목록은 그중 무엇을 고를지만 결정 |
+| `internal/asset/` | 자산현황(`hostname site`, 탭·공백 모두 구분자) 파싱 + `-host-file`(`hostname` 또는 `hostname 새IP`) 파싱(`LoadHostIPs`, `LoadHostList`). 자산현황은 site 판정의 유일한 근거, 호스트 목록은 그중 무엇을 고를지만 결정 |
 | `internal/render/render.go` | 사이트별 값을 bash 변수 헤더로 만들고 `lib_common.sh` + `apply_body.sh` 를 이어붙임. 되돌리기 스크립트(`RollbackScript`)도 여기서 조립 |
 | `internal/render/lib_common.sh` | apply·rollback 공용. 로그, 변경 추적, OS 판정, **서비스 재시작 표**. 이 표가 두 곳으로 갈라지면 반드시 어긋나므로 여기 한 곳에만 둡니다 |
 | `internal/render/restart_lib.sh`, `mv_appl_body.sh` | 서비스 재시작 방법(apply·rollback·mv_appl.sh 공용)과 노드에 만드는 `/root/mv_appl.sh` 의 본체 |
@@ -109,7 +109,7 @@
 
 ```mermaid
 flowchart TD
-    A["준비<br/>conf/ldap_config.conf · conf/assets.txt (hostname TAB site)"] --> B["1) deploy_ldap.sh -infra X -dry-run<br/>무엇이 바뀔지 확인 (파일 변경 없음)"]
+    A["준비<br/>conf/ldap_config.conf · conf/assets.txt (hostname site, 탭/공백)"] --> B["1) deploy_ldap.sh -infra X -dry-run<br/>무엇이 바뀔지 확인 (파일 변경 없음)"]
     B --> C["2) ldap-config-engine -host 소수노드<br/>로그인 · id · ls /appl 확인"]
     C --> D{"문제 없음?"}
     D -- 아니오 --> R["rollback (.bak.시각 복원) · 원인 수정"] --> B

@@ -49,6 +49,8 @@ type field struct {
 	note   string // 기준 인프라의 값을 이 양식에 옮길 수 없을 때의 안내
 	ack    bool   // note 를 확인하지 않은 선택 칸: 비워 두려면 Enter 를 한 번 더 눌러야 함
 	err    string
+	follow string // 비워 두면 자동으로 쓸 값의 안내(refresh 가 채움). 비어 있으면 따라갈 값이 없음
+	warn   string // 저장은 막지 않는 주의(refresh 가 채움)
 }
 
 func (f *field) value() string { return string(f.val) }
@@ -207,8 +209,8 @@ func dnsFields(what string) [3]field {
 func ntpFields(what string) [3]field {
 	var out [3]field
 	for i := range out {
-		out[i] = field{label: fmt.Sprintf("NTP %d", i+1), required: i == 0, check: config.CheckHost,
-			help: what + " NTP(시각 동기화) 서버의 IP 또는 호스트명입니다. " + helpList, example: fmt.Sprintf("10.0.2.%d 또는 ntp%d.example.com", i+1, i+1)}
+		out[i] = field{label: fmt.Sprintf("NTP %d", i+1), check: config.CheckHost,
+			help: what + " NTP(시각 동기화) 서버의 IP 또는 호스트명입니다. 모두 비우면 DNS 값을 그대로 씁니다. " + helpList, example: fmt.Sprintf("10.0.2.%d 또는 ntp%d.example.com", i+1, i+1)}
 	}
 	return out
 }
@@ -368,9 +370,9 @@ func (m *Model) addSite(name string) *siteForm {
 	f := &siteForm{
 		name:       field{label: "사이트 이름", required: true, check: config.CheckName, help: "자산현황(assets.txt)의 사이트 이름과 대소문자까지 같아야 합니다.", example: "MR, DSR-B, DSR-C, HPC 중 하나"},
 		common:     field{label: "공통 URI 순서", required: true, help: "이 사이트의 공통 순서가 비어 있습니다. 다른 인프라도 쓸 값으로 저장합니다. 위의 URI 순서와 따로 저장합니다.", example: exOrder},
-		storage:    field{label: "storage", required: true, check: config.CheckStorage, help: "/appl 을 제공하는 스토리지 이름입니다. 사이트마다 달라야 합니다.", example: "stor-" + strings.ToLower(exampleSite(name))},
-		mountpoint: field{label: "mountpoint", required: true, check: config.CheckMount, help: "/appl 에 연결할 스토리지의 경로입니다.", example: "/appl_mr"},
-		wappl:      field{label: "wappl_mount", check: config.CheckMount, help: "/wappl 에 연결할 스토리지의 경로입니다. /wappl 을 쓰지 않으면 비워 두십시오.", example: "/wappl_mr 또는 빈칸"},
+		storage:    field{label: "storage", required: true, check: config.CheckStorage, help: "/appl 을 제공하는 스토리지 이름입니다. 사이트마다 다르게 쓰는 것을 권합니다(같아도 저장은 됩니다).", example: "stor-" + strings.ToLower(exampleSite(name))},
+		mountpoint: field{label: "mountpoint", required: true, check: config.CheckMount, help: "/appl 에 연결할 스토리지의 경로입니다. 두 번째 사이트부터는 비우면 첫 사이트 값을 씁니다.", example: "/appl_mr"},
+		wappl:      field{label: "wappl_mount", check: config.CheckMount, help: "/wappl 에 연결할 스토리지의 경로입니다. /wappl 을 쓰지 않으면 비워 두십시오. 두 번째 사이트부터는 비우면 첫 사이트 값을 씁니다.", example: "/wappl_mr 또는 빈칸"},
 	}
 	f.order = field{label: "URI 순서", required: true, example: exOrder}
 	f.name.set(name)
@@ -422,6 +424,7 @@ type slot struct {
 
 // slots 는 지금 단계의 입력칸을 순서대로 돌려줍니다.
 func (m *Model) slots(step int) []slot {
+	m.refreshAuto()
 	var out []slot
 	add := func(g int, fs ...*field) {
 		for _, f := range fs {
@@ -522,9 +525,6 @@ func (m *Model) validateWith(step int, s slot) string {
 			if g != s.group && s.f == &me.name && o.name.value() == v {
 				return "다른 사이트와 이름이 같습니다"
 			}
-			if g != s.group && s.f == &me.storage && o.storage.value() == v {
-				return fmt.Sprintf("사이트 %s 의 storage 와 같습니다. 사이트마다 달라야 합니다", o.name.value())
-			}
 		}
 		if s.f == &me.order || s.f == &me.common {
 			return config.CheckOrder(config.ParseOrder(v), config.Infra{URI: m.uris()})
@@ -576,6 +576,68 @@ func (m *Model) siteNames() []string {
 	return out
 }
 
+// ntpOr 는 NTP 칸이 모두 비어 있으면 DNS 값을 그대로 돌려줍니다(대부분 DNS 와 NTP 서버가 같음).
+func ntpOr(dns, ntp []field) []string {
+	if v := values(ntp); len(v) > 0 {
+		return v
+	}
+	return values(dns)
+}
+
+// 첫 사이트 값을 따라갈 수 있는 칸입니다.
+const (
+	siteMount = iota
+	siteWappl
+)
+
+func (s *siteForm) pick(which int) *field {
+	if which == siteMount {
+		return &s.mountpoint
+	}
+	return &s.wappl
+}
+
+// siteValue 는 사이트 g 의 mountpoint 또는 wappl_mount 입니다. 두 번째 사이트부터는 비어 있으면 첫 사이트 값을 씁니다.
+func (m *Model) siteValue(g, which int) string {
+	if v := m.sites[g].pick(which).value(); v != "" || g == 0 {
+		return v
+	}
+	return m.sites[0].pick(which).value()
+}
+
+// refreshAuto 는 비워 두면 따라갈 값(follow), 저장을 막지 않는 주의(warn), 따라갈 값이 있어 필수가 아닌 칸을 다시 계산합니다.
+func (m *Model) refreshAuto() {
+	ntp := func(dns, ntp []field) {
+		ntp[0].follow = ""
+		if d := values(dns); len(d) > 0 {
+			ntp[0].follow = "NTP 를 모두 비우면 DNS 값을 그대로 씁니다: " + strings.Join(d, ", ")
+		}
+	}
+	ntp(m.net[:3], m.net[3:])
+	for _, v := range m.vips {
+		ntp(v.dns[:], v.ntp[:])
+	}
+	for g, s := range m.sites {
+		for _, which := range []int{siteMount, siteWappl} {
+			f := s.pick(which)
+			f.follow = ""
+			if g > 0 {
+				if v := m.sites[0].pick(which).value(); v != "" {
+					f.follow = fmt.Sprintf("비우면 첫 사이트 %s 의 값을 씁니다: %s", m.sites[0].name.value(), v)
+				}
+			}
+		}
+		s.mountpoint.required = s.mountpoint.follow == ""
+		s.storage.warn = ""
+		for h, o := range m.sites {
+			if h != g && s.storage.value() != "" && o.storage.value() == s.storage.value() {
+				s.storage.warn = fmt.Sprintf("사이트 %s 와 storage 가 같습니다. 저장은 되지만, 체크는 storage 가 같은 사이트를 mountpoint 와 URI 순서로 구분합니다", o.name.value())
+				break
+			}
+		}
+	}
+}
+
 func values(list []field) []string {
 	var out []string
 	for _, f := range list {
@@ -590,7 +652,7 @@ func values(list []field) []string {
 func (m *Model) Draft(name string) config.Draft {
 	d := config.Draft{
 		Infra: config.Infra{
-			Name: name, DNS: values(m.net[:3]), NTP: values(m.net[3:]), URI: m.uris(),
+			Name: name, DNS: values(m.net[:3]), NTP: ntpOr(m.net[:3], m.net[3:]), URI: m.uris(),
 			BindDN: "uid=" + m.ldap[3].value() + "," + m.cfg.BindDNSuffix, BindPW: m.ldap[4].value(),
 			Sites: map[string]config.Site{}, DefaultSite: m.defaultName,
 			Templates: m.cfg.TemplatesFor(m.baseName(), name),
@@ -600,12 +662,12 @@ func (m *Model) Draft(name string) config.Draft {
 	}
 	for _, v := range m.vips {
 		net, _ := config.ParseVIPNet(v.net.value())
-		d.Infra.VIPs = append(d.Infra.VIPs, config.VIP{Name: v.name.value(), Net: net, DNS: values(v.dns[:]), NTP: values(v.ntp[:])})
+		d.Infra.VIPs = append(d.Infra.VIPs, config.VIP{Name: v.name.value(), Net: net, DNS: values(v.dns[:]), NTP: ntpOr(v.dns[:], v.ntp[:])})
 	}
-	for _, s := range m.sites {
+	for g, s := range m.sites {
 		n, order := s.name.value(), config.ParseOrder(s.order.value())
 		d.Infra.Sites[n] = config.Site{Name: n, URIOrder: order, Storage: s.storage.value(),
-			Mountpoint: s.mountpoint.value(), WapplMount: s.wappl.value()}
+			Mountpoint: m.siteValue(g, siteMount), WapplMount: m.siteValue(g, siteWappl)}
 		common := m.commonOrder(n)
 		switch {
 		case s.own:

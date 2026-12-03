@@ -89,15 +89,12 @@ func TestURIListSkipsNONE(t *testing.T) {
 }
 
 // storage 는 사이트 판별 키라서 인프라 안에서 중복되면 안 됩니다.
-func TestDuplicateStorageRejected(t *testing.T) {
+// 사이트끼리 storage 가 같아도 읽어야 합니다(체크는 mountpoint 와 URI 순서로 구분).
+func TestDuplicateStorageAllowed(t *testing.T) {
 	body := strings.Replace(good, "infra.zxcv.site.a2.storage    = s2",
 		"infra.zxcv.site.a2.storage    = s1", 1)
-	_, err := Load(write(t, body))
-	if err == nil {
-		t.Fatal("중복 storage 인데 오류가 나지 않았습니다")
-	}
-	if !strings.Contains(err.Error(), "중복") {
-		t.Errorf("예상과 다른 오류: %v", err)
+	if _, err := Load(write(t, body)); err != nil {
+		t.Fatalf("storage 가 같다고 읽지 못했습니다: %v", err)
 	}
 }
 

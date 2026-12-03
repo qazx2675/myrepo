@@ -66,9 +66,13 @@ func parseCheck(n *node, lines []string, in config.Infra) checkResult {
 		case f[1] == "WHY" && len(f) == 4:
 			c.why = append(c.why, f[2]+": "+f[3])
 		case f[1] == "STORAGE":
-			for name, s := range in.Sites {
-				if s.Storage == f[2] && name != n.Site {
-					c.nodeSite = name
+			// storage 가 같은 사이트가 여럿일 수 있으므로, 노드의 사이트 storage 와 다를 때만 다른 사이트로 봅니다.
+			if in.Sites[n.Site].Storage != f[2] {
+				for _, name := range in.SiteNames() {
+					if in.Sites[name].Storage == f[2] {
+						c.nodeSite = name
+						break
+					}
 				}
 			}
 		case f[1] == "FILES" && len(f) == 4:

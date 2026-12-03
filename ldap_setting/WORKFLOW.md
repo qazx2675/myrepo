@@ -5,7 +5,7 @@
 
 ```mermaid
 flowchart TD
-    A["준비<br/>conf/ldap_config.conf · conf/assets.txt (hostname TAB site)"] --> B["1) deploy_ldap.sh -infra X -dry-run<br/>무엇이 바뀔지 확인 (파일 변경 없음)"]
+    A["준비<br/>conf/ldap_config.conf · conf/assets.txt (hostname site, 탭/공백)"] --> B["1) deploy_ldap.sh -infra X -dry-run<br/>무엇이 바뀔지 확인 (파일 변경 없음)"]
     B --> C["2) ldap-config-engine -host 소수노드<br/>로그인 · id · ls /appl 확인"]
     C --> D{"문제 없음?"}
     D -- 아니오 --> R["rollback (.bak.시각 복원) · 원인 수정"] --> B

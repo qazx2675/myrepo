@@ -1,5 +1,9 @@
 # CHANGELOG — ldap_check
 
+## storage 가 같은 사이트 판별
+
+- 한 인프라 안에서 storage 가 같은 사이트가 여럿이면 auto.appl 의 mountpoint 가 맞는 사이트, 그다음 ldap.conf 의 URI 순서가 맞는 사이트를 고름. 예전에는 첫 사이트를 골랐음.
+
 ## IP 연계 4단계 — 기대값 지정 모드와 /appl 마운트 확인
 
 - 엔진의 `-check` 가 쓰는 기대값 지정 모드(`LDAP_CHECK_EXPECT=1`): 인프라를 추측하지 않고, 설정 파일도 읽지 않음. 다른 파일 이름만 표시하고 설정값은 표시하지 않음. 단독 실행의 동작과 한 줄 출력은 그대로이고 df 를 실행하지 않음.
