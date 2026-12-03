@@ -612,11 +612,12 @@ const header = "hostname" + sep + "상태" + sep + "설정체크" + sep + "CPU�
 // hostResult 는 장비 한 대의 판정 결과(출력되는 문자열 그대로). 완료가 아니면 Check~OS 는 모두 "-".
 type hostResult struct {
 	Host, Status, Check, CPU, Stress, HT, OS string
-	VendorUnknown                            bool // CPU 벤더를 읽었는데 Intel/AMD 가 아님(-auto 가 CPU 테스트 없이 바로 포기). 정보가 없으면 false
+	VendorUnknown                            bool   // CPU 벤더를 읽었는데 Intel/AMD 가 아님(-auto 가 CPU 테스트 없이 바로 포기). 정보가 없으면 false
+	CheckNote                                string // 설정체크 비고(usb0 FAIL 을 무시했으면 "usb0 무시"). 출력할 때 장애 목록 사유 뒤에 붙인다
 }
 
 // formatRow 는 8열('|' 구분) 한 줄을 만든다. 완료가 아니면 3~7열은 모두 '-'.
-// check 는 설정체크 열 값(O/X/출력없음/-), note 는 비고(장애 목록의 사유, 없으면 빈칸).
+// check 는 설정체크 열 값(O/X/결과 없음 사유/-), note 는 비고(장애 목록의 사유, 없으면 빈칸).
 func formatRow(host, status, check string, h *hostInfo, note string) string {
 	r := hostResult{Host: host, Status: status, Check: "-", CPU: "-", Stress: "-", HT: "-", OS: "-"}
 	if status == stDone {
@@ -668,7 +669,54 @@ func parseErrorList(text string) map[string]string {
 // 설정체크 (config_check.sh -auto-check)
 // ---------------------------------------------------------------------------
 
-const noOutput = "출력없음"
+// 설정체크 결과 줄이 하나도 없을 때의 값. 예전에는 모두 "출력없음" 이었으나 원인이 보이도록 나눈다(모두 통과가 아니다).
+const (
+	ccOff     = "접속안됨"      // config_check 의 gossh 가 접속하지 못함(타임아웃·DNS 실패·취소: _res_off, _res_cancel)
+	ccRefused = "ssh거부"     // 22번 포트 거부 등(_res_refsed)
+	ccInstall = "OS설치중"     // ~/.profile 에 anaconda(_os_install)
+	ccNoSvr   = "svrauto없음" // 접속은 되나 /user/svrauto 없음(_nosvrauto)
+	ccNoPath  = "체크경로없음"    // "No such file or directory" 같은 셸 오류 줄만 남음(체크 스크립트 경로 미마운트)
+	noOutput  = "결과없음"      // 접속은 됐는데 결과 줄이 하나도 없음(위 어느 것도 아님)
+)
+
+// isNoResult 는 설정체크 값이 "결과 줄 없음" 계열인지(옛 상태 파일의 "출력없음" 포함).
+func isNoResult(v string) bool {
+	switch v {
+	case ccOff, ccRefused, ccInstall, ccNoSvr, ccNoPath, noOutput, "출력없음":
+		return true
+	}
+	return false
+}
+
+// countNoResult 는 값별 대수에서 "결과 줄 없음" 계열을 더한다.
+func countNoResult(cnt map[string]int) int {
+	n := 0
+	for v, c := range cnt {
+		if isNoResult(v) {
+			n += c
+		}
+	}
+	return n
+}
+
+// ccGone 은 config_check 의 gossh 결과 파일 접미사별 "결과 줄 없음" 사유(앞쪽이 우선).
+var ccGone = []struct{ suffix, val string }{
+	{"_res_off", ccOff}, {"_res_cancel", ccOff}, {"_res_refsed", ccRefused}, {"_os_install", ccInstall}, {"_nosvrauto", ccNoSvr},
+}
+
+// usb0Note 는 usb0 FAIL 줄을 무시한 호스트의 비고.
+const usb0Note = "usb0 무시"
+
+// joinNote 는 비어 있지 않은 비고를 ", " 로 잇는다.
+func joinNote(a ...string) string {
+	var p []string
+	for _, s := range a {
+		if s != "" {
+			p = append(p, s)
+		}
+	}
+	return strings.Join(p, ", ")
+}
 
 // isResultToken 은 run.sh 결과 줄의 머리말(OK, FAIL, INFO 등 영문 대문자로만 된 단어)인지 본다.
 func isResultToken(s string) bool {
@@ -681,13 +729,18 @@ func isResultToken(s string) bool {
 }
 
 // parseCheckRes 는 check.res_<user> 내용과 제외 문자열로 호스트별 설정체크 값을 정한다.
-// 호스트 줄 중 "host: " 뒤 첫 토큰이 FAIL 이면 X, 줄이 있고 FAIL 이 없으면 O, 줄이 없으면 출력없음.
+// 호스트 줄 중 "host: " 뒤 첫 토큰이 FAIL 이면 X, 줄이 있고 FAIL 이 없으면 O.
+// 결과 줄이 없으면 원인 값: gone(config_check 의 gossh 가 접속하지 못한 호스트 → 사유)에 있으면 그 사유,
+// 셸 오류 "No such file" 줄만 있으면 체크경로없음, 그 밖에는 결과없음.
+// ★ usb0 가 든 FAIL 줄은 세지 않는다(사용자 결정: usb0 는 부하테스트와 무관). 무시한 호스트는 두 번째 반환값에 담아 비고에 남긴다.
 // 제외 문자열(| 로 이은 것) 중 하나라도 hostname 에 포함되면 O.
 // ★ 체크 결과 줄(첫 토큰이 OK/FAIL/INFO 처럼 대문자 단어)만 센다. 체크 스크립트 경로가 마운트되지 않으면
 // "bash: …: No such file or directory" 같은 셸 오류 줄만 남는데, 이를 결과로 세면 FAIL 이 없어 O 로 잘못 나온다.
-func parseCheckRes(text, exclude string, hosts []string) map[string]string {
+func parseCheckRes(text, exclude string, hosts []string, gone map[string]string) (map[string]string, map[string]bool) {
 	lines := map[string]int{}
 	failed := map[string]bool{}
+	usb0 := map[string]bool{}
+	noPath := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, "\r")
 		i := strings.Index(line, ": ")
@@ -697,11 +750,18 @@ func parseCheckRes(text, exclude string, hosts []string) map[string]string {
 		host := line[:i]
 		f := strings.Fields(line[i+2:])
 		if len(f) == 0 || !isResultToken(f[0]) {
+			if strings.Contains(line[i+2:], "No such file") {
+				noPath[host] = true
+			}
 			continue
 		}
 		lines[host]++
-		if len(f) > 0 && f[0] == "FAIL" {
-			failed[host] = true
+		if f[0] == "FAIL" {
+			if strings.Contains(strings.ToLower(line[i+2:]), "usb0") {
+				usb0[host] = true
+			} else {
+				failed[host] = true
+			}
 		}
 	}
 	var ex []string
@@ -713,6 +773,10 @@ func parseCheckRes(text, exclude string, hosts []string) map[string]string {
 	res := map[string]string{}
 	for _, h := range hosts {
 		switch {
+		case lines[h] == 0 && gone[h] != "":
+			res[h] = gone[h]
+		case lines[h] == 0 && noPath[h]:
+			res[h] = ccNoPath
 		case lines[h] == 0:
 			res[h] = noOutput
 		case failed[h]:
@@ -727,7 +791,7 @@ func parseCheckRes(text, exclude string, hosts []string) map[string]string {
 			}
 		}
 	}
-	return res
+	return res, usb0
 }
 
 // config_check.sh 실행 방식: 체크만(-auto-check) / 체크 + 수정(-auto, auto_setup 과 같음).
@@ -736,33 +800,34 @@ const (
 	ccFix   = "-auto"
 )
 
-// runConfigCheck 는 완료 장비에 대해 config_check.sh 를 mode(ccCheck/ccFix)·user 로 임시 폴더에서 돌려 호스트별 값을 돌려준다.
+// runConfigCheck 는 완료 장비에 대해 config_check.sh 를 mode(ccCheck/ccFix)·user 로 임시 폴더에서 돌려 호스트별 값과
+// usb0 FAIL 을 무시한 호스트를 돌려준다.
 // user 는 config_check.sh 의 두 번째 인자이자 결과 파일(check.res_<user>) 이름(판정은 new_setup, -run 설정수정은 선택한 user).
 // 실행하지 못하면(-auto-check 미지원, 시간 초과 등) nil 과 사유를 돌려주고, 호출한 쪽이 열을 '-' 로 둔다.
-func runConfigCheck(conf config, script, gossh string, hosts []string, mode, user string, log io.Writer) (map[string]string, error) {
+func runConfigCheck(conf config, script, gossh string, hosts []string, mode, user string, log io.Writer) (map[string]string, map[string]bool, error) {
 	b, err := os.ReadFile(script)
 	if err != nil {
-		return nil, fmt.Errorf("OS_CHECK_SH 를 읽을 수 없습니다: %v", err)
+		return nil, nil, fmt.Errorf("OS_CHECK_SH 를 읽을 수 없습니다: %v", err)
 	}
 	// ★ -auto-check 를 모르는 구버전에 인자를 주면 사용자 선택 메뉴에서 멈추므로 실행하지 않는다(auto_setup 과 같은 검사).
 	// -auto 는 auto_setup 이 체크+수정에 쓰는 기본 인자라 검사하지 않는다.
 	if mode == ccCheck && !strings.Contains(string(b), "-auto-check") {
-		return nil, fmt.Errorf("OS_CHECK_SH 가 -auto-check 를 지원하지 않습니다(구버전)")
+		return nil, nil, fmt.Errorf("OS_CHECK_SH 가 -auto-check 를 지원하지 않습니다(구버전)")
 	}
 	if abs, err := filepath.Abs(script); err == nil {
 		script = abs
 	}
 	dir, err := os.MkdirTemp("", "new_setup_cc")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
 	tmp := filepath.Join(dir, "tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "targets.txt"), []byte(strings.Join(hosts, "\n")+"\n"), 0o644); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// 체크 스크립트가 현재 폴더의 dhcp.sh 를 쓰므로 원본 위치로 링크(없으면 생략)
 	if src := filepath.Join(filepath.Dir(script), "dhcp.sh"); fileExists(src) {
@@ -779,12 +844,22 @@ func runConfigCheck(conf config, script, gossh string, hosts []string, mode, use
 	cmd.Stderr = log
 	if _, err := runCmd(cmd, conf.CheckTimeout); err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
-			return nil, err
+			return nil, nil, err
 		}
 		fmt.Fprintf(os.Stderr, "경고: 설정체크 스크립트가 비정상 종료했습니다(%v). 결과 파일 기준으로 계속 판정합니다.\n", err)
 	}
-	res, _ := os.ReadFile(filepath.Join(dir, "check.res_"+user)) // 없으면 빈 내용 → 출력없음
-	return parseCheckRes(string(res), conf.OSCheckExclude, hosts), nil
+	// config_check 의 gossh 가 targets.txt 옆에 남긴 접속 실패 목록(결과 줄이 없을 때 원인으로 보인다)
+	gone := map[string]string{}
+	for _, g := range ccGone {
+		for h := range readHostSet(filepath.Join(dir, "targets.txt"+g.suffix)) {
+			if gone[h] == "" {
+				gone[h] = g.val
+			}
+		}
+	}
+	res, _ := os.ReadFile(filepath.Join(dir, "check.res_"+user)) // 없으면 빈 내용 → 결과 없음(원인 값)
+	val, usb0 := parseCheckRes(string(res), conf.OSCheckExclude, hosts, gone)
+	return val, usb0, nil
 }
 
 func fileExists(p string) bool {
@@ -1151,7 +1226,7 @@ func main() {
 	var w bytes.Buffer
 	w.WriteString(header + "\n")
 	for _, r := range jr.Hosts {
-		w.WriteString(r.row(notes[strings.ToLower(r.Host)]) + "\n")
+		w.WriteString(r.row(joinNote(notes[strings.ToLower(r.Host)], r.CheckNote)) + "\n")
 	}
 	os.Stdout.Write(w.Bytes())
 
@@ -1159,7 +1234,7 @@ func main() {
 	fmt.Fprintf(os.Stderr, "요약: 총 %d대 — 완료 %d, 디스크미인식 %d, 설치정지 %d, OS설치중 %d, 접속불가 %d (gossh 로그: %s)\n",
 		len(jr.Hosts), count[stDone], count[stNoDisk], count[stStopped], count[stInstall], count[stUnreach], logPath)
 	if conf.OSCheckSh != "" {
-		fmt.Fprintf(os.Stderr, "설정체크: O %d, X %d, 출력없음 %d\n", cc["O"], cc["X"], cc[noOutput])
+		fmt.Fprintf(os.Stderr, "설정체크: O %d, X %d, 결과없음 %d(접속안됨·체크경로없음 등)\n", cc["O"], cc["X"], countNoResult(cc))
 	}
 }
 
@@ -1264,13 +1339,14 @@ func judge(conf config, gossh, hostFile string, logw io.Writer) (*judgeResult, e
 
 	// --- 설정체크 (완료 장비만, OS_CHECK_SH 설정 시) ---
 	check := map[string]string{} // 없으면 '-'
+	var usb0 map[string]bool     // usb0 FAIL 을 무시한 호스트
 	if conf.OSCheckSh != "" && len(doneHosts) > 0 {
 		fmt.Fprintf(os.Stderr, "[3/3] 완료 %d대 설정체크 중...\n", len(doneHosts))
-		res, err := runConfigCheck(conf, expandPath(conf.OSCheckSh), gossh, doneHosts, ccCheck, "new_setup", logw)
+		res, u, err := runConfigCheck(conf, expandPath(conf.OSCheckSh), gossh, doneHosts, ccCheck, "new_setup", logw)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "경고: 설정체크를 건너뜁니다(열은 '-'): %v\n", err)
 		} else {
-			check = res
+			check, usb0 = res, u
 		}
 	}
 
@@ -1288,6 +1364,9 @@ func judge(conf config, gossh, hostFile string, logw io.Writer) (*judgeResult, e
 			ih := info[h]
 			r.Check, r.CPU, r.Stress, r.HT, r.OS = c, ih.cpuResult(), ih.stressResult(), ih.htResult(), ih.osResult()
 			r.VendorUnknown = ih != nil && ih.vendorX && ih.vendor == ""
+			if usb0[h] {
+				r.CheckNote = usb0Note
+			}
 		}
 		jr.Hosts = append(jr.Hosts, r)
 	}

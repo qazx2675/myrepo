@@ -2,12 +2,14 @@
 # fake_config_check.sh - new_setup 시험용 가짜 config_check.sh
 # 사용: bash fake_config_check.sh -auto-check <user> <목록파일>   (이 문자열 '-auto-check' 가 파일 안에
 #       있어야 new_setup 이 비대화형 지원 스크립트로 본다. 시험에서 이 문자열을 지운 복사본을 '미지원' 으로 쓴다)
-#   FAKE_CC_SCENARIO=<파일>  각 줄 "host<TAB>pass|fail|none" (없는 호스트는 pass)
+#   FAKE_CC_SCENARIO=<파일>  각 줄 "host<TAB>pass|fail|none|usb0|usb0fail|nosvr|nopath" (없는 호스트는 pass)
 #   FAKE_CC_LOG=<파일>       (선택) argv·작업 폴더·TMPDIR·목록·gossh 위치를 이어 붙여 기록
 #   FAKE_CC_STATE=<폴더>     (선택) 호스트별 상태 저장. -auto 로 돌면 그 호스트의 fail 이 pass 로 바뀐다(수정 흉내).
 #                            -auto-check 는 현재 상태만 보고한다. 없으면 -auto 도 상태를 바꾸지 않는다.
 # 결과: 현재 폴더의 check.res_<user> 에 pass -> "host: OK ldap ok",
-#       fail -> "host: OK x" + "host: FAIL selinux enforcing", none -> 줄 없음
+#       fail -> "host: OK x" + "host: FAIL selinux enforcing", none -> 줄 없음,
+#       usb0 -> "host: OK x" + "host: FAIL usb0 interface is up", usb0fail -> usb0 FAIL + selinux FAIL,
+#       nosvr -> 줄 없음 + 진짜 gossh 처럼 <목록파일>_nosvrauto 에 호스트, nopath -> 셸 오류 "No such file or directory" 줄만
 set -u
 
 mode=${1:-}
@@ -56,6 +58,10 @@ for h in ${hosts[@]+"${hosts[@]}"}; do
 				{ echo "$h: OK x"; echo "$h: FAIL selinux enforcing"; } >> "$out"
 			fi ;;
 		none) ;;
+		usb0) { echo "$h: OK x"; echo "$h: FAIL usb0 interface is up"; } >> "$out" ;;
+		usb0fail) { echo "$h: FAIL usb0 interface is up"; echo "$h: FAIL selinux enforcing"; } >> "$out" ;;
+		nosvr) echo "$h" >> "${list}_nosvrauto" ;;
+		nopath) echo "$h: bash: /user/svrauto/SA/check/os/run.sh: No such file or directory" >> "$out" ;;
 	esac
 	echo "checked $h"
 done

@@ -808,10 +808,13 @@ func valColor(v string) string {
 	switch v {
 	case "O":
 		return cGreen
-	case "X", noOutput:
+	case "X":
 		return cRed
 	case cpuNotRun:
 		return cYellow
+	}
+	if isNoResult(v) { // 결과 없음(접속안됨·체크경로없음 등)
+		return cRed
 	}
 	return ""
 }
@@ -838,7 +841,7 @@ func helpLines(w int, noColor bool) []string {
 		"  l  아래 worker.log 끝부분 창 켜기/끄기(기본 켜짐, 화면이 작으면 줄이거나 숨김)",
 		"  v  결과 판 켜기/끄기(호스트표 자리에 | 구분 표·완료/남음/포기 대수 표시. -auto 이면 단계별 시도 횟수·마지막 오류·지금 하는 일·다음 확인·남은 시간도)",
 		"  p  벤더별 리포트(전일대비 기준을 1 저장본 / 2 코멘트 붙여넣기(Ctrl-D 끝, 첫 줄 @파일)로 골라 만들고 report_날짜.txt 로 저장)",
-		"  ↑ ↓ PgUp PgDn Home End  표 스크롤      g / G  처음 / 끝      Space / b  한 화면 아래 / 위      Ctrl-L  화면 다시 그리기",
+		"  ↑ ↓ PgUp PgDn Home End  표 스크롤      g / G  처음 / 끝      Space / b  한 화면 아래 / 위      Ctrl-L  새로고침(다시 읽기·재판정 요청)",
 		"키는 한글 입력 상태(두벌식, 예 ㅊ=c ㄴ=s)·Caps Lock 에서도 같게 동작합니다. 쓸 수 없는 키를 누르면 알림이 뜹니다",
 	}
 	out := make([]string, 0, len(txt))
