@@ -9,6 +9,8 @@
 | `internal/config/`, `ccc.go` | `ldap_config.conf`(평문 key=value) 파싱과 검증. uri_order 참조 무결성 검사(storage 는 사이트끼리 같아도 됨), CCC 전용 인프라(`infra.<이름>.kind = ccc`, `{N}` 자리 검사와 1~3자리 번호 치환, 사이트별 키 금지·공통 `site.<사이트>.uri_order` 사용) |
 | `internal/config/vip.go`, `cmd/ldap-config-engine/nodes.go` | VIP 대역 설정(`infra.<이름>.vip.*`) 파싱·검증, 노드 IP 확인(gossh `SSH_CONNECTION`)과 (사이트, 대역) 묶음, `NODE` 줄(README 3.1-a) |
 | `internal/tui/`, `cmd/ldap-config-engine/manual.go` | 수동 입력 3종 화면(`-manual-kind full\|once\|ccc`: 설정 추가 / 일회성 적용 / CCC 설정 추가, README 3.1-c). URI 빈칸 안내(MR/DSR/HPC), 두 번째 사이트부터 `wappl_mount` 의 `delete`, 등록된 DNS/NTP 참고 표시. `manual.go` 는 옵션, 결과 파일(`status`, `infra`, `config`, `kind`), 종료 코드 |
+| `internal/config/base.go`, `baseimport.go`, `internal/remote/baseread.go`, `cmd/ldap-config-engine/importbase.go` | 표준본(`conf/base/{common,el8,el7}`) 읽기·검사(`LoadBase`), 노드 파일을 변수로 바꾸기(`ConvertBase`)·옛 bindpw 잔존 검사(`VerifyBase`), 노드에서 읽기, `-import-base` |
+| `internal/render/preview.go`, `tmplseed.go`, `internal/tui/preview.go`, `tmpledit.go`, `mask.go`, `cmd/ldap-config-engine/preview.go` | OS 묶음별 파일 미리보기(`Preview`: 전용 양식 > 공통 양식 > 표준본 > 바뀌는 줄), 최종 확인·`-preview-infra` 화면, `e` 공통 양식 편집(`config.SaveCommonTemplate`, 편집본 `work/template_edit`), `-mask-secret` 가림 |
 | `internal/config/validate.go`, `draft.go`, `save_linux.go` | 입력값 검사, 새 인프라를 설정 내용에 더하고 다시 읽어 비교(`verifyFile`), 잠금·백업·교체 |
 | `test_tui.sh`, `test_tui.py`, `testdata/ptyterm.py` | 수동 입력 PTY 시험. `ptyterm.py` 는 출력으로 화면을 그려 비교하는 시험용 터미널 |
 | `internal/asset/` | 자산현황(`hostname site`, 탭·공백 모두 구분자) 파싱 + `-site-file`(`LoadSiteFile`, 이번 실행용 호스트별 사이트) + `-host-file`(`hostname` 또는 `hostname 새IP`) 파싱(`LoadHostIPs`, `LoadHostList`) |
@@ -47,6 +49,8 @@
 | "CCC 인프라 규칙·동작 변경" | `internal/config/ccc.go`, `config.go`, `draft.go`, `internal/render/apply_body.sh`, `../ldap_check/ldap_check.sh` |
 | "인프라 설정에 키 추가" | 위의 conf 스키마 파일과 `internal/config/draft.go` 의 `pairs`, `internal/tui/model.go` 의 `Draft`. 빠뜨리면 `compare` 가 저장을 막음 |
 | "자산현황 형식 변경" | `internal/asset/asset.go` |
+| "미리보기 파일·출처 규칙 변경" | `internal/render/preview.go`(`changedLines` 는 `apply_body.sh` 가 바꾸는 줄과 **같아야 함**), `internal/tui/preview.go` |
+| "표준본 변환 규칙 변경" | `internal/config/baseimport.go`(`apply_body.sh` 가 고치는 키와 같아야 함), `cmd/ldap-config-engine/importbase.go` |
 
 ## 반드시 지킬 것
 

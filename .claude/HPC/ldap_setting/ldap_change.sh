@@ -33,9 +33,9 @@ CONF_FILE="$script_dir/conf/ldap_config.conf"
 ASSETS_FILE="$script_dir/conf/assets.txt"
 
 if [[ -z ${NO_COLOR:-} && ( -t 1 || -n ${LDAPC_COLOR:-} ) ]]; then
-	C_CYAN=$'\033[36m'; C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_RST=$'\033[0m'
+	C_CYAN=$'\033[36m'; C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_GRN=$'\033[32m'; C_RST=$'\033[0m'
 else
-	C_CYAN=""; C_RED=""; C_YEL=""; C_RST=""
+	C_CYAN=""; C_RED=""; C_YEL=""; C_GRN=""; C_RST=""
 fi
 log()  { printf '%s[%s] %s%s\n' "$C_CYAN" "$(date '+%F %T')" "$*" "$C_RST"; }
 err()  { printf '%s%s%s\n' "$C_RED" "$*" "$C_RST" >&2; }
@@ -57,7 +57,7 @@ done
 # 도움말 (-h): user·엔진·설정 파일 없이도 볼 수 있다. 예시 출력은 시험 환경에서 실제로 나온 것이다 (값은 모두 시험용).
 ###############################################################################
 help_topics_line() {
-	echo "  옵션  : check  rollback  hosts  p  h"
+	echo "  옵션  : check  rollback  hosts  p  import-base  preview  h"
 	echo "  주제  : run  manual  site  vip  template  mv_appl  link"
 }
 
@@ -74,6 +74,9 @@ LDAP 인증, DNS, NTP, auto.appl 설정을 여러 노드에 적용하고 체크�
   -rollback        가장 최근 백업으로 되돌림 (재시작 여부만 묻고 확인 후 실행)                          (-h rollback)
   -hosts <파일>    대상 목록을 파일로 지정. "hostname" 또는 "hostname 새IP" 한 줄에 하나               (-h hosts)
   -p               SSH 비밀번호를 가려서 입력받아 gossh 에 사용 (키 인증이면 필요 없음)                  (-h p)
+  --import-base <RHEL 8·9 노드> <RHEL 6·7 노드>
+                   운영 노드의 설정 파일을 읽어 conf/base/ 에 표준본으로 저장 (한쪽만 하려면 - )    (-h import-base)
+  --preview <인프라>  저장된 인프라의 설정 파일 미리보기 화면 (e 로 공통 양식 편집)                (-h preview)
   -h [옵션|주제]   이 도움말. 어느 위치에 있든 도움말만 보여 주고 아무것도 실행하지 않음              (-h h)
 
 도움말 주제 (./ldap_change.sh -h <주제>, 앞의 - 는 생략 가능: -h check 와 -h -check 는 같음)
@@ -84,6 +87,7 @@ EOF
     site      사이트, URI 순서, appl 값          vip       VIP 대역별 DNS/NTP
     template  설정 파일 양식(@template)         mv_appl   재시작 없이 auto.appl 을 /root 로 옮기기
     link      IP 변경 툴(ip_change.sh)과 연계
+    import-base  표준본 불러오기              preview   설정 파일 미리보기
 
 환경변수
   LDAPC_USER     작업 계정(영문/숫자/. _ -). 주면 계정 메뉴를 건너뜀. 값이 잘못되면 경고 후 메뉴로 진행
@@ -360,7 +364,7 @@ help_h() {
   $ ./ldap_change.sh -h zzz
   [X] 알 수 없는 도움말 주제입니다: zzz
       사용할 수 있는 주제 (./ldap_change.sh -h <주제>, 앞의 - 는 생략 가능):
-    옵션  : check  rollback  hosts  p  h
+    옵션  : check  rollback  hosts  p  import-base  preview  h
     주제  : run  manual  site  vip  template  mv_appl  link
   (종료 코드 2)
 
@@ -615,6 +619,95 @@ help_link() {
 EOF
 }
 
+help_import_base() {
+	cat <<'EOF'
+[--import-base] 표준본 불러오기
+
+설명
+  운영 노드에서 실제로 쓰는 설정 파일을 읽어 conf/base/ 아래에 '표준본' 으로 저장합니다. 노드는 읽기만 하고 바꾸지 않습니다.
+  표준본은 설정 파일 미리보기(-h preview)가 RHEL 버전별로 노드에 써질 전체 파일을 보여 주는 바탕입니다.
+    RHEL 8·9 노드 : 공통 파일 5개(/etc/openldap/ldap.conf, /etc/autofs.conf, /etc/autofs_ldap_auth.conf, /etc/resolv.conf, /etc/auto.appl)
+                    와 /etc/sssd/sssd.conf, /etc/chrony.conf    -> conf/base/common/, conf/base/el8/
+    RHEL 6·7 노드 : /etc/nslcd.conf, /etc/ntp.conf              -> conf/base/el7/  (RHEL 8·9 노드를 주지 않으면 공통 파일도 이 노드에서 읽음)
+  도구가 관리하는 값(URI, binddn, bindpw, DNS, NTP, storage, mountpoint)은 {uri1}, {binddn}, {bindpw} 같은 변수로 바꿔 저장하므로
+  옛 bindpw 가 파일에 남지 않습니다. 같은 묶음의 이전 표준본은 conf/base/<묶음>.bak.<시각> 으로 옮겨 둡니다.
+
+실행 명령
+  $ ./ldap_change.sh --import-base svr001 -
+  $ ./ldap_change.sh --import-base svr001 - -p
+  (인프라 선택 화면의 '표준본 불러오기' 항목으로도 같은 일을 묻는 대로 답하며 할 수 있습니다)
+
+진행 순서
+  1) 노드 이름을 RHEL 8·9, RHEL 6·7 순서로 줍니다. 한쪽만 하려면 그쪽에 - 를 쓰고, 둘 다 - 이거나 같은 노드일 수는 없습니다.
+     --import-base 는 계정 선택과 대상 목록(<계정>.txt) 없이 바로 실행하고 LOG 를 남기지 않습니다. 접속 방식은 gossh 설정(키 또는 -p)을 따릅니다.
+  2) 노드마다 OS 버전(RHEL 8·9 / 6·7)이 맞는지 확인합니다. 하나라도 틀리거나 접속하지 못하면 아무것도 저장하지 않습니다.
+  3) 파일마다 저장(초록), 없음(노란색: 노드에 없어 건너뜀), 오류(빨간색)를 보여 주고, 묶음마다 개수를 요약합니다.
+  4) 인프라 선택 화면의 항목은 RHEL 8·9 노드, RHEL 6·7 노드 이름을 묻고(Enter=건너뜀, 둘 다 비우면 취소) "y/N" 으로 확인한 뒤 실행합니다.
+
+출력 예시
+  $ ./ldap_change.sh --import-base svr001 -
+  [2026-11-30 14:13:01] 표준본 불러오기: RHEL 8·9 노드=svr001, RHEL 6·7 노드=-
+  표준본 불러오기: 저장 위치=/opt/ldap_setting/conf/base
+    노드 RHEL 8·9 svr001                   확인됨 (RHEL 8)
+    공통    /etc/openldap/ldap.conf            저장 (변수 5개)
+    공통    /etc/autofs.conf                   저장 (변수 3개)
+    공통    /etc/autofs_ldap_auth.conf         없음 — 노드에 없어 건너뜀
+    공통    /etc/resolv.conf                   저장 (변수 3개)
+    공통    /etc/auto.appl                     저장 (변수 2개)
+    묶음 공통    저장 4, 없음 1, 오류 0
+    RHEL 8·9 /etc/sssd/sssd.conf                저장 (변수 5개)
+    RHEL 8·9 /etc/chrony.conf                   저장 (변수 3개)
+    묶음 RHEL 8·9 저장 2, 없음 0, 오류 0
+  결과: 완료
+  (종료 코드 0)
+
+주의할 점
+  - 종료 코드: 0 전부 성공(없는 파일은 성공으로 봄), 1 노드 확인 실패 또는 그 밖의 오류, 2 잘못된 옵션이나 설정 파일 폴더 없음(엔진도 2),
+    3 일부 파일만 저장 실패(저장 못 한 파일은 이전 표준본이 있으면 그대로 둡니다).
+  - 표준본에는 노드의 bindpw, URI, binddn 같은 원래 값이 남지 않습니다(변수로 바뀜). 그래도 conf/base/ 는 권한 700/600 으로 두십시오.
+  - 표준본이 없어도 수동 입력과 미리보기는 쓸 수 있지만, 미리보기에 도구가 바꾸는 줄만 보이고 '표준본 없음 — 불러오기 필요' 로 안내합니다.
+  - 엔진은 SSH 비밀번호를 명령행 인자로 받아 gossh 에 넘기므로 실행 중에는 프로세스 목록에서 보일 수 있습니다. 키 인증을 권장합니다.
+EOF
+}
+
+help_preview() {
+	cat <<'EOF'
+[--preview] 설정 파일 미리보기
+
+설명
+  저장된 인프라 하나에 대해 사이트마다 노드에 써질 설정 파일 9개를 한 화면에서 미리 봅니다(노드에 접속하지 않음).
+    공통: /etc/openldap/ldap.conf, /etc/autofs.conf, /etc/autofs_ldap_auth.conf, /etc/resolv.conf, /etc/auto.appl
+    RHEL 8·9: /etc/sssd/sssd.conf, /etc/chrony.conf     RHEL 6·7: /etc/nslcd.conf, /etc/ntp.conf
+  파일 하나의 내용은 이 순서로 정합니다: 인프라 전용 @template(infra=이름) > 공통 @template > 표준본(참고용: 실제 적용은 '정해진 줄만 바뀜' 이라고 표시)
+  > 표준본 없음(도구가 바꾸는 줄만 보여 주고 '표준본 없음 — 불러오기 필요' 로 안내). 표준본은 --import-base 로 불러옵니다(-h import-base).
+  CCC 인프라는 binddn, bindpw 의 {N} 을 그대로 보여 주고 auto.appl 은 쓰지 않습니다(백업 후 제거). bindpw 는 이 화면에서는 그대로 보입니다.
+  화면에서 e 로 파일의 공통 @template 을 vim 으로 고칠 수 있습니다. 공통 양식이 바뀌어 모든 인프라에 영향을 주므로 경고를 보여 주고,
+  저장하면 설정 파일을 바로 고치고 .bak 으로 백업합니다. 인프라 전용 양식이 있는 인프라는 계속 그 양식이 우선합니다.
+
+실행 명령
+  $ ./ldap_change.sh --preview n3
+  (인프라 선택 화면의 '설정 파일 미리보기' 항목은 인프라를 고른 뒤 같은 화면을 띄우고, Esc 로 닫으면 인프라 선택으로 돌아갑니다.
+   수동 입력 화면에서도 미리보기 단계에서 같은 화면을 볼 수 있습니다)
+
+진행 순서
+  1) 인프라 이름을 줍니다. 설정에 없으면 정의된 인프라를 알려 주고 종료 코드 1 로 끝납니다(노드에 접속하지 않음).
+  2) 터미널(/dev/tty)에 미리보기 화면이 뜹니다. 화면은 LOG 에 남지 않습니다. 80x24 이상이어야 합니다.
+  3) 표준본(conf/base/)이 없으면 화면에 들어가기 전에 노란색 한 줄로 알립니다.
+
+출력 예시
+  $ ./ldap_change.sh --preview nosuch
+  표준본이 없습니다 — --import-base 로 불러오면 미리보기에 전체 파일이 보입니다
+  오류: 인프라 "nosuch" 가 설정에 없습니다. 정의된 인프라: n3, nv
+  (종료 코드 1)
+  (표준본이 없으면 위 노란색 한 줄을 먼저 보여 줍니다. 인프라가 있으면 이어서 미리보기 화면이 터미널에 뜹니다)
+
+주의할 점
+  - --preview 는 -p, -check, -rollback, -hosts 와 함께 쓸 수 없고 계정 선택, 대상 목록, 자산현황이 필요 없습니다.
+  - e 로 고친 공통 양식은 설정 파일(conf/ldap_config.conf)에 바로 저장됩니다(.bak 백업). 저장 전에 바뀐 줄과 적용 범위를 보여 줍니다.
+  - ssh 로 실행할 때는 ssh -t 를 쓰십시오(터미널이 없으면 종료 코드 1).
+EOF
+}
+
 show_help() {
 	local t=${1:-}
 	t=${t#-}; t=${t#-}
@@ -625,6 +718,8 @@ show_help() {
 		rollback) help_rollback ;;
 		hosts) help_hosts ;;
 		p) help_p ;;
+		import-base) help_import_base ;;
+		preview) help_preview ;;
 		run) help_run ;;
 		manual) help_manual ;;
 		site) help_site ;;
@@ -652,9 +747,10 @@ fi
 MODE=apply          # apply | check | rollback
 HOSTS_ARG=""
 USE_P=0
+BASE_OP=""; BASE_EL8=""; BASE_EL7=""; BASE_INFRA=""   # --import-base / --preview
 bad_usage() {
 	err "[X] $1"
-	err "    사용할 수 있는 옵션: -check  -rollback  -hosts <파일>  -p  -h [옵션 또는 주제]"
+	err "    사용할 수 있는 옵션: -check  -rollback  -hosts <파일>  -p  --import-base <노드> <노드>  --preview <인프라>  -h [옵션 또는 주제]"
 	err "    자세한 설명: ./ldap_change.sh -h"
 	exit 2
 }
@@ -672,10 +768,37 @@ while [[ $# -gt 0 ]]; do
 			[[ -n $HOSTS_ARG ]] && bad_usage "-hosts 는 한 번만 쓸 수 있습니다."
 			HOSTS_ARG=$2; shift ;;
 		-p|--p) USE_P=1 ;;
+		-import-base|--import-base)
+			[[ -n $BASE_OP ]] && bad_usage "--import-base 와 --preview 는 함께 쓸 수 없고 한 번만 쓸 수 있습니다."
+			[[ $# -lt 3 || -z $2 || -z $3 ]] && bad_usage "--import-base 에는 RHEL 8·9 노드와 RHEL 6·7 노드가 필요합니다 (한쪽만 하려면 그쪽에 - 를 쓰십시오)."
+			for nm in "$2" "$3"; do
+				[[ $nm == -* && $nm != "-" ]] && bad_usage "--import-base 의 노드 이름은 - 로 시작할 수 없습니다 (옵션이 빠진 것은 아닌지 확인하십시오): $nm"
+			done
+			BASE_OP=import; BASE_EL8=$2; BASE_EL7=$3; shift 2 ;;
+		-preview|--preview)
+			[[ -n $BASE_OP ]] && bad_usage "--import-base 와 --preview 는 함께 쓸 수 없고 한 번만 쓸 수 있습니다."
+			[[ $# -lt 2 || -z $2 ]] && bad_usage "--preview 에는 인프라 이름이 필요합니다."
+			[[ $2 == -* ]] && bad_usage "--preview 의 인프라 이름은 - 로 시작할 수 없습니다 (옵션이 빠진 것은 아닌지 확인하십시오): $2"
+			BASE_OP=preview; BASE_INFRA=$2; shift ;;
 		*) bad_usage "알 수 없는 옵션 또는 인자입니다: $1" ;;
 	esac
 	shift
 done
+if [[ -n $BASE_OP ]]; then
+	[[ $MODE != apply || -n $HOSTS_ARG ]] && bad_usage "--import-base, --preview 는 -check, -rollback, -hosts 와 함께 쓸 수 없습니다."
+	if [[ $BASE_OP == import ]]; then
+		[[ $BASE_EL8 == "-" ]] && BASE_EL8=""
+		[[ $BASE_EL7 == "-" ]] && BASE_EL7=""
+		[[ -z $BASE_EL8 && -z $BASE_EL7 ]] && bad_usage "--import-base 에는 노드가 하나 이상 필요합니다 (둘 다 - 일 수 없음)."
+		for nm in "$BASE_EL8" "$BASE_EL7"; do
+			[[ -z $nm || $nm =~ ^[A-Za-z0-9._-]+$ ]] || bad_usage "노드 이름은 영문, 숫자, . _ - 만 쓸 수 있습니다: $nm"
+		done
+		[[ $BASE_EL8 == "$BASE_EL7" ]] && bad_usage "RHEL 8·9 노드와 RHEL 6·7 노드에 같은 노드를 줄 수 없습니다: $BASE_EL8"
+	else
+		[[ $USE_P -eq 1 ]] && bad_usage "--preview 는 노드에 접속하지 않으므로 -p 와 함께 쓸 수 없습니다."
+		[[ $BASE_INFRA =~ ^[A-Za-z0-9_-]+$ ]] || bad_usage "인프라 이름이 올바르지 않습니다: $BASE_INFRA"
+	fi
+fi
 # -hosts 의 상대 경로는 이 스크립트를 부른 곳(실행 위치) 기준이다. 위에서 스크립트 폴더로 옮겼으므로 되돌려 해석한다.
 if [[ -n $HOSTS_ARG && $HOSTS_ARG != /* ]]; then
 	HOSTS_ARG="$orig_pwd/$HOSTS_ARG"
@@ -712,16 +835,16 @@ if [[ -f $ENGINE && ! -x $ENGINE ]]; then
 	pre_fail "엔진에 실행 권한이 없습니다: $ENGINE  (chmod +x 하십시오)"
 elif [[ -x $ENGINE ]]; then
 	ENGINE_HELP=$("$ENGINE" -h 2>&1)
-	for flag in -show-sites -appl-mode -check-script -manual-input -manual-kind -ccc-num -list-unknown-hosts -site-file; do
+	for flag in -show-sites -appl-mode -check-script -manual-input -manual-kind -ccc-num -list-unknown-hosts -site-file -import-base -preview-infra -mask-secret; do
 		[[ $ENGINE_HELP == *"$flag"* ]] || { pre_fail "엔진이 $flag 를 지원하지 않는 예전 버전입니다: $ENGINE  (setup.sh 로 다시 빌드하십시오)"; break; }
 	done
 fi
 GOSSH="${GOSSH:-gossh}"
-command -v "$GOSSH" >/dev/null 2>&1 || pre_fail "gossh 를 찾을 수 없습니다 ($GOSSH). PATH 에 없으면 GOSSH=/usr/local/bin/gossh 처럼 절대경로로 지정하십시오."
+[[ $BASE_OP == preview ]] || command -v "$GOSSH" >/dev/null 2>&1 || pre_fail "gossh 를 찾을 수 없습니다 ($GOSSH). PATH 에 없으면 GOSSH=/usr/local/bin/gossh 처럼 절대경로로 지정하십시오."
 [[ -f $CONF_FILE ]] || pre_fail "설정 파일이 없습니다: $CONF_FILE  (conf/ldap_config.conf.sample 을 복사해 채우십시오)"
-[[ -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고)"
+[[ -n $BASE_OP || -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고)"
 CHECK_SCRIPT=""
-if [[ $MODE != rollback ]]; then
+if [[ $MODE != rollback && -z $BASE_OP ]]; then
 	[[ -n $ldap_check_dir ]] && CHECK_SCRIPT="$ldap_check_dir/ldap_check.sh" || CHECK_SCRIPT="$script_dir/../ldap_check/ldap_check.sh"
 	[[ -f $CHECK_SCRIPT ]] || pre_fail "체크 스크립트를 찾을 수 없습니다: $CHECK_SCRIPT  (ldap_check 폴더를 함께 설치하거나 위쪽의 ldap_check_dir 를 채우십시오)"
 	[[ -f $CHECK_SCRIPT ]] && CHECK_SCRIPT=$(cd "$(dirname "$CHECK_SCRIPT")" && printf '%s/%s' "$PWD" "$(basename "$CHECK_SCRIPT")")
@@ -757,6 +880,112 @@ die_eof() {
 	err "[X] 입력이 끝났습니다(터미널 없음 또는 EOF). 아무것도 바꾸지 않고 멈춥니다."
 	exit 1
 }
+
+# 표준본(conf/base/{common,el8,el7})에 파일이 하나도 없으면 노란색 한 줄로 알린다. BASE_MENU_NO 는 인프라 선택 화면의 '표준본 불러오기' 번호
+BASE_MENU_NO=""
+base_notice() {
+	local d
+	d=$(dirname "$CONF_FILE")/base
+	[[ -n $(find "$d/common" "$d/el8" "$d/el7" -type f -print -quit 2>/dev/null) ]] && return 0
+	if [[ -n $BASE_MENU_NO ]]; then
+		warn "표준본이 없습니다 — 메뉴 ${BASE_MENU_NO} 또는 --import-base 로 불러오면 미리보기에 전체 파일이 보입니다"
+	else
+		warn "표준본이 없습니다 — --import-base 로 불러오면 미리보기에 전체 파일이 보입니다"
+	fi
+}
+
+# 표준본 묶음 이름(엔진의 common, el8, el7)을 화면용 이름으로
+base_group_label() {
+	case $1 in common) echo "공통" ;; el8) echo "RHEL 8·9" ;; el7) echo "RHEL 6·7" ;; *) echo "$1" ;; esac
+}
+
+# 표준본 불러오기(엔진 -import-base): $1=RHEL 8·9 노드, $2=RHEL 6·7 노드(없으면 빈 문자열).
+# 엔진 종료 코드는 IMP_RC, 파일 결과 줄(BASE|)이 있었으면 IMP_LINES=1. 결과 줄은 사람이 읽기 좋게 바꿔 보인다(저장=초록, 없음=노란색, 오류=빨간색).
+IMP_RC=0; IMP_LINES=0
+import_base_run() {
+	local out line tag a b c d e f
+	local -a args=(-import-base -config "$CONF_FILE" -gossh "$GOSSH")
+	[[ -n ${PW:-} ]] && args+=(-p "$PW")
+	[[ -n $1 ]] && args+=(-base-el8 "$1")
+	[[ -n $2 ]] && args+=(-base-el7 "$2")
+	IMP_LINES=0
+	out=$("$ENGINE" "${args[@]}" 2>&1)
+	IMP_RC=$?
+	while IFS= read -r line; do
+		line=${line%$'\r'}
+		case $line in
+			BASENODE\|*)
+				IFS='|' read -r tag a b c d <<<"$line"
+				if [[ $c == OK ]]; then
+					printf '  노드 %-9s %-24s %s확인됨 (%s)%s\n' "$(base_group_label "$a")" "$b" "$C_GRN" "$d" "$C_RST"
+				else
+					printf '  노드 %-9s %-24s %s오류 — %s%s\n' "$(base_group_label "$a")" "$b" "$C_RED" "$d" "$C_RST"
+				fi ;;
+			BASE\|*)
+				IFS='|' read -r tag a b c d <<<"$line"
+				IMP_LINES=1
+				case $c in
+					SAVED) e=$C_GRN ;;
+					MISSING) e=$C_YEL ;;
+					*) e=$C_RED ;;
+				esac
+				printf '  %s%-9s %-34s %s%s\n' "$e" "$(base_group_label "$a")" "$b" "$d" "$C_RST" ;;
+			BASEGROUP\|*)
+				IFS='|' read -r tag a b c d e f <<<"$line"
+				printf '  묶음 %-9s 저장 %s, 없음 %s, 오류 %s' "$(base_group_label "$a")" "${c#saved=}" "${d#missing=}" "${e#fail=}"
+				[[ ${f#backup=} != "-" ]] && printf '  (이전 표준본: %s)' "${f#backup=}"
+				echo ;;
+			오류:*|경고:*) printf '%s%s%s\n' "$C_RED" "$line" "$C_RST" ;;
+			결과:\ 완료*) printf '%s%s%s\n' "$C_GRN" "$line" "$C_RST" ;;
+			결과:*) printf '%s%s%s\n' "$C_RED" "$line" "$C_RST" ;;
+			*) [[ -n $line ]] && printf '%s\n' "$line" ;;
+		esac
+	done <<<"$out"
+	return 0
+}
+
+# 설정 파일 미리보기(엔진 -preview-infra): $1=인프라. 엔진 종료 코드는 PV_RC. 화면은 엔진이 /dev/tty 에 직접 띄운다.
+# 미리보기에서 e 로 공통 양식을 고치면 설정 파일(CONF_FILE)이 바뀐다(엔진이 경고, 확인, 백업을 한다).
+PV_RC=0
+preview_run() {
+	local pid
+	base_notice
+	"$ENGINE" -preview-infra "$1" -config "$CONF_FILE" &
+	pid=$!
+	wait "$pid"
+	PV_RC=$?
+}
+
+# SSH 비밀번호를 가려서 입력받아 PW 에 둔다 (-p)
+read_ssh_pw() {
+	printf '%s' "SSH 비밀번호 (입력해도 보이지 않습니다): " >/dev/tty
+	IFS= read -r -s PW </dev/tty
+	echo >/dev/tty
+	if [[ -z $PW ]]; then err "[X] 비밀번호가 비어 있습니다."; exit 1; fi
+	echo "-p : 비밀번호를 입력받았습니다 (어디에도 기록하지 않음)"
+}
+
+###############################################################################
+# --import-base, --preview: 계정, 대상 목록 없이 바로 실행하고 끝낸다 (LOG 는 남기지 않음)
+###############################################################################
+if [[ -n $BASE_OP ]]; then
+	PW=""
+	[[ $USE_P -eq 1 ]] && read_ssh_pw
+	if [[ $BASE_OP == import ]]; then
+		echo
+		log "표준본 불러오기: RHEL 8·9 노드=${BASE_EL8:--}, RHEL 6·7 노드=${BASE_EL7:--}"
+		import_base_run "$BASE_EL8" "$BASE_EL7"
+		case $IMP_RC in
+			0) exit 0 ;;
+			1) [[ $IMP_LINES -eq 1 ]] && exit 3; exit 1 ;;
+			2) exit 2 ;;
+			*) exit 1 ;;
+		esac
+	fi
+	preview_run "$BASE_INFRA"
+	[[ $PV_RC -eq 0 ]] && exit 0
+	exit 1
+fi
 
 user() {
 	user=""
@@ -884,11 +1113,7 @@ engine_common() {
 }
 
 if [[ $USE_P -eq 1 ]]; then
-	printf '%s' "SSH 비밀번호 (입력해도 보이지 않습니다): " >/dev/tty
-	IFS= read -r -s PW </dev/tty
-	echo >/dev/tty
-	if [[ -z $PW ]]; then err "[X] 비밀번호가 비어 있습니다."; exit 1; fi
-	echo "-p : 비밀번호를 입력받았습니다 (어디에도 기록하지 않음)"
+	read_ssh_pw
 fi
 
 echo
@@ -1264,6 +1489,7 @@ manual_input() {
 				echo "        저장하지 않고(이번만 사용) 체크한 값은 다음 -check 때 같은 값을 다시 입력해야 합니다." ;;
 		esac
 	fi
+	base_notice
 	"$ENGINE" -manual-input -manual-kind "$want_kind" -config "$CONF_FILE" -manual-out "$res" &
 	mpid=$!
 	wait "$mpid"
@@ -1285,6 +1511,8 @@ manual_input() {
 	fi
 	if [[ $rc -eq 11 && $st == cancelled && $bad -eq 0 ]]; then
 		rm -rf "$d"
+		# 화면에서 공통 양식을 저장했을 수 있으므로(취소해도 설정 파일은 이미 바뀜) 실행용 복사본을 다시 만든다
+		cp "$CONF_FILE" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 설정 파일을 읽을 수 없습니다: $CONF_FILE"; exit 1; }
 		warn "[!] 수동 입력을 취소했습니다 (종류: ${kd}). 인프라 선택으로 돌아갑니다."
 		return 1
 	fi
@@ -1316,10 +1544,86 @@ manual_input() {
 	return 0
 }
 
+# 인프라 선택 화면의 '설정 파일 미리보기': 인프라를 고르면 엔진의 미리보기 화면을 띄우고, 끝나면 인프라 선택으로 돌아간다.
+menu_preview() {
+	local -a names=()
+	local name n=0
+	while IFS= read -r name; do [[ -n $name ]] && names+=("$name"); done < <(list_infras)
+	echo
+	echo "=== 설정 파일 미리보기: 인프라 선택 ==="
+	for name in "${names[@]}"; do
+		n=$((n + 1))
+		if is_ccc_infra "$name"; then
+			echo "  ${n}) ${name} (CCC)"
+		else
+			echo "  ${n}) ${name}"
+		fi
+	done
+	if [[ $n -eq 0 ]]; then
+		warn "[!] 저장된 인프라가 없습니다."
+		return 0
+	fi
+	while true; do
+		ask_line "미리볼 인프라 (번호, Enter=취소): " || die_eof
+		[[ -z $ANSWER ]] && return 0
+		if [[ $ANSWER =~ ^[0-9]+$ ]] && ((10#$ANSWER >= 1 && 10#$ANSWER <= n)); then break; fi
+		warn "[!] 1~${n} 사이의 번호를 입력하십시오."
+	done
+	name=${names[$((10#$ANSWER - 1))]}
+	echo
+	log "설정 파일 미리보기를 시작합니다 (${name}, 화면은 터미널에만 나오며 LOG 에는 남지 않습니다)"
+	preview_run "$name"
+	[[ $PV_RC -ne 0 ]] && warn "[!] 미리보기에서 오류가 있었습니다 (종료 코드 ${PV_RC})."
+	# 미리보기에서 공통 양식을 고쳤을 수 있으므로 이번 실행의 설정 복사본을 새로 만든다
+	cp "$CONF_FILE" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 설정 파일을 읽을 수 없습니다: $CONF_FILE"; exit 1; }
+	return 0
+}
+
+# 표준본 불러오기에서 노드 이름 하나를 묻는다. 답(빈 값 허용)은 ANSWER 에 둔다.
+ask_base_node() {
+	while true; do
+		ask_line "$1" || die_eof
+		[[ -z $ANSWER || $ANSWER =~ ^[A-Za-z0-9._-]+$ ]] && return 0
+		warn "[!] 노드 이름은 영문, 숫자, . _ - 만 쓸 수 있습니다."
+	done
+}
+
+# 인프라 선택 화면의 '표준본 불러오기': 노드 이름을 묻고 확인한 뒤 엔진 -import-base 를 실행하고, 끝나면 인프라 선택으로 돌아간다.
+menu_import_base() {
+	local el8 el7
+	echo
+	echo "=== 표준본 불러오기 ==="
+	echo "운영 노드의 설정 파일을 읽어 $(dirname "$CONF_FILE")/base/ 에 표준본으로 저장합니다 (읽기만 하고 노드는 바꾸지 않습니다)."
+	echo "RHEL 8·9 노드에서는 공통 파일과 sssd.conf, chrony.conf 를, RHEL 6·7 노드에서는 nslcd.conf, ntp.conf 를 읽습니다. 건너뛰려면 Enter."
+	ask_base_node "RHEL 8·9 노드 이름 (Enter=건너뜀): "
+	el8=$ANSWER
+	ask_base_node "RHEL 6·7 노드 이름 (Enter=건너뜀): "
+	el7=$ANSWER
+	if [[ -z $el8 && -z $el7 ]]; then
+		warn "[!] 노드를 하나도 입력하지 않아 취소했습니다. 인프라 선택으로 돌아갑니다."
+		return 0
+	fi
+	if [[ $el8 == "$el7" ]]; then
+		warn "[!] RHEL 8·9 노드와 RHEL 6·7 노드가 같을 수 없습니다. 인프라 선택으로 돌아갑니다."
+		return 0
+	fi
+	echo "  RHEL 8·9 노드 : ${el8:-(건너뜀)}"
+	echo "  RHEL 6·7 노드 : ${el7:-(건너뜀)}"
+	echo "  같은 묶음의 이전 표준본은 base/<묶음>.bak.<시각> 으로 옮겨 둡니다."
+	ask_yn "표준본을 불러올까요? (y/N): " || { echo "취소"; return 0; }
+	import_base_run "$el8" "$el7"
+	if [[ $IMP_RC -eq 0 ]]; then
+		log "표준본 불러오기를 마쳤습니다."
+	else
+		warn "[!] 표준본 불러오기에 오류가 있었습니다 (종료 코드 ${IMP_RC}). 위 내용을 확인하십시오."
+	fi
+	return 0
+}
+
 INFRA=""
 choose_infra() {
 	local -a names=()
-	local name n m_full m_once m_ccc sel
+	local name n m_full m_once m_ccc m_prev m_imp sel
 	while true; do
 		names=()
 		while IFS= read -r name; do [[ -n $name ]] && names+=("$name"); done < <(list_infras)
@@ -1336,12 +1640,17 @@ choose_infra() {
 		m_full=$((n + 1))
 		m_once=$((n + 2))
 		m_ccc=$((n + 3))
+		m_prev=$((n + 4))
+		m_imp=$((n + 5))
+		BASE_MENU_NO=$m_imp
 		echo "  ${m_full}) 수동 입력 / 설정 추가"
 		echo "  ${m_once}) 수동 입력 / 일회성 적용 (저장하지 않음)"
 		echo "  ${m_ccc}) 수동 입력 / CCC 설정 추가 (설정 파일에 저장)"
+		echo "  ${m_prev}) 설정 파일 미리보기 (저장된 인프라)"
+		echo "  ${m_imp}) 표준본 불러오기 (운영 노드에서 읽어 저장)"
 		ask_line "선택 (번호): " || die_eof
-		if [[ ! $ANSWER =~ ^[0-9]+$ ]] || ((10#$ANSWER < 1 || 10#$ANSWER > m_ccc)); then
-			warn "[!] 1~${m_ccc} 사이의 번호를 입력하십시오."
+		if [[ ! $ANSWER =~ ^[0-9]+$ ]] || ((10#$ANSWER < 1 || 10#$ANSWER > m_imp)); then
+			warn "[!] 1~${m_imp} 사이의 번호를 입력하십시오."
 			continue
 		fi
 		sel=$((10#$ANSWER))
@@ -1353,6 +1662,12 @@ choose_infra() {
 			continue
 		elif [[ $sel -eq $m_ccc ]]; then
 			manual_input ccc && return 0
+			continue
+		elif [[ $sel -eq $m_prev ]]; then
+			menu_preview
+			continue
+		elif [[ $sel -eq $m_imp ]]; then
+			menu_import_base
 			continue
 		fi
 		INFRA=${names[$((sel - 1))]}

@@ -19,6 +19,8 @@ const (
 	Notice
 	Dim
 	Hint // 빈 칸 안에 강조해서 보일 안내
+	Add  // diff 에서 추가된 줄
+	Del  // diff 에서 지워진 줄
 )
 
 // Span 은 한 줄 안의 바이트 범위 [Start, End) 에 적용할 스타일입니다.
@@ -86,6 +88,8 @@ func packKeys(keys []string, w int) []string {
 func (m *Model) View() Frame {
 	var f Frame
 	switch {
+	case m.ed.mode != edNone:
+		f = m.viewEdit()
 	case m.cancel:
 		f = m.viewCancel()
 	case m.tooSmall():
@@ -350,7 +354,7 @@ func (m *Model) fieldRows(slots []slot) Frame {
 					Spans: []Span{{Start: len(prefix), End: len(text), Style: Hint}},
 				})
 			} else {
-				v, _ := window(s.f.val, 0, m.w-32)
+				v, _ := window(m.shown(s.f), 0, m.w-32)
 				f.add(style, strings.TrimRight(prefix+v, " "))
 			}
 		} else {
@@ -400,7 +404,7 @@ func (m *Model) ldapForm(f *Frame, focus int) {
 		if i == focus {
 			cur = fd.cur
 		}
-		v, col := window(fd.val, cur, w)
+		v, col := window(m.shown(fd), cur, w)
 		ph := ""
 		if len(fd.val) == 0 {
 			ph = fd.boxHint(w)
@@ -451,7 +455,7 @@ func (m *Model) viewForm() Frame {
 	switch {
 	case cur != nil:
 		fd := cur.f
-		f.addWrap(Plain, "뜻: "+fd.label+" "+need(fd)+" - "+fd.help, "    ", m.w)
+		f.addWrap(Plain, "뜻: "+fd.label+" "+need(fd)+" - "+m.helpOf(fd), "    ", m.w)
 		f.addWrap(Plain, "예: "+fd.example, "    ", m.w)
 	case m.step == stepVIP:
 		f.addWrap(Plain, "뜻: 노드 중 일부가 다른 DNS/NTP 를 쓸 때만 IP 대역별로 지정합니다.", "    ", m.w)
@@ -618,7 +622,7 @@ func (m *Model) preview(cur *slot) []string {
 		}
 		lines = append(lines,
 			p+"binddn = uid="+m.ldap[3].value()+","+m.cfg.BindDNSuffix,
-			p+"bindpw = "+m.ldap[4].value(),
+			p+"bindpw = "+m.secret(m.ldap[4].value()),
 		)
 		return wrapPreview(lines, m.w)
 	case stepNet:
@@ -773,6 +777,9 @@ func finalURIs(in config.Infra, site string) string {
 
 // reviewLines 는 최종 확인에 보일 내용 전체입니다.
 func (m *Model) reviewLines() []Line {
+	if m.kind == KindPreview {
+		return m.previewLines(nil)
+	}
 	var f Frame
 	d := m.Draft(m.previewName())
 	in := d.Infra
@@ -796,7 +803,7 @@ func (m *Model) reviewLines() []Line {
 		f.addWrap(Plain, "URI 순서 "+strings.Join(ord, ",")+"  ->  "+finalURIs(in, d.SiteList[0]), "        ", w)
 	}
 	f.addWrap(Plain, "binddn  "+in.BindDN, "        ", w)
-	f.addWrap(Plain, "bindpw  "+in.BindPW, "        ", w)
+	f.addWrap(Plain, "bindpw  "+m.secret(in.BindPW), "        ", w)
 	f.addWrap(Plain, "DNS     "+strings.Join(in.DNS, ", "), "        ", w)
 	f.addWrap(Plain, "NTP     "+strings.Join(in.NTP, ", ")+followMark(len(values(m.net[3:])) == 0, "DNS 값을 따름"), "        ", w)
 	if m.kind == KindOnce {
@@ -919,8 +926,11 @@ func (m *Model) reviewLines() []Line {
 		f.add(Title, "[설정 파일에 들어갈 줄]")
 	}
 	for _, l := range d.Lines() {
-		f.addWrap(Dim, l, "    ", w)
+		f.addWrap(Dim, m.maskLine(l), "    ", w)
 	}
+	at := len(f.Lines)
+	f.Lines = append(f.Lines, m.previewLines(&d)...)
+	m.pv.selRow += at
 	return f.Lines
 }
 
@@ -950,15 +960,21 @@ const reviewAsk = "저장할까요?  y = 저장(이름 입력)   n = 저장하�
 
 // reviewFoot 은 최종 확인의 질문과 키입니다.
 func (m *Model) reviewFoot() []Line {
+	keys := func(first ...string) []string {
+		first = append(first, m.pvKeys()...)
+		return append(first, "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")
+	}
 	switch m.kind {
+	case KindPreview:
+		return m.foot(append(m.pvKeys(), "위/아래, PgUp/PgDn 내용 보기", "Esc 나가기")...)
 	case KindOnce:
 		return append([]Line{{Text: "이 값으로 이번만 적용할까요?  y = 이번만 사용 (저장하지 않음)   Esc = 이전 단계", Style: Focus}},
-			m.foot("y 이번만 사용", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
+			m.foot(keys("y 이번만 사용")...)...)
 	case KindCCC:
 		return append([]Line{{Text: "설정에 CCC 인프라를 저장할까요?  y = 저장   Esc = 이전 단계", Style: Focus}},
-			m.foot("y 저장", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
+			m.foot(keys("y 저장")...)...)
 	}
-	return append([]Line{{Text: reviewAsk, Style: Focus}}, m.foot("y 저장", "n 이번만 사용", "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")...)
+	return append([]Line{{Text: reviewAsk, Style: Focus}}, m.foot(keys("y 저장", "n 이번만 사용")...)...)
 }
 
 func (m *Model) clampScrollTo(lineCount, footCount int) {
@@ -977,8 +993,15 @@ func (m *Model) clampScroll() {
 
 func (m *Model) viewReview() Frame {
 	var f Frame
-	m.header(&f)
+	if m.kind == KindPreview {
+		f.add(Title, "LDAP 설정 파일 미리보기: "+m.pv.infra)
+	} else {
+		m.header(&f)
+	}
 	switch m.kind {
+	case KindPreview:
+		f.add(Plain, "뜻: 이 인프라를 적용하면 노드에 써질 설정 파일입니다. 파일을 고르고 Enter 로 내용을 펼칩니다.")
+		f.add(Plain, "예: 표준본은 참고용이며, 실제 적용은 정해진 줄만 바뀝니다")
 	case KindOnce:
 		f.add(Plain, "뜻: 아래 값을 확인한 뒤 이번만 적용할지 고르십시오(저장 안 함). [필수]")
 		f.add(Plain, "예: 값이 맞으면 y, 고칠 곳이 있으면 Esc 로 이전 단계")
@@ -989,8 +1012,8 @@ func (m *Model) viewReview() Frame {
 		f.add(Plain, "뜻: 아래 값을 모두 확인한 뒤 저장할지 고르십시오. [필수]")
 		f.add(Plain, "예: 다음에도 쓸 인프라이면 y, 이번 작업에만 쓸 값이면 n")
 	}
-	foot := m.reviewFoot()
 	lines := m.reviewLines()
+	foot := m.reviewFoot()
 	m.clampScrollTo(len(lines), len(foot))
 	room := m.h - len(f.Lines) - 1 - len(foot)
 	end := m.scroll + room

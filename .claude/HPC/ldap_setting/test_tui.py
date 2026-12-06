@@ -985,6 +985,189 @@ def interface():
     ok(u'실행 조건: 터미널 없음, 링크·기존 파일·공개 폴더, 함께 쓸 수 없는 옵션, 잘못된 설정은 화면 전에 거부(종료 코드 1)')
 
 ###############################################################################
+# 설정 파일 미리보기 (수동 설정 추가 최종 확인, -preview-infra, e 양식 편집)
+
+SSSD = u'/etc/sssd/sssd.conf'
+PATHS = (u'/etc/openldap/ldap.conf', u'/etc/autofs.conf', u'/etc/autofs_ldap_auth.conf', u'/etc/resolv.conf', u'/etc/auto.appl',
+         SSSD, u'/etc/chrony.conf', u'/etc/nslcd.conf', u'/etc/ntp.conf')
+STD_SSSD = u'[sssd]\ndomains = example.com\n\n[domain/example.com]\nid_provider = ldap\nldap_uri = {uri1}\n' \
+           u'ldap_default_bind_dn = {binddn}\nldap_default_authtok = {bindpw}\nSTD_LINE_ONLY_IN_BASE = 1\n'
+
+def pick(t, path):
+    # Tab 으로 path 줄까지 간다(한 바퀴 안에 있어야 함).
+    for _ in range(len(PATHS) + 1):
+        t.pump(0.1)
+        if u'> [+] %s' % path in t.text() or u'> [-] %s' % path in t.text():
+            return
+        t.send(u'\t')
+    t.wait(u'> [+] %s' % path, timeout=1.0)
+
+def preview_run(conf, mask=False, env=None):
+    argv = [ENGINE, '-preview-infra', 'base', '-config', conf] + (['-mask-secret'] if mask else [])
+    r = Run(conf, rows=50, env=env, argv=argv)
+    r.t.wait(u'[설정 파일 미리보기]')
+    return r
+
+def fake_editor():
+    p = os.path.join(WORK, 'fake_editor.sh')
+    write(p, u'#!/bin/sh\nprintf "ldap_network_timeout = 7\\n" >> "$1"\n')
+    os.chmod(p, 0o755)
+    return p
+
+def is_subsequence(old, new):
+    it = iter(new)
+    return all(any(l == m for m in it) for l in old)
+
+def p01_review():
+    conf = newconf()
+    r = Run(conf, rows=50)
+    t = r.t
+    to_review(t, u'svc2')
+    t.wait(u'[설정 파일 미리보기]')
+    t.wait(u'-- 공통 --')                             # 화면이 작아 아래쪽은 파일을 고르면 따라 내려온다
+    for p in PATHS[:5]:
+        t.wait(u'[+] ' + p)
+    t.wait(u'Tab/Shift+Tab 파일 고르기')
+    pick(t, u'/etc/ntp.conf')
+    t.wait(u'-- RHEL 6·7 --')
+    t.wait(u'/etc/ntp.conf  (공통 양식)')
+    pick(t, SSSD)
+    t.wait(u'-- RHEL 8·9 --')
+    t.wait(u'/etc/sssd/sssd.conf  (표준본 없음')
+    t.send(ENTER)
+    t.wait(u'[-] ' + SSSD)
+    t.wait(u'표준본 없음 — 불러오기 필요')
+    t.wait(u'ldap_uri = ldap://10.9.0.1/ ldap://10.9.0.2/ ldap://10.9.0.3/')
+    t.wait(u'ldap_default_bind_dn = uid=svc2,')
+    t.send(ENTER)                                    # 다시 Enter: 접힘
+    t.wait(u'[+] ' + SSSD)
+    t.wait(u'ldap_default_bind_dn', gone=True)
+    t.send(u'\x1b[Z')                                # Shift+Tab: 앞 파일로
+    t.wait(u'> [+] /etc/auto.appl')
+    cancel(t)
+    r.end('cancelled', 11)
+    ok(u'P-01 수동 추가 최종 확인: 미리보기 묶음·파일 목록, Tab 선택, Enter 펼침/접기, 표준본 없음 안내')
+
+def p02_preview_infra():
+    conf = newconf()
+    std = os.path.join(os.path.dirname(conf), 'base', 'el8', 'etc', 'sssd', 'sssd.conf')
+    os.makedirs(os.path.dirname(std), 0o700)
+    write(std, STD_SSSD)
+    os.chmod(std, 0o600)
+    before = read(conf)
+    for mask in (False, True):
+        r = preview_run(conf, mask)
+        t = r.t
+        t.wait(u'/etc/sssd/sssd.conf  (표준본(참고용))')
+        pick(t, SSSD)
+        t.send(ENTER)
+        t.wait(u'표준본 — 참고용입니다')
+        t.wait(u'STD_LINE_ONLY_IN_BASE = 1')            # 표준본 전체 내용
+        t.wait(u'domains = example.com')
+        t.wait(u'ldap_uri = ldap://10.9.0.1/')          # 인프라 값
+        t.wait(u'ldap_default_bind_dn = uid=basesvc,' + SUF)
+        if mask:
+            t.wait(u'ldap_default_authtok = ********')
+            check(u'TEST_base' not in t.text(), u'-mask-secret 인데 bindpw 가 보임', t.text())
+        else:
+            t.wait(u'ldap_default_authtok = TEST_base')
+            check(u'********' not in t.text(), u'가림 표시가 있음', t.text())
+        t.send(ESC)
+        r.end(None, 0)
+        raw = re.sub(br'\x1b\[\?1049h.*?\x1b\[\?1049l', b'', t.raw, flags=re.S)
+        check(b'TEST_base' not in raw, u'대체 화면 밖에 bindpw 가 나옴')
+    check(read(conf) == before, u'미리보기가 설정 파일을 바꿈')
+    ok(u'P-02 -preview-infra: 표준본 전체 내용에 인프라 값이 들어감, -mask-secret 이면 bindpw 대신 ********')
+
+def p03_edit_save():
+    conf = newconf()
+    before = read(conf)
+    r = preview_run(conf, env={'EDITOR': fake_editor()})
+    t = r.t
+    pick(t, SSSD)
+    t.send(u'e')
+    t.wait(u'공통 양식 편집: ' + SSSD)
+    t.wait(u'이 양식은 인프라')                           # 적용 범위 경고
+    t.wait(u'바뀐 줄')
+    t.wait(u'+ ldap_network_timeout = 7')
+    check(read(conf) == before, u'저장하기 전에 설정 파일이 바뀜')
+    t.send(u'y')
+    t.wait(u'공통 양식을 저장했습니다')
+    t.wait(u'/etc/sssd/sssd.conf  (공통 양식)')
+    after = read(conf).decode('utf-8')
+    check(u'\n@template /etc/sssd/sssd.conf\n' in after, u'공통 @template 블록이 없음', after)
+    check(u'ldap_network_timeout = 7' in after, u'편집한 줄이 없음', after)
+    check(u'@template /etc/sssd/sssd.conf infra=' not in after, u'전용 양식이 만들어짐', after)
+    check(is_subsequence(before.decode('utf-8').splitlines(), after.splitlines()), u'설정 파일의 다른 내용이 바뀜', after)
+    bk = baks(conf)
+    check(len(bk) == 1 and read(bk[0]) == before, u'.bak 이 없거나 원래 내용이 아님', str(bk))
+    check(glob.glob(os.path.join(os.path.dirname(conf), 'work', 'template_edit', '*.edit')) == [], u'편집본이 남음')
+    t.send(ESC)
+    r.end(None, 0)
+    ok(u'P-03 e 편집: 경고와 diff 확인 후 y 로 저장 -> 공통 @template 블록 생성, .bak 생성, 설정 파일의 다른 내용 유지')
+
+def p04_edit_resume():
+    conf = newconf()
+    before = read(conf)
+    env = {'EDITOR': fake_editor()}
+    r = preview_run(conf, env=env)
+    t = r.t
+    pick(t, SSSD)
+    t.send(u'e')
+    t.wait(u'바뀐 줄')
+    t.send(ESC)                                      # 나중에
+    t.wait(u'편집본을 남겨 두었습니다')
+    t.wait(u'편집 중인 사본 있음')
+    edits = glob.glob(os.path.join(os.path.dirname(conf), 'work', 'template_edit', '*.edit'))
+    check(len(edits) == 1 and u'ldap_network_timeout = 7' in read(edits[0]).decode('utf-8'), u'편집본이 남지 않음', str(edits))
+    check(read(conf) == before and baks(conf) == [], u'나중에 인데 설정 파일이 바뀜')
+    t.send(ESC)
+    r.end(None, 0)
+    r = preview_run(conf, env=env)
+    t = r.t
+    pick(t, SSSD)
+    t.wait(u'편집 중인 사본 있음')
+    t.send(u'e')
+    t.wait(u'이어서 편집할까요')
+    t.send(u'y')                                     # 이어서: 편집기가 한 줄 더 넣는다
+    t.wait(u'바뀐 줄 (+ 추가 / - 삭제) 2줄')
+    t.send(u'r')                                     # 원래대로
+    t.wait(u'편집본을 지우고 원래대로')
+    check(not os.path.exists(edits[0]), u'편집본이 안 지워짐')
+    check(read(conf) == before and baks(conf) == [], u'원래대로 인데 설정 파일이 바뀜')
+    t.send(ESC)
+    r.end(None, 0)
+    ok(u'P-04 e 편집 후 Esc(나중에): 편집본이 남고 다시 e 를 누르면 이어서 편집할까요 질문, y 이어서 편집, r 원래대로')
+
+def p05_lag():
+    conf = newconf()
+    r = Run(conf, rows=50)
+    t = r.t
+    to_review(t, u'svc2')
+    t.wait(u'[설정 파일 미리보기]')
+    for p in PATHS:                                  # 모두 펼친다
+        pick(t, p)
+        t.send(ENTER)
+        t.wait(u'> [-] ' + p)
+    n = 30
+    t.pump(0.3)
+    mark = len(t.raw)
+    t0 = time.time()
+    t.send(u'\t' * n)
+    last = t0
+    while time.time() - last < 0.3:                  # 0.3 초 동안 새 출력이 없으면 화면이 따라온 것이다
+        t.pump(0.02)
+        if len(t.raw) != mark:
+            mark, last = len(t.raw), time.time()
+    lag = last - t0
+    want = PATHS[(len(PATHS) - 1 + n) % len(PATHS)]    # 마지막 파일에서 n번
+    check(u'> [-] ' + want in t.text(), u'Tab %d번 뒤 선택한 파일이 아님: %s' % (n, want), t.text())
+    check(lag < 1.0, u'화면이 키를 따라오는 데 %.2f 초 걸림' % lag, t.text())
+    cancel(t)
+    r.end('cancelled', 11)
+    ok(u'P-05 모두 펼친 미리보기에서 Tab %d번 연속: 화면이 %.2f 초 안에 따라옴' % (n, lag))
+
+###############################################################################
 
 def main():
     try:
@@ -992,7 +1175,8 @@ def main():
             tests = [c_full, c_readonly]
         else:
             tests = [interface, u01_base, u02_direct, u03_once, u04_moves, u04_signals, u04_hangup_and_panic, u05_errors,
-                     u06_kill, u06_container, u07_two, u08_files, u09_sizes, paste_and_keys]
+                     u06_kill, u06_container, u07_two, u08_files, u09_sizes, paste_and_keys,
+                     p01_review, p02_preview_infra, p03_edit_save, p04_edit_resume, p05_lag]
             if sys.argv[1:]:
                 tests = [t for t in tests if t.__name__ in sys.argv[1:]]
         for t in tests:

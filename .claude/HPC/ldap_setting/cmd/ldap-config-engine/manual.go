@@ -57,8 +57,8 @@ func checkManualFlags(manual bool, out, kind string) error {
 	}
 	var err error
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name != "manual-input" && f.Name != "manual-out" && f.Name != "manual-kind" && f.Name != "config" {
-			err = fmt.Errorf("-manual-input 에는 -config, -manual-out, -manual-kind 만 함께 쓸 수 있습니다: -%s", f.Name)
+		if f.Name != "manual-input" && f.Name != "manual-out" && f.Name != "manual-kind" && f.Name != "config" && f.Name != "mask-secret" {
+			err = fmt.Errorf("-manual-input 에는 -config, -manual-out, -manual-kind, -mask-secret 만 함께 쓸 수 있습니다: -%s", f.Name)
 		}
 	})
 	if err == nil && out == "" {
@@ -76,7 +76,7 @@ func checkManualFlags(manual bool, out, kind string) error {
 
 // runManual 은 수동 입력 화면을 띄우고 종료 코드를 돌려줍니다.
 // 화면과 키는 /dev/tty 만 씁니다. 비밀번호는 표준출력, 표준오류, 결과 파일에 쓰지 않습니다.
-func runManual(confPath, outPath, kind string) (code int) {
+func runManual(confPath, outPath, kind string, mask bool) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		return exitError
@@ -128,6 +128,8 @@ func runManual(confPath, outPath, kind string) (code int) {
 		}
 	}
 	m := tui.NewKind(cfg, problem, k)
+	m.SetPreview(filepath.Dir(conf), mask) // 설정 파일 미리보기(표준본은 설정 파일 폴더의 base/)
+	m.SetTemplateEdit(tui.TemplateEdit{ConfigPath: conf, Reload: store.Reload})
 	act, err := tui.Run(tty, m, store, os.Getenv("NO_COLOR") == "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)

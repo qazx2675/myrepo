@@ -2,6 +2,8 @@
 
 대상 노드들의 **LDAP · DNS · NTP · autofs 설정을 일괄 적용**하는 도구입니다.
 
+> 처음 쓰는 분은 [사용법.md](사용법.md)를 먼저 보세요.
+>
 > 작업 흐름은 [WORKFLOW.md](WORKFLOW.md), 폴더·파일별 역할은 [ARCHITECTURE.md](ARCHITECTURE.md)를 참고하세요.
 
 관리 노드에서 Go 바이너리를 실행하면, 사이트별 적용 스크립트를 만들어 `gossh` 로
@@ -436,6 +438,33 @@ rm -rf "$d"
 - URI 집합, binddn, bindpw 가 모두 같은 인프라가 있으면 저장하지 않습니다. 저장하면 단독으로 실행한 `ldap_check.sh` 가 두 인프라를 구분할 수 없기 때문입니다. **이번만 사용은 할 수 있습니다.** 원래 설정을 바꾸지 않고, 엔진의 체크는 고른 인프라의 값만 비교하므로 헷갈리지 않습니다.
 - 화면은 80x24 이상이어야 합니다. `NO_COLOR` 를 지정하면 색을 쓰지 않습니다(현재 칸은 `>`, 오류는 `[오류]`). 값에 줄바꿈, 제어문자, 보이지 않는 글자가 있으면 이유를 알리고 넣지 않습니다.
 - SIGKILL 로 끝나면 터미널을 되돌릴 수 없습니다. `reset` 을 실행하십시오.
+
+### 3.1-d 설정 파일 미리보기와 표준본 (`-preview-infra`, `-import-base`, `-mask-secret`)
+
+수동 입력의 최종 확인 화면 아래와 저장된 인프라의 독립 화면(`-preview-infra <이름>`)에서, 노드에 써질 설정 파일을 OS 묶음별로 봅니다.
+
+| 묶음 | 파일 |
+|---|---|
+| 공통 | `/etc/openldap/ldap.conf`, `/etc/autofs.conf`, `/etc/autofs_ldap_auth.conf`, `/etc/resolv.conf`, `/etc/auto.appl` |
+| RHEL 8·9 | `/etc/sssd/sssd.conf`, `/etc/chrony.conf` |
+| RHEL 6·7 | `/etc/nslcd.conf`, `/etc/ntp.conf` |
+
+- 파일마다 내용의 출처를 표시합니다. 순서는 인프라 전용 양식 → 공통 양식 → 표준본(참고용, 실제 적용은 도구가 맡은 줄만 바뀜) → 표준본 없음(도구가 바꾸는 줄만 표시). CCC 인프라는 `{N}` 을 그대로 보이고 `auto.appl` 은 "적용 안 함"입니다.
+- 키: Tab/Shift+Tab 파일 고르기, Enter 펼침·접기, 좌/우 사이트 바꾸기, `e` 공통 양식 편집. 독립 화면은 Esc/q 로 나갑니다.
+- `e`: `$EDITOR`(없으면 vim, vi)로 그 파일의 **공통 양식**(`@template <경로>`, infra 없음)을 고칩니다. 공통 양식이 없으면 표준본, 그것도 없으면 바뀌는 줄을 변수로 바꾼 내용으로 시작합니다. 닫으면 바뀐 줄과 "인프라 N개에 적용" 경고를 보이고 `y` 저장(설정 파일을 `.bak.<시각>` 으로 백업 후 교체) / `e` 다시 편집 / `r` 원래대로 / Esc 나중에. 편집본은 `<설정 폴더>/work/template_edit/*.edit`(0600)에 남아 다음에 이어서 편집할 수 있습니다. 변수 오류는 줄 번호를 보여 주고 저장하지 않습니다. 인프라 전용 양식이 있는 파일은 편집 전에 경고합니다.
+- `-mask-secret`: `-manual-input`, `-preview-infra` 에서만 쓸 수 있고, 입력 칸·최종 확인·미리보기·diff 의 bindpw 를 `********` 로 가립니다(auto_setup 용). `ldap_change.sh` 는 넘기지 않습니다.
+- `-preview-infra` 는 `-config`, `-mask-secret` 만 함께 쓸 수 있습니다. 없는 인프라는 종료 2, 설정 파일 오류·터미널 없음은 1.
+
+표준본은 운영 노드의 실제 파일입니다. `-import-base` 로 한 번 불러옵니다.
+
+```bash
+./bin/ldap-config-engine -import-base -config conf/ldap_config.conf -base-el8 <RHEL8·9 노드> -base-el7 <RHEL6·7 노드>
+```
+
+- 둘 중 하나만 줘도 됩니다. 공통 파일은 el8 노드(없으면 el7 노드)에서 읽습니다. 노드의 OS 가 묶음과 다르거나 응답이 없으면 아무것도 쓰지 않습니다.
+- 도구가 맡은 값(URI, binddn, bindpw, nameserver, server/pool, autofs_ldap_auth.conf 의 user·secret, auto.appl 의 위치)은 `{uri1}`, `{bindpw}` 같은 변수로 바꿔 `conf/base/{common,el8,el7}/<논리경로>` 에 저장합니다(폴더 700, 파일 600). 원래 bindpw 가 남으면 그 파일은 저장하지 않습니다. 이전 묶음은 `base/<묶음>.bak.<시각>` 으로 옮깁니다.
+- 출력: `BASENODE|`, `BASE|<묶음>|<경로>|SAVED/MISSING/FAIL|..`, `BASEGROUP|` 줄과 `결과: 완료`. 종료 0(성공), 1(일부 실패·노드 확인 실패), 2(옵션 오류). 원래 값은 출력하지 않습니다.
+- `ldap_change.sh` 에서는 인프라 목록 뒤 `N+4`(설정 파일 미리보기), `N+5`(표준본 불러오기) 또는 `--preview <인프라>`, `--import-base <RHEL8·9 노드|-> <RHEL6·7 노드|->` 로 씁니다.
 
 ### 3.2 `scripts/deploy_ldap.sh`
 

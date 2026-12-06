@@ -252,7 +252,7 @@ def install():
     shutil.copy(os.path.join(HERE, 'testdata', 'fakegossh.sh'), FAKE + '/gossh')
     os.chmod(FAKE + '/gossh', 0o755)
     # 진짜 엔진에 -root 와 -remote-path 만 덧붙여 실제 /etc 를 건드리지 않게 하는 감싸개 (수동 입력에는 덧붙이지 않음)
-    wr(FAKE + '/engine', '#!/bin/bash\nfor a in "$@"; do [ "$a" = -manual-input ] && exec "$REAL_ENGINE" "$@"; done\n'
+    wr(FAKE + '/engine', '#!/bin/bash\nfor a in "$@"; do\n  case "$a" in\n    -manual-input|-preview-infra) exec "$REAL_ENGINE" "$@" ;;\n    -import-base) exec "$REAL_ENGINE" "$@" -root "$FAKE_BASE/root" ;;\n  esac\ndone\n'
        'exec "$REAL_ENGINE" "$@" -root "$FAKE_BASE/root" -remote-path "$FAKE_BASE/ra.sh"\n', 0o755)
     wr(FAKE + '/bin/hostname', '#!/bin/sh\necho "$FAKE_HOST"\n', 0o755)
     for c in ('df', 'getent'):
@@ -994,6 +994,14 @@ def manual_once():
     s.t.wait(u'[1/7]'); s.t.send(CTRLC); s.t.wait(u'취소할까요'); s.t.send(u'y')
     s.expect('수동 입력을 취소했습니다'); s.expect(Q_INFRA); s.send('1'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('N'); rc = s.finish()
     check(rc == 0 and rd(conf) == before, 'U-04 수동 입력을 취소하면 인프라 선택으로 돌아가고 설정은 그대로')
+    # 수동 입력 화면(미리보기에서 공통 양식 저장 등)에서 설정 파일이 바뀐 채 취소해도 실행용 복사본을 다시 만든다
+    wr(conf, CONF, 0o600)
+    extra = ''.join(l.replace('infra.nv.', 'infra.nz.', 1) for l in CONF.splitlines(True) if l.startswith('infra.nv.'))
+    s = ldap(name='manual_cancel_reload'); manual_choice(s)
+    s.t.wait(u'[1/7]'); wr(conf, CONF + extra, 0o600)
+    s.t.send(CTRLC); s.t.wait(u'취소할까요'); s.t.send(u'y')
+    s.expect('수동 입력을 취소했습니다'); s.expect(Q_INFRA); p = s.plain(); s.send('1'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('N'); rc = s.finish()
+    check(rc == 0 and extra and re.search(r'\bnz\b', p[p.rindex('수동 입력을 취소했습니다'):]), 'U-04 취소한 뒤 인프라 선택에 설정 파일의 바뀐 내용이 반영됨(실행용 복사본 재생성)', 'rc=%s\n%s' % (rc, p[-800:]))
     wr(conf, CONF, 0o600)
 
 @test
@@ -1018,6 +1026,82 @@ def manual_bad_result():
     wr(fake, '#!/bin/bash\nif [ "$1" = -h ]; then "$REAL_ENGINE" -h; exit; fi\nexit 0\n', 0o755)
     s = ldap(e={'LDAPC_ENGINE': fake}); manual_choice(s); rc = s.finish()
     check(rc == 1 and '믿을 수 없어 중단' in s.plain(), '수동 입력 결과 파일이 없으면 중단')
+
+@test
+def base_import():
+    """B-01 --import-base 비대화식: 한쪽 노드만 읽어 conf/base 에 저장, 결과 색, 노드는 그대로, 잘못된 인자는 종료 코드 2, 노드 OS 가 다르면 1"""
+    reset_fixtures(); targets(['svr001'])
+    base = os.path.join(L, 'conf', 'base')
+    shutil.rmtree(base, ignore_errors=True)
+    sig0 = fxsig(['svr001'])
+    s = ldap(['--import-base', 'svr001', '-'], name='base_import'); rc = s.finish(); p = s.plain()
+    saved = [os.path.exists(os.path.join(base, x)) for x in ('el8/etc/sssd/sssd.conf', 'el8/etc/chrony.conf', 'common/etc/openldap/ldap.conf', 'common/etc/resolv.conf')]
+    check(rc == 0 and all(saved) and not os.path.exists(os.path.join(base, 'el7')) and '결과: 완료' in p and 'sssd.conf' in p
+          and '확인됨 (RHEL 8)' in p and '없음 — 노드에 없어 건너뜀' in p and 'autofs_ldap_auth.conf' in p and '묶음' in p
+          and fxsig(['svr001']) == sig0,
+          'B-01 --import-base svr001 - : 계정 질문 없이 표준본 저장(el8, common), el7 은 만들지 않음, 없는 파일은 "없음", 노드는 그대로', 'rc=%s %s\n%s' % (rc, saved, p))
+    raw = s.raw()
+    check('\x1b[32m' in raw and '\x1b[33m' in raw, 'B-01 저장은 초록, 없음은 노란색으로 보임')
+    bad = [(['--import-base'], '필요'), (['--import-base', 'a'], '필요'), (['--import-base', '-', '-'], '하나 이상'), (['--import-base', 'a', 'a'], '같은 노드'),
+           (['--import-base', 'svr001', '-', '-check'], '함께 쓸 수 없'), (['--import-base', 'svr001', '-', '-hosts', 'x'], '함께 쓸 수 없'),
+           (['--preview'], '인프라 이름'), (['--preview', 'n3', '-p'], '-p'), (['--preview', 'n3', '--import-base', 'a', '-'], '한 번만'),
+           (['--import-base', 'a b', '-'], '노드 이름'), (['--preview', 'n3', '-rollback'], '함께 쓸 수 없'),
+           (['--import-base', '-x', '-'], '로 시작할 수 없'), (['--import-base', 'svr001', '--preview'], '로 시작할 수 없'), (['--preview', '-n3'], '로 시작할 수 없')]
+    good = True
+    n = len(gossh_calls())
+    for a, msg in bad:
+        s = ldap(a); rc = s.finish(); p = s.plain()
+        if rc != 2 or msg not in p or '사용할 수 있는 옵션' not in p or len(gossh_calls()) != n:
+            good = False; ng('B-01 옵션 %r 은 종료 코드 2' % (a,), 'rc=%s\n%s' % (rc, p))
+    if good:
+        ok('B-01 --import-base, --preview 의 잘못된 인자와 조합(%d가지)은 종료 코드 2, 노드에 접속하지 않음' % len(bad))
+    shutil.rmtree(base, ignore_errors=True)
+    s = ldap(['--import-base', '-', 'svr001']); rc = s.finish(); p = s.plain()
+    check(rc == 1 and 'RHEL 6·7 노드가 아닙니다' in p and not os.path.exists(base), 'B-01 노드의 OS 가 맞지 않으면 아무것도 저장하지 않고 종료 코드 1', 'rc=%s\n%s' % (rc, p))
+    check(tmp_left() == [], 'B-01 임시 파일을 남기지 않음')
+    # 엔진이 종료 코드 2(옵션 오류, 설정 파일 폴더 없음 등)로 끝나면 셸도 2 (도움말의 종료 코드 설명과 같음)
+    stub = os.path.join(WORK, 'engine_rc2.sh')
+    wr(stub, '#!/bin/bash\nfor a in "$@"; do [ "$a" = -import-base ] && { echo "오류: 설정 파일 폴더가 없습니다"; exit 2; }; done\nexec "$REAL_ENGINE" "$@"\n', 0o755)
+    s = ldap(['--import-base', 'svr001', '-'], e={'LDAPC_ENGINE': stub}); rc = s.finish(); p = s.plain()
+    check(rc == 2 and '설정 파일 폴더가 없습니다' in p, 'B-01 엔진이 종료 코드 2 로 끝나면 ldap_change.sh 도 2', 'rc=%s\n%s' % (rc, p))
+
+@test
+def base_menu_and_preview_errors():
+    """B-02 인프라 선택의 '표준본 불러오기'(N+5) 메뉴와 --preview 오류 경로, 표준본이 없을 때의 안내"""
+    reset_fixtures(); targets(['svr001'])
+    base = os.path.join(L, 'conf', 'base')
+    shutil.rmtree(base, ignore_errors=True)
+    # --preview 오류: 없는 인프라는 종료 코드 1 과 정의된 인프라, 표준본이 없다는 안내
+    s = ldap(['--preview', 'nosuch'], name='base_preview_err'); rc = s.finish(); p = s.plain()
+    check(rc == 1 and '정의된 인프라: n3, nv' in p and '표준본이 없습니다 — --import-base 로 불러오면 미리보기에 전체 파일이 보입니다' in p and '\x1b[33m' in s.raw(),
+          'B-02 --preview 없는인프라: 종료 코드 1, 정의된 인프라를 알려 주고, 표준본이 없으면 노란색 안내', 'rc=%s\n%s' % (rc, p))
+    # 메뉴: 인프라 n3, nv 뒤 수동 입력 3개, 6) 미리보기, 7) 표준본 불러오기
+    s = ldap(name='base_menu')
+    s.expect(Q_INFRA)
+    p = s.plain()
+    check('6) 설정 파일 미리보기 (저장된 인프라)' in p and '7) 표준본 불러오기' in p, 'B-02 인프라 선택 화면에 N+4 미리보기, N+5 표준본 불러오기 항목이 있음', p[-600:])
+    s.send('7')
+    s.expect('RHEL 8·9 노드 이름 (Enter=건너뜀): '); s.send('')
+    s.expect('RHEL 6·7 노드 이름 (Enter=건너뜀): '); s.send('')
+    s.expect('취소했습니다'); s.expect(Q_INFRA)
+    check(not os.path.exists(base) and len(gossh_calls()) == 0, 'B-02 노드를 모두 비우면 취소하고 인프라 선택으로 돌아감(접속 없음)')
+    s.send('7')
+    s.expect('RHEL 8·9 노드 이름 (Enter=건너뜀): '); s.send('bad name')
+    s.expect('노드 이름은 영문'); s.expect('RHEL 8·9 노드 이름 (Enter=건너뜀): '); s.send('svr001')
+    s.expect('RHEL 6·7 노드 이름 (Enter=건너뜀): '); s.send('')
+    s.expect('표준본을 불러올까요? (y/N): '); s.send('n')
+    s.expect('취소'); s.expect(Q_INFRA)
+    check(not os.path.exists(base), 'B-02 확인에서 N 이면 저장하지 않음')
+    s.send('7')
+    s.expect('RHEL 8·9 노드 이름 (Enter=건너뜀): '); s.send('svr001')
+    s.expect('RHEL 6·7 노드 이름 (Enter=건너뜀): '); s.send('')
+    s.expect('표준본을 불러올까요? (y/N): '); s.send('y')
+    s.expect('결과: 완료'); s.expect('표준본 불러오기를 마쳤습니다'); s.expect(Q_INFRA)
+    check(os.path.exists(os.path.join(base, 'el8', 'etc', 'sssd', 'sssd.conf')) and len(gossh_calls()) == 1, 'B-02 메뉴로도 표준본을 저장하고 인프라 선택으로 돌아감')
+    s.send('9'); s.expect('1~7 사이의 번호')
+    s.key('\x04'); rc = s.finish()
+    check(rc == 1 and '입력이 끝났습니다' in s.plain(), 'B-02 인프라 선택 화면은 1~N+5 만 받고, 입력이 끝나면 노드를 건드리지 않고 종료')
+    check(tmp_left() == [], 'B-02 임시 파일을 남기지 않음')
 
 @test
 def ccc_apply():
@@ -1408,7 +1492,7 @@ def ip_option_samples():
 ###############################################################################
 # 도움말 (H-01 ~ H-03)
 ###############################################################################
-LDAP_TOPICS = ['check', 'rollback', 'hosts', 'p', 'h', 'run', 'manual', 'site', 'vip', 'template', 'mv_appl', 'link']
+LDAP_TOPICS = ['check', 'rollback', 'hosts', 'p', 'import-base', 'preview', 'h', 'run', 'manual', 'site', 'vip', 'template', 'mv_appl', 'link']
 IP_TOPICS = ['check', 'rollback', 'rollback-to', 'p', 'fix-gateway', 'bond-mode', 'gossh', 'h', 'run', 'link']
 SECTIONS = ['설명', '실행 명령', '진행 순서', '출력 예시', '주의할 점']
 
@@ -1473,7 +1557,7 @@ def help_ldap():
     for t in LDAP_TOPICS:
         rc, a = run_plain([sc, '-h', t])
         for cmd in help_examples(a):
-            if cmd in seen or cmd.startswith('./ldap_change.sh -h') or cmd.startswith('./ldap_change.sh -rollback -h'):
+            if cmd in seen or cmd.startswith('./ldap_change.sh -h') or cmd.startswith('./ldap_change.sh -rollback -h') or cmd.startswith('./ldap_change.sh --preview'):
                 continue
             seen.add(cmd)
             reset_fixtures()
