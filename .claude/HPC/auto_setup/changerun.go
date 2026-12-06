@@ -3,13 +3,14 @@
 //
 // 엔진 출력 파싱 규칙 (엔진 소스 기준, 색 코드는 제거 후 파싱, 엔진에는 NO_COLOR=1 도 준다):
 //
-//	ip-change-engine (표준출력, 결과는 "------" 구분선 뒤, 호스트명은 줄 맨 앞 %-20s):
-//	  "<host> <기존IP> -> <새IP>   (GW <gw>)"            → OK
-//	  "<host> 복원 <ifcfg> -> IPADDR <ip>   (STAMP <s>)"   → OK (-rollback)
-//	  "<host> FAIL: <사유>" (+ 4칸 들여쓴 상세 줄)          → FAIL
-//	  "<host> 알 수 없는 응답: <줄>"                         → FAIL
-//	  "<host> UNREACHABLE (gossh 응답 없음)"                → 응답 없음 (os6 재시도 대상)
-//	  종료코드 0 전부 OK / 2 일부 실패·gossh 출력 없음 / 1 인자·설정 오류(표준에러 "오류: …")
+//	ip-change-engine (ip-change-standalone 의 새 엔진, 항상 -machine 으로 호출 — 표준출력의 기계용 줄만 읽음):
+//	  "IPC|<host>|<상태>|<기존IP>|<새IP>|<GW>|<장치>|<방식>|<OS>|<파일>|<비고>"
+//	      상태 OK → OK (방식 already = 이미 새 IP), WARN → OK + 상세 "WARN: <비고>", FAIL → FAIL,
+//	      UNREACHABLE → 응답 없음 (os6 재시도 대상)
+//	  "IPC_GW|<host>|<OK|FAIL>|<고친 파일>|<STAMP>|<비고>" (-fix-gateway) → 상세에 덧붙임, FAIL 이면 그 호스트 FAIL
+//	  "IPC_RB|<host>|<OK|FAIL|UNREACHABLE>|<STAMP>|<복원 수>|<제거 수>|<비고>" (-rollback)
+//	  종료코드 0 전부 OK / 2 FAIL·UNREACHABLE 있음 / 1 인자·설정 오류(표준에러 "오류: …")
+//	  옛 엔진(-machine 없음)은 "flag provided but not defined: -machine" → 전부 FAIL + ip_engine= 안내
 //	ldap-config-engine (표준출력 "  %-24s <상태>", FAIL/NORESULT 뒤 6칸 들여쓴 원격 출력 — DIFF| 줄은 버림):
 //	  상태 OK|NOCHANGE|FAIL|NORESULT|NOBACKUP, "UNREACHABLE (gossh 응답 없음)" → 응답 없음
 //	  표준에러 "경고: 다음 호스트는 자산현황(…)에 없고 default_site 도 없어 건너뜁니다: a, b" → 건너뜀(자산현황 없음)
@@ -640,13 +641,20 @@ exec ssh -o BatchMode=yes "$M" "bash -c '$c'" < "$w"
 
 // ---- 엔진 인자 (순수) ----
 
+// ipEngineArgs: 새 엔진 인자. -machine(기계용 줄)은 항상, 적용은 -fix-gateway(게이트웨이는 /24 대역 .1 고정이라
+// 옛 게이트웨이가 남은 파일도 묻지 않고 함께 고침), 원복은 -rollback(가장 최근 백업, 엔진 기본).
 func ipEngineArgs(confDir, targets, gossh string, rollback bool) []string {
-	a := []string{"-config", filepath.Join(confDir, "ip_change.conf"), "-targets", targets, "-gossh", gossh}
+	a := []string{"-machine", "-config", filepath.Join(confDir, "ip_change.conf"), "-targets", targets, "-gossh", gossh}
 	if rollback {
-		a = append(a, "-rollback") // 가장 최근 백업 (엔진 기본)
+		a = append(a, "-rollback")
+	} else {
+		a = append(a, "-fix-gateway")
 	}
 	return a
 }
+
+// ipEngineOldMsg: -machine 을 모르는 옛 ip-change-engine 일 때 호스트별 사유
+const ipEngineOldMsg = "옛 ip-change-engine 입니다 (-machine 없음) — auto_setup.conf 의 ip_engine= 에 새 엔진(ip-change-standalone 의 bin/ip-change-engine_os8) 경로를 지정하십시오"
 
 // ldapEngineArgs: mode = dry | apply | rollback. -no-restart 는 모든 호출에 붙는다 (원복은 엔진 기본이 재시작이므로 필수).
 // -print-script·-p·-monitor 는 쓰지 않는다. 원복은 -infra 가 필요 없다.
@@ -675,10 +683,6 @@ echo "APPL|RC|$rc"
 // ---- 파싱 (순수) ----
 
 var (
-	ipOKRe     = regexp.MustCompile(`^(\S+)\s+(\S*) -> (\S+)\s+\(GW ([^)]*)\)\s*$`)
-	ipRbRe     = regexp.MustCompile(`^(\S+)\s+복원 (\S+) -> IPADDR (\S*)\s+\(STAMP ([^)]*)\)\s*$`)
-	ipFailRe   = regexp.MustCompile(`^(\S+)\s+FAIL: (.*)$`)
-	ipUnkRe    = regexp.MustCompile(`^(\S+)\s+알 수 없는 응답: (.*)$`)
 	unreachRe  = regexp.MustCompile(`^\s*(\S+)\s+UNREACHABLE\b`)
 	ldapLineRe = regexp.MustCompile(`^  (\S+)\s+(OK|NOCHANGE|FAIL|NORESULT|NOBACKUP)\s*$`)
 	ldapSkipRe = regexp.MustCompile(`건너뜁니다: (.+)$`)
@@ -730,42 +734,59 @@ func emptyGossh(o changeOut) bool {
 	return strings.Contains(o.Stdout+o.Stderr, "gossh 출력이 비어 있습니다")
 }
 
-// parseIPOut: ip-change-engine 출력 → 호스트별 결과 (없는 호스트 = 응답 없음으로 routed 가 채움)
+// parseIPOut: ip-change-engine -machine 출력 → 호스트별 결과 (없는 호스트 = 응답 없음으로 routed 가 채움).
+// 적용은 IPC·IPC_GW 줄, 원복(-rollback)은 IPC_RB 줄만 읽는다. 그 밖의 줄은 무시한다.
 func parseIPOut(o changeOut, hosts []string, rollback bool) map[string]engHost {
 	if o.StartErr != nil {
 		return failMap(hosts, engineErr(o))
 	}
-	set, out, last := hostSet(hosts), map[string]engHost{}, ""
+	if strings.Contains(o.Stderr, "flag provided but not defined") {
+		return failMap(hosts, ipEngineOldMsg)
+	}
+	set, out := hostSet(hosts), map[string]engHost{}
 	for _, l := range splitLines(o.Stdout) {
-		if strings.HasPrefix(l, " ") {
-			if last != "" && strings.HasPrefix(l, "    ") {
-				e := out[last]
-				e.detail = joinDetail(e.detail, l)
-				out[last] = e
+		f := strings.Split(strings.TrimRight(l, "\r"), "|")
+		if len(f) < 3 || !set[f[1]] {
+			continue
+		}
+		h, st := f[1], f[2]
+		switch {
+		case !rollback && f[0] == "IPC" && len(f) >= 11:
+			note := clip(strings.Join(f[10:], "|"))
+			e := engHost{old: f[3], new: f[4], gw: f[5]}
+			switch st {
+			case "OK":
+				e.st, e.detail = rsOK, note
+				if f[7] == "already" {
+					e.detail = joinDetail("이미 새 IP (already)", note)
+				}
+			case "WARN":
+				e.st, e.detail = rsOK, "WARN: "+note
+			case "UNREACHABLE":
+				e = engHost{st: rsUnreach}
+			default:
+				e = engHost{st: rsFail, detail: note}
 			}
-			continue
-		}
-		last = ""
-		if m := unreachRe.FindStringSubmatch(l); m != nil && set[m[1]] {
-			out[m[1]] = engHost{st: rsUnreach}
-			continue
-		}
-		if m := ipFailRe.FindStringSubmatch(l); m != nil && set[m[1]] {
-			out[m[1]], last = engHost{st: rsFail, detail: strings.TrimSpace(m[2])}, m[1]
-			continue
-		}
-		if m := ipUnkRe.FindStringSubmatch(l); m != nil && set[m[1]] {
-			out[m[1]], last = engHost{st: rsFail, detail: "알 수 없는 응답: " + clip(m[2])}, m[1]
-			continue
-		}
-		if rollback {
-			if m := ipRbRe.FindStringSubmatch(l); m != nil && set[m[1]] {
-				out[m[1]] = engHost{st: rsOK, new: m[3], detail: "복원 " + m[2] + " (STAMP " + m[4] + ")"}
+			out[h] = e
+		case !rollback && f[0] == "IPC_GW" && len(f) >= 6:
+			e := out[h]
+			if st == "OK" {
+				e.detail = joinDetail(e.detail, "옛 게이트웨이 고침: "+f[3])
+			} else {
+				e.st = rsFail
+				e.detail = joinDetail(e.detail, "옛 게이트웨이 고침 실패: "+clip(strings.Join(f[5:], "|")))
 			}
-			continue
-		}
-		if m := ipOKRe.FindStringSubmatch(l); m != nil && set[m[1]] {
-			out[m[1]] = engHost{st: rsOK, old: m[2], new: m[3], gw: m[4]}
+			out[h] = e
+		case rollback && f[0] == "IPC_RB" && len(f) >= 7:
+			note := clip(strings.Join(f[6:], "|"))
+			switch st {
+			case "OK":
+				out[h] = engHost{st: rsOK, detail: "복원 " + f[4] + "개·제거 " + f[5] + "개 (STAMP " + f[3] + ")"}
+			case "UNREACHABLE":
+				out[h] = engHost{st: rsUnreach}
+			default:
+				out[h] = engHost{st: rsFail, detail: note}
+			}
 		}
 	}
 	if len(out) == 0 && o.RC == 1 && !emptyGossh(o) && !o.Killed {
