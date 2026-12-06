@@ -15,7 +15,7 @@ const (
 )
 
 var colors = map[Style]string{
-	Title: "\x1b[1;36m", Focus: "\x1b[1;32m", Error: "\x1b[1;31m", Notice: "\x1b[33m", Dim: "\x1b[2m", Hint: "\x1b[1;33m",
+	Title: "\x1b[1;36m", Focus: "\x1b[1;32m", Error: "\x1b[1;31m", Notice: "\x1b[33m", Dim: "\x1b[2m", Hint: "\x1b[1;33m", Add: "\x1b[32m", Del: "\x1b[31m",
 }
 
 func paintLine(l Line, color bool) string {

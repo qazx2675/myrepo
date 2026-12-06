@@ -1,5 +1,13 @@
 # CHANGELOG — ldap_setting
 
+## 설정 파일 미리보기(OS 묶음별), 표준본 불러오기, 공통 양식 vim 편집
+
+- 수동 입력 최종 확인 화면 아래와 저장된 인프라 독립 화면(`-preview-infra`, `ldap_change.sh` `N+4`·`--preview`)에 노드에 써질 파일을 공통 / RHEL 8·9 / RHEL 6·7 로 나눠 표시. 출처(인프라 전용 양식 / 공통 양식 / 표준본 / 표준본 없음 / 적용 안 함) 표시, Tab·Enter·좌우 키, 사이트별 URI 순서 반영, CCC 는 `{N}` 그대로.
+- 표준본 불러오기(`-import-base -base-el8 -base-el7`, `ldap_change.sh` `N+5`·`--import-base`): 운영 노드의 파일을 읽어 도구가 맡은 값을 변수로 바꿔 `conf/base/` 에 저장(옛 bindpw 가 남으면 저장 안 함, 이전 묶음은 `.bak.<시각>`).
+- 미리보기에서 `e`: vim(`$EDITOR`)으로 공통 양식 편집. 바뀐 줄과 적용 인프라 수 경고 후 저장(설정 파일 `.bak`), 다시 편집·원래대로·나중에(편집본 보관, 다음에 이어서 편집), 변수 오류 줄 번호 표시.
+- `-mask-secret`: 수동 입력과 미리보기의 bindpw 를 가림(auto_setup 용).
+- 사용자용 사용법 문서 `사용법.md` 추가.
+
 ## 수동 입력 3종(설정 추가·일회성·CCC), CCC 인프라, auto.master 정리·보장, 미등록 서버 사이트 선택
 
 - 수동 입력을 3가지로 분리(`-manual-kind full|once|ccc`, `ldap_change.sh` 인프라 목록 뒤 `N+1`~`N+3`):

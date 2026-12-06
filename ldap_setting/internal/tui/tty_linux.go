@@ -64,6 +64,18 @@ func (t *TTY) raw() error {
 	return ioctl(t.f.Fd(), tcsetsf, unsafe.Pointer(&r))
 }
 
+// readable 은 터미널에서 읽을 것이 생기거나(끊김 포함) timeout 이 지날 때까지 기다립니다.
+func (t *TTY) readable(timeout time.Duration) bool {
+	p := struct {
+		fd      int32
+		events  int16
+		revents int16
+	}{fd: int32(t.f.Fd()), events: 1} // POLLIN
+	ts := syscall.NsecToTimespec(int64(timeout))
+	n, _, e := syscall.Syscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&p)), 1, uintptr(unsafe.Pointer(&ts)), 0, 0, 0)
+	return e == 0 && n > 0
+}
+
 func (t *TTY) size() (w, h int) {
 	var ws struct{ Row, Col, X, Y uint16 }
 	if err := ioctl(t.f.Fd(), syscall.TIOCGWINSZ, unsafe.Pointer(&ws)); err != nil {
@@ -93,20 +105,62 @@ func Run(t *TTY, m *Model, be Backend, color bool) (act Action, err error) {
 		return ActCancel, err
 	}
 
-	input := make(chan []byte)
-	go func() {
-		defer close(input)
-		for {
-			b := make([]byte, 4096)
-			n, err := t.f.Read(b)
-			if n > 0 {
-				input <- b[:n]
+	// 편집기에 터미널을 넘기는 동안에는 입력 읽기를 멈춰야 편집기가 키를 가져갑니다.
+	// 읽기 기한은 Fd() 를 부른 파일에서 듣지 않으므로, 읽기 전에 poll 로 기다리며 멈춤 신호를 봅니다.
+	var (
+		input  chan []byte
+		stopRd func()
+	)
+	startReader := func() {
+		in, stop, done := make(chan []byte), make(chan struct{}), make(chan struct{})
+		input = in
+		go func() {
+			defer close(done)
+			defer close(in)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if !t.readable(50 * time.Millisecond) {
+					continue
+				}
+				b := make([]byte, 4096)
+				n, err := t.f.Read(b)
+				if n > 0 {
+					select {
+					case in <- b[:n]:
+					case <-stop:
+						return
+					}
+				}
+				if err != nil || n == 0 {
+					return
+				}
 			}
-			if err != nil || n == 0 {
-				return
-			}
+		}()
+		stopRd = func() {
+			close(stop)
+			<-done
 		}
-	}()
+	}
+	startReader()
+	// runEditor 는 화면을 닫고 터미널을 원래대로 돌려 편집기를 실행한 뒤 다시 화면을 엽니다.
+	runEditor := func() error {
+		stopRd()
+		_, _ = t.f.WriteString(leaveScreen)
+		if e := ioctl(t.f.Fd(), tcsetsf, unsafe.Pointer(&t.old)); e != nil {
+			return e
+		}
+		m.RunEditor()
+		if err := t.raw(); err != nil {
+			return err
+		}
+		_, _ = t.f.WriteString(enterScreen)
+		startReader()
+		return nil
+	}
 
 	var dec Decoder
 	draw := func() {
@@ -151,6 +205,12 @@ func Run(t *TTY, m *Model, be Backend, color bool) (act Action, err error) {
 			a := m.Update(ev)
 			if a == ActNone {
 				continue
+			}
+			if a == ActEdit {
+				if err := runEditor(); err != nil {
+					return ActCancel, err
+				}
+				break
 			}
 			if a == ActCancel || Do(m, be, a) {
 				return a, nil

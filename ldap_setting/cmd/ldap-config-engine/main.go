@@ -63,14 +63,47 @@ func main() {
 		concurrency = flag.Int("c", 0, "gossh 동시 접속 수 (0 이면 gossh 기본값)")
 		timeoutSec  = flag.Int("t", 0, "gossh 접속 타임아웃 초 (0 이면 gossh 기본값)")
 		remotePath  = flag.String("remote-path", "/root/ldap_apply.sh", "원격에 떨어뜨릴 스크립트 경로")
+
+		importBase = flag.Bool("import-base", false, "운영 노드의 설정 파일을 읽어 <설정 파일 폴더>/base/ 에 표준본으로 저장 (-base-el8, -base-el7 중 하나 이상 필요. -config, -root, 접속 옵션만 함께 쓸 수 있음)")
+		baseEl8    = flag.String("base-el8", "", "-import-base: 공통 파일과 RHEL 8·9 파일(sssd.conf, chrony.conf)을 읽을 노드")
+		baseEl7    = flag.String("base-el7", "", "-import-base: RHEL 6·7 파일(nslcd.conf, ntp.conf)을 읽을 노드. -base-el8 이 없으면 공통 파일도 이 노드에서 읽음")
+
+		previewInfra = flag.String("preview-infra", "", "저장된 인프라의 설정 파일 미리보기 화면을 띄움. 화면에서 e 로 공통 양식도 고칠 수 있음 (-config, -mask-secret 만 함께 쓸 수 있음. 없는 인프라면 종료 코드 2)")
+		maskSecret   = flag.Bool("mask-secret", false, "미리보기에서 bindpw 를 ******** 로 가림 (-manual-input, -preview-infra 에서만 쓸 수 있음. 기본은 그대로 보임)")
 	)
 	flag.Parse()
+	var setFlags []string
+	flag.Visit(func(f *flag.Flag) { setFlags = append(setFlags, f.Name) })
+	if err := checkImportFlags(*importBase, *baseEl8, *baseEl7, setFlags); err != nil {
+		fmt.Fprintln(os.Stderr, "오류:", err)
+		os.Exit(2)
+	}
+	if *importBase {
+		os.Exit(runImportBase(importOpts{
+			confPath: *confPath, el8: *baseEl8, el7: *baseEl7, root: *root,
+			remote: remote.Options{
+				GosshPath: *gosshPath, User: *user, Password: *password,
+				KeyPath: *keyPath, Port: *port, Concurrency: *concurrency, TimeoutSec: *timeoutSec,
+			},
+		}, os.Stdout))
+	}
+	if err := checkPreviewFlags(*previewInfra, setFlags); err != nil {
+		fmt.Fprintln(os.Stderr, "오류:", err)
+		os.Exit(2)
+	}
+	if *previewInfra != "" {
+		os.Exit(runPreview(*confPath, *previewInfra, *maskSecret))
+	}
+	if err := checkMaskFlag(*manualInput, setFlags); err != nil {
+		fmt.Fprintln(os.Stderr, "오류:", err)
+		os.Exit(1)
+	}
 	if err := checkManualFlags(*manualInput, *manualResult, *manualKind); err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		os.Exit(1)
 	}
 	if *manualInput {
-		os.Exit(runManual(*confPath, *manualResult, *manualKind))
+		os.Exit(runManual(*confPath, *manualResult, *manualKind, *maskSecret))
 	}
 
 	// 되돌리기 방식은 셋 중 하나만 지정할 수 있습니다.

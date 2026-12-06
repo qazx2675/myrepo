@@ -19,9 +19,10 @@ import (
 type Kind string
 
 const (
-	KindFull Kind = "full" // 설정 추가 (7단계, 저장 또는 이번만 사용)
-	KindOnce Kind = "once" // 일회성 적용 (저장하지 않음, 사이트 구분 없음)
-	KindCCC  Kind = "ccc"  // CCC 설정 추가 (설정 파일에 저장, {N} 양식)
+	KindFull    Kind = "full"    // 설정 추가 (7단계, 저장 또는 이번만 사용)
+	KindOnce    Kind = "once"    // 일회성 적용 (저장하지 않음, 사이트 구분 없음)
+	KindCCC     Kind = "ccc"     // CCC 설정 추가 (설정 파일에 저장, {N} 양식)
+	KindPreview Kind = "preview" // 저장된 인프라의 설정 파일 미리보기만 보기
 )
 
 // 화면의 최소 크기입니다.
@@ -197,6 +198,7 @@ const (
 	ActSave
 	ActOnce
 	ActCancel
+	ActEdit // 터미널을 넘기고 편집기를 띄운 뒤 RunEditor 를 부릅니다(저장·취소처럼 Run 을 끝내지 않습니다)
 )
 
 // Model 은 화면 상태 전체입니다.
@@ -232,6 +234,8 @@ type Model struct {
 	name        field
 	once        bool // 실패한 작업이 '이번만 사용' 이었는지
 	draft       config.Draft
+	pv          previewState // 최종 확인의 설정 파일 미리보기
+	ed          editState    // 미리보기에서 e 키로 고치는 공통 양식
 }
 
 // New 는 첫 화면(설정 추가)을 만듭니다. saveProblem 이 있으면(저장할 수 없는 이유) 입력하기 전에 알립니다.
@@ -1184,6 +1188,7 @@ func (m *Model) review() {
 		return
 	}
 	m.step, m.scroll = stepReview, 0
+	m.pv.reset()
 }
 
 func (m *Model) nextStep() {
@@ -1213,8 +1218,16 @@ func (m *Model) nextStep() {
 	}
 }
 
-// Update 는 키 하나를 처리합니다.
+// Update 는 키 하나를 처리합니다. 편집기를 띄워야 하면 ActEdit 를 돌려줍니다.
 func (m *Model) Update(ev Event) Action {
+	a := m.update(ev)
+	if a == ActNone && m.ed.run {
+		return ActEdit
+	}
+	return a
+}
+
+func (m *Model) update(ev Event) Action {
 	if ev.Key == KeyRedraw {
 		return ActNone
 	}
@@ -1226,6 +1239,12 @@ func (m *Model) Update(ev Event) Action {
 	key := ""
 	if ev.Key == KeyText && len([]rune(ev.Text)) == 1 { // 한꺼번에 들어온 글자로는 확인하지 않습니다.
 		key = strings.ToLower(ev.Text)
+	}
+	if m.ed.mode != edNone {
+		return m.updateEdit(ev, key)
+	}
+	if m.kind == KindPreview {
+		return m.updatePreviewOnly(ev, key)
 	}
 	if m.cancel {
 		switch {
@@ -1334,6 +1353,7 @@ func (m *Model) updateReview(ev Event, key string) Action {
 		m.dlg = dlgName
 	case key == "n" && m.kind == KindFull:
 		m.dlg = dlgOnce
+	case m.previewKey(ev, key):
 	case ev.Key == KeyUp:
 		m.scroll--
 	case ev.Key == KeyDown:
