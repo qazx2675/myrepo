@@ -436,7 +436,8 @@ func TestChangeSecretNowhere(t *testing.T) {
 	snap(c)
 	r.w.gate = make(chan struct{})
 	chgKeys(c, "yes\n")
-	waitFor(t, "실행 출력", func() bool { _, tail := c.job.progress(); return len(tail) > 3 })
+	// 새 IP 엔진(-machine)은 호스트당 한 줄만 낸다 (h4 는 dry-run 에서 os6 로 정해져 os8 호출은 3대)
+	waitFor(t, "실행 출력", func() bool { _, tail := c.job.progress(); return len(tail) >= 3 })
 	snap(c)
 	if _, tail := c.job.progress(); !strings.Contains(strings.Join(tail, "\n"), "****") {
 		t.Errorf("실행 꼬리에 마스킹 흔적 없음: %v", tail)

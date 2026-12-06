@@ -149,27 +149,8 @@ func (w *chgWorld) ipOut(c chgCall, down map[string]bool) changeOut {
 	}
 	hs := append([]string(nil), c.hosts...)
 	sort.Strings(hs)
+	// 새 엔진 -machine 출력 (IPC| / IPC_RB| 줄만)
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("대상=%d대  network_scripts_dir=/etc/sysconfig/network-scripts\n", len(hs)))
-	if c.kind == "ip" {
-		b.WriteString("작업 대상:\n")
-		for _, l := range strings.Split(c.files[argAfter(c.args, "-targets")], "\n") {
-			if f := strings.Fields(l); len(f) == 2 {
-				fmt.Fprintf(&b, "  %-20s -> %s\n", f[0], f[1])
-			}
-		}
-	}
-	b.WriteString(chgDashes + "\n")
-	alldown := true
-	for _, h := range hs {
-		if !down[h] {
-			alldown = false
-		}
-	}
-	if alldown {
-		b.WriteString("gossh 출력이 비어 있습니다.\n")
-		return changeOut{RC: 2, Stdout: b.String()}
-	}
 	fail := 0
 	ip := map[string]string{}
 	for _, l := range strings.Split(c.files[argAfter(c.args, "-targets")], "\n") {
@@ -177,26 +158,31 @@ func (w *chgWorld) ipOut(c chgCall, down map[string]bool) changeOut {
 			ip[f[0]] = f[1]
 		}
 	}
+	tag := "IPC"
+	if c.kind == "ipRb" {
+		tag = "IPC_RB"
+	}
 	for _, h := range hs {
 		switch {
+		case down[h] && c.kind == "ipRb":
+			fmt.Fprintf(&b, "IPC_RB|%s|UNREACHABLE|-|-|-|gossh 응답 없음\n", h)
+			fail++
 		case down[h]:
-			fmt.Fprintf(&b, "%-20s UNREACHABLE (gossh 응답 없음)\n", h)
+			fmt.Fprintf(&b, "IPC|%s|UNREACHABLE||||||||gossh 응답 없음\n", h)
+			fail++
+		case w.ipFail[h] != "" && c.kind == "ipRb":
+			fmt.Fprintf(&b, "IPC_RB|%s|FAIL|-|-|-|%s; BINDPW %s\n", h, w.ipFail[h], chgSecret)
 			fail++
 		case w.ipFail[h] != "":
-			fmt.Fprintf(&b, "%-20s FAIL: %s\n    BINDPW %s\n    추가 상세\n", h, w.ipFail[h], chgSecret)
+			fmt.Fprintf(&b, "%s|%s|FAIL||||||||%s; BINDPW %s; 추가 상세\n", tag, h, w.ipFail[h], chgSecret)
 			fail++
 		case c.kind == "ipRb":
-			fmt.Fprintf(&b, "%-20s 복원 ifcfg-eth0 -> IPADDR 10.0.0.9   (STAMP 20261012000000)\n", h)
+			fmt.Fprintf(&b, "IPC_RB|%s|OK|20261012000000|1|0|복원=/etc/sysconfig/network-scripts/ifcfg-eth0\n", h)
 		default:
-			line := fmt.Sprintf("%-20s 10.0.0.9 -> %s   (GW %s)", h, ip[h], ipGateway(ip[h]))
-			if w.color {
-				line = "\x1b[32m" + line + "\x1b[0m"
-			}
-			b.WriteString(line + "\n")
+			fmt.Fprintf(&b, "IPC|%s|OK|10.0.0.9|%s|%s|eth0|static|Rocky 8.10|/etc/sysconfig/network-scripts/ifcfg-eth0|BACKUP=20261012000000\n",
+				h, ip[h], ipGateway(ip[h]))
 		}
 	}
-	b.WriteString(chgDashes + "\n")
-	fmt.Fprintf(&b, "OK %d대   FAIL %d대\n", len(hs)-fail, fail)
 	rc := 0
 	if fail > 0 {
 		rc = 2
@@ -567,46 +553,81 @@ func TestChangeLDAPArgsAlwaysNoRestart(t *testing.T) {
 	if d := ldapEngineArgs("dry", "/c", "alpha", "/tmp/h", "g"); !hasArg(d, "-dry-run") || argAfter(d, "-infra") != "alpha" {
 		t.Errorf("dry 인자: %v", d)
 	}
-	if a := ipEngineArgs("/c", "/t", "g", true); !hasArg(a, "-rollback") || argAfter(a, "-targets") != "/t" || hasArg(a, "-p") {
+	if a := ipEngineArgs("/c", "/t", "g", true); !hasArg(a, "-rollback") || !hasArg(a, "-machine") || hasArg(a, "-fix-gateway") || argAfter(a, "-targets") != "/t" || hasArg(a, "-p") {
 		t.Errorf("IP 원복 인자: %v", a)
+	}
+	if a := ipEngineArgs("/c", "/t", "g", false); !hasArg(a, "-machine") || !hasArg(a, "-fix-gateway") || hasArg(a, "-rollback") || argAfter(a, "-gossh") != "g" || hasArg(a, "-p") {
+		t.Errorf("IP 변경 인자: %v", a)
 	}
 }
 
 // ---- 출력 파싱 ----
 
 func TestChangeParseIPOut(t *testing.T) {
-	out := "대상=3대  network_scripts_dir=/x\n작업 대상:\n  h1                   -> 10.1.1.5\n" + chgDashes + "\n" +
-		"\x1b[32mh1                   10.0.0.9 -> 10.1.1.5   (GW 10.1.1.1)\x1b[0m\n" +
-		"\x1b[1m\x1b[31mh2                   FAIL: ifcfg 없음\x1b[0m\n\x1b[33m    상세1\x1b[0m\n" +
-		"h3                   UNREACHABLE (gossh 응답 없음)\n" +
-		"averyveryverylonghostname01  -> 10.1.1.9   (GW 10.1.1.1)\n" + chgDashes + "\nOK 1대   FAIL 2대\n"
-	m := parseIPOut(changeOut{RC: 2, Stdout: out}, []string{"h1", "h2", "h3", "averyveryverylonghostname01", "h9"}, false)
-	if e := m["h1"]; e.st != rsOK || e.old != "10.0.0.9" || e.new != "10.1.1.5" || e.gw != "10.1.1.1" {
+	out := "IPC|h1|OK|10.0.0.9|10.1.1.5|10.1.1.1|eth0|static|Rocky 8.10|/etc/sysconfig/network-scripts/ifcfg-eth0|BACKUP=20261207000000\n" +
+		"IPC|h2|FAIL||||||||설정 파일을 찾지 못함|상세\n" +
+		"IPC|h3|UNREACHABLE||||||||ERROR: SSH 접속 실패: i/o timeout\n" +
+		"IPC|h4|WARN|10.0.0.4|10.1.1.4|10.1.1.1|eth0|static|Rocky 8.10|/etc/f|예전 게이트웨이(10.0.0.1)가 남아 있음; OLDGW=10.0.0.1\n" +
+		"IPC_GW|h4|OK|/etc/sysconfig/network|20261207000000|\n" +
+		"IPC|h5|OK|10.1.1.6|10.1.1.6|10.1.1.1|eth0|already|Rocky 9.6|/etc/f|\n" +
+		"IPC|h6|WARN|10.0.0.6|10.1.1.7|10.1.1.1|eth0|static|Rocky 8.10|/etc/f|OLDGW=10.0.0.1\n" +
+		"IPC_GW|h6|FAIL|||쓰기 실패\n" +
+		"IPC|zz|OK|1|2|3|eth0|static|x|/f|목록에 없는 호스트\n" +
+		"잡음 줄\n"
+	m := parseIPOut(changeOut{RC: 2, Stdout: out}, []string{"h1", "h2", "h3", "h4", "h5", "h6", "h9"}, false)
+	if e := m["h1"]; e.st != rsOK || e.old != "10.0.0.9" || e.new != "10.1.1.5" || e.gw != "10.1.1.1" || !strings.Contains(e.detail, "BACKUP=") {
 		t.Errorf("h1: %+v", e)
 	}
-	if e := m["h2"]; e.st != rsFail || e.detail != "ifcfg 없음 / 상세1" {
+	if e := m["h2"]; e.st != rsFail || e.detail != "설정 파일을 찾지 못함|상세" {
 		t.Errorf("h2: %+v", e)
 	}
 	if m["h3"].st != rsUnreach {
-		t.Errorf("h3: %+v", m["h3"])
+		t.Errorf("h3 (UNREACHABLE → 응답 없음, os6 재시도 대상): %+v", m["h3"])
 	}
-	if e := m["averyveryverylonghostname01"]; e.st != rsOK || e.old != "" || e.new != "10.1.1.9" {
-		t.Errorf("기존 IP 없는 OK: %+v", e)
+	if e := m["h4"]; e.st != rsOK || !strings.HasPrefix(e.detail, "WARN: ") || !strings.Contains(e.detail, "옛 게이트웨이 고침: /etc/sysconfig/network") {
+		t.Errorf("h4 (WARN + 게이트웨이 고침): %+v", e)
+	}
+	if e := m["h5"]; e.st != rsOK || !strings.Contains(e.detail, "already") {
+		t.Errorf("h5 (already): %+v", e)
+	}
+	if e := m["h6"]; e.st != rsFail || !strings.Contains(e.detail, "옛 게이트웨이 고침 실패: 쓰기 실패") {
+		t.Errorf("h6 (게이트웨이 고침 실패 → FAIL): %+v", e)
+	}
+	if _, ok := m["zz"]; ok {
+		t.Error("대상이 아닌 호스트가 결과에 들어감")
 	}
 	if _, ok := m["h9"]; ok {
 		t.Error("출력에 없는 호스트는 결과 없음(→ 응답 없음)")
 	}
-	rb := parseIPOut(changeOut{Stdout: chgDashes + "\nh1                   복원 ifcfg-eth0 -> IPADDR 10.0.0.9   (STAMP 20261012000000)\n"}, []string{"h1"}, true)
-	if e := rb["h1"]; e.st != rsOK || e.new != "10.0.0.9" || !strings.Contains(e.detail, "STAMP 20261012000000") {
+	// 원복: IPC_RB 줄만 읽는다 (IPC 줄은 무시)
+	rb := parseIPOut(changeOut{Stdout: "IPC|h1|OK|1|2|3|eth0|static|x|/f|\n" +
+		"IPC_RB|h1|OK|20261207000000|2|0|복원=/etc/f,/etc/sysconfig/network\n" +
+		"IPC_RB|h2|FAIL|-|-|-|백업이 없습니다\n" +
+		"IPC_RB|h3|UNREACHABLE|-|-|-|ERROR: DNS 조회 실패\n"}, []string{"h1", "h2", "h3"}, true)
+	if e := rb["h1"]; e.st != rsOK || !strings.Contains(e.detail, "STAMP 20261207000000") || !strings.Contains(e.detail, "복원 2개") {
 		t.Errorf("원복 OK: %+v", e)
 	}
-	// 종료 1 = 엔진 오류 → 전부 FAIL (재시도 없음), gossh 출력 없음(종료 2) → 결과 없음(응답 없음)
-	ee := parseIPOut(changeOut{RC: 1, Stderr: "오류: -targets 를 지정하십시오.\n"}, []string{"h1"}, false)
-	if ee["h1"].st != rsFail || !strings.Contains(ee["h1"].detail, "-targets") {
+	if e := rb["h2"]; e.st != rsFail || e.detail != "백업이 없습니다" {
+		t.Errorf("원복 FAIL: %+v", e)
+	}
+	if rb["h3"].st != rsUnreach {
+		t.Errorf("원복 UNREACHABLE: %+v", rb["h3"])
+	}
+	// 종료 1 = 엔진 오류 → 전부 FAIL (재시도 없음)
+	ee := parseIPOut(changeOut{RC: 1, Stderr: "오류: 대상 목록 파일: x: 대상이 하나도 없습니다\n"}, []string{"h1"}, false)
+	if ee["h1"].st != rsFail || !strings.Contains(ee["h1"].detail, "대상이 하나도 없습니다") {
 		t.Errorf("엔진 오류: %+v", ee["h1"])
 	}
-	if e := parseIPOut(changeOut{RC: 2, Stdout: chgDashes + "\ngossh 출력이 비어 있습니다.\n"}, []string{"h1"}, false); len(e) != 0 {
-		t.Errorf("gossh 출력 없음: %+v", e)
+	// 옛 엔진(-machine 모름, flag 패키지가 종료 2) → 전부 FAIL + ip_engine 안내 (응답 없음으로 os6 재시도하지 않음)
+	old := parseIPOut(changeOut{RC: 2, Stderr: "flag provided but not defined: -machine\nUsage of ip-change-engine:\n"}, []string{"h1", "h2"}, false)
+	for _, h := range []string{"h1", "h2"} {
+		if old[h].st != rsFail || !strings.Contains(old[h].detail, "ip_engine=") {
+			t.Errorf("옛 엔진 %s: %+v", h, old[h])
+		}
+	}
+	// 결과 줄이 하나도 없음(종료 2) → 결과 없음(응답 없음)
+	if e := parseIPOut(changeOut{RC: 2, Stderr: "gossh 오류: exit status 1\n"}, []string{"h1"}, false); len(e) != 0 {
+		t.Errorf("결과 줄 없음: %+v", e)
 	}
 	if e := parseIPOut(changeOut{RC: -1, StartErr: os.ErrNotExist}, []string{"h1"}, false); e["h1"].st != rsFail {
 		t.Errorf("시작 실패: %+v", e)
@@ -809,13 +830,22 @@ for a in "$@"; do [ "$prev" = -w ] && w=$a; prev=$a; cmd=$a; done
 printf '%s|%s\n' "${FAKE_VIA:-os8}" "$*" | cut -c1-200 >> "$FAKE_LOG"
 inner=$(printf '%s' "$cmd" | sed -e 's/^echo //' -e 's/ | tr -d .*$//' | tr -d ' ' | base64 -d 2>/dev/null)
 script=$(printf '%s' "$inner" | sed -n 's/^umask 077; echo \([A-Za-z0-9+/=]*\) | base64 -d.*/\1/p' | base64 -d 2>/dev/null)
+# ip-change-engine 은 스크립트를 gzip 으로 압축해 보낸다 ("echo <b64> | base64 -d | gzip -dc > …")
+[ -z "$script" ] && script=$(printf '%s' "$inner" | sed -n 's/.*; echo \([A-Za-z0-9+/=]*\) | base64 -d | gzip -dc.*/\1/p' | base64 -d 2>/dev/null | gzip -dc 2>/dev/null)
 down=" $FAKE_DOWN "; [ "$FAKE_VIA" = os6 ] && down=" $FAKE_DOWN6 "
 while read -r h; do
   [ -z "$h" ] && continue
   case "$down" in *" $h "*) echo "$h: ERROR: 접속 실패" >&2; continue ;; esac
   case "$inner$script" in
-  *TOP_STAMP*) echo "$h: RESULT|OK|$h|ifcfg-eth0|20261012000000|10.0.0.9" ;;
-  *ip_change_apply.sh*) echo "$h: RESULT|OK|$h|10.0.0.9|10.9.9.9|10.9.9.1" ;;
+  *ROLLBACK_TO=*) echo "$h: RESULT|OK|$h|20261207000000|1|0|복원=/etc/sysconfig/network-scripts/ifcfg-eth0" ;;
+  *'OLD_GW=""; NEW_GW=""'*) echo "$h: RESULT|OK|$h|/etc/sysconfig/network|20261207000000" ;;
+  *ip_change_apply.sh*)
+    if [ "$h" = "$FAKE_FAIL" ]; then
+      # 옛 게이트웨이가 남은 노드 → 엔진이 -fix-gateway 로 게이트웨이 고침 스크립트를 한 번 더 보냄
+      echo "$h: RESULT|WARN|$h|10.0.0.9|10.9.9.9|10.9.9.1|eth0|static|Rocky 8.10|/etc/sysconfig/network-scripts/ifcfg-eth0|예전 게이트웨이(10.0.0.1)가 남아 있음; OLDGW=10.0.0.1; GWFIX=/etc/sysconfig/network; BACKUP=20261207000000"
+    else
+      echo "$h: RESULT|OK|$h|10.0.0.9|10.9.9.9|10.9.9.1|eth0|static|Rocky 8.10|/etc/sysconfig/network-scripts/ifcfg-eth0|BACKUP=20261207000000"
+    fi ;;
   *"MODE='latest'"*)
     # 원복 스크립트에 NO_RESTART=1 이 없으면(= 서비스 재시작) FAIL 로 보고 → 테스트 실패
     case "$script" in
@@ -870,10 +900,10 @@ func TestChangeRealEngines(t *testing.T) {
 	if h := res["h2"]; h.IPResult != rsOK || h.LDAPResult != rsOK || h.Route != "os6" {
 		t.Errorf("h2 (os8 접속 실패 → os6): %+v", h)
 	}
-	if h := res["h3"]; h.IPResult != rsOK || h.LDAPResult != rsFail || !strings.Contains(h.Detail, "도메인 섹션 없음") {
-		t.Errorf("h3: %+v", h)
-	}
-	// LDAP 원복 (-no-restart 가 실제 엔진에 받아들여지고, 원격 스크립트에 NO_RESTART=1 이 들어감)
+	if h := res["h3"]; h.IPResult != rsOK || h.LDAPResult != rsFail || !strings.Contains(h.Detail, "도메인 섹션 없음") ||
+		!strings.Contains(h.Detail, "옛 게이트웨이 고침: /etc/sysconfig/network") {
+		t.Errorf("h3 (WARN + 옛 게이트웨이 고침, LDAP 실패): %+v", h)
+	} // LDAP 원복 (-no-restart 가 실제 엔진에 받아들여지고, 원격 스크립트에 NO_RESTART=1 이 들어감)
 	c = newChangeState(r.env, kindRollback)
 	chgKeys(c, "2user1\n\x04yes\n")
 	chgWait(t, c)
