@@ -80,7 +80,9 @@ build_engine() {
 	fi
 	rm -f "$tmp"
 }
-build_engine "$base/ip_change" ip-change-engine ip-change-engine
+# IP 엔진은 빌드하지 않는다: auto_setup 은 새 엔진(ip-change-standalone 브랜치 bin/ip-change-engine_os8, -machine 출력)을
+# auto_setup.conf 의 ip_engine= 로 쓴다. 이 저장소의 ../ip_change 는 옛 엔진이라 auto_setup 과 맞지 않는다.
+echo "    ip-change-engine: 건너뜀 — ip-change-standalone 브랜치의 bin/ip-change-engine_os8 을 두고 auto_setup.conf 의 ip_engine= 에 그 전체 경로를 적으세요"
 build_engine "$base/ldap_setting" ldap-config-engine ldap-config-engine
 
 echo "[6/6] 변경 conf 샘플 설치 (/etc/auto_setup — 이미 있는 파일은 덮어쓰지 않음)"

@@ -111,7 +111,7 @@ vi conf/auto_setup.conf        # 예: os8_mgmt=<os8_mgmt 호스트>
 | `ldap_share_dir` | LDAP 복원용 autofs 공유 경로. os8_mgmt·대상 서버가 모두 보는 곳이며 **대상 root 가 읽을 수 있어야 함(no_root_squash)** | 자동 복원 안 함(binddn 이 다르면 `수동 복원 필요` 로 표시) |
 | `awx_profile_1` ~ `awx_profile_9` | (v0.6.0, 선택) TUI `w` 로 AWX 를 실행할 때 고르는 프로파일 9개. 형식 `nodeinfo(y/n)\|OS값\|설명` (아래 「체크스크립트 단독 실행(x) · AWX 실행(w)」 참고) | 그 번호는 쓰지 않음. 프로파일이 하나도 없으면 `w` 는 질문 없이 AWX 를 그대로 실행 |
 | `enable_ip_change` · `enable_ldap_change` | (v0.7.0) TUI 변경 메뉴(`m`)의 IP·LDAP 항목을 켬. `y`·`yes`·`1`·`true` 만 켜짐 (「변경 작업」 참고) | 꺼짐 (`--admin` 이면 conf 와 무관하게 켜짐) |
-| `ip_engine` · `ldap_engine` | (v0.7.0) 변경 엔진 실행 파일 전체 경로 | auto_setup 과 같은 디렉터리 → PATH 순으로 찾음 |
+| `ip_engine` · `ldap_engine` | (v0.7.0) 변경 엔진 실행 파일 전체 경로. **`ip_engine` 은 새 IP 엔진(ip-change-standalone 의 `bin/ip-change-engine_os8`) 경로를 적어야 함** | auto_setup 과 같은 디렉터리 → PATH 순으로 찾음 |
 | `newhost_template_1` ~ `newhost_template_9` | (v0.8.0, 선택) 신규 설치 양식(`w`→2 / `newhost`)의 공용 템플릿 9개. 형식 `별칭\|infra nic disk 용량 os boot` (예 `A\|sec bond sda 500 8.10 uefi`) — 별칭은 비워도 되고 `\|` 를 생략해도 됨. 「신규 설치 양식」 참고 | 그 번호는 쓰지 않음 (화면에서 `+` 로 만든 user 별 템플릿은 그대로 쓸 수 있음) |
 | `work_os6_over` | (v0.8.0, 선택) gossh 작업(`s`)을 os8 gossh 로 실행하는 **최대 대수**. 초과하면 전량 os6_mgmt 경유 (「gossh 작업 기록」 참고) | `1000` (숫자가 아니면 1000 으로 처리하고 화면에 경고) |
 | `closed_keep_days` | (선택) **종료된 작업(`jobs/done`)을 화면·`status` 에 보여 주는 기간(일)**. 1 이상의 정수. 지난 작업은 파일이 지워지는 게 아니라 화면에서만 빠지며, 값을 늘리면 그 기간의 작업이 날짜별 보기(`←` `→`)에 다시 나옵니다. 종료 후 수동 run·`g` 재확인도 이 기간 안의 작업만 화면에서 고를 수 있습니다 | `1` (24시간, 비우거나 숫자가 아니면 1) |
@@ -238,7 +238,7 @@ bash <awx_script>/setup/update_unreleased_dns.sh
 2. `install -m 0755 auto_setup /usr/local/bin/auto_setup`
 3. crontab 에 `* * * * * /usr/local/bin/auto_setup ensure >/dev/null 2>&1` 등록 (중복 방지)
 4. `/etc/tmpfiles.d/auto_setup.conf` 에 `x /tmp/auto_setup` 등록 (무기한 감시 작업이 tmp 정리로 지워지지 않도록)
-5. (v0.7.0) `ip-change-engine`·`ldap-config-engine` 을 `GOPROXY=off CGO_ENABLED=0` 으로 빌드해 `/usr/local/bin` 에 설치 (소스가 없으면 건너뜀)
+5. (v0.7.0) `ldap-config-engine` 을 `GOPROXY=off CGO_ENABLED=0` 으로 빌드해 `/usr/local/bin` 에 설치 (소스가 없으면 건너뜀). `ip-change-engine` 은 빌드하지 않음 — 새 엔진을 `ip_engine=` 로 지정 (아래 「변경 작업」)
 6. (v0.7.0) `ip_change.conf`·`ldap_config.conf`(600)·`assets.txt` 샘플을 `/etc/auto_setup/` 에 복사 — 이미 있는 파일은 덮어쓰지 않음
 
 ## 사용 방법
@@ -551,6 +551,8 @@ svr001-020=1  svr021-023=mec  svr024-043=3
 
 화면 1·2 어디서나 `m` 키로 변경 메뉴를 엽니다 (v0.7.1: 화면 전환 없이 안내 줄 아래에 인라인). 흐름도: [m](docs/svg/tui_m.svg). IP 변경·LDAP 변경·원복은 노드 설정을 바꾸는 작업이므로 **os8_mgmt 에서만** 실행하며, 실행 전에 미리보기와 `yes` 확인을 거칩니다. 엔진(`ip-change-engine`, `ldap-config-engine`)은 바이너리로 호출하며 auto_setup 은 엔진 코드를 흡수하지 않습니다. 두 도구는 계속 독립적으로 쓸 수 있습니다.
 
+> **IP 엔진 (2026-12-07~)**: IP 변경·원복은 새 엔진(ip-change-standalone 브랜치 `bin/ip-change-engine_os8`)만 씁니다. 그 파일을 os8_mgmt 에 두고 `auto_setup.conf` 에 `ip_engine=<전체 경로>` 를 적으세요. auto_setup 은 항상 `-machine`(결과를 `IPC|…` 기계용 줄로 받음)으로 부르고, 적용에는 `-fix-gateway` 를 붙입니다 — 게이트웨이는 새 IP 의 `/24` 대역 `.1` 고정이라 옛 게이트웨이가 남은 파일(`/etc/sysconfig/network` 등)도 묻지 않고 함께 고칩니다. 엔진 결과 `WARN`(파일은 바뀜, 점검 하나 걸림)은 IP 결과 OK 로 두고 상세에 `WARN: …` 를 남기며, 옛 게이트웨이 고침이 실패하면 그 호스트는 FAIL 입니다. 엔진의 `UNREACHABLE` 은 종전처럼 응답 없음(os6_mgmt 경유 재시도)입니다. 새 엔진은 노드에 설정 파일만 쓰고 백업은 노드의 `/var/lib/ip_change/backup/<STAMP>/` 에 둡니다(설정 폴더에 `.bak` 을 두지 않음).
+
 **메뉴** (켜진 항목만 표시, 번호는 고정)
 
 | 번호 | 항목 | 표시 조건 |
@@ -596,7 +598,7 @@ svr001-020=1  svr021-023=mec  svr024-043=3
 |---|---|---|
 | `enable_ip_change` | 비움 (꺼짐) | `y`·`yes`·`1`·`true` 면 메뉴 `1` (둘 다 켜지면 `3` 도), 원복의 IP 항목 표시 |
 | `enable_ldap_change` | 비움 (꺼짐) | 메뉴 `2` (둘 다 켜지면 `3`), `5`, 원복의 LDAP 항목 표시 |
-| `ip_engine` | 비움 | `ip-change-engine` 전체 경로. 비우면 auto_setup 과 같은 디렉터리 → PATH |
+| `ip_engine` | 비움 | IP 엔진 전체 경로. **새 엔진 `ip-change-engine_os8`(ip-change-standalone 브랜치 `bin/`) 을 지정**. 비우면 auto_setup 과 같은 디렉터리의 `ip-change-engine` → PATH 이며, 옛 엔진이면 실행 때 호스트마다 FAIL(`옛 ip-change-engine 입니다 … ip_engine= …`) |
 | `ldap_engine` | 비움 | `ldap-config-engine` 전체 경로. 같은 규칙 |
 
 변경에 쓰는 파일은 auto_setup.conf 를 읽은 디렉터리에서 찾습니다 (없으면 `/etc/auto_setup/`). `setup.sh` 가 샘플을 설치하며 이미 있는 파일은 덮어쓰지 않습니다.

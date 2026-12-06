@@ -50,7 +50,8 @@ ldap_share_dir=
 # 변경 conf(ip_change.conf, ldap_config.conf, assets.txt)는 이 파일이 있는 디렉터리(없으면 /etc/auto_setup)에서 읽는다 (setup.sh 가 샘플을 설치).
 enable_ip_change=
 enable_ldap_change=
-# 변경 엔진 실행 파일 전체 경로. 비우면 <auto_setup 실행 파일 디렉터리>/ip-change-engine → PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치)
+# IP 변경 엔진 전체 경로 — 새 엔진(ip-change-standalone 브랜치의 bin/ip-change-engine_os8)을 지정한다. 예: ip_engine=/opt/ip_change/bin/ip-change-engine_os8
+# 비우면 <auto_setup 실행 파일 디렉터리>/ip-change-engine → PATH 순으로 찾지만, 옛 엔진(-machine 없음)이면 실행 때 호스트마다 FAIL 과 함께 이 값을 지정하라고 안내한다
 ip_engine=
 # 위와 같음: ldap-config-engine
 ldap_engine=
