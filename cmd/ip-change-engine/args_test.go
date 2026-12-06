@@ -19,7 +19,7 @@ func engineFlagSet() *flag.FlagSet {
 	for name := range valueFlags {
 		fs.String(name, "", "")
 	}
-	for _, name := range []string{"check", "rollback", "p", "fix-gateway", "monitor"} {
+	for _, name := range []string{"check", "rollback", "p", "fix-gateway", "monitor", "machine"} {
 		fs.Bool(name, false, "")
 	}
 	return fs
@@ -70,7 +70,7 @@ func TestListFileAsPositionalArgument(t *testing.T) {
 
 // 값을 받는 옵션 목록과 참/거짓 옵션 목록이 겹치지 않아야 목록파일이 옵션 값으로 먹히지 않는다.
 func TestValueFlagsDoNotSwallowBoolFlags(t *testing.T) {
-	for _, b := range []string{"check", "rollback", "p", "fix-gateway", "monitor"} {
+	for _, b := range []string{"check", "rollback", "p", "fix-gateway", "monitor", "machine"} {
 		if valueFlags[b] {
 			t.Errorf("-%s 는 값을 받지 않는 옵션인데 valueFlags 에 있습니다", b)
 		}

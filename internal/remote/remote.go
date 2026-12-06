@@ -8,7 +8,9 @@ package remote
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,18 +93,40 @@ func WriteHostFile(hosts []string) (string, func(), error) {
 // 스크립트가 길어질수록 이런 짧은 단어가 우연히 섞여 나올 확률이 있으므로,
 // base64 문자열에 두 글자마다 공백을 끼워 넣어 세 글자 이상 이어진 조각이
 // 생기지 않게 합니다. 원격에서는 공백만 지운 뒤 그대로 복호화합니다.
+//
+// 스크립트는 gzip 으로 압축한 뒤 base64 로 보냅니다 (apply 스크립트가 40KB 가 넘어,
+// 압축하지 않으면 명령 한 줄이 리눅스 인자 한 개 한도 128KB 에 금방 닿습니다).
+// 노드에 gzip 이 없으면 "RESULT|FAIL|<hostname>|gzip 이 없습니다" 로 끝납니다.
 func BuildCommand(script string, o Options) string {
-	b64 := base64.StdEncoding.EncodeToString([]byte(script))
+	b64 := base64.StdEncoding.EncodeToString(gzipBytes([]byte(script)))
 	path := o.RemotePath
 	if path == "" {
 		path = "/root/ip_change_apply.sh"
 	}
 
 	inner := fmt.Sprintf(
-		"umask 077; echo %s | base64 -d > %s && chmod 700 %s && bash %s; rc=$?; rm -f %s; exit $rc",
+		"umask 077; command -v gzip >/dev/null 2>&1 || { echo \"RESULT|FAIL|$(hostname -s 2>/dev/null || hostname)|gzip 이 없습니다\"; exit 1; }; "+
+			"echo %s | base64 -d | gzip -dc > %s && chmod 700 %s && bash %s; rc=$?; rm -f %s; exit $rc",
 		b64, path, path, path, path)
 	innerB64 := base64.StdEncoding.EncodeToString([]byte(inner))
 	return fmt.Sprintf("echo %s | tr -d ' ' | base64 -d | bash", spaceOut(innerB64))
+}
+
+// MaxCommandBytes 는 gossh 에 넘기는 원격 명령 한 줄의 상한입니다. 리눅스는 인자 하나를
+// 128KB(131072바이트)까지만 받고, auto_setup 의 os6_mgmt 경유 래퍼는 이 명령을 printf %q 로
+// 감싸 약 1.34배로 늘리므로 그 경우에도 한도 안에 들도록 90000 바이트로 둡니다.
+const MaxCommandBytes = 90000
+
+// ErrCommandTooLong 은 원격 명령이 MaxCommandBytes 를 넘었을 때의 오류입니다 (gossh 를 실행하지 않음).
+var ErrCommandTooLong = errors.New("원격 명령이 너무 깁니다")
+
+// gzipBytes 는 b 를 gzip(최고 압축)으로 줄입니다. 메모리 버퍼라 쓰기 오류는 나지 않습니다.
+func gzipBytes(b []byte) []byte {
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw.Write(b)
+	zw.Close()
+	return buf.Bytes()
 }
 
 // spaceOut 은 base64 문자열을 두 글자씩 끊어 공백으로 이어붙입니다.

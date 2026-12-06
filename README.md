@@ -282,10 +282,24 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 | `-rollback` | `false` | 변경을 되돌립니다. 각 노드의 최근 백업 STAMP 를 복원 |
 | `-rollback-to` | (없음) | 되돌릴 백업 STAMP 지정. 미지정 시 가장 최근 백업 |
 | `-monitor` | `false` | 60초가 지나도 안 끝나면 제어 터미널(`/dev/tty`)에 호스트별 진행 화면(↑/↓·←/→·Enter)을 띄우고, Ctrl+C 는 5초 안에 3번 눌러야 종료(종료코드 130, 되돌리기 없음). 표준출력 형식은 그대로. 통합 스크립트(`change.sh`)가 켭니다 |
+| `-machine` | `false` | 기계용 출력(auto_setup `m` 메뉴용). 결과를 아래 `IPC|` 줄로만 내고, y/N 을 묻지 않으며 결과 파일(`ip_change_result_*.txt`)을 만들지 않습니다. 오류는 표준에러, 종료 코드는 같음 |
 
 > gossh 를 못 찾으면 `gossh 를 찾지 못했습니다. -gossh <경로> 또는 환경변수 IP_CHANGE_GOSSH=<경로> 를 지정하십시오.` 로 멈춥니다.
 > `-rollback` 시 목록 파일은 `hostname` 한 컬럼만 있어도 됩니다(변경 IP 불필요).
 > 백업 디렉토리는 복원 후에도 지우지 않고 남깁니다.
+> 원격 명령은 스크립트를 gzip 으로 압축해 보냅니다(노드에 `gzip` 필요, 없으면 `gzip 이 없습니다` FAIL). 명령 한 줄이 90000바이트를 넘으면 gossh 를 실행하지 않고 `원격 명령이 너무 깁니다` 오류(종료 코드 1)로 멈춥니다 — 목록을 나눠 실행하십시오. 1000대 기준 약 52KB 입니다.
+
+#### `-machine` 출력 형식 (auto_setup 용)
+
+```
+IPC|<host>|<OK|WARN|FAIL|CHECK|UNREACHABLE>|<기존IP>|<새IP>|<게이트웨이>|<장치>|<방식>|<OS>|<파일>|<비고>
+IPC_GW|<host>|<OK|FAIL>|<고친 파일(쉼표)>|<STAMP>|<비고>          (-fix-gateway 로 옛 게이트웨이를 고친 노드)
+IPC_RB|<host>|<OK|FAIL|UNREACHABLE>|<STAMP>|<복원 수>|<제거 수>|<비고>   (-rollback)
+```
+
+- `host` 는 목록 파일에 적힌 이름 그대로입니다. 마지막 필드(비고)에는 `|` 가 들어 있을 수 있습니다.
+- `UNREACHABLE` 은 gossh 가 그 노드의 출력을 하나도 내지 않은 경우(접속 실패·DNS 실패 포함)입니다. 키 인증 실패는 `FAIL` 입니다.
+- 게이트웨이는 새 IP 의 `/24` 대역 `.1` 로 고정입니다. auto_setup 은 항상 `-machine -fix-gateway` 로 부릅니다.
 
 ### `conf/ip_change.conf` (선택 사항, 강제 경로)
 
@@ -355,7 +369,7 @@ IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
 | `internal/render/apply_body.sh` | **실제 설정을 바꾸는 본체.** 장치 선택, 설정 파일 탐색, 변경·새 프로필 생성, 백업, 검증, OK 점검 |
 | `internal/render/rollback_body.sh` | 롤백 본체. 백업 디렉토리의 manifest 로 복원 |
 | `internal/render/fixgw_body.sh` | 예전 게이트웨이 정리 본체 (`/etc/sysconfig/network`, `route-<장치>`) |
-| `internal/remote/` | gossh 탐색·호출. base64 로 인코딩해 원격 주입하고 `<host>: <내용>` 출력을 파싱. `runner.go`(키 실패 감지·패스워드 재실행), `tty_*.go`(패스워드 숨김 입력) |
+| `internal/remote/` | gossh 탐색·호출. gzip+base64 로 인코딩해 원격 주입하고 `<host>: <내용>` 출력을 파싱. `runner.go`(키 실패 감지·패스워드 재실행), `tty_*.go`(패스워드 숨김 입력) |
 | `internal/color/` | 관리 노드 출력에만 쓰는 ANSI 색상(성공=녹색, 실패=굵은 빨강). 대상 노드로 전송되는 스크립트 출력에는 적용하지 않음 |
 | `scripts/run_ip_change.sh` | 관리자용 래퍼. 계정 선택(`select_user_context`, 빈 자리) → 엔진 실행 |
 | `conf/*.sample` | 설정·대상 목록 예시. 실제 값 파일은 `.gitignore` 로 커밋 차단 |

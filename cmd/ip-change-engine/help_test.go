@@ -54,7 +54,7 @@ func TestHelpTextHeadingsAndOptions(t *testing.T) {
 	}
 	// 실제 옵션이 안내문에 모두 있어야 합니다 (옵션을 추가하고 안내문을 빠뜨리는 실수를 막음).
 	for _, opt := range []string{"-h, -help, --help", "-check", "-p ", "-rollback ", "-rollback-to", "-fix-gateway",
-		"-bond-mode", "-gossh", "-targets", "-config", "-u ", "-i ", "-P ", "-c ", "-t ", "-remote-path", "-monitor",
+		"-bond-mode", "-gossh", "-targets", "-config", "-u ", "-i ", "-P ", "-c ", "-t ", "-remote-path", "-monitor", "-machine",
 		"IP_CHANGE_GOSSH", "/var/lib/ip_change/backup", "재시작"} {
 		if !strings.Contains(helpText, opt) {
 			t.Errorf("안내문에 %q 설명이 없습니다", opt)
