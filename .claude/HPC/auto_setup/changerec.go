@@ -50,6 +50,12 @@ type changeRecord struct {
 	End       string     `json:"end,omitempty"` // 비어 있으면 끝나지 않음 (실행 중 비정상 종료)
 	Cancelled bool       `json:"cancelled"`
 	Hosts     []*chgHost `json:"hosts"`
+
+	// ldap_setting 연결 (change_ldapset.go) — 쓰지 않았으면 생략. bindpw 는 없음
+	Manual      string `json:"manual,omitempty"`       // 수동 입력으로 정한 infra 의 화면 종류 (full|once|ccc)
+	Once        bool   `json:"once,omitempty"`         // 설정 파일에 저장하지 않고 이번만 사용한 설정
+	CCCNum      string `json:"ccc_num,omitempty"`      // CCC 번호 (-ccc-num)
+	PickedSites string `json:"picked_sites,omitempty"` // 자산현황에 없어 이번에 고른 사이트 "host=site, …" (-site-file)
 }
 
 var changeRecRe = regexp.MustCompile(`^\d{14}_[a-z-]+(?:_\d+)?\.json$`)

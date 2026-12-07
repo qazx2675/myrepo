@@ -190,6 +190,53 @@ func TestEngineBin(t *testing.T) {
 	}
 }
 
+func TestLDAPSettingDir(t *testing.T) {
+	saveChangeState(t)
+	exeDir := t.TempDir()
+	engineExeDir = func() string { return exeDir }
+	// 키 해석: conf 의 ldap_setting_dir 이 변수로 들어온다
+	p := writeConf(t, "ldap_setting_dir = /root/ldap_setting\n")
+	loadConf([]string{p})
+	if ldap_setting_dir != "/root/ldap_setting" {
+		t.Fatalf("ldap_setting_dir = %q", ldap_setting_dir)
+	}
+	confLoadedFrom = "" // 비면 /etc/auto_setup (아래 비움 검사용)
+	// 엔진: ldap_setting_dir 이 ldap_engine 보다 우선
+	ldap_engine = "/conf/ldap-engine"
+	if got := engineBin(ldapEngineName); got != "/root/ldap_setting/bin/ldap-config-engine_os8" {
+		t.Errorf("ldap_setting_dir 우선: %q", got)
+	}
+	// ip 엔진에는 영향 없음
+	if got := engineBin(ipEngineName); got != "" {
+		t.Errorf("ldap_setting_dir 이 ip 엔진에 영향: %q", got)
+	}
+	// 설정 파일 경로
+	if c, a := ldapConfPaths(); c != "/root/ldap_setting/conf/ldap_config.conf" || a != "/root/ldap_setting/conf/assets.txt" {
+		t.Errorf("ldapConfPaths: %q %q", c, a)
+	}
+	env := newChangeEnv(nil, nil)
+	if env.LDAPSettingDir != "/root/ldap_setting" || env.ldapConfPath() != "/root/ldap_setting/conf/ldap_config.conf" ||
+		env.ldapAssetsPath() != "/root/ldap_setting/conf/assets.txt" || env.LDAPEngine != "/root/ldap_setting/bin/ldap-config-engine_os8" {
+		t.Errorf("newChangeEnv: %+v", env)
+	}
+	// 비면 종전 동작: ConfDir 아래, ldap_engine
+	ldap_setting_dir = ""
+	if got := engineBin(ldapEngineName); got != "/conf/ldap-engine" {
+		t.Errorf("비면 ldap_engine: %q", got)
+	}
+	if c, a := ldapConfPaths(); c != "/etc/auto_setup/ldap_config.conf" || a != "/etc/auto_setup/assets.txt" {
+		t.Errorf("비면 ConfDir: %q %q", c, a)
+	}
+	env = newChangeEnv(nil, nil)
+	if env.LDAPSettingDir != "" || env.ldapConfPath() != "/etc/auto_setup/ldap_config.conf" || env.ldapAssetsPath() != "/etc/auto_setup/assets.txt" {
+		t.Errorf("newChangeEnv(비움): %+v", env)
+	}
+	// 필드가 비어 있는 env(테스트 등)는 ConfDir 로 되돌아감
+	if e := (&changeEnv{ConfDir: "/x"}); e.ldapConfPath() != "/x/ldap_config.conf" || e.ldapAssetsPath() != "/x/assets.txt" {
+		t.Errorf("ConfDir 대체: %q %q", e.ldapConfPath(), e.ldapAssetsPath())
+	}
+}
+
 func TestChangeConfDir(t *testing.T) {
 	saveChangeState(t)
 	if d := changeConfDir(); d != "/etc/auto_setup" {

@@ -4,7 +4,13 @@
 // 꺼져 있으면(conf·--admin 모두 아님) m 키는 무반응이고 안내 줄에도 나오지 않는다 — 화면은 v0.6.2 와 같다.
 package main
 
-import "time"
+import (
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"time"
+)
 
 // changeRemoteMsg: os6_mgmt 원격 클라이언트에서 m 을 눌렀을 때 (메시지 줄에만 표시, 안내 줄에는 넣지 않음)
 const changeRemoteMsg = "변경 기능은 os8_mgmt 에서 실행하세요"
@@ -59,7 +65,39 @@ func (st *tuiState) handleChange(ev keyEv) {
 		st.closeChange()
 		return
 	}
+	if x := c.ext; x != nil { // 수동 입력·설정 파일 미리보기: 엔진 화면에 터미널을 넘긴다 (change_ldapset.go)
+		c.ext = nil
+		st.runChangeExt(x)
+	}
 	st.pollChange()
+}
+
+// changeTermRun: 엔진 화면(수동 입력·미리보기)을 터미널에서 실행 — 표준입출력은 터미널, 표준에러는 터미널과 errOut 둘 다
+// (TUI 로 돌아오면 대체 화면이 덮으므로 첫 줄을 안내에 쓴다). 종료 코드를 돌려주고, 시작 자체가 실패하면 err. 테스트에서 교체.
+var changeTermRun = func(name string, args []string, errOut io.Writer) (int, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, errOut)
+	err := cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok {
+		return ee.ExitCode(), nil
+	}
+	if err != nil {
+		return -1, err
+	}
+	return 0, nil
+}
+
+// runChangeExt: 'w'(AWX)·'s'(less) 와 같은 방식 — raw 모드 해제 → 엔진 실행 → raw 복원 → 다시 그리기 (workOutside), 끝나면 결과 반영
+func (st *tuiState) runChangeExt(x *chgExt) {
+	var rc int
+	var err error
+	var eb bytes.Buffer
+	raw := st.workOutside(func(io.Writer) { rc, err = changeTermRun(x.name, x.args, &eb) })
+	c := st.chg
+	c.afterExt(x, rc, err, eb.String())
+	if raw != "" {
+		c.msg = raw + c.msg
+	}
 }
 
 // openChange: 메뉴에서 고른 항목의 흐름 시작 (user 선택은 x 와 같은 newUserStep)

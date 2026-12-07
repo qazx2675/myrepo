@@ -19,6 +19,9 @@ const (
 	ldapEngineName = "ldap-config-engine"
 )
 
+// ldap_setting 폴더(conf ldap_setting_dir) 안의 엔진 파일 이름: <dir>/bin/ldap-config-engine_os8
+const ldapSettingEngineName = "ldap-config-engine_os8"
+
 // confLoadedFrom: loadConf 가 마지막으로 읽은 설정 파일 경로 (없으면 ""). changeConfDir 의 기준.
 var confLoadedFrom string
 
@@ -57,6 +60,7 @@ func confVars() map[string]*string {
 		"enable_ldap_change": &enable_ldap_change,
 		"ip_engine":          &ip_engine,
 		"ldap_engine":        &ldap_engine,
+		"ldap_setting_dir":   &ldap_setting_dir,
 
 		// v0.8.0 신규 설치 양식 템플릿·gossh 작업 실행 위치
 		"newhost_template_1": &newhost_template_1,
@@ -207,6 +211,7 @@ func ldapChangeEnabled() bool { return adminMode || confTrue(enable_ldap_change)
 func ldapAutoRestore() bool { return confTrue(ldap_auto_restore) }
 
 // engineBin: 변경 엔진 실행 파일 경로. name 은 ipEngineName 또는 ldapEngineName.
+// conf 의 ldap_setting_dir 이 있으면 ldap 엔진은 <dir>/bin/ldap-config-engine_os8 (ldap_engine 보다 우선).
 // conf 의 ip_engine / ldap_engine 이 있으면 존재 확인 없이 그대로 돌려주고(실행 때 오류가 보이게),
 // 비면 <auto_setup 실행 파일 디렉터리>/<name> → PATH 순으로 찾는다. 못 찾으면 "".
 func engineBin(name string) string {
@@ -216,6 +221,9 @@ func engineBin(name string) string {
 			return ip_engine
 		}
 	case ldapEngineName:
+		if ldap_setting_dir != "" { // ldap_setting_dir 이 ldap_engine 보다 우선 (존재 확인 없이 — 실행 때 오류가 보이게)
+			return filepath.Join(ldap_setting_dir, "bin", ldapSettingEngineName)
+		}
 		if ldap_engine != "" {
 			return ldap_engine
 		}
@@ -243,6 +251,16 @@ func changeConfDir() string {
 
 // changeConfPath: changeConfDir()/<name> (name = ip_change.conf | ldap_config.conf | assets.txt)
 func changeConfPath(name string) string { return filepath.Join(changeConfDir(), name) }
+
+// ldapConfPaths: LDAP 설정 파일(ldap_config.conf)·자산현황(assets.txt) 경로.
+// conf ldap_setting_dir 이 있으면 <dir>/conf/ 아래, 없으면 changeConfDir() 아래 (종전 그대로).
+func ldapConfPaths() (conf, assets string) {
+	if ldap_setting_dir != "" {
+		d := filepath.Join(ldap_setting_dir, "conf")
+		return filepath.Join(d, "ldap_config.conf"), filepath.Join(d, "assets.txt")
+	}
+	return changeConfPath("ldap_config.conf"), changeConfPath("assets.txt")
+}
 
 // ssh_timeout 이 비었거나 숫자가 아닐 때 쓰는 값·최솟값(초)
 const (

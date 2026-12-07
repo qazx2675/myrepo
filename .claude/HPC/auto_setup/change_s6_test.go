@@ -71,6 +71,9 @@ func s6Run(t *testing.T, c *changeState, sc *s6Screens, user, infraNo, input str
 		chgKeys(c, input)
 	}
 	chgKeys(c, "\x04")
+	if c.step == csSite { // 자산현황에 없는 호스트(rh8-noasset 1대) → 사이트 선택 단계: 1번 사이트(a1)를 고른다
+		chgKeys(c, "1\n")
+	}
 	if c.step == csDry {
 		s6Wait(t, c, sc)
 	}
@@ -173,10 +176,14 @@ func TestChangeS6World(t *testing.T) {
 	}
 	bak := func(h, rel string) bool { return s6Glob(filepath.Join(nodes, h, rel) + ".bak.*") }
 	netRel := "etc/sysconfig/network-scripts/ifcfg-eth0"
+	// 새 ip-change-engine 의 백업은 ifcfg 옆 .bak 이 아니라 노드의 /var/lib/ip_change/backup/<STAMP>/<원래 경로>
+	ipbak := func(h string) bool { return s6Glob(filepath.Join(nodes, h, "var/lib/ip_change/backup", "*", netRel)) }
 
 	// ---- 0. LDAP dry-run 미리보기만 (kindLDAP): 아무것도 바뀌지 않아야 한다 ----
 	c := newChangeState(r.env, kindLDAP)
 	chgKeys(c, "user1\n1\n"+strings.Join(hosts, "\n")+"\n\x04")
+	s.chk(c.step == csSite && c.unk != nil && len(c.unk.hosts) == 1 && c.unk.hosts[0] == "rh8-noasset", "LDAP: Ctrl+D 뒤 자산현황에 없는 rh8-noasset 1대로 사이트 선택 단계")
+	chgKeys(c, "1\n") // 1번 사이트(a1)
 	s6Wait(t, c, sc)
 	s.chk(c.step == csPreview, "LDAP dry-run 이 끝나 미리보기 화면")
 	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh9-n01", "rh9-n02", "s4rh8-n01"} {
@@ -185,7 +192,7 @@ func TestChangeS6World(t *testing.T) {
 	}
 	s.chk(c.dry["rh7-n02"] != nil && c.dry["rh7-n02"].Route == "os6" && c.dryOS6["rh7-n02"], "dry-run [rh7-n02] os8 무응답 → os6 경유로 조회")
 	s.chk(c.dry["rh8-dead"] != nil && c.dry["rh8-dead"].LDAPResult == rsUnreach, "dry-run [rh8-dead] 응답 없음")
-	s.chk(c.dry["rh8-noasset"] != nil && c.dry["rh8-noasset"].LDAPResult == rsSkipAsset, "dry-run [rh8-noasset] 자산현황 없음으로 건너뜀")
+	s.chk(c.dry["rh8-noasset"] != nil && c.dry["rh8-noasset"].LDAPResult == rsChanged, "dry-run [rh8-noasset] 고른 사이트(a1)로 CHANGED (바뀔 예정)")
 	s.chk(strings.Contains(renderChange(c, 100, 0, false), "진행 중 job"), "미리보기에 진행 중 job 경고 (rh8-n01)")
 	s.chk(s6DirsEqual(orig, nodes), "dry-run 후 모든 노드 fixture 가 그대로")
 	chgKeys(c, "\x1b")
@@ -202,12 +209,12 @@ func TestChangeS6World(t *testing.T) {
 		"rh7-n01":     {rsOK, rsOK, "os8"},
 		"rh7-n02":     {rsOK, rsOK, "os6"},
 		"rh8-n01":     {rsOK, rsOK, "os8"},
-		"rh8-n02":     {rsFail, rsSkipIP, "os8"},
+		"rh8-n02":     {rsOK, rsOK, "os8"}, // ifcfg 가 없던 노드: 새 ifcfg-eth0 를 만들고(new-file) LDAP 도 이어서 적용
 		"rh9-n01":     {rsOK, rsOK, "os8"},
 		"rh9-n02":     {rsOK, rsOK, "os8"},
 		"s4rh8-n01":   {rsOK, rsOK, "os8"},
 		"rh8-dead":    {rsUnreach, rsSkipIP, "os6"},
-		"rh8-noasset": {rsOK, rsSkipAsset, "os8"},
+		"rh8-noasset": {rsOK, rsOK, "os8"}, // 자산현황에 없지만 사이트 선택 단계에서 a1 을 골랐다
 	}
 	for _, h := range hosts {
 		x, w := res[h], want[h]
@@ -215,14 +222,14 @@ func TestChangeS6World(t *testing.T) {
 			"IP+LDAP [%s] IP=%s LDAP=%s 경로=%s (실제: %s)", h, w[0], w[1], w[2], fmt.Sprintf("%v", x))
 	}
 	s.chk(res["rh8-dead"] != nil && strings.Contains(res["rh8-dead"].Detail, "os8·os6 경유 모두 응답 없음"), "[rh8-dead] 사유: os8·os6 경유 모두 응답 없음")
-	s.chk(res["rh8-n02"] != nil && strings.Contains(res["rh8-n02"].Detail, "ifcfg"), "[rh8-n02] 사유에 ifcfg (ifcfg 없음)")
-	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh9-n01", "rh9-n02", "s4rh8-n01"} {
+	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh8-n02", "rh9-n01", "rh9-n02", "s4rh8-n01"} {
 		s.chk(res[h] != nil && res[h].ApplPending, "[%s] LDAP 적용 OK → auto.appl 대기 표시", h)
 	}
 	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh9-n01", "rh9-n02", "s4rh8-n01", "rh8-noasset"} {
-		s.chk(strings.Contains(file(h, netRel), "IPADDR="+newIP(h)+"\n") && bak(h, netRel), "[%s] ifcfg-eth0 IPADDR=%s + 백업", h, newIP(h))
+		s.chk(strings.Contains(file(h, netRel), "IPADDR="+newIP(h)+"\n") && ipbak(h), "[%s] ifcfg-eth0 IPADDR=%s + 백업(/var/lib/ip_change/backup/<STAMP>)", h, newIP(h))
 	}
-	s.chk(same("rh8-n02", netRel) && !bak("rh8-n02", netRel), "[rh8-n02] ifcfg 변경 없음")
+	s.chk(!s6Has(filepath.Join(orig, "rh8-n02", netRel)) && strings.Contains(file("rh8-n02", netRel), "IPADDR="+newIP("rh8-n02")+"\n") && s6Glob(filepath.Join(nodes, "rh8-n02", "var/lib/ip_change/backup", "*", "manifest")),
+		"[rh8-n02] ifcfg 가 없던 노드: 새 ifcfg-eth0 생성 (IPADDR=%s) + 백업 매니페스트(원복 때 제거용)", newIP("rh8-n02"))
 	s.chk(strings.Contains(file("rh7-n01", "etc/nslcd.conf"), "uri ldap://") && !strings.Contains(file("rh7-n01", "etc/nslcd.conf"), "old.example"),
 		"RHEL7 [rh7-n01] nslcd.conf 갱신")
 	s.chk(strings.Contains(file("rh7-n01", "etc/ntp.conf"), "server 10.20.1.10 iburst"), "RHEL7 [rh7-n01] ntp.conf 갱신")
@@ -232,7 +239,7 @@ func TestChangeS6World(t *testing.T) {
 	}
 	s.chk(strings.Contains(file("s4rh8-n01", "etc/nslcd.conf"), "uri ldap://10.10.1.20/") && strings.Contains(file("s4rh8-n01", "etc/ntp.conf"), "server 10.20.1.10 iburst"),
 		"s4 접두 [s4rh8-n01] RHEL8 이어도 nslcd.conf·ntp.conf 갱신")
-	s.chk(!strings.Contains(file("rh7-n01", "etc/openldap/ldap.conf"), "OLD_NODE_PW_DEMO") && strings.Contains(file("rh7-n01", "etc/openldap/ldap.conf"), "BINDPW "+secrets[0]),
+	s.chk(!strings.Contains(file("rh7-n01", "etc/openldap/ldap.conf"), "OLD_NODE_PW_DEMO") && strings.Contains(file("rh7-n01", "etc/openldap/ldap.conf"), "bindpw "+secrets[0]), // 새 엔진은 소문자 키(binddn/bindpw)로 쓰고 옛 대문자 줄은 지움
 		"노드 ldap.conf 에는 새 bindpw 가 적용됨 (노드 파일은 정상 — 화면·기록에만 없어야 함)")
 
 	// ---- 2. auto.appl 원복 (kindApplRestore): 대상은 기록으로 자동 채워짐 ----
@@ -252,11 +259,12 @@ func TestChangeS6World(t *testing.T) {
 	chgKeys(c, "3")
 	s6Run(t, c, sc, "user1", "", "")
 	res = chgRes(c)
-	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh9-n01", "rh9-n02", "s4rh8-n01"} {
+	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh8-n02", "rh9-n01", "rh9-n02", "s4rh8-n01"} {
 		s.chk(res[h] != nil && res[h].IPResult == rsOK && res[h].LDAPResult == rsOK, "원복 [%s] IP·LDAP OK (%v)", h, res[h])
 	}
-	s.chk(res["rh8-noasset"] != nil && res["rh8-noasset"].IPResult == rsOK && res["rh8-noasset"].LDAPResult != rsFail, "원복 [rh8-noasset] IP OK (LDAP 은 백업 없음)")
+	s.chk(res["rh8-noasset"] != nil && res["rh8-noasset"].IPResult == rsOK && res["rh8-noasset"].LDAPResult == rsOK, "원복 [rh8-noasset] IP·LDAP OK (고른 사이트로 적용했으므로 LDAP 백업도 있음)")
 	bad := []string{}
+	s.chk(!s6Has(filepath.Join(nodes, "rh8-n02", netRel)), "원복 [rh8-n02] 새로 만든 ifcfg-eth0 이 제거됨")
 	for _, h := range []string{"rh7-n01", "rh7-n02", "rh8-n01", "rh9-n01", "rh9-n02", "s4rh8-n01", "rh8-noasset"} {
 		for _, rel := range []string{netRel, "etc/openldap/ldap.conf", "etc/autofs_ldap_auth.conf", "etc/autofs.conf", "etc/resolv.conf",
 			"etc/auto.appl", "etc/nslcd.conf", "etc/ntp.conf", "etc/sssd/sssd.conf", "etc/chrony.conf"} {
@@ -277,7 +285,7 @@ func TestChangeS6World(t *testing.T) {
 	mu.Lock()
 	for _, cc := range calls {
 		a := " " + strings.Join(cc.Args, " ") + " "
-		if filepath.Base(cc.Name) == "ldap-config-engine" {
+		if filepath.Base(cc.Name) == "ldap-config-engine" && !hasArg(cc.Args, "-list-unknown-hosts") { // 조회(노드 접속 없음)는 엔진이 -no-restart 를 막음
 			nL++
 			if !strings.Contains(a, " -no-restart ") {
 				noRestartAll = false
@@ -366,8 +374,8 @@ func TestChangeLabSelf(t *testing.T) {
 	s6Run(t, c, sc, "labuser", "", host+" "+n58+"\n")
 	x := chgRes(c)[host]
 	s.chk(x != nil && x.IPResult == rsOK && x.NewIP == n58 && x.Route == "os8", "IP 변경 [%s] OK → %s (진짜 gossh): %+v", host, n58, x)
-	s.chk(strings.Contains(s6Read(ifcfg), "IPADDR="+n58) && strings.Contains(s6Read(ifcfg), "GATEWAY=10.77.0.1") && s6Glob(ifcfg+".bak.*"),
-		"fixture ifcfg-eth0 이 IPADDR=%s GATEWAY=10.77.0.1 + 백업", n58)
+	s.chk(strings.Contains(s6Read(ifcfg), "IPADDR="+n58) && strings.Contains(s6Read(ifcfg), "GATEWAY=10.77.0.1") && s6Glob("/var/lib/ip_change/backup/*"+ifcfg),
+		"fixture ifcfg-eth0 이 IPADDR=%s GATEWAY=10.77.0.1 + 백업(/var/lib/ip_change/backup/<STAMP>/<ifcfg 경로>)", n58)
 	c = newChangeState(r.env, kindRollback)
 	chgKeys(c, "1")
 	s6Run(t, c, sc, "labuser", "", "")

@@ -55,6 +55,10 @@ enable_ldap_change=
 ip_engine=
 # 위와 같음: ldap-config-engine
 ldap_engine=
+# ldap_setting 폴더 전체 경로 — 있으면 변경 메뉴의 LDAP 이 <폴더>/conf/ldap_config.conf · <폴더>/conf/assets.txt 를 읽고(<폴더>/conf/base/ 는 엔진이 옆에서 사용),
+# 엔진은 <폴더>/bin/ldap-config-engine_os8 을 쓴다 (ldap_engine 보다 우선). 예: ldap_setting_dir=/root/ldap_setting
+# 비우면 위 conf 디렉터리의 ldap_config.conf · assets.txt 와 ldap_engine (종전 동작)
+ldap_setting_dir=
 
 # (v0.8.0) 신규 설치 양식 템플릿 (선택, 최대 9개) — TUI 에서 w → 2 (CLI: auto_setup newhost) 로 01 의 12필드 양식을 만들 때 고르는 설치 값 묶음
 # 형식: newhost_template_N=별칭|infra nic disk 용량 os boot   (별칭은 비워도 되고 `|` 자체를 생략해도 된다)

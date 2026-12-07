@@ -4,9 +4,9 @@
 # 사용: bash update_vv0.7.0.sh [<대상 파일>...] [--dir <루트>] [--undo] [--dry] [--yes] [--role <역할>]
 #   기본 동작: 현장 사본의 마스킹(벤더 문자열·경로·주석·코멘트)을 건드리지 않고 앵커 기반으로 변경만 적용한다.
 # 이 파일은 자체포함 단일 스크립트다 (lib_common.sh + update_engine.sh + manifest + 변경 명세).
-# 붙여넣기 확인: 마지막 줄이 #__END_OF_UPDATE__ 이고 전체 줄 수가 아래 값(001791)이어야 한다 — 아니면 실행하지 않는다.
+# 붙여넣기 확인: 마지막 줄이 #__END_OF_UPDATE__ 이고 전체 줄 수가 아래 값(001792)이어야 한다 — 아니면 실행하지 않는다.
 set -u
-GUS_EXPECT_LINES=001791
+GUS_EXPECT_LINES=001792
 _gus_selfcheck() {
     local n l
     if [ ! -f "$0" ]; then
@@ -1750,7 +1750,7 @@ os6_os_check_sh|conf:conf/auto_setup.conf|path|os8|dep:os6_mgmt|n|os6_mgmt 위 �
 ldap_share_dir|conf:conf/auto_setup.conf|path|os8|-|n|LDAP 복원용 autofs 공유 디렉터리. os8_mgmt 와 대상 서버가 모두 보는 곳이며 대상 서버의 root 가 읽을 수 있어야 한다 (no_root_squash).\n비우면 자동 복원을 하지 않는다 (binddn 이 다르면 "LDAP 수동 복원 필요" 로 표시).|/share/auto_setup_ldap|dir|0.3.0|-
 enable_ip_change|conf:conf/auto_setup.conf|text|os8|-|n|TUI 의 변경 메뉴(m 키)에서 IP 변경 항목을 켠다 (선택). 켜짐 값은 y, yes, 1, true (대소문자 무시)이고 그 외는 꺼짐이다.\n비워 두면 꺼짐이며 TUI 의 화면·키·안내 줄이 이전 버전과 같다. auto_setup --admin 으로 TUI 를 띄우면 이 값과 무관하게 켜진다.\n변경용 설정(ip_change.conf)은 auto_setup.conf 와 같은 디렉터리(없으면 /etc/auto_setup)에서 읽는다.|y|none|0.7.0|-
 enable_ldap_change|conf:conf/auto_setup.conf|text|os8|-|n|TUI 의 변경 메뉴(m 키)에서 LDAP 변경 항목을 켠다 (선택). 켜짐 값은 y, yes, 1, true (대소문자 무시)이고 그 외는 꺼짐이다.\n비워 두면 꺼짐이며 TUI 의 화면·키·안내 줄이 이전 버전과 같다. auto_setup --admin 으로 TUI 를 띄우면 이 값과 무관하게 켜진다.\n변경용 설정(ldap_config.conf, assets.txt)은 auto_setup.conf 와 같은 디렉터리(없으면 /etc/auto_setup)에서 읽는다.|y|none|0.7.0|-
-ip_engine|conf:conf/auto_setup.conf|path|os8|-|n|ip-change-engine 실행 파일의 전체 경로 (선택).\n비우면 auto_setup 실행 파일과 같은 디렉터리의 ip-change-engine, 그다음 PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치).|/usr/local/bin/ip-change-engine|none|0.7.0|-
+ip_engine|conf:conf/auto_setup.conf|path|os8|-|n|IP 변경 엔진(ip-change-engine)의 전체 경로 (선택). 새 엔진(ip-change-standalone 브랜치의 bin/ip-change-engine_os8, -machine 지원)을 지정한다.\n비우면 auto_setup 실행 파일과 같은 디렉터리의 ip-change-engine, 그다음 PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치). 옛 엔진(-machine 없음)이면 실행 때 호스트마다 FAIL 과 함께 이 값을 지정하라고 안내한다.|/usr/local/bin/ip-change-engine|none|0.7.0|-
 ldap_engine|conf:conf/auto_setup.conf|path|os8|-|n|ldap-config-engine 실행 파일의 전체 경로 (선택).\n비우면 auto_setup 실행 파일과 같은 디렉터리의 ldap-config-engine, 그다음 PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치).|/usr/local/bin/ldap-config-engine|none|0.7.0|-
 # ---- os6_mgmt (원격 클라이언트) ----
 os8_mgmt|conf:conf/auto_setup.conf|host|os6|-|y|auto_setup 데몬이 도는 os8_mgmt 서버. 이 값이 있으면 이 서버의 auto_setup 은 원격 클라이언트로 동작한다 (status·TUI 를 gossh 로 os8_mgmt 에서 가져옴).\nos8_mgmt 자신의 설정에서는 반드시 비워 둔다 (채우면 데몬 서버가 아니게 된다).|os8mgmt01|host|0.3.0|-
@@ -1780,7 +1780,8 @@ awx_profile_9|conf:conf/auto_setup.conf|text|os8|-|n|TUI 에서 w 키로 AWX 를
 # 변경 conf(ip_change.conf, ldap_config.conf, assets.txt)는 이 파일이 있는 디렉터리(없으면 /etc/auto_setup)에서 읽는다 (setup.sh 가 샘플을 설치).
 enable_ip_change=
 enable_ldap_change=
-# 변경 엔진 실행 파일 전체 경로. 비우면 <auto_setup 실행 파일 디렉터리>/ip-change-engine → PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치)
+# IP 변경 엔진 전체 경로 — 새 엔진(ip-change-standalone 브랜치의 bin/ip-change-engine_os8)을 지정한다. 예: ip_engine=/opt/ip_change/bin/ip-change-engine_os8
+# 비우면 <auto_setup 실행 파일 디렉터리>/ip-change-engine → PATH 순으로 찾지만, 옛 엔진(-machine 없음)이면 실행 때 호스트마다 FAIL 과 함께 이 값을 지정하라고 안내한다
 ip_engine=
 # 위와 같음: ldap-config-engine
 ldap_engine=
