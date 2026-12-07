@@ -683,6 +683,14 @@ help_preview() {
   CCC 인프라는 binddn, bindpw 의 {N} 을 그대로 보여 주고 auto.appl 은 쓰지 않습니다(백업 후 제거). bindpw 는 이 화면에서는 그대로 보입니다.
   화면에서 e 로 파일의 공통 @template 을 vim 으로 고칠 수 있습니다. 공통 양식이 바뀌어 모든 인프라에 영향을 주므로 경고를 보여 주고,
   저장하면 설정 파일을 바로 고치고 .bak 으로 백업합니다. 인프라 전용 양식이 있는 인프라는 계속 그 양식이 우선합니다.
+  화면에서 i 는 고른 파일 하나, I 는 9개 모두를 운영 노드에서 읽어 표준본으로 저장합니다(--import-base 와 같은 규칙).
+  RHEL 8·9 파일은 RHEL 8·9 노드를, RHEL 6·7 파일은 RHEL 6·7 노드를 묻고, 공통 파일 하나는 어느 쪽 노드에서 읽을지 먼저 고릅니다.
+  I 는 두 노드를 묻고 한쪽은 비워 건너뛸 수 있습니다. 기존 표준본과 다르면 저장하기 전에 바뀐 줄(예전 → 새)을 보여 주고 y 로 저장합니다.
+
+화면 키
+  위/아래(↓/↑) 또는 Tab/Shift+Tab  파일 고르기      Enter  펼침/접기 (한 번에 한 파일. 펼친 채로 위/아래로 옮기면 옮겨 간 파일이 펼쳐짐)
+  PgUp/PgDn, Home/End  펼친 내용 보기            좌/우  사이트 바꾸기      e  양식 편집
+  i  이 파일 불러오기      I  모두 불러오기      Esc  나가기
 
 실행 명령
   $ ./ldap_change.sh --preview n3
@@ -704,6 +712,8 @@ help_preview() {
 주의할 점
   - --preview 는 -p, -check, -rollback, -hosts 와 함께 쓸 수 없고 계정 선택, 대상 목록, 자산현황이 필요 없습니다.
   - e 로 고친 공통 양식은 설정 파일(conf/ldap_config.conf)에 바로 저장됩니다(.bak 백업). 저장 전에 바뀐 줄과 적용 범위를 보여 줍니다.
+  - i/I 는 gossh 로 노드에 접속해 읽기만 합니다. --preview 는 -p 를 받지 않으므로 키 인증 노드에 쓰십시오
+    (-p 로 시작한 실행의 인프라 선택 화면 미리보기에서는 그 비밀번호를 씁니다). 노드 OS 가 맞지 않거나 읽지 못하면 저장하지 않습니다.
   - ssh 로 실행할 때는 ssh -t 를 쓰십시오(터미널이 없으면 종료 코드 1).
 EOF
 }
@@ -946,11 +956,14 @@ import_base_run() {
 
 # 설정 파일 미리보기(엔진 -preview-infra): $1=인프라. 엔진 종료 코드는 PV_RC. 화면은 엔진이 /dev/tty 에 직접 띄운다.
 # 미리보기에서 e 로 공통 양식을 고치면 설정 파일(CONF_FILE)이 바뀐다(엔진이 경고, 확인, 백업을 한다).
+# i/I 로 표준본을 불러오면 conf/base/ 가 바뀐다(엔진이 gossh 로 노드에 접속해 읽기만 한다).
 PV_RC=0
 preview_run() {
 	local pid
+	local -a args=(-preview-infra "$1" -config "$CONF_FILE" -gossh "$GOSSH")
+	[[ -n ${PW:-} ]] && args+=(-p "$PW")
 	base_notice
-	"$ENGINE" -preview-infra "$1" -config "$CONF_FILE" &
+	"$ENGINE" "${args[@]}" &
 	pid=$!
 	wait "$pid"
 	PV_RC=$?
@@ -1490,7 +1503,9 @@ manual_input() {
 		esac
 	fi
 	base_notice
-	"$ENGINE" -manual-input -manual-kind "$want_kind" -config "$CONF_FILE" -manual-out "$res" &
+	local -a margs=(-manual-input -manual-kind "$want_kind" -config "$CONF_FILE" -manual-out "$res" -gossh "$GOSSH")
+	[[ -n ${PW:-} ]] && margs+=(-p "$PW")  # 최종 확인 미리보기의 i/I(표준본 불러오기)가 쓴다
+	"$ENGINE" "${margs[@]}" &
 	mpid=$!
 	wait "$mpid"
 	rc=$?

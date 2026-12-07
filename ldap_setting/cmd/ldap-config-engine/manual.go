@@ -57,8 +57,9 @@ func checkManualFlags(manual bool, out, kind string) error {
 	}
 	var err error
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name != "manual-input" && f.Name != "manual-out" && f.Name != "manual-kind" && f.Name != "config" && f.Name != "mask-secret" {
-			err = fmt.Errorf("-manual-input 에는 -config, -manual-out, -manual-kind, -mask-secret 만 함께 쓸 수 있습니다: -%s", f.Name)
+		if f.Name != "manual-input" && f.Name != "manual-out" && f.Name != "manual-kind" && f.Name != "config" && f.Name != "mask-secret" &&
+			!(importFlags[f.Name] && f.Name != "import-base" && f.Name != "base-el8" && f.Name != "base-el7") {
+			err = fmt.Errorf("-manual-input 에는 -config, -manual-out, -manual-kind, -mask-secret, -root 와 접속 옵션(-gossh -u -p -i -P -c -t)만 함께 쓸 수 있습니다: -%s", f.Name)
 		}
 	})
 	if err == nil && out == "" {
@@ -76,7 +77,8 @@ func checkManualFlags(manual bool, out, kind string) error {
 
 // runManual 은 수동 입력 화면을 띄우고 종료 코드를 돌려줍니다.
 // 화면과 키는 /dev/tty 만 씁니다. 비밀번호는 표준출력, 표준오류, 결과 파일에 쓰지 않습니다.
-func runManual(confPath, outPath, kind string, mask bool) (code int) {
+// imp 는 최종 확인 미리보기의 i/I(표준본 불러오기)가 노드에 접속할 때 쓰는 옵션입니다(-mask-secret 이면 쓰지 않음).
+func runManual(confPath, outPath, kind string, mask bool, imp importOpts) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		return exitError
@@ -130,6 +132,9 @@ func runManual(confPath, outPath, kind string, mask bool) (code int) {
 	m := tui.NewKind(cfg, problem, k)
 	m.SetPreview(filepath.Dir(conf), mask) // 설정 파일 미리보기(표준본은 설정 파일 폴더의 base/)
 	m.SetTemplateEdit(tui.TemplateEdit{ConfigPath: conf, Reload: store.Reload})
+	if !mask {
+		m.SetImport(tuiImport(filepath.Dir(conf), imp))
+	}
 	act, err := tui.Run(tty, m, store, os.Getenv("NO_COLOR") == "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)

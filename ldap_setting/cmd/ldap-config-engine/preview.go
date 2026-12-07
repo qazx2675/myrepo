@@ -10,8 +10,9 @@ import (
 	"ldap-automation/internal/tui"
 )
 
-// previewFlags 는 -preview-infra 와 함께 쓸 수 있는 옵션입니다.
-var previewFlags = map[string]bool{"preview-infra": true, "config": true, "mask-secret": true}
+// previewFlags 는 -preview-infra 와 함께 쓸 수 있는 옵션입니다. 접속 옵션과 -root 는 화면의 i/I(표준본 불러오기)가 씁니다.
+var previewFlags = map[string]bool{"preview-infra": true, "config": true, "mask-secret": true,
+	"gossh": true, "u": true, "p": true, "i": true, "P": true, "c": true, "t": true, "root": true}
 
 // checkPreviewFlags 는 -preview-infra 의 옵션을 확인합니다. set 은 명령줄에 준 옵션 이름입니다.
 func checkPreviewFlags(infra string, set []string) error {
@@ -29,7 +30,7 @@ func checkPreviewFlags(infra string, set []string) error {
 	}
 	for _, name := range set {
 		if !previewFlags[name] {
-			return fmt.Errorf("-preview-infra 에는 -config, -mask-secret 만 함께 쓸 수 있습니다: -%s", name)
+			return fmt.Errorf("-preview-infra 에는 -config, -mask-secret, -root 와 접속 옵션(-gossh -u -p -i -P -c -t)만 함께 쓸 수 있습니다: -%s", name)
 		}
 	}
 	return nil
@@ -69,11 +70,17 @@ func newPreviewModel(confPath, infra string, mask bool) (*tui.Model, int, error)
 }
 
 // runPreview 는 -preview-infra 입니다. 미리보기 화면을 Esc 를 누를 때까지 보여 주고 종료 코드를 돌려줍니다.
-func runPreview(confPath, infra string, mask bool) int {
+// imp 는 화면의 i/I(표준본 불러오기)가 노드에 접속할 때 쓰는 옵션입니다(-mask-secret 이면 쓰지 않음).
+func runPreview(confPath, infra string, mask bool, imp importOpts) int {
 	m, code, err := newPreviewModel(confPath, infra, mask)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		return code
+	}
+	if !mask {
+		if conf, err := filepath.Abs(confPath); err == nil {
+			m.SetImport(tuiImport(filepath.Dir(conf), imp))
+		}
 	}
 	tty, err := tui.Open()
 	if err != nil {

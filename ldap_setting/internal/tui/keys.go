@@ -2,6 +2,8 @@ package tui
 
 import (
 	"bytes"
+	"os"
+	"strconv"
 	"time"
 	"unicode/utf8"
 )
@@ -47,9 +49,24 @@ const (
 	pasteMax   = 64 * 1024
 	seqMax     = 32
 
-	escWait  = 150 * time.Millisecond // 단독 Esc 로 볼 때까지 기다리는 시간
-	tailWait = time.Second            // 덜 온 이스케이프 열, 한글, 붙여넣기의 나머지를 기다리는 시간
+	tailWait = time.Second // 덜 온 이스케이프 열, 한글, 붙여넣기의 나머지를 기다리는 시간
+
+	// 표시 없는 붙여넣기로 볼 크기입니다. 글자와 줄바꿈(제어문자)이 섞인 한 덩어리가 이 바이트 이상이거나
+	// Enter 가 이 수 이상이면 붙여넣기로 보고 버립니다. 그보다 작으면 화면이 늦어 키 여러 개가 한꺼번에 읽힌 것으로 봅니다.
+	burstBytes = 16
+	burstLines = 2
 )
+
+// escWait 는 단독 Esc 로 볼 때까지 기다리는 시간입니다(기본 40ms). 느린 연결에서 방향키가 Esc 로 읽히면
+// LDAPC_ESC_WAIT_MS 로 늘릴 수 있습니다(최대 1000).
+var escWait = escWaitFrom(os.Getenv("LDAPC_ESC_WAIT_MS"))
+
+func escWaitFrom(s string) time.Duration {
+	if n, err := strconv.Atoi(s); err == nil && n > 40 && n <= 1000 {
+		return time.Duration(n) * time.Millisecond
+	}
+	return 40 * time.Millisecond
+}
 
 const (
 	msgMultiLine = "여러 줄이나 제어문자가 함께 들어와 입력하지 않았습니다. 값 한 개만 한 줄로 복사해 붙여넣으십시오"
@@ -96,8 +113,9 @@ func (d *Decoder) Flush() []Event {
 
 // Feed 는 한 번에 읽은 바이트를 해석합니다.
 //
-// 한 번에 들어온 글자 뒤에 줄바꿈이나 제어문자가 있고 그 뒤에 글자가 또 있으면, 터미널이 표시해 주지 않은
-// 여러 줄 붙여넣기로 보고 그 덩어리를 모두 버립니다(Enter 로 실행되는 것을 막음).
+// 한 번에 들어온 글자 뒤에 줄바꿈이나 제어문자가 있고 그 뒤에 글자가 또 있으면, 덩어리가 클 때(checkBurst)만
+// 터미널이 표시해 주지 않은 여러 줄 붙여넣기로 보고 모두 버립니다(Enter 로 실행되는 것을 막음).
+// 작은 덩어리는 화면이 늦어 키 여러 개가 한꺼번에 읽힌 것이므로 키 하나씩 나눠 돌려줍니다.
 func (d *Decoder) Feed(b []byte) []Event {
 	d.buf = append(d.buf, b...)
 	var out, seg []Event
@@ -171,8 +189,11 @@ func partialEnd(b []byte) int {
 	return len(b)
 }
 
+// checkBurst 는 한 번에 읽은 글자와 제어 키 덩어리를 확인합니다. 붙여넣기 표시(bracketed paste)가 켜져 있으므로
+// 표시 없는 붙여넣기는 큰 덩어리(burstBytes, burstLines)만 버리고, 나머지는 글자를 하나씩 나눠 키로 돌려줍니다.
 func checkBurst(seg []Event) []Event {
-	text, control := false, false
+	text, control, mixed := false, false, false
+	size, lines := 0, 0
 	for _, e := range seg {
 		if e.Key == KeyReject { // 깨진 글자나 너무 긴 붙여넣기와 함께 들어온 글자도 넣지 않습니다.
 			return []Event{e}
@@ -181,21 +202,37 @@ func checkBurst(seg []Event) []Event {
 	for _, e := range seg {
 		switch e.Key {
 		case KeyText:
-			if control {
-				return []Event{{KeyReject, msgMultiLine}}
-			}
+			mixed = mixed || control
 			text = true
+			size += len(e.Text)
 		case KeyBackspace, KeyPaste:
 		case KeyEnter, KeyTab:
 			control = true
-		default: // Ctrl 키
-			if text {
-				return []Event{{KeyReject, msgMultiLine}}
+			if e.Key == KeyEnter {
+				lines++
 			}
+		default: // Ctrl 키
+			mixed = mixed || text
 			control = true
 		}
 	}
-	return seg
+	if !mixed {
+		return seg
+	}
+	if size >= burstBytes || lines >= burstLines {
+		return []Event{{KeyReject, msgMultiLine}}
+	}
+	var out []Event
+	for _, e := range seg {
+		if e.Key != KeyText {
+			out = append(out, e)
+			continue
+		}
+		for _, r := range e.Text {
+			out = append(out, Event{KeyText, string(r)})
+		}
+	}
+	return out
 }
 
 type nextState int
