@@ -44,10 +44,17 @@ type chgWorld struct {
 	block            bool              // true: cancel 될 때까지 대기 후 Killed
 	color            bool              // OK 줄에 ANSI 색
 	engineErr        string            // non-empty: 종료 1 + 표준에러 "오류: …"
+
+	// -list-unknown-hosts (자산현황에 없는 서버 조회 — 노드 접속 없음): calls·gate·block 과 따로
+	unknown  map[string]bool // 자산현황에 없는 호스트
+	sites    string          // SITES| 값 (기본 "a1,a2")
+	defSite  string          // DEFAULT_SITE| 값
+	unkRC    int             // non-zero: 그 종료 코드 + 표준에러
+	unkCalls []chgCall
 }
 
 func newChgWorld() *chgWorld {
-	return &chgWorld{os8Down: map[string]bool{}, os6Down: map[string]bool{}, ipFail: map[string]string{},
+	return &chgWorld{os8Down: map[string]bool{}, os6Down: map[string]bool{}, ipFail: map[string]string{}, unknown: map[string]bool{}, sites: "a1,a2",
 		ldap: map[string]string{}, appl: map[string]string{}}
 }
 
@@ -70,6 +77,9 @@ func hasArg(args []string, a string) bool {
 }
 
 func (w *chgWorld) exec(c changeCmd, cancel <-chan struct{}, onLine func(string)) changeOut {
+	if hasArg(c.Args, "-list-unknown-hosts") {
+		return w.unknownOut(c)
+	}
 	call := chgCall{name: c.Name, args: append([]string(nil), c.Args...), env: c.Env, files: map[string]string{}}
 	g := argAfter(c.Args, "-gossh")
 	base := filepath.Base(c.Name)
@@ -79,7 +89,7 @@ func (w *chgWorld) exec(c changeCmd, cancel <-chan struct{}, onLine func(string)
 		if hasArg(c.Args, "-rollback") {
 			call.kind = "ipRb"
 		}
-	case "ldap-config-engine":
+	case "ldap-config-engine", ldapSettingEngineName: // ldap_setting_dir 의 <dir>/bin/ldap-config-engine_os8 도 같은 엔진
 		call.kind = "ldap"
 		if hasArg(c.Args, "-dry-run") {
 			call.kind = "ldapDry"
@@ -96,7 +106,7 @@ func (w *chgWorld) exec(c changeCmd, cancel <-chan struct{}, onLine func(string)
 		b, _ := os.ReadFile(g)
 		call.files[g] = string(b)
 	}
-	for _, f := range []string{"-targets", "-host-file", "-w"} {
+	for _, f := range []string{"-targets", "-host-file", "-w", "-site-file"} {
 		if p := argAfter(c.Args, f); p != "" {
 			b, _ := os.ReadFile(p)
 			call.files[p] = string(b)
@@ -141,6 +151,27 @@ func (w *chgWorld) exec(c changeCmd, cancel <-chan struct{}, onLine func(string)
 		}
 	}
 	return o
+}
+
+// unknownOut: 엔진 -list-unknown-hosts 출력 형식 그대로 (UNKNOWN|·SITES|·DEFAULT_SITE|)
+func (w *chgWorld) unknownOut(c changeCmd) changeOut {
+	hf := argAfter(c.Args, "-host-file")
+	b, _ := os.ReadFile(hf)
+	w.mu.Lock()
+	w.unkCalls = append(w.unkCalls, chgCall{name: c.Name, args: append([]string(nil), c.Args...), env: c.Env, files: map[string]string{hf: string(b)}})
+	unknown, sites, def, rc := w.unknown, w.sites, w.defSite, w.unkRC
+	w.mu.Unlock()
+	if rc != 0 {
+		return changeOut{RC: rc, Stderr: "오류: 자산현황 파일: open /x/assets.txt: no such file\n"}
+	}
+	var o strings.Builder
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) > 0 && unknown[f[0]] {
+			fmt.Fprintf(&o, "UNKNOWN|%s\n", f[0])
+		}
+	}
+	fmt.Fprintf(&o, "SITES|%s\nDEFAULT_SITE|%s\n", sites, def)
+	return changeOut{Stdout: o.String()}
 }
 
 func (w *chgWorld) ipOut(c chgCall, down map[string]bool) changeOut {
@@ -532,11 +563,30 @@ func TestChangeBothAllIPFailNoLDAP(t *testing.T) {
 	}
 }
 
+// ---- ldapEngineArgs: 일회성 설정·CCC 번호·사이트 파일 ----
+
+func TestChangeLDAPArgsOnceCccSite(t *testing.T) {
+	for _, mode := range []string{"dry", "apply", "rollback"} {
+		a := ldapEngineArgs(mode, "/c/ldap_config.conf", "/c/assets.txt", "", "alpha", "/tmp/h", "g", "", "")
+		if argAfter(a, "-config") != "/c/ldap_config.conf" || argAfter(a, "-assets") != "/c/assets.txt" || hasArg(a, "-ccc-num") || hasArg(a, "-site-file") {
+			t.Errorf("%s 빈 값이면 종전 그대로: %v", mode, a)
+		}
+		a = ldapEngineArgs(mode, "/c/ldap_config.conf", "/c/assets.txt", "/tmp/once.conf", "alpha", "/tmp/h", "g", "12", "/tmp/sites")
+		if argAfter(a, "-config") != "/tmp/once.conf" || argAfter(a, "-assets") != "/c/assets.txt" ||
+			argAfter(a, "-ccc-num") != "12" || argAfter(a, "-site-file") != "/tmp/sites" || !hasArg(a, "-no-restart") {
+			t.Errorf("%s once/ccc/site 인자: %v", mode, a)
+		}
+		if hasArg(a, "-mask-secret") {
+			t.Errorf("%s: -mask-secret 은 붙이지 않는다: %v", mode, a)
+		}
+	}
+}
+
 // ---- LDAP 원복: -no-restart 고정 ----
 
 func TestChangeLDAPArgsAlwaysNoRestart(t *testing.T) {
 	for _, mode := range []string{"dry", "apply", "rollback"} {
-		a := ldapEngineArgs(mode, "/etc/auto_setup", "alpha", "/tmp/h", "gossh")
+		a := ldapEngineArgs(mode, "/etc/auto_setup/ldap_config.conf", "/etc/auto_setup/assets.txt", "", "alpha", "/tmp/h", "gossh", "", "")
 		if !hasArg(a, "-no-restart") {
 			t.Errorf("%s: -no-restart 없음: %v", mode, a)
 		}
@@ -546,11 +596,11 @@ func TestChangeLDAPArgsAlwaysNoRestart(t *testing.T) {
 			}
 		}
 	}
-	rb := ldapEngineArgs("rollback", "/c", "alpha", "/tmp/h", "g")
+	rb := ldapEngineArgs("rollback", "/c/ldap_config.conf", "/c/assets.txt", "", "alpha", "/tmp/h", "g", "", "")
 	if !hasArg(rb, "-rollback") || hasArg(rb, "-infra") || hasArg(rb, "-dry-run") {
 		t.Errorf("원복 인자: %v", rb)
 	}
-	if d := ldapEngineArgs("dry", "/c", "alpha", "/tmp/h", "g"); !hasArg(d, "-dry-run") || argAfter(d, "-infra") != "alpha" {
+	if d := ldapEngineArgs("dry", "/c/ldap_config.conf", "/c/assets.txt", "", "alpha", "/tmp/h", "g", "", ""); !hasArg(d, "-dry-run") || argAfter(d, "-infra") != "alpha" {
 		t.Errorf("dry 인자: %v", d)
 	}
 	if a := ipEngineArgs("/c", "/t", "g", true); !hasArg(a, "-rollback") || !hasArg(a, "-machine") || hasArg(a, "-fix-gateway") || argAfter(a, "-targets") != "/t" || hasArg(a, "-p") {

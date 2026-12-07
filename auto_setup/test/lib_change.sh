@@ -6,7 +6,7 @@
 # shellcheck shell=bash
 
 # chg_fx_host <nodes_dir> <host> <os 7|8|9> <ip> [플래그...]
-#   플래그: os8down(os8 에서만 접속 불가) dead(어디서도 접속 불가) noifcfg(ifcfg-eth0 없음 → IP 변경 FAIL)
+#   플래그: os8down(os8 에서만 접속 불가) dead(어디서도 접속 불가) noifcfg(ifcfg-eth0 없음 → 새 IP 엔진은 새 ifcfg 를 만듦)
 #           osrel(redhat-release 없이 os-release 만) s4(s4 접두 호스트: nslcd/ntp 가 선택됨) both(nslcd·ntp·sssd·chrony 파일을 전부 둠)
 #           nofqdn(hostname 이 FQDN 이 아님)
 chg_fx_host() {
@@ -61,7 +61,7 @@ chg_fx_host() {
 
 # chg_make_nodes <nodes_dir> [both]: 시나리오 호스트 9대 (OS 7/8/9 혼합).  인자 both 면 모든 호스트에 nslcd·ntp·sssd·chrony 파일을 둔다.
 #   rh7-n01  RHEL7  정상                          rh7-n02   RHEL7  os8 접속 불가 → os6_mgmt 경유로 성공
-#   rh8-n01  Rocky8 정상                          rh8-n02   Rocky8 ifcfg 없음 → IP 변경 FAIL
+#   rh8-n01  Rocky8 정상                          rh8-n02   Rocky8 ifcfg 없음 → IP 변경이 새 ifcfg 생성
 #   rh9-n01  RHEL9  정상                          rh9-n02   RHEL9  os-release 만 있음
 #   s4rh8-n01 Rocky8 s4 접두 → nslcd/ntp          rh8-dead  Rocky8 어디서도 접속 불가
 #   rh8-noasset Rocky8 정상 (assets.txt 에 없음 → LDAP 은 자산현황 없음으로 건너뜀)

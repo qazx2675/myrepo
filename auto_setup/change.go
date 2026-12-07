@@ -92,20 +92,40 @@ type changeEnv struct {
 	IPEngine          string // ip-change-engine 경로 (engineBin)
 	LDAPEngine        string // ldap-config-engine 경로
 	ConfDir           string // ip_change.conf · ldap_config.conf · assets.txt 디렉터리
+	LDAPSettingDir    string // conf ldap_setting_dir (비면 ""). 있으면 LDAPConf·LDAPAssets 가 <dir>/conf/ 아래
+	LDAPConf          string // ldap_config.conf 경로 (비면 ConfDir 아래 — ldapConfPath)
+	LDAPAssets        string // assets.txt 경로 (비면 ConfDir 아래 — ldapAssetsPath)
 	IPOn, LDAPOn      bool   // 원복 서브메뉴 가시성
 
 	User       *oneoffState                            // newUserStep 결과 (menu·route·msg), nil = user 이름 직접 입력
 	UserLookup func(route, sel string) (string, error) // 번호 → user 이름 (nil = route/info.sh)
 }
 
+// ldapConfPath · ldapAssetsPath: LDAP 설정 파일 · 자산현황 경로. newChangeEnv 가 정한 값을 쓰고, 비어 있으면 ConfDir 아래.
+func (e *changeEnv) ldapConfPath() string {
+	if e.LDAPConf != "" {
+		return e.LDAPConf
+	}
+	return filepath.Join(e.ConfDir, "ldap_config.conf")
+}
+
+func (e *changeEnv) ldapAssetsPath() string {
+	if e.LDAPAssets != "" {
+		return e.LDAPAssets
+	}
+	return filepath.Join(e.ConfDir, "assets.txt")
+}
+
 // newChangeEnv: 실제 환경 (S4 가 m 메뉴에서 호출). snap 은 nil 이어도 된다.
 func newChangeEnv(snap *Snapshot, user *oneoffState) *changeEnv {
 	tr, rt := changeTracked(snap)
+	ldapConf, ldapAssets := ldapConfPaths()
 	return &changeEnv{
 		Now: time.Now, Exec: changeExec, StateDir: dataDir(), Log: logf,
 		Tracked: tr, Routes: rt,
 		OS6Mgmt: os6_mgmt, OS6Gossh: os6_gossh, Gossh: "gossh",
 		IPEngine: engineBin(ipEngineName), LDAPEngine: engineBin(ldapEngineName), ConfDir: changeConfDir(),
+		LDAPSettingDir: ldap_setting_dir, LDAPConf: ldapConf, LDAPAssets: ldapAssets,
 		IPOn: ipChangeEnabled(), LDAPOn: ldapChangeEnabled(), User: user,
 	}
 }
@@ -145,6 +165,9 @@ const (
 	csPreview        // 미리보기 + yes 입력
 	csRun            // 실행 중 (취소: Ctrl+X → y)
 	csResult         // 결과 (스크롤, q/Esc 닫기)
+	csCCC            // CCC 인프라 번호 입력 (change_ldapset.go)
+	csSite           // 자산현황에 없는 서버의 사이트 선택 (change_ldapset.go)
+	csPvPick         // 설정 파일 미리보기의 인프라 고르기 (change_ldapset.go)
 )
 
 // ipEntry: IP 변경 입력 한 줄 (GW = 새 IP 의 마지막 옥텟 1)
@@ -160,6 +183,22 @@ type changeState struct {
 	env  *changeEnv
 	kind changeKind
 	mask *secretMask
+
+	// LDAP 엔진 호출에 더해질 값 (다음 단계가 채움. 비면 인자 생략·conf 사용)
+	onceConf string // 이번 실행에만 쓰는 설정 파일 경로
+	cccNum   string // -ccc-num 값
+	siteFile string // -site-file 값
+
+	// ldap_setting 수동 입력·미리보기·CCC·사이트 선택 (change_ldapset.go)
+	manual    string            // 수동 입력으로 정한 infra 의 화면 종류 (full|once|ccc, 비면 저장된 infra 를 고름)
+	once      bool              // 설정 파일에 저장하지 않고 이번만 사용 (onceConf)
+	onceFlat  bool              // 일회성 적용(kind once) — 사이트 선택 건너뜀 (ldap_change.sh ONCE_FLAT)
+	cccInfras map[string]bool   // infra 목록 중 CCC 인프라 (화면 표시)
+	tmpDir    string            // 수동 입력 결과·일회성 설정·사이트 파일 임시 폴더 (0700)
+	ext       *chgExt           // 터미널을 넘겨 실행할 엔진 화면 (change_tui.go 가 실행 후 afterExt)
+	unk       *unkSites         // 사이트 선택 단계 상태
+	sitePicks map[string]string // 자산현황에 없어 이번에 고른 사이트 (host → site)
+	flushKeys bool              // 동기 실행(-list-unknown-hosts) 동안 쌓인 키를 TUI 가 버리도록 (tui.go 가 버리고 끔)
 
 	step      int
 	in        []rune
@@ -208,7 +247,7 @@ func newChangeState(env *changeEnv, kind changeKind) *changeState {
 	if env.Gossh == "" {
 		env.Gossh = "gossh"
 	}
-	c := &changeState{env: env, kind: kind, mask: loadSecretMask(filepath.Join(env.ConfDir, "ldap_config.conf")), step: csUser}
+	c := &changeState{env: env, kind: kind, mask: loadSecretMask(env.ldapConfPath()), step: csUser}
 	if kind == kindRollback {
 		if env.IPOn {
 			c.rbOpts = append(c.rbOpts, rbOption{'1', true, false, "IP 원복"})
@@ -273,6 +312,11 @@ func (c *changeState) recordPath() string { return c.recPath }
 
 // handleKey: 키 이벤트 처리. 흐름을 닫아야 하면 true (CloseMsg 에 안내가 있을 수 있음).
 func (c *changeState) handleKey(ev keyEv) (closed bool) {
+	defer func() {
+		if closed {
+			c.cleanupTmp() // 흐름을 닫으면 수동 입력·사이트 임시 폴더 삭제
+		}
+	}()
 	switch c.step {
 	case csFatal:
 		return ev.k == kEsc || ev.k == kEnter || (ev.k == kRune && (ev.r == 'q' || ev.r == 'Q'))
@@ -302,6 +346,12 @@ func (c *changeState) handleKey(ev keyEv) (closed bool) {
 		return c.previewKey(ev)
 	case csResult:
 		return c.resultKey(ev)
+	case csCCC:
+		return c.cccKey(ev)
+	case csSite:
+		return c.siteKey(ev)
+	case csPvPick:
+		return c.pvKey(ev)
 	}
 	return false
 }
@@ -361,10 +411,11 @@ func (c *changeState) userKey(ev keyEv) bool {
 func (c *changeState) afterUser() {
 	if c.needsInfra() {
 		c.step = csInfra
-		names, err := ldapInfraNames(filepath.Join(c.env.ConfDir, "ldap_config.conf"))
+		names, err := ldapInfraNames(c.env.ldapConfPath())
 		c.infras = names
+		c.loadCCC()
 		if err != nil || len(names) == 0 {
-			c.msg = "ldap_config.conf 에 infra.<이름>.* 항목이 없습니다 (" + filepath.Join(c.env.ConfDir, "ldap_config.conf") + ") — Esc 로 닫기"
+			c.msg = "ldap_config.conf 에 infra.<이름>.* 항목이 없습니다 (" + c.env.ldapConfPath() + ") — Esc 로 닫기"
 		}
 		return
 	}
@@ -398,6 +449,10 @@ func (c *changeState) infraKey(ev keyEv) bool {
 				break
 			}
 		}
+		if n > len(c.infras) && n <= len(c.infras)+len(ldapSetItems) { // 목록 뒤 수동 입력·미리보기
+			c.pickLDAPSet(n - len(c.infras))
+			return false
+		}
 		if n < 1 || n > len(c.infras) {
 			if len(c.infras) > 0 {
 				c.msg = "[X] 목록의 번호를 입력하세요"
@@ -405,7 +460,7 @@ func (c *changeState) infraKey(ev keyEv) bool {
 			return false
 		}
 		c.infra, c.msg = c.infras[n-1], ""
-		c.enterInput()
+		c.afterInfra()
 	default:
 		c.editLine(ev)
 	}
@@ -500,7 +555,7 @@ func (c *changeState) finishInput() {
 	}
 	c.msg, c.scroll = "", 0
 	if c.kind == kindLDAP || c.kind == kindBoth {
-		c.startDry()
+		c.checkUnknownSites() // 자산현황에 없는 서버 → 사이트 선택 → dry-run
 		return
 	}
 	c.step, c.in = csPreview, nil
@@ -580,13 +635,16 @@ func (c *changeState) resultKey(ev keyEv) bool {
 // ---- 실행 연결 ----
 
 func (c *changeState) startDry() {
-	p := changePlan{kind: c.kind, dry: true, infra: c.infra, hosts: c.hosts, forceOS6: c.knownOS6(nil)}
+	p := changePlan{kind: c.kind, dry: true, infra: c.infra, hosts: c.hosts, forceOS6: c.knownOS6(nil),
+		onceConf: c.onceConf, cccNum: c.cccNum, siteFile: c.siteFile}
 	c.job, c.started, c.step, c.cancelAsk = startChangeJob(c.env, c.mask, p), c.env.Now(), csDry, false
 }
 
 func (c *changeState) startRun() {
 	p := changePlan{kind: c.kind, infra: c.infra, rbIP: c.rbIP, rbLDAP: c.rbLDAP,
-		entries: c.entries, hosts: c.hosts, forceOS6: c.knownOS6(c.dryOS6), user: c.user}
+		entries: c.entries, hosts: c.hosts, forceOS6: c.knownOS6(c.dryOS6), user: c.user,
+		onceConf: c.onceConf, cccNum: c.cccNum, siteFile: c.siteFile, sitePicks: c.sitePicks,
+		manual: c.manual, once: c.once, pickedSites: c.pickedSummary()}
 	if c.kind == kindRollback || c.kind == kindApplRestore {
 		for h := range c.recOS6 {
 			p.forceOS6[h] = true
@@ -632,11 +690,13 @@ func (c *changeState) tick() {
 		c.results, c.cancelled = j.results(), j.wasCancelled()
 		c.recPath, c.recErr = j.recPath, j.recErr
 		c.step, c.msg, c.scroll = csResult, "", 0
+		c.cleanupTmp() // 실행이 끝나면 일회성 설정·사이트 파일 삭제
 	}
 }
 
 // shutdown: TUI 종료 시 — 실행 중이면 취소하고(프로세스 그룹 SIGTERM→3초 뒤 SIGKILL) 끝날 때까지 잠깐 기다려 기록·임시 파일을 정리
 func (c *changeState) shutdown() {
+	defer c.cleanupTmp()
 	if c.job == nil {
 		return
 	}

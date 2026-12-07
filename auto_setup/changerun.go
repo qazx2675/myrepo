@@ -149,6 +149,13 @@ type changePlan struct {
 	entries      []ipEntry
 	hosts        []string
 	forceOS6     map[string]bool // 처음부터 os6 경유 (os6 설정이 없으면 무시)
+
+	// LDAP 적용 계열 (change_ldapset.go): 일회성 설정·CCC 번호·사이트 파일 (원복에는 쓰지 않음)
+	onceConf, cccNum, siteFile string
+	sitePicks                  map[string]string // 자산현황에 없어 이번에 고른 사이트 (기록의 호스트별 site)
+	manual                     string            // 기록용: 수동 입력 화면 종류 (full|once|ccc)
+	once                       bool              // 기록용: 이번만 사용한 설정
+	pickedSites                string            // 기록용: "host=site, …"
 }
 
 type changeJob struct {
@@ -227,7 +234,8 @@ func startChangeJob(env *changeEnv, mask *secretMask, p changePlan) *changeJob {
 		r.initHosts()
 		var rec *changeRecord
 		if !p.dry {
-			rec = &changeRecord{User: p.user, Kind: recKind(p), Infra: p.infra, Start: env.Now().Format(time.RFC3339), Hosts: r.list()}
+			rec = &changeRecord{User: p.user, Kind: recKind(p), Infra: p.infra, Start: env.Now().Format(time.RFC3339), Hosts: r.list(),
+				Manual: p.manual, Once: p.once, CCCNum: p.cccNum, PickedSites: p.pickedSites}
 			path, err := createChangeRecord(env.StateDir, rec, env.Now())
 			if err != nil {
 				j.recErr = err.Error()
@@ -323,7 +331,7 @@ func (r *chgRunner) initHosts() {
 	}
 	var sites map[string]string
 	if r.plan.kind == kindLDAP || r.plan.kind == kindBoth {
-		sites = assetSites(filepath.Join(r.env.ConfDir, "assets.txt"))
+		sites = assetSites(r.env.ldapAssetsPath())
 	}
 	for _, h := range r.plan.hosts {
 		x := &chgHost{Host: h}
@@ -332,6 +340,9 @@ func (r *chgRunner) initHosts() {
 		}
 		if sites != nil {
 			x.Site = siteOf(sites, h)
+		}
+		if s, ok := r.plan.sitePicks[h]; ok { // -site-file 이 자산현황보다 먼저 (엔진과 같은 순서)
+			x.Site = s
 		}
 		r.res[h] = x
 	}
@@ -463,7 +474,11 @@ func (r *chgRunner) phaseLDAP(hosts []string, mode string, force map[string]bool
 		if err != nil {
 			return failMap(hs, "임시 파일 쓰기 실패")
 		}
-		return parseLDAPOut(r.exec(r.env.LDAPEngine, ldapEngineArgs(mode, r.env.ConfDir, r.plan.infra, f, g)), hs)
+		once, ccc, sf := r.plan.onceConf, r.plan.cccNum, r.plan.siteFile
+		if mode == "rollback" { // 원복은 설정·번호·사이트를 쓰지 않는다 (엔진도 -ccc-num·-site-file 을 막음)
+			once, ccc, sf = "", "", ""
+		}
+		return parseLDAPOut(r.exec(r.env.LDAPEngine, ldapEngineArgs(mode, r.env.ldapConfPath(), r.env.ldapAssetsPath(), once, r.plan.infra, f, g, ccc, sf)), hs)
 	}
 	out, via := r.routed(label, hosts, force, call)
 	for _, h := range hosts {
@@ -658,9 +673,20 @@ const ipEngineOldMsg = "옛 ip-change-engine 입니다 (-machine 없음) — aut
 
 // ldapEngineArgs: mode = dry | apply | rollback. -no-restart 는 모든 호출에 붙는다 (원복은 엔진 기본이 재시작이므로 필수).
 // -print-script·-p·-monitor 는 쓰지 않는다. 원복은 -infra 가 필요 없다.
-func ldapEngineArgs(mode, confDir, infra, hostFile, gossh string) []string {
-	a := []string{"-config", filepath.Join(confDir, "ldap_config.conf"), "-assets", filepath.Join(confDir, "assets.txt"),
+// onceConf: 이번 실행에만 쓰는 설정 파일 (비면 conf). cccNum 비면 -ccc-num 생략, siteFile 비면 -site-file 생략 — 세 모드 모두 같은 인자.
+// (-mask-secret 은 엔진이 -manual-input·-preview-infra 와 함께일 때만 받으므로 여기서는 쓰지 않는다.)
+func ldapEngineArgs(mode, conf, assets, onceConf, infra, hostFile, gossh, cccNum, siteFile string) []string {
+	if onceConf != "" {
+		conf = onceConf
+	}
+	a := []string{"-config", conf, "-assets", assets,
 		"-host-file", hostFile, "-gossh", gossh, ldapNoRestart}
+	if cccNum != "" {
+		a = append(a, "-ccc-num", cccNum)
+	}
+	if siteFile != "" {
+		a = append(a, "-site-file", siteFile)
+	}
 	switch mode {
 	case "dry":
 		a = append(a, "-infra", infra, "-dry-run")

@@ -568,10 +568,15 @@ svr001-020=1  svr021-023=mec  svr024-043=3
 1. `m` → 현재 화면은 그대로 두고 키 안내 줄 **바로 아래**에 `변경 ▶ 1 IP 변경  2 LDAP 변경 …   (번호 선택, Esc/m 닫기)` 가 열림 (v0.7.1 부터 전체 화면 아님. 높이 32줄 이상이면 항목별 설명이 덧붙음). 번호를 누르면 이후 흐름이 전체 화면으로 열림. 열려 있는 동안 다른 키는 무시, `Esc`/`m`/`q` 는 메뉴만 닫음 (`q` 가 TUI 를 종료하지 않음)
 2. `4` 원복이면 종류 선택 (IP / LDAP / 둘 다)
 3. user 선택 (`x` 와 같은 메뉴, 번호 또는 이름)
-4. `2`·`3` 이면 infra 선택 (`ldap_config.conf` 의 `infra.<이름>.*` 목록에서 번호)
+4. `2`·`3` 이면 infra 선택 (`ldap_config.conf` 의 `infra.<이름>.*` 목록에서 번호, CCC 인프라는 `(CCC)` 표시). 목록 아래에 ldap_setting(`ldap_change.sh`)과 같은 항목이 이어 번호로 붙습니다 — 인프라가 N 개면 `N+1` 수동 입력 / 설정 추가, `N+2` 수동 입력 / 일회성 적용(저장하지 않음), `N+3` 수동 입력 / CCC 설정 추가, `N+4` 설정 파일 미리보기 (표준본 불러오기는 없음, 원복에는 해당 없음)
+   - **conf `ldap_setting_dir` 이 있어야** 쓸 수 있습니다. 비어 있으면 항목은 회색으로 보이고 고르면 `ldap_setting_dir 을 설정하세요` 안내만 나옵니다.
+   - 수동 입력·미리보기는 엔진 화면(`<ldap_setting_dir>/bin/ldap-config-engine_os8 -manual-input …` / `-preview-infra …`, 항상 `-mask-secret` — bindpw 는 가림)에 터미널을 넘기고, 끝나면 auto_setup 화면으로 돌아옵니다. 미리보기 화면의 `e`(공통 양식 편집)도 엔진이 경고·백업·잠금을 처리하며, 돌아오면 infra 목록을 다시 읽습니다.
+   - 수동 입력 결과: 저장(설정 추가·CCC)이면 그 infra 를 고른 것으로 진행, 취소면 infra 선택으로 돌아옴, 일회성 적용·'이번만 사용'이면 엔진이 만든 임시 설정(0600, 임시 폴더 0700)으로 이번 dry-run·적용만 하고 흐름이 끝나면 지웁니다. 종료 코드와 결과 파일(`status=`·`infra=`·`config=`·`kind=` 네 줄)이 맞지 않으면 노드를 바꾸지 않고 중단합니다.
+   - CCC 인프라(`infra.<이름>.kind = ccc`)를 고르면 CCC 번호(1~3자리 숫자, 입력 그대로 — `12` → `ccc12_search`)를 묻고 dry-run·적용에 `-ccc-num` 으로 넘깁니다.
+   - `ldap_setting_dir` 이 비어 있어도(수동 입력·미리보기만 막힘) LDAP 흐름의 자산현황 확인(`-list-unknown-hosts`)과 CCC 인프라의 번호 입력은 그대로 일어납니다 (엔진은 `ldap_engine`). 옛 엔진(`-list-unknown-hosts` 없음)이면 경고를 남기고 자산현황 확인을 건너뜁니다.
 5. 대상을 입력하고 `Ctrl+D`
    - **IP (`1`·`3`)**: 한 줄에 `hostname 새IP`. 예) `web01 10.1.2.11`. 공백·탭·쉼표·`=`·`->` 구분을 모두 쓸 수 있습니다. GW 는 새 IP 의 마지막 옥텟을 `1` 로 바꾼 값 (`10.1.2.1`). 같은 호스트가 두 번 나오면 마지막 값을 쓰고 경고합니다.
-   - **LDAP (`2`·`3`)**: hostname 목록 (공백·쉼표·탭·`|`). site 는 `assets.txt` 로 판정하고, 없으면 `ldap_config.conf` 의 `default_site`, 그것도 없으면 그 호스트는 건너뜁니다.
+   - **LDAP (`2`·`3`)**: hostname 목록 (공백·쉼표·탭·`|`). site 는 `assets.txt` 로 판정합니다. `Ctrl+D` 뒤 엔진 `-list-unknown-hosts`(노드 접속 없음)로 자산현황에 없는 서버를 확인해, 있으면 사이트 선택 화면(2대 이상이면 `1` 모두 같은 사이트 / `2` 서버마다, 사이트 번호, `Enter` = `default_site`(있을 때))이 나옵니다. 고른 사이트는 이번 실행에만 임시 파일(0600, `-site-file`)로 쓰고 `assets.txt` 는 바꾸지 않습니다. `Esc` 는 대상 입력으로 돌아갑니다. 일회성 적용은 이 단계를 건너뜁니다. 옛 엔진(`-list-unknown-hosts` 없음)이면 종전처럼 그 호스트를 건너뜁니다.
    - **원복·auto.appl 원복 (`4`·`5`)**: user 의 이전 기록으로 대상이 자동으로 채워집니다. 그대로 `Ctrl+D` 하거나, 새로 입력·붙여넣으면 목록을 대체합니다 (Backspace 로 편집).
 6. (`2`·`3`) LDAP dry-run 이 자동으로 실행되어 바뀔 내용을 보여 줍니다. 노드는 바뀌지 않습니다.
 7. 미리보기에서 **`yes` 를 정확히 입력**하고 Enter 를 누릅니다. 다른 입력이면 아무것도 바꾸지 않고 취소합니다. 진행 중 job 과 겹치는 호스트는 빨간 경고로 표시됩니다.
@@ -589,6 +594,7 @@ svr001-020=1  svr021-023=mec  svr024-043=3
 
 - 기록: `<상태 디렉터리>/changes/<user>/<YYYYmmddHHMMSS>_<kind>.json`. 상태 디렉터리는 `/tmp/auto_setup` (또는 `AUTO_SETUP_DIR`). 디렉터리 0700, 파일 0600. `kind` 는 `ip` · `ldap` · `both` · `rollback-ip` · `rollback-ldap` · `rollback-both` · `appl` 중 하나입니다.
 - 기록에는 호스트별 결과가 들어갑니다 (IP·LDAP·auto.appl 칸, 기존/새 IP, GW, 경로 os8|os6, 상세). bindpw 와 gossh 명령줄은 들어가지 않습니다.
+- ldap_setting 항목을 썼으면 `manual`(수동 입력 종류 full|once|ccc)·`once`(이번만 사용)·`ccc_num`·`picked_sites`(`host=site, …`)가 더 들어가고, 호스트별 `site` 는 고른 사이트입니다 (쓰지 않았으면 생략).
 - `auto_setup.log` 에는 `변경 메뉴 <kind>: user <user> 대상 N대 OK a FAIL b` 한 줄이 남습니다.
 - 원복이 성공하면 이전 적용 기록의 해당 호스트에 `ip_rolled_back`·`ldap_rolled_back` 을 표시하고 auto.appl 대기(`appl_pending`)를 해제합니다. 그래서 다음 원복 때 같은 호스트가 다시 대상으로 잡히지 않습니다.
 
@@ -600,6 +606,7 @@ svr001-020=1  svr021-023=mec  svr024-043=3
 | `enable_ldap_change` | 비움 (꺼짐) | 메뉴 `2` (둘 다 켜지면 `3`), `5`, 원복의 LDAP 항목 표시 |
 | `ip_engine` | 비움 | IP 엔진 전체 경로. **새 엔진 `ip-change-engine_os8`(ip-change-standalone 브랜치 `bin/`) 을 지정**. 비우면 auto_setup 과 같은 디렉터리의 `ip-change-engine` → PATH 이며, 옛 엔진이면 실행 때 호스트마다 FAIL(`옛 ip-change-engine 입니다 … ip_engine= …`) |
 | `ldap_engine` | 비움 | `ldap-config-engine` 전체 경로. 같은 규칙 |
+| `ldap_setting_dir` | 비움 | ldap_setting 폴더 전체 경로 (예 `/root/ldap_setting`). 있으면 변경 메뉴 LDAP 이 `<폴더>/conf/ldap_config.conf`·`assets.txt` 와 엔진 `<폴더>/bin/ldap-config-engine_os8` 을 쓴다 (**`ldap_engine` 보다 우선**, `<폴더>/conf/base/` 는 엔진이 conf 옆에서 사용). 비우면 위 conf 디렉터리 파일과 `ldap_engine` 그대로 |
 
 변경에 쓰는 파일은 auto_setup.conf 를 읽은 디렉터리에서 찾습니다 (없으면 `/etc/auto_setup/`). `setup.sh` 가 샘플을 설치하며 이미 있는 파일은 덮어쓰지 않습니다.
 
