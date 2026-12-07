@@ -1027,7 +1027,7 @@ def p01_review():
     t.wait(u'-- 공통 --')                             # 화면이 작아 아래쪽은 파일을 고르면 따라 내려온다
     for p in PATHS[:5]:
         t.wait(u'[+] ' + p)
-    t.wait(u'Tab/Shift+Tab 파일 고르기')
+    t.wait(u'위/아래 또는 Tab 파일 고르기')
     pick(t, u'/etc/ntp.conf')
     t.wait(u'-- RHEL 6·7 --')
     t.wait(u'/etc/ntp.conf  (공통 양식)')
@@ -1153,19 +1153,143 @@ def p05_lag():
     t.pump(0.3)
     mark = len(t.raw)
     t0 = time.time()
-    t.send(u'\t' * n)
+    t.send(UP * n)                                   # 펼친 채로 위: 옮겨 간 파일이 펼쳐지고, 첫 파일에서 멈춤
     last = t0
     while time.time() - last < 0.3:                  # 0.3 초 동안 새 출력이 없으면 화면이 따라온 것이다
         t.pump(0.02)
         if len(t.raw) != mark:
             mark, last = len(t.raw), time.time()
     lag = last - t0
-    want = PATHS[(len(PATHS) - 1 + n) % len(PATHS)]    # 마지막 파일에서 n번
-    check(u'> [-] ' + want in t.text(), u'Tab %d번 뒤 선택한 파일이 아님: %s' % (n, want), t.text())
+    want = PATHS[0]
+    check(u'> [-] ' + want in t.text() and t.text().count(u'[-] ') == 1, u'위 %d번 뒤 첫 파일만 펼쳐져 있어야 함' % n, t.text())
     check(lag < 1.0, u'화면이 키를 따라오는 데 %.2f 초 걸림' % lag, t.text())
     cancel(t)
     r.end('cancelled', 11)
-    ok(u'P-05 모두 펼친 미리보기에서 Tab %d번 연속: 화면이 %.2f 초 안에 따라옴' % (n, lag))
+    ok(u'P-05 파일마다 펼쳐 본 뒤 펼친 채로 위 %d번 연속: 화면이 %.2f 초 안에 따라옴' % (n, lag))
+
+NODE_PW = u'NODEpw_k8Q2'
+NODE_SSSD = u'[sssd]\ndomains = example.com\n\n[domain/example.com]\nid_provider = ldap\nldap_uri = ldap://old/\n' \
+            u'ldap_default_bind_dn = uid=old,dc=example,dc=com\nldap_default_authtok = %s\ncache_credentials = True\n' % NODE_PW
+
+def fake_nodes():
+    # test_change.py 의 base_import 와 같은 가짜 gossh(testdata/fakegossh.sh): 노드는 FAKE_BASE/<노드> 폴더다.
+    d = tempfile.mkdtemp(dir=WORK)
+    nodes = os.path.join(d, 'nodes')
+    for host, ver in ((u'n8', u'8.10'), (u'n7', u'7')):
+        root = os.path.join(nodes, host)
+        os.makedirs(os.path.join(root, 'etc', 'sssd'))
+        write(os.path.join(root, 'etc', 'os-release'), u'ID="rocky"\nVERSION_ID="%s"\n' % ver)
+        write(os.path.join(root, 'etc', 'resolv.conf'), u'search example.com\nnameserver 10.1.1.1\n')
+    write(os.path.join(nodes, 'n8', 'etc', 'sssd', 'sssd.conf'), NODE_SSSD)
+    write(os.path.join(nodes, 'n8', 'etc', 'chrony.conf'), u'server 10.1.2.1 iburst\n')
+    write(os.path.join(nodes, 'n7', 'etc', 'ntp.conf'), u'server 10.1.2.1 iburst\n')
+    os.mkdir(os.path.join(d, 'bin'))
+    env = {'FAKE_BASE': nodes, 'FAKE_LOG': os.path.join(d, 'gossh.log'), 'FAKE_BIN': os.path.join(d, 'bin')}
+    return nodes, env, ['-gossh', os.path.join(HERE, 'testdata', 'fakegossh.sh'), '-root', '/fake']
+
+def preview_import_run(conf, env, extra):
+    r = Run(conf, rows=50, env=env, argv=[ENGINE, '-preview-infra', 'base', '-config', conf] + extra)
+    r.t.wait(u'[설정 파일 미리보기]')
+    return r
+
+def p06_arrows():
+    conf = newconf()
+    r = preview_run(conf)
+    t = r.t
+    t.wait(u'위/아래 또는 Tab 파일 고르기')
+    t.wait(u'> [+] /etc/openldap/ldap.conf')
+    t.send(DOWN)
+    t.wait(u'> [+] /etc/autofs.conf')                 # 접힌 채로 아래: 커서만 옮김
+    t.send(ENTER)
+    t.wait(u'> [-] /etc/autofs.conf')
+    t.send(DOWN)
+    t.wait(u'> [-] /etc/autofs_ldap_auth.conf')       # 펼친 채로 아래: 옮겨 간 파일이 펼쳐지고
+    t.wait(u'  [+] /etc/autofs.conf')                 # 이전 파일은 접힘
+    check(t.text().count(u'[-] ') == 1, u'하나만 펼쳐져 있어야 함', t.text())
+    t.send(UP)
+    t.wait(u'> [-] /etc/autofs.conf')
+    t.send(ENTER)
+    t.wait(u'> [+] /etc/autofs.conf')
+    t.send(DOWN)
+    t.wait(u'> [+] /etc/autofs_ldap_auth.conf')
+    check(u'[-] ' not in t.text(), u'접은 뒤에는 옮겨도 펼치지 않아야 함', t.text())
+    t.send(ESC)
+    r.end(None, 0)
+    ok(u'P-06 미리보기 전용 화면: 위/아래로 파일 이동, 펼친 채로 옮기면 옮겨 간 파일만 펼쳐짐(아코디언), Enter 로 접으면 접힌 채로 이동')
+
+def p07_import_one():
+    conf = newconf()
+    nodes, env, extra = fake_nodes()
+    base = os.path.join(os.path.dirname(conf), 'base')
+    std = os.path.join(base, 'el8', 'etc', 'sssd', 'sssd.conf')
+    r = preview_import_run(conf, env, extra)
+    t = r.t
+    t.wait(u'i 이 파일 불러오기')
+    t.wait(u'I 모두 불러오기')
+    pick(t, SSSD)
+    t.wait(u'/etc/sssd/sssd.conf  (표준본 없음')
+    t.send(u'i')
+    t.wait(u'RHEL 8·9 노드:')
+    t.send(u'n8' + ENTER)
+    t.wait(u'표준본을 저장했습니다: /etc/sssd/sssd.conf')     # 표준본이 없던 파일은 묻지 않고 저장
+    t.wait(u'/etc/sssd/sssd.conf  (표준본(참고용))')          # 미리보기를 새 표준본으로 다시 만듦
+    body = read(std).decode('utf-8')
+    check(u'cache_credentials = True' in body and u'{bindpw}' in body and NODE_PW not in body, u'표준본 내용이 다름', body)
+    check(read(os.path.join(nodes, 'n8', 'etc', 'sssd', 'sssd.conf')).decode('utf-8') == NODE_SSSD, u'노드 파일이 바뀜')
+    # 노드 파일이 바뀐 뒤 다시 불러오면 저장 전에 바뀐 줄을 +/- 없이 보여 준다.
+    write(os.path.join(nodes, 'n8', 'etc', 'sssd', 'sssd.conf'), NODE_SSSD.replace(u'cache_credentials = True', u'cache_credentials = False'))
+    t.send(u'i')
+    t.wait(u'RHEL 8·9 노드:')
+    t.send(u'n8' + ENTER)
+    t.wait(u'기존 표준본과 다른 파일이 있습니다')
+    t.wait(u'바뀐 줄  예전: cache_credentials = True  →  새: cache_credentials = False')
+    t.wait(u'y = 저장')
+    check(not re.search(u'(?m)^ *[+-] ', t.text()), u'+/- 기호로 보임', t.text())
+    check(u'cache_credentials = True' in read(std).decode('utf-8'), u'확인하기 전에 저장함')
+    t.send(u'y')
+    t.wait(u'표준본을 저장했습니다: /etc/sssd/sssd.conf')
+    check(u'cache_credentials = False' in read(std).decode('utf-8'), u'y 인데 저장하지 않음')
+    check(len(glob.glob(os.path.join(base, 'el8.bak.*'))) == 1, u'.bak 이 없음', str(os.listdir(base)))
+    t.send(ESC)
+    r.end(None, 0)
+    ok(u'P-07 미리보기에서 i: 가짜 gossh 노드에서 파일 하나를 읽어 표준본으로 저장, 다시 불러오면 "바뀐 줄 예전 → 새" 확인 후 y 로 저장(.bak 보관)')
+
+def p08_import_all():
+    conf = newconf()
+    nodes, env, extra = fake_nodes()
+    base = os.path.join(os.path.dirname(conf), 'base')
+    r = preview_import_run(conf, env, extra)
+    t = r.t
+    t.send(u'I')
+    t.wait(u'표준본 불러오기: 9개 모두')
+    t.wait(u'RHEL 8·9 노드:')
+    t.send(u'n8' + ENTER)
+    t.wait(u'RHEL 6·7 노드:')
+    t.send(u'n7' + ENTER)
+    t.wait(u'표준본을 저장했습니다')
+    t.wait(u'/etc/chrony.conf  (표준본(참고용))')
+    for p in (u'common/etc/resolv.conf', u'el8/etc/sssd/sssd.conf', u'el8/etc/chrony.conf', u'el7/etc/ntp.conf'):
+        check(os.path.exists(os.path.join(base, p)), u'표준본이 없음: ' + p)
+    check(not os.path.exists(os.path.join(base, 'el7', 'etc', 'nslcd.conf')), u'노드에 없는 파일을 만듦')
+    # 노드 OS 가 맞지 않으면 오류만 보이고 저장하지 않는다(이전 표준본 유지).
+    before = read(os.path.join(base, 'el8', 'etc', 'chrony.conf'))
+    t.send(u'I')
+    t.wait(u'RHEL 8·9 노드:')
+    t.send(u'n7' + ENTER)
+    t.wait(u'RHEL 6·7 노드:')
+    t.send(ENTER)
+    t.wait(u'표준본을 불러오지 못했습니다')
+    flat = re.sub(u'\\s', u'', t.text())                 # 안내가 여러 줄로 나뉘어도 찾는다
+    check(u'RHEL8·9노드가아닙니다' in flat and u'아무것도저장하지않았습니다' in flat, u'OS 오류 안내가 없음', t.text())
+    check(read(os.path.join(base, 'el8', 'etc', 'chrony.conf')) == before, u'오류인데 표준본이 바뀜')
+    t.send(ESC)
+    r.end(None, 0)
+    r = preview_run(conf, mask=True)                  # auto_setup 용 가림 모드에는 i/I 가 없다
+    r.t.wait(u'Esc 나가기')
+    check(u'불러오기' not in r.t.text().split(u'쓸 수 있는 키')[-1], u'가림 모드에 i/I 안내가 있음', r.t.text())
+    r.t.send(ESC)
+    r.end(None, 0)
+    ok(u'P-08 미리보기에서 I: 두 노드를 물어 9개 표준본을 묶음별로 저장, 노드 OS 가 다르면 저장하지 않음, -mask-secret 에는 i/I 없음')
 
 ###############################################################################
 
@@ -1176,7 +1300,8 @@ def main():
         else:
             tests = [interface, u01_base, u02_direct, u03_once, u04_moves, u04_signals, u04_hangup_and_panic, u05_errors,
                      u06_kill, u06_container, u07_two, u08_files, u09_sizes, paste_and_keys,
-                     p01_review, p02_preview_infra, p03_edit_save, p04_edit_resume, p05_lag]
+                     p01_review, p02_preview_infra, p03_edit_save, p04_edit_resume, p05_lag,
+                     p06_arrows, p07_import_one, p08_import_all]
             if sys.argv[1:]:
                 tests = [t for t in tests if t.__name__ in sys.argv[1:]]
         for t in tests:

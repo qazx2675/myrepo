@@ -47,7 +47,7 @@ func main() {
 		applFile         = flag.String("appl-file", "", "-check 에서 비교할 auto.appl: etc(/etc/auto.appl, /appl 마운트도 확인), root(/root/auto.appl, 마운트는 확인하지 않고 보류)")
 		appliedNoRestart = flag.Bool("applied-no-restart", false, "-check 를 '재시작도 이동도 하지 않은 적용' 직후에 실행함. 마운트가 달라도 FAIL 대신 WARN (-appl-file etc 에만 쓸 수 있음)")
 
-		manualInput  = flag.Bool("manual-input", false, "새 인프라를 화면(/dev/tty)에서 입력해 설정 파일에 저장하거나 이번만 사용 (-config, -manual-out, -manual-kind 만 함께 쓸 수 있음)")
+		manualInput  = flag.Bool("manual-input", false, "새 인프라를 화면(/dev/tty)에서 입력해 설정 파일에 저장하거나 이번만 사용 (-config, -manual-out, -manual-kind, -mask-secret 과 미리보기의 표준본 불러오기(i/I)에 쓸 접속 옵션만 함께 쓸 수 있음)")
 		manualKind   = flag.String("manual-kind", "full", "-manual-input 의 화면 종류: full(기본. 7단계 설정 추가), once(일회성 적용, 저장 안 함), ccc(CCC 설정 추가)")
 		manualResult = flag.String("manual-out", "", "-manual-input 의 결과 파일(새로 만듦). 실행한 사용자만 쓰는 폴더(700) 안이어야 하고, '이번만 사용' 설정도 이 폴더에 만듦 (폴더는 부른 쪽이 삭제)")
 
@@ -68,7 +68,7 @@ func main() {
 		baseEl8    = flag.String("base-el8", "", "-import-base: 공통 파일과 RHEL 8·9 파일(sssd.conf, chrony.conf)을 읽을 노드")
 		baseEl7    = flag.String("base-el7", "", "-import-base: RHEL 6·7 파일(nslcd.conf, ntp.conf)을 읽을 노드. -base-el8 이 없으면 공통 파일도 이 노드에서 읽음")
 
-		previewInfra = flag.String("preview-infra", "", "저장된 인프라의 설정 파일 미리보기 화면을 띄움. 화면에서 e 로 공통 양식도 고칠 수 있음 (-config, -mask-secret 만 함께 쓸 수 있음. 없는 인프라면 종료 코드 2)")
+		previewInfra = flag.String("preview-infra", "", "저장된 인프라의 설정 파일 미리보기 화면을 띄움. 화면에서 e 로 공통 양식을 고치고 i/I 로 표준본을 불러올 수 있음 (-config, -mask-secret, -root 와 접속 옵션만 함께 쓸 수 있음. 없는 인프라면 종료 코드 2)")
 		maskSecret   = flag.Bool("mask-secret", false, "미리보기에서 bindpw 를 ******** 로 가림 (-manual-input, -preview-infra 에서만 쓸 수 있음. 기본은 그대로 보임)")
 	)
 	flag.Parse()
@@ -78,21 +78,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		os.Exit(2)
 	}
+	// 표준본을 읽을 때의 접속 옵션(-import-base, 미리보기 화면의 i/I)
+	baseOpts := importOpts{
+		confPath: *confPath, el8: *baseEl8, el7: *baseEl7, root: *root,
+		remote: remote.Options{
+			GosshPath: *gosshPath, User: *user, Password: *password,
+			KeyPath: *keyPath, Port: *port, Concurrency: *concurrency, TimeoutSec: *timeoutSec,
+		},
+	}
 	if *importBase {
-		os.Exit(runImportBase(importOpts{
-			confPath: *confPath, el8: *baseEl8, el7: *baseEl7, root: *root,
-			remote: remote.Options{
-				GosshPath: *gosshPath, User: *user, Password: *password,
-				KeyPath: *keyPath, Port: *port, Concurrency: *concurrency, TimeoutSec: *timeoutSec,
-			},
-		}, os.Stdout))
+		os.Exit(runImportBase(baseOpts, os.Stdout))
 	}
 	if err := checkPreviewFlags(*previewInfra, setFlags); err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		os.Exit(2)
 	}
 	if *previewInfra != "" {
-		os.Exit(runPreview(*confPath, *previewInfra, *maskSecret))
+		os.Exit(runPreview(*confPath, *previewInfra, *maskSecret, baseOpts))
 	}
 	if err := checkMaskFlag(*manualInput, setFlags); err != nil {
 		fmt.Fprintln(os.Stderr, "오류:", err)
@@ -103,7 +105,7 @@ func main() {
 		os.Exit(1)
 	}
 	if *manualInput {
-		os.Exit(runManual(*confPath, *manualResult, *manualKind, *maskSecret))
+		os.Exit(runManual(*confPath, *manualResult, *manualKind, *maskSecret, baseOpts))
 	}
 
 	// 되돌리기 방식은 셋 중 하나만 지정할 수 있습니다.

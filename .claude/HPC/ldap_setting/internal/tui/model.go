@@ -235,7 +235,10 @@ type Model struct {
 	once        bool // 실패한 작업이 '이번만 사용' 이었는지
 	draft       config.Draft
 	pv          previewState // 최종 확인의 설정 파일 미리보기
+	rv          rvCache      // 최종 확인 줄의 캐시
 	ed          editState    // 미리보기에서 e 키로 고치는 공통 양식
+	imp         importState  // 미리보기에서 i/I 로 불러오는 표준본
+	startList   []string     // 1단계 목록(startItems)
 }
 
 // New 는 첫 화면(설정 추가)을 만듭니다. saveProblem 이 있으면(저장할 수 없는 이유) 입력하기 전에 알립니다.
@@ -1189,6 +1192,7 @@ func (m *Model) review() {
 	}
 	m.step, m.scroll = stepReview, 0
 	m.pv.reset()
+	m.ed.copies = nil
 }
 
 func (m *Model) nextStep() {
@@ -1232,6 +1236,9 @@ func (m *Model) update(ev Event) Action {
 		return ActNone
 	}
 	m.msg, m.stepErr = "", ""
+	if !((m.step == stepReview || m.kind == KindPreview) && m.dlg == dlgNone && !m.cancel && m.ed.mode == edNone) {
+		m.pv.gen++ // 입력한 값이 바뀔 수 있는 키입니다. 최종 확인 줄을 다시 만듭니다
+	}
 	if ev.Key == KeyReject {
 		m.msg = ev.Text
 		return ActNone
@@ -1242,6 +1249,9 @@ func (m *Model) update(ev Event) Action {
 	}
 	if m.ed.mode != edNone {
 		return m.updateEdit(ev, key)
+	}
+	if m.imp.mode != impNone {
+		return m.updateImport(ev, key)
 	}
 	if m.kind == KindPreview {
 		return m.updatePreviewOnly(ev, key)
@@ -1376,7 +1386,6 @@ func (m *Model) updateReview(ev Event, key string) Action {
 			m.msg = "y(저장) 또는 n(이번만 사용)을 누르십시오 (한글이 입력되면 한/영 키를 누르십시오)"
 		}
 	}
-	m.clampScroll()
 	return ActNone
 }
 
@@ -1632,7 +1641,8 @@ func (m *Model) Failed(err error, latest *config.Config, reason string) {
 // 입력한 순서는 이 인프라의 전용 순서가 됩니다.
 func (m *Model) refresh(c *config.Config) {
 	base := m.baseName()
-	m.cfg, m.names = c, c.InfraNames()
+	m.cfg, m.names, m.startList = c, c.InfraNames(), nil
+	m.pv.gen++
 	m.dnsHint, m.ntpHint = m.buildNetHints()
 	m.choice, m.base = 0, 0
 	for i, n := range m.names {

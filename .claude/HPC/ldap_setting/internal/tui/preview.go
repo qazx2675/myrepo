@@ -32,25 +32,47 @@ type previewState struct {
 
 	site   int
 	cursor int
-	open   map[string]bool
+	open   string // 펼친 파일의 논리 경로(한 번에 하나만). 비어 있으면 모두 접힘
 
+	gen   int    // 초안, 설정, 표준본이 바뀔 수 있을 때마다 올립니다(최종 확인 줄의 캐시를 버림)
 	key   string // 캐시가 가리키는 입력
 	cache map[string]pvResult
+
+	wrapKey   string // 펼친 파일 내용을 폭에 맞춰 나눈 결과(사이트, 파일, 폭이 같으면 다시 나누지 않음)
+	wrapLines []Line
 
 	curSites []string // 마지막으로 그린 사이트와 파일
 	curFiles []render.PreviewFile
 	selRow   int // 고른 파일 줄의 위치(미리보기 영역 안)
+	selEnd   int // 고른 파일 줄(펼쳤으면 내용까지)의 다음 줄 위치
+}
+
+// pvInput 은 Preview 에 넘길 설정, 인프라 이름, 사이트 목록과 캐시 열쇠입니다. 초안이 바뀔 때만 다시 만듭니다.
+type pvInput struct {
+	cfg   *config.Config
+	name  string
+	sites []string
+	key   string
 }
 
 // reset 은 화면에 들어올 때 표준본을 다시 읽고 계산을 새로 하도록 비웁니다.
 func (p *previewState) reset() {
 	p.loaded, p.key, p.cache = false, "", nil
+	p.gen++
+}
+
+// follow 는 펼친 채로 위/아래로 파일을 옮기면 옮겨 간 파일을 펼치고 이전 파일은 접습니다.
+func (p *previewState) follow() {
+	if p.open != "" {
+		p.open = p.curFiles[p.cursor].Path
+	}
 }
 
 // SetPreview 는 미리보기가 읽을 설정 파일 폴더와 bindpw 가림 여부를 정합니다.
 func (m *Model) SetPreview(confDir string, mask bool) {
 	m.pv.confDir, m.pv.mask = confDir, mask
 	m.pv.reset()
+	m.ed.copies = nil
 }
 
 // SetEditHook 은 미리보기에서 파일을 고르고 e 를 눌렀을 때 부를 함수를 정합니다(논리 경로를 넘깁니다).
@@ -154,9 +176,9 @@ func (m *Model) previewInput(d *config.Draft) (*config.Config, string, []string,
 }
 
 // previewFiles 는 지금 사이트의 파일 목록입니다. 입력이 바뀌었거나 처음 보는 사이트일 때만 Preview 를 부릅니다.
-func (m *Model) previewFiles(d *config.Draft) ([]string, []render.PreviewFile, string) {
+func (m *Model) previewFiles(in pvInput) ([]string, []render.PreviewFile, string) {
 	p := &m.pv
-	cfg, name, sites, key := m.previewInput(d)
+	cfg, name, sites, key := in.cfg, in.name, in.sites, in.key
 	p.curSites, p.curFiles = sites, nil
 	if len(sites) == 0 {
 		return nil, nil, "사이트가 없어 미리보기를 만들 수 없습니다"
@@ -169,6 +191,7 @@ func (m *Model) previewFiles(d *config.Draft) ([]string, []render.PreviewFile, s
 	}
 	if key != p.key || p.cache == nil {
 		p.key, p.cache = key, map[string]pvResult{}
+		p.wrapKey, p.wrapLines = "", nil
 	}
 	site := sites[p.site]
 	r, ok := p.cache[site]
@@ -223,14 +246,14 @@ func hintSpans(text string) []Span {
 	}
 }
 
-// previewLines 는 '설정 파일 미리보기' 영역의 줄입니다. d 가 nil 이면 저장된 인프라를 봅니다.
-// 고른 파일 줄의 위치는 m.pv.selRow 에 남깁니다.
-func (m *Model) previewLines(d *config.Draft) []Line {
+// previewLines 는 '설정 파일 미리보기' 영역의 줄입니다.
+// 고른 파일 줄의 위치는 m.pv.selRow, 그 파일(펼쳤으면 내용까지) 다음 줄의 위치는 m.pv.selEnd 에 남깁니다.
+func (m *Model) previewLines(in pvInput) []Line {
 	var f Frame
 	p, w := &m.pv, m.w
 	f.add(Title, "[설정 파일 미리보기]")
-	p.selRow = 0
-	sites, files, errMsg := m.previewFiles(d)
+	p.selRow, p.selEnd = 0, 0
+	sites, files, errMsg := m.previewFiles(in)
 	if len(sites) > 1 {
 		f.addWrap(Plain, fmt.Sprintf("사이트 %s (%d/%d)  좌/우 방향키로 사이트 바꾸기", sites[p.site], p.site+1, len(sites)), "    ", w)
 	} else if len(sites) == 1 {
@@ -254,7 +277,7 @@ func (m *Model) previewLines(d *config.Draft) []Line {
 			mark, style = "> ", Focus
 			p.selRow = len(f.Lines)
 		}
-		open := p.open[pf.Path]
+		open := p.open == pf.Path
 		if open {
 			fold = "[-] "
 		}
@@ -263,56 +286,90 @@ func (m *Model) previewLines(d *config.Draft) []Line {
 			label += "  (편집 중인 사본 있음)"
 		}
 		f.addWrap(style, label, "        ", w)
-		if !open {
-			continue
+		if open {
+			f.Lines = append(f.Lines, p.openLines(pf, sites[p.site], w)...)
 		}
-		if pf.Note != "" {
-			f.addWrap(Hint, "      "+pf.Note, "      ", w)
-		}
-		if len(pf.Lines) == 0 && pf.Note == "" {
-			f.add(Dim, "      (내용 없음)")
-		}
-		for _, l := range pf.Lines {
-			if l == "" {
-				f.add(Plain, "")
-				continue
-			}
-			for _, t := range wrap("      "+l, w, "      ") {
-				f.Lines = append(f.Lines, Line{Text: t, Style: Plain, Spans: hintSpans(t)})
-			}
+		if i == p.cursor {
+			p.selEnd = len(f.Lines)
 		}
 	}
 	return f.Lines
 }
 
+// openLines 는 펼친 파일의 내용 줄입니다. 사이트, 파일, 폭이 같으면 전에 나눈 결과를 그대로 씁니다.
+func (p *previewState) openLines(pf render.PreviewFile, site string, w int) []Line {
+	key := fmt.Sprintf("%s|%s|%d", site, pf.Path, w)
+	if key == p.wrapKey {
+		return p.wrapLines
+	}
+	var f Frame
+	if pf.Note != "" {
+		f.addWrap(Hint, "      "+pf.Note, "      ", w)
+	}
+	if len(pf.Lines) == 0 && pf.Note == "" {
+		f.add(Dim, "      (내용 없음)")
+	}
+	for _, l := range pf.Lines {
+		if l == "" {
+			f.add(Plain, "")
+			continue
+		}
+		for _, t := range wrap("      "+l, w, "      ") {
+			f.Lines = append(f.Lines, Line{Text: t, Style: Plain, Spans: hintSpans(t)})
+		}
+	}
+	p.wrapKey, p.wrapLines = key, f.Lines
+	return f.Lines
+}
+
 // pvKeys 는 미리보기 영역의 키 안내입니다.
 func (m *Model) pvKeys() []string {
-	keys := []string{"Tab/Shift+Tab 파일 고르기", "Enter 펼침/접기"}
+	keys := []string{"위/아래 또는 Tab 파일 고르기", "Enter 펼침/접기"}
 	if len(m.pv.curSites) > 1 {
 		keys = append(keys, "좌/우 사이트")
 	}
 	if m.ed.enabled() {
 		keys = append(keys, "e 양식 편집")
 	}
+	if m.importOn() {
+		keys = append(keys, "i 이 파일 불러오기", "I 모두 불러오기")
+	}
 	return keys
 }
 
 // previewKey 는 미리보기 영역의 키를 처리합니다. 처리했으면 true 입니다.
+// 위/아래는 다음/이전 파일로 옮기고(펼친 채였으면 옮겨 간 파일을 펼침), 첫 파일과 마지막 파일에서는
+// 처리하지 않아(false) 부른 쪽이 내용을 한 줄씩 스크롤합니다.
 func (m *Model) previewKey(ev Event, key string) bool {
 	p := &m.pv
-	m.reviewLines() // 지금 사이트와 파일 목록을 확인합니다
+	imp := ev.Key == KeyText && (ev.Text == "i" || ev.Text == "I")
+	switch ev.Key {
+	case KeyTab, KeyShiftTab, KeyEnter, KeyUp, KeyDown, KeyLeft, KeyRight:
+	default:
+		if key != "e" && !imp {
+			return false
+		}
+	}
+	m.reviewLines() // 지금 사이트와 파일 목록을 확인합니다(그린 뒤 바뀐 것이 없으면 다시 만들지 않음)
 	n := len(p.curFiles)
 	switch {
 	case ev.Key == KeyTab && n > 0:
 		p.cursor = (p.cursor + 1) % n
 	case ev.Key == KeyShiftTab && n > 0:
 		p.cursor = (p.cursor + n - 1) % n
+	case ev.Key == KeyDown && p.cursor < n-1:
+		p.cursor++
+		p.follow()
+	case ev.Key == KeyUp && n > 0 && p.cursor > 0:
+		p.cursor--
+		p.follow()
 	case ev.Key == KeyEnter && n > 0:
-		if p.open == nil {
-			p.open = map[string]bool{}
-		}
 		path := p.curFiles[p.cursor].Path
-		p.open[path] = !p.open[path]
+		if p.open == path {
+			p.open = ""
+		} else {
+			p.open = path
+		}
 	case (ev.Key == KeyLeft || ev.Key == KeyRight) && len(p.curSites) > 1:
 		step := 1
 		if ev.Key == KeyLeft {
@@ -326,6 +383,13 @@ func (m *Model) previewKey(ev Event, key string) bool {
 		} else {
 			p.edit(p.curFiles[p.cursor].Path)
 		}
+	case imp && m.importOn() && (ev.Text == "I" || n > 0):
+		path := ""
+		if ev.Text == "i" {
+			path = p.curFiles[p.cursor].Path
+		}
+		m.beginImport(path)
+		return true
 	case ev.Key == KeyTab || ev.Key == KeyShiftTab || ev.Key == KeyEnter:
 		// 파일이 없으면 할 일이 없습니다.
 	default:
@@ -335,15 +399,17 @@ func (m *Model) previewKey(ev Event, key string) bool {
 	return true
 }
 
-// scrollToCursor 는 고른 파일 줄이 화면 안에 들어오게 스크롤합니다.
+// scrollToCursor 는 고른 파일 줄과 펼친 내용이 화면 안에 들어오게 스크롤합니다.
+// 펼친 내용이 화면보다 길면 고른 파일 줄을 맨 위에 둡니다(나머지는 PgDn 으로 봅니다).
 func (m *Model) scrollToCursor() {
 	lines := m.reviewLines()
 	foot := len(m.reviewFoot())
 	room := m.h - 4 - foot
+	if room > 0 && m.pv.selEnd > m.scroll+room {
+		m.scroll = m.pv.selEnd - room
+	}
 	if m.pv.selRow < m.scroll {
 		m.scroll = m.pv.selRow
-	} else if room > 0 && m.pv.selRow >= m.scroll+room {
-		m.scroll = m.pv.selRow - room + 1
 	}
 	m.clampScrollTo(len(lines), foot)
 }
@@ -373,7 +439,7 @@ func (m *Model) updatePreviewOnly(ev Event, key string) Action {
 	case ev.Key == KeyEnd:
 		m.scroll = 1 << 20
 	default:
-		m.msg = "Tab 으로 파일을 고르고 Enter 로 펼치십시오. 나가려면 Esc 를 누르십시오"
+		m.msg = "위/아래 또는 Tab 으로 파일을 고르고 Enter 로 펼치십시오. 나가려면 Esc 를 누르십시오"
 	}
 	return ActNone
 }

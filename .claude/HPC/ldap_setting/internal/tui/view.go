@@ -90,6 +90,8 @@ func (m *Model) View() Frame {
 	switch {
 	case m.ed.mode != edNone:
 		f = m.viewEdit()
+	case m.imp.mode != impNone:
+		f = m.viewImport()
 	case m.cancel:
 		f = m.viewCancel()
 	case m.tooSmall():
@@ -186,7 +188,11 @@ func (m *Model) finish(f *Frame, foot []Line) {
 	f.Lines = append(f.Lines, foot...)
 }
 
+// startItems 는 1단계의 목록입니다. 인프라 목록(m.names)이 정해질 때 한 번만 만듭니다(refresh 가 비움).
 func (m *Model) startItems() []string {
+	if m.startList != nil {
+		return m.startList
+	}
 	items := []string{"직접 입력 (빈칸에서 시작)"}
 	for _, n := range m.names {
 		in := m.cfg.Infras[n]
@@ -196,6 +202,7 @@ func (m *Model) startItems() []string {
 			items = append(items, fmt.Sprintf("%s   (DNS %s, 사이트 %s)", n, strings.Join(in.DNS, ", "), strings.Join(sortSites(in.SiteNames()), ", ")))
 		}
 	}
+	m.startList = items
 	return items
 }
 
@@ -775,10 +782,45 @@ func finalURIs(in config.Infra, site string) string {
 	return "(URI 순서를 입력하면 표시됩니다)"
 }
 
+// rvCache 는 최종 확인에 보일 줄의 캐시입니다. 키 하나를 처리하고 그리는 동안 여러 번 부르므로
+// 초안 세대(pv.gen), 폭, 사이트, 고른 파일, 펼친 파일이 같으면 다시 만들지 않습니다.
+type rvCache struct {
+	ok             bool
+	gen, w         int
+	site, cursor   int
+	open           string
+	lines          []Line
+	selRow, selEnd int
+	headOK         bool
+	headGen, headW int
+	head           []Line  // 미리보기 앞의 입력한 값(초안이나 폭이 바뀔 때만 다시 만듦)
+	in             pvInput // 미리보기 입력(초안이 바뀔 때만 다시 만듦)
+}
+
 // reviewLines 는 최종 확인에 보일 내용 전체입니다.
 func (m *Model) reviewLines() []Line {
+	p, c := &m.pv, &m.rv
+	if c.ok && c.gen == p.gen && c.w == m.w && c.site == p.site && c.cursor == p.cursor && c.open == p.open {
+		p.selRow, p.selEnd = c.selRow, c.selEnd
+		return c.lines
+	}
+	if !c.headOK || c.headGen != p.gen || c.headW != m.w {
+		c.head, c.in = m.reviewHead()
+		c.headOK, c.headGen, c.headW = true, p.gen, m.w
+	}
+	at := len(c.head)
+	lines := append(c.head[:at:at], m.previewLines(c.in)...)
+	p.selRow += at
+	p.selEnd += at
+	c.ok, c.gen, c.w, c.site, c.cursor, c.open = true, p.gen, m.w, p.site, p.cursor, p.open
+	c.lines, c.selRow, c.selEnd = lines, p.selRow, p.selEnd
+	return lines
+}
+
+// reviewHead 는 최종 확인에서 미리보기 앞에 보일 입력한 값과 미리보기의 입력입니다.
+func (m *Model) reviewHead() ([]Line, pvInput) {
 	if m.kind == KindPreview {
-		return m.previewLines(nil)
+		return nil, m.pvInputFor(nil)
 	}
 	var f Frame
 	d := m.Draft(m.previewName())
@@ -928,10 +970,13 @@ func (m *Model) reviewLines() []Line {
 	for _, l := range d.Lines() {
 		f.addWrap(Dim, m.maskLine(l), "    ", w)
 	}
-	at := len(f.Lines)
-	f.Lines = append(f.Lines, m.previewLines(&d)...)
-	m.pv.selRow += at
-	return f.Lines
+	return f.Lines, m.pvInputFor(&d)
+}
+
+// pvInputFor 는 previewInput 의 결과를 pvInput 으로 묶습니다.
+func (m *Model) pvInputFor(d *config.Draft) pvInput {
+	cfg, name, sites, key := m.previewInput(d)
+	return pvInput{cfg: cfg, name: name, sites: sites, key: key}
 }
 
 // followMark 는 최종 확인에서 비워 두어 자동으로 따라간 값을 표시합니다.
@@ -962,11 +1007,11 @@ const reviewAsk = "저장할까요?  y = 저장(이름 입력)   n = 저장하�
 func (m *Model) reviewFoot() []Line {
 	keys := func(first ...string) []string {
 		first = append(first, m.pvKeys()...)
-		return append(first, "위/아래, PgUp/PgDn 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")
+		return append(first, "PgUp/PgDn, Home/End 내용 보기", "Esc 이전 단계", "Ctrl+C 취소")
 	}
 	switch m.kind {
 	case KindPreview:
-		return m.foot(append(m.pvKeys(), "위/아래, PgUp/PgDn 내용 보기", "Esc 나가기")...)
+		return m.foot(append(m.pvKeys(), "PgUp/PgDn, Home/End 내용 보기", "Esc 나가기")...)
 	case KindOnce:
 		return append([]Line{{Text: "이 값으로 이번만 적용할까요?  y = 이번만 사용 (저장하지 않음)   Esc = 이전 단계", Style: Focus}},
 			m.foot(keys("y 이번만 사용")...)...)
@@ -985,10 +1030,6 @@ func (m *Model) clampScrollTo(lineCount, footCount int) {
 	if m.scroll < 0 {
 		m.scroll = 0
 	}
-}
-
-func (m *Model) clampScroll() {
-	m.clampScrollTo(len(m.reviewLines()), len(m.reviewFoot()))
 }
 
 func (m *Model) viewReview() Frame {

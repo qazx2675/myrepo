@@ -45,10 +45,14 @@ func TestDecoder(t *testing.T) {
 		{"끝나지 않은 붙여넣기", []string{"\x1b[200~abc"}, []Event{{KeyReject, msgPasteCut}}},
 		{"너무 긴 붙여넣기", []string{"\x1b[200~" + strings.Repeat("x", pasteMax), "y", "\x1b[201~"}, []Event{{KeyReject, msgPasteBig}}},
 		{"표시 없는 여러 줄", []string{"reboot\rhalt\r"}, []Event{{KeyReject, msgMultiLine}}},
-		{"표시 없는 짧은 여러 줄", []string{"y\ry"}, []Event{{KeyReject, msgMultiLine}}},
-		{"Enter 뒤의 글자", []string{"\ny"}, []Event{{KeyReject, msgMultiLine}}},
-		{"글자 뒤의 제어문자", []string{"abc\x04"}, []Event{{KeyReject, msgMultiLine}}},
-		{"탭으로 나뉜 글자", []string{"a\tb"}, []Event{{KeyReject, msgMultiLine}}},
+		{"표시 없는 긴 한 줄과 Enter", []string{"\rabcdefghijklmnop"}, []Event{{KeyReject, msgMultiLine}}},
+		{"글자 뒤의 제어문자가 섞인 큰 덩어리", []string{"abcdefghijklmnop\x04x"}, []Event{{KeyReject, msgMultiLine}}},
+		// 화면이 늦어 키 여러 개가 한 번에 읽힌 작은 덩어리는 버리지 않고 키 하나씩 나눕니다.
+		{"늦게 읽힌 짧은 키들", []string{"y\ry"}, []Event{{KeyText, "y"}, {Key: KeyEnter}, {KeyText, "y"}}},
+		{"Enter 뒤의 글자", []string{"\ny"}, []Event{{Key: KeyEnter}, {KeyText, "y"}}},
+		{"글자 뒤의 제어문자", []string{"abc\x04"}, []Event{{KeyText, "a"}, {KeyText, "b"}, {KeyText, "c"}, {Key: KeyRemove}}},
+		{"탭으로 나뉜 글자", []string{"a\tb"}, []Event{{KeyText, "a"}, {Key: KeyTab}, {KeyText, "b"}}},
+		{"미리보기 키 연타", []string{"\tii\t"}, []Event{{Key: KeyTab}, {KeyText, "i"}, {KeyText, "i"}, {Key: KeyTab}}},
 		{"지우고 다시 쓰기", []string{"ab\x7fc"}, []Event{{KeyText, "ab"}, {Key: KeyBackspace}, {KeyText, "c"}}},
 	} {
 		if got := feed(c.in...); !reflect.DeepEqual(got, c.want) {

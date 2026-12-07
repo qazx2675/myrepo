@@ -48,7 +48,7 @@ func TestPreviewListInReview(t *testing.T) {
 	mustShow(t, m, "[설정 파일 미리보기]", "사이트 MR (1/4)", "-- 공통 --", "-- RHEL 8·9 --", "-- RHEL 6·7 --",
 		"[+] /etc/openldap/ldap.conf (표준본 없음 - 불러오기 필요)",
 		"[+] /etc/sssd/sssd.conf (표준본(참고용))",
-		"[+] /etc/nslcd.conf", "Tab/Shift+Tab 파일 고르기", "Enter 펼침/접기", "좌/우 사이트")
+		"[+] /etc/nslcd.conf", "위/아래 또는 Tab 파일 고르기", "Enter 펼침/접기", "좌/우 사이트")
 	if n := strings.Count(screen(m), "[+] /etc/"); n != 9 {
 		t.Errorf("파일 줄 %d개, 9개여야 합니다\n%s", n, screen(m))
 	}

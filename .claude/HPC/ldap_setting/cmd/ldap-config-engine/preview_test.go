@@ -18,7 +18,8 @@ func TestCheckPreviewFlags(t *testing.T) {
 		{"", []string{"preview-infra"}, "인프라 이름"},
 		{"a", []string{"preview-infra", "dry-run"}, "-dry-run"},
 		{"a", []string{"preview-infra", "manual-input"}, "-manual-input"},
-		{"a", []string{"preview-infra", "gossh"}, "-gossh"},
+		{"a", []string{"preview-infra", "gossh", "p", "root"}, ""}, // 화면의 표준본 불러오기(i/I)에 씀
+		{"a", []string{"preview-infra", "base-el8"}, "-base-el8"},
 	}
 	for i, c := range cases {
 		err := checkPreviewFlags(c.infra, c.set)

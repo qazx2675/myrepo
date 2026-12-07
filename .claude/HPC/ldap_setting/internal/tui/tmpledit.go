@@ -50,6 +50,8 @@ type editState struct {
 	problems  []config.BodyProblem
 	fail      string // 저장 실패 같은 오류 문구
 	scroll    int
+
+	copies map[string]bool // 편집본 파일 이름(화면 진입, 편집기 종료, 저장 때 다시 읽음). nil 이면 아직 안 읽음
 }
 
 func (e *editState) enabled() bool { return e.ConfigPath != "" }
@@ -71,13 +73,29 @@ func (m *Model) editFile(path string) string {
 	return filepath.Join(m.editDir(), strings.ReplaceAll(path, "/", "_")+".edit")
 }
 
-// hasEditCopy 는 그 파일에 남은 편집본이 있는지 봅니다.
+// hasEditCopy 는 그 파일에 남은 편집본이 있는지 봅니다. 그릴 때마다 파일을 보지 않도록 편집본 폴더는
+// 화면에 들어올 때와 편집본이 바뀔 수 있을 때(편집기 종료, 저장, 원래대로)만 다시 읽습니다.
 func (m *Model) hasEditCopy(path string) bool {
 	if !m.ed.enabled() {
 		return false
 	}
-	_, err := os.Stat(m.editFile(path))
-	return err == nil
+	if m.ed.copies == nil {
+		m.ed.copies = map[string]bool{}
+		if ents, err := os.ReadDir(m.editDir()); err == nil {
+			for _, e := range ents {
+				if e.Type().IsRegular() {
+					m.ed.copies[e.Name()] = true
+				}
+			}
+		}
+	}
+	return m.ed.copies[filepath.Base(m.editFile(path))]
+}
+
+// editCopiesChanged 는 편집본이 생기거나 지워졌을 수 있을 때 부릅니다(다음에 그릴 때 폴더를 다시 읽음).
+func (m *Model) editCopiesChanged() {
+	m.ed.copies = nil
+	m.pv.gen++
 }
 
 // editSeed 는 편집을 시작할 내용과 출처 설명입니다. 공통 양식 > 표준본 > 도구가 바꾸는 줄 순서입니다.
@@ -114,7 +132,9 @@ func (m *Model) beginEdit(pf render.PreviewFile) {
 func (m *Model) startEdit(resume bool) {
 	e := &m.ed
 	if !resume {
-		if err := writeEditCopy(e.file, e.orig); err != nil {
+		err := writeEditCopy(e.file, e.orig)
+		m.editCopiesChanged()
+		if err != nil {
 			e.mode, e.fail = edBad, "편집본을 만들지 못했습니다: "+err.Error()
 			return
 		}
@@ -158,6 +178,7 @@ func (m *Model) RunEditor() {
 
 func (m *Model) afterEditor() {
 	e := &m.ed
+	m.editCopiesChanged()
 	data, err := os.ReadFile(e.file)
 	if err != nil {
 		e.mode, e.problems, e.fail = edBad, nil, "편집본을 읽지 못했습니다: "+err.Error()
@@ -224,6 +245,7 @@ func (m *Model) updateEditAfter(ev Event, key string, esc bool) {
 		e.mode, e.run = edNone, true
 	case key == "r":
 		_ = os.Remove(e.file)
+		m.editCopiesChanged()
 		e.mode = edNone
 		m.msg = "편집본을 지우고 원래대로 두었습니다"
 	case esc:
@@ -261,6 +283,7 @@ func (m *Model) saveEdit() {
 		return
 	}
 	_ = os.Remove(e.file)
+	m.editCopiesChanged()
 	e.mode = edNone
 	m.msg = "공통 양식을 저장했습니다 (설정 파일 백업: " + bak + ")"
 	reload := e.Reload
@@ -318,12 +341,23 @@ func (m *Model) scopeWarning() string {
 }
 
 type diffOp struct {
-	op   byte // '+' 추가, '-' 삭제
+	op   byte // '+' 추가, '-' 삭제, '=' 같음(diffAll 만)
 	text string
 }
 
 // diffLines 는 a 에서 b 로 바뀐 줄만 순서대로 돌려줍니다(최장 공통 부분 수열 기준).
 func diffLines(a, b []string) []diffOp {
+	var out []diffOp
+	for _, d := range diffAll(a, b) {
+		if d.op != '=' {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// diffAll 은 diffLines 와 같지만 같은 줄('=')도 순서대로 넣습니다(바뀐 줄을 짝지을 때 씁니다).
+func diffAll(a, b []string) []diffOp {
 	n, k := len(a), len(b)
 	lcs := make([][]int, n+1)
 	for i := range lcs {
@@ -345,6 +379,7 @@ func diffLines(a, b []string) []diffOp {
 	for i < n || j < k {
 		switch {
 		case i < n && j < k && a[i] == b[j]:
+			out = append(out, diffOp{'=', a[i]})
 			i++
 			j++
 		case i < n && (j == k || lcs[i+1][j] >= lcs[i][j+1]):

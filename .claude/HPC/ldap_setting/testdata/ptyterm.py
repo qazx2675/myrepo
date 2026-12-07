@@ -89,7 +89,9 @@ class Term(object):
         elif cmd == 'J':
             self.cells = {}
         elif cmd == 'K':
-            for k in [k for k in self.cells if k[0] == self.row]:
+            # 0(기본): 커서부터 줄 끝까지, 1: 줄 처음부터 커서까지, 2: 줄 전체
+            lo, hi = {'1': (1, self.col), '2': (1, 1 << 30)}.get(arg, (self.col, 1 << 30))
+            for k in [k for k in self.cells if k[0] == self.row and lo <= k[1] <= hi]:
                 del self.cells[k]
         elif cmd in 'hl':
             on = cmd == 'h'

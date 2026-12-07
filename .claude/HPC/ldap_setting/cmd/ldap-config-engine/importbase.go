@@ -12,6 +12,7 @@ import (
 
 	"ldap-automation/internal/config"
 	"ldap-automation/internal/remote"
+	"ldap-automation/internal/tui"
 )
 
 // importOpts 는 -import-base(표준본 불러오기)의 옵션입니다.
@@ -141,6 +142,60 @@ func readBaseNode(n *baseNode, o importOpts) error {
 	return fmt.Errorf("%s", msg)
 }
 
+// checkBaseNode 는 노드 한 대를 읽고 OS 가 역할에 맞는지 봅니다. 맞으면 주 버전을 돌려줍니다.
+func checkBaseNode(n *baseNode, o importOpts) (int, error) {
+	if err := readBaseNode(n, o); err != nil {
+		return 0, err
+	}
+	major := osMajor(n.read.VersionID, n.read.RedhatRelease)
+	if !osOK(n.role, major) {
+		want := "RHEL 8·9"
+		if n.role == "el7" {
+			want = "RHEL 6·7"
+		}
+		return major, fmt.Errorf("%s 노드가 아닙니다 (VERSION_ID=%q, redhat-release=%q)", want, n.read.VersionID, n.read.RedhatRelease)
+	}
+	return major, nil
+}
+
+// convertBaseItems 는 읽은 파일을 모두 표준본으로 바꾸고, 어느 파일에서 나온 bindpw 든 다른 파일에도 남지 않았는지 봅니다.
+func convertBaseItems(nodes []*baseNode) []*baseItem {
+	var items []*baseItem
+	var secrets []string
+	for _, n := range nodes {
+		for _, g := range n.groups {
+			for _, p := range g.Paths {
+				it := &baseItem{group: g, path: p}
+				items = append(items, it)
+				content, ok := n.read.Files[p]
+				switch {
+				case n.read.Missing[p]:
+					it.status = "MISSING"
+				case n.read.Unreadable[p] || !ok:
+					it.fail("노드에서 읽지 못했습니다")
+				default:
+					c, err := config.ConvertBase(p, content)
+					if err != nil {
+						it.fail("%v", err)
+						continue
+					}
+					it.status, it.conv = "SAVED", c
+					secrets = append(secrets, c.Secrets...)
+				}
+			}
+		}
+	}
+	for _, it := range items {
+		if it.status != "SAVED" {
+			continue
+		}
+		if err := config.VerifyBase(it.path, it.conv.Body, secrets); err != nil {
+			it.fail("%v — 저장하지 않음", err)
+		}
+	}
+	return items
+}
+
 // baseItem 은 표준본 파일 하나의 처리 결과입니다.
 type baseItem struct {
 	group  config.BaseGroup
@@ -197,19 +252,9 @@ func runImportBase(o importOpts, w io.Writer) int {
 	nodes := importNodes(o.el8, o.el7)
 	nodeFail := false
 	for _, n := range nodes {
-		want := "RHEL 8·9"
-		if n.role == "el7" {
-			want = "RHEL 6·7"
-		}
-		if err := readBaseNode(n, o); err != nil {
+		major, err := checkBaseNode(n, o)
+		if err != nil {
 			fmt.Fprintf(w, "BASENODE|%s|%s|FAIL|%v\n", n.role, n.host, err)
-			nodeFail = true
-			continue
-		}
-		major := osMajor(n.read.VersionID, n.read.RedhatRelease)
-		if !osOK(n.role, major) {
-			fmt.Fprintf(w, "BASENODE|%s|%s|FAIL|%s 노드가 아닙니다 (VERSION_ID=%q, redhat-release=%q)\n",
-				n.role, n.host, want, n.read.VersionID, n.read.RedhatRelease)
 			nodeFail = true
 			continue
 		}
@@ -221,39 +266,7 @@ func runImportBase(o importOpts, w io.Writer) int {
 	}
 
 	// 모든 파일을 먼저 바꾸고, 어느 파일에서 나온 bindpw 든 다른 파일에도 남지 않았는지 봅니다.
-	var items []*baseItem
-	var secrets []string
-	for _, n := range nodes {
-		for _, g := range n.groups {
-			for _, p := range g.Paths {
-				it := &baseItem{group: g, path: p}
-				items = append(items, it)
-				content, ok := n.read.Files[p]
-				switch {
-				case n.read.Missing[p]:
-					it.status = "MISSING"
-				case n.read.Unreadable[p] || !ok:
-					it.fail("노드에서 읽지 못했습니다")
-				default:
-					c, err := config.ConvertBase(p, content)
-					if err != nil {
-						it.fail("%v", err)
-						continue
-					}
-					it.status, it.conv = "SAVED", c
-					secrets = append(secrets, c.Secrets...)
-				}
-			}
-		}
-	}
-	for _, it := range items {
-		if it.status != "SAVED" {
-			continue
-		}
-		if err := config.VerifyBase(it.path, it.conv.Body, secrets); err != nil {
-			it.fail("%v — 저장하지 않음", err)
-		}
-	}
+	items := convertBaseItems(nodes)
 
 	failed := false
 	stamp := o.now().Format("20060102-150405")
@@ -287,6 +300,7 @@ func runImportBase(o importOpts, w io.Writer) int {
 // saveBaseGroup 은 묶음 하나를 저장하고 이전 표준본을 옮긴 곳을 돌려줍니다(없으면 "-").
 // 저장할 파일이 하나도 없으면 이전 표준본을 그대로 둡니다. 이전 base/<묶음> 은 base/<묶음>.bak.<시각> 으로 옮깁니다.
 // 쓰기에 실패한 파일은 FAIL 로 바꿉니다. FAIL 인 파일은 이전 표준본이 있으면 새 폴더에 그대로 옮겨 유지합니다(MISSING 은 빠집니다).
+// items 에 없는 묶음의 파일(미리보기에서 파일 하나만 불러온 경우)도 이전 표준본을 그대로 유지합니다.
 func saveBaseGroup(confDir string, g config.BaseGroup, items []*baseItem, stamp string) string {
 	var save []*baseItem
 	for _, it := range items {
@@ -330,13 +344,123 @@ func saveBaseGroup(confDir string, g config.BaseGroup, items []*baseItem, stamp 
 		}
 	}
 	if backup != "-" {
+		given := map[string]bool{}
 		for _, it := range items {
+			given[it.path] = true
 			if it.status == "FAIL" {
 				it.kept = keepOldBase(backup, dir, config.BaseFilePath(confDir, g, it.path))
 			}
 		}
+		for _, p := range groupPaths(g.Dir) {
+			if !given[p] {
+				keepOldBase(backup, dir, config.BaseFilePath(confDir, g, p))
+			}
+		}
 	}
 	return backup
+}
+
+// groupPaths 는 묶음의 모든 파일입니다.
+func groupPaths(dir string) []string {
+	for _, g := range config.BaseGroups {
+		if g.Dir == dir {
+			return g.Paths
+		}
+	}
+	return nil
+}
+
+// tuiImport 는 미리보기 화면의 i/I(표준본 불러오기)를 -import-base 와 같은 규칙으로 연결합니다.
+// 읽기(노드 확인, 변수로 바꾸기, bindpw 남음 검사)와 저장(.bak 보관, 임시 파일 뒤 rename)은 -import-base 의 함수를 그대로 씁니다.
+func tuiImport(confDir string, o importOpts) tui.BaseImport {
+	return tui.BaseImport{
+		Read: func(req tui.ImportRequest) tui.ImportResult { return readBaseForTUI(req, o) },
+		Save: func(files []tui.ImportFile) ([]string, error) { return saveBaseForTUI(confDir, files, o.now) },
+	}
+}
+
+// readBaseForTUI 는 노드에서 읽어 표준본으로 바꾼 결과를 돌려줍니다(저장하지 않음). req.Path 가 있으면 그 파일만 읽습니다.
+// 공통 파일은 -import-base 처럼 RHEL 8·9 노드에서, 없으면 RHEL 6·7 노드에서 읽습니다.
+func readBaseForTUI(req tui.ImportRequest, o importOpts) tui.ImportResult {
+	var nodes []*baseNode
+	for _, n := range importNodes(req.EL8, req.EL7) {
+		if req.Path != "" {
+			var keep []config.BaseGroup
+			for _, g := range n.groups {
+				for _, p := range g.Paths {
+					if p == req.Path {
+						g.Paths = []string{p}
+						keep = append(keep, g)
+						break
+					}
+				}
+			}
+			if n.groups = keep; len(keep) == 0 {
+				continue
+			}
+		}
+		nodes = append(nodes, n)
+	}
+	if len(nodes) == 0 {
+		return tui.ImportResult{Err: "읽을 노드가 없습니다"}
+	}
+	for _, n := range nodes {
+		if _, err := checkBaseNode(n, o); err != nil {
+			label := "RHEL 8·9"
+			if n.role == "el7" {
+				label = "RHEL 6·7"
+			}
+			return tui.ImportResult{Err: fmt.Sprintf("%s 노드 %s: %v", label, n.host, err)}
+		}
+	}
+	host := map[string]string{}
+	for _, n := range nodes {
+		for _, g := range n.groups {
+			host[g.Dir] = n.host
+		}
+	}
+	var r tui.ImportResult
+	for _, it := range convertBaseItems(nodes) {
+		f := tui.ImportFile{Group: it.group.Dir, Path: it.path, Host: host[it.group.Dir], Status: it.status, Reason: it.reason}
+		if it.status == "SAVED" {
+			f.Status, f.Body = "OK", it.conv.Body
+		}
+		r.Files = append(r.Files, f)
+	}
+	return r
+}
+
+// saveBaseForTUI 는 읽은 파일을 묶음마다 saveBaseGroup 으로 저장하고, 이전 묶음을 옮긴 곳을 돌려줍니다.
+// 넘기지 않은 같은 묶음의 파일은 이전 표준본을 그대로 둡니다.
+func saveBaseForTUI(confDir string, files []tui.ImportFile, now func() time.Time) ([]string, error) {
+	if now == nil {
+		now = time.Now
+	}
+	stamp := now().Format("20060102-150405")
+	var backups, fails []string
+	for _, g := range config.BaseGroups {
+		var gi []*baseItem
+		for _, f := range files {
+			if f.Group == g.Dir && f.Status == "OK" {
+				gi = append(gi, &baseItem{group: g, path: f.Path, status: "SAVED", conv: config.BaseImport{Body: f.Body}})
+			}
+		}
+		if len(gi) == 0 {
+			continue
+		}
+		if b := saveBaseGroup(confDir, g, gi, stamp); b != "-" {
+			backups = append(backups, b)
+		}
+		for _, it := range gi {
+			if it.status == "FAIL" {
+				fails = append(fails, it.path+": "+it.reason)
+			}
+		}
+	}
+	if len(fails) > 0 {
+		return backups, fmt.Errorf("%s", strings.Join(fails, ", "))
+	}
+	return backups, nil
 }
 
 // keepOldBase 는 옮겨 둔 이전 묶음(oldDir)에서 dest 에 해당하는 표준본을 새 묶음 폴더(dir)로 복사합니다.

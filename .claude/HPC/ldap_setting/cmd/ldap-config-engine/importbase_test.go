@@ -11,6 +11,7 @@ import (
 
 	"ldap-automation/internal/config"
 	"ldap-automation/internal/remote"
+	"ldap-automation/internal/tui"
 )
 
 func TestCheckImportFlags(t *testing.T) {
@@ -275,5 +276,64 @@ func TestRunImportBaseWrongOS(t *testing.T) {
 	out.Reset()
 	if code := runImportBase(o, &out); code != 1 || !strings.Contains(out.String(), "BASENODE|el8|n8|FAIL|gossh 응답 없음") {
 		t.Errorf("종료 코드 %d\n%s", code, out.String())
+	}
+}
+
+// 미리보기 화면의 i(파일 하나): 공통 파일을 RHEL 6·7 노드에서 읽고, 저장하면 같은 묶음의 다른 표준본은 그대로 둔다.
+func TestTUIImportOneFileKeepsOthers(t *testing.T) {
+	o, gossh := fakeImport(t)
+	o.remote.GosshPath = gossh
+	confDir := filepath.Dir(o.confPath)
+	g := config.BaseGroups[0] // common
+	for _, p := range []string{"/etc/openldap/ldap.conf", "/etc/resolv.conf"} {
+		if err := writeBaseFile(config.BaseFilePath(confDir, g, p), "old "+p+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := tuiImport(confDir, o)
+	r := h.Read(tui.ImportRequest{EL7: "n7", Path: "/etc/resolv.conf"})
+	if r.Err != "" || len(r.Files) != 1 || r.Files[0].Status != "OK" || r.Files[0].Host != "n7" || r.Files[0].Group != "common" {
+		t.Fatalf("%+v", r)
+	}
+	if r.Files[0].Body != "nameserver {dns1}\nnameserver {dns2}\nnameserver {dns3}\n" {
+		t.Errorf("변수로 바꾼 내용 %q", r.Files[0].Body)
+	}
+	baks, err := h.Save(r.Files)
+	if err != nil || len(baks) != 1 || !strings.HasSuffix(baks[0], "common.bak.20261207-101112") {
+		t.Fatalf("저장 %v %v", baks, err)
+	}
+	b, err := config.LoadBase(confDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := b.Get("/etc/openldap/ldap.conf"); s != "old /etc/openldap/ldap.conf\n" {
+		t.Errorf("불러오지 않은 파일의 표준본이 사라지거나 바뀌었습니다: %q", s)
+	}
+	if s, _ := b.Get("/etc/resolv.conf"); !strings.HasPrefix(s, "nameserver {dns1}") {
+		t.Errorf("불러온 파일 %q", s)
+	}
+	if data, _ := os.ReadFile(filepath.Join(baks[0], "etc", "resolv.conf")); string(data) != "old /etc/resolv.conf\n" {
+		t.Errorf(".bak 에 이전 표준본이 없습니다: %q", data)
+	}
+}
+
+// 미리보기 화면의 I(모두): 노드 OS 가 맞지 않으면 오류만 돌려주고, 원래 bindpw 가 남는 파일은 FAIL 로 돌려준다.
+func TestTUIImportAllChecks(t *testing.T) {
+	o, gossh := fakeImport(t)
+	o.remote.GosshPath = gossh
+	h := tuiImport(filepath.Dir(o.confPath), o)
+	if r := h.Read(tui.ImportRequest{EL8: "n7"}); !strings.Contains(r.Err, "RHEL 8·9 노드 n7: RHEL 8·9 노드가 아닙니다") || len(r.Files) != 0 {
+		t.Errorf("OS 확인: %+v", r)
+	}
+	r := h.Read(tui.ImportRequest{EL8: "n8", EL7: "n7"})
+	st := map[string]string{}
+	for _, f := range r.Files {
+		st[f.Path] = f.Status
+		if strings.Contains(f.Body, testPW) {
+			t.Errorf("%s 에 bindpw 가 남았습니다", f.Path)
+		}
+	}
+	if len(r.Files) != 9 || st["/etc/nslcd.conf"] != "FAIL" || st["/etc/auto.appl"] != "MISSING" || st["/etc/sssd/sssd.conf"] != "OK" {
+		t.Errorf("%d개 %v", len(r.Files), st)
 	}
 }
