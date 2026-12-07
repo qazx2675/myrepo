@@ -89,6 +89,10 @@ func (r *Runner) Run(hosts []string, script string) ([]Result, string, error) {
 	defer cleanup()
 
 	cmdline := BuildCommand(script, r.Opts)
+	if len(cmdline) > MaxCommandBytes {
+		return nil, "", fmt.Errorf("%w (%d바이트, 상한 %d바이트) — 대상 목록을 나눠 여러 번 실행하십시오",
+			ErrCommandTooLong, len(cmdline), MaxCommandBytes)
+	}
 	keyOpts := r.Opts
 	keyOpts.Password = ""
 	results, raw, runErr := Run(hostFile, cmdline, keyOpts)

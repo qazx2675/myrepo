@@ -10,8 +10,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,6 +52,7 @@ type runOpts struct {
 	bondMode    string
 	askPassword bool
 	withMonitor bool
+	machine     bool // -machine: auto_setup 용 기계 출력 (IPC| 줄만, 질문·결과 파일 없음)
 	remote      remote.Options
 }
 
@@ -92,6 +95,7 @@ func main() {
 		rollbackTo = flag.String("rollback-to", "", "되돌릴 백업 STAMP 지정 (미지정 시 가장 최근)")
 
 		withMonitor = flag.Bool("monitor", false, "60초가 지나도 안 끝나면 /dev/tty 에 호스트별 진행 화면을 띄우고, Ctrl+C 는 5초 안에 3번 눌러야 종료 (통합 스크립트가 켬)")
+		machine     = flag.Bool("machine", false, "기계용 출력(auto_setup 용): 결과를 IPC| 줄로만 내고, 질문·결과 파일 없음")
 	)
 	flag.Usage = usage
 	flag.CommandLine.Parse(reorderArgs(os.Args[1:]))
@@ -119,7 +123,7 @@ func main() {
 	ro := runOpts{
 		conf: *confPath, list: list, rollback: *rollback, rollbackTo: *rollbackTo,
 		check: *check, fixGateway: *fixGateway, bondMode: *bondMode,
-		askPassword: *askPassword, withMonitor: *withMonitor,
+		askPassword: *askPassword, withMonitor: *withMonitor, machine: *machine,
 		remote: remote.Options{
 			GosshPath: *gosshPath, User: *user, KeyPath: *keyPath, Port: *port,
 			Concurrency: *concurrency, TimeoutSec: *timeoutSec, RemotePath: *remotePath,
@@ -435,18 +439,20 @@ func runApply(cfg *config.Config, ro runOpts) error {
 		mode = "점검(-check, 아무것도 쓰지 않음)"
 	}
 	header := fmt.Sprintf("%s  대상=%d대  목록=%s", mode, len(entries), ro.list)
-	fmt.Println(color.BoldCyan(header))
-	if forced := render.ForcedDir(cfg); forced != "" {
-		fmt.Println(color.Cyan("강제 경로(network_scripts_dir)=" + forced))
+	if !ro.machine {
+		fmt.Println(color.BoldCyan(header))
+		if forced := render.ForcedDir(cfg); forced != "" {
+			fmt.Println(color.Cyan("강제 경로(network_scripts_dir)=" + forced))
+		}
+		if cfg.RHEL9Path != "" {
+			fmt.Println(color.Cyan("RHEL9 이상 경로(rhel9_path)=" + cfg.RHEL9Path))
+		}
+		fmt.Println(color.Cyan("작업 대상:"))
+		for _, e := range entries {
+			fmt.Printf("  %-20s -> %s\n", e.Host, e.NewIP)
+		}
+		fmt.Println(strings.Repeat("-", 60))
 	}
-	if cfg.RHEL9Path != "" {
-		fmt.Println(color.Cyan("RHEL9 이상 경로(rhel9_path)=" + cfg.RHEL9Path))
-	}
-	fmt.Println(color.Cyan("작업 대상:"))
-	for _, e := range entries {
-		fmt.Printf("  %-20s -> %s\n", e.Host, e.NewIP)
-	}
-	fmt.Println(strings.Repeat("-", 60))
 
 	script, err := render.ApplyScriptWithOptions(entries, cfg, render.ApplyOptions{CheckOnly: ro.check, BondMode: ro.bondMode})
 	if err != nil {
@@ -462,17 +468,23 @@ func runApply(cfg *config.Config, ro runOpts) error {
 	runner.Opts.Monitor.Stop() // 아래에서 os.Exit 할 수 있으므로 defer 가 아니라 여기서 화면 원복
 	runner.Opts.Monitor = nil
 
+	if errors.Is(runErr, remote.ErrCommandTooLong) {
+		return runErr
+	}
 	if len(results) == 0 {
-		if runErr != nil {
-			fmt.Println(color.BoldRed(fmt.Sprintf("gossh 오류: %v", runErr)))
-		}
-		if strings.TrimSpace(raw) != "" {
-			fmt.Println(indent(raw))
-		}
+		showGosshFailure(ro.machine, runErr, raw)
 	}
 
 	rows := buildRows(hosts, results)
 	rep := applyReport{header: header, rows: rows, check: ro.check}
+	if ro.machine {
+		gw := maybeFixGateway(runner, rows, ro)
+		fmt.Print(machineApplyText(rows, unreachableHosts(hosts, results), gw))
+		if rep.count("FAIL") > 0 || gwFailed(gw) {
+			os.Exit(2)
+		}
+		return nil
+	}
 	fmt.Print(rep.text(true))
 
 	// 예전 게이트웨이 고침 (수정계획서 4.8)
@@ -633,9 +645,86 @@ func gwCandidates(rows []nodeRow) ([]render.GatewayFix, []string) {
 	return items, hosts
 }
 
+// stdinIsTerminal 은 표준입력이 터미널인지 알려줍니다. /dev/null 도 문자 장치라서
+// 따로 빼야 합니다 (auto_setup·cron 처럼 입력을 /dev/null 로 주면 묻지 않음).
 func stdinIsTerminal() bool {
 	st, err := os.Stdin.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if dn, err := os.Stat(os.DevNull); err == nil && os.SameFile(st, dn) {
+		return false
+	}
+	return true
+}
+
+// ---- 기계용 출력 (-machine, auto_setup 용) ----
+//
+// 표준출력에는 아래 결과 줄만 냅니다 (색 없음, 질문 없음, 결과 파일 없음). 오류는 표준에러.
+// 필드는 '|' 로 나누며 마지막 필드(비고)에는 '|' 가 들어 있을 수 있습니다.
+//
+//	IPC|<host>|<OK|WARN|FAIL|CHECK|UNREACHABLE>|<기존IP>|<새IP>|<게이트웨이>|<장치>|<방식>|<OS>|<파일>|<비고>
+//	IPC_GW|<host>|<OK|FAIL>|<고친 파일(쉼표 구분)>|<STAMP>|<비고>      (-fix-gateway 로 옛 게이트웨이를 고친 노드)
+//	IPC_RB|<host>|<OK|FAIL|UNREACHABLE>|<STAMP>|<복원 수>|<제거 수>|<비고>   (-rollback)
+//
+// host 는 목록 파일에 적힌 이름 그대로입니다. UNREACHABLE 은 gossh 가 그 호스트의 출력을
+// 하나도 내지 않은 경우(접속 실패 포함)이고, 키 인증 실패는 FAIL 입니다.
+// 종료 코드는 사람용 출력과 같습니다 (0 정상, 1 사용법·설정 오류, 2 FAIL·UNREACHABLE 있음).
+
+// machineLine 은 기계용 결과 한 줄을 만듭니다 (줄바꿈 문자는 공백으로 바꿈).
+func machineLine(fields ...string) string {
+	clean := strings.NewReplacer("\r", " ", "\n", " ")
+	for i, f := range fields {
+		fields[i] = clean.Replace(f)
+	}
+	return strings.Join(fields, "|") + "\n"
+}
+
+// unreachableHosts 는 gossh 가 출력을 하나도 내지 않은 호스트입니다 (키 인증 실패·엔진이 정한 사유는 제외).
+func unreachableHosts(hosts []string, results []remote.Result) map[string]bool {
+	byHost := map[string]remote.Result{}
+	for _, r := range results {
+		byHost[r.Host] = r
+	}
+	out := map[string]bool{}
+	for _, h := range hosts {
+		r, ok := byHost[h]
+		if !ok || (len(r.Lines) == 0 && r.Note == "" && !r.AuthFailed()) {
+			out[h] = true
+		}
+	}
+	return out
+}
+
+// machineApplyText 는 apply 결과(와 게이트웨이 고침 결과)를 기계용 줄로 만듭니다.
+func machineApplyText(rows []nodeRow, unreach map[string]bool, gw []gwRow) string {
+	var b strings.Builder
+	for _, n := range rows {
+		st := n.Status
+		if st == "FAIL" && unreach[n.Host] {
+			st = "UNREACHABLE"
+		}
+		b.WriteString(machineLine("IPC", n.Host, st, n.OldIP, n.NewIP, n.Gateway, n.Dev, n.Mode, n.OS, n.File, n.Note))
+	}
+	for _, g := range gw {
+		b.WriteString(machineLine("IPC_GW", g.Host, g.Status, g.Files, g.Stamp, g.Note))
+	}
+	return b.String()
+}
+
+// showGosshFailure 는 gossh 가 결과를 하나도 내지 않았을 때 원인을 보여 줍니다.
+// 기계용 출력에서는 결과 줄과 섞이지 않게 표준에러로 보냅니다.
+func showGosshFailure(machine bool, runErr error, raw string) {
+	w := io.Writer(os.Stdout)
+	if machine {
+		w = os.Stderr
+	}
+	if runErr != nil {
+		fmt.Fprintln(w, color.BoldRed(fmt.Sprintf("gossh 오류: %v", runErr)))
+	}
+	if strings.TrimSpace(raw) != "" {
+		fmt.Fprintln(w, indent(raw))
+	}
 }
 
 // maybeFixGateway 는 4.8 의 질문/실행을 처리하고, 실행했으면 결과 표 행을 돌려줍니다.
@@ -648,7 +737,7 @@ func maybeFixGateway(runner *remote.Runner, rows []nodeRow, ro runOpts) []gwRow 
 		return nil
 	}
 	if !ro.fixGateway {
-		if !stdinIsTerminal() {
+		if ro.machine || !stdinIsTerminal() {
 			return nil
 		}
 		fmt.Println()
@@ -673,13 +762,15 @@ func maybeFixGateway(runner *remote.Runner, rows []nodeRow, ro runOpts) []gwRow 
 	}
 	sort.Strings(hosts)
 	results, raw, runErr := runner.Run(hosts, script)
+	if errors.Is(runErr, remote.ErrCommandTooLong) {
+		var out []gwRow
+		for _, h := range hosts {
+			out = append(out, gwRow{Host: h, Status: "FAIL", Note: runErr.Error()})
+		}
+		return out
+	}
 	if len(results) == 0 {
-		if runErr != nil {
-			fmt.Println(color.BoldRed(fmt.Sprintf("gossh 오류: %v", runErr)))
-		}
-		if strings.TrimSpace(raw) != "" {
-			fmt.Println(indent(raw))
-		}
+		showGosshFailure(ro.machine, runErr, raw)
 	}
 	byHost := map[string]remote.Result{}
 	for _, r := range results {
@@ -758,8 +849,10 @@ func runRollback(cfg *config.Config, ro runOpts) error {
 	if to == "" {
 		to = "(가장 최근)"
 	}
-	fmt.Println(color.BoldCyan(fmt.Sprintf("롤백 대상=%d대  STAMP=%s", len(hosts), to)))
-	fmt.Println(strings.Repeat("-", 60))
+	if !ro.machine {
+		fmt.Println(color.BoldCyan(fmt.Sprintf("롤백 대상=%d대  STAMP=%s", len(hosts), to)))
+		fmt.Println(strings.Repeat("-", 60))
+	}
 
 	script, err := render.RollbackScript(cfg, ro.rollbackTo)
 	if err != nil {
@@ -767,20 +860,20 @@ func runRollback(cfg *config.Config, ro runOpts) error {
 	}
 	runner := &remote.Runner{Opts: ro.remote, AskPassword: ro.askPassword}
 	results, raw, runErr := runner.Run(hosts, script)
+	if errors.Is(runErr, remote.ErrCommandTooLong) {
+		return runErr
+	}
 	if len(results) == 0 {
-		if runErr != nil {
-			fmt.Println(color.BoldRed(fmt.Sprintf("gossh 오류: %v", runErr)))
-		}
-		if strings.TrimSpace(raw) != "" {
-			fmt.Println(indent(raw))
-		}
+		showGosshFailure(ro.machine, runErr, raw)
 	}
 	byHost := map[string]remote.Result{}
 	for _, r := range results {
 		byHost[r.Host] = r
 	}
+	unreach := unreachableHosts(hosts, results)
 
 	var cells [][]string
+	var mach strings.Builder
 	okCount, failCount := 0, 0
 	for _, h := range hosts {
 		r, reported := byHost[h]
@@ -791,6 +884,18 @@ func runRollback(cfg *config.Config, ro runOpts) error {
 			failCount++
 		}
 		cells = append(cells, []string{h, row.Status, row.Stamp, row.Restored, row.Removed, row.Note})
+		st := row.Status
+		if st == "FAIL" && unreach[h] {
+			st = "UNREACHABLE"
+		}
+		mach.WriteString(machineLine("IPC_RB", h, st, row.Stamp, row.Restored, row.Removed, row.Note))
+	}
+	if ro.machine {
+		fmt.Print(mach.String())
+		if failCount > 0 {
+			os.Exit(2)
+		}
+		return nil
 	}
 	fmt.Print(tableText(rbHead, cells, 1, true))
 	fmt.Println()

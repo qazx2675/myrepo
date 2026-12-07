@@ -10,7 +10,7 @@
 | `internal/render/apply_body.sh` | **실제 설정을 바꾸는 본체.** 장치 선택(`SSH_CONNECTION`→default route) → 설정 파일 탐색(nmcli 읽기→ifcfg→keyfile) → 변경 또는 새 프로필 생성 → 다시 읽어 검증 → OK 점검 → `RESULT|...` 줄 |
 | `internal/render/fixgw_body.sh` | 예전 게이트웨이 정리 본체. `/etc/sysconfig/network`·`route-<장치>` 만 백업 후 고침 (`-fix-gateway` 또는 사용자 응답 `y`) |
 | `internal/render/rollback_body.sh` | **롤백 본체.** `/var/lib/ip_change/backup/<STAMP>/manifest` 기준으로 `modified` 복원, `created` 는 `<이름>.removed` 로 이동. 백업 디렉토리가 없으면 예전 `.bak.<STAMP>` 방식 |
-| `internal/remote/remote.go` | gossh 탐색(`-gossh`→`IP_CHANGE_GOSSH`→바이너리 옆→PATH)·호출. base64(spaceOut 포함)로 인코딩해 원격 주입하고 `<host>: <내용>` 출력을 파싱 |
+| `internal/remote/remote.go` | gossh 탐색(`-gossh`→`IP_CHANGE_GOSSH`→바이너리 옆→PATH)·호출. gzip 압축 + base64(spaceOut 포함)로 인코딩해 원격 주입하고(명령 90000바이트 상한) `<host>: <내용>` 출력을 파싱 |
 | `internal/remote/runner.go` | 키 인증 실패 노드 감지, `-p` 로 받은 패스워드로 실패 노드만 두 번째 실행 |
 | `internal/remote/tty_linux.go`, `tty_other.go` | 패스워드 숨김 입력(`ReadPassword`). Linux 외 OS 는 미지원 오류 |
 | `internal/color/color.go` | 관리 노드 출력 전용 ANSI 색상. 대상 노드로 전송되는 스크립트에는 관여하지 않음 |
@@ -70,7 +70,7 @@ flowchart TD
     B --> C["대상 로드 (hostname 변경될ip)<br/>게이트웨이 = 새 IP 마지막 옥텟 1"]
     C --> D["작업 대상 목록 출력"]
     D --> E["대상 전체용 apply 스크립트 1개 조립<br/>(apply_body.sh go:embed)"]
-    E --> F["base64 로 gossh 일괄 전송 · 실행<br/>(키 인증, 실패 노드는 -p 로 재시도)"]
+    E --> F["gzip+base64 로 gossh 일괄 전송 · 실행<br/>(키 인증, 실패 노드는 -p 로 재시도)"]
     F --> G["노드: 장치 선택<br/>SSH_CONNECTION 의 서버 IP → 없으면 default route"]
     G --> H["설정 파일 탐색 (장치 이름 기준)<br/>nmcli 읽기 → ifcfg → keyfile"]
     H --> I["변경 또는 새 프로필 생성<br/>static · DHCP→static · new-file · already"]

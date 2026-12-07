@@ -9,7 +9,7 @@ flowchart TD
     B --> C["대상 로드 (hostname 변경될ip)<br/>게이트웨이 = 새 IP 마지막 옥텟 1"]
     C --> D["작업 대상 목록 출력"]
     D --> E["대상 전체용 apply 스크립트 1개 조립<br/>(apply_body.sh go:embed)"]
-    E --> F["base64 로 gossh 일괄 전송 · 실행<br/>(키 인증, 실패 노드는 -p 로 재시도)"]
+    E --> F["gzip+base64 로 gossh 일괄 전송 · 실행<br/>(키 인증, 실패 노드는 -p 로 재시도)"]
     F --> G["노드: 장치 선택<br/>SSH_CONNECTION 의 서버 IP → 없으면 default route"]
     G --> H["설정 파일 탐색 (장치 이름 기준)<br/>nmcli 읽기 → ifcfg → keyfile"]
     H --> I["변경 또는 새 프로필 생성<br/>static · DHCP→static · new-file · already"]

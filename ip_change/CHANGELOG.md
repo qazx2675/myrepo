@@ -1,5 +1,13 @@
 # CHANGELOG.md — ip_change
 
+## 2026-12-07 — auto_setup 연동: `-machine` 출력, 압축 전송
+
+- `-machine` 추가 (auto_setup `m` 메뉴용): 결과를 `IPC|…`(적용)·`IPC_GW|…`(옛 게이트웨이 고침)·`IPC_RB|…`(롤백) 줄로만 출력. 질문 없음, 결과 파일 없음, 오류는 표준에러. gossh 가 출력을 하나도 내지 않은 노드는 `UNREACHABLE`(사람용 표에서는 종전대로 FAIL). 형식은 README 3장.
+- 원격 스크립트를 gzip 으로 압축해 전송. 압축 전에는 apply 스크립트(40KB)가 이중 base64 로 커져 4대에 108KB, 약 470대부터 리눅스 인자 한도(128KB)를 넘어 `argument list too long` 으로 전부 실패했다(.58 실측: 1000대 전부 FAIL). 압축 뒤 1000대 약 52KB. 노드에 `gzip` 이 없으면 `RESULT|FAIL|<host>|gzip 이 없습니다`.
+- 명령이 90000바이트를 넘으면 gossh 를 실행하지 않고 `원격 명령이 너무 깁니다 (N바이트, 상한 90000바이트)` 로 멈춤(종료 코드 1). 상한은 auto_setup 의 os6_mgmt 경유 래퍼가 명령을 약 1.34배로 늘리는 것까지 감안한 값.
+- 표준입력이 `/dev/null` 이면 터미널이 아닌 것으로 판단 (전에는 문자 장치라서 터미널로 보고 y/N 질문을 출력한 뒤 N 으로 끝났음).
+- 사람용 출력·`ip_change.sh`·`scripts/run_ip_change.sh` 동작은 바뀌지 않음. 확인: `go test ./...`, .58 가짜 노드 selftest 21/21, `-machine -fix-gateway`·`-machine -rollback` 8대+없는 호스트 1대.
+
 ## 2026-11-30 — LDAP 변경 연계와 옵션별 도움말 (ip_change.sh)
 
 - `ip_change.sh` 위쪽에 `ldap_change_tool=""` 추가. LDAP 변경 툴(`ldap_change.sh`)의 절대경로를 적으면 IP 적용과 이력 기록이 끝난 뒤 **결과가 OK 인 노드(OK (already) 포함)만** "hostname 새IP" 를 임시 파일(권한 600)에 저장해 `LDAPC_USER=<계정> LDAPC_FROM_IP=1 ldap_change.sh -hosts <임시 파일> [-p]` 로 이어서 진행할지 묻는다(질문은 `/dev/tty`). 비어 있으면 짧은 안내만 하고 IP 변경은 전과 같음.
