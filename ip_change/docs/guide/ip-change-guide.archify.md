@@ -1,17 +1,25 @@
 # ip_change 는 IP 를 어떻게 바꾸고, 문제가 생기면 어떻게 되돌리나요? {#ip-change-guide}
 
-`ip_change` 는 노드의 **설정 파일만** 바꿉니다. 새 IP 는 **다음 재부팅 때** 적용됩니다. 네트워크 서비스와 NetworkManager 를 재시작하지 않고, 노드를 재부팅하지 않습니다.
+`ip_change` 가 바꾸는 것은 노드의 **설정 파일뿐**입니다. 새 IP 는 **다음 재부팅 때** 적용됩니다. 네트워크 서비스와 NetworkManager 는 재시작하지 않고, 노드도 재부팅하지 않습니다.
 
-- `ip_change.sh` 는 대상 표, 점검(`-check`), `y/N` 확인을 거친 뒤에만 적용합니다. 점검 단계에서는 노드에 아무것도 쓰지 않습니다.[](source:wrapper)
-- 바꾸기 전에 노드의 `/var/lib/ip_change/backup/<STAMP>/` 에 원본을 백업합니다. `-rollback` 으로 되돌립니다.
-- 결과 상태는 OK, WARN, FAIL 입니다. OK 는 "재부팅 뒤에도 새 IP 를 유지할 조건을 모두 만족"한다는 뜻입니다.[](source:help)
+- `ip_change.sh` 는 대상 표를 보여 주고, 점검(`-check`)을 돌리고, `y/N` 확인을 받은 뒤에야 적용합니다. 점검 단계에서는 노드에 아무것도 쓰지 않습니다.[](source:wrapper)
+- 파일을 바꾸기 전에 원본을 노드의 `/var/lib/ip_change/backup/<STAMP>/` 에 백업해 둡니다. 되돌릴 때는 `-rollback` 을 씁니다.
+- 결과는 OK, WARN, FAIL 중 하나입니다. OK 는 재부팅 뒤에도 새 IP 가 유지될 조건을 모두 갖췄다는 뜻입니다.[](source:help)
 - RHEL 10 의 keyfile 양식은 **잠정안**입니다. 사용자 요청에 따라 바뀔 수 있습니다.
 
-@answer scope="2026-11-30 코드 기준 · .58/.60 랩과 podman 가짜 노드로 시험 · RHEL 10 은 흉내 노드"
+@answer scope="2026-12-07 코드 기준(b80b9cd2) · 화면은 .58 랩의 podman 가짜 노드에서 실제로 실행한 출력(hostname·IP 는 시험값) · RHEL 10 은 흉내 노드"
 @meta locale=ko
 @source wrapper title="ip_change.sh: 대화형 실행 스크립트" path=ip_change.sh
 @source help title="ip-change-engine_os8 -h: 상황별 안내" path=cmd/ip-change-engine/help.go
 @source apply title="apply_body.sh: 노드에서 실행하는 본체" path=internal/render/apply_body.sh
+
+## 사용법은 어디서 볼 수 있나요? {#help}
+
+엔진에 `-h` 를 주면 상황별 안내가 나옵니다. 기본 실행, `-check`, DHCP 전환, `-p`, 옛 게이트웨이, `-rollback`, bond, gossh 못 찾을 때를 차례로 설명하고, 각 상황마다 실제 실행 결과를 예시로 싣습니다. 
+
+목록 파일 없이 실행해도 같은 안내가 나옵니다. (`-machine` 옵션은 auto_setup 이 호출할 때만 쓰므로 여기서는 다루지 않습니다.) 안내가 길어서 터미널에서는 자동으로 쪽 단위로 보이고, `IP_CHANGE_NOPAGER=1` 을 주면 그대로 출력합니다.[](source:help)
+
+@image id=shot-help path=term_help.png alt="ip-change-engine_os8 -h 의 앞부분: 사용 안내, 하지 않는 일, 목차" caption="-h 의 앞부분. 아래쪽에 목차의 [1]~[14] 가 이어집니다."
 
 ## ip_change.sh 는 어떤 순서로 실행되나요? {#wrapper-flow}
 
@@ -54,6 +62,24 @@
 | w-result | 결과 표 | `hostname | 결과 | 기존IP -> 새IP | 장치 | 방식 | OS | 설정파일 | 비고` 표와 요약을 보여 줍니다. | wrapper-diagram | result |
 | w-hist | 로그와 이력 기록 | 화면 전체를 `LOG/<user>.log` 에, 호스트당 한 줄을 `LOG/ip_change_history.log` 에 남깁니다. | wrapper-diagram | hist |
 | w-undo | 원복 방법 안내 | `./ip_change.sh -rollback` 과 호스트별 백업 STAMP 를 화면 끝에 보여 줍니다. | wrapper-diagram | undo |
+
+**실제 화면: 점검과 적용 확인**
+
+`IPC_USER=demo ./ip_change.sh` 를 실행한 화면입니다. 대상 표와 `-check` 결과가 나온 뒤, `적용할까요? (y/N)` 에서 `y` 를 입력했습니다. 점검 결과의 "변경 계획" 목록에서 어떤 파일의 어느 줄이 바뀌는지 미리 볼 수 있습니다.
+
+@image id=shot-wrapper-check path=term_wrapper_check.png alt="ip_change.sh 실행 화면: 대상 표, 점검 결과, y/N 질문" caption="ip_change.sh 의 1단계: 대상 표, -check 결과, 적용 확인"
+
+**실제 화면: 적용 결과와 원복 안내**
+
+`y` 를 입력하면 같은 목록으로 적용합니다. 결과 표의 비고 칸에 백업 STAMP 가 나오고, 이력을 기록한 뒤 화면 끝에 원복 방법이 붙습니다.
+
+@image id=shot-wrapper-apply path=term_wrapper_apply.png alt="ip_change.sh 실행 화면: 적용 결과 표, 이력 기록, 원복 방법" caption="ip_change.sh 의 2단계: 적용 결과, 이력, 원복 방법"
+
+**엔진만 따로 점검하려면**
+
+엔진을 직접 쓸 때도 같은 점검 화면이 나옵니다. 파일은 바뀌지 않고 결과는 `CHECK` 입니다.
+
+@image id=shot-check path=term_check.png alt="ip-change-engine_os8 -check lists/01_static.txt 실행 화면" caption="-check: 결과 CHECK, 바뀔 줄(IPADDR, GATEWAY)만 보여 줍니다."
 
 ## 노드에서는 어떤 일이 일어나나요? {#node-flow}
 
@@ -118,7 +144,23 @@
 | FAIL {bad:실패} | 접속 실패, 키 인증 실패, 쓴 뒤 검증 실패입니다. 검증 실패는 백업을 되돌렸습니다. | 비고를 읽습니다. 키 인증 실패는 `-p` 로 다시 실행합니다. |
 | CHECK | `-check` 결과입니다. 파일과 백업은 바뀌지 않았습니다. | 바뀔 줄을 확인하고 적용합니다. |
 
-WARN 의 원인은 부팅 때 시작 안 함(`ONBOOT=no`, `autoconnect=false`), 경쟁 프로필, 링크 다운, 옛 게이트웨이, bond 모드 불일치입니다.[](source:help)
+WARN 이 나오는 경우는 부팅 때 시작하지 않는 설정(`ONBOOT=no`, `autoconnect=false`), 경쟁 프로필, 링크 다운, 옛 게이트웨이, bond 모드 불일치입니다.[](source:help)
+
+**실제 화면: 옛 게이트웨이 WARN**
+
+옛 게이트웨이(`172.29.58.1`)가 `/etc/sysconfig/network` 에 남아 있는 노드입니다. 첫 실행은 WARN 으로 끝나고, 끝에 한 번 고칠지 묻습니다. 여기서는 `N` 을 입력해 WARN 으로 남겼습니다. 표준입력이 터미널이 아니면(`| cat` 등) 묻지 않고 WARN 으로만 끝납니다.
+
+@image id=shot-oldgw path=term_oldgw.png alt="옛 게이트웨이 WARN 과 y/N 질문에 N 을 입력한 화면" caption="WARN 과 [y/N] 질문. N 을 입력하면 /etc/sysconfig/network 는 그대로 둡니다."
+
+`y` 를 입력하면 해당 파일의 `GATEWAY` 를 새 게이트웨이로 고치고 "예전 게이트웨이 고침 결과" 표를 따로 보여 줍니다. 묻지 않고 바로 고치려면 `-fix-gateway` 를 씁니다.
+
+@image id=shot-oldgw-fix path=term_oldgw_fix.png alt="옛 게이트웨이 질문에 y 를 입력한 화면과 고침 결과 표" caption="y 를 입력한 결과. 고친 파일과 STAMP 가 표로 나옵니다."
+
+**실제 화면: FAIL**
+
+키 인증이 안 되는 노드(`t-pw`)를 `-p` 없이 실행한 화면입니다. 비고에 이유가 나옵니다. 같은 목록에 `-p` 를 붙여 다시 실행하면 패스워드를 물어봅니다.
+
+@image id=shot-fail path=term_fail.png alt="키 인증 실패로 FAIL 이 나온 화면" caption="FAIL: 키 인증 실패(패스워드 필요). -p 옵션으로 다시 실행합니다."
 
 ## 되돌리려면 어떻게 하나요? {#rollback}
 
@@ -132,7 +174,9 @@ WARN 의 원인은 부팅 때 시작 안 함(`ONBOOT=no`, `autoconnect=false`), 
 | 특정 백업으로 되돌린다 | `IPC_USER=<user> ./ip_change.sh -rollback -rollback-to <STAMP>` |
 | 엔진만 직접 쓴다 | `./ip-change-engine_os8 -rollback list` |
 
-백업 폴더는 복원 뒤에도 지우지 않습니다. 이력에는 `ROLLBACK OK | STAMP=<복원한 백업>` 한 줄이 남습니다.
+백업 폴더는 복원 뒤에도 지우지 않습니다. 이력에는 `ROLLBACK OK | STAMP=<복원한 백업>` 한 줄이 남습니다. 아래는 `./ip_change.sh -rollback` 의 실제 화면입니다. 점검 없이 대상 표를 보여 주고, `y` 를 받은 뒤 복원합니다.
+
+@image id=shot-rollback path=term_rollback.png alt="ip_change.sh -rollback 실행 화면: 복원 결과 표와 이력" caption="-rollback: 가장 최근 STAMP 로 복원하고 ROLLBACK OK 를 이력에 남깁니다."
 
 ```bash title="이력 로그 한 줄의 형식"
 2026-11-30 16:02:11 | user=kim | host=node01 | 10.0.0.5 -> 10.0.0.15 | OK
@@ -143,6 +187,7 @@ WARN 의 원인은 부팅 때 시작 안 함(`ONBOOT=no`, `autoconnect=false`), 
 - [ ] `gossh` 가 v2 인지 확인합니다. `gossh -h` 에 `-cf` 와 `-b` 가 보이면 v2 입니다.
 - [ ] `<user>.txt` 에 `hostname 새IP` 를 한 줄에 하나씩 적었는지 확인합니다.
 - [ ] 키 인증이 안 되는 노드가 있으면 `-p` 를 준비합니다.
+- [ ] 노드에 `gzip` 이 있는지 확인합니다. 원격 스크립트를 압축해서 보내므로 없으면 그 노드는 FAIL 입니다.
 - [ ] 점검 표에서 WARN 과 FAIL 을 먼저 확인합니다.
 - [ ] 1~2대로 먼저 적용하고, 재부팅 뒤 직접 접속해 IP 를 확인합니다.
 - [ ] RHEL 10 노드의 keyfile 은 잠정안이므로 1대로 먼저 시험합니다.
