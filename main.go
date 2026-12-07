@@ -39,6 +39,7 @@ var (
 	enable_ldap_change = "" // 위와 같음, LDAP 변경 메뉴
 	ip_engine          = "" // ip-change-engine 실행 파일 전체 경로 (비면 <auto_setup 디렉터리>/ip-change-engine → PATH)
 	ldap_engine        = "" // ldap-config-engine 실행 파일 전체 경로 (비면 <auto_setup 디렉터리>/ldap-config-engine → PATH)
+	ldap_setting_dir   = "" // ldap_setting 폴더(예 /root/ldap_setting): 있으면 <dir>/conf/ldap_config.conf·assets.txt 와 <dir>/bin/ldap-config-engine_os8 을 쓴다 (ldap_engine 보다 우선). 비면 auto_setup conf 디렉터리·ldap_engine
 
 	// v0.8.0 신규 설치 양식 템플릿 (선택): "별칭|infra nic disk 용량 os boot" — 비우면 미사용 (newhost_tpl.go)
 	newhost_template_1 = ""

@@ -53,10 +53,23 @@ func renderChange(c *changeState, width, height int, color bool) string {
 		title += who + " - infra 선택"
 		line(&body, "", "ldap_config.conf 의 infra:")
 		for i, n := range c.infras {
-			line(&body, stGreen, fmt.Sprintf("  %d %s", i+1, n))
+			t := fmt.Sprintf("  %d %s", i+1, n)
+			if c.cccInfras[n] {
+				t += " (CCC)"
+			}
+			line(&body, stGreen, t)
 		}
 		blank(&body)
-		line(&body, "", "번호 입력 > "+string(c.in)+"_")
+		sty, sub := stCyan, "ldap_setting 수동 입력·미리보기:"
+		if c.env.LDAPSettingDir == "" {
+			sty, sub = stGray, "ldap_setting 수동 입력·미리보기 (auto_setup.conf 의 ldap_setting_dir 설정 필요):"
+		}
+		line(&body, "", sub)
+		for i, it := range ldapSetItems {
+			line(&body, sty, fmt.Sprintf("  %d %s", len(c.infras)+i+1, it.label))
+		}
+		blank(&foot) // 목록이 길어도 입력 줄이 보이게 아래에 둔다
+		line(&foot, "", "번호 입력 > "+string(c.in)+"_")
 		hint = " Enter 선택  Esc 취소"
 	case csInput:
 		title += who + " - 대상 입력"
@@ -113,6 +126,68 @@ func renderChange(c *changeState, width, height int, color bool) string {
 		title += who + fmt.Sprintf(" - 결과 (%d대)", len(c.results))
 		body = c.resultBody(color, width)
 		hint = " ↑↓ j k 스크롤  Space/b 페이지  q/Esc/Enter 닫기"
+	case csCCC:
+		title += who + " - CCC 번호"
+		line(&body, "", "인프라 '"+c.infra+"' 는 CCC 인프라입니다 — binddn·bindpw 의 {N} 에 넣을 번호를 입력하세요")
+		line(&body, "", "1~3자리 숫자, 입력 그대로 사용 (예: 1 → ccc1_search, 12 → ccc12_search)")
+		blank(&foot)
+		line(&foot, "", "CCC 번호 > "+string(c.in)+"_")
+		hint = " Enter 확인  Esc 취소 (입력이 비었을 때 q 도 취소)"
+	case csSite:
+		title += who + " - 사이트 선택"
+		if u := c.unk; u != nil {
+			show, more := u.hosts, ""
+			if len(show) > 5 {
+				show, more = show[:5], fmt.Sprintf(" 외 %d대", len(u.hosts)-5)
+			}
+			line(&body, stYellow, fmt.Sprintf("자산현황에 없는 서버 %d대: %s%s", len(u.hosts), strings.Join(show, ", "), more))
+			line(&body, "", "고른 사이트는 이번 실행에만 씁니다 (assets.txt 는 바꾸지 않음)")
+			blank(&body)
+			prompt := "선택 (1 또는 2)"
+			if u.mode == 0 {
+				line(&body, stGreen, "  1 모두 같은 사이트")
+				line(&body, stGreen, "  2 서버마다 고르기")
+			} else {
+				line(&body, "", "쓸 수 있는 사이트:")
+				for i, s := range u.sites {
+					t := fmt.Sprintf("  %d %s", i+1, s)
+					if s == u.def {
+						t += " (기본값)"
+					}
+					line(&body, stGreen, t)
+				}
+				switch {
+				case len(u.hosts) == 1:
+					prompt = u.hosts[0] + " 사이트 선택"
+				case u.mode == 1:
+					prompt = "모두 적용할 사이트 선택"
+				case len(u.picks) < len(u.hosts):
+					prompt = fmt.Sprintf("[%d/%d] %s 사이트 선택", len(u.picks)+1, len(u.hosts), u.hosts[len(u.picks)])
+				}
+				if u.def != "" {
+					prompt += " (번호, Enter=" + u.def + ")"
+				} else {
+					prompt += " (번호)"
+				}
+			}
+			blank(&foot)
+			line(&foot, "", prompt+" > "+string(c.in)+"_")
+		}
+		hint = " Enter 선택  Esc 대상 입력으로 돌아가기 (입력이 비었을 때 q 도)"
+	case csPvPick:
+		title += who + " - 설정 파일 미리보기"
+		line(&body, "", "미리볼 인프라를 고르세요 — ldap_setting 엔진의 미리보기 화면을 띄웁니다 (bindpw 는 가림, 화면에서 e 는 공통 양식 편집)")
+		blank(&body)
+		for i, n := range c.infras {
+			t := fmt.Sprintf("  %d %s", i+1, n)
+			if c.cccInfras[n] {
+				t += " (CCC)"
+			}
+			line(&body, stGreen, t)
+		}
+		blank(&foot)
+		line(&foot, "", "미리볼 인프라 (번호, Enter=취소) > "+string(c.in)+"_")
+		hint = " Enter 미리보기  빈 Enter·Esc 인프라 선택으로"
 	}
 
 	top := append(wrapSegs(color, width, 1, "   ", seg{" " + title, stBold}), sepLine(width))
@@ -242,6 +317,11 @@ func (c *changeState) previewBody(color bool, width int) []string {
 	}
 	for _, w := range c.warns {
 		line(stYellow, "제외·경고: "+w)
+	}
+	if c.needsInfra() { // 일회성 설정·CCC 번호·이번에 고른 사이트
+		for _, l := range c.ldapSetLines() {
+			line(stYellow, l)
+		}
 	}
 	out = append(out, "")
 
@@ -436,6 +516,11 @@ func (c *changeState) resultBody(color bool, width int) []string {
 	}
 	if pending > 0 {
 		prose(stYellow, fmt.Sprintf("auto.appl 대기 %d대 — m 메뉴의 auto.appl 원복으로 반영", pending))
+	}
+	if c.needsInfra() {
+		for _, l := range c.ldapSetLines() {
+			prose(stYellow, l)
+		}
 	}
 	prose("", "무작위로 몇 대를 직접 접속해 확인하십시오")
 	switch {

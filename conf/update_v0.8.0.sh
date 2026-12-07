@@ -4,9 +4,9 @@
 # 사용: bash update_v0.8.0.sh [<대상 파일>...] [--dir <루트>] [--undo] [--dry] [--yes] [--role <역할>]
 #   기본 동작: 현장 사본의 마스킹(벤더 문자열·경로·주석·코멘트)을 건드리지 않고 앵커 기반으로 변경만 적용한다.
 # 이 파일은 자체포함 단일 스크립트다 (lib_common.sh + update_engine.sh + manifest + 변경 명세).
-# 붙여넣기 확인: 마지막 줄이 #__END_OF_UPDATE__ 이고 전체 줄 수가 아래 값(001811)이어야 한다 — 아니면 실행하지 않는다.
+# 붙여넣기 확인: 마지막 줄이 #__END_OF_UPDATE__ 이고 전체 줄 수가 아래 값(001816)이어야 한다 — 아니면 실행하지 않는다.
 set -u
-GUS_EXPECT_LINES=001811
+GUS_EXPECT_LINES=001816
 _gus_selfcheck() {
     local n l
     if [ ! -f "$0" ]; then
@@ -1750,8 +1750,9 @@ os6_os_check_sh|conf:conf/auto_setup.conf|path|os8|dep:os6_mgmt|n|os6_mgmt 위 �
 ldap_share_dir|conf:conf/auto_setup.conf|path|os8|-|n|LDAP 복원용 autofs 공유 디렉터리. os8_mgmt 와 대상 서버가 모두 보는 곳이며 대상 서버의 root 가 읽을 수 있어야 한다 (no_root_squash).\n비우면 자동 복원을 하지 않는다 (binddn 이 다르면 "LDAP 수동 복원 필요" 로 표시).|/share/auto_setup_ldap|dir|0.3.0|-
 enable_ip_change|conf:conf/auto_setup.conf|text|os8|-|n|TUI 의 변경 메뉴(m 키)에서 IP 변경 항목을 켠다 (선택). 켜짐 값은 y, yes, 1, true (대소문자 무시)이고 그 외는 꺼짐이다.\n비워 두면 꺼짐이며 TUI 의 화면·키·안내 줄이 이전 버전과 같다. auto_setup --admin 으로 TUI 를 띄우면 이 값과 무관하게 켜진다.\n변경용 설정(ip_change.conf)은 auto_setup.conf 와 같은 디렉터리(없으면 /etc/auto_setup)에서 읽는다.|y|none|0.7.0|-
 enable_ldap_change|conf:conf/auto_setup.conf|text|os8|-|n|TUI 의 변경 메뉴(m 키)에서 LDAP 변경 항목을 켠다 (선택). 켜짐 값은 y, yes, 1, true (대소문자 무시)이고 그 외는 꺼짐이다.\n비워 두면 꺼짐이며 TUI 의 화면·키·안내 줄이 이전 버전과 같다. auto_setup --admin 으로 TUI 를 띄우면 이 값과 무관하게 켜진다.\n변경용 설정(ldap_config.conf, assets.txt)은 auto_setup.conf 와 같은 디렉터리(없으면 /etc/auto_setup)에서 읽는다.|y|none|0.7.0|-
-ip_engine|conf:conf/auto_setup.conf|path|os8|-|n|ip-change-engine 실행 파일의 전체 경로 (선택).\n비우면 auto_setup 실행 파일과 같은 디렉터리의 ip-change-engine, 그다음 PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치).|/usr/local/bin/ip-change-engine|none|0.7.0|-
+ip_engine|conf:conf/auto_setup.conf|path|os8|-|n|IP 변경 엔진(ip-change-engine)의 전체 경로 (선택). 새 엔진(ip-change-standalone 브랜치의 bin/ip-change-engine_os8, -machine 지원)을 지정한다.\n비우면 auto_setup 실행 파일과 같은 디렉터리의 ip-change-engine, 그다음 PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치). 옛 엔진(-machine 없음)이면 실행 때 호스트마다 FAIL 과 함께 이 값을 지정하라고 안내한다.|/usr/local/bin/ip-change-engine|none|0.7.0|-
 ldap_engine|conf:conf/auto_setup.conf|path|os8|-|n|ldap-config-engine 실행 파일의 전체 경로 (선택).\n비우면 auto_setup 실행 파일과 같은 디렉터리의 ldap-config-engine, 그다음 PATH 순으로 찾는다 (setup.sh 는 /usr/local/bin 에 설치).|/usr/local/bin/ldap-config-engine|none|0.7.0|-
+ldap_setting_dir|conf:conf/auto_setup.conf|path|os8|-|n|ldap_setting 폴더의 전체 경로 (선택). 있으면 변경 메뉴의 LDAP 이 <폴더>/conf/ldap_config.conf·assets.txt 와 <폴더>/bin/ldap-config-engine_os8 엔진을 쓴다 (ldap_engine 보다 우선).\n비우면 auto_setup.conf 와 같은 디렉터리의 ldap_config.conf·assets.txt 와 ldap_engine 을 쓴다.|/root/ldap_setting|none|0.8.0|-
 newhost_template_1|conf:conf/auto_setup.conf|text|os8|-|n|신규 설치 양식(TUI 의 w → 2, CLI 는 auto_setup newhost)에서 쓰는 템플릿 1번 (선택, 최대 9개). 값은 별칭, 세로선 문자, 그 뒤에 공백으로 나눈 여섯 항목이다: infra nic disk 용량 os boot.\ndisk 는 sda 또는 nvme 이고 (root 파티션은 sda 면 sda5, nvme 면 nvme0n1p8 로 정해진다), 용량은 숫자, boot 는 uefi, legacy, 레거시 중 하나이며 나머지는 공백 없는 문자열이다. 별칭은 비워도 되고 세로선 문자를 생략해도 된다.\n이름은 값으로 자동 생성된다 (infra-nic-disk-용량-os-boot, 예 sec-bond-sda-500-8.10-uefi). 형식이 틀리면 그 템플릿은 목록에서 빠지고 사유가 표시된다. 비워 두면 이 번호는 쓰지 않는다.|A(세로선)sec bond sda 500 8.10 uefi|none|0.8.0|-
 newhost_template_2|conf:conf/auto_setup.conf|text|os8|-|n|신규 설치 양식(TUI 의 w → 2, CLI 는 auto_setup newhost)에서 쓰는 템플릿 2번 (선택, 최대 9개). 값은 별칭, 세로선 문자, 그 뒤에 공백으로 나눈 여섯 항목이다: infra nic disk 용량 os boot.\ndisk 는 sda 또는 nvme 이고 (root 파티션은 sda 면 sda5, nvme 면 nvme0n1p8 로 정해진다), 용량은 숫자, boot 는 uefi, legacy, 레거시 중 하나이며 나머지는 공백 없는 문자열이다. 별칭은 비워도 되고 세로선 문자를 생략해도 된다.\n이름은 값으로 자동 생성된다 (infra-nic-disk-용량-os-boot, 예 sec-bond-sda-500-8.10-uefi). 형식이 틀리면 그 템플릿은 목록에서 빠지고 사유가 표시된다. 비워 두면 이 번호는 쓰지 않는다.|mec eth0 nvme 400 9.6 uefi|none|0.8.0|-
 newhost_template_3|conf:conf/auto_setup.conf|text|os8|-|n|신규 설치 양식(TUI 의 w → 2, CLI 는 auto_setup newhost)에서 쓰는 템플릿 3번 (선택, 최대 9개). 값은 별칭, 세로선 문자, 그 뒤에 공백으로 나눈 여섯 항목이다: infra nic disk 용량 os boot.\ndisk 는 sda 또는 nvme 이고 (root 파티션은 sda 면 sda5, nvme 면 nvme0n1p8 로 정해진다), 용량은 숫자, boot 는 uefi, legacy, 레거시 중 하나이며 나머지는 공백 없는 문자열이다. 별칭은 비워도 되고 세로선 문자를 생략해도 된다.\n이름은 값으로 자동 생성된다 (infra-nic-disk-용량-os-boot, 예 sec-bond-sda-500-8.10-uefi). 형식이 틀리면 그 템플릿은 목록에서 빠지고 사유가 표시된다. 비워 두면 이 번호는 쓰지 않는다.|A(세로선)sec bond sda 500 8.10 uefi|none|0.8.0|-
@@ -1784,6 +1785,10 @@ awx_profile_9|conf:conf/auto_setup.conf|text|os8|-|n|TUI 에서 w 키로 AWX 를
 @change c1 insert_after
 @anchor ^[[:space:]]*ldap_engine[[:space:]]*=
 @text
+# ldap_setting 폴더 전체 경로 — 있으면 변경 메뉴의 LDAP 이 <폴더>/conf/ldap_config.conf · <폴더>/conf/assets.txt 를 읽고(<폴더>/conf/base/ 는 엔진이 옆에서 사용),
+# 엔진은 <폴더>/bin/ldap-config-engine_os8 을 쓴다 (ldap_engine 보다 우선). 예: ldap_setting_dir=/root/ldap_setting
+# 비우면 위 conf 디렉터리의 ldap_config.conf · assets.txt 와 ldap_engine (종전 동작)
+ldap_setting_dir=
 
 # (v0.8.0) 신규 설치 양식 템플릿 (선택, 최대 9개) — TUI 에서 w → 2 (CLI: auto_setup newhost) 로 01 의 12필드 양식을 만들 때 고르는 설치 값 묶음
 # 형식: newhost_template_N=별칭|infra nic disk 용량 os boot   (별칭은 비워도 되고 `|` 자체를 생략해도 된다)

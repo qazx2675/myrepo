@@ -376,6 +376,20 @@ func runTUILoopWith(src SnapshotSource, env tuiEnv, start func(st *tuiState)) in
 			if key(ev) {
 				return 0
 			}
+			// 변경 흐름의 동기 실행(-list-unknown-hosts) 동안 쌓인 키는 버린다 (사이트 선택 등 다음 단계에 들어가지 않게, 입력 끝은 그대로 처리)
+			if st.chg != nil && st.chg.flushKeys {
+				st.chg.flushKeys = false
+				for more := true; more; {
+					select {
+					case nx := <-keys:
+						if nx.k == kEOF && key(nx) {
+							return 0
+						}
+					default:
+						more = false
+					}
+				}
+			}
 			// 신규 설치 양식·gossh 작업의 붙여넣기 단계에서만: 이미 들어와 쌓인 키는 모두 처리한 뒤 한 번만 그린다
 			// (대량 붙여넣기에서 키마다 화면 전체를 다시 쓰지 않게 — 다른 화면의 키 처리·그리기 순서는 그대로)
 			for more := true; more && ((st.nh != nil && st.nh.step == nhPaste) || (st.wk != nil && st.wk.step == wkPaste)); {

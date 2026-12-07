@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 UPD=${1:-conf/update_v0.4.0.sh}        # 4~6절: v0.4.0 업데이트 (기존 케이스 유지)
 UPD6=${2:-conf/update_v0.6.0.sh}       # 7절: v0.6.0 업데이트 (awx_profile_1~9 주석·빈 변수 추가)
-UPD8=${3:-conf/update_v0.8.0.sh}       # 8절: v0.8.0 업데이트 (newhost_template_1~9·work_os6_over 추가)
+UPD8=${3:-conf/update_v0.8.0.sh}       # 8절: v0.8.0 업데이트 (ldap_setting_dir·newhost_template_1~9·work_os6_over 추가)
 UPD7=${4:-conf/update_v0.7.0.sh}       # 8절 순차 적용: 0.6.0 → 0.7.0 → 0.8.0
 export NO_COLOR=1
 PASS=0 FAIL=0
@@ -28,8 +28,8 @@ echo "== 1. 신규: os8 역할 가이드 (빈 conf → 값 입력 → setup.sh �
 P=$TMP/p1; newproj "$P"
 mkdir -p "$TMP/awx" "$TMP/share"; : > "$TMP/check.sh"
 cp "$P/conf/auto_setup.conf.example" "$P/conf/auto_setup.conf"
-# 빈 입력 23개 = enable_*/engine 4 + newhost_template 9 + work_os6_over 1 (v0.8.0) + awx_profile 9
-printf '%s\n' os6mgmt01 "$TMP/check.sh" "$TMP/awx" "$TMP/share" '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' /user/gossh /user/as - \
+# 빈 입력 24개 = enable_*/engine 5 + newhost_template 9 + work_os6_over 1 (v0.8.0) + awx_profile 9
+printf '%s\n' os6mgmt01 "$TMP/check.sh" "$TMP/awx" "$TMP/share" '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' '' /user/gossh /user/as - \
 	| bash "$P/conf/setup_guide.sh" --role os8 --yes > "$TMP/o1" 2>&1
 rc=$?
 chk "종료코드 0" "[ $rc -eq 0 ]"
@@ -121,10 +121,10 @@ chk "현장 주석 보존" "grep -q '현장 메모: 담당자 OO' $F"
 printf '\n\n\n\n\n\n\n\n\n' | bash "$U" --dir "$P" --yes > "$TMP/o7b" 2>&1
 chk "재실행은 변경 없음(멱등)" "[ \$(grep -c '^awx_profile_1=' $F) -eq 1 ]"
 
-echo "== 8. v0.8.0 업데이트: v0.7.0 시기 conf(현장 값·CRLF) → newhost_template_1~9·work_os6_over 빈 변수만 추가, 값 보존 =="
+echo "== 8. v0.8.0 업데이트: v0.7.0 시기 conf(현장 값·CRLF) → ldap_setting_dir·newhost_template_1~9·work_os6_over 빈 변수만 추가, 값 보존 =="
 [ -f "$UPD8" ] || { ng "v0.8.0 업데이트 스크립트 없음: $UPD8"; echo "PASS=$PASS FAIL=$FAIL"; exit 1; }
-V8DEL='/^# (v0.8.0) 신규/,/^work_os6_over=$/d'      # 예시에서 v0.8.0 블록만 지움 = v0.7.0 시기 conf
-TEN='\n\n\n\n\n\n\n\n\n\n'                            # 새 변수 10개에 줄바꿈 10번 (Enter = 빈 값 유지) — printf "$TEN" 으로 씀
+V8DEL='/^# ldap_setting 폴더 전체 경로/,/^work_os6_over=$/d'      # 예시에서 v0.8.0 블록(ldap_setting_dir 포함)만 지움 = v0.7.0 시기 conf
+TEN='\n\n\n\n\n\n\n\n\n\n\n'                          # 새 변수 11개에 줄바꿈 11번 (Enter = 빈 값 유지) — printf "$TEN" 으로 씀
 P=$TMP/p8; newproj "$P"; cp "$UPD8" "$P/conf/"
 U=$P/conf/$(basename "$UPD8"); F=$P/conf/auto_setup.conf
 sed "$V8DEL" conf/auto_setup.conf.example \
@@ -143,9 +143,10 @@ rc=$?
 chk "종료코드 0" "[ $rc -eq 0 ]"
 chk "newhost_template_1~9 빈 변수 9개 삽입" "[ \$(grep -c '^newhost_template_[1-9]=\$' $F) -eq 9 ]"
 chk "work_os6_over 빈 변수 1개 삽입" "[ \$(grep -c '^work_os6_over=\$' $F) -eq 1 ]"
+chk "ldap_setting_dir 빈 변수 1개 삽입" "[ \$(grep -c '^ldap_setting_dir=\$' $F) -eq 1 ]"
 chk "설명 주석(v0.8.0) 삽입" "grep -q '^# (v0.8.0) 신규 설치 양식 템플릿' $F && grep -q '^# (v0.8.0) gossh 작업' $F"
-chk "ldap_engine(v0.7.0 마지막 변수) 바로 다음에 삽입" "grep -A2 '^ldap_engine=' $F | grep -q '^# (v0.8.0) 신규'"
-chk "기존 값 줄 전부 보존" "[ \"\$(grep -v '^#' $F | grep '=' | grep -v -e '^newhost_template_' -e '^work_os6_over=')\" = \"\$before_vals\" ]"
+chk "ldap_engine(v0.7.0 마지막 변수) 바로 다음에 삽입" "grep -A1 '^ldap_engine=' $F | grep -q '^# ldap_setting 폴더' && grep -A6 '^ldap_engine=' $F | grep -q '^# (v0.8.0) 신규'"
+chk "기존 값 줄 전부 보존" "[ \"\$(grep -v '^#' $F | grep '=' | grep -v -e '^ldap_setting_dir=' -e '^newhost_template_' -e '^work_os6_over=')\" = \"\$before_vals\" ]"
 chk "현장 주석 보존" "grep -q '현장 메모: 담당자 OO' $F"
 chk "CR 제거(LF)" "! grep -q \$'\\r' $F"
 chk "백업 생성" "ls $F.bak.* >/dev/null 2>&1"
@@ -179,7 +180,7 @@ printf "$TEN" | bash "$P/conf/$(basename "$UPD8")" --dir "$P" --yes > "$TMP/o8s8
 chk "세 단계 모두 종료코드 0" "[ $rc6 -eq 0 ] && [ $rc7 -eq 0 ] && [ $rc8 -eq 0 ]"
 chk "최종 키 집합 = 예시의 키 집합" "[ \"\$(grep -o '^[a-z_0-9]*=' $F | sort)\" = \"\$(grep -o '^[a-z_0-9]*=' conf/auto_setup.conf.example | sort)\" ]"
 chk "각 키는 한 번씩만" "[ -z \"\$(grep -o '^[a-z_0-9]*=' $F | sort | uniq -d)\" ]"
-chk "기존 값 줄 전부 보존" "[ \"\$(grep -v '^#' $F | grep '=' | grep -v -e '^awx_profile_' -e '^enable_' -e '^ip_engine=' -e '^ldap_engine=' -e '^newhost_template_' -e '^work_os6_over=')\" = \"\$before_vals\" ]"
+chk "기존 값 줄 전부 보존" "[ \"\$(grep -v '^#' $F | grep '=' | grep -v -e '^awx_profile_' -e '^enable_' -e '^ip_engine=' -e '^ldap_engine=' -e '^ldap_setting_dir=' -e '^newhost_template_' -e '^work_os6_over=')\" = \"\$before_vals\" ]"
 chk "현장 주석 보존" "grep -q '현장 메모: 담당자 OO' $F"
 chk "v0.8.0 블록이 v0.7.0 블록(ldap_engine) 뒤에 위치" "awk '/^ldap_engine=/{a=NR} /^newhost_template_1=/{b=NR} END{exit !(a && b && b>a)}' $F"
 
