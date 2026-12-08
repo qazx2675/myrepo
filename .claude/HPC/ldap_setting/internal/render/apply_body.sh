@@ -75,6 +75,20 @@ if [ "${IS_CCC:-0}" != "1" ] && [ "$APPL_MODE" != "legacy" ] && [ "$PEND" = "for
     echo "RESULT|$NODE_HOST|FAIL|foreign"
     exit 1
 fi
+# 이 툴이 만들지 않은 /root/auto.appl 은 무시하고 진행합니다(지우거나 /etc 로 옮기지 않음).
+# 이동 방식은 그 자리에 새 파일을 둬야 하므로 덮어쓰기 전에 /root/auto.appl.old.<시각> 으로 복사해 둡니다.
+# 일반 파일이 아니면(디렉터리, 심볼릭 링크) 복사할 수 없어 이동 방식에서만 멈춥니다.
+if [ "${IS_CCC:-0}" != "1" ] && [ "$APPL_MODE" != "legacy" ] && [ -n "$PEND_FOREIGN" ]; then
+    if [ "$APPL_MODE" = "move" ] && ! plain_file "$ROOT$PEND_FOREIGN"; then
+        fail "$PEND_FOREIGN 은(는) 이 툴이 만든 파일이 아니고 일반 파일도 아니어서 이동 방식으로 바꿀 수 없습니다. 아무것도 바꾸지 않았습니다"
+        echo "RESULT|$NODE_HOST|FAIL|foreign"
+        exit 1
+    elif [ "$APPL_MODE" = "move" ]; then
+        log NOTE "$PEND_FOREIGN 은(는) 이 툴이 만든 파일이 아니라 무시합니다 (새 파일을 두기 전에 /root/auto.appl.old.<시각> 으로 복사해 둠)"
+    else
+        log NOTE "$PEND_FOREIGN 은(는) 이 툴이 만든 파일이 아니라 무시하고 그대로 둡니다"
+    fi
+fi
 
 #------------------------------------------------------------------------------
 # 공통 : 백업과 권한

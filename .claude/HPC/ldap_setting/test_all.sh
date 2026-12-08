@@ -1715,34 +1715,67 @@ else
 fi
 
 ###############################################################################
-echo "[38] A-06 이 툴이 만들지 않은 /root/auto.appl, /root/mv_appl.sh 가 있으면 아무것도 바꾸지 않는다"
+echo "[38] A-06 이 툴이 만들지 않은 /root/mv_appl.sh 가 있으면 아무것도 바꾸지 않고, 이 툴이 만들지 않은 /root/auto.appl 은 무시하고 진행한다"
 ###############################################################################
 
 t38=1
-foreign()   # foreign <이름> <만드는 명령($d 사용)>
+foreign()   # foreign <이름> <만드는 명령($d 사용)> [스크립트들]
 {
     local s out rc
-    for s in n3_move n3_inplace n3_restart; do
+    for s in ${3:-n3_move n3_inplace n3_restart}; do
         for dry in 0 1; do
             d="$WORK/a06"; fresh "$d"; mkdir -p "$d/root"; eval "$2"
             b0="$(fsig "$d")"
             out="$(ROOT="$d" DRYRUN=$dry bash "$WORK/$s.sh" 2>&1)"; rc=$?
             if [ "$rc" != "1" ] || [ "$(fsig "$d")" != "$b0" ] || ! printf '%s\n' "$out" | grep -q '^RESULT|.*|FAIL|foreign$' ||
-               ! printf '%s\n' "$out" | grep -q '이 툴이 만든 파일이 아닙니다'; then
+               ! printf '%s\n' "$out" | grep -q '이 툴이 만든 파일이 아닙니다\|이 툴이 만든 파일이 아니고'; then
                 t38=0; ng "A-06 $1 ($s, dry=$dry, rc=$rc)" "$out"
             fi
         done
     done
 }
-foreign "auto.appl" 'echo mine > "$d/root/auto.appl"'
 foreign "mv_appl.sh" 'echo "echo mine" > "$d/root/mv_appl.sh"'
 foreign "표시만 있고 기록이 없는 mv_appl.sh" 'printf "#!/bin/bash\n# LDAP-CHANGE-MV-APPL-V1\n" > "$d/root/mv_appl.sh"'
-foreign "auto.appl 디렉터리" 'mkdir "$d/root/auto.appl"'
-foreign "깨진 심볼릭 링크 auto.appl" 'ln -s /nonexistent "$d/root/auto.appl"'
 foreign "mv_appl.sh 심볼릭 링크" 'printf "x\n" > "$d/root/x.sh"; ln -s x.sh "$d/root/mv_appl.sh"'
-# mv_appl.sh 가 이미 옮긴 뒤(재시작 실패로 스크립트만 남음) 다른 사람이 만든 /root/auto.appl
-foreign "옮긴 뒤에 생긴 auto.appl" 'ROOT="$d" bash "$WORK/n3_move.sh" >/dev/null 2>&1; mv "$d/root/auto.appl" "$d/etc/auto.appl"; echo mine > "$d/root/auto.appl"'
-[ "$t38" = "1" ] && ok "A-06 다른 사람의 파일 7가지 경우 모두 변경 없이 FAIL (이동, 바로 적용, 재시작, dry-run 포함)"
+# 이동 방식은 그 자리에 새 파일을 둬야 하므로, 복사해 둘 수 없는 것(디렉터리, 심볼릭 링크)이면 멈춘다
+foreign "이동 방식, auto.appl 디렉터리" 'mkdir "$d/root/auto.appl"' n3_move
+foreign "이동 방식, 깨진 심볼릭 링크 auto.appl" 'ln -s /nonexistent "$d/root/auto.appl"' n3_move
+
+ignored()   # ignored <이름> <만드는 명령($d 사용)> <스크립트들>
+{
+    local s out rc bad
+    for s in $3; do
+        for dry in 0 1; do
+            d="$WORK/a06"; fresh "$d"; mkdir -p "$d/root"; eval "$2"
+            b0="$(fsig "$d")"
+            out="$(ROOT="$d" DRYRUN=$dry bash "$WORK/$s.sh" 2>&1)"; rc=$?
+            bad=""
+            [ "$rc" = "0" ] || bad="rc"
+            printf '%s\n' "$out" | grep -q '^RESULT|.*|FAIL' && bad="$bad FAIL"
+            printf '%s\n' "$out" | grep -q '이 툴이 만든 파일이 아니라 무시' || bad="$bad 안내없음"
+            if [ "$dry" = "1" ]; then
+                [ "$(fsig "$d")" = "$b0" ] || bad="$bad dry-run에서바뀜"
+            elif [ "$s" = "n3_move" ]; then
+                grep -qx mine "$d"/root/auto.appl.old.* 2>/dev/null || bad="$bad 복사본없음"
+                [ "$(cat "$d/root/auto.appl" 2>/dev/null)" != "mine" ] && [ -f "$d/root/mv_appl.sh" ] || bad="$bad 새대기파일없음"
+            else
+                [ -e "$d/root/auto.appl" ] || [ -L "$d/root/auto.appl" ] || bad="$bad 사라짐"
+                if [ -f "$d/root/auto.appl" ] && [ ! -L "$d/root/auto.appl" ]; then
+                    [ "$(cat "$d/root/auto.appl")" = "mine" ] || bad="$bad 내용바뀜"
+                fi
+                [ -e "$d/root/mv_appl.sh" ] && bad="$bad mv_appl.sh남음"
+            fi
+            [ -z "$bad" ] || { t38=0; ng "A-06 무시 $1 ($s, dry=$dry:$bad)" "$out"; }
+        done
+    done
+}
+ignored "auto.appl" 'echo mine > "$d/root/auto.appl"' "n3_move n3_inplace n3_restart"
+# mv_appl.sh 가 이미 옮긴 뒤(재시작 실패로 스크립트만 남음) 다른 사람이 만든 /root/auto.appl : 우리 mv_appl.sh 는 치우고 그 파일은 둔다
+# (같은 스크립트를 두 번 돌리면 STAMP 가 같으므로, 첫 실행의 백업은 다른 시각 이름으로 바꿔 둔다. 실제 배포는 실행마다 STAMP 가 다름)
+ignored "옮긴 뒤에 생긴 auto.appl" 'ROOT="$d" bash "$WORK/n3_move.sh" >/dev/null 2>&1; for f in "$d"/etc/auto.appl.bak.*; do mv "$f" "$d/etc/auto.appl.bak.20000101000000"; done; mv "$d/root/auto.appl" "$d/etc/auto.appl"; echo mine > "$d/root/auto.appl"' "n3_move n3_inplace n3_restart"
+ignored "auto.appl 디렉터리" 'mkdir "$d/root/auto.appl"' "n3_inplace n3_restart"
+ignored "깨진 심볼릭 링크 auto.appl" 'ln -s /nonexistent "$d/root/auto.appl"' "n3_inplace n3_restart"
+[ "$t38" = "1" ] && ok "A-06 다른 사람의 mv_appl.sh 는 변경 없이 FAIL, 다른 사람의 /root/auto.appl 은 무시하고 진행 (이동은 .old 로 복사, 일반 파일 아니면 이동만 FAIL)"
 
 d="$WORK/a06r"; fresh "$d"; node "$d" "$WORK/n3_inplace.sh" >/dev/null
 mkdir -p "$d/root"; echo mine > "$d/root/auto.appl"; echo 'echo mine' > "$d/root/mv_appl.sh"; echo other > "$d/root/auto_appl_restore.sh"; echo x > "$d/etc/auto.appl.bak"

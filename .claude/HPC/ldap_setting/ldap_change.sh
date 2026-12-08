@@ -568,7 +568,9 @@ help_mv_appl() {
 주의할 점
   - 네트워크 작업(IP 변경과 재부팅)이 끝난 뒤에 실행하십시오. 새 IP 로 재부팅한 뒤에는 대상 파일의 hostname 이 새 IP 로 연결되는지 먼저 확인하십시오.
   - 적용에 실패한 노드에는 mv_appl.sh 가 없을 수 있습니다. 원복 후에는 안내된 -check (auto.appl 위치는 /etc/auto.appl)로 /appl 마운트까지 확인하십시오.
-  - 이 툴이 만들지 않은 /root/auto.appl 이나 /root/mv_appl.sh 가 있으면 그 노드는 아무것도 바꾸지 않고 FAIL 입니다.
+  - 이 툴이 만들지 않은 /root/mv_appl.sh 가 있으면 그 노드는 아무것도 바꾸지 않고 FAIL 입니다.
+  - 이 툴이 만들지 않은 /root/auto.appl 은 무시하고 진행합니다(바로 적용은 그대로 둠, 이동 방식은 /root/auto.appl.old.<시각> 으로 복사해 둔 뒤 새 파일을 둠).
+    이동 방식에서 그 자리가 디렉터리나 심볼릭 링크면 FAIL 입니다.
   - 이동 후 체크에서 /appl 마운트는 보류(노란색)이고 종료 코드는 0 입니다. mv_appl.sh 를 실행한 뒤 다시 체크해야 마운트까지 확인됩니다.
   - scripts/deploy_ldap.sh 는 새 양식, VIP, 이 이동 방식을 지원하지 않습니다. 적용과 체크에는 이 스크립트를 쓰십시오.
 EOF

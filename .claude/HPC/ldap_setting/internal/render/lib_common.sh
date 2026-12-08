@@ -187,12 +187,14 @@ file_sha()   { sha256sum < "$1" 2>/dev/null | awk '{ print $1 }'; }
 #   script  mv_appl.sh 만 있음 (파일은 이미 옮김)
 #   own     기록한 내용 그대로의 대기 파일
 #   edited  이 툴의 대기 파일을 사람이 고침
-#   foreign 이 툴이 만들지 않은 파일이 있음 (PEND_WHY 에 경로)
-PEND=none; PEND_WHY=""; PEND_SHA=""; PEND_STAMP=""
+#   foreign 이 툴이 만들지 않은 /root/mv_appl.sh 가 있음 (PEND_WHY 에 경로)
+# 이 툴이 만들지 않은 /root/auto.appl 은 PEND 에 넣지 않고 PEND_FOREIGN 에만 적어 무시합니다
+# (PEND 는 그 파일이 없는 것처럼 none 또는 script).
+PEND=none; PEND_WHY=""; PEND_SHA=""; PEND_STAMP=""; PEND_FOREIGN=""
 inspect_pending()
 {
     local mv="$ROOT/root/mv_appl.sh" pf="$ROOT/root/auto.appl"
-    PEND=none; PEND_WHY=""; PEND_SHA=""; PEND_STAMP=""
+    PEND=none; PEND_WHY=""; PEND_SHA=""; PEND_STAMP=""; PEND_FOREIGN=""
     if exists "$mv"; then
         if plain_file "$mv" && [ "$(sed -n '2p' "$mv")" = "$MV_MARK" ]; then
             PEND_SHA="$(sed -n "s/^APPL_SHA256='\([0-9a-f]*\)'\$/\1/p" "$mv" | head -n1)"
@@ -206,12 +208,12 @@ inspect_pending()
     fi
     exists "$pf" || return 0
     if [ "$PEND" = "none" ] || ! plain_file "$pf"; then
-        PEND=foreign; PEND_WHY=/root/auto.appl
+        PEND_FOREIGN=/root/auto.appl
     elif [ "$(file_sha "$pf")" = "$PEND_SHA" ]; then
         PEND=own
     elif [ -f "$ROOT/etc/auto.appl" ] && [ "$(file_sha "$ROOT/etc/auto.appl")" = "$PEND_SHA" ]; then
         # 우리 대기 파일은 이미 /etc 에 있으므로, /root 의 파일은 다른 사람이 만든 것입니다.
-        PEND=foreign; PEND_WHY=/root/auto.appl
+        PEND_FOREIGN=/root/auto.appl
     else
         PEND=edited
     fi
