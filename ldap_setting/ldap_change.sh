@@ -854,7 +854,8 @@ fi
 GOSSH="${GOSSH:-gossh}"
 [[ $BASE_OP == preview ]] || command -v "$GOSSH" >/dev/null 2>&1 || pre_fail "gossh 를 찾을 수 없습니다 ($GOSSH). PATH 에 없으면 GOSSH=/usr/local/bin/gossh 처럼 절대경로로 지정하십시오."
 [[ -f $CONF_FILE ]] || pre_fail "설정 파일이 없습니다: $CONF_FILE  (conf/ldap_config.conf.sample 을 복사해 채우십시오)"
-[[ -n $BASE_OP || -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고)"
+# 자산현황은 되돌리기만 시작 전에 확인한다. 실행·체크는 인프라를 고른 뒤 확인해, 수동 입력의 최종 확인(설정 파일 미리보기, i/I)까지는 자산현황과 상관없이 갈 수 있게 한다.
+[[ -n $BASE_OP || $MODE != rollback || -f $ASSETS_FILE ]] || pre_fail "자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고)"
 CHECK_SCRIPT=""
 if [[ $MODE != rollback && -z $BASE_OP ]]; then
 	[[ -n $ldap_check_dir ]] && CHECK_SCRIPT="$ldap_check_dir/ldap_check.sh" || CHECK_SCRIPT="$script_dir/../ldap_check/ldap_check.sh"
@@ -1042,6 +1043,7 @@ chmod 700 "$TMPD"
 STAGE=prepare   # prepare -> dryrun -> apply -> check (apply 부터는 노드가 이미 바뀌었을 수 있음)
 PW=""
 ONCE=0
+MANUAL_SAVED=0   # 수동 입력으로 설정 파일에 새 인프라를 저장했으면 1 (자산현황 오류로 멈출 때 안내)
 ONCE_FLAT=0
 IS_CCC=0
 CCC_NUM=""
@@ -1399,6 +1401,14 @@ ask_site_choice() {
 		warn "[!] 1~${ns} 사이의 번호를 입력하십시오."
 	done
 }
+# 자산현황 문제로 멈출 때 수동 입력한 값이 어떻게 됐는지 알린다.
+assets_stop_note() {
+	if [[ $MANUAL_SAVED -eq 1 ]]; then
+		echo "  수동 입력한 인프라 '${INFRA}' 는 설정 파일에 저장되어 있습니다. assets.txt 를 고친 뒤 다음 실행에서 인프라 목록의 번호로 고르십시오."
+	elif [[ $ONCE -eq 1 ]]; then
+		echo "  이번만 쓰는 수동 입력은 설정 파일에 저장하지 않았습니다. assets.txt 를 고친 뒤 다음 실행에서 같은 값을 다시 입력하십시오."
+	fi
+}
 ask_unknown_sites() {
 	SITE_FILE=""
 	PICKED_SITES_SUMMARY=""
@@ -1411,6 +1421,7 @@ ask_unknown_sites() {
 	if [[ $rc -ne 0 ]]; then
 		[[ -s $out.err ]] && cat "$out.err" >&2
 		err "[X] 자산현황에 없는 서버를 확인하지 못했습니다 (종료 코드 ${rc}). 노드는 바꾸지 않았습니다."
+		assets_stop_note
 		exit 1
 	fi
 	while IFS= read -r line || [[ -n $line ]]; do
@@ -1536,6 +1547,7 @@ manual_input() {
 	if [[ $bad -eq 0 && $rc -eq 0 && $st == saved && ( $kd == full || $kd == ccc ) && $inf =~ ^[A-Za-z0-9_-]+$ && $(readlink -f "$cfg") == "$(readlink -f "$CONF_FILE")" ]]; then
 		cp "$CONF_FILE" "$CONF_RUN" && chmod 600 "$CONF_RUN" || { err "[X] 저장된 설정 파일을 읽을 수 없습니다"; exit 1; }
 		INFRA=$inf
+		MANUAL_SAVED=1
 		if [[ $kd == ccc ]]; then
 			echo "수동 입력한 인프라 '${INFRA}' (CCC) 를 설정 파일에 저장했습니다."
 		else
@@ -1850,6 +1862,11 @@ if is_ccc_infra "$INFRA"; then
 	IS_CCC=1
 	ask_ccc_num
 	log "CCC 번호: ${CCC_NUM} (binddn 계정: ${CCC_ACCT})"
+fi
+if [[ ! -f $ASSETS_FILE ]]; then
+	err "[X] 자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고). 노드는 바꾸지 않았습니다."
+	assets_stop_note
+	exit 1
 fi
 if [[ $ONCE_FLAT -eq 0 ]]; then
 	ask_unknown_sites
