@@ -329,8 +329,9 @@ func helpExamples() map[string][]helpExample {
 			},
 			{
 				args: []string{"./app.conf", "svr1:/root"},
-				note: "-w 를 생략하면 표준 scp 와 같은 단일 호스트 모드로 동작합니다.",
+				note: "-w 를 생략하면 표준 scp 와 같은 단일 호스트 모드로 동작하며 로딩바가 표시됩니다.",
 				run: func() {
+					fmt.Fprintln(os.Stderr, padRight("app.conf", 22)+" "+formatLoadingBar(100, loadingBarWidth)+" 100%  1.2KB/1.2KB  6.4MB/s  00:00")
 					fmt.Fprintln(os.Stdout, colorizeOut(colorGreen, "svr1: 완료 -> /root/app.conf (1.2KB, sha256:9f86d081884c)"))
 				},
 			},
@@ -340,6 +341,7 @@ func helpExamples() map[string][]helpExample {
 				args: []string{"./app.conf", "svr1:/root"},
 				note: "표준 scp 와 동일한 단일 호스트 문법 (기존 디렉토리 /root 지정 시 /root/app.conf 로 배치).",
 				run: func() {
+					fmt.Fprintln(os.Stderr, padRight("app.conf", 22)+" "+formatLoadingBar(100, loadingBarWidth)+" 100%  1.2KB/1.2KB  6.4MB/s  00:00")
 					fmt.Fprintln(os.Stdout, colorizeOut(colorGreen, "svr1: 완료 -> /root/app.conf (1.2KB, sha256:9f86d081884c)"))
 				},
 			},
@@ -347,6 +349,7 @@ func helpExamples() map[string][]helpExample {
 				args: []string{"-P", "2222", "-r", "./pkg_dir", "admin@192.168.0.60:/opt/"},
 				note: "포트(-P), 디렉토리(-r), 계정(user@)을 함께 지정한 단일 모드 예시입니다.",
 				run: func() {
+					fmt.Fprintln(os.Stderr, padRight("pkg_dir/", 22)+" "+formatLoadingBar(100, loadingBarWidth)+" 100%  12.40MB/12.40MB  48.20MB/s  00:00")
 					fmt.Fprintln(os.Stdout, colorizeOut(colorGreen, "192.168.0.60: 완료 -> /opt/pkg_dir (파일 4개, 12.40MB)"))
 				},
 			},
