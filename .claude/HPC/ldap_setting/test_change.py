@@ -841,7 +841,7 @@ infra.old1.site.MR.mountpoint = /appl_mr
 
 @test
 def preflight_files():
-    """엔진 선택(OS 에 맞는 _os6/_os8 -> bin/ldap-config-engine -> 오류, LDAPC_ENGINE), 필요한 파일(엔진, gossh, 설정, 자산현황, 체크 스크립트)을 질문 전에 모두 확인"""
+    """엔진 선택(OS 에 맞는 _os6/_os8 -> bin/ldap-config-engine -> 오류, LDAPC_ENGINE), 필요한 파일(엔진, gossh, 설정, 자산현황, 체크 스크립트)을 질문 전에 모두 확인 (자산현황은 되돌리기만)"""
     major = 8
     try:
         m = re.search(r'VERSION_ID="?(\d+)', rd('/etc/os-release'))
@@ -855,9 +855,12 @@ def preflight_files():
     sc = os.path.join(iso, 'ldap_change.sh'); shutil.copy(os.path.join(L, 'ldap_change.sh'), sc); os.chmod(sc, 0o755)
     e0 = {'LDAPC_ENGINE': None, 'GOSSH': '/nonexistent/gossh'}
     rc, o = run_plain([sc], e=e0)
-    need = ['엔진을 찾을 수 없습니다', 'gossh 를 찾을 수 없습니다', '설정 파일이 없습니다', '자산현황 파일이 없습니다', '체크 스크립트를 찾을 수 없습니다']
+    need = ['엔진을 찾을 수 없습니다', 'gossh 를 찾을 수 없습니다', '설정 파일이 없습니다', '체크 스크립트를 찾을 수 없습니다']
     miss = [n for n in need if n not in o]
     check(rc == 1 and not miss and '선택' not in o.replace('선택해', '') and not os.path.exists(iso + '/LOG'), '필요한 파일이 없으면 질문 전에 모두 한꺼번에 알리고 종료 코드 1 (LOG 도 만들지 않음)', 'rc=%s miss=%s\n%s' % (rc, miss, o))
+    check('자산현황 파일이 없습니다' not in o, '실행·체크는 자산현황 파일을 시작 전에 보지 않음 (인프라를 고른 뒤 확인, 수동 입력의 최종 확인까지는 감)', o)
+    rc, o = run_plain([sc, '-rollback'], e=e0)
+    check(rc == 1 and '자산현황 파일이 없습니다' in o and not os.path.exists(iso + '/LOG'), '되돌리기는 자산현황 파일이 없으면 질문 전에 알리고 종료 코드 1', 'rc=%s\n%s' % (rc, o))
     # 맞는 OS 의 엔진이 없고 다른 OS 것만 있으면 쓰지 않는다
     shutil.copy(ENGINE_SRC, iso + '/bin/ldap-config-engine_' + other); os.chmod(iso + '/bin/ldap-config-engine_' + other, 0o755)
     rc, o = run_plain([sc], e=e0)
@@ -954,6 +957,35 @@ def manual_save_then_apply():
         setdf(h, 'man-%s:/appl_%s' % (sname, sname))
     s = ldap(name='manual_menu'); s.expect('  1) man1'); s.expect(Q_INFRA); s.send('1'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('N'); rc = s.finish()
     check(rc == 0, 'U-02 저장된 인프라는 다음 실행의 메뉴에서 바로 고를 수 있음')
+
+@test
+def manual_assets_broken():
+    """수동 입력(설정 추가)은 assets.txt 가 잘못됐거나 없어도 최종 확인(설정 파일 미리보기, i/I)까지 가고, 저장한 뒤 자산현황 오류로 멈춤(노드는 그대로)"""
+    apath = os.path.join(L, 'conf', 'assets.txt')
+    conf = os.path.join(L, 'conf', 'ldap_config.conf')
+    for case, content in (('한 칸짜리 줄', u'svr001\tMR\nbadline\n'), ('파일 없음', None)):
+        reset_fixtures(infra='man1')
+        targets(['svr001'])
+        wr(conf, CONF_NOORDER, 0o600)
+        if content is None:
+            os.remove(apath)
+        else:
+            wr(apath, content)
+        before = fxsig(['svr001'])
+        s = ldap(name='manual_assets_' + ('none' if content is None else 'bad'))
+        manual_choice(s)
+        tui_to_review(s.t, u'svcman', FAKE_BINDPW)
+        s.t.wait(u'I 모두 불러오기')
+        s.t.send(u'y'); s.t.wait(u'> 인프라 이름'); s.t.send(u'man1'); s.t.wait(u'[man1'); s.t.send(ENTER)
+        s.expect("수동 입력한 인프라 'man1' 를 설정 파일에 저장했습니다")
+        rc = s.finish(); p = s.plain()
+        got = rd(conf)
+        check(rc != 0 and 'infra.man1.uri1' in got and '자산현황' in p and '다음 실행' in p,
+              'assets.txt %s: 최종 확인 미리보기(i/I)까지 가고 저장한 뒤 자산현황 오류로 멈춤, 저장한 인프라는 설정 파일에 남음' % case,
+              'rc=%s\n%s' % (rc, p[-1500:]))
+        check(fxsig(['svr001']) == before and gossh_calls() == [],
+              'assets.txt %s: 노드는 바꾸지 않음' % case, gossh_calls())
+    wr(apath, ASSETS)
 
 @test
 def manual_once():
