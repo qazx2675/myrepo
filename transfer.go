@@ -243,6 +243,40 @@ func (e *sourceEntry) openReader() (io.ReadCloser, error) {
 	return os.Open(e.localPath)
 }
 
+func (m *sourceManifest) displayLabel(topSingleDirName string) string {
+	if m.isSingleFile {
+		return m.singleName
+	}
+	if m.topCount == 1 && m.hasDir && topSingleDirName != "" {
+		return topSingleDirName + "/"
+	}
+	return fmt.Sprintf("%d개 파일", len(m.files))
+}
+
+type countingReader struct {
+	r       io.ReadCloser
+	onBytes func(int64)
+}
+
+func wrapCountingReader(r io.ReadCloser, onBytes func(int64)) io.ReadCloser {
+	if onBytes == nil {
+		return r
+	}
+	return &countingReader{r: r, onBytes: onBytes}
+}
+
+func (cr *countingReader) Read(p []byte) (int, error) {
+	n, err := cr.r.Read(p)
+	if n > 0 && cr.onBytes != nil {
+		cr.onBytes(int64(n))
+	}
+	return n, err
+}
+
+func (cr *countingReader) Close() error {
+	return cr.r.Close()
+}
+
 // shellQuote는 임의 문자열을 POSIX sh 단일 인용 문자열로 안전하게 감싼다.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -660,7 +694,7 @@ goscp_sha256() {
 `
 
 // transferSingleFile은 단일 파일을 임시파일로 스트리밍 수신 → 검증 → .bak 백업 → 원자적 교체 → 최종 3중 검증한다.
-func transferSingleFile(ctx context.Context, client *ssh.Client, entry *sourceEntry, finalPath string, noBak bool) (string, error) {
+func transferSingleFile(ctx context.Context, client *ssh.Client, entry *sourceEntry, finalPath string, noBak bool, onBytes func(int64)) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf("전송 세션 생성 실패: %w", err)
@@ -720,7 +754,7 @@ echo "GOSCP_OK:$DST|$FSZ|$FSHA|$BAK"
 		return "", err
 	}
 	defer reader.Close()
-	sess.Stdin = reader
+	sess.Stdin = wrapCountingReader(reader, onBytes)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	sess.Stdout = &stdoutBuf
@@ -755,7 +789,7 @@ echo "GOSCP_OK:$DST|$FSZ|$FSHA|$BAK"
 }
 
 // transferMultiTar는 다중 파일 또는 -r 디렉토리를 tar 스트림으로 스테이징 후 개별 .bak/원자적 이동/전체 3중 검증한다.
-func transferMultiTar(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool) (string, error) {
+func transferMultiTar(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool, onBytes func(int64)) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf("전송 세션 생성 실패: %w", err)
@@ -865,8 +899,9 @@ echo "GOSCP_OK:$DEST_ROOT|$FILE_CNT|$BAK_CNT"
 				pw.CloseWithError(err)
 				return
 			}
-			_, copyErr := io.Copy(tw, r)
-			r.Close()
+			cr := wrapCountingReader(r, onBytes)
+			_, copyErr := io.Copy(tw, cr)
+			cr.Close()
 			if copyErr != nil {
 				pw.CloseWithError(copyErr)
 				return
@@ -914,7 +949,7 @@ echo "GOSCP_OK:$DEST_ROOT|$FILE_CNT|$BAK_CNT"
 }
 
 // transferMultiFallback는 원격에 tar가 없을 때 단일 파일 세션을 순차로 열어 전송·검증한다.
-func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool) (string, error) {
+func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool, onBytes func(int64)) (string, error) {
 	// 먼저 필요한 하위 디렉토리 생성
 	var dirs []string
 	seen := map[string]bool{}
@@ -947,7 +982,7 @@ func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceMan
 
 	for _, f := range m.files {
 		dst := path.Join(destRoot, f.relPath)
-		if _, err := transferSingleFile(ctx, client, f, dst, noBak); err != nil {
+		if _, err := transferSingleFile(ctx, client, f, dst, noBak, onBytes); err != nil {
 			return "", err
 		}
 	}
@@ -962,7 +997,7 @@ func shortHex(h string) string {
 }
 
 // transferToHost는 단일 호스트에 대해 접속 → (-pm 점검) → preflight → 전송 → 3중 검증을 수행한다.
-func transferToHost(host string, m *sourceManifest, topSingleDirName string, remoteDest string, opts transferOpts, dnsSem chan struct{}) hostResult {
+func transferToHost(host string, m *sourceManifest, topSingleDirName string, remoteDest string, opts transferOpts, dnsSem chan struct{}, onBytes func(int64)) hostResult {
 	ctl := registerHost(host)
 	defer unregisterHost(host, ctl)
 
@@ -1018,11 +1053,11 @@ func transferToHost(host string, m *sourceManifest, topSingleDirName string, rem
 
 	var okMsg string
 	if m.isSingleFile {
-		okMsg, err = transferSingleFile(ctl.ctx, client, m.files[0], pre.finalPath, opts.noBak)
+		okMsg, err = transferSingleFile(ctl.ctx, client, m.files[0], pre.finalPath, opts.noBak, onBytes)
 	} else if pre.hasTar {
-		okMsg, err = transferMultiTar(ctl.ctx, client, m, pre.finalPath, opts.noBak)
+		okMsg, err = transferMultiTar(ctl.ctx, client, m, pre.finalPath, opts.noBak, onBytes)
 	} else {
-		okMsg, err = transferMultiFallback(ctl.ctx, client, m, pre.finalPath, opts.noBak)
+		okMsg, err = transferMultiFallback(ctl.ctx, client, m, pre.finalPath, opts.noBak, onBytes)
 	}
 	if err != nil {
 		if ctl.wasCanceled() {
@@ -1044,62 +1079,29 @@ func transferToHost(host string, m *sourceManifest, topSingleDirName string, rem
 	}
 }
 
+// runSingleTransfer는 단일 scp 모드에서 scp 스타일 로딩바를 표시하며 전송을 수행한다.
+func runSingleTransfer(host string, m *sourceManifest, topSingleDirName, remoteDest string, opts transferOpts, dnsSem chan struct{}, showProgress bool) hostResult {
+	pt := newProgressTracker(1, m.totalBytes, m.displayLabel(topSingleDirName), true)
+	stopProgress := startProgressLoop(pt, showProgress, false)
+
+	res := transferToHost(host, m, topSingleDirName, remoteDest, opts, dnsSem, func(n int64) {
+		pt.addBytes(0, n)
+	})
+	pt.markDone(0)
+
+	// 성공일 때만 100% 로딩바를 완성해 남기고, 인증/디렉토리 질문 또는 실패 시에는 깔끔하게 지운다.
+	stopProgress(res.outcome != outcomeOK)
+	return res
+}
+
 // runBatchTransfer는 호스트 목록에 대해 지정된 동시성으로 병렬 전송을 수행한다.
 func runBatchTransfer(hosts []string, m *sourceManifest, topSingleDirName, remoteDest string, opts transferOpts, concurrency int, dnsSem chan struct{}, showProgress bool, monitor bool, completed *int64) []hostResult {
 	results := make([]hostResult, len(hosts))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, concurrency)
 
-	var progressWG sync.WaitGroup
-	progressStop := make(chan struct{})
-	total := int64(len(hosts))
-	progressEnabled := showProgress && stderrTTY
-	if progressEnabled {
-		monitorStart = time.Now()
-		startTerminalGuard()
-		printProgress := func() {
-			c := atomic.LoadInt64(completed)
-			text := progressLabel(c, total)
-			outMu.Lock()
-			progressText = text
-			if listActive {
-				renderHangListLocked()
-			} else {
-				drawProgressLocked(false)
-			}
-			outMu.Unlock()
-		}
-		outMu.Lock()
-		progressOn = true
-		cursorHidden = true
-		fmt.Fprint(os.Stderr, "\033[?25l")
-		outMu.Unlock()
-		printProgress()
-		if monitor {
-			startMonitorKeys()
-		}
-		progressWG.Add(1)
-		go func() {
-			defer progressWG.Done()
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					printProgress()
-				case <-progressStop:
-					leaveListIfActive()
-					printProgress()
-					outMu.Lock()
-					progressOn = false
-					fmt.Fprintln(os.Stderr)
-					outMu.Unlock()
-					restoreTerminal()
-					return
-				}
-			}
-		}()
-	}
+	pt := newProgressTracker(len(hosts), m.totalBytes, m.displayLabel(topSingleDirName), false)
+	stopProgress := startProgressLoop(pt, showProgress, monitor)
 
 	for i, h := range hosts {
 		wg.Add(1)
@@ -1110,17 +1112,25 @@ func runBatchTransfer(hosts []string, m *sourceManifest, topSingleDirName, remot
 			case sem <- struct{}{}:
 			case <-abortCh:
 				atomic.AddInt64(&notRunCount, 1)
+				pt.markDone(idx)
 				results[idx] = hostResult{host: host, outcome: outcomeCanceled, message: "전체 중단으로 미실행"}
 				return
 			}
 			defer func() { <-sem }()
 			if atomic.LoadInt32(&aborted) == 1 {
 				atomic.AddInt64(&notRunCount, 1)
+				pt.markDone(idx)
 				results[idx] = hostResult{host: host, outcome: outcomeCanceled, message: "전체 중단으로 미실행"}
 				return
 			}
-			res := transferToHost(host, m, topSingleDirName, remoteDest, opts, dnsSem)
+			res := transferToHost(host, m, topSingleDirName, remoteDest, opts, dnsSem, func(n int64) {
+				pt.addBytes(idx, n)
+			})
 			results[idx] = res
+			pt.markDone(idx)
+			if showProgress && stderrTTY {
+				setProgressText(pt.formatLine())
+			}
 
 			switch res.outcome {
 			case outcomeOK:
@@ -1140,9 +1150,6 @@ func runBatchTransfer(hosts []string, m *sourceManifest, topSingleDirName, remot
 	}
 
 	wg.Wait()
-	if progressEnabled {
-		close(progressStop)
-		progressWG.Wait()
-	}
+	stopProgress(false)
 	return results
 }

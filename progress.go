@@ -507,17 +507,294 @@ func startInterruptHandler() {
 	})
 }
 
+var termGuardOnce sync.Once
+
 func startTerminalGuard() {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGTERM, syscall.SIGHUP)
-	go func() {
-		s := <-ch
-		restoreTerminal()
-		if s == syscall.SIGHUP {
-			os.Exit(129)
+	termGuardOnce.Do(func() {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGTERM, syscall.SIGHUP)
+		go func() {
+			s := <-ch
+			restoreTerminal()
+			if s == syscall.SIGHUP {
+				os.Exit(129)
+			}
+			os.Exit(143)
+		}()
+	})
+}
+
+const (
+	loadingBarWidth   = 20
+	progressTickDelay = 150 * time.Millisecond
+)
+
+// formatLoadingBar는 진행률(0~100)을 터미널 폭 오차가 없는 고정 1컬럼 ASCII 로딩바로 그린다.
+func formatLoadingBar(pct int64, width int) string {
+	if width <= 0 {
+		width = loadingBarWidth
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	filled := int(pct * int64(width) / 100)
+	if pct > 0 && filled == 0 {
+		filled = 1
+	}
+	if filled >= width {
+		return "[" + strings.Repeat("=", width) + "]"
+	}
+	if filled == 0 {
+		return "[" + strings.Repeat(" ", width) + "]"
+	}
+	return "[" + strings.Repeat("=", filled-1) + ">" + strings.Repeat(" ", width-filled) + "]"
+}
+
+func truncateDisplay(s string, maxCols int) string {
+	if maxCols <= 3 || displayWidth(s) <= maxCols {
+		return s
+	}
+	limit := maxCols - 3
+	w := 0
+	for i, r := range s {
+		rw := 1
+		if isWideRune(r) {
+			rw = 2
 		}
-		os.Exit(143)
+		if w+rw > limit {
+			return s[:i] + "..."
+		}
+		w += rw
+	}
+	return s
+}
+
+func formatClock(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	totalSec := int64(d.Round(time.Second) / time.Second)
+	h := totalSec / 3600
+	m := (totalSec % 3600) / 60
+	s := totalSec % 60
+	if h > 0 {
+		return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%02d:%02d", m, s)
+}
+
+func formatRate(bytesPerSec float64) string {
+	if bytesPerSec <= 0 {
+		return "--.-B/s"
+	}
+	return formatBytes(int64(bytesPerSec)) + "/s"
+}
+
+// progressTracker는 호스트 완료 수와 전송 중인 바이트를 합산해 scp 스타일 로딩바를 만든다.
+type progressTracker struct {
+	totalHosts   int
+	perHostBytes int64
+	label        string
+	singleMode   bool
+	startTime    time.Time
+
+	sent        []int64
+	done        []int32
+	doneCount   int64
+	totalSent   int64
+	firstSendNs int64
+}
+
+func newProgressTracker(totalHosts int, perHostBytes int64, label string, singleMode bool) *progressTracker {
+	return &progressTracker{
+		totalHosts:   totalHosts,
+		perHostBytes: perHostBytes,
+		label:        label,
+		singleMode:   singleMode,
+		startTime:    time.Now(),
+		sent:         make([]int64, totalHosts),
+		done:         make([]int32, totalHosts),
+	}
+}
+
+func (pt *progressTracker) addBytes(hostIdx int, n int64) {
+	if pt == nil || n <= 0 || hostIdx < 0 || hostIdx >= len(pt.sent) {
+		return
+	}
+	atomic.AddInt64(&pt.sent[hostIdx], n)
+	atomic.AddInt64(&pt.totalSent, n)
+	if atomic.LoadInt64(&pt.firstSendNs) == 0 {
+		atomic.CompareAndSwapInt64(&pt.firstSendNs, 0, time.Now().UnixNano())
+	}
+}
+
+func (pt *progressTracker) markDone(hostIdx int) {
+	if pt == nil || hostIdx < 0 || hostIdx >= len(pt.done) {
+		return
+	}
+	if atomic.CompareAndSwapInt32(&pt.done[hostIdx], 0, 1) {
+		atomic.AddInt64(&pt.doneCount, 1)
+	}
+}
+
+func (pt *progressTracker) snapshot() (pct int64, doneCnt int64, sentBytes int64, totalExpected int64, rate float64, etaStr string) {
+	doneCnt = atomic.LoadInt64(&pt.doneCount)
+	sentBytes = atomic.LoadInt64(&pt.totalSent)
+	totalExpected = int64(pt.totalHosts) * pt.perHostBytes
+
+	if pt.totalHosts <= 0 || doneCnt >= int64(pt.totalHosts) {
+		pct = 100
+	} else {
+		progressSum := float64(doneCnt)
+		if pt.perHostBytes > 0 {
+			for i := 0; i < pt.totalHosts; i++ {
+				if atomic.LoadInt32(&pt.done[i]) != 0 {
+					continue
+				}
+				s := atomic.LoadInt64(&pt.sent[i])
+				if s <= 0 {
+					continue
+				}
+				frac := float64(s) / float64(pt.perHostBytes)
+				if frac > 0.95 {
+					frac = 0.95
+				}
+				progressSum += frac
+			}
+		}
+		pct = int64(progressSum * 100.0 / float64(pt.totalHosts))
+		if pct >= 100 {
+			pct = 99
+		}
+	}
+
+	if firstNs := atomic.LoadInt64(&pt.firstSendNs); firstNs > 0 && sentBytes > 0 {
+		txElapsed := time.Since(time.Unix(0, firstNs))
+		if txElapsed >= 150*time.Millisecond || doneCnt >= int64(pt.totalHosts) {
+			if txElapsed < 10*time.Millisecond {
+				txElapsed = 10 * time.Millisecond
+			}
+			rate = float64(sentBytes) / txElapsed.Seconds()
+		}
+	}
+
+	if doneCnt >= int64(pt.totalHosts) {
+		etaStr = formatClock(time.Since(pt.startTime))
+	} else if rate > 0 && totalExpected > sentBytes {
+		etaDur := time.Duration(float64(totalExpected-sentBytes) / rate * float64(time.Second))
+		etaStr = formatClock(etaDur) + " ETA"
+	} else {
+		etaStr = "--:-- ETA"
+	}
+	return
+}
+
+func (pt *progressTracker) formatLine() string {
+	pct, doneCnt, sentBytes, totalExpected, rate, etaStr := pt.snapshot()
+	bar := formatLoadingBar(pct, loadingBarWidth)
+
+	var line string
+	if pt.singleMode {
+		name := padRight(truncateDisplay(pt.label, 22), 22)
+		if totalExpected > 0 {
+			line = fmt.Sprintf("%s %s %3d%%  %s/%s  %s  %s",
+				name, bar, pct, formatBytes(sentBytes), formatBytes(totalExpected), formatRate(rate), etaStr)
+		} else {
+			line = fmt.Sprintf("%s %s %3d%%  0B/0B  %s", name, bar, pct, etaStr)
+		}
+	} else {
+		if totalExpected > 0 {
+			line = fmt.Sprintf("%s %3d%%  %d/%d대  %s/%s  %s  %s",
+				bar, pct, doneCnt, pt.totalHosts, formatBytes(sentBytes), formatBytes(totalExpected), formatRate(rate), etaStr)
+		} else {
+			line = fmt.Sprintf("%s %3d%%  %d/%d대  %s",
+				bar, pct, doneCnt, pt.totalHosts, etaStr)
+		}
+		if monitorOn {
+			line += fmt.Sprintf("  [Enter: 행리스트 - %d초+ %d대]", int(hangThreshold.Seconds()), countHangRunning())
+		}
+	}
+	return line
+}
+
+func setProgressText(text string) {
+	outMu.Lock()
+	progressText = text
+	outMu.Unlock()
+}
+
+func startProgressLoop(pt *progressTracker, showProgress bool, monitor bool) func(clearLine bool) {
+	if !showProgress || !stderrTTY {
+		return func(bool) {}
+	}
+	monitorStart = pt.startTime
+	startTerminalGuard()
+
+	printProgress := func(force bool) {
+		text := pt.formatLine()
+		outMu.Lock()
+		progressText = text
+		if listActive {
+			renderHangListLocked()
+		} else {
+			drawProgressLocked(force)
+		}
+		outMu.Unlock()
+	}
+
+	outMu.Lock()
+	progressOn = true
+	cursorHidden = true
+	fmt.Fprint(os.Stderr, "\033[?25l")
+	outMu.Unlock()
+	printProgress(true)
+	if monitor {
+		startMonitorKeys()
+	}
+
+	var progressWG sync.WaitGroup
+	progressStop := make(chan bool, 1)
+	progressWG.Add(1)
+	go func() {
+		defer progressWG.Done()
+		ticker := time.NewTicker(progressTickDelay)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				printProgress(false)
+			case clearLine := <-progressStop:
+				leaveListIfActive()
+				if clearLine {
+					outMu.Lock()
+					progressOn = false
+					progressDrawn = ""
+					fmt.Fprint(os.Stderr, "\r\033[K")
+					outMu.Unlock()
+				} else {
+					printProgress(true)
+					outMu.Lock()
+					progressOn = false
+					progressDrawn = ""
+					fmt.Fprintln(os.Stderr)
+					outMu.Unlock()
+				}
+				restoreTerminal()
+				return
+			}
+		}
 	}()
+
+	var stopOnce sync.Once
+	return func(clearLine bool) {
+		stopOnce.Do(func() {
+			progressStop <- clearLine
+			progressWG.Wait()
+		})
+	}
 }
 
 func progressLabel(c, total int64) string {
@@ -525,7 +802,7 @@ func progressLabel(c, total int64) string {
 	if total > 0 {
 		pct = c * 100 / total
 	}
-	text := fmt.Sprintf("진행: %d/%d (%d%%)", c, total, pct)
+	text := fmt.Sprintf("%s %3d%%  %d/%d대", formatLoadingBar(pct, loadingBarWidth), pct, c, total)
 	if monitorOn {
 		text += fmt.Sprintf("  [Enter: 행리스트보기 - %d초 이상 실행 중 %d대]", int(hangThreshold.Seconds()), countHangRunning())
 	}

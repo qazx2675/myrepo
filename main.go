@@ -357,14 +357,14 @@ func runCLI(argv []string) int {
 			dangerConfirm: *dangerConfirm,
 		}
 
-		res := transferToHost(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem)
+		res := runSingleTransfer(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem, !*scriptMode)
 
 		// 키 인증 실패 시 표준 scp 처럼 비밀번호 1회 물어봐 재시도
 		if res.outcome == outcomeAuthFail && pwVal == "" && !*scriptMode {
 			pw, perr := promptPassword(fmt.Sprintf("%s@%s's password: ", effectiveUser, singleTarget.Host))
 			if perr == nil && pw != "" {
 				opts.authMethods = getPasswordOnlyAuthMethods(pw)
-				res = transferToHost(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem)
+				res = runSingleTransfer(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem, !*scriptMode)
 			}
 		}
 
@@ -373,7 +373,7 @@ func runCLI(argv []string) int {
 			ans := strings.ToLower(promptLine(fmt.Sprintf("원격 디렉토리(%s)가 없습니다. 생성(mkdir -p)하고 전송하시겠습니까? (y/N): ", res.missingDir)))
 			if ans == "y" || ans == "yes" {
 				opts.allowMkdir = true
-				res = transferToHost(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem)
+				res = runSingleTransfer(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem, !*scriptMode)
 			}
 		}
 
@@ -513,7 +513,7 @@ func runCLI(argv []string) int {
 					pwConc = 50
 				}
 				var pwCompleted int64
-				pwRes := runBatchTransfer(authFailHosts, manifest, topSingleDirName, remoteDest, pwOpts, pwConc, dnsSem, false, false, &pwCompleted)
+				pwRes := runBatchTransfer(authFailHosts, manifest, topSingleDirName, remoteDest, pwOpts, pwConc, dnsSem, !*scriptMode, false, &pwCompleted)
 				for _, rr := range pwRes {
 					resultMap[rr.host] = rr
 				}
@@ -553,7 +553,7 @@ func runCLI(argv []string) int {
 					mkConc = 50
 				}
 				var mkCompleted int64
-				mkRes := runBatchTransfer(missingHosts, manifest, topSingleDirName, remoteDest, mkOpts, mkConc, dnsSem, false, false, &mkCompleted)
+				mkRes := runBatchTransfer(missingHosts, manifest, topSingleDirName, remoteDest, mkOpts, mkConc, dnsSem, !*scriptMode, false, &mkCompleted)
 				for _, rr := range mkRes {
 					resultMap[rr.host] = rr
 				}

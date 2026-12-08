@@ -726,3 +726,94 @@ func TestSafetyGuards(t *testing.T) {
 		t.Errorf("parseRemoteTarget scp:// 실패: %+v ok=%v", rt, ok)
 	}
 }
+
+func TestLoadingBarAndByteProgress(t *testing.T) {
+	// 1) 로딩바 렌더링 검증
+	if got := formatLoadingBar(0, 20); got != "[                    ]" {
+		t.Errorf("0%% bar = %q", got)
+	}
+	if got := formatLoadingBar(2, 20); got != "[>                   ]" {
+		t.Errorf("2%% bar = %q", got)
+	}
+	if got := formatLoadingBar(50, 20); got != "[=========>          ]" {
+		t.Errorf("50%% bar = %q", got)
+	}
+	if got := formatLoadingBar(100, 20); got != "[====================]" {
+		t.Errorf("100%% bar = %q", got)
+	}
+
+	// 2) 단일 모드 바이트 스트리밍 기반 진행률 계산 (전송 중 0% -> 중간% -> 95% cap -> 완료 100%)
+	ptSingle := newProgressTracker(1, 1000, "bigfile.bin", true)
+	pct0, _, sent0, total0, _, _ := ptSingle.snapshot()
+	if pct0 != 0 || sent0 != 0 || total0 != 1000 {
+		t.Fatalf("초기 상태 오류: pct=%d sent=%d total=%d", pct0, sent0, total0)
+	}
+	ptSingle.addBytes(0, 500)
+	pctMid, _, sentMid, _, _, _ := ptSingle.snapshot()
+	if pctMid != 50 || sentMid != 500 {
+		t.Fatalf("500B 전송 후 상태 오류: pct=%d sent=%d", pctMid, sentMid)
+	}
+	lineMid := ptSingle.formatLine()
+	if !strings.Contains(lineMid, "bigfile.bin") || !strings.Contains(lineMid, "[=========>          ]") || !strings.Contains(lineMid, "50%") {
+		t.Fatalf("단일 로딩바 출력 형식 오류: %q", lineMid)
+	}
+	ptSingle.addBytes(0, 500)
+	pctCap, _, _, _, _, _ := ptSingle.snapshot()
+	if pctCap != 95 {
+		t.Fatalf("검증 대기 중 상한(95%%) 오류: pct=%d", pctCap)
+	}
+	ptSingle.markDone(0)
+	pctDone, doneCnt, _, _, _, _ := ptSingle.snapshot()
+	if pctDone != 100 || doneCnt != 1 {
+		t.Fatalf("완료 후 상태 오류: pct=%d done=%d", pctDone, doneCnt)
+	}
+
+	// 3) 병렬 모드 다수 호스트 합산 진행률 + 실제 SSH 전송 시 onBytes 호출 검증
+	ptPar := newProgressTracker(2, 1000, "pkg.tar", false)
+	ptPar.addBytes(0, 1000)
+	ptPar.markDone(0)
+	ptPar.addBytes(1, 500)
+	pctPar, donePar, sentPar, totalPar, _, _ := ptPar.snapshot()
+	// host0 = 1.0, host1 = 0.5 -> (1.5 / 2) * 100 = 75%
+	if pctPar != 75 || donePar != 1 || sentPar != 1500 || totalPar != 2000 {
+		t.Fatalf("병렬 진행률 계산 오류: pct=%d done=%d sent=%d total=%d", pctPar, donePar, sentPar, totalPar)
+	}
+	linePar := ptPar.formatLine()
+	if !strings.Contains(linePar, "1/2대") || !strings.Contains(linePar, "75%") {
+		t.Fatalf("병렬 로딩바 출력 형식 오류: %q", linePar)
+	}
+
+	// 4) 실제 로컬 루프백 SSH 전송 중 countingReader 가 전체 바이트를 정확히 보고하는지 검증
+	privPEM, signer := generateTestKeyPair(t)
+	tmp := t.TempDir()
+	keyPath := writeTempFile(t, tmp, "id_ed25519", privPEM)
+	payload := bytes.Repeat([]byte("A"), 256*1024) // 256KB
+	src := writeTempFile(t, tmp, "stream.bin", payload)
+
+	n := startMockNode(t, signer.PublicKey(), "")
+	_ = os.MkdirAll(n.mapPath("/tmp"), 0755)
+	auth, err := getAuthMethods(keyPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := prepareSources([]string{src}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var streamed int64
+	res := transferToHost(n.addr, m, "", "/tmp/stream.bin", transferOpts{
+		user:        "root",
+		port:        "22",
+		timeout:     5e9,
+		authMethods: auth,
+	}, make(chan struct{}, 4), func(delta int64) {
+		streamed += delta
+	})
+	if res.outcome != outcomeOK {
+		t.Fatalf("스트리밍 전송 실패: %s", res.message)
+	}
+	if streamed != int64(len(payload)) {
+		t.Fatalf("전송 바이트 콜백 합계 불일치: got=%d want=%d", streamed, len(payload))
+	}
+}
+
