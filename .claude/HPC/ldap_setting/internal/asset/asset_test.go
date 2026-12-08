@@ -44,16 +44,32 @@ func TestSpaceOrTabSeparated(t *testing.T) {
 	}
 }
 
-// 칸이 두 개가 아니면 오류이고, 공백과 탭을 눈에 보이게 표시해야 합니다.
+// 칸이 하나뿐이면 오류이고, 공백과 탭을 눈에 보이게 표시해야 합니다.
 func TestWrongColumnCountRejected(t *testing.T) {
-	for _, body := range []string{"svr001\n", "svr001 a1 extra\n"} {
+	for _, body := range []string{"svr001\n", " \tsvr001\n"} {
 		if _, err := Load(write(t, body)); err == nil {
 			t.Fatalf("칸 수가 틀렸는데 통과했습니다: %q", body)
 		}
 	}
-	_, err := Load(write(t, "svr001 a1\tx\n"))
-	if err == nil || !strings.Contains(err.Error(), "svr001·a1→x") {
+	_, err := Load(write(t, " \tsvr001\n"))
+	if err == nil || !strings.Contains(err.Error(), "·→svr001") {
 		t.Fatalf("공백과 탭을 눈에 보이게 표시하지 않았습니다: %v", err)
+	}
+}
+
+// 셋째 칸부터는 설명·비고라 무시합니다(탭·공백 섞여도, 칸이 많아도).
+func TestExtraColumnsIgnored(t *testing.T) {
+	body := "svr001\ta1\t2층 랙 3\nsvr002 a2 비고 메모 여러 칸\nsvr003  a3\n"
+	e, err := Load(write(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e) != 3 || e[0].Site != "a1" || e[1].Site != "a2" || e[2].Site != "a3" {
+		t.Fatalf("셋째 칸을 무시하지 않았습니다: %+v", e)
+	}
+	s, err := LoadSiteFile(write(t, "zz1 MR 설명\nzz1\tMR\n"))
+	if err != nil || len(s) != 1 || s[0].Site != "MR" {
+		t.Fatalf("LoadSiteFile 이 셋째 칸을 무시하지 않았습니다: %+v %v", s, err)
 	}
 }
 
@@ -214,7 +230,6 @@ func TestLoadSiteFileErrors(t *testing.T) {
 		line int
 	}{
 		"칸 하나":          {"zz1\n", 1},
-		"칸 세 개":         {"zz1 MR extra\n", 1},
 		"같은 호스트 다른 사이트": {"zz1 MR\nzz2 HPC\nzz1 DSR-B\n", 3},
 	} {
 		p := write(t, tc.text)

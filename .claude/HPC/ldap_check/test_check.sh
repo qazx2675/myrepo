@@ -459,7 +459,7 @@ sed \
     ldap_config.conf.sample > "$CCC_CONF"
 
 CCC_ASSETS="$WORK/ccc_assets.txt"
-printf '# CCC 테스트 자산현황 (탭/공백 혼용)\nccc-node01\tDSR-B\nccc-node02   MR\n' > "$CCC_ASSETS"
+printf '# CCC 테스트 자산현황 (탭/공백 혼용)\nccc-node01\tDSR-B\nccc-node02   MR   비고 설명\n' > "$CCC_ASSETS"
 
 mkdir -p "$WORK/fakebin"
 printf '#!/bin/sh\necho "${TEST_HOST:-ccc-node01}"\n' > "$WORK/fakebin/hostname"

@@ -1,5 +1,9 @@
 # CHANGELOG — ldap_check
 
+## 자산현황 셋째 칸부터 무시
+
+- CCC 사이트 판별에 쓰는 자산현황(`LDAP_ASSETS`)에서 세 칸 이상인 줄도 앞의 `hostname site` 두 칸으로 읽음(셋째 칸부터는 설명·비고라 무시). 예전에는 그런 줄을 건너뛰어 사이트를 못 찾았음.
+
 ## CCC 인프라 검사와 LDAP_ASSETS 환경변수
 
 - CCC 전용 인프라(`infra.<이름>.kind = ccc`) 검사 추가(기대값 지정 모드와 단독 실행 모두):
