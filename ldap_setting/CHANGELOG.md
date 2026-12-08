@@ -1,5 +1,11 @@
 # CHANGELOG — ldap_setting
 
+## 이 툴이 만들지 않은 /root/auto.appl 무시하고 진행
+
+- 노드에 이 툴이 만들지 않은 `/root/auto.appl` 이 있어도 더는 `RESULT|<노드>|FAIL|foreign` 으로 멈추지 않음. 바로 적용(`inplace`)과 기존 방식은 그 파일을 그대로 두고, 이동 방식(`move`)은 `/root/auto.appl.old.<시각>` 으로 복사해 둔 뒤 새 대기 파일을 둠. 로그에 "이 툴이 만든 파일이 아니라 무시합니다" 안내.
+- 이동 방식에서 그 자리가 디렉터리·심볼릭 링크면(복사해 둘 수 없음) 지금처럼 FAIL. 이 툴이 만들지 않은 `/root/mv_appl.sh` 도 지금처럼 FAIL.
+- 이 툴의 `mv_appl.sh` 가 남아 있으면(옮긴 뒤 재시작 실패 등) 그 스크립트는 치우고 다른 사람의 `/root/auto.appl` 은 둠(나중에 그 파일이 /etc 로 옮겨지지 않게).
+
 ## 자산현황 셋째 칸부터 무시
 
 - `conf/assets.txt`·`-site-file`: 한 줄에 `hostname site` 두 칸이 있으면 되고, 셋째 칸부터(설명·비고)는 무시. 예전에는 세 칸 이상이면 "두 칸이어야 합니다" 오류로 멈췄음. 칸이 하나뿐인 줄만 오류.
