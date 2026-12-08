@@ -57,7 +57,7 @@ chmod 600 conf/ldap_config.conf
 - `conf/ldap_config.conf` — 인프라별 DNS/NTP/LDAP 값과 사이트 규칙.
   **bindpw 가 평문이므로 커밋 금지** (`.gitignore` 등록됨).
   이 파일은 `../ldap_check/ldap_config.conf` 와 **같은 내용이어야 합니다.**
-- `conf/assets.txt` — 자산현황. `hostname site` 한 줄에 하나 (구분자는 탭 또는 공백).
+- `conf/assets.txt` — 자산현황. `hostname site` 한 줄에 하나 (구분자는 탭 또는 공백, 셋째 칸부터는 설명·비고로 보고 무시).
 
 ```
 svr001	a1

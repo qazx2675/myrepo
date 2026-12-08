@@ -745,7 +745,7 @@ common_site_names()
 }
 
 # asset_site <호스트명> : 자산현황 파일에서 사이트를 찾습니다(엔진과 같은 규칙).
-#   구분자는 탭 또는 공백, 중복 호스트는 마지막 줄 우선. 없으면 끝의 ev01~ev03 을 떼고 재조회.
+#   구분자는 탭 또는 공백(셋째 칸부터 무시), 중복 호스트는 마지막 줄 우선. 없으면 끝의 ev01~ev03 을 떼고 재조회.
 asset_site()
 {
     local host="$1"
@@ -757,7 +757,7 @@ asset_site()
             sub(/[ \t\r]+$/, "", line)
             if (line == "" || substr(line, 1, 1) == "#") next
             n = split(line, f)
-            if (n == 2) site[f[1]] = f[2]
+            if (n >= 2) site[f[1]] = f[2]   # 셋째 칸부터는 설명·비고라 무시
         }
         END {
             if (host in site) { print site[host]; exit 0 }

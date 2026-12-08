@@ -1,6 +1,7 @@
 // Package asset 는 자산현황 텍스트 파일을 읽습니다.
 //
 // 형식: 한 줄에 "hostname site" 하나씩. 구분자는 탭이든 공백이든(여러 개도) 됩니다.
+// 셋째 칸부터는 설명·비고로 보고 무시합니다.
 //
 //	svr001	a1
 //	svr002	a3
@@ -55,8 +56,9 @@ func Load(path string) ([]Entry, error) {
 
 		// 탭과 공백을 모두 구분자로 봅니다(섞여 있거나 여러 개여도 됨).
 		cols := strings.Fields(s)
-		if len(cols) != 2 {
-			return nil, fmt.Errorf("%s:%d: \"hostname site\" 두 칸이어야 합니다(지금 %d칸). 구분자는 탭 또는 공백입니다.\n"+
+		// 셋째 칸부터는 설명·비고라 무시합니다.
+		if len(cols) < 2 {
+			return nil, fmt.Errorf("%s:%d: \"hostname site\" 두 칸이 있어야 합니다(지금 %d칸). 구분자는 탭 또는 공백이고, 셋째 칸부터는 무시합니다.\n"+
 				"  내용(스페이스=·, 탭=→로 표시): %s",
 				path, line, len(cols), visualizeWhitespace(s))
 		}
@@ -84,7 +86,7 @@ func Load(path string) ([]Entry, error) {
 }
 
 // LoadSiteFile 은 -site-file ('hostname 사이트', 탭 또는 공백 구분)을 읽습니다.
-// 빈 줄과 '#' 주석 줄은 건너뛰며, 칸 수가 틀리거나 같은 호스트에 서로 다른 사이트가
+// 빈 줄과 '#' 주석 줄은 건너뛰며(셋째 칸부터는 무시), 칸이 하나뿐이거나 같은 호스트에 서로 다른 사이트가
 // 적혀 있으면 줄 번호와 함께 오류를 돌려줍니다.
 func LoadSiteFile(path string) ([]Entry, error) {
 	f, err := os.Open(path)
@@ -104,8 +106,9 @@ func LoadSiteFile(path string) ([]Entry, error) {
 			continue
 		}
 		cols := strings.Fields(s)
-		if len(cols) != 2 {
-			return nil, fmt.Errorf("%s:%d: \"hostname site\" 두 칸이어야 합니다(지금 %d칸). 구분자는 탭 또는 공백입니다.\n"+
+		// 셋째 칸부터는 설명·비고라 무시합니다.
+		if len(cols) < 2 {
+			return nil, fmt.Errorf("%s:%d: \"hostname site\" 두 칸이 있어야 합니다(지금 %d칸). 구분자는 탭 또는 공백이고, 셋째 칸부터는 무시합니다.\n"+
 				"  내용(스페이스=·, 탭=→로 표시): %s",
 				path, line, len(cols), visualizeWhitespace(s))
 		}
