@@ -69,7 +69,9 @@
       case 'status': if (IS_TOP) panel.setStatus(msg.text); break;
       case 'diag-result': if (IS_TOP) panel.addDiag(msg.text); break;
       case 'view-started': if (IS_TOP) panel.viewStarted(); break;
-      case 'learn-start': learn.start(); break;
+      case 'learn-start': learn.start(msg.mode); break;
+      case 'learn-paste': learn.paste(msg.text); break;
+      case 'paste-ok': if (IS_TOP) panel.pasteOk(msg.text); break;
       case 'learn-claimed': if (msg.from !== FRAME_ID) learn.stop(); break;
       case 'learn-action': if (learn.active) learn.action(msg.action); break;
       case 'learn-done': if (IS_TOP) panel.setLearning(false); break;
@@ -593,11 +595,102 @@
   }
 
   // ───────────────────────── 학습 ─────────────────────────
+  // ───────────────────────── F12 붙여넣기로 요소 찾기 ─────────────────────────
+  // 개발자도구에서 복사한 outerHTML / CSS 선택자 / XPath / JS 경로를 받아 현재 문서의 요소를 찾는다.
+  function parseSnippet(text) {
+    text = String(text || '').trim();
+    if (!text) return null;
+    if (text[0] === '<') {
+      const t = document.createElement('template');
+      t.innerHTML = text;
+      const el = t.content.firstElementChild;
+      return el ? { kind: 'html', el, raw: text } : null;
+    }
+    const m = text.match(/^document\.querySelector(?:All)?\(\s*(['"`])([\s\S]+)\1\s*\)/);
+    if (m) return { kind: 'css', sel: m[2] };
+    if (text[0] === '/' || text.startsWith('(/')) return { kind: 'xpath', xp: text };
+    return { kind: 'css', sel: text };
+  }
+  function normText(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
+  function findBySnippet(doc, sn) {
+    if (sn.kind === 'css') {
+      const list = qa(doc, sn.sel).filter((e) => !isOurs(e));
+      const el = list.find(isVisible) || list[0];
+      return el ? { el, score: 100 } : null;
+    }
+    if (sn.kind === 'xpath') {
+      try {
+        const n = doc.evaluate(sn.xp, doc, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+        return n && n.nodeType === 1 && !isOurs(n) ? { el: n, score: 100 } : null;
+      } catch (e) { return null; }
+    }
+    const S = sn.el;
+    const tag = S.tagName;
+    if (S.id) {
+      const byId = doc.getElementById(S.id);
+      if (byId && byId.tagName === tag && !isOurs(byId)) return { el: byId, score: 100 };
+    }
+    const sCls = [...S.classList].filter((c) => !STATE_CLASS.test(c));
+    const attrs = [...S.attributes].filter((x) => !/^(id|class|style)$/i.test(x.name));
+    const sText = normText(S.textContent);
+    const sKids = S.children.length;
+    let cands = [...doc.getElementsByTagName(tag)].filter((c) => !isOurs(c));
+    if (sCls.length) {
+      const f = cands.filter((c) => sCls.some((x) => c.classList.contains(x)));
+      if (f.length) cands = f;
+    }
+    let best = null, bestScore = -1;
+    for (const c of cands) {
+      let sc = 0, max = 0;
+      if (sCls.length) {
+        max += 25;
+        const cc = [...c.classList];
+        const inter = sCls.filter((x) => cc.includes(x)).length;
+        sc += 25 * inter / Math.max(sCls.length, cc.filter((x) => !STATE_CLASS.test(x)).length || 1);
+      }
+      for (const at of attrs) { max += 10; if (c.getAttribute(at.name) === at.value) sc += 10; }
+      if (sText) {
+        max += 45;
+        const ct = normText(c.textContent);
+        if (ct === sText) sc += 45;
+        else if (ct && sText.length >= 4 && (ct.includes(sText) || sText.includes(ct))) sc += 25 * Math.min(ct.length, sText.length) / Math.max(ct.length, sText.length);
+      }
+      max += 10;
+      if (c.children.length === sKids) sc += 10;
+      let score = max ? sc / max * 100 : 0;
+      if (isVisible(c)) score += 3;
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return best && bestScore >= 55 ? { el: best, score: Math.round(Math.min(100, bestScore)) } : null;
+  }
+  function descEl(el) {
+    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + cls + ' "' + textOf(el).slice(0, 30) + '"';
+  }
+
+  // ───────────────────────── 학습 ─────────────────────────
+  const MSG = {
+    click: {
+      row: '1/4 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.',
+      modal: '2/4 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게',
+      close: '3/4 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
+      next: '4/4 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
+    },
+    paste: {
+      row: '1/4 단계 (HTML 붙여넣기): F12 → 요소 선택(Ctrl+Shift+C) → 첫 번째 인시던트 제목 클릭 → Elements 에서 선택된 줄 우클릭 → Copy → Copy outerHTML → 아래 칸에 붙여넣기. 확장이 그 요소를 찾아 대신 클릭합니다.',
+      modal: '2/4 단계 (HTML 붙여넣기): 상세 창이 열렸습니다. Elements 에서 상세 창 전체(본문+코멘트를 감싸는 바깥 요소)를 Copy outerHTML 해서 붙여넣으세요. (마우스로 지정해도 됩니다)',
+      close: '3/4 단계 (HTML 붙여넣기): 상세 창의 닫기 버튼 요소를 Copy outerHTML 해서 붙여넣으세요. 확장이 대신 눌러 창을 닫습니다. Esc 로만 닫히면 [Esc로 닫힘].',
+      next: '4/4 단계 (HTML 붙여넣기): 목록 아래 페이지 번호 "2" 요소를 Copy outerHTML 해서 붙여넣으세요. 페이지는 이동하지 않습니다. 다음 페이지가 없으면 [건너뛰기].',
+    },
+  };
+
   const learn = {
-    active: false, step: null, tmp: null, hl: null, cands: null, idx: 0, lastTarget: null,
-    start() {
+    active: false, step: null, tmp: null, hl: null, cands: null, idx: 0, lastTarget: null, mode: 'click',
+    msg(step) { return (MSG[this.mode] || MSG.click)[step]; },
+    start(mode) {
       this.stop();
       this.active = true;
+      this.mode = mode === 'paste' ? 'paste' : 'click';
       this.step = 'row';
       this.tmp = {};
       this.onClick = (e) => this.click(e);
@@ -609,7 +702,7 @@
       window.addEventListener('mousemove', this.onMove, true);
       window.addEventListener('keydown', this.onKey, true);
       window.addEventListener('dblclick', this.onDbl, true);
-      if (IS_TOP) status('1/4 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.');
+      if (IS_TOP) status(this.msg('row'));
     },
     stop() {
       if (!this.active) return;
@@ -631,6 +724,13 @@
       const r = el.getBoundingClientRect();
       Object.assign(this.hl.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     },
+    // 붙여넣기로 찾은 요소를 잠깐 표시
+    flash(el) {
+      try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* 무시 */ }
+      this.showHl(el);
+      clearTimeout(this.flashT);
+      this.flashT = setTimeout(() => { if (this.step !== 'modal') this.hideHl(); }, 1500);
+    },
     move(e) {
       if (this.step !== 'modal' || isOurs(e.target)) return;
       if (e.target === this.lastTarget) return;
@@ -641,7 +741,7 @@
       this.showHl(this.cands[this.idx]);
     },
     key(e) {
-      if (!e.isTrusted || this.step !== 'modal' || !this.cands) return;
+      if (!e.isTrusted || this.step !== 'modal' || !this.cands || isOurs(e.target)) return;
       if (e.key === 'ArrowUp') this.idx = Math.min(this.cands.length - 1, this.idx + 1);
       else if (e.key === 'ArrowDown') this.idx = Math.max(0, this.idx - 1);
       else return;
@@ -651,62 +751,82 @@
     click(e) {
       if (!e.isTrusted || isOurs(e.target) || !(e.target instanceof Element)) return;
       const t = e.target;
-      if (this.step === 'row') {
-        const r = analyzeRow(t);
-        if (!r) {
-          status(t.tagName === 'CANVAS'
-            ? '목록이 그림(canvas)으로 그려져 있어 행을 읽을 수 없습니다. 아래 구조 내용을 알려 주세요.'
-            : '목록의 행을 찾지 못했습니다. 다른 칸(번호·제목 글자)을 클릭해 보세요. 계속 실패하면 아래 구조 내용을 알려 주세요.');
-          broadcast({ cmd: 'diag-result', text: describeChain(t, e) });
-          return;
-        }
-        broadcast({ cmd: 'learn-claimed' });
-        this.tmp.row = r.info;
-        this.tmp.row.dbl = false;
-        this.tmp.rowEl = r.el;
-        this.step = 'wait';
-        setTimeout(() => {
-          this.step = 'modal';
-          status('2/4 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게');
-        }, 700);
-        return;
-      }
+      if (this.step === 'row') { this.doRow(t, e, false); return; }
       if (this.step === 'modal') {
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         const cands = this.cands && this.cands.length ? this.cands : modalCandidates(t);
-        const el = cands[this.cands ? this.idx : pickDefaultIndex(cands)];
-        this.tmp.modalEl = el;
-        this.tmp.modal = { sel: cssPath(el, false), selNth: cssPath(el, true), sample: textOf(el).slice(0, 80) };
-        this.hideHl();
-        this.step = 'close';
-        status('3/4 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.');
+        this.doModal(cands[this.cands ? this.idx : pickDefaultIndex(cands)]);
         return;
       }
-      if (this.step === 'close') {
-        const b = t.closest('a,button,input,[onclick],[role=button]') || t;
-        const m = this.tmp.modalEl;
-        this.tmp.close = {
-          type: 'el',
-          rel: m && m.contains(b) ? relPath(m, b) : null,
-          sel: cssPath(b, false),
-          text: (textOf(b) || b.title || b.getAttribute('alt') || b.value || '').slice(0, 20),
-        };
-        this.toNext();
-        return;
-      }
+      if (this.step === 'close') { this.doClose(t.closest('a,button,input,[onclick],[role=button]') || t, false); return; }
       if (this.step === 'next') {
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-        const a = t.closest('a,button,[onclick],input') || t;
-        this.tmp.next = analyzeNext(a);
-        this.finish();
+        this.doNext(t.closest('a,button,[onclick],input') || t);
       }
+    },
+    // ── 각 단계 처리(클릭·붙여넣기 공용). byPaste=true 면 확장이 대신 클릭한다.
+    doRow(t, e, byPaste) {
+      const r = analyzeRow(t);
+      if (!r) {
+        status(t.tagName === 'CANVAS'
+          ? '목록이 그림(canvas)으로 그려져 있어 행을 읽을 수 없습니다. 아래 구조 내용을 알려 주세요.'
+          : '목록의 행을 찾지 못했습니다. 다른 칸(번호·제목 글자)을 지정해 보세요. 계속 실패하면 아래 구조 내용을 알려 주세요.');
+        broadcast({ cmd: 'diag-result', text: describeChain(t, e) });
+        return false;
+      }
+      broadcast({ cmd: 'learn-claimed' });
+      this.tmp.row = r.info;
+      this.tmp.row.dbl = false;
+      this.tmp.rowEl = r.el;
+      this.step = 'wait';
+      if (byPaste) {
+        this.flash(t);
+        const tgt = t.matches('a,button,[onclick],[role=button]') ? t : (t.querySelector('a[href],a[onclick],button,[onclick],[role=button]') || t);
+        setTimeout(() => fire(tgt), 300);
+      }
+      setTimeout(() => { this.step = 'modal'; status(this.msg('modal')); }, byPaste ? 1200 : 700);
+      return true;
+    },
+    doModal(el) {
+      this.tmp.modalEl = el;
+      this.tmp.modal = { sel: cssPath(el, false), selNth: cssPath(el, true), sample: textOf(el).slice(0, 80) };
+      this.hideHl();
+      this.step = 'close';
+      status(this.msg('close'));
+    },
+    doClose(b, byPaste) {
+      const m = this.tmp.modalEl;
+      this.tmp.close = {
+        type: 'el',
+        rel: m && m.contains(b) ? relPath(m, b) : null,
+        sel: cssPath(b, false),
+        text: (textOf(b) || b.title || b.getAttribute('alt') || b.value || '').slice(0, 20),
+      };
+      if (byPaste) { this.flash(b); setTimeout(() => fire(b), 300); }
+      this.toNext();
+    },
+    doNext(a) {
+      this.tmp.next = analyzeNext(a);
+      this.finish();
+    },
+    // 패널에 붙여넣은 HTML/선택자로 현재 단계를 진행
+    paste(text) {
+      if (!this.active || this.step === 'wait') return;
+      if (this.step !== 'row' && !(this.tmp && this.tmp.row)) return; // 행을 지정한 프레임만
+      const sn = parseSnippet(text);
+      if (!sn) return;
+      const hit = findBySnippet(document, sn);
+      if (!hit) return; // 다른 프레임이 찾을 수 있음 → 못 찾으면 패널이 안내
+      broadcast({ cmd: 'paste-ok', text: '찾았습니다: ' + descEl(hit.el) + ' (일치도 ' + hit.score + '%)' });
+      const el = hit.el;
+      if (this.step === 'row') this.doRow(el, null, true);
+      else if (this.step === 'modal') { this.flash(el); this.doModal(el); }
+      else if (this.step === 'close') this.doClose(el, true);
+      else if (this.step === 'next') { this.flash(el); this.doNext(el.closest('a,button,[onclick],input') || el); }
     },
     toNext() {
       this.step = 'wait';
-      setTimeout(() => {
-        this.step = 'next';
-        status('4/4 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].');
-      }, 500);
+      setTimeout(() => { this.step = 'next'; status(this.msg('next')); }, 600);
     },
     action(a) {
       if (a === 'cancel') { this.stop(); status('학습을 취소했습니다.'); broadcast({ cmd: 'learn-done' }); return; }
@@ -727,6 +847,7 @@
         v: 1,
         path: location.pathname,
         learnedAt: new Date().toISOString(),
+        learnMode: this.mode,
         row: this.tmp.row,
         modal: this.tmp.modal,
         close: this.tmp.close || { type: 'auto' },
@@ -1317,6 +1438,10 @@
         .lr{display:none}.learning .lr{display:flex}.learning .nr{display:none}
         .opt{margin-top:8px;color:#374151} .opt input{width:44px}
         textarea{display:none;width:100%;height:260px;margin-top:8px;font:11px Consolas,monospace;box-sizing:border-box;white-space:pre}
+        .mode{margin-top:8px;color:#374151;display:flex;gap:10px;flex-wrap:wrap} .mode label{cursor:pointer}
+        .pz{display:none;margin-top:8px} .learning.pastemode .pz{display:block}
+        .pz textarea.pin{display:block;height:90px;white-space:pre-wrap}
+        .pz .pm{color:#6b7280;font-size:12px;margin-top:4px;min-height:16px}
       </style>
       <div class="p">
         <div class="h"><span>인시던트 이어보기</span><button class="cl" title="닫기">✕</button></div>
@@ -1327,6 +1452,15 @@
             <button class="x learn">학습</button>
             <button class="x diag">진단</button>
             <button class="x reset">설정 초기화</button>
+          </div>
+          <div class="mode nr">학습 방식:
+            <label><input type="radio" name="lm" value="click" checked> 직접 클릭</label>
+            <label><input type="radio" name="lm" value="paste"> F12 HTML 붙여넣기</label>
+          </div>
+          <div class="pz">
+            <textarea class="pin" placeholder="F12 → Elements 에서 요소 우클릭 → Copy → Copy outerHTML 후 여기에 붙여넣기(Ctrl+V). CSS 선택자·XPath·JS 경로도 됩니다."></textarea>
+            <div class="row"><button class="x pri papply">붙여넣은 요소로 지정</button><button class="x pclear">지우기</button></div>
+            <div class="pm"></div>
           </div>
           <div class="row lr">
             <button class="x esc">Esc로 닫힘</button>
@@ -1344,20 +1478,47 @@
       this.dg = $('.dg');
       $('.cl').onclick = () => this.hide();
       $('.go').onclick = () => { this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' }); };
-      $('.learn').onclick = () => { this.setLearning(true); this.dg.style.display = 'none'; broadcast({ cmd: 'learn-start' }); };
+      const modeOf = () => (root.querySelector('input[name=lm]:checked') || {}).value || 'click';
+      root.querySelectorAll('input[name=lm]').forEach((r) => { r.onchange = () => broadcast({ cmd: 'set-opts', opts: { learnMode: modeOf() } }); });
+      $('.learn').onclick = () => {
+        const mode = modeOf();
+        this.box.classList.toggle('pastemode', mode === 'paste');
+        this.setLearning(true);
+        this.dg.style.display = 'none';
+        this.pin.value = ''; this.pm.textContent = '';
+        broadcast({ cmd: 'learn-start', mode });
+      };
+      this.pin = $('.pin');
+      this.pm = $('.pm');
+      const apply = () => {
+        const v = this.pin.value.trim();
+        if (!v) { this.pm.textContent = '붙여넣은 내용이 없습니다.'; return; }
+        this.pm.textContent = '찾는 중…';
+        clearTimeout(this.pasteT);
+        this.pasteT = setTimeout(() => { this.pm.textContent = '일치하는 요소를 찾지 못했습니다. 지금 단계에 맞는 요소인지 확인하거나, 바깥쪽/안쪽 요소로 다시 복사해 보세요.'; }, 1500);
+        broadcast({ cmd: 'learn-paste', text: v });
+      };
+      $('.papply').onclick = apply;
+      $('.pclear').onclick = () => { this.pin.value = ''; this.pm.textContent = ''; };
+      this.pin.addEventListener('paste', () => setTimeout(apply, 0));
       $('.diag').onclick = () => { this.dg.value = ''; this.dg.style.display = 'block'; this.setStatus('진단 결과(아래 글상자). 문제가 있으면 이 내용을 알려 주세요.'); broadcast({ cmd: 'diag' }); };
       $('.reset').onclick = () => { if (confirm('이 사이트에서 학습한 설정을 모두 지울까요?')) broadcast({ cmd: 'reset' }); };
       $('.esc').onclick = () => broadcast({ cmd: 'learn-action', action: 'esc' });
       $('.skip').onclick = () => broadcast({ cmd: 'learn-action', action: 'skip' });
       $('.cancel').onclick = () => broadcast({ cmd: 'learn-action', action: 'cancel' });
       const to = $('.to');
-      loadStore().then((s) => { to.value = Number(s.opts.timeoutSec) || 6; });
+      loadStore().then((s) => {
+        to.value = Number(s.opts.timeoutSec) || 6;
+        const r = root.querySelector('input[name=lm][value="' + (s.opts.learnMode === 'paste' ? 'paste' : 'click') + '"]');
+        if (r) r.checked = true;
+      });
       to.onchange = () => broadcast({ cmd: 'set-opts', opts: { timeoutSec: Math.max(2, Math.min(60, Number(to.value) || 6)) } });
       (document.body || document.documentElement).appendChild(host);
       this.host = host;
     },
     setStatus(t) { if (!this.host) this.build(); this.stEl.textContent = t; },
     setLearning(on) { if (!this.host) this.build(); this.box.classList.toggle('learning', !!on); },
+    pasteOk(t) { if (!this.host) this.build(); clearTimeout(this.pasteT); this.pm.textContent = t; this.pin.value = ''; },
     addDiag(t) { if (!this.host) this.build(); this.dg.style.display = 'block'; this.dg.value += (this.dg.value ? '\n\n' : '') + t; },
     viewStarted() { viewer.waitStarted = false; if (this.host) this.hide(); },
   };
