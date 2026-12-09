@@ -1,0 +1,23 @@
+# vswitch.txt — BM 별 포트그룹(네트워크) 목록
+# 이 파일을 vswitch.txt 로 복사해서 쓴다 (VMsetup/vm_setup.sh 와 같은 폴더).
+#
+# 형식 (공백/탭으로 구분한 3칸)
+#   <BM>  <포트그룹명>  <VLAN>
+#   - <BM> 은 worklist.txt 에 적은 이름과 똑같이 적는다.
+#   - 한 BM 에 여러 줄을 적을 수 있다 (포트그룹이 여러 개). 이 포트그룹들이 VM(ev01, ev02 ...)의 네트워크 어댑터 1 후보가 된다.
+#   - <VLAN> 은 숫자. 3칸이 안 되는 줄은 경고를 내고 무시한다.
+#   - '#' 뒤는 주석, 빈 줄은 무시한다.
+#
+# 포트그룹 이름 규칙 (스펙 자동 선택에 쓰인다)
+#   <스펙폴더명>-cae-a-b-c-d
+#   - 스펙폴더명 = SPEC_DIR 안의 스펙 폴더 이름 (예: TST-CAE001-SAMP48c-QRST)
+#   - 끝의 -cae-a-b-c-d 는 숫자 4개 (각 1~3자리). 이 앞부분이 스펙 폴더명으로 해석된다.
+#   - 폴더명 속 CAE 번호는 무시하고 비교하므로 번호가 달라도 같은 스펙으로 찾는다.
+#   - 이 규칙에 맞는 포트그룹이 BM 에 하나도 없으면 vm_setup.sh 가 스펙을 목록에서 직접 고르게 한다.
+#   - 한 BM 의 포트그룹이 서로 다른 스펙을 가리키면 자동 선택하지 않고 직접 고르게 한다.
+#
+# 아래는 가짜 예시 값이다. 실제 포트그룹/VLAN 으로 바꾼다.
+esxi-node-001.example.local  TST-CAE001-SAMP48c-QRST-cae-192-0-2-11  100
+esxi-node-001.example.local  TST-CAE001-SAMP48c-QRST-cae-192-0-2-12  200
+esxi-node-002.example.local  TST-CAE001-SAMP48c-QRST-cae-192-0-2-21  100
+esxi-node-003.example.local  TST-CAE001-SAMP48c-QRST-cae-192-0-2-31  100
