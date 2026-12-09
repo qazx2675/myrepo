@@ -1,0 +1,14 @@
+# worklist.txt — VM 을 만들 BM(ESXi 호스트) 목록
+# 이 파일을 worklist.txt 로 복사해서 쓴다 (VMsetup/vm_setup.sh 와 같은 폴더).
+#
+# 형식
+#   - 한 줄에 BM 하나. 줄의 첫 단어만 BM 이름으로 쓴다.
+#   - '#' 뒤는 주석, 빈 줄은 무시한다.
+#   - BM 이름은 vswitch.txt 의 첫 칸과 똑같이 적어야 포트그룹이 연결된다.
+#   - 도메인까지 적은 FQDN 으로 적거나, 짧은 이름으로 적고 vm_setup.sh 맨 위 ESXI_DOMAIN 을 채운다.
+#   - VM 이름은 BM 이름의 첫 점(.) 앞부분 + evNN 으로 만들어진다 (예: esxi-node-001 -> esxi-node-001ev01).
+#
+# 아래는 가짜 예시 값이다. 실제 호스트 이름으로 바꾼다.
+esxi-node-001.example.local
+esxi-node-002.example.local
+esxi-node-003.example.local   # 줄 끝 주석도 가능

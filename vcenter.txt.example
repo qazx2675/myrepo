@@ -1,0 +1,12 @@
+# vcenter.txt — vCenter 주소 목록 (한 줄에 하나, '#' 주석, 빈 줄 무시)
+# 이 파일을 vcenter.txt 로 복사해서 쓴다.
+#
+# 위치: VMsetup 의 상위 폴더(이 파일이 있는 deploy 폴더)에 두면
+#   vm_setup.sh 와 vm-param-check/01.vm_setting_check_insert.sh 가 같은 목록을 쓴다.
+#   (없으면 vm-param-check 폴더의 vcenter.txt 를 찾는다.)
+# vm_setup.sh 를 -v 없이 실행하면 이 목록을 번호로 보여준다 (0 = 직접 입력).
+#   한 줄뿐이면 묻지 않고 그 vCenter 를 자동 선택한다.
+#
+# 아래는 가짜 예시 값이다 (문서용 주소 대역). 실제 vCenter 주소로 바꾼다.
+192.0.2.10
+192.0.2.11
