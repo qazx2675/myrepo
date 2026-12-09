@@ -62,7 +62,7 @@
   const P = new URLSearchParams(location.search);
   const page = parseInt(P.get('pageIndex') || '1', 10);
   const mode = P.get('mode') || 'div';
-  const PER = 7, TOTAL = 19;
+  const PER = mode === 'grid' ? 12 : 7, TOTAL = 19;
   document.getElementById('q').textContent = P.get('q') || '(전체)';
   document.getElementById('mode').textContent = mode;
 
@@ -75,7 +75,8 @@
   const ids = [];
   for (let i = start; i < Math.min(start + PER, TOTAL); i++) ids.push(i + 1);
   if (!ids.length) body.innerHTML = '<tr><td colspan="5" style="text-align:center">검색 결과가 없습니다.</td></tr>';
-  ids.forEach((id, k) => {
+  if (mode === 'grid') renderGrid(ids);
+  else ids.forEach((id, k) => {
     const d = inc(id);
     const tr = document.createElement('tr');
     // 홀수 행: tr onclick / 짝수 행: a href="javascript:"
@@ -84,6 +85,35 @@
       '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
     body.appendChild(tr);
   });
+  // mode=grid: 링크·onclick 없는 div 그리드. 행 class 가 짝/홀·상태마다 다르고, 화면에 보이는 행만 그림(가상 스크롤).
+  // 클릭은 바깥 컨테이너 한 곳에서 받는다(React/그리드 라이브러리 방식 흉내).
+  function renderGrid(ids) {
+    document.querySelector('table.tbl_list').style.display = 'none';
+    const RH = 34, VH = 170;
+    const wrap = document.createElement('div');
+    wrap.className = 'grid-wrap';
+    wrap.innerHTML = '<div class="grid-head" style="display:flex;background:#eef;border:1px solid #ccc;font-size:13px;font-weight:bold"><div style="width:60px;padding:6px">번호</div><div style="flex:1;padding:6px">제목</div><div style="width:80px;padding:6px">상태</div></div>' +
+      '<div class="grid-viewport" style="height:' + VH + 'px;overflow-y:auto;border:1px solid #ccc;background:#fff"><div class="grid-canvas" style="position:relative;height:' + (ids.length * RH) + 'px"></div></div>';
+    document.querySelector('.wrap').insertBefore(wrap, document.getElementById('paging'));
+    const vp = wrap.querySelector('.grid-viewport'), cv = wrap.querySelector('.grid-canvas');
+    const draw = () => {
+      const a = Math.max(0, Math.floor(vp.scrollTop / RH) - 1), b = Math.min(ids.length, Math.ceil((vp.scrollTop + VH) / RH) + 1);
+      cv.innerHTML = '';
+      // DOM 순서를 일부러 뒤집어 넣음(화면 순서와 다름)
+      for (let i = b - 1; i >= a; i--) {
+        const d = inc(ids[i]);
+        const r = document.createElement('div');
+        r.className = 'grid-row grid-row-' + (i % 2 ? 'odd' : 'even') + ' st-' + (d.id % 4) + (i === a ? ' grid-row-first' : '');
+        r.dataset.id = d.id;
+        r.style.cssText = 'position:absolute;left:0;right:0;top:' + (i * RH) + 'px;height:' + RH + 'px;display:flex;border-bottom:1px solid #eee;font-size:13px;cursor:pointer';
+        r.innerHTML = '<div class="grid-cell" style="width:60px;padding:8px">' + d.id + '</div><div class="grid-cell" style="flex:1;padding:8px"><span>' + d.title + '</span></div><div class="grid-cell" style="width:80px;padding:8px">' + d.st + '</div>';
+        cv.appendChild(r);
+      }
+    };
+    vp.addEventListener('scroll', draw);
+    draw();
+    wrap.addEventListener('click', (e) => { const r = e.target.closest('.grid-row'); if (r) openDetail(Number(r.dataset.id)); });
+  }
   // 페이징(GET 파라미터)
   const pages = Math.ceil(TOTAL / PER);
   const pg = document.getElementById('paging');
@@ -103,6 +133,7 @@
   }
   function openDetail(id) {
     if (mode === 'dyn') return openDyn(id);
+    if (mode === 'grid') return openGridDetail(id);
     const L = document.getElementById('detailLayer');
     const B = document.getElementById('popBody');
     L.classList.add('on');
@@ -124,6 +155,13 @@
     L.innerHTML = '<div class="pop_tit" style="background:#333;color:#fff;padding:8px">동적 상세 <a href="#" class="btn_x" style="color:#fff;float:right" onclick="closeDetail();return false">닫기</a></div><div id="popCont" style="padding:10px">로딩중...</div>';
     document.body.appendChild(L);
     setTimeout(() => { document.getElementById('popCont').innerHTML = detailHtml(id); }, 500);
+  }
+  // grid 모드 상세: 레이어를 다시 그려 목록 영역 위에 표시
+  function openGridDetail(id) {
+    const L = document.getElementById('detailLayer');
+    L.classList.add('on');
+    document.getElementById('popBody').innerHTML = '<div class="loading">불러오는 중...</div>';
+    setTimeout(() => { document.getElementById('popBody').innerHTML = detailHtml(id); }, 700);
   }
   function closeDetail() {
     if (mode === 'dyn') { const L = document.getElementById('layerPop'); if (L) L.remove(); return; }

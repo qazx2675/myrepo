@@ -167,22 +167,49 @@
   function pressEsc(doc) { doc.dispatchEvent(new CustomEvent('isv-esc')); }
 
   // ───────────────────────── 목록·상세 찾기 ─────────────────────────
+  // 행마다 달라지는 class(짝/홀, 선택, 상태 표시 등)는 비교에서 뺀다
+  const ROW_VARIANT = /(even|odd|first|last|hover|focus|select|active|current|highlight|stripe|alt|checked|disabled|expanded|collapsed|row-?\d+|index|position|level-\d+|\d{2,})/i;
+  function stableClasses(el) {
+    return [...el.classList].filter((c) => !STATE_CLASS.test(c) && !ROW_VARIANT.test(c));
+  }
+  function similar(a, b) {
+    if (a.tagName !== b.tagName) return false;
+    const ca = stableClasses(a), cb = stableClasses(b);
+    if (!ca.length && !cb.length) return true;
+    return ca.some((c) => cb.includes(c));
+  }
+  // el 과 비슷한 형제들이 "세로로 쌓인 목록" 인지(표 행·div 그리드 행). 가로로 나열된 칸(셀)은 제외.
+  function verticalSiblings(el, min) {
+    const p = el.parentElement;
+    if (!p) return null;
+    const sibs = [...p.children].filter((c) => similar(c, el));
+    if (sibs.length < (min || 3)) return null;
+    const rects = sibs.map((c) => c.getBoundingClientRect()).filter((r) => r.width > 2 && r.height > 2);
+    if (rects.length < 2) return null;
+    const tops = new Set(rects.map((r) => Math.round(r.top)));
+    const lefts = rects.map((r) => r.left);
+    const vertical = tops.size >= rects.length * 0.8 && Math.max(...lefts) - Math.min(...lefts) < 30;
+    return vertical ? sibs : null;
+  }
   function analyzeRow(target) {
     const doc = target.ownerDocument;
-    let row = target.closest('tr');
-    if (row && !row.querySelector('td')) row = null;
-    if (!row) row = target.closest('li');
-    if (!row) {
-      let el = target;
-      while (el && el.parentElement && el.parentElement !== doc.body) {
-        const p = el.parentElement;
-        const sib = [...p.children].filter((c) => c.tagName === el.tagName && c.className === el.className);
-        if (sib.length >= 3) { row = el; break; }
-        el = p;
+    let row = null;
+    // 1순위: 클릭 위치에서 위로 올라가며 처음 만나는 "세로로 반복되는 형제" (tr, li, div 그리드 행 모두)
+    // (한 칸 안에 2줄로 쌓인 글자를 행으로 착각하지 않도록 먼저 3개 이상 반복을 찾고, 없으면 2개)
+    for (const min of [3, 2]) {
+      for (let el = target; el && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
+        if (verticalSiblings(el, min)) { row = el; break; }
       }
+      if (row) break;
+    }
+    // 2순위: 예전 규칙(표·목록 태그)
+    if (!row) {
+      row = target.closest('tr');
+      if (row && !row.querySelector('td')) row = null;
+      if (!row) row = target.closest('li,[role=row]');
     }
     if (!row || !row.parentElement) return null;
-    const clickEl = target.closest('a,button,[onclick],[role=button]');
+    const clickEl = target.closest('a,button,[onclick],[role=button],[role=link]');
     const tgt = clickEl && clickEl !== row && row.contains(clickEl) ? clickEl : target;
     const container = row.parentElement;
     const tp = relPath(row, tgt) || [];
@@ -192,6 +219,7 @@
         containerSel: cssPath(container, true),
         containerSelLoose: cssPath(container, false),
         rowTag: row.tagName,
+        rowSig: stableClasses(row),
         targetPath: tp,
         cellPath: tp.slice(0, 1),
         sample: textOf(row).slice(0, 80),
@@ -199,21 +227,82 @@
     };
   }
 
+  // 학습 1단계가 실패했을 때 패널에 보여 줄 "클릭한 위치의 구조"
+  function describeChain(target, e) {
+    const L = ['■ 클릭한 위치 구조 (아래 내용을 알려 주세요)'];
+    try {
+      const path = e && e.composedPath ? e.composedPath() : [];
+      if (path[0] && path[0] !== target) L.push('  ※ shadow DOM 안쪽 클릭: 실제 대상 ' + (path[0].tagName || path[0].nodeName));
+    } catch (er) { /* 무시 */ }
+    L.push('  프레임: ' + (IS_TOP ? '최상위' : '하위 프레임') + ' ' + location.pathname);
+    let el = target, depth = 0;
+    while (el && el.nodeType === 1 && depth < 14) {
+      const p = el.parentElement;
+      const r = el.getBoundingClientRect();
+      const same = p ? [...p.children].filter((c) => c.tagName === el.tagName).length : 1;
+      const sim = p ? [...p.children].filter((c) => similar(c, el)).length : 1;
+      let cls = typeof el.className === 'string' ? el.className.trim().replace(/\s+/g, '.') : '';
+      if (cls.length > 60) cls = cls.slice(0, 60) + '…';
+      const attrs = ['role', 'onclick', 'data-row-index', 'data-id', 'tabindex'].filter((a) => el.hasAttribute && el.hasAttribute(a)).join(',');
+      L.push('  ' + '  '.repeat(Math.min(depth, 6)) + el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (cls ? '.' + cls : '') +
+        '  [같은태그 형제 ' + same + ', 비슷한 형제 ' + sim + ', 위치 ' + Math.round(r.left) + ',' + Math.round(r.top) + ' 크기 ' + Math.round(r.width) + 'x' + Math.round(r.height) + (attrs ? ', 속성 ' + attrs : '') + ']');
+      if (el.tagName === 'BODY') break;
+      el = p; depth++;
+    }
+    if (target.tagName === 'CANVAS') L.push('  ※ 목록이 그림(canvas)으로 그려져 있어 행 구조가 HTML 에 없습니다.');
+    return L.join('\n');
+  }
+
   function findRows(doc, cfg) {
+    const sig = cfg.row.rowSig || [];
+    const isRow = (r) => r.tagName === cfg.row.rowTag && (!sig.length || stableClasses(r).some((c) => sig.includes(c))) && resolvePath(r, cellPathOf(cfg));
     let container = q(doc, cfg.row.containerSel);
-    if (!container) {
+    if (container && isOurs(container)) container = null;
+    if (!container || ![...container.children].some(isRow)) {
       // 순번 없는 경로로 찾되, 행이 가장 많은 것을 고른다
       const cands = qa(doc, cfg.row.containerSelLoose).filter((c) => !isOurs(c));
       let best = null, bestN = 0;
       for (const c of cands) {
-        const n = [...c.children].filter((r) => r.tagName === cfg.row.rowTag && resolvePath(r, cellPathOf(cfg))).length;
+        const n = [...c.children].filter(isRow).length;
         if (n > bestN) { best = c; bestN = n; }
       }
       container = best;
     }
     if (!container) return [];
-    return [...container.children].filter((r) =>
-      r.tagName === cfg.row.rowTag && resolvePath(r, cellPathOf(cfg)) && textOf(r).length > 0);
+    const rows = [...container.children].filter((r) => isRow(r) && textOf(r).length > 0);
+    // 절대 위치로 배치되는 그리드는 DOM 순서와 화면 순서가 다를 수 있어 화면 위→아래로 정렬
+    const tops = rows.map((r) => r.getBoundingClientRect().top);
+    if (rows.length > 1 && tops.every((t, i) => i === 0 || t !== tops[i - 1])) {
+      return rows.map((r, i) => [r, tops[i]]).sort((x, y) => x[1] - y[1]).map((x) => x[0]);
+    }
+    return rows;
+  }
+  // 화면에 보이는 행만 그리는 목록(가상 스크롤) 대응: 목록의 스크롤 영역을 한 화면 내린다
+  async function scrollRowsMore(doc, cfg) {
+    const rows = findRows(doc, cfg);
+    if (!rows.length) return false;
+    let sc = rows[0].parentElement;
+    const win = doc.defaultView;
+    while (sc && sc !== doc.body && sc !== doc.documentElement) {
+      const cs = win.getComputedStyle(sc);
+      if (/(auto|scroll)/.test(cs.overflowY) && sc.scrollHeight > sc.clientHeight + 5) break;
+      sc = sc.parentElement;
+    }
+    if (!sc || sc === doc.body || sc === doc.documentElement) sc = doc.scrollingElement || doc.documentElement;
+    const before = sc.scrollTop;
+    sc.scrollTop = before + Math.max(100, sc.clientHeight * 0.8);
+    if (Math.abs(sc.scrollTop - before) < 2) return false;
+    // 백그라운드 탭에서는 scroll 이벤트가 늦게 오므로 직접 한 번 더 알린다
+    try {
+      const tgt = sc === doc.scrollingElement || sc === doc.documentElement ? doc : sc;
+      tgt.dispatchEvent(new Event('scroll'));
+    } catch (e) { /* 무시 */ }
+    const known = new Set(rows.map((r) => textOf(r)));
+    for (let i = 0; i < 8; i++) {
+      await sleep(200);
+      if (findRows(doc, cfg).some((r) => !known.has(textOf(r)))) break;
+    }
+    return true;
   }
   function cellPathOf(cfg) { return cfg.row.cellPath || cfg.row.targetPath; }
   // 클릭할 요소: 학습한 위치 → 같은 칸 → 행. 그 안에 링크/버튼이 있으면 그것을 누른다.
@@ -515,19 +604,20 @@
       this.onMove = (e) => this.move(e);
       this.onKey = (e) => this.key(e);
       this.onDbl = (e) => { if (this.tmp && this.tmp.rowEl && this.tmp.rowEl.contains(e.target)) this.tmp.row.dbl = true; };
-      document.addEventListener('click', this.onClick, true);
-      document.addEventListener('mousemove', this.onMove, true);
-      document.addEventListener('keydown', this.onKey, true);
-      document.addEventListener('dblclick', this.onDbl, true);
+      // window 캡처 단계: 페이지가 document 에서 이벤트를 막아도 먼저 받는다
+      window.addEventListener('click', this.onClick, true);
+      window.addEventListener('mousemove', this.onMove, true);
+      window.addEventListener('keydown', this.onKey, true);
+      window.addEventListener('dblclick', this.onDbl, true);
       if (IS_TOP) status('1/4 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.');
     },
     stop() {
       if (!this.active) return;
       this.active = false;
-      document.removeEventListener('click', this.onClick, true);
-      document.removeEventListener('mousemove', this.onMove, true);
-      document.removeEventListener('keydown', this.onKey, true);
-      document.removeEventListener('dblclick', this.onDbl, true);
+      window.removeEventListener('click', this.onClick, true);
+      window.removeEventListener('mousemove', this.onMove, true);
+      window.removeEventListener('keydown', this.onKey, true);
+      window.removeEventListener('dblclick', this.onDbl, true);
       this.hideHl();
     },
     hideHl() { if (this.hl) { this.hl.remove(); this.hl = null; } },
@@ -563,7 +653,13 @@
       const t = e.target;
       if (this.step === 'row') {
         const r = analyzeRow(t);
-        if (!r) { status('목록의 행을 찾지 못했습니다. 인시던트 제목 글자를 클릭해 보세요.'); return; }
+        if (!r) {
+          status(t.tagName === 'CANVAS'
+            ? '목록이 그림(canvas)으로 그려져 있어 행을 읽을 수 없습니다. 아래 구조 내용을 알려 주세요.'
+            : '목록의 행을 찾지 못했습니다. 다른 칸(번호·제목 글자)을 클릭해 보세요. 계속 실패하면 아래 구조 내용을 알려 주세요.');
+          broadcast({ cmd: 'diag-result', text: describeChain(t, e) });
+          return;
+        }
         broadcast({ cmd: 'learn-claimed' });
         this.tmp.row = r.info;
         this.tmp.row.dbl = false;
@@ -1028,25 +1124,45 @@
       else this.sio.observe(this.sent);
     },
     async capturePage(page) {
-      const rows = findRows(page.doc, this.cfg);
-      const sigFirst = rows.length ? textOf(rows[0]) : '';
-      if (!rows.length || (this.lastFirst && sigFirst === this.lastFirst)) { this.ended = true; return 0; }
+      const first = findRows(page.doc, this.cfg);
+      const sigFirst = first.length ? textOf(first[0]) : '';
+      if (!first.length || (this.lastFirst && sigFirst === this.lastFirst)) { this.ended = true; return 0; }
       this.lastFirst = sigFirst;
       this.addPageMark(page.label);
-      for (let i = 0; i < rows.length; i++) {
+      const seen = new Set();
+      let done = 0;
+      for (let round = 0; round < 300; round++) {
         if (!this.open || this.state.stopped) break;
-        this.setProg(page.label + '쪽 불러오는 중 ' + (i + 1) + ' / ' + rows.length + '  (전체 ' + this.count + '건 표시)');
-        const title = textOf(rows[i]).slice(0, 120);
-        let res;
-        try { res = await captureRow(page.doc, this.cfg, rows[i], this.prevSig, this.timeoutMs, this.state); }
-        catch (e) { res = { error: '오류: ' + (e && e.message) }; }
-        if (!this.open) return 0;
-        if (res.error === '중지됨') break;
-        if (res.node) { this.prevSig = res.sig; this.addItem(title, res.node, null, page.label, page.doc); }
-        else { this.errors.push(page.label + '쪽 ' + (i + 1) + '번째 [' + title.slice(0, 40) + '] ' + res.error); this.addItem(title, null, res.error, page.label); }
+        const rows = findRows(page.doc, this.cfg).filter((r) => !seen.has(textOf(r)));
+        if (!rows.length) {
+          // 새 행이 없으면 목록을 내려서(가상 스크롤) 더 그려지는지 본다
+          if (!(await scrollRowsMore(page.doc, this.cfg))) break;
+          continue;
+        }
+        for (const r0 of rows) {
+          if (!this.open || this.state.stopped) break;
+          const key = textOf(r0);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          // 상세 창을 닫으면서 목록이 다시 그려졌을 수 있으므로 글자로 다시 찾는다
+          const row = r0.isConnected ? r0 : findRows(page.doc, this.cfg).find((x) => textOf(x) === key);
+          done++;
+          this.setProg(page.label + '쪽 불러오는 중 ' + done + '번째' + (first.length ? ' (화면 목록 ' + first.length + '건 이상)' : '') + '  (전체 ' + this.count + '건 표시)');
+          const title = key.slice(0, 120);
+          let res;
+          if (!row) res = { error: '목록 행이 사라짐(다시 그려짐)' };
+          else {
+            try { res = await captureRow(page.doc, this.cfg, row, this.prevSig, this.timeoutMs, this.state); }
+            catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+          }
+          if (!this.open) return 0;
+          if (res.error === '중지됨') break;
+          if (res.node) { this.prevSig = res.sig; this.addItem(title, res.node, null, page.label, page.doc); }
+          else { this.errors.push(page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error); this.addItem(title, null, res.error, page.label); }
+        }
       }
       this.setProg(this.state.stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : ''));
-      return rows.length;
+      return done;
     },
     getFrame() {
       if (this.frame) return this.frame;
