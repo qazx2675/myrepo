@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>상세</title>
+<style>
+  body{font-family:"Malgun Gothic",sans-serif;margin:0;padding:12px;background:#fffdf5}
+  h3{margin:0 0 8px;color:#7a4b00}
+  .box{border:1px solid #e0c080;padding:8px;font-size:13px;white-space:pre-wrap}
+  .cmts{max-height:110px;overflow:auto;border:1px solid #e0c080;margin-top:8px}
+  .cmts p{margin:0;padding:4px 8px;border-bottom:1px dotted #caa;font-size:12px}
+</style>
+</head>
+<body>
+<div id="c">불러오는 중...</div>
+<script>
+  const id = parseInt(new URLSearchParams(location.search).get('id'), 10);
+  setTimeout(() => {
+    let cm = '';
+    for (let i = 1; i <= 7; i++) cm += '<p><b>담당자' + i + '</b>: 내부프레임 인시던트 ' + id + ' 코멘트 ' + i + '</p>';
+    document.getElementById('c').innerHTML = '<h3>INC-' + (1000 + id) + ' 상세 (내부 프레임)</h3><div class="box">현상: 네트워크 지연\n조치: 스위치 포트 점검 (인시던트 ' + id + ')</div><div class="cmts">' + cm + '</div>';
+  }, 350);
+</script>
+</body>
+</html>

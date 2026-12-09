@@ -1,0 +1,1254 @@
+// 인시던트 이어보기 - 콘텐츠 스크립트
+// 1) 학습: 사용자가 한 번 [행 클릭 → 상세 창 영역 지정 → 닫기 클릭 → 다음 페이지 번호 클릭] 하면 설정 저장
+// 2) 이어보기: 목록 각 행을 자동 클릭 → 상세 창 복사 → 닫기 반복, 전체화면 뷰어에 세로로 이어 붙임
+//    끝까지 스크롤하면 다음 페이지를 숨은 iframe 에서 같은 방식으로 이어 수집
+(() => {
+  'use strict';
+  if (window.__ISV_LOADED__) return;
+  window.__ISV_LOADED__ = true;
+
+  // 확장이 만든 숨은 프레임/복사 프레임 안에서는 아무 것도 하지 않는다.
+  try {
+    if (window.frameElement && window.frameElement.hasAttribute('data-isv-frame')) return;
+  } catch (e) { /* 다른 출처 프레임 */ }
+
+  const IS_TOP = window === window.top;
+  const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+  const FRAME_ID = Math.random().toString(36).slice(2);
+  const STORE_KEY = 'isv:' + location.origin;
+  const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
+  const LOADING_TEXT = /(로딩|loading|불러오는\s*중|조회\s*중|잠시만|please wait)/i;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ───────────────────────── 저장소 ─────────────────────────
+  async function loadStore() {
+    let s = null;
+    try {
+      if (HAS_API) s = (await chrome.storage.local.get(STORE_KEY))[STORE_KEY];
+      else s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    } catch (e) { s = null; }
+    s = s || {};
+    s.paths = s.paths || {};
+    s.opts = s.opts || {};
+    return s;
+  }
+  async function saveStore(s) {
+    if (HAS_API) await chrome.storage.local.set({ [STORE_KEY]: s });
+    else localStorage.setItem(STORE_KEY, JSON.stringify(s));
+  }
+  async function getTimeoutMs() {
+    const s = await loadStore();
+    const sec = Number(s.opts.timeoutSec) || 6;
+    return Math.max(2, Math.min(60, sec)) * 1000;
+  }
+
+  // ───────────────────────── 메시지 ─────────────────────────
+  function broadcast(msg) {
+    msg.from = FRAME_ID;
+    if (HAS_API) {
+      chrome.runtime.sendMessage({ type: 'isv-relay', payload: msg }).catch(() => handle(msg));
+    } else {
+      handle(msg);
+    }
+  }
+  function status(text) { broadcast({ cmd: 'status', text }); }
+
+  if (HAS_API) {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.cmd === 'ping') { sendResponse({ ok: true }); return; }
+      handle(msg);
+    });
+  } else {
+    window.__ISV__ = { handle: (m) => handle(m) }; // 테스트 하네스용
+  }
+
+  function handle(msg) {
+    if (!msg || !msg.cmd) return;
+    switch (msg.cmd) {
+      case 'toggle-panel': if (IS_TOP) panel.toggle(); break;
+      case 'status': if (IS_TOP) panel.setStatus(msg.text); break;
+      case 'diag-result': if (IS_TOP) panel.addDiag(msg.text); break;
+      case 'view-started': if (IS_TOP) panel.viewStarted(); break;
+      case 'learn-start': learn.start(); break;
+      case 'learn-claimed': if (msg.from !== FRAME_ID) learn.stop(); break;
+      case 'learn-action': if (learn.active) learn.action(msg.action); break;
+      case 'learn-done': if (IS_TOP) panel.setLearning(false); break;
+      case 'view-start': viewer.tryStart(); break;
+      case 'diag': runDiag(); break;
+      case 'reset': resetConfig(); break;
+      case 'set-opts': setOpts(msg.opts); break;
+    }
+  }
+
+  async function resetConfig() {
+    const s = await loadStore();
+    const had = Object.keys(s.paths).length;
+    s.paths = {};
+    await saveStore(s);
+    if (had) status('학습한 설정을 지웠습니다. [학습]부터 다시 하세요.');
+    else if (IS_TOP) status('지울 설정이 없습니다.');
+  }
+  async function setOpts(opts) {
+    const s = await loadStore();
+    Object.assign(s.opts, opts || {});
+    await saveStore(s);
+  }
+
+  // ───────────────────────── DOM 도구 ─────────────────────────
+  function q(doc, sel) { try { return sel ? doc.querySelector(sel) : null; } catch (e) { return null; } }
+  function qa(doc, sel) { try { return sel ? [...doc.querySelectorAll(sel)] : []; } catch (e) { return []; } }
+  function cssOf(el) { return el.ownerDocument.defaultView.getComputedStyle(el); }
+  function textOf(el) { return el ? String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const cs = cssOf(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 2 && r.height > 2;
+  }
+  function area(el) { const r = el.getBoundingClientRect(); return r.width * r.height; }
+  function isOurs(el) {
+    return !!(el && el.closest && el.closest('[data-isv-ui]'));
+  }
+  function goodId(id) { return id && /^[A-Za-z][\w-]*$/.test(id) && !/\d{4,}/.test(id); }
+
+  // CSS 경로. nth=false 면 순번 없이 태그+클래스만(동적으로 붙는 창 대비).
+  function cssPath(el, nth) {
+    const doc = el.ownerDocument;
+    const parts = [];
+    while (el && el.nodeType === 1 && el !== doc.documentElement && el !== doc.body) {
+      if (goodId(el.id)) { parts.unshift('#' + CSS.escape(el.id)); break; }
+      let s = el.tagName.toLowerCase();
+      const cls = [...el.classList].filter((c) => !STATE_CLASS.test(c) && /^[A-Za-z_-][\w-]*$/.test(c)).slice(0, 3);
+      if (cls.length) s += '.' + cls.map((c) => CSS.escape(c)).join('.');
+      const p = el.parentElement;
+      if (nth && p) {
+        const same = [...p.children].filter((c) => c.tagName === el.tagName);
+        if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(el) + 1) + ')';
+      }
+      parts.unshift(s);
+      el = p;
+    }
+    if (!parts.length || !parts[0].startsWith('#')) parts.unshift('body');
+    return parts.join(' > ');
+  }
+  // root 에서 el 까지 [{tag, i}] (같은 태그 형제 중 순번)
+  function relPath(root, el) {
+    const path = [];
+    while (el && el !== root) {
+      const p = el.parentElement;
+      if (!p) return null;
+      const same = [...p.children].filter((c) => c.tagName === el.tagName);
+      path.unshift({ tag: el.tagName, i: same.indexOf(el) });
+      el = p;
+    }
+    return el === root ? path : null;
+  }
+  function resolvePath(root, path) {
+    if (!root || !path) return null;
+    let el = root;
+    for (const st of path) {
+      const same = [...el.children].filter((c) => c.tagName === st.tag);
+      el = same[st.i];
+      if (!el) return null;
+    }
+    return el;
+  }
+
+  function fire(el, dbl) {
+    const o = { bubbles: true, cancelable: true, button: 0 };
+    try {
+      el.dispatchEvent(new MouseEvent('mousedown', o));
+      el.dispatchEvent(new MouseEvent('mouseup', o));
+    } catch (e) { /* 무시 */ }
+    el.click();
+    if (dbl) { try { el.dispatchEvent(new MouseEvent('dblclick', Object.assign({ detail: 2 }, o))); } catch (e) { /* 무시 */ } }
+  }
+  function pressEsc(doc) { doc.dispatchEvent(new CustomEvent('isv-esc')); }
+
+  // ───────────────────────── 목록·상세 찾기 ─────────────────────────
+  function analyzeRow(target) {
+    const doc = target.ownerDocument;
+    let row = target.closest('tr');
+    if (row && !row.querySelector('td')) row = null;
+    if (!row) row = target.closest('li');
+    if (!row) {
+      let el = target;
+      while (el && el.parentElement && el.parentElement !== doc.body) {
+        const p = el.parentElement;
+        const sib = [...p.children].filter((c) => c.tagName === el.tagName && c.className === el.className);
+        if (sib.length >= 3) { row = el; break; }
+        el = p;
+      }
+    }
+    if (!row || !row.parentElement) return null;
+    const clickEl = target.closest('a,button,[onclick],[role=button]');
+    const tgt = clickEl && clickEl !== row && row.contains(clickEl) ? clickEl : target;
+    const container = row.parentElement;
+    const tp = relPath(row, tgt) || [];
+    return {
+      el: row,
+      info: {
+        containerSel: cssPath(container, true),
+        containerSelLoose: cssPath(container, false),
+        rowTag: row.tagName,
+        targetPath: tp,
+        cellPath: tp.slice(0, 1),
+        sample: textOf(row).slice(0, 80),
+      },
+    };
+  }
+
+  function findRows(doc, cfg) {
+    let container = q(doc, cfg.row.containerSel);
+    if (!container) {
+      // 순번 없는 경로로 찾되, 행이 가장 많은 것을 고른다
+      const cands = qa(doc, cfg.row.containerSelLoose).filter((c) => !isOurs(c));
+      let best = null, bestN = 0;
+      for (const c of cands) {
+        const n = [...c.children].filter((r) => r.tagName === cfg.row.rowTag && resolvePath(r, cellPathOf(cfg))).length;
+        if (n > bestN) { best = c; bestN = n; }
+      }
+      container = best;
+    }
+    if (!container) return [];
+    return [...container.children].filter((r) =>
+      r.tagName === cfg.row.rowTag && resolvePath(r, cellPathOf(cfg)) && textOf(r).length > 0);
+  }
+  function cellPathOf(cfg) { return cfg.row.cellPath || cfg.row.targetPath; }
+  // 클릭할 요소: 학습한 위치 → 같은 칸 → 행. 그 안에 링크/버튼이 있으면 그것을 누른다.
+  function clickTargetOf(row, cfg) {
+    const t = resolvePath(row, cfg.row.targetPath) || resolvePath(row, cellPathOf(cfg)) || row;
+    if (t.matches('a,button,[onclick],[role=button]')) return t;
+    return t.querySelector('a[href],a[onclick],button,[onclick],[role=button]') || t;
+  }
+
+  function findModal(doc, cfg) {
+    // 뷰어 안 복사본(같은 id·class)은 제외
+    const list = qa(doc, cfg.modal.sel).filter((e) => !isOurs(e) && isVisible(e));
+    if (list.length) return list.sort((a, b) => area(b) - area(a))[0];
+    const n = qa(doc, cfg.modal.selNth).find((e) => !isOurs(e));
+    return n && isVisible(n) ? n : null;
+  }
+
+  // 상세 창 내용 서명(글자). 창 안 iframe(같은 출처)의 글자도 포함한다.
+  function modalSig(el) {
+    let t = textOf(el);
+    for (const f of el.querySelectorAll('iframe')) {
+      try { const d = f.contentDocument; if (d && d.body) t += ' |F| ' + textOf(d.body); } catch (e) { /* 다른 출처 */ }
+    }
+    return t;
+  }
+  function framesReady(el) {
+    for (const f of el.querySelectorAll('iframe')) {
+      try {
+        const d = f.contentDocument;
+        if (d && (d.readyState !== 'complete' || d.URL === 'about:blank') && f.getAttribute('src')) return false;
+      } catch (e) { /* 다른 출처: 확인 불가 → 준비된 것으로 봄 */ }
+    }
+    return true;
+  }
+
+  function dialogLike(el) {
+    const s = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).toLowerCase();
+    return el.getAttribute('role') === 'dialog' || el.getAttribute('role') === 'alertdialog' ||
+      el.getAttribute('aria-modal') === 'true' || /(modal|popup|pop|layer|dialog|lyr|detail)/.test(s);
+  }
+  function modalCandidates(target) {
+    const doc = target.ownerDocument;
+    const c = [];
+    let el = target;
+    while (el && el !== doc.body && el !== doc.documentElement) { c.push(el); el = el.parentElement; }
+    return c;
+  }
+  function pickDefaultIndex(cands) {
+    const win = cands[0].ownerDocument.defaultView;
+    const vp = win.innerWidth * win.innerHeight;
+    let idx = -1;
+    cands.forEach((el, i) => { if (dialogLike(el) && area(el) < vp * 0.9 && area(el) > 20000) idx = i; });
+    if (idx >= 0) return idx;
+    cands.forEach((el, i) => { const p = cssOf(el).position; if ((p === 'fixed' || p === 'absolute') && area(el) < vp * 0.95) idx = i; });
+    if (idx >= 0) return idx;
+    let best = 0;
+    cands.forEach((el, i) => { if (area(el) <= vp * 0.95 && area(el) > area(cands[best])) best = i; });
+    return best;
+  }
+
+  function findCloseLike(modal) {
+    const els = [...modal.querySelectorAll('a,button,input[type=button],[onclick],[role=button],span,i,img')];
+    return els.find((b) => {
+      const t = (textOf(b) || b.title || b.getAttribute('alt') || b.getAttribute('aria-label') || b.value || '').trim();
+      const c = (typeof b.className === 'string' ? b.className : '').toLowerCase();
+      return isVisible(b) && (/^(닫기|close|x|×|✕)$/i.test(t) || /(^|[\s_-])(close|btn-close|btnclose|cls)([\s_-]|$)/.test(c));
+    }) || null;
+  }
+
+  async function closeModal(doc, cfg, modal, state) {
+    const gone = () => !modal.isConnected || !isVisible(modal) || !findModal(doc, cfg);
+    const tryOnce = async (fn) => {
+      try { fn(); } catch (e) { return false; }
+      for (let i = 0; i < 12; i++) { await sleep(100); if (gone()) return true; }
+      return false;
+    };
+    if (state.closeFails >= 2) return false; // 닫히지 않는 창: 시간 낭비 방지
+    const c = cfg.close || { type: 'auto' };
+    if (c.type === 'el') {
+      let b = c.rel ? resolvePath(modal, c.rel) : null;
+      if (!b || !isVisible(b)) b = qa(doc, c.sel).find((e) => !isOurs(e) && isVisible(e));
+      if (b && await tryOnce(() => fire(b))) return true;
+    }
+    if (await tryOnce(() => pressEsc(doc))) return true;
+    const auto = findCloseLike(modal);
+    if (auto && await tryOnce(() => fire(auto))) return true;
+    state.closeFails = (state.closeFails || 0) + 1;
+    return false;
+  }
+
+  // ───────────────────────── 복사(클론) ─────────────────────────
+  function expandClone(src, clone) {
+    const S = [src, ...src.querySelectorAll('*')];
+    const C = [clone, ...clone.querySelectorAll('*')];
+    const rootArea = Math.max(1, area(src));
+    for (let i = 0; i < S.length; i++) {
+      const s = S[i], c = C[i];
+      if (!c || !s) continue;
+      if (c.tagName === 'SCRIPT') { c.remove(); continue; }
+      const cs = cssOf(s);
+      // 스크롤 영역(코멘트 목록 등)은 펼친다
+      if ((/(auto|scroll|hidden)/.test(cs.overflowY) || /(auto|scroll|hidden)/.test(cs.overflow)) && s.scrollHeight > s.clientHeight + 2) {
+        c.style.setProperty('max-height', 'none', 'important');
+        c.style.setProperty('height', 'auto', 'important');
+        c.style.setProperty('overflow', 'visible', 'important');
+      }
+      if (i > 0 && (cs.position === 'fixed' || (cs.position === 'absolute' && area(s) > rootArea * 0.3))) {
+        c.style.setProperty('position', 'relative', 'important');
+        for (const k of ['top', 'left', 'right', 'bottom']) c.style.setProperty(k, 'auto', 'important');
+        c.style.setProperty('transform', 'none', 'important');
+      }
+      // 입력값 보존
+      if (s.tagName === 'TEXTAREA') c.textContent = s.value;
+      else if (s.tagName === 'INPUT') { c.setAttribute('value', s.value); if (s.checked) c.setAttribute('checked', ''); }
+      else if (s.tagName === 'SELECT') { const o = c.options && c.options[s.selectedIndex]; if (o) o.setAttribute('selected', ''); }
+      // 상대 주소 → 절대 주소
+      if (s.tagName === 'IMG' && s.currentSrc) { c.setAttribute('src', s.currentSrc); c.removeAttribute('srcset'); c.removeAttribute('loading'); }
+      if (s.tagName === 'A' && s.getAttribute('href')) {
+        if (/^\s*javascript:/i.test(s.getAttribute('href'))) c.removeAttribute('href');
+        else c.setAttribute('href', s.href);
+      }
+      // 인라인 이벤트 제거(뷰어 안에서 클릭해도 원래 페이지 동작이 실행되지 않게)
+      for (const a of [...c.attributes]) if (/^on/i.test(a.name)) c.removeAttribute(a.name);
+      if (s.tagName === 'CANVAS') {
+        try { const img = c.ownerDocument.createElement('img'); img.src = s.toDataURL(); c.replaceWith(img); } catch (e) { /* 무시 */ }
+      }
+      if (s.tagName === 'IFRAME') cloneFrame(s, c);
+    }
+  }
+
+  // 상세 창 안 iframe: 현재 화면 그대로를 srcdoc 으로 고정(스크립트 제외)
+  function cloneFrame(s, c) {
+    let h = s.getBoundingClientRect().height;
+    for (const a of [...c.attributes]) if (/^on/i.test(a.name)) c.removeAttribute(a.name);
+    c.setAttribute('data-isv-frame', '1');
+    c.style.setProperty('width', '100%', 'important');
+    try {
+      const d = s.contentDocument;
+      if (d && d.documentElement && d.URL !== 'about:blank') {
+        h = Math.max(h, d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0);
+        const html = d.documentElement.cloneNode(true);
+        expandClone(d.documentElement, html);
+        let head = html.querySelector('head');
+        if (!head) { head = d.createElement('head'); html.prepend(head); }
+        const base = d.createElement('base');
+        base.href = d.URL;
+        head.prepend(base);
+        const hs = d.createElement('style');
+        hs.textContent = '::highlight(isv-hit){background-color:#fde047;color:inherit}::highlight(isv-cur){background-color:#f97316;color:#fff}';
+        head.appendChild(hs);
+        c.removeAttribute('src');
+        c.setAttribute('sandbox', 'allow-same-origin');
+        c.srcdoc = '<!DOCTYPE html>' + html.outerHTML;
+        c.addEventListener('load', () => {
+          try {
+            const cd = c.contentDocument;
+            // 복사된 프레임 안을 클릭한 뒤에도 j/k/Esc 가 동작하도록
+            cd.addEventListener('keydown', (ev) => viewer.onKey(ev));
+            if (viewer.lastQ) viewer.scheduleSearch(true);
+            const b = cd.body;
+            if (!b) return;
+            const cs = cd.defaultView.getComputedStyle(b);
+            const hh = Math.ceil(b.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom)) + 4;
+            if (hh > 40) c.style.setProperty('height', hh + 'px', 'important');
+          } catch (e) { /* 무시 */ }
+        });
+      } else if (s.src) {
+        c.setAttribute('src', s.src);
+        c.setAttribute('sandbox', 'allow-same-origin allow-scripts allow-forms');
+      }
+    } catch (e) {
+      if (s.src) c.setAttribute('src', s.src);
+    }
+    c.style.setProperty('height', Math.max(150, Math.round(h)) + 'px', 'important');
+  }
+
+  function cloneForView(src) {
+    const clone = src.cloneNode(true);
+    expandClone(src, clone);
+    const cs = cssOf(src);
+    const r = src.getBoundingClientRect();
+    const st = clone.style;
+    const set = (k, v) => st.setProperty(k, v, 'important');
+    set('position', 'relative');
+    for (const k of ['top', 'left', 'right', 'bottom']) set(k, 'auto');
+    set('transform', 'none');
+    set('margin', '0');
+    set('max-height', 'none');
+    set('height', 'auto');
+    set('width', Math.max(320, Math.round(r.width)) + 'px');
+    set('max-width', '100%');
+    set('box-sizing', 'border-box');
+    set('display', cs.display === 'none' || cs.display === 'inline' ? 'block' : cs.display);
+    set('visibility', 'visible');
+    set('opacity', '1');
+    set('z-index', 'auto');
+    set('animation', 'none');
+    set('transition', 'none');
+    set('overflow', 'visible');
+    return clone;
+  }
+
+  // ───────────────────────── 한 건 수집 ─────────────────────────
+  async function captureRow(doc, cfg, row, prevSig, timeoutMs, state) {
+    const tgt = clickTargetOf(row, cfg);
+    const t0 = Date.now();
+    fire(tgt, cfg.row.dbl);
+    let modal = null;
+    while (Date.now() - t0 < timeoutMs) {
+      await sleep(150);
+      if (state.stopped) return { error: '중지됨' };
+      const m = findModal(doc, cfg);
+      if (!m) continue;
+      const sig = modalSig(m);
+      if (!sig || sig === prevSig) continue;
+      modal = m;
+      break;
+    }
+    if (!modal) {
+      return { error: findModal(doc, cfg) ? '상세 창 내용이 이전 건과 같음(내용이 바뀌지 않음)' : '상세 창이 열리지 않음(시간 초과)' };
+    }
+    // 내용이 다 채워질 때까지 대기: 0.7초 동안 변화 없음 + 내부 iframe 로드 완료 + 로딩 문구 없음
+    let last = modalSig(modal), stableSince = Date.now();
+    const deadline = Date.now() + Math.max(2000, timeoutMs);
+    while (Date.now() < deadline) {
+      await sleep(200);
+      if (state.stopped) return { error: '중지됨' };
+      const cur = modalSig(modal);
+      if (cur !== last) { last = cur; stableSince = Date.now(); continue; }
+      const loading = cur.length < 300 && LOADING_TEXT.test(cur);
+      if (!loading && framesReady(modal) && Date.now() - stableSince >= 700) break;
+    }
+    const node = cloneForView(modal);
+    const sig = modalSig(modal);
+    await closeModal(doc, cfg, modal, state);
+    return { node, sig };
+  }
+
+  // ───────────────────────── 다음 페이지 ─────────────────────────
+  function analyzeNext(a) {
+    if (!a) return null;
+    const pager = a.closest('ul,ol,nav,div,p,td,span.paging,.paging,.pagination') || a.parentElement;
+    const info = { text: textOf(a).slice(0, 10), pagerSel: pager ? cssPath(pager, true) : '' };
+    const href = a.getAttribute && a.getAttribute('href');
+    if (href && !/^\s*(javascript:|#)/i.test(href)) {
+      try {
+        const nu = new URL(href, location.href), cu = new URL(location.href);
+        for (const [k, v] of nu.searchParams) {
+          const nv = parseInt(v, 10);
+          if (isNaN(nv) || String(nv) !== v.trim()) continue;
+          const cvRaw = cu.searchParams.get(k);
+          if (cvRaw === v) continue;
+          const cv = cvRaw != null ? parseInt(cvRaw, 10) : null;
+          if (cvRaw != null && isNaN(cv)) continue;
+          let first, delta;
+          if (cv != null) { delta = nv - cv; first = delta === 1 ? 1 : 0; }
+          else { first = nv === 2 ? 1 : 0; delta = nv - first; }
+          if (delta > 0) return Object.assign(info, { mode: 'url', param: k, delta, first });
+        }
+      } catch (e) { /* 무시 */ }
+    }
+    return Object.assign(info, { mode: 'click' });
+  }
+  function urlPageValue(url, nx) {
+    const u = new URL(url);
+    const raw = u.searchParams.get(nx.param);
+    const v = raw != null ? parseInt(raw, 10) : NaN;
+    return isNaN(v) ? nx.first : v;
+  }
+  function buildNextUrl(url, nx) {
+    const u = new URL(url);
+    u.searchParams.set(nx.param, String(urlPageValue(url, nx) + nx.delta));
+    return u.href;
+  }
+  function currentPageNumByPager(doc, nx) {
+    const pager = (nx && q(doc, nx.pagerSel)) || doc;
+    const els = [...pager.querySelectorAll('strong,b,em,span,li,a')].filter((e) => /^\d+$/.test(textOf(e)));
+    const act = els.find((e) => e.tagName !== 'A' && !e.querySelector('a')) ||
+      els.find((e) => /(on|active|current|cur|sel)/i.test(e.className || ''));
+    return act ? parseInt(textOf(act), 10) : 1;
+  }
+  function findPagerLink(doc, nx, num) {
+    const pager = (nx && q(doc, nx.pagerSel)) || doc;
+    const links = [...pager.querySelectorAll('a,button,[onclick]')];
+    return links.find((e) => textOf(e) === String(num)) ||
+      links.find((e) => /^(다음|next|>|›)$/i.test(textOf(e) || e.title || e.getAttribute('alt') || '')) ||
+      links.find((e) => { const img = e.querySelector('img'); return img && /(다음|next)/i.test(img.alt || img.src || ''); }) || null;
+  }
+
+  // ───────────────────────── 학습 ─────────────────────────
+  const learn = {
+    active: false, step: null, tmp: null, hl: null, cands: null, idx: 0, lastTarget: null,
+    start() {
+      this.stop();
+      this.active = true;
+      this.step = 'row';
+      this.tmp = {};
+      this.onClick = (e) => this.click(e);
+      this.onMove = (e) => this.move(e);
+      this.onKey = (e) => this.key(e);
+      this.onDbl = (e) => { if (this.tmp && this.tmp.rowEl && this.tmp.rowEl.contains(e.target)) this.tmp.row.dbl = true; };
+      document.addEventListener('click', this.onClick, true);
+      document.addEventListener('mousemove', this.onMove, true);
+      document.addEventListener('keydown', this.onKey, true);
+      document.addEventListener('dblclick', this.onDbl, true);
+      if (IS_TOP) status('1/4 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.');
+    },
+    stop() {
+      if (!this.active) return;
+      this.active = false;
+      document.removeEventListener('click', this.onClick, true);
+      document.removeEventListener('mousemove', this.onMove, true);
+      document.removeEventListener('keydown', this.onKey, true);
+      document.removeEventListener('dblclick', this.onDbl, true);
+      this.hideHl();
+    },
+    hideHl() { if (this.hl) { this.hl.remove(); this.hl = null; } },
+    showHl(el) {
+      if (!this.hl) {
+        this.hl = document.createElement('div');
+        this.hl.setAttribute('data-isv-ui', '1');
+        this.hl.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:3px solid #2563eb;background:rgba(37,99,235,.08);box-sizing:border-box;';
+        document.documentElement.appendChild(this.hl);
+      }
+      const r = el.getBoundingClientRect();
+      Object.assign(this.hl.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    },
+    move(e) {
+      if (this.step !== 'modal' || isOurs(e.target)) return;
+      if (e.target === this.lastTarget) return;
+      this.lastTarget = e.target;
+      this.cands = modalCandidates(e.target);
+      if (!this.cands.length) return;
+      this.idx = pickDefaultIndex(this.cands);
+      this.showHl(this.cands[this.idx]);
+    },
+    key(e) {
+      if (!e.isTrusted || this.step !== 'modal' || !this.cands) return;
+      if (e.key === 'ArrowUp') this.idx = Math.min(this.cands.length - 1, this.idx + 1);
+      else if (e.key === 'ArrowDown') this.idx = Math.max(0, this.idx - 1);
+      else return;
+      e.preventDefault(); e.stopPropagation();
+      this.showHl(this.cands[this.idx]);
+    },
+    click(e) {
+      if (!e.isTrusted || isOurs(e.target) || !(e.target instanceof Element)) return;
+      const t = e.target;
+      if (this.step === 'row') {
+        const r = analyzeRow(t);
+        if (!r) { status('목록의 행을 찾지 못했습니다. 인시던트 제목 글자를 클릭해 보세요.'); return; }
+        broadcast({ cmd: 'learn-claimed' });
+        this.tmp.row = r.info;
+        this.tmp.row.dbl = false;
+        this.tmp.rowEl = r.el;
+        this.step = 'wait';
+        setTimeout(() => {
+          this.step = 'modal';
+          status('2/4 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게');
+        }, 700);
+        return;
+      }
+      if (this.step === 'modal') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        const cands = this.cands && this.cands.length ? this.cands : modalCandidates(t);
+        const el = cands[this.cands ? this.idx : pickDefaultIndex(cands)];
+        this.tmp.modalEl = el;
+        this.tmp.modal = { sel: cssPath(el, false), selNth: cssPath(el, true), sample: textOf(el).slice(0, 80) };
+        this.hideHl();
+        this.step = 'close';
+        status('3/4 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.');
+        return;
+      }
+      if (this.step === 'close') {
+        const b = t.closest('a,button,input,[onclick],[role=button]') || t;
+        const m = this.tmp.modalEl;
+        this.tmp.close = {
+          type: 'el',
+          rel: m && m.contains(b) ? relPath(m, b) : null,
+          sel: cssPath(b, false),
+          text: (textOf(b) || b.title || b.getAttribute('alt') || b.value || '').slice(0, 20),
+        };
+        this.toNext();
+        return;
+      }
+      if (this.step === 'next') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        const a = t.closest('a,button,[onclick],input') || t;
+        this.tmp.next = analyzeNext(a);
+        this.finish();
+      }
+    },
+    toNext() {
+      this.step = 'wait';
+      setTimeout(() => {
+        this.step = 'next';
+        status('4/4 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].');
+      }, 500);
+    },
+    action(a) {
+      if (a === 'cancel') { this.stop(); status('학습을 취소했습니다.'); broadcast({ cmd: 'learn-done' }); return; }
+      if (!this.tmp || !this.tmp.row) return; // 행을 클릭한 프레임만 처리
+      if (this.step === 'close' && a === 'esc') { this.tmp.close = { type: 'esc' }; pressEsc(document); this.toNext(); return; }
+      if (this.step === 'close' && a === 'skip') {
+        this.tmp.close = { type: 'auto' };
+        const m = this.tmp.modalEl;
+        const b = m && findCloseLike(m);
+        if (b) fire(b); else pressEsc(document);
+        this.toNext();
+        return;
+      }
+      if (this.step === 'next' && a === 'skip') { this.tmp.next = null; this.finish(); }
+    },
+    async finish() {
+      const cfg = {
+        v: 1,
+        path: location.pathname,
+        learnedAt: new Date().toISOString(),
+        row: this.tmp.row,
+        modal: this.tmp.modal,
+        close: this.tmp.close || { type: 'auto' },
+        next: this.tmp.next || null,
+      };
+      this.stop();
+      const s = await loadStore();
+      s.paths[location.pathname] = cfg;
+      await saveStore(s);
+      const n = findRows(document, cfg).length;
+      status('학습 완료! 이 페이지에서 인시던트 ' + n + '건을 찾았습니다. [이어보기 시작]을 누르세요.');
+      broadcast({ cmd: 'learn-done' });
+    },
+  };
+
+  // ───────────────────────── 설정 찾기·진단 ─────────────────────────
+  async function findCfg() {
+    const s = await loadStore();
+    const own = s.paths[location.pathname];
+    if (own && findRows(document, own).length) return own;
+    for (const [p, cfg] of Object.entries(s.paths)) {
+      if (p !== location.pathname && findRows(document, cfg).length) return cfg;
+    }
+    return null;
+  }
+
+  async function runDiag() {
+    const s = await loadStore();
+    const entries = Object.entries(s.paths);
+    const head = '■ 프레임: ' + location.href + (IS_TOP ? ' (최상위)' : ' (하위 프레임)');
+    if (!entries.length) {
+      if (IS_TOP) broadcast({ cmd: 'diag-result', text: head + '\n  학습된 설정 없음' });
+      return;
+    }
+    const L = [head, '  건당 최대 대기: ' + ((Number(s.opts.timeoutSec) || 6)) + '초'];
+    for (const [p, cfg] of entries) {
+      L.push('', '● 학습 경로: ' + p + (p === location.pathname ? ' (현재 페이지)' : '') + '  학습 시각: ' + cfg.learnedAt);
+      const rows = findRows(document, cfg);
+      L.push('  [목록] 컨테이너: ' + cfg.row.containerSel);
+      L.push('         행 태그: ' + cfg.row.rowTag + ' / 클릭 대상 경로: ' + (cfg.row.targetPath.map((x) => x.tag.toLowerCase() + '[' + x.i + ']').join(' > ') || '(행 자체)') + (cfg.row.dbl ? ' / 더블클릭' : ''));
+      L.push('         현재 찾은 행: ' + rows.length + '건');
+      rows.slice(0, 3).forEach((r, i) => L.push('           ' + (i + 1) + '. ' + textOf(r).slice(0, 70)));
+      L.push('  [상세 창] 선택자: ' + cfg.modal.sel);
+      L.push('            순번 선택자: ' + cfg.modal.selNth);
+      const m = findModal(document, cfg);
+      L.push('            지금 열려 있음: ' + (m ? '예 (' + modalSig(m).slice(0, 50) + '…)' : '아니오'));
+      L.push('            상세 창 안 iframe: ' + (m ? m.querySelectorAll('iframe').length + '개' : '-'));
+      const c = cfg.close || {};
+      L.push('  [닫기] 방식: ' + (c.type === 'el' ? '버튼 클릭 "' + (c.text || '') + '" (' + (c.rel ? '창 기준 경로' : c.sel) + ')' : c.type === 'esc' ? 'Esc 키' : '자동 추측'));
+      const nx = cfg.next;
+      if (!nx) L.push('  [다음 페이지] 없음(학습에서 건너뜀)');
+      else if (nx.mode === 'url') L.push('  [다음 페이지] 주소 방식: 파라미터 ' + nx.param + ' +' + nx.delta + ' → ' + buildNextUrl(location.href, nx));
+      else L.push('  [다음 페이지] 클릭 방식: 페이지 영역 ' + nx.pagerSel + ' / 현재 ' + currentPageNumByPager(document, nx) + '쪽');
+    }
+    if (viewer.errors.length) {
+      L.push('', '● 최근 실패');
+      viewer.errors.slice(-15).forEach((x) => L.push('  ' + x));
+    }
+    L.push('', '● 설정 원문(JSON)', JSON.stringify(s.paths, null, 1));
+    broadcast({ cmd: 'diag-result', text: L.join('\n') });
+  }
+
+  // 원본 문서의 스타일시트(link/style) 복사본. 문서별로 한 번 만들어 재사용.
+  const styleCache = new WeakMap();
+  function styleFragment(doc) {
+    let tpl = styleCache.get(doc);
+    if (!tpl) {
+      tpl = document.createDocumentFragment();
+      for (const el of doc.querySelectorAll('link[rel~="stylesheet"], style')) {
+        if (el.id === 'isv-style' || isOurs(el)) continue;
+        const c = document.importNode(el, true);
+        if (el.tagName === 'LINK' && el.href) c.setAttribute('href', el.href);
+        tpl.appendChild(c);
+      }
+      const base = document.createElement('style');
+      base.textContent = ':host{display:block}::highlight(isv-hit){background-color:#fde047;color:inherit}::highlight(isv-cur){background-color:#f97316;color:#fff}';
+      tpl.appendChild(base);
+      styleCache.set(doc, tpl);
+    }
+    return tpl.cloneNode(true);
+  }
+
+  // ───────────────────────── 뷰어 ─────────────────────────
+  const VIEW_CSS = `
+  dialog#isv-viewer{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;background:#eef0f3!important;color:#111;overflow:hidden!important;display:flex!important;font-family:"Malgun Gothic","맑은 고딕",sans-serif}
+  dialog#isv-viewer::backdrop{background:rgba(0,0,0,.4)}
+  #isv-viewer .isv-toc{width:270px;flex:0 0 270px;overflow:auto;background:#fff;border-right:1px solid #d5d9e0;font-size:13px}
+  #isv-viewer .isv-toc-h{position:sticky;top:0;background:#1f2937;color:#fff;padding:10px 12px;font-weight:bold}
+  #isv-viewer .isv-toc a{display:block;padding:6px 12px;color:#1f2937;text-decoration:none;border-bottom:1px solid #f0f1f3;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #isv-viewer .isv-toc a:hover{background:#eef4ff}
+  #isv-viewer .isv-toc a.isv-cur{background:#dbeafe;font-weight:bold}
+  #isv-viewer .isv-toc a.isv-err{color:#b91c1c}
+  #isv-viewer .isv-toc .isv-pg{display:block;padding:4px 12px;background:#f3f4f6;color:#6b7280;font-size:12px}
+  #isv-viewer .isv-main{flex:1;overflow:auto;position:relative}
+  #isv-viewer .isv-top{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;background:#fff;border-bottom:1px solid #d5d9e0;padding:8px 14px;font-size:13px}
+  #isv-viewer .isv-top b{font-size:15px}
+  #isv-viewer .isv-top .isv-prog{color:#374151;flex:1}
+  #isv-viewer .isv-btn{border:1px solid #9ca3af;background:#fff;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:13px;color:#111}
+  #isv-viewer .isv-btn:hover{background:#f3f4f6}
+  #isv-viewer .isv-list{padding:16px 20px 0}
+  #isv-viewer .isv-item{margin:0 auto 22px;max-width:100%}
+  #isv-viewer .isv-head{display:flex;gap:8px;align-items:center;background:#1f2937;color:#fff;padding:7px 12px;border-radius:6px 6px 0 0;font-size:13px}
+  #isv-viewer .isv-no{background:#2563eb;border-radius:10px;padding:1px 8px;font-weight:bold}
+  #isv-viewer .isv-head .isv-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #isv-viewer .isv-body{background:#fff;border:1px solid #d5d9e0;border-top:0;padding:10px;overflow:auto;position:relative;transform:translateZ(0)}
+  #isv-viewer .isv-body.isv-errbody{color:#b91c1c;font-size:13px}
+  ::highlight(isv-hit){background-color:#fde047;color:inherit}::highlight(isv-cur){background-color:#f97316;color:#fff}
+  #isv-viewer .isv-top{flex-wrap:wrap}
+  #isv-viewer .isv-srch{display:flex;gap:6px;align-items:center;width:100%}
+  #isv-viewer .isv-q{width:340px;padding:5px 8px;border:2px solid #2563eb;border-radius:4px;font:inherit}
+  #isv-viewer .isv-hits{color:#374151;white-space:nowrap}
+  #isv-viewer .isv-srch label{display:flex;gap:4px;align-items:center;cursor:pointer}
+  #isv-viewer .isv-bd{background:#f59e0b;color:#fff;border-radius:8px;padding:0 6px;margin-right:5px;font-size:11px}
+  #isv-viewer .isv-sent{padding:18px;text-align:center;color:#6b7280;font-size:13px;min-height:60px}
+  `;
+
+  const viewer = {
+    open: false, errors: [], state: null,
+    async tryStart() {
+      if (this.open) return;
+      const cfg = await findCfg();
+      if (!cfg) {
+        if (IS_TOP) {
+          this.waitStarted = true;
+          setTimeout(() => {
+            if (this.waitStarted) status('이 페이지에서 학습한 목록을 찾지 못했습니다. 검색 결과 화면에서 [학습]을 먼저 하세요.');
+          }, 1500);
+        }
+        return;
+      }
+      broadcast({ cmd: 'view-started' });
+      this.start(cfg);
+    },
+    build() {
+      if (!document.getElementById('isv-style')) {
+        const st = document.createElement('style');
+        st.id = 'isv-style';
+        st.textContent = VIEW_CSS;
+        (document.head || document.documentElement).appendChild(st);
+      }
+      const d = document.createElement('dialog');
+      d.id = 'isv-viewer';
+      d.setAttribute('data-isv-ui', '1');
+      d.innerHTML = '<div class="isv-toc"><div class="isv-toc-h">목차 <span class="isv-cnt">0</span>건</div><div class="isv-toc-list"></div></div>' +
+        '<div class="isv-main"><div class="isv-top"><b>인시던트 이어보기</b><span class="isv-prog"></span>' +
+        '<button class="isv-btn isv-prev" title="이전 건 (k)">▲ 이전</button><button class="isv-btn isv-next" title="다음 건 (j)">▼ 다음</button>' +
+        '<button class="isv-btn isv-stop">불러오기 중지</button><button class="isv-btn isv-close">닫기 (Esc)</button>' +
+        '<div class="isv-srch"><input class="isv-q" type="search" placeholder="불러온 전체 인시던트에서 검색 (Ctrl+F)">' +
+        '<button class="isv-btn isv-hp" title="이전 결과 (Shift+Enter)">◀</button><button class="isv-btn isv-hn" title="다음 결과 (Enter)">▶</button>' +
+        '<span class="isv-hits"></span><label><input type="checkbox" class="isv-only"> 일치하는 건만 보기</label></div></div>' +
+        '<div class="isv-list"></div><div class="isv-sent"></div></div>';
+      // body 밖(html 끝)에 붙인다: 페이지 스크립트가 getElementById 로 우리 복사본을 잡지 않게
+      document.documentElement.appendChild(d);
+      this.d = d;
+      this.toc = d.querySelector('.isv-toc-list');
+      this.list = d.querySelector('.isv-list');
+      if (document.body) {
+        const bs = getComputedStyle(document.body);
+        for (const k of ['font-family', 'font-size', 'color', 'line-height', 'letter-spacing']) this.list.style.setProperty(k, bs.getPropertyValue(k));
+      }
+      this.main = d.querySelector('.isv-main');
+      this.sent = d.querySelector('.isv-sent');
+      this.prog = d.querySelector('.isv-prog');
+      this.cnt = d.querySelector('.isv-cnt');
+      d.querySelector('.isv-close').onclick = () => this.close();
+      d.querySelector('.isv-stop').onclick = () => { this.state.stopped = true; this.setProg('중지했습니다.'); };
+      d.querySelector('.isv-prev').onclick = () => this.jump(-1);
+      d.querySelector('.isv-next').onclick = () => this.jump(1);
+      this.qIn = d.querySelector('.isv-q');
+      this.hitsEl = d.querySelector('.isv-hits');
+      this.onlyHit = d.querySelector('.isv-only');
+      this.hits = []; this.hitIdx = -1; this.lastQ = ''; this.hlWins = new Set();
+      this.qIn.addEventListener('input', () => this.scheduleSearch(false));
+      this.qIn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (this.qIn.value.trim() !== this.lastQ) this.runSearch(false);
+          else this.stepHit(e.shiftKey ? -1 : 1);
+        } else if (e.key === 'Escape' && this.qIn.value) {
+          e.preventDefault(); e.stopPropagation();
+          this.qIn.value = ''; this.runSearch(false);
+        }
+      });
+      d.querySelector('.isv-hp').onclick = () => this.stepHit(-1);
+      d.querySelector('.isv-hn').onclick = () => this.stepHit(1);
+      this.onlyHit.onchange = () => this.runSearch(true);
+      d.addEventListener('cancel', (e) => { e.preventDefault(); this.close(); });
+      d.addEventListener('keydown', (e) => this.onKey(e));
+      d.showModal();
+      this.main.focus();
+      this.io = new IntersectionObserver((ents) => {
+        for (const en of ents) if (en.isIntersecting) this.markCur(en.target);
+      }, { root: this.main, rootMargin: '0px 0px -70% 0px' });
+      this.sio = new IntersectionObserver((ents) => {
+        if (ents.some((en) => en.isIntersecting)) this.loadNext();
+      }, { root: this.main, rootMargin: '0px 0px 400px 0px' });
+    },
+    onKey(e) {
+      if (!this.open || !e.isTrusted) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); this.qIn.focus(); this.qIn.select(); return; }
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
+      if (e.key === '/') { e.preventDefault(); this.qIn.focus(); this.qIn.select(); return; }
+      if (e.key === 'j' || e.key === 'n') { e.preventDefault(); this.jump(1); }
+      else if (e.key === 'k' || e.key === 'p') { e.preventDefault(); this.jump(-1); }
+      else if (e.key === 'Escape' && e.target.ownerDocument !== document) { e.preventDefault(); this.close(); }
+    },
+    setProg(t) { if (this.prog) this.prog.textContent = t; },
+    topOff() { const t = this.d && this.d.querySelector('.isv-top'); return (t ? t.offsetHeight : 46) + 4; },
+
+    // ─── 통합 검색: 불러온 모든 건(제목줄 + 복사본 + 복사본 안 프레임)의 글자에서 찾는다 ───
+    scheduleSearch(keep) {
+      clearTimeout(this.sTimer);
+      this.sTimer = setTimeout(() => this.runSearch(keep), keep ? 400 : 250);
+    },
+    textRoots(sec) {
+      const out = [{ root: sec.querySelector('.isv-head'), win: window }];
+      const b = sec.querySelector('.isv-body');
+      const sr = b && b.shadowRoot;
+      if (sr) {
+        out.push({ root: sr, win: window });
+        for (const f of sr.querySelectorAll('iframe')) {
+          try { const fd = f.contentDocument; if (fd && fd.body) out.push({ root: fd.body, win: fd.defaultView, frame: f }); } catch (e) { /* 다른 출처 */ }
+        }
+      } else if (b) out.push({ root: b, win: window });
+      return out;
+    },
+    clearHl(name) {
+      for (const w of this.hlWins) { try { w.CSS.highlights.delete(name); } catch (e) { /* 무시 */ } }
+    },
+    runSearch(keepPos) {
+      if (!this.d) return;
+      const qv = this.qIn.value.trim();
+      const needle = qv.toLowerCase();
+      this.lastQ = qv;
+      this.clearHl('isv-hit'); this.clearHl('isv-cur');
+      this.hlWins = new Set();
+      this.hits = [];
+      const per = new Map();
+      let matched = 0;
+      for (const sec of this.list.querySelectorAll('.isv-item')) {
+        let cnt = 0;
+        if (needle) {
+          for (const { root, win, frame } of this.textRoots(sec)) {
+            const doc = root.nodeType === 9 ? root : root.ownerDocument;
+            const tw = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+              acceptNode: (t) => (t.parentElement && /^(STYLE|SCRIPT|NOSCRIPT)$/.test(t.parentElement.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+            });
+            let t;
+            while ((t = tw.nextNode())) {
+              const low = t.data.toLowerCase();
+              let i = low.indexOf(needle);
+              while (i >= 0) {
+                const r = doc.createRange();
+                r.setStart(t, i); r.setEnd(t, i + needle.length);
+                this.hits.push({ sec, r, win, frame });
+                if (!per.has(win)) per.set(win, []);
+                per.get(win).push(r);
+                cnt++;
+                i = low.indexOf(needle, i + needle.length);
+              }
+            }
+          }
+        }
+        if (cnt) matched++;
+        const a = this.toc.querySelector('a[data-n="' + sec.dataset.n + '"]');
+        if (a) {
+          let bd = a.querySelector('.isv-bd');
+          if (!bd) { bd = document.createElement('b'); bd.className = 'isv-bd'; a.prepend(bd); }
+          bd.textContent = cnt || '';
+          bd.style.display = cnt ? '' : 'none';
+        }
+        const hide = !!needle && this.onlyHit.checked && !cnt;
+        sec.style.display = hide ? 'none' : '';
+        if (a) a.style.display = hide ? 'none' : '';
+      }
+      for (const [w, rs] of per) {
+        try { w.CSS.highlights.set('isv-hit', new w.Highlight(...rs)); this.hlWins.add(w); } catch (e) { /* 하이라이트 미지원 */ }
+      }
+      this.hlWins.add(window);
+      if (!keepPos || this.hitIdx < 0) this.hitIdx = this.hits.length ? 0 : -1;
+      else if (this.hitIdx >= this.hits.length) this.hitIdx = this.hits.length - 1;
+      this.matched = matched;
+      if (this.hitIdx >= 0 && !keepPos) this.showHit();
+      else { if (this.hitIdx >= 0) this.markHit(); this.updHits(); }
+    },
+    updHits() {
+      if (!this.lastQ) { this.hitsEl.textContent = ''; return; }
+      this.hitsEl.textContent = this.hits.length
+        ? (this.hitIdx + 1) + ' / ' + this.hits.length + '개 (일치 ' + this.matched + '건 / 전체 ' + this.count + '건)'
+        : '결과 없음 (전체 ' + this.count + '건)';
+    },
+    stepHit(dir) {
+      if (this.qIn.value.trim() !== this.lastQ) { this.runSearch(false); return; }
+      if (!this.hits.length) return;
+      this.hitIdx = (this.hitIdx + dir + this.hits.length) % this.hits.length;
+      this.showHit();
+    },
+    markHit() {
+      const h = this.hits[this.hitIdx];
+      this.clearHl('isv-cur');
+      try { h.win.CSS.highlights.set('isv-cur', new h.win.Highlight(h.r)); this.hlWins.add(h.win); } catch (e) { /* 무시 */ }
+    },
+    showHit() {
+      const h = this.hits[this.hitIdx];
+      if (!h) return;
+      this.markHit();
+      let top = h.r.getBoundingClientRect().top;
+      if (h.frame) top += h.frame.getBoundingClientRect().top;
+      const m = this.main.getBoundingClientRect();
+      this.main.scrollTo({ top: top - m.top + this.main.scrollTop - this.topOff() - 80 });
+      this.updHits();
+    },
+    markCur(sec) {
+      this.cur = Number(sec.dataset.n);
+      this.toc.querySelectorAll('a.isv-cur').forEach((a) => a.classList.remove('isv-cur'));
+      const a = this.toc.querySelector('a[data-n="' + this.cur + '"]');
+      if (a) { a.classList.add('isv-cur'); a.scrollIntoView({ block: 'nearest' }); }
+    },
+    jump(dir) {
+      const secs = [...this.list.querySelectorAll('.isv-item')];
+      if (!secs.length) return;
+      const top = this.main.getBoundingClientRect().top + this.topOff();
+      let cur = -1;
+      secs.forEach((s, k) => { if (s.getBoundingClientRect().top <= top + 30) cur = k; });
+      let i = dir > 0 ? cur + 1 : (cur >= 0 && secs[cur].getBoundingClientRect().top < top - 5 ? cur : cur - 1);
+      i = Math.max(0, Math.min(secs.length - 1, i));
+      this.scrollTo(secs[i]);
+    },
+    scrollTo(sec) {
+      const off = sec.getBoundingClientRect().top - this.main.getBoundingClientRect().top + this.main.scrollTop - this.topOff();
+      this.main.scrollTo({ top: off, behavior: 'auto' });
+    },
+    addPageMark(num) {
+      const s = document.createElement('span');
+      s.className = 'isv-pg';
+      s.textContent = num + '쪽';
+      this.toc.appendChild(s);
+    },
+    addItem(title, node, err, pageNum, srcDoc) {
+      const n = ++this.count;
+      const sec = document.createElement('div');
+      sec.className = 'isv-item';
+      sec.dataset.n = n;
+      const head = document.createElement('div');
+      head.className = 'isv-head';
+      head.innerHTML = '<span class="isv-no"></span><span class="isv-t"></span>';
+      head.firstChild.textContent = n;
+      head.lastChild.textContent = pageNum + '쪽 · ' + title;
+      const body = document.createElement('div');
+      body.className = 'isv-body' + (err ? ' isv-errbody' : '');
+      if (node) {
+        // 복사본은 shadow root 안에 둔다: 페이지 스크립트(getElementById, $('#id').remove() 등)가 건드리지 못하게.
+        // 대신 원래 페이지의 스타일시트를 복사해 넣어 같은 모양을 유지한다.
+        const sr = body.attachShadow({ mode: 'open' });
+        sr.appendChild(styleFragment(srcDoc || document));
+        sr.appendChild(node);
+      } else body.textContent = '불러오지 못했습니다: ' + err;
+      sec.append(head, body);
+      this.list.appendChild(sec);
+      this.io.observe(sec);
+      const a = document.createElement('a');
+      a.dataset.n = n;
+      a.textContent = n + '. ' + title;
+      if (err) a.classList.add('isv-err');
+      a.onclick = () => this.scrollTo(sec);
+      this.toc.appendChild(a);
+      this.cnt.textContent = n;
+      if (this.lastQ) this.scheduleSearch(true);
+      else if (this.qIn) this.updHits();
+    },
+    async start(cfg) {
+      this.open = true;
+      this.cfg = cfg;
+      this.count = 0;
+      this.errors = [];
+      this.state = { stopped: false, closeFails: 0 };
+      this.ended = false;
+      this.loading = false;
+      this.prevSig = '';
+      this.build();
+      this.timeoutMs = await getTimeoutMs();
+      const nx = cfg.next;
+      const page = {
+        doc: document,
+        url: location.href,
+        num: nx && nx.mode === 'url' ? urlPageValue(location.href, nx) : currentPageNumByPager(document, nx),
+      };
+      if (nx && nx.mode === 'url') page.label = Math.round((page.num - nx.first) / nx.delta) + 1;
+      else page.label = page.num;
+      this.page = page;
+      await this.capturePage(page);
+      if (!this.open) return;
+      this.sent.textContent = this.cfg.next ? '아래로 스크롤하면 다음 페이지를 불러옵니다.' : '마지막입니다.';
+      if (!this.cfg.next) this.ended = true;
+      else this.sio.observe(this.sent);
+    },
+    async capturePage(page) {
+      const rows = findRows(page.doc, this.cfg);
+      const sigFirst = rows.length ? textOf(rows[0]) : '';
+      if (!rows.length || (this.lastFirst && sigFirst === this.lastFirst)) { this.ended = true; return 0; }
+      this.lastFirst = sigFirst;
+      this.addPageMark(page.label);
+      for (let i = 0; i < rows.length; i++) {
+        if (!this.open || this.state.stopped) break;
+        this.setProg(page.label + '쪽 불러오는 중 ' + (i + 1) + ' / ' + rows.length + '  (전체 ' + this.count + '건 표시)');
+        const title = textOf(rows[i]).slice(0, 120);
+        let res;
+        try { res = await captureRow(page.doc, this.cfg, rows[i], this.prevSig, this.timeoutMs, this.state); }
+        catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+        if (!this.open) return 0;
+        if (res.error === '중지됨') break;
+        if (res.node) { this.prevSig = res.sig; this.addItem(title, res.node, null, page.label, page.doc); }
+        else { this.errors.push(page.label + '쪽 ' + (i + 1) + '번째 [' + title.slice(0, 40) + '] ' + res.error); this.addItem(title, null, res.error, page.label); }
+      }
+      this.setProg(this.state.stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : ''));
+      return rows.length;
+    },
+    getFrame() {
+      if (this.frame) return this.frame;
+      const f = document.createElement('iframe');
+      f.setAttribute('data-isv-frame', '1');
+      f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+      f.style.cssText = 'position:fixed;left:-30000px;top:0;width:1400px;height:1000px;border:0;visibility:visible;';
+      this.d.appendChild(f);
+      this.frame = f;
+      return f;
+    },
+    frameLoad(f, kick) {
+      return new Promise((resolve) => {
+        let done = false;
+        const fin = (ok) => { if (!done) { done = true; f.removeEventListener('load', onl); resolve(ok); } };
+        const onl = () => fin(true);
+        f.addEventListener('load', onl);
+        setTimeout(() => fin(false), 25000);
+        kick();
+      });
+    },
+    frameDoc(f) {
+      try {
+        const d = f.contentDocument;
+        if (!d || !d.body || d.URL === 'about:blank' || /^chrome-error/.test(d.URL)) return null;
+        // 프레임 안에서 화면을 숨기는(클릭재킹 방지) 페이지 대응
+        for (const el of [d.documentElement, d.body]) {
+          if (cssOf(el).display === 'none') el.style.setProperty('display', 'block', 'important');
+          if (cssOf(el).visibility === 'hidden') el.style.setProperty('visibility', 'visible', 'important');
+        }
+        return d;
+      } catch (e) { return null; }
+    },
+    async waitRows(doc, ms) {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        if (findRows(doc, this.cfg).length) return true;
+        await sleep(300);
+      }
+      return false;
+    },
+    async loadNext() {
+      if (this.loading || this.ended || !this.open || this.state.stopped) return;
+      this.loading = true;
+      this.sent.textContent = '다음 페이지 불러오는 중…';
+      try {
+        const nx = this.cfg.next;
+        const f = this.getFrame();
+        let doc = null, url = '', num = this.page.num + (nx.mode === 'url' ? nx.delta : 1);
+        if (nx.mode === 'url') {
+          url = buildNextUrl(this.page.url, nx);
+          const ok = await this.frameLoad(f, () => { f.src = url; });
+          doc = ok ? this.frameDoc(f) : null;
+          if (!doc) return this.blocked(url);
+          await this.waitRows(doc, 8000);
+        } else {
+          if (!this.frameDoc(f)) {
+            const ok = await this.frameLoad(f, () => { f.src = this.page.url; });
+            if (!ok || !this.frameDoc(f)) return this.blocked(null);
+            await this.waitRows(this.frameDoc(f), 8000);
+          }
+          doc = this.frameDoc(f);
+          const link = findPagerLink(doc, nx, num);
+          if (!link) { this.ended = true; this.sent.textContent = '마지막입니다.'; return; }
+          const before = (findRows(doc, this.cfg)[0] || {}).innerText || '';
+          let navigated = false;
+          const onl = () => { navigated = true; };
+          f.addEventListener('load', onl);
+          fire(link);
+          const t0 = Date.now();
+          while (Date.now() - t0 < 20000) {
+            await sleep(300);
+            const d2 = this.frameDoc(f);
+            if (!d2) continue;
+            const r = findRows(d2, this.cfg);
+            if ((navigated || d2 !== doc) && r.length) break;
+            if (r.length && (r[0].innerText || '') !== before) break;
+          }
+          f.removeEventListener('load', onl);
+          doc = this.frameDoc(f);
+          if (!doc) return this.blocked(null);
+          url = doc.URL;
+        }
+        this.state.closeFails = 0;
+        const page = { doc, url: url || doc.URL, num };
+        page.label = nx.mode === 'url' ? Math.round((num - nx.first) / nx.delta) + 1 : num;
+        this.page = page;
+        const n = await this.capturePage(page);
+        if (!this.open) return;
+        if (this.ended || !n) { this.ended = true; this.sent.textContent = '마지막입니다. (전체 ' + this.count + '건)'; return; }
+        this.sent.textContent = this.state.stopped ? '중지했습니다.' : '아래로 스크롤하면 다음 페이지를 불러옵니다.';
+      } finally {
+        this.loading = false;
+      }
+      // 화면이 짧아 바닥이 이미 보이면 계속 불러온다
+      if (!this.ended && !this.state.stopped) {
+        const r = this.sent.getBoundingClientRect(), m = this.main.getBoundingClientRect();
+        if (r.top < m.bottom + 400) setTimeout(() => this.loadNext(), 50);
+      }
+    },
+    blocked(url) {
+      this.ended = true;
+      this.sent.textContent = '';
+      const p = document.createElement('div');
+      p.textContent = '다음 페이지를 숨은 프레임으로 불러올 수 없습니다(사이트가 프레임 표시를 막았을 수 있음). ';
+      this.sent.appendChild(p);
+      if (url) {
+        const b = document.createElement('button');
+        b.className = 'isv-btn';
+        b.textContent = '다음 페이지로 이동해서 이어보기';
+        b.onclick = () => { sessionStorage.setItem('isv-autostart', '1'); location.href = url; };
+        this.sent.appendChild(b);
+      }
+      this.errors.push('다음 페이지 로드 실패: ' + (url || '(클릭 방식)'));
+    },
+    close() {
+      this.open = false;
+      if (this.state) this.state.stopped = true;
+      if (this.hlWins) { this.clearHl('isv-hit'); this.clearHl('isv-cur'); }
+      clearTimeout(this.sTimer);
+      try { this.io && this.io.disconnect(); this.sio && this.sio.disconnect(); } catch (e) { /* 무시 */ }
+      if (this.d) { try { this.d.close(); } catch (e) { /* 무시 */ } this.d.remove(); }
+      this.d = null; this.frame = null;
+      if (IS_TOP) panel.show();
+    },
+  };
+
+  // ───────────────────────── 패널(최상위 프레임) ─────────────────────────
+  const panel = {
+    host: null,
+    toggle() { if (this.host && this.host.style.display !== 'none') this.hide(); else this.show(); },
+    hide() { if (this.host) this.host.style.display = 'none'; },
+    show() {
+      if (!this.host) this.build();
+      this.host.style.display = 'block';
+    },
+    build() {
+      const host = document.createElement('div');
+      host.setAttribute('data-isv-ui', '1');
+      host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:block;';
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = `
+      <style>
+        .p{width:340px;background:#fff;border:1px solid #9ca3af;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);font:13px "Malgun Gothic","맑은 고딕",sans-serif;color:#111}
+        .h{display:flex;align-items:center;background:#1f2937;color:#fff;padding:8px 10px;border-radius:8px 8px 0 0;font-weight:bold}
+        .h span{flex:1}.h button{background:none;border:0;color:#fff;font-size:16px;cursor:pointer}
+        .b{padding:10px}
+        .st{background:#f3f4f6;border-radius:4px;padding:8px;min-height:36px;line-height:1.5;white-space:pre-wrap}
+        .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+        button.x{border:1px solid #9ca3af;background:#fff;border-radius:4px;padding:5px 9px;cursor:pointer;font:inherit}
+        button.x:hover{background:#f3f4f6} button.pri{background:#2563eb;color:#fff;border-color:#2563eb} button.pri:hover{background:#1d4ed8}
+        .lr{display:none}.learning .lr{display:flex}.learning .nr{display:none}
+        .opt{margin-top:8px;color:#374151} .opt input{width:44px}
+        textarea{display:none;width:100%;height:260px;margin-top:8px;font:11px Consolas,monospace;box-sizing:border-box;white-space:pre}
+      </style>
+      <div class="p">
+        <div class="h"><span>인시던트 이어보기</span><button class="cl" title="닫기">✕</button></div>
+        <div class="b">
+          <div class="st">검색 결과 화면에서 [이어보기 시작]을 누르세요. 처음이면 [학습]부터 하세요.</div>
+          <div class="row nr">
+            <button class="x pri go">이어보기 시작</button>
+            <button class="x learn">학습</button>
+            <button class="x diag">진단</button>
+            <button class="x reset">설정 초기화</button>
+          </div>
+          <div class="row lr">
+            <button class="x esc">Esc로 닫힘</button>
+            <button class="x skip">건너뛰기</button>
+            <button class="x cancel">학습 취소</button>
+          </div>
+          <div class="opt">건당 최대 대기 <input type="number" min="2" max="60" class="to" value="6"> 초</div>
+          <textarea class="dg" readonly></textarea>
+        </div>
+      </div>`;
+      const $ = (s) => root.querySelector(s);
+      this.root = root;
+      this.stEl = $('.st');
+      this.box = $('.p');
+      this.dg = $('.dg');
+      $('.cl').onclick = () => this.hide();
+      $('.go').onclick = () => { this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' }); };
+      $('.learn').onclick = () => { this.setLearning(true); this.dg.style.display = 'none'; broadcast({ cmd: 'learn-start' }); };
+      $('.diag').onclick = () => { this.dg.value = ''; this.dg.style.display = 'block'; this.setStatus('진단 결과(아래 글상자). 문제가 있으면 이 내용을 알려 주세요.'); broadcast({ cmd: 'diag' }); };
+      $('.reset').onclick = () => { if (confirm('이 사이트에서 학습한 설정을 모두 지울까요?')) broadcast({ cmd: 'reset' }); };
+      $('.esc').onclick = () => broadcast({ cmd: 'learn-action', action: 'esc' });
+      $('.skip').onclick = () => broadcast({ cmd: 'learn-action', action: 'skip' });
+      $('.cancel').onclick = () => broadcast({ cmd: 'learn-action', action: 'cancel' });
+      const to = $('.to');
+      loadStore().then((s) => { to.value = Number(s.opts.timeoutSec) || 6; });
+      to.onchange = () => broadcast({ cmd: 'set-opts', opts: { timeoutSec: Math.max(2, Math.min(60, Number(to.value) || 6)) } });
+      (document.body || document.documentElement).appendChild(host);
+      this.host = host;
+    },
+    setStatus(t) { if (!this.host) this.build(); this.stEl.textContent = t; },
+    setLearning(on) { if (!this.host) this.build(); this.box.classList.toggle('learning', !!on); },
+    addDiag(t) { if (!this.host) this.build(); this.dg.style.display = 'block'; this.dg.value += (this.dg.value ? '\n\n' : '') + t; },
+    viewStarted() { viewer.waitStarted = false; if (this.host) this.hide(); },
+  };
+
+  // 다음 페이지 이동 후 자동 이어보기(프레임 차단 사이트 대비)
+  if (sessionStorage.getItem('isv-autostart') === '1') {
+    sessionStorage.removeItem('isv-autostart');
+    setTimeout(() => viewer.tryStart(), 1000);
+  }
+})();

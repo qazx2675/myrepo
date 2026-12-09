@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>모의 사내 인시던트 시스템</title>
+<style>
+  body{font-family:"Malgun Gothic",sans-serif;margin:0;background:#fafafa}
+  .gnb{background:#0b3d91;color:#fff;padding:12px 20px;font-weight:bold}
+  .wrap{padding:16px 20px}
+  .search{margin-bottom:10px}
+  table.tbl_list{border-collapse:collapse;width:100%;background:#fff}
+  .tbl_list th,.tbl_list td{border:1px solid #ccc;padding:6px 8px;font-size:13px}
+  .tbl_list th{background:#eef}
+  .tbl_list tr.clk{cursor:pointer}
+  .tbl_list tr.clk:hover{background:#ffd}
+  .paging{margin-top:12px;text-align:center}
+  .paging a,.paging strong{display:inline-block;padding:3px 8px;margin:0 2px;border:1px solid #ccc;color:#333;text-decoration:none}
+  .paging strong{background:#0b3d91;color:#fff}
+  /* 상세 레이어 */
+  .layer-wrap{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:9999}
+  .layer-wrap.on{display:block}
+  .layer-pop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:760px;max-height:85vh;overflow:auto;background:#fff;border-radius:6px}
+  .layer-pop .pop-head{background:#0b3d91;color:#fff;padding:10px 14px;display:flex;justify-content:space-between}
+  .layer-pop .btn-close{background:none;border:0;color:#fff;font-size:18px;cursor:pointer}
+  .layer-pop .pop-body{padding:12px 14px}
+  .info-tbl{border-collapse:collapse;width:100%}
+  .info-tbl th{width:110px;background:#f2f4f8;text-align:left}
+  .info-tbl th,.info-tbl td{border:1px solid #ddd;padding:5px 8px;font-size:13px}
+  .desc{white-space:pre-wrap;border:1px solid #ddd;padding:8px;margin-top:8px;font-size:13px}
+  .cmt-area{max-height:120px;overflow-y:auto;border:1px solid #ddd;margin-top:10px}
+  .cmt-area .cmt{border-bottom:1px dashed #ccc;padding:5px 8px;font-size:12px}
+  .cmt .who{color:#0b3d91;font-weight:bold}
+  .layer-pop iframe{width:100%;height:520px;border:0;display:block}
+</style>
+<script>
+  // 프레임 차단(클릭재킹 방지) + alert: 확장의 숨은 프레임(sandbox)에서 무력화되는지 확인용
+  if (top !== self) {
+    try { alert('프레임 안에서 열렸습니다'); } catch (e) {}
+    try { top.location = self.location; } catch (e) {}
+  }
+</script>
+</head>
+<body>
+<div class="gnb">모의 사내 인시던트 관리</div>
+<div class="wrap">
+  <div class="search">검색어: <b id="q"></b> / 상세 방식: <b id="mode"></b></div>
+  <table class="tbl_list">
+    <thead><tr><th>번호</th><th>제목</th><th>상태</th><th>등록자</th><th>등록일</th></tr></thead>
+    <tbody id="listBody"></tbody>
+  </table>
+  <div class="paging" id="paging"></div>
+</div>
+
+<div class="layer-wrap" id="detailLayer">
+  <div class="layer-pop">
+    <div class="pop-head"><span class="pop-title">인시던트 상세</span><button type="button" class="btn-close" onclick="closeDetail()">✕</button></div>
+    <div class="pop-body" id="popBody"></div>
+  </div>
+</div>
+
+<script>
+  const P = new URLSearchParams(location.search);
+  const page = parseInt(P.get('pageIndex') || '1', 10);
+  const mode = P.get('mode') || 'div';
+  const PER = 7, TOTAL = 19;
+  document.getElementById('q').textContent = P.get('q') || '(전체)';
+  document.getElementById('mode').textContent = mode;
+
+  function inc(id) {
+    const st = ['접수', '처리중', '완료', '보류'][id % 4];
+    return { id, title: '[INC-' + (1000 + id) + '] 서버' + (id % 5 + 1) + ' 디스크 사용량 경고 #' + id, st, who: '사용자' + (id % 3 + 1), date: '2026-12-' + String((id % 28) + 1).padStart(2, '0') };
+  }
+  const body = document.getElementById('listBody');
+  const start = (page - 1) * PER;
+  const ids = [];
+  for (let i = start; i < Math.min(start + PER, TOTAL); i++) ids.push(i + 1);
+  if (!ids.length) body.innerHTML = '<tr><td colspan="5" style="text-align:center">검색 결과가 없습니다.</td></tr>';
+  ids.forEach((id, k) => {
+    const d = inc(id);
+    const tr = document.createElement('tr');
+    // 홀수 행: tr onclick / 짝수 행: a href="javascript:"
+    if (k % 2 === 0) { tr.className = 'clk'; tr.setAttribute('onclick', 'openDetail(' + id + ')'); }
+    tr.innerHTML = '<td>' + id + '</td><td>' + (k % 2 === 0 ? d.title : '<a href="javascript:void(0);" onclick="openDetail(' + id + ');return false;">' + d.title + '</a>') +
+      '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
+    body.appendChild(tr);
+  });
+  // 페이징(GET 파라미터)
+  const pages = Math.ceil(TOTAL / PER);
+  const pg = document.getElementById('paging');
+  const mk = (n) => { const u = new URLSearchParams(location.search); u.set('pageIndex', n); return 'list.html?' + u.toString(); };
+  let h = '';
+  for (let n = 1; n <= pages; n++) h += n === page ? '<strong>' + n + '</strong>' : '<a href="' + mk(n) + '">' + n + '</a>';
+  if (page < pages) h += '<a href="' + mk(page + 1) + '">다음</a>';
+  pg.innerHTML = h;
+
+  function detailHtml(id) {
+    const d = inc(id);
+    let c = '';
+    for (let i = 1; i <= 8; i++) c += '<div class="cmt"><span class="who">담당자' + i + '</span> : 인시던트 ' + id + ' 코멘트 ' + i + ' - 조치 내용 기록</div>';
+    return '<table class="info-tbl"><tr><th>번호</th><td>INC-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
+      '<div class="desc">현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')</div>' +
+      '<div class="cmt-area">' + c + '</div>';
+  }
+  function openDetail(id) {
+    if (mode === 'dyn') return openDyn(id);
+    const L = document.getElementById('detailLayer');
+    const B = document.getElementById('popBody');
+    L.classList.add('on');
+    if (mode === 'iframe') {
+      B.innerHTML = '<iframe src="detail.html?id=' + id + '"></iframe>';
+      return;
+    }
+    B.innerHTML = '<div class="loading">로딩중...</div>';
+    setTimeout(() => { B.innerHTML = detailHtml(id); }, 400 + (id % 3) * 200); // AJAX 흉내
+  }
+  // mode=dyn: 열 때마다 body 끝에 id 붙은 레이어를 만들고, 닫을 때 제거(jQuery append 방식 흉내)
+  function openDyn(id) {
+    const old = document.getElementById('layerPop');
+    if (old) old.remove();
+    const L = document.createElement('div');
+    L.id = 'layerPop';
+    L.className = 'pop_wrap';
+    L.style.cssText = 'position:fixed;left:50%;top:30px;transform:translateX(-50%);width:700px;max-height:80vh;overflow:auto;background:#fff;border:2px solid #333;z-index:9999';
+    L.innerHTML = '<div class="pop_tit" style="background:#333;color:#fff;padding:8px">동적 상세 <a href="#" class="btn_x" style="color:#fff;float:right" onclick="closeDetail();return false">닫기</a></div><div id="popCont" style="padding:10px">로딩중...</div>';
+    document.body.appendChild(L);
+    setTimeout(() => { document.getElementById('popCont').innerHTML = detailHtml(id); }, 500);
+  }
+  function closeDetail() {
+    if (mode === 'dyn') { const L = document.getElementById('layerPop'); if (L) L.remove(); return; }
+    document.getElementById('detailLayer').classList.remove('on');
+  }
+  document.addEventListener('keydown', (e) => { if (e.keyCode === 27) closeDetail(); });
+</script>
+<script>
+  // 테스트 하네스: ?harness=1 이면 확장 스크립트를 페이지에 직접 포함
+  if (new URLSearchParams(location.search).get('harness')) {
+    for (const f of ['main.js', 'content.js']) {
+      const s = document.createElement('script');
+      s.src = '../../extension/' + f;
+      s.async = false;
+      document.body.appendChild(s);
+    }
+  }
+</script>
+</body>
+</html>
