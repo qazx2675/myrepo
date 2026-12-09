@@ -962,6 +962,22 @@
   #isv-viewer .isv-srch label{display:flex;gap:4px;align-items:center;cursor:pointer}
   #isv-viewer .isv-bd{background:#f59e0b;color:#fff;border-radius:8px;padding:0 6px;margin-right:5px;font-size:11px}
   #isv-viewer .isv-sent{padding:18px;text-align:center;color:#6b7280;font-size:13px;min-height:60px}
+  #isv-viewer .isv-item.isv-match{box-shadow:0 0 0 3px #f59e0b;border-radius:6px}
+  #isv-viewer .isv-item.isv-match .isv-head{background:#92400e}
+  #isv-viewer .isv-toc a.isv-match{background:#fef3c7}
+  #isv-viewer .isv-toc a.isv-match.isv-cur{background:#fde68a}
+  #isv-viewer .isv-flt{display:none;width:100%;gap:8px;align-items:flex-start}
+  #isv-viewer .isv-flt.on{display:flex}
+  #isv-viewer .isv-flt textarea{width:340px;height:90px;font:12px Consolas,monospace;padding:4px;border:2px solid #059669;border-radius:4px;box-sizing:border-box}
+  #isv-viewer .isv-flt .isv-fc{display:flex;flex-direction:column;gap:6px}
+  #isv-viewer .isv-fst{color:#065f46;font-size:12px;line-height:1.5;white-space:pre-wrap}
+  #isv-viewer .isv-fbtn.on{background:#059669;color:#fff;border-color:#059669}
+  #isv-viewer .isv-fo{background:#059669;border-radius:10px;padding:1px 8px;font-weight:bold}
+  #isv-viewer .isv-item.isv-dup .isv-head{background:#b91c1c}
+  #isv-viewer .isv-item.isv-miss .isv-head{background:#6b7280}
+  #isv-viewer .isv-item.isv-dup .isv-body,#isv-viewer .isv-item.isv-miss .isv-body{font-size:13px;color:#374151}
+  #isv-viewer .isv-toc a.isv-dupa{color:#b91c1c}
+  #isv-viewer .isv-toc a.isv-missa{color:#9ca3af}
   `;
 
   const viewer = {
@@ -991,22 +1007,31 @@
       const d = document.createElement('dialog');
       d.id = 'isv-viewer';
       d.setAttribute('data-isv-ui', '1');
-      d.innerHTML = '<div class="isv-toc"><div class="isv-toc-h">목차 <span class="isv-cnt">0</span>건</div><div class="isv-toc-list"></div></div>' +
+      d.innerHTML = '<div class="isv-toc"><div class="isv-toc-h">목차 <span class="isv-cnt">0</span>건<span class="isv-fh"></span></div><div class="isv-toc-list"></div><div class="isv-toc-list isv-ftoc" style="display:none"></div></div>' +
         '<div class="isv-main"><div class="isv-top"><b>인시던트 이어보기</b><span class="isv-prog"></span>' +
         '<button class="isv-btn isv-prev" title="이전 건 (k)">▲ 이전</button><button class="isv-btn isv-next" title="다음 건 (j)">▼ 다음</button>' +
         '<button class="isv-btn isv-stop">불러오기 중지</button><button class="isv-btn isv-close">닫기 (Esc)</button>' +
         '<div class="isv-srch"><input class="isv-q" type="search" placeholder="불러온 전체 인시던트에서 검색 (Ctrl+F)">' +
         '<button class="isv-btn isv-hp" title="이전 결과 (Shift+Enter)">◀</button><button class="isv-btn isv-hn" title="다음 결과 (Enter)">▶</button>' +
-        '<span class="isv-hits"></span><label><input type="checkbox" class="isv-only"> 일치하는 건만 보기</label></div></div>' +
-        '<div class="isv-list"></div><div class="isv-sent"></div></div>';
+        '<span class="isv-hits"></span><label><input type="checkbox" class="isv-only"> 일치하는 건만 보기</label>' +
+        '<button class="isv-btn isv-fbtn" title="엑셀에서 복사한 인시던트 목록으로 거르기">목록 필터</button></div>' +
+        '<div class="isv-flt"><textarea class="isv-fin" placeholder="엑셀에서 인시던트 번호(또는 제목) 열을 복사해 붙여넣기(Ctrl+V). 한 줄에 한 건."></textarea>' +
+        '<div class="isv-fc"><div><button class="isv-btn isv-fapply">필터 적용</button> <button class="isv-btn isv-fclear">필터 해제</button></div><div class="isv-fst"></div></div></div></div>' +
+        '<div class="isv-list"></div><div class="isv-list isv-flist" style="display:none"></div><div class="isv-sent"></div></div>';
       // body 밖(html 끝)에 붙인다: 페이지 스크립트가 getElementById 로 우리 복사본을 잡지 않게
       document.documentElement.appendChild(d);
       this.d = d;
-      this.toc = d.querySelector('.isv-toc-list');
-      this.list = d.querySelector('.isv-list');
+      this.toc = this.tocAll = d.querySelector('.isv-toc-list');
+      this.list = this.listAll = d.querySelector('.isv-list');
+      this.tocF = d.querySelector('.isv-ftoc');
+      this.listF = d.querySelector('.isv-flist');
+      this.filter = null;
       if (document.body) {
         const bs = getComputedStyle(document.body);
-        for (const k of ['font-family', 'font-size', 'color', 'line-height', 'letter-spacing']) this.list.style.setProperty(k, bs.getPropertyValue(k));
+        for (const k of ['font-family', 'font-size', 'color', 'line-height', 'letter-spacing']) {
+          this.listAll.style.setProperty(k, bs.getPropertyValue(k));
+          this.listF.style.setProperty(k, bs.getPropertyValue(k));
+        }
       }
       this.main = d.querySelector('.isv-main');
       this.sent = d.querySelector('.isv-sent');
@@ -1034,6 +1059,20 @@
       d.querySelector('.isv-hp').onclick = () => this.stepHit(-1);
       d.querySelector('.isv-hn').onclick = () => this.stepHit(1);
       this.onlyHit.onchange = () => this.runSearch(true);
+      // 목록 필터(엑셀 붙여넣기)
+      this.fBtn = d.querySelector('.isv-fbtn');
+      this.fBox = d.querySelector('.isv-flt');
+      this.fIn = d.querySelector('.isv-fin');
+      this.fSt = d.querySelector('.isv-fst');
+      this.fHead = d.querySelector('.isv-fh');
+      this.fBtn.onclick = () => { this.fBox.classList.toggle('on'); if (this.fBox.classList.contains('on')) this.fIn.focus(); };
+      d.querySelector('.isv-fapply').onclick = () => this.setFilter(this.fIn.value);
+      d.querySelector('.isv-fclear').onclick = () => { this.fIn.value = ''; this.clearFilter(); };
+      this.fIn.addEventListener('paste', () => setTimeout(() => this.setFilter(this.fIn.value), 0));
+      this.fIn.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.fBox.classList.remove('on'); }
+        else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.setFilter(this.fIn.value); }
+      });
       d.addEventListener('cancel', (e) => { e.preventDefault(); this.close(); });
       d.addEventListener('keydown', (e) => this.onKey(e));
       d.showModal();
@@ -1112,7 +1151,9 @@
           }
         }
         if (cnt) matched++;
+        sec.classList.toggle('isv-match', cnt > 0);
         const a = this.toc.querySelector('a[data-n="' + sec.dataset.n + '"]');
+        if (a) a.classList.toggle('isv-match', cnt > 0);
         if (a) {
           let bd = a.querySelector('.isv-bd');
           if (!bd) { bd = document.createElement('b'); bd.className = 'isv-bd'; a.prepend(bd); }
@@ -1161,7 +1202,7 @@
       this.updHits();
     },
     markCur(sec) {
-      this.cur = Number(sec.dataset.n);
+      this.cur = sec.dataset.n;
       this.toc.querySelectorAll('a.isv-cur').forEach((a) => a.classList.remove('isv-cur'));
       const a = this.toc.querySelector('a[data-n="' + this.cur + '"]');
       if (a) { a.classList.add('isv-cur'); a.scrollIntoView({ block: 'nearest' }); }
@@ -1180,11 +1221,155 @@
       const off = sec.getBoundingClientRect().top - this.main.getBoundingClientRect().top + this.main.scrollTop - this.topOff();
       this.main.scrollTo({ top: off, behavior: 'auto' });
     },
+    // ─── 목록 필터: 엑셀에서 복사한 목록 순서대로 해당 인시던트만 보여 준다 ───
+    parseFilter(text) {
+      return String(text || '').split(/\r?\n/)
+        .map((l) => l.split('\t').map((c) => c.replace(/^"|"$/g, '').trim()).filter(Boolean))
+        .filter((c) => c.length);
+    },
+    setFilter(text) {
+      const lines = this.parseFilter(text);
+      if (!lines.length) { this.clearFilter(); this.fSt.textContent = '붙여넣은 목록이 없습니다.'; return; }
+      this.filter = lines;
+      this.applyFilter(false);
+    },
+    restoreOriginals() {
+      const moved = [...this.listF.querySelectorAll(':scope > .isv-item')].filter((x) => !x.dataset.fake);
+      for (const sec of moved) {
+        const fo = sec.querySelector('.isv-fo');
+        if (fo) fo.remove();
+        const n = Number(sec.dataset.n);
+        const after = [...this.listAll.children].find((x) => Number(x.dataset.n) > n);
+        this.listAll.insertBefore(sec, after || null);
+      }
+    },
+    clearFilter() {
+      clearTimeout(this.fTimer);
+      this.restoreOriginals();
+      this.listF.textContent = ''; this.tocF.textContent = '';
+      this.filter = null; this.fMiss = 0;
+      this.list = this.listAll; this.toc = this.tocAll;
+      this.listAll.style.display = ''; this.tocAll.style.display = '';
+      this.listF.style.display = 'none'; this.tocF.style.display = 'none';
+      this.fBtn.classList.remove('on');
+      this.fHead.textContent = '';
+      this.fSt.textContent = '필터를 해제했습니다. 전체 ' + this.count + '건을 보여 줍니다.';
+      this.main.scrollTop = 0;
+      this.runSearch(true);
+    },
+    applyFilter(keepScroll) {
+      const st = this.main.scrollTop;
+      this.restoreOriginals();
+      this.listF.textContent = ''; this.tocF.textContent = '';
+      const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const info = [...this.listAll.querySelectorAll(':scope > .isv-item')].map((s) => ({ s, title: norm(s._title), body: null }));
+      const bodyOf = (x) => {
+        if (x.body === null) x.body = norm(this.textRoots(x.s).map((o) => (o.root && o.root.textContent) || '').join(' '));
+        return x.body;
+      };
+      const usedSec = new Map(); // 인시던트 → 처음 나온 목록 번호
+      const usedKey = new Map(); // 못 찾은 글자 → 처음 나온 목록 번호
+      let found = 0, dup = 0, miss = 0;
+      const mkCard = (cls, idx, headTxt, bodyEl) => {
+        const sec = document.createElement('div');
+        sec.className = 'isv-item ' + cls;
+        sec.dataset.n = cls.slice(4) + idx;
+        sec.dataset.fake = '1';
+        const head = document.createElement('div');
+        head.className = 'isv-head';
+        head.innerHTML = '<span class="isv-fo"></span><span class="isv-t"></span>';
+        head.firstChild.textContent = '목록 ' + idx;
+        head.lastChild.textContent = headTxt;
+        const body = document.createElement('div');
+        body.className = 'isv-body';
+        body.appendChild(bodyEl);
+        sec.append(head, body);
+        return sec;
+      };
+      const mkA = (n, txt, cls, target) => {
+        const a = document.createElement('a');
+        a.dataset.n = n;
+        a.textContent = txt;
+        if (cls) a.classList.add(cls);
+        a.onclick = () => this.scrollTo(target);
+        this.tocF.appendChild(a);
+      };
+      this.filter.forEach((cells, k) => {
+        const idx = k + 1;
+        const label = cells.join(' · ');
+        let hit = null;
+        for (const c of cells) {
+          const nk = norm(c);
+          if (nk.length < 2) continue;
+          hit = info.find((x) => x.title.includes(nk)) || info.find((x) => bodyOf(x).includes(nk));
+          if (hit) break;
+        }
+        const key = norm(cells[0]);
+        const prev = hit ? usedSec.get(hit.s) : usedKey.get(key);
+        if (prev) {
+          dup++;
+          const p = document.createElement('div');
+          p.textContent = '⚠ 이전 목록 ' + prev + '번과 중복되었습니다. (' + label + ') ';
+          const target = this.listF.querySelector('[data-fi="' + prev + '"]');
+          if (target) {
+            const b = document.createElement('button');
+            b.className = 'isv-btn';
+            b.textContent = '목록 ' + prev + '번으로 이동';
+            b.onclick = () => this.scrollTo(target);
+            p.appendChild(b);
+          }
+          const card = mkCard('isv-dup', idx, '이전 목록 ' + prev + '번과 중복 · ' + label, p);
+          card.dataset.fi = idx;
+          this.listF.appendChild(card);
+          this.io.observe(card);
+          mkA(card.dataset.n, idx + '. ' + label + '  (중복 → ' + prev + '번)', 'isv-dupa', card);
+          return;
+        }
+        if (hit) {
+          found++;
+          usedSec.set(hit.s, idx);
+          usedKey.set(key, idx);
+          const sec = hit.s;
+          sec.dataset.fi = idx;
+          const fo = document.createElement('span');
+          fo.className = 'isv-fo';
+          fo.textContent = '목록 ' + idx;
+          sec.querySelector('.isv-head').prepend(fo);
+          this.listF.appendChild(sec);
+          mkA(sec.dataset.n, idx + '. ' + label, sec.querySelector('.isv-errbody') ? 'isv-err' : '', sec);
+          return;
+        }
+        miss++;
+        usedKey.set(key, idx);
+        const p = document.createElement('div');
+        p.textContent = '불러온 인시던트(전체 ' + this.count + '건)에서 찾지 못했습니다: ' + label +
+          (this.ended ? '' : '  — 아래로 스크롤해 다음 페이지를 더 불러오면 자동으로 다시 찾습니다.');
+        const card = mkCard('isv-miss', idx, '찾지 못함 · ' + label, p);
+        card.dataset.fi = idx;
+        this.listF.appendChild(card);
+        this.io.observe(card);
+        mkA(card.dataset.n, idx + '. ' + label + '  (못 찾음)', 'isv-missa', card);
+      });
+      this.fFound = found; this.fDup = dup; this.fMiss = miss;
+      this.list = this.listF; this.toc = this.tocF;
+      this.listAll.style.display = 'none'; this.tocAll.style.display = 'none';
+      this.listF.style.display = ''; this.tocF.style.display = '';
+      this.fBtn.classList.add('on');
+      this.updFilterStatus();
+      this.main.scrollTop = keepScroll ? st : 0;
+      this.runSearch(true);
+    },
+    updFilterStatus() {
+      if (!this.filter) return;
+      this.fSt.textContent = '목록 ' + this.filter.length + '개: 찾음 ' + this.fFound + ' · 중복 ' + this.fDup + ' · 못 찾음 ' + this.fMiss +
+        '\n(불러온 전체 ' + this.count + '건 중에서 붙여넣은 순서대로 표시)';
+      this.fHead.textContent = ' · 필터 ' + this.filter.length + '개';
+    },
     addPageMark(num) {
       const s = document.createElement('span');
       s.className = 'isv-pg';
       s.textContent = num + '쪽';
-      this.toc.appendChild(s);
+      this.tocAll.appendChild(s);
     },
     addItem(title, node, err, pageNum, srcDoc) {
       const n = ++this.count;
@@ -1206,15 +1391,19 @@
         sr.appendChild(node);
       } else body.textContent = '불러오지 못했습니다: ' + err;
       sec.append(head, body);
-      this.list.appendChild(sec);
+      sec._title = title;
+      this.listAll.appendChild(sec);
       this.io.observe(sec);
       const a = document.createElement('a');
       a.dataset.n = n;
       a.textContent = n + '. ' + title;
       if (err) a.classList.add('isv-err');
       a.onclick = () => this.scrollTo(sec);
-      this.toc.appendChild(a);
+      this.tocAll.appendChild(a);
       this.cnt.textContent = n;
+      // 필터 중 못 찾은 항목이 있으면 새로 불러온 건으로 다시 맞춰 본다
+      if (this.filter && this.fMiss) { clearTimeout(this.fTimer); this.fTimer = setTimeout(() => this.applyFilter(true), 800); }
+      else if (this.filter) this.updFilterStatus();
       if (this.lastQ) this.scheduleSearch(true);
       else if (this.qIn) this.updHits();
     },
