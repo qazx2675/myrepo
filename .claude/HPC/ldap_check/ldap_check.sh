@@ -639,33 +639,46 @@ mount_check()
     fi
     MT_DEADLINE=$((UPTIME_CS + MOUNT_LIMIT))
 
-    bg_start df env LC_ALL=C df -hP /appl
-    if ! bg_wait; then
-        put_mount FAIL timeout - "$want" "15초 안에 df 가 끝나지 않음(응답 없음)"
-        return
-    fi
+    # autofs 를 재시작한 직후에는 첫 df 가 아직 autofs 자리(Filesystem 이 "-" 나 맵 이름)를 보여 주고,
+    # 그 df 가 /appl 을 마운트시킵니다. 그래서 NFS 로 보이지 않으면 같은 15초 안에서 df 를 한 번 더 봅니다.
+    local try
+    for try in 1 2; do
+        bg_start df env LC_ALL=C df -hP /appl
+        if ! bg_wait; then
+            put_mount FAIL timeout - "$want" "15초 안에 df 가 끝나지 않음(응답 없음)"
+            return
+        fi
 
-    # 첫 줄은 제목. 둘째 줄부터 Filesystem 칸과 Mounted on 칸(여섯째 칸부터 끝까지)을 읽습니다.
-    out="$(awk "$LOC_AWK"'
-        /^@rc=/ { rc = substr($0, 5); next }
-        NR > 1 && NF {
-            rows++
-            if (rows > 1) next
-            fs = $1; on = $6
-            for (i = 7; i <= NF; i++) on = on " " $i
-            err = loc(fs); srv = SRV; pth = PTH; colon = COLON
-        }
-        END { printf "%s\n%d\n%s\n%s\n%s\n%s\n%s\n%d\n", rc, rows, fs, on, err, srv, pth, colon }' "$MT_DIR/df")"
-    {
-        read -r rc; read -r rows; IFS= read -r fs; IFS= read -r on
-        IFS= read -r err; IFS= read -r csrv; IFS= read -r cpth; read -r colon
-    } <<DF_EOF
+        # 첫 줄은 제목. 둘째 줄부터 Filesystem 칸과 Mounted on 칸(여섯째 칸부터 끝까지)을 읽습니다.
+        out="$(awk "$LOC_AWK"'
+            /^@rc=/ { rc = substr($0, 5); next }
+            NR > 1 && NF {
+                rows++
+                if (rows > 1) next
+                fs = $1; on = $6
+                for (i = 7; i <= NF; i++) on = on " " $i
+                err = loc(fs); srv = SRV; pth = PTH; colon = COLON
+            }
+            END { printf "%s\n%d\n%s\n%s\n%s\n%s\n%s\n%d\n", rc, rows, fs, on, err, srv, pth, colon }' "$MT_DIR/df")"
+        {
+            read -r rc; read -r rows; IFS= read -r fs; IFS= read -r on
+            IFS= read -r err; IFS= read -r csrv; IFS= read -r cpth; read -r colon
+        } <<DF_EOF
 $out
 DF_EOF
 
-    case "$rc" in
-        126|127) put_mount FAIL error - "$want" "df 를 실행할 수 없음"; return ;;
-    esac
+        case "$rc" in
+            126|127) put_mount FAIL error - "$want" "df 를 실행할 수 없음"; return ;;
+        esac
+        [ "$try" = "2" ] && break
+        if [ "$rc" = "0" ] && [ "$rows" = "1" ]; then
+            case "$colon $fs" in
+                1\ ldap://*|1\ ldaps://*|0\ *) ;;
+                *) break ;;
+            esac
+        fi
+        sleep 1
+    done
     if [ "$rc" != "0" ] || [ "$rows" != "1" ]; then
         put_mount FAIL unmounted - "$want" "마운트되지 않음(df 로 /appl 을 확인할 수 없음)"
         return

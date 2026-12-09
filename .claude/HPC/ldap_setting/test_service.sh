@@ -389,11 +389,13 @@ cat > "$WORK/df" <<'EOF'
 #!/bin/bash
 echo "df $*" >> /var/log/df.log
 if [ -e /run/df.hang ]; then echo $$ > /run/df.pid; trap "" TERM HUP INT; while :; do sleep 1; done; fi
+# /run/df.first 가 있으면 한 번만 그 내용을 보여 주고 지운다 (autofs 재시작 직후 첫 df 흉내)
+if [ -e /run/df.first ]; then echo "Filesystem Size Used Avail Use% Mounted on"; cat /run/df.first; rm -f /run/df.first; exit 0; fi
 echo "Filesystem Size Used Avail Use% Mounted on"; cat /run/df.out
 EOF
 chmod 755 "$WORK/df"
 for c in ipldap-s8 ipldap-s9; do podman cp "$WORK/df" $c:/usr/local/bin/df; done
-dfout() { podman exec "$1" bash -c "echo '$2 10T 1T 9T 10% /appl' > /run/df.out; rm -f /run/df.hang; : > /var/log/df.log"; }
+dfout() { podman exec "$1" bash -c "echo '$2 10T 1T 9T 10% /appl' > /run/df.out; rm -f /run/df.hang /run/df.first; : > /var/log/df.log"; }
 
 for SH in /bin/bash /usr/bin/tcsh; do
     for c in ipldap-s8 ipldap-s9; do podman exec $c usermod -s $SH root; done
@@ -421,6 +423,20 @@ $o4"
     [ "$rc5/$rc6" = "2/0" ] && [ "$(fld "$o5" svr9 mount)/$(fld "$o5" svr8 status)/$(fld "$o6" svr9 status)" = "FAIL/OK/WARN" ] &&
         ok "$SH: 원복 뒤 마운트가 다르면 FAIL(2), 재시작하지 않은 직후라고 알리면 WARN(0) (M-04, M-06)" || ng "$SH: 마운트 불일치 처리 오류 ($rc5/$rc6)" "$o5
 $o6"
+
+    # M-10 : autofs 를 재시작한 직후 첫 df 는 autofs 자리("-")를 보여 주고 그 df 가 마운트시킨다 -> 한 번 더 본 df 로 OK
+    dfout ipldap-s9 asdf1:/appl1; podman exec ipldap-s9 bash -c "echo '- 10T 1T 9T 10% /appl' > /run/df.first"
+    o9="$(chk -appl-file etc)"; rc9b=$?; n9="$(podman exec ipldap-s9 grep -c '^df' /var/log/df.log)"
+    dfout ipldap-s9 '-'
+    o10="$(chk -appl-file etc)"; rc10=$?; n10="$(podman exec ipldap-s9 grep -c '^df' /var/log/df.log)"
+    if [ "$rc9b/$n9" = "0/2" ] && [ "$(fld "$o9" svr9 mount)" = "OK" ] && [ "$rc10/$n10" = "2/2" ] &&
+       [ "$(fld "$o10" svr9 mount)/$(fld "$o10" svr9 mount_reason)" = "FAIL/unmounted" ]; then
+        ok "$SH: M-10 autofs 재시작 직후 첫 df 가 autofs 자리여도 df 를 한 번 더 봐서 OK, 두 번 다 autofs 자리면 FAIL(마운트되지 않음)"
+    else
+        ng "$SH: M-10 autofs 직후 df 재확인 오류 ($rc9b/$n9, $rc10/$n10)" "$o9
+$o10"
+    fi
+    dfout ipldap-s9 asdf1:/appl1
 
     # M-09 : svr8 의 df 가 SIGTERM 을 무시하고 끝나지 않음. svr9 는 정상, gossh 와 엔진이 끝나고 접속이 남지 않는다
     dfout ipldap-s9 asdf1:/appl1; podman exec ipldap-s8 touch /run/df.hang
