@@ -1,6 +1,6 @@
 # VM 자동 생성 도구, 이렇게 따라 하면 됩니다 {#vm-handover-howto}
 
-**받은 폴더를 서버에 복사하고, 변수 3개와 입력 파일 3개를 채운 뒤 `./vm_setup.sh` 를 실행하면 됩니다.** BM 등록부터 MAC 목록까지 한 번에 진행합니다.
+**받은 폴더를 서버에 복사하고, 입력 파일 3개를 채운 뒤 `./vm_setup.sh` 를 실행하면 됩니다.** BM 등록부터 MAC 목록까지 한 번에 진행합니다.
 
 - 실행 전에 `-n` 으로 계획만 볼 수 있고, 이때 vCenter 는 바뀌지 않습니다.
 - 비밀번호는 시작할 때 vCenter 와 ESXi 를 한 번씩만 묻습니다.
@@ -86,29 +86,24 @@ chmod +x VMsetup/vm_setup.sh VMsetup/*-source/* \
 ls -l VMsetup/*-source/* | wc -l    # 12 가 나오면 정상 (vm-param-check 는 별도)
 ```
 
-## 2단계. 채울 변수 {#step-variables}
+## 2단계. 실행할 때 입력할 값 {#step-variables}
 
-`VMsetup/vm_setup.sh` 맨 위 "여기를 채우세요" 블록에 값을 적습니다. 필수 3개가 비어 있으면 스크립트가 어느 변수인지 알려 주고 멈춥니다.
+계정과 등록 위치 3개는 **실행할 때 화면에서 묻습니다.** 스크립트를 고칠 필요가 없습니다. 빈 값을 넣으면 다시 묻습니다.
 
-| 변수 | 의미 | 예시 | 비워 두면 |
+| 질문 (변수) | 의미 | 예시 | 미리 적어 두면 |
 | --- | --- | --- | --- |
-| `VC_ID` | vCenter 로그인 계정 (필수). `-id` 옵션으로 바꿀 수도 있습니다. | `administrator@vsphere.local` | 멈춤 |
-| `ESXI_ID` | BM 을 vCenter 에 등록할 때 쓰는 ESXi 계정 (필수). 보통 root 입니다. | `root` | 멈춤 |
-| `ESXI_FOLDER` | BM 을 등록할 vCenter 폴더/클러스터 이름 (필수). 호스트 및 클러스터 화면의 이름입니다. | `Cluster01` | 멈춤 |
-| `ESXI_DOMAIN` | worklist 의 짧은 BM 이름을 FQDN 으로 못 찾을 때 뒤에 붙일 도메인 | `example.com` | 붙이지 않고 정상 동작. worklist 에 FQDN 으로 적을 때 |
-| `MAC_DOMAIN` | MAC 목록의 IP 를 DNS 로 찾을 때, VM 이름으로 못 찾으면 한 번 더 붙일 도메인 | `example.com` | VM 이름 그대로만 조회하고 정상 동작 |
+| vCenter 로그인 계정 (`VC_ID`) | vCenter 에 로그인할 계정. `-id` 옵션으로 넘겨도 됩니다. | `administrator@vsphere.local` | 묻지 않음 |
+| ESXi(BM) 계정 (`ESXI_ID`) | BM 을 vCenter 에 등록할 때 쓰는 ESXi 계정. 보통 root 입니다. | `root` | 묻지 않음 |
+| 등록할 클러스터/폴더 (`ESXI_FOLDER`) | BM 을 등록할 vCenter 폴더/클러스터 이름. 호스트 및 클러스터 화면의 이름입니다. | `Cluster01` | 묻지 않음 |
+| `ESXI_DOMAIN` (선택, 묻지 않음) | worklist 의 짧은 BM 이름을 FQDN 으로 못 찾을 때 뒤에 붙일 도메인 | `example.com` | 비워도 정상 동작. vCenter DNS 에 BM 이름이 등록돼 있으면 필요 없습니다 |
+| `MAC_DOMAIN` (선택, 묻지 않음) | MAC 목록의 IP 를 DNS 로 찾을 때, VM 이름으로 못 찾으면 한 번 더 붙일 도메인 | `example.com` | 비워도 VM 이름 그대로 조회하고 정상 동작 |
 
-`01.vm_setting_check_insert.sh` 맨 위에도 `VC_ID` 가 하나 있습니다. 같은 값을 적습니다.
+매번 같은 값을 입력하기 번거로우면 `VMsetup/vm_setup.sh` 맨 위 설정 블록의 따옴표 안에 적어 둡니다. 적어 둔 값은 묻지 않습니다. `01.vm_setting_check_insert.sh` 도 vCenter 계정을 실행할 때 묻고, 맨 위 `VC_ID` 에 적어 두면 묻지 않습니다.
 
-```bash title="vi 로 고치거나 sed 로 한 번에 넣기 (VMsetup 폴더에서)"
-vi vm_setup.sh      # 맨 위 블록의 따옴표 안에 값을 적고 저장
-
-# 또는 sed (값은 예시)
+```bash title="(선택) 값을 미리 적어 두기 — VMsetup 폴더에서"
 sed -i 's|^VC_ID=""|VC_ID="administrator@vsphere.local"|' vm_setup.sh
 sed -i 's|^ESXI_ID=""|ESXI_ID="root"|' vm_setup.sh
 sed -i 's|^ESXI_FOLDER=""|ESXI_FOLDER="Cluster01"|' vm_setup.sh
-
-# 확인
 grep -n -E '^(VC_ID|ESXI_ID|ESXI_FOLDER|ESXI_DOMAIN|MAC_DOMAIN)=' vm_setup.sh
 ```
 
@@ -263,6 +258,7 @@ cd VMsetup
 
 | 화면 | 입력 |
 | --- | --- |
+| vCenter 계정 · ESXi 계정 · 등록할 클러스터/폴더 (맨 위에 적어 두지 않았을 때) | 2단계 표의 값. 빈 값이면 다시 묻습니다. |
 | 스펙 선택 (자동으로 못 정한 BM 만) | 목록 번호. 맞는 게 없으면 `0` 을 고르면 멈추고 안내가 나옵니다. |
 | 스펙·포트그룹 할당이 맞습니까? | 맞으면 `y`. 틀리면 `n` 을 입력하고 번호로 다시 고릅니다. 한 BM 의 모든 VM 에 같은 포트그룹은 `a1` 처럼 입력합니다. |
 | vCenter 선택 (`vcenter.txt` 가 여러 줄일 때) | 목록 번호 |
@@ -338,7 +334,6 @@ bash VMsetup/run/pci_resume_1.sh
 
 | 화면 메시지 | 원인과 조치 |
 | --- | --- |
-| `VC_ID 가 비어 있습니다 — ... "여기를 채우세요" 블록에 VC_ID 값을 적은 뒤 다시 실행하세요.` | 필수 변수가 비어 있습니다. `ESXI_ID`, `ESXI_FOLDER` 도 같은 형식입니다. 2단계의 블록을 채웁니다. |
 | `[오류] <BM> 에 맞는 스펙이 SPEC_DIR 에 없습니다.` 다음 줄에 `SPEC_DIR:` 경로 | 그 경로 아래에 스펙이 없습니다. 화면에 나온 예시 스펙이나 4단계를 참고해 비슷한 스펙 폴더를 복사해 추가한 뒤 다시 실행합니다. |
 | `vCenter 비밀번호가 맞지 않습니다.` | 계정 비밀번호가 만료되었거나 잠기지 않았는지 vSphere Client 로 직접 로그인해 확인합니다. 틀린 비밀번호로 반복하면 계정이 잠길 수 있습니다. |
 | `ESXi 비밀번호가 맞지 않습니다.` | ESXi root 계정이 잠기지 않았는지 Host Client 로그인이나 ESXi 셸의 `pam_tally2`, `faillock` 으로 확인한 뒤 다시 실행합니다. |
@@ -351,7 +346,7 @@ bash VMsetup/run/pci_resume_1.sh
 ## 실행 전 점검 {#checklist}
 
 - [ ] `chmod +x` 를 했고 폴더 구조를 바꾸지 않았다
-- [ ] `vm_setup.sh` 맨 위 `VC_ID`, `ESXI_ID`, `ESXI_FOLDER` 를 채웠다
+- [ ] vCenter 계정, ESXi 계정, 등록할 클러스터/폴더 이름을 알고 있다 (실행할 때 입력)
 - [ ] `worklist.txt` 와 `vswitch.txt` 의 BM 이름이 똑같다
 - [ ] 포트그룹 이름이 `<스펙폴더명>-cae-a-b-c-d` 규칙이다
 - [ ] 스펙에 ev 마다 `affinity-evNN` 이 있다
