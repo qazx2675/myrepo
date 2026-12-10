@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 2026-12-10 — `-p` 비밀번호를 keyboard-interactive 로도 보냄, OS6 빌드(`gossh_os6`) 추가
+
+- **버그**: `gossh -w a -p '비밀번호' uptime` 이 `ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain` 으로 실패했다. 서버가 `password` 인증을 열지 않고 `keyboard-interactive` 만 열면, `-p` 를 `ssh.Password` 로만 보내던 gossh 는 비밀번호를 한 번도 시도하지 못했다.
+- **수정(`main.go` `getAuthMethods`)**: `-p` 가 있으면 `ssh.Password` 뒤에 `ssh.KeyboardInteractive` 를 붙여, 묻는 항목마다 `-p` 비밀번호를 답한다. 키 인증이 먼저인 순서는 그대로다.
+- **OS6 빌드**: `gossh_os6` 을 다시 추가했다(.60 의 Go 1.20.14, `CGO_ENABLED=0` 정적 링크, vendor 로 오프라인 빌드). `gossh_os8` 은 이번에 다시 빌드하지 않았다.
+- **검증**: .60 에 `PasswordAuthentication no`·`ChallengeResponseAuthentication yes` 인 sshd(포트 2299)를 띄워 확인했다. 기존 gossh 는 접속 불가, `gossh_os6` 은 정상 접속, 틀린 비밀번호는 접속 불가, 키 접속(22)은 그대로 정상. Go 1.20 `go vet`·`go test` 통과.
+
 ## 2026-11-27 — 위험 작업 확인: 호스트 재입력 붙여넣기 수정
 
 - **버그(재현됨)**: `-dnlgjawkrdjqghkrdls` 의 대상 호스트 재입력에 호스트 파일 내용을 붙여 넣으면 대조에 실패했다.

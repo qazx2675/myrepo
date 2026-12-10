@@ -23,8 +23,9 @@
 | 바이너리 | 대상 OS | 빌드 환경 |
 |---|---|---|
 | `gossh_os8` | RHEL 8 / Rocky 8 등 | Go 1.26, `CGO_ENABLED=0` 정적 링크 |
+| `gossh_os6` | RHEL 6 / CentOS 6 등 | Go 1.20(커널 2.6.32 지원), `CGO_ENABLED=0` 정적 링크 |
 
-소스를 고치면 인터넷이 되는 곳에서 `gossh_os8` 을 다시 빌드해 함께 커밋해야 합니다. OS6 용 바이너리는 2026-11-04부터 제공하지 않습니다.
+소스를 고치면 인터넷이 되는 곳에서 `gossh_os8` 을 다시 빌드해 함께 커밋해야 합니다. `gossh_os6` 은 OS6 관리 서버에서 실행할 때 씁니다(Go 1.20 으로 빌드, 2026-12-10 다시 추가).
 `gossh_os8` 은 관리 서버(OS8)에서 OS6 같은 구형 서버로 접속할 수 있습니다(3.14 참고).
 
 ### 1.2 소스 빌드 (인터넷이 되는 곳에서만)
@@ -373,6 +374,7 @@ Rocky Linux release 8.10 (Green Obsidian)
 - 추가로 허용하는 키 교환: `diffie-hellman-group16-sha512`, `diffie-hellman-group-exchange-sha256/sha1`, `diffie-hellman-group1-sha1`
 - `blowfish-cbc` 는 Go SSH 라이브러리에 구현이 없어 쓸 수 없습니다. 서버가 `blowfish-cbc` **만** 제공하면 여전히 접속되지 않습니다.
 - 옵션 없이 항상 적용됩니다(본 명령, `-tmp`/`-limit`/`-tl`/`-rpm` 비교서버 접속 모두).
+- `-p` 비밀번호는 `password` 인증과 함께 `keyboard-interactive` 인증으로도 보냅니다. `PasswordAuthentication no` 이고 `keyboard-interactive`(PAM) 만 여는 서버에도 접속됩니다.
 
 ### 3.15 `-i <호스트>`: 대화형 접속 (ssh 처럼)
 
