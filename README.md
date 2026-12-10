@@ -136,7 +136,7 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 | | mount | scp |
 |---|---|---|
 | 드라이버 | 대상에서 `sh <autofs경로>/<run> -s` | 관리 서버가 `.run` 을 대상 `/tmp/gpu_install/` 로 scp → 실행 → 파일 삭제 |
-| DCGM | 대상 `/etc/yum.repos.d/rhel.repo` 의 `enabled=0` 을 `1` 로 바꾸고 `dnf install`, 끝나면 **0 으로 복구** | 대상 rhel.repo 의 `baseurl`(`file://`) 경로를 읽고, **관리 서버의 같은 경로**에서 필요한 rpm(최신)을 `/tmp/gpu_install/` 로 scp → `rpm -U --test` 로 부족한 의존성을 찾아 같은 경로 repodata 의 제공 rpm 도 자동 scp(부족분이 없을 때까지 최대 10회; 실패 사유 `dcgm no repodata`, `dcgm dep not found(cap,...)`) → `dnf localinstall -y --disablerepo='*'` → 보낸 rpm 모두 삭제 |
+| DCGM | 대상 `/etc/yum.repos.d/rhel.repo` 의 `enabled=0` 을 `1` 로 바꾸고 `yum install`(실패하면 `dnf install`), 끝나면 **0 으로 복구** | 대상 rhel.repo 의 `baseurl`(`file://`) 경로를 읽고, **관리 서버의 같은 경로**에서 필요한 rpm(최신)을 `/tmp/gpu_install/` 로 scp → `rpm -U --test` 로 부족한 의존성을 찾아 같은 경로 repodata 의 제공 rpm 도 자동 scp(부족분이 없을 때까지 최대 10회; 실패 사유 `dcgm no repodata`, `dcgm dep not found(cap,...)`) → `yum localinstall -y --disablerepo='*'`(실패하면 `dnf localinstall`) → 보낸 rpm 모두 삭제 |
 
 - mount 의 repo 복구는 대상 쪽 스크립트의 `trap` 이 처리하므로 성공·실패·중단 어느 경우에도 0 으로 돌아갑니다.
 - scp 방식에서 baseurl 이 `file://` 이 아니거나 관리 서버에 같은 경로가 없으면 오류 메시지를 남기고 fail 입니다.

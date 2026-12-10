@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -162,7 +163,7 @@ func TestDcgmScripts(t *testing.T) {
 	}
 }
 
-// bashRun 은 가짜 dnf/rpm/systemctl 을 PATH 앞에 두고 스크립트를 실제 bash 로 돌린다.
+// bashRun 은 가짜 yum/dnf/rpm/systemctl 을 PATH 앞에 두고 스크립트를 실제 bash 로 돌린다.
 func bashRun(t *testing.T, script string, env ...string) (string, int) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
@@ -173,6 +174,8 @@ func bashRun(t *testing.T, script string, env ...string) (string, int) {
 	fakes := map[string]string{
 		"dnf": "#!/bin/bash\necho \"dnf $*\" >> \"$GI_LOG\"\ngrep enabled \"$GI_REPO\" | sed 's/^/during: /' >> \"$GI_LOG\"\n" +
 			"if [ \"$1\" = install ]; then [ -n \"$DNF_KILL\" ] && kill -TERM $PPID; exit ${DNF_RC:-0}; fi\nexit 0\n",
+		// yum 은 기본으로 실패해 dnf 로 넘어간다(RHEL8). YUM_RC=0 이면 yum 으로 끝난다(RHEL7).
+		"yum":       "#!/bin/bash\necho \"yum $*\" >> \"$GI_LOG\"\ngrep enabled \"$GI_REPO\" | sed 's/^/during: /' >> \"$GI_LOG\"\nexit ${YUM_RC:-1}\n",
 		"rpm":       "#!/bin/bash\ncase \" $RPM_HAS \" in *\" $2 \"*) exit 0;; esac\nexit 1\n",
 		"systemctl": "#!/bin/bash\necho \"systemctl $*\" >> \"$GI_LOG\"\n",
 	}
@@ -203,6 +206,8 @@ func TestDcgmMountScriptRun(t *testing.T) {
 		{"반대 cuda 제거", []string{"RPM_HAS=datacenter-gpu-manager-4-cuda12 datacenter-gpu-manager-4-proprietary-cuda12"}, false, 0,
 			[]string{"systemctl stop nvidia-dcgm", "dnf remove -y --disablerepo=* datacenter-gpu-manager-4-cuda12 datacenter-gpu-manager-4-proprietary-cuda12"}, "GI_REPO_RESTORED=1"},
 		{"남은 원본 사본 사용", nil, true, 0, []string{"during: enabled=1"}, "GI_REPO_RESTORED=1"},
+		{"yum 성공(RHEL7)", []string{"YUM_RC=0"}, false, 0, []string{"yum install -y --setopt=skip_if_unavailable=True --disablerepo=* --enablerepo=baseos,dcgm datacenter-gpu-manager-4-core", "during: enabled=1"}, "GI_REPO_RESTORED=1"},
+		{"yum 실패 후 dnf", nil, false, 0, []string{"yum install -y", "dnf install -y"}, "yum install 실패, dnf 로 다시 시도합니다"},
 	}
 	// 저장소 id 가 없는 rhel.repo 는 dnf 를 돌리지 않고 fail
 	t.Run("저장소 id 없음", func(t *testing.T) {
@@ -240,6 +245,9 @@ func TestDcgmMountScriptRun(t *testing.T) {
 				if !strings.Contains(string(lb), s) {
 					t.Errorf("로그에 %q 없음:\n%s", s, lb)
 				}
+			}
+			if slices.Contains(c.env, "YUM_RC=0") && strings.Contains(string(lb), "dnf ") {
+				t.Errorf("yum 이 성공했는데 dnf 를 실행함:\n%s", lb)
 			}
 			if b, _ := os.ReadFile(repo); string(b) != orig {
 				t.Errorf("rhel.repo 가 복구되지 않음:\n%s", b)
