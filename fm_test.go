@@ -47,6 +47,12 @@ func fmSt() *HostStatus {
 	return st
 }
 
+func fmSt9() *HostStatus {
+	st := fmSt()
+	st.OSMajor = "9"
+	return st
+}
+
 func TestNeedFM(t *testing.T) {
 	if needFM(okStatus()) {
 		t.Error("일반 서버는 대상이 아님")
@@ -66,23 +72,24 @@ func TestNeedFM(t *testing.T) {
 }
 
 func TestPrintFM(t *testing.T) {
-	dir := fmDir(t, "nvidia-fabricmanager-550.54.14-1.el8.x86_64.rpm")
+	dir := fmDir(t, "nvidia-fabricmanager-550.54.14-1.el8.x86_64.rpm", fmRepoName("620.70.10", "9"))
 	ts := []*Target{
 		{Entry: Entry{"have", "550.54.14"}, Status: fmSt()},
 		{Entry: Entry{"miss", "535.1"}, Status: fmSt()},
 		{Entry: Entry{"new", "620.10.01"}, Status: fmSt()},
+		{Entry: Entry{"new9", "620.70.10"}, Status: fmSt9()},
 		{Entry: Entry{"plain", "535.1"}, Status: okStatus()},
 		{Entry: Entry{"skipped", "535.1"}, Status: fmSt(), Skip: "재설치 안 함"},
 	}
 	var out bytes.Buffer
 	PrintFM(&out, dir, ts)
 	o := out.String()
-	for _, s := range []string{"nvidia-fabricmanager-535.1-1.el8.x86_64.rpm 또는 nvidia-driver-local-repo-rhel8-535.1-1.0-1.x86_64.rpm (miss)", "620 계열부터", "(new)"} {
+	for _, s := range []string{"nvidia-fabricmanager-535.1-1.el8.x86_64.rpm 또는 nvidia-driver-local-repo-rhel8-535.1-1.0-1.x86_64.rpm (miss)", "FM 필요: nvidia-driver-local-repo-rhel8-620.10.01-1.0-1.x86_64.rpm (620 계열부터", "(new)"} {
 		if !strings.Contains(o, s) {
 			t.Errorf("%q 없음\n%s", s, o)
 		}
 	}
-	for _, s := range []string{"have", "plain", "skipped"} {
+	for _, s := range []string{"have", "plain", "skipped", "new9"} {
 		if strings.Contains(o, s) {
 			t.Errorf("%q 는 나오면 안 됨\n%s", s, o)
 		}
@@ -177,7 +184,7 @@ func TestFMInstallScriptFake(t *testing.T) {
 	const fake = `rpm() {
   echo "rpm $*" >>"$LOG"
   case "$1" in
-    -qp) if [ "$2" = --qf ]; then echo nvidia-fabricmanager; else echo nvidia-fabricmanager-9; fi ;;
+    -qp) case "$2" in --qf) echo nvidia-fabricmanager ;; --requires) printf '%s\n' $REQ ;; *) echo nvidia-fabricmanager-9 ;; esac ;;
     -qa) printf '%s\n' $PKGS ;;
     -q) shift; [ "$1" != nvidia-fabricmanager-9 ] || return 1; printf '%s-1.0\n' "$@" ;;
   esac
@@ -186,6 +193,7 @@ func TestFMInstallScriptFake(t *testing.T) {
 systemctl() { echo "systemctl $*" >>"$LOG"; [ "$1" != is-active ] || [ "$ACTIVE" = 1 ]; }
 journalctl() { :; }
 timeout() { shift; "$@"; }
+ldconfig() { printf '%b' "$LDC"; }
 `
 	for _, c := range []struct {
 		name, pkgs, active string
@@ -264,6 +272,90 @@ func TestFMRepoInstallFake(t *testing.T) {
 			!strings.Contains(o, "GI_REPO_RESTORED=1") || string(after) != string(before) ||
 			strings.Contains(o, "rpm 으로 설치합니다") != (rc == "1") {
 			t.Errorf("dnf rc=%s err=%v\n%s\nafter:\n%s", rc, err, o, after)
+		}
+	}
+}
+
+// 620 계열: 따로 둔 FM rpm 은 쓰지 않고 로컬 저장소 rpm 만 쓴다. el8·el9 둘 다 있으면 서버 OS 에 맞는 것.
+func TestFindFMSourceDirect(t *testing.T) {
+	const ver = "620.70.10"
+	repo8, repo9 := fmRepoName(ver, "8"), fmRepoName(ver, "9")
+	direct := "nvidia-fabricmanager-direct-2.0.0.rel106-1.x86_64.rpm"
+	for _, c := range []struct {
+		files    []string
+		os, want string
+	}{
+		{[]string{repo8, repo9}, "8", repo8},
+		{[]string{repo8, repo9}, "9", repo9},
+		{[]string{repo8}, "9", repo8},
+		{[]string{repo9}, "8", repo9},
+		{[]string{direct, fmFileName(ver, "1", "8")}, "8", ""},
+		{[]string{fmRepoName("620.73.04", "8")}, "8", ""},
+	} {
+		if got := findFMSource(fmDir(t, c.files...), ver, c.os); got != c.want {
+			t.Errorf("%v el%s: %q, want %q", c.files, c.os, got, c.want)
+		}
+	}
+}
+
+func TestIsFMPkg(t *testing.T) {
+	for _, c := range []struct {
+		name, ver string
+		want      bool
+	}{
+		{"nvidia-fabricmanager-direct-2.0.0.rel106-1.x86_64.rpm", "620.70.10", true},
+		{"nvidia-fabricmanager-direct-devel-2.0.0.rel106-1.x86_64.rpm", "620.70.10", false},
+		{"nvidia-fabricmanager-620.70.10-1.x86_64.rpm", "620.70.10", false},
+		{"nvidia-fabricmanager-595.112.13-1.el9.x86_64.rpm", "595.112.13", true},
+		{"nvidia-fabricmanager-devel-595.112.13-1.el9.x86_64.rpm", "595.112.13", false},
+		{"nvidia-fabricmanager-direct-2.0.0.rel106-1.x86_64.rpm", "595.112.13", false},
+	} {
+		if got := isFMPkg(c.name, fmPkgPrefix(c.ver)); got != c.want {
+			t.Errorf("%s (%s): %v, want %v", c.name, c.ver, got, c.want)
+		}
+	}
+}
+
+// 620 FM(-direct)은 libnvidia-fmdrv.so.1 을 요구한다: 라이브러리가 있으면 --nodeps 로 설치, 없으면 이전 FM 을 지우기 전에 멈춘다.
+func TestFMInstallScriptDirect(t *testing.T) {
+	b := findBash(t)
+	const fake = `rpm() {
+  echo "rpm $*" >>"$LOG"
+  case "$1" in
+    -qp) case "$2" in --qf) echo nvidia-fabricmanager-direct ;; --requires) printf '%s\n' 'libnvidia-fmdrv.so.1()(64bit)' ;; *) echo nvidia-fabricmanager-direct-2.0.0 ;; esac ;;
+    -qa) echo nvidia-fabricmanager ;;
+    -q) shift; [ "$1" != nvidia-fabricmanager-direct-2.0.0 ] || return 1 ;;
+  esac
+  return 0
+}
+systemctl() { echo "systemctl $*" >>"$LOG"; }
+journalctl() { :; }
+timeout() { shift; "$@"; }
+ldconfig() { printf '%b' "$LDC"; }
+`
+	for _, c := range []struct {
+		name, ldc string
+		rc        int
+		want, not string
+	}{
+		{"라이브러리 있음", "\\tlibnvidia-fmdrv.so.1 (libc6,x86-64) => /usr/lib64/libnvidia-fmdrv.so.1\\n", 0,
+			"rpm -Uvh --oldpackage --replacepkgs --nodeps /tmp/x.rpm", ""},
+		{"라이브러리 없음", "", 1, "", "rpm -e"},
+	} {
+		dir := filepath.ToSlash(t.TempDir())
+		s := strings.ReplaceAll(fmInstallScript("/tmp/x.rpm", true), fmRecordFile, dir+"/rec/fm")
+		cmd := exec.Command(b, "-c", fake+s)
+		cmd.Env = append(os.Environ(), "LOG="+dir+"/log", "LDC="+c.ldc)
+		out, _ := cmd.CombinedOutput()
+		log, _ := os.ReadFile(filepath.Join(dir, "log"))
+		l := string(log)
+		ok := cmd.ProcessState.ExitCode() == c.rc && (c.want == "" || strings.Contains(l, c.want)) &&
+			(c.not == "" || !strings.Contains(l, c.not))
+		if c.rc != 0 {
+			ok = ok && strings.Contains(string(out), "GI_WHY=드라이버에 libnvidia-fmdrv.so.1 이 없어")
+		}
+		if !ok {
+			t.Errorf("%s: rc=%d\n%s\n%s", c.name, cmd.ProcessState.ExitCode(), out, l)
 		}
 	}
 }

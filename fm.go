@@ -20,8 +20,29 @@ import (
 // FM 설치 제한시간
 const fmTimeout = 15 * time.Minute
 
-// 이 계열부터는 fabricmanager 버전 번호가 드라이버와 달라 자동 설치하지 않는다.
-const fmManualBranch = 620
+// 이 계열부터 FM 은 버전 번호가 드라이버와 다른 nvidia-fabricmanager-direct 패키지다.
+// 파일 이름으로 짝을 알 수 없으므로 같은 드라이버 버전의 로컬 저장소 rpm 안에 든 것만 쓴다.
+const fmDirectBranch = 620
+
+// fmDirect 는 드라이버 버전 ver 의 FM 이 nvidia-fabricmanager-direct 인지 본다.
+func fmDirect(ver string) bool {
+	n := verNums(ver)
+	return len(n) > 0 && n[0] >= fmDirectBranch
+}
+
+// fmPkgPrefix 는 저장소 rpm 안에서 찾을 FM rpm 파일 이름 앞부분이다. 바로 뒤에 숫자가 와야 한다(-devel 제외).
+func fmPkgPrefix(ver string) string {
+	if fmDirect(ver) {
+		return "nvidia-fabricmanager-direct-"
+	}
+	return "nvidia-fabricmanager-" + ver + "-"
+}
+
+// isFMPkg 는 name 이 prefix 로 시작하는 FM 본체 rpm 인지 본다(-devel 등 제외).
+func isFMPkg(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	return ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' && strings.HasSuffix(rest, ".x86_64.rpm")
+}
 
 // needFM 은 Fabric Manager 를 설치할 서버인지 본다: NVSwitch 장비이거나 기존에 fabricmanager 가 있던 서버.
 // 이전 실행이 rpm 을 삭제하고 실패한 서버는 기록 파일(fmRecordFile)로 안다.
@@ -75,6 +96,7 @@ func findRepo(dir, ver, osMajor string) string {
 
 // findFMSource 는 FM 을 얻을 파일(FM rpm 또는 로컬 저장소 rpm)을 찾는다.
 // RHEL8·9 는 FM rpm 을 서로 설치할 수 있어, 서버 OS 와 같은 것이 없으면 다른 쪽을 쓴다.
+// 620 계열부터는 따로 둔 FM rpm 은 짝을 알 수 없어 로컬 저장소 rpm 만 찾는다.
 func findFMSource(dir, ver, osMajor string) string {
 	if osMajor == "" {
 		return ""
@@ -87,6 +109,12 @@ func findFMSource(dir, ver, osMajor string) string {
 		majors = append(majors, "8")
 	}
 	for _, m := range majors {
+		if fmDirect(ver) {
+			if n := findRepo(dir, ver, m); n != "" {
+				return n
+			}
+			continue
+		}
 		if n := findFM(dir, ver, m); n != "" {
 			return n
 		}
@@ -111,26 +139,39 @@ func extractFM(cfg *Config, repo, ver string) (string, error) {
 		cfg.addTmp(d)
 		ctx, cancel := context.WithTimeout(context.Background(), fmTimeout)
 		defer cancel()
+		prefix := fmPkgPrefix(ver)
 		c := exec.CommandContext(ctx, "bash", "-c", `set -o pipefail; rpm2cpio "$1" | cpio -idm --quiet "$2"`,
-			"bash", abs, "*nvidia-fabricmanager-"+ver+"-*.x86_64.rpm")
+			"bash", abs, "*"+prefix+"[0-9]*.x86_64.rpm")
 		c.Dir = d
 		var msg bytes.Buffer
 		c.Stdout, c.Stderr = &msg, &msg
 		if err := runChild(c); err != nil {
 			return "", fmt.Errorf("%s 풀기 실패: %v %s", filepath.Base(repo), err, strings.TrimSpace(msg.String()))
 		}
-		found := ""
+		var found []string
 		filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
-			if err == nil && !e.IsDir() && strings.HasPrefix(e.Name(), "nvidia-fabricmanager-"+ver+"-") {
-				found = p
+			if err == nil && !e.IsDir() && isFMPkg(e.Name(), prefix) {
+				found = append(found, p)
 			}
 			return nil
 		})
-		if found == "" {
-			return "", fmt.Errorf("%s 안에 nvidia-fabricmanager-%s rpm 이 없습니다", filepath.Base(repo), ver)
+		switch len(found) {
+		case 0:
+			return "", fmt.Errorf("%s 안에 %s<버전> rpm 이 없습니다", filepath.Base(repo), prefix)
+		case 1:
+			return found[0], nil
 		}
-		return found, nil
+		return "", fmt.Errorf("%s 안에 FM rpm 이 여러 개라 고를 수 없습니다: %s", filepath.Base(repo), baseNames(found))
 	})
+}
+
+// baseNames 는 경로들의 파일 이름을 공백으로 잇는다.
+func baseNames(ps []string) string {
+	var b []string
+	for _, p := range ps {
+		b = append(b, filepath.Base(p))
+	}
+	return strings.Join(b, " ")
 }
 
 // fmFile 은 t 에 설치할 FM rpm 또는 로컬 저장소 rpm 파일 이름이다. 자동 설치할 수 없으면 name 은 "" 이고 need 에 "FM 필요 ..." 안내를 넣는다.
@@ -139,10 +180,10 @@ func fmFile(dir string, t *Target) (name, need string) {
 	if osMajor == "" {
 		osMajor = "<OS 메이저>"
 	}
-	if n := verNums(t.Version); len(n) > 0 && n[0] >= fmManualBranch {
-		return "", fmt.Sprintf("FM 필요: nvidia-fabricmanager-<FM버전>-<릴리스>.el%s.x86_64.rpm 직접 설치(%d 계열부터 드라이버와 버전이 다름)", osMajor, fmManualBranch)
+	if name = findFMSource(dir, t.Version, t.Status.OSMajor); name == "" && fmDirect(t.Version) {
+		return "", fmt.Sprintf("FM 필요: %s (%d 계열부터 FM 은 이 안의 nvidia-fabricmanager-direct 로 설치)", fmRepoName(t.Version, osMajor), fmDirectBranch)
 	}
-	if name = findFMSource(dir, t.Version, t.Status.OSMajor); name == "" {
+	if name == "" {
 		return "", "FM 필요: " + fmFileName(t.Version, "1", osMajor) + " 또는 " + fmRepoName(t.Version, osMajor)
 	}
 	return name, ""
@@ -163,7 +204,7 @@ func anyFM(ts []*Target) bool {
 	return false
 }
 
-// PrintFM 은 FM 대상인데 자동 설치할 수 없는 서버(rpm 파일 없음, 620 이상)를 확인 질문 전에 알린다.
+// PrintFM 은 FM 대상인데 자동 설치할 수 없는 서버(rpm 파일 없음)를 확인 질문 전에 알린다.
 func PrintFM(out io.Writer, dir string, ts []*Target) {
 	hosts := map[string][]string{}
 	for _, t := range ts {
@@ -292,6 +333,13 @@ export LC_ALL=C
 f=` + shQuote(file) + `
 fm_rec=` + fmRecordFile + `
 new=$(rpm -qp --qf '%{NAME}\n' "$f") || { echo "GI_WHY=FM rpm 파일을 읽지 못했습니다 ($f)"; exit 1; }
+# 620 계열 FM(-direct)은 libnvidia-fmdrv.so.1 을 요구하지만 .run 드라이버는 rpm DB 에 없으므로,
+# 라이브러리가 실제로 있을 때만 --nodeps 로 설치한다. 없으면 이전 FM 을 지우기 전에 멈춘다.
+nodeps=""
+if rpm -qp --requires "$f" | grep -q '^libnvidia-fmdrv\.so'; then
+  ldconfig -p | grep -q 'libnvidia-fmdrv\.so\.1 ' || { echo "GI_WHY=드라이버에 libnvidia-fmdrv.so.1 이 없어 FM 을 설치할 수 없습니다"; exit 1; }
+  nodeps=--nodeps
+fi
 old=""
 for n in $(rpm -qa --qf '%{NAME}\n' | sort -u); do
   case "$n" in
@@ -305,7 +353,7 @@ if [ -n "$old" ]; then
   rpm -e --allmatches $old || rpm -e --nodeps --allmatches $old || { echo "GI_WHY=이전 FM 패키지 삭제 실패:$old"; exit 1; }
 fi
 nvra=$(rpm -qp "$f")
-` + fmRepoInstall(rhelRepo) + `rpm -q "$nvra" >/dev/null 2>&1 || rpm -Uvh --oldpackage --replacepkgs "$f" || { echo "GI_WHY=FM rpm 설치 실패"; exit 1; }
+` + fmRepoInstall(rhelRepo) + `rpm -q "$nvra" >/dev/null 2>&1 || rpm -Uvh --oldpackage --replacepkgs $nodeps "$f" || { echo "GI_WHY=FM rpm 설치 실패"; exit 1; }
 ` + noStart + `systemctl daemon-reload
 systemctl enable nvidia-fabricmanager || { echo "GI_WHY=systemctl enable nvidia-fabricmanager 실패"; exit 1; }
 if ! { timeout 300 systemctl restart nvidia-fabricmanager && systemctl is-active --quiet nvidia-fabricmanager; }; then
