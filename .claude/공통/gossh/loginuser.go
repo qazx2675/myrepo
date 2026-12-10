@@ -238,9 +238,18 @@ func printLoginUserDone(hosts []string, res map[string]surveyHost, hostFile stri
 	if err := os.WriteFile(path, []byte(table), 0644); err != nil {
 		fmt.Fprintf(os.Stderr, "결과 파일 저장 실패 (%s): %v\n", path, err)
 	}
-	if len(down) > 0 {
-		fmt.Fprintf(os.Stderr, "\n접속불가·실행 실패 %d대 (-): %s\n", len(down), surveyHostSample(down, 10))
+	var failed, canceled []string
+	for _, h := range down {
+		if res[h].canceled {
+			canceled = append(canceled, h)
+		} else {
+			failed = append(failed, h)
+		}
 	}
+	if len(failed) > 0 {
+		fmt.Fprintf(os.Stderr, "\n접속불가·실행 실패 %d대 (-): %s\n", len(failed), surveyHostSample(failed, 10))
+	}
+	printSurveyCanceled(canceled)
 	if len(unread) > 0 {
 		fmt.Fprintln(os.Stderr, "\n"+surveyWarn(fmt.Sprintf("[경고] /var/log/secure* 를 읽을 수 없는 서버 %d대 (!): %s", len(unread), surveyHostSample(unread, 10))))
 	}

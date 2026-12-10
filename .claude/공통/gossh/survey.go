@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +40,7 @@ type surveyHost struct {
 	reachable bool
 	err       string // 접속불가 사유(화면 안내용)
 	cells     []surveyCell
+	canceled  bool // Ctrl+C 로 취소했거나 전체 중단으로 실행하지 않음(끝난 명령 결과는 cells 에 남는다)
 }
 
 // surveyRunFunc는 hosts 에 cmds 를 실행해 호스트별 결과를 돌려준다(full: 전체 실행이면 접속불가 재검증을 한다).
@@ -369,7 +372,7 @@ func surveyFlow(hosts []string, run surveyRunFunc) (cmds []string, res map[strin
 		fmt.Fprintf(os.Stderr, "\n전체 실행: %d대 x 명령어 %d개 (동시 실행)\n", len(hosts), len(cmds))
 		res = run(hosts, cmds, true)
 		multi := findSurveyMulti(cmds, hosts, res)
-		if len(multi) == 0 {
+		if len(multi) == 0 || atomic.LoadInt32(&surveyAborted) == 1 {
 			return cmds, res, false
 		}
 		printSurveyMultiWarning(multi)
@@ -397,15 +400,20 @@ func printSurveyDone(cmds, hosts []string, res map[string]surveyHost, join bool,
 			fmt.Fprintf(os.Stderr, "결과 파일 저장 실패 (%s): %v\n", f.path, err)
 		}
 	}
-	var down []string
+	var down, canceled []string
 	for _, h := range hosts {
-		if r, ok := res[h]; !ok || !r.reachable {
+		r, ok := res[h]
+		switch {
+		case ok && r.canceled:
+			canceled = append(canceled, h)
+		case !ok || !r.reachable:
 			down = append(down, h)
 		}
 	}
 	if len(down) > 0 {
 		fmt.Fprintf(os.Stderr, "\n접속불가 %d대 (모든 칸 -): %s\n", len(down), surveyHostSample(down, 10))
 	}
+	printSurveyCanceled(canceled)
 	fmt.Fprintf(os.Stderr, "\n결과 파일 (엑셀 붙여넣기용, 탭 구분): %s\n결과 파일 (| 구분): %s\n", tsvPath, txtPath)
 }
 
@@ -427,19 +435,21 @@ func surveyScript(cmd string) string {
 }
 
 // surveyConnect는 호스트에 SSH 로 접속한다(DNS 선행 조회 → TCP → 핸드셰이크·인증, 접속 설정은 다른 옵션과 같다).
-func surveyConnect(host string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}) (*ssh.Client, error) {
-	ctx := context.Background()
-	if err := lookupHostWithRetry(ctx, dnsSem, host); err != nil {
+func surveyConnect(host string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl) (*ssh.Client, error) {
+	if err := lookupHostWithRetry(ctl.ctx, dnsSem, host); err != nil {
 		return nil, fmt.Errorf("DNS 조회 실패: %v", err)
 	}
 	target := host
 	if net.ParseIP(host) != nil || !strings.Contains(host, ":") {
 		target = net.JoinHostPort(host, o.port)
 	}
-	conn, err := net.DialTimeout("tcp", target, timeout)
+	d := net.Dialer{Timeout: timeout}
+	conn, err := d.DialContext(ctl.ctx, "tcp", target)
 	if err != nil {
 		return nil, connectFailErr(err)
 	}
+	// Ctrl+C 두 번이면 이 연결을 닫아 걸린 접속·명령을 끝낸다
+	ctl.setConn(conn)
 	conn.SetDeadline(time.Now().Add(timeout)) // -t 는 로그인(핸드셰이크+인증)까지만
 	c, chans, reqs, err := ssh.NewClientConn(conn, target, newSSHClientConfig(o.user, o.auth, timeout))
 	if err != nil {
@@ -468,15 +478,23 @@ func surveyExec(client *ssh.Client, cmd string) (string, error) {
 }
 
 // surveyRunHost는 호스트 하나에 접속해 명령어들을 차례로(명령어마다 세션 하나) 실행한다.
-func surveyRunHost(host string, cmds []string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}) surveyHost {
-	client, err := surveyConnect(host, o, timeout, dnsSem)
+// Ctrl+C 로 취소되면 그때까지 끝난 명령 결과만 남기고 canceled 로 돌려준다.
+func surveyRunHost(host string, cmds []string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl) surveyHost {
+	client, err := surveyConnect(host, o, timeout, dnsSem, ctl)
 	if err != nil {
+		if ctl.wasCanceled() {
+			return surveyHost{err: "Ctrl+C 취소", canceled: true}
+		}
 		return surveyHost{err: err.Error()}
 	}
 	defer client.Close()
 	r := surveyHost{reachable: true, cells: make([]surveyCell, len(cmds))}
 	for i, c := range cmds {
 		out, err := surveyExec(client, c)
+		if ctl.wasCanceled() {
+			r.canceled = true
+			break
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: 명령 %d번 실행 실패: %v\n", host, i+1, err)
 			continue
@@ -505,6 +523,9 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 	res := map[string]surveyHost{}
 	var mu sync.Mutex
 	dnsSem := make(chan struct{}, dnsLookupConcurrency)
+	in := newSurveyIntr()
+	defer in.watch()()
+	atomic.StoreInt32(&surveyAborted, 0)
 
 	pass := func(list []string, conc int, timeout time.Duration, progress bool) {
 		sem := make(chan struct{}, conc)
@@ -529,9 +550,20 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 			wg.Add(1)
 			go func(h string) {
 				defer wg.Done()
-				sem <- struct{}{}
-				r := surveyRunHost(h, cmds, o, timeout, dnsSem)
-				<-sem
+				var r surveyHost
+				select {
+				case sem <- struct{}{}:
+					if in.aborted() {
+						r = surveyHost{err: "전체 중단으로 실행 안 함", canceled: true}
+					} else {
+						ctl := in.add(h)
+						r = surveyRunHost(h, cmds, o, timeout, dnsSem, ctl)
+						in.done(h, ctl)
+					}
+					<-sem
+				case <-in.abort:
+					r = surveyHost{err: "전체 중단으로 실행 안 함", canceled: true}
+				}
 				mu.Lock()
 				res[h] = r
 				mu.Unlock()
@@ -548,10 +580,10 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 	pass(hosts, conc, o.timeout, full)
 
 	// 접속불가로 나온 호스트는 전체 실행일 때만 낮은 동시성·짧은 제한시간으로 한 번 더 확인한다(기존 재검증과 같은 방식).
-	if full {
+	if full && !in.aborted() {
 		var retry []string
 		for _, h := range hosts {
-			if !res[h].reachable {
+			if r := res[h]; !r.reachable && !r.canceled {
 				retry = append(retry, h)
 			}
 		}
@@ -580,4 +612,125 @@ func runSurvey(hosts []string, hostFile string, o surveyOpts) int {
 	printSurveyDone(cmds, hosts, res, join, hostFile)
 	fmt.Fprintf(os.Stderr, "소요 시간: %s\n", fmtDuration(time.Since(start)))
 	return 0
+}
+
+// ---------------------------------------------------------------- Ctrl+C (pdsh 처럼)
+
+// surveyAborted 는 Ctrl+C 세 번으로 전체 중단했는지다. 중단하면 다시 입력을 묻지 않고 지금까지의 결과로 표를 만든다.
+var surveyAborted int32
+
+// surveyIntr 는 -sv·-lu 실행 중 Ctrl+C 를 본 명령(startInterruptHandler)과 같은 규칙으로 다룬다.
+// 1번: 진행 중 호스트 표시, 1초 안에 2번: 진행 중 호스트만 취소하고 나머지 계속,
+// 1초 안에 3번: 전체 중단(실행 안 한 호스트는 건너뛰고 지금까지의 결과로 표·파일을 만든다).
+type surveyIntr struct {
+	mu     sync.Mutex
+	active map[string]*hostCtl
+	abort  chan struct{}
+	once   sync.Once
+}
+
+func newSurveyIntr() *surveyIntr {
+	return &surveyIntr{active: map[string]*hostCtl{}, abort: make(chan struct{})}
+}
+
+func (s *surveyIntr) add(host string) *hostCtl {
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &hostCtl{ctx: ctx, cancelFn: cancel}
+	s.mu.Lock()
+	s.active[host] = c
+	s.mu.Unlock()
+	return c
+}
+
+func (s *surveyIntr) done(host string, c *hostCtl) {
+	s.mu.Lock()
+	delete(s.active, host)
+	s.mu.Unlock()
+	c.cancelFn()
+}
+
+func (s *surveyIntr) aborted() bool {
+	select {
+	case <-s.abort:
+		return true
+	default:
+		return false
+	}
+}
+
+// cancelActive 는 진행 중인 호스트를 모두 취소하고(연결을 닫음) 취소한 호스트 수를 돌려준다.
+func (s *surveyIntr) cancelActive() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.active {
+		c.cancel()
+	}
+	return len(s.active)
+}
+
+func (s *surveyIntr) activeNames() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.active))
+	for h := range s.active {
+		names = append(names, h)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// press 는 1초 안에 연달아 누른 횟수(count)에 맞춰 처리한다.
+func (s *surveyIntr) press(count int) {
+	switch {
+	case count == 1:
+		names := s.activeNames()
+		fmt.Fprintf(os.Stderr, "\n[Ctrl+C] 진행 중 %d대: %s\n         1초 내 한 번 더: 진행 중 호스트만 취소 후 계속 / 그 뒤 1초 내 한 번 더: 전체 중단(지금까지 결과 출력)\n",
+			len(names), strings.Join(compressHosts(names), ","))
+	case count == 2:
+		n := s.cancelActive()
+		fmt.Fprintf(os.Stderr, "\n[Ctrl+C x2] 진행 중인 %d대를 취소하고 나머지를 계속 진행합니다.\n", n)
+	default:
+		s.once.Do(func() {
+			fmt.Fprintln(os.Stderr, "\n[Ctrl+C x3] 전체 작업을 중단합니다. 지금까지의 결과로 표를 만듭니다.")
+			atomic.StoreInt32(&surveyAborted, 1)
+			close(s.abort)
+		})
+		s.cancelActive()
+	}
+}
+
+// watch 는 실행하는 동안만 Ctrl+C 를 가로챈다. 돌려준 함수를 부르면 원래대로(바로 종료) 돌아간다.
+func (s *surveyIntr) watch() func() {
+	ch := make(chan os.Signal, 8)
+	signal.Notify(ch, os.Interrupt)
+	stop := make(chan struct{})
+	go func() {
+		count := 0
+		var last time.Time
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ch:
+			}
+			now := time.Now()
+			if count > 0 && now.Sub(last) > time.Second {
+				count = 0
+			}
+			count++
+			last = now
+			s.press(count)
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(stop)
+	}
+}
+
+// printSurveyCanceled 는 Ctrl+C 로 취소했거나 전체 중단으로 실행하지 않은 호스트를 알린다.
+func printSurveyCanceled(hosts []string) {
+	if len(hosts) > 0 {
+		fmt.Fprintln(os.Stderr, "\n"+surveyWarn(fmt.Sprintf("Ctrl+C 취소·미실행 %d대 (끝나지 않은 칸 -): %s", len(hosts), surveyHostSample(hosts, 10))))
+	}
 }
