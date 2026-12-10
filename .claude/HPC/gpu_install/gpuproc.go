@@ -53,7 +53,7 @@ stop_unit() {
 # NVIDIA 관리 데몬. systemd 밖에서(rc.local 등) 띄운 것도 끝낸다.
 stop_daemons() {
   local s n=0
-  for s in nvidia-persistenced nvidia-fabricmanager nvidia-dcgm dcgm; do stop_unit $s; done
+  for s in nvidia-cdi-refresh.path nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-dcgm dcgm; do stop_unit $s; done
   pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' || return 0
   while [ $n -lt 5 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' >/dev/null; do sleep 1; n=$((n+1)); done
   pkill -KILL -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage'
@@ -73,7 +73,7 @@ rm_mods() {
 }
 # 콘솔 화면이 nvidia-drm 을 쓰면 프로세스가 없어도 모듈이 안 내려가므로 잠시 떼었다가 다시 붙인다.
 unload() {
-  local v b=
+  local v v2 b=
   if grep -qi nvidia /proc/fb 2>/dev/null; then
     for v in /sys/class/vtconsole/vtcon*; do
       if grep -qi frame "$v/name" && [ "$(cat "$v/bind")" = 1 ]; then echo 0 >"$v/bind"; b="$b $v"; fi
@@ -82,7 +82,13 @@ unload() {
   rm_mods
   if loaded; then
     timeout -k 5 30 nvidia-smi -pm 0
-    rm_mods
+    # 프로세스가 끝난 직후에는 nvidia_uvm 의 사용 수가 늦게 줄고 데몬이 다시 붙기도 해서 간격을 두고 다시 내린다.
+    for v2 in 1 2 3 4 5 6; do
+      stop_daemons
+      rm_mods
+      loaded || break
+      sleep 2
+    done
   fi
   for v in $b; do echo 1 >"$v/bind"; done 2>/dev/null
 }
@@ -95,7 +101,8 @@ why() {
     echo "GI_WHY=프로세스 $s $(tail -n 1 "/proc/$p/cgroup" 2>/dev/null | cut -d: -f3-)"
     case "$(ps -o stat= -p "$p")" in D*) echo "GI_WHY=PID $p 는 D 상태라 kill 로 끝낼 수 없습니다. 재부팅이 필요합니다" ;; esac
   done
-  lsmod | awk '$1=="nvidia" {print "GI_WHY=모듈 nvidia 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
+  lsmod | awk '$1=="nvidia" || $1=="nvidia_uvm" {print "GI_WHY=모듈 " $1 " 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
+  if loaded && [ -z "$(gpu_pids all)" ]; then echo "GI_WHY=GPU 를 연 프로세스가 없는데 모듈이 내려가지 않습니다. 재부팅한 뒤 다시 실행하세요"; fi
 }
 `
 
