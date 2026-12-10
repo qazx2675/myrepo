@@ -179,13 +179,17 @@ type realExec struct {
 
 func (e *realExec) Now() time.Time { return time.Now() }
 
-// Sleep 은 d 만큼 쉬되 중지 요청(cancelCh)이 오면 바로 돌아온다.
+// wakeCh 는 워커가 쉬는 중(Sleep)에 일찍 깨우는 신호(-auto 에서 화면의 새로고침(재판정) 요청을 바로 처리하려고). 쉬는 쪽은 깨어나면 시각을 다시 본다.
+var wakeCh = make(chan struct{}, 1)
+
+// Sleep 은 d 만큼 쉬되 중지 요청(cancelCh)이나 깨우기(wakeCh)가 오면 바로 돌아온다.
 func (e *realExec) Sleep(d time.Duration) {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C:
 	case <-cancelCh:
+	case <-wakeCh:
 	}
 }
 
@@ -197,7 +201,7 @@ func (e *realExec) ConfigFix(hosts []string) error {
 	if e.conf.OSCheckSh == "" {
 		return errors.New("설정 파일의 OS_CHECK_SH 가 비어 있어 설정수정을 할 수 없습니다")
 	}
-	_, err := runConfigCheck(e.conf, expandPath(e.conf.OSCheckSh), e.gossh, hosts, ccFix, e.user, e.log)
+	_, _, err := runConfigCheck(e.conf, expandPath(e.conf.OSCheckSh), e.gossh, hosts, ccFix, e.user, e.log)
 	return err
 }
 

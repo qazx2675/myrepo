@@ -174,9 +174,10 @@ func normKey(key string) string {
 
 // tuiActions 는 키 처리가 밖에 내는 동작(시험에서는 가짜를 넣는다).
 type tuiActions struct {
-	answer func(id, choice string, values map[string]string) error // answer.json 쓰기(values 는 입력 질문의 값, 없으면 nil)
-	stop   func() error                                            // stop.req 쓰기
-	report reportIO                                                // p 리포트의 파일·설정 접근(빈 값이면 설정 없음·저장 안 함)
+	answer  func(id, choice string, values map[string]string) error // answer.json 쓰기(values 는 입력 질문의 값, 없으면 nil)
+	stop    func() error                                            // stop.req 쓰기
+	rejudge func() error                                            // rejudge.req 쓰기(Ctrl-L 새로고침, nil 이면 요청하지 않음)
+	report  reportIO                                                // p 리포트의 파일·설정 접근(빈 값이면 설정 없음·저장 안 함)
 }
 
 // 화면 알림 문구
@@ -238,7 +239,19 @@ func handleKey(v *viewState, st *runState, alive bool, key string, w, h int, now
 	case "v":
 		v.Result = !v.Result
 		return false
-	case "ctrl-l": // 화면 다시 그리기(runTUI 가 화면을 지우고 그린다)
+	case "ctrl-l": // 새로고침: runTUI 가 state.json 을 바로 다시 읽고 화면을 지우고 그린다. 워커가 살아 있으면 재판정도 요청한다
+		switch {
+		case !alive:
+			v.Flash = "새로고침: 상태를 다시 읽었습니다(워커가 실행 중이 아니라 재판정은 하지 않습니다)"
+		case act.rejudge == nil:
+			v.Flash = "새로고침: 상태를 다시 읽었습니다"
+		default:
+			if err := act.rejudge(); err != nil {
+				v.Flash = "재판정 요청 실패: " + err.Error()
+			} else {
+				v.Flash = "새로고침: 워커에 재판정을 요청했습니다(판정이 끝나면 표가 바뀝니다)"
+			}
+		}
 		return false
 	case "p": // 벤더별 리포트(상태를 아직 못 읽었으면 아무것도 안 함)
 		if st != nil {
@@ -264,7 +277,7 @@ func handleKey(v *viewState, st *runState, alive bool, key string, w, h int, now
 		case "end":
 			v.Scroll = 1 << 30
 		}
-		maxScroll := len(visibleRows(st, v.OnlyBad)) - capRows
+		maxScroll := visibleCount(st, v.OnlyBad) - capRows
 		if v.Scroll > maxScroll {
 			v.Scroll = maxScroll
 		}
@@ -570,11 +583,17 @@ func readKeys(f *os.File, ch chan<- string) {
 
 // stateCache 는 state.json 을 읽어 둔 결과. 수정 시각·크기가 그대로면 다시 읽어 파싱하지 않고 같은 포인터를 돌려준다
 // (워커가 atomic rename 으로 쓰므로 수정 시각+크기면 바뀜을 알아보기에 충분하다). 대수가 많을 때 틱마다 드는 파싱 비용을 던다.
+// ★ 단, 수정 시각 단위가 거친 파일 시스템(초 단위·NFS)에서는 같은 초 안에 같은 크기로 다시 쓰이면 바뀜을 놓친다.
+// 그래서 읽을 때 수정 시각이 stateRacy 안쪽(방금 쓰임)이었으면 캐시를 믿지 않고 다음에도 다시 읽는다.
 type stateCache struct {
 	mtime time.Time
 	size  int64
+	read  time.Time // 마지막으로 파싱한 시각(Stat 직전)
 	st    *runState
 }
+
+// stateRacy 는 수정 시각이 읽은 시각에서 이만큼 안쪽이면 캐시를 쓰지 않는 간격.
+const stateRacy = 2 * time.Second
 
 // load 는 dir 의 상태를 돌려준다. 파일이 그대로면 이전에 파싱한 값을 그대로 쓰고, 읽기·파싱에 실패하면 캐시를 버리고 오류를 돌려준다.
 func (c *stateCache) load(dir string) (*runState, error) {
@@ -583,15 +602,16 @@ func (c *stateCache) load(dir string) (*runState, error) {
 		c.st = nil
 		return nil, err
 	}
-	if c.st != nil && fi.Size() == c.size && fi.ModTime().Equal(c.mtime) {
+	if c.st != nil && fi.Size() == c.size && fi.ModTime().Equal(c.mtime) && c.read.Sub(c.mtime) > stateRacy {
 		return c.st, nil
 	}
+	now := time.Now()
 	st, err := loadState(dir)
 	if err != nil {
 		c.st = nil
 		return nil, err
 	}
-	c.mtime, c.size, c.st = fi.ModTime(), fi.Size(), st
+	c.mtime, c.size, c.read, c.st = fi.ModTime(), fi.Size(), now, st
 	return st, nil
 }
 
@@ -635,35 +655,84 @@ func runTUI(dir string) error {
 	notifyResize(winch)
 
 	act := tuiActions{
-		answer: func(id, ch string, vals map[string]string) error { return writeAnswerValues(dir, id, ch, vals) },
-		stop:   func() error { return writeStopReq(dir) },
-		report: newReportIO(dir),
+		answer:  func(id, ch string, vals map[string]string) error { return writeAnswerValues(dir, id, ch, vals) },
+		stop:    func() error { return writeStopReq(dir) },
+		rejudge: func() error { return writeRejudgeReq(dir) },
+		report:  newReportIO(dir),
 	}
 	view := viewState{NoColor: os.Getenv("NO_COLOR") != ""}
 	var st *runState
 	var cache stateCache
 	var flashAt time.Time
 	alive := false
-	refresh := func() {
-		if s, err := cache.load(dir); err == nil {
-			st = s
+	// load 는 상태·워커 생존·로그 끝을 읽는다. 대수가 많으면 state.json 파싱에 수십 ms 가 걸리므로 틱에서는 goroutine 으로 돌려
+	// 그동안에도 키를 처리한다(한 번에 하나만 돌리므로 cache 는 그 goroutine 만 만진다).
+	type loaded struct {
+		st    *runState
+		alive bool
+		logs  []string
+	}
+	load := func(force bool) loaded {
+		var r loaded
+		if force { // Ctrl-L: 캐시를 버리고 다시 파싱
+			cache.st = nil
 		}
-		alive = workerAlive(dir)
+		if s, err := cache.load(dir); err == nil {
+			r.st = s
+		}
+		r.alive = workerAlive(dir)
+		r.logs = tailLines(filepath.Join(dir, workerLog), maxLogLines)
+		return r
+	}
+	apply := func(r loaded) {
+		if r.st != nil {
+			st = r.st
+		}
+		alive = r.alive
 		view.sync(st, time.Now()) // 새 질문이면 입력 칸 기본값을 채우고, 답을 보낸 질문이 바뀌었으면 기록을 푼다
 		if view.NoLog {
 			view.LogLines = nil
 		} else {
-			view.LogLines = tailLines(filepath.Join(dir, workerLog), maxLogLines)
+			view.LogLines = r.logs
 		}
 	}
+	// 화면에는 지난번과 달라진 줄만 보낸다(ssh 너머에서 키마다 화면 전체를 보내면 출력이 밀려 스크롤이 늦게 따라온다).
+	// shown 이 nil 이거나 크기가 바뀌면 화면을 지우고 전부 그린다.
+	var shown []string
+	shownW := 0
 	draw := func() {
 		w, h := termSize(fd)
-		frame := renderRun(st, view, w, h, time.Now(), alive)
-		fmt.Fprint(out, "\x1b[H"+strings.ReplaceAll(frame, "\n", "\x1b[K\r\n")+"\x1b[K\x1b[J")
-		out.Flush()
+		lines := strings.Split(renderRun(st, view, w, h, time.Now(), alive), "\n")
+		var b strings.Builder
+		if len(shown) != len(lines) || shownW != w {
+			b.WriteString("\x1b[2J")
+			shown = nil
+		}
+		for i, l := range lines {
+			if shown != nil && shown[i] == l {
+				continue
+			}
+			fmt.Fprintf(&b, "\x1b[%d;1H%s\x1b[K", i+1, l)
+		}
+		shown, shownW = lines, w
+		if b.Len() > 0 {
+			out.WriteString(b.String())
+			out.Flush()
+		}
 	}
-	refresh()
+	apply(load(false))
 	draw()
+	loads := make(chan loaded, 1)
+	loading, again := false, false
+	// startLoad 는 읽기를 하나만 돌린다. 이미 도는 중에 강제 읽기(Ctrl-L)가 오면 끝난 뒤 한 번 더 강제로 읽는다.
+	startLoad := func(force bool) {
+		if loading {
+			again = again || force
+			return
+		}
+		loading = true
+		go func() { loads <- load(force) }()
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -673,11 +742,19 @@ func runTUI(dir string) error {
 		case <-winch:
 			draw()
 		case <-tick.C:
-			refresh()
+			startLoad(false)
 			if view.Flash != "" && time.Since(flashAt) > 4*time.Second {
 				view.Flash = ""
 			}
 			draw()
+		case r := <-loads:
+			loading = false
+			apply(r)
+			draw()
+			if again {
+				again = false
+				startLoad(true)
+			}
 		case k := <-keys:
 			// 스크롤 같은 보기 키에서는 state.json 을 다시 읽지 않는다(1초 틱이 최신으로 유지). 쌓인 키는 모두 처리하고 한 번만 그린다.
 			w, h := termSize(fd)
@@ -687,17 +764,22 @@ func runTUI(dir string) error {
 					return nil
 				}
 				switch normKey(kk) {
-				case "ctrl-l": // 화면을 지우고 처음부터 다시 그림
+				case "ctrl-l": // 새로고침: 상태를 바로 다시 읽고 화면을 지우고 처음부터 다시 그림
 					clear = true
 				case "l":
 					logToggled = !logToggled
 				}
 			}
 			if clear {
-				fmt.Fprint(out, "\x1b[2J")
+				shown = nil
+				startLoad(true)
 			}
 			if logToggled { // 로그 창을 켠 직후 바로 내용이 보이게
-				refresh()
+				if view.NoLog {
+					view.LogLines = nil
+				} else {
+					view.LogLines = tailLines(filepath.Join(dir, workerLog), maxLogLines)
+				}
 			}
 			if view.Flash != "" {
 				flashAt = time.Now()
