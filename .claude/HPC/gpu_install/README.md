@@ -278,6 +278,14 @@ nvidia-fabricmanager-<드라이버버전>-1.el9.x86_64.rpm    # RHEL9 / Rocky 9
 
 `-1` 은 릴리스 번호라 다를 수 있습니다(여러 개면 가장 높은 것). 인터넷이 되는 PC 에서 받아 반입합니다.
 
+FM rpm 대신 **드라이버 로컬 저장소 파일**을 그대로 두어도 됩니다. 관리 서버에서 `rpm2cpio`·`cpio` 로 FM rpm 만 꺼내 goscp 로 보냅니다(대상 서버에 저장소를 등록하지 않습니다).
+
+```
+nvidia-driver-local-repo-rhel8-<드라이버버전>-1.0-1.x86_64.rpm
+```
+
+서버 OS 와 같은 el 파일을 먼저 쓰고, 없으면 RHEL8·9 의 다른 쪽 파일을 씁니다.
+
 - RHEL8: https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/
 - RHEL9: https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/
 
@@ -285,7 +293,7 @@ scp 방식 서버(mount 방식이라도 파일을 읽지 못하는 서버 포함
 
 ### 동작과 결과
 
-드라이버 설치·확인 뒤 `rpm -Uvh`(버전 낮추기 허용)로 설치하고, `nvidia-fabricmanager` 를 enable·restart 해 active 를 확인합니다. 이름이 다른 이전 FM 패키지는 먼저 삭제합니다.
+드라이버 설치·확인 뒤 `/etc/yum.repos.d/rhel.repo` 를 잠시 `enabled=1` 로 바꿔 `dnf` 로 의존 패키지까지 설치하고 바로 `0` 으로 되돌립니다. 저장소를 쓸 수 없으면 `rpm -Uvh`(버전 낮추기 허용)로 설치합니다. 그 뒤 `nvidia-fabricmanager` 를 enable·restart 해 active 를 확인합니다. 이름이 다른 이전 FM 패키지는 먼저 삭제합니다.
 
 | 결과 표의 결과 칸 | 뜻 |
 |---|---|

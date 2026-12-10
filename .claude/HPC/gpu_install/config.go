@@ -3,7 +3,9 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strconv"
+	"sync"
 )
 
 // Config 는 실행 인자다. bash 래퍼(gpu_install.sh)가 값을 채워 넘긴다.
@@ -22,6 +24,22 @@ type Config struct {
 
 	rpms  memo[[]string]  // 저장소의 DCGM rpm 검색 결과
 	repos memo[repoIndex] // 저장소 repodata
+	fmx   memo[string]    // 로컬 저장소 rpm 에서 꺼낸 FM rpm
+
+	tmpMu sync.Mutex
+	tmps  []string // 끝날 때 지울 임시 디렉토리
+}
+
+func (c *Config) addTmp(d string) {
+	c.tmpMu.Lock()
+	defer c.tmpMu.Unlock()
+	c.tmps = append(c.tmps, d)
+}
+
+func (c *Config) removeTmp() {
+	for _, d := range c.tmps {
+		os.RemoveAll(d)
+	}
 }
 
 const (
