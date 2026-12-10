@@ -711,6 +711,15 @@ func getAuthMethods(keyPath string, password string) ([]ssh.AuthMethod, error) {
 
 	if password != "" {
 		methods = append(methods, ssh.Password(password))
+		// ★ PasswordAuthentication no 이고 keyboard-interactive 만 제공하는 서버(RHEL6 등)도 접속되게,
+		// 묻는 항목마다 -p 비밀번호를 답한다.
+		methods = append(methods, ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+			answers := make([]string, len(questions))
+			for i := range answers {
+				answers[i] = password
+			}
+			return answers, nil
+		}))
 	}
 
 	if len(methods) == 0 {
