@@ -168,8 +168,8 @@ func precheck(cfg *Config, t *Target, l *hostLog) bool {
 		l.say("fail: %s (현재 커널 %s)", t.Fail, st.Kernel)
 		return false
 	}
-	if st.NVSwitch || st.FabricManager != "" {
-		l.say("경고: NVSwitch/fabricmanager 장비입니다. nvidia-fabricmanager 버전을 드라이버 %s 와 맞춰야 합니다(자동 설치 안 함, 현재: %s)",
+	if needFM(st) {
+		l.say("NVSwitch/fabricmanager 장비입니다. 드라이버 %s 설치 뒤 fabricmanager 를 설치합니다(현재: %s)",
 			t.Version, dash(st.FabricManager))
 	}
 	if st.Nouveau {
@@ -223,7 +223,7 @@ func parseVerify(out string) (driver, cuda string) {
 // installDriver 는 .run 을 -s 로 설치하고, 실패하면 서비스 중지·모듈 언로드 후 1회 재시도한다.
 // 그래도 실패하면 lsof·설치 로그를 호스트 로그에 남기고 t.Fail 을 채운다.
 // 결과를 모르거나(SSH 끊김 등) 제한시간을 넘기면 설치가 겹치지 않게 재시도하지 않는다.
-func installDriver(cfg *Config, t *Target, l *hostLog) bool {
+func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 	run := remoteRunFile(cfg.AutofsPath, t.Version)
 	unknown := false // 설치 결과를 모르면 아직 쓰는 중일 수 있어 .run 을 지우지 않는다
 	if t.Method == methodScp {
@@ -247,6 +247,15 @@ func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 			}
 		}()
 	}
+	// 설치에 실패하면 보낸 FM rpm 을 지운다(성공하면 FM 설치 뒤에 지운다).
+	defer func() {
+		if !ok && !unknown {
+			cleanFM(cfg, t, l)
+		}
+	}()
+	if !prepareFM(cfg, t, l) {
+		return false
+	}
 	// 멈춘 서비스는 설치가 끝나면 다시 켠다. 원격 작업이 아직 돌고 있을 수 있으면 켜지 않는다.
 	touched := false
 	defer func() {
@@ -262,6 +271,12 @@ func installDriver(cfg *Config, t *Target, l *hostLog) bool {
 	if t.KillJobs {
 		touched = true
 		if rc := killJobs(cfg, t, l, 0); rc != 0 {
+			unknown = rc < 0
+			return false
+		}
+	}
+	if t.RemoveRpm {
+		if rc := removeRpm(cfg, t, l); rc != 0 {
 			unknown = rc < 0
 			return false
 		}
@@ -346,9 +361,13 @@ func installHost(cfg *Config, t *Target) {
 	if t.NewDriver != t.Version {
 		t.Fail = "version mismatch(" + dash(t.NewDriver) + ")"
 		l.say("fail: 설치 후 nvidia-smi 버전이 %s 입니다 (요청 %s)", dash(t.NewDriver), t.Version)
+		cleanFM(cfg, t, l)
 		return
 	}
 	l.say("드라이버 %s 설치 완료 (CUDA %s)", t.NewDriver, dash(t.NewCUDA))
+	if !installFM(cfg, t, l) {
+		return
+	}
 	if cfg.SkipDcgm {
 		keepDCGM(cfg, t, l)
 	} else {

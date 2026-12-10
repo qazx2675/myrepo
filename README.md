@@ -9,7 +9,8 @@ autofs 가 마운트되는 서버와 안 되는 서버가 **같은 결과**(같�
 > ⚠️ **주의사항**
 > - **실제로 작업 가능한 장비**(서비스 중지·드레인 완료)에만 실행하세요. 시작할 때 빨간 경고와 함께 `y` 확인을 받습니다.
 > - **재부팅하지 않습니다.** 모듈 교체만으로 `nvidia-smi` 가 새 버전을 보고해야 하며, 안 되면 사용자가 직접 재부팅해야 합니다.
-> - **fabricmanager**(NVSwitch 장비)는 자동 설치하지 않습니다. 드라이버와 버전을 맞춰야 한다는 경고만 표시합니다.
+> - **rpm 으로 설치된 드라이버**가 있는 서버는 `y` 를 받으면 rpm 을 삭제하고 `.run` 으로 설치합니다. **삭제한 뒤 설치에 실패하면 그 서버는 드라이버가 없는 상태가 됩니다.** (10절)
+> - **fabricmanager**(NVSwitch 장비 또는 기존에 fabricmanager 가 있던 서버)는 드라이버 설치 뒤 같은 버전을 설치합니다. rpm 파일을 미리 넣어 두어야 하며, 620 계열부터는 직접 설치해야 합니다. (11절)
 > - 모듈을 못 내리면 원인(점유 프로세스·모듈, 설치 로그의 ERROR)을 화면과 로그에 남기고 fail 로 처리합니다. D 상태 프로세스는 종료할 수 없어 재부팅해야 합니다.
 > - **GPU 를 쓰는 프로세스(job)** 는 목록을 보여 주고 `y` 로 답한 경우에만 강제 종료합니다. 설치 직전에 다시 찾아 종료하므로 그 사이 새로 시작한 job 도 포함됩니다. 프로세스를 되살리는 서비스·컨테이너도 멈추며(그 안의 다른 작업도 끊김), 설치가 끝나면 다시 켭니다. systemd 밖에서 띄운 `nv-hostengine`·`nvidia-persistenced`·`nv-fabricmanager` 는 job 이 아니라서 묻지 않고 종료하며 다시 켜지 않습니다.
 > - 도구는 참고용 보조 수단입니다. 작업 후 서버 몇 대에 직접 접속해 `nvidia-smi`, `systemctl status nvidia-dcgm` 을 확인하세요.
@@ -63,6 +64,7 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 ```
 
 - 버전은 **드라이버 버전 문자열**이고 `<autofs경로>/NVIDIA-Linux-x86_64-<버전>.run` 파일에 연결됩니다.
+- NVSwitch/fabricmanager 서버가 있으면 `nvidia-fabricmanager-<버전>-1.el8|el9.x86_64.rpm` 도 같은 디렉토리에 둡니다(11절).
 - 버전 없는 줄이 있으면 디렉토리의 `.run` 목록을 번호로 보여 주고 **한 번만** 묻습니다.
 - list 에 적힌 버전의 .run 파일이 없으면 시작 전에 오류를 내고 멈춥니다.
 - `#` 뒤는 주석입니다. 예시는 [list.example](list.example).
@@ -114,11 +116,14 @@ AUTOFS_PATH 와 인자가 모두 비어 있으면 사용법을 출력하고 종�
 
 1. **시작 경고(빨간색)**: 대상과 호스트별 요청 버전을 보여 주고 `y` 를 받아야 진행합니다.
 2. **현황 수집**: gossh 1회로 hostname, 현재 드라이버·CUDA 버전, 마운트 여부, 사전점검 항목을 모읍니다.
-3. **재설치 확인**: 이미 드라이버가 있는 서버를 `hostname 현재버전 → 요청버전` 으로 보여 주고(같은 버전은 노란색으로 위에, 버전이 바뀌는 서버는 아래에) `a`(전체) / `s`(골라서) / `n`(건너뛰기)를 고릅니다.
+3. **재설치 확인**: 요청 버전과 같은 드라이버가 **rpm 으로** 설치된 서버는 항상 건너뜁니다(목록에 넣지 않음). 그 밖에 이미 드라이버가 있는 서버를 `hostname 현재버전 → 요청버전` 으로 보여 주고(같은 버전은 노란색으로 위에, 버전이 바뀌는 서버는 아래에) `a`(전체) / `s`(골라서) / `n`(건너뛰기)를 고릅니다.
    현재 버전과 요청 버전이 같으면 기본으로 건너뜁니다. 단, 같은 버전인데 DCGM 이 비정상이면 드라이버는 건너뛰고 DCGM 만 다시 맞춥니다.
    **보안 확인**(취약 버전이 있을 때만): 빨간 경고와 `y/n` 을 한 번 묻습니다. `n` 이면 전체 작업을 취소합니다. 자세한 내용은 9절 참고.
-4. **사전점검**: `lspci` 에 NVIDIA 가 없으면 건너뜀 / kernel-devel(현재 커널)·gcc 없으면 fail / nouveau 가 로드돼 있으면 `rmmod` 후 진행(실패하면 fail) / fabricmanager 있으면 경고.
-5. **드라이버 설치**: `.run -s`. 실패하면 `nvidia-dcgm`, `nvidia-persistenced`, `nvidia-fabricmanager` 를 중지하고(nvidia-drm 콘솔도 잠시 떼고, 의존하는 모듈부터) `rmmod` 한 뒤 **1회 재시도**합니다. 그래도 실패하면 점유 프로세스와 `/var/log/nvidia-installer.log` 끝부분을 남기고 fail.
+   **Fabric Manager 안내**(해당 서버가 있을 때만): rpm 파일이 없거나 620 계열 이상이라 설치할 수 없는 서버를 알려 줍니다(질문 없음, 11절).
+   **rpm 삭제 확인**(rpm 드라이버 서버가 있을 때만): 서버별 삭제할 패키지를 보여 주고 `y/n` 을 한 번 묻습니다. 그다음에 GPU job 종료와 DCGM 삭제를 묻습니다(10절).
+4. **사전점검**: `lspci` 에 NVIDIA 가 없으면 건너뜀 / kernel-devel(현재 커널)·gcc 없으면 fail / nouveau 가 로드돼 있으면 `rmmod` 후 진행(실패하면 fail) / NVSwitch·fabricmanager 서버면 드라이버 뒤에 fabricmanager 를 설치한다고 알림.
+5. **드라이버 설치**: `.run -s`. rpm 삭제를 승인한 서버는 파일 준비와 GPU job 종료 뒤, 실행 직전에 rpm 을 삭제합니다. 실패하면 `nvidia-dcgm`, `nvidia-persistenced`, `nvidia-fabricmanager` 를 중지하고(nvidia-drm 콘솔도 잠시 떼고, 의존하는 모듈부터) `rmmod` 한 뒤 **1회 재시도**합니다. 그래도 실패하면 점유 프로세스와 `/var/log/nvidia-installer.log` 끝부분을 남기고 fail.
+   **Fabric Manager**: 대상 서버는 드라이버 설치·확인 뒤 설치합니다. 실패하면 그 서버는 `fm install failed` 이고 DCGM·rc.local 은 진행하지 않습니다.
 6. **CUDA 판정**: 설치 후 `nvidia-smi` 의 `CUDA Version` major 가 12 또는 13 이면 DCGM 으로 갑니다. 그 밖이면 **DCGM 을 건너뛰고 경고**(드라이버는 성공).
 7. **DCGM 설치**와 8. **서비스 기동·판정**은 아래 6~7절을 봅니다.
 9. **rc.local 실행**: 드라이버·DCGM 까지 성공한 서버에서만 `/etc/rc.local` 을 실행합니다. 파일이 없으면 건너뛰고, 실행 권한이 없으면 `bash /etc/rc.local` 로 실행합니다(최대 10분).
@@ -204,3 +209,100 @@ list 에 버전이 적힌 줄은 메뉴를 거치지 않으므로 표시가 없�
 ### RHEL7 서버
 
 RHEL7 서버는 조치 버전을 설치할 수 없습니다. 실행 중 RHEL8 이상으로 업그레이드해야 한다는 안내만 보여 주며, 설치는 막지 않고 그대로 시도합니다.
+
+```
+[안내] RHEL7 서버 2대 (gpu07 gpu08): 조치 버전(580 이상)은 RHEL7 에 설치할 수 없습니다.
+       RHEL8 이상으로 업그레이드해야 합니다.
+```
+
+## 10. rpm 으로 설치된 드라이버 삭제
+
+예전에 rpm 으로 드라이버를 설치한 서버에는 `nvidia-uninstall` 명령이 없습니다. 이런 서버는 rpm 을 삭제한 뒤 `.run` 으로 설치합니다.
+
+> ⚠️ **삭제한 뒤 `.run` 설치가 실패하면 그 서버는 드라이버가 없는 상태가 됩니다.** 실제 rpm 설치 서버의 패키지 구성으로는 아직 확인하지 못했으므로 한 대로 먼저 시험하세요.
+
+### 확인 화면
+
+드라이버를 설치할 GPU 서버 중 드라이버 본체 rpm(`nvidia-driver`, `kmod-nvidia*`, `dkms-nvidia*`, `akmod-nvidia*`, `nvidia-kmod*`, `xorg-x11-drv-nvidia*`, `cuda-drivers`, `nvidia-open*` 등)이 있는 서버를 보여 주고 한 번 묻습니다.
+
+```
+rpm 으로 드라이버가 설치된 서버입니다. .run 설치 직전에 아래 rpm 을 삭제합니다:
+  gpu08
+    kmod-nvidia-latest-dkms nvidia-driver nvidia-driver-libs nvidia-fabricmanager
+    [안내] fabricmanager 도 삭제합니다 (nvidia-fabricmanager). 삭제 전 목록은 대상 서버의 /var/lib/gpu_install/fabricmanager_removed 에 남깁니다
+    [경고] CUDA toolkit rpm 은 남깁니다 (cuda-toolkit-12-4). 드라이버 rpm 에 의존하면 드라이버 패키지만 --nodeps 로 삭제합니다
+드라이버 rpm 에 의존하는 NVIDIA 드라이버 패키지도 함께 삭제합니다. container toolkit, DCGM, CUDA toolkit 은 삭제하지 않습니다.
+삭제한 뒤 .run 설치가 실패하면 그 서버는 드라이버가 없는 상태가 됩니다.
+y 가 아니면 위 서버는 삭제도 설치도 하지 않습니다.
+위 1대의 rpm 드라이버를 삭제하고 설치할까요? (y/n):
+```
+
+`y` 가 아니면 그 서버들만 `rpm driver(not removed)` 로 fail 하고 나머지 서버는 설치합니다. `fail_list.retry` 로 다시 실행하면 다시 묻습니다.
+
+### 삭제하는 것과 남기는 것
+
+| 삭제 | 남김 |
+|---|---|
+| 드라이버 본체, `nvidia-driver-*`, `libnvidia-*`, `nvidia-modprobe`, `nvidia-persistenced`, `nvidia-settings`, `nvidia-xconfig`, `nvidia-libXNVCtrl*`, `xorg-x11-nvidia`, `nvidia-kmod-common` | `nvidia-container*`, `libnvidia-container*`, `nvidia-docker*` |
+| fabricmanager(`nvidia-fabricmanager*`, `nvidia-fabric-manager*`, `cuda-drivers-fabricmanager*`) | `datacenter-gpu-manager*` (DCGM) |
+| 드라이버 rpm 에 의존하는 NVIDIA 드라이버 패키지, `/usr/lib/nvidia/alternate-install-*` 파일 | CUDA toolkit(`cuda`, `cuda-<숫자>*`, `cuda-toolkit*`, `cuda-nvcc*`, `cuda-libraries*`, `cuda-devel*`, `cuda-runtime*`) |
+
+- CUDA toolkit 등 남길 패키지가 드라이버 rpm 에 의존하면 의존 패키지는 지우지 않고 드라이버 패키지만 `--nodeps` 로 삭제합니다.
+- `rpm -e` → `--nodeps` → `--nodeps --noscripts` 순서로 시도합니다. 드라이버 본체 패키지가 남으면 `rpm remove failed` 로 fail 하고 설치하지 않습니다. 삭제 결과를 받지 못하면 `rpm remove result unknown` 입니다.
+- 파일 전송까지 성공한 뒤에 삭제합니다.
+
+### 같은 버전이 rpm 으로 설치된 서버
+
+요청 버전과 같은 드라이버가 rpm 으로 설치돼 있으면 항상 건너뛰고 rpm 도 삭제하지 않습니다. DCGM 복구도 하지 않습니다.
+
+```
+같은 버전이 rpm 으로 설치된 서버 1대는 건너뜁니다 (gpu09)
+```
+
+결과 표에는 `skip: 같은 버전 rpm 설치됨` 으로 표시합니다.
+
+## 11. Fabric Manager 설치
+
+### 대상
+
+NVSwitch 장비이거나, 기존에 fabricmanager 가 있던 서버(이전 실행에서 rpm 을 삭제한 기록이 있는 서버 포함)입니다. 현황 표의 비고에 `fabricmanager 설치 대상` 이 표시됩니다.
+
+### 파일 준비
+
+`.run` 파일과 같은 디렉토리에 드라이버와 같은 버전의 rpm 을 둡니다.
+
+```
+nvidia-fabricmanager-<드라이버버전>-1.el8.x86_64.rpm    # RHEL8 / Rocky 8
+nvidia-fabricmanager-<드라이버버전>-1.el9.x86_64.rpm    # RHEL9 / Rocky 9
+```
+
+`-1` 은 릴리스 번호라 다를 수 있습니다(여러 개면 가장 높은 것). 인터넷이 되는 PC 에서 받아 반입합니다.
+
+- RHEL8: https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/
+- RHEL9: https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/
+
+scp 방식 서버(mount 방식이라도 파일을 읽지 못하는 서버 포함)에는 goscp 로 보내 설치한 뒤 지웁니다.
+
+### 동작과 결과
+
+드라이버 설치·확인 뒤 `rpm -Uvh`(버전 낮추기 허용)로 설치하고, `nvidia-fabricmanager` 를 enable·restart 해 active 를 확인합니다. 이름이 다른 이전 FM 패키지는 먼저 삭제합니다.
+
+| 결과 표의 결과 칸 | 뜻 |
+|---|---|
+| `ok (FM 설치)` | 설치하고 서비스가 active |
+| `ok (FM 설치(NVSwitch 없음, 서비스 안 켬))` | 패키지만 설치 |
+| `ok (FM 필요: nvidia-fabricmanager-580.196.11-1.el8.x86_64.rpm)` | 파일이 없어 드라이버만 설치 |
+| `fail: fm install failed` | 드라이버는 설치됐고 FM 설치 실패. 이력에는 `성공(이후 단계 실패: fm install failed)` |
+
+설치할 수 없는 서버는 설치 전에 미리 알려 줍니다.
+
+```
+[안내] Fabric Manager 를 설치할 수 없는 서버가 있습니다. 드라이버는 설치합니다. 필요한 rpm 은 /autofs/nvidia 에 넣으면 됩니다(-1 은 릴리스 번호라 다를 수 있음):
+  FM 필요: nvidia-fabricmanager-580.196.11-1.el8.x86_64.rpm (gpu08)
+```
+
+**620 계열부터는** fabricmanager 버전 번호가 드라이버와 달라 자동 설치하지 않습니다. 맞는 버전을 직접 설치하세요.
+
+### FM 만 다시 설치하려면
+
+rpm 파일을 디렉토리에 넣고 다시 실행한 뒤, 재설치 질문에서 `s` 를 누르고 그 서버 번호를 고릅니다(같은 버전은 `a` 로는 건너뜁니다). 드라이버를 다시 설치한 뒤 FM 을 설치합니다.

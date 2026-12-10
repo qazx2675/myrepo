@@ -64,6 +64,7 @@ func run(args []string) error {
 	ts := BuildTargets(entries, sts)
 	PrintStatus(os.Stdout, ts)
 	PrintComputeModes(os.Stdout, ts)
+	SkipSameRpm(os.Stdout, ts)
 	if err := AskReinstall(in, os.Stdout, ts); err != nil {
 		return err
 	}
@@ -71,6 +72,8 @@ func run(args []string) error {
 		fmt.Println("취소했습니다.")
 		return nil
 	}
+	PrintFM(os.Stdout, cfg.AutofsPath, ts)
+	ConfirmRpm(in, os.Stdout, ts)
 	if err := AskKillJobs(in, os.Stdout, ts); err != nil {
 		return err
 	}
@@ -84,6 +87,11 @@ func run(args []string) error {
 	if needGoscp(ts) {
 		if cfg.Goscp, err = findGoscp(cfg); err != nil {
 			return fmt.Errorf("scp 방식 서버에 필요한 goscp 를 찾을 수 없습니다 (gpu_install_os8 과 같은 폴더에 두거나 gpu_install.sh 의 GOSCP 를 채우세요): %w", err)
+		}
+	} else if anyFM(ts) {
+		// mount 방식 서버가 FM rpm 을 읽지 못하면 goscp 로 보낸다. 없어도 여기서는 멈추지 않는다.
+		if p, err := findGoscp(cfg); err == nil {
+			cfg.Goscp = p
 		}
 	}
 	cfg.LogDir = filepath.Join("logs", time.Now().Format("20060102_150405"))
