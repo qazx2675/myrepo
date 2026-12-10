@@ -418,6 +418,20 @@
   }
 
   // ───────────────────────── 복사(클론) ─────────────────────────
+  // 스크롤 영역 처리: 'keep'(원래 높이·스크롤 유지) / 'expand'(펼침) / null(스크롤 영역 아님)
+  // 상세 창 대부분을 차지하거나 안에 또 스크롤 영역이 있는 큰 영역(본문)은 펼치고, 코멘트 목록 같은 작은 영역은 유지한다.
+  const isScroller = (el, cs) => /(auto|scroll|hidden)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 2;
+  function scrollMode(el, rootArea) {
+    const cs = cssOf(el);
+    if (!isScroller(el, cs)) return null;
+    if (!/(auto|scroll)/.test(cs.overflowY) || area(el) >= rootArea * 0.5) return 'expand';
+    for (const x of el.querySelectorAll('*')) if (/(auto|scroll)/.test(cssOf(x).overflowY) && x.scrollHeight > x.clientHeight + 2) return 'expand';
+    return 'keep';
+  }
+  // 유지한 스크롤 영역의 스크롤 위치를 원래대로(붙인 뒤에 호출)
+  function restoreScroll(root) {
+    for (const el of root.querySelectorAll('[data-isv-st]')) el.scrollTop = Number(el.dataset.isvSt) || 0;
+  }
   function expandClone(src, clone) {
     const S = [src, ...src.querySelectorAll('*')];
     const C = [clone, ...clone.querySelectorAll('*')];
@@ -427,11 +441,19 @@
       if (!c || !s) continue;
       if (c.tagName === 'SCRIPT') { c.remove(); continue; }
       const cs = cssOf(s);
-      // 스크롤 영역(코멘트 목록 등)은 펼친다
-      if ((/(auto|scroll|hidden)/.test(cs.overflowY) || /(auto|scroll|hidden)/.test(cs.overflow)) && s.scrollHeight > s.clientHeight + 2) {
+      const sm = i > 0 ? scrollMode(s, rootArea) : (isScroller(s, cs) ? 'expand' : null);
+      if (sm === 'expand') {
         c.style.setProperty('max-height', 'none', 'important');
         c.style.setProperty('height', 'auto', 'important');
         c.style.setProperty('overflow', 'visible', 'important');
+      } else if (sm === 'keep') {
+        // 바깥이 펼쳐져도 높이가 바뀌지 않도록 원래 크기를 고정
+        const h = Math.round(s.getBoundingClientRect().height);
+        c.style.setProperty('box-sizing', 'border-box', 'important');
+        c.style.setProperty('height', h + 'px', 'important');
+        c.style.setProperty('max-height', h + 'px', 'important');
+        c.style.setProperty('overflow-y', 'auto', 'important');
+        if (s.scrollTop) c.setAttribute('data-isv-st', Math.round(s.scrollTop));
       }
       if (i > 0 && (cs.position === 'fixed' || (cs.position === 'absolute' && area(s) > rootArea * 0.3))) {
         c.style.setProperty('position', 'relative', 'important');
@@ -483,6 +505,7 @@
         c.addEventListener('load', () => {
           try {
             const cd = c.contentDocument;
+            restoreScroll(cd);
             // 복사된 프레임 안을 클릭한 뒤에도 j/k/Esc 가 동작하도록
             cd.addEventListener('keydown', (ev) => viewer.onKey(ev));
             if (viewer.lastQ) viewer.scheduleSearch(true);
@@ -918,6 +941,13 @@
       const m = findModal(document, cfg);
       L.push('            지금 열려 있음: ' + (m ? '예 (' + modalSig(m).slice(0, 50) + '…)' : '아니오'));
       L.push('            상세 창 안 iframe: ' + (m ? m.querySelectorAll('iframe').length + '개' : '-'));
+      if (m) {
+        const ra = Math.max(1, area(m));
+        const sc = [...m.querySelectorAll('*')].map((x) => [x, scrollMode(x, ra)]).filter(([, md]) => md).slice(0, 10);
+        L.push('            스크롤 영역: ' + (sc.length ? '' : '없음'));
+        sc.forEach(([x, md]) => L.push('              ' + x.tagName.toLowerCase() + (x.id ? '#' + x.id : '') + (typeof x.className === 'string' && x.className.trim() ? '.' + x.className.trim().replace(/\s+/g, '.') : '') +
+          ' ' + Math.round(x.getBoundingClientRect().width) + 'x' + x.clientHeight + ' (내용 ' + x.scrollHeight + ') → ' + (md === 'keep' ? '스크롤 유지' : '펼침')));
+      }
       const c = cfg.close || {};
       L.push('  [닫기] 방식: ' + (c.type === 'el' ? '버튼 클릭 "' + (c.text || '') + '" (' + (c.rel ? '창 기준 경로' : c.sel) + ')' : c.type === 'esc' ? 'Esc 키' : '자동 추측'));
       const nx = cfg.next;
@@ -1244,6 +1274,7 @@
       const h = this.hits[this.hitIdx];
       if (!h) return;
       this.markHit();
+      try { const pe = h.r.startContainer.parentElement; if (pe) pe.scrollIntoView({ block: 'center' }); } catch (e) { /* 무시 */ }
       let top = h.r.getBoundingClientRect().top;
       if (h.frame) top += h.frame.getBoundingClientRect().top;
       const m = this.main.getBoundingClientRect();
@@ -1442,6 +1473,7 @@
       sec.append(head, body);
       sec._title = title;
       this.listAll.appendChild(sec);
+      if (body.shadowRoot) restoreScroll(body.shadowRoot);
       this.io.observe(sec);
       const a = document.createElement('a');
       a.dataset.n = n;

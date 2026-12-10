@@ -64,6 +64,10 @@
   const mode = P.get('mode') || 'div';
   const PER = mode === 'grid' ? 12 : 7, TOTAL = 19;
   document.getElementById('q').textContent = P.get('q') || '(전체)';
+  // wrap=1: 상세 창 본문 전체를 감싸는 영역이 따로 스크롤됨(그 안에 코멘트 스크롤 영역이 또 있음)
+  if (P.get('wrap')) document.head.insertAdjacentHTML('beforeend', '<style>.layer-pop .pop-body{max-height:260px;overflow-y:auto}</style>');
+  // 나중에 달린 코멘트 흉내: window.mockExtra[번호] = '내용' 이면 그 건 상세 창에 코멘트가 하나 더 붙음
+  window.mockExtra = {};
   document.getElementById('mode').textContent = mode;
 
   function inc(id) {
@@ -127,6 +131,7 @@
     const d = inc(id);
     let c = '';
     for (let i = 1; i <= 8; i++) c += '<div class="cmt"><span class="who">담당자' + i + '</span> : 인시던트 ' + id + ' 코멘트 ' + i + ' - 조치 내용 기록</div>';
+    if (window.mockExtra[id]) c += '<div class="cmt"><span class="who">추가</span> : ' + window.mockExtra[id] + '</div>';
     return '<table class="info-tbl"><tr><th>번호</th><td>REQ-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
       '<div class="desc">현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')</div>' +
       '<div class="cmt-area">' + c + '</div>';
