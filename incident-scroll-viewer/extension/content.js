@@ -18,7 +18,32 @@
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
   const LOADING_TEXT = /(로딩|loading|불러오는\s*중|조회\s*중|잠시만|please wait)/i;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 뷰어가 따로 창으로 열리면 그 창의 타이머도 함께 쓴다: 원래 창이 뷰어 창에 가려지면 크롬이 원래 창의 타이머를 느리게 돌리기 때문.
+  // (뷰어 창이 닫혀 그 타이머가 안 오더라도 원래 창 타이머로 끝나도록 둘 다 건다)
+  let timerWin = window;
+  const sleep = (ms) => new Promise((r) => {
+    setTimeout(r, ms);
+    if (timerWin !== window) { try { if (!timerWin.closed) timerWin.setTimeout(r, ms); } catch (e) { /* 무시 */ } }
+  });
+  const VIEW_WIN = 'isv-viewer-win';
+  // 이름으로 뷰어 창을 찾는다(새 창은 [이어보기 시작]을 누른 직후에만 열 수 있으므로 패널이 먼저 열어 둔다).
+  // 같은 출처라서 내용을 쓸 수 있을 때만 쓰고, 막혔거나 다른 출처면 null(현재 페이지 위에 표시).
+  function openViewerWin() {
+    let w = null;
+    try { w = window.open('', VIEW_WIN, 'popup=yes,width=1280,height=900'); } catch (e) { return null; }
+    if (!w) return null;
+    try {
+      const vd = w.document;
+      vd.open();
+      // 원래 페이지와 같은 문서 모드(표준/호환)로 만들어 복사본 모양이 같게
+      vd.write((document.compatMode === 'BackCompat' ? '' : '<!DOCTYPE html>') + '<html><head><meta charset="utf-8"><title>인시던트 이어보기</title></head><body style="margin:0"></body></html>');
+      vd.close();
+      return w;
+    } catch (e) {
+      try { w.close(); } catch (e2) { /* 무시 */ }
+      return null;
+    }
+  }
 
   // ───────────────────────── 저장소 ─────────────────────────
   async function loadStore() {
@@ -1060,13 +1085,17 @@
       this.start(cfg);
     },
     build() {
-      if (!document.getElementById('isv-style')) {
-        const st = document.createElement('style');
+      const w = this.useWin ? openViewerWin() : null;
+      this.vw = w || window;
+      const vd = this.vd = this.vw.document;
+      timerWin = this.vw;
+      if (!vd.getElementById('isv-style')) {
+        const st = vd.createElement('style');
         st.id = 'isv-style';
         st.textContent = VIEW_CSS;
-        (document.head || document.documentElement).appendChild(st);
+        (vd.head || vd.documentElement).appendChild(st);
       }
-      const d = document.createElement('dialog');
+      const d = vd.createElement('dialog');
       d.id = 'isv-viewer';
       d.setAttribute('data-isv-ui', '1');
       d.innerHTML = '<div class="isv-toc"><div class="isv-toc-h">목차 <span class="isv-cnt">0</span>건<span class="isv-fh"></span></div><div class="isv-toc-list"></div><div class="isv-toc-list isv-ftoc" style="display:none"></div></div>' +
@@ -1084,7 +1113,13 @@
         '<div class="isv-fc"><div><button class="isv-btn isv-fapply">필터 적용</button> <button class="isv-btn isv-fclear">필터 해제</button></div><div class="isv-fst"></div></div></div></div>' +
         '<div class="isv-list"></div><div class="isv-list isv-flist" style="display:none"></div><div class="isv-sent"></div></div>';
       // body 밖(html 끝)에 붙인다: 페이지 스크립트가 getElementById 로 우리 복사본을 잡지 않게
-      document.documentElement.appendChild(d);
+      vd.documentElement.appendChild(d);
+      clearInterval(this.winPoll);
+      if (w) {
+        // 뷰어 창을 사용자가 닫으면 불러오기도 멈춘다
+        this.winPoll = setInterval(() => { if (w.closed) this.close(); }, 1000);
+        try { w.focus(); } catch (e) { /* 무시 */ }
+      }
       this.d = d;
       this.toc = this.tocAll = d.querySelector('.isv-toc-list');
       this.list = this.listAll = d.querySelector('.isv-list');
@@ -1147,10 +1182,10 @@
       d.addEventListener('keydown', (e) => this.onKey(e));
       d.showModal();
       this.main.focus();
-      this.io = new IntersectionObserver((ents) => {
+      this.io = new this.vw.IntersectionObserver((ents) => {
         for (const en of ents) if (en.isIntersecting) this.markCur(en.target);
       }, { root: this.main, rootMargin: '0px 0px -70% 0px' });
-      this.sio = new IntersectionObserver((ents) => {
+      this.sio = new this.vw.IntersectionObserver((ents) => {
         if (ents.some((en) => en.isIntersecting)) this.loadNext();
       }, { root: this.main, rootMargin: '0px 0px 400px 0px' });
     },
@@ -1164,7 +1199,10 @@
       else if (e.key === 's') { e.preventDefault(); this.togglePause(); }
       else if (e.key === 'Escape' && e.target.ownerDocument !== document) { e.preventDefault(); this.close(); }
     },
-    setProg(t) { if (this.prog) this.prog.textContent = t; },
+    setProg(t) {
+      if (this.prog) this.prog.textContent = t;
+      if (this.vw && this.vw !== window) { try { this.vd.title = '인시던트 이어보기 (' + (this.count || 0) + '건) ' + t.slice(0, 40); } catch (e) { /* 무시 */ } }
+    },
     // 일시정지: 건과 건 사이에서만 멈춘다(상세 창이 열린 채로 멈추지 않음)
     togglePause() {
       if (!this.state || this.state.stopped || !this.d) return;
@@ -1195,15 +1233,15 @@
       this.sTimer = setTimeout(() => this.runSearch(keep), keep ? 400 : 250);
     },
     textRoots(sec) {
-      const out = [{ root: sec.querySelector('.isv-head'), win: window }];
+      const out = [{ root: sec.querySelector('.isv-head'), win: this.vw }];
       const b = sec.querySelector('.isv-body');
       const sr = b && b.shadowRoot;
       if (sr) {
-        out.push({ root: sr, win: window });
+        out.push({ root: sr, win: this.vw });
         for (const f of sr.querySelectorAll('iframe')) {
           try { const fd = f.contentDocument; if (fd && fd.body) out.push({ root: fd.body, win: fd.defaultView, frame: f }); } catch (e) { /* 다른 출처 */ }
         }
-      } else if (b) out.push({ root: b, win: window });
+      } else if (b) out.push({ root: b, win: this.vw });
       return out;
     },
     clearHl(name) {
@@ -1260,7 +1298,7 @@
       for (const [w, rs] of per) {
         try { w.CSS.highlights.set('isv-hit', new w.Highlight(...rs)); this.hlWins.add(w); } catch (e) { /* 하이라이트 미지원 */ }
       }
-      this.hlWins.add(window);
+      this.hlWins.add(this.vw);
       if (!keepPos || this.hitIdx < 0) this.hitIdx = this.hits.length ? 0 : -1;
       else if (this.hitIdx >= this.hits.length) this.hitIdx = this.hits.length - 1;
       this.matched = matched;
@@ -1631,6 +1669,7 @@
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
       this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null;
+      this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
       const so = (await loadStore()).opts;
       this.refreshMin = Number(so.refreshMin) || 0; // 기본 끔
@@ -1858,6 +1897,9 @@
       clearTimeout(this.sTimer);
       try { this.io && this.io.disconnect(); this.sio && this.sio.disconnect(); } catch (e) { /* 무시 */ }
       if (this.d) { try { this.d.close(); } catch (e) { /* 무시 */ } this.d.remove(); }
+      clearInterval(this.winPoll);
+      if (this.vw && this.vw !== window) { try { this.vw.close(); } catch (e) { /* 무시 */ } }
+      timerWin = window;
       this.d = null; this.frame = null;
       if (IS_TOP) panel.show();
     },
@@ -1930,6 +1972,7 @@
             <button class="x cancel">학습 취소</button>
           </div>
           <div class="opt">건당 최대 대기 <input type="number" min="2" max="60" class="to" value="6"> 초</div>
+          <div class="opt"><label><input type="checkbox" class="vwin" checked> 뷰어를 새 창으로 열기</label></div>
           <div class="opt"><label><input type="checkbox" class="sk"> 본 건 건너뛰기(REQ 번호 기준)</label> <button class="x sclr">본 건 기록 지우기</button></div>
           <textarea class="dg" readonly></textarea>
         </div>
@@ -1957,7 +2000,11 @@
         hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up);
       });
       window.addEventListener('resize', () => this.place());
-      $('.go').onclick = () => { this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' }); };
+      $('.go').onclick = () => {
+        // 새 창은 클릭 직후에만 열 수 있으므로 여기서 먼저 열어 둔다(목록이 프레임 안에 있어도 그 프레임이 이름으로 찾아 씀)
+        if ($('.vwin').checked) { try { window.open('', VIEW_WIN, 'popup=yes,width=1280,height=900'); } catch (e) { /* 무시 */ } }
+        this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' });
+      };
       const modeOf = () => (root.querySelector('input[name=lm]:checked') || {}).value || 'click';
       root.querySelectorAll('input[name=lm]').forEach((r) => { r.onchange = () => broadcast({ cmd: 'set-opts', opts: { learnMode: modeOf() } }); });
       $('.learn').onclick = () => {
@@ -1990,11 +2037,13 @@
       loadStore().then((s) => {
         to.value = Number(s.opts.timeoutSec) || 6;
         sk.checked = s.opts.skipSeen === true;
+        $('.vwin').checked = s.opts.viewWin !== false;
         if (s.opts.panelPos) this.place(s.opts.panelPos.right, s.opts.panelPos.bottom);
         const r = root.querySelector('input[name=lm][value="' + (s.opts.learnMode === 'paste' ? 'paste' : 'click') + '"]');
         if (r) r.checked = true;
       });
       const sk = $('.sk');
+      $('.vwin').onchange = () => broadcast({ cmd: 'set-opts', opts: { viewWin: $('.vwin').checked } });
       sk.onchange = () => broadcast({ cmd: 'set-opts', opts: { skipSeen: sk.checked } });
       $('.sclr').onclick = () => { if (confirm('본 건 기록을 모두 지울까요? 다음 이어보기에서 모든 건을 다시 불러옵니다.')) broadcast({ cmd: 'clear-seen' }); };
       to.onchange = () => broadcast({ cmd: 'set-opts', opts: { timeoutSec: Math.max(2, Math.min(60, Number(to.value) || 6)) } });
