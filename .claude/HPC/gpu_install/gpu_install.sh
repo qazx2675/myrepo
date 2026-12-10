@@ -8,6 +8,10 @@ AUTOFS_PATH=""   # GPU 설치파일(.run)이 있는 autofs 디렉토리 (인자�
 MOUNT_USER=""    # 마운트 판정용 계정: 대상 서버에서 /user/${MOUNT_USER} 가 붙는지 확인 (비우면 전부 scp)
 GOSSH=""         # gossh 경로 (비우면 PATH 에서 찾음)
 GOSCP=""         # goscp 경로 (비우면 이 스크립트와 같은 폴더, 없으면 PATH 에서 찾음)
+# NVIDIA 보안 공지의 "Updated Version" (Linux, Tesla). 새 공지가 나오면 여기만 고친다. (비우면 판정하지 않음)
+# 2026-12 공지: https://github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md
+SECURITY_FIXED="580.196.11 595.112.13 620.70.10"
+SECURITY_NOTE="2026-12 NVIDIA 보안 공지 (CVE-2026-65152)"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$DIR/gpu_install_os8"
@@ -95,6 +99,7 @@ ARGS+=("${OPTS[@]}" "-user" "$GI_USER" "-history" "$DIR/LOG/history.log")
 [ -n "$MOUNT_USER" ] && ARGS+=("-mount-user" "$MOUNT_USER")
 [ -n "$GOSSH" ] && ARGS+=("-gossh" "$GOSSH")
 [ -n "$GOSCP" ] && ARGS+=("-goscp" "$GOSCP")
+[ -n "$SECURITY_FIXED" ] && ARGS+=("-security-fixed" "$SECURITY_FIXED" "-security-note" "$SECURITY_NOTE")
 
 # fail_list, logs/ 는 실행한 곳(현재 디렉토리)에, 이력(LOG/history.log)은 이 스크립트와 같은 폴더에 생긴다. 종료코드는 Go 의 것을 그대로 쓴다.
 exec "$BIN" "${ARGS[@]}"

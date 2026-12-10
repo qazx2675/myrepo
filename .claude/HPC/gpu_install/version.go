@@ -62,12 +62,20 @@ func CheckRuns(dir string, es []Entry) error {
 	return nil
 }
 
-// AskVersion 은 버전 목록을 번호로 보여 주고 하나를 고르게 한다. 잘못 입력하면 다시 묻고
-// 입력이 끝나면(EOF) 오류를 돌려준다.
-func AskVersion(in *bufio.Reader, out io.Writer, vs []string) (string, error) {
+// AskVersion 은 버전 목록을 번호로 보여 주고 하나를 고르게 한다. sec 이 있으면 보안 판정을 옆에 붙인다.
+// 잘못 입력하면 다시 묻고 입력이 끝나면(EOF) 오류를 돌려준다.
+func AskVersion(in *bufio.Reader, out io.Writer, vs []string, sec *Security) (string, error) {
 	fmt.Fprintln(out, "버전이 없는 호스트에 적용할 드라이버를 고르세요:")
+	w := 0
+	for _, v := range vs {
+		w = max(w, len(v))
+	}
 	for i, v := range vs {
-		fmt.Fprintf(out, "  %d) %s\n", i+1, v)
+		if sec == nil {
+			fmt.Fprintf(out, "  %d) %s\n", i+1, v)
+		} else {
+			fmt.Fprintf(out, "  %d) %-*s   %s\n", i+1, w, v, sec.tag(v))
+		}
 	}
 	for {
 		fmt.Fprintf(out, "번호 (1-%d): ", len(vs))
@@ -87,7 +95,7 @@ func AskVersion(in *bufio.Reader, out io.Writer, vs []string) (string, error) {
 
 // ResolveVersions 는 버전 없는 줄이 있으면 한 번만 물어 전부에 적용하고, 마지막에 .run 존재를 검사한다.
 // es 를 직접 고쳐 채운다.
-func ResolveVersions(dir string, es []Entry, in *bufio.Reader, out io.Writer) error {
+func ResolveVersions(dir string, es []Entry, in *bufio.Reader, out io.Writer, sec *Security) error {
 	if err := CheckRuns(dir, es); err != nil {
 		return err
 	}
@@ -107,7 +115,7 @@ func ResolveVersions(dir string, es []Entry, in *bufio.Reader, out io.Writer) er
 	if len(vs) == 0 {
 		return fmt.Errorf("%s 에 %s<버전>%s 파일이 없습니다", dir, runPrefix, runSuffix)
 	}
-	v, err := AskVersion(in, out, vs)
+	v, err := AskVersion(in, out, vs, sec)
 	if err != nil {
 		return err
 	}

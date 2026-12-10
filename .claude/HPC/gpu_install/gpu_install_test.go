@@ -81,7 +81,7 @@ func TestResolveVersions(t *testing.T) {
 	// 버전 없는 줄 2개 → 한 번만 질문(잘못된 입력 1회 뒤 2번)
 	es := []Entry{{"a", ""}, {"b", "550.54.14"}, {"c", ""}}
 	var out bytes.Buffer
-	if err := ResolveVersions(d, es, bufio.NewReader(strings.NewReader("9\n2\n")), &out); err != nil {
+	if err := ResolveVersions(d, es, bufio.NewReader(strings.NewReader("9\n2\n")), &out, nil); err != nil {
 		t.Fatal(err)
 	}
 	if es[0].Version != "580.65.06" || es[2].Version != "580.65.06" || es[1].Version != "550.54.14" {
@@ -93,16 +93,16 @@ func TestResolveVersions(t *testing.T) {
 	// 모두 버전 있음 → 질문 없음
 	out.Reset()
 	es = []Entry{{"a", "550.54.14"}}
-	if err := ResolveVersions(d, es, bufio.NewReader(strings.NewReader("")), &out); err != nil || out.Len() != 0 {
+	if err := ResolveVersions(d, es, bufio.NewReader(strings.NewReader("")), &out, nil); err != nil || out.Len() != 0 {
 		t.Errorf("질문하면 안 됨: %v %q", err, out.String())
 	}
 	// 입력 끝 → 오류
 	es = []Entry{{"a", ""}}
-	if err := ResolveVersions(d, es, bufio.NewReader(strings.NewReader("")), &out); err == nil {
+	if err := ResolveVersions(d, es, bufio.NewReader(strings.NewReader("")), &out, nil); err == nil {
 		t.Error("EOF 오류 기대")
 	}
 	// .run 없는 버전 → 시작 전 오류
-	if err := ResolveVersions(d, []Entry{{"a", "1.2"}}, bufio.NewReader(strings.NewReader("")), &out); err == nil {
+	if err := ResolveVersions(d, []Entry{{"a", "1.2"}}, bufio.NewReader(strings.NewReader("")), &out, nil); err == nil {
 		t.Error("누락 오류 기대")
 	}
 }

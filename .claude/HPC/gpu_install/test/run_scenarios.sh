@@ -57,13 +57,14 @@ echo 'echo "1) gitest"' > "$UR/info_mn.sh"
 echo '[ "$1" = 1 ] && echo gitest' > "$UR/info.sh"
 
 # gpu_install.sh 를 맨 위 변수만 바꾼 사본으로 실행: run_gi <입력> <MOUNT_USER> [gpu_install 인자...]
+# SECURITY_FIXED 는 비운다: 시나리오의 드라이버 버전은 취약 판정이라 확인 질문이 끼어든다.
 # user 는 가짜 메뉴(test/out/user)에서 1번(gitest)을 고르고, 인자가 없으면 list 를 넘긴다.
 # list 는 $W/list, 결과는 $W/out.txt, 종료코드는 RC
 run_gi() {
     local input="$1" mu="$2"
     shift 2
     [ $# -eq 0 ] && set -- list
-    sed -e "s|^USER_ROUTE=\"\"|USER_ROUTE=\"$UR\"|" -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$mu\"|" \
+    sed -e "s|^SECURITY_FIXED=.*|SECURITY_FIXED=\"\"|" -e "s|^USER_ROUTE=\"\"|USER_ROUTE=\"$UR\"|" -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$mu\"|" \
         "$ROOT/gpu_install.sh" > "$ROOT/.gi_test.sh"
     (cd "$W" && printf "1\n$input" | bash "$ROOT/.gi_test.sh" "$@" > out.txt 2>&1)
     RC=$?
@@ -178,7 +179,7 @@ T7b() { # DCGM 설치(dnf) 중 Ctrl-C 두 번(3초 안) → 원격 trap 이 rhel
     reset_target
     t 'touch /var/lib/fakegpu/dcgm_slow'
     begin T7b "$TGT 550.163.01\n"
-    sed -e "s|^USER_ROUTE=\"\"|USER_ROUTE=\"$UR\"|" -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$MU\"|" \
+    sed -e "s|^SECURITY_FIXED=.*|SECURITY_FIXED=\"\"|" -e "s|^USER_ROUTE=\"\"|USER_ROUTE=\"$UR\"|" -e "s|^AUTOFS_PATH=\"\"|AUTOFS_PATH=\"$AP\"|" -e "s|^MOUNT_USER=\"\"|MOUNT_USER=\"$MU\"|" \
         "$ROOT/gpu_install.sh" > "$ROOT/.gi_test.sh"
     (cd "$W" && printf '1\ny\n' | setsid bash "$ROOT/.gi_test.sh" list > out.txt 2>&1) &
     local seen=0 i pg
