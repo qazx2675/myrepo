@@ -1443,19 +1443,25 @@
       let done = 0;
       for (let round = 0; round < 300; round++) {
         if (!this.open || this.state.stopped) break;
-        const rows = findRows(page.doc, this.cfg).filter((r) => !seen.has(textOf(r)));
+        // 글자는 지금(행이 화면에 붙어 있을 때) 읽어 둔다. 떨어져 나간 행의 innerText 는 칸 사이 공백이 빠져 다시 찾을 수 없다.
+        const rows = findRows(page.doc, this.cfg).map((r) => [r, textOf(r)]).filter(([, k]) => !seen.has(k));
         if (!rows.length) {
           // 새 행이 없으면 목록을 내려서(가상 스크롤) 더 그려지는지 본다
           if (!(await scrollRowsMore(page.doc, this.cfg))) break;
           continue;
         }
-        for (const r0 of rows) {
+        for (const [r0, key] of rows) {
           if (!this.open || this.state.stopped) break;
-          const key = textOf(r0);
           if (seen.has(key)) continue;
           seen.add(key);
           // 상세 창을 닫으면서 목록이 다시 그려졌을 수 있으므로 글자로 다시 찾는다
-          const row = r0.isConnected ? r0 : findRows(page.doc, this.cfg).find((x) => textOf(x) === key);
+          // (닫은 뒤 목록을 비웠다가 다시 채우는 사이트가 있으므로 바로 포기하지 않고 잠시 기다린다)
+          let row = r0.isConnected ? r0 : null;
+          for (const t0 = Date.now(); !row && Date.now() - t0 < this.timeoutMs; await sleep(200)) {
+            if (!this.open || this.state.stopped) break;
+            row = findRows(page.doc, this.cfg).find((x) => textOf(x) === key) || null;
+          }
+          if (this.state.stopped) break;
           done++;
           this.setProg(page.label + '쪽 불러오는 중 ' + done + '번째' + (first.length ? ' (화면 목록 ' + first.length + '건 이상)' : '') + '  (전체 ' + this.count + '건 표시)');
           const title = key.slice(0, 120);

@@ -166,6 +166,8 @@
   function closeDetail() {
     if (mode === 'dyn') { const L = document.getElementById('layerPop'); if (L) L.remove(); return; }
     document.getElementById('detailLayer').classList.remove('on');
+    // rr=1: 닫으면 목록을 비웠다가 다시 그림(AJAX 재조회 흉내)
+    if (P.get('rr')) { const h = body.innerHTML; body.innerHTML = ''; setTimeout(() => { body.innerHTML = h; }, 300); }
   }
   document.addEventListener('keydown', (e) => { if (e.keyCode === 27) closeDetail(); });
 </script>

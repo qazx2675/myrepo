@@ -172,3 +172,4 @@ python -m http.server 8765 --directory C:\통합\incident-scroll-viewer
   - `?mode=grid`: 링크·onclick 없는 div 그리드. 줄마다 class 가 다르고(짝/홀·상태), 화면에 보이는 줄만 그리며, DOM 순서가 화면 순서와 다름
   - `?mode=dyn`: 열 때마다 id 붙은 레이어를 body 끝에 만들고 닫을 때 지우는 방식(jQuery append 형)
   - 프레임 안에서 열리면 실행되는 프레임 차단 스크립트와 alert
+  - `&rr=1`: 상세 창을 닫으면 목록을 비웠다가 0.3초 뒤 다시 그리는 방식(닫을 때 목록을 다시 조회하는 사이트)
