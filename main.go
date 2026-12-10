@@ -41,7 +41,7 @@ func run(args []string) error {
 		return err
 	}
 	in := bufio.NewReader(os.Stdin)
-	if err := ResolveVersions(cfg.AutofsPath, entries, in, os.Stdout); err != nil {
+	if err := ResolveVersions(cfg.AutofsPath, entries, in, os.Stdout, cfg.Security); err != nil {
 		return err
 	}
 	fmt.Printf("동시 실행 수: 최대 %d대 (-p 옵션으로 변경할 수 있습니다. 예: bash gpu_install.sh list -p 50, 최대 %d)\n", cfg.Parallel, maxParallel)
@@ -66,6 +66,10 @@ func run(args []string) error {
 	PrintComputeModes(os.Stdout, ts)
 	if err := AskReinstall(in, os.Stdout, ts); err != nil {
 		return err
+	}
+	if !ConfirmSecurity(in, os.Stdout, cfg.Security, ts) {
+		fmt.Println("취소했습니다.")
+		return nil
 	}
 	if err := AskKillJobs(in, os.Stdout, ts); err != nil {
 		return err

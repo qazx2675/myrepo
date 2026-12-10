@@ -19,6 +19,7 @@ const (
 type HostStatus struct {
 	Hostname      string          // 원격 hostname
 	Kernel        string          // uname -r
+	OSMajor       string          // OS 메이저 버전 (/etc/os-release 의 VERSION_ID, 예: 7, 8)
 	Driver        string          // 현재 드라이버 버전(nvidia-smi). 없거나 읽지 못하면 ""
 	CUDA          string          // nvidia-smi 의 CUDA Version (예: 12.4, 새 드라이버의 "CUDA UMD Version" 도 읽음)
 	GPUs          int             // lspci 의 NVIDIA VGA/3D 장치 수
@@ -49,6 +50,7 @@ func buildSurveyScript(autofs, mountUser string, versions []string) string {
 	b.WriteString(`echo ` + mkBegin + `
 echo "GI_HOSTNAME=$(hostname)"
 echo "GI_KERNEL=$(uname -r)"
+echo "GI_OS=$(sed -n 's/^VERSION_ID="\{0,1\}\([0-9]*\).*/\1/p' /etc/os-release 2>/dev/null)"
 if command -v nvidia-smi >/dev/null 2>&1; then
   echo "GI_DRIVER=$(timeout 30 nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)"
   echo "GI_CUDA=$(timeout 30 nvidia-smi 2>/dev/null | sed -n 's/.*CUDA[ A-Za-z]*Version: *\([0-9][0-9.]*\).*/\1/p' | head -n 1)"
@@ -115,6 +117,8 @@ func parseSurvey(stdout, stderr string, hosts []string) map[string]*HostStatus {
 			st.Hostname = val
 		case "GI_KERNEL":
 			st.Kernel = val
+		case "GI_OS":
+			st.OSMajor = val
 		case "GI_DRIVER":
 			if versionRe.MatchString(val) { // "NVIDIA-SMI has failed ..." 같은 문구는 버전으로 보지 않는다
 				st.Driver = val
