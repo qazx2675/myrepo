@@ -928,7 +928,7 @@
       return;
     }
     const L = [head, '  건당 최대 대기: ' + ((Number(s.opts.timeoutSec) || 6)) + '초',
-      '  본 건 기록: ' + Object.keys(await loadSeen()).length + '건 / 본 건 건너뛰기: ' + (s.opts.skipSeen === false ? '끔' : '켬')];
+      '  본 건 기록: ' + Object.keys(await loadSeen()).length + '건 / 본 건 건너뛰기: ' + (s.opts.skipSeen === true ? '켬' : '끔')];
     for (const [p, cfg] of entries) {
       L.push('', '● 학습 경로: ' + p + (p === location.pathname ? ' (현재 페이지)' : '') + '  학습 시각: ' + cfg.learnedAt);
       const rows = findRows(document, cfg);
@@ -1501,7 +1501,7 @@
       this.lastFirst = ''; // 같은 화면에서 다시 시작할 때 이전 실행의 첫 행과 비교하지 않도록
       this.build();
       this.timeoutMs = await getTimeoutMs();
-      this.skipSeen = (await loadStore()).opts.skipSeen !== false;
+      this.skipSeen = (await loadStore()).opts.skipSeen === true; // 기본 끔
       this.seenRec = await loadSeen();
       this.skipped = 0;
       const nx = cfg.next;
@@ -1721,6 +1721,16 @@
     show() {
       if (!this.host) this.build();
       this.host.style.display = 'block';
+      this.place();
+    },
+    // 화면 밖으로 나가지 않게 위치를 맞춘다(r, b: 오른쪽·아래에서 떨어진 거리)
+    place(r, b) {
+      const h = this.host;
+      if (!h) return;
+      if (r === undefined) { r = parseFloat(h.style.right) || 0; b = parseFloat(h.style.bottom) || 0; }
+      const maxR = Math.max(0, window.innerWidth - h.offsetWidth), maxB = Math.max(0, window.innerHeight - h.offsetHeight);
+      h.style.right = Math.round(Math.min(Math.max(0, r), maxR)) + 'px';
+      h.style.bottom = Math.round(Math.min(Math.max(0, b), maxB)) + 'px';
     },
     build() {
       const host = document.createElement('div');
@@ -1730,7 +1740,7 @@
       root.innerHTML = `
       <style>
         .p{width:340px;background:#fff;border:1px solid #9ca3af;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);font:13px "Malgun Gothic","맑은 고딕",sans-serif;color:#111}
-        .h{display:flex;align-items:center;background:#1f2937;color:#fff;padding:8px 10px;border-radius:8px 8px 0 0;font-weight:bold}
+        .h{display:flex;align-items:center;background:#1f2937;color:#fff;padding:8px 10px;border-radius:8px 8px 0 0;font-weight:bold;cursor:move;user-select:none;touch-action:none}
         .h span{flex:1}.h button{background:none;border:0;color:#fff;font-size:16px;cursor:pointer}
         .b{padding:10px}
         .st{background:#f3f4f6;border-radius:4px;padding:8px;min-height:36px;line-height:1.5;white-space:pre-wrap}
@@ -1770,7 +1780,7 @@
             <button class="x cancel">학습 취소</button>
           </div>
           <div class="opt">건당 최대 대기 <input type="number" min="2" max="60" class="to" value="6"> 초</div>
-          <div class="opt"><label><input type="checkbox" class="sk" checked> 본 건 건너뛰기(REQ 번호 기준)</label> <button class="x sclr">본 건 기록 지우기</button></div>
+          <div class="opt"><label><input type="checkbox" class="sk"> 본 건 건너뛰기(REQ 번호 기준)</label> <button class="x sclr">본 건 기록 지우기</button></div>
           <textarea class="dg" readonly></textarea>
         </div>
       </div>`;
@@ -1780,6 +1790,23 @@
       this.box = $('.p');
       this.dg = $('.dg');
       $('.cl').onclick = () => this.hide();
+      // 제목줄을 끌어서 패널 옮기기. 오른쪽·아래 기준 거리로 저장한다([진단] 글상자가 열리면 위로 늘어나므로).
+      const hd = $('.h');
+      hd.title = '끌어서 옮기기';
+      hd.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('.cl')) return;
+        e.preventDefault();
+        hd.setPointerCapture(e.pointerId);
+        const sx = e.clientX, sy = e.clientY;
+        const r0 = parseFloat(host.style.right) || 0, b0 = parseFloat(host.style.bottom) || 0;
+        const mv = (ev) => this.place(r0 - (ev.clientX - sx), b0 - (ev.clientY - sy));
+        const up = () => {
+          hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up);
+          setOpts({ panelPos: { right: parseFloat(host.style.right) || 0, bottom: parseFloat(host.style.bottom) || 0 } });
+        };
+        hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up);
+      });
+      window.addEventListener('resize', () => this.place());
       $('.go').onclick = () => { this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' }); };
       const modeOf = () => (root.querySelector('input[name=lm]:checked') || {}).value || 'click';
       root.querySelectorAll('input[name=lm]').forEach((r) => { r.onchange = () => broadcast({ cmd: 'set-opts', opts: { learnMode: modeOf() } }); });
@@ -1812,7 +1839,8 @@
       const to = $('.to');
       loadStore().then((s) => {
         to.value = Number(s.opts.timeoutSec) || 6;
-        sk.checked = s.opts.skipSeen !== false;
+        sk.checked = s.opts.skipSeen === true;
+        if (s.opts.panelPos) this.place(s.opts.panelPos.right, s.opts.panelPos.bottom);
         const r = root.querySelector('input[name=lm][value="' + (s.opts.learnMode === 'paste' ? 'paste' : 'click') + '"]');
         if (r) r.checked = true;
       });
