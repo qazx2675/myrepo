@@ -95,7 +95,12 @@ why() {
     echo "GI_WHY=프로세스 $s $(tail -n 1 "/proc/$p/cgroup" 2>/dev/null | cut -d: -f3-)"
     case "$(ps -o stat= -p "$p")" in D*) echo "GI_WHY=PID $p 는 D 상태라 kill 로 끝낼 수 없습니다. 재부팅이 필요합니다" ;; esac
   done
-  lsmod | awk '$1=="nvidia" {print "GI_WHY=모듈 nvidia 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
+  lsmod | awk '$1 ~ /^(nvidia|nv_peer_mem|gdrdrv)/ && $3 > 0 {print "GI_WHY=모듈 " $1 " 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
+  # nvidia_uvm 은 CUDA 프로세스가 /dev/nvidia-uvm 을 열면 잡힌다. 위 목록에서 빼는 프로세스(systemd·sshd 등)도 모두 찍는다.
+  for p in $(timeout 60 find /proc/[0-9]*/fd -lname '/dev/nvidia-uvm*' 2>/dev/null | cut -d/ -f3 | sort -un); do
+    s=$(ps -o pid=,user:32=,stat=,comm= -p "$p" | tr -s ' ' | sed 's/^ //')
+    [ -n "$s" ] && echo "GI_WHY=nvidia-uvm 사용 프로세스 $s"
+  done
 }
 `
 
