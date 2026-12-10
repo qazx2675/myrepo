@@ -1076,7 +1076,9 @@
         if (IS_TOP) {
           this.waitStarted = true;
           setTimeout(() => {
-            if (this.waitStarted) status('이 페이지에서 학습한 목록을 찾지 못했습니다. 검색 결과 화면에서 [학습]을 먼저 하세요.');
+            if (!this.waitStarted) return;
+            status('이 페이지에서 학습한 목록을 찾지 못했습니다. 검색 결과 화면에서 [학습]을 먼저 하세요.');
+            panel.closePreWin(); // 미리 열어 둔 빈 뷰어 창 닫기
           }, 1500);
         }
         return;
@@ -2002,7 +2004,8 @@
       window.addEventListener('resize', () => this.place());
       $('.go').onclick = () => {
         // 새 창은 클릭 직후에만 열 수 있으므로 여기서 먼저 열어 둔다(목록이 프레임 안에 있어도 그 프레임이 이름으로 찾아 씀)
-        if ($('.vwin').checked) { try { window.open('', VIEW_WIN, 'popup=yes,width=1280,height=900'); } catch (e) { /* 무시 */ } }
+        this.preWin = null;
+        if ($('.vwin').checked) { try { this.preWin = window.open('', VIEW_WIN, 'popup=yes,width=1280,height=900'); } catch (e) { /* 무시 */ } }
         this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' });
       };
       const modeOf = () => (root.querySelector('input[name=lm]:checked') || {}).value || 'click';
@@ -2049,6 +2052,10 @@
       to.onchange = () => broadcast({ cmd: 'set-opts', opts: { timeoutSec: Math.max(2, Math.min(60, Number(to.value) || 6)) } });
       (document.body || document.documentElement).appendChild(host);
       this.host = host;
+    },
+    closePreWin() {
+      try { if (this.preWin && !this.preWin.closed && (!viewer.vw || viewer.vw !== this.preWin || !viewer.open)) this.preWin.close(); } catch (e) { /* 무시 */ }
+      this.preWin = null;
     },
     setStatus(t) { if (!this.host) this.build(); this.stEl.textContent = t; },
     setLearning(on) { if (!this.host) this.build(); this.box.classList.toggle('learning', !!on); },
