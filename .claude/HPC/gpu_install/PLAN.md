@@ -346,10 +346,19 @@ RHEL7 서버가 있으면 같은 자리에 안내를 낸다(질문 없음).
 
 - 삭제한 뒤 .run 설치가 실패하면 그 서버는 드라이버가 없는 상태가 된다.
 - 실제 rpm 설치 서버의 패키지 목록은 확인하지 못했다. 현장에서 한 대로 먼저 시험한다.
-- 620 계열의 fabricmanager 는 드라이버와 버전 번호가 달라 자동 설치하지 않고 안내만 한다.
+- 620 계열의 fabricmanager 는 드라이버와 버전 번호가 다르다(12.7).
 
 ### 12.6 추가: 드라이버 로컬 저장소 파일 지원
 
 - FM rpm 이 없으면 .run 폴더의 nvidia-driver-local-repo-rhel<8|9>-<버전>-*.x86_64.rpm 에서 관리 서버가 FM rpm 을 꺼내 scp 로 보낸다(580.196.11 rhel8 파일로 구성 확인).
 - 서버 OS 와 같은 el 파일 우선, 없으면 el8/el9 의 다른 쪽.
 - FM 설치 동안만 rhel.repo 를 enabled=1 로 바꿔 dnf 설치, 실패하거나 저장소가 없으면 rpm -Uvh.
+
+### 12.7 추가: 620 계열 Fabric Manager (nvidia-fabricmanager-direct)
+
+- 현장 확인(620.70.10 저장소 rpm): FM 은 `nvidia-fabricmanager-direct-2.0.0.rel106-1.x86_64.rpm`(el 표기 없음), `-direct-devel` 도 함께 들어 있다. 서비스 이름은 `nvidia-fabricmanager.service` 그대로. requires 에 `libnvidia-fmdrv.so.1()(64bit)`.
+- 파일 이름으로 드라이버 짝을 알 수 없으므로 같은 드라이버 버전의 로컬 저장소 rpm 안에 든 것만 쓴다. 따로 둔 FM rpm 은 쓰지 않는다. 저장소 rpm 선택(서버 OS 우선, 없으면 el8/el9 다른 쪽)은 12.6 과 같다.
+- 저장소 rpm 에서 `nvidia-fabricmanager-direct-<숫자>...x86_64.rpm` 만 꺼낸다(-devel 제외). 여러 개면 고르지 않고 fail.
+- .run 드라이버는 rpm DB 에 없어 rpm -Uvh 가 의존성으로 거부된다. 대상 서버 `ldconfig -p` 에 libnvidia-fmdrv.so.1 이 있으면 --nodeps 로 설치, 없으면 이전 FM 을 지우기 전에 fail.
+- 이름이 다른 이전 FM 패키지(nvidia-fabricmanager, -devel 등)는 기존 규칙대로 삭제·기록한다(인터뷰 결정).
+- 미확인: 620 .run 이 libnvidia-fmdrv.so.1 을 설치하는지. 현장 한 대로 먼저 시험한다.

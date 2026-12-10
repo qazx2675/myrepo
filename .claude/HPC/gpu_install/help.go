@@ -51,7 +51,7 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
                    a(전체 재설치) / s(골라서) / n(건너뜀). 같은 버전은 기본 건너뜀(DCGM 이 비정상이면 DCGM 만 복구)
                    같은 버전은 노란색으로 위에, 버전이 바뀌는 서버는 아래에 표시
      보안 경고     취약 버전이 있으면 y/n 을 한 번 묻습니다 (아래 [드라이버 보안 경고])
-     FM 안내       Fabric Manager 를 설치할 수 없는 서버(rpm 파일 없음, 620 계열 이상)를 알려 줌 (질문 없음)
+     FM 안내       Fabric Manager 를 설치할 수 없는 서버(rpm 파일 없음)를 알려 줌 (질문 없음)
      rpm 삭제 확인 드라이버를 설치할 서버에 rpm 드라이버가 있으면 삭제할 패키지를 보여 주고 y/n (아래 [rpm 으로 설치된 드라이버])
      job 종료 확인 설치할 서버에 GPU(/dev/nvidia*, /dev/dri)를 쓰는 프로세스가 있으면 목록을 보여 주고 한 번 질문
                    y: 설치 직전에 다시 찾아 종료(TERM, 10초 뒤에도 남으면 KILL)하고 바로 모듈을 내림(최대 3회).
@@ -108,7 +108,10 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
         저장소를 쓸 수 없으면 rpm -Uvh (버전 낮추기 허용). 그 뒤 nvidia-fabricmanager 를 enable·restart 하고 active 를 확인합니다.
         NVSwitch 가 없는 서버는 패키지만 설치하고 서비스는 켜지 않습니다.
   파일이 없으면 드라이버는 설치하고 결과에 'FM 필요: 파일이름' 을 표시합니다.
-  620 계열부터는 fabricmanager 버전 번호가 드라이버와 달라 자동 설치하지 않습니다. 맞는 버전을 직접 설치하세요.
+  620 계열부터: FM 은 버전 번호가 드라이버와 다른 nvidia-fabricmanager-direct 입니다. 짝을 파일 이름으로 알 수 없어
+        nvidia-driver-local-repo-rhel<8|9>-<드라이버버전>-*.rpm 안에 든 것만 씁니다(따로 둔 FM rpm 은 쓰지 않음, -devel 제외).
+        -direct 는 libnvidia-fmdrv.so.1 을 요구하는데 .run 드라이버는 rpm DB 에 없으므로, 대상 서버에
+        이 라이브러리가 있으면(ldconfig) --nodeps 로 설치하고 없으면 이전 FM 을 지우기 전에 fm install failed 로 멈춥니다.
   설치 실패: 'fm install failed' 로 fail (드라이버는 설치된 상태, 이력은 '성공(이후 단계 실패: 사유)')
   다시 설치: 파일을 넣고 다시 실행해 재설치 질문에서 s 를 누른 뒤 그 서버 번호를 고릅니다.
              (같은 버전은 a 로는 건너뜁니다)
