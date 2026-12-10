@@ -69,7 +69,7 @@ func goscpFile(cfg *Config, local, host, dir string, timeout time.Duration) erro
 	c.WaitDelay = 5 * time.Second
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
-	if err := runChild(c); err != nil {
+	if err := runHostChild(c, host); err != nil {
 		return fmt.Errorf("%v %s", err, strings.TrimSpace(out.String()))
 	}
 	return nil

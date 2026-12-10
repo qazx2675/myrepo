@@ -110,7 +110,7 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 | user·이력 | nodeinfo 처럼 `info_mn.sh`/`info.sh` 로 user 를 번호로 고르고 `{user}.txt` 를 대상으로 읽음. 이력은 공용 `LOG/history.log` 에 서버별 한 줄(시각, user, 호스트, 이전 -> 요청 버전, 결과) |
 | 병렬·인자 | 기본 100대(최대 450), list 는 첫 번째 인자(기본은 고른 user 의 `{user}.txt`). scp 전송은 goscp 크기별 기준으로 제한 |
 | DCGM 건너뛰기 | `--skip-dcgm`. 설치된 DCGM 삭제는 한 번 묻고 전체 적용 |
-| 취소 | Ctrl+C 를 3초 안에 두 번. gossh·goscp 는 별도 프로세스 그룹으로 실행해 첫 Ctrl+C 에 끊기지 않게 한다 |
+| 취소 | Ctrl+C 세 번(간격 3초 이내). 두 번이면 5분 넘게 응답 없는 서버만 제외. gossh·goscp 는 별도 프로세스 그룹으로 실행해 첫 Ctrl+C 에 끊기지 않게 한다. 현황 수집도 서버마다 따로 실행한다 |
 | GPU 사용 job | 한 번 묻고 y 면 설치 직전 TERM → KILL, n 이면 설치하지 않고 fail |
 
 ## 7. 가정 (구현 중 확인 필요)

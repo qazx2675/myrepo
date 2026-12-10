@@ -106,7 +106,14 @@ func run(args []string) error {
 	if cfg.History != "" {
 		fmt.Printf("작업 이력: %s\n", cfg.History)
 	}
-	RunParallel(ts, cfg.Parallel, func(t *Target) { hist.track(t, func() { installHost(cfg, t) }) })
+	RunParallel(ts, cfg.Parallel, func(t *Target) {
+		hist.track(t, func() {
+			installHost(cfg, t)
+			if isExcluded(t.Host) {
+				t.Fail = excludedFail
+			}
+		})
+	})
 	fmt.Println()
 	PrintResults(os.Stdout, ts)
 	fs := Failed(ts)

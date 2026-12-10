@@ -2,10 +2,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -203,7 +206,11 @@ func parseSurvey(stdout, stderr string, hosts []string) map[string]*HostStatus {
 	return res
 }
 
-// Survey 는 entries 의 모든 호스트에 gossh 를 한 번 실행해 현황을 모은다.
+// surveyTimeout 은 서버 한 대의 현황 수집 제한시간이다.
+const surveyTimeout = 10 * time.Minute
+
+// Survey 는 entries 의 호스트마다 gossh 를 실행해(최대 cfg.Parallel 대 동시) 현황을 모은다.
+// 서버마다 따로 실행하므로 멈춘 서버는 Ctrl+C 두 번으로 그 서버만 뺄 수 있다.
 func Survey(cfg *Config, es []Entry) (map[string]*HostStatus, error) {
 	var hosts, vers []string
 	seen := map[string]bool{}
@@ -215,9 +222,46 @@ func Survey(cfg *Config, es []Entry) (map[string]*HostStatus, error) {
 		}
 	}
 	cmd := remoteBash(buildSurveyScript(cfg.AutofsPath, cfg.MountUser, vers))
-	so, se, err := runGossh(cfg, hosts, cmd, 10*time.Minute)
-	if err != nil {
-		return nil, fmt.Errorf("gossh 실행 실패: %w", err)
+	n := cfg.Parallel
+	if n < 1 {
+		n = defaultParallel
 	}
-	return parseSurvey(so, se, hosts), nil
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		res      = map[string]*HostStatus{}
+		failed   int
+		firstErr error
+	)
+	sem := make(chan struct{}, n)
+	for _, h := range hosts {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(h string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			so, se, err := runGossh(cfg, []string{h}, cmd, surveyTimeout)
+			st := parseSurvey(so, se, []string{h})[h]
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case isExcluded(h):
+				st = &HostStatus{RunReadable: map[string]bool{}, Err: "Ctrl+C 로 제외"}
+			case errors.Is(err, context.DeadlineExceeded) || (err != nil && strings.Contains(err.Error(), "killed")):
+				st = &HostStatus{RunReadable: map[string]bool{}, Err: "현황 수집 시간초과"}
+			case err != nil:
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+				st = &HostStatus{RunReadable: map[string]bool{}, Err: "gossh 실행 실패"}
+			}
+			res[h] = st
+		}(h)
+	}
+	wg.Wait()
+	if len(hosts) > 0 && failed == len(hosts) {
+		return nil, fmt.Errorf("gossh 실행 실패: %w", firstErr)
+	}
+	return res, nil
 }
