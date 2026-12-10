@@ -46,6 +46,9 @@ func PrintResults(out io.Writer, ts []*Target) {
 		case t.Skip != "":
 			res = "skip: " + t.Skip
 		}
+		if t.FMNote != "" {
+			res += " (" + t.FMNote + ")"
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s → %s\t%s\t%s\t%s\t%s\n", t.Host, method, dash(st.Driver), dash(t.NewDriver),
 			dash(cuda), pkg, state, res)
 	}

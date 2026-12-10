@@ -40,6 +40,12 @@ type Target struct {
 	KillJobs   bool // 설치 직전에 GPU 를 쓰는 프로세스를 강제 종료한다
 	RemoveDcgm bool // --skip-dcgm 에서 설치된 DCGM 을 삭제한다
 	RemoveOnly bool // 드라이버는 건너뛰고 DCGM 삭제만 한다
+	RemoveRpm  bool // .run 설치 직전에 rpm 드라이버를 삭제한다
+
+	FMNote string // Fabric Manager 결과 ("FM 설치" / "FM 필요: 파일")
+	fmNeed string // FM 을 자동 설치할 수 없는 사유
+	fmRun  string // 대상 서버에서 설치할 FM rpm 경로
+	fmSent bool   // fmRun 이 scp 로 보낸 임시 파일
 }
 
 // 같은 버전이라 건너뛸 때의 Skip 사유
@@ -96,8 +102,8 @@ func notes(st *HostStatus) string {
 	if len(st.GPUProcs) > 0 {
 		n = append(n, fmt.Sprintf("GPU 사용 프로세스 %d개", len(st.GPUProcs)))
 	}
-	if st.NVSwitch || st.FabricManager != "" {
-		n = append(n, "fabricmanager 버전을 드라이버와 맞춰야 함")
+	if needFM(st) {
+		n = append(n, "fabricmanager 설치 대상")
 	}
 	return strings.Join(n, ", ")
 }

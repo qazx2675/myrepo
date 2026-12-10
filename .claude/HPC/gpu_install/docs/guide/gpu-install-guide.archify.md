@@ -4,17 +4,16 @@
 
 - 설치가 겹치지 않도록, 결과를 모르거나 제한시간 38분을 넘기면 다시 설치하지 않습니다.[](source:install-code)
 - 멈춘 서비스와 컨테이너는 드라이버 설치가 실패해도 다시 켜지만, 원격 작업의 결과를 모르면 켜지 않습니다. 두 번째 설치도 일반 실패로 끝나면 원인을 화면에 보여 줍니다.
-- 실행할 때 번호로 고른 user의 `{user}.txt`에 적힌 서버를 작업하고, 서버별 결과를 `LOG/history.log`에 한 줄씩 남깁니다.
-- RPM으로 설치된 드라이버를 알려 주는 기능은 **아직 없으며** 계획서에만 적혀 있습니다.
+- 설치 전에 보안 취약 버전과 RPM으로 설치된 드라이버를 알려 주고 `y`를 받습니다. RPM을 삭제한 뒤 설치가 실패하면 그 서버는 **드라이버가 없는 상태**가 됩니다.
+- NVSwitch 장비와 fabricmanager가 있던 서버에는 드라이버 뒤에 Fabric Manager를 설치합니다. RPM 파일을 미리 넣어 두어야 합니다.
 
-@answer scope="2026-11-30 코드 기준 · VM의 가짜 드라이버로 시험 · 실제 GPU 서버에서는 시험하지 않음"
-@meta locale=ko
+@answer scope="2026-12-10 코드 기준(RPM 삭제·Fabric Manager의 코드 링크는 없음) · 실제 GPU 서버와 실제 RPM 설치 서버에서는 시험하지 않음"
+@meta locale=ko repo_url=https://github.com/qazx2675/myrepo repo_revision=7449c6654ff35c4db6d97c7dcbb101c58a97b271
 @source install-code title="install.go: 설치와 재시도" path=install.go lines=223:321
 @source kill-code title="gpuproc.go: 프로세스 종료와 모듈 언로드" path=gpuproc.go lines=109:191
 @source free-code title="gpuproc.go: 서비스 중지와 모듈 언로드 함수" path=gpuproc.go lines=39:100
 @source select-code title="gpu_install.sh: user 선택과 대상 목록" path=gpu_install.sh lines=58:94
 @source history-code title="history.go: 작업 이력" path=history.go lines=23:103
-@source nv-installer title="nvidia-installer 580.95.05 misc.c" url=https://github.com/NVIDIA/nvidia-installer/blob/580.95.05/misc.c
 
 ## 전체 설치는 어떤 순서로 진행되나요? {#overall}
 
@@ -28,11 +27,12 @@
 | user | user 선택 | frontend | ready |
 | warn | 버전과 시작 확인 | frontend | ready |
 | survey | 서버 상태 수집 | backend | ready |
-| ask | 재설치와 종료 확인 | frontend | ready |
+| ask | 설치 전 확인 | frontend | ready |
 | check | 설치 조건 확인 | backend | run |
 | send | 설치 파일 준비 | backend | run |
 | driver | 드라이버 설치 | backend | run |
 | verify | 버전 확인 | backend | run |
+| fm | Fabric Manager 설치 | backend | finish |
 | dcgm | DCGM 설치와 확인 | backend | finish |
 | rc | rc.local 실행 | backend | finish |
 | result | 결과와 실패 목록 | external | finish |
@@ -43,7 +43,8 @@
 | check > send | |
 | send > driver | |
 | driver > verify | |
-| verify > dcgm | |
+| verify > fm | |
+| fm > dcgm | |
 | dcgm > rc | |
 | rc > result | |
 
@@ -51,11 +52,12 @@
 | s-user | user 선택 | 메뉴에서 번호를 입력하면 그 user의 `{user}.txt`를 대상으로 씁니다. 파일을 직접 지정하면 그 파일을 쓰지만, 이력에 남길 user는 고릅니다. | install-flow | user |
 | s-warn | 버전과 시작 확인 | 빨간 경고와 대상 목록을 확인하고 `y`를 입력합니다. | install-flow | warn |
 | s-survey | 서버 상태 수집 | 드라이버, 마운트, DCGM, 컴퓨트 모드와 GPU 프로세스를 조사합니다. | install-flow | survey |
-| s-ask | 재설치와 종료 확인 | 같은 버전은 노란색으로 위에 표시하고 기본으로 건너뜁니다. GPU 프로세스가 있으면 종료할지 묻습니다. | install-flow | ask |
+| s-ask | 설치 전 확인 | 재설치할 서버를 고릅니다(같은 버전은 노란색으로 위에 표시하고 기본으로 건너뜀). 이어서 해당할 때만 보안 경고, RPM 드라이버 삭제, GPU 프로세스 종료를 묻습니다. | install-flow | ask |
 | s-check | 설치 조건 확인 | GPU가 없으면 건너뜁니다. `kernel-devel`이나 `gcc`가 없으면 실패 처리합니다. `nouveau`는 내립니다. | install-flow | check |
 | s-send | 설치 파일 준비 | mount 서버는 autofs의 파일을 그대로 씁니다. scp 서버에는 `goscp`로 보냅니다. | install-flow | send |
-| s-driver | 드라이버 설치 | 종료를 승인한 서버는 먼저 프로세스와 모듈을 정리합니다. 실패하면 아래 질문의 실패 처리 순서를 따릅니다. | install-flow | driver |
+| s-driver | 드라이버 설치 | 종료를 승인한 서버는 먼저 프로세스와 모듈을 정리하고, RPM 삭제를 승인한 서버는 이어서 RPM을 삭제합니다. 실패하면 아래 질문의 실패 처리 순서를 따릅니다. | install-flow | driver |
 | s-verify | 버전 확인 | `nvidia-smi` 버전이 요청과 다르면 실패 처리합니다. | install-flow | verify |
+| s-fm | Fabric Manager 설치 | NVSwitch 장비와 fabricmanager가 있던 서버만 합니다. 실패하면 DCGM과 rc.local은 진행하지 않습니다. | install-flow | fm |
 | s-dcgm | DCGM 설치와 확인 | CUDA 12 또는 13에 맞춰 설치합니다. 그 밖의 CUDA와 `--skip-dcgm`에서는 설치하지 않습니다. | install-flow | dcgm |
 | s-rc | rc.local 실행 | 드라이버와 DCGM 단계에서 실패하지 않은 서버에서만 실행합니다. | install-flow | rc |
 | s-result | 결과와 실패 목록 | 실패한 서버를 `fail_list`와 `fail_list.retry`에 저장합니다. 이력은 이 단계를 기다리지 않고 서버별 작업이 끝날 때마다 남깁니다. | install-flow | result |
@@ -157,28 +159,71 @@
 | `install timeout(no retry)` | 38분을 넘겼거나 강제 종료됐습니다. | 설치 로그를 확인합니다. |
 | `install failed(retry after unload)` | 두 번째 설치도 실패했습니다. | `원인:` 줄을 확인합니다. |
 | `version mismatch(...)` | 설치 뒤 버전이 요청과 다릅니다. | 로드된 모듈과 라이브러리를 확인합니다. |
+| `rpm driver(not removed)` | RPM 삭제 질문에 `y`로 답하지 않았습니다. | 삭제해도 되면 다시 실행해 `y`를 입력합니다. |
+| `rpm remove failed` | RPM 드라이버를 삭제하지 못해 설치하지 않았습니다. | `원인:` 줄과 호스트 로그를 확인합니다. |
+| `rpm remove result unknown` | 삭제 결과를 받지 못했습니다. | 삭제가 아직 실행 중인지 먼저 확인합니다. |
+| `fm install failed` | 드라이버는 설치됐고 Fabric Manager 설치가 실패했습니다. | 호스트 로그를 확인하고 `s`로 골라 다시 설치합니다. |
 
-## RPM으로 설치된 드라이버는 어떻게 처리하나요? {#rpm-plan}
+## 취약한 드라이버 버전을 고르면 어떻게 되나요? {#security}
 
-@callout level=open-question title="계획만 있고 아직 구현하지 않음"
-| RPM 드라이버를 찾으면 메시지를 출력할 예정입니다. 실제 서버의 패키지 이름을 확인한 뒤 구현합니다. |
-| 메시지만 보여 주고 계속할지, 설치에서 뺄지, RPM을 삭제할지는 정하지 않았습니다. |
+`gpu_install.sh`의 `SECURITY_FIXED`에 적은 NVIDIA 보안 공지의 조치 버전으로 판정합니다. 지금 값은 `580.196.11 595.112.13 620.70.10`이고, 공지 이름 `SECURITY_NOTE`는 `2026-12 NVIDIA 보안 공지 (CVE-2026-65152)`입니다. 새 공지가 나오면 이 두 줄만 고칩니다. `SECURITY_FIXED`를 비우면 판정하지 않습니다.
 
-지금은 RPM 드라이버를 확인하거나 삭제하지 않습니다. 구현하기 전까지 해당 서버는 대상 목록에서 빼 두세요. 아래 결과는 NVIDIA 설치 프로그램의 소스를 확인한 것이며 실제 서버에서는 시험하지 않았습니다.[](source:nv-installer)
+| 버전 메뉴의 표시 | 뜻 | 설치 전 y/n |
+| --- | --- | --- |
+| `[조치됨]` | 조치 버전 이상 | 묻지 않음 |
+| `[취약 - 580.196.11 이상 필요]` | 같은 브랜치의 조치 버전보다 낮음 | 물음 |
+| `[취약 - 이 브랜치는 수정 버전 없음]` | 조치 목록에 같은 브랜치가 없음 | 물음 |
+| `[확인 필요]` | 조치 목록의 최신 브랜치보다 새 버전 | 묻지 않음 |
 
-| 서버 상태 | 지금 예상되는 결과 |
-| --- | --- |
-| `alternate-install-present` 있음 | 설치가 중단되고 재시도도 실패합니다. {bad:설치 안 됨} |
-| `alternate-install-present` 없음 | 이 검사로는 막히지 않아 RPM을 남긴 채 설치될 수 있습니다. {caution:충돌 위험} |
-| 같은 버전이 RPM으로 설치됨 | 기본으로 건너뛰어 RPM 설치가 그대로 남습니다. |
-
-```bash title="RPM 설치 서버 1대에서 확인(조회만 함)"
-rpm -qa | grep -iE 'nvidia|cuda-drivers' | sort
-ls -l /usr/lib/nvidia/alternate-install-* 2>/dev/null
+```text title="재설치 질문 다음에 나오는 확인"
+[보안 경고] 2026-12 NVIDIA 보안 공지 (CVE-2026-65152) 에 조치되지 않는 버전입니다.
+  580.178.04 : 3대 (gpu01 gpu02 gpu03)
+조치 버전: 580.196.11 / 595.112.13 / 620.70.10 이상
+그래도 설치할까요? (y/n):
 ```
+
+`y`가 아니면 **아무것도 설치하지 않고** 끝냅니다. RHEL7 서버에는 조치 버전을 설치할 수 없어 RHEL8 이상으로 올리라는 안내가 나오며, 설치는 그대로 시도합니다.
+
+## RPM으로 설치된 드라이버는 어떻게 처리하나요? {#rpm}
+
+예전에 RPM으로 설치한 서버에는 `nvidia-uninstall`이 없습니다. 삭제할 패키지를 보여 주고 `위 N대의 rpm 드라이버를 삭제하고 설치할까요? (y/n)`를 한 번 묻습니다. `y`면 설치 파일 준비와 GPU job 종료 뒤, `.run` 실행 직전에 삭제합니다.
+
+| 삭제하는 것 | 남기는 것 |
+| --- | --- |
+| 드라이버 RPM(`nvidia-driver`, `kmod-nvidia*`, `libnvidia-*` 등)과 여기에 의존하는 NVIDIA 드라이버 패키지 | CUDA toolkit(`cuda-toolkit*` 등) |
+| fabricmanager RPM | DCGM |
+| `/usr/lib/nvidia/alternate-install-*` 파일 | `nvidia-container-toolkit` 등 컨테이너 패키지 |
+
+| 상황 | 결과 |
+| --- | --- |
+| 질문에 `y`가 아닌 답 | 그 서버만 삭제도 설치도 하지 않고 `rpm driver(not removed)`. 나머지는 설치합니다. |
+| CUDA toolkit이 있음 | 경고합니다. 드라이버 RPM에 의존하면 드라이버 패키지만 `--nodeps`로 삭제합니다. |
+| 요청 버전과 같은 버전이 RPM으로 설치됨 | 항상 건너뜁니다(`skip: 같은 버전 rpm 설치됨`). |
+
+@callout level=warning title="삭제한 뒤 설치가 실패하면"
+| 그 서버는 **드라이버가 없는 상태**가 됩니다. |
+| 실제 RPM 설치 서버의 패키지 구성으로는 확인하지 못했습니다. 한 대로 먼저 시험하세요. |
+
+## Fabric Manager는 언제 설치되나요? {#fabric-manager}
+
+NVSwitch 장비이거나 기존에 fabricmanager가 있던 서버에, 드라이버 설치와 버전 확인 뒤 같은 버전을 설치합니다. NVSwitch가 없는 서버는 패키지만 설치하고 서비스는 켜지 않습니다.
+
+파일은 `.run`과 같은 폴더에 `nvidia-fabricmanager-<드라이버버전>-1.el8.x86_64.rpm`(RHEL9는 `el9`) 이름으로 둡니다. 인터넷이 되는 PC에서 [RHEL8 저장소](https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/)나 [RHEL9 저장소](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/)에서 받아 반입합니다.
+
+| 상황 | 결과 |
+| --- | --- |
+| 파일이 있음 | `ok (FM 설치)` |
+| 파일이 없음 | 드라이버만 설치하고 `FM 필요: 파일이름`을 표시합니다. |
+| 620 계열 이상 | 버전 번호가 드라이버와 달라 자동 설치하지 않고 직접 설치하라고 안내합니다. |
+| 설치 실패 | `fm install failed`. 드라이버는 설치된 상태입니다. |
+
+FM만 놓친 서버는 파일을 넣고 다시 실행한 뒤, 재설치 질문에서 `s`를 눌러 그 서버를 고릅니다. 같은 버전은 `a`로는 건너뜁니다.
+
+
 
 ## 다시 실행하기 전에 무엇을 확인하나요? {#checklist}
 
+- [ ] NVSwitch 서버가 있으면 맞는 `nvidia-fabricmanager` RPM을 `.run`과 같은 폴더에 넣었는지 확인합니다.
 - [ ] 대상 서버에서 이전 설치나 정리 작업이 실행 중이 아닌지 확인합니다.
 - [ ] `LOG/history.log`에 `취소`나 `실패`로 남은 서버의 실제 드라이버 버전을 확인합니다.
 - [ ] 화면의 `원인:` 줄과 `logs/<날짜시각>/<호스트>.log`를 확인합니다.

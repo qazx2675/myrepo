@@ -28,6 +28,11 @@ type HostStatus struct {
 	GCC           bool            // gcc 있음
 	Nouveau       bool            // nouveau 로드됨
 	FabricManager string          // 설치된 fabricmanager 패키지(없으면 "")
+	RpmBody       bool            // rpm 드라이버 본체 패키지가 있음 (PLAN.md 12.2)
+	RpmDriver     []string        // 삭제할 rpm 드라이버 패키지(본체·함께 지우는 것, fabricmanager 제외)
+	RpmFM         []string        // 삭제할 fabricmanager rpm
+	RpmCuda       []string        // CUDA toolkit rpm (삭제하지 않음, 경고용)
+	FMRecord      bool            // 이전 실행이 fabricmanager rpm 을 삭제한 기록(fmRecordFile)이 있음
 	UserMount     bool            // /user/<MOUNT_USER> 접근 가능
 	RunReadable   map[string]bool // 버전별 <autofs>/<run> 읽기 가능
 	BaseURLs      []string        // /etc/yum.repos.d/rhel.repo 의 baseurl
@@ -69,6 +74,8 @@ command -v gcc >/dev/null 2>&1 && echo GI_GCC=1
 lsmod 2>/dev/null | grep -q '^nouveau ' && echo GI_NOUVEAU=1
 echo "GI_FM=$(rpm -qa 2>/dev/null | grep -i fabricmanager | head -n 1)"
 `)
+	b.WriteString(rpmSurveyScript)
+	b.WriteString("[ -s " + fmRecordFile + " ] && echo GI_FMREC=1\n")
 	if mountUser != "" {
 		b.WriteString("timeout 10 ls " + shQuote("/user/"+mountUser) + " >/dev/null 2>&1 && echo GI_USERMNT=1\n")
 	}
@@ -137,6 +144,21 @@ func parseSurvey(stdout, stderr string, hosts []string) map[string]*HostStatus {
 			st.Nouveau = val == "1"
 		case "GI_FM":
 			st.FabricManager = val
+		case "GI_RPM":
+			cls, name, _ := strings.Cut(val, ":")
+			switch cls {
+			case "body":
+				st.RpmBody = true
+				st.RpmDriver = append(st.RpmDriver, name)
+			case "rm":
+				st.RpmDriver = append(st.RpmDriver, name)
+			case "fm":
+				st.RpmFM = append(st.RpmFM, name)
+			case "cuda":
+				st.RpmCuda = append(st.RpmCuda, name)
+			}
+		case "GI_FMREC":
+			st.FMRecord = val == "1"
 		case "GI_USERMNT":
 			st.UserMount = val == "1"
 		case "GI_RUN":

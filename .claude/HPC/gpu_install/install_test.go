@@ -25,10 +25,14 @@ type fakeHost struct {
 	depOut    []string // rpm -U --test 출력, 호출마다 하나씩 (다 쓰면 부족분 없음)
 	rcLocal   int      // /etc/rc.local 종료코드
 
-	uninstallRC int // DCGM 삭제 종료코드
-	killRC      int // GPU 사용 프로세스 종료 결과
-	kill2RC     int // 첫 설치가 실패한 뒤 다시 종료한 결과
-	unloadRC    int // 모듈 언로드 결과
+	uninstallRC int    // DCGM 삭제 종료코드
+	killRC      int    // GPU 사용 프로세스 종료 결과
+	kill2RC     int    // 첫 설치가 실패한 뒤 다시 종료한 결과
+	unloadRC    int    // 모듈 언로드 결과
+	rpmRC       int    // rpm 드라이버 삭제 결과
+	rpmOut      string // rpm 드라이버 삭제 출력
+	fmRC        int    // Fabric Manager 설치 결과
+	fmReadRC    int    // mount 방식 서버에서 FM rpm 읽기 확인 결과
 }
 
 // goodDcgm 은 major 기준 정상인 dcgmStateScript 출력이다.
@@ -47,6 +51,12 @@ func (f *fakeHost) use(t *testing.T) {
 	remoteRun = func(cfg *Config, host, script string, timeout time.Duration) (string, int, error) {
 		f.scripts = append(f.scripts, script)
 		switch {
+		case script == rpmRemoveScript:
+			return f.rpmOut, f.rpmRC, nil
+		case strings.Contains(script, "rpm -Uvh --oldpackage"):
+			return "GI_WHY=FM 실패 사유", f.fmRC, nil
+		case strings.HasPrefix(script, "timeout 10 head -c 1 "):
+			return "", f.fmReadRC, nil
 		case script == rcLocalScript:
 			return "rc.local out", f.rcLocal, nil
 		case script == gpuKillScript(0):
@@ -121,6 +131,12 @@ func (f *fakeHost) kinds() []string {
 			k = append(k, "kill-again")
 		case s == restoreScript:
 			k = append(k, "restore")
+		case s == rpmRemoveScript:
+			k = append(k, "rpm-remove")
+		case strings.Contains(s, "rpm -Uvh --oldpackage"):
+			k = append(k, "fm-install")
+		case strings.HasPrefix(s, "timeout 10 head -c 1 "):
+			k = append(k, "fm-check")
 		case s == dcgmUninstallScript:
 			k = append(k, "dcgm-uninstall")
 		case s == "systemctl start nvidia-dcgm":

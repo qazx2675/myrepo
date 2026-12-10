@@ -161,7 +161,9 @@ Go 단위 테스트: list 파싱, 버전과 파일 연결, nvidia-smi·dcgmi 출
 5. bash 래퍼, os8 바이너리 빌드, README
 6. VM 환경 구성(NFS/autofs, 가짜 도구, 가짜 rpm repo) → T1–T10
 
-## 10. 예정 작업: rpm 으로 설치된 드라이버 안내 (미구현)
+## 10. 예정 작업: rpm 으로 설치된 드라이버 안내 (§12 로 대체)
+
+> **§12 로 대체됨 (2026-12-10).** 아래는 이전 기록이다.
 
 > **상태: 자료를 기다리는 중.** 2026-11-30 에 요청을 받아 기록만 했다. 실제 rpm 설치 서버의 패키지 이름을 확인한 뒤 구현한다.
 
@@ -293,3 +295,55 @@ RHEL7 서버가 있으면 같은 자리에 안내를 낸다(질문 없음).
 ### 11.9 주의
 
 - RHEL7 에 580 이상을 요청하면 설치는 실패하는데, 그 전에 GPU job 종료(승인한 경우)와 --skip-dcgm 의 DCGM 삭제는 실행될 수 있다.
+
+## 12. rpm 드라이버 삭제 후 .run 설치, Fabric Manager 설치 (구현됨, 2026-12-10)
+
+§10 을 대체한다.
+
+### 12.1 결정 사항 (인터뷰)
+
+| 항목 | 결정 |
+|---|---|
+| rpm 드라이버 발견 | 서버·패키지 목록을 보여 주고 y 를 받으면 삭제. y 가 아니면 그 서버들만 빼고 나머지는 설치 |
+| 삭제 범위 | 드라이버 rpm + fabricmanager rpm. container-toolkit, DCGM, CUDA toolkit(nvcc)은 대상이 아님 |
+| 의존성 | 의존하는 패키지도 함께 삭제. 그 안에 CUDA toolkit 이 있으면 경고하고, 대상 패키지만 rpm -e --nodeps 로 삭제. 의존성 때문에 삭제가 실패하는 경우가 없어야 한다 |
+| 같은 버전이 rpm 으로 설치됨 | 항상 건너뜀(재설치 목록에 넣지 않음) |
+| fabricmanager 삭제 | 안내 메시지 출력 |
+| FM 설치 대상 | NVSwitch 장비이거나 기존에 fabricmanager 가 있던 서버. 드라이버 설치 뒤 같은 버전 설치 |
+| FM 파일 | .run 파일과 같은 폴더의 nvidia-fabricmanager-<드라이버버전>-<릴리스>.el<8|9|10>.x86_64.rpm |
+
+### 12.2 판정
+
+- **rpm 드라이버가 있는 서버**: 드라이버 본체 패키지가 하나라도 설치되어 있을 때. 본체 = nvidia-driver, kmod-nvidia*, dkms-nvidia*, akmod-nvidia*, nvidia-kmod*, xorg-x11-drv-nvidia*, cuda-drivers(-<버전>), nvidia-open*, nvidia-driver-latest*
+- **함께 지우는 패키지**: 본체 + nvidia-driver-*, libnvidia-*(libnvidia-container* 제외), nvidia-kmod-common, nvidia-modprobe, nvidia-persistenced, nvidia-settings, nvidia-xconfig, nvidia-libXNVCtrl*, xorg-x11-nvidia, fabricmanager
+- **fabricmanager**: nvidia-fabricmanager*, nvidia-fabric-manager*, cuda-drivers-fabricmanager*
+- **남기는 것**: nvidia-container*, libnvidia-container*, nvidia-docker*, datacenter-gpu-manager*(직접 대상은 아님)
+- **CUDA toolkit**: cuda, cuda-<숫자>*, cuda-toolkit*, cuda-nvcc*, cuda-libraries*, cuda-devel*, cuda-runtime* (cuda-drivers* 는 제외)
+
+### 12.3 흐름
+
+1. 현황 수집에서 rpm 패키지 목록, OS 메이저, NVSwitch, fabricmanager 를 모은다.
+2. 재설치 선택 → 보안 경고 → **rpm 삭제 확인(신규)** → GPU job 질문.
+   확인 화면: 서버별 삭제할 패키지, fabricmanager 삭제 안내, CUDA toolkit 경고.
+3. 서버별 설치: 사전 점검 → .run(과 FM rpm) 전송 → GPU job 종료 → **rpm 삭제** → .run 설치 → 확인 → **FM 설치** → DCGM → rc.local.
+   - 파일 전송까지 성공한 뒤에 삭제한다.
+   - 삭제 순서: rpm -e (의존 포함) → 실패하면 --nodeps → 그래도 실패하면 --nodeps --noscripts. 삭제 뒤 본체 패키지가 남아 있으면 그 서버는 실패.
+   - 삭제 후 /usr/lib/nvidia/alternate-install-* 를 지운다.
+4. FM 설치: rpm -Uvh (버전 낮추기 허용) → 이름이 다른 이전 FM 패키지는 먼저 삭제 → systemctl enable, restart → active 확인.
+   - 맞는 rpm 파일이 없으면 드라이버는 설치하고 결과에 "FM 필요"(받을 파일 이름 포함)를 표시한다.
+   - FM 설치 실패는 드라이버 성공, 이후 단계 실패로 기록한다.
+
+### 12.4 완료 조건
+
+1. n 을 입력하면 rpm 서버에는 삭제·설치 명령이 실행되지 않고 나머지는 설치된다.
+2. 같은 버전의 rpm 서버는 삭제되지 않는다.
+3. 의존 패키지가 있어도 삭제된다. CUDA toolkit 은 남고 경고가 나온다. (VM 에서 시험용 rpm 으로 확인)
+4. NVSwitch/기존 FM 서버에 같은 버전의 FM 이 설치되고, 파일이 없으면 안내가 나온다.
+5. rpm 이 없는 서버의 동작은 바뀌지 않는다.
+6. go vet, go test 통과.
+
+### 12.5 주의
+
+- 삭제한 뒤 .run 설치가 실패하면 그 서버는 드라이버가 없는 상태가 된다.
+- 실제 rpm 설치 서버의 패키지 목록은 확인하지 못했다. 현장에서 한 대로 먼저 시험한다.
+- 620 계열의 fabricmanager 는 드라이버와 버전 번호가 달라 자동 설치하지 않고 안내만 한다.
