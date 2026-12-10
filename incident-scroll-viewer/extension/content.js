@@ -53,6 +53,7 @@
     if (HAS_API) await chrome.storage.local.set({ [SEEN_KEY]: o });
     else localStorage.setItem(SEEN_KEY, JSON.stringify(o));
   }
+  function hhmm(t) { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
   // 인시던트 번호: 행 글자에서 REQ 로 시작하는 첫 번호(마지막 숫자까지)
   function incNo(t) { const m = String(t || '').match(/REQ[\w-]*\d/); return m ? m[0] : ''; }
 
@@ -554,13 +555,19 @@
 
   // ───────────────────────── 한 건 수집 ─────────────────────────
   async function captureRow(doc, cfg, row, prevSig, timeoutMs, state) {
+    // 중지(또는 뷰어 닫기)되면 원래 화면에 상세 창이 열린 채 남지 않도록 닫고 끝낸다
+    const stopped = async () => {
+      const m = findModal(doc, cfg);
+      if (m) await closeModal(doc, cfg, m, { closeFails: 0 });
+      return { error: '중지됨' };
+    };
     const tgt = clickTargetOf(row, cfg);
     const t0 = Date.now();
     fire(tgt, cfg.row.dbl);
     let modal = null;
     while (Date.now() - t0 < timeoutMs) {
       await sleep(150);
-      if (state.stopped) return { error: '중지됨' };
+      if (state.stopped) return stopped();
       const m = findModal(doc, cfg);
       if (!m) continue;
       const sig = modalSig(m);
@@ -576,7 +583,7 @@
     const deadline = Date.now() + Math.max(2000, timeoutMs);
     while (Date.now() < deadline) {
       await sleep(200);
-      if (state.stopped) return { error: '중지됨' };
+      if (state.stopped) return stopped();
       const cur = modalSig(modal);
       if (cur !== last) { last = cur; stableSince = Date.now(); continue; }
       const loading = cur.length < 300 && LOADING_TEXT.test(cur);
@@ -1003,6 +1010,8 @@
   #isv-viewer .isv-list{padding:16px 20px 0}
   #isv-viewer .isv-item{margin:0 auto 22px;max-width:100%}
   #isv-viewer .isv-head{display:flex;gap:8px;align-items:center;background:#1f2937;color:#fff;padding:7px 12px;border-radius:6px 6px 0 0;font-size:13px}
+  #isv-viewer .isv-upd{margin-left:auto;background:#16a34a;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;white-space:nowrap}
+  #isv-viewer .isv-rfw{display:flex;gap:4px;align-items:center;font-size:12px;color:#374151;white-space:nowrap}
   #isv-viewer .isv-no{background:#2563eb;border-radius:10px;padding:1px 8px;font-weight:bold}
   #isv-viewer .isv-head .isv-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #isv-viewer .isv-body{background:#fff;border:1px solid #d5d9e0;border-top:0;padding:10px;overflow:auto;position:relative;transform:translateZ(0)}
@@ -1064,6 +1073,8 @@
         '<div class="isv-main"><div class="isv-top"><b>인시던트 이어보기</b><span class="isv-prog"></span>' +
         '<button class="isv-btn isv-prev" title="이전 건 (k)">▲ 이전</button><button class="isv-btn isv-next" title="다음 건 (j)">▼ 다음</button>' +
         '<button class="isv-btn isv-pause" title="불러오기 일시정지/계속 (s)">일시정지</button>' +
+        '<span class="isv-rfw">자동 새로고침 <select class="isv-rf"><option value="0">끔</option><option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option><option value="30">30분</option></select>' +
+        '<button class="isv-btn isv-rnow" title="불러온 건을 지금 다시 열어 최신 내용으로 바꿈">지금 새로고침</button></span>' +
         '<button class="isv-btn isv-stop">불러오기 중지</button><button class="isv-btn isv-csv" title="불러온·실패·건너뛴 목록을 CSV 파일로 저장">CSV 저장</button><button class="isv-btn isv-close">닫기 (Esc)</button>' +
         '<div class="isv-srch"><input class="isv-q" type="search" placeholder="불러온 전체 인시던트에서 검색 (Ctrl+F)">' +
         '<button class="isv-btn isv-hp" title="이전 결과 (Shift+Enter)">◀</button><button class="isv-btn isv-hn" title="다음 결과 (Enter)">▶</button>' +
@@ -1092,7 +1103,10 @@
       this.prog = d.querySelector('.isv-prog');
       this.cnt = d.querySelector('.isv-cnt');
       d.querySelector('.isv-close').onclick = () => this.close();
-      d.querySelector('.isv-stop').onclick = () => { this.state.stopped = true; this.setProg('중지했습니다.'); };
+      d.querySelector('.isv-stop').onclick = () => { this.state.stopped = true; if (this.rstate) this.rstate.stopped = true; this.setProg('중지했습니다.'); };
+      this.rfSel = d.querySelector('.isv-rf');
+      this.rfSel.onchange = () => { this.refreshMin = Number(this.rfSel.value) || 0; this.lastRefreshEnd = Date.now(); setOpts({ refreshMin: this.refreshMin }); this.showNextRefresh(); };
+      d.querySelector('.isv-rnow').onclick = () => this.refreshAll(true);
       d.querySelector('.isv-pause').onclick = () => this.togglePause();
       d.querySelector('.isv-csv').onclick = () => this.exportCsv();
       d.querySelector('.isv-prev').onclick = () => this.jump(-1);
@@ -1482,11 +1496,125 @@
       a.onclick = () => this.scrollTo(sec);
       this.tocAll.appendChild(a);
       this.cnt.textContent = n;
+      this.items.push(sec);
       // 필터 중 못 찾은 항목이 있으면 새로 불러온 건으로 다시 맞춰 본다
       if (this.filter && this.fMiss) { clearTimeout(this.fTimer); this.fTimer = setTimeout(() => this.applyFilter(true), 800); }
       else if (this.filter) this.updFilterStatus();
       if (this.lastQ) this.scheduleSearch(true);
       else if (this.qIn) this.updHits();
+      return sec;
+    },
+    // ─── 자동 새로고침: 불러온 건을 원래 화면에서 다시 열어, 내용이 바뀐 건만 바꿔 넣는다 ───
+    tickRefresh() {
+      if (!this.open || this.refreshing) return;
+      const idle = !this.collecting && !this.loading;
+      if (this.refreshPending && idle) { this.refreshAll(true); return; }
+      if (this.refreshMin > 0 && idle && Date.now() - this.lastRefreshEnd >= this.refreshMin * 60000) this.refreshAll(false);
+    },
+    showNextRefresh() {
+      if (this.refreshing) return;
+      const t = this.lastRefreshAt ? '마지막 새로고침 ' + hhmm(this.lastRefreshAt) + ' (' + this.lastRefreshMsg + ')' : '';
+      const nx = this.refreshMin > 0 ? '다음 ' + hhmm(this.lastRefreshEnd + this.refreshMin * 60000) : '';
+      this.rfSel.title = [t, nx].filter(Boolean).join(' / ');
+    },
+    // 새로고침할 쪽의 문서: 처음 화면은 그대로, 다음 쪽은 주소 방식이면 숨은 프레임에 그 주소를 다시 연다
+    async refreshDoc(pg) {
+      if (pg.doc === document) return document;
+      const nx = this.cfg.next;
+      if (!nx || nx.mode !== 'url' || !pg.url) {
+        // 클릭 방식: 숨은 프레임에 지금 열려 있는 쪽만 새로고침(다른 쪽은 다시 열 수 없음)
+        return this.frame && this.frameDoc(this.frame) === pg.doc ? pg.doc : null;
+      }
+      const f = this.getFrame();
+      const ok = await this.frameLoad(f, () => { f.src = pg.url; });
+      const doc = ok ? this.frameDoc(f) : null;
+      if (doc) await this.waitRows(doc, 8000);
+      return doc;
+    },
+    async refreshAll(manual) {
+      if (!this.open || this.refreshing) return;
+      if (this.collecting || this.loading) {
+        this.refreshPending = true;
+        if (manual) this.setProg('불러오는 중입니다. 불러오기가 끝나면(또는 일시정지가 풀리면) 새로고침합니다.');
+        return;
+      }
+      this.refreshPending = false;
+      this.refreshing = true;
+      const rs = this.rstate = { stopped: false, closeFails: 0, paused: false };
+      const total = this.items.length;
+      let i = 0, changed = 0, same = 0, fail = 0;
+      try {
+        for (const pg of this.pages) {
+          const items = this.items.filter((x) => x._pg === pg);
+          if (!items.length) continue;
+          if (!this.open || rs.stopped) break;
+          const doc = await this.refreshDoc(pg);
+          if (!doc) { fail += items.length; i += items.length; continue; }
+          for (const sec of items) {
+            if (!this.open || rs.stopped) break;
+            i++;
+            this.setProg('새로고침 중 ' + i + ' / ' + total + '  (바뀜 ' + changed + '건)');
+            // 상태가 바뀌면 행 글자도 바뀌므로 REQ 번호로 먼저 찾는다
+            // (닫은 뒤 목록을 다시 그리는 사이트는 잠시 비어 있으므로 기다리며 찾는다)
+            let row = null;
+            for (const t0 = Date.now(); !row && Date.now() - t0 < this.timeoutMs; await sleep(200)) {
+              if (!this.open || rs.stopped) break;
+              const rows = findRows(doc, this.cfg);
+              row = (sec._no && rows.find((r) => incNo(textOf(r)) === sec._no)) || rows.find((r) => textOf(r) === sec._key) || null;
+            }
+            if (!this.open || rs.stopped) break;
+            if (!row) { fail++; continue; }
+            let res;
+            try { res = await captureRow(doc, this.cfg, row, this.lastKey === sec._key ? '' : this.prevSig, this.timeoutMs, rs); }
+            catch (e) { res = { error: String(e && e.message) }; }
+            if (!this.open) return;
+            if (!res.node) { if (res.error !== '중지됨') fail++; continue; }
+            this.prevSig = res.sig;
+            this.lastKey = sec._key;
+            if (res.sig === sec._sig) { same++; continue; }
+            this.replaceBody(sec, res.node, doc);
+            sec._sig = res.sig;
+            changed++;
+          }
+        }
+      } finally {
+        this.refreshing = false;
+        this.lastRefreshEnd = Date.now();
+      }
+      if (!this.open) return;
+      this.lastRefreshAt = Date.now();
+      this.lastRefreshMsg = '바뀜 ' + changed + '건 / 같음 ' + same + '건' + (fail ? ' / 못 함 ' + fail + '건' : '');
+      this.setProg((rs.stopped ? '새로고침을 중지했습니다. ' : '새로고침 완료 ' + hhmm(this.lastRefreshAt) + ' — ') + this.lastRefreshMsg +
+        (this.refreshMin > 0 ? '  (다음 ' + hhmm(this.lastRefreshEnd + this.refreshMin * 60000) + ')' : ''));
+      this.showNextRefresh();
+      if (changed) {
+        if (this.filter) this.applyFilter(true);
+        if (this.lastQ) this.scheduleSearch(true);
+      }
+      // 새로고침하는 동안 미뤄진 다음 페이지 불러오기
+      if (!this.ended && !this.state.stopped && this.cfg.next) {
+        const r = this.sent.getBoundingClientRect(), m = this.main.getBoundingClientRect();
+        if (r.top < m.bottom + 400) setTimeout(() => this.loadNext(), 50);
+      }
+    },
+    replaceBody(sec, node, srcDoc) {
+      const body = sec.querySelector('.isv-body');
+      const m = this.main.getBoundingClientRect();
+      const above = sec.getBoundingClientRect().top < m.top + this.topOff(); // 보고 있는 위치보다 위에 있는 건
+      const h0 = sec.offsetHeight;
+      if (body.classList.contains('isv-errbody')) { body.classList.remove('isv-errbody'); body.textContent = ''; }
+      const sr = body.shadowRoot || body.attachShadow({ mode: 'open' });
+      sr.textContent = '';
+      sr.appendChild(styleFragment(srcDoc || document));
+      sr.appendChild(node);
+      restoreScroll(sr);
+      let tag = sec.querySelector('.isv-upd');
+      if (!tag) { tag = document.createElement('span'); tag.className = 'isv-upd'; sec.querySelector('.isv-head').appendChild(tag); }
+      tag.textContent = '바뀜 ' + hhmm(Date.now());
+      const a = this.tocAll.querySelector('a[data-n="' + sec.dataset.n + '"]');
+      if (a) a.classList.remove('isv-err');
+      // 위쪽 건의 높이가 바뀌어도 보고 있던 화면이 밀리지 않게
+      if (above) this.main.scrollTop += sec.offsetHeight - h0;
     },
     async start(cfg) {
       this.open = true;
@@ -1498,8 +1626,19 @@
       this.ended = false;
       this.loading = false;
       this.prevSig = '';
+      this.lastKey = ''; // 마지막으로 연 건(새로고침 때 같은 건을 연달아 열면 prevSig 를 쓰지 않음)
       this.lastFirst = ''; // 같은 화면에서 다시 시작할 때 이전 실행의 첫 행과 비교하지 않도록
+      this.items = []; // 뷰어에 붙인 건(새로고침 대상)
+      this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
+      this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null;
       this.build();
+      const so = (await loadStore()).opts;
+      this.refreshMin = Number(so.refreshMin) || 0; // 기본 끔
+      this.rfSel.value = String(this.refreshMin);
+      if (this.rfSel.value !== String(this.refreshMin)) { this.refreshMin = 0; this.rfSel.value = '0'; }
+      this.lastRefreshEnd = Date.now();
+      clearInterval(this.rTimer);
+      this.rTimer = setInterval(() => this.tickRefresh(), 5000);
       this.timeoutMs = await getTimeoutMs();
       this.skipSeen = (await loadStore()).opts.skipSeen === true; // 기본 끔
       this.seenRec = await loadSeen();
@@ -1513,6 +1652,7 @@
       if (nx && nx.mode === 'url') page.label = Math.round((page.num - nx.first) / nx.delta) + 1;
       else page.label = page.num;
       this.page = page;
+      this.pages.push(page);
       await this.capturePage(page);
       if (!this.open) return;
       this.sent.textContent = this.cfg.next ? '아래로 스크롤하면 다음 페이지를 불러옵니다.' : '마지막입니다.';
@@ -1520,6 +1660,10 @@
       else this.sio.observe(this.sent);
     },
     async capturePage(page) {
+      this.collecting = true;
+      try { return await this.capturePage0(page); } finally { this.collecting = false; }
+    },
+    async capturePage0(page) {
       const first = findRows(page.doc, this.cfg);
       const sigFirst = first.length ? textOf(first[0]) : '';
       if (!first.length || (this.lastFirst && sigFirst === this.lastFirst)) { this.ended = true; return 0; }
@@ -1571,12 +1715,15 @@
           if (res.error === '중지됨') break;
           if (res.node) {
             this.prevSig = res.sig;
-            this.addItem(title, res.node, null, page.label, page.doc);
+            const sec = this.addItem(title, res.node, null, page.label, page.doc);
+            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: res.sig });
+            this.lastKey = key;
             this.log.push({ no, page: page.label, title, status: '불러옴', reason: '' });
             if (no) { this.seenRec[no] = Date.now(); saveSeen(this.seenRec); }
           } else {
             this.errors.push(page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error);
-            this.addItem(title, null, res.error, page.label);
+            const sec = this.addItem(title, null, res.error, page.label);
+            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: '' });
             this.log.push({ no, page: page.label, title, status: '실패', reason: res.error });
           }
         }
@@ -1627,7 +1774,7 @@
       return false;
     },
     async loadNext() {
-      if (this.loading || this.ended || !this.open || this.state.stopped) return;
+      if (this.loading || this.refreshing || this.ended || !this.open || this.state.stopped) return;
       this.loading = true;
       this.sent.textContent = '다음 페이지 불러오는 중…';
       try {
@@ -1672,6 +1819,7 @@
         const page = { doc, url: url || doc.URL, num };
         page.label = nx.mode === 'url' ? Math.round((num - nx.first) / nx.delta) + 1 : num;
         this.page = page;
+        this.pages.push(page);
         const n = await this.capturePage(page);
         if (!this.open) return;
         if (this.ended || !n) { this.ended = true; this.sent.textContent = '마지막입니다. (전체 ' + this.count + '건)'; return; }
@@ -1704,6 +1852,8 @@
     close() {
       this.open = false;
       if (this.state) this.state.stopped = true;
+      if (this.rstate) this.rstate.stopped = true;
+      clearInterval(this.rTimer);
       if (this.hlWins) { this.clearHl('isv-hit'); this.clearHl('isv-cur'); }
       clearTimeout(this.sTimer);
       try { this.io && this.io.disconnect(); this.sio && this.sio.disconnect(); } catch (e) { /* 무시 */ }
