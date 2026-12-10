@@ -73,11 +73,11 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 8. **DCGM 설치**
    - 패키지: `datacenter-gpu-manager-4-core`, `datacenter-gpu-manager-4-proprietary`, `datacenter-gpu-manager-4-cuda<N>`, `datacenter-gpu-manager-4-proprietary-cuda<N>`
    - **CUDA 버전이 바뀐 경우** (예: cuda12 → cuda13): 반대 버전의 `-cuda<M>`, `-proprietary-cuda<M>` 를 먼저 제거한 뒤 설치한다.
-   - mount 서버: 대상의 `/etc/yum.repos.d/rhel.repo` 에서 `enabled=0` 을 `enabled=1` 로 바꾸고 `dnf install` 을 실행한다. 끝나면 **원래 값(0)으로 복구**한다.
+   - mount 서버: 대상의 `/etc/yum.repos.d/rhel.repo` 에서 `enabled=0` 을 `enabled=1` 로 바꾸고 `yum install`(실패하면 `dnf install`)을 실행한다. 끝나면 **원래 값(0)으로 복구**한다.
      - 복구는 대상 쪽 스크립트의 `trap` 으로 처리해서, 성공·실패·중단 어느 경우에도 0으로 돌아가게 한다.
      - repo가 켜지지 않아 설치가 실패하는 일은 없어야 한다. 설치 직전에 enabled=1 이 실제로 적용됐는지 다시 확인한다.
    - scp 서버: 대상 rhel.repo 의 `baseurl`(file:// 경로)을 읽는다. **관리 서버의 같은 경로**에서 필요한 DCGM rpm(최신 버전)을 찾아 `/tmp/gpu_install/` 로 scp한다. 4종을 보낸 뒤 대상에서 `rpm -U --test` 로 부족한 의존성(capability)을 얻고, 같은 경로의 repodata(`primary.xml.gz`)에서 제공 rpm(x86_64/noarch 중 최신)을 찾아 추가 scp, 부족분이 없어질 때까지 반복(최대 10회)한다. 실패 사유: repodata 없음 `dcgm no repodata`, 제공 rpm 없음 `dcgm dep not found(cap,...)`.
-     이어서 `dnf localinstall -y --disablerepo='*'` 로 설치하고 rpm 파일을 지운다.
+     이어서 `yum localinstall -y --disablerepo='*'`(실패하면 `dnf localinstall`)로 설치하고 rpm 파일을 지운다.
 9. **서비스 기동과 판정**: `systemctl enable nvidia-dcgm` → `systemctl restart nvidia-dcgm` 을 실행한다.
    `is-active`, `is-enabled`, `dcgmi discovery -l` 이 모두 정상이고 GPU가 1개 이상 보여야 **DCGM 정상**으로 판정한다.
 10. **rc.local 실행**: 드라이버·DCGM(또는 CUDA 12/13 외라 DCGM 건너뜀)까지 성공한 서버에서만 `/etc/rc.local` 을 실행한다.
@@ -118,7 +118,7 @@ gpu02 570.172.08      # 이 호스트는 이 버전으로 설치
 1. **설치 대상 서버는 모두 폐쇄망(인터넷/https 불가)** 이다. 모든 파일(.run, DCGM rpm, Go 바이너리)은 관리 서버·autofs 경로에서만 가져오며 외부 다운로드는 하지 않는다. Go 바이너리는 정적 빌드(`CGO_ENABLED=0`, vendor 없이 사전 빌드 커밋)로 배포한다.
    rhel.repo 의 baseurl 은 `file://` 경로이고, 관리 서버에서도 같은 경로로 읽을 수 있다. 그 밖의 형식이면 오류 메시지만 표시한다.
 2. DCGM rpm 은 추가 의존성 없이 localinstall 된다. 의존성이 필요하면 그 rpm 도 같은 경로에서 함께 보낸다(테스트에서 확인).
-3. 대상 OS 는 RHEL/Rocky 8 이상(dnf)이다.
+3. 대상 OS 는 RHEL/Rocky 8 이상(dnf)이다. DCGM 은 RHEL7 에도 설치한다(12.8).
 4. 드라이버를 바꾼 뒤 재부팅은 하지 않는다. 모듈 교체만으로 nvidia-smi 가 새 버전을 보고해야 한다.
 
 ## 8. 테스트 (home-test VM 환경)
@@ -362,3 +362,10 @@ RHEL7 서버가 있으면 같은 자리에 안내를 낸다(질문 없음).
 - .run 드라이버는 rpm DB 에 없어 rpm -Uvh 가 의존성으로 거부된다. 대상 서버 `ldconfig -p` 에 libnvidia-fmdrv.so.1 이 있으면 --nodeps 로 설치, 없으면 이전 FM 을 지우기 전에 fail.
 - 이름이 다른 이전 FM 패키지(nvidia-fabricmanager, -devel 등)는 기존 규칙대로 삭제·기록한다(인터뷰 결정).
 - 미확인: 620 .run 이 libnvidia-fmdrv.so.1 을 설치하는지. 현장 한 대로 먼저 시험한다.
+
+### 12.8 추가: RHEL7 DCGM 설치 (yum 우선)
+
+- RHEL7 전용 드라이버가 아직 따로 있어 RHEL7 에도 DCGM 을 설치한다. RHEL7 은 dnf 가 없고, RHEL8 이상은 yum 이 dnf 링크다.
+- DCGM 의 install / localinstall / 반대 CUDA remove 는 yum 으로 먼저 하고, 실패하면(또는 yum 이 없으면) 같은 인자로 dnf 를 한 번 더 한다(인터뷰 결정).
+- RHEL8 에서 yum(=dnf) 이 실패하면 같은 작업을 한 번 더 하므로 실패 시간이 늘 수 있다.
+- Fabric Manager 설치(fmRepoInstall)는 바꾸지 않았다(dnf, 실패하면 rpm -Uvh).

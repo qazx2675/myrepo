@@ -169,6 +169,18 @@ func (d *DcgmState) state() string {
 	return dash(d.Active) + "/" + dash(d.Enabled) + "/GPU " + strconv.Itoa(d.GPUs)
 }
 
+// yumDnfFunc 는 패키지 명령 함수 yum_dnf 다. RHEL7 은 yum 만 있고 RHEL8 이상은 yum 이 dnf 링크라,
+// yum 으로 먼저 하고 실패하면(또는 yum 이 없으면) dnf 로 다시 한다.
+const yumDnfFunc = `yum_dnf() {
+  if command -v yum >/dev/null 2>&1; then
+    yum "$@" && return 0
+    command -v dnf >/dev/null 2>&1 || return 1
+    echo "yum $1 실패, dnf 로 다시 시도합니다"
+  fi
+  dnf "$@"
+}
+`
+
 // dcgmRemoveSnippet 은 반대 CUDA 의 DCGM 패키지가 있으면 서비스를 멈추고 저장소 없이 제거한다.
 func dcgmRemoveSnippet(major int) string {
 	return `rm_pkgs=""
@@ -178,13 +190,13 @@ done
 if [ -n "$rm_pkgs" ]; then
   echo "반대 CUDA 의 DCGM 패키지 제거:$rm_pkgs"
   systemctl stop nvidia-dcgm 2>/dev/null
-  dnf remove -y --disablerepo='*' $rm_pkgs || { echo "GI_FAIL=dcgm remove cuda` + strconv.Itoa(25-major) + ` failed"; exit 1; }
+  yum_dnf remove -y --disablerepo='*' $rm_pkgs || { echo "GI_FAIL=dcgm remove cuda` + strconv.Itoa(25-major) + ` failed"; exit 1; }
 fi
 `
 }
 
 // dcgmMountScript 는 mount 서버용 스크립트다. 서브셸 하나 안에서
-// repo 원본 저장 → trap 등록 → 반대 패키지 제거 → enabled=1 → 적용 확인 → dnf install 을 하고,
+// repo 원본 저장 → trap 등록 → 반대 패키지 제거 → enabled=1 → 적용 확인 → yum(실패하면 dnf) install 을 하고,
 // 성공·실패·중단 어느 경우에도 trap 이 원본(enabled=0)으로 되돌린다.
 // 앞선 실행이 강제 종료돼 원본 사본(.gpu_install.orig)이 남아 있으면 그것을 원본으로 쓴다.
 // 토글이 어긋나도 설치가 실패하지 않게 rhel.repo 의 저장소 id 를 --enablerepo 로도 넘긴다.
@@ -207,12 +219,12 @@ restore() {
 trap restore EXIT
 trap 'exit 130' INT TERM HUP PIPE
 grep -E '^[[:space:]]*enabled' "$orig" | sed 's/^/GI_REPO_BEFORE=/'
-` + dcgmRemoveSnippet(major) + `sed -i 's/^\([[:space:]]*enabled[[:space:]]*=[[:space:]]*\)0/\11/' "$repo"
+` + yumDnfFunc + dcgmRemoveSnippet(major) + `sed -i 's/^\([[:space:]]*enabled[[:space:]]*=[[:space:]]*\)0/\11/' "$repo"
 if grep -Eq '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*0' "$repo"; then echo "GI_FAIL=dcgm repo enable failed"; exit 1; fi
 ids=$(sed -n 's/^[[:space:]]*\[\([^]]*\)\].*/\1/p' "$repo" | paste -sd, -)
 echo "GI_REPO_IDS=$ids"
 if [ -z "$ids" ]; then echo "GI_FAIL=dcgm no repo id in rhel.repo"; exit 1; fi
-dnf install -y --setopt=skip_if_unavailable=True --disablerepo='*' --enablerepo="$ids" ` + strings.Join(dcgmPackages(major), " ") + ` || { echo "GI_FAIL=dcgm install failed"; exit 1; }
+yum_dnf install -y --setopt=skip_if_unavailable=True --disablerepo='*' --enablerepo="$ids" ` + strings.Join(dcgmPackages(major), " ") + ` || { echo "GI_FAIL=dcgm install failed"; exit 1; }
 )`
 }
 
@@ -222,8 +234,8 @@ func dcgmScpScript(files []string, major int) string {
 	for _, f := range files {
 		q = append(q, shQuote(f))
 	}
-	return "(\n" + dcgmRemoveSnippet(major) +
-		"dnf localinstall -y --disablerepo='*' " + strings.Join(q, " ") + ` || { echo "GI_FAIL=dcgm install failed"; exit 1; }
+	return "(\n" + yumDnfFunc + dcgmRemoveSnippet(major) +
+		"yum_dnf localinstall -y --disablerepo='*' " + strings.Join(q, " ") + ` || { echo "GI_FAIL=dcgm install failed"; exit 1; }
 )`
 }
 
@@ -375,7 +387,7 @@ func rpmVerCmp(a, b string) int {
 	return 1
 }
 
-// dcgmMount 는 mount 서버에서 rhel.repo 를 잠시 켜고 dnf install 한다. repo 복구를 확인하지 못하면 *restoreFail 을 켠다.
+// dcgmMount 는 mount 서버에서 rhel.repo 를 잠시 켜고 yum(실패하면 dnf) install 한다. repo 복구를 확인하지 못하면 *restoreFail 을 켠다.
 func dcgmMount(cfg *Config, t *Target, l *hostLog, major int, restoreFail *bool) bool {
 	out, rc := l.run(cfg, "DCGM 설치(rhel.repo 토글)", dcgmMountScript(rhelRepo, major), installTimeout)
 	if !strings.Contains(out, "GI_REPO_RESTORED=1") {
