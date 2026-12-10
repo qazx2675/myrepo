@@ -21,12 +21,12 @@
 # 비밀번호: 실행할 때 vCenter·ESXi 비밀번호를 한 번씩 입력받아 환경변수(VC_PASSWORD/ESXI_PASSWORD)로 각 도구에 넘긴다.
 # 셸에 남아 있는 예전 값을 쓰지 않도록 시작할 때 지운다.
 
-# ======================== 여기를 채우세요 ========================
-# vCenter 로그인 계정 (필수). 예: VC_ID="administrator@vsphere.local"  (-id 옵션으로 바꿔 줄 수도 있다)
+# ======================== 설정 (비워 두면 실행할 때 묻는다) ========================
+# vCenter 로그인 계정. 예: VC_ID="administrator@vsphere.local"  (-id 옵션으로 바꿔 줄 수도 있다)
 VC_ID=""
-# ESXi(BM) 계정 (필수). BM 을 vCenter 에 등록할 때 쓴다. 보통 root. 예: ESXI_ID="root"
+# ESXi(BM) 계정. BM 을 vCenter 에 등록할 때 쓴다. 보통 root. 예: ESXI_ID="root"
 ESXI_ID=""
-# BM 을 등록할 vCenter 폴더/클러스터 이름 (필수, 호스트 및 클러스터 화면의 이름). 예: ESXI_FOLDER="Cluster01"
+# BM 을 등록할 vCenter 폴더/클러스터 이름 (호스트 및 클러스터 화면의 이름). 예: ESXI_FOLDER="Cluster01"
 ESXI_FOLDER=""
 # (선택) BM 이름 뒤에 붙일 도메인. worklist 의 짧은 이름을 FQDN 으로 못 찾으면 "<BM>.<이 도메인>" 으로 등록한다.
 # 비우면 붙이지 않는다(worklist 에 BM 을 FQDN 으로 적는 경우). 예: ESXI_DOMAIN="example.com"
@@ -54,7 +54,7 @@ usage() {
 사용법: $0 [-v <vCenter>] [옵션]
 
   BM 목록은 ${HERE}/worklist.txt, 포트그룹은 ${HERE}/vswitch.txt (BM 포트그룹 VLAN) 를 읽는다.
-  계정·폴더·도메인은 ${HERE}/vm_setup.sh 맨 위 "여기를 채우세요" 블록에 적는다.
+  vCenter 계정·ESXi 계정·등록 폴더는 실행할 때 묻는다(맨 위 설정 블록에 적어 두면 묻지 않는다).
 
   -v <vCenter>  vCenter 주소 (환경변수 VC_IP 도 가능). 없으면 vcenter.txt 목록에서 번호로 고른다
                 (VMsetup 의 상위 폴더의 vcenter.txt, 없으면 vm-param-check 폴더의 것. 한 줄뿐이면 그것을 쓴다)
@@ -127,10 +127,18 @@ while getopts "v:i:s:w:c:nh" opt; do
     *) usage >&2; exit 2 ;;
   esac
 done
-# 맨 위 "여기를 채우세요" 블록의 필수 값이 비어 있으면 어느 변수인지 알려 주고 멈춘다
-for v in VC_ID ESXI_ID ESXI_FOLDER; do
-  [ -n "${!v}" ] || die "$v 가 비어 있습니다 — $HERE/vm_setup.sh 맨 위 \"여기를 채우세요\" 블록에 $v 값을 적은 뒤 다시 실행하세요."
-done
+# 계정·폴더: 맨 위 블록(또는 -id)에 값이 없으면 실행할 때 대화형으로 묻는다(빈 값이면 다시 묻는다)
+ask_required() { # ask_required <변수명> <안내문>
+  local __v=""
+  while [ -z "$__v" ]; do prompt __v "$2"; __v="${__v#"${__v%%[![:space:]]*}"}"; __v="${__v%"${__v##*[![:space:]]}"}"; done
+  printf -v "$1" '%s' "$__v"
+}
+if [ -z "$VC_ID" ] || [ -z "$ESXI_ID" ] || [ -z "$ESXI_FOLDER" ]; then
+  hdr "계정·등록 위치 입력"
+  [ -n "$VC_ID" ]       || ask_required VC_ID       "vCenter 로그인 계정 (예: administrator@vsphere.local): "
+  [ -n "$ESXI_ID" ]     || ask_required ESXI_ID     "ESXi(BM) 계정 (보통 root): "
+  [ -n "$ESXI_FOLDER" ] || ask_required ESXI_FOLDER "BM 을 등록할 vCenter 클러스터/폴더 이름 (예: Cluster01): "
+fi
 # SPEC_DIR: 기존 vm-param-check 폴더에 SPEC_DIR 을 복원해 두었으면 그것을 먼저 쓴다
 # (vm-param-check 의 01.vm_setting_check_insert.sh 와 같은 순서 — 두 도구가 같은 스펙을 본다)
 if [ -z "$SPEC_DIR" ]; then

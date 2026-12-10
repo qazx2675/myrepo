@@ -12,8 +12,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# ======================== 여기를 채우세요 ========================
-# vCenter 로그인 계정 (필수). 예: VC_ID="administrator@vsphere.local"  (-id 옵션으로 바꿔 줄 수도 있다)
+# ======================== 설정 (비워 두면 실행할 때 묻는다) ========================
+# vCenter 로그인 계정. 예: VC_ID="administrator@vsphere.local"  (-id 옵션으로 바꿔 줄 수도 있다)
 VC_ID=""
 # =================================================================
 
@@ -33,10 +33,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-if [ -z "$VC_ID" ]; then
-  echo "VC_ID 가 비어 있습니다 — $(pwd)/$(basename "$0") 맨 위 \"여기를 채우세요\" 블록에 VC_ID 값을 적거나 -id <계정> 으로 지정하세요." >&2
-  exit 1
-fi
+# 계정이 비어 있으면(맨 위 설정·-id 둘 다 없음) 대화형으로 묻는다(빈 값이면 다시 묻는다)
+while [ -z "$VC_ID" ]; do
+  printf 'vCenter 로그인 계정 (예: administrator@vsphere.local): ' >&2
+  IFS= read -r VC_ID || { echo "입력이 끝났습니다." >&2; exit 1; }
+  VC_ID="$(printf '%s' "$VC_ID" | tr -d '[:space:]')"
+done
 
 if [ ! -x ./vm-param-check ]; then
   echo "vm-param-check 실행파일이 없거나 실행 권한이 없습니다: $(pwd)/vm-param-check (저장소의 같은 경로에서 복사하거나 chmod +x)" >&2
