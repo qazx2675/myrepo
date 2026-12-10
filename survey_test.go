@@ -247,3 +247,26 @@ func TestHelpExampleSurvey(t *testing.T) {
 		t.Errorf("예시 실행 후 현재 폴더 파일 수가 바뀜")
 	}
 }
+
+// Ctrl+C: 2번이면 진행 중 호스트만 취소(전체 중단 아님), 3번이면 전체 중단하고 진행 중 호스트도 취소한다.
+func TestSurveyIntrPress(t *testing.T) {
+	in := newSurveyIntr()
+	a, b := in.add("svr1"), in.add("svr2")
+	in.press(1)
+	if a.wasCanceled() || b.wasCanceled() || in.aborted() {
+		t.Fatal("Ctrl+C 1번에 취소됨")
+	}
+	in.press(2)
+	if !a.wasCanceled() || !b.wasCanceled() || in.aborted() {
+		t.Fatalf("Ctrl+C 2번: 취소 %v %v, 중단 %v", a.wasCanceled(), b.wasCanceled(), in.aborted())
+	}
+	in.done("svr1", a)
+	in.done("svr2", b)
+	c := in.add("svr3")
+	in.press(3)
+	if !c.wasCanceled() || !in.aborted() || surveyAborted != 1 {
+		t.Fatalf("Ctrl+C 3번: 취소 %v, 중단 %v", c.wasCanceled(), in.aborted())
+	}
+	in.press(4) // 이미 중단했으면 다시 눌러도 그대로
+	surveyAborted = 0
+}
