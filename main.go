@@ -35,6 +35,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	defer cfg.removeTmp()
 	watchInterrupt()
 	entries, err := LoadList(cfg.ListFile)
 	if err != nil {

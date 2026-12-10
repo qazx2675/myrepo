@@ -2,9 +2,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -51,7 +55,85 @@ func findFM(dir, ver, osMajor string) string {
 	return name
 }
 
-// fmFile 은 t 에 설치할 FM rpm 파일 이름이다. 자동 설치할 수 없으면 name 은 "" 이고 need 에 "FM 필요 ..." 안내를 넣는다.
+// fmRepoPrefix 는 NVIDIA 드라이버 로컬 저장소 rpm 의 파일 이름 앞부분이다. 이 안에 FM rpm 이 들어 있다.
+const fmRepoPrefix = "nvidia-driver-local-repo-"
+
+// fmRepoName 은 드라이버 로컬 저장소 rpm 파일 이름이다.
+func fmRepoName(ver, osMajor string) string {
+	return fmRepoPrefix + "rhel" + osMajor + "-" + ver + "-1.0-1.x86_64.rpm"
+}
+
+// findRepo 는 dir 에서 드라이버 버전과 OS 메이저가 맞는 로컬 저장소 rpm 을 찾는다. 없으면 "".
+func findRepo(dir, ver, osMajor string) string {
+	m, _ := filepath.Glob(filepath.Join(dir, fmRepoPrefix+"rhel"+osMajor+"-"+ver+"-*.x86_64.rpm"))
+	if len(m) == 0 {
+		return ""
+	}
+	sort.Strings(m)
+	return filepath.Base(m[len(m)-1])
+}
+
+// findFMSource 는 FM 을 얻을 파일(FM rpm 또는 로컬 저장소 rpm)을 찾는다.
+// RHEL8·9 는 FM rpm 을 서로 설치할 수 있어, 서버 OS 와 같은 것이 없으면 다른 쪽을 쓴다.
+func findFMSource(dir, ver, osMajor string) string {
+	if osMajor == "" {
+		return ""
+	}
+	majors := []string{osMajor}
+	switch osMajor {
+	case "8":
+		majors = append(majors, "9")
+	case "9":
+		majors = append(majors, "8")
+	}
+	for _, m := range majors {
+		if n := findFM(dir, ver, m); n != "" {
+			return n
+		}
+		if n := findRepo(dir, ver, m); n != "" {
+			return n
+		}
+	}
+	return ""
+}
+
+// extractFM 은 로컬 저장소 rpm 에서 FM rpm 만 관리 서버의 임시 디렉토리에 꺼내 그 경로를 돌려준다.
+func extractFM(cfg *Config, repo, ver string) (string, error) {
+	return cfg.fmx.get(repo, func() (string, error) {
+		abs, err := filepath.Abs(repo)
+		if err != nil {
+			return "", err
+		}
+		d, err := os.MkdirTemp("", "gpu_install_fm.")
+		if err != nil {
+			return "", err
+		}
+		cfg.addTmp(d)
+		ctx, cancel := context.WithTimeout(context.Background(), fmTimeout)
+		defer cancel()
+		c := exec.CommandContext(ctx, "bash", "-c", `set -o pipefail; rpm2cpio "$1" | cpio -idm --quiet "$2"`,
+			"bash", abs, "*nvidia-fabricmanager-"+ver+"-*.x86_64.rpm")
+		c.Dir = d
+		var msg bytes.Buffer
+		c.Stdout, c.Stderr = &msg, &msg
+		if err := runChild(c); err != nil {
+			return "", fmt.Errorf("%s 풀기 실패: %v %s", filepath.Base(repo), err, strings.TrimSpace(msg.String()))
+		}
+		found := ""
+		filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() && strings.HasPrefix(e.Name(), "nvidia-fabricmanager-"+ver+"-") {
+				found = p
+			}
+			return nil
+		})
+		if found == "" {
+			return "", fmt.Errorf("%s 안에 nvidia-fabricmanager-%s rpm 이 없습니다", filepath.Base(repo), ver)
+		}
+		return found, nil
+	})
+}
+
+// fmFile 은 t 에 설치할 FM rpm 또는 로컬 저장소 rpm 파일 이름이다. 자동 설치할 수 없으면 name 은 "" 이고 need 에 "FM 필요 ..." 안내를 넣는다.
 func fmFile(dir string, t *Target) (name, need string) {
 	osMajor := t.Status.OSMajor
 	if osMajor == "" {
@@ -60,8 +142,8 @@ func fmFile(dir string, t *Target) (name, need string) {
 	if n := verNums(t.Version); len(n) > 0 && n[0] >= fmManualBranch {
 		return "", fmt.Sprintf("FM 필요: nvidia-fabricmanager-<FM버전>-<릴리스>.el%s.x86_64.rpm 직접 설치(%d 계열부터 드라이버와 버전이 다름)", osMajor, fmManualBranch)
 	}
-	if name = findFM(dir, t.Version, t.Status.OSMajor); name == "" {
-		return "", "FM 필요: " + fmFileName(t.Version, "1", osMajor)
+	if name = findFMSource(dir, t.Version, t.Status.OSMajor); name == "" {
+		return "", "FM 필요: " + fmFileName(t.Version, "1", osMajor) + " 또는 " + fmRepoName(t.Version, osMajor)
 	}
 	return name, ""
 }
@@ -120,8 +202,21 @@ func prepareFM(cfg *Config, t *Target, l *hostLog) bool {
 		l.say("%s (드라이버만 설치합니다)", need)
 		return true
 	}
+	local := filepath.Join(cfg.AutofsPath, name)
 	remote := path.Join(cfg.AutofsPath, name)
-	if t.Method == methodMount {
+	fromRepo := strings.HasPrefix(name, fmRepoPrefix)
+	if fromRepo {
+		l.say("%s 에서 Fabric Manager rpm 을 꺼냅니다", name)
+		p, err := extractFM(cfg, local, t.Version)
+		if err != nil {
+			t.Fail = "fm extract failed"
+			l.say("fail: %v", err)
+			return false
+		}
+		local, name = p, filepath.Base(p)
+	}
+	// 저장소에서 꺼낸 파일은 관리 서버에만 있으므로 mount 서버에도 보낸다.
+	if t.Method == methodMount && !fromRepo {
 		_, rc := l.run(cfg, "FM 파일 확인", "timeout 10 head -c 1 "+shQuote(remote)+" >/dev/null", shortTimeout)
 		switch {
 		case rc == 0:
@@ -134,7 +229,6 @@ func prepareFM(cfg *Config, t *Target, l *hostLog) bool {
 		}
 		l.say("대상 서버에서 %s 를 읽지 못해 scp 로 보냅니다", remote)
 	}
-	local := filepath.Join(cfg.AutofsPath, name)
 	l.say("scp: %s → %s/", local, remoteTmp)
 	if _, rc := l.run(cfg, "임시 디렉토리", "mkdir -p "+remoteTmp, shortTimeout); rc != 0 {
 		t.Fail = "mkdir " + remoteTmp + " failed"
@@ -157,6 +251,29 @@ func cleanFM(cfg *Config, t *Target, l *hostLog) {
 		t.fmSent = false
 		l.run(cfg, "FM 설치파일 삭제", "rm -f "+shQuote(t.fmRun), shortTimeout)
 	}
+}
+
+// fmRepoInstall 은 의존 패키지까지 설치되도록 repo 를 잠시 켜고(enabled=1) dnf 로 "$f" 를 설치한 뒤 바로 되돌린다.
+// repo 가 없거나 닿지 않으면 넘어가고, 뒤의 rpm -Uvh 가 설치한다. 복구 방식은 dcgmMountScript 와 같다.
+func fmRepoInstall(repo string) string {
+	return `(
+repo=` + shQuote(repo) + `
+orig="$repo.gpu_install.orig"
+[ -f "$repo" ] || exit 0
+[ -f "$orig" ] || cp -p "$repo" "$orig" || { echo "GI_SAY=rhel.repo 를 백업하지 못해 저장소 없이 설치합니다"; exit 0; }
+restore() {
+  trap '' INT TERM HUP PIPE
+  if cat "$orig" > "$repo" && rm -f "$orig"; then echo "GI_REPO_RESTORED=1"; else echo "GI_REPO_RESTORED=0"; fi
+}
+trap restore EXIT
+trap 'exit 130' INT TERM HUP PIPE
+sed -i 's/^\([[:space:]]*enabled[[:space:]]*=[[:space:]]*\)0/\11/' "$repo"
+ids=$(sed -n 's/^[[:space:]]*\[\([^]]*\)\].*/\1/p' "$repo" | paste -sd, -)
+[ -n "$ids" ] || exit 0
+dnf install -y --setopt=skip_if_unavailable=True --disablerepo='*' --enablerepo="$ids" "$f" ||
+  echo "GI_SAY=dnf 설치에 실패해 rpm 으로 설치합니다"
+)
+`
 }
 
 // fmInstallScript 는 FM rpm(file)을 설치하고 서비스를 켠다.
@@ -187,7 +304,8 @@ if [ -n "$old" ]; then
   mkdir -p "${fm_rec%/*}" && rpm -q $old >>"$fm_rec" || { echo "GI_WHY=fabricmanager 기록 실패 ($fm_rec)"; exit 1; }
   rpm -e --allmatches $old || rpm -e --nodeps --allmatches $old || { echo "GI_WHY=이전 FM 패키지 삭제 실패:$old"; exit 1; }
 fi
-rpm -Uvh --oldpackage --replacepkgs "$f" || { echo "GI_WHY=FM rpm 설치 실패"; exit 1; }
+nvra=$(rpm -qp "$f")
+` + fmRepoInstall(rhelRepo) + `rpm -q "$nvra" >/dev/null 2>&1 || rpm -Uvh --oldpackage --replacepkgs "$f" || { echo "GI_WHY=FM rpm 설치 실패"; exit 1; }
 ` + noStart + `systemctl daemon-reload
 systemctl enable nvidia-fabricmanager || { echo "GI_WHY=systemctl enable nvidia-fabricmanager 실패"; exit 1; }
 if ! { timeout 300 systemctl restart nvidia-fabricmanager && systemctl is-active --quiet nvidia-fabricmanager; }; then
@@ -213,6 +331,9 @@ func installFM(cfg *Config, t *Target, l *hostLog) bool {
 		if v, ok := strings.CutPrefix(line, "GI_SAY="); ok {
 			l.say("  %s", v)
 		}
+	}
+	if strings.Contains(out, "GI_REPO_RESTORED=0") {
+		l.say("경고: %s 를 원래 값으로 되돌리지 못했습니다. 대상에서 enabled 값을 확인하세요", rhelRepo)
 	}
 	if rc < 0 {
 		t.Fail = "fm install result unknown"

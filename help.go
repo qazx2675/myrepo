@@ -101,7 +101,11 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
   파일: <autofs경로>/nvidia-fabricmanager-<드라이버버전>-1.el8.x86_64.rpm (RHEL9 는 el9). .run 파일과 같은 폴더에 둡니다.
         (-1 은 릴리스 번호라 다를 수 있고, 여러 개면 가장 높은 것을 씁니다)
   받는 곳 (인터넷 PC): https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/  (RHEL9 는 rhel9)
-  설치: rpm -Uvh (버전 낮추기 허용) 후 nvidia-fabricmanager 를 enable·restart 하고 active 를 확인합니다.
+  저장소 파일도 됩니다: nvidia-driver-local-repo-rhel8-<드라이버버전>-1.0-1.x86_64.rpm 을 같은 폴더에 두면
+        관리 서버에서 FM rpm 만 꺼내(rpm2cpio, cpio) 대상 서버로 보냅니다(goscp 필요).
+  RHEL8·9 구분: 서버 OS 와 같은 파일을 먼저 쓰고, 없으면 다른 쪽(el8/el9) 파일을 씁니다.
+  설치: /etc/yum.repos.d/rhel.repo 를 잠시 enabled=1 로 바꿔 dnf 로 의존 패키지까지 설치하고 0 으로 되돌립니다.
+        저장소를 쓸 수 없으면 rpm -Uvh (버전 낮추기 허용). 그 뒤 nvidia-fabricmanager 를 enable·restart 하고 active 를 확인합니다.
         NVSwitch 가 없는 서버는 패키지만 설치하고 서비스는 켜지 않습니다.
   파일이 없으면 드라이버는 설치하고 결과에 'FM 필요: 파일이름' 을 표시합니다.
   620 계열부터는 fabricmanager 버전 번호가 드라이버와 달라 자동 설치하지 않습니다. 맞는 버전을 직접 설치하세요.

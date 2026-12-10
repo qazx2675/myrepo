@@ -77,7 +77,7 @@ func TestPrintFM(t *testing.T) {
 	var out bytes.Buffer
 	PrintFM(&out, dir, ts)
 	o := out.String()
-	for _, s := range []string{"nvidia-fabricmanager-535.1-1.el8.x86_64.rpm (miss)", "620 계열부터", "(new)"} {
+	for _, s := range []string{"nvidia-fabricmanager-535.1-1.el8.x86_64.rpm 또는 nvidia-driver-local-repo-rhel8-535.1-1.0-1.x86_64.rpm (miss)", "620 계열부터", "(new)"} {
 		if !strings.Contains(o, s) {
 			t.Errorf("%q 없음\n%s", s, o)
 		}
@@ -146,7 +146,7 @@ func TestInstallFMMissing(t *testing.T) {
 	}
 	var out bytes.Buffer
 	PrintResults(&out, []*Target{tg})
-	if !strings.Contains(out.String(), "ok (FM 필요: nvidia-fabricmanager-550.54.14-1.el8.x86_64.rpm)") {
+	if !strings.Contains(out.String(), "ok (FM 필요: nvidia-fabricmanager-550.54.14-1.el8.x86_64.rpm 또는 nvidia-driver-local-repo-rhel8-550.54.14-1.0-1.x86_64.rpm)") {
 		t.Errorf("%s", out.String())
 	}
 }
@@ -177,9 +177,9 @@ func TestFMInstallScriptFake(t *testing.T) {
 	const fake = `rpm() {
   echo "rpm $*" >>"$LOG"
   case "$1" in
-    -qp) echo nvidia-fabricmanager ;;
+    -qp) if [ "$2" = --qf ]; then echo nvidia-fabricmanager; else echo nvidia-fabricmanager-9; fi ;;
     -qa) printf '%s\n' $PKGS ;;
-    -q) shift; printf '%s-1.0\n' "$@" ;;
+    -q) shift; [ "$1" != nvidia-fabricmanager-9 ] || return 1; printf '%s-1.0\n' "$@" ;;
   esac
   return 0
 }
@@ -217,6 +217,53 @@ timeout() { shift; "$@"; }
 		}
 		if !ok {
 			t.Errorf("%s: rc=%d rec=%v\n%s\n%s", c.name, cmd.ProcessState.ExitCode(), recErr == nil, out, l)
+		}
+	}
+}
+
+// 서버 OS 와 같은 것을 먼저 쓰고, 없으면 RHEL8·9 를 서로 쓴다. FM rpm 이 없으면 로컬 저장소 rpm 을 고른다.
+func TestFindFMSource(t *testing.T) {
+	const ver = "580.196.11"
+	rpm8, rpm9 := fmFileName(ver, "1", "8"), fmFileName(ver, "1", "9")
+	repo8, repo9 := fmRepoName(ver, "8"), fmRepoName(ver, "9")
+	for _, c := range []struct {
+		files    []string
+		os, want string
+	}{
+		{[]string{rpm8, repo8}, "8", rpm8},
+		{[]string{repo8}, "8", repo8},
+		{[]string{repo8}, "9", repo8},
+		{[]string{rpm9}, "8", rpm9},
+		{[]string{rpm8, repo9}, "9", repo9},
+		{[]string{repo8}, "7", ""},
+		{[]string{repo8}, "", ""},
+		{[]string{fmRepoName("595.112.13", "8")}, "8", ""},
+	} {
+		if got := findFMSource(fmDir(t, c.files...), ver, c.os); got != c.want {
+			t.Errorf("%v el%s: %q, want %q", c.files, c.os, got, c.want)
+		}
+	}
+}
+
+// rhel.repo 는 dnf 를 돌리는 동안만 enabled=1 이고, 성공·실패 모두 원래대로 돌아온다.
+func TestFMRepoInstallFake(t *testing.T) {
+	b := findBash(t)
+	const orig = "[local]\nbaseurl=file:///x\nenabled=0\n"
+	for _, rc := range []string{"0", "1"} {
+		dir := filepath.ToSlash(t.TempDir())
+		repo := dir + "/rhel.repo"
+		if err := os.WriteFile(repo, []byte(strings.ReplaceAll(orig, "\\n", "\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(repo)
+		fake := "dnf() { echo \"dnf $*\"; cat " + shQuote(repo) + "; return " + rc + "; }\nf=/tmp/x.rpm\n"
+		out, err := exec.Command(b, "-c", fake+fmRepoInstall(repo)).CombinedOutput()
+		o := string(out)
+		after, _ := os.ReadFile(repo)
+		if err != nil || !strings.Contains(o, "enabled=1") || !strings.Contains(o, "--enablerepo=local /tmp/x.rpm") ||
+			!strings.Contains(o, "GI_REPO_RESTORED=1") || string(after) != string(before) ||
+			strings.Contains(o, "rpm 으로 설치합니다") != (rc == "1") {
+			t.Errorf("dnf rc=%s err=%v\n%s\nafter:\n%s", rc, err, o, after)
 		}
 	}
 }

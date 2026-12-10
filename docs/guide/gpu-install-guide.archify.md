@@ -208,7 +208,7 @@
 
 NVSwitch 장비이거나 기존에 fabricmanager가 있던 서버에, 드라이버 설치와 버전 확인 뒤 같은 버전을 설치합니다. NVSwitch가 없는 서버는 패키지만 설치하고 서비스는 켜지 않습니다.
 
-파일은 `.run`과 같은 폴더에 `nvidia-fabricmanager-<드라이버버전>-1.el8.x86_64.rpm`(RHEL9는 `el9`) 이름으로 둡니다. 인터넷이 되는 PC에서 [RHEL8 저장소](https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/)나 [RHEL9 저장소](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/)에서 받아 반입합니다.
+파일은 `.run`과 같은 폴더에 `nvidia-fabricmanager-<드라이버버전>-1.el8.x86_64.rpm`(RHEL9는 `el9`) 이름으로 둡니다. 인터넷이 되는 PC에서 [RHEL8 저장소](https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/)나 [RHEL9 저장소](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/)에서 받아 반입합니다. 드라이버 저장소 파일 `nvidia-driver-local-repo-rhel8-<드라이버버전>-1.0-1.x86_64.rpm`을 그대로 두어도 FM만 꺼내 설치합니다. RHEL8·9 파일은 서로 쓸 수 있고, 의존 패키지는 설치하는 동안만 `rhel.repo`를 켜서 받습니다.
 
 | 상황 | 결과 |
 | --- | --- |
