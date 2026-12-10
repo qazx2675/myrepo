@@ -68,7 +68,7 @@
 
   function inc(id) {
     const st = ['접수', '처리중', '완료', '보류'][id % 4];
-    return { id, title: '[INC-' + (1000 + id) + '] 서버' + (id % 5 + 1) + ' 디스크 사용량 경고 #' + id, st, who: '사용자' + (id % 3 + 1), date: '2026-12-' + String((id % 28) + 1).padStart(2, '0') };
+    return { id, title: '[REQ-' + (1000 + id) + '] 서버' + (id % 5 + 1) + ' 디스크 사용량 경고 #' + id, st, who: '사용자' + (id % 3 + 1), date: '2026-12-' + String((id % 28) + 1).padStart(2, '0') };
   }
   const body = document.getElementById('listBody');
   const start = (page - 1) * PER;
@@ -127,7 +127,7 @@
     const d = inc(id);
     let c = '';
     for (let i = 1; i <= 8; i++) c += '<div class="cmt"><span class="who">담당자' + i + '</span> : 인시던트 ' + id + ' 코멘트 ' + i + ' - 조치 내용 기록</div>';
-    return '<table class="info-tbl"><tr><th>번호</th><td>INC-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
+    return '<table class="info-tbl"><tr><th>번호</th><td>REQ-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
       '<div class="desc">현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')</div>' +
       '<div class="cmt-area">' + c + '</div>';
   }

@@ -41,6 +41,20 @@
     const sec = Number(s.opts.timeoutSec) || 6;
     return Math.max(2, Math.min(60, sec)) * 1000;
   }
+  // 본 건 기록(인시던트 번호 → 불러온 시각). 여러 프레임이 동시에 써도 설정을 덮어쓰지 않도록 설정과 따로 저장한다.
+  const SEEN_KEY = 'isv-seen:' + location.origin;
+  async function loadSeen() {
+    try {
+      if (HAS_API) return (await chrome.storage.local.get(SEEN_KEY))[SEEN_KEY] || {};
+      return JSON.parse(localStorage.getItem(SEEN_KEY) || 'null') || {};
+    } catch (e) { return {}; }
+  }
+  async function saveSeen(o) {
+    if (HAS_API) await chrome.storage.local.set({ [SEEN_KEY]: o });
+    else localStorage.setItem(SEEN_KEY, JSON.stringify(o));
+  }
+  // 인시던트 번호: 행 글자에서 REQ 로 시작하는 첫 번호(마지막 숫자까지)
+  function incNo(t) { const m = String(t || '').match(/REQ[\w-]*\d/); return m ? m[0] : ''; }
 
   // ───────────────────────── 메시지 ─────────────────────────
   function broadcast(msg) {
@@ -78,6 +92,7 @@
       case 'view-start': viewer.tryStart(); break;
       case 'diag': runDiag(); break;
       case 'reset': resetConfig(); break;
+      case 'clear-seen': clearSeen(); break;
       case 'set-opts': setOpts(msg.opts); break;
     }
   }
@@ -89,6 +104,13 @@
     await saveStore(s);
     if (had) status('학습한 설정을 지웠습니다. [학습]부터 다시 하세요.');
     else if (IS_TOP) status('지울 설정이 없습니다.');
+  }
+  async function clearSeen() {
+    const n = Object.keys(await loadSeen()).length;
+    await saveSeen({});
+    if (viewer.seenRec) viewer.seenRec = {};
+    if (n) status('본 건 기록 ' + n + '건을 지웠습니다.');
+    else if (IS_TOP) status('지울 본 건 기록이 없습니다.');
   }
   async function setOpts(opts) {
     const s = await loadStore();
@@ -882,14 +904,15 @@
       if (IS_TOP) broadcast({ cmd: 'diag-result', text: head + '\n  학습된 설정 없음' });
       return;
     }
-    const L = [head, '  건당 최대 대기: ' + ((Number(s.opts.timeoutSec) || 6)) + '초'];
+    const L = [head, '  건당 최대 대기: ' + ((Number(s.opts.timeoutSec) || 6)) + '초',
+      '  본 건 기록: ' + Object.keys(await loadSeen()).length + '건 / 본 건 건너뛰기: ' + (s.opts.skipSeen === false ? '끔' : '켬')];
     for (const [p, cfg] of entries) {
       L.push('', '● 학습 경로: ' + p + (p === location.pathname ? ' (현재 페이지)' : '') + '  학습 시각: ' + cfg.learnedAt);
       const rows = findRows(document, cfg);
       L.push('  [목록] 컨테이너: ' + cfg.row.containerSel);
       L.push('         행 태그: ' + cfg.row.rowTag + ' / 클릭 대상 경로: ' + (cfg.row.targetPath.map((x) => x.tag.toLowerCase() + '[' + x.i + ']').join(' > ') || '(행 자체)') + (cfg.row.dbl ? ' / 더블클릭' : ''));
       L.push('         현재 찾은 행: ' + rows.length + '건');
-      rows.slice(0, 3).forEach((r, i) => L.push('           ' + (i + 1) + '. ' + textOf(r).slice(0, 70)));
+      rows.slice(0, 3).forEach((r, i) => L.push('           ' + (i + 1) + '. [번호 ' + (incNo(textOf(r)) || '찾지 못함') + '] ' + textOf(r).slice(0, 70)));
       L.push('  [상세 창] 선택자: ' + cfg.modal.sel);
       L.push('            순번 선택자: ' + cfg.modal.selNth);
       const m = findModal(document, cfg);
@@ -1010,7 +1033,8 @@
       d.innerHTML = '<div class="isv-toc"><div class="isv-toc-h">목차 <span class="isv-cnt">0</span>건<span class="isv-fh"></span></div><div class="isv-toc-list"></div><div class="isv-toc-list isv-ftoc" style="display:none"></div></div>' +
         '<div class="isv-main"><div class="isv-top"><b>인시던트 이어보기</b><span class="isv-prog"></span>' +
         '<button class="isv-btn isv-prev" title="이전 건 (k)">▲ 이전</button><button class="isv-btn isv-next" title="다음 건 (j)">▼ 다음</button>' +
-        '<button class="isv-btn isv-stop">불러오기 중지</button><button class="isv-btn isv-close">닫기 (Esc)</button>' +
+        '<button class="isv-btn isv-pause" title="불러오기 일시정지/계속 (s)">일시정지</button>' +
+        '<button class="isv-btn isv-stop">불러오기 중지</button><button class="isv-btn isv-csv" title="불러온·실패·건너뛴 목록을 CSV 파일로 저장">CSV 저장</button><button class="isv-btn isv-close">닫기 (Esc)</button>' +
         '<div class="isv-srch"><input class="isv-q" type="search" placeholder="불러온 전체 인시던트에서 검색 (Ctrl+F)">' +
         '<button class="isv-btn isv-hp" title="이전 결과 (Shift+Enter)">◀</button><button class="isv-btn isv-hn" title="다음 결과 (Enter)">▶</button>' +
         '<span class="isv-hits"></span><label><input type="checkbox" class="isv-only"> 일치하는 건만 보기</label>' +
@@ -1039,6 +1063,8 @@
       this.cnt = d.querySelector('.isv-cnt');
       d.querySelector('.isv-close').onclick = () => this.close();
       d.querySelector('.isv-stop').onclick = () => { this.state.stopped = true; this.setProg('중지했습니다.'); };
+      d.querySelector('.isv-pause').onclick = () => this.togglePause();
+      d.querySelector('.isv-csv').onclick = () => this.exportCsv();
       d.querySelector('.isv-prev').onclick = () => this.jump(-1);
       d.querySelector('.isv-next').onclick = () => this.jump(1);
       this.qIn = d.querySelector('.isv-q');
@@ -1091,9 +1117,32 @@
       if (e.key === '/') { e.preventDefault(); this.qIn.focus(); this.qIn.select(); return; }
       if (e.key === 'j' || e.key === 'n') { e.preventDefault(); this.jump(1); }
       else if (e.key === 'k' || e.key === 'p') { e.preventDefault(); this.jump(-1); }
+      else if (e.key === 's') { e.preventDefault(); this.togglePause(); }
       else if (e.key === 'Escape' && e.target.ownerDocument !== document) { e.preventDefault(); this.close(); }
     },
     setProg(t) { if (this.prog) this.prog.textContent = t; },
+    // 일시정지: 건과 건 사이에서만 멈춘다(상세 창이 열린 채로 멈추지 않음)
+    togglePause() {
+      if (!this.state || this.state.stopped || !this.d) return;
+      this.state.paused = !this.state.paused;
+      this.d.querySelector('.isv-pause').textContent = this.state.paused ? '계속' : '일시정지';
+      if (this.state.paused) this.setProg('일시정지했습니다. [계속] 또는 s 키로 이어서 불러옵니다.  (전체 ' + this.count + '건 표시)');
+    },
+    // 불러온·실패·건너뛴 목록을 엑셀에서 바로 열리는 CSV(UTF-8 BOM, CRLF)로 저장
+    exportCsv() {
+      const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      const lines = [['순번', '인시던트 번호', '쪽', '결과', '실패 이유', '목록 행 글자'].map(q).join(',')];
+      this.log.forEach((x, i) => lines.push([i + 1, x.no, x.page, x.status, x.reason, x.title].map(q).join(',')));
+      const blob = new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+      const t = new Date(), p2 = (n) => String(n).padStart(2, '0');
+      const a = document.createElement('a');
+      a.download = 'incident-scroll_' + t.getFullYear() + p2(t.getMonth() + 1) + p2(t.getDate()) + '_' + p2(t.getHours()) + p2(t.getMinutes()) + '.csv';
+      a.href = URL.createObjectURL(blob);
+      this.d.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    },
     topOff() { const t = this.d && this.d.querySelector('.isv-top'); return (t ? t.offsetHeight : 46) + 4; },
 
     // ─── 통합 검색: 불러온 모든 건(제목줄 + 복사본 + 복사본 안 프레임)의 글자에서 찾는다 ───
@@ -1412,12 +1461,17 @@
       this.cfg = cfg;
       this.count = 0;
       this.errors = [];
-      this.state = { stopped: false, closeFails: 0 };
+      this.state = { stopped: false, closeFails: 0, paused: false };
+      this.log = []; // CSV 용: 불러옴·실패·건너뜀 기록
       this.ended = false;
       this.loading = false;
       this.prevSig = '';
+      this.lastFirst = ''; // 같은 화면에서 다시 시작할 때 이전 실행의 첫 행과 비교하지 않도록
       this.build();
       this.timeoutMs = await getTimeoutMs();
+      this.skipSeen = (await loadStore()).opts.skipSeen !== false;
+      this.seenRec = await loadSeen();
+      this.skipped = 0;
       const nx = cfg.next;
       const page = {
         doc: document,
@@ -1440,7 +1494,7 @@
       this.lastFirst = sigFirst;
       this.addPageMark(page.label);
       const seen = new Set();
-      let done = 0;
+      let done = 0, skipped = 0;
       for (let round = 0; round < 300; round++) {
         if (!this.open || this.state.stopped) break;
         // 글자는 지금(행이 화면에 붙어 있을 때) 읽어 둔다. 떨어져 나간 행의 innerText 는 칸 사이 공백이 빠져 다시 찾을 수 없다.
@@ -1454,6 +1508,17 @@
           if (!this.open || this.state.stopped) break;
           if (seen.has(key)) continue;
           seen.add(key);
+          const no = incNo(key);
+          const title = key.slice(0, 120);
+          // 이미 본 건(이전에 불러온 번호)은 누르지 않고 건너뛴다. 번호를 못 찾은 행은 건너뛰지 않는다.
+          if (this.skipSeen && no && this.seenRec[no]) {
+            skipped++; this.skipped++;
+            this.log.push({ no, page: page.label, title, status: '건너뜀(이미 본 건)', reason: '' });
+            this.setProg(page.label + '쪽 이미 본 건 ' + skipped + '건 건너뜀  (전체 ' + this.count + '건 표시)');
+            continue;
+          }
+          while (this.state.paused && this.open && !this.state.stopped) await sleep(200);
+          if (!this.open || this.state.stopped) break;
           // 상세 창을 닫으면서 목록이 다시 그려졌을 수 있으므로 글자로 다시 찾는다
           // (닫은 뒤 목록을 비웠다가 다시 채우는 사이트가 있으므로 바로 포기하지 않고 잠시 기다린다)
           let row = r0.isConnected ? r0 : null;
@@ -1464,7 +1529,6 @@
           if (this.state.stopped) break;
           done++;
           this.setProg(page.label + '쪽 불러오는 중 ' + done + '번째' + (first.length ? ' (화면 목록 ' + first.length + '건 이상)' : '') + '  (전체 ' + this.count + '건 표시)');
-          const title = key.slice(0, 120);
           let res;
           if (!row) res = { error: '목록 행이 사라짐(다시 그려짐)' };
           else {
@@ -1473,12 +1537,22 @@
           }
           if (!this.open) return 0;
           if (res.error === '중지됨') break;
-          if (res.node) { this.prevSig = res.sig; this.addItem(title, res.node, null, page.label, page.doc); }
-          else { this.errors.push(page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error); this.addItem(title, null, res.error, page.label); }
+          if (res.node) {
+            this.prevSig = res.sig;
+            this.addItem(title, res.node, null, page.label, page.doc);
+            this.log.push({ no, page: page.label, title, status: '불러옴', reason: '' });
+            if (no) { this.seenRec[no] = Date.now(); saveSeen(this.seenRec); }
+          } else {
+            this.errors.push(page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error);
+            this.addItem(title, null, res.error, page.label);
+            this.log.push({ no, page: page.label, title, status: '실패', reason: res.error });
+          }
         }
       }
-      this.setProg(this.state.stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : ''));
-      return done;
+      this.setProg((this.state.stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : '')) +
+        (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : ''));
+      // 모두 건너뛴 쪽도 "불러온 쪽"으로 센다(0 이면 마지막 페이지로 판단하므로)
+      return done + skipped;
     },
     getFrame() {
       if (this.frame) return this.frame;
@@ -1593,6 +1667,7 @@
         this.sent.appendChild(b);
       }
       this.errors.push('다음 페이지 로드 실패: ' + (url || '(클릭 방식)'));
+      this.log.push({ no: '', page: '', title: url || '(클릭 방식)', status: '실패', reason: '다음 페이지 로드 실패' });
     },
     close() {
       this.open = false;
@@ -1663,6 +1738,7 @@
             <button class="x cancel">학습 취소</button>
           </div>
           <div class="opt">건당 최대 대기 <input type="number" min="2" max="60" class="to" value="6"> 초</div>
+          <div class="opt"><label><input type="checkbox" class="sk" checked> 본 건 건너뛰기(REQ 번호 기준)</label> <button class="x sclr">본 건 기록 지우기</button></div>
           <textarea class="dg" readonly></textarea>
         </div>
       </div>`;
@@ -1704,9 +1780,13 @@
       const to = $('.to');
       loadStore().then((s) => {
         to.value = Number(s.opts.timeoutSec) || 6;
+        sk.checked = s.opts.skipSeen !== false;
         const r = root.querySelector('input[name=lm][value="' + (s.opts.learnMode === 'paste' ? 'paste' : 'click') + '"]');
         if (r) r.checked = true;
       });
+      const sk = $('.sk');
+      sk.onchange = () => broadcast({ cmd: 'set-opts', opts: { skipSeen: sk.checked } });
+      $('.sclr').onclick = () => { if (confirm('본 건 기록을 모두 지울까요? 다음 이어보기에서 모든 건을 다시 불러옵니다.')) broadcast({ cmd: 'clear-seen' }); };
       to.onchange = () => broadcast({ cmd: 'set-opts', opts: { timeoutSec: Math.max(2, Math.min(60, Number(to.value) || 6)) } });
       (document.body || document.documentElement).appendChild(host);
       this.host = host;

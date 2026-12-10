@@ -18,7 +18,7 @@
   setTimeout(() => {
     let cm = '';
     for (let i = 1; i <= 7; i++) cm += '<p><b>담당자' + i + '</b>: 내부프레임 인시던트 ' + id + ' 코멘트 ' + i + '</p>';
-    document.getElementById('c').innerHTML = '<h3>INC-' + (1000 + id) + ' 상세 (내부 프레임)</h3><div class="box">현상: 네트워크 지연\n조치: 스위치 포트 점검 (인시던트 ' + id + ')</div><div class="cmts">' + cm + '</div>';
+    document.getElementById('c').innerHTML = '<h3>REQ-' + (1000 + id) + ' 상세 (내부 프레임)</h3><div class="box">현상: 네트워크 지연\n조치: 스위치 포트 점검 (인시던트 ' + id + ')</div><div class="cmts">' + cm + '</div>';
   }, 350);
 </script>
 </body>
