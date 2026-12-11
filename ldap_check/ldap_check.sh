@@ -639,10 +639,11 @@ mount_check()
     fi
     MT_DEADLINE=$((UPTIME_CS + MOUNT_LIMIT))
 
-    # autofs 를 재시작한 직후에는 첫 df 가 아직 autofs 자리(Filesystem 이 "-" 나 맵 이름)를 보여 주고,
-    # 그 df 가 /appl 을 마운트시킵니다. 그래서 NFS 로 보이지 않으면 같은 15초 안에서 df 를 한 번 더 봅니다.
+    # autofs 를 재시작한 직후에는 첫 df 가 아직 autofs 자리(Filesystem 이 "-" 나 맵 이름)나 / 를 보여 주고,
+    # 그 df 가 /appl 을 마운트시킵니다. 같은 값으로 다시 적용해 재시작만 한 노드도 그렇습니다.
+    # 그래서 NFS 로 보이지 않으면 같은 15초 안에서 1초 간격으로 df 를 최대 5번까지 봅니다.
     local try
-    for try in 1 2; do
+    for try in 1 2 3 4 5; do
         bg_start df env LC_ALL=C df -hP /appl
         if ! bg_wait; then
             put_mount FAIL timeout - "$want" "15초 안에 df 가 끝나지 않음(응답 없음)"
@@ -670,13 +671,15 @@ DF_EOF
         case "$rc" in
             126|127) put_mount FAIL error - "$want" "df 를 실행할 수 없음"; return ;;
         esac
-        [ "$try" = "2" ] && break
+        [ "$try" = "5" ] && break
         if [ "$rc" = "0" ] && [ "$rows" = "1" ]; then
             case "$colon $fs" in
                 1\ ldap://*|1\ ldaps://*|0\ *) ;;
                 *) break ;;
             esac
         fi
+        # 남은 시간이 2초보다 적으면 더 기다리지 않고 지금 결과로 판정합니다.
+        uptime_cs 2>/dev/null && [ $((MT_DEADLINE - UPTIME_CS)) -gt 200 ] || break
         sleep 1
     done
     if [ "$rc" != "0" ] || [ "$rows" != "1" ]; then

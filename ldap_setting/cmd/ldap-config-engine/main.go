@@ -793,7 +793,7 @@ func ldapMonitorLabel(lines []string) (string, bool) {
 	case "OK":
 		return "완료(OK)", false
 	case "NOCHANGE":
-		return "완료(변경없음)", false
+		return "완료(이미 같은 값)", false
 	case "WARN", "HOLD": // 체크 결과
 		return "완료(" + st + ")", false
 	default:
