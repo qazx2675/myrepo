@@ -1,0 +1,60 @@
+{
+  "runner": ["gossh", "{host}", "{cmd}"],
+  "messages_path": "/var/log/messages",
+  "sa_dir": "/var/log/sa",
+  "hardware_key": "hardware",
+  "patterns": {
+    "critical_os": [
+      "kernel panic",
+      "Kernel panic",
+      "BUG:",
+      "Oops",
+      "general protection fault",
+      "[Cc]all [Tt]race",
+      "soft lockup",
+      "hard LOCKUP",
+      "watchdog: BUG",
+      "Out of memory",
+      "oom-killer",
+      "segfault",
+      "unable to handle kernel"
+    ],
+    "hardware": [
+      "Machine [Cc]heck",
+      "mce:",
+      "MCE ",
+      "[Hh]ardware [Ee]rror",
+      "EDAC",
+      "[Cc]orrected error",
+      "[Uu]ncorrected error",
+      "[Cc]orrectable [Ee]rror",
+      "temperature above threshold",
+      "[Tt]hermal.*(throttl|critical|trip)",
+      "Critical temperature",
+      "CPU[0-9]+: (Core|Package) temperature",
+      "I/O error",
+      "medium error",
+      "unrecovered read error",
+      "ata[0-9]+.*error",
+      "scsi.*error",
+      "end_request",
+      "critical medium error",
+      "link is down",
+      "Buffer I/O error"
+    ],
+    "filesystem": [
+      "EXT4-fs error",
+      "EXT4-fs.*(warning|corrupt)",
+      "XFS.*([Ee]rror|[Cc]orrupt|[Ii]nternal error)",
+      "Remounting filesystem read-only",
+      "remounting filesystem read-only"
+    ]
+  },
+  "boot_markers": [
+    "kernel: Linux version",
+    "kernel: Command line:",
+    "systemd\\[1\\]: Startup finished",
+    "Booting Linux",
+    "syslogd.*restart"
+  ]
+}
