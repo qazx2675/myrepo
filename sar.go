@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -21,14 +22,21 @@ func buildSarCmd(cfg *Config, opt Options) string {
 	return b.String()
 }
 
-// parseSar는 buildSarCmd 출력을 파싱해 CPU/MEM 평균과 임계값 이상 구간을 계산한다.
+// parseSar는 buildSarCmd 출력을 날짜순으로 정렬 파싱해 CPU/MEM 평균·피크와 임계값 이상 구간을 계산한다.
 func parseSar(out string, threshold float64) *SarResult {
 	res := &SarResult{}
 	sec := splitSections(out)
-	for name, lines := range sec {
-		if !strings.HasPrefix(name, "SAR ") {
-			continue
+
+	var sarKeys []string
+	for name := range sec {
+		if strings.HasPrefix(name, "SAR ") {
+			sarKeys = append(sarKeys, name)
 		}
+	}
+	sort.Strings(sarKeys)
+
+	for _, name := range sarKeys {
+		lines := sec[name]
 		date := strings.TrimSpace(strings.TrimPrefix(name, "SAR "))
 		res.Days++
 
@@ -59,15 +67,23 @@ func parseSar(out string, threshold float64) *SarResult {
 	return res
 }
 
-// parseMetric은 한 날짜의 sar 블록에서 사용률을 누적하고, 임계값 이상 연속 구간을 범위로 묶는다.
+func isAMPM(s string) bool {
+	return s == "AM" || s == "PM"
+}
+
+// parseMetric은 한 날짜의 sar 블록에서 사용률을 누적하고, 전체 피크와 임계값 이상 연속 구간을 계산한다.
 // isIdle=true면 col(%idle)을 100에서 뺀 값을 사용률로 본다.
 func parseMetric(m *SarMetric, date string, lines []string, col string, isIdle bool, threshold float64) {
 	idx := -1
+	headerHasAMPM := false
 	for _, l := range lines {
 		fields := strings.Fields(l)
 		for i, f := range fields {
 			if f == col {
 				idx = i
+				if len(fields) > 1 && isAMPM(fields[1]) {
+					headerHasAMPM = true
+				}
 				break
 			}
 		}
@@ -89,20 +105,38 @@ func parseMetric(m *SarMetric, date string, lines []string, col string, isIdle b
 
 	for _, l := range lines {
 		fields := strings.Fields(l)
-		if len(fields) <= idx {
+		if len(fields) < 2 {
 			continue
 		}
 		t := fields[0]
 		if !strings.Contains(t, ":") {
-			continue // 데이터 행이 아님(헤더/빈 줄/Average 등)
+			continue // 데이터 행이 아님(헤더/빈 줄 등)
 		}
-		if strings.HasPrefix(fields[0], "Average") {
+		if strings.HasPrefix(t, "Average") {
 			continue
 		}
-		if isIdle && !(len(fields) > 1 && fields[1] == "all") {
+
+		rowAMPM := isAMPM(fields[1])
+		rowIdx := idx
+		if !headerHasAMPM && rowAMPM {
+			rowIdx++
+		} else if headerHasAMPM && !rowAMPM {
+			rowIdx--
+		}
+		if rowIdx < 0 || len(fields) <= rowIdx {
+			continue
+		}
+
+		cpuCol := 1
+		if rowAMPM {
+			cpuCol = 2
+			t = t + " " + fields[1]
+		}
+		if isIdle && !(len(fields) > cpuCol && fields[cpuCol] == "all") {
 			continue // CPU는 all 집계 행만
 		}
-		v, err := strconv.ParseFloat(fields[idx], 64)
+
+		v, err := strconv.ParseFloat(fields[rowIdx], 64)
 		if err != nil {
 			continue
 		}
@@ -112,6 +146,10 @@ func parseMetric(m *SarMetric, date string, lines []string, col string, isIdle b
 		}
 		m.Sum += usage
 		m.Samples++
+		if m.Samples == 1 || usage > m.Peak {
+			m.Peak = usage
+		}
+
 		if usage >= threshold {
 			if run == nil {
 				run = &SarRange{Date: date, Start: t, End: t, Peak: usage}

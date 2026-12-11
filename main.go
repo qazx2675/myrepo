@@ -1,25 +1,30 @@
-// RHEL/Rocky 다중 호스트 로그·사용량 점검 도구 — 크리티컬/OS/하드웨어 로그 이상과 sar 사용량을 수집해 리포트(읽기 전용)
+// RHEL/Rocky 다중 호스트 크리티컬 장애·OS설치일·사용량 점검 도구 (Go, 읽기 전용)
 package main
 
 import (
 	"flag"
 	"fmt"
 	"os"
-	"sync"
+	"strings"
 	"time"
 )
 
 func main() {
 	hostsPath := flag.String("hosts", "hosts.txt", "점검 대상 호스트 목록 파일 (한 줄에 하나, # 주석 허용)")
 	configPath := flag.String("config", "", "설정 JSON 경로 (없으면 내장 기본값 사용)")
-	date := flag.String("date", "", "특정일 로그 검사 (YYYY-MM-DD). 지정하면 해당일 로그 존재/이상 여부를 추가 점검")
+	gosshBin := flag.String("gossh-bin", "", "gossh 실행 파일 경로 (미지정 시 GOSSH_BIN 환경변수 -> PATH -> /usr/local/bin/gossh)")
+	rotated := flag.Int("rotated", 1, "현재 messages 외 추가로 검사할 최근 로테이션 로그 파일 개수 (0=현재 파일만)")
+	allLogs := flag.Bool("all-logs", false, "보관된 모든 로테이션 로그(messages-*) 전체 검사")
+	minScore := flag.Int("min-score", 0, "크리티컬 판정 최소 가중치 점수 (0=설정값/기본 100 사용)")
+	date := flag.String("date", "", "특정일 로그 검사 (YYYY-MM-DD). 지정하면 해당일 로그 존재/크리티컬 이상 여부를 추가 점검")
 	rebootDepth := flag.Int("reboot-depth", 300, "재부팅 전후로 볼 로그 줄 수")
 	allReboots := flag.Bool("all-reboots", false, "보관 로그 내 모든 재부팅 확인 (기본: 최근 재부팅만)")
 	from := flag.String("from", "", "sar 시작일 (YYYY-MM-DD, 기본: 30일 전)")
 	to := flag.String("to", "", "sar 종료일 (YYYY-MM-DD, 기본: 오늘)")
 	threshold := flag.Float64("threshold", 90, "사용률 경보 임계값(%) — 이 값 이상인 구간을 보고")
-	concurrency := flag.Int("concurrency", 10, "동시 접속 호스트 수 (worker pool)")
-	timeout := flag.Int("timeout", 120, "호스트별 원격 명령 타임아웃(초)")
+	concurrency := flag.Int("concurrency", 10, "동시 접속/컨텍스트 수집 수")
+	timeout := flag.Int("timeout", 120, "호스트별/배치 원격 명령 타임아웃(초)")
+	colorFlag := flag.String("color", "auto", "터미널 색상 출력 (auto|always|never)")
 	out := flag.String("out", "", "리포트 저장 경로 (기본: health-report-<시각>.txt)")
 	noSar := flag.Bool("no-sar", false, "sar 사용량 점검 생략")
 	flag.Parse()
@@ -38,14 +43,26 @@ func main() {
 		fail("호스트 목록이 비어 있습니다: %s", *hostsPath)
 	}
 
+	effMinScore := cfg.MinScore
+	if *minScore > 0 {
+		effMinScore = *minScore
+	}
+
 	opt := Options{
 		Date:        *date,
 		RebootDepth: *rebootDepth,
 		AllReboots:  *allReboots,
+		Rotated:     *rotated,
+		AllLogs:     *allLogs,
 		From:        *from,
 		To:          *to,
 		Threshold:   *threshold,
 		NoSar:       *noSar,
+		GosshBin:    *gosshBin,
+		MinScore:    effMinScore,
+		Color:       *colorFlag,
+		Concurrency: *concurrency,
+		useColor:    shouldUseColor(*colorFlag),
 	}
 	if err := opt.resolveDates(); err != nil {
 		fail("%v", err)
@@ -54,23 +71,10 @@ func main() {
 		fail("패턴 컴파일 실패: %v", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "점검 시작: 호스트 %d대, 동시 %d (%s)\n", len(hosts), *concurrency, time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(os.Stderr, "점검 시작: 호스트 %d대, 모드 %s (%s)\n",
+		len(hosts), cfg.RunnerMode, time.Now().Format("2006-01-02 15:04:05"))
 
-	sem := make(chan struct{}, *concurrency)
-	var wg sync.WaitGroup
-	reports := make([]*HostReport, len(hosts))
-	for i, h := range hosts {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int, h string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			reports[i] = checkHost(cfg, opt, h)
-			fmt.Fprintf(os.Stderr, "  [%s] 완료\n", h)
-		}(i, h)
-	}
-	wg.Wait()
-
+	reports := checkAllHosts(cfg, opt, hosts)
 	report := RenderReport(reports, opt)
 	fmt.Print(report)
 
@@ -78,10 +82,31 @@ func main() {
 	if outPath == "" {
 		outPath = fmt.Sprintf("health-report-%s.txt", time.Now().Format("20060102-150405"))
 	}
-	if err := os.WriteFile(outPath, []byte(report), 0644); err != nil {
+	if err := os.WriteFile(outPath, []byte(stripANSI(report)), 0644); err != nil {
 		fmt.Fprintf(os.Stderr, "리포트 저장 실패: %v\n", err)
 	} else {
 		fmt.Fprintf(os.Stderr, "리포트 저장: %s\n", outPath)
+	}
+}
+
+func shouldUseColor(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "always":
+		return true
+	case "never":
+		return false
+	default:
+		if os.Getenv("NO_COLOR") != "" {
+			return false
+		}
+		if os.Getenv("FORCE_COLOR") != "" {
+			return true
+		}
+		fi, err := os.Stdout.Stat()
+		if err != nil {
+			return false
+		}
+		return (fi.Mode() & os.ModeCharDevice) != 0
 	}
 }
 

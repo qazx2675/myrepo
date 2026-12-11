@@ -1,22 +1,44 @@
 package main
 
 import (
+	"compress/gzip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// bash -c 러너로 로컬 fixture를 원격 호스트처럼 다뤄 전체 로그 파이프라인을 검증한다.
-func TestCheckHostLogs(t *testing.T) {
+// bash -c 러너로 로컬 fixture(일반 + .gz 로테이션 + OS설치일 + 재부팅 클러스터링)를 검증한다.
+func TestCheckHostLogsRotatedAndInstallDate(t *testing.T) {
 	dir := t.TempDir()
 	msg := filepath.Join(dir, "messages")
-	content := `Dec 11 10:00:01 host kernel: usb 1-1: new high-speed USB device
+	rotGz := msg + "-20261210.gz"
+	instFile := filepath.Join(dir, "anaconda.log")
+
+	if err := os.WriteFile(instFile, []byte("anaconda install log\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 로테이션(.gz) 로그에 과거 XFS 강제 셧다운 포함
+	f, err := os.Create(rotGz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := gzip.NewWriter(f)
+	if _, err := gw.Write([]byte("Dec 10 23:50:00 host kernel: XFS (dm-1): xfs_force_shutdown(0x8) called\n")); err != nil {
+		t.Fatal(err)
+	}
+	gw.Close()
+	f.Close()
+
+	// 현재 messages: 오탐 로그 + MCE 치명 + OOM + 1회 부팅(마커 3개가 연속 -> 1회로 묶여야 함)
+	content := `Dec 11 10:00:01 host app: debug: checking BUG: trace
 Dec 11 10:01:00 host kernel: mce: [Hardware Error]: Machine check events logged
 Dec 11 10:02:00 host kernel: EXT4-fs error (device sda1): ext4_find_entry: reading directory
-Dec 11 10:03:00 host kernel: Linux version 4.18.0-513.el8.x86_64
-Dec 11 10:03:05 host kernel: Out of memory: Killed process 1234 (java), oom-killer invoked
-Dec 11 10:03:10 host kernel: ata1.00: error: { UNC } during READ FPDMA QUEUED
-Dec 11 10:04:00 host systemd[1]: Startup finished in 3.210s.
+Dec 11 10:03:00 host kernel: Out of memory: Killed process 1234 (java), oom-killer invoked
+Dec 11 10:03:10 host kernel: Linux version 4.18.0-553.el8_10.x86_64
+Dec 11 10:03:11 host kernel: Command line: BOOT_IMAGE=/vmlinuz
+Dec 11 10:03:20 host systemd[1]: Startup finished in 3.210s.
 Dec 11 10:05:00 host sshd[999]: Accepted password for root
 `
 	if err := os.WriteFile(msg, []byte(content), 0644); err != nil {
@@ -24,42 +46,54 @@ Dec 11 10:05:00 host sshd[999]: Accepted password for root
 	}
 
 	cfg := defaultConfig()
+	cfg.RunnerMode = "per_host"
 	cfg.Runner = []string{"bash", "-c", "{cmd}"}
 	cfg.MessagesPath = msg
+	cfg.InstallDatePaths = []string{instFile}
 	cfg.TimeoutSec = 30
 	if err := cfg.compile(); err != nil {
 		t.Fatal(err)
 	}
 
-	opt := Options{RebootDepth: 3, NoSar: true, Date: "2026-12-11"}
+	opt := Options{
+		RebootDepth: 5,
+		Rotated:     1,
+		NoSar:       true,
+		Date:        "2026-12-11",
+		Concurrency: 1,
+	}
 	if err := opt.resolveDates(); err != nil {
 		t.Fatal(err)
 	}
 
-	r := checkHost(cfg, opt, "localhost")
-	if r.Err != nil {
-		t.Fatalf("checkHost err: %v", r.Err)
+	reports := checkAllHosts(cfg, opt, []string{"localhost"})
+	if len(reports) != 1 || reports[0].Err != nil {
+		t.Fatalf("checkAllHosts failed: %+v", reports)
+	}
+	r := reports[0]
+
+	// OS 설치일 확인
+	if r.OSInstallDate == "" || r.OSInstallSource != instFile {
+		t.Errorf("OSInstallDate=%q Source=%q, want non-empty and %q", r.OSInstallDate, r.OSInstallSource, instFile)
 	}
 
-	// mce, EXT4-fs, Out of memory/oom-killer, ata1 => 최소 4건
-	if len(r.ProblemsMessages) < 4 {
-		t.Errorf("ProblemsMessages=%d, want >=4; got %+v", len(r.ProblemsMessages), r.ProblemsMessages)
+	// .gz 로테이션(XFS) + 현재 messages 크리티컬(MCE/EXT4/OOM) 검출 확인
+	if len(r.Criticals) < 2 {
+		t.Errorf("Criticals=%d, want >=2; got %+v", len(r.Criticals), r.Criticals)
 	}
-	if !hasGroup(r.ProblemsMessages, "hardware") {
-		t.Error("hardware 그룹 미검출")
-	}
-	if !hasGroup(r.ProblemsMessages, "filesystem") {
-		t.Error("filesystem 그룹 미검출")
-	}
-	if !hasGroup(r.ProblemsMessages, "critical_os") {
-		t.Error("critical_os 그룹 미검출")
+	if r.FilteredCount == 0 {
+		t.Error("expected debug line to be counted in FilteredCount")
 	}
 
-	// 부팅 마커 2개(Linux version, Startup finished), 기본은 최근 1회
+	// 연속 3개 부팅 마커가 1회의 재부팅으로 클러스터링되어야 함
 	if len(r.Reboots) != 1 {
-		t.Fatalf("Reboots=%d, want 1 (최근 1회)", len(r.Reboots))
+		t.Fatalf("Reboots=%d, want 1 (clustered)", len(r.Reboots))
 	}
-	// 최근 부팅(systemd Startup finished) 전후 3줄에 oom/ata 이상이 잡혀야 함
+	if r.Reboots[0].StartLine >= r.Reboots[0].EndLine {
+		t.Errorf("expected clustered StartLine < EndLine, got %d~%d", r.Reboots[0].StartLine, r.Reboots[0].EndLine)
+	}
+
+	// 재부팅 직전 OOM이 컨텍스트 내 문제로 잡혀야 함
 	var probCount int
 	for _, c := range r.Reboots[0].Context {
 		if c.Problem {
@@ -67,35 +101,55 @@ Dec 11 10:05:00 host sshd[999]: Accepted password for root
 		}
 	}
 	if probCount == 0 {
-		t.Error("재부팅 전후 이상 패턴 미검출")
+		t.Error("재부팅 전후 크리티컬 패턴 미검출")
 	}
 
-	// 날짜 검사: Dec 11 로그 존재 + 이상
-	if r.Date == nil || !r.Date.Present {
-		t.Error("날짜 로그 존재 미검출")
-	}
-	if r.Date != nil && len(r.Date.Problems) < 4 {
-		t.Errorf("날짜 이상=%d, want >=4", len(r.Date.Problems))
+	// 특정일(Dec 11) 검사
+	if r.Date == nil || !r.Date.Present || len(r.Date.Criticals) == 0 {
+		t.Errorf("Date check unexpected: %+v", r.Date)
 	}
 }
 
-func TestAllReboots(t *testing.T) {
-	dir := t.TempDir()
-	msg := filepath.Join(dir, "messages")
-	content := `Dec 01 09:00:00 host kernel: Linux version 4.18.0
-Dec 05 09:00:00 host kernel: normal line
-Dec 10 09:00:00 host kernel: Linux version 4.18.0
+func TestParseGosshOutput(t *testing.T) {
+	raw := `web01: ===OSINSTALL===
+web01: 2026-07-17|/var/log/anaconda/anaconda.log
+db01: ===OSINSTALL===
+db01: 2025-05-01|/var/log/anaconda/anaconda.log
+web01: ===PROBLEMS===
+web01: ===LOGFILE /var/log/messages===
+db01: ===PROBLEMS===
+db01: ===LOGFILE /var/log/messages===
+db01: 42:Dec 11 10:00:00 db01 kernel: Kernel panic - not syncing
+진행: 2/3 (67%)
 `
-	os.WriteFile(msg, []byte(content), 0644)
-	cfg := defaultConfig()
-	cfg.Runner = []string{"bash", "-c", "{cmd}"}
-	cfg.MessagesPath = msg
-	cfg.TimeoutSec = 30
-	cfg.compile()
-	opt := Options{RebootDepth: 1, NoSar: true, AllReboots: true}
-	opt.resolveDates()
-	r := checkHost(cfg, opt, "localhost")
-	if len(r.Reboots) != 2 {
-		t.Fatalf("Reboots=%d, want 2 (전체)", len(r.Reboots))
+	hosts := []string{"web01", "db01", "dead01"}
+	outMap, _ := parseGosshOutput(raw, hosts)
+
+	if !strings.Contains(outMap["web01"], "2026-07-17|/var/log/anaconda/anaconda.log") {
+		t.Errorf("web01 output mismatch: %q", outMap["web01"])
+	}
+	if !strings.Contains(outMap["db01"], "42:Dec 11 10:00:00 db01 kernel: Kernel panic") {
+		t.Errorf("db01 output mismatch: %q", outMap["db01"])
+	}
+	if outMap["dead01"] != "" {
+		t.Errorf("dead01 should be empty, got %q", outMap["dead01"])
+	}
+}
+
+func TestAllRebootsClustered(t *testing.T) {
+	markers := []bootMarker{
+		{FileOrder: 1, File: "/var/log/messages", Line: 10, Text: "Linux version 4.18.0"},
+		{FileOrder: 1, File: "/var/log/messages", Line: 11, Text: "Command line:"},
+		{FileOrder: 1, File: "/var/log/messages", Line: 45, Text: "Startup finished"},
+		{FileOrder: 1, File: "/var/log/messages", Line: 1000, Text: "Linux version 4.18.0"},
+		{FileOrder: 1, File: "/var/log/messages", Line: 1030, Text: "Startup finished"},
+	}
+	wins := clusterReboots(markers, true)
+	if len(wins) != 2 {
+		t.Fatalf("clustered Reboots=%d, want 2", len(wins))
+	}
+	latestOnly := clusterReboots(markers, false)
+	if len(latestOnly) != 1 || latestOnly[0].StartLine != 1000 {
+		t.Fatalf("latest reboot unexpected: %+v", latestOnly)
 	}
 }

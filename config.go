@@ -5,93 +5,64 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
+	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
 
-// Config는 점검 패턴, 경로, 원격 실행 방식을 담는다. 환경에 맞게 JSON으로 덮어쓸 수 있다.
+// Config는 점검 규칙, 경로, 원격 실행 방식을 담는다. 환경에 맞게 JSON으로 덮어쓸 수 있다.
 type Config struct {
-	// Runner는 원격 호스트에서 명령을 실행하는 커맨드 템플릿이다.
-	// {host} 는 대상 호스트, {cmd} 는 실행할 셸 명령으로 치환된다.
-	// 기본값은 사용자가 만든 gossh: ["gossh","{host}","{cmd}"]
+	// RunnerMode는 "gossh"(기본, -w -script 일괄 실행) 또는 "per_host"(개별 호스트 러너)다.
+	RunnerMode string   `json:"runner_mode"`
+	GosshBin   string   `json:"gossh_bin"`
+	GosshArgs  []string `json:"gossh_args,omitempty"`
+
+	// Runner는 RunnerMode=="per_host"일 때 사용하는 커맨드 템플릿이다.
+	// 예: ["ssh","-o","BatchMode=yes","root@{host}","{cmd}"] 또는 ["bash","-c","{cmd}"]
 	Runner []string `json:"runner"`
 
-	MessagesPath string `json:"messages_path"` // 예: /var/log/messages
-	SaDir        string `json:"sa_dir"`        // 예: /var/log/sa
+	MessagesPath     string   `json:"messages_path"`
+	SaDir            string   `json:"sa_dir"`
+	InstallDatePaths []string `json:"install_date_paths"`
 
-	// Patterns는 그룹명 -> ERE 조각 목록. 그룹명은 리포트 분류에 쓰인다.
-	Patterns map[string][]string `json:"patterns"`
-	// HardwareKey는 Patterns 중 하드웨어 장애 그룹명. dmesg와 교차확인에 쓰인다.
-	HardwareKey string `json:"hardware_key"`
-	// BootMarkers는 재부팅을 식별하는 로그 패턴(ERE 조각).
-	BootMarkers []string `json:"boot_markers"`
+	MinScore      int `json:"min_score"`
+	ClusterWindow int `json:"cluster_window"`
+
+	Rules        []Rule              `json:"rules,omitempty"`
+	ExcludeRules []ExcludeRule       `json:"exclude_rules,omitempty"`
+	Patterns     map[string][]string `json:"patterns,omitempty"` // 레거시 설정 호환용
+	HardwareKey  string              `json:"hardware_key,omitempty"`
+	BootMarkers  []string            `json:"boot_markers"`
 
 	TimeoutSec int `json:"-"`
 
-	// 컴파일된 정규식 (내부용)
-	groupRE map[string]*regexp.Regexp `json:"-"`
-	probRE  string                    `json:"-"`
-	hwRE    string                    `json:"-"`
-	bootRE  string                    `json:"-"`
+	// 컴파일된 프리필터 정규식 (POSIX ERE, grep용)
+	prefilterRE string `json:"-"`
+	hwPrefiltRE string `json:"-"`
+	bootRE      string `json:"-"`
 }
 
 func defaultConfig() *Config {
 	return &Config{
-		Runner:       []string{"gossh", "{host}", "{cmd}"},
+		RunnerMode:   "gossh",
+		GosshBin:     "",
+		Runner:       []string{"ssh", "-o", "BatchMode=yes", "root@{host}", "{cmd}"},
 		MessagesPath: "/var/log/messages",
 		SaDir:        "/var/log/sa",
-		HardwareKey:  "hardware",
-		Patterns: map[string][]string{
-			// 커널/OS 크리티컬
-			"critical_os": {
-				"kernel panic",
-				"Kernel panic",
-				"BUG:",
-				"Oops",
-				"general protection fault",
-				"[Cc]all [Tt]race",
-				"soft lockup",
-				"hard LOCKUP",
-				"watchdog: BUG",
-				"Out of memory",
-				"oom-killer",
-				"segfault",
-				"unable to handle kernel",
-			},
-			// 하드웨어 장애 (dmesg와 교차확인 대상)
-			"hardware": {
-				"Machine [Cc]heck",
-				"mce:",
-				"MCE ",
-				"[Hh]ardware [Ee]rror",
-				"EDAC",
-				"[Cc]orrected error",
-				"[Uu]ncorrected error",
-				"[Cc]orrectable [Ee]rror",
-				"temperature above threshold",
-				"[Tt]hermal.*(throttl|critical|trip)",
-				"Critical temperature",
-				"CPU[0-9]+: (Core|Package) temperature",
-				"I/O error",
-				"medium error",
-				"unrecovered read error",
-				"ata[0-9]+.*error",
-				"scsi.*error",
-				"end_request",
-				"critical medium error",
-				"link is down",
-				"Buffer I/O error",
-			},
-			// 파일시스템
-			"filesystem": {
-				"EXT4-fs error",
-				"EXT4-fs.*(warning|corrupt)",
-				"XFS.*([Ee]rror|[Cc]orrupt|[Ii]nternal error)",
-				"Remounting filesystem read-only",
-				"remounting filesystem read-only",
-			},
+		InstallDatePaths: []string{
+			"/var/log/anaconda/anaconda.log",
+			"/var/log/anaconda.log",
+			"/root/anaconda.log",
+			"/root/anaconda-ks.cfg",
+			"/root/install.log",
 		},
+		MinScore:      100,
+		ClusterWindow: 30,
+		Rules:         defaultRules(),
+		ExcludeRules:  defaultExcludeRules(),
+		HardwareKey:   "hardware",
 		BootMarkers: []string{
 			"kernel: Linux version",
 			"kernel: Command line:",
@@ -116,6 +87,14 @@ func LoadConfig(path string) (*Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("JSON 파싱: %w", err)
 	}
+	if c.RunnerMode == "" {
+		// 레거시 config에서 runner만 지정하고 gossh가 아니면 per_host로 호환 처리
+		if len(c.Runner) > 0 && filepath.Base(c.Runner[0]) != "gossh" {
+			c.RunnerMode = "per_host"
+		} else {
+			c.RunnerMode = def.RunnerMode
+		}
+	}
 	if len(c.Runner) == 0 {
 		c.Runner = def.Runner
 	}
@@ -125,8 +104,40 @@ func LoadConfig(path string) (*Config, error) {
 	if c.SaDir == "" {
 		c.SaDir = def.SaDir
 	}
-	if len(c.Patterns) == 0 {
-		c.Patterns = def.Patterns
+	if len(c.InstallDatePaths) == 0 {
+		c.InstallDatePaths = def.InstallDatePaths
+	}
+	if c.MinScore <= 0 {
+		c.MinScore = def.MinScore
+	}
+	if c.ClusterWindow <= 0 {
+		c.ClusterWindow = def.ClusterWindow
+	}
+	if len(c.Rules) == 0 {
+		if len(c.Patterns) > 0 {
+			// 레거시 patterns 필드를 가중치 100 규칙으로 변환
+			var keys []string
+			for k := range c.Patterns {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, grp := range keys {
+				for idx, p := range c.Patterns[grp] {
+					c.Rules = append(c.Rules, Rule{
+						ID:      fmt.Sprintf("legacy_%s_%d", grp, idx),
+						Group:   grp,
+						Pattern: p,
+						Weight:  100,
+						Desc:    fmt.Sprintf("%s 패턴", grp),
+					})
+				}
+			}
+		} else {
+			c.Rules = def.Rules
+		}
+	}
+	if len(c.ExcludeRules) == 0 {
+		c.ExcludeRules = def.ExcludeRules
 	}
 	if c.HardwareKey == "" {
 		c.HardwareKey = def.HardwareKey
@@ -137,53 +148,75 @@ func LoadConfig(path string) (*Config, error) {
 	return &c, nil
 }
 
-// compile은 그룹별 ERE 결합 문자열과 Go 정규식을 만든다.
-func (c *Config) compile() error {
-	c.groupRE = map[string]*regexp.Regexp{}
-	var all []string
-	// 그룹명 정렬된 순서로 결합 (일관된 출력)
-	for name, frags := range c.Patterns {
-		joined := strings.Join(frags, "|")
-		re, err := regexp.Compile("(?i)" + joined)
-		if err != nil {
-			return fmt.Errorf("그룹 %q: %w", name, err)
+// resolveGosshBin은 -gossh-bin -> GOSSH_BIN -> config.gossh_bin -> PATH -> /usr/local/bin/gossh 순으로 경로를 찾는다.
+func resolveGosshBin(cfg *Config, opt Options) (string, error) {
+	candidates := []string{
+		opt.GosshBin,
+		os.Getenv("GOSSH_BIN"),
+		cfg.GosshBin,
+	}
+	for _, p := range candidates {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
 		}
-		c.groupRE[name] = re
-		all = append(all, frags...)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p, nil
+		}
+		if lp, err := exec.LookPath(p); err == nil {
+			return lp, nil
+		}
+		return "", fmt.Errorf("지정한 gossh 실행 파일을 찾을 수 없습니다: %s", p)
 	}
-	c.probRE = strings.Join(all, "|")
-	if hw, ok := c.Patterns[c.HardwareKey]; ok {
-		c.hwRE = strings.Join(hw, "|")
+	if lp, err := exec.LookPath("gossh"); err == nil {
+		return lp, nil
 	}
+	if fi, err := os.Stat("/usr/local/bin/gossh"); err == nil && !fi.IsDir() {
+		return "/usr/local/bin/gossh", nil
+	}
+	return "", fmt.Errorf("gossh 실행 파일을 찾을 수 없습니다 (-gossh-bin 또는 GOSSH_BIN 환경변수로 경로를 지정하세요)")
+}
+
+// compile은 Go 규칙/제외 규칙과 원격 grep용 POSIX ERE 프리필터를 준비한다.
+func (c *Config) compile() error {
+	if err := compileRules(c.Rules, c.ExcludeRules); err != nil {
+		return err
+	}
+	c.prefilterRE = buildPrefilterERE(c.Rules, nil)
+	hwGroups := map[string]bool{
+		"hardware":   true,
+		"storage_fs": true,
+		"hpc_gpu_ib": true,
+	}
+	if c.HardwareKey != "" {
+		hwGroups[c.HardwareKey] = true
+	}
+	c.hwPrefiltRE = buildPrefilterERE(c.Rules, hwGroups)
 	c.bootRE = strings.Join(c.BootMarkers, "|")
 	return nil
 }
 
-// classify는 한 줄이 어떤 그룹에 속하는지 반환(복수 가능).
-func (c *Config) classify(line string) []string {
-	var hit []string
-	for name, re := range c.groupRE {
-		if re.MatchString(line) {
-			hit = append(hit, name)
-		}
-	}
-	return hit
-}
-
-// Options는 실행 시점의 선택지.
+// Options는 실행 시점의 선택지다.
 type Options struct {
 	Date        string
 	RebootDepth int
 	AllReboots  bool
+	Rotated     int
+	AllLogs     bool
 	From        string
 	To          string
 	Threshold   float64
 	NoSar       bool
+	GosshBin    string
+	MinScore    int
+	Color       string
+	Concurrency int
 
-	DateT  time.Time
-	FromT  time.Time
-	ToT    time.Time
-	hasDate bool
+	DateT    time.Time
+	FromT    time.Time
+	ToT      time.Time
+	hasDate  bool
+	useColor bool
 }
 
 func (o *Options) resolveDates() error {
@@ -228,6 +261,7 @@ func readHosts(path string) ([]string, error) {
 	}
 	defer f.Close()
 	var hosts []string
+	seen := map[string]bool{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -238,7 +272,8 @@ func readHosts(path string) ([]string, error) {
 		if i := strings.Index(line, "#"); i >= 0 {
 			line = strings.TrimSpace(line[:i])
 		}
-		if line != "" {
+		if line != "" && !seen[line] {
+			seen[line] = true
 			hosts = append(hosts, line)
 		}
 	}
@@ -251,7 +286,6 @@ func shellQuote(s string) string {
 }
 
 // syslogDatePrefix는 YYYY-MM-DD를 rsyslog 기본 포맷의 줄머리("Mon  D" / "Mon DD")로 바꾼다.
-// 기본 rsyslog는 연도가 없고 일(day)은 공백 패딩됨: "Dec  1", "Dec 11".
 func syslogDatePrefix(t time.Time) string {
 	mon := t.Format("Jan")
 	return fmt.Sprintf("%s %2d ", mon, t.Day())
