@@ -22,7 +22,7 @@ func TestInstallNoRetry(t *testing.T) {
 		{[]int{-1}, "install result unknown(no retry)", []string{"mkdir", "unload", tmpRun}},
 		{[]int{124}, "install timeout(no retry)", []string{"mkdir", "unload", tmpRun, "restore", rm}},
 		{[]int{137}, "install timeout(no retry)", []string{"mkdir", "unload", tmpRun, "restore", rm}},
-		{[]int{1, -1}, "install result unknown(no retry)", []string{"mkdir", "unload", tmpRun, "unload", tmpRun}},
+		{[]int{1, -1}, "install result unknown(no retry)", []string{"mkdir", "unload", tmpRun, "verify", "unload", tmpRun}},
 	}
 	for _, c := range cases {
 		f := &fakeHost{installRC: c.rcs}

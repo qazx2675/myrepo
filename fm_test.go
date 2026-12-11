@@ -118,7 +118,7 @@ func TestInstallFM(t *testing.T) {
 		{"scp", methodScp, 0, 0, []int{0}, "", "FM 설치", []string{"mkdir", "mkdir", "unload", scpRun, "restore", rmRun, "verify", "fm-install", rmFM, "rc.local"}, 2},
 		{"FM 실패", methodScp, 0, 1, []int{0}, "fm install failed", "", []string{"mkdir", "mkdir", "unload", scpRun, "restore", rmRun, "verify", "fm-install", rmFM}, 2},
 		{"FM 결과 모름", methodScp, 0, -1, []int{0}, "fm install result unknown", "", []string{"mkdir", "mkdir", "unload", scpRun, "restore", rmRun, "verify", "fm-install"}, 2},
-		{"드라이버 실패면 FM 설치 안 함", methodScp, 0, 0, []int{1, 1}, "install failed(retry after unload)", "", []string{"mkdir", "mkdir", "unload", scpRun, "unload", scpRun, "diag", "restore", rmFM, rmRun}, 2},
+		{"드라이버 실패면 FM 설치 안 함", methodScp, 0, 0, []int{1, 1}, "install failed(retry after unload)", "", []string{"mkdir", "mkdir", "unload", scpRun, "verify", "unload", scpRun, "verify", "diag", "restore", rmFM, rmRun}, 2},
 		{"확인 결과 모름", methodMount, -1, 0, nil, "fm file check result unknown", "", []string{"fm-check"}, 0},
 	} {
 		dir := fmDir(t, rpm)
