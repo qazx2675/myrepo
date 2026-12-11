@@ -160,12 +160,15 @@ const gpuKillFunc = `stop_owner() {
 }
 # 프로세스는 장치를 닫은 뒤에도 끝나는 동안(GPU 메모리 정리) 모듈 사용 수를 잡고 있으므로,
 # 종료한 프로세스가 완전히 끝날 때까지(좀비 포함, 최대 60초) 기다린 뒤 모듈을 내린다.
+# 대표 스레드가 먼저 좀비가 되고 다른 스레드가 장치를 닫는 중일 수 있어 스레드(task)마다 본다.
 wait_gone() {
-  local p s n
+  local p s n f
   for n in $(seq 60); do
     s=
     for p in "$@"; do
-      case "$(sed -n 's/^State:[[:space:]]*//p' /proc/$p/status 2>/dev/null)" in ''|Z*|X*) ;; *) s=1 ;; esac
+      for f in /proc/$p/status /proc/$p/task/*/status; do
+        case "$(sed -n 's/^State:[[:space:]]*//p' "$f" 2>/dev/null)" in ''|Z*|X*) ;; *) s=1 ;; esac
+      done
     done
     [ -z "$s" ] && return 0
     sleep 1
