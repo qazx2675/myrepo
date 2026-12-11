@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,5 +126,42 @@ func TestInstallInOrder(t *testing.T) {
 		if !reflect.DeepEqual(done, c.want) || busy.Fail != c.fail {
 			t.Errorf("%q: %q %q", c.input, done, busy.Fail)
 		}
+	}
+}
+
+// 원격 스크립트는 bash 문법 오류가 없어야 한다.
+func TestGPUScriptsSyntax(t *testing.T) {
+	b := findBash(t)
+	for name, s := range map[string]string{"kill0": gpuKillScript(0), "kill1": gpuKillScript(1), "unload": unloadScript,
+		"diag": diagScript, "restore": restoreScript, "leftover": leftoverScript, "proc": gpuProcScript} {
+		if out, err := exec.Command(b, "-n", "-c", s).CombinedOutput(); err != nil {
+			t.Errorf("%s: %v %s", name, err, out)
+		}
+	}
+}
+
+// 강제 종료는 systemd 밖(컨테이너·스크립트)에서 띄운 nv-hostengine 등도 대상으로 하고,
+// 종료한 프로세스가 끝날 때까지 기다린 뒤 모듈을 내린다.
+func TestGPUKillScriptAll(t *testing.T) {
+	s := gpuKillScript(0)
+	if strings.Contains(s, "$(gpu_pids)") || !strings.Contains(s, "pids=$(gpu_pids all)") ||
+		!strings.Contains(s, "[ -z \"$(gpu_pids all)\" ]") {
+		t.Error("강제 종료 대상에 관리 데몬(nv-hostengine 등)이 빠짐")
+	}
+	if i, j := strings.Index(s, "wait_gone $killed"), strings.LastIndex(s, "\n  unload\n"); i < 0 || j < i {
+		t.Error("종료한 프로세스가 끝나기를 기다린 뒤 unload 해야 함")
+	}
+}
+
+// wait_gone 은 프로세스가 끝나면 바로 돌아온다.
+func TestWaitGone(t *testing.T) {
+	b := findBash(t)
+	out, err := exec.Command(b, "-c", gpuKillFunc+`sleep 30 & p=$!
+(sleep 1; kill $p) &
+s=$SECONDS
+wait_gone $p; echo "rc=$? t=$((SECONDS-s))"`).CombinedOutput()
+	got := strings.TrimSpace(string(out))
+	if err != nil || !strings.HasPrefix(got, "rc=0 t=") || len(got) > len("rc=0 t=9") {
+		t.Errorf("%v %q", err, got)
 	}
 }

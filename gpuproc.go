@@ -158,38 +158,56 @@ const gpuKillFunc = `stop_owner() {
     return
   done
 }
+# 프로세스는 장치를 닫은 뒤에도 끝나는 동안(GPU 메모리 정리) 모듈 사용 수를 잡고 있으므로,
+# 종료한 프로세스가 완전히 끝날 때까지(좀비 포함, 최대 60초) 기다린 뒤 모듈을 내린다.
+wait_gone() {
+  local p s n
+  for n in $(seq 60); do
+    s=
+    for p in "$@"; do
+      case "$(sed -n 's/^State:[[:space:]]*//p' /proc/$p/status 2>/dev/null)" in ''|Z*|X*) ;; *) s=1 ;; esac
+    done
+    [ -z "$s" ] && return 0
+    sleep 1
+  done
+  return 1
+}
 `
 
 // gpuKillScript 는 실행하는 시점에 GPU 를 쓰는 프로세스를 다시 찾아 TERM, 10초 뒤에도 남으면 KILL 하고
 // 다시 살아나기 전에 바로 모듈을 내린다(최대 3회). 현황 때의 PID 는 다른 프로세스가 다시 쓸 수 있어 쓰지 않는다.
+// stop_daemons 가 멈추지 못한 nv-hostengine 등(컨테이너·스크립트로 띄운 것)도 여기서 되살리는 쪽까지 멈추고 종료한다.
 // again=1 은 설치가 한 번 실패한 뒤라 프로세스가 다시 살아난 것으로 본다. 모듈을 못 내렸고 프로세스가 남으면 1 이다.
 func gpuKillScript(again int) string {
 	return "(\n" + gpuFreeFunc + gpuKillFunc + fmt.Sprintf("again=%d\n", again) + `
 for round in 1 2 3; do
   echo "--- GPU 비우기 $round/3"
   stop_daemons
-  pids=$(gpu_pids)
+  pids=$(gpu_pids all)
   if [ -n "$pids" ]; then
     ps -o pid,user:32,etime,args -p "$(echo $pids | tr ' ' ',')"
     for p in $pids; do stop_owner $p $again; done
+    killed=
     for sig in TERM KILL; do
-      pids=$(gpu_pids)
+      pids=$(gpu_pids all)
       [ -z "$pids" ] && break
+      killed="$killed $pids"
       echo "--- kill -$sig" $pids
       kill -$sig $pids 2>/dev/null
       for i in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
-        pids=$(gpu_pids)
+        pids=$(gpu_pids all)
         [ -z "$pids" ] && break 2
       done
     done
+    [ -n "$killed" ] && { wait_gone $killed || echo "--- 60초 안에 끝나지 않은 프로세스가 있습니다"; }
   fi
   unload
   loaded || exit 0
   again=1
 done
 why
-[ -z "$(gpu_pids)" ]
+[ -z "$(gpu_pids all)" ]
 )`
 }
 
