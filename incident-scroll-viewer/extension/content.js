@@ -554,9 +554,28 @@
 
   function cloneForView(src) {
     const clone = src.cloneNode(true);
-    expandClone(src, clone);
     const cs = cssOf(src);
     const r = src.getBoundingClientRect();
+    // 창 너비 맞춤: 원래 상세 창 너비만큼 꽉 찬 안쪽 블록도 함께 늘린다(복사 직후, 구조가 같을 때 짝지음)
+    const widen = [];
+    if (r.width > 0) {
+      const sAll = src.querySelectorAll('*');
+      const cAll = clone.querySelectorAll('*');
+      if (sAll.length === cAll.length) {
+        for (let i = 0; i < sAll.length && i < 3000; i++) {
+          const w = sAll[i].getBoundingClientRect().width;
+          if (w < r.width - 24) continue;
+          const d = cssOf(sAll[i]).display;
+          if (/^(block|flex|grid|table|flow-root|list-item)$/.test(d)) widen.push(cAll[i]);
+        }
+      }
+    }
+    expandClone(src, clone);
+    for (const el of widen) {
+      el.style.setProperty('width', '100%', 'important');
+      el.style.setProperty('max-width', 'none', 'important');
+      el.style.setProperty('box-sizing', 'border-box', 'important');
+    }
     const st = clone.style;
     const set = (k, v) => st.setProperty(k, v, 'important');
     set('position', 'relative');
@@ -565,8 +584,9 @@
     set('margin', '0');
     set('max-height', 'none');
     set('height', 'auto');
-    set('width', Math.max(320, Math.round(r.width)) + 'px');
-    set('max-width', '100%');
+    set('width', '100%');
+    set('max-width', 'none');
+    set('min-width', '0');
     set('box-sizing', 'border-box');
     set('display', cs.display === 'none' || cs.display === 'inline' ? 'block' : cs.display);
     set('visibility', 'visible');
@@ -1184,6 +1204,9 @@
       d.addEventListener('keydown', (e) => this.onKey(e));
       d.showModal();
       this.main.focus();
+      this.onResize = () => { clearTimeout(this.rzT); this.rzT = setTimeout(() => this.fitAll(), 200); };
+      this.rzWin = this.vw || window;
+      this.rzWin.addEventListener('resize', this.onResize);
       this.io = new this.vw.IntersectionObserver((ents) => {
         for (const en of ents) if (en.isIntersecting) this.markCur(en.target);
       }, { root: this.main, rootMargin: '0px 0px -70% 0px' });
@@ -1205,6 +1228,16 @@
       if (this.prog) this.prog.textContent = t;
       if (this.vw && this.vw !== window) { try { this.vd.title = '인시던트 이어보기 (' + (this.count || 0) + '건) ' + t.slice(0, 40); } catch (e) { /* 무시 */ } }
     },
+    // 창 너비 맞춤: 늘려도 안쪽 고정 너비 때문에 넘치면 비율로 줄여서 가로 스크롤 없이 보이게 한다
+    fit(body) {
+      const node = body && body.shadowRoot && body.shadowRoot.querySelector('[data-isv-root]');
+      if (!node || !body.isConnected || body.offsetParent === null) return;
+      node.style.removeProperty('zoom');
+      const avail = body.clientWidth - 20;
+      const need = Math.max(node.scrollWidth, node.getBoundingClientRect().width);
+      if (avail > 100 && need > avail + 2) node.style.setProperty('zoom', String(Math.max(0.4, avail / need)), 'important');
+    },
+    fitAll() { if (this.d) this.d.querySelectorAll('.isv-body').forEach((b) => this.fit(b)); },
     // 일시정지: 건과 건 사이에서만 멈춘다(상세 창이 열린 채로 멈추지 않음)
     togglePause() {
       if (!this.state || this.state.stopped || !this.d) return;
@@ -1389,6 +1422,7 @@
       this.fHead.textContent = '';
       this.fSt.textContent = '필터를 해제했습니다. 전체 ' + this.count + '건을 보여 줍니다.';
       this.main.scrollTop = 0;
+      this.fitAll();
       this.runSearch(true);
     },
     applyFilter(keepScroll) {
@@ -1491,6 +1525,7 @@
       this.fBtn.classList.add('on');
       this.updFilterStatus();
       this.main.scrollTop = keepScroll ? st : 0;
+      this.fitAll();
       this.runSearch(true);
     },
     updFilterStatus() {
@@ -1523,12 +1558,15 @@
         const sr = body.attachShadow({ mode: 'open' });
         sr.appendChild(styleFragment(srcDoc || document));
         sr.appendChild(node);
+        node.setAttribute('data-isv-root', '1');
       } else body.textContent = '불러오지 못했습니다: ' + err;
       sec.append(head, body);
       sec._title = title;
       this.listAll.appendChild(sec);
       if (body.shadowRoot) restoreScroll(body.shadowRoot);
       this.io.observe(sec);
+      this.fit(body);
+      setTimeout(() => this.fit(body), 600);
       const a = document.createElement('a');
       a.dataset.n = n;
       a.textContent = n + '. ' + title;
@@ -1898,6 +1936,7 @@
       if (this.hlWins) { this.clearHl('isv-hit'); this.clearHl('isv-cur'); }
       clearTimeout(this.sTimer);
       try { this.io && this.io.disconnect(); this.sio && this.sio.disconnect(); } catch (e) { /* 무시 */ }
+      if (this.onResize && this.rzWin) { try { this.rzWin.removeEventListener('resize', this.onResize); } catch (e) { /* 창이 이미 닫힘 */ } }
       if (this.d) { try { this.d.close(); } catch (e) { /* 무시 */ } this.d.remove(); }
       clearInterval(this.winPoll);
       if (this.vw && this.vw !== window) { try { this.vw.close(); } catch (e) { /* 무시 */ } }
