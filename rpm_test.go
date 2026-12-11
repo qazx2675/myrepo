@@ -186,7 +186,7 @@ func TestInstallRemoveRpm(t *testing.T) {
 		fail   string
 		kinds  []string
 	}{
-		{"mount", methodMount, false, 0, "", []string{"rpm-remove", mountRun, "verify", "rc.local"}},
+		{"mount", methodMount, false, 0, "", []string{"unload", "rpm-remove", mountRun, "restore", "verify", "rc.local"}},
 		{"scp+kill", methodScp, true, 0, "", []string{"mkdir", "kill-jobs", "rpm-remove", scpRun, "restore", rmRun, "verify", "rc.local"}},
 		{"삭제 실패", methodScp, true, 1, "rpm remove failed", []string{"mkdir", "kill-jobs", "rpm-remove", "restore", rmRun}},
 		{"결과 모름", methodScp, true, -1, "rpm remove result unknown", []string{"mkdir", "kill-jobs", "rpm-remove"}},

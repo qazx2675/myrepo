@@ -42,6 +42,8 @@ type Target struct {
 	RemoveOnly bool // 드라이버는 건너뛰고 DCGM 삭제만 한다
 	RemoveRpm  bool // .run 설치 직전에 rpm 드라이버를 삭제한다
 
+	BusyProcs []string // 종료를 묻지 않은 프로세스 때문에 설치에 실패했으면 그 프로세스(설치 뒤에 묻는다)
+
 	FMNote string // Fabric Manager 결과 ("FM 설치" / "FM 필요: 파일")
 	fmNeed string // FM 을 자동 설치할 수 없는 사유
 	fmRun  string // 대상 서버에서 설치할 FM rpm 경로

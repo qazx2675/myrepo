@@ -181,7 +181,7 @@ func TestInstallMountOK(t *testing.T) {
 	if tg.Fail != "" || tg.NewDriver != "550.54.14" || tg.NewCUDA != "12.4" {
 		t.Fatalf("%+v", tg)
 	}
-	if got := f.kinds(); !reflect.DeepEqual(got, []string{mountRun, "verify", "dcgm-mount", "dcgm-start", "rc.local"}) {
+	if got := f.kinds(); !reflect.DeepEqual(got, []string{"unload", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}) {
 		t.Errorf("%q", got)
 	}
 	b, _ := os.ReadFile(filepath.Join(cfg.LogDir, "gpu01.log"))
@@ -201,7 +201,7 @@ func TestInstallScpRetry(t *testing.T) {
 		t.Fatalf("%+v", tg)
 	}
 	tmpRun := installCmd + "'/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run' -s"
-	want := []string{"mkdir", tmpRun, "unload", tmpRun, "restore", "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
+	want := []string{"mkdir", "unload", tmpRun, "unload", tmpRun, "restore", "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
 	if got := f.kinds(); !reflect.DeepEqual(got, want) {
 		t.Errorf("%q", got)
 	}
@@ -220,7 +220,7 @@ func TestInstallRetryFailed(t *testing.T) {
 	if tg.Fail != "install failed(retry after unload)" {
 		t.Fatalf("%+v", tg)
 	}
-	if got := f.kinds(); !reflect.DeepEqual(got, []string{mountRun, "unload", mountRun, "diag", "restore"}) {
+	if got := f.kinds(); !reflect.DeepEqual(got, []string{"unload", mountRun, "unload", mountRun, "diag", "restore"}) {
 		t.Errorf("%q", got)
 	}
 	b, _ := os.ReadFile(filepath.Join(cfg.LogDir, "gpu01.log"))
@@ -247,7 +247,7 @@ func TestInstallPrecheck(t *testing.T) {
 		{"kernel-devel 없음", func(s *HostStatus) { s.KernelDevel = false }, 0, "", "no kernel-devel", nil},
 		{"둘 다 없음", func(s *HostStatus) { s.KernelDevel, s.GCC = false, false }, 0, "", "no kernel-devel, no gcc", nil},
 		{"nouveau 언로드 실패", func(s *HostStatus) { s.Nouveau = true }, 1, "", "nouveau unload failed", []string{"nouveau"}},
-		{"nouveau 언로드 후 진행", func(s *HostStatus) { s.Nouveau = true }, 0, "", "", []string{"nouveau", mountRun, "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
+		{"nouveau 언로드 후 진행", func(s *HostStatus) { s.Nouveau = true }, 0, "", "", []string{"nouveau", "unload", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
 	}
 	for _, c := range cases {
 		f := &fakeHost{installRC: []int{0}, driver: "550.54.14", nouveauRC: c.nouveauRC}
