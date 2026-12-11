@@ -2030,7 +2030,13 @@
         const rows = findRows(page.doc, this.cfg).map((r) => [r, textOf(r)]).filter(([, k]) => !seen.has(k));
         if (!rows.length) {
           // 새 행이 없으면 목록을 내려서(가상 스크롤) 더 그려지는지 본다
-          const sr = await scrollRowsMore(page.doc, this.cfg);
+          let sr = await scrollRowsMore(page.doc, this.cfg);
+          // 행이 하나도 없으면: 상세 창을 닫을 때 목록을 다시 그리는 사이트일 수 있으므로 3초까지 다시 나타나기를 기다린다
+          for (let w = 0; sr === false && w < 15 && this.open && !this.state.stopped; w++) {
+            await sleep(200);
+            if (findRows(page.doc, this.cfg).length) { sr = 'retry'; break; }
+          }
+          if (sr === 'retry') continue;
           if (sr !== 'new' && sr !== 'moved') { why = (sr === 'end' ? '목록 끝(더 내려가지 않음)' : '목록 행 없음') + (hidden() ? '·원래 창 가려짐' : ''); break; }
           // 원래 창이 가려져 있으면(뷰어를 별도 창으로 띄운 경우 등) 크롬이 그 창의 화면 그리기를 멈춰
           // 화면에 보이는 행만 그리는 목록은 내려도 새 행이 생기지 않는다 → 끝내지 말고 보일 때까지 기다린다
