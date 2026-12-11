@@ -424,14 +424,14 @@ $o4"
         ok "$SH: 원복 뒤 마운트가 다르면 FAIL(2), 재시작하지 않은 직후라고 알리면 WARN(0) (M-04, M-06)" || ng "$SH: 마운트 불일치 처리 오류 ($rc5/$rc6)" "$o5
 $o6"
 
-    # M-10 : autofs 를 재시작한 직후 첫 df 는 autofs 자리("-")를 보여 주고 그 df 가 마운트시킨다 -> 한 번 더 본 df 로 OK
+    # M-10 : autofs 를 재시작한 직후 첫 df 는 autofs 자리("-")를 보여 주고 그 df 가 마운트시킨다 -> 다시 본 df 로 OK. 계속 "-" 면 5번 보고 FAIL
     dfout ipldap-s9 asdf1:/appl1; podman exec ipldap-s9 bash -c "echo '- 10T 1T 9T 10% /appl' > /run/df.first"
     o9="$(chk -appl-file etc)"; rc9b=$?; n9="$(podman exec ipldap-s9 grep -c '^df' /var/log/df.log)"
     dfout ipldap-s9 '-'
     o10="$(chk -appl-file etc)"; rc10=$?; n10="$(podman exec ipldap-s9 grep -c '^df' /var/log/df.log)"
-    if [ "$rc9b/$n9" = "0/2" ] && [ "$(fld "$o9" svr9 mount)" = "OK" ] && [ "$rc10/$n10" = "2/2" ] &&
+    if [ "$rc9b/$n9" = "0/2" ] && [ "$(fld "$o9" svr9 mount)" = "OK" ] && [ "$rc10/$n10" = "2/5" ] &&
        [ "$(fld "$o10" svr9 mount)/$(fld "$o10" svr9 mount_reason)" = "FAIL/unmounted" ]; then
-        ok "$SH: M-10 autofs 재시작 직후 첫 df 가 autofs 자리여도 df 를 한 번 더 봐서 OK, 두 번 다 autofs 자리면 FAIL(마운트되지 않음)"
+        ok "$SH: M-10 autofs 재시작 직후 첫 df 가 autofs 자리여도 df 를 다시 봐서 OK, 5번 모두 autofs 자리면 FAIL(마운트되지 않음)"
     else
         ng "$SH: M-10 autofs 직후 df 재확인 오류 ($rc9b/$n9, $rc10/$n10)" "$o9
 $o10"

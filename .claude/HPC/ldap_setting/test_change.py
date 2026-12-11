@@ -649,7 +649,7 @@ def hosts_file():
     # V-07 재부팅 전에 targets.txt 로 재실행(NOCHANGE)·체크
     tgt = os.path.join(wd[0], 'targets.txt')
     s = apply_run(infra='nv', args=['-hosts', tgt], cwd='/', name='hosts_again'); rc = s.finish(); p = s.plain()
-    check(rc == 0 and len(work_dirs()) == 2 and '변경 없음 3대' in p and rd(os.path.join(work_dirs()[-1], 'targets.txt')) == t2 or rd(os.path.join(work_dirs()[0], 'targets.txt')) == t2,
+    check(rc == 0 and len(work_dirs()) == 2 and '이미 같은 값 3대' in p and rd(os.path.join(work_dirs()[-1], 'targets.txt')) == t2 or rd(os.path.join(work_dirs()[0], 'targets.txt')) == t2,
           'V-07 이전 실행의 targets.txt 를 -hosts 로 다시 쓰면 새 폴더에 복사하고 같은 대역으로 재적용(변경 없음)', p[-1800:])
     n0 = len(work_dirs())
     s = ldap(['-check', '-hosts', tgt], name='hosts_check'); s.expect(Q_INFRA); s.send('2'); s.expect('선택 (1 또는 2): '); s.send('1')
@@ -1207,7 +1207,7 @@ infra.ccc1.default_site = MR
         s.expect(Q_RESTART); s.send('Y')
         s.expect(Q_APPLY); s.send('y')
         rc = s.finish(); p = s.plain()
-        check(rc == 0 and '변경 없음 2대' in p
+        check(rc == 0 and '이미 같은 값 2대' in p
               and len(glob.glob(FB + '/svr001/etc/auto.appl.bak.*')) == 1
               and len(glob.glob(FB + '/svr001/etc/auto.master.bak.*')) == 1,
               'CCC 2차 적용: 멱등(변경 없음 2대, 추가 백업 없음)', 'rc=%s\n%s' % (rc, p[-1200:]))
@@ -1225,7 +1225,7 @@ infra.ccc1.default_site = MR
     check(rc == 0 and got_m == no_appl_master + '/- /etc/auto.appl\n' and len(mbaks) == 1,
           '일반 인프라: /etc/auto.master 에 "/- /etc/auto.appl" 추가 및 백업', 'rc=%s m=%r baks=%s' % (rc, got_m, mbaks))
     s = apply_run(infra='n3', restart='Y', name='normal_automaster_2'); rc = s.finish(); p = s.plain()
-    check(rc == 0 and '변경 없음 1대' in p and fx('svr001', 'etc/auto.master') == no_appl_master + '/- /etc/auto.appl\n',
+    check(rc == 0 and '이미 같은 값 1대' in p and fx('svr001', 'etc/auto.master') == no_appl_master + '/- /etc/auto.appl\n',
           '일반 인프라 2차 적용: /etc/auto.master 중복 추가 없이 멱등', 'rc=%s\n%s' % (rc, p[-1000:]))
 
 ###############################################################################
