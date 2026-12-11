@@ -682,7 +682,9 @@
   // 실패하면 더 긴 시간으로 한 번 더 시도한다(내용이 긴 건은 서버 응답이 6초를 넘기 쉬움).
   async function captureRow(doc, cfg, row, prevSig, timeoutMs, state, rowText) {
     const tok = rowToken(rowText || (typeof row === 'function' ? '' : textOf(row)));
-    const tries = [timeoutMs, Math.min(60000, Math.round(timeoutMs * 2.5))];
+    // 느린 사이트: 최근 성공한 건이 걸린 시간에 맞춰 첫 시도 시간을 늘린다(최대 60초)
+    const first = Math.max(timeoutMs, state.autoMs || 0);
+    const tries = [first, Math.min(60000, Math.round(first * 2.5))];
     const rowNow = async (ms) => {
       if (typeof row !== 'function') return row.isConnected ? row : null;
       for (const t0 = Date.now(); ; await sleep(200)) {
@@ -692,6 +694,7 @@
       }
     };
     let lastErr = '';
+    const tStart = Date.now();
     for (let k = 0; k < tries.length; k++) {
       // 남아 있는 상세 창(이전 건이 늦게 열린 것 등)을 먼저 닫는다
       const left = findModal(doc, cfg);
@@ -701,6 +704,8 @@
       if (state.stopped) return stopRes(doc, cfg);
       if (!r) { lastErr = '목록 행이 사라짐(다시 그려짐)'; break; }
       const res = await captureOnce(doc, cfg, r, prevSig, tries[k], state, tok, k, k === tries.length - 1);
+      // 다시 시도해서 성공했으면 처음 누른 때부터 걸린 시간으로 본다(첫 요청의 늦은 응답이 채운 경우 포함)
+      if (res.node) learnTime(state, k ? Date.now() - tStart : res.took, timeoutMs);
       if (res.node || res.error === '중지됨') return res;
       lastErr = res.error;
     }
@@ -712,8 +717,15 @@
     }
     return { error: lastErr + ' (' + tries.length + '번 시도)' };
   }
+  // 최근 8건의 걸린 시간 중 가장 긴 값이 설정값의 70%를 넘으면, 그 1.5배를 다음 건의 첫 시도 시간으로 쓴다
+  function learnTime(state, took, baseMs) {
+    if (!took) return;
+    const r = state.recentMs = (state.recentMs || []).concat(took).slice(-8);
+    const mx = Math.max(...r);
+    state.autoMs = mx > baseMs * 0.7 ? Math.min(60000, Math.round(mx * 1.5 / 1000) * 1000) : 0;
+  }
   async function captureOnce(doc, cfg, row, prevSig, timeoutMs, state, tok, attempt, lastTry) {
-    const note = (t) => { if (state.note) state.note(t + (attempt ? ' (다시 시도, 최대 ' + Math.round(timeoutMs / 1000) + '초)' : '')); };
+    const note = (t) => { if (state.note) state.note(t + (attempt ? ' (다시 시도, 최대 ' + Math.round(timeoutMs / 1000) + '초)' : ' (최대 ' + Math.round(timeoutMs / 1000) + '초)')); };
     const t0 = Date.now();
     fire(clickTargetOf(row, cfg), cfg.row.dbl);
     let modal = null, sec = -1, cand = null, candSig = '', candSince = 0, tokOk = false;
@@ -747,7 +759,11 @@
       return { error: !m ? '상세 창이 열리지 않음(시간 초과)' : cand ? '상세 창에 이 건의 번호가 나오지 않음(시간 초과)' : '상세 창 내용이 이전 건과 같음(내용이 바뀌지 않음)' };
     }
     // 내용이 다 채워질 때까지 대기: 0.7초 동안 변화 없음 + 내부 iframe 로드 완료 + 로딩 표시 없음
-    const need = 700;
+    // 열리는 데 오래 걸린 창일수록 더 오래 지켜본다(0.7~2초). 처음 3건은 2.5초씩 지켜보며
+    // 잠잠하다가 다시 바뀌는 간격(본문 뒤 코멘트가 늦게 붙는 사이트 등)을 재서, 그만큼 이후 건도 기다린다(최대 5초)
+    const openMs = Date.now() - t0;
+    const probing = (state.probed || 0) < 3;
+    const need = probing ? 2500 : Math.max(700, state.stableNeed || 0, Math.min(2000, openMs * 0.3));
     const wrongNow = (sig) => tok && !state.noTok && (tokOk ? !hasTok(modal, sig, tok) : state.tokHit && foreignTok(sig, tok));
     let last = modalSig(modal), stableSince = Date.now(), ready = false;
     const deadline = Date.now() + Math.max(3000, timeoutMs);
@@ -760,7 +776,12 @@
         modal = m;
       }
       const cur = modalSig(modal);
-      if (cur !== last) { last = cur; stableSince = Date.now(); continue; }
+      if (cur !== last) {
+        // 로딩 표시가 아닌 내용이 잠잠하다가(0.6초 이상) 다시 바뀌었으면 그 간격을 기억한다
+        const gap = Date.now() - stableSince;
+        if (gap >= 600 && !isLoading(modal, last, state)) state.stableNeed = Math.min(5000, Math.max(state.stableNeed || 0, gap + 700));
+        last = cur; stableSince = Date.now(); continue;
+      }
       // 기다리는 사이 이전 건의 늦은 응답이 창을 덮어써 이 건의 번호가 사라졌으면 복사하지 않는다
       if (wrongNow(cur)) { stableSince = Date.now(); continue; }
       note('내용 확인 중');
@@ -772,11 +793,13 @@
     if (!ready && !lastTry && (isLoading(modal, last, state) || !framesReady(modal))) return { error: '상세 내용을 다 불러오지 못함(시간 초과)' };
     // 마지막 시도 끝까지 "로딩 표시"만 남아 있었으면 늘 떠 있는 요소로 보고 이후 그 판정은 끈다
     if (!ready && lastTry && !(last.length < 300 && LOADING_TEXT.test(textOf(modal))) && spinVisible(modal)) state.noSpin = true;
+    if (ready) state.probed = (state.probed || 0) + 1;
+    const took = stableSince - t0; // 마지막으로 내용이 바뀐 때까지(지켜본 시간 제외)
     note('복사 중');
     const node = cloneForView(modal);
     const sig = modalSig(modal);
     await closeModal(doc, cfg, modal, state);
-    return { node, sig };
+    return { node, sig, took };
   }
 
   // ───────────────────────── 다음 페이지 ─────────────────────────

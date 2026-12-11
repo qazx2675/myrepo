@@ -64,7 +64,7 @@
   const mode = P.get('mode') || 'div';
   // per=쪽당 건수, total=전체 건수, long=1: 3건마다 아주 긴 상세(응답 7~9초, 6초 제한보다 김), cdelay=닫기 지연(ms)
   const PER = Number(P.get('per')) || (mode === 'grid' ? 12 : 7), TOTAL = Number(P.get('total')) || 19;
-  const LONG = !!P.get('long'), CDELAY = Number(P.get('cdelay')) || 0;
+  const LONG = !!P.get('long'), CDELAY = Number(P.get('cdelay')) || 0, LATE = Number(P.get('late')) || 0;
   const isLong = (id) => LONG && id % 3 === 0;
   document.getElementById('q').textContent = P.get('q') || '(전체)';
   // wrap=1: 상세 창 본문 전체를 감싸는 영역이 따로 스크롤됨(그 안에 코멘트 스크롤 영역이 또 있음)
@@ -140,7 +140,8 @@
     if (ex[id]) c += '<div class="cmt"><span class="who">추가</span> : ' + ex[id] + '</div>';
     return '<table class="info-tbl"><tr><th>번호</th><td>REQ-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
       '<div class="desc">현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')</div>' +
-      '<div class="cmt-area">' + c + '</div>' + (isLong(id) ? '<div class="desc long-body">' + ('상세 작업 기록 ' + id + ' - 긴 본문 줄입니다. 점검 결과와 조치 이력을 자세히 적은 내용.\n').repeat(400) + '</div>' : '');
+      // late=N: 코멘트를 본문보다 N ms 늦게 붙임(내용이 나눠서 도착하는 사이트)
+      (LATE ? (setTimeout(() => document.querySelectorAll('.cmt-area[data-late="' + id + '"]').forEach((e) => { e.innerHTML = c; e.removeAttribute('data-late'); }), LATE), '<div class="cmt-area" data-late="' + id + '"></div>') : '<div class="cmt-area">' + c + '</div>') + (isLong(id) ? '<div class="desc long-body">' + ('상세 작업 기록 ' + id + ' - 긴 본문 줄입니다. 점검 결과와 조치 이력을 자세히 적은 내용.\n').repeat(400) + '</div>' : '');
   }
   // localStorage.mockFast=1 이면 긴 건도 빨리 응답(서버가 회복된 상황: 새로고침으로 실패 건이 고쳐지는지 확인용)
   const delayOf = (id, base) => (isLong(id) && !localStorage.getItem('mockFast') ? 7000 + (id % 2) * 2000 : base);
