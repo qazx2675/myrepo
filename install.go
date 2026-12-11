@@ -337,16 +337,6 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 	t.Fail = "install failed(retry after unload)"
 	l.say("fail: 재시도도 실패했습니다. 전체 내용은 호스트 로그를 보세요")
 	l.sayWhy(out)
-	if !t.KillJobs {
-		for _, line := range strings.Split(out, "\n") {
-			if p, ok := strings.CutPrefix(strings.TrimSpace(line), "GI_WHY=프로세스 "); ok {
-				t.BusyProcs = append(t.BusyProcs, p)
-			}
-		}
-		if len(t.BusyProcs) > 0 {
-			l.say("  종료를 승인받지 않은 프로세스입니다. 다른 서버 작업이 끝나면 강제 종료하고 다시 설치할지 묻습니다")
-		}
-	}
 	return false
 }
 
@@ -358,14 +348,12 @@ func installHost(cfg *Config, t *Target) {
 	if t.RemoveDcgm && t.Dcgm == nil && !removeDCGM(cfg, t, l) {
 		return
 	}
-	if t.RemoveOnly {
+	if t.RemoveOnly || t.DcgmOnly {
 		t.NewDriver, t.NewCUDA = t.Status.Driver, t.Status.CUDA
-		return
-	}
-	if t.DcgmOnly {
-		t.NewDriver, t.NewCUDA = t.Status.Driver, t.Status.CUDA
-		l.say("드라이버 %s 는 같은 버전이라 건너뛰고 DCGM 만 맞춥니다", t.NewDriver)
-		installDCGM(cfg, t, l)
+		if t.DcgmOnly {
+			l.say("드라이버 %s 는 같은 버전이라 건너뛰고 빠진 것만 맞춥니다", t.NewDriver)
+		}
+		repairHost(cfg, t, l)
 		return
 	}
 	if !precheck(cfg, t, l) || !installDriver(cfg, t, l) {

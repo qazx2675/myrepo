@@ -61,7 +61,7 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
                    scp  : .run 을 goscp 로 대상 /tmp/gpu_install 에 보내 실행 후 삭제
                    rpm 삭제를 y 로 답한 서버는 파일 준비와 GPU job 종료 뒤, .run 실행 직전에 rpm 을 삭제
                    실패하면 nvidia-dcgm·persistenced·fabricmanager 중지, nvidia 모듈 rmmod 후 1회 재시도
-                   (y 로 답한 서버는 프로세스도 다시 종료). 멈춘 서비스·컨테이너는 끝나면 다시 켬
+                   (GPU 를 쓰는 프로세스도 다시 종료). 멈춘 서비스·컨테이너는 끝나면 다시 켬
                    (결과를 모르거나 38분을 넘기면 설치가 겹치지 않게 재시도하지 않고 fail)
      FM 설치       Fabric Manager 대상 서버는 드라이버 설치·확인 뒤 같은 버전의 fabricmanager 를 설치
   6. DCGM 설치     nvidia-smi 의 CUDA 12/13 에 맞는 datacenter-gpu-manager-4 패키지 4종 (cuda12↔13 바뀌면 교체)
@@ -132,8 +132,12 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
 [주의]
   멈춘 서버 제외: Ctrl+C 를 3초 안에 두 번 누르면 5분 넘게 응답 없는 서버만 끊고 나머지는 계속합니다.
   전체 취소: Ctrl+C 를 3초 간격 안에서 세 번. 제외·취소해도 이미 시작한 설치는 대상 서버에서 계속될 수 있습니다.
+  취소 뒤: 끝나지 않은 서버를 fail_list.retry 에 적습니다. 다시 실행하면 설치가 아직 도는 서버는 제외하고,
+           멈춘 채 남은 서비스와 rhel.repo 는 원래대로 되돌립니다.
   재부팅하지 않습니다.
   rpm 드라이버를 삭제한 뒤 .run 설치가 실패하면 그 서버는 드라이버가 없는 상태가 됩니다.
   설치 전에 항상 DCGM(nvidia-dcgm) 등 NVIDIA 서비스를 멈추고 모듈을 내립니다. 멈춘 서비스는 설치가 끝나면 다시 켭니다.
-  모듈을 못 내리면 원인을 화면과 로그에 남기고 fail 처리합니다. NVIDIA 관리 데몬을 뺀 프로세스는 위 질문에 y 로 답한 서버에서만 종료합니다.
+  모듈을 못 내리면 원인을 화면과 로그에 남기고 fail 처리합니다. 설치하는 서버에서는 GPU 를 쓰는 프로세스를 모두 강제 종료합니다(시작 전 질문에 n 으로 답한 서버는 설치하지 않음).
+  같은 버전이라 드라이버를 건너뛰는 서버도 DCGM·Fabric Manager·컴퓨트 모드(rc.local) 중 빠진 것은 진행합니다.
+  nvidia-dcgm 은 설치하는 동안 다시 켜지지 못하게 잠갔다가(systemctl mask --runtime) 끝나면 풀고 켭니다.
 `

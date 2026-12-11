@@ -191,7 +191,7 @@ func fmFile(dir string, t *Target) (name, need string) {
 
 // fmWanted 는 이번에 드라이버와 함께 FM 을 설치할 서버인지 본다.
 func fmWanted(t *Target) bool {
-	return t.Fail == "" && t.Skip == "" && !t.DcgmOnly && !t.RemoveOnly && t.Status.GPUs > 0 && needFM(t.Status)
+	return t.Fail == "" && t.Skip == "" && (t.FixFM || !t.DcgmOnly && !t.RemoveOnly) && t.Status.GPUs > 0 && needFM(t.Status)
 }
 
 // anyFM 은 FM 을 설치할 서버가 있는지 본다.
