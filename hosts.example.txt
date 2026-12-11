@@ -1,0 +1,5 @@
+# 점검 대상 호스트 (한 줄에 하나). # 뒤는 주석.
+# 예:
+rocky-db-01
+rocky-db-02
+esxi-guest-03   # vCenter VM
