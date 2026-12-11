@@ -51,12 +51,23 @@ stop_unit() {
   timeout 60 systemctl stop "$1"
 }
 # NVIDIA 관리 데몬. systemd 밖에서(rc.local 등) 띄운 것도 끝낸다.
+# DCGM 은 모니터링이나 의존 서비스가 다시 켜면 nvidia_uvm 을 잡으므로 설치하는 동안 시작·자동 재시작을 막는다.
+# 유닛 파일이 /etc 에 있으면 mask --runtime 이 안 먹고, Restart=on-abort 면 KILL 뒤에 다시 뜬다.
+# 그래서 유닛 파일은 그대로 두고 /run 에 drop-in 만 둔다(상태 파일이 있는 동안만 효과, 재부팅하면 사라짐).
+lock_unit() {
+  local d=/run/systemd/system/$1.service.d
+  [ "$(systemctl show -p LoadState $1 2>/dev/null | cut -d= -f2)" = loaded ] || return 1
+  record "lock $1"
+  echo "--- 서비스 잠금: $1"
+  mkdir -p $d && printf '[Unit]\nConditionPathExists=!%s\n[Service]\nRestart=no\n' $state >$d/gpu_install.conf
+}
 stop_daemons() {
-  local s n=0
+  local s n=0 l=0
+  for s in nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do lock_unit $s && l=1; done
+  [ $l = 1 ] && systemctl daemon-reload
   for s in nvidia-cdi-refresh.path nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do stop_unit $s; done
-  # DCGM 은 모니터링이나 의존 서비스가 다시 켜면 nvidia_uvm 을 잡으므로 설치하는 동안 잠근다. 안 멈추면 KILL 한다.
+  # 안 멈추면 KILL 한다(위 drop-in 의 Restart=no 로 다시 뜨지 않는다).
   for s in nvidia-dcgm dcgm; do
-    case "$(systemctl is-enabled $s 2>/dev/null)" in ''|masked*|not-found|alias) ;; *) record "mask $s"; echo "--- 서비스 잠금: $s"; systemctl mask --runtime $s ;; esac
     case "$(systemctl is-active $s 2>/dev/null)" in active|activating|reloading|deactivating) systemctl kill -s KILL $s; timeout 30 systemctl stop $s ;; esac
   done
   pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' || return 0
@@ -158,38 +169,59 @@ const gpuKillFunc = `stop_owner() {
     return
   done
 }
+# 프로세스는 장치를 닫은 뒤에도 끝나는 동안(GPU 메모리 정리) 모듈 사용 수를 잡고 있으므로,
+# 종료한 프로세스가 완전히 끝날 때까지(좀비 포함, 최대 60초) 기다린 뒤 모듈을 내린다.
+# 대표 스레드가 먼저 좀비가 되고 다른 스레드가 장치를 닫는 중일 수 있어 스레드(task)마다 본다.
+wait_gone() {
+  local p s n f
+  for n in $(seq 60); do
+    s=
+    for p in "$@"; do
+      for f in /proc/$p/status /proc/$p/task/*/status; do
+        case "$(sed -n 's/^State:[[:space:]]*//p' "$f" 2>/dev/null)" in ''|Z*|X*) ;; *) s=1 ;; esac
+      done
+    done
+    [ -z "$s" ] && return 0
+    sleep 1
+  done
+  return 1
+}
 `
 
 // gpuKillScript 는 실행하는 시점에 GPU 를 쓰는 프로세스를 다시 찾아 TERM, 10초 뒤에도 남으면 KILL 하고
 // 다시 살아나기 전에 바로 모듈을 내린다(최대 3회). 현황 때의 PID 는 다른 프로세스가 다시 쓸 수 있어 쓰지 않는다.
+// stop_daemons 가 멈추지 못한 nv-hostengine 등(컨테이너·스크립트로 띄운 것)도 여기서 되살리는 쪽까지 멈추고 종료한다.
 // again=1 은 설치가 한 번 실패한 뒤라 프로세스가 다시 살아난 것으로 본다. 모듈을 못 내렸고 프로세스가 남으면 1 이다.
 func gpuKillScript(again int) string {
 	return "(\n" + gpuFreeFunc + gpuKillFunc + fmt.Sprintf("again=%d\n", again) + `
 for round in 1 2 3; do
   echo "--- GPU 비우기 $round/3"
   stop_daemons
-  pids=$(gpu_pids)
+  pids=$(gpu_pids all)
   if [ -n "$pids" ]; then
     ps -o pid,user:32,etime,args -p "$(echo $pids | tr ' ' ',')"
     for p in $pids; do stop_owner $p $again; done
+    killed=
     for sig in TERM KILL; do
-      pids=$(gpu_pids)
+      pids=$(gpu_pids all)
       [ -z "$pids" ] && break
+      killed="$killed $pids"
       echo "--- kill -$sig" $pids
       kill -$sig $pids 2>/dev/null
       for i in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
-        pids=$(gpu_pids)
+        pids=$(gpu_pids all)
         [ -z "$pids" ] && break 2
       done
     done
+    [ -n "$killed" ] && { wait_gone $killed || echo "--- 60초 안에 끝나지 않은 프로세스가 있습니다"; }
   fi
   unload
   loaded || exit 0
   again=1
 done
 why
-[ -z "$(gpu_pids)" ]
+[ -z "$(gpu_pids all)" ]
 )`
 }
 
@@ -204,8 +236,14 @@ for n in $(sed -n 's/^mask //p' $state); do
   l=/run/systemd/system/${n%.service}.service
   if [ "$(readlink $l)" = /dev/null ]; then rm -f $l; systemctl daemon-reload; fi
 done
+l=0
+for n in $(sed -n 's/^lock //p' $state); do
+  d=/run/systemd/system/$n.service.d
+  [ -f $d/gpu_install.conf ] && { rm -f $d/gpu_install.conf; rmdir $d 2>/dev/null; l=1; }
+done
+[ $l = 1 ] && systemctl daemon-reload
 while read -r k n; do
-  [ "$k" = mask ] && continue
+  case "$k" in mask|lock) continue ;; esac
   echo "--- 다시 시작: $k $n"
   if [ "$k" = unit ]; then timeout 90 systemctl start "$n" </dev/null; else timeout 90 "$k" start "$n" </dev/null; fi ||
     { echo "GI_WHY=$n"; rc=1; }
