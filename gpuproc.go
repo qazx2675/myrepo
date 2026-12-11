@@ -273,6 +273,39 @@ func KillAll(out io.Writer, ts []*Target) {
 	}
 }
 
+// splitBusy 는 드라이버를 설치할 서버 중 현황 수집 때 GPU 를 쓰는 프로세스가 있던 서버(busy)를 나눈다.
+func splitBusy(ts []*Target) (free, busy []*Target) {
+	for _, t := range ts {
+		if t.Fail == "" && t.Skip == "" && !t.DcgmOnly && !t.RemoveOnly && t.Status.GPUs > 0 && len(t.Status.GPUProcs) > 0 {
+			busy = append(busy, t)
+		} else {
+			free = append(free, t)
+		}
+	}
+	return free, busy
+}
+
+// installInOrder 는 프로세스가 없는 서버를 먼저 모두 끝낸 뒤, 프로세스가 있는 서버를 진행할지 묻고 설치한다.
+// n 이거나 답을 받지 못하면 그 서버는 설치하지 않는다.
+func installInOrder(in *bufio.Reader, out io.Writer, ts []*Target, parallel int, install func(*Target)) {
+	free, busy := splitBusy(ts)
+	KillAll(out, free)
+	RunParallel(free, parallel, install)
+	if len(busy) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\n프로세스가 없는 서버의 작업이 끝났습니다.")
+	if err := AskKillJobs(in, out, busy); err != nil {
+		fmt.Fprintln(out, err)
+		for _, t := range busy {
+			t.Fail = "gpu in use(not killed)"
+		}
+		return
+	}
+	KillAll(out, busy)
+	RunParallel(busy, parallel, install)
+}
+
 // killJobs 는 GPU 를 쓰는 프로세스를 종료하고 모듈을 내린다. 프로세스가 남으면 t.Fail 을 채우고
 // rc!=0 을 돌려준다(설치하지 않는다). rc<0 이면 원격 스크립트가 아직 돌고 있을 수 있다.
 func killJobs(cfg *Config, t *Target, l *hostLog, again int) int {

@@ -97,3 +97,33 @@ func TestKillAll(t *testing.T) {
 		t.Errorf("%v %v %v", a.KillJobs, b.KillJobs, c.KillJobs)
 	}
 }
+
+// 프로세스 없는 서버를 먼저 설치한 뒤에 묻고, y 면 나머지를 종료하고 설치한다.
+func TestInstallInOrder(t *testing.T) {
+	for _, c := range []struct {
+		input string
+		want  []string
+		fail  string
+	}{
+		{"y\n", []string{"free", "busy"}, ""},
+		{"n\n", []string{"free"}, "gpu in use(not killed)"},
+		{"", []string{"free"}, "gpu in use(not killed)"},
+	} {
+		free := &Target{Entry: Entry{Host: "free"}, Status: &HostStatus{GPUs: 1}}
+		busy := &Target{Entry: Entry{Host: "busy"}, Status: &HostStatus{GPUs: 1, GPUProcs: []string{"12 kim 01:02 python3"}}}
+		var out bytes.Buffer
+		var done []string
+		installInOrder(bufio.NewReader(strings.NewReader(c.input)), &out, []*Target{busy, free}, 1, func(tg *Target) {
+			if tg.Host == "free" && strings.Contains(out.String(), "y/n") {
+				t.Error("프로세스 없는 서버보다 질문이 먼저 나옴")
+			}
+			if !tg.KillJobs {
+				t.Errorf("%s: KillJobs 아님", tg.Host)
+			}
+			done = append(done, tg.Host)
+		})
+		if !reflect.DeepEqual(done, c.want) || busy.Fail != c.fail {
+			t.Errorf("%q: %q %q", c.input, done, busy.Fail)
+		}
+	}
+}
