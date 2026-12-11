@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "인시던트 이어보기",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "검색된 인시던트의 상세 창(본문·코멘트)을 클릭 없이 세로 스크롤로 이어서 봅니다.",
   "permissions": ["storage", "scripting", "activeTab"],
   "host_permissions": ["<all_urls>"],

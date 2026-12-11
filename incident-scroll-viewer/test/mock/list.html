@@ -96,7 +96,7 @@
   // 클릭은 바깥 컨테이너 한 곳에서 받는다(React/그리드 라이브러리 방식 흉내).
   function renderGrid(ids) {
     document.querySelector('table.tbl_list').style.display = 'none';
-    const RH = 34, VH = 170;
+    const RH = 34, VH = Number(P.get('vh')) || 170; // vh=100: 3줄만 보이는 그리드
     const wrap = document.createElement('div');
     wrap.className = 'grid-wrap';
     wrap.innerHTML = '<div class="grid-head" style="display:flex;background:#eef;border:1px solid #ccc;font-size:13px;font-weight:bold"><div style="width:60px;padding:6px">번호</div><div style="flex:1;padding:6px">제목</div><div style="width:80px;padding:6px">상태</div></div>' +
@@ -119,6 +119,8 @@
     };
     // raf=1: 실제 그리드처럼 화면 그리기 때(requestAnimationFrame) 다시 그림 → 창이 가려지면 새 행이 안 그려짐
     if (P.get('raf')) vp.addEventListener('scroll', () => requestAnimationFrame(draw));
+    // rdelay=N: 스크롤 후 N ms 뒤에 다시 그림(늦게 그려지는 목록)
+    else if (P.get('rdelay')) { let t; vp.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(draw, Number(P.get('rdelay'))); }); }
     else vp.addEventListener('scroll', draw);
     draw();
     wrap.addEventListener('click', (e) => { const r = e.target.closest('.grid-row'); if (r) openDetail(Number(r.dataset.id)); });
@@ -132,7 +134,12 @@
   if (page < pages) h += '<a href="' + mk(page + 1) + '">다음</a>';
   pg.innerHTML = h;
 
+  // 상세 창 변형(이전 판과 비교 시험용)
+  // nonum=3: 3건마다 번호가 없는 상세 / clock=1: 1초마다 바뀌는 시계 / lbar=1: 늘 보이는 로딩 막대 / rel=1: 다른 건 번호가 적힌 관련 목록
+  const NONUM = Number(P.get('nonum')) || 0, CLOCK = !!P.get('clock'), LBAR = !!P.get('lbar'), REL = !!P.get('rel');
+  if (CLOCK) setInterval(() => document.querySelectorAll('.clk').forEach((e) => { e.textContent = new Date().toTimeString().slice(0, 8); }), 1000);
   function detailHtml(id) {
+    if (NONUM && id % NONUM === 0) return '<div class="desc">번호 없는 상세 ' + id + ' — ' + inc(id).title.replace(/\[REQ-\d+\]\s*/, '') + '</div>' + '<div class="cmt-area"><div class="cmt">코멘트 ' + id + '</div></div>';
     const d = inc(id);
     let c = '';
     for (let i = 1; i <= 8; i++) c += '<div class="cmt"><span class="who">담당자' + i + '</span> : 인시던트 ' + id + ' 코멘트 ' + i + ' - 조치 내용 기록</div>';
@@ -141,7 +148,10 @@
     return '<table class="info-tbl"><tr><th>번호</th><td>REQ-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
       '<div class="desc">현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')</div>' +
       // late=N: 코멘트를 본문보다 N ms 늦게 붙임(내용이 나눠서 도착하는 사이트)
-      (LATE ? (setTimeout(() => document.querySelectorAll('.cmt-area[data-late="' + id + '"]').forEach((e) => { e.innerHTML = c; e.removeAttribute('data-late'); }), LATE), '<div class="cmt-area" data-late="' + id + '"></div>') : '<div class="cmt-area">' + c + '</div>') + (isLong(id) ? '<div class="desc long-body">' + ('상세 작업 기록 ' + id + ' - 긴 본문 줄입니다. 점검 결과와 조치 이력을 자세히 적은 내용.\n').repeat(400) + '</div>' : '');
+      (LATE ? (setTimeout(() => document.querySelectorAll('.cmt-area[data-late="' + id + '"]').forEach((e) => { e.innerHTML = c; e.removeAttribute('data-late'); }), LATE), '<div class="cmt-area" data-late="' + id + '"></div>') : '<div class="cmt-area">' + c + '</div>') +
+      (CLOCK ? '<div>갱신 시각 <span class="clk">' + new Date().toTimeString().slice(0, 8) + '</span></div>' : '') +
+      (LBAR ? '<div class="loadingBar" style="height:3px;background:#0b3d91"></div>' : '') +
+      (REL ? '<div class="rel">관련 인시던트: REQ-' + (1001 + id) + ', REQ-' + (999 + id) + '</div>' : '') + (isLong(id) ? '<div class="desc long-body">' + ('상세 작업 기록 ' + id + ' - 긴 본문 줄입니다. 점검 결과와 조치 이력을 자세히 적은 내용.\n').repeat(400) + '</div>' : '');
   }
   // localStorage.mockFast=1 이면 긴 건도 빨리 응답(서버가 회복된 상황: 새로고침으로 실패 건이 고쳐지는지 확인용)
   const delayOf = (id, base) => (isLong(id) && !localStorage.getItem('mockFast') ? 7000 + (id % 2) * 2000 : base);
@@ -191,7 +201,8 @@
   if (new URLSearchParams(location.search).get('harness')) {
     for (const f of ['main.js', 'content.js']) {
       const s = document.createElement('script');
-      s.src = '../../extension/' + f;
+      // old=파일명: 비교용 이전 판(test/mock/_old/ 에 넣어 둔 경우만, 저장소에는 없음)
+      s.src = P.get('old') && f === 'content.js' ? '_old/' + P.get('old') : '../../extension/' + f;
       s.async = false;
       document.body.appendChild(s);
     }

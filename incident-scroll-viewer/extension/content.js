@@ -14,6 +14,8 @@
 
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+  // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.1.0';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -489,7 +491,7 @@
   async function closeModal(doc, cfg, modal, state) {
     const gone = () => !modal.isConnected || !isVisible(modal) || !findModal(doc, cfg);
     if (gone()) return true;
-    const waitN = (state.closeFails || 0) >= 3 ? 8 : 20;
+    const waitN = (state.closeFails || 0) >= 3 ? 3 : 20;
     const tryOnce = async (fn) => {
       try { fn(); } catch (e) { return false; }
       for (let i = 0; i < waitN; i++) { await sleep(100); if (gone()) return true; }
@@ -694,7 +696,6 @@
       }
     };
     let lastErr = '';
-    const tStart = Date.now();
     for (let k = 0; k < tries.length; k++) {
       // 남아 있는 상세 창(이전 건이 늦게 열린 것 등)을 먼저 닫는다
       const left = findModal(doc, cfg);
@@ -704,8 +705,7 @@
       if (state.stopped) return stopRes(doc, cfg);
       if (!r) { lastErr = '목록 행이 사라짐(다시 그려짐)'; break; }
       const res = await captureOnce(doc, cfg, r, prevSig, tries[k], state, tok, k, k === tries.length - 1);
-      // 다시 시도해서 성공했으면 처음 누른 때부터 걸린 시간으로 본다(첫 요청의 늦은 응답이 채운 경우 포함)
-      if (res.node) learnTime(state, k ? Date.now() - tStart : res.took, timeoutMs);
+      if (res.node) learnTime(state, res.took, timeoutMs);
       if (res.node || res.error === '중지됨') return res;
       lastErr = res.error;
     }
@@ -722,7 +722,7 @@
     if (!took) return;
     const r = state.recentMs = (state.recentMs || []).concat(took).slice(-8);
     const mx = Math.max(...r);
-    state.autoMs = mx > baseMs * 0.7 ? Math.min(60000, Math.round(mx * 1.5 / 1000) * 1000) : 0;
+    state.autoMs = mx > baseMs * 0.7 ? Math.min(30000, Math.round(mx * 1.5 / 1000) * 1000) : 0;
   }
   async function captureOnce(doc, cfg, row, prevSig, timeoutMs, state, tok, attempt, lastTry) {
     const note = (t) => { if (state.note) state.note(t + (attempt ? ' (다시 시도, 최대 ' + Math.round(timeoutMs / 1000) + '초)' : ' (최대 ' + Math.round(timeoutMs / 1000) + '초)')); };
@@ -739,15 +739,15 @@
       const sig = modalSig(m);
       if (!sig || sig === prevSig) continue;
       if (tok && !state.noTok) {
-        if (hasTok(m, sig, tok)) { state.tokHit = (state.tokHit || 0) + 1; state.tokMissRun = 0; tokOk = true; modal = m; break; }
+        if (hasTok(m, sig, tok)) { state.tokHit = (state.tokHit || 0) + 1; tokOk = true; modal = m; break; }
         // 번호가 아직 없음: 불러오는 중이거나, 이전 건의 늦은 응답이거나, 상세 창에 번호가 안 나오는 사이트
         if (sig !== candSig) { cand = m; candSig = sig; candSince = Date.now(); }
         // 번호가 맞은 적 없는 사이트이거나 마지막 시도이면: 1.5초 동안 그대로이고 로딩 중이 아니면 받아들인다(예전 방식)
-        if ((!state.tokHit || lastTry) && Date.now() - candSince >= 1500 && !isLoading(cand, candSig, state) && !(state.tokHit && foreignTok(candSig, tok))) {
+        // 번호가 없어도 1.5초 동안 그대로이고 로딩 중이 아니며 다른 건 번호가 보이지 않으면 받아들인다
+        // (번호가 없다는 것만으로는 실패시키지 않는다. 다른 건 번호가 보일 때만 거절)
+        if (Date.now() - candSince >= 1500 && !isLoading(cand, candSig, state) && !(state.tokHit && foreignTok(candSig, tok))) {
           state.tokMiss = (state.tokMiss || 0) + 1;
-          state.tokMissRun = (state.tokMissRun || 0) + 1;
-          // 번호가 안 나오는 건이 잇따르면(일부 건만 번호 표시 등) 번호 확인을 끈다
-          if ((!state.tokHit && state.tokMiss >= 2) || state.tokMissRun >= 3) state.noTok = true;
+          if (!state.tokHit && state.tokMiss >= 2) state.noTok = true;
           modal = cand; break;
         }
         continue;
@@ -762,8 +762,8 @@
     // 열리는 데 오래 걸린 창일수록 더 오래 지켜본다(0.7~2초). 처음 3건은 2.5초씩 지켜보며
     // 잠잠하다가 다시 바뀌는 간격(본문 뒤 코멘트가 늦게 붙는 사이트 등)을 재서, 그만큼 이후 건도 기다린다(최대 5초)
     const openMs = Date.now() - t0;
-    const probing = (state.probed || 0) < 3;
-    const need = probing ? 2500 : Math.max(700, state.stableNeed || 0, Math.min(2000, openMs * 0.3));
+    const probing = (state.probed || 0) < 2;
+    const need = probing ? 2000 : Math.min(2000, Math.max(700, state.stableNeed || 0, openMs * 0.3));
     const wrongNow = (sig) => tok && !state.noTok && (tokOk ? !hasTok(modal, sig, tok) : state.tokHit && foreignTok(sig, tok));
     let last = modalSig(modal), stableSince = Date.now(), ready = false;
     const deadline = Date.now() + Math.max(3000, timeoutMs);
@@ -777,9 +777,11 @@
       }
       const cur = modalSig(modal);
       if (cur !== last) {
-        // 로딩 표시가 아닌 내용이 잠잠하다가(0.6초 이상) 다시 바뀌었으면 그 간격을 기억한다
+        // 글자 수가 거의 같은 변화(시계·"3초 전" 같은 표시)는 내용이 채워지는 것으로 보지 않는다
+        if (Math.abs(cur.length - last.length) <= 12) { last = cur; continue; }
+        // 로딩 표시가 아닌 내용이 잠잠하다가(0.6초 이상) 다시 늘었으면 그 간격을 기억한다(최대 2초)
         const gap = Date.now() - stableSince;
-        if (gap >= 600 && !isLoading(modal, last, state)) state.stableNeed = Math.min(5000, Math.max(state.stableNeed || 0, gap + 700));
+        if (gap >= 600 && !isLoading(modal, last, state)) state.stableNeed = Math.min(2000, Math.max(state.stableNeed || 0, gap + 500));
         last = cur; stableSince = Date.now(); continue;
       }
       // 기다리는 사이 이전 건의 늦은 응답이 창을 덮어써 이 건의 번호가 사라졌으면 복사하지 않는다
@@ -790,15 +792,20 @@
     // 끝까지 로딩 표시가 남아 있으면 한 번 더(더 길게) 시도한다. 마지막 시도에서는 보이는 대로 복사한다.
     // (글자가 계속 바뀌기만 하는 창 — 경과 시간 표시 등 — 은 예전처럼 그대로 복사)
     if (wrongNow(last)) return { error: '상세 창이 다른 건 내용으로 바뀜(이전 건의 늦은 응답)' };
-    if (!ready && !lastTry && (isLoading(modal, last, state) || !framesReady(modal))) return { error: '상세 내용을 다 불러오지 못함(시간 초과)' };
+    const loadingText = last.length < 300 && LOADING_TEXT.test(textOf(modal));
+    if (!ready && !lastTry && (loadingText || !framesReady(modal))) return { error: '상세 내용을 다 불러오지 못함(시간 초과)' };
     // 마지막 시도 끝까지 "로딩 표시"만 남아 있었으면 늘 떠 있는 요소로 보고 이후 그 판정은 끈다
-    if (!ready && lastTry && !(last.length < 300 && LOADING_TEXT.test(textOf(modal))) && spinVisible(modal)) state.noSpin = true;
+    if (!ready && !loadingText && spinVisible(modal)) state.noSpin = true;
     if (ready) state.probed = (state.probed || 0) + 1;
     const took = stableSince - t0; // 마지막으로 내용이 바뀐 때까지(지켜본 시간 제외)
+    const tWait = Date.now() - t0 - openMs;
     note('복사 중');
     const node = cloneForView(modal);
     const sig = modalSig(modal);
+    const tc = Date.now();
     await closeModal(doc, cfg, modal, state);
+    const st = state.stats = state.stats || { n: 0, open: 0, wait: 0, close: 0 };
+    st.n++; st.open += openMs; st.wait += tWait; st.close += Date.now() - tc;
     return { node, sig, took };
   }
 
@@ -1283,7 +1290,7 @@
       d.id = 'isv-viewer';
       d.setAttribute('data-isv-ui', '1');
       d.innerHTML = '<div class="isv-toc"><div class="isv-toc-h">목차 <span class="isv-cnt">0</span>건<span class="isv-fh"></span></div><div class="isv-toc-list"></div><div class="isv-toc-list isv-ftoc" style="display:none"></div></div>' +
-        '<div class="isv-main"><div class="isv-top"><b>인시던트 이어보기</b><span class="isv-prog"></span>' +
+        '<div class="isv-main"><div class="isv-top"><b>인시던트 이어보기 <small style="font-weight:normal;opacity:.6">v' + VERSION + '</small></b><span class="isv-prog"></span>' +
         '<button class="isv-btn isv-prev" title="이전 건 (k)">▲ 이전</button><button class="isv-btn isv-next" title="다음 건 (j)">▼ 다음</button>' +
         '<button class="isv-btn isv-pause" title="불러오기 일시정지/계속 (s)">일시정지</button>' +
         '<span class="isv-rfw">자동 새로고침 <select class="isv-rf"><option value="0">끔</option><option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option><option value="30">30분</option></select>' +
@@ -1918,7 +1925,9 @@
       this.refreshPending = false;
       this.retryPending = false;
       this.refreshing = true;
-      const rs = this.rstate = { stopped: false, closeFails: 0, paused: false };
+      const learned = {};
+      if (this.state) for (const k of ['noSpin', 'noTok', 'tokHit', 'tokMiss', 'stableNeed', 'probed', 'closeHow', 'autoMs', 'recentMs']) if (this.state[k] !== undefined) learned[k] = this.state[k];
+      const rs = this.rstate = Object.assign(learned, { stopped: false, closeFails: 0, paused: false });
       const total = this.items.length;
       let i = 0, changed = 0, same = 0, fail = 0, fixed = 0;
       try {
@@ -2034,6 +2043,16 @@
       if (!this.cfg.next) this.ended = true;
       else this.sio.observe(this.sent);
     },
+    // 문제 확인용 한 줄: 버전, 건당 평균 시간(열림/내용 대기/닫기), 지금 최대 대기, 실패 이유별 건수
+    summary() {
+      const st = (this.state && this.state.stats) || { n: 0 };
+      const f = (x) => (st.n ? (x / st.n / 1000).toFixed(1) : '-');
+      const why = {};
+      for (const x of this.log) if (x.status === '실패') { const k = String(x.reason).replace(/\s*\(\d+번 시도\)/, ''); why[k] = (why[k] || 0) + 1; }
+      const fails = Object.entries(why).map(([k, n]) => k + ' ' + n).join(', ');
+      return '{v' + VERSION + ' · 건당 열림 ' + f(st.open) + '초/내용 대기 ' + f(st.wait) + '초/닫기 ' + f(st.close) + '초 · 최대 대기 ' +
+        Math.round(Math.max(this.timeoutMs || 0, (this.state && this.state.autoMs) || 0) / 1000) + '초' + (fails ? ' · 실패: ' + fails : '') + '}';
+    },
     async capturePage(page) {
       this.collecting = true;
       try { return await this.capturePage0(page); } finally { this.collecting = false; }
@@ -2045,7 +2064,7 @@
       this.lastFirst = sigFirst;
       this.addPageMark(page.label);
       const seen = new Set();
-      let done = 0, skipped = 0, why = '';
+      let done = 0, skipped = 0, why = '', idle = 0;
       const hidden = () => page.doc.visibilityState === 'hidden';
       for (let round = 0; round < 1000; round++) {
         if (!this.open || this.state.stopped) break;
@@ -2063,16 +2082,23 @@
           if (sr !== 'new' && sr !== 'moved') { why = (sr === 'end' ? '목록 끝(더 내려가지 않음)' : '목록 행 없음') + (hidden() ? '·원래 창 가려짐' : ''); break; }
           // 원래 창이 가려져 있으면(뷰어를 별도 창으로 띄운 경우 등) 크롬이 그 창의 화면 그리기를 멈춰
           // 화면에 보이는 행만 그리는 목록은 내려도 새 행이 생기지 않는다 → 끝내지 말고 보일 때까지 기다린다
-          if (sr === 'moved' && hidden()) {
+          if (sr === 'new') { idle = 0; continue; }
+          // 내려갔지만 새 행이 없음: 늦게 그려지는 목록일 수 있으므로 계속 내린다.
+          // 원래 창이 가려져 있고 여러 번 내려도 새 행이 없을 때만 최대 1분 기다린다(무한정 기다리지 않음)
+          idle++;
+          if (idle >= 6 && hidden()) {
             const t0 = Date.now();
-            while (this.open && !this.state.stopped && hidden() && Date.now() - t0 < 30 * 60000) {
-              this.setProg(page.label + '쪽: 원래 화면(목록 창)이 가려져 목록 아래쪽이 그려지지 않습니다. 원래 창을 잠깐 앞으로 보이게 하면 이어서 불러옵니다.  (전체 ' + this.count + '건 표시)');
+            while (this.open && !this.state.stopped && hidden() && Date.now() - t0 < 60000) {
+              this.setProg(page.label + '쪽: 원래 화면(목록 창)이 가려져 목록 아래쪽이 그려지지 않는 것 같습니다. 원래 창을 잠깐 앞으로 보이게 하면 이어서 불러옵니다.  (전체 ' + this.count + '건 표시)');
               await sleep(500);
             }
-            await sleep(300);
+            if (hidden()) { why = '원래 창 가려짐(목록이 더 그려지지 않음)'; break; }
+            idle = 0;
           }
+          if (idle >= 20) { why = '목록 끝(내려도 새 행 없음)'; break; }
           continue;
         }
+        idle = 0;
         for (const [r0, key] of rows) {
           if (!this.open || this.state.stopped) break;
           if (seen.has(key)) {
@@ -2129,7 +2155,7 @@
       if (this.open && !this.state.stopped && this.items.some((x) => x._failed && x._pg === page)) await this.retryFailedOn(page);
       this.pageWhy = page.label + '쪽 ' + done + '건 처리' + (why ? '·' + why : '');
       this.setProg((this.state.stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : '')) +
-        (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : '') + '  [' + this.pageWhy + ']');
+        (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : '') + '  [' + this.pageWhy + ']  ' + this.summary());
       // 모두 건너뛴 쪽도 "불러온 쪽"으로 센다(0 이면 마지막 페이지로 판단하므로)
       return done + skipped;
     },
@@ -2310,7 +2336,7 @@
         .pz .pm{color:#6b7280;font-size:12px;margin-top:4px;min-height:16px}
       </style>
       <div class="p">
-        <div class="h"><span>인시던트 이어보기</span><button class="cl" title="닫기">✕</button></div>
+        <div class="h"><span>인시던트 이어보기 <small style="opacity:.6">v${VERSION}</small></span><button class="cl" title="닫기">✕</button></div>
         <div class="b">
           <div class="st">검색 결과 화면에서 [이어보기 시작]을 누르세요. 처음이면 [학습]부터 하세요.</div>
           <div class="row nr">
