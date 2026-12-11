@@ -538,7 +538,7 @@ func installDCGM(cfg *Config, t *Target, l *hostLog) {
 // DCGM 실패로 fail_list.retry 에 같은 버전으로 남은 호스트를 다시 돌리면 드라이버는 건너뛰고 DCGM 만 맞춘다.
 func MarkDcgmRepair(out io.Writer, ts []*Target) {
 	for _, t := range ts {
-		if t.Skip != skipSameVersion || t.Status.GPUs == 0 {
+		if (t.Skip != skipSameVersion && t.Skip != skipSameRpm) || t.Status.GPUs == 0 {
 			continue
 		}
 		major := cudaMajor(t.Status.CUDA)

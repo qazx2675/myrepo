@@ -53,7 +53,12 @@ stop_unit() {
 # NVIDIA 관리 데몬. systemd 밖에서(rc.local 등) 띄운 것도 끝낸다.
 stop_daemons() {
   local s n=0
-  for s in nvidia-cdi-refresh.path nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-dcgm dcgm; do stop_unit $s; done
+  for s in nvidia-cdi-refresh.path nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do stop_unit $s; done
+  # DCGM 은 모니터링이나 의존 서비스가 다시 켜면 nvidia_uvm 을 잡으므로 설치하는 동안 잠근다. 안 멈추면 KILL 한다.
+  for s in nvidia-dcgm dcgm; do
+    case "$(systemctl is-enabled $s 2>/dev/null)" in ''|masked*|not-found|alias) ;; *) record "mask $s"; echo "--- 서비스 잠금: $s"; systemctl mask --runtime $s ;; esac
+    case "$(systemctl is-active $s 2>/dev/null)" in active|activating|reloading|deactivating) systemctl kill -s KILL $s; timeout 30 systemctl stop $s ;; esac
+  done
   pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' || return 0
   while [ $n -lt 5 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' >/dev/null; do sleep 1; n=$((n+1)); done
   pkill -KILL -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage'
@@ -193,7 +198,14 @@ const restoreScript = `(
 state=` + stopStateFile + `
 [ -s $state ] || exit 0
 rc=0
+# 잠근 서비스를 먼저 풀어야 다시 켤 수 있다.
+# RHEL8 의 systemctl 은 unmask --runtime 을 못 하므로 잠금 링크를 직접 지운다.
+for n in $(sed -n 's/^mask //p' $state); do
+  l=/run/systemd/system/${n%.service}.service
+  if [ "$(readlink $l)" = /dev/null ]; then rm -f $l; systemctl daemon-reload; fi
+done
 while read -r k n; do
+  [ "$k" = mask ] && continue
   echo "--- 다시 시작: $k $n"
   if [ "$k" = unit ]; then timeout 90 systemctl start "$n" </dev/null; else timeout 90 "$k" start "$n" </dev/null; fi ||
     { echo "GI_WHY=$n"; rc=1; }
@@ -246,44 +258,18 @@ func AskKillJobs(in *bufio.Reader, out io.Writer, ts []*Target) error {
 	}
 }
 
-// AskRetryBusy 는 묻지 않았던 프로세스(현황 수집 뒤에 생긴 것 등) 때문에 설치에 실패한 서버를 보여 주고
-// 강제 종료하고 다시 설치할지 묻는다. y 면 바로 다시 설치할 대상을 돌려준다. n 이거나 답이 없으면 fail 로 둔다.
-func AskRetryBusy(in *bufio.Reader, out io.Writer, ts []*Target) []*Target {
-	var cand []*Target
+// KillAll 은 설치할 모든 서버에서 GPU 를 쓰는 프로세스를 종료하게 한다. 프로세스는 작업 시작 전에만 확인하고
+// (AskKillJobs 에서 n 인 서버는 빠진다), 시작한 뒤에 생긴 것은 묻지 않고 종료한다.
+func KillAll(out io.Writer, ts []*Target) {
+	n := 0
 	for _, t := range ts {
-		if t.Fail != "" && len(t.BusyProcs) > 0 {
-			cand = append(cand, t)
+		if t.Fail == "" && t.Skip == "" && !t.DcgmOnly && !t.RemoveOnly {
+			t.KillJobs = true
+			n++
 		}
 	}
-	if len(cand) == 0 {
-		return nil
-	}
-	fmt.Fprintln(out, "\n"+red+"GPU 를 사용 중인 프로세스 때문에 설치하지 못한 서버 (PID 사용자 상태 이름 cgroup):")
-	for _, t := range cand {
-		fmt.Fprintf(out, "  %s\n", t.Host)
-		for _, p := range t.BusyProcs {
-			fmt.Fprintf(out, "    %s\n", p)
-		}
-	}
-	fmt.Fprintln(out, "y 를 입력하면 위 서버에서 GPU 를 쓰는 프로세스를 모두 강제 종료하고 바로 다시 설치합니다.")
-	fmt.Fprintln(out, "프로세스를 다시 띄우는 서비스·컨테이너도 멈추며, 그 안의 다른 작업도 끊깁니다. 멈춘 서비스·컨테이너는 설치가 끝나면 다시 켭니다."+reset)
-	for {
-		fmt.Fprintf(out, "위 %d대의 프로세스를 강제 종료하고 다시 설치할까요? y/n: ", len(cand))
-		s, err := in.ReadString('\n')
-		switch strings.TrimSpace(s) {
-		case "y", "Y":
-			for _, t := range cand {
-				// rpm 드라이버는 첫 시도에서 이미 삭제했다.
-				t.Fail, t.BusyProcs, t.KillJobs, t.RemoveRpm = "", nil, true, false
-			}
-			return cand
-		case "n", "N":
-			return nil
-		}
-		if err != nil {
-			return nil
-		}
-		fmt.Fprintln(out, "잘못된 입력입니다.")
+	if n > 0 {
+		fmt.Fprintln(out, red+"드라이버를 설치하는 서버에서는 GPU 를 쓰는 프로세스를 모두 강제 종료합니다(작업을 시작한 뒤 생긴 것 포함, DCGM 은 설치하는 동안 중지)."+reset)
 	}
 }
 

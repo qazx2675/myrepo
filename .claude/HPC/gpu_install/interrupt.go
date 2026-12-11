@@ -159,7 +159,12 @@ func watchInterrupt() {
 				}
 			}
 			hist.cancel(cancelAll)
-			fmt.Fprintln(os.Stderr, "\n취소했습니다. 이미 시작한 설치는 대상 서버에서 계속될 수 있으니 확인하세요. (fail_list 는 새로 쓰지 않았습니다)")
+			fmt.Fprintln(os.Stderr, "\n취소했습니다. 이미 시작한 설치는 대상 서버에서 계속될 수 있습니다. 설치 중인 서버는 다음 실행에서 자동으로 제외합니다.")
+			if n, err := unfinished.write(); err != nil {
+				fmt.Fprintln(os.Stderr, "fail_list 를 쓰지 못했습니다:", err)
+			} else if n > 0 {
+				fmt.Fprintf(os.Stderr, "끝나지 않은 %d대를 %s 에 적었습니다. 이어서 하려면: bash gpu_install.sh %s\n", n, retryListFile, retryListFile)
+			}
 			os.Exit(130)
 		}
 	}()

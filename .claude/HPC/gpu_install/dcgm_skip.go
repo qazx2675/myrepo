@@ -79,7 +79,7 @@ func AskRemoveDcgm(in *bufio.Reader, out io.Writer, ts []*Target) error {
 // needGoscp 는 파일을 보낼 scp 방식 서버가 있는지 본다.
 func needGoscp(ts []*Target) bool {
 	for _, t := range ts {
-		if t.Skip == "" && t.Fail == "" && !t.RemoveOnly && t.Method == methodScp {
+		if t.Skip == "" && t.Fail == "" && (!t.RemoveOnly || t.FixFM) && t.Method == methodScp {
 			return true
 		}
 	}

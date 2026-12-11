@@ -43,6 +43,10 @@ type HostStatus struct {
 	RcModes       []string        // /etc/rc.local 의 컴퓨트 모드 설정 줄
 	GPUProcs      []string        // GPU 를 쓰는 프로세스 ("PID 사용자 실행시간 이름")
 	DCGM          DcgmState       // nvidia-dcgm·DCGM 패키지 현재 상태 (같은 버전 재실행 때 DCGM 만 맞출지 판단)
+	FMPkgs        []string        // 설치된 Fabric Manager 패키지 ("이름 버전")
+	FMService     string          // nvidia-fabricmanager 의 "is-active is-enabled"
+	Installing    bool            // 드라이버 설치가 아직 실행 중 (중단한 이전 실행 등)
+	Leftover      bool            // 중단한 이전 실행이 멈춘 서비스나 켜 둔 rhel.repo 가 남아 있음
 	Err           string
 }
 
@@ -78,6 +82,7 @@ lsmod 2>/dev/null | grep -q '^nouveau ' && echo GI_NOUVEAU=1
 echo "GI_FM=$(rpm -qa 2>/dev/null | grep -i fabricmanager | head -n 1)"
 `)
 	b.WriteString(rpmSurveyScript)
+	b.WriteString(fmSurveyScript)
 	b.WriteString("[ -s " + fmRecordFile + " ] && echo GI_FMREC=1\n")
 	if mountUser != "" {
 		b.WriteString("timeout 10 ls " + shQuote("/user/"+mountUser) + " >/dev/null 2>&1 && echo GI_USERMNT=1\n")
@@ -90,6 +95,7 @@ echo "GI_FM=$(rpm -qa 2>/dev/null | grep -i fabricmanager | head -n 1)"
 	b.WriteString(cmodeScript)
 	b.WriteString(gpuProcScript)
 	b.WriteString(dcgmStateScript)
+	b.WriteString(interruptedScript)
 	b.WriteString("echo " + mkEnd + "\n")
 	return b.String()
 }
@@ -160,6 +166,14 @@ func parseSurvey(stdout, stderr string, hosts []string) map[string]*HostStatus {
 			case "cuda":
 				st.RpmCuda = append(st.RpmCuda, name)
 			}
+		case "GI_INSTALLING":
+			st.Installing = val == "1"
+		case "GI_LEFTOVER":
+			st.Leftover = val == "1"
+		case "GI_FMPKG":
+			st.FMPkgs = append(st.FMPkgs, val)
+		case "GI_FMSVC":
+			st.FMService = val
 		case "GI_FMREC":
 			st.FMRecord = val == "1"
 		case "GI_USERMNT":

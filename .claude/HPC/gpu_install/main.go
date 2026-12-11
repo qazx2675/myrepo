@@ -64,6 +64,7 @@ func run(args []string) error {
 	}
 	ts := BuildTargets(entries, sts)
 	PrintStatus(os.Stdout, ts)
+	CleanLeftover(cfg, os.Stdout, ts)
 	PrintComputeModes(os.Stdout, ts)
 	SkipSameRpm(os.Stdout, ts)
 	if err := AskReinstall(in, os.Stdout, ts); err != nil {
@@ -78,6 +79,7 @@ func run(args []string) error {
 	if err := AskKillJobs(in, os.Stdout, ts); err != nil {
 		return err
 	}
+	KillAll(os.Stdout, ts)
 	if cfg.SkipDcgm {
 		if err := AskRemoveDcgm(in, os.Stdout, ts); err != nil {
 			return err
@@ -85,6 +87,7 @@ func run(args []string) error {
 	} else {
 		MarkDcgmRepair(os.Stdout, ts)
 	}
+	MarkRepair(os.Stdout, cfg.AutofsPath, ts)
 	if needGoscp(ts) {
 		if cfg.Goscp, err = findGoscp(cfg); err != nil {
 			return fmt.Errorf("scp 방식 서버에 필요한 goscp 를 찾을 수 없습니다 (gpu_install_os8 과 같은 폴더에 두거나 gpu_install.sh 의 GOSCP 를 채우세요): %w", err)
@@ -113,11 +116,12 @@ func run(args []string) error {
 				t.Fail = excludedFail
 			}
 		})
+		if t.Fail == "" {
+			unfinished.finish(t)
+		}
 	}
+	unfinished.start(ts)
 	RunParallel(ts, cfg.Parallel, install)
-	if again := AskRetryBusy(in, os.Stdout, ts); len(again) > 0 {
-		RunParallel(again, cfg.Parallel, install)
-	}
 	fmt.Println()
 	PrintResults(os.Stdout, ts)
 	fs := Failed(ts)

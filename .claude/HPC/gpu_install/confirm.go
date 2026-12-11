@@ -41,8 +41,9 @@ type Target struct {
 	RemoveDcgm bool // --skip-dcgm 에서 설치된 DCGM 을 삭제한다
 	RemoveOnly bool // 드라이버는 건너뛰고 DCGM 삭제만 한다
 	RemoveRpm  bool // .run 설치 직전에 rpm 드라이버를 삭제한다
-
-	BusyProcs []string // 종료를 묻지 않은 프로세스 때문에 설치에 실패했으면 그 프로세스(설치 뒤에 묻는다)
+	FixFM      bool // 드라이버는 건너뛰고 빠진 Fabric Manager 를 설치한다
+	FixRc      bool // 드라이버는 건너뛰고 rc.local 설정(컴퓨트 모드)을 적용한다
+	NoDcgm     bool // 드라이버를 건너뛰는 서버에서 DCGM 은 맞출 것이 없다
 
 	FMNote string // Fabric Manager 결과 ("FM 설치" / "FM 필요: 파일")
 	fmNeed string // FM 을 자동 설치할 수 없는 사유
@@ -78,6 +79,8 @@ func BuildTargets(es []Entry, sts map[string]*HostStatus) []*Target {
 		t := &Target{Entry: e, Status: st, Method: methodScp}
 		if st.Err != "" {
 			t.Fail = st.Err
+		} else if st.Installing {
+			t.Fail = installingFail
 		} else if st.UserMount && st.RunReadable[e.Version] {
 			t.Method = methodMount
 		}

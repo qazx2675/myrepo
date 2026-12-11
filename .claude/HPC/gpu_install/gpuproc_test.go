@@ -86,26 +86,14 @@ func TestParseGPUProcs(t *testing.T) {
 	}
 }
 
-// 묻지 않은 프로세스로 실패한 서버만 묻고, y 면 KillJobs 로 바로 다시 설치할 대상이 된다.
-func TestAskRetryBusy(t *testing.T) {
-	mk := func() (busy, other *Target, ts []*Target) {
-		busy = &Target{Entry: Entry{Host: "gpu01"}, Fail: "install failed(retry after unload)", BusyProcs: []string{"123 root S python"}, RemoveRpm: true}
-		other = &Target{Entry: Entry{Host: "gpu02"}, Fail: "gpu in use(not killed)"}
-		return busy, other, []*Target{busy, other}
-	}
-	busy, other, ts := mk()
+// 설치할 서버는 모두 프로세스를 종료하고, 제외한 서버(n·건너뜀)는 그대로 둔다.
+func TestKillAll(t *testing.T) {
+	a := &Target{}
+	b := &Target{Fail: "gpu in use(not killed)"}
+	c := &Target{Skip: "같은 버전"}
 	var out bytes.Buffer
-	got := AskRetryBusy(bufio.NewReader(strings.NewReader("x\ny\n")), &out, ts)
-	if len(got) != 1 || got[0] != busy || busy.Fail != "" || !busy.KillJobs || busy.RemoveRpm || other.KillJobs {
-		t.Errorf("y: %+v %+v", busy, other)
-	}
-	if !strings.Contains(out.String(), "123 root S python") || strings.Contains(out.String(), "gpu02") {
-		t.Errorf("출력: %s", out.String())
-	}
-	for _, in := range []string{"n\n", ""} {
-		busy, _, ts = mk()
-		if got := AskRetryBusy(bufio.NewReader(strings.NewReader(in)), &out, ts); got != nil || busy.Fail == "" || busy.KillJobs {
-			t.Errorf("%q: %+v", in, busy)
-		}
+	KillAll(&out, []*Target{a, b, c})
+	if !a.KillJobs || b.KillJobs || c.KillJobs || out.Len() == 0 {
+		t.Errorf("%v %v %v", a.KillJobs, b.KillJobs, c.KillJobs)
 	}
 }
