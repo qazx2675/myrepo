@@ -139,5 +139,5 @@ const helpText = `gpu_install - 여러 GPU 서버에 NVIDIA 드라이버(.run)�
   설치 전에 항상 DCGM(nvidia-dcgm) 등 NVIDIA 서비스를 멈추고 모듈을 내립니다. 멈춘 서비스는 설치가 끝나면 다시 켭니다.
   모듈을 못 내리면 원인을 화면과 로그에 남기고 fail 처리합니다. 설치하는 서버에서는 GPU 를 쓰는 프로세스를 모두 강제 종료합니다(프로세스가 있던 서버는 나머지 서버가 끝난 뒤에 묻고, n 이면 설치하지 않음).
   같은 버전이라 드라이버를 건너뛰는 서버도 DCGM·Fabric Manager·컴퓨트 모드(rc.local) 중 빠진 것은 진행합니다.
-  nvidia-dcgm 은 설치하는 동안 다시 켜지지 못하게 잠갔다가(systemctl mask --runtime) 끝나면 풀고 켭니다.
+  nvidia-dcgm 은 설치하는 동안 다시 켜지거나 자동 재시작되지 않게 /run drop-in 으로 잠갔다가 끝나면 풀고 켭니다(유닛 파일은 그대로).
 `

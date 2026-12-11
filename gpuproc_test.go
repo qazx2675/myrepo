@@ -165,3 +165,18 @@ wait_gone $p; echo "rc=$? t=$((SECONDS-s))"`).CombinedOutput()
 		t.Errorf("%v %q", err, got)
 	}
 }
+
+// DCGM 은 유닛 파일을 건드리지 않고 /run drop-in 으로 잠그고(중지보다 먼저), 원복 때 drop-in 을 지운 뒤 다시 켠다.
+func TestDcgmDropInLock(t *testing.T) {
+	lock := strings.Index(gpuFreeFunc, "lock_unit $s")
+	stop := strings.Index(gpuFreeFunc, "do stop_unit $s")
+	if lock < 0 || stop < 0 || lock > stop || !strings.Contains(gpuFreeFunc, `Restart=no`) ||
+		!strings.Contains(gpuFreeFunc, `ConditionPathExists=!`) || strings.Contains(gpuFreeFunc, "systemctl mask") {
+		t.Errorf("stop_daemons 잠금 순서/내용이 다릅니다")
+	}
+	rm := strings.Index(restoreScript, "rm -f $d/gpu_install.conf")
+	start := strings.Index(restoreScript, "systemctl start")
+	if rm < 0 || start < 0 || rm > start {
+		t.Errorf("restore 가 drop-in 을 지우기 전에 서비스를 켭니다")
+	}
+}

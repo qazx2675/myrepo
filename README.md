@@ -160,7 +160,7 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 - `fail_list`: `hostname 요청버전 사유` (예: `gpu01 550.163.01 module busy(retry failed)`)
 - `fail_list.retry`: `hostname 버전` 형식이라 그대로 list 로 다시 쓸 수 있습니다 (`bash gpu_install.sh fail_list.retry`).
 - 드라이버를 설치하기 전에 항상 `nvidia-dcgm` 등 NVIDIA 서비스를 멈추고 모듈을 내립니다(`nv-hostengine` 이 모듈을 잡고 있으면 설치에 실패합니다). 멈춘 서비스는 설치가 끝나면 다시 켭니다.
-- `nvidia-dcgm` 은 설치하는 동안 다른 서비스가 다시 켜지 못하게 `systemctl mask --runtime` 으로 잠그고, 끝나면 풀고 다시 켭니다(중간에 끊기면 다음 실행에서 풉니다).
+- `nvidia-dcgm`·`dcgm`(과 exporter) 은 설치하는 동안 다시 켜지거나 자동 재시작(`Restart=on-abort` 등)되지 않게 `/run/systemd/system/<서비스>.service.d/gpu_install.conf` drop-in 으로 잠급니다. `/etc/systemd/system` 의 유닛 파일은 건드리지 않고, 끝나면 drop-in 을 지우고 다시 켭니다(중간에 끊기면 다음 실행에서 풀고, 재부팅해도 사라집니다).
 - **같은 버전이라 드라이버를 건너뛰는 서버**(rpm 설치 포함)도 빠진 것은 진행합니다: DCGM, Fabric Manager(없음·버전 다름·NVSwitch 서버에서 서비스 꺼짐), 컴퓨트 모드가 `/etc/rc.local` 설정과 다르면 rc.local 실행. 드라이버는 건드리지 않습니다.
 - 실패가 없으면 두 파일을 만들지 않고(이전 실행이 남긴 파일은 지움), 실패가 있으면 화면에도 출력하고 종료코드는 1 입니다.
 - 호스트별 원격 출력 전체: `logs/<날짜시각>/<host>.log`

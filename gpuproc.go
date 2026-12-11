@@ -51,12 +51,23 @@ stop_unit() {
   timeout 60 systemctl stop "$1"
 }
 # NVIDIA 관리 데몬. systemd 밖에서(rc.local 등) 띄운 것도 끝낸다.
+# DCGM 은 모니터링이나 의존 서비스가 다시 켜면 nvidia_uvm 을 잡으므로 설치하는 동안 시작·자동 재시작을 막는다.
+# 유닛 파일이 /etc 에 있으면 mask --runtime 이 안 먹고, Restart=on-abort 면 KILL 뒤에 다시 뜬다.
+# 그래서 유닛 파일은 그대로 두고 /run 에 drop-in 만 둔다(상태 파일이 있는 동안만 효과, 재부팅하면 사라짐).
+lock_unit() {
+  local d=/run/systemd/system/$1.service.d
+  [ "$(systemctl show -p LoadState $1 2>/dev/null | cut -d= -f2)" = loaded ] || return 1
+  record "lock $1"
+  echo "--- 서비스 잠금: $1"
+  mkdir -p $d && printf '[Unit]\nConditionPathExists=!%s\n[Service]\nRestart=no\n' $state >$d/gpu_install.conf
+}
 stop_daemons() {
-  local s n=0
+  local s n=0 l=0
+  for s in nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do lock_unit $s && l=1; done
+  [ $l = 1 ] && systemctl daemon-reload
   for s in nvidia-cdi-refresh.path nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do stop_unit $s; done
-  # DCGM 은 모니터링이나 의존 서비스가 다시 켜면 nvidia_uvm 을 잡으므로 설치하는 동안 잠근다. 안 멈추면 KILL 한다.
+  # 안 멈추면 KILL 한다(위 drop-in 의 Restart=no 로 다시 뜨지 않는다).
   for s in nvidia-dcgm dcgm; do
-    case "$(systemctl is-enabled $s 2>/dev/null)" in ''|masked*|not-found|alias) ;; *) record "mask $s"; echo "--- 서비스 잠금: $s"; systemctl mask --runtime $s ;; esac
     case "$(systemctl is-active $s 2>/dev/null)" in active|activating|reloading|deactivating) systemctl kill -s KILL $s; timeout 30 systemctl stop $s ;; esac
   done
   pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' || return 0
@@ -225,8 +236,14 @@ for n in $(sed -n 's/^mask //p' $state); do
   l=/run/systemd/system/${n%.service}.service
   if [ "$(readlink $l)" = /dev/null ]; then rm -f $l; systemctl daemon-reload; fi
 done
+l=0
+for n in $(sed -n 's/^lock //p' $state); do
+  d=/run/systemd/system/$n.service.d
+  [ -f $d/gpu_install.conf ] && { rm -f $d/gpu_install.conf; rmdir $d 2>/dev/null; l=1; }
+done
+[ $l = 1 ] && systemctl daemon-reload
 while read -r k n; do
-  [ "$k" = mask ] && continue
+  case "$k" in mask|lock) continue ;; esac
   echo "--- 다시 시작: $k $n"
   if [ "$k" = unit ]; then timeout 90 systemctl start "$n" </dev/null; else timeout 90 "$k" start "$n" </dev/null; fi ||
     { echo "GI_WHY=$n"; rc=1; }
