@@ -19,10 +19,10 @@ func TestInstallNoRetry(t *testing.T) {
 		fail  string
 		kinds []string
 	}{
-		{[]int{-1}, "install result unknown(no retry)", []string{"mkdir", tmpRun}},
-		{[]int{124}, "install timeout(no retry)", []string{"mkdir", tmpRun, rm}},
-		{[]int{137}, "install timeout(no retry)", []string{"mkdir", tmpRun, rm}},
-		{[]int{1, -1}, "install result unknown(no retry)", []string{"mkdir", tmpRun, "unload", tmpRun}},
+		{[]int{-1}, "install result unknown(no retry)", []string{"mkdir", "unload", tmpRun}},
+		{[]int{124}, "install timeout(no retry)", []string{"mkdir", "unload", tmpRun, "restore", rm}},
+		{[]int{137}, "install timeout(no retry)", []string{"mkdir", "unload", tmpRun, "restore", rm}},
+		{[]int{1, -1}, "install result unknown(no retry)", []string{"mkdir", "unload", tmpRun, "unload", tmpRun}},
 	}
 	for _, c := range cases {
 		f := &fakeHost{installRC: c.rcs}
@@ -45,9 +45,9 @@ func TestSkipDcgm(t *testing.T) {
 		fail, note  string
 		kinds       []string
 	}{
-		{"남김·꺼져 있음", "inactive", false, false, 0, "", "skip(--skip-dcgm)", []string{mountRun, "verify", "rc.local"}},
-		{"남김·켜져 있음", "active", false, false, 0, "", "skip(--skip-dcgm)", []string{mountRun, "verify", "dcgm-resume", "rc.local"}},
-		{"삭제 후 설치", "active", true, false, 0, "", "삭제됨", []string{"dcgm-uninstall", mountRun, "verify", "rc.local"}},
+		{"남김·꺼져 있음", "inactive", false, false, 0, "", "skip(--skip-dcgm)", []string{"unload", mountRun, "restore", "verify", "rc.local"}},
+		{"남김·켜져 있음", "active", false, false, 0, "", "skip(--skip-dcgm)", []string{"unload", mountRun, "restore", "verify", "dcgm-resume", "rc.local"}},
+		{"삭제 후 설치", "active", true, false, 0, "", "삭제됨", []string{"dcgm-uninstall", "unload", mountRun, "restore", "verify", "rc.local"}},
 		{"삭제만", "active", true, true, 0, "", "삭제됨", []string{"dcgm-uninstall"}},
 		{"삭제 실패", "active", true, false, 1, "dcgm uninstall failed", "", []string{"dcgm-uninstall"}},
 	}

@@ -157,6 +157,8 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 - 최종 표: `HOST | 방식 | 이전→설치버전 | CUDA | DCGM | dcgm상태 | 결과`
 - `fail_list`: `hostname 요청버전 사유` (예: `gpu01 550.163.01 module busy(retry failed)`)
 - `fail_list.retry`: `hostname 버전` 형식이라 그대로 list 로 다시 쓸 수 있습니다 (`bash gpu_install.sh fail_list.retry`).
+- 드라이버를 설치하기 전에 항상 `nvidia-dcgm` 등 NVIDIA 서비스를 멈추고 모듈을 내립니다(`nv-hostengine` 이 모듈을 잡고 있으면 설치에 실패합니다). 멈춘 서비스는 설치가 끝나면 다시 켭니다.
+- 현황 조사 뒤에 생긴 프로세스처럼 **묻지 않은 프로세스 때문에 실패한 서버**는, 다시 실행할 필요 없이 설치가 끝난 뒤 목록을 보여 주고 `강제 종료하고 다시 설치할까요? y/n` 을 묻습니다. `y` 면 바로 종료하고 다시 설치합니다.
 - 실패가 없으면 두 파일을 만들지 않고(이전 실행이 남긴 파일은 지움), 실패가 있으면 화면에도 출력하고 종료코드는 1 입니다.
 - 호스트별 원격 출력 전체: `logs/<날짜시각>/<host>.log`
 

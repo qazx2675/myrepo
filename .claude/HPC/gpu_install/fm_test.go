@@ -113,12 +113,12 @@ func TestInstallFM(t *testing.T) {
 		kinds     []string // "RUN" 은 mount 방식 .run 실행
 		copies    int
 	}{
-		{"mount", methodMount, 0, 0, []int{0}, "", "FM 설치", []string{"fm-check", "RUN", "verify", "fm-install", "rc.local"}, 0},
-		{"mount 인데 못 읽음", methodMount, 1, 0, []int{0}, "", "FM 설치", []string{"fm-check", "mkdir", "RUN", "verify", "fm-install", rmFM, "rc.local"}, 1},
-		{"scp", methodScp, 0, 0, []int{0}, "", "FM 설치", []string{"mkdir", "mkdir", scpRun, rmRun, "verify", "fm-install", rmFM, "rc.local"}, 2},
-		{"FM 실패", methodScp, 0, 1, []int{0}, "fm install failed", "", []string{"mkdir", "mkdir", scpRun, rmRun, "verify", "fm-install", rmFM}, 2},
-		{"FM 결과 모름", methodScp, 0, -1, []int{0}, "fm install result unknown", "", []string{"mkdir", "mkdir", scpRun, rmRun, "verify", "fm-install"}, 2},
-		{"드라이버 실패면 FM 설치 안 함", methodScp, 0, 0, []int{1, 1}, "install failed(retry after unload)", "", []string{"mkdir", "mkdir", scpRun, "unload", scpRun, "diag", "restore", rmFM, rmRun}, 2},
+		{"mount", methodMount, 0, 0, []int{0}, "", "FM 설치", []string{"fm-check", "unload", "RUN", "restore", "verify", "fm-install", "rc.local"}, 0},
+		{"mount 인데 못 읽음", methodMount, 1, 0, []int{0}, "", "FM 설치", []string{"fm-check", "mkdir", "unload", "RUN", "restore", "verify", "fm-install", rmFM, "rc.local"}, 1},
+		{"scp", methodScp, 0, 0, []int{0}, "", "FM 설치", []string{"mkdir", "mkdir", "unload", scpRun, "restore", rmRun, "verify", "fm-install", rmFM, "rc.local"}, 2},
+		{"FM 실패", methodScp, 0, 1, []int{0}, "fm install failed", "", []string{"mkdir", "mkdir", "unload", scpRun, "restore", rmRun, "verify", "fm-install", rmFM}, 2},
+		{"FM 결과 모름", methodScp, 0, -1, []int{0}, "fm install result unknown", "", []string{"mkdir", "mkdir", "unload", scpRun, "restore", rmRun, "verify", "fm-install"}, 2},
+		{"드라이버 실패면 FM 설치 안 함", methodScp, 0, 0, []int{1, 1}, "install failed(retry after unload)", "", []string{"mkdir", "mkdir", "unload", scpRun, "unload", scpRun, "diag", "restore", rmFM, rmRun}, 2},
 		{"확인 결과 모름", methodMount, -1, 0, nil, "fm file check result unknown", "", []string{"fm-check"}, 0},
 	} {
 		dir := fmDir(t, rpm)
@@ -148,7 +148,7 @@ func TestInstallFMMissing(t *testing.T) {
 	f.use(t)
 	tg := newTarget(methodMount, fmSt())
 	installHost(&Config{AutofsPath: "/auto", SkipDcgm: true}, tg)
-	if tg.Fail != "" || !reflect.DeepEqual(f.kinds(), []string{mountRun, "verify", "rc.local"}) {
+	if tg.Fail != "" || !reflect.DeepEqual(f.kinds(), []string{"unload", mountRun, "restore", "verify", "rc.local"}) {
 		t.Errorf("fail=%q %q", tg.Fail, f.kinds())
 	}
 	var out bytes.Buffer
@@ -167,7 +167,7 @@ func TestInstallFMNoSwitch(t *testing.T) {
 	st.NVSwitch, st.FabricManager = false, "nvidia-fabricmanager-550"
 	tg := newTarget(methodMount, st)
 	installHost(&Config{AutofsPath: dir, SkipDcgm: true}, tg)
-	want := []string{"fm-check", installCmd + shQuote(dir+"/NVIDIA-Linux-x86_64-550.54.14.run") + " -s", "verify", "fm-install", "rc.local"}
+	want := []string{"fm-check", "unload", installCmd + shQuote(dir+"/NVIDIA-Linux-x86_64-550.54.14.run") + " -s", "restore", "verify", "fm-install", "rc.local"}
 	if tg.Fail != "" || tg.FMNote != "FM 설치(NVSwitch 없음, 서비스 안 켬)" || !reflect.DeepEqual(f.kinds(), want) {
 		t.Errorf("fail=%q note=%q %q", tg.Fail, tg.FMNote, f.kinds())
 	}

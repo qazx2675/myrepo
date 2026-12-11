@@ -246,6 +246,47 @@ func AskKillJobs(in *bufio.Reader, out io.Writer, ts []*Target) error {
 	}
 }
 
+// AskRetryBusy 는 묻지 않았던 프로세스(현황 수집 뒤에 생긴 것 등) 때문에 설치에 실패한 서버를 보여 주고
+// 강제 종료하고 다시 설치할지 묻는다. y 면 바로 다시 설치할 대상을 돌려준다. n 이거나 답이 없으면 fail 로 둔다.
+func AskRetryBusy(in *bufio.Reader, out io.Writer, ts []*Target) []*Target {
+	var cand []*Target
+	for _, t := range ts {
+		if t.Fail != "" && len(t.BusyProcs) > 0 {
+			cand = append(cand, t)
+		}
+	}
+	if len(cand) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "\n"+red+"GPU 를 사용 중인 프로세스 때문에 설치하지 못한 서버 (PID 사용자 상태 이름 cgroup):")
+	for _, t := range cand {
+		fmt.Fprintf(out, "  %s\n", t.Host)
+		for _, p := range t.BusyProcs {
+			fmt.Fprintf(out, "    %s\n", p)
+		}
+	}
+	fmt.Fprintln(out, "y 를 입력하면 위 서버에서 GPU 를 쓰는 프로세스를 모두 강제 종료하고 바로 다시 설치합니다.")
+	fmt.Fprintln(out, "프로세스를 다시 띄우는 서비스·컨테이너도 멈추며, 그 안의 다른 작업도 끊깁니다. 멈춘 서비스·컨테이너는 설치가 끝나면 다시 켭니다."+reset)
+	for {
+		fmt.Fprintf(out, "위 %d대의 프로세스를 강제 종료하고 다시 설치할까요? y/n: ", len(cand))
+		s, err := in.ReadString('\n')
+		switch strings.TrimSpace(s) {
+		case "y", "Y":
+			for _, t := range cand {
+				// rpm 드라이버는 첫 시도에서 이미 삭제했다.
+				t.Fail, t.BusyProcs, t.KillJobs, t.RemoveRpm = "", nil, true, false
+			}
+			return cand
+		case "n", "N":
+			return nil
+		}
+		if err != nil {
+			return nil
+		}
+		fmt.Fprintln(out, "잘못된 입력입니다.")
+	}
+}
+
 // killJobs 는 GPU 를 쓰는 프로세스를 종료하고 모듈을 내린다. 프로세스가 남으면 t.Fail 을 채우고
 // rc!=0 을 돌려준다(설치하지 않는다). rc<0 이면 원격 스크립트가 아직 돌고 있을 수 있다.
 func killJobs(cfg *Config, t *Target, l *hostLog, again int) int {

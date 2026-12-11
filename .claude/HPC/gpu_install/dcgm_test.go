@@ -317,7 +317,7 @@ func TestInstallDcgmFail(t *testing.T) {
 	tg := newTarget(methodMount, okStatus())
 	tg.Version = "470.1"
 	installHost(&Config{AutofsPath: "/auto"}, tg)
-	if tg.Fail != "" || tg.DcgmNote != "skip(CUDA 11.4)" || !reflect.DeepEqual(f.kinds(), []string{installCmd + "'/auto/NVIDIA-Linux-x86_64-470.1.run' -s", "verify", "rc.local"}) {
+	if tg.Fail != "" || tg.DcgmNote != "skip(CUDA 11.4)" || !reflect.DeepEqual(f.kinds(), []string{"unload", installCmd + "'/auto/NVIDIA-Linux-x86_64-470.1.run' -s", "restore", "verify", "rc.local"}) {
 		t.Errorf("%+v %q", tg, f.kinds())
 	}
 	if !strings.Contains(screen.(*bytes.Buffer).String(), "DCGM 을 건너뜁니다") {

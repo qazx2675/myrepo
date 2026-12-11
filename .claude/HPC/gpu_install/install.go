@@ -268,10 +268,19 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 		}
 		restoreStopped(cfg, l)
 	}()
+	// DCGM(nv-hostengine) 같은 NVIDIA 서비스가 모듈을 잡고 있으면 설치에 실패하므로 먼저 멈추고 내린다.
+	touched = true
 	if t.KillJobs {
-		touched = true
 		if rc := killJobs(cfg, t, l, 0); rc != 0 {
 			unknown = rc < 0
+			return false
+		}
+	} else {
+		l.say("DCGM 등 NVIDIA 서비스 중지·모듈 언로드 중")
+		if _, rc := l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, killTimeout); rc < 0 {
+			unknown = true
+			t.Fail = "unload result unknown(no retry)"
+			l.say("fail: 모듈 언로드 결과를 받지 못해 설치하지 않습니다(대상 서버를 확인하세요)")
 			return false
 		}
 	}
@@ -304,7 +313,6 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 		return false
 	}
 	l.say("설치 실패 → nvidia 서비스 중지·모듈 언로드 후 1회 재시도")
-	touched = true
 	if t.KillJobs {
 		if rc := killJobs(cfg, t, l, 1); rc != 0 {
 			unknown = rc < 0
@@ -329,8 +337,15 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 	t.Fail = "install failed(retry after unload)"
 	l.say("fail: 재시도도 실패했습니다. 전체 내용은 호스트 로그를 보세요")
 	l.sayWhy(out)
-	if !t.KillJobs && strings.Contains(out, "GI_WHY=프로세스") {
-		l.say("  종료를 승인받지 않은 프로세스입니다. fail_list.retry 로 다시 실행하면 강제 종료할지 묻습니다")
+	if !t.KillJobs {
+		for _, line := range strings.Split(out, "\n") {
+			if p, ok := strings.CutPrefix(strings.TrimSpace(line), "GI_WHY=프로세스 "); ok {
+				t.BusyProcs = append(t.BusyProcs, p)
+			}
+		}
+		if len(t.BusyProcs) > 0 {
+			l.say("  종료를 승인받지 않은 프로세스입니다. 다른 서버 작업이 끝나면 강제 종료하고 다시 설치할지 묻습니다")
+		}
 	}
 	return false
 }
@@ -340,7 +355,7 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 func installHost(cfg *Config, t *Target) {
 	l := openHostLog(cfg.LogDir, t.Host)
 	defer l.close()
-	if t.RemoveDcgm && !removeDCGM(cfg, t, l) {
+	if t.RemoveDcgm && t.Dcgm == nil && !removeDCGM(cfg, t, l) {
 		return
 	}
 	if t.RemoveOnly {
