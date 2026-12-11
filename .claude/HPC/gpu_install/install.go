@@ -304,6 +304,16 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 		}
 		return t.Fail != ""
 	}
+	// loadedNew 는 설치 명령이 실패로 끝났어도 요청 버전 드라이버가 이미 올라와 있는지 본다.
+	// 이 경우 다시 설치하거나 fail 로 두지 않고 FM·DCGM·rc.local 까지 이어 간다.
+	loadedNew := func(rc int) bool {
+		out, vrc := l.run(cfg, "설치 확인", verifyScript, shortTimeout)
+		if v, _ := parseVerify(out); vrc == 0 && v == t.Version {
+			l.say("설치 명령은 rc=%d 로 끝났지만 드라이버 %s 가 올라와 있어 계속 진행합니다", rc, v)
+			return true
+		}
+		return false
+	}
 	l.say("드라이버 %s 설치 중 (%s)", t.Version, t.Method)
 	_, rc := l.run(cfg, "드라이버 설치", cmd, installTimeout)
 	if rc == 0 {
@@ -311,6 +321,9 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 	}
 	if stopped(rc) {
 		return false
+	}
+	if loadedNew(rc) {
+		return true
 	}
 	l.say("설치 실패 → nvidia 서비스 중지·모듈 언로드 후 1회 재시도")
 	if t.KillJobs {
@@ -332,6 +345,9 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 	}
 	if stopped(rc) {
 		return false
+	}
+	if loadedNew(rc) {
+		return true
 	}
 	out, _ := l.run(cfg, "실패 진단", diagScript, shortTimeout)
 	t.Fail = "install failed(retry after unload)"

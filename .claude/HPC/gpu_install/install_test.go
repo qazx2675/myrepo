@@ -16,6 +16,10 @@ type fakeHost struct {
 	copied    []string
 	installRC []int
 	nouveauRC int
+	// installFailed 는 마지막 설치 시도가 실패했는지다(설치 확인이 예전 드라이버를 돌려준다).
+	installFailed bool
+	// loadedNew 면 설치 명령이 실패해도 새 드라이버가 올라와 있다.
+	loadedNew bool
 	scpErr    error
 	driver    string
 	cuda      string   // nvidia-smi CUDA (비우면 12.4)
@@ -87,12 +91,16 @@ func (f *fakeHost) use(t *testing.T) {
 		case strings.HasPrefix(script, installCmd):
 			rc := f.installRC[0]
 			f.installRC = f.installRC[1:]
+			f.installFailed = rc != 0
 			return "installer out", rc, nil
 		case strings.Contains(script, "rmmod nouveau"):
 			return "", f.nouveauRC, nil
 		case strings.Contains(script, "lsof"):
 			return "--- lsof /dev/nvidia*\nnv-hostengine 123 root", 0, nil
 		case strings.Contains(script, "GI_DRIVER"):
+			if f.installFailed && !f.loadedNew { // 설치에 실패하면 예전 드라이버가 남아 있다
+				return "GI_DRIVER=535.1\nGI_CUDA=" + f.cudaVer(), 0, nil
+			}
 			return "GI_DRIVER=" + f.driver + "\nGI_CUDA=" + f.cudaVer(), 0, nil
 		}
 		return "", 0, nil
@@ -201,7 +209,7 @@ func TestInstallScpRetry(t *testing.T) {
 		t.Fatalf("%+v", tg)
 	}
 	tmpRun := installCmd + "'/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run' -s"
-	want := []string{"mkdir", "unload", tmpRun, "unload", tmpRun, "restore", "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
+	want := []string{"mkdir", "unload", tmpRun, "verify", "unload", tmpRun, "restore", "rm -f '/tmp/gpu_install/NVIDIA-Linux-x86_64-550.54.14.run'", "verify", "rc.local"}
 	if got := f.kinds(); !reflect.DeepEqual(got, want) {
 		t.Errorf("%q", got)
 	}
@@ -220,7 +228,7 @@ func TestInstallRetryFailed(t *testing.T) {
 	if tg.Fail != "install failed(retry after unload)" {
 		t.Fatalf("%+v", tg)
 	}
-	if got := f.kinds(); !reflect.DeepEqual(got, []string{"unload", mountRun, "unload", mountRun, "diag", "restore"}) {
+	if got := f.kinds(); !reflect.DeepEqual(got, []string{"unload", mountRun, "verify", "unload", mountRun, "verify", "diag", "restore"}) {
 		t.Errorf("%q", got)
 	}
 	b, _ := os.ReadFile(filepath.Join(cfg.LogDir, "gpu01.log"))
@@ -382,5 +390,16 @@ func TestInstallRcLocal(t *testing.T) {
 		if k == "rc.local" {
 			t.Errorf("DCGM 실패인데 rc.local 실행: %q", f.kinds())
 		}
+	}
+}
+
+// 설치 명령이 실패로 끝났어도 요청 버전이 올라와 있으면 다시 설치하지 않고 rc.local 까지 이어 간다.
+func TestInstallFailedButLoaded(t *testing.T) {
+	f := &fakeHost{installRC: []int{1}, driver: "550.54.14", cuda: "11.4", loadedNew: true}
+	f.use(t)
+	tg := newTarget(methodMount, okStatus())
+	installHost(&Config{AutofsPath: "/auto"}, tg)
+	if tg.Fail != "" || !reflect.DeepEqual(f.kinds(), []string{"unload", mountRun, "verify", "restore", "verify", "rc.local"}) {
+		t.Errorf("fail=%q %q", tg.Fail, f.kinds())
 	}
 }

@@ -52,9 +52,9 @@ func TestKillJobs(t *testing.T) {
 		kinds   []string
 	}{
 		{0, 0, []int{0}, "", []string{"kill-jobs", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
-		{0, 0, []int{1, 0}, "", []string{"kill-jobs", mountRun, "kill-again", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
-		{0, 1, []int{1}, "gpu process kill failed", []string{"kill-jobs", mountRun, "kill-again", "diag", "restore"}},
-		{0, -1, []int{1}, "gpu process kill failed", []string{"kill-jobs", mountRun, "kill-again"}},
+		{0, 0, []int{1, 0}, "", []string{"kill-jobs", mountRun, "verify", "kill-again", mountRun, "restore", "verify", "dcgm-mount", "dcgm-start", "rc.local"}},
+		{0, 1, []int{1}, "gpu process kill failed", []string{"kill-jobs", mountRun, "verify", "kill-again", "diag", "restore"}},
+		{0, -1, []int{1}, "gpu process kill failed", []string{"kill-jobs", mountRun, "verify", "kill-again"}},
 		{1, 0, nil, "gpu process kill failed", []string{"kill-jobs", "restore"}},
 		{-1, 0, nil, "gpu process kill failed", []string{"kill-jobs"}},
 	} {
@@ -134,7 +134,10 @@ func TestGPUScriptsSyntax(t *testing.T) {
 	b := findBash(t)
 	for name, s := range map[string]string{"kill0": gpuKillScript(0), "kill1": gpuKillScript(1), "unload": unloadScript,
 		"diag": diagScript, "restore": restoreScript, "leftover": leftoverScript, "proc": gpuProcScript} {
-		if out, err := exec.Command(b, "-n", "-c", s).CombinedOutput(); err != nil {
+		// Windows 명령줄 길이(32K) 제한에 잘리지 않게 표준입력으로 넘긴다.
+		cmd := exec.Command(b, "-n")
+		cmd.Stdin = strings.NewReader(s)
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s: %v %s", name, err, out)
 		}
 	}

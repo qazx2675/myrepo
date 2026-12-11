@@ -56,6 +56,7 @@ stop_unit() {
 # 그래서 유닛 파일은 그대로 두고 /run 에 drop-in 만 둔다(상태 파일이 있는 동안만 효과, 재부팅하면 사라짐).
 lock_unit() {
   local d=/run/systemd/system/$1.service.d
+  [ -f $d/gpu_install.conf ] && return 1
   [ "$(systemctl show -p LoadState $1 2>/dev/null | cut -d= -f2)" = loaded ] || return 1
   record "lock $1"
   echo "--- 서비스 잠금: $1"
@@ -98,8 +99,9 @@ unload() {
   rm_mods
   if loaded; then
     timeout -k 5 30 nvidia-smi -pm 0
-    # 프로세스가 끝난 직후에는 nvidia_uvm 의 사용 수가 늦게 줄고 데몬이 다시 붙기도 해서 간격을 두고 다시 내린다.
-    for v2 in 1 2 3 4 5 6; do
+    # 프로세스가 끝난 직후에는 nvidia_uvm 의 사용 수가 늦게 줄고(큰 GPU 메모리 정리) 데몬이 다시 붙기도 해서
+    # 간격을 두고 최대 60초 동안 다시 내린다.
+    for v2 in $(seq 30); do
       stop_daemons
       rm_mods
       loaded || break
@@ -169,6 +171,26 @@ const gpuKillFunc = `stop_owner() {
     return
   done
 }
+# GPU 를 쓰는 프로세스를 다시 띄우는 부모(torchrun·mpirun·작업 스크립트의 재시작 루프 등)를 찍는다.
+# 부모는 GPU 를 열지 않아 gpu_pids 에 안 나오고, 워커만 죽이면 새 워커를 띄워 모듈을 다시 잡는다.
+# 접속·스케줄러·컨테이너 런타임·systemd 와 사용자의 대화형 셸에서 멈춘다.
+job_parents() {
+  local p q c a f r
+  for p in "$@"; do
+    q=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    while [ "${q:-1}" -gt 1 ] && [ "$q" != $$ ]; do
+      c=$(cat "/proc/$q/comm" 2>/dev/null) || break
+      case "$c" in
+        systemd*|init|sshd*|login|su|sudo|tmux*|screen|SCREEN|containerd*|conmon|runc|crun|docker*|podman|slurm*|sge_*|pbs_*|sbatchd|res|kubelet|k3s*|cron*|crond|atd|gossh*) break ;;
+      esac
+      # 사용자가 접속한 대화형 셸(스크립트 인자 없는 bash, -bash, bash -l 등)은 끄지 않는다.
+      a=$(ps -o args= -p "$q" 2>/dev/null); f=${a%% *}; r=${a#"$f"}
+      case "${f##*/}" in -*|bash|sh|zsh|ksh|tcsh|csh|fish) case "$r" in ''|' -'[il]*|' --login'*) break ;; esac ;; esac
+      echo "$q"
+      q=$(ps -o ppid= -p "$q" 2>/dev/null | tr -d ' ')
+    done
+  done | sort -un
+}
 # 프로세스는 장치를 닫은 뒤에도 끝나는 동안(GPU 메모리 정리) 모듈 사용 수를 잡고 있으므로,
 # 종료한 프로세스가 완전히 끝날 때까지(좀비 포함, 최대 60초) 기다린 뒤 모듈을 내린다.
 # 대표 스레드가 먼저 좀비가 되고 다른 스레드가 장치를 닫는 중일 수 있어 스레드(task)마다 본다.
@@ -201,6 +223,13 @@ for round in 1 2 3; do
   if [ -n "$pids" ]; then
     ps -o pid,user:32,etime,args -p "$(echo $pids | tr ' ' ',')"
     for p in $pids; do stop_owner $p $again; done
+    # 워커를 다시 띄우지 못하게 부모부터 끝낸다(부모는 GPU 를 쓰지 않으므로 바로 KILL).
+    pp=$(job_parents $pids)
+    if [ -n "$pp" ]; then
+      echo "--- 다시 띄우는 부모 프로세스 종료(kill -KILL)"
+      ps -o pid,user:32,etime,args -p "$(echo $pp | tr ' ' ',')"
+      kill -KILL $pp 2>/dev/null
+    fi
     killed=
     for sig in TERM KILL; do
       pids=$(gpu_pids all)
