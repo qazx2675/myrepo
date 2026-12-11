@@ -62,7 +62,10 @@
   const P = new URLSearchParams(location.search);
   const page = parseInt(P.get('pageIndex') || '1', 10);
   const mode = P.get('mode') || 'div';
-  const PER = mode === 'grid' ? 12 : 7, TOTAL = 19;
+  // per=쪽당 건수, total=전체 건수, long=1: 3건마다 아주 긴 상세(응답 7~9초, 6초 제한보다 김), cdelay=닫기 지연(ms)
+  const PER = Number(P.get('per')) || (mode === 'grid' ? 12 : 7), TOTAL = Number(P.get('total')) || 19;
+  const LONG = !!P.get('long'), CDELAY = Number(P.get('cdelay')) || 0;
+  const isLong = (id) => LONG && id % 3 === 0;
   document.getElementById('q').textContent = P.get('q') || '(전체)';
   // wrap=1: 상세 창 본문 전체를 감싸는 영역이 따로 스크롤됨(그 안에 코멘트 스크롤 영역이 또 있음)
   if (P.get('wrap')) document.head.insertAdjacentHTML('beforeend', '<style>.layer-pop .pop-body{max-height:260px;overflow-y:auto}</style>');
@@ -114,7 +117,9 @@
         cv.appendChild(r);
       }
     };
-    vp.addEventListener('scroll', draw);
+    // raf=1: 실제 그리드처럼 화면 그리기 때(requestAnimationFrame) 다시 그림 → 창이 가려지면 새 행이 안 그려짐
+    if (P.get('raf')) vp.addEventListener('scroll', () => requestAnimationFrame(draw));
+    else vp.addEventListener('scroll', draw);
     draw();
     wrap.addEventListener('click', (e) => { const r = e.target.closest('.grid-row'); if (r) openDetail(Number(r.dataset.id)); });
   }
@@ -135,8 +140,10 @@
     if (ex[id]) c += '<div class="cmt"><span class="who">추가</span> : ' + ex[id] + '</div>';
     return '<table class="info-tbl"><tr><th>번호</th><td>REQ-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr></table>' +
       '<div class="desc">현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')</div>' +
-      '<div class="cmt-area">' + c + '</div>';
+      '<div class="cmt-area">' + c + '</div>' + (isLong(id) ? '<div class="desc long-body">' + ('상세 작업 기록 ' + id + ' - 긴 본문 줄입니다. 점검 결과와 조치 이력을 자세히 적은 내용.\n').repeat(400) + '</div>' : '');
   }
+  // localStorage.mockFast=1 이면 긴 건도 빨리 응답(서버가 회복된 상황: 새로고침으로 실패 건이 고쳐지는지 확인용)
+  const delayOf = (id, base) => (isLong(id) && !localStorage.getItem('mockFast') ? 7000 + (id % 2) * 2000 : base);
   function openDetail(id) {
     if (mode === 'dyn') return openDyn(id);
     if (mode === 'grid') return openGridDetail(id);
@@ -148,7 +155,7 @@
       return;
     }
     B.innerHTML = '<div class="loading">로딩중...</div>';
-    setTimeout(() => { B.innerHTML = detailHtml(id); }, 400 + (id % 3) * 200); // AJAX 흉내
+    setTimeout(() => { B.innerHTML = detailHtml(id); }, delayOf(id, 400 + (id % 3) * 200)); // AJAX 흉내(이전 요청을 취소하지 않음: 늦은 응답이 덮어씀)
   }
   // mode=dyn: 열 때마다 body 끝에 id 붙은 레이어를 만들고, 닫을 때 제거(jQuery append 방식 흉내)
   function openDyn(id) {
@@ -167,10 +174,11 @@
     const L = document.getElementById('detailLayer');
     L.classList.add('on');
     document.getElementById('popBody').innerHTML = '<div class="loading">불러오는 중...</div>';
-    setTimeout(() => { document.getElementById('popBody').innerHTML = detailHtml(id); }, 700);
+    setTimeout(() => { document.getElementById('popBody').innerHTML = detailHtml(id); }, delayOf(id, 700));
   }
   function closeDetail() {
     if (mode === 'dyn') { const L = document.getElementById('layerPop'); if (L) L.remove(); return; }
+    if (CDELAY) { setTimeout(() => document.getElementById('detailLayer').classList.remove('on'), CDELAY); return; }
     document.getElementById('detailLayer').classList.remove('on');
     // rr=1: 닫으면 목록을 비웠다가 다시 그림(AJAX 재조회 흉내)
     if (P.get('rr')) { const h = body.innerHTML; body.innerHTML = ''; setTimeout(() => { body.innerHTML = h; }, 300); }

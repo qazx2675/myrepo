@@ -328,10 +328,8 @@
     return rows;
   }
   // 화면에 보이는 행만 그리는 목록(가상 스크롤) 대응: 목록의 스크롤 영역을 한 화면 내린다
-  async function scrollRowsMore(doc, cfg) {
-    const rows = findRows(doc, cfg);
-    if (!rows.length) return false;
-    let sc = rows[0].parentElement;
+  function listScroller(doc, row) {
+    let sc = row.parentElement;
     const win = doc.defaultView;
     while (sc && sc !== doc.body && sc !== doc.documentElement) {
       const cs = win.getComputedStyle(sc);
@@ -339,20 +337,50 @@
       sc = sc.parentElement;
     }
     if (!sc || sc === doc.body || sc === doc.documentElement) sc = doc.scrollingElement || doc.documentElement;
+    return sc;
+  }
+  // 스크롤 위치를 바꾸고 알린다(백그라운드 탭에서는 scroll 이벤트가 늦게 오므로 직접 한 번 더 알린다)
+  function setScroll(doc, sc, top) {
     const before = sc.scrollTop;
-    sc.scrollTop = before + Math.max(100, sc.clientHeight * 0.8);
+    sc.scrollTop = top;
     if (Math.abs(sc.scrollTop - before) < 2) return false;
-    // 백그라운드 탭에서는 scroll 이벤트가 늦게 오므로 직접 한 번 더 알린다
     try {
       const tgt = sc === doc.scrollingElement || sc === doc.documentElement ? doc : sc;
       tgt.dispatchEvent(new Event('scroll'));
     } catch (e) { /* 무시 */ }
+    return true;
+  }
+  // 반환: 'new'(새 행이 그려짐) | 'moved'(내려갔지만 새 행 없음) | 'end'(더 내려가지 않음) | false(행 없음)
+  async function scrollRowsMore(doc, cfg) {
+    const rows = findRows(doc, cfg);
+    if (!rows.length) return false;
+    const sc = listScroller(doc, rows[0]);
+    if (!setScroll(doc, sc, sc.scrollTop + Math.max(100, sc.clientHeight * 0.8))) return 'end';
     const known = new Set(rows.map((r) => textOf(r)));
     for (let i = 0; i < 8; i++) {
       await sleep(200);
-      if (findRows(doc, cfg).some((r) => !known.has(textOf(r)))) break;
+      if (findRows(doc, cfg).some((r) => !known.has(textOf(r)))) return 'new';
     }
-    return true;
+    return 'moved'; // 내려가기는 했지만 새 행이 그려지지 않음
+  }
+  // 화면에 보이는 줄만 그리는 목록에서 지금 안 그려진 행을 찾아간다(맨 위부터 한 화면씩 내리며)
+  async function seekRow(doc, cfg, find, state) {
+    let r = find();
+    if (r) return r;
+    const rows = findRows(doc, cfg);
+    if (!rows.length) return null;
+    const sc = listScroller(doc, rows[0]);
+    if (sc.scrollHeight <= sc.clientHeight + 5) return null; // 스크롤할 것이 없으면 정말 없는 것
+    setScroll(doc, sc, 0);
+    await sleep(300);
+    for (let i = 0; i < 500; i++) {
+      if (state.stopped) return null;
+      r = find();
+      if (r) return r;
+      if (!setScroll(doc, sc, sc.scrollTop + Math.max(100, sc.clientHeight * 0.8))) { await sleep(300); return find(); }
+      await sleep(250);
+    }
+    return null;
   }
   function cellPathOf(cfg) { return cfg.row.cellPath || cfg.row.targetPath; }
   // 클릭할 요소: 학습한 위치 → 같은 칸 → 행. 그 안에 링크/버튼이 있으면 그것을 누른다.
@@ -371,12 +399,46 @@
   }
 
   // 상세 창 내용 서명(글자). 창 안 iframe(같은 출처)의 글자도 포함한다.
+  // 0.1초마다 다시 읽으므로 화면 배치 계산이 필요한 innerText 대신 textContent 를 쓴다(긴 상세 창에서 훨씬 빠름).
+  const rawText = (el) => (el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '');
   function modalSig(el) {
-    let t = textOf(el);
+    let t = rawText(el);
     for (const f of el.querySelectorAll('iframe')) {
-      try { const d = f.contentDocument; if (d && d.body) t += ' |F| ' + textOf(d.body); } catch (e) { /* 다른 출처 */ }
+      try { const d = f.contentDocument; if (d && d.body) t += ' |F| ' + rawText(d.body); } catch (e) { /* 다른 출처 */ }
     }
     return t;
+  }
+  // 아직 불러오는 중인지: 짧은 창의 "로딩 중" 글자, 또는 보이는 로딩 표시(스피너 등)
+  function spinVisible(el) {
+    for (const x of el.querySelectorAll('[class*="loading" i],[class*="spinner" i],[aria-busy="true"]')) {
+      if (!isVisible(x) || rawText(x).length >= 40) continue;
+      const r = x.getBoundingClientRect();
+      if (r.right > 0 && r.bottom > 0) return true;
+    }
+    return false;
+  }
+  // state.noSpin: 로딩 표시처럼 보이지만 늘 떠 있는 요소가 있는 사이트(한 번 확인되면 그 판정은 끈다)
+  function isLoading(el, sig, state) {
+    if (sig.length < 300 && LOADING_TEXT.test(textOf(el))) return true;
+    return !(state && state.noSpin) && spinVisible(el);
+  }
+  // 행이 가리키는 인시던트 번호(REQ-…, INC… 등). 상세 창 글자에 이 번호가 있어야 "이 행의 창"으로 인정한다.
+  const alnum = (t) => String(t || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  // 번호가 상세 창 글자 또는 입력칸 값에 있는지
+  function hasTok(m, sig, tok) {
+    if (alnum(sig).includes(tok)) return true;
+    for (const i of m.querySelectorAll('input,textarea')) if (i.value && alnum(i.value).includes(tok)) return true;
+    return false;
+  }
+  // 이 건의 번호는 없고 같은 모양의 다른 번호만 보이면 다른 건의 창(이전 건의 늦은 응답 등)
+  function foreignTok(sig, tok) {
+    const re = /^REQ/.test(tok) ? /REQ[\w-]*\d/g : /\b[A-Z][A-Z0-9]{1,9}[-_]?\d{4,}\b/g;
+    const found = String(sig || '').match(re) || [];
+    return found.length > 0 && !found.some((x) => alnum(x) === tok);
+  }
+  function rowToken(t) {
+    const s = String(t || '');
+    return alnum(incNo(s) || (s.match(/\b[A-Z][A-Z0-9]{1,9}[-_]?\d{4,}\b/) || [])[0] || '');
   }
   function framesReady(el) {
     for (const f of el.querySelectorAll('iframe')) {
@@ -422,23 +484,34 @@
     }) || null;
   }
 
+  // 상세 창 닫기. 열린 창이 남으면 다음 건이 모두 틀어지므로 포기하지 않는다.
+  // 마지막에 성공한 방법을 먼저 쓰고, 계속 실패하는 사이트에서는 기다리는 시간만 줄인다.
   async function closeModal(doc, cfg, modal, state) {
     const gone = () => !modal.isConnected || !isVisible(modal) || !findModal(doc, cfg);
+    if (gone()) return true;
+    const waitN = (state.closeFails || 0) >= 3 ? 8 : 20;
     const tryOnce = async (fn) => {
       try { fn(); } catch (e) { return false; }
-      for (let i = 0; i < 12; i++) { await sleep(100); if (gone()) return true; }
+      for (let i = 0; i < waitN; i++) { await sleep(100); if (gone()) return true; }
       return false;
     };
-    if (state.closeFails >= 2) return false; // 닫히지 않는 창: 시간 낭비 방지
     const c = cfg.close || { type: 'auto' };
-    if (c.type === 'el') {
-      let b = c.rel ? resolvePath(modal, c.rel) : null;
-      if (!b || !isVisible(b)) b = qa(doc, c.sel).find((e) => !isOurs(e) && isVisible(e));
-      if (b && await tryOnce(() => fire(b))) return true;
+    const ways = {
+      el: () => {
+        let b = c.rel ? resolvePath(modal, c.rel) : null;
+        if (!b || !isVisible(b)) b = qa(doc, c.sel).find((e) => !isOurs(e) && isVisible(e));
+        return b ? () => fire(b) : null;
+      },
+      esc: () => () => pressEsc(doc),
+      auto: () => { const a = findCloseLike(modal); return a ? () => fire(a) : null; },
+    };
+    const order = c.type === 'el' ? ['el', 'esc', 'auto'] : ['esc', 'auto'];
+    if (state.closeHow && order.includes(state.closeHow)) order.sort((a, b) => (b === state.closeHow) - (a === state.closeHow));
+    for (const k of order) {
+      if (gone()) return true;
+      const fn = ways[k]();
+      if (fn && await tryOnce(fn)) { state.closeHow = k; state.closeFails = 0; return true; }
     }
-    if (await tryOnce(() => pressEsc(doc))) return true;
-    const auto = findCloseLike(modal);
-    if (auto && await tryOnce(() => fire(auto))) return true;
     state.closeFails = (state.closeFails || 0) + 1;
     return false;
   }
@@ -534,7 +607,7 @@
             restoreScroll(cd);
             // 복사된 프레임 안을 클릭한 뒤에도 j/k/Esc 가 동작하도록
             cd.addEventListener('keydown', (ev) => viewer.onKey(ev));
-            if (viewer.lastQ) viewer.scheduleSearch(true);
+            if (viewer.lastQ) viewer.searchFrameLater(c);
             const b = cd.body;
             if (!b) return;
             const cs = cd.defaultView.getComputedStyle(b);
@@ -599,41 +672,107 @@
   }
 
   // ───────────────────────── 한 건 수집 ─────────────────────────
-  async function captureRow(doc, cfg, row, prevSig, timeoutMs, state) {
-    // 중지(또는 뷰어 닫기)되면 원래 화면에 상세 창이 열린 채 남지 않도록 닫고 끝낸다
-    const stopped = async () => {
-      const m = findModal(doc, cfg);
-      if (m) await closeModal(doc, cfg, m, { closeFails: 0 });
-      return { error: '중지됨' };
+  // 중지(또는 뷰어 닫기)되면 원래 화면에 상세 창이 열린 채 남지 않도록 닫고 끝낸다
+  async function stopRes(doc, cfg) {
+    const m = findModal(doc, cfg);
+    if (m) await closeModal(doc, cfg, m, { closeFails: 0 });
+    return { error: '중지됨' };
+  }
+  // row: 행 요소, 또는 지금의 행을 찾아 주는 함수(닫을 때 목록을 다시 그리는 사이트 대응)
+  // 실패하면 더 긴 시간으로 한 번 더 시도한다(내용이 긴 건은 서버 응답이 6초를 넘기 쉬움).
+  async function captureRow(doc, cfg, row, prevSig, timeoutMs, state, rowText) {
+    const tok = rowToken(rowText || (typeof row === 'function' ? '' : textOf(row)));
+    const tries = [timeoutMs, Math.min(60000, Math.round(timeoutMs * 2.5))];
+    const rowNow = async (ms) => {
+      if (typeof row !== 'function') return row.isConnected ? row : null;
+      for (const t0 = Date.now(); ; await sleep(200)) {
+        if (state.stopped) return null;
+        const r = row();
+        if (r || Date.now() - t0 >= ms) return r || null;
+      }
     };
-    const tgt = clickTargetOf(row, cfg);
+    let lastErr = '';
+    for (let k = 0; k < tries.length; k++) {
+      // 남아 있는 상세 창(이전 건이 늦게 열린 것 등)을 먼저 닫는다
+      const left = findModal(doc, cfg);
+      if (left) await closeModal(doc, cfg, left, state);
+      if (state.stopped) return stopRes(doc, cfg);
+      const r = await rowNow(tries[k]);
+      if (state.stopped) return stopRes(doc, cfg);
+      if (!r) { lastErr = '목록 행이 사라짐(다시 그려짐)'; break; }
+      const res = await captureOnce(doc, cfg, r, prevSig, tries[k], state, tok, k, k === tries.length - 1);
+      if (res.node || res.error === '중지됨') return res;
+      lastErr = res.error;
+    }
+    // 실패: 늦게 열린 창이 다음 건에 섞이지 않도록 잠깐 기다렸다 닫는다
+    for (let i = 0; i < 5 && !state.stopped; i++) {
+      const m = findModal(doc, cfg);
+      if (m) { await closeModal(doc, cfg, m, state); break; }
+      await sleep(200);
+    }
+    return { error: lastErr + ' (' + tries.length + '번 시도)' };
+  }
+  async function captureOnce(doc, cfg, row, prevSig, timeoutMs, state, tok, attempt, lastTry) {
+    const note = (t) => { if (state.note) state.note(t + (attempt ? ' (다시 시도, 최대 ' + Math.round(timeoutMs / 1000) + '초)' : '')); };
     const t0 = Date.now();
-    fire(tgt, cfg.row.dbl);
-    let modal = null;
+    fire(clickTargetOf(row, cfg), cfg.row.dbl);
+    let modal = null, sec = -1, cand = null, candSig = '', candSince = 0, tokOk = false;
     while (Date.now() - t0 < timeoutMs) {
-      await sleep(150);
-      if (state.stopped) return stopped();
+      await sleep(100);
+      if (state.stopped) return stopRes(doc, cfg);
+      const s2 = Math.floor((Date.now() - t0) / 1000);
+      if (s2 !== sec) { sec = s2; note('상세 창 대기 ' + s2 + '초'); }
       const m = findModal(doc, cfg);
       if (!m) continue;
       const sig = modalSig(m);
       if (!sig || sig === prevSig) continue;
-      modal = m;
-      break;
+      if (tok && !state.noTok) {
+        if (hasTok(m, sig, tok)) { state.tokHit = (state.tokHit || 0) + 1; state.tokMissRun = 0; tokOk = true; modal = m; break; }
+        // 번호가 아직 없음: 불러오는 중이거나, 이전 건의 늦은 응답이거나, 상세 창에 번호가 안 나오는 사이트
+        if (sig !== candSig) { cand = m; candSig = sig; candSince = Date.now(); }
+        // 번호가 맞은 적 없는 사이트이거나 마지막 시도이면: 1.5초 동안 그대로이고 로딩 중이 아니면 받아들인다(예전 방식)
+        if ((!state.tokHit || lastTry) && Date.now() - candSince >= 1500 && !isLoading(cand, candSig, state) && !(state.tokHit && foreignTok(candSig, tok))) {
+          state.tokMiss = (state.tokMiss || 0) + 1;
+          state.tokMissRun = (state.tokMissRun || 0) + 1;
+          // 번호가 안 나오는 건이 잇따르면(일부 건만 번호 표시 등) 번호 확인을 끈다
+          if ((!state.tokHit && state.tokMiss >= 2) || state.tokMissRun >= 3) state.noTok = true;
+          modal = cand; break;
+        }
+        continue;
+      }
+      modal = m; break;
     }
     if (!modal) {
-      return { error: findModal(doc, cfg) ? '상세 창 내용이 이전 건과 같음(내용이 바뀌지 않음)' : '상세 창이 열리지 않음(시간 초과)' };
+      const m = findModal(doc, cfg);
+      return { error: !m ? '상세 창이 열리지 않음(시간 초과)' : cand ? '상세 창에 이 건의 번호가 나오지 않음(시간 초과)' : '상세 창 내용이 이전 건과 같음(내용이 바뀌지 않음)' };
     }
-    // 내용이 다 채워질 때까지 대기: 0.7초 동안 변화 없음 + 내부 iframe 로드 완료 + 로딩 문구 없음
-    let last = modalSig(modal), stableSince = Date.now();
-    const deadline = Date.now() + Math.max(2000, timeoutMs);
+    // 내용이 다 채워질 때까지 대기: 0.7초 동안 변화 없음 + 내부 iframe 로드 완료 + 로딩 표시 없음
+    const need = 700;
+    const wrongNow = (sig) => tok && !state.noTok && (tokOk ? !hasTok(modal, sig, tok) : state.tokHit && foreignTok(sig, tok));
+    let last = modalSig(modal), stableSince = Date.now(), ready = false;
+    const deadline = Date.now() + Math.max(3000, timeoutMs);
     while (Date.now() < deadline) {
-      await sleep(200);
-      if (state.stopped) return stopped();
+      await sleep(150);
+      if (state.stopped) return stopRes(doc, cfg);
+      if (!modal.isConnected || !isVisible(modal)) {
+        const m = findModal(doc, cfg);
+        if (!m) return { error: '상세 창이 저절로 닫힘' };
+        modal = m;
+      }
       const cur = modalSig(modal);
       if (cur !== last) { last = cur; stableSince = Date.now(); continue; }
-      const loading = cur.length < 300 && LOADING_TEXT.test(cur);
-      if (!loading && framesReady(modal) && Date.now() - stableSince >= 700) break;
+      // 기다리는 사이 이전 건의 늦은 응답이 창을 덮어써 이 건의 번호가 사라졌으면 복사하지 않는다
+      if (wrongNow(cur)) { stableSince = Date.now(); continue; }
+      note('내용 확인 중');
+      if (!isLoading(modal, cur, state) && framesReady(modal) && Date.now() - stableSince >= need) { ready = true; break; }
     }
+    // 끝까지 로딩 표시가 남아 있으면 한 번 더(더 길게) 시도한다. 마지막 시도에서는 보이는 대로 복사한다.
+    // (글자가 계속 바뀌기만 하는 창 — 경과 시간 표시 등 — 은 예전처럼 그대로 복사)
+    if (wrongNow(last)) return { error: '상세 창이 다른 건 내용으로 바뀜(이전 건의 늦은 응답)' };
+    if (!ready && !lastTry && (isLoading(modal, last, state) || !framesReady(modal))) return { error: '상세 내용을 다 불러오지 못함(시간 초과)' };
+    // 마지막 시도 끝까지 "로딩 표시"만 남아 있었으면 늘 떠 있는 요소로 보고 이후 그 판정은 끈다
+    if (!ready && lastTry && !(last.length < 300 && LOADING_TEXT.test(textOf(modal))) && spinVisible(modal)) state.noSpin = true;
+    note('복사 중');
     const node = cloneForView(modal);
     const sig = modalSig(modal);
     await closeModal(doc, cfg, modal, state);
@@ -1053,7 +1192,7 @@
   #isv-viewer .isv-btn{border:1px solid #9ca3af;background:#fff;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:13px;color:#111}
   #isv-viewer .isv-btn:hover{background:#f3f4f6}
   #isv-viewer .isv-list{padding:16px 20px 0}
-  #isv-viewer .isv-item{margin:0 auto 22px;max-width:100%}
+  #isv-viewer .isv-item{margin:0 auto 22px;max-width:100%;content-visibility:auto;contain-intrinsic-size:auto 700px}
   #isv-viewer .isv-head{display:flex;gap:8px;align-items:center;background:#1f2937;color:#fff;padding:7px 12px;border-radius:6px 6px 0 0;font-size:13px}
   #isv-viewer .isv-upd{margin-left:auto;background:#16a34a;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;white-space:nowrap}
   #isv-viewer .isv-rfw{display:flex;gap:4px;align-items:center;font-size:12px;color:#374151;white-space:nowrap}
@@ -1210,6 +1349,9 @@
       this.io = new this.vw.IntersectionObserver((ents) => {
         for (const en of ents) if (en.isIntersecting) this.markCur(en.target);
       }, { root: this.main, rootMargin: '0px 0px -70% 0px' });
+      this.fio = new this.vw.IntersectionObserver((ents) => {
+        for (const en of ents) if (en.isIntersecting) this.fit(en.target.querySelector(':scope > .isv-body'));
+      }, { root: this.main, rootMargin: '800px 0px 800px 0px' });
       this.sio = new this.vw.IntersectionObserver((ents) => {
         if (ents.some((en) => en.isIntersecting)) this.loadNext();
       }, { root: this.main, rootMargin: '0px 0px 400px 0px' });
@@ -1232,12 +1374,25 @@
     fit(body) {
       const node = body && body.shadowRoot && body.shadowRoot.querySelector('[data-isv-root]');
       if (!node || !body.isConnected || body.offsetParent === null) return;
+      const sec = body.parentElement;
+      const cw = body.clientWidth;
+      if (sec && sec._fitW === cw) return;
+      if (sec) sec._fitW = cw;
       node.style.removeProperty('zoom');
-      const avail = body.clientWidth - 20;
+      const avail = cw - 20;
       const need = Math.max(node.scrollWidth, node.getBoundingClientRect().width);
       if (avail > 100 && need > avail + 2) node.style.setProperty('zoom', String(Math.max(0.4, avail / need)), 'important');
     },
-    fitAll() { if (this.d) this.d.querySelectorAll('.isv-body').forEach((b) => this.fit(b)); },
+    // 창 크기가 바뀌면 전부 "다시 맞춤 필요"로 표시하고, 지금 화면 근처 건만 바로 맞춘다(나머지는 화면에 들어올 때)
+    fitAll() {
+      if (!this.d) return;
+      const m = this.main.getBoundingClientRect();
+      for (const sec of this.list.querySelectorAll(':scope > .isv-item')) {
+        sec._fitW = 0;
+        const r = sec.getBoundingClientRect();
+        if (r.bottom > m.top - 1500 && r.top < m.bottom + 1500) this.fit(sec.querySelector('.isv-body'));
+      }
+    },
     // 일시정지: 건과 건 사이에서만 멈춘다(상세 창이 열린 채로 멈추지 않음)
     togglePause() {
       if (!this.state || this.state.stopped || !this.d) return;
@@ -1267,6 +1422,20 @@
       clearTimeout(this.sTimer);
       this.sTimer = setTimeout(() => this.runSearch(keep), keep ? 400 : 250);
     },
+    // 복사본 안 프레임이 늦게 로드되면 그 건만 다시 찾는다(여러 개면 묶어서)
+    searchFrameLater(frame) {
+      const sec = frame.getRootNode && frame.getRootNode().host && frame.getRootNode().host.parentElement;
+      if (!sec || this.filter) { this.scheduleSearch(true); return; }
+      (this.fqSecs = this.fqSecs || new Set()).add(sec);
+      clearTimeout(this.fqT);
+      this.fqT = setTimeout(() => {
+        const secs = this.fqSecs; this.fqSecs = new Set();
+        if (!this.lastQ || !this.d) return;
+        for (const x of secs) if (x.isConnected) this.searchSec(x);
+        this.collectHits(true);
+        if (this.hitIdx >= 0) this.markHit();
+      }, 300);
+    },
     textRoots(sec) {
       const out = [{ root: sec.querySelector('.isv-head'), win: this.vw }];
       const b = sec.querySelector('.isv-body');
@@ -1282,61 +1451,78 @@
     clearHl(name) {
       for (const w of this.hlWins) { try { w.CSS.highlights.delete(name); } catch (e) { /* 무시 */ } }
     },
-    runSearch(keepPos) {
-      if (!this.d) return;
-      const qv = this.qIn.value.trim();
-      const needle = qv.toLowerCase();
-      this.lastQ = qv;
-      this.clearHl('isv-hit'); this.clearHl('isv-cur');
-      this.hlWins = new Set();
-      this.hits = [];
-      const per = new Map();
-      let matched = 0;
-      for (const sec of this.list.querySelectorAll('.isv-item')) {
-        let cnt = 0;
-        if (needle) {
-          for (const { root, win, frame } of this.textRoots(sec)) {
-            const doc = root.nodeType === 9 ? root : root.ownerDocument;
-            const tw = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-              acceptNode: (t) => (t.parentElement && /^(STYLE|SCRIPT|NOSCRIPT)$/.test(t.parentElement.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-            });
-            let t;
-            while ((t = tw.nextNode())) {
-              const low = t.data.toLowerCase();
-              let i = low.indexOf(needle);
-              while (i >= 0) {
-                const r = doc.createRange();
-                r.setStart(t, i); r.setEnd(t, i + needle.length);
-                this.hits.push({ sec, r, win, frame });
-                if (!per.has(win)) per.set(win, []);
-                per.get(win).push(r);
-                cnt++;
-                i = low.indexOf(needle, i + needle.length);
-              }
+    // 하이라이트에 범위 넣기/빼기(창마다 하나의 Highlight 를 계속 쓴다)
+    hlOf(w) {
+      let h = null;
+      try { h = w.CSS.highlights.get('isv-hit'); if (!h) { h = new w.Highlight(); w.CSS.highlights.set('isv-hit', h); } this.hlWins.add(w); } catch (e) { h = null; }
+      return h;
+    },
+    tocA(sec) {
+      if (this.toc === this.tocAll && sec._a) return sec._a;
+      return this.toc.querySelector('a[data-n="' + sec.dataset.n + '"]');
+    },
+    // 한 건 안에서 찾기: 결과는 sec._hits 에 두고 표시(배지·숨김)도 고친다
+    searchSec(sec) {
+      const needle = this.lastQ.toLowerCase();
+      for (const h of sec._hits || []) { const hl = this.hlOf(h.win); if (hl) hl.delete(h.r); }
+      const hits = [];
+      if (needle) {
+        for (const { root, win, frame } of this.textRoots(sec)) {
+          if (!root) continue;
+          const doc = root.nodeType === 9 ? root : root.ownerDocument;
+          const tw = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode: (t) => (t.parentElement && /^(STYLE|SCRIPT|NOSCRIPT)$/.test(t.parentElement.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+          });
+          const hl = this.hlOf(win);
+          let t;
+          while ((t = tw.nextNode())) {
+            const low = t.data.toLowerCase();
+            let i = low.indexOf(needle);
+            while (i >= 0) {
+              const r = doc.createRange();
+              r.setStart(t, i); r.setEnd(t, i + needle.length);
+              hits.push({ sec, r, win, frame });
+              if (hl) hl.add(r);
+              i = low.indexOf(needle, i + needle.length);
             }
           }
         }
-        if (cnt) matched++;
-        sec.classList.toggle('isv-match', cnt > 0);
-        const a = this.toc.querySelector('a[data-n="' + sec.dataset.n + '"]');
-        if (a) a.classList.toggle('isv-match', cnt > 0);
-        if (a) {
-          let bd = a.querySelector('.isv-bd');
-          if (!bd) { bd = document.createElement('b'); bd.className = 'isv-bd'; a.prepend(bd); }
-          bd.textContent = cnt || '';
-          bd.style.display = cnt ? '' : 'none';
-        }
-        const hide = !!needle && this.onlyHit.checked && !cnt;
-        sec.style.display = hide ? 'none' : '';
-        if (a) a.style.display = hide ? 'none' : '';
       }
-      for (const [w, rs] of per) {
-        try { w.CSS.highlights.set('isv-hit', new w.Highlight(...rs)); this.hlWins.add(w); } catch (e) { /* 하이라이트 미지원 */ }
+      sec._hits = hits;
+      const cnt = hits.length;
+      sec.classList.toggle('isv-match', cnt > 0);
+      const a = this.tocA(sec);
+      if (a) {
+        a.classList.toggle('isv-match', cnt > 0);
+        let bd = a.querySelector('.isv-bd');
+        if (!bd && cnt) { bd = document.createElement('b'); bd.className = 'isv-bd'; a.prepend(bd); }
+        if (bd) { bd.textContent = cnt || ''; bd.style.display = cnt ? '' : 'none'; }
       }
-      this.hlWins.add(this.vw);
+      const hide = !!needle && this.onlyHit.checked && !cnt;
+      sec.style.display = hide ? 'none' : '';
+      if (a) a.style.display = hide ? 'none' : '';
+    },
+    // 건별 결과를 화면 순서대로 모은다(보던 결과 위치는 유지)
+    collectHits(keepPos) {
+      const cur = this.hits[this.hitIdx];
+      this.hits = [];
+      let matched = 0;
+      for (const sec of this.list.querySelectorAll(':scope > .isv-item')) {
+        if (sec._hits && sec._hits.length) { matched++; for (const h of sec._hits) this.hits.push(h); }
+      }
+      this.matched = matched;
+      if (keepPos && cur) { const k = this.hits.indexOf(cur); if (k >= 0) this.hitIdx = k; }
       if (!keepPos || this.hitIdx < 0) this.hitIdx = this.hits.length ? 0 : -1;
       else if (this.hitIdx >= this.hits.length) this.hitIdx = this.hits.length - 1;
-      this.matched = matched;
+      if (keepPos) { if (this.hitIdx >= 0 && !cur) this.markHit(); this.updHits(); }
+    },
+    runSearch(keepPos) {
+      if (!this.d) return;
+      this.lastQ = this.qIn.value.trim();
+      this.clearHl('isv-hit'); this.clearHl('isv-cur');
+      this.hlWins = new Set([this.vw]);
+      for (const sec of this.list.querySelectorAll(':scope > .isv-item')) { sec._hits = []; this.searchSec(sec); }
+      this.collectHits(keepPos);
       if (this.hitIdx >= 0 && !keepPos) this.showHit();
       else { if (this.hitIdx >= 0) this.markHit(); this.updHits(); }
     },
@@ -1362,10 +1548,16 @@
       if (!h) return;
       this.markHit();
       try { const pe = h.r.startContainer.parentElement; if (pe) pe.scrollIntoView({ block: 'center' }); } catch (e) { /* 무시 */ }
-      let top = h.r.getBoundingClientRect().top;
-      if (h.frame) top += h.frame.getBoundingClientRect().top;
-      const m = this.main.getBoundingClientRect();
-      this.main.scrollTo({ top: top - m.top + this.main.scrollTop - this.topOff() - 80 });
+      const go = () => {
+        if (!this.main || this.hits[this.hitIdx] !== h) return;
+        let top = h.r.getBoundingClientRect().top;
+        if (h.frame) top += h.frame.getBoundingClientRect().top;
+        const m = this.main.getBoundingClientRect();
+        const want = top - m.top + this.main.scrollTop - this.topOff() - 80;
+        if (Math.abs(want - this.main.scrollTop) > 2) this.main.scrollTo({ top: want });
+      };
+      go();
+      this.settle(go);
       this.updHits();
     },
     markCur(sec) {
@@ -1385,8 +1577,28 @@
       this.scrollTo(secs[i]);
     },
     scrollTo(sec) {
-      const off = sec.getBoundingClientRect().top - this.main.getBoundingClientRect().top + this.main.scrollTop - this.topOff();
-      this.main.scrollTo({ top: off, behavior: 'auto' });
+      const go = () => {
+        if (!this.main || !sec.isConnected) return;
+        const off = sec.getBoundingClientRect().top - this.main.getBoundingClientRect().top + this.main.scrollTop - this.topOff();
+        if (Math.abs(off - this.main.scrollTop) > 2) this.main.scrollTo({ top: off, behavior: 'auto' });
+      };
+      go();
+      this.settle(go);
+    },
+    // 화면 밖 건은 높이를 어림해 두므로(그리기 생략), 그려진 뒤 위치가 달라졌으면 다시 맞춘다
+    settle(go) {
+      const w = this.vw || window;
+      try { w.clearTimeout(this.stT1); w.clearTimeout(this.stT2); } catch (e) { /* 무시 */ }
+      const t0 = Date.now();
+      let at = this.main.scrollTop;
+      const again = () => {
+        // 그 사이 사용자가 스크롤했거나 늦게 실행되면(창이 가려져 타이머가 밀림) 건드리지 않는다
+        if (!this.main || Date.now() - t0 > 1500 || Math.abs(this.main.scrollTop - at) > 2) return;
+        go();
+        at = this.main.scrollTop;
+      };
+      this.stT1 = w.setTimeout(again, 60);
+      this.stT2 = w.setTimeout(again, 250);
     },
     // ─── 목록 필터: 엑셀에서 복사한 목록 순서대로 해당 인시던트만 보여 준다 ───
     parseFilter(text) {
@@ -1565,20 +1777,24 @@
       this.listAll.appendChild(sec);
       if (body.shadowRoot) restoreScroll(body.shadowRoot);
       this.io.observe(sec);
-      this.fit(body);
-      setTimeout(() => this.fit(body), 600);
+      this.fio.observe(sec);
+      // 이미지 등이 늦게 들어와 너비가 바뀌는 경우: 잠시 뒤 한 번 더(화면 근처일 때만)
+      setTimeout(() => { sec._fitW = 0; const r = sec.getBoundingClientRect(), m = this.main.getBoundingClientRect(); if (r.bottom > m.top - 800 && r.top < m.bottom + 800) this.fit(body); }, 600);
       const a = document.createElement('a');
       a.dataset.n = n;
       a.textContent = n + '. ' + title;
       if (err) a.classList.add('isv-err');
       a.onclick = () => this.scrollTo(sec);
       this.tocAll.appendChild(a);
+      sec._a = a;
       this.cnt.textContent = n;
       this.items.push(sec);
       // 필터 중 못 찾은 항목이 있으면 새로 불러온 건으로 다시 맞춰 본다
-      if (this.filter && this.fMiss) { clearTimeout(this.fTimer); this.fTimer = setTimeout(() => this.applyFilter(true), 800); }
+      if (this.filter && this.fMiss) { clearTimeout(this.fTimer); this.fTimer = setTimeout(() => this.applyFilter(true), 1500); }
       else if (this.filter) this.updFilterStatus();
-      if (this.lastQ) this.scheduleSearch(true);
+      // 검색어가 있으면 새 건만 찾아 결과에 더한다(전체를 다시 찾지 않음)
+      if (this.lastQ && !this.filter) { this.searchSec(sec); this.collectHits(true); }
+      else if (this.lastQ) this.scheduleSearch(true);
       else if (this.qIn) this.updHits();
       return sec;
     },
@@ -1609,50 +1825,104 @@
       if (doc) await this.waitRows(doc, 8000);
       return doc;
     },
+    // 한 건을 원래 화면에서 다시 열어 바꿔 넣는다: 'changed' | 'same' | 'fixed'(실패했던 건 성공) | 'fail' | 'stop'
+    async recapture(sec, doc, rs) {
+      // 상태가 바뀌면 행 글자도 바뀌므로 REQ 번호로 먼저 찾는다
+      const finder = () => {
+        const rows = findRows(doc, this.cfg);
+        return (sec._no && rows.find((r) => incNo(textOf(r)) === sec._no)) || rows.find((r) => textOf(r) === sec._key) || null;
+      };
+      // 지금 그려져 있지 않으면(화면에 보이는 줄만 그리는 목록) 목록을 내려 가며 찾는다
+      if (!finder() && !(await seekRow(doc, this.cfg, finder, rs))) {
+        if (!this.open || rs.stopped) return 'stop';
+        if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: 목록에서 행을 찾지 못함';
+        return 'fail';
+      }
+      let res;
+      try { res = await captureRow(doc, this.cfg, finder, this.lastKey === sec._key ? '' : this.prevSig, this.timeoutMs, rs, sec._key); }
+      catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+      if (!this.open || res.error === '중지됨') return 'stop';
+      if (!res.node) {
+        if (sec._failed && sec._log) sec._log.reason = res.error + ' / 다시 시도도 실패';
+        return 'fail';
+      }
+      this.prevSig = res.sig;
+      this.lastKey = sec._key;
+      if (!sec._failed && res.sig === sec._sig) return 'same';
+      const wasFail = !!sec._failed;
+      this.replaceBody(sec, res.node, doc, wasFail);
+      sec._sig = res.sig;
+      if (wasFail) {
+        sec._failed = false;
+        this.errors = this.errors.filter((x) => x !== sec._err);
+        if (sec._log) { sec._log.status = '불러옴'; sec._log.reason = '다시 불러와 성공'; }
+        if (sec._no) { this.seenRec[sec._no] = Date.now(); saveSeen(this.seenRec); }
+        return 'fixed';
+      }
+      return 'changed';
+    },
+    // 지금 불러오는 쪽(같은 문서)에서 실패한 건을 다시 불러온다(불러오는 도중·일시정지 중에도 건과 건 사이에서 실행)
+    async retryFailedOn(page) {
+      this.retryPending = false;
+      const fails = this.items.filter((x) => x._failed && x._pg === page);
+      let ok = 0, i = 0;
+      for (const sec of fails) {
+        if (!this.open || this.state.stopped) break;
+        i++;
+        const lab = '실패한 건 다시 불러오는 중 ' + i + ' / ' + fails.length + ' (' + (sec._no || sec._title.slice(0, 30)) + ')';
+        this.state.note = (t) => this.setProg(lab + ' — ' + t);
+        this.setProg(lab);
+        const r = await this.recapture(sec, page.doc, this.state);
+        this.state.note = null;
+        if (r === 'stop') break;
+        if (r === 'fixed') ok++;
+      }
+      if (fails.length) this.setProg('실패한 ' + fails.length + '건 중 ' + ok + '건을 다시 불러왔습니다.' + (fails.length - ok ? ' (남은 실패 ' + (fails.length - ok) + '건)' : ''));
+      if (ok && this.filter) this.applyFilter(true);
+      return ok;
+    },
     async refreshAll(manual) {
       if (!this.open || this.refreshing) return;
       if (this.collecting || this.loading) {
         this.refreshPending = true;
-        if (manual) this.setProg('불러오는 중입니다. 불러오기가 끝나면(또는 일시정지가 풀리면) 새로고침합니다.');
+        // 실패한 건은 기다리지 않고 지금 불러오는 쪽에서 바로(건과 건 사이에) 다시 불러온다
+        if (manual) {
+          this.retryPending = true;
+          this.setProg('불러오는 중입니다. 지금 쪽의 실패한 건은 바로 다시 불러오고, 전체 새로고침은 불러오기가 끝나면(또는 일시정지 중이면 곧) 합니다.');
+        }
         return;
       }
       this.refreshPending = false;
+      this.retryPending = false;
       this.refreshing = true;
       const rs = this.rstate = { stopped: false, closeFails: 0, paused: false };
       const total = this.items.length;
-      let i = 0, changed = 0, same = 0, fail = 0;
+      let i = 0, changed = 0, same = 0, fail = 0, fixed = 0;
       try {
-        for (const pg of this.pages) {
-          const items = this.items.filter((x) => x._pg === pg);
-          if (!items.length) continue;
-          if (!this.open || rs.stopped) break;
-          const doc = await this.refreshDoc(pg);
-          if (!doc) { fail += items.length; i += items.length; continue; }
-          for (const sec of items) {
+        // 실패한 건을 먼저, 그다음 나머지
+        // (어느 쪽에 넣을지는 시작할 때 정한다: 앞에서 고친 건을 뒤에서 또 열지 않게)
+        const failedSet = new Set(this.items.filter((x) => x._failed));
+        for (const failedPass of [true, false]) {
+          for (const pg of this.pages) {
+            const items = this.items.filter((x) => x._pg === pg && failedSet.has(x) === failedPass);
+            if (!items.length) continue;
             if (!this.open || rs.stopped) break;
-            i++;
-            this.setProg('새로고침 중 ' + i + ' / ' + total + '  (바뀜 ' + changed + '건)');
-            // 상태가 바뀌면 행 글자도 바뀌므로 REQ 번호로 먼저 찾는다
-            // (닫은 뒤 목록을 다시 그리는 사이트는 잠시 비어 있으므로 기다리며 찾는다)
-            let row = null;
-            for (const t0 = Date.now(); !row && Date.now() - t0 < this.timeoutMs; await sleep(200)) {
+            const doc = await this.refreshDoc(pg);
+            if (!doc) { fail += items.length; i += items.length; continue; }
+            for (const sec of items) {
               if (!this.open || rs.stopped) break;
-              const rows = findRows(doc, this.cfg);
-              row = (sec._no && rows.find((r) => incNo(textOf(r)) === sec._no)) || rows.find((r) => textOf(r) === sec._key) || null;
+              i++;
+              const lab = '새로고침 중 ' + i + ' / ' + total + (failedPass ? ' (실패한 건 먼저)' : '') + '  (바뀜 ' + changed + ' · 다시 불러옴 ' + fixed + ')';
+              rs.note = (t) => this.setProg(lab + ' — ' + t);
+              this.setProg(lab);
+              const r = await this.recapture(sec, doc, rs);
+              if (!this.open) return;
+              if (r === 'stop') break;
+              if (r === 'fail') fail++;
+              else if (r === 'same') same++;
+              else if (r === 'fixed') fixed++;
+              else changed++;
             }
-            if (!this.open || rs.stopped) break;
-            if (!row) { fail++; continue; }
-            let res;
-            try { res = await captureRow(doc, this.cfg, row, this.lastKey === sec._key ? '' : this.prevSig, this.timeoutMs, rs); }
-            catch (e) { res = { error: String(e && e.message) }; }
-            if (!this.open) return;
-            if (!res.node) { if (res.error !== '중지됨') fail++; continue; }
-            this.prevSig = res.sig;
-            this.lastKey = sec._key;
-            if (res.sig === sec._sig) { same++; continue; }
-            this.replaceBody(sec, res.node, doc);
-            sec._sig = res.sig;
-            changed++;
           }
         }
       } finally {
@@ -1661,11 +1931,11 @@
       }
       if (!this.open) return;
       this.lastRefreshAt = Date.now();
-      this.lastRefreshMsg = '바뀜 ' + changed + '건 / 같음 ' + same + '건' + (fail ? ' / 못 함 ' + fail + '건' : '');
+      this.lastRefreshMsg = '바뀜 ' + changed + '건 / 같음 ' + same + '건' + (fixed ? ' / 실패했던 건 다시 불러옴 ' + fixed + '건' : '') + (fail ? ' / 못 함 ' + fail + '건' : '');
       this.setProg((rs.stopped ? '새로고침을 중지했습니다. ' : '새로고침 완료 ' + hhmm(this.lastRefreshAt) + ' — ') + this.lastRefreshMsg +
         (this.refreshMin > 0 ? '  (다음 ' + hhmm(this.lastRefreshEnd + this.refreshMin * 60000) + ')' : ''));
       this.showNextRefresh();
-      if (changed) {
+      if (changed || fixed) {
         if (this.filter) this.applyFilter(true);
         if (this.lastQ) this.scheduleSearch(true);
       }
@@ -1675,7 +1945,7 @@
         if (r.top < m.bottom + 400) setTimeout(() => this.loadNext(), 50);
       }
     },
-    replaceBody(sec, node, srcDoc) {
+    replaceBody(sec, node, srcDoc, wasFail) {
       const body = sec.querySelector('.isv-body');
       const m = this.main.getBoundingClientRect();
       const above = sec.getBoundingClientRect().top < m.top + this.topOff(); // 보고 있는 위치보다 위에 있는 건
@@ -1685,12 +1955,15 @@
       sr.textContent = '';
       sr.appendChild(styleFragment(srcDoc || document));
       sr.appendChild(node);
+      node.setAttribute('data-isv-root', '1');
       restoreScroll(sr);
       let tag = sec.querySelector('.isv-upd');
       if (!tag) { tag = document.createElement('span'); tag.className = 'isv-upd'; sec.querySelector('.isv-head').appendChild(tag); }
-      tag.textContent = '바뀜 ' + hhmm(Date.now());
-      const a = this.tocAll.querySelector('a[data-n="' + sec.dataset.n + '"]');
-      if (a) a.classList.remove('isv-err');
+      tag.textContent = (wasFail ? '다시 불러옴 ' : '바뀜 ') + hhmm(Date.now());
+      for (const a of this.d.querySelectorAll('.isv-toc a[data-n="' + sec.dataset.n + '"]')) a.classList.remove('isv-err');
+      sec._fitW = 0;
+      this.fit(body);
+      if (this.lastQ && !this.filter) { this.searchSec(sec); this.collectHits(true); }
       // 위쪽 건의 높이가 바뀌어도 보고 있던 화면이 밀리지 않게
       if (above) this.main.scrollTop += sec.offsetHeight - h0;
     },
@@ -1708,7 +1981,7 @@
       this.lastFirst = ''; // 같은 화면에서 다시 시작할 때 이전 실행의 첫 행과 비교하지 않도록
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
-      this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null;
+      this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null; this.retryPending = false;
       this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
       const so = (await loadStore()).opts;
@@ -1749,19 +2022,34 @@
       this.lastFirst = sigFirst;
       this.addPageMark(page.label);
       const seen = new Set();
-      let done = 0, skipped = 0;
-      for (let round = 0; round < 300; round++) {
+      let done = 0, skipped = 0, why = '';
+      const hidden = () => page.doc.visibilityState === 'hidden';
+      for (let round = 0; round < 1000; round++) {
         if (!this.open || this.state.stopped) break;
         // 글자는 지금(행이 화면에 붙어 있을 때) 읽어 둔다. 떨어져 나간 행의 innerText 는 칸 사이 공백이 빠져 다시 찾을 수 없다.
         const rows = findRows(page.doc, this.cfg).map((r) => [r, textOf(r)]).filter(([, k]) => !seen.has(k));
         if (!rows.length) {
           // 새 행이 없으면 목록을 내려서(가상 스크롤) 더 그려지는지 본다
-          if (!(await scrollRowsMore(page.doc, this.cfg))) break;
+          const sr = await scrollRowsMore(page.doc, this.cfg);
+          if (sr !== 'new' && sr !== 'moved') { why = (sr === 'end' ? '목록 끝(더 내려가지 않음)' : '목록 행 없음') + (hidden() ? '·원래 창 가려짐' : ''); break; }
+          // 원래 창이 가려져 있으면(뷰어를 별도 창으로 띄운 경우 등) 크롬이 그 창의 화면 그리기를 멈춰
+          // 화면에 보이는 행만 그리는 목록은 내려도 새 행이 생기지 않는다 → 끝내지 말고 보일 때까지 기다린다
+          if (sr === 'moved' && hidden()) {
+            const t0 = Date.now();
+            while (this.open && !this.state.stopped && hidden() && Date.now() - t0 < 30 * 60000) {
+              this.setProg(page.label + '쪽: 원래 화면(목록 창)이 가려져 목록 아래쪽이 그려지지 않습니다. 원래 창을 잠깐 앞으로 보이게 하면 이어서 불러옵니다.  (전체 ' + this.count + '건 표시)');
+              await sleep(500);
+            }
+            await sleep(300);
+          }
           continue;
         }
         for (const [r0, key] of rows) {
           if (!this.open || this.state.stopped) break;
-          if (seen.has(key)) continue;
+          if (seen.has(key)) {
+            this.log.push({ no: incNo(key), page: page.label, title: key.slice(0, 120), status: '건너뜀(같은 글자의 행)', reason: '' });
+            continue;
+          }
           seen.add(key);
           const no = incNo(key);
           const title = key.slice(0, 120);
@@ -1772,43 +2060,47 @@
             this.setProg(page.label + '쪽 이미 본 건 ' + skipped + '건 건너뜀  (전체 ' + this.count + '건 표시)');
             continue;
           }
-          while (this.state.paused && this.open && !this.state.stopped) await sleep(200);
+          while (this.state.paused && this.open && !this.state.stopped) {
+            if (this.retryPending) await this.retryFailedOn(page);
+            await sleep(200);
+          }
+          if (this.retryPending && this.open && !this.state.stopped) await this.retryFailedOn(page);
           if (!this.open || this.state.stopped) break;
-          // 상세 창을 닫으면서 목록이 다시 그려졌을 수 있으므로 글자로 다시 찾는다
-          // (닫은 뒤 목록을 비웠다가 다시 채우는 사이트가 있으므로 바로 포기하지 않고 잠시 기다린다)
-          let row = r0.isConnected ? r0 : null;
-          for (const t0 = Date.now(); !row && Date.now() - t0 < this.timeoutMs; await sleep(200)) {
-            if (!this.open || this.state.stopped) break;
-            row = findRows(page.doc, this.cfg).find((x) => textOf(x) === key) || null;
-          }
-          if (this.state.stopped) break;
           done++;
-          this.setProg(page.label + '쪽 불러오는 중 ' + done + '번째' + (first.length ? ' (화면 목록 ' + first.length + '건 이상)' : '') + '  (전체 ' + this.count + '건 표시)');
+          const lab = page.label + '쪽 ' + done + '번째' + (no ? ' ' + no : '') + '  (전체 ' + this.count + '건 표시' + (this.errors.length ? ', 실패 ' + this.errors.length : '') + ')';
+          this.state.note = (t) => this.setProg(lab + ' — ' + t);
+          this.setProg(lab);
+          // 상세 창을 닫으면서 목록이 다시 그려졌을 수 있으므로 글자로 다시 찾는다
+          const findRow = () => (r0.isConnected ? r0 : findRows(page.doc, this.cfg).find((x) => textOf(x) === key) || null);
           let res;
-          if (!row) res = { error: '목록 행이 사라짐(다시 그려짐)' };
-          else {
-            try { res = await captureRow(page.doc, this.cfg, row, this.prevSig, this.timeoutMs, this.state); }
-            catch (e) { res = { error: '오류: ' + (e && e.message) }; }
-          }
+          try { res = await captureRow(page.doc, this.cfg, findRow, this.prevSig, this.timeoutMs, this.state, key); }
+          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+          this.state.note = null;
           if (!this.open) return 0;
           if (res.error === '중지됨') break;
+          const lg = { no, page: page.label, title, status: '', reason: '' };
+          this.log.push(lg);
           if (res.node) {
             this.prevSig = res.sig;
             const sec = this.addItem(title, res.node, null, page.label, page.doc);
-            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: res.sig });
+            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: res.sig, _log: lg });
             this.lastKey = key;
-            this.log.push({ no, page: page.label, title, status: '불러옴', reason: '' });
+            lg.status = '불러옴';
             if (no) { this.seenRec[no] = Date.now(); saveSeen(this.seenRec); }
           } else {
-            this.errors.push(page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error);
+            const err = page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error;
+            this.errors.push(err);
             const sec = this.addItem(title, null, res.error, page.label);
-            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: '' });
-            this.log.push({ no, page: page.label, title, status: '실패', reason: res.error });
+            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: '', _log: lg, _failed: true, _err: err });
+            lg.status = '실패'; lg.reason = res.error;
           }
         }
       }
+      // 이 쪽에서 실패한 건은 쪽을 다 돈 뒤 한 번 더 시도한다
+      if (this.open && !this.state.stopped && this.items.some((x) => x._failed && x._pg === page)) await this.retryFailedOn(page);
+      this.pageWhy = page.label + '쪽 ' + done + '건 처리' + (why ? '·' + why : '');
       this.setProg((this.state.stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : '')) +
-        (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : ''));
+        (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : '') + '  [' + this.pageWhy + ']');
       // 모두 건너뛴 쪽도 "불러온 쪽"으로 센다(0 이면 마지막 페이지로 판단하므로)
       return done + skipped;
     },
@@ -1935,7 +2227,7 @@
       clearInterval(this.rTimer);
       if (this.hlWins) { this.clearHl('isv-hit'); this.clearHl('isv-cur'); }
       clearTimeout(this.sTimer);
-      try { this.io && this.io.disconnect(); this.sio && this.sio.disconnect(); } catch (e) { /* 무시 */ }
+      try { this.io && this.io.disconnect(); this.sio && this.sio.disconnect(); this.fio && this.fio.disconnect(); } catch (e) { /* 무시 */ }
       if (this.onResize && this.rzWin) { try { this.rzWin.removeEventListener('resize', this.onResize); } catch (e) { /* 창이 이미 닫힘 */ } }
       if (this.d) { try { this.d.close(); } catch (e) { /* 무시 */ } this.d.remove(); }
       clearInterval(this.winPoll);
