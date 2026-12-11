@@ -65,6 +65,11 @@
   // per=쪽당 건수, total=전체 건수, long=1: 3건마다 아주 긴 상세(응답 7~9초, 6초 제한보다 김), cdelay=닫기 지연(ms)
   const PER = Number(P.get('per')) || (mode === 'grid' ? 12 : 7), TOTAL = Number(P.get('total')) || 19;
   const LONG = !!P.get('long'), CDELAY = Number(P.get('cdelay')) || 0, LATE = Number(P.get('late')) || 0;
+  // ajax=html|json: 상세를 setTimeout 흉내 대신 /api 에서 실제로 받아옴(adelay=ms 는 서버 응답 지연)
+  const AJAX = P.get('ajax') || '', ADELAY = Number(P.get('adelay')) || 0;
+  // noid=1: 행 HTML 어디에도 번호가 없음(번호는 자바스크립트 맵으로만 보관) / split=1: 본문과 코멘트를 따로 요청(ajax=html) / enc=euckr: 상세 HTML 을 EUC-KR 로 받음
+  const NOID = !!P.get('noid'), SPLIT = !!P.get('split'), ENC = P.get('enc') || '';
+  const rowIds = new Map();
   const isLong = (id) => LONG && id % 3 === 0;
   document.getElementById('q').textContent = P.get('q') || '(전체)';
   // wrap=1: 상세 창 본문 전체를 감싸는 영역이 따로 스크롤됨(그 안에 코멘트 스크롤 영역이 또 있음)
@@ -86,8 +91,17 @@
   else ids.forEach((id, k) => {
     const d = inc(id);
     const tr = document.createElement('tr');
+    if (NOID) {
+      tr.className = 'clk';
+      rowIds.set(tr, id);
+      tr.addEventListener('click', () => openDetail(rowIds.get(tr)));
+      tr.innerHTML = '<td>-</td><td>' + d.title.replace(/ #\d+$/, '') + '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
+      body.appendChild(tr);
+      return;
+    }
     // 홀수 행: tr onclick / 짝수 행: a href="javascript:"
     if (k % 2 === 0) { tr.className = 'clk'; tr.setAttribute('onclick', 'openDetail(' + id + ')'); }
+    tr.dataset.id = id;
     tr.innerHTML = '<td>' + id + '</td><td>' + (k % 2 === 0 ? d.title : '<a href="javascript:void(0);" onclick="openDetail(' + id + ');return false;">' + d.title + '</a>') +
       '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
     body.appendChild(tr);
@@ -130,8 +144,12 @@
   const pg = document.getElementById('paging');
   const mk = (n) => { const u = new URLSearchParams(location.search); u.set('pageIndex', n); return 'list.html?' + u.toString(); };
   let h = '';
-  for (let n = 1; n <= pages; n++) h += n === page ? '<strong>' + n + '</strong>' : '<a href="' + mk(n) + '">' + n + '</a>';
-  if (page < pages) h += '<a href="' + mk(page + 1) + '">다음</a>';
+  // jspage=1: 주소 없는 쪽 링크(onclick 으로 이동, 클릭 방식 시험용)
+  const JSP = !!P.get('jspage');
+  window.fn_link_page = (n) => { location.href = mk(n); };
+  const lk = (n, t) => JSP ? '<a href="#" onclick="fn_link_page(' + n + ');return false;">' + t + '</a>' : '<a href="' + mk(n) + '">' + t + '</a>';
+  for (let n = 1; n <= pages; n++) h += n === page ? '<strong>' + n + '</strong>' : lk(n, n);
+  if (page < pages) h += lk(page + 1, '다음');
   pg.innerHTML = h;
 
   // 상세 창 변형(이전 판과 비교 시험용)
@@ -155,6 +173,37 @@
   }
   // localStorage.mockFast=1 이면 긴 건도 빨리 응답(서버가 회복된 상황: 새로고침으로 실패 건이 고쳐지는지 확인용)
   const delayOf = (id, base) => (isLong(id) && !localStorage.getItem('mockFast') ? 7000 + (id % 2) * 2000 : base);
+  // ajax 모드면 /api 로 요청해 B 에 채우고 true. 이전 요청은 취소하지 않음(늦은 응답이 덮어씀)
+  function ajaxDetail(id, B) {
+    if (AJAX === 'html') {
+      const x = new XMLHttpRequest();
+      const qs = (ADELAY ? ['delay=' + ADELAY] : []).concat(SPLIT ? ['split=y'] : [], ENC ? ['enc=' + ENC] : []);
+      x.open('POST', '/api/detail' + (qs.length ? '?' + qs.join('&') : ''));
+      if (ENC) x.overrideMimeType('text/html; charset=euc-kr');
+      x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+      x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+      x.onload = () => {
+        B.innerHTML = x.responseText;
+        if (!SPLIT) return;
+        // split=1: 코멘트는 따로 요청해 본문 뒤에 붙임
+        const y = new XMLHttpRequest();
+        y.open('GET', '/api/comments?id=' + id);
+        y.onload = () => { B.insertAdjacentHTML('beforeend', y.responseText); };
+        y.send();
+      };
+      x.send('id=' + id);
+      return true;
+    }
+    if (AJAX === 'json') {
+      fetch('/api/detail.json?id=' + id + (ADELAY ? '&delay=' + ADELAY : '')).then((r) => r.json()).then((d) => {
+        const e = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        B.innerHTML = '<table class="info-tbl"><tr><th>번호</th><td>' + e(d.no) + '</td></tr><tr><th>제목</th><td>' + e(d.title) + '</td></tr><tr><th>상태</th><td>' + e(d.status) + '</td></tr><tr><th>등록자</th><td>' + e(d.who) + '</td></tr></table>' +
+          '<div class="desc">' + e(d.body) + '</div><div class="cmt-area">' + d.comments.map((c) => '<div class="cmt"><span class="who">' + e(c.author) + '</span> : ' + e(c.text) + '</div>').join('') + '</div>';
+      });
+      return true;
+    }
+    return false;
+  }
   function openDetail(id) {
     if (mode === 'dyn') return openDyn(id);
     if (mode === 'grid') return openGridDetail(id);
@@ -166,6 +215,7 @@
       return;
     }
     B.innerHTML = '<div class="loading">로딩중...</div>';
+    if (ajaxDetail(id, B)) return;
     setTimeout(() => { B.innerHTML = detailHtml(id); }, delayOf(id, 400 + (id % 3) * 200)); // AJAX 흉내(이전 요청을 취소하지 않음: 늦은 응답이 덮어씀)
   }
   // mode=dyn: 열 때마다 body 끝에 id 붙은 레이어를 만들고, 닫을 때 제거(jQuery append 방식 흉내)
@@ -185,6 +235,7 @@
     const L = document.getElementById('detailLayer');
     L.classList.add('on');
     document.getElementById('popBody').innerHTML = '<div class="loading">불러오는 중...</div>';
+    if (ajaxDetail(id, document.getElementById('popBody'))) return;
     setTimeout(() => { document.getElementById('popBody').innerHTML = detailHtml(id); }, delayOf(id, 700));
   }
   function closeDetail() {

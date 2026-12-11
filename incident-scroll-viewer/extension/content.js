@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.1.0';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.2.0';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -101,7 +101,7 @@
       handle(msg);
     });
   } else {
-    window.__ISV__ = { handle: (m) => handle(m) }; // 테스트 하네스용
+    window.__ISV__ = { handle: (m) => handle(m), directFetch: (d, r, doc) => directFetch(d, r, doc || document) }; // 테스트 하네스용
   }
 
   function handle(msg) {
@@ -113,6 +113,9 @@
       case 'view-started': if (IS_TOP) panel.viewStarted(); break;
       case 'learn-start': learn.start(msg.mode); break;
       case 'learn-paste': learn.paste(msg.text); break;
+      case 'direct-learn': return dlearn.run();
+      case 'direct-paste': return dlearn.run(String(msg.text || ''));
+      case 'direct-state': if (IS_TOP) panel.refreshDirect(); break;
       case 'paste-ok': if (IS_TOP) panel.pasteOk(msg.text); break;
       case 'learn-claimed': if (msg.from !== FRAME_ID) learn.stop(); break;
       case 'learn-action': if (learn.active) learn.action(msg.action); break;
@@ -130,6 +133,7 @@
     const had = Object.keys(s.paths).length;
     s.paths = {};
     await saveStore(s);
+    broadcast({ cmd: 'direct-state' });
     if (had) status('학습한 설정을 지웠습니다. [학습]부터 다시 하세요.');
     else if (IS_TOP) status('지울 설정이 없습니다.');
   }
@@ -585,6 +589,7 @@
     let h = s.getBoundingClientRect().height;
     for (const a of [...c.attributes]) if (/^on/i.test(a.name)) c.removeAttribute(a.name);
     c.setAttribute('data-isv-frame', '1');
+    if (s.src) c.setAttribute('data-isv-src', s.src); // 상세 요청 학습용: 원래 주소
     c.style.setProperty('width', '100%', 'important');
     try {
       const d = s.contentDocument;
@@ -809,6 +814,424 @@
     return { node, sig, took };
   }
 
+  // ───────────────────────── 상세 요청 직접 받기(학습·요청) ─────────────────────────
+  // 학습한 상세 요청(cfg.direct)으로 행의 상세 내용을 클릭 없이 받는다. 수집 단계에서의 사용은 따로 붙인다.
+  const nrm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  // 줄 양끝의 기호(": ", "- " 등)를 뗀 글자: 화면 모양이 달라도 같은 내용인지 비교하기 위함
+  const coreOf = (t) => nrm(t).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  // 글자 줄 목록(글자 조각마다·줄바꿈마다). 창 안 iframe 은 srcdoc 안의 글자도 포함
+  function nodeLines(root) {
+    const out = [];
+    const walk = (n) => {
+      for (let c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) {
+          for (const s of String(c.nodeValue).split('\n')) { const t = nrm(s); if (t) out.push(t); }
+        } else if (c.nodeType === 1) {
+          if (c.tagName === 'SCRIPT' || c.tagName === 'STYLE') continue;
+          if (c.tagName === 'IFRAME' && c.getAttribute('srcdoc')) {
+            try { walk(new DOMParser().parseFromString(c.getAttribute('srcdoc'), 'text/html').body); } catch (e) { /* 무시 */ }
+            continue;
+          }
+          walk(c);
+        }
+      }
+    };
+    walk(root);
+    return out;
+  }
+  // 비교에 쓸 긴 줄(8자 이상, 최대 200줄, 중복 제거)
+  function longLines(lines) {
+    const set = new Set();
+    for (const l of lines) { const c = coreOf(l); if (c.length >= 8) set.add(c); if (set.size >= 200) break; }
+    return [...set];
+  }
+  function decodeBuf(buf, ctype) {
+    const m = /charset\s*=\s*["']?([\w-]+)/i.exec(ctype || '');
+    const cs = m ? m[1] : (/json/i.test(ctype || '') ? 'utf-8' : document.characterSet);
+    try { return new TextDecoder(cs).decode(buf); } catch (e) { return new TextDecoder('utf-8').decode(buf); }
+  }
+  async function doFetch(method, url, headers, body) {
+    // 응답이 없는 요청이 수집을 멈추지 않게 20초에서 끊는다(끊기면 실패 → 클릭 방식)
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 20000);
+    const init = { method, headers, credentials: 'include', signal: ac.signal };
+    if (body && !/^(GET|HEAD)$/i.test(method)) init.body = body;
+    try {
+      const res = await fetch(url, init);
+      const ctype = res.headers.get('content-type') || '';
+      return { status: res.status, ctype, text: decodeBuf(await res.arrayBuffer(), ctype) };
+    } finally { clearTimeout(t); }
+  }
+  function parseJson(t) {
+    const s = String(t || '').trim();
+    if (!/^[{[]/.test(s)) return undefined;
+    try { return JSON.parse(s); } catch (e) { return undefined; }
+  }
+  // 응답 글자 줄: JSON 이면 글자 값(줄바꿈으로 나눔, 태그가 섞인 값은 태그를 떼고), 아니면 HTML 로 읽은 글자
+  function recLines(text) {
+    const j = parseJson(text);
+    if (j === undefined) return nodeLines(new DOMParser().parseFromString(String(text || ''), 'text/html').body);
+    const out = [];
+    const walk = (v, d) => {
+      if (d > 12) return;
+      if (typeof v === 'string') {
+        let s = v;
+        if (/<\/?[a-z][^>]*>/i.test(s)) s = new DOMParser().parseFromString(s, 'text/html').body.textContent;
+        for (const l of String(s).split('\n')) { const t = nrm(l); if (t) out.push(t); }
+      } else if (Array.isArray(v)) v.forEach((x) => walk(x, d + 1));
+      else if (v && typeof v === 'object') Object.values(v).forEach((x) => walk(x, d + 1));
+    };
+    walk(j, 0);
+    return out;
+  }
+  // 상세 창 복사본의 긴 줄 중 응답에 들어 있는 줄
+  const matchedLines = (modalLong, text) => { const t = recLines(text).join(' '); return modalLong.filter((l) => t.includes(l)); };
+
+  const FORBID_H = /^(cookie|host|origin|referer|user-agent|content-length|accept-encoding|connection|sec-.*|:.*)$/i;
+  // 값이 <meta> 내용과 같은 헤더(csrf 등)는 {meta: 이름} 으로 두어 요청 때마다 다시 읽는다
+  function keepHeaders(doc, hs) {
+    const metas = [...doc.querySelectorAll('meta[content]')];
+    const out = {};
+    for (const [k, v] of Object.entries(hs || {})) {
+      if (FORBID_H.test(k)) continue;
+      const m = String(v).length >= 8 ? metas.find((e) => e.getAttribute('content') === String(v)) : null;
+      out[k] = m ? { meta: m.getAttribute('name') || m.getAttribute('property') || m.httpEquiv } : String(v);
+    }
+    return out;
+  }
+  const safeDec = (s) => { try { return decodeURIComponent(String(s).replace(/\+/g, ' ')); } catch (e) { return String(s); } };
+  const ID_RE_OK = /^[A-Za-z0-9_-]{1,80}$/;
+  // 요청에서 "번호일 수 있는 값" 자리들: 쿼리 값·경로 구간·본문 항목. 각각 그 자리만 {{ID}} 로 바꾼 주소/본문을 함께 만든다.
+  function idSlots(rec) {
+    const out = [];
+    let u;
+    try { u = new URL(rec.url); } catch (e) { return out; }
+    const base = u.origin + u.pathname;
+    const qs = u.search ? u.search.slice(1).split('&') : [];
+    qs.forEach((p, i) => {
+      const eq = p.indexOf('=');
+      const v = eq < 0 ? '' : safeDec(p.slice(eq + 1));
+      if (!ID_RE_OK.test(v)) return;
+      const parts = qs.slice(); parts[i] = p.slice(0, eq + 1) + '{{ID}}';
+      out.push({ v, src: 'query', name: safeDec(p.slice(0, eq)), url: base + '?' + parts.join('&'), body: rec.body, bodyJson: false });
+    });
+    const segs = u.pathname.split('/');
+    segs.forEach((sg, i) => {
+      const v = safeDec(sg);
+      if (!sg || !ID_RE_OK.test(v)) return;
+      const parts = segs.slice(); parts[i] = '{{ID}}';
+      out.push({ v, src: 'path', name: '구간' + i, url: u.origin + parts.join('/') + u.search, body: rec.body, bodyJson: false });
+    });
+    const body = rec.body || '';
+    const j = parseJson(body);
+    if (j !== undefined) {
+      const leaves = [];
+      const walk = (v, path) => {
+        if (path.length > 8) return;
+        if (typeof v === 'string' || typeof v === 'number') leaves.push([path, v]);
+        else if (v && typeof v === 'object') Object.keys(v).forEach((k) => walk(v[k], path.concat(k)));
+      };
+      walk(j, []);
+      for (const [path, v] of leaves) {
+        if (!ID_RE_OK.test(String(v))) continue;
+        const c = JSON.parse(body);
+        let o = c;
+        for (let i = 0; i < path.length - 1; i++) o = o[path[i]];
+        o[path[path.length - 1]] = '{{ID}}';
+        let t = JSON.stringify(c);
+        if (typeof v === 'number') t = t.replace('"{{ID}}"', '{{ID}}');
+        out.push({ v: String(v), src: 'body', name: String(path[path.length - 1]), url: rec.url, body: t, bodyJson: true });
+      }
+    } else if (body.indexOf('=') > 0) {
+      const ps = body.split('&');
+      ps.forEach((p, i) => {
+        const eq = p.indexOf('=');
+        const v = eq < 0 ? '' : safeDec(p.slice(eq + 1));
+        if (!ID_RE_OK.test(v)) return;
+        const parts = ps.slice(); parts[i] = p.slice(0, eq + 1) + '{{ID}}';
+        out.push({ v, src: 'body', name: safeDec(p.slice(0, eq)), url: rec.url, body: parts.join('&'), bodyJson: false });
+      });
+    }
+    return out;
+  }
+  // 템플릿의 {{ID}} 를 번호로 바꾼다. JSON 본문은 따옴표 있으면 글자, 없으면 숫자 그대로
+  function fillTmpl(t, id, json) {
+    if (json) return t.replace(/"\{\{ID\}\}"|\{\{ID\}\}/g, (m) => (m[0] === '"' ? JSON.stringify(id) : id));
+    return t.replace(/\{\{ID\}\}/g, () => encodeURIComponent(id));
+  }
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  // 행 HTML 에서 값 v 가 통째로(긴 영숫자 덩어리 안이 아닌) 나오는 위치들
+  function tokenPos(html, v) {
+    const pos = [];
+    const ok = (c) => !c || !/[A-Za-z0-9_-]/.test(c);
+    for (let i = html.indexOf(v); i >= 0 && pos.length < 8; i = html.indexOf(v, i + 1)) {
+      if (ok(html[i - 1]) && ok(html[i + v.length])) pos.push(i);
+    }
+    return pos;
+  }
+  // 행 HTML 에서 번호를 뽑는 정규식들(앞 25·10·5글자 × 뒤 3·1·0글자). 1번 행은 v, 2·3번 행은 서로 다른 다른 값이 나와야 통과
+  function idRegexes(htmls, v) {
+    const out = [];
+    const lit = (s) => s.split(v).map(reEsc).join('[A-Za-z0-9_-]+');
+    for (const i of tokenPos(htmls[0], v)) {
+      for (const L of [25, 10, 5]) {
+        const left = htmls[0].slice(Math.max(0, i - L), i);
+        if (!left) continue;
+        for (const R of [3, 1, 0]) {
+          const right = htmls[0].slice(i + v.length, i + v.length + R);
+          let re;
+          try { re = new RegExp(lit(left) + '([A-Za-z0-9_-]+)' + lit(right)); } catch (e) { continue; }
+          const m = htmls.map((h) => re.exec(h));
+          if (!m[0] || m[0][1] !== v) continue;
+          const got = m.slice(1).map((x) => x && x[1]);
+          if (got.some((x) => !x) || new Set([v].concat(got)).size !== got.length + 1) continue;
+          if (!out.includes(re.source)) out.push(re.source);
+        }
+      }
+    }
+    return out;
+  }
+  function idOf(d, html) {
+    try { const m = new RegExp(d.idRe).exec(html); return m ? m[1] : ''; } catch (e) { return ''; }
+  }
+  // JSON 값을 표 모양으로(키 → 값, 객체 배열은 표, 긴 글은 줄바꿈 유지)
+  function jsonNode(doc, v, d) {
+    const el = (t, s) => { const e = doc.createElement(t); if (s) e.style.cssText = s; return e; };
+    const cell = 'border:1px solid #ddd;padding:4px 8px;vertical-align:top;text-align:left';
+    if (v === null || typeof v !== 'object' || d > 8) {
+      const x = el('div', 'white-space:pre-wrap');
+      x.textContent = v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      return x;
+    }
+    if (Array.isArray(v) && !(v.length && v.every((x) => x && typeof x === 'object' && !Array.isArray(x)))) {
+      const w = el('div');
+      for (const x of v) w.appendChild(jsonNode(doc, x, d + 1));
+      return w;
+    }
+    const tb = el('table', 'border-collapse:collapse;width:100%');
+    if (Array.isArray(v)) {
+      const keys = [...new Set(v.flatMap((x) => Object.keys(x)))];
+      const hr = tb.appendChild(el('tr'));
+      for (const k of keys) { const th = hr.appendChild(el('th', cell)); th.textContent = k; }
+      for (const x of v) {
+        const tr = tb.appendChild(el('tr'));
+        for (const k of keys) tr.appendChild(el('td', cell)).appendChild(jsonNode(doc, x[k] === undefined ? '' : x[k], d + 1));
+      }
+    } else {
+      for (const [k, x] of Object.entries(v)) {
+        const tr = tb.appendChild(el('tr'));
+        const th = tr.appendChild(el('th', cell + ';width:110px')); th.textContent = k;
+        tr.appendChild(el('td', cell)).appendChild(jsonNode(doc, x, d + 1));
+      }
+    }
+    return tb;
+  }
+  // 받은 응답 → 뷰어에 넣을 노드: 학습 때 만든 뼈대(상세 창 복사본에서 내용 자리만 비운 것)의 자리에 응답을 채운다
+  function directNode(d, text, url, doc) {
+    let root = null, slot = null;
+    if (d.skeleton) {
+      const t = doc.createElement('template');
+      t.innerHTML = d.skeleton;
+      root = t.content.firstElementChild;
+      slot = root && (root.hasAttribute('data-isv-slot') ? root : root.querySelector('[data-isv-slot]'));
+    }
+    if (!root || !slot) root = slot = doc.createElement('div');
+    slot.removeAttribute('data-isv-slot');
+    if (d.ctype === 'json') {
+      const j = parseJson(text);
+      if (j === undefined) return null;
+      slot.appendChild(jsonNode(doc, j, 0));
+      return root;
+    }
+    if (slot.tagName === 'IFRAME') {
+      slot.removeAttribute('src');
+      slot.setAttribute('sandbox', 'allow-same-origin');
+      slot.srcdoc = '<!DOCTYPE html><base href="' + String(url).replace(/"/g, '%22') + '">' + text;
+      return root;
+    }
+    const p = new DOMParser().parseFromString(String(text), 'text/html');
+    for (const e of p.querySelectorAll('script,base')) e.remove();
+    for (const e of p.querySelectorAll('*')) {
+      for (const a of [...e.attributes]) {
+        if (/^on/i.test(a.name) || (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) e.removeAttribute(a.name);
+      }
+    }
+    slot.append(...p.body.childNodes);
+    return root;
+  }
+  // 번호를 알 때 요청해 노드를 만든다
+  async function directGet(d, id, doc) {
+    try {
+      const hd = {};
+      for (const [k, v] of Object.entries(d.headers || {})) {
+        if (v && typeof v === 'object') {
+          const m = v.meta && doc.querySelector('meta[name="' + CSS.escape(v.meta) + '"],meta[property="' + CSS.escape(v.meta) + '"]');
+          if (m) hd[k] = m.getAttribute('content') || '';
+        } else hd[k] = v;
+      }
+      const url = fillTmpl(d.url, id, false);
+      const r = await doFetch(d.method, url, hd, d.body ? fillTmpl(d.body, id, d.bodyJson) : '');
+      if (r.status < 200 || r.status >= 300) return { fail: 'HTTP ' + r.status };
+      const node = directNode(d, r.text, url, doc);
+      if (!node) return { fail: '응답을 읽지 못함' };
+      return { node, id, text: nodeLines(node).join(' ') };
+    } catch (e) { return { fail: '요청 실패' }; }
+  }
+  // 행(rowEl)의 상세를 직접 받는다. 반환: {node, id, text} | {fail: 이유}
+  async function directFetch(d, rowEl, doc, idOverride) {
+    const id = idOverride || idOf(d, rowEl.outerHTML);
+    if (!id) return { fail: '행에서 번호를 읽지 못함' };
+    return directGet(d, id, doc || document);
+  }
+
+  // 붙여넣은 "Copy as fetch" 글자 → {method,url,headers,body}. 못 읽으면 null
+  function parsePastedFetch(text) {
+    const m = /fetch\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?:,\s*(\{[\s\S]*\}))?\s*\)\s*;?\s*$/.exec(String(text || '').trim());
+    if (!m) return null;
+    try {
+      const url = new URL(m[1][0] === '"' ? JSON.parse(m[1]) : m[1].slice(1, -1), location.href).href;
+      const o = m[2] ? JSON.parse(m[2]) : {};
+      return { method: String(o.method || 'GET').toUpperCase(), url, headers: o.headers && typeof o.headers === 'object' ? o.headers : {}, body: typeof o.body === 'string' ? o.body : '' };
+    } catch (e) { return null; }
+  }
+
+  const dlearn = {
+    busy: false,
+    // text 가 있으면 붙여넣은 요청으로, 없으면 자동으로 배운다. 목록이 이 프레임에 없으면 아무 것도 하지 않는다.
+    async run(text) {
+      if (this.busy) return '';
+      const cfg = await findCfg();
+      if (!cfg) return '';
+      this.busy = true;
+      let msg;
+      status('상세 요청을 학습하는 중… (1번 행을 열어 봅니다)');
+      try { msg = await this.learn(cfg, text); } catch (e) { msg = '상세 요청 학습 중 오류가 났습니다: ' + ((e && e.message) || '알 수 없음'); }
+      this.busy = false;
+      status(msg);
+      broadcast({ cmd: 'direct-state' });
+      return msg;
+    },
+    async learn(cfg, text) {
+      const rows0 = findRows(document, cfg);
+      if (rows0.length < 2) return '목록 행이 2건 이상 보여야 학습할 수 있습니다.';
+      const htmls = rows0.slice(0, 3).map((r) => r.outerHTML);
+      const texts = rows0.slice(0, 3).map((r) => textOf(r));
+      const toks = texts.map((t) => rowToken(t));
+      const pasted = text != null ? parsePastedFetch(text) : null;
+      if (text != null && !pasted) return '붙여넣은 내용을 읽지 못했습니다';
+      const state = { stopped: false, closeFails: 0, paused: false };
+      const tm = await getTimeoutMs();
+      // 1) 1번 행을 열면서 요청을 기록
+      const recs = [];
+      const onData = (e) => { try { recs.push(...JSON.parse(e.detail)); } catch (e2) { /* 무시 */ } };
+      document.addEventListener('isv-rec-data', onData);
+      document.dispatchEvent(new CustomEvent('isv-rec-start'));
+      let res;
+      try { res = await captureRow(document, cfg, rows0[0], '', tm, state, texts[0]); await sleep(400); }
+      finally { document.dispatchEvent(new CustomEvent('isv-rec-stop')); document.removeEventListener('isv-rec-data', onData); }
+      if (!res.node) return '상세 창을 열지 못했습니다: ' + res.error;
+      const mc = res.node;
+      const modalLong = longLines(nodeLines(mc));
+      // 상세 창 안 iframe 은 주소 요청을 기록기가 못 보므로, 원래 주소를 직접 받아 기록으로 더한다
+      for (const f of [...mc.querySelectorAll('iframe[data-isv-src]')].slice(0, 3)) {
+        try {
+          const url = new URL(f.getAttribute('data-isv-src'), location.href).href;
+          const r = await doFetch('GET', url, {}, '');
+          recs.push({ method: 'GET', url, headers: {}, body: '', status: r.status, ctype: r.ctype, text: r.text });
+        } catch (e) { /* 무시 */ }
+      }
+      // 2) 상세 요청 고르기
+      let pick = null, score = 0;
+      if (pasted) {
+        const same = recs.find((r) => r.method === pasted.method && r.url === pasted.url);
+        let t = same ? same.text : null;
+        if (t === null) {
+          try {
+            const r = await doFetch(pasted.method, pasted.url, keepHeaders(document, pasted.headers), pasted.body);
+            if (r.status < 200 || r.status >= 300) return '붙여넣은 요청을 보내 봤지만 실패했습니다(HTTP ' + r.status + ')';
+            t = r.text;
+          } catch (e) { return '붙여넣은 요청을 보내 보지 못했습니다'; }
+        }
+        pick = { method: pasted.method, url: pasted.url, headers: pasted.headers, body: pasted.body, text: t };
+        score = matchedLines(modalLong, t).length;
+        if (score < 3 && score < modalLong.length * 0.5) return '직접 받은 내용이 상세 창과 다릅니다(일부만 옴: ' + Math.round(modalLong.length ? score * 100 / modalLong.length : 0) + '%)';
+      } else {
+        for (const r of recs) {
+          if (r.status < 200 || r.status >= 300 || !r.text) continue;
+          const s = matchedLines(modalLong, r.text).length;
+          if (s > score || (s === score && pick && r.text.length > pick.text.length)) { pick = r; score = s; }
+        }
+        if (!pick || (score < 3 && score < modalLong.length * 0.5)) return '요청을 찾지 못했습니다(상세 창이 주소 요청 없이 그려짐)';
+      }
+      // 3) 번호 찾기: 요청 값 중 1번 행 HTML 에 통째로 나오고, 2·3번 행에서는 다른 값이 뽑히는 자리
+      const combos = [];
+      for (const sl of idSlots(pick)) {
+        for (const re of idRegexes(htmls, sl.v)) combos.push(Object.assign({ idRe: re }, sl));
+      }
+      if (!combos.length) return '목록 행에서 번호를 찾지 못했습니다(행에 번호가 없음)';
+      combos.sort((a, b) => (a.src === 'path') - (b.src === 'path'));
+      // 4) 상세 창 복사본의 내용 자리(slot)와 뼈대
+      const M = matchedLines(modalLong, pick.text);
+      if (!M.length) return '직접 받은 내용이 상세 창과 다릅니다(일부만 옴: 0%)';
+      const has = (el) => { const t = nodeLines(el).join(' '); return M.filter((l) => t.includes(l)).length >= Math.ceil(M.length * 0.8); };
+      const path = [];
+      for (let cur = mc; ;) {
+        const k = [...cur.children].findIndex(has);
+        if (k < 0) break;
+        path.push(k); cur = cur.children[k];
+      }
+      const m2 = mc.cloneNode(true);
+      let slot = m2;
+      for (const k of path) slot = slot.children[k];
+      slot.textContent = '';
+      slot.removeAttribute('srcdoc');
+      slot.setAttribute('data-isv-slot', '1');
+      let skeleton = m2.outerHTML;
+      if (skeleton.length > 200 * 1024) skeleton = '';
+      // 5) 확인용으로 2번(·3번) 행도 클릭으로 열어 둔다
+      const want = rows0.length >= 3 ? [1, 2] : [1];
+      const clicked = [];
+      let prev = res.sig;
+      for (const i of want) {
+        const r2 = await captureRow(document, cfg, () => findRows(document, cfg)[i], prev, tm, state, texts[i]);
+        if (!r2.node) return '확인용 ' + (i + 1) + '번 행을 열지 못했습니다: ' + r2.error;
+        prev = r2.sig;
+        clicked.push(longLines(nodeLines(r2.node)));
+      }
+      // 6) 후보를 하나씩 직접 요청해 맞춰 본다. 실패 중 가장 쓸 만한 이유(일부만 옴 > 번호 없음 > 요청 실패)를 남긴다.
+      const headers = keepHeaders(document, pick.headers);
+      const isJson = parseJson(pick.text) !== undefined;
+      let bestFail = null; // {rank, pct, msg}
+      const note = (rank, pct, msg) => { if (!bestFail || rank > bestFail.rank || (rank === bestFail.rank && pct > bestFail.pct)) bestFail = { rank, pct, msg }; };
+      for (const c of combos.slice(0, 6)) {
+        const d = { method: pick.method, url: c.url, body: c.body, bodyJson: c.bodyJson, headers, idRe: c.idRe, idSrc: c.src, idName: c.name, ctype: isJson ? 'json' : 'html', skeleton, learnedAt: new Date().toISOString() };
+        let minPct = 1, bad = '';
+        for (let k = 0; k < want.length && !bad; k++) {
+          const i = want[k];
+          const id = idOf(d, htmls[i]);
+          const r = id ? await directGet(d, id, document) : { fail: '번호' };
+          if (r.fail) { note(1, 0, '직접 요청이 실패했습니다(' + r.fail + ')'); bad = 'x'; break; }
+          if (toks[i] && !alnum(r.text).includes(toks[i])) { note(2, 0, '직접 받은 내용에 이 행의 번호가 없습니다(다른 건이 온 듯함)'); bad = 'x'; break; }
+          const lines = clicked[k];
+          const hit = lines.filter((l) => r.text.includes(l)).length;
+          const pct = lines.length ? hit / lines.length : 1;
+          if (pct < 0.9) { note(3, pct, '직접 받은 내용이 상세 창과 다릅니다(일부만 옴: ' + Math.round(pct * 100) + '%)'); bad = 'x'; break; }
+          minPct = Math.min(minPct, pct);
+        }
+        if (bad) continue;
+        const s = await loadStore();
+        let saved = false;
+        for (const c0 of Object.values(s.paths)) if (c0.path === cfg.path && c0.learnedAt === cfg.learnedAt) { c0.direct = d; saved = true; }
+        if (!saved) return '학습한 설정을 찾지 못해 저장하지 못했습니다.';
+        await saveStore(s);
+        let up = '';
+        try { up = new URL(d.url).pathname.replace(/%7B%7BID%7D%7D/gi, '{번호}'); } catch (e) { up = ''; }
+        return '상세 요청을 배웠습니다: ' + d.method + ' ' + up + ' · 번호 위치 ' + d.idSrc + ' ' + d.idName + ' · 확인 ' + want.length + '건 일치';
+      }
+      return bestFail ? bestFail.msg : '요청을 찾지 못했습니다(상세 창이 주소 요청 없이 그려짐)';
+    },
+  };
+
   // ───────────────────────── 다음 페이지 ─────────────────────────
   function analyzeNext(a) {
     if (!a) return null;
@@ -843,6 +1266,12 @@
   function buildNextUrl(url, nx) {
     const u = new URL(url);
     u.searchParams.set(nx.param, String(urlPageValue(url, nx) + nx.delta));
+    return u.href;
+  }
+  // 쪽 번호표 k 에 해당하는 주소(동시 수집용)
+  function urlForLabel(url, nx, k) {
+    const u = new URL(url);
+    u.searchParams.set(nx.param, String(nx.first + (k - 1) * nx.delta));
     return u.href;
   }
   function currentPageNumByPager(doc, nx) {
@@ -1831,7 +2260,7 @@
     // ─── 자동 새로고침: 불러온 건을 원래 화면에서 다시 열어, 내용이 바뀐 건만 바꿔 넣는다 ───
     tickRefresh() {
       if (!this.open || this.refreshing) return;
-      const idle = !this.collecting && !this.loading;
+      const idle = !this.collecting && !this.loading && !this.parallelRunning;
       if (this.refreshPending && idle) { this.refreshAll(true); return; }
       if (this.refreshMin > 0 && idle && Date.now() - this.lastRefreshEnd >= this.refreshMin * 60000) this.refreshAll(false);
     },
@@ -1847,7 +2276,7 @@
       const nx = this.cfg.next;
       if (!nx || nx.mode !== 'url' || !pg.url) {
         // 클릭 방식: 숨은 프레임에 지금 열려 있는 쪽만 새로고침(다른 쪽은 다시 열 수 없음)
-        return this.frame && this.frameDoc(this.frame) === pg.doc ? pg.doc : null;
+        return [this.frame].concat(this.wframes || []).some((f) => f && this.frameDoc(f) === pg.doc) ? pg.doc : null;
       }
       const f = this.getFrame();
       const ok = await this.frameLoad(f, () => { f.src = pg.url; });
@@ -1862,26 +2291,29 @@
         const rows = findRows(doc, this.cfg);
         return (sec._no && rows.find((r) => incNo(textOf(r)) === sec._no)) || rows.find((r) => textOf(r) === sec._key) || null;
       };
+      // 직접 받기가 켜져 있고 번호를 알면 행을 열지 않고 바로 받는다(실패하면 아래 클릭 방식)
+      // (클릭으로 받은 건은 내용 비교 기준(sig)이 달라 직접 받으면 늘 "바뀜"이 되므로 클릭으로 다시 연다)
+      let res = await this.grabById(sec._failed || sec._src === 'direct' ? sec._id : '', sec._key, doc);
+      if (!res) {
       // 지금 그려져 있지 않으면(화면에 보이는 줄만 그리는 목록) 목록을 내려 가며 찾는다
       if (!finder() && !(await seekRow(doc, this.cfg, finder, rs))) {
         if (!this.open || rs.stopped) return 'stop';
         if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: 목록에서 행을 찾지 못함';
         return 'fail';
       }
-      let res;
       try { res = await captureRow(doc, this.cfg, finder, this.lastKey === sec._key ? '' : this.prevSig, this.timeoutMs, rs, sec._key); }
       catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+      }
       if (!this.open || res.error === '중지됨') return 'stop';
       if (!res.node) {
         if (sec._failed && sec._log) sec._log.reason = res.error + ' / 다시 시도도 실패';
         return 'fail';
       }
-      this.prevSig = res.sig;
-      this.lastKey = sec._key;
+      if (!res.src) { this.prevSig = res.sig; this.lastKey = sec._key; }
       if (!sec._failed && res.sig === sec._sig) return 'same';
       const wasFail = !!sec._failed;
       this.replaceBody(sec, res.node, doc, wasFail);
-      sec._sig = res.sig;
+      sec._sig = res.sig; sec._src = res.src || '';
       if (wasFail) {
         sec._failed = false;
         this.errors = this.errors.filter((x) => x !== sec._err);
@@ -1913,7 +2345,7 @@
     },
     async refreshAll(manual) {
       if (!this.open || this.refreshing) return;
-      if (this.collecting || this.loading) {
+      if (this.collecting || this.loading || this.parallelRunning) {
         this.refreshPending = true;
         // 실패한 건은 기다리지 않고 지금 불러오는 쪽에서 바로(건과 건 사이에) 다시 불러온다
         if (manual) {
@@ -1930,6 +2362,8 @@
       const rs = this.rstate = Object.assign(learned, { stopped: false, closeFails: 0, paused: false });
       const total = this.items.length;
       let i = 0, changed = 0, same = 0, fail = 0, fixed = 0;
+      this.dnote = '';
+      this.direct = this.cfg.direct && (await loadStore()).opts.direct !== false ? { d: this.cfg.direct, on: true, fails: 0, n: 0 } : null;
       try {
         // 실패한 건을 먼저, 그다음 나머지
         // (어느 쪽에 넣을지는 시작할 때 정한다: 앞에서 고친 건을 뒤에서 또 열지 않게)
@@ -2014,6 +2448,7 @@
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
       this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null; this.retryPending = false;
+      this.parallel = false; this.parallelRunning = false; this.wframes = []; this.wstates = []; // 동시 수집용
       this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
       const so = (await loadStore()).opts;
@@ -2037,6 +2472,22 @@
       else page.label = page.num;
       this.page = page;
       this.pages.push(page);
+      // 상세 요청 직접 받기: 학습한 요청이 있고 옵션이 꺼져 있지 않으면 쓴다(시작 전에 첫 행으로 확인)
+      this.t0 = Date.now(); this.dnote = '';
+      this.direct = cfg.direct && so.direct !== false ? { d: cfg.direct, on: true, fails: 0, n: 0 } : null;
+      if (this.direct) await this.preflightDirect(page);
+      const wn = parseInt(so.workers, 10);
+      const W = Math.max(1, Math.min(4, isNaN(wn) ? 3 : wn));
+      if (W > 1 && nx) {
+        // 동시 수집: 첫 쪽은 원래 문서에서, 나머지 쪽은 숨은 프레임 W개가 나눠서
+        const wp = this.startParallel(W, page);
+        try { await this.capturePage(page); } finally { this.p1done = true; }
+        if (!this.open) return;
+        this.flushPages();
+        await wp;
+        this.finishParallel();
+        return;
+      }
       await this.capturePage(page);
       if (!this.open) return;
       this.sent.textContent = this.cfg.next ? '아래로 스크롤하면 다음 페이지를 불러옵니다.' : '마지막입니다.';
@@ -2045,36 +2496,106 @@
     },
     // 문제 확인용 한 줄: 버전, 건당 평균 시간(열림/내용 대기/닫기), 지금 최대 대기, 실패 이유별 건수
     summary() {
-      const st = (this.state && this.state.stats) || { n: 0 };
+      const st = { n: 0, open: 0, wait: 0, close: 0 };
+      for (const s of [this.state].concat(this.wstates || [])) {
+        if (s && s.stats) for (const k of ['n', 'open', 'wait', 'close']) st[k] += s.stats[k];
+      }
       const f = (x) => (st.n ? (x / st.n / 1000).toFixed(1) : '-');
       const why = {};
       for (const x of this.log) if (x.status === '실패') { const k = String(x.reason).replace(/\s*\(\d+번 시도\)/, ''); why[k] = (why[k] || 0) + 1; }
       const fails = Object.entries(why).map(([k, n]) => k + ' ' + n).join(', ');
-      return '{v' + VERSION + ' · 건당 열림 ' + f(st.open) + '초/내용 대기 ' + f(st.wait) + '초/닫기 ' + f(st.close) + '초 · 최대 대기 ' +
-        Math.round(Math.max(this.timeoutMs || 0, (this.state && this.state.autoMs) || 0) / 1000) + '초' + (fails ? ' · 실패: ' + fails : '') + '}';
+      const D = this.direct, mins = (Date.now() - (this.t0 || Date.now())) / 60000;
+      const extra = (D && D.n > 0 ? ' · 직접 받기 ' + D.n + '건' : '') + (D && !D.on ? ' · 직접 받기 중단(클릭으로 전환)' : '') +
+        (!D && this.dnote ? ' · ' + this.dnote : '') + (this.count > 0 && mins > 0 ? ' · 분당 ' + Math.round(this.count / mins) + '건' : '');
+      return '{v' + VERSION + (st.n ? ' · 건당 열림 ' + f(st.open) + '초/내용 대기 ' + f(st.wait) + '초/닫기 ' + f(st.close) + '초' : '') + ' · 최대 대기 ' +
+        Math.round(Math.max(this.timeoutMs || 0, (this.state && this.state.autoMs) || 0) / 1000) + '초' + (fails ? ' · 실패: ' + fails : '') + extra + '}';
+    },
+    // ─── 상세 요청 직접 받기: 동시 요청 4개 제한, 첫 행 확인, 행별 받기, 실패 시 클릭으로 되돌림 ───
+    dlim(fn) {
+      const s = this.dsem || (this.dsem = { n: 0, q: [] });
+      const run = async () => { s.n++; try { return await fn(); } finally { s.n--; const nx = s.q.shift(); if (nx) nx(); } };
+      return s.n < 4 ? run() : new Promise((res) => s.q.push(() => res(run())));
+    },
+    // 받은 결과 검사(행 번호가 내용에 있어야 함) + 연속 실패 3번이면 끔. 맞으면 true
+    dok(D, r, key) {
+      const tok = rowToken(key);
+      if (!r.fail && tok && !alnum(r.text).includes(tok)) r = { fail: '받은 내용에 이 행의 번호가 없음' };
+      if (!r.fail) { D.fails = 0; D.n++; return true; }
+      if (++D.fails >= 3 && D.on) { D.on = false; this.dnote = '직접 받기 3번 연속 실패 — 이번 수집은 클릭 방식으로 진행'; }
+      return false;
+    },
+    async preflightDirect(page) {
+      const row = findRows(document, this.cfg)[0];
+      if (!row) return;
+      this.setProg('상세 요청 직접 받기를 확인하는 중…');
+      const D = this.direct, id = idOf(D.d, row.outerHTML);
+      let r = id ? await this.dlim(() => directFetch(D.d, row, document, id)) : { fail: '행에서 번호를 읽지 못함' };
+      const tok = rowToken(textOf(row));
+      if (!r.fail && tok && !alnum(r.text).includes(tok)) r = { fail: '받은 내용에 이 행의 번호가 없음' };
+      if (r.fail) {
+        this.direct = null;
+        this.dnote = '상세 요청 직접 받기를 쓸 수 없어 클릭 방식으로 진행합니다(이유: ' + r.fail + ')';
+        this.setProg(this.dnote);
+      } else (page.pref = new Map()).set(id, Promise.resolve(r)); // 첫 행은 이 결과를 그대로 쓴다
+    },
+    async grabById(id, key, doc) {
+      const D = this.direct;
+      if (!D || !D.on || !id) return null;
+      const r = await this.dlim(() => directFetch(D.d, null, doc, id));
+      return this.dok(D, r, key) ? { node: r.node, sig: r.text, id, src: 'direct' } : null;
+    },
+    // 한 행을 받는다: 직접 받기(다음 행 몇 건은 미리 요청) → 실패하면 captureRow(클릭). 결과 모양은 captureRow 와 같고, 직접이면 src:'direct'
+    async grabRow(doc, cfg, finder, prevSig, st, page, key, row, ahead) {
+      const D = this.direct;
+      let id = '';
+      if (D) {
+        id = idOf(D.d, row.outerHTML);
+        if (D.on && id) {
+          const map = page.pref || (page.pref = new Map());
+          const get = (r, i) => { if (!map.has(i)) map.set(i, this.dlim(() => directFetch(D.d, r, doc, i))); return map.get(i); };
+          const p = get(row, id);
+          for (const [r2] of ahead || []) { const i2 = idOf(D.d, r2.outerHTML); if (i2) get(r2, i2); }
+          const r = await p;
+          map.delete(id);
+          if (this.dok(D, r, key)) return { node: r.node, sig: r.text, id, src: 'direct' };
+        }
+      }
+      const res = await captureRow(doc, cfg, finder, prevSig, this.timeoutMs, st, key);
+      if (id) res.id = id;
+      return res;
     },
     async capturePage(page) {
       this.collecting = true;
       try { return await this.capturePage0(page); } finally { this.collecting = false; }
     },
     async capturePage0(page) {
+      const st = page.st || this.state; // 동시 수집 쪽은 자기 상태를 쓴다
+      const buf = page.buf; // 있으면 동시 수집 쪽: 모아 두었다가 차례대로 붙인다
+      const pv = buf ? page : this; // prevSig 보관 위치
+      const prog = (long, short) => { if (buf) this.pstat(page.label, short); else this.setProg(long); };
+      const addLog = (lg) => (buf ? buf.push({ lgOnly: true, lg }) : this.log.push(lg));
       const first = findRows(page.doc, this.cfg);
       const sigFirst = first.length ? textOf(first[0]) : '';
-      if (!first.length || (this.lastFirst && sigFirst === this.lastFirst)) { this.ended = true; return 0; }
-      this.lastFirst = sigFirst;
-      this.addPageMark(page.label);
+      if (buf) {
+        if (!first.length || this.dupFirst(page, sigFirst)) { page.end = true; this.markEnd(page.label); return 0; }
+        styleFragment(page.doc); // 프레임이 다른 쪽으로 넘어가기 전에 스타일 복사본을 만들어 둔다
+      } else {
+        if (!first.length || (this.lastFirst && sigFirst === this.lastFirst)) { this.ended = true; return 0; }
+        this.lastFirst = sigFirst;
+        this.addPageMark(page.label);
+      }
       const seen = new Set();
       let done = 0, skipped = 0, why = '', idle = 0;
       const hidden = () => page.doc.visibilityState === 'hidden';
       for (let round = 0; round < 1000; round++) {
-        if (!this.open || this.state.stopped) break;
+        if (!this.open || st.stopped || page.cancel) break;
         // 글자는 지금(행이 화면에 붙어 있을 때) 읽어 둔다. 떨어져 나간 행의 innerText 는 칸 사이 공백이 빠져 다시 찾을 수 없다.
         const rows = findRows(page.doc, this.cfg).map((r) => [r, textOf(r)]).filter(([, k]) => !seen.has(k));
         if (!rows.length) {
           // 새 행이 없으면 목록을 내려서(가상 스크롤) 더 그려지는지 본다
           let sr = await scrollRowsMore(page.doc, this.cfg);
           // 행이 하나도 없으면: 상세 창을 닫을 때 목록을 다시 그리는 사이트일 수 있으므로 3초까지 다시 나타나기를 기다린다
-          for (let w = 0; sr === false && w < 15 && this.open && !this.state.stopped; w++) {
+          for (let w = 0; sr === false && w < 15 && this.open && !st.stopped && !page.cancel; w++) {
             await sleep(200);
             if (findRows(page.doc, this.cfg).length) { sr = 'retry'; break; }
           }
@@ -2088,8 +2609,8 @@
           idle++;
           if (idle >= 6 && hidden()) {
             const t0 = Date.now();
-            while (this.open && !this.state.stopped && hidden() && Date.now() - t0 < 60000) {
-              this.setProg(page.label + '쪽: 원래 화면(목록 창)이 가려져 목록 아래쪽이 그려지지 않는 것 같습니다. 원래 창을 잠깐 앞으로 보이게 하면 이어서 불러옵니다.  (전체 ' + this.count + '건 표시)');
+            while (this.open && !st.stopped && !page.cancel && hidden() && Date.now() - t0 < 60000) {
+              prog(page.label + '쪽: 원래 화면(목록 창)이 가려져 목록 아래쪽이 그려지지 않는 것 같습니다. 원래 창을 잠깐 앞으로 보이게 하면 이어서 불러옵니다.  (전체 ' + this.count + '건 표시)', page.label + '쪽 화면 가려짐');
               await sleep(500);
             }
             if (hidden()) { why = '원래 창 가려짐(목록이 더 그려지지 않음)'; break; }
@@ -2099,10 +2620,11 @@
           continue;
         }
         idle = 0;
-        for (const [r0, key] of rows) {
-          if (!this.open || this.state.stopped) break;
+        for (let ri = 0; ri < rows.length; ri++) {
+          const [r0, key] = rows[ri];
+          if (!this.open || st.stopped || page.cancel) break;
           if (seen.has(key)) {
-            this.log.push({ no: incNo(key), page: page.label, title: key.slice(0, 120), status: '건너뜀(같은 글자의 행)', reason: '' });
+            addLog({ no: incNo(key), page: page.label, title: key.slice(0, 120), status: '건너뜀(같은 글자의 행)', reason: '' });
             continue;
           }
           seen.add(key);
@@ -2110,46 +2632,61 @@
           const title = key.slice(0, 120);
           // 이미 본 건(이전에 불러온 번호)은 누르지 않고 건너뛴다. 번호를 못 찾은 행은 건너뛰지 않는다.
           if (this.skipSeen && no && this.seenRec[no]) {
-            skipped++; this.skipped++;
-            this.log.push({ no, page: page.label, title, status: '건너뜀(이미 본 건)', reason: '' });
-            this.setProg(page.label + '쪽 이미 본 건 ' + skipped + '건 건너뜀  (전체 ' + this.count + '건 표시)');
+            skipped++;
+            const lgS = { no, page: page.label, title, status: '건너뜀(이미 본 건)', reason: '' };
+            if (buf) buf.push({ skip: true, lg: lgS }); else { this.skipped++; this.log.push(lgS); }
+            prog(page.label + '쪽 이미 본 건 ' + skipped + '건 건너뜀  (전체 ' + this.count + '건 표시)', page.label + '쪽 건너뜀 ' + skipped);
             continue;
           }
-          while (this.state.paused && this.open && !this.state.stopped) {
-            if (this.retryPending) await this.retryFailedOn(page);
+          while (st.paused && this.open && !st.stopped && !page.cancel) {
+            if (this.retryPending && !buf) await this.retryFailedOn(page);
             await sleep(200);
           }
-          if (this.retryPending && this.open && !this.state.stopped) await this.retryFailedOn(page);
-          if (!this.open || this.state.stopped) break;
+          if (this.retryPending && !buf && this.open && !st.stopped) await this.retryFailedOn(page);
+          if (!this.open || st.stopped || page.cancel) break;
           done++;
-          const lab = page.label + '쪽 ' + done + '번째' + (no ? ' ' + no : '') + '  (전체 ' + this.count + '건 표시' + (this.errors.length ? ', 실패 ' + this.errors.length : '') + ')';
-          this.state.note = (t) => this.setProg(lab + ' — ' + t);
-          this.setProg(lab);
+          const lab = page.label + '쪽 ' + done + '번째' + (no ? ' ' + no : '') + (this.direct && this.direct.on && idOf(this.direct.d, r0.outerHTML) ? ' (직접)' : '') + '  (전체 ' + this.count + '건 표시' + (this.errors.length ? ', 실패 ' + this.errors.length : '') + ')' + (this.dnote ? ' · ' + this.dnote : '');
+          st.note = buf ? null : (t) => this.setProg(lab + ' — ' + t);
+          prog(lab, page.label + '쪽 ' + done + '번째');
           // 상세 창을 닫으면서 목록이 다시 그려졌을 수 있으므로 글자로 다시 찾는다
           const findRow = () => (r0.isConnected ? r0 : findRows(page.doc, this.cfg).find((x) => textOf(x) === key) || null);
+          // 직접 받기용: 다음에 볼 행 3건(이미 본 건 건너뛰기 대상 제외)은 미리 요청해 둔다
+          const ahead = this.direct && this.direct.on
+            ? rows.slice(ri + 1).filter(([, k]) => !seen.has(k) && !(this.skipSeen && incNo(k) && this.seenRec[incNo(k)])).slice(0, 3) : null;
           let res;
-          try { res = await captureRow(page.doc, this.cfg, findRow, this.prevSig, this.timeoutMs, this.state, key); }
+          try { res = await this.grabRow(page.doc, this.cfg, findRow, pv.prevSig, st, page, key, r0, ahead); }
           catch (e) { res = { error: '오류: ' + (e && e.message) }; }
-          this.state.note = null;
+          st.note = null;
           if (!this.open) return 0;
           if (res.error === '중지됨') break;
           const lg = { no, page: page.label, title, status: '', reason: '' };
-          this.log.push(lg);
+          if (!buf) this.log.push(lg);
           if (res.node) {
-            this.prevSig = res.sig;
-            const sec = this.addItem(title, res.node, null, page.label, page.doc);
-            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: res.sig, _log: lg });
-            this.lastKey = key;
+            if (!res.src) pv.prevSig = res.sig;
+            if (buf) buf.push({ title, node: res.node, err: null, label: page.label, doc: page.doc, key, no, sig: res.sig, id: res.id, src: res.src, lg });
+            else {
+              const sec = this.addItem(title, res.node, null, page.label, page.doc);
+              Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: res.sig, _id: res.id, _src: res.src, _log: lg });
+              this.lastKey = key;
+            }
             lg.status = '불러옴';
-            if (no) { this.seenRec[no] = Date.now(); saveSeen(this.seenRec); }
+            if (no && !buf) { this.seenRec[no] = Date.now(); saveSeen(this.seenRec); }
           } else {
             const err = page.label + '쪽 ' + done + '번째 [' + title.slice(0, 40) + '] ' + res.error;
-            this.errors.push(err);
-            const sec = this.addItem(title, null, res.error, page.label);
-            Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: '', _log: lg, _failed: true, _err: err });
+            if (buf) buf.push({ title, node: null, err: res.error, errText: err, label: page.label, doc: page.doc, key, no, sig: '', id: res.id, lg });
+            else {
+              this.errors.push(err);
+              const sec = this.addItem(title, null, res.error, page.label);
+              Object.assign(sec, { _key: key, _no: no, _pg: page, _sig: '', _id: res.id, _log: lg, _failed: true, _err: err });
+            }
             lg.status = '실패'; lg.reason = res.error;
           }
         }
+      }
+      if (buf) {
+        // 동시 수집 쪽: 실패한 건은 쪽을 다 돈 뒤 이 프레임에서 한 번 더 시도한다(붙이기 전의 모음에서 바꿔 넣음)
+        if (this.open && !st.stopped && !page.cancel) await this.retryBuf(page, st);
+        return done + skipped;
       }
       // 이 쪽에서 실패한 건은 쪽을 다 돈 뒤 한 번 더 시도한다
       if (this.open && !this.state.stopped && this.items.some((x) => x._failed && x._pg === page)) await this.retryFailedOn(page);
@@ -2158,6 +2695,197 @@
         (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : '') + '  [' + this.pageWhy + ']  ' + this.summary());
       // 모두 건너뛴 쪽도 "불러온 쪽"으로 센다(0 이면 마지막 페이지로 판단하므로)
       return done + skipped;
+    },
+    // ─── 동시 수집: 숨은 프레임 W개가 쪽을 나눠 맡고, 결과는 쪽 순서대로 붙인다 ───
+    learnedKeys() { return ['noSpin', 'noTok', 'tokHit', 'tokMiss', 'stableNeed', 'probed', 'closeHow', 'autoMs', 'recentMs']; },
+    newFrame() {
+      const f = document.createElement('iframe');
+      f.setAttribute('data-isv-frame', '1');
+      f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+      f.style.cssText = 'position:fixed;left:-30000px;top:0;width:1400px;height:1000px;border:0;visibility:visible;';
+      this.d.appendChild(f);
+      return f;
+    },
+    // 프레임별 상태: 배운 값은 따로 쓰고, 중지·일시정지는 본 상태를 따른다
+    mkWorkerState() {
+      const me = this;
+      const st = { closeFails: 0 };
+      for (const k of ['stopped', 'paused']) Object.defineProperty(st, k, { enumerable: true, get() { return me.state[k]; }, set(v) { me.state[k] = v; } });
+      return st;
+    },
+    startParallel(W, page1) {
+      this.parallel = true; this.parallelRunning = true; this.pblocked = false; this.p1done = false;
+      this.endLabel = Infinity; this.nextLabel = page1.label + 1; this.nextFlush = page1.label + 1;
+      this.wdone = new Map(); this.wlive = new Map(); this.wstat = new Map(); this.firstRows = new Map();
+      const r1 = findRows(document, this.cfg);
+      if (r1.length) this.firstRows.set(page1.label, textOf(r1[0]));
+      this.sent.textContent = '동시에 ' + W + '쪽씩 불러옵니다. (스크롤 없이 마지막 쪽까지 이어집니다.)';
+      const ps = [];
+      for (let i = 0; i < W; i++) { const f = this.newFrame(); this.wframes.push(f); ps.push(this.worker(f)); }
+      return Promise.all(ps);
+    },
+    async worker(f) {
+      const nx = this.cfg.next;
+      const st = this.mkWorkerState();
+      this.wstates.push(st);
+      let ready = false; // 클릭 방식: 첫 쪽을 열어 두었는지
+      while (this.open && !this.state.stopped) {
+        while (this.state.paused && this.open && !this.state.stopped) await sleep(200);
+        if (!this.open || this.state.stopped) break;
+        const k = this.nextLabel;
+        if (k >= this.endLabel) break;
+        this.nextLabel++;
+        for (const key of this.learnedKeys()) if (st[key] === undefined && this.state[key] !== undefined) st[key] = this.state[key];
+        const page = { doc: null, url: '', num: k, label: k, buf: [], done: false, cancel: false, st, prevSig: '' };
+        this.wlive.set(k, page);
+        this.pstat(k, k + '쪽 불러오는 중');
+        let doc = null, fail = false, url = '';
+        if (nx.mode === 'url') {
+          url = urlForLabel(this.pages[0].url, nx, k);
+          const ok = await this.frameLoad(f, () => { f.src = url; });
+          doc = ok ? this.frameDoc(f) : null;
+          if (!doc) fail = true; else await this.waitRows(doc, 8000);
+        } else {
+          if (!ready || !this.frameDoc(f)) {
+            const ok = await this.frameLoad(f, () => { f.src = this.pages[0].url; });
+            if (!ok || !this.frameDoc(f)) fail = true;
+            else { await this.waitRows(this.frameDoc(f), 8000); ready = true; }
+          }
+          if (!fail) { doc = await this.gotoPage(f, nx, k); if (doc === false) fail = true; }
+        }
+        if (!this.open) return;
+        if (fail) {
+          if (!this.pblocked && !this.state.stopped) { this.pblocked = true; this.blocked(url || null); }
+          this.markEnd(k);
+        } else if (!doc) {
+          this.markEnd(k); // 그 쪽이 없음
+        } else {
+          page.doc = doc; page.url = doc.URL;
+          try { await this.capturePage0(page); }
+          catch (e) { this.errors.push(k + '쪽 오류: ' + (e && e.message)); page.end = true; this.markEnd(k); }
+        }
+        if (!this.open) return;
+        this.wlive.delete(k); this.wstat.delete(k);
+        if (page.doc && !page.end && !page.cancel) { this.wdone.set(k, page); this.flushPages(); }
+        this.renderWProg();
+      }
+    },
+    // 클릭 방식: 프레임을 k 쪽까지 넘긴다. 문서를 돌려줌 / null: 그 쪽이 없음 / false: 프레임을 열 수 없음
+    async gotoPage(f, nx, k) {
+      let stall = 0;
+      for (let i = 0; i < 60 && this.open && !this.state.stopped; i++) {
+        const doc = this.frameDoc(f);
+        if (!doc) return false;
+        const cur = currentPageNumByPager(doc, nx);
+        if (cur === k) return doc;
+        const link = findPagerLink(doc, nx, k);
+        if (!link) return null;
+        const before = (findRows(doc, this.cfg)[0] || {}).innerText || '';
+        let navigated = false, moved = false;
+        const onl = () => { navigated = true; };
+        f.addEventListener('load', onl);
+        fire(link);
+        const t0 = Date.now();
+        while (Date.now() - t0 < 20000) {
+          await sleep(300);
+          const d2 = this.frameDoc(f);
+          if (!d2) continue;
+          const r = findRows(d2, this.cfg);
+          if ((navigated || d2 !== doc) && r.length) { moved = true; break; }
+          if (r.length && (r[0].innerText || '') !== before) { moved = true; break; }
+        }
+        f.removeEventListener('load', onl);
+        if (!moved) return null;
+        const d3 = this.frameDoc(f);
+        if (!d3) return false;
+        if (currentPageNumByPager(d3, nx) <= cur) { if (++stall >= 2) return null; } else stall = 0; // 눌러도 앞으로 안 감
+      }
+      return null;
+    },
+    // 첫 행 글자로 마지막 쪽 판단: 낮은 쪽과 같으면 이 쪽이 끝(사이트가 범위 밖 쪽을 마지막 쪽으로 돌려줌)
+    dupFirst(page, sig) {
+      for (const [l, t] of this.firstRows) {
+        if (t !== sig || l === page.label) continue;
+        if (l < page.label) return true;
+        this.markEnd(l); // 이미 등록된 더 높은 쪽이 끝
+      }
+      this.firstRows.set(page.label, sig);
+      return false;
+    },
+    markEnd(l) {
+      this.endLabel = Math.min(this.endLabel, l);
+      for (const [k, p] of this.wlive) if (k >= this.endLabel) p.cancel = true;
+      for (const k of [...this.wstat.keys()]) if (k >= this.endLabel) this.wstat.delete(k);
+    },
+    pstat(label, t) { this.wstat.set(label, t); this.renderWProg(); },
+    renderWProg() {
+      if (!this.parallel || !this.p1done || !this.open || this.state.stopped || !this.wstat.size) return;
+      const ls = [...this.wstat.entries()].sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      this.setProg((this.state.paused ? '일시정지 중 — ' : '') + '동시에 ' + ls.length + '쪽: ' + ls.join(' · ') +
+        '  (전체 ' + this.count + '건 표시' + (this.errors.length ? ', 실패 ' + this.errors.length : '') + ')' + (this.dnote ? ' · ' + this.dnote : ''));
+    },
+    // 끝난 쪽을 쪽 번호 순서대로 화면에 붙인다(첫 쪽이 끝난 뒤부터)
+    flushPages() {
+      if (!this.p1done) return;
+      let n = 0;
+      while (this.nextFlush < this.endLabel && this.wdone.has(this.nextFlush)) {
+        this.flushPage(this.wdone.get(this.nextFlush));
+        this.wdone.delete(this.nextFlush); this.nextFlush++; n++;
+      }
+      if (n) this.renderWProg();
+    },
+    flushPage(page) {
+      this.pages.push(page);
+      this.addPageMark(page.label);
+      for (const e of page.buf) {
+        this.log.push(e.lg);
+        if (e.skip) { this.skipped++; continue; }
+        if (e.lgOnly) continue;
+        if (e.node) {
+          const sec = this.addItem(e.title, e.node, null, e.label, e.doc);
+          Object.assign(sec, { _key: e.key, _no: e.no, _pg: page, _sig: e.sig, _id: e.id, _src: e.src, _log: e.lg });
+          if (e.no) { this.seenRec[e.no] = Date.now(); saveSeen(this.seenRec); }
+        } else {
+          this.errors.push(e.errText);
+          const sec = this.addItem(e.title, null, e.err, e.label);
+          Object.assign(sec, { _key: e.key, _no: e.no, _pg: page, _sig: '', _id: e.id, _log: e.lg, _failed: true, _err: e.errText });
+        }
+      }
+      page.buf = null; page.flushed = true;
+    },
+    // 동시 수집 쪽에서 실패한 건을 모음 안에서 한 번 더 불러온다
+    async retryBuf(page, st) {
+      const doc = page.doc;
+      for (const e of page.buf) {
+        if (!this.open || st.stopped || page.cancel) break;
+        if (e.node || !e.err) continue;
+        const finder = () => {
+          const rows = findRows(doc, this.cfg);
+          return (e.no && rows.find((r) => incNo(textOf(r)) === e.no)) || rows.find((r) => textOf(r) === e.key) || null;
+        };
+        let res = await this.grabById(e.id, e.key, doc);
+        if (!res) {
+          if (!finder() && !(await seekRow(doc, this.cfg, finder, st))) { e.lg.reason += ' / 다시 시도: 목록에서 행을 찾지 못함'; continue; }
+          try { res = await captureRow(doc, this.cfg, finder, '', this.timeoutMs, st, e.key); }
+          catch (er) { res = { error: '오류: ' + (er && er.message) }; }
+        }
+        if (res.error === '중지됨') break;
+        if (!res.node) { e.lg.reason = res.error + ' / 다시 시도도 실패'; continue; }
+        e.node = res.node; e.err = null; e.sig = res.sig; e.src = res.src;
+        e.lg.status = '불러옴'; e.lg.reason = '다시 불러와 성공';
+      }
+    },
+    finishParallel() {
+      this.parallelRunning = false;
+      this.wstat.clear();
+      if (!this.open) return;
+      const stopped = this.state.stopped;
+      this.ended = true;
+      if (!this.pblocked) this.sent.textContent = stopped ? '중지했습니다.' : '마지막입니다. (전체 ' + this.count + '건)';
+      const lastL = (isFinite(this.endLabel) ? this.endLabel : this.nextLabel) - 1;
+      this.pageWhy = this.pages[0].label + '~' + lastL + '쪽 동시 수집·' + (this.pblocked ? '다음 쪽을 불러올 수 없음' : stopped ? '중지' : '마지막 쪽 확인');
+      this.setProg((stopped ? '중지했습니다. (전체 ' + this.count + '건)' : '전체 ' + this.count + '건 표시' + (this.errors.length ? ' / 실패 ' + this.errors.length + '건' : '')) +
+        (this.skipped ? ' / 이미 본 건 ' + this.skipped + '건 건너뜀' : '') + '  [' + this.pageWhy + ']  ' + this.summary());
     },
     getFrame() {
       if (this.frame) return this.frame;
@@ -2200,7 +2928,7 @@
       return false;
     },
     async loadNext() {
-      if (this.loading || this.refreshing || this.ended || !this.open || this.state.stopped) return;
+      if (this.loading || this.refreshing || this.ended || !this.open || this.state.stopped || this.parallel) return;
       this.loading = true;
       this.sent.textContent = '다음 페이지 불러오는 중…';
       try {
@@ -2288,6 +3016,8 @@
       clearInterval(this.winPoll);
       if (this.vw && this.vw !== window) { try { this.vw.close(); } catch (e) { /* 무시 */ } }
       timerWin = window;
+      for (const f of this.wframes || []) { try { f.remove(); } catch (e) { /* 무시 */ } }
+      this.wframes = [];
       this.d = null; this.frame = null;
       if (IS_TOP) panel.show();
     },
@@ -2334,6 +3064,8 @@
         .pz{display:none;margin-top:8px} .learning.pastemode .pz{display:block}
         .pz textarea.pin{display:block;height:90px;white-space:pre-wrap}
         .pz .pm{color:#6b7280;font-size:12px;margin-top:4px;min-height:16px}
+        .dz{margin-top:10px;border-top:1px solid #e5e7eb;padding-top:8px;color:#374151}
+        .dz textarea.dpin{display:block;height:60px;white-space:pre-wrap;margin-top:6px}
       </style>
       <div class="p">
         <div class="h"><span>인시던트 이어보기 <small style="opacity:.6">v${VERSION}</small></span><button class="cl" title="닫기">✕</button></div>
@@ -2359,7 +3091,15 @@
             <button class="x skip">건너뛰기</button>
             <button class="x cancel">학습 취소</button>
           </div>
+          <div class="dz nr">
+            <b>상세 요청 직접 받기 (선택)</b>
+            <div class="row"><button class="x dlearn">상세 요청 학습(자동)</button></div>
+            <textarea class="dpin" placeholder="F12 → Network → 상세 요청 우클릭 → Copy → Copy as fetch 붙여넣기"></textarea>
+            <div class="row"><button class="x dpaste">붙여넣은 요청으로 학습</button></div>
+            <div class="opt"><label><input type="checkbox" class="ddo" checked> 상세 요청 직접 받기</label> <span class="dst"></span></div>
+          </div>
           <div class="opt">건당 최대 대기 <input type="number" min="2" max="60" class="to" value="6"> 초</div>
+          <div class="opt">동시에 불러올 쪽 수 <input type="number" min="1" max="4" class="wk" value="3"> (1이면 예전처럼 한 쪽씩)</div>
           <div class="opt"><label><input type="checkbox" class="vwin" checked> 뷰어를 새 창으로 열기</label></div>
           <div class="opt"><label><input type="checkbox" class="sk"> 본 건 건너뛰기(REQ 번호 기준)</label> <button class="x sclr">본 건 기록 지우기</button></div>
           <textarea class="dg" readonly></textarea>
@@ -2423,8 +3163,10 @@
       $('.skip').onclick = () => broadcast({ cmd: 'learn-action', action: 'skip' });
       $('.cancel').onclick = () => broadcast({ cmd: 'learn-action', action: 'cancel' });
       const to = $('.to');
+      const wk = $('.wk');
       loadStore().then((s) => {
         to.value = Number(s.opts.timeoutSec) || 6;
+        wk.value = s.opts.workers === undefined || isNaN(parseInt(s.opts.workers, 10)) ? 3 : s.opts.workers;
         sk.checked = s.opts.skipSeen === true;
         $('.vwin').checked = s.opts.viewWin !== false;
         if (s.opts.panelPos) this.place(s.opts.panelPos.right, s.opts.panelPos.bottom);
@@ -2432,10 +3174,21 @@
         if (r) r.checked = true;
       });
       const sk = $('.sk');
+      // 상세 요청 직접 받기: 목록이 있는 프레임이 처리한다(없으면 잠시 뒤 안내)
+      const dwatch = () => { clearTimeout(this.dT); this.dT = setTimeout(() => this.setStatus('목록이 있는 화면에서 학습한 설정을 찾지 못했습니다. 먼저 [학습]을 하세요.'), 2500); };
+      $('.dlearn').onclick = () => { this.setStatus('상세 요청 학습을 시작합니다…'); dwatch(); broadcast({ cmd: 'direct-learn' }); };
+      $('.dpaste').onclick = () => {
+        const v = $('.dpin').value.trim();
+        if (!v) { this.setStatus('붙여넣은 내용이 없습니다.'); return; }
+        this.setStatus('붙여넣은 요청으로 학습을 시작합니다…'); dwatch(); broadcast({ cmd: 'direct-paste', text: v });
+      };
+      $('.ddo').onchange = () => broadcast({ cmd: 'set-opts', opts: { direct: $('.ddo').checked } });
+      this.refreshDirect();
       $('.vwin').onchange = () => broadcast({ cmd: 'set-opts', opts: { viewWin: $('.vwin').checked } });
       sk.onchange = () => broadcast({ cmd: 'set-opts', opts: { skipSeen: sk.checked } });
       $('.sclr').onclick = () => { if (confirm('본 건 기록을 모두 지울까요? 다음 이어보기에서 모든 건을 다시 불러옵니다.')) broadcast({ cmd: 'clear-seen' }); };
       to.onchange = () => broadcast({ cmd: 'set-opts', opts: { timeoutSec: Math.max(2, Math.min(60, Number(to.value) || 6)) } });
+      wk.onchange = () => { const n = parseInt(wk.value, 10); broadcast({ cmd: 'set-opts', opts: { workers: Math.max(1, Math.min(4, isNaN(n) ? 3 : n)) } }); };
       (document.body || document.documentElement).appendChild(host);
       this.host = host;
     },
@@ -2443,7 +3196,15 @@
       try { if (this.preWin && !this.preWin.closed && (!viewer.vw || viewer.vw !== this.preWin || !viewer.open)) this.preWin.close(); } catch (e) { /* 무시 */ }
       this.preWin = null;
     },
-    setStatus(t) { if (!this.host) this.build(); this.stEl.textContent = t; },
+    setStatus(t) { if (!this.host) this.build(); clearTimeout(this.dT); this.stEl.textContent = t; },
+    // 배운 상세 요청이 있는지, 직접 받기 사용 여부를 패널에 맞춘다
+    refreshDirect() {
+      if (!this.root) return;
+      loadStore().then((s) => {
+        this.root.querySelector('.ddo').checked = s.opts.direct !== false;
+        this.root.querySelector('.dst').textContent = Object.values(s.paths).some((c) => c.direct) ? '(배운 요청 있음)' : '(배운 요청 없음)';
+      });
+    },
     setLearning(on) { if (!this.host) this.build(); this.box.classList.toggle('learning', !!on); },
     pasteOk(t) { if (!this.host) this.build(); clearTimeout(this.pasteT); this.pm.textContent = t; this.pin.value = ''; },
     addDiag(t) { if (!this.host) this.build(); this.dg.style.display = 'block'; this.dg.value += (this.dg.value ? '\n\n' : '') + t; },
