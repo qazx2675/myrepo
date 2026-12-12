@@ -1,0 +1,92 @@
+package main
+
+import (
+	"io"
+	"strings"
+)
+
+// Item is one entry of dir.conf.
+type Item struct {
+	Section []string // section path split on "/"; items before the first section: ["기타"]
+	Name    string   // display name; path items have ~ expanded to $HOME
+	Desc    string   // text after the first "|", trimmed (empty if none)
+	More    []string // continuation description lines, in order
+	IsPath  bool
+	Num     int // 1-based global path number; 0 for plain items
+	Line    int // 1-based source line
+}
+
+// DescLines returns the description lines as the old mn shows them:
+// Desc first (when not empty), then every continuation line.
+func (it Item) DescLines() []string {
+	var out []string
+	if it.Desc != "" {
+		out = append(out, it.Desc)
+	}
+	return append(out, it.More...)
+}
+
+// SectionString returns the section path joined with "/".
+func (it Item) SectionString() string { return strings.Join(it.Section, "/") }
+
+// Conf is a parsed dir.conf.
+type Conf struct {
+	Path  string
+	Items []Item
+}
+
+// PathCount returns the number of path items.
+func (c *Conf) PathCount() int {
+	n := 0
+	for i := range c.Items {
+		if c.Items[i].IsPath {
+			n++
+		}
+	}
+	return n
+}
+
+// PathItem returns the index into Items of path item number n (1-based), or -1.
+func (c *Conf) PathItem(n int) int {
+	if n < 1 {
+		return -1
+	}
+	for i := range c.Items {
+		if c.Items[i].IsPath && c.Items[i].Num == n {
+			return i
+		}
+	}
+	return -1
+}
+
+// Task is one recommended task of a tool.
+type Task struct {
+	Q    string
+	A    []string
+	D    []string
+	Line int
+}
+
+// Tool is one [section] of recommend.conf.
+type Tool struct {
+	Name  string
+	Tasks []Task
+	Item  int // index into Conf.Items, -1 if no link
+}
+
+// Rec is a parsed recommend.conf.
+type Rec struct {
+	Path     string
+	Found    bool
+	Tools    []Tool
+	Warnings []string // "recommend.conf:12: ..."
+}
+
+// App is what the list mode and the TUI work on.
+type App struct {
+	Conf    *Conf
+	Rec     *Rec
+	CdFile  string
+	NoMouse bool
+	Out     io.Writer
+}
