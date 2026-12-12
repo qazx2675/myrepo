@@ -1,0 +1,32 @@
+# toolhub CI — 다른 프로젝트처럼 프로젝트 폴더 안에 둡니다 (.claude/HPC/toolhub/.github/workflows/ci.yml).
+# 외부 모듈이 없으므로 vendor/ 와 -mod=vendor 를 쓰지 않습니다.
+
+name: toolhub CI (Standalone)
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  toolhub:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .claude/HPC/toolhub
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.20'
+
+      - name: Go build
+        run: go build ./...
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
