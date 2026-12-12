@@ -10,18 +10,11 @@ import (
 
 // ---- 공유 타입 ----
 
-type LogMatch struct {
-	Line   int
-	Text   string
-	Groups []string
-	Score  int
-}
-
 type CtxLine struct {
 	Line    int
 	Text    string
 	Problem bool
-	Groups  []string
+	Tag     string
 }
 
 type RebootWindow struct {
@@ -34,7 +27,7 @@ type RebootWindow struct {
 
 type DateResult struct {
 	Present   bool
-	Criticals []IncidentCluster
+	Criticals []TagIncident
 }
 
 type SarRange struct {
@@ -58,14 +51,23 @@ type SarResult struct {
 	Days int
 }
 
+type InstallFileTamper struct {
+	Path   string
+	Reason string
+}
+
+type OSInstallInfo struct {
+	Date     string
+	Warnings []InstallFileTamper
+}
+
 type HostReport struct {
 	Host                string
 	Err                 error
 	OSRelease           string
-	OSInstallDate       string
-	OSInstallSource     string
-	Criticals           []IncidentCluster
-	ProblemsDmesg       []LogMatch
+	OSInstall           OSInstallInfo
+	Criticals           []TagIncident
+	UnlinkedDmesg       []DmesgIncident
 	HWCrossConfirmed    bool
 	FilteredCount       int
 	BelowThresholdCount int
@@ -132,30 +134,129 @@ func padRight(s string, width int) string {
 	return s + strings.Repeat(" ", width-w)
 }
 
-func maxClusterScore(r *HostReport) int {
+func maxConfidence(r *HostReport) int {
 	best := 0
 	for _, c := range r.Criticals {
-		if c.Score > best {
-			best = c.Score
+		if c.Confidence > best {
+			best = c.Confidence
 		}
 	}
-	for _, d := range r.ProblemsDmesg {
-		if d.Score > best {
-			best = d.Score
+	for _, d := range r.UnlinkedDmesg {
+		if d.Confidence > best {
+			best = d.Confidence
 		}
 	}
 	return best
 }
 
 func isHostCritical(r *HostReport) bool {
-	return r != nil && r.Err == nil && (len(r.Criticals) > 0 || len(r.ProblemsDmesg) > 0)
+	return r != nil && r.Err == nil && (len(r.Criticals) > 0 || len(r.UnlinkedDmesg) > 0)
 }
 
-func countCriticalByGroup(cs []IncidentCluster) map[string]int {
+func uniqueTags(r *HostReport) []string {
+	seen := map[string]bool{}
+	var tags []string
+	for _, c := range r.Criticals {
+		if c.Tag != "" && !seen[c.Tag] {
+			seen[c.Tag] = true
+			tags = append(tags, c.Tag)
+		}
+	}
+	for _, d := range r.UnlinkedDmesg {
+		if d.Tag != "" && !seen[d.Tag] {
+			seen[d.Tag] = true
+			tags = append(tags, d.Tag)
+		}
+	}
+	return tags
+}
+
+func formatSummaryTags(r *HostReport) string {
+	tags := uniqueTags(r)
+	if len(tags) == 0 {
+		return "-"
+	}
+	if len(tags) == 1 {
+		return "[" + tags[0] + "]"
+	}
+	if len(tags) == 2 {
+		return "[" + tags[0] + "] [" + tags[1] + "]"
+	}
+	return fmt.Sprintf("[%s] [%s] 외 %d", tags[0], tags[1], len(tags)-2)
+}
+
+func shortTime(t string) string {
+	// "09:00:01" -> "09:00" (AM/PM 포함 시 유지)
+	if strings.Contains(t, " ") {
+		return t
+	}
+	parts := strings.Split(t, ":")
+	if len(parts) >= 2 {
+		return parts[0] + ":" + parts[1]
+	}
+	return t
+}
+
+func shortDate(d string) string {
+	if len(d) >= 10 && d[4] == '-' && d[7] == '-' {
+		return d[5:10]
+	}
+	return d
+}
+
+func formatRangeCompact(kind string, rg SarRange) string {
+	sd := shortDate(rg.Date)
+	st := shortTime(rg.Start)
+	en := shortTime(rg.End)
+	if st == en {
+		return fmt.Sprintf("%s %s %s", kind, sd, st)
+	}
+	return fmt.Sprintf("%s %s %s~%s", kind, sd, st, en)
+}
+
+func formatLatestHighUsage(sar *SarResult) string {
+	if sar == nil || sar.Days == 0 {
+		return "-"
+	}
+	total := len(sar.CPU.Ranges) + len(sar.Mem.Ranges)
+	if total == 0 {
+		return "-"
+	}
+	var bestKind string
+	var bestRange SarRange
+	hasBest := false
+
+	if len(sar.CPU.Ranges) > 0 {
+		bestKind = "CPU"
+		bestRange = sar.CPU.Ranges[len(sar.CPU.Ranges)-1]
+		hasBest = true
+	}
+	if len(sar.Mem.Ranges) > 0 {
+		lastMem := sar.Mem.Ranges[len(sar.Mem.Ranges)-1]
+		if !hasBest || lastMem.Date > bestRange.Date || (lastMem.Date == bestRange.Date && lastMem.End > bestRange.End) {
+			bestKind = "MEM"
+			bestRange = lastMem
+		}
+	}
+	s := formatRangeCompact(bestKind, bestRange)
+	if total > 1 {
+		s += fmt.Sprintf(" 외 %d", total-1)
+	}
+	return s
+}
+
+func countCriticalByGroup(cs []TagIncident, ds []DmesgIncident) map[string]int {
 	m := map[string]int{}
 	for _, c := range cs {
-		if c.PrimaryGroup != "" {
-			m[c.PrimaryGroup]++
+		if c.Group != "" {
+			m[c.Group]++
+		} else {
+			m["uncategorized"]++
+		}
+	}
+	for _, d := range ds {
+		if d.Group != "" {
+			m[d.Group]++
 		} else {
 			m["uncategorized"]++
 		}
@@ -172,7 +273,7 @@ func sortedKeys(m map[string]int) []string {
 	return keys
 }
 
-// RenderReport은 상단 요약 표와 하단 호스트별 상세 리포트를 생성한다.
+// RenderReport은 상단 요약 표, 90%+ 고부하 시점 요약, 하단 호스트별 상세 리포트를 생성한다.
 func RenderReport(reports []*HostReport, opt Options) string {
 	clr := opt.useColor
 	var b strings.Builder
@@ -180,10 +281,6 @@ func RenderReport(reports []*HostReport, opt Options) string {
 	title := "================ RHEL/Rocky 크리티컬 장애·사용량 점검 리포트 ================"
 	b.WriteString(colorize(clr, ansiCyanBold, title) + "\n")
 
-	minScore := opt.MinScore
-	if minScore <= 0 {
-		minScore = 100
-	}
 	logRange := "현재 messages"
 	if opt.AllLogs {
 		logRange = "현재 + 보관 로테이션 전체"
@@ -195,8 +292,8 @@ func RenderReport(reports []*HostReport, opt Options) string {
 		rbDesc = fmt.Sprintf("전체 (전후 %d줄)", opt.RebootDepth)
 	}
 
-	fmt.Fprintf(&b, "대상 호스트: %d대  |  판정 기준: 가중치 %d점 이상(크리티컬 전용)  |  로그 범위: %s\n",
-		len(reports), minScore, logRange)
+	fmt.Fprintf(&b, "대상 호스트: %d대  |  판정 기준: 크리티컬 전용(경고성 제외·내부 가중치 검증)  |  로그 범위: %s\n",
+		len(reports), logRange)
 	if !opt.NoSar {
 		fmt.Fprintf(&b, "재부팅: %s  |  sar 범위: %s ~ %s (임계값 %.0f%%)\n",
 			rbDesc, opt.FromT.Format("2006-01-02"), opt.ToT.Format("2006-01-02"), opt.Threshold)
@@ -207,28 +304,47 @@ func RenderReport(reports []*HostReport, opt Options) string {
 		fmt.Fprintf(&b, "특정일 지정 검사: %s\n", opt.DateT.Format("2006-01-02"))
 	}
 
-	var critCnt, okCnt, errCnt int
+	var critCnt, okCnt, errCnt, tamperCnt int
 	for _, r := range reports {
 		if r == nil {
 			continue
 		}
 		if r.Err != nil {
 			errCnt++
-		} else if isHostCritical(r) {
-			critCnt++
 		} else {
-			okCnt++
+			if len(r.OSInstall.Warnings) > 0 {
+				tamperCnt++
+			}
+			if isHostCritical(r) {
+				critCnt++
+			} else {
+				okCnt++
+			}
 		}
 	}
 
-	fmt.Fprintf(&b, "\n[전체 요약] %s  |  %s  |  %s\n\n",
+	summaryLine := fmt.Sprintf("\n[전체 요약] %s  |  %s  |  %s",
 		colorize(clr, ansiRedBold, fmt.Sprintf("CRITICAL %d대", critCnt)),
 		colorize(clr, ansiGreenBold, fmt.Sprintf("OK %d대", okCnt)),
 		colorize(clr, ansiYellowBold, fmt.Sprintf("접속실패 %d대", errCnt)),
 	)
+	if tamperCnt > 0 {
+		summaryLine += "  |  " + colorize(clr, ansiYellowBold, fmt.Sprintf("설치파일 수정의심 %d대(경고)", tamperCnt))
+	}
+	b.WriteString(summaryLine + "\n\n")
 
 	b.WriteString(renderSummaryTable(reports, opt, clr))
-	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 76)) + "\n")
+
+	if !opt.NoSar {
+		b.WriteString(renderHighUsageSummary(reports, opt, clr))
+	}
+
+	if critCnt > 0 {
+		b.WriteString("\n" + colorize(clr, ansiYellowBold,
+			"※ 안내: 표시된 조치 힌트는 로그 패턴 기반 추정으로 오진/환경 차이가 있을 수 있으므로, 반드시 추가 확인 과정을 거쳐 조치하세요.") + "\n")
+	}
+
+	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 86)) + "\n")
 
 	for _, r := range reports {
 		if r == nil {
@@ -240,7 +356,8 @@ func RenderReport(reports []*HostReport, opt Options) string {
 }
 
 func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
-	headers := []string{"호스트", "상태", "OS설치일", "크리티컬", "최고점수", "HW교차", "재부팅", "CPU(평균/피크)", "MEM(평균/피크)"}
+	thLabel := fmt.Sprintf("%.0f%%+ 최신시점", opt.Threshold)
+	headers := []string{"호스트", "상태", "OS설치일", "크리티컬", "최고의심률", "주요태그", "HW연관", "재부팅", "CPU(평균/피크)", "MEM(평균/피크)", thLabel}
 	rows := make([][]string, 0, len(reports))
 
 	for _, r := range reports {
@@ -255,30 +372,34 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 		}
 
 		installDt := "-"
-		if r.OSInstallDate != "" {
-			installDt = r.OSInstallDate
+		if r.Err == nil && r.OSInstall.Date != "" {
+			if len(r.OSInstall.Warnings) > 0 {
+				installDt = colorize(clr, ansiYellowBold, r.OSInstall.Date+"(!)")
+			} else {
+				installDt = r.OSInstall.Date
+			}
 		}
 
 		critStr := "-"
-		scoreStr := "-"
+		confStr := "-"
+		tagStr := "-"
 		hwStr := "-"
 		rbStr := "-"
 		cpuStr := "-"
 		memStr := "-"
+		highStr := "-"
 
 		if r.Err == nil {
-			nCrit := len(r.Criticals)
-			if nCrit == 0 && len(r.ProblemsDmesg) > 0 {
-				nCrit = len(r.ProblemsDmesg)
-			}
+			nCrit := len(r.Criticals) + len(r.UnlinkedDmesg)
 			if nCrit > 0 {
 				critStr = colorize(clr, ansiRedBold, fmt.Sprintf("%d건", nCrit))
 			} else {
 				critStr = "0건"
 			}
-			if ms := maxClusterScore(r); ms > 0 {
-				scoreStr = fmt.Sprintf("%d점", ms)
+			if mc := maxConfidence(r); mc > 0 {
+				confStr = colorize(clr, ansiRedBold, fmt.Sprintf("%d%%", mc))
 			}
+			tagStr = formatSummaryTags(r)
 			if r.HWCrossConfirmed {
 				hwStr = colorize(clr, ansiMagentaBold, "O")
 			}
@@ -299,6 +420,9 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 					}
 					memStr = s
 				}
+				if hs := formatLatestHighUsage(r.Sar); hs != "-" {
+					highStr = colorize(clr, ansiYellowBold, hs)
+				}
 			}
 		}
 
@@ -307,11 +431,13 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 			status,
 			installDt,
 			critStr,
-			scoreStr,
+			confStr,
+			tagStr,
 			hwStr,
 			rbStr,
 			cpuStr,
 			memStr,
+			highStr,
 		})
 	}
 
@@ -338,14 +464,12 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 		b.WriteByte('\n')
 	}
 
-	// 헤더
 	hdrCols := make([]string, len(headers))
 	for i, h := range headers {
 		hdrCols[i] = colorize(clr, ansiBold, h)
 	}
 	writeRow(hdrCols)
 
-	// 구분선
 	totalW := 0
 	for i, w := range widths {
 		totalW += w
@@ -357,6 +481,56 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 
 	for _, row := range rows {
 		writeRow(row)
+	}
+	return b.String()
+}
+
+func formatRangesInline(ranges []SarRange) string {
+	var parts []string
+	for i, rg := range ranges {
+		if i >= 10 {
+			parts = append(parts, fmt.Sprintf("... 외 %d건", len(ranges)-10))
+			break
+		}
+		if rg.Start == rg.End {
+			parts = append(parts, fmt.Sprintf("%s %s (%.1f%%)", rg.Date, rg.Start, rg.Peak))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s %s~%s (피크 %.1f%%)", rg.Date, rg.Start, rg.End, rg.Peak))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func renderHighUsageSummary(reports []*HostReport, opt Options, clr bool) string {
+	var items []string
+	for _, r := range reports {
+		if r == nil || r.Err != nil || r.Sar == nil || r.Sar.Days == 0 {
+			continue
+		}
+		if len(r.Sar.CPU.Ranges) == 0 && len(r.Sar.Mem.Ranges) == 0 {
+			continue
+		}
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "  - %s:\n", colorize(clr, ansiCyanBold, r.Host))
+		if len(r.Sar.CPU.Ranges) > 0 {
+			fmt.Fprintf(&sb, "      %s %s\n",
+				colorize(clr, ansiRedBold, fmt.Sprintf("CPU %.0f%%+:", opt.Threshold)),
+				formatRangesInline(r.Sar.CPU.Ranges))
+		}
+		if len(r.Sar.Mem.Ranges) > 0 {
+			fmt.Fprintf(&sb, "      %s %s\n",
+				colorize(clr, ansiRedBold, fmt.Sprintf("MEM %.0f%%+:", opt.Threshold)),
+				formatRangesInline(r.Sar.Mem.Ranges))
+		}
+		items = append(items, sb.String())
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n" + colorize(clr, ansiYellowBold, fmt.Sprintf("[%.0f%%+ 고부하 발생 시점 요약]", opt.Threshold)) + "\n")
+	for _, it := range items {
+		b.WriteString(it)
 	}
 	return b.String()
 }
@@ -377,82 +551,144 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 		return b.String()
 	}
 
-	// OS 정보 및 설치일
+	// OS 정보 및 설치일 (출처 경로는 출력하지 않음)
 	installDisp := "확인 불가"
-	if r.OSInstallDate != "" {
-		if r.OSInstallSource != "" {
-			installDisp = fmt.Sprintf("%s (%s)", r.OSInstallDate, r.OSInstallSource)
-		} else {
-			installDisp = r.OSInstallDate
-		}
+	if r.OSInstall.Date != "" {
+		installDisp = r.OSInstall.Date
 	}
 	osDisp := r.OSRelease
 	if osDisp == "" {
 		osDisp = "RHEL/Rocky"
 	}
-	fmt.Fprintf(&b, "  OS 정보   : %s  |  OS 설치일: %s\n", osDisp, colorize(clr, ansiBold, installDisp))
+	if len(r.OSInstall.Warnings) > 0 {
+		installDisp = colorize(clr, ansiYellowBold, installDisp+" (수정 의심)")
+	} else {
+		installDisp = colorize(clr, ansiBold, installDisp)
+	}
+	fmt.Fprintf(&b, "  OS 정보   : %s  |  OS 설치일: %s\n", osDisp, installDisp)
+
+	if len(r.OSInstall.Warnings) > 0 {
+		b.WriteString("  " + colorize(clr, ansiYellowBold, "[경고] OS 설치일 참조 파일 수정 의심 (크리티컬 아님)") + "\n")
+		for _, w := range r.OSInstall.Warnings {
+			fmt.Fprintf(&b, "    - %s : %s\n",
+				colorize(clr, ansiYellowBold, w.Path),
+				colorize(clr, ansiYellowBold, w.Reason))
+		}
+	}
 
 	// 크리티컬 장애
 	filterNote := fmt.Sprintf("경고/오탐 제외 %d건, 임계미달 %d건", r.FilteredCount, r.BelowThresholdCount)
-	if len(r.Criticals) == 0 && len(r.ProblemsDmesg) == 0 {
+	totalCritCount := len(r.Criticals) + len(r.UnlinkedDmesg)
+	if totalCritCount == 0 {
 		fmt.Fprintf(&b, "  크리티컬  : %s %s\n",
 			colorize(clr, ansiGreenBold, "없음"),
 			colorize(clr, ansiDim, "("+filterNote+")"))
 	} else {
-		cnt := countCriticalByGroup(r.Criticals)
+		cnt := countCriticalByGroup(r.Criticals, r.UnlinkedDmesg)
 		var grpParts []string
 		for _, g := range sortedKeys(cnt) {
 			grpParts = append(grpParts, fmt.Sprintf("%s %d건", groupLabel(g), cnt[g]))
 		}
-		summary := strings.Join(grpParts, ", ")
-		if summary == "" {
-			summary = "dmesg 단독 검출"
-		}
 		fmt.Fprintf(&b, "  크리티컬  : %s (%s)  %s\n",
-			colorize(clr, ansiRedBold, fmt.Sprintf("%d건 확정", len(r.Criticals))),
-			summary,
+			colorize(clr, ansiRedBold, fmt.Sprintf("%d건 확정", totalCritCount)),
+			strings.Join(grpParts, ", "),
 			colorize(clr, ansiDim, "| "+filterNote))
 
 		if r.HWCrossConfirmed {
-			b.WriteString("    * " + colorize(clr, ansiMagentaBold, "하드웨어 장애 교차확인 O") + " (messages·dmesg 양쪽 확인)\n")
-		} else if len(r.ProblemsDmesg) > 0 && len(r.Criticals) == 0 {
-			b.WriteString("    * " + colorize(clr, ansiMagentaBold, "dmesg 치명 하드웨어 장애") + " (messages 미기록)\n")
+			b.WriteString("    * " + colorize(clr, ansiMagentaBold, "dmesg 연관 장애 매칭됨") + " (각 항목 아래 ↳ 표시 참조)\n")
 		}
 
-		maxClusters := 15
+		maxItems := 20
 		for i, c := range r.Criticals {
-			if i >= maxClusters {
-				fmt.Fprintf(&b, "    ... 외 %d개 클러스터 생략\n", len(r.Criticals)-maxClusters)
+			if i >= maxItems {
+				fmt.Fprintf(&b, "    ... 외 %d건 생략\n", len(r.Criticals)-maxItems)
 				break
 			}
-			var factorLabels []string
-			for _, f := range c.Factors {
-				factorLabels = append(factorLabels, f.Label)
+			evText := strings.Join(c.Evidence, ", ")
+			countNote := ""
+			if c.TotalCount >= 3 {
+				if c.FirstTime != "" && c.LastTime != "" && c.FirstTime != c.LastTime {
+					countNote = fmt.Sprintf(" (총 %d건, %s ~ %s)", c.TotalCount, c.FirstTime, c.LastTime)
+				} else {
+					countNote = fmt.Sprintf(" (총 %d건)", c.TotalCount)
+				}
 			}
-			fmt.Fprintf(&b, "    %s %s %s — %s\n",
+			fmt.Fprintf(&b, "    %s %s %s — %s%s\n",
 				colorize(clr, ansiRedBold, fmt.Sprintf("[#%d]", i+1)),
-				colorize(clr, ansiYellowBold, "["+groupLabel(c.PrimaryGroup)+"]"),
-				colorize(clr, ansiBold, fmt.Sprintf("점수 %d", c.Score)),
-				strings.Join(factorLabels, " + "),
+				colorize(clr, ansiYellowBold, "["+c.Tag+"]"),
+				colorize(clr, ansiBold, fmt.Sprintf("의심 %d%%", c.Confidence)),
+				evText,
+				countNote,
 			)
+
 			baseFile := filepath.Base(c.File)
 			if baseFile == "" || baseFile == "." {
 				baseFile = "messages"
 			}
-			maxLines := 4
-			for li, ln := range c.Lines {
-				if li >= maxLines {
-					fmt.Fprintf(&b, "      %s\n", colorize(clr, ansiDim, fmt.Sprintf("... 클러스터 내 외 %d줄", len(c.Lines)-maxLines)))
-					break
+			// 동일 태그 폭주(>=4건) 시 최초·최근 대표 로그만 압축 출력
+			if len(c.Lines) <= 3 {
+				for _, ln := range c.Lines {
+					fmt.Fprintf(&b, "      %s %s\n",
+						colorize(clr, ansiDim, fmt.Sprintf("[%s:%d]", baseFile, ln.Line)),
+						strings.TrimSpace(ln.Text))
 				}
+			} else {
+				first := c.Lines[0]
+				last := c.Lines[len(c.Lines)-1]
 				fmt.Fprintf(&b, "      %s %s\n",
-					colorize(clr, ansiDim, fmt.Sprintf("[%s:%d]", baseFile, ln.Line)),
-					strings.TrimSpace(ln.Text))
+					colorize(clr, ansiDim, fmt.Sprintf("[%s:%d]", baseFile, first.Line)),
+					strings.TrimSpace(first.Text))
+				fmt.Fprintf(&b, "      %s %s\n",
+					colorize(clr, ansiDim, fmt.Sprintf("[%s:%d]", baseFile, last.Line)),
+					strings.TrimSpace(last.Text))
+				fmt.Fprintf(&b, "      %s\n",
+					colorize(clr, ansiDim, fmt.Sprintf("... (동일 태그 총 %d건 중 최초·최근 로그만 요약 표시)", c.TotalCount)))
+			}
+
+			// 인라인 dmesg 연관 로그 출력
+			for _, dl := range c.LinkedDmesg {
+				fmt.Fprintf(&b, "      %s %s\n",
+					colorize(clr, ansiMagentaBold, fmt.Sprintf("↳ [dmesg 연관: %s]", dl.Reason)),
+					strings.TrimSpace(dl.Text))
+			}
+
+			// 1줄 조치 힌트 (+ 확인 안내)
+			if c.Hint != "" {
+				fmt.Fprintf(&b, "      %s %s\n",
+					colorize(clr, ansiCyanBold, "힌트(참고용·추가확인 필수):"),
+					c.Hint)
 			}
 		}
 
-		if len(r.ProblemsDmesg) > 0 {
-			b.WriteString(renderDmesgMatches("    dmesg 치명 이상", r.ProblemsDmesg, 10, clr))
+		// messages와 연결되지 않은 dmesg 단독 치명 로그
+		if len(r.UnlinkedDmesg) > 0 {
+			b.WriteString("    " + colorize(clr, ansiMagentaBold, "[dmesg 단독 검출 (messages 미기록)]") + "\n")
+			for i, d := range r.UnlinkedDmesg {
+				cntNote := ""
+				if d.TotalCount > 1 {
+					cntNote = fmt.Sprintf(" (총 %d건)", d.TotalCount)
+				}
+				fmt.Fprintf(&b, "    %s %s %s%s\n",
+					colorize(clr, ansiRedBold, fmt.Sprintf("[#D%d]", i+1)),
+					colorize(clr, ansiYellowBold, "["+d.Tag+"]"),
+					colorize(clr, ansiBold, fmt.Sprintf("의심 %d%%", d.Confidence)),
+					cntNote,
+				)
+				if len(d.Lines) <= 3 {
+					for _, ln := range d.Lines {
+						fmt.Fprintf(&b, "      %s\n", strings.TrimSpace(ln))
+					}
+				} else {
+					fmt.Fprintf(&b, "      %s\n", strings.TrimSpace(d.Lines[0]))
+					fmt.Fprintf(&b, "      %s\n", strings.TrimSpace(d.Lines[len(d.Lines)-1]))
+					fmt.Fprintf(&b, "      %s\n", colorize(clr, ansiDim, fmt.Sprintf("... (총 %d건 중 최초·최근 로그만 요약 표시)", d.TotalCount)))
+				}
+				if d.Hint != "" {
+					fmt.Fprintf(&b, "      %s %s\n",
+						colorize(clr, ansiCyanBold, "힌트(참고용·추가확인 필수):"),
+						d.Hint)
+				}
+			}
 		}
 	}
 
@@ -486,7 +722,7 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 						fmt.Fprintf(&b, "        ... 외 %d건\n", len(probs)-10)
 						break
 					}
-					fmt.Fprintf(&b, "        [%d] %s\n", c.Line, strings.TrimSpace(c.Text))
+					fmt.Fprintf(&b, "        [%d][%s] %s\n", c.Line, c.Tag, strings.TrimSpace(c.Text))
 				}
 			}
 		}
@@ -507,7 +743,7 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 					break
 				}
 				if len(c.Lines) > 0 {
-					fmt.Fprintf(&b, "      [점수 %d] %s\n", c.Score, strings.TrimSpace(c.Lines[0].Text))
+					fmt.Fprintf(&b, "      [%s] 의심 %d%% — %s\n", c.Tag, c.Confidence, strings.TrimSpace(c.Lines[0].Text))
 				}
 			}
 		}
@@ -529,22 +765,6 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 		}
 	}
 
-	return b.String()
-}
-
-func renderDmesgMatches(title string, ms []LogMatch, limit int, clr bool) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s:\n", colorize(clr, ansiMagentaBold, title))
-	start := 0
-	if len(ms) > limit {
-		start = len(ms) - limit
-	}
-	for _, m := range ms[start:] {
-		fmt.Fprintf(&b, "      %s\n", strings.TrimSpace(m.Text))
-	}
-	if start > 0 {
-		fmt.Fprintf(&b, "      (총 %d건 중 최근 %d건 표시)\n", len(ms), limit)
-	}
 	return b.String()
 }
 

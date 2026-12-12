@@ -2,10 +2,12 @@ package main
 
 import (
 	"compress/gzip"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // bash -c 러너로 로컬 fixture(일반 + .gz 로테이션 + OS설치일 + 재부팅 클러스터링)를 검증한다.
@@ -73,13 +75,13 @@ Dec 11 10:05:00 host sshd[999]: Accepted password for root
 	r := reports[0]
 
 	// OS 설치일 확인
-	if r.OSInstallDate == "" || r.OSInstallSource != instFile {
-		t.Errorf("OSInstallDate=%q Source=%q, want non-empty and %q", r.OSInstallDate, r.OSInstallSource, instFile)
+	if r.OSInstall.Date == "" {
+		t.Errorf("OSInstall.Date is empty")
 	}
 
 	// .gz 로테이션(XFS) + 현재 messages 크리티컬(MCE/EXT4/OOM) 검출 확인
-	if len(r.Criticals) < 2 {
-		t.Errorf("Criticals=%d, want >=2; got %+v", len(r.Criticals), r.Criticals)
+	if len(r.Criticals) < 3 {
+		t.Errorf("Criticals=%d, want >=3; got %+v", len(r.Criticals), r.Criticals)
 	}
 	if r.FilteredCount == 0 {
 		t.Error("expected debug line to be counted in FilteredCount")
@@ -110,13 +112,43 @@ Dec 11 10:05:00 host sshd[999]: Accepted password for root
 	}
 }
 
+func TestAnalyzeOSInstallTamperDetection(t *testing.T) {
+	baseTS := time.Date(2025, 6, 22, 10, 0, 0, 0, time.Local).Unix()
+	tamperedTS := time.Date(2026, 12, 1, 15, 0, 0, 0, time.Local).Unix()
+
+	// 1. 정상 케이스: anaconda.log와 basesystem 일치 (경고 0건)
+	clean := analyzeOSInstall([]string{
+		fmt.Sprintf("FILE|/var/log/anaconda/anaconda.log|%d|%d|%d", baseTS+120, baseTS+120, baseTS+120),
+		fmt.Sprintf("RPM|basesystem|%d", baseTS),
+	})
+	if clean.Date != "2025-06-22" {
+		t.Errorf("clean Date=%q, want 2025-06-22", clean.Date)
+	}
+	if len(clean.Warnings) != 0 {
+		t.Errorf("expected 0 warnings for clean install files, got %+v", clean.Warnings)
+	}
+
+	// 2. 변조 의심 케이스: /root/anaconda-ks.cfg 날짜가 임의 수정되고 ctime도 변경됨
+	tampered := analyzeOSInstall([]string{
+		fmt.Sprintf("FILE|/var/log/anaconda/anaconda.log|%d|%d|%d", baseTS+60, baseTS+60, baseTS+60),
+		fmt.Sprintf("FILE|/root/anaconda-ks.cfg|%d|%d|%d", tamperedTS, tamperedTS+7200, baseTS+60),
+		fmt.Sprintf("RPM|basesystem|%d", baseTS),
+	})
+	if tampered.Date != "2025-06-22" {
+		t.Errorf("tampered baseline Date=%q, want 2025-06-22", tampered.Date)
+	}
+	if len(tampered.Warnings) != 1 || tampered.Warnings[0].Path != "/root/anaconda-ks.cfg" {
+		t.Fatalf("expected warning on /root/anaconda-ks.cfg, got %+v", tampered.Warnings)
+	}
+}
+
 func TestParseGosshOutput(t *testing.T) {
 	raw := `web01: ===OSINSTALL===
-web01: 2026-07-17|/var/log/anaconda/anaconda.log
+web01: RPM|basesystem|1784342095
 db01: ===OSINSTALL===
-db01: 2025-05-01|/var/log/anaconda/anaconda.log
+db01: FILE|/var/log/anaconda/anaconda.log|1784342709|1784342709|1784342709
 web01: ===PROBLEMS===
-web01: ===LOGFILE /var/log/messages===
+===LOGFILE /var/log/messages===
 db01: ===PROBLEMS===
 db01: ===LOGFILE /var/log/messages===
 db01: 42:Dec 11 10:00:00 db01 kernel: Kernel panic - not syncing
@@ -125,8 +157,8 @@ db01: 42:Dec 11 10:00:00 db01 kernel: Kernel panic - not syncing
 	hosts := []string{"web01", "db01", "dead01"}
 	outMap, _ := parseGosshOutput(raw, hosts)
 
-	if !strings.Contains(outMap["web01"], "2026-07-17|/var/log/anaconda/anaconda.log") {
-		t.Errorf("web01 output mismatch: %q", outMap["web01"])
+	if !strings.Contains(outMap["web01"], "===LOGFILE /var/log/messages===") {
+		t.Errorf("web01 multi-line continuation mismatch: %q", outMap["web01"])
 	}
 	if !strings.Contains(outMap["db01"], "42:Dec 11 10:00:00 db01 kernel: Kernel panic") {
 		t.Errorf("db01 output mismatch: %q", outMap["db01"])

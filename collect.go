@@ -191,29 +191,23 @@ func buildLogCmd(cfg *Config, opt Options) string {
 	b.WriteString("cat /etc/redhat-release 2>/dev/null | head -n 1\n")
 
 	b.WriteString("echo '===OSINSTALL==='\n")
-	b.WriteString("_found=0\n")
 	b.WriteString("for _p in")
 	for _, p := range cfg.InstallDatePaths {
 		fmt.Fprintf(&b, " %s", shellQuote(p))
 	}
 	b.WriteString("; do\n")
 	b.WriteString("  if [ -e \"$_p\" ]; then\n")
-	b.WriteString("    _ts=$(stat -c '%Y' \"$_p\" 2>/dev/null)\n")
-	b.WriteString("    if [ -n \"$_ts\" ]; then\n")
-	b.WriteString("      _dt=$(date -d \"@$_ts\" '+%Y-%m-%d' 2>/dev/null)\n")
-	b.WriteString("      if [ -n \"$_dt\" ]; then\n")
-	b.WriteString("        echo \"$_dt|$_p\"; _found=1; break\n")
-	b.WriteString("      fi\n")
-	b.WriteString("    fi\n")
+	b.WriteString("    _mt=$(stat -c '%Y' \"$_p\" 2>/dev/null || echo 0)\n")
+	b.WriteString("    _ct=$(stat -c '%Z' \"$_p\" 2>/dev/null || echo 0)\n")
+	b.WriteString("    _bt=$(stat -c '%W' \"$_p\" 2>/dev/null || echo 0)\n")
+	b.WriteString("    case \"$_mt\" in \"\"|*[!0-9]*) _mt=0 ;; esac\n")
+	b.WriteString("    case \"$_ct\" in \"\"|*[!0-9]*) _ct=0 ;; esac\n")
+	b.WriteString("    case \"$_bt\" in \"\"|*[!0-9]*) _bt=0 ;; esac\n")
+	b.WriteString("    echo \"FILE|$_p|$_mt|$_ct|$_bt\"\n")
 	b.WriteString("  fi\n")
 	b.WriteString("done\n")
-	b.WriteString("if [ \"$_found\" -eq 0 ]; then\n")
-	b.WriteString("  _ts=$(rpm -q --qf '%{INSTALLTIME}\\n' basesystem 2>/dev/null | head -n 1)\n")
-	b.WriteString("  if [ -n \"$_ts\" ]; then\n")
-	b.WriteString("    _dt=$(date -d \"@$_ts\" '+%Y-%m-%d' 2>/dev/null)\n")
-	b.WriteString("    [ -n \"$_dt\" ] && echo \"$_dt|rpm:basesystem\"\n")
-	b.WriteString("  fi\n")
-	b.WriteString("fi\n")
+	b.WriteString("_rpm_ts=$(rpm -q --qf '%{INSTALLTIME}\\n' basesystem 2>/dev/null | head -n 1)\n")
+	b.WriteString("case \"$_rpm_ts\" in \"\"|*[!0-9]*) ;; *) echo \"RPM|basesystem|$_rpm_ts\" ;; esac\n")
 
 	// 로테이션 포함 대상 로그 파일 목록 구성 (오래된 것 -> 최신 순)
 	b.WriteString("_FILES=\"\"\n")
@@ -484,6 +478,7 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 	bootOrder := 0
 	var dateRawLines []RawLogLine
 	datePresent := false
+	var installLines []string
 
 	for _, s := range secs {
 		switch {
@@ -495,19 +490,7 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 				}
 			}
 		case s.Name == "OSINSTALL":
-			for _, l := range s.Lines {
-				t := strings.TrimSpace(l)
-				if t == "" {
-					continue
-				}
-				if parts := strings.SplitN(t, "|", 2); len(parts) == 2 {
-					r.OSInstallDate = strings.TrimSpace(parts[0])
-					r.OSInstallSource = strings.TrimSpace(parts[1])
-				} else {
-					r.OSInstallDate = t
-				}
-				break
-			}
+			installLines = append(installLines, s.Lines...)
 		case strings.HasPrefix(s.Name, "LOGFILE "):
 			file := strings.TrimSpace(strings.TrimPrefix(s.Name, "LOGFILE "))
 			for _, l := range s.Lines {
@@ -550,7 +533,9 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 		}
 	}
 
-	// 모든 부팅 클러스터를 먼저 계산해 "재부팅 직전(+40)" 판정에 사용
+	r.OSInstall = analyzeOSInstall(installLines)
+
+	// 모든 부팅 클러스터를 먼저 계산해 "재부팅 직전" 판정에 사용
 	allBootWindows := clusterReboots(bootMarkers, true)
 	rebootStarts := map[string][]int{}
 	for _, bw := range allBootWindows {
@@ -562,7 +547,7 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 
 	eval := evaluateLogs(rawLines, dmesgLines, rebootStarts, opt, cfg)
 	r.Criticals = eval.Criticals
-	r.ProblemsDmesg = eval.DmesgCriticals
+	r.UnlinkedDmesg = eval.UnlinkedDmesg
 	r.HWCrossConfirmed = eval.HWCrossConfirmed
 	r.FilteredCount = eval.FilteredCount
 	r.BelowThresholdCount = eval.BelowThresholdCount
@@ -575,6 +560,110 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 		}
 		r.Date = d
 	}
+}
+
+// analyzeOSInstall은 OS 설치 참조 파일들의 mtime·ctime·birth 및 rpm basesystem 설치시각을 3중 교차 검증해
+// 신뢰 설치일과 파일 수정 의심 경고 목록을 반환한다.
+func analyzeOSInstall(lines []string) OSInstallInfo {
+	type fileMeta struct {
+		path  string
+		mtime int64
+		ctime int64
+		birth int64
+	}
+	var files []fileMeta
+	var rpmTS int64
+
+	for _, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		parts := strings.Split(t, "|")
+		switch parts[0] {
+		case "FILE":
+			if len(parts) >= 5 {
+				mt, _ := strconv.ParseInt(parts[2], 10, 64)
+				ct, _ := strconv.ParseInt(parts[3], 10, 64)
+				bt, _ := strconv.ParseInt(parts[4], 10, 64)
+				if mt > 0 {
+					files = append(files, fileMeta{
+						path: parts[1], mtime: mt, ctime: ct, birth: bt,
+					})
+				}
+			}
+		case "RPM":
+			if len(parts) >= 3 {
+				ts, _ := strconv.ParseInt(parts[2], 10, 64)
+				if ts > 0 {
+					rpmTS = ts
+				}
+			}
+		}
+	}
+
+	info := OSInstallInfo{}
+	if rpmTS == 0 && len(files) == 0 {
+		return info
+	}
+
+	fmtDate := func(ts int64) string {
+		return time.Unix(ts, 0).In(time.Local).Format("2006-01-02")
+	}
+	abs64 := func(v int64) int64 {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+
+	// 기준 타임스탬프 결정: rpm basesystem 우선, 없으면 메타 불일치 없는 파일 중 가장 이른 mtime
+	baseTS := rpmTS
+	if baseTS == 0 {
+		for _, f := range files {
+			metaBad := (f.birth > 0 && abs64(f.mtime-f.birth) > 300) || (f.ctime > f.mtime+300)
+			if !metaBad && (baseTS == 0 || f.mtime < baseTS) {
+				baseTS = f.mtime
+			}
+		}
+		if baseTS == 0 && len(files) > 0 {
+			baseTS = files[0].mtime
+			for _, f := range files[1:] {
+				if f.mtime < baseTS {
+					baseTS = f.mtime
+				}
+			}
+		}
+	}
+
+	if baseTS > 0 {
+		info.Date = fmtDate(baseTS)
+	}
+
+	const daySec int64 = 86400
+	const metaGraceSec int64 = 300
+
+	for _, f := range files {
+		var reasons []string
+		if rpmTS > 0 && abs64(f.mtime-rpmTS) > daySec {
+			reasons = append(reasons, fmt.Sprintf("시스템 기준 설치일(%s)과 파일 수정일(%s) 불일치", fmtDate(rpmTS), fmtDate(f.mtime)))
+		} else if rpmTS == 0 && baseTS > 0 && abs64(f.mtime-baseTS) > daySec {
+			reasons = append(reasons, fmt.Sprintf("타 설치 참조 파일(%s)과 날짜 차이(%s)", fmtDate(baseTS), fmtDate(f.mtime)))
+		}
+		if f.birth > 0 && abs64(f.mtime-f.birth) > metaGraceSec {
+			reasons = append(reasons, fmt.Sprintf("파일 생성일(%s)과 수정일(%s) 불일치", fmtDate(f.birth), fmtDate(f.mtime)))
+		}
+		if f.ctime > f.mtime+metaGraceSec {
+			reasons = append(reasons, fmt.Sprintf("수정일(%s) 이후 메타데이터 변경 흔적(ctime %s)", fmtDate(f.mtime), fmtDate(f.ctime)))
+		}
+		if len(reasons) > 0 {
+			info.Warnings = append(info.Warnings, InstallFileTamper{
+				Path:   f.path,
+				Reason: strings.Join(reasons, "; "),
+			})
+		}
+	}
+	return info
 }
 
 func applyRebootContext(cfg *Config, opt Options, r *HostReport, cout string) {
@@ -596,19 +685,19 @@ func applyRebootContext(cfg *Config, opt Options, r *HostReport, cout string) {
 		// 재부팅 전후 문맥도 가중치 엔진으로 평가해 크리티컬 줄만 문제로 표시
 		rbStarts := map[string][]int{w.File: {w.StartLine}}
 		ev := evaluateLogs(ctxRaw, nil, rbStarts, opt, cfg)
-		critLineMap := map[int][]string{}
+		critLineMap := map[int]string{}
 		for _, c := range ev.Criticals {
 			for _, ln := range c.Lines {
-				critLineMap[ln.Line] = c.Groups
+				critLineMap[ln.Line] = c.Tag
 			}
 		}
 		for _, raw := range ctxRaw {
-			g := critLineMap[raw.Line]
+			tag := critLineMap[raw.Line]
 			w.Context = append(w.Context, CtxLine{
 				Line:    raw.Line,
 				Text:    raw.Text,
-				Problem: len(g) > 0,
-				Groups:  g,
+				Problem: tag != "",
+				Tag:     tag,
 			})
 		}
 	}

@@ -34,6 +34,10 @@ usage() {
   --hosts <파일>          점검 대상 호스트 목록 파일 지정
   --gossh <경로>          gossh 실행 파일 경로 지정 (GOSSH_BIN 오버라이드)
   --config <파일>         설정 JSON 경로 지정
+  --from <YYYY-MM-DD>    sar 시작일 지정
+  --to <YYYY-MM-DD>      sar 종료일 지정
+  --threshold <퍼센트>    사용률 경보 임계값(%) 지정 (기본 90)
+  --color <모드>          색상 출력 모드 (auto|always|never)
   --out <파일>            리포트 저장 경로 지정
   -h, --help              도움말 출력
 
@@ -47,16 +51,24 @@ NON_INTERACTIVE=0
 CLI_HOSTS=""
 CLI_GOSSH=""
 CLI_CONFIG=""
+CLI_FROM=""
+CLI_TO=""
+CLI_THRESHOLD=""
+CLI_COLOR=""
 CLI_OUT=""
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		-y|--non-interactive) NON_INTERACTIVE=1; shift ;;
-		--hosts)  CLI_HOSTS="${2:-}"; shift 2 ;;
-		--gossh)  CLI_GOSSH="${2:-}"; shift 2 ;;
-		--config) CLI_CONFIG="${2:-}"; shift 2 ;;
-		--out)    CLI_OUT="${2:-}"; shift 2 ;;
+		--hosts)     CLI_HOSTS="${2:-}"; shift 2 ;;
+		--gossh)     CLI_GOSSH="${2:-}"; shift 2 ;;
+		--config)    CLI_CONFIG="${2:-}"; shift 2 ;;
+		--from)      CLI_FROM="${2:-}"; shift 2 ;;
+		--to)        CLI_TO="${2:-}"; shift 2 ;;
+		--threshold) CLI_THRESHOLD="${2:-}"; shift 2 ;;
+		--color)     CLI_COLOR="${2:-}"; shift 2 ;;
+		--out)       CLI_OUT="${2:-}"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
 		--) shift; EXTRA_ARGS+=("$@"); break ;;
 		*) EXTRA_ARGS+=("$1"); shift ;;
@@ -130,9 +142,10 @@ CHECK_DATE=""
 ALL_REBOOTS=0
 REBOOT_DEPTH="300"
 NO_SAR=0
-SAR_FROM=""
-SAR_TO=""
-SAR_THRESHOLD="90"
+SAR_FROM="${CLI_FROM}"
+SAR_TO="${CLI_TO}"
+SAR_THRESHOLD="${CLI_THRESHOLD:-90}"
+COLOR_MODE="${CLI_COLOR}"
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
 	echo ""
@@ -197,6 +210,7 @@ fi
 CMD_ARGS=(-hosts "$HOSTS_FILE" -out "$OUT_FILE" -reboot-depth "$REBOOT_DEPTH" -threshold "$SAR_THRESHOLD")
 [[ -n "$EFF_CONFIG" ]] && CMD_ARGS+=(-config "$EFF_CONFIG")
 [[ -n "$EFF_GOSSH" ]]  && CMD_ARGS+=(-gossh-bin "$EFF_GOSSH")
+[[ -n "$COLOR_MODE" ]] && CMD_ARGS+=(-color "$COLOR_MODE")
 if [[ "$ALL_LOGS" -eq 1 ]]; then
 	CMD_ARGS+=(-all-logs)
 else
