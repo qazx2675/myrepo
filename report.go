@@ -329,7 +329,7 @@ func sortedKeys(m map[string]int) []string {
 	return keys
 }
 
-// RenderReport은 상단 요약 표, 90%+ 고부하 시점 요약, 하단 호스트별 상세 리포트를 생성한다.
+// RenderReport은 상단 호스트별 상세 리포트와 하단 요약 표·90%+ 고부하 시점 요약을 생성한다.
 func RenderReport(reports []*HostReport, opt Options) string {
 	clr := opt.useColor
 	var b strings.Builder
@@ -359,6 +359,17 @@ func RenderReport(reports []*HostReport, opt Options) string {
 	if opt.hasDate {
 		fmt.Fprintf(&b, "특정일 지정 검사: %s\n", opt.DateT.Format("2006-01-02"))
 	}
+
+	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 86)) + "\n")
+
+	for _, r := range reports {
+		if r == nil {
+			continue
+		}
+		b.WriteString(renderHost(r, opt, clr))
+	}
+
+	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 86)) + "\n")
 
 	var critCnt, okCnt, errCnt, tamperCnt int
 	for _, r := range reports {
@@ -400,14 +411,6 @@ func RenderReport(reports []*HostReport, opt Options) string {
 			"※ 안내: 표시된 조치 힌트는 로그 패턴 기반 추정으로 오진/환경 차이가 있을 수 있으므로, 반드시 추가 확인 과정을 거쳐 조치하세요.") + "\n")
 	}
 
-	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 86)) + "\n")
-
-	for _, r := range reports {
-		if r == nil {
-			continue
-		}
-		b.WriteString(renderHost(r, opt, clr))
-	}
 	return b.String()
 }
 

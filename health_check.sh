@@ -4,8 +4,8 @@ set -euo pipefail
 
 # ==== [0] 환경 변수 설정 (운영 환경에 맞게 상단 변수를 채워 사용하세요) ====
 GOSSH_BIN="${GOSSH_BIN:-}"                   # gossh 경로가 /usr/local/bin 등에 없을 때 직접 지정 (예: /opt/bin/gossh)
-USER_ROUTE="${USER_ROUTE:-}"                 # AWX 스타일 사용자 선택 스크립트 경로 (info_mn.sh, info.sh 위치). 비우면 생략
-HOSTS_DIR="${HOSTS_DIR:-}"                   # USER_ROUTE 사용 시 ${HOSTS_DIR}/${user}.txt 사용 (비우면 스크립트 디렉터리)
+USER_ROUTE="${USER_ROUTE:-}"                 # awx_node_info.sh user 선택 스크립트(또는 info_mn.sh/info.sh 디렉터리) 경로. 비우면 생략
+HOSTS_DIR="${HOSTS_DIR:-}"                   # user 선택 시 ${HOSTS_DIR}/${user}.txt 사용 (비우면 스크립트 디렉터리/현재 경로)
 DEFAULT_HOSTS="${DEFAULT_HOSTS:-hosts.txt}"  # USER_ROUTE 미사용 시 기본 호스트 목록 파일
 CONFIG_FILE="${CONFIG_FILE:-}"               # 설정 JSON 경로 (비우면 내장 기본값 사용)
 REPORT_DIR="${REPORT_DIR:-LOG}"              # 리포트 저장 디렉터리
@@ -78,27 +78,35 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
-# ==== [1] user 선택 (AWX 스타일, USER_ROUTE 지정 시에만 활성화) ====
+# ==== [1] user 선택 (awx_node_info.sh 방식, USER_ROUTE 지정 시 {user}.txt 자동 연결) ====
 selected_user=""
 select_user() {
-	if [[ -n "${HEALTH_USER:-}" && "$HEALTH_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
-		selected_user="$HEALTH_USER"
-		info "user : ${selected_user} (HEALTH_USER)"
+	local env_user="${HEALTH_USER:-${AWX_USER:-}}"
+	if [[ -n "$env_user" && "$env_user" =~ ^[A-Za-z0-9._-]+$ ]]; then
+		selected_user="$env_user"
+		info "user : ${selected_user}"
 		return 0
 	fi
 	if [[ -z "$USER_ROUTE" ]]; then
 		return 0
 	fi
-	if [[ ! -f "${USER_ROUTE}/info_mn.sh" || ! -f "${USER_ROUTE}/info.sh" ]]; then
-		err "USER_ROUTE 경로에 info_mn.sh 또는 info.sh가 없습니다: ${USER_ROUTE}"
+	if [[ -d "$USER_ROUTE" ]]; then
+		if [[ ! -f "${USER_ROUTE}/info_mn.sh" || ! -f "${USER_ROUTE}/info.sh" ]]; then
+			err "USER_ROUTE 디렉터리에 info_mn.sh 또는 info.sh가 없습니다: ${USER_ROUTE}"
+			exit 1
+		fi
+		bash "${USER_ROUTE}/info_mn.sh"
+		local user_choice=""
+		read -r -p "Input Number: " user_choice
+		selected_user="$(bash "${USER_ROUTE}/info.sh" "$user_choice")"
+	elif [[ -f "$USER_ROUTE" ]]; then
+		selected_user="$(bash "$USER_ROUTE")"
+	else
+		err "USER_ROUTE 경로를 찾을 수 없습니다: ${USER_ROUTE}"
 		exit 1
 	fi
-	bash "${USER_ROUTE}/info_mn.sh"
-	local user_choice=""
-	read -r -p "Input Number: " user_choice
-	selected_user="$(bash "${USER_ROUTE}/info.sh" "$user_choice")"
 	if [[ -z "$selected_user" ]]; then
-		err "user 값이 비어 있습니다 (info.sh 확인)"
+		err "user 값이 비어 있습니다 (USER_ROUTE 확인)"
 		exit 1
 	fi
 	info "선택된 user: ${selected_user}"
@@ -109,10 +117,18 @@ select_user
 # ==== [2] 호스트 파일 · 설정 · gossh 경로 해석 ====
 HOSTS_FILE="$DEFAULT_HOSTS"
 if [[ -n "$selected_user" ]]; then
-	base_dir="${HOSTS_DIR:-$SCRIPT_DIR}"
-	HOSTS_FILE="${base_dir}/${selected_user}.txt"
+	if [[ -n "$HOSTS_DIR" ]]; then
+		HOSTS_FILE="${HOSTS_DIR}/${selected_user}.txt"
+	elif [[ -f "${SCRIPT_DIR}/${selected_user}.txt" ]]; then
+		HOSTS_FILE="${SCRIPT_DIR}/${selected_user}.txt"
+	elif [[ -f "${selected_user}.txt" ]]; then
+		HOSTS_FILE="${selected_user}.txt"
+	else
+		HOSTS_FILE="${SCRIPT_DIR}/${selected_user}.txt"
+	fi
 fi
 [[ -n "$CLI_HOSTS" ]] && HOSTS_FILE="$CLI_HOSTS"
+info "대상 호스트 파일: ${HOSTS_FILE}"
 
 EFF_CONFIG="${CLI_CONFIG:-$CONFIG_FILE}"
 EFF_GOSSH="${CLI_GOSSH:-${GOSSH_BIN:-}}"
@@ -135,7 +151,7 @@ if [[ ! -x "$BIN_PATH" ]]; then
 	fi
 fi
 
-# ==== [4] 추가 옵션 설정 (보관 재부팅 전체·전후 1000줄·sar 90% 기본 적용, 대화형 4개 항목만 질의) ====
+# ==== [4] 추가 옵션 설정 (보관 재부팅 전체·전후 1000줄·sar 90% 기본 적용, 대화형은 user 미선택 시에만 호스트 질의) ====
 ROTATED_CNT="1"
 ALL_LOGS=0
 CHECK_DATE=""
@@ -150,20 +166,22 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
 	echo ""
 	info "=== RHEL/Rocky 크리티컬 로그 점검 옵션 설정 (Enter=기본값) ==="
 
-	read -r -p "1) 호스트 목록 파일 [${HOSTS_FILE}]: " _ans
-	[[ -n "$_ans" ]] && HOSTS_FILE="$_ans"
+	if [[ -z "$selected_user" && -z "$CLI_HOSTS" ]]; then
+		read -r -p "0) 호스트 목록 파일 [${HOSTS_FILE}]: " _ans
+		[[ -n "$_ans" ]] && HOSTS_FILE="$_ans"
+	fi
 
-	read -r -p "2) 로테이션 로그(messages-*) 검사 개수 (0=현재만, 1=최근1개, all=전체) [1]: " _ans
+	read -r -p "1) 로테이션 로그(messages-*) 검사 개수 (0=현재만, 1=최근1개, all=전체) [1]: " _ans
 	case "${_ans,,}" in
 		all) ALL_LOGS=1 ;;
 		"")  ROTATED_CNT="1" ;;
 		*)   ROTATED_CNT="$_ans" ;;
 	esac
 
-	read -r -p "3) 특정일 추가 검사 (YYYY-MM-DD, Enter=생략): " _ans
+	read -r -p "2) 특정일 추가 검사 (YYYY-MM-DD, Enter=생략): " _ans
 	[[ -n "$_ans" ]] && CHECK_DATE="$_ans"
 
-	read -r -p "4) 사용량(sar) 특정 기간 지정 조사 여부 (y/N) [N]: " _ans
+	read -r -p "3) 사용량(sar) 특정 기간 지정 조사 여부 (y/N) [N]: " _ans
 	if [[ "${_ans,,}" == "y" || "${_ans,,}" == "yes" ]]; then
 		read -r -p "   - sar 시작일 (YYYY-MM-DD, Enter=30일 전): " _ans
 		[[ -n "$_ans" ]] && SAR_FROM="$_ans"

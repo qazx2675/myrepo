@@ -112,4 +112,15 @@ func TestRenderReportFeaturesAndNoScoreLeak(t *testing.T) {
 			t.Errorf("missing required report content %q\nReport:\n%s", required, plain)
 		}
 	}
+
+	// 요약 블록은 호스트별 상세 리포트 아래에 위치해야 함
+	hostPos := strings.Index(plain, "### 호스트:")
+	summaryPos := strings.Index(plain, "[전체 요약]")
+	highPos := strings.Index(plain, "[90%+ 고부하 발생 시점 요약]")
+	if hostPos < 0 || summaryPos < 0 || highPos < 0 {
+		t.Fatalf("missing key sections: host=%d summary=%d high=%d", hostPos, summaryPos, highPos)
+	}
+	if !(hostPos < summaryPos && summaryPos < highPos) {
+		t.Errorf("expected summary at bottom after host details: host=%d summary=%d high=%d", hostPos, summaryPos, highPos)
+	}
 }

@@ -17,7 +17,7 @@ RHEL/Rocky 다중 호스트 **크리티컬 장애(세부 태그·의심%) + OS �
 - **OS 설치일자 및 참조 파일 수정 의심 경고**:
   - 아나콘다/설치 참조 파일들(`/var/log/anaconda/anaconda.log`, `/var/log/anaconda.log`, `/root/anaconda.log`, `/root/anaconda-ks.cfg`, `/root/install.log`)과 `rpm -q basesystem` 설치시각을 3중 교차 검증해 **출처 파일명 없이 `YYYY-MM-DD`만 깔끔히 출력**합니다.
   - 만약 설치 참조 파일의 날짜·`mtime/ctime/birth`가 시스템 기준일과 어긋나 **수정/변조가 의심**되면 노란색 경고(`YYYY-MM-DD(!)` + 의심 파일 경로·사유)를 표시합니다(경고성으로 크리티컬 판정에는 영향 없음).
-- **요약 표 90%+ 고부하 시점 표시**: 상단 요약 표의 최신 피크 시점 컬럼과 요약 표 바로 아래 `[90%+ 고부하 발생 시점 요약]` 블록으로 언제 과부하가 발생했는지 즉시 파악할 수 있습니다.
+- **하단 요약 표 & 90%+ 고부하 시점 요약**: 상단 호스트별 상세 결과 아래의 최종 `[전체 요약]`·요약 표(최신 피크 시점 포함)와 `[90%+ 고부하 발생 시점 요약]` 블록으로 전체 장애와 과부하 시점을 한눈에 마무리 점검할 수 있습니다.
 - **로테이션 로그 기본 포함 & `gossh` 일괄 실행**: 현재 `/var/log/messages` + 직전 로테이션 1개(`.gz` 포함) 기본 검사, `gossh -w <호스트파일> -script` 네이티브 지원 및 커스텀 경로(`-gossh-bin` / `GOSSH_BIN`) 지원.
 - **고아 브랜치 사전 빌드 포함(폐쇄망 즉시 실행)**: `rhel-health-check` 정적 바이너리가 저장소에 함께 포함되어 있어 폐쇄망에서 Go 설치 없이 바로 실행 가능합니다.
 
@@ -54,7 +54,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o rhe
 `health_check.sh` 상단 변수를 사내 환경에 맞게 비워두거나 채워 사용할 수 있습니다.
 
 - `GOSSH_BIN=""` — `gossh`가 `/usr/local/bin`이나 `PATH`에 없을 때 절대경로 지정
-- `USER_ROUTE=""` — AWX 스타일 사용자 선택(`info_mn.sh` / `info.sh`) 경로. 채워 넣으면 실행 시 사용자를 고르고 `${HOSTS_DIR}/${user}.txt`를 자동 선택하며, 비어 있으면 생략
+- `USER_ROUTE=""` — `awx_node_info.sh` 방식 사용자 선택(`info_mn.sh`/`info.sh` 디렉터리 또는 user 출력 스크립트) 경로. 채워 넣으면 실행 시 `user`를 선택하고 `${HOSTS_DIR}/${user}.txt`를 자동 선택하여 호스트 파일 입력을 대체하며, 비어 있으면 생략
 - `HOSTS_DIR=""` — 사용자별 호스트 파일 디렉터리
 - `DEFAULT_HOSTS="hosts.txt"` — `USER_ROUTE` 미사용 시 기본 호스트 파일
 - `CONFIG_FILE=""` — JSON 설정 파일 경로
