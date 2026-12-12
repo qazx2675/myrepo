@@ -65,14 +65,14 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o rhe
 ## 3. 직접 실행 및 주요 플래그
 
 ```bash
-# 기본 실행 (현재 + 직전 로테이션 1개, 최근 재부팅 1회, sar 30일)
+# 기본 실행 (현재 + 직전 로테이션 1개, 보관 로그 내 모든 재부팅 전후 1000줄, sar 30일)
 ./rhel-health-check -hosts hosts.txt
 
 # gossh 경로 직접 지정
 ./rhel-health-check -hosts hosts.txt -gossh-bin /opt/mgmt/bin/gossh
 
-# 보관 로테이션 전체 + 모든 재부팅 + 특정일 검사
-./rhel-health-check -hosts hosts.txt -all-logs -all-reboots -date 2026-12-10
+# 보관 로테이션 전체 + 특정일 검사 (재부팅 전후 1000줄 기본 적용)
+./rhel-health-check -hosts hosts.txt -all-logs -date 2026-12-10
 ```
 
 | 플래그 | 기본값 | 설명 |
@@ -84,8 +84,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o rhe
 | `-all-logs` | `false` | 보관 로테이션 로그(`messages-*`) 전체 검사 |
 | `-min-score` | `100` | 내부 가중치 임계값 |
 | `-date` | | 특정일 로그 검사 (`YYYY-MM-DD`) |
-| `-reboot-depth` | `300` | 재부팅 전후로 볼 로그 줄 수 |
-| `-all-reboots` | `false` | 보관 로그 내 모든 재부팅 확인 |
+| `-reboot-depth` | `1000` | 재부팅 전후로 볼 로그 줄 수 |
+| `-all-reboots` | `true` | 보관 로그 내 모든 재부팅 확인 (`-all-reboots=false` 시 최근 1회만) |
 | `-from` / `-to` | 30일 전 / 오늘 | sar 날짜 범위 |
 | `-threshold` | `90` | 사용률 경보 임계값(%) |
 | `-concurrency` | `10` | 동시 접속/컨텍스트 수집 수 |

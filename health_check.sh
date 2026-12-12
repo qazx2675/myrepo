@@ -37,6 +37,7 @@ usage() {
   --from <YYYY-MM-DD>    sar 시작일 지정
   --to <YYYY-MM-DD>      sar 종료일 지정
   --threshold <퍼센트>    사용률 경보 임계값(%) 지정 (기본 90)
+  --no-sar                sar CPU/MEM 사용량 점검 생략
   --color <모드>          색상 출력 모드 (auto|always|never)
   --out <파일>            리포트 저장 경로 지정
   -h, --help              도움말 출력
@@ -47,6 +48,7 @@ usage() {
 EOF
 }
 
+NO_SAR=0
 NON_INTERACTIVE=0
 CLI_HOSTS=""
 CLI_GOSSH=""
@@ -67,6 +69,7 @@ while [[ $# -gt 0 ]]; do
 		--from)      CLI_FROM="${2:-}"; shift 2 ;;
 		--to)        CLI_TO="${2:-}"; shift 2 ;;
 		--threshold) CLI_THRESHOLD="${2:-}"; shift 2 ;;
+		--no-sar)    NO_SAR=1; shift ;;
 		--color)     CLI_COLOR="${2:-}"; shift 2 ;;
 		--out)       CLI_OUT="${2:-}"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
@@ -132,13 +135,12 @@ if [[ ! -x "$BIN_PATH" ]]; then
 	fi
 fi
 
-# ==== [4] 추가 옵션 대화형 선택 (Enter = 기본값) ====
+# ==== [4] 추가 옵션 설정 (보관 재부팅 전체·전후 1000줄·sar 90% 기본 적용, 대화형 4개 항목만 질의) ====
 ROTATED_CNT="1"
 ALL_LOGS=0
 CHECK_DATE=""
-ALL_REBOOTS=0
-REBOOT_DEPTH="300"
-NO_SAR=0
+ALL_REBOOTS=1
+REBOOT_DEPTH="1000"
 SAR_FROM="${CLI_FROM}"
 SAR_TO="${CLI_TO}"
 SAR_THRESHOLD="${CLI_THRESHOLD:-90}"
@@ -151,40 +153,22 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
 	read -r -p "1) 호스트 목록 파일 [${HOSTS_FILE}]: " _ans
 	[[ -n "$_ans" ]] && HOSTS_FILE="$_ans"
 
-	if [[ -z "$EFF_GOSSH" ]]; then
-		read -r -p "2) gossh 실행 파일 경로 (미입력 시 config.json 러너 사용): " _ans
-		[[ -n "$_ans" ]] && EFF_GOSSH="$_ans"
-	else
-		read -r -p "2) gossh 경로 [${EFF_GOSSH}]: " _ans
-		[[ -n "$_ans" ]] && EFF_GOSSH="$_ans"
-	fi
-
-	read -r -p "3) 로테이션 로그(messages-*) 검사 개수 (0=현재만, 1=최근1개, all=전체) [1]: " _ans
+	read -r -p "2) 로테이션 로그(messages-*) 검사 개수 (0=현재만, 1=최근1개, all=전체) [1]: " _ans
 	case "${_ans,,}" in
 		all) ALL_LOGS=1 ;;
 		"")  ROTATED_CNT="1" ;;
 		*)   ROTATED_CNT="$_ans" ;;
 	esac
 
-	read -r -p "4) 특정일 추가 검사 (YYYY-MM-DD, Enter=생략): " _ans
+	read -r -p "3) 특정일 추가 검사 (YYYY-MM-DD, Enter=생략): " _ans
 	[[ -n "$_ans" ]] && CHECK_DATE="$_ans"
 
-	read -r -p "5) 보관 로그 내 모든 재부팅 확인 여부 (y/N) [N]: " _ans
-	[[ "${_ans,,}" == "y" || "${_ans,,}" == "yes" ]] && ALL_REBOOTS=1
-
-	read -r -p "6) 재부팅 전후 확인 줄 수 [300]: " _ans
-	[[ -n "$_ans" ]] && REBOOT_DEPTH="$_ans"
-
-	read -r -p "7) sar CPU/MEM 사용량 점검 포함 여부 (Y/n) [Y]: " _ans
-	if [[ "${_ans,,}" == "n" || "${_ans,,}" == "no" ]]; then
-		NO_SAR=1
-	else
+	read -r -p "4) 사용량(sar) 특정 기간 지정 조사 여부 (y/N) [N]: " _ans
+	if [[ "${_ans,,}" == "y" || "${_ans,,}" == "yes" ]]; then
 		read -r -p "   - sar 시작일 (YYYY-MM-DD, Enter=30일 전): " _ans
 		[[ -n "$_ans" ]] && SAR_FROM="$_ans"
 		read -r -p "   - sar 종료일 (YYYY-MM-DD, Enter=오늘): " _ans
 		[[ -n "$_ans" ]] && SAR_TO="$_ans"
-		read -r -p "   - sar 경보 임계값(%) [90]: " _ans
-		[[ -n "$_ans" ]] && SAR_THRESHOLD="$_ans"
 	fi
 	echo ""
 fi

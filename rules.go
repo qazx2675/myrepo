@@ -1102,7 +1102,7 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 	// 3. 각 태그 그룹 가중치 판정 (내부 점수로 크리티컬 여부만 결정, 외부에는 의심 %만 노출)
 	rbDepth := opt.RebootDepth
 	if rbDepth <= 0 {
-		rbDepth = 300
+		rbDepth = 1000
 	}
 
 	hasAnyConfirmedHW := false
