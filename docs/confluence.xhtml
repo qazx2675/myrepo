@@ -1,0 +1,346 @@
+<!--
+  Confluence Storage Format (XHTML)
+  페이지 등록 방법:
+    1. 이 페이지의 첨부 파일로 docs/architecture.png 와 docs/usage-workflow.png 를 먼저 업로드합니다.
+    2. Confluence 편집기의 소스 편집기(Source Editor) 또는 REST API(body.storage)에 아래 본문 전체를 붙여 넣습니다.
+-->
+<p><ac:structured-macro ac:name="toc" /></p>
+
+<h1>rhel-log-health-check 운영 안내</h1>
+
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p>여러 대의 RHEL·Rocky Linux 서버를 대상으로 치명 장애 로그, OS 설치일자, 재부팅 전후 문맥, CPU와 메모리 90% 이상 고부하 시점을 한 번에 수집해 점검하는 읽기 전용 도구입니다.</p>
+    <p>정적 바이너리 <code>rhel-health-check</code>와 실행 스크립트 <code>health_check.sh</code>가 저장소에 함께 들어 있어 Go 컴파일러가 없는 폐쇄망 환경에서도 곧바로 실행할 수 있습니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<hr />
+
+<h2>1. 어떻게 동작하는지</h2>
+
+<p>
+  <ac:image ac:align="center" ac:alt="rhel-log-health-check 동작 구조" ac:width="920">
+    <ri:attachment ri:filename="architecture.png" />
+  </ac:image>
+</p>
+
+<p><code>health_check.sh</code>가 점검 대상을 고른 뒤 <code>rhel-health-check</code> 바이너리를 호출하면, 관리 서버에서 대상 서버들로 읽기 전용 원격 점검을 세 단계로 실행합니다.</p>
+
+<h3>1단계: 로그, dmesg, 설치일, 재부팅 흔적 일괄 수집</h3>
+<p>기본 <code>gossh</code> 모드에서는 호스트를 100대씩 묶어 배치로 명령을 보냅니다. 각 대상 서버의 <code>/var/log/messages</code>와 직전 로테이션 파일 1개를 한꺼번에 조회하며, <code>.gz</code>, <code>.xz</code>, <code>.bz2</code> 압축 로그도 바로 풀어서 읽습니다.</p>
+<p>전송량을 줄이고 <code>gossh</code>의 위험 명령어 차단에 걸리지 않기 위해 원격 필터 정규식에서 일부 예약어를 문자 클래스 형태로 감싸 보냅니다. 특정 일자를 지정하면 해당 날짜가 찍힌 과거 로테이션 파일만 골라 추가로 확인합니다.</p>
+
+<h3>2단계: 재부팅 서버 전후 1000줄 정밀 확인</h3>
+<p>1단계에서 부팅 마커가 발견된 호스트만 골라 병렬로 다시 접속합니다. 같은 파일에서 250줄 안에 몰려 있는 부팅 마커는 한 번의 재부팅으로 묶은 뒤, 각 재부팅 시점 앞뒤 1000줄을 읽어 직전·직후 치명 로그가 있었는지 확인합니다.</p>
+
+<h3>3단계: 최근 30일 sar CPU·메모리 사용률 수집</h3>
+<p>1단계 접속에 성공한 서버들을 대상으로 <code>/var/log/sa</code> 아래의 <code>saYYYYMMDD</code> 또는 <code>saDD</code> 파일을 읽어 최근 30일치 <code>sar -u</code>와 <code>sar -r</code> 값을 모읍니다. CPU와 메모리 사용률이 90% 이상 올라간 연속 구간을 추려 시작·종료 시각과 피크 값을 기록합니다. <code>--no-sar</code> 옵션을 주면 이 단계는 건너뜁니다.</p>
+
+<h3>오탐 배제, dmesg 연관 연결, 설치일 검증</h3>
+<p>수집된 로그는 바로 경고로 올리지 않고 두 번 걸러 판정합니다. 먼저 <code>debug</code> 메시지, 단일 비트 ECC 보정 로그, 드라이버 초기화 알림, 온도 정상 복구, 사용자 공간 <code>traps:</code> GPF나 사용자 GPU Xid, 광학 드라이버 프로브 같은 경고성 문구를 1차에서 덜어냅니다.</p>
+<p>남은 로그 가운데 6개 도메인의 치명 규칙에 맞는 항목만 추린 뒤, 내부 가중치로 확정 여부를 가립니다. 리포트 바깥에는 점수 숫자를 노출하지 않고 태그별 의심 확률과 1줄 확인 힌트만 보여 줍니다.</p>
+<p>확정된 로그는 파일과 장애 태그 단위로 묶입니다. 같은 태그가 4건 이상 몰리면 최초 로그와 최근 로그만 남기고 발생 시각 범위를 덧붙여 요약합니다. <code>dmesg</code> 출력과 장애 태그 또는 장치 식별자가 맞으면 해당 로그 바로 아래에 <code>↳ [dmesg 연관: ...]</code> 줄을 이어 붙이고, <code>messages</code>에 없는 항목만 <code>[dmesg 단독 검출]</code>로 따로 적습니다.</p>
+<p>OS 설치일자는 <code>rpm -q basesystem</code> 설치 시각과 <code>/var/log/anaconda/anaconda.log</code>, <code>/var/log/anaconda.log</code>, <code>/root/anaconda.log</code>, <code>/root/anaconda-ks.cfg</code>, <code>/root/install.log</code>의 타임스탬프를 교차 대조해 판별합니다.</p>
+
+<ac:structured-macro ac:name="note">
+  <ac:rich-text-body>
+    <p>정상 상태에서는 출처 파일 경로를 가리고 <code>YYYY-MM-DD</code> 날짜만 보여 줍니다. 반대로 참조 파일의 수정일, 생성일, 메타데이터 변경 시각이 기준일과 엇갈려 수정된 정황이 보일 때만 노란색 경고와 함께 의심 파일 경로와 사유를 적습니다. 이 경고는 참고용이며 크리티컬 장애 건수에는 들어가지 않습니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<hr />
+
+<h2>2. 어떻게 사용하는지</h2>
+
+<p>
+  <ac:image ac:align="center" ac:alt="rhel-log-health-check 사용 흐름" ac:width="920">
+    <ri:attachment ri:filename="usage-workflow.png" />
+  </ac:image>
+</p>
+
+<h3>1) 폐쇄망 환경에서 바로 실행하기</h3>
+<p>저장소를 받은 디렉터리에서 바이너리와 스크립트에 실행 권한을 준 뒤 호스트 목록만 준비하면 됩니다.</p>
+
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[chmod +x rhel-health-check health_check.sh
+cp hosts.example.txt hosts.txt
+vi hosts.txt
+
+# 대화형 메뉴로 실행
+./health_check.sh
+
+# 질문 없이 기본값으로 바로 실행
+./health_check.sh -y --hosts hosts.txt]]></ac:plain-text-body>
+</ac:structured-macro>
+
+<h3>2) health_check.sh 상단 변수 맞추기</h3>
+<p>운영 환경에 맞게 <code>health_check.sh</code> 맨 위 변수를 채우면 매번 인자를 넘기지 않아도 됩니다. <code>USER_ROUTE</code>를 채우면 실행할 때 <code>user</code>를 고르고 해당 이름의 호스트 목록 파일을 자동으로 연결합니다.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>변수 이름</th>
+      <th>기본값</th>
+      <th>설명</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>GOSSH_BIN</code></td>
+      <td>비어 있음</td>
+      <td><code>PATH</code>나 <code>/usr/local/bin</code>에 <code>gossh</code>가 없을 때 넣는 실행 파일 절대 경로</td>
+    </tr>
+    <tr>
+      <td><code>USER_ROUTE</code></td>
+      <td>비어 있음</td>
+      <td>AWX <code>awx_node_info.sh</code> 방식의 <code>info_mn.sh</code>와 <code>info.sh</code>가 들어 있는 디렉터리 또는 <code>user</code> 이름을 출력하는 스크립트 경로</td>
+    </tr>
+    <tr>
+      <td><code>HOSTS_DIR</code></td>
+      <td>비어 있음</td>
+      <td><code>user</code> 선택 시 <code>${user}.txt</code>를 찾을 디렉터리로, 비워 두면 스크립트 위치와 현재 디렉터리 순으로 탐색</td>
+    </tr>
+    <tr>
+      <td><code>DEFAULT_HOSTS</code></td>
+      <td><code>hosts.txt</code></td>
+      <td><code>USER_ROUTE</code>를 쓰지 않을 때 읽는 기본 호스트 파일 이름</td>
+    </tr>
+    <tr>
+      <td><code>CONFIG_FILE</code></td>
+      <td>비어 있음</td>
+      <td>사용자 정의 설정 JSON 파일 경로</td>
+    </tr>
+    <tr>
+      <td><code>REPORT_DIR</code></td>
+      <td><code>LOG</code></td>
+      <td>ANSI 색상 코드를 뺀 평문 리포트를 저장할 디렉터리</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>3) 실행 시 묻는 질문과 기본값</h3>
+<p><code>./health_check.sh</code>를 실행하면 <code>USER_ROUTE</code>가 지정된 경우 먼저 <code>user</code>를 고른 뒤 세 가지만 묻습니다. <code>USER_ROUTE</code>와 <code>--hosts</code> 옵션이 모두 비어 있을 때만 호스트 목록 파일 경로를 먼저 확인합니다.</p>
+<ol>
+  <li>로테이션 로그 검사 개수는 기본값 <code>1</code>로 현재 파일과 직전 로테이션 1개를 봅니다. <code>0</code>을 입력하면 현재 <code>messages</code>만 보고, <code>all</code>을 입력하면 보관 파일 전체를 검사합니다.</li>
+  <li>특정일 추가 검사는 <code>YYYY-MM-DD</code> 날짜를 입력할 때만 그날 로그를 별도로 뒤집니다. 그냥 Enter를 누르면 건너뜁니다.</li>
+  <li>사용량 특정 기간 지정 여부는 기본값이 <code>N</code>입니다. <code>y</code>를 고를 때만 <code>sar</code> 시작일과 종료일을 묻고, 그 외에는 최근 30일 범위와 경보 임계값 90%로 조회합니다.</li>
+</ol>
+<p>재부팅 검사는 보관 로그 내 모든 재부팅 전후 1000줄을 항상 기본으로 확인하므로 따로 묻지 않습니다. 자동화 배치에서 질문까지 모두 생략하려면 <code>-y</code> 플래그나 <code>HEALTH_USER</code> 환경변수를 함께 넘기세요.</p>
+
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[HEALTH_USER=prod ./health_check.sh -y]]></ac:plain-text-body>
+</ac:structured-macro>
+
+<h3>4) 리포트 읽는 순서</h3>
+<p>리포트는 위에 호스트별 상세 내용을 두고 맨 아래에 전체 요약을 배치합니다. 긴 출력에서 요약을 먼저 보려면 터미널 끝이나 <code>LOG/health-report-*.txt</code> 파일 하단부터 확인하세요.</p>
+
+<ac:structured-macro ac:name="tip">
+  <ac:rich-text-body>
+    <ol>
+      <li>맨 아래 <code>[전체 요약]</code> 줄과 요약 표에서 <code>CRITICAL</code>, <code>OK</code>, <code>CONN_ERR</code> 대수와 <code>HW연관</code> 여부, 90% 이상 최신 피크 시점을 훑어봅니다.</li>
+      <li>바로 아래 <code>[90%+ 고부하 발생 시점 요약]</code> 블록에서 CPU와 메모리 사용률이 90%를 넘은 날짜와 시간 구간을 확인합니다.</li>
+      <li>이상이 잡힌 호스트의 상세 블록으로 올라가 <code>HW:</code> 또는 <code>OS:</code> 태그, 의심 확률, <code>↳ [dmesg 연관: ...]</code> 줄, 1줄 조치 힌트를 대조합니다.</li>
+      <li>노란색 <code>[경고] OS 설치일 참조 파일 수정 의심</code> 문구가 떴다면 해당 참조 파일이 나중에 손대졌는지 따로 점검합니다.</li>
+    </ol>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p>리포트에 나오는 조치 힌트는 로그 패턴을 대조해 추정한 참고 문구입니다. 환경이나 장비 구성에 따라 다를 수 있으므로 실제 교체나 복구 작업 전에 반드시 원문 로그와 장비 상태를 추가로 확인해야 합니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<hr />
+
+<h2>3. 탐지 대상과 오탐 배제</h2>
+
+<h3>6개 치명 장애 도메인</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>도메인</th>
+      <th>대표 태그</th>
+      <th>주요 탐지 패턴</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>커널과 OS 치명 오류</td>
+      <td><code>OS:커널패닉</code>, <code>OS:커널BUG</code>, <code>OS:커널Oops</code>, <code>OS:커널GPF</code>, <code>OS:CPU락업(Hard)</code>, <code>OS:태스크Hang</code>, <code>OS:RCU-Stall</code>, <code>OS:메모리고갈(OOM)</code></td>
+      <td><code>kernel panic</code>, <code>BUG:</code>, <code>Oops:</code>, <code>general protection fault</code>, <code>hard/soft lockup</code>, D-state <code>blocked</code> 반복, <code>detected stall</code>, OOM Killer 및 <code>systemd-oomd</code> 종료</td>
+    </tr>
+    <tr>
+      <td>서버 하드웨어</td>
+      <td><code>HW:CPU-MCE</code>, <code>HW:메모리-ECC(UE)</code>, <code>HW:펌웨어-GHES/BERT</code>, <code>HW:PCIe-AER</code>, <code>HW:임계과열</code>, <code>HW:전원/팬-IPMI</code></td>
+      <td>MCE 치명 오류, EDAC 비보정 ECC, APEI GHES 치명 메모리 손상 및 <code>FRU:</code> 위치, PCIe AER Fatal/Uncorrected, 온도 임계 초과, IPMI PSU·팬·전압 실패</td>
+    </tr>
+    <tr>
+      <td>물리 스토리지 HW</td>
+      <td><code>HW:디스크-NVMe</code>, <code>HW:디스크-SMART</code>, <code>HW:디스크-미디어오류</code>, <code>HW:RAID컨트롤러</code>, <code>HW:SW-RAID</code>, <code>HW:디스크-I/O</code>, <code>HW:디스크-SATA/SCSI</code></td>
+      <td>NVMe 타임아웃·<code>Unrecovered Read Error</code>·<code>Write Fault</code>·컨트롤러 다운, <code>smartd</code> 치명 경고, <code>critical medium error</code>, RAID/HBA(<code>megaraid_sas</code>, <code>mpt3sas</code>, <code>mpi3mr</code>, <code>smartpqi</code>, <code>hpsa</code>, <code>aacraid</code>) Fault, <code>md/raid</code> 이탈</td>
+    </tr>
+    <tr>
+      <td>SAN 패브릭과 파일시스템</td>
+      <td><code>OS:Multipath단절</code>, <code>OS:SAN-iSCSI단절</code>, <code>OS:SAN-FC경로단절</code>, <code>OS:파일시스템-RO</code>, <code>OS:파일시스템-XFS</code>, <code>OS:파일시스템-EXT4</code>, <code>OS:LVM공간고갈</code>, <code>OS:스토리지-NFS</code></td>
+      <td>Multipath <code>all paths down</code>, iSCSI·FC 포트 단절, 읽기전용 리마운트, XFS 강제 셧다운과 <code>log I/O error</code>, EXT4/JBD2 저널 중단, Thin-Pool 고갈, NFS 무응답 반복</td>
+    </tr>
+    <tr>
+      <td>GPU와 InfiniBand</td>
+      <td><code>HW:GPU-Xid</code>, <code>HW:GPU-버스이탈</code>, <code>HW:IB-HCA</code></td>
+      <td>NVIDIA 치명 Xid(<code>48, 56~64, 74, 79, 92, 94, 95, 119, 120</code>), <code>fallen off the bus</code>, <code>nvidia-fabricmanager</code>·<code>nvswitch</code> 치명 오류, Mellanox <code>mlx4/5_core</code> 펌웨어·헬스 오류</td>
+    </tr>
+    <tr>
+      <td>네트워크와 핵심 데몬</td>
+      <td><code>OS:네트워크-Bonding</code>, <code>OS:네트워크-NIC행</code>, <code>OS:부팅실패</code>, <code>OS:systemd크래시</code>, <code>OS:데몬-SSSD</code>, <code>OS:루트디스크/인증</code>, <code>OS:핵심데몬크래시</code></td>
+      <td>Bonding 전체 슬레이브 단절, <code>NETDEV WATCHDOG</code> TX 타임아웃, 응급 셸 진입 및 루트 마운트 실패, <code>systemd[1]</code> 코어덤프, <code>sssd</code> 비정상 종료, 인증 토큰 오류, 핵심 데몬 <code>segfault</code> 반복</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>자동으로 거르는 경고와 오탐 항목</h3>
+<ul>
+  <li><code>debug:</code> 디버그 로그</li>
+  <li>단일 비트 자동 보정 ECC(<code>Corrected error</code>, <code>CMCI</code>, <code>single-bit ECC</code>)와 단발성 APEI 보정 블록</li>
+  <li>부팅 시 <code>EDAC</code> 드라이버 초기화, <code>rasdaemon</code> 트레이스포인트 활성화, <code>mcelog</code> 정상 기동 알림</li>
+  <li>온도 정상 복구(<code>temperature normal</code>)와 치명 오류가 동반되지 않은 단순 <code>EXT4</code>/<code>XFS</code> 경고</li>
+  <li>사용자 애플리케이션에서 유발된 GPU Xid(<code>13, 31, 32, 43, 45</code>)와 사용자 공간 <code>traps:</code> GPF</li>
+  <li>단독 크래시가 없는 비치명 커널 <code>WARNING: CPU:</code> 스택 추적</li>
+  <li>광학·이동식 드라이브(<code>sr*</code>, <code>scd*</code>, <code>fd*</code>, <code>loop*</code>)의 미디어 미삽입 프로브</li>
+  <li>SAN 경로 단절(<code>Multipath</code>, <code>iSCSI</code>, <code>FC</code>)과 같은 블록 장치에서 파생된 2차 <code>HW:디스크-I/O</code> 오류</li>
+</ul>
+
+<hr />
+
+<h2>4. rhel-health-check 직접 실행과 주요 플래그</h2>
+<p><code>health_check.sh</code>를 거치지 않고 바이너리를 직접 호출해 세부 옵션을 바꿀 수 있습니다.</p>
+
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[# 기본 실행: 현재 + 직전 로테이션 1개, 모든 재부팅 전후 1000줄, sar 30일
+./rhel-health-check -hosts hosts.txt
+
+# gossh 경로를 직접 넘겨 실행
+./rhel-health-check -hosts hosts.txt -gossh-bin /opt/mgmt/bin/gossh
+
+# 보관 로그 전체 + 특정일 추가 검사
+./rhel-health-check -hosts hosts.txt -all-logs -date 2026-12-10]]></ac:plain-text-body>
+</ac:structured-macro>
+
+<table>
+  <thead>
+    <tr>
+      <th>플래그</th>
+      <th>기본값</th>
+      <th>설명</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>-hosts</code></td>
+      <td><code>hosts.txt</code></td>
+      <td>대상 호스트 목록 파일 경로로 <code>#</code> 주석 허용</td>
+    </tr>
+    <tr>
+      <td><code>-config</code></td>
+      <td>내장 기본값</td>
+      <td>설정 JSON 파일 경로</td>
+    </tr>
+    <tr>
+      <td><code>-gossh-bin</code></td>
+      <td>자동 탐색</td>
+      <td><code>gossh</code> 실행 파일 경로로 <code>GOSSH_BIN</code> 환경변수 지원</td>
+    </tr>
+    <tr>
+      <td><code>-rotated</code></td>
+      <td><code>1</code></td>
+      <td>현재 <code>messages</code> 외에 추가로 읽을 최근 로테이션 개수로 <code>0</code>을 주면 현재 파일만 검사</td>
+    </tr>
+    <tr>
+      <td><code>-all-logs</code></td>
+      <td><code>false</code></td>
+      <td>보관된 <code>messages-*</code> 로테이션 전체 검사</td>
+    </tr>
+    <tr>
+      <td><code>-min-score</code></td>
+      <td>내장 기본값</td>
+      <td>내부 판정 임계값 조정용으로 <code>0</code>을 주면 기본 설정 적용</td>
+    </tr>
+    <tr>
+      <td><code>-date</code></td>
+      <td>비어 있음</td>
+      <td><code>YYYY-MM-DD</code> 형식 특정일 로그 존재 여부와 이상 유무 추가 검사</td>
+    </tr>
+    <tr>
+      <td><code>-reboot-depth</code></td>
+      <td><code>1000</code></td>
+      <td>재부팅 전후로 확인할 로그 줄 수</td>
+    </tr>
+    <tr>
+      <td><code>-all-reboots</code></td>
+      <td><code>true</code></td>
+      <td>보관 로그 안의 모든 재부팅 확인으로 <code>-all-reboots=false</code>는 최근 1회만 확인</td>
+    </tr>
+    <tr>
+      <td><code>-from</code> / <code>-to</code></td>
+      <td>30일 전 / 오늘</td>
+      <td><code>YYYY-MM-DD</code> 형식의 <code>sar</code> 조회 기간</td>
+    </tr>
+    <tr>
+      <td><code>-threshold</code></td>
+      <td><code>90</code></td>
+      <td>고부하 구간으로 기록할 CPU·메모리 임계값, 단위 퍼센트</td>
+    </tr>
+    <tr>
+      <td><code>-concurrency</code></td>
+      <td><code>10</code></td>
+      <td>재부팅 컨텍스트 및 <code>per_host</code> 동시 실행 수</td>
+    </tr>
+    <tr>
+      <td><code>-batch-size</code></td>
+      <td><code>100</code></td>
+      <td><code>gossh</code> 일괄 실행 시 한 번에 묶을 호스트 수로 <code>0</code>을 주면 분할 안 함</td>
+    </tr>
+    <tr>
+      <td><code>-timeout</code></td>
+      <td><code>120</code></td>
+      <td>명령 실행 타임아웃, 단위 초</td>
+    </tr>
+    <tr>
+      <td><code>-color</code></td>
+      <td><code>auto</code></td>
+      <td>터미널 색상 출력 모드: <code>auto</code>, <code>always</code>, <code>never</code></td>
+    </tr>
+    <tr>
+      <td><code>-no-sar</code></td>
+      <td><code>false</code></td>
+      <td><code>sar</code> 사용량 점검 생략</td>
+    </tr>
+    <tr>
+      <td><code>-out</code></td>
+      <td>자동 생성</td>
+      <td>평문 리포트 저장 경로로 비워 두면 <code>health-report-&lt;시각&gt;.txt</code>로 저장</td>
+    </tr>
+  </tbody>
+</table>
+
+<hr />
+
+<h2>5. 소스 빌드와 테스트</h2>
+<p>Go 1.20 이상이 설치된 환경이라면 외부 모듈을 받지 않고 표준 라이브러리만으로 다시 빌드하고 단위 테스트를 돌릴 수 있습니다.</p>
+
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[# 단위 테스트 실행
+go test -v ./...
+
+# 정적 바이너리 다시 빌드
+./setup.sh
+
+# 수동 빌드 명령
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o rhel-health-check .]]></ac:plain-text-body>
+</ac:structured-macro>
