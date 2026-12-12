@@ -17,8 +17,9 @@ toolhub 변경 시 커밋·푸시 전에 확인하세요. 빌드와 시험은 �
 
 - [ ] `bash test/parity.sh test/oldmn/mn ./toolhub_os8 <dir.conf...>` 전부 PASS — 예전 `mn` 과 `mnc` 의 출력·종료 코드·cd 파일이 같다 (허용된 차이는 안내 줄 `mn <번호>` → `mnc <번호>` 뿐)
 - [ ] `bash test/install_test.sh` 전부 PASS (설치, 재설치 때 `backup-orig/` 유지, `--uninstall` 복원)
-- [ ] `.60` 에서 `bash /tmp/test.sh auto` 가 **전부 PASS** (동등성, csh/tcsh/bash 폴더 이동, PTY 키보드·마우스, 터미널 복원, `mnc -r gossh 1`)
-- [ ] 같은 실행의 **속도 항목이 모두 PASS** — 시작 ≤ 100 ms, 키·클릭 p95 ≤ 16 ms / 최대 ≤ 50 ms, Esc ≤ 50 ms, 버스트 200회 후 50 ms 이내, ↓ 한 칸 ≤ 2 KB, 10초 유휴 0 바이트·CPU ≤ 1 %, 벤치마크 1000행 ≤ 1 ms. 한 줄이라도 FAIL 이면 완료가 아니다
+- [ ] `python3 test/pty_smoke.py` 전부 PASS
+- [ ] `bash demo/make_bundle.sh` 로 묶음을 만들어 .60 에 배포한 뒤 `.60` 에서 `bash /tmp/test.sh auto` 가 **전부 PASS** (동등성, csh/tcsh/bash 폴더 이동, PTY 키보드·마우스, 터미널 복원, `mnc -r gossh 1`)
+- [ ] 같은 실행의 **속도 항목이 모두 PASS** — 시작 ≤ 100 ms, 키·클릭 p95 ≤ 16 ms / 최대 ≤ 50 ms, Esc ≤ 50 ms, 버스트 200회 후 50 ms 이내, 창 안 ↓ ≤ 2 KB, 스크롤되는 ↓ ≤ 6 KB(120x50), 10초 유휴 0 바이트·CPU ≤ 1 %, 벤치마크 1000행 ≤ 1 ms. 한 줄이라도 FAIL 이면 완료가 아니다
 - [ ] 변경한 동작을 `bash /tmp/test.sh`(그리고 필요하면 `big`)로 직접 실행해 확인했다 (키보드만으로 모든 동작이 되는지 포함)
 - [ ] 종료 경로(정상, Ctrl+C, SIGTERM)에서 터미널이 복원된다 (`ESC[?1006l ESC[?1000l ESC[?1049l`)
 

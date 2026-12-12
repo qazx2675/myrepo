@@ -197,7 +197,7 @@ A gossh -w hosts.txt -c /tmp/x.sh /tmp/
 | `mn <인자...>` | `mnc <인자...>` 와 같음 |
 | `mn --no-mouse` | 마우스 모드 없이 TUI 시작 |
 
-종료 코드: 0 정상, 1 인자 오류·일치 없음, 2 설정 파일 오류.
+종료 코드: 0 정상(TUI 의 q·Ctrl+C 포함), 1 인자 오류·일치 없음·안전하지 않은 경로(경로를 출력하고 "직접 cd 하세요" 안내), 2 설정 파일 오류·`mn.sh` 가 바이너리를 못 찾음·잘못된 모드, 128+n TUI 가 시그널 n 으로 끝남(SIGINT 130, SIGTERM 143, SIGHUP 129). `-r` 에서 `recommend.conf` 가 없으면 1 입니다(목록·TUI 는 추천 없이 동작).
 
 색은 터미널에 출력할 때만 켜지며 `NO_COLOR` 가 비어 있지 않으면 꺼집니다(예전 `mn` 과 같은 규칙).
 
@@ -269,6 +269,8 @@ bash /tmp/test.sh clean    # /tmp/toolhub_demo 삭제
 | `test/parity.sh` | 예전 `mn` 과 출력 비교 |
 | `test/install_test.sh` | 설치·제거 시험(임시 폴더에서만 동작) |
 | `test/perf_check.py`, `test/gen_big.sh`, `demo/test.sh` | 속도 시험, 큰 시험 데이터, 데모 |
+| `test/integ_check.py`, `test/pty_smoke.py` | 통합 점검, TUI PTY 빠른 점검 |
+| `demo/make_bundle.sh` | 데모 묶음 만들기(.58) — 배포: `scp toolhub_demo.tar.gz root@192.168.0.60:/root/ && ssh root@192.168.0.60 'tar -C / -xf /root/toolhub_demo.tar.gz'` |
 
 ## 5. 전역 명령어로 사용하기
 
