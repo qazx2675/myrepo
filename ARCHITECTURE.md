@@ -66,7 +66,10 @@ toolhub_os8 (Go 바이너리)
 | `test/parity.sh` | 예전 `mn` 과 출력·종료 코드·cd 파일 비교 |
 | `test/install_test.sh` | 임시 폴더에서 설치·재설치·제거·복원 시험 |
 | `test/perf_check.py`, `test/gen_big.sh` | 속도 시험, 큰 시험 데이터 만들기 |
-| `demo/test.sh` | 랩 .60 데모(`/tmp/test.sh` 로 복사해 실행) |
+| `demo/test.sh` | 랩 .60 데모(`/tmp/test.sh` 로 복사해 실행). `auto` = 통합 점검 + 속도 시험 |
+| `demo/make_bundle.sh` | .58 에서 빌드·시험 후 `/tmp/test.sh` + `/tmp/toolhub_demo` 묶음(tar) 생성 |
+| `test/integ_check.py` | 통합 점검(동등성, csh/tcsh/bash 이동, PTY 키보드·마우스, 터미널 복원, `-r`) |
+| `test/pty_smoke.py` | TUI 빠른 PTY 점검(종료 경로·복원 순서) |
 | `test/oldmn/` | 비교용 예전 `mn` 사본과 샘플 `dir.conf` |
 
 ### 2.3 설치 후 파일 위치
@@ -102,7 +105,8 @@ toolhub_os8 (Go 바이너리)
 | 키·클릭 → 프레임 완료 p95 / 최대 | ≤ 16 ms / ≤ 50 ms |
 | Esc 키 → 프레임 완료(25 ms 대기 포함) | ≤ 50 ms |
 | 1초에 키·휠 200회 | 마지막 입력 후 50 ms 이내에 마지막 프레임 |
-| ↓ 한 칸의 출력 | ≤ 2 KB (바뀐 줄만) |
+| 창 안에서 ↓ 한 칸의 출력 | ≤ 2 KB (바뀐 줄만) |
+| 목록이 스크롤되는 ↓ (120x50) | ≤ 6 KB (목록 행과 상세 영역) |
 | 10초 유휴 | 0 바이트 기록, CPU ≤ 1 % |
 | 1000행 전체 프레임 Go 벤치마크 | ≤ 1 ms |
 

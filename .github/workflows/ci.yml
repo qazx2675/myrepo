@@ -1,4 +1,5 @@
-# toolhub CI — 다른 프로젝트처럼 프로젝트 폴더 안에 둡니다 (.claude/HPC/toolhub/.github/workflows/ci.yml).
+# toolhub CI. GitHub 는 저장소 루트의 .github/ 만 읽으므로 이 파일은 toolhub 단독 브랜치(파일이 루트)에서 동작합니다.
+# 그래서 working-directory 를 두지 않습니다. master 의 .claude/HPC/toolhub/ 아래에서는 동작하지 않습니다.
 # 외부 모듈이 없으므로 vendor/ 와 -mod=vendor 를 쓰지 않습니다.
 
 name: toolhub CI (Standalone)
@@ -10,10 +11,6 @@ on:
 jobs:
   toolhub:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .claude/HPC/toolhub
-
     steps:
       - uses: actions/checkout@v4
 
@@ -30,3 +27,6 @@ jobs:
 
       - name: Go test
         run: go test ./...
+
+      - name: Gofmt check
+        run: test -z "$(gofmt -l .)"

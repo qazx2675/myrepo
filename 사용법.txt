@@ -5,7 +5,7 @@ toolhub (mn / mnc) 사용법 - 복사해서 쓰는 명령 모음
     설치할 서버에 toolhub 폴더가 아직 없으면 아래 cd 가 "No such file or directory" 로 실패한다.
 
 # 방법 A: 저장소에서 toolhub 브랜치만 받기 (서버가 저장소에 접속할 수 있을 때)
-git clone -b toolhub --single-branch <저장소주소> toolhub
+git clone -b toolhub --single-branch https://github.com/qazx2675/myrepo.git toolhub
 cd toolhub
 
 # 방법 B: 이미 저장소를 받아 둔 서버라면 최신으로 맞춘다
