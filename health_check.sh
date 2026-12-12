@@ -112,10 +112,7 @@ fi
 [[ -n "$CLI_HOSTS" ]] && HOSTS_FILE="$CLI_HOSTS"
 
 EFF_CONFIG="${CLI_CONFIG:-$CONFIG_FILE}"
-EFF_GOSSH="${CLI_GOSSH:-${GOSSH_BIN:-${GOSSH_BIN_ENV:-}}}"
-if [[ -z "$EFF_GOSSH" && -n "${GOSSH_BIN:-}" ]]; then
-	EFF_GOSSH="$GOSSH_BIN"
-fi
+EFF_GOSSH="${CLI_GOSSH:-${GOSSH_BIN:-}}"
 if [[ -z "$EFF_GOSSH" ]]; then
 	if command -v gossh >/dev/null 2>&1; then
 		EFF_GOSSH="$(command -v gossh)"

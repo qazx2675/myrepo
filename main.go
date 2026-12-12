@@ -23,6 +23,7 @@ func main() {
 	to := flag.String("to", "", "sar 종료일 (YYYY-MM-DD, 기본: 오늘)")
 	threshold := flag.Float64("threshold", 90, "사용률 경보 임계값(%) — 이 값 이상인 구간을 보고")
 	concurrency := flag.Int("concurrency", 10, "동시 접속/컨텍스트 수집 수")
+	batchSize := flag.Int("batch-size", 100, "gossh 일괄 실행 시 배치당 최대 호스트 수 (0=분할 없음)")
 	timeout := flag.Int("timeout", 120, "호스트별/배치 원격 명령 타임아웃(초)")
 	colorFlag := flag.String("color", "auto", "터미널 색상 출력 (auto|always|never)")
 	out := flag.String("out", "", "리포트 저장 경로 (기본: health-report-<시각>.txt)")
@@ -62,6 +63,7 @@ func main() {
 		MinScore:    effMinScore,
 		Color:       *colorFlag,
 		Concurrency: *concurrency,
+		BatchSize:   *batchSize,
 		useColor:    shouldUseColor(*colorFlag),
 	}
 	if err := opt.resolveDates(); err != nil {
@@ -76,14 +78,16 @@ func main() {
 
 	reports := checkAllHosts(cfg, opt, hosts)
 	report := RenderReport(reports, opt)
-	fmt.Print(report)
-
 	outPath := *out
 	if outPath == "" {
 		outPath = fmt.Sprintf("health-report-%s.txt", time.Now().Format("20060102-150405"))
 	}
-	if err := os.WriteFile(outPath, []byte(stripANSI(report)), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "리포트 저장 실패: %v\n", err)
+	saveErr := os.WriteFile(outPath, []byte(stripANSI(report)), 0644)
+
+	fmt.Print(report)
+	_ = os.Stdout.Sync()
+	if saveErr != nil {
+		fmt.Fprintf(os.Stderr, "리포트 저장 실패: %v\n", saveErr)
 	} else {
 		fmt.Fprintf(os.Stderr, "리포트 저장: %s\n", outPath)
 	}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -153,6 +154,35 @@ func isHostCritical(r *HostReport) bool {
 	return r != nil && r.Err == nil && (len(r.Criticals) > 0 || len(r.UnlinkedDmesg) > 0)
 }
 
+func hasConfirmedHW(r *HostReport) bool {
+	if r == nil || r.Err != nil {
+		return false
+	}
+	for _, c := range r.Criticals {
+		if isHWTag(c.Tag) {
+			return true
+		}
+	}
+	for _, d := range r.UnlinkedDmesg {
+		if isHWTag(d.Tag) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAnyLinkedDmesg(r *HostReport) bool {
+	if r == nil {
+		return false
+	}
+	for _, c := range r.Criticals {
+		if len(c.LinkedDmesg) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func uniqueTags(r *HostReport) []string {
 	seen := map[string]bool{}
 	var tags []string
@@ -214,6 +244,32 @@ func formatRangeCompact(kind string, rg SarRange) string {
 	return fmt.Sprintf("%s %s %s~%s", kind, sd, st, en)
 }
 
+func sarTimeToSec(t string) int {
+	fields := strings.Fields(strings.TrimSpace(t))
+	if len(fields) == 0 {
+		return 0
+	}
+	parts := strings.Split(fields[0], ":")
+	if len(parts) < 2 {
+		return 0
+	}
+	hh, _ := strconv.Atoi(parts[0])
+	mm, _ := strconv.Atoi(parts[1])
+	ss := 0
+	if len(parts) >= 3 {
+		ss, _ = strconv.Atoi(parts[2])
+	}
+	if len(fields) >= 2 {
+		ap := strings.ToUpper(fields[1])
+		if ap == "AM" && hh == 12 {
+			hh = 0
+		} else if ap == "PM" && hh < 12 {
+			hh += 12
+		}
+	}
+	return hh*3600 + mm*60 + ss
+}
+
 func formatLatestHighUsage(sar *SarResult) string {
 	if sar == nil || sar.Days == 0 {
 		return "-"
@@ -233,7 +289,7 @@ func formatLatestHighUsage(sar *SarResult) string {
 	}
 	if len(sar.Mem.Ranges) > 0 {
 		lastMem := sar.Mem.Ranges[len(sar.Mem.Ranges)-1]
-		if !hasBest || lastMem.Date > bestRange.Date || (lastMem.Date == bestRange.Date && lastMem.End > bestRange.End) {
+		if !hasBest || lastMem.Date > bestRange.Date || (lastMem.Date == bestRange.Date && sarTimeToSec(lastMem.End) > sarTimeToSec(bestRange.End)) {
 			bestKind = "MEM"
 			bestRange = lastMem
 		}
@@ -400,7 +456,7 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 				confStr = colorize(clr, ansiRedBold, fmt.Sprintf("%d%%", mc))
 			}
 			tagStr = formatSummaryTags(r)
-			if r.HWCrossConfirmed {
+			if hasConfirmedHW(r) {
 				hwStr = colorize(clr, ansiMagentaBold, "O")
 			}
 			rbStr = fmt.Sprintf("%d회", len(r.Reboots))
@@ -594,7 +650,7 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 			strings.Join(grpParts, ", "),
 			colorize(clr, ansiDim, "| "+filterNote))
 
-		if r.HWCrossConfirmed {
+		if hasAnyLinkedDmesg(r) {
 			b.WriteString("    * " + colorize(clr, ansiMagentaBold, "dmesg 연관 장애 매칭됨") + " (각 항목 아래 ↳ 표시 참조)\n")
 		}
 
@@ -645,11 +701,22 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 					colorize(clr, ansiDim, fmt.Sprintf("... (동일 태그 총 %d건 중 최초·최근 로그만 요약 표시)", c.TotalCount)))
 			}
 
-			// 인라인 dmesg 연관 로그 출력
-			for _, dl := range c.LinkedDmesg {
-				fmt.Fprintf(&b, "      %s %s\n",
-					colorize(clr, ansiMagentaBold, fmt.Sprintf("↳ [dmesg 연관: %s]", dl.Reason)),
-					strings.TrimSpace(dl.Text))
+			// 인라인 dmesg 연관 로그 출력 (최대 3건 요약)
+			if len(c.LinkedDmesg) <= 3 {
+				for _, dl := range c.LinkedDmesg {
+					fmt.Fprintf(&b, "      %s %s\n",
+						colorize(clr, ansiMagentaBold, fmt.Sprintf("↳ [dmesg 연관: %s]", dl.Reason)),
+						strings.TrimSpace(dl.Text))
+				}
+			} else {
+				for _, idx := range []int{0, 1, len(c.LinkedDmesg) - 1} {
+					dl := c.LinkedDmesg[idx]
+					fmt.Fprintf(&b, "      %s %s\n",
+						colorize(clr, ansiMagentaBold, fmt.Sprintf("↳ [dmesg 연관: %s]", dl.Reason)),
+						strings.TrimSpace(dl.Text))
+				}
+				fmt.Fprintf(&b, "      %s\n",
+					colorize(clr, ansiDim, fmt.Sprintf("... (연관 dmesg 총 %d건 중 대표 3건만 요약 표시)", len(c.LinkedDmesg))))
 			}
 
 			// 1줄 조치 힌트 (+ 확인 안내)
@@ -757,9 +824,15 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 			b.WriteString("  사용량(sar): 데이터 없음 (sysstat 미수집 또는 파일 없음)\n")
 		} else {
 			fmt.Fprintf(&b, "  사용량(sar): %d일치\n", r.Sar.Days)
-			fmt.Fprintf(&b, "    CPU 평균 %.1f%% (피크 %.1f%%, 표본 %d)  /  MEM 평균 %.1f%% (피크 %.1f%%, 표본 %d)\n",
-				r.Sar.CPU.Avg, r.Sar.CPU.Peak, r.Sar.CPU.Samples,
-				r.Sar.Mem.Avg, r.Sar.Mem.Peak, r.Sar.Mem.Samples)
+			cpuLine := "CPU 데이터 없음"
+			if r.Sar.CPU.Samples > 0 {
+				cpuLine = fmt.Sprintf("CPU 평균 %.1f%% (피크 %.1f%%, 표본 %d)", r.Sar.CPU.Avg, r.Sar.CPU.Peak, r.Sar.CPU.Samples)
+			}
+			memLine := "MEM 데이터 없음"
+			if r.Sar.Mem.Samples > 0 {
+				memLine = fmt.Sprintf("MEM 평균 %.1f%% (피크 %.1f%%, 표본 %d)", r.Sar.Mem.Avg, r.Sar.Mem.Peak, r.Sar.Mem.Samples)
+			}
+			fmt.Fprintf(&b, "    %s  /  %s\n", cpuLine, memLine)
 			b.WriteString(renderRanges(fmt.Sprintf("    CPU %.0f%%+ 구간", opt.Threshold), r.Sar.CPU.Ranges, clr))
 			b.WriteString(renderRanges(fmt.Sprintf("    MEM %.0f%%+ 구간", opt.Threshold), r.Sar.Mem.Ranges, clr))
 		}

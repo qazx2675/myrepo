@@ -184,15 +184,17 @@ func (c *Config) compile() error {
 	}
 	c.prefilterRE = buildPrefilterERE(c.Rules, nil)
 	hwGroups := map[string]bool{
-		"hardware":   true,
-		"storage_fs": true,
-		"hpc_gpu_ib": true,
+		"hardware":       true,
+		"storage_hw":     true,
+		"storage_san_fs": true,
+		"storage_fs":     true,
+		"hpc_gpu_ib":     true,
 	}
 	if c.HardwareKey != "" {
 		hwGroups[c.HardwareKey] = true
 	}
 	c.hwPrefiltRE = buildPrefilterERE(c.Rules, hwGroups)
-	c.bootRE = strings.Join(c.BootMarkers, "|")
+	c.bootRE = escapeGosshDangerWords(strings.Join(c.BootMarkers, "|"))
 	return nil
 }
 
@@ -211,6 +213,7 @@ type Options struct {
 	MinScore    int
 	Color       string
 	Concurrency int
+	BatchSize   int
 
 	DateT    time.Time
 	FromT    time.Time
@@ -285,8 +288,8 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// syslogDatePrefix는 YYYY-MM-DD를 rsyslog 기본 포맷의 줄머리("Mon  D" / "Mon DD")로 바꾼다.
+// syslogDatePrefix는 YYYY-MM-DD를 rsyslog 전통 포맷("Mon DD") 및 RHEL 9 ISO-8601("YYYY-MM-DDT") ERE로 바꾼다.
 func syslogDatePrefix(t time.Time) string {
 	mon := t.Format("Jan")
-	return fmt.Sprintf("%s %2d ", mon, t.Day())
+	return fmt.Sprintf("(%s[[:space:]]+0?%d[[:space:]]|%s[T ])", mon, t.Day(), t.Format("2006-01-02"))
 }

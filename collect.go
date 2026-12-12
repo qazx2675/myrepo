@@ -60,13 +60,53 @@ func execWithTimeout(timeoutSec int, name string, args ...string) (string, error
 	return out.String(), nil
 }
 
-// runGosshBatch는 gossh -w <hosts_file> -script "<cmd>" 로 다수 호스트를 일괄 실행하고 호스트별 출력을 분리한다.
+// runGosshBatch는 호스트가 많을 때 BatchSize 단위로 분할해 runGosshChunk를 실행한다.
 func runGosshBatch(cfg *Config, opt Options, hosts []string, cmd string) (map[string]string, map[string]error, error) {
 	gosshBin, err := resolveGosshBin(cfg, opt)
 	if err != nil {
 		return nil, nil, err
 	}
+	batchSize := opt.BatchSize
+	if batchSize <= 0 || len(hosts) <= batchSize {
+		return runGosshChunk(cfg, gosshBin, hosts, cmd)
+	}
 
+	allOut := make(map[string]string, len(hosts))
+	allErr := make(map[string]error, len(hosts))
+	totalChunks := (len(hosts) + batchSize - 1) / batchSize
+	for i := 0; i < len(hosts); i += batchSize {
+		end := i + batchSize
+		if end > len(hosts) {
+			end = len(hosts)
+		}
+		chunkIdx := i/batchSize + 1
+		fmt.Fprintf(os.Stderr, "  배치 실행 [%d/%d] (%d~%d/%d대)...\n", chunkIdx, totalChunks, i+1, end, len(hosts))
+		hOut, hErr, cErr := runGosshChunk(cfg, gosshBin, hosts[i:end], cmd)
+		if cErr != nil {
+			for _, h := range hosts[i:end] {
+				allErr[h] = cErr
+			}
+			continue
+		}
+		for _, h := range hosts[i:end] {
+			allOut[h] = hOut[h]
+			if hErr[h] != nil {
+				allErr[h] = hErr[h]
+			}
+		}
+	}
+	return allOut, allErr, nil
+}
+
+// buildGosshArgs는 gossh 실행 인자 순서를 올바르게 조립한다 (GosshArgs는 항상 -script 앞에 배치).
+func buildGosshArgs(hostsFile string, extraArgs []string, cmd string) []string {
+	args := []string{"-w", hostsFile}
+	args = append(args, extraArgs...)
+	args = append(args, "-script", cmd)
+	return args
+}
+
+func runGosshChunk(cfg *Config, gosshBin string, hosts []string, cmd string) (map[string]string, map[string]error, error) {
 	tmpDir, err := os.MkdirTemp("", "rhel-hc-*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("임시 디렉터리 생성 실패: %w", err)
@@ -78,17 +118,13 @@ func runGosshBatch(cfg *Config, opt Options, hosts []string, cmd string) (map[st
 		return nil, nil, fmt.Errorf("임시 호스트 파일 작성 실패: %w", err)
 	}
 
-	args := []string{"-w", hostsFile, "-script"}
-	args = append(args, cfg.GosshArgs...)
-	args = append(args, cmd)
-
+	args := buildGosshArgs(hostsFile, cfg.GosshArgs, cmd)
 	out, runErr := execWithTimeout(cfg.TimeoutSec, gosshBin, args...)
 	hostOut, hostErr := parseGosshOutput(out, hosts)
 
-	// gossh가 만든 <hostsFile>_res_off 등 부수 파일이 있으면 미응답 호스트 오류 메시지에 참고
-	if runErr != nil && len(out) == 0 {
+	if runErr != nil {
 		for _, h := range hosts {
-			if hostErr[h] == nil {
+			if hostErr[h] == nil && strings.TrimSpace(hostOut[h]) == "" {
 				hostErr[h] = runErr
 			}
 		}
@@ -224,38 +260,39 @@ func buildLogCmd(cfg *Config, opt Options) string {
 	b.WriteString("echo '===PROBLEMS==='\n")
 	b.WriteString("for _f in $_FILES; do\n")
 	b.WriteString("  echo \"===LOGFILE $_f===\"\n")
-	fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null ;;\n    *) LC_ALL=C grep -nEi -- %s \"$_f\" 2>/dev/null ;;\n  esac\n",
-		shellQuote(cfg.prefilterRE), shellQuote(cfg.prefilterRE))
+	fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null | head -n 5000 ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null | head -n 5000 ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null | head -n 5000 ;;\n    *) LC_ALL=C grep -nEi -- %s \"$_f\" 2>/dev/null | head -n 5000 ;;\n  esac\n",
+		shellQuote(cfg.prefilterRE), shellQuote(cfg.prefilterRE), shellQuote(cfg.prefilterRE), shellQuote(cfg.prefilterRE))
 	b.WriteString("done\n")
 
 	if cfg.hwPrefiltRE != "" {
 		b.WriteString("echo '===DMESG==='\n")
-		fmt.Fprintf(&b, "(LC_ALL=C dmesg -T 2>/dev/null || LC_ALL=C dmesg 2>/dev/null) | LC_ALL=C grep -Ei -- %s 2>/dev/null\n",
+		fmt.Fprintf(&b, "(LC_ALL=C dmesg -T 2>/dev/null || LC_ALL=C dmesg 2>/dev/null) | LC_ALL=C grep -Ei -- %s 2>/dev/null | head -n 2000\n",
 			shellQuote(cfg.hwPrefiltRE))
 	}
 
 	b.WriteString("echo '===BOOTS==='\n")
 	b.WriteString("for _f in $_FILES; do\n")
 	b.WriteString("  echo \"===BOOTFILE $_f===\"\n")
-	fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *) LC_ALL=C grep -nE -- %s \"$_f\" 2>/dev/null ;;\n  esac\n",
-		shellQuote(cfg.bootRE), shellQuote(cfg.bootRE))
+	fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *) LC_ALL=C grep -nE -- %s \"$_f\" 2>/dev/null ;;\n  esac\n",
+		shellQuote(cfg.bootRE), shellQuote(cfg.bootRE), shellQuote(cfg.bootRE), shellQuote(cfg.bootRE))
 	b.WriteString("done\n")
 
 	if opt.hasDate {
 		pfx := "^" + syslogDatePrefix(opt.DateT)
+		b.WriteString("_DATEFILES=\"\"\n")
 		b.WriteString("echo '===DATEPRESENT==='\n")
 		b.WriteString("for _f in \"$MSG\" \"${MSG}-\"*; do\n")
 		b.WriteString("  [ -f \"$_f\" ] || continue\n")
-		fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && echo \"$_f\" ;;\n    *) LC_ALL=C grep -lE -- %s \"$_f\" 2>/dev/null ;;\n  esac\n",
-			shellQuote(pfx), shellQuote(pfx))
+		fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n    *) LC_ALL=C grep -qE -- %s \"$_f\" 2>/dev/null && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n  esac\n",
+			shellQuote(pfx), shellQuote(pfx), shellQuote(pfx), shellQuote(pfx))
 		b.WriteString("done\n")
 
 		b.WriteString("echo '===DATEPROBLEMS==='\n")
-		b.WriteString("for _f in \"$MSG\" \"${MSG}-\"*; do\n")
+		b.WriteString("for _f in $_DATEFILES; do\n")
 		b.WriteString("  [ -f \"$_f\" ] || continue\n")
 		fmt.Fprintf(&b, "  echo \"===DATEFILE $_f===\"\n")
-		fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null | LC_ALL=C grep -Ei -- %s 2>/dev/null ;;\n    *) LC_ALL=C grep -nE -- %s \"$_f\" 2>/dev/null | LC_ALL=C grep -Ei -- %s 2>/dev/null ;;\n  esac\n",
-			shellQuote(pfx), shellQuote(cfg.prefilterRE), shellQuote(pfx), shellQuote(cfg.prefilterRE))
+		fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null | LC_ALL=C grep -Ei -- %s 2>/dev/null | head -n 5000 ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null | LC_ALL=C grep -Ei -- %s 2>/dev/null | head -n 5000 ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null | LC_ALL=C grep -Ei -- %s 2>/dev/null | head -n 5000 ;;\n    *) LC_ALL=C grep -nE -- %s \"$_f\" 2>/dev/null | LC_ALL=C grep -Ei -- %s 2>/dev/null | head -n 5000 ;;\n  esac\n",
+			shellQuote(pfx), shellQuote(cfg.prefilterRE), shellQuote(pfx), shellQuote(cfg.prefilterRE), shellQuote(pfx), shellQuote(cfg.prefilterRE), shellQuote(pfx), shellQuote(cfg.prefilterRE))
 		b.WriteString("done\n")
 	}
 
@@ -555,11 +592,27 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 	if opt.hasDate {
 		d := &DateResult{Present: datePresent}
 		if len(dateRawLines) > 0 {
-			deval := evaluateLogs(dateRawLines, dmesgLines, rebootStarts, opt, cfg)
+			deval := evaluateLogs(dateRawLines, filterDmesgByDate(dmesgLines, opt.DateT), rebootStarts, opt, cfg)
 			d.Criticals = deval.Criticals
 		}
 		r.Date = d
 	}
+}
+
+func filterDmesgByDate(dmesgLines []string, t time.Time) []string {
+	if len(dmesgLines) == 0 {
+		return nil
+	}
+	monDay := fmt.Sprintf("%s %2d ", t.Format("Jan"), t.Day())
+	monDaySingle := fmt.Sprintf("%s %d ", t.Format("Jan"), t.Day())
+	isoDay := t.Format("2006-01-02")
+	var out []string
+	for _, dl := range dmesgLines {
+		if strings.Contains(dl, monDay) || strings.Contains(dl, monDaySingle) || strings.Contains(dl, isoDay) {
+			out = append(out, dl)
+		}
+	}
+	return out
 }
 
 // analyzeOSInstall은 OS 설치 참조 파일들의 mtime·ctime·birth 및 rpm basesystem 설치시각을 3중 교차 검증해

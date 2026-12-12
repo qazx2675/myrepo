@@ -100,7 +100,7 @@ func defaultRules() []Rule {
 		{
 			ID: "os_bug", Group: "critical_os", Tag: "OS:커널BUG",
 			Hint:          "커널 버전·서드파티 모듈(GPU/스토리지 드라이버) 충돌 여부 점검 필요",
-			Pattern:       `(kernel:\s+BUG:|kernel BUG at|BUG: unable to handle|BUG: scheduling while atomic|BUG: Bad page|BUG: soft lockup|BUG: spinlock|watchdog: BUG)`,
+			Pattern:       `(kernel:\s+BUG:|kernel BUG at|BUG: unable to handle|BUG: scheduling while atomic|BUG: Bad page|BUG: spinlock)`,
 			Prefilter:     `BUG:`,
 			Weight: 100, CaseSensitive: true, HighCertainty: true, Desc: "커널 BUG",
 		},
@@ -130,7 +130,7 @@ func defaultRules() []Rule {
 		},
 		{
 			ID: "os_soft_lockup", Group: "critical_os", Tag: "OS:CPU락업(Soft)",
-			Hint:          "CPU 스케줄링 정지 — 과부하 프로세스 또는 커널 드라이버 점유 확인 필요",
+			Hint:          "CPU 스케줄링 정지 — 과부하 프로세스·메모리 회수(kswapd) 경합 또는 드라이버 점유 확인 필요",
 			Pattern:       `soft lockup - CPU#[0-9]+ stuck`, Prefilter: `soft lockup`,
 			Weight: 100, Desc: "CPU Soft Lockup",
 		},
@@ -155,10 +155,10 @@ func defaultRules() []Rule {
 		},
 		{
 			ID: "os_oom", Group: "critical_os", Tag: "OS:메모리고갈(OOM)",
-			Hint:          "종료된 프로세스 메모리 점유량·메모리 누수·Swap/cgroup 제한 확인 필요",
-			Pattern:       `(Out of memory: Kill(ed)? process|oom-killer|invoked oom-killer)`,
-			Prefilter:     `Out of memory|oom-killer`,
-			Weight: 100, Desc: "메모리 고갈(OOM Killer)",
+			Hint:          "종료된 프로세스 메모리 점유량·메모리 누수·Swap/cgroup(systemd-oomd) 제한 확인 필요",
+			Pattern:       `(Out of memory: Kill(ed)? process|Memory cgroup out of memory: Kill(ed)? process|oom-kill:constraint=|invoked oom-killer|systemd-oomd(?:\[[0-9]+\])?:.*Killed .* due to memory pressure|Failed with result 'oom-kill')`,
+			Prefilter:     `Out of memory|oom-kill|systemd-oomd`,
+			Weight: 100, Desc: "메모리 고갈(OOM Killer / systemd-oomd)",
 		},
 		{
 			ID: "os_call_trace", Group: "critical_os", Tag: "OS:커널크래시",
@@ -169,7 +169,7 @@ func defaultRules() []Rule {
 		{
 			ID: "os_rip_code", Group: "critical_os", Tag: "OS:커널크래시",
 			Hint:          "커널 스택 추적 발생 — 직전/직후 로그의 유발 모듈 및 메모리 상태 확인 필요",
-			Pattern:       `(kernel:\s+RIP:|kernel:\s+Code:)`, Prefilter: `RIP:|Code:`,
+			Pattern:       `(kernel:\s+RIP:|kernel:\s+Code:)`, Prefilter: `kernel:[[:space:]]+(RIP|Code):`,
 			Weight: 50, CaseSensitive: true, Desc: "커널 크래시 레지스터(RIP/Code)",
 		},
 
@@ -184,15 +184,22 @@ func defaultRules() []Rule {
 		{
 			ID: "hw_edac_ue", Group: "hardware", Tag: "HW:메모리-ECC(UE)",
 			Hint:          "해당 MC/DIMM 슬롯 비보정(UE) 메모리 장애 — 벤더 DIMM 교체 점검 요청 필요",
-			Pattern:       `EDAC.*(UE |Uncorrected|uncorrectable|Fatal)`,
-			Prefilter:     `EDAC`,
+			Pattern:       `EDAC.*(\bUE\b|Uncorrected|uncorrectable|Fatal)`,
+			Prefilter:     `EDAC.*(UE|Uncorrect|Fatal)`,
 			Weight: 100, HighCertainty: true, Desc: "메모리 비보정 ECC(UE) 오류",
+		},
+		{
+			ID: "hw_mem_ue_apei", Group: "hardware", Tag: "HW:메모리-ECC(UE)",
+			Hint:          "해당 DIMM/메모리 비보정(UE) 하드웨어 손상 — BMC/SEL·FRU(DIMM) 확인 및 벤더 교체 점검 요청 필요",
+			Pattern:       `(Memory failure:.*(Killing .* due to hardware memory corruption|hardware memory corruption)|\[Hardware Error\]:.*(multi-bit ECC|event severity:\s*(fatal|recoverable)))`,
+			Prefilter:     `Memory failure:|multi-bit ECC|event severity:`,
+			Weight: 100, HighCertainty: true, Desc: "APEI GHES 비보정 ECC / HWPoison 메모리 손상",
 		},
 		{
 			ID: "hw_ghes_bert", Group: "hardware", Tag: "HW:펌웨어-GHES/BERT",
 			Hint:          "이전 부팅/ACPI 펌웨어 치명 기록 — BMC 시스템 이벤트 로그 확인 필요",
 			Pattern:       `(GHES:.*error severity:\s*fatal|BERT: Error records from previous boot)`,
-			Prefilter:     `GHES:|BERT:`,
+			Prefilter:     `GHES:.*fatal|BERT: Error records`,
 			Weight: 100, HighCertainty: true, Desc: "펌웨어 GHES/BERT 치명 기록",
 		},
 		{
@@ -206,14 +213,14 @@ func defaultRules() []Rule {
 			ID: "hw_thermal_crit", Group: "hardware", Tag: "HW:임계과열",
 			Hint:          "CPU/시스템 임계 온도 초과 — 팬 상태·히트싱크·상면 랙 쿨링 점검 필요",
 			Pattern:       `(Critical temperature|temperature above threshold, cpu clock throttled|Thermal.*(critical|emergency|shutdown))`,
-			Prefilter:     `Critical temperature|temperature above threshold|Thermal`,
+			Prefilter:     `Critical temperature|temperature above threshold|Thermal.*(critical|emergency|shutdown)`,
 			Weight: 100, Desc: "CPU/시스템 임계 과열",
 		},
 		{
 			ID: "hw_ipmi_crit", Group: "hardware", Tag: "HW:전원/팬-IPMI",
 			Hint:          "IPMI 센서(PSU/팬/전압) 이상 — BMC 하드웨어 상태 및 전원 이중화 확인 필요",
 			Pattern:       `ipmi.*(non-recoverable|critical|power supply.*fail|fan.*fail|voltage.*fail)`,
-			Prefilter:     `ipmi`,
+			Prefilter:     `ipmi.*(non-recoverable|critical|fail)`,
 			Weight: 100, Desc: "IPMI/BMC 전원·팬·전압 치명 오류",
 		},
 		{
@@ -224,86 +231,115 @@ func defaultRules() []Rule {
 			Weight: 70, RepeatBonus: 30, RepeatMin: 2, CaseSensitive: true, Desc: "하드웨어 에러 로그",
 		},
 
-		// 3. storage_fs: 파일시스템 / NVMe / RAID / Multipath / NFS 장애
+		// 3-A. storage_hw: 물리 디스크 / NVMe / SMART / RAID 하드웨어 장애
+		// 3-B. storage_san_fs: 파일시스템 / Multipath / SAN(iSCSI·FC) / LVM / NFS OS·패브릭 장애
 		{
-			ID: "fs_ro_remount", Group: "storage_fs", Tag: "OS:파일시스템-RO",
+			ID: "fs_ro_remount", Group: "storage_san_fs", Tag: "OS:파일시스템-RO",
 			Hint:          "파일시스템 오류로 읽기전용 전환 — 디스크·스토리지 점검 및 fsck/복구 필요",
 			Pattern:       `[Rr]emounting filesystem read-only`,
 			Prefilter:     `remounting filesystem read-only`,
 			Weight: 100, HighCertainty: true, Desc: "파일시스템 읽기전용 강제 전환",
 		},
 		{
-			ID: "fs_xfs_shutdown", Group: "storage_fs", Tag: "OS:파일시스템-XFS",
-			Hint:          "XFS 강제 셧다운 — 하위 블록/RAID 이상 확인 후 언마운트·xfs_repair 점검 필요",
-			Pattern:       `(xfs_force_shutdown|XFS \([^)]+\):.*(Shutting down filesystem|Log I/O Error Detected|Corruption|Internal error|Metadata I/O error|I/O error occurred))`,
-			Prefilter:     `xfs_force_shutdown|XFS`,
+			ID: "fs_xfs_shutdown", Group: "storage_san_fs", Tag: "OS:파일시스템-XFS",
+			Hint:          "XFS 강제 셧다운 — 하위 물리 디스크·SAN 경로 정상 여부 먼저 확인 후 언마운트·xfs_repair 점검 필요",
+			Pattern:       `(xfs_(?:do_)?force_shutdown|XFS \([^)]+\):.*(Shutting down filesystem|Filesystem has been shut down|Log I/O Error Detected|log I/O error|Corruption|Internal error|Metadata I/O error|I/O error occurred))`,
+			Prefilter:     `xfs_force_shutdown|xfs_do_force_shutdown|Shutting down filesystem|Filesystem has been shut down|Log I/O Error|Metadata I/O error|XFS.*(Corruption|Internal error|I/O error)`,
 			Weight: 100, HighCertainty: true, Desc: "XFS 강제 셧다운/손상",
 		},
 		{
-			ID: "fs_ext4_err", Group: "storage_fs", Tag: "OS:파일시스템-EXT4",
+			ID: "fs_ext4_err", Group: "storage_san_fs", Tag: "OS:파일시스템-EXT4",
 			Hint:          "EXT4/JBD2 오류 — 디스크 상태 확인 및 언마운트 후 e2fsck 점검 필요",
 			Pattern:       `(EXT4-fs error|JBD2:.*Aborting journal|EXT4-fs.*corrupt)`,
-			Prefilter:     `EXT4-fs|JBD2:`,
+			Prefilter:     `EXT4-fs error|EXT4-fs.*corrupt|Aborting journal`,
 			Weight: 100, Desc: "EXT4 오류/저널 중단",
 		},
 		{
-			ID: "st_nvme_crit", Group: "storage_fs", Tag: "HW:디스크-NVMe",
-			Hint:          "NVMe I/O 타임아웃/컨트롤러 다운 — nvme smart-log 및 SSD/PCIe 상태 확인 필요",
-			Pattern:       `nvme[0-9a-z]*:.*(I/O .*timeout|controller is down|Identify Controller failed|resetting controller|Device not ready; aborting|failed to set APST)`,
-			Prefilter:     `nvme`,
-			Weight: 100, Desc: "NVMe 타임아웃/컨트롤러 다운",
+			ID: "st_nvme_crit", Group: "storage_hw", Tag: "HW:디스크-NVMe",
+			Hint:          "NVMe 물리 미디어/컨트롤러 장애 — nvme smart-log·PCIe 상태 확인 및 SSD 교체 점검 요청 필요",
+			Pattern:       `nvme[0-9a-z]*:.*(I/O .*timeout|controller is down|Identify Controller failed|resetting controller|Device not ready; aborting|Removing after probe failure|failed to set APST|Unrecovered Read Error|Write Fault|Media and Data Integrity|sct 0x2\s*/\s*sc 0x8[0-7])`,
+			Prefilter:     `nvme.*(timeout|controller is down|Identify Controller failed|resetting controller|Device not ready|Removing after probe failure|failed to set APST|Unrecovered Read Error|Write Fault|Media and Data Integrity|sct 0x2)`,
+			Weight: 100, HighCertainty: true, Desc: "NVMe 물리 미디어/컨트롤러 치명 오류",
 		},
 		{
-			ID: "st_raid_ctrl", Group: "storage_fs", Tag: "HW:RAID컨트롤러",
+			ID: "st_smartd_crit", Group: "storage_hw", Tag: "HW:디스크-SMART",
+			Hint:          "디스크/NVMe SMART 치명 경고 — smartctl/nvme smart-log 확인 후 디스크 교체 점검 요청 필요",
+			Pattern:       `smartd(?:\[[0-9]+\])?:.*(critical warning:\s*0x0*[1-9a-f]|FAILED SMART|Failed SMART usage Attribute|unreadable \(pending\) sectors|offline uncorrectable sectors)`,
+			Prefilter:     `smartd.*(critical warning|FAILED SMART|Failed SMART|unreadable|uncorrectable)`,
+			Weight: 100, HighCertainty: true, Desc: "smartd 물리 디스크/NVMe SMART 치명 경고",
+		},
+		{
+			ID: "st_media_err", Group: "storage_hw", Tag: "HW:디스크-미디어오류",
+			Hint:          "물리 디스크 미디어 배드섹터/NAND 결함 — 즉시 백업 및 벤더 디스크 교체 점검 요청 필요",
+			Pattern:       `((?:blk_update_request:\s*)?critical medium error,\s*dev\s+(?:nvme[0-9a-z]+|sd[a-z]+[0-9]*|hd[a-z]+[0-9]*|vd[a-z]+[0-9]*)|Sense Key\s*:\s*(Medium Error|Hardware Error))`,
+			Prefilter:     `critical medium error|Sense Key.*(Medium Error|Hardware Error)`,
+			Weight: 100, HighCertainty: true, Desc: "물리 디스크 미디어/하드웨어 결함",
+		},
+		{
+			ID: "st_raid_ctrl", Group: "storage_hw", Tag: "HW:RAID컨트롤러",
 			Hint:          "RAID/HBA 컨트롤러 Fault — storcli/perccli/ssacli 및 BMC 디스크/캐시배터리 점검 필요",
-			Pattern:       `(megaraid_sas|mpt[23]sas|smartpqi|hpsa|aacraid).*([Ff]ault|dead|offline|reset failed|command timeout|unrecoverable|FW in FAULT)`,
-			Prefilter:     `megaraid_sas|mpt[23]sas|smartpqi|hpsa|aacraid`,
+			Pattern:       `(megaraid_sas|mpt[23]sas|mpi3mr|smartpqi|hpsa|aacraid).*([Ff]ault|dead|offline|reset failed|command timeout|unrecoverable|FW in FAULT)`,
+			Prefilter:     `(megaraid_sas|mpt[23]sas|mpi3mr|smartpqi|hpsa|aacraid).*(fault|dead|offline|reset failed|timeout|unrecoverable)`,
 			Weight: 100, HighCertainty: true, Desc: "RAID/HBA 컨트롤러 장애",
 		},
 		{
-			ID: "st_md_raid", Group: "storage_fs", Tag: "HW:SW-RAID",
+			ID: "st_md_raid", Group: "storage_hw", Tag: "HW:SW-RAID",
 			Hint:          "mdadm --detail 로 이탈 디스크 확인 및 물리 디스크 교체/리빌드 필요",
 			Pattern:       `md/raid[0-9]*:.*(Disk failure|removing.*from active array|array.*degraded|cannot start dirty)`,
 			Prefilter:     `md/raid`,
 			Weight: 100, Desc: "소프트웨어 RAID 디스크 장애",
 		},
 		{
-			ID: "st_multipath_all", Group: "storage_fs", Tag: "OS:Multipath단절",
-			Hint:          "SAN/FC 전체 경로 단절 — multipath -ll 및 HBA/스위치/스토리지 경로 확인 필요",
-			Pattern:       `device-mapper: multipath:.*all paths down|multipathd:.*all paths down`,
-			Prefilter:     `multipath`,
+			ID: "st_multipath_all", Group: "storage_san_fs", Tag: "OS:Multipath단절",
+			Hint:          "SAN/FC 전체 활성 경로 단절(0 paths) — 로컬 디스크 교체 전 multipath -ll·SAN 스위치/스토리지 경로 확인 필요",
+			Pattern:       `(device-mapper: multipath:.*all paths down|multipathd(?:\[[0-9]+\])?:.*(all paths down|remaining active paths:\s*0\b))`,
+			Prefilter:     `all paths down|remaining active paths:[[:space:]]*0`,
 			Weight: 100, HighCertainty: true, Desc: "Multipath 전체 경로 단절",
 		},
 		{
-			ID: "st_multipath_path", Group: "storage_fs", Tag: "OS:Multipath경로실패",
-			Hint:          "Multipath 반복 경로 실패 — multipath -ll 로 Failed 경로 및 FC 링크 확인 필요",
-			Pattern:       `multipathd:.*(mark as failed|path.*down|checker failed)`,
-			Prefilter:     `multipath`,
+			ID: "st_multipath_path", Group: "storage_san_fs", Tag: "OS:Multipath경로실패",
+			Hint:          "Multipath 반복 경로 실패 — multipath -ll 로 Failed 경로 및 SAN/FC 링크 확인 필요",
+			Pattern:       `multipathd(?:\[[0-9]+\])?:.*(mark as failed|path.*down|checker failed)`,
+			Prefilter:     `multipathd.*(mark as failed|path.*down|checker failed)`,
 			Weight: 50, RepeatBonus: 50, RepeatMin: 3, Desc: "Multipath 경로 반복 실패",
 		},
 		{
-			ID: "st_thin_full", Group: "storage_fs", Tag: "OS:LVM공간고갈",
+			ID: "st_san_iscsi", Group: "storage_san_fs", Tag: "OS:SAN-iSCSI단절",
+			Hint:          "외부 iSCSI SAN 네트워크/세션 단절 — 로컬 디스크 교체 전 스토리지 네트워크·타겟 및 multipath 경로 확인 필요",
+			Pattern:       `(iscsid(?:\[[0-9]+\])?:.*(ISCSI_ERR_NOP_TIMEDOUT|cannot make a connection to)|session[0-9]+:\s*session recovery timed out)`,
+			Prefilter:     `ISCSI_ERR_NOP_TIMEDOUT|cannot make a connection to|session recovery timed out`,
+			Weight: 100, HighCertainty: true, Desc: "iSCSI SAN 세션/연결 단절",
+		},
+		{
+			ID: "st_san_fc", Group: "storage_san_fs", Tag: "OS:SAN-FC경로단절",
+			Hint:          "외부 FC SAN 스위치/스토리지 경로 단절 — 로컬 디스크/HBA 교체 전 SAN 패브릭 및 multipath(no_path_retry) 확인 필요",
+			Pattern:       `(rport-[0-9:.-]+:\s*blocked FC remote port time out|hostbyte=DID_(TRANSPORT_DISRUPTED|NO_CONNECT))`,
+			Prefilter:     `blocked FC remote port time out|DID_TRANSPORT_DISRUPTED|DID_NO_CONNECT`,
+			Weight: 100, HighCertainty: true, Desc: "FC SAN 원격 포트/전송 단절",
+		},
+		{
+			ID: "st_thin_full", Group: "storage_san_fs", Tag: "OS:LVM공간고갈",
 			Hint:          "LVM Thin-Pool 공간 고갈 — lvs 확인 및 풀 용량 증설/불필요 데이터 정리 필요",
 			Pattern:       `device-mapper: thin:.*(no free space|out of (data|metadata) space|read-only)`,
 			Prefilter:     `device-mapper: thin`,
 			Weight: 100, Desc: "LVM Thin-Pool 공간 고갈",
 		},
 		{
-			ID: "st_blk_crit", Group: "storage_fs", Tag: "HW:디스크-I/O",
+			ID: "st_blk_crit", Group: "storage_hw", Tag: "HW:디스크-I/O",
 			Hint:          "블록 디스크 I/O 반복 오류 — smartctl 및 RAID/스토리지 배드섹터 확인 필요",
-			Pattern:       `(blk_update_request:.*(I/O error|critical target error|critical medium error|critical space allocation)|end_request: I/O error|Buffer I/O error on dev|unrecovered read error)`,
-			Prefilter:     `blk_update_request|end_request|Buffer I/O error|unrecovered read error`,
+			Pattern:       `(blk_update_request:.*(I/O error|critical target error|critical medium error|critical space allocation)|(?:^|kernel:\s+|\][ \t]+)I/O error,\s*dev\s+[a-z0-9_-]+|end_request: I/O error|Buffer I/O error on dev|unrecovered read error)`,
+			Prefilter:     `blk_update_request|end_request: I/O error|Buffer I/O error|I/O error, dev |unrecovered read error`,
 			Weight: 60, RepeatBonus: 40, RepeatMin: 3, Desc: "블록 디바이스 I/O 오류",
 		},
 		{
-			ID: "st_scsi_ata_err", Group: "storage_fs", Tag: "HW:디스크-SATA/SCSI",
+			ID: "st_scsi_ata_err", Group: "storage_hw", Tag: "HW:디스크-SATA/SCSI",
 			Hint:          "SATA/SCSI 명령 실패 반복 — 디스크 케이블/백플레인/디스크 물리 상태 확인 필요",
-			Pattern:       `(ata[0-9.]+:.*(failed command|hard resetting link|frozen)|scsi.*(rejecting I/O|Device offlined|Unhandled error code|medium error))`,
-			Prefilter:     `ata[0-9]|scsi`,
+			Pattern:       `(ata[0-9.]+:.*(failed command|hard resetting link|frozen)|(?:scsi|sd [0-9]+:[0-9]+:[0-9]+:[0-9]+).*?(rejecting I/O|Device offlined|Unhandled error code|medium error))`,
+			Prefilter:     `ata[0-9].*(failed command|hard resetting link|frozen)|rejecting I/O|Device offlined|Unhandled error code|medium error`,
 			Weight: 60, RepeatBonus: 40, RepeatMin: 3, Desc: "SATA/SCSI 디스크 명령 실패",
 		},
 		{
-			ID: "st_nfs_hang", Group: "storage_fs", Tag: "OS:스토리지-NFS",
+			ID: "st_nfs_hang", Group: "storage_san_fs", Tag: "OS:스토리지-NFS",
 			Hint:          "NFS 서버 응답 지연/단절 — NFS 서버 상태, 네트워크/MTU, 마운트 응답 확인 필요",
 			Pattern:       `nfs: server .* not responding, still trying`,
 			Prefilter:     `not responding, still trying`,
@@ -329,7 +365,7 @@ func defaultRules() []Rule {
 			ID: "ib_mlx_fatal", Group: "hpc_gpu_ib", Tag: "HW:IB-HCA",
 			Hint:          "Mellanox HCA 펌웨어/헬스 치명 오류 — ibstat/mlxfwmanager 및 케이블/어댑터 점검 필요",
 			Pattern:       `mlx[45]_core.*(health compromised|firmware internal error|assert_var|cmd.*timeout.*fatal|port.*down.*fatal)`,
-			Prefilter:     `mlx[45]_core`,
+			Prefilter:     `mlx[45]_core.*(health compromised|firmware internal error|assert_var|fatal)`,
 			Weight: 100, HighCertainty: true, Desc: "InfiniBand(Mellanox) 치명 오류",
 		},
 
@@ -353,7 +389,7 @@ func defaultRules() []Rule {
 		{
 			ID: "sys_emergency", Group: "system_daemon", Tag: "OS:부팅실패",
 			Hint:          "응급 셸 진입/루트 마운트 실패 — fstab/LVM/dracut 및 NIC 드라이버 확인 필요",
-			Pattern:       `(Entering emergency mode|Welcome to emergency mode|dracut.*Could not boot|Failed to mount /|Give root password for maintenance)`,
+			Pattern:       `(Entering emergency mode|Welcome to emergency mode|dracut.*Could not boot|Failed to mount /(?:\s|$|\.)|Failed to mount /sysroot|Give root password for maintenance)`,
 			Prefilter:     `emergency mode|Could not boot|Failed to mount /|Give root password`,
 			Weight: 100, HighCertainty: true, Desc: "응급 셸 진입/부팅 실패",
 		},
@@ -361,14 +397,14 @@ func defaultRules() []Rule {
 			ID: "sys_systemd_core", Group: "system_daemon", Tag: "OS:systemd크래시",
 			Hint:          "systemd(PID 1) 비정상 동작 — 메모리/디스크 상태 및 직전 커널 오류 확인 필요",
 			Pattern:       `systemd\[1\]:.*(Caught <[^>]+>, dumped core|Freezing execution)`,
-			Prefilter:     `systemd\[1\]:`,
+			Prefilter:     `Caught <|Freezing execution`,
 			Weight: 100, CaseSensitive: true, Desc: "systemd(PID 1) 코어덤프/프리징",
 		},
 		{
 			ID: "sys_sssd_fatal", Group: "system_daemon", Tag: "OS:데몬-SSSD",
 			Hint:          "SSSD 비정상 종료(계정 접속 불가 위험) — sssd 서비스 상태·LDAP 연결 확인 후 재시작 필요",
 			Pattern:       `sssd.*(Exiting the SSSD|watchdog.*terminating|Could not restart process)`,
-			Prefilter:     `sssd`,
+			Prefilter:     `Exiting the SSSD|watchdog.*terminating|Could not restart process`,
 			Weight: 100, Desc: "SSSD 인증 데몬 비정상 종료",
 		},
 		{
@@ -398,8 +434,18 @@ func defaultExcludeRules() []ExcludeRule {
 		},
 		{
 			ID:      "ex_corrected_ecc",
-			Pattern: `([Cc]orrected error|[Cc]orrectable [Ee]rror|corrected memory error|CMCI|severity=Corrected)`,
+			Pattern: `([Cc]orrected error|[Cc]orrectable [Ee]rror|corrected memory error|CMCI|severity=Corrected|event severity:\s*corrected|\btype:\s*corrected\b|single-bit ECC)`,
 			Desc:    "단일비트 자동 보정 ECC/CMCI 알림",
+		},
+		{
+			ID:      "ex_optical_removable",
+			Pattern: `(\bdev (?:sr|scd|fd|loop)[0-9]+\b|sr [0-9]+:[0-9]+:[0-9]+:[0-9]+:\s*\[sr[0-9]+\]|Sense Key\s*:\s*Not Ready|Add\.\s*Sense:\s*Medium not present)`,
+			Desc:    "광학 드라이브(sr0)·이동식 미디어 미삽입 프로브",
+		},
+		{
+			ID:      "ex_rasdaemon_init",
+			Pattern: `rasdaemon(?:\[[0-9]+\])?:.*event enabled`,
+			Desc:    "rasdaemon 트레이스포인트 정상 활성화 알림",
 		},
 		{
 			ID:      "ex_edac_init",
@@ -488,7 +534,9 @@ func groupDefaultTag(g string) string {
 	switch g {
 	case "hardware":
 		return "HW:하드웨어"
-	case "storage_fs":
+	case "storage_hw":
+		return "HW:스토리지"
+	case "storage_san_fs", "storage_fs":
 		return "OS:스토리지/FS"
 	case "hpc_gpu_ib":
 		return "HW:GPU/IB"
@@ -576,9 +624,15 @@ func isExcluded(excludes []ExcludeRule, text string) (excluded bool, kernelWarn 
 	return false, false
 }
 
-// isHWGroup은 dmesg 연관 확인 대상 디바이스/하드웨어 도메인인지 반환한다.
+// isHWGroup은 물리 하드웨어(CPU/메모리/PCIe/전원/물리디스크/GPU/IB) 도메인인지 반환한다.
+// 파일시스템/SAN/Multipath/NFS(storage_san_fs)는 제외한다.
 func isHWGroup(group string) bool {
-	return group == "hardware" || group == "storage_fs" || group == "hpc_gpu_ib"
+	return group == "hardware" || group == "storage_hw" || group == "hpc_gpu_ib"
+}
+
+// isHWTag은 세부 장애 태그가 실제 물리 하드웨어 장애(HW:*)인지 반환한다.
+func isHWTag(tag string) bool {
+	return strings.HasPrefix(tag, "HW:")
 }
 
 // pickBestRule은 한 줄에 매칭된 규칙 중 가장 구체적이고 가중치가 높은 규칙 1개를 고른다.
@@ -603,46 +657,120 @@ func pickBestRule(rules []Rule, text string) (Rule, bool) {
 	return best, found
 }
 
-var syslogTimeRE = regexp.MustCompile(`^([A-Z][a-z]{2}\s+[0-9]{1,2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})\b`)
+var (
+	syslogTimeRE = regexp.MustCompile(`^([A-Z][a-z]{2}\s+[0-9]{1,2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})\b`)
+	isoTimeRE    = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2})`)
+	bsdHdrRE     = regexp.MustCompile(`^[A-Z][a-z]{2}\s+[0-9]{1,2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+\S+\s+`)
+	isoHdrRE     = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?\s+\S+\s+`)
+	dmesgHdrRE   = regexp.MustCompile(`^\[[A-Za-z0-9:.\s+-]+\]\s*`)
+)
 
 func extractSyslogTime(line string) string {
 	s := strings.TrimSpace(line)
+	if m := isoTimeRE.FindStringSubmatch(s); len(m) == 3 {
+		return m[1] + " " + m[2]
+	}
 	if m := syslogTimeRE.FindStringSubmatch(s); len(m) == 2 {
 		return m[1]
 	}
 	return ""
 }
 
+// stripLogHeader는 호스트명(예: db-pg-nvme042)에서 장치 토큰이 오인 추출되지 않도록 타임스탬프·호스트명 헤더를 제거한다.
+func stripLogHeader(line string) string {
+	s := strings.TrimSpace(line)
+	if isoHdrRE.MatchString(s) {
+		return isoHdrRE.ReplaceAllString(s, "")
+	}
+	if bsdHdrRE.MatchString(s) {
+		return bsdHdrRE.ReplaceAllString(s, "")
+	}
+	if dmesgHdrRE.MatchString(s) {
+		return dmesgHdrRE.ReplaceAllString(s, "")
+	}
+	return s
+}
+
 var corrTokenPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\bnvme[0-9]+(?:n[0-9]+)?\b`),
+	regexp.MustCompile(`(?i)\bnvme[0-9]+(?:c[0-9]+)?(?:n[0-9]+)?(?:p[0-9]+)?\b`),
 	regexp.MustCompile(`(?i)0000:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-9a-f])?`),
 	regexp.MustCompile(`Xid\s*\([^)]+\):\s*([0-9]+)`),
 	regexp.MustCompile(`\bMC[0-9]+\b`),
-	regexp.MustCompile(`\bDIMM[#_A-Za-z0-9]*`),
-	regexp.MustCompile(`\b(?:dm-[0-9]+|sd[a-z]+[0-9]*|md[0-9]+|bond[0-9]+)\b`),
-	regexp.MustCompile(`\b(?:mlx[45]_core|megaraid_sas|mpt[23]sas|smartpqi|hpsa|aacraid|ixgbe|i40e|ice)\b`),
+	regexp.MustCompile(`\bDIMM[#_A-Za-z0-9]+\b`),
+	regexp.MustCompile(`(?:dev\s+|\[|/dev/|\(|:\s+)(sd[a-z]+[0-9]*)\b`),
+	regexp.MustCompile(`\b(?:dm-[0-9]+|md[0-9]+|bond[0-9]+)\b`),
+	regexp.MustCompile(`\b(?:mlx[45]_core|megaraid_sas|mpt[23]sas|mpi3mr|smartpqi|hpsa|aacraid|ixgbe|i40e|ice)\b`),
 	regexp.MustCompile(`\bCPU#?[0-9]+\b`),
 }
 
+var (
+	nvmePartRE    = regexp.MustCompile(`^(nvme[0-9]+)(n[0-9]+)?(p[0-9]+)?$`)
+	blockDevCtxRE = regexp.MustCompile(`(?:dev\s+|\[|/dev/|\(|:\s+)(sd[a-z]+[0-9]*|dm-[0-9]+|nvme[0-9a-z]+)\b`)
+	multipathSDRE = regexp.MustCompile(`multipathd(?:\[[0-9]+\])?:.*?\b(sd[a-z]+[0-9]*)\b`)
+	cperRecordRE  = regexp.MustCompile(`\{([0-9]+)\}\[Hardware Error\]:`)
+	cperFruRE     = regexp.MustCompile(`fru_text:\s*([A-Za-z0-9_#-]+)`)
+	mediaFatalRE  = regexp.MustCompile(`(?i)(critical medium error|Unrecovered Read Error|Write Fault|Sense Key\s*:\s*(?:Medium Error|Hardware Error))`)
+)
+
 // extractCorrelationTokens는 messages/dmesg 연관 매칭에 쓸 장치·PCI·DIMM·Xid 식별자를 뽑는다.
 func extractCorrelationTokens(text string) []string {
+	payload := stripLogHeader(text)
 	seen := map[string]bool{}
 	var toks []string
+	addTok := func(val string) {
+		val = strings.ToLower(strings.TrimSpace(val))
+		if val == "" || seen[val] {
+			return
+		}
+		seen[val] = true
+		toks = append(toks, val)
+	}
 	for idx, re := range corrTokenPatterns {
-		matches := re.FindAllStringSubmatch(text, -1)
+		matches := re.FindAllStringSubmatch(payload, -1)
 		for _, m := range matches {
-			val := strings.ToLower(strings.TrimSpace(m[0]))
-			if idx == 2 && len(m) > 1 {
-				val = "xid:" + m[1]
+			val := m[0]
+			switch idx {
+			case 2:
+				if len(m) > 1 {
+					val = "xid:" + m[1]
+				}
+			case 5:
+				if len(m) > 1 {
+					val = m[1]
+				}
 			}
-			if val == "" || seen[val] {
-				continue
+			addTok(val)
+			if idx == 0 {
+				if nm := nvmePartRE.FindStringSubmatch(strings.ToLower(val)); len(nm) == 4 {
+					if nm[2] != "" && nm[3] != "" {
+						addTok(nm[1] + nm[2])
+						addTok(nm[1])
+					} else if nm[2] != "" {
+						addTok(nm[1])
+					}
+				}
 			}
-			seen[val] = true
-			toks = append(toks, val)
 		}
 	}
 	return toks
+}
+
+func extractBlockDevices(text string) []string {
+	payload := stripLogHeader(text)
+	seen := map[string]bool{}
+	var devs []string
+	for _, re := range []*regexp.Regexp{blockDevCtxRE, multipathSDRE} {
+		for _, m := range re.FindAllStringSubmatch(payload, -1) {
+			if len(m) > 1 {
+				d := strings.ToLower(m[1])
+				if !seen[d] {
+					seen[d] = true
+					devs = append(devs, d)
+				}
+			}
+		}
+	}
+	return devs
 }
 
 func sharedTokens(a, b []string) []string {
@@ -708,7 +836,112 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 		win = 30
 	}
 
-	// 0. dmesg 1차 필터 및 규칙 매칭
+	// 0-a. APEI CPER {N}[Hardware Error] 블록 분류 (단일비트 CE 블록 완전 억제 / UE·Fatal FRU 보존)
+	type cperKey struct {
+		scope string
+		id    string
+	}
+	type cperMeta struct {
+		hasCorrected bool
+		hasSevere    bool
+		fru          string
+	}
+	cperMap := map[cperKey]*cperMeta{}
+	updateCPER := func(scope, text string) {
+		m := cperRecordRE.FindStringSubmatch(text)
+		if len(m) < 2 {
+			return
+		}
+		k := cperKey{scope: scope, id: m[1]}
+		cm := cperMap[k]
+		if cm == nil {
+			cm = &cperMeta{}
+			cperMap[k] = cm
+		}
+		low := strings.ToLower(text)
+		if strings.Contains(low, "event severity: corrected") || strings.Contains(low, "type: corrected") || strings.Contains(low, "single-bit ecc") {
+			cm.hasCorrected = true
+		}
+		if strings.Contains(low, "event severity: recoverable") || strings.Contains(low, "event severity: fatal") || strings.Contains(low, "type: recoverable") || strings.Contains(low, "type: fatal") || strings.Contains(low, "multi-bit ecc") {
+			cm.hasSevere = true
+		}
+		if fm := cperFruRE.FindStringSubmatch(text); len(fm) == 2 && cm.fru == "" {
+			cm.fru = fm[1]
+		}
+	}
+	for _, raw := range lines {
+		updateCPER(raw.File, raw.Text)
+	}
+	for _, dl := range dmesgLines {
+		updateCPER("::dmesg::", dl)
+	}
+	isSuppressedCPERLine := func(scope, text string) (skipAll bool, skipGenericOnly bool, fru string) {
+		m := cperRecordRE.FindStringSubmatch(text)
+		if len(m) < 2 {
+			return false, false, ""
+		}
+		cm := cperMap[cperKey{scope: scope, id: m[1]}]
+		if cm == nil {
+			return false, false, ""
+		}
+		if cm.hasCorrected && !cm.hasSevere {
+			return true, false, ""
+		}
+		if cm.hasSevere {
+			return false, true, cm.fru
+		}
+		return false, false, cm.fru
+	}
+
+	// 0-b. SAN/Multipath 단절 및 연관 디바이스 수집 (디바이스 단위 귀속 억제용)
+	hasSANOutage := false
+	sanDevices := map[string]bool{}
+	scanSAN := func(text string) {
+		ex, _ := isExcluded(cfg.ExcludeRules, text)
+		if ex {
+			return
+		}
+		r, ok := pickBestRule(cfg.Rules, text)
+		if !ok {
+			return
+		}
+		if r.ID == "st_san_iscsi" || r.ID == "st_san_fc" || r.ID == "st_multipath_all" {
+			hasSANOutage = true
+		}
+		if r.ID == "st_san_iscsi" || r.ID == "st_san_fc" || r.ID == "st_multipath_all" || r.ID == "st_multipath_path" {
+			for _, dev := range extractBlockDevices(text) {
+				sanDevices[dev] = true
+			}
+		}
+	}
+	for _, raw := range lines {
+		scanSAN(raw.Text)
+	}
+	for _, dl := range dmesgLines {
+		scanSAN(dl)
+	}
+	isSANAttributedBlockErr := func(r Rule, text string) bool {
+		if !hasSANOutage {
+			return false
+		}
+		if r.ID != "st_blk_crit" && r.ID != "st_scsi_ata_err" {
+			return false
+		}
+		if mediaFatalRE.MatchString(text) {
+			return false
+		}
+		if strings.Contains(strings.ToLower(text), "rejecting i/o to offline device") {
+			return true
+		}
+		for _, dev := range extractBlockDevices(text) {
+			if sanDevices[dev] || strings.HasPrefix(dev, "dm-") {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 0-c. dmesg 1차 필터 및 규칙 매칭
 	type dmesgItem struct {
 		text   string
 		rule   Rule
@@ -717,9 +950,13 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 	}
 	var dmesgItems []dmesgItem
 	dmesgRuleCounts := map[string]int{}
-	hasDmesgHW := false
 	for _, dl := range dmesgLines {
 		if strings.TrimSpace(dl) == "" {
+			continue
+		}
+		skipCPER, skipGenericCPER, fru := isSuppressedCPERLine("::dmesg::", dl)
+		if skipCPER {
+			res.FilteredCount++
 			continue
 		}
 		ex, _ := isExcluded(cfg.ExcludeRules, dl)
@@ -731,16 +968,23 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 		if !ok {
 			continue
 		}
+		if skipGenericCPER && r.ID == "hw_generic_err" {
+			continue
+		}
+		if isSANAttributedBlockErr(r, dl) {
+			res.FilteredCount++
+			continue
+		}
 		dmesgRuleCounts[r.ID]++
-		hw := isHWGroup(r.Group)
-		if hw {
-			hasDmesgHW = true
+		toks := extractCorrelationTokens(dl)
+		if fru != "" {
+			toks = append(toks, strings.ToLower(fru))
 		}
 		dmesgItems = append(dmesgItems, dmesgItem{
 			text:   dl,
 			rule:   r,
-			tokens: extractCorrelationTokens(dl),
-			hw:     hw,
+			tokens: toks,
+			hw:     isHWGroup(r.Group),
 		})
 	}
 
@@ -755,17 +999,22 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 	})
 
 	type matchedLine struct {
-		raw  RawLogLine
+		raw RawLogLine
 		rule Rule
+		fru string
 	}
 	var matched []matchedLine
 	warningLines := map[string][]int{}
 	specificHWLines := map[string][]int{}
 	standaloneOS100Lines := map[string][]int{}
-	fileRuleCounts := map[string]map[string]int{}
 
 	for _, raw := range sorted {
 		if strings.TrimSpace(raw.Text) == "" {
+			continue
+		}
+		skipCPER, skipGenericCPER, fru := isSuppressedCPERLine(raw.File, raw.Text)
+		if skipCPER {
+			res.FilteredCount++
 			continue
 		}
 		ex, kw := isExcluded(cfg.ExcludeRules, raw.Text)
@@ -780,21 +1029,26 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 		if !ok {
 			continue
 		}
+		if skipGenericCPER && r.ID == "hw_generic_err" {
+			continue
+		}
+		if isSANAttributedBlockErr(r, raw.Text) {
+			res.FilteredCount++
+			continue
+		}
 		if r.Group == "hardware" && r.ID != "hw_generic_err" {
 			specificHWLines[raw.File] = append(specificHWLines[raw.File], raw.Line)
 		}
 		if r.Group == "critical_os" && r.Weight >= 100 {
 			standaloneOS100Lines[raw.File] = append(standaloneOS100Lines[raw.File], raw.Line)
 		}
-		if fileRuleCounts[raw.File] == nil {
-			fileRuleCounts[raw.File] = map[string]int{}
-		}
-		fileRuleCounts[raw.File][r.ID]++
-		matched = append(matched, matchedLine{raw: raw, rule: r})
+		matched = append(matched, matchedLine{raw: raw, rule: r, fru: fru})
 	}
 
 	// 구체적인 hardware 규칙이 인근 5줄 이내에 있으면 중복 일반 태그(hw_generic_err) 생략
+	// 억제 후 최종 유지된 라인만으로 fileRuleCounts를 집계하여 반복 횟수 불일치 방지
 	var filteredMatched []matchedLine
+	fileRuleCounts := map[string]map[string]int{}
 	for _, m := range matched {
 		if m.rule.ID == "hw_generic_err" {
 			suppressed := false
@@ -812,6 +1066,10 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 				continue
 			}
 		}
+		if fileRuleCounts[m.raw.File] == nil {
+			fileRuleCounts[m.raw.File] = map[string]int{}
+		}
+		fileRuleCounts[m.raw.File][m.rule.ID]++
 		filteredMatched = append(filteredMatched, m)
 	}
 
@@ -862,10 +1120,19 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 		var rawLines []RawLogLine
 		hasHW := false
 		var allTokens []string
+		fruSeen := map[string]bool{}
+		var fruList []string
 
 		for _, it := range tg.items {
 			rawLines = append(rawLines, it.raw)
 			allTokens = append(allTokens, extractCorrelationTokens(it.raw.Text)...)
+			if it.fru != "" {
+				allTokens = append(allTokens, strings.ToLower(it.fru))
+				if !fruSeen[it.fru] {
+					fruSeen[it.fru] = true
+					fruList = append(fruList, it.fru)
+				}
+			}
 			if _, ok := distinctRules[it.rule.ID]; !ok {
 				distinctRules[it.rule.ID] = it.rule
 				ruleOrder = append(ruleOrder, it.rule.ID)
@@ -889,6 +1156,9 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 					evidence = append(evidence, fmt.Sprintf("동일 패턴 반복(%d회)", cnt))
 				}
 			}
+		}
+		if len(fruList) > 0 {
+			evidence = append(evidence, "FRU: "+strings.Join(fruList, ", "))
 		}
 		if len(ruleOrder) > 1 && tg.tag == "OS:커널크래시" {
 			evidence = append(evidence, "Call Trace·레지스터(RIP/Code) 동시 검출")
@@ -933,9 +1203,18 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 			}
 		}
 
-		// dmesg 연관 보너스 (내부 판정용)
-		if hasHW && hasDmesgHW {
-			score += 30
+		// dmesg 연관 보너스 (내부 판정용: 동일 태그 또는 디바이스 식별자 교차 시에만 가산)
+		if hasHW {
+			scopedDmesgMatch := false
+			for _, dm := range dmesgItems {
+				if dm.hw && (dm.rule.Tag == tg.tag || len(sharedTokens(allTokens, dm.tokens)) > 0) {
+					scopedDmesgMatch = true
+					break
+				}
+			}
+			if scopedDmesgMatch {
+				score += 30
+			}
 		}
 
 		// 재부팅 직전 보너스
@@ -1009,13 +1288,18 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 	unlinkedIdx := map[string]int{}
 
 	for _, dm := range dmesgItems {
-		// dmesg 단독 크리티컬 자격 검사
+		// dmesg 단독 크리티컬 자격 검사 (동일 태그/디바이스가 messages에 있을 때만 dmesg 보너스 가산)
 		dmScore := dm.rule.Weight
 		if dm.rule.RepeatBonus > 0 && dm.rule.RepeatMin > 1 && dmesgRuleCounts[dm.rule.ID] >= dm.rule.RepeatMin {
 			dmScore += dm.rule.RepeatBonus
 		}
 		if dm.hw && hasAnyConfirmedHW {
-			dmScore += 30
+			for i, inc := range res.Criticals {
+				if isHWGroup(inc.Group) && (inc.Tag == dm.rule.Tag || len(sharedTokens(metas[i].tokens, dm.tokens)) > 0) {
+					dmScore += 30
+					break
+				}
+			}
 		}
 		if dmScore < minScore {
 			res.BelowThresholdCount++
@@ -1036,7 +1320,7 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 			} else if inc.Tag == dm.rule.Tag {
 				rank = 2
 				reason = fmt.Sprintf("동일 장애 태그(%s)", inc.Tag)
-			} else if isHWGroup(inc.Group) && dm.hw && len(common) > 0 {
+			} else if (isHWGroup(inc.Group) || inc.Group == "storage_san_fs") && (dm.hw || dm.rule.Group == "storage_san_fs") && len(common) > 0 {
 				rank = 1
 				reason = fmt.Sprintf("동일 디바이스 식별자(%s)", strings.Join(common, ", "))
 			}
@@ -1048,7 +1332,9 @@ func evaluateLogs(lines []RawLogLine, dmesgLines []string, rebootStarts map[stri
 		}
 
 		if bestInc >= 0 {
-			res.HWCrossConfirmed = true
+			if isHWTag(res.Criticals[bestInc].Tag) {
+				res.HWCrossConfirmed = true
+			}
 			if !linkedDmesgSeen[bestInc][dm.text] {
 				linkedDmesgSeen[bestInc][dm.text] = true
 				res.Criticals[bestInc].LinkedDmesg = append(res.Criticals[bestInc].LinkedDmesg, DmesgLink{
@@ -1114,7 +1400,9 @@ func groupLabel(g string) string {
 		return "커널/OS"
 	case "hardware":
 		return "하드웨어"
-	case "storage_fs":
+	case "storage_hw":
+		return "스토리지-HW"
+	case "storage_san_fs", "storage_fs":
 		return "스토리지/FS"
 	case "hpc_gpu_ib":
 		return "GPU/IB"

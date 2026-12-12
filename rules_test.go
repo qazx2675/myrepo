@@ -360,8 +360,10 @@ func TestZeroFalsePositives(t *testing.T) {
 		{File: "/var/log/messages", Line: 20, Text: "Dec 11 10:00:20 h1 kernel: WARNING: CPU: 3 PID: 1234 at net/sched/sch_generic.c:472"},
 		{File: "/var/log/messages", Line: 21, Text: "Dec 11 10:00:20 h1 kernel: RIP: 0010:dev_watchdog+0x25c/0x270"},
 		{File: "/var/log/messages", Line: 22, Text: "Dec 11 10:00:20 h1 kernel: Call Trace:"},
-		// 단발성 I/O 오류 (재부팅/반복/dmesg 교차 없음)
+		// 빈 가상 ODD(sr0) 프로브 오류 -> 광학 드라이브 제외 규칙으로 배제
 		{File: "/var/log/messages", Line: 200, Text: "Dec 11 10:05:00 h1 kernel: blk_update_request: I/O error, dev sr0, sector 0"},
+		// 단발성 임계미달 I/O 오류 (로컬 블록 디스크 1건, 재부팅/반복/dmesg 교차 없음) -> 임계미달 억제
+		{File: "/var/log/messages", Line: 250, Text: "Dec 11 10:06:00 h1 kernel: INFO: task jbd2/dm-0:812 blocked for more than 120 seconds."},
 	}
 
 	dmesgNoise := []string{

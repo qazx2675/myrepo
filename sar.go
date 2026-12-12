@@ -16,7 +16,7 @@ func buildSarCmd(cfg *Config, opt Options) string {
 		f1 := fmt.Sprintf("%s/sa%s", cfg.SaDir, d.Format("20060102"))
 		f2 := fmt.Sprintf("%s/sa%02d", cfg.SaDir, d.Day())
 		fmt.Fprintf(&b, "f=%s; [ -f \"$f\" ] || f=%s;\n", shellQuote(f1), shellQuote(f2))
-		fmt.Fprintf(&b, "if [ -f \"$f\" ]; then echo '===SAR %s==='; echo '--CPU--'; LC_ALL=C sar -u -f \"$f\" 2>/dev/null; echo '--MEM--'; LC_ALL=C sar -r -f \"$f\" 2>/dev/null; fi\n", label)
+		fmt.Fprintf(&b, "if [ -f \"$f\" ]; then echo '===SAR %s==='; echo '--CPU--'; LC_ALL=C S_TIME_FORMAT=ISO sar -u -f \"$f\" 2>/dev/null; echo '--MEM--'; LC_ALL=C S_TIME_FORMAT=ISO sar -r -f \"$f\" 2>/dev/null; fi\n", label)
 	}
 	b.WriteString("exit 0\n")
 	return b.String()
@@ -38,7 +38,6 @@ func parseSar(out string, threshold float64) *SarResult {
 	for _, name := range sarKeys {
 		lines := sec[name]
 		date := strings.TrimSpace(strings.TrimPrefix(name, "SAR "))
-		res.Days++
 
 		var cpuLines, memLines []string
 		mode := ""
@@ -59,8 +58,12 @@ func parseSar(out string, threshold float64) *SarResult {
 				memLines = append(memLines, l)
 			}
 		}
+		prevSamples := res.CPU.Samples + res.Mem.Samples
 		parseMetric(&res.CPU, date, cpuLines, "%idle", true, threshold)
 		parseMetric(&res.Mem, date, memLines, "%memused", false, threshold)
+		if res.CPU.Samples+res.Mem.Samples > prevSamples {
+			res.Days++
+		}
 	}
 	finalize(&res.CPU)
 	finalize(&res.Mem)
@@ -104,6 +107,10 @@ func parseMetric(m *SarMetric, date string, lines []string, col string, isIdle b
 	}
 
 	for _, l := range lines {
+		if strings.Contains(l, "LINUX RESTART") {
+			flush()
+			continue
+		}
 		fields := strings.Fields(l)
 		if len(fields) < 2 {
 			continue
