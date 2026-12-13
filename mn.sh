@@ -11,6 +11,10 @@ MN_CONF_FILE=""       # 비어 있으면 ${MN_CONF:-/etc/dir/dir.conf} 를 쓴�
 # 허용: f2~f9, ctrl-space, ctrl-영문자(c h i j m 제외). Shift+Space 는 터미널이 Space 와 구분해 보내지 않아 쓸 수 없다.
 # 사용자별 변경: csh 는 `setenv MN_HANGUL_KEY f3`, bash 는 `export MN_HANGUL_KEY=f3`
 HANGUL_KEY=""         # 비어 있으면 ${MN_HANGUL_KEY:-f2} 를 쓴다. 모든 사용자를 고정하려면 값을 적는다.
+#
+# 사용 횟수 기록 파일:  STATS_FILE(아래, 비어 있으면) -> $MN_STATS -> <dir.conf 폴더>/mn_stats.log
+# 파일은 install.sh 가 만들고, 모든 사용자가 쓸 수 있어야 기록된다. 없거나 쓸 수 없으면 기록 없이 이동만 된다.
+STATS_FILE=""         # 비어 있으면 ${MN_STATS:-<dir.conf 폴더>/mn_stats.log} 를 쓴다.
 
 # ---- 이 스크립트가 있는 폴더 (심볼릭 링크는 실제 위치로 따라간다) ----
 SRC="${BASH_SOURCE[0]}"
@@ -48,6 +52,9 @@ if [ -z "${HOME:-}" ]; then
 fi
 CDF="$HOME/.mn_cd"
 ( umask 077; : > "$CDF" ) 2>/dev/null
+
+# ---- 사용 횟수 기록 파일 (값이 있을 때만 바이너리에 알린다) ----
+[ -n "$STATS_FILE" ] && export MN_STATS="$STATS_FILE"
 
 "$BIN" --conf "$CONF" --rec "$REC" --cd-file "$CDF" --mode "$MODE" --hangul-key "${HANGUL_KEY:-${MN_HANGUL_KEY:-f2}}" "$@"
 exit $?

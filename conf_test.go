@@ -19,10 +19,10 @@ func TestParseConfBasics(t *testing.T) {
 		"/p/three\n"
 	c := confFrom(t, text)
 	want := []Item{
-		{Section: []string{"A"}, Name: "/p/one", Desc: "desc one", More: []string{"more one", "more two"}, IsPath: true, Num: 1, Line: 3},
-		{Section: []string{"A"}, Name: "plain", Desc: "pdesc", Line: 6},
-		{Section: []string{"B", "sub"}, Name: "/home/u/x", Desc: "d", IsPath: true, Num: 2, Line: 9},
-		{Section: []string{"B", "sub"}, Name: "/p/three", IsPath: true, Num: 3, Line: 10},
+		{Section: []string{"A"}, Name: "/p/one", Key: "/p/one", Desc: "desc one", More: []string{"more one", "more two"}, IsPath: true, Num: 1, Line: 3},
+		{Section: []string{"A"}, Name: "plain", Key: "plain", Desc: "pdesc", Line: 6},
+		{Section: []string{"B", "sub"}, Name: "/home/u/x", Key: "~/x", Desc: "d", IsPath: true, Num: 2, Line: 9},
+		{Section: []string{"B", "sub"}, Name: "/p/three", Key: "/p/three", IsPath: true, Num: 3, Line: 10},
 	}
 	if !reflect.DeepEqual(c.Items, want) {
 		t.Fatalf("items mismatch\n got: %#v\nwant: %#v", c.Items, want)

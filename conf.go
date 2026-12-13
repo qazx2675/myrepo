@@ -55,7 +55,7 @@ func parseConf(path, text, home string) *Conf {
 		if name == "" {
 			continue
 		}
-		it := Item{Section: strings.Split(sec, "/"), Name: name, Desc: desc, Line: i + 1}
+		it := Item{Section: strings.Split(sec, "/"), Name: name, Key: name, Desc: desc, Line: i + 1}
 		switch name[0] {
 		case '/':
 			it.IsPath = true

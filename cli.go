@@ -147,7 +147,7 @@ func showEntries(w io.Writer, c *Conf, idx []int, pal palette) {
 }
 
 // doCd writes the move line and prints the move message (do_cd of the old mn).
-func doCd(a *App, w io.Writer, errw io.Writer, p string, pal palette) int {
+func doCd(a *App, w io.Writer, errw io.Writer, p, key string, pal palette) int {
 	if err := WriteCd(a.CdFile, p); err != nil {
 		if errors.Is(err, ErrUnsafePath) {
 			fmt.Fprintf(errw, "오류: 경로에 사용할 수 없는 문자(\" ` $ \\ 줄바꿈)가 있어 이동하지 않습니다: %s\n", p)
@@ -156,6 +156,7 @@ func doCd(a *App, w io.Writer, errw io.Writer, p string, pal palette) int {
 		}
 		return 1
 	}
+	RecordMove(a.StatsPath, key)
 	fmt.Fprintf(w, "이동: %s%s%s\n", pal.Path, p, pal.R)
 	return 0
 }
@@ -172,7 +173,7 @@ func goNumber(a *App, w io.Writer, errw io.Writer, arg string, pal palette) int 
 		fmt.Fprintf(errw, "오류: 번호 %s 은(는) 범위를 벗어났습니다 (1~%d).\n", arg, np)
 		return 1
 	}
-	return doCd(a, w, errw, a.Conf.Items[idx].Name, pal)
+	return doCd(a, w, errw, a.Conf.Items[idx].Name, a.Conf.Items[idx].Key, pal)
 }
 
 func doSearch(a *App, w io.Writer, errw io.Writer, args []string, pal palette) int {
@@ -197,7 +198,7 @@ func doSearch(a *App, w io.Writer, errw io.Writer, args []string, pal palette) i
 		return 1
 	}
 	if pm == 1 && qm == 0 {
-		return doCd(a, w, errw, a.Conf.Items[only].Name, pal)
+		return doCd(a, w, errw, a.Conf.Items[only].Name, a.Conf.Items[only].Key, pal)
 	}
 	showEntries(w, a.Conf, hits, pal)
 	if pm >= 1 {

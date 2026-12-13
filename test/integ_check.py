@@ -551,6 +551,44 @@ def check6_rec_cmd():
           "rc=%d got=%r want=%r" % (p.returncode, got, want))
 
 
+def check7_stats():
+    """Usage stats: a move adds one line to MN_STATS, the next TUI shows it in 자주 검색됨."""
+    stats = os.path.join(TMP, "mn_stats.log")
+    open(stats, "w").close()
+    want = path_items(CONF, "")[1]
+    home = new_home("stats")
+    env = env_for(home)
+    env["MN_STATS"] = stats
+    p = subprocess.run(["bash", MNSH, "list", "2"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       stdin=subprocess.DEVNULL, env=env)
+    lines = [l for l in read_file(stats).split("\n") if l]
+    base = os.path.basename(want.rstrip("/"))
+    ok = p.returncode == 0 and len(lines) == 1 and "\t" in lines[0] and lines[0].endswith(base)
+    check("7 stats: `mn.sh list 2` adds one line to MN_STATS", ok, "rc=%d lines=%r" % (p.returncode, lines))
+    p = subprocess.run(["bash", MNSH, "list", "-r", "gossh", "1"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       stdin=subprocess.DEVNULL, env=env)
+    n = len([l for l in read_file(stats).split("\n") if l])
+    check("7 stats: a task command does not add a line", p.returncode == 0 and n == 1, "lines=%d" % n)
+    os.environ["MN_STATS"] = stats
+    try:
+        t = Tui(cdfile("stats"), cols=160)
+        t.wait_mark(0)
+        scr = [t.text(y) for y in range(ROWS)]
+        t.send(b"q")
+        t.wait_exit()
+    finally:
+        os.environ.pop("MN_STATS", None)
+    top = [l for l in scr if "자주 검색됨" in l]
+    first = [l for l in scr if ("1. " + base[:5]) in l and "1건" in l and "100%" in l]
+    check("7 stats: TUI (160 cols) shows 자주 검색됨 with the moved item 1건 100%", bool(top) and bool(first),
+          "%r" % scr[-8:])
+    os.remove(stats)
+    p = subprocess.run(["bash", MNSH, "list", "2"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       stdin=subprocess.DEVNULL, env=env)
+    check("7 stats: missing MN_STATS file is not created and the move still works",
+          p.returncode == 0 and not os.path.exists(stats), "rc=%d" % p.returncode)
+
+
 def check_install():
     p = subprocess.run(["bash", os.path.join(ROOT, "test", "install_test.sh")], stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env_for(new_home("inst")))
@@ -573,6 +611,7 @@ def main():
         check4_mouse()
         check5_restore()
         check6_rec_cmd()
+        check7_stats()
         check_install()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

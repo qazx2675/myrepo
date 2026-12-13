@@ -97,6 +97,7 @@ func run(args []string, stdin *os.File, stdout io.Writer, stderr io.Writer) int 
 	}
 	a := &App{CdFile: o.cdFile, NoMouse: o.noMouse, Out: stdout}
 	a.HotKey, a.KeyWarn = resolveHotKey(o.hangulKey, os.Getenv("MN_HANGUL_KEY"))
+	a.StatsPath = resolveStatsPath(os.Getenv("MN_STATS"), o.conf)
 
 	if len(user) > 0 {
 		switch user[0] {
@@ -112,6 +113,7 @@ func run(args []string, stdin *os.File, stdout io.Writer, stderr io.Writer) int 
 	}
 	a.Conf = conf
 	a.Rec = LoadRec(o.rec, conf)
+	a.Stats = LoadStats(a.StatsPath)
 
 	if o.mode == "tui" && len(user) == 0 {
 		if so, ok := stdout.(*os.File); ok && isTerminal(stdin) && isTerminal(so) {
@@ -136,4 +138,13 @@ func resolveHotKey(flag, env string) (hotKey, string) {
 		return defaultHotKey, hotKeyWarning(v)
 	}
 	return k, ""
+}
+
+// resolveStatsPath picks the shared stats file: $MN_STATS (mn.sh exports it from
+// STATS_FILE), else mn_stats.log in the folder of dir.conf.
+func resolveStatsPath(env, conf string) string {
+	if env != "" {
+		return env
+	}
+	return filepath.Join(filepath.Dir(conf), "mn_stats.log")
 }

@@ -9,6 +9,7 @@ import (
 type Item struct {
 	Section []string // section path split on "/"; items before the first section: ["기타"]
 	Name    string   // display name; path items have ~ expanded to $HOME
+	Key     string   // the name exactly as written in dir.conf (~ not expanded); the key of the stats file
 	Desc    string   // text after the first "|", trimmed (empty if none)
 	More    []string // continuation description lines, in order
 	IsPath  bool
@@ -93,11 +94,13 @@ type Rec struct {
 
 // App is what the list mode and the TUI work on.
 type App struct {
-	Conf    *Conf
-	Rec     *Rec
-	CdFile  string
-	NoMouse bool
-	HotKey  hotKey // Korean/English toggle key of the search box
-	KeyWarn string // warning for a toggle key value that cannot be used, or ""
-	Out     io.Writer
+	Conf      *Conf
+	Rec       *Rec
+	CdFile    string
+	NoMouse   bool
+	HotKey    hotKey // Korean/English toggle key of the search box
+	KeyWarn   string // warning for a toggle key value that cannot be used, or ""
+	StatsPath string // shared stats file; empty means no recording and no counting
+	Stats     *Stats // counts read at start; nil when not loaded
+	Out       io.Writer
 }

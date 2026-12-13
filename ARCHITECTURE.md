@@ -48,6 +48,7 @@ toolhub_os8 (Go 바이너리)
 | `searchbox.go` | 검색창 입력 상자: 한/영 모드, 조합 중 글자, 붙여넣기, `검색[한]:`/`검색[영]:` 표시 |
 | `hotkey.go` | 한/영 전환 키 해석(`--hangul-key`, `MN_HANGUL_KEY`; f2~f9, ctrl-space, ctrl-영문자) |
 | `cli.go` | 목록 모드: 목록 출력(`showEntries`), 번호 이동, 검색, `-r` 출력, 도움말. 예전 `mn` 출력과 같게 유지 |
+| `stats.go` | 사용 횟수: `mn_stats.log` 에 이동 한 줄 추가(`RecordMove`, 파일은 만들지 않음), 끝 4MB 읽기(`LoadStats`), 순위(`Top`) |
 | `cd.go` | `~/.mn_cd` 에 `cd "<경로>"` 기록. 안전하지 않은 문자 거부 |
 | `tui.go` | TUI 상태(탭, 선택, 필터, 숫자 입력)와 행 동작, 화면 그리기 |
 | `input.go` | 입력 바이트 해석: 키, 방향키 시퀀스, 나뉘어 들어온 시퀀스 합치기, 단독 Esc(25 ms) |
@@ -168,5 +169,6 @@ csh 에서는 `alias mn 'bash .../mn.sh tui \!* ; source $HOME/.mn_cd'` 형태�
 | 마우스 | `mouse.go` |
 | 깜빡임·속도 | `screen.go`, 3.1 |
 | 한글 폭 | `width.go` |
+| 자주 검색됨 칸·기록 | `stats.go`(+ `stats_test.go`), 화면은 `tui.go` 의 `listLines` |
 | 이동 파일 | `cd.go`, `mn.sh`, `profile.d/*` |
 | 설치·복원 | `install.sh`(+ `test/install_test.sh`) |
