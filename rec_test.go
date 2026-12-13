@@ -129,3 +129,104 @@ func TestLoadRecCRLFAndIndent(t *testing.T) {
 		t.Errorf("task = %#v", tk)
 	}
 }
+
+func TestParseKO(t *testing.T) {
+	tools, warns := parseRecText(`[gossh]
+K 여러서버, 원격 , ,병렬
+O -w 호스트 목록 파일
+Q 같은 명령을 여러 서버에서 실행
+K 동시에, 한번에
+A gossh -w hosts.txt "uptime"
+O -b 결과가 같은 호스트를 묶는다
+O -x
+`, "recommend.conf")
+	if len(tools) != 1 {
+		t.Fatalf("tools %d", len(tools))
+	}
+	g := tools[0]
+	if strings.Join(g.K, "|") != "여러서버|원격|병렬" {
+		t.Errorf("tool K %q", g.K)
+	}
+	if len(g.Opts) != 2 || g.Opts[0] != (Opt{"-w", "호스트 목록 파일"}) || g.Opts[1] != (Opt{"-b", "결과가 같은 호스트를 묶는다"}) {
+		t.Errorf("opts %+v", g.Opts)
+	}
+	if strings.Join(g.Tasks[0].K, "|") != "동시에|한번에" {
+		t.Errorf("task K %q", g.Tasks[0].K)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "recommend.conf:8: O 줄에 옵션 설명이 없어") {
+		t.Errorf("warnings %q", warns)
+	}
+}
+
+func TestEmbeddedClean(t *testing.T) {
+	tools, warns := parseRecText(defaultRec, builtinLabel)
+	if len(warns) != 0 || len(tools) == 0 {
+		t.Fatalf("built-in catalogue: %d tools, warnings %q", len(tools), warns)
+	}
+}
+
+func TestMergeByQ(t *testing.T) {
+	builtinRec = `[gossh]
+K 여러서버
+O -w 호스트 파일
+O -b 묶기
+Q 같은 명령 실행
+K 동시에
+A gossh -w h "uptime"
+D 기본 설명
+`
+	defer func() { builtinRec = "" }()
+	r := recFrom(t, `[GOSSH]
+K 대량
+O -b 결과가 같은 호스트를 한 그룹으로
+Q 같은 명령 실행
+K 일괄
+A gossh -w my.txt "uptime"
+Q 새 작업
+A gossh -w my.txt -b "date"
+[xtool]
+Q 다른 도구
+A xtool
+`, &Conf{})
+	if len(r.Tools) != 2 || r.Tools[1].Name != "xtool" {
+		t.Fatalf("tools %+v", r.Tools)
+	}
+	g := r.Tools[0]
+	if g.Name != "gossh" || strings.Join(g.K, "|") != "여러서버|대량" {
+		t.Errorf("tool %q K %q", g.Name, g.K)
+	}
+	if len(g.Opts) != 2 || g.Opts[1].Desc != "결과가 같은 호스트를 한 그룹으로" {
+		t.Errorf("opts %+v", g.Opts)
+	}
+	if len(g.Tasks) != 2 || g.Tasks[0].A[0] != `gossh -w my.txt "uptime"` || len(g.Tasks[0].D) != 0 ||
+		strings.Join(g.Tasks[0].K, "|") != "동시에|일괄" || g.Tasks[1].Q != "새 작업" {
+		t.Errorf("tasks %+v", g.Tasks)
+	}
+}
+
+func TestOldSampleKeepsKeywords(t *testing.T) {
+	useBuiltin(t)
+	base, _ := parseRecText(defaultRec, builtinLabel)
+	r := LoadRec("testdata/old_recommend.conf", &Conf{})
+	for _, bt := range base {
+		for _, mt := range r.Tools {
+			if mt.Name != bt.Name {
+				continue
+			}
+			if len(mt.K) < len(bt.K) || len(mt.Opts) < len(bt.Opts) || len(mt.Tasks) < len(bt.Tasks) {
+				t.Errorf("%s lost built-in lines: K %d/%d O %d/%d tasks %d/%d", bt.Name, len(mt.K), len(bt.K), len(mt.Opts), len(bt.Opts), len(mt.Tasks), len(bt.Tasks))
+			}
+		}
+	}
+	if len(r.Warnings) != 0 {
+		t.Errorf("warnings %q", r.Warnings)
+	}
+}
+
+func TestRecMissingFileBuiltin(t *testing.T) {
+	useBuiltin(t)
+	r := LoadRec("/nonexistent/recommend.conf", &Conf{})
+	if !r.Found || len(r.Tools) == 0 {
+		t.Fatalf("built-in tools must show without a file: found=%v tools=%d", r.Found, len(r.Tools))
+	}
+}

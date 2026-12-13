@@ -144,16 +144,16 @@ func TestClickToolTabAndTaskHangul(t *testing.T) {
 	// tab 0 "< gossh >" cols 1..9, tab 1 "  pm_monitor  " 11..24, tab 2 "  설치도구  " 26..37 (Hangul = 2 cols)
 	want := map[int]int{1: 0, 9: 0, 11: 1, 24: 1, 26: 2, 37: 2, 39: 3}
 	for x, tool := range want {
-		r := hitTest(u.regs, x, 2)
+		r := hitTest(u.regs, x, 3)
 		if r == nil || r.Kind != regToolTab || r.Idx != tool {
 			t.Errorf("x=%d: got %+v want tool %d", x, r, tool)
 		}
 	}
-	send(u, click(30, 2)...)
+	send(u, click(30, 3)...)
 	if u.tool != 2 {
 		t.Fatalf("tool tab click: %d", u.tool)
 	}
-	if !send(u, click(10, 4)...) { // task 1 is selected: a click runs it
+	if !send(u, click(10, 5)...) { // task 1 is selected: a click runs it
 		t.Fatal("click on the selected task must run it")
 	}
 	if u.out.kind != outTask || u.out.tool != 2 || u.out.task != 0 {

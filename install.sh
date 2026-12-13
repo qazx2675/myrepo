@@ -5,7 +5,8 @@
 # 설치 위치: /usr/local/lib/toolhub/{mn.sh,toolhub_os8}, /etc/profile.d/{mn.sh,mn.csh}
 # 처음 설치할 때만 예전 mn 파일을 /usr/local/lib/toolhub/backup-orig/ 로 옮겨 둔다.
 #   (/usr/local/bin/mn, /usr/local/bin/mn-restore, /etc/profile.d/mn.csh, /etc/profile.d/mn.sh)
-# dir.conf 는 만들거나 바꾸지 않는다. recommend.conf 는 없을 때만 샘플을 복사한다.
+# dir.conf 는 만들거나 바꾸지 않는다. 추천 작업은 바이너리에 내장되어 있고,
+# recommend.conf(현장 추가용, 선택)는 없을 때만 형식 안내 샘플을 복사한다.
 # --uninstall: 설치한 파일을 지우고 backup-orig 의 예전 파일을 제자리로 되돌린다. 설정 파일은 그대로 둔다.
 #
 # 테스트용 환경변수 (기본값은 실제 시스템 경로):
@@ -137,9 +138,9 @@ if [ -e "$CONF_DIR/recommend.conf" ]; then
 elif [ -f "$SCRIPT_DIR/recommend.conf.sample" ]; then
     mkdir -p "$CONF_DIR" && chmod 755 "$CONF_DIR" 2>/dev/null
     install -m 644 "$SCRIPT_DIR/recommend.conf.sample" "$CONF_DIR/recommend.conf" || exit 1
-    echo "생성: $CONF_DIR/recommend.conf (recommend.conf.sample 복사)"
+    echo "생성: $CONF_DIR/recommend.conf (형식 안내 샘플, 추천 작업은 바이너리에 내장)"
 else
-    echo "알림: recommend.conf.sample 이 없어 recommend.conf 를 만들지 않았습니다."
+    echo "알림: recommend.conf.sample 이 없어 recommend.conf 를 만들지 않았습니다. (추천 작업은 내장되어 있어 없어도 됩니다)"
 fi
 
 echo

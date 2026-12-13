@@ -328,8 +328,8 @@ func TestSearchFilter(t *testing.T) {
 	u := testTUI(t, 80, 24)
 	send(u, ru('/'))
 	send(u, typed("GOq")...)
-	if !u.searching || string(u.query) != "GOq" || u.out.kind != outNone {
-		t.Fatalf("q in search must be text: %q", string(u.query))
+	if !u.searching || u.box.String() != "GOq" || u.out.kind != outNone {
+		t.Fatalf("q in search must be text: %q", u.box.String())
 	}
 	if len(u.itemRows) != 0 || !contains(plainFrame(u), "일치하는 항목이 없습니다") {
 		t.Fatalf("no match expected, got %d", len(u.itemRows))
@@ -339,7 +339,7 @@ func TestSearchFilter(t *testing.T) {
 		t.Fatalf("filter GO: %d rows", len(u.itemRows))
 	}
 	pl := plainFrame(u)
-	if !contains(pl, "검색: GO") || !contains(pl, "   - gossh") || contains(pl, "pm_monitor") {
+	if !contains(pl, "검색[영]: GO") || !contains(pl, "   - gossh") || contains(pl, "pm_monitor") {
 		t.Fatalf("filtered screen:\n%s", strings.Join(pl, "\n"))
 	}
 	send(u, key(evEnter))
@@ -372,10 +372,10 @@ func TestSearchHangulBytesThroughParser(t *testing.T) {
 		var p inputParser
 		send(u, p.Feed(stream[:i])...)
 		send(u, p.Feed(stream[i:])...)
-		if !u.searching || string(u.query) != "한글" || len(u.itemRows) != 1 || u.selView().num != "[3]" {
-			t.Fatalf("split %d: query %q rows %d", i, string(u.query), len(u.itemRows))
+		if !u.searching || u.box.String() != "한글" || len(u.itemRows) != 1 || u.selView().num != "[3]" {
+			t.Fatalf("split %d: query %q rows %d", i, u.box.String(), len(u.itemRows))
 		}
-		if !contains(plainFrame(u), "검색: 한글") {
+		if !contains(plainFrame(u), "검색[영]: 한글") {
 			t.Fatalf("split %d: status line", i)
 		}
 	}
@@ -650,5 +650,89 @@ func TestLoopResizeAndSignal(t *testing.T) {
 	o, s := rig.wait(t)
 	if s != syscall.SIGTERM || o.kind != outNone {
 		t.Fatalf("signal: %+v %v", o, s)
+	}
+}
+
+func TestTUIHangulSearch(t *testing.T) {
+	u := testTUI(t, 80, 24)
+	f2 := Event{Kind: evFn, N: 2}
+	send(u, ru('/'), f2)
+	send(u, typed("dhtm")...) // 오스 (no item has it)
+	if u.box.String() != "오스" || !contains(plainFrame(u), "검색[한]: 오스") {
+		t.Fatalf("Korean mode: %q\n%s", u.box.String(), strings.Join(plainFrame(u), "\n"))
+	}
+	send(u, key(evEsc), ru('/'))
+	if !u.korean {
+		t.Fatal("the mode stays after Esc")
+	}
+	send(u, typed("gksrmf")...) // 한글
+	if u.box.String() != "한글" || len(u.itemRows) != 1 || u.selView().num != "[3]" {
+		t.Fatalf("한글 filter: %q rows %d", u.box.String(), len(u.itemRows))
+	}
+	send(u, f2, ru('x'))
+	pl := plainFrame(u)
+	if u.korean || u.box.String() != "한글x" || !contains(pl, "검색[영]: 한글x") || !contains(pl, "F2: 한/영") {
+		t.Fatalf("back to English: %q\n%s", u.box.String(), strings.Join(pl, "\n"))
+	}
+	// Backspace deletes the syllable being composed jamo by jamo, then whole runes
+	send(u, key(evBackspace), f2)
+	send(u, typed("rkqt")...)
+	send(u, key(evBackspace), key(evBackspace))
+	if u.box.String() != "한글가" {
+		t.Fatalf("jamo backspace: %q", u.box.String())
+	}
+	send(u, key(evBackspace), key(evBackspace), key(evBackspace))
+	if u.box.String() != "한" {
+		t.Fatalf("rune backspace: %q", u.box.String())
+	}
+}
+
+func TestTUICommitOnLeave(t *testing.T) {
+	u := testTUI(t, 80, 24)
+	send(u, ru('/'), Event{Kind: evFn, N: 2})
+	send(u, typed("gks")...) // 한 (composing)
+	send(u, key(evEnter))
+	if u.searching || u.box.String() != "한" || u.box.han.Preedit() != 0 || u.filter != "한" {
+		t.Fatalf("Enter commits: %q filter %q", u.box.String(), u.filter)
+	}
+	send(u, ru('/'))
+	send(u, typed("gks")...)
+	send(u, key(evDown)) // other keys commit and keep the text
+	if !u.searching || u.box.han.Preedit() != 0 || u.box.String() != "한" {
+		t.Fatalf("arrow commits: %q", u.box.String())
+	}
+	send(u, typed("rmf")...) // 글 composing
+	send(u, Event{Kind: evMouse, Mouse: MouseEvt{Btn: btnLeft, Press: true, X: 5, Y: 1}})
+	if u.box.han.Preedit() != 0 || u.box.String() != "한글" {
+		t.Fatalf("click commits: %q", u.box.String())
+	}
+	send(u, ru('/'), key(evEsc))
+	if u.searching || !u.box.Empty() || u.filter != "" {
+		t.Fatal("Esc clears")
+	}
+}
+
+func TestTUIHotKeyCustom(t *testing.T) {
+	a := newTestApp(t, tuiConf, tuiRec)
+	a.HotKey = hotKey{ctrl: 'g'}
+	u := newTUI(a, 80, 24)
+	u.frame()
+	send(u, ru('/'), Event{Kind: evFn, N: 2}) // F2 is not the key now: ignored
+	if u.korean {
+		t.Fatal("F2 must not toggle when Ctrl+G is set")
+	}
+	send(u, Event{Kind: evCtrl, R: 'g'})
+	send(u, typed("gks")...)
+	if u.box.String() != "한" || !contains(plainFrame(u), "Ctrl+G: 한/영") {
+		t.Fatalf("Ctrl+G toggle: %q", u.box.String())
+	}
+}
+
+func TestTUIKeyWarn(t *testing.T) {
+	a := newTestApp(t, tuiConf, tuiRec)
+	a.HotKey, a.KeyWarn = resolveHotKey("shift-space", "")
+	u := newTUI(a, 120, 24)
+	if !contains(plainFrame(u), "MN_HANGUL_KEY 값 'shift-space' 은(는) 쓸 수 없어 F2 를 씁니다") {
+		t.Fatalf("warning not shown:\n%s", strings.Join(plainFrame(u), "\n"))
 	}
 }

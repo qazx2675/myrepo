@@ -94,3 +94,17 @@ func send(u *tui, evs ...Event) bool {
 
 func key(k evKind) Event { return Event{Kind: k} }
 func ru(r rune) Event    { return Event{Kind: evRune, R: r} }
+
+// TestMain runs the tests without the built-in catalogue, so each test sees only
+// the recommend.conf text it writes. Tests of the catalogue call useBuiltin.
+func TestMain(m *testing.M) {
+	builtinRec = ""
+	os.Exit(m.Run())
+}
+
+// useBuiltin turns the built-in catalogue on for one test.
+func useBuiltin(t *testing.T) {
+	t.Helper()
+	builtinRec = defaultRec
+	t.Cleanup(func() { builtinRec = "" })
+}

@@ -117,15 +117,20 @@ type tui struct {
 	nameCol  int
 
 	// search and number entry
-	searching bool
-	query     []rune
-	filter    string // applied filter text (lowered)
+	searching bool      // a search box has focus (tool list: box, recommendation screen: qbox)
+	box       searchBox // tool list search
+	korean    bool      // Korean/English mode of every search box (starts English, stays for the run)
+	filter    string    // applied filter text (lowered)
 	num       string
 	msg       string
 
 	// recommendation screen
 	tool, task, taskTop, tabStart int
 	taskH                         int
+	qbox                          searchBox // question search box of the recommendation screen
+	qix                           *qIndex   // built at the first search
+	qhits                         []qHit    // results of qbox (empty box: none)
+	qsel, qTop                    int       // selected result and first shown result
 
 	regs      []region
 	lastClick clickRec
@@ -186,6 +191,9 @@ func newTUI(a *App, w, h int) *tui {
 		if n := len(a.Rec.Warnings) - 1; n > 0 {
 			t.msg += " (경고 " + strconv.Itoa(n) + "건 더)"
 		}
+	}
+	if a.KeyWarn != "" {
+		t.msg = a.KeyWarn // a toggle key value that cannot be used is the first thing to fix
 	}
 	t.resize(w, h)
 	return t
@@ -281,28 +289,28 @@ func (t *tui) apply(ev Event) bool {
 		t.helpKey(ev)
 		return false
 	}
-	if t.searching {
+	if t.searching && t.screen == scrRec {
+		if t.recSearchKey(ev) {
+			return false
+		}
+	} else if t.searching {
+		if t.box.Key(ev, t.a.HotKey, &t.korean) {
+			t.applyFilter(asciiLower(t.box.String()))
+			return false
+		}
 		switch ev.Kind {
-		case evRune:
-			t.query = append(t.query, ev.R)
-			t.applyFilter(asciiLower(string(t.query)))
-			return false
-		case evBackspace:
-			if len(t.query) > 0 {
-				t.query = t.query[:len(t.query)-1]
-				t.applyFilter(asciiLower(string(t.query)))
-			}
-			return false
 		case evEnter:
+			t.box.Commit()
 			t.searching = false
 			return false
 		case evEsc:
 			t.searching = false
-			t.query = t.query[:0]
+			t.box.Clear()
 			t.applyFilter("")
 			return false
 		}
-		// other keys (arrows, Tab, ...) work as usual; the query stays
+		// other keys (arrows, Tab, ...) work as usual; the query stays and the syllable becomes final
+		t.box.Commit()
 	}
 	if ev.Kind == evRune && ev.R >= '0' && ev.R <= '9' {
 		if len(t.num) < maxDigit {
@@ -367,8 +375,10 @@ func (t *tui) apply(ev Event) bool {
 		case '/':
 			if t.screen == scrList {
 				t.searching = true
-				t.query = t.query[:0]
+				t.box.Clear()
 				t.applyFilter("")
+			} else {
+				t.openQuery() // the question stays, so it can be changed
 			}
 		}
 	}
@@ -387,6 +397,10 @@ func (t *tui) page() int {
 }
 
 func (t *tui) move(d int) {
+	if t.qActive() {
+		t.setHit(t.qsel + d)
+		return
+	}
 	if t.screen == scrRec {
 		t.setTask(t.task + d)
 		return
@@ -398,6 +412,10 @@ func (t *tui) move(d int) {
 }
 
 func (t *tui) moveTo(p int) {
+	if t.qActive() {
+		t.setHit(p)
+		return
+	}
 	if t.screen == scrRec {
 		t.setTask(p)
 		return
@@ -436,7 +454,7 @@ func (t *tui) setTask(k int) {
 }
 
 func (t *tui) switchTool(d int) {
-	if t.screen != scrRec {
+	if t.screen != scrRec || t.qActive() { // with results the tab follows the selected result
 		return
 	}
 	n := len(t.tools())
@@ -462,6 +480,7 @@ func (t *tui) selectTool(k int) {
 
 func (t *tui) toggleMain() {
 	if t.screen == scrRec {
+		t.searching = false
 		t.screen = scrList
 		return
 	}
@@ -504,10 +523,12 @@ func (t *tui) openRecOfSelected() {
 // back is q / Esc: one level back. On the first page it quits.
 func (t *tui) back() bool {
 	switch {
+	case t.qActive():
+		t.clearQuery()
 	case t.screen == scrRec:
 		t.screen = scrList
 	case t.filter != "":
-		t.query = t.query[:0]
+		t.box.Clear()
 		t.applyFilter("")
 	default:
 		t.out = outcome{kind: outQuit}
@@ -517,6 +538,9 @@ func (t *tui) back() bool {
 }
 
 func (t *tui) rowAction() bool {
+	if t.qActive() {
+		return t.hitAction(t.qsel)
+	}
 	if t.screen == scrRec {
 		return t.taskAction(t.task)
 	}
@@ -547,6 +571,13 @@ func (t *tui) taskAction(k int) bool {
 
 func (t *tui) numberAction(s string) bool {
 	n, err := strconv.Atoi(s)
+	if t.qActive() {
+		if err != nil || n < 1 || n > len(t.qhits) {
+			t.msg = "번호 " + s + " 은(는) 범위를 벗어났습니다 (1~" + strconv.Itoa(len(t.qhits)) + ")"
+			return false
+		}
+		return t.hitAction(n - 1)
+	}
 	if t.screen == scrRec {
 		tools := t.tools()
 		if t.tool < 0 || t.tool >= len(tools) {
@@ -616,6 +647,10 @@ func (t *tui) mouse(m MouseEvt) bool {
 	}
 	t.msg = ""
 	t.num = ""
+	if t.searching {
+		t.box.Commit() // a click makes the syllable being composed final
+		t.qbox.Commit()
+	}
 	r := hitTest(t.regs, m.X, m.Y)
 	if t.help {
 		if r == nil || r.Kind != regQuit {
@@ -631,6 +666,9 @@ func (t *tui) mouse(m MouseEvt) bool {
 	t.lastClick = clickRec{kind: r.Kind, idx: r.Idx, at: now}
 	switch r.Kind {
 	case regTabList:
+		if t.screen == scrRec {
+			t.searching = false
+		}
 		t.screen = scrList
 	case regTabRec:
 		if t.screen != scrRec {
@@ -660,9 +698,22 @@ func (t *tui) mouse(m MouseEvt) bool {
 		t.msg = "경로 항목을 선택하세요"
 	case regBtnRec:
 		t.openRecOfSelected()
+	case regRecSearch:
+		t.openQuery()
 	case regToolTab:
+		if t.qActive() {
+			t.clearQuery()
+		}
 		t.selectTool(r.Idx)
 	case regTask:
+		if t.qActive() {
+			if r.Idx == t.qsel || dbl {
+				t.lastClick = clickRec{}
+				return t.hitAction(r.Idx)
+			}
+			t.setHit(r.Idx)
+			return false
+		}
 		if r.Idx == t.task || dbl {
 			t.task = r.Idx
 			t.lastClick = clickRec{}
@@ -680,6 +731,11 @@ func (t *tui) wheel(d int) {
 		if t.helpTop < 0 {
 			t.helpTop = 0
 		}
+		return
+	}
+	if t.qActive() {
+		t.qTop = clamp(t.qTop+d, 0, maxInt(0, len(t.qhits)-t.taskH))
+		t.setHit(clamp(t.qsel, t.qTop, t.qTop+t.taskH-1))
 		return
 	}
 	if t.screen == scrRec {
@@ -861,7 +917,7 @@ func (t *tui) listLines(lines []string, uw int) {
 	t.regs = append(t.regs, region{Y: y, X0: x0, X1: l.used, Kind: regBtnRec})
 	if t.filter != "" && !t.searching {
 		l.spaces(3)
-		l.add(t.pal.Dim, "검색 중: "+cleanText(string(t.query))+" ("+strconv.Itoa(len(t.itemRows))+"건, Esc: 해제)", -1)
+		l.add(t.pal.Dim, "검색 중: "+cleanText(t.box.String())+" ("+strconv.Itoa(len(t.itemRows))+"건, Esc: 해제)", -1)
 	}
 	lines[y] = l.String()
 }
@@ -927,7 +983,7 @@ func (t *tui) detailLines(out []string, uw int) {
 		l := newLine(uw, false)
 		l.spaces(1)
 		if t.filter != "" {
-			l.add(t.pal.Sec, "일치하는 항목이 없습니다: "+cleanText(string(t.query)), -1)
+			l.add(t.pal.Sec, "일치하는 항목이 없습니다: "+cleanText(t.box.String()), -1)
 		} else {
 			l.add(t.pal.Sec, "항목이 없습니다: "+cleanText(t.a.confPath()), -1)
 		}
@@ -966,10 +1022,12 @@ func (t *tui) statusLine(uw int) string {
 	l := newLine(uw, false)
 	l.spaces(1)
 	switch {
+	case t.searching && t.screen == scrRec:
+		l.add(t.pal.Dim, "질문이나 낱말을 입력   ↑/↓: 결과 선택  Enter: 결과 유지  Esc: 해제  "+t.a.HotKey.Label()+": 한/영", -1)
 	case t.searching:
-		l.add(t.pal.Sec, "검색: ", -1)
-		l.add("", cleanText(string(t.query))+"▏", -1)
-		l.add(t.pal.Dim, "  "+strconv.Itoa(len(t.itemRows))+"건   Enter: 유지  Esc: 해제", -1)
+		l.add(t.pal.Sec, hanLabel(t.korean), -1)
+		l.add("", cleanText(t.box.String())+"▏", -1)
+		l.add(t.pal.Dim, "  "+strconv.Itoa(len(t.itemRows))+"건   Enter: 유지  Esc: 해제  "+t.a.HotKey.Label()+": 한/영", -1)
 	case t.num != "":
 		l.add(t.pal.Sec, "번호: ", -1)
 		l.add(t.pal.Num, t.num+"▏", -1)
@@ -980,10 +1038,12 @@ func (t *tui) statusLine(uw int) string {
 		l.add(t.pal.Dim, hint, -1)
 	case t.msg != "":
 		l.add(t.pal.Sec, cleanText(t.msg), -1)
+	case t.qActive():
+		l.add(t.pal.Dim, "번호+Enter/Enter/더블클릭: 명령 출력 후 종료   /: 검색 고치기   Esc: 검색 해제", -1)
 	case t.screen == scrRec:
-		l.add(t.pal.Dim, "번호+Enter/Enter/더블클릭: 명령 출력 후 종료   ←/→: 툴 탭   Shift+드래그: 복사", -1)
+		l.add(t.pal.Dim, "번호+Enter/더블클릭: 명령 출력 후 종료  ←/→: 탭  /: 검색  Shift+드래그: 복사", -1)
 	default:
-		l.add(t.pal.Dim, "번호+Enter: 이동   Enter/더블클릭: 실행   r: 추천작업   /: 검색   Tab: 탭", -1)
+		l.add(t.pal.Dim, "번호+Enter: 이동   Enter/더블클릭: 실행   r: 추천작업   /: 검색("+t.a.HotKey.Label()+" 한/영)   Tab: 탭", -1)
 	}
 	return l.String()
 }
@@ -1010,6 +1070,7 @@ func (t *tui) recLines(lines []string, uw int) {
 		lines[h-1] = t.statusLine(uw)
 		return
 	}
+	lines[2] = t.searchRow(uw)
 	if t.tool < 0 || t.tool >= len(tools) {
 		t.tool = 0
 	}
@@ -1049,11 +1110,11 @@ func (t *tui) recLines(lines []string, uw int) {
 		} else {
 			l.add("", "  "+labels[i]+"  ", widths[i])
 		}
-		t.regs = append(t.regs, region{Y: 2, X0: x0, X1: l.used, Kind: regToolTab, Idx: i})
+		t.regs = append(t.regs, region{Y: 3, X0: x0, X1: l.used, Kind: regToolTab, Idx: i})
 		l.spaces(1)
 	}
-	lines[2] = l.String()
-	lines[3] = t.sep
+	lines[3] = l.String()
+	lines[4] = t.sep
 
 	dh := 5
 	if h < 24 {
@@ -1062,8 +1123,8 @@ func (t *tui) recLines(lines []string, uw int) {
 	if h < 16 {
 		dh = 2
 	}
-	t.taskH = h - 4 - (1 + dh + 1)
-	for t.taskH < 1 && dh > 1 {
+	t.taskH = h - 5 - (1 + dh + 1)
+	for t.taskH < 1 && dh > 0 {
 		dh--
 		t.taskH++
 	}
@@ -1081,14 +1142,16 @@ func (t *tui) recLines(lines []string, uw int) {
 		t.taskTop = t.task - t.taskH + 1
 	}
 	t.taskTop = clamp(t.taskTop, 0, maxInt(0, len(tasks)-t.taskH))
-	y0 := 4
-	if len(tasks) == 0 {
+	y0 := 5
+	if t.qActive() {
+		t.hitLines(lines, uw, y0)
+	} else if len(tasks) == 0 {
 		l := newLine(uw, false)
 		l.spaces(1)
 		l.add(t.pal.Sec, "추천 작업이 없습니다", -1)
 		lines[y0] = l.String()
 	}
-	for y := 0; y < t.taskH; y++ {
+	for y := 0; y < t.taskH && !t.qActive(); y++ {
 		k := t.taskTop + y
 		if k >= len(tasks) {
 			break
@@ -1108,13 +1171,17 @@ func (t *tui) recLines(lines []string, uw int) {
 	y := y0 + t.taskH
 	lines[y] = t.sep
 	y++
-	if len(tasks) > 0 {
+	if len(tasks) > 0 && (!t.qActive() || len(t.qhits) > 0) {
 		tk := tasks[t.task]
 		var dl []string
 		var st []string
 		for _, a := range tk.A {
 			dl = append(dl, a)
 			st = append(st, "A")
+		}
+		for _, o := range taskOpts(tools, &tools[t.tool], &tk) {
+			dl = append(dl, "옵션 "+o.Flag+": "+o.Desc)
+			st = append(st, "O")
 		}
 		for _, d := range tk.D {
 			dl = append(dl, d)
@@ -1130,6 +1197,9 @@ func (t *tui) recLines(lines []string, uw int) {
 			if st[k] == "A" {
 				l.add(t.pal.Sec, "A  ", 3)
 				l.add(t.pal.Path, txt, -1)
+			} else if st[k] == "O" {
+				l.add(t.pal.Num, "O  ", 3)
+				l.add(t.pal.Desc, txt, -1)
 			} else {
 				l.add(t.pal.Dim, "D  ", 3)
 				l.add(t.pal.Desc, txt, -1)
@@ -1157,6 +1227,8 @@ func (t *tui) helpText() []string {
 		"  ←/→               추천작업의 툴 탭 바꾸기",
 		"  r                 선택한 툴의 추천작업 열기",
 		"  /                 검색 (입력하는 대로 목록이 줄어듦, Enter: 유지, Esc: 해제)",
+		"  " + padKey(t.a.HotKey.Label()) + "검색 중 한/영 전환 (두벌식: tjfwjd → 설정, 붙여넣은 한글도 됨)",
+		"  / (추천작업)      질문 검색: 예) 1000대 서버 ldap 설정파일 그룹별 비교 (Enter: 결과 유지, Esc: 해제)",
 		"  ?                 이 도움말",
 		"  q, Esc            한 단계 뒤로 (첫 화면에서는 종료)",
 		"  Ctrl+C            바로 종료",

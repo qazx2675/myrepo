@@ -161,7 +161,7 @@ func bigRec(tools, tasks int) string {
 func benchTUI(b *testing.B) *tui {
 	c := parseConf("/x/dir.conf", bigConf(1000), "/home/u")
 	r := &Rec{Path: "/x/recommend.conf", Found: true}
-	r.parse(bigRec(50, 20))
+	r.Tools, _ = parseRecText(bigRec(50, 20), "recommend.conf")
 	r.link(c)
 	a := &App{Conf: c, Rec: r, Out: io.Discard}
 	u := newTUI(a, 120, 50)

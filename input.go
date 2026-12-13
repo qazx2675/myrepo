@@ -35,12 +35,15 @@ const (
 	evCtrlC
 	evMouse
 	evEOF
+	evFn   // function key F2..F9 (Event.N); F1 and other function keys are dropped
+	evCtrl // Ctrl+letter (Event.R = 'a'..'z') or Ctrl+Space (Event.R = ' ')
 )
 
 // Event is one key or mouse event.
 type Event struct {
 	Kind  evKind
-	R     rune     // evRune
+	R     rune     // evRune, evCtrl
+	N     int      // evFn: 2..9
 	Mouse MouseEvt // evMouse
 }
 
@@ -109,6 +112,9 @@ func parseOne(b []byte) (Event, int) {
 			if len(b) < 3 {
 				return Event{}, 0
 			}
+			if f := ss3Fn(b[2]); f > 0 {
+				return Event{Kind: evFn, N: f}, 3
+			}
 			return Event{Kind: ss3Key(b[2])}, 3
 		}
 		return Event{Kind: evEsc}, 1 // ESC + other byte: Esc, then the byte on its own
@@ -120,6 +126,10 @@ func parseOne(b []byte) (Event, int) {
 		return Event{Kind: evCtrlC}, 1
 	case c == 0x7f || c == 0x08:
 		return Event{Kind: evBackspace}, 1
+	case c == 0:
+		return Event{Kind: evCtrl, R: ' '}, 1 // Ctrl+Space sends NUL
+	case c <= 0x1a:
+		return Event{Kind: evCtrl, R: rune('a' + c - 1)}, 1 // 3, 8, 9, 10, 13 are handled above
 	case c >= 0x20 && c < 0x7f:
 		return Event{Kind: evRune, R: rune(c)}, 1
 	case c >= 0x80:
@@ -134,6 +144,22 @@ func parseOne(b []byte) (Event, int) {
 	}
 	return Event{}, 1 // other control byte: ignore
 }
+
+// ss3Fn maps ESC O Q/R/S (F2..F4) to 2..4. F1 (ESC O P) and other bytes give 0.
+func ss3Fn(c byte) int {
+	switch c {
+	case 'Q':
+		return 2
+	case 'R':
+		return 3
+	case 'S':
+		return 4
+	}
+	return 0
+}
+
+// csiFn maps the ESC [ n ~ codes of F2..F9 to 2..9.
+var csiFn = map[string]int{"12": 2, "13": 3, "14": 4, "15": 5, "17": 6, "18": 7, "19": 8, "20": 9}
 
 func ss3Key(c byte) evKind {
 	switch c {
@@ -196,6 +222,9 @@ func parseCSI(b []byte) (Event, int) {
 			return Event{Kind: evPgUp}, n
 		case "6":
 			return Event{Kind: evPgDn}, n
+		}
+		if f := csiFn[string(params)]; f > 0 {
+			return Event{Kind: evFn, N: f}, n
 		}
 	}
 	return Event{}, n
