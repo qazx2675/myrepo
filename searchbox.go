@@ -25,6 +25,12 @@ func (b *searchBox) String() string {
 	return string(b.text)
 }
 
+// Committed returns the text without the syllable being composed.
+func (b *searchBox) Committed() string { return string(b.text) }
+
+// Composing reports whether a syllable is being composed.
+func (b *searchBox) Composing() bool { return b.han.Preedit() != 0 }
+
 // Empty reports whether the box has no text at all.
 func (b *searchBox) Empty() bool { return len(b.text) == 0 && b.han.Preedit() == 0 }
 

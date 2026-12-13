@@ -219,7 +219,8 @@ func RunRec(a *App, errw io.Writer, args []string) int {
 		return 1
 	}
 	name, num := strings.Join(args, " "), ""
-	if len(args) >= 2 && isDigits(args[len(args)-1]) {
+	if len(args) >= 2 && isDigits(args[len(args)-1]) && r.toolIndex(name) < 0 {
+		// "RHEL 8" is a tool name when such a tool exists, else tool "RHEL" task 8
 		name, num = strings.Join(args[:len(args)-1], " "), args[len(args)-1]
 	}
 	out := bufio.NewWriter(a.Out)
@@ -234,13 +235,7 @@ func RunRec(a *App, errw io.Writer, args []string) int {
 		}
 		return 0
 	}
-	ti := -1
-	for i, t := range r.Tools {
-		if asciiEqualFold(t.Name, name) {
-			ti = i
-			break
-		}
-	}
+	ti := r.toolIndex(name)
 	if ti < 0 {
 		fmt.Fprintf(errw, "오류: 추천 작업이 있는 도구가 아닙니다: %s (목록: mnc -r)\n", name)
 		return 1

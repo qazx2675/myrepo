@@ -218,6 +218,35 @@ func (t *tui) tools() []Tool {
 
 // ---- filter ----
 
+// filterBox filters the list by the search box. While a syllable is being composed
+// and the whole text matches nothing, it filters by the committed text only: "설ㅈ"
+// on the way to "설정" then does not empty the list and lose the selection.
+func (t *tui) filterBox() {
+	q := asciiLower(t.box.String())
+	if t.box.Composing() && !t.anyMatch(q) {
+		q = asciiLower(t.box.Committed())
+	}
+	t.applyFilter(q)
+}
+
+// commitBox makes the composed syllable final and filters by the whole text.
+func (t *tui) commitBox() {
+	t.box.Commit()
+	if q := asciiLower(t.box.String()); q != t.filter {
+		t.applyFilter(q)
+	}
+}
+
+// anyMatch reports whether an item contains the lowered query q.
+func (t *tui) anyMatch(q string) bool {
+	for i := range t.views {
+		if strings.Contains(t.views[i].hay, q) {
+			return true
+		}
+	}
+	return false
+}
+
 // applyFilter rebuilds the rows for the lowered query q (in memory, plan 9 rule 7).
 // The selected item stays selected when it still matches.
 func (t *tui) applyFilter(q string) {
@@ -295,12 +324,12 @@ func (t *tui) apply(ev Event) bool {
 		}
 	} else if t.searching {
 		if t.box.Key(ev, t.a.HotKey, &t.korean) {
-			t.applyFilter(asciiLower(t.box.String()))
+			t.filterBox()
 			return false
 		}
 		switch ev.Kind {
 		case evEnter:
-			t.box.Commit()
+			t.commitBox()
 			t.searching = false
 			return false
 		case evEsc:
@@ -310,7 +339,7 @@ func (t *tui) apply(ev Event) bool {
 			return false
 		}
 		// other keys (arrows, Tab, ...) work as usual; the query stays and the syllable becomes final
-		t.box.Commit()
+		t.commitBox()
 	}
 	if ev.Kind == evRune && ev.R >= '0' && ev.R <= '9' {
 		if len(t.num) < maxDigit {
@@ -499,6 +528,11 @@ func (t *tui) openRec(k int) {
 	}
 	if n := len(t.tools()); k >= n {
 		k = 0
+	}
+	if !t.qbox.Empty() && k != t.tool {
+		// another tool was chosen: old results would hide it, and Enter would print
+		// the command of an old result
+		t.clearQuery()
 	}
 	t.selectTool(k)
 	t.screen = scrRec

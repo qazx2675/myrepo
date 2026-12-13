@@ -181,6 +181,15 @@ func ss3Key(c byte) evKind {
 
 // parseCSI parses ESC [ params final. b starts with ESC [.
 func parseCSI(b []byte) (Event, int) {
+	if len(b) >= 3 && b[2] == '[' { // Linux console and PuTTY "Linux" mode: F1..F5 = ESC [ [ A..E
+		if len(b) < 4 {
+			return Event{}, 0
+		}
+		if b[3] >= 'B' && b[3] <= 'E' { // F1 (A) is dropped like the other F1 forms
+			return Event{Kind: evFn, N: int(b[3]-'A') + 1}, 4
+		}
+		return Event{}, 4
+	}
 	j := 2
 	for j < len(b) && (b[j] < 0x40 || b[j] > 0x7e) {
 		j++
