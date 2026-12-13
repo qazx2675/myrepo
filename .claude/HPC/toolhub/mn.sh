@@ -6,6 +6,11 @@
 # 설정 파일(dir.conf) 경로:  MN_CONF_FILE(아래, 비어 있으면) -> $MN_CONF -> /etc/dir/dir.conf
 # recommend.conf 는 dir.conf 와 같은 폴더에서 찾는다.
 MN_CONF_FILE=""       # 비어 있으면 ${MN_CONF:-/etc/dir/dir.conf} 를 쓴다. 고정하려면 경로를 적는다.
+#
+# 검색창 한/영 전환 키:  HANGUL_KEY(아래, 비어 있으면) -> $MN_HANGUL_KEY -> f2
+# 허용: f2~f9, ctrl-space, ctrl-영문자(c h i j m 제외). Shift+Space 는 터미널이 Space 와 구분해 보내지 않아 쓸 수 없다.
+# 사용자별 변경: csh 는 `setenv MN_HANGUL_KEY f3`, bash 는 `export MN_HANGUL_KEY=f3`
+HANGUL_KEY=""         # 비어 있으면 ${MN_HANGUL_KEY:-f2} 를 쓴다. 모든 사용자를 고정하려면 값을 적는다.
 
 # ---- 이 스크립트가 있는 폴더 (심볼릭 링크는 실제 위치로 따라간다) ----
 SRC="${BASH_SOURCE[0]}"
@@ -44,5 +49,5 @@ fi
 CDF="$HOME/.mn_cd"
 ( umask 077; : > "$CDF" ) 2>/dev/null
 
-"$BIN" --conf "$CONF" --rec "$REC" --cd-file "$CDF" --mode "$MODE" "$@"
+"$BIN" --conf "$CONF" --rec "$REC" --cd-file "$CDF" --mode "$MODE" --hangul-key "${HANGUL_KEY:-${MN_HANGUL_KEY:-f2}}" "$@"
 exit $?

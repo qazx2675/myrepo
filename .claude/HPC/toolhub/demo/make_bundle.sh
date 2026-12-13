@@ -38,7 +38,7 @@ STAGE=$(mktemp -d /tmp/toolhub_bundle.XXXXXX) || exit 1
 trap 'rm -rf "$STAGE"' EXIT
 B=$STAGE/tmp/toolhub_demo
 mkdir -p "$B/profile.d" "$B/test/oldmn" "$B/testdata" || exit 1
-cp toolhub_os8 mn.sh install.sh recommend.conf.sample bench.txt "$B/" || exit 1
+cp toolhub_os8 mn.sh install.sh recommend.conf.sample recommend.default.conf bench.txt "$B/" || exit 1
 cp profile.d/mn.csh profile.d/mn.sh "$B/profile.d/" || exit 1
 cp test/integ_check.py test/perf_check.py test/gen_big.sh test/parity.sh test/install_test.sh \
    test/pty_smoke.py toolhub_bench.test "$B/test/" || exit 1

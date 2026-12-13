@@ -10,6 +10,7 @@ import (
 // options are the leading toolhub flags that the bash wrapper passes.
 type options struct {
 	conf, rec, cdFile, mode string
+	hangulKey               string // --hangul-key; empty means $MN_HANGUL_KEY, then f2
 	noMouse                 bool
 }
 
@@ -21,7 +22,7 @@ func parseFlags(args []string) (options, []string, error) {
 loop:
 	for i < len(args) {
 		switch args[i] {
-		case "--conf", "--rec", "--cd-file", "--mode":
+		case "--conf", "--rec", "--cd-file", "--mode", "--hangul-key":
 			if i+1 >= len(args) {
 				return o, nil, fmt.Errorf("%s 에 값이 없습니다", args[i])
 			}
@@ -33,6 +34,8 @@ loop:
 				o.rec = v
 			case "--cd-file":
 				o.cdFile = v
+			case "--hangul-key":
+				o.hangulKey = v
 			case "--mode":
 				if v != "tui" && v != "list" {
 					return o, nil, fmt.Errorf("--mode 는 tui 또는 list 여야 합니다: %s", v)
@@ -93,6 +96,7 @@ func run(args []string, stdin *os.File, stdout io.Writer, stderr io.Writer) int 
 		}
 	}
 	a := &App{CdFile: o.cdFile, NoMouse: o.noMouse, Out: stdout}
+	a.HotKey, a.KeyWarn = resolveHotKey(o.hangulKey, os.Getenv("MN_HANGUL_KEY"))
 
 	if len(user) > 0 {
 		switch user[0] {
@@ -115,4 +119,21 @@ func run(args []string, stdin *os.File, stdout io.Writer, stderr io.Writer) int 
 		}
 	}
 	return Dispatch(a, stderr, user)
+}
+
+// resolveHotKey picks the toggle key: the --hangul-key value (from mn.sh), then
+// $MN_HANGUL_KEY, then F2. A value that cannot be used gives F2 and a Korean warning.
+func resolveHotKey(flag, env string) (hotKey, string) {
+	v := flag
+	if trimSpace(v) == "" {
+		v = env
+	}
+	if trimSpace(v) == "" {
+		return defaultHotKey, ""
+	}
+	k, err := parseHotKey(v)
+	if err != nil {
+		return defaultHotKey, hotKeyWarning(v)
+	}
+	return k, ""
 }

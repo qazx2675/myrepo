@@ -64,14 +64,23 @@ type Task struct {
 	Q    string
 	A    []string
 	D    []string
+	K    []string // search keywords (K lines), not shown
 	Line int
+}
+
+// Opt is one option description of a tool (O line): "O -b text" gives Flag "-b".
+type Opt struct {
+	Flag string
+	Desc string
 }
 
 // Tool is one [section] of recommend.conf.
 type Tool struct {
 	Name  string
 	Tasks []Task
-	Item  int // index into Conf.Items, -1 if no link
+	K     []string // tool keywords (K lines before the first Q), for every task
+	Opts  []Opt    // option descriptions (O lines)
+	Item  int      // index into Conf.Items, -1 if no link
 }
 
 // Rec is a parsed recommend.conf.
@@ -88,5 +97,7 @@ type App struct {
 	Rec     *Rec
 	CdFile  string
 	NoMouse bool
+	HotKey  hotKey // Korean/English toggle key of the search box
+	KeyWarn string // warning for a toggle key value that cannot be used, or ""
 	Out     io.Writer
 }

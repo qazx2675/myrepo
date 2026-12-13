@@ -58,9 +58,11 @@ def path_items(conf):
 
 
 class Tui(object):
-    def __init__(self, cdfile, extra_args=None):
+    def __init__(self, cdfile, extra_args=None, extra_env=None):
         args = [BIN, "--conf", CONF, "--rec", REC, "--cd-file", cdfile, "--mode", "tui"] + (extra_args or [])
         env = dict(os.environ)
+        env.pop("MN_HANGUL_KEY", None)
+        env.update(extra_env or {})
         env["MN_FRAME_MARK"] = "1"
         env["TERM"] = "xterm-256color"
         env.pop("NO_COLOR", None)
@@ -116,6 +118,22 @@ class Tui(object):
                 return False
             self._read(0.05)
         return text in self.buf
+
+    def send_wait(self, data, text, timeout=3.0):
+        """Send data, then wait until text shows in the output that follows it."""
+        p = len(self.buf)
+        self.send(data)
+        return self.wait_plain(text, timeout, p)
+
+    def wait_plain(self, text, timeout=3.0, since=0):
+        """Like wait_text, but only output after byte `since` counts, and colors (SGR) are removed first."""
+        end = time.time() + timeout
+        while True:
+            if text in SGR_B.sub(b"", self.buf[since:]):
+                return True
+            if self.eof or time.time() >= end:
+                return False
+            self._read(0.05)
 
     def send(self, data):
         n = self.last_mark()
@@ -237,6 +255,59 @@ def case_task_enter(tmp):
     check("task: command printed after restore", b'gossh -w hosts.txt "uptime"' in tail, repr(tail))
 
 
+F2 = b"\x1bOQ"
+SGR_B = re.compile(rb"\x1b\[[0-9;]*m")
+
+
+def case_hangul_list(tmp):
+    # / search on the list screen: F2 switches to 한, 두벌식 keys compose Hangul.
+    cd = os.path.join(tmp, "cd6")
+    t = Tui(cd)
+    check("hangul: first frame", t.wait_mark(0))
+    check("hangul: / starts the search in 영 mode", t.send_wait(b"/", "검색[영]: ".encode()))
+    check("hangul: F2 switches to 한", t.send_wait(F2, "검색[한]: ".encode()))
+    check("hangul: tjfwjd shows 설정", t.send_wait(b"tjfwjd", "검색[한]: 설정".encode()))
+    check("hangul: Backspace removes one jamo (설저)", t.send_wait(b"\x7f", "검색[한]: 설저".encode()))
+    check("hangul: F2 again goes back to 영", t.send_wait(F2, "검색[영]: 설저".encode()))
+    check("hangul: Shift+Space is an ordinary space", t.send_wait(b" ", "검색[영]: 설저 ".encode()))
+    t.send_wait(b"\x1b", b"\x1b]9999;")
+    t.send(b"q")
+    check("hangul: Esc, q quits", t.wait_exit() == 0)
+
+
+def case_hangul_env_key(tmp):
+    # MN_HANGUL_KEY=ctrl-g makes Ctrl+G the switch key.
+    cd = os.path.join(tmp, "cd7")
+    t = Tui(cd, extra_env={"MN_HANGUL_KEY": "ctrl-g"})
+    check("hangul key: first frame", t.wait_mark(0))
+    t.send_wait(b"/", "검색[영]: ".encode())
+    check("hangul key: Ctrl+G switches to 한", t.send_wait(b"\x07", "검색[한]: ".encode()))
+    check("hangul key: rk shows 가", t.send_wait(b"rk", "검색[한]: 가".encode()))
+    t.send_wait(b"\x1b", b"\x1b]9999;")
+    t.send(b"q")
+    check("hangul key: quits", t.wait_exit() == 0)
+
+
+def case_question(tmp):
+    # Question search on the 추천작업 screen: mixed 영/한 input finds the gossh -b task.
+    cd = os.path.join(tmp, "cd8")
+    t = Tui(cd)
+    check("question: first frame", t.wait_mark(0))
+    check("question: Tab opens 추천작업 with the search box", t.send_wait(b"\t", "검색할 작업 입력".encode()))
+    t.send_wait(b"/", "검색[영]: ".encode())
+    t.send_wait(b"ldap ", "검색[영]: ldap ".encode())
+    t.send_wait(F2, "검색[한]: ".encode())
+    check("question: typed text shown (ldap 설정파일 그룹별)",
+          t.send_wait(b"tjfwjdvkdlf rmfnqquf", "검색[한]: ldap 설정파일 그룹별".encode()))
+    check("question: gossh task in the results", t.wait_plain(b"[gossh]"))
+    t.send_wait(b"\r", b"\x1b]9999;")
+    t.send(b"\r")
+    rc = t.wait_exit()
+    tail = t.buf[t.buf.rfind(RESTORE[-1]):]
+    check("question: Enter, Enter prints the gossh -b command", rc == 0 and b"gossh -w hosts.txt -b" in tail,
+          "rc=%r tail=%r" % (rc, tail[-300:]))
+
+
 def case_no_mouse(tmp):
     cd = os.path.join(tmp, "cd4")
     t = Tui(cd, ["--no-mouse"])
@@ -268,6 +339,9 @@ def main():
     case_number_enter(tmp)
     case_click_rec_tab(tmp)
     case_task_enter(tmp)
+    case_hangul_list(tmp)
+    case_hangul_env_key(tmp)
+    case_question(tmp)
     case_no_mouse(tmp)
     case_idle(tmp)
     case_signal(tmp, signal.SIGTERM, 128 + signal.SIGTERM)

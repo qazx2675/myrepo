@@ -17,6 +17,7 @@
 #   4  bytes per down-arrow inside the window and per down-arrow that scrolls the list
 #   5  idle 10 s: bytes written and CPU time (/proc/<pid>/stat)
 #   7  lone Esc key to its marker (25 ms Esc wait included)
+#   8  한글 typing (F2, 두벌식 keys 30 ms apart) in the list search and in the 추천작업 question search
 #   +  Go benchmark of one full frame of 1000 rows (test binary built on .58, run here)
 import math
 import os
@@ -46,7 +47,7 @@ PGDN, PGUP, HOME_K, END_K = b"\x1b[6~", b"\x1b[5~", b"\x1b[H", b"\x1b[F"
 BS, TAB, ENTER, ESC = b"\x7f", b"\t", b"\r", b"\x1b"
 
 TARGET = {  # plan section 9, in ms or bytes
-    "start": 100.0, "p95": 16.0, "max": 50.0, "esc": 50.0, "burst": 50.0,
+    "start": 100.0, "p95": 16.0, "max": 50.0, "esc": 50.0, "burst": 50.0, "han_p95": 5.0, "han_max": 16.0,
     "move": 2048, "scroll": 6144, "idle_bytes": 0, "idle_cpu": 1.0, "bench": 1.0,
 }
 
@@ -439,6 +440,43 @@ def step7_esc():
             stats(lat))
 
 
+# ---------------------------------------------------------------- 8 한글 typing
+
+F2 = b"\x1bOQ"
+HAN_KEYS = b"tjfwjdvkdlf rmfnqquf ghkrdls"  # 설정파일 그룹별 확인: composing, final moves, Backspace below
+
+
+def han_typing(p, lat):
+    timed(p, F2)
+    for i, c in enumerate(HAN_KEYS * 2):
+        t, _, _ = timed(p, bytes([c]))
+        lat.append(t if t is not None else 9.9)
+        time.sleep(0.03)
+        if i % 9 == 8:
+            t, _, _ = timed(p, BS)
+            lat.append(t if t is not None else 9.9)
+            time.sleep(0.03)
+
+
+def step8_hangul():
+    p = start_tui()
+    lat_list, lat_q = [], []
+    timed(p, b"/")
+    han_typing(p, lat_list)
+    timed(p, ESC)
+    time.sleep(0.05)
+    timed(p, TAB)
+    timed(p, b"/")
+    han_typing(p, lat_q)
+    alive = not p.eof and p.alive()
+    p.stop()
+    for name, lat in (("list search", lat_list), ("추천작업 question search", lat_q)):
+        verdict("8 한글 key to frame done (%s), p95 <= 5 ms" % name,
+                alive and pct(lat, 95) <= TARGET["han_p95"] / 1000, stats(lat))
+        verdict("8 한글 key to frame done (%s), max <= 16 ms" % name,
+                alive and max(lat) <= TARGET["han_max"] / 1000, "max %s" % ms(max(lat)))
+
+
 # ---------------------------------------------------------------- Go benchmark
 
 def step_bench():
@@ -479,6 +517,7 @@ def main():
     if not REMOTE:
         step5_idle()
         step7_esc()
+        step8_hangul()
         step_bench()
     if REMOTE:
         return 0

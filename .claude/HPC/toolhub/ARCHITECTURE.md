@@ -37,10 +37,16 @@ toolhub_os8 (Go 바이너리)
 
 | 파일 | 역할 |
 |---|---|
-| `main.go` | 진입점. 앞쪽 플래그(`--conf --rec --cd-file --mode --no-mouse`) 해석, 설정 경로 기본값, 설정 읽기, TUI 또는 목록 분기, 종료 코드 |
+| `main.go` | 진입점. 앞쪽 플래그(`--conf --rec --cd-file --mode --no-mouse --hangul-key`) 해석, 설정 경로 기본값, 설정 읽기, TUI 또는 목록 분기, 종료 코드 |
 | `model.go` | 데이터 형식: `Item`(항목), `Conf`(dir.conf), 구역 문자열, 경로 번호 조회 |
 | `conf.go` | `dir.conf` 해석. 예전 `mn` 의 `parse_conf` 와 같은 규칙(CR 제거, 이어진 줄, 구역, `~`, 경로 번호) |
-| `rec.go` | `recommend.conf` 해석(`[도구]`, `Q`/`A`/`D`)과 `dir.conf` 항목 연결 |
+| `rec.go` | 추천 목록 해석(`[도구]`, `K`/`O`/`Q`/`A`/`D`), 내장 목록 위에 `recommend.conf` 합치기(`mergeRec`), `dir.conf` 항목 연결 |
+| `recdefault.go`, `recommend.default.conf` | 내장 추천 목록. `//go:embed` 로 바이너리에 들어감(`defaultRec`). 목록을 고치면 다시 빌드해 바이너리를 커밋 |
+| `search.go` | 질문 검색 엔진. 질문 정규화(`N대` → 여러서버), 낱말 뽑기(영문 낱말, 한글 두 글자 묶음), 필드 무게·idf 점수(`buildQIndex`, `Search`), 명령의 옵션 찾기(`taskOpts`, `commandWords`) |
+| `recsearch.go` | 추천작업 화면 2번째 줄 검색창: 입력마다 검색, 결과 선택·실행 |
+| `hangul.go` | 두벌식 자판 → 한글 조합(초·중·종성, 쌍자음, 겹모음, 겹받침, 받침 넘김, 자모 단위 지우기) |
+| `searchbox.go` | 검색창 입력 상자: 한/영 모드, 조합 중 글자, 붙여넣기, `검색[한]:`/`검색[영]:` 표시 |
+| `hotkey.go` | 한/영 전환 키 해석(`--hangul-key`, `MN_HANGUL_KEY`; f2~f9, ctrl-space, ctrl-영문자) |
 | `cli.go` | 목록 모드: 목록 출력(`showEntries`), 번호 이동, 검색, `-r` 출력, 도움말. 예전 `mn` 출력과 같게 유지 |
 | `cd.go` | `~/.mn_cd` 에 `cd "<경로>"` 기록. 안전하지 않은 문자 거부 |
 | `tui.go` | TUI 상태(탭, 선택, 필터, 숫자 입력)와 행 동작, 화면 그리기 |
@@ -62,7 +68,7 @@ toolhub_os8 (Go 바이너리)
 | `profile.d/mn.csh`, `profile.d/mn.sh` | `mn`, `mnc` 정의. 첫 줄 `# toolhub-hook` 표시로 예전 훅과 구분 |
 | `install.sh` | 설치와 `--uninstall`. 예전 `mn` 파일을 `backup-orig/{bin,profile.d}` 로 보관·복원. 시험용 `INSTALL_*` 변수 |
 | `build.sh` | 빌드 호스트에서 `go vet`, `go test`, `go build -trimpath` → `toolhub_os8` (Go 1.26.5 확인) |
-| `recommend.conf.sample` | 설치할 때 `/etc/dir/recommend.conf` 가 없으면 복사되는 샘플 |
+| `recommend.conf.sample` | 현장 추가용 `recommend.conf` 형식 안내(전부 주석). 설치할 때 `/etc/dir/recommend.conf` 가 없으면 복사 |
 | `test/parity.sh` | 예전 `mn` 과 출력·종료 코드·cd 파일 비교 |
 | `test/install_test.sh` | 임시 폴더에서 설치·재설치·제거·복원 시험 |
 | `test/perf_check.py`, `test/gen_big.sh` | 속도 시험, 큰 시험 데이터 만들기 |
@@ -143,6 +149,10 @@ csh 에서는 `alias mn 'bash .../mn.sh tui \!* ; source $HOME/.mn_cd'` 형태�
 | Go 1.20 호환(`go.mod` 의 `go 1.20`) | 빌드는 1.26.5 로 하되 문법·API 는 1.20 수준 유지 |
 | 바이너리 `toolhub_os8` 커밋, `vendor/` 없음 | 폐쇄망에 Go 가 없음. 외부 모듈이 없어 vendor 도 필요 없음 |
 | os6 용은 만들지 않음 | 대상은 RHEL 8.10 |
+| 질문 검색은 AI 없이 낱말 점수 | 폐쇄망·외부 모듈 금지. 한글 두 글자 묶음으로 조사·어미가 달라도 맞고(설정파일을 → 설정·정파·파일), 필드 무게로 도구 이름·K 가 설명보다 앞섬. 못 찾는 질문은 K 낱말을 더해 고침(시험 문장 자체를 넣지 않음) |
+| 추천 목록을 바이너리에 내장(`go:embed`) + 파일 합치기 | 배포 브랜치 바이너리만으로 보임. 현장 파일은 같은 Q 로 덮어쓰거나 더함. 예전 샘플의 Q 글을 그대로 둬 예전 `recommend.conf` 와 겹치지 않음 |
+| 옵션 설명은 명령에 나온 옵션만 | 따옴표 안, `|`·`>`·`&`·`;` 뒤는 옵션이 아님(`"yum -y"`, `sort -u`). 명령이 다른 도구(gossh)면 그 도구의 `O` 를 씀 |
+| 검색창 전용 두벌식 조합 | GNOME Terminal 에서 Shift+Space 한/영 전환이 안 되는 서버용. 입력기(ibus) 설정을 바꾸지 않음. Shift+Space 는 터미널이 공백과 같은 바이트로 보내 구분 불가 → F2 기본, 키는 변수로 |
 
 ## 4. 어디를 고치나
 
@@ -150,6 +160,9 @@ csh 에서는 `alias mn 'bash .../mn.sh tui \!* ; source $HOME/.mn_cd'` 형태�
 |---|---|
 | `dir.conf` 해석 규칙 | `conf.go`(+ `conf_test.go`, `testdata/`) |
 | 추천 작업 형식·연결 규칙 | `rec.go` |
+| 내장 추천 작업 내용 | `recommend.default.conf`(+ `catalog_test.go`: 옵션 설명 누락, 작업 수, 예시 질문 순위) |
+| 질문 검색 순위·옵션 찾기 | `search.go`(+ `search_test.go`), 화면은 `recsearch.go` |
+| 한글 입력·전환 키 | `hangul.go`, `searchbox.go`, `hotkey.go` |
 | `mnc` 출력 형식, 검색, 도움말 | `cli.go`(+ `test/parity.sh` 로 예전 `mn` 과 비교) |
 | TUI 키·행 동작 | `tui.go`, `input.go` |
 | 마우스 | `mouse.go` |

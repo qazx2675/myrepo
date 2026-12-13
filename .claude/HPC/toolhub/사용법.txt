@@ -66,6 +66,12 @@ mnc -r gossh
 # gossh 추천 작업 1 번의 명령만 출력 (복사용)
 mnc -r gossh 1
 
+# 질문으로 추천 작업 찾기 (상위 5개, 명령과 옵션 설명 포함)
+mnc -q "1000대 서버의 ldap 설정파일을 그룹별로 확인하려면?"
+
+# 이름에 공백이 있는 도구는 따옴표로 (번호 앞 낱말을 이름으로 읽으므로 없어도 된다)
+mnc -r "GPU 체크스크립트" 1
+
 # 도움말 (설정 파일 경로도 나온다)
 mnc -h
 
@@ -79,11 +85,27 @@ mn --no-mouse
   Tab                툴 목록 <-> 추천작업 탭
   ← / →              추천작업에서 도구 탭 전환
   r                  선택한 도구의 추천 작업
-  /                  검색 (Esc 로 해제)
+  /                  검색 (Esc 로 해제). 추천작업 탭에서는 2번째 줄 질문 검색창
+  F2                 검색 중 한/영 전환 (두벌식: tjfwjd -> 설정). 상태에 검색[한]/검색[영]
   ?                  도움말
   q 또는 Esc         뒤로 / 종료
   Ctrl+C             즉시 종료
   마우스 사용 중 글자 복사는 Shift+드래그
+
+[2-1] 검색창 한/영 전환 키 바꾸기 (기본 F2)
+
+# 나만 바꾸기 (csh/tcsh)
+setenv MN_HANGUL_KEY f3
+
+# 나만 바꾸기 (bash)
+export MN_HANGUL_KEY=f3
+
+# 모든 사용자: 소스의 mn.sh 맨 위 HANGUL_KEY="f3" 로 고치고 다시 설치
+# 쓸 수 있는 값: f2~f9, ctrl-space, ctrl-영문자(c h i j m 제외). Shift+Space 는 쓸 수 없다
+
+# 원래대로 (csh / bash)
+unsetenv MN_HANGUL_KEY
+unset MN_HANGUL_KEY
 
 [3] 문제가 생기면
 

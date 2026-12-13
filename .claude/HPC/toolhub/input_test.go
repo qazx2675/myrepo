@@ -33,9 +33,10 @@ func TestParseKeys(t *testing.T) {
 		{"\r\n\t\x7f\x08\x03", []evKind{evEnter, evEnter, evTab, evBackspace, evBackspace, evCtrlC}},
 		{"\x1b[Z", []evKind{evTab}},
 		{"\x1b[1;5A", []evKind{evUp}},
-		{"\x1b[3~", nil},                   // Delete: ignored
-		{"\x01\x1a", nil},                  // other control bytes: ignored
-		{"\x1bx", []evKind{evEsc, evRune}}, // ESC + other byte: Esc, then the byte
+		{"\x1b[3~", nil},                       // Delete: ignored
+		{"\x01\x1a", []evKind{evCtrl, evCtrl}}, // Ctrl+A, Ctrl+Z
+		{"\x1c\x1f", nil},                      // other control bytes: ignored
+		{"\x1bx", []evKind{evEsc, evRune}},     // ESC + other byte: Esc, then the byte
 		{"\x1b\x1b[A", []evKind{evEsc, evUp}},
 	}
 	for _, c := range cases {
@@ -191,5 +192,53 @@ func TestParseGarbageDoesNotWedge(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("parser wedged: %v", evs)
+	}
+}
+
+func TestParseFnKeys(t *testing.T) {
+	cases := map[string]int{
+		"\x1bOQ": 2, "\x1bOR": 3, "\x1bOS": 4,
+		"\x1b[12~": 2, "\x1b[13~": 3, "\x1b[14~": 4, "\x1b[15~": 5,
+		"\x1b[17~": 6, "\x1b[18~": 7, "\x1b[19~": 8, "\x1b[20~": 9,
+	}
+	for in, n := range cases {
+		evs, _ := feedAll(in)
+		if len(evs) != 1 || evs[0].Kind != evFn || evs[0].N != n {
+			t.Errorf("%q: got %+v, want F%d", in, evs, n)
+		}
+	}
+	// F1 and Shift+F2 are not toggle keys: consumed, no event
+	for _, in := range []string{"\x1bOP", "\x1b[1;2Q", "\x1b[11~", "\x1b[21~"} {
+		if evs, p := feedAll(in); len(evs) != 0 || p.Pending() {
+			t.Errorf("%q: got %+v pending=%v, want nothing", in, evs, p.Pending())
+		}
+	}
+}
+
+func TestParseCtrlKeys(t *testing.T) {
+	cases := []struct {
+		in   string
+		kind evKind
+		r    rune
+	}{
+		{"\x00", evCtrl, ' '}, {"\x07", evCtrl, 'g'}, {"\x1a", evCtrl, 'z'}, {"\x13", evCtrl, 's'},
+		{"\x03", evCtrlC, 0}, {"\x08", evBackspace, 0}, {"\t", evTab, 0}, {"\r", evEnter, 0}, {"\n", evEnter, 0},
+	}
+	for _, c := range cases {
+		evs, _ := feedAll(c.in)
+		if len(evs) != 1 || evs[0].Kind != c.kind || evs[0].R != c.r {
+			t.Errorf("%q: got %+v, want kind %d r %q", c.in, evs, c.kind, c.r)
+		}
+	}
+}
+
+func TestFnSplitRead(t *testing.T) {
+	evs, p := feedAll("\x1bO", "Q")
+	if len(evs) != 1 || evs[0].Kind != evFn || evs[0].N != 2 || p.Pending() {
+		t.Fatalf("got %+v pending=%v, want one F2", evs, p.Pending())
+	}
+	evs, _ = feedAll("\x1b[1", "5~")
+	if len(evs) != 1 || evs[0].Kind != evFn || evs[0].N != 5 {
+		t.Fatalf("got %+v, want one F5", evs)
 	}
 }

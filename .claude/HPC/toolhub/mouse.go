@@ -51,16 +51,17 @@ func parseSGRMouse(p []byte, fin byte) (MouseEvt, bool) {
 type regKind int
 
 const (
-	regTabList  regKind = iota + 1 // main tab: tool list
-	regTabRec                      // main tab: recommended tasks
-	regQuit                        // "q 종료"
-	regHelp                        // "? 도움말"
-	regRow                         // tool list row (Idx = row index)
-	regBtnMove                     // [ 이동 ]
-	regBtnRec                      // [ 추천 ]
-	regToolTab                     // tool tab in 추천작업 (Idx = tool index)
-	regTask                        // task row (Idx = task index)
-	regHelpBody                    // help screen: any click closes
+	regTabList   regKind = iota + 1 // main tab: tool list
+	regTabRec                       // main tab: recommended tasks
+	regQuit                         // "q 종료"
+	regHelp                         // "? 도움말"
+	regRow                          // tool list row (Idx = row index)
+	regBtnMove                      // [ 이동 ]
+	regBtnRec                       // [ 추천 ]
+	regToolTab                      // tool tab in 추천작업 (Idx = tool index)
+	regTask                         // task row (Idx = task index)
+	regHelpBody                     // help screen: any click closes
+	regRecSearch                    // 추천작업 search row: focus the search box
 )
 
 // region is a clickable cell range on one screen row: columns X0 <= x < X1 (display columns).

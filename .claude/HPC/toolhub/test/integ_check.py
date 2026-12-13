@@ -35,6 +35,7 @@ BIN = os.path.join(ROOT, "toolhub_os8")
 MNSH = os.path.join(ROOT, "mn.sh")
 CONF = os.path.join(ROOT, "conf", "dir.conf")
 REC = os.path.join(ROOT, "conf", "recommend.conf")
+BUILTIN = os.path.join(ROOT, "recommend.default.conf")  # the catalogue embedded in the binary
 INSTALLED_MNSH = "/usr/local/lib/toolhub/mn.sh"
 
 COLS, ROWS = 120, 40
@@ -101,7 +102,28 @@ def path_items(conf, home):
 
 
 def rec_tools(rec):
-    """recommend.conf -> list of (name, [ {Q, A[], D[]} ]) in file order (rec.go rules)."""
+    """The tools toolhub shows: the built-in catalogue (BUILTIN) with recommend.conf merged on
+    top (rec.go mergeRec: same tool name adds to it, same Q replaces A and D, new Q is added,
+    new tool is added at the end)."""
+    if not os.path.exists(BUILTIN):
+        return parse_rec(rec)
+    tools = parse_rec(BUILTIN)
+    for name, tasks in parse_rec(rec):
+        bt = [t for t in tools if t[0].lower() == name.lower()]
+        if not bt:
+            tools.append((name, tasks))
+            continue
+        for fk in tasks:
+            same = [k for k in bt[0][1] if k["Q"] == fk["Q"]]
+            if same:
+                same[0]["A"], same[0]["D"] = fk["A"], fk["D"]
+            else:
+                bt[0][1].append(fk)
+    return tools
+
+
+def parse_rec(rec):
+    """recommend.conf text -> list of (name, [ {Q, A[], D[]} ]) in file order (rec.go rules)."""
     tools = []
     cur = None
     with open(rec, "rb") as f:
@@ -310,8 +332,8 @@ def read_file(p):
 
 
 def tool_tab_x(t, label):
-    """0-based start column of a tool tab label on row 2, or -1."""
-    row = t.text(2)
+    """0-based start column of a tool tab label on row 3 (row 2 is the question search box), or -1."""
+    row = t.text(3)
     for cand in ("< %s >" % label, "  %s  " % label):
         i = row.find(cand)
         if i >= 0:
@@ -320,7 +342,7 @@ def tool_tab_x(t, label):
 
 
 def active_tool(t):
-    m = re.search(r"< (.+?) >", t.text(2))
+    m = re.search(r"< (.+?) >", t.text(3))
     return m.group(1) if m else None
 
 
@@ -411,7 +433,7 @@ def check3_keyboard():
     t = Tui(cd)
     t.wait_mark(0)
     n_all = len(list_item_rows(t))
-    ok = t.key(b"/") and "검색: " in t.text(ROWS - 2)
+    ok = t.key(b"/") and "검색[영]: " in t.text(ROWS - 2)
     check("3 keys: / starts the search", ok, repr(t.text(ROWS - 2)))
     for ch in b"pm_mon":
         t.key(bytes([ch]))
@@ -422,13 +444,13 @@ def check3_keyboard():
     ok = t.key(b"\r") and "검색 중: pm_mon" in t.text(ROWS - 1)
     check("3 keys: Enter keeps the filter", ok, repr(t.text(ROWS - 1)))
     ok = t.key(b"r") and active_tool(t) == "pm_monitor"
-    check("3 keys: r opens the 추천작업 tab of the selected tool", ok, repr(t.text(2)))
-    q_before = t.text(4)
-    ok = t.key(KEY["right"]) and active_tool(t) not in (None, "pm_monitor") and t.text(4) != q_before
+    check("3 keys: r opens the 추천작업 tab of the selected tool", ok, repr(t.text(3)))
+    q_before = t.text(5)
+    ok = t.key(KEY["right"]) and active_tool(t) not in (None, "pm_monitor") and t.text(5) != q_before
     nxt = active_tool(t)
-    check("3 keys: -> switches the tool tab (and the task list)", ok, "%r %r" % (t.text(2), t.text(4)))
-    ok = t.key(KEY["left"]) and active_tool(t) == "pm_monitor" and t.text(4) == q_before
-    check("3 keys: <- switches back (%s -> pm_monitor)" % nxt, ok, repr(t.text(2)))
+    check("3 keys: -> switches the tool tab (and the task list)", ok, "%r %r" % (t.text(3), t.text(5)))
+    ok = t.key(KEY["left"]) and active_tool(t) == "pm_monitor" and t.text(5) == q_before
+    check("3 keys: <- switches back (%s -> pm_monitor)" % nxt, ok, repr(t.text(3)))
     ok = t.key(b"\t") and active_tool(t) is None
     rows = list_item_rows(t)
     ok = ok and len(rows) == 1 and "pm_monitor" in t.text(rows[0])
@@ -466,20 +488,23 @@ def check4_mouse():
     row0 = t.text(0)
     i = row0.find("[ 추천작업 ]")
     x = str_width(row0[:i]) + 3
-    ok = i >= 0 and t.click(x, 0) and active_tool(t) is not None and "1. Q" in t.text(4)
-    check("4 mouse: click on the 추천작업 tab opens it", ok, "%r %r" % (t.text(2), t.text(4)))
-    target = names[1]
+    ok = i >= 0 and t.click(x, 0) and active_tool(t) is not None and "1. Q" in t.text(5)
+    check("4 mouse: click on the 추천작업 tab opens it", ok, "%r %r" % (t.text(3), t.text(5)))
+    # the tool tab strip scrolls (19+ tools): pick a tab that is on screen and not active
+    vis = [n for n in names if n != active_tool(t) and tool_tab_x(t, n) >= 0]
+    target = vis[0] if vis else names[1]
+    k = names.index(target)
     x = tool_tab_x(t, target)
-    before = t.text(4)
-    ok = x >= 0 and t.click(x + 2, 2) and active_tool(t) == target and t.text(4) != before \
-        and tools[1][1][0]["Q"] in t.text(4)
-    check("4 mouse: click on tool tab '%s' changes the task list" % target, ok, "%r %r" % (t.text(2), t.text(4)))
-    # double click on task 2 (row 5): press+release twice, well inside 400 ms
-    t.send(b"\x1b[<0;10;6M\x1b[<0;10;6m")
+    before = t.text(5)
+    ok = x >= 0 and t.click(x + 2, 3) and active_tool(t) == target and t.text(5) != before \
+        and tools[k][1][0]["Q"] in t.text(5)
+    check("4 mouse: click on tool tab '%s' changes the task list" % target, ok, "%r %r" % (t.text(3), t.text(5)))
+    # double click on task 2 (row 6): press+release twice, well inside 400 ms
+    t.send(b"\x1b[<0;10;7M\x1b[<0;10;7m")
     time.sleep(0.05)
-    t.send(b"\x1b[<0;10;6M\x1b[<0;10;6m")
+    t.send(b"\x1b[<0;10;7M\x1b[<0;10;7m")
     rc = t.wait_exit()
-    want = task_output(target, tools[1][1][1])
+    want = task_output(target, tools[k][1][1])
     check("4 mouse: double click on task 2 prints its command (exit 0, exact text)",
           rc == 0 and t.tail() == want, "rc=%r got=%r" % (rc, t.tail()))
 

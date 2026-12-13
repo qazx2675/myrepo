@@ -45,6 +45,8 @@ func Dispatch(a *App, errw io.Writer, args []string) int {
 			return 0
 		case "-r":
 			return RunRec(a, errw, args[1:])
+		case "-q":
+			return RunQuery(a, errw, args[1:])
 		}
 	}
 	return RunList(a, errw, args)
@@ -204,7 +206,8 @@ func doSearch(a *App, w io.Writer, errw io.Writer, args []string, pal palette) i
 	return 0
 }
 
-// RunRec handles "-r", "-r <tool>" and "-r <tool> <n>" (args after -r).
+// RunRec handles "-r", "-r <tool>" and "-r <tool> <n>" (args after -r). A tool name can
+// have spaces ("GPU 체크스크립트"): the words before a last number are the name.
 func RunRec(a *App, errw io.Writer, args []string) int {
 	r := a.Rec
 	if r == nil || !r.Found {
@@ -215,9 +218,9 @@ func RunRec(a *App, errw io.Writer, args []string) int {
 		fmt.Fprintf(errw, "오류: recommend.conf 가 없습니다: %s\n", p)
 		return 1
 	}
-	if len(args) > 2 {
-		fmt.Fprintln(errw, "사용법: mnc -r [<도구> [<번호>]]")
-		return 1
+	name, num := strings.Join(args, " "), ""
+	if len(args) >= 2 && isDigits(args[len(args)-1]) {
+		name, num = strings.Join(args[:len(args)-1], " "), args[len(args)-1]
 	}
 	out := bufio.NewWriter(a.Out)
 	defer out.Flush()
@@ -233,17 +236,17 @@ func RunRec(a *App, errw io.Writer, args []string) int {
 	}
 	ti := -1
 	for i, t := range r.Tools {
-		if asciiEqualFold(t.Name, args[0]) {
+		if asciiEqualFold(t.Name, name) {
 			ti = i
 			break
 		}
 	}
 	if ti < 0 {
-		fmt.Fprintf(errw, "오류: 추천 작업이 있는 도구가 아닙니다: %s (목록: mnc -r)\n", args[0])
+		fmt.Fprintf(errw, "오류: 추천 작업이 있는 도구가 아닙니다: %s (목록: mnc -r)\n", name)
 		return 1
 	}
 	t := r.Tools[ti]
-	if len(args) == 1 {
+	if num == "" {
 		fmt.Fprintln(out, t.Name)
 		for i, tk := range t.Tasks {
 			fmt.Fprintf(out, "[%d] %s\n", i+1, tk.Q)
@@ -256,9 +259,9 @@ func RunRec(a *App, errw io.Writer, args []string) int {
 		}
 		return 0
 	}
-	n, err := strconv.Atoi(args[1])
-	if !isDigits(args[1]) || err != nil || n < 1 || n > len(t.Tasks) {
-		fmt.Fprintf(errw, "오류: 번호 %s 은(는) 범위를 벗어났습니다 (1~%d).\n", args[1], len(t.Tasks))
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 1 || n > len(t.Tasks) {
+		fmt.Fprintf(errw, "오류: 번호 %s 은(는) 범위를 벗어났습니다 (1~%d).\n", num, len(t.Tasks))
 		return 1
 	}
 	tk := t.Tasks[n-1]
@@ -270,6 +273,49 @@ func RunRec(a *App, errw io.Writer, args []string) int {
 		fmt.Fprintln(out, l)
 	}
 	return 0
+}
+
+// maxQueryHits is the number of results of mnc -q.
+const maxQueryHits = 5
+
+// RunQuery is mnc -q "질문": the best tasks for a question, with commands and option descriptions.
+func RunQuery(a *App, errw io.Writer, args []string) int {
+	q := strings.TrimSpace(strings.Join(args, " "))
+	if q == "" {
+		fmt.Fprintln(errw, `사용법: mnc -q "질문"   예) mnc -q "1000대 서버의 ldap 설정파일을 그룹별로 확인"`)
+		return 1
+	}
+	hits := buildQIndex(a.Rec).Search(q, maxQueryHits)
+	if len(hits) == 0 {
+		fmt.Fprintf(errw, "일치하는 추천 작업이 없습니다: %s (전체 목록: mnc -r)\n", q)
+		return 1
+	}
+	out := bufio.NewWriter(a.Out)
+	defer out.Flush()
+	for i, h := range hits {
+		tl := &a.Rec.Tools[h.Tool]
+		tk := &tl.Tasks[h.Task]
+		fmt.Fprintf(out, "[%d] %s - %s\n", i+1, tl.Name, tk.Q)
+		for _, l := range tk.A {
+			fmt.Fprintf(out, "    $ %s\n", l)
+		}
+		for _, o := range taskOpts(a.Rec.Tools, tl, tk) {
+			fmt.Fprintf(out, "    옵션 %s: %s\n", o.Flag, o.Desc)
+		}
+		for _, l := range tk.D {
+			fmt.Fprintf(out, "    # %s\n", l)
+		}
+		fmt.Fprintf(out, "    (명령만 출력: mnc -r %s %d)\n", shellWord(tl.Name), h.Task+1)
+	}
+	return 0
+}
+
+// shellWord quotes s for a copy-paste command line when it has a space.
+func shellWord(s string) string {
+	if strings.ContainsAny(s, " \t") {
+		return `"` + s + `"`
+	}
+	return s
 }
 
 // PrintHelp prints the help of mn and mnc.
@@ -285,11 +331,14 @@ func PrintHelp(w io.Writer, confPath, recPath string) {
   mn -r                   추천 작업이 있는 도구 목록
   mn -r <도구>            도구의 추천 작업 전체 (Q/A/D, 번호 포함)
   mn -r <도구> <번호>     해당 추천 작업의 명령만 출력 (복사용)
+  mn -q "질문"            질문으로 추천 작업 찾기 (상위 5개, 명령·옵션 설명 포함)
+                          예) mn -q "1000대 서버의 ldap 설정파일을 그룹별로 확인"
   mn --no-mouse           마우스 모드 없이 TUI 시작
+  검색 중 F2              검색창 한/영 전환 (바꾸기: MN_HANGUL_KEY=f3 등, f2~f9 ctrl-space ctrl-영문자)
   mn -h, --help, help     이 도움말
 
 설정 파일: %s
-추천 작업: %s
+추천 작업: 바이너리 내장 + %s (선택, 현장 추가용)
 종료 코드: 0 정상, 1 인자 오류/일치 없음, 2 설정 파일 오류
 `, confPath, recPath)
 }
