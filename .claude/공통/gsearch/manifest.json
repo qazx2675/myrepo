@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "GSearch — 구글 AI 개요 채팅",
+  "version": "1.0.0",
+  "description": "사내 환경에서 구글 검색의 AI 개요를 제미나이 데스크톱처럼 사용하고 민감정보를 자동 마스킹하는 확장 프로그램",
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.google.com/*",
+    "https://www.google.co.kr/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "GSearch 열기/숨기기",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/floating-tab.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["chat.html", "chat.css", "chat.js", "lib/*", "icons/*"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "commands": {
+    "toggle-chat": {
+      "suggested_key": {
+        "default": "Ctrl+Space"
+      },
+      "description": "GSearch 채팅창 소환/숨김",
+      "global": true
+    }
+  }
+}

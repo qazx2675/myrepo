@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GSearch 설정 — 마스킹 규칙 · 호스트네임 · 단축키</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="title-wrap">
+        <h1>
+          <svg class="sparkle-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2Z"/>
+          </svg>
+          <span>GSearch 설정 — 마스킹 규칙 · 호스트네임 · 단축키</span>
+        </h1>
+        <p>제미나이 데스크톱과 동일한 로컬 설정 페이지입니다. 모든 민감정보 치환은 <code>***</code> 로 통일됩니다.</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="save-status" class="save-pill" role="status" aria-live="polite">저장됨 (로컬)</span>
+        <button id="reset-btn" type="button" class="reset-btn">기본값 초기화</button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <!-- Left Column -->
+      <div class="col">
+        <!-- Card 1: 기본 민감정보 마스킹 -->
+        <section class="card" aria-labelledby="card1-title">
+          <div class="card-title">
+            <h2 id="card1-title">1. 기본 민감정보 마스킹</h2>
+            <span class="card-badge">규칙별 ON/OFF</span>
+          </div>
+
+          <label class="rule-row" for="toggle-userPath">
+            <span class="rule-info">
+              <span class="rule-name">/user 시작 경로 전체</span>
+              <span class="rule-ex">/user/asdf/tmp/test → *** (정규식 /user[^\s'"]*)</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-userPath" type="checkbox" data-mask-toggle="userPath">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="rule-row rule-row-ip">
+            <div class="rule-info">
+              <span class="rule-name">IPv4 · IPv6 주소</span>
+              <span class="rule-ex">10.20.30.40, fe80::1 → ***</span>
+              <div class="sub-toggles">
+                <label class="mini-check">
+                  <input id="toggle-ipv4" type="checkbox" data-mask-toggle="ipv4">
+                  <span>IPv4</span>
+                </label>
+                <label class="mini-check">
+                  <input id="toggle-ipv6" type="checkbox" data-mask-toggle="ipv6">
+                  <span>IPv6</span>
+                </label>
+              </div>
+            </div>
+            <label class="switch" aria-label="IPv4 및 IPv6 주소 전체 토글">
+              <input id="toggle-ip-pair" type="checkbox">
+              <span class="slider" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <label class="rule-row" for="toggle-mac">
+            <span class="rule-info">
+              <span class="rule-name">MAC 주소 (콜론 · 하이픈 · 점 형식)</span>
+              <span class="rule-ex">aa:bb:cc:dd:ee:ff, aabb.ccdd.eeff → ***</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-mac" type="checkbox" data-mask-toggle="mac">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+        </section>
+
+        <!-- Card 2: 호스트네임 규칙 설정 -->
+        <section class="card card-grow" aria-labelledby="card2-title">
+          <div class="card-title">
+            <h2 id="card2-title">2. 호스트네임 규칙 설정</h2>
+            <span class="card-badge">대소문자 무시 · 단어 경계</span>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="prefix-input">시작단어 (접두어) 목록</label>
+            <div class="chip-editor">
+              <div id="prefix-chips" class="chip-box" aria-live="polite"></div>
+              <div class="chip-input-row">
+                <input id="prefix-input" type="text" class="mini-input" placeholder="예: web, db, app" autocomplete="off">
+                <button id="add-prefix-btn" type="button" class="add-btn">+ 시작단어 추가</button>
+              </div>
+            </div>
+          </div>
+
+          <label class="rule-row" for="toggle-t1">
+            <span class="rule-info">
+              <span class="rule-name">T1 · 시작단어 + 숫자 4자리</span>
+              <span class="rule-ex">\b(P)\d{4}\b (예: web1234)</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-t1" type="checkbox" data-mask-toggle="t1">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="rule-row" for="toggle-t2">
+            <span class="rule-info">
+              <span class="rule-name">T2 · 시작단어 + 숫자 4자리 + ev + 숫자 2자리</span>
+              <span class="rule-ex">\b(P)\d{4}ev\d{2}\b (예: web1234ev01)</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-t2" type="checkbox" data-mask-toggle="t2">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="rule-row" for="toggle-t3">
+            <span class="rule-info">
+              <span class="rule-name">T3 · 시작단어 + 숫자 1자리 + 영문 + 숫자 4자리</span>
+              <span class="rule-ex">\b(P)\d[a-z]+\d{4}\b (예: s2asdf1111)</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-t3" type="checkbox" data-mask-toggle="t3">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="field-group">
+            <div class="field-header">
+              <span class="field-label">사용자 정의 정규식 (기본 예시 2건 포함)</span>
+              <span class="note"><code>(P)</code>는 위 시작단어로 치환됨</span>
+            </div>
+            <div id="custom-rules-list" class="regex-list"></div>
+            <div class="add-rule-bar">
+              <input id="custom-rule-name" type="text" class="mini-input rule-name-input" placeholder="규칙 이름 (예: DB서버)" autocomplete="off">
+              <input id="custom-rule-pattern" type="text" class="mini-input mono" placeholder="정규식 (예: \b(P)db\d{2}\b)" autocomplete="off">
+              <button id="add-rule-btn" type="button" class="add-btn">+ 규칙 추가</button>
+            </div>
+            <div id="custom-rule-error" class="inline-error" role="alert" hidden></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column -->
+      <div class="col">
+        <!-- Card 3: 도메인 처리 및 마스킹 제외 목록 -->
+        <section class="card" aria-labelledby="card3-title">
+          <div class="card-title">
+            <h2 id="card3-title">3. 도메인 처리 및 마스킹 제외 목록</h2>
+            <span class="card-badge">오탐 방지용</span>
+          </div>
+
+          <label class="rule-row" for="toggle-fqdn">
+            <span class="rule-info">
+              <span class="rule-name">호스트네임 뒤 도메인(.corp 등) 함께 마스킹</span>
+              <span class="rule-ex">web1234.corp.internal → *** (FQDN 전체)</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-fqdn" type="checkbox" data-mask-toggle="fqdn">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="field-group">
+            <label class="field-label" for="extra-domain-input">추가 사내 도메인 목록 (<code>host.&lt;도메인&gt;</code> 항상 마스킹)</label>
+            <div class="chip-editor">
+              <div id="extra-domain-chips" class="chip-box" aria-live="polite"></div>
+              <div class="chip-input-row">
+                <input id="extra-domain-input" type="text" class="mini-input mono" placeholder="예: corp.local, internal.net" autocomplete="off">
+                <button id="add-extra-domain-btn" type="button" class="add-btn">+ 도메인 추가</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="exclusion-input">제외 목록 (도메인·단어 포함 시 마스킹 안 함)</label>
+            <div class="chip-editor">
+              <div id="exclusion-chips" class="chip-box" aria-live="polite"></div>
+              <div class="chip-input-row">
+                <input id="exclusion-input" type="text" class="mini-input mono" placeholder="예: localhost, example.com" autocomplete="off">
+                <button id="add-exclusion-btn" type="button" class="add-btn">+ 제외 항목 추가</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Card 4: 실시간 마스킹 테스트 -->
+        <section class="card" aria-labelledby="card4-title">
+          <div class="card-title">
+            <h2 id="card4-title">4. 실시간 마스킹 테스트</h2>
+            <span id="test-detect-count" class="card-badge">즉시 확인</span>
+          </div>
+
+          <label class="field-label" for="test-input">테스트 입력</label>
+          <textarea id="test-input" class="test-input" rows="3" spellcheck="false">ssh /user/asdf/tmp/test@s2asdf1111 10.20.30.40 aa:bb:cc:dd:ee:ff zevu5_123 pk3host100 (참고: google.com)</textarea>
+
+          <div class="field-label output-label">마스킹 결과 미리보기</div>
+          <div id="test-output" class="test-output" aria-live="polite"></div>
+        </section>
+
+        <!-- Card 5: 단축키 및 창 레이아웃 -->
+        <section class="card card-grow" aria-labelledby="card5-title">
+          <div class="card-title">
+            <h2 id="card5-title">5. 단축키 및 창 레이아웃</h2>
+            <span class="card-badge">설정창 직접 지정</span>
+          </div>
+
+          <div class="shortcut-card">
+            <div class="shortcut-header">
+              <span><strong>전역 단축키</strong> <span class="note">(크롬 외 앱 소환)</span></span>
+              <div class="shortcut-actions">
+                <span id="global-shortcut-display" class="kbd-group"></span>
+                <button id="open-shortcuts-btn" type="button" class="open-ext-btn">전역 단축키 변경 열기</button>
+              </div>
+            </div>
+            <div class="note">
+              크롬 보안 정책상 전역 키는 <code>chrome://extensions/shortcuts</code>에서 지정하며, 변경 즉시 채팅창에 자동 동기화됩니다.
+            </div>
+          </div>
+
+          <div class="shortcut-recorder-list">
+            <div class="rule-row">
+              <div class="rule-info">
+                <span class="rule-name">창 내부 단축키 — 창 숨김</span>
+                <span class="rule-ex">클릭 후 키 조합 또는 Esc 입력</span>
+              </div>
+              <button type="button" class="key-recorder" data-shortcut-key="hide">Escape</button>
+            </div>
+            <div class="rule-row">
+              <div class="rule-info">
+                <span class="rule-name">창 내부 단축키 — 새 채팅</span>
+                <span class="rule-ex">클릭 후 Ctrl/Alt/Shift + 키 입력</span>
+              </div>
+              <button type="button" class="key-recorder" data-shortcut-key="newChat">Ctrl+N</button>
+            </div>
+            <div class="rule-row">
+              <div class="rule-info">
+                <span class="rule-name">창 내부 단축키 — 입력창 포커스</span>
+                <span class="rule-ex">클릭 후 Ctrl/Alt/Shift + 키 입력</span>
+              </div>
+              <button type="button" class="key-recorder" data-shortcut-key="focusInput">Ctrl+L</button>
+            </div>
+            <div id="shortcut-error" class="inline-error" role="alert" hidden></div>
+          </div>
+
+          <label class="rule-row" for="toggle-rememberBounds">
+            <span class="rule-info">
+              <span class="rule-name">마지막 창 위치·크기 기억</span>
+              <span class="rule-ex">기본: 440×760 (사이드바 토글 시 넓은 창 전환)</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-rememberBounds" type="checkbox" data-ui-toggle="rememberBounds">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="rule-row" for="toggle-showInlinePreview">
+            <span class="rule-info">
+              <span class="rule-name">입력창 아래 실시간 마스킹 미리보기 표시</span>
+              <span class="rule-ex">붙여넣기 즉시 마스킹 + 입력창 아래에서 직접 수정</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-showInlinePreview" type="checkbox" data-ui-toggle="showInlinePreview">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="rule-row" for="toggle-showFloatingTab">
+            <span class="rule-info">
+              <span class="rule-name">크롬 화면 오른쪽 끝 노란 미니 탭(18×20) 표시</span>
+              <span class="rule-ex">PostMemo처럼 모든 웹페이지 우측 끝에 상시 표시 · 커서/클릭으로 펼침</span>
+            </span>
+            <span class="switch">
+              <input id="toggle-showFloatingTab" type="checkbox" data-ui-toggle="showFloatingTab">
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

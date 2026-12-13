@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GSearch — 구글 AI 개요 채팅</title>
+  <link rel="stylesheet" href="chat.css">
+</head>
+<body>
+  <div id="appRoot" class="app-root">
+    <!-- PiP Mini Tab (18x20px PostMemo-style yellow square, shown only when collapsed in PiP) -->
+    <button
+      id="miniTabBtn"
+      class="mini-tab-tiny"
+      type="button"
+      title="클릭해 GSearch 채팅창 펼치기"
+      aria-label="GSearch 채팅창 펼치기"
+      hidden
+    ></button>
+
+    <div id="appShell" class="app-shell">
+      <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
+
+      <!-- Left Sidebar (220px, pure white #ffffff) -->
+      <aside id="sidebar" class="sidebar" aria-label="대화 및 고정 맥락 목록">
+        <div class="sb-brand-row">
+          <div class="sb-brand">
+            <svg class="gemini-sparkle" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <clipPath id="gsearchSparkleClipSb">
+                  <path d="M12 1.5L14.9 9.1L22.5 12L14.9 14.9L12 22.5L9.1 14.9L1.5 12L9.1 9.1Z" />
+                </clipPath>
+              </defs>
+              <g clip-path="url(#gsearchSparkleClipSb)">
+                <rect x="0" y="0" width="12" height="12" fill="#4285F4" />
+                <rect x="12" y="0" width="12" height="12" fill="#EA4335" />
+                <rect x="0" y="12" width="12" height="12" fill="#FBBC04" />
+                <rect x="12" y="12" width="12" height="12" fill="#34A853" />
+              </g>
+            </svg>
+            <span>GSearch</span>
+          </div>
+          <div class="sb-icons">
+            <button id="btnSearchToggle" class="icon-btn" type="button" title="대화 검색" aria-label="대화 검색">🔍</button>
+            <button id="btnSidebarCollapse" class="icon-btn" type="button" title="사이드바 접기" aria-label="사이드바 접기">◫</button>
+          </div>
+        </div>
+
+        <div id="sbSearchWrap" class="sb-search-wrap" hidden>
+          <input
+            id="sbSearchInput"
+            class="sb-search-input"
+            type="search"
+            placeholder="대화 제목·내용 검색..."
+            autocomplete="off"
+          >
+        </div>
+
+        <nav class="sb-nav" aria-label="기본 메뉴">
+          <button id="btnSbNewChat" class="sb-item" type="button">
+            <span class="sb-item-icon" aria-hidden="true">✎</span>
+            <span>새 채팅</span>
+          </button>
+          <button id="btnSbMaskRules" class="sb-item" type="button">
+            <span class="sb-item-icon" aria-hidden="true">🛡</span>
+            <span>마스킹 규칙</span>
+          </button>
+        </nav>
+
+        <!-- Pinned Context Section (default EMPTY) -->
+        <section class="sb-section" aria-label="고정 맥락">
+          <div class="sb-sec-title">
+            <span>고정 맥락</span>
+          </div>
+          <button id="btnAddPinnedContext" class="sb-item sb-add-pin" type="button">
+            <span class="sb-item-icon" aria-hidden="true">+</span>
+            <span>새 고정 맥락</span>
+          </button>
+
+          <form id="newPinnedForm" class="sb-pin-form" hidden>
+            <input
+              id="newPinnedLabel"
+              class="sb-pin-input"
+              type="text"
+              placeholder="이름 (선택, 예: 서버 환경)"
+              maxlength="40"
+            >
+            <textarea
+              id="newPinnedText"
+              class="sb-pin-textarea"
+              rows="2"
+              placeholder="질문 앞에 항상 붙일 맥락 (예: RHEL 6.10 환경)"
+              maxlength="300"
+              required
+            ></textarea>
+            <div class="sb-pin-form-actions">
+              <button id="btnCancelPinned" class="btn-mini" type="button">취소</button>
+              <button class="btn-mini btn-mini-primary" type="submit">추가</button>
+            </div>
+          </form>
+
+          <div id="pinnedEmptyHint" class="sb-empty">등록된 고정 맥락 없음</div>
+          <ul id="pinnedList" class="sb-pinned-list"></ul>
+        </section>
+
+        <!-- Chat History Section -->
+        <section class="sb-section sb-history-section" aria-label="전체 대화">
+          <div class="sb-sec-title">
+            <span>전체</span>
+            <span id="chatCountBadge" class="sb-count"></span>
+          </div>
+          <div id="chatEmptyHint" class="sb-empty" hidden>저장된 대화 없음</div>
+          <ul id="chatList" class="sb-list"></ul>
+        </section>
+
+        <!-- Bottom Footer: Settings ONLY (NO profile avatar/name) -->
+        <div class="sb-footer-settings">
+          <button id="btnSbSettings" class="settings-btn" type="button">
+            <span aria-hidden="true">⚙</span>
+            <span>설정 (마스킹·단축키)</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="main-area">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button id="btnTopSidebarToggle" class="icon-btn" type="button" title="사이드바 열기/닫기" aria-label="사이드바 열기/닫기">◫</button>
+            <svg class="gemini-sparkle" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <clipPath id="gsearchSparkleClipTop">
+                  <path d="M12 1.5L14.9 9.1L22.5 12L14.9 14.9L12 22.5L9.1 14.9L1.5 12L9.1 9.1Z" />
+                </clipPath>
+              </defs>
+              <g clip-path="url(#gsearchSparkleClipTop)">
+                <rect x="0" y="0" width="12" height="12" fill="#4285F4" />
+                <rect x="12" y="0" width="12" height="12" fill="#EA4335" />
+                <rect x="0" y="12" width="12" height="12" fill="#FBBC04" />
+                <rect x="12" y="12" width="12" height="12" fill="#34A853" />
+              </g>
+            </svg>
+            <span id="topbarTitle" class="topbar-title">새 채팅</span>
+          </div>
+          <div class="topbar-right">
+            <button id="btnTopNewChat" class="icon-btn" type="button" title="새 채팅" aria-label="새 채팅">✎</button>
+            <button id="btnPopoutWindow" class="icon-btn" type="button" title="새 창으로 분리" aria-label="새 창으로 분리" hidden>⧉</button>
+            <button id="btnPipToggle" class="icon-btn win-pin-btn" type="button" title="항상 위 (PiP) 고정" aria-label="항상 위 PiP 전환">📌</button>
+            <button id="btnMiniTabCollapse" class="icon-btn" type="button" title="미니 탭으로 접기" aria-label="미니 탭으로 접기" hidden>▾</button>
+            <button id="btnTopSettings" class="icon-btn" type="button" title="설정 (마스킹·단축키)" aria-label="설정 열기">⚙</button>
+          </div>
+        </header>
+
+        <div id="toastBanner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+        <!-- Canvas: switches between New Chat (centered hero) and Active Chat (scroll + docked composer) -->
+        <div id="chatCanvas" class="chat-canvas is-new-chat">
+          <div id="heroSection" class="hero-section">
+            <h1 class="hero-title">구글 검색 AI 개요 기반 채팅</h1>
+            <p class="hero-sub">이 채팅은 구글 검색 시 나오는 AI 개요 결과를 가져와 대화처럼 보여줍니다.</p>
+          </div>
+
+          <div id="chatScroll" class="chat-scroll" hidden></div>
+
+          <div id="composerDock" class="composer-dock">
+            <div class="composer-stack">
+              <!-- Floating 2-tier Composer -->
+              <div class="floating-composer">
+                <div id="slashCommandMenu" class="slash-menu" role="listbox" aria-label="슬래시 명령어" hidden>
+                  <button type="button" class="slash-item is-active" data-cmd="/clear" role="option" aria-selected="true">
+                    <span class="slash-cmd">/clear</span>
+                    <span class="slash-desc">현재 대화 내용을 모두 비우고 새로 시작</span>
+                  </button>
+                </div>
+                <div class="comp-top">
+                  <textarea
+                    id="composerInput"
+                    class="composer-textarea"
+                    rows="1"
+                    placeholder="구글 AI에게 물어보기"
+                    aria-label="구글 AI에게 물어보기"
+                  ></textarea>
+                  <div id="composerTip" class="composer-tip">
+                    구글 검색의 AI 개요를 가져오므로 "~하는 방법", "~와 ~의 차이점", "~인 이유는?"처럼 설명·비교 형태로 질문하면 답변 확률이 높습니다.
+                  </div>
+                </div>
+
+                <div class="comp-bottom">
+                  <div class="comp-left">
+                    <div class="quick-pin-wrap">
+                      <button
+                        id="btnQuickPinMenu"
+                        class="plus-btn"
+                        type="button"
+                        title="고정 맥락 빠른 선택"
+                        aria-label="고정 맥락 빠른 선택"
+                        aria-expanded="false"
+                      >+</button>
+                      <div id="quickPinPopover" class="quick-pin-popover" hidden>
+                        <div class="quick-pin-head">
+                          <span>고정 맥락 선택</span>
+                          <button id="btnQuickPinAdd" class="btn-link" type="button">+ 추가</button>
+                        </div>
+                        <div id="quickPinEmpty" class="quick-pin-empty">등록된 고정 맥락 없음</div>
+                        <ul id="quickPinList" class="quick-pin-list"></ul>
+                      </div>
+                    </div>
+
+                    <button id="btnMaskToggle" class="comp-pill" type="button" aria-pressed="true">
+                      🛡 마스킹 켜짐
+                    </button>
+                  </div>
+
+                  <div class="comp-right">
+                    <div class="ai-mode-wrap">
+                      <span class="ai-mode-badge" tabindex="0" aria-describedby="aiModeTooltip">
+                        <span>AI 개요</span>
+                        <span class="help-q" aria-hidden="true">?</span>
+                      </span>
+                      <div id="aiModeTooltip" class="tooltip-pop" role="tooltip">
+                        구글 검색의 AI 개요 결과를 가져오는 모드입니다.
+                      </div>
+                    </div>
+                    <button
+                      id="btnSend"
+                      class="send-circle"
+                      type="button"
+                      title="질문 전송 (Enter)"
+                      aria-label="질문 전송"
+                      disabled
+                    >➤</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Inline Masking Preview OUTSIDE BELOW Composer -->
+              <section id="inlineMaskBox" class="inline-mask-box" aria-label="전송될 문장 미리보기" hidden>
+                <div class="im-head">
+                  <span>전송될 문장 미리보기 (직접 수정 가능 · 검색 시 *** 자동 제외)</span>
+                  <span id="imCharCount" class="im-char-count">0 / 1,000자</span>
+                </div>
+                <div id="imHighlightPreview" class="im-highlight-preview" aria-label="마스킹 하이라이트 미리보기"></div>
+                <textarea
+                  id="maskedPreviewInput"
+                  class="im-textarea"
+                  rows="2"
+                  aria-label="전송될 마스킹 문장 직접 수정"
+                ></textarea>
+                <div id="imChips" class="im-chips"></div>
+              </section>
+            </div>
+
+            <div id="shortcutHintLine" class="dynamic-kbd-note">
+              단축키 불러오는 중... · Enter 전송
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="chat.js"></script>
+</body>
+</html>
