@@ -123,12 +123,14 @@ func parseRecText(text, label string) ([]Tool, []string) {
 				tools[tool].Tasks = append(tools[tool].Tasks, Task{Q: body, Line: n})
 				task = len(tools[tool].Tasks) - 1
 			case m == 'O':
-				f := strings.Fields(body)
-				if len(f) < 2 {
+				// split at the first ASCII blank only: strings.Fields also splits at
+				// U+3000 and the cut would fall inside that character
+				i := strings.IndexAny(body, " \t")
+				if i < 0 || trimSpace(body[i:]) == "" {
 					warn(n, "O 줄에 옵션 설명이 없어 건너뜁니다: %s", body)
 					continue
 				}
-				tools[tool].Opts = append(tools[tool].Opts, Opt{Flag: f[0], Desc: trimSpace(body[len(f[0]):])})
+				tools[tool].Opts = append(tools[tool].Opts, Opt{Flag: body[:i], Desc: trimSpace(body[i:])})
 			case m == 'K' && task < 0:
 				tools[tool].K = append(tools[tool].K, splitKeywords(body)...)
 			case task < 0:
@@ -210,7 +212,12 @@ func mergeRec(r *Rec, file []Tool) {
 			for k := range bt.Tasks {
 				if bt.Tasks[k].Q == fk.Q {
 					bk := &bt.Tasks[k]
-					bk.A, bk.D, bk.Line = fk.A, fk.D, fk.Line
+					switch {
+					case len(fk.A) > 0: // a new command comes with its own notes
+						bk.A, bk.D, bk.Line = fk.A, fk.D, fk.Line
+					case len(fk.D) > 0: // only K and D lines: the command stays
+						bk.D = fk.D
+					}
 					bk.K = addMissing(bk.K, fk.K)
 					replaced = true
 					break
@@ -221,6 +228,16 @@ func mergeRec(r *Rec, file []Tool) {
 			}
 		}
 	}
+}
+
+// toolIndex returns the index of the tool with this name (ASCII case ignored), or -1.
+func (r *Rec) toolIndex(name string) int {
+	for i, t := range r.Tools {
+		if asciiEqualFold(t.Name, name) {
+			return i
+		}
+	}
+	return -1
 }
 
 // link sets Tool.Item to the first dir.conf item that matches the tool name.
