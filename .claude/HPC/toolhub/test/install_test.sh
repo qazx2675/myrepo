@@ -49,11 +49,13 @@ check "1g 새 훅에 toolhub-hook 표시"             grep -q "# toolhub-hook" "
 check "1h mn.sh·toolhub_os8 설치됨(실행권한)"     test -x "$INSTALL_LIB/mn.sh" -a -x "$INSTALL_LIB/toolhub_os8"
 check "1i dir.conf 그대로"                       grep -qx MY-DIRCONF "$INSTALL_CONF_DIR/dir.conf"
 check "1j recommend.conf 샘플 복사됨"             cmp -s "$SRC/recommend.conf.sample" "$INSTALL_CONF_DIR/recommend.conf"
+check "1k mn_stats.log 666 으로 생성"             test "$(stat -c %a "$INSTALL_CONF_DIR/mn_stats.log")" = 666
 check "1k 안내문(다시 로그인/source) 출력"         grep -q "source /etc/profile.d/mn.csh" "$T/i1.out"
 check "1l 복원 방법(--uninstall) 출력"            grep -q -- "--uninstall" "$T/i1.out"
 
 # 2. 재설치 (백업 불변, 자기 훅은 백업 안 함, recommend.conf 보존)
 echo "USER-REC" > "$INSTALL_CONF_DIR/recommend.conf"
+echo "2026-12-13T08:49	/x" > "$INSTALL_CONF_DIR/mn_stats.log"
 echo "NEWER" >> "$SRC/toolhub_os8"
 bash "$SRC/install.sh" > "$T/i2.out" 2>&1
 check "2a 재설치 종료코드 0"                     test $? -eq 0
@@ -62,6 +64,7 @@ check "2c 백업에 toolhub 훅이 없음"               bash -c "! grep -rq 'to
 check "2d 백업 파일 4개 그대로"                   test "$(find "$BK" -type f | wc -l)" -eq 4
 check "2e 바이너리는 새것으로 교체됨"              grep -q NEWER "$INSTALL_LIB/toolhub_os8"
 check "2f 사용자 recommend.conf 보존"             grep -qx USER-REC "$INSTALL_CONF_DIR/recommend.conf"
+check "2g mn_stats.log 내용 보존"                 grep -q "/x" "$INSTALL_CONF_DIR/mn_stats.log"
 
 # 2'. 첫 설치인데 이미 toolhub 훅이 있는 경우: 훅은 백업하지 않는다
 R2="$T/root2"
@@ -80,6 +83,7 @@ check "3d 예전 mn.csh 복원"                      grep -qx OLD-CSH "$INSTALL_
 check "3e 예전 mn.sh 복원"                       grep -qx OLD-SH "$INSTALL_PROFILED/mn.sh"
 check "3f toolhub 파일 제거"                     test ! -e "$INSTALL_LIB/mn.sh" -a ! -e "$INSTALL_LIB/toolhub_os8"
 check "3g 설정 파일 2개 유지"                    test -f "$INSTALL_CONF_DIR/dir.conf" -a -f "$INSTALL_CONF_DIR/recommend.conf"
+check "3h mn_stats.log 유지"                      test -f "$INSTALL_CONF_DIR/mn_stats.log"
 check "3h 복원 내용 출력"                        grep -q "복원:" "$T/u.out"
 check "3i 설치 폴더 정리됨"                      test ! -d "$INSTALL_LIB"
 

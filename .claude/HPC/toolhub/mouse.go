@@ -62,6 +62,7 @@ const (
 	regTask                         // task row (Idx = task index)
 	regHelpBody                     // help screen: any click closes
 	regRecSearch                    // 추천작업 search row: focus the search box
+	regTop                          // "자주 검색됨" rank row (Idx = Conf item index)
 )
 
 // region is a clickable cell range on one screen row: columns X0 <= x < X1 (display columns).

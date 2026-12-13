@@ -98,6 +98,7 @@ func (t *tui) searchRow(uw int) string {
 	case t.searching:
 		l.add(t.pal.Sec, hanLabel(t.korean), -1)
 		l.add("", cleanText(t.qbox.String())+"▏", -1)
+		l.add(t.pal.Dim, "  ("+t.a.HotKey.Label()+": 한/영)", -1)
 		l.add(t.pal.Dim, n, -1)
 	case !t.qbox.Empty():
 		l.add(t.pal.Sec, "검색: ", -1)
@@ -146,4 +147,16 @@ func (t *tui) hitLines(lines []string, uw, y0 int) {
 		lines[y0+y] = l.String()
 		t.regs = append(t.regs, region{Y: y0 + y, X0: 0, X1: uw, Kind: regTask, Idx: k})
 	}
+}
+
+// upOpensSearch reports whether Up on the recommendation screen has nothing above it:
+// the first task or the first result, with the search box not open. Up then opens the box.
+func (t *tui) upOpensSearch() bool {
+	if t.screen != scrRec || t.searching || len(t.tools()) == 0 {
+		return false
+	}
+	if t.qActive() {
+		return t.qsel <= 0
+	}
+	return t.task <= 0
 }

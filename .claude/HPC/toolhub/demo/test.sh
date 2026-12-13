@@ -89,9 +89,11 @@ setup_big() {
 start_shell() { # conf  label
     local conf=$1 label=$2
     mkdir -p "$HOMED"
+    [ -f "$HOMED/mn_stats.log" ] || : > "$HOMED/mn_stats.log"   # 자주 검색됨 순위 시험용
     cat > "$HOMED/.tcshrc" <<EOF
 # toolhub 데모 전용 (bash /tmp/test.sh 가 만든다). 설치된 mn 대신 데모 mn.sh 를 쓴다.
 setenv MN_CONF "$conf"
+setenv MN_STATS "$HOMED/mn_stats.log"
 alias mn 'bash $D/mn.sh tui \\!* ; source \$HOME/.mn_cd'
 alias mnc 'bash $D/mn.sh list \\!* ; source \$HOME/.mn_cd'
 set prompt = "[toolhub-demo %c]%# "

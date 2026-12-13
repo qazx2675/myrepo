@@ -57,6 +57,7 @@ const (
 type outcome struct {
 	kind       outKind
 	path       string // outMove
+	key        string // outMove: dir.conf key for the stats file
 	tool, task int    // outTask
 }
 
@@ -72,11 +73,9 @@ type itemView struct {
 	desc   string // first description line
 	descW  int
 	descs  []string // every description line (clean)
-	mark   string   // " (★추천 N)" or ""
-	markW  int
-	endW   int    // indent + "- " + "[n] " + name
-	hay    string // ASCII-lowered name + desc lines (same text as mnc search)
-	tool   int    // linked tool index or -1
+	endW   int      // indent + "- " + "[n] " + name
+	hay    string   // ASCII-lowered name + desc lines (same text as mnc search)
+	tool   int      // linked tool index or -1
 }
 
 // dispRow is one row of the tool list: a section header or an item.
@@ -178,12 +177,6 @@ func newTUI(a *App, w, h int) *tui {
 		}
 		v.hay = asciiLower(it.Name + " " + strings.Join(dl, "\n"))
 		v.tool = a.Rec.ToolForItem(i)
-		if v.tool >= 0 {
-			if n := len(a.Rec.Tools[v.tool].Tasks); n > 0 {
-				v.mark = " (★추천 " + strconv.Itoa(n) + ")"
-				v.markW = strWidth(v.mark)
-			}
-		}
 	}
 	t.applyFilter("")
 	if a.Rec != nil && len(a.Rec.Warnings) > 0 {
@@ -364,7 +357,11 @@ func (t *tui) apply(ev Event) bool {
 	}
 	switch ev.Kind {
 	case evUp:
-		t.move(-1)
+		if t.upOpensSearch() {
+			t.openQuery() // nothing above the first task: the search box, like "/"
+		} else {
+			t.move(-1)
+		}
 	case evDown:
 		t.move(1)
 	case evPgUp:
@@ -583,7 +580,7 @@ func (t *tui) rowAction() bool {
 		return false
 	}
 	if v.isPath {
-		t.out = outcome{kind: outMove, path: t.a.Conf.Items[v.idx].Name}
+		t.out = outcome{kind: outMove, path: t.a.Conf.Items[v.idx].Name, key: t.a.Conf.Items[v.idx].Key}
 		return true
 	}
 	if v.tool >= 0 && len(t.tools()) > v.tool && len(t.tools()[v.tool].Tasks) > 0 {
@@ -633,7 +630,7 @@ func (t *tui) numberAction(s string) bool {
 		t.msg = "번호 " + s + " 은(는) 범위를 벗어났습니다 (1~" + strconv.Itoa(t.a.Conf.PathCount()) + ")"
 		return false
 	}
-	t.out = outcome{kind: outMove, path: t.a.Conf.Items[idx].Name}
+	t.out = outcome{kind: outMove, path: t.a.Conf.Items[idx].Name, key: t.a.Conf.Items[idx].Key}
 	return true
 }
 
@@ -724,6 +721,8 @@ func (t *tui) mouse(m MouseEvt) bool {
 			return t.rowAction()
 		}
 		t.selPos = p
+	case regTop:
+		t.selectItem(r.Idx)
 	case regBtnMove:
 		v := t.selView()
 		if v != nil && v.isPath {
@@ -936,11 +935,26 @@ func (t *tui) listLines(lines []string, uw int) {
 	y := y0 + t.listH
 	lines[y] = t.sep
 	y++
-	t.detailLines(lines[y:y+dh], uw)
-	y += dh
-	lines[y] = t.statusLine(uw)
+	// The last dh+2 rows (detail, status, buttons) have the "자주 검색됨" panel on the right
+	// when the default status hint still fits in the left part.
+	pan := t.buildTop(dh)
+	lw := uw - pan.pw - 2
+	if lw < 1+strWidth(t.listHint()) {
+		pan, lw = nil, uw
+	}
+	det := make([]lineB, dh)
+	for k := range det {
+		det[k] = newLine(lw, false)
+	}
+	t.detailLines(det, lw)
+	for k := range det {
+		lines[y] = t.panelRow(det[k], pan, k, y, uw, lw)
+		y++
+	}
+	st := t.statusLineB(lw)
+	lines[y] = t.panelRow(st, pan, dh, y, uw, lw)
 	y++
-	l := newLine(uw, false)
+	l := newLine(lw, false)
 	l.spaces(1)
 	x0 := l.used
 	l.add("", "[ 이동 ]", -1)
@@ -953,7 +967,7 @@ func (t *tui) listLines(lines []string, uw int) {
 		l.spaces(3)
 		l.add(t.pal.Dim, "검색 중: "+cleanText(t.box.String())+" ("+strconv.Itoa(len(t.itemRows))+"건, Esc: 해제)", -1)
 	}
-	lines[y] = l.String()
+	lines[y] = t.panelRow(l, pan, dh+1, y, uw, lw)
 }
 
 // scrollList keeps the selected row inside the list window (and shows its section headers when they fit).
@@ -1000,10 +1014,7 @@ func (t *tui) rowLine(ri int, uw int) string {
 	}
 	l.padTo(t.nameCol + 2)
 	if v.desc != "" {
-		l.addLim(t.pal.Desc, v.desc, v.descW, uw-l.used-v.markW)
-	}
-	if v.mark != "" {
-		l.add(t.pal.Sec, v.mark, v.markW)
+		l.addLim(t.pal.Desc, v.desc, v.descW, uw-l.used)
 	}
 	if selected {
 		l.padTo(uw)
@@ -1011,20 +1022,20 @@ func (t *tui) rowLine(ri int, uw int) string {
 	return l.String()
 }
 
-func (t *tui) detailLines(out []string, uw int) {
+func (t *tui) detailLines(out []lineB, w int) {
 	v := t.selView()
 	if v == nil {
-		l := newLine(uw, false)
+		l := newLine(w, false)
 		l.spaces(1)
 		if t.filter != "" {
 			l.add(t.pal.Sec, "일치하는 항목이 없습니다: "+cleanText(t.box.String()), -1)
 		} else {
 			l.add(t.pal.Sec, "항목이 없습니다: "+cleanText(t.a.confPath()), -1)
 		}
-		out[0] = l.String()
+		out[0] = l
 		return
 	}
-	l := newLine(uw, false)
+	l := newLine(w, false)
 	l.spaces(1)
 	if v.isPath {
 		l.add(t.pal.Num, v.num, v.numW)
@@ -1033,10 +1044,7 @@ func (t *tui) detailLines(out []string, uw int) {
 	} else {
 		l.add(t.pal.Plain, v.name, v.nameW)
 	}
-	if v.mark != "" {
-		l.add(t.pal.Sec, v.mark, v.markW)
-	}
-	out[0] = l.String()
+	out[0] = l
 	for k := 1; k < len(out); k++ {
 		if k-1 >= len(v.descs) {
 			break
@@ -1045,23 +1053,34 @@ func (t *tui) detailLines(out []string, uw int) {
 		if k == len(out)-1 && len(v.descs) > len(out)-1 {
 			d += " …"
 		}
-		l := newLine(uw, false)
+		l := newLine(w, false)
 		l.spaces(1)
 		l.add(t.pal.Desc, d, -1)
-		out[k] = l.String()
+		out[k] = l
 	}
 }
 
+// listHint is the status line text of the tool list when nothing else is going on.
+func (t *tui) listHint() string {
+	return "번호+Enter: 이동   Enter/더블클릭: 실행   r: 추천작업   /: 검색(" + t.a.HotKey.Label() + " 한/영)   Tab: 탭"
+}
+
 func (t *tui) statusLine(uw int) string {
-	l := newLine(uw, false)
+	l := t.statusLineB(uw)
+	return l.String()
+}
+
+func (t *tui) statusLineB(max int) lineB {
+	l := newLine(max, false)
 	l.spaces(1)
 	switch {
 	case t.searching && t.screen == scrRec:
-		l.add(t.pal.Dim, "질문이나 낱말을 입력   ↑/↓: 결과 선택  Enter: 결과 유지  Esc: 해제  "+t.a.HotKey.Label()+": 한/영", -1)
+		l.add(t.pal.Dim, "질문이나 낱말을 입력   ↑/↓: 결과 선택  Enter: 결과 유지  Esc: 해제", -1)
 	case t.searching:
 		l.add(t.pal.Sec, hanLabel(t.korean), -1)
 		l.add("", cleanText(t.box.String())+"▏", -1)
-		l.add(t.pal.Dim, "  "+strconv.Itoa(len(t.itemRows))+"건   Enter: 유지  Esc: 해제  "+t.a.HotKey.Label()+": 한/영", -1)
+		l.add(t.pal.Dim, "  ("+t.a.HotKey.Label()+": 한/영)", -1)
+		l.add(t.pal.Dim, "  "+strconv.Itoa(len(t.itemRows))+"건   Enter: 유지  Esc: 해제", -1)
 	case t.num != "":
 		l.add(t.pal.Sec, "번호: ", -1)
 		l.add(t.pal.Num, t.num+"▏", -1)
@@ -1077,9 +1096,9 @@ func (t *tui) statusLine(uw int) string {
 	case t.screen == scrRec:
 		l.add(t.pal.Dim, "번호+Enter/더블클릭: 명령 출력 후 종료  ←/→: 탭  /: 검색  Shift+드래그: 복사", -1)
 	default:
-		l.add(t.pal.Dim, "번호+Enter: 이동   Enter/더블클릭: 실행   r: 추천작업   /: 검색("+t.a.HotKey.Label()+" 한/영)   Tab: 탭", -1)
+		l.add(t.pal.Dim, t.listHint(), -1)
 	}
-	return l.String()
+	return l
 }
 
 func toolLabel(tl Tool) string {
@@ -1488,6 +1507,7 @@ func finishAction(a *App, res outcome, errw io.Writer) int {
 			}
 			return 1
 		}
+		RecordMove(a.StatsPath, res.key)
 		msg := MoveMessage(p)
 		fmt.Fprintf(a.Out, "%s%s%s%s\n", strings.TrimSuffix(msg, p), pal.Path, p, pal.R)
 		return 0

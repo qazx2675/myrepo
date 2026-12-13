@@ -7,7 +7,7 @@
 #   (/usr/local/bin/mn, /usr/local/bin/mn-restore, /etc/profile.d/mn.csh, /etc/profile.d/mn.sh)
 # dir.conf 는 만들거나 바꾸지 않는다. 추천 작업은 바이너리에 내장되어 있고,
 # recommend.conf(현장 추가용, 선택)는 없을 때만 형식 안내 샘플을 복사한다.
-# --uninstall: 설치한 파일을 지우고 backup-orig 의 예전 파일을 제자리로 되돌린다. 설정 파일은 그대로 둔다.
+# --uninstall: 설치한 파일을 지우고 backup-orig 의 예전 파일을 제자리로 되돌린다. 설정 파일과 mn_stats.log 는 그대로 둔다.
 #
 # 테스트용 환경변수 (기본값은 실제 시스템 경로):
 #   INSTALL_LIB       (기본 /usr/local/lib/toolhub)
@@ -141,6 +141,15 @@ elif [ -f "$SCRIPT_DIR/recommend.conf.sample" ]; then
     echo "생성: $CONF_DIR/recommend.conf (형식 안내 샘플, 추천 작업은 바이너리에 내장)"
 else
     echo "알림: recommend.conf.sample 이 없어 recommend.conf 를 만들지 않았습니다. (추천 작업은 내장되어 있어 없어도 됩니다)"
+fi
+
+# ---- 사용 횟수 기록 파일: 없을 때만 만들고 모든 사용자가 쓸 수 있게 한다 (내용은 팀 기록이라 지우지 않음) ----
+if [ -e "$CONF_DIR/mn_stats.log" ]; then
+    echo "mn_stats.log 이미 존재: 유지"
+else
+    mkdir -p "$CONF_DIR" && chmod 755 "$CONF_DIR" 2>/dev/null
+    : > "$CONF_DIR/mn_stats.log" && chmod 666 "$CONF_DIR/mn_stats.log" || exit 1
+    echo "생성: $CONF_DIR/mn_stats.log (자주 검색됨 순위용, 모든 사용자 쓰기 가능)"
 fi
 
 echo

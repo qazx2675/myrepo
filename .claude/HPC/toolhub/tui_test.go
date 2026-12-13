@@ -84,7 +84,7 @@ func TestLayoutGolden80x24(t *testing.T) {
 	pl := plainFrame(u)
 	checkWidth(t, "list", u.frame(), 80, 24)
 	for _, want := range []string{"[ 툴 목록 ]  [ 추천작업 ]", "q 종료  ? 도움말", " HPC", "  - [1] /appl/tools/OS_config_check",
-		"  - [2] /appl/tools/pm_monitor", "(★추천 1)", "  공통", "   - gossh", "(★추천 2)", "[ 이동 ] [ 추천 ]", "번호+Enter: 이동"} {
+		"  - [2] /appl/tools/pm_monitor", "  공통", "   - gossh", "[ 이동 ] [ 추천 ]", "번호+Enter: 이동"} {
 		if !contains(pl, want) {
 			t.Errorf("list screen misses %q:\n%s", want, strings.Join(pl, "\n"))
 		}
@@ -734,5 +734,237 @@ func TestTUIKeyWarn(t *testing.T) {
 	u := newTUI(a, 120, 24)
 	if !contains(plainFrame(u), "MN_HANGUL_KEY 값 'shift-space' 은(는) 쓸 수 없어 F2 를 씁니다") {
 		t.Fatalf("warning not shown:\n%s", strings.Join(plainFrame(u), "\n"))
+	}
+}
+
+// statsTUI builds a list screen over six path items (alpha, beta, gamma, delta,
+// epsilon, zeta) whose move counts are the given numbers, in that order.
+func statsTUI(t *testing.T, w, h int, counts ...int) *tui {
+	t.Helper()
+	const conf = "[A]\n/appl/a/alpha | a\n/appl/a/beta | b\n/appl/a/gamma | c\n/appl/a/delta | d\n/appl/a/epsilon | e\n/appl/a/zeta | f\n"
+	a := newTestApp(t, conf, tuiRec)
+	var b strings.Builder
+	for i, n := range counts {
+		for j := 0; j < n; j++ {
+			b.WriteString("2026-12-13T08:49\t" + a.Conf.Items[i].Key + "\n")
+		}
+	}
+	a.Stats = LoadStats(statsFile(t, b.String()))
+	u := newTUI(a, w, h)
+	u.frame()
+	return u
+}
+
+func lineIndex(lines []string, s string) int {
+	for i, l := range lines {
+		if strings.Contains(l, s) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestListNoRecommendMark(t *testing.T) {
+	u := testTUI(t, 160, 30)
+	pl := plainFrame(u)
+	if contains(pl, "★추천") {
+		t.Errorf("the recommend mark is still drawn:\n%s", strings.Join(pl, "\n"))
+	}
+	if !contains(pl, "[1] /appl/tools/OS_config_check") {
+		t.Errorf("list rows are gone:\n%s", strings.Join(pl, "\n"))
+	}
+}
+
+func TestListTopPanel(t *testing.T) {
+	u := statsTUI(t, 160, 30, 5, 3, 8, 1, 2, 4) // total 23
+	pl := plainFrame(u)
+	checkWidth(t, "panel", u.frame(), 160, 30)
+	y := lineIndex(pl, "자주 검색됨")
+	if y != 30-(4+2) {
+		t.Fatalf("title on line %d, want %d:\n%s", y, 30-(4+2), strings.Join(pl, "\n"))
+	}
+	if !strings.Contains(pl[y], "자주 검색됨  (총 23건)") {
+		t.Errorf("title: %q", pl[y])
+	}
+	want := []string{
+		"1. gamma   8건 ███░░░░░░░ 35%",
+		"2. alpha   5건 ██░░░░░░░░ 22%",
+		"3. zeta    4건 ██░░░░░░░░ 17%",
+		"4. beta    3건 █░░░░░░░░░ 13%",
+		"5. epsilon 2건 █░░░░░░░░░  9%",
+	}
+	for k, w := range want {
+		if !strings.Contains(pl[y+1+k], w) {
+			t.Errorf("rank %d line %q misses %q", k+1, pl[y+1+k], w)
+		}
+	}
+	if contains(pl, "delta   1건") {
+		t.Error("the 6th place must not be shown")
+	}
+	// the panel is on the right: the left part of those rows stays the detail, status and buttons
+	if !strings.Contains(pl[28], "번호+Enter: 이동") || !strings.Contains(pl[29], "[ 이동 ] [ 추천 ]") {
+		t.Errorf("status/button lines:\n%q\n%q", pl[28], pl[29])
+	}
+	var tops []region
+	for _, r := range u.regs {
+		if r.Kind == regTop {
+			tops = append(tops, r)
+		}
+	}
+	if len(tops) != 5 || tops[0].Y != y+1 || tops[0].Idx != 2 || tops[1].Idx != 0 {
+		t.Errorf("regTop regions: %+v", tops)
+	}
+}
+
+func TestListTopEmpty(t *testing.T) {
+	u := statsTUI(t, 160, 30)
+	pl := plainFrame(u)
+	y := lineIndex(pl, "자주 검색됨")
+	if y < 0 || !strings.Contains(pl[y+1], "아직 기록 없음") {
+		t.Fatalf("empty panel:\n%s", strings.Join(pl, "\n"))
+	}
+	u.a.Stats = nil // no stats at all works the same
+	pl = plainFrame(u)
+	if !contains(pl, "아직 기록 없음") {
+		t.Errorf("nil Stats:\n%s", strings.Join(pl, "\n"))
+	}
+}
+
+func TestListTopNarrow(t *testing.T) {
+	u := statsTUI(t, 90, 30, 5, 3, 8, 1, 2, 4)
+	pl := plainFrame(u)
+	if contains(pl, "자주 검색됨") {
+		t.Errorf("the panel must be hidden when the status hint would not fit:\n%s", strings.Join(pl, "\n"))
+	}
+	if !contains(pl, "번호+Enter: 이동") {
+		t.Error("status hint missing")
+	}
+	for _, r := range u.regs {
+		if r.Kind == regTop {
+			t.Errorf("regTop without a panel: %+v", r)
+		}
+	}
+}
+
+func TestListTopClick(t *testing.T) {
+	u := statsTUI(t, 160, 30, 5, 3, 8, 1, 2, 4)
+	var r2 region
+	for _, r := range u.regs {
+		if r.Kind == regTop && r.Idx == 5 { // zeta, 3rd place
+			r2 = r
+		}
+	}
+	if r2.Kind != regTop {
+		t.Fatal("no region for the 3rd place")
+	}
+	if send(u, click(r2.X0+2, r2.Y)...) {
+		t.Fatal("a click on a rank must not stop the TUI")
+	}
+	if v := u.selView(); v == nil || v.idx != 5 {
+		t.Fatalf("selected %+v, want zeta", v)
+	}
+	// an item hidden by the filter: the filter is cleared first
+	send(u, ru('/'))
+	send(u, typed("alpha")...)
+	send(u, key(evEnter))
+	if len(u.itemRows) != 1 || u.filter != "alpha" {
+		t.Fatalf("filter: rows %d %q", len(u.itemRows), u.filter)
+	}
+	var r3 region
+	for _, r := range u.regs {
+		if r.Kind == regTop && r.Idx == 2 { // gamma
+			r3 = r
+		}
+	}
+	if r3.Kind != regTop {
+		t.Fatal("no region for gamma")
+	}
+	send(u, click(r3.X0+2, r3.Y)...)
+	if u.filter != "" || !u.box.Empty() || u.searching {
+		t.Errorf("filter not cleared: %q", u.filter)
+	}
+	if v := u.selView(); v == nil || v.idx != 2 {
+		t.Fatalf("selected %+v, want gamma", v)
+	}
+}
+
+func TestSearchHint(t *testing.T) {
+	u := testTUI(t, 80, 24)
+	send(u, ru('/'), ru('a'))
+	pl := plainFrame(u)
+	i := lineIndex(pl, "검색[영]: a▏  (F2: 한/영)")
+	if i < 0 {
+		t.Fatalf("hint after the input is missing:\n%s", strings.Join(pl, "\n"))
+	}
+	if n := strings.Count(strings.Join(pl, "\n"), "한/영"); n != 1 {
+		t.Errorf("한/영 appears %d times:\n%s", n, strings.Join(pl, "\n"))
+	}
+	if !strings.Contains(pl[i], "건   Enter: 유지  Esc: 해제") {
+		t.Errorf("rest of the hint: %q", pl[i])
+	}
+
+	a := newTestApp(t, tuiConf, tuiRec)
+	a.HotKey = hotKey{fn: 3}
+	u = newTUI(a, 80, 24)
+	u.frame()
+	send(u, ru('/'))
+	if !contains(plainFrame(u), "검색[영]: ▏  (F3: 한/영)") {
+		t.Errorf("F3 label:\n%s", strings.Join(plainFrame(u), "\n"))
+	}
+
+	// the recommendation screen
+	u = testTUI(t, 80, 24)
+	send(u, key(evTab), ru('/'), ru('x'))
+	pl = plainFrame(u)
+	if !contains(pl, "검색[영]: x▏  (F2: 한/영)") {
+		t.Errorf("rec screen hint:\n%s", strings.Join(pl, "\n"))
+	}
+	if n := strings.Count(strings.Join(pl, "\n"), "한/영"); n != 1 {
+		t.Errorf("rec screen: 한/영 appears %d times:\n%s", n, strings.Join(pl, "\n"))
+	}
+}
+
+func TestRecUpToSearch(t *testing.T) {
+	u := testTUI(t, 80, 24)
+	send(u, key(evTab))
+	if u.screen != scrRec || u.task != 0 || u.searching {
+		t.Fatalf("start: screen %v task %d searching %v", u.screen, u.task, u.searching)
+	}
+	send(u, key(evUp))
+	if !u.searching || u.qix == nil {
+		t.Fatal("Up on the first task must open the search box")
+	}
+	send(u, key(evEsc))
+	if u.searching {
+		t.Fatal("Esc closes the box")
+	}
+	send(u, key(evDown), key(evUp))
+	if u.searching || u.task != 0 {
+		t.Fatalf("Up on the 2nd task only moves: searching %v task %d", u.searching, u.task)
+	}
+	send(u, key(evUp))
+	if !u.searching {
+		t.Fatal("Up on the first task again must open the box")
+	}
+	// while the box is open, Up does not reopen anything
+	send(u, typed("gossh")...)
+	send(u, key(evUp))
+	if !u.searching || u.qsel != 0 {
+		t.Fatalf("Up inside the box: searching %v qsel %d", u.searching, u.qsel)
+	}
+	// results kept: Up on the first result opens the box again
+	send(u, key(evEnter))
+	if u.searching || !u.qActive() {
+		t.Fatal("Enter keeps the results")
+	}
+	send(u, key(evUp))
+	if !u.searching {
+		t.Fatal("Up on the first result must open the box")
+	}
+	// the tool list screen is not affected
+	u = testTUI(t, 80, 24)
+	send(u, key(evUp))
+	if u.searching {
+		t.Fatal("Up on the tool list must not open a search")
 	}
 }
