@@ -8,16 +8,6 @@
 </head>
 <body>
   <div id="appRoot" class="app-root">
-    <!-- PiP Mini Tab (18x20px PostMemo-style yellow square, shown only when collapsed in PiP) -->
-    <button
-      id="miniTabBtn"
-      class="mini-tab-tiny"
-      type="button"
-      title="클릭해 GSearch 채팅창 펼치기"
-      aria-label="GSearch 채팅창 펼치기"
-      hidden
-    ></button>
-
     <div id="appShell" class="app-shell">
       <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
 
@@ -144,9 +134,7 @@
           </div>
           <div class="topbar-right">
             <button id="btnTopNewChat" class="icon-btn" type="button" title="새 채팅" aria-label="새 채팅">✎</button>
-            <button id="btnPopoutWindow" class="icon-btn" type="button" title="새 창으로 분리" aria-label="새 창으로 분리" hidden>⧉</button>
             <button id="btnPipToggle" class="icon-btn win-pin-btn" type="button" title="항상 위 (PiP) 고정" aria-label="항상 위 PiP 전환">📌</button>
-            <button id="btnMiniTabCollapse" class="icon-btn" type="button" title="미니 탭으로 접기" aria-label="미니 탭으로 접기" hidden>▾</button>
             <button id="btnTopSettings" class="icon-btn" type="button" title="설정 (마스킹·단축키)" aria-label="설정 열기">⚙</button>
           </div>
         </header>

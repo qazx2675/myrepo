@@ -137,13 +137,34 @@ export function stripMaskTokensForSearch(text) {
   return s;
 }
 
+/**
+ * Replaces shell metacharacters / Google search operators (`|`, `||`, `&&`, `;`,
+ * backticks, `$(`, `<`, `>`) and line breaks with spaces before sending a query
+ * to Google Search so neither Google's OR operator nor corporate WAF/proxy
+ * command-injection/CRLF rules block the request.
+ */
+export function sanitizeSearchOperators(text) {
+  let s = String(text ?? "");
+  if (!s) return "";
+
+  s = s
+    .replace(/\|\|/g, " ")
+    .replace(/\|/g, " ")
+    .replace(/&&/g, " ")
+    .replace(/\$\(/g, " ")
+    .replace(/[;`<>\r\n]/g, " ");
+
+  return s.replace(/\s+/g, " ").replace(/\s+([,.:?!])/g, "$1").trim();
+}
+
 function normalizeTurn(turn) {
   if (!turn || typeof turn !== "object") return null;
+  if (turn.status === "error" || turn.status === "loading") return null;
 
   const qRaw = turn.questionMasked ?? turn.question ?? "";
   let aRaw = turn.answerMarkdown ?? turn.answer ?? "";
 
-  if (!aRaw && Array.isArray(turn.versions) && turn.versions.length > 0) {
+  if (Array.isArray(turn.versions) && turn.versions.length > 0) {
     const idx =
       typeof turn.activeVersionIndex === "number" &&
       turn.activeVersionIndex >= 0 &&
@@ -151,10 +172,15 @@ function normalizeTurn(turn) {
         ? turn.activeVersionIndex
         : turn.versions.length - 1;
     const active = turn.versions[idx];
-    aRaw = active?.answerMarkdown ?? active?.answer ?? "";
+    if (active?.status === "error" || active?.status === "loading") {
+      return null;
+    }
+    if (!aRaw) {
+      aRaw = active?.answerMarkdown ?? active?.answer ?? "";
+    }
   }
 
-  const q = stripMaskTokensForSearch(stripMarkdownToLine(String(qRaw)));
+  const q = sanitizeSearchOperators(stripMaskTokensForSearch(stripMarkdownToLine(String(qRaw))));
   const a = stripMaskTokensForSearch(String(aRaw ?? ""));
   if (!q && !a.trim()) return null;
 
@@ -168,13 +194,19 @@ function normalizePinnedContexts(pinnedContexts) {
     if (!entry || typeof entry !== "object") continue;
     if (entry.enabled === false) continue;
     if (typeof entry.text !== "string") continue;
-    const text = stripMaskTokensForSearch(entry.text);
+    const text = sanitizeSearchOperators(stripMaskTokensForSearch(entry.text));
     if (text) items.push(text);
   }
   return items;
 }
 
 function assemblePrompt({ pinnedLines, olderTopics, recentTurns, currentQ }) {
+  const hasContext =
+    pinnedLines.length > 0 || olderTopics.length > 0 || recentTurns.length > 0;
+  if (!hasContext) {
+    return currentQ || "";
+  }
+
   const sections = [];
 
   if (pinnedLines.length > 0) {
@@ -188,7 +220,9 @@ function assemblePrompt({ pinnedLines, olderTopics, recentTurns, currentQ }) {
     }
     for (const turn of recentTurns) {
       const summary =
-        turn.answerMaxLen > 0 ? summarizeAnswer(turn.rawA, turn.answerMaxLen) : "";
+        turn.answerMaxLen > 0
+          ? sanitizeSearchOperators(summarizeAnswer(turn.rawA, turn.answerMaxLen))
+          : "";
       if (summary) {
         historyLines.push(`[Q] ${turn.q} / [A] ${summary}`);
       } else {
@@ -226,7 +260,7 @@ export function buildSearchQuery({
   const recentRaw = normalizedTurns.slice(-2);
 
   const olderTopics = olderRaw
-    .map((t) => summarizeAnswer(t.q || t.rawA, DEFAULT_TOPIC_SUMMARY_LEN))
+    .map((t) => sanitizeSearchOperators(summarizeAnswer(t.q || t.rawA, DEFAULT_TOPIC_SUMMARY_LEN)))
     .filter(Boolean);
 
   const recentTurns = recentRaw.map((t) => ({
@@ -235,7 +269,7 @@ export function buildSearchQuery({
     answerMaxLen: DEFAULT_ANSWER_SUMMARY_LEN,
   }));
 
-  let currentQ = stripMaskTokensForSearch(currentQuestion);
+  let currentQ = sanitizeSearchOperators(stripMaskTokensForSearch(currentQuestion));
 
   const fits = (text) =>
     text.length <= maxChars && encodeURIComponent(text).length <= maxUrlBytes;
@@ -344,7 +378,7 @@ export function buildSearchQuery({
         currentQ: "",
       });
       if (fits(headerOnly)) {
-        const prefix = headerOnly + "\n";
+        const prefix = headerOnly ? headerOnly + "\n" : "";
         let lo = 0;
         let hi = currentQ.length;
         let bestQ = "";
@@ -381,7 +415,10 @@ export function buildSearchQuery({
 
 /**
  * Builds a standard Google Search URL (never includes `udm=50`).
+ * Normalizes line breaks and strips shell/operator characters that can break
+ * Google Search or trigger corporate WAF/proxy blocking.
  */
 export function buildGoogleSearchUrl(query) {
-  return "https://www.google.com/search?q=" + encodeURIComponent(String(query ?? ""));
+  const normalized = sanitizeSearchOperators(String(query ?? ""));
+  return "https://www.google.com/search?q=" + encodeURIComponent(normalized);
 }

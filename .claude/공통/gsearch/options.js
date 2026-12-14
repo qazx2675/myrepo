@@ -7,7 +7,7 @@ import {
 } from "./lib/storage.js";
 
 const MASK_TOGGLE_KEYS = ["userPath", "ipv4", "ipv6", "mac", "t1", "t2", "t3", "fqdn"];
-const UI_TOGGLE_KEYS = ["rememberBounds", "showInlinePreview", "showFloatingTab"];
+const UI_TOGGLE_KEYS = ["rememberBounds", "showInlinePreview"];
 const SHORTCUT_KEYS = ["hide", "newChat", "focusInput"];
 const SHORTCUT_LABELS = {
   hide: "창 숨김",

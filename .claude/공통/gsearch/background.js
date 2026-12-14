@@ -151,6 +151,7 @@ async function openOrToggleStandalonePopup() {
     created = await chrome.windows.create({
       url,
       type: "popup",
+      focused: true,
       width: bounds.width,
       height: bounds.height,
       left: bounds.left,
@@ -160,6 +161,7 @@ async function openOrToggleStandalonePopup() {
     created = await chrome.windows.create({
       url,
       type: "popup",
+      focused: true,
       width: bounds.width,
       height: bounds.height,
     });
@@ -170,43 +172,7 @@ async function openOrToggleStandalonePopup() {
   }
 }
 
-async function openStandalonePopupFocused() {
-  const existing = await findExistingChatWindow();
-  if (existing && typeof existing.id === "number") {
-    await chrome.windows.update(existing.id, { state: "normal", focused: true });
-    return;
-  }
-  await openOrToggleStandalonePopup();
-}
-
 async function performToggleChatWindow() {
-  try {
-    const focusedWin = await chrome.windows.getLastFocused({ populate: true });
-    if (
-      focusedWin &&
-      focusedWin.focused &&
-      focusedWin.state !== "minimized" &&
-      focusedWin.type === "normal" &&
-      Array.isArray(focusedWin.tabs)
-    ) {
-      const activeTab = focusedWin.tabs.find((t) => t.active);
-      if (activeTab && typeof activeTab.id === "number" && /^https?:\/\//i.test(activeTab.url || "")) {
-        try {
-          const res = await chrome.tabs.sendMessage(activeTab.id, {
-            type: "TOGGLE_FLOATING_DRAWER",
-          });
-          if (res?.ok) {
-            return;
-          }
-        } catch {
-          // Content script unavailable (e.g. tab loaded prior to extension reload); fall back to popup
-        }
-      }
-    }
-  } catch {
-    // Fall back to standalone popup window
-  }
-
   await openOrToggleStandalonePopup();
 }
 
@@ -754,10 +720,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case "OPEN_OPTIONS":
         await chrome.runtime.openOptionsPage();
-        return { ok: true };
-
-      case "OPEN_POPUP_CHAT":
-        await openStandalonePopupFocused();
         return { ok: true };
 
       case "GET_COMMANDS":

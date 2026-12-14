@@ -41,10 +41,8 @@ let lastMaskResult = { maskedText: "", detections: [], segments: [] };
 let isSearching = false;
 let globalShortcutText = "Ctrl+Space";
 let pipWindow = null;
-let drawerPinned = false;
 let toastTimer = null;
 let resizeBoundsTimer = null;
-const isEmbedded = new URLSearchParams(location.search).get("embedded") === "1";
 
 // ---------------------------------------------------------------------------
 // DOM References
@@ -55,7 +53,6 @@ const $ = (id) => document.getElementById(id);
 const els = {
   appRoot: $("appRoot"),
   appShell: $("appShell"),
-  miniTabBtn: $("miniTabBtn"),
   sidebarBackdrop: $("sidebarBackdrop"),
   sidebar: $("sidebar"),
   btnSearchToggle: $("btnSearchToggle"),
@@ -79,9 +76,7 @@ const els = {
   btnTopSidebarToggle: $("btnTopSidebarToggle"),
   topbarTitle: $("topbarTitle"),
   btnTopNewChat: $("btnTopNewChat"),
-  btnPopoutWindow: $("btnPopoutWindow"),
   btnPipToggle: $("btnPipToggle"),
-  btnMiniTabCollapse: $("btnMiniTabCollapse"),
   btnTopSettings: $("btnTopSettings"),
   toastBanner: $("toastBanner"),
 
@@ -1286,6 +1281,7 @@ async function executeSearchTurn({ existingTurnId = null, questionMasked }) {
     } else {
       ver.status = "error";
       ver.error =
+        res?.errorMessage ||
         res?.error ||
         res?.message ||
         "이 검색어에 AI 개요가 표시되지 않았거나 응답 시간을 초과했습니다.";
@@ -1422,11 +1418,7 @@ function handleGlobalKeydown(event) {
       return;
     }
     event.preventDefault();
-    if (isEmbedded) {
-      window.parent.postMessage({ type: "GSEARCH_COLLAPSE_OVERLAY" }, "*");
-    } else {
-      sendRuntimeMessage({ type: "HIDE_CHAT_WINDOW" });
-    }
+    sendRuntimeMessage({ type: "HIDE_CHAT_WINDOW" });
     return;
   }
 
@@ -1443,22 +1435,8 @@ function handleGlobalKeydown(event) {
 }
 
 // ---------------------------------------------------------------------------
-// Document Picture-in-Picture & Embedded Floating Drawer Controls
+// Document Picture-in-Picture Controls
 // ---------------------------------------------------------------------------
-
-function syncEmbeddedPinUi(pinned) {
-  drawerPinned = Boolean(pinned);
-  if (!isEmbedded) return;
-  els.btnPipToggle.classList.toggle("pin-on", drawerPinned);
-  els.btnPipToggle.title = drawerPinned
-    ? "드로어 고정 해제 (바깥 클릭 시 접힘)"
-    : "드로어 고정 (마우스 이탈 시 유지)";
-}
-
-function collapseEmbeddedDrawer() {
-  if (!isEmbedded) return;
-  window.parent.postMessage({ type: "GSEARCH_COLLAPSE_OVERLAY" }, "*");
-}
 
 function syncStylesToPipWindow(targetDoc) {
   const linkNodes = document.querySelectorAll('link[rel="stylesheet"]');
@@ -1478,11 +1456,6 @@ function syncStylesToPipWindow(targetDoc) {
 }
 
 async function togglePipMode() {
-  if (isEmbedded) {
-    window.parent.postMessage({ type: "GSEARCH_TOGGLE_PIN" }, "*");
-    return;
-  }
-
   if (pipWindow) {
     pipWindow.close();
     return;
@@ -1711,27 +1684,8 @@ function bindEvents() {
     renderInlinePreviewArea();
   });
 
-  // PiP / Embedded Drawer Controls
+  // PiP Controls
   els.btnPipToggle.addEventListener("click", togglePipMode);
-  els.btnMiniTabCollapse.addEventListener("click", collapseEmbeddedDrawer);
-  if (els.btnPopoutWindow) {
-    els.btnPopoutWindow.addEventListener("click", () => {
-      if (isEmbedded) {
-        window.parent.postMessage({ type: "GSEARCH_OPEN_POPUP" }, "*");
-      }
-    });
-  }
-
-  window.addEventListener("message", (event) => {
-    if (!isEmbedded || event.source !== window.parent) return;
-    const msg = event.data;
-    if (!msg || typeof msg.type !== "string") return;
-    if (msg.type === "GSEARCH_PIN_STATE") {
-      syncEmbeddedPinUi(msg.pinned);
-    } else if (msg.type === "GSEARCH_FOCUS_INPUT") {
-      els.composerInput.focus();
-    }
-  });
 
   // Global keyboard shortcuts & focus refresh
   document.addEventListener("keydown", handleGlobalKeydown);
@@ -1742,7 +1696,7 @@ function bindEvents() {
 
   window.addEventListener("resize", () => {
     applySidebarState();
-    if (!isEmbedded && !pipWindow && settings.ui?.rememberBounds) {
+    if (!pipWindow && settings.ui?.rememberBounds) {
       if (resizeBoundsTimer) clearTimeout(resizeBoundsTimer);
       resizeBoundsTimer = setTimeout(() => {
         saveSettings({
@@ -1797,15 +1751,6 @@ async function init() {
   settings = loadedSettings;
   pinnedContexts = loadedPins;
   chats = loadedChats;
-
-  if (isEmbedded) {
-    els.btnMiniTabCollapse.hidden = false;
-    els.btnMiniTabCollapse.title = "접기";
-    if (els.btnPopoutWindow) {
-      els.btnPopoutWindow.hidden = false;
-    }
-    syncEmbeddedPinUi(false);
-  }
 
   // Default collapsed when width <= 560px or settings.ui.sidebarOpen is false
   sidebarOpen = !isNarrowViewport() && Boolean(settings.ui?.sidebarOpen);
