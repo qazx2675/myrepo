@@ -141,4 +141,31 @@ describe("masker", () => {
     const res = maskText("web1234 10.0.0.1 zevu5_123", settings);
     assert.equal(res.maskedText, "web1234 *** zevu5_123");
   });
+
+  it("masks T3 hostnames without optional digit such as pixy1231 when prefix 'p' and T3 are enabled", () => {
+    const settings = {
+      ...DEFAULT_MASK_SETTINGS,
+      prefixes: ["p"],
+      enabled: {
+        ...DEFAULT_MASK_SETTINGS.enabled,
+        t1: true,
+        t2: true,
+        t3: true
+      }
+    };
+
+    const res = maskText("check pixy1231 p2asdf1111 python process", settings);
+    assert.equal(res.maskedText, "check *** *** python process");
+    assert.deepEqual(
+      res.detections.map((d) => [d.type, d.original]),
+      [
+        ["t3", "pixy1231"],
+        ["t3", "p2asdf1111"]
+      ]
+    );
+
+    const existing = maskText("s2asdf1111", DEFAULT_MASK_SETTINGS);
+    assert.equal(existing.maskedText, "***");
+    assert.equal(existing.detections[0].type, "t3");
+  });
 });
