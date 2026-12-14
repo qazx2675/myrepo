@@ -97,7 +97,7 @@ bash gpu_install.sh fail_list.retry
   3(Exclusive_Process)이면 정상이고, 1(Exclusive_Thread)이면 `확인 필요(구형이면 정상)` 입니다. 최신 드라이버는 `-c 1` 도 3 으로 설정하므로
   `-c 1` 만 있어도 현재 3 이면 정상으로 봅니다. 변수나 `-i`(GPU 지정)를 쓴 설정은 `확인 필요` 로 표시하고, `if` 조건이나 다른 스크립트 호출은 해석하지 않습니다.
 - **GPU 사용 프로세스**: 설치할 서버에서 `/dev/nvidia*`(nvidia 의 `/dev/dri/*` 포함)를 쓰는 프로세스가 있던 서버는 **프로세스가 없는 서버의 설치가 모두 끝난 뒤에** 한 번 묻습니다. `y` 면 설치 직전에 TERM(10초 뒤에도 남으면 KILL),
-  `n` 이면 그 서버는 `gpu in use(not killed)` 로 fail 처리합니다. 워커를 다시 띄우는 부모(torchrun·mpirun·작업 스크립트의 재시작 루프 등, GPU 를 직접 열지 않는 프로세스)도 먼저 KILL 합니다. 접속·스케줄러·컨테이너 런타임·systemd 와 사용자가 접속한 대화형 셸(`-bash` 등)은 끄지 않습니다. 종료한 프로세스가 완전히 끝날 때까지(최대 60초) 기다린 뒤 모듈을 내리고(사용 수가 늦게 줄면 최대 60초 더 시도, 전체 최대 3회), 첫 설치가 실패하면 재시도 전에 한 번 더 합니다. 끝까지 남으면 원인을 보여 주고 `gpu process kill failed` 로 fail 합니다. 설치 명령이 실패로 끝났어도 요청 버전 드라이버가 올라와 있으면(nvidia-smi 확인) 다시 설치하지 않고 FM·DCGM·rc.local 까지 이어 갑니다. 쿠버네티스가 되살리는 컨테이너는 멈추지 않으므로 노드를 먼저 drain 하세요. 멈춘 서비스·컨테이너는 `/run/gpu_install.stopped` 에 적어 두며, 작업 결과를 모르거나 중간에 취소하면 다시 켜지 않을 수 있습니다.
+  `n` 이면 그 서버는 `gpu in use(not killed)` 로 fail 처리합니다. 워커를 다시 띄우는 부모(torchrun·mpirun·작업 스크립트의 재시작 루프 등, GPU 를 직접 열지 않는 프로세스)도 먼저 KILL 합니다. 접속·스케줄러·컨테이너 런타임·systemd 와 사용자가 접속한 대화형 셸(`-bash` 등)은 끄지 않습니다. 종료한 프로세스가 완전히 끝날 때까지(최대 60초) 기다린 뒤 모듈을 내립니다. 모듈이 남아 있으면 매 반복 점유 증거(`nvidia_uvm`/`nvidia` refcnt·holders·`/dev/nvidia-uvm*`·`/dev/nvidia-caps/*` 열린 PID·`nvidia-dcgm` 상태)를 호스트 로그에 남기고 30초 간격으로 최대 약 5분 동안 비우기를 반복합니다. 끝까지 모듈이나 프로세스가 남으면 설치하지 않고 원인을 보여 준 뒤 `gpu process kill failed` 로 fail 합니다(첫 설치가 실패하면 재시도 전에 한 번 더 시도). 설치 명령이 실패로 끝났어도 요청 버전 드라이버가 올라와 있으면(nvidia-smi 확인) 다시 설치하지 않고 FM·DCGM·rc.local 까지 이어 갑니다. 쿠버네티스가 되살리는 컨테이너는 멈추지 않으므로 노드를 먼저 drain 하세요. 멈춘 서비스·컨테이너는 `/run/gpu_install.stopped` 에 적어 두며, 작업 결과를 모르거나 중간에 취소하면 다시 켜지 않을 수 있습니다.
 - **`--skip-dcgm`**: 설치된 DCGM(3·4)이 있으면 한 번 묻고, `y` 면 드라이버를 건너뛰는 서버도 포함해 삭제합니다. 다른 패키지가 DCGM 을
   필요로 하면 `dcgm uninstall failed` 로 fail 하고 드라이버도 설치하지 않습니다. 재실행할 때도 이 옵션을 붙여야 DCGM 을 설치하지 않습니다.
 - **멈춘 서버 제외**: Ctrl+C 를 **3초 안에 두 번** 누르면 원격 작업 하나가 **5분 넘게** 끝나지 않은 서버만 끊고, 나머지 서버는 계속 진행합니다. 현황 수집과 설치 중에 모두 됩니다.
@@ -159,7 +159,7 @@ root 로 `timeout 10 ls /user/<MOUNT_USER>` 가 성공하고 `<autofs경로>/<ru
 - 최종 표: `HOST | 방식 | 이전→설치버전 | CUDA | DCGM | dcgm상태 | 결과`
 - `fail_list`: `hostname 요청버전 사유` (예: `gpu01 550.163.01 module busy(retry failed)`)
 - `fail_list.retry`: `hostname 버전` 형식이라 그대로 list 로 다시 쓸 수 있습니다 (`bash gpu_install.sh fail_list.retry`).
-- 드라이버를 설치하기 전에 항상 `nvidia-dcgm` 등 NVIDIA 서비스를 멈추고 모듈을 내립니다(`nv-hostengine` 이 모듈을 잡고 있으면 설치에 실패합니다). 멈춘 서비스는 설치가 끝나면 다시 켭니다.
+- 드라이버를 설치하기 전에 항상 `nvidia-dcgm` 등 NVIDIA 서비스를 멈추고 모듈을 내립니다(`nv-hostengine` 이 모듈을 잡고 있으면 설치에 실패합니다). 모듈이 남아 있으면 매 반복 점유 증거를 호스트 로그에 남기고 30초 간격으로 최대 약 5분 동안 다시 시도하며, 끝까지 내려가지 않으면 설치하지 않고 원인을 화면과 로그에 남깁니다. 멈춘 서비스는 설치가 끝나면 다시 켭니다.
 - `nvidia-dcgm`·`dcgm`(과 exporter) 은 설치하는 동안 다시 켜지거나 자동 재시작(`Restart=on-abort` 등)되지 않게 `/run/systemd/system/<서비스>.service.d/gpu_install.conf` drop-in 으로 잠급니다. `/etc/systemd/system` 의 유닛 파일은 건드리지 않고, 끝나면 drop-in 을 지우고 다시 켭니다(중간에 끊기면 다음 실행에서 풀고, 재부팅해도 사라집니다).
 - **같은 버전이라 드라이버를 건너뛰는 서버**(rpm 설치 포함)도 빠진 것은 진행합니다: DCGM, Fabric Manager(없음·버전 다름·NVSwitch 서버에서 서비스 꺼짐), 컴퓨트 모드가 `/etc/rc.local` 설정과 다르면 rc.local 실행. 드라이버는 건드리지 않습니다.
 - 실패가 없으면 두 파일을 만들지 않고(이전 실행이 남긴 파일은 지움), 실패가 있으면 화면에도 출력하고 종료코드는 1 입니다.

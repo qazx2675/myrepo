@@ -3,8 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -58,13 +61,16 @@ func TestKillJobs(t *testing.T) {
 		{1, 0, nil, "gpu process kill failed", []string{"kill-jobs", "restore"}},
 		{-1, 0, nil, "gpu process kill failed", []string{"kill-jobs"}},
 	} {
-		f := &fakeHost{installRC: c.install, driver: "550.54.14", killRC: c.rc, kill2RC: c.rc2}
+		f := &fakeHost{installRC: c.install, driver: "550.54.14", killRC: c.rc, kill2RC: c.rc2, killOut: "GI_WHY=모듈 nvidia_uvm 사용 수 1, 사용 모듈: 없음"}
 		f.use(t)
 		tg := newTarget(methodMount, okStatus())
 		tg.KillJobs = true
 		installHost(&Config{AutofsPath: "/auto"}, tg)
 		if tg.Fail != c.fail || !reflect.DeepEqual(f.kinds(), c.kinds) {
 			t.Errorf("rc=%d: fail=%q %q", c.rc, tg.Fail, f.kinds())
+		}
+		if c.rc == 1 && !strings.Contains(screen.(*bytes.Buffer).String(), "원인: 모듈 nvidia_uvm 사용 수 1") {
+			t.Errorf("GI_WHY 가 화면에 없음: %s", screen)
 		}
 	}
 }
@@ -76,6 +82,33 @@ func TestUnloadUnknown(t *testing.T) {
 	installHost(&Config{AutofsPath: "/auto"}, tg)
 	if tg.Fail != "unload result unknown(no retry)" || !reflect.DeepEqual(f.kinds(), []string{"unload"}) {
 		t.Errorf("fail=%q %q", tg.Fail, f.kinds())
+	}
+}
+
+// unloadScript 경로에서도 모듈이 남아 실패(rc!=0)하면 설치를 진행하지 않고 원인을 표시한 뒤 서비스를 원복한다.
+func TestUnloadFailed(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		rc, rc2   int
+		installRC []int
+		fail      string
+		kinds     []string
+		wantWhy   bool
+	}{
+		{"첫 언로드 실패", 1, 0, []int{0}, "nvidia module unload failed", []string{"unload", "restore"}, true},
+		{"재시도 전 언로드 실패", 0, 1, []int{1}, "nvidia module unload failed", []string{"unload", mountRun, "verify", "unload", "diag", "restore"}, true},
+		{"재시도 전 언로드 결과 모름", 0, -1, []int{1}, "unload result unknown(no retry)", []string{"unload", mountRun, "verify", "unload"}, false},
+	} {
+		f := &fakeHost{installRC: c.installRC, unloadRC: c.rc, unload2RC: c.rc2, unloadOut: "GI_WHY=모듈 nvidia_uvm 사용 수 1, 사용 모듈: 없음"}
+		f.use(t)
+		tg := newTarget(methodMount, okStatus())
+		installHost(&Config{AutofsPath: "/auto"}, tg)
+		if tg.Fail != c.fail || !reflect.DeepEqual(f.kinds(), c.kinds) {
+			t.Errorf("%s: fail=%q %q", c.name, tg.Fail, f.kinds())
+		}
+		if c.wantWhy && !strings.Contains(screen.(*bytes.Buffer).String(), "원인: 모듈 nvidia_uvm 사용 수 1") {
+			t.Errorf("%s: GI_WHY 가 화면에 없음: %s", c.name, screen)
+		}
 	}
 }
 
@@ -154,6 +187,9 @@ func TestGPUKillScriptAll(t *testing.T) {
 	if i, j := strings.Index(s, "wait_gone $killed"), strings.LastIndex(s, "\n  unload\n"); i < 0 || j < i {
 		t.Error("종료한 프로세스가 끝나기를 기다린 뒤 unload 해야 함")
 	}
+	if !strings.HasSuffix(s, "\nwhy\nexit 1\n)") {
+		t.Error("모듈이 남아 루프가 끝나면 why 후 exit 1 이어야 함")
+	}
 }
 
 // wait_gone 은 프로세스가 끝나면 바로 돌아온다.
@@ -181,5 +217,182 @@ func TestDcgmDropInLock(t *testing.T) {
 	start := strings.Index(restoreScript, "systemctl start")
 	if rm < 0 || start < 0 || rm > start {
 		t.Errorf("restore 가 drop-in 을 지우기 전에 서비스를 켭니다")
+	}
+}
+
+// runFakeModuleScript 는 가짜 lsmod·rmmod·sleep·systemctl 환경에서 원격 스크립트를 runOnHost 래퍼와 같은 형태로 돌린다.
+// unloadAt > 0 이면 sleep 30 이 unloadAt 번 일어난 뒤 rmmod 가 성공해 nvidia 모듈이 내려간 것으로 바뀐다(nvidiafb 는 남김).
+func runFakeModuleScript(t *testing.T, script string, unloadAt int) (out string, rc int, sleeps int) {
+	t.Helper()
+	b := findBash(t)
+	dir := filepath.ToSlash(t.TempDir())
+	modFile := dir + "/mods"
+	sleepFile := dir + "/sleeps"
+	if err := os.WriteFile(modFile, []byte("nvidia 56789012 1 nvidia_uvm\nnvidia_uvm 1234567 1\nnvidiafb 53248 0\nnvidia_wmi_ec_backlight 16384 0\ni2c_nvidia_gpu 16384 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sleepFile, []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Windows MSYS2 fork 비용을 줄이기 위해 unload 안쪽 2초×15회 반복만 1회(가상 30초 경과)로 줄여 실행한다.
+	if !strings.Contains(script, "for v2 in $(seq 15); do") {
+		t.Fatal("unload 안쪽 반복 형식이 바뀜")
+	}
+	script = strings.Replace(script, "for v2 in $(seq 15); do", "for v2 in 1; do", 1)
+	unloadStr := "999"
+	if unloadAt > 0 {
+		unloadStr = strconv.Itoa(unloadAt)
+	}
+	fake := "MODFILE=" + shQuote(modFile) + "\nSLEEPFILE=" + shQuote(sleepFile) + "\nUNLOAD_AT=" + unloadStr + "\n"
+	fake += `lsmod() { printf '%s\n' "$(<"$MODFILE")"; }
+rmmod() {
+  local n=$(<"$SLEEPFILE")
+  if [ "$n" -ge "$UNLOAD_AT" ]; then
+    printf 'nvidiafb 53248 0\nnvidia_wmi_ec_backlight 16384 0\ni2c_nvidia_gpu 16384 0\n' >"$MODFILE"
+    return 0
+  fi
+  return 1
+}
+sleep() {
+  if [ "$1" = 2 ]; then
+    SECONDS=$((SECONDS + 30))
+  elif [ "$1" = 30 ]; then
+    SECONDS=$((SECONDS + 30))
+    local n=$(<"$SLEEPFILE")
+    printf '%d\n' $((n+1)) >"$SLEEPFILE"
+  fi
+}
+systemctl() {
+  case "$1" in
+    is-active) echo inactive; return 3 ;;
+    show) echo LoadState=not-found; return 0 ;;
+  esac
+  return 0
+}
+timeout() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -k) shift 2 ;;
+      [0-9]*) shift; break ;;
+      *) shift ;;
+    esac
+  done
+  "$@"
+}
+find() { return 0; }
+pkill() { return 1; }
+pgrep() { return 1; }
+nvidia-smi() { return 0; }
+`
+	full := fake + "{\n" + script + "\n} 2>&1\necho \"" + mkRC + "$?\"\nexit 0\n"
+	cmd := exec.Command(b)
+	cmd.Stdin = strings.NewReader(full)
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash 실행 실패: %v\n%s", err, raw)
+	}
+	rc = -1
+	var lines []string
+	for _, l := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		if v, ok := strings.CutPrefix(l, mkRC); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				rc = n
+			}
+			continue
+		}
+		lines = append(lines, l)
+	}
+	sb, _ := os.ReadFile(sleepFile)
+	sleeps, _ = strconv.Atoi(strings.TrimSpace(string(sb)))
+	return strings.Join(lines, "\n"), rc, sleeps
+}
+
+// 모듈이 끝까지 내려가지 않으면 보이는 프로세스가 없어도 rc=1 로 끝나고,
+// 매 반복 점유 증거를 로그에 남기며 GI_WHY= 는 최종 실패 때만 찍는다.
+func TestModuleRemainsFailsAndRetries(t *testing.T) {
+	for name, script := range map[string]string{"kill0": gpuKillScript(0), "unload": unloadScript} {
+		t.Run(name+"/모듈남음", func(t *testing.T) {
+			out, rc, sleeps := runFakeModuleScript(t, script, 0)
+			if rc != 1 {
+				t.Fatalf("rc=%d (기대 1)\n%s", rc, out)
+			}
+			if sleeps != 5 {
+				t.Errorf("약 5분 대기(30초×5회) 기대: sleeps=%d\n%s", sleeps, out)
+			}
+			evCount := strings.Count(out, "--- 점유 증거")
+			if evCount != sleeps+1 {
+				t.Errorf("반복마다 증거 기록 필요: 증거=%d회, 대기=%d회\n%s", evCount, sleeps, out)
+			}
+			if !strings.Contains(out, "GI_WHY=모듈 nvidia_uvm 사용 수 1") {
+				t.Errorf("최종 GI_WHY 누락\n%s", out)
+			}
+			// GI_WHY 는 마지막 점유 증거 뒤(최종 실패 때)에만 나와야 한다.
+			if strings.Index(out, "GI_WHY=") < strings.LastIndex(out, "--- 점유 증거") {
+				t.Errorf("중간 반복에서 GI_WHY 가 출력됨\n%s", out)
+			}
+		})
+		t.Run(name+"/반복후내려감", func(t *testing.T) {
+			out, rc, sleeps := runFakeModuleScript(t, script, 2)
+			if rc != 0 || sleeps != 2 {
+				t.Fatalf("rc=%d sleeps=%d (기대 0, 2)\n%s", rc, sleeps, out)
+			}
+			if strings.Count(out, "--- 점유 증거") != 2 {
+				t.Errorf("성공 전 2회만 증거가 찍혀야 함\n%s", out)
+			}
+			if strings.Contains(out, "GI_WHY=") {
+				t.Errorf("성공했는데 GI_WHY 가 찍힘\n%s", out)
+			}
+		})
+	}
+}
+
+// 매 반복 점유 증거가 refcnt·holders·nvidia/refcnt·uvm/caps PID(comm·cgroup 마지막 줄)·nvidia-dcgm 상태를 모두 남긴다.
+func TestLogBusyEvidence(t *testing.T) {
+	b := findBash(t)
+	dir := filepath.ToSlash(t.TempDir())
+	for _, p := range []string{
+		dir + "/sys/module/nvidia_uvm/holders/test_holder",
+		dir + "/sys/module/nvidia",
+		dir + "/proc/12345",
+		dir + "/proc/67890",
+	} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(dir+"/sys/module/nvidia_uvm/refcnt", []byte("2\n"), 0o644)
+	os.WriteFile(dir+"/sys/module/nvidia/refcnt", []byte("3\n"), 0o644)
+	os.WriteFile(dir+"/proc/12345/comm", []byte("python3\n"), 0o644)
+	os.WriteFile(dir+"/proc/12345/cgroup", []byte("1:name=systemd:/first.slice\n0::/kubepods/pod1\n"), 0o644)
+	os.WriteFile(dir+"/proc/67890/comm", []byte("cap_holder\n"), 0o644)
+	os.WriteFile(dir+"/proc/67890/cgroup", []byte("0::/system.slice/demo.service\n"), 0o644)
+
+	fn := strings.ReplaceAll(gpuFreeFunc, "/sys/module", dir+"/sys/module")
+	fn = strings.ReplaceAll(fn, "/proc/$p/", dir+"/proc/$p/")
+	script := `systemctl() { echo inactive; return 3; }
+timeout() { shift; "$@"; }
+find() { printf '/proc/12345/fd/3\n/proc/67890/fd/9\n'; }
+` + fn + "\nlog_busy 2 90\n"
+	cmd := exec.Command(b)
+	cmd.Stdin = strings.NewReader(script)
+	raw, err := cmd.CombinedOutput()
+	out := string(raw)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"nvidia_uvm.refcnt=2",
+		"nvidia_uvm.holders=test_holder",
+		"nvidia.refcnt=3",
+		"nvidia-dcgm=inactive",
+		"pid=12345 comm=python3 cgroup=0::/kubepods/pod1",
+		"pid=67890 comm=cap_holder cgroup=0::/system.slice/demo.service",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q 없음\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "first.slice") || strings.Contains(out, "GI_WHY=") {
+		t.Errorf("cgroup 첫 줄이나 GI_WHY 가 들어가면 안 됨\n%s", out)
 	}
 }

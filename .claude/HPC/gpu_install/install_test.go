@@ -31,8 +31,12 @@ type fakeHost struct {
 
 	uninstallRC int    // DCGM 삭제 종료코드
 	killRC      int    // GPU 사용 프로세스 종료 결과
+	killOut     string // GPU 사용 프로세스 종료 출력
 	kill2RC     int    // 첫 설치가 실패한 뒤 다시 종료한 결과
 	unloadRC    int    // 모듈 언로드 결과
+	unload2RC   int    // 재시도 전 모듈 언로드 결과
+	unloadOut   string // 모듈 언로드 출력
+	unloadCalls int    // unloadScript 호출 횟수
 	rpmRC       int    // rpm 드라이버 삭제 결과
 	rpmOut      string // rpm 드라이버 삭제 출력
 	fmRC        int    // Fabric Manager 설치 결과
@@ -64,11 +68,15 @@ func (f *fakeHost) use(t *testing.T) {
 		case script == rcLocalScript:
 			return "rc.local out", f.rcLocal, nil
 		case script == gpuKillScript(0):
-			return "", f.killRC, nil
+			return f.killOut, f.killRC, nil
 		case script == gpuKillScript(1):
-			return "", f.kill2RC, nil
+			return f.killOut, f.kill2RC, nil
 		case script == unloadScript:
-			return "", f.unloadRC, nil
+			f.unloadCalls++
+			if f.unloadCalls > 1 && f.unload2RC != 0 {
+				return f.unloadOut, f.unload2RC, nil
+			}
+			return f.unloadOut, f.unloadRC, nil
 		case script == dcgmUninstallScript:
 			return "", f.uninstallRC, nil
 		case script == dcgmStartScript:
