@@ -302,21 +302,23 @@ func run(o opts) error {
 	if err != nil {
 		return err
 	}
-	if err := checkDefaultSite(targets, in); err != nil {
-		return err
-	}
 	if err := checkSiteFile(targets, in); err != nil {
 		return err
 	}
 
-	// 자산현황의 사이트가 설정에 있는지 먼저 전부 확인합니다.
-	// 한 대라도 모르는 사이트면 아무것도 건드리지 않고 멈춥니다.
+	// 자산현황의 사이트가 인프라에 정의되어 있지 않으면(예: SDS) 기본 사이트를 따릅니다. 멈추지 않고 경고만 냅니다.
+	fallbackUndefSites(targets, in, defaultSite)
+	if err := checkDefaultSite(targets, in); err != nil {
+		return err
+	}
+
+	// 기본 사이트도 없어 남은 모르는 사이트가 있으면 아무것도 건드리지 않고 멈춥니다.
 	bySite := asset.GroupBySite(targets)
 	sites := make([]string, 0, len(bySite))
 	for s := range bySite {
 		if _, ok := in.Sites[s]; !ok {
-			return fmt.Errorf("자산현황의 사이트 %q 가 인프라 %q 에 정의되어 있지 않습니다 (정의된 사이트: %s)",
-				s, in.Name, strings.Join(in.SiteNames(), ", "))
+			return fmt.Errorf("자산현황의 사이트 %q 가 인프라 %q 에 정의되어 있지 않고 쓸 수 있는 기본 사이트(default_site)도 없습니다 (정의된 사이트: %s). infra.%s.default_site, 공통 default_site 또는 -default-site 로 지정하십시오",
+				s, in.Name, strings.Join(in.SiteNames(), ", "), in.Name)
 		}
 		sites = append(sites, s)
 	}
@@ -615,13 +617,42 @@ func execRuns(runs []*siteRun, title string, o opts) {
 	o.remote.Monitor.Stop() // 부른 쪽에서 os.Exit 할 수 있으므로 여기서 화면 원복
 }
 
+// fallbackUndefSites 는 자산현황의 사이트가 인프라에 정의되어 있지 않은 대상(예: SDS)에 기본 사이트를 적용하고 경고합니다.
+// 기본 사이트가 없으면 그대로 두어, 뒤의 사이트 확인에서 멈추게 합니다.
+func fallbackUndefSites(targets []asset.Entry, in config.Infra, defaultSite string) {
+	if defaultSite == "" {
+		return
+	}
+	bySite := map[string][]string{}
+	var order []string
+	for i := range targets {
+		e := &targets[i]
+		if e.Source != asset.FromAsset && e.Source != asset.FromBM {
+			continue
+		}
+		if _, ok := in.Sites[e.Site]; ok {
+			continue
+		}
+		if _, ok := bySite[e.Site]; !ok {
+			order = append(order, e.Site)
+		}
+		bySite[e.Site] = append(bySite[e.Site], e.Host)
+		e.AssetSite, e.Site, e.Source = e.Site, defaultSite, asset.FromUndef
+	}
+	for _, s := range order {
+		fmt.Fprintln(os.Stderr, colorize(os.Stderr, colorYellow, fmt.Sprintf(
+			"경고: 자산현황의 사이트 %q 가 인프라 %q 에 정의되어 있지 않아 기본 사이트(%q) 적용 (%d대): %s",
+			s, in.Name, defaultSite, len(bySite[s]), strings.Join(bySite[s], ", "))))
+	}
+}
+
 // checkDefaultSite 는 기본 사이트를 쓰는 대상이 있을 때, 그 사이트가 인프라에 있는지 봅니다.
 // 조용히 적용되는 값이므로 틀렸으면 한 대도 건드리기 전에 멈춰야 합니다.
 func checkDefaultSite(targets []asset.Entry, in config.Infra) error {
 	site := ""
 	var hosts []string
 	for _, e := range targets {
-		if _, ok := in.Sites[e.Site]; e.Source == asset.FromDefault && !ok {
+		if _, ok := in.Sites[e.Site]; (e.Source == asset.FromDefault || e.Source == asset.FromUndef) && !ok {
 			site = e.Site
 			hosts = append(hosts, e.Host)
 		}

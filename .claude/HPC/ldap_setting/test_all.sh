@@ -767,6 +767,21 @@ else
     ng "C-07 잘못된 기본 사이트 처리 오류 (rc=$rc)" "$out"
 fi
 
+# 자산현황의 사이트가 인프라에 없으면(예: SDS) 기본 사이트를 따르고 경고만 낸다. 기본 사이트가 없으면 예전처럼 중단.
+{ cat "$WORK/assets_c.txt"; echo 'svr007 SDS'; } > "$WORK/assets_sds.txt"
+printf 'svr001\nsvr007\n' > "$WORK/hosts_sds.txt"
+rm -f "$WORK/fl_sds1" "$WORK/fl_sds2"
+out="$(FAKE_LOG="$WORK/fl_sds1" "$ENGINE" -config "$CC" -infra n3 -assets "$WORK/assets_sds.txt" -host-file "$WORK/hosts_sds.txt" -gossh "$FAKEGOSSH" 2>&1)"; rc=$?
+out2="$(FAKE_LOG="$WORK/fl_sds2" "$ENGINE" -config "$CC" -infra n2 -assets "$WORK/assets_sds.txt" -host-file "$WORK/hosts_sds.txt" -gossh "$FAKEGOSSH" 2>&1)"; rc2=$?
+if [ "$rc" = "0" ] && [ -e "$WORK/fl_sds1" ] && printf '%s\n' "$out" | grep -qF '경고: 자산현황의 사이트 "SDS" 가 인프라 "n3" 에 정의되어 있지 않아 기본 사이트("HPC") 적용 (1대): svr007' &&
+   [ "$rc2" != "0" ] && [ ! -e "$WORK/fl_sds2" ] && printf '%s\n' "$out2" | grep -qF '자산현황의 사이트 "SDS" 가 인프라 "n2" 에 정의되어 있지 않고 쓸 수 있는 기본 사이트(default_site)도 없습니다'; then
+    ok "C-07 자산현황의 사이트가 인프라에 없으면(SDS) 기본 사이트로 경고 후 실행, 기본 사이트가 없으면 노드 변경 없이 중단"
+else
+    ng "C-07 정의되지 않은 자산현황 사이트 처리 오류 (rc=$rc, rc2=$rc2)" "$out
+$out2"
+fi
+
+
 # 잘못된 기본 사이트는 실제로 필요한 노드가 있을 때만 멈춘다.
 printf 'svr001\nsvr002\n' > "$WORK/hosts_known.txt"
 rm -f "$WORK/fl_f2"
