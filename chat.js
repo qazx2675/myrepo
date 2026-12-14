@@ -849,6 +849,13 @@ function renderTurnElement(turn, turnIndex) {
   const ansBlock = document.createElement("div");
   ansBlock.className = "ans-block";
 
+  if (ver.droppedNotice) {
+    const dropNoticeEl = document.createElement("div");
+    dropNoticeEl.className = "context-drop-notice";
+    dropNoticeEl.textContent = ver.droppedNotice;
+    ansBlock.appendChild(dropNoticeEl);
+  }
+
   if (ver.status === "loading") {
     const loadingCard = document.createElement("div");
     loadingCard.className = "loading-card";
@@ -1132,10 +1139,16 @@ function renderInlinePreviewArea() {
     turns: currentChat.turns || [],
     currentQuestion: draftMasked,
   });
-  const isOverflow = assembled.truncated || draftMasked.length > DEFAULT_MAX_CHARS;
-  els.imCharCount.textContent = `${assembled.charCount.toLocaleString()} / ${DEFAULT_MAX_CHARS.toLocaleString()}자${
-    assembled.truncated ? " (일부 축약)" : ""
-  }`;
+  const isOverflow = assembled.exceededLimit || assembled.droppedQuestions.length > 0;
+  let suffix = "";
+  if (assembled.droppedQuestions.length > 0 && assembled.exceededLimit) {
+    suffix = ` (이전 질문 ${assembled.droppedQuestions.length}건 제외 · 초과 진행)`;
+  } else if (assembled.droppedQuestions.length > 0) {
+    suffix = ` (이전 질문 ${assembled.droppedQuestions.length}건 제외)`;
+  } else if (assembled.exceededLimit) {
+    suffix = " (1,000자 초과 그대로 진행)";
+  }
+  els.imCharCount.textContent = `${assembled.charCount.toLocaleString()} / ${DEFAULT_MAX_CHARS.toLocaleString()}자${suffix}`;
   els.imCharCount.classList.toggle("is-over", isOverflow);
 }
 
@@ -1199,6 +1212,37 @@ async function clearCurrentConversation() {
 // Search Execution Flow
 // ---------------------------------------------------------------------------
 
+function formatDroppedNotice(droppedQuestions, { isRetry = false, isRetrying = false } = {}) {
+  if (!Array.isArray(droppedQuestions) || droppedQuestions.length === 0) return "";
+  const formatted = droppedQuestions
+    .map((q) => `"${truncateText(q, 50)}"`)
+    .join(", ");
+  if (isRetrying) {
+    return `1,000자 초과 검색 실패로 이전 질문 ${droppedQuestions.length}건을 제외하고 다시 시도하는 중: ${formatted}`;
+  }
+  if (isRetry) {
+    return `1,000자 초과 검색 실패로 이전 질문 ${droppedQuestions.length}건 제외 후 재시도됨: ${formatted}`;
+  }
+  return `1,000자 초과로 이전 질문 ${droppedQuestions.length}건 제외됨: ${formatted}`;
+}
+
+function extractAnswerResult(res) {
+  const answerText =
+    typeof res?.answerMarkdown === "string"
+      ? res.answerMarkdown
+      : typeof res?.markdown === "string"
+      ? res.markdown
+      : typeof res?.answer === "string"
+      ? res.answer
+      : "";
+
+  const isSuccess =
+    (res?.ok === true || res?.success === true || (!res?.error && answerText.trim().length > 0)) &&
+    answerText.trim().length > 0;
+
+  return { answerText, isSuccess };
+}
+
 async function executeSearchTurn({ existingTurnId = null, questionMasked }) {
   const cleanQuestion = String(questionMasked ?? "").trim();
   if (!cleanQuestion || isSearching) return;
@@ -1220,20 +1264,23 @@ async function executeSearchTurn({ existingTurnId = null, questionMasked }) {
     targetTurnId = generateId("turn");
   }
 
-  const built = buildSearchQuery({
+  let activeBuilt = buildSearchQuery({
     pinnedContexts,
     turns: priorTurns,
     currentQuestion: cleanQuestion,
   });
-  const searchUrl = buildGoogleSearchUrl(built.query);
+  let activeSearchUrl = buildGoogleSearchUrl(activeBuilt.query);
   const versionId = generateId("ver");
+  const initialNotice = formatDroppedNotice(activeBuilt.droppedQuestions);
 
   addTurnVersion(currentChat, targetTurnId, {
     id: versionId,
     questionMasked: cleanQuestion,
     answerMarkdown: "",
-    sourceUrl: searchUrl,
-    queryMasked: built.query,
+    sourceUrl: activeSearchUrl,
+    queryMasked: activeBuilt.query,
+    droppedQuestions: activeBuilt.droppedQuestions,
+    droppedNotice: initialNotice,
     createdAt: Date.now(),
     status: "loading",
   });
@@ -1241,30 +1288,72 @@ async function executeSearchTurn({ existingTurnId = null, questionMasked }) {
   renderConversation(true);
   renderChatList();
 
-  const res = await sendRuntimeMessage({
+  let res = await sendRuntimeMessage({
     type: "SEARCH_AI_OVERVIEW",
-    query: built.query,
-    url: searchUrl,
+    query: activeBuilt.query,
+    url: activeSearchUrl,
     chatId: currentChat.id,
     turnId: targetTurnId,
   });
 
+  let { answerText, isSuccess } = extractAnswerResult(res);
+  let retriedWithTwoDropped = false;
+
   const turn = currentChat.turns.find((t) => t.id === targetTurnId);
   const ver = turn?.versions?.find((v) => v.id === versionId);
 
-  if (ver) {
-    const answerText =
-      typeof res?.answerMarkdown === "string"
-        ? res.answerMarkdown
-        : typeof res?.markdown === "string"
-        ? res.markdown
-        : typeof res?.answer === "string"
-        ? res.answer
-        : "";
+  // If sent over 1,000 chars and failed (non-CAPTCHA) while more prior turns can be dropped,
+  // drop 2 oldest prior turns total and automatically retry once.
+  const canRetryOverLimit =
+    !isSuccess &&
+    res?.status !== "captcha" &&
+    activeBuilt.exceededLimit &&
+    activeBuilt.totalValidTurnCount > activeBuilt.droppedQuestions.length;
 
-    const isSuccess =
-      (res?.ok === true || res?.success === true || (!res?.error && answerText.trim().length > 0)) &&
-      answerText.trim().length > 0;
+  if (canRetryOverLimit) {
+    const retryDropCount = Math.min(2, activeBuilt.totalValidTurnCount);
+    const retryBuilt = buildSearchQuery({
+      pinnedContexts,
+      turns: priorTurns,
+      currentQuestion: cleanQuestion,
+      dropOldestCount: retryDropCount,
+    });
+    if (retryBuilt.droppedQuestions.length > activeBuilt.droppedQuestions.length) {
+      retriedWithTwoDropped = true;
+      activeBuilt = retryBuilt;
+      activeSearchUrl = buildGoogleSearchUrl(activeBuilt.query);
+
+      if (ver) {
+        ver.queryMasked = activeBuilt.query;
+        ver.sourceUrl = activeSearchUrl;
+        ver.droppedQuestions = activeBuilt.droppedQuestions;
+        ver.droppedNotice = formatDroppedNotice(activeBuilt.droppedQuestions, {
+          isRetrying: true,
+        });
+      }
+      renderConversation(true);
+
+      res = await sendRuntimeMessage({
+        type: "SEARCH_AI_OVERVIEW",
+        query: activeBuilt.query,
+        url: activeSearchUrl,
+        chatId: currentChat.id,
+        turnId: targetTurnId,
+      });
+      ({ answerText, isSuccess } = extractAnswerResult(res));
+    }
+  }
+
+  if (ver) {
+    if (retriedWithTwoDropped) {
+      ver.droppedNotice = formatDroppedNotice(activeBuilt.droppedQuestions, {
+        isRetry: true,
+      });
+    } else if (activeBuilt.droppedQuestions.length > 0) {
+      ver.droppedNotice = formatDroppedNotice(activeBuilt.droppedQuestions);
+    } else {
+      delete ver.droppedNotice;
+    }
 
     if (isSuccess) {
       ver.status = "done";
@@ -1273,7 +1362,7 @@ async function executeSearchTurn({ existingTurnId = null, questionMasked }) {
         ? res.sourceUrl
         : isSafeHttpUrl(res?.url)
         ? res.url
-        : searchUrl;
+        : activeSearchUrl;
       ver.sources = Array.isArray(res?.sources)
         ? res.sources.filter((s) => s && isSafeHttpUrl(s.url))
         : [];
