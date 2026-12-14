@@ -186,7 +186,10 @@ func precheck(cfg *Config, t *Target, l *hostLog) bool {
 // unloadScript 는 NVIDIA 서비스·관리 데몬을 멈추고 모듈을 내린다(사용자 프로세스 종료는 killJobs 에서만 한다).
 // 모듈이 남아 있으면 매 반복 점유 증거를 로그에 남기고 30초 간격으로 최대 약 5분 동안 다시 시도한다.
 // 끝까지 모듈이 남아 있으면 GI_WHY= 를 찍고 1 로 끝나 설치를 진행하지 않게 한다.
-const unloadScript = "(\n" + gpuFreeFunc + `start=$SECONDS
+const unloadScript = "(\n" + gpuFreeFunc + `trap 'udev_resume' EXIT
+trap 'udev_resume; exit 130' INT TERM HUP PIPE
+block_mods all
+start=$SECONDS
 max_wait=300
 wait_step=30
 max_rounds=10
@@ -194,7 +197,7 @@ for round in $(seq $max_rounds); do
   echo "--- 모듈 언로드 ${round}회차 (경과 $((SECONDS - start))초/최대 ${max_wait}초)"
   stop_daemons
   unload
-  loaded || exit 0
+  loaded || { block_mods uvm; exit 0; }
   log_busy $round $((SECONDS - start))
   [ $round -ge $max_rounds ] && break
   [ $((SECONDS - start)) -ge $max_wait ] && break

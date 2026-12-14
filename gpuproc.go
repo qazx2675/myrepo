@@ -14,21 +14,21 @@ import (
 // 있어 백그라운드로 읽고 최대 20초만 기다린다.
 const gpuPidsFunc = `gpu_pids() {
   local f g d n p c
-  local -a q=(-lname '/dev/nvidia*')
+  local -a q=(-lname '*/dev/nvidia*')
   for d in /sys/class/drm/card[0-9]* /sys/class/drm/renderD[0-9]*; do
     n=$(readlink "$d/device/driver" 2>/dev/null) || continue
-    [ "${n##*/}" = nvidia ] && q+=(-o -lname "/dev/dri/${d##*/}")
+    [ "${n##*/}" = nvidia ] && q+=(-o -lname "*/dev/dri/${d##*/}*")
   done
   f=$(mktemp /tmp/gpu_install_pids.XXXXXX) || return 1
   grep -ls --line-buffered ' /dev/nvidia' /proc/[0-9]*/maps >"$f" 2>/dev/null </dev/null &
   g=$!
   for n in $(seq 200); do kill -0 $g 2>/dev/null || break; sleep 0.1; done
   kill -9 $g 2>/dev/null
-  for p in $({ cat "$f"; timeout 60 find /proc/[0-9]*/fd \( "${q[@]}" \) 2>/dev/null; } | cut -d/ -f3 | sort -un); do
+  for p in $({ cat "$f"; timeout 60 find /proc/[0-9]*/fd /proc/[0-9]*/map_files \( "${q[@]}" \) 2>/dev/null; } | cut -d/ -f3 | sort -un); do
     c=$(cat "/proc/$p/comm" 2>/dev/null) || continue
     case "$c" in
       systemd|systemd-*|sshd|sshd-*|dbus-*) continue ;;
-      nv-hostengine|nvidia-persiste*|nv-fabricmanage*) [ "$1" = all ] || continue ;;
+      nv-hostengine|nvidia-persiste*|nv-fabricmanage*|dcgm-exporter) [ "$1" = all ] || continue ;;
     esac
     echo "$p"
   done
@@ -40,8 +40,47 @@ const gpuPidsFunc = `gpu_pids() {
 const stopStateFile = "/run/gpu_install.stopped"
 
 // gpuFreeFunc 는 서비스 중지·모듈 언로드·점유 원인 출력에 쓰는 bash 함수 모음이다.
-const gpuFreeFunc = gpuPidsFunc + `state=` + stopStateFile + `
-record() { grep -qxF "$1" $state 2>/dev/null || echo "$1" >>$state; }
+const gpuFreeFunc = gpuPidsFunc + `state=${GI_STOP_STATE:-` + stopStateFile + `}
+modprobe_dir=${GI_MODPROBED:-/run/modprobe.d}
+systemd_run_dir=${GI_SYSTEMD_RUN:-/run/systemd/system}
+udev_paused=0
+record() {
+  [ -d "${state%/*}" ] || return 0
+  grep -qxF "$1" $state 2>/dev/null || echo "$1" >>$state
+}
+# 언로드·설치 동안 외부 모니터링(nvidia-smi·cuInit·nvidia-modprobe -u)·udev 규칙이 모듈을 다시 올리지 못하게 막는다.
+# all: 언로드 중에는 nvidia 전체와 char-major-195 자동 로드까지 차단.
+# uvm: 언로드 직후 .run 설치 중에는 nvidia-installer 가 마지막에 modprobe nvidia-drm 을 하므로
+#      nvidia·modeset·drm·vgpu_vfio 는 풀고, 설치기가 modprobe 하지 않는 nvidia_uvm·peermem 등만 계속 막는다.
+block_mods() {
+  local f m
+  [ -d "${modprobe_dir%/*}" ] || return 0
+  mkdir -p "$modprobe_dir" || return 0
+  record "modprobe gpu_install"
+  for f in "$modprobe_dir/00-gpu_install.conf" "$modprobe_dir/zz-gpu_install.conf"; do
+    {
+      if [ "$1" = all ]; then
+        echo "alias char-major-195* off"
+        for m in nvidia nvidia_drm nvidia_modeset nvidia_vgpu_vfio; do
+          printf 'blacklist %s\ninstall %s /bin/false\n' "$m" "$m"
+        done
+      fi
+      for m in nvidia_uvm nvidia_peermem nv_peer_mem nvidia_fs gdrdrv; do
+        printf 'blacklist %s\ninstall %s /bin/false\n' "$m" "$m"
+      done
+    } >"$f"
+  done
+}
+udev_pause() {
+  command -v udevadm >/dev/null 2>&1 || return 0
+  udev_paused=1
+  udevadm control --stop-exec-queue 2>/dev/null || true
+}
+udev_resume() {
+  [ "${udev_paused:-0}" = 1 ] || return 0
+  udev_paused=0
+  udevadm control --start-exec-queue --timeout=0 2>/dev/null || true
+}
 stop_unit() {
   local id
   case "$(systemctl is-active "$1" 2>/dev/null)" in active|activating|reloading) ;; *) return ;; esac
@@ -55,25 +94,36 @@ stop_unit() {
 # 유닛 파일이 /etc 에 있으면 mask --runtime 이 안 먹고, Restart=on-abort 면 KILL 뒤에 다시 뜬다.
 # 그래서 유닛 파일은 그대로 두고 /run 에 drop-in 만 둔다(상태 파일이 있는 동안만 효과, 재부팅하면 사라짐).
 lock_unit() {
-  local d=/run/systemd/system/$1.service.d
+  local s=${1%.service} d
+  d=$systemd_run_dir/$s.service.d
   [ -f $d/gpu_install.conf ] && return 1
-  [ "$(systemctl show -p LoadState $1 2>/dev/null | cut -d= -f2)" = loaded ] || return 1
-  record "lock $1"
-  echo "--- 서비스 잠금: $1"
+  [ "$(systemctl show -p LoadState $s.service 2>/dev/null | cut -d= -f2)" = loaded ] || return 1
+  record "lock $s"
+  echo "--- 서비스 잠금: $s"
   mkdir -p $d && printf '[Unit]\nConditionPathExists=!%s\n[Service]\nRestart=no\n' $state >$d/gpu_install.conf
 }
 stop_daemons() {
-  local s n=0 l=0
-  for s in nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do lock_unit $s && l=1; done
+  local s n=0 l=0 svcs extra_units=""
+  svcs="nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-vgpud nvidia-vgpu-mgr nvidia-gridd nvidia-dcgm-exporter dcgm-exporter dcgm_exporter prometheus-dcgm-exporter nvidia_gpu_exporter nvidia-gpu-exporter gpu-exporter gpu_exporter nvidia-dcgm dcgm nv-hostengine"
+  for s in $(systemctl list-units --all --no-legend --plain '*.service' 2>/dev/null | awk '{print $1}' | grep -E '^((prometheus-)?dcgm([-_].*)?|nv-hostengine.*|nvidia-(dcgm|persiste|fabricmanage|powerd|cdi|vgpu|grid).*|(nvidia[-_])?gpu[-_]exporter.*)\.service$'); do
+    case " $svcs " in *" ${s%.service} "*) ;; *) svcs="$svcs ${s%.service}" ;; esac
+  done
+  for s in $svcs; do lock_unit $s && l=1; done
   [ $l = 1 ] && systemctl daemon-reload
-  for s in nvidia-cdi-refresh.path nvidia-cdi-refresh nvidia-powerd nvidia-persistenced nvidia-fabricmanager nvidia-dcgm-exporter dcgm-exporter nvidia-dcgm dcgm; do stop_unit $s; done
+  extra_units=$(systemctl list-units --all --no-legend --plain '*.path' '*.timer' '*.socket' 2>/dev/null | awk '{print $1}' | grep -E '^((prometheus-)?dcgm([-_].*)?|nv-hostengine.*|nvidia-(dcgm|persiste|fabricmanage|powerd|cdi|vgpu|grid).*|(nvidia[-_])?gpu[-_]exporter.*)\.(path|timer|socket)$')
+  for s in nvidia-cdi-refresh.path $extra_units $svcs; do stop_unit $s; done
   # 안 멈추면 KILL 한다(위 drop-in 의 Restart=no 로 다시 뜨지 않는다).
-  for s in nvidia-dcgm dcgm; do
+  for s in $svcs; do
     case "$(systemctl is-active $s 2>/dev/null)" in active|activating|reloading|deactivating) systemctl kill -s KILL $s; timeout 30 systemctl stop $s ;; esac
   done
-  pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' || return 0
-  while [ $n -lt 5 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' >/dev/null; do sleep 1; n=$((n+1)); done
-  pkill -KILL -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage'
+  if pgrep -x 'nvidia-cuda-mps' >/dev/null 2>&1; then
+    echo quit | timeout 5 nvidia-cuda-mps-control >/dev/null 2>&1 || true
+  fi
+  pkill -TERM -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage|dcgm-exporter|nvidia-cuda-mps' || return 0
+  while [ $n -lt 25 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage|dcgm-exporter|nvidia-cuda-mps' >/dev/null; do sleep 0.2; n=$((n+1)); done
+  pkill -KILL -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage|dcgm-exporter|nvidia-cuda-mps'
+  n=0
+  while [ $n -lt 25 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage|dcgm-exporter|nvidia-cuda-mps' >/dev/null; do sleep 0.2; n=$((n+1)); done
 }
 loaded() { lsmod | grep -qE '^nvidia(_(uvm|modeset|drm|peermem|vgpu_vfio|fs))?[[:space:]]'; }
 # 이 모듈을 쓰는 모듈부터 내린다.
@@ -83,10 +133,13 @@ rm_mod() {
   rmmod "$1"
 }
 rm_mods() {
-  local m mods
-  mods=$'\n'$(lsmod)
-  for m in nvidia_peermem nv_peer_mem nvidia_fs gdrdrv nvidia_vgpu_vfio nvidia_drm nvidia_modeset nvidia_uvm nvidia nouveau; do
-    case "$mods" in *$'\n'"$m "*) rm_mod "$m" ;; esac
+  local pass m mods
+  for pass in 1 2; do
+    mods=$'\n'$(lsmod)
+    for m in nvidia_peermem nv_peer_mem nvidia_fs gdrdrv nvidia_vgpu_vfio nvidia_drm nvidia_modeset nvidia_uvm nvidia nouveau; do
+      case "$mods" in *$'\n'"$m "*) rm_mod "$m" ;; esac
+    done
+    loaded || return 0
   done
 }
 # 콘솔 화면이 nvidia-drm 을 쓰면 프로세스가 없어도 모듈이 안 내려가므로 잠시 떼었다가 다시 붙인다.
@@ -97,6 +150,8 @@ unload() {
       if grep -qi frame "$v/name" && [ "$(cat "$v/bind")" = 1 ]; then echo 0 >"$v/bind"; b="$b $v"; fi
     done
   fi
+  udev_pause
+  [ -d /run ] && rm -f /dev/nvidia-uvm /dev/nvidia-uvm-tools 2>/dev/null
   rm_mods
   if loaded; then
     timeout -k 5 30 nvidia-smi -pm 0
@@ -105,12 +160,15 @@ unload() {
     u_start=$SECONDS
     for v2 in $(seq 15); do
       stop_daemons
+      [ -d /run ] && rm -f /dev/nvidia-uvm /dev/nvidia-uvm-tools 2>/dev/null
       rm_mods
       loaded || break
+      [ "${kill_respawn:-0}" = 1 ] && [ -n "$(gpu_pids all)" ] && break
       [ $((SECONDS - u_start)) -ge 30 ] && break
       sleep 2
     done
   fi
+  udev_resume
   for v in $b; do echo 1 >"$v/bind"; done 2>/dev/null
 }
 # 매 반복마다 호스트 로그에 남길 점유 증거(GI_WHY= 는 최종 실패 때만 why() 가 찍는다).
@@ -121,7 +179,7 @@ log_busy() {
   nv_ref=$(cat /sys/module/nvidia/refcnt 2>/dev/null)
   dcgm=$(timeout 10 systemctl is-active nvidia-dcgm 2>/dev/null)
   echo "--- 점유 증거 (${1}회차, 경과 ${2}초): nvidia_uvm.refcnt=${uvm_ref:--} nvidia_uvm.holders=${uvm_h:-없음} nvidia.refcnt=${nv_ref:--} nvidia-dcgm=${dcgm:-unknown}"
-  for p in $(timeout 60 find /proc/[0-9]*/fd \( -lname '/dev/nvidia-uvm*' -o -lname '/dev/nvidia-caps/*' \) 2>/dev/null | cut -d/ -f3 | sort -un); do
+  for p in $(timeout 60 find /proc/[0-9]*/fd /proc/[0-9]*/map_files \( -lname '*/dev/nvidia-uvm*' -o -lname '*/dev/nvidia-caps/*' \) 2>/dev/null | cut -d/ -f3 | sort -un); do
     any=1
     c=$(cat "/proc/$p/comm" 2>/dev/null)
     cg=$(tail -n 1 "/proc/$p/cgroup" 2>/dev/null)
@@ -140,12 +198,16 @@ why() {
   done
   lsmod | awk '$1 ~ /^(nvidia($|_)|nv_peer_mem|gdrdrv)/ && $3 > 0 {print "GI_WHY=모듈 " $1 " 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
   # nvidia_uvm·nvidia-caps 는 CUDA 프로세스가 열면 잡힌다. 위 목록에서 빼는 프로세스(systemd·sshd 등)도 모두 찍는다.
-  for p in $(timeout 60 find /proc/[0-9]*/fd \( -lname '/dev/nvidia-uvm*' -o -lname '/dev/nvidia-caps/*' \) 2>/dev/null | cut -d/ -f3 | sort -un); do
+  for p in $(timeout 60 find /proc/[0-9]*/fd /proc/[0-9]*/map_files \( -lname '*/dev/nvidia-uvm*' -o -lname '*/dev/nvidia-caps/*' \) 2>/dev/null | cut -d/ -f3 | sort -un); do
     s=$(ps -o pid=,user:32=,stat=,comm= -p "$p" | tr -s ' ' | sed 's/^ //')
     [ -n "$s" ] && echo "GI_WHY=nvidia-uvm/caps 사용 프로세스 $s $(tail -n 1 "/proc/$p/cgroup" 2>/dev/null)"
   done
-  if loaded && [ -z "$(gpu_pids all)" ] && [ -z "$(timeout 60 find /proc/[0-9]*/fd -lname '/dev/nvidia*' 2>/dev/null)" ]; then
-    echo "GI_WHY=GPU 를 연 프로세스가 없는데 모듈이 내려가지 않습니다. 재부팅한 뒤 다시 실행하세요"
+  if loaded && [ -z "$(gpu_pids all)" ] && [ -z "$(timeout 60 find /proc/[0-9]*/fd /proc/[0-9]*/map_files -lname '*/dev/nvidia*' 2>/dev/null)" ]; then
+    if lsmod | awk '$1 ~ /^(nvidia($|_)|nv_peer_mem|gdrdrv)/ && $3 > 0 && ($4 == "" || $4 == "-") {f=1} END {exit !f}'; then
+      echo "GI_WHY=GPU 를 연 프로세스가 없는데 모듈이 내려가지 않습니다(커널 GPU 메모리 정리 지연 등). 잠시 뒤 다시 실행하거나 재부팅하세요"
+    else
+      echo "GI_WHY=GPU 를 연 프로세스는 없으나 설치 중 외부 모니터링·데몬이 NVIDIA 모듈을 다시 로드했습니다"
+    fi
   fi
 }
 `
@@ -164,20 +226,24 @@ done
 const gpuKillFunc = `stop_owner() {
   local cg u m e id pol
   case "$(cat "/proc/$1/comm" 2>/dev/null)" in
-    X|Xorg|Xwayland|gnome-shell|kwin_*) stop_unit display-manager.service ;;
-    nvidia-cuda-mps) pkill -x nvidia-cuda-mps ;;
+    X|Xorg|Xwayland|gnome-shell|kwin_*) lock_unit display-manager && systemctl daemon-reload; stop_unit display-manager.service ;;
+    nvidia-cuda-mps)
+      echo quit | timeout 5 nvidia-cuda-mps-control >/dev/null 2>&1 || true
+      pkill -TERM -x nvidia-cuda-mps 2>/dev/null || true
+      sleep 0.2
+      pkill -KILL -x nvidia-cuda-mps 2>/dev/null || true ;;
   esac
   cg=$(cat "/proc/$1/cgroup" 2>/dev/null) || return
-  u=$(printf '%s\n' "$cg" | sed -nE 's#^[0-9]+:(name=systemd)?:/system\.slice/(.*/)?([^/]+\.service)(/.*)?$#\3#p' | head -n 1)
+  u=$(printf '%s\n' "$cg" | sed -nE 's#^[0-9]+:[^:]*:/(.*/)?([^/]+\.service)(/.*)?$#\2#p' | head -n 1)
   case "$u" in
-    ''|systemd-*|dbus*|ssh*|cron*|atd*|rc-local*|NetworkManager*|autofs*|docker*|containerd*|podman*|crio*|kube*|k3s*|rke2*|slurm*|pbs*|lsf*|sge*|gridengine*|supervisor*) ;;
+    ''|user@*|session-*|init.scope|systemd-*|dbus*|ssh*|cron*|atd*|rc-local*|NetworkManager*|autofs*|docker*|containerd*|podman*|crio*|kube*|k3s*|rke2*|slurm*|pbs*|lsf*|sge*|gridengine*|supervisor*) ;;
     *)
       m=$(systemctl show -p MainPID "$u" | cut -d= -f2)
-      if [ "$m" = "$1" ] || { [ "$2" = 1 ] && [ "${m:-0}" != 0 ] && [ "$(ps -o ppid= -p "$1" | tr -d ' ')" = "$m" ]; }; then
+      if [ "$m" = "$1" ] || { [ "${m:-0}" != 0 ] && [ "$(ps -o ppid= -p "$1" | tr -d ' ')" = "$m" ]; }; then
+        lock_unit "${u%.service}" && systemctl daemon-reload
         stop_unit "$u"
       fi ;;
   esac
-  [ "$2" = 1 ] || return
   id=$(printf '%s\n' "$cg" | grep -oE '[0-9a-f]{64}' | head -n 1)
   [ -n "$id" ] || return
   for e in docker podman; do
@@ -215,7 +281,7 @@ job_parents() {
 # 대표 스레드가 먼저 좀비가 되고 다른 스레드가 장치를 닫는 중일 수 있어 스레드(task)마다 본다.
 wait_gone() {
   local p s n f
-  for n in $(seq 60); do
+  for n in $(seq 300); do
     s=
     for p in "$@"; do
       for f in /proc/$p/status /proc/$p/task/*/status; do
@@ -223,7 +289,7 @@ wait_gone() {
       done
     done
     [ -z "$s" ] && return 0
-    sleep 1
+    sleep 0.2
   done
   return 1
 }
@@ -236,10 +302,14 @@ wait_gone() {
 // again=1 은 설치가 한 번 실패한 뒤라 프로세스가 다시 살아난 것으로 본다. 끝까지 모듈이 남아 있으면 GI_WHY= 를 찍고 1 이다.
 func gpuKillScript(again int) string {
 	return "(\n" + gpuFreeFunc + gpuKillFunc + fmt.Sprintf("again=%d\n", again) + `
+trap 'udev_resume' EXIT
+trap 'udev_resume; exit 130' INT TERM HUP PIPE
+block_mods all
+kill_respawn=1
 start=$SECONDS
 max_wait=300
 wait_step=30
-max_rounds=10
+max_rounds=20
 for round in $(seq $max_rounds); do
   echo "--- GPU 비우기 ${round}회차 (경과 $((SECONDS - start))초/최대 ${max_wait}초)"
   stop_daemons
@@ -261,8 +331,8 @@ for round in $(seq $max_rounds); do
       killed="$killed $pids"
       echo "--- kill -$sig" $pids
       kill -$sig $pids 2>/dev/null
-      for i in 1 2 3 4 5 6 7 8 9 10; do
-        sleep 1
+      for i in $(seq 25); do
+        sleep 0.4
         pids=$(gpu_pids all)
         [ -z "$pids" ] && break 2
       done
@@ -270,11 +340,16 @@ for round in $(seq $max_rounds); do
     [ -n "$killed" ] && { wait_gone $killed || echo "--- 60초 안에 끝나지 않은 프로세스가 있습니다"; }
   fi
   unload
-  loaded || exit 0
+  loaded || { block_mods uvm; exit 0; }
   log_busy $round $((SECONDS - start))
   again=1
   [ $round -ge $max_rounds ] && break
   [ $((SECONDS - start)) -ge $max_wait ] && break
+  if [ -n "$(gpu_pids all)" ]; then
+    echo "--- 새 GPU 프로세스가 감지되어 바로 다시 시도합니다"
+    sleep 1
+    continue
+  fi
   echo "--- 모듈이 남아 ${wait_step}초 뒤 다시 시도합니다"
   sleep $wait_step
 done
@@ -283,25 +358,32 @@ exit 1
 )`
 }
 
-// restoreScript 는 이 도구가 멈춘 서비스·컨테이너를 다시 켠다. 못 켠 것은 GI_WHY= 줄로 찍는다.
+// restoreScript 는 이 도구가 멈춘 서비스·컨테이너를 다시 켜고 modprobe·udev 차단을 푼다. 못 켠 것은 GI_WHY= 줄로 찍는다.
 const restoreScript = `(
-state=` + stopStateFile + `
+state=${GI_STOP_STATE:-` + stopStateFile + `}
+modprobe_dir=${GI_MODPROBED:-/run/modprobe.d}
+systemd_run_dir=${GI_SYSTEMD_RUN:-/run/systemd/system}
+command -v udevadm >/dev/null 2>&1 && udevadm control --start-exec-queue --timeout=0 2>/dev/null || true
+rm -f "$modprobe_dir/00-gpu_install.conf" "$modprobe_dir/zz-gpu_install.conf"
+if lsmod 2>/dev/null | grep -q '^nvidia_uvm ' && [ ! -e /dev/nvidia-uvm ]; then
+  command -v nvidia-modprobe >/dev/null 2>&1 && nvidia-modprobe -u >/dev/null 2>&1 || true
+fi
 [ -s $state ] || exit 0
 rc=0
 # 잠근 서비스를 먼저 풀어야 다시 켤 수 있다.
 # RHEL8 의 systemctl 은 unmask --runtime 을 못 하므로 잠금 링크를 직접 지운다.
 for n in $(sed -n 's/^mask //p' $state); do
-  l=/run/systemd/system/${n%.service}.service
+  l=$systemd_run_dir/${n%.service}.service
   if [ "$(readlink $l)" = /dev/null ]; then rm -f $l; systemctl daemon-reload; fi
 done
 l=0
 for n in $(sed -n 's/^lock //p' $state); do
-  d=/run/systemd/system/$n.service.d
+  d=$systemd_run_dir/${n%.service}.service.d
   [ -f $d/gpu_install.conf ] && { rm -f $d/gpu_install.conf; rmdir $d 2>/dev/null; l=1; }
 done
 [ $l = 1 ] && systemctl daemon-reload
 while read -r k n; do
-  case "$k" in mask|lock) continue ;; esac
+  case "$k" in mask|lock|modprobe) continue ;; esac
   echo "--- 다시 시작: $k $n"
   if [ "$k" = unit ]; then timeout 90 systemctl start "$n" </dev/null; else timeout 90 "$k" start "$n" </dev/null; fi ||
     { echo "GI_WHY=$n"; rc=1; }

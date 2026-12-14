@@ -198,7 +198,7 @@ func TestWaitGone(t *testing.T) {
 	out, err := exec.Command(b, "-c", gpuKillFunc+`sleep 30 & p=$!
 (sleep 1; kill $p) &
 s=$SECONDS
-wait_gone $p; echo "rc=$? t=$((SECONDS-s))"`).CombinedOutput()
+wait_gone $p; echo "rc=$? t=$((SECONDS-s))"`).Output()
 	got := strings.TrimSpace(string(out))
 	if err != nil || !strings.HasPrefix(got, "rc=0 t=") || len(got) > len("rc=0 t=9") {
 		t.Errorf("%v %q", err, got)
@@ -394,5 +394,198 @@ find() { printf '/proc/12345/fd/3\n/proc/67890/fd/9\n'; }
 	}
 	if strings.Contains(out, "first.slice") || strings.Contains(out, "GI_WHY=") {
 		t.Errorf("cgroup 첫 줄이나 GI_WHY 가 들어가면 안 됨\n%s", out)
+	}
+}
+
+// 언로드 중에는 nvidia 전체·char-major-195 를 막고(all), 언로드 성공 뒤에는 nvidia_uvm 만 계속 막으며(uvm),
+// restoreScript 는 modprobe 차단 파일과 상태 파일을 깔끔히 정리한다.
+func TestModprobeBlockAndRestore(t *testing.T) {
+	b := findBash(t)
+	for name, script := range map[string]string{"kill0": gpuKillScript(0), "unload": unloadScript} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.ToSlash(t.TempDir())
+			modFile := dir + "/mods"
+			capFile := dir + "/during_rmmod.conf"
+			modprobeDir := dir + "/modprobe.d"
+			stateFile := dir + "/stopped"
+			systemdDir := dir + "/systemd"
+			if err := os.WriteFile(modFile, []byte("nvidia 56789012 1 nvidia_uvm\nnvidia_uvm 1234567 0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := fmtFakeModEnv(dir, modFile, capFile, modprobeDir, stateFile, systemdDir)
+			full := env + "{\n" + script + "\n} 2>&1\necho \"" + mkRC + "$?\"\nexit 0\n"
+			cmd := exec.Command(b)
+			cmd.Stdin = strings.NewReader(full)
+			raw, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("실행 실패: %v\n%s", err, raw)
+			}
+			if !strings.Contains(string(raw), mkRC+"0") {
+				t.Fatalf("기대 rc=0:\n%s", raw)
+			}
+			during, err := os.ReadFile(capFile)
+			if err != nil {
+				t.Fatalf("rmmod 중 캡처 실패: %v", err)
+			}
+			for _, want := range []string{"alias char-major-195* off", "install nvidia /bin/false", "install nvidia_drm /bin/false", "install nvidia_uvm /bin/false"} {
+				if !strings.Contains(string(during), want) {
+					t.Errorf("언로드 중 %q 누락:\n%s", want, during)
+				}
+			}
+			for _, cf := range []string{modprobeDir + "/00-gpu_install.conf", modprobeDir + "/zz-gpu_install.conf"} {
+				after, err := os.ReadFile(cf)
+				if err != nil {
+					t.Fatalf("%s 읽기 실패: %v", cf, err)
+				}
+				if !strings.Contains(string(after), "install nvidia_uvm /bin/false") {
+					t.Errorf("%s 에 nvidia_uvm 차단이 없음:\n%s", cf, after)
+				}
+				if strings.Contains(string(after), "install nvidia /bin/false") || strings.Contains(string(after), "install nvidia_drm /bin/false") {
+					t.Errorf("%s 에 .run 설치가 필요한 모듈 차단이 남아 있음:\n%s", cf, after)
+				}
+			}
+			// restoreScript 로 정리하면 차단 파일·상태 파일이 모두 지워지고 rc=0 이어야 한다.
+			rcmd := exec.Command(b)
+			rcmd.Stdin = strings.NewReader(env + "{\n" + restoreScript + "\n} 2>&1\necho \"" + mkRC + "$?\"\nexit 0\n")
+			rraw, err := rcmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(rraw), mkRC+"0") {
+				t.Fatalf("restore 실패: %v\n%s", err, rraw)
+			}
+			for _, p := range []string{modprobeDir + "/00-gpu_install.conf", modprobeDir + "/zz-gpu_install.conf", stateFile} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("restore 후 %s 가 남아 있음", p)
+				}
+			}
+		})
+	}
+}
+
+func fmtFakeModEnv(dir, modFile, capFile, modprobeDir, stateFile, systemdDir string) string {
+	return "export GI_MODPROBED=" + shQuote(modprobeDir) +
+		"\nexport GI_STOP_STATE=" + shQuote(stateFile) +
+		"\nexport GI_SYSTEMD_RUN=" + shQuote(systemdDir) +
+		"\nMODFILE=" + shQuote(modFile) +
+		"\nCAPFILE=" + shQuote(capFile) +
+		"\n" + `lsmod() { printf '%s\n' "$(<"$MODFILE")"; }
+rmmod() {
+  cp "$GI_MODPROBED/00-gpu_install.conf" "$CAPFILE" 2>/dev/null || true
+  : >"$MODFILE"
+  return 0
+}
+systemctl() {
+  case "$1" in
+    is-active) echo inactive; return 3 ;;
+    show) echo LoadState=not-found; return 0 ;;
+  esac
+  return 0
+}
+timeout() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -k) shift 2 ;;
+      [0-9]*) shift; break ;;
+      *) shift ;;
+    esac
+  done
+  "$@"
+}
+find() { return 0; }
+pkill() { return 1; }
+pgrep() { return 1; }
+udevadm() { return 0; }
+nvidia-smi() { return 0; }
+`
+}
+
+// stop_owner 는 1회차($2=0)에도 본체 서비스에 drop-in 잠금을 걸고 멈추며, RestartPolicy 가 있는 컨테이너도 중지한다.
+func TestStopOwnerLocksUnitAndStopsContainerFirstRound(t *testing.T) {
+	b := findBash(t)
+	dir := filepath.ToSlash(t.TempDir())
+	for _, p := range []string{dir + "/proc/4242", dir + "/proc/5252", dir + "/systemd"} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(dir+"/proc/4242/comm", []byte("python3\n"), 0o644)
+	os.WriteFile(dir+"/proc/4242/cgroup", []byte("0::/system.slice/custom-gpu-worker.service\n"), 0o644)
+	cid := strings.Repeat("a", 64)
+	os.WriteFile(dir+"/proc/5252/comm", []byte("python3\n"), 0o644)
+	os.WriteFile(dir+"/proc/5252/cgroup", []byte("0::/system.slice/docker-"+cid+".scope\n"), 0o644)
+
+	fn := strings.ReplaceAll(gpuFreeFunc+gpuKillFunc, "/proc/$1/", dir+"/proc/$1/")
+	script := "export GI_STOP_STATE=" + shQuote(dir+"/stopped") +
+		"\nexport GI_SYSTEMD_RUN=" + shQuote(dir+"/systemd") +
+		"\nCALLS=" + shQuote(dir+"/calls") + "\n" + `systemctl() {
+  echo "systemctl $*" >>"$CALLS"
+  case "$1" in
+    show)
+      case "$*" in
+        *LoadState*) echo "LoadState=loaded" ;;
+        *MainPID*) echo "MainPID=4242" ;;
+        *Id*) echo "Id=custom-gpu-worker.service" ;;
+      esac ;;
+    is-active) echo "active" ;;
+  esac
+  return 0
+}
+docker() {
+  echo "docker $*" >>"$CALLS"
+  [ "$1" = inspect ] && echo "always"
+  return 0
+}
+timeout() { shift; "$@"; }
+` + fn + "\nstop_owner 4242 0\nstop_owner 5252 0\n"
+	cmd := exec.Command(b)
+	cmd.Stdin = strings.NewReader(script)
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	dropIn := dir + "/systemd/custom-gpu-worker.service.d/gpu_install.conf"
+	if _, err := os.Stat(dropIn); err != nil {
+		t.Errorf("1회차에 서비스 drop-in 이 생성되지 않음: %v", err)
+	}
+	calls, _ := os.ReadFile(dir + "/calls")
+	if !strings.Contains(string(calls), "systemctl stop custom-gpu-worker.service") {
+		t.Errorf("서비스 중지 누락:\n%s", calls)
+	}
+	if !strings.Contains(string(calls), "docker stop -t 10 "+cid) {
+		t.Errorf("1회차에 컨테이너 중지 누락:\n%s", calls)
+	}
+	st, _ := os.ReadFile(dir + "/stopped")
+	for _, want := range []string{"lock custom-gpu-worker", "unit custom-gpu-worker.service", "docker " + cid} {
+		if !strings.Contains(string(st), want) {
+			t.Errorf("stopped 파일에 %q 누락:\n%s", want, st)
+		}
+	}
+}
+
+// why() 는 열린 프로세스가 없을 때 refcnt=0 재로드 상태와 refcnt>0 커널 정리 지연 상태를 구분해 안내한다.
+func TestWhyDistinguishesReloadVsBusy(t *testing.T) {
+	b := findBash(t)
+	cases := []struct {
+		name  string
+		lsmod string
+		want  string
+	}{
+		{"외부 재로드(refcnt=0)", "nvidia 56789012 1 nvidia_uvm\nnvidia_uvm 1234567 0 \n", "외부 모니터링·데몬이 NVIDIA 모듈을 다시 로드했습니다"},
+		{"커널 점유(refcnt=1)", "nvidia 56789012 1 nvidia_uvm\nnvidia_uvm 1234567 1 \n", "모듈이 내려가지 않습니다(커널 GPU 메모리 정리 지연 등)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			script := "LSMOD_OUT=" + shQuote(c.lsmod) + "\n" + `lsmod() { printf '%s' "$LSMOD_OUT"; }
+find() { return 0; }
+timeout() { shift; "$@"; }
+` + gpuFreeFunc + "\ngpu_pids() { :; }\nwhy\n"
+			cmd := exec.Command(b)
+			cmd.Stdin = strings.NewReader(script)
+			raw, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v\n%s", err, raw)
+			}
+			if !strings.Contains(string(raw), c.want) {
+				t.Errorf("%q 없음:\n%s", c.want, raw)
+			}
+		})
 	}
 }
