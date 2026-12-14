@@ -243,7 +243,12 @@ func runFakeModuleScript(t *testing.T, script string, unloadAt int) (out string,
 	if unloadAt > 0 {
 		unloadStr = strconv.Itoa(unloadAt)
 	}
-	fake := "MODFILE=" + shQuote(modFile) + "\nSLEEPFILE=" + shQuote(sleepFile) + "\nUNLOAD_AT=" + unloadStr + "\n"
+	fake := "export GI_MODPROBED=" + shQuote(dir+"/modprobe.d") +
+		"\nexport GI_MODPROBE_HELPER=" + shQuote(dir+"/gpu_install.modprobe") +
+		"\nexport GI_BLOCKED_LOG=" + shQuote(dir+"/gpu_install.blocked") +
+		"\nexport GI_STOP_STATE=" + shQuote(dir+"/stopped") +
+		"\nexport GI_SYSTEMD_RUN=" + shQuote(dir+"/systemd") +
+		"\nMODFILE=" + shQuote(modFile) + "\nSLEEPFILE=" + shQuote(sleepFile) + "\nUNLOAD_AT=" + unloadStr + "\n"
 	fake += `lsmod() { printf '%s\n' "$(<"$MODFILE")"; }
 rmmod() {
   local n=$(<"$SLEEPFILE")
@@ -397,8 +402,9 @@ find() { printf '/proc/12345/fd/3\n/proc/67890/fd/9\n'; }
 	}
 }
 
-// 언로드 중에는 nvidia 전체·char-major-195 를 막고(all), 언로드 성공 뒤에는 nvidia_uvm 만 계속 막으며(uvm),
-// restoreScript 는 modprobe 차단 파일과 상태 파일을 깔끔히 정리한다.
+// 언로드 중에는 nvidia 전체·char-major-195 를 막고(all), 언로드 성공 뒤에는 installer 모드로 전환해
+// 외부 프로세스의 nvidia/nvidia_uvm 재로드는 막고 nvidia-installer 의 modprobe nvidia-drm 만 통과시키며,
+// restoreScript 는 차단 기록을 출력하고 임시 파일을 모두 정리한다.
 func TestModprobeBlockAndRestore(t *testing.T) {
 	b := findBash(t)
 	for name, script := range map[string]string{"kill0": gpuKillScript(0), "unload": unloadScript} {
@@ -407,12 +413,14 @@ func TestModprobeBlockAndRestore(t *testing.T) {
 			modFile := dir + "/mods"
 			capFile := dir + "/during_rmmod.conf"
 			modprobeDir := dir + "/modprobe.d"
+			helperFile := dir + "/gpu_install.modprobe"
+			blockedLog := dir + "/gpu_install.blocked"
 			stateFile := dir + "/stopped"
 			systemdDir := dir + "/systemd"
 			if err := os.WriteFile(modFile, []byte("nvidia 56789012 1 nvidia_uvm\nnvidia_uvm 1234567 0\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			env := fmtFakeModEnv(dir, modFile, capFile, modprobeDir, stateFile, systemdDir)
+			env := fmtFakeModEnv(dir, modFile, capFile, modprobeDir, helperFile, blockedLog, stateFile, systemdDir)
 			full := env + "{\n" + script + "\n} 2>&1\necho \"" + mkRC + "$?\"\nexit 0\n"
 			cmd := exec.Command(b)
 			cmd.Stdin = strings.NewReader(full)
@@ -427,31 +435,70 @@ func TestModprobeBlockAndRestore(t *testing.T) {
 			if err != nil {
 				t.Fatalf("rmmod 중 캡처 실패: %v", err)
 			}
-			for _, want := range []string{"alias char-major-195* off", "install nvidia /bin/false", "install nvidia_drm /bin/false", "install nvidia_uvm /bin/false"} {
+			for _, want := range []string{"alias char-major-195* off", "softdep nvidia pre:", "softdep nvidia_uvm pre:", "block nvidia", "block nvidia_drm", "block nvidia_uvm"} {
 				if !strings.Contains(string(during), want) {
 					t.Errorf("언로드 중 %q 누락:\n%s", want, during)
 				}
+			}
+			if _, err := os.Stat(helperFile); err != nil {
+				t.Fatalf("modprobe helper 미생성: %v", err)
 			}
 			for _, cf := range []string{modprobeDir + "/00-gpu_install.conf", modprobeDir + "/zz-gpu_install.conf"} {
 				after, err := os.ReadFile(cf)
 				if err != nil {
 					t.Fatalf("%s 읽기 실패: %v", cf, err)
 				}
-				if !strings.Contains(string(after), "install nvidia_uvm /bin/false") {
-					t.Errorf("%s 에 nvidia_uvm 차단이 없음:\n%s", cf, after)
-				}
-				if strings.Contains(string(after), "install nvidia /bin/false") || strings.Contains(string(after), "install nvidia_drm /bin/false") {
-					t.Errorf("%s 에 .run 설치가 필요한 모듈 차단이 남아 있음:\n%s", cf, after)
+				for _, want := range []string{"alias char-major-195* off", "softdep nvidia pre:", "allow_installer nvidia ", "allow_installer nvidia_drm ", "softdep nvidia_uvm pre:", "block nvidia_uvm"} {
+					if !strings.Contains(string(after), want) {
+						t.Errorf("%s 에 %q 누락:\n%s", cf, want, after)
+					}
 				}
 			}
-			// restoreScript 로 정리하면 차단 파일·상태 파일이 모두 지워지고 rc=0 이어야 한다.
+			// 외부 호출자는 allow_installer 여도 차단되고 blockedLog 에 기록되어야 한다.
+			realMP := dir + "/real_modprobe"
+			realCalls := dir + "/real_calls"
+			if err := os.WriteFile(realMP, []byte("#!/bin/sh\necho \"$*\" >>"+shQuote(realCalls)+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			instBin := dir + "/nvidia-installe"
+			if err := os.WriteFile(instBin, []byte("#!/bin/sh\n\"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			hcmd := exec.Command(b)
+			hcmd.Stdin = strings.NewReader("export GI_REAL_MODPROBE=" + shQuote(realMP) + "\n" +
+				"if /bin/sh " + shQuote(helperFile) + " allow_installer nvidia_drm; then echo EXT_ALLOW; else echo EXT_BLOCK; fi\n" +
+				"if /bin/sh " + shQuote(helperFile) + " block nvidia_uvm; then echo UVM_ALLOW; else echo UVM_BLOCK; fi\n" +
+				"if " + shQuote(instBin) + " /bin/sh " + shQuote(helperFile) + " allow_installer nvidia_drm modeset=1; then echo INST_ALLOW; else echo INST_BLOCK; fi\n")
+			hraw, err := hcmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("helper 테스트 실행 실패: %v\n%s", err, hraw)
+			}
+			hout := string(hraw)
+			for _, want := range []string{"EXT_BLOCK", "UVM_BLOCK", "INST_ALLOW"} {
+				if !strings.Contains(hout, want) {
+					t.Errorf("helper 기대 %q 누락:\n%s", want, hout)
+				}
+			}
+			rcalls, _ := os.ReadFile(realCalls)
+			if strings.TrimSpace(string(rcalls)) != "nvidia_drm modeset=1" {
+				t.Errorf("실제 modprobe 전달 불일치: %q", string(rcalls))
+			}
+			// installer 통과 후에는 nvidia/drm 차단은 풀리고 nvidia_uvm 차단만 남아야 한다.
+			afterInst, _ := os.ReadFile(modprobeDir + "/00-gpu_install.conf")
+			if strings.Contains(string(afterInst), "allow_installer nvidia_drm") || !strings.Contains(string(afterInst), "blacklist nvidia_uvm") {
+				t.Errorf("installer 통과 후 conf 상태 이상:\n%s", afterInst)
+			}
+			// restoreScript 로 정리하면 차단 로그를 출력하고 차단·helper·로그·상태 파일을 모두 지워야 한다.
 			rcmd := exec.Command(b)
 			rcmd.Stdin = strings.NewReader(env + "{\n" + restoreScript + "\n} 2>&1\necho \"" + mkRC + "$?\"\nexit 0\n")
 			rraw, err := rcmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(rraw), mkRC+"0") {
 				t.Fatalf("restore 실패: %v\n%s", err, rraw)
 			}
-			for _, p := range []string{modprobeDir + "/00-gpu_install.conf", modprobeDir + "/zz-gpu_install.conf", stateFile} {
+			if !strings.Contains(string(rraw), "설치 중 차단한 외부 모듈 로드 시도") || !strings.Contains(string(rraw), "nvidia_drm") {
+				t.Errorf("restore 차단 로그 출력 누락:\n%s", rraw)
+			}
+			for _, p := range []string{modprobeDir + "/00-gpu_install.conf", modprobeDir + "/zz-gpu_install.conf", helperFile, blockedLog, stateFile} {
 				if _, err := os.Stat(p); !os.IsNotExist(err) {
 					t.Errorf("restore 후 %s 가 남아 있음", p)
 				}
@@ -460,8 +507,10 @@ func TestModprobeBlockAndRestore(t *testing.T) {
 	}
 }
 
-func fmtFakeModEnv(dir, modFile, capFile, modprobeDir, stateFile, systemdDir string) string {
+func fmtFakeModEnv(dir, modFile, capFile, modprobeDir, helperFile, blockedLog, stateFile, systemdDir string) string {
 	return "export GI_MODPROBED=" + shQuote(modprobeDir) +
+		"\nexport GI_MODPROBE_HELPER=" + shQuote(helperFile) +
+		"\nexport GI_BLOCKED_LOG=" + shQuote(blockedLog) +
 		"\nexport GI_STOP_STATE=" + shQuote(stateFile) +
 		"\nexport GI_SYSTEMD_RUN=" + shQuote(systemdDir) +
 		"\nMODFILE=" + shQuote(modFile) +

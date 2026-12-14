@@ -197,7 +197,7 @@ for round in $(seq $max_rounds); do
   echo "--- 모듈 언로드 ${round}회차 (경과 $((SECONDS - start))초/최대 ${max_wait}초)"
   stop_daemons
   unload
-  loaded || { block_mods uvm; exit 0; }
+  loaded || { block_mods installer; exit 0; }
   log_busy $round $((SECONDS - start))
   [ $round -ge $max_rounds ] && break
   [ $((SECONDS - start)) -ge $max_wait ] && break

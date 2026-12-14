@@ -42,31 +42,114 @@ const stopStateFile = "/run/gpu_install.stopped"
 // gpuFreeFunc 는 서비스 중지·모듈 언로드·점유 원인 출력에 쓰는 bash 함수 모음이다.
 const gpuFreeFunc = gpuPidsFunc + `state=${GI_STOP_STATE:-` + stopStateFile + `}
 modprobe_dir=${GI_MODPROBED:-/run/modprobe.d}
+modprobe_helper=${GI_MODPROBE_HELPER:-/run/gpu_install.modprobe}
+blocked_log=${GI_BLOCKED_LOG:-/run/gpu_install.blocked}
 systemd_run_dir=${GI_SYSTEMD_RUN:-/run/systemd/system}
 udev_paused=0
 record() {
   [ -d "${state%/*}" ] || return 0
   grep -qxF "$1" $state 2>/dev/null || echo "$1" >>$state
 }
+# modprobe 가 install 규칙을 실행할 때 호출하는 훅(/bin/sh 로 실행해 /run noexec 여도 동작한다).
+# allow_installer 모드일 때만 부모 프로세스에 nvidia-installe* 가 있는 경우에 한해 nvidia/drm/modeset/vgpu_vfio 를 허용한다.
+write_modprobe_helper() {
+  [ -d "${modprobe_helper%/*}" ] || return 0
+  {
+    printf '#!/bin/sh\n'
+    printf 'd=${GI_MODPROBED:-%s}\n' "$modprobe_dir"
+    printf 'log=${GI_BLOCKED_LOG:-%s}\n' "$blocked_log"
+    cat <<'EOH'
+mode=$1
+mod=$2
+shift 2 2>/dev/null || true
+chain() {
+  _p=$$ _i=0 _out=
+  while [ "$_i" -lt 16 ] && [ -n "$_p" ] && [ "$_p" -gt 1 ] 2>/dev/null; do
+    _c=$(tr -d '\0\n' </proc/$_p/comm 2>/dev/null)
+    [ -z "$_c" ] && _c=$(tr '\0' '\n' </proc/$_p/cmdline 2>/dev/null | sed -n '1{s|.*/||;p;q;}')
+    [ -n "$_c" ] && _out=${_out:+$_out<-}$_c"($_p)"
+    _pp=$(sed -n 's/^.*)[[:space:]]*[^[:space:]]*[[:space:]]*\([0-9]*\).*/\1/p' /proc/$_p/stat 2>/dev/null)
+    [ -z "$_pp" ] && _pp=$(tr -d '\0\n' </proc/$_p/ppid 2>/dev/null)
+    _p=$_pp
+    _i=$((_i + 1))
+  done
+  printf '%s' "${_out:-pid=$$}"
+}
+from_installer() {
+  _p=$$ _i=0
+  while [ "$_i" -lt 24 ] && [ -n "$_p" ] && [ "$_p" -gt 1 ] 2>/dev/null; do
+    if [ -r "/proc/$_p/comm" ]; then
+      _c=$(tr -d '\0\n' </proc/$_p/comm 2>/dev/null)
+      case "$_c" in nvidia-installe*) return 0 ;; esac
+    elif [ -r "/proc/$_p/cmdline" ]; then
+      case "$(tr '\0' ' ' </proc/$_p/cmdline 2>/dev/null)" in *nvidia-installe*) return 0 ;; esac
+    fi
+    _pp=$(sed -n 's/^.*)[[:space:]]*[^[:space:]]*[[:space:]]*\([0-9]*\).*/\1/p' /proc/$_p/stat 2>/dev/null)
+    [ -z "$_pp" ] && _pp=$(tr -d '\0\n' </proc/$_p/ppid 2>/dev/null)
+    _p=$_pp
+    _i=$((_i + 1))
+  done
+  return 1
+}
+if [ "$mode" = allow_installer ] && from_installer; then
+  for _f in "$d/00-gpu_install.conf" "$d/zz-gpu_install.conf"; do
+    [ -f "$_f" ] || continue
+    grep -q '^blacklist nvidia_uvm$' "$_f" 2>/dev/null || continue
+    {
+      for _m in nvidia_uvm nvidia_peermem nv_peer_mem nvidia_fs gdrdrv; do
+        printf "softdep %s pre:\nblacklist %s\ninstall %s /bin/sh '%s' block %s\n" "$_m" "$_m" "$_m" "$0" "$_m"
+      done
+    } >"$_f"
+  done
+  if [ -n "${GI_REAL_MODPROBE:-}" ]; then
+    exec "$GI_REAL_MODPROBE" "$mod" "$@"
+  fi
+  for _b in /usr/sbin/modprobe /sbin/modprobe /usr/bin/modprobe /bin/modprobe; do
+    [ -x "$_b" ] && exec "$_b" "$mod" "$@"
+  done
+  exit 1
+fi
+[ -d "${log%/*}" ] && printf '%s %s\n' "$mod" "$(chain)" >>"$log" 2>/dev/null
+exit 1
+EOH
+  } >"$modprobe_helper"
+  chmod 755 "$modprobe_helper" 2>/dev/null || true
+}
 # 언로드·설치 동안 외부 모니터링(nvidia-smi·cuInit·nvidia-modprobe -u)·udev 규칙이 모듈을 다시 올리지 못하게 막는다.
-# all: 언로드 중에는 nvidia 전체와 char-major-195 자동 로드까지 차단.
-# uvm: 언로드 직후 .run 설치 중에는 nvidia-installer 가 마지막에 modprobe nvidia-drm 을 하므로
-#      nvidia·modeset·drm·vgpu_vfio 는 풀고, 설치기가 modprobe 하지 않는 nvidia_uvm·peermem 등만 계속 막는다.
+# RHEL8/kmod-25 는 nvidia.ko 의 내장 MODULE_SOFTDEP(pre:) 때문에 softdep <m> pre: 를 먼저 비워야 install 규칙이 무시되지 않는다.
+# all: 언로드 중에는 nvidia 전체와 char-major-195 자동 로드를 모두 차단한다.
+# installer: 언로드 직후 .run 설치 중에도 외부 프로세스의 modprobe nvidia/char-major-195 를 계속 막고,
+#            nvidia-installer 가 마지막에 호출하는 modprobe nvidia-drm 만 helper 로 통과시킨다.
 block_mods() {
-  local f m
+  local f m act
   [ -d "${modprobe_dir%/*}" ] || return 0
   mkdir -p "$modprobe_dir" || return 0
+  write_modprobe_helper
   record "modprobe gpu_install"
+  act=block
+  [ "$1" = installer ] && act=allow_installer
   for f in "$modprobe_dir/00-gpu_install.conf" "$modprobe_dir/zz-gpu_install.conf"; do
     {
-      if [ "$1" = all ]; then
-        echo "alias char-major-195* off"
-        for m in nvidia nvidia_drm nvidia_modeset nvidia_vgpu_vfio; do
-          printf 'blacklist %s\ninstall %s /bin/false\n' "$m" "$m"
-        done
-      fi
+      echo "alias char-major-195* off"
+      for m in nvidia nvidia_drm nvidia_modeset nvidia_vgpu_vfio; do
+        printf 'softdep %s pre:\nblacklist %s\n' "$m" "$m"
+        if [ -d "${modprobe_helper%/*}" ]; then
+          if [ "$act" = allow_installer ]; then
+            printf "install %s /bin/sh '%s' allow_installer %s \$CMDLINE_OPTS\n" "$m" "$modprobe_helper" "$m"
+          else
+            printf "install %s /bin/sh '%s' block %s\n" "$m" "$modprobe_helper" "$m"
+          fi
+        else
+          printf 'install %s /bin/false\n' "$m"
+        fi
+      done
       for m in nvidia_uvm nvidia_peermem nv_peer_mem nvidia_fs gdrdrv; do
-        printf 'blacklist %s\ninstall %s /bin/false\n' "$m" "$m"
+        printf 'softdep %s pre:\nblacklist %s\n' "$m" "$m"
+        if [ -d "${modprobe_helper%/*}" ]; then
+          printf "install %s /bin/sh '%s' block %s\n" "$m" "$modprobe_helper" "$m"
+        else
+          printf 'install %s /bin/false\n' "$m"
+        fi
       done
     } >"$f"
   done
@@ -152,6 +235,7 @@ unload() {
   fi
   udev_pause
   [ -d /run ] && rm -f /dev/nvidia-uvm /dev/nvidia-uvm-tools 2>/dev/null
+  [ -n "${before_rmmod:-}" ] && "$before_rmmod"
   rm_mods
   if loaded; then
     timeout -k 5 30 nvidia-smi -pm 0
@@ -161,12 +245,16 @@ unload() {
     for v2 in $(seq 15); do
       stop_daemons
       [ -d /run ] && rm -f /dev/nvidia-uvm /dev/nvidia-uvm-tools 2>/dev/null
+      [ -n "${before_rmmod:-}" ] && "$before_rmmod"
       rm_mods
       loaded || break
       [ "${kill_respawn:-0}" = 1 ] && [ -n "$(gpu_pids all)" ] && break
       [ $((SECONDS - u_start)) -ge 30 ] && break
       sleep 2
     done
+  fi
+  if [ -d /run ] && ! loaded; then
+    rm -f /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia[0-9]* 2>/dev/null
   fi
   udev_resume
   for v in $b; do echo 1 >"$v/bind"; done 2>/dev/null
@@ -189,7 +277,7 @@ log_busy() {
 }
 # 화면에 보여 줄 점유 원인(GI_WHY= 줄)
 why() {
-  local p s
+  local p s b
   for p in $(gpu_pids all); do
     s=$(ps -o pid=,user:32=,stat=,comm= -p "$p" | tr -s ' ' | sed 's/^ //')
     [ -n "$s" ] || continue
@@ -208,6 +296,10 @@ why() {
     else
       echo "GI_WHY=GPU 를 연 프로세스는 없으나 설치 중 외부 모니터링·데몬이 NVIDIA 모듈을 다시 로드했습니다"
     fi
+  fi
+  if [ -s "$blocked_log" ]; then
+    b=$(awk '!seen[$0]++ {print; if (++n == 3) exit}' "$blocked_log" 2>/dev/null | paste -sd '; ' -)
+    [ -n "$b" ] && echo "GI_WHY=설치 중 차단한 외부 모듈 로드: $b"
   fi
 }
 `
@@ -293,6 +385,24 @@ wait_gone() {
   done
   return 1
 }
+# rm_mods 직전 /dev/nvidia* 를 연 짧은 외부 프로브(nvidia-smi 등)를 즉시 끊어 refcnt>0 상태를 없앤다.
+kill_holders_now() {
+  local l p c killed=
+  for l in $(timeout 15 find /proc/[0-9]*/fd /proc/[0-9]*/map_files -lname '*/dev/nvidia*' 2>/dev/null); do
+    p=${l#/proc/}; p=${p%%/*}
+    [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || continue
+    [ "$p" = "$$" ] && continue
+    c=$(tr -d '\0\n' </proc/$p/comm 2>/dev/null)
+    case "$c" in ''|systemd|systemd-*|sshd|sshd-*|dbus-*) continue ;; esac
+    case " $killed " in *" $p "*) continue ;; esac
+    killed="$killed $p"
+  done
+  [ -n "$killed" ] || return 0
+  for p in $killed; do kill -TERM "$p" 2>/dev/null || true; done
+  sleep 0.2
+  for p in $killed; do kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true; done
+  wait_gone $killed || true
+}
 `
 
 // gpuKillScript 는 실행하는 시점에 GPU 를 쓰는 프로세스를 다시 찾아 TERM, 10초 뒤에도 남으면 KILL 하고
@@ -305,6 +415,7 @@ func gpuKillScript(again int) string {
 trap 'udev_resume' EXIT
 trap 'udev_resume; exit 130' INT TERM HUP PIPE
 block_mods all
+before_rmmod=kill_holders_now
 kill_respawn=1
 start=$SECONDS
 max_wait=300
@@ -340,7 +451,7 @@ for round in $(seq $max_rounds); do
     [ -n "$killed" ] && { wait_gone $killed || echo "--- 60초 안에 끝나지 않은 프로세스가 있습니다"; }
   fi
   unload
-  loaded || { block_mods uvm; exit 0; }
+  loaded || { block_mods installer; exit 0; }
   log_busy $round $((SECONDS - start))
   again=1
   [ $round -ge $max_rounds ] && break
@@ -362,9 +473,18 @@ exit 1
 const restoreScript = `(
 state=${GI_STOP_STATE:-` + stopStateFile + `}
 modprobe_dir=${GI_MODPROBED:-/run/modprobe.d}
+modprobe_helper=${GI_MODPROBE_HELPER:-/run/gpu_install.modprobe}
+blocked_log=${GI_BLOCKED_LOG:-/run/gpu_install.blocked}
 systemd_run_dir=${GI_SYSTEMD_RUN:-/run/systemd/system}
 command -v udevadm >/dev/null 2>&1 && udevadm control --start-exec-queue --timeout=0 2>/dev/null || true
-rm -f "$modprobe_dir/00-gpu_install.conf" "$modprobe_dir/zz-gpu_install.conf"
+if [ -s "$blocked_log" ]; then
+  echo "--- 설치 중 차단한 외부 모듈 로드 시도"
+  awk '!seen[$0]++ {print "  " $0; if (++n == 10) exit}' "$blocked_log"
+fi
+rm -f "$modprobe_dir/00-gpu_install.conf" "$modprobe_dir/zz-gpu_install.conf" "$modprobe_helper" "$blocked_log"
+if lsmod 2>/dev/null | grep -q '^nvidia ' && [ ! -e /dev/nvidiactl ]; then
+  command -v nvidia-modprobe >/dev/null 2>&1 && nvidia-modprobe >/dev/null 2>&1 || true
+fi
 if lsmod 2>/dev/null | grep -q '^nvidia_uvm ' && [ ! -e /dev/nvidia-uvm ]; then
   command -v nvidia-modprobe >/dev/null 2>&1 && nvidia-modprobe -u >/dev/null 2>&1 || true
 fi

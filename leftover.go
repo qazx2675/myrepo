@@ -16,7 +16,7 @@ const installingFail = "installer still running(retry later)"
 
 // interruptedScript 는 현황 수집에서 설치가 실행 중인지, 이전 실행이 남긴 것이 있는지 본다.
 const interruptedScript = `ps -eo args= 2>/dev/null | grep -qE 'NVIDIA-Linux-x86_64-[0-9.]+\.run -s|^[^ ]*nvidia-installer( |$)' && echo GI_INSTALLING=1
-{ [ -s ` + stopStateFile + ` ] || [ -f ` + repoOrig + ` ] || [ -f /run/modprobe.d/zz-gpu_install.conf ]; } && echo GI_LEFTOVER=1
+{ [ -s ` + stopStateFile + ` ] || [ -f ` + repoOrig + ` ] || [ -f /run/modprobe.d/zz-gpu_install.conf ] || [ -f /run/gpu_install.modprobe ]; } && echo GI_LEFTOVER=1
 `
 
 // leftoverScript 는 rhel.repo 를 원래대로 되돌리고(yum·dnf 가 돌고 있으면 두고) 멈춘 서비스를 다시 켠다.
