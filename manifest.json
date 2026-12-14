@@ -30,25 +30,12 @@
     "128": "icons/icon128.png"
   },
   "options_page": "options.html",
-  "content_scripts": [
-    {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content/floating-tab.js"],
-      "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["chat.html", "chat.css", "chat.js", "lib/*", "icons/*"],
-      "matches": ["<all_urls>"]
-    }
-  ],
   "commands": {
     "toggle-chat": {
       "suggested_key": {
         "default": "Ctrl+Space"
       },
-      "description": "GSearch 채팅창 소환/숨김",
+      "description": "GSearch 창 열기 / 최소화·복원",
       "global": true
     }
   }

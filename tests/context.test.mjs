@@ -5,6 +5,7 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_MAX_URL_BYTES,
   stripMaskTokensForSearch,
+  sanitizeSearchOperators,
   summarizeAnswer,
   buildSearchQuery,
   buildGoogleSearchUrl,
@@ -179,6 +180,98 @@ describe("context.js", () => {
     const url = buildGoogleSearchUrl(built.query);
     assert.ok(!url.includes("%2A"));
     assert.ok(!url.includes("*"));
+  });
+
+  it("sanitizes pipe and shell operators and line breaks for Google Search URLs", () => {
+    const q =
+      "rpm -qa|grep container 헀을때 도커와 관련된 패키지 때문에 레드햇에서 um update 의존성으로 업데이트를 못하는 상태이다.";
+    assert.equal(
+      sanitizeSearchOperators("cmd1|cmd2 || cmd3 && cmd4; `id` $(uname) <in >out\nline2"),
+      "cmd1 cmd2 cmd3 cmd4 id uname) in out line2"
+    );
+
+    const built = buildSearchQuery({
+      pinnedContexts: [],
+      turns: [],
+      currentQuestion: q,
+    });
+
+    assert.ok(!built.query.includes("|"));
+    assert.ok(!built.query.includes("[현재 질문]"));
+    assert.ok(built.query.includes("rpm -qa grep container"));
+
+    const url = buildGoogleSearchUrl(built.query + "\n추가 줄; `cat` && <tag>");
+    assert.ok(!url.includes("%7C"));
+    assert.ok(!url.includes("%3B"));
+    assert.ok(!url.includes("%60"));
+    assert.ok(!url.includes("%3C"));
+    assert.ok(!url.includes("%3E"));
+    assert.ok(!url.includes("%26%26"));
+    assert.ok(!url.includes("%24%28"));
+    assert.ok(!url.includes("%0A"));
+    assert.ok(!url.includes("%0D"));
+  });
+
+  it("excludes failed (error/loading) turns from conversation context so follow-up queries succeed without /clear", () => {
+    const turns = [
+      {
+        id: "t-err",
+        questionMasked: "rpm -qa|grep container 실패 질문",
+        activeVersionIndex: 0,
+        versions: [
+          {
+            id: "v1",
+            status: "error",
+            answerMarkdown: "",
+            error: "차단됨",
+          },
+        ],
+      },
+      {
+        id: "t-load",
+        questionMasked: "로딩 중인 질문",
+        activeVersionIndex: 0,
+        versions: [
+          {
+            id: "v2",
+            status: "loading",
+            answerMarkdown: "",
+          },
+        ],
+      },
+      {
+        id: "t-ok",
+        questionMasked: "RHEL8 yum 캐시 정리 방법은?",
+        activeVersionIndex: 0,
+        versions: [
+          {
+            id: "v3",
+            status: "done",
+            answerMarkdown: "`yum clean all` 명령어를 실행합니다.",
+          },
+        ],
+      },
+    ];
+
+    const built = buildSearchQuery({
+      pinnedContexts: [],
+      turns,
+      currentQuestion: "dnf도 동일하나요?",
+    });
+
+    assert.equal(built.includedTurnCount, 1);
+    assert.ok(!built.query.includes("실패 질문"));
+    assert.ok(!built.query.includes("로딩 중인 질문"));
+    assert.ok(built.query.includes("RHEL8 yum 캐시 정리 방법은?"));
+    assert.ok(built.query.includes("dnf도 동일하나요?"));
+
+    const onlyErrors = buildSearchQuery({
+      pinnedContexts: [],
+      turns: [turns[0]],
+      currentQuestion: "새로운 정상 질문",
+    });
+    assert.equal(onlyErrors.includedTurnCount, 0);
+    assert.equal(onlyErrors.query, "새로운 정상 질문");
   });
 });
 

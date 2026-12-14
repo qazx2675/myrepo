@@ -59,31 +59,6 @@ button:disabled {
   justify-content: flex-end;
 }
 
-.app-root.is-minitab .app-shell {
-  display: none;
-}
-
-.mini-tab-tiny {
-  width: 18px;
-  height: 20px;
-  min-width: 18px;
-  min-height: 20px;
-  padding: 0;
-  background: #fde047;
-  border: 1.5px solid #eab308;
-  border-radius: 3px 0 0 3px;
-  box-shadow: -1px 1px 4px rgba(0, 0, 0, 0.28);
-  display: block;
-}
-
-.mini-tab-tiny:hover {
-  background: #facc15;
-}
-
-.mini-tab-tiny[hidden] {
-  display: none;
-}
-
 /* Sidebar (220px, pure white #ffffff) */
 .sidebar {
   width: 220px;
