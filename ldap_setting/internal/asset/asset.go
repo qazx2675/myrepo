@@ -21,6 +21,7 @@ const (
 	FromBM       = "bm"        // ev01~ev03 을 뗀 물리 서버 이름으로 찾음
 	FromDefault  = "default"   // 못 찾아 기본 사이트(default_site)를 적용함
 	FromSiteFile = "site_file" // -site-file 로 이번 실행에만 지정함
+	FromUndef    = "undef"     // 자산현황의 사이트가 인프라에 정의되어 있지 않아(예: SDS) 기본 사이트를 적용함
 )
 
 // Entry 는 자산현황 한 줄입니다.
@@ -28,7 +29,10 @@ type Entry struct {
 	Host   string
 	Site   string
 	Line   int
-	Source string // FromAsset, FromBM, FromDefault, FromSiteFile. 사이트가 없는 항목은 빈 문자열
+	Source string // FromAsset, FromBM, FromDefault, FromSiteFile, FromUndef. 사이트가 없는 항목은 빈 문자열
+
+	// AssetSite 는 FromUndef 일 때 자산현황에 적혀 있던 원래 사이트입니다.
+	AssetSite string
 
 	// IP 는 -host-file 의 두 번째 열로 받은 새 IP 입니다. 없으면 빈 문자열입니다.
 	IP string

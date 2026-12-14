@@ -205,7 +205,7 @@ func runCheck(o opts, cfg *config.Config, in config.Infra, nodes []*node, sites 
 func printCheck(results []checkResult, in config.Infra, cccNum, applPath string, mount render.MountMode, appliedNoRestart bool) bool {
 	count := map[string]int{}
 	byReason := map[string]int{}
-	byDefault := 0
+	byDefault, byUndef := 0, 0
 	restartPending := mount == render.MountSoft || mount == render.MountHold || (mount == render.MountSkip && appliedNoRestart)
 	for _, c := range results {
 		count["files"+c.files]++
@@ -216,6 +216,9 @@ func printCheck(results []checkResult, in config.Infra, cccNum, applPath string,
 		}
 		if c.node.Source == asset.FromDefault {
 			byDefault++
+		}
+		if c.node.Source == asset.FromUndef {
+			byUndef++
 		}
 		fmt.Println(c.filesLine(in, cccNum, applPath))
 		for _, w := range c.why {
@@ -251,6 +254,9 @@ func printCheck(results []checkResult, in config.Infra, cccNum, applPath string,
 		count["finalOK"], count["finalWARN"], count["finalHOLD"], count["finalFAIL"])
 	if byDefault > 0 {
 		fmt.Println(yellow(fmt.Sprintf("assets.txt 에 없어 기본 사이트를 적용한 노드 %d대: 사이트가 맞는지 확인하십시오.", byDefault)))
+	}
+	if byUndef > 0 {
+		fmt.Println(yellow(fmt.Sprintf("assets.txt 의 사이트가 인프라에 없어 기본 사이트를 적용한 노드 %d대: 사이트가 맞는지 확인하십시오.", byUndef)))
 	}
 	if restartPending {
 		fmt.Println(yellow("서비스에 아직 반영되지 않음: 재시작하지 않은 상태입니다."))
@@ -310,6 +316,8 @@ func (c checkResult) filesLine(in config.Infra, cccNum, applPath string) string 
 		s += "  assets.txt 에 없음 → 기본 사이트 " + n.Site + " 적용"
 	} else if n.Source == asset.FromSiteFile {
 		s += "  이번에 고른 사이트 " + n.Site + " 적용"
+	} else if n.Source == asset.FromUndef {
+		s += "  자산현황 사이트 " + n.AssetSite + " 는 인프라에 없음 → 기본 사이트 " + n.Site + " 적용"
 	}
 	if c.files != stOK {
 		what := "다른 파일: " + strings.Join(c.diff, ", ")
@@ -319,7 +327,7 @@ func (c checkResult) filesLine(in config.Infra, cccNum, applPath string) string 
 		return red(fmt.Sprintf("%-16s FAIL  %s  (%s)", n.Host, what, s))
 	}
 	s = fmt.Sprintf("%-16s OK    %s", n.Host, s)
-	if n.Source == asset.FromDefault || n.Source == asset.FromSiteFile {
+	if n.Source == asset.FromDefault || n.Source == asset.FromSiteFile || n.Source == asset.FromUndef {
 		return yellow(s)
 	}
 	return s
