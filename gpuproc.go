@@ -75,7 +75,7 @@ stop_daemons() {
   while [ $n -lt 5 ] && pgrep -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage' >/dev/null; do sleep 1; n=$((n+1)); done
   pkill -KILL -x 'nv-hostengine|nvidia-persiste|nv-fabricmanage'
 }
-loaded() { lsmod | grep -q '^nvidia '; }
+loaded() { lsmod | grep -qE '^nvidia(_(uvm|modeset|drm|peermem|vgpu_vfio|fs))?[[:space:]]'; }
 # 이 모듈을 쓰는 모듈부터 내린다.
 rm_mod() {
   local h
@@ -83,14 +83,15 @@ rm_mod() {
   rmmod "$1"
 }
 rm_mods() {
-  local m
+  local m mods
+  mods=$'\n'$(lsmod)
   for m in nvidia_peermem nv_peer_mem nvidia_fs gdrdrv nvidia_vgpu_vfio nvidia_drm nvidia_modeset nvidia_uvm nvidia nouveau; do
-    if lsmod | grep -q "^$m "; then rm_mod "$m"; fi
+    case "$mods" in *$'\n'"$m "*) rm_mod "$m" ;; esac
   done
 }
 # 콘솔 화면이 nvidia-drm 을 쓰면 프로세스가 없어도 모듈이 안 내려가므로 잠시 떼었다가 다시 붙인다.
 unload() {
-  local v v2 b=
+  local v v2 b= u_start
   if grep -qi nvidia /proc/fb 2>/dev/null; then
     for v in /sys/class/vtconsole/vtcon*; do
       if grep -qi frame "$v/name" && [ "$(cat "$v/bind")" = 1 ]; then echo 0 >"$v/bind"; b="$b $v"; fi
@@ -100,15 +101,33 @@ unload() {
   if loaded; then
     timeout -k 5 30 nvidia-smi -pm 0
     # 프로세스가 끝난 직후에는 nvidia_uvm 의 사용 수가 늦게 줄고(큰 GPU 메모리 정리) 데몬이 다시 붙기도 해서
-    # 간격을 두고 최대 60초 동안 다시 내린다.
-    for v2 in $(seq 30); do
+    # 간격을 두고 최대 30초 동안 다시 내린다.
+    u_start=$SECONDS
+    for v2 in $(seq 15); do
       stop_daemons
       rm_mods
       loaded || break
+      [ $((SECONDS - u_start)) -ge 30 ] && break
       sleep 2
     done
   fi
   for v in $b; do echo 1 >"$v/bind"; done 2>/dev/null
+}
+# 매 반복마다 호스트 로그에 남길 점유 증거(GI_WHY= 는 최종 실패 때만 why() 가 찍는다).
+log_busy() {
+  local h uvm_ref nv_ref uvm_h="" dcgm p c cg any=0
+  uvm_ref=$(cat /sys/module/nvidia_uvm/refcnt 2>/dev/null)
+  for h in /sys/module/nvidia_uvm/holders/*; do [ -e "$h" ] && uvm_h="${uvm_h:+$uvm_h,}${h##*/}"; done
+  nv_ref=$(cat /sys/module/nvidia/refcnt 2>/dev/null)
+  dcgm=$(timeout 10 systemctl is-active nvidia-dcgm 2>/dev/null)
+  echo "--- 점유 증거 (${1}회차, 경과 ${2}초): nvidia_uvm.refcnt=${uvm_ref:--} nvidia_uvm.holders=${uvm_h:-없음} nvidia.refcnt=${nv_ref:--} nvidia-dcgm=${dcgm:-unknown}"
+  for p in $(timeout 60 find /proc/[0-9]*/fd \( -lname '/dev/nvidia-uvm*' -o -lname '/dev/nvidia-caps/*' \) 2>/dev/null | cut -d/ -f3 | sort -un); do
+    any=1
+    c=$(cat "/proc/$p/comm" 2>/dev/null)
+    cg=$(tail -n 1 "/proc/$p/cgroup" 2>/dev/null)
+    echo "  uvm/caps pid=$p comm=${c:-?} cgroup=${cg:-?}"
+  done
+  if [ $any = 0 ]; then echo "  uvm/caps fd: 없음"; fi
 }
 # 화면에 보여 줄 점유 원인(GI_WHY= 줄)
 why() {
@@ -119,11 +138,11 @@ why() {
     echo "GI_WHY=프로세스 $s $(tail -n 1 "/proc/$p/cgroup" 2>/dev/null | cut -d: -f3-)"
     case "$(ps -o stat= -p "$p")" in D*) echo "GI_WHY=PID $p 는 D 상태라 kill 로 끝낼 수 없습니다. 재부팅이 필요합니다" ;; esac
   done
-  lsmod | awk '$1 ~ /^(nvidia|nv_peer_mem|gdrdrv)/ && $3 > 0 {print "GI_WHY=모듈 " $1 " 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
-  # nvidia_uvm 은 CUDA 프로세스가 /dev/nvidia-uvm 을 열면 잡힌다. 위 목록에서 빼는 프로세스(systemd·sshd 등)도 모두 찍는다.
-  for p in $(timeout 60 find /proc/[0-9]*/fd -lname '/dev/nvidia-uvm*' 2>/dev/null | cut -d/ -f3 | sort -un); do
+  lsmod | awk '$1 ~ /^(nvidia($|_)|nv_peer_mem|gdrdrv)/ && $3 > 0 {print "GI_WHY=모듈 " $1 " 사용 수 " $3 ", 사용 모듈: " ($4 ? $4 : "없음")}'
+  # nvidia_uvm·nvidia-caps 는 CUDA 프로세스가 열면 잡힌다. 위 목록에서 빼는 프로세스(systemd·sshd 등)도 모두 찍는다.
+  for p in $(timeout 60 find /proc/[0-9]*/fd \( -lname '/dev/nvidia-uvm*' -o -lname '/dev/nvidia-caps/*' \) 2>/dev/null | cut -d/ -f3 | sort -un); do
     s=$(ps -o pid=,user:32=,stat=,comm= -p "$p" | tr -s ' ' | sed 's/^ //')
-    [ -n "$s" ] && echo "GI_WHY=nvidia-uvm 사용 프로세스 $s"
+    [ -n "$s" ] && echo "GI_WHY=nvidia-uvm/caps 사용 프로세스 $s $(tail -n 1 "/proc/$p/cgroup" 2>/dev/null)"
   done
   if loaded && [ -z "$(gpu_pids all)" ] && [ -z "$(timeout 60 find /proc/[0-9]*/fd -lname '/dev/nvidia*' 2>/dev/null)" ]; then
     echo "GI_WHY=GPU 를 연 프로세스가 없는데 모듈이 내려가지 않습니다. 재부팅한 뒤 다시 실행하세요"
@@ -211,13 +230,18 @@ wait_gone() {
 `
 
 // gpuKillScript 는 실행하는 시점에 GPU 를 쓰는 프로세스를 다시 찾아 TERM, 10초 뒤에도 남으면 KILL 하고
-// 다시 살아나기 전에 바로 모듈을 내린다(최대 3회). 현황 때의 PID 는 다른 프로세스가 다시 쓸 수 있어 쓰지 않는다.
+// 다시 살아나기 전에 바로 모듈을 내린다. 현황 때의 PID 는 다른 프로세스가 다시 쓸 수 있어 쓰지 않는다.
 // stop_daemons 가 멈추지 못한 nv-hostengine 등(컨테이너·스크립트로 띄운 것)도 여기서 되살리는 쪽까지 멈추고 종료한다.
-// again=1 은 설치가 한 번 실패한 뒤라 프로세스가 다시 살아난 것으로 본다. 모듈을 못 내렸고 프로세스가 남으면 1 이다.
+// 모듈이 남아 있으면 매 반복 점유 증거를 로그에 남기고 30초 간격으로 최대 약 5분 동안 다시 비운다.
+// again=1 은 설치가 한 번 실패한 뒤라 프로세스가 다시 살아난 것으로 본다. 끝까지 모듈이 남아 있으면 GI_WHY= 를 찍고 1 이다.
 func gpuKillScript(again int) string {
 	return "(\n" + gpuFreeFunc + gpuKillFunc + fmt.Sprintf("again=%d\n", again) + `
-for round in 1 2 3; do
-  echo "--- GPU 비우기 $round/3"
+start=$SECONDS
+max_wait=300
+wait_step=30
+max_rounds=10
+for round in $(seq $max_rounds); do
+  echo "--- GPU 비우기 ${round}회차 (경과 $((SECONDS - start))초/최대 ${max_wait}초)"
   stop_daemons
   pids=$(gpu_pids all)
   if [ -n "$pids" ]; then
@@ -247,10 +271,15 @@ for round in 1 2 3; do
   fi
   unload
   loaded || exit 0
+  log_busy $round $((SECONDS - start))
   again=1
+  [ $round -ge $max_rounds ] && break
+  [ $((SECONDS - start)) -ge $max_wait ] && break
+  echo "--- 모듈이 남아 ${wait_step}초 뒤 다시 시도합니다"
+  sleep $wait_step
 done
 why
-[ -z "$(gpu_pids all)" ]
+exit 1
 )`
 }
 
@@ -373,14 +402,14 @@ func installInOrder(in *bufio.Reader, out io.Writer, ts []*Target, parallel int,
 	RunParallel(busy, parallel, install)
 }
 
-// killJobs 는 GPU 를 쓰는 프로세스를 종료하고 모듈을 내린다. 프로세스가 남으면 t.Fail 을 채우고
+// killJobs 는 GPU 를 쓰는 프로세스를 종료하고 모듈을 내린다. 모듈이나 프로세스가 남으면 t.Fail 을 채우고
 // rc!=0 을 돌려준다(설치하지 않는다). rc<0 이면 원격 스크립트가 아직 돌고 있을 수 있다.
 func killJobs(cfg *Config, t *Target, l *hostLog, again int) int {
 	l.say("GPU 사용 프로세스 강제 종료·모듈 언로드 중")
 	out, rc := l.run(cfg, "GPU 사용 프로세스 강제 종료·모듈 언로드", gpuKillScript(again), killTimeout)
 	if rc != 0 {
 		t.Fail = "gpu process kill failed"
-		l.say("fail: GPU 사용 프로세스를 모두 종료하지 못했습니다(rc=%d)", rc)
+		l.say("fail: GPU 사용 프로세스 종료 또는 모듈 언로드에 실패했습니다(rc=%d)", rc)
 		l.sayWhy(out)
 	}
 	return rc

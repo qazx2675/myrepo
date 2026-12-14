@@ -21,7 +21,7 @@ const remoteTmp = "/tmp/gpu_install"
 const (
 	shortTimeout   = 5 * time.Minute
 	installTimeout = 40 * time.Minute
-	killTimeout    = 15 * time.Minute
+	killTimeout    = 20 * time.Minute
 )
 
 // installCmd 는 .run 을 원격에서 제한시간(38분)을 걸어 실행하는 명령의 앞부분이다. installTimeout 보다 짧게 잡아
@@ -183,11 +183,45 @@ func precheck(cfg *Config, t *Target, l *hostLog) bool {
 	return true
 }
 
-// unloadScript 는 NVIDIA 서비스·관리 데몬을 멈추고 모듈을 내린다. 사용자 프로세스 종료는 killJobs 에서만 한다.
-// 결과는 다음 설치 시도로 판정하므로 여기서는 실패해도 끝까지 진행한다.
-const unloadScript = gpuFreeFunc + `stop_daemons
-unload
-lsmod | grep -E '^(nvidia|nouveau)' || true`
+// unloadScript 는 NVIDIA 서비스·관리 데몬을 멈추고 모듈을 내린다(사용자 프로세스 종료는 killJobs 에서만 한다).
+// 모듈이 남아 있으면 매 반복 점유 증거를 로그에 남기고 30초 간격으로 최대 약 5분 동안 다시 시도한다.
+// 끝까지 모듈이 남아 있으면 GI_WHY= 를 찍고 1 로 끝나 설치를 진행하지 않게 한다.
+const unloadScript = "(\n" + gpuFreeFunc + `start=$SECONDS
+max_wait=300
+wait_step=30
+max_rounds=10
+for round in $(seq $max_rounds); do
+  echo "--- 모듈 언로드 ${round}회차 (경과 $((SECONDS - start))초/최대 ${max_wait}초)"
+  stop_daemons
+  unload
+  loaded || exit 0
+  log_busy $round $((SECONDS - start))
+  [ $round -ge $max_rounds ] && break
+  [ $((SECONDS - start)) -ge $max_wait ] && break
+  echo "--- 모듈이 남아 ${wait_step}초 뒤 다시 시도합니다"
+  sleep $wait_step
+done
+lsmod | grep -E '^(nvidia|nouveau)' || true
+why
+exit 1
+)`
+
+// unloadOnly 는 사용자 프로세스를 건드리지 않고 NVIDIA 서비스 중지·모듈 언로드만 한다.
+// 모듈이 남아 있거나(rc>0) 결과를 받지 못하면(rc<0) t.Fail 을 채우고 설치를 진행하지 않는다.
+func unloadOnly(cfg *Config, t *Target, l *hostLog) int {
+	l.say("DCGM 등 NVIDIA 서비스 중지·모듈 언로드 중")
+	out, rc := l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, killTimeout)
+	switch {
+	case rc < 0:
+		t.Fail = "unload result unknown(no retry)"
+		l.say("fail: 모듈 언로드 결과를 받지 못해 설치하지 않습니다(대상 서버를 확인하세요)")
+	case rc != 0:
+		t.Fail = "nvidia module unload failed"
+		l.say("fail: NVIDIA 모듈을 내리지 못해 설치하지 않습니다(rc=%d)", rc)
+		l.sayWhy(out)
+	}
+	return rc
+}
 
 // diagScript 는 재시도도 실패했을 때 남길 점유 프로세스와 설치 로그 끝부분이다. 원인은 GI_WHY= 줄로도 찍는다.
 const diagScript = gpuFreeFunc + `why
@@ -275,14 +309,9 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 			unknown = rc < 0
 			return false
 		}
-	} else {
-		l.say("DCGM 등 NVIDIA 서비스 중지·모듈 언로드 중")
-		if _, rc := l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, killTimeout); rc < 0 {
-			unknown = true
-			t.Fail = "unload result unknown(no retry)"
-			l.say("fail: 모듈 언로드 결과를 받지 못해 설치하지 않습니다(대상 서버를 확인하세요)")
-			return false
-		}
+	} else if rc := unloadOnly(cfg, t, l); rc != 0 {
+		unknown = rc < 0
+		return false
 	}
 	if t.RemoveRpm {
 		if rc := removeRpm(cfg, t, l); rc != 0 {
@@ -334,10 +363,11 @@ func installDriver(cfg *Config, t *Target, l *hostLog) (ok bool) {
 			}
 			return false
 		}
-	} else if _, rc := l.run(cfg, "서비스 중지·모듈 언로드", unloadScript, killTimeout); rc < 0 {
-		unknown = true
-		t.Fail = "unload result unknown(no retry)"
-		l.say("fail: 모듈 언로드 결과를 받지 못해 재시도하지 않습니다(대상 서버를 확인하세요)")
+	} else if rc := unloadOnly(cfg, t, l); rc != 0 {
+		unknown = rc < 0
+		if !unknown {
+			l.run(cfg, "실패 진단", diagScript, shortTimeout)
+		}
 		return false
 	}
 	if _, rc = l.run(cfg, "드라이버 설치(재시도)", cmd, installTimeout); rc == 0 {
