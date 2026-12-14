@@ -196,6 +196,14 @@ function sanitizeVersion(versionObj) {
   if (typeof v.queryMasked === "string") {
     sanitized.queryMasked = v.queryMasked;
   }
+  if (typeof v.droppedNotice === "string" && v.droppedNotice) {
+    sanitized.droppedNotice = v.droppedNotice;
+  }
+  if (Array.isArray(v.droppedQuestions) && v.droppedQuestions.length > 0) {
+    sanitized.droppedQuestions = v.droppedQuestions
+      .map((q) => (typeof q === "string" ? q.trim() : ""))
+      .filter(Boolean);
+  }
   if (Array.isArray(v.sources)) {
     sanitized.sources = v.sources
       .filter((s) => s && typeof s.url === "string" && s.url)

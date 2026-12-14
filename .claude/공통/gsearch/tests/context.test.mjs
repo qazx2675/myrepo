@@ -107,38 +107,68 @@ describe("context.js", () => {
     assert.equal(result.truncated, false);
   });
 
-  it("buildSearchQuery enforces both maxChars and maxUrlBytes with long Korean text", () => {
-    const longKorean = "한글테스트문장입니다".repeat(120); // 1080 chars -> 9720 encoded bytes
+  it("drops only the oldest turn when exceeding 1,000 chars, proceeds even if still over 1,000, and supports dropOldestCount=2 for retry", () => {
     const turns = [
-      { questionMasked: "과거 주제 1 " + "가나다라마바사".repeat(15), answerMarkdown: "답변 1" },
-      { questionMasked: "과거 주제 2 " + "아자차카타파하".repeat(15), answerMarkdown: "답변 2" },
-      { questionMasked: "최근 질문 1 " + "사내서버점검".repeat(20), answerMarkdown: "최근 답변 1 " + "세부내용".repeat(50) },
-      { questionMasked: "최근 질문 2 " + "보안패치확인".repeat(20), answerMarkdown: "최근 답변 2 " + "패치절차".repeat(50) },
+      { questionMasked: "가장 오래된 첫 질문", answerMarkdown: "답변 1" },
+      { questionMasked: "두 번째 오래된 질문", answerMarkdown: "답변 2" },
+      {
+        questionMasked: "세 번째 질문 " + "가나다라".repeat(30),
+        answerMarkdown: "세 번째 답변 " + "마바사아".repeat(45),
+      },
+      {
+        questionMasked: "네 번째 질문 " + "자차카타".repeat(30),
+        answerMarkdown: "네 번째 답변 " + "파하가나".repeat(45),
+      },
     ];
 
-    const result = buildSearchQuery({
-      pinnedContexts: [{ id: "1", text: "고정환경: 폐쇄망 RHEL6", enabled: true }],
+    // 1) Over 1,000 chars -> drops only 1 oldest turn and proceeds even though still > 1,000
+    const longCurrent = "현재 질문입니다 ".repeat(60);
+    const first = buildSearchQuery({
+      pinnedContexts: [{ id: "1", text: "고정환경: RHEL8", enabled: true }],
       turns,
-      currentQuestion: longKorean,
+      currentQuestion: longCurrent,
     });
 
-    assert.equal(result.truncated, true);
-    assert.ok(result.charCount <= 1000, `charCount ${result.charCount} exceeded 1000`);
-    assert.ok(result.encodedBytes <= 9000, `encodedBytes ${result.encodedBytes} exceeded 9000`);
-    assert.equal(result.query.length, result.charCount);
-    assert.equal(encodeURIComponent(result.query).length, result.encodedBytes);
+    assert.deepEqual(first.droppedQuestions, ["가장 오래된 첫 질문"]);
+    assert.equal(first.includedTurnCount, 3);
+    assert.equal(first.totalValidTurnCount, 4);
+    assert.equal(first.truncated, true);
+    assert.equal(first.exceededLimit, true);
+    assert.ok(first.charCount > 1000);
+    assert.ok(!first.query.includes("가장 오래된 첫 질문"));
+    assert.ok(first.query.includes("두 번째 오래된 질문"));
+    assert.ok(first.query.includes(longCurrent.trim()));
 
-    // Also verify tight URL byte budget triggers even when charCount < maxChars
-    const byteTight = buildSearchQuery({
+    // 2) Retry with dropOldestCount=2 -> drops 2 oldest turns total
+    const retry = buildSearchQuery({
+      pinnedContexts: [{ id: "1", text: "고정환경: RHEL8", enabled: true }],
+      turns,
+      currentQuestion: longCurrent,
+      dropOldestCount: 2,
+    });
+
+    assert.deepEqual(retry.droppedQuestions, ["가장 오래된 첫 질문", "두 번째 오래된 질문"]);
+    assert.equal(retry.includedTurnCount, 2);
+    assert.equal(retry.totalValidTurnCount, 4);
+    assert.equal(retry.truncated, true);
+    assert.ok(!retry.query.includes("가장 오래된 첫 질문"));
+    assert.ok(!retry.query.includes("두 번째 오래된 질문"));
+    assert.ok(retry.query.includes("세 번째 질문"));
+    assert.ok(retry.query.includes("네 번째 질문"));
+
+    // 3) Over 1,000 chars initially, but dropping 1 oldest turn brings it <= 1,000
+    const borderline = buildSearchQuery({
       pinnedContexts: [],
-      turns,
-      currentQuestion: "한글질문".repeat(150),
-      maxChars: 1000,
-      maxUrlBytes: 1800,
+      turns: [
+        { questionMasked: "첫 질문 " + "가".repeat(40), answerMarkdown: "답변" },
+        { questionMasked: "둘째 질문", answerMarkdown: "답변" },
+        { questionMasked: "셋째 질문", answerMarkdown: "답변" },
+      ],
+      currentQuestion: "나".repeat(940),
     });
-    assert.equal(byteTight.truncated, true);
-    assert.ok(byteTight.charCount <= 1000);
-    assert.ok(byteTight.encodedBytes <= 1800);
+    assert.deepEqual(borderline.droppedQuestions, ["첫 질문 " + "가".repeat(40)]);
+    assert.equal(borderline.exceededLimit, false);
+    assert.ok(borderline.charCount <= 1000);
   });
 
   it("buildGoogleSearchUrl uses standard Google Search URL without udm=50", () => {
@@ -349,6 +379,8 @@ describe("storage.js (in-memory Node fallback)", () => {
     addTurnVersion(chat, turnId, {
       id: "v2",
       answerMarkdown: "재실행 두 번째 답변",
+      droppedQuestions: ["오래된 질문 1", "오래된 질문 2"],
+      droppedNotice: '1,000자 초과 검색 실패로 이전 질문 2건 제외 후 재시도됨: "오래된 질문 1", "오래된 질문 2"',
       rawQuestion: "should be stripped",
     });
 
@@ -368,6 +400,8 @@ describe("storage.js (in-memory Node fallback)", () => {
     assert.equal(savedTurn.versions[0].rawAnswer, undefined);
     assert.equal(savedTurn.versions[1].rawQuestion, undefined);
     assert.equal(savedTurn.versions[1].answerMarkdown, "재실행 두 번째 답변");
+    assert.deepEqual(savedTurn.versions[1].droppedQuestions, ["오래된 질문 1", "오래된 질문 2"]);
+    assert.ok(savedTurn.versions[1].droppedNotice.includes("오래된 질문 1"));
 
     const deleted = await deleteChat(chat.id);
     assert.equal(deleted, true);

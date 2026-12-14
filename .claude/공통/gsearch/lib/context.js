@@ -6,7 +6,7 @@ const DEFAULT_TOPIC_SUMMARY_LEN = 80;
 
 /**
  * Slices a string to at most `maxChars` UTF-16 code units without splitting
- * a surrogate pair (which would cause `encodeURIComponent` to throw URIError).
+ * a surrogate pair.
  */
 function safeSlice(str, maxChars) {
   if (maxChars <= 0) return "";
@@ -17,40 +17,6 @@ function safeSlice(str, maxChars) {
     end -= 1;
   }
   return str.slice(0, end);
-}
-
-/**
- * Trims `str` so that BOTH `str.length <= maxChars` and
- * `encodeURIComponent(str).length <= maxUrlBytes`.
- */
-function trimToFit(str, maxChars, maxUrlBytes) {
-  if (maxChars <= 0 || maxUrlBytes <= 0 || !str) return "";
-  let candidate = safeSlice(str, maxChars);
-  if (encodeURIComponent(candidate).length <= maxUrlBytes) {
-    return candidate;
-  }
-
-  // Binary search on code-unit length for the longest valid prefix within maxUrlBytes
-  let lo = 0;
-  let hi = candidate.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const sliced = safeSlice(candidate, mid);
-    if (encodeURIComponent(sliced).length <= maxUrlBytes) {
-      lo = sliced.length;
-      if (lo < mid) {
-        // Surrogate adjustment landed at mid - 1; advance if mid itself couldn't be tested
-        break;
-      }
-    } else {
-      hi = mid - 1;
-    }
-  }
-  let res = safeSlice(candidate, lo);
-  while (res.length > 0 && encodeURIComponent(res).length > maxUrlBytes) {
-    res = safeSlice(res, res.length - 1);
-  }
-  return res;
 }
 
 function stripMarkdownToLine(text, { stripFencedBodies = true } = {}) {
@@ -239,7 +205,14 @@ function assemblePrompt({ pinnedLines, olderTopics, recentTurns, currentQ }) {
 /**
  * Assembles a Google Search prompt combining pinned contexts, conversation
  * history (last 2 turns detailed + older turns as 1-line topics), and the
- * current question while enforcing both character and percent-encoded byte budgets.
+ * current question.
+ *
+ * Overflow policy:
+ * - If `dropOldestCount > 0`, drops that many oldest valid turns up front
+ *   (used on automatic retry after an over-limit search failure).
+ * - Otherwise, if the assembled query exceeds `maxChars` (default 1,000),
+ *   drops only the single oldest valid turn. If it still exceeds `maxChars`,
+ *   proceeds as-is without truncating further.
  */
 export function buildSearchQuery({
   pinnedContexts = [],
@@ -247,169 +220,75 @@ export function buildSearchQuery({
   currentQuestion = "",
   maxChars = DEFAULT_MAX_CHARS,
   maxUrlBytes = DEFAULT_MAX_URL_BYTES,
+  dropOldestCount = 0,
 } = {}) {
   const pinnedLines = normalizePinnedContexts(pinnedContexts);
   const normalizedTurns = Array.isArray(turns)
     ? turns.map(normalizeTurn).filter(Boolean)
     : [];
+  const currentQ = sanitizeSearchOperators(stripMaskTokensForSearch(currentQuestion));
 
-  const olderRaw =
-    normalizedTurns.length > 2
-      ? normalizedTurns.slice(0, normalizedTurns.length - 2)
-      : [];
-  const recentRaw = normalizedTurns.slice(-2);
+  const buildFromTurns = (activeTurns) => {
+    const olderRaw =
+      activeTurns.length > 2 ? activeTurns.slice(0, activeTurns.length - 2) : [];
+    const recentRaw = activeTurns.slice(-2);
 
-  const olderTopics = olderRaw
-    .map((t) => sanitizeSearchOperators(summarizeAnswer(t.q || t.rawA, DEFAULT_TOPIC_SUMMARY_LEN)))
-    .filter(Boolean);
+    const olderTopics = olderRaw
+      .map((t) =>
+        sanitizeSearchOperators(summarizeAnswer(t.q || t.rawA, DEFAULT_TOPIC_SUMMARY_LEN))
+      )
+      .filter(Boolean);
 
-  const recentTurns = recentRaw.map((t) => ({
-    q: t.q,
-    rawA: t.rawA,
-    answerMaxLen: DEFAULT_ANSWER_SUMMARY_LEN,
-  }));
+    const recentTurns = recentRaw.map((t) => ({
+      q: t.q,
+      rawA: t.rawA,
+      answerMaxLen: DEFAULT_ANSWER_SUMMARY_LEN,
+    }));
 
-  let currentQ = sanitizeSearchOperators(stripMaskTokensForSearch(currentQuestion));
+    return {
+      query: assemblePrompt({ pinnedLines, olderTopics, recentTurns, currentQ }),
+      includedTurnCount: olderTopics.length + recentTurns.length,
+    };
+  };
 
-  const fits = (text) =>
-    text.length <= maxChars && encodeURIComponent(text).length <= maxUrlBytes;
+  const keptTurns = [...normalizedTurns];
+  const droppedQuestions = [];
 
-  const currentState = () => ({
-    pinnedLines,
-    olderTopics,
-    recentTurns,
-    currentQ,
-  });
-
-  let truncated = false;
-  let query = assemblePrompt(currentState());
-
-  if (!fits(query)) {
-    truncated = true;
-
-    // 1. Drop older 1-line topics oldest-first
-    while (!fits(query) && olderTopics.length > 0) {
-      olderTopics.shift();
-      query = assemblePrompt(currentState());
-    }
-
-    // 2. Shorten/drop the older of the recent 2 turns
-    if (!fits(query) && recentTurns.length === 2) {
-      for (const len of [100, 40, 0]) {
-        recentTurns[0].answerMaxLen = len;
-        query = assemblePrompt(currentState());
-        if (fits(query)) break;
+  const explicitDrop = Math.max(0, Math.floor(Number(dropOldestCount) || 0));
+  if (explicitDrop > 0) {
+    const toDrop = Math.min(explicitDrop, keptTurns.length);
+    for (let i = 0; i < toDrop; i += 1) {
+      const removed = keptTurns.shift();
+      if (removed) {
+        droppedQuestions.push(removed.q || summarizeAnswer(removed.rawA, DEFAULT_TOPIC_SUMMARY_LEN));
       }
-      if (!fits(query)) {
-        recentTurns.shift();
-        query = assemblePrompt(currentState());
-      }
-    }
-
-    // 3. Trim answer summary length on the remaining recent turn, then drop if needed
-    if (!fits(query) && recentTurns.length > 0) {
-      for (const len of [120, 60, 30, 0]) {
-        recentTurns[0].answerMaxLen = len;
-        query = assemblePrompt(currentState());
-        if (fits(query)) break;
-      }
-      if (!fits(query)) {
-        recentTurns.shift();
-        query = assemblePrompt(currentState());
-      }
-    }
-
-    // 4. Last resort (part 1): trim/drop pinned contexts
-    while (!fits(query) && pinnedLines.length > 0) {
-      const lastIdx = pinnedLines.length - 1;
-      // Try trimming the last pinned line first before dropping it entirely
-      const withoutLast = pinnedLines.slice(0, lastIdx);
-      const baseWithoutLast = assemblePrompt({
-        pinnedLines: withoutLast,
-        olderTopics,
-        recentTurns,
-        currentQ,
-      });
-
-      if (pinnedLines[lastIdx].length > 20 && fits(baseWithoutLast)) {
-        // Shrink the last pinned item until it fits
-        let lo = 0;
-        let hi = pinnedLines[lastIdx].length;
-        let best = "";
-        while (lo <= hi) {
-          const mid = Math.floor((lo + hi) / 2);
-          const candidateText =
-            mid > 3
-              ? safeSlice(pinnedLines[lastIdx], mid - 3).trimEnd() + "..."
-              : "";
-          const testPinned = candidateText
-            ? [...withoutLast, candidateText]
-            : withoutLast;
-          const candidateQuery = assemblePrompt({
-            pinnedLines: testPinned,
-            olderTopics,
-            recentTurns,
-            currentQ,
-          });
-          if (fits(candidateQuery)) {
-            best = candidateText;
-            lo = mid + 1;
-          } else {
-            hi = mid - 1;
-          }
-        }
-        if (best) {
-          pinnedLines[lastIdx] = best;
-        } else {
-          pinnedLines.pop();
-        }
-      } else {
-        pinnedLines.pop();
-      }
-      query = assemblePrompt(currentState());
-    }
-
-    // 5. Last resort (part 2): trim currentQuestion to fit within budget
-    if (!fits(query) && currentQ) {
-      const headerOnly = assemblePrompt({
-        pinnedLines,
-        olderTopics,
-        recentTurns,
-        currentQ: "",
-      });
-      if (fits(headerOnly)) {
-        const prefix = headerOnly ? headerOnly + "\n" : "";
-        let lo = 0;
-        let hi = currentQ.length;
-        let bestQ = "";
-        while (lo <= hi) {
-          const mid = Math.floor((lo + hi) / 2);
-          const sliced = safeSlice(currentQ, mid).trimEnd();
-          const candidate = sliced ? prefix + sliced : headerOnly;
-          if (fits(candidate)) {
-            bestQ = sliced;
-            lo = mid + 1;
-          } else {
-            hi = mid - 1;
-          }
-        }
-        currentQ = bestQ;
-        query = assemblePrompt(currentState());
-      }
-    }
-
-    // Absolute safety guard if maxChars/maxUrlBytes is smaller than headers themselves
-    if (!fits(query)) {
-      query = trimToFit(query, maxChars, maxUrlBytes);
     }
   }
+
+  let built = buildFromTurns(keptTurns);
+
+  // If over maxChars on initial build (dropOldestCount === 0), drop only the oldest turn once.
+  // If still over maxChars after dropping 1 turn, proceed as-is.
+  if (explicitDrop === 0 && built.query.length > maxChars && keptTurns.length > 0) {
+    const removed = keptTurns.shift();
+    if (removed) {
+      droppedQuestions.push(removed.q || summarizeAnswer(removed.rawA, DEFAULT_TOPIC_SUMMARY_LEN));
+    }
+    built = buildFromTurns(keptTurns);
+  }
+
+  const query = built.query;
+  const encodedBytes = encodeURIComponent(query).length;
 
   return {
     query,
     charCount: query.length,
-    encodedBytes: encodeURIComponent(query).length,
-    includedTurnCount: olderTopics.length + recentTurns.length,
-    truncated,
+    encodedBytes,
+    includedTurnCount: built.includedTurnCount,
+    totalValidTurnCount: normalizedTurns.length,
+    droppedQuestions,
+    exceededLimit: query.length > maxChars,
+    truncated: droppedQuestions.length > 0,
   };
 }
 
