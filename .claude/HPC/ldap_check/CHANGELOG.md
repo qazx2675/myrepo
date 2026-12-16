@@ -1,5 +1,12 @@
 # CHANGELOG — ldap_check
 
+## 마운트 체크: df 전에 /appl 에 한 번 접근 (autofs 가 아직 마운트하지 않은 경우)
+
+- 증상: /appl 이 실제로는 정상으로 마운트돼 쓰이는데 체크에서 MOUNT FAIL(마운트되지 않음)이 나옴.
+- 원인: /appl 은 auto.master 의 `/- /etc/auto.appl`(direct map) 자리라, 아무도 /appl 안으로 들어가지 않았으면(autofs 재시작 직후, 한동안 쓰지 않아 풀린 뒤) df 에는 autofs 자리(`/etc/auto.appl` 이나 `-`)만 보임. df 는 /appl 자체만 보므로 마운트를 일으키지 않아 5번을 다시 봐도 같았음.
+- 수정: 판정 명령은 그대로 `df -hP /appl` 이고, 그 앞에 `ls -d /appl/.` 로 한 번 들어가 autofs 가 마운트하게 함. 접근과 df 를 한 작업으로 묶어 NFS 가 응답하지 않아도 15초 제한으로 끝남. /appl 에는 읽기 외에 아무것도 하지 않음.
+- 시험: ldap_setting/test_all.sh M-13 (접근 전엔 autofs 자리, 접근 뒤엔 NFS 를 보여 주는 가짜 df). 수정 전 코드는 M-13 에서 FAIL.
+
 ## 마운트 체크: df 재확인을 최대 5번으로 (같은 값으로 다시 적용한 노드 포함)
 
 - 증상: 같은 인프라로 다시 적용(파일은 이미 같은 값, 재시작만 함)한 직후에도 /appl 이 정상으로 접근되는데 MOUNT FAIL(마운트되지 않음)이 나옴.
