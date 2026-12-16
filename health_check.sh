@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # health_check.sh — RHEL/Rocky 크리티컬 로그·OS설치일·사용량 점검 오케스트레이션 스크립트
+
+# 스크립트 전체를 ( ... ) 서브셸로 감싼다. 내용을 실수로 터미널에 붙여넣어도 셸이 괄호가 닫힐 때까지
+# 다 읽은 뒤 서브셸에서만 실행하므로 set -e·exit·exec가 현재 셸을 닫지 않고, 아래 확인으로 아무것도 실행하지 않는다.
+(
+case $- in
+	*i*) printf '# health_check.sh: 터미널에 붙여넣은 내용으로 보여 실행하지 않습니다. ./health_check.sh 로 실행하세요.\n'; exit 0 ;;
+esac
 set -euo pipefail
 
 # ==== [0] 환경 변수 설정 (운영 환경에 맞게 상단 변수를 채워 사용하세요) ====
@@ -21,9 +28,10 @@ else
 	CYAN=""; GREEN=""; YELLOW=""; RED=""; RST=""
 fi
 
-info() { printf '%s[INFO]%s %s\n' "$CYAN" "$RST" "$*"; }
-warn() { printf '%s[WARN]%s %s\n' "$YELLOW" "$RST" "$*"; }
-err()  { printf '%s[ERR]%s %s\n' "$RED" "$RST" "$*" >&2; }
+# 안내 줄은 "# "로 시작해, 화면 출력을 복사해 터미널에 붙여넣어도 주석으로 처리된다.
+info() { printf '# %s[INFO]%s %s\n' "$CYAN" "$RST" "$*"; }
+warn() { printf '# %s[WARN]%s %s\n' "$YELLOW" "$RST" "$*"; }
+err()  { printf '# %s[ERR]%s %s\n' "$RED" "$RST" "$*" >&2; }
 
 usage() {
 	cat <<'EOF'
@@ -151,9 +159,10 @@ if [[ ! -x "$BIN_PATH" ]]; then
 	fi
 fi
 
-# ==== [4] 추가 옵션 설정 (보관 재부팅 전체·전후 1000줄·sar 90% 기본 적용, 대화형은 user 미선택 시에만 호스트 질의) ====
-ROTATED_CNT="1"
-ALL_LOGS=0
+# ==== [4] 추가 옵션 설정 (보관 로그·재부팅 전체·전후 1000줄·sar 90% 기본 적용, 대화형은 user 미선택 시에만 호스트 질의) ====
+# 로테이션 기본값은 전체: 최근 1개만 보면 그 이전 재부팅이 리포트에서 빠진다.
+ROTATED_CNT="all"
+ALL_LOGS=1
 CHECK_DATE=""
 ALL_REBOOTS=1
 REBOOT_DEPTH="1000"
@@ -171,11 +180,10 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
 		[[ -n "$_ans" ]] && HOSTS_FILE="$_ans"
 	fi
 
-	read -r -p "1) 로테이션 로그(messages-*) 검사 개수 (0=현재만, 1=최근1개, all=전체) [1]: " _ans
+	read -r -p "1) 로테이션 로그(messages-*, messages.N) 검사 개수 (0=현재만, 1=최근1개, all=전체) [all]: " _ans
 	case "${_ans,,}" in
-		all) ALL_LOGS=1 ;;
-		"")  ROTATED_CNT="1" ;;
-		*)   ROTATED_CNT="$_ans" ;;
+		all|"") ALL_LOGS=1 ;;
+		*)      ALL_LOGS=0; ROTATED_CNT="$_ans" ;;
 	esac
 
 	read -r -p "2) 특정일 추가 검사 (YYYY-MM-DD, Enter=생략): " _ans
@@ -229,3 +237,4 @@ fi
 
 info "실행: ${BIN_PATH} ${CMD_ARGS[*]}"
 exec "$BIN_PATH" "${CMD_ARGS[@]}"
+)

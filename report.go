@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // ---- 공유 타입 ----
@@ -24,6 +26,11 @@ type RebootWindow struct {
 	EndLine    int
 	MarkerText string
 	Context    []CtxLine
+	Time       time.Time // 묶음 안 첫 마커 시각(대상 호스트 현지 시각)
+	EndTime    time.Time
+	Markers    int
+	Weak       bool   // rsyslogd/syslogd 시작 줄만 있음(서비스 재시작일 수 있음)
+	InLast     string // last 기록 유무: "yes"/"no"/""(대조 안 함)
 }
 
 type DateResult struct {
@@ -73,6 +80,11 @@ type HostReport struct {
 	FilteredCount       int
 	BelowThresholdCount int
 	Reboots             []RebootWindow
+	LastChecked         bool
+	LastBoots           []LastBoot
+	LogSince            time.Time // 검사한 로그 중 가장 오래된 기록 시각
+	RotScanned          int       // 검사한 로테이션 파일 수
+	RotTotal            int       // 보관된 로테이션 파일 수
 	Date                *DateResult
 	Sar                 *SarResult
 	SarErr              error
@@ -96,6 +108,66 @@ var ansiRE = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // stripANSI는 저장용 텍스트에서 ANSI 제어 시퀀스를 제거한다.
 func stripANSI(s string) string {
 	return ansiRE.ReplaceAllString(s, "")
+}
+
+// toolANSI는 이 도구가 직접 쓰는 색상 코드다. pasteSafe는 이것만 남기고 로그 원문에서 온 제어문자는 보이는 표기로 바꾼다.
+var toolANSI = []string{ansiReset, ansiBold, ansiDim, ansiRedBold, ansiGreenBold, ansiYellowBold, ansiCyanBold, ansiMagentaBold}
+
+// pasteSafe는 출력 각 줄을 셸 주석("# ...")으로 만든다. 리포트를 실수로 터미널에 붙여넣어도
+// 로그 원문에 섞인 ; | $( ) ` > 등이 명령으로 실행되지 않는다. 로그에서 온 ESC·CR 등 제어문자는
+// \xNN 표기로 바꿔 화면 조작(클립보드 설정, 줄 덮어쓰기 등)도 막는다.
+func pasteSafe(s string) string {
+	s = strings.ToValidUTF8(s, "?")
+	var b strings.Builder
+	for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
+		l = sanitizeLine(l)
+		if stripANSI(l) == "" {
+			b.WriteString("#" + l + "\n")
+			continue
+		}
+		b.WriteString("# " + l + "\n")
+	}
+	return b.String()
+}
+
+// sanitizeLine은 한 줄에서 화면·셸을 조작할 수 있는 문자를 보이는 표기로 바꾼다(도구 자체 색상 코드는 유지).
+func sanitizeLine(l string) string {
+	var b strings.Builder
+	for i := 0; i < len(l); {
+		if l[i] == 0x1b {
+			kept := false
+			for _, c := range toolANSI {
+				if strings.HasPrefix(l[i:], c) {
+					b.WriteString(c)
+					i += len(c)
+					kept = true
+					break
+				}
+			}
+			if kept {
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(l[i:])
+		i += size
+		switch {
+		case r == '\t':
+			// 탭은 공백으로: 붙여넣을 때 bash 자동완성(가능한 항목 표시 y/n 질문)이 다음 줄 첫 글자 '#'를 먹는 것을 막는다.
+			b.WriteString("    ")
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			fmt.Fprintf(&b, "\\x%02x", r)
+		case (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x2028 || r == 0x2029:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// progressLine은 진행·안내 메시지(stderr)를 셸 주석 한 줄로 만든다.
+func progressLine(format string, a ...any) string {
+	return strings.TrimSuffix(pasteSafe(fmt.Sprintf(format, a...)), "\n")
 }
 
 func colorize(enabled bool, code, text string) string {
@@ -338,7 +410,7 @@ func RenderReport(reports []*HostReport, opt Options) string {
 	b.WriteString(colorize(clr, ansiCyanBold, title) + "\n")
 
 	logRange := "현재 messages"
-	if opt.AllLogs {
+	if opt.AllLogs || opt.Rotated < 0 {
 		logRange = "현재 + 보관 로테이션 전체"
 	} else if opt.Rotated > 0 {
 		logRange = fmt.Sprintf("현재 + 최근 로테이션 %d개", opt.Rotated)
@@ -371,7 +443,7 @@ func RenderReport(reports []*HostReport, opt Options) string {
 
 	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 86)) + "\n")
 
-	var critCnt, okCnt, errCnt, tamperCnt int
+	var critCnt, okCnt, errCnt, tamperCnt, lastMissCnt int
 	for _, r := range reports {
 		if r == nil {
 			continue
@@ -381,6 +453,9 @@ func RenderReport(reports []*HostReport, opt Options) string {
 		} else {
 			if len(r.OSInstall.Warnings) > 0 {
 				tamperCnt++
+			}
+			if lastCount(r.LastBoots, LastMissing) > 0 {
+				lastMissCnt++
 			}
 			if isHostCritical(r) {
 				critCnt++
@@ -398,6 +473,9 @@ func RenderReport(reports []*HostReport, opt Options) string {
 	if tamperCnt > 0 {
 		summaryLine += "  |  " + colorize(clr, ansiYellowBold, fmt.Sprintf("설치파일 수정의심 %d대(경고)", tamperCnt))
 	}
+	if lastMissCnt > 0 {
+		summaryLine += "  |  " + colorize(clr, ansiRedBold, fmt.Sprintf("last엔 있는데 로그에 부팅 흔적 없는 호스트 %d대", lastMissCnt))
+	}
 	b.WriteString(summaryLine + "\n\n")
 
 	b.WriteString(renderSummaryTable(reports, opt, clr))
@@ -411,7 +489,7 @@ func RenderReport(reports []*HostReport, opt Options) string {
 			"※ 안내: 표시된 조치 힌트는 로그 패턴 기반 추정으로 오진/환경 차이가 있을 수 있으므로, 반드시 추가 확인 과정을 거쳐 조치하세요.") + "\n")
 	}
 
-	return b.String()
+	return pasteSafe(b.String())
 }
 
 func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
@@ -463,6 +541,9 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 				hwStr = colorize(clr, ansiMagentaBold, "O")
 			}
 			rbStr = fmt.Sprintf("%d회", len(r.Reboots))
+			if n := lastCount(r.LastBoots, LastMissing); n > 0 {
+				rbStr += colorize(clr, ansiRedBold, fmt.Sprintf("(미탐%d)", n))
+			}
 
 			if !opt.NoSar && r.Sar != nil && r.Sar.Days > 0 {
 				if r.Sar.CPU.Samples > 0 {
@@ -763,40 +844,7 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 	}
 
 	// 재부팅
-	if len(r.Reboots) == 0 {
-		b.WriteString("  재부팅    : 보관 로그 내 흔적 없음\n")
-	} else {
-		fmt.Fprintf(&b, "  재부팅    : %s\n", colorize(clr, ansiMagentaBold, fmt.Sprintf("%d회 확인", len(r.Reboots))))
-		for _, w := range r.Reboots {
-			baseFile := filepath.Base(w.File)
-			if baseFile == "" || baseFile == "." {
-				baseFile = "messages"
-			}
-			lineDisp := fmt.Sprintf("%s:%d", baseFile, w.StartLine)
-			if w.EndLine > w.StartLine {
-				lineDisp = fmt.Sprintf("%s:%d~%d", baseFile, w.StartLine, w.EndLine)
-			}
-			fmt.Fprintf(&b, "    - [%s] %s\n", lineDisp, strings.TrimSpace(w.MarkerText))
-			var probs []CtxLine
-			for _, c := range w.Context {
-				if c.Problem {
-					probs = append(probs, c)
-				}
-			}
-			if len(probs) == 0 {
-				b.WriteString("      전후 로그에 크리티컬 이상 없음\n")
-			} else {
-				fmt.Fprintf(&b, "      전후 %d줄 내 크리티컬 %d건:\n", opt.RebootDepth, len(probs))
-				for i, c := range probs {
-					if i >= 10 {
-						fmt.Fprintf(&b, "        ... 외 %d건\n", len(probs)-10)
-						break
-					}
-					fmt.Fprintf(&b, "        [%d][%s] %s\n", c.Line, c.Tag, strings.TrimSpace(c.Text))
-				}
-			}
-		}
-	}
+	b.WriteString(renderReboots(r, opt, clr))
 
 	// 날짜 지정
 	if r.Date != nil {
@@ -861,6 +909,102 @@ func renderRanges(title string, ranges []SarRange, clr bool) string {
 		} else {
 			fmt.Fprintf(&b, "      %s %s~%s (피크 %.1f%%)\n", rg.Date, rg.Start, rg.End, rg.Peak)
 		}
+	}
+	return b.String()
+}
+
+var lastStatusText = map[string]string{
+	LastMatched:    "로그에서 부팅 확인",
+	LastMissing:    "[!] 검사한 로그 기간 안인데 부팅 마커 없음 (패턴 미탐 또는 로그 유실 의심)",
+	LastNotScanned: "검사 범위 밖 (남은 로테이션을 다 보지 않음 — -all-logs 또는 -rotated -1 로 전체 검사)",
+	LastExpired:    "로그 보관 기간 밖 (logrotate로 이미 삭제된 기간)",
+	LastUnknown:    "판단 불가 (로그 시각 형식 해석 실패)",
+}
+
+func fmtT(t time.Time) string {
+	if t.IsZero() {
+		return "시각 미상"
+	}
+	return t.Format("2006-01-02 15:04:05")
+}
+
+// renderReboots는 로그 재부팅 마커와 last(wtmp) 대조 결과를 그린다.
+func renderReboots(r *HostReport, opt Options, clr bool) string {
+	var b strings.Builder
+	scope := fmt.Sprintf("로테이션 %d/%d 검사", r.RotScanned, r.RotTotal)
+	if !r.LogSince.IsZero() {
+		scope += ", 가장 오래된 기록 " + fmtT(r.LogSince)
+	}
+	if len(r.Reboots) == 0 {
+		fmt.Fprintf(&b, "  재부팅    : 보관 로그 내 흔적 없음 [%s]\n", scope)
+	} else {
+		fmt.Fprintf(&b, "  재부팅    : %s [%s]\n", colorize(clr, ansiMagentaBold, fmt.Sprintf("%d회 확인", len(r.Reboots))), scope)
+		for _, w := range r.Reboots {
+			baseFile := filepath.Base(w.File)
+			if baseFile == "" || baseFile == "." {
+				baseFile = "messages"
+			}
+			lineDisp := fmt.Sprintf("%s:%d", baseFile, w.StartLine)
+			if w.EndLine > w.StartLine {
+				lineDisp = fmt.Sprintf("%s:%d~%d", baseFile, w.StartLine, w.EndLine)
+			}
+			fmt.Fprintf(&b, "    - [%s] %s\n", lineDisp, strings.TrimSpace(w.MarkerText))
+			if w.Weak {
+				if w.InLast == "no" {
+					b.WriteString("      * rsyslog 시작 줄만 있고 last에 재부팅 기록 없음 → rsyslog 서비스 재시작으로 보임\n")
+				} else {
+					b.WriteString("      * rsyslog 시작 줄만 있음 (서비스 재시작일 수도 있음)\n")
+				}
+			} else if w.InLast == "no" {
+				b.WriteString("      * last에 같은 시각 재부팅 기록 없음 (wtmp 로테이션/초기화 확인)\n")
+			}
+			var probs []CtxLine
+			for _, c := range w.Context {
+				if c.Problem {
+					probs = append(probs, c)
+				}
+			}
+			if len(probs) == 0 {
+				b.WriteString("      전후 로그에 크리티컬 이상 없음\n")
+			} else {
+				fmt.Fprintf(&b, "      전후 %d줄 내 크리티컬 %d건:\n", opt.RebootDepth, len(probs))
+				for i, c := range probs {
+					if i >= 10 {
+						fmt.Fprintf(&b, "        ... 외 %d건\n", len(probs)-10)
+						break
+					}
+					fmt.Fprintf(&b, "        [%d][%s] %s\n", c.Line, c.Tag, strings.TrimSpace(c.Text))
+				}
+			}
+		}
+	}
+
+	if !r.LastChecked {
+		return b.String()
+	}
+	if len(r.LastBoots) == 0 {
+		b.WriteString("  last 대조 : wtmp 재부팅 기록 없음 (또는 last 실행 불가)\n")
+		return b.String()
+	}
+	missing := lastCount(r.LastBoots, LastMissing)
+	missStr := fmt.Sprintf("미탐·유실 의심 %d", missing)
+	if missing > 0 {
+		missStr = colorize(clr, ansiRedBold, missStr)
+	}
+	fmt.Fprintf(&b, "  last 대조 : 재부팅 %d건 — 로그 확인 %d / %s / 검사 범위 밖 %d / 보관 기간 밖 %d\n",
+		len(r.LastBoots), lastCount(r.LastBoots, LastMatched), missStr,
+		lastCount(r.LastBoots, LastNotScanned), lastCount(r.LastBoots, LastExpired))
+	shown := 0
+	for _, lb := range r.LastBoots {
+		// 미탐 의심은 모두, 나머지는 최근 10건까지
+		if lb.Status != LastMissing && shown >= 10 {
+			continue
+		}
+		fmt.Fprintf(&b, "    - %s  %s\n", fmtT(lb.Time), lastStatusText[lb.Status])
+		shown++
+	}
+	if hidden := len(r.LastBoots) - shown; hidden > 0 {
+		fmt.Fprintf(&b, "    ... 외 %d건\n", hidden)
 	}
 	return b.String()
 }

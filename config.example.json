@@ -15,10 +15,12 @@
   "min_score": 100,
   "cluster_window": 30,
   "boot_markers": [
-    "kernel: Linux version",
-    "kernel: Command line:",
+    "kernel: (\\[ *[0-9]+\\.[0-9]+\\] )?Linux version",
+    "kernel: (\\[ *[0-9]+\\.[0-9]+\\] )?Command line:",
     "systemd\\[1\\]: Startup finished",
     "Booting Linux",
+    "rsyslogd.*\\] start$",
     "syslogd.*restart"
-  ]
+  ],
+  "last_cmd": "last -F"
 }

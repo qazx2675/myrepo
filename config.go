@@ -35,6 +35,8 @@ type Config struct {
 	Patterns     map[string][]string `json:"patterns,omitempty"` // 레거시 설정 호환용
 	HardwareKey  string              `json:"hardware_key,omitempty"`
 	BootMarkers  []string            `json:"boot_markers"`
+	// LastCmd는 wtmp 재부팅 기록을 읽는 명령이다(출력 중 reboot로 시작하는 줄만 쓴다).
+	LastCmd string `json:"last_cmd,omitempty"`
 
 	TimeoutSec int `json:"-"`
 
@@ -42,6 +44,7 @@ type Config struct {
 	prefilterRE string `json:"-"`
 	hwPrefiltRE string `json:"-"`
 	bootRE      string `json:"-"`
+	nowCmd      string // 대상 호스트 현재 시각 (시험에서 고정값으로 바꿈)
 }
 
 func defaultConfig() *Config {
@@ -63,14 +66,41 @@ func defaultConfig() *Config {
 		Rules:         defaultRules(),
 		ExcludeRules:  defaultExcludeRules(),
 		HardwareKey:   "hardware",
+		// 원격에서 grep -Ei로 찾는다. 커널 줄 앞 printk 타임스탬프("[    0.000000] ")와
+		// RHEL 6~9 rsyslogd 시작 줄("rsyslogd: [origin ...] start")도 잡는다.
 		BootMarkers: []string{
-			"kernel: Linux version",
-			"kernel: Command line:",
+			`kernel: (\[ *[0-9]+\.[0-9]+\] )?Linux version`,
+			`kernel: (\[ *[0-9]+\.[0-9]+\] )?Command line:`,
 			`systemd\[1\]: Startup finished`,
 			"Booting Linux",
+			`rsyslogd.*\] start$`,
 			"syslogd.*restart",
 		},
+		LastCmd: "last -F",
+		nowCmd:  "date '+%Y-%m-%d %H:%M:%S'",
 	}
+}
+
+// legacyBootMarkers는 이전 기본값이다. config.json에 이 값이 그대로 남아 있으면 새 기본값으로 바꾼다
+// (예전 config.example.json을 복사해 쓰던 서버에서 미탐이 계속되지 않도록).
+var legacyBootMarkers = []string{
+	"kernel: Linux version",
+	"kernel: Command line:",
+	`systemd\[1\]: Startup finished`,
+	"Booting Linux",
+	"syslogd.*restart",
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // LoadConfig는 path가 비어 있으면 기본값을, 아니면 JSON을 읽어 비어 있는 필드를 기본값으로 채운다.
@@ -144,7 +174,14 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if len(c.BootMarkers) == 0 {
 		c.BootMarkers = def.BootMarkers
+	} else if sameStrings(c.BootMarkers, legacyBootMarkers) {
+		c.BootMarkers = def.BootMarkers
+		fmt.Fprintln(os.Stderr, progressLine("알림: %s의 boot_markers가 이전 기본값이라 새 기본값(타임스탬프 커널 줄·rsyslogd start 포함)으로 바꿔 씁니다", path))
 	}
+	if c.LastCmd == "" {
+		c.LastCmd = def.LastCmd
+	}
+	c.nowCmd = def.nowCmd
 	return &c, nil
 }
 
@@ -203,8 +240,9 @@ type Options struct {
 	Date        string
 	RebootDepth int
 	AllReboots  bool
-	Rotated     int
+	Rotated     int // 추가로 볼 로테이션 개수 (0=현재 파일만, 음수=전체)
 	AllLogs     bool
+	NoLast      bool
 	From        string
 	To          string
 	Threshold   float64

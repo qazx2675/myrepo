@@ -19,7 +19,7 @@ func buildSarCmd(cfg *Config, opt Options) string {
 		fmt.Fprintf(&b, "if [ -f \"$f\" ]; then echo '===SAR %s==='; echo '--CPU--'; LC_ALL=C S_TIME_FORMAT=ISO sar -u -f \"$f\" 2>/dev/null; echo '--MEM--'; LC_ALL=C S_TIME_FORMAT=ISO sar -r -f \"$f\" 2>/dev/null; fi\n", label)
 	}
 	b.WriteString("exit 0\n")
-	return b.String()
+	return subshell(b.String())
 }
 
 // parseSar는 buildSarCmd 출력을 날짜순으로 정렬 파싱해 CPU/MEM 평균·피크와 임계값 이상 구간을 계산한다.

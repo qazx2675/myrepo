@@ -80,7 +80,7 @@ func runGosshBatch(cfg *Config, opt Options, hosts []string, cmd string) (map[st
 			end = len(hosts)
 		}
 		chunkIdx := i/batchSize + 1
-		fmt.Fprintf(os.Stderr, "  배치 실행 [%d/%d] (%d~%d/%d대)...\n", chunkIdx, totalChunks, i+1, end, len(hosts))
+		fmt.Fprintln(os.Stderr, progressLine("  배치 실행 [%d/%d] (%d~%d/%d대)...", chunkIdx, totalChunks, i+1, end, len(hosts)))
 		hOut, hErr, cErr := runGosshChunk(cfg, gosshBin, hosts[i:end], cmd)
 		if cErr != nil {
 			for _, h := range hosts[i:end] {
@@ -216,6 +216,16 @@ func parseNum(s string) (int, string, bool) {
 	return n, s[i+1:], true
 }
 
+// subshell은 원격 스크립트를 ( ... )로 감싼다. 터미널에 실수로 붙여넣어도 exit가 현재 셸을 닫지 않고
+// 변수 설정이 남지 않으며, 셸이 괄호가 닫힐 때까지 다 읽은 뒤 한 번에 실행한다.
+func subshell(script string) string {
+	return "(\n" + script + ")\n"
+}
+
+// rotListCmd는 로테이션 로그 목록(최신 순)을 내는 명령이다. dateext(messages-YYYYMMDD[.gz])와
+// 숫자형(messages.1, messages.2.gz) 둘 다 본다.
+const rotListCmd = `ls -1t "${MSG}-"* "${MSG}".[0-9]* 2>/dev/null`
+
 // buildLogCmd는 OS 버전·설치일·로그 이상(로테이션 포함)·dmesg·재부팅·날짜 검사를 한 번에 수집한다.
 // RHEL 6~10 호환을 위해 POSIX sh 및 (dmesg -T || dmesg) 폴백을 사용한다.
 func buildLogCmd(cfg *Config, opt Options) string {
@@ -247,15 +257,24 @@ func buildLogCmd(cfg *Config, opt Options) string {
 
 	// 로테이션 포함 대상 로그 파일 목록 구성 (오래된 것 -> 최신 순)
 	b.WriteString("_FILES=\"\"\n")
-	if opt.AllLogs {
-		b.WriteString("_ROT=$(ls -1t \"${MSG}-\"* 2>/dev/null | awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}')\n")
+	if opt.AllLogs || opt.Rotated < 0 {
+		b.WriteString("_ROT=$(" + rotListCmd + " | awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}')\n")
 	} else if opt.Rotated > 0 {
-		fmt.Fprintf(&b, "_ROT=$(ls -1t \"${MSG}-\"* 2>/dev/null | head -n %d | awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}')\n", opt.Rotated)
+		fmt.Fprintf(&b, "_ROT=$(%s | head -n %d | awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}')\n", rotListCmd, opt.Rotated)
 	} else {
 		b.WriteString("_ROT=\"\"\n")
 	}
 	b.WriteString("for _f in $_ROT; do [ -f \"$_f\" ] && _FILES=\"$_FILES $_f\"; done\n")
 	b.WriteString("[ -f \"$MSG\" ] && _FILES=\"$_FILES $MSG\"\n")
+
+	// 보관된 로테이션 전체 개수와 검사 대상 각 파일의 첫 줄(로그가 언제부터 남아 있는지, last 대조용)
+	b.WriteString("echo '===ROTCOUNT==='\n")
+	b.WriteString(rotListCmd + " | wc -l\n")
+	b.WriteString("echo '===LOGHEAD==='\n")
+	b.WriteString("for _f in $_FILES; do\n")
+	b.WriteString("  case \"$_f\" in\n    *.gz) _h=$(gzip -dc \"$_f\" 2>/dev/null | head -n 1) ;;\n    *.xz) _h=$(xz -dc \"$_f\" 2>/dev/null | head -n 1) ;;\n    *.bz2) _h=$(bzip2 -dc \"$_f\" 2>/dev/null | head -n 1) ;;\n    *) _h=$(head -n 1 \"$_f\" 2>/dev/null) ;;\n  esac\n")
+	b.WriteString("  echo \"$_f|$_h\"\n")
+	b.WriteString("done\n")
 
 	b.WriteString("echo '===PROBLEMS==='\n")
 	b.WriteString("for _f in $_FILES; do\n")
@@ -273,7 +292,7 @@ func buildLogCmd(cfg *Config, opt Options) string {
 	b.WriteString("echo '===BOOTS==='\n")
 	b.WriteString("for _f in $_FILES; do\n")
 	b.WriteString("  echo \"===BOOTFILE $_f===\"\n")
-	fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nE -- %s 2>/dev/null ;;\n    *) LC_ALL=C grep -nE -- %s \"$_f\" 2>/dev/null ;;\n  esac\n",
+	fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -nEi -- %s 2>/dev/null ;;\n    *) LC_ALL=C grep -nEi -- %s \"$_f\" 2>/dev/null ;;\n  esac\n",
 		shellQuote(cfg.bootRE), shellQuote(cfg.bootRE), shellQuote(cfg.bootRE), shellQuote(cfg.bootRE))
 	b.WriteString("done\n")
 
@@ -281,7 +300,7 @@ func buildLogCmd(cfg *Config, opt Options) string {
 		pfx := "^" + syslogDatePrefix(opt.DateT)
 		b.WriteString("_DATEFILES=\"\"\n")
 		b.WriteString("echo '===DATEPRESENT==='\n")
-		b.WriteString("for _f in \"$MSG\" \"${MSG}-\"*; do\n")
+		b.WriteString("for _f in \"$MSG\" \"${MSG}-\"* \"${MSG}\".[0-9]*; do\n")
 		b.WriteString("  [ -f \"$_f\" ] || continue\n")
 		fmt.Fprintf(&b, "  case \"$_f\" in\n    *.gz) gzip -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n    *.xz) xz -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n    *.bz2) bzip2 -dc \"$_f\" 2>/dev/null | LC_ALL=C grep -qE -- %s && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n    *) LC_ALL=C grep -qE -- %s \"$_f\" 2>/dev/null && _DATEFILES=\"$_DATEFILES $_f\" && echo \"$_f\" ;;\n  esac\n",
 			shellQuote(pfx), shellQuote(pfx), shellQuote(pfx), shellQuote(pfx))
@@ -296,8 +315,18 @@ func buildLogCmd(cfg *Config, opt Options) string {
 		b.WriteString("done\n")
 	}
 
+	if !opt.NoLast {
+		// last(wtmp) 재부팅 기록: 로그 마커와 대조해 미탐·로그 유실을 찾는다. grep 패턴은 gossh 위험어 회피형.
+		lastCmd := strings.TrimSuffix(strings.TrimSpace(cfg.LastCmd), " reboot")
+		b.WriteString("echo '===NOW==='\n")
+		b.WriteString(cfg.nowCmd + " 2>/dev/null\n")
+		b.WriteString("echo '===LAST==='\n")
+		fmt.Fprintf(&b, "( LC_ALL=C; export LC_ALL; %s ) 2>/dev/null | LC_ALL=C grep -E -- %s | head -n 500\n",
+			lastCmd, shellQuote(escapeGosshDangerWords("^reboot")))
+	}
+
 	b.WriteString("exit 0\n")
-	return b.String()
+	return subshell(b.String())
 }
 
 // buildCtxCmd는 클러스터링된 재부팅 구간 전후 depth줄을 파일 줄번호와 함께 뽑는다.
@@ -319,7 +348,7 @@ func buildCtxCmd(windows []RebootWindow, depth int) string {
 		}
 	}
 	b.WriteString("exit 0\n")
-	return b.String()
+	return subshell(b.String())
 }
 
 type bootMarker struct {
@@ -327,9 +356,17 @@ type bootMarker struct {
 	File      string
 	Line      int
 	Text      string
+	Time      time.Time
 }
 
-// clusterReboots는 같은 파일 내 250줄 이내의 연속 부팅 마커를 1회의 재부팅 이벤트로 묶는다.
+// maxBootGap: 같은 파일에서 이 줄 수 안에 연달아 나온 마커는 한 번의 부팅으로 본다.
+// 코어·장치가 많은 서버는 Linux version 줄과 Startup finished 줄 사이에 커널 메시지가 수백~수천 줄 찍힌다.
+const maxBootGap = 5000
+
+// clusterReboots는 같은 파일 내 maxBootGap줄 이내의 연속 부팅 마커를 1회의 재부팅 이벤트로 묶는다.
+// 이미 Linux version 줄이 있는 묶음에 새 Linux version 줄이 나오면 다음 부팅으로 나눈다(연속 재부팅).
+// rsyslogd/syslogd 시작 줄만 있는 묶음은 Weak로 표시한다(서비스 재시작일 수 있음).
+// allReboots=false면 Weak가 아닌 마지막 묶음(없으면 마지막 묶음) 하나만 돌려준다.
 func clusterReboots(markers []bootMarker, allReboots bool) []RebootWindow {
 	if len(markers) == 0 {
 		return nil
@@ -341,13 +378,16 @@ func clusterReboots(markers []bootMarker, allReboots bool) []RebootWindow {
 		return markers[i].Line < markers[j].Line
 	})
 
-	const maxBootGap = 250
 	var windows []RebootWindow
+	curHasKernel := false
 	for _, m := range markers {
+		isKernel := kernelStartRE.MatchString(m.Text)
 		if len(windows) > 0 {
 			last := &windows[len(windows)-1]
-			if last.File == m.File && m.Line-last.EndLine <= maxBootGap {
+			if last.File == m.File && m.Line-last.EndLine <= maxBootGap && !(isKernel && curHasKernel) {
 				last.EndLine = m.Line
+				addMarker(last, m)
+				curHasKernel = curHasKernel || isKernel
 				continue
 			}
 		}
@@ -356,12 +396,46 @@ func clusterReboots(markers []bootMarker, allReboots bool) []RebootWindow {
 			StartLine:  m.Line,
 			EndLine:    m.Line,
 			MarkerText: m.Text,
+			Weak:       true,
 		})
+		addMarker(&windows[len(windows)-1], m)
+		curHasKernel = isKernel
 	}
-	if !allReboots && len(windows) > 1 {
-		windows = windows[len(windows)-1:]
+	if !allReboots {
+		windows = latestReboot(windows)
 	}
 	return windows
+}
+
+// latestReboot는 가장 최근 재부팅 묶음 하나를 고른다. rsyslog 시작 줄만 있는 묶음(서비스 재시작일 수 있음)보다
+// 커널 부팅 마커가 있는 묶음을 우선한다.
+func latestReboot(windows []RebootWindow) []RebootWindow {
+	if len(windows) <= 1 {
+		return windows
+	}
+	pick := len(windows) - 1
+	for i := len(windows) - 1; i >= 0; i-- {
+		if !windows[i].Weak {
+			pick = i
+			break
+		}
+	}
+	return windows[pick : pick+1]
+}
+
+func addMarker(w *RebootWindow, m bootMarker) {
+	w.Markers++
+	if !weakMarkerRE.MatchString(m.Text) {
+		w.Weak = false
+	}
+	if !m.Time.IsZero() {
+		if w.Time.IsZero() || m.Time.Before(w.Time) {
+			w.Time = m.Time
+		}
+		if m.Time.After(w.EndTime) {
+			w.EndTime = m.Time
+		}
+	}
 }
 
 // checkAllHosts는 runner_mode에 따라 gossh 일괄 실행 또는 per_host 워커 풀로 전체 호스트를 점검한다.
@@ -384,7 +458,7 @@ func checkAllHosts(cfg *Config, opt Options, hosts []string) []*HostReport {
 			defer wg.Done()
 			defer func() { <-sem }()
 			reports[i] = checkHostPerHost(cfg, opt, h)
-			fmt.Fprintf(os.Stderr, "  [%s] 완료\n", h)
+			fmt.Fprintln(os.Stderr, progressLine("  [%s] 완료", h))
 		}(i, h)
 	}
 	wg.Wait()
@@ -516,6 +590,16 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 	var dateRawLines []RawLogLine
 	datePresent := false
 	var installLines []string
+	var lastLines, logHeads []string
+	rotCount := -1
+
+	// 연도 없는 syslog 시각 해석 기준: 대상 호스트 현재 시각
+	now := parseNow(nil)
+	for _, s := range secs {
+		if s.Name == "NOW" {
+			now = parseNow(s.Lines)
+		}
+	}
 
 	for _, s := range secs {
 		switch {
@@ -546,14 +630,27 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 			bootOrder++
 			for _, l := range s.Lines {
 				if n, txt, ok := parseNum(l); ok {
+					tm, _ := parseLogTime(txt, now)
 					bootMarkers = append(bootMarkers, bootMarker{
 						FileOrder: bootOrder,
 						File:      file,
 						Line:      n,
 						Text:      txt,
+						Time:      tm,
 					})
 				}
 			}
+		case s.Name == "ROTCOUNT":
+			for _, l := range s.Lines {
+				if n, err := strconv.Atoi(strings.TrimSpace(l)); err == nil {
+					rotCount = n
+				}
+			}
+		case s.Name == "LOGHEAD":
+			logHeads = append(logHeads, s.Lines...)
+		case s.Name == "LAST":
+			r.LastChecked = true
+			lastLines = append(lastLines, s.Lines...)
 		case s.Name == "DATEPRESENT":
 			for _, l := range s.Lines {
 				if strings.TrimSpace(l) != "" {
@@ -579,8 +676,36 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 		rebootStarts[bw.File] = append(rebootStarts[bw.File], bw.StartLine)
 	}
 
-	// 표시용 재부팅 목록은 opt.AllReboots 기준
-	r.Reboots = clusterReboots(bootMarkers, opt.AllReboots)
+	// 검사 범위: 로테이션 몇 개 중 몇 개를 봤는지, 가장 오래된 로그 시각
+	for _, h := range logHeads {
+		i := strings.IndexByte(h, '|')
+		if i < 0 {
+			continue
+		}
+		f := h[:i]
+		if f != cfg.MessagesPath {
+			r.RotScanned++
+		}
+		if t, ok := parseLogTime(h[i+1:], now); ok && (r.LogSince.IsZero() || t.Before(r.LogSince)) {
+			r.LogSince = t
+		}
+	}
+	r.RotTotal = rotCount
+	if r.RotTotal < r.RotScanned {
+		r.RotTotal = r.RotScanned
+	}
+
+	// last(wtmp) 재부팅 기록과 로그 부팅 마커 대조 (모든 묶음 기준)
+	if r.LastChecked {
+		r.LastBoots = parseLast(lastLines, now)
+		compareLast(r, allBootWindows)
+	}
+
+	// 표시용 재부팅 목록은 opt.AllReboots 기준 (최근 1회는 rsyslog 단독 묶음보다 커널 부팅 우선)
+	r.Reboots = allBootWindows
+	if !opt.AllReboots {
+		r.Reboots = latestReboot(allBootWindows)
+	}
 
 	eval := evaluateLogs(rawLines, dmesgLines, rebootStarts, opt, cfg)
 	r.Criticals = eval.Criticals

@@ -13,7 +13,7 @@ func main() {
 	hostsPath := flag.String("hosts", "hosts.txt", "점검 대상 호스트 목록 파일 (한 줄에 하나, # 주석 허용)")
 	configPath := flag.String("config", "", "설정 JSON 경로 (없으면 내장 기본값 사용)")
 	gosshBin := flag.String("gossh-bin", "", "gossh 실행 파일 경로 (미지정 시 GOSSH_BIN 환경변수 -> PATH -> /usr/local/bin/gossh)")
-	rotated := flag.Int("rotated", 1, "현재 messages 외 추가로 검사할 최근 로테이션 로그 파일 개수 (0=현재 파일만)")
+	rotated := flag.Int("rotated", -1, "현재 messages 외 추가로 검사할 최근 로테이션 로그 파일 개수 (-1=보관된 전체, 0=현재 파일만)")
 	allLogs := flag.Bool("all-logs", false, "보관된 모든 로테이션 로그(messages-*) 전체 검사")
 	minScore := flag.Int("min-score", 0, "크리티컬 판정 최소 가중치 점수 (0=설정값/기본 100 사용)")
 	date := flag.String("date", "", "특정일 로그 검사 (YYYY-MM-DD). 지정하면 해당일 로그 존재/크리티컬 이상 여부를 추가 점검")
@@ -28,6 +28,7 @@ func main() {
 	colorFlag := flag.String("color", "auto", "터미널 색상 출력 (auto|always|never)")
 	out := flag.String("out", "", "리포트 저장 경로 (기본: health-report-<시각>.txt)")
 	noSar := flag.Bool("no-sar", false, "sar 사용량 점검 생략")
+	noLast := flag.Bool("no-last", false, "last(wtmp) 재부팅 기록과 로그 부팅 마커 대조 생략")
 	flag.Parse()
 
 	cfg, err := LoadConfig(*configPath)
@@ -59,6 +60,7 @@ func main() {
 		To:          *to,
 		Threshold:   *threshold,
 		NoSar:       *noSar,
+		NoLast:      *noLast,
 		GosshBin:    *gosshBin,
 		MinScore:    effMinScore,
 		Color:       *colorFlag,
@@ -73,8 +75,8 @@ func main() {
 		fail("패턴 컴파일 실패: %v", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "점검 시작: 호스트 %d대, 모드 %s (%s)\n",
-		len(hosts), cfg.RunnerMode, time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Fprintln(os.Stderr, progressLine("점검 시작: 호스트 %d대, 모드 %s (%s)",
+		len(hosts), cfg.RunnerMode, time.Now().Format("2006-01-02 15:04:05")))
 
 	reports := checkAllHosts(cfg, opt, hosts)
 	report := RenderReport(reports, opt)
@@ -87,9 +89,9 @@ func main() {
 	fmt.Print(report)
 	_ = os.Stdout.Sync()
 	if saveErr != nil {
-		fmt.Fprintf(os.Stderr, "리포트 저장 실패: %v\n", saveErr)
+		fmt.Fprintln(os.Stderr, progressLine("리포트 저장 실패: %v", saveErr))
 	} else {
-		fmt.Fprintf(os.Stderr, "리포트 저장: %s\n", outPath)
+		fmt.Fprintln(os.Stderr, progressLine("리포트 저장: %s", outPath))
 	}
 }
 
@@ -115,6 +117,6 @@ func shouldUseColor(mode string) bool {
 }
 
 func fail(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", a...)
+	fmt.Fprintln(os.Stderr, progressLine(format, a...))
 	os.Exit(1)
 }
