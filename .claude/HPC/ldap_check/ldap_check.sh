@@ -640,9 +640,10 @@ mount_check()
     MT_DEADLINE=$((UPTIME_CS + MOUNT_LIMIT))
 
     # /appl 은 auto.master 의 "/- /etc/auto.appl"(direct map) 자리입니다. 아무도 /appl 안으로 들어가지 않았으면
-    # (autofs 재시작 직후, 한동안 쓰지 않아 풀린 뒤) df 에는 autofs 자리(Filesystem 이 맵 이름 /etc/auto.appl 이나 "-")만
-    # 보이고, df 는 /appl 자체만 보므로 마운트를 일으키지 않습니다. 그래서 df 앞에 /appl/. 에 한 번 들어가
-    # autofs 가 마운트하게 합니다. 마운트가 늦으면 같은 15초 안에서 1초 간격으로 최대 5번까지 다시 봅니다.
+    # (autofs 재시작 직후, 한동안 쓰지 않아 풀린 뒤) 아직 NFS 가 마운트되지 않았고, 그때 df 는 마운트를 기다리지 않고
+    # autofs 자리(Filesystem 이 "-" 나 맵 이름)를 보여 줍니다 (Rocky 8 실측: 첫 df 는 "-", 다음 df 부터 NFS).
+    # 그래서 df 앞에 /appl/. 에 한 번 들어가, autofs 가 마운트를 끝낸 뒤 df 를 보게 합니다 (실측: 첫 df 부터 NFS).
+    # 그래도 NFS 로 보이지 않으면 같은 15초 안에서 1초 간격으로 최대 5번까지 다시 봅니다.
     # 접근과 df 는 한 작업으로 묶어, NFS 가 응답하지 않아 접근이 멈춰도 15초 제한으로 끝납니다.
     local try
     for try in 1 2 3 4 5; do

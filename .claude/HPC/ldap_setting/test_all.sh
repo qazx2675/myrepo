@@ -1148,7 +1148,7 @@ echo "[32] T-08 긴 양식은 적용되고, 120KB 를 넘으면 노드 변경 �
 ###############################################################################
 
 # 엔진이 넘긴 명령을 노드 대신 FAKE_SHELL 로 실행하고 gossh 처럼 "호스트: 내용" 으로 출력하는 가짜 gossh.
-# 사이트별 gossh 가 같은 원격 경로를 쓰므로 한 번에 하나씩 실행한다.
+# 사이트별 gossh 가 동시에 불리므로 출력이 섞이지 않게 한 번에 하나씩 실행한다.
 RUNGOSSH="$WORK/rungossh"
 cat > "$RUNGOSSH" <<'GOSSHEOF'
 #!/bin/bash
@@ -1158,6 +1158,12 @@ while [ $# -gt 0 ]; do
     case "$1" in -w) hf="$2"; shift ;; esac
     cmdline="$1"; shift
 done
+# 묶음마다 gossh 가 동시에 돌므로 원격 파일(node_apply.sh)은 gossh 호출마다 따로 둔다. 엔진과 같은 형식으로 다시 감싼다
+case "$cmdline" in
+    "echo "*" | tr -d ' ' | base64 -d | bash")
+        inner="$(printf '%s' "$cmdline" | sed -e 's/^echo //' -e 's/ | tr -d .*$//' | tr -d ' ' | base64 -d | sed "s#node_apply\.sh#node_apply.sh.$$#g")"
+        cmdline="echo $(printf '%s\n' "$inner" | base64 -w0 | sed 's/../& /g') | tr -d ' ' | base64 -d | bash" ;;
+esac
 until mkdir "$FAKE_LOG.lock" 2>/dev/null; do sleep 0.1; done
 while read -r h; do "$FAKE_SHELL" -c "$cmdline" 2>&1 </dev/null | sed "s/^/$h: /"; done < "$hf"
 rmdir "$FAKE_LOG.lock"
@@ -1186,7 +1192,7 @@ for s in $SHELLS; do
     make_fixture "$WORK/t8_$s" 8
     out="$(run_t "$s" "$WORK/t8.conf" n3 "$WORK/t8_$s" -site MR)"; rc=$?
     { echo "nameserver $D1n3"; sed -n '/^# 긴 양식/p' "$WORK/t8.conf"; } > "$WORK/t8_want"
-    if [ "$rc" = "0" ] && cmp -s "$WORK/t8_want" "$WORK/t8_$s/etc/resolv.conf" && [ ! -e "$WORK/node_apply.sh" ] &&
+    if [ "$rc" = "0" ] && cmp -s "$WORK/t8_want" "$WORK/t8_$s/etc/resolv.conf" && ! ls "$WORK"/node_apply.sh* >/dev/null 2>&1 &&
        printf '%s\n' "$out" | grep -q '^  svr001 .* OK$' && printf '%s\n' "$out" | grep -q '/etc/resolv.conf (공통 양식)'; then
         ok "T-08 긴 양식($(wc -c < "$WORK/t8_want")바이트)이 로그인 셸 $s 로 그대로 적용되고, 요약에 양식 파일이 나옴"
     else
