@@ -449,7 +449,7 @@ trim_slash()
 #   - 노드마다 합쳐서 15초까지만 기다리고, 넘으면 종료 신호(KILL)만 보낸 뒤 끝나기를 기다리지 않습니다.
 #     커널에서 대기 중인(D 상태) 프로세스는 신호를 받아도 바로 끝나지 않으므로 wait 를 쓰지 않습니다.
 #   - 시간은 /proc/uptime 으로 잽니다. 재시작한 chronyd/ntpd 가 시계를 바꿔도 영향을 받지 않습니다.
-#   - df 말고는 /appl 을 건드리는 명령을 쓰지 않습니다.
+#   - /appl 에는 df 전에 ls -d /appl/. 로 한 번 들어가 보는 것 말고는 아무것도 하지 않습니다(읽기만 함).
 #------------------------------------------------------------------------------
 
 MOUNT_LIMIT=1500    # 1/100초 단위 (15초)
@@ -639,14 +639,17 @@ mount_check()
     fi
     MT_DEADLINE=$((UPTIME_CS + MOUNT_LIMIT))
 
-    # autofs 를 재시작한 직후에는 첫 df 가 아직 autofs 자리(Filesystem 이 "-" 나 맵 이름)나 / 를 보여 주고,
-    # 그 df 가 /appl 을 마운트시킵니다. 같은 값으로 다시 적용해 재시작만 한 노드도 그렇습니다.
-    # 그래서 NFS 로 보이지 않으면 같은 15초 안에서 1초 간격으로 df 를 최대 5번까지 봅니다.
+    # /appl 은 auto.master 의 "/- /etc/auto.appl"(direct map) 자리입니다. 아무도 /appl 안으로 들어가지 않았으면
+    # (autofs 재시작 직후, 한동안 쓰지 않아 풀린 뒤) 아직 NFS 가 마운트되지 않았고, 그때 df 는 마운트를 기다리지 않고
+    # autofs 자리(Filesystem 이 "-" 나 맵 이름)를 보여 줍니다 (Rocky 8 실측: 첫 df 는 "-", 다음 df 부터 NFS).
+    # 그래서 df 앞에 /appl/. 에 한 번 들어가, autofs 가 마운트를 끝낸 뒤 df 를 보게 합니다 (실측: 첫 df 부터 NFS).
+    # 그래도 NFS 로 보이지 않으면 같은 15초 안에서 1초 간격으로 최대 5번까지 다시 봅니다.
+    # 접근과 df 는 한 작업으로 묶어, NFS 가 응답하지 않아 접근이 멈춰도 15초 제한으로 끝납니다.
     local try
     for try in 1 2 3 4 5; do
-        bg_start df env LC_ALL=C df -hP /appl
+        bg_start df sh -c 'ls -d /appl/. >/dev/null 2>&1; exec env LC_ALL=C df -hP /appl'
         if ! bg_wait; then
-            put_mount FAIL timeout - "$want" "15초 안에 df 가 끝나지 않음(응답 없음)"
+            put_mount FAIL timeout - "$want" "15초 안에 /appl 접근(ls)이나 df 가 끝나지 않음(응답 없음)"
             return
         fi
 
