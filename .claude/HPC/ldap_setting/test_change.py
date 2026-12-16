@@ -429,12 +429,12 @@ def i01_start():
     before = len(gossh_calls())
     s = ldap(); rc = s.finish(); p = s.plain()
     t = os.path.join(L, 'tester.txt')
-    check(rc == 1 and os.path.exists(t) and '작성 후 다시 실행' in p and len(gossh_calls()) == before and '# 형식: 한 줄에 hostname 하나' in rd(t),
+    check(rc == 1 and os.path.exists(t) and '작성 후 다시 실행' in p and len(gossh_calls()) == before and '# 형식: 한 줄에 "hostname" 또는 "hostname 인프라"' in rd(t),
           'I-01 {user}.txt 가 없으면 양식을 만들고 노드 접속 없이 종료', p)
     # (7) 형식 오류: 둘째 칸(IP)이 있으면 -hosts 를 안내, 노드 접속 없음
-    wr(t, 'svr001 10.0.0.1\nbad host\nsvr002\nsvr002\n')
+    wr(t, 'svr001 10.0.0.1\nbad h/st\nsvr002\nsvr002\n')
     s = ldap(); rc = s.finish(); p = s.plain()
-    check(rc == 1 and '-hosts' in p and '둘째 칸이 있습니다' in p and '중복' in p and len(gossh_calls()) == before and not s.plain().count('인프라 선택'),
+    check(rc == 1 and '-hosts' in p and '둘째 칸에 IP 가 있습니다' in p and '인프라 이름이 올바르지 않습니다' in p and '중복' in p and len(gossh_calls()) == before and not s.plain().count('인프라 선택'),
           'I-01 {user}.txt 의 둘째 칸/잘못된 줄/중복은 오류이고 -hosts 를 안내하며 질문 전에 멈춤', p)
     check(tmp_left() == [], 'I-01 임시 파일이 남지 않음', tmp_left())
     targets(['svr001', 'svr002'])
@@ -1227,6 +1227,113 @@ infra.ccc1.default_site = MR
     s = apply_run(infra='n3', restart='Y', name='normal_automaster_2'); rc = s.finish(); p = s.plain()
     check(rc == 0 and '이미 같은 값 1대' in p and fx('svr001', 'etc/auto.master') == no_appl_master + '/- /etc/auto.appl\n',
           '일반 인프라 2차 적용: /etc/auto.master 중복 추가 없이 멱등', 'rc=%s\n%s' % (rc, p[-1000:]))
+
+@test
+def line_infra():
+    """{user}.txt 의 "hostname 인프라": 줄마다 인프라 지정, 인프라별 차례 실행, CCC 번호 자동 치환({N}), 잘못된 인프라는 노드 접속 없이 오류"""
+    Q_CCC = 'CCC 번호(1~3자리 숫자)를 입력하십시오 (예: 12 -> ccc12_search): '
+    T = os.path.join(L, 'tester.txt')
+    hosts4 = ['svr001', 'svr002', 'svr003', 'svr004']
+
+    # 1) 모든 줄에 인프라: 인프라 선택 없이 n3 줄, nv 줄을 차례로 적용
+    # nv 는 VIP 판단에 노드 IP 가 필요하고, 마운트 체크 기준도 nv 이다
+    IPS = 'svr001 10.5.5.1\nsvr002 10.5.5.2\nsvr003 10.5.5.3\n'
+    reset_fixtures(); mkfx('svr002', 'nv'); wr(FAKE + '/ips.txt', IPS)
+    wr(T, '# 줄마다 인프라\nsvr001 n3\nsvr002 nv\n')
+    nwork = len(work_dirs())
+    s = ldap(name='line_infra_two')
+    s.expect('인프라가 2가지라 인프라별로 차례로 실행합니다')
+    s.expect('[1/2] 인프라 n3'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('y')
+    s.expect('[2/2] 인프라 nv'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('y')
+    rc = s.finish(); p = s.plain()
+    l1 = fx('svr001', 'etc/openldap/ldap.conf'); l2 = fx('svr002', 'etc/openldap/ldap.conf')
+    new_work = work_dirs()[nwork:]
+    names = sorted(os.listdir(new_work[0])) if len(new_work) == 1 else []
+    check(rc == 0 and Q_INFRA not in p and '인프라 선택을 건너뜁니다' in p and '인프라별 결과' in p
+          and '10.30.0.' in l1 and '10.70.0.' not in l1 and '10.70.0.' in l2 and '10.30.0.' not in l2
+          and names == ['tester_n3.txt', 'tester_nv.txt'] and rd(os.path.join(new_work[0], 'tester_nv.txt')) == 'svr002\n'
+          and FAKE_BINDPW not in p and tmp_left() == [],
+          '줄마다 인프라: 질문 없이 n3 줄과 nv 줄을 각각 그 인프라로 적용, 인프라별 hostname 목록을 work 에 만듦',
+          'rc=%s names=%s\n%s' % (rc, names, p[-2500:]))
+
+    # 2) 같은 파일로 -check: 인프라별로 체크하고 FAIL 이 없으면 0
+    s = ldap(['-check'], name='line_infra_check')
+    s.expect('[1/2] 인프라 n3'); s.expect('선택 (1 또는 2): '); s.send('1')
+    s.expect('[2/2] 인프라 nv'); s.expect('선택 (1 또는 2): '); s.send('1')
+    rc = s.finish(); p = s.plain()
+    check(rc == 0 and Q_INFRA not in p and '체크 끝 (FAIL 없음)' in p, '줄마다 인프라 -check: 인프라별로 체크', 'rc=%s\n%s' % (rc, p[-2000:]))
+
+    # 3) 인프라를 적지 않은 줄이 있으면 그 줄만 인프라 선택으로. 첫 묶음 취소 -> 둘째 묶음만 적용
+    reset_fixtures(); mkfx('svr002', 'nv'); wr(FAKE + '/ips.txt', IPS)
+    wr(T, 'svr001\nsvr002 nv\nsvr003\n')
+    sig1 = fxsig(['svr001', 'svr003'])
+    s = ldap(name='line_infra_mixed')
+    s.expect('인프라를 적지 않은 줄이 있습니다'); s.expect(Q_INFRA); s.send(infra_no('n3'))
+    s.expect('[1/2] 인프라 n3'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('n')
+    s.expect('[2/2] 인프라 nv'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('y')
+    rc = s.finish(); p = s.plain()
+    check(rc == 0 and fxsig(['svr001', 'svr003']) == sig1 and '10.70.0.' in fx('svr002', 'etc/openldap/ldap.conf')
+          and re.search(r'\[1/2\] n3 .*2대 +취소', p) and re.search(r'\[2/2\] nv .*1대 +적용과 체크 끝', p),
+          '인프라를 적지 않은 줄은 인프라 선택으로, 한 인프라를 취소해도 다음 인프라는 진행', 'rc=%s\n%s' % (rc, p[-2500:]))
+
+    # 4) 잘못된 인프라: 모든 잘못된 줄을 행 번호와 함께 보여 주고 노드 접속 없이 종료 코드 1
+    reset_fixtures()
+    wr(T, 'svr001 zz\nsvr002 5\nsvr003 n35\nsvr004 n3\n')
+    before = len(gossh_calls()); sig0 = fxsig(hosts4)
+    s = ldap(name='line_infra_bad'); rc = s.finish(); p = s.plain()
+    check(rc == 1 and "1행: 'svr001 zz'" in p and '설정에 없는 인프라입니다' in p
+          and "2행: 'svr002 5'" in p and '숫자만 쓰려면 설정에 CCC 인프라' in p
+          and "3행: 'svr003 n35'" in p and "'n3' 은 CCC 인프라가 아니라" in p and "4행" not in p
+          and '설정에 있는 인프라: n3 nv' in p and Q_INFRA not in p
+          and len(gossh_calls()) == before and fxsig(hosts4) == sig0 and tmp_left() == [],
+          '잘못된 인프라 줄은 모두 행 번호와 함께 알리고 노드 접속 없이 종료 코드 1', 'rc=%s\n%s' % (rc, p[-2000:]))
+
+    # 5) CCC: "ccc7" 과 숫자만 "12" 는 {N} 에 그 번호를 넣고 번호를 묻지 않음, 이름만 "ccc" 면 번호를 물음
+    ccc_block = u'''
+infra.ccc.kind   = ccc
+infra.ccc.dns    = 10.90.1.1, 10.90.1.2
+infra.ccc.ntp    = 10.90.2.1
+infra.ccc.uri1   = ldap://10.90.0.1/
+infra.ccc.uri2   = ldap://10.90.0.2/
+infra.ccc.uri3   = NONE
+infra.ccc.binddn = uid=ccc{N}_search,ou=user,ou=system,dc=example,dc=com
+infra.ccc.bindpw = %(pw)s_{N}
+infra.ccc.default_site = MR
+''' % {'pw': FAKE_BINDPW}
+    conf = os.path.join(L, 'conf', 'ldap_config.conf')
+    try:
+        wr(conf, CONF + ccc_block, 0o600)
+        reset_fixtures()
+        wr(T, 'svr001 ccc7\nsvr002 12\n')
+        s = ldap(name='line_infra_ccc')
+        s.expect('[1/2] 인프라 ccc'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('y')
+        s.expect('[2/2] 인프라 ccc'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('y')
+        rc = s.finish(); p = s.plain()
+        l1 = fx('svr001', 'etc/openldap/ldap.conf'); l2 = fx('svr002', 'etc/openldap/ldap.conf')
+        check(rc == 0 and Q_CCC not in p and Q_INFRA not in p
+              and 'CCC 번호: 7 (tester.txt 에 적은 번호, binddn 계정: ccc7_search)' in p
+              and 'uid=ccc7_search,' in l1 and (FAKE_BINDPW + '_7') in l1
+              and 'uid=ccc12_search,' in l2 and (FAKE_BINDPW + '_12') in l2 and FAKE_BINDPW not in p,
+              'CCC: "ccc7", "12" 처럼 적으면 번호를 묻지 않고 binddn/bindpw 의 {N} 을 그 번호로 바꿔 적용',
+              'rc=%s\n%s' % (rc, p[-2500:]))
+
+        wr(T, 'svr003 ccc\n')
+        sig3 = fxsig(['svr003'])
+        s = ldap(name='line_infra_ccc_ask')
+        s.expect(Q_CCC); s.send('5'); s.expect(Q_RESTART); s.send('Y'); s.expect(Q_APPLY); s.send('N')
+        rc = s.finish(); p = s.plain()
+        check(rc == 0 and Q_INFRA not in p and '인프라가 2가지' not in p and '5 (binddn 계정: ccc5_search)' in p and fxsig(['svr003']) == sig3,
+              'CCC 인프라 이름만 적으면 번호를 묻고, 인프라가 하나면 지금처럼 한 번만 실행', 'rc=%s\n%s' % (rc, p[-1500:]))
+
+        wr(T, 'svr001 ccc1234\nsvr002 cccx\n')
+        s = ldap(name='line_infra_ccc_bad'); rc = s.finish(); p = s.plain()
+        check(rc == 1 and "1행: 'svr001 ccc1234'" in p and 'CCC 번호는 1~3자리 숫자입니다' in p
+              and "2행: 'svr002 cccx'" in p and 'ccc(CCC)' in p,
+              'CCC 번호가 4자리 이상이거나 모르는 이름이면 오류', 'rc=%s\n%s' % (rc, p[-1500:]))
+    finally:
+        wr(conf, CONF, 0o600)
+        wr(FAKE + '/ips.txt', '')
+        targets(['svr001', 'svr002'])
 
 ###############################################################################
 # 신호 (Ctrl+C, kill)
