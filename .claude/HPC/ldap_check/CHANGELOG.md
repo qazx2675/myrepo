@@ -3,8 +3,9 @@
 ## 마운트 체크: df 전에 /appl 에 한 번 접근 (autofs 가 아직 마운트하지 않은 경우)
 
 - 증상: /appl 이 실제로는 정상으로 마운트돼 쓰이는데 체크에서 MOUNT FAIL(마운트되지 않음)이 나옴.
-- 원인: /appl 은 auto.master 의 `/- /etc/auto.appl`(direct map) 자리라, 아무도 /appl 안으로 들어가지 않았으면(autofs 재시작 직후, 한동안 쓰지 않아 풀린 뒤) df 에는 autofs 자리(`/etc/auto.appl` 이나 `-`)만 보임. df 는 /appl 자체만 보므로 마운트를 일으키지 않아 5번을 다시 봐도 같았음.
-- 수정: 판정 명령은 그대로 `df -hP /appl` 이고, 그 앞에 `ls -d /appl/.` 로 한 번 들어가 autofs 가 마운트하게 함. 접근과 df 를 한 작업으로 묶어 NFS 가 응답하지 않아도 15초 제한으로 끝남. /appl 에는 읽기 외에 아무것도 하지 않음.
+- 원인: /appl 은 auto.master 의 `/- /etc/auto.appl`(direct map) 자리라, 아무도 /appl 안으로 들어가지 않았으면(autofs 재시작 직후, 한동안 쓰지 않아 풀린 뒤) 아직 NFS 가 마운트되지 않았음. 이때 df 는 마운트를 기다리지 않고 autofs 자리(`-` 나 맵 이름)를 보여 줌. 체크는 그 결과를 1초 간격으로 다시 보며 기다리기만 했음.
+- 랩 실측(Rocky 8.10, 실제 autofs direct map + NFS): autofs 재시작 직후 `df -hP` 첫 결과는 `-`, 바로 다음 df 는 NFS. `ls -d <경로>/.` 를 먼저 하면 첫 df 부터 NFS.
+- 수정: 판정 명령은 그대로 `df -hP /appl` 이고, 그 앞에 `ls -d /appl/.` 로 한 번 들어가 autofs 가 마운트를 끝낸 뒤 df 를 봄(마운트가 늦을 때의 5번 재확인은 그대로). 접근과 df 를 한 작업으로 묶어 NFS 가 응답하지 않아도 15초 제한으로 끝남. /appl 에는 읽기 외에 아무것도 하지 않음.
 - 시험: ldap_setting/test_all.sh M-13 (접근 전엔 autofs 자리, 접근 뒤엔 NFS 를 보여 주는 가짜 df). 수정 전 코드는 M-13 에서 FAIL.
 
 ## 마운트 체크: df 재확인을 최대 5번으로 (같은 값으로 다시 적용한 노드 포함)
