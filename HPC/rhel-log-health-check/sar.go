@@ -18,7 +18,7 @@ func buildSarCmd(cfg *Config, opt Options) string {
 		fmt.Fprintf(&b, "if [ -f \"$f\" ]; then echo '===SAR %s==='; echo '--CPU--'; LC_ALL=C sar -u -f \"$f\" 2>/dev/null; echo '--MEM--'; LC_ALL=C sar -r -f \"$f\" 2>/dev/null; fi\n", label)
 	}
 	b.WriteString("exit 0\n")
-	return b.String()
+	return subshell(b.String())
 }
 
 // parseSar는 buildSarCmd 출력을 파싱해 CPU/MEM 평균과 임계값 이상 구간을 계산한다.

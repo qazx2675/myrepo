@@ -24,8 +24,11 @@ type Config struct {
 	Patterns map[string][]string `json:"patterns"`
 	// HardwareKey는 Patterns 중 하드웨어 장애 그룹명. dmesg와 교차확인에 쓰인다.
 	HardwareKey string `json:"hardware_key"`
-	// BootMarkers는 재부팅을 식별하는 로그 패턴(ERE 조각).
+	// BootMarkers는 재부팅을 식별하는 로그 패턴(ERE 조각). 대소문자 무시로 검색한다.
 	BootMarkers []string `json:"boot_markers"`
+	// LastCmd는 wtmp 재부팅 기록을 읽는 명령. 결과를 로그 마커와 대조한다.
+	// 기본 "last -F reboot" (연도·초까지 출력). 권한이 필요하면 "sudo last -F reboot".
+	LastCmd string `json:"last_cmd"`
 
 	TimeoutSec int `json:"-"`
 
@@ -34,6 +37,50 @@ type Config struct {
 	probRE  string                    `json:"-"`
 	hwRE    string                    `json:"-"`
 	bootRE  string                    `json:"-"`
+	nowCmd  string                    // 원격 현재 시각 명령(테스트에서 고정값으로 바꿈)
+}
+
+// legacyBootMarkers는 이전 버전 기본값이다. config.json에 이 값이 그대로 있으면
+// 타임스탬프 붙은 커널 줄·rsyslogd 시작 줄을 놓치므로 새 기본값으로 바꿔 쓴다.
+var legacyBootMarkers = []string{
+	"kernel: Linux version",
+	"kernel: Command line:",
+	`systemd\[1\]: Startup finished`,
+	"Booting Linux",
+	"syslogd.*restart",
+}
+
+// defaultBootMarkers: "kernel: [    0.000000] Linux version"처럼 printk 타임스탬프가 붙은 줄과
+// RHEL 6~9 rsyslogd 시작 줄("rsyslogd: [origin ...] start", "rsyslogd[123]: [origin ...] start")까지 잡는다.
+func defaultBootMarkers() []string {
+	return []string{
+		`kernel: (\[ *[0-9]+\.[0-9]+\] )?Linux version`,
+		`kernel: (\[ *[0-9]+\.[0-9]+\] )?Command line:`,
+		`systemd\[1\]: Startup finished`,
+		"Booting Linux",
+		`rsyslogd.*\] start$`,
+		"syslogd.*restart",
+	}
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// nowCommand는 원격 현재 시각을 찍는 명령(연도 없는 syslog 시각 해석 기준).
+func (c *Config) nowCommand() string {
+	if c.nowCmd != "" {
+		return c.nowCmd
+	}
+	return "date '+%Y-%m-%d %H:%M:%S'"
 }
 
 func defaultConfig() *Config {
@@ -92,13 +139,8 @@ func defaultConfig() *Config {
 				"remounting filesystem read-only",
 			},
 		},
-		BootMarkers: []string{
-			"kernel: Linux version",
-			"kernel: Command line:",
-			`systemd\[1\]: Startup finished`,
-			"Booting Linux",
-			"syslogd.*restart",
-		},
+		BootMarkers: defaultBootMarkers(),
+		LastCmd:     "last -F reboot",
 	}
 }
 
@@ -133,6 +175,12 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if len(c.BootMarkers) == 0 {
 		c.BootMarkers = def.BootMarkers
+	} else if sameStrings(c.BootMarkers, legacyBootMarkers) {
+		fmt.Fprintln(os.Stderr, "# 알림: 설정의 boot_markers가 이전 기본값이라 새 기본값(타임스탬프 커널 줄·rsyslogd 시작 포함)으로 바꿔 씁니다. config.json도 갱신하세요.")
+		c.BootMarkers = def.BootMarkers
+	}
+	if c.LastCmd == "" {
+		c.LastCmd = def.LastCmd
 	}
 	return &c, nil
 }
@@ -179,10 +227,12 @@ type Options struct {
 	To          string
 	Threshold   float64
 	NoSar       bool
+	Rotated     int  // 재부팅 검사에 포함할 로테이션 파일 수(최신 순). 음수=남아 있는 전체
+	NoLast      bool // last(wtmp) 대조 생략
 
-	DateT  time.Time
-	FromT  time.Time
-	ToT    time.Time
+	DateT   time.Time
+	FromT   time.Time
+	ToT     time.Time
 	hasDate bool
 }
 
