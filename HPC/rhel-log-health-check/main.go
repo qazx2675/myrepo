@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +23,8 @@ func main() {
 	timeout := flag.Int("timeout", 120, "호스트별 원격 명령 타임아웃(초)")
 	out := flag.String("out", "", "리포트 저장 경로 (기본: health-report-<시각>.txt)")
 	noSar := flag.Bool("no-sar", false, "sar 사용량 점검 생략")
+	rotated := flag.Int("rotated", -1, "재부팅 검사에 포함할 로테이션 파일 수(최신 순, messages-* · messages.N · .gz). -1=남아 있는 전체, 0=현재 파일만")
+	noLast := flag.Bool("no-last", false, "last(wtmp) 재부팅 기록과의 대조 생략")
 	flag.Parse()
 
 	cfg, err := LoadConfig(*configPath)
@@ -46,6 +49,8 @@ func main() {
 		To:          *to,
 		Threshold:   *threshold,
 		NoSar:       *noSar,
+		Rotated:     *rotated,
+		NoLast:      *noLast,
 	}
 	if err := opt.resolveDates(); err != nil {
 		fail("%v", err)
@@ -54,7 +59,7 @@ func main() {
 		fail("패턴 컴파일 실패: %v", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "점검 시작: 호스트 %d대, 동시 %d (%s)\n", len(hosts), *concurrency, time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Fprintln(os.Stderr, progressLine("점검 시작: 호스트 %d대, 동시 %d (%s)", len(hosts), *concurrency, time.Now().Format("2006-01-02 15:04:05")))
 
 	sem := make(chan struct{}, *concurrency)
 	var wg sync.WaitGroup
@@ -66,7 +71,7 @@ func main() {
 			defer wg.Done()
 			defer func() { <-sem }()
 			reports[i] = checkHost(cfg, opt, h)
-			fmt.Fprintf(os.Stderr, "  [%s] 완료\n", h)
+			fmt.Fprintln(os.Stderr, progressLine("  [%s] 완료", h))
 		}(i, h)
 	}
 	wg.Wait()
@@ -79,13 +84,18 @@ func main() {
 		outPath = fmt.Sprintf("health-report-%s.txt", time.Now().Format("20060102-150405"))
 	}
 	if err := os.WriteFile(outPath, []byte(report), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "리포트 저장 실패: %v\n", err)
+		fmt.Fprintln(os.Stderr, progressLine("리포트 저장 실패: %v", err))
 	} else {
-		fmt.Fprintf(os.Stderr, "리포트 저장: %s\n", outPath)
+		fmt.Fprintln(os.Stderr, progressLine("리포트 저장: %s", outPath))
 	}
 }
 
 func fail(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", a...)
+	fmt.Fprintln(os.Stderr, progressLine(format, a...))
 	os.Exit(1)
+}
+
+// progressLine은 진행 메시지를 셸 주석("# ...") 한 줄로 만든다. 터미널에 잘못 붙여넣어도 실행되지 않게.
+func progressLine(format string, a ...any) string {
+	return strings.TrimSuffix(pasteSafe(fmt.Sprintf(format, a...)), "\n")
 }
