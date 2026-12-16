@@ -1359,7 +1359,8 @@ while read -r h; do
         [ -n "$ip" ] && echo "$h: IPPROBE|10.9.9.9 51000 $ip 22"
     else
         case "$inner" in
-            *"ROOT="*) m="$(printf '%s' "$inner" | sed "s#ROOT=[^ ]*#ROOT=$FAKE_BASE/$h#")"; bash -c "$m" 2>&1 </dev/null | sed "s/^/$h: /" ;;
+            # 묶음마다 gossh 가 동시에 돌므로 원격 파일(node_apply.sh, .check)도 실제 노드처럼 호스트마다 따로 둔다
+            *"ROOT="*) m="$(printf '%s' "$inner" | sed -e "s#ROOT=[^ ]*#ROOT=$FAKE_BASE/$h#" -e "s#node_apply\.sh#node_apply.sh.$h#g")"; bash -c "$m" 2>&1 </dev/null | sed "s/^/$h: /" ;;
             *) echo "$h: APPLY|FAIL|ROOT 없는 명령은 시험에서 실행하지 않습니다" ;;
         esac
     fi
@@ -1949,9 +1950,9 @@ fi
 echo "[40] A-08~A-10 엔진 체크(-check) : 고른 인프라의 값과 비교 (가짜 gossh, df, getent)"
 ###############################################################################
 
-# 가짜 df, getent : 호출을 FAKE_DF_LOG 에 남기고, 노드 fixture 의 df.sh / getent.sh 를 실행한다
+# 가짜 df, getent, ls : 호출을 FAKE_DF_LOG 에 남기고, 노드 fixture 의 df.sh / getent.sh / ls.sh 를 실행한다
 DFBIN="$WORK/dfbin"; mkdir -p "$DFBIN"
-for c in df getent; do
+for c in df getent ls; do
     printf '#!/bin/bash\necho "%s $* | $ROOT" >> "$FAKE_DF_LOG"\n[ -f "$ROOT/%s.sh" ] || exit 2\n. "$ROOT/%s.sh"\n' $c $c $c > "$DFBIN/$c"
     chmod +x "$DFBIN/$c"
 done
@@ -1986,7 +1987,7 @@ if [ "$brc" = "2" ] && [ "$(fld "$before" files)" = "FAIL" ] && [ "$(fld "$befor
    has_line "$aout" 'svr001           OK    infra=n3 site=MR  dns/ntp=기본  auto.appl: /etc/auto.appl 기준' &&
    has_line "$aout" 'svr001           마운트 OK    /appl = n3-mr:/appl_mr' &&
    has_line "$aout" 'CHECKSUM|nodes=1|files_ok=1|files_fail=0|mount_ok=1|mount_warn=0|mount_hold=0|mount_fail=0|ok=1|warn=0|hold=0|fail=0|default_site=0|restart_pending=no' &&
-   [ "$(fsig "$VB/svr001")" = "$s0" ] && [ ! -e "$WORK/node_apply.sh.check" ]; then
+   [ "$(fsig "$VB/svr001")" = "$s0" ] && ! ls "$WORK"/node_apply.sh* >/dev/null 2>&1; then
     ok "A-08 적용 전은 7개 파일 모두 다름(FAIL, 2), 적용 후는 OK(0). 체크는 노드의 파일을 바꾸지 않음"
 else
     ng "A-08 적용 전/후 체크 오류 ($brc/$arc)" "$before
@@ -2231,6 +2232,16 @@ dfset svr001 ldap://10.30.0.1/auto.appl; mt M-08 FAIL unmounted "autofs(ldap://)
 echo 'echo "df: /appl: No such file or directory" >&2; exit 1' > "$VB/svr001/df.sh"; mt M-08 FAIL unmounted "df 가 /appl 을 찾지 못함"
 echo 'exit 127' > "$VB/svr001/df.sh";  mt M-08 FAIL error "df 를 실행할 수 없음(재시작 N + 이동 N 이어도 FAIL)" -applied-no-restart
 echo 'echo x; echo "n3-mr:/appl_mr 1 1 1 1% /appl"; exit 1' > "$VB/svr001/df.sh"; mt M-08 FAIL unmounted "df 가 실패하면 출력이 맞아도 OK 가 아님"
+
+# M-13 : autofs 는 /appl 안으로 처음 들어갈 때 마운트한다(direct map). df 만으로는 autofs 자리만 보이므로
+#        df 전에 /appl/. 에 한 번 들어가야 한다. 들어가기 전이면 autofs, 들어간 뒤면 NFS 를 보여 주는 가짜 df 로 확인
+echo 'touch "$ROOT/appl_accessed"' > "$VB/svr001/ls.sh"
+printf '%s\n' 'echo "Filesystem Size Used Avail Use% Mounted on"' \
+    'if [ -f "$ROOT/appl_accessed" ]; then echo "n3-mr:/appl_mr 10T 1T 9T 10% /appl"; else echo "/etc/auto.appl 0 0 0 - /appl"; fi' > "$VB/svr001/df.sh"
+rm -f "$VB/svr001/appl_accessed"; mt M-13 OK same "처음 접근 전엔 autofs 자리만 보이는 /appl"
+[ "$(sed 's/ |.*//' "$WORK/dflog")" = "$(printf 'ls -d /appl/.\ndf -hP /appl')" ] &&
+    ok "M-13 df 전에 ls -d /appl/. 로 한 번 접근해 마운트시키고 df 는 한 번만 실행" || ng "M-13 접근/df 순서 오류" "$(cat "$WORK/dflog")"
+rm -f "$VB/svr001/ls.sh" "$VB/svr001/appl_accessed"
 
 # M-09 : 응답 없음. 다른 노드의 결과는 나오고 gossh 출력이 남지 않는다 (실제 SSH 는 test_service.sh)
 vfix svr002; napply svr002 "$CC" n3 MR; dfset svr002 n3-mr:/appl_mr
