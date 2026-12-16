@@ -28,6 +28,7 @@ def inc(i):
         'title': '[REQ-%d] 서버%d 디스크 사용량 경고 #%d' % (1000 + i, i % 5 + 1, i),
         'status': ['접수', '처리중', '완료', '보류'][i % 4],
         'who': '사용자%d' % (i % 3 + 1),
+        'dept': ['인프라팀', '플랫폼팀', '보안팀', '개발팀'][i % 4],
     }
 
 
@@ -38,6 +39,7 @@ def detail_data(i):
         'title': d['title'],
         'status': d['status'],
         'who': d['who'],
+        'dept': d['dept'],
         'body': '현상: 서버%d /data 사용량 %d%% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 %d)' % (i % 5 + 1, 80 + i % 20, i),
         'comments': [
             {'author': '담당자%d' % n, 'date': '2026-12-%02d' % ((i + n) % 28 + 1),
@@ -58,13 +60,13 @@ def detail_html(i, split=False):
     c = ''.join('<div class="cmt"><span class="who">%s</span> : %s</div>' % (escape(x['author']), escape(x['text'])) for x in d['comments'])
     if split:
         return ('<table class="info-tbl"><tr><th>번호</th><td>%s</td></tr><tr><th>제목</th><td>%s</td></tr>'
-                '<tr><th>상태</th><td>%s</td></tr><tr><th>등록자</th><td>%s</td></tr></table>'
+                '<tr><th>상태</th><td>%s</td></tr><tr><th>등록자</th><td>%s</td></tr><tr><th>부서</th><td>%s</td></tr></table>'
                 '<div class="desc">%s</div>') % (
-            d['no'], escape(d['title']), escape(d['status']), escape(d['who']), escape(d['body']))
+            d['no'], escape(d['title']), escape(d['status']), escape(d['who']), escape(d['dept']), escape(d['body']))
     return ('<table class="info-tbl"><tr><th>번호</th><td>%s</td></tr><tr><th>제목</th><td>%s</td></tr>'
-            '<tr><th>상태</th><td>%s</td></tr><tr><th>등록자</th><td>%s</td></tr></table>'
+            '<tr><th>상태</th><td>%s</td></tr><tr><th>등록자</th><td>%s</td></tr><tr><th>부서</th><td>%s</td></tr></table>'
             '<div class="desc">%s</div><div class="cmt-area">%s</div>') % (
-        d['no'], escape(d['title']), escape(d['status']), escape(d['who']), escape(d['body']), c)
+        d['no'], escape(d['title']), escape(d['status']), escape(d['who']), escape(d['dept']), escape(d['body']), c)
 
 
 class Handler(SimpleHTTPRequestHandler):

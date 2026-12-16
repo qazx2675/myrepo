@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.2.0';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.3.0';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -112,6 +112,7 @@
       case 'diag-result': if (IS_TOP) panel.addDiag(msg.text); break;
       case 'view-started': if (IS_TOP) panel.viewStarted(); break;
       case 'learn-start': learn.start(msg.mode); break;
+      case 'field-learn': learn.startFields(msg.mode); break;
       case 'learn-paste': learn.paste(msg.text); break;
       case 'direct-learn': return dlearn.run();
       case 'direct-paste': return dlearn.run(String(msg.text || ''));
@@ -520,6 +521,112 @@
     }
     state.closeFails = (state.closeFails || 0) + 1;
     return false;
+  }
+
+  // ───────────────────────── 사용자·부서 항목 추출 ─────────────────────────
+  const cleanCell = (v) => String(v || '').replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  function fieldVal(el) {
+    if (!el) return '';
+    if (el.tagName === 'SELECT') {
+      const o = el.options && el.options[el.selectedIndex];
+      return (o && o.textContent) || el.value || '';
+    }
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+      return el.value || el.getAttribute('value') || el.textContent || '';
+    }
+    return textOf(el);
+  }
+  function findFieldLabel(el) {
+    if (!el) return '';
+    const doc = el.ownerDocument;
+    const td = el.closest && el.closest('td');
+    if (td) {
+      let p = td.previousElementSibling;
+      while (p && p.tagName !== 'TH') p = p.previousElementSibling;
+      if (p && p.tagName === 'TH') return cleanCell(textOf(p)).slice(0, 30);
+    }
+    const dd = el.closest && el.closest('dd');
+    if (dd) {
+      let p = dd.previousElementSibling;
+      while (p && p.tagName !== 'DT') p = p.previousElementSibling;
+      if (p && p.tagName === 'DT') return cleanCell(textOf(p)).slice(0, 30);
+    }
+    if (el.id && doc) {
+      const lb = doc.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (lb) return cleanCell(textOf(lb)).slice(0, 30);
+    }
+    return '';
+  }
+  function analyzeField(modalEl, targetEl) {
+    if (!modalEl || !targetEl || targetEl.nodeType !== 1) return null;
+    let frameIdx = -1, root = null;
+    if (targetEl.ownerDocument === modalEl.ownerDocument) {
+      if (!modalEl.contains(targetEl)) return null;
+      root = modalEl;
+    } else {
+      const frames = [...modalEl.querySelectorAll('iframe')];
+      frameIdx = frames.findIndex((f) => {
+        try { return f.contentDocument === targetEl.ownerDocument; } catch (e) { return false; }
+      });
+      if (frameIdx < 0) return null;
+      root = targetEl.ownerDocument.body || targetEl.ownerDocument.documentElement;
+    }
+    const rel = relPath(root, targetEl);
+    if (!rel) return null;
+    return {
+      frameIdx,
+      id: goodId(targetEl.id) ? targetEl.id : '',
+      rel,
+      label: findFieldLabel(targetEl),
+      sample: cleanCell(fieldVal(targetEl)).slice(0, 40),
+    };
+  }
+  function extractField(node, spec) {
+    if (!node || !spec) return '';
+    let root = node;
+    if (spec.frameIdx >= 0) {
+      const fr = node.querySelectorAll('iframe')[spec.frameIdx];
+      if (!fr) return '';
+      const srcdoc = fr.getAttribute('srcdoc');
+      if (srcdoc) {
+        try {
+          const d = new DOMParser().parseFromString(srcdoc, 'text/html');
+          root = d.body || d.documentElement;
+        } catch (e) { return ''; }
+      } else {
+        try { root = fr.contentDocument && (fr.contentDocument.body || fr.contentDocument.documentElement); } catch (e) { root = null; }
+      }
+      if (!root) return '';
+    }
+    if (spec.id) {
+      const byId = root.id === spec.id ? root : root.querySelector('#' + CSS.escape(spec.id));
+      if (byId) return cleanCell(fieldVal(byId));
+    }
+    const el = spec.rel ? resolvePath(root, spec.rel) : null;
+    if (el && (!spec.label || findFieldLabel(el) === spec.label)) return cleanCell(fieldVal(el));
+    if (spec.label) {
+      for (const lb of root.querySelectorAll('th,dt,label')) {
+        if (cleanCell(textOf(lb)) !== spec.label) continue;
+        if (lb.tagName === 'TH' || lb.tagName === 'DT') {
+          const want = lb.tagName === 'TH' ? 'TD' : 'DD';
+          let nx = lb.nextElementSibling;
+          while (nx && nx.tagName !== want) nx = nx.nextElementSibling;
+          if (nx) return cleanCell(fieldVal(nx));
+        } else if (lb.tagName === 'LABEL') {
+          const fId = lb.getAttribute('for');
+          const tgt = fId ? root.querySelector('#' + CSS.escape(fId)) : lb.nextElementSibling;
+          if (tgt) return cleanCell(fieldVal(tgt));
+        }
+      }
+    }
+    return el ? cleanCell(fieldVal(el)) : '';
+  }
+  function extractFields(node, cfg) {
+    const f = (cfg && cfg.fields) || {};
+    return {
+      user: extractField(node, f.user),
+      dept: extractField(node, f.dept),
+    };
   }
 
   // ───────────────────────── 복사(클론) ─────────────────────────
@@ -1307,29 +1414,29 @@
     return { kind: 'css', sel: text };
   }
   function normText(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
-  function findBySnippet(doc, sn) {
+  function findBySnippet(doc, sn, scopeEl) {
     if (sn.kind === 'css') {
-      const list = qa(doc, sn.sel).filter((e) => !isOurs(e));
+      const list = qa(doc, sn.sel).filter((e) => !isOurs(e) && (!scopeEl || scopeEl.contains(e)));
       const el = list.find(isVisible) || list[0];
       return el ? { el, score: 100 } : null;
     }
     if (sn.kind === 'xpath') {
       try {
         const n = doc.evaluate(sn.xp, doc, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-        return n && n.nodeType === 1 && !isOurs(n) ? { el: n, score: 100 } : null;
+        return n && n.nodeType === 1 && !isOurs(n) && (!scopeEl || scopeEl.contains(n)) ? { el: n, score: 100 } : null;
       } catch (e) { return null; }
     }
     const S = sn.el;
     const tag = S.tagName;
     if (S.id) {
       const byId = doc.getElementById(S.id);
-      if (byId && byId.tagName === tag && !isOurs(byId)) return { el: byId, score: 100 };
+      if (byId && byId.tagName === tag && !isOurs(byId) && (!scopeEl || scopeEl.contains(byId))) return { el: byId, score: 100 };
     }
     const sCls = [...S.classList].filter((c) => !STATE_CLASS.test(c));
     const attrs = [...S.attributes].filter((x) => !/^(id|class|style)$/i.test(x.name));
     const sText = normText(S.textContent);
     const sKids = S.children.length;
-    let cands = [...doc.getElementsByTagName(tag)].filter((c) => !isOurs(c));
+    let cands = [...(scopeEl || doc).getElementsByTagName(tag)].filter((c) => !isOurs(c));
     if (sCls.length) {
       const f = cands.filter((c) => sCls.some((x) => c.classList.contains(x)));
       if (f.length) cands = f;
@@ -1366,28 +1473,34 @@
   // ───────────────────────── 학습 ─────────────────────────
   const MSG = {
     click: {
-      row: '1/4 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.',
-      modal: '2/4 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게',
-      close: '3/4 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
-      next: '4/4 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
+      row: '1/6 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.',
+      modal: '2/6 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게',
+      user: '3/6 단계: 상세 창에서 [사용자이름] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      dept: '4/6 단계: 상세 창에서 [부서] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      close: '5/6 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
+      next: '6/6 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
     },
     paste: {
-      row: '1/4 단계 (HTML 붙여넣기): F12 → 요소 선택(Ctrl+Shift+C) → 첫 번째 인시던트 제목 클릭 → Elements 에서 선택된 줄 우클릭 → Copy → Copy outerHTML → 아래 칸에 붙여넣기. 확장이 그 요소를 찾아 대신 클릭합니다.',
-      modal: '2/4 단계 (HTML 붙여넣기): 상세 창이 열렸습니다. Elements 에서 상세 창 전체(본문+코멘트를 감싸는 바깥 요소)를 Copy outerHTML 해서 붙여넣으세요. (마우스로 지정해도 됩니다)',
-      close: '3/4 단계 (HTML 붙여넣기): 상세 창의 닫기 버튼 요소를 Copy outerHTML 해서 붙여넣으세요. 확장이 대신 눌러 창을 닫습니다. Esc 로만 닫히면 [Esc로 닫힘].',
-      next: '4/4 단계 (HTML 붙여넣기): 목록 아래 페이지 번호 "2" 요소를 Copy outerHTML 해서 붙여넣으세요. 페이지는 이동하지 않습니다. 다음 페이지가 없으면 [건너뛰기].',
+      row: '1/6 단계 (HTML 붙여넣기): F12 → 요소 선택(Ctrl+Shift+C) → 첫 번째 인시던트 제목 클릭 → Elements 에서 선택된 줄 우클릭 → Copy → Copy outerHTML → 아래 칸에 붙여넣기. 확장이 그 요소를 찾아 대신 클릭합니다.',
+      modal: '2/6 단계 (HTML 붙여넣기): 상세 창이 열렸습니다. Elements 에서 상세 창 전체(본문+코멘트를 감싸는 바깥 요소)를 Copy outerHTML 해서 붙여넣으세요. (마우스로 지정해도 됩니다)',
+      user: '3/6 단계 (HTML 붙여넣기): 상세 창에서 [사용자이름] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      dept: '4/6 단계 (HTML 붙여넣기): 상세 창에서 [부서] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      close: '5/6 단계 (HTML 붙여넣기): 상세 창의 닫기 버튼 요소를 Copy outerHTML 해서 붙여넣으세요. 확장이 대신 눌러 창을 닫습니다. Esc 로만 닫히면 [Esc로 닫힘].',
+      next: '6/6 단계 (HTML 붙여넣기): 목록 아래 페이지 번호 "2" 요소를 Copy outerHTML 해서 붙여넣으세요. 페이지는 이동하지 않습니다. 다음 페이지가 없으면 [건너뛰기].',
     },
   };
 
   const learn = {
     active: false, step: null, tmp: null, hl: null, cands: null, idx: 0, lastTarget: null, mode: 'click',
-    msg(step) { return (MSG[this.mode] || MSG.click)[step]; },
-    start(mode) {
-      this.stop();
-      this.active = true;
-      this.mode = mode === 'paste' ? 'paste' : 'click';
-      this.step = 'row';
-      this.tmp = {};
+    fieldsOnly: false, openedForFields: false, targetCfg: null, busy: false, frameWins: [], frameLoads: [],
+    msg(step) {
+      const t = (MSG[this.mode] || MSG.click)[step];
+      if (!this.fieldsOnly) return t;
+      if (step === 'user') return t.replace(/^3\/6 단계/, '1/2 단계');
+      if (step === 'dept') return t.replace(/^4\/6 단계/, '2/2 단계');
+      return t;
+    },
+    bindEvents() {
       this.onClick = (e) => this.click(e);
       this.onMove = (e) => this.move(e);
       this.onKey = (e) => this.key(e);
@@ -1397,16 +1510,141 @@
       window.addEventListener('mousemove', this.onMove, true);
       window.addEventListener('keydown', this.onKey, true);
       window.addEventListener('dblclick', this.onDbl, true);
+    },
+    start(mode) {
+      this.stop();
+      this.active = true;
+      this.mode = mode === 'paste' ? 'paste' : 'click';
+      this.step = 'row';
+      this.tmp = {};
+      this.bindEvents();
       if (IS_TOP) status(this.msg('row'));
+    },
+    async startFields(mode) {
+      if (this.busy) return;
+      const cfg = await findCfg();
+      if (!cfg) return;
+      this.busy = true;
+      let modal = findModal(document, cfg);
+      let opened = false;
+      if (!modal) {
+        const rows = findRows(document, cfg);
+        if (!rows.length) {
+          this.busy = false;
+          status('목록에서 행을 찾지 못했습니다.');
+          broadcast({ cmd: 'learn-done' });
+          return;
+        }
+        status('사용자·부서 학습을 위해 첫 번째 상세 창을 여는 중…');
+        fire(clickTargetOf(rows[0], cfg), cfg.row.dbl);
+        opened = true;
+        const tm = await getTimeoutMs();
+        const t0 = Date.now();
+        while (Date.now() - t0 < tm) {
+          await sleep(150);
+          const m = findModal(document, cfg);
+          if (m && framesReady(m)) {
+            const sig = modalSig(m);
+            if (sig && !isLoading(m, sig, {})) {
+              await sleep(450);
+              modal = findModal(document, cfg);
+              break;
+            }
+          }
+        }
+        if (!modal) modal = findModal(document, cfg);
+      }
+      this.busy = false;
+      if (!modal) {
+        status('상세 창을 열지 못했습니다. 먼저 [학습] 또는 [진단]을 확인하세요.');
+        broadcast({ cmd: 'learn-done' });
+        return;
+      }
+      this.stop();
+      this.active = true;
+      this.fieldsOnly = true;
+      this.openedForFields = opened;
+      this.targetCfg = cfg;
+      this.mode = mode === 'paste' ? 'paste' : 'click';
+      this.step = 'user';
+      this.tmp = { modalEl: modal, fields: {} };
+      this.bindEvents();
+      this.attachModalFrames();
+      status(this.msg('user'));
     },
     stop() {
       if (!this.active) return;
       this.active = false;
+      this.fieldsOnly = false;
+      this.openedForFields = false;
+      this.targetCfg = null;
+      this.lastTarget = null;
+      this.cands = null;
       window.removeEventListener('click', this.onClick, true);
       window.removeEventListener('mousemove', this.onMove, true);
       window.removeEventListener('keydown', this.onKey, true);
       window.removeEventListener('dblclick', this.onDbl, true);
+      this.clearModalFrames();
       this.hideHl();
+    },
+    frameOfDoc(doc) {
+      const m = this.tmp && this.tmp.modalEl;
+      if (!m || !doc || doc === document) return null;
+      return [...m.querySelectorAll('iframe')].find((f) => {
+        try { return f.contentDocument === doc; } catch (e) { return false; }
+      }) || null;
+    },
+    attachModalFrames() {
+      this.clearModalFrames();
+      const m = this.tmp && this.tmp.modalEl;
+      if (!m) return;
+      const hook = (f) => {
+        try {
+          const w = f.contentWindow;
+          if (!w || w === window || this.frameWins.includes(w)) return;
+          w.addEventListener('click', this.onClick, true);
+          w.addEventListener('mousemove', this.onMove, true);
+          w.addEventListener('keydown', this.onKey, true);
+          this.frameWins.push(w);
+        } catch (e) { /* 다른 출처 */ }
+      };
+      for (const f of m.querySelectorAll('iframe')) {
+        hook(f);
+        const onl = () => hook(f);
+        f.addEventListener('load', onl);
+        this.frameLoads.push([f, onl]);
+      }
+    },
+    clearModalFrames() {
+      for (const w of this.frameWins) {
+        try {
+          w.removeEventListener('click', this.onClick, true);
+          w.removeEventListener('mousemove', this.onMove, true);
+          w.removeEventListener('keydown', this.onKey, true);
+        } catch (e) { /* 무시 */ }
+      }
+      for (const [f, onl] of this.frameLoads) {
+        try { f.removeEventListener('load', onl); } catch (e) { /* 무시 */ }
+      }
+      this.frameWins = [];
+      this.frameLoads = [];
+    },
+    fieldCandidates(target) {
+      const m = this.tmp && this.tmp.modalEl;
+      if (!m || !target || target.nodeType !== 1) return [];
+      const doc = target.ownerDocument;
+      let root = null;
+      if (doc === m.ownerDocument) {
+        if (!m.contains(target)) return [];
+        root = m;
+      } else if (this.frameOfDoc(doc)) {
+        root = doc.body || doc.documentElement;
+      }
+      if (!root) return [];
+      const c = [];
+      for (let el = target; el && el !== root; el = el.parentElement) c.push(el);
+      if (!c.length) c.push(target);
+      return c;
     },
     hideHl() { if (this.hl) { this.hl.remove(); this.hl = null; } },
     showHl(el) {
@@ -1417,7 +1655,12 @@
         document.documentElement.appendChild(this.hl);
       }
       const r = el.getBoundingClientRect();
-      Object.assign(this.hl.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+      let ox = 0, oy = 0;
+      if (el.ownerDocument !== document) {
+        const fr = this.frameOfDoc(el.ownerDocument);
+        if (fr) { const frRect = fr.getBoundingClientRect(); ox = frRect.left; oy = frRect.top; }
+      }
+      Object.assign(this.hl.style, { left: (r.left + ox) + 'px', top: (r.top + oy) + 'px', width: r.width + 'px', height: r.height + 'px' });
     },
     // 붙여넣기로 찾은 요소를 잠깐 표시
     flash(el) {
@@ -1427,7 +1670,18 @@
       this.flashT = setTimeout(() => { if (this.step !== 'modal') this.hideHl(); }, 1500);
     },
     move(e) {
-      if (this.step !== 'modal' || isOurs(e.target)) return;
+      if (isOurs(e.target)) return;
+      if (this.step === 'user' || this.step === 'dept') {
+        if (e.target === this.lastTarget) return;
+        const c = this.fieldCandidates(e.target);
+        if (!c.length) { this.lastTarget = null; this.cands = null; this.hideHl(); return; }
+        this.lastTarget = e.target;
+        this.cands = c;
+        this.idx = 0;
+        this.showHl(this.cands[this.idx]);
+        return;
+      }
+      if (this.step !== 'modal') return;
       if (e.target === this.lastTarget) return;
       this.lastTarget = e.target;
       this.cands = modalCandidates(e.target);
@@ -1436,7 +1690,7 @@
       this.showHl(this.cands[this.idx]);
     },
     key(e) {
-      if (!e.isTrusted || this.step !== 'modal' || !this.cands || isOurs(e.target)) return;
+      if (!e.isTrusted || !(this.step === 'modal' || this.step === 'user' || this.step === 'dept') || !this.cands || isOurs(e.target)) return;
       if (e.key === 'ArrowUp') this.idx = Math.min(this.cands.length - 1, this.idx + 1);
       else if (e.key === 'ArrowDown') this.idx = Math.max(0, this.idx - 1);
       else return;
@@ -1444,13 +1698,20 @@
       this.showHl(this.cands[this.idx]);
     },
     click(e) {
-      if (!e.isTrusted || isOurs(e.target) || !(e.target instanceof Element)) return;
+      if (!e.isTrusted || isOurs(e.target) || !e.target || e.target.nodeType !== 1) return;
       const t = e.target;
       if (this.step === 'row') { this.doRow(t, e, false); return; }
       if (this.step === 'modal') {
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         const cands = this.cands && this.cands.length ? this.cands : modalCandidates(t);
         this.doModal(cands[this.cands ? this.idx : pickDefaultIndex(cands)]);
+        return;
+      }
+      if (this.step === 'user' || this.step === 'dept') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        const c = (this.lastTarget === t && this.cands && this.cands.length) ? this.cands : this.fieldCandidates(t);
+        if (!c.length) { status('열린 상세 창 안의 항목을 클릭해 주세요.'); return; }
+        this.doField(this.step, c[this.lastTarget === t && this.cands ? this.idx : 0]);
         return;
       }
       if (this.step === 'close') { this.doClose(t.closest('a,button,input,[onclick],[role=button]') || t, false); return; }
@@ -1485,9 +1746,33 @@
     doModal(el) {
       this.tmp.modalEl = el;
       this.tmp.modal = { sel: cssPath(el, false), selNth: cssPath(el, true), sample: textOf(el).slice(0, 80) };
+      this.tmp.fields = {};
       this.hideHl();
-      this.step = 'close';
-      status(this.msg('close'));
+      this.lastTarget = null; this.cands = null;
+      this.step = 'user';
+      this.attachModalFrames();
+      status(this.msg('user'));
+    },
+    doField(kind, el) {
+      const info = analyzeField(this.tmp.modalEl, el);
+      if (!info) { status('열린 상세 창 안의 항목을 클릭해 주세요.'); return; }
+      this.tmp.fields = this.tmp.fields || {};
+      this.tmp.fields[kind] = info;
+      const name = kind === 'user' ? '사용자이름' : '부서';
+      const sample = info.sample ? ' ("' + info.sample + '")' : '';
+      this.hideHl();
+      this.lastTarget = null; this.cands = null;
+      if (kind === 'user') {
+        this.step = 'dept';
+        status(name + ' 지정됨' + sample + '.\n' + this.msg('dept'));
+      } else {
+        this.clearModalFrames();
+        if (this.fieldsOnly) this.finishFields();
+        else {
+          this.step = 'close';
+          status(name + ' 지정됨' + sample + '.\n' + this.msg('close'));
+        }
+      }
     },
     doClose(b, byPaste) {
       const m = this.tmp.modalEl;
@@ -1507,9 +1792,27 @@
     // 패널에 붙여넣은 HTML/선택자로 현재 단계를 진행
     paste(text) {
       if (!this.active || this.step === 'wait') return;
-      if (this.step !== 'row' && !(this.tmp && this.tmp.row)) return; // 행을 지정한 프레임만
+      if (this.step !== 'row' && !(this.tmp && (this.tmp.row || this.fieldsOnly))) return; // 행을 지정한 프레임만
       const sn = parseSnippet(text);
       if (!sn) return;
+      if (this.step === 'user' || this.step === 'dept') {
+        const m = this.tmp && this.tmp.modalEl;
+        if (!m) return;
+        let hit = findBySnippet(document, sn, m);
+        if (!hit) {
+          for (const f of m.querySelectorAll('iframe')) {
+            try {
+              const fd = f.contentDocument;
+              if (fd) { hit = findBySnippet(fd, sn, fd.body || fd.documentElement); if (hit) break; }
+            } catch (e) { /* 다른 출처 */ }
+          }
+        }
+        if (!hit) return;
+        broadcast({ cmd: 'paste-ok', text: '찾았습니다: ' + descEl(hit.el) + ' (일치도 ' + hit.score + '%)' });
+        this.flash(hit.el);
+        this.doField(this.step, hit.el);
+        return;
+      }
       const hit = findBySnippet(document, sn);
       if (!hit) return; // 다른 프레임이 찾을 수 있음 → 못 찾으면 패널이 안내
       broadcast({ cmd: 'paste-ok', text: '찾았습니다: ' + descEl(hit.el) + ' (일치도 ' + hit.score + '%)' });
@@ -1524,8 +1827,31 @@
       setTimeout(() => { this.step = 'next'; status(this.msg('next')); }, 600);
     },
     action(a) {
-      if (a === 'cancel') { this.stop(); status('학습을 취소했습니다.'); broadcast({ cmd: 'learn-done' }); return; }
-      if (!this.tmp || !this.tmp.row) return; // 행을 클릭한 프레임만 처리
+      if (a === 'cancel') {
+        const fOnly = this.fieldsOnly, opened = this.openedForFields, cfg = this.targetCfg, m = this.tmp && this.tmp.modalEl;
+        this.stop();
+        if (fOnly && opened && cfg && m) closeModal(document, cfg, m, { closeFails: 0 });
+        status('학습을 취소했습니다.');
+        broadcast({ cmd: 'learn-done' });
+        return;
+      }
+      if (!this.tmp || (!this.tmp.row && !this.fieldsOnly)) return; // 행을 클릭한 프레임만 처리
+      if (this.step === 'user' && a === 'skip') {
+        this.tmp.fields = this.tmp.fields || {};
+        this.tmp.fields.user = null;
+        this.step = 'dept';
+        status('사용자이름 건너뜀.\n' + this.msg('dept'));
+        return;
+      }
+      if (this.step === 'dept' && a === 'skip') {
+        this.tmp.fields = this.tmp.fields || {};
+        this.tmp.fields.dept = null;
+        this.clearModalFrames();
+        this.hideHl();
+        if (this.fieldsOnly) this.finishFields();
+        else { this.step = 'close'; status('부서 건너뜀.\n' + this.msg('close')); }
+        return;
+      }
       if (this.step === 'close' && a === 'esc') { this.tmp.close = { type: 'esc' }; pressEsc(document); this.toNext(); return; }
       if (this.step === 'close' && a === 'skip') {
         this.tmp.close = { type: 'auto' };
@@ -1537,6 +1863,28 @@
       }
       if (this.step === 'next' && a === 'skip') { this.tmp.next = null; this.finish(); }
     },
+    async finishFields() {
+      const cfg = this.targetCfg;
+      const modal = this.tmp && this.tmp.modalEl;
+      const opened = this.openedForFields;
+      const fields = (this.tmp && this.tmp.fields) || {};
+      this.stop();
+      const s = await loadStore();
+      let saved = false;
+      for (const c0 of Object.values(s.paths)) {
+        if (c0.path === cfg.path && c0.learnedAt === cfg.learnedAt) {
+          c0.fields = fields;
+          saved = true;
+        }
+      }
+      if (saved) await saveStore(s);
+      if (opened && modal) await closeModal(document, cfg, modal, { closeFails: 0 });
+      const u = fields.user ? (fields.user.sample || '지정됨') : '건너뜀';
+      const d = fields.dept ? (fields.dept.sample || '지정됨') : '건너뜀';
+      status((saved ? '사용자·부서 학습 완료!' : '학습한 설정을 찾지 못해 저장하지 못했습니다.') + ' (사용자: ' + u + ', 부서: ' + d + ')');
+      broadcast({ cmd: 'learn-done' });
+      broadcast({ cmd: 'direct-state' });
+    },
     async finish() {
       const cfg = {
         v: 1,
@@ -1545,6 +1893,7 @@
         learnMode: this.mode,
         row: this.tmp.row,
         modal: this.tmp.modal,
+        fields: this.tmp.fields || {},
         close: this.tmp.close || { type: 'auto' },
         next: this.tmp.next || null,
       };
@@ -1555,6 +1904,7 @@
       const n = findRows(document, cfg).length;
       status('학습 완료! 이 페이지에서 인시던트 ' + n + '건을 찾았습니다. [이어보기 시작]을 누르세요.');
       broadcast({ cmd: 'learn-done' });
+      broadcast({ cmd: 'direct-state' });
     },
   };
 
@@ -1598,6 +1948,9 @@
         sc.forEach(([x, md]) => L.push('              ' + x.tagName.toLowerCase() + (x.id ? '#' + x.id : '') + (typeof x.className === 'string' && x.className.trim() ? '.' + x.className.trim().replace(/\s+/g, '.') : '') +
           ' ' + Math.round(x.getBoundingClientRect().width) + 'x' + x.clientHeight + ' (내용 ' + x.scrollHeight + ') → ' + (md === 'keep' ? '스크롤 유지' : '펼침')));
       }
+      const flds = cfg.fields || {};
+      const fDesc = (sp) => (sp ? (sp.sample ? '"' + sp.sample + '"' : '지정됨') + (sp.label ? ' (라벨 "' + sp.label + '")' : '') : '미지정');
+      L.push('  [추출 항목] 사용자: ' + fDesc(flds.user) + ' / 부서: ' + fDesc(flds.dept));
       const c = cfg.close || {};
       L.push('  [닫기] 방식: ' + (c.type === 'el' ? '버튼 클릭 "' + (c.text || '') + '" (' + (c.rel ? '창 기준 경로' : c.sel) + ')' : c.type === 'esc' ? 'Esc 키' : '자동 추측'));
       const nx = cfg.next;
@@ -1671,11 +2024,16 @@
   #isv-viewer .isv-item.isv-match .isv-head{background:#92400e}
   #isv-viewer .isv-toc a.isv-match{background:#fef3c7}
   #isv-viewer .isv-toc a.isv-match.isv-cur{background:#fde68a}
-  #isv-viewer .isv-flt{display:none;width:100%;gap:8px;align-items:flex-start}
+  #isv-viewer .isv-flt{display:none;width:100%;gap:8px;align-items:flex-start;flex-wrap:wrap}
   #isv-viewer .isv-flt.on{display:flex}
   #isv-viewer .isv-flt textarea{width:340px;height:90px;font:12px Consolas,monospace;padding:4px;border:2px solid #059669;border-radius:4px;box-sizing:border-box}
   #isv-viewer .isv-flt .isv-fc{display:flex;flex-direction:column;gap:6px}
   #isv-viewer .isv-fst{color:#065f46;font-size:12px;line-height:1.5;white-space:pre-wrap}
+  #isv-viewer .isv-fex{display:none;flex-direction:column;gap:4px;flex:1;min-width:300px;max-width:560px}
+  #isv-viewer .isv-fex.on{display:flex}
+  #isv-viewer .isv-fex-h{display:flex;gap:6px;align-items:center;font-size:12px;color:#1e3a8a;font-weight:bold}
+  #isv-viewer .isv-fcopy-st{font-weight:normal;color:#059669}
+  #isv-viewer .isv-flt textarea.isv-fout{width:100%;height:90px;border-color:#2563eb;background:#f8fafc;white-space:pre;overflow:auto;tab-size:14}
   #isv-viewer .isv-fbtn.on{background:#059669;color:#fff;border-color:#059669}
   #isv-viewer .isv-fo{background:#059669;border-radius:10px;padding:1px 8px;font-weight:bold}
   #isv-viewer .isv-item.isv-dup .isv-head{background:#b91c1c}
@@ -1730,7 +2088,9 @@
         '<span class="isv-hits"></span><label><input type="checkbox" class="isv-only"> 일치하는 건만 보기</label>' +
         '<button class="isv-btn isv-fbtn" title="엑셀에서 복사한 인시던트 목록으로 거르기">목록 필터</button></div>' +
         '<div class="isv-flt"><textarea class="isv-fin" placeholder="엑셀에서 인시던트 번호(또는 제목) 열을 복사해 붙여넣기(Ctrl+V). 한 줄에 한 건."></textarea>' +
-        '<div class="isv-fc"><div><button class="isv-btn isv-fapply">필터 적용</button> <button class="isv-btn isv-fclear">필터 해제</button></div><div class="isv-fst"></div></div></div></div>' +
+        '<div class="isv-fc"><div><button class="isv-btn isv-fapply">필터 적용</button> <button class="isv-btn isv-fclear">필터 해제</button></div><div class="isv-fst"></div></div>' +
+        '<div class="isv-fex"><div class="isv-fex-h"><span>엑셀 복사용 (이름 ⇥ 부서 ⇥ 인시던트)</span><button class="isv-btn isv-fcopy">복사</button><span class="isv-fcopy-st"></span></div>' +
+        '<textarea class="isv-fout" readonly wrap="off" placeholder="목록 필터를 적용하면 탭으로 구분된 목록이 표시됩니다."></textarea></div></div></div>' +
         '<div class="isv-list"></div><div class="isv-list isv-flist" style="display:none"></div><div class="isv-sent"></div></div>';
       // body 밖(html 끝)에 붙인다: 페이지 스크립트가 getElementById 로 우리 복사본을 잡지 않게
       vd.documentElement.appendChild(d);
@@ -1790,9 +2150,13 @@
       this.fIn = d.querySelector('.isv-fin');
       this.fSt = d.querySelector('.isv-fst');
       this.fHead = d.querySelector('.isv-fh');
+      this.fEx = d.querySelector('.isv-fex');
+      this.fOut = d.querySelector('.isv-fout');
+      this.fCopySt = d.querySelector('.isv-fcopy-st');
       this.fBtn.onclick = () => { this.fBox.classList.toggle('on'); if (this.fBox.classList.contains('on')) this.fIn.focus(); };
       d.querySelector('.isv-fapply').onclick = () => this.setFilter(this.fIn.value);
       d.querySelector('.isv-fclear').onclick = () => { this.fIn.value = ''; this.clearFilter(); };
+      d.querySelector('.isv-fcopy').onclick = () => this.copyFilterOut();
       this.fIn.addEventListener('paste', () => setTimeout(() => this.setFilter(this.fIn.value), 0));
       this.fIn.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.fBox.classList.remove('on'); }
@@ -2092,6 +2456,9 @@
       this.fBtn.classList.remove('on');
       this.fHead.textContent = '';
       this.fSt.textContent = '필터를 해제했습니다. 전체 ' + this.count + '건을 보여 줍니다.';
+      if (this.fOut) this.fOut.value = '';
+      if (this.fEx) this.fEx.classList.remove('on');
+      if (this.fCopySt) this.fCopySt.textContent = '';
       this.main.scrollTop = 0;
       this.fitAll();
       this.runSearch(true);
@@ -2108,6 +2475,8 @@
       };
       const usedSec = new Map(); // 인시던트 → 처음 나온 목록 번호
       const usedKey = new Map(); // 못 찾은 글자 → 처음 나온 목록 번호
+      const tsv = [];
+      const tsvByIdx = new Map();
       let found = 0, dup = 0, miss = 0;
       const mkCard = (cls, idx, headTxt, bodyEl) => {
         const sec = document.createElement('div');
@@ -2144,9 +2513,11 @@
           if (hit) break;
         }
         const key = norm(cells[0]);
+        const raw = cleanCell(cells[0]);
         const prev = hit ? usedSec.get(hit.s) : usedKey.get(key);
         if (prev) {
           dup++;
+          tsv.push(hit && tsvByIdx.has(prev) ? tsvByIdx.get(prev) : ['', '', raw].join('\t'));
           const p = document.createElement('div');
           p.textContent = '⚠ 이전 목록 ' + prev + '번과 중복되었습니다. (' + label + ') ';
           const target = this.listF.querySelector('[data-fi="' + prev + '"]');
@@ -2169,6 +2540,10 @@
           usedSec.set(hit.s, idx);
           usedKey.set(key, idx);
           const sec = hit.s;
+          const inc = sec._no || incNo(sec._title) || raw;
+          const line = [cleanCell(sec._user), cleanCell(sec._dept), cleanCell(inc)].join('\t');
+          tsv.push(line);
+          tsvByIdx.set(idx, line);
           sec.dataset.fi = idx;
           const fo = document.createElement('span');
           fo.className = 'isv-fo';
@@ -2179,6 +2554,7 @@
           return;
         }
         miss++;
+        tsv.push(['', '', raw].join('\t'));
         usedKey.set(key, idx);
         const p = document.createElement('div');
         p.textContent = '불러온 인시던트(전체 ' + this.count + '건)에서 찾지 못했습니다: ' + label +
@@ -2194,6 +2570,12 @@
       this.listAll.style.display = 'none'; this.tocAll.style.display = 'none';
       this.listF.style.display = ''; this.tocF.style.display = '';
       this.fBtn.classList.add('on');
+      if (this.fOut) {
+        this.fOut.value = tsv.join('\n');
+        this.fEx.classList.add('on');
+        const hasF = this.cfg && this.cfg.fields && (this.cfg.fields.user || this.cfg.fields.dept);
+        if (!this.copyTimer) this.fCopySt.textContent = hasF ? '' : '(사용자·부서 미학습)';
+      }
       this.updFilterStatus();
       this.main.scrollTop = keepScroll ? st : 0;
       this.fitAll();
@@ -2204,6 +2586,31 @@
       this.fSt.textContent = '목록 ' + this.filter.length + '개: 찾음 ' + this.fFound + ' · 중복 ' + this.fDup + ' · 못 찾음 ' + this.fMiss +
         '\n(불러온 전체 ' + this.count + '건 중에서 붙여넣은 순서대로 표시)';
       this.fHead.textContent = ' · 필터 ' + this.filter.length + '개';
+    },
+    async copyFilterOut() {
+      const txt = this.fOut ? this.fOut.value : '';
+      if (!txt) return;
+      let ok = false;
+      try {
+        if (this.vw && this.vw.navigator && this.vw.navigator.clipboard && this.vw.navigator.clipboard.writeText) {
+          await this.vw.navigator.clipboard.writeText(txt);
+          ok = true;
+        }
+      } catch (e) { /* 폴백 사용 */ }
+      if (!ok) {
+        try {
+          this.fOut.focus();
+          this.fOut.select();
+          ok = this.vd.execCommand('copy');
+        } catch (e) { ok = false; }
+      }
+      clearTimeout(this.copyTimer);
+      const n = txt.split('\n').length;
+      this.fCopySt.textContent = ok ? '복사됨 (' + n + '줄)' : '복사 실패 (직접 선택해 Ctrl+C)';
+      this.copyTimer = setTimeout(() => {
+        this.copyTimer = null;
+        if (this.fCopySt) this.fCopySt.textContent = '';
+      }, 2500);
     },
     addPageMark(num) {
       const s = document.createElement('span');
@@ -2233,6 +2640,9 @@
       } else body.textContent = '불러오지 못했습니다: ' + err;
       sec.append(head, body);
       sec._title = title;
+      const flds = node ? extractFields(node, this.cfg) : { user: '', dept: '' };
+      sec._user = flds.user;
+      sec._dept = flds.dept;
       this.listAll.appendChild(sec);
       if (body.shadowRoot) restoreScroll(body.shadowRoot);
       this.io.observe(sec);
@@ -2423,6 +2833,9 @@
       sr.appendChild(node);
       node.setAttribute('data-isv-root', '1');
       restoreScroll(sr);
+      const flds = extractFields(node, this.cfg);
+      sec._user = flds.user;
+      sec._dept = flds.dept;
       let tag = sec.querySelector('.isv-upd');
       if (!tag) { tag = document.createElement('span'); tag.className = 'isv-upd'; sec.querySelector('.isv-head').appendChild(tag); }
       tag.textContent = (wasFail ? '다시 불러옴 ' : '바뀜 ') + hhmm(Date.now());
@@ -3077,6 +3490,10 @@
             <button class="x diag">진단</button>
             <button class="x reset">설정 초기화</button>
           </div>
+          <div class="row nr" style="align-items:center">
+            <button class="x flearn">사용자·부서 학습</button>
+            <span class="fst" style="font-size:12px;color:#4b5563"></span>
+          </div>
           <div class="mode nr">학습 방식:
             <label><input type="radio" name="lm" value="click" checked> 직접 클릭</label>
             <label><input type="radio" name="lm" value="paste"> F12 HTML 붙여넣기</label>
@@ -3144,6 +3561,20 @@
         this.pin.value = ''; this.pm.textContent = '';
         broadcast({ cmd: 'learn-start', mode });
       };
+      $('.flearn').onclick = () => {
+        const mode = modeOf();
+        this.box.classList.toggle('pastemode', mode === 'paste');
+        this.setLearning(true);
+        this.dg.style.display = 'none';
+        this.pin.value = ''; this.pm.textContent = '';
+        this.setStatus('사용자·부서 학습을 준비하는 중…');
+        clearTimeout(this.flearnT);
+        this.flearnT = setTimeout(() => {
+          this.setLearning(false);
+          this.setStatus('목록이 있는 화면에서 학습한 설정을 찾지 못했습니다. 먼저 [학습]을 하세요.');
+        }, 4000);
+        broadcast({ cmd: 'field-learn', mode });
+      };
       this.pin = $('.pin');
       this.pm = $('.pm');
       const apply = () => {
@@ -3196,13 +3627,20 @@
       try { if (this.preWin && !this.preWin.closed && (!viewer.vw || viewer.vw !== this.preWin || !viewer.open)) this.preWin.close(); } catch (e) { /* 무시 */ }
       this.preWin = null;
     },
-    setStatus(t) { if (!this.host) this.build(); clearTimeout(this.dT); this.stEl.textContent = t; },
+    setStatus(t) { if (!this.host) this.build(); clearTimeout(this.dT); clearTimeout(this.flearnT); this.stEl.textContent = t; },
     // 배운 상세 요청이 있는지, 직접 받기 사용 여부를 패널에 맞춘다
     refreshDirect() {
       if (!this.root) return;
       loadStore().then((s) => {
         this.root.querySelector('.ddo').checked = s.opts.direct !== false;
-        this.root.querySelector('.dst').textContent = Object.values(s.paths).some((c) => c.direct) ? '(배운 요청 있음)' : '(배운 요청 없음)';
+        const cfgs = Object.values(s.paths);
+        this.root.querySelector('.dst').textContent = cfgs.some((c) => c.direct) ? '(배운 요청 있음)' : '(배운 요청 없음)';
+        const fst = this.root.querySelector('.fst');
+        if (fst) {
+          const hasU = cfgs.some((c) => c.fields && c.fields.user);
+          const hasD = cfgs.some((c) => c.fields && c.fields.dept);
+          fst.textContent = hasU && hasD ? '(사용자·부서 학습됨)' : hasU ? '(사용자만 학습됨)' : hasD ? '(부서만 학습됨)' : '(미학습)';
+        }
       });
     },
     setLearning(on) { if (!this.host) this.build(); this.box.classList.toggle('learning', !!on); },
