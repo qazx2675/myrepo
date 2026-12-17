@@ -51,10 +51,21 @@ check() {
     done
     grep -qs 'profile.d' /etc/csh.cshrc /etc/csh.login || { echo "csh        : /etc/csh.cshrc·csh.login 이 /etc/profile.d 를 읽지 않습니다"; ok=0; }
     echo "-- mn 을 다시 정의할 수 있는 줄 (있으면 그 줄이 toolhub 훅을 덮어씁니다) --"
-    grep -Hn -E "alias[[:space:]]+mnc?([[:space:]=]|\$)|^[[:space:]]*mnc?[[:space:]]*\(\)" \
+    local hits
+    hits="$(grep -Hn -E "alias[[:space:]]+mnc?([[:space:]=]|\$)|^[[:space:]]*mnc?[[:space:]]*\(\)" \
         /etc/csh.cshrc /etc/csh.login /etc/bashrc /etc/profile \
         "${HOME:-/nonexistent}/.cshrc" "${HOME:-/nonexistent}/.tcshrc" "${HOME:-/nonexistent}/.login" \
-        "${HOME:-/nonexistent}/.bashrc" "${HOME:-/nonexistent}/.bash_profile" 2>/dev/null || echo "(없음)"
+        "${HOME:-/nonexistent}/.bashrc" "${HOME:-/nonexistent}/.bash_profile" \
+        $(ls /etc/profile.d/*.csh /etc/profile.d/*.sh 2>/dev/null | grep -v -x -e /etc/profile.d/mn.csh -e /etc/profile.d/mn.sh) \
+        2>/dev/null)"
+    if [ -n "$hits" ]; then echo "$hits"; ok=0; else echo "(없음)"; fi
+    if command -v csh >/dev/null 2>&1; then
+        if printf 'alias mn\n' | csh -l 2>/dev/null | grep -q 'mn.sh tui'; then
+            echo "csh 로그인 : 새 csh 로그인 셸에서 mn 이 정의됨"
+        else
+            echo "csh 로그인 : 새 csh 로그인 셸에서 mn 이 정의되지 않음"; ok=0
+        fi
+    fi
     if [ "${MN_HOOK:-}" = 1 ]; then echo "호출       : mn/mnc 훅으로 호출됨"; fi
     echo "-- 지금 셸의 mn 정의는 직접 확인하세요: csh 는 'alias mn', bash 는 'type mn' --"
     echo "   'env MN_HOOK=1 bash /usr/local/lib/toolhub/mn.sh tui ... ; source \$HOME/.mn_cd' 이어야 이동됩니다."
