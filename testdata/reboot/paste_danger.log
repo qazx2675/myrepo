@@ -1,0 +1,9 @@
+Dec 16 08:59:30 host1 sshd[777]: Invalid user x;reboot from 10.0.0.5 port 22
+Dec 16 08:59:40 host1 kernel: Kernel panic - comm x;reboot $(touch PWNED) `touch PWNED2` > CLOBBER && reboot
+Dec 16 08:59:41 host1 kernel: Out of memory: Killed process 4242 (sh -c "reboot | poweroff")
+Dec 16 08:59:42 host1 kernel: EXT4-fs error (device sda1): name ]52;c;cmVib290Cg==[2K hidden
+Dec 16 08:59:43 host1 kernel: Kernel panic - not syncing: Fatal exception; reboot > CLOBBER && touch PWNED
+Dec 16 08:59:44 host1 kernel: Out of memory: Killed process 88 total-vm:1kB | reboot & poweroff
+Dec 16 09:00:05 host1 kernel: Linux version 4.18.0-513.el8.x86_64 #1 SMP
+Dec 16 09:00:40 host1 systemd[1]: Startup finished in 30.0s.
+Dec 16 08:59:45 host1 kernel: Out of memory:	Killed process 77 (tab			)

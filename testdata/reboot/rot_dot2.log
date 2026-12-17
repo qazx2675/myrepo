@@ -1,0 +1,5 @@
+Nov 29 03:10:01 host1 crond[900]: (root) CMD (run-parts /etc/cron.daily)
+Nov 30 06:00:00 host1 kernel: Linux version 4.18.0-513.el8.x86_64 (mockbuild@x86-vm-07.build.eng.bos.redhat.com) (gcc version 8.5.0) #1 SMP
+Nov 30 06:00:00 host1 kernel: mce: [Hardware Error]: Machine check events logged
+Nov 30 06:00:31 host1 systemd[1]: Startup finished in 1.800s (kernel) + 3.000s (initrd) + 26.200s (userspace) = 31.000s.
+Dec  6 23:59:00 host1 crond[2300]: (root) CMD (run-parts /etc/cron.hourly)

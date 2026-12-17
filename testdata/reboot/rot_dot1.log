@@ -1,0 +1,7 @@
+Dec  7 03:10:01 host1 rsyslogd[1100]: [origin software="rsyslogd" swVersion="8.2102.0-117.el8" x-pid="1100" x-info="https://www.rsyslog.com"] rsyslogd was HUPed
+Dec  8 08:59:40 host1 kernel: EXT4-fs error (device sda1): ext4_find_entry:1455: inode #2: comm ls: reading directory lblock 0
+Dec  8 08:59:41 host1 kernel: Kernel panic - not syncing: Fatal exception
+Dec  8 09:00:05 host1 kernel: [    0.000000] Linux version 4.18.0-513.el8.x86_64 (mockbuild@x86-vm-07.build.eng.bos.redhat.com) (gcc version 8.5.0) #1 SMP
+Dec  8 09:00:05 host1 kernel: [    0.000000] Command line: BOOT_IMAGE=(hd0,gpt2)/vmlinuz-4.18.0-513.el8.x86_64 ro
+Dec  8 09:00:40 host1 systemd[1]: Startup finished in 1.901s (kernel) + 3.100s (initrd) + 30.020s (userspace) = 35.021s.
+Dec 13 23:59:00 host1 crond[2300]: (root) CMD (run-parts /etc/cron.hourly)
