@@ -191,6 +191,9 @@ func newTUI(a *App, w, h int) *tui {
 			t.msg += " (경고 " + strconv.Itoa(n) + "건 더)"
 		}
 	}
+	if ml := a.Conf.MissingLines(); ml != nil && t.msg == "" {
+		t.msg = ml[0]
+	}
 	if a.KeyWarn != "" {
 		t.msg = a.KeyWarn // a toggle key value that cannot be used is the first thing to fix
 	}
@@ -1045,6 +1048,19 @@ func (t *tui) detailLines(out []lineB, w int) {
 		l.spaces(1)
 		if t.filter != "" {
 			l.add(t.pal.Sec, "일치하는 항목이 없습니다: "+cleanText(t.box.String()), -1)
+		} else if ml := t.a.Conf.MissingLines(); ml != nil {
+			for i, m := range ml {
+				if i >= len(out) {
+					break
+				}
+				if i > 0 {
+					l = newLine(w, false)
+					l.spaces(1)
+				}
+				l.add(t.pal.Sec, cleanText(m), -1)
+				out[i] = l
+			}
+			return
 		} else {
 			l.add(t.pal.Sec, "항목이 없습니다: "+cleanText(t.a.confPath()), -1)
 		}

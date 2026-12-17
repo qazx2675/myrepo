@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -35,6 +36,15 @@ func WriteCd(cdFile, path string) error {
 // MoveMessage is the text that the old mn prints after a move (without color and newline).
 func MoveMessage(path string) string { return "이동: " + path }
 
+// hookHint says how to get mn in the current shell: the hook made by `install.sh --dir`
+// next to the binary (NFS or a user folder), else the system hook of install.sh (root).
+func hookHint(dir string) string {
+	if dir != "" && fileExists(filepath.Join(dir, "mn.csh")) {
+		return "source " + filepath.Join(dir, "mn.csh") + " (bash 는 " + filepath.Join(dir, "mn.bash") + ", ~/.cshrc 에 넣으면 로그인할 때마다)"
+	}
+	return "sudo ./install.sh 후 다시 로그인하거나 source /etc/profile.d/mn.csh (bash 는 mn.sh)"
+}
+
 // directShell handles a move when toolhub_os8 was started directly (./toolhub_os8), not through
 // mn / mnc: a program cannot change the folder of the shell that started it, and no hook sources
 // ~/.mn_cd. On a terminal it opens the user's $SHELL in the chosen folder (exit returns).
@@ -48,7 +58,7 @@ func directShell(a *App, errw io.Writer, p string) {
 		return
 	}
 	fmt.Fprintf(errw, "※ mn 명령(셸 훅) 없이 실행해 지금 셸은 이동할 수 없습니다. %s 에서 새 셸을 엽니다. exit 하면 원래 셸과 폴더로 돌아갑니다.\n", p)
-	fmt.Fprintln(errw, "  mn 으로 쓰려면: sudo ./install.sh 후 다시 로그인하거나 source /etc/profile.d/mn.csh (bash 는 mn.sh)")
+	fmt.Fprintln(errw, "  mn 으로 쓰려면: "+hookHint(a.ExeDir))
 	if a.CdFile != "" {
 		_ = os.Truncate(a.CdFile, 0)
 	}

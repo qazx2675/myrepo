@@ -968,3 +968,18 @@ func TestRecUpToSearch(t *testing.T) {
 		t.Fatal("Up on the tool list must not open a search")
 	}
 }
+
+func TestTUIMissingConfShowsGuidance(t *testing.T) {
+	a := newTestApp(t, "", "")
+	a.Conf = missingConf("/nfs/th/dir.conf", []string{"/nfs/th/dir.conf", etcConf}, os.ErrNotExist)
+	u := newTUI(a, 120, 24)
+	scr := strings.Join(u.frame(), "\n")
+	for _, want := range []string{"dir.conf 가 없어 빈 목록입니다", "찾아본 곳: /nfs/th/dir.conf", "'경로 | 설명'"} {
+		if !strings.Contains(stripANSI(scr), want) {
+			t.Errorf("missing %q in screen:\n%s", want, stripANSI(scr))
+		}
+	}
+	if send(u, key(evTab)) {
+		t.Fatal("tab must not stop")
+	}
+}

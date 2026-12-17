@@ -65,7 +65,36 @@ sudo ./install.sh --uninstall
 
 다시 설치하거나 업그레이드할 때는 `backup-orig/` 가 이미 있으므로 건드리지 않고 toolhub 파일만 교체합니다.
 
-### 1.3 설치 없이 써 보기
+### 1.3 root 없이 공유 폴더에 설치 (NFS 계정 폴더 등, v0.4.0)
+
+NFS 에 있는 특정 계정의 폴더에 두고 여러 서버에서 같이 쓰는 방식입니다. `/etc`, `/usr/local` 은 건드리지 않습니다.
+
+```bash
+# 그 계정으로 (root 아님). 배포 파일 6개를 푼 폴더에서:
+bash install.sh --dir /nfs/계정/toolhub
+```
+
+폴더에 `toolhub_os8`, `mn.sh` 를 복사하고(이미 그 폴더면 그대로), 그 폴더 경로가 들어간 훅 `mn.csh`(csh/tcsh), `mn.bash`(bash), `recommend.conf`(샘플, 없을 때만), `mn_stats.log`(666, 만들 수 있을 때만)를 만듭니다. `dir.conf` 는 만들지 않습니다.
+
+각 사용자는 한 줄만 넣으면 됩니다.
+
+```csh
+# ~/.cshrc 끝에 (csh/tcsh)
+if ( -r /nfs/계정/toolhub/mn.csh ) source /nfs/계정/toolhub/mn.csh
+```
+
+```bash
+# ~/.bashrc 끝에 (bash)
+[ -r '/nfs/계정/toolhub/mn.bash' ] && . '/nfs/계정/toolhub/mn.bash'
+```
+
+- `dir.conf` 는 `$MN_CONF` → **바이너리 옆 `dir.conf`(공유 폴더)** → `/etc/dir/dir.conf` 순서로 찾습니다. 모든 서버에 같은 목록을 쓰려면 공유 폴더에 `dir.conf` 를 둡니다.
+- 어디에도 없으면 오류로 끝내지 않고 **빈 목록과 안내**로 열립니다. 추천작업 탭과 질문 검색은 그대로 쓸 수 있습니다.
+- `mn_stats.log` 를 쓸 수 없으면(권한, NFS root_squash 등) 순위 기록만 조용히 건너뜁니다. 이동은 정상입니다.
+- 다른 계정이 쓰려면 폴더와 상위 폴더에 읽기·들어가기 권한(`chmod o+rx`)이 있어야 합니다. `install.sh --dir` 가 알려 줍니다.
+- 점검: `bash /nfs/계정/toolhub/mn.sh check`. 업그레이드: 새 파일로 같은 명령을 다시 실행합니다(`dir.conf`, `recommend.conf`, `mn_stats.log` 는 유지).
+
+### 1.4 설치 없이 써 보기
 
 ```bash
 bash mn.sh tui          # TUI
@@ -74,7 +103,7 @@ bash mn.sh list         # 목록 (mnc 와 같음)
 
 설치하지 않으면(훅 `mn`/`mnc` 없이 `mn.sh` 나 `./toolhub_os8` 을 직접 부르면) 호출한 셸의 폴더를 바꿀 수 없습니다. 터미널에서 실행했다면 고른 폴더에서 **새 셸**(`$SHELL`, csh 사용자는 csh)을 엽니다(`mn.sh` 는 v0.3.2, `./toolhub_os8` 은 v0.3.3 부터)(`exit` 하면 원래 셸·폴더로 돌아감). 끄려면 `MN_NO_SUBSHELL=1`. 터미널이 아니면(파이프·스크립트) `이동: <경로>` 만 출력하고 `~/.mn_cd` 를 그대로 둡니다.
 
-### 1.4 소스를 고쳐서 다시 빌드할 때 (Go 가 있는 호스트)
+### 1.5 소스를 고쳐서 다시 빌드할 때 (Go 가 있는 호스트)
 
 ```bash
 bash build.sh          # go vet + go test 후 toolhub_os8 빌드 (Go 1.26.5 확인, CGO_ENABLED=0)
@@ -194,7 +223,7 @@ GNOME Terminal 에서 Shift+Space 로 한/영 전환이 안 되는 서버를 위
 
 | 파일 | 위치 | 설명 |
 |---|---|---|
-| `dir.conf` | `/etc/dir/dir.conf` | 도구 목록. **예전 `mn` 형식 그대로**. toolhub 는 읽기만 하고 바꾸지 않습니다. 편집기로 직접 고칩니다. |
+| `dir.conf` | `$MN_CONF` → 바이너리 옆 → `/etc/dir/dir.conf` | 도구 목록. **예전 `mn` 형식 그대로**. toolhub 는 읽기만 하고 바꾸지 않습니다. 편집기로 직접 고칩니다. |
 | `recommend.conf` | `dir.conf` 와 같은 폴더 | **선택.** 현장 도구·작업 추가용. 없어도 내장 추천 작업이 보입니다. |
 
 #### dir.conf (예전 `mn` 형식)
@@ -271,12 +300,12 @@ D /backup/conf/날짜 폴더에 /etc 아래 주요 설정 파일을 복사한다
 `mn.sh` 맨 위의 변수 하나로 `dir.conf` 경로를 고정할 수 있습니다.
 
 ```bash
-MN_CONF_FILE=""       # 비어 있으면 ${MN_CONF:-/etc/dir/dir.conf} 를 쓴다. 고정하려면 경로를 적는다.
+MN_CONF_FILE=""       # 비어 있으면 아래 순서로 찾는다. 고정하려면 경로를 적는다.
 ```
 
 사용 횟수 기록 파일도 같은 방식입니다: `STATS_FILE=""` → 환경 변수 `MN_STATS` → `<dir.conf 폴더>/mn_stats.log`.
 
-우선순위: `MN_CONF_FILE` → 환경 변수 `MN_CONF` → `/etc/dir/dir.conf`. `recommend.conf` 는 항상 `dir.conf` 와 같은 폴더에서 찾습니다. 설치한 `/usr/local/lib/toolhub/mn.sh` 를 직접 고치면 다음 `install.sh` 때 덮어써지므로, 고정이 필요하면 소스의 `mn.sh` 를 고쳐서 다시 설치하세요.
+우선순위: `MN_CONF_FILE` → 환경 변수 `MN_CONF` → `toolhub_os8` 과 같은 폴더의 `dir.conf` → `/etc/dir/dir.conf`. 어디에도 없으면 빈 목록과 안내로 열립니다(`mnc` 는 표준 오류에 알림 한 줄, 종료 코드 0). `mn -h` 의 `설정 파일:` 줄이 실제로 쓰는 파일을 보여 줍니다. `recommend.conf` 는 `dir.conf` 와 같은 폴더에서 찾습니다(`dir.conf` 가 없으면 바이너리 옆이나 `/etc/dir` 에 있는 것). 설치한 `/usr/local/lib/toolhub/mn.sh` 를 직접 고치면 다음 `install.sh` 때 덮어써지므로, 고정이 필요하면 소스의 `mn.sh` 를 고쳐서 다시 설치하세요.
 
 ### 3.3 설치 스크립트 시험용 환경 변수
 
@@ -312,7 +341,8 @@ bash /tmp/test.sh clean    # /tmp/toolhub_demo 삭제
 | 설치했는데 예전 `mn` 이 실행됨 | 열려 있는 셸이 예전 별칭을 쓰는 것입니다. 다시 로그인하거나 `source /etc/profile.d/mn.csh` (bash 는 `mn.sh`) |
 | 설치 뒤 `mn` 이 `Command not found` | 지금 셸이 훅을 읽기 전입니다. `source /etc/profile.d/mn.csh` (bash 는 `mn.sh`) 또는 다시 로그인. 새 로그인에서도 없으면 `bash /usr/local/lib/toolhub/mn.sh check` 의 `csh 로그인` 줄을 보고, 사용자 `~/.cshrc` 끝에 `if ( -r /etc/profile.d/mn.csh ) source /etc/profile.d/mn.csh` 를 넣습니다 |
 | `mn` 을 입력해도 폴더가 안 바뀜 | `bash /usr/local/lib/toolhub/mn.sh check` 로 설치 파일·훅·`~/.mn_cd` 쓰기·`mn` 을 다시 정의하는 줄을 점검합니다. 지금 셸의 정의는 csh `alias mn`, bash `type mn` 으로 확인합니다(`env MN_HOOK=1 bash /usr/local/lib/toolhub/mn.sh tui … ; source $HOME/.mn_cd` 이어야 함). 다르면 다시 로그인하거나 `source /etc/profile.d/mn.csh` (bash 는 `mn.sh`) |
-| `오류: 설정 파일을 읽을 수 없습니다` (종료 코드 2) | `/etc/dir/dir.conf` 가 없거나 읽을 수 없음. `MN_CONF=/경로/dir.conf mnc` 로 확인 |
+| 목록이 비고 `dir.conf 가 없어 빈 목록입니다` 안내 | 찾아본 곳(안내에 표시) 중 한 곳에 `dir.conf` 를 만들거나 `setenv MN_CONF /경로/dir.conf`. v0.3.3 까지는 `오류: 설정 파일을 읽을 수 없습니다`(종료 코드 2)로 끝났습니다 |
+| 공유 폴더 설치에서 `mn` 이 `Command not found` | `~/.cshrc` 에 1.3 의 한 줄이 있는지, 지금 셸이면 `source /nfs/계정/toolhub/mn.csh`. `bash /nfs/계정/toolhub/mn.sh check` 의 `~/.cshrc` 줄을 봅니다 |
 | `오류: toolhub_os8 실행 파일을 찾을 수 없습니다` | `mn.sh` 와 같은 폴더에 `toolhub_os8` 이 없음. `install.sh` 로 다시 설치 |
 | 추천 탭 이름 뒤에 `(목록에 없음)` | 그 도구가 `dir.conf` 에 없는 것입니다. 추천 작업과 질문 검색은 그대로 됩니다. 연결하려면 `dir.conf` 에 같은 이름의 항목이나 그 폴더 경로를 넣습니다 |
 | 상태 줄에 `MN_HANGUL_KEY 값 '…' 은(는) 쓸 수 없어 F2 를 씁니다` | 2.3 의 허용 값으로 고칩니다 |

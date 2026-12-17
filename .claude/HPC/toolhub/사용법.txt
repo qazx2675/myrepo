@@ -119,6 +119,13 @@ set -g mouse on
 
 # 설정 파일 경로를 바꿔서 확인
 MN_CONF=/경로/dir.conf mnc
+# dir.conf 는 MN_CONF -> 바이너리 옆 dir.conf -> /etc/dir/dir.conf 순서로 찾는다.
+# 어디에도 없으면 빈 목록과 안내로 열린다 (추천작업은 그대로 사용 가능)
+
+# root 없이 공유 폴더(NFS 계정 폴더)에 설치 (그 계정으로)
+bash install.sh --dir /nfs/계정/toolhub
+# 각 사용자 ~/.cshrc 끝에 한 줄
+if ( -r /nfs/계정/toolhub/mn.csh ) source /nfs/계정/toolhub/mn.csh
 
 [4] 랩 .60 에서 체험·시험 (설치된 mn 은 건드리지 않는다, /tmp 안에서만 동작)
 

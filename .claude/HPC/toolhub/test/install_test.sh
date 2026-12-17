@@ -20,7 +20,7 @@ cp "$HERE/profile.d/mn.sh" "$HERE/profile.d/mn.csh" "$SRC/profile.d/"
 cat > "$SRC/toolhub_os8" <<'DUMMY'
 #!/bin/bash
 # 가짜 바이너리: 받은 인자를 기록하고 DUMMY_EXIT 로 끝난다
-printf '%s\n' "$@" > "${DUMMY_OUT:-/dev/null}"
+{ printf 'ENV_MN_CONF=%s\n' "${MN_CONF:-}"; printf '%s\n' "$@"; } > "${DUMMY_OUT:-/dev/null}"
 exit "${DUMMY_EXIT:-0}"
 DUMMY
 chmod +x "$SRC/toolhub_os8"
@@ -98,17 +98,18 @@ arg_after() { # 기록된 인자에서 $1 다음 줄
     awk -v k="$1" 'f{print; exit} $0==k{f=1}' "$DUMMY_OUT"
 }
 
-# 4. 설정 경로 세 가지
+# 4. 설정 경로: mn.sh 는 MN_CONF_FILE 을 적었을 때만 --conf 를 넘기고,
+#    나머지 순서($MN_CONF -> 바이너리 옆 dir.conf -> /etc/dir/dir.conf)는 바이너리가 찾는다 (go test 가 확인)
 bash "$M/mn.sh" tui >/dev/null 2>&1
-check "4a 기본값 /etc/dir/dir.conf"              test "$(arg_after --conf)" = /etc/dir/dir.conf
-check "4b rec 는 같은 폴더의 recommend.conf"      test "$(arg_after --rec)" = /etc/dir/recommend.conf
+check "4a 기본: --conf 를 넘기지 않음(바이너리가 찾음)" bash -c "! grep -qx -- --conf '$DUMMY_OUT'"
+check "4b 기본: --rec 를 넘기지 않음"             bash -c "! grep -qx -- --rec '$DUMMY_OUT'"
 MN_CONF=/x/y/dir.conf bash "$M/mn.sh" tui >/dev/null 2>&1
-check "4c MN_CONF 환경변수"                      test "$(arg_after --conf)" = /x/y/dir.conf
-check "4d MN_CONF 의 rec"                        test "$(arg_after --rec)" = /x/y/recommend.conf
+check "4c MN_CONF 환경변수가 바이너리에 전달"     grep -qx "ENV_MN_CONF=/x/y/dir.conf" "$DUMMY_OUT"
+check "4d MN_CONF 일 때도 --conf 를 넘기지 않음"  bash -c "! grep -qx -- --conf '$DUMMY_OUT'"
 sed 's#^MN_CONF_FILE=""#MN_CONF_FILE="/fixed/z/dir.conf"#' "$M/mn.sh" > "$M/mn2.sh"
 MN_CONF=/x/y/dir.conf bash "$M/mn2.sh" list >/dev/null 2>&1
 check "4e MN_CONF_FILE 이 MN_CONF 보다 우선"      test "$(arg_after --conf)" = /fixed/z/dir.conf
-check "4f MN_CONF_FILE 의 rec"                   test "$(arg_after --rec)" = /fixed/z/recommend.conf
+check "4f MN_CONF_FILE 일 때 --rec 를 넘기지 않음" bash -c "! grep -qx -- --rec '$DUMMY_OUT'"
 check "4g --mode 와 --cd-file 전달"              bash -c "test \"\$(awk '\$0==\"--mode\"{f=1;next} f{print;exit}' '$DUMMY_OUT')\" = list && grep -qx '$HOME/.mn_cd' '$DUMMY_OUT'"
 
 # 5. 사용자 인자 / 심볼릭 링크
@@ -172,6 +173,34 @@ check "9a 직접 실행(터미널 아님): 새 셸 안내 없음" bash -c "! gre
 check "9b 직접 실행(터미널 아님): ~/.mn_cd 유지"   grep -q "cd \"$T/dest\"" "$T/dhome/.mn_cd"
 HOME="$T/dhome" bash "$T/direct/mn.sh" check > "$T/check.out" 2>&1
 check "9c mn.sh check 동작"                      grep -q "toolhub 점검" "$T/check.out"
+
+# 10. 폴더 설치 (install.sh --dir, root 불필요: NFS 공유 계정 폴더 등)
+ND="$T/nfs/acct/toolhub"
+env -u INSTALL_LIB -u INSTALL_BIN -u INSTALL_PROFILED -u INSTALL_CONF_DIR \
+    bash "$SRC/install.sh" --dir "$ND" > "$T/dir.out" 2>&1
+check "10a --dir 설치 성공"                       test $? -eq 0
+check "10b 바이너리·mn.sh·훅 2개 생성"            bash -c "test -x '$ND/toolhub_os8' && test -x '$ND/mn.sh' && test -f '$ND/mn.csh' && test -f '$ND/mn.bash'"
+check "10c 훅에 폴더 경로가 들어감"               bash -c "grep -q 'bash \"$ND/mn.sh\" tui' '$ND/mn.csh' && grep -q \"bash '$ND/mn.sh' tui\" '$ND/mn.bash'"
+check "10d mn_stats.log 생성(666)"               test "$(stat -c %a "$ND/mn_stats.log")" = 666
+check "10e recommend.conf 샘플 생성"              test -f "$ND/recommend.conf"
+check "10f dir.conf 는 만들지 않음"               test ! -e "$ND/dir.conf"
+check "10g ~/.cshrc 한 줄 안내"                   grep -qF "if ( -r $ND/mn.csh ) source $ND/mn.csh" "$T/dir.out"
+check "10h 폴더 밖에는 설치·생성하지 않음"        bash -c "! grep -E '^(설치|생성): ' '$T/dir.out' | grep -v '$ND/'"
+check "10i mn.bash 훅 함수 정의"                  bash -c ". '$ND/mn.bash'; type mn mnc"
+if command -v tcsh >/dev/null 2>&1; then
+    tcsh -f -c "source $ND/mn.csh; alias mn" > "$T/ndalias.out" 2>&1
+    check "10j mn.csh 가 tcsh 에서 읽힘"          grep -q "$ND/mn.sh" "$T/ndalias.out"
+fi
+cp "$SRC/install.sh" "$ND/install.sh"
+env -u INSTALL_LIB -u INSTALL_BIN -u INSTALL_PROFILED -u INSTALL_CONF_DIR \
+    bash "$ND/install.sh" --dir "$ND" > "$T/dir2.out" 2>&1
+check "10k 같은 폴더에서 다시 실행: 그대로 사용"   bash -c "test $? -eq 0 && grep -q '그대로 사용: $ND/toolhub_os8' '$T/dir2.out'"
+check "10l 다시 실행해도 mn_stats.log 유지"       grep -q "mn_stats.log 이미 존재" "$T/dir2.out"
+env -u INSTALL_LIB -u INSTALL_BIN -u INSTALL_PROFILED -u INSTALL_CONF_DIR \
+    bash "$SRC/install.sh" --dir "$T/bad\$x" > /dev/null 2>&1
+check "10m 위험한 문자가 있는 경로는 거부"        test $? -ne 0
+HOME="$T/dhome" bash "$ND/mn.sh" check > "$T/ndcheck.out" 2>&1
+check "10n mn.sh check 가 폴더 설치를 알아봄"     grep -q "폴더 설치 $ND" "$T/ndcheck.out"
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "결과: 전부 PASS"; exit 0; fi

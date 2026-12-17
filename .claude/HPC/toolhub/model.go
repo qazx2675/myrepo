@@ -32,8 +32,11 @@ func (it Item) SectionString() string { return strings.Join(it.Section, "/") }
 
 // Conf is a parsed dir.conf.
 type Conf struct {
-	Path  string
-	Items []Item
+	Path    string
+	Items   []Item
+	Missing bool     // dir.conf was not found or could not be read: an empty list with guidance
+	ReadErr string   // when Missing and the file exists but cannot be read (permission, ...)
+	Tried   []string // the places that were looked at, in order
 }
 
 // PathCount returns the number of path items.
@@ -104,4 +107,5 @@ type App struct {
 	StatsPath string // shared stats file; empty means no recording and no counting
 	Stats     *Stats // counts read at start; nil when not loaded
 	Out       io.Writer
+	ExeDir    string // folder of toolhub_os8 (for the hook hint), may be ""
 }

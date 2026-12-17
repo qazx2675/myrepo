@@ -336,6 +336,7 @@ func PrintHelp(w io.Writer, confPath, recPath string) {
 
 설정 파일: %s
 추천 작업: 바이너리 내장 + %s (선택, 현장 추가용)
-종료 코드: 0 정상, 1 인자 오류/일치 없음, 2 설정 파일 오류
+dir.conf 찾는 순서: $MN_CONF -> 바이너리 옆 dir.conf -> /etc/dir/dir.conf (없으면 빈 목록과 안내)
+종료 코드: 0 정상, 1 인자 오류/일치 없음
 `, confPath, recPath)
 }
