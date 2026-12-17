@@ -152,8 +152,20 @@ else
     echo "생성: $CONF_DIR/mn_stats.log (자주 검색됨 순위용, 모든 사용자 쓰기 가능)"
 fi
 
+# ---- 이동이 안 될 만한 설정 알림 (바꾸지 않고 알리기만 한다) ----
+if [ -z "${INSTALL_PROFILED:-}" ]; then
+    grep -qs 'profile.d' /etc/csh.cshrc /etc/csh.login \
+        || echo "주의: /etc/csh.cshrc·csh.login 이 /etc/profile.d 를 읽지 않아 csh 에서 mn 이 정의되지 않을 수 있습니다."
+    if grep -Hn -E "alias[[:space:]]+mnc?([[:space:]=]|\$)|^[[:space:]]*mnc?[[:space:]]*\(\)" \
+        /etc/csh.cshrc /etc/csh.login /etc/bashrc /etc/profile 2>/dev/null; then
+        echo "주의: 위 줄이 mn/mnc 를 다시 정의해 toolhub 훅을 덮어쓸 수 있습니다."
+    fi
+fi
+
 echo
 echo "== 완료 =="
 echo "예전 mn 되돌리기: $0 --uninstall   (예전 파일 보관 위치: $BACKUP)"
 echo "이미 열려 있는 쉘은 예전 alias 를 그대로 씁니다."
 echo "다시 로그인하거나 'source /etc/profile.d/mn.csh' (bash 는 'source /etc/profile.d/mn.sh') 를 실행하세요."
+echo "폴더 이동이 안 되면: bash $LIB_DIR/mn.sh check  (csh 는 'alias mn', bash 는 'type mn' 도 확인)"
+echo "압축을 푼 폴더의 mn.sh 를 직접 실행하면 지금 셸은 이동하지 않습니다(그때는 고른 폴더에서 새 셸을 엽니다)."
