@@ -99,7 +99,7 @@ func TestRenderReportFeaturesAndNoScoreLeak(t *testing.T) {
 		"90%+ 최신시점",
 		"[90%+ 고부하 발생 시점 요약]",
 		"2026-12-11 09:00:01~09:10:01 (피크 98.0%)",
-		"2025-06-22(!)",
+		"2025-06-22(?)",
 		"[경고] OS 설치일 참조 파일 수정 의심",
 		"/root/anaconda-ks.cfg",
 		"[HW:메모리-ECC(UE)] 의심 100%",

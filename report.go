@@ -93,14 +93,15 @@ type HostReport struct {
 // ---- ANSI 색상 및 폭 정렬 ----
 
 const (
-	ansiReset       = "\033[0m"
-	ansiBold        = "\033[1m"
-	ansiDim         = "\033[2m"
-	ansiRedBold     = "\033[1;31m"
-	ansiGreenBold   = "\033[1;32m"
-	ansiYellowBold  = "\033[1;33m"
-	ansiCyanBold    = "\033[1;36m"
-	ansiMagentaBold = "\033[1;35m"
+	ansiReset = "\033[0m"
+	ansiBold  = "\033[1m"
+	ansiDim   = "\033[2m"
+	// 굵게+색을 ';' 없이 두 시퀀스로 쓴다: csh 터미널에 붙여넣을 때 ';'가 명령 구분자가 되지 않게.
+	ansiRedBold     = "\033[1m\033[31m"
+	ansiGreenBold   = "\033[1m\033[32m"
+	ansiYellowBold  = "\033[1m\033[33m"
+	ansiCyanBold    = "\033[1m\033[36m"
+	ansiMagentaBold = "\033[1m\033[35m"
 )
 
 var ansiRE = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -111,11 +112,13 @@ func stripANSI(s string) string {
 }
 
 // toolANSI는 이 도구가 직접 쓰는 색상 코드다. pasteSafe는 이것만 남기고 로그 원문에서 온 제어문자는 보이는 표기로 바꾼다.
-var toolANSI = []string{ansiReset, ansiBold, ansiDim, ansiRedBold, ansiGreenBold, ansiYellowBold, ansiCyanBold, ansiMagentaBold}
+var toolANSI = []string{ansiReset, ansiBold, ansiDim, "\033[31m", "\033[32m", "\033[33m", "\033[35m", "\033[36m"}
 
 // pasteSafe는 출력 각 줄을 셸 주석("# ...")으로 만든다. 리포트를 실수로 터미널에 붙여넣어도
 // 로그 원문에 섞인 ; | $( ) ` > 등이 명령으로 실행되지 않는다. 로그에서 온 ESC·CR 등 제어문자는
 // \xNN 표기로 바꿔 화면 조작(클립보드 설정, 줄 덮어쓰기 등)도 막는다.
+// csh/tcsh는 대화형 입력에서 '#'를 주석으로 보지 않으므로(줄 전체가 '#' 명령이 됨), 명령을 이어 붙이거나
+// 다시 불러올 수 있는 문자(; | & < > ` !)는 전각 문자로 바꿔 '#' 한 명령 밖으로 아무것도 실행되지 않게 한다.
 func pasteSafe(s string) string {
 	s = strings.ToValidUTF8(s, "?")
 	var b strings.Builder
@@ -158,6 +161,9 @@ func sanitizeLine(l string) string {
 			fmt.Fprintf(&b, "\\x%02x", r)
 		case (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x2028 || r == 0x2029:
 			fmt.Fprintf(&b, "\\u%04x", r)
+		case r == ';' || r == '|' || r == '&' || r == '<' || r == '>' || r == '`' || r == '!':
+			// csh 대화형 붙여넣기 대비: 명령 구분·파이프·백그라운드·리다이렉트·명령 치환·히스토리 재실행 차단.
+			b.WriteRune(r - 0x21 + 0xFF01)
 		default:
 			b.WriteRune(r)
 		}
@@ -420,13 +426,13 @@ func RenderReport(reports []*HostReport, opt Options) string {
 		rbDesc = fmt.Sprintf("전체 (전후 %d줄)", opt.RebootDepth)
 	}
 
-	fmt.Fprintf(&b, "대상 호스트: %d대  |  판정 기준: 크리티컬 전용(경고성 제외·내부 가중치 검증)  |  로그 범위: %s\n",
+	fmt.Fprintf(&b, "대상 호스트: %d대  /  판정 기준: 크리티컬 전용(경고성 제외·내부 가중치 검증)  /  로그 범위: %s\n",
 		len(reports), logRange)
 	if !opt.NoSar {
-		fmt.Fprintf(&b, "재부팅: %s  |  sar 범위: %s ~ %s (임계값 %.0f%%)\n",
+		fmt.Fprintf(&b, "재부팅: %s  /  sar 범위: %s ~ %s (임계값 %.0f%%)\n",
 			rbDesc, opt.FromT.Format("2006-01-02"), opt.ToT.Format("2006-01-02"), opt.Threshold)
 	} else {
-		fmt.Fprintf(&b, "재부팅: %s  |  sar: 생략\n", rbDesc)
+		fmt.Fprintf(&b, "재부팅: %s  /  sar: 생략\n", rbDesc)
 	}
 	if opt.hasDate {
 		fmt.Fprintf(&b, "특정일 지정 검사: %s\n", opt.DateT.Format("2006-01-02"))
@@ -465,16 +471,16 @@ func RenderReport(reports []*HostReport, opt Options) string {
 		}
 	}
 
-	summaryLine := fmt.Sprintf("\n[전체 요약] %s  |  %s  |  %s",
+	summaryLine := fmt.Sprintf("\n[전체 요약] %s  /  %s  /  %s",
 		colorize(clr, ansiRedBold, fmt.Sprintf("CRITICAL %d대", critCnt)),
 		colorize(clr, ansiGreenBold, fmt.Sprintf("OK %d대", okCnt)),
 		colorize(clr, ansiYellowBold, fmt.Sprintf("접속실패 %d대", errCnt)),
 	)
 	if tamperCnt > 0 {
-		summaryLine += "  |  " + colorize(clr, ansiYellowBold, fmt.Sprintf("설치파일 수정의심 %d대(경고)", tamperCnt))
+		summaryLine += "  /  " + colorize(clr, ansiYellowBold, fmt.Sprintf("설치파일 수정의심 %d대(경고)", tamperCnt))
 	}
 	if lastMissCnt > 0 {
-		summaryLine += "  |  " + colorize(clr, ansiRedBold, fmt.Sprintf("last엔 있는데 로그에 부팅 흔적 없는 호스트 %d대", lastMissCnt))
+		summaryLine += "  /  " + colorize(clr, ansiRedBold, fmt.Sprintf("last엔 있는데 로그에 부팅 흔적 없는 호스트 %d대", lastMissCnt))
 	}
 	b.WriteString(summaryLine + "\n\n")
 
@@ -511,7 +517,7 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 		installDt := "-"
 		if r.Err == nil && r.OSInstall.Date != "" {
 			if len(r.OSInstall.Warnings) > 0 {
-				installDt = colorize(clr, ansiYellowBold, r.OSInstall.Date+"(!)")
+				installDt = colorize(clr, ansiYellowBold, r.OSInstall.Date+"(?)")
 			} else {
 				installDt = r.OSInstall.Date
 			}
@@ -705,7 +711,7 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 	} else {
 		installDisp = colorize(clr, ansiBold, installDisp)
 	}
-	fmt.Fprintf(&b, "  OS 정보   : %s  |  OS 설치일: %s\n", osDisp, installDisp)
+	fmt.Fprintf(&b, "  OS 정보   : %s  /  OS 설치일: %s\n", osDisp, installDisp)
 
 	if len(r.OSInstall.Warnings) > 0 {
 		b.WriteString("  " + colorize(clr, ansiYellowBold, "[경고] OS 설치일 참조 파일 수정 의심 (크리티컬 아님)") + "\n")
@@ -915,7 +921,7 @@ func renderRanges(title string, ranges []SarRange, clr bool) string {
 
 var lastStatusText = map[string]string{
 	LastMatched:    "로그에서 부팅 확인",
-	LastMissing:    "[!] 검사한 로그 기간 안인데 부팅 마커 없음 (패턴 미탐 또는 로그 유실 의심)",
+	LastMissing:    "[주의] 검사한 로그 기간 안인데 부팅 마커 없음 (패턴 미탐 또는 로그 유실 의심)",
 	LastNotScanned: "검사 범위 밖 (남은 로테이션을 다 보지 않음 — -all-logs 또는 -rotated -1 로 전체 검사)",
 	LastExpired:    "로그 보관 기간 밖 (logrotate로 이미 삭제된 기간)",
 	LastUnknown:    "판단 불가 (로그 시각 형식 해석 실패)",

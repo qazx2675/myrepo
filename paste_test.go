@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 리포트(콘솔 출력·저장 파일)를 실수로 터미널에 통째로 붙여넣어도 아무 명령도 실행되지 않아야 한다.
@@ -37,15 +39,25 @@ func TestReport_PasteIntoShellRunsNothing(t *testing.T) {
 
 func pasteIntoShells(t *testing.T, text string) {
 	t.Helper()
-	for _, sh := range []string{"bash", "sh"} {
+	// csh/tcsh·zsh는 대화형 입력에서 '#'를 주석으로 보지 않는다(회사 터미널이 csh). 설치된 셸은 모두 시험한다.
+	for _, sh := range []string{"bash", "sh", "tcsh", "csh", "zsh"} {
+		pasteIntoShell(t, sh, text)
+	}
+}
+
+// pasteIntoShell은 text를 대화형 셸 sh에 붙여넣은 것처럼 넣고, 재부팅·종료 명령이나 표식 파일 생성이
+// 실행되지 않았는지 본다. sh가 없으면 건너뛴다.
+func pasteIntoShell(t *testing.T, sh, text string) {
+	t.Helper()
+	{
 		if _, err := exec.LookPath(sh); err != nil {
-			continue
+			return
 		}
 		work := t.TempDir()
 		bin := filepath.Join(work, "bin")
 		os.Mkdir(bin, 0755)
 		// 가짜 재부팅·종료 명령: 실행되면 표식 파일을 남긴다
-		for _, name := range []string{"reb" + "oot", "power" + "off", "shut" + "down"} {
+		for _, name := range []string{"reb" + "oot", "power" + "off", "shut" + "down", "ha" + "lt"} {
 			os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\ntouch \"$(dirname \"$0\")/../RAN_"+name+"\"\n"), 0755)
 		}
 		run := filepath.Join(work, "run")
@@ -55,14 +67,34 @@ func pasteIntoShells(t *testing.T, text string) {
 			os.WriteFile(filepath.Join(run, n), []byte(""), 0644)
 		}
 		args := []string{"-i"}
-		if sh == "bash" {
+		switch sh {
+		case "bash":
 			args = []string{"--norc", "--noprofile", "-i"}
+		case "tcsh", "csh", "zsh":
+			args = []string{"-f", "-i"}
 		}
-		cmd := exec.Command(sh, args...)
-		cmd.Dir = run
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-		cmd.Stdin = strings.NewReader(text)
-		cmd.Run() // 종료코드는 보지 않는다(명령 없음 오류 등)
+		// 파이프 입력과 실제 터미널(pty) 입력을 모두 시험한다. csh는 입력이 터미널일 때만 '#'를
+		// 주석으로 보지 않으므로, 붙여넣기를 제대로 재현하려면 pty가 필요하다(util-linux script 사용).
+		modes := [][]string{append([]string{sh}, args...)}
+		if scriptBin, err := exec.LookPath("script"); err == nil {
+			modes = append(modes, []string{scriptBin, "-qec", sh + " " + strings.Join(args, " "), "/dev/null"})
+		}
+		for i, argv := range modes {
+			// pty에서는 csh가 bash 줄을 따로 실행하다 입력을 기다리며 멈출 수 있어 짧게 끊는다(명령은 그 전에 이미 실행됐을 것).
+			limit := 30 * time.Second
+			if i > 0 {
+				limit = 10 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Dir = run
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HOME="+work, "TERM=dumb")
+			// csh에서는 bash 문법이 줄마다 따로 실행돼 grep 같은 명령이 터미널 입력을 기다릴 수 있다.
+			// 블록을 닫는 줄과 exit 뒤에 Ctrl-D를 보내 그런 명령과 셸을 끝낸다(다른 셸에선 명령 없음 오류).
+			cmd.Stdin = strings.NewReader(text + "\nend\nendif\nendsw\nexit\n\x04\x04\x04")
+			cmd.Run() // 종료코드는 보지 않는다(명령 없음 오류 등)
+			cancel()
+		}
 
 		entries, _ := os.ReadDir(work)
 		for _, e := range entries {
@@ -168,5 +200,34 @@ func TestPasteSafe_TabsAndControls(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "# a    b") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// csh/tcsh 터미널에 원격 점검 스크립트나 health_check.sh 본문을 잘못 붙여넣어도
+// 재부팅·종료 계열 명령이 실행되지 않아야 한다(csh는 bash 문법을 모르므로 줄마다 따로 실행된다).
+func TestScripts_PasteIntoCshRunsNothing(t *testing.T) {
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script(util-linux) 없음: pty 붙여넣기 시험 생략")
+	}
+	cfg := setupHost(t, rotationFiles())
+	cfg.LastCmd = defaultConfig().LastCmd
+	opt := Options{Rotated: -1, Date: "2026-12-08", RebootDepth: 5, From: "2026-12-01", To: "2026-12-02"}
+	if err := opt.resolveDates(); err != nil {
+		t.Fatal(err)
+	}
+	hc, err := os.ReadFile("health_check.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{
+		buildLogCmd(cfg, opt),
+		buildCtxCmd([]RebootWindow{{File: cfg.MessagesPath, StartLine: 3, EndLine: 3}}, 5),
+		buildSarCmd(cfg, opt),
+		string(hc),
+	}
+	for _, sh := range []string{"tcsh", "csh"} {
+		for _, text := range texts {
+			pasteIntoShell(t, sh, text)
+		}
 	}
 }

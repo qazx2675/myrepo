@@ -4,6 +4,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o rhel-health-check .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o rhel-health-check .
 chmod +x rhel-health-check health_check.sh
 echo "빌드 완료: $(pwd)/rhel-health-check"
