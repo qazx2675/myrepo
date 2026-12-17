@@ -1,3 +1,0 @@
-Dec 14 00:00:01 host1 systemd[1]: Starting dnf makecache...
-Dec 15 12:00:00 host1 sshd[2200]: Accepted publickey for root
-Dec 16 09:00:00 host1 crond[2300]: (root) CMD (run-parts /etc/cron.hourly)
