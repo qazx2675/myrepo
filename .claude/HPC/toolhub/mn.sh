@@ -24,11 +24,50 @@ fi
 HERE="$(cd "$(dirname -- "$SRC")" && pwd)"
 BIN="$HERE/toolhub_os8"
 
+# ---- 점검: bash mn.sh check  (mn 으로 폴더 이동이 안 될 때 원인 찾기) ----
+check() {
+    local f ok=1
+    echo "== toolhub 점검 =="
+    echo "이 스크립트: $HERE/mn.sh"
+    echo "바이너리   : $BIN $( [ -x "$BIN" ] && echo '(실행 가능)' || echo '(없음 또는 실행 권한 없음)')"
+    echo "HOME       : ${HOME:-(비어 있음)}"
+    if [ -n "${HOME:-}" ] && ( umask 077; : >> "$HOME/.mn_cd" ) 2>/dev/null; then
+        echo "~/.mn_cd   : 쓰기 가능 ($HOME/.mn_cd)"
+    else
+        echo "~/.mn_cd   : 쓸 수 없음 -> 이동 줄을 기록하지 못합니다"; ok=0
+    fi
+    for f in /usr/local/lib/toolhub/mn.sh /usr/local/lib/toolhub/toolhub_os8 /etc/profile.d/mn.csh /etc/profile.d/mn.sh; do
+        if [ -e "$f" ]; then echo "설치 파일  : 있음 $f"; else echo "설치 파일  : 없음 $f"; ok=0; fi
+    done
+    for f in /etc/profile.d/mn.csh /etc/profile.d/mn.sh; do
+        [ -f "$f" ] || continue
+        if grep -q 'MN_HOOK=1' "$f"; then
+            echo "훅         : 새 훅 $f"
+        elif grep -q 'toolhub-hook' "$f"; then
+            echo "훅         : 예전 toolhub 훅 $f (이동은 됨. 새 profile.d 파일로 install.sh 다시 실행 권장)"
+        else
+            echo "훅         : toolhub 훅이 아님 $f"; ok=0
+        fi
+    done
+    grep -qs 'profile.d' /etc/csh.cshrc /etc/csh.login || { echo "csh        : /etc/csh.cshrc·csh.login 이 /etc/profile.d 를 읽지 않습니다"; ok=0; }
+    echo "-- mn 을 다시 정의할 수 있는 줄 (있으면 그 줄이 toolhub 훅을 덮어씁니다) --"
+    grep -Hn -E "alias[[:space:]]+mnc?([[:space:]=]|\$)|^[[:space:]]*mnc?[[:space:]]*\(\)" \
+        /etc/csh.cshrc /etc/csh.login /etc/bashrc /etc/profile \
+        "${HOME:-/nonexistent}/.cshrc" "${HOME:-/nonexistent}/.tcshrc" "${HOME:-/nonexistent}/.login" \
+        "${HOME:-/nonexistent}/.bashrc" "${HOME:-/nonexistent}/.bash_profile" 2>/dev/null || echo "(없음)"
+    if [ "${MN_HOOK:-}" = 1 ]; then echo "호출       : mn/mnc 훅으로 호출됨"; fi
+    echo "-- 지금 셸의 mn 정의는 직접 확인하세요: csh 는 'alias mn', bash 는 'type mn' --"
+    echo "   'env MN_HOOK=1 bash /usr/local/lib/toolhub/mn.sh tui ... ; source \$HOME/.mn_cd' 이어야 이동됩니다."
+    echo "   다르거나 비어 있으면: source /etc/profile.d/mn.csh (bash 는 mn.sh) 또는 다시 로그인"
+    [ "$ok" = 1 ] && echo "결과: 설치 파일 이상 없음" || echo "결과: 위 표시된 항목을 확인하세요"
+}
+
 MODE="${1:-}"
 case "$MODE" in
     tui|list) shift ;;
+    check) check; exit 0 ;;
     *)
-        echo "사용법: bash mn.sh <tui|list> [인자...]   (보통은 mn / mnc 명령으로 실행)" >&2
+        echo "사용법: bash mn.sh <tui|list|check> [인자...]   (보통은 mn / mnc 명령으로 실행)" >&2
         exit 2
         ;;
 esac
@@ -57,4 +96,23 @@ CDF="$HOME/.mn_cd"
 [ -n "$STATS_FILE" ] && export MN_STATS="$STATS_FILE"
 
 "$BIN" --conf "$CONF" --rec "$REC" --cd-file "$CDF" --mode "$MODE" --hangul-key "${HANGUL_KEY:-${MN_HANGUL_KEY:-f2}}" "$@"
-exit $?
+RC=$?
+
+# ---- 셸 훅 없이 실행했을 때의 이동 ----
+# 스크립트는 부르는 셸의 폴더를 바꿀 수 없다. 그래서 mn / mnc (profile.d 훅, MN_HOOK=1)가
+# 끝난 뒤 ~/.mn_cd 를 source 해서 이동한다. `bash mn.sh tui`, `./mn.sh tui` 처럼 훅 없이
+# 압축을 푼 폴더에서 직접 실행하면 이동이 안 되므로, 터미널에서 실행했을 때는 고른 폴더에서
+# 새 셸을 연다(exit 하면 원래 셸·폴더로 돌아간다). 설치된 /usr/local/lib/toolhub/mn.sh 는
+# 훅(MN_HOOK 이 없는 예전 훅 포함)이 source 하므로 건드리지 않는다. 끄려면 MN_NO_SUBSHELL=1.
+if [ "${MN_HOOK:-}" != 1 ] && [ "$HERE" != "/usr/local/lib/toolhub" ] && [ -z "${MN_NO_SUBSHELL:-}" ] \
+    && [ -t 0 ] && [ -t 1 ] && [ -s "$CDF" ]; then
+    DEST="$(sed -n 's/^cd "\(.*\)"$/\1/p' "$CDF" | head -n 1)"
+    if [ -n "$DEST" ] && [ -d "$DEST" ]; then
+        : > "$CDF"
+        echo "※ mn 명령(셸 훅)으로 실행하지 않아 지금 셸은 이동할 수 없습니다." >&2
+        echo "  $DEST 에서 새 셸을 엽니다. exit 하면 원래 셸과 폴더로 돌아갑니다." >&2
+        echo "  (mn 명령으로 쓰려면: sudo ./install.sh 후 다시 로그인, 또는 source /etc/profile.d/mn.csh)" >&2
+        cd "$DEST" && exec "${SHELL:-/bin/bash}"
+    fi
+fi
+exit $RC

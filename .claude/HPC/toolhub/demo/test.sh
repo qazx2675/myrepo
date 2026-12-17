@@ -94,8 +94,8 @@ start_shell() { # conf  label
 # toolhub 데모 전용 (bash /tmp/test.sh 가 만든다). 설치된 mn 대신 데모 mn.sh 를 쓴다.
 setenv MN_CONF "$conf"
 setenv MN_STATS "$HOMED/mn_stats.log"
-alias mn 'bash $D/mn.sh tui \\!* ; source \$HOME/.mn_cd'
-alias mnc 'bash $D/mn.sh list \\!* ; source \$HOME/.mn_cd'
+alias mn 'env MN_HOOK=1 bash $D/mn.sh tui \\!* ; source \$HOME/.mn_cd'
+alias mnc 'env MN_HOOK=1 bash $D/mn.sh list \\!* ; source \$HOME/.mn_cd'
 set prompt = "[toolhub-demo %c]%# "
 EOF
     : > "$HOMED/.mn_cd"

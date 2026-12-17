@@ -156,6 +156,23 @@ fi
 check "8c mn.sh 훅 bash 문법"                     bash -n "$HERE/profile.d/mn.sh"
 check "8d mn.sh 훅 함수 mn/mnc 정의"               bash -c ". '$HERE/profile.d/mn.sh'; type mn mnc"
 
+check "8e 훅이 MN_HOOK=1 로 mn.sh 호출 (csh, bash)" bash -c "grep -q 'env MN_HOOK=1 bash' '$HERE/profile.d/mn.csh' && grep -q 'MN_HOOK=1 bash' '$HERE/profile.d/mn.sh'"
+
+# 9. 훅 없이 직접 실행: 터미널이 아니면 새 셸을 열지 않고 이동 줄도 그대로 둔다 (스크립트·시험 호환)
+mkdir -p "$T/direct" "$T/dhome" "$T/dest"
+cp "$SRC/mn.sh" "$T/direct/mn.sh"
+cat > "$T/direct/toolhub_os8" <<DUMMY
+#!/bin/bash
+# 가짜 바이너리: 이동을 고른 것처럼 --cd-file 에 cd 줄을 쓴다
+while [ \$# -gt 0 ]; do [ "\$1" = --cd-file ] && printf 'cd "%s"\\n' "$T/dest" > "\$2"; shift; done
+DUMMY
+chmod +x "$T/direct/toolhub_os8"
+HOME="$T/dhome" bash "$T/direct/mn.sh" list 1 < /dev/null > "$T/direct.out" 2>&1
+check "9a 직접 실행(터미널 아님): 새 셸 안내 없음" bash -c "! grep -q '새 셸' '$T/direct.out'"
+check "9b 직접 실행(터미널 아님): ~/.mn_cd 유지"   grep -q "cd \"$T/dest\"" "$T/dhome/.mn_cd"
+HOME="$T/dhome" bash "$T/direct/mn.sh" check > "$T/check.out" 2>&1
+check "9c mn.sh check 동작"                      grep -q "toolhub 점검" "$T/check.out"
+
 echo
 if [ "$FAILS" -eq 0 ]; then echo "결과: 전부 PASS"; exit 0; fi
 echo "결과: FAIL $FAILS 건"; exit 1
