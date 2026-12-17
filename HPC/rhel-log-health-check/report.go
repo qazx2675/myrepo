@@ -184,6 +184,8 @@ func RenderReport(reports []*HostReport, opt Options) string {
 //     문자열이 섞이므로 ; | && $( ) ` > 가 들어 있으면 그대로 명령·리다이렉트로 실행될 수 있다.
 //  2. 터미널 제어문자(ESC, BEL, CR 등)와 방향 바꿈 문자를 \xNN 표기로 바꾼다.
 //     ESC 시퀀스는 화면 내용을 숨기거나 클립보드(OSC 52)를 바꿔 붙여넣기 내용을 조작할 수 있다.
+//  3. csh/tcsh는 대화형 입력에서 '#'를 주석으로 보지 않는다(줄 전체가 '#' 명령이 됨). 그래서 명령을 이어 붙이거나
+//     다시 불러올 수 있는 문자(; | & < > ` !)는 전각 문자로 바꿔 '#' 한 명령 밖으로 아무것도 실행되지 않게 한다.
 func pasteSafe(s string) string {
 	s = strings.ToValidUTF8(s, "?")
 	var b strings.Builder
@@ -213,6 +215,9 @@ func sanitizeLine(l string) string {
 			fmt.Fprintf(&b, "\\x%02x", r)
 		case (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x2028 || r == 0x2029:
 			fmt.Fprintf(&b, "\\u%04x", r)
+		case r == ';' || r == '|' || r == '&' || r == '<' || r == '>' || r == '`' || r == '!':
+			// csh 대화형 붙여넣기 대비: 명령 구분·파이프·백그라운드·리다이렉트·명령 치환·히스토리 재실행 차단.
+			b.WriteRune(r - 0x21 + 0xFF01)
 		default:
 			b.WriteRune(r)
 		}
@@ -343,7 +348,7 @@ func fmtT(t time.Time) string {
 
 var lastStatusText = map[string]string{
 	LastMatched:    "로그에서 부팅 확인",
-	LastMissing:    "[!] 검사한 로그 기간 안인데 부팅 마커 없음 (패턴 미탐 또는 로그 유실 의심)",
+	LastMissing:    "[주의] 검사한 로그 기간 안인데 부팅 마커 없음 (패턴 미탐 또는 로그 유실 의심)",
 	LastNotScanned: "검사 범위 밖 (남은 로테이션을 다 보지 않음 — -rotated -1 로 전체 검사)",
 	LastExpired:    "로그 보관 기간 밖 (logrotate로 이미 삭제된 기간)",
 	LastUnknown:    "판단 불가 (로그 시각 형식 해석 실패)",

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 리포트(콘솔 출력·저장 파일)를 실수로 터미널에 통째로 붙여넣어도 아무 명령도 실행되지 않아야 한다.
@@ -24,7 +26,8 @@ func TestReport_PasteIntoShellRunsNothing(t *testing.T) {
 		t.Fatalf("시험 로그가 리포트에 안 나옴:\n%s", rep)
 	}
 
-	for _, sh := range []string{"bash", "sh"} {
+	// csh/tcsh·zsh는 대화형 입력에서 '#'를 주석으로 보지 않는다(회사 터미널이 csh). 설치된 셸은 모두 시험한다.
+	for _, sh := range []string{"bash", "sh", "tcsh", "csh", "zsh"} {
 		if _, err := exec.LookPath(sh); err != nil {
 			continue
 		}
@@ -42,14 +45,31 @@ func TestReport_PasteIntoShellRunsNothing(t *testing.T) {
 			os.WriteFile(filepath.Join(run, n), []byte(""), 0644)
 		}
 		args := []string{"-i"}
-		if sh == "bash" {
+		switch sh {
+		case "bash":
 			args = []string{"--norc", "--noprofile", "-i"}
+		case "tcsh", "csh", "zsh":
+			args = []string{"-f", "-i"}
 		}
-		cmd := exec.Command(sh, args...)
-		cmd.Dir = run
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-		cmd.Stdin = strings.NewReader(rep)
-		cmd.Run() // 종료코드는 보지 않는다(명령 없음 오류 등)
+		// 파이프 입력과 실제 터미널(pty) 입력을 모두 시험한다. csh는 입력이 터미널일 때만 '#'를
+		// 주석으로 보지 않으므로, 붙여넣기를 제대로 재현하려면 pty가 필요하다(util-linux script 사용).
+		modes := [][]string{append([]string{sh}, args...)}
+		if scriptBin, err := exec.LookPath("script"); err == nil {
+			modes = append(modes, []string{scriptBin, "-qec", sh + " " + strings.Join(args, " "), "/dev/null"})
+		}
+		for i, argv := range modes {
+			limit := 30 * time.Second
+			if i > 0 {
+				limit = 10 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Dir = run
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HOME="+work, "TERM=dumb")
+			cmd.Stdin = strings.NewReader(rep + "\nexit\n")
+			cmd.Run() // 종료코드는 보지 않는다(명령 없음 오류 등)
+			cancel()
+		}
 
 		for _, f := range []string{"RAN_reboot", "RAN_poweroff", "RAN_shutdown", "run/PWNED", "run/PWNED2", "run/CLOBBER"} {
 			if _, err := os.Stat(filepath.Join(work, f)); err == nil {

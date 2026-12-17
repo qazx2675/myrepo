@@ -16,7 +16,7 @@ func runCmd(cfg *Config, host, cmd string) (string, error) {
 	args := make([]string, 0, len(cfg.Runner))
 	for _, a := range cfg.Runner {
 		a = strings.ReplaceAll(a, "{host}", host)
-		a = strings.ReplaceAll(a, "{cmd}", cmd)
+		a = strings.ReplaceAll(a, "{cmd}", bashWrap(cmd))
 		args = append(args, a)
 	}
 	if len(args) == 0 {
@@ -84,8 +84,36 @@ func parseNum(s string) (int, string, bool) {
 
 // subshell은 원격 스크립트를 ( ... ) 로 감싼다. 누가 스크립트를 터미널에 붙여넣어도
 // 끝의 exit 가 그 터미널을 닫거나 IFS·함수 정의가 현재 셸에 남지 않게 한다.
+// 표준입력은 /dev/null로 막아, 아래 bashWrap의 파이프 입력을 스크립트 속 명령이 읽어 가지 않게 한다.
 func subshell(script string) string {
-	return "(\n" + script + ")\n"
+	return "(\n" + script + ") </dev/null\n"
+}
+
+// bashWrap은 bash 점검 스크립트를 원격 계정의 로그인 셸과 상관없이 bash로 실행하는 한 줄 명령으로 바꾼다.
+// ssh·gossh는 원격 명령을 "로그인셸 -c 명령"으로 실행한다. 로그인 셸이 csh/tcsh면 bash 문법($( ), for, if [ ])이
+// 전부 오류로 빠지고 echo 줄만 실행돼 설치일 '확인 불가'·재부팅 '-'가 된다.
+// 스크립트를 printf %b용 이스케이프(\\, \n, 작은따옴표 \0047, ! \0041)로 한 줄에 담아 bash 표준입력으로 넘긴다.
+// 이 형태(작은따옴표 한 덩어리와 파이프)는 sh·bash·ksh·csh·tcsh에서 똑같이 해석된다.
+func bashWrap(script string) string {
+	var b strings.Builder
+	b.WriteString("printf '%b' '")
+	for _, r := range script {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\'':
+			b.WriteString(`\0047`)
+		case '!':
+			// csh는 작은따옴표 안의 !도 히스토리로 볼 수 있다
+			b.WriteString(`\0041`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteString("' | bash")
+	return b.String()
 }
 
 // shellPrelude는 원격 스크립트 공통 머리말이다.
