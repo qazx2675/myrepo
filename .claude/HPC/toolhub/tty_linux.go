@@ -51,6 +51,11 @@ func makeRaw(f *os.File) (func(), error) {
 	return func() { _ = ioctl(fd, syscall.TCSETS, unsafe.Pointer(&old)) }, nil
 }
 
+const tcflsh = 0x540B // TCFLSH (linux; not in package syscall)
+
+// flushInput drops input the program has not read yet (TCFLSH TCIFLUSH), e.g. a mouse release.
+func flushInput(f *os.File) { _ = ioctl(f.Fd(), tcflsh, nil) } // arg 0 = TCIFLUSH
+
 // ttySize returns the terminal columns and rows (80x24 on failure).
 func ttySize(f *os.File) (int, int) {
 	var ws struct{ Row, Col, X, Y uint16 }

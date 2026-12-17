@@ -23,8 +23,13 @@ import (
 
 const (
 	dblClick = 400 * time.Millisecond
-	wheelN   = 3
-	maxDigit = 9
+	// relWait: after a click chose an action (move, task, quit) the TUI waits for the button release
+	// so the terminal does not send it to the shell after exit. With no release in this time it acts anyway.
+	relWait = 500 * time.Millisecond
+	// flushWait: time for mouse reports in flight to arrive before the input is flushed at exit.
+	flushWait = 30 * time.Millisecond
+	wheelN    = 3
+	maxDigit  = 9
 
 	minW = 30
 	minH = 8
@@ -133,6 +138,7 @@ type tui struct {
 
 	regs      []region
 	lastClick clickRec
+	relPend   bool // a click chose an action: finish on the left button release (t.out is set)
 	sepW      int
 	sep       string
 
@@ -303,8 +309,18 @@ func (t *tui) apply(ev Event) bool {
 		t.out = outcome{kind: outQuit}
 		return true
 	}
+	if t.relPend { // the action is chosen: a key means the release was lost, so finish now
+		return ev.Kind != evMouse || (ev.Mouse.Btn == btnLeft && !ev.Mouse.Press)
+	}
 	if ev.Kind == evMouse {
-		return t.mouse(ev.Mouse)
+		if t.mouse(ev.Mouse) {
+			if ev.Mouse.Press { // the release of this click is still to come: do not leave it to the shell
+				t.relPend = true
+				return false
+			}
+			return true
+		}
+		return false
 	}
 	t.msg = ""
 	if t.help {
@@ -1377,6 +1393,7 @@ func runLoop(t *tui, env termEnv) (outcome, os.Signal) {
 		}
 	}
 	defer stopEsc()
+	var relC <-chan time.Time // release wait (t.relPend)
 	for {
 		var evs []Event
 		eof := false
@@ -1417,6 +1434,8 @@ func runLoop(t *tui, env termEnv) (outcome, os.Signal) {
 			scr.Invalidate()
 		case s := <-env.Signals:
 			return outcome{}, s
+		case <-relC:
+			return t.out, nil // no release came: act anyway
 		}
 		for _, ev := range evs {
 			if t.apply(ev) {
@@ -1424,7 +1443,15 @@ func runLoop(t *tui, env termEnv) (outcome, os.Signal) {
 			}
 		}
 		if eof {
+			if t.relPend {
+				return t.out, nil
+			}
 			return outcome{kind: outQuit}, nil
+		}
+		if t.relPend && relC == nil {
+			relT := time.NewTimer(relWait)
+			defer relT.Stop()
+			relC = relT.C
 		}
 		draw()
 	}
@@ -1448,6 +1475,12 @@ func runTUI(a *App) int {
 	restore := func() { // every exit path, exactly once
 		once.Do(func() {
 			_, _ = io.WriteString(out, leaveSeq)
+			if !a.NoMouse {
+				// mouse reports already on the way (a release, a late click) must not reach the shell
+				// as typed text (^[[<0;30;4m): let them arrive, then drop unread input before cooked mode.
+				time.Sleep(flushWait)
+				flushInput(in)
+			}
 			rawRestore()
 			signal.Stop(winch)
 			unsuspend()

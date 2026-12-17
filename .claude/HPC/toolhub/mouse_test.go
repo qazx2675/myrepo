@@ -202,3 +202,48 @@ func TestClickHeaderQuitAndHelp(t *testing.T) {
 		t.Fatal("quit click")
 	}
 }
+
+// A double click that moves must finish on the button release, not the press: otherwise the
+// release report arrives after the terminal is restored and the shell gets ^[[<0;x;ym as typed text.
+func TestDoubleClickMoveWaitsForRelease(t *testing.T) {
+	u := testTUI(t, 80, 24)
+	now := time.Unix(1000, 0)
+	u.now = func() time.Time { return now }
+	y := rowY(t, u, 0) // path item 1
+	press := Event{Kind: evMouse, Mouse: MouseEvt{Btn: btnLeft, X: 5, Y: y, Press: true}}
+	release := Event{Kind: evMouse, Mouse: MouseEvt{Btn: btnLeft, X: 5, Y: y, Press: false}}
+	send(u, ru('j')) // selection elsewhere, so only the double click moves
+	if send(u, press, release) {
+		t.Fatal("first click must only select")
+	}
+	send(u, ru('k'))
+	now = now.Add(200 * time.Millisecond)
+	if send(u, press) {
+		t.Fatal("second press must not finish before its release")
+	}
+	if !u.relPend || u.out.kind != outMove {
+		t.Fatalf("second press must choose the move: relPend %v out %+v", u.relPend, u.out)
+	}
+	wheel := Event{Kind: evMouse, Mouse: MouseEvt{Btn: btnWheelDown, Press: true}}
+	if send(u, wheel) {
+		t.Fatal("other mouse reports while waiting do nothing")
+	}
+	if !send(u, release) {
+		t.Fatal("release must finish the move")
+	}
+	if u.out.kind != outMove {
+		t.Fatalf("out %+v", u.out)
+	}
+}
+
+// If the release is lost, the next key finishes the chosen action.
+func TestReleaseLostKeyFinishes(t *testing.T) {
+	u := testTUI(t, 80, 24)
+	y := rowY(t, u, 0) // item 0 is selected at start: one press on it chooses the move
+	if send(u, Event{Kind: evMouse, Mouse: MouseEvt{Btn: btnLeft, X: 5, Y: y, Press: true}}) || !u.relPend {
+		t.Fatalf("press on the selected path row must wait for the release: relPend %v", u.relPend)
+	}
+	if !send(u, ru('x')) || u.out.kind != outMove {
+		t.Fatalf("key while waiting must finish the move: %+v", u.out)
+	}
+}

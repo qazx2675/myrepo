@@ -229,6 +229,31 @@ def case_click_rec_tab(tmp):
         check("click: cd file untouched", f.read() == "")
 
 
+def case_click_move_release(tmp):
+    """A click that moves must wait for its button release: a release sent after exit reaches the shell
+    as typed text (^[[<0;x;ym) in GNOME Terminal."""
+    cd = os.path.join(tmp, "cd_rel")
+    open(cd, "w").close()
+    want = path_items(CONF)[0]
+    t = Tui(cd)
+    check("click-move: first frame marker", t.wait_mark(0))
+    i = t.buf.find(want.encode())  # first frame: the list row comes before the detail pane
+    rows = re.findall(rb"\x1b\[(\d+);1H", t.buf[:i])
+    y = int(rows[-1]) if rows else 0
+    check("click-move: path row found", y > 0)
+    # item 1 is selected at start: one press on it chooses the move
+    t.send(b"\x1b[<0;10;%dM" % y)
+    time.sleep(0.2)
+    check("click-move: still running until the release", t.alive())
+    t.send(b"\x1b[<0;10;%dm" % y)
+    rc = t.wait_exit()
+    check("click-move: exit 0 after the release", rc == 0, "rc=%r" % rc)
+    check("click-move: cooked mode after exit", cooked(t), "lflag=%r" % t.lflag)
+    with open(cd) as f:
+        got = f.read()
+    check("click-move: cd file", got == 'cd "%s"\n' % want, repr(got))
+
+
 def case_signal(tmp, sig, code):
     cd = os.path.join(tmp, "cd_sig")
     open(cd, "w").close()
@@ -338,6 +363,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="pty_smoke.")
     case_number_enter(tmp)
     case_click_rec_tab(tmp)
+    case_click_move_release(tmp)
     case_task_enter(tmp)
     case_hangul_list(tmp)
     case_hangul_env_key(tmp)

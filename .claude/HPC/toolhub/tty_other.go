@@ -12,6 +12,8 @@ func makeRaw(f *os.File) (func(), error) {
 	return nil, errors.New("raw tty 는 linux 에서만 지원")
 }
 
+func flushInput(f *os.File) {}
+
 func ttySize(f *os.File) (int, int) { return 80, 24 }
 
 func notifyResize(c chan<- os.Signal) {}
