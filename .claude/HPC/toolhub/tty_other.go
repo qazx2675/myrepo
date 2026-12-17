@@ -14,6 +14,8 @@ func makeRaw(f *os.File) (func(), error) {
 
 func flushInput(f *os.File) {}
 
+func execShell(dir string) error { return errors.New("linux 에서만 지원") }
+
 func ttySize(f *os.File) (int, int) { return 80, 24 }
 
 func notifyResize(c chan<- os.Signal) {}

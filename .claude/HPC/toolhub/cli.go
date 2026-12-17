@@ -158,6 +158,7 @@ func doCd(a *App, w io.Writer, errw io.Writer, p, key string, pal palette) int {
 	}
 	RecordMove(a.StatsPath, key)
 	fmt.Fprintf(w, "이동: %s%s%s\n", pal.Path, p, pal.R)
+	directShell(a, errw, p)
 	return 0
 }
 

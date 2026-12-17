@@ -90,12 +90,13 @@ func run(args []string, stdin *os.File, stdout io.Writer, stderr io.Writer) int 
 	if o.rec == "" {
 		o.rec = filepath.Join(filepath.Dir(o.conf), "recommend.conf")
 	}
+	direct := o.cdFile == "" // mn.sh always passes --cd-file
 	if o.cdFile == "" {
 		if h := os.Getenv("HOME"); h != "" {
 			o.cdFile = filepath.Join(h, ".mn_cd")
 		}
 	}
-	a := &App{CdFile: o.cdFile, NoMouse: o.noMouse, Out: stdout}
+	a := &App{CdFile: o.cdFile, Direct: direct, NoMouse: o.noMouse, Out: stdout}
 	a.HotKey, a.KeyWarn = resolveHotKey(o.hangulKey, os.Getenv("MN_HANGUL_KEY"))
 	a.StatsPath = resolveStatsPath(os.Getenv("MN_STATS"), o.conf)
 

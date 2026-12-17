@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.3.3 (2026-12-17)
+
+### 고침
+- `./toolhub_os8` 을 직접 실행했을 때 이동이 안 되던 문제: 훅(`mn`/`mnc`)을 거치지 않으면 `~/.mn_cd` 를 source 할 셸이 없습니다. 이제 `--cd-file` 없이(=`mn.sh` 없이) 터미널에서 실행해 이동을 고르면 그 폴더에서 `$SHELL`(csh 사용자는 csh)을 새로 엽니다. `exit` 로 돌아가고, `MN_NO_SUBSHELL=1` 로 끕니다. 파이프·스크립트에서는 예전과 같습니다.
+
+### 추가
+- `install.sh` 끝에서 새 csh 로그인 셸에 `mn` 이 정의되는지 직접 확인해 알리고, 지금 셸에서 바로 쓰는 `source /etc/profile.d/mn.csh` 를 안내합니다. 정의되지 않으면 `~/.cshrc` 에 넣을 한 줄을 보여 줍니다. 다른 profile.d 파일이 `mn` 을 다시 정의하면 알립니다.
+- `mn.sh check` 에 csh 로그인 셸 확인과 profile.d 파일 검사를 더했습니다.
+- 시험: `pty_smoke.py` direct 시험(직접 실행 → 새 셸이 고른 폴더에서 열림), `cd_test.go` 비터미널 시험.
+
 ## v0.3.2 (2026-12-17)
 
 ### 고침

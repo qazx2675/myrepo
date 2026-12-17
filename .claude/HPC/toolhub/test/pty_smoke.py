@@ -254,6 +254,38 @@ def case_click_move_release(tmp):
     check("click-move: cd file", got == 'cd "%s"\n' % want, repr(got))
 
 
+def case_direct_shell(tmp):
+    """./toolhub_os8 started directly (no --cd-file, no mn hook): a move opens $SHELL in the folder."""
+    home = os.path.join(tmp, "dhome")
+    os.makedirs(home, exist_ok=True)
+    want = os.path.join(tmp, "direct_dest")
+    os.makedirs(want, exist_ok=True)
+    conf = os.path.join(tmp, "direct.conf")
+    with open(conf, "w") as f:
+        f.write("[T]\n%s | dest\n" % want)
+    env = dict(os.environ, HOME=home, SHELL="/bin/sh", MN_CONF=conf, MN_FRAME_MARK="1", TERM="xterm-256color", PS1="SH> ")
+    env.pop("MN_NO_SUBSHELL", None)
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+            os.execve(BIN, [BIN, "--rec", REC], env)
+        finally:
+            os._exit(127)
+    t = Tui.__new__(Tui)
+    t.pid, t.fd, t.buf, t.eof, t.status, t.lflag = pid, fd, b"", False, None, None
+    check("direct: first frame marker", t.wait_mark(0))
+    t.send(b"1\r")
+    check("direct: new shell notice", t.wait_text("새 셸을 엽니다".encode()))
+    check("direct: shell prompt", t.wait_text(b"SH> "))
+    p = len(t.buf)
+    t.send(b"pwd\n")
+    check("direct: shell runs in the chosen folder", t.wait_plain(os.path.realpath(want).encode(), 3.0, p), repr(t.buf[p:]))
+    t.send(b"exit\n")
+    rc = t.wait_exit()
+    check("direct: shell exits", rc == 0, "rc=%r" % rc)
+
+
 def case_signal(tmp, sig, code):
     cd = os.path.join(tmp, "cd_sig")
     open(cd, "w").close()
@@ -364,6 +396,7 @@ def main():
     case_number_enter(tmp)
     case_click_rec_tab(tmp)
     case_click_move_release(tmp)
+    case_direct_shell(tmp)
     case_task_enter(tmp)
     case_hangul_list(tmp)
     case_hangul_env_key(tmp)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -33,3 +34,25 @@ func WriteCd(cdFile, path string) error {
 
 // MoveMessage is the text that the old mn prints after a move (without color and newline).
 func MoveMessage(path string) string { return "이동: " + path }
+
+// directShell handles a move when toolhub_os8 was started directly (./toolhub_os8), not through
+// mn / mnc: a program cannot change the folder of the shell that started it, and no hook sources
+// ~/.mn_cd. On a terminal it opens the user's $SHELL in the chosen folder (exit returns).
+// MN_NO_SUBSHELL=1 turns it off. Not a terminal (pipe, script): nothing, as before.
+func directShell(a *App, errw io.Writer, p string) {
+	if !a.Direct || os.Getenv("MN_NO_SUBSHELL") != "" {
+		return
+	}
+	so, ok := a.Out.(*os.File)
+	if !ok || !isTerminal(os.Stdin) || !isTerminal(so) {
+		return
+	}
+	fmt.Fprintf(errw, "※ mn 명령(셸 훅) 없이 실행해 지금 셸은 이동할 수 없습니다. %s 에서 새 셸을 엽니다. exit 하면 원래 셸과 폴더로 돌아갑니다.\n", p)
+	fmt.Fprintln(errw, "  mn 으로 쓰려면: sudo ./install.sh 후 다시 로그인하거나 source /etc/profile.d/mn.csh (bash 는 mn.sh)")
+	if a.CdFile != "" {
+		_ = os.Truncate(a.CdFile, 0)
+	}
+	if err := execShell(p); err != nil {
+		fmt.Fprintf(errw, "오류: 새 셸을 열지 못했습니다(%v). 직접 cd 하세요: %s\n", err, p)
+	}
+}

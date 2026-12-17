@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -71,5 +72,21 @@ func TestWriteCdUnwritable(t *testing.T) {
 func TestMoveMessage(t *testing.T) {
 	if got := MoveMessage("/a/b"); got != "이동: /a/b" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// Started directly but not on a terminal (pipe, script): no new shell, the move line stays.
+func TestDirectShellNotTerminal(t *testing.T) {
+	cd := filepath.Join(t.TempDir(), "cd")
+	if err := WriteCd(cd, "/tmp"); err != nil {
+		t.Fatal(err)
+	}
+	var out, errw bytes.Buffer
+	directShell(&App{CdFile: cd, Direct: true, Out: &out}, &errw, "/tmp")
+	if errw.Len() != 0 {
+		t.Fatalf("unexpected notice: %q", errw.String())
+	}
+	if b, _ := os.ReadFile(cd); string(b) != "cd \"/tmp\"\n" {
+		t.Fatalf("cd file changed: %q", b)
 	}
 }

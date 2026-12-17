@@ -152,20 +152,33 @@ else
     echo "생성: $CONF_DIR/mn_stats.log (자주 검색됨 순위용, 모든 사용자 쓰기 가능)"
 fi
 
-# ---- 이동이 안 될 만한 설정 알림 (바꾸지 않고 알리기만 한다) ----
+# ---- csh 로그인 셸에서 mn 이 정의되는지 확인 (바꾸지 않고 알리기만 한다) ----
 if [ -z "${INSTALL_PROFILED:-}" ]; then
-    grep -qs 'profile.d' /etc/csh.cshrc /etc/csh.login \
-        || echo "주의: /etc/csh.cshrc·csh.login 이 /etc/profile.d 를 읽지 않아 csh 에서 mn 이 정의되지 않을 수 있습니다."
+    if command -v csh >/dev/null 2>&1; then
+        if printf 'alias mn\n' | csh -l 2>/dev/null | grep -q 'mn.sh tui'; then
+            echo "확인: csh 로그인 셸에서 mn 이 정의됩니다 (/etc/profile.d/mn.csh)."
+        else
+            echo "주의: csh 로그인 셸에서 mn 이 정의되지 않았습니다. /etc/csh.login·/etc/csh.cshrc 가 /etc/profile.d/*.csh 를 읽는지,"
+            echo "      또는 ~/.cshrc 가 mn 을 다시 정의하는지 확인하세요. 사용자별로 바로 쓰려면 ~/.cshrc 끝에 한 줄:"
+            echo "      if ( -r /etc/profile.d/mn.csh ) source /etc/profile.d/mn.csh"
+        fi
+    fi
     if grep -Hn -E "alias[[:space:]]+mnc?([[:space:]=]|\$)|^[[:space:]]*mnc?[[:space:]]*\(\)" \
         /etc/csh.cshrc /etc/csh.login /etc/bashrc /etc/profile 2>/dev/null; then
         echo "주의: 위 줄이 mn/mnc 를 다시 정의해 toolhub 훅을 덮어쓸 수 있습니다."
     fi
+    for f in "$PROFILED_DIR"/*.csh "$PROFILED_DIR"/*.sh; do
+        case "$f" in "$PROFILED_DIR/mn.csh"|"$PROFILED_DIR/mn.sh") continue ;; esac
+        grep -Hn -E "alias[[:space:]]+mnc?([[:space:]=]|\$)|^[[:space:]]*mnc?[[:space:]]*\(\)" "$f" 2>/dev/null \
+            && echo "주의: 위 profile.d 파일이 mn/mnc 를 다시 정의합니다."
+    done
 fi
 
 echo
 echo "== 완료 =="
 echo "예전 mn 되돌리기: $0 --uninstall   (예전 파일 보관 위치: $BACKUP)"
-echo "이미 열려 있는 쉘은 예전 alias 를 그대로 씁니다."
-echo "다시 로그인하거나 'source /etc/profile.d/mn.csh' (bash 는 'source /etc/profile.d/mn.sh') 를 실행하세요."
+echo "이미 열려 있는 셸에는 mn 이 없습니다(또는 예전 별칭). 다시 로그인하거나 지금 셸에서 바로:"
+echo "    csh/tcsh: source /etc/profile.d/mn.csh"
+echo "    bash    : source /etc/profile.d/mn.sh"
 echo "폴더 이동이 안 되면: bash $LIB_DIR/mn.sh check  (csh 는 'alias mn', bash 는 'type mn' 도 확인)"
-echo "압축을 푼 폴더의 mn.sh 를 직접 실행하면 지금 셸은 이동하지 않습니다(그때는 고른 폴더에서 새 셸을 엽니다)."
+echo "mn 대신 ./toolhub_os8 이나 ./mn.sh 를 직접 실행하면 지금 셸은 이동하지 않습니다(그때는 고른 폴더에서 새 셸을 엽니다)."

@@ -72,7 +72,7 @@ bash mn.sh tui          # TUI
 bash mn.sh list         # 목록 (mnc 와 같음)
 ```
 
-설치하지 않으면(훅 `mn`/`mnc` 없이 `mn.sh` 를 직접 부르면) 호출한 셸의 폴더를 바꿀 수 없습니다. 터미널에서 실행했다면 v0.3.2 부터 고른 폴더에서 **새 셸**을 엽니다(`exit` 하면 원래 셸·폴더로 돌아감). 끄려면 `MN_NO_SUBSHELL=1`. 터미널이 아니면(파이프·스크립트) `이동: <경로>` 만 출력하고 `~/.mn_cd` 를 그대로 둡니다.
+설치하지 않으면(훅 `mn`/`mnc` 없이 `mn.sh` 나 `./toolhub_os8` 을 직접 부르면) 호출한 셸의 폴더를 바꿀 수 없습니다. 터미널에서 실행했다면 고른 폴더에서 **새 셸**(`$SHELL`, csh 사용자는 csh)을 엽니다(`mn.sh` 는 v0.3.2, `./toolhub_os8` 은 v0.3.3 부터)(`exit` 하면 원래 셸·폴더로 돌아감). 끄려면 `MN_NO_SUBSHELL=1`. 터미널이 아니면(파이프·스크립트) `이동: <경로>` 만 출력하고 `~/.mn_cd` 를 그대로 둡니다.
 
 ### 1.4 소스를 고쳐서 다시 빌드할 때 (Go 가 있는 호스트)
 
@@ -310,6 +310,7 @@ bash /tmp/test.sh clean    # /tmp/toolhub_demo 삭제
 | tmux/screen 에서 마우스가 안 됨 | tmux: `set -g mouse on`. 키보드는 항상 동작합니다. 또는 `mn --no-mouse` |
 | 마우스 모드에서 글자를 복사하고 싶음 | GNOME Terminal 에서 **Shift+드래그** 로 선택. 또는 `mn --no-mouse` |
 | 설치했는데 예전 `mn` 이 실행됨 | 열려 있는 셸이 예전 별칭을 쓰는 것입니다. 다시 로그인하거나 `source /etc/profile.d/mn.csh` (bash 는 `mn.sh`) |
+| 설치 뒤 `mn` 이 `Command not found` | 지금 셸이 훅을 읽기 전입니다. `source /etc/profile.d/mn.csh` (bash 는 `mn.sh`) 또는 다시 로그인. 새 로그인에서도 없으면 `bash /usr/local/lib/toolhub/mn.sh check` 의 `csh 로그인` 줄을 보고, 사용자 `~/.cshrc` 끝에 `if ( -r /etc/profile.d/mn.csh ) source /etc/profile.d/mn.csh` 를 넣습니다 |
 | `mn` 을 입력해도 폴더가 안 바뀜 | `bash /usr/local/lib/toolhub/mn.sh check` 로 설치 파일·훅·`~/.mn_cd` 쓰기·`mn` 을 다시 정의하는 줄을 점검합니다. 지금 셸의 정의는 csh `alias mn`, bash `type mn` 으로 확인합니다(`env MN_HOOK=1 bash /usr/local/lib/toolhub/mn.sh tui … ; source $HOME/.mn_cd` 이어야 함). 다르면 다시 로그인하거나 `source /etc/profile.d/mn.csh` (bash 는 `mn.sh`) |
 | `오류: 설정 파일을 읽을 수 없습니다` (종료 코드 2) | `/etc/dir/dir.conf` 가 없거나 읽을 수 없음. `MN_CONF=/경로/dir.conf mnc` 로 확인 |
 | `오류: toolhub_os8 실행 파일을 찾을 수 없습니다` | `mn.sh` 와 같은 폴더에 `toolhub_os8` 이 없음. `install.sh` 로 다시 설치 |

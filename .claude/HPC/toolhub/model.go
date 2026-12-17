@@ -97,6 +97,7 @@ type App struct {
 	Conf      *Conf
 	Rec       *Rec
 	CdFile    string
+	Direct    bool // started without mn.sh (no --cd-file): a move opens a shell in the folder
 	NoMouse   bool
 	HotKey    hotKey // Korean/English toggle key of the search box
 	KeyWarn   string // warning for a toggle key value that cannot be used, or ""

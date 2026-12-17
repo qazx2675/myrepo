@@ -51,6 +51,18 @@ func makeRaw(f *os.File) (func(), error) {
 	return func() { _ = ioctl(fd, syscall.TCSETS, unsafe.Pointer(&old)) }, nil
 }
 
+// execShell replaces this process with the user's shell ($SHELL, else /bin/sh) in dir.
+func execShell(dir string) error {
+	if err := os.Chdir(dir); err != nil {
+		return err
+	}
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		sh = "/bin/sh"
+	}
+	return syscall.Exec(sh, []string{sh}, os.Environ())
+}
+
 const tcflsh = 0x540B // TCFLSH (linux; not in package syscall)
 
 // flushInput drops input the program has not read yet (TCFLSH TCIFLUSH), e.g. a mouse release.

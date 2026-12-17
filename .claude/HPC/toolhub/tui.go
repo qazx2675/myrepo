@@ -1543,6 +1543,7 @@ func finishAction(a *App, res outcome, errw io.Writer) int {
 		RecordMove(a.StatsPath, res.key)
 		msg := MoveMessage(p)
 		fmt.Fprintf(a.Out, "%s%s%s%s\n", strings.TrimSuffix(msg, p), pal.Path, p, pal.R)
+		directShell(a, errw, p)
 		return 0
 	case outTask:
 		tl := a.Rec.Tools[res.tool]
