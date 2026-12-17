@@ -148,15 +148,10 @@ if [[ -z "$EFF_GOSSH" ]]; then
 	fi
 fi
 
-# ==== [3] 실행 바이너리 확인 (폐쇄망 사전 빌드 우선, 없으면 go build) ====
+# ==== [3] 실행 바이너리 확인 (저장소에 함께 든 사전 빌드 바이너리 사용) ====
 if [[ ! -x "$BIN_PATH" ]]; then
-	if command -v go >/dev/null 2>&1 && [[ -f "${SCRIPT_DIR}/go.mod" ]]; then
-		warn "사전 빌드 바이너리가 없어 소스로 빌드합니다..."
-		(cd "$SCRIPT_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$BIN_PATH" .)
-	else
-		err "실행 바이너리를 찾을 수 없습니다: ${BIN_PATH}"
-		exit 1
-	fi
+	err "실행 바이너리를 찾을 수 없거나 실행 권한이 없습니다: ${BIN_PATH} (chmod +x rhel-health-check)"
+	exit 1
 fi
 
 # ==== [4] 추가 옵션 설정 (보관 로그·재부팅 전체·전후 1000줄·sar 90% 기본 적용, 대화형은 user 미선택 시에만 호스트 질의) ====

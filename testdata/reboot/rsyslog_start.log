@@ -1,4 +1,0 @@
-Dec 12 07:29:58 host1 systemd[1]: Stopping System Logging Service...
-Dec 12 07:30:11 host1 rsyslogd[1201]: [origin software="rsyslogd" swVersion="8.2102.0-113.el9" x-pid="1201" x-info="https://www.rsyslog.com"] start
-Dec 12 07:30:11 host1 systemd[1]: Started System Logging Service.
-Dec 12 07:30:15 host1 sshd[1300]: Server listening on 0.0.0.0 port 22.

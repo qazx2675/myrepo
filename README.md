@@ -178,17 +178,14 @@ csh 터미널에 원격 점검 스크립트나 `health_check.sh` 본문을 붙�
 
 ---
 
-## 소스 빌드와 테스트
+## 소스 코드는 어디에
 
-Go 1.20 이상이 설치된 환경이라면 외부 모듈을 받지 않고 표준 라이브러리만으로 다시 빌드하고 단위 테스트를 돌릴 수 있습니다.
+이 브랜치에는 서버에서 실행하는 데 필요한 파일(`rhel-health-check` 바이너리, `health_check.sh`, 설정·호스트 예시, 이 문서)만 남겨 두었습니다. 바이너리는 Go 표준 라이브러리만으로 만든 정적 실행 파일이라 대상 관리 서버에 Go가 없어도 됩니다.
+
+바이너리를 만든 Go 소스와 단위 테스트는 이 브랜치 이력의 커밋 `2965cde`에 그대로 남아 있습니다. 다시 빌드하려면 그 커밋을 받아서 빌드하세요.
 
 ```bash
-# 단위 테스트 실행
-go test -v ./...
-
-# 정적 바이너리 다시 빌드
-./setup.sh
-
-# 수동 빌드 명령
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o rhel-health-check .
+git checkout 2965cde
+go test ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o rhel-health-check .
 ```

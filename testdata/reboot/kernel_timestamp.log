@@ -1,7 +1,0 @@
-Dec 10 08:59:50 host1 kernel: Kernel logging (proc) stopped.
-Dec 10 09:01:02 host1 kernel: imklog 5.8.10, log source = /proc/kmsg started.
-Dec 10 09:01:02 host1 kernel: [    0.000000] Initializing cgroup subsys cpuset
-Dec 10 09:01:02 host1 kernel: [    0.000000] Linux version 3.10.0-1160.el7.x86_64 (mockbuild@kbuilder.bsys.centos.org) (gcc version 4.8.5) #1 SMP
-Dec 10 09:01:02 host1 kernel: [    0.000000] Command line: BOOT_IMAGE=/vmlinuz-3.10.0-1160.el7.x86_64 root=/dev/mapper/vg-root ro
-Dec 10 09:01:02 host1 kernel: [    0.000000] e820: BIOS-provided physical RAM map:
-Dec 10 09:01:30 host1 sshd[2001]: Server listening on 0.0.0.0 port 22.
