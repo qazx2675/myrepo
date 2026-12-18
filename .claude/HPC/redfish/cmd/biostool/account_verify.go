@@ -176,7 +176,7 @@ func writeVerifyResult(dir string, groups [][]*acctHost) (string, error) {
 		}
 		var det []string
 		for _, h := range g[:2] {
-			if h.Detail != "" {
+			if h.Detail != "" && (len(det) == 0 || det[0] != h.Detail) { // user1 실패가 user2 칸에 복사된 경우 한 번만
 				det = append(det, h.Detail)
 			}
 		}
