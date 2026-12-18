@@ -177,13 +177,13 @@ func TestAutoEnvFixError(t *testing.T) {
 	}
 }
 
-// (d) ConfigFix 는 끝났는데 계속 X 면 호스트 실패: 시도로 세고 3회에 포기.
+// (d) ConfigFix 는 끝났는데 계속 X 면 호스트 실패: 시도로 세고 3회에서 멈춘다(설정체크 X 는 포기하지 않고 부하로 간다).
 func TestAutoEnvFixStillXCounts(t *testing.T) {
 	hosts := map[string]*autoHost{"x": {check: "X", cpu: "O", stress: "O"}}
 	f := newAutoFake(t, autoT0, []string{"x"}, hosts)
 	w := runAutoFake(t, f, testConf())
 	r := w.st.row("x")
-	if r.FixTries != 3 || r.GaveUp != "설정수정" || r.EnvFails != 0 || w.st.Auto.EnvFail != 0 {
+	if r.FixTries != 3 || r.GaveUp != "" || r.AutoErr != autoXFixErr || r.EnvFails != 0 || w.st.Auto.EnvFail != 0 || w.st.Stage != stageFinish {
 		t.Errorf("x: %+v", *r)
 	}
 	if n := len(strings.Fields(f.pick("fix"))); n != 3 {

@@ -5,8 +5,9 @@ package main
 // (질문이 떠 있어도 스케줄러는 멈추지 않고, 답을 기다리는 launch 만 보류한다. 계획서_auto_막힘.md 4.3). 질문은 한 번에 하나만 띄운다.
 //
 //	① 시작 판정
-//	② 설정체크 X → 설정수정 자동(호스트당 최대 3회, 그래도 O 가 아니면 포기)
-//	③ CPU 대기열(체크 O, CPU X/NOTRUN): 묶음은 한 번에 하나, 묶음 = 그 시점의 대기열 전체.
+//	② 설정체크 X → 설정수정 자동(호스트당 최대 3회). 3회 뒤에도 X 면 포기하지 않고 ③으로 넘어간다(부하는 진행, 3열 O 는 아님).
+//	   결과없음·OS_CHECK_SH 가 있는데 '-' 는 3회 뒤 포기. X 호스트는 설정수정 3회를 다 쓰기 전에는 ③·⑤에 넣지 않는다(부하 중 config_check 가 돌지 않게)
+//	③ CPU 대기열(체크 O·X, CPU X/NOTRUN): 묶음은 한 번에 하나, 묶음 = 그 시점의 대기열 전체.
 //	   CPU X 호스트는 1분 부하가 3 미만일 때만 다시 돌린다(기존 "부하 < 3 재실행" 질문에 자동으로 '다시')
 //	④ launch 50분 뒤 판정, O 가 아니면 5분마다 최대 30분 더 → 그래도 아니면 실패 1회(대기열 뒤로), 3회면 포기
 //	⑤ CPU O·stress-ng O 아님 → stress-ng(종료 시각 = launch 날 +2일 00:00), launch 되면 바로 O, launch 실패 3회면 포기
@@ -28,6 +29,9 @@ import (
 
 // autoMaxTries 는 -auto 에서 호스트당 단계별 최대 시도 횟수(다 쓰고도 O 가 아니면 포기).
 const autoMaxTries = 3
+
+// autoXFixErr 는 설정수정 3회 뒤에도 설정체크 X 라 포기 없이 부하로 넘긴 호스트의 AutoErr.
+const autoXFixErr = "설정체크 X(설정수정 3회)"
 
 // autoEnvWaitMax 는 연속 환경 실패 때 재시도 간격의 상한(기본 간격 AUTO_CPU_INT 5분에서 2배씩 늘어 5→10→20→30분). 시험에서 바꾼다.
 var autoEnvWaitMax = 30 * time.Minute
@@ -320,10 +324,14 @@ func (w *worker) autoUnreached() int {
 	return n
 }
 
-// autoQueueable 은 CPU 대기열에 들어갈 호스트인지(체크 O, CPU X 또는 NOTRUN, 포기 아님).
+// autoQueueable 은 CPU 대기열에 들어갈 호스트인지(체크 O·X, CPU X 또는 NOTRUN, 포기 아님).
+// 체크 X 는 설정수정 3회를 다 쓴 뒤에만(autoFixPending 에 남아 있으면 CPU 테스트 중에 config_check -auto 가 돌 수 있다).
 func (w *worker) autoQueueable(r *hostRow) bool {
-	return active(r) && !r.VendorX && w.checkOK(r.Check) && (r.CPU == cpuNotRun || r.CPU == "X")
+	return active(r) && !r.VendorX && w.loadOK(r.Check) && !autoXFixLeft(r) && (r.CPU == cpuNotRun || r.CPU == "X")
 }
+
+// autoXFixLeft 는 설정체크 X 인데 아직 설정수정 3회를 다 쓰지 않은 호스트인지(active 인 X 호스트는 늘 fixTargets 에 있으므로 autoFixPending 과 같다).
+func autoXFixLeft(r *hostRow) bool { return r.Check == "X" && r.FixTries < autoMaxTries }
 
 // autoSyncQueue 는 대기열을 고친다: 더는 해당 없는 호스트는 빼고(순서 유지), 새로 해당되는 호스트는 뒤에 붙인다(도는 묶음은 빼고).
 // update 안에서 부른다.
@@ -347,11 +355,11 @@ func (w *worker) autoSyncQueue(s *runState) {
 }
 
 // autoNGTargets 는 stress-ng 대상(CPU O, stress-ng O 아님). 도는 묶음 안에서 먼저 CPU O 가 된 호스트도 들어간다.
-// 실행 확인 중(prgNGRun)인 호스트는 다시 고르지 않는다.
+// 실행 확인 중(prgNGRun)인 호스트와 아직 설정수정 3회를 다 쓰지 않은 체크 X 호스트(autoXFixLeft)는 고르지 않는다.
 func (w *worker) autoNGTargets() []string {
 	var out []string
 	for _, h := range w.stressTargets(nil) {
-		if r := w.st.row(h); r != nil && r.Running != prgNGRun {
+		if r := w.st.row(h); r != nil && r.Running != prgNGRun && !autoXFixLeft(r) {
 			out = append(out, h)
 		}
 	}
@@ -384,9 +392,11 @@ func (a *autoRun) nothingLeft() bool {
 }
 
 // judge 는 판정(재체크)을 한 번 한다. 설정수정을 3회 하고도 체크가 O 가 아닌 호스트는 포기로 두고 대기열을 고친다.
+// 단 체크 X 는 포기하지 않고 AutoErr 에 autoXFixErr 만 남긴다(대기열로 가서 부하는 진행).
 func (a *autoRun) judge() bool {
 	w := a.w
 	takeRejudgeReq(w.dir) // 이번 판정이 화면의 새로고침 요청도 처리한다
+	w.syncStd()
 	w.update(func(s *runState) { s.Busy = true; s.Detail = "자동 진행 — 판정(재체크) 중" })
 	jr, err := w.ex.Judge()
 	if err != nil {
@@ -396,7 +406,7 @@ func (a *autoRun) judge() bool {
 		a.jfail = true
 		return false
 	}
-	var gave, vendor, back []string
+	var gave, vendor, back, unX, leftX []string
 	w.update(func(s *runState) {
 		w.apply(s, jr)
 		s.Busy = false
@@ -407,10 +417,24 @@ func (a *autoRun) judge() bool {
 				r.GaveUp, r.AutoErr, r.FixTries = "", "", 0
 				back = append(back, r.Host)
 			}
-			if active(r) && !w.checkOK(r.Check) && r.FixTries >= autoMaxTries {
+			// 옛 상태: 설정체크 X 로 설정수정을 포기했던 호스트는 이제 X 도 부하로 가므로 포기를 푼다(FixTries 는 그대로 — 설정수정을 다시 하지 않음)
+			if r.GaveUp == "설정수정" && r.Status == stDone && !r.Excluded && r.Check == "X" {
+				r.GaveUp, r.AutoErr = "", autoXFixErr
+				unX = append(unX, r.Host)
+			}
+			if active(r) && r.Check == "X" && r.FixTries >= autoMaxTries {
+				// 포기하지 않는다. 이미 CPU·stress-ng 단계 문구가 적혀 있으면 덮어쓰지 않는다(바뀔 때 한 번만 기록)
+				if r.AutoErr == "" || r.AutoErr == "설정체크 X" || strings.HasPrefix(r.AutoErr, "환경 실패") {
+					r.AutoErr = autoXFixErr
+					leftX = append(leftX, r.Host)
+				}
+			} else if active(r) && !w.checkOK(r.Check) && r.FixTries >= autoMaxTries {
 				r.GaveUp = "설정수정"
 				r.AutoErr = "설정체크 " + r.Check
 				gave = append(gave, r.Host)
+			}
+			if active(r) && w.checkOK(r.Check) && r.AutoErr == autoXFixErr { // 뒤에 O 가 됐으면 문구만 지운다(FixTries 는 그대로)
+				r.AutoErr = ""
 			}
 			if active(r) && r.VendorX && r.CPU != "O" && w.checkOK(r.Check) { // CPU 벤더가 Intel/AMD 가 아니면 CPU 는 늘 X: 80분×3회를 쓰지 않고 바로 포기
 				r.GaveUp = "CPU"
@@ -429,6 +453,12 @@ func (a *autoRun) judge() bool {
 	}
 	if len(back) > 0 {
 		w.logf("설정체크가 O 가 되어 포기를 풀고 다시 진행 %d대: %s", len(back), strings.Join(back, " "))
+	}
+	if len(unX) > 0 {
+		w.logf("설정체크 X 도 부하를 진행하므로 설정수정 포기를 풀고 부하로 진행 %d대(설정수정은 다시 하지 않음): %s", len(unX), strings.Join(unX, " "))
+	}
+	if len(leftX) > 0 {
+		w.logf("설정수정 %d회 뒤에도 설정체크 X — 포기하지 않고 부하로 진행 %d대: %s", autoMaxTries, len(leftX), strings.Join(leftX, " "))
 	}
 	return true
 }

@@ -4,6 +4,7 @@
 #       있어야 new_setup 이 비대화형 지원 스크립트로 본다. 시험에서 이 문자열을 지운 복사본을 '미지원' 으로 쓴다)
 #   FAKE_CC_SCENARIO=<파일>  각 줄 "host<TAB>pass|fail|none|usb0|usb0fail|nosvr|nopath" (없는 호스트는 pass)
 #   FAKE_CC_LOG=<파일>       (선택) argv·작업 폴더·TMPDIR·목록·gossh 위치를 이어 붙여 기록
+#   FAKE_CC_AUTO_SLEEP=<초>  (선택) -auto(설정수정)일 때 시작 전에 이만큼 쉰다(설정수정이 오래 걸리는 흉내)
 #   FAKE_CC_STATE=<폴더>     (선택) 호스트별 상태 저장. -auto 로 돌면 그 호스트의 fail 이 pass 로 바뀐다(수정 흉내).
 #                            -auto-check 는 현재 상태만 보고한다. 없으면 -auto 도 상태를 바꾸지 않는다.
 # 결과: 현재 폴더의 check.res_<user> 에 pass -> "host: OK ldap ok",
@@ -22,6 +23,7 @@ list=$3
 [ -f "$list" ] || { echo "목록 파일 없음: $list" >&2; exit 1; }
 
 # 진짜처럼 화면에 잡음 출력
+[ "$mode" = "-auto" ] && [ -n "${FAKE_CC_AUTO_SLEEP:-}" ] && sleep "$FAKE_CC_AUTO_SLEEP" # 설정수정이 오래 걸리는 흉내
 echo "config_check (fake) 시작"
 echo "  user=$user list=$list"
 
@@ -39,6 +41,7 @@ if [ -n "${FAKE_CC_LOG:-}" ]; then
 		echo "TMPDIR=${TMPDIR:-}"
 		echo "GOSSH=$(command -v gossh 2> /dev/null || echo NONE)"
 		echo "LIST=${hosts[*]-}"
+			echo "TS=$(date +%s%N)"
 	} >> "$FAKE_CC_LOG"
 fi
 
