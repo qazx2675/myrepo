@@ -73,6 +73,7 @@ type acctHost struct {
 	Detail   string
 	Warn     string // 실장비 미확인 방식 경고
 	User     string // 작업한 계정 ID (account_result.tsv 의 account 열)
+	Login    string // user2 칸: 실제 로그인 확인 결과 (acctLoginOK/Fail/Unknown, "" = 시도 안 함)
 	Stats    CallStats
 
 	spec          *acctSpec // create: 만들 계정 (nil 이면 1순위 계정)

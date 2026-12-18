@@ -74,6 +74,7 @@ var reJobs = regexp.MustCompile(`^/redfish/v1/managers/[^/]+/jobs$`)
 type Fault struct {
 	Status int           // 0 이 아니면 이 상태 코드로 응답 (503 등. 401 이면 "항상 401")
 	Times  int           // 적용 횟수 (0 이면 무제한)
+	Skip   int           // 매칭된 처음 Skip 건은 건너뛰고 그 다음부터 적용 (예: 첫 로그인은 통과, 둘째부터 장애)
 	Delay  time.Duration // 응답 전 지연 (클라이언트 타임아웃 시험)
 	Drop   bool          // 응답 없이 연결을 끊는다
 }
@@ -136,6 +137,7 @@ type faultRule struct {
 	prefix bool
 	f      Fault
 	used   int
+	seen   int // 매칭된 요청 수 (Skip 판정용)
 }
 
 // Tree 는 파싱이 끝난 mock 트리입니다. 읽기 전용이라 여러 Host(Farm 의 수천 대)가 공유합니다.
@@ -179,7 +181,8 @@ type Host struct {
 	pending   map[string]map[string]interface{} // 소문자 Settings 경로 → 속성
 	jobs      []Job
 	rules     []*faultRule
-	accts     []Account // 계정 서비스 슬롯 (Options.Accounts 가 있을 때)
+	accts     []Account      // 계정 서비스 슬롯 (Options.Accounts 가 있을 때)
+	loginFail map[string]int // 사용자별 로그인 실패 횟수 (LoginFails)
 }
 
 // Server 는 mock BMC 1대를 단독 서버로 띄우는 래퍼입니다 (기록 조회·상태 변경은 Host 의 메서드).
@@ -710,6 +713,10 @@ func (s *Host) applyFault(w *statusWriter, r *http.Request, np string) bool {
 			continue
 		}
 		if (rule.prefix && strings.HasPrefix(np, rule.path)) || (!rule.prefix && np == rule.path) {
+			rule.seen++
+			if rule.seen <= rule.f.Skip {
+				continue
+			}
 			rule.used++
 			f, hit = rule.f, true
 			break
@@ -754,7 +761,21 @@ func (s *Host) checkCreds(user, pass string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.acctLoginLocked(user, pass)
+	if s.acctLoginLocked(user, pass) {
+		return true
+	}
+	if s.loginFail == nil {
+		s.loginFail = map[string]int{}
+	}
+	s.loginFail[user]++
+	return false
+}
+
+// LoginFails 는 user 로 시도했다가 거부된 로그인 횟수입니다 (계정 잠금 방지 시험용).
+func (s *Host) LoginFails(user string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loginFail[user]
 }
 
 // authenticated: X-Auth-Token 이 있으면 그것만 본다 (틀리면 Basic 으로 넘어가지 않음).
