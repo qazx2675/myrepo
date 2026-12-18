@@ -18,7 +18,10 @@ import (
 //     user2 는 있지만 권한(RoleId)이 설정(user2_role_<vendor>, 없으면 user2_role)과 다른 호스트도 같은 방식으로 권한만 바꿉니다.
 //  3. 1순위·2순위 모두 인증 실패(AUTH_FAIL) → 목록을 보여 주고, 운영자가 관리자 ID·비밀번호를 직접 입력하면 그 계정으로
 //     호스트마다 1회만 로그인해 없는 계정만 만듭니다. 다른 벤더의 rf.conf 계정은 돌려가며 시험하지 않습니다 (계정 잠금 위험).
-//     입력한 계정으로도 로그인되지 않은 호스트는 다시 보여 주고 다른 계정을 받습니다 (빈 입력이면 끝, 최대 manualMaxRounds 번).
+//     입력한 계정으로도 로그인되지 않은 호스트는 다시 보여 주고 다른 계정을 받습니다 (최대 manualMaxRounds 번).
+//     관리자 ID 를 빈 값으로 넣으면 user1 없는 호스트를 건너뛸지 [y/N] 로 묻고, n 이면 ID 를 다시 받습니다.
+//     user2 권한은 로그인 전에 인증 없는 ServiceRoot 로 확인한 벤더로 묻습니다 (resolveVendor).
+//  1·2 의 user2 권한 질문이 실패해도 그 묶음만 만들지 않고 3·4 는 계속합니다.
 //
 //  4. (user2 설정 시) 1순위 계정으로 접속했고 user2 가 목록에 있는 호스트 → user2 로 로그인을 호스트당 1회만 해 봅니다 (읽기 전용).
 //     로그인 거부(LOGIN_FAIL)인 호스트는 목록(최대 10대)과 account_user2_loginfail.txt(0600)로 보여 주고, [y/N] (기본 N) 으로
@@ -161,15 +164,19 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 		if len(needFB) > 0 && len(specs) > 1 {
 			fmt.Fprintf(w, "두 번째 계정 %s(%s)도 같은 호스트에 함께 만듭니다 (이미 있으면 건너뜀, 권한이 다르면 권한만 바꿈).\n", specs[1].User, rc.Conf.user2RolesText())
 		}
+		proceed := true
 		if !noPrompt { // -no-prompt 는 만들지 않으므로 묻지 않는다
 			if err := env.askUser2Roles(in, w, both, af); err != nil {
+				// 이 묶음(1·2)만 만들지 않고 user1 없는 호스트(3)·user2 로그인 확인(4)은 계속한다.
 				fmt.Fprintln(w, "계정을 만들지 않습니다: "+err.Error())
-				return nil
+				proceed = false
 			}
 		}
-		printAcctTargets(w, flattenAcct(both), 10)
-		proceed := true
+		if proceed {
+			printAcctTargets(w, flattenAcct(both), 10)
+		}
 		switch {
+		case !proceed:
 		case dryRun:
 			fmt.Fprintln(w, "dry-run: 아래는 만들 계획입니다 (BMC 에 쓰지 않음, 다시 점검하지 않음).")
 		case noPrompt:
@@ -368,6 +375,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		return nil
 	}
 	specs := env.accounts()
+	vendors := manualVendors(env, hs, workers)
 	last := make([][]*acctHost, len(hs)) // 호스트마다 마지막 시도
 	remain := make([]int, len(hs))
 	for i := range hs {
@@ -394,9 +402,10 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		if stdinIsTerminal(in) {
 			ttyFlushInput(int(in.Fd())) // 앞에서 눌러 둔 Enter 가 ID 로 읽히지 않게 비운다
 		}
-		id := readLine(in, w, "관리자 ID (빈 입력: 건너뜀): ")
-		if id == "" {
+		id, skip := readAdminID(in, w, len(remain))
+		if skip {
 			fmt.Fprintln(w, "관리자 계정 직접 입력을 건너뜁니다.")
+			fmt.Fprintf(w, "건너뜀: %d대 (남은 조치: bash bios.sh fix)\n", len(remain))
 			break
 		}
 		if err := validAcctText(id, acctNameMax, false); err != nil {
@@ -415,7 +424,8 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		groups := make([][]*acctHost, len(remain))
 		for k, i := range remain {
 			groups[k] = markNeed(newCreateHosts(hs[i].Target, specs), hs[i], credManual)
-			env.setRoles(groups[k], hostVendor(hs[i])) // 로그인 뒤 확인한 벤더로 다시 정함 (createGroup)
+			// 권한 질문이 실제 벤더로 묶이도록 로그인 전에 확인한 벤더로 정한다 (로그인 뒤 createGroup 이 다시 정함).
+			env.setRoles(groups[k], vendors[i])
 		}
 		fmt.Fprintf(w, "관리자 계정 %s 로 %d대에 로그인해 없는 계정만 만듭니다 (이미 있는 계정은 건너뜀).\n", sanitizeDetail(id), len(remain))
 		if err := env.askUser2Roles(in, w, groups, af); err != nil {
@@ -448,6 +458,58 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		}
 	}
 	return out
+}
+
+// manualVendors 는 hs 와 같은 순서의 벤더 키입니다: 점검에서 알게 된 벤더(hostVendor), 모르면 인증 없는 ServiceRoot 로
+// 확인한 값(resolveVendor, 로그인 없음), 그래도 모르면 "" 입니다. user2 권한 질문을 실제 벤더로 묻기 위함입니다.
+func manualVendors(env *acctEnv, hs []*hostCheck, workers int) []string {
+	out := make([]string, len(hs))
+	if workers < 1 {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, h := range hs {
+		if v := fallbackVendorKey(hostVendor(h)); v != "" {
+			out[i] = v
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, t Target) {
+			defer func() { <-sem; wg.Done() }()
+			out[i] = env.resolveVendor(t)
+		}(i, h.Target)
+	}
+	wg.Wait()
+	return out
+}
+
+// readAdminID 는 관리자 ID 를 받습니다. 빈 입력이면 바로 끝내지 않고 user1 없는 호스트 n대를 건너뛸지 [y/N] 로 묻고,
+// n(기본)이면 ID 를 다시 받습니다. y 이거나 입력이 끝났으면(EOF) skip=true 입니다.
+func readAdminID(in io.Reader, w io.Writer, n int) (id string, skip bool) {
+	for {
+		fmt.Fprint(w, "관리자 ID (빈 입력: 건너뜀): ")
+		line := readRawLine(in)
+		eof := !strings.HasSuffix(line, "\n")
+		if eof { // 줄 끝 없이 입력이 끝남 (readLine 과 같이 빈 값으로 봄) → 더 받을 수 없으므로 건너뜀
+			fmt.Fprintln(w)
+			return "", true
+		}
+		if id = strings.TrimSpace(line); id != "" {
+			return id, false
+		}
+		fmt.Fprintf(w, "user1 없는 호스트 %d대를 건너뛸까요? [y/N]: ", n)
+		ans := readRawLine(in)
+		if !strings.HasSuffix(ans, "\n") {
+			fmt.Fprintln(w)
+			return "", true // 입력이 끝나 더 받을 수 없음
+		}
+		switch strings.ToLower(strings.TrimSpace(ans)) {
+		case "y", "yes":
+			return "", true
+		}
+	}
 }
 
 // probeUser2 는 점검 세션 c(1순위 계정, 읽기 전용)로 계정 목록을 읽어 name 이 있는지 봅니다 (account create 의 점검과 같은

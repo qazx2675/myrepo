@@ -412,6 +412,21 @@ func (e *acctEnv) openAdmin(t Target) (*Client, string, error) {
 	return c, vendor, c.Login()
 }
 
+// resolveVendor 는 대상 BMC 의 벤더 키를 인증 없는 ServiceRoot 로 식별합니다 (openAdmin 과 같은 경로, 로그인 없음 —
+// 인증 실패 기록을 남기지 않음). 접속하지 못하거나 식별하지 못하면 "" 입니다.
+func (e *acctEnv) resolveVendor(t Target) string {
+	if t.Err != "" || t.XML {
+		return ""
+	}
+	probe := NewClient(e.opts(t, "", "", ModeReadOnly, 0))
+	b, err := probe.ServiceRootNoAuth()
+	_ = probe.Close()
+	if err != nil {
+		return ""
+	}
+	return vendorFromServiceRoot(b)
+}
+
 // verifyLogin 은 계정 user/pass 로 1회 로그인해 봅니다 (읽기 전용 Client, 재시도 없음).
 func (e *acctEnv) verifyLogin(t Target, user, pass string) error {
 	c := NewClient(e.opts(t, user, pass, ModeReadOnly, 0))
@@ -530,7 +545,20 @@ func (e *acctEnv) createGroup(hs []*acctHost) {
 	if vendor == "" {
 		vendor = fallbackVendorKey(h0.Vendor)
 	}
+	prevKey := make([]string, len(hs))
+	for i, h := range hs {
+		prevKey[i] = h.vkey
+	}
 	e.setRoles(hs, vendor) // 로그인 뒤 확인한 벤더로 user2 권한을 다시 정한다
+	// 로그인 전에 벤더를 몰라("") 운영자가 "벤더 미확인"으로 답한 권한은 실제 벤더 키로 옮겨 쓴다 (다시 묻지 않음).
+	// e.asked 는 여러 고루틴이 함께 읽으므로 여기서는 쓰지 않고 칸에만 넣는다.
+	if r := e.asked[""]; r != "" {
+		for i, h := range hs {
+			if h.spec != nil && h.spec.Second && h.Role == "" && prevKey[i] == "" {
+				h.Role, h.roleAsked = r, true
+			}
+		}
+	}
 	coll := accountsCollection(c)
 	for _, h := range hs {
 		if h.Vendor == "" {
