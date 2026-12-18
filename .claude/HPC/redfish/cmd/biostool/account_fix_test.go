@@ -592,3 +592,226 @@ func TestCmdAccountFix(t *testing.T) {
 	}
 	noSecretsUnder(t, env.dir, out)
 }
+
+// ---- Task 7: 재실행 규칙 · 제안 중지 · 잠금 ----
+
+// fixMockFailU2 는 user2 비밀번호가 달라 재설정이 필요하지만 PATCH 가 항상 거부되는 호스트 (조치가 계속 실패).
+func fixMockFailU2(t *testing.T) *mockbmc.Server {
+	return startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot = fbUser, fbPass, true
+		o.Accounts = &mockbmc.AccountOptions{Slots: verifySeed("Wr0ng-pass", true)}
+		o.Fail = map[string]mockbmc.Fault{"PATCH /redfish/v1/AccountService/Accounts/*": {Status: 400}}
+	})
+}
+
+func TestFixAllOkNoRerunAsk(t *testing.T) {
+	c2, c4 := fixMockNoU2(t), fixMockBadU1(t)
+	rc, env, dir := fixSetup(t, c2.URL(), c4.URL())
+	var out bytes.Buffer
+	// 1회차: 1~3 y, user1 재설정 n → c4 보류 (실패가 아니므로 다시 묻지 않음)
+	_, err := runAccountFixLoop(rc, env, &accountFlags{}, dir, fixPr(t, "y\nn\n", &out))
+	must(t, err)
+	if strings.Contains(out.String(), "다시 조치할까요") || strings.Contains(out.String(), "더 이상 묻지") {
+		t.Errorf("실패가 없는데 다시 조치 질문:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, acctHoldName)); err != nil {
+		t.Fatalf("보류 파일이 있어야 함: %v", err)
+	}
+	// 2회차: -y 로 보류 호스트 전부 성공 → 질문 없이 끝, 보류 파일 지워짐
+	var out2 bytes.Buffer
+	res, err := runAccountFixLoop(rc, env, &accountFlags{yes: true}, dir, fixPr(t, "", &out2))
+	must(t, err)
+	if r := fixRowFor(t, res, inputOf(c4)); r.Result != fixResOK {
+		t.Fatalf("c4 %s (%s)\n%s", r.Result, r.Detail, out2.String())
+	}
+	if strings.Contains(out2.String(), "다시 조치할까요") {
+		t.Errorf("전부 성공했는데 다시 조치 질문:\n%s", out2.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, acctHoldName)); !os.IsNotExist(err) {
+		t.Errorf("전부 성공했는데 보류 파일이 남음")
+	}
+}
+
+func TestFixRetryOnlyFailed(t *testing.T) {
+	bad, good := fixMockFailU2(t), fixMockNoU2(t)
+	rc, env, dir := fixSetup(t, bad.URL(), good.URL())
+	var out bytes.Buffer
+	// 1회차 y(조치) → 실패 1대 재조치 y → 2회차 y(조치) → 다시? n → 제안 중지? n
+	res, err := runAccountFixLoop(rc, env, &accountFlags{}, dir, fixPr(t, "y\ny\ny\nn\nn\n", &out))
+	must(t, err)
+	o := out.String()
+	if n := strings.Count(o, "실패 1대만 다시 조치할까요? [y/N]"); n != 2 {
+		t.Errorf("재조치 질문 %d번 (기대 2)\n%s", n, o)
+	}
+	if !strings.Contains(o, "조치 대상: 2대") || strings.Count(o, "조치 대상: 1대") != 1 {
+		t.Errorf("2회차가 실패 대상 1대만이어야 함:\n%s", o)
+	}
+	if r := fixRowFor(t, res, inputOf(good)); r.Result != fixResOK {
+		t.Errorf("성공 호스트 %s", r.Result)
+	}
+	if r := fixRowFor(t, res, inputOf(bad)); r.Result != fixResFail {
+		t.Errorf("실패 호스트 %s", r.Result)
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	if x := st[normalizeAcctKey(inputOf(bad))]; x == nil || x.FixFails != 2 || x.Muted {
+		t.Errorf("실패 호스트 상태 %+v", x)
+	}
+	// 성공 호스트는 2회차에 다시 건드리지 않음: user2 생성 요청은 1번뿐
+	posts := 0
+	for _, c := range good.Calls() {
+		if c.Method == "POST" && !strings.Contains(c.Path, "Sessions") {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Errorf("성공 호스트에 계정 POST %d건 (기대 1)", posts)
+	}
+}
+
+func TestFixMuteAfterTwoFails(t *testing.T) {
+	bad := fixMockFailU2(t)
+	rc, env, dir := fixSetup(t, bad.URL())
+	key := normalizeAcctKey(inputOf(bad))
+	must(t, saveAcctState(acctStatePath(dir), map[string]*acctState{key: {Host: key, Result: acctResLogin, FixFails: 1}}))
+	var out bytes.Buffer
+	// 조치 y → (실패, FixFails 2) 재조치 n → 제안 중지 y
+	_, err := runAccountFixLoop(rc, env, &accountFlags{}, dir, fixPr(t, "y\nn\ny\n", &out))
+	must(t, err)
+	o := out.String()
+	if !strings.Contains(o, "다음 호스트는 조치에 2번 이상 실패했습니다. 더 이상 묻지 않을까요? [y/N]") {
+		t.Fatalf("제안 중지 질문 없음:\n%s", o)
+	}
+	for _, want := range []string{"수동 조치", user2Name, "pass2.enc", "bash bios.sh access -from mgmt_account_todo.txt"} {
+		if !strings.Contains(o, want) {
+			t.Errorf("수동 조치 안내에 %q 없음:\n%s", want, o)
+		}
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	if x := st[key]; x == nil || !x.Muted || x.FixFails != 2 {
+		t.Fatalf("상태 %+v", x)
+	}
+	if todo := readFileT(t, filepath.Join(dir, acctTodoName)); !strings.Contains(todo, "#muted\t"+key) {
+		t.Errorf("todo 에 #muted 줄 없음:\n%s", todo)
+	}
+	noSecretsUnder(t, dir, o)
+
+	// 다음 실행은 목록에서 뺀다 (조치 시도 0)
+	before := len(bad.Calls())
+	var out2 bytes.Buffer
+	res, err := runAccountFixLoop(rc, env, &accountFlags{yes: true}, dir, fixPr(t, "", &out2))
+	must(t, err)
+	if len(res.Rows) != 0 || !strings.Contains(out2.String(), "조치할 호스트가 없습니다") || len(bad.Calls()) != before {
+		t.Errorf("제안 중지 호스트를 다시 조치함: rows=%d calls %d→%d\n%s", len(res.Rows), before, len(bad.Calls()), out2.String())
+	}
+}
+
+func TestFixMuteNotAutoAnsweredByYes(t *testing.T) {
+	bad := fixMockFailU2(t)
+	rc, env, dir := fixSetup(t, bad.URL())
+	var out bytes.Buffer
+	// -y: 조치 → 실패 → 자동 1회 재조치 → 실패(FixFails 2) → 제안 중지는 직접 답한다 (n)
+	_, err := runAccountFixLoop(rc, env, &accountFlags{yes: true}, dir, fixPr(t, "n\n", &out))
+	must(t, err)
+	o := out.String()
+	if strings.Count(o, "조치 대상: 1대") != 2 {
+		t.Errorf("-y 재조치는 정확히 1번이어야 함:\n%s", o)
+	}
+	if !strings.Contains(o, "더 이상 묻지 않을까요? [y/N]") || strings.Contains(o, "더 이상 묻지 않을까요? [y/N]: y") {
+		t.Errorf("-y 가 제안 중지에 자동으로 답함:\n%s", o)
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	if x := st[normalizeAcctKey(inputOf(bad))]; x == nil || x.Muted || x.FixFails != 2 {
+		t.Errorf("상태 %+v", x)
+	}
+}
+
+func TestCronUnmutesOnOK(t *testing.T) {
+	dir := t.TempDir()
+	ts := cronTargets(2)
+	k0, k1 := normalizeAcctKey(ts[0].Input), normalizeAcctKey(ts[1].Input)
+	m := map[string]*acctState{
+		k0: {Host: k0, Checked: "2026-11-01", Result: acctResLogin, FixFails: 3, Muted: true},
+		k1: {Host: k1, Checked: "2026-11-01", Result: acctResLogin, FixFails: 3, Muted: true},
+	}
+	must(t, saveAcctState(acctStatePath(dir), m))
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	probe := func(tg Target) []*acctHost {
+		if tg.Input == ts[0].Input {
+			return cronGroup(tg, acctResOK)
+		}
+		return cronGroup(tg, acctResLogin) // 아직 안 됨 → 계속 제안 중지
+	}
+	_, err := runAccountCron(cronRC(ts), nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	if x := st[k0]; x == nil || x.Muted || x.FixFails != 0 || x.Result != acctResOK {
+		t.Errorf("OK 호스트 상태 %+v", x)
+	}
+	if x := st[k1]; x == nil || !x.Muted {
+		t.Errorf("계속 이상인 호스트는 제안 중지 유지: %+v", x)
+	}
+	todo := readFileT(t, filepath.Join(dir, acctTodoName))
+	if strings.Contains(todo, k0) || !strings.Contains(todo, "#muted\t"+k1) {
+		t.Errorf("todo:\n%s", todo)
+	}
+}
+
+func TestFixLockedByCron(t *testing.T) {
+	env := newRTEnv(t, 0, "")
+	p2 := filepath.Join(env.dir, "pass2.enc")
+	must(t, encryptFromReader(strings.NewReader(user2Pass), p2, filepath.Join(env.dir, "key.bin")))
+	f, err := os.OpenFile(env.conf, os.O_APPEND|os.O_WRONLY, 0o600)
+	must(t, err)
+	_, err = fmt.Fprintf(f, "user2=%s\npass2_file=%s\nuser2_role=Operator\ninsecure=true\n", user2Name, p2)
+	must(t, err)
+	must(t, f.Close())
+	env.writeFile(acctTodoName, "# 조치 필요", "ghost-node\t127.0.0.1\t로그인실패\t-")
+	args := []string{"fix", "-y", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")}
+
+	release, ok, err := acctCronLock(env.dir)
+	if err != nil || !ok {
+		t.Fatalf("잠금 %v %v", ok, err)
+	}
+	todoBefore := readFileT(t, filepath.Join(env.dir, acctTodoName))
+	_, err = rtCapture(t, func() error { return cmdAccount(args) })
+	if err == nil || !strings.Contains(err.Error(), "cron 점검이 실행 중입니다") || !strings.Contains(err.Error(), fmt.Sprintf("PID %d", os.Getpid())) ||
+		!strings.Contains(err.Error(), "끝난 뒤 다시 실행하십시오") {
+		t.Fatalf("잠금 오류: %v", err)
+	}
+	if got := readFileT(t, filepath.Join(env.dir, acctTodoName)); got != todoBefore {
+		t.Errorf("잠겨 있는데 todo 가 바뀜")
+	}
+	release()
+	// 잠금을 풀면 실행되고, 끝나면 fix 가 잠금을 남기지 않는다
+	if _, err := rtCapture(t, func() error { return cmdAccount(args) }); err != nil {
+		t.Fatalf("잠금 해제 후: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.dir, "state", acctLockFile)); !os.IsNotExist(err) {
+		t.Errorf("fix 가 잠금을 남김")
+	}
+}
+
+func TestFixManualTextCases(t *testing.T) {
+	cases := []struct {
+		r    fixRow
+		want []string
+	}{
+		{fixRow{Case: fixCaseNoU1, CaseText: acctResNoU1, IP: "10.1.2.3"}, []string{"https://10.1.2.3", "u1name", "pass.enc", "Administrator", "u2name", "pass2.enc"}},
+		{fixRow{Case: fixCaseU2, CaseText: acctResNoU2, IP: "10.1.2.3"}, []string{"u2name", "pass2.enc", "생성", "Operator"}},
+		{fixRow{Case: fixCaseU2, CaseText: acctResRole, IP: "10.1.2.3"}, []string{"u2name", "권한", "user2_role"}},
+		{fixRow{Case: fixCaseU2Login, CaseText: "user2 로그인실패", IP: "10.1.2.3"}, []string{"u2name", "pass2.enc", "잠금 해제"}},
+		{fixRow{Case: fixCaseU1Login, CaseText: "user1 로그인실패", IP: "10.1.2.3"}, []string{"u1name", "pass.enc", "잠금 해제"}},
+	}
+	for _, c := range cases {
+		got := fixManualText(c.r, "u1name", "u2name", "Operator")
+		for _, w := range append(c.want, "bash bios.sh access -from mgmt_account_todo.txt") {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q 없음:\n%s", c.r.CaseText, w, got)
+			}
+		}
+	}
+}

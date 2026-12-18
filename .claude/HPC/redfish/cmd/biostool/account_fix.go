@@ -17,6 +17,10 @@ package main
 //     (예: user1 을 만들었지만 user2 비밀번호가 여전히 다르면 실패로 남겨 cron 이 한 달 동안 놓치지 않게).
 //   - 결과: 상태 파일(성공 = Checked 오늘·OK·FixFails 0, 시도했으나 실패 = FixFails+1), todo 재작성(성공 호스트 빠짐),
 //     보류 파일 갱신(성공 호스트 빠짐, 남은 것이 없으면 지움), account_fix_<일시>.tsv (0600), 케이스별 결과표.
+//   - 재실행(runAccountFixLoop): 실패 0 이면 다시 묻지 않고 끝, 실패 ≥1 이면 "실패 N대만 다시 조치할까요? [y/N]" → y 면 실패 대상만 반복
+//     (-y 는 실패 대상만 한 번 자동 재조치). 끝나면 FixFails ≥ 2 호스트에 "더 이상 묻지 않을까요? [y/N]" (-y 로 자동 답 안 함) →
+//     y 면 케이스별 수동 조치 방법을 출력하고 Muted 로 기록 (todo 에는 #muted 줄, 이후 제안 제외, cron 이 정상 확인하면 자동 해제).
+//   - cmdAccountFix 는 cron 과 같은 잠금(state/account_cron.lock)을 잡습니다 — cron 이 실행 중이면 안내 후 종료코드 1.
 //   - 비밀번호는 화면·파일 어디에도 남기지 않습니다.
 
 import (
@@ -289,6 +293,162 @@ func classifyFix(g []*acctHost) (cs int, caseText, action string, manual bool) {
 // runAccountFix 는 dir 의 todo·보류 파일 전체를 조치합니다 (runAccountFixOn 의 only=nil).
 func runAccountFix(rc *runContext, env *acctEnv, af *accountFlags, dir string, pr acctPrompter) (fixResult, error) {
 	return runAccountFixOn(rc, env, af, dir, pr, nil)
+}
+
+// fixMaxRetryYes 는 -y 일 때 실패 대상만 자동으로 다시 조치하는 최대 횟수입니다 (무한 반복 방지).
+// -y 가 아닐 때는 사용자가 N 이라고 하거나 실패가 없어질 때까지 묻습니다.
+const fixMaxRetryYes = 1
+
+// fixMuteFails 는 이 횟수 이상 조치에 실패한 호스트에 "더 이상 묻지 않을까요?" 를 묻습니다 (D8).
+const fixMuteFails = 2
+
+// runAccountFixLoop 는 runAccountFix 를 돌리고, 실패가 있으면 실패 대상만 다시 조치할지 묻습니다 (Task 7).
+//   - 실패 0: 다시 묻지 않고 끝 (보류 파일은 runAccountFixOn 이 성공 호스트를 빼고, 남은 게 없으면 지움).
+//   - 실패 ≥1: "실패 N대만 다시 조치할까요? [y/N]" → y 면 실패한 호스트만 같은 흐름 반복, 실패가 없어지거나 N 이면 끝.
+//     -y: 묻지 않고 실패 대상만 최대 fixMaxRetryYes(1)번 자동 재조치. 터미널이 아니면(입력 없음) 묻지 않고 끝.
+//   - 끝나면 조치에 fixMuteFails(2)번 이상 실패한 호스트(제안 중지 아님)에 대해 제안 중지를 묻습니다 (-y 로 자동 답하지 않음).
+//
+// 돌려주는 결과는 호스트별 마지막 줄을 모은 것입니다.
+func runAccountFixLoop(rc *runContext, env *acctEnv, af *accountFlags, dir string, pr acctPrompter) (fixResult, error) {
+	w := pr.Out()
+	var merged fixResult
+	idx := map[string]int{}
+	add := func(r fixResult) {
+		for _, x := range r.Rows {
+			if i, ok := idx[x.Key]; ok {
+				merged.Rows[i] = x
+			} else {
+				idx[x.Key] = len(merged.Rows)
+				merged.Rows = append(merged.Rows, x)
+			}
+		}
+	}
+	res, err := runAccountFixOn(rc, env, af, dir, pr, nil)
+	add(res)
+	auto := 0
+	for err == nil && !env.dryRun && !af.noPrompt {
+		failed := res.Failed()
+		if len(failed) == 0 {
+			break
+		}
+		if af.yes {
+			if auto >= fixMaxRetryYes {
+				fmt.Fprintf(w, "\n실패 %d대는 -y 로 다시 조치했지만 해결되지 않았습니다 (-y 는 실패 대상을 한 번만 자동으로 다시 조치합니다).\n", len(failed))
+				break
+			}
+			auto++
+			fmt.Fprintf(w, "\n실패 %d대만 다시 조치할까요? [y/N]: y (-y, 1회)\n", len(failed))
+		} else {
+			if !prInteractive(pr) {
+				break
+			}
+			prFlushInput(pr)
+			ok, cerr := pr.Confirm(fmt.Sprintf("\n실패 %d대만 다시 조치할까요?", len(failed)), false)
+			if cerr != nil || !ok {
+				break
+			}
+		}
+		only := map[string]bool{}
+		for _, k := range failed {
+			only[k] = true
+		}
+		res, err = runAccountFixOn(rc, env, af, dir, pr, only)
+		add(res)
+	}
+	if merr := fixMuteStep(pr, env, af, dir, merged.Rows); merr != nil && err == nil {
+		err = merr
+	}
+	return merged, err
+}
+
+// fixMuteStep 은 조치에 2번 이상 실패한 호스트(제안 중지 아님)를 보여 주고 "더 이상 묻지 않을까요? [y/N]" 을 묻습니다.
+// y 면 호스트별 수동 조치 방법을 출력하고 상태 파일에 Muted 를 기록해 todo 에는 #muted 줄로 남깁니다.
+// -y 로 자동 답하지 않으며, 물을 수 없으면(터미널 아님) 묻지 않습니다. dry-run·-no-prompt 에서도 묻지 않습니다.
+func fixMuteStep(pr acctPrompter, env *acctEnv, af *accountFlags, dir string, rows []fixRow) error {
+	if env.dryRun || af.noPrompt || len(rows) == 0 {
+		return nil
+	}
+	w := pr.Out()
+	defer prFlushOut(pr)
+	statePath := acctStatePath(dir)
+	m, err := loadAcctState(statePath)
+	if err != nil {
+		return fmt.Errorf("상태 파일 %s: %w", statePath, err)
+	}
+	var cand []fixRow
+	for _, r := range rows {
+		if st := m[r.Key]; st != nil && st.FixFails >= fixMuteFails && !st.Muted {
+			cand = append(cand, r)
+		}
+	}
+	if len(cand) == 0 {
+		return nil
+	}
+	fmt.Fprintf(w, "\n조치에 %d번 이상 실패한 호스트 %d대:\n", fixMuteFails, len(cand))
+	for _, r := range cand {
+		fmt.Fprintf(w, "  %s  %s  (%s, 실패 %d회)\n", padDisp(sanitizeDetail(r.Host), 28), acctDash(r.IP), r.CaseText, m[r.Key].FixFails)
+	}
+	if !prInteractive(pr) {
+		fmt.Fprintf(w, "(%s — 제안 중지는 묻지 않습니다)\n", msgNonInteractive)
+		return nil
+	}
+	prFlushInput(pr)
+	ok, cerr := pr.Confirm("\n다음 호스트는 조치에 2번 이상 실패했습니다. 더 이상 묻지 않을까요?", false)
+	if cerr != nil || !ok {
+		return nil
+	}
+	specs := env.accounts()
+	u1, u2, role := specs[0].User, "", ""
+	if len(specs) > 1 {
+		u2, role = specs[1].User, specs[1].Role
+	}
+	fmt.Fprintf(w, "\n== 수동 조치 방법 ==\n")
+	for _, r := range cand {
+		fmt.Fprint(w, fixManualText(r, u1, u2, role))
+		m[r.Key].Muted = true
+	}
+	var errs []string
+	if err := saveAcctState(statePath, m); err != nil {
+		errs = append(errs, "상태 저장: "+err.Error())
+	}
+	if _, err := writeAcctTodo(dir, m); err != nil {
+		errs = append(errs, "todo 저장: "+err.Error())
+	}
+	fmt.Fprintf(w, "\n위 %d대는 %s 에 #muted 로 남기고 다음 조치 제안에서 뺍니다. 다음 cron 점검에서 정상이면 자동으로 다시 제안 대상이 됩니다.\n", len(cand), acctTodoName)
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// fixManualText 는 한 호스트의 수동 조치 방법입니다 (케이스별 고정 문구, 계정 이름만 설정값, 비밀번호는 쓰지 않음).
+func fixManualText(r fixRow, user1, user2, role2 string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n[%s] %s  (%s)\n", sanitizeDetail(r.Host), acctDash(r.IP), r.CaseText)
+	url := "https://" + orDefault(r.IP, "<BMC IP>")
+	web := "BMC 웹(" + url + ") 에 벤더 관리자 계정으로 로그인 → 사용자/계정 메뉴"
+	if role2 == "" {
+		role2 = "bios.conf user2_role"
+	} else {
+		role2 += " (bios.conf user2_role)"
+	}
+	switch {
+	case r.Case == fixCaseNoU1:
+		fmt.Fprintf(&b, "  1. %s → %s 이름·pass.enc 비밀번호로 계정 생성, 권한 Administrator\n", web, user1)
+		fmt.Fprintf(&b, "  2. %s 도 없으면 같은 메뉴에서 %s 이름·pass2.enc 비밀번호로 생성, 권한 %s\n", user2, user2, role2)
+	case r.Case == fixCaseU2 && r.CaseText == acctResRole:
+		fmt.Fprintf(&b, "  1. %s → %s 계정의 권한을 bios.conf user2_role 권한(%s)으로 변경\n", web, user2, role2)
+	case r.Case == fixCaseU2:
+		fmt.Fprintf(&b, "  1. %s → %s 이름·pass2.enc 비밀번호로 계정 생성, 권한 %s\n", web, user2, role2)
+	case r.Case == fixCaseU2Login:
+		fmt.Fprintf(&b, "  1. %s → %s 계정의 비밀번호를 pass2.enc 값으로 재설정, 잠금 해제 확인\n", web, user2)
+	case r.Case == fixCaseU1Login:
+		fmt.Fprintf(&b, "  1. %s → %s 계정의 비밀번호를 pass.enc 값으로 재설정, 잠금 해제 확인\n", web, user1)
+	default:
+		fmt.Fprintf(&b, "  1. %s → %s·%s 계정 이름·권한·비밀번호(pass.enc/pass2.enc)·잠금 상태 확인\n", web, user1, user2)
+	}
+	b.WriteString("  조치 후 확인: bash bios.sh access -from mgmt_account_todo.txt\n")
+	return b.String()
 }
 
 // runAccountFixOn 은 only 가 nil 이 아니면 그 상태 키의 호스트만 조치합니다 (Task 7: 실패 대상만 다시).
@@ -1015,6 +1175,19 @@ func (e *acctEnv) resetUser1Pass(h *acctHost) {
 // cmdAccountFix 는 account fix 입니다: 툴 폴더의 todo·보류 파일 → 준비 → runAccountFix. 결과 파일은 툴 폴더에 씁니다.
 func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	dir := toolDir(co.conf)
+	// cron 점검과 같은 잠금 — 두 쪽이 상태 파일·todo 를 동시에 다시 쓰지 않게 한다 (실행 중이면 종료코드 1).
+	release, ok, lerr := acctCronLock(dir)
+	if lerr != nil {
+		return fmt.Errorf("잠금 파일: %w", lerr)
+	}
+	if !ok {
+		msg := "cron 점검이 실행 중입니다"
+		if pid := cronLockPID(filepath.Join(dir, "state", acctLockFile)); pid > 0 {
+			msg += fmt.Sprintf(" (PID %d)", pid)
+		}
+		return errors.New(msg + " — 끝난 뒤 다시 실행하십시오")
+	}
+	defer release()
 	es, _, err := readFixEntries(dir)
 	if err != nil {
 		return err
@@ -1045,6 +1218,6 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	if rc.Fallback == nil || len(rc.Fallback.vendors()) == 0 {
 		fmt.Println("※ rf.conf 에 벤더 관리자 계정이 없습니다 — user1 없음은 관리자 직접 입력으로만, user1 비밀번호 재설정은 할 수 없습니다.")
 	}
-	_, err = runAccountFix(rc, env, af, dir, newTermPrompter(os.Stdin, os.Stdout, af.stdinOK))
+	_, err = runAccountFixLoop(rc, env, af, dir, newTermPrompter(os.Stdin, os.Stdout, af.stdinOK))
 	return err
 }
