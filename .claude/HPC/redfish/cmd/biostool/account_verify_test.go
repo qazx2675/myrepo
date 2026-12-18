@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"biostool/internal/mockbmc"
@@ -77,5 +78,126 @@ func TestVerifyUser2TriedOnce(t *testing.T) {
 	}
 	if n := s.LoginFails(user2Name); n != 1 {
 		t.Errorf("user2 로그인 시도 %d회 (기대 1)", n)
+	}
+}
+
+// ---- user2 비밀번호 재설정(resetUser2Pass) ----
+
+// resetCell 은 env 의 두 번째 계정(user2) 칸입니다 (reset 대상).
+func resetCell(t *testing.T, env *acctEnv, s *mockbmc.Server) *acctHost {
+	t.Helper()
+	h := newAcctHost(acctTarget(t, s), "reset")
+	h.spec, h.User = &env.specs[1], env.specs[1].User
+	return h
+}
+
+func TestResetUser2Success(t *testing.T) {
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed("different", true)})
+	env := acctEnvFor(t, "hpe")
+	twoSpecs(env, roleOperator)
+	h := resetCell(t, env, s)
+	env.resetUser2Pass(h)
+	if h.Status != acctPassReset || h.Op != "reset" || h.Rollback != "-" {
+		t.Fatalf("status %s op %s rollback %s (%s)", h.Status, h.Op, h.Rollback, h.Detail)
+	}
+	if a, ok := findMockAcct(s, user2Name); !ok || a.Password != user2Pass {
+		t.Fatalf("mock user2 비밀번호가 pass2 로 바뀌지 않음")
+	}
+	if n := s.LoginFails(testUser); n != 0 {
+		t.Errorf("1순위 로그인 실패 %d회", n)
+	}
+}
+
+func TestResetUser2DryRun(t *testing.T) {
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed("different", true)})
+	env := acctEnvFor(t, "hpe")
+	twoSpecs(env, roleOperator)
+	env.dryRun = true
+	h := resetCell(t, env, s)
+	env.resetUser2Pass(h)
+	if h.Status != acctWouldReset || !strings.HasPrefix(h.Method, "PATCH ") {
+		t.Fatalf("status %s method %q (%s)", h.Status, h.Method, h.Detail)
+	}
+	if a, _ := findMockAcct(s, user2Name); a.Password != "different" {
+		t.Fatalf("dry-run 인데 비밀번호가 바뀜")
+	}
+	if n := s.Count("PATCH", "/redfish/v1/AccountService"); n != 0 {
+		t.Fatalf("dry-run 인데 PATCH %d회", n)
+	}
+}
+
+func TestResetUser2DisabledStillFails(t *testing.T) {
+	seed := verifySeed("different", true)
+	seed[1].Enabled = false
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: seed})
+	env := acctEnvFor(t, "hpe")
+	twoSpecs(env, roleOperator)
+	h := resetCell(t, env, s)
+	env.resetUser2Pass(h)
+	if h.Status != acctResetFail || !strings.Contains(h.Detail, "비활성") || h.Rollback != "-" {
+		t.Fatalf("status %s rollback %s detail %q", h.Status, h.Rollback, h.Detail)
+	}
+	if n := s.LoginFails(user2Name); n != 1 {
+		t.Errorf("재설정 뒤 user2 검증 로그인 %d회 (기대 1)", n)
+	}
+	if a, _ := findMockAcct(s, user2Name); a.Enabled {
+		t.Errorf("Enabled 를 바꾸면 안 됨")
+	}
+}
+
+func TestResetUser2CaseMismatchSkips(t *testing.T) {
+	seed := verifySeed("different", false)
+	seed = append(seed, mockbmc.Account{UserName: "OPERATOR1", Password: "different", RoleID: "Operator", Enabled: true})
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: seed})
+	env := acctEnvFor(t, "hpe")
+	env.specs = []acctSpec{
+		{User: testUser, Pass: testPass, Role: roleAdministrator},
+		{User: "operator1", Pass: user2Pass, Role: roleOperator, Second: true},
+	}
+	h := resetCell(t, env, s)
+	env.resetUser2Pass(h)
+	if h.Status != acctNoAccount {
+		t.Fatalf("status %s (%s)", h.Status, h.Detail)
+	}
+	if n := s.Count("PATCH", "/redfish/v1/AccountService"); n != 0 {
+		t.Fatalf("이름이 대소문자만 다른 계정에 PATCH %d회", n)
+	}
+	if a, _ := findMockAcct(s, "OPERATOR1"); a.Password != "different" {
+		t.Fatalf("다른 계정 비밀번호가 바뀜")
+	}
+}
+
+func TestResetUser2NoSecretInDetail(t *testing.T) {
+	cases := []struct {
+		name  string
+		dry   bool
+		seed  func() []mockbmc.Account
+		user1 string
+	}{
+		{"success", false, func() []mockbmc.Account { return verifySeed("different", true) }, testPass},
+		{"dry-run", true, func() []mockbmc.Account { return verifySeed("different", true) }, testPass},
+		{"disabled", false, func() []mockbmc.Account {
+			sd := verifySeed("different", true)
+			sd[1].Enabled = false
+			return sd
+		}, testPass},
+		{"missing", false, func() []mockbmc.Account { return verifySeed("", false) }, testPass},
+		{"user1-fail", false, func() []mockbmc.Account { return verifySeed("different", true) }, "wrong-pass"},
+	}
+	for _, c := range cases {
+		s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: c.seed()})
+		env := acctEnvFor(t, "hpe")
+		twoSpecs(env, roleOperator)
+		env.dryRun, env.password = c.dry, c.user1
+		h := resetCell(t, env, s)
+		env.resetUser2Pass(h)
+		if h.Status == "" {
+			t.Errorf("%s: 상태가 비었음", c.name)
+		}
+		for _, f := range []string{h.Status, h.Detail, h.Method, h.Warn, strings.Join(h.row(), "\t")} {
+			if strings.Contains(f, user2Pass) || strings.Contains(f, testPass) {
+				t.Errorf("%s: 비밀번호가 결과에 나옴: %q", c.name, f)
+			}
+		}
 	}
 }
