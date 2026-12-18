@@ -97,7 +97,7 @@ type answer struct {
 type hostRow struct {
 	Host   string `json:"host"`
 	Status string `json:"status"` // 완료 / 디스크미인식 / 설치정지 / OS설치중 / 접속불가
-	Check  string `json:"check"`  // 설정체크 O / X / 출력없음 / -
+	Check  string `json:"check"`  // 설정체크 O / X / 결과 없음 사유(접속안됨·체크경로없음·결과없음 등, 옛 파일은 출력없음) / -
 	CPU    string `json:"cpu"`    // O / X / NOTRUN / -
 	Stress string `json:"stress"` // O / NOTRUN / -
 	HT     string `json:"ht"`
@@ -176,6 +176,8 @@ type runState struct {
 	User     string    `json:"user"`      // config_check -auto / stress-test -user 에 쓰는 사용자
 	CheckOff bool      `json:"check_off"` // OS_CHECK_SH 가 비어 설정체크를 안 함(이때만 설정체크 '-' 가 통과)
 	Created  time.Time `json:"created"`
+
+	StdFile string `json:"std_file,omitempty"` // 정상값 파일(-std) 절대 경로(빈 값 = 없음)
 
 	// 진행
 	Stage   int       `json:"stage"`   // 1 판정 ~ 5 완료(중지면 멈춘 단계)
@@ -367,6 +369,46 @@ const stopReqFile = "stop.req"
 // writeStopReq 는 중지 요청 파일을 만든다.
 func writeStopReq(dir string) error {
 	return writeFileAtomic(filepath.Join(dir, stopReqFile), []byte(time.Now().Format(time.RFC3339)+"\n"))
+}
+
+// rejudgeReqFile 은 TUI 가 쓰는 새로고침(재판정) 요청 파일. 워커가 받으면 지우고 판정을 다시 돌려 표를 갱신한다.
+const rejudgeReqFile = "rejudge.req"
+
+// writeRejudgeReq 는 재판정 요청 파일을 쓴다(여러 번 써도 한 번 판정).
+func writeRejudgeReq(dir string) error {
+	return writeFileAtomic(filepath.Join(dir, rejudgeReqFile), []byte(time.Now().Format(time.RFC3339)+"\n"))
+}
+
+// rejudgeRequested 는 재판정 요청 파일이 있는지.
+func rejudgeRequested(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, rejudgeReqFile))
+	return err == nil
+}
+
+// takeRejudgeReq 는 재판정 요청이 있었으면 지우고 true(판정을 시작할 때 부르면 그동안 쌓인 요청도 함께 처리된다).
+func takeRejudgeReq(dir string) bool {
+	return os.Remove(filepath.Join(dir, rejudgeReqFile)) == nil
+}
+
+// stdReqFile 은 살아 있는 워커에 정상값 파일(-std)을 바꿔 달라는 요청 파일(내용 = 절대경로).
+// 상태 파일은 워커가 쥐고 쓰므로 다른 프로세스는 직접 쓰지 않고 이 파일로 알린다. 워커는 판정을 시작할 때 읽고 지운다.
+const stdReqFile = "std.req"
+
+// writeStdReq 는 정상값 파일 변경 요청을 쓴다.
+func writeStdReq(dir, path string) error {
+	return writeFileAtomic(filepath.Join(dir, stdReqFile), []byte(path+"\n"))
+}
+
+// takeStdReq 는 정상값 파일 변경 요청이 있었으면 지우고 그 경로를 돌려준다.
+func takeStdReq(dir string) (string, bool) {
+	p := filepath.Join(dir, stdReqFile)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", false
+	}
+	os.Remove(p)
+	path := strings.TrimSpace(string(b))
+	return path, path != ""
 }
 
 // stopRequested 는 중지 요청 파일이 있는지.

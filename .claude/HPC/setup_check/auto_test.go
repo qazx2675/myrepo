@@ -427,24 +427,46 @@ func TestAutoCPURecheckAndGiveUp(t *testing.T) {
 	}
 }
 
-// ② 설정수정 3회 뒤에도 X → 포기(이후 CPU 대상 아님)
-func TestAutoFixGiveUp(t *testing.T) {
-	hosts := map[string]*autoHost{"a": okHost(), "b": {check: "X", cpu: cpuNotRun, stress: cpuNotRun}}
+// ② 설정수정 3회 뒤에도 X → 포기하지 않고 그 뒤에 CPU 대기열로 → 부하 진행(3열 O 가 아니므로 남음).
+// 첫 설정수정이 환경 실패로 5분 미뤄져도 그동안 X 호스트를 CPU 에 넣지 않는다(설정수정 3회 전에는 대기열에 없음).
+func TestAutoFixXThenLoad(t *testing.T) {
+	hosts := map[string]*autoHost{"a": okHost(), "b": {check: "X", cpu: cpuNotRun, stress: cpuNotRun, cpuAfter: 45 * time.Minute}}
 	f := newAutoFake(t, autoT0, []string{"a", "b"}, hosts)
+	f.fixErrN = 1
 	w := runAutoFake(t, f, testConf())
-	if got, want := strings.Join(f.events, " "), "judge:@0 fix:b@0 judge:@0 fix:b@0 judge:@0 fix:b@0 judge:@0"; got != want {
+	if got, want := strings.Join(f.events, " "), "judge:@0 fix:b@0 judge:@0 fix:b@5 judge:@5 fix:b@5 judge:@5 fix:b@5 judge:@5 cpu:b@5 probe:b@55 ng:b@55"; got != want {
 		t.Errorf("사건\n기대: %s\n실제: %s", want, got)
 	}
 	b := w.st.row("b")
-	if b.GaveUp != "설정수정" || b.FixTries != 3 || b.AutoErr != "설정체크 X" {
+	if b.GaveUp != "" || b.FixTries != 3 || b.Check != "X" || b.CPU != "O" || b.Stress != "O" {
 		t.Errorf("b: %+v", *b)
 	}
-	if w.st.Stage != stageFinish || !strings.Contains(w.st.Detail, "모두 O 1대, 남음 0대, 포기 1대") {
+	if n := strings.Count(f.logb.String(), "포기하지 않고 부하로 진행 1대: b"); n != 1 {
+		t.Errorf("설정체크 X 진행 로그 %d번(기대 1):\n%s", n, f.logb.String())
+	}
+	if w.st.Stage != stageFinish || !strings.Contains(w.st.Detail, "모두 O 1대, 남음 1대, 포기 0대") {
 		t.Errorf("끝 상태: %s", w.st.Detail)
 	}
-	if b, _ := os.ReadFile(filepath.Join(w.dir, resultFile)); !strings.Contains(string(b), "포기(설정수정)") {
-		t.Errorf("result.txt 에 포기 표시 없음:\n%s", b)
+	if b, _ := os.ReadFile(filepath.Join(w.dir, resultFile)); strings.Contains(string(b), "포기(설정수정)") {
+		t.Errorf("result.txt 에 포기 표시가 있음:\n%s", b)
 	}
+}
+
+// autoQueueable·autoNGTargets: 체크 X 는 설정수정 3회를 다 쓴 뒤에만 CPU 대기열·stress-ng 대상(결과없음은 3회 뒤에도 아님)
+func TestAutoQueueableX(t *testing.T) {
+	w := newWorker(t.TempDir(), &runState{Auto: &autoState{}, Hosts: []hostRow{
+		{Host: "o", Status: stDone, Check: "O", CPU: cpuNotRun, Stress: cpuNotRun},
+		{Host: "x0", Status: stDone, Check: "X", CPU: cpuNotRun, Stress: cpuNotRun},
+		{Host: "x2", Status: stDone, Check: "X", CPU: "X", Stress: cpuNotRun, FixTries: 2},
+		{Host: "x3", Status: stDone, Check: "X", CPU: cpuNotRun, Stress: cpuNotRun, FixTries: 3},
+		{Host: "n3", Status: stDone, Check: noOutput, CPU: cpuNotRun, Stress: cpuNotRun, FixTries: 3},
+		{Host: "g2", Status: stDone, Check: "X", CPU: "O", Stress: cpuNotRun, FixTries: 2},
+		{Host: "g3", Status: stDone, Check: "X", CPU: "O", Stress: cpuNotRun, FixTries: 3},
+	}}, newFake(t, nil, nil), testConf(), nil, &strings.Builder{})
+	w.autoSyncQueue(w.st)
+	eqList(t, "대기열", w.st.Auto.Queue, []string{"o", "x3"})
+	eqList(t, "stress-ng", w.autoNGTargets(), []string{"g3"})
+	eqList(t, "설정수정", w.autoFixPending(), []string{"x0", "x2", "g2"})
 }
 
 // 12시간 제한(시험은 60분): 그 뒤로는 재판정·stress-ng 를 새로 시작하지 않고, 이미 launch 한 CPU 판정만 마친 뒤 끝낸다

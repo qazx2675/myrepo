@@ -262,7 +262,19 @@ func TestStateCache(t *testing.T) {
 	if err := saveState(dir, st); err != nil {
 		t.Fatal(err)
 	}
+	p := filepath.Join(dir, stateFile)
+	// 방금 쓴 파일(수정 시각이 stateRacy 안쪽)은 수정 시각 단위가 거친 파일 시스템에서 바뀜을 놓칠 수 있어 매번 다시 읽는다.
 	var c stateCache
+	a0, err := c.load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b0, err := c.load(dir); err != nil || a0 == b0 {
+		t.Fatalf("방금 쓴 파일은 다시 읽어야 함: %p %p %v", a0, b0, err)
+	}
+	if err := os.Chtimes(p, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	a, err := c.load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +288,6 @@ func TestStateCache(t *testing.T) {
 	if err := saveState(dir, st); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(dir, stateFile)
 	if err := os.Chtimes(p, time.Now().Add(time.Hour), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

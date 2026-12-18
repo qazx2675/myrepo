@@ -24,6 +24,8 @@ type runHarness struct {
 	userGot  string
 	errBuf   bytes.Buffer
 	startErr error
+	lines    []string // askLine 이 차례로 돌려줄 입력(다 쓰면 입력 끝)
+	prompts  []string // askLine 이 받은 질문
 }
 
 func newHarness(t *testing.T) *runHarness {
@@ -59,10 +61,19 @@ func (h *runHarness) deps() runDeps {
 			return "tester", nil
 		},
 		confirm: func(string) bool { h.asked++; return h.yes },
-		show:    func(string) { h.shown++ },
-		tty:     true,
-		out:     &bytes.Buffer{},
-		err:     &h.errBuf,
+		askLine: func(p string) (string, bool) {
+			h.prompts = append(h.prompts, p)
+			if len(h.lines) == 0 {
+				return "", false
+			}
+			l := h.lines[0]
+			h.lines = h.lines[1:]
+			return l, true
+		},
+		show: func(string) { h.shown++ },
+		tty:  true,
+		out:  &bytes.Buffer{},
+		err:  &h.errBuf,
 	}
 }
 
@@ -291,5 +302,196 @@ func TestLoadConfAndErrList(t *testing.T) {
 	}
 	if _, _, err := loadErrList("nope.txt"); err == nil {
 		t.Error("-er 가 없으면 오류")
+	}
+}
+
+// -std: 새 작업을 -std 없이 시작할 때의 질문과 -std 처리
+func (h *runHarness) writeStdFile(name, body string) string {
+	h.t.Helper()
+	p := filepath.Join(h.dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+	return p
+}
+
+func (h *runHarness) stateStd() string {
+	h.t.Helper()
+	st, err := loadState(stateDirFor("hosts.txt"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return st.StdFile
+}
+
+func TestRunStdAskNo(t *testing.T) {
+	h := newHarness(t)
+	h.lines = []string{"x", "n"} // 알 수 없는 입력은 다시 묻는다
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d started=%d err=%s", code, h.started, h.errBuf.String())
+	}
+	if len(h.prompts) != 2 || !strings.Contains(h.errBuf.String(), "정상값 파일(-std)이 지정되지 않았습니다") {
+		t.Errorf("질문 prompts=%v err=%s", h.prompts, h.errBuf.String())
+	}
+	if got := h.stateStd(); got != "" {
+		t.Errorf("StdFile=%q", got)
+	}
+}
+
+func TestRunStdAskYesRetry(t *testing.T) {
+	h := newHarness(t)
+	bad := h.writeStdFile("bad.txt", "ev01 4.18 MAYBE\n")
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	h.lines = []string{"y", bad, filepath.Join(h.dir, "없음.txt"), good}
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if got := h.stateStd(); got != good || !filepath.IsAbs(got) {
+		t.Errorf("StdFile=%q want %q", got, good)
+	}
+	if strings.Count(h.errBuf.String(), "오류:") != 2 {
+		t.Errorf("오류 안내 2번 기대: %s", h.errBuf.String())
+	}
+}
+
+func TestRunStdAskYesEmpty(t *testing.T) {
+	h := newHarness(t)
+	h.lines = []string{"y", ""}
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if got := h.stateStd(); got != "" {
+		t.Errorf("빈 입력인데 StdFile=%q", got)
+	}
+}
+
+func TestRunStdNoTTYWarns(t *testing.T) {
+	h := newHarness(t)
+	d := h.deps()
+	d.tty = false
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if len(h.prompts) != 0 || !strings.Contains(h.errBuf.String(), "경고: 정상값 파일(-std)이 지정되지 않아") {
+		t.Errorf("tty 아님: prompts=%v err=%s", h.prompts, h.errBuf.String())
+	}
+	// -auto 도 같다
+	d.auto = true
+	d.fresh = true
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || len(h.prompts) != 0 {
+		t.Errorf("auto: code=%d prompts=%v", code, h.prompts)
+	}
+}
+
+func TestRunStdFlag(t *testing.T) {
+	h := newHarness(t)
+	h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	d := h.deps()
+	d.std = "good.txt" // 상대경로 → 절대경로로 저장
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if got, want := h.stateStd(), filepath.Join(h.dir, "good.txt"); got != want {
+		t.Errorf("StdFile=%q want %q", got, want)
+	}
+	if len(h.prompts) != 0 {
+		t.Errorf("-std 를 줬는데 질문함: %v", h.prompts)
+	}
+}
+
+func TestRunStdFlagBadFile(t *testing.T) {
+	h := newHarness(t)
+	h.writeStdFile("bad.txt", "ev01 4.18 MAYBE\n")
+	for _, p := range []string{"bad.txt", "없음.txt"} {
+		d := h.deps()
+		d.std = p
+		if code := runEntry("hosts.txt", "", "", "", d); code != 2 || h.started != 0 || h.picked != 0 {
+			t.Errorf("%s: code=%d started=%d picked=%d", p, code, h.started, h.picked)
+		}
+	}
+	if _, err := os.Stat(stateDirFor("hosts.txt")); err == nil {
+		t.Error("상태 폴더가 만들어짐")
+	}
+	// -new 라도 오류면 이전 상태를 보관(이름 바꿈)하지 않는다
+	dir := h.writeState(stageFix, true)
+	d := h.deps()
+	d.std, d.fresh = "bad.txt", true
+	if code := runEntry("hosts.txt", "", "", "", d); code != 2 {
+		t.Errorf("code=%d", code)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("이전 상태가 사라짐: %v", err)
+	}
+}
+
+func TestRunStdReattachNoAsk(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageFix, false)
+	h.alive = true
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if len(h.prompts) != 0 || strings.Contains(h.errBuf.String(), "정상값") || rejudgeRequested(dir) != true {
+		t.Errorf("다시 붙기에서 질문/안내: prompts=%v err=%s", h.prompts, h.errBuf.String())
+	}
+	if _, ok := takeStdReq(dir); ok {
+		t.Error("std.req 가 생김")
+	}
+}
+
+func TestRunStdExistingAlive(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageFix, false)
+	h.alive = true
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	d := h.deps()
+	d.std = good
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || h.started != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if p, ok := takeStdReq(dir); !ok || p != good {
+		t.Errorf("std.req=%q ok=%v", p, ok)
+	}
+	if !rejudgeRequested(dir) {
+		t.Error("rejudge.req 없음")
+	}
+	if got := h.stateStd(); got != "" {
+		t.Errorf("살아 있는 워커의 상태를 직접 씀: %q", got)
+	}
+	if len(h.prompts) != 0 {
+		t.Errorf("질문함: %v", h.prompts)
+	}
+}
+
+func TestRunStdExistingDead(t *testing.T) {
+	h := newHarness(t)
+	h.writeState(stageFix, true)
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	d := h.deps()
+	d.std = good
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if got := h.stateStd(); got != good {
+		t.Errorf("StdFile=%q want %q", got, good)
+	}
+	if len(h.prompts) != 0 {
+		t.Errorf("질문함: %v", h.prompts)
+	}
+}
+
+func TestStdReqRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := takeStdReq(dir); ok {
+		t.Fatal("없는데 있음")
+	}
+	if err := writeStdReq(dir, "/x/std.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := takeStdReq(dir); !ok || p != "/x/std.txt" {
+		t.Errorf("p=%q ok=%v", p, ok)
+	}
+	if _, ok := takeStdReq(dir); ok {
+		t.Error("지워지지 않음")
 	}
 }
