@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -77,7 +78,10 @@ func inputOf(s *mockbmc.Server) string { return strings.TrimPrefix(s.URL(), "htt
 
 func TestFixCasesGrouped(t *testing.T) {
 	c1, c2, c3, c4 := fixMockNoU1(t), fixMockNoU2(t), fixMockBadU2(t), fixMockBadU1(t)
-	rc, env, dir := fixSetup(t, c1.URL(), c2.URL(), c3.URL(), c4.URL(), fixUnreach)
+	role := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: []mockbmc.Account{
+		{UserName: testUser, Password: testPass, RoleID: "Administrator", Enabled: true},
+		{UserName: user2Name, Password: user2Pass, RoleID: "ReadOnly", Enabled: true}}})
+	rc, env, dir := fixSetup(t, c1.URL(), c2.URL(), c3.URL(), c4.URL(), fixUnreach, role.URL())
 	var out bytes.Buffer
 	res, err := runAccountFix(rc, env, &accountFlags{}, dir, fixPr(t, "y\nn\n", &out))
 	must(t, err)
@@ -92,6 +96,7 @@ func TestFixCasesGrouped(t *testing.T) {
 		{inputOf(c3), fixCaseU2Login, fixResOK, true},
 		{inputOf(c4), fixCaseU1Login, fixResHold, false},
 		{fixUnreach, fixCaseUnreach, fixResUnreach, false},
+		{inputOf(role), fixCaseU2, fixResOK, true},
 	}
 	for _, w := range want {
 		r := fixRowFor(t, res, w.in)
@@ -110,6 +115,17 @@ func TestFixCasesGrouped(t *testing.T) {
 	}
 	if a, _ := findMockAcct(c3, user2Name); a.Password != user2Pass {
 		t.Errorf("케이스 3: user2 비밀번호가 재설정되지 않음")
+	}
+	if a, _ := findMockAcct(role, user2Name); a.RoleID != "Operator" {
+		t.Errorf("권한다름: user2 권한이 바뀌지 않음 %s", a.RoleID)
+	}
+	if r := fixRowFor(t, res, inputOf(role)); r.CaseText != acctResRole {
+		t.Errorf("권한다름 케이스 칸 %q", r.CaseText)
+	}
+	// 상태 행이 없던 통신불가·보류 호스트도 todo 에 남는다
+	todo := readFileT(t, filepath.Join(dir, acctTodoName))
+	if !strings.Contains(todo, fixUnreach) || !strings.Contains(todo, inputOf(c4)) || strings.Contains(todo, inputOf(c1)) {
+		t.Errorf("todo:\n%s", todo)
 	}
 	o := out.String()
 	for _, cs := range []int{fixCaseNoU1, fixCaseU2, fixCaseU2Login, fixCaseU1Login, fixCaseUnreach} {
@@ -454,4 +470,125 @@ func fixNoFileChanges(t *testing.T, dir, todoBefore string) {
 	if m, _ := filepath.Glob(filepath.Join(dir, "account_fix_*.tsv")); len(m) != 0 {
 		t.Errorf("결과 파일이 생김: %v", m)
 	}
+}
+
+func TestFixManualAdminForAuthFail(t *testing.T) {
+	// user1 도 rf.conf 관리자도 거부 → 케이스 1 (관리자 직접 입력). -y 라도 ID·비밀번호는 입력으로 받는다.
+	const adm, admPw = "localadm", "L0cal#Adm"
+	s := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot = adm, admPw, true
+		o.Accounts = &mockbmc.AccountOptions{Slots: []mockbmc.Account{fixU2()}}
+	})
+	rc, env, dir := fixSetup(t, s.URL())
+	n := fakeAdminPassword(t, admPw)
+	var out bytes.Buffer
+	res, err := runAccountFix(rc, env, &accountFlags{yes: true}, dir, fixPr(t, adm+"\n", &out))
+	must(t, err)
+	r := fixRowFor(t, res, inputOf(s))
+	if r.Case != fixCaseNoU1 || r.Result != fixResOK || *n != 1 {
+		t.Fatalf("결과 %d %s (%s), 비밀번호 입력 %d회\n%s", r.Case, r.Result, r.Detail, *n, out.String())
+	}
+	if a, ok := findMockAcct(s, testUser); !ok || a.Password != testPass {
+		t.Errorf("user1 이 만들어지지 않음")
+	}
+	noSecretsUnder(t, dir, out.String())
+}
+
+func TestFixManualNonInteractiveSkip(t *testing.T) {
+	// 터미널이 아니면(파이프, -stdin-ok 없음) 관리자 직접 입력을 묻지 않고 미조치 (실패로 세지 않음)
+	const adm, admPw = "localadm", "L0cal#Adm"
+	s2 := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot = adm, admPw, true
+		o.Accounts = &mockbmc.AccountOptions{Slots: []mockbmc.Account{fixU2()}}
+	})
+	rc2, env2, dir2 := fixSetup(t, s2.URL())
+	var out2 bytes.Buffer
+	pin, pw, err := os.Pipe()
+	must(t, err)
+	pw.Close()
+	t.Cleanup(func() { pin.Close() })
+	res2, err := runAccountFix(rc2, env2, &accountFlags{yes: true}, dir2, newTermPrompter(pin, &out2, false))
+	must(t, err)
+	if r := fixRowFor(t, res2, inputOf(s2)); r.Result != fixResSkip {
+		t.Errorf("비대화식 결과 %s (%s)", r.Result, r.Detail)
+	}
+	st, err := loadAcctState(acctStatePath(dir2))
+	must(t, err)
+	if x := st[normalizeAcctKey(inputOf(s2))]; x == nil || x.FixFails != 0 || x.Result != acctResLogin {
+		t.Errorf("상태 %+v", x)
+	}
+}
+
+func TestFixWarmupSkipNotCountedAsFail(t *testing.T) {
+	// user2 재설정이 처음 10대에서 모두 거부되면 남은 호스트는 시도하지 않는다 → 미조치, FixFails 그대로
+	var urls []string
+	for i := 0; i < 12; i++ {
+		s := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+			o.User, o.Pass, o.OpenServiceRoot = fbUser, fbPass, true
+			o.Accounts = &mockbmc.AccountOptions{Slots: verifySeed("Wr0ng-pass", true)}
+			o.Fail = map[string]mockbmc.Fault{"PATCH /redfish/v1/AccountService/Accounts/*": {Status: 400}}
+		})
+		urls = append(urls, s.URL())
+	}
+	rc, env, dir := fixSetup(t, urls...)
+	var out bytes.Buffer
+	res, err := runAccountFix(rc, env, &accountFlags{yes: true}, dir, fixPr(t, "", &out))
+	must(t, err)
+	if res.Count(fixResFail) != 10 || res.Count(fixResSkip) != 2 {
+		t.Fatalf("실패 %d 미조치 %d\n%s", res.Count(fixResFail), res.Count(fixResSkip), out.String())
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	for _, r := range res.Rows {
+		want := 1
+		if r.Result == fixResSkip {
+			want = 0
+		}
+		if x := st[r.Key]; x == nil || x.FixFails != want {
+			t.Errorf("%s: %s 인데 상태 %+v", r.Key, r.Result, x)
+		}
+	}
+}
+
+func TestCmdAccountFix(t *testing.T) {
+	s := fixMockNoU2(t)
+	env := newRTEnv(t, 0, "")
+	p2 := filepath.Join(env.dir, "pass2.enc")
+	must(t, encryptFromReader(strings.NewReader(user2Pass), p2, filepath.Join(env.dir, "key.bin")))
+	f, err := os.OpenFile(env.conf, os.O_APPEND|os.O_WRONLY, 0o600)
+	must(t, err)
+	_, err = fmt.Fprintf(f, "user2=%s\npass2_file=%s\nuser2_role=Operator\ninsecure=true\n", user2Name, p2)
+	must(t, err)
+	must(t, f.Close())
+	args := []string{"fix", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")}
+
+	// todo·보류 파일이 없으면 오류 없이 끝
+	out, err := rtCapture(t, func() error { return cmdAccount(append(args, "-y")) })
+	if err != nil || !strings.Contains(out, "조치할 호스트가 없습니다") {
+		t.Fatalf("빈 폴더: %v\n%s", err, out)
+	}
+
+	// user.txt 에 없는 호스트 + hosts 에 없는 이름(IP 열로 접속, 닫힌 443 → 통신불가)
+	host := inputOf(s)
+	env.writeFile(acctTodoName,
+		"# 조치 필요 (bash bios.sh fix)",
+		host+"\t127.0.0.1\tuser2없음\t-",
+		"ghost-node\t127.0.0.1\t로그인실패\t-",
+	)
+	out, err = rtCapture(t, func() error { return cmdAccount(append(args, "-y")) })
+	must(t, err)
+	if !strings.Contains(out, "성공 1 / 실패 0 / 보류 0 / 통신불가 1") {
+		t.Errorf("out:\n%s", out)
+	}
+	if a, ok := findMockAcct(s, user2Name); !ok || a.Password != user2Pass {
+		t.Errorf("user2 가 만들어지지 않음")
+	}
+	todo := readFileT(t, filepath.Join(env.dir, acctTodoName))
+	if strings.Contains(todo, host) || !strings.Contains(todo, "ghost-node") {
+		t.Errorf("todo:\n%s", todo)
+	}
+	if _, err := rtCapture(t, func() error { return cmdAccount([]string{"verify", "-y"}) }); err == nil || !strings.Contains(err.Error(), "-y") {
+		t.Errorf("-y 를 verify 에서 받아들임: %v", err)
+	}
+	noSecretsUnder(t, env.dir, out)
 }

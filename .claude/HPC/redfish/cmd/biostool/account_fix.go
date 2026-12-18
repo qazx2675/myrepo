@@ -241,6 +241,7 @@ func fixTargets(rc *runContext, es []fixEntry) []Target {
 // fixPlan 은 호스트 1대의 분류와 조치 칸입니다.
 type fixPlan struct {
 	row    fixRow
+	ent    fixEntry    // todo·보류 파일의 줄
 	g      []*acctHost // probeVerify 결과 [user1 칸, user2 칸]
 	st     string      // 조치 전 cron 상태 (classifyVerifyDetail)
 	det    string
@@ -355,7 +356,7 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 		if ip == "" {
 			ip = es[i].IP
 		}
-		pl := &fixPlan{g: g, st: st, det: det, manual: manual,
+		pl := &fixPlan{ent: es[i], g: g, st: st, det: det, manual: manual,
 			row: fixRow{Key: es[i].Key, Host: host, IP: ip, Case: cs, CaseText: ct, Action: act, Detail: det}}
 		switch cs {
 		case fixCaseOK:
@@ -513,11 +514,13 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 		if !pl.tried || len(pl.cells) == 0 {
 			continue
 		}
-		ok, plan, why := fixCellsOK(pl.cells)
-		switch {
-		case plan:
+		v, why := fixCellsVerdict(pl.cells)
+		switch v {
+		case fixVPlan:
 			pl.row.Result, pl.row.Detail = fixResPlan, why
-		case ok:
+		case fixVSkip: // 웜업 중단으로 시도하지 않음 — 실패로 세지 않는다 (FixFails 그대로)
+			pl.row.Result, pl.row.Detail, pl.tried = fixResSkip, why, false
+		case fixVOK:
 			recheck = append(recheck, pl)
 		default:
 			pl.row.Result, pl.row.Detail = fixResFail, why
@@ -536,9 +539,12 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 				pl.row.Result, pl.row.Detail = fixResOK, fixOKText(pl.cells)
 				continue
 			}
-			pl.st, pl.det = st, det
+			// 다시 확인이 통신불가·확인불가면 상태 파일에는 조치 전 상태를 남긴다 (todo 에서 빠지지 않게), 사유 칸에만 적음
+			if acctTodoResult(st) {
+				pl.st, pl.det = st, det
+			}
 			pl.row.Result = fixResFail
-			pl.row.Detail = "조치 후에도 " + st + ": " + orDefault(sanitizeDetail(det), "-")
+			pl.row.Detail = "조치 후 다시 확인: " + st + " — " + orDefault(sanitizeDetail(det), "-")
 		}
 	}
 	res.Rows = fixRowsOf(plans)
@@ -558,7 +564,16 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 		r := pl.row
 		switch {
 		case r.Case == fixCaseUnreach || r.Case == fixCaseUnknown:
-			continue // 통신불가·확인불가는 기록하지 않는다 (cron 이 다음 날 다시 확인, todo 에서 빠지지 않게)
+			// 통신불가·확인불가는 결과를 기록하지 않는다 (todo 에서 빠지지 않게). 손으로 넣어 상태 행이 없는 호스트는
+			// 파일의 상태로 행을 만들어 todo 재작성 때 사라지지 않게 한다 (Checked 비움 → cron 이 먼저 확인).
+			if m[r.Key] == nil {
+				res := pl.ent.Result
+				if !acctTodoResult(res) {
+					res = acctResLogin
+				}
+				m[r.Key] = &acctState{Host: r.Key, Result: res, IP: r.IP, Detail: orDefault(pl.ent.Detail, "fix: "+r.CaseText+" — 확인하지 못함")}
+			}
+			continue
 		case r.Result == fixResOK:
 			recordAcctResult(m, r.Key, acctResOK, now)
 			setAcctInfo(m, r.Key, r.IP, "")
@@ -692,9 +707,22 @@ func fixPool(cells []*acctHost, workers int, fn func(*acctHost)) {
 		})
 }
 
-// fixCellsOK 는 조치 칸들의 결과입니다: ok = 모두 성공 상태, plan = dry-run 계획, why = 실패(또는 계획) 사유.
-func fixCellsOK(cells []*acctHost) (ok, plan bool, why string) {
+// 조치 칸 판정 (fixCellsVerdict).
+const (
+	fixVOK   = "ok"   // 모두 성공 상태 → 다시 확인
+	fixVPlan = "plan" // dry-run 계획
+	fixVSkip = "skip" // 웜업 중단으로 시도하지 않음
+	fixVFail = "fail"
+)
+
+// fixCellsVerdict 는 조치 칸들의 판정과 사유(실패·계획·건너뜀)입니다.
+func fixCellsVerdict(cells []*acctHost) (string, string) {
 	var plans []string
+	for _, c := range cells {
+		if c.Status == acctSkippedWarmup {
+			return fixVSkip, "시도하지 않음 — " + orDefault(sanitizeDetail(c.Detail), "웜업 중단")
+		}
+	}
 	for _, c := range cells {
 		switch c.Status {
 		case acctCreated, acctRoleUpdated, acctPassReset:
@@ -707,12 +735,12 @@ func fixCellsOK(cells []*acctHost) (ok, plan bool, why string) {
 			plans = append(plans, sanitizeDetail(c.User)+" "+c.Status)
 			continue
 		}
-		return false, false, strings.TrimSpace(sanitizeDetail(c.User) + " " + c.Status + ": " + orDefault(sanitizeDetail(c.Detail), "-"))
+		return fixVFail, strings.TrimSpace(sanitizeDetail(c.User) + " " + c.Status + ": " + orDefault(sanitizeDetail(c.Detail), "-"))
 	}
 	if len(plans) > 0 {
-		return false, true, strings.Join(plans, ", ")
+		return fixVPlan, strings.Join(plans, ", ")
 	}
-	return true, false, ""
+	return fixVOK, ""
 }
 
 // fixOKText 는 성공 줄의 사유 칸입니다 (한 일 요약).
