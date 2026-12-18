@@ -65,8 +65,8 @@ func TestOfferAccountUser2LoginFailResetYes(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("%s 권한 %v (기대 0600)", lf, fi.Mode().Perm())
 	}
-	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); err == nil {
-		t.Error("user2 재설정만 한 호스트를 다시 점검함")
+	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); err != nil {
+		t.Errorf("user2 비밀번호를 재설정한 호스트도 다시 점검해야 함 (D14): %v", err)
 	}
 	noSecretsUnder(t, run.Dir, o)
 	t.Logf("단계 4 출력:\n%s", o)

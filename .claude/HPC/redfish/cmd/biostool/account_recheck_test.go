@@ -87,10 +87,10 @@ func TestOfferAccountCreateRecheck(t *testing.T) {
 	if a, _ := findMockAcct(sDup, testUser); a.Password != "other-pw" {
 		t.Error("이미 있던 1순위 계정을 덮어씀")
 	}
-	// 1순위가 SKIP_EXISTS 인 호스트는 admin 로그인 1회 + user2 검증 1회 뿐 (재점검으로 1순위 인증 실패를 늘리지 않음),
-	// 생성 불가는 다시 접속 안 함.
-	if d := sessCount(sDup) - dupBefore; d != 2 {
-		t.Errorf("sDup 세션 시도 %d회 (기대 2: admin 로그인 + user2 검증, 재점검 없음)", d)
+	// 1순위가 SKIP_EXISTS 인 호스트도 user2 를 만들었으므로 다시 점검한다 (D14): admin 로그인 1회 + user2 검증 1회 +
+	// 재점검(1순위 계정 거부 → 2순위 rf.conf) 2회. 생성 불가는 다시 접속 안 함.
+	if d := sessCount(sDup) - dupBefore; d != 4 {
+		t.Errorf("sDup 세션 시도 %d회 (기대 4: admin 로그인 + user2 검증 + 재점검 1순위 거부 + 2순위)", d)
 	}
 	if d := sessCount(sNo) - noBefore; d != 0 {
 		t.Errorf("생성 불가 호스트에 다시 접속함 (%d회)", d)
@@ -124,21 +124,21 @@ func TestOfferAccountCreateRecheck(t *testing.T) {
 		t.Errorf("%s: %v\n%s", acctUnfixableFile, got, uf)
 	}
 
-	// 재점검: 1순위를 만든 2대만, 1순위 계정으로 (2순위 접속 0).
+	// 재점검: 계정을 만들거나 바꾼 3대 전부 (sNew·sU2 는 1순위 계정으로, sDup 은 1순위가 거부돼 2순위 rf.conf 로).
 	subs, _ := filepath.Glob(filepath.Join(run.Dir, "recheck", "*"))
 	if len(subs) != 1 {
 		t.Fatalf("재점검 폴더 %v\n%s", subs, o)
 	}
 	ri, err := os.ReadFile(filepath.Join(subs[0], "run_info.txt"))
 	must(t, err)
-	if !strings.Contains(string(ri), "2순위 계정(rf.conf)으로 접속: 0") {
+	if !strings.Contains(string(ri), "2순위 계정(rf.conf)으로 접속: 1") {
 		t.Errorf("재점검이 1순위 계정으로 되지 않음:\n%s", ri)
 	}
 	merged, _ := filepath.Glob(filepath.Join(subs[0], "profile_merged_*"))
 	if len(merged) == 0 {
 		t.Error("합친 결과 CSV 가 없음")
 	}
-	for _, want := range []string{"계정을 만들 수 없는 호스트 1대", acctUnfixableFile, "생성 대상 목록:", "== 재점검 (1순위 계정, 2대) ==", "합친 결과 (전체 4대, 재점검 2대 반영)", "재점검 결과 폴더:", acctExists} {
+	for _, want := range []string{"계정을 만들 수 없는 호스트 1대", acctUnfixableFile, "생성 대상 목록:", "== 재점검 (3대) ==", "합친 결과 (전체 4대, 재점검 3대 반영)", "재점검 결과 폴더:", acctExists} {
 		if !strings.Contains(o, want) {
 			t.Errorf("출력에 %q 없음:\n%s", want, o)
 		}

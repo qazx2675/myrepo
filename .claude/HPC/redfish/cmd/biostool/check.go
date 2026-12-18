@@ -997,6 +997,27 @@ func writeLines(path string, lines []string) error {
 // writeResultFiles 는 result.tsv, ok.txt, fail.tsv, retry.txt, run_info.txt 를 씁니다 (모두 0600).
 // 재시도 모드(-retry-from)면 이어서 merged_* 병합 파일도 씁니다 (retry.go).
 func writeResultFiles(r *checkRun) error {
+	all, err := r.writeResultTables()
+	if err != nil {
+		return err
+	}
+	if fb := r.fallbackHosts(); len(fb) > 0 {
+		if err := writeLines(filepath.Join(r.Dir, fallbackLoginFile), fb); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "run_info.txt"), []byte(r.runInfo()), 0o600); err != nil {
+		return err
+	}
+	if r.prevResult != nil {
+		return r.writeMergedResults(all)
+	}
+	return nil
+}
+
+// writeResultTables 는 result.tsv, ok.txt, fail.tsv, retry.txt 만 씁니다 (writeResultFiles 의 앞부분, 계정 추가 뒤 결과 갱신도 씀).
+// 돌려주는 값은 result.tsv 의 전체 행입니다.
+func (r *checkRun) writeResultTables() ([][]string, error) {
 	var all, fail [][]string
 	var ok, retry []string
 	for _, h := range r.Hosts {
@@ -1019,29 +1040,18 @@ func writeResultFiles(r *checkRun) error {
 		}
 	}
 	if err := writeTSV(filepath.Join(r.Dir, "result.tsv"), resultHeader, all); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeLines(filepath.Join(r.Dir, "ok.txt"), ok); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeTSV(filepath.Join(r.Dir, "fail.tsv"), resultHeader, fail); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeLines(filepath.Join(r.Dir, "retry.txt"), retry); err != nil {
-		return err
+		return nil, err
 	}
-	if fb := r.fallbackHosts(); len(fb) > 0 {
-		if err := writeLines(filepath.Join(r.Dir, fallbackLoginFile), fb); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(r.Dir, "run_info.txt"), []byte(r.runInfo()), 0o600); err != nil {
-		return err
-	}
-	if r.prevResult != nil {
-		return r.writeMergedResults(all)
-	}
-	return nil
+	return all, nil
 }
 
 // tally 는 상태별 호스트 수(대표 상태 기준)와 항목 수입니다.

@@ -38,17 +38,28 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 
 ※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
 
-1순위 계정(rfuser)을 만든 호스트 1대를 다시 점검합니다 ...
+계정을 만들거나 바꾼 호스트 2대를 다시 점검합니다 ...
 
-== 재점검 (1순위 계정, 1대) ==
+== 재점검 (2대) ==
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	SysProfile	PerfOptimized	PerfOptimized	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	LogicalProc	Enabled	Enabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	LlcPrefetch	Enabled	Enabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	SubNumaCluster	Disabled	Disabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	ProcVirtualization	Enabled	Enabled	OK
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	WorkloadProfile	GeneralPeakFrequencyCompute	GeneralPeakFrequencyCompute	OK
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcHyperthreading	Enabled	Enabled	OK
 [N/A] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	LlcPrefetch	Enabled	(N/A)	MAPPING_MISSING
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	SubNumaClustering	Disabled	Disabled	OK
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcVirtualization	Enabled	Enabled	OK
 
-합친 결과 (전체 2대, 재점검 1대 반영): OK 1대 / difference 0대 / N/A 1대 / 오류 0대
+합친 결과 (전체 2대, 재점검 2대 반영): OK 1대 / difference 0대 / N/A 1대 / 오류 0대
 재점검 결과 폴더: <RUN>/recheck/<TS>/ (result.tsv, 합친 결과 CSV 6개)
+결과 저장: <RUN>/result.tsv
+결과 저장: <RUN>/ok.txt
+결과 저장: <RUN>/fail.tsv
+결과 저장: <RUN>/retry.txt
+결과 저장: 프로파일 CSV 6개 (<RUN>/profile_*.csv)
+원래 결과를 합친 결과로 바꿨습니다 (이전 파일은 *_before.* 로 보관)
 
 ===== fallback-mixed =====
 
@@ -61,7 +72,7 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
   <ADDR>              HPE          ProLiant DL360 Gen10 권한 Administrator
   <ADDR>(ops1)        HPE          ProLiant DL360 Gen10 권한 Operator
   <ADDR>(ops1)        Dell         PowerEdge R660       권한 Operator
-만든 뒤에는 1순위 계정을 만든 호스트만 1순위 계정으로 다시 점검해 결과를 합쳐 보여 줍니다.
+만든 뒤에는 계정을 만들거나 바꾼 호스트를 모두 다시 점검해 결과를 합쳐 보여 줍니다.
 
 계정을 만들까요? [rfuser(Administrator) 1대, ops1(Operator) 2대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
 [CREATED] 3대
@@ -72,17 +83,28 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 
 ※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
 
-1순위 계정(rfuser)을 만든 호스트 1대를 다시 점검합니다 ...
+계정을 만들거나 바꾼 호스트 2대를 다시 점검합니다 ...
 
-== 재점검 (1순위 계정, 1대) ==
+== 재점검 (2대) ==
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	WorkloadProfile	GeneralPeakFrequencyCompute	GeneralPeakFrequencyCompute	OK
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcHyperthreading	Enabled	Enabled	OK
 [N/A] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	LlcPrefetch	Enabled	(N/A)	MAPPING_MISSING
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	SubNumaClustering	Disabled	Disabled	OK
 [OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcVirtualization	Enabled	Enabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	SysProfile	PerfOptimized	PerfOptimized	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	LogicalProc	Enabled	Enabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	LlcPrefetch	Enabled	Enabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	SubNumaCluster	Disabled	Disabled	OK
+[OK] <ADDR>	127.0.0.1	Dell	PowerEdge R660	1.8.2	ProcVirtualization	Enabled	Enabled	OK
 
-합친 결과 (전체 2대, 재점검 1대 반영): OK 1대 / difference 0대 / N/A 1대 / 오류 0대
+합친 결과 (전체 2대, 재점검 2대 반영): OK 1대 / difference 0대 / N/A 1대 / 오류 0대
 재점검 결과 폴더: <RUN>/recheck/<TS>/ (result.tsv, 합친 결과 CSV 6개)
+결과 저장: <RUN>/result.tsv
+결과 저장: <RUN>/ok.txt
+결과 저장: <RUN>/fail.tsv
+결과 저장: <RUN>/retry.txt
+결과 저장: 프로파일 CSV 6개 (<RUN>/profile_*.csv)
+원래 결과를 합친 결과로 바꿨습니다 (이전 파일은 *_before.* 로 보관)
 
 ===== blank-admin-skip =====
 
@@ -144,6 +166,24 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 
 ※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
 
+계정을 만들거나 바꾼 호스트 1대를 다시 점검합니다 ...
+
+== 재점검 (1대) ==
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	WorkloadProfile	GeneralPeakFrequencyCompute	GeneralPeakFrequencyCompute	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcHyperthreading	Enabled	Enabled	OK
+[N/A] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	LlcPrefetch	Enabled	(N/A)	MAPPING_MISSING
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	SubNumaClustering	Disabled	Disabled	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcVirtualization	Enabled	Enabled	OK
+
+합친 결과 (전체 1대, 재점검 1대 반영): OK 0대 / difference 0대 / N/A 1대 / 오류 0대
+재점검 결과 폴더: <RUN>/recheck/<TS>/ (result.tsv, 합친 결과 CSV 4개)
+결과 저장: <RUN>/result.tsv
+결과 저장: <RUN>/ok.txt
+결과 저장: <RUN>/fail.tsv
+결과 저장: <RUN>/retry.txt
+결과 저장: 프로파일 CSV 4개 (<RUN>/profile_*.csv)
+원래 결과를 합친 결과로 바꿨습니다 (이전 파일은 *_before.* 로 보관)
+
 ===== user2-reset-yes =====
 
 두 번째 계정 ops1 로그인 확인 (1순위 계정으로 접속한 호스트 1대, 호스트당 1회): OK 0 / 거부 1 / 미확인 0
@@ -159,6 +199,24 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 계정 생성 결과 파일: <RUN>/account_result.tsv
 
 ※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+
+계정을 만들거나 바꾼 호스트 1대를 다시 점검합니다 ...
+
+== 재점검 (1대) ==
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	WorkloadProfile	GeneralPeakFrequencyCompute	GeneralPeakFrequencyCompute	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcHyperthreading	Enabled	Enabled	OK
+[N/A] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	LlcPrefetch	Enabled	(N/A)	MAPPING_MISSING
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	SubNumaClustering	Disabled	Disabled	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcVirtualization	Enabled	Enabled	OK
+
+합친 결과 (전체 1대, 재점검 1대 반영): OK 0대 / difference 0대 / N/A 1대 / 오류 0대
+재점검 결과 폴더: <RUN>/recheck/<TS>/ (result.tsv, 합친 결과 CSV 4개)
+결과 저장: <RUN>/result.tsv
+결과 저장: <RUN>/ok.txt
+결과 저장: <RUN>/fail.tsv
+결과 저장: <RUN>/retry.txt
+결과 저장: 프로파일 CSV 4개 (<RUN>/profile_*.csv)
+원래 결과를 합친 결과로 바꿨습니다 (이전 파일은 *_before.* 로 보관)
 
 ===== no-prompt =====
 

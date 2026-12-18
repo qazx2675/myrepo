@@ -130,7 +130,7 @@ func TestOfferAccountCreateManualAdmin(t *testing.T) {
 	}
 	for _, want := range []string{"rf.conf 계정으로는 계정을 만들 수 없는 호스트 3대", "HPE", "관리자 ID (빈 입력: 건너뜀): ",
 		"관리자 계정 " + mgrUser + " 로 3대", "로그인되지 않았거나 시도하지 않은 호스트 1대", "관리자 계정 직접 입력을 건너뜁니다.",
-		"== 재점검 (1순위 계정, 2대) =="} {
+		"== 재점검 (2대) =="} {
 		if !strings.Contains(o, want) {
 			t.Errorf("출력에 %q 없음:\n%s", want, o)
 		}
@@ -210,8 +210,8 @@ func TestOfferAccountCreatePrimaryMissingUser2(t *testing.T) {
 	if got := parseList(string(ul)); len(got) != 1 || got[0] != strings.TrimPrefix(sMiss.URL(), "https://") {
 		t.Errorf("%s: %v", acctUser2File, got)
 	}
-	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); !os.IsNotExist(err) {
-		t.Error("user2 만 만들었는데 재점검함")
+	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); err != nil {
+		t.Error("user2 만 만들었는데 재점검하지 않음 (D14: 바뀐 호스트 전부 재점검)")
 	}
 	for _, want := range []string{"두 번째 계정 " + user2Name + " 가 없는 호스트 1대", user2Name + "(Operator) 1대", acctCreated} {
 		if !strings.Contains(o, want) {

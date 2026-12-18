@@ -320,8 +320,8 @@ func TestOfferAccountCreateUser2RoleUpdate(t *testing.T) {
 		!strings.Contains(string(tsv), "\t"+user2Name+"\t"+roleAdministrator+"\n") {
 		t.Errorf("account_result.tsv:\n%s", tsv)
 	}
-	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); !os.IsNotExist(err) {
-		t.Error("user2 권한만 바꿨는데 재점검함")
+	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); err != nil {
+		t.Error("user2 권한만 바꿨는데 재점검하지 않음 (D14: 바뀐 호스트 전부 재점검)")
 	}
 	noSecretsUnder(t, run.Dir, o)
 }

@@ -85,6 +85,9 @@ type biosFlow struct {
 	autoPick map[string]string
 	// profNote 는 p 키로 프로파일에 행을 더한 기록입니다 (요약의 "프로파일 변경:" 줄, tui_profadd.go).
 	profNote []string
+	// savedPaths 는 계정 추가 뒤 합친 결과로 다시 쓴 결과 파일, acctResult 는 account_result.tsv 입니다 (TUI 를 닫은 뒤 경로를 찍음).
+	savedPaths []string
+	acctResult string
 }
 
 // runBiosTUI 는 열린 TUI 로 대화형 흐름을 돌리고, TUI 를 닫은 뒤 out 에 요약을 찍습니다.
@@ -104,19 +107,82 @@ func (f *biosFlow) runAll(out, errOut io.Writer) error {
 	}
 	defer restore()
 	err := f.run()
+	// 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 TUI 를 닫기 전에 TUI 안에서 계정 생성을 묻고(기본 Y),
+	// 바뀐 호스트를 다시 점검해 결과에 합친 뒤 원래 결과 파일을 갱신한다 (accountStep).
+	if err == nil && f.u != nil {
+		f.savedPaths = f.accountStep()
+	}
 	restore()
 	io.Copy(errOut, &warnBuf)
 	for _, w := range f.warns {
 		fmt.Fprintln(errOut, "경고: "+w)
 	}
 	f.summary(out)
-	// 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 TUI 를 닫은 뒤 계정 생성을 묻는다 (check 와 같음, 기본 Y).
-	if err == nil && f.u != nil {
-		if aerr := offerAccountCreate(f.rc, f.u.Check, false, false, false, os.Stdin, out, reportOpts{Color: useColor()}); aerr != nil {
-			fmt.Fprintln(errOut, "경고: 계정 생성 단계 오류: "+aerr.Error())
+	for _, p := range f.savedPaths {
+		if !inList(f.csvs, p) { // CSV 는 위 결과 폴더 목록에 이미 있다
+			fmt.Fprintf(out, "결과 저장: %s\n", filepath.ToSlash(p))
 		}
 	}
+	if f.acctResult != "" {
+		fmt.Fprintf(out, "계정 결과: %s\n", filepath.ToSlash(f.acctResult))
+	}
 	return err
+}
+
+// accountStep 은 점검·수정을 마친 뒤 TUI 를 닫기 전에 부르는 계정 추가 단계입니다 (D14).
+// 질문·목록·진행은 모두 TUI 화면에서 하고(newTUIPrompter), 계정을 만들거나 바꾼 호스트가 있으면 그 호스트 전부를
+// 다시 점검해 결과 탭에 합친 뒤 결과를 다시 보게 하고, 원래 결과 폴더의 파일을 합친 결과로 바꿉니다 (replaceRunResults).
+// 돌려주는 값은 새로 쓴 결과 파일 경로입니다. 덤프 읽기이거나 입력이 끝났으면 아무것도 하지 않습니다.
+func (f *biosFlow) accountStep() (savedPaths []string) {
+	ui := f.ui
+	if f.u == nil || f.u.Check == nil || f.rc == nil || f.a.O.fromDump != "" || ui.Quit() {
+		return nil
+	}
+	run := f.u.Check
+	changed, err := offerAccountCreateP(f.rc, run, false, false, newTUIPrompter(ui), reportOpts{})
+	if err != nil {
+		f.warns = append(f.warns, "계정 생성 단계 오류: "+err.Error())
+	}
+	if _, serr := os.Stat(filepath.Join(run.Dir, "account_result.tsv")); serr == nil {
+		f.acctResult = filepath.Join(run.Dir, "account_result.tsv")
+	}
+	if len(changed) == 0 || ui.Quit() {
+		return nil
+	}
+	isChanged := map[string]bool{}
+	for _, t := range changed {
+		isChanged[t.Input] = true
+	}
+	var idx []int
+	for i, t := range f.rc.Targets {
+		if isChanged[t.Input] && i < len(run.Hosts) {
+			idx = append(idx, i)
+		}
+	}
+	before := append([]*hostCheck(nil), run.Hosts...)
+	note := f.setNote // 재점검 안내가 설정 요약 줄에 섞이지 않게
+	f.recheckHostsFor(idx, true) // 계정만 바뀌었으므로 BIOS 전체 값·전체 설정 비교는 그대로 둔다
+	f.setNote = note
+	n := 0
+	for _, i := range idx {
+		if run.Hosts[i] != before[i] {
+			n++
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	ui.SetMessage(fmt.Sprintf("계정을 만들거나 바꾼 %d대를 다시 점검해 결과에 합쳤습니다 — q 두 번: 종료", n))
+	for !ui.Quit() {
+		if f.browse() != TUIEdit { // 수정 단계는 이미 끝났으므로 e 는 무시하고 q 두 번(종료)만 받는다
+			break
+		}
+	}
+	paths, rerr := replaceRunResults(run.Dir, run.Hosts)
+	if rerr != nil {
+		f.warns = append(f.warns, "결과 파일 갱신 중 오류: "+rerr.Error())
+	}
+	return paths
 }
 
 func (f *biosFlow) wait(name string) {
