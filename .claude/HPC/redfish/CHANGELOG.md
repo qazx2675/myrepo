@@ -4,6 +4,18 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 추가 (공용 계정 2개 접근 확인 `bash bios.sh access` · 점검 끝 user2 로그인 확인) - 2026-12-18
+
+설계·결정은 [docs/superpowers/plans/2026-12-18-account-verify.md](docs/superpowers/plans/2026-12-18-account-verify.md)(인터뷰 결정 포함), 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 8절.
+
+- **`biostool account verify`**(`account_verify.go`, `account.go`): 서버마다 1순위 계정(user1)과 두 번째 계정(user2)으로 실제 로그인되는지 호스트당 1회씩 확인합니다(재시도 없음). 안 되는 서버를 목록으로 보여 준 뒤 `[y/N]`(기본 N)로 묻습니다 — user2 없음은 생성(`CREATED`), user2 있는데 로그인 실패는 1순위 계정으로 비밀번호를 `pass2.enc` 값으로 재설정(`PASS_RESET`, 비활성·잠금은 `RESET_FAIL`). 통신 오류는 `LOGIN_UNKNOWN` 으로 세고 재설정하지 않습니다. 결과 파일 `account_verify.tsv`·`account_result.tsv`(0600). `bios.conf` 에 `user2` 가 없으면 오류로 끝납니다. 쓰기 허용목록(`checkAccountPatchBody`)은 그대로입니다.
+- **점검 끝 user2 로그인 확인**(`account_check.go`): `bash bios.sh`(TUI·`-plain`)·`check` 끝 계정 단계에 4단계가 붙어, `user2` 가 설정에 있으면 같은 로그인 확인 후 로그인이 안 되는 호스트에 재설정 질문(`[y/N]`)을 합니다. 기존 계정 생성 질문(`[Y/n]`)은 그대로입니다.
+- **`bash bios.sh access`**(`account_verify.sh`, `bios.sh`): 래퍼. `user2`·`pass2.enc` 가 없으면 어느 파일인지 알려 주고 끝나며, `rf.conf` 가 없으면 경고만 합니다. `-dry-run`·`-no-prompt`·`-stdin-ok` 등 옵션은 그대로 전달합니다.
+- 문서: README 2.12절 「계정 2개 접근 확인」(랩 mock 4대의 실제 실행 화면), 사용법.txt, ACCOUNT_SPEC.md 8절, ARCHITECTURE.md.
+- 시험: 단위 시험(`account_verify_test.go`, `account_check_verify_test.go`) + 랩 mock 4대(정상·user2 없음·user2 비밀번호 다름·user1 거부) 실행: `-dry-run` 은 BMC 쓰기 0건, 빈 입력은 변화 없음, `y` 는 `CREATED`·`PASS_RESET` 후 재실행 시 user2 로그인 OK 3대, 결과 파일 권한 0600. 실제 장비는 확인하지 못했습니다.
+- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8581282 바이트, sha256 `d2e00893310c3de5ca1811adb41beec1104d7100d3ab7f2e93c8488983be3754`.
+- `bin/biostool_os6` 도 이번에는 함께 빌드: go1.20.14, 7180288 바이트, sha256 `5467234f2fb795062d5f39638a3d40eeca380f20af04acde93e0f425d444b569`.
+
 ### 변경 (user2 권한 질문) - 2026-11-12
 
 - **`user2` 권한이 설정에 없으면 계정 생성 때 묻습니다**(`account_role_ask.go`, `conf.go`, `account.go` `roleFor`, `account_check.go`, `account_ucsm.go`): `bios.conf` 에 `user2` 만 있고 호스트 벤더에 맞는 `user2_role_<벤더>` 도 `user2_role` 도 없으면 확인 질문 앞에서 `1 Administrator` / `2 Operator` / `3 직접 입력`을 묻습니다. 벤더마다 한 번만 묻고(벤더·호스트 수 표시) 같은 실행의 같은 벤더에 그 답을 씁니다. 답은 `bios.conf` 에 쓰지 않습니다. 설정이 있으면 해석 순서(벤더별 → `user2_role`)도 동작도 그대로입니다.

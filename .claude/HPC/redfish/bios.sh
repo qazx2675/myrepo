@@ -8,7 +8,7 @@
 #   bash bios.sh -plain -profile VM -ref <비교서버> # 평문 + 비교서버와 BIOS 전체 값 비교
 #   bash bios.sh -auto-check <user> targets.txt   # 비대화형 점검 → 호출한 폴더에 check.res_<user>
 #   bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>_postapply (auto_setup 용)
-#   bash bios.sh <명령> [옵션...]                 # 기능별 명령 (account, passwd, profile, trs, dump, export, ucsm, check, allcheck, encrypt, update)
+#   bash bios.sh <명령> [옵션...]                 # 기능별 명령 (account, access, passwd, profile, trs, dump, export, ucsm, check, allcheck, encrypt, update)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택(없으면 빌드 시도) → 필요한 파일 확인 →
 #          bin/biostool bios 실행. 재부팅은 하지 않으며, 설정(TUI 에서만)은 BMC 의 Pending 까지만 합니다.
@@ -21,6 +21,7 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # 래퍼가 각자 호출한 폴더 기준으로 경로를 해석하도록 이 스크립트 폴더로 이동하기 전에 넘긴다.
 case "${1:-}" in
   account) shift; exec bash "$script_dir/account_create.sh" "$@" ;;
+  access) shift; exec bash "$script_dir/account_verify.sh" "$@" ;;
   trs) shift; exec bash "$script_dir/trs.sh" "$@" ;;
   trs-cisco | trscisco) shift; exec bash "$script_dir/trs_cisco.sh" "$@" ;;
   dump) shift; exec bash "$script_dir/xml.sh" "$@" ;;
@@ -87,6 +88,7 @@ usage() {
 
 기능별 명령 (bash bios.sh <명령> [옵션...], 옵션은 각 명령의 -h 참고):
   account   [-dry-run] [-ucsm] ...     1순위(+ user2) 계정 생성        = bash account_create.sh
+  access    [-dry-run] [-no-prompt] ...  공용 계정 2개(user1·user2) 접근 확인 → [y/N] 생성·재설정 = bash account_verify.sh
   passwd    [-dry-run] [-ucsm] ...     1순위 계정 비밀번호 변경         = bin/biostool account change
   profile add -profile VM (-tag 태그 | -model "벤더/모델") -set "속성=값" [-set ...] [-force]
                                        프로파일에 태그·모델별 설정 행 추가 (verified=N, 충돌은 -force 없으면 중단) = bin/biostool profile add

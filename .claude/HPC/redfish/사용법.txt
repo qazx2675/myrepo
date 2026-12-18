@@ -31,7 +31,7 @@ cd .claude/HPC/redfish
 # user.txt 에 BMC 관리망 IP 를 한 줄에 하나씩 넣고 실행 (bios.conf·pass.enc·key.bin 은 bios.sh 와 같은 것을 사용)
 bash trs.sh
 
-# 같은 동작을 bios.sh 로 (bios.sh 하나로 모든 기능: account passwd trs trs-cisco dump export ucsm check allcheck encrypt update)
+# 같은 동작을 bios.sh 로 (bios.sh 하나로 모든 기능: account access passwd trs trs-cisco dump export ucsm check allcheck encrypt update)
 bash bios.sh trs
 
 # bios.sh 기능별 명령 목록 보기
@@ -622,6 +622,12 @@ bash encrypt.sh 2
 # 두 번째 계정까지 계획 확인 → 생성 (두 계정 모두 없는 곳에만 만든다. 결과 파일 맨 끝 열 account 에 계정 id)
 bash bios.sh account -dry-run
 bash bios.sh account
+
+# 계정 2개 접근 확인: 서버마다 user1(bios.conf user)·user2 로 실제 로그인 1회씩 시도 → 안 되는 서버 목록 → [y/N](기본 N)
+#   user2 없음 = 1순위 계정으로 생성, user2 있는데 로그인 실패 = 1순위 계정으로 비밀번호를 pass2.enc 값으로 재설정
+#   필요: bios.conf 의 user2= + pass2.enc (bash encrypt.sh 2). rf.conf 는 없어도 됨 (없으면 user1 이 안 되는 서버는 보고만)
+bash bios.sh access -dry-run
+bash bios.sh access
 
 # 대상이 Cisco UCSM(XML API) 일 때 (대상 목록은 UCSM 주소, rf.conf 의 cisco_user + rf.enc 의 cisco 비밀번호 사용)
 bash account_create.sh -ucsm -user ucsm.txt

@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# account_verify.sh — 공용 계정 2개(user1·user2) 접근 확인(biostool account verify) 실행 래퍼.
+#
+# 사용법:
+#   bash account_verify.sh                 # 두 계정으로 실제 로그인 확인 → 안 되는 서버 목록 → [y/N](기본 N) 생성·재설정
+#   bash account_verify.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
+#   bash account_verify.sh -no-prompt      # 묻지 않고 확인 결과만 출력
+#   bash account_verify.sh -user list.txt -j 50
+#
+# 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
+#          bin/biostool account verify 실행 (나머지 인자는 그대로 전달).
+# 호스트마다 1순위 계정(bios.conf user + pass.enc)과 두 번째 계정(user2 + pass2.enc)으로
+# 실제 로그인을 1번씩 시도합니다 (잠금 방지로 재시도 없음). 계정이 없는 곳은 만들고,
+# user2 가 있는데 로그인이 안 되는 곳은 1순위 계정으로 비밀번호를 pass2.enc 값으로 재설정합니다 (묻고 나서, 기본 N).
+# 1순위 계정이 안 되면 rf.conf 의 벤더 admin(2순위) 계정을 쓰며, rf.conf 가 없으면 그런 호스트는 보고만 합니다.
+# 재부팅·BIOS 변경은 하지 않습니다.
+set -euo pipefail
+cd "$(dirname "$0")"
+. ./lib.sh
+
+usage() {
+  cat <<'USAGE'
+사용법:
+  bash account_verify.sh [biostool account verify 옵션...]
+
+  -dry-run         전송 없이 만들·재설정할 계획만 출력
+  -no-prompt       묻지 않고 확인 결과만 출력
+  -stdin-ok        터미널이 아닌 입력의 y/n 도 읽음 (자동화용)
+  -j <N>           동시 처리 수 (기본 100, 최대 300)
+  -list-max <N>    상태별로 나열할 호스트 수 (기본 20)
+  -conf <파일>     설정 파일 (기본 bios.conf)
+  -user <파일>     대상 목록 (기본 user.txt)
+  -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
+  -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf, 없어도 됨)
+
+처음 한 번 준비할 것:
+  cp bios.conf.example bios.conf      # user= (1순위), user2= (두 번째 계정) 입력
+  cp user.txt.example  user.txt       # 대상 (hostname / hostname-m / IP) 한 줄씩
+  bash encrypt.sh                     # 1순위 계정 비밀번호 -> pass.enc + key.bin
+  bash encrypt.sh 2                   # 두 번째 계정 비밀번호 -> pass2.enc (같은 key.bin)
+  /etc/rf_tool/rf.conf                # (선택) 1순위 계정이 안 되는 호스트에 계정을 만들 벤더 admin 계정명
+  bash encrypt.sh rf [벤더]           # (선택) 그 admin 비밀번호 -> rf.enc
+USAGE
+}
+
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+select_bin || exit 2
+
+# 인자로 -conf/-user/-rf-conf 를 바꿨으면 그 값을, 아니면 기본값을 점검 대상으로 삼는다.
+opt_val() { # <옵션이름> <기본값>
+  local name="$1" def="$2" i n=${#args[@]}
+  for ((i = 0; i < n; i++)); do
+    case "${args[$i]}" in
+      "-$name" | "--$name")
+        if [ $((i + 1)) -lt "$n" ]; then
+          echo "${args[$((i + 1))]}"
+          return
+        fi
+        ;;
+      "-$name="* | "--$name="*)
+        echo "${args[$i]#*=}"
+        return
+        ;;
+    esac
+  done
+  echo "$def"
+}
+
+conf="$(opt_val conf bios.conf)"
+userfile="$(opt_val user user.txt)"
+passfile="$(conf_val "$conf" pass_file pass.enc)"
+pass2file="$(conf_val "$conf" pass2_file pass2.enc)"
+keyfile="$(conf_val "$conf" key_file key.bin)"
+user2="$(conf_val "$conf" user2 "")"
+rfconf="$(opt_val rf-conf "${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}")"
+
+missing=0
+if [ ! -f "$conf" ]; then
+  echo "[없음] $conf  -> cp bios.conf.example $conf  후 user= 과 user2= 입력" >&2
+  missing=1
+elif [ -z "$user2" ]; then
+  echo "[없음] $conf 의 user2=  -> 두 번째 계정 ID 를 user2= 에 적으십시오 (접근 확인은 두 계정이 모두 필요합니다)" >&2
+  missing=1
+fi
+if [ ! -f "$userfile" ]; then
+  echo "[없음] $userfile  -> cp user.txt.example $userfile  후 대상을 한 줄에 하나씩 입력" >&2
+  missing=1
+fi
+if [ ! -f "$passfile" ] || [ ! -f "$keyfile" ]; then
+  echo "[없음] $passfile / $keyfile  -> bash encrypt.sh  (1순위 계정의 비밀번호를 암호화해 생성)" >&2
+  missing=1
+fi
+if [ ! -f "$pass2file" ]; then
+  echo "[없음] $pass2file  -> bash encrypt.sh 2  (두 번째 계정 user2 의 비밀번호를 암호화해 생성)" >&2
+  missing=1
+fi
+if [ "$missing" = "1" ]; then
+  echo "위 파일을 만든 뒤 다시 실행하십시오." >&2
+  exit 1
+fi
+if [ ! -f "$rfconf" ]; then
+  echo "[경고] $rfconf 없음 — 1순위 계정이 거부되는 호스트는 계정을 자동으로 만들 수 없고 보고·관리자 직접 입력만 가능합니다." >&2
+fi
+
+echo "※ 이 도구는 참고용(보조 도구)입니다. 확인·생성·재설정한 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오."
+exec "$BIN" account verify ${args[@]+"${args[@]}"}

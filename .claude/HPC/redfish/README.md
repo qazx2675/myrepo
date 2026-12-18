@@ -179,6 +179,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 | 명령 | 하는 일 | 같은 동작 |
 |---|---|---|
 | `bash bios.sh account [-dry-run] [-ucsm]` | 1순위(+ `user2`) 계정 생성 (2.12절) | `bash account_create.sh` |
+| `bash bios.sh access [-dry-run] [-no-prompt]` | 공용 계정 2개(user1·user2) 접근 확인 → `[y/N]` 생성·재설정 (2.12절) | `bash account_verify.sh` |
 | `bash bios.sh passwd [-dry-run] [-ucsm]` | 1순위 계정 비밀번호 변경 (2.12절) | `bin/biostool account change` |
 | `bash bios.sh profile add -profile <이름> (-tag <태그> \| -model "벤더/모델") -set "속성=값"` | 프로파일에 태그·모델별 설정 행 추가 (3.4절) | `bin/biostool profile add` |
 | `bash bios.sh trs [-targets IP,...]` | BMC 접속 장애(403 등) 진단 (1.5절) | `bash trs.sh` |
@@ -912,6 +913,74 @@ bash bios.sh account               # 점검 → [Y/n] → 호스트마다 admin 
 - 권한 → BMC 역할: Operator 는 `Operator`(Cisco CIMC `user`), ReadOnly 는 `ReadOnly`(Cisco CIMC `read-only`). BMC 의 Roles 목록에서 맞는 이름을 먼저 고르고, HPE iLO4 처럼 RoleId 를 받지 않으면 Oem 권한(Operator = 로그인·원격 콘솔·가상 미디어·전원, ReadOnly = 로그인)으로 만듭니다. UCSM(`-ucsm`)은 `operations` / `read-only` / `admin`.
 - 확인 질문은 `계정을 만들까요? [biosadmin(Administrator) 3대, operator1(Operator) 5대] … [Y/n]` 처럼 계정별 대수를 보여 주고, 결과 요약에서 두 번째 계정은 `호스트(operator1)` 로 표시합니다.
 - 실제 장비에서 Operator/ReadOnly 역할 이름·권한 범위는 아직 확인하지 못했습니다. 처음에는 `-dry-run` 과 1대 시험으로 확인하십시오.
+
+#### 계정 2개 접근 확인 (verify) — `account_verify.sh` / `bash bios.sh access`
+
+대상 서버마다 `bios.conf` 의 **1순위 계정(user1)** 과 **두 번째 계정(user2)** 으로 실제 로그인되는지 확인하고, 접근이 안 되는 서버만 목록으로 보여 준 뒤 `[y/N]` 으로 묻습니다. 확인은 읽기 전용이고 계정마다 호스트당 로그인 **1회**입니다(재시도 없음 — 계정 잠금 방지). 재부팅·BIOS 변경은 하지 않습니다.
+
+```bash
+bash bios.sh access -dry-run       # 확인 + 만들·재설정할 계획만 출력 (BMC 에 쓰지 않음)
+bash bios.sh access                # 확인 → 목록 → [y/N] 생성 → [y/N] user2 비밀번호 재설정
+bash bios.sh access -no-prompt     # 묻지 않고 확인 결과만 (결과 파일 account_verify.tsv)
+```
+
+- **준비**: `bios.conf` 에 `user2=` 가 있어야 하고 `pass2.enc`(`bash encrypt.sh 2`)가 있어야 합니다. 없으면 래퍼가 어느 파일이 없는지 알려 주고 끝납니다. `rf.conf`(2순위 admin 계정)는 없어도 되며, 없으면 1순위 계정이 안 되는 서버는 보고만 하고 관리자 ID/비밀번호 직접 입력(최대 3회)만 가능합니다.
+- **user1 이 안 될 때**: 기존 계정 생성과 같은 방식입니다 — `rf.conf` 의 벤더 admin 으로 user1·user2 를 만들고, `rf.conf` 도 거부되면(AUTH_FAIL) 관리자 ID/비밀번호를 직접 입력해 만듭니다.
+- **user2 가 없을 때**: 1순위 계정 세션으로 user2 만 만듭니다(`CREATED`).
+- **user2 가 있는데 로그인이 안 될 때**: 먼저 목록과 결과 파일로 보고한 뒤 "1순위 계정으로 user2 의 비밀번호를 `pass2.enc` 값으로 재설정할까요? `[y/N]`" 를 묻습니다. `y` 면 비밀번호만 바꾸고(`PASS_RESET`) 바로 user2 로 로그인해 확인합니다. 비활성·잠긴 계정은 비밀번호를 바꿔도 로그인이 안 되므로 `RESET_FAIL` 로 표시하니 BMC 에서 직접 확인하십시오(계정을 켜거나 잠금을 푸는 일은 하지 않습니다).
+- **통신 오류**(타임아웃·TLS 등)는 로그인 실패가 아니라 `LOGIN_UNKNOWN`(미확인)으로 세고 재설정 대상에서 뺍니다.
+- **묻는 방식**: 대상 목록을 보여 주고 한 번에 묻습니다. **기본은 N** 이라 빈 입력·`n`·터미널이 아닌 입력(`-stdin-ok` 없이)은 아무것도 바꾸지 않습니다. (점검 끝의 기존 계정 생성 질문 `[Y/n]` 은 그대로 기본 Y 입니다.)
+- Cisco XML 대상(UCSM·CIMC XML)은 확인 대상에서 뺍니다. `-ucsm` 과 함께 쓸 수 없습니다.
+- `bash bios.sh` 점검 끝에도 같은 user2 로그인 확인이 붙습니다. `bios.conf` 에 user2 가 있을 때만 하고, 로그인이 안 되는 호스트에 같은 `[y/N]` 재설정 질문을 합니다.
+- 결과 파일(권한 0600): `results/<일시>/account_verify.tsv`(열: host ip vendor model user1 user2 detail), `results/<일시>/account_result.tsv`(생성·재설정 결과, 비밀번호 없음). 확인 상태는 `OK`·`MISSING`·`FAIL`·`AUTH_FAIL`, 작업 결과는 `CREATED`·`PASS_RESET`·`RESET_FAIL` 입니다(`-dry-run` 은 `WOULD_CREATE`·`WOULD_RESET`).
+
+실제 실행 화면입니다(랩의 mock BMC 4대, `rf.conf` 없음. 19401 은 user1·user2 모두 정상, 19402 는 user2 없음, 19403 은 user2 비밀번호가 `pass2.enc` 와 다름, 19404 는 user1 비밀번호가 다른 서버). 질문에는 `y`, 관리자 ID 는 빈 입력(건너뜀), `y` 순서로 답했습니다. 계정 이름·비밀번호는 mock 전용 시험값입니다.
+
+```text
+$ bash bios.sh access
+설정: bios.conf (id=demoadmin(Administrator), demo2(Operator), 동시 10, dry-run=false)
+대상: 4개, 결과 폴더: results/20261218_011638
+
+[1/3] 접근 확인 중 (읽기 전용, 계정마다 호스트당 로그인 1회 — 1순위 계정이 안 되면 2순위 계정 1회)
+
+접근 확인 결과 (4대)
+  user1(demoadmin) 접속 OK 3 / 2순위로만 0 / 인증 실패 1 / 그 밖 0
+  user2(demo2) 로그인 OK 1 / 실패 1 / 없음 1 / 미확인 1
+
+※ 접근이 안 되는 호스트 3대
+  127.0.0.1:19402              127.0.0.1       user1=OK user2=MISSING
+  127.0.0.1:19403              127.0.0.1       user1=OK user2=FAIL
+  127.0.0.1:19404              127.0.0.1       user1=AUTH_FAIL user2=AUTH_FAIL  세션 생성 요청이 실패했습니다 (HTTP 401) 세션 생성 요청이 실패했습니다 (HTTP 401)
+
+확인 결과 파일: results/20261218_011638/account_verify.tsv
+
+[2/3] 없는 계정 생성
+
+만들 계정: demo2(Operator) 1대
+  127.0.0.1:19402(demo2)       hpe          ProLiant DL360 Gen11 권한 Operator
+
+계정을 만들까요? [demo2(Operator) 1대] 재부팅·BIOS 변경은 없습니다. [y/N]: 
+위 1대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.
+틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.
+관리자 ID (빈 입력: 건너뜀): 관리자 계정 직접 입력을 건너뜁니다.
+
+[3/3] demo2 비밀번호 재설정
+
+demo2 로그인이 거부되는 호스트 1대:
+  127.0.0.1:19403              127.0.0.1       
+
+1순위 계정으로 로그인해 demo2 의 비밀번호를 pass2.enc 값으로 재설정할까요? [1대] 재부팅·BIOS 변경은 없습니다. [y/N]: 
+[CREATED] 1대
+  127.0.0.1:19402(demo2/Operator)
+[PASS_RESET] 1대
+  127.0.0.1:19403(demo2/Operator)
+
+계정 작업 결과 파일: results/20261218_011638/account_result.tsv
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+```
+
+같은 명령을 다시 실행하면 user2 는 `로그인 OK 3`, 실패·없음 0 이 되고 19404(user1 자체가 안 되는 서버)만 남습니다.
 
 #### 만들기 (create)
 

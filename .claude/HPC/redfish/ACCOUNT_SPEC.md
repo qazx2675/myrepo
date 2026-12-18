@@ -68,3 +68,31 @@ README 순서(빌드/설치 → 사용 → 옵션 → 문서), Disclaimer("설�
 - 답은 설정 값과 같은 칸(`acctHost.Role`)에 들어가 같은 생성 경로(RoleId 후보, Dell 슬롯, HPE Oem, Cisco)를 지납니다. 직접 입력은 설정과 같은 검증(`Administrator` / `Operator` / `ReadOnly`, RoleId 별칭 허용)을 하고 그 밖의 값은 거절합니다. 계정 쓰기 관문이 그 밖의 권한을 보내지 않기 때문입니다.
 - 질문으로 고른 권한은 이미 있는 user2 의 권한을 바꾸지 않습니다.
 - 터미널이 아니거나 `-no-prompt` 면 묻지 못하므로 아무것도 만들지 않고 `user2_role_<벤더>` / `user2_role` 을 적으라는 오류로 끝납니다(종료 코드 1).
+
+## 8. 계정 2개 접근 확인 (2026-12-18)
+
+대상 서버마다 `bios.conf` 의 1순위 계정(user1)과 두 번째 계정(user2)으로 실제 로그인되는지 확인하고, 안 되는 서버를 목록으로 보여 준 뒤 `[y/N]` 으로 만들거나(없음) 비밀번호를 재설정(있지만 로그인 실패)합니다. 구현은 `cmd/biostool/account_verify.go`(`probeVerify`·`resetUser2Pass`·`runAccountVerify`), 래퍼 `account_verify.sh`(`bash bios.sh access`), 점검 끝 단계는 `account_check.go` 입니다. 설계 문서: `docs/superpowers/plans/2026-12-18-account-verify.md`.
+
+### 인터뷰 결정 (2026-12-18)
+
+| 항목 | 결정 |
+|---|---|
+| 실행 형태 | 새 명령 `bash bios.sh access` (= `bin/biostool account verify`) **와** 점검 끝(`bios check`) 둘 다 |
+| user1 로그인 실패 | 기존 방식 재사용: rf.conf 2순위로 user1·user2 생성, rf.conf 도 거부(AUTH_FAIL)면 관리자 ID/비밀번호 직접 입력(최대 3회, `manualCreate`) |
+| user2 있음 + 로그인 실패 | 먼저 보고(목록·결과 파일), 그다음 "1순위 계정으로 user2 비밀번호를 pass2.enc 값으로 재설정할까요?" `[y/N]` |
+| user2 없음 | 기존 생성 경로(1순위 세션으로 user2 만 생성) |
+| y/n 방식 | 대상 목록을 보여 주고 한 번에, **기본 N** (빈 입력·n·비터미널 = 아무것도 안 함) |
+
+### 이전 결정과 달라지는 점
+
+- 2026-10-20 에는 "user2 는 로그인 시도 안 함(존재만 목록으로 확인)" 이었으나, 이번 요청으로 **user2 로그인을 호스트당 1회** 시도합니다 (`verifyLogin`, 재시도 0).
+- 점검 끝의 기존 생성 질문(`[Y/n]`)은 그대로 두고, 새로 붙는 재설정 질문만 `[y/N]` 입니다.
+
+### 지킬 것
+
+- 로그인 시도는 user1·user2 각 호스트당 1회, 재설정 뒤 검증 1회. 실패해도 다시 시도하지 않습니다 (계정 잠금).
+- 통신 오류(타임아웃·TLS)는 `LOGIN_UNKNOWN` 으로 세고 재설정 대상에서 뺍니다. 로그인 실패(`LOGIN_FAIL`)만 재설정 대상입니다.
+- user1 이 2순위로만 붙은 호스트는 user2 로그인은 시도·보고하되 재설정하지 않습니다 (재설정은 1순위 세션이 필요) — 1순위 계정을 만든 뒤 다시 실행하도록 안내합니다.
+- 쓰기 허용목록(`checkAccountPatchBody`)은 바꾸지 않습니다: 재설정은 허용된 `{"Password": ...}` 만 보냅니다. `Enabled` 변경·잠금 해제는 하지 않습니다. 비활성·잠긴 user2 는 `RESET_FAIL`("비활성·잠금일 수 있음, BMC 에서 확인") 이고 롤백하지 않습니다 (옛 비밀번호는 원래 안 되던 값). 이름이 대소문자만 다른 계정은 재설정하지 않습니다.
+- `bios.conf` 에 user2 가 없으면 `account verify` 는 오류(종료 1)와 `user2=`·`bash encrypt.sh 2` 안내로 끝나고, 점검 끝 단계는 아무것도 하지 않습니다. `rf.conf` 는 없어도 됩니다.
+- 비밀번호(pass.enc·pass2.enc·직접 입력)는 화면·로그·결과 파일·에러 메시지·argv 에 남기지 않습니다. 결과 파일은 0600 입니다. Cisco XML 대상은 제외합니다.
