@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // user2 로그인 확인·재설정 결과 상태 (대문자 문자열은 여기 상수만 쓴다).
@@ -34,6 +35,9 @@ func (e *acctEnv) probeVerify(t Target) []*acctHost {
 	h := hs[1]
 	if h.spec == nil || (h.Status != acctPresent && h.Status != acctNeedRoleUpdate) {
 		return hs
+	}
+	if h.disabled {
+		return hs // 비활성 계정은 로그인해 봐야 거부되고 인증 실패 기록만 늘어난다 (잠금 방지)
 	}
 	err := e.verifyLogin(t, h.spec.User, h.spec.Pass)
 	switch {
@@ -265,6 +269,10 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			}
 		})
 
+	if af.stateDir != "" {
+		syncVerifyOK(af.stateDir, targets, groups, w)
+	}
+
 	// 2. 요약·목록·결과 파일
 	var c1 struct{ ok, fb, auth, other int }
 	var c2 struct{ ok, fail, missing, unknown int }
@@ -462,4 +470,60 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		err = werr
 	}
 	return err
+}
+
+// syncVerifyOK 는 verify -from 으로 다시 확인해 정상(OK)인 호스트를 상태 파일에 반영합니다:
+// 확인 날짜 오늘·결과 OK·실패 횟수 0·제안 중지 해제, todo·보류 파일에서 뺌. 정상이 아닌 결과는 건드리지 않습니다
+// (cron 만 이상 상태를 기록). 수동 조치 안내의 "조치 후 확인: bash bios.sh access -from mgmt_account_todo.txt" 가
+// 실제로 제안 중지를 풀어야 cron 의 다음 확인(최대 30일 뒤)까지 기다리지 않습니다. cron 이 실행 중이면 건너뜁니다.
+func syncVerifyOK(dir string, targets []Target, groups [][]*acctHost, w io.Writer) {
+	release, ok, err := acctCronLock(dir)
+	if err != nil || !ok {
+		fmt.Fprintf(w, "※ cron 점검이 실행 중이거나 잠금을 잡지 못해 상태 파일은 갱신하지 않습니다.\n")
+		return
+	}
+	defer release()
+	statePath := acctStatePath(dir)
+	m, err := loadAcctState(statePath)
+	if err != nil {
+		fmt.Fprintf(w, "※ 상태 파일 %s 을(를) 읽지 못해 갱신하지 않습니다: %v\n", statePath, err)
+		return
+	}
+	now := time.Now()
+	okKeys := map[string]bool{}
+	unmuted := 0
+	for i, g := range groups {
+		if i >= len(targets) || classifyVerify(g) != acctResOK {
+			continue
+		}
+		k := normalizeAcctKey(targets[i].Input)
+		st := m[k]
+		if st == nil {
+			continue
+		}
+		if st.Muted {
+			unmuted++
+		}
+		recordAcctResult(m, k, acctResOK, now)
+		setAcctInfo(m, k, targets[i].IP, "")
+		okKeys[k] = true
+	}
+	if len(okKeys) == 0 {
+		return
+	}
+	listed := todoListedKeys(dir)
+	var errs []string
+	if err := saveAcctState(statePath, m); err != nil {
+		errs = append(errs, "상태 저장: "+err.Error())
+	}
+	if _, err := writeAcctTodo(dir, m, listed); err != nil {
+		errs = append(errs, "todo 저장: "+err.Error())
+	}
+	if err := dropHoldKeys(dir, okKeys); err != nil {
+		errs = append(errs, "보류 파일 저장: "+err.Error())
+	}
+	fmt.Fprintf(w, "상태 파일 갱신: 정상 확인 %d대 (제안 중지 해제 %d대) — %s 에서 뺌\n", len(okKeys), unmuted, acctTodoName)
+	for _, e := range errs {
+		fmt.Fprintf(w, "※ %s\n", e)
+	}
 }

@@ -266,6 +266,12 @@ func classifyFix(g []*acctHost) (cs int, caseText, action string, manual bool) {
 		return fixCaseUnknown, acctResUnknown, "-", false
 	}
 	h := g[0]
+	if h.Status == acctNeedCreate && h.u1Listed && h.disabled {
+		return fixCaseUnknown, "user1 비활성 (수동)", "- (BMC 에서 활성화)", false
+	}
+	if len(g) > 1 && g[1] != nil && g[1].disabled && (g[1].Status == acctPresent || g[1].Status == acctNeedRoleUpdate) {
+		return fixCaseUnknown, "user2 비활성 (수동)", "- (BMC 에서 활성화)", false
+	}
 	switch {
 	case h.Status == StatusAuthFail:
 		return fixCaseNoU1, "user1 인증실패", "user1+user2 생성 (관리자 직접 입력)", true
@@ -403,18 +409,25 @@ func fixMuteStep(pr acctPrompter, env *acctEnv, af *accountFlags, dir string, ro
 		u2, role = specs[1].User, specs[1].Role
 	}
 	fmt.Fprintf(w, "\n== 수동 조치 방법 ==\n")
+	muted := map[string]bool{}
 	for _, r := range cand {
 		fmt.Fprint(w, fixManualText(r, u1, u2, role))
 		m[r.Key].Muted = true
+		muted[r.Key] = true
 	}
 	var errs []string
 	if err := saveAcctState(statePath, m); err != nil {
 		errs = append(errs, "상태 저장: "+err.Error())
 	}
-	if _, err := writeAcctTodo(dir, m); err != nil {
+	// 제안 중지한 호스트는 보류 파일에서도 뺀다: 남겨 두면 래퍼가 "보류 N대 — 다시 제안합니다" 라고 안내하는데
+	// 실제로는 제안 중지로 빠져 "조치 대상 0대" 가 되어 안내가 서로 어긋난다.
+	if err := dropHoldKeys(dir, muted); err != nil {
+		errs = append(errs, "보류 파일 저장: "+err.Error())
+	}
+	if _, err := writeAcctTodo(dir, m, todoListedKeys(dir)); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
 	}
-	fmt.Fprintf(w, "\n위 %d대는 %s 에 #muted 로 남기고 다음 조치 제안에서 뺍니다. 다음 cron 점검에서 정상이면 자동으로 다시 제안 대상이 됩니다.\n", len(cand), acctTodoName)
+	fmt.Fprintf(w, "\n위 %d대는 %s 에 #muted 로 남기고 다음 조치 제안에서 뺍니다. 다음 cron 점검에서 정상이거나, 수동 조치 뒤 bash bios.sh access -from %s 로 정상이 확인되면 자동으로 해제됩니다.\n", len(cand), acctTodoName, acctTodoName)
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
 	}
@@ -748,7 +761,7 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 	if err := saveAcctState(statePath, m); err != nil {
 		errs = append(errs, "상태 저장: "+err.Error())
 	}
-	if _, err := writeAcctTodo(dir, m); err != nil {
+	if _, err := writeAcctTodo(dir, m, todoListedKeys(dir)); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
 	}
 	if err := writeFixHold(dir, all, plans); err != nil {
@@ -1078,6 +1091,37 @@ func writeFixHold(dir string, all []fixEntry, plans []*fixPlan) error {
 	b.WriteString("# host\tip\t상태\tdetail\n")
 	for _, l := range keep {
 		b.WriteString(acctClean(l.input) + "\t" + acctDash(l.ip) + "\t" + acctDash(l.st) + "\t" + acctDash(sanitizeDetail(l.det)) + "\n")
+	}
+	return writeFileAtomic(p, []byte(b.String()), 0o600)
+}
+
+// dropHoldKeys 는 보류 파일에서 keys 에 든 호스트 줄을 뺍니다 (남은 호스트가 없으면 파일을 지움). 주석 줄은 그대로 둡니다.
+func dropHoldKeys(dir string, keys map[string]bool) error {
+	p := filepath.Join(dir, acctHoldName)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var b strings.Builder
+	left := 0
+	for _, raw := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line != "" && !strings.HasPrefix(line, "#") {
+			if f := strings.Fields(line); len(f) > 0 && keys[normalizeAcctKey(f[0])] {
+				continue
+			}
+			left++
+		}
+		b.WriteString(raw + "\n")
+	}
+	if left == 0 {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
 	return writeFileAtomic(p, []byte(b.String()), 0o600)
 }

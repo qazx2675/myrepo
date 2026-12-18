@@ -4,6 +4,17 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 수정 (계정 cron 점검·조치 — 클라우드 mock 시험에서 찾은 문제) - 2026-12-19
+
+- **새 호스트로 인증 차단이 걸려 밤마다 멈추던 문제**(`account_cron.go`): 예정 호스트 앞쪽 N대(보통 새로 추가한 랙)가 1순위·rf.conf 계정이 모두 안 되면 웜업 차단이 걸리고, 그 결과를 기록하지 않아 다음 밤에도 같은 호스트로 다시 걸려 매일 0대 처리였습니다. 이제 이전에 정상이던 호스트(카나리, 기록하지 않음)로 먼저 비밀번호를 확인하고, 카나리가 접속되면 차단하지 않습니다. 첫 실행에서 차단되면 걸린 호스트 이름을 로그에 남깁니다.
+- **`user.txt` 에서 뺀 호스트가 todo·조치에 계속 나오던 문제**: cron 은 지금 `user.txt` 호스트만 todo 에 쓰고, fix·verify -from 은 지금 todo·보류 파일에 있던 호스트만 다시 씁니다(상태 파일 행은 남김, D10).
+- **제안 중지(#muted) 호스트를 확인할 수 없던 문제**: 수동 조치 안내의 `bash bios.sh access -from mgmt_account_todo.txt` 가 `#muted` 줄을 건너뛰어 "대상이 없습니다" 로 끝났습니다. 이제 `#muted` 줄도 읽고, `verify -from` 에서 정상으로 확인된 호스트는 상태 파일에 반영(제안 중지 해제·todo·보류에서 뺌)합니다.
+- **제안 중지 뒤 보류 안내가 어긋나던 문제**: 제안 중지한 호스트를 보류 파일에서도 뺍니다(래퍼 "보류 N대 다시 제안" 뒤 "조치 대상 0대" 가 나오던 것).
+- **비활성 계정을 비밀번호 다름으로 보던 문제**: 계정 목록에 `Enabled=false` 로 있는 user1·user2 는 `계정 비활성` 사유로 기록하고, fix 는 비밀번호를 바꾸지 않고 수동 조치로 남깁니다(user2 는 로그인 시도도 하지 않음). `Enabled` 필드가 없는 BMC 는 예전과 같습니다.
+- **cron 이 rf.conf 없이 돌 때 알 수 없던 문제**: 로그에 `경고: rf.conf(2순위 계정)를 읽지 못함` 을 남기고, `-cron-line` 은 `-rf-conf`·`RF_TOOL_CONF` 로 바꾼 경로를 crontab 줄에 `RF_TOOL_CONF=` 로 넣습니다.
+- **짧은 실행의 CPU % 가 튀던 문제**(예: 0초 실행 148.9%): 1초 미만 구간은 퍼센트를 계산하지 않습니다.
+- 시험: `account_cloudfix_test.go`. 바이너리는 다시 빌드하지 않았습니다.
+
 ### 추가 (공용 계정 2개 접근 확인 `bash bios.sh access` · 점검 끝 user2 로그인 확인) - 2026-12-18
 
 설계·결정은 [docs/superpowers/plans/2026-12-18-account-verify.md](docs/superpowers/plans/2026-12-18-account-verify.md)(인터뷰 결정 포함), 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 8절.

@@ -414,7 +414,12 @@ func TestCronLogFormatAndLoad(t *testing.T) {
 	}
 	logp := filepath.Join(dir, acctLogName)
 	log := readFileT(t, logp)
-	lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
+	var lines []string
+	for _, l := range strings.Split(strings.TrimRight(log, "\n"), "\n") {
+		if !strings.HasPrefix(l, "    경고: rf.conf") { // 시험 rc 에는 rf.conf 가 없음 (TestCronNoFallbackWarnAndCronLineEnv)
+			lines = append(lines, l)
+		}
+	}
 	if !regexp.MustCompile(`^=== 2026-12-19 00:00:01 ~ \d\d:\d\d:\d\d  예정 7 / 완료 7 / 정상 외 6 / 미완료 0$`).MatchString(lines[0]) {
 		t.Errorf("요약줄 %q", lines[0])
 	}
@@ -492,7 +497,7 @@ func TestCronLineOutput(t *testing.T) {
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
-	if got := cronLineText("/opt/my tool"); got != "0 0 * * * cd '/opt/my tool' && bash account_verify.sh -cron >/dev/null 2>&1" {
+	if got := cronLineText("/opt/my tool", ""); got != "0 0 * * * cd '/opt/my tool' && bash account_verify.sh -cron >/dev/null 2>&1" {
 		t.Errorf("공백 경로 %q", got)
 	}
 	if err := cmdAccount([]string{"create", "-cron"}); err == nil {
@@ -527,7 +532,7 @@ func TestVerifyFromTodo(t *testing.T) {
 		}
 	}
 
-	// 2) 손으로 고친 todo (주석·빈 줄·#muted·중복) 를 account verify -from 으로: user.txt 없이 그 대상만
+	// 2) 손으로 고친 todo (주석·빈 줄·#muted 줄도 읽음·중복) 를 account verify -from 으로: user.txt 없이 그 대상만
 	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed(user2Pass, true)})
 	env := newRTEnv(t, 0, "")
 	p2 := filepath.Join(env.dir, "pass2.enc")
@@ -541,8 +546,7 @@ func TestVerifyFromTodo(t *testing.T) {
 	from := env.writeFile("todo.txt",
 		"# 조치 필요 (bash bios.sh fix)",
 		"",
-		"#muted\t10.9.9.9:1\t-\tuser2없음\t-",
-		host+"\t127.0.0.1\tuser2없음\t-",
+		"#muted\t"+host+"\t127.0.0.1\tuser2없음\t-", // 제안 중지 줄도 대상 (수동 조치 뒤 확인용)
 		strings.ToUpper(host)+"\t127.0.0.1\tuser2없음\t-",
 	)
 	out, err := rtCapture(t, func() error {

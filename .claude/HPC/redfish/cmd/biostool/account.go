@@ -90,6 +90,9 @@ type acctHost struct {
 	// u1Listed 는 1순위 칸에서 2순위로만 접속했을 때 그 세션의 계정 목록에 1순위 계정 이름이 있었다는 표시입니다
 	// (있는데 거부됨 = 비밀번호 다름. cron 분류 classifyVerify 가 user1없음과 로그인실패를 가르는 데 씀).
 	u1Listed bool
+	// disabled 는 계정 목록에 이름이 있지만 Enabled=false 인 계정이라는 표시입니다 (user1 칸: u1Listed 와 함께, user2 칸: PRESENT 와 함께).
+	// 비밀번호를 바꿔도 로그인되지 않으므로 cron·fix 는 비밀번호 재설정 대상으로 보지 않고 수동 조치로 남깁니다.
+	disabled bool
 }
 
 func newAcctHost(t Target, op string) *acctHost { return &acctHost{Target: t, Op: op, Rollback: "-"} }
@@ -238,6 +241,7 @@ type acctMember struct {
 	Enabled  bool
 	RoleID   string
 	Unknown  bool // 멤버를 읽지 못함 (빈 슬롯으로 취급하지 않음)
+	Disabled bool // BMC 가 Enabled=false 라고 명시함 (Enabled 필드가 없으면 false)
 }
 
 // isEmptySlot 은 쓸 수 있는 빈 슬롯인지 봅니다: 이름이 비어 있고 비활성이며 숫자 Id 이고
@@ -303,6 +307,7 @@ func listAccounts(c *Client, coll string) ([]acctMember, error) {
 		}
 		am.UserName, am.RoleID = m.UserName, m.RoleID
 		am.Enabled = m.Enabled != nil && *m.Enabled
+		am.Disabled = m.Enabled != nil && !*m.Enabled // Enabled 가 없는 BMC 는 비활성으로 보지 않음
 		out = append(out, am)
 	}
 	return out, nil
@@ -475,8 +480,11 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	}
 	if len(hs) > 1 {
 		members, lerr := listAccounts(c, accountsCollection(c))
-		if lerr == nil && li.Source != credPrimary && findAccount(members, h.User) != nil {
-			h.u1Listed = true
+		if lerr == nil && li.Source != credPrimary {
+			if m := findAccount(members, h.User); m != nil {
+				h.u1Listed = true
+				h.disabled = m.Disabled
+			}
 		}
 		for _, x := range hs[1:] {
 			x.Source, x.Vendor, x.Model = li.Source, h.Vendor, h.Model
@@ -486,6 +494,7 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 			case findAccount(members, x.User) != nil:
 				x.Status = acctPresent
 				x.curRole = findAccount(members, x.User).RoleID
+				x.disabled = findAccount(members, x.User).Disabled
 				if user2RoleDiffers(findAccountExact(members, x.User), x.acctRole()) {
 					x.Status = acctNeedRoleUpdate
 				}
@@ -1329,6 +1338,9 @@ type accountFlags struct {
 	// yes 는 fix 의 -y: 묻지 않고 모두 예 (user1 비밀번호 재설정 포함). color 는 fix 결과표 색.
 	yes   bool
 	color bool
+
+	// stateDir 가 있으면(verify -from) 정상으로 확인된 호스트를 상태 파일·todo·보류 파일에 반영합니다 (제안 중지 해제 포함).
+	stateDir string
 }
 
 func cmdAccount(args []string) error {
@@ -1374,7 +1386,8 @@ func cmdAccount(args []string) error {
 		return cmdAccountFix(co, af)
 	}
 	if *cronLine {
-		fmt.Println(cronLineText(toolDir(co.conf)))
+		rfp, _ := rfConfPath(co.rfConf)
+		fmt.Println(cronLineText(toolDir(co.conf), rfp))
 		return nil
 	}
 	if *cronMode {
@@ -1390,6 +1403,9 @@ func cmdAccount(args []string) error {
 			return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오")
 		}
 		af.defaultNo = true
+		if *from != "" && !co.dryRun {
+			af.stateDir = toolDir(co.conf)
+		}
 	}
 	if op == "create" && (rc.Fallback == nil || len(rc.Fallback.vendors()) == 0) {
 		return errors.New("rf.conf 에 벤더 admin 계정이 없습니다. 계정 생성은 2순위(admin) 계정이 필요합니다 — /etc/rf_tool/rf.conf 를 확인하십시오 (-rf-conf)")
@@ -1477,7 +1493,7 @@ func cmdAccountCron(co *commonOpts, window, from string) error {
 	if err != nil {
 		return fail(err)
 	}
-	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30})
+	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != ""})
 	if sum.End.IsZero() && err != nil {
 		return fail(err)
 	}

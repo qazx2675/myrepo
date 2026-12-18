@@ -81,6 +81,7 @@ type cronOpts struct {
 	MinJ, MaxJ int                      // 5, 30
 	Probe      func(Target) []*acctHost // 기본 env.probeVerify
 	FlushEvery int                      // 상태 저장 간격(대), 기본 100
+	FromList   bool                     // -from 으로 대상을 받음 (todo 를 user.txt 기준으로 거르지 않음)
 	CycleDays  int                      // 확인 주기(일), 기본 30
 
 	cancel <-chan struct{} // 시험용 취소 (nil 이면 SIGINT/SIGTERM 을 받음)
@@ -96,6 +97,41 @@ type cronSummary struct {
 	JMin, JMax                      int       // 실제로 쓴 동시 수 범위 (병렬 단계 기준)
 	Deadline                        time.Time // 새 시작 마감
 	Stop                            string    // "" | 마감 | 신호 | 인증차단
+	Canary                          int       // 인증 확인에 쓴 이전 정상 호스트 수 (기록하지 않음)
+	CanaryTrip                      bool      // 이전 정상 호스트(카나리)가 모두 1순위 인증 실패해 멈춤
+	TripHosts                       []string  // 웜업 차단에 걸린 호스트 (로그 안내용)
+	NoFallback                      bool      // rf.conf(2순위 계정)를 읽지 못함 — user1없음과 비밀번호 다름을 가르지 못함
+}
+
+// cronCanaries 는 인증 확인용 호스트를 고릅니다: 지금 대상(ts) 중 오늘 예정이 아니고 상태 파일의 마지막 결과가 OK 인 호스트,
+// 최근 확인 순으로 최대 n 대.
+func cronCanaries(ts []Target, m map[string]*acctState, due []Target, n int) []Target {
+	isDue := map[string]bool{}
+	for _, t := range due {
+		isDue[normalizeAcctKey(t.Input)] = true
+	}
+	type c struct {
+		t       Target
+		checked string
+	}
+	var cs []c
+	seen := map[string]bool{}
+	for _, t := range ts {
+		k := normalizeAcctKey(t.Input)
+		if k == "" || seen[k] || isDue[k] || t.Err != "" {
+			continue
+		}
+		seen[k] = true
+		if st := m[k]; st != nil && st.Result == acctResOK && st.Checked != "" {
+			cs = append(cs, c{t, st.Checked})
+		}
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].checked > cs[j].checked })
+	var out []Target
+	for i := 0; i < len(cs) && i < n; i++ {
+		out = append(out, cs[i].t)
+	}
+	return out
 }
 
 // classifyVerify 는 probeVerify 결과(호스트 1대의 [user1 칸, user2 칸])를 cron 상태 1개로 줄입니다.
@@ -132,6 +168,9 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 	case StatusAuthFail:
 		return acctResLogin, u1 + " 로그인 거부 (2순위 계정도 안 됨/없음): " + h.Detail
 	case acctNeedCreate:
+		if h.u1Listed && h.disabled {
+			return acctResLogin, u1 + " " + acctDisabledText
+		}
 		if h.u1Listed {
 			return acctResLogin, u1 + " 계정은 있으나 비밀번호 다름 — 2순위로만 접속"
 		}
@@ -150,6 +189,8 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 	u := g[1]
 	u2 := "user2(" + sanitizeDetail(u.User) + ")"
 	switch {
+	case u.disabled && (u.Status == acctPresent || u.Status == acctNeedRoleUpdate):
+		return acctResLogin, u2 + " " + acctDisabledText
 	case u.Login == acctLoginFail:
 		return acctResLogin, u2 + " 로그인 거부 (비밀번호 다름·잠금 등)"
 	case u.Login == acctLoginUnknown:
@@ -167,6 +208,9 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 	}
 	return acctResUnknown, strings.TrimSpace(u2 + " " + u.Status + " " + u.Detail)
 }
+
+// acctDisabledText 는 계정 목록에 있으나 Enabled=false 인 계정의 사유입니다 (fix 는 이 계정의 비밀번호를 바꾸지 않음).
+const acctDisabledText = "계정 비활성(Enabled=false) — 비밀번호 재설정으로는 해결 안 됨, BMC 에서 활성화 필요"
 
 // acctTodoResult 는 todo(조치 필요)에 넣는 상태입니다 (통신불가·확인불가는 log 에만).
 func acctTodoResult(r string) bool {
@@ -251,15 +295,17 @@ func (m *loadMeter) maybe(t time.Time) {
 
 func (m *loadMeter) sample(t time.Time) {
 	c, r := m.sampleFn()
-	if dt := t.Sub(m.last).Seconds(); dt > 0 {
+	// CPU 시간은 클록 틱(보통 10ms) 단위라 1초보다 짧은 구간으로 나누면 수십~수백 % 로 튄다 (0초 실행 → 148.9% 같은 값).
+	// 1초 미만 구간은 퍼센트를 계산하지 않고 다음 샘플로 넘긴다 (last 를 옮기지 않음).
+	if dt := t.Sub(m.last).Seconds(); dt >= 1 {
 		if pct := (c - m.lastCPU) / dt * 100; pct > m.cpuPeak {
 			m.cpuPeak = pct
 		}
+		m.last, m.lastCPU = t, c
 	}
-	if dt := t.Sub(m.t0).Seconds(); dt > 0 {
+	if dt := t.Sub(m.t0).Seconds(); dt >= 1 {
 		m.cpuAvg = (c - m.cpu0) / dt * 100
 	}
-	m.last, m.lastCPU = t, c
 	m.addMem(r)
 }
 
@@ -459,14 +505,55 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 		if rc.Conf != nil {
 			authStop = rc.Conf.AuthFailStop
 		}
+		sum.NoFallback = rc.Fallback == nil || len(rc.Fallback.vendors()) == 0
 	}
 	due := dueTargets(ts, x.m, start, o.CycleDays)
 	sum.Due = len(due)
 	meter := newLoadMeter(o.Now)
 
 	next := 0
-	// 웜업: 처음 authStop 대(접속한 호스트 기준)를 한 대씩. 모두 AUTH_FAIL 이면 멈춘다.
+	// 카나리: 상태 파일에서 마지막 결과가 OK(1순위 계정으로 되던) 호스트를 authStop 대까지 골라 먼저 확인합니다 (기록하지 않음).
+	// 평소 예정 호스트는 새로 추가한 호스트·통신불가·한 달 지난 호스트라, 새 랙처럼 계정이 아직 없는 호스트가 앞에 오면
+	// 웜업이 그 호스트들로만 차단되어 밤마다 0대 처리로 멈춥니다. 공통 비밀번호가 틀렸는지는 "되던 호스트" 로 판단해야 합니다.
+	//   - 카나리 중 1순위 계정으로 접속되는 호스트가 있으면 비밀번호는 맞음 → 예정 호스트 웜업 차단을 하지 않습니다.
+	//   - 카나리가 모두 1순위 인증 실패면 공통 비밀번호 오류로 보고 멈춥니다 (예정 호스트는 건드리지 않음).
+	//   - 카나리가 없거나(첫 실행) 통신불가뿐이면 예전처럼 예정 호스트로 웜업합니다.
 	if authStop > 0 && len(due) > 0 {
+		canaries := cronCanaries(ts, x.m, due, authStop)
+		ok, fails, answered := 0, 0, 0
+		for _, ct := range canaries {
+			if r := x.stopReason(o.Now()); r != "" {
+				sum.Stop = r
+				break
+			}
+			g := x.probe(ct)
+			sum.Canary++
+			if len(g) == 0 || g[0] == nil {
+				continue
+			}
+			switch h := g[0]; {
+			case h.Status == acctPrimaryOK:
+				ok++
+				answered++
+			case h.Status == StatusAuthFail || h.Status == acctNeedCreate:
+				fails++
+				answered++
+			}
+			if ok > 0 {
+				break
+			}
+		}
+		switch {
+		case sum.Stop != "":
+		case ok > 0:
+			authStop = 0
+		case answered > 0 && fails == answered && answered == len(canaries):
+			sum.Stop = cronStopAuth
+			sum.CanaryTrip = true
+		}
+	}
+	// 웜업: 처음 authStop 대(접속한 호스트 기준)를 한 대씩. 모두 AUTH_FAIL 이면 멈춘다.
+	if sum.Stop == "" && authStop > 0 && len(due) > 0 {
 		type res struct {
 			t Target
 			g []*acctHost
@@ -503,6 +590,11 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 		tripped := fails >= authStop
 		for _, w := range warm {
 			if tripped && len(w.g) > 0 && w.g[0].Status == StatusAuthFail {
+				h := w.t.Hostname
+				if h == "" {
+					h = w.t.Input
+				}
+				sum.TripHosts = append(sum.TripHosts, h)
 				continue // 공통 비밀번호 오류일 수 있어 기록하지 않음 (다음 실행에서 다시 확인)
 			}
 			x.record(w.t, w.g)
@@ -582,7 +674,14 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	if err := saveAcctState(x.statePath, x.m); err != nil {
 		errs = append(errs, "상태 저장: "+err.Error())
 	}
-	if _, err := writeAcctTodo(o.Dir, x.m); err != nil {
+	var listed map[string]bool // -from 실행은 대상이 todo 자체라 거르지 않음
+	if !o.FromList {
+		listed = map[string]bool{}
+		for _, t := range ts {
+			listed[normalizeAcctKey(t.Input)] = true
+		}
+	}
+	if _, err := writeAcctTodo(o.Dir, x.m, listed); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
 	}
 	block := cronLogBlock(sum, lines, errs)
@@ -638,7 +737,17 @@ func cronLogBlock(s cronSummary, lines []string, errs []string) string {
 	case cronStopSignal:
 		fmt.Fprintf(&b, "    중단: 종료 신호(SIGINT/SIGTERM) — 진행 중 호스트만 마치고 저장, 미완료 %d대는 다음 실행에서 점검\n", s.Unfinished)
 	case cronStopAuth:
-		fmt.Fprintf(&b, "    중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패(auth_fail_stop) — bios.conf user / pass.enc 확인, 미완료 %d대\n", s.Unfinished)
+		if s.CanaryTrip {
+			fmt.Fprintf(&b, "    중단: 이전에 정상이던 호스트 %d대도 모두 1순위 계정 인증 실패(auth_fail_stop) — bios.conf user / pass.enc 확인, 미완료 %d대\n", s.Canary, s.Unfinished)
+		} else {
+			fmt.Fprintf(&b, "    중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패(auth_fail_stop) — bios.conf user / pass.enc 확인, 미완료 %d대\n", s.Unfinished)
+			if len(s.TripHosts) > 0 {
+				fmt.Fprintf(&b, "    차단에 걸린 호스트: %s (새로 추가한 호스트라면 계정·rf.conf 를 확인하십시오)\n", sanitizeDetail(strings.Join(s.TripHosts, ", ")))
+			}
+		}
+	}
+	if s.NoFallback {
+		fmt.Fprintf(&b, "    경고: rf.conf(2순위 계정)를 읽지 못함 — user1 없음과 user1 비밀번호 다름을 가르지 못하고 '로그인실패' 로 기록됩니다 (crontab 줄에 RF_TOOL_CONF 확인)\n")
 	}
 	for _, e := range errs {
 		fmt.Fprintf(&b, "    경고: %s\n", sanitizeDetail(e))
@@ -670,13 +779,15 @@ func cronNoteLine(t time.Time, msg string) string {
 	return fmt.Sprintf("=== %s  %s\n", t.Format(cronTimeLayout), sanitizeDetail(msg))
 }
 
-// writeAcctTodo 는 상태 파일 전체 기준으로 mgmt_account_todo.txt 를 다시 씁니다 (0600, 임시파일+rename).
+// writeAcctTodo 는 상태 파일 기준으로 mgmt_account_todo.txt 를 다시 씁니다 (0600, 임시파일+rename).
 // 조치가 필요한 상태(user1없음·user2없음·권한다름·로그인실패)만, 제안 중지(Muted) 호스트는 "#muted" 주석 줄.
+// listed 가 nil 이 아니면 그 키(cron: 지금 user.txt 의 호스트, fix: 지금 todo·보류 파일에 있던 호스트)만 씁니다 —
+// user.txt 에서 뺀 호스트는 상태 파일에 행이 남아도(D10) todo·조치 대상에 다시 나오지 않습니다.
 // 첫 열은 상태 키(정규화한 user.txt 입력)라 -from 으로 다시 읽으면 같은 호스트·같은 상태 행이 됩니다.
-func writeAcctTodo(dir string, m map[string]*acctState) (string, error) {
+func writeAcctTodo(dir string, m map[string]*acctState, listed map[string]bool) (string, error) {
 	keys := make([]string, 0, len(m))
 	for k, st := range m {
-		if st != nil && acctTodoResult(st.Result) {
+		if st != nil && acctTodoResult(st.Result) && (listed == nil || listed[k]) {
 			keys = append(keys, k)
 		}
 	}
@@ -688,7 +799,7 @@ func writeAcctTodo(dir string, m map[string]*acctState) (string, error) {
 		st := m[k]
 		line := acctClean(k) + "\t" + acctDash(st.IP) + "\t" + st.Result + "\t" + acctDash(st.Detail) + "\n"
 		if st.Muted {
-			line = "#muted\t" + line
+			line = mutedPrefix + "\t" + line
 		}
 		b.WriteString(line)
 	}
@@ -698,6 +809,32 @@ func writeAcctTodo(dir string, m map[string]*acctState) (string, error) {
 	p := filepath.Join(dir, acctTodoName)
 	return p, writeFileAtomic(p, []byte(b.String()), 0o600)
 }
+
+// todoListedKeys 는 지금 todo(#muted 줄 포함)·보류 파일에 있는 호스트 키입니다 (fix·verify -from 이 todo 를 다시 쓸 때
+// 이 밖의 호스트 — user.txt 에서 빠져 cron 이 todo 에 넣지 않은 호스트 — 를 되살리지 않기 위함).
+func todoListedKeys(dir string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range []string{acctTodoName, acctHoldName} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		for _, raw := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
+			line := strings.TrimSpace(raw)
+			line = strings.TrimSpace(strings.TrimPrefix(line, mutedPrefix))
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			if f := strings.Fields(line); len(f) > 0 {
+				out[normalizeAcctKey(f[0])] = true
+			}
+		}
+	}
+	return out
+}
+
+// mutedPrefix 는 todo 에서 제안 중지 호스트 줄 앞에 붙는 표시입니다.
+const mutedPrefix = "#muted"
 
 // readFromList 는 -from 파일(todo·보류 로그 등)의 첫 열을 대상으로 읽습니다.
 // "#" 로 시작하는 줄(#muted 포함)·빈 줄은 건너뛰고, 같은 호스트(대소문자·공백 무시)는 한 번만.
@@ -713,6 +850,11 @@ func readFromList(path string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, raw := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 		line := strings.TrimSpace(raw)
+		// "#muted<TAB>호스트 …" 줄(제안 중지)도 대상으로 읽는다: 수동 조치 뒤 안내대로
+		// bash bios.sh access -from mgmt_account_todo.txt 로 확인할 수 있어야 한다.
+		if strings.HasPrefix(line, mutedPrefix+"\t") || strings.HasPrefix(line, mutedPrefix+" ") {
+			line = strings.TrimSpace(line[len(mutedPrefix):])
+		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -806,8 +948,17 @@ func cronLockPID(p string) int {
 }
 
 // cronLineText 는 crontab 에 넣을 줄입니다 (매일 00:00, 툴 폴더로 이동해 래퍼 실행, 출력은 버림 — 결과는 mgmt_account.log).
-func cronLineText(dir string) string {
-	return "0 0 * * * cd " + shQuote(dir) + " && bash account_verify.sh -cron >/dev/null 2>&1"
+// rfConf 가 기본 위치(/etc/rf_tool/rf.conf)가 아니면(-rf-conf·RF_TOOL_CONF 로 바꿨으면) 그 절대 경로를 RF_TOOL_CONF 로 넣습니다:
+// cron 은 로그인 셸 환경변수를 받지 않으므로, 넣지 않으면 cron 실행만 rf.conf 없이 돌아 user1 없음·비밀번호 다름을 가르지 못합니다.
+func cronLineText(dir, rfConf string) string {
+	env := ""
+	if rfConf != "" && rfConf != defaultRFConf {
+		if a, err := filepath.Abs(rfConf); err == nil {
+			rfConf = a
+		}
+		env = envRFConf + "=" + shQuote(rfConf) + " "
+	}
+	return "0 0 * * * cd " + shQuote(dir) + " && " + env + "bash account_verify.sh -cron >/dev/null 2>&1"
 }
 
 // shQuote 는 sh 에 그대로 넘길 수 있게 필요할 때만 작은따옴표로 감쌉니다.
