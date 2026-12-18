@@ -574,3 +574,104 @@ func TestStateSevenColumnsRoundTrip(t *testing.T) {
 		t.Errorf("b %+v", b)
 	}
 }
+
+func authFailGroup(t Target) []*acctHost {
+	g := cronGroup(t, acctResOK)
+	g[0].Status, g[0].Source, g[0].Detail = StatusAuthFail, "", "HTTP 401"
+	g[1].Status, g[1].Login, g[1].Detail = StatusAuthFail, "", "HTTP 401"
+	return g
+}
+
+// 웜업 차단기: 처음 3대가 모두 1순위 AUTH_FAIL 이면 멈추고, 그 결과는 기록하지 않는다 (비밀번호를 고친 뒤 다시 예정).
+func TestCronAuthStopTrips(t *testing.T) {
+	dir := t.TempDir()
+	var n int64
+	probe := func(tg Target) []*acctHost {
+		atomic.AddInt64(&n, 1)
+		return authFailGroup(tg)
+	}
+	rc := cronRC(cronTargets(20))
+	rc.Conf.AuthFailStop = 3
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	sum, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	if n != 3 || sum.Stop != cronStopAuth || sum.Done != 0 || sum.Unfinished != 20 {
+		t.Fatalf("probe %d stop %q done %d unfinished %d", n, sum.Stop, sum.Done, sum.Unfinished)
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	if len(st) != 0 {
+		t.Errorf("차단 시 상태 기록 %d행", len(st))
+	}
+	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// 첫 호스트만 AUTH_FAIL 이고 다음이 로그인되면 계속하고, 실패한 호스트는 로그인실패로 기록한다.
+func TestCronAuthStopFailThenOK(t *testing.T) {
+	dir := t.TempDir()
+	ts := cronTargets(6)
+	probe := func(tg Target) []*acctHost {
+		if tg.Input == ts[0].Input {
+			return authFailGroup(tg)
+		}
+		return cronGroup(tg, acctResOK)
+	}
+	rc := cronRC(ts)
+	rc.Conf.AuthFailStop = 3
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	sum, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	if sum.Stop != "" || sum.Done != 6 || sum.Abnormal != 1 {
+		t.Fatalf("stop %q done %d abnormal %d", sum.Stop, sum.Done, sum.Abnormal)
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	if s := st[normalizeAcctKey(ts[0].Input)]; s == nil || s.Result != acctResLogin || !strings.HasPrefix(s.Detail, "user1(") {
+		t.Errorf("실패 호스트 상태 %+v", s)
+	}
+}
+
+// 실제 mockbmc + rf.conf 2순위 계정(fallback)으로: user1 없음 / user1 비밀번호 다름 / 목록 못 읽음 — 쓰기 0.
+func TestCronClassifyRealFallback(t *testing.T) {
+	u2 := mockbmc.Account{UserName: user2Name, Password: user2Pass, RoleID: "Operator", Enabled: true}
+	noU1 := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: []mockbmc.Account{u2}})
+	badU1 := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: []mockbmc.Account{
+		{UserName: testUser, Password: "different", RoleID: "Administrator", Enabled: true}, u2}})
+	noList := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot = fbUser, fbPass, true
+		o.Accounts = &mockbmc.AccountOptions{Slots: []mockbmc.Account{u2}}
+		o.Fail = map[string]mockbmc.Fault{"GET /redfish/v1/AccountService/Accounts": {Status: 500}}
+	})
+	rc := checkRCFor(t, 1, "", noU1.URL(), badU1.URL(), noList.URL())
+	rc.Conf.User2 = user2Name
+	env := acctEnvFor(t, "hpe")
+	twoSpecs(env, roleOperator)
+	dir := t.TempDir()
+	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, cancel: make(chan struct{})})
+	must(t, err)
+	if sum.Done != 3 {
+		t.Fatalf("done %d", sum.Done)
+	}
+	st, err := loadAcctState(acctStatePath(dir))
+	must(t, err)
+	want := []struct {
+		s          *mockbmc.Server
+		res, dpref string
+	}{
+		{noU1, acctResNoU1, "user1("},
+		{badU1, acctResLogin, "user1("},
+		{noList, acctResUnknown, "user1("},
+	}
+	for i, w := range want {
+		s := st[normalizeAcctKey(rc.Targets[i].Input)]
+		if s == nil || s.Result != w.res || !strings.HasPrefix(s.Detail, w.dpref) {
+			t.Errorf("%d: 기대 %s, 상태 %+v", i, w.res, s)
+		}
+		if n := w.s.Writes(); n != 0 {
+			t.Errorf("%d: mock 쓰기 %d건", i, n)
+		}
+	}
+	noSecretsUnder(t, dir, "")
+}

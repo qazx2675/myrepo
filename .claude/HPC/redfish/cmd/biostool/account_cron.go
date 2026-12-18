@@ -135,6 +135,10 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 		if h.u1Listed {
 			return acctResLogin, u1 + " 계정은 있으나 비밀번호 다름 — 2순위로만 접속"
 		}
+		if len(g) > 1 && g[1] != nil && g[1].Status == acctNeedCreate && g[1].Detail != "" {
+			// 같은 세션에서 계정 목록을 읽지 못함 → user1 이 없는지 비밀번호가 다른지 모름
+			return acctResUnknown, u1 + " 로그인 거부, 2순위로만 접속 — 계정 목록을 읽지 못해 user1 유무 모름"
+		}
 		return acctResNoU1, u1 + " 없음 — 2순위(rf.conf)로만 접속"
 	case acctPrimaryOK:
 	default:
