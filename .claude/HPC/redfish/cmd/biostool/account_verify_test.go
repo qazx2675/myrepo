@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -199,5 +202,150 @@ func TestResetUser2NoSecretInDetail(t *testing.T) {
 				t.Errorf("%s: 비밀번호가 결과에 나옴: %q", c.name, f)
 			}
 		}
+	}
+}
+
+// ---- account verify 명령 (runAccountVerify) ----
+
+// verifyRun 은 mock 들에 runAccountVerify 를 돌립니다 (stdin 은 터미널로 보이는 파이프, 기본 N).
+func verifyRun(t *testing.T, stdin string, servers ...*mockbmc.Server) (out, dir string, err error) {
+	t.Helper()
+	var urls []string
+	for _, s := range servers {
+		urls = append(urls, s.URL())
+	}
+	rc := checkRCFor(t, 1, "", urls...)
+	env := acctEnvFor(t, "hpe")
+	twoSpecs(env, roleOperator)
+	af := &accountFlags{stdinOK: true, listMax: 20, defaultNo: true}
+	dir = t.TempDir()
+	in := feedStdin(t, stdin)
+	var buf bytes.Buffer
+	err = runAccountVerify(rc, env, af, dir, 4, painter{}, in, &buf)
+	return buf.String(), dir, err
+}
+
+func readVerifyTSV(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "account_verify.tsv"))
+	must(t, err)
+	return string(b)
+}
+
+func TestRunVerifyRequiresUser2(t *testing.T) {
+	env := newRTEnv(t, 0, "")
+	user := env.writeFile("user.txt", "127.0.0.1:1")
+	err := cmdAccount([]string{"verify", "-conf", env.conf, "-hosts", env.hosts, "-user", user, "-rf-conf", filepath.Join(env.dir, "none")})
+	if err == nil || !strings.Contains(err.Error(), "user2") {
+		t.Fatalf("user2 없는 설정인데 오류가 아님: %v", err)
+	}
+}
+
+func TestRunVerifyAllOK(t *testing.T) {
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed(user2Pass, true)})
+	out, dir, err := verifyRun(t, "", s)
+	must(t, err)
+	if strings.Contains(out, "[y/N]") {
+		t.Errorf("모두 되는데 질문이 나옴\n%s", out)
+	}
+	tsv := readVerifyTSV(t, dir)
+	if !strings.Contains(tsv, "OK\tOK") {
+		t.Errorf("account_verify.tsv:\n%s", tsv)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "account_verify.tsv"))
+	must(t, err)
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("account_verify.tsv 권한 %v", fi.Mode().Perm())
+	}
+	noSecretsUnder(t, dir, out)
+}
+
+func TestRunVerifyDefaultNo(t *testing.T) {
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed("different", true)})
+	out, dir, err := verifyRun(t, "\n", s)
+	must(t, err)
+	if !strings.Contains(out, "[y/N]") {
+		t.Errorf("[y/N] 질문이 없음\n%s", out)
+	}
+	if a, _ := findMockAcct(s, user2Name); a.Password != "different" {
+		t.Error("빈 입력인데 비밀번호가 바뀜")
+	}
+	if tsv := readVerifyTSV(t, dir); !strings.Contains(tsv, "OK\tFAIL") {
+		t.Errorf("account_verify.tsv:\n%s", tsv)
+	}
+	noSecretsUnder(t, dir, out)
+}
+
+func TestRunVerifyResetOnYes(t *testing.T) {
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed("different", true)})
+	out, dir, err := verifyRun(t, "y\n", s)
+	must(t, err)
+	if a, _ := findMockAcct(s, user2Name); a.Password != user2Pass {
+		t.Errorf("비밀번호가 재설정되지 않음\n%s", out)
+	}
+	if !strings.Contains(out, acctPassReset) {
+		t.Errorf("결과에 %s 없음\n%s", acctPassReset, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "account_result.tsv"))
+	must(t, err)
+	if !strings.Contains(string(b), "\treset\t") || !strings.Contains(string(b), acctPassReset) {
+		t.Errorf("account_result.tsv:\n%s", b)
+	}
+	noSecretsUnder(t, dir, out)
+}
+
+func TestRunVerifyCreateMissingUser2OnYes(t *testing.T) {
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: verifySeed("", false)})
+	out, dir, err := verifyRun(t, "y\n", s)
+	must(t, err)
+	if a, ok := findMockAcct(s, user2Name); !ok || a.Password != user2Pass {
+		t.Fatalf("user2 가 만들어지지 않음\n%s", out)
+	}
+	if !strings.Contains(out, acctCreated) {
+		t.Errorf("결과에 %s 없음\n%s", acctCreated, out)
+	}
+	if tsv := readVerifyTSV(t, dir); !strings.Contains(tsv, "OK\tMISSING") {
+		t.Errorf("account_verify.tsv:\n%s", tsv)
+	}
+	noSecretsUnder(t, dir, out)
+}
+
+// user1 이 없어 2순위로만 붙은 호스트의 user2 실패는 재설정하지 않고 안내만 한다.
+func TestRunVerifyFallbackHostUser2FailNotReset(t *testing.T) {
+	seed := []mockbmc.Account{{UserName: user2Name, Password: "different", RoleID: "Operator", Enabled: true}}
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: seed})
+	out, dir, err := verifyRun(t, "\n", s)
+	must(t, err)
+	if strings.Contains(out, "재설정할까요") {
+		t.Errorf("2순위로만 붙은 호스트인데 재설정을 물음\n%s", out)
+	}
+	if !strings.Contains(out, "1순위 계정을 만든 뒤") {
+		t.Errorf("안내 문구가 없음\n%s", out)
+	}
+	if a, _ := findMockAcct(s, user2Name); a.Password != "different" {
+		t.Error("비밀번호가 바뀜")
+	}
+	if tsv := readVerifyTSV(t, dir); !strings.Contains(tsv, "FALLBACK\tFAIL") {
+		t.Errorf("account_verify.tsv:\n%s", tsv)
+	}
+	noSecretsUnder(t, dir, out)
+}
+
+func TestConfirmCreateDefaultNo(t *testing.T) {
+	var buf bytes.Buffer
+	af := &accountFlags{stdinOK: true, defaultNo: true}
+	if ok, _ := confirmCreate(feedStdin(t, "\n"), &buf, "ops1(Operator) 1대", af); ok {
+		t.Error("defaultNo 인데 빈 입력이 예로 읽힘")
+	}
+	if !strings.Contains(buf.String(), "[y/N]") {
+		t.Errorf("질문: %s", buf.String())
+	}
+	if ok, _ := confirmCreate(feedStdin(t, "y\n"), &buf, "ops1(Operator) 1대", af); !ok {
+		t.Error("y 가 예로 읽히지 않음")
+	}
+	buf.Reset()
+	af.defaultNo = false
+	if ok, _ := confirmCreate(feedStdin(t, "\n"), &buf, "ops1(Operator) 1대", af); !ok || !strings.Contains(buf.String(), "[Y/n]") {
+		t.Errorf("기본 Y 가 바뀜: %v %s", ok, buf.String())
 	}
 }

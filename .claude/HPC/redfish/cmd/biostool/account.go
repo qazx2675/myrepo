@@ -1110,9 +1110,9 @@ func writeAcctResult(dir string, hosts []*acctHost) (string, error) {
 
 // acctSummaryOrder 는 요약에 보여 줄 상태 순서입니다.
 var acctSummaryOrder = []string{
-	acctCreated, acctChanged, acctRoleUpdated, acctWouldCreate, acctWouldChange, acctWouldRoleUpdate, acctPrimaryOK, acctPresent,
+	acctCreated, acctChanged, acctRoleUpdated, acctPassReset, acctWouldCreate, acctWouldChange, acctWouldRoleUpdate, acctWouldReset, acctPrimaryOK, acctPresent,
 	acctExists, acctNeedCreate, acctNeedRoleUpdate,
-	acctVerifyFailRB, acctRollbackFailed, acctRoleUpdateFail, acctVerifyUnknown, acctRejected, acctNoSlot, acctNoAdmin, acctNoAccount,
+	acctVerifyFailRB, acctRollbackFailed, acctRoleUpdateFail, acctResetFail, acctVerifyUnknown, acctRejected, acctNoSlot, acctNoAdmin, acctNoAccount,
 	acctSkippedWarmup,
 }
 
@@ -1149,11 +1149,11 @@ func writeAcctReport(w io.Writer, hosts []*acctHost, listMax int, p painter) {
 		hs := by[s]
 		label := fmt.Sprintf("[%s] %d대", s, len(hs))
 		switch s {
-		case acctCreated, acctChanged, acctRoleUpdated:
+		case acctCreated, acctChanged, acctRoleUpdated, acctPassReset:
 			label = p.green(label)
 		case acctRollbackFailed, acctVerifyUnknown:
 			label = p.boldRed(label)
-		case acctVerifyFailRB, acctRoleUpdateFail, acctRejected, acctNoSlot, acctNoAdmin, acctNoAccount, StatusAuthFail:
+		case acctVerifyFailRB, acctRoleUpdateFail, acctResetFail, acctRejected, acctNoSlot, acctNoAdmin, acctNoAccount, StatusAuthFail:
 			label = p.red(label)
 		case acctExists, acctSkippedWarmup:
 			label = p.yellow(label)
@@ -1177,7 +1177,7 @@ func writeAcctReport(w io.Writer, hosts []*acctHost, listMax int, p painter) {
 		// 원인이 있는 상태는 첫 몇 건의 사유를 보여 준다.
 		switch s {
 		case acctRejected, acctVerifyFailRB, acctRollbackFailed, acctVerifyUnknown, acctNoSlot, acctNoAdmin, acctNoAccount, acctExists, StatusAuthFail,
-			acctRoleUpdated, acctRoleUpdateFail, acctWouldRoleUpdate:
+			acctRoleUpdated, acctRoleUpdateFail, acctWouldRoleUpdate, acctResetFail:
 			shownN := 0
 			for _, h := range hs {
 				if h.Detail == "" {
@@ -1260,12 +1260,14 @@ const accountUsage = `사용법:
                                    (벤더별 user2_role_<vendor> 우선, 이미 있는 user2 의 권한이 다르면 권한만 바꾼다)
                                    user2 권한이 설정에 없으면 터미널에서 벤더마다 한 번 묻는다 (터미널이 아니면 만들지 않음)
   biostool account change [옵션]   1순위 계정의 비밀번호 변경 (새 비밀번호는 터미널에서 직접 2번 입력)
+  biostool account verify [옵션]   1순위(user)·2순위(user2) 계정으로 실제 로그인되는지 확인 (user2 필요, 각 계정 호스트당 1회)
+                                   안 되는 호스트를 보여 준 뒤 [y/N](기본 N)으로 없는 계정 생성·user2 비밀번호 재설정
 
 옵션:
   -conf <파일>      설정 파일 (기본 bios.conf)        -user <파일>   대상 목록 (기본 user.txt)
   -hosts <파일>     이름 해석용 hosts (기본 /etc/hosts)  -rf-conf <파일> 2순위(admin) 계정 파일 (기본 /etc/rf_tool/rf.conf)
   -dry-run          전송 없이 계획만 출력              -no-prompt     묻지 않고 목록만 출력
-  -stdin-ok         (create) 터미널이 아닌 입력의 y/n 허용
+  -stdin-ok         (create·verify) 터미널이 아닌 입력의 y/n 허용
   -j <N>            동시 처리 수 (기본 100, 최대 300)    -list-max <N>  상태별로 나열할 호스트 수 (기본 20)
   -ucsm             대상이 Cisco UCSM (XML API, 로컬 사용자). 대상은 UCSM 주소
 `
@@ -1277,6 +1279,9 @@ type accountFlags struct {
 	workers  int
 	listMax  int
 	ucsm     bool
+
+	// defaultNo 면 생성 확인(confirmCreate)이 [y/N] 으로 묻고 빈 입력을 N 으로 봅니다 (verify). 기본은 [Y/n].
+	defaultNo bool
 }
 
 func cmdAccount(args []string) error {
@@ -1285,8 +1290,8 @@ func cmdAccount(args []string) error {
 		return nil
 	}
 	op := args[0]
-	if op != "create" && op != "change" {
-		return fmt.Errorf("알 수 없는 account 동작 %q (create 또는 change)\n\n%s", op, accountUsage)
+	if op != "create" && op != "change" && op != "verify" {
+		return fmt.Errorf("알 수 없는 account 동작 %q (create, change 또는 verify)\n\n%s", op, accountUsage)
 	}
 	fs, co := newFlagSet("account " + op)
 	af := &accountFlags{co: co}
@@ -1301,15 +1306,25 @@ func cmdAccount(args []string) error {
 	if af.listMax < 0 {
 		return errors.New("-list-max 는 0 이상이어야 합니다")
 	}
+	if op == "verify" && af.ucsm {
+		return errors.New("account verify 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
+	}
 	rc, err := prepare(co, "", "")
 	if err != nil {
 		return err
+	}
+	if op == "verify" {
+		// rf.conf(2순위 계정)가 없어도 오류가 아닙니다: 1순위 계정이 안 되는 호스트는 보고·직접 입력만 합니다.
+		if rc.Conf.User2 == "" {
+			return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오")
+		}
+		af.defaultNo = true
 	}
 	if op == "create" && (rc.Fallback == nil || len(rc.Fallback.vendors()) == 0) {
 		return errors.New("rf.conf 에 벤더 admin 계정이 없습니다. 계정 생성은 2순위(admin) 계정이 필요합니다 — /etc/rf_tool/rf.conf 를 확인하십시오 (-rf-conf)")
 	}
 	env := &acctEnv{conf: rc.Conf, password: rc.Password, fb: rc.Fallback, dryRun: co.dryRun}
-	if op == "create" {
+	if op == "create" || op == "verify" {
 		if env, err = newAcctEnv(rc, co.dryRun); err != nil {
 			return err
 		}
@@ -1321,7 +1336,7 @@ func cmdAccount(args []string) error {
 		return fmt.Errorf("결과 폴더: %w", err)
 	}
 	ids := rc.Conf.User
-	if op == "create" {
+	if op == "create" || op == "verify" {
 		ids = acctSpecsText(env.accounts())
 		if len(rc.Conf.User2Roles) > 0 && rc.Conf.User2 != "" {
 			ids += " [" + rc.Conf.User2 + " 벤더별 권한: " + rc.Conf.user2RolesText() + "]"
@@ -1331,6 +1346,8 @@ func cmdAccount(args []string) error {
 	fmt.Printf("대상: %d개, 결과 폴더: %s\n", len(rc.Targets), dir)
 
 	switch {
+	case op == "verify":
+		return runAccountVerify(rc, env, af, dir, workers, p, os.Stdin, os.Stdout)
 	case af.ucsm && op == "create":
 		return ucsmAccountCreate(rc, env, af, dir, p)
 	case af.ucsm:
@@ -1531,6 +1548,9 @@ func confirmCreate(in *os.File, w io.Writer, what string, af *accountFlags) (boo
 	q := "계정을 만들까요?"
 	if strings.Contains(what, "권한 변경") {
 		q = "계정을 만들거나 권한을 바꿀까요?"
+	}
+	if af.defaultNo { // verify: 빈 입력은 아무것도 하지 않음
+		return askYesNo(in, w, fmt.Sprintf("\n%s [%s] 재부팅·BIOS 변경은 없습니다. [y/N]: ", q, what), false), nil
 	}
 	prompt := fmt.Sprintf("\n%s [%s] 재부팅·BIOS 변경은 없습니다. [Y/n]: ", q, what)
 	return askYesNo(in, w, prompt, true), nil

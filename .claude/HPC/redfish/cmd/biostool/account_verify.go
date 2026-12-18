@@ -2,7 +2,15 @@ package main
 
 // 두 번째 공용 계정(user2) 실제 로그인 확인·재설정.
 
-import "strconv"
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
 
 // user2 로그인 확인·재설정 결과 상태 (대문자 문자열은 여기 상수만 쓴다).
 const (
@@ -120,4 +128,315 @@ func (e *acctEnv) resetUser2Pass(h *acctHost) {
 	}
 	h.Status = acctVerifyUnknown
 	h.Detail = "재설정은 했으나 검증 로그인을 통신 오류로 하지 못함 (" + errBrief(verr) + ") — 수동 확인"
+}
+
+// ---- account verify 명령 ----
+
+// verifyUser1Text 는 account_verify.tsv 의 user1 칸 값입니다: OK(1순위 계정으로 접속) / FALLBACK(2순위로만 접속) / 그 밖은 상태.
+func verifyUser1Text(h *acctHost) string {
+	switch h.Status {
+	case acctPrimaryOK:
+		return "OK"
+	case acctNeedCreate:
+		return "FALLBACK"
+	}
+	return h.Status
+}
+
+// verifyUser2Text 는 user2 칸 값입니다: OK / FAIL / MISSING(목록에 없음) / UNKNOWN(통신 오류·목록을 못 읽음) / 그 밖은 상태.
+func verifyUser2Text(h *acctHost) string {
+	switch {
+	case h.Login == acctLoginOK:
+		return "OK"
+	case h.Login == acctLoginFail:
+		return "FAIL"
+	case h.Login == acctLoginUnknown:
+		return "UNKNOWN"
+	case h.Status == acctNeedCreate && h.Detail == "":
+		return "MISSING"
+	case h.Status == acctNeedCreate: // 계정 목록을 읽지 못해 없는지 모름
+		return "UNKNOWN"
+	}
+	return h.Status
+}
+
+// writeVerifyResult 는 account_verify.tsv 를 씁니다 (0600). 열: host ip vendor model user1 user2 detail. 비밀번호는 없습니다.
+func writeVerifyResult(dir string, groups [][]*acctHost) (string, error) {
+	f := func(s string) string {
+		s = sanitizeDetail(s)
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	var rows [][]string
+	for _, g := range groups {
+		if len(g) < 2 || g[0] == nil || g[1] == nil {
+			continue
+		}
+		var det []string
+		for _, h := range g[:2] {
+			if h.Detail != "" {
+				det = append(det, h.Detail)
+			}
+		}
+		rows = append(rows, []string{g[0].Target.Hostname, f(g[0].Target.IP), f(g[0].Vendor), f(g[0].Model),
+			verifyUser1Text(g[0]), verifyUser2Text(g[1]), f(strings.Join(det, "; "))})
+	}
+	p := filepath.Join(dir, "account_verify.tsv")
+	return p, writeTSV(p, []string{"host", "ip", "vendor", "model", "user1", "user2", "detail"}, rows)
+}
+
+// confirmReset 은 user2 비밀번호 재설정 여부를 묻습니다 (기본 N: 빈 입력·n·-no-prompt·터미널 아님 = 하지 않음).
+func confirmReset(in *os.File, w io.Writer, n int, user2 string, af *accountFlags) (bool, error) {
+	if af.noPrompt {
+		fmt.Fprintln(w, "\n-no-prompt 이므로 묻지 않고 종료합니다 (아무것도 재설정하지 않음).")
+		return false, nil
+	}
+	if !af.stdinOK && !stdinIsTerminal(in) {
+		fmt.Fprintf(w, "\n%s (아무것도 재설정하지 않음).\n", msgNonInteractive)
+		return false, nil
+	}
+	if stdinIsTerminal(in) {
+		ttyFlushInput(int(in.Fd())) // 앞에서 눌러 둔 Enter 가 기본 N 으로 읽히지 않게 비운다
+	}
+	prompt := fmt.Sprintf("\n1순위 계정으로 로그인해 %s 의 비밀번호를 pass2.enc 값으로 재설정할까요? [%d대] 재부팅·BIOS 변경은 없습니다. [y/N]: ", sanitizeDetail(user2), n)
+	return askYesNo(in, w, prompt, false), nil
+}
+
+// printVerifyHosts 는 "이름 IP 사유" 목록을 max 대까지 출력합니다.
+func printVerifyHosts(w io.Writer, hs []*acctHost, max int, note func(h *acctHost) string) {
+	for i, h := range hs {
+		if max >= 0 && i >= max {
+			fmt.Fprintf(w, "  ... 외 %d대 (account_verify.tsv 참고)\n", len(hs)-max)
+			return
+		}
+		fmt.Fprintf(w, "  %-28s %-15s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"), note(h))
+	}
+}
+
+// runAccountVerify: 접근 확인 → 요약·목록 → [y/N] 생성 → [y/N] user2 비밀번호 재설정 → 결과.
+// in·w 는 질문 입력과 화면 출력입니다 (cmdAccount 는 os.Stdin·os.Stdout, 시험은 파이프·버퍼).
+func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string, workers int, p painter, in *os.File, w io.Writer) error {
+	specs := env.accounts()
+	if len(specs) < 2 {
+		return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오")
+	}
+	user1, user2 := specs[0].User, specs[1].User
+	var targets []Target // Cisco XML 대상은 확인·생성하지 않는다
+	for _, t := range rc.Targets {
+		if !t.XML {
+			targets = append(targets, t)
+		}
+	}
+	if k := len(rc.Targets) - len(targets); k > 0 {
+		fmt.Fprintf(w, "Cisco XML 대상 %d대는 확인하지 않습니다.\n", k)
+	}
+	n := len(targets)
+
+	// 1. 접근 확인
+	groups := make([][]*acctHost, n) // 호스트마다 [user1 칸, user2 칸]
+	fmt.Fprintf(w, "\n[1/3] 접근 확인 중 (읽기 전용, 계정마다 호스트당 로그인 1회 — 1순위 계정이 안 되면 2순위 계정 1회)\n")
+	sweepHosts(n, workers, rc.Conf.AuthFailStop,
+		func(i int) hostOutcome {
+			groups[i] = env.probeVerify(targets[i])
+			h := groups[i][0]
+			switch {
+			case h.Status == StatusAuthFail:
+				return outAuthFail
+			case h.Target.Err != "":
+				return outNone
+			case h.Source != "":
+				return outLoggedIn
+			}
+			return outOther
+		},
+		func(i int) {
+			groups[i] = newCreateHosts(targets[i], specs)
+			for _, h := range groups[i] {
+				h.Status = StatusSkippedAuthStop
+			}
+		})
+
+	// 2. 요약·목록·결과 파일
+	var c1 struct{ ok, fb, auth, other int }
+	var c2 struct{ ok, fail, missing, unknown int }
+	var bad []*acctHost // 접근이 안 되는 호스트 (user1 칸 기준 목록 행)
+	for _, g := range groups {
+		switch g[0].Status {
+		case acctPrimaryOK:
+			c1.ok++
+		case acctNeedCreate:
+			c1.fb++
+		case StatusAuthFail:
+			c1.auth++
+		default:
+			c1.other++
+		}
+		u2 := verifyUser2Text(g[1])
+		switch u2 {
+		case "OK":
+			c2.ok++
+		case "FAIL":
+			c2.fail++
+		case "MISSING":
+			c2.missing++
+		default:
+			c2.unknown++
+		}
+		if g[0].Status != acctPrimaryOK || u2 != "OK" {
+			bad = append(bad, g[0])
+		}
+	}
+	fmt.Fprintf(w, "\n접근 확인 결과 (%d대)\n", n)
+	fmt.Fprintf(w, "  user1(%s) 접속 OK %d / 2순위로만 %d / 인증 실패 %d / 그 밖 %d\n", sanitizeDetail(user1), c1.ok, c1.fb, c1.auth, c1.other)
+	fmt.Fprintf(w, "  user2(%s) 로그인 OK %d / 실패 %d / 없음 %d / 미확인 %d\n", sanitizeDetail(user2), c2.ok, c2.fail, c2.missing, c2.unknown)
+	byHost := map[*acctHost][]*acctHost{}
+	for _, g := range groups {
+		byHost[g[0]] = g
+	}
+	if len(bad) > 0 {
+		fmt.Fprintf(w, "\n%s\n", p.yellow(fmt.Sprintf("※ 접근이 안 되는 호스트 %d대", len(bad))))
+		printVerifyHosts(w, bad, af.listMax, func(h *acctHost) string {
+			g := byHost[h]
+			s := "user1=" + verifyUser1Text(g[0]) + " user2=" + verifyUser2Text(g[1])
+			if d := sanitizeDetail(strings.TrimSpace(g[0].Detail + " " + g[1].Detail)); d != "" {
+				s += "  " + d
+			}
+			return s
+		})
+	}
+	vpath, werr := writeVerifyResult(dir, groups)
+	fmt.Fprintf(w, "\n확인 결과 파일: %s\n", filepath.ToSlash(vpath))
+	if len(bad) == 0 {
+		fmt.Fprintln(w, "모든 호스트에서 두 계정이 로그인됩니다. 할 일이 없습니다.")
+		return werr
+	}
+
+	// 재설정 대상은 생성 단계에서 칸이 바뀌기 전에 정한다: user1 으로 접속되고 user2 로그인이 거부된 호스트만.
+	// user1 이 2순위로만 붙은 호스트는 재설정에 쓸 1순위 세션이 없다.
+	var resets, blocked []*acctHost
+	for _, g := range groups {
+		if g[1].Login != acctLoginFail {
+			continue
+		}
+		if g[0].Status == acctPrimaryOK {
+			cp := *g[1] // 생성 단계의 칸(NEED_ROLE_UPDATE 등)과 결과가 섞이지 않게 복사본으로 재설정
+			resets = append(resets, &cp)
+		} else {
+			blocked = append(blocked, g[1])
+		}
+	}
+
+	var done [][]*acctHost // 실제로 처리한 호스트별 계정 칸 (결과 파일·결과 요약)
+
+	// 3. 없는 계정 생성 (user1 접속 불가 → rf.conf 2순위, 그것도 안 되면 관리자 직접 입력)
+	need := needCreateGroups(groups)
+	var manual []*hostCheck
+	for _, g := range groups {
+		if g[0].Status == StatusAuthFail {
+			manual = append(manual, &hostCheck{Target: g[0].Target, Status: StatusAuthFail, Detail: g[0].Detail})
+		}
+	}
+	if len(need) > 0 {
+		fmt.Fprintf(w, "\n[2/3] 없는 계정 생성\n")
+		if err := env.askUser2Roles(in, w, need, af); err != nil {
+			fmt.Fprintln(w, "계정을 만들지 않습니다: "+err.Error())
+			need = nil
+		}
+	}
+	if len(need) > 0 {
+		var needFB, needU2 [][]*acctHost
+		for _, g := range need {
+			if g[0].Source == credPrimary {
+				needU2 = append(needU2, g) // 1순위 계정으로 접속한 호스트 → user2 만 만들거나 권한만 바꿈
+			} else {
+				needFB = append(needFB, g)
+			}
+		}
+		what := createWhat(need)
+		fmt.Fprintf(w, "\n만들 계정: %s\n", what)
+		printAcctTargets(w, flattenAcct(need), af.listMax)
+		proceed := true
+		if env.dryRun {
+			fmt.Fprintln(w, "dry-run: 위는 만들 계획입니다 (BMC 에 쓰지 않음).")
+		} else {
+			ok, err := confirmCreate(in, w, what, af)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				fmt.Fprintln(w, "계정을 만들지 않습니다.")
+				proceed = false
+			}
+		}
+		if proceed {
+			createHosts(env, needFB, workers)
+			if len(needU2) > 0 {
+				pe := *env
+				pe.admin = &fallbackAcct{user: specs[0].User, pass: specs[0].Pass}
+				createHosts(&pe, needU2, workers)
+			}
+			done = append(done, need...)
+		}
+	}
+	if len(manual) > 0 {
+		done = append(done, manualCreate(env, manual, af, env.dryRun, in, w, p, workers)...)
+	}
+
+	// 4. user2 비밀번호 재설정
+	if len(resets)+len(blocked) > 0 {
+		fmt.Fprintf(w, "\n[3/3] %s 비밀번호 재설정\n", sanitizeDetail(user2))
+	}
+	if len(blocked) > 0 {
+		fmt.Fprintf(w, "%s\n", p.yellow(fmt.Sprintf("※ %s 로그인이 안 되지만 1순위 계정(%s)으로 접속되지 않아(2순위로만 접속) 비밀번호를 재설정할 수 없는 호스트 %d대 — 1순위 계정을 만든 뒤 bash bios.sh access 를 다시 실행하십시오.",
+			sanitizeDetail(user2), sanitizeDetail(user1), len(blocked))))
+		printVerifyHosts(w, blocked, af.listMax, func(*acctHost) string { return "" })
+	}
+	if len(resets) > 0 {
+		fmt.Fprintf(w, "\n%s 로그인이 거부되는 호스트 %d대:\n", sanitizeDetail(user2), len(resets))
+		printVerifyHosts(w, resets, af.listMax, func(*acctHost) string { return "" })
+		proceed := true
+		if env.dryRun {
+			fmt.Fprintln(w, "dry-run: 위는 재설정할 계획입니다 (BMC 에 쓰지 않음).")
+		} else {
+			ok, err := confirmReset(in, w, len(resets), user2, af)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				fmt.Fprintln(w, "비밀번호를 재설정하지 않습니다.")
+				proceed = false
+			}
+		}
+		if proceed {
+			runAcctPool(len(resets), workers, acctWarmup,
+				func(i int) string {
+					env.resetUser2Pass(resets[i])
+					return resets[i].Status
+				},
+				func(i int) {
+					resets[i].Op, resets[i].Rollback = "reset", "-"
+					resets[i].Status = acctSkippedWarmup
+					resets[i].Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
+				})
+			for _, h := range resets {
+				done = append(done, []*acctHost{h})
+			}
+		}
+	}
+
+	// 5. 결과
+	if len(done) == 0 {
+		return werr
+	}
+	fmt.Fprintln(w)
+	writeAcctReport(w, flattenAcct(done), af.listMax, p)
+	path, err := writeAcctResult(dir, flattenAcct(done))
+	fmt.Fprintf(w, "\n계정 작업 결과 파일: %s\n", filepath.ToSlash(path))
+	printAcctDisclaimer(w, "create", env.dryRun)
+	if err == nil {
+		err = werr
+	}
+	return err
 }
