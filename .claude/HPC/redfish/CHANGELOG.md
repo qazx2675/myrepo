@@ -13,8 +13,8 @@
 - **`bash bios.sh access`**(`account_verify.sh`, `bios.sh`): 래퍼. `user2`·`pass2.enc` 가 없으면 어느 파일인지 알려 주고 끝나며, `rf.conf` 가 없으면 경고만 합니다. `-dry-run`·`-no-prompt`·`-stdin-ok` 등 옵션은 그대로 전달합니다.
 - 문서: README 2.12절 「계정 2개 접근 확인」(랩 mock 4대의 실제 실행 화면), 사용법.txt, ACCOUNT_SPEC.md 8절, ARCHITECTURE.md.
 - 시험: 단위 시험(`account_verify_test.go`, `account_check_verify_test.go`) + 랩 mock 4대(정상·user2 없음·user2 비밀번호 다름·user1 거부) 실행: `-dry-run` 은 BMC 쓰기 0건, 빈 입력은 변화 없음, `y` 는 `CREATED`·`PASS_RESET` 후 재실행 시 user2 로그인 OK 3대, 결과 파일 권한 0600. 실제 장비는 확인하지 못했습니다.
-- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8581282 바이트, sha256 `e06d2bc1ed5af3bd4e11de80f098d4e3fde5a4afa8199b9fa2b378efc6bc3b41`.
-- `bin/biostool_os6` 도 이번에는 함께 빌드: go1.20.14, 7180288 바이트, sha256 `093b14ecc38ebfcfc168789671cbfd1058a9aaabcfafa6e70423887b98d86a74`.
+- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8585378 바이트, sha256 `8b6823fcfb415f5fcd21e9f0621a6349c296cb4b0ecb1dd2742b78a035d29264` (원격 TUI 수정 cecda705 와 합쳐 빌드).
+- `bin/biostool_os6` 도 이번에는 함께 빌드: go1.20.14, 7184384 바이트, sha256 `51e495ec57e248a84d518ec5253d8ebb883a74f8d95e8fff404884f304f0589c`.
 
 ### 변경 (user2 권한 질문) - 2026-11-12
 
