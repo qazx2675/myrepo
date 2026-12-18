@@ -6,6 +6,9 @@
 #   bash account_verify.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
 #   bash account_verify.sh -no-prompt      # 묻지 않고 확인 결과만 출력
 #   bash account_verify.sh -user list.txt -j 50
+#   bash account_verify.sh -from mgmt_account_todo.txt   # todo·보류 파일의 호스트만 확인 (user.txt 불필요)
+#   bash account_verify.sh -cron           # crontab 용: 점검 예정 호스트만 읽기 전용 확인, 질문·쓰기 없음 → mgmt_account.log
+#   bash account_verify.sh -cron-line      # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
 #          bin/biostool account verify 실행 (나머지 인자는 그대로 전달).
@@ -32,6 +35,12 @@ usage() {
   -user <파일>     대상 목록 (기본 user.txt)
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf, 없어도 됨)
+  -from <파일>     user.txt 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
+  -cron            crontab 모드: 상태 파일(state/account_check.tsv) 기준 30일 주기 점검 예정 호스트만 읽기 전용 확인.
+                   질문·BMC 쓰기 없음, 동시 5~30 자동, 07:55 이후 새 시작 없음, 중복 실행은 잠금으로 건너뜀.
+                   결과: mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt(조치 필요, bash bios.sh fix)
+  -window HH:MM    (-cron) 시간창 끝 (기본 08:00)
+  -cron-line       crontab 에 넣을 줄만 출력
 
 처음 한 번 준비할 것:
   cp bios.conf.example bios.conf      # user= (1순위), user2= (두 번째 계정) 입력
@@ -44,20 +53,41 @@ USAGE
 }
 
 args=()
+cron=0
+cron_line=0
+has_from=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
       exit 0
       ;;
-    *)
-      args+=("$1")
-      shift
-      ;;
+    -cron | --cron) cron=1 ;;
+    -cron-line | --cron-line) cron_line=1 ;;
+    -from | --from | -from=* | --from=*) has_from=1 ;;
   esac
+  args+=("$1")
+  shift
 done
 
-select_bin || exit 2
+# cron 모드는 출력을 버리므로(>/dev/null 2>&1) 실행 전 실패도 mgmt_account.log 에 한 줄 남긴다.
+cron_log() { # <메시지>
+  local old
+  old="$(umask)"
+  umask 077
+  printf '=== %s  실행 안 함: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>mgmt_account.log
+  umask "$old"
+}
+
+if [ "$cron_line" = "1" ]; then
+  select_bin || exit 2
+  exec "$BIN" account verify ${args[@]+"${args[@]}"}
+fi
+
+if ! select_bin; then
+  [ "$cron" = "1" ] && cron_log "바이너리 없음 (bin/biostool, bash build.sh)"
+  exit 2
+fi
 
 # 인자로 -conf/-user/-rf-conf 를 바꿨으면 그 값을, 아니면 기본값을 점검 대상으로 삼는다.
 opt_val() { # <옵션이름> <기본값>
@@ -88,28 +118,43 @@ user2="$(conf_val "$conf" user2 "")"
 rfconf="$(opt_val rf-conf "${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}")"
 
 missing=0
+reasons=()
 if [ ! -f "$conf" ]; then
   echo "[없음] $conf  -> cp bios.conf.example $conf  후 user= 과 user2= 입력" >&2
   missing=1
+  reasons+=("$conf 없음")
 elif [ -z "$user2" ]; then
   echo "[없음] $conf 의 user2=  -> 두 번째 계정 ID 를 user2= 에 적으십시오 (접근 확인은 두 계정이 모두 필요합니다)" >&2
   missing=1
+  reasons+=("$conf 의 user2= 없음")
 fi
-if [ ! -f "$userfile" ]; then
+if [ "$has_from" = "0" ] && [ ! -f "$userfile" ]; then
   echo "[없음] $userfile  -> cp user.txt.example $userfile  후 대상을 한 줄에 하나씩 입력" >&2
   missing=1
+  reasons+=("$userfile 없음")
 fi
 if [ ! -f "$passfile" ] || [ ! -f "$keyfile" ]; then
   echo "[없음] $passfile / $keyfile  -> bash encrypt.sh  (1순위 계정의 비밀번호를 암호화해 생성)" >&2
   missing=1
+  reasons+=("$passfile/$keyfile 없음")
 fi
 if [ ! -f "$pass2file" ]; then
   echo "[없음] $pass2file  -> bash encrypt.sh 2  (두 번째 계정 user2 의 비밀번호를 암호화해 생성)" >&2
   missing=1
+  reasons+=("$pass2file 없음")
 fi
 if [ "$missing" = "1" ]; then
   echo "위 파일을 만든 뒤 다시 실행하십시오." >&2
+  if [ "$cron" = "1" ]; then
+    msg="설정 확인 실패 —"
+    for r in "${reasons[@]}"; do msg="$msg $r;"; done
+    cron_log "${msg%;}"
+  fi
   exit 1
+fi
+if [ "$cron" = "1" ]; then
+  # 확인만 하므로 rf.conf 안내·참고용 문구는 생략 (출력은 어차피 버려짐)
+  exec "$BIN" account verify ${args[@]+"${args[@]}"}
 fi
 if [ ! -f "$rfconf" ]; then
   echo "[경고] $rfconf 없음 — 1순위 계정이 거부되는 호스트는 계정을 자동으로 만들 수 없고 보고·관리자 직접 입력만 가능합니다." >&2

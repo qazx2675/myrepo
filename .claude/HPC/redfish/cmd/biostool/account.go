@@ -87,6 +87,9 @@ type acctHost struct {
 	// roleAsked 는 Role 이 설정(user2_role*)이 아니라 운영자 답(askUser2Roles)에서 왔다는 표시입니다.
 	// 설정에 없는 권한으로는 이미 있는 계정의 권한을 바꾸지 않습니다 (updateRole).
 	roleAsked bool
+	// u1Listed 는 1순위 칸에서 2순위로만 접속했을 때 그 세션의 계정 목록에 1순위 계정 이름이 있었다는 표시입니다
+	// (있는데 거부됨 = 비밀번호 다름. cron 분류 classifyVerify 가 user1없음과 로그인실패를 가르는 데 씀).
+	u1Listed bool
 }
 
 func newAcctHost(t Target, op string) *acctHost { return &acctHost{Target: t, Op: op, Rollback: "-"} }
@@ -472,6 +475,9 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	}
 	if len(hs) > 1 {
 		members, lerr := listAccounts(c, accountsCollection(c))
+		if lerr == nil && li.Source != credPrimary && findAccount(members, h.User) != nil {
+			h.u1Listed = true
+		}
 		for _, x := range hs[1:] {
 			x.Source, x.Vendor, x.Model = li.Source, h.Vendor, h.Model
 			switch {
@@ -1298,6 +1304,11 @@ const accountUsage = `사용법:
   -stdin-ok         (create·verify) 터미널이 아닌 입력의 y/n 허용
   -j <N>            동시 처리 수 (기본 100, 최대 300)    -list-max <N>  상태별로 나열할 호스트 수 (기본 20)
   -ucsm             대상이 Cisco UCSM (XML API, 로컬 사용자). 대상은 UCSM 주소
+  -from <파일>      (verify) 대상 목록 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
+  -cron             (verify) crontab 모드: 점검 예정 호스트만(30일 주기) 읽기 전용 확인, 질문·BMC 쓰기 없음
+                    결과는 툴 폴더 mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt·state/account_check.tsv
+  -window HH:MM     (verify -cron) 시간창 끝 (기본 08:00, 5분 전부터 새 호스트 시작 안 함)
+  -cron-line        (verify) crontab 에 넣을 줄만 출력
 `
 
 type accountFlags struct {
@@ -1328,6 +1339,10 @@ func cmdAccount(args []string) error {
 	fs.IntVar(&af.workers, "j", 0, "동시 처리 수 (기본 100, 최대 300)")
 	fs.IntVar(&af.listMax, "list-max", 20, "상태별로 나열할 호스트 수")
 	fs.BoolVar(&af.ucsm, "ucsm", false, "대상이 Cisco UCSM (XML API)")
+	cronMode := fs.Bool("cron", false, "(verify) crontab 모드: 점검 예정 호스트만 읽기 전용 확인 (질문·쓰기 없음, 결과는 mgmt_account.log)")
+	cronLine := fs.Bool("cron-line", false, "(verify) crontab 에 넣을 줄만 출력")
+	window := fs.String("window", "08:00", "(verify -cron) 시간창 끝 HH:MM — 5분 전부터 새 호스트 시작 안 함")
+	from := fs.String("from", "", "(verify) 대상 목록 대신 todo·보류 파일(mgmt_account_todo.txt 등)의 첫 열")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -1337,7 +1352,17 @@ func cmdAccount(args []string) error {
 	if op == "verify" && af.ucsm {
 		return errors.New("account verify 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
 	}
-	rc, err := prepare(co, "", "")
+	if op != "verify" && (*cronMode || *cronLine || *from != "") {
+		return errors.New("-cron, -cron-line, -from 은 account verify 에서만 씁니다")
+	}
+	if *cronLine {
+		fmt.Println(cronLineText(toolDir(co.conf)))
+		return nil
+	}
+	if *cronMode {
+		return cmdAccountCron(co, *window, *from)
+	}
+	rc, err := prepareFrom(co, *from)
 	if err != nil {
 		return err
 	}
@@ -1384,6 +1409,63 @@ func cmdAccount(args []string) error {
 		return runAccountCreate(rc, env, af, dir, workers, p)
 	}
 	return runAccountChange(rc, env, af, dir, workers, p)
+}
+
+// prepareFrom 은 from 이 있으면 그 파일의 첫 열(readFromList)을 대상으로, 없으면 -user 목록으로 prepare 합니다.
+func prepareFrom(co *commonOpts, from string) (*runContext, error) {
+	if from == "" {
+		return prepare(co, "", "")
+	}
+	list, err := readFromList(from)
+	if err != nil {
+		return nil, err
+	}
+	co.targetsPaste = true
+	return prepare(co, strings.Join(list, "\n"), "")
+}
+
+// cmdAccountCron 은 account verify -cron 입니다: 잠금 → 준비 → runAccountCron. 표준입력을 열지 않고 결과 폴더도 만들지 않습니다.
+// 실행 전 실패(잠금·설정·대상)는 mgmt_account.log 에 한 줄 남깁니다 (cron 은 출력을 버리므로).
+// 다른 cron 이 실행 중이면 한 줄 남기고 종료코드 0.
+func cmdAccountCron(co *commonOpts, window, from string) error {
+	dir := toolDir(co.conf)
+	fail := func(err error) error {
+		_ = appendCronLog(dir, cronNoteLine(time.Now(), "실행 실패: "+err.Error()))
+		return err
+	}
+	release, ok, err := acctCronLock(dir)
+	if err != nil {
+		return fail(fmt.Errorf("잠금 파일: %w", err))
+	}
+	if !ok {
+		msg := "이미 실행 중"
+		if pid := cronLockPID(filepath.Join(dir, "state", acctLockFile)); pid > 0 {
+			msg += fmt.Sprintf(" (PID %d)", pid)
+		}
+		msg += " — 이번 실행은 건너뜀"
+		_ = appendCronLog(dir, cronNoteLine(time.Now(), msg))
+		fmt.Println(msg)
+		return nil
+	}
+	defer release()
+	rc, err := prepareFrom(co, from)
+	if err != nil {
+		return fail(err)
+	}
+	if rc.Conf.User2 == "" {
+		return fail(errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오"))
+	}
+	env, err := newAcctEnv(rc, false)
+	if err != nil {
+		return fail(err)
+	}
+	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30})
+	if sum.End.IsZero() && err != nil {
+		return fail(err)
+	}
+	fmt.Printf("account cron: 예정 %d / 완료 %d / 정상 외 %d / 미완료 %d — %s\n", sum.Due, sum.Done, sum.Abnormal, sum.Unfinished,
+		filepath.ToSlash(filepath.Join(dir, acctLogName)))
+	return err
 }
 
 // runAccountCreate: 점검 → 목록 → Y/n → 생성·검증·롤백.

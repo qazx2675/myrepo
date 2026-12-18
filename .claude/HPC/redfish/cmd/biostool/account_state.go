@@ -21,6 +21,9 @@ type acctState struct {
 	Result   string // OK / 통신불가 / user1없음 / user2없음 / 권한다름 / 로그인실패 / 확인불가
 	FixFails int
 	Muted    bool // 제안 중지 (D8)
+	// IP·Detail 은 todo 작성용 마지막 확인 정보입니다 (6·7번째 열, 옛 5열 파일도 읽음).
+	IP     string
+	Detail string
 }
 
 // normalizeAcctKey 는 상태 키(호스트 입력 정규화)를 돌려줍니다.
@@ -30,6 +33,23 @@ func normalizeAcctKey(s string) string {
 
 func acctClean(s string) string {
 	return strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(s)
+}
+
+// acctDash 는 빈 값을 "-" 로 씁니다 (탭 칸이 비어 줄이 어긋나 보이지 않게). acctUnDash 는 그 반대.
+func acctDash(s string) string {
+	s = strings.TrimSpace(acctClean(s))
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func acctUnDash(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "-" {
+		return ""
+	}
+	return s
 }
 
 // loadAcctState 는 상태 파일을 읽습니다. 파일이 없으면 빈 맵. 깨진 줄은 건너뜁니다.
@@ -72,7 +92,11 @@ func loadAcctState(path string) (map[string]*acctState, error) {
 				continue
 			}
 		}
-		m[key] = &acctState{Host: key, Checked: checked, Result: strings.TrimSpace(c[2]), FixFails: n, Muted: muted}
+		st := &acctState{Host: key, Checked: checked, Result: strings.TrimSpace(c[2]), FixFails: n, Muted: muted}
+		if len(c) >= 7 {
+			st.IP, st.Detail = acctUnDash(c[5]), acctUnDash(c[6])
+		}
+		m[key] = st
 	}
 	return m, sc.Err()
 }
@@ -95,7 +119,8 @@ func saveAcctState(path string, m map[string]*acctState) error {
 		if s == nil {
 			continue
 		}
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%t\n", acctClean(k), acctClean(s.Checked), acctClean(s.Result), s.FixFails, s.Muted)
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%t\t%s\t%s\n", acctClean(k), acctClean(s.Checked), acctClean(s.Result), s.FixFails, s.Muted,
+			acctDash(s.IP), acctDash(s.Detail))
 	}
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -199,4 +224,14 @@ func recordAcctResult(m map[string]*acctState, key, result string, today time.Ti
 		st.FixFails = 0
 		st.Muted = false
 	}
+}
+
+// setAcctInfo 는 todo 작성용 IP·사유를 기록합니다 (recordAcctResult 뒤에 부름). 사유는 sanitizeDetail 로 정리합니다.
+func setAcctInfo(m map[string]*acctState, key, ip, detail string) {
+	st := m[normalizeAcctKey(key)]
+	if st == nil {
+		return
+	}
+	st.IP = strings.TrimSpace(ip)
+	st.Detail = sanitizeDetail(detail)
 }

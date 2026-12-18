@@ -1,0 +1,823 @@
+package main
+
+// account verify -cron: crontab 으로 매일 00:00 에 돌려 "점검 예정" 호스트만 읽기 전용으로 확인합니다.
+//
+//   - 대상: 상태 파일(state/account_check.tsv)에 없거나 마지막 확인 날짜가 30일 이상 지난 호스트 (dueTargets).
+//   - 확인은 probeVerify(1순위 로그인 → 목록 → user2 로그인 1회) 하나뿐이고 BMC 쓰기·질문·표준입력 읽기가 없습니다.
+//   - 시간창: 새 시작 마감 = WindowEnd-5분 (기본 07:55), 목표 종료 = WindowEnd-30분 (07:30).
+//     마감은 "시작 시각 뒤에 오는 첫 WindowEnd" 기준입니다: 00:00~07:59 에 시작하면 그날 07:55,
+//     08:00 이후 손으로 시작하면 다음 날 07:55 (07:55~07:59 에 시작하면 새로 시작하는 호스트 없음).
+//   - 동시 수: 첫 1분은 MinJ, 그 뒤 매 1분 "남은 예정 × 실측 호스트당 초 ÷ 목표 종료까지 초" 를 [MinJ, MaxJ] 로 자름.
+//     호스트당 초는 처리량으로 잼 (구간 초 × 동시 수 ÷ 구간 완료 수).
+//   - 인증 차단(auth_fail_stop): 처음 N대를 한 대씩 확인해 모두 AUTH_FAIL 이면 멈춤 (공통 비밀번호 오류로 7만 대 잠금 방지).
+//     이때 AUTH_FAIL 결과는 기록하지 않습니다 (비밀번호를 고친 뒤 다음 실행에서 다시 확인).
+//   - 상태는 100대마다·종료 시(SIGINT/SIGTERM 포함) 임시파일+rename 으로 저장합니다.
+//   - 결과: mgmt_account.log (실행 요약·부하·정상 외 호스트 줄, 이어 쓰기), mgmt_account_todo.txt (조치 필요, 매번 재작성).
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	acctLogName      = "mgmt_account.log"
+	acctTodoName     = "mgmt_account_todo.txt"
+	acctStateFile    = "account_check.tsv"
+	acctLockFile     = "account_cron.lock"
+	cronTimeout      = 10 * time.Second
+	cronRecalc       = 60 * time.Second
+	cronSampleGap    = 5 * time.Second
+	cronFlushEvery   = 100
+	cronStopBefore   = 5 * time.Minute  // WindowEnd 이만큼 전부터 새 호스트 시작 안 함
+	cronTargetBefore = 30 * time.Minute // WindowEnd 이만큼 전까지 끝내는 것이 목표
+	cronLockMaxAge   = 24 * time.Hour   // 이보다 오래된 잠금은 PID 와 무관하게 회수 (PID 재사용 대비)
+	cronLockFresh    = 10 * time.Second // PID 가 아직 안 적힌 새 잠금은 이 시간 동안 회수하지 않음
+)
+
+// cron 결과 상태 (D5). recordAcctResult 의 "OK"·"통신불가" 와 같은 문자열입니다.
+const (
+	acctResOK      = "OK"
+	acctResUnreach = "통신불가"
+	acctResNoU1    = "user1없음"
+	acctResNoU2    = "user2없음"
+	acctResRole    = "권한다름"
+	acctResLogin   = "로그인실패"
+	acctResUnknown = "확인불가"
+)
+
+// 중단 사유 (cronSummary.Stop)
+const (
+	cronStopDeadline = "마감"
+	cronStopSignal   = "신호"
+	cronStopAuth     = "인증차단"
+)
+
+func acctStatePath(dir string) string { return filepath.Join(dir, "state", acctStateFile) }
+
+// toolDir 은 툴 폴더(bios.conf 가 있는 폴더)의 절대 경로입니다. 래퍼가 스크립트 폴더로 cd 한 뒤 -conf bios.conf 로 부르므로 스크립트 폴더와 같습니다.
+func toolDir(conf string) string {
+	if a, err := filepath.Abs(conf); err == nil {
+		return filepath.Dir(a)
+	}
+	return filepath.Dir(conf)
+}
+
+// cronOpts 는 runAccountCron 의 설정입니다. Now·Probe 는 시험에서 바꿔 넣습니다.
+type cronOpts struct {
+	Dir        string                   // 툴 폴더 (로그·todo·state 위치)
+	Now        func() time.Time         // 기본 time.Now
+	WindowEnd  string                   // "08:00"; 새 시작 마감 = WindowEnd-5분, 목표 종료 = WindowEnd-30분
+	MinJ, MaxJ int                      // 5, 30
+	Probe      func(Target) []*acctHost // 기본 env.probeVerify
+	FlushEvery int                      // 상태 저장 간격(대), 기본 100
+	CycleDays  int                      // 확인 주기(일), 기본 30
+
+	cancel <-chan struct{} // 시험용 취소 (nil 이면 SIGINT/SIGTERM 을 받음)
+	onJobs func(int)       // 시험용: 동시 수가 정해질 때마다 불림
+}
+
+// cronSummary 는 cron 1회 실행 요약입니다.
+type cronSummary struct {
+	Due, Done, Abnormal, Unfinished int
+	CPUAvg, CPUPeak                 float64
+	MemAvgMB, MemPeakMB             float64
+	Start, End                      time.Time
+	JMin, JMax                      int       // 실제로 쓴 동시 수 범위 (병렬 단계 기준)
+	Deadline                        time.Time // 새 시작 마감
+	Stop                            string    // "" | 마감 | 신호 | 인증차단
+}
+
+// classifyVerify 는 probeVerify 결과(호스트 1대의 [user1 칸, user2 칸])를 cron 상태 1개로 줄입니다.
+func classifyVerify(g []*acctHost) string {
+	s, _ := classifyVerifyDetail(g)
+	return s
+}
+
+// classifyVerifyDetail 은 상태와 로그·todo 의 사유 칸을 돌려줍니다 (비밀번호 없음). 우선순위:
+//
+//	이름 해석 실패(NO_HOSTS_ENTRY 등)              → 확인불가
+//	user1 칸 UNREACHABLE/TIMEOUT                  → 통신불가 (날짜를 넣지 않아 다음 날 재시도)
+//	user1 칸 AUTH_FAIL (2순위도 안 되거나 없음)      → 로그인실패 ("user1 ..." 사유)
+//	user1 칸 2순위로만 접속 + 목록에 user1 이름 있음 → 로그인실패 ("user1 ... 비밀번호 다름")
+//	user1 칸 2순위로만 접속 + 이름 없음             → user1없음
+//	user1 칸 그 밖(BMC_ERROR·UNSUPPORTED 등)        → 확인불가
+//	user2 로그인 거부(LOGIN_FAIL)                   → 로그인실패 ("user2 ..." 사유, 권한이 달라도 로그인실패 우선)
+//	user2 로그인 통신 오류(LOGIN_UNKNOWN)           → 통신불가
+//	user2 권한 다름(NEED_ROLE_UPDATE, 로그인 OK)     → 권한다름
+//	user2 목록에 없음                               → user2없음 (목록을 못 읽었으면 확인불가)
+//	user2 있고 로그인 OK                            → OK
+func classifyVerifyDetail(g []*acctHost) (string, string) {
+	if len(g) == 0 || g[0] == nil {
+		return acctResUnknown, "점검 결과 없음"
+	}
+	h := g[0]
+	u1 := "user1(" + sanitizeDetail(h.User) + ")"
+	if h.Target.Err != "" {
+		return acctResUnknown, "이름 해석 실패 (" + h.Target.Err + ")"
+	}
+	switch h.Status {
+	case StatusUnreachable, StatusTimeout:
+		return acctResUnreach, h.Detail
+	case StatusAuthFail:
+		return acctResLogin, u1 + " 로그인 거부 (2순위 계정도 안 됨/없음): " + h.Detail
+	case acctNeedCreate:
+		if h.u1Listed {
+			return acctResLogin, u1 + " 계정은 있으나 비밀번호 다름 — 2순위로만 접속"
+		}
+		return acctResNoU1, u1 + " 없음 — 2순위(rf.conf)로만 접속"
+	case acctPrimaryOK:
+	default:
+		return acctResUnknown, strings.TrimSpace(h.Status + " " + h.Detail)
+	}
+	if len(g) < 2 || g[1] == nil {
+		return acctResOK, ""
+	}
+	u := g[1]
+	u2 := "user2(" + sanitizeDetail(u.User) + ")"
+	switch {
+	case u.Login == acctLoginFail:
+		return acctResLogin, u2 + " 로그인 거부 (비밀번호 다름·잠금 등)"
+	case u.Login == acctLoginUnknown:
+		return acctResUnreach, u2 + " " + u.Detail
+	case u.Status == acctNeedRoleUpdate:
+		return acctResRole, u2 + " 권한 " + orDefault(sanitizeDetail(u.curRole), "?") + " → " + orDefault(sanitizeDetail(u.acctRole()), "?")
+	case u.Status == acctNeedCreate && u.Detail == "":
+		return acctResNoU2, u2 + " 없음"
+	case u.Status == acctNeedCreate:
+		return acctResUnknown, u2 + " " + u.Detail
+	case u.Status == acctPresent && u.Login == acctLoginOK:
+		return acctResOK, ""
+	case u.Status == StatusUnreachable || u.Status == StatusTimeout:
+		return acctResUnreach, u.Detail
+	}
+	return acctResUnknown, strings.TrimSpace(u2 + " " + u.Status + " " + u.Detail)
+}
+
+// acctTodoResult 는 todo(조치 필요)에 넣는 상태입니다 (통신불가·확인불가는 log 에만).
+func acctTodoResult(r string) bool {
+	switch r {
+	case acctResNoU1, acctResNoU2, acctResRole, acctResLogin:
+		return true
+	}
+	return false
+}
+
+// cronHardenConf 는 cron 모드 요청 설정입니다: 타임아웃 10초, 통신 오류 재시도 1회 (로그인 거부는 재시도 없음).
+func cronHardenConf(c *Config) {
+	if c == nil {
+		return
+	}
+	c.Timeout = cronTimeout
+	c.Retries = 1
+}
+
+// cronDeadline 은 새 시작 마감(시작 뒤 첫 WindowEnd 의 5분 전)입니다.
+func cronDeadline(start time.Time, windowEnd string) (time.Time, error) {
+	hh, mm, ok := parseHHMM(windowEnd)
+	if !ok {
+		return time.Time{}, fmt.Errorf("-window %q 형식 오류 (HH:MM, 예 08:00)", windowEnd)
+	}
+	end := time.Date(start.Year(), start.Month(), start.Day(), hh, mm, 0, 0, start.Location())
+	if !start.Before(end) {
+		end = end.AddDate(0, 0, 1)
+	}
+	return end.Add(-cronStopBefore), nil
+}
+
+func parseHHMM(s string) (int, int, bool) {
+	p := strings.Split(strings.TrimSpace(s), ":")
+	if len(p) != 2 {
+		return 0, 0, false
+	}
+	h, e1 := strconv.Atoi(p[0])
+	m, e2 := strconv.Atoi(p[1])
+	if e1 != nil || e2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, 0, false
+	}
+	return h, m, true
+}
+
+// ---- 부하 측정 ----
+
+type loadMeter struct {
+	now             func() time.Time
+	t0, last        time.Time
+	cpu0, lastCPU   float64
+	cpuPeak         float64
+	memSum, memPeak float64
+	memN            int
+	cpuAvg          float64
+	sampleFn        func() (float64, float64)
+}
+
+func newLoadMeter(now func() time.Time) *loadMeter {
+	m := &loadMeter{now: now, sampleFn: sampleLoad}
+	t := now()
+	c, r := m.sampleFn()
+	m.t0, m.last, m.cpu0, m.lastCPU = t, t, c, c
+	m.addMem(r)
+	return m
+}
+
+func (m *loadMeter) addMem(r float64) {
+	m.memSum += r
+	m.memN++
+	if r > m.memPeak {
+		m.memPeak = r
+	}
+}
+
+// maybe 는 마지막 샘플에서 5초 이상 지났으면 샘플합니다.
+func (m *loadMeter) maybe(t time.Time) {
+	if t.Sub(m.last) >= cronSampleGap {
+		m.sample(t)
+	}
+}
+
+func (m *loadMeter) sample(t time.Time) {
+	c, r := m.sampleFn()
+	if dt := t.Sub(m.last).Seconds(); dt > 0 {
+		if pct := (c - m.lastCPU) / dt * 100; pct > m.cpuPeak {
+			m.cpuPeak = pct
+		}
+	}
+	if dt := t.Sub(m.t0).Seconds(); dt > 0 {
+		m.cpuAvg = (c - m.cpu0) / dt * 100
+	}
+	m.last, m.lastCPU = t, c
+	m.addMem(r)
+}
+
+func (m *loadMeter) fill(s *cronSummary) {
+	m.sample(m.now())
+	if m.cpuPeak < m.cpuAvg {
+		m.cpuPeak = m.cpuAvg
+	}
+	s.CPUAvg, s.CPUPeak = m.cpuAvg, m.cpuPeak
+	if m.memN > 0 {
+		s.MemAvgMB = m.memSum / float64(m.memN)
+	}
+	s.MemPeakMB = m.memPeak
+}
+
+// ---- 실행 ----
+
+type cronExec struct {
+	o         cronOpts
+	deadline  time.Time
+	statePath string
+	m         map[string]*acctState
+
+	mu       sync.Mutex
+	cond     *sync.Cond
+	inflight int
+	limit    int
+	done     int
+	abnormal int
+	lines    []string
+	saveErr  error
+	jmin     int
+	jmax     int
+}
+
+func (x *cronExec) probe(t Target) (g []*acctHost) {
+	defer func() {
+		if v := recover(); v != nil {
+			h := newAcctHost(t, "verify")
+			h.Status, h.Detail = "INTERNAL_ERROR", fmt.Sprint("내부 오류: ", v)
+			g = []*acctHost{h}
+		}
+	}()
+	return x.o.Probe(t)
+}
+
+// record 는 한 호스트 결과를 상태 맵·로그 줄에 넣고 FlushEvery 대마다 상태 파일을 저장합니다.
+func (x *cronExec) record(t Target, g []*acctHost) {
+	st, det := classifyVerifyDetail(g)
+	now := x.o.Now()
+	host := t.Hostname
+	if host == "" {
+		host = t.Input
+	}
+	key := normalizeAcctKey(t.Input)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	recordAcctResult(x.m, key, st, now)
+	setAcctInfo(x.m, key, t.IP, det)
+	x.done++
+	if st != acctResOK {
+		x.abnormal++
+		x.lines = append(x.lines, cronLogLine(now, host, t.IP, st, det))
+	}
+	if x.done%x.o.FlushEvery == 0 {
+		if err := saveAcctState(x.statePath, x.m); err != nil && x.saveErr == nil {
+			x.saveErr = err
+		}
+	}
+}
+
+func (x *cronExec) stopReason(now time.Time) string {
+	if x.o.cancel != nil && chanClosed(x.o.cancel) {
+		return cronStopSignal
+	}
+	if !now.Before(x.deadline) {
+		return cronStopDeadline
+	}
+	return ""
+}
+
+func (x *cronExec) setLimitLocked(j int) {
+	if j < x.o.MinJ {
+		j = x.o.MinJ
+	}
+	if j > x.o.MaxJ {
+		j = x.o.MaxJ
+	}
+	x.limit = j
+	if x.jmin == 0 || j < x.jmin {
+		x.jmin = j
+	}
+	if j > x.jmax {
+		x.jmax = j
+	}
+	x.cond.Broadcast()
+	if x.o.onJobs != nil {
+		x.o.onJobs(j)
+	}
+}
+
+// recalc 는 지난 구간(last~now)의 처리량으로 동시 수를 다시 정합니다.
+func (x *cronExec) recalc(now, last time.Time, doneBefore, remaining int, target time.Time) int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	doneWin := x.done - doneBefore
+	need := x.limit * 2 // 구간 안에 끝난 호스트가 없으면 (모두 느림) 두 배로
+	if doneWin > 0 {
+		perHost := now.Sub(last).Seconds() * float64(x.limit) / float64(doneWin)
+		left := target.Sub(now).Seconds()
+		if left <= 0 {
+			need = x.o.MaxJ
+		} else {
+			need = int(math.Ceil(float64(remaining) * perHost / left))
+		}
+	}
+	x.setLimitLocked(need)
+	return x.done
+}
+
+// runAccountCron 은 점검 예정 호스트를 시간창 안에서 읽기 전용으로 확인하고 상태·로그·todo 를 씁니다.
+// 쓰기 경로(생성·재설정·권한 변경)는 부르지 않고 o.Probe(기본 env.probeVerify)만 부릅니다. 표준입력을 읽지 않습니다.
+// 반환 오류: 시작 전 오류(시간창 형식·상태 파일 읽기)는 sum.End 가 비고 로그를 쓰지 않습니다 (호출자가 한 줄 남김).
+// 실행 뒤 오류(상태·todo·로그 저장)는 로그를 쓴 뒤 돌려줍니다.
+func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.WindowEnd == "" {
+		o.WindowEnd = "08:00"
+	}
+	if o.MinJ <= 0 {
+		o.MinJ = 5
+	}
+	if o.MaxJ <= 0 {
+		o.MaxJ = 30
+	}
+	if o.MaxJ < o.MinJ {
+		o.MaxJ = o.MinJ
+	}
+	if o.FlushEvery <= 0 {
+		o.FlushEvery = cronFlushEvery
+	}
+	if o.Probe == nil {
+		if env == nil {
+			return cronSummary{}, errors.New("내부 오류: 확인 함수 없음")
+		}
+		o.Probe = env.probeVerify
+	}
+	if rc != nil {
+		cronHardenConf(rc.Conf)
+	}
+	if env != nil && (rc == nil || env.conf != rc.Conf) {
+		cronHardenConf(env.conf)
+	}
+	start := o.Now()
+	sum := cronSummary{Start: start}
+	deadline, err := cronDeadline(start, o.WindowEnd)
+	if err != nil {
+		return sum, err
+	}
+	sum.Deadline = deadline
+	target := deadline.Add(cronStopBefore - cronTargetBefore)
+	x := &cronExec{o: o, deadline: deadline, statePath: acctStatePath(o.Dir)}
+	x.cond = sync.NewCond(&x.mu)
+	if x.m, err = loadAcctState(x.statePath); err != nil {
+		return sum, fmt.Errorf("상태 파일 %s: %w", x.statePath, err)
+	}
+
+	if o.cancel == nil {
+		cancel := make(chan struct{})
+		sigc := make(chan os.Signal, 1)
+		signal.Notify(sigc, os.Interrupt, syscall.SIGTERM)
+		quit := make(chan struct{})
+		defer func() {
+			signal.Stop(sigc)
+			close(quit)
+		}()
+		go func() {
+			select {
+			case <-sigc:
+				close(cancel)
+			case <-quit:
+			}
+		}()
+		x.o.cancel = cancel
+	}
+
+	var ts []Target // Cisco XML 대상은 확인하지 않는다 (account verify 와 같음)
+	authStop := 0
+	if rc != nil {
+		for _, t := range rc.Targets {
+			if !t.XML {
+				ts = append(ts, t)
+			}
+		}
+		if rc.Conf != nil {
+			authStop = rc.Conf.AuthFailStop
+		}
+	}
+	due := dueTargets(ts, x.m, start, o.CycleDays)
+	sum.Due = len(due)
+	meter := newLoadMeter(o.Now)
+
+	next := 0
+	// 웜업: 처음 authStop 대(접속한 호스트 기준)를 한 대씩. 모두 AUTH_FAIL 이면 멈춘다.
+	if authStop > 0 && len(due) > 0 {
+		type res struct {
+			t Target
+			g []*acctHost
+		}
+		var warm []res
+		attempts, fails, loggedIn := 0, 0, false
+		for next < len(due) && !loggedIn && attempts < authStop {
+			if r := x.stopReason(o.Now()); r != "" {
+				sum.Stop = r
+				break
+			}
+			g := x.probe(due[next])
+			warm = append(warm, res{due[next], g})
+			next++
+			var h *acctHost
+			if len(g) > 0 {
+				h = g[0]
+			}
+			switch {
+			case h == nil:
+				attempts++
+			case h.Status == StatusAuthFail:
+				fails++
+				attempts++
+			case h.Target.Err != "":
+			case h.Source != "":
+				loggedIn = true
+				attempts++
+			default:
+				attempts++
+			}
+			meter.maybe(o.Now())
+		}
+		tripped := fails >= authStop
+		for _, w := range warm {
+			if tripped && len(w.g) > 0 && w.g[0].Status == StatusAuthFail {
+				continue // 공통 비밀번호 오류일 수 있어 기록하지 않음 (다음 실행에서 다시 확인)
+			}
+			x.record(w.t, w.g)
+		}
+		if tripped {
+			sum.Stop = cronStopAuth
+		}
+	}
+
+	if sum.Stop == "" && next < len(due) {
+		x.mu.Lock()
+		x.setLimitLocked(o.MinJ)
+		x.mu.Unlock()
+		idx := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < o.MaxJ; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range idx {
+					x.record(due[i], x.probe(due[i]))
+					x.mu.Lock()
+					x.inflight--
+					x.cond.Broadcast()
+					x.mu.Unlock()
+				}
+			}()
+		}
+		lastRecalc := o.Now()
+		x.mu.Lock()
+		doneAt := x.done
+		x.mu.Unlock()
+		for ; next < len(due); next++ {
+			now := o.Now()
+			if r := x.stopReason(now); r != "" {
+				sum.Stop = r
+				break
+			}
+			if now.Sub(lastRecalc) >= cronRecalc {
+				doneAt = x.recalc(now, lastRecalc, doneAt, len(due)-next, target)
+				lastRecalc = now
+			}
+			meter.maybe(now)
+			x.mu.Lock()
+			for x.inflight >= x.limit {
+				x.cond.Wait()
+			}
+			x.inflight++
+			x.mu.Unlock()
+			if r := x.stopReason(o.Now()); r != "" { // 자리를 기다리는 사이 마감·신호
+				x.mu.Lock()
+				x.inflight--
+				x.mu.Unlock()
+				sum.Stop = r
+				break
+			}
+			idx <- next
+		}
+		close(idx)
+		wg.Wait()
+	}
+
+	x.mu.Lock()
+	sum.Done, sum.Abnormal = x.done, x.abnormal
+	sum.JMin, sum.JMax = x.jmin, x.jmax
+	lines := x.lines
+	serr := x.saveErr
+	x.mu.Unlock()
+	sum.Unfinished = sum.Due - sum.Done
+	meter.fill(&sum)
+	sum.End = o.Now()
+
+	var errs []string
+	if serr != nil {
+		errs = append(errs, "상태 저장(중간): "+serr.Error())
+	}
+	if err := saveAcctState(x.statePath, x.m); err != nil {
+		errs = append(errs, "상태 저장: "+err.Error())
+	}
+	if _, err := writeAcctTodo(o.Dir, x.m); err != nil {
+		errs = append(errs, "todo 저장: "+err.Error())
+	}
+	block := cronLogBlock(sum, lines, errs)
+	if err := appendCronLog(o.Dir, block); err != nil {
+		errs = append(errs, "로그 저장: "+err.Error())
+	}
+	if len(errs) > 0 {
+		return sum, errors.New(strings.Join(errs, "; "))
+	}
+	return sum, nil
+}
+
+// ---- 로그·todo ----
+
+const cronTimeLayout = "2006-01-02 15:04:05"
+
+// dispWidth 는 터미널 표시 폭입니다 (한글 등 넓은 글자는 2칸).
+func dispWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		if r >= 0x1100 && (r <= 0x115f || (r >= 0x2e80 && r <= 0xa4cf) || (r >= 0xac00 && r <= 0xd7a3) || (r >= 0xf900 && r <= 0xfaff) || (r >= 0xff00 && r <= 0xff60)) {
+			w += 2
+		} else {
+			w++
+		}
+	}
+	return w
+}
+
+// cronLogLine 은 정상 외 호스트 한 줄입니다: 시각 호스트 IP 상태(12칸 맞춤) 사유.
+func cronLogLine(t time.Time, host, ip, st, det string) string {
+	pad := 12 - dispWidth(st)
+	if pad < 2 {
+		pad = 2
+	}
+	return fmt.Sprintf("%s  %s  %s  %s%s%s\n", t.Format(cronTimeLayout), acctDash(sanitizeDetail(host)), acctDash(ip), st,
+		strings.Repeat(" ", pad), acctDash(sanitizeDetail(det)))
+}
+
+func cronLogBlock(s cronSummary, lines []string, errs []string) string {
+	var b strings.Builder
+	end := s.End.Format("15:04:05")
+	if s.End.Format("2006-01-02") != s.Start.Format("2006-01-02") {
+		end = s.End.Format(cronTimeLayout)
+	}
+	fmt.Fprintf(&b, "=== %s ~ %s  예정 %d / 완료 %d / 정상 외 %d / 미완료 %d\n",
+		s.Start.Format(cronTimeLayout), end, s.Due, s.Done, s.Abnormal, s.Unfinished)
+	fmt.Fprintf(&b, "    부하: CPU 평균 %.1f%% 최대 %.1f%% · 메모리 평균 %.0fMB 최대 %.0fMB · 동시 %d~%d\n",
+		s.CPUAvg, s.CPUPeak, s.MemAvgMB, s.MemPeakMB, s.JMin, s.JMax)
+	switch s.Stop {
+	case cronStopDeadline:
+		fmt.Fprintf(&b, "    중단: %s 이후 새 호스트를 시작하지 않음 — 미완료 %d대는 다음 실행에서 먼저 점검\n", s.Deadline.Format("15:04"), s.Unfinished)
+	case cronStopSignal:
+		fmt.Fprintf(&b, "    중단: 종료 신호(SIGINT/SIGTERM) — 진행 중 호스트만 마치고 저장, 미완료 %d대는 다음 실행에서 점검\n", s.Unfinished)
+	case cronStopAuth:
+		fmt.Fprintf(&b, "    중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패(auth_fail_stop) — bios.conf user / pass.enc 확인, 미완료 %d대\n", s.Unfinished)
+	}
+	for _, e := range errs {
+		fmt.Fprintf(&b, "    경고: %s\n", sanitizeDetail(e))
+	}
+	for _, l := range lines {
+		b.WriteString(l)
+	}
+	return b.String()
+}
+
+// appendCronLog 는 mgmt_account.log 에 이어 씁니다 (없으면 0600 으로 만듦).
+func appendCronLog(dir, text string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, acctLogName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// cronNoteLine 은 실행 요약 대신 남기는 한 줄입니다 (잠금으로 건너뜀·설정 오류 등).
+func cronNoteLine(t time.Time, msg string) string {
+	return fmt.Sprintf("=== %s  %s\n", t.Format(cronTimeLayout), sanitizeDetail(msg))
+}
+
+// writeAcctTodo 는 상태 파일 전체 기준으로 mgmt_account_todo.txt 를 다시 씁니다 (0600, 임시파일+rename).
+// 조치가 필요한 상태(user1없음·user2없음·권한다름·로그인실패)만, 제안 중지(Muted) 호스트는 "#muted" 주석 줄.
+// 첫 열은 상태 키(정규화한 user.txt 입력)라 -from 으로 다시 읽으면 같은 호스트·같은 상태 행이 됩니다.
+func writeAcctTodo(dir string, m map[string]*acctState) (string, error) {
+	keys := make([]string, 0, len(m))
+	for k, st := range m {
+		if st != nil && acctTodoResult(st.Result) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("# 조치 필요 (bash bios.sh fix)\n")
+	b.WriteString("# host\tip\t상태\tdetail   (#muted 줄 = 제안 중지, 조치 대상 아님)\n")
+	for _, k := range keys {
+		st := m[k]
+		line := acctClean(k) + "\t" + acctDash(st.IP) + "\t" + st.Result + "\t" + acctDash(st.Detail) + "\n"
+		if st.Muted {
+			line = "#muted\t" + line
+		}
+		b.WriteString(line)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, acctTodoName)
+	return p, writeFileAtomic(p, []byte(b.String()), 0o600)
+}
+
+// readFromList 는 -from 파일(todo·보류 로그 등)의 첫 열을 대상으로 읽습니다.
+// "#" 로 시작하는 줄(#muted 포함)·빈 줄은 건너뛰고, 같은 호스트(대소문자·공백 무시)는 한 번만.
+func readFromList(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("-from %s 이(가) 없습니다", path)
+		}
+		return nil, fmt.Errorf("-from %s: %w", path, err)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) == 0 || !utf8.ValidString(f[0]) {
+			continue
+		}
+		k := normalizeAcctKey(f[0])
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, f[0])
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("-from %s 에 대상이 없습니다", path)
+	}
+	return out, nil
+}
+
+// ---- 잠금 ----
+
+// acctCronLock 은 dir/state/account_cron.lock 을 O_EXCL 로 만들어 PID 를 적습니다.
+// 이미 있으면: PID 가 비었거나(10초 이상 지난 경우)·숫자가 아니거나·그 프로세스가 없거나·24시간 넘은 잠금은 회수하고,
+// 아니면 ok=false (다른 cron 이 실행 중). release 는 자기 PID 가 적힌 잠금만 지웁니다.
+func acctCronLock(dir string) (release func(), ok bool, err error) {
+	sd := filepath.Join(dir, "state")
+	if err := os.MkdirAll(sd, 0o700); err != nil {
+		return nil, false, err
+	}
+	p := filepath.Join(sd, acctLockFile)
+	me := strconv.Itoa(os.Getpid())
+	for attempt := 0; attempt < 2; attempt++ {
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			_, werr := f.WriteString(me + "\n")
+			cerr := f.Close()
+			if werr != nil || cerr != nil {
+				os.Remove(p)
+				if werr == nil {
+					werr = cerr
+				}
+				return nil, false, werr
+			}
+			return func() {
+				if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) == me {
+					os.Remove(p)
+				}
+			}, true, nil
+		}
+		if !os.IsExist(err) {
+			return nil, false, err
+		}
+		if !cronLockStale(p) {
+			return nil, false, nil
+		}
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return nil, false, err
+		}
+	}
+	return nil, false, nil
+}
+
+func cronLockStale(p string) bool {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	age := time.Since(fi.ModTime())
+	if age > cronLockMaxAge {
+		return true
+	}
+	pid := cronLockPID(p)
+	if pid == 0 {
+		return age > cronLockFresh // 막 만들어져 PID 를 쓰는 중일 수 있음
+	}
+	return !pidAlive(pid)
+}
+
+// cronLockPID 는 잠금 파일의 PID (없거나 숫자가 아니면 0) 입니다.
+func cronLockPID(p string) int {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// cronLineText 는 crontab 에 넣을 줄입니다 (매일 00:00, 툴 폴더로 이동해 래퍼 실행, 출력은 버림 — 결과는 mgmt_account.log).
+func cronLineText(dir string) string {
+	return "0 0 * * * cd " + shQuote(dir) + " && bash account_verify.sh -cron >/dev/null 2>&1"
+}
+
+// shQuote 는 sh 에 그대로 넘길 수 있게 필요할 때만 작은따옴표로 감쌉니다.
+func shQuote(s string) string {
+	safe := s != ""
+	for _, r := range s {
+		if !(r == '/' || r == '.' || r == '_' || r == '-' || r == '+' || r == ':' || r == ',' || r == '@' ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r > 0x7f) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
