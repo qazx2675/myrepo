@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // account_check.go 는 점검(biostool check, bios.sh 의 bios) 끝에서 빠진 공용 계정을 만들자고 제안합니다 (Cisco XML 대상은 뺌).
@@ -18,6 +19,12 @@ import (
 //  3. 1순위·2순위 모두 인증 실패(AUTH_FAIL) → 목록을 보여 주고, 운영자가 관리자 ID·비밀번호를 직접 입력하면 그 계정으로
 //     호스트마다 1회만 로그인해 없는 계정만 만듭니다. 다른 벤더의 rf.conf 계정은 돌려가며 시험하지 않습니다 (계정 잠금 위험).
 //     입력한 계정으로도 로그인되지 않은 호스트는 다시 보여 주고 다른 계정을 받습니다 (빈 입력이면 끝, 최대 manualMaxRounds 번).
+//
+//  4. (user2 설정 시) 1순위 계정으로 접속했고 user2 가 목록에 있는 호스트 → user2 로 로그인을 호스트당 1회만 해 봅니다 (읽기 전용).
+//     로그인 거부(LOGIN_FAIL)인 호스트는 목록(최대 10대)과 account_user2_loginfail.txt(0600)로 보여 주고, [y/N] (기본 N) 으로
+//     1순위 계정 세션에서 user2 비밀번호를 pass2.enc 값으로 재설정합니다 (PASS_RESET, 재부팅·BIOS 변경 없음).
+//     통신 오류 등으로 확인하지 못한 호스트(LOGIN_UNKNOWN)는 경고 한 줄만 내고 건드리지 않습니다. dry-run 이면 WOULD_RESET 계획만 보여 줍니다.
+//     결과는 account_result.tsv 에 함께 남고, 재설정만 한 호스트는 다시 점검하지 않습니다. 1·2 단계에서 권한을 바꾼 호스트도 여기서 한 번 더 확인합니다.
 //
 // 1·2 는 확인 한 번으로 함께 만들고, 3 은 계정을 입력받은 뒤 따로 묻습니다. 기본 응답은 Y 입니다 (빈 입력도 생성).
 // 터미널이 아니면 -stdin-ok 없이는 묻지 않고, -no-prompt 면 안내만 합니다. dry-run 이면 1·2 는 계획만 보여 주고 3 은 묻지 않습니다.
@@ -37,6 +44,8 @@ const (
 	acctTargetsFile   = "account_targets.txt"
 	acctUser2File     = "account_user2_targets.txt"
 	acctUnfixableFile = "account_unfixable.txt"
+	// acctUser2LoginFailFile 은 user2 로그인이 거부된 호스트 목록입니다 (4단계).
+	acctUser2LoginFailFile = "account_user2_loginfail.txt"
 )
 
 // credManual 은 운영자가 직접 입력한 관리자 계정으로 로그인했다는 표시입니다 (acctHost.Source).
@@ -52,8 +61,11 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 	if run == nil || run.FromDump != "" {
 		return nil
 	}
-	var fb, u2, unfix []*hostCheck
+	var fb, u2, unfix, chk2 []*hostCheck
 	for _, h := range run.Hosts {
+		if h != nil && !h.Target.XML && h.Status == "" && h.CredSource == credPrimary && h.user2 == acctPresent && rc.Conf.User2 != "" {
+			chk2 = append(chk2, h) // 4단계: user2 가 목록에 있음 → 실제로 로그인되는지 확인 (아래 switch 와 별개로 겹칠 수 있음)
+		}
 		switch {
 		case h == nil || h.Target.XML:
 		case h.Status == "" && h.CredSource == credFallback:
@@ -115,7 +127,7 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 			fmt.Fprintf(w, "user2 생성 대상 목록: %s\n", filepath.ToSlash(path))
 		}
 	}
-	if len(fb)+len(u2)+len(unfix) == 0 {
+	if len(fb)+len(u2)+len(unfix)+len(chk2) == 0 {
 		return nil
 	}
 	env, err := newAcctEnv(rc, dryRun)
@@ -193,6 +205,10 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 	if len(unfix) > 0 {
 		done = append(done, manualCreate(env, unfix, af, dryRun, in, w, p, workers)...)
 	}
+	// 4: 1순위 계정으로 접속한 호스트의 user2 로그인 확인 → 거부되면 [y/N] 으로 비밀번호 재설정.
+	if len(chk2) > 0 {
+		done = append(done, verifyAndResetUser2(env, rc, run, chk2, af, dryRun, in, w, p, workers)...)
+	}
 	if len(done) == 0 {
 		return nil
 	}
@@ -205,6 +221,115 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 		}
 	}
 	return err
+}
+
+// verifyUser2Logins 는 점검에서 1순위 계정으로 접속했고 user2 가 목록에 있던 호스트 hs 에 user2 로 로그인을 호스트당 1회만 해 봅니다
+// (읽기 전용, 재시도 없음). 돌려주는 값은 hs 와 같은 순서의 user2 칸이며 Login 에 acctLoginOK/Fail/Unknown 이 들어갑니다.
+// 로그인 거부(AUTH_FAIL)만 LOGIN_FAIL 이고 통신 오류는 LOGIN_UNKNOWN 입니다. 비밀번호는 어떤 필드에도 넣지 않습니다.
+func verifyUser2Logins(env *acctEnv, hs []*hostCheck, workers int) []*acctHost {
+	specs := env.accounts()
+	if len(specs) < 2 {
+		return nil
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	out := make([]*acctHost, len(hs))
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, h := range hs {
+		g := newCreateHosts(h.Target, specs[1:])[0]
+		g.Source, g.Status = credPrimary, acctPresent
+		if h.Info != nil {
+			g.Vendor, g.Model = h.Info.Vendor, h.Info.Model
+		}
+		env.setRoles([]*acctHost{g}, hostVendor(h))
+		out[i] = g
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			err := env.verifyLogin(g.Target, g.spec.User, g.spec.Pass)
+			switch {
+			case err == nil:
+				g.Login = acctLoginOK
+			default:
+				if st, _ := errStatus(err); st == StatusAuthFail {
+					g.Login = acctLoginFail
+				} else {
+					g.Login, g.Detail = acctLoginUnknown, "로그인 여부를 확인하지 못함: "+errBrief(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// verifyAndResetUser2 는 위 4단계입니다: user2 로그인 확인 → 거부된 호스트(LOGIN_FAIL)만 목록·파일로 보이고 [y/N](기본 N) 로
+// 1순위 계정 세션으로 비밀번호를 pass2.enc 값으로 재설정합니다 (dry-run 이면 WOULD_RESET 계획만). LOGIN_UNKNOWN 은 경고 한 줄만 내고
+// 재설정 대상이 아닙니다. 돌려주는 값은 재설정을 시도한 호스트의 user2 칸입니다 (account_result.tsv 용, 재점검 대상 아님).
+func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*hostCheck, af *accountFlags, dryRun bool, in *os.File, w io.Writer, p painter, workers int) [][]*acctHost {
+	cells := verifyUser2Logins(env, hs, workers)
+	var ok, unknown int
+	var fails []*acctHost
+	var failHC []*hostCheck
+	for i, c := range cells {
+		switch c.Login {
+		case acctLoginOK:
+			ok++
+		case acctLoginFail:
+			fails = append(fails, c)
+			failHC = append(failHC, hs[i])
+		default:
+			unknown++
+		}
+	}
+	user2 := sanitizeDetail(rc.Conf.User2)
+	fmt.Fprintf(w, "\n두 번째 계정 %s 로그인 확인 (1순위 계정으로 접속한 호스트 %d대, 호스트당 1회): OK %d / 거부 %d / 미확인 %d\n", user2, len(cells), ok, len(fails), unknown)
+	if unknown > 0 {
+		fmt.Fprintln(w, p.yellow(fmt.Sprintf("※ %s 로그인 여부를 확인하지 못한 호스트 %d대 (통신 오류 등) — 재설정 대상이 아닙니다. bash bios.sh access 로 다시 확인하십시오.", user2, unknown)))
+	}
+	if len(fails) == 0 {
+		return nil
+	}
+	fmt.Fprintf(w, "\n%s\n", p.yellow(fmt.Sprintf("※ %s 가 있지만 로그인이 거부되는 호스트 %d대 (%s) — 비밀번호가 pass2.enc 와 다릅니다", user2, len(fails), acctLoginFail)))
+	printVerifyHosts(w, fails, 10, func(*acctHost) string { return "" })
+	if path, err := writeAcctHostList(run.Dir, acctUser2LoginFailFile, failHC); err != nil {
+		fmt.Fprintln(w, "경고: "+acctUser2LoginFailFile+" 기록 실패: "+err.Error())
+	} else {
+		fmt.Fprintf(w, "로그인 거부 목록: %s\n", filepath.ToSlash(path))
+	}
+	if dryRun {
+		fmt.Fprintln(w, "dry-run: 아래는 재설정할 계획입니다 (BMC 에 쓰지 않음).")
+	} else {
+		yes, err := confirmReset(in, w, len(fails), rc.Conf.User2, af)
+		if err != nil {
+			fmt.Fprintln(w, "비밀번호를 재설정하지 않습니다: "+err.Error())
+			return nil
+		}
+		if !yes {
+			fmt.Fprintln(w, "비밀번호를 재설정하지 않습니다. 나중에: bash bios.sh access")
+			return nil
+		}
+	}
+	runAcctPool(len(fails), workers, acctWarmup,
+		func(i int) string {
+			env.resetUser2Pass(fails[i])
+			return fails[i].Status
+		},
+		func(i int) {
+			fails[i].Op, fails[i].Rollback = "reset", "-"
+			fails[i].Status = acctSkippedWarmup
+			fails[i].Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
+		})
+	fmt.Fprintln(w)
+	writeAcctReport(w, fails, 20, p)
+	out := make([][]*acctHost, len(fails))
+	for i, c := range fails {
+		out[i] = []*acctHost{c}
+	}
+	return out
 }
 
 // markNeed 는 점검 결과 h 의 계정 칸들을 생성 대상으로 표시합니다 (src: 로그인할 계정 출처, 벤더·모델은 점검에서 읽은 값).

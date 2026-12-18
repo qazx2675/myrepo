@@ -195,8 +195,9 @@ func TestOfferAccountCreatePrimaryMissingUser2(t *testing.T) {
 	if len(sMiss.Accounts()) != 2 {
 		t.Errorf("user2 말고 다른 계정도 건드림 %+v", sMiss.Accounts())
 	}
-	if a, _ := findMockAcct(sHave, user2Name); a.Password != "other-pw" || sessCount(sHave) != haveBefore {
-		t.Error("user2 가 있는 호스트에 접속·변경함")
+	// 4단계(user2 로그인 확인)로 user2 가 있는 호스트에는 user2 로그인 1회만 나간다 (비밀번호는 [y/N] 기본 N 이라 그대로).
+	if a, _ := findMockAcct(sHave, user2Name); a.Password != "other-pw" || sessCount(sHave)-haveBefore != 1 {
+		t.Errorf("user2 가 있는 호스트: 로그인 확인 1회 외에 접속·변경함 (세션 %d회)", sessCount(sHave)-haveBefore)
 	}
 	if *pwCalls != 0 {
 		t.Error("AUTH_FAIL 호스트가 없는데 관리자 비밀번호를 물음")
