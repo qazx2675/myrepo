@@ -300,7 +300,11 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		printVerifyHosts(w, bad, af.listMax, func(h *acctHost) string {
 			g := byHost[h]
 			s := "user1=" + verifyUser1Text(g[0]) + " user2=" + verifyUser2Text(g[1])
-			if d := sanitizeDetail(strings.TrimSpace(g[0].Detail + " " + g[1].Detail)); d != "" {
+			d1, d2 := g[0].Detail, g[1].Detail
+			if d2 == d1 { // user1 로그인 실패가 user2 칸에도 그대로 복사된 경우 한 번만
+				d2 = ""
+			}
+			if d := sanitizeDetail(strings.TrimSpace(d1 + " " + d2)); d != "" {
 				s += "  " + d
 			}
 			return s
@@ -381,6 +385,18 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		}
 	}
 	if len(manual) > 0 {
+		if len(need) == 0 {
+			fmt.Fprintf(w, "\n[2/3] 없는 계정 생성\n")
+		}
+		// manualCreate 의 "위 N대" 안내가 가리킬 목록 (생성 대상 목록과 헷갈리지 않게 따로 보여 준다)
+		fmt.Fprintf(w, "\n%s\n", p.yellow(fmt.Sprintf("※ 1순위 계정(%s)이 거부되고 rf.conf 로도 만들 수 없는 호스트 %d대 — 관리자 계정을 직접 입력해 만들 수 있습니다", sanitizeDetail(specs[0].User), len(manual))))
+		for i, h := range manual {
+			if i >= af.listMax {
+				fmt.Fprintf(w, "  ... 외 %d대\n", len(manual)-i)
+				break
+			}
+			fmt.Fprintf(w, "  %-28s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"))
+		}
 		done = append(done, manualCreate(env, manual, af, env.dryRun, in, w, p, workers)...)
 	}
 

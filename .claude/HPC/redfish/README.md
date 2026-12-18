@@ -950,7 +950,7 @@ $ bash bios.sh access
 ※ 접근이 안 되는 호스트 3대
   127.0.0.1:19402              127.0.0.1       user1=OK user2=MISSING
   127.0.0.1:19403              127.0.0.1       user1=OK user2=FAIL
-  127.0.0.1:19404              127.0.0.1       user1=AUTH_FAIL user2=AUTH_FAIL  세션 생성 요청이 실패했습니다 (HTTP 401) 세션 생성 요청이 실패했습니다 (HTTP 401)
+  127.0.0.1:19404              127.0.0.1       user1=AUTH_FAIL user2=AUTH_FAIL  세션 생성 요청이 실패했습니다 (HTTP 401)
 
 확인 결과 파일: results/20261218_011638/account_verify.tsv
 
@@ -960,6 +960,10 @@ $ bash bios.sh access
   127.0.0.1:19402(demo2)       hpe          ProLiant DL360 Gen11 권한 Operator
 
 계정을 만들까요? [demo2(Operator) 1대] 재부팅·BIOS 변경은 없습니다. [y/N]: 
+
+※ 1순위 계정(demoadmin)이 거부되고 rf.conf 로도 만들 수 없는 호스트 1대 — 관리자 계정을 직접 입력해 만들 수 있습니다
+  127.0.0.1:19404              127.0.0.1
+
 위 1대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.
 틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.
 관리자 ID (빈 입력: 건너뜀): 관리자 계정 직접 입력을 건너뜁니다.
