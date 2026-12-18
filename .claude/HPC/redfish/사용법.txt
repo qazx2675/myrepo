@@ -31,7 +31,7 @@ cd .claude/HPC/redfish
 # user.txt 에 BMC 관리망 IP 를 한 줄에 하나씩 넣고 실행 (bios.conf·pass.enc·key.bin 은 bios.sh 와 같은 것을 사용)
 bash trs.sh
 
-# 같은 동작을 bios.sh 로 (bios.sh 하나로 모든 기능: account access passwd trs trs-cisco dump export ucsm check allcheck encrypt update)
+# 같은 동작을 bios.sh 로 (bios.sh 하나로 모든 기능: account access fix passwd trs trs-cisco dump export ucsm check allcheck encrypt update)
 bash bios.sh trs
 
 # bios.sh 기능별 명령 목록 보기
@@ -628,6 +628,28 @@ bash bios.sh account
 #   필요: bios.conf 의 user2= + pass2.enc (bash encrypt.sh 2). rf.conf 는 없어도 됨 (없으면 user1 이 안 되는 서버는 보고만)
 bash bios.sh access -dry-run
 bash bios.sh access
+
+# TUI(bash bios.sh) 점검 끝의 계정 추가는 TUI 화면 안에서 묻고, 만들거나 바꾼 호스트 전부를 TUI 안에서 재점검해 결과에 합친다
+#   (원래 결과 폴더 파일은 합친 결과로 바뀌고 이전 파일은 *_before.* 로 보관, TUI 를 닫으면 "결과 저장:" / "계정 결과:" 경로가 찍힌다)
+#   관리자 ID 에 빈 입력 = "user1 없는 호스트 N대를 건너뛸까요? [y/N]" (건너뛰어도 남은 케이스는 계속)
+
+# crontab 으로 매일 00:00 에 계정 2개 접근을 월 1회 주기로 점검 (읽기 전용: BMC 쓰기·질문·표준입력 읽기 없음)
+#   점검 예정 = 상태 파일(state/account_check.tsv)에 없거나 마지막 확인 날짜가 30일 이상 전인 호스트만, 00~08시(07:55 이후 새 시작 없음)
+#   동시 5~30 자동, 중복 실행은 잠금, 통신불가는 다음 날 재시도, 로그인실패는 날짜를 넣어 매일 재시도하지 않음
+bash bios.sh access -cron-line       # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음)
+bash bios.sh access -cron            # 한 번 실행 (= bash account_verify.sh -cron, -window HH:MM 으로 끝 시각 변경)
+#   결과: mgmt_account.log (이어 쓰기: 실행 요약·CPU/메모리 부하·정상 외 호스트 줄), mgmt_account_todo.txt (조치 필요, 매번 다시 씀)
+less mgmt_account.log
+cat mgmt_account_todo.txt
+
+# 조치: todo(+보류 로그)를 케이스별로 한 번에 조치 (user1 없음 / user2 없음·권한 / user2 비밀번호 / user1 비밀번호 / 통신불가)
+#   1~3 은 목록 보고 한 번 [y/N], user1 비밀번호 재설정은 따로 [y/N] (N 이면 mgmt_account_hold.txt 에 보류, 다음 실행에서 다시 제안)
+#   실패 대상만 다시 조치할지 묻고, 같은 호스트가 2번 이상 실패하면 "더 이상 묻지 않을까요? [y/N]" → y 면 수동 조치 방법 출력·제안 중지
+bash bios.sh fix                     # = bash account_fix_crontab.sh
+bash bios.sh fix -dry-run            # 계획만
+bash bios.sh fix -no-prompt          # 케이스별 목록만
+bash bios.sh fix -y                  # 묻지 않고 조치 (user1 재설정 포함)
+bash bios.sh access -from mgmt_account_todo.txt   # 조치 뒤 todo 호스트만 다시 확인
 
 # 대상이 Cisco UCSM(XML API) 일 때 (대상 목록은 UCSM 주소, rf.conf 의 cisco_user + rf.enc 의 cisco 비밀번호 사용)
 bash account_create.sh -ucsm -user ucsm.txt

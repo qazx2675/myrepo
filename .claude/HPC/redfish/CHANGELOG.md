@@ -16,6 +16,19 @@
 - `bin/biostool`(os8) 다시 빌드: go1.26.5, 8585378 바이트, sha256 `8b6823fcfb415f5fcd21e9f0621a6349c296cb4b0ecb1dd2742b78a035d29264` (원격 TUI 수정 cecda705 와 합쳐 빌드).
 - `bin/biostool_os6` 도 이번에는 함께 빌드: go1.20.14, 7184384 바이트, sha256 `51e495ec57e248a84d518ec5253d8ebb883a74f8d95e8fff404884f304f0589c`.
 
+### 추가 (계정 cron 점검 · 조치 스크립트 · TUI 안 계정 단계) - 2026-12-18
+
+설계·결정(D1~D14)은 [docs/superpowers/plans/2026-12-18-account-cron-fix.md](docs/superpowers/plans/2026-12-18-account-cron-fix.md), 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 9·10절
+
+- **계정 추가 흐름 수정**(`account_check.go`, `account.go`): 관리자 ID 빈 입력은 바로 끝내지 않고 `user1 없는 호스트 N대를 건너뛸까요? [y/N]` 을 묻고 남은 케이스를 이어 갑니다. user2 권한 질문이 실패해도 user1 없는 호스트 단계·4단계는 계속합니다. 수동 입력으로 만든 호스트의 user2 가 "권한 미정" 으로 거부되던 결함(벤더를 모르는 상태에서 권한을 묻고 로그인 뒤 실제 벤더로 다시 정하던 키 불일치)을 권한 질문을 벤더 확인 뒤로 옮겨 고쳤습니다. **보고된 "user2 추가 후 끝남" 증상은 랩에서 그대로 재현되지 않았고**, 확인된 결함은 user2 권한 키 하나였습니다(흐름은 D13 으로 튼튼하게 고침).
+- **TUI 안 계정 단계 · 재점검**(`account_prompt.go`·`account_prompt_tui.go`·`tui_view.go`·`tui_flow.go`): 질문 인터페이스 `acctPrompter`(터미널·TUI 두 구현, 가려진 비밀번호 입력 `InputSecret`)로 계정 질문·목록·진행을 TUI 화면 안에서 합니다. 만들거나 바꾼 호스트 전부(user2 만 만든 호스트 포함)를 TUI 안에서 재점검해 결과 탭에 합치고, 원래 결과 폴더 파일을 합친 결과로 갱신하며 이전 파일은 `*_before.*` 로 보관합니다. TUI 가 닫힌 뒤 `결과 저장:`·`계정 결과:` 경로를 찍습니다.
+- **cron 점검 `account verify -cron`**(`account_cron.go`, `account_state.go`, `account_load_linux.go`·`account_load_other.go`, `account_verify.sh`): 00~08시 월 1회 주기 읽기 전용 점검(BMC 쓰기·질문·표준입력 0). 상태 파일 `state/account_check.tsv`, 점검 예정 = 없음 또는 마지막 확인 날짜 30일 이상 전, 동시 5~30 자동·07:55 이후 새 시작 없음·`미완료 N대`·잠금·인증 차단, 로그 `mgmt_account.log`(요약·**CPU·메모리 부하 평균·최대**·정상 외 호스트 줄)·조치 필요 `mgmt_account_todo.txt`. `bash bios.sh access -cron-line` 이 crontab 줄만 출력합니다.
+- **조치 스크립트**(`account_fix.go`, `account_fix_crontab.sh`, `bios.sh fix`): todo·보류 로그(`mgmt_account_hold.txt`)를 케이스 1~5 로 나눠 한 번에 조치하고 결과표를 보여 줍니다. user1 비밀번호 재설정은 따로 묻고 N 이면 보류, 다음 실행에서 다시 제안합니다. 성공은 다시 확인 OK 일 때만, 실패 대상만 재조치, 같은 호스트 2회 실패면 "더 이상 묻지 않을까요?" → 수동 조치 방법 출력 + `#muted`(다음 cron 점검에서 정상이면 자동 해제). 쓰기 본문은 기존 허용 목록만 씁니다.
+- 문서: README 2.12절 「계정 추가 흐름 변경」·「cron 으로 매일 점검」·「조치 스크립트」(랩 mock 의 실제 실행 화면), 사용법.txt, ACCOUNT_SPEC.md 9·10절, ARCHITECTURE.md(새 파일·흐름).
+- 시험: 단위 시험 + 랩 종단 확인(mock): ① TUI 혼합 케이스(A user2 없음 + B user1 없음, `rf.conf` 없음)를 pty 로 — 계정 질문이 TUI 안에서 나오고 B 에 user1·user2 가 `CREATED`, 2대 재점검(오류 0), 닫은 뒤 `결과 저장:`·`계정 결과:` 줄, `*_before` 파일 생성 ② mock 200대(10% 포트 닫음)에 `account_verify.sh -cron`: 예정 200 / 완료 200 / 정상 외 55 / 미완료 0, 약 30초, CPU 평균 1.6%·메모리 18MB, 같은 날 다시 실행하면 통신불가 20대만 ③ `bash bios.sh fix`: 케이스별 묶음·결과표, user1 재설정 N → 보류 파일, 재실행 시 보류 제안, 로그인 거부 시험 장비 5대가 2번 실패 → 제안 중지 질문 → 수동 조치 방법·`#muted`, 이후 `조치할 호스트가 없습니다`. 비밀번호 문자열은 log·todo·상태·결과 파일 어디에도 없었습니다. 실장비 미확인.
+- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8818850 바이트, sha256 `690a82e7d035e0afa0effe4fefaa9849597bac21eab27a530036b0d674cf91c8`.
+- `bin/biostool_os6` 도 함께 빌드: go1.20.14, 7409664 바이트, sha256 `d76cd35e040c65e6fdee6303eaabcc92fb4056a6bb7e757fec10c97759b0bf55`.
+
 ### 변경 (user2 권한 질문) - 2026-11-12
 
 - **`user2` 권한이 설정에 없으면 계정 생성 때 묻습니다**(`account_role_ask.go`, `conf.go`, `account.go` `roleFor`, `account_check.go`, `account_ucsm.go`): `bios.conf` 에 `user2` 만 있고 호스트 벤더에 맞는 `user2_role_<벤더>` 도 `user2_role` 도 없으면 확인 질문 앞에서 `1 Administrator` / `2 Operator` / `3 직접 입력`을 묻습니다. 벤더마다 한 번만 묻고(벤더·호스트 수 표시) 같은 실행의 같은 벤더에 그 답을 씁니다. 답은 `bios.conf` 에 쓰지 않습니다. 설정이 있으면 해석 순서(벤더별 → `user2_role`)도 동작도 그대로입니다.
