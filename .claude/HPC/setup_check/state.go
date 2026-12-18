@@ -177,6 +177,8 @@ type runState struct {
 	CheckOff bool      `json:"check_off"` // OS_CHECK_SH 가 비어 설정체크를 안 함(이때만 설정체크 '-' 가 통과)
 	Created  time.Time `json:"created"`
 
+	StdFile string `json:"std_file,omitempty"` // 정상값 파일(-std) 절대 경로(빈 값 = 없음)
+
 	// 진행
 	Stage   int       `json:"stage"`   // 1 판정 ~ 5 완료(중지면 멈춘 단계)
 	Stopped bool      `json:"stopped"` // 사용자가 s(중지)를 고름 또는 워커가 더 진행할 수 없음
@@ -386,6 +388,27 @@ func rejudgeRequested(dir string) bool {
 // takeRejudgeReq 는 재판정 요청이 있었으면 지우고 true(판정을 시작할 때 부르면 그동안 쌓인 요청도 함께 처리된다).
 func takeRejudgeReq(dir string) bool {
 	return os.Remove(filepath.Join(dir, rejudgeReqFile)) == nil
+}
+
+// stdReqFile 은 살아 있는 워커에 정상값 파일(-std)을 바꿔 달라는 요청 파일(내용 = 절대경로).
+// 상태 파일은 워커가 쥐고 쓰므로 다른 프로세스는 직접 쓰지 않고 이 파일로 알린다. 워커는 판정을 시작할 때 읽고 지운다.
+const stdReqFile = "std.req"
+
+// writeStdReq 는 정상값 파일 변경 요청을 쓴다.
+func writeStdReq(dir, path string) error {
+	return writeFileAtomic(filepath.Join(dir, stdReqFile), []byte(path+"\n"))
+}
+
+// takeStdReq 는 정상값 파일 변경 요청이 있었으면 지우고 그 경로를 돌려준다.
+func takeStdReq(dir string) (string, bool) {
+	p := filepath.Join(dir, stdReqFile)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", false
+	}
+	os.Remove(p)
+	path := strings.TrimSpace(string(b))
+	return path, path != ""
 }
 
 // stopRequested 는 중지 요청 파일이 있는지.

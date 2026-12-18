@@ -291,7 +291,7 @@ func docCheckExplain(r *docReport, a doctorArgs, d doctorDeps, env *docEnvInfo, 
 	case "O":
 		r.ok("설정체크 = O (-auto-check 실행 결과)")
 	case "X":
-		r.warn("config_check.sh -auto-check 의 FAIL 항목을 장비에서 확인하세요(수정은 -run 의 설정수정 단계)", "설정체크 = X — config_check 결과에 FAIL 이 있습니다")
+		r.warn("config_check.sh -auto-check 의 FAIL 항목을 장비에서 확인하세요(수정은 -run 의 설정수정 단계. 그 뒤 -run 은 X 여도 부하로 진행)", "설정체크 = X — config_check 결과에 FAIL 이 있습니다")
 	default:
 		r.warn("체크 스크립트가 쓰는 경로(/user/svrauto 등)가 이 관리서버와 장비에서 마운트돼 있는지 확인하세요", "설정체크 = %s — 이 호스트의 체크 결과 줄이 없습니다", v)
 	}

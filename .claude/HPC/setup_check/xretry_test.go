@@ -128,7 +128,7 @@ func TestWorkerXRetryWithNotRunAskOnce(t *testing.T) {
 }
 
 // CPU 대상 선정: CPURetry 표시가 있는 X 호스트도 cpuTargets 에 들어가고, 후보(xCandidates)에서는 빠진다.
-// nextStage 는 후보만 있어도 부하로 간다.
+// nextStage 는 후보만 있어도 부하로 간다. 설정체크 X 인 CPU X 호스트(x4)도 후보다.
 func TestXTargetsAndNextStage(t *testing.T) {
 	w := newWorker(t.TempDir(), &runState{Hosts: []hostRow{
 		{Host: "x1", Status: stDone, Check: "O", CPU: "X", Stress: cpuNotRun},
@@ -138,7 +138,7 @@ func TestXTargetsAndNextStage(t *testing.T) {
 		{Host: "o1", Status: stDone, Check: "O", CPU: "O", Stress: "O"},
 	}}, newFake(t, nil, nil), testConf(), nil, &strings.Builder{})
 	eqList(t, "cpu", w.cpuTargets(), []string{"x2"})
-	eqList(t, "후보", w.xCandidates(), []string{"x1"})
+	eqList(t, "후보", w.xCandidates(), []string{"x1", "x4"})
 	w.st.Hosts[1].CPURetry = false
 	eqList(t, "cpu(표시 없음)", w.cpuTargets(), nil)
 	if n := w.nextStage(stageFix); n != stageLoad {
@@ -147,6 +147,7 @@ func TestXTargetsAndNextStage(t *testing.T) {
 	w.st.Hosts[0].CPU = "O"
 	w.st.Hosts[1].CPU = "O"
 	w.st.Hosts[0].Stress, w.st.Hosts[1].Stress = "O", "O"
+	w.st.Hosts[3].CPU, w.st.Hosts[3].Stress = "O", "O"
 	if n := w.nextStage(stageFix); n != stageFinish {
 		t.Errorf("후보가 없으면 완료: %d", n)
 	}

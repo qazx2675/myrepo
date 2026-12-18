@@ -814,6 +814,43 @@ check "Y5: launch(MON)는 한 번도 없음" 0 "$(nlines "$S/st.log" '^MON')"
 check "Y5: 포기한 호스트 없음(환경 실패)" 0 "$(y_gave "$RUND")"
 has "Y5: 환경 실패(시도 안 셈) 로그" "$RUND/worker.log" '환경 실패\(시도 안 셈\)'
 has "Y5: 삭제 확인 실패 문구가 로그에 남음" "$RUND/worker.log" '인벤토리 삭제 확인 실패'
+# ---- Y6. 설정체크 X 가 설정수정으로 안 고쳐지는 호스트(usb0fail): 설정수정 3회를 다 쓴 뒤에야 CPU launch, 포기 없이 부하까지 O
+#      (계획서_std.md 1·2장. p1 은 처음부터 설정체크 O. u2 는 처음엔 접속불가였다가 첫 CPU 묶음이 뜬 뒤 살아나 X 로 늦게 합류)
+scn_new Y6
+printf '%s\n' u1 p1 u2 > "$S/hosts"
+addscn u1 ok cpu=nolog stress=0
+addscn p1 ok cpu=nolog stress=0
+addscn u2 off
+printf 'u1\tusb0fail\nu2\tusb0fail\n' > "$S/cc_scenario"
+mkconf "AUTO_CPU_WAIT=3s" "AUTO_CPU_INTERVAL=1s" "AUTO_CPU_MAX=3s" "AUTO_RECHECK=4s" "AUTO_LIMIT=150s"
+export FAKE_CC_AUTO_SLEEP=4 # 설정수정이 CPU 대기(3s)보다 오래 걸리게
+yauto
+check "Y6: -run -auto 시작 종료코드 0" 0 "$?"
+RUND=$S/hosts_run
+if wait_for 40 grep -q '^START a' "$S/st.log"; then ok "Y6: 첫 CPU 묶음 launch"; else ng "Y6: 첫 CPU 묶음 launch"; fi
+sed -i 's/^u2 off$/u2 ok cpu=nolog stress=0/' "$S/scenario"
+drive "$RUND" 120 pick_none
+check "Y6: 5단계(완료)까지 진행" 5 "$(top_stage "$RUND")"
+y6_fix() { # <호스트> <n> : 그 호스트만 대상인 n번째 설정수정(config_check -auto)의 시각
+	awk -v h="$1" -v n="$2" '/argv=-auto tester/{inb=1; next} inb && /^LIST=/{ok=($0=="LIST=" h)} inb && /^TS=/{if (ok && ++c==n) {sub(/^TS=/, ""); print; exit} inb=0}' "$FAKE_CC_LOG"
+}
+y6_cpu() { # <호스트> : 그 호스트가 처음 들어간 CPU 묶음(START a)의 시각
+	awk -v h="$1" '$1=="START" && $2=="a" {split($0, m, "hosts="); split(m[2], t, " "); n=split(t[1], a, ","); for (i=1; i<=n; i++) if (a[i]==h) {print $3; exit}}' "$S/st.log"
+}
+for h in u1 u2; do
+	check "Y6: $h 설정수정(config_check -auto) 3번" 3 "$(grep -A4 'argv=-auto tester' "$FAKE_CC_LOG" | grep -c "^LIST=$h\$")"
+	F3=$(y6_fix $h 3)
+	C1=$(y6_cpu $h)
+	if [ -n "$F3" ] && [ -n "$C1" ] && [ "$C1" -gt "$F3" ]; then ok "Y6: $h 의 CPU launch 는 3번째 설정수정 뒤"; else ng "Y6: $h 의 CPU launch 는 3번째 설정수정 뒤" "3번째 설정수정=$F3 CPU launch=$C1"; fi
+done
+check "Y6: 포기한 호스트 없음(gave_up 0)" 0 "$(y_gave "$RUND")"
+check "Y6: u1·u2 는 완료|X|O|O (설정체크 X, CPU·stress-ng O)" "u1|완료|X|O|O
+u2|완료|X|O|O" "$(awk -F'|' '/^$/{exit} $1=="u1" || $1=="u2" {print $1 "|" $2 "|" $3 "|" $4 "|" $5}' "$RUND/result.txt" | sort)"
+check "Y6: p1 은 완료|O|O|O" "p1|완료|O|O|O" "$(awk -F'|' '$1=="p1" {print $1 "|" $2 "|" $3 "|" $4 "|" $5; exit}' "$RUND/result.txt")"
+has "Y6: result.txt 요약 포기 0대" "$RUND/result.txt" '포기 0대$'
+unset FAKE_CC_AUTO_SLEEP
+y_stop "$RUND" && ok "Y6: 워커 종료" || ng "Y6: 워커 종료"
+
 unset FAKE_ST_EVENTS FAKE_ST_NG_NOTRUN FAKE_ST_NG_NOTRUN_ONCE FAKE_ST_ENV_FAIL FAKE_ST_DELCHECK_FAIL
 
 echo

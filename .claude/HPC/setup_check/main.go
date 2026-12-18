@@ -1152,10 +1152,11 @@ func main() {
 	runMode := fs.Bool("run", false, "설정수정·CPU·stress-ng 까지 자동 진행(TUI). 같은 경로에서 다시 실행하면 진행 중 작업에 다시 붙는다")
 	userFlag := fs.String("user", "", "-run 에서 쓸 사용자(설정 USER_ROUTE 가 있으면 메뉴로 고름, 기본: 환경변수 USER)")
 	newFlag := fs.Bool("new", false, "-run 과 함께: 이전 상태 폴더(./<호스트파일>_run)를 지우지 않고 .old-<시각> 으로 이름을 바꿔 보관한 뒤 처음부터 시작(워커가 살아 있으면 거절)")
+	stdFlag := fs.String("std", "", "정상값 파일(줄마다 \"hostname 커널버전 ON|OFF\"). 판정 결과의 커널·H/T 가 다르면 비고에 적는다. -run 에서 빼면 지정할지 묻는다(tty 일 때)")
 	autoFlag := fs.Bool("auto", false, "-run 과 함께: 질문 없이 자동 진행(설정수정 3회·CPU 묶음·stress-ng 종료 시각 자동, 12시간 뒤 끝냄). 인벤토리 사용 중 질문만 사람이 답한다")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "사용법: new_setup [-c <설정파일>] [-er <장애목록파일>] <호스트파일>")
-		fmt.Fprintln(os.Stderr, "        new_setup -run [-new] [-auto] [-c <설정파일>] [-er <장애목록파일>] [-user <사용자>] <호스트파일>   (-new: 이전 상태를 .old-<시각> 으로 보관하고 처음부터, -auto: 질문 없이 자동 진행)")
+		fmt.Fprintln(os.Stderr, "사용법: new_setup [-c <설정파일>] [-er <장애목록파일>] [-std <정상값파일>] <호스트파일>")
+		fmt.Fprintln(os.Stderr, "        new_setup -run [-new] [-auto] [-c <설정파일>] [-er <장애목록파일>] [-std <정상값파일>] [-user <사용자>] <호스트파일>   (-new: 이전 상태를 .old-<시각> 으로 보관하고 처음부터, -auto: 질문 없이 자동 진행)")
 		fmt.Fprintln(os.Stderr, "        new_setup -doctor [-c <설정파일>] [<호스트파일> | -host <호스트> [-check]]   (읽기 전용 문제 진단)")
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -1173,7 +1174,7 @@ func main() {
 		fail(1, "오류: -auto 는 -run 과 함께만 쓸 수 있습니다: new_setup -run -auto <호스트파일>")
 	}
 	if *runMode {
-		os.Exit(runCommand(hostFile, *confPath, *errPath, *userFlag, *newFlag, *autoFlag))
+		os.Exit(runCommand(hostFile, *confPath, *errPath, *userFlag, *stdFlag, *newFlag, *autoFlag))
 	}
 	// ★ gossh 와 같이 앞의 '^' 를 뗀 이름으로 결과 파일 이름을 만든다.
 	cleanHostFile := strings.TrimPrefix(hostFile, "^")
@@ -1189,6 +1190,12 @@ func main() {
 	notes, _, err := loadErrList(*errPath)
 	if err != nil {
 		fail(2, "오류: %v", err)
+	}
+	var stdVals map[string]stdVal // -std 정상값. nil 이면 비교 안 함(판정만 모드는 묻지 않는다)
+	if *stdFlag != "" {
+		if stdVals, err = parseStdFile(*stdFlag); err != nil {
+			fail(2, "오류: -std: %v", err)
+		}
 	}
 
 	gossh := resolveGosshPath(conf.Gossh)
@@ -1226,7 +1233,7 @@ func main() {
 	var w bytes.Buffer
 	w.WriteString(header + "\n")
 	for _, r := range jr.Hosts {
-		w.WriteString(r.row(joinNote(notes[strings.ToLower(r.Host)], r.CheckNote)) + "\n")
+		w.WriteString(r.row(joinNote(notes[strings.ToLower(r.Host)], r.CheckNote, r.stdNoteFor(stdVals))) + "\n")
 	}
 	os.Stdout.Write(w.Bytes())
 

@@ -45,7 +45,7 @@
   <rect x="330" y="275" width="420" height="110" rx="6" class="box"/>
   <text x="540" y="300" text-anchor="middle" class="t">② 체크스크립트 X → 설정수정 자동 실행</text>
   <text x="540" y="323" text-anchor="middle" class="s">수정 → 다시 체크, O 가 될 때까지 호스트당 최대 3회</text>
-  <text x="540" y="345" text-anchor="middle" class="s">3회 넘으면 '포기'로 표시, 결과 판에 남기고 이후 단계 제외</text>
+  <text x="540" y="345" text-anchor="middle" class="s">X 는 3회 뒤 남기고 부하 계속, 결과없음·- 는 포기 표시</text>
   <text x="540" y="367" text-anchor="middle" class="s">CPU 50분 대기 중에도 진행</text>
   <path d="M540,385 V420" class="l"/>
 

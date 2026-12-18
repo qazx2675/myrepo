@@ -74,6 +74,32 @@ func TestAutoUnGiveUpWhenCheckBecomesO(t *testing.T) {
 	}
 }
 
+// -auto 재기동(옛 상태): 설정체크 X 로 설정수정을 포기했던 호스트는 이제 X 도 부하로 가므로 포기를 풀고 부하테스트까지 간다.
+// FixTries 는 그대로라 설정수정은 다시 하지 않는다.
+func TestAutoUnGiveUpOldX(t *testing.T) {
+	hosts := map[string]*autoHost{"u": {check: "X", cpu: cpuNotRun, stress: cpuNotRun, cpuAfter: 45 * time.Minute}}
+	f := newAutoFake(t, autoT0, []string{"u"}, hosts)
+	f.logb = &strings.Builder{}
+	st := &runState{Version: stateVersion, User: "tester", Stage: stageJudge, Auto: &autoState{},
+		Hosts: []hostRow{{Host: "u", Status: stDone, Check: "X", CPU: cpuNotRun, Stress: cpuNotRun, GaveUp: "설정수정", AutoErr: "설정체크 X", FixTries: autoMaxTries}}}
+	w := newWorker(t.TempDir(), st, f, testConf(), nil, f.logb)
+	f.w = w
+	w.run()
+	u := w.st.row("u")
+	if u.GaveUp != "" || u.FixTries != autoMaxTries || u.Check != "X" || u.CPU != "O" || u.Stress != "O" {
+		t.Errorf("u: %+v", *u)
+	}
+	if got := f.pick("fix"); got != "" {
+		t.Errorf("설정수정을 다시 함: %s", got)
+	}
+	if !strings.Contains(f.logb.String(), "설정수정 포기를 풀고 부하로 진행 1대(설정수정은 다시 하지 않음): u") {
+		t.Errorf("로그에 포기 해제 줄이 없음:\n%s", f.logb.String())
+	}
+	if w.st.Stage != stageFinish {
+		t.Errorf("끝 상태: %s", w.st.Detail)
+	}
+}
+
 // 질문을 기다리는 동안 새로고침 요청을 받으면 표만 다시 판정하고 질문은 그대로 둔다.
 func TestRefreshJudgeWhileAsking(t *testing.T) {
 	world := map[string]*fakeHost{"a": {status: stDone, check: "O", cpu: "O", stress: cpuNotRun}}
