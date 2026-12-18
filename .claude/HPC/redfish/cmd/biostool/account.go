@@ -1296,12 +1296,16 @@ const accountUsage = `사용법:
   biostool account change [옵션]   1순위 계정의 비밀번호 변경 (새 비밀번호는 터미널에서 직접 2번 입력)
   biostool account verify [옵션]   1순위(user)·2순위(user2) 계정으로 실제 로그인되는지 확인 (user2 필요, 각 계정 호스트당 1회)
                                    안 되는 호스트를 보여 준 뒤 [y/N](기본 N)으로 없는 계정 생성·user2 비밀번호 재설정
+  biostool account fix [옵션]      cron 이 남긴 mgmt_account_todo.txt·mgmt_account_hold.txt 를 케이스별로 조치 (bash bios.sh fix)
+                                   user1 없음→생성, user2 없음·권한→생성/변경, user2 로그인 실패→재설정 을 한 번 [y/N],
+                                   user1 로그인 실패(rf.conf 관리자로 user1 비밀번호 재설정)는 따로 [y/N] — N 이면 보류 파일에 남김
 
 옵션:
   -conf <파일>      설정 파일 (기본 bios.conf)        -user <파일>   대상 목록 (기본 user.txt)
   -hosts <파일>     이름 해석용 hosts (기본 /etc/hosts)  -rf-conf <파일> 2순위(admin) 계정 파일 (기본 /etc/rf_tool/rf.conf)
   -dry-run          전송 없이 계획만 출력              -no-prompt     묻지 않고 목록만 출력
-  -stdin-ok         (create·verify) 터미널이 아닌 입력의 y/n 허용
+  -stdin-ok         (create·verify·fix) 터미널이 아닌 입력의 y/n 허용
+  -y                (fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함)
   -j <N>            동시 처리 수 (기본 100, 최대 300)    -list-max <N>  상태별로 나열할 호스트 수 (기본 20)
   -ucsm             대상이 Cisco UCSM (XML API, 로컬 사용자). 대상은 UCSM 주소
   -from <파일>      (verify) 대상 목록 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
@@ -1321,6 +1325,10 @@ type accountFlags struct {
 
 	// defaultNo 면 생성 확인(confirmCreate)이 [y/N] 으로 묻고 빈 입력을 N 으로 봅니다 (verify). 기본은 [Y/n].
 	defaultNo bool
+
+	// yes 는 fix 의 -y: 묻지 않고 모두 예 (user1 비밀번호 재설정 포함). color 는 fix 결과표 색.
+	yes   bool
+	color bool
 }
 
 func cmdAccount(args []string) error {
@@ -1329,8 +1337,8 @@ func cmdAccount(args []string) error {
 		return nil
 	}
 	op := args[0]
-	if op != "create" && op != "change" && op != "verify" {
-		return fmt.Errorf("알 수 없는 account 동작 %q (create, change 또는 verify)\n\n%s", op, accountUsage)
+	if op != "create" && op != "change" && op != "verify" && op != "fix" {
+		return fmt.Errorf("알 수 없는 account 동작 %q (create, change, verify 또는 fix)\n\n%s", op, accountUsage)
 	}
 	fs, co := newFlagSet("account " + op)
 	af := &accountFlags{co: co}
@@ -1339,6 +1347,7 @@ func cmdAccount(args []string) error {
 	fs.IntVar(&af.workers, "j", 0, "동시 처리 수 (기본 100, 최대 300)")
 	fs.IntVar(&af.listMax, "list-max", 20, "상태별로 나열할 호스트 수")
 	fs.BoolVar(&af.ucsm, "ucsm", false, "대상이 Cisco UCSM (XML API)")
+	fs.BoolVar(&af.yes, "y", false, "(fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함)")
 	cronMode := fs.Bool("cron", false, "(verify) crontab 모드: 점검 예정 호스트만 읽기 전용 확인 (질문·쓰기 없음, 결과는 mgmt_account.log)")
 	cronLine := fs.Bool("cron-line", false, "(verify) crontab 에 넣을 줄만 출력")
 	window := fs.String("window", "08:00", "(verify -cron) 시간창 끝 HH:MM — 5분 전부터 새 호스트 시작 안 함")
@@ -1354,6 +1363,15 @@ func cmdAccount(args []string) error {
 	}
 	if op != "verify" && (*cronMode || *cronLine || *from != "") {
 		return errors.New("-cron, -cron-line, -from 은 account verify 에서만 씁니다")
+	}
+	if op != "fix" && af.yes {
+		return errors.New("-y 는 account fix 에서만 씁니다")
+	}
+	if op == "fix" {
+		if af.ucsm {
+			return errors.New("account fix 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
+		}
+		return cmdAccountFix(co, af)
 	}
 	if *cronLine {
 		fmt.Println(cronLineText(toolDir(co.conf)))
