@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 )
 
@@ -61,9 +60,19 @@ const manualMaxRounds = 3
 // offerAccountCreate 는 check 결과에서 계정이 빠진 호스트를 모아 계정 생성을 제안합니다 (위 1·2·3).
 // 대상이 없거나 덤프 읽기면 아무것도 하지 않습니다.
 func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK bool, in *os.File, w io.Writer, o reportOpts) error {
+	_, err := offerAccountCreateP(rc, run, dryRun, noPrompt, newTermPrompter(in, w, stdinOK), o)
+	return err
+}
+
+// offerAccountCreateP 는 offerAccountCreate 와 같은 흐름이며 질문·입력·진행 표시를 pr 로 합니다 (터미널 newTermPrompter, TUI newTUIPrompter).
+// changed 는 계정이 만들어졌거나(CREATED) 비밀번호를 다시 정했거나(PASS_RESET) 권한을 바꾼(ROLE_UPDATED) 호스트 전부입니다
+// (user2 만 만든 호스트 포함, 처리한 순서·중복 없음).
+func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, pr acctPrompter, o reportOpts) (changed []Target, err error) {
 	if run == nil || run.FromDump != "" {
-		return nil
+		return nil, nil
 	}
+	w := pr.Out()
+	defer prFlushOut(pr)
 	var fb, u2, unfix, chk2 []*hostCheck
 	for _, h := range run.Hosts {
 		if h != nil && !h.Target.XML && h.Status == "" && h.CredSource == credPrimary && h.user2 == acctPresent && rc.Conf.User2 != "" {
@@ -131,15 +140,15 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 		}
 	}
 	if len(fb)+len(u2)+len(unfix)+len(chk2) == 0 {
-		return nil
+		return nil, nil
 	}
 	env, err := newAcctEnv(rc, dryRun)
 	if err != nil {
 		fmt.Fprintln(w, "계정을 만들지 않습니다: "+err.Error())
-		return nil
+		return nil, nil
 	}
 	specs := env.accounts()
-	af := &accountFlags{noPrompt: noPrompt, stdinOK: stdinOK, listMax: 20}
+	af := &accountFlags{noPrompt: noPrompt, listMax: 20}
 	workers := acctWorkers(0, rc.Conf.Concurrency)
 	var done [][]*acctHost // 실제로 처리한 호스트별 계정 칸 (결과 파일·재점검)
 
@@ -166,7 +175,7 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 		}
 		proceed := true
 		if !noPrompt { // -no-prompt 는 만들지 않으므로 묻지 않는다
-			if err := env.askUser2Roles(in, w, both, af); err != nil {
+			if err := env.askUser2RolesP(pr, both, af); err != nil {
 				// 이 묶음(1·2)만 만들지 않고 user1 없는 호스트(3)·user2 로그인 확인(4)은 계속한다.
 				fmt.Fprintln(w, "계정을 만들지 않습니다: "+err.Error())
 				proceed = false
@@ -181,14 +190,14 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 			fmt.Fprintln(w, "dry-run: 아래는 만들 계획입니다 (BMC 에 쓰지 않음, 다시 점검하지 않음).")
 		case noPrompt:
 			fmt.Fprintln(w, "-no-prompt 이므로 묻지 않습니다. 만들려면: bash bios.sh account (또는 bash account_create.sh)")
-			return nil
+			return nil, nil
 		default:
 			if len(needFB) > 0 {
 				fmt.Fprintln(w, "만든 뒤에는 1순위 계정을 만든 호스트만 1순위 계정으로 다시 점검해 결과를 합쳐 보여 줍니다.")
 			}
-			ok, err := confirmCreate(in, w, createWhat(both), af)
+			ok, err := confirmCreateP(pr, createWhat(both), af)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if !ok {
 				fmt.Fprintln(w, "계정을 만들지 않습니다. 나중에: bash bios.sh account (또는 bash account_create.sh)")
@@ -196,12 +205,14 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 			}
 		}
 		if proceed {
-			createHosts(env, needFB, workers)
-			if len(needU2) > 0 {
-				pe := *env
-				pe.admin = &fallbackAcct{user: rc.Conf.User, pass: rc.Password}
-				createHosts(&pe, needU2, workers)
-			}
+			pr.Progress("계정 만드는 중", func() {
+				createHosts(env, needFB, workers)
+				if len(needU2) > 0 {
+					pe := *env
+					pe.admin = &fallbackAcct{user: rc.Conf.User, pass: rc.Password}
+					createHosts(&pe, needU2, workers)
+				}
+			})
 			fmt.Fprintln(w)
 			writeAcctReport(w, flattenAcct(both), 20, p)
 			done = append(done, both...)
@@ -210,15 +221,16 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 
 	// 3: AUTH_FAIL 호스트는 운영자가 입력한 관리자 계정으로.
 	if len(unfix) > 0 {
-		done = append(done, manualCreate(env, unfix, af, dryRun, in, w, p, workers)...)
+		done = append(done, manualCreate(env, unfix, af, dryRun, pr, p, workers)...)
 	}
 	// 4: 1순위 계정으로 접속한 호스트의 user2 로그인 확인 → 거부되면 [y/N] 으로 비밀번호 재설정.
 	if len(chk2) > 0 {
-		done = append(done, verifyAndResetUser2(env, rc, run, chk2, af, dryRun, in, w, p, workers)...)
+		done = append(done, verifyAndResetUser2(env, rc, run, chk2, af, dryRun, pr, p, workers)...)
 	}
 	if len(done) == 0 {
-		return nil
+		return nil, nil
 	}
+	changed = changedTargets(done)
 	path, err := writeAcctResult(run.Dir, flattenAcct(done))
 	fmt.Fprintf(w, "\n계정 생성 결과 파일: %s\n", path)
 	printAcctDisclaimer(w, "create", dryRun)
@@ -227,7 +239,29 @@ func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK
 			fmt.Fprintln(w, "경고: 재점검 결과 기록 중 오류: "+rerr.Error())
 		}
 	}
-	return err
+	return changed, err
+}
+
+// changedTargets 는 실제로 바뀐 호스트입니다: 계정 칸 중 하나라도 CREATED·ROLE_UPDATED·PASS_RESET 이면 포함합니다
+// (user2 만 만든 호스트도 포함). 같은 호스트(Input)는 한 번만, 처리한 순서대로.
+func changedTargets(done [][]*acctHost) []Target {
+	var out []Target
+	seen := map[string]bool{}
+	for _, g := range done {
+		for _, h := range g {
+			if h == nil {
+				continue
+			}
+			if h.Status != acctCreated && h.Status != acctRoleUpdated && h.Status != acctPassReset {
+				continue
+			}
+			if !seen[h.Target.Input] {
+				seen[h.Target.Input] = true
+				out = append(out, h.Target)
+			}
+		}
+	}
+	return out
 }
 
 // verifyUser2Logins 는 점검에서 1순위 계정으로 접속했고 user2 가 목록에 있던 호스트 hs 에 user2 로 로그인을 호스트당 1회만 해 봅니다
@@ -276,8 +310,10 @@ func verifyUser2Logins(env *acctEnv, hs []*hostCheck, workers int) []*acctHost {
 // verifyAndResetUser2 는 위 4단계입니다: user2 로그인 확인 → 거부된 호스트(LOGIN_FAIL)만 목록·파일로 보이고 [y/N](기본 N) 로
 // 1순위 계정 세션으로 비밀번호를 pass2.enc 값으로 재설정합니다 (dry-run 이면 WOULD_RESET 계획만). LOGIN_UNKNOWN 은 경고 한 줄만 내고
 // 재설정 대상이 아닙니다. 돌려주는 값은 재설정을 시도한 호스트의 user2 칸입니다 (account_result.tsv 용, 재점검 대상 아님).
-func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*hostCheck, af *accountFlags, dryRun bool, in *os.File, w io.Writer, p painter, workers int) [][]*acctHost {
-	cells := verifyUser2Logins(env, hs, workers)
+func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*hostCheck, af *accountFlags, dryRun bool, pr acctPrompter, p painter, workers int) [][]*acctHost {
+	w := pr.Out()
+	var cells []*acctHost
+	pr.Progress("user2 로그인 확인 중", func() { cells = verifyUser2Logins(env, hs, workers) })
 	var ok, unknown int
 	var fails []*acctHost
 	var failHC []*hostCheck
@@ -310,7 +346,7 @@ func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*host
 	if dryRun {
 		fmt.Fprintln(w, "dry-run: 아래는 재설정할 계획입니다 (BMC 에 쓰지 않음).")
 	} else {
-		yes, err := confirmReset(in, w, len(fails), rc.Conf.User2, af)
+		yes, err := confirmResetP(pr, len(fails), rc.Conf.User2, af)
 		if err != nil {
 			fmt.Fprintln(w, "비밀번호를 재설정하지 않습니다: "+err.Error())
 			return nil
@@ -320,16 +356,18 @@ func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*host
 			return nil
 		}
 	}
-	runAcctPool(len(fails), workers, acctWarmup,
-		func(i int) string {
-			env.resetUser2Pass(fails[i])
-			return fails[i].Status
-		},
-		func(i int) {
-			fails[i].Op, fails[i].Rollback = "reset", "-"
-			fails[i].Status = acctSkippedWarmup
-			fails[i].Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
-		})
+	pr.Progress("user2 비밀번호 재설정 중", func() {
+		runAcctPool(len(fails), workers, acctWarmup,
+			func(i int) string {
+				env.resetUser2Pass(fails[i])
+				return fails[i].Status
+			},
+			func(i int) {
+				fails[i].Op, fails[i].Rollback = "reset", "-"
+				fails[i].Status = acctSkippedWarmup
+				fails[i].Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
+			})
+	})
 	fmt.Fprintln(w)
 	writeAcctReport(w, fails, 20, p)
 	out := make([][]*acctHost, len(fails))
@@ -362,7 +400,8 @@ func hostVendor(h *hostCheck) string {
 // 입력한 계정으로 호스트마다 로그인 1회 (재시도 없음)이고, 처음 10대는 한 대씩 처리해 절반 이상 실패하면 남은 호스트는
 // 시도하지 않습니다 (runAcctPool 웜업 — 틀린 계정으로 전체에 인증 실패를 남기지 않음). 로그인되지 않았거나 시도하지 않은
 // 호스트만 다시 보여 주고 다른 계정을 받습니다. 돌려주는 값은 시도한 호스트별 계정 칸입니다 (호스트마다 마지막 시도).
-func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, in *os.File, w io.Writer, p painter, workers int) [][]*acctHost {
+func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, pr acctPrompter, p painter, workers int) [][]*acctHost {
+	w := pr.Out()
 	switch {
 	case dryRun:
 		fmt.Fprintln(w, "\ndry-run 이므로 관리자 계정 직접 입력은 묻지 않습니다 (로그인 시도 없음).")
@@ -370,7 +409,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 	case af.noPrompt:
 		fmt.Fprintln(w, "\n-no-prompt 이므로 관리자 계정 직접 입력은 묻지 않습니다.")
 		return nil
-	case !af.stdinOK && !stdinIsTerminal(in):
+	case !prInteractive(pr):
 		fmt.Fprintf(w, "\n%s — 관리자 계정 직접 입력은 묻지 않습니다.\n", msgNonInteractive)
 		return nil
 	}
@@ -399,10 +438,8 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		}
 		fmt.Fprintf(w, "\n위 %d대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.\n", len(remain))
 		fmt.Fprintln(w, "틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.")
-		if stdinIsTerminal(in) {
-			ttyFlushInput(int(in.Fd())) // 앞에서 눌러 둔 Enter 가 ID 로 읽히지 않게 비운다
-		}
-		id, skip := readAdminID(in, w, len(remain))
+		prFlushInput(pr) // 앞에서 눌러 둔 Enter 가 ID 로 읽히지 않게 비운다 (터미널)
+		id, skip := readAdminID(pr, len(remain))
 		if skip {
 			fmt.Fprintln(w, "관리자 계정 직접 입력을 건너뜁니다.")
 			fmt.Fprintf(w, "건너뜀: %d대 (남은 조치: bash bios.sh fix)\n", len(remain))
@@ -412,7 +449,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 			fmt.Fprintln(w, "관리자 ID 가 올바르지 않아 건너뜁니다: "+err.Error())
 			break
 		}
-		pw, err := readAdminPassword(in, w, "관리자 비밀번호: ")
+		pw, err := pr.Secret("관리자 비밀번호: ")
 		if err != nil || pw == "" {
 			msg := "비어 있음"
 			if err != nil {
@@ -428,18 +465,18 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 			env.setRoles(groups[k], vendors[i])
 		}
 		fmt.Fprintf(w, "관리자 계정 %s 로 %d대에 로그인해 없는 계정만 만듭니다 (이미 있는 계정은 건너뜀).\n", sanitizeDetail(id), len(remain))
-		if err := env.askUser2Roles(in, w, groups, af); err != nil {
+		if err := env.askUser2RolesP(pr, groups, af); err != nil {
 			fmt.Fprintln(w, "관리자 계정으로 만들지 않습니다: "+err.Error())
 			break
 		}
-		ok, err := confirmCreate(in, w, createWhat(groups), af)
+		ok, err := confirmCreateP(pr, createWhat(groups), af)
 		if err != nil || !ok {
 			fmt.Fprintln(w, "관리자 계정으로 만들지 않습니다.")
 			break
 		}
 		me := *env
 		me.admin = &fallbackAcct{user: id, pass: pw}
-		createHosts(&me, groups, workers)
+		pr.Progress("관리자 계정으로 만드는 중", func() { createHosts(&me, groups, workers) })
 		fmt.Fprintln(w)
 		writeAcctReport(w, flattenAcct(groups), 20, p)
 		var next []int
@@ -486,27 +523,21 @@ func manualVendors(env *acctEnv, hs []*hostCheck, workers int) []string {
 }
 
 // readAdminID 는 관리자 ID 를 받습니다. 빈 입력이면 바로 끝내지 않고 user1 없는 호스트 n대를 건너뛸지 [y/N] 로 묻고,
-// n(기본)이면 ID 를 다시 받습니다. y 이거나 입력이 끝났으면(EOF) skip=true 입니다.
-func readAdminID(in io.Reader, w io.Writer, n int) (id string, skip bool) {
+// n(기본)이면 ID 를 다시 받습니다. y 이거나 입력이 끝났거나 취소했으면(EOF·취소) skip=true 입니다.
+func readAdminID(pr acctPrompter, n int) (id string, skip bool) {
 	for {
-		fmt.Fprint(w, "관리자 ID (빈 입력: 건너뜀): ")
-		line := readRawLine(in)
-		eof := !strings.HasSuffix(line, "\n")
-		if eof { // 줄 끝 없이 입력이 끝남 (readLine 과 같이 빈 값으로 봄) → 더 받을 수 없으므로 건너뜀
-			fmt.Fprintln(w)
+		line, err := pr.Line("관리자 ID (빈 입력: 건너뜀): ")
+		if err != nil { // 줄 끝 없이 입력이 끝남(또는 취소) → 더 받을 수 없으므로 건너뜀
 			return "", true
 		}
-		if id = strings.TrimSpace(line); id != "" {
+		if id = line; id != "" {
 			return id, false
 		}
-		fmt.Fprintf(w, "user1 없는 호스트 %d대를 건너뛸까요? [y/N]: ", n)
-		ans := readRawLine(in)
-		if !strings.HasSuffix(ans, "\n") {
-			fmt.Fprintln(w)
+		yes, err := pr.Confirm(fmt.Sprintf("user1 없는 호스트 %d대를 건너뛸까요?", n), false)
+		if err != nil {
 			return "", true // 입력이 끝나 더 받을 수 없음
 		}
-		switch strings.ToLower(strings.TrimSpace(ans)) {
-		case "y", "yes":
+		if yes {
 			return "", true
 		}
 	}
@@ -533,17 +564,6 @@ func probeUser2(c *Client, name string) (state, roleID string) {
 		}
 	}
 	return acctNeedCreate, ""
-}
-
-// readLine 은 한 줄을 읽어 앞뒤 공백을 지워 돌려줍니다 (askYesNo 와 같은 바이트 단위 읽기). 줄 끝 없이 EOF 면 "".
-func readLine(in io.Reader, w io.Writer, prompt string) string {
-	fmt.Fprint(w, prompt)
-	line := readRawLine(in)
-	if !strings.HasSuffix(line, "\n") {
-		fmt.Fprintln(w)
-		return ""
-	}
-	return strings.TrimSpace(line)
 }
 
 // writeAcctHostList 는 대상 목록 파일을 씁니다 (0600). 한 줄에 "입력값<TAB># 호스트이름 IP" — 첫 열은 user.txt

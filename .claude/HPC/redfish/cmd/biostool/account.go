@@ -1562,26 +1562,31 @@ func (h *acctHost) planText() string {
 // confirmCreate 는 생성 여부를 묻습니다 (기본 Y: 빈 입력도 생성). 터미널이 아니면 -stdin-ok 없이는 묻지 않고 N.
 // what 은 만들 계정 목록 (createWhat, 예: "admin1(Administrator) 3대, ops1(Operator) 5대").
 func confirmCreate(in *os.File, w io.Writer, what string, af *accountFlags) (bool, error) {
+	return confirmCreateP(newTermPrompter(in, w, af.stdinOK), what, af)
+}
+
+// confirmCreateP 는 confirmCreate 의 질문·출력을 pr 로 합니다 (터미널 아님·-no-prompt 규칙은 그대로, TUI 는 항상 물음).
+func confirmCreateP(pr acctPrompter, what string, af *accountFlags) (bool, error) {
+	w := pr.Out()
 	if af.noPrompt {
 		fmt.Fprintln(w, "\n-no-prompt 이므로 묻지 않고 종료합니다 (아무것도 만들지 않음).")
 		return false, nil
 	}
-	if !af.stdinOK && !stdinIsTerminal(in) {
+	if !prInteractive(pr) {
 		fmt.Fprintf(w, "\n%s (아무것도 만들지 않음).\n", msgNonInteractive)
 		return false, nil
 	}
-	if stdinIsTerminal(in) {
-		ttyFlushInput(int(in.Fd())) // 점검 중 눌러 둔 Enter 가 기본 Y 로 읽히지 않게 비운다
-	}
+	prFlushInput(pr) // 점검 중 눌러 둔 Enter 가 기본 Y 로 읽히지 않게 비운다 (터미널)
 	q := "계정을 만들까요?"
 	if strings.Contains(what, "권한 변경") {
 		q = "계정을 만들거나 권한을 바꿀까요?"
 	}
-	if af.defaultNo { // verify: 빈 입력은 아무것도 하지 않음
-		return askYesNo(in, w, fmt.Sprintf("\n%s [%s] 재부팅·BIOS 변경은 없습니다. [y/N]: ", q, what), false), nil
+	// verify(defaultNo): 빈 입력은 아무것도 하지 않음. 입력이 끝나면(EOF) n.
+	ok, err := pr.Confirm(fmt.Sprintf("\n%s [%s] 재부팅·BIOS 변경은 없습니다.", q, what), !af.defaultNo)
+	if err != nil {
+		return false, nil
 	}
-	prompt := fmt.Sprintf("\n%s [%s] 재부팅·BIOS 변경은 없습니다. [Y/n]: ", q, what)
-	return askYesNo(in, w, prompt, true), nil
+	return ok, nil
 }
 
 // runAccountChange: 대상 확인 → 새 비밀번호 입력 → y 확인 → 변경·검증·롤백 → pass.enc 안내.

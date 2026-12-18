@@ -189,19 +189,26 @@ func writeVerifyResult(dir string, groups [][]*acctHost) (string, error) {
 
 // confirmReset 은 user2 비밀번호 재설정 여부를 묻습니다 (기본 N: 빈 입력·n·-no-prompt·터미널 아님 = 하지 않음).
 func confirmReset(in *os.File, w io.Writer, n int, user2 string, af *accountFlags) (bool, error) {
+	return confirmResetP(newTermPrompter(in, w, af.stdinOK), n, user2, af)
+}
+
+// confirmResetP 는 confirmReset 의 질문·출력을 pr 로 합니다.
+func confirmResetP(pr acctPrompter, n int, user2 string, af *accountFlags) (bool, error) {
+	w := pr.Out()
 	if af.noPrompt {
 		fmt.Fprintln(w, "\n-no-prompt 이므로 묻지 않고 종료합니다 (아무것도 재설정하지 않음).")
 		return false, nil
 	}
-	if !af.stdinOK && !stdinIsTerminal(in) {
+	if !prInteractive(pr) {
 		fmt.Fprintf(w, "\n%s (아무것도 재설정하지 않음).\n", msgNonInteractive)
 		return false, nil
 	}
-	if stdinIsTerminal(in) {
-		ttyFlushInput(int(in.Fd())) // 앞에서 눌러 둔 Enter 가 기본 N 으로 읽히지 않게 비운다
+	prFlushInput(pr) // 앞에서 눌러 둔 Enter 가 기본 N 으로 읽히지 않게 비운다 (터미널)
+	ok, err := pr.Confirm(fmt.Sprintf("\n1순위 계정으로 로그인해 %s 의 비밀번호를 pass2.enc 값으로 재설정할까요? [%d대] 재부팅·BIOS 변경은 없습니다.", sanitizeDetail(user2), n), false)
+	if err != nil {
+		return false, nil
 	}
-	prompt := fmt.Sprintf("\n1순위 계정으로 로그인해 %s 의 비밀번호를 pass2.enc 값으로 재설정할까요? [%d대] 재부팅·BIOS 변경은 없습니다. [y/N]: ", sanitizeDetail(user2), n)
-	return askYesNo(in, w, prompt, false), nil
+	return ok, nil
 }
 
 // printVerifyHosts 는 "이름 IP 사유" 목록을 max 대까지 출력합니다.
@@ -397,7 +404,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			}
 			fmt.Fprintf(w, "  %-28s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"))
 		}
-		done = append(done, manualCreate(env, manual, af, env.dryRun, in, w, p, workers)...)
+		done = append(done, manualCreate(env, manual, af, env.dryRun, newTermPrompter(in, w, af.stdinOK), p, workers)...)
 	}
 
 	// 4. user2 비밀번호 재설정

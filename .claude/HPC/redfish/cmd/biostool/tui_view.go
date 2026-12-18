@@ -127,6 +127,7 @@ type tuiPrompt struct {
 	cur   int      // 고르기 커서
 	num   string   // 숫자로 고르는 중
 	help  []string // 제목 줄 바로 아래 회색 안내 (한 줄·여러 줄 입력)
+	mask  bool     // 한 줄 입력을 글자 대신 * 로 보임 (InputSecret)
 
 	multi []TUIMultiRow // 체크 목록 줄 (ChooseMulti 가 복사해 둔 것 — 체크 상태는 여기서 바뀜)
 	top   int           // 체크 목록 본문 첫 줄
@@ -748,7 +749,21 @@ func (u *TUI) InputLine(prompt, initial string) (string, bool) {
 
 // InputLineHelp 는 InputLine 에 제목 아래 회색 안내 줄(help)을 붙입니다.
 func (u *TUI) InputLineHelp(prompt, initial string, help []string) (string, bool) {
-	p := &tuiPrompt{kind: tpLine, title: prompt, buf: []rune(initial), help: help}
+	s, ok := u.inputLine(&tuiPrompt{kind: tpLine, title: prompt, buf: []rune(initial), help: help})
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(s), true
+}
+
+// InputSecret 은 비밀번호 한 줄 입력입니다 (InputLine 과 같은 키). 입력한 글자는 화면에 * 로만 보이고 반환값은 원문입니다
+// (앞뒤 공백도 그대로). 키를 빠르게 치거나 붙여넣어도 받습니다 (TUI 는 둘을 구분하지 못함). 취소하면 ("", false).
+func (u *TUI) InputSecret(prompt string) (string, bool) {
+	return u.inputLine(&tuiPrompt{kind: tpLine, title: prompt, mask: true})
+}
+
+// inputLine 은 한 줄 입력 상자 p 를 띄워 Enter(확인)·Ctrl+X/Esc(취소)로 끝날 때까지 받습니다. 입력 원문을 돌려줍니다.
+func (u *TUI) inputLine(p *tuiPrompt) (string, bool) {
 	u.prompt = p
 	defer func() { u.prompt = nil }()
 	ok := false
@@ -767,10 +782,14 @@ func (u *TUI) InputLineHelp(prompt, initial string, help []string) (string, bool
 		}
 		return false
 	}, nil, nil, nil)
+	s := string(p.buf)
+	for i := range p.buf { // 비밀번호가 메모리에 남지 않게 지운다
+		p.buf[i] = 0
+	}
 	if !ok {
 		return "", false
 	}
-	return strings.TrimSpace(string(p.buf)), true
+	return s, true
 }
 
 // InputLines 는 여러 줄 입력(붙여넣기)입니다: Enter 줄 추가, 빈 줄에서 Enter(또는 Ctrl+D) 완료, Backspace 지우기
@@ -1389,7 +1408,11 @@ func (u *TUI) promptLines(w, h int) []string {
 		return []string{tuiSegLine(color, w, tuiSeg{" ", ""}, tuiSeg{"[질문] ", tuiStCyan}, tuiSeg{p.title + " [y/n] ", "1;33"})}
 	case tpLine:
 		lead := " [입력] " + p.title + ": "
-		out := []string{tuiSegLine(color, w, tuiSeg{" [입력] ", tuiStCyan}, tuiSeg{p.title + ": ", tuiStBold}, tuiSeg{tuiTail(string(p.buf), w-tuiStrWidth(lead)-1) + "_", ""})}
+		shown := string(p.buf)
+		if p.mask {
+			shown = strings.Repeat("*", len(p.buf))
+		}
+		out := []string{tuiSegLine(color, w, tuiSeg{" [입력] ", tuiStCyan}, tuiSeg{p.title + ": ", tuiStBold}, tuiSeg{tuiTail(shown, w-tuiStrWidth(lead)-1) + "_", ""})}
 		return append(out, u.helpLines(w)...) // 입력 줄 아래에 안내 (한 줄 입력은 제목과 입력이 한 줄이라)
 	case tpLines:
 		out := []string{tuiSegLine(color, w, tuiSeg{" [입력] ", tuiStCyan}, tuiSeg{fmt.Sprintf("%s  (%d줄 입력됨)", p.title, len(p.lines)), tuiStBold})}

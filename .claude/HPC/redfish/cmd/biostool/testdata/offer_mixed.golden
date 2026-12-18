@@ -1,0 +1,171 @@
+===== manual-mixed =====
+
+※ rf.conf 계정으로는 계정을 만들 수 없는 호스트 1대 — 1순위 계정(rfuser) 인증 실패, 2순위(rf.conf) 계정도 없거나 거부됨 → <RUN>/account_unfixable.txt
+  <ADDR>              127.0.0.1       -          세션 생성 요청이 실패했습니다 (HTTP 401)
+
+※ 1순위 계정(rfuser)으로 점검했지만 두 번째 계정 ops1 가 없는 호스트 1대 — 1순위 계정으로 로그인해 ops1 만 만들 수 있습니다.
+user2 생성 대상 목록: <RUN>/account_user2_targets.txt
+
+두 번째 계정 ops1 의 권한이 설정에 없습니다. 벤더: Dell, 호스트 1대
+  1 Administrator
+  2 Operator
+  3 직접 입력 (ReadOnly 등)
+(bios.conf 에 user2_role_dell 또는 user2_role 을 적으면 이 질문이 나오지 않습니다. 답은 이번 실행에만 쓰고 파일에는 쓰지 않습니다.)
+선택 [1-3]: → Dell 1대의 ops1 권한: Operator (이번 실행에만 적용, 설정 파일은 바꾸지 않음)
+  <ADDR>(ops1)        Dell         PowerEdge R660       권한 Operator
+
+계정을 만들까요? [ops1(Operator) 1대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
+[CREATED] 1대
+  <ADDR>(ops1/Operator)
+※ 경고: Dell 빈 슬롯 PATCH 는 iDRAC8/9 에서 verified, iDRAC10 은 POST 만 verified — 거부되면 POST 로 다시 시도
+
+위 1대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.
+틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.
+관리자 ID (빈 입력: 건너뜀): 관리자 계정 mgr-adm 로 1대에 로그인해 없는 계정만 만듭니다 (이미 있는 계정은 건너뜀).
+
+두 번째 계정 ops1 의 권한이 설정에 없습니다. 벤더: HPE, 호스트 1대
+  1 Administrator
+  2 Operator
+  3 직접 입력 (ReadOnly 등)
+(bios.conf 에 user2_role_hpe 또는 user2_role 을 적으면 이 질문이 나오지 않습니다. 답은 이번 실행에만 쓰고 파일에는 쓰지 않습니다.)
+선택 [1-3]: → HPE 1대의 ops1 권한: Operator (이번 실행에만 적용, 설정 파일은 바꾸지 않음)
+
+계정을 만들까요? [rfuser(Administrator) 1대, ops1(Operator) 1대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
+[CREATED] 2대
+  <ADDR>  <ADDR>(ops1/Operator)
+
+계정 생성 결과 파일: <RUN>/account_result.tsv
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+
+1순위 계정(rfuser)을 만든 호스트 1대를 다시 점검합니다 ...
+
+== 재점검 (1순위 계정, 1대) ==
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	WorkloadProfile	GeneralPeakFrequencyCompute	GeneralPeakFrequencyCompute	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcHyperthreading	Enabled	Enabled	OK
+[N/A] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	LlcPrefetch	Enabled	(N/A)	MAPPING_MISSING
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	SubNumaClustering	Disabled	Disabled	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcVirtualization	Enabled	Enabled	OK
+
+합친 결과 (전체 2대, 재점검 1대 반영): OK 1대 / difference 0대 / N/A 1대 / 오류 0대
+재점검 결과 폴더: <RUN>/recheck/<TS>/ (result.tsv, 합친 결과 CSV 6개)
+
+===== fallback-mixed =====
+
+※ 1순위 계정(rfuser)으로 로그인되지 않아 2순위(rf.conf) 계정으로 점검한 호스트 1대 — 1순위 계정을 만들 수 있습니다.
+생성 대상 목록: <RUN>/account_targets.txt
+
+※ 1순위 계정(rfuser)으로 점검했지만 두 번째 계정 ops1 가 없는 호스트 1대 — 1순위 계정으로 로그인해 ops1 만 만들 수 있습니다.
+user2 생성 대상 목록: <RUN>/account_user2_targets.txt
+두 번째 계정 ops1(Operator)도 같은 호스트에 함께 만듭니다 (이미 있으면 건너뜀, 권한이 다르면 권한만 바꿈).
+  <ADDR>              HPE          ProLiant DL360 Gen10 권한 Administrator
+  <ADDR>(ops1)        HPE          ProLiant DL360 Gen10 권한 Operator
+  <ADDR>(ops1)        Dell         PowerEdge R660       권한 Operator
+만든 뒤에는 1순위 계정을 만든 호스트만 1순위 계정으로 다시 점검해 결과를 합쳐 보여 줍니다.
+
+계정을 만들까요? [rfuser(Administrator) 1대, ops1(Operator) 2대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
+[CREATED] 3대
+  <ADDR>  <ADDR>(ops1/Operator)  <ADDR>(ops1/Operator)
+※ 경고: Dell 빈 슬롯 PATCH 는 iDRAC8/9 에서 verified, iDRAC10 은 POST 만 verified — 거부되면 POST 로 다시 시도
+
+계정 생성 결과 파일: <RUN>/account_result.tsv
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+
+1순위 계정(rfuser)을 만든 호스트 1대를 다시 점검합니다 ...
+
+== 재점검 (1순위 계정, 1대) ==
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	WorkloadProfile	GeneralPeakFrequencyCompute	GeneralPeakFrequencyCompute	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcHyperthreading	Enabled	Enabled	OK
+[N/A] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	LlcPrefetch	Enabled	(N/A)	MAPPING_MISSING
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	SubNumaClustering	Disabled	Disabled	OK
+[OK] <ADDR>	127.0.0.1	HPE	ProLiant DL360 Gen10	U32 v2.80 (07/15/2023)	ProcVirtualization	Enabled	Enabled	OK
+
+합친 결과 (전체 2대, 재점검 1대 반영): OK 1대 / difference 0대 / N/A 1대 / 오류 0대
+재점검 결과 폴더: <RUN>/recheck/<TS>/ (result.tsv, 합친 결과 CSV 6개)
+
+===== blank-admin-skip =====
+
+※ rf.conf 계정으로는 계정을 만들 수 없는 호스트 1대 — 1순위 계정(rfuser) 인증 실패, 2순위(rf.conf) 계정도 없거나 거부됨 → <RUN>/account_unfixable.txt
+  <ADDR>              127.0.0.1       HPE        1순위 계정 인증 실패, 2순위 계정도 실패 (HPE)
+
+위 1대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.
+틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.
+관리자 ID (빈 입력: 건너뜀): user1 없는 호스트 1대를 건너뛸까요? [y/N]: 관리자 ID (빈 입력: 건너뜀): user1 없는 호스트 1대를 건너뛸까요? [y/N]: 관리자 계정 직접 입력을 건너뜁니다.
+건너뜀: 1대 (남은 조치: bash bios.sh fix)
+
+===== role-ask-fail =====
+
+※ rf.conf 계정으로는 계정을 만들 수 없는 호스트 1대 — 1순위 계정(rfuser) 인증 실패, 2순위(rf.conf) 계정도 없거나 거부됨 → <RUN>/account_unfixable.txt
+  <ADDR>              127.0.0.1       -          세션 생성 요청이 실패했습니다 (HTTP 401)
+
+※ 1순위 계정(rfuser)으로 점검했지만 두 번째 계정 ops1 가 없는 호스트 1대 — 1순위 계정으로 로그인해 ops1 만 만들 수 있습니다.
+user2 생성 대상 목록: <RUN>/account_user2_targets.txt
+
+두 번째 계정 ops1 의 권한이 설정에 없습니다. 벤더: Dell, 호스트 1대
+  1 Administrator
+  2 Operator
+  3 직접 입력 (ReadOnly 등)
+(bios.conf 에 user2_role_dell 또는 user2_role 을 적으면 이 질문이 나오지 않습니다. 답은 이번 실행에만 쓰고 파일에는 쓰지 않습니다.)
+선택 [1-3]: 1, 2, 3 중에서 고르십시오.
+선택 [1-3]: 1, 2, 3 중에서 고르십시오.
+선택 [1-3]: 1, 2, 3 중에서 고르십시오.
+선택 [1-3]: 1, 2, 3 중에서 고르십시오.
+선택 [1-3]: 1, 2, 3 중에서 고르십시오.
+계정을 만들지 않습니다: 권한 선택이 올바르지 않아 중단합니다
+
+위 1대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.
+틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.
+관리자 ID (빈 입력: 건너뜀): user1 없는 호스트 1대를 건너뛸까요? [y/N]: 
+관리자 계정 직접 입력을 건너뜁니다.
+건너뜀: 1대 (남은 조치: bash bios.sh fix)
+
+===== role-update =====
+
+※ 두 번째 계정 ops1 의 권한이 설정(Operator, hpe=Administrator)과 다른 호스트 1대 — 1순위 계정으로 로그인해 ops1 의 권한(RoleId)만 바꿀 수 있습니다.
+user2 생성 대상 목록: <RUN>/account_user2_targets.txt
+  <ADDR>(ops1)        HPE          ProLiant DL360 Gen10 권한 변경 Operator → Administrator
+
+계정을 만들거나 권한을 바꿀까요? [ops1 권한 변경(Administrator) 1대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
+[ROLE_UPDATED] 1대
+  <ADDR>(ops1/Administrator)
+    - <ADDR>(ops1/Administrator): 권한 Operator → Administrator
+
+두 번째 계정 ops1 로그인 확인 (1순위 계정으로 접속한 호스트 1대, 호스트당 1회): OK 0 / 거부 1 / 미확인 0
+
+※ ops1 가 있지만 로그인이 거부되는 호스트 1대 (LOGIN_FAIL) — 비밀번호가 pass2.enc 와 다릅니다
+  <ADDR>              127.0.0.1       
+로그인 거부 목록: <RUN>/account_user2_loginfail.txt
+
+1순위 계정으로 로그인해 ops1 의 비밀번호를 pass2.enc 값으로 재설정할까요? [1대] 재부팅·BIOS 변경은 없습니다. [y/N]: 
+비밀번호를 재설정하지 않습니다. 나중에: bash bios.sh access
+
+계정 생성 결과 파일: <RUN>/account_result.tsv
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+
+===== user2-reset-yes =====
+
+두 번째 계정 ops1 로그인 확인 (1순위 계정으로 접속한 호스트 1대, 호스트당 1회): OK 0 / 거부 1 / 미확인 0
+
+※ ops1 가 있지만 로그인이 거부되는 호스트 1대 (LOGIN_FAIL) — 비밀번호가 pass2.enc 와 다릅니다
+  <ADDR>              127.0.0.1       
+로그인 거부 목록: <RUN>/account_user2_loginfail.txt
+
+1순위 계정으로 로그인해 ops1 의 비밀번호를 pass2.enc 값으로 재설정할까요? [1대] 재부팅·BIOS 변경은 없습니다. [y/N]: 
+[PASS_RESET] 1대
+  <ADDR>(ops1/Operator)
+
+계정 생성 결과 파일: <RUN>/account_result.tsv
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+
+===== no-prompt =====
+
+※ rf.conf 계정으로는 계정을 만들 수 없는 호스트 1대 — 1순위 계정(rfuser) 인증 실패, 2순위(rf.conf) 계정도 없거나 거부됨 → <RUN>/account_unfixable.txt
+  <ADDR>              127.0.0.1       -          세션 생성 요청이 실패했습니다 (HTTP 401)
+
+※ 1순위 계정(rfuser)으로 점검했지만 두 번째 계정 ops1 가 없는 호스트 1대 — 1순위 계정으로 로그인해 ops1 만 만들 수 있습니다.
+user2 생성 대상 목록: <RUN>/account_user2_targets.txt
+  <ADDR>(ops1)        Dell         PowerEdge R660       권한 Operator
+-no-prompt 이므로 묻지 않습니다. 만들려면: bash bios.sh account (또는 bash account_create.sh)

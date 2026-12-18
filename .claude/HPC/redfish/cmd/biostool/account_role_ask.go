@@ -90,18 +90,24 @@ func parseRoleAnswer(text string) string {
 	return ""
 }
 
-// canAskRole 은 권한을 물어볼 수 있는지 봅니다 (confirmCreate 와 같은 기준: -no-prompt 아님, 터미널이거나 -stdin-ok).
-func canAskRole(in *os.File, af *accountFlags) bool {
+// canAskRole 은 권한을 물어볼 수 있는지 봅니다 (confirmCreate 와 같은 기준: -no-prompt 아님, 터미널이거나 -stdin-ok; TUI 는 항상).
+func canAskRole(pr acctPrompter, af *accountFlags) bool {
 	if af == nil {
-		return stdinIsTerminal(in)
+		return prInteractive(pr)
 	}
-	return !af.noPrompt && (af.stdinOK || stdinIsTerminal(in))
+	return !af.noPrompt && prInteractive(pr)
 }
 
 // askUser2Roles 는 groups 에서 만들 user2 칸 가운데 권한이 설정에 없는 벤더를 찾아 벤더마다 한 번 묻고,
 // 답을 그 벤더의 모든 칸(Role)과 e.asked 에 넣습니다. 이미 답한 벤더는 다시 묻지 않습니다.
 // 권한이 정해지지 않은 칸이 없으면 아무것도 하지 않습니다. 묻지 못하거나 답을 받지 못하면 오류이며 이때 Role 은 비어 있습니다.
 func (e *acctEnv) askUser2Roles(in *os.File, w io.Writer, groups [][]*acctHost, af *accountFlags) error {
+	return e.askUser2RolesP(newTermPrompter(in, w, af != nil && af.stdinOK), groups, af)
+}
+
+// askUser2RolesP 는 askUser2Roles 의 질문·출력을 pr 로 합니다.
+func (e *acctEnv) askUser2RolesP(pr acctPrompter, groups [][]*acctHost, af *accountFlags) error {
+	w := pr.Out()
 	asks := unresolvedUser2(groups)
 	if len(asks) == 0 {
 		return nil
@@ -124,7 +130,7 @@ func (e *acctEnv) askUser2Roles(in *os.File, w io.Writer, groups [][]*acctHost, 
 	if len(todo) == 0 {
 		return nil
 	}
-	if !canAskRole(in, af) {
+	if !canAskRole(pr, af) {
 		var parts []string
 		for _, a := range todo {
 			parts = append(parts, fmt.Sprintf("%s %d대", roleVendorText(a.key), len(a.cells)))
@@ -132,14 +138,12 @@ func (e *acctEnv) askUser2Roles(in *os.File, w io.Writer, groups [][]*acctHost, 
 		return fmt.Errorf("두 번째 계정 %s 의 권한이 설정에 없고 물을 수도 없습니다 (%s) — bios.conf 에 user2_role=Operator 또는 user2_role_<벤더>=Operator 를 적으십시오 (Administrator / Operator / ReadOnly). 터미널에서 실행하면 묻습니다",
 			sanitizeDetail(user), strings.Join(parts, ", "))
 	}
-	if stdinIsTerminal(in) {
-		ttyFlushInput(int(in.Fd())) // 점검 중 눌러 둔 Enter 가 답으로 읽히지 않게 비운다
-	}
+	prFlushInput(pr) // 점검 중 눌러 둔 Enter 가 답으로 읽히지 않게 비운다 (터미널)
 	if e.asked == nil {
 		e.asked = map[string]string{}
 	}
 	for _, a := range todo {
-		r, err := askRoleOnce(in, w, sanitizeDetail(user), a)
+		r, err := askRoleOnce(pr, sanitizeDetail(user), a)
 		if err != nil {
 			return err
 		}
@@ -158,14 +162,19 @@ func setAskedRole(cells []*acctHost, role string) {
 }
 
 // askRoleOnce 는 한 벤더의 권한을 묻습니다: 1 Administrator, 2 Operator, 3 직접 입력.
-func askRoleOnce(in io.Reader, w io.Writer, user string, a *roleAsk) (string, error) {
+// 터미널은 번호 입력 줄(권한 이름을 바로 써도 됨), TUI 는 Choose 목록으로 고릅니다. 질문 문구·검증은 같습니다.
+func askRoleOnce(pr acctPrompter, user string, a *roleAsk) (string, error) {
+	w := pr.Out()
 	fmt.Fprintf(w, "\n두 번째 계정 %s 의 권한이 설정에 없습니다. 벤더: %s, 호스트 %d대\n", user, roleVendorText(a.key), len(a.cells))
+	if prMenu(pr) {
+		return askRoleMenu(pr, user, a)
+	}
 	fmt.Fprintln(w, "  1 Administrator")
 	fmt.Fprintln(w, "  2 Operator")
 	fmt.Fprintln(w, "  3 직접 입력 (ReadOnly 등)")
 	fmt.Fprintf(w, "(bios.conf 에 %s 을 적으면 이 질문이 나오지 않습니다. 답은 이번 실행에만 쓰고 파일에는 쓰지 않습니다.)\n", roleConfHint(a.key))
 	for try := 0; try < maxRoleTry; try++ {
-		text, err := readRoleLine(in, w, "선택 [1-3]: ")
+		text, err := readRoleLine(pr, "선택 [1-3]: ")
 		if err != nil {
 			return "", err
 		}
@@ -175,7 +184,7 @@ func askRoleOnce(in io.Reader, w io.Writer, user string, a *roleAsk) (string, er
 		case "2":
 			return roleOperator, nil
 		case "3":
-			if r, err := askRoleText(in, w); err != nil || r != "" {
+			if r, err := askRoleText(pr); err != nil || r != "" {
 				return r, err
 			}
 			continue
@@ -188,10 +197,35 @@ func askRoleOnce(in io.Reader, w io.Writer, user string, a *roleAsk) (string, er
 	return "", errors.New("권한 선택이 올바르지 않아 중단합니다")
 }
 
-// askRoleText 는 3 직접 입력입니다. 빈 값은 다시 묻고, 설정과 같은 검증을 통과하지 못하면 안내 후 "" (번호 선택으로 돌아감).
-func askRoleText(in io.Reader, w io.Writer) (string, error) {
+// askRoleMenu 는 TUI 용 권한 고르기입니다 (같은 세 항목, 3 은 권한 이름을 따로 입력).
+func askRoleMenu(pr acctPrompter, user string, a *roleAsk) (string, error) {
+	w := pr.Out()
+	fmt.Fprintf(w, "(bios.conf 에 %s 을 적으면 이 질문이 나오지 않습니다. 답은 이번 실행에만 쓰고 파일에는 쓰지 않습니다.)\n", roleConfHint(a.key))
+	title := fmt.Sprintf("두 번째 계정 %s 의 권한 — 벤더: %s, 호스트 %d대", user, roleVendorText(a.key), len(a.cells))
+	items := []string{roleAdministrator, roleOperator, "직접 입력 (ReadOnly 등)"}
 	for try := 0; try < maxRoleTry; try++ {
-		text, err := readRoleLine(in, w, "권한 이름 (Administrator / Operator / ReadOnly): ")
+		i, err := pr.Choose(title, items)
+		if err != nil {
+			return "", errors.New("권한 선택이 취소되었습니다")
+		}
+		switch i {
+		case 0:
+			return roleAdministrator, nil
+		case 1:
+			return roleOperator, nil
+		}
+		if r, err := askRoleText(pr); err != nil || r != "" {
+			return r, err
+		}
+	}
+	return "", errors.New("권한 선택이 올바르지 않아 중단합니다")
+}
+
+// askRoleText 는 3 직접 입력입니다. 빈 값은 다시 묻고, 설정과 같은 검증을 통과하지 못하면 안내 후 "" (번호 선택으로 돌아감).
+func askRoleText(pr acctPrompter) (string, error) {
+	w := pr.Out()
+	for try := 0; try < maxRoleTry; try++ {
+		text, err := readRoleLine(pr, "권한 이름 (Administrator / Operator / ReadOnly): ")
 		if err != nil {
 			return "", err
 		}
@@ -212,15 +246,16 @@ func askRoleText(in io.Reader, w io.Writer) (string, error) {
 }
 
 // readRoleLine 은 한 줄을 읽어 앞뒤 공백을 뺍니다. 입력이 끝났고(EOF) 읽은 내용이 없으면 오류입니다.
-func readRoleLine(in io.Reader, w io.Writer, prompt string) (string, error) {
-	fmt.Fprint(w, prompt)
-	line := readRawLine(in)
-	text := strings.TrimSpace(line)
-	if !strings.HasSuffix(line, "\n") {
-		fmt.Fprintln(w)
-		if text == "" {
-			return "", errors.New("입력이 끝나 두 번째 계정의 권한을 정하지 못했습니다")
+func readRoleLine(pr acctPrompter, prompt string) (string, error) {
+	text, err := pr.Line(prompt)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			if text == "" {
+				return "", errors.New("입력이 끝나 두 번째 계정의 권한을 정하지 못했습니다")
+			}
+			return text, nil
 		}
+		return "", err
 	}
 	return text, nil
 }
