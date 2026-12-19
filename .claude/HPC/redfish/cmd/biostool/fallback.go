@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -44,22 +45,73 @@ type fallbackAcct struct{ user, pass string }
 // fmt 로 구조체를 통째로 찍어도 함수 주소만 나옵니다 (redfish.go 의 credentials 와 같은 방식).
 type fallbackCreds struct {
 	accts func() map[string]fallbackAcct // 소문자 벤더 → 계정 (user 가 빈 벤더는 없음)
+	// hosts 는 특정 서버만 쓰는 관리자 계정입니다 (rf.conf 의 host:<호스트>_user, 키는 normalizeAcctKey(호스트)).
+	// 벤더 계정은 처음 자동 생성에, 서버별 계정은 그 벤더 계정이 안 되는 서버(공장 기본값 등)를 나중에 손으로 적을 때 씁니다.
+	hosts func() map[string]fallbackAcct
+	host  *fallbackAcct // forTarget 으로 고른 이 서버의 계정 (있으면 벤더 계정보다 우선)
+	// hostNoPass 는 host:<호스트>_user 는 있는데 비밀번호가 없어 건너뛴 서버들입니다 (경고용, 이름만).
+	// 서버 한 대 설정 실수로 전체(점검·cron)가 멈추지 않게 오류 대신 경고로 둡니다.
+	hostNoPass []string
 }
 
-// lookup 은 벤더(소문자 키)의 예비 계정입니다.
+// rfHostPrefix 는 rf.conf·rf.enc 의 서버별 계정 키 앞부분입니다: host:<호스트>_user=ID, rf.enc 는 host:<호스트>=암호문.
+const rfHostPrefix = "host:"
+
+// isRFHostKey 는 k 가 서버별 계정 키(host:<호스트>, 소문자)인지 봅니다.
+func isRFHostKey(k string) bool {
+	return strings.HasPrefix(k, rfHostPrefix) && fixInputOK(k[len(rfHostPrefix):])
+}
+
+// forTarget 은 t 에 서버별 계정이 있으면 그것을 쓰는 사본을, 없으면 f 그대로를 돌려줍니다.
+// user.txt 에 적은 입력·hostname·IP 중 하나가 키와 같으면(대소문자·공백 무시) 그 서버로 봅니다.
+func (f *fallbackCreds) forTarget(t Target) *fallbackCreds {
+	if f == nil || f.hosts == nil {
+		return f
+	}
+	m := f.hosts()
+	for _, k := range []string{t.Input, t.Hostname, t.IP} {
+		if k = normalizeAcctKey(k); k == "" {
+			continue
+		}
+		if a, ok := m[k]; ok {
+			return &fallbackCreds{accts: f.accts, hosts: f.hosts, host: &a, hostNoPass: f.hostNoPass}
+		}
+	}
+	return f
+}
+
+// hostSet 은 forTarget 으로 서버별 계정을 골랐는지 봅니다.
+func (f *fallbackCreds) hostSet() bool { return f != nil && f.host != nil }
+
+// hostCount 는 서버별 계정 수입니다 (안내용).
+func (f *fallbackCreds) hostCount() int {
+	if f == nil || f.hosts == nil {
+		return 0
+	}
+	return len(f.hosts())
+}
+
+// lookup 은 벤더(소문자 키)의 예비 계정입니다. forTarget 으로 서버별 계정을 골랐으면 벤더와 무관하게 그 계정입니다.
 func (f *fallbackCreds) lookup(vendor string) (user, pass string, ok bool) {
 	if f == nil {
 		return "", "", false
+	}
+	if f.host != nil {
+		return f.host.user, f.host.pass, true
 	}
 	a, ok := f.accts()[vendor]
 	return a.user, a.pass, ok
 }
 
 // vendors 는 예비 계정이 있는 벤더 목록입니다 (fallbackVendors 순서, 계정명 없음).
+// 서버별 계정을 골랐으면 모든 벤더를 돌려줍니다 (어느 벤더로 식별되든 그 계정을 씀).
 func (f *fallbackCreds) vendors() []string {
 	var out []string
 	if f == nil {
 		return out
+	}
+	if f.host != nil {
+		return append(out, fallbackVendors...)
 	}
 	m := f.accts()
 	for _, v := range fallbackVendors {
@@ -82,7 +134,7 @@ func rfConfPath(flagVal string) (string, bool) {
 }
 
 // rfConfMaxBytes 는 rf.conf 크기 상한입니다 (벤더 5개 계정에는 충분).
-const rfConfMaxBytes = 64 * 1024
+const rfConfMaxBytes = 1024 * 1024 // 서버별 계정(host:<호스트>_user)을 수천 줄 적을 수 있게
 
 // reRFKeyShape 는 rf.conf 의 키 모양(소문자·숫자·밑줄)입니다. 오류 메시지에 키를 보여 줄지 정할 때만 씁니다.
 var reRFKeyShape = regexp.MustCompile(`^[a-z0-9]{1,16}(_[a-z0-9]{1,16})?$`)
@@ -134,12 +186,21 @@ func loadRFConfEnc(path, encPath, keyFile string) (fb *fallbackCreds, warns []st
 		}
 	}
 	fb, plain, err := parseRFConfEnc(string(data), path, enc)
+	if err == nil && len(fb.hostNoPass) > 0 {
+		shown := fb.hostNoPass
+		more := ""
+		if len(shown) > 5 {
+			shown, more = shown[:5], fmt.Sprintf(" 외 %d대", len(fb.hostNoPass)-5)
+		}
+		warns = append(warns, fmt.Sprintf("2순위 계정 파일 %s: 서버별 계정 비밀번호가 없어 그 서버는 벤더 계정으로 시도합니다 (%s%s) — bash encrypt.sh rf-host <호스트> 로 저장",
+			path, sanitizeDetail(strings.Join(shown, ", ")), more))
+	}
 	if err == nil && encPath != "" && len(plain) > 0 {
 		keys := make([]string, len(plain))
 		for i, v := range plain {
 			keys[i] = v + "_pass"
 		}
-		warns = append(warns, fmt.Sprintf("2순위 계정 파일 %s 에 평문 비밀번호 줄이 있습니다 (%s). bash encrypt.sh rf 로 %s 에 저장한 뒤 그 줄을 지우십시오 (%s 에 있는 벤더는 그것을 씁니다)",
+		warns = append(warns, fmt.Sprintf("2순위 계정 파일 %s 에 평문 비밀번호 줄이 있습니다 (%s). bash encrypt.sh rf (서버별은 rf-host) 로 %s 에 저장한 뒤 그 줄을 지우십시오 (%s 에 있는 항목은 그것을 씁니다)",
 			path, strings.Join(keys, ", "), encPath, encPath))
 	}
 	return fb, warns, err
@@ -152,7 +213,8 @@ func parseRFConf(text, name string) (*fallbackCreds, error) {
 }
 
 // parseRFConfEnc 는 rf.conf 텍스트를 해석합니다 (순수 함수). 형식은 bios.conf 와 같은 key=value, # 주석.
-// 키는 <vendor>_user, <vendor>_pass (vendor 는 fallbackVendors, 대소문자 무시)이고 그 밖의 키는 오류입니다.
+// 키는 <vendor>_user, <vendor>_pass (vendor 는 fallbackVendors, 대소문자 무시)와 서버별 계정 host:<호스트>_user,
+// host:<호스트>_pass (호스트는 user.txt 에 적은 그대로 또는 hostname·IP)이고 그 밖의 키는 오류입니다.
 // 비밀번호는 enc(rf.enc 복호화 결과)에 그 벤더가 있으면 그것을, 없으면 평문 <vendor>_pass 를 씁니다.
 // user 가 빈 벤더는 예비 계정이 없습니다. user 가 있는데 비밀번호가 둘 다 없으면 오류입니다.
 // plain 은 평문 <vendor>_pass 값이 적힌 벤더 목록입니다 (fallbackVendors 순서, 경고용).
@@ -180,12 +242,12 @@ func parseRFConfEnc(text, name string, enc map[string]string) (fb *fallbackCreds
 		if j := strings.LastIndex(key, "_"); j > 0 {
 			vendor, field = key[:j], key[j+1:]
 		}
-		if !known[vendor] || (field != "user" && field != "pass") {
+		if !(known[vendor] || isRFHostKey(vendor)) || (field != "user" && field != "pass") {
 			shown := "(표시 안 함)" // 키 자리에 비밀번호가 섞였을 수 있어 키 모양일 때만 이름을 보여 준다
 			if reRFKeyShape.MatchString(key) {
 				shown = fmt.Sprintf("%q", key)
 			}
-			return nil, nil, fmt.Errorf("%s:%d: 알 수 없는 키 %s (<vendor>_user, <vendor>_pass 만, vendor=%s)", name, lineNo, shown, strings.Join(fallbackVendors, ","))
+			return nil, nil, fmt.Errorf("%s:%d: 알 수 없는 키 %s (<vendor>_user, <vendor>_pass, host:<호스트>_user 만, vendor=%s)", name, lineNo, shown, strings.Join(fallbackVendors, ","))
 		}
 		if field == "user" {
 			users[vendor] = val
@@ -210,7 +272,37 @@ func parseRFConfEnc(text, name string, enc map[string]string) (fb *fallbackCreds
 		}
 		m[v] = fallbackAcct{user: users[v], pass: pass}
 	}
-	return &fallbackCreds{accts: func() map[string]fallbackAcct { return m }}, plain, nil
+	hm := map[string]fallbackAcct{}
+	var hostKeys, noPass []string
+	for k := range users {
+		if isRFHostKey(k) {
+			hostKeys = append(hostKeys, k)
+		}
+	}
+	sort.Strings(hostKeys)
+	for _, k := range hostKeys {
+		if passes[k] != "" {
+			plain = append(plain, k)
+		}
+		if users[k] == "" {
+			continue
+		}
+		pass := enc[k]
+		if pass == "" {
+			pass = passes[k]
+		}
+		h := k[len(rfHostPrefix):]
+		if pass == "" {
+			noPass = append(noPass, h)
+			continue
+		}
+		hm[normalizeAcctKey(h)] = fallbackAcct{user: users[k], pass: pass}
+	}
+	fb = &fallbackCreds{accts: func() map[string]fallbackAcct { return m }, hostNoPass: noPass}
+	if len(hm) > 0 {
+		fb.hosts = func() map[string]fallbackAcct { return hm }
+	}
+	return fb, plain, nil
 }
 
 // fallbackVendorKey 는 벤더 문자열을 rf.conf 벤더 키(소문자)로 바꿉니다. 5개 벤더가 아니면 "".
@@ -265,7 +357,12 @@ func vendorFromServiceRoot(b []byte) string {
 }
 
 // vendorLabel 은 벤더 키의 표시 이름입니다 (dell → Dell).
-func vendorLabel(key string) string { return normalizeVendor(key) }
+func vendorLabel(key string) string {
+	if strings.HasPrefix(key, rfHostPrefix) {
+		return "서버별 계정 " + key[len(rfHostPrefix):]
+	}
+	return normalizeVendor(key)
+}
 
 // loginInfo 는 loginWithFallback 의 결과 정보입니다 (계정명·비밀번호 없음).
 type loginInfo struct {
@@ -311,7 +408,7 @@ func loginWithFallback(o ClientOpts, fb *fallbackCreds) (*Client, loginInfo, err
 	if b, gerr := c.ServiceRootNoAuth(); gerr == nil {
 		vendor = vendorFromServiceRoot(b)
 	}
-	if vendor == "" {
+	if vendor == "" && !fb.hostSet() { // 서버별 계정은 벤더를 몰라도 쓴다
 		return c, loginInfo{}, &RFError{Status: StatusAuthFail, HTTP: rf.HTTP, Detail: primary + " — BMC 벤더를 식별하지 못해 2순위 계정은 시도하지 않음"}
 	}
 	user, pass, ok := fb.lookup(vendor)
@@ -326,9 +423,13 @@ func loginWithFallback(o ClientOpts, fb *fallbackCreds) (*Client, loginInfo, err
 	if err2 := c2.Login(); err2 != nil {
 		// 2순위가 인증이 아닌 이유(타임아웃 등)로 실패해도 최종 상태는 AUTH_FAIL 이다 (1순위가 이미 인증 거부됨).
 		st, code := errStatus(err2)
-		detail := primary + ", 2순위 계정도 실패 (" + vendorLabel(vendor) + ")"
+		which := vendorLabel(vendor)
+		if fb.hostSet() {
+			which = "서버별 계정"
+		}
+		detail := primary + ", 2순위 계정도 실패 (" + which + ")"
 		if st != StatusAuthFail {
-			detail = primary + ", 2순위 계정도 실패 (" + vendorLabel(vendor) + ", " + errBrief(err2) + ")"
+			detail = primary + ", 2순위 계정도 실패 (" + which + ", " + errBrief(err2) + ")"
 			code = rf.HTTP
 		}
 		return c2, li, &RFError{Status: StatusAuthFail, HTTP: code, Detail: detail}

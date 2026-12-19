@@ -6,13 +6,17 @@
 #   bash account_create.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
 #   bash account_create.sh -ucsm           # 대상이 Cisco UCSM(XML API) 일 때
 #   bash account_create.sh -user list.txt -j 50
+#   bash account_create.sh -from mgmt_account_todo.txt   # 점검 결과(todo 또는 mgmt_account.log)의 호스트만 (user.txt 불필요)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
 #          bin/biostool account create 실행 (나머지 인자는 그대로 전달).
 # 1순위 계정(bios.conf user + pass.enc)이 BMC 에 없으면 rf.conf 의 벤더 admin(2순위) 계정으로
 # 로그인해 같은 id/pw 의 관리자 계정을 만듭니다. 재부팅·BIOS 변경은 하지 않습니다.
+# 벤더 admin 이 안 되는 서버(공장 기본값 등)는 rf.conf 에 host:<호스트>_user=<ID> 를 적고
+# bash encrypt.sh rf-host <호스트> 로 비밀번호를 저장하면 그 서버만 그 계정으로 만듭니다.
 # 비밀번호 변경(change)은 바이너리를 직접 쓰십시오: bin/biostool account change (사용법.txt 참고).
 set -euo pipefail
+caller_pwd="$PWD" # -conf -user -from 등의 상대경로를 호출한 폴더 기준으로도 찾게 (lib.sh fix_path_args)
 cd "$(dirname "$0")"
 . ./lib.sh
 
@@ -29,6 +33,8 @@ usage() {
   -list-max <N>    상태별로 나열할 호스트 수 (기본 20)
   -conf <파일>     설정 파일 (기본 bios.conf)
   -user <파일>     대상 목록 (기본 user.txt)
+  -from <파일>     user.txt 대신 점검 결과의 호스트: mgmt_account_todo.txt·mgmt_account_hold.txt(첫 열)
+                   또는 mgmt_account.log(날짜·시각 다음 열). 계정이 이미 있는 호스트는 건너뜀
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf)
 
@@ -38,6 +44,11 @@ usage() {
   bash encrypt.sh                     # 만들 계정의 비밀번호 입력 -> pass.enc + key.bin 생성
   /etc/rf_tool/rf.conf                # <vendor>_user (chmod 600) — 계정을 만들 admin 계정명
   bash encrypt.sh rf [벤더]           # 그 admin 비밀번호 입력 -> rf.enc (벤더별, 같은 key.bin)
+
+특정 서버만 다른 admin 을 쓸 때 (나중에 손으로 설정):
+  rf.conf 에 한 줄:  host:<호스트>_user=<그 서버 admin ID>   (호스트는 user.txt·todo 에 적힌 그대로, 또는 hostname·IP)
+  bash encrypt.sh rf-host <호스트>    # 그 서버 admin 비밀번호 -> rf.enc 의 host:<호스트> 항목
+  그 서버는 벤더 계정 대신 이 계정으로 로그인해 만듭니다. 줄을 지우면 다시 벤더 계정을 씁니다.
 EOF
 }
 
@@ -54,6 +65,7 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+fix_path_args "$caller_pwd"
 
 select_bin || exit 2
 
@@ -82,13 +94,19 @@ userfile="$(opt_val user user.txt)"
 passfile="$(conf_val "$conf" pass_file pass.enc)"
 keyfile="$(conf_val "$conf" key_file key.bin)"
 rfconf="$(opt_val rf-conf "${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}")"
+fromfile="$(opt_val from '')"
 
 missing=0
 if [ ! -f "$conf" ]; then
   echo "[없음] $conf  -> cp bios.conf.example $conf  후 user= 에 만들 계정 ID 입력" >&2
   missing=1
 fi
-if [ ! -f "$userfile" ]; then
+if [ -n "$fromfile" ]; then
+  if [ ! -f "$fromfile" ]; then
+    echo "[없음] $fromfile  -> bash bios.sh access -cron 결과(mgmt_account_todo.txt 또는 mgmt_account.log)를 주십시오" >&2
+    missing=1
+  fi
+elif [ ! -f "$userfile" ]; then
   echo "[없음] $userfile  -> cp user.txt.example $userfile  후 대상을 한 줄에 하나씩 입력" >&2
   missing=1
 fi

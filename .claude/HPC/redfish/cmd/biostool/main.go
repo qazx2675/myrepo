@@ -44,6 +44,7 @@ const usageText = `사용법:
   biostool ucsm    [-profile <이름>] [-list-max N] [-conf] [-user] [-hosts]  Cisco UCSM XML API BIOS 점검 (읽기 전용, 대상=UCSM 주소, 기대값=프로파일 # [xml] 구역, 기본 VM)
   biostool encrypt [-key key.bin] [-out pass.enc]  표준입력의 비밀번호를 암호화
   biostool encrypt -rf <벤더> [-key key.bin] [-out rf.enc]  2순위 계정 비밀번호를 rf.enc 의 그 벤더 항목에만 저장 (bash encrypt.sh rf)
+  biostool encrypt -rf host:<호스트> ...                   서버별 관리자 비밀번호를 rf.enc 의 그 서버 항목에만 저장 (bash encrypt.sh rf-host)
   biostool account create|change [옵션]          1순위 계정 생성 / 비밀번호 변경 (biostool account -h)
   biostool profile add -profile <이름> (-tag <태그> | -model "벤더/모델") -set "속성=값" [-set "std_name:속성=값" ...] [-force] [-dry-run]
                                                  프로파일에 태그·모델별 설정 행 추가 (verified 는 항상 N, 충돌은 -force 없으면 중단, -tag 는 읽기 전용 1회 접속)
@@ -244,7 +245,7 @@ func cmdEncrypt(args []string) error {
 	fs := flag.NewFlagSet("encrypt", flag.ContinueOnError)
 	key := fs.String("key", "key.bin", "AES-256 키 파일 (없으면 생성)")
 	out := fs.String("out", "pass.enc", "암호문 출력 경로 (-rf 이면 기본 rf.enc)")
-	rfVendor := fs.String("rf", "", "2순위 계정 벤더(dell|hpe|lenovo|supermicro|cisco|cray): rf.enc 의 그 벤더 항목만 갱신")
+	rfVendor := fs.String("rf", "", "2순위 계정 벤더(dell|hpe|lenovo|supermicro|cisco|cray) 또는 서버별 계정 host:<호스트>: rf.enc 의 그 항목만 갱신")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ func cmdEncrypt(args []string) error {
 		if err := encryptRFVendor(os.Stdin, os.Stderr, v, *out, *key); err != nil {
 			return err
 		}
-		fmt.Printf("암호화 완료: %s 의 %s 항목 (키: %s, 다른 벤더 항목은 그대로)\n", *out, v, *key)
+		fmt.Printf("암호화 완료: %s 의 %s 항목 (키: %s, 다른 항목은 그대로)\n", *out, v, *key)
 		return nil
 	}
 	// 비밀번호는 인자로 받지 않고 표준입력으로만 받는다 (ps/히스토리 노출 방지).

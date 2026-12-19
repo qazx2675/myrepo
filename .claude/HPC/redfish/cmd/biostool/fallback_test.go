@@ -319,7 +319,7 @@ func TestRFConfKeyNotEchoedAndSizeCap(t *testing.T) {
 		t.Error("폴더는 거부되어야 함")
 	}
 	big := filepath.Join(dir, "big.conf")
-	must(t, os.WriteFile(big, []byte(strings.Repeat("# x\n", 40000)), 0o600))
+	must(t, os.WriteFile(big, []byte(strings.Repeat("# x\n", rfConfMaxBytes/4+1)), 0o600))
 	if _, _, err := loadRFConf(big); err == nil || !strings.Contains(err.Error(), "너무 큽니다") {
 		t.Errorf("큰 파일: %v", err)
 	}

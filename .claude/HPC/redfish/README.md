@@ -849,6 +849,27 @@ lenovo_user=...
 | 결과 | 리포트의 `[2순위 계정(rf.conf)으로 접속] N대` 구역, 결과 폴더의 `fallback_login.txt`(호스트 이름만, 0600), `run_info.txt` 의 `2순위 계정(rf.conf)으로 접속: N` 줄. `result.tsv` 열(14열)은 바뀌지 않음 |
 | 비밀번호 | 어떤 출력·로그·결과 파일에도 싣지 않음. 리포트에는 벤더만 나오고 계정명도 나오지 않음 |
 
+#### 서버별 관리자 계정 (`host:<호스트>_user`) — 나중에 특정 서버만 수동으로
+
+처음에는 벤더 단위 계정(`<vendor>_user`)으로 자동으로 만듭니다. 공장 기본값 그대로인 새 서버처럼 **벤더 계정이 안 되는 서버만** rf.conf 에 서버별 관리자를 적어 두면, 그 서버는 벤더 계정 대신 그 계정을 씁니다(점검·cron·`account create`·`fix` 모두). 같은 벤더의 다른 서버는 벤더 계정을 그대로 씁니다.
+
+```bash
+# 1) rf.conf 에 서버마다 한 줄 (호스트는 user.txt·todo 에 적힌 그대로, 또는 hostname·IP. 대소문자 무시)
+echo 'host:srv-a12-m_user=Administrator' | sudo tee -a /etc/rf_tool/rf.conf
+# 2) 그 서버 관리자 비밀번호를 rf.enc 의 host:<호스트> 항목에 저장 (벤더 항목은 그대로)
+bash encrypt.sh rf-host srv-a12-m      # 한 대
+bash encrypt.sh rf-host                # rf.conf 에 host:..._user 가 있는 서버를 차례로 묻는다
+# 3) 다시 만들기 (todo·로그를 그대로 대상으로)
+bash bios.sh account -from mgmt_account_todo.txt
+```
+
+| 항목 | 내용 |
+|---|---|
+| 우선순위 | 서버별 계정이 있으면 **그것만** 1회 시도합니다(벤더 계정으로 바꿔 다시 시도하지 않음 — 잠금 방지). 벤더를 식별하지 못한 BMC 에도 씁니다. 줄을 지우면 다시 벤더 계정을 씁니다 |
+| 비밀번호 없음 | `host:<호스트>_user` 만 있고 rf.enc 에 비밀번호가 없으면 **그 서버만** 건너뛰고(벤더 계정으로 시도) `경고:` 한 줄을 남깁니다 — 서버 한 대 설정 실수로 점검·cron 전체가 멈추지 않게. cron 은 이 경고를 `mgmt_account.log` 에 남깁니다 |
+| 결과 표시 | 서버별 계정도 안 되면 사유가 `2순위 계정도 실패 (서버별 계정)` 입니다 |
+| 크기 | rf.conf·rf.enc 상한 1MB (서버 수천 대 분량) |
+
 **접속불가와 계정 오류는 다른 구역입니다.** 포트가 닫혔거나 응답이 없는 호스트는 `[접속불가]`, 계정이 거부된 호스트는 `[계정 오류 AUTH_FAIL]` 로 나뉘므로 “계정 문제로 보이지만 사실은 네트워크” 를 구분할 수 있습니다.
 
 **보안 주의.** rf.enc 는 key.bin 과 짝입니다 — 둘이 함께 유출되면 풀 수 있으므로 둘 다 권한 600 을 지키고 저장소·백업·티켓·메신저에 올리지 마십시오. rf.conf(계정명)도 `chmod 600` 을 권장합니다. 예비 계정은 가능한 한 권한이 낮은(BIOS 설정만 가능한) 계정으로 만들고, 쓰고 나면 해당 BMC 에 공용 계정을 등록해 예비 계정 접속이 사라지게 하십시오.
@@ -1208,7 +1229,13 @@ $ bash bios.sh fix
 bash account_create.sh -dry-run     # 보낼 계획만 (BMC 에 쓰지 않음)
 bash account_create.sh              # 점검 → 대상 목록 → [Y/n] (빈 입력 = Y) → 생성·검증·롤백
 bash account_create.sh -ucsm        # 대상이 Cisco UCSM(XML API)일 때
+bash bios.sh account -from mgmt_account_todo.txt   # cron 점검 결과(todo)의 호스트만 — user.txt 불필요
+bash bios.sh account -from mgmt_account.log        # cron 로그를 그대로 지정해도 됨
 ```
+
+**점검 결과를 그대로 대상으로 (`-from`).** cron 점검(`bash bios.sh access -cron`)이 남긴 `mgmt_account_todo.txt`·`mgmt_account_hold.txt`(첫 열) 또는 `mgmt_account.log`(날짜·시각 다음 열, `===` 요약·들여 쓴 줄은 무시, 같은 호스트는 한 번)를 지정하면 그 호스트만 점검해 **없는 계정만** 만듭니다. 이미 계정이 있는 호스트는 점검에서 `이미 있음` 으로 건너뜁니다. `#muted`(제안 중지) 줄은 만들지 않습니다. 상대경로는 호출한 폴더 기준으로도 찾습니다.
+
+**rf.conf 관리자로도 안 되던 서버는 뒤로.** todo·로그(또는 `-from` 없이 만들 때는 `state/account_check.tsv`)에 `로그인실패 … 2순위 계정도 안 됨` 으로 남은 서버(서버별 계정이 없는 것만)는 목록 뒤로 미루고 인증 차단기(`auth_fail_stop`)에 세지 않습니다. 공장 기본값 서버 몇 대가 목록 앞에 몰려 있어도 차단기에 걸려 나머지가 `SKIPPED_AUTH_STOP` 으로 남지 않습니다. 끝에는 그런 서버 목록과 서버별 계정을 적는 방법(2.10절)을 보여 줍니다.
 
 실제 실행 화면입니다(mock BMC 4대. 19201 HPE·19202 Dell 슬롯 방식·19203 HPE 인데 새 계정 로그인을 거부하는 시험 장비·19204 는 이미 1순위 계정이 있음):
 

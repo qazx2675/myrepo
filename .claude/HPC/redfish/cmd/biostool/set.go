@@ -354,7 +354,7 @@ func (e *setEnv) runHost(h *setHost) {
 	c, li, lerr := loginWithFallback(ClientOpts{
 		BaseURL: h.Target.BaseURL(), User: e.conf.User, Pass: e.password, Insecure: e.conf.Insecure,
 		Timeout: e.conf.Timeout, Retries: e.conf.Retries, Mode: mode, Gap: checkClientGap,
-	}, e.fallback)
+	}, e.fallback.forTarget(h.Target))
 	defer func() {
 		if err := c.Close(); err != nil {
 			h.Notes = append(h.Notes, "세션 삭제: "+errBrief(err))

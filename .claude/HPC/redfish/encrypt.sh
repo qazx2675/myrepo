@@ -5,6 +5,8 @@
 #         bash encrypt.sh 2          # 두 번째 계정(bios.conf user2) 비밀번호 -> pass2.enc (계정 생성에서만 씀)
 #         bash encrypt.sh rf dell    # 2순위 계정(rf.conf dell_user) 비밀번호 -> rf.enc 의 dell 항목만 갱신
 #         bash encrypt.sh rf         # rf.conf 에 <vendor>_user 가 있는 벤더를 차례로 물어 rf.enc 에 저장
+#         bash encrypt.sh rf-host srv01  # 서버별 관리자(rf.conf host:srv01_user) 비밀번호 -> rf.enc 의 host:srv01 항목만 갱신
+#         bash encrypt.sh rf-host    # rf.conf 에 host:<호스트>_user 가 있는 서버를 차례로 물어 rf.enc 에 저장
 #   벤더: dell hpe lenovo supermicro cisco cray. rf.conf 는 RF_TOOL_CONF 또는 /etc/rf_tool/rf.conf.
 #   pass.enc/pass2.enc: 비밀번호를 화면에 표시하지 않고 두 번 입력받아, 같을 때만 저장합니다.
 #   rf: 글자마다 * 로 표시하고 붙여넣기는 거부하며 두 번 입력이 같을 때만 저장합니다 (터미널에서 직접 입력).
@@ -34,12 +36,26 @@ case "${1:-}" in
       exit 1
     fi
     ;;
+  rf-host)
+    which=rf
+    rf_host="${2:-}"
+    if [ -n "$rf_host" ] && ! printf '%s' "$rf_host" | grep -Eq '^[A-Za-z0-9._:%][A-Za-z0-9._:%-]*$|^\[[0-9A-Fa-f:.%]+\](:[0-9]+)?$'; then
+      echo "오류: 호스트 이름에 쓸 수 없는 글자가 있습니다: ${2} (user.txt 에 적은 그대로, 또는 hostname·IP)" >&2
+      exit 1
+    fi
+    if [ $# -gt 2 ]; then
+      echo "오류: 호스트는 하나만 줄 수 있습니다 (bash encrypt.sh rf-host <호스트>)" >&2
+      exit 1
+    fi
+    rf_vendor="host:$(printf '%s' "$rf_host" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$rf_host" ] || rf_vendor="host:"
+    ;;
   -h | --help)
-    sed -n '2,14p' "$0"
+    sed -n '2,16p' "$0"
     exit 0
     ;;
   *)
-    echo "오류: 알 수 없는 인자 $1 (bash encrypt.sh, bash encrypt.sh 2, bash encrypt.sh rf [벤더])" >&2
+    echo "오류: 알 수 없는 인자 $1 (bash encrypt.sh, bash encrypt.sh 2, bash encrypt.sh rf [벤더], bash encrypt.sh rf-host [호스트])" >&2
     exit 1
     ;;
 esac
@@ -69,12 +85,26 @@ if [ "$which" = "rf" ]; then
   # rf_user_of 는 rf.conf 의 <vendor>_user 값을 돌려준다 (대소문자 무시, 마지막 값, 없으면 빈 값).
   rf_user_of() {
     [ -f "$rfconf" ] || return 0
-    sed -n "s/^[[:space:]]*$1_user[[:space:]]*=[[:space:]]*//Ip" "$rfconf" | tail -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//'
+    local k
+    k="$(printf '%s' "$1" | sed 's/[][\.*^$/]/\\&/g')"
+    sed -n "s/^[[:space:]]*${k}_user[[:space:]]*=[[:space:]]*//Ip" "$rfconf" | tail -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//'
   }
-  if [ -n "$rf_vendor" ]; then
+  if [ "$rf_vendor" = "host:" ]; then
+    if [ ! -f "$rfconf" ]; then
+      echo "오류: $rfconf 이(가) 없습니다. 먼저 rf.conf 에 host:<호스트>_user=<ID> 를 적으십시오" >&2
+      exit 1
+    fi
+    list="$(sed -n 's/^[[:space:]]*\(host:[^=[:space:]]*\)_user[[:space:]]*=[[:space:]]*[^[:space:]].*/\1/Ip' "$rfconf" | tr -d '\r' | tr '[:upper:]' '[:lower:]' | awk '!seen[$0]++' | tr '\n' ' ')"
+    if [ -z "${list// /}" ]; then
+      echo "오류: $rfconf 에 서버별 계정(host:<호스트>_user)이 없습니다." >&2
+      exit 1
+    fi
+    echo "rf.conf 에 서버별 계정이 있는 서버: $list(차례로 비밀번호를 묻습니다)" >&2
+  elif [ -n "$rf_vendor" ]; then
     list="$rf_vendor"
     if [ -z "$(rf_user_of "$rf_vendor")" ]; then
       echo "주의: $rfconf 에 ${rf_vendor}_user 가 없어 이 항목은 계정명을 적기 전까지 쓰이지 않습니다." >&2
+      case "$rf_vendor" in host:*) echo "      rf.conf 에 한 줄 추가: ${rf_vendor}_user=<관리자 ID>" >&2 ;; esac
     fi
   else
     if [ ! -f "$rfconf" ]; then
@@ -97,7 +127,7 @@ if [ "$which" = "rf" ]; then
   done
   fix_perm "$out" "$key"
   echo "권한 확인: $out, $key = 600"
-  if [ -f "$rfconf" ] && grep -Eiq '^[[:space:]]*[a-z]+_pass[[:space:]]*=[[:space:]]*[^[:space:]]' "$rfconf"; then
+  if [ -f "$rfconf" ] && grep -Eiq '^[[:space:]]*[^#=[:space:]]+_pass[[:space:]]*=[[:space:]]*[^[:space:]]' "$rfconf"; then
     echo "주의: $rfconf 에 평문 <vendor>_pass 줄이 남아 있습니다. rf.enc 가 우선하지만 평문 줄은 지우십시오."
   fi
   echo "주의: $key 와 $out 은 짝입니다. 둘 다 git 에 올리지 마십시오 (.gitignore 에 제외됨)."

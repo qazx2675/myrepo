@@ -23,10 +23,14 @@ import (
 // 비밀번호는 어떤 출력·로그·오류 메시지에도 싣지 않습니다.
 
 // rfEncMaxBytes 는 rf.enc 크기 상한입니다 (벤더 6개에는 충분).
-const rfEncMaxBytes = 64 * 1024
+const rfEncMaxBytes = 1024 * 1024 // 서버별 계정(host:<호스트>)을 수천 줄 적을 수 있게
 
 // validRFVendor 는 v 가 rf.conf/rf.enc 벤더 키(소문자)인지 봅니다.
+// 서버별 계정 키 host:<호스트> 도 받습니다 (rf.conf 의 host:<호스트>_user 와 짝).
 func validRFVendor(v string) bool {
+	if isRFHostKey(v) {
+		return true
+	}
 	for _, k := range fallbackVendors {
 		if v == k {
 			return true
@@ -64,7 +68,7 @@ func parseRFEnc(text, name string) ([]rfEncLine, error) {
 		}
 		v := strings.ToLower(strings.TrimSpace(line[:eq]))
 		if !validRFVendor(v) {
-			return nil, fmt.Errorf("%s:%d: 알 수 없는 벤더 (vendor=%s)", name, i+1, strings.Join(fallbackVendors, ","))
+			return nil, fmt.Errorf("%s:%d: 알 수 없는 벤더 (vendor=%s 또는 host:<호스트>)", name, i+1, strings.Join(fallbackVendors, ","))
 		}
 		if seen[v] {
 			return nil, fmt.Errorf("%s:%d: 벤더 %s 가 두 번 있습니다", name, i+1, v)
@@ -72,7 +76,11 @@ func parseRFEnc(text, name string) ([]rfEncLine, error) {
 		seen[v] = true
 		ct, err := base64.StdEncoding.DecodeString(strings.TrimSpace(line[eq+1:]))
 		if err != nil || len(ct) == 0 {
-			return nil, fmt.Errorf("%s:%d: %s 암호문이 올바르지 않습니다 (bash encrypt.sh rf %s 로 다시 저장)", name, i+1, v, v)
+			redo := "rf " + v
+			if isRFHostKey(v) {
+				redo = "rf-host " + v[len(rfHostPrefix):]
+			}
+			return nil, fmt.Errorf("%s:%d: %s 암호문이 올바르지 않습니다 (bash encrypt.sh %s 로 다시 저장)", name, i+1, v, redo)
 		}
 		out = append(out, rfEncLine{raw: raw, vendor: v, ct: ct})
 	}
@@ -137,7 +145,7 @@ func loadRFEnc(path, keyFile string) (m map[string]string, warn string, err erro
 // 다른 키로 만든 파일에 섞어 쓰지 않습니다. 결과 파일 권한은 0600 (임시 파일에 쓴 뒤 rename).
 func saveRFEncVendor(path, keyFile, vendor, pass string) error {
 	if !validRFVendor(vendor) {
-		return fmt.Errorf("알 수 없는 벤더입니다 (%s 중 하나)", strings.Join(fallbackVendors, ", "))
+		return fmt.Errorf("알 수 없는 벤더입니다 (%s 중 하나 또는 host:<호스트>)", strings.Join(fallbackVendors, ", "))
 	}
 	if pass == "" {
 		return errors.New("비밀번호가 비어 있습니다")
@@ -225,11 +233,14 @@ func saveRFEncVendor(path, keyFile, vendor, pass string) error {
 func encryptRFVendor(in *os.File, prompt io.Writer, vendor, outPath, keyPath string) error {
 	vendor = normRFVendor(vendor)
 	if !validRFVendor(vendor) {
-		return fmt.Errorf("알 수 없는 벤더입니다 (%s 중 하나)", strings.Join(fallbackVendors, ", "))
+		return fmt.Errorf("알 수 없는 벤더입니다 (%s 중 하나 또는 host:<호스트>)", strings.Join(fallbackVendors, ", "))
 	}
 	var pass string
 	if fi, err := in.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 		fmt.Fprintf(prompt, "[%s] 2순위 계정 비밀번호를 입력합니다 (rf.conf 의 %s_user 계정, 저장: %s)\n", vendorLabel(vendor), vendor, outPath)
+		if isRFHostKey(vendor) {
+			fmt.Fprintf(prompt, "  이 서버에만 씁니다. 같은 벤더의 다른 서버는 벤더 계정(<vendor>_user)을 그대로 씁니다.\n")
+		}
 		if pass, err = readNewPassword(in, prompt); err != nil {
 			return err
 		}

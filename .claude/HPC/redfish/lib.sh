@@ -37,7 +37,7 @@ select_bin() {
 }
 
 # fix_path_args <호출한 폴더>: 전역 배열 args 의 파일·폴더 옵션(-conf -user -user-xml -hosts -ref-json -diff -ignore
-#   -from-dump -retry-from -rf-conf, `-옵션 값` / `-옵션=값`) 상대경로를, 호출한 폴더에 그 파일·폴더가 있으면 호출한 폴더 기준
+#   -from-dump -retry-from -rf-conf -from, `-옵션 값` / `-옵션=값`) 상대경로를, 호출한 폴더에 그 파일·폴더가 있으면 호출한 폴더 기준
 #   절대경로로 바꾼다 (래퍼는 스크립트 폴더로 cd 하므로, 다른 폴더에서 `bash /경로/bios.sh -user list.txt` 로 불러도 찾게).
 #   호출한 폴더에 없으면 그대로 둔다 (예전처럼 스크립트 폴더 기준, -ref-json 은 파일 이름만 주면 refs_dir 에서 찾음).
 fix_path_args() {
@@ -47,7 +47,7 @@ fix_path_args() {
   for ((i = 0; i < n; i++)); do
     case "${args[$i]}" in
       -conf | --conf | -user | --user | -user-xml | --user-xml | -hosts | --hosts | -ref-json | --ref-json | \
-        -diff | --diff | -ignore | --ignore | -from-dump | --from-dump | -retry-from | --retry-from | -rf-conf | --rf-conf)
+        -diff | --diff | -ignore | --ignore | -from-dump | --from-dump | -retry-from | --retry-from | -rf-conf | --rf-conf | -from | --from)
         if [ $((i + 1)) -lt "$n" ]; then
           v="${args[$((i + 1))]}"
           case "$v" in
@@ -57,7 +57,7 @@ fix_path_args() {
         fi
         ;;
       -conf=* | --conf=* | -user=* | --user=* | -user-xml=* | --user-xml=* | -hosts=* | --hosts=* | -ref-json=* | --ref-json=* | \
-        -diff=* | --diff=* | -ignore=* | --ignore=* | -from-dump=* | --from-dump=* | -retry-from=* | --retry-from=* | -rf-conf=* | --rf-conf=*)
+        -diff=* | --diff=* | -ignore=* | --ignore=* | -from-dump=* | --from-dump=* | -retry-from=* | --retry-from=* | -rf-conf=* | --rf-conf=* | -from=* | --from=*)
         v="${args[$i]#*=}"
         case "$v" in
           "" | /*) ;;

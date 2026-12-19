@@ -89,7 +89,7 @@ func TestCronCanaryAuthFailStops(t *testing.T) {
 	}
 }
 
-// 첫 실행(카나리 없음)에서 차단되면 걸린 호스트 이름을 로그에 남긴다.
+// 첫 실행(카나리 없음)에서 차단되면 걸린 호스트 이름을 로그에 남긴다 (앞 3대 + 뒤쪽에서 더 확인한 2대).
 func TestCronAuthStopLogsTripHosts(t *testing.T) {
 	dir := t.TempDir()
 	rc := cronRC(cronTargets(5))
@@ -97,7 +97,7 @@ func TestCronAuthStopLogsTripHosts(t *testing.T) {
 	clk := newCronClock(cronAt(19, 0, 0, 1))
 	_, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: authFailGroup, cancel: make(chan struct{})})
 	must(t, err)
-	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "차단에 걸린 호스트: node00000, node00001, node00002 — 로그인실패로 기록") {
+	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "차단에 걸린 호스트: node00000, node00001, node00002, node00003, node00004 — 로그인실패로 기록") {
 		t.Errorf("log:\n%s", log)
 	}
 }
@@ -246,8 +246,8 @@ func TestCronNoFallbackWarnAndCronLineEnv(t *testing.T) {
 	}
 }
 
-// 첫 실행에 목록 맨 앞 N대가 계정 없는 새 서버면 첫날은 차단되지만, 다음 실행은 그다음 호스트로 넘어가 정상 진행한다
-// (예전: 기록하지 않아 매일 같은 호스트에서 0대 처리로 멈춤).
+// 첫 실행에 목록 맨 앞 N대가 계정 없는 새 서버여도 목록 뒤쪽 확인에서 접속되면 첫날부터 끝까지 진행한다
+// (예전: 기록하지 않아 매일 같은 호스트에서 0대 처리로 멈춤 → 이후: 밤마다 N대씩만 기록하고 멈춤).
 func TestCronFirstRunNewHostsFrontRecovers(t *testing.T) {
 	dir := t.TempDir()
 	ts := cronTargets(10)
@@ -264,14 +264,8 @@ func TestCronFirstRunNewHostsFrontRecovers(t *testing.T) {
 	clk := newCronClock(cronAt(19, 0, 0, 1))
 	sum, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
 	must(t, err)
-	if sum.Stop != cronStopAuth || sum.Done != 3 {
-		t.Fatalf("1일차 stop %q done %d", sum.Stop, sum.Done)
-	}
-	clk2 := newCronClock(cronAt(20, 0, 0, 1))
-	sum, err = runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk2.Now, Probe: probe, cancel: make(chan struct{})})
-	must(t, err)
-	if sum.Stop != "" || sum.Due != 7 || sum.Done != 7 {
-		t.Fatalf("2일차 stop %q due %d done %d", sum.Stop, sum.Due, sum.Done)
+	if sum.Stop != "" || sum.Done != 10 || !sum.Spread {
+		t.Fatalf("1일차 stop %q done %d spread %t", sum.Stop, sum.Done, sum.Spread)
 	}
 	todo := readFileT(t, filepath.Join(dir, acctTodoName))
 	for _, b := range ts[:3] {

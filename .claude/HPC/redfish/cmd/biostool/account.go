@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -405,6 +406,16 @@ func (e *acctEnv) openAdmin(t Target) (*Client, string, error) {
 	probe := NewClient(e.opts(t, "", "", ModeReadOnly, 0))
 	b, err := probe.ServiceRootNoAuth()
 	_ = probe.Close()
+	if fb := e.fb.forTarget(t); fb.hostSet() {
+		// 이 서버만 rf.conf 에 따로 적은 관리자 계정(host:<호스트>_user): 벤더 식별과 무관하게 그 계정으로 로그인 1회
+		vendor := ""
+		if err == nil {
+			vendor = vendorFromServiceRoot(b)
+		}
+		user, pass, _ := fb.lookup(vendor)
+		c := NewClient(e.opts(t, user, pass, ModeAccount, 0))
+		return c, vendor, c.Login()
+	}
 	if err != nil {
 		return NewClient(e.opts(t, "", "", ModeAccount, 0)), "", err
 	}
@@ -460,7 +471,7 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 		}
 		return hs
 	}
-	c, li, err := loginWithFallback(e.opts(t, e.conf.User, e.password, ModeReadOnly, e.conf.Retries), e.fb)
+	c, li, err := loginWithFallback(e.opts(t, e.conf.User, e.password, ModeReadOnly, e.conf.Retries), e.fb.forTarget(t))
 	defer func() {
 		_ = c.Close()
 		h.Stats = li.stats(c)
@@ -636,6 +647,7 @@ func (e *acctEnv) createOne(c *Client, h *acctHost, vendor, coll string) {
 		h.Detail = plan.dryText
 		return
 	}
+	h.Status = "" // 점검 상태(NEED_CREATE)를 지운다: runCreate 가 정하지 않은 실패는 아래에서 REJECTED 로 (예전: NEED_CREATE 로 남아 실패로 안 셈)
 	created, errText := e.runCreate(c, h, plan)
 	if !created {
 		if h.Status == "" {
@@ -643,6 +655,10 @@ func (e *acctEnv) createOne(c *Client, h *acctHost, vendor, coll string) {
 			if len(slots) == 0 && (strings.Contains(errText, "HTTP 405") || strings.Contains(errText, "HTTP 501")) {
 				h.Status = acctNoSlot
 				errText += " — 빈 슬롯도 없음"
+			}
+			if !strings.Contains(errText, "HTTP ") && !strings.Contains(errText, "허용목록") {
+				// 응답을 못 받음(연결 끊김·시간 초과): 요청이 BMC 에 닿아 만들어졌을 수 있다
+				errText += " — 응답을 받지 못함, 만들어졌을 수 있음 (다시 실행하면 점검에서 '이미 있음' 으로 확인)"
 			}
 		}
 		h.Detail = errText
@@ -693,7 +709,7 @@ func (e *acctEnv) updateRole(c *Client, h *acctHost, m *acctMember, sp acctSpec,
 	case cur == "":
 		h.Detail += " — 현재 권한이 Administrator/Operator/ReadOnly 계열이 아니라 권한을 바꾸지 않음 (BMC 에서 확인)"
 		return
-	case strings.EqualFold(e.loginUser(vendor), sp.User):
+	case strings.EqualFold(e.loginUser(h.Target, vendor), sp.User):
 		h.Detail += " — 로그인한 관리자 계정과 같아 권한을 바꾸지 않음"
 		return
 	}
@@ -749,11 +765,11 @@ func (e *acctEnv) updateRole(c *Client, h *acctHost, m *acctMember, sp acctSpec,
 }
 
 // loginUser 는 createGroup 이 로그인한 관리자 계정 이름입니다 (openAdmin 과 같은 선택: 지정 계정, 없으면 rf.conf 의 벤더 계정).
-func (e *acctEnv) loginUser(vendor string) string {
+func (e *acctEnv) loginUser(t Target, vendor string) string {
 	if e.admin != nil {
 		return e.admin.user
 	}
-	u, _, _ := e.fb.lookup(vendor)
+	u, _, _ := e.fb.forTarget(t).lookup(vendor)
 	return u
 }
 
@@ -1328,7 +1344,8 @@ const accountUsage = `사용법:
   -y                (fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함)
   -j <N>            동시 처리 수 (기본 100, 최대 300)    -list-max <N>  상태별로 나열할 호스트 수 (기본 20)
   -ucsm             대상이 Cisco UCSM (XML API, 로컬 사용자). 대상은 UCSM 주소
-  -from <파일>      (verify) 대상 목록 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
+  -from <파일>      (verify·create) 대상 목록 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
+                    또는 mgmt_account.log (날짜·시각 다음 열이 호스트, === 요약·들여 쓴 줄 무시). create 는 #muted 줄 제외
   -cron             (verify) crontab 모드: 점검 예정 호스트만(30일 주기) 읽기 전용 확인, 질문·BMC 쓰기 없음
                     결과는 툴 폴더 mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt·state/account_check.tsv
   -window HH:MM     (verify -cron) 시간창 끝 (기본 08:00, 5분 전부터 새 호스트 시작 안 함)
@@ -1352,6 +1369,11 @@ type accountFlags struct {
 
 	// stateDir 가 있으면(verify -from) 정상으로 확인된 호스트를 상태 파일·todo·보류 파일에 반영합니다 (제안 중지 해제 포함).
 	stateDir string
+
+	// create -from: from 은 그 파일 이름(안내용), adminFail 은 기록상 rf.conf 관리자로도 로그인 안 되던 호스트
+	// (서버별 계정이 없는 것만) — 뒤로 미루고 AUTH_FAIL 차단기에 세지 않습니다 (공장 기본값 서버 몇 대가 앞에 있어도 멈추지 않게).
+	from      string
+	adminFail map[string]bool
 }
 
 func cmdAccount(args []string) error {
@@ -1374,7 +1396,7 @@ func cmdAccount(args []string) error {
 	cronMode := fs.Bool("cron", false, "(verify) crontab 모드: 점검 예정 호스트만 읽기 전용 확인 (질문·쓰기 없음, 결과는 mgmt_account.log)")
 	cronLine := fs.Bool("cron-line", false, "(verify) crontab 에 넣을 줄만 출력")
 	window := fs.String("window", "08:00", "(verify -cron) 시간창 끝 HH:MM — 5분 전부터 새 호스트 시작 안 함")
-	from := fs.String("from", "", "(verify) 대상 목록 대신 todo·보류 파일(mgmt_account_todo.txt 등)의 첫 열")
+	from := fs.String("from", "", "(verify·create) 대상 목록 대신 todo·보류 파일의 첫 열 또는 mgmt_account.log 의 호스트")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -1384,8 +1406,14 @@ func cmdAccount(args []string) error {
 	if op == "verify" && af.ucsm {
 		return errors.New("account verify 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
 	}
-	if op != "verify" && (*cronMode || *cronLine || *from != "") {
-		return errors.New("-cron, -cron-line, -from 은 account verify 에서만 씁니다")
+	if op != "verify" && (*cronMode || *cronLine) {
+		return errors.New("-cron, -cron-line 은 account verify 에서만 씁니다")
+	}
+	if *from != "" && op != "verify" && op != "create" {
+		return errors.New("-from 은 account verify·create 에서만 씁니다")
+	}
+	if *from != "" && af.ucsm {
+		return errors.New("-from 은 -ucsm 과 함께 쓸 수 없습니다")
 	}
 	if op != "fix" && af.yes {
 		return errors.New("-y 는 account fix 에서만 씁니다")
@@ -1404,7 +1432,28 @@ func cmdAccount(args []string) error {
 	if *cronMode {
 		return cmdAccountCron(co, *window, *from)
 	}
-	rc, err := prepareFrom(co, *from)
+	var rc *runContext
+	var err error
+	if op == "create" && *from != "" {
+		// 생성은 제안 중지(#muted)한 호스트를 빼고 만듭니다. 정상인 호스트는 probe 에서 "이미 있음" 으로 건너뜁니다.
+		fl, ferr := readFromListOpt(*from, false)
+		if ferr != nil {
+			return ferr
+		}
+		if fl.Muted > 0 {
+			fmt.Printf("-from %s: 제안 중지(#muted) %d대는 만들지 않습니다\n", *from, fl.Muted)
+		}
+		co.targetsPaste = true
+		rc, err = prepare(co, strings.Join(fl.Hosts, "\n"), "")
+		af.from, af.adminFail = *from, fl.AdminFail
+	} else {
+		rc, err = prepareFrom(co, *from)
+		if op == "create" && !af.ucsm {
+			// user.txt 로 만들 때도 cron 상태 파일(state/account_check.tsv)에 "rf.conf 관리자로도 안 됨" 으로 남은 호스트는
+			// 뒤로 미루고 차단기에 세지 않습니다 (새 랙이 목록 앞에 있어도 멈추지 않게). 파일이 없거나 못 읽으면 쓰지 않습니다.
+			af.adminFail = stateAdminFail(toolDir(co.conf))
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -1418,7 +1467,7 @@ func cmdAccount(args []string) error {
 			af.stateDir = toolDir(co.conf)
 		}
 	}
-	if op == "create" && (rc.Fallback == nil || len(rc.Fallback.vendors()) == 0) {
+	if op == "create" && (rc.Fallback == nil || (len(rc.Fallback.vendors()) == 0 && rc.Fallback.hostCount() == 0)) {
 		return errors.New("rf.conf 에 벤더 admin 계정이 없습니다. 계정 생성은 2순위(admin) 계정이 필요합니다 — /etc/rf_tool/rf.conf 를 확인하십시오 (-rf-conf)")
 	}
 	env := &acctEnv{conf: rc.Conf, password: rc.Password, fb: rc.Fallback, dryRun: co.dryRun}
@@ -1493,7 +1542,18 @@ func cmdAccountCron(co *commonOpts, window, from string) error {
 		return nil
 	}
 	defer release()
+	// cron 은 출력을 버리므로 준비 단계 경고(rf.conf)를 모아 로그에 남긴다 ("알림:" 은 NoFallback 경고와 겹쳐 뺌).
+	var warnBuf bytes.Buffer
+	oldWarn := prepareWarnOut
+	prepareWarnOut = &warnBuf
 	rc, err := prepareFrom(co, from)
+	prepareWarnOut = oldWarn
+	var warns []string
+	for _, l := range strings.Split(warnBuf.String(), "\n") {
+		if l = strings.TrimSpace(strings.TrimPrefix(l, "경고:")); l != "" && !strings.HasPrefix(l, "알림:") {
+			warns = append(warns, l)
+		}
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -1504,7 +1564,7 @@ func cmdAccountCron(co *commonOpts, window, from string) error {
 	if err != nil {
 		return fail(err)
 	}
-	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != ""})
+	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != "", Warns: warns})
 	if sum.End.IsZero() && err != nil {
 		return fail(err)
 	}
@@ -1515,6 +1575,10 @@ func cmdAccountCron(co *commonOpts, window, from string) error {
 
 // runAccountCreate: 점검 → 목록 → Y/n → 생성·검증·롤백.
 func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string, workers int, p painter) error {
+	known := deferAdminFail(rc, env, af)
+	if known > 0 {
+		fmt.Printf("기록상 rf.conf 관리자로도 로그인되지 않던 서버 %d대는 뒤에서 확인하고 차단기(auth_fail_stop)에 세지 않습니다\n", known)
+	}
 	n := len(rc.Targets)
 	groups := make([][]*acctHost, n) // 호스트마다 계정 칸 (1순위가 첫 칸)
 	authStop := rc.Conf.AuthFailStop
@@ -1525,6 +1589,8 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			h := groups[i][0]
 			// 2순위로 붙는 것이 이 작업의 정상 상황이므로 차단기에는 로그인 성공으로 센다.
 			switch {
+			case h.Status == StatusAuthFail && af.isAdminFail(rc.Targets[i], env):
+				return outOther // 이미 안 되던 서버: 공통 계정이 틀렸다는 증거가 아님
 			case h.Status == StatusAuthFail:
 				return outAuthFail
 			case h.Target.Err != "":
@@ -1562,6 +1628,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		writeAcctReport(os.Stdout, hosts, af.listMax, p)
 		path, werr := writeAcctResult(dir, hosts)
 		fmt.Printf("\n생성할 호스트가 없습니다. 결과: %s\n", path)
+		printHostAdminHint(os.Stdout, groups, env, af.listMax)
 		return werr
 	}
 	if err := env.askUser2Roles(os.Stdin, os.Stdout, need, af); err != nil {
@@ -1587,8 +1654,77 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	writeAcctReport(os.Stdout, flattenAcct(need), af.listMax, p)
 	path, werr := writeAcctResult(dir, hosts)
 	fmt.Printf("\n결과 파일: %s\n", path)
+	printHostAdminHint(os.Stdout, groups, env, af.listMax)
+	if af.from != "" && !env.dryRun {
+		fmt.Printf("확인: bash bios.sh access -from %s  (정상이면 todo·보류 파일에서 빠집니다)\n", af.from)
+	}
 	printAcctDisclaimer(os.Stdout, "create", env.dryRun)
 	return werr
+}
+
+// stateAdminFail 은 cron 상태 파일에서 마지막 결과가 "rf.conf 관리자로도 로그인 안 됨" 인 호스트 키입니다.
+func stateAdminFail(dir string) map[string]bool {
+	m, err := loadAcctState(acctStatePath(dir))
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for k, st := range m {
+		if st.Result == acctResLogin && strings.Contains(st.Detail, "2순위 계정도") {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// isAdminFail 은 t 가 -from 기록상 rf.conf 관리자로도 안 되던 서버이고 서버별 계정도 없는지 봅니다.
+func (af *accountFlags) isAdminFail(t Target, env *acctEnv) bool {
+	if af == nil || len(af.adminFail) == 0 || env.fb.forTarget(t).hostSet() {
+		return false
+	}
+	return af.adminFail[normalizeAcctKey(t.Input)]
+}
+
+// deferAdminFail 은 isAdminFail 인 대상을 순서를 지킨 채 뒤로 옮기고 그 수를 돌려줍니다.
+func deferAdminFail(rc *runContext, env *acctEnv, af *accountFlags) int {
+	var front, back []Target
+	for _, t := range rc.Targets {
+		if af.isAdminFail(t, env) {
+			back = append(back, t)
+		} else {
+			front = append(front, t)
+		}
+	}
+	if len(back) > 0 {
+		rc.Targets = append(front, back...)
+	}
+	return len(back)
+}
+
+// printHostAdminHint 는 rf.conf 관리자로도 로그인되지 않은(서버별 계정 없음) 호스트에 서버별 계정을 적는 방법을 알려 줍니다.
+func printHostAdminHint(w io.Writer, groups [][]*acctHost, env *acctEnv, max int) {
+	var names []string
+	for _, g := range groups {
+		h := g[0]
+		if h.Status != StatusAuthFail || !strings.Contains(h.Detail, "2순위") || env.fb.forTarget(h.Target).hostSet() {
+			continue
+		}
+		names = append(names, sanitizeDetail(h.Target.Input))
+	}
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\nrf.conf 관리자로 로그인되지 않은 서버 %d대 (공장 기본값 등): 그 서버만 다른 관리자로 만들려면\n", len(names))
+	fmt.Fprintf(w, "  rf.conf 에 host:<호스트>_user=<관리자 ID> 한 줄 → bash encrypt.sh rf-host <호스트> → 다시 실행\n")
+	shown := names
+	if max > 0 && len(shown) > max {
+		shown = shown[:max]
+	}
+	fmt.Fprintf(w, "  %s", strings.Join(shown, "  "))
+	if len(shown) < len(names) {
+		fmt.Fprintf(w, "  … 외 %d대", len(names)-len(shown))
+	}
+	fmt.Fprintln(w)
 }
 
 // flattenAcct 는 호스트별 계정 칸을 한 줄로 폅니다 (결과 파일·요약용).

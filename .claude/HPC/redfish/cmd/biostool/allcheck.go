@@ -499,7 +499,7 @@ func (e *allEnv) fetch(t Target) *biosSnap {
 	c, li, lerr := loginWithFallback(ClientOpts{
 		BaseURL: t.BaseURL(), User: e.conf.User, Pass: e.password, Insecure: e.conf.Insecure,
 		Timeout: e.conf.Timeout, Retries: e.conf.Retries, Mode: ModeReadOnly, Gap: checkClientGap,
-	}, e.fallback)
+	}, e.fallback.forTarget(t))
 	defer func() {
 		_ = c.Close()
 		s.Stats = li.stats(c)

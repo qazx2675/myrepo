@@ -312,7 +312,7 @@ func dumpHost(rc *runContext, t Target, opts dumpOpts) *dumpResult {
 	c, li, lerr := loginWithFallback(ClientOpts{
 		BaseURL: t.BaseURL(), User: rc.Conf.User, Pass: rc.Password, Insecure: rc.Conf.Insecure,
 		Timeout: rc.Conf.Timeout, Retries: rc.Conf.Retries, Mode: ModeReadOnly, Gap: dumpClientGap,
-	}, rc.Fallback)
+	}, rc.Fallback.forTarget(t))
 	if lerr != nil {
 		_ = c.Close()
 		r := &dumpResult{Target: t, Stats: li.stats(c)}

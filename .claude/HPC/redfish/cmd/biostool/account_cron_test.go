@@ -586,7 +586,7 @@ func authFailGroup(t Target) []*acctHost {
 	return g
 }
 
-// 웜업 차단기: 처음 3대가 모두 1순위 AUTH_FAIL 이면 멈추고, 그 결과는 기록하지 않는다 (비밀번호를 고친 뒤 다시 예정).
+// 웜업 차단기: 처음 3대와 목록 뒤쪽 3대가 모두 1순위 AUTH_FAIL 이면 멈춘다 (공통 비밀번호 오류 — 시도는 최대 6대).
 func TestCronAuthStopTrips(t *testing.T) {
 	dir := t.TempDir()
 	var n int64
@@ -599,14 +599,14 @@ func TestCronAuthStopTrips(t *testing.T) {
 	clk := newCronClock(cronAt(19, 0, 0, 1))
 	sum, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
 	must(t, err)
-	if n != 3 || sum.Stop != cronStopAuth || sum.Done != 3 || sum.Unfinished != 17 {
+	if n != 6 || sum.Stop != cronStopAuth || sum.Done != 6 || sum.Unfinished != 14 {
 		t.Fatalf("probe %d stop %q done %d unfinished %d", n, sum.Stop, sum.Done, sum.Unfinished)
 	}
 	st, err := loadAcctState(acctStatePath(dir))
 	must(t, err)
-	// 차단에 걸린 3대는 로그인실패로 기록하고(다음 실행은 그다음 호스트로) 나머지는 건드리지 않는다
-	if len(st) != 3 {
-		t.Errorf("차단 시 상태 기록 %d행 (기대 3)", len(st))
+	// 차단에 걸린 6대는 로그인실패로 기록하고(다음 실행은 그다음 호스트로) 나머지는 건드리지 않는다
+	if len(st) != 6 {
+		t.Errorf("차단 시 상태 기록 %d행 (기대 6)", len(st))
 	}
 	for k, v := range st {
 		if v.Result != acctResLogin || v.Checked != "2026-12-19" {

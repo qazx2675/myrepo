@@ -545,6 +545,14 @@ bash bios.sh encrypt rf lenovo     # bios.sh 로도 같음
 # 예전 형식(rf.conf 에 평문 <vendor>_pass=...)이 남아 있으면 실행 때 "경고:" 한 줄(키 이름만) 후 그대로 쓴다.
 # rf.enc 에 같은 벤더가 있으면 rf.enc 가 우선. encrypt.sh rf 로 옮긴 뒤 평문 줄을 지운다
 
+# (나중에 수동) 벤더 계정이 안 되는 특정 서버(공장 기본값 등)만 다른 관리자를 쓴다 — 서버마다 rf.conf 에 한 줄
+#   호스트는 user.txt·todo 에 적힌 그대로, 또는 hostname·IP (대소문자 무시). 같은 벤더의 다른 서버는 벤더 계정 그대로
+echo 'host:srv-a12-m_user=Administrator' | sudo tee -a /etc/rf_tool/rf.conf
+bash encrypt.sh rf-host srv-a12-m  # 그 서버 관리자 비밀번호 -> rf.enc 의 host:srv-a12-m 항목
+bash encrypt.sh rf-host            # rf.conf 에 host:<호스트>_user 가 있는 서버를 차례로 묻는다
+#   비밀번호를 아직 안 넣은 서버는 그 서버만 건너뛰고(벤더 계정으로 시도) 경고 한 줄 (cron 은 mgmt_account.log 에)
+#   서버별 계정이 있으면 그것만 1회 시도 (벤더 계정으로 다시 시도하지 않음). 줄을 지우면 다시 벤더 계정
+
 # 평소처럼 점검한다. 1순위(bios.conf 의 user + pass.enc)가 401 로 거부된 BMC 만 벤더를 식별해 그 벤더 예비 계정으로 1회 더 시도한다
 bash bios_check.sh --profile VM
 
@@ -612,6 +620,12 @@ bash bios.sh -profile VM
 # bios.sh 로 바로 계정 생성 (= bash account_create.sh, 옵션도 같음)
 bash bios.sh account -dry-run
 bash bios.sh account
+
+# cron 점검 결과를 그대로 대상으로 생성 (user.txt 불필요, 계정이 이미 있는 호스트는 건너뜀, #muted 줄은 제외)
+bash bios.sh account -from mgmt_account_todo.txt
+bash bios.sh account -from mgmt_account.log        # 로그 파일을 그대로 지정해도 됨 (날짜·시각 다음 열이 호스트)
+#   rf.conf 관리자로도 안 되던 서버(로그인실패 … 2순위 계정도 안 됨)는 뒤로 미루고 차단기에 세지 않음
+#   끝에 그런 서버 목록이 나오면: rf.conf 에 host:<호스트>_user + bash encrypt.sh rf-host <호스트> (12절) 후 다시 실행
 
 # (선택) 두 번째 공용 계정: bios.conf 에 user2=<ID> 와 user2_role=Operator (또는 Administrator / ReadOnly) 를 적은 뒤 비밀번호 저장 -> pass2.enc
 #   벤더별 권한: bios.conf 에 user2_role_hpe=Administrator 처럼 (dell hpe lenovo supermicro cisco cray, 없는 벤더는 user2_role)

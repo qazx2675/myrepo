@@ -18,6 +18,7 @@
 # 1순위 계정이 안 되면 rf.conf 의 벤더 admin(2순위) 계정을 쓰며, rf.conf 가 없으면 그런 호스트는 보고만 합니다.
 # 재부팅·BIOS 변경은 하지 않습니다.
 set -euo pipefail
+caller_pwd="$PWD" # -conf -user -from 등의 상대경로를 호출한 폴더 기준으로도 찾게 (lib.sh fix_path_args)
 cd "$(dirname "$0")"
 . ./lib.sh
 
@@ -69,6 +70,7 @@ while [ $# -gt 0 ]; do
   args+=("$1")
   shift
 done
+fix_path_args "$caller_pwd"
 
 # cron 모드는 출력을 버리므로(>/dev/null 2>&1) 실행 전 실패도 mgmt_account.log 에 한 줄 남긴다.
 cron_log() { # <메시지>

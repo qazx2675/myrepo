@@ -443,6 +443,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		}
 		fmt.Fprintf(w, "\n위 %d대는 관리자 ID·비밀번호를 직접 입력하면 그 계정으로 호스트마다 1회만 로그인해 없는 계정만 만듭니다.\n", len(remain))
 		fmt.Fprintln(w, "틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.")
+		fmt.Fprintln(w, "(서버마다 관리자가 정해져 있으면 rf.conf 에 host:<호스트>_user=<ID> 를 적고 bash encrypt.sh rf-host <호스트> 로 저장해 두면 다음부터 자동으로 씁니다)")
 		prFlushInput(pr) // 앞에서 눌러 둔 Enter 가 ID 로 읽히지 않게 비운다 (터미널)
 		id, skip := readAdminID(pr, len(remain))
 		if skip {

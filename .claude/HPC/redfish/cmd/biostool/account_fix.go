@@ -1150,7 +1150,7 @@ func (e *acctEnv) resetUser1Pass(h *acctHost) {
 	}()
 	if err != nil {
 		if vendor != "" {
-			if _, _, ok := e.fb.lookup(vendor); !ok {
+			if _, _, ok := e.fb.forTarget(t).lookup(vendor); !ok {
 				h.Status, h.Detail = acctResetFail, "rf.conf 에 "+vendorLabel(vendor)+" 관리자 계정 없음"
 				return
 			}
@@ -1163,7 +1163,7 @@ func (e *acctEnv) resetUser1Pass(h *acctHost) {
 	c.AddSecret(sp.Pass)
 	h.Source = credFallback
 	h.Vendor, h.Model = lightInfo(c)
-	if admin, _, _ := e.fb.lookup(vendor); strings.EqualFold(admin, sp.User) {
+	if admin, _, _ := e.fb.forTarget(t).lookup(vendor); strings.EqualFold(admin, sp.User) {
 		h.Status, h.Detail = acctResetFail, "rf.conf 관리자 계정 이름이 user1 과 같아 바꾸지 않음 (BMC 에서 확인)"
 		return
 	}

@@ -86,6 +86,7 @@ type cronOpts struct {
 	FlushGap   time.Duration            // 중간 저장 사이 최소 실제 시간, 기본 30초 (음수면 간격 없음 — 시험용)
 	FromList   bool                     // -from 으로 대상을 받음 (todo 를 user.txt 기준으로 거르지 않음)
 	CycleDays  int                      // 확인 주기(일), 기본 30
+	Warns      []string                 // 준비 단계 경고 (rf.conf 권한·평문·서버별 계정 비밀번호 없음 등) — 로그에 "경고:" 로 남김
 
 	cancel <-chan struct{} // 시험용 취소 (nil 이면 SIGINT/SIGTERM 을 받음)
 	onJobs func(int)       // 시험용: 동시 수가 정해질 때마다 불림
@@ -102,6 +103,7 @@ type cronSummary struct {
 	Stop                            string    // "" | 마감 | 신호 | 인증차단
 	Canary                          int       // 인증 확인에 쓴 이전 정상 호스트 수 (기록하지 않음)
 	CanaryTrip                      bool      // 이전 정상 호스트(카나리)가 모두 1순위 인증 실패해 멈춤
+	Spread                          bool      // 앞 N대가 AUTH_FAIL 이었지만 목록 뒤쪽 확인에서 접속되어 계속함
 	TripHosts                       []string  // 웜업 차단에 걸린 호스트 (로그 안내용)
 	NoFallback                      bool      // rf.conf(2순위 계정)를 읽지 못함 — user1없음과 비밀번호 다름을 가르지 못함
 }
@@ -541,7 +543,7 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 		if rc.Conf != nil {
 			authStop = rc.Conf.AuthFailStop
 		}
-		sum.NoFallback = rc.Fallback == nil || len(rc.Fallback.vendors()) == 0
+		sum.NoFallback = rc.Fallback == nil || (len(rc.Fallback.vendors()) == 0 && rc.Fallback.hostCount() == 0)
 	}
 	due := dueTargets(ts, x.m, start, o.CycleDays)
 	sum.Due = len(due)
@@ -595,35 +597,65 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 			g []*acctHost
 		}
 		var warm []res
-		attempts, fails, loggedIn := 0, 0, false
-		for next < len(due) && !loggedIn && attempts < authStop {
-			if r := x.stopReason(o.Now()); r != "" {
-				sum.Stop = r
-				break
+		// round 는 due[next:] 에서 한 대씩 확인합니다: 접속(1순위·2순위) 되면 멈추고, 아니면 authStop 대(접속 시도 기준)까지.
+		round := func() (fails int, loggedIn bool) {
+			attempts := 0
+			for next < len(due) && !loggedIn && attempts < authStop {
+				if r := x.stopReason(o.Now()); r != "" {
+					sum.Stop = r
+					break
+				}
+				g := x.probe(due[next])
+				warm = append(warm, res{due[next], g})
+				next++
+				var h *acctHost
+				if len(g) > 0 {
+					h = g[0]
+				}
+				switch {
+				case h == nil:
+					attempts++
+				case h.Status == StatusAuthFail:
+					fails++
+					attempts++
+				case h.Target.Err != "":
+				case h.Source != "":
+					loggedIn = true
+					attempts++
+				default:
+					attempts++
+				}
+				meter.maybe(o.Now())
 			}
-			g := x.probe(due[next])
-			warm = append(warm, res{due[next], g})
-			next++
-			var h *acctHost
-			if len(g) > 0 {
-				h = g[0]
-			}
-			switch {
-			case h == nil:
-				attempts++
-			case h.Status == StatusAuthFail:
-				fails++
-				attempts++
-			case h.Target.Err != "":
-			case h.Source != "":
-				loggedIn = true
-				attempts++
-			default:
-				attempts++
-			}
-			meter.maybe(o.Now())
+			return fails, loggedIn
 		}
-		tripped := fails >= authStop
+		fails, loggedIn := round()
+		// 앞 N대가 모두 AUTH_FAIL 인데 비교할 이전 정상 호스트(카나리)가 없으면(첫 실행 등) 목록 뒤쪽에서 고르게 N대를 더 확인합니다.
+		// 새 랙(계정 없음·관리자 비밀번호 다름)이 목록 앞에 수십 대 몰려 있으면 밤마다 N대씩만 기록되고 멈추기 때문입니다.
+		// 뒤쪽 호스트 중 하나라도 접속되면 공통 계정은 맞는 것이므로 계속하고, 모두 AUTH_FAIL 이면 멈춥니다 (시도는 최대 2N대).
+		if sum.Stop == "" && !loggedIn && fails >= authStop && sum.Canary == 0 && next < len(due) {
+			rest := len(due) - next
+			k := authStop
+			if k > rest {
+				k = rest
+			}
+			for i := 0; i < k; i++ {
+				j := next + i + (rest-i)*(i+1)/(k+1) // 남은 구간을 k+1 등분한 지점 (앞으로 당긴 자리는 피함)
+				if j >= len(due) {
+					j = len(due) - 1
+				}
+				if j > next+i {
+					due[next+i], due[j] = due[j], due[next+i]
+				}
+			}
+			f2, l2 := round()
+			fails += f2
+			if l2 {
+				loggedIn = true
+				sum.Spread = true
+			}
+		}
+		tripped := !loggedIn && fails >= authStop
 		for _, w := range warm {
 			if tripped && len(w.g) > 0 && w.g[0].Status == StatusAuthFail {
 				h := w.t.Hostname
@@ -724,7 +756,7 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	if _, err := writeAcctTodo(o.Dir, x.m, listed); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
 	}
-	block := cronLogBlock(sum, lines, errs)
+	block := cronLogBlock(sum, lines, append(append([]string(nil), o.Warns...), errs...)) // 경고는 로그에만 (종료코드는 오류만)
 	if err := appendCronLog(o.Dir, block); err != nil {
 		errs = append(errs, "로그 저장: "+err.Error())
 	}
@@ -883,40 +915,87 @@ const mutedPrefix = "#muted"
 // readFromList 는 -from 파일(todo·보류 로그 등)의 첫 열을 대상으로 읽습니다.
 // "#" 로 시작하는 줄(#muted 포함)·빈 줄은 건너뛰고, 같은 호스트(대소문자·공백 무시)는 한 번만.
 func readFromList(path string) ([]string, error) {
+	fl, err := readFromListOpt(path, true)
+	return fl.Hosts, err
+}
+
+// fromList 는 -from 파일을 읽은 결과입니다.
+type fromList struct {
+	Hosts []string
+	Muted int // withMuted=false 일 때 뺀 #muted 줄 수
+	// AdminFail 은 기록된 상태가 "rf.conf 관리자(2순위)로도 로그인 안 됨" 인 호스트입니다 (키 normalizeAcctKey,
+	// 같은 호스트가 여러 줄이면 마지막 줄 기준). 계정 생성은 이 호스트를 뒤로 미루고 차단기에 세지 않습니다.
+	AdminFail map[string]bool
+}
+
+// readFromListOpt 는 readFromList 이고, withMuted 가 false 면 #muted 줄(제안 중지)을 빼고 그 수를 Muted 로 돌려줍니다
+// (account create -from: 제안 중지한 호스트에는 계정을 만들지 않음).
+func readFromListOpt(path string, withMuted bool) (fl fromList, err error) {
+	var out []string
+	muted := 0
+	fl.AdminFail = map[string]bool{}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("-from %s 이(가) 없습니다", path)
+			return fl, fmt.Errorf("-from %s 이(가) 없습니다", path)
 		}
-		return nil, fmt.Errorf("-from %s: %w", path, err)
+		return fl, fmt.Errorf("-from %s: %w", path, err)
 	}
-	var out []string
 	seen := map[string]bool{}
 	for _, raw := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
+		// mgmt_account.log 형식도 받는다: "=== …" 요약 줄과 들여 쓴 줄(부하·중단·경고)은 건너뛰고,
+		// "YYYY-MM-DD HH:MM:SS  호스트  IP  상태  사유" 줄은 셋째 열(호스트)을 쓴다.
+		if strings.HasPrefix(raw, "===") || strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t") {
+			continue
+		}
 		line := strings.TrimSpace(raw)
 		// "#muted<TAB>호스트 …" 줄(제안 중지)도 대상으로 읽는다: 수동 조치 뒤 안내대로
 		// bash bios.sh access -from mgmt_account_todo.txt 로 확인할 수 있어야 한다.
 		if strings.HasPrefix(line, mutedPrefix+"\t") || strings.HasPrefix(line, mutedPrefix+" ") {
+			if !withMuted {
+				muted++
+				continue
+			}
 			line = strings.TrimSpace(line[len(mutedPrefix):])
 		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		f := strings.Fields(line)
-		if len(f) == 0 || !utf8.ValidString(f[0]) {
+		if len(f) >= 3 && isLogDate(f[0]) && isLogClock(f[1]) {
+			f = f[2:]
+		}
+		if len(f) == 0 || !utf8.ValidString(f[0]) || f[0] == "-" {
 			continue
 		}
 		k := normalizeAcctKey(f[0])
+		// todo·로그 줄: 호스트 IP 상태 사유… — 상태가 로그인실패이고 사유에 2순위도 안 됨이 있으면 관리자로도 안 되는 서버
+		fl.AdminFail[k] = len(f) >= 4 && f[2] == acctResLogin && strings.Contains(strings.Join(f[3:], " "), "2순위 계정도")
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
 		out = append(out, f[0])
 	}
+	fl.Hosts, fl.Muted = out, muted
 	if len(out) == 0 {
-		return nil, fmt.Errorf("-from %s 에 대상이 없습니다", path)
+		if muted > 0 {
+			return fl, fmt.Errorf("-from %s 에 대상이 없습니다 (제안 중지 #muted %d줄은 제외)", path, muted)
+		}
+		return fl, fmt.Errorf("-from %s 에 대상이 없습니다", path)
 	}
-	return out, nil
+	return fl, nil
+}
+
+// isLogDate·isLogClock 은 mgmt_account.log 줄 앞의 날짜(2006-01-02)·시각(15:04:05) 열인지 봅니다.
+func isLogDate(s string) bool {
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
+
+func isLogClock(s string) bool {
+	_, err := time.Parse("15:04:05", s)
+	return err == nil
 }
 
 // ---- 잠금 ----

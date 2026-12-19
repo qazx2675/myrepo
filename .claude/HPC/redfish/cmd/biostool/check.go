@@ -425,7 +425,7 @@ func (e *checkEnv) checkOnline(t Target) *hostCheck {
 	c, li, lerr := loginWithFallback(ClientOpts{
 		BaseURL: t.BaseURL(), User: e.conf.User, Pass: e.password, Insecure: e.conf.Insecure,
 		Timeout: e.conf.Timeout, Retries: e.conf.Retries, Mode: ModeReadOnly, Gap: checkClientGap,
-	}, e.fallback)
+	}, e.fallback.forTarget(t))
 	closed := false
 	defer func() {
 		if !closed {
