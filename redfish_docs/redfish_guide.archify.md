@@ -7,7 +7,7 @@
 - TUI 버그 7건(설정 기록, 재점검, 대상 입력, 붙여넣기)을 고쳤습니다.(2026-11-29)
 - 실행 파일은 OS8 용 `bin/biostool` 만 씁니다. `bin/biostool_os6` 은 더 이상 쓰지 않습니다.
 
-@answer scope="bios-collect 브랜치 HPC/redfish 468d43d1(2026-12-19) 기준 · 터미널 화면은 README 에 기록된 랩 mock BMC 실제 실행 결과(계정·비밀번호·IP 는 mock 시험값)"
+@answer scope="bios-collect 브랜치 HPC/redfish ffe845fa(2026-12-19) 기준 · 터미널 화면은 README 에 기록된 랩 mock BMC 실제 실행 결과(계정·비밀번호·IP 는 mock 시험값)"
 @meta locale=ko
 @source readme title="README.md 2.12: 계정 생성, access, cron, fix" path=.claude/HPC/redfish/README.md
 @source spec title="ACCOUNT_SPEC.md: 계정 사양" path=.claude/HPC/redfish/ACCOUNT_SPEC.md
@@ -22,6 +22,7 @@
 | 2026-12-18 | 관리망 계정 월 주기 cron 점검(00~08시, 읽기 전용, 질문 없음) {good:신규} | `bash bios.sh access -cron` |
 | 2026-12-18 | cron 이 남긴 todo·보류 로그로 케이스별 조치, 실패만 다시, 2회 실패 시 제안 중지 {good:신규} | `bash bios.sh fix` |
 | 2026-12-18 | 점검 끝 계정 추가를 TUI 안에서 진행, 바뀐 호스트 전부 재점검해 결과 갱신 | `bash bios.sh` |
+| 2026-12-19 | cron 결과로 계정 만들기 `account -from`, 벤더 계정이 안 되는 서버만 서버별 관리자 계정 {good:신규} | `bash bios.sh account -from mgmt_account_todo.txt`, `bash encrypt.sh rf-host <호스트>` |
 | 2026-12-19 | cron 회귀 수정: 맨 앞 새 서버 때문에 매일 멈추던 문제, 7만 대 중간 저장 과부하, 좀비 잠금 등 | (재빌드된 `bin/biostool`) |
 | 2026-11-29 | TUI 버그 7건 수정 | `bash bios.sh` |
 
@@ -127,6 +128,33 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 
 @image id=shot-fix path=term_rf_fix.png alt="bash bios.sh fix 실행 화면" caption="fix: 케이스 1~3 은 y, user1 재설정은 n(보류). 성공 25 / 실패 5 / 보류 5"
 
+## 5-1. cron 결과로 계정을 만들고, 벤더 계정이 안 되는 서버는 어떻게 하나? {#host-admin}
+
+`bash bios.sh account -from <파일>` 은 cron 점검이 남긴 파일의 호스트만 점검해 **없는 계정만** 만듭니다. `user.txt` 는 필요 없습니다.(2026-12-19)
+
+| `-from` 에 줄 수 있는 파일 | 읽는 칸 |
+| --- | --- |
+| `mgmt_account_todo.txt`, `mgmt_account_hold.txt` | 첫 열. `#muted`(제안 중지) 줄은 만들지 않습니다. |
+| `mgmt_account.log` | 날짜·시각 다음 열. `===` 요약 줄과 들여 쓴 줄은 무시하고 같은 호스트는 한 번만 봅니다. |
+
+공장 기본값 그대로인 새 서버처럼 `rf.conf` 의 벤더 계정이 안 되는 서버만, 서버별 관리자 계정을 적어 둡니다. 그 서버는 점검·cron·`account`·`fix` 모두에서 그 계정을 씁니다.
+
+```bash title="서버별 관리자 계정 (호스트·계정은 예시 값)"
+# 1) /etc/rf_tool/rf.conf 에 서버마다 한 줄 (user.txt·todo 에 적힌 이름 그대로, 대소문자 무시)
+host:node-a12_user=Administrator
+# 2) 그 서버 관리자 비밀번호를 rf.enc 의 host:<호스트> 항목에 저장
+bash encrypt.sh rf-host node-a12
+# 3) cron 결과를 대상으로 다시 만들기
+bash bios.sh account -from mgmt_account_todo.txt
+```
+
+| 항목 | 내용 |
+| --- | --- |
+| 우선순위 | 서버별 계정이 있으면 그것만 1회 시도합니다. 벤더 계정으로 다시 시도하지 않습니다(계정 잠금 방지). |
+| 비밀번호 없음 | `rf.enc` 에 비밀번호가 없으면 그 서버만 벤더 계정으로 시도하고 `경고:` 한 줄을 남깁니다. cron 은 `mgmt_account.log` 에 남깁니다. {caution:경고 확인} |
+| 결과 표시 | 서버별 계정도 안 되면 사유가 `2순위 계정도 실패 (서버별 계정)` 입니다. |
+| 생성 순서 | `2순위 계정도 안 됨` 으로 남은 서버는 뒤로 미루고 인증 차단기에 세지 않습니다. 끝에 그런 서버 목록과 서버별 계정 적는 방법을 보여 줍니다. |
+
 ## 6. 점검 끝 계정 추가는 어떻게 바뀌었나? {#tui-account}
 
 `bash bios.sh`(TUI) 점검이 끝난 뒤의 계정 추가 단계가 2026-12-18 부터 아래처럼 바뀌었습니다.
@@ -155,7 +183,8 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 | 로그에 `미완료 N대` | 시간창 안에 다 못 했습니다. 다음 밤에 먼저 합니다. 계속 남으면 `-window` 끝 시각을 늘립니다. |
 | `RESET_FAIL` | 비활성·잠긴 계정입니다. BMC 에서 직접 확인합니다(도구는 계정을 켜거나 잠금을 풀지 않음). |
 | 모든 서버가 `로그인실패` 로 멈춘다 | 인증 차단이 동작했습니다. `pass.enc` 의 공통 비밀번호가 맞는지 먼저 확인합니다. |
-| 수동 처리 대상 | 비활성 계정, 관리자 비밀번호가 맞지 않는 새 서버, 대소문자만 다른 계정명은 BMC 에서 직접 조치합니다. |
+| 수동 처리 대상 | 비활성 계정과 대소문자만 다른 계정명은 BMC 에서 직접 조치합니다. 관리자 비밀번호가 벤더 계정과 다른 새 서버는 5-1 의 서버별 관리자 계정으로 만듭니다. |
+| `2순위 계정도 실패 (서버별 계정)` | 서버별 관리자 계정도 거부됐습니다. `rf.conf` 의 계정명과 `bash encrypt.sh rf-host <호스트>` 로 넣은 비밀번호를 확인합니다. |
 
 ## 9. 자주 묻는 질문 (FAQ) {#faq}
 

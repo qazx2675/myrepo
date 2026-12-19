@@ -6,7 +6,7 @@
 - **본문 파일**: [`redfish.xhtml`](./redfish.xhtml), [`redfish_guide.xhtml`](./redfish_guide.xhtml)
 - **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
-**2026-12-19 갱신 내용**: `redfish.xhtml` 에 5-1절 "관리망 계정은 어떻게 점검하고 조치하나? (access, access -cron, fix)" 를 추가하고 명령 찾기 표·도구 요약·5.1 계정 생성(TUI 안 진행, 재점검 결과 갱신)을 고쳤습니다. 변경 안내 `redfish_guide.xhtml` 의 터미널 화면 3장은 원본 README 에 기록된 랩 mock BMC 실행 결과를 그대로 그림으로 만든 것입니다(계정·IP 는 mock 시험값).
+**2026-12-19 갱신 내용**: `redfish.xhtml` 에 5-1절 "관리망 계정은 어떻게 점검하고 조치하나? (access, access -cron, fix)" 를 추가하고 명령 찾기 표·도구 요약·5.1 계정 생성(TUI 안 진행, 재점검 결과 갱신)을 고쳤습니다. 변경 안내 `redfish_guide.xhtml` 의 터미널 화면 3장은 원본 README 에 기록된 랩 mock BMC 실행 결과를 그대로 그림으로 만든 것입니다(계정·IP 는 mock 시험값). 같은 날 bios-collect ffe845fa 의 `bash bios.sh account -from <todo·로그>` 와 서버별 관리자 계정(`rf.conf` 의 `host:<호스트>_user`, `bash encrypt.sh rf-host <호스트>`)도 5-1절·5-1.1 과 변경 안내 5-1절에 반영했습니다.
 
 ## Confluence 에 올리는 방법
 
@@ -44,6 +44,7 @@
 - 3. 계정 2개 접근 확인(access)은 어떻게 하나?
 - 4. cron 점검은 어떻게 등록하고 무엇을 남기나?
 - 5. 조치(fix)는 어떻게 하나?
+- 5-1. cron 결과로 계정을 만들고, 벤더 계정이 안 되는 서버는 어떻게 하나?
 - 6. 점검 끝 계정 추가는 어떻게 바뀌었나?
 - 7. 처음 쓸 때 무엇을 준비하나?
 - 8. 문제가 생기면?

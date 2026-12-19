@@ -4,11 +4,11 @@
 
 <ul><li><strong>관리망 계정 점검</strong>: 모든 BMC 의 공용 계정 2개(user1·user2)로 실제 로그인되는지 확인하고(<code>access</code>), 밤마다 cron 으로 한 달에 한 번씩 읽기 전용 점검하고(<code>access -cron</code>), 문제 호스트를 케이스별로 한 번에 조치합니다(<code>fix</code>).</li><li>점검 끝의 계정 추가 질문이 TUI 화면 안에서 진행되고, 계정을 만들거나 바꾼 호스트를 다시 점검해 결과 파일을 갱신합니다.(2026-12-18)</li><li>TUI 버그 7건(설정 기록, 재점검, 대상 입력, 붙여넣기)을 고쳤습니다.(2026-11-29)</li><li>실행 파일은 OS8 용 <code>bin/biostool</code> 만 씁니다. <code>bin/biostool_os6</code> 은 더 이상 쓰지 않습니다.</li></ul>
 
-<p><em>기준: bios-collect 브랜치 HPC/redfish 468d43d1(2026-12-19) 기준 · 터미널 화면은 README 에 기록된 랩 mock BMC 실제 실행 결과(계정·비밀번호·IP 는 mock 시험값)</em></p>
+<p><em>기준: bios-collect 브랜치 HPC/redfish ffe845fa(2026-12-19) 기준 · 터미널 화면은 README 에 기록된 랩 mock BMC 실제 실행 결과(계정·비밀번호·IP 는 mock 시험값)</em></p>
 
 <h2>1. 무엇이 바뀌었나?</h2>
 
-<table class="wrapped"><tbody><tr><th>날짜</th><th>바뀐 것</th><th>명령</th></tr><tr><td>2026-12-18</td><td>계정 2개(user1·user2) 실제 로그인 확인과 <code>[y/N]</code> 생성·user2 비밀번호 재설정 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh access</code></td></tr><tr><td>2026-12-18</td><td>관리망 계정 월 주기 cron 점검(00~08시, 읽기 전용, 질문 없음) <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh access -cron</code></td></tr><tr><td>2026-12-18</td><td>cron 이 남긴 todo·보류 로그로 케이스별 조치, 실패만 다시, 2회 실패 시 제안 중지 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh fix</code></td></tr><tr><td>2026-12-18</td><td>점검 끝 계정 추가를 TUI 안에서 진행, 바뀐 호스트 전부 재점검해 결과 갱신</td><td><code>bash bios.sh</code></td></tr><tr><td>2026-12-19</td><td>cron 회귀 수정: 맨 앞 새 서버 때문에 매일 멈추던 문제, 7만 대 중간 저장 과부하, 좀비 잠금 등</td><td>(재빌드된 <code>bin/biostool</code>)</td></tr><tr><td>2026-11-29</td><td>TUI 버그 7건 수정</td><td><code>bash bios.sh</code></td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>날짜</th><th>바뀐 것</th><th>명령</th></tr><tr><td>2026-12-18</td><td>계정 2개(user1·user2) 실제 로그인 확인과 <code>[y/N]</code> 생성·user2 비밀번호 재설정 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh access</code></td></tr><tr><td>2026-12-18</td><td>관리망 계정 월 주기 cron 점검(00~08시, 읽기 전용, 질문 없음) <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh access -cron</code></td></tr><tr><td>2026-12-18</td><td>cron 이 남긴 todo·보류 로그로 케이스별 조치, 실패만 다시, 2회 실패 시 제안 중지 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh fix</code></td></tr><tr><td>2026-12-18</td><td>점검 끝 계정 추가를 TUI 안에서 진행, 바뀐 호스트 전부 재점검해 결과 갱신</td><td><code>bash bios.sh</code></td></tr><tr><td>2026-12-19</td><td>cron 결과로 계정 만들기 <code>account -from</code>, 벤더 계정이 안 되는 서버만 서버별 관리자 계정 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">신규</ac:parameter></ac:structured-macro></td><td><code>bash bios.sh account -from mgmt_account_todo.txt</code>, <code>bash encrypt.sh rf-host &lt;호스트&gt;</code></td></tr><tr><td>2026-12-19</td><td>cron 회귀 수정: 맨 앞 새 서버 때문에 매일 멈추던 문제, 7만 대 중간 저장 과부하, 좀비 잠금 등</td><td>(재빌드된 <code>bin/biostool</code>)</td></tr><tr><td>2026-11-29</td><td>TUI 버그 7건 수정</td><td><code>bash bios.sh</code></td></tr></tbody></table>
 
 <h2>2. 관리망 계정 점검은 어떤 순서로 쓰나?</h2>
 
@@ -50,6 +50,23 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 
 <p><ac:image ac:width="900" ac:alt="fix: 케이스 1~3 은 y, user1 재설정은 n(보류). 성공 25 / 실패 5 / 보류 5"><ri:attachment ri:filename="term_rf_fix.png"/></ac:image></p><p><em>fix: 케이스 1~3 은 y, user1 재설정은 n(보류). 성공 25 / 실패 5 / 보류 5</em></p>
 
+<h2>5-1. cron 결과로 계정을 만들고, 벤더 계정이 안 되는 서버는 어떻게 하나?</h2>
+
+<p><code>bash bios.sh account -from &lt;파일&gt;</code> 은 cron 점검이 남긴 파일의 호스트만 점검해 <strong>없는 계정만</strong> 만듭니다. <code>user.txt</code> 는 필요 없습니다.(2026-12-19)</p>
+
+<table class="wrapped"><tbody><tr><th><code>-from</code> 에 줄 수 있는 파일</th><th>읽는 칸</th></tr><tr><td><code>mgmt_account_todo.txt</code>, <code>mgmt_account_hold.txt</code></td><td>첫 열. <code>#muted</code>(제안 중지) 줄은 만들지 않습니다.</td></tr><tr><td><code>mgmt_account.log</code></td><td>날짜·시각 다음 열. <code>===</code> 요약 줄과 들여 쓴 줄은 무시하고 같은 호스트는 한 번만 봅니다.</td></tr></tbody></table>
+
+<p>공장 기본값 그대로인 새 서버처럼 <code>rf.conf</code> 의 벤더 계정이 안 되는 서버만, 서버별 관리자 계정을 적어 둡니다. 그 서버는 점검·cron·<code>account</code>·<code>fix</code> 모두에서 그 계정을 씁니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">서버별 관리자 계정 (호스트·계정은 예시 값)</ac:parameter><ac:plain-text-body><![CDATA[# 1) /etc/rf_tool/rf.conf 에 서버마다 한 줄 (user.txt·todo 에 적힌 이름 그대로, 대소문자 무시)
+host:node-a12_user=Administrator
+# 2) 그 서버 관리자 비밀번호를 rf.enc 의 host:<호스트> 항목에 저장
+bash encrypt.sh rf-host node-a12
+# 3) cron 결과를 대상으로 다시 만들기
+bash bios.sh account -from mgmt_account_todo.txt]]></ac:plain-text-body></ac:structured-macro>
+
+<table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>우선순위</td><td>서버별 계정이 있으면 그것만 1회 시도합니다. 벤더 계정으로 다시 시도하지 않습니다(계정 잠금 방지).</td></tr><tr><td>비밀번호 없음</td><td><code>rf.enc</code> 에 비밀번호가 없으면 그 서버만 벤더 계정으로 시도하고 <code>경고:</code> 한 줄을 남깁니다. cron 은 <code>mgmt_account.log</code> 에 남깁니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Yellow</ac:parameter><ac:parameter ac:name="title">경고 확인</ac:parameter></ac:structured-macro></td></tr><tr><td>결과 표시</td><td>서버별 계정도 안 되면 사유가 <code>2순위 계정도 실패 (서버별 계정)</code> 입니다.</td></tr><tr><td>생성 순서</td><td><code>2순위 계정도 안 됨</code> 으로 남은 서버는 뒤로 미루고 인증 차단기에 세지 않습니다. 끝에 그런 서버 목록과 서버별 계정 적는 방법을 보여 줍니다.</td></tr></tbody></table>
+
 <h2>6. 점검 끝 계정 추가는 어떻게 바뀌었나?</h2>
 
 <p><code>bash bios.sh</code>(TUI) 점검이 끝난 뒤의 계정 추가 단계가 2026-12-18 부터 아래처럼 바뀌었습니다.</p>
@@ -62,7 +79,7 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 
 <h2>8. 문제가 생기면?</h2>
 
-<table class="wrapped"><tbody><tr><th>증상</th><th>확인할 것</th></tr><tr><td><code>조치할 호스트가 없습니다 (mgmt_account.log 확인)</code></td><td>todo·보류 파일이 비었습니다. 정상입니다. 통신불가는 log 에만 있습니다.</td></tr><tr><td>fix 가 종료 코드 1 로 바로 끝난다</td><td>cron 점검이 실행 중입니다(같은 잠금). 끝난 뒤 다시 실행합니다.</td></tr><tr><td>cron 로그에 <code>실행 안 함: 이유</code> 한 줄만 있다</td><td>설정 파일(<code>bios.conf</code>, <code>pass.enc</code> 등)이 없거나 읽을 수 없습니다. 이유를 보고 고칩니다.</td></tr><tr><td>로그에 <code>미완료 N대</code></td><td>시간창 안에 다 못 했습니다. 다음 밤에 먼저 합니다. 계속 남으면 <code>-window</code> 끝 시각을 늘립니다.</td></tr><tr><td><code>RESET_FAIL</code></td><td>비활성·잠긴 계정입니다. BMC 에서 직접 확인합니다(도구는 계정을 켜거나 잠금을 풀지 않음).</td></tr><tr><td>모든 서버가 <code>로그인실패</code> 로 멈춘다</td><td>인증 차단이 동작했습니다. <code>pass.enc</code> 의 공통 비밀번호가 맞는지 먼저 확인합니다.</td></tr><tr><td>수동 처리 대상</td><td>비활성 계정, 관리자 비밀번호가 맞지 않는 새 서버, 대소문자만 다른 계정명은 BMC 에서 직접 조치합니다.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>증상</th><th>확인할 것</th></tr><tr><td><code>조치할 호스트가 없습니다 (mgmt_account.log 확인)</code></td><td>todo·보류 파일이 비었습니다. 정상입니다. 통신불가는 log 에만 있습니다.</td></tr><tr><td>fix 가 종료 코드 1 로 바로 끝난다</td><td>cron 점검이 실행 중입니다(같은 잠금). 끝난 뒤 다시 실행합니다.</td></tr><tr><td>cron 로그에 <code>실행 안 함: 이유</code> 한 줄만 있다</td><td>설정 파일(<code>bios.conf</code>, <code>pass.enc</code> 등)이 없거나 읽을 수 없습니다. 이유를 보고 고칩니다.</td></tr><tr><td>로그에 <code>미완료 N대</code></td><td>시간창 안에 다 못 했습니다. 다음 밤에 먼저 합니다. 계속 남으면 <code>-window</code> 끝 시각을 늘립니다.</td></tr><tr><td><code>RESET_FAIL</code></td><td>비활성·잠긴 계정입니다. BMC 에서 직접 확인합니다(도구는 계정을 켜거나 잠금을 풀지 않음).</td></tr><tr><td>모든 서버가 <code>로그인실패</code> 로 멈춘다</td><td>인증 차단이 동작했습니다. <code>pass.enc</code> 의 공통 비밀번호가 맞는지 먼저 확인합니다.</td></tr><tr><td>수동 처리 대상</td><td>비활성 계정과 대소문자만 다른 계정명은 BMC 에서 직접 조치합니다. 관리자 비밀번호가 벤더 계정과 다른 새 서버는 5-1 의 서버별 관리자 계정으로 만듭니다.</td></tr><tr><td><code>2순위 계정도 실패 (서버별 계정)</code></td><td>서버별 관리자 계정도 거부됐습니다. <code>rf.conf</code> 의 계정명과 <code>bash encrypt.sh rf-host &lt;호스트&gt;</code> 로 넣은 비밀번호를 확인합니다.</td></tr></tbody></table>
 
 <h2>9. 자주 묻는 질문 (FAQ)</h2>
 

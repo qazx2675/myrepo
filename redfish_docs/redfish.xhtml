@@ -359,6 +359,8 @@ bash bios.sh passwd -ucsm       # 대상이 Cisco UCSM 일 때]]></ac:plain-text
     <tr><td><code>bash bios.sh access -cron</code></td><td>월 주기 점검 한 번 실행 (cron 이 부르는 것과 같음, 질문 없음)</td><td>없음</td></tr>
     <tr><td><code>bash bios.sh fix</code></td><td>cron 이 남긴 <code>mgmt_account_todo.txt</code>·보류 로그를 읽어 케이스별 목록 → <code>[y/N]</code> 조치 → 결과표</td><td>y 일 때만</td></tr>
     <tr><td><code>bash bios.sh fix -dry-run</code></td><td>조치 계획만 출력 (BMC·상태·todo·보류 파일 변경 없음)</td><td>없음</td></tr>
+    <tr><td><code>bash bios.sh account -from mgmt_account_todo.txt</code></td><td>cron 점검 결과(todo)의 호스트만 점검해 <strong>없는 계정만</strong> 만듭니다. <code>user.txt</code> 는 필요 없습니다. <code>-from mgmt_account.log</code>·<code>mgmt_account_hold.txt</code> 도 됩니다. <code>#muted</code> 줄은 만들지 않습니다(2026-12-19).</td><td>확인 질문 후</td></tr>
+    <tr><td><code>bash encrypt.sh rf-host &lt;호스트&gt;</code></td><td>서버별 관리자 계정의 비밀번호를 <code>rf.enc</code> 의 <code>host:&lt;호스트&gt;</code> 항목에 저장합니다. 호스트 없이 실행하면 <code>rf.conf</code> 에 <code>host:..._user</code> 가 있는 서버를 차례로 묻습니다(2026-12-19).</td><td>없음 (로컬 파일)</td></tr>
   </tbody>
 </table>
 <ul>
@@ -388,9 +390,28 @@ bash bios.sh passwd -ucsm       # 대상이 Cisco UCSM 일 때]]></ac:plain-text
   <li>cron 점검이 실행 중이면(같은 잠금) fix 는 종료 코드 1 로 끝납니다. 끝난 뒤 다시 실행합니다.</li>
   <li>Cisco XML 대상(UCSM·CIMC XML)은 확인 대상에서 뺍니다.</li>
 </ul>
+<h3>5-1.1 벤더 관리자 계정이 안 되는 서버는? (서버별 관리자 계정, 2026-12-19)</h3>
+<p>공장 기본값 그대로인 새 서버처럼 <code>rf.conf</code> 의 벤더 계정(<code>&lt;vendor&gt;_user</code>)이 안 되는 서버만, 서버별 관리자 계정을 적어 둡니다. 그 서버는 점검·cron·<code>account</code>·<code>fix</code> 모두에서 벤더 계정 대신 그 계정을 씁니다. 같은 벤더의 다른 서버는 벤더 계정을 그대로 씁니다.</p>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[# 1) rf.conf 에 서버마다 한 줄 (호스트는 user.txt·todo 에 적힌 그대로, 또는 hostname·IP. 대소문자 무시)
+host:node-a12_user=Administrator          # /etc/rf_tool/rf.conf 에 추가 (예시 값)
+# 2) 그 서버 관리자 비밀번호를 rf.enc 의 host:<호스트> 항목에 저장 (벤더 항목은 그대로)
+bash encrypt.sh rf-host node-a12          # 한 대
+bash encrypt.sh rf-host                   # rf.conf 에 host:..._user 가 있는 서버를 차례로 묻는다
+# 3) cron 점검 결과를 그대로 대상으로 다시 만들기
+bash bios.sh account -from mgmt_account_todo.txt]]></ac:plain-text-body>
+</ac:structured-macro>
+<ul>
+  <li><strong>우선순위:</strong> 서버별 계정이 있으면 그것만 1회 시도합니다. 벤더 계정으로 바꿔 다시 시도하지 않습니다(계정 잠금 방지). 줄을 지우면 다시 벤더 계정을 씁니다.</li>
+  <li><strong>비밀번호가 없을 때:</strong> <code>host:&lt;호스트&gt;_user</code> 만 있고 <code>rf.enc</code> 에 비밀번호가 없으면 그 서버만 벤더 계정으로 시도하고 <code>경고:</code> 한 줄을 남깁니다. cron 은 이 경고를 <code>mgmt_account.log</code> 에 남깁니다.</li>
+  <li><strong>결과 표시:</strong> 서버별 계정도 안 되면 사유가 <code>2순위 계정도 실패 (서버별 계정)</code> 입니다.</li>
+  <li><strong>계정 생성 순서:</strong> todo·로그에 <code>로그인실패 … 2순위 계정도 안 됨</code> 으로 남은 서버(서버별 계정이 없는 것)는 목록 뒤로 미루고 인증 차단기(<code>auth_fail_stop</code>)에 세지 않습니다. 공장 기본값 서버가 앞에 몰려 있어도 나머지가 <code>SKIPPED_AUTH_STOP</code> 으로 남지 않습니다. 끝에 그런 서버 목록과 서버별 계정 적는 방법을 보여 줍니다.</li>
+  <li><strong>크기·보안:</strong> <code>rf.conf</code>·<code>rf.enc</code> 는 1MB(서버 수천 대 분량)까지입니다. <code>rf.enc</code> 와 <code>key.bin</code> 은 권한 600 을 지킵니다.</li>
+</ul>
 <ac:structured-macro ac:name="note">
   <ac:rich-text-body>
-    <p>도구가 조치하지 않는 경우: 비활성 계정, 관리자 비밀번호가 맞지 않는 새 서버, 대소문자만 다른 계정명은 BMC 에서 직접 조치합니다. 조치 뒤에는 랜덤한 서버 몇 대에 직접 로그인해 확인하십시오.</p>
+    <p>도구가 조치하지 않는 경우: 비활성 계정과 대소문자만 다른 계정명은 BMC 에서 직접 조치합니다. 관리자 비밀번호가 벤더 계정과 다른 새 서버는 5-1.1 의 서버별 관리자 계정으로 만들 수 있습니다. 조치 뒤에는 랜덤한 서버 몇 대에 직접 로그인해 확인하십시오.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
