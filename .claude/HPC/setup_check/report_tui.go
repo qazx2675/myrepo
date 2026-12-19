@@ -5,6 +5,7 @@ package main
 // 파일·설정·시계는 reportIO 로 주입해 tty·디스크 없이 시험한다.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,7 +27,6 @@ type reportIO struct {
 }
 
 const (
-	repPick    = "pick"
 	repInput   = "input"
 	repConfirm = "confirm"
 	repShow    = "show"
@@ -38,9 +38,13 @@ const (
 	repNoVendor    = "VENDOR_ 규칙이 없어 모두 기타 로 묶었습니다"
 )
 
-// startReport 는 p 키: 설정을 읽고 기준 고르기 화면으로 간다. 호스트가 없으면 오류 화면.
+// repScopeNames 는 보기 범위(1/2/3 키) 이름. 범위 글은 makeReport 가 한 번에 만든다.
+var repScopeNames = [3]string{"모두", "접속가능", "접속불가"}
+
+// startReport 는 p 키: 설정을 읽고 바로 리포트를 만든다(기준은 autoReport 가 자동으로 고른다). 호스트가 없으면 오류 화면.
 func startReport(v *viewState, st *runState, now time.Time, act tuiActions) {
 	v.RepInput, v.RepBase, v.RepNotes, v.RepLines, v.RepScroll, v.RepPath, v.RepLabel = nil, nil, nil, nil, 0, "", ""
+	v.RepScopes, v.RepScope, v.RepNotice = [3][]string{}, 0, ""
 	v.RepDate = now
 	if len(st.Hosts) == 0 {
 		repFail(v, "호스트가 없어 리포트를 만들 수 없습니다")
@@ -57,16 +61,57 @@ func startReport(v *viewState, st *runState, now time.Time, act tuiActions) {
 	if len(v.RepRules) == 0 {
 		v.RepWarns = append(v.RepWarns, repNoVendor)
 	}
-	v.Rep = repPick
+	autoReport(v, st, now, act)
+}
+
+// autoReport 는 p 키의 기준 고르기. 이전 날짜 저장본이 있고 호스트 목록이 같으면 그것을 기준으로 쓰고,
+// 저장본이 없으면 첫 리포트(전일대비 없이 만들고 오늘 스냅샷을 저장), 읽지 못했거나 목록이 다르면 전일대비 없이 만들고 사유를 알린다.
+func autoReport(v *viewState, st *runState, now time.Time, act tuiActions) {
+	var rb *repBase
+	label, notice, first := "", "", false
+	if act.report.baseline == nil {
+		notice = "전일 저장본을 읽을 수 없어 전일대비 없이 만들었습니다"
+	} else {
+		cur := newRepHosts(st.Hosts, v.RepRules)
+		b, days, err := act.report.baseline(cur, v.RepRules, now)
+		switch {
+		case err == nil:
+			rb, label = b, b.Label
+			if days > 1 {
+				label += fmt.Sprintf("(%d일 전)", days)
+			}
+			notice = "기준: " + repBaseNotice(b.Label, days)
+		case errors.Is(err, errNoSnapshot):
+			first = true
+		default:
+			notice = "전일대비 없이 만들었습니다: " + err.Error()
+		}
+	}
+	makeReport(v, st, rb, label, notice, first, now, act)
+}
+
+// repBaseNotice 는 알림에 쓰는 기준 이름: "저장본 2026-12-18" 이고 1일 전이면 "저장본 12/18(1일 전)".
+func repBaseNotice(label string, days int) string {
+	if strings.HasPrefix(label, "저장본 ") {
+		if t, err := time.Parse("2006-01-02", strings.TrimPrefix(label, "저장본 ")); err == nil {
+			label = fmt.Sprintf("저장본 %d/%d", int(t.Month()), t.Day())
+		}
+	}
+	return fmt.Sprintf("%s(%d일 전)", label, days)
 }
 
 func repFail(v *viewState, msg string) {
 	v.Rep, v.RepLines = repErr, []string{msg}
 }
 
+// repCancel 은 코멘트 입력·확인을 취소한다. 이미 만든 리포트가 있으면 그 화면으로 돌아간다(새로 만들지 않는다).
 func repCancel(v *viewState) {
-	v.Rep = ""
 	v.Flash = flashRepCancel
+	if cur := v.RepScopes[v.RepScope]; cur != nil {
+		v.Rep, v.RepLines = repShow, cur
+		return
+	}
+	v.Rep = ""
 }
 
 // repKnown 은 코멘트 해석기에 넘기는 벤더 이름: 설정의 이름들과 '기타'.
@@ -104,40 +149,23 @@ func handleReportKey(v *viewState, st *runState, key string, h int, now time.Tim
 	}
 	key = normKey(key)
 	switch v.Rep {
-	case repPick:
-		switch key {
-		case "1":
-			if st == nil {
-				repCancel(v)
-				return false
-			}
-			cur := newRepHosts(st.Hosts, v.RepRules)
-			if act.report.baseline == nil {
-				repFail(v, "전일 저장본을 읽을 수 없습니다. 2(코멘트 입력)를 쓰십시오.")
-				return false
-			}
-			rb, days, err := act.report.baseline(cur, v.RepRules, now)
-			if err != nil {
-				repFail(v, err.Error())
-				return false
-			}
-			label := rb.Label
-			if days > 1 {
-				label += fmt.Sprintf("(%d일 전)", days)
-			}
-			makeReport(v, st, rb, label, now, act)
-		case "2":
-			v.Rep, v.RepInput = repInput, nil
-		default:
-			repCancel(v)
-		}
 	case repConfirm:
 		if key == "y" && st != nil {
-			makeReport(v, st, v.RepBase, v.RepBase.Label, now, act)
+			makeReport(v, st, v.RepBase, v.RepBase.Label, "기준: 코멘트", false, now, act)
 		} else {
 			repCancel(v)
 		}
 	case repShow:
+		switch key {
+		case "1", "2", "3": // 범위 바꾸기: 만들어 둔 줄 슬라이스로 바꿔 끼울 뿐(파일·계산 없음)
+			if i := int(key[0] - '1'); v.RepScopes[i] != nil {
+				v.RepScope, v.RepLines, v.RepScroll = i, v.RepScopes[i], 0
+			}
+			return false
+		case "c": // 코멘트 기준으로 다시 만들기
+			v.Rep, v.RepInput = repInput, nil
+			return false
+		}
 		cp := repBodyCap(v, h)
 		maxScroll := len(v.RepLines) - cp
 		switch key {
@@ -237,23 +265,41 @@ func confirmText(rb *repBase, known []string, notes []string) []string {
 }
 
 // makeReport 는 현재 값과 기준으로 리포트를 만들고 저장한 뒤 보이기 화면으로 간다. 저장이 실패해도 리포트는 그대로 보인다.
-func makeReport(v *viewState, st *runState, rb *repBase, label string, now time.Time, act tuiActions) {
+// rb 가 nil 이면 첫 리포트(전일대비 없음)다. notice 는 화면 위쪽에 보일 알림, first 이면 저장 결과에 맞춰 첫 리포트 알림을 쓴다.
+// 범위 3개(모두·접속가능·접속불가)의 줄을 여기서 한 번에 만들어 둔다. 범위 키·렌더는 이 줄 슬라이스를 가리킬 뿐이다.
+func makeReport(v *viewState, st *runState, rb *repBase, label, notice string, first bool, now time.Time, act tuiActions) {
 	if len(st.Hosts) == 0 {
 		repFail(v, "호스트가 없어 리포트를 만들 수 없습니다")
 		return
 	}
 	cur := newRepHosts(st.Hosts, v.RepRules)
-	a, b := buildReport(cur, vendorOrder(v.RepRules), rb, now, v.RepETA)
+	meta := repMeta{CheckOff: st.CheckOff}
+	if hf := strings.TrimPrefix(st.HostFile, "^"); hf != "" {
+		meta.File = strings.TrimPrefix(filepath.Base(hf), "^")
+	}
+	t := buildReportAll(cur, vendorOrder(v.RepRules), rb, now, v.RepETA, meta)
 	v.RepPath = ""
 	if act.report.save != nil {
-		p, err := act.report.save(now, makeSnapshot(cur, now), a, b)
+		p, err := act.report.save(now, makeSnapshot(cur, now), t.A, t.B)
 		if err != nil {
 			v.RepPath = "저장 실패: " + err.Error()
 		} else {
 			v.RepPath = p
 		}
 	}
-	v.RepLines = reportBody(a, b)
+	if first {
+		switch {
+		case strings.HasPrefix(v.RepPath, "저장 실패"):
+			notice = "첫 리포트입니다. 저장하지 못해 다음 리포트에도 전일대비가 붙지 않습니다"
+		case v.RepPath == "":
+			notice = "첫 리포트입니다"
+		default:
+			notice = "첫 리포트입니다. 현재 상황을 기준으로 저장했습니다(다음 리포트부터 전일대비가 붙습니다)"
+		}
+	}
+	v.RepScopes = [3][]string{reportBody(t.A, t.B), textLines(t.Avail), textLines(t.Unreach)}
+	v.RepScope, v.RepLines = 0, v.RepScopes[0]
+	v.RepNotice = notice
 	v.RepLabel, v.RepDate, v.RepScroll, v.Rep = label, now, 0, repShow
 }
 
@@ -273,9 +319,12 @@ func reportBody(a, b string) []string {
 	return append(out, textLines(b)...)
 }
 
-// repBodyCap 은 리포트 화면에서 글이 쓸 수 있는 줄 수(첫 줄·경고·빈 줄·아래 안내 줄을 뺀 나머지).
+// repBodyCap 은 리포트 화면에서 글이 쓸 수 있는 줄 수(첫 줄·경고·알림·빈 줄·아래 안내 줄을 뺀 나머지).
 func repBodyCap(v *viewState, h int) int {
 	c := h - 3 - len(v.RepWarns)
+	if v.RepNotice != "" {
+		c--
+	}
 	if c < 1 {
 		c = 1
 	}
@@ -288,15 +337,6 @@ func reportLines(st *runState, view viewState, w, h int) []string {
 	var out []string
 	add := func(s, code string) { out = append(out, lineOf(w, nc, seg{cleanLogLine(s), code})) }
 	switch view.Rep {
-	case repPick:
-		add("리포트 — 전일대비 기준을 고르십시오", cBold)
-		add("", "")
-		add("  1  전일 저장본(상태 폴더의 report_YYYYMMDD.json)", cQKey)
-		add("  2  코멘트 입력(전날 리포트 글 붙여넣기 또는 @파일)", cQKey)
-		add("  다른 키  취소", "")
-		for _, wn := range view.RepWarns {
-			add("! "+wn, cYellow)
-		}
 	case repInput:
 		add("전날 리포트 글을 붙여넣으십시오 — Ctrl-D 완료, Esc 취소, 파일은 첫 줄에 @경로", cBold)
 		text := strings.Split(string(view.RepInput), "\n")
@@ -331,7 +371,10 @@ func reportLines(st *runState, view viewState, w, h int) []string {
 			add(l, code)
 		}
 	case repShow:
-		head := "리포트 " + view.RepDate.Format("2006-01-02") + " — 기준: " + view.RepLabel
+		head := "리포트 " + view.RepDate.Format("2006-01-02")
+		if view.RepLabel != "" {
+			head += " — 기준: " + view.RepLabel
+		}
 		if !st.Updated.IsZero() {
 			head += " — 판정 시각 " + st.Updated.Format("01/02 15:04:05")
 		}
@@ -346,8 +389,22 @@ func reportLines(st *runState, view viewState, w, h int) []string {
 		for _, wn := range view.RepWarns {
 			add("! "+wn, cYellow)
 		}
+		extra := 0 // 알림이 줄을 넘기면 글 칸을 그만큼 줄인다
+		if view.RepNotice != "" {
+			for i, l := range wrapW(view.RepNotice, w-2) {
+				if i == 0 {
+					add("! "+l, cYellow)
+				} else {
+					add("  "+l, cYellow)
+					extra++
+				}
+			}
+		}
 		add("", "")
-		capRows := repBodyCap(&view, h)
+		capRows := repBodyCap(&view, h) - extra
+		if capRows < 1 {
+			capRows = 1
+		}
 		start := view.RepScroll
 		if start > len(view.RepLines)-capRows {
 			start = len(view.RepLines) - capRows
@@ -369,7 +426,8 @@ func reportLines(st *runState, view viewState, w, h int) []string {
 		if first > len(view.RepLines) {
 			first = len(view.RepLines)
 		}
-		add(fmt.Sprintf("↑↓ PgUp/PgDn Home/End 스크롤 · 그 밖의 키 닫기 · %d-%d / %d줄", first, end, len(view.RepLines)), cDim)
+		// 80칸에 들어가게: 현재 범위·줄 범위를 앞에 둔다(뒤가 잘려도 보이게)
+		add(fmt.Sprintf("[%s] %d-%d/%d줄 1 모두 2 접속가능 3 접속불가 c 코멘트 ↑↓ 스크롤 그 외 닫기", repScopeNames[view.RepScope], first, end, len(view.RepLines)), cDim)
 	default: // repErr
 		add("리포트를 만들 수 없습니다", cRed)
 		add("", "")

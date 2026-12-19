@@ -115,7 +115,7 @@ gossh·config_check 의 stdout/stderr 는 모두 <호스트파일>_new_setup.log
 new_setup -run  (run.go)
   ├ -new 이면 먼저(archiveOldState): 상태 폴더가 있고 워커 살아 있음 → 거절(종료코드 2) / 있고 워커 없음 → <폴더>.old-<YYYYMMDD-HHMMSS> 로 이름 바꿔 보관(삭제 안 함) → 아래 "없음" 경로
   ├ ./<호스트파일>_run/ 없음 → 사용자 선택(USER_ROUTE 메뉴 | -user | $USER) → state.json 생성 → 워커 기동 → 화면
-  ├ 있고 워커 살아 있음(lock) → 화면만 붙음
+  ├ 있고 워커 살아 있음(lock) → tty 이고 -new 아니면 "기존 작업을 끄고 다시 실행?(y/N)": y = stop.req 로 중단·대기(최대 120초)·archiveOldState → 새 작업(restartRun) / N·tty 아님 = 화면만 붙음
   ├ 있고 워커 없음·미완료     → "이어서 진행할까요?(y/N)" → 워커 재기동 → 화면
   └ 끝남                      → 결과 화면 + 결과 파일 경로          (tty 가 아니면 TUI 대신 글 한 번 출력)
 
@@ -152,10 +152,10 @@ render.go: keyHints 는 지금 쓸 수 있는 키만 주고 wrapItems 로 두 �
 ## 리포트 흐름 (-run 화면의 p 키, 워커와 무관)
 
 ```
-p (tui.go handleKey) → v.Rep = pick ─ 1 ─→ pickSnapshot(상태 폴더, 오늘) → 호스트 목록 비교 → repBase
-                                     └ 2 ─→ input(글·@경로) ─ Ctrl-D → parseComment → confirm ─ y → repBase
+p (tui.go handleKey) → 기준 고르기 없이 바로 pickSnapshot(상태 폴더, 오늘) → 호스트 목록 같으면 repBase(전일대비), 없으면 첫 리포트(스냅샷만 저장), 못 읽음·목록 다름은 사유 알림
+보기 화면의 c → input(글·@경로) ─ Ctrl-D → parseComment → confirm ─ y → 같은 리포트를 코멘트 기준으로 다시 만듦
 os.ReadFile(st.ConfPath) + parseConf → 벤더 규칙·REPORT_ETA_DAYS   (loadConf 는 stderr 에 써서 화면이 깨지므로 안 씀)
-buildReport(현재 = runState.Hosts, 설정 순서, repBase, 오늘, etaDays) → 글 1개 또는 2개(본 A·본 B)
+buildReport(현재 = runState.Hosts, 설정 순서, repBase, 오늘, etaDays) → 글 1개 또는 2개(본 A·본 B). 범위 3개(모두/접속가능/접속불가)를 p 때 한 번에 만들어 v.RepScopes 에 두고, 1·2·3 키는 v.RepLines 슬라이스만 바꿈(렌더에 계산·IO 없음)
 상태 폴더에 쓰기(writeFileAtomic): report_YYYYMMDD.json(스냅샷) / report_YYYYMMDD.txt / report_YYYYMMDD_B.txt(두 본일 때)
 ```
 
