@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 2026-12-19 — v1.0.1 (실제 터미널 화면 점검 뒤 수정)
+
+- 명령 색: export·for·do·done 등 bash 문법 단어와 `$(hostname)`·`2>&1` 안 글자가 '없는 명령' 빨강으로 보이던 문제 수정 (bash 문법은 청록)
+- install.sh: gosh 를 쓰는 중에도 업그레이드되도록 임시 이름으로 복사 후 rename (Text file busy 방지)
+- ipinfo: 역방향 조회가 안 되는 IP 는 이름 칸에 '-' 대신 IP 를 그대로 표시
+- vimrc: 상태줄 끝에 '\' 가 보이던 문제 수정
+
 ## 2026-12-19 — v1.0.0 (첫 구현)
 
 PLAN.md 1~5단계 구현.

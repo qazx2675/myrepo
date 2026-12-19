@@ -987,22 +987,28 @@ func (s *Session) lineStyles(line string) []string {
 			i++
 			continue
 		}
-		if r == ';' || r == '|' || r == '&' || r == '(' || r == '`' {
+		if isCmdSepAt(rs, i) {
 			st[i] = "\x1b[36m"
 			start = true
 			i++
 			continue
 		}
+		if r == ')' {
+			i++
+			continue
+		}
 		j := i
-		for j < len(rs) && !isSpaceRune(rs[j]) && !strings.ContainsRune(";|&(`", rs[j]) {
+		for j < len(rs) && !isSpaceRune(rs[j]) && !isCmdSepAt(rs, j) && rs[j] != ')' {
 			j++
 		}
 		if start {
 			w := string(rs[i:j])
 			color := ""
 			// 경로가 든 단어는 색을 칠하지 않는다: 키 입력마다 파일을 stat 하면 NFS 요청이 생긴다
-			if strings.ContainsRune(w, '/') {
+			if strings.ContainsRune(w, '/') || strings.HasPrefix(w, "$") || strings.ContainsAny(w, "\"'") {
 				color = ""
+			} else if bashWords[w] {
+				color = "\x1b[1;36m" // bash 문법 (브리지가 처리)
 			} else if s.isKnownCommand(w) {
 				color = "\x1b[1;32m"
 			} else if !strings.Contains(w, "=") && !strings.HasPrefix(w, ":") {
@@ -1011,7 +1017,8 @@ func (s *Session) lineStyles(line string) []string {
 			for k := i; k < j; k++ {
 				st[k] = color
 			}
-			start = false
+			// for/if/while 뒤 단어·do/then 뒤 단어도 명령 위치
+			start = w == "do" || w == "then" || w == "else" || w == "time" || w == "sudo" || w == "nohup" || w == "env"
 		}
 		i = j
 	}
@@ -1029,6 +1036,29 @@ func (s *Session) lineStyles(line string) []string {
 		}
 	}
 	return st
+}
+
+// bashWords 는 bash 문법 단어 (bash 브리지가 변환·위임하므로 '없는 명령' 빨강으로 칠하지 않는다)
+var bashWords = map[string]bool{"export": true, "unset": true, "for": true, "do": true, "done": true, "while": true,
+	"until": true, "then": true, "fi": true, "elif": true, "case": true, "esac": true, "function": true, "local": true,
+	"declare": true, "select": true, "in": true, "[[": true, "((": true, ":b": true, ":c": true}
+
+// isCmdSepAt 은 rs[i] 가 명령 구분자인지 본다. 2>&1, >&, <& 의 & 는 리다이렉션이라 구분자가 아니다.
+func isCmdSepAt(rs []rune, i int) bool {
+	r := rs[i]
+	switch r {
+	case ';', '|', '(', '`':
+		return true
+	case '&':
+		if i > 0 && (rs[i-1] == '>' || rs[i-1] == '<') {
+			return false
+		}
+		if i+1 < len(rs) && rs[i+1] == '>' {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func (s *Session) searchPanel(cols int) []string {

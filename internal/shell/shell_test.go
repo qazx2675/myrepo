@@ -121,3 +121,20 @@ func TestVTParser(t *testing.T) {
 		t.Errorf("csi %v", h.csi)
 	}
 }
+
+func TestLineStylesBash(t *testing.T) {
+	s := &Session{aliases: map[string]bool{}, cmds: newCmdCache(), shellPATH: "/usr/bin:/bin"}
+	line := `echo $(hostname) 2>&1; for i in 1; do echo x; done`
+	st := s.lineStyles(line)
+	rs := []rune(line)
+	for i, r := range rs {
+		if st[i] == "\x1b[31m" {
+			t.Errorf("빨강으로 칠해진 글자 %d %q (%q)", i, r, string(rs[i:]))
+			break
+		}
+	}
+	st = s.lineStyles("nosuchcmd-xyz arg")
+	if st[0] != "\x1b[31m" {
+		t.Errorf("없는 명령이 빨강이 아님: %q", st[0])
+	}
+}

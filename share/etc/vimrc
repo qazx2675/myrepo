@@ -11,7 +11,7 @@ set wildmenu
 set ruler
 set backspace=indent,eol,start
 set incsearch
-set statusline=%f\ %m%r\ [%{&fenc==''?&enc:&fenc}]\ [%{&ff}]\ [%{&ft==''?'text':&ft}]%=%lL/%L\ ·\ col\ %c\
+set statusline=%f\ %m%r\ [%{&fenc==''?&enc:&fenc}]\ [%{&ff}]\ [%{&ft==''?'text':&ft}]%=%lL/%L\ ·\ col\ %c
 if has('syntax') && !exists('g:syntax_on')
   syntax on
 endif

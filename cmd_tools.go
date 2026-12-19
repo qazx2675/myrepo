@@ -126,10 +126,9 @@ func lookupOne(h string, mac, all bool, to time.Duration, cache *dhcp.Cache, tty
 	var ips []string
 	if ip := net.ParseIP(h); ip != nil {
 		ips = []string{h}
+		// 역방향 조회가 안 되면 이름 칸에 IP 를 그대로 둔다
 		if names, err := r.LookupAddr(ctx, h); err == nil && len(names) > 0 {
 			name = strings.TrimSuffix(names[0], ".")
-		} else {
-			name = "-"
 		}
 	} else {
 		addrs, err := r.LookupHost(ctx, h)

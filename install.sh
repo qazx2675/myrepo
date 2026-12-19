@@ -28,9 +28,16 @@ fi
 mkdir -p "$DEST"
 DEST=$(cd "$DEST" && pwd)
 mkdir -p "$DEST/bin" "$DEST/etc" "$DEST/var"
-# 바이너리·설정 복사 (심볼릭 링크는 링크로)
-cp -a "$SRC/bin/." "$DEST/bin/"
-cp -a "$SRC/etc/." "$DEST/etc/"
+# 바이너리·설정 복사 (심볼릭 링크는 링크로).
+# 누군가 gosh 를 쓰는 중이어도 업그레이드되도록 임시 이름으로 복사한 뒤 rename 한다 (Text file busy 방지)
+for d in bin etc; do
+  for f in "$SRC/$d"/* "$SRC/$d"/.[!.]*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    n=$(basename "$f")
+    cp -a "$f" "$DEST/$d/.$n.new.$$"
+    mv -f "$DEST/$d/.$n.new.$$" "$DEST/$d/$n"
+  done
+done
 [ -f "$DEST/var/history" ] || : > "$DEST/var/history"
 chmod 600 "$DEST/var/history" 2>/dev/null || true
 # .cshrc 의 폴백 경로를 실제 설치 경로로
