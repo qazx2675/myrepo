@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "gosh 격리형 Go PTY 래퍼 아키텍처 (RHEL 8.10 · 우리 서버 / 공용 NFS)",
+    "output": "my_shell-architecture.html",
+    "quality_profile": "showcase",
+    "locale": "ko"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "gnome-term",
+      "type": "external",
+      "label": "GNOME Terminal",
+      "sublabel": "csh → gosh 진입 (공용: source /path/.cshrc)"
+    },
+    {
+      "id": "input-pipe",
+      "type": "frontend",
+      "label": "입력 · IME · 가드",
+      "sublabel": "Ctrl+Space/F9 · 무소음 IME:SYS · 직접입력 가드"
+    },
+    {
+      "id": "bash-bridge",
+      "type": "backend",
+      "label": "2단계 Bash 브리지",
+      "sublabel": "export→setenv · $(…) bash -c"
+    },
+    {
+      "id": "subshell-pty",
+      "type": "backend",
+      "label": "csh/tcsh PTY",
+      "sublabel": "/bin/csh · /bin/tcsh 무수정"
+    },
+    {
+      "id": "output-render",
+      "type": "frontend",
+      "label": "출력 필터 · 상태바",
+      "sublabel": "32KB 고정 버퍼 hl · /dev/tty 분리 · DECSTBM"
+    },
+    {
+      "id": "sys-path",
+      "type": "security",
+      "label": "시스템 PATH 우선",
+      "sublabel": "/usr/local/bin 등 먼저 탐색"
+    },
+    {
+      "id": "opt-bin",
+      "type": "database",
+      "label": "<GOSH_HOME>/bin",
+      "sublabel": "폴백: gosh·unzi·ipinfo·hl·gossh·goscp·mn/mnc"
+    },
+    {
+      "id": "vim-isolated",
+      "type": "frontend",
+      "label": "Vim 격리 VIMINIT",
+      "sublabel": "\\v·\\h·\\t · :%! 필터 · F1 · vimdiff(&diff) 보호"
+    },
+    {
+      "id": "var-store",
+      "type": "database",
+      "label": "history · 로컬 /tmp",
+      "sublabel": "무잠금 O_APPEND · /tmp/gosh_cd_<uid>_<pid>"
+    },
+    {
+      "id": "dhcp-root",
+      "type": "database",
+      "label": "/user/caedhcp/{3옥텟}",
+      "sublabel": "ipinfo -mac ISC DHCP 캐시"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "<GOSH_HOME> 격리 배포 영역 (/opt/gosh 또는 NFS 계정)",
+      "wraps": [
+        "input-pipe",
+        "bash-bridge",
+        "output-render",
+        "opt-bin",
+        "vim-isolated",
+        "var-store"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "term-to-input",
+      "from": "gnome-term",
+      "to": "input-pipe",
+      "label": "키 입력 (UTF-8)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "input-to-bridge",
+      "from": "input-pipe",
+      "to": "bash-bridge",
+      "label": "승인된 명령",
+      "variant": "emphasis"
+    },
+    {
+      "id": "input-to-var",
+      "from": "input-pipe",
+      "to": "var-store",
+      "label": "Ctrl+R 히스토리",
+      "variant": "dashed"
+    },
+    {
+      "id": "bridge-to-pty",
+      "from": "bash-bridge",
+      "to": "subshell-pty",
+      "label": "csh 변환 / bash -c",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pty-to-output",
+      "from": "subshell-pty",
+      "to": "output-render",
+      "label": "ANSI 출력 스트림",
+      "variant": "default"
+    },
+    {
+      "id": "output-to-term",
+      "from": "output-render",
+      "to": "gnome-term",
+      "label": "hl 강조 · 하단 바",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pty-to-syspath",
+      "from": "subshell-pty",
+      "to": "sys-path",
+      "label": "1차 명령 탐색",
+      "variant": "security"
+    },
+    {
+      "id": "syspath-to-optbin",
+      "from": "sys-path",
+      "to": "opt-bin",
+      "label": "미설치 시 폴백",
+      "variant": "dashed"
+    },
+    {
+      "id": "optbin-to-dhcp",
+      "from": "opt-bin",
+      "to": "dhcp-root",
+      "label": "ipinfo -mac 조회",
+      "variant": "dashed"
+    },
+    {
+      "id": "optbin-to-var",
+      "from": "opt-bin",
+      "to": "var-store",
+      "label": "mn/mnc 임시 cd",
+      "variant": "dashed"
+    },
+    {
+      "id": "pty-to-vim",
+      "from": "subshell-pty",
+      "to": "vim-isolated",
+      "label": "VIMINIT 주입",
+      "variant": "default"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "듀얼 배포 & PATH 폴백",
+      "items": [
+        "우리 서버는 /opt/gosh, 공용 서버 NFS 계정은 source /path/.cshrc → gosh 전환 (exit 복귀)",
+        "os.Executable() 상대 경로 자동 탐지로 고정 경로 없이 이식 가능 (시스템 파일 무수정)",
+        "PATH=\"$PATH:<GOSH_HOME>/bin\" 로 시스템 도구 우선 탐색 후 폴백"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "ipinfo & Vim 격리 생산성",
+      "items": [
+        "ipinfo -w hosts.txt: DNS 조회(node[01-05] 확장) → hostname ip",
+        "ipinfo -mac: 앞 3옥텟(/user/caedhcp/{3옥텟}, .0 없음) ISC DHCP 캐시 → hostname ip mac",
+        "Vim VIMINIT: \\v·\\h·\\t(:%Vv/:%Vh/:%Vt) 정렬, :%! 외부 필터, Ctrl+V 열 편집, F1 치트시트, ESC 자동 EN",
+        "vimdiff(&diff) 보호: 세로 스플릿 금지(하단 수평/팝업), Diff 색상 유지, 정렬키 차단, ]c/[c·do/dp 안내"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "커널·리소스 & 무오염 안전",
+      "items": [
+        "GOMAXPROCS=2, 32KB 고정 버퍼, PTY/FD 누수 0, NFS flock 미사용·로컬 /tmp cd 파일",
+        "UI 메시지는 /dev/tty 전용 출력으로 > 리다이렉션·스크립트 실행 무오염",
+        "완성형 UTF-8 한글 유입 시 무소음 IME:SYS 전환"
+      ]
+    }
+  ]
+}

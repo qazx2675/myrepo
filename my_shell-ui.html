@@ -1,0 +1,1641 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>gosh 실사용 UI 프로토타입 (RHEL 8.10 + csh/tcsh + GNOME Terminal)</title>
+<style>
+  :root {
+    --bg-desktop: #1b1e28;
+    --bg-desktop-accent: #242938;
+    --term-bg: #171421;
+    --term-fg: #e6e8f2;
+    --term-dim: #737994;
+    --term-bar: #2d2d30;
+    --term-bar-border: #1e1e20;
+    --term-header: #28282b;
+    --status-bg: #0f172a;
+    --status-border: #334155;
+    --cyan: #2aa1b3;
+    --green: #26a269;
+    --yellow: #e5a50a;
+    --red: #e01b24;
+    --magenta: #c061cb;
+    --blue: #3584e4;
+    --orange: #ff7800;
+    --hl-0-bg: #fde047; --hl-0-fg: #111827;
+    --hl-1-bg: #22d3ee; --hl-1-fg: #082f49;
+    --hl-2-bg: #f472b6; --hl-2-fg: #1f1024;
+    --hl-3-bg: #86efac; --hl-3-fg: #052e16;
+    --font-mono: 'JetBrains Mono', 'D2Coding', 'Consolas', 'Courier New', monospace;
+    --font-ui: 'Pretendard', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font-ui);
+    background:
+      radial-gradient(circle at 15% 15%, rgba(53, 132, 228, 0.16), transparent 40%),
+      radial-gradient(circle at 85% 85%, rgba(192, 97, 203, 0.14), transparent 42%),
+      linear-gradient(145deg, #12151e 0%, #1c2130 100%);
+    color: #e5e7eb;
+    min-height: 100vh;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  /* Top control strip */
+  .topbar {
+    width: 100%;
+    max-width: 1160px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 12px;
+    padding: 11px 14px;
+    backdrop-filter: blur(10px);
+  }
+  .topbar-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-badge {
+    background: linear-gradient(135deg, #22d3ee, #3584e4);
+    color: #09131c;
+    font-weight: 800;
+    font-size: 12px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+  }
+  .brand-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #f8fafc;
+  }
+  .brand-sub {
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .path-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #a5f3fc;
+    background: rgba(8, 47, 73, 0.72);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+  .scenario-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sc-btn {
+    background: #1e293b;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 12px;
+    font-family: var(--font-ui);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sc-btn:hover {
+    background: #334155;
+    color: #ffffff;
+    border-color: #60a5fa;
+  }
+  .sc-btn.active {
+    background: #1d4ed8;
+    border-color: #60a5fa;
+    color: #ffffff;
+  }
+  .sc-btn.danger:hover {
+    background: #7f1d1d;
+    border-color: #f87171;
+  }
+  .sc-btn.accent {
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #a7f3d0;
+  }
+  .sc-btn.accent:hover {
+    background: #064e3b;
+    border-color: #34d399;
+    color: #ecfdf5;
+  }
+  .sc-btn kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    background: rgba(0, 0, 0, 0.35);
+    padding: 1px 4px;
+    border-radius: 3px;
+    color: #93c5fd;
+  }
+
+  /* GNOME Terminal Window */
+  .gnome-window {
+    width: 100%;
+    max-width: 1160px;
+    height: 640px;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    display: flex;
+    flex-direction: column;
+    background: var(--term-bg);
+    position: relative;
+  }
+  .gnome-titlebar {
+    height: 38px;
+    background: var(--term-header);
+    border-bottom: 1px solid var(--term-bar-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    user-select: none;
+  }
+  .tb-left, .tb-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tb-icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #d1d5db;
+    font-size: 13px;
+    background: transparent;
+    border: none;
+  }
+  .tb-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f3f4f6;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tb-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    background: rgba(34, 211, 238, 0.15);
+    color: #67e8f9;
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    padding: 1px 6px;
+    border-radius: 999px;
+  }
+  .win-dots { display: flex; gap: 7px; }
+  .win-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #4b5563;
+  }
+  .win-dot.close { background: #e05d53; }
+  .win-dot.min { background: #d4a13c; }
+  .win-dot.max { background: #4aa96c; }
+
+  /* Terminal scroll region (1 .. H-1) */
+  .term-viewport {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 14px 8px 14px;
+    font-family: var(--font-mono);
+    font-size: 13.2px;
+    line-height: 1.52;
+    color: var(--term-fg);
+    background: var(--term-bg);
+    cursor: text;
+    position: relative;
+  }
+  .term-viewport::-webkit-scrollbar { width: 8px; }
+  .term-viewport::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+
+  .line { white-space: pre-wrap; word-break: break-word; }
+  .dim { color: var(--term-dim); }
+  .c-cyan { color: #67e8f9; }
+  .c-green { color: #4ade80; }
+  .c-yellow { color: #fde047; }
+  .c-red { color: #f87171; }
+  .c-magenta { color: #f0abfc; }
+  .c-blue { color: #60a5fa; }
+  .c-orange { color: #fb923c; }
+  .bold { font-weight: 700; }
+
+  /* Highlight badge created by `hl` */
+  .hl-badge {
+    border-radius: 3px;
+    padding: 0 3px;
+    font-weight: 700;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+  }
+  .hl-0 { background: var(--hl-0-bg); color: var(--hl-0-fg); }
+  .hl-1 { background: var(--hl-1-bg); color: var(--hl-1-fg); }
+  .hl-2 { background: var(--hl-2-bg); color: var(--hl-2-fg); }
+  .hl-3 { background: var(--hl-3-bg); color: var(--hl-3-fg); }
+
+  /* Bridge / Guard badges */
+  .badge-bridge-csh {
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .badge-bridge-bash {
+    background: rgba(251, 146, 60, 0.16);
+    color: #fdba74;
+    border: 1px solid rgba(251, 146, 60, 0.45);
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .guard-box {
+    margin: 6px 0;
+    border: 1px solid #ef4444;
+    background: rgba(127, 29, 29, 0.28);
+    border-radius: 6px;
+    padding: 8px 12px;
+    color: #fecaca;
+  }
+  .cheatsheet-box {
+    margin: 6px 0;
+    border: 1px solid #38bdf8;
+    background: rgba(15, 23, 42, 0.94);
+    border-radius: 8px;
+    padding: 10px 14px;
+  }
+  .cs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 18px;
+    margin-top: 6px;
+    font-size: 12.2px;
+  }
+  .cs-title {
+    color: #38bdf8;
+    font-weight: 700;
+    border-bottom: 1px solid rgba(56, 189, 248, 0.3);
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+  }
+  .cs-meta {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(148, 163, 184, 0.28);
+    font-size: 11.5px;
+    color: #94a3b8;
+  }
+
+  /* Prompt line */
+  .prompt-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: nowrap;
+    margin-top: 2px;
+  }
+  .prompt-prefix {
+    flex-shrink: 0;
+    user-select: none;
+    white-space: pre;
+  }
+  .input-stack {
+    position: relative;
+    flex: 1;
+    min-width: 120px;
+    display: inline-block;
+  }
+  .input-mirror {
+    white-space: pre;
+    min-height: 1.5em;
+    pointer-events: none;
+  }
+  .ghost-text {
+    color: #5c637a;
+    font-style: normal;
+  }
+  .cursor-block {
+    display: inline-block;
+    width: 8px;
+    height: 1.15em;
+    background: #e2e8f0;
+    vertical-align: text-bottom;
+    animation: blink 1.1s steps(1) infinite;
+    margin-left: 1px;
+  }
+  @keyframes blink { 0%, 49% { opacity: 0.95; } 50%, 100% { opacity: 0.15; } }
+  .hidden-input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+  }
+
+  /* Ctrl+R fuzzy overlay */
+  .ctrlr-overlay {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 42px;
+    background: #0f172a;
+    border: 1px solid #38bdf8;
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    z-index: 20;
+    display: none;
+  }
+  .ctrlr-overlay.open { display: block; }
+  .ctrlr-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #1e293b;
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+  }
+  .ctrlr-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #f8fafc;
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+  .ctrlr-item {
+    padding: 3px 6px;
+    border-radius: 4px;
+    color: #cbd5e1;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+  }
+  .ctrlr-item.selected {
+    background: #1d4ed8;
+    color: #ffffff;
+  }
+
+  /* Vim Fullscreen Alt-Screen view */
+  .vim-screen {
+    position: absolute;
+    inset: 38px 0 30px 0;
+    background: #12151e;
+    display: none;
+    flex-direction: column;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    z-index: 15;
+  }
+  .vim-screen.open { display: flex; }
+  .vim-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 10px;
+    background: #192030;
+    border-bottom: 1px solid #334155;
+    font-family: var(--font-ui);
+  }
+  .vim-tb-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+  .vim-tb-label {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-right: 4px;
+  }
+  .vim-main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .vim-buffer {
+    flex: 1;
+    padding: 10px 12px;
+    overflow: auto;
+    line-height: 1.55;
+    white-space: pre;
+  }
+  .vim-ln {
+    display: inline-block;
+    width: 30px;
+    color: #525d76;
+    text-align: right;
+    margin-right: 10px;
+    user-select: none;
+  }
+  .vim-cheatsheet {
+    width: 370px;
+    background: #0d111a;
+    border-left: 2px solid #38bdf8;
+    padding: 10px 12px;
+    font-size: 11.7px;
+    line-height: 1.52;
+    overflow-y: auto;
+    display: none;
+  }
+  .vim-cheatsheet.open { display: block; }
+  .vim-diff-sheet {
+    display: none;
+    background: #0d111a;
+    border-top: 2px solid #f59e0b;
+    padding: 7px 12px;
+    font-size: 11.7px;
+    line-height: 1.5;
+    font-family: var(--font-mono);
+  }
+  .vim-diff-sheet.open { display: block; }
+  .vim-diff-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px 14px;
+    margin-top: 4px;
+  }
+  .vim-diff-panes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    height: 100%;
+    white-space: pre;
+    font-family: var(--font-mono);
+  }
+  .vim-diff-col {
+    overflow: auto;
+    padding: 6px 10px;
+  }
+  .vim-diff-col + .vim-diff-col {
+    border-left: 2px solid #334155;
+  }
+  .vim-diff-hdr {
+    color: #94a3b8;
+    border-bottom: 1px solid #334155;
+    padding-bottom: 3px;
+    margin-bottom: 5px;
+    font-size: 11.5px;
+  }
+  .diff-add { background: rgba(34, 197, 94, 0.22); color: #bbf7d0; }
+  .diff-del { background: rgba(239, 68, 68, 0.22); color: #fecaca; }
+  .diff-chg { background: rgba(59, 130, 246, 0.24); color: #dbeafe; }
+  .diff-txt { background: rgba(250, 204, 21, 0.35); color: #fef08a; font-weight: 700; }
+  .vim-cs-sec {
+    margin-top: 7px;
+    color: #67e8f9;
+    font-weight: 700;
+  }
+  .vim-statusline {
+    height: 24px;
+    background: #1e293b;
+    color: #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 12px;
+    border-top: 1px solid #334155;
+  }
+  .vim-mode-pill {
+    font-weight: 800;
+    padding: 0 8px;
+    border-radius: 3px;
+    margin-right: 8px;
+  }
+  .vim-mode-normal { background: #38bdf8; color: #082f49; }
+  .vim-mode-insert { background: #4ade80; color: #052e16; }
+  .vim-cmdline {
+    height: 24px;
+    background: #0b0e14;
+    padding: 2px 10px;
+    font-size: 12.2px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: #e2e8f0;
+  }
+
+  /* DECSTBM Bottom 1-line fixed status bar (Row H) */
+  .decstbm-bar {
+    height: 30px;
+    background: var(--status-bg);
+    border-top: 1px solid var(--status-border);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #cbd5e1;
+    user-select: none;
+    z-index: 25;
+  }
+  .sb-left, .sb-mid, .sb-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ime-pill {
+    font-weight: 800;
+    padding: 1px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    cursor: pointer;
+    border: none;
+  }
+  .ime-en { background: #1e293b; color: #93c5fd; border: 1px solid #3b82f6; }
+  .ime-kr { background: #fde047; color: #111827; border: 1px solid #facc15; }
+  .ime-sys { background: #34d399; color: #052e16; border: 1px solid #10b981; }
+  .sb-toast {
+    font-size: 10.5px;
+    color: #6ee7b7;
+    background: rgba(6, 78, 59, 0.72);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    padding: 0 6px;
+    border-radius: 4px;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+  }
+  .sb-toast.show { opacity: 1; }
+  .sb-hl-list {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sb-key {
+    color: #94a3b8;
+    font-size: 11px;
+  }
+  .sb-key b {
+    color: #e2e8f0;
+    background: #1e293b;
+    padding: 0 4px;
+    border-radius: 3px;
+    border: 1px solid #334155;
+  }
+
+  /* Bottom interactive hint strip */
+  .foot-notes {
+    width: 100%;
+    max-width: 1160px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .note-card {
+    background: rgba(15, 23, 42, 0.74);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .note-card h4 {
+    font-size: 12px;
+    color: #f8fafc;
+    margin-bottom: 4px;
+  }
+  .note-card code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #7dd3fc;
+    background: rgba(15, 23, 42, 0.9);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+
+  @media (max-width: 960px) {
+    .foot-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .vim-cheatsheet { width: 250px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-head">
+    <div class="brand">
+      <span class="brand-badge">gosh</span>
+      <div>
+        <div class="brand-title">RHEL 8.10 격리형 Go PTY 래퍼 — 실사용 UI 프로토타입</div>
+        <div class="brand-sub">&lt;GOSH_HOME&gt; 상대 경로 자동 탐지 · 우리 서버(/opt/gosh) / 공용 NFS(source /path/.cshrc → gosh) · csh/tcsh 무수정</div>
+      </div>
+    </div>
+    <span class="path-chip">PATH="$PATH:&lt;GOSH_HOME&gt;/bin" (시스템 우선 → 폴백)</span>
+  </div>
+  <div class="scenario-bar">
+    <button class="sc-btn" onclick="runPreset('hl deploy.sh')">hl 강조</button>
+    <button class="sc-btn" onclick="runPreset('ls -la')">ls 출력</button>
+    <button class="sc-btn accent" onclick="runPreset('ipinfo -w hosts.txt')">ipinfo</button>
+    <button class="sc-btn accent" onclick="runPreset('ipinfo -mac -w hosts.txt')">ipinfo -mac</button>
+    <button class="sc-btn" onclick="runPreset('gossh -w hosts.txt \"uname -r\"')">gossh</button>
+    <button class="sc-btn" onclick="runPreset('goscp -w hosts.txt deploy.sh /opt/app/')">goscp</button>
+    <button class="sc-btn" onclick="runPreset('mn')">mn 점프</button>
+    <button class="sc-btn" onclick="runPreset('export APP_ENV=prod')">Bash→csh</button>
+    <button class="sc-btn" onclick="runPreset('echo $(date +%F) 2>&1')">Bash 위임</button>
+    <button class="sc-btn" onclick="runPreset('unzi backup.tar.zst -C /tmp/out')">unzi</button>
+    <button class="sc-btn" onclick="openCtrlR()">검색 <kbd>Ctrl+R</kbd></button>
+    <button class="sc-btn" onclick="runPreset('help')">치트시트 <kbd>F2</kbd></button>
+    <button class="sc-btn" onclick="openVim()">Vim <kbd>F1</kbd></button>
+    <button class="sc-btn accent" onclick="openVimDiff()">vimdiff 보호</button>
+    <button class="sc-btn danger" onclick="runPreset('rm -rf /')">위험 가드</button>
+    <button class="sc-btn" onclick="runPreset('./deploy.sh')">스크립트 실행</button>
+    <button class="sc-btn" onclick="runRedirectDemo()">리다이렉션 &gt;</button>
+    <button class="sc-btn accent" onclick="runNfsDemo()">공용 NFS 진입</button>
+    <button class="sc-btn accent" onclick="runResourceCheck()">커널/리소스 점검</button>
+    <button class="sc-btn" onclick="simulateSysIme()">SYS-IME</button>
+  </div>
+</div>
+
+<div class="gnome-window" id="gnomeWindow">
+  <!-- Titlebar -->
+  <div class="gnome-titlebar">
+    <div class="tb-left">
+      <button class="tb-icon-btn" title="New Tab">+</button>
+    </div>
+    <div class="tb-title">
+      <span>root@rhel810-prod:/opt/gosh</span>
+      <span class="tb-pill">gosh · csh/tcsh PTY</span>
+    </div>
+    <div class="tb-right">
+      <div class="win-dots">
+        <div class="win-dot min"></div>
+        <div class="win-dot max"></div>
+        <div class="win-dot close"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main terminal area (1 .. H-1) -->
+  <div class="term-viewport" id="termViewport" onclick="focusInput()">
+    <div id="termOutput"></div>
+    <div class="prompt-row" id="promptRow">
+      <span class="prompt-prefix" id="promptPrefix"></span>
+      <div class="input-stack">
+        <div class="input-mirror" id="inputMirror"></div>
+        <input class="hidden-input" id="hiddenInput" type="text" autocomplete="off" spellcheck="false" aria-label="terminal input">
+      </div>
+    </div>
+  </div>
+
+  <!-- Ctrl+R Fuzzy History Search Overlay -->
+  <div class="ctrlr-overlay" id="ctrlrOverlay">
+    <div class="ctrlr-input-row">
+      <span class="c-cyan bold">(reverse-i-search)</span>
+      <input class="ctrlr-input" id="ctrlrInput" placeholder="퍼지 검색어 입력 (<GOSH_HOME>/var/history)..." autocomplete="off">
+      <span class="dim" style="font-size:11px;">Enter 선택 · ESC 닫기</span>
+    </div>
+    <div id="ctrlrList"></div>
+  </div>
+
+  <!-- Vim Alt-Screen Overlay (VIMINIT isolated + Alignment + F1 Cheatsheet) -->
+  <div class="vim-screen" id="vimScreen">
+    <div class="vim-toolbar">
+      <div class="vim-tb-group">
+        <span class="vim-tb-label">정렬·필터 체험:</span>
+        <button class="sc-btn accent" onclick="vimAlign('v')"><code>\v</code> 세로 펴기</button>
+        <button class="sc-btn accent" onclick="vimAlign('h')"><code>\h</code> 가로 합치기</button>
+        <button class="sc-btn accent" onclick="vimAlign('t')"><code>\t</code> 표 열 맞춤</button>
+        <button class="sc-btn" onclick="vimFilterSort()"><code>:%!sort -u</code></button>
+        <button class="sc-btn" onclick="vimResetBuffer()">버퍼 초기화</button>
+      </div>
+      <div class="vim-tb-group">
+        <button class="sc-btn accent" id="vimDiffToggleBtn" onclick="toggleVimDiffMode()">vimdiff(&amp;diff) 전환</button>
+        <button class="sc-btn" onclick="toggleVimMode()">i/ESC 모드</button>
+        <button class="sc-btn" onclick="toggleVimSheet()">F1 치트시트</button>
+        <button class="sc-btn danger" onclick="closeVim()">:q 닫기</button>
+      </div>
+    </div>
+    <div class="vim-main">
+      <div class="vim-buffer" id="vimBuffer"></div>
+      <div class="vim-cheatsheet open" id="vimCheatsheet">
+        <div class="cs-title">Vim 커맨드 치트시트 (F1 토글)</div>
+        <div><span class="c-yellow">:w</span> 저장 &nbsp; <span class="c-yellow">:q</span> 종료 &nbsp; <span class="c-yellow">:wq</span> 저장후종료 &nbsp; <span class="c-yellow">:q!</span> 강제</div>
+
+        <div class="vim-cs-sec">[모드 / 한영]</div>
+        <div><span class="c-green">i / a / o</span> 입력 모드 &nbsp;·&nbsp; <span class="c-green">ESC</span> Normal + <span class="c-yellow">자동 EN</span></div>
+        <div><span class="c-green">Ctrl+Space / F9</span> 한영 전환</div>
+
+        <div class="vim-cs-sec">[자동 정렬 (공백/탭 구분)]</div>
+        <div><span class="c-yellow">[N]\v</span> · <span class="c-yellow">ggVG\v</span> · <span class="c-yellow">:%Vv</span> &nbsp;세로 펴기 (1줄 1항목)</div>
+        <div><span class="c-yellow">[N]\h</span> · <span class="c-yellow">ggVG\h</span> · <span class="c-yellow">:%Vh</span> &nbsp;가로 합치기 (공백 연결)</div>
+        <div><span class="c-yellow">[N]\t</span> · <span class="c-yellow">ggVG\t</span> · <span class="c-yellow">:%Vt</span> &nbsp;표 컬럼 맞춤 (column -t)</div>
+
+        <div class="vim-cs-sec">[외부 명령어 필터 (:%!명령어)]</div>
+        <div><span class="c-yellow">:%!sort -u</span> &nbsp;전체 정렬·중복 제거</div>
+        <div><span class="c-yellow">:%!column -t</span> &nbsp;공백 기준 표 정렬</div>
+        <div><span class="c-yellow">:%!grep 키워드</span> &nbsp;일치 줄만 남기기</div>
+        <div><span class="c-yellow">:.!ipinfo -mac -w %</span> &nbsp;현재 파일 MAC 조회 삽입</div>
+        <div><span class="c-yellow">:.!date</span> &nbsp;현재 시각 삽입</div>
+
+        <div class="vim-cs-sec">[열(블록) / 일괄 편집]</div>
+        <div><span class="c-yellow">Ctrl+V</span> 열 선택 → <span class="c-yellow">I문자ESC</span> / <span class="c-yellow">A문자ESC</span> / <span class="c-yellow">d</span></div>
+        <div><span class="c-yellow">:g/패턴/d</span> &nbsp;패턴 포함 줄 일괄 삭제</div>
+        <div><span class="c-yellow">:%s/구/신/gc</span> &nbsp;확인하며 전체 치환</div>
+        <div><span class="c-yellow">qa...q</span> 매크로 녹화 · <span class="c-yellow">@a</span> 실행</div>
+
+        <div style="margin-top:8px;" class="dim">격리 VIMINIT: source &lt;GOSH_HOME&gt;/etc/vimrc<br>/etc/vimrc · ~/.vimrc 무수정 · Vim 진입 시 hl 일시정지<br><code>&amp;diff</code> 감지 시 세로 스플릿 금지 · 하단 수평 패널 전환</div>
+      </div>
+    </div>
+    <div class="vim-diff-sheet" id="vimDiffSheet">
+      <div class="c-yellow bold">vimdiff (&amp;diff) 보호 모드 · F1 하단 수평 패널 (nodiff · noscrollbind · 세로 스플릿 금지 · Diff 색상 무간섭)</div>
+      <div class="vim-diff-grid">
+        <div><span class="c-yellow">]c / [c</span> &nbsp;다음 / 이전 차이점 이동</div>
+        <div><span class="c-yellow">do / dp</span> &nbsp;가져오기(diffget) / 보내기(diffput)</div>
+        <div><span class="c-yellow">:diffupdate</span> &nbsp;비교 색상 재계산</div>
+        <div><span class="c-yellow">zo / zc / zR / zM</span> &nbsp;동일 구간 펼치기 / 접기</div>
+        <div><span class="c-yellow">Ctrl+W w (h/l)</span> &nbsp;좌우 비교 창 전환</div>
+        <div><span class="c-yellow">:wqa / :qa!</span> &nbsp;전체 저장 종료 / 강제 종료</div>
+      </div>
+      <div class="dim" style="margin-top:3px;">※ <code>\v</code>·<code>\h</code>·<code>\t</code> (<code>:Vv</code>/<code>:Vh</code>/<code>:Vt</code>) 자동 정렬키는 비교 줄 보호를 위해 자동 차단됩니다.</div>
+    </div>
+    <div class="vim-statusline">
+      <div>
+        <span class="vim-mode-pill vim-mode-normal" id="vimModePill">NORMAL</span>
+        <span>hosts_inventory.txt</span>
+        <span class="dim">[utf-8] [unix] [text]</span>
+      </div>
+      <div>
+        <span>showcmd: <span class="c-yellow" id="vimShowCmd">:q</span></span>
+        &nbsp;|&nbsp;
+        <span id="vimStatMeta">5L · col 1</span>
+      </div>
+    </div>
+    <div class="vim-cmdline">
+      <span id="vimCmdLine">"/opt/my_shell/hosts_inventory.txt" (격리 VIMINIT 적용 · 키보드로 \v \h \t i q F1 체험)</span>
+      <span class="dim">F1: 치트시트 · ESC: 자동 EN 복귀</span>
+    </div>
+  </div>
+
+  <!-- DECSTBM Bottom 1-line fixed status bar (Row H) -->
+  <div class="decstbm-bar">
+    <div class="sb-left">
+      <button class="ime-pill ime-en" id="imePill" onclick="cycleIme()" title="클릭 또는 Ctrl+Space / F9">EN</button>
+      <span class="sb-toast" id="sbToast">UTF-8 한글 감지 → 무소음 전환</span>
+      <span class="sb-hl-list" id="sbHlList"></span>
+    </div>
+    <div class="sb-mid" id="sbMidHint">
+      <span class="sb-key"><b>→</b> 고스트수락</span>
+      <span class="sb-key"><b>Ctrl+R</b> 검색</span>
+      <span class="sb-key"><b>F2</b> 치트시트</span>
+      <span class="sb-key"><b>Ctrl+Space/F9</b> 한영</span>
+    </div>
+    <div class="sb-right">
+      <span class="c-cyan">gosh · &lt;GOSH_HOME&gt;</span>
+      <span class="dim" id="sbClock">22:50</span>
+    </div>
+  </div>
+</div>
+
+<div class="foot-notes">
+  <div class="note-card">
+    <h4>1. <code>gosh</code> 듀얼 배포 &amp; <code>$PATH</code> 폴백</h4>
+    우리 서버는 <code>/opt/gosh</code>, 공용 NFS 계정은 <code>source /path/.cshrc</code> 후 <code>gosh</code> 전환(<code>exit</code> 복귀). 시스템 도구 우선 탐색.
+  </div>
+  <div class="note-card">
+    <h4>2. <code>ipinfo</code> &amp; <code>myrepo</code> 번들</h4>
+    <code>ipinfo -mac -w hosts.txt</code>로 <code>/user/caedhcp/{3옥텟}</code> MAC 매핑. <code>gossh</code>·<code>goscp</code>·<code>mn</code>/<code>mnc</code>(로컬 <code>/tmp</code> cd 파일) 내장.
+  </div>
+  <div class="note-card">
+    <h4>3. Vim <code>\v</code>/<code>\h</code>/<code>\t</code> &amp; <code>F1</code></h4>
+    격리 <code>VIMINIT</code>으로 세로·가로·표 자동 정렬, <code>:%!명령어</code> 외부 필터, 확장 <code>F1</code> 치트시트, <code>ESC</code> 자동 영문 복귀.
+  </div>
+  <div class="note-card">
+    <h4>4. 커널·리소스 &amp; 무오염 안전</h4>
+    <code>GOMAXPROCS=2</code>·32KB 고정 버퍼·PTY/FD 누수 0·NFS <code>flock</code> 미사용. <code>&gt;</code> 리다이렉션 시 순수 stdout만 저장.
+  </div>
+</div>
+
+<script>
+const HL_CLASSES = ['hl-0', 'hl-1', 'hl-2', 'hl-3'];
+let hlList = ['deploy.sh', 'gossh'];
+let imeMode = 'EN'; // EN | KR | SYS
+let inVim = false;
+let vimInsert = false;
+let vimSheetOpen = true;
+let pendingGuardCmd = null;
+let inputVal = '';
+let historyIdx = -1;
+let ctrlRSelected = 0;
+let vimPendingBackslash = false;
+let vimDiffMode = false;
+let toastTimer = null;
+const virtualFiles = {};
+
+const INITIAL_VIM_LINES = [
+  'web01   10.10.10.11\t00:50:56:aa:10:11',
+  'db02 10.10.20.42   00:50:56:bb:20:42',
+  'web01   10.10.10.11\t00:50:56:aa:10:11',
+  'app03  10.10.10.15  [NO_DHCP]',
+  'node02  10.10.10.12  00:50:56:aa:10:12'
+];
+let vimLines = [...INITIAL_VIM_LINES];
+
+const HISTORY = [
+  'hl deploy.sh',
+  'hl gossh',
+  'ls -la',
+  'ipinfo -w hosts.txt',
+  'ipinfo -mac -w hosts.txt',
+  'gossh -w hosts.txt "uname -r"',
+  'goscp -w hosts.txt deploy.sh /opt/app/',
+  'mn',
+  'mnc',
+  'export APP_ENV=prod',
+  'echo $(date +%F) 2>&1',
+  'unzi backup.tar.zst -C /tmp/out',
+  './deploy.sh',
+  'vim hosts_inventory.txt',
+  'help'
+];
+
+const LS_ROWS = [
+  'drwxr-xr-x. 5 root root   118 Dec 19 22:10 .',
+  'drwxr-xr-x. 4 root root    84 Dec 19 21:30 ..',
+  '-rwxr-xr-x. 1 root root  4821 Dec 19 21:39 deploy.sh',
+  '-rw-r--r--. 1 root root  1240 Dec 19 22:08 hosts.txt',
+  '-rw-r--r--. 1 root root 24510 Dec 19 21:32 backup.tar.zst',
+  'drwxr-xr-x. 2 root root   140 Dec 19 22:10 bin/ (my_shell, unzi, ipinfo, hl, gossh, goscp, mn, mnc)'
+];
+
+function escHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function applyHighlight(raw) {
+  let html = escHtml(raw);
+  if (!hlList.length) return html;
+  hlList.forEach((word, idx) => {
+    const safe = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const cls = HL_CLASSES[idx % HL_CLASSES.length];
+    const re = new RegExp(safe, 'g');
+    html = html.replace(re, `<span class="hl-badge ${cls}">${escHtml(word)}</span>`);
+  });
+  return html;
+}
+
+function appendLine(html) {
+  const out = document.getElementById('termOutput');
+  const div = document.createElement('div');
+  div.className = 'line';
+  div.innerHTML = html;
+  out.appendChild(div);
+  scrollTerm();
+}
+
+function scrollTerm() {
+  const vp = document.getElementById('termViewport');
+  vp.scrollTop = vp.scrollHeight;
+}
+
+function showBadgeToast(msg) {
+  const el = document.getElementById('sbToast');
+  el.textContent = msg;
+  el.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function renderStatusBar() {
+  const pill = document.getElementById('imePill');
+  if (imeMode === 'EN') {
+    pill.textContent = 'EN';
+    pill.className = 'ime-pill ime-en';
+  } else if (imeMode === 'KR') {
+    pill.textContent = 'KR';
+    pill.className = 'ime-pill ime-kr';
+  } else {
+    pill.textContent = 'IME:SYS';
+    pill.className = 'ime-pill ime-sys';
+  }
+
+  const hlBox = document.getElementById('sbHlList');
+  if (!hlList.length) {
+    hlBox.innerHTML = '<span class="dim">hl: 없음</span>';
+  } else {
+    hlBox.innerHTML = '<span class="dim">hl:</span>' + hlList.map((w, i) => {
+      const cls = HL_CLASSES[i % HL_CLASSES.length];
+      return `<span class="hl-badge ${cls}">${escHtml(w)}</span>`;
+    }).join('');
+  }
+
+  const mid = document.getElementById('sbMidHint');
+  if (inVim) {
+    mid.innerHTML = `
+      <span class="sb-key"><b>\\v</b> 세로</span>
+      <span class="sb-key"><b>\\h</b> 가로</span>
+      <span class="sb-key"><b>\\t</b> 표맞춤</span>
+      <span class="sb-key"><b>F1</b> 치트시트</span>
+      <span class="sb-key"><b>ESC</b> 자동EN</span>
+    `;
+  } else {
+    mid.innerHTML = `
+      <span class="sb-key"><b>→</b> 고스트수락</span>
+      <span class="sb-key"><b>Ctrl+R</b> 검색</span>
+      <span class="sb-key"><b>F2</b> 치트시트</span>
+      <span class="sb-key"><b>Ctrl+Space/F9</b> 한영</span>
+    `;
+  }
+}
+
+function getGhostSuffix(val) {
+  if (!val || pendingGuardCmd) return '';
+  const match = HISTORY.find(h => h.startsWith(val) && h !== val);
+  return match ? match.slice(val.length) : '';
+}
+
+function renderPrompt() {
+  const prefix = document.getElementById('promptPrefix');
+  if (pendingGuardCmd) {
+    prefix.innerHTML = `<span class="c-red bold">[GUARD] 계속 실행하시겠습니까? (y/N): </span>`;
+  } else {
+    prefix.innerHTML = `<span class="c-green bold">root@rhel810</span><span class="dim">:</span><span class="c-cyan bold">/opt/my_shell</span><span class="c-yellow"># </span>`;
+  }
+  const mirror = document.getElementById('inputMirror');
+  const ghost = getGhostSuffix(inputVal);
+  const hlHint = (!inputVal && !pendingGuardCmd && hlList.length > 0)
+    ? '실제로 사용하는 툴/스크립트/호스트 텍스트는 색상으로 강조됨'
+    : '';
+  mirror.innerHTML = applyHighlight(inputVal) +
+    `<span class="cursor-block"></span>` +
+    (ghost
+      ? `<span class="ghost-text">${escHtml(ghost)}</span>`
+      : (hlHint ? `<span class="ghost-text">${escHtml(hlHint)}</span>` : ''));
+}
+
+function cycleIme() {
+  if (imeMode === 'SYS') {
+    imeMode = 'EN';
+    showBadgeToast('자체 오토마타 EN 복귀');
+  } else {
+    imeMode = imeMode === 'EN' ? 'KR' : 'EN';
+  }
+  renderStatusBar();
+  focusInput();
+}
+
+function simulateSysIme() {
+  // Silent runtime auto-passthrough: NO noisy multi-line spam in terminal output
+  imeMode = 'SYS';
+  renderStatusBar();
+  showBadgeToast('UTF-8 한글 감지 → 무소음 IME:SYS 전환 (터미널 출력 무오염)');
+}
+
+function renderHelp() {
+  appendLine(`
+<div class="cheatsheet-box">
+  <div class="cs-title">gosh 내장 툴 &amp; 단축키 치트시트 (F2 / help)</div>
+  <div class="cs-grid">
+    <div><span class="hl-badge hl-1">gossh</span> &nbsp;<code>-w hosts.txt "cmd"</code> 병렬 SSH</div>
+    <div><span class="hl-badge hl-0">hl</span> &nbsp;<code>hl 파일명</code> 전역 배경색 강조 (<code>-c</code> 해제)</div>
+    <div><span class="hl-badge hl-1">goscp</span> &nbsp;<code>-w hosts.txt src dst</code> 3-way SHA-256 SCP</div>
+    <div><span class="c-cyan bold">Ctrl+R</span> &nbsp;격리 히스토리 퍼지 검색</div>
+    <div><span class="hl-badge hl-1">mn / mnc</span> &nbsp;<code>toolhub</code> TUI·목록 디렉터리 점프</div>
+    <div><span class="c-cyan bold">→ / Tab</span> &nbsp;고스트 자동완성 / 경로 완성</div>
+    <div><span class="hl-badge hl-3">ipinfo</span> &nbsp;DNS 조회 (<code>-mac</code>: <code>/user/caedhcp/{3옥텟}</code>)</div>
+    <div><span class="c-cyan bold">:b / :c</span> &nbsp;강제 Bash / 강제 csh 실행</div>
+    <div><span class="hl-badge hl-3">unzi</span> &nbsp;확장자 자동 판별 압축 해제 (<code>-C</code> 지원)</div>
+    <div><span class="c-cyan bold">Ctrl+Space / F9</span> &nbsp;한영 전환 (Vim F1 치트시트)</div>
+  </div>
+  <div class="cs-meta">
+    • 배포 모드: 우리 서버 <code>/opt/gosh</code> 바로 실행 · 공용 NFS 계정 <code>source /path/.cshrc</code> 후 <code>gosh</code> (<code>exit</code> 복귀)<br>
+    • PATH 탐색 순서: <code>$PATH:&lt;GOSH_HOME&gt;/bin</code> (시스템 경로 우선, 미설치 도구만 폴백)<br>
+    • 위험 명령 가드: 프롬프트 직접 타이핑만 검사 — 스크립트(<code>./deploy.sh</code> 등) 및 <code>&gt;</code> 리다이렉션 무간섭
+  </div>
+</div>`);
+}
+
+function executeCommand(raw) {
+  const cmd = raw.trim();
+
+  if (pendingGuardCmd) {
+    appendLine(`<span class="c-red bold">[GUARD] 계속 실행하시겠습니까? (y/N): </span>${escHtml(cmd)}`);
+    if (cmd.toLowerCase() === 'y' || cmd.toLowerCase() === 'yes') {
+      appendLine(`<span class="c-yellow">[guard]</span> (시뮬레이션) 실제 환경에서는 <code>${escHtml(pendingGuardCmd)}</code> 실행`);
+    } else {
+      appendLine(`<span class="c-green">[guard]</span> 안전하게 취소되었습니다.`);
+    }
+    pendingGuardCmd = null;
+    renderPrompt();
+    return;
+  }
+
+  appendLine(`<span class="c-green bold">root@rhel810</span><span class="dim">:</span><span class="c-cyan bold">/opt/my_shell</span><span class="c-yellow"># </span>${applyHighlight(raw)}`);
+  if (!cmd) return;
+
+  if (!HISTORY.includes(cmd)) HISTORY.unshift(cmd);
+
+  // root danger guard (interactive prompt input ONLY)
+  if (/rm\s+-rf\s+\/(\s|$|\*)/.test(cmd) || /dd\s+.*of=\/dev\/sd/.test(cmd) || /mkfs\./.test(cmd)) {
+    pendingGuardCmd = cmd;
+    appendLine(`
+<div class="guard-box">
+  <div class="bold">⚠ root 위험 명령 안전 가드 감지! (대화형 프롬프트 직접 입력)</div>
+  <div>실행 요청: <span class="c-yellow">${escHtml(cmd)}</span></div>
+  <div class="dim">치명적 손상 위험으로 1회 재확인이 필요합니다. (취소: Enter 또는 n)</div>
+  <div class="dim">참고: <code>./deploy.sh</code> 등 스크립트 내부 명령은 하위 셸에서 바로 실행되어 차단하지 않습니다.</div>
+</div>`);
+    renderPrompt();
+    return;
+  }
+
+  // hl command
+  if (cmd === 'hl') {
+    if (!hlList.length) {
+      appendLine(`<span class="dim">등록된 강조 항목이 없습니다. 사용법: hl &lt;스크립트/파일명&gt;</span>`);
+    } else {
+      appendLine(`현재 강조 목록: ` + hlList.map((w, i) => `<span class="hl-badge ${HL_CLASSES[i % HL_CLASSES.length]}">${escHtml(w)}</span>`).join(' '));
+    }
+    renderStatusBar();
+    return;
+  }
+  if (cmd === 'hl -c') {
+    hlList = [];
+    appendLine(`<span class="c-cyan">[hl]</span> 모든 강조 항목을 해제했습니다.`);
+    renderStatusBar();
+    return;
+  }
+  if (cmd.startsWith('hl -d ')) {
+    const target = cmd.slice(6).trim();
+    hlList = hlList.filter(x => x !== target);
+    appendLine(`<span class="c-cyan">[hl]</span> "${escHtml(target)}" 강조 해제`);
+    renderStatusBar();
+    return;
+  }
+  if (cmd.startsWith('hl ')) {
+    const items = cmd.slice(3).trim().split(/\s+/);
+    items.forEach(item => {
+      if (item && !hlList.includes(item)) hlList.push(item);
+    });
+    appendLine(`<span class="c-cyan">[hl]</span> 세션 전역 배경색 강조 등록: ` + hlList.map((w, i) => `<span class="hl-badge ${HL_CLASSES[i % HL_CLASSES.length]}">${escHtml(w)}</span>`).join(' '));
+    renderStatusBar();
+    return;
+  }
+
+  // Handle simple stdout redirection (e.g., `./deploy.sh > result.txt`, `echo $(date +%F) > date.txt`)
+  const redirMatch = cmd.match(/^(.+?)\s*>\s*([A-Za-z0-9_.\-/]+)$/);
+  if (redirMatch && !cmd.startsWith('export ') && !cmd.startsWith('hl ')) {
+    const baseCmd = redirMatch[1].trim();
+    const outFile = redirMatch[2].trim();
+    const rawLines = getPureStdoutLines(baseCmd);
+    if (baseCmd.includes('$(') || baseCmd.includes('2>&1') || baseCmd.startsWith(':b ')) {
+      const real = baseCmd.startsWith(':b ') ? baseCmd.slice(3) : baseCmd;
+      // /dev/tty only — never written into the redirected file
+      appendLine(`<span class="badge-bridge-bash">[bridge:bash]</span> <span class="c-orange">/bin/bash -c '${escHtml(real)}'</span>`);
+    }
+    virtualFiles[outFile] = rawLines;
+    return;
+  }
+
+  if (cmd.startsWith('cat ')) {
+    const target = cmd.slice(4).trim();
+    if (virtualFiles[target]) {
+      virtualFiles[target].forEach(line => appendLine(applyHighlight(line)));
+      return;
+    }
+    appendLine(`cat: ${escHtml(target)}: No such file or directory`);
+    return;
+  }
+
+  if (cmd === 'help') {
+    renderHelp();
+    return;
+  }
+  if (cmd === 'ls -la' || cmd === 'ls') {
+    LS_ROWS.forEach(r => appendLine(applyHighlight(r)));
+    return;
+  }
+  if (cmd.startsWith('vimdiff') || cmd.startsWith('vim -d')) {
+    openVimDiff();
+    return;
+  }
+  if (cmd.startsWith('vim')) {
+    openVim();
+    return;
+  }
+  if (cmd.startsWith('ipinfo -mac')) {
+    getPureStdoutLines(cmd).forEach(line => {
+      if (line.includes('[NO_DHCP]')) {
+        appendLine(escHtml(line).replace('[NO_DHCP]', `<span class="c-yellow">[NO_DHCP]</span>`));
+      } else if (line.includes('[DNS_FAIL]')) {
+        appendLine(escHtml(line).replace('[DNS_FAIL]', `<span class="c-red">[DNS_FAIL]</span>`));
+      } else {
+        appendLine(applyHighlight(line));
+      }
+    });
+    return;
+  }
+  if (cmd.startsWith('ipinfo')) {
+    getPureStdoutLines(cmd).forEach(line => {
+      if (line.includes('[DNS_FAIL]')) {
+        appendLine(escHtml(line).replace('[DNS_FAIL]', `<span class="c-red">[DNS_FAIL]</span>`));
+      } else {
+        appendLine(applyHighlight(line));
+      }
+    });
+    return;
+  }
+  if (cmd.startsWith('gossh')) {
+    getPureStdoutLines(cmd).forEach(line => appendLine(applyHighlight(line)));
+    return;
+  }
+  if (cmd.startsWith('goscp')) {
+    appendLine(`<span class="c-cyan">[goscp]</span> 3-way SHA-256 무결성 검증 전송: ${applyHighlight('deploy.sh')} → <code>/opt/app/</code>`);
+    appendLine(`<span class="c-green">✔ node01</span> sha256:9f2a…d41c (match)`);
+    appendLine(`<span class="c-green">✔ node02</span> sha256:9f2a…d41c (match)`);
+    appendLine(`<span class="c-green">✔ node03</span> sha256:9f2a…d41c (match)`);
+    return;
+  }
+  if (cmd === 'mn' || cmd === 'mnc') {
+    appendLine(`<span class="c-cyan">[toolhub:${escHtml(cmd)}]</span> 임시 cd 파일 수신 (<code>/etc/profile.d</code> 무수정)`);
+    appendLine(`<span class="dim">→ my_shell이 하위 csh/tcsh에 전송:</span> <span class="c-yellow">cd "/opt/app/releases/2026-12"</span>`);
+    appendLine(`<span class="c-green">✔ 디렉터리 점프 완료</span>`);
+    return;
+  }
+  if (cmd === './deploy.sh' || cmd.startsWith('bash ') || cmd.startsWith('csh ')) {
+    getPureStdoutLines(cmd).forEach(line => appendLine(applyHighlight(line)));
+    return;
+  }
+  if (cmd.startsWith('export ')) {
+    const body = cmd.slice(7).trim();
+    const [k, ...rest] = body.split('=');
+    const v = rest.join('=');
+    appendLine(`<span class="badge-bridge-csh">[bridge:csh]</span> <span class="c-cyan">setenv ${escHtml(k)} "${escHtml(v)}"</span>`);
+    return;
+  }
+  if (cmd.includes('$(') || cmd.includes('2>&1') || cmd.startsWith(':b ')) {
+    const real = cmd.startsWith(':b ') ? cmd.slice(3) : cmd;
+    appendLine(`<span class="badge-bridge-bash">[bridge:bash]</span> <span class="c-orange">/bin/bash -c '${escHtml(real)}'</span>`);
+    getPureStdoutLines(cmd).forEach(line => appendLine(applyHighlight(line)));
+    return;
+  }
+  if (cmd.startsWith('unzi')) {
+    appendLine(`<span class="c-green">[unzi]</span> 형식 감지: <span class="c-yellow">.tar.zst</span> → 대상 폴더 자동 생성: <code>/tmp/out</code>`);
+    appendLine(`<span class="dim">실행: tar --zstd -xf backup.tar.zst -C /tmp/out</span>`);
+    appendLine(`<span class="c-green">✔ 압축 해제 완료 (14 files)</span>`);
+    return;
+  }
+  if (cmd === 'clear') {
+    document.getElementById('termOutput').innerHTML = '';
+    return;
+  }
+  getPureStdoutLines(cmd).forEach(line => appendLine(applyHighlight(line)));
+}
+
+function getPureStdoutLines(cmd) {
+  if (cmd.startsWith('ipinfo -mac')) {
+    return [
+      'node01 10.10.10.11 00:50:56:aa:10:11',
+      'node02 10.10.10.12 00:50:56:aa:10:12',
+      'node03 10.10.10.13 [NO_DHCP]',
+      'ghost99 - [DNS_FAIL]'
+    ];
+  }
+  if (cmd.startsWith('ipinfo')) {
+    return [
+      'node01 10.10.10.11',
+      'node02 10.10.10.12',
+      'node03 10.10.10.13',
+      'ghost99 - [DNS_FAIL]'
+    ];
+  }
+  if (cmd.startsWith('gossh')) {
+    return [
+      'node01: 4.18.0-553.el8_10.x86_64',
+      'node02: 4.18.0-553.el8_10.x86_64',
+      'node03: 4.18.0-553.el8_10.x86_64'
+    ];
+  }
+  if (cmd === './deploy.sh' || cmd.startsWith('bash ') || cmd.startsWith('csh ')) {
+    return [
+      'DEPLOY START node01',
+      'cleaning /tmp/old_build ... done',
+      'service myapp restarted',
+      'DEPLOY OK'
+    ];
+  }
+  if (cmd.includes('$(') || cmd.includes('2>&1') || cmd.startsWith(':b ')) {
+    return ['2026-12-19'];
+  }
+  return [cmd];
+}
+
+function runRedirectDemo() {
+  closeVim();
+  closeCtrlR();
+  executeCommand('./deploy.sh > result.txt');
+  executeCommand('cat result.txt');
+  inputVal = '';
+  renderPrompt();
+  showBadgeToast('result.txt에 순수 stdout만 저장됨 ([GUARD]/[bridge]/ANSI 미포함)');
+  focusInput();
+}
+
+function runNfsDemo() {
+  closeVim();
+  closeCtrlR();
+  appendLine(`<span class="c-blue bold">shared@nfs-login01</span><span class="dim">:</span><span class="c-cyan">~</span><span class="c-yellow">% </span>source /nfs/acct/gosh/.cshrc`);
+  appendLine(`<span class="dim"># 현재 csh 세션에만 alias gosh '/nfs/acct/gosh/bin/gosh' 등록 (공용 ~/.cshrc 무수정)</span>`);
+  appendLine(`<span class="c-blue bold">shared@nfs-login01</span><span class="dim">:</span><span class="c-cyan">~</span><span class="c-yellow">% </span>gosh`);
+  appendLine(`<span class="c-green">[gosh]</span> GOSH_HOME=/nfs/acct/gosh (os.Executable() 자동 탐지) · 임시 cd=/tmp/gosh_cd_1001_4821`);
+  appendLine(`<span class="dim"># 작업 완료 후 exit 입력 시 공용 서버의 기존 csh로 즉시 복귀</span>`);
+  inputVal = '';
+  renderPrompt();
+  showBadgeToast('공용 NFS 계정: source /path/.cshrc → gosh 전환');
+  focusInput();
+}
+
+function runResourceCheck() {
+  closeVim();
+  closeCtrlR();
+  appendLine(`<span class="c-green bold">root@rhel810</span><span class="dim">:</span><span class="c-cyan bold">/opt/gosh</span><span class="c-yellow"># </span>ps -o pid,pcpu,rss,nlwp,comm -p 4821 &amp;&amp; cat /proc/sys/kernel/pty/nr`);
+  appendLine(`<span class="c-cyan bold">[커널/리소스 검증 기준 시뮬레이션]</span>`);
+  appendLine(`• CPU (Idle, blocking read/epoll): <span class="c-green bold">0.0%</span> (busy-poll 0)`);
+  appendLine(`• Memory VmRSS (32KB 고정 버퍼): <span class="c-green bold">14.2 MB</span> (기준 &lt;= 25 MB, 500MB 로그 스트림 Δ &lt; 2 MB)`);
+  appendLine(`• Threads (<code>GOMAXPROCS=2</code>): <span class="c-green bold">NLWP 6</span> (기준 &lt;= 8, 다코어 <code>nproc</code> 제한 보호)`);
+  appendLine(`• PTY / FD (100회 진입·종료 후): <span class="c-green bold">leak 0</span> (<code>/proc/sys/kernel/pty/nr</code> 원복)`);
+  appendLine(`• Zombie / <code>dmesg</code>: <span class="c-green bold">defunct 0 · kernel/lockd 경고 0</span>`);
+  appendLine(`• NFS I/O: 키입력당 RPC <span class="c-green bold">0</span> · <code>flock</code> 미사용 (명령 완료 시 단발 <code>O_APPEND</code>)`);
+  inputVal = '';
+  renderPrompt();
+  showBadgeToast('커널 및 리소스 사용량 기준 충족 (시뮬레이션)');
+  focusInput();
+}
+
+function runPreset(cmd) {
+  closeVim();
+  closeCtrlR();
+  inputVal = cmd;
+  renderPrompt();
+  executeCommand(cmd);
+  inputVal = '';
+  renderPrompt();
+  focusInput();
+}
+
+function openCtrlR() {
+  closeVim();
+  const ov = document.getElementById('ctrlrOverlay');
+  ov.classList.add('open');
+  const inp = document.getElementById('ctrlrInput');
+  inp.value = '';
+  ctrlRSelected = 0;
+  renderCtrlRList('');
+  setTimeout(() => inp.focus(), 10);
+}
+function closeCtrlR() {
+  document.getElementById('ctrlrOverlay').classList.remove('open');
+}
+function renderCtrlRList(query) {
+  const q = query.toLowerCase();
+  const matches = HISTORY.filter(h => h.toLowerCase().includes(q)).slice(0, 7);
+  const box = document.getElementById('ctrlrList');
+  if (!matches.length) {
+    box.innerHTML = `<div class="dim" style="padding:4px 6px;">일치하는 기록 없음</div>`;
+    return;
+  }
+  if (ctrlRSelected >= matches.length) ctrlRSelected = 0;
+  box.innerHTML = matches.map((m, i) => `
+    <div class="ctrlr-item ${i === ctrlRSelected ? 'selected' : ''}" onclick="pickCtrlR(${JSON.stringify(m).replace(/"/g, '&quot;')})">
+      <span>${applyHighlight(m)}</span>
+      <span class="dim" style="font-size:11px;">history</span>
+    </div>
+  `).join('');
+}
+function pickCtrlR(cmd) {
+  inputVal = cmd;
+  closeCtrlR();
+  renderPrompt();
+  focusInput();
+}
+
+function openVim() {
+  closeCtrlR();
+  inVim = true;
+  vimDiffMode = false;
+  vimInsert = false;
+  vimPendingBackslash = false;
+  document.getElementById('vimScreen').classList.add('open');
+  syncVimSheetDisplay();
+  renderVimBuffer();
+  renderStatusBar();
+}
+function openVimDiff() {
+  closeCtrlR();
+  inVim = true;
+  vimDiffMode = true;
+  vimInsert = false;
+  vimSheetOpen = true;
+  vimPendingBackslash = false;
+  document.getElementById('vimScreen').classList.add('open');
+  syncVimSheetDisplay();
+  renderVimBuffer();
+  document.getElementById('vimShowCmd').textContent = '&diff=1';
+  document.getElementById('vimCmdLine').innerHTML = `<span class="c-yellow">[vimdiff]</span> &amp;diff 보호 활성: 세로 스플릿 금지 · Diff 색상 유지 · 정렬키(\\v/\\h/\\t) 차단`;
+  renderStatusBar();
+}
+function toggleVimDiffMode() {
+  if (vimDiffMode) {
+    openVim();
+    document.getElementById('vimCmdLine').innerHTML = `일반 Vim 모드 (&amp;diff=0): F1 우측 치트시트 · \\v/\\h/\\t 정렬 활성`;
+  } else {
+    openVimDiff();
+  }
+}
+function syncVimSheetDisplay() {
+  const sideSheet = document.getElementById('vimCheatsheet');
+  const diffSheet = document.getElementById('vimDiffSheet');
+  const btn = document.getElementById('vimDiffToggleBtn');
+  if (vimDiffMode) {
+    sideSheet.classList.remove('open');
+    diffSheet.classList.toggle('open', vimSheetOpen);
+    btn.textContent = '일반 Vim 전환';
+  } else {
+    diffSheet.classList.remove('open');
+    sideSheet.classList.toggle('open', vimSheetOpen);
+    btn.textContent = 'vimdiff(&diff) 전환';
+  }
+}
+function closeVim() {
+  inVim = false;
+  vimDiffMode = false;
+  vimPendingBackslash = false;
+  document.getElementById('vimScreen').classList.remove('open');
+  renderStatusBar();
+  focusInput();
+}
+function toggleVimSheet() {
+  vimSheetOpen = !vimSheetOpen;
+  syncVimSheetDisplay();
+}
+function toggleVimMode() {
+  vimInsert = !vimInsert;
+  const pill = document.getElementById('vimModePill');
+  if (vimInsert) {
+    pill.textContent = 'INSERT';
+    pill.className = 'vim-mode-pill vim-mode-insert';
+    document.getElementById('vimCmdLine').innerHTML = `-- INSERT -- <span class="dim">(Ctrl+Space/F9 한글 입력 가능)</span>`;
+    document.getElementById('vimShowCmd').textContent = '';
+  } else {
+    pill.textContent = 'NORMAL';
+    pill.className = 'vim-mode-pill vim-mode-normal';
+    if (imeMode === 'KR') imeMode = 'EN';
+    document.getElementById('vimCmdLine').innerHTML = `<span class="c-cyan">[ESC]</span> Normal 모드 복귀 + <span class="c-yellow">자동 영문(EN) 전환</span>`;
+    document.getElementById('vimShowCmd').textContent = ':q';
+  }
+  renderStatusBar();
+}
+
+function vimAlign(kind) {
+  if (vimDiffMode) {
+    document.getElementById('vimShowCmd').textContent = `\\${kind}`;
+    document.getElementById('vimCmdLine').innerHTML = `<span class="c-yellow">[gosh]</span> vimdiff(&amp;diff) 모드에서는 비교 줄 보호를 위해 자동 정렬(\\v/\\h/\\t)이 비활성화됩니다.`;
+    return;
+  }
+  if (vimInsert) toggleVimMode();
+  if (kind === 'v') {
+    const tokens = vimLines.flatMap(l => l.trim().split(/\s+/).filter(Boolean));
+    vimLines = tokens.length ? tokens : [''];
+    document.getElementById('vimShowCmd').textContent = '\\v';
+    document.getElementById('vimCmdLine').innerHTML = `<span class="c-cyan">[\\v / :%Vv]</span> 공백·탭 구분 항목을 세로로 폈습니다 (${vimLines.length}줄)`;
+  } else if (kind === 'h') {
+    const tokens = vimLines.flatMap(l => l.trim().split(/\s+/).filter(Boolean));
+    vimLines = [tokens.join(' ')];
+    document.getElementById('vimShowCmd').textContent = '\\h';
+    document.getElementById('vimCmdLine').innerHTML = `<span class="c-cyan">[\\h / :%Vh]</span> 선택된 줄의 항목을 한 줄로 합쳤습니다 (${tokens.length}개 항목)`;
+  } else if (kind === 't') {
+    const rows = vimLines.map(l => l.trim().split(/\s+/).filter(Boolean)).filter(r => r.length > 0);
+    const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+    const widths = Array(maxCols).fill(0);
+    rows.forEach(r => r.forEach((c, i) => { widths[i] = Math.max(widths[i], c.length); }));
+    vimLines = rows.map(r => r.map((c, i) => c.padEnd(widths[i], ' ')).join('  ').trimEnd());
+    document.getElementById('vimShowCmd').textContent = '\\t';
+    document.getElementById('vimCmdLine').innerHTML = `<span class="c-cyan">[\\t / :%Vt]</span> 공백·탭 기준 표 컬럼을 정렬했습니다 (${maxCols}열)`;
+  }
+  renderVimBuffer();
+}
+
+function vimFilterSort() {
+  if (vimInsert) toggleVimMode();
+  const unique = [...new Set(vimLines.map(l => l.trim()).filter(Boolean))].sort();
+  vimLines = unique;
+  document.getElementById('vimShowCmd').textContent = ':%!sort -u';
+  document.getElementById('vimCmdLine').innerHTML = `<span class="c-yellow">[:%!sort -u]</span> 외부 필터 실행 — 정렬 및 중복 제거 (${vimLines.length}줄)`;
+  renderVimBuffer();
+}
+
+function vimResetBuffer() {
+  vimLines = [...INITIAL_VIM_LINES];
+  document.getElementById('vimShowCmd').textContent = ':e!';
+  document.getElementById('vimCmdLine').innerHTML = `"/opt/my_shell/hosts_inventory.txt" 원본 버퍼 복원 (${vimLines.length}줄)`;
+  renderVimBuffer();
+}
+
+function renderVimBuffer() {
+  const box = document.getElementById('vimBuffer');
+  if (vimDiffMode) {
+    box.style.padding = '0';
+    box.innerHTML = `
+      <div class="vim-diff-panes">
+        <div class="vim-diff-col">
+          <div class="vim-diff-hdr">old.conf [diff,scrollbind]</div>
+          <div><span class="vim-ln">1</span>host web01 {</div>
+          <div class="diff-chg"><span class="vim-ln">2</span>  fixed-address 10.10.10.<span class="diff-txt">10</span>;</div>
+          <div><span class="vim-ln">3</span>  hardware ethernet 00:50:56:aa:10:11;</div>
+          <div class="diff-del"><span class="vim-ln">4</span>  option routers 10.10.10.254;</div>
+          <div><span class="vim-ln">5</span>}</div>
+        </div>
+        <div class="vim-diff-col">
+          <div class="vim-diff-hdr">new.conf [diff,scrollbind]</div>
+          <div><span class="vim-ln">1</span>host web01 {</div>
+          <div class="diff-chg"><span class="vim-ln">2</span>  fixed-address 10.10.10.<span class="diff-txt">11</span>;</div>
+          <div><span class="vim-ln">3</span>  hardware ethernet 00:50:56:aa:10:11;</div>
+          <div class="diff-add"><span class="vim-ln">4</span>  option routers 10.10.10.1;</div>
+          <div><span class="vim-ln">5</span>}</div>
+        </div>
+      </div>`;
+    document.getElementById('vimStatMeta').textContent = `diff · 2 windows · scrollbind`;
+    return;
+  }
+  box.style.padding = '10px 12px';
+  box.innerHTML = vimLines.map((l, i) =>
+    `<div><span class="vim-ln">${i + 1}</span>${escHtml(l)}</div>`
+  ).join('') + `<div class="c-blue">~</div>`.repeat(Math.max(4, 14 - vimLines.length));
+  document.getElementById('vimStatMeta').textContent = `${vimLines.length}L · col 1`;
+}
+
+function focusInput() {
+  if (!inVim && !document.getElementById('ctrlrOverlay').classList.contains('open')) {
+    document.getElementById('hiddenInput').focus();
+  }
+}
+
+document.getElementById('ctrlrInput').addEventListener('input', (e) => {
+  ctrlRSelected = 0;
+  renderCtrlRList(e.target.value);
+});
+document.getElementById('ctrlrInput').addEventListener('keydown', (e) => {
+  const q = e.target.value.toLowerCase();
+  const matches = HISTORY.filter(h => h.toLowerCase().includes(q)).slice(0, 7);
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeCtrlR();
+    focusInput();
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    ctrlRSelected = (ctrlRSelected + 1) % Math.max(matches.length, 1);
+    renderCtrlRList(q);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    ctrlRSelected = (ctrlRSelected - 1 + Math.max(matches.length, 1)) % Math.max(matches.length, 1);
+    renderCtrlRList(q);
+  } else if (e.key === 'Enter' && matches[ctrlRSelected]) {
+    e.preventDefault();
+    pickCtrlR(matches[ctrlRSelected]);
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'F2') {
+    e.preventDefault();
+    runPreset('help');
+    return;
+  }
+  if (e.key === 'F1' && inVim) {
+    e.preventDefault();
+    toggleVimSheet();
+    return;
+  }
+  if (e.key === 'F9' || (e.ctrlKey && e.code === 'Space')) {
+    e.preventDefault();
+    cycleIme();
+    return;
+  }
+  if (e.ctrlKey && e.key.toLowerCase() === 'r' && !inVim) {
+    e.preventDefault();
+    openCtrlR();
+    return;
+  }
+  if (inVim) {
+    if (e.key === 'Escape') {
+      vimPendingBackslash = false;
+      vimInsert = false;
+      if (imeMode === 'KR') imeMode = 'EN';
+      document.getElementById('vimModePill').textContent = 'NORMAL';
+      document.getElementById('vimModePill').className = 'vim-mode-pill vim-mode-normal';
+      document.getElementById('vimCmdLine').innerHTML = `<span class="c-cyan">[ESC]</span> Normal 모드 복귀 + <span class="c-yellow">자동 영문(EN) 전환</span>`;
+      document.getElementById('vimShowCmd').textContent = ':q';
+      renderStatusBar();
+    } else if (!vimInsert && e.key === '\\') {
+      vimPendingBackslash = true;
+      document.getElementById('vimShowCmd').textContent = '\\';
+    } else if (!vimInsert && vimPendingBackslash && (e.key === 'v' || e.key === 'h' || e.key === 't')) {
+      vimPendingBackslash = false;
+      vimAlign(e.key);
+    } else if (e.key === 'i' && !vimInsert) {
+      vimPendingBackslash = false;
+      toggleVimMode();
+    } else if (e.key === 'q' && !vimInsert) {
+      vimPendingBackslash = false;
+      closeVim();
+    } else {
+      vimPendingBackslash = false;
+    }
+    return;
+  }
+  if (document.getElementById('ctrlrOverlay').classList.contains('open')) return;
+
+  const inp = document.getElementById('hiddenInput');
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const val = inputVal;
+    inputVal = '';
+    inp.value = '';
+    historyIdx = -1;
+    executeCommand(val);
+    renderPrompt();
+  } else if (e.key === 'ArrowRight' || e.key === 'Tab') {
+    const ghost = getGhostSuffix(inputVal);
+    if (ghost) {
+      e.preventDefault();
+      inputVal += ghost;
+      inp.value = inputVal;
+      renderPrompt();
+    }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (historyIdx < HISTORY.length - 1) {
+      historyIdx++;
+      inputVal = HISTORY[historyIdx];
+      inp.value = inputVal;
+      renderPrompt();
+    }
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (historyIdx > 0) {
+      historyIdx--;
+      inputVal = HISTORY[historyIdx];
+    } else {
+      historyIdx = -1;
+      inputVal = '';
+    }
+    inp.value = inputVal;
+    renderPrompt();
+  }
+});
+
+document.getElementById('hiddenInput').addEventListener('input', (e) => {
+  inputVal = e.target.value;
+  renderPrompt();
+});
+
+// Boot welcome output
+appendLine(`<span class="c-cyan bold">╭──────────────────────────────────────────────────────────────────────────────╮</span>`);
+appendLine(`<span class="c-cyan bold">│</span>  <span class="bold">gosh v0.3</span> (RHEL 8.10 x86_64 · 격리 세션 · 하위 <code>csh/tcsh</code> 무수정)        <span class="c-cyan bold">│</span>`);
+appendLine(`<span class="c-cyan bold">│</span>  <code>csh</code>에서 <code>gosh</code> 입력으로 진입(<code>exit</code> 복귀) · 공용 NFS: <code>source /path/.cshrc</code> <span class="c-cyan bold">│</span>`);
+appendLine(`<span class="c-cyan bold">│</span>  도구: <span class="hl-badge hl-1">gossh</span> <span class="hl-badge hl-1">goscp</span> <span class="hl-badge hl-1">mn/mnc</span> <span class="hl-badge hl-3">ipinfo</span> <span class="hl-badge hl-3">unzi</span> <span class="hl-badge hl-0">hl</span>  ·  도움말: <b>F2</b> / <code>help</code>         <span class="c-cyan bold">│</span>`);
+appendLine(`<span class="c-cyan bold">╰──────────────────────────────────────────────────────────────────────────────╯</span>`);
+appendLine(`<span class="dim">[ime]</span> 사전 점검: GTK_IM_MODULE=ibus → 예비키 <b>F9</b> 활성 (완성형 UTF-8 유입 시 무소음 <code>IME:SYS</code> 전환)`);
+appendLine(`<span class="dim">[hl]</span> 데모 강조 적용됨: <span class="hl-badge hl-0">deploy.sh</span> <span class="hl-badge hl-1">gossh</span>  <span class="dim">(위 버튼으로 시나리오 체험 또는 직접 입력)</span>`);
+appendLine(``);
+LS_ROWS.forEach(r => appendLine(applyHighlight(r)));
+appendLine(``);
+
+renderStatusBar();
+renderPrompt();
+focusInput();
+</script>
+</body>
+</html>
