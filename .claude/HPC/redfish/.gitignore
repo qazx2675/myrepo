@@ -19,3 +19,8 @@ ignore_attrs.txt
 # test.sh (mock 데모) 산출물
 /.testbin/
 /.testenv/
+
+# go build ./... 를 cmd/ 폴더에서 돌리면 생기는 바이너리 (bin/ 이 아닌 곳)
+/cmd/biostool/biostool
+/cmd/mockbmc/mockbmc
+/cmd/mockucsm/mockucsm
