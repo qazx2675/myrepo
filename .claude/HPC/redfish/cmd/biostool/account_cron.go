@@ -10,7 +10,8 @@ package main
 //   - 동시 수: 첫 1분은 MinJ, 그 뒤 매 1분 "남은 예정 × 실측 호스트당 초 ÷ 목표 종료까지 초" 를 [MinJ, MaxJ] 로 자름.
 //     호스트당 초는 처리량으로 잼 (구간 초 × 동시 수 ÷ 구간 완료 수).
 //   - 인증 차단(auth_fail_stop): 처음 N대를 한 대씩 확인해 모두 AUTH_FAIL 이면 멈춤 (공통 비밀번호 오류로 7만 대 잠금 방지).
-//     이때 AUTH_FAIL 결과는 기록하지 않습니다 (비밀번호를 고친 뒤 다음 실행에서 다시 확인).
+//     먼저 이전에 정상이던 호스트(카나리)로 확인해 그 호스트가 되면 차단하지 않습니다. 카나리 없이 웜업이 차단되면
+//     걸린 호스트는 로그인실패로 기록해 다음 실행이 같은 호스트에서 다시 멈추지 않게 합니다.
 //   - 상태는 100대마다·종료 시(SIGINT/SIGTERM 포함) 임시파일+rename 으로 저장합니다.
 //   - 결과: mgmt_account.log (실행 요약·부하·정상 외 호스트 줄, 이어 쓰기), mgmt_account_todo.txt (조치 필요, 매번 재작성).
 
@@ -177,6 +178,9 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 		if len(g) > 1 && g[1] != nil && g[1].Status == acctNeedCreate && g[1].Detail != "" {
 			// 같은 세션에서 계정 목록을 읽지 못함 → user1 이 없는지 비밀번호가 다른지 모름
 			return acctResUnknown, u1 + " 로그인 거부, 2순위로만 접속 — 계정 목록을 읽지 못해 user1 유무 모름"
+		}
+		if h.Detail == acctListPartial {
+			return acctResUnknown, u1 + " 로그인 거부, 2순위로만 접속 — 계정 목록 일부를 읽지 못해 user1 유무 모름"
 		}
 		return acctResNoU1, u1 + " 없음 — 2순위(rf.conf)로만 접속"
 	case acctPrimaryOK:
@@ -595,7 +599,9 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 					h = w.t.Input
 				}
 				sum.TripHosts = append(sum.TripHosts, h)
-				continue // 공통 비밀번호 오류일 수 있어 기록하지 않음 (다음 실행에서 다시 확인)
+				// 기록한다(로그인실패, 오늘 날짜): 기록하지 않으면 다음 밤에도 같은 호스트가 맨 앞에 와서 다시 차단되고,
+				// 이전 정상 호스트(카나리)도 생기지 않아 첫 실행부터 매일 0대 처리로 멈춘다 (목록 맨 앞이 계정 없는 새 서버일 때).
+				// 공통 비밀번호가 정말 틀렸어도 밤마다 새 호스트 N대에 1회씩만 시도하므로 잠금 위험은 없다.
 			}
 			x.record(w.t, w.g)
 		}
@@ -742,7 +748,7 @@ func cronLogBlock(s cronSummary, lines []string, errs []string) string {
 		} else {
 			fmt.Fprintf(&b, "    중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패(auth_fail_stop) — bios.conf user / pass.enc 확인, 미완료 %d대\n", s.Unfinished)
 			if len(s.TripHosts) > 0 {
-				fmt.Fprintf(&b, "    차단에 걸린 호스트: %s (새로 추가한 호스트라면 계정·rf.conf 를 확인하십시오)\n", sanitizeDetail(strings.Join(s.TripHosts, ", ")))
+				fmt.Fprintf(&b, "    차단에 걸린 호스트: %s — 로그인실패로 기록, 다음 실행은 그다음 호스트로 확인 (새 서버라면 bash bios.sh fix, 공통 비밀번호가 틀렸다면 고친 뒤 bash bios.sh fix)\n", sanitizeDetail(strings.Join(s.TripHosts, ", ")))
 			}
 		}
 	}

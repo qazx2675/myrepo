@@ -97,7 +97,7 @@ func TestCronAuthStopLogsTripHosts(t *testing.T) {
 	clk := newCronClock(cronAt(19, 0, 0, 1))
 	_, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: authFailGroup, cancel: make(chan struct{})})
 	must(t, err)
-	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "차단에 걸린 호스트: node00000, node00001, node00002") {
+	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "차단에 걸린 호스트: node00000, node00001, node00002 — 로그인실패로 기록") {
 		t.Errorf("log:\n%s", log)
 	}
 }
@@ -243,5 +243,58 @@ func TestCronNoFallbackWarnAndCronLineEnv(t *testing.T) {
 	}
 	if got := cronLineText("/opt/tool", defaultRFConf); strings.Contains(got, "RF_TOOL_CONF") {
 		t.Errorf("기본 경로인데 env 를 넣음: %q", got)
+	}
+}
+
+// 첫 실행에 목록 맨 앞 N대가 계정 없는 새 서버면 첫날은 차단되지만, 다음 실행은 그다음 호스트로 넘어가 정상 진행한다
+// (예전: 기록하지 않아 매일 같은 호스트에서 0대 처리로 멈춤).
+func TestCronFirstRunNewHostsFrontRecovers(t *testing.T) {
+	dir := t.TempDir()
+	ts := cronTargets(10)
+	probe := func(tg Target) []*acctHost {
+		for _, b := range ts[:3] {
+			if b.Input == tg.Input {
+				return authFailGroup(tg)
+			}
+		}
+		return cronGroup(tg, acctResOK)
+	}
+	rc := cronRC(ts)
+	rc.Conf.AuthFailStop = 3
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	sum, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	if sum.Stop != cronStopAuth || sum.Done != 3 {
+		t.Fatalf("1일차 stop %q done %d", sum.Stop, sum.Done)
+	}
+	clk2 := newCronClock(cronAt(20, 0, 0, 1))
+	sum, err = runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk2.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	if sum.Stop != "" || sum.Due != 7 || sum.Done != 7 {
+		t.Fatalf("2일차 stop %q due %d done %d", sum.Stop, sum.Due, sum.Done)
+	}
+	todo := readFileT(t, filepath.Join(dir, acctTodoName))
+	for _, b := range ts[:3] {
+		if !strings.Contains(todo, b.Input) {
+			t.Errorf("새 서버 %s 가 todo 에 없음:\n%s", b.Input, todo)
+		}
+	}
+}
+
+// 계정 멤버 일부를 읽지 못했으면(멤버 GET 실패) 그 계정이 "없다" 고 단정하지 않는다 → 확인불가 (fix 가 409 로 실패하는 생성 시도 방지).
+func TestClassifyPartialAccountList(t *testing.T) {
+	tg := Target{Input: "h", Hostname: "h", IP: "1.2.3.4"}
+	g := cronGroup(tg, acctResNoU2)
+	g[1].Detail = acctListPartial
+	if s, _ := classifyVerifyDetail(g); s != acctResUnknown {
+		t.Errorf("user2 partial: %s", s)
+	}
+	g = cronGroup(tg, acctResNoU1)
+	g[0].Detail = acctListPartial
+	if s, d := classifyVerifyDetail(g); s != acctResUnknown || !strings.Contains(d, "user1") {
+		t.Errorf("user1 partial: %s %q", s, d)
+	}
+	if cs, _, _, _ := classifyFix(g); cs != fixCaseUnknown {
+		t.Errorf("user1 partial fix case %d", cs)
 	}
 }

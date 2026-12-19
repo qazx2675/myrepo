@@ -599,13 +599,19 @@ func TestCronAuthStopTrips(t *testing.T) {
 	clk := newCronClock(cronAt(19, 0, 0, 1))
 	sum, err := runAccountCron(rc, nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
 	must(t, err)
-	if n != 3 || sum.Stop != cronStopAuth || sum.Done != 0 || sum.Unfinished != 20 {
+	if n != 3 || sum.Stop != cronStopAuth || sum.Done != 3 || sum.Unfinished != 17 {
 		t.Fatalf("probe %d stop %q done %d unfinished %d", n, sum.Stop, sum.Done, sum.Unfinished)
 	}
 	st, err := loadAcctState(acctStatePath(dir))
 	must(t, err)
-	if len(st) != 0 {
-		t.Errorf("차단 시 상태 기록 %d행", len(st))
+	// 차단에 걸린 3대는 로그인실패로 기록하고(다음 실행은 그다음 호스트로) 나머지는 건드리지 않는다
+	if len(st) != 3 {
+		t.Errorf("차단 시 상태 기록 %d행 (기대 3)", len(st))
+	}
+	for k, v := range st {
+		if v.Result != acctResLogin || v.Checked != "2026-12-19" {
+			t.Errorf("%s: %+v", k, v)
+		}
 	}
 	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패") {
 		t.Errorf("log:\n%s", log)

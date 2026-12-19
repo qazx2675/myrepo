@@ -480,10 +480,16 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	}
 	if len(hs) > 1 {
 		members, lerr := listAccounts(c, accountsCollection(c))
+		partial := false // 멤버 일부를 읽지 못함 (멤버 GET 실패) — 이름이 안 보여도 "없다" 고 단정하지 않는다
+		for _, m := range members {
+			partial = partial || m.Unknown
+		}
 		if lerr == nil && li.Source != credPrimary {
 			if m := findAccount(members, h.User); m != nil {
 				h.u1Listed = true
 				h.disabled = m.Disabled
+			} else if partial {
+				h.Detail = acctListPartial
 			}
 		}
 		for _, x := range hs[1:] {
@@ -498,6 +504,8 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 				if user2RoleDiffers(findAccountExact(members, x.User), x.acctRole()) {
 					x.Status = acctNeedRoleUpdate
 				}
+			case partial:
+				x.Status, x.Detail = acctNeedCreate, acctListPartial
 			default:
 				x.Status = acctNeedCreate
 			}
@@ -505,6 +513,9 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	}
 	return hs
 }
+
+// acctListPartial 은 계정 목록은 읽었지만 멤버 일부를 읽지 못해 그 계정이 있는지 모를 때의 사유입니다 (cron·fix 는 확인불가로 봄).
+const acctListPartial = "계정 목록 일부를 읽지 못함 — 계정 유무 모름, 생성 단계에서 다시 확인"
 
 // user2RoleDiffers 는 이미 있는 user2 멤버 m(이름이 정확히 같은 것, 없으면 nil)의 권한이 want 와 달라 바꿀 대상인지 봅니다.
 // 현재 RoleId 가 허용 범위(acctRoleIDs) 밖이거나 모르면 바꾸지 않습니다 (되돌릴 값도 허용 범위여야 하므로).
