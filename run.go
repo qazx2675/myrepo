@@ -25,6 +25,7 @@ type runDeps struct {
 	std      string                                             // -std 정상값 파일(runEntry 가 검사 뒤 절대경로로 바꿔 둔다). 빈 값 = 지정 안 함
 	show     func(dir string)                                   // 화면(TUI 또는 글) 보이기
 	tty      bool                                               // 대화형 터미널인지(안내 문구를 낼지)
+	sleep    func(time.Duration)                                // 기존 작업이 멈추기를 기다리는 1초 쉼(nil = time.Sleep). 시험용 주입
 	fresh    bool                                               // -new: 이전 상태 폴더가 있으면 보관(이름 바꿈)하고 처음부터
 	auto     bool                                               // -auto: 새 작업을 질문 없는 자동 진행으로 만든다(이미 있는 작업에는 쓰지 않음)
 	out, err io.Writer                                          // 안내(표준 출력, 표준 오류)
@@ -105,7 +106,7 @@ func runEntry(hostArg, confFlag, errFlag, userFlag string, d runDeps) int {
 	st, err := loadState(dir)
 	switch {
 	case err == nil:
-		return runExisting(dir, hostArg, st, userFlag, d)
+		return runExisting(dir, hostArg, confFlag, errFlag, st, userFlag, d)
 	case os.IsNotExist(err):
 		return runNew(dir, hostArg, confFlag, errFlag, userFlag, d)
 	}
@@ -219,7 +220,7 @@ func runNew(dir, hostArg, confFlag, errFlag, userFlag string, d runDeps) int {
 	return 0
 }
 
-func runExisting(dir, hostArg string, st *runState, userFlag string, d runDeps) int {
+func runExisting(dir, hostArg, confFlag, errFlag string, st *runState, userFlag string, d runDeps) int {
 	if d.auto && st.Auto == nil {
 		fmt.Fprintf(d.err, "알림: 이미 있는 작업은 -auto 없이 시작돼 -auto 를 무시합니다. 자동 진행으로 처음부터 하려면: new_setup -run -new -auto %s\n", hostArg)
 	}
@@ -233,6 +234,10 @@ func runExisting(dir, hostArg string, st *runState, userFlag string, d runDeps) 
 	}
 	switch {
 	case d.alive(dir):
+		// 이미 실행 중인 같은 작업: 터미널이면 기존 작업을 끄고 처음부터 다시 할지 묻는다(N·tty 아님 = 아래 다시 붙기)
+		if d.tty && d.confirm != nil && d.confirm(dupRunPrompt) {
+			return restartRun(dir, hostArg, confFlag, errFlag, st, userFlag, d)
+		}
 		if userFlag != "" && userFlag != st.User {
 			fmt.Fprintf(d.err, "알림: 이미 진행 중인 작업이라 -user 는 무시합니다(사용자: %s)\n", st.User)
 		}
@@ -265,6 +270,65 @@ func runExisting(dir, hostArg string, st *runState, userFlag string, d runDeps) 
 	d.show(dir)
 	afterShow(dir, hostArg, d)
 	return 0
+}
+
+// dupRunPrompt 는 워커가 이미 살아 있는 작업을 다시 -run 했을 때의 질문.
+const dupRunPrompt = "이 호스트파일의 -run 작업이 이미 실행 중입니다.\n" +
+	"  y: 기존 작업을 S(중지)로 중단하고 처음부터 다시 실행(이전 상태는 .old-<시각> 으로 보관)\n" +
+	"  N: 기존 작업에 이어서 붙기\n" +
+	"기존 작업을 끄고 다시 실행할까요? (y/N) "
+
+// stopWaitSecs 는 중지 요청 뒤 기존 워커가 끝나기를 기다리는 최대 초.
+const stopWaitSecs = 120
+
+// restartRun 은 y 를 고른 경우: 기존 워커에 중지(stop.req)를 요청하고 끝나기를 기다린 뒤 이전 상태를 보관하고 새 작업을 만든다.
+// -auto 는 기존 작업이 -auto 였거나 이번에 -auto 를 줬으면 유지하고, -std 는 이번에 안 줬으면 기존 작업 것을 이어받으며,
+// 사용자는 기존 작업의 사용자를 그대로 쓴다(메뉴를 다시 띄우지 않는다). 시간 안에 안 멈추면 상태를 건드리지 않고 종료코드 2.
+func restartRun(dir, hostArg, confFlag, errFlag string, st *runState, userFlag string, d runDeps) int {
+	if err := writeStopReq(dir); err != nil {
+		fmt.Fprintf(d.err, "오류: 기존 작업에 중지를 요청하지 못했습니다: %v\n", err)
+		return 2
+	}
+	fmt.Fprintln(d.err, "알림: 기존 작업에 중지(S)를 요청했습니다. 워커가 멈추기를 기다립니다(최대 120초).")
+	if !waitWorkerGone(dir, d) {
+		fmt.Fprintf(d.err, "오류: 기존 작업이 %d초 안에 멈추지 않았습니다. 화면에 붙어(N) 상태를 확인하세요: new_setup -run %s\n", stopWaitSecs, hostArg)
+		return 2
+	}
+	if code := archiveOldState(dir, d); code != 0 {
+		return code
+	}
+	if userFlag != "" && userFlag != st.User {
+		fmt.Fprintf(d.err, "알림: 기존 작업의 사용자(%s)를 이어받아 -user 는 무시합니다\n", st.User)
+	}
+	user := st.User
+	d.pickUser = func(config, string) (string, error) { return user, nil }
+	d.auto = d.auto || st.Auto != nil
+	if d.std == "" && st.StdFile != "" {
+		if abs, err := checkStdFile(st.StdFile); err != nil {
+			fmt.Fprintf(d.err, "경고: 기존 작업의 정상값 파일(-std)을 쓸 수 없어 이어받지 않습니다: %v\n", err)
+		} else {
+			d.std = abs
+		}
+	}
+	return runNew(dir, hostArg, confFlag, errFlag, "", d)
+}
+
+// waitWorkerGone 은 워커가 끝날 때까지 1초 간격으로 확인한다(최대 stopWaitSecs 초, 10초마다 안내). 끝났으면 true.
+func waitWorkerGone(dir string, d runDeps) bool {
+	sleep := d.sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	for i := 1; i <= stopWaitSecs; i++ {
+		if !d.alive(dir) {
+			return true
+		}
+		sleep(time.Second)
+		if i%10 == 0 && i < stopWaitSecs {
+			fmt.Fprintf(d.err, "기존 작업이 멈추기를 기다리는 중… (%d초)\n", i)
+		}
+	}
+	return !d.alive(dir)
 }
 
 // afterShow 는 화면을 나온 뒤 안내(다시 붙는 법·결과 파일)를 낸다. tty 가 아니면 생략한다.

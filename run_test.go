@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runHarness 는 임시 작업 경로(cwd)에서 가짜 의존성으로 runEntry 를 돌린다.
@@ -148,7 +149,7 @@ func TestRunCaseAttach(t *testing.T) {
 	if code := runEntry("hosts.txt", "", "", "other", h.deps()); code != 0 {
 		t.Fatal(code)
 	}
-	if h.started != 0 || h.picked != 0 || h.asked != 0 || h.shown != 1 {
+	if h.started != 0 || h.picked != 0 || h.asked != 1 || h.shown != 1 { // tty 이므로 중복 실행 질문 1번(N)
 		t.Errorf("started=%d picked=%d asked=%d shown=%d", h.started, h.picked, h.asked, h.shown)
 	}
 	if !strings.Contains(h.errBuf.String(), "-user 는 무시") || !strings.Contains(h.errBuf.String(), "olduser") {
@@ -493,5 +494,168 @@ func TestStdReqRoundTrip(t *testing.T) {
 	}
 	if _, ok := takeStdReq(dir); ok {
 		t.Error("지워지지 않음")
+	}
+}
+
+// 중복 실행 Y/N(워커가 살아 있는 작업을 다시 -run). 시험에서 sleep 이 호출될 때마다 센다.
+func (h *runHarness) dupDeps(sleeps *int, dieAfter int) runDeps {
+	d := h.deps()
+	d.sleep = func(time.Duration) {
+		*sleeps++
+		if dieAfter > 0 && *sleeps >= dieAfter {
+			h.alive = false
+		}
+	}
+	return d
+}
+
+// 이 호스트파일의 .old-* 보관 폴더(없으면 "")
+func oldStateDir(t *testing.T) string {
+	t.Helper()
+	m, err := filepath.Glob("hosts.txt_run.old-*")
+	if err != nil || len(m) == 0 {
+		return ""
+	}
+	return m[0]
+}
+
+// y: stop.req → 워커 종료 대기 → .old 보관 → 새 상태 → 워커 기동 → 화면. 사용자는 다시 묻지 않고 기존 것을 쓴다.
+func TestRunDupYes(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "other", h.dupDeps(&sleeps, 3)); code != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if sleeps != 3 || h.asked != 1 || h.started != 1 || h.shown != 1 || h.picked != 0 {
+		t.Errorf("sleeps=%d asked=%d started=%d shown=%d picked=%d", sleeps, h.asked, h.started, h.shown, h.picked)
+	}
+	old := oldStateDir(t)
+	if old == "" {
+		t.Fatal(".old 보관 폴더가 없음")
+	}
+	if _, err := os.Stat(filepath.Join(old, stopReqFile)); err != nil {
+		t.Errorf("stop.req 가 보관본에 없음(중지 요청을 쓰지 않음): %v", err)
+	}
+	st, err := loadState(dir)
+	if err != nil || st.User != "olduser" || st.Stage != stageJudge || st.Auto != nil {
+		t.Errorf("새 상태: %v %+v", err, st)
+	}
+	if stopRequested(dir) {
+		t.Error("새 상태 폴더에 stop.req 가 남음")
+	}
+	if !strings.Contains(h.errBuf.String(), "-user 는 무시") {
+		t.Errorf("-user 무시 알림이 없음: %s", h.errBuf.String())
+	}
+}
+
+// N: 기존 동작(재판정 요청 후 화면에 붙기). 중지 요청·보관 없음.
+func TestRunDupNo(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive = true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "", h.dupDeps(&sleeps, 0)); code != 0 {
+		t.Fatal(code)
+	}
+	if h.asked != 1 || h.started != 0 || h.shown != 1 || sleeps != 0 || !rejudgeRequested(dir) || stopRequested(dir) || oldStateDir(t) != "" {
+		t.Errorf("asked=%d started=%d shown=%d sleeps=%d rejudge=%v stop=%v old=%q", h.asked, h.started, h.shown, sleeps, rejudgeRequested(dir), stopRequested(dir), oldStateDir(t))
+	}
+}
+
+// tty 가 아니면 묻지 않고 기존 동작
+func TestRunDupNonTTYNoAsk(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	d := h.deps()
+	d.tty = false
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 {
+		t.Fatal(code)
+	}
+	if h.asked != 0 || h.started != 0 || h.shown != 1 || !rejudgeRequested(dir) || oldStateDir(t) != "" {
+		t.Errorf("asked=%d started=%d shown=%d", h.asked, h.started, h.shown)
+	}
+}
+
+// 120초 안에 안 멈추면 코드 2, 상태 폴더는 그대로(.old 없음), 새 작업 없음
+func TestRunDupTimeout(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "", h.dupDeps(&sleeps, 0)); code != 2 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if sleeps != stopWaitSecs || h.started != 0 || h.shown != 0 || oldStateDir(t) != "" {
+		t.Errorf("sleeps=%d started=%d shown=%d old=%q", sleeps, h.started, h.shown, oldStateDir(t))
+	}
+	if st, err := loadState(dir); err != nil || st.User != "olduser" || st.Stage != stageLoad {
+		t.Errorf("상태가 바뀜: %v %+v", err, st)
+	}
+	e := h.errBuf.String()
+	if !strings.Contains(e, "120초 안에 멈추지 않았습니다") || !strings.Contains(e, "기다리는 중") {
+		t.Errorf("안내: %s", e)
+	}
+}
+
+// -auto 는 기존 작업이 -auto 였으면 유지하고, -std 는 안 주면 기존 것을 이어받는다
+func TestRunDupInheritsAutoStd(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	st, err := loadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Auto, st.StdFile = &autoState{}, good
+	if err := saveState(dir, st); err != nil {
+		t.Fatal(err)
+	}
+	h.alive, h.yes = true, true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "", h.dupDeps(&sleeps, 1)); code != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	ns, err := loadState(dir)
+	if err != nil || ns.Auto == nil || ns.StdFile != good || len(h.prompts) != 0 || h.started != 1 {
+		t.Errorf("이어받기: %v %+v prompts=%v started=%d", err, ns, h.prompts, h.started)
+	}
+}
+
+// 이번에 -auto/-std 를 줬으면 그것을 쓴다(기존 작업이 -auto 가 아니어도 -auto 로)
+func TestRunDupFlagsWin(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	old := h.writeStdFile("old.txt", "ev01 4.18.0-553.el8 ON\n")
+	cur := h.writeStdFile("new.txt", "ev02 4.18.0-553.el8 ON\n")
+	st, _ := loadState(dir)
+	st.StdFile = old
+	if err := saveState(dir, st); err != nil {
+		t.Fatal(err)
+	}
+	h.alive, h.yes = true, true
+	sleeps := 0
+	d := h.dupDeps(&sleeps, 1)
+	d.auto, d.std = true, cur
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	ns, err := loadState(dir)
+	if err != nil || ns.Auto == nil || ns.StdFile != cur {
+		t.Errorf("플래그 우선: %v %+v", err, ns)
+	}
+}
+
+// -new 로 들어오면 질문 없이 기존처럼 거절(종료코드 2)
+func TestRunDupFreshNoAsk(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	d := h.deps()
+	d.fresh = true
+	if code := runEntry("hosts.txt", "", "", "", d); code != 2 || h.asked != 0 || oldStateDir(t) != "" || stopRequested(dir) {
+		t.Errorf("code=%d asked=%d", code, h.asked)
 	}
 }

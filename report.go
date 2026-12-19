@@ -55,7 +55,10 @@ type repHost struct {
 	Host     string `json:"host"`
 	Vendor   string `json:"vendor"` // 저장할 때의 벤더(참고용)
 	Status   string `json:"status"`
-	StressOK bool   `json:"stress_ok"` // stress-ng 열이 O
+	StressOK bool   `json:"stress_ok"`         // stress-ng 열이 O
+	Check    string `json:"check,omitempty"`   // 설정체크 열(O / X / 사유 / -). 설치현황 글에 쓴다(옛 저장본에는 없다)
+	Running  bool   `json:"running,omitempty"` // 진행 중 작업(CPU·stress-ng 실행중)이 있음
+	GaveUp   bool   `json:"gave_up,omitempty"` // 포기한 호스트
 }
 
 // repSnapshot 은 상태 폴더의 report_YYYYMMDD.json. 방식 1 의 기준이 된다.
@@ -86,7 +89,7 @@ func intp(n int) *int { return &n }
 func newRepHosts(rows []hostRow, rules []vendorRule) []repHost {
 	out := make([]repHost, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, repHost{Host: r.Host, Vendor: vendorOf(r.Host, rules), Status: r.Status, StressOK: r.Stress == "O"})
+		out = append(out, repHost{Host: r.Host, Vendor: vendorOf(r.Host, rules), Status: r.Status, StressOK: r.Stress == "O", Check: r.Check, Running: r.Running != "", GaveUp: r.GaveUp != ""})
 	}
 	return out
 }
@@ -98,20 +101,40 @@ func newRepHosts(rows []hostRow, rules []vendorRule) []repHost {
 // repCounts 는 벤더 하나의 대수(계획서 3.5).
 // U 는 접속불가 대수이고 디스크미인식 호스트를 포함한다. Unreach 는 그 이름을 호스트파일 순서로 담고,
 // UnreachNoDisk[i] 는 Unreach[i] 가 디스크미인식이면 참이다.
+// P·X 는 OS 완료 호스트의 설정체크 정상·불일치 대수, R 은 부하테스트(stress-ng) 진행 중 대수다.
 type repCounts struct {
 	N, D, I, B, U, Stopped int // A 는 D 와 같다
+	P, X, R                int
 	Unreach                []string
 	UnreachNoDisk          []bool
 }
 
-// buildReport 는 벤더별 리포트 글을 만든다. 같은 입력이면 같은 글이 나온다.
-//
-// 접속불가서버 대수(U)에는 디스크미인식 호스트도 들어간다. 명단에서는 그 이름 뒤에 ` 디스크 미인식` 을 적는다.
-// 벤더 하나라도 "접속불가 0대이고 조치완료 호스트가 있음" 이면 글이 두 본이다.
-// a 는 그 벤더에 `접속불가서버 0대 (전일대비 -N대)` 줄과 조치완료 줄을 적은 본, b 는 그 벤더의 접속불가 블록(줄 3 이하)을 적지 않은 본이다.
-// 그런 벤더가 없으면 글은 하나이고 b 는 빈 문자열이다.
-// cur 의 Vendor 가 order 에도 '기타' 에도 없으면 '기타' 로 센다.
+// repMeta 는 글 머리줄·설정체크 줄에 쓰는 작업 정보. 값이 비어 있어도 글은 만들어진다.
+type repMeta struct {
+	File     string // 호스트파일 이름(basename). 빈 값이면 머리줄에서 뺀다
+	CheckOff bool   // 설정체크를 안 하는 작업이면 설정체크 줄을 적지 않는다
+}
+
+// repTexts 는 buildReportAll 의 결과. A·B 는 '모두'(파일에 쓰는 글, 두 본 규칙), Avail·Unreach 는 범위 2(접속가능)·3(접속불가)의 글.
+type repTexts struct {
+	A, B, Avail, Unreach string
+}
+
+// buildReport 는 '모두' 글(a, 두 본이면 b)만 돌려주는 buildReportAll 의 짧은 꼴이다(작업 정보 없음).
 func buildReport(cur []repHost, order []string, base *repBase, today time.Time, etaDays int) (a, b string) {
+	t := buildReportAll(cur, order, base, today, etaDays, repMeta{})
+	return t.A, t.B
+}
+
+// buildReportAll 은 벤더별 리포트 글을 범위 3개(모두·접속가능·접속불가)로 한 번에 만든다. 같은 입력이면 같은 글이 나온다.
+// base 가 nil 이면 첫 리포트로 보고 전일대비 괄호·토막을 통째로 뺀다. base 가 있는데 값이 nil 이면 '전일 정보 없음'.
+//
+// 접속불가서버 대수(U)에는 디스크미인식 호스트도 들어간다. 명단에서는 그 이름 뒤에 `디스크 미인식` 을 적는다.
+// 벤더 하나라도 "접속불가 0대이고 조치완료 호스트가 있음" 이면 '모두' 글이 두 본이다.
+// A 는 그 벤더에 `접속불가서버 0대 (전일대비 -N대)` 줄과 조치완료 줄을 적은 본, B 는 그 벤더의 접속불가 블록을 적지 않은 본이다.
+// 그런 벤더가 없으면 글은 하나이고 B 는 빈 문자열이다. 접속불가 범위 글은 A 의 블록을 쓴다.
+// cur 의 Vendor 가 order 에도 '기타' 에도 없으면 '기타' 로 센다.
+func buildReportAll(cur []repHost, order []string, base *repBase, today time.Time, etaDays int, meta repMeta) repTexts {
 	names := append(append([]string{}, order...), vendorOther)
 	idx := map[string]int{}
 	for i, n := range names {
@@ -119,6 +142,7 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 	}
 	counts := make([]repCounts, len(names))
 	curNames := map[string]bool{}
+	gaveUp := 0
 	for _, h := range cur {
 		curNames[strings.ToLower(h.Host)] = true
 		i, ok := idx[strings.ToLower(h.Vendor)]
@@ -127,11 +151,21 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 		}
 		c := &counts[i]
 		c.N++
+		if h.GaveUp {
+			gaveUp++
+		}
 		switch h.Status {
 		case stDone:
 			c.D++
 			if h.StressOK {
 				c.B++
+			} else if h.Running {
+				c.R++
+			}
+			if checkPass(meta.CheckOff, h.Check) {
+				c.P++
+			} else if h.Check == "X" {
+				c.X++
 			}
 		case stInstall:
 			c.I++
@@ -149,20 +183,37 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 	}
 	eta := today.AddDate(0, 0, etaDays)
 	etaText := fmt.Sprintf("%d/%d", int(eta.Month()), eta.Day())
+	// 첫 리포트(base == nil)는 전일대비 괄호를 통째로 뺀다
+	withDiff := func(now int, before *int) string {
+		if base == nil {
+			return ""
+		}
+		return " (" + diffText(now, before, "전일대비 ") + ")"
+	}
 
-	var blocksA, blocksB []string
+	var headsOnly, blocksA, blocksB, unreachOnly []string
 	two := false
+	totD, totB, totU, sumBaseU := 0, 0, 0, 0
+	baseKnownU := base != nil
 	for i, name := range names {
 		c := counts[i]
 		if c.N == 0 {
 			continue
 		}
+		totD += c.D
+		totB += c.B
+		totU += c.U
 		var bv *repBaseVendor
 		if base != nil && base.Vendors != nil {
 			bv = base.Vendors[strings.ToLower(name)]
 		}
 		if bv == nil {
 			bv = &repBaseVendor{}
+		}
+		if bv.Unreach == nil {
+			baseKnownU = false
+		} else {
+			sumBaseU += *bv.Unreach
 		}
 		head := []string{name + ":"}
 
@@ -171,15 +222,38 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 		if c.Stopped > 0 {
 			l1 += fmt.Sprintf(", %d대 설치정지", c.Stopped)
 		}
-		l1 += " (" + diffText(c.D, bv.OSDone, "전일대비 ") + ")"
+		l1 += withDiff(c.D, bv.OSDone)
 		head = append(head, l1)
 
-		// 줄 2: A = D. 완료는 A = N 이고 B = A 일 때만.
+		// 설정체크 줄(대수만, 전일대비 없음). 설정체크를 안 하는 작업이거나 OS 완료가 0대면 적지 않는다.
+		if !meta.CheckOff && c.D > 0 {
+			k := c.D - c.P - c.X
+			l := fmt.Sprintf("    설정체크 %d대 중 %d대 정상", c.D, c.P)
+			if c.P != c.D {
+				if c.X > 0 || k == 0 {
+					l += fmt.Sprintf(", %d대 불일치", c.X)
+				}
+				if k > 0 {
+					l += fmt.Sprintf(", %d대 확인불가", k)
+				}
+			}
+			head = append(head, l)
+		}
+
+		// 부하테스트 줄: A = D. 완료는 A = N 이고 B = A 일 때만.
 		tail := etaText + " 완료예정"
 		if c.D == c.N && c.B == c.D {
 			tail = "완료"
 		}
-		head = append(head, fmt.Sprintf("    부하테스트 %d대 중 %d대 완료, %s, %s", c.D, c.B, diffText(c.B, bv.LoadDone, "전일대비 "), tail))
+		l3 := fmt.Sprintf("    부하테스트 %d대 중 %d대 완료", c.D, c.B)
+		if c.R > 0 {
+			l3 += fmt.Sprintf(", %d대 진행 중", c.R)
+		}
+		if w := c.D - c.B - c.R; w > 0 {
+			l3 += fmt.Sprintf(", %d대 대기", w)
+		}
+		l3 += withDiff(c.B, bv.LoadDone) + ", " + tail
+		head = append(head, l3)
 
 		// 조치완료: 기준의 접속불가 이름 중 현재 목록에 있고 현재 접속불가가 아닌 것(기준의 이름 순서)
 		var cleared []string
@@ -198,10 +272,10 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 				cleared = append(cleared, n)
 			}
 		}
-		// 접속불가 블록(줄 3 이하)
+		// 접속불가 블록
 		var block []string
 		if c.U > 0 || len(cleared) > 0 {
-			block = append(block, "    접속불가서버 "+strconv.Itoa(c.U)+"대 ("+diffText(c.U, bv.Unreach, "전일대비 ")+")")
+			block = append(block, "    접속불가서버 "+strconv.Itoa(c.U)+"대"+withDiff(c.U, bv.Unreach))
 			for _, n := range cleared {
 				block = append(block, "        - "+n+" 조치완료")
 			}
@@ -216,7 +290,11 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 				}
 			}
 		}
+		headsOnly = append(headsOnly, strings.Join(head, "\n"))
 		blocksA = append(blocksA, strings.Join(append(append([]string{}, head...), block...), "\n"))
+		if len(block) > 0 {
+			unreachOnly = append(unreachOnly, strings.Join(append([]string{name + ":"}, block...), "\n"))
+		}
 		if c.U == 0 && len(cleared) > 0 {
 			two = true
 			blocksB = append(blocksB, strings.Join(head, "\n"))
@@ -225,13 +303,33 @@ func buildReport(cur []repHost, order []string, base *repBase, today time.Time, 
 		}
 	}
 	if len(blocksA) == 0 {
-		return "", ""
+		return repTexts{}
 	}
-	a = strings.Join(blocksA, "\n\n") + "\n"
+
+	hdr := fmt.Sprintf("[설치현황] %d/%d %02d:%02d 기준", int(today.Month()), today.Day(), today.Hour(), today.Minute())
+	if meta.File != "" {
+		hdr += " · " + meta.File
+	}
+	hdr += fmt.Sprintf(" · 총 %d대", len(cur))
+	total := fmt.Sprintf("전체: OS %d/%d 완료 · 부하 %d/%d 완료 · 접속불가 %d대 · 포기 %d대", totD, len(cur), totB, totD, totU, gaveUp)
+	var tb *int
+	if baseKnownU {
+		tb = &sumBaseU
+	}
+	totalU := "전체: 접속불가 " + strconv.Itoa(totU) + "대" + withDiff(totU, tb)
+
+	var t repTexts
+	t.A = hdr + "\n\n" + strings.Join(blocksA, "\n\n") + "\n\n" + total + "\n"
 	if two {
-		b = strings.Join(blocksB, "\n\n") + "\n"
+		t.B = hdr + "\n\n" + strings.Join(blocksB, "\n\n") + "\n\n" + total + "\n"
 	}
-	return a, b
+	t.Avail = hdr + "\n\n" + strings.Join(headsOnly, "\n\n") + "\n\n" + total + "\n"
+	if len(unreachOnly) == 0 {
+		t.Unreach = hdr + "\n\n접속불가 서버 없음\n"
+	} else {
+		t.Unreach = hdr + "\n\n" + strings.Join(unreachOnly, "\n\n") + "\n\n" + totalU + "\n"
+	}
+	return t
 }
 
 // diffText 는 전일대비 글자. 기준이 nil 이면 '전일 정보 없음'. 늘 부호를 붙인다(+5대, -2대, +0대).
@@ -254,7 +352,7 @@ func diffText(now int, before *int, label string) string {
 // ---------------------------------------------------------------------------
 
 var (
-	errNoSnapshot    = errors.New("전일 저장본이 없습니다. 2(코멘트 입력)를 쓰십시오.")
+	errNoSnapshot    = errors.New("전일 저장본이 없습니다")
 	errSnapshotNewer = errors.New("이 바이너리보다 새 형식의 저장본입니다")
 	snapNameRe       = regexp.MustCompile(`^report_(\d{8})\.json$`)
 )
@@ -357,7 +455,7 @@ func diffHostLists(snap, cur []repHost) (onlySnap, onlyCur int) {
 // 벤더는 저장된 vendor 가 아니라 지금 규칙(rules)으로 다시 나눈다.
 func baseFromSnapshot(snap *repSnapshot, cur []repHost, rules []vendorRule) (*repBase, error) {
 	if a, b := diffHostLists(snap.Hosts, cur); a != 0 || b != 0 {
-		return nil, fmt.Errorf("호스트 목록이 다릅니다. 저장본 %s %d대, 현재 %d대. 저장본에만 있는 호스트 %d대, 현재에만 있는 호스트 %d대. 2(코멘트 입력)를 쓰십시오.",
+		return nil, fmt.Errorf("호스트 목록이 다릅니다. 저장본 %s %d대, 현재 %d대. 저장본에만 있는 호스트 %d대, 현재에만 있는 호스트 %d대",
 			snap.Date, len(snap.Hosts), len(cur), a, b)
 	}
 	rb := &repBase{Label: "저장본 " + snap.Date, Vendors: map[string]*repBaseVendor{}}
@@ -398,7 +496,7 @@ func loadBaseline(dir string, cur []repHost, rules []vendorRule, today time.Time
 		if errors.Is(err, errSnapshotNewer) {
 			return nil, 0, err
 		}
-		return nil, 0, fmt.Errorf("저장본 %s 을(를) 읽을 수 없습니다: %v. 2(코멘트 입력)를 쓰십시오.", filepath.Base(p), err)
+		return nil, 0, fmt.Errorf("저장본 %s 을(를) 읽을 수 없습니다: %v", filepath.Base(p), err)
 	}
 	rb, err = baseFromSnapshot(snap, cur, rules)
 	if err != nil {
