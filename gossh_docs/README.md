@@ -1,21 +1,23 @@
 # gossh 문서 안내
 
 - **도구 이름**: gossh (병렬 SSH 실행 도구 v2). 같은 실행 파일을 pdsh 이름으로도 씁니다.
-- **하는 일**: 여러 서버(수천 대)에 같은 명령을 동시에 SSH 로 실행합니다. 결과를 호스트: 출력줄 형태로 모아서 출력합니다.
-- **본문 파일**: [`gossh.xhtml`](./gossh.xhtml), [`gossh_usage_guide.xhtml`](./gossh_usage_guide.xhtml)
-- **작성 방식**: ASD-STE100 규칙(짧은 문장, 한 단계에 한 동작, 도구 이름 반복)의 질문-답변 형식. Confluence Intelligence 가 각 절만 읽어도 답할 수 있도록 작성했습니다.
+- **하는 일**: 여러 서버(수천 대)에 같은 명령을 동시에 SSH 로 실행하고 결과를 호스트: 출력줄 형태로 모아 보여 줍니다.
+- **상태**: 2026-12-19 갱신
+- **본문 파일**: [`gossh.xhtml`](./gossh.xhtml), [`gossh_usage_guide.xhtml`](./gossh_usage_guide.xhtml), [`gossh_guide.xhtml`](./gossh_guide.xhtml)
+- **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
-## Confluence 에 붙여 넣는 방법
+**2026-12-19 갱신 내용**: `-p` 비밀번호의 keyboard-interactive 전송(12-10), `gossh_os6` 다시 제공(12-10), `-sv`·`-lu` 실행 중 Ctrl+C 처리(12-11), 위험 명령 확인 재입력 붙여넣기 수정(11-27)을 `gossh.xhtml`·`gossh_usage_guide.xhtml` 에 반영하고, 변경 안내 `gossh_guide.xhtml`(+ archify 원본 `gossh_guide.archify.md`, 페이지 `gossh_guide_archify.html`)을 추가했습니다.
 
-1. `.xhtml` 파일 전체 내용을 복사합니다. `<root>` 래퍼가 없는 Storage Format 본문 조각입니다.
-2. Confluence 페이지를 편집 모드로 열고 **Source Editor (`<>`)** 를 엽니다.
-3. 복사한 내용을 붙여 넣고 **Apply** 를 누릅니다.
-4. `info`·`warning`·`note`·`code`·`toc` 매크로와 표가 정상인지 확인하고 저장합니다.
-   - `gossh_usage_guide.xhtml` 은 첨부 이미지 `workflow.svg` 를 페이지에 첨부해야 그림이 보입니다.
+## Confluence 에 올리는 방법
 
-## 본문 구성
+페이지마다 아래 순서로 올립니다. 그림은 첨부파일 이름(`ri:attachment`)으로 연결되므로 **파일 이름을 바꾸지 마십시오.**
 
-`gossh.xhtml`:
+### `gossh.xhtml` — 상세 참고 문서 (질문-답변)
+
+1. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
+2. `gossh.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+
+본문 구성:
 
 - 0. 도구 요약 (핵심 사실)
 - 1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)
@@ -25,7 +27,7 @@
 - 5. 여러 명령의 조사 표(-sv)는 어떻게 만드나?
 - 5-1. 접속 user 조회(-lu)는 어떻게 하나?
 - 6. 기준 서버와 비교·설정 복사(-rpm, -tmp, -limit, -tl)는 어떻게 하나?
-- 7. 한 서버에 대화형으로 접속(-i <호스트>)하려면?
+- 7. 한 서버에 대화형으로 접속(-i &lt;호스트&gt;)하려면?
 - 8. 실행 중에 어떻게 제어하나? (-m, Ctrl+C)
 - 9. OS 설치 중 서버 거르기(-pm)와 autofs 보호는 무엇인가?
 - 10. 위험 명령은 어떻게 차단되나? (강제 실행 절차)
@@ -33,9 +35,32 @@
 - 12. 문제가 생기면?
 - 13. 자주 묻는 질문 (FAQ)
 
-`gossh_usage_guide.xhtml`:
+### `gossh_usage_guide.xhtml` — 사용 가이드 (초보자용)
+
+1. 페이지에 그림 1장(SVG)을 먼저 첨부합니다: `workflow.svg`
+2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
+3. `gossh_usage_guide.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+
+본문 구성:
 
 - 1. gossh 는 무엇인가?
 - 2. gossh 는 어떻게 실행하나?
-- 3. 상황별로 어떻게 쓰나? (Q&A)
+- 3. 상황별로 어떻게 쓰나? (Q&amp;A)
 - 4. 꼭 알아야 할 주의사항은?
+
+### `gossh_guide.xhtml` — 2026-11~12 변경 안내 (그림·화면 포함, archify)
+
+1. 페이지에 그림 4장(PNG)을 먼저 첨부합니다: `guide_auth_flow.png`, `term_gossh_p.png`, `guide_ctrlc_flow.png`, `term_gossh_sv.png`
+2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
+3. `gossh_guide.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+
+본문 구성:
+
+- 1. 무엇이 바뀌었나?
+- 2. 비밀번호(-p)는 어떤 순서로 쓰나?
+- 3. OS6 관리 서버에서는 어떤 파일을 쓰나?
+- 4. -sv·-lu 실행 중 Ctrl+C 는 어떻게 동작하나?
+- 5. 위험 명령 확인의 재입력은 무엇이 나아졌나?
+- 6. 문제가 생기면?
+- 7. 자주 묻는 질문 (FAQ)
+- 참고한 소스

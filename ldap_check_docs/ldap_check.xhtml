@@ -99,6 +99,16 @@
 </ol>
 <p>URI 순서는 사이트마다 정해진 순서(<code>uri_order</code>)와 정확히 같아야 합니다.</p>
 
+<h3>3.4 2026-12 에 더해진 판별 규칙은 무엇인가?</h3>
+<ul>
+  <li><strong>VIP 대역:</strong> DNS·NTP 는 인프라 기본값, 또는 그 인프라의 VIP 대역(<code>infra.&lt;이름&gt;.vip.&lt;VIP 이름&gt;.dns</code>/<code>.ntp</code>) 하나의 값과 <strong>둘 다</strong> 같아야 정상입니다. 서버 IP 가 대역에 속하는지는 보지 않습니다.</li>
+  <li><strong>storage 가 같은 사이트:</strong> 한 인프라 안에서 storage 가 같은 사이트가 여럿이면 <code>auto.appl</code> 의 mountpoint 가 맞는 사이트, 그다음 <code>ldap.conf</code> 의 URI 순서가 맞는 사이트를 고릅니다.</li>
+  <li><strong>CCC 전용 인프라(<code>infra.&lt;이름&gt;.kind = ccc</code>):</strong> 일반 인프라로 판별되지 않으면 CCC 인프라를 확인합니다. 사이트는 자산현황(<code>LDAP_ASSETS</code>, 기본은 스크립트 옆 <code>assets.txt</code>) → <code>infra.&lt;이름&gt;.default_site</code> → 공통 <code>default_site</code> → URI 순서 일치 순으로 찾습니다. <code>binddn</code> 의 <code>{N}</code> 번호(1~3자리)와 같은 번호의 <code>bindpw</code> 를 확인합니다. <code>/etc/auto.appl</code> 은 없어야 정상이고, <code>/etc/auto.master</code> 에 그 줄이 남으면 FAIL 입니다. 정상 출력은 <code>INFO	LDAP	&lt;infra&gt;	&lt;site&gt;	CCC 번호 &lt;N&gt;</code> 입니다.</li>
+  <li><strong>자산현황 칸:</strong> 한 줄에 <code>hostname site</code> 두 칸이 있으면 됩니다. 셋째 칸부터는 무시합니다(2026-12-08).</li>
+  <li><strong>기대값 지정 모드와 /appl 마운트 확인:</strong> <code>ldap_setting</code> 의 <code>-check</code> 는 <code>ldap_check.sh</code> 를 기대값 지정 모드(<code>LDAP_CHECK_EXPECT=1</code>)로 불러 고른 인프라·사이트와 비교하고, /appl 마운트를 확인합니다(노드당 15초 제한, <code>ls -d /appl/.</code> 로 한 번 접근한 뒤 <code>df -hP /appl</code> 을 최대 5번 확인, 2026-12-16 판). 단독 실행의 한 줄 출력은 예전과 같습니다.</li>
+</ul>
+<p>그림과 자세한 설명은 같은 폴더의 <strong>ldap_check 변경 안내</strong>(<code>ldap_check_guide</code>)를 보십시오.</p>
+
 <h2>4. 결과는 어떻게 읽나?</h2>
 <p><code>ldap_check.sh</code> 는 서버당 요약 1줄만 출력합니다(탭 구분). 파일별 결과는 출력하지 않습니다.</p>
 <ac:structured-macro ac:name="code">
@@ -151,6 +161,7 @@ FAIL	LDAP	UNDEFINED]]></ac:plain-text-body>
 
 <h2>6. 문제가 생기면?</h2>
 <ul>
+  <li><strong>/appl 이 정상인데 ldap_setting 의 -check 에서 MOUNT FAIL(마운트되지 않음)이 나온다:</strong> 2026-12-16 판(8ce325f9) 보다 오래된 <code>ldap_check.sh</code> 입니다. 새 파일로 바꿉니다. 새 판은 df 전에 /appl 에 한 번 접근해 autofs 가 마운트를 끝낸 뒤 확인합니다.</li>
   <li><strong>어느 파일이 틀렸는지 알고 싶다:</strong> <code>ldap_check.sh</code> 는 요약 1줄만 출력합니다. 그 서버에 접속해서 3.3절의 파일을 기준 파일과 직접 비교하십시오. 또는 <code>ldap_setting</code> 의 <code>-dry-run</code> 으로 바뀔 내용을 확인하십시오.</li>
   <li><strong>정상 서버도 대부분 FAIL 이다:</strong> 기준 파일이 잘못되었을 수 있습니다. <code>ldap_config.conf</code> 가 <code>ldap_setting</code> 의 <code>conf/ldap_config.conf</code> 와 같은지 먼저 확인하십시오.</li>
   <li><strong>종료 코드가 2 이다:</strong> <code>ldap_config.conf</code> 가 <code>ldap_check.sh</code> 옆에 있는지 확인하십시오. 다른 위치에 있으면 <code>LDAP_CONFIG</code> 로 경로를 주십시오.</li>

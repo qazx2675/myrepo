@@ -33,9 +33,13 @@
     <tr><td>서버에 CPU 부하테스트를 하고 결과를 판정한다</td><td><code>stress-test</code></td><td><code>bash stress_run.sh user.txt</code></td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
     <tr><td>서버 IP·게이트웨이를 바꾼다 (SSH 접속이 되는 서버)</td><td><code>ip_change</code></td><td><code>./ip_change.sh</code> (엔진 직접: <code>./ip-change-engine_os8 list</code>)</td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>VM IP 를 바꾼다 (SSH 접속이 안 되는 RHEL 8.10 VM)</td><td><code>vm-ip-change</code></td><td><code>./bin/vm-ip-change -vcenter vcenter.txt -list list.txt</code></td><td>vCenter API 와 VMware Tools 로 바꿉니다.</td></tr>
-    <tr><td>서버에 LDAP·DNS·NTP·autofs 설정을 적용한다</td><td><code>ldap_setting</code></td><td><code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt;</code></td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
+    <tr><td>서버에 LDAP·DNS·NTP·autofs 설정을 적용한다</td><td><code>ldap_setting</code></td><td><code>./ldap_change.sh</code></td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>서버의 LDAP·DNS·NTP·autofs 설정이 맞는지 확인한다 (읽기 전용)</td><td><code>ldap_check</code></td><td><code>bash ldap_check.sh</code> (여러 서버: <code>gossh -script -w hosts.txt</code>)</td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>BIOS 설정을 표준값과 비교하거나 바꾼다, BMC 계정을 만든다</td><td><code>redfish</code></td><td><code>bash bios.sh</code></td><td>BMC Redfish API 를 사용합니다.</td></tr>
+    <tr><td>관리망 BMC 공용 계정(user1·user2)으로 로그인되는지 확인하고 조치한다</td><td><code>redfish</code> (관리망 계정 점검)</td><td><code>bash bios.sh access</code> / 매일 점검 <code>bash bios.sh access -cron</code> / 조치 <code>bash bios.sh fix</code></td><td>cron 점검은 읽기 전용이고 한 달에 한 번씩 확인합니다. redfish 문서 5-1절.</td></tr>
+    <tr><td>여러 서버에 파일이나 디렉토리를 복사(배포)한다</td><td><code>goscp</code></td><td><code>goscp -w hosts.txt ./app.conf /etc/myapp/app.conf</code></td><td>도착 경로·크기·SHA-256 을 확인하고 기존 파일은 <code>.bak</code> 으로 백업합니다. 1대는 <code>goscp ./파일 호스트:/경로</code>.</td></tr>
+    <tr><td>여러 서버의 치명 장애 로그·재부팅·CPU/메모리 고부하 시점을 점검한다 (읽기 전용)</td><td>레드햇 log check (<code>rhel-health-check</code>)</td><td><code>./health_check.sh</code> (질문 없이: <code>./health_check.sh -y --hosts hosts.txt</code>)</td><td>리포트는 맨 아래 전체 요약부터 읽습니다. <code>LOG/health-report-&lt;시각&gt;.txt</code> 에 저장합니다.</td></tr>
+    <tr><td>도구 폴더로 바로 이동하거나, 어떤 도구·명령을 쓸지 질문으로 찾는다</td><td>통합관리툴 (<code>toolhub</code>, 명령 <code>mn</code>)</td><td><code>mn</code> / <code>mnc -q "질문"</code></td><td>예전 <code>mn</code> 을 대체합니다. 명령을 실행하지 않고 보여 주기만 합니다.</td></tr>
     <tr><td>여러 서버의 자산 정보(모델, CPU, 메모리 등)를 조사해 엑셀로 만든다</td><td><code>survey</code> (조사)</td><td><code>./run_survey.sh</code></td><td>결과는 엑셀에 붙여 넣는 TSV 입니다.</td></tr>
     <tr><td>자주 쓰는 디렉터리 구조를 설명과 함께 본다</td><td><code>dirmap</code></td><td><code>./dirmap.sh</code></td><td>-</td></tr>
     <tr><td>ESXi 에 VM 을 만들고 CPU·HugePage·affinity·PCI 를 설정한다</td><td><code>V2</code> (VM 자동화 V2)</td><td><code>cd VMsetup &amp;&amp; ./vm_setup.sh</code></td><td>BM 당 ev01 ~ ev99. 새 작업에는 V2 를 씁니다.</td></tr>
@@ -56,6 +60,7 @@
     <tr><td><code>auto_setup</code> 과 <code>pm_monitor</code> 와 <code>setup_check</code></td><td>AWX 작업을 받아 자동으로 끝까지 진행하면 <code>auto_setup</code>. 설치 진행을 화면으로 감시만 하면 <code>pm_monitor</code>. 사용자가 원할 때 한 번 판정하고 설정수정·부하테스트로 이어가면 <code>setup_check</code>.</td></tr>
     <tr><td><code>V2</code> 와 <code>VM_setup</code></td><td>새 작업은 <code>V2</code>(ev01 ~ ev99). 예전 V1 작업을 유지할 때만 <code>VM_setup</code>(ev01 ~ ev03).</td></tr>
     <tr><td><code>gossh</code> 와 다른 도구</td><td>정해진 도구가 없는 일반 명령은 <code>gossh</code>. 대부분의 도구가 내부에서 <code>gossh</code> 를 사용합니다.</td></tr>
+    <tr><td><code>gossh</code> 와 <code>goscp</code></td><td>명령을 실행하면 <code>gossh</code>. 파일을 복사하면 <code>goscp</code>. 인증과 결과 파일(<code>_res_*</code>) 규칙은 같습니다.</td></tr>
   </tbody>
 </table>
 
@@ -79,15 +84,18 @@
     <tr><td><code>config_check</code></td><td>HPC</td><td>OS 설정 체크 → 설정 적용 → 재체크 → 벤더 코멘트 생성</td><td>함</td><td>-</td></tr>
     <tr><td><code>dirmap</code></td><td>공통</td><td>자주 쓰는 디렉터리 트리를 한글 설명과 함께 출력</td><td>안 함</td><td>-</td></tr>
     <tr><td><code>gossh</code></td><td>공통</td><td>여러 서버에 SSH 명령을 병렬 실행하고 결과를 묶어 보여 줌 (<code>pdsh</code> 이름으로도 실행)</td><td>명령에 따라 다름</td><td>위험 명령은 기본으로 막습니다. 파일 전송(SCP)은 지원하지 않습니다.</td></tr>
+    <tr><td><code>goscp</code></td><td>공통</td><td>여러 서버에 파일·디렉토리를 병렬 복사하고 도착 경로·크기·SHA-256 을 확인 (단일 서버는 scp 문법)</td><td>함 (파일 복사)</td><td>기존 파일은 <code>.bak</code> 백업</td></tr>
     <tr><td><code>ip_change</code></td><td>HPC</td><td>RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 바꾸는 일괄 IP 변경(<code>ip_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_check</code></td><td>HPC</td><td>LDAP·DNS·NTP·autofs 설정 7종을 읽기 전용으로 확인</td><td>안 함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
-    <tr><td><code>ldap_setting</code></td><td>HPC</td><td>사이트별 LDAP·DNS·NTP·autofs 설정을 적용하고 필요한 서비스만 재시작</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
+    <tr><td><code>ldap_setting</code></td><td>HPC</td><td>사이트별 LDAP·DNS·NTP·autofs 설정을 적용하고 필요한 서비스만 재시작 (실행: <code>./ldap_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>OS 환경설정 체크</code></td><td>HPC</td><td>OS 배포 뒤 점검 → 설정 적용 → 재점검을 하는 단독 스크립트</td><td>함</td><td>-</td></tr>
     <tr><td><code>pm_monitor</code></td><td>HPC</td><td>PM 서버 OS 설치·yum 커널 변경·설정을 1분마다 감시하는 TUI (v0.5.0)</td><td>안 함</td><td>-</td></tr>
-    <tr><td><code>redfish</code></td><td>HPC</td><td>BMC Redfish API 로 BIOS 점검·비교·설정, BMC 계정 생성·비밀번호 변경</td><td>함</td><td>-</td></tr>
+    <tr><td><code>redfish</code></td><td>HPC</td><td>BMC Redfish API 로 BIOS 점검·비교·설정, BMC 계정 생성·비밀번호 변경, 관리망 계정 점검(access·cron·fix)</td><td>함</td><td>-</td></tr>
+    <tr><td>레드햇 log check (<code>rhel-health-check</code>)</td><td>HPC</td><td>RHEL·Rocky 서버의 치명 장애 로그, 재부팅 전후 로그, OS 설치일, CPU·메모리 90% 이상 시점 점검</td><td>안 함</td><td>-</td></tr>
     <tr><td><code>setup_check</code></td><td>HPC</td><td>신규 OS 설치 상태 일괄 판정, <code>-run</code> 으로 config_check·stress-test 연계</td><td><code>-run</code> 일 때 함</td><td>-</td></tr>
     <tr><td><code>stress-test</code></td><td>HPC</td><td>AWX 로 CPU 부하를 실행하고 <code>/proc/loadavg</code> 로 실행 여부를 판정</td><td>부하 발생</td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
     <tr><td><code>survey</code> (조사)</td><td>HPC</td><td>자산 목록을 gossh 로 병렬 조사해 엑셀용 TSV 생성</td><td>안 함</td><td>-</td></tr>
+    <tr><td>통합관리툴 (<code>toolhub</code>, <code>mn</code>·<code>mnc</code>)</td><td>공통</td><td>도구 목록 TUI, 고른 폴더로 셸 이동, 도구별 추천 작업과 질문 검색 (v0.4.0)</td><td>안 함</td><td>예전 <code>mn</code> 대체</td></tr>
     <tr><td><code>V2</code></td><td>VM</td><td>BM 당 VM ev01 ~ ev99 생성·설정(<code>vm_setup.sh</code>) + 체크·교정(<code>vm-param-check</code>)</td><td>함</td><td>먼저 <code>-n</code>(계획만 보기)으로 확인하십시오.</td></tr>
     <tr><td><code>VM_setup</code></td><td>VM</td><td>V1 레거시 VM 도구 모음 (ev01 ~ ev03, vm-param-fix)</td><td>함</td><td>새 작업에는 V2 를 쓰십시오.</td></tr>
     <tr><td><code>vm-ip-change</code></td><td>VM</td><td>SSH 가 안 되는 RHEL 8.10 VM 의 IP 를 vCenter API 로 변경</td><td>함</td><td>dry-run 이 없습니다. VM 1대로 먼저 확인하십시오.</td></tr>
@@ -128,6 +136,18 @@ A. <code>redfish</code> 를 쓰십시오. 실행 명령은 <code>bash bios.sh</c
 
 <p><strong>Q. 서버 자산 정보를 엑셀로 정리하려면?</strong><br/>
 A. <code>survey</code>(조사)를 쓰십시오. 실행 명령은 <code>./run_survey.sh</code> 입니다.</p>
+
+<p><strong>Q. 여러 서버에 파일을 복사하려면?</strong><br/>
+A. <code>goscp</code> 를 쓰십시오. 실행 명령은 <code>goscp -w hosts.txt &lt;로컬파일&gt; &lt;원격경로&gt;</code> 입니다.</p>
+
+<p><strong>Q. 서버에 장애 로그가 있었는지, 언제 재부팅했는지 확인하려면?</strong><br/>
+A. 레드햇 log check(<code>rhel-health-check</code>)를 쓰십시오. 실행 명령은 <code>./health_check.sh</code> 입니다.</p>
+
+<p><strong>Q. BMC 공용 계정이 모든 서버에 있는지 확인하려면?</strong><br/>
+A. <code>redfish</code> 의 관리망 계정 점검을 쓰십시오. 실행 명령은 <code>bash bios.sh access</code>(매일 점검은 <code>bash bios.sh access -cron</code>)입니다.</p>
+
+<p><strong>Q. 어떤 도구의 어떤 명령을 쓸지 질문으로 찾고 싶어요.</strong><br/>
+A. 통합관리툴의 <code>mnc -q "질문"</code> 을 쓰십시오. 화면에서는 <code>mn</code> → 추천작업 탭 → <code>/</code> 입니다.</p>
 
 <p><strong>Q. VM 을 만들려면?</strong><br/>
 A. <code>V2</code> 의 <code>vm_setup.sh</code> 를 쓰십시오. 예전 V1 도구 <code>VM_setup</code> 은 새 작업에 쓰지 마십시오.</p>

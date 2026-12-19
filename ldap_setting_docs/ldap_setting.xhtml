@@ -1,282 +1,268 @@
-<ac:structured-macro ac:name="info">
-  <ac:rich-text-body>
-    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오. 그림은 페이지 첨부파일(PNG)입니다. 파일 이름을 바꾸지 마십시오.</p></ac:rich-text-body></ac:structured-macro>
 
-<ac:structured-macro ac:name="warning">
-  <ac:rich-text-body>
-    <p><strong>표준 프로세스(AWX)를 먼저 쓰십시오.</strong> LDAP 설정 변경은 표준 프로세스(AWX)로 하는 것이 원칙입니다. <code>ldap_setting</code> 은 너무 바쁘거나 AWX 로 실행할 수 없는 서버에만 쓰십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">결론</ac:parameter><ac:rich-text-body><p><code>./ldap_change.sh</code> 하나로 여러 서버의 LDAP, DNS, NTP, autofs 설정을 바꿉니다. 인프라를 고르고 확인 질문에 답하면 되고, <strong>서버는 마지막 <code>y</code> 를 누르기 전까지 바뀌지 않습니다.</strong></p></ac:rich-text-body></ac:structured-macro>
 
-<ac:structured-macro ac:name="info">
-  <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>ldap_setting</code> 입니다. 실행 파일은 <code>scripts/deploy_ldap.sh</code>(표준), <code>scripts/run.sh</code>(메뉴), <code>bin/ldap-config-engine</code>(엔진) 입니다.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ul><li>적용은 설정 파일 전체를 덮어쓰지 않고 해당 키만 바꿉니다. 바꾸기 전 원본은 서버에 <code>&lt;파일명&gt;.bak.&lt;시각&gt;</code> 으로 남습니다.</li><li>적용 전에 dry-run 과 요약을 보여 주고, 끝나면 설정 파일과 /appl 마운트까지 체크합니다.</li><li>문제가 생기면 <code>./ldap_change.sh -rollback</code> 으로 가장 최근 백업으로 되돌립니다.</li><li>설정 파일 미리보기와 공통 양식 편집은 서버에 접속하지 않고 합니다.</li></ul>
 
-<ac:structured-macro ac:name="toc"/>
+<p><em>기준: ip-ldap-change-standalone 브랜치 ldap_setting 2a82a92a(2026-12-14) 기준 · 운영 서버는 RHEL 8 · 화면의 IP, 호스트, 비밀번호는 모두 예시 값</em></p>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
-<table>
-  <thead>
-    <tr><th>항목</th><th>내용</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>도구 이름</td><td><code>ldap_setting</code> (엔진 <code>ldap-config-engine</code>)</td></tr>
-    <tr><td>하는 일</td><td>여러 서버의 LDAP · DNS · NTP · autofs 설정 파일 7종을 인프라·사이트 기준값으로 바꿉니다. 파일 전체를 덮어쓰지 않습니다. 필요한 키만 바꿉니다.</td></tr>
-    <tr><td>표준 실행 명령</td><td><code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt;</code> (적용 후 <code>ldap_check</code> 로 자동 검증)</td></tr>
-    <tr><td>입력 파일</td><td><code>conf/ldap_config.conf</code>(기준값), <code>conf/assets.txt</code>(자산현황 <code>hostname&lt;TAB&gt;site</code>)</td></tr>
-    <tr><td>필수 옵션</td><td><code>-infra</code> 입니다. 실수를 막기 위해 기본값이 없습니다.</td></tr>
-    <tr><td>백업</td><td>파일을 바꾸기 전에 <code>&lt;파일명&gt;.bak.&lt;YYYYmmddHHMMSS&gt;</code> 백업을 자동으로 만듭니다.</td></tr>
-    <tr><td>서비스 재시작</td><td>적용 때는 재시작하지 않습니다. 롤백 때는 복원한 파일의 서비스만 재시작합니다.</td></tr>
-    <tr><td>필요 환경</td><td>관리 서버: <code>bin/ldap-config-engine</code>(RHEL 6 은 <code>bin/ldap-config-engine_os6</code>), <code>gossh</code> v2. 대상 서버: <code>bash</code>, <code>awk</code>, <code>sed</code></td></tr>
-    <tr><td>점검 짝 도구</td><td><code>ldap_check</code> 입니다. 적용 뒤 <code>ldap_check.sh</code> 로 결과를 점검합니다.</td></tr>
-    <tr><td>다른 도구와의 관계</td><td><code>auto_setup</code> 의 <code>m</code> 메뉴(<code>2 LDAP 변경</code>, <code>3 IP+LDAP 변경</code>, <code>4 원복</code>, <code>5 auto.appl 원복</code>)가 <code>ldap-config-engine</code> 을 실행합니다.</td></tr>
-  </tbody>
-</table>
+<h2>1. 2026-12-07 이후 무엇이 바뀌었나요?</h2>
 
-<ac:structured-macro ac:name="warning">
-  <ac:rich-text-body>
-    <p><strong>로그인에 영향을 주는 파일을 바꿉니다.</strong> 잘못 적용하면 서버에 로그인할 수 없습니다. 항상 미리보기(<code>-dry-run</code>) → 1대 먼저 적용 → 전체 적용 순서로 하십시오. 적용과 롤백 뒤에는 서버 몇 대를 무작위로 골라 직접 접속하고 <code>id &lt;계정&gt;</code>, <code>ls /appl</code>, <code>systemctl status sssd</code>(또는 <code>nslcd</code>)로 확인하십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">표준 프로세스(AWX)를 먼저 쓰십시오</ac:parameter><ac:rich-text-body><p>LDAP 설정 변경은 표준 프로세스(AWX)로 하는 것이 원칙입니다. <code>ldap_setting</code> 은 너무 바쁘거나 AWX 로 실행할 수 없는 서버에만 쓰십시오.</p><p>2026-12-02 부터 실행 진입점은 <code>./ldap_change.sh</code> 입니다. 예전 <code>scripts/run.sh</code> 는 없어졌고, 엔진 파일 이름은 <code>bin/ldap-config-engine_os8</code>(RHEL 6 관리 서버는 <code>_os6</code>) 입니다.</p></ac:rich-text-body></ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
-<table>
-  <thead>
-    <tr><th>하고 싶은 일</th><th>실행 명령</th><th>서버 변경 여부</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>바뀔 내용만 미리 본다</td><td><code>./scripts/deploy_ldap.sh -infra zxcv -dry-run</code></td><td>없음</td></tr>
-    <tr><td>서버 1대에만 먼저 적용한다</td><td><code>./bin/ldap-config-engine -config conf/ldap_config.conf -assets conf/assets.txt -infra zxcv -host svr001</code></td><td>있음 (1대)</td></tr>
-    <tr><td>전체에 적용하고 자동 검증한다</td><td><code>./scripts/deploy_ldap.sh -infra zxcv</code></td><td>있음</td></tr>
-    <tr><td>적용 없이 검증만 다시 한다</td><td><code>./scripts/deploy_ldap.sh -infra zxcv -check-only</code></td><td>없음</td></tr>
-    <tr><td>메뉴로 쉽게 실행한다</td><td><code>./scripts/run.sh</code></td><td>있음 (<code>yes</code> 입력 뒤)</td></tr>
-    <tr><td>서버에 실행될 스크립트를 눈으로 본다</td><td><code>./bin/ldap-config-engine -config conf/ldap_config.conf -infra zxcv -site a1 -print-script</code></td><td>없음</td></tr>
-    <tr><td>서버에 남은 백업 시점을 본다</td><td><code>./scripts/deploy_ldap.sh -list-backups</code></td><td>없음</td></tr>
-    <tr><td>가장 최근 백업으로 되돌린다</td><td><code>./scripts/deploy_ldap.sh -rollback -infra zxcv</code></td><td>있음</td></tr>
-    <tr><td>특정 시점 백업으로 되돌린다</td><td><code>./scripts/deploy_ldap.sh -rollback-to 20260907153012 -infra zxcv</code></td><td>있음</td></tr>
-    <tr><td><code>auto_setup</code> 화면에서 LDAP 을 바꾼다</td><td><code>auto_setup</code> TUI → <code>m</code> → <code>2 LDAP 변경</code> (5절 참고)</td><td>있음</td></tr>
-  </tbody>
-</table>
+<table class="wrapped"><tbody><tr><th>날짜</th><th>바뀐 것</th><th>사용자에게 달라지는 점</th></tr><tr><td>2026-12-14</td><td>자산현황의 사이트가 고른 인프라에 없으면(예: <code>SDS</code>) 기본 사이트로 경고 후 실행</td><td>예전에는 한 대도 바꾸지 않고 멈췄습니다. 지금은 노란색 경고 <code>자산현황의 사이트 &quot;SDS&quot; 가 인프라 &quot;...&quot; 에 정의되어 있지 않아 기본 사이트(&quot;...&quot;) 적용 (N대)</code> 를 보여 주고 진행합니다. 체크 결과에도 그 노드 줄에 표시합니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Yellow</ac:parameter><ac:parameter ac:name="title">경고 확인</ac:parameter></ac:structured-macro></td></tr><tr><td>2026-12-11</td><td>같은 값으로 다시 적용한 노드는 <code>완료(이미 같은 값)</code> 으로 표시</td><td>요약의 <code>변경 없음 N대</code> 가 <code>이미 같은 값 N대</code> 로 바뀌고, 그런 노드 이름을 10대까지 보여 줍니다.</td></tr><tr><td>2026-12-11</td><td>적용 직후 체크의 /appl 마운트 오판정 수정 (ldap_check)</td><td>/appl 이 정상인데 <code>MOUNT FAIL</code> 이 나오던 문제가 없어졌습니다. df 를 최대 5번 다시 보고, 12-16 부터는 df 전에 /appl 에 한 번 접근합니다.</td></tr><tr><td>2026-12-08</td><td>자산현황(<code>conf/assets.txt</code>)에 문제가 있어도 수동 입력의 최종 확인(미리보기, <code>i</code>/<code>I</code>)까지 진행</td><td>노드에 적용하기 전에는 지금처럼 자산현황 오류로 멈춥니다.</td></tr><tr><td>2026-12-08</td><td>이 툴이 만들지 않은 <code>/root/auto.appl</code> 이 있어도 <code>FAIL(foreign)</code> 로 멈추지 않음</td><td>바로 적용·기존 방식은 그 파일을 그대로 두고, 이동 방식은 <code>/root/auto.appl.old.&lt;시각&gt;</code> 으로 복사해 둡니다.</td></tr><tr><td>2026-12-08</td><td>자산현황 셋째 칸부터 무시</td><td><code>hostname site</code> 두 칸만 있으면 됩니다. 셋째 칸(설명·비고)이 있어도 오류가 아닙니다.</td></tr></tbody></table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. 어떤 명령으로 무엇을 하나요?</h2>
 
-<h3>2.1 실행 파일 확인</h3>
-<ol>
-  <li>관리 서버의 <code>ldap_setting</code> 폴더로 이동합니다.</li>
-  <li>실행 권한을 줍니다: <code>chmod +x bin/ldap-config-engine bin/ldap-config-engine_os6 scripts/*.sh</code></li>
-  <li><code>gossh</code> 가 v2 인지 확인합니다: <code>gossh -h</code> 출력에 <code>-cf</code> 와 <code>-b</code> 가 있어야 합니다.</li>
-</ol>
+<table class="wrapped"><tbody><tr><th>하고 싶은 일</th><th>명령</th></tr><tr><td>설정을 적용하고 바로 체크까지</td><td><code>./ldap_change.sh</code></td></tr><tr><td>지금 서버가 선택한 인프라와 같은지 확인만</td><td><code>./ldap_change.sh -check</code></td></tr><tr><td>가장 최근 백업으로 되돌리기</td><td><code>./ldap_change.sh -rollback</code></td></tr><tr><td>설정 파일이 서버에 어떻게 써질지 미리 보기</td><td><code>./ldap_change.sh --preview &lt;인프라&gt;</code></td></tr></tbody></table>
 
-<h3>2.2 입력 파일 준비</h3>
-<ol>
-  <li>샘플을 복사합니다: <code>cp conf/ldap_config.conf.sample conf/ldap_config.conf</code>, <code>cp conf/assets.txt.sample conf/assets.txt</code></li>
-  <li><code>conf/ldap_config.conf</code> 에 인프라·사이트 값을 채웁니다 (7.3절 참고).</li>
-  <li>권한을 <code>600</code> 으로 바꿉니다: <code>chmod 600 conf/ldap_config.conf</code>. 이 파일에는 <code>bindpw</code> 가 평문으로 들어 있습니다.</li>
-  <li><code>conf/assets.txt</code> 에 <code>hostname&lt;TAB&gt;site</code> 를 한 줄에 하나씩 적습니다.</li>
-</ol>
-<ac:structured-macro ac:name="code">
-  <ac:parameter ac:name="language">text</ac:parameter>
-  <ac:plain-text-body><![CDATA[svr001	a1
-svr002	a3]]></ac:plain-text-body>
-</ac:structured-macro>
-<ul>
-  <li><code>conf/ldap_config.conf</code> 는 <code>ldap_check</code> 의 <code>ldap_config.conf</code> 와 같은 내용이어야 합니다.</li>
-  <li>사이트는 항상 <code>assets.txt</code> 에서 찾습니다. <code>-host-file</code> 로 준 목록(<code>{계정명}.txt</code>)은 호스트 이름만 담습니다.</li>
-  <li>자산현황에 없는 VM 은 이름 끝의 <code>ev01~ev03</code> 을 떼고 BM 이름으로 다시 찾습니다. 그래도 없으면 <code>default_site</code> 를 씁니다. <code>default_site</code> 도 없으면 경고하고 건너뜁니다.</li>
-</ul>
+<p>적용은 설정 파일 전체를 덮어쓰지 않고 해당 키만 바꿉니다. 바꾸기 전 원본은 서버에 <code>&lt;파일명&gt;.bak.&lt;시각&gt;</code> 으로 남습니다. 설정 파일 양식(<code>@template</code>)을 쓰는 파일만 예외입니다.</p>
 
-<h2>3. ldap_setting 은 어떤 파일을 바꾸나?</h2>
-<table>
-  <thead>
-    <tr><th>#</th><th>파일</th><th>바꾸는 내용</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>1</td><td><code>/etc/openldap/ldap.conf</code></td><td><code>URI</code>(사이트별 순서), <code>BINDDN</code>, <code>BINDPW</code></td></tr>
-    <tr><td>2</td><td><code>/etc/autofs_ldap_auth.conf</code></td><td><code>user=</code>, <code>secret=</code> (권한 600)</td></tr>
-    <tr><td>3</td><td><code>/etc/autofs.conf</code></td><td><code>ldap_uri="..."</code> (<code>ldap.conf</code> 와 같은 순서). 다른 설정은 그대로 둡니다.</td></tr>
-    <tr><td>4</td><td><code>/etc/nslcd.conf</code> 또는 <code>/etc/sssd/sssd.conf</code></td><td>RHEL 7 이하와 <code>s4</code> 예외 서버는 <code>nslcd.conf</code>, RHEL 8 이상은 <code>sssd.conf</code> (권한 600). <code>sssd.conf</code> 에 <code>[domain/...]</code> 섹션이 없으면 FAIL 입니다. 새 파일을 만들지 않습니다.</td></tr>
-    <tr><td>5</td><td><code>/etc/resolv.conf</code></td><td><code>nameserver</code> 줄</td></tr>
-    <tr><td>6</td><td><code>/etc/ntp.conf</code> 또는 <code>/etc/chrony.conf</code></td><td>RHEL 7 이하와 <code>s4</code> 예외 서버는 <code>ntp.conf</code>, RHEL 8 이상은 <code>chrony.conf</code>. <code>server</code> 줄을 바꾸고 <code>pool</code> 줄을 지웁니다.</td></tr>
-    <tr><td>7</td><td><code>/etc/auto.appl.bak</code> (원복 뒤 <code>/etc/auto.appl</code>)</td><td><code>/appl</code> 줄의 스토리지·마운트 경로를 새로 씁니다. 새 내용은 <code>/etc/auto.appl.bak</code> 에서 대기합니다. 4절을 보십시오.</td></tr>
-  </tbody>
-</table>
-<p><code>/etc/sudo-ldap.conf</code> 는 파일이 있을 때만 URI 줄을 바꿉니다.</p>
+<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">한 번의 실행은 같은 값을 끝까지 씁니다</ac:parameter><ac:rich-text-body><p>실행 중에 다른 사람이 <code>conf/ldap_config.conf</code> 를 바꿔도 이번 실행에는 영향이 없습니다.</p></ac:rich-text-body></ac:structured-macro>
 
-<h2>4. <code>auto.appl</code> 은 왜 바로 바뀌지 않나? (대기와 원복)</h2>
-<ol>
-  <li>적용하면 기존 <code>/etc/auto.appl</code> 을 <code>.bak.&lt;시각&gt;</code> 으로 백업합니다. 참고용 사본 <code>/etc/auto.appl_back</code> 도 남깁니다.</li>
-  <li>새 내용은 <code>/etc/auto.appl.bak</code> 에 씁니다. 기존 <code>/etc/auto.appl</code> 은 치웁니다. 이유: 적용 중에 <code>autofs</code> 가 멈출 수 있기 때문입니다.</li>
-  <li>네트워크 설정이 끝나면 대기 내용을 반영합니다. 서버에서 <code>/root/auto_appl_restore.sh</code> 를 실행하거나, <code>auto_setup</code> 에서 <code>m</code> → <code>5 auto.appl 원복</code> 을 실행합니다.</li>
-  <li><code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt; -check-only</code> 로 다시 검증합니다.</li>
-</ol>
-<ac:structured-macro ac:name="note">
-  <ac:rich-text-body>
-    <p>원복 전에는 <code>ldap_check.sh</code> 가 <code>auto.appl</code> 기준 판별에서 <code>FAIL</code> 을 출력합니다. 정상입니다. 원복한 뒤 다시 검증하십시오.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<h2>3. 처음에 무엇을 준비하나요?</h2>
 
-<h2>5. 표준 적용 절차는 무엇인가? (안전 순서)</h2>
+<p><code>ldap_setting/</code> 폴더 안에서 실행합니다. 시작할 때 아래가 모두 있는지 먼저 확인하고, 없는 것은 한꺼번에 알려 줍니다. 질문을 하기 전이라 노드는 바뀌지 않습니다.</p>
 
-<h3>5.1 <code>deploy_ldap.sh</code> 로 적용</h3>
-<ol>
-  <li>미리 봅니다: <code>./scripts/deploy_ldap.sh -infra zxcv -dry-run</code>. 서버 파일을 바꾸지 않습니다.</li>
-  <li>(선택) 서버에서 실행될 스크립트를 봅니다: <code>./bin/ldap-config-engine -config conf/ldap_config.conf -infra zxcv -site a1 -print-script</code></li>
-  <li>1대에 먼저 적용합니다: <code>./bin/ldap-config-engine -config conf/ldap_config.conf -assets conf/assets.txt -infra zxcv -host svr001</code></li>
-  <li>그 서버에 로그인하고 <code>id &lt;계정&gt;</code>, <code>ls /appl</code> 을 확인합니다.</li>
-  <li>전체에 적용합니다: <code>./scripts/deploy_ldap.sh -infra zxcv</code>. 적용 뒤 <code>ldap_check.sh</code> 로 자동 검증합니다.</li>
-  <li><code>auto.appl</code> 을 원복합니다 (4절).</li>
-  <li>다시 검증합니다: <code>./scripts/deploy_ldap.sh -infra zxcv -check-only</code></li>
-</ol>
-<p>검증 스크립트는 공유 경로 <code>/user/asdf/ldap_check.sh</code>(<code>SHARED_CHECK</code>)를 씁니다. 공유 경로가 마운트되지 않은 서버에는 <code>CHECK_LOCAL</code>(<code>../../ldap_check/ldap_check.sh</code>)을 <code>/root/ldap_check.sh</code> 로 보내 실행하고 지웁니다.</p>
+<ul><li>엔진: <code>bin/ldap-config-engine_os6</code>(OS 6 이하) 또는 <code>_os8</code>(OS 7 이상). 없으면 <code>bin/ldap-config-engine</code>. 다른 위치는 <code>LDAPC_ENGINE=&lt;경로&gt;</code></li><li><code>gossh</code>: PATH 에 있어야 합니다. 다른 곳이면 <code>GOSSH=/usr/local/bin/gossh</code></li><li><code>conf/ldap_config.conf</code> 와 <code>conf/assets.txt</code></li><li>체크용 <code>ldap_check.sh</code>: 기본은 <code>../ldap_check/</code>. 다른 곳이면 스크립트 위쪽의 <code>ldap_check_dir</code></li></ul>
 
-<h3>5.2 메뉴 래퍼 <code>run.sh</code> 로 적용</h3>
-<ol>
-  <li><code>./scripts/run.sh</code> 를 실행합니다. 플래그는 필요 없습니다.</li>
-  <li>메뉴에서 실행 계정을 고릅니다. 계정의 서버 목록은 <code>scripts/{계정명}.txt</code> 입니다.</li>
-  <li>메뉴에서 인프라를 고릅니다. <code>ldap_config.conf</code> 에 있는 인프라만 나옵니다.</li>
-  <li>DRY-RUN 결과를 확인합니다.</li>
-  <li>정확히 <code>yes</code> 를 입력합니다. 적용합니다.</li>
-  <li><code>run.sh</code> 는 검증을 하지 않습니다. 끝난 뒤 <code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt; -check-only</code> 를 실행하십시오.</li>
-</ol>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">설정 파일 만들기</ac:parameter><ac:plain-text-body><![CDATA[cp conf/ldap_config.conf.sample conf/ldap_config.conf
+cp conf/assets.txt.sample       conf/assets.txt
+chmod 600 conf/ldap_config.conf]]></ac:plain-text-body></ac:structured-macro>
 
-<h3>5.3 <code>auto_setup</code> 의 <code>m</code> 메뉴로 적용 (<code>os8_mgmt</code> 전용)</h3>
-<ol>
-  <li><code>/etc/auto_setup/auto_setup.conf</code> 에 <code>enable_ldap_change=y</code> 를 씁니다. 필요하면 <code>ldap_engine</code> 경로도 씁니다.</li>
-  <li><code>/etc/auto_setup/ldap_config.conf</code>(권한 600)와 <code>/etc/auto_setup/assets.txt</code> 를 준비합니다.</li>
-  <li><code>auto_setup</code> 화면에서 <code>m</code> → <code>2 LDAP 변경</code>(또는 <code>3 IP+LDAP 변경</code>)을 고릅니다.</li>
-  <li>user 와 인프라를 고릅니다.</li>
-  <li>대상 서버 목록을 붙여 넣고 <code>Ctrl+D</code> 를 누릅니다. <code>-dry-run</code> 결과가 먼저 나옵니다.</li>
-  <li>정확히 <code>yes</code> 를 입력합니다. <code>os8_mgmt</code> 에서 먼저 실행합니다. 응답하지 않은 서버만 <code>os6_mgmt</code> 를 거쳐 다시 실행합니다.</li>
-  <li><code>m</code> → <code>5 auto.appl 원복</code> 을 실행합니다.</li>
-  <li><code>ldap_check.sh</code> 로 검증합니다.</li>
-</ol>
-<p><code>auto_setup</code> 은 항상 <code>-no-restart</code> 를 붙입니다. 그래서 서비스를 재시작하지 않습니다.</p>
+<p><code>conf/assets.txt</code> 는 자산현황입니다. 한 줄에 <code>hostname 사이트</code> 하나이고, 구분자는 탭 또는 공백입니다. 사이트 이름은 MR, DSR-B, DSR-C, HPC 이며 대소문자까지 맞아야 합니다. 설정 파일의 사이트 이름과 다르면 적용 전에 멈춥니다.</p>
 
-<h2>6. 잘못 적용했으면 어떻게 되돌리나? (롤백)</h2>
-<p>파일을 직접 복사하지 마십시오. 서비스 재시작을 빠뜨리기 쉽습니다. 내장 롤백을 쓰십시오.</p>
-<ol>
-  <li>백업 시점을 봅니다: <code>./scripts/deploy_ldap.sh -list-backups</code></li>
-  <li>복원될 파일을 미리 봅니다: <code>./scripts/deploy_ldap.sh -rollback -dry-run</code></li>
-  <li>되돌립니다: <code>./scripts/deploy_ldap.sh -rollback -infra zxcv</code> (최근 시점) 또는 <code>./scripts/deploy_ldap.sh -rollback-to 20260907153012 -infra zxcv</code> (지정 시점)</li>
-  <li><code>-infra</code> 를 같이 주면 되돌린 뒤 검증까지 합니다.</li>
-</ol>
-<table>
-  <thead>
-    <tr><th>복원한 파일</th><th>재시작하는 서비스 (<code>-no-restart</code> 가 없을 때)</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><code>ldap.conf</code>, <code>resolv.conf</code></td><td>없음</td></tr>
-    <tr><td><code>nslcd.conf</code></td><td><code>nslcd</code></td></tr>
-    <tr><td><code>sssd.conf</code></td><td><code>sss_cache -E</code> 실행 후 <code>sssd</code></td></tr>
-    <tr><td><code>autofs.conf</code>, <code>autofs_ldap_auth.conf</code>, <code>auto.appl</code></td><td><code>autofs</code></td></tr>
-    <tr><td><code>ntp.conf</code></td><td><code>ntpd</code></td></tr>
-    <tr><td><code>chrony.conf</code></td><td><code>chronyd</code></td></tr>
-  </tbody>
-</table>
-<ul>
-  <li>한 번 실행에서 만든 백업은 모두 같은 14자리 시점을 씁니다. 파일마다 처음 바꾸기 전에 한 번만 백업합니다.</li>
-  <li>롤백은 새 백업을 만들지 않습니다. 같은 시점으로 두 번 되돌리면 <code>NOCHANGE</code> 를 출력합니다.</li>
-  <li>적용 때 새로 만든 파일(예: <code>autofs_ldap_auth.conf</code>)은 백업이 없습니다. 롤백은 그 파일을 지우지 않고 <code>NO-BACKUP</code> 으로 보고합니다. 필요하면 직접 지우십시오.</li>
-  <li>백업 파일은 자동으로 지우지 않습니다. 주기적으로 정리하십시오.</li>
-</ul>
+<p>적용할 서버는 <code>./{계정}.txt</code> 에 한 줄에 hostname 하나씩 씁니다. <code>#</code> 로 시작하는 줄과 빈 줄은 무시하고, 파일이 없으면 양식을 만들어 주고 끝납니다. 이 파일에 둘째 칸(새 IP)을 쓰면 오류이고, 새 IP 는 <code>-hosts &lt;파일&gt;</code> 로 따로 줍니다.</p>
 
-<h2>7. 옵션·설정 키 참고표</h2>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">{계정}.txt 예시</ac:parameter><ac:plain-text-body><![CDATA[svr001
+svr002]]></ac:plain-text-body></ac:structured-macro>
 
-<h3>7.1 <code>bin/ldap-config-engine</code> 옵션</h3>
-<table>
-  <thead>
-    <tr><th>옵션</th><th>기본값</th><th>뜻</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><code>-infra</code></td><td>없음 (필수)</td><td>대상 인프라 이름</td></tr>
-    <tr><td><code>-config</code></td><td><code>./ldap_config.conf</code></td><td>기준 파일 경로</td></tr>
-    <tr><td><code>-assets</code></td><td><code>./assets.txt</code></td><td>자산현황 파일 경로</td></tr>
-    <tr><td><code>-site</code></td><td>전체</td><td>이 사이트만 처리</td></tr>
-    <tr><td><code>-host</code></td><td>전체</td><td>이 서버 1대만 처리</td></tr>
-    <tr><td><code>-host-file</code></td><td>전체</td><td>파일에 적은 서버만 처리 (한 줄에 호스트 이름 하나)</td></tr>
-    <tr><td><code>-default-site</code></td><td>기준 파일 값</td><td>자산현황에 없는 서버에 쓸 사이트</td></tr>
-    <tr><td><code>-dry-run</code></td><td>꺼짐</td><td>바뀔 내용만 보고합니다. 파일을 바꾸지 않습니다.</td></tr>
-    <tr><td><code>-print-script</code></td><td>꺼짐</td><td>서버에서 실행될 스크립트를 출력하고 끝냅니다 (<code>-site</code> 필요).</td></tr>
-    <tr><td><code>-no-restart</code></td><td>꺼짐</td><td>서비스를 재시작하지 않습니다(<code>SKIP-RESTART</code> 로 기록).</td></tr>
-    <tr><td><code>-list-backups</code></td><td>꺼짐</td><td>백업 시점만 조회합니다.</td></tr>
-    <tr><td><code>-rollback</code></td><td>꺼짐</td><td>가장 최근 백업으로 되돌립니다.</td></tr>
-    <tr><td><code>-rollback-to</code></td><td>없음</td><td>지정한 14자리 시점(<code>YYYYmmddHHMMSS</code>)으로 되돌립니다.</td></tr>
-    <tr><td><code>-monitor</code></td><td>꺼짐</td><td>60초가 넘으면 진행 화면을 보여 줍니다. 5초 안에 Ctrl+C 3회면 종료합니다(종료 코드 130).</td></tr>
-    <tr><td><code>-gossh</code> / <code>-u</code> / <code>-p</code> / <code>-i</code> / <code>-P</code> / <code>-c</code> / <code>-t</code></td><td><code>gossh</code> / <code>root</code> / 없음 / 없음 / <code>22</code> / <code>0</code> / <code>0</code></td><td><code>gossh</code> 경로와 SSH 계정·비밀번호·키·포트·동시성·시간 제한</td></tr>
-    <tr><td><code>-remote-path</code></td><td><code>/root/ldap_apply.sh</code></td><td>서버에 잠시 둘 적용 스크립트 경로 (실행 뒤 지웁니다)</td></tr>
-  </tbody>
-</table>
-<p>종료 코드: <code>0</code> 정상, <code>1</code> 설정·인자 오류, <code>2</code> 일부 서버 FAIL 또는 응답 없음.</p>
+<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">bindpw 는 평문입니다</ac:parameter><ac:rich-text-body><p><code>conf/ldap_config.conf</code> 는 권한 600 으로 두고 커밋하지 마십시오. <code>../ldap_check/ldap_config.conf</code> 와 같은 내용이어야 합니다.</p></ac:rich-text-body></ac:structured-macro>
 
-<h3>7.2 <code>scripts/deploy_ldap.sh</code> 옵션</h3>
-<table>
-  <thead>
-    <tr><th>옵션 / 환경변수</th><th>뜻</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><code>-infra &lt;이름&gt;</code></td><td>대상 인프라. 적용·검증에는 필수입니다.</td></tr>
-    <tr><td><code>-dry-run</code></td><td>미리보기만 합니다.</td></tr>
-    <tr><td><code>-check-only</code></td><td>적용하지 않고 <code>ldap_check.sh</code> 검증만 합니다.</td></tr>
-    <tr><td><code>-config</code> / <code>-assets</code></td><td>기준 파일 / 자산현황 경로 (환경변수 <code>CONFIG</code>, <code>ASSETS</code> 로도 지정)</td></tr>
-    <tr><td><code>-list-backups</code> / <code>-rollback</code> / <code>-rollback-to &lt;시점&gt;</code></td><td>백업 조회 / 최근 시점 롤백 / 지정 시점 롤백</td></tr>
-    <tr><td><code>SHARED_CHECK</code></td><td>공유 경로 검증 스크립트 (기본 <code>/user/asdf/ldap_check.sh</code>)</td></tr>
-    <tr><td><code>CHECK_LOCAL</code></td><td>공유 경로가 없는 서버에 보낼 검증 스크립트 원본 (기본 <code>../../ldap_check/ldap_check.sh</code>)</td></tr>
-  </tbody>
-</table>
+<h2>4. 전체 작업은 어떤 순서로 진행되나요?</h2>
 
-<h3>7.3 <code>conf/ldap_config.conf</code> 키</h3>
-<table>
-  <thead>
-    <tr><th>키</th><th>뜻</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><code>default_site</code></td><td>자산현황에 없는 서버에 쓸 기본 사이트. 비우면 그 서버를 건너뜁니다.</td></tr>
-    <tr><td><code>s4.enabled</code> / <code>s4.prefix</code> / <code>s4.services</code></td><td><code>true</code> 이면 <code>s4.prefix</code>(예: <code>s4</code>)로 시작하는 서버는 RHEL 8 이상이라도 <code>nslcd</code>/<code>ntp</code> 를 씁니다.</td></tr>
-    <tr><td><code>infra.&lt;이름&gt;.dns</code> / <code>.ntp</code></td><td>인프라의 DNS·NTP 서버 목록 (쉼표 구분)</td></tr>
-    <tr><td><code>infra.&lt;이름&gt;.uri1~3</code></td><td>LDAP 서버 URI. <code>NONE</code> 이면 설정하지 않습니다.</td></tr>
-    <tr><td><code>infra.&lt;이름&gt;.binddn</code> / <code>.bindpw</code></td><td>LDAP 바인드 계정과 비밀번호 (평문, 파일 권한 600 필수)</td></tr>
-    <tr><td><code>infra.&lt;이름&gt;.site.&lt;사이트&gt;.uri_order</code></td><td>그 사이트에 쓸 URI 순서 (예: <code>uri1,uri2,uri3</code>)</td></tr>
-    <tr><td><code>infra.&lt;이름&gt;.site.&lt;사이트&gt;.storage</code> / <code>.mountpoint</code></td><td><code>auto.appl</code> 의 스토리지 이름(인프라 안에서 고유, 사이트 판별 키)과 원격 마운트 경로</td></tr>
-  </tbody>
-</table>
+<p><ac:image ac:width="900" ac:alt="ldap_change.sh 전체 흐름"><ri:attachment ri:filename="guide_main_flow.png"/></ac:image></p><p><em>ldap_change.sh 전체 흐름</em></p>
 
-<h2>8. 문제가 생기면?</h2>
-<ul>
-  <li><strong>적용 뒤 로그인이 안 된다:</strong> 6절의 롤백을 실행하십시오. <code>./scripts/deploy_ldap.sh -rollback -infra &lt;인프라&gt;</code></li>
-  <li><strong>검증에서 <code>auto.appl</code> 이 FAIL 이다:</strong> <code>auto.appl</code> 원복 전이면 정상입니다. 4절대로 원복하고 <code>-check-only</code> 로 다시 검증하십시오.</li>
-  <li><strong>DNS 가 원래대로 돌아왔다:</strong> NetworkManager 가 재시작하면서 <code>/etc/resolv.conf</code> 를 덮어쓸 수 있습니다. NetworkManager 설정은 이 도구가 다루지 않습니다.</li>
-  <li><strong>서버가 "건너뜀" 경고로 빠졌다:</strong> 그 서버가 <code>assets.txt</code> 에 없고 <code>default_site</code> 도 없습니다. <code>assets.txt</code> 에 서버를 추가하십시오.</li>
-  <li><strong><code>sssd.conf</code> 가 FAIL 이다:</strong> <code>[domain/...]</code> 섹션이 없는 서버입니다. SSSD 가 구성되지 않은 서버이므로 먼저 SSSD 를 구성하십시오.</li>
-</ul>
-<ac:structured-macro ac:name="note">
-  <ac:rich-text-body>
-    <p><strong>비밀번호 노출 주의:</strong> 서버에 보내는 적용 스크립트(<code>/root/ldap_apply.sh</code>, 권한 600, 실행 뒤 삭제)에 <code>bindpw</code> 가 들어 있습니다. 전송하는 순간 관리 서버의 <code>ps</code> 에 base64 문자열이 잠깐 보일 수 있습니다.</p>
-  </ac:rich-text-body>
-</ac:structured-macro>
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>대상 인프라 선택</strong></td><td>계정을 고르면 <code>{계정}.txt</code> 의 대상을 보여 줍니다. 목록 뒤에는 수동 입력 세 가지, 미리보기(7번), 표준본 불러오기(8번) 항목이 붙어 있습니다. 미리보기와 표준본 불러오기는 끝나면 이 선택 화면으로 돌아옵니다.</td></tr><tr><td>2</td><td><strong>재시작 여부</strong></td><td><code>서비스(autofs, sssd 또는 nslcd, chronyd 또는 ntpd)를 재시작할까요? (Y/N):</code> 기본값이 없어서 Enter 만 누르면 다시 묻습니다.</td></tr><tr><td>3</td><td><strong>dry-run</strong></td><td>노드의 파일은 바꾸지 않고 사이트, VIP 대역, 양식, 바뀔 내용을 보여 줍니다. 비밀번호는 가려집니다.</td></tr><tr><td>4</td><td><strong>적용 요약</strong></td><td>대상 수, 인프라, 사이트별 URI 순서와 최종 URI, appl 값, 노드별 IP, 재시작 여부가 나옵니다. dry-run 에서 실패한 노드는 빨갛게 표시합니다.</td></tr><tr><td>5</td><td><strong>실제 적용할까요?</strong></td><td><code>위 내용으로 실제 적용할까요? (y/N):</code> 에서 y 를 눌러야 서버가 바뀝니다. 그 밖의 답은 취소입니다.</td></tr><tr><td>6</td><td><strong>체크</strong></td><td>적용에 성공한 노드(OK, 변경 없음)만 체크하고, 실패한 노드는 따로 표시합니다.</td></tr></tbody></table>
 
-<h2>9. 자주 묻는 질문 (FAQ)</h2>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: ./ldap_change.sh 메인 메뉴 (대상 인프라 선택)</ac:parameter><ac:plain-text-body><![CDATA[$ LDAPC_USER=kim ./ldap_change.sh
+user : kim (LDAPC_USER)
+=== 대상 인프라 선택 ===
+  1) infra-a
+  2) infra-b
+  3) ccc-lab (CCC)
+  4) 수동 입력 / 설정 추가
+  5) 수동 입력 / 일회성 적용 (저장하지 않음)
+  6) 수동 입력 / CCC 설정 추가 (설정 파일에 저장)
+  7) 설정 파일 미리보기 (저장된 인프라)
+  8) 표준본 불러오기 (운영 노드에서 읽어 저장)
+선택 (번호): 4]]></ac:plain-text-body></ac:structured-macro>
 
-<p><strong>Q. ldap_setting 은 무엇을 하는 도구인가요?</strong><br/>
-A. 여러 서버의 LDAP · DNS · NTP · autofs 설정 파일 7종을 인프라·사이트 기준값으로 한 번에 바꾸는 도구입니다. 표준 명령은 <code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt;</code> 입니다.</p>
+<p>저장된 인프라가 번호로 나오고, 그 뒤에 수동 입력 세 가지, 미리보기, 표준본 불러오기가 붙습니다. 저장된 인프라가 셋이면 4번부터 이어집니다.</p>
 
-<p><strong>Q. 처음 적용할 때 어떤 순서로 하나요?</strong><br/>
-A. <code>-dry-run</code> 으로 미리 보고, <code>-host</code> 로 1대에 먼저 적용하고, 로그인을 확인한 뒤 전체에 적용합니다.</p>
+<table class="wrapped"><tbody><tr><th>재시작 / 이동</th><th>새 auto.appl 위치 / 서비스</th></tr><tr><td>재시작 Y</td><td>/etc/auto.appl, 적용 후 재시작</td></tr><tr><td>재시작 N, 이동 Y</td><td>/root/auto.appl, 나중에 <code>mv_appl.sh</code> 를 실행할 때 재시작</td></tr><tr><td>재시작 N, 이동 N</td><td>/etc/auto.appl, 재시작 안 함</td></tr></tbody></table>
 
-<p><strong>Q. 적용하면 서비스가 재시작되나요?</strong><br/>
-A. 아니요. 적용 때는 재시작하지 않습니다. 롤백 때만 복원한 파일의 서비스를 재시작합니다. <code>auto_setup</code> 에서 실행하면 롤백 때도 재시작하지 않습니다.</p>
+<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">IP 변경 직후에는 보통 재시작 N, 이동 Y</ac:parameter><ac:rich-text-body><p>재부팅 전에 재시작하면 기존 네트워크에서 새 LDAP/DNS/NTP 서버에 닿지 못해 인증과 autofs 가 멈출 수 있습니다. 이동해 둔 <code>/root/auto.appl</code> 은 네트워크 작업이 끝난 뒤 화면에 안내된 <code>gossh ... &quot;bash /root/mv_appl.sh&quot;</code> 를 그대로 복사해 실행하면 <code>/etc/auto.appl</code> 로 옮겨지고 서비스가 재시작됩니다.</p></ac:rich-text-body></ac:structured-macro>
 
-<p><strong>Q. 적용이 끝났는지 어떻게 확인하나요?</strong><br/>
-A. <code>./scripts/deploy_ldap.sh -infra &lt;인프라&gt; -check-only</code> 로 <code>ldap_check</code> 검증을 실행합니다. 그리고 서버 몇 대에 직접 접속해 <code>id &lt;계정&gt;</code> 과 <code>ls /appl</code> 을 확인합니다.</p>
+<p>결과 요약은 아래처럼 나옵니다. 종료 코드는 정상 0(취소 포함), 준비나 입력 오류 1, 잘못된 옵션 2, 일부 노드의 적용 또는 체크 실패 3 입니다. 일부 노드가 실패해도 성공한 노드는 되돌리지 않습니다. 화면에 나온 내용은 <code>LOG/{계정}.log</code> 에 남고, 색 코드와 bindpw, SSH 비밀번호는 기록하지 않습니다.</p>
 
-<p><strong>Q. <code>-infra</code> 를 빼면 어떻게 되나요?</strong><br/>
-A. 실행하지 않습니다. 잘못된 인프라에 적용하는 사고를 막기 위해 기본값이 없습니다.</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">결과 요약</ac:parameter><ac:plain-text-body><![CDATA[설정 파일  OK 3대, FAIL 0대
+마운트     OK 3대, WARN 0대, 보류 0대, FAIL 0대
+최종 결과  OK 3대, WARN 0대, 보류 0대, FAIL 0대]]></ac:plain-text-body></ac:structured-macro>
 
-<p><strong>Q. IP 와 LDAP 을 같이 바꾸려면?</strong><br/>
-A. <code>auto_setup</code> 에서 <code>m</code> → <code>3 IP+LDAP 변경</code> 을 씁니다. IP 만 바꾸려면 <code>ip_change</code> 도구를 쓰십시오.</p>
+<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">먼저 몇 대만 적용해 보십시오</ac:parameter><ac:rich-text-body><p><code>{계정}.txt</code> 에 서버 몇 대만 적어 먼저 적용해 보십시오. 적용이 끝나면 대상 서버 몇 대에 직접 접속해 <code>id &lt;계정&gt;</code>, <code>ls /appl</code> 을 확인하십시오. 이 도구가 확인하는 것은 설정 파일과 /appl 마운트이고, 실제 LDAP 로그인은 확인하지 않습니다.</p></ac:rich-text-body></ac:structured-macro>
 
-<p><strong>Q. AWX 가 있는데 이 도구를 써도 되나요?</strong><br/>
-A. AWX 표준 프로세스를 먼저 쓰십시오. AWX 로 실행할 수 없거나 너무 바쁠 때만 <code>ldap_setting</code> 을 쓰십시오.</p>
+<h2>5. 새 인프라는 어떻게 입력해서 저장하나요?</h2>
+
+<p>인프라 선택 화면에서 &quot;수동 입력 / 설정 추가&quot;를 고르면 7단계 화면이 열립니다. 입력한 값은 <code>conf/ldap_config.conf</code> 에 저장되어 다음부터 목록에 나옵니다. 한 번만 쓸 때는 &quot;수동 입력 / 일회성 적용 (저장하지 않음)&quot;을 고릅니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="수동 입력 7단계"><ri:attachment ri:filename="guide_manual_flow.png"/></ac:image></p><p><em>수동 입력 7단계</em></p>
+
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>시작 방법</strong></td><td>기준이 될 인프라를 고르면 그 값이 미리 채워집니다. 처음부터 넣으려면 &quot;직접 입력&quot;을 고릅니다. 기준 인프라 자체는 바뀌지 않습니다.</td></tr><tr><td>2</td><td><strong>LDAP</strong></td><td>uri1~3, binddn, bindpw 를 넣습니다. binddn 은 앞의 <code>uid=</code> 와 뒷부분이 자동으로 붙습니다. bindpw 는 화면에 그대로 보입니다.</td></tr><tr><td>3</td><td><strong>사이트별 URI 순서와 appl</strong></td><td>두 번째 사이트부터 mountpoint 와 wappl_mount 를 비우면 첫 사이트 값을 따라갑니다. wappl_mount 에 <code>delete</code> 를 넣으면 그 사이트에는 /wappl 을 만들지 않습니다.</td></tr><tr><td>4</td><td><strong>최종 확인</strong></td><td>화면 아래의 [설정 파일 미리보기]로 서버에 써질 파일을 확인하고, y 로 저장하거나 n 으로 이번만 씁니다.</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: 수동 입력 2/7 LDAP 단계</ac:parameter><ac:plain-text-body><![CDATA[LDAP 인프라 수동 입력   [2/7] LDAP
+    뜻: binddn [필수] - LDAP 에 접속할 계정 이름입니다. 앞의 uid= 와 뒷부분은 자동으로
+    붙습니다.
+    예: svc
+-- 입력 칸 4/5 -----------------------------------------------------------------
+URI ldap://[10.0.0.11          ]/ ldap://[10.0.0.12          ]/ ldap://[HPC URI 입력   ]/
+binddn uid=[svc                 ],ou=user,ou=system,dc=example,dc=com
+bindpw [Example123                       ]
+
+-- 완성될 설정 미리보기 --------------------------------------------------------
+infra.new1.binddn = uid=svc,ou=user,ou=system,dc=example,dc=com
+infra.new1.bindpw = Example123
+
+-- 쓸 수 있는 키 ---------------------------------------------------------------
+Enter/Tab 다음 칸(마지막 칸은 다음 단계) | Shift-Tab 이전 칸 | 방향키 이동
+Backspace 지우기 | Esc 이전 단계 | Ctrl+C 취소]]></ac:plain-text-body></ac:structured-macro>
+
+<p>URI 칸의 빈칸 안내는 노란색으로 보입니다. 아래쪽의 &quot;완성될 설정 미리보기&quot;가 입력에 따라 바뀝니다. 80x24 이상의 터미널이어야 합니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: 수동 입력 7/7 최종 확인과 설정 파일 미리보기</ac:parameter><ac:plain-text-body><![CDATA[LDAP 인프라 수동 입력   [7/7] 최종 확인
+뜻: 아래 값을 모두 확인한 뒤 저장할지 고르십시오. [필수]
+예: 다음에도 쓸 인프라이면 y, 이번 작업에만 쓸 값이면 n
+-- 미리보기 18-34/52줄  (위에 더 있음: PgUp, 아래에 더 있음: PgDn) -------------
+[설정 파일 미리보기]
+    사이트 MR (1/2)  좌/우 방향키로 사이트 바꾸기
+-- 공통 ------------------------------------------------------------------------
+> [-] /etc/openldap/ldap.conf  (공통 양식)
+      URI ldap://10.0.0.11 ldap://10.0.0.12 ldap://10.0.0.13
+      binddn uid=svc,ou=user,ou=system,dc=example,dc=com
+      bindpw Example123
+  [+] /etc/autofs.conf  (표준본(참고용))
+  [+] /etc/autofs_ldap_auth.conf  (표준본 없음 - 불러오기 필요)
+  [+] /etc/resolv.conf  (공통 양식)
+  [+] /etc/auto.appl  (인프라 전용 양식)
+-- RHEL 8·9 --------------------------------------------------------------------
+  [+] /etc/sssd/sssd.conf  (표준본(참고용))
+  [+] /etc/chrony.conf  (공통 양식)
+-- RHEL 6·7 --------------------------------------------------------------------
+  [+] /etc/nslcd.conf  (표준본(참고용))
+  [+] /etc/ntp.conf  (표준본 없음 - 불러오기 필요)
+저장할까요?  y = 저장(이름 입력)   n = 저장하지 않고 이번만 사용
+-- 쓸 수 있는 키 ---------------------------------------------------------------
+y 저장 | n 이번만 사용 | 위/아래 또는 Tab 파일 고르기 | Enter 펼침/접기
+좌/우 사이트 | e 양식 편집 | i 이 파일 불러오기 | I 모두 불러오기
+PgUp/PgDn, Home/End 내용 보기 | Esc 이전 단계 | Ctrl+C 취소]]></ac:plain-text-body></ac:structured-macro>
+
+<p>공통, RHEL 8·9, RHEL 6·7 묶음별로 파일이 나옵니다. 위/아래(↓/↑) 또는 Tab 으로 파일을 고르고 Enter 로 펼칩니다. 한 번에 한 파일만 펼쳐지고, 펼친 채로 위/아래로 옮기면 옮겨 간 파일이 펼쳐집니다. 펼친 내용이 길면 PgUp/PgDn 으로 봅니다. i 는 고른 파일 하나, I 는 9개 모두를 운영 노드에서 읽어 표준본으로 불러옵니다(기존 표준본과 다르면 바뀐 줄을 보여 주고 y 로 저장). 사이트가 둘 이상이면 좌/우 방향키로 사이트를 바꿉니다. RHEL 6·7 은 설정 파일 묶음의 이름입니다.</p>
+
+<ul><li>URI 입력칸의 빈칸 안내는 uri1=MR, uri2=DSR, uri3=HPC 이고 없으면 비웁니다. NTP 칸을 모두 비우면 DNS 값을 그대로 씁니다.</li><li>저장하면 설정 파일을 고치지 않고 바로 그 인프라로 적용을 이어 갑니다. 저장 직전에 원래 설정 파일을 <code>ldap_config.conf.bak.&lt;시각&gt;</code> 으로 백업합니다.</li><li>URI 집합, binddn, bindpw 가 모두 같은 인프라가 이미 있으면 저장되지 않습니다. 이번만 사용은 할 수 있습니다.</li><li>일회성 적용은 4단계(LDAP, DNS/NTP, appl 하나)만 입력하고, 자산현황에 없는 서버가 있어도 사이트를 묻지 않습니다. 설정 파일에 저장하지 않고 권한 600 임시 설정으로 작업한 뒤 지웁니다.</li></ul>
+
+<table class="wrapped"><tbody><tr><th>키</th><th>동작</th></tr><tr><td>Enter 또는 Tab</td><td>다음 칸</td></tr><tr><td>Shift-Tab</td><td>이전 칸</td></tr><tr><td>Esc</td><td>이전 단계 (첫 단계에서는 취소 확인)</td></tr><tr><td>Ctrl+C</td><td>취소 확인</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">CCC 인프라</ac:parameter><ac:rich-text-body><p>목록에 <code>(CCC)</code> 로 표시됩니다. &quot;수동 입력 / CCC 설정 추가&quot;에서 인프라 이름, LDAP(binddn 에 <code>{N}</code> 필수), 기본 DNS/NTP, VIP 를 입력합니다. 적용할 때 1~3자리 번호를 물으며 <code>1</code> 은 <code>ccc1_search</code>, <code>123</code> 은 <code>ccc123_search</code> 가 됩니다. 재시작 N 이어도 auto.appl 이동 질문은 없고, 체크에서도 /appl 마운트는 보지 않습니다.</p></ac:rich-text-body></ac:structured-macro>
+
+<h2>6. 표준본은 어떻게 불러오나요?</h2>
+
+<p>설정 파일 미리보기가 서버에 써질 전체 내용을 보여 주려면 표준본이 필요합니다. 운영 중인 서버의 실제 설정 파일을 읽어 <code>conf/base/</code> 에 저장해 두는 것이 표준본이고, 한 번만 해 두면 됩니다. 표준본이 없어도 적용과 미리보기는 되지만, 미리보기에 도구가 바꾸는 줄만 보입니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="표준본 불러오기 흐름"><ri:attachment ri:filename="guide_base_flow.png"/></ac:image></p><p><em>표준본 불러오기 흐름</em></p>
+
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>--import-base 노드 이름</strong></td><td>RHEL 8·9 서버 한 대와 RHEL 6·7 서버 한 대를 줍니다. 한쪽만 하려면 다른 쪽에 <code>-</code> 를 씁니다.</td></tr><tr><td>2</td><td><strong>노드 접속과 OS 버전 확인</strong></td><td>각 노드의 OS 버전이 맞는지 먼저 봅니다. 하나라도 틀리거나 접속하지 못하면 아무것도 저장하지 않습니다.</td></tr><tr><td>3</td><td><strong>값을 변수로 바꿔 저장</strong></td><td>URI, binddn, bindpw, DNS, NTP 값은 <code>{uri1}</code>, <code>{binddn}</code>, <code>{bindpw}</code> 같은 변수로 바꿔 저장하므로 옛 비밀번호가 파일에 남지 않습니다.</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">표준본 불러오기</ac:parameter><ac:plain-text-body><![CDATA[./ldap_change.sh --import-base svr001 svr101     # 8·9 노드, 6·7 노드
+./ldap_change.sh --import-base svr001 -          # 8·9 노드만
+./ldap_change.sh --import-base svr001 - -p       # 비밀번호로 접속]]></ac:plain-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: --import-base 실행 결과</ac:parameter><ac:plain-text-body><![CDATA[$ ./ldap_change.sh --import-base svr001 svr101
+
+[2026-12-07 10:15:03] 표준본 불러오기: RHEL 8·9 노드=svr001, RHEL 6·7 노드=svr101
+표준본 불러오기: 저장 위치=/opt/ldap_setting/conf/base
+  노드 RHEL 8·9  svr001                   확인됨 (RHEL 8)
+  노드 RHEL 6·7  svr101                   확인됨 (RHEL 7)
+  공통      /etc/openldap/ldap.conf            저장 (변수 3개)
+  공통      /etc/autofs.conf                   저장 (변수 1개)
+  공통      /etc/autofs_ldap_auth.conf         없음 — 노드에 없어 건너뜀
+  공통      /etc/resolv.conf                   저장 (변수 2개)
+  공통      /etc/auto.appl                     저장 (변수 3개)
+  RHEL 8·9  /etc/sssd/sssd.conf                저장 (변수 3개)
+  RHEL 8·9  /etc/chrony.conf                   저장 (변수 2개)
+  RHEL 6·7  /etc/nslcd.conf                    저장 (변수 3개)
+  RHEL 6·7  /etc/ntp.conf                      저장 (변수 2개)
+  묶음 공통      저장 4, 없음 1, 오류 0
+  묶음 RHEL 8·9  저장 2, 없음 0, 오류 0
+  묶음 RHEL 6·7  저장 2, 없음 0, 오류 0
+결과: 완료]]></ac:plain-text-body></ac:structured-macro>
+
+<p>저장은 초록색, 없음은 노란색, 오류는 빨간색입니다. 서버에 없는 파일은 &quot;없음&quot;으로 표시하고 건너뜁니다.</p>
+
+<ul><li>서버는 읽기만 하고 바꾸지 않습니다. 계정 선택과 대상 목록 없이 바로 실행되고 LOG 도 남기지 않습니다.</li><li>RHEL 8·9 서버에서는 공통 파일 5개(ldap.conf, autofs.conf, autofs_ldap_auth.conf, resolv.conf, auto.appl)와 sssd.conf, chrony.conf 를 읽습니다. RHEL 6·7 서버에서는 nslcd.conf, ntp.conf 를 읽습니다. 8·9 서버를 주지 않으면 공통 파일도 6·7 서버에서 읽습니다.</li><li>다시 불러오면 같은 묶음의 이전 표준본이 <code>conf/base/&lt;묶음&gt;.bak.&lt;시각&gt;</code> 으로 옮겨집니다.</li><li>인프라 선택 화면의 &quot;표준본 불러오기 (운영 노드에서 읽어 저장)&quot; 항목으로도 같은 일을 합니다. 이때는 노드 이름을 두 번 묻고(Enter 는 건너뜀) &quot;표준본을 불러올까요? (y/N)&quot; 로 확인합니다.</li></ul>
+
+<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">conf/base/ 권한</ac:parameter><ac:rich-text-body><p>서버의 옛 비밀번호는 파일에 남지 않지만, <code>conf/base/</code> 는 권한 700/600 으로 두십시오.</p></ac:rich-text-body></ac:structured-macro>
+
+<h2>7. 설정 파일 미리보기와 공통 양식은 어떻게 쓰나요?</h2>
+
+<p>미리보기는 서버에 접속하지 않고, 인프라와 사이트별로 서버에 써질 설정 파일 9개를 한 화면에서 보여 줍니다. 열 수 있는 곳은 세 군데입니다. 인프라 선택 화면의 &quot;설정 파일 미리보기 (저장된 인프라)&quot;, 수동 입력 &quot;설정 추가&quot;의 최종 확인 화면 아래, 그리고 명령으로 바로 여는 방법입니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">명령으로 바로 열기</ac:parameter><ac:plain-text-body><![CDATA[./ldap_change.sh --preview infra-a]]></ac:plain-text-body></ac:structured-macro>
+
+<p><code>--preview</code> 는 계정 선택, 대상 목록, 자산현황이 필요 없고 <code>-p</code>, <code>-check</code>, <code>-rollback</code>, <code>-hosts</code> 와는 함께 쓸 수 없습니다. <code>ssh</code> 로 접속한 상태에서는 <code>ssh -t</code> 로 접속하십시오. 터미널이 없으면 종료 코드 1 로 끝납니다. 화면은 LOG 에 남지 않습니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: --preview &lt;인프라&gt; 실행</ac:parameter><ac:plain-text-body><![CDATA[$ ./ldap_change.sh --preview infra-a
+표준본이 없습니다 — --import-base 로 불러오면 미리보기에 전체 파일이 보입니다]]></ac:plain-text-body></ac:structured-macro>
+
+<p>표준본이 없으면 실행 직후 노란색 안내가 먼저 나옵니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: --preview 화면 (파일 하나를 펼친 상태)</ac:parameter><ac:plain-text-body><![CDATA[LDAP 설정 파일 미리보기: infra-a
+뜻: 이 인프라를 적용하면 노드에 써질 설정 파일입니다. 파일을 고르고 Enter 로 내용을 펼칩니다.
+예: 표준본은 참고용이며, 실제 적용은 정해진 줄만 바뀝니다
+-- 미리보기 1-17/22줄  (아래에 더 있음: PgDn) ----------------------------------
+[설정 파일 미리보기]
+사이트 MR (1/2)  좌/우 방향키로 사이트 바꾸기
+-- 공통 ------------------------------------------------------------------------
+  [+] /etc/openldap/ldap.conf  (공통 양식)
+> [-] /etc/autofs.conf  (표준본 없음 - 불러오기 필요)
+      표준본 없음 — 불러오기 필요 (아래는 도구가 바꾸는 줄만)
+      ldap_uri = "ldap://10.0.0.11 ldap://10.0.0.12 ldap://10.0.0.13"
+  [+] /etc/autofs_ldap_auth.conf  (표준본 없음 - 불러오기 필요)
+  [+] /etc/resolv.conf  (공통 양식)
+  [+] /etc/auto.appl  (공통 양식)
+-- RHEL 8·9 --------------------------------------------------------------------
+  [+] /etc/sssd/sssd.conf  (표준본 없음 - 불러오기 필요)
+  [+] /etc/chrony.conf  (공통 양식)
+-- 쓸 수 있는 키 ---------------------------------------------------------------
+위/아래 또는 Tab 파일 고르기 | Enter 펼침/접기 | 좌/우 사이트 | e 양식 편집
+i 이 파일 불러오기 | I 모두 불러오기 | PgUp/PgDn, Home/End 내용 보기
+Esc 나가기]]></ac:plain-text-body></ac:structured-macro>
+
+<p>표준본이 없는 파일은 도구가 바꾸는 줄만 보입니다. Esc 또는 q 로 닫습니다.</p>
+
+<table class="wrapped"><tbody><tr><th>파일 이름 옆 표시</th><th>뜻</th></tr><tr><td>인프라 전용 양식</td><td>이 인프라만을 위한 양식으로 파일 전체를 씁니다</td></tr><tr><td>공통 양식</td><td>전용 양식이 없는 모든 인프라가 같이 쓰는 양식으로 파일 전체를 씁니다</td></tr><tr><td>표준본(참고용)</td><td>서버에서 읽어 온 표준본입니다. 실제 적용은 도구가 맡은 줄만 바뀝니다</td></tr><tr><td>표준본 없음</td><td>도구가 바꾸는 줄만 보입니다. 표준본을 불러오십시오</td></tr><tr><td>적용 안 함</td><td>CCC 인프라의 auto.appl 처럼 쓰지 않는 파일입니다</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">미리보기에서는 bindpw 가 가려지지 않습니다</ac:parameter><ac:rich-text-body><p>주변에 사람이 있는지 확인하고 여십시오. 양식을 쓰는 파일은 백업한 뒤 파일 전체를 양식대로 바꾸므로, 양식에 없는 기존 설정은 사라집니다. sssd.conf 처럼 서버마다 다른 설정이 있는 파일은 확인하고 쓰십시오.</p></ac:rich-text-body></ac:structured-macro>
+
+<p><ac:image ac:width="900" ac:alt="공통 양식 vim 편집 흐름"><ri:attachment ri:filename="guide_edit_flow.png"/></ac:image></p><p><em>공통 양식 vim 편집 흐름</em></p>
+
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>e 를 눌러 vim 열기</strong></td><td>원하는 파일에 커서를 두고 e 를 누르면 vim(또는 <code>$EDITOR</code>)이 열립니다. 편집기가 없으면 &quot;편집기를 찾을 수 없습니다 (EDITOR 환경변수를 정하거나 vim 을 설치하십시오)&quot; 라고 나옵니다.</td></tr><tr><td>2</td><td><strong>적용 범위 경고와 바뀐 줄</strong></td><td>편집기를 닫으면 바뀐 줄과 함께 &quot;이 양식은 인프라 N개 모두에 적용됩니다&quot; 라는 경고가 나옵니다. 공통 양식을 바꾸면 전용 양식이 없는 모든 인프라에 영향이 갑니다.</td></tr><tr><td>3</td><td><strong>y 저장</strong></td><td>설정 파일을 <code>.bak</code> 으로 백업한 뒤 공통 양식을 반영합니다.</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: vim 에서 공통 양식 고치기</ac:parameter><ac:plain-text-body><![CDATA[URI {uri1} {uri2} {uri3}
+binddn {binddn}
+bindpw {bindpw}
+TIMEOUT 5
+~
+~
+~
+~
+:wq]]></ac:plain-text-body></ac:structured-macro>
+
+<p>사용할 수 있는 변수는 {uri1}~{uri3}, {binddn}, {bindpw}, {dns1}~{dns3}, {ntp1}~{ntp3}, {storage}, {mountpoint}, {wappl_mount} 입니다. 공통 양식이 아직 없으면 표준본 내용(표준본도 없으면 도구가 바꾸는 줄)으로 시작하고, 저장하면 새 공통 양식이 만들어집니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">터미널 화면: vim 을 닫은 뒤: 적용 범위 경고와 저장 확인</ac:parameter><ac:plain-text-body><![CDATA[공통 양식 편집: /etc/openldap/ldap.conf
+이 양식은 인프라 3개 모두에 적용됩니다 (전용 양식이 있는 인프라 제외: infra-b). 저장하면
+설정 파일(conf/ldap_config.conf)의 공통 양식이 바뀝니다.
+-- 바뀐 줄 (+ 추가 / - 삭제) 1줄 -----------------------------------------------
++ TIMEOUT 5
+
+-- 쓸 수 있는 키 ---------------------------------------------------------------
+y 저장 | e 다시 편집 | r 원래대로(편집본 삭제) | Esc 나중에(편집본 남김)
+위/아래 내용 보기]]></ac:plain-text-body></ac:structured-macro>
+
+<p>y 를 누르기 전에는 설정 파일이 바뀌지 않습니다. 위/아래 방향키로 바뀐 내용을 볼 수 있습니다.</p>
+
+<table class="wrapped"><tbody><tr><th>키</th><th>동작</th></tr><tr><td>y</td><td>저장. 설정 파일을 <code>.bak</code> 으로 백업한 뒤 공통 양식을 반영</td></tr><tr><td>e</td><td>다시 편집</td></tr><tr><td>r</td><td>원래대로. 편집본을 지움</td></tr><tr><td>Esc</td><td>나중에. 편집본을 남겨 두고 나감</td></tr><tr><td>위/아래</td><td>바뀐 내용 보기</td></tr></tbody></table>
+
+<ul><li>변수 이름이 틀리는 등 양식에 문제가 있으면 줄 번호를 보여 주고 저장하지 못하게 합니다. e 로 다시 고치십시오.</li><li>Esc 로 나중에 하면 편집본이 <code>conf/</code> 폴더의 <code>work/template_edit</code> 에 남고, 그 파일 옆에 &quot;(편집 중인 사본 있음)&quot; 이 붙습니다. 다음에 같은 파일에서 e 를 누르면 &quot;이전 편집본이 남아 있습니다. 이어서 편집할까요?&quot; 라고 묻고, y 는 이어서, n 은 버리고 새로 시작합니다.</li><li>전용 양식이 있는 인프라에서는 전용 양식이 우선하므로 공통 양식을 고쳐도 그 인프라의 미리보기는 바뀌지 않습니다. 화면에 같은 안내가 나옵니다.</li><li>CCC 인프라의 auto.appl 은 쓰지 않는 파일이라 편집할 수 없습니다.</li><li>일회성 적용이나 &quot;이번만 사용&quot; 중이어도 저장하면 설정 파일의 공통 양식이 실제로 바뀝니다.</li></ul>
+
+<h2>8. 체크, 되돌리기, 새 IP 목록은 어떻게 쓰나요?</h2>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:parameter ac:name="title">체크와 되돌리기</ac:parameter><ac:plain-text-body><![CDATA[./ldap_change.sh -check
+LDAPC_USER=kim ./ldap_change.sh -check -hosts hosts.txt
+./ldap_change.sh -rollback]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li><code>-check</code> 는 노드를 바꾸지 않고, 설정 파일과 /appl 마운트가 선택한 인프라, 사이트, VIP 대역의 값과 같은지 봅니다. 일반 인프라는 auto.appl 위치를 묻습니다. 1) <code>/etc/auto.appl</code> 은 재시작했거나 <code>mv_appl.sh</code> 로 원복한 뒤이고, 2) <code>/root/auto.appl</code> 은 이동만 하고 <code>mv_appl.sh</code> 를 실행하기 전입니다.</li><li>FAIL 은 빨간색이고 종료 코드가 3 입니다. WARN 과 보류(HOLD)는 노란색이고 종료 코드는 0 입니다. 양식을 쓰는 노드는 완성된 내용의 SHA-256 으로 전체를 비교하므로, <code>ldap_check.sh</code> 단독 실행 대신 이 <code>-check</code> 로 확인하십시오.</li><li><code>-rollback</code> 은 각 노드에 남은 가장 최근 백업으로 설정 파일(auto.appl, auto.master 포함)을 되돌립니다. &quot;서비스를 재시작할까요? (Y/N)&quot; 와 &quot;되돌릴까요? (y/N)&quot; 를 묻고 y 를 눌러야 실행합니다. 노드에 백업이 없으면 그 노드는 FAIL 입니다.</li><li>적용이 새로 만든 파일(보통 <code>autofs_ldap_auth.conf</code>)은 백업이 없어 되돌릴 수 없습니다. 지우지는 않고 <code>NO-BACKUP</code> 으로 알리기만 하므로 필요하면 직접 지우십시오. 파일을 손으로 복사해 되돌리지 마십시오.</li><li><code>-hosts hosts.txt</code> 는 한 줄에 <code>hostname 새IP</code> 를 적은 파일입니다. VIP 대역에 따라 DNS/NTP 가 달라지는 인프라에서 IP 변경 직후에 씁니다. 오류가 있으면 줄 번호와 이유를 보여 주고 노드를 건드리지 않고 끝납니다. 재부팅 전에 다시 실행하거나 체크할 때는 <code>work/</code> 아래에 만들어진 <code>targets.txt</code> 를 <code>-hosts</code> 로 주십시오.</li><li>자산현황에 없는 서버가 있으면 실행 초반에 사이트를 묻습니다(&quot;모두 같은 사이트 / 서버마다 고르기&quot;). 고른 사이트는 이번 실행에만 쓰고 <code>conf/assets.txt</code> 는 바뀌지 않으니, 계속 쓸 서버는 자산현황에 추가하십시오.</li></ul>
+
+<h2>9. 화면에서 쓰는 키는 무엇인가요?</h2>
+
+<table class="wrapped"><tbody><tr><th>화면</th><th>키와 동작</th></tr><tr><td>모든 y/N 질문</td><td>y 는 진행, Enter 나 그 밖의 답은 N</td></tr><tr><td>재시작 Y/N, 이동 Y/N</td><td>Y 또는 N 만 받습니다. Enter 만 누르면 다시 묻습니다</td></tr><tr><td>수동 입력</td><td>Enter, Tab 다음 칸 / Shift-Tab 이전 칸 / Esc 이전 단계 / Ctrl+C 취소 확인</td></tr><tr><td>설정 파일 미리보기</td><td>위아래(↓/↑) 또는 Tab, Shift+Tab 파일 고르기 / Enter 펼침과 접기(한 번에 한 파일) / 좌우 방향키 사이트 바꾸기 / PgUp, PgDn, Home, End 펼친 내용 보기 / e 공통 양식 편집 / i 이 파일 불러오기 / I 모두 불러오기 / Esc 또는 q 닫기</td></tr><tr><td>양식 편집 후</td><td>y 저장 / e 다시 편집 / r 원래대로 / Esc 나중에</td></tr><tr><td>남은 편집본이 있을 때</td><td>y 이어서 편집 / n 버리고 새로</td></tr></tbody></table>
+
+<p>Ctrl+C 나 kill 로 적용 도중에 멈추면 일부 노드가 이미 바뀌었을 수 있다는 안내와 함께 <code>-check</code> 와 <code>-rollback</code> 명령을 보여 줍니다. 도움말은 <code>./ldap_change.sh -h</code> 로 보고, <code>-h check</code>, <code>-h preview</code> 처럼 주제를 붙이면 상세 설명이 나옵니다. <code>-h</code> 는 아무것도 실행하지 않습니다.</p>
+
+<h2>10. 문제가 생기면 어떻게 하나요?</h2>
+
+<table class="wrapped"><tbody><tr><th>상황</th><th>대처</th></tr><tr><td>시작하자마자 엔진, gossh, 설정 파일, ldap_check.sh 가 없다고 나옴</td><td>없는 것을 한꺼번에 알려 줍니다. 안내된 위치에 두거나 <code>LDAPC_ENGINE</code>, <code>GOSSH</code>, <code>ldap_check_dir</code> 로 위치를 알려 주십시오. 노드는 바뀌지 않았습니다</td></tr><tr><td>&quot;계정 선택 메뉴를 쓸 수 없습니다&quot;</td><td><code>LDAPC_USER=&lt;계정&gt; ./ldap_change.sh</code> 로 계정을 지정하거나 스크립트 위쪽의 <code>user_route</code> 를 채웁니다</td></tr><tr><td><code>{계정}.txt</code> 가 없다며 양식만 만들고 끝남</td><td>만들어진 양식에 hostname 을 채우고 다시 실행합니다</td></tr><tr><td>재시작 질문이 계속 반복됨</td><td>Y 또는 N 으로만 답해야 합니다</td></tr><tr><td>사이트 이름이 assets.txt 와 다르다며 멈춤</td><td>대소문자까지 같은지 확인하고 자산현황이나 설정을 고칩니다. 한 대도 바뀌지 않았습니다. 2026-12-14 부터는 인프라에 없는 사이트를 기본 사이트로 경고 후 진행하고, 기본 사이트가 없을 때만 멈춥니다</td></tr><tr><td>자산현황 사이트가 인프라에 없다는 노란색 경고</td><td>그 노드는 기본 사이트(<code>-default-site</code> → <code>infra.&lt;이름&gt;.default_site</code> → 공통 <code>default_site</code>)로 적용했습니다. 맞는 사이트가 따로 있으면 설정이나 자산현황을 고치고 다시 실행합니다</td></tr><tr><td>dry-run 에서 일부 노드가 실패</td><td>이유는 dry-run 출력에 있습니다. 해결하고 다시 하거나, 계속하면 그 노드는 바뀌지 않거나 다시 실패합니다</td></tr><tr><td>일부 노드만 실패하고 종료 코드 3</td><td>성공한 노드는 그대로입니다. 실패한 노드만 원인을 고쳐 다시 실행하거나, 전체를 <code>-rollback</code> 으로 되돌립니다</td></tr><tr><td>체크 결과가 노란색 WARN, 보류</td><td>auto.appl 을 /root 에 둔 상태이거나 마운트가 아직 다른 상태입니다. <code>mv_appl.sh</code> 를 실행하거나 재시작한 뒤 <code>-check</code> 를 다시 합니다</td></tr><tr><td>체크에서 FAIL, &quot;다른 파일&quot;</td><td>표시된 파일과 항목을 노드에서 직접 확인합니다. 양식을 쓰는 파일이라면 양식이 의도한 값인지 미리보기에서 봅니다</td></tr><tr><td>수동 입력 저장이 거절됨</td><td>같은 URI, binddn, bindpw 의 인프라가 있습니다. 이번만 사용으로 진행하거나 기존 인프라를 쓰십시오</td></tr><tr><td>표준본 불러오기에서 아무것도 저장되지 않음</td><td>노드 중 하나의 OS 버전이 맞지 않거나 접속하지 못한 경우입니다. 8·9 칸에는 RHEL 8·9, 6·7 칸에는 RHEL 6·7 서버를 줬는지 확인하십시오</td></tr><tr><td>미리보기나 수동 입력 화면이 뜨지 않음</td><td>화면은 80x24 이상이어야 하고 터미널이 있어야 합니다. <code>ssh</code> 로 쓸 때는 <code>ssh -t</code> 로 접속합니다</td></tr><tr><td>양식 저장이 막히고 줄 번호가 나옴</td><td>그 줄의 변수 이름이나 블록 형식을 고치고 e 로 다시 편집합니다</td></tr></tbody></table>
+
+<ac:task-list><ac:task><ac:task-id>1</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>적용 전에 <code>{계정}.txt</code> 에 몇 대만 적어 먼저 시험했습니다.</ac:task-body></ac:task><ac:task><ac:task-id>2</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>dry-run 과 적용 요약에서 인프라, 사이트, 최종 URI 를 눈으로 확인했습니다.</ac:task-body></ac:task><ac:task><ac:task-id>3</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>적용 뒤 결과 요약에 FAIL 이 없는지 보고, 대상 서버 몇 대에서 <code>id &lt;계정&gt;</code> 과 <code>ls /appl</code> 을 확인했습니다.</ac:task-body></ac:task><ac:task><ac:task-id>4</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>재시작 N 으로 auto.appl 을 /root 로 옮겼다면, 네트워크 작업 뒤 <code>mv_appl.sh</code> 와 <code>-check</code> 를 실행했습니다.</ac:task-body></ac:task></ac:task-list>
+
+<h2>참고한 소스</h2><ul><li>ldap_setting/사용법.md: 운영자용 사용법 (<code>사용법.md</code>)</li><li>ldap_change.sh: 메뉴와 질문 문구 (<code>ldap_change.sh</code>)</li><li>internal/tui: 수동 입력과 미리보기 화면 (<code>internal/tui</code>)</li></ul>

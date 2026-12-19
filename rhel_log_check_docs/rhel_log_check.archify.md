@@ -1,0 +1,165 @@
+# 레드햇 log check(rhel-health-check)는 무엇을 점검하고, 리포트는 어떻게 읽나요? {#rhel-log-check}
+
+`rhel-health-check` 는 여러 RHEL·Rocky 서버의 **치명 장애 로그, 재부팅 전후 로그, OS 설치일, CPU·메모리 90% 이상 고부하 시점**을 한 번에 모아 보는 **읽기 전용** 점검 도구입니다. 실행은 `health_check.sh` 로 합니다.
+
+- 서버에는 아무것도 쓰지 않습니다. `gossh` 로 로그와 `sar`·`last` 결과를 읽기만 합니다.[](source:readme)
+- 경고성 로그(보정된 ECC, 디버그, 드라이버 초기화 등)는 걸러 내고, 6개 영역의 치명 로그만 `CRITICAL` 로 올립니다.[](source:readme)
+- 리포트는 위에 호스트별 상세, **맨 아래에 전체 요약**이 있습니다. 긴 출력은 맨 아래부터 읽습니다.
+- 2026-12-17 부터 대상 서버의 로그인 셸이 `csh`·`tcsh` 여도 점검 스크립트를 `bash` 로 실행합니다.[](source:csh)
+
+@answer scope="rhel-log-health-check 브랜치 755f548e(2026-12-17) 기준 · 화면은 가짜 gossh 로 시험 로그 3대(node01~03)를 읽은 실제 실행 결과(-no-sar, hostname·로그는 시험값)"
+@meta locale=ko
+@source readme title="README.md: 동작 방식, 플래그, 탐지 영역" path=README.md
+@source wrapper title="health_check.sh: 대화형 실행 스크립트" path=health_check.sh
+@source csh title="595bb741: csh/tcsh 로그인 셸에서도 bash 로 실행" path=health_check.sh
+
+## 0. 도구 요약 (핵심 사실) {#summary}
+
+@facts id=rhel-facts
+| 도구 이름 | 레드햇 log check (`rhel-health-check` 바이너리 + `health_check.sh` 실행 스크립트) |
+| 대상 | RHEL·Rocky Linux 서버 여러 대 (`/bin/bash` 만 있으면 됨) |
+| 하는 일 | `/var/log/messages`(보관 로테이션 포함), `dmesg`, `last -F`, `sar` 를 읽어 치명 장애·재부팅·고부하 시점을 리포트로 만듭니다. |
+| 서버 변경 | 없음. 읽기 전용입니다. {good:읽기 전용} |
+| 접속 방법 | 관리 서버의 `gossh` 로 접속합니다. 호스트를 100대씩 묶어 실행합니다. |
+| 리포트 저장 | 화면과 같은 내용을 `LOG/health-report-<시각>.txt` 에 평문으로 저장합니다. |
+| 붙여넣기 안전 | 리포트의 모든 줄은 `# ` 로 시작합니다. 터미널에 잘못 붙여 넣어도 명령이 실행되지 않습니다. |
+| 판정 | `CRITICAL`(치명 로그 있음), `OK`, `CONN_ERR`(접속 실패) |
+
+## 1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기) {#commands}
+
+| 하려는 일 | 명령 |
+| --- | --- |
+| 질문에 답하며 점검한다 | `./health_check.sh` |
+| 질문 없이 기본값으로 점검한다 | `./health_check.sh -y --hosts hosts.txt` |
+| user 를 지정해 질문 없이 점검한다 | `HEALTH_USER=prod ./health_check.sh -y` |
+| 특정 날짜 로그를 더 본다 | `./rhel-health-check -hosts hosts.txt -date 2026-12-10` |
+| sar 사용률 점검을 빼고 빨리 본다 | `./health_check.sh -y --hosts hosts.txt --no-sar` |
+| sar 기간과 임계값을 바꾼다 | `./health_check.sh -y --hosts hosts.txt --from 2026-12-01 --to 2026-12-15 --threshold 80` |
+| 현재 messages 만 본다 | `./rhel-health-check -hosts hosts.txt -rotated 0` |
+| gossh 경로를 직접 준다 | `./health_check.sh --gossh /opt/mgmt/bin/gossh` |
+| 사용법을 본다 | `./health_check.sh -h` |
+
+## 2. 처음 사용하기 전에 무엇을 준비하나? {#prepare}
+
+1. 같은 폴더에 `rhel-health-check`, `health_check.sh` 가 있는지 확인합니다. 실행 권한이 없으면 `chmod +x rhel-health-check health_check.sh` 를 실행합니다. 빌드는 필요 없습니다.
+2. 관리 서버에 `gossh` 가 있는지 확인합니다. `PATH` 나 `/usr/local/bin` 에 없으면 `health_check.sh` 맨 위의 `GOSSH_BIN` 에 경로를 적습니다.
+3. 호스트 목록을 만듭니다. `cp hosts.example.txt hosts.txt` 뒤 한 줄에 서버 하나를 적습니다. `#` 줄은 주석입니다.
+4. root 로 접속되는지 확인합니다. 일반 계정이면 `/var/log/messages` 를 읽지 못해 리포트에 노란색 `[주의]` 가 나옵니다.
+
+| `health_check.sh` 맨 위 변수 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `GOSSH_BIN` | 비어 있음 | `gossh` 실행 파일 절대 경로 |
+| `USER_ROUTE` | 비어 있음 | user 선택 스크립트(`info_mn.sh`, `info.sh`) 경로. 채우면 user 를 고르고 `<user>.txt` 를 씁니다. |
+| `HOSTS_DIR` | 비어 있음 | `<user>.txt` 를 찾을 폴더 |
+| `DEFAULT_HOSTS` | `hosts.txt` | `USER_ROUTE` 를 안 쓸 때 읽는 호스트 파일 |
+| `CONFIG_FILE` | 비어 있음 | 설정 JSON 경로 |
+| `REPORT_DIR` | `LOG` | 평문 리포트를 저장할 폴더 |
+
+## 3. 실행하면 무엇을 묻나? {#questions}
+
+`./health_check.sh` 는 user 를 고른 뒤(`USER_ROUTE` 를 채운 경우) 세 가지만 묻습니다. Enter 만 누르면 기본값입니다.
+
+| 질문 | 기본값 | 뜻 |
+| --- | --- | --- |
+| 로테이션 로그 검사 개수 | `all` | 보관 파일 전체를 봅니다. `0` 은 현재 `messages` 만, 숫자는 최근 그 개수만 봅니다. 일부만 보면 그 이전 재부팅은 리포트에서 빠집니다. |
+| 특정일 추가 검사 | 건너뜀 | `YYYY-MM-DD` 를 넣으면 그날 로그를 따로 확인합니다. |
+| 사용량 특정 기간 지정 | `N` | `y` 이면 `sar` 시작일·종료일을 묻습니다. `N` 이면 최근 30일, 임계값 90% 입니다. |
+
+재부팅 전후 1000줄 검사는 항상 하므로 묻지 않습니다. 질문을 모두 건너뛰려면 `-y` 를 줍니다.
+
+## 4. 점검은 어떤 순서로 진행되나? {#flow}
+
+@workflow id=rhel-flow title="rhel-health-check 점검 흐름"
+| role frontend | 사용자 |
+| role backend | 원격 읽기 |
+| role security | 판정 |
+| role external | 리포트 |
+| lane prep | 준비 |
+| lane collect | 수집 (읽기 전용) |
+| lane judge | 판정과 리포트 |
+| ask | health_check.sh 질문 | frontend | prep |
+| hosts | 호스트 목록 | frontend | prep |
+| s1 | 1단계 로그·dmesg·설치일 | backend | collect |
+| s2 | 2단계 재부팅 전후 1000줄 | backend | collect |
+| s3 | 3단계 sar 30일 | backend | collect |
+| filter | 경고성 로그 걸러냄 | security | judge |
+| rule | 6개 영역 치명 규칙 | security | judge |
+| report | 호스트별 상세 | external | judge |
+| sum | 전체 요약 표 | external | judge |
+| ask > hosts | |
+| hosts > s1 | gossh 100대씩 |
+| s1 > s2 | 부팅 흔적 서버만 |
+| s1 > s3 | 접속 성공 서버 |
+| s2 > filter | |
+| s3 > filter | |
+| filter > rule | |
+| rule > report | CRITICAL/OK | emphasis |
+| report > sum | |
+
+@steps id=rhel-steps
+| r1 | 1단계 로그·dmesg·설치일 | `messages` 와 보관 로테이션 전체(`.gz`, `.xz`, `.bz2` 포함), `dmesg`, `last -F`, 설치일 참조 파일을 한 번에 읽습니다. | rhel-flow | s1 |
+| r2 | 2단계 재부팅 전후 1000줄 | 부팅 흔적이 있는 서버만 다시 접속해, 재부팅마다 앞뒤 1000줄에 치명 로그가 있었는지 봅니다. | rhel-flow | s2 |
+| r3 | 3단계 sar 30일 | `/var/log/sa` 의 최근 30일 `sar -u`, `sar -r` 에서 90% 이상 구간의 시작·끝·피크를 기록합니다. `--no-sar` 이면 건너뜁니다. | rhel-flow | s3 |
+| r4 | 경고성 로그 걸러냄 | 디버그, 보정된 ECC, 드라이버 초기화, 사용자 앱이 낸 GPU Xid 등을 먼저 뺍니다. | rhel-flow | filter |
+| r5 | 6개 영역 치명 규칙 | 남은 로그 중 치명 규칙에 맞는 것만 남기고 내부 가중치로 확정합니다. 점수는 보이지 않고 의심 확률과 1줄 힌트만 보입니다. | rhel-flow | rule |
+| r6 | 전체 요약 표 | 리포트 맨 아래에 `CRITICAL`·`OK`·`CONN_ERR` 대수와 호스트별 한 줄 표가 나옵니다. | rhel-flow | sum |
+
+## 5. 리포트는 어떻게 읽나? {#read}
+
+맨 아래 `[전체 요약]` 부터 읽고, `CRITICAL` 서버의 상세 블록으로 올라갑니다.
+
+1. `[전체 요약]` 줄과 표에서 `CRITICAL`, `OK`, `CONN_ERR` 대수, `HW연관`, `90%+ 최신시점` 을 봅니다.
+2. `[90%+ 고부하 발생 시점 요약]` 에서 CPU·메모리가 90% 를 넘은 날짜와 시간대를 봅니다.
+3. 상세 블록에서 `HW:`·`OS:` 태그, 의심 확률, `↳ [dmesg 연관: ...]` 줄, 1줄 힌트를 봅니다.
+4. 노란색 `[경고] OS 설치일 참조 파일 수정 의심` 은 참고용입니다. 크리티컬 건수에 들어가지 않습니다.
+
+@image id=shot-summary path=term_rhel_summary.png alt="rhel-health-check 리포트의 전체 요약" caption="전체 요약: node01 CRITICAL 5건(NVMe·I/O·XFS·MCE·ECC), node02 OK, node03 접속 실패"
+
+@image id=shot-detail path=term_rhel_detail.png alt="rhel-health-check 리포트의 호스트별 상세" caption="호스트별 상세: 태그별 의심 확률, 원문 로그 줄 번호, 1줄 힌트, 재부팅 전후 크리티컬, last 대조"
+
+@callout level=warning title="힌트는 참고용입니다"
+| 1줄 힌트는 로그 패턴으로 추정한 문구입니다. 부품 교체나 복구 전에 원본 로그와 장비 상태를 직접 확인합니다. |
+
+## 6. 무엇을 치명 장애로 잡나? {#domains}
+
+| 영역 | 대표 태그 |
+| --- | --- |
+| 커널·OS 치명 오류 | `OS:커널패닉`, `OS:커널BUG`, `OS:커널Oops`, `OS:CPU락업(Hard)`, `OS:태스크Hang`, `OS:메모리고갈(OOM)` |
+| 서버 하드웨어 | `HW:CPU-MCE`, `HW:메모리-ECC(UE)`, `HW:펌웨어-GHES/BERT`, `HW:PCIe-AER`, `HW:임계과열`, `HW:전원/팬-IPMI` |
+| 물리 스토리지 | `HW:디스크-NVMe`, `HW:디스크-SMART`, `HW:디스크-미디어오류`, `HW:RAID컨트롤러`, `HW:SW-RAID`, `HW:디스크-I/O` |
+| SAN·파일시스템 | `OS:Multipath단절`, `OS:SAN-iSCSI단절`, `OS:SAN-FC경로단절`, `OS:파일시스템-RO`, `OS:파일시스템-XFS`, `OS:파일시스템-EXT4`, `OS:스토리지-NFS` |
+| GPU·InfiniBand | `HW:GPU-Xid`, `HW:GPU-버스이탈`, `HW:IB-HCA` |
+| 네트워크·핵심 데몬 | `OS:네트워크-Bonding`, `OS:네트워크-NIC행`, `OS:부팅실패`, `OS:systemd크래시`, `OS:데몬-SSSD`, `OS:핵심데몬크래시` |
+
+같은 태그가 4건 이상이면 처음과 마지막 로그만 남기고 시각 범위를 붙입니다. SAN 경로 단절 뒤에 따라 나오는 `HW:디스크-I/O` 같은 2차 오류는 따로 세지 않습니다.
+
+## 7. 재부팅과 last 대조는 어떻게 보나? {#reboot}
+
+| `last 대조` 표시 | 뜻 |
+| --- | --- |
+| 로그에서 부팅 확인 | `last -F` 의 재부팅과 로그의 부팅 흔적이 ±15분 안에서 맞습니다. {good:정상} |
+| [주의] 검사한 로그 기간 안인데 부팅 마커 없음 | 패턴을 못 잡았거나 로그가 사라졌을 수 있습니다. 요약 표의 재부팅 칸에 `(미탐N)` 이 붙습니다. {caution:확인 필요} |
+| 검사 범위 밖 | `-rotated` 로 일부 로그만 봐서 확인하지 못했습니다. |
+| 로그 보관 기간 밖 | 보관된 로그보다 오래된 재부팅입니다. |
+
+`rsyslogd` 시작 줄만 있는 묶음은 재부팅이 아니라 rsyslog 재시작일 수 있어 따로 표시합니다.
+
+## 8. 문제가 생기면? {#trouble}
+
+| 증상 | 확인할 것 |
+| --- | --- |
+| 모든 서버가 `CONN_ERR` | `gossh -w hosts.txt uptime` 으로 접속을 먼저 확인합니다. `gossh` 경로는 `GOSSH_BIN` 이나 `--gossh` 로 줍니다. |
+| 재부팅 표 위에 노란색 `[주의]` 와 계정 이름 | 접속 계정이 `/var/log/messages` 를 읽을 수 없습니다. root 로 접속하게 맞춥니다. |
+| 설치일 `확인 불가`, 재부팅 `-` (예전 버전) | 대상 서버 로그인 셸이 csh·tcsh 였습니다. 2026-12-17 판(755f548e) 으로 바꾸면 해결됩니다. |
+| 오래 걸린다 | `--no-sar` 로 sar 를 빼거나, `-rotated` 로 로테이션 개수를 줄입니다. 일부만 보면 그 이전 재부팅은 빠집니다. |
+| 리포트를 터미널에 붙여 넣었다 | 줄마다 `#` 주석이라 명령은 실행되지 않습니다. csh 에서는 `#: Command not found.` 만 나옵니다. |
+
+## 9. 자주 묻는 질문 (FAQ) {#faq}
+
+| 질문 | 답 |
+| --- | --- |
+| 서버 설정을 바꾸나요? | 아니요. 로그와 명령 결과를 읽기만 합니다. 원격 스크립트에는 재부팅·종료 명령이 없습니다. |
+| 보정된(CE) ECC 오류도 잡나요? | 아니요. 단일 비트 보정 ECC 는 경고성이라 뺍니다. 비보정(UE) 오류만 `HW:메모리-ECC(UE)` 로 잡습니다. |
+| 의심 확률은 무엇인가요? | 내부 가중치로 계산한 확신 정도입니다. 점수 숫자는 보이지 않습니다. |
+| 리포트 파일은 어디에 있나요? | `LOG/health-report-<시각>.txt` 입니다. 색상 코드 없이 평문으로 저장합니다. |
+| 소스는 어디에 있나요? | 브랜치에는 실행 파일만 있습니다. Go 소스와 테스트는 같은 브랜치의 커밋 `595bb74` 에 있습니다. |

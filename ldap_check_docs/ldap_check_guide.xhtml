@@ -1,0 +1,40 @@
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오. 그림은 페이지 첨부파일(PNG)입니다. 파일 이름을 바꾸지 마십시오.</p></ac:rich-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">결론</ac:parameter><ac:rich-text-body><p><code>ldap_check.sh</code> 는 서버의 LDAP·DNS·NTP·autofs 설정이 한 인프라·사이트의 기준값과 같은지 <strong>읽기 전용</strong>으로 점검하는 단독 bash 스크립트입니다. 2026-11-18 문서 이후 <strong>VIP 대역, CCC 인프라, /appl 마운트 확인</strong>이 더해졌고, 마운트 오판정이 고쳐졌습니다.</p></ac:rich-text-body></ac:structured-macro>
+
+<ul><li>단독 실행(<code>bash ldap_check.sh</code>)의 결과는 지금도 서버당 한 줄(<code>INFO</code>/<code>FAIL</code>, 탭 구분)입니다.</li><li><code>ldap_setting</code> 의 <code>-check</code> 는 <code>ldap_check.sh</code> 를 <strong>기대값 지정 모드</strong>로 불러, 인프라를 추측하지 않고 고른 인프라·사이트와 비교하며 /appl 마운트도 확인합니다.</li><li>2026-12-09 ~ 12-16 에 /appl 이 정상인데 <code>MOUNT FAIL(마운트되지 않음)</code> 이 나오던 문제를 세 번에 걸쳐 고쳤습니다.</li><li>서버의 파일은 바꾸지 않습니다. /appl 에는 <code>ls -d /appl/.</code> 로 한 번 들어가 보는 것 말고는 아무것도 하지 않습니다.</li></ul>
+
+<p><em>기준: ip-ldap-change-standalone 브랜치 ldap_check 8ce325f9(2026-12-16) 기준 · RHEL 6~10</em></p>
+
+<h2>1. 무엇이 바뀌었나?</h2>
+
+<table class="wrapped"><tbody><tr><th>날짜</th><th>바뀐 것</th><th>결과에 달라지는 점</th></tr><tr><td>2026-12-16</td><td>마운트 확인 전에 <code>ls -d /appl/.</code> 로 /appl 에 한 번 접근</td><td>autofs 가 아직 마운트하지 않았던 서버(재시작 직후, 한동안 안 쓴 서버)도 첫 df 부터 NFS 로 보여 정상으로 판정합니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">오판정 해결</ac:parameter></ac:structured-macro></td></tr><tr><td>2026-12-11</td><td>df 를 NFS 로 보일 때까지 1초 간격으로 최대 5번 다시 봄</td><td>같은 값으로 다시 적용한 직후의 오판정을 줄였습니다.</td></tr><tr><td>2026-12-09</td><td>첫 df 가 NFS 가 아니면 1초 뒤 한 번 더 봄</td><td>autofs 재시작 직후 첫 df 의 <code>-</code> 를 마운트 안 됨으로 보던 문제를 고쳤습니다.</td></tr><tr><td>2026-12-08</td><td>자산현황(<code>LDAP_ASSETS</code>) 셋째 칸부터 무시</td><td><code>hostname site 비고</code> 처럼 세 칸 이상인 줄도 읽습니다.</td></tr><tr><td>2026-12-04</td><td>CCC 전용 인프라(<code>infra.&lt;이름&gt;.kind = ccc</code>) 검사</td><td>CCC 노드는 <code>INFO LDAP &lt;infra&gt; &lt;site&gt; CCC 번호 &lt;N&gt;</code> 으로 나옵니다.</td></tr><tr><td>2026-12-02~03</td><td>storage 가 같은 사이트가 여럿이면 mountpoint, 그다음 URI 순서로 사이트를 고름</td><td>예전에는 첫 사이트를 골라 오판정할 수 있었습니다.</td></tr><tr><td>2026-12-02~03</td><td>VIP 대역(<code>infra.&lt;이름&gt;.vip.&lt;VIP 이름&gt;.dns/.ntp</code>)</td><td>DNS·NTP 가 인프라 기본값 또는 VIP 대역 하나의 값과 <strong>둘 다</strong> 같아야 정상입니다.</td></tr></tbody></table>
+
+<h2>2. /appl 마운트 확인은 어떻게 동작하나?</h2>
+
+<p>마운트 확인은 <code>ldap_setting</code> 의 <code>-check</code>(기대값 지정 모드)에서 합니다. 노드마다 15초 안에 끝납니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="/appl 마운트 확인 (노드당 15초 제한)"><ri:attachment ri:filename="guide_mount_flow.png"/></ac:image></p><p><em>/appl 마운트 확인 (노드당 15초 제한)</em></p>
+
+<ul><li>/appl 은 <code>auto.master</code> 의 <code>/- /etc/auto.appl</code>(direct map) 자리라, 아무도 들어가지 않았으면 NFS 가 아직 마운트되지 않은 상태입니다. 이때 df 는 기다리지 않고 autofs 자리(<code>-</code> 나 맵 이름)를 보여 줍니다.</li><li>그래서 df 앞에 <code>ls -d /appl/.</code> 로 한 번 들어갑니다. 판정 명령은 그대로 <code>df -hP /appl</code> 입니다.</li><li>CCC 인프라는 /appl 을 쓰지 않으므로 마운트 확인을 하지 않습니다.</li></ul>
+
+<h2>3. CCC 인프라는 어떻게 점검하나?</h2>
+
+<p>일반 인프라로 판별되지 않으면 DNS·NTP(기본값 또는 VIP 대역)가 맞는 CCC 인프라인지 확인합니다.</p>
+
+<table class="wrapped"><tbody><tr><th>항목</th><th>정상 조건</th></tr><tr><td>사이트</td><td>자산현황(<code>LDAP_ASSETS</code>, 끝의 <code>ev01~ev03</code> 을 뗀 BM 이름 포함) → <code>infra.&lt;이름&gt;.default_site</code> → 공통 <code>default_site</code> → 공통 <code>site.&lt;사이트&gt;.uri_order</code> 의 URI 순서 일치 순으로 찾습니다.</td></tr><tr><td>binddn</td><td>양식의 <code>{N}</code> 자리에 1~3자리 숫자가 있어야 합니다(예: <code>ccc1_search</code>, <code>ccc123_search</code>).</td></tr><tr><td>bindpw</td><td>같은 번호를 넣은 값과 같아야 합니다. 비밀번호 값은 출력하지 않습니다.</td></tr><tr><td>/etc/auto.appl</td><td>없어야 정상입니다. 남아 있으면 FAIL.</td></tr><tr><td>/etc/auto.master</td><td><code>/etc/auto.appl</code> 을 가리키는 주석 아닌 줄이 없어야 정상입니다.</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">단독 실행 출력 (탭 구분)</ac:parameter><ac:plain-text-body><![CDATA[INFO	LDAP	<infra>	<site>	CCC 번호 <N>
+FAIL	LDAP	<infra>	<사유>]]></ac:plain-text-body></ac:structured-macro>
+
+<table class="wrapped"><tbody><tr><th>환경변수</th><th>기본값</th><th>뜻</th></tr><tr><td><code>LDAP_ASSETS</code></td><td>스크립트와 같은 폴더의 <code>assets.txt</code></td><td>자산현황 파일(<code>hostname site</code>, 탭 또는 공백). CCC 노드의 사이트 판별에 씁니다.</td></tr></tbody></table>
+
+<h2>4. 문제가 생기면?</h2>
+
+<table class="wrapped"><tbody><tr><th>증상</th><th>확인할 것</th></tr><tr><td>/appl 은 정상인데 <code>MOUNT FAIL</code></td><td>2026-12-16 판(8ce325f9) 보다 오래된 <code>ldap_check.sh</code> 입니다. 새 파일로 바꿉니다.</td></tr><tr><td><code>15초 안에 /appl 접근(ls)이나 df 가 끝나지 않음</code></td><td>NFS 서버가 응답하지 않습니다. 그 노드에서 <code>df -hP /appl</code> 을 직접 확인합니다.</td></tr><tr><td>CCC 노드가 <code>FAIL</code> 이고 사유가 auto.appl</td><td>CCC 노드에 <code>/etc/auto.appl</code> 이나 <code>auto.master</code> 의 그 줄이 남아 있습니다. <code>ldap_setting</code> 으로 CCC 인프라를 다시 적용하거나 직접 정리합니다.</td></tr><tr><td>사이트를 못 찾는다</td><td><code>LDAP_ASSETS</code> 파일에 그 hostname 이 있는지, <code>default_site</code> 가 있는지 봅니다.</td></tr></tbody></table>
+
+<h2>5. 자주 묻는 질문 (FAQ)</h2>
+
+<table class="wrapped"><tbody><tr><th>질문</th><th>답</th></tr><tr><td>단독 실행에서도 마운트를 확인하나요?</td><td>단독 실행의 한 줄 출력은 예전과 같습니다. 마운트 확인은 <code>ldap_setting</code> 의 <code>-check</code> 가 부르는 기대값 지정 모드에서 합니다.</td></tr><tr><td>/appl 에 무언가를 쓰나요?</td><td>아니요. <code>ls -d /appl/.</code> 로 한 번 들어가 보고 <code>df</code> 로 읽기만 합니다.</td></tr><tr><td>bindpw 를 화면에 보여 주나요?</td><td>아니요. 비밀번호 값은 출력하지 않습니다.</td></tr></tbody></table>
+
+<h2>참고한 소스</h2><ul><li>ldap_check/README.md (<code>ldap_check/README.md</code>)</li><li>ldap_check/CHANGELOG.md (<code>ldap_check/CHANGELOG.md</code>)</li><li>ldap_check.sh: 마운트 확인 (<code>ldap_check/ldap_check.sh</code>)</li></ul>

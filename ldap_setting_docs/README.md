@@ -1,28 +1,33 @@
 # ldap_setting 문서 안내
 
-- **도구 이름**: ldap_setting (엔진 ldap-config-engine)
-- **하는 일**: 여러 서버의 LDAP · DNS · NTP · autofs 설정 파일 7종을 인프라·사이트 기준값으로 바꿉니다. 파일 전체를 덮어쓰지 않습니다. 필요한 키만 바꿉니다.
+- **도구 이름**: ldap_setting (./ldap_change.sh + bin/ldap-config-engine_os8)
+- **하는 일**: 여러 서버의 LDAP·DNS·NTP·autofs 설정을 인프라·사이트 기준값으로 바꿉니다. 해당 키만 바꾸고 원본은 백업합니다.
+- **상태**: 2026-12-19 갱신
 - **본문 파일**: [`ldap_setting.xhtml`](./ldap_setting.xhtml)
-- **작성 방식**: ASD-STE100 규칙(짧은 문장, 한 단계에 한 동작, 도구 이름 반복)의 질문-답변 형식. Confluence Intelligence 가 각 절만 읽어도 답할 수 있도록 작성했습니다.
+- **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
-## Confluence 에 붙여 넣는 방법
+**2026-12-19 갱신 내용**: 예전 `ldap_setting.xhtml`(2026-11-18, `scripts/run.sh`·`deploy_ldap.sh` 기준)은 지금 코드와 맞지 않아(`run.sh` 삭제, 엔진 이름 `_os8`) `ldap_change.sh` 기준 운영자 안내로 바꿨습니다. 원본은 ip-ldap-change-standalone 브랜치의 `ldap-setting-guide.archify.md`(12-07)이고, 12-08~12-14 변경(인프라에 없는 사이트 경고 후 실행, 이미 같은 값 표시, 자산현황 문제 시 최종 확인까지 진행, 다른 /root/auto.appl 무시, 자산현황 셋째 칸 무시)을 "1. 2026-12-07 이후 무엇이 바뀌었나요?" 에 더했습니다. 예전 판은 git 이력에 있습니다.
 
-1. `.xhtml` 파일 전체 내용을 복사합니다. `<root>` 래퍼가 없는 Storage Format 본문 조각입니다.
-2. Confluence 페이지를 편집 모드로 열고 **Source Editor (`<>`)** 를 엽니다.
-3. 복사한 내용을 붙여 넣고 **Apply** 를 누릅니다.
-4. `info`·`warning`·`note`·`code`·`toc` 매크로와 표가 정상인지 확인하고 저장합니다.
+## Confluence 에 올리는 방법
 
-## 본문 구성
+페이지마다 아래 순서로 올립니다. 그림은 첨부파일 이름(`ri:attachment`)으로 연결되므로 **파일 이름을 바꾸지 마십시오.**
 
-`ldap_setting.xhtml`:
+### `ldap_setting.xhtml` — 사용 안내 (질문-답변, archify)
 
-- 0. 도구 요약 (핵심 사실)
-- 1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)
-- 2. 처음 사용하기 전에 무엇을 준비하나?
-- 3. ldap_setting 은 어떤 파일을 바꾸나?
-- 4. auto.appl 은 왜 바로 바뀌지 않나? (대기와 원복)
-- 5. 표준 적용 절차는 무엇인가? (안전 순서)
-- 6. 잘못 적용했으면 어떻게 되돌리나? (롤백)
-- 7. 옵션·설정 키 참고표
-- 8. 문제가 생기면?
-- 9. 자주 묻는 질문 (FAQ)
+1. 페이지에 그림 4장(PNG)을 먼저 첨부합니다: `guide_main_flow.png`, `guide_manual_flow.png`, `guide_base_flow.png`, `guide_edit_flow.png`
+2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
+3. `ldap_setting.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+
+본문 구성:
+
+- 1. 2026-12-07 이후 무엇이 바뀌었나요?
+- 2. 어떤 명령으로 무엇을 하나요?
+- 3. 처음에 무엇을 준비하나요?
+- 4. 전체 작업은 어떤 순서로 진행되나요?
+- 5. 새 인프라는 어떻게 입력해서 저장하나요?
+- 6. 표준본은 어떻게 불러오나요?
+- 7. 설정 파일 미리보기와 공통 양식은 어떻게 쓰나요?
+- 8. 체크, 되돌리기, 새 IP 목록은 어떻게 쓰나요?
+- 9. 화면에서 쓰는 키는 무엇인가요?
+- 10. 문제가 생기면 어떻게 하나요?
+- 참고한 소스

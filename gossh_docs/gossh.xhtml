@@ -23,11 +23,11 @@
     <tr><td>하는 일</td><td>여러 서버(수천 대)에 같은 명령을 동시에 SSH 로 실행합니다. 결과를 <code>호스트: 출력줄</code> 형태로 모아서 출력합니다.</td></tr>
     <tr><td>추가 기능</td><td>같은 결과 묶기(<code>-b</code>), 여러 명령 조사 표(<code>-sv</code>), 접속 user 조회(<code>-lu</code>), RPM 패키지 비교(<code>-rpm</code>), <code>/tmp</code> 정리 설정·<code>limits.conf</code> 복사(<code>-tmp</code>/<code>-limit</code>/<code>-tl</code>), 한 서버 대화형 접속(<code>-i &lt;호스트&gt;</code>)</td></tr>
     <tr><td>기본 실행 형태</td><td><code>gossh -w hosts.txt "명령"</code></td></tr>
-    <tr><td>인증 순서</td><td>SSH 키를 먼저 시도합니다. 키가 실패한 서버에만 비밀번호(<code>-p</code>)를 씁니다.</td></tr>
+    <tr><td>인증 순서</td><td>SSH 키를 먼저 시도합니다. 키가 실패한 서버에만 비밀번호(<code>-p</code>)를 씁니다. 비밀번호는 <code>password</code> 방식과 <code>keyboard-interactive</code> 방식으로 보냅니다(2026-12-10).</td></tr>
     <tr><td>위험 명령</td><td>재부팅·종료·디스크 삭제·네트워크 끊기 명령은 기본으로 차단합니다.</td></tr>
     <tr><td>파일 전송</td><td>하지 않습니다. <code>scp</code>/<code>sftp</code> 기능이 없습니다. 파일 복사는 <code>scp</code> 또는 <code>rsync</code> 를 쓰십시오.</td></tr>
     <tr><td>다른 도구와의 관계</td><td><code>survey</code>(조사), <code>setup_check</code>, <code>stress-test</code>, <code>auto_setup</code>, <code>pm_monitor</code>, <code>config_check</code>, <code>OS 환경설정 체크</code>, <code>ip_change</code>, <code>ldap_setting</code>, <code>ldap_check</code> 가 내부에서 <code>gossh</code> 를 실행합니다.</td></tr>
-    <tr><td>OS6 서버</td><td>OS6용 바이너리는 2026-11-04 부터 제공하지 않습니다. OS8 관리 서버에서 <code>gossh</code> 로 OS6 서버에 접속할 수 있습니다.</td></tr>
+    <tr><td>OS6 서버</td><td>OS6 관리 서버에서 실행할 때는 <code>gossh_os6</code>(Go 1.20 정적 빌드, 2026-12-10 다시 제공)을 씁니다. OS8 관리 서버의 <code>gossh_os8</code> 로도 OS6 서버에 접속할 수 있습니다. <code>update.sh</code> 는 <code>gossh_os8</code> 만 복사합니다.</td></tr>
   </tbody>
 </table>
 
@@ -83,7 +83,7 @@ esxi[0001-0020]]]></ac:plain-text-body>
 <h3>2.3 인증은 어떻게 하나?</h3>
 <ol>
   <li><code>gossh</code> 는 SSH 키를 먼저 시도합니다. <code>-i</code> 가 없으면 <code>~/.ssh/id_ed25519</code> → <code>id_ecdsa</code> → <code>id_rsa</code> 순서로 찾습니다.</li>
-  <li>키 인증이 실패한 서버에만 <code>-p</code> 비밀번호를 씁니다.</li>
+  <li>키 인증이 실패한 서버에만 <code>-p</code> 비밀번호를 씁니다. 서버가 <code>password</code> 인증을 거부하면 같은 비밀번호를 <code>keyboard-interactive</code> 방식으로 보냅니다(2026-12-10 부터). 그래서 <code>PasswordAuthentication no</code> 인 서버에도 비밀번호로 접속됩니다.</li>
   <li>기본 계정은 <code>root</code> 입니다. 다른 계정은 <code>-u &lt;계정&gt;</code> 으로 지정합니다.</li>
 </ol>
 
@@ -219,6 +219,7 @@ gossh -i node001:2222 -u admin -p '비밀번호']]></ac:plain-text-body>
     <tr><td>4회</td><td>즉시 종료합니다(종료 코드 130).</td></tr>
   </tbody>
 </table>
+<p><strong><code>-sv</code>·<code>-lu</code> 실행 중에도 같은 규칙입니다(2026-12-11 부터).</strong> 2회는 걸린 서버만 취소하고 나머지를 계속합니다. 3회는 남은 서버를 실행하지 않고 <strong>지금까지 끝난 결과로 표와 결과 파일을 만듭니다</strong>(다시 입력 질문·재검증 없음). 취소·미실행 서버는 표의 칸이 <code>-</code> 이고, 표준에러에 <code>Ctrl+C 취소·미실행 N대</code> 로 나옵니다. 질문에 답하는 동안 누른 Ctrl+C 는 바로 종료합니다. 예전에는 <code>-sv</code>·<code>-lu</code> 에서 Ctrl+C 를 누르면 결과 없이 바로 끝났습니다.</p>
 
 <h2>9. OS 설치 중 서버 거르기(<code>-pm</code>)와 autofs 보호는 무엇인가?</h2>
 <ul>
@@ -237,7 +238,7 @@ gossh -i node001:2222 -u admin -p '비밀번호']]></ac:plain-text-body>
     <p><strong>강제 실행 절차 (꼭 필요할 때만):</strong></p>
     <ol>
       <li>명령에 <code>-dnlgjawkrdjqghkrdls</code> 플래그를 추가합니다.</li>
-      <li>화면에 나온 대상 서버 목록과 똑같이 서버 목록을 다시 입력합니다. 빈 줄에서 Enter 를 누르면 입력이 끝납니다.</li>
+      <li>화면에 나온 대상 서버 목록과 똑같이 서버 목록을 다시 입력합니다. 호스트 파일 내용을 그대로 붙여 넣어도 됩니다(2026-11-27 부터 한 줄 길이 제한 없음, CR·LF·CRLF 는 줄바꿈 하나, 붙여 넣은 목록 안의 빈 줄과 <code>#</code> 주석 줄은 무시). 직접 입력할 때는 빈 줄에서 Enter 나 Ctrl+D 를 누르면 입력이 끝납니다. Ctrl+C 는 종료 코드 130 으로 취소합니다.</li>
       <li>목록이 완전히 같으면 확인 질문이 나옵니다. <code>y</code> 를 입력합니다.</li>
     </ol>
   </ac:rich-text-body>
@@ -297,7 +298,9 @@ gossh -i node001:2222 -u admin -p '비밀번호']]></ac:plain-text-body>
   <li><strong>접속이 안 되는 서버가 있다:</strong> <code>&lt;hostfile&gt;_res_off</code> 와 <code>&lt;hostfile&gt;_res_refsed</code> 를 확인합니다. 서버 전원·네트워크·SSH 서비스를 확인한 뒤 <code>gossh -w &lt;hostfile&gt;_res_off "명령"</code> 으로 다시 실행합니다.</li>
   <li><strong>RHEL 6 같은 오래된 서버에 접속이 안 된다:</strong> <code>gossh</code> 는 최신 암호를 먼저 쓰고, 실패하면 오래된 암호(<code>aes128-cbc</code>, <code>3des-cbc</code>, <code>arcfour*</code>)와 키 교환(<code>diffie-hellman-group*</code>)으로 다시 접속합니다. 옵션은 필요 없습니다. 서버가 <code>blowfish-cbc</code> 만 지원하면 접속할 수 없습니다.</li>
   <li><strong>"차단된 명령" 오류가 나온다:</strong> 10절의 위험 명령 목록에 들어 있는 명령입니다. <code>fdisk -l</code>·<code>parted -l</code> 도 차단합니다. 정말 필요하면 10절 절차를 따르십시오.</li>
-  <li><strong>명령이 너무 오래 걸린다:</strong> <code>-m</code> 으로 멈춘 서버를 봅니다. Ctrl+C 를 2번 눌러 그 서버만 취소합니다.</li>
+  <li><strong>명령이 너무 오래 걸린다:</strong> <code>-m</code> 으로 멈춘 서버를 봅니다. Ctrl+C 를 2번 눌러 그 서버만 취소합니다. <code>-sv</code>·<code>-lu</code> 도 같습니다.</li>
+  <li><strong><code>-p</code> 를 줬는데 <code>no supported methods remain</code> 으로 실패한다:</strong> 2026-12-10 이전 실행 파일입니다. 새 <code>gossh_os8</code> 로 바꾸면 <code>keyboard-interactive</code> 로 비밀번호를 보냅니다.</li>
+  <li><strong>OS6 관리 서버에서 <code>gossh_os8</code> 가 실행되지 않는다:</strong> OS6 관리 서버에서는 <code>gossh_os6</code> 을 씁니다.</li>
   <li><strong>출력에 <code>pdsh</code> 진행률이 안 나온다:</strong> 실행 파일 이름이 <code>pdsh</code> 이면 <code>-script</code> 가 기본으로 켜집니다. 정상입니다.</li>
 </ul>
 

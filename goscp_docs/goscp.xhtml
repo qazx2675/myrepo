@@ -1,0 +1,101 @@
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오. 그림은 페이지 첨부파일(PNG)입니다. 파일 이름을 바꾸지 마십시오.</p></ac:rich-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">결론</ac:parameter><ac:rich-text-body><p><code>goscp</code> 는 파일과 디렉토리를 여러 서버에 동시에 보내는 도구입니다. 보낸 뒤에는 <strong>도착 경로, 크기, SHA-256 해시</strong>가 원본과 같은지 서버마다 다시 확인합니다.</p></ac:rich-text-body></ac:structured-macro>
+
+<ul><li>호스트 파일(<code>-w</code>)을 주면 병렬 배포 모드입니다. 주지 않으면 <code>scp</code> 와 같은 문법의 단일 서버 모드입니다.</li><li>인증 규칙과 결과 파일(<code>_res_*</code>) 규칙은 <code>gossh</code> 와 같습니다. SSH 키를 먼저 쓰고, 키가 실패한 서버에만 비밀번호(<code>-p</code>)를 씁니다.</li><li>원격 서버에서는 임시 파일로 먼저 받고, 해시가 맞을 때만 기존 파일을 <code>.bak</code> 으로 백업한 뒤 교체합니다.</li><li>2026-12-09 부터 터미널에서 실행하면 <code>scp</code> 처럼 진행률 막대(로딩바)가 보입니다.</li></ul>
+
+<p><em>기준: goscp-standalone 브랜치 599bb58f(2026-12-09) 기준 · Rocky/RHEL 8 이상 정적 바이너리 goscp · 화면은 goscp -h &lt;옵션&gt; 의 내장 예시(가짜 서버 svr1~11)</em></p>
+
+<h2>0. 도구 요약 (핵심 사실)</h2>
+
+<table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>도구 이름</td><td><code>goscp</code> (고속 병렬 SCP 및 단일 SCP 배포 도구)</td></tr><tr><td>실행 파일</td><td><code>goscp</code> (Rocky/RHEL 8 이상, x86_64 정적 바이너리). 서버에서는 <code>/usr/local/bin/goscp</code> 로 설치합니다.</td></tr><tr><td>하는 일</td><td>로컬 파일·디렉토리를 여러 서버의 같은 경로에 복사하고, 도착 경로·크기·SHA-256 을 확인합니다.</td></tr><tr><td>방향</td><td>로컬 → 원격만 합니다. 원격 파일을 가져오는 기능은 없습니다.</td></tr><tr><td>인증 순서</td><td>SSH 키(<code>id_ed25519</code> → <code>id_ecdsa</code> → <code>id_rsa</code>, 또는 <code>-i</code>)를 먼저 씁니다. 키가 실패한 서버에만 <code>-p</code> 비밀번호를 씁니다.</td></tr><tr><td>기존 파일</td><td>덮어쓰기 전에 <code>&lt;파일&gt;.bak</code> 으로 백업합니다(<code>-no-bak</code> 이면 생략).</td></tr><tr><td>결과 파일</td><td>실패한 서버만 <code>&lt;호스트파일&gt;_res_off</code>, <code>_res_refsed</code>, <code>_res_fail</code>, <code>_res_cancel</code> 에 한 줄씩 저장합니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">바로 -w 로 재실행</ac:parameter></ac:structured-macro></td></tr><tr><td>진행률</td><td>터미널이면 표준에러 맨 아래 줄에 진행률 막대가 보입니다. 파일·파이프로 돌리거나 <code>-script</code> 를 주면 보이지 않습니다.</td></tr></tbody></table>
+
+<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+
+<table class="wrapped"><tbody><tr><th>하려는 일</th><th>명령</th></tr><tr><td>여러 서버에 파일 하나를 보낸다</td><td><code>goscp -w hosts.txt ./app.conf /etc/myapp/app.conf</code></td></tr><tr><td>디렉토리를 통째로 보낸다</td><td><code>goscp -w hosts.txt -r ./pkg_dir /opt/pkg_dir</code></td></tr><tr><td>결과가 같은 서버를 묶어서 본다</td><td><code>goscp -w hosts.txt -b ./app.conf /etc/myapp/app.conf</code></td></tr><tr><td>키가 안 되는 서버에 비밀번호로 보낸다</td><td><code>goscp -w hosts.txt -p '비밀번호' ./script.sh /usr/local/bin/</code></td></tr><tr><td>비밀번호를 화면에 보이지 않게 입력한다</td><td><code>goscp -w hosts.txt -askpass ./script.sh /usr/local/bin/</code></td></tr><tr><td>원격 디렉토리가 없으면 만들고 보낸다</td><td><code>goscp -w hosts.txt -mkdir ./agent.sh /opt/newdir/</code></td></tr><tr><td>서버 1대에 scp 처럼 보낸다</td><td><code>goscp ./app.conf node001:/root</code></td></tr><tr><td>포트·계정을 바꿔 1대에 보낸다</td><td><code>goscp -P 2222 -r ./pkg_dir admin@node001:/opt/</code></td></tr><tr><td>실패한 서버만 다시 보낸다</td><td><code>goscp -w hosts.txt_res_fail ./app.conf /etc/myapp/app.conf</code></td></tr><tr><td>옵션 표를 본다</td><td><code>goscp -h</code></td></tr><tr><td>옵션 하나의 설명과 출력 예시를 본다</td><td><code>goscp -h -b</code>, <code>goscp -h r</code>, <code>goscp -h scp</code></td></tr></tbody></table>
+
+<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+
+<ol><li>관리 서버에 <code>goscp</code> 실행 파일을 둡니다. 폐쇄망에서도 빌드 없이 그대로 씁니다. 실행 권한이 없으면 <code>chmod +x goscp</code> 를 실행합니다.</li><li>호스트 파일을 만듭니다. 한 줄에 서버 하나를 적습니다. <code>#</code> 줄은 무시합니다. <code>svr[01-10]</code> 같은 범위 표기를 쓸 수 있습니다.</li><li>SSH 키로 접속되는지 확인합니다. 키가 안 되는 서버가 있으면 <code>-p</code> 또는 <code>-askpass</code> 를 준비합니다. <code>-p</code> 없이 실행해도 마지막에 비밀번호를 물어 그 서버만 다시 보냅니다.</li><li>원격 경로의 상위 디렉토리가 있는지 확인합니다. 없으면 <code>-mkdir</code> 을 주거나, 실행 끝의 <code>(y/N)</code> 질문에 <code>y</code> 로 답합니다.</li></ol>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">hosts.txt 예시 (시험값)</ac:parameter><ac:plain-text-body><![CDATA[# 1랙
+node[001-020]
+node101]]></ac:plain-text-body></ac:structured-macro>
+
+<h2>3. 기본 실행은 어떻게 하나? (옵션 표와 화면)</h2>
+
+<p><code>goscp -h</code> 는 옵션 표를 보여 줍니다. <code>goscp -h &lt;옵션&gt;</code> 은 그 옵션의 설명, 사용법, 출력 예시를 보여 줍니다. 출력 예시는 서버에 접속하지 않고 가짜 서버(<code>svr1</code>~<code>svr11</code>)로 만든 화면입니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="goscp -h: 병렬·단일 모드 사용법과 옵션 표"><ri:attachment ri:filename="term_goscp_help.png"/></ac:image></p><p><em>goscp -h: 병렬·단일 모드 사용법과 옵션 표</em></p>
+
+<p>아래는 <code>-b</code>(결과 묶기)의 예시 화면입니다. 결과가 같은 서버를 <code>svr[1-5]</code> 처럼 묶어 한 번만 보여 주고, 끝에 작업 요약이 나옵니다. 응답 없는 <code>svr11</code> 은 낮은 동시성으로 한 번 더 확인한 뒤 <code>_res_off</code> 에 저장합니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="goscp -h -b: .bak 백업한 서버, 새로 복사한 서버, 접속불가 서버가 따로 묶입니다."><ri:attachment ri:filename="term_goscp_b.png"/></ac:image></p><p><em>goscp -h -b: .bak 백업한 서버, 새로 복사한 서버, 접속불가 서버가 따로 묶입니다.</em></p>
+
+<h2>4. 실행하면 내부에서 어떤 순서로 동작하나?</h2>
+
+<p>아래 흐름은 <code>goscp -w</code> 병렬 실행 기준입니다. 단일 모드는 재검증과 <code>_res_*</code> 저장만 하지 않고 나머지는 같습니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="goscp -w 실행 흐름"><ri:attachment ri:filename="guide_goscp_flow.png"/></ac:image></p><p><em>goscp -w 실행 흐름</em></p>
+
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>인자·호스트 펼치기</strong></td><td><code>-w</code> 파일의 범위 표기를 펼치고 중복을 뺍니다. <code>-w</code> 가 없으면 마지막 인자를 <code>[user@]호스트:경로</code> 로 읽습니다.</td></tr><tr><td>2</td><td><strong>원본 크기·SHA-256 계산</strong></td><td>원본을 한 번만 읽어 해시를 계산합니다. <code>64MB</code> 이하 파일은 메모리에 올려 모든 서버에 다시 씁니다.</td></tr><tr><td>3</td><td><strong>빈 파일·치명 경로·용량 상한</strong></td><td>0바이트 파일과 <code>/etc/passwd</code> 같은 경로를 막고, 전송 크기에 맞춰 동시 전송 수를 낮춥니다.</td></tr><tr><td>4</td><td><strong>SSH 접속 (키 우선)</strong></td><td>서버마다 접속은 한 번입니다. 키가 실패하면 <code>-p</code> 비밀번호(<code>password</code>, <code>keyboard-interactive</code>)를 씁니다.</td></tr><tr><td>5</td><td><strong>경로·디스크·공유 FS 점검</strong></td><td>보내기 전에 상위 디렉토리, 디스크 여유(<code>전송크기 + max(50MB, 10%)</code>), 공유 스토리지 여부를 봅니다.</td></tr><tr><td>6</td><td><strong>임시 파일로 수신</strong></td><td>같은 폴더의 <code>.goscp.&lt;파일&gt;.tmp</code> 로 받습니다. <code>-r</code> 이나 여러 파일은 tar 스트림으로 받습니다.</td></tr><tr><td>7</td><td><strong>.bak 백업 후 교체</strong></td><td>임시 파일의 크기·해시가 맞을 때만 기존 파일을 <code>.bak</code> 으로 복사하고 <code>mv -f</code> 로 바꿉니다.</td></tr><tr><td>8</td><td><strong>경로·크기·SHA-256 확인</strong></td><td>교체한 최종 경로를 다시 읽어 크기·해시가 같으면 <code>완료</code> 로 셉니다.</td></tr><tr><td>9</td><td><strong>재검증·비밀번호·mkdir</strong></td><td>Timeout·Refused 서버는 낮은 동시성으로 한 번 더 봅니다. 키 실패 서버는 비밀번호를, 디렉토리 없는 서버는 <code>mkdir -p</code> 를 묻습니다.</td></tr><tr><td>10</td><td><strong>요약과 결과 파일</strong></td><td>작업 요약을 보여 주고 실패한 서버만 결과 파일에 씁니다.</td></tr></tbody></table>
+
+<h2>5. 원격 서버에서 파일은 어떻게 교체되나?</h2>
+
+<p><ac:image ac:width="900" ac:alt="서버 1대 전송과 검증"><ri:attachment ri:filename="guide_scp_seq.png"/></ac:image></p><p><em>서버 1대 전송과 검증</em></p>
+
+<ul><li>수신 중 실패하거나 Ctrl+C 로 취소하면 임시 파일을 지웁니다. 반쪽 파일이 목적지에 남지 않습니다.</li><li>원격 계정의 로그인 셸이 <code>csh</code>·<code>tcsh</code> 여도 스크립트를 <code>/bin/sh</code> 로 실행하므로 따옴표 오류가 나지 않습니다.</li></ul>
+
+<h2>6. 진행률 막대는 어떻게 보이나? (2026-12-09 추가)</h2>
+
+<p>터미널(TTY)에서 실행하면 단일·병렬 모드 모두 표준에러 맨 아래 줄에 진행률 막대가 150ms 마다 바뀝니다.</p>
+
+<table class="wrapped"><tbody><tr><th>모드</th><th>진행률 줄 모양</th></tr><tr><td>단일</td><td><code>파일명  [=========&gt;          ]  50%  128.0MB/256.0MB  45.2MB/s  00:02 ETA</code></td></tr><tr><td>병렬</td><td><code>[=========&gt;          ]  50%  5/10대  100.0MB/200.0MB  45.2MB/s  00:02 ETA</code></td></tr></tbody></table>
+
+<ul><li><code>-script</code> 를 주거나, 출력을 파일·파이프로 돌리면 진행률 막대를 그리지 않습니다. 결과 줄만 나옵니다.</li><li>진행률은 보낸 바이트 기준입니다. 끝난 뒤의 <code>완료 -&gt; 경로 (크기, sha256:...)</code> 줄이 실제 검증 결과입니다.</li></ul>
+
+<p><ac:image ac:width="900" ac:alt="goscp -h scp: 단일 모드 예시. 첫 줄이 진행률 막대의 마지막 모양입니다."><ri:attachment ri:filename="term_goscp_scp.png"/></ac:image></p><p><em>goscp -h scp: 단일 모드 예시. 첫 줄이 진행률 막대의 마지막 모양입니다.</em></p>
+
+<h2>7. 사고를 막는 안전장치는 무엇인가?</h2>
+
+<p>전송 크기가 클수록 동시 전송 수 상한이 내려갑니다. 관리 서버 네트워크가 꽉 차서 대량 Timeout 이 나는 것을 막습니다.</p>
+
+<table class="wrapped"><tbody><tr><th>전송 원본 합계</th><th>동시 전송 상한</th><th>바꾸는 방법</th></tr><tr><td><code>1MB</code> 미만</td><td><code>200</code> 대</td><td><code>-cf &lt;N&gt;</code></td></tr><tr><td><code>1MB</code> ~ <code>50MB</code> 미만</td><td><code>50</code> 대</td><td><code>-cf &lt;N&gt;</code></td></tr><tr><td><code>50MB</code> ~ <code>500MB</code> 미만</td><td><code>10</code> 대 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Yellow</ac:parameter><ac:parameter ac:name="title">대역폭 보호</ac:parameter></ac:structured-macro></td><td><code>-cf &lt;N&gt;</code></td></tr><tr><td><code>500MB</code> 이상</td><td><code>3</code> 대 <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Yellow</ac:parameter><ac:parameter ac:name="title">대역폭 보호</ac:parameter></ac:structured-macro></td><td><code>-cf &lt;N&gt;</code></td></tr></tbody></table>
+
+<table class="wrapped"><tbody><tr><th>안전장치</th><th>동작</th><th>끄는 방법</th></tr><tr><td>임시 파일 후 원자적 교체</td><td><code>.goscp.&lt;파일&gt;.tmp</code> 로 받고 해시가 맞으면 <code>mv -f</code></td><td>항상 켜짐</td></tr><tr><td>기존 파일 <code>.bak</code> 백업</td><td>원격 파일이 있으면 <code>&lt;파일&gt;.bak</code> 을 만든 뒤 교체</td><td><code>-no-bak</code></td></tr><tr><td>원격 디렉토리 없음 감지</td><td>파일로 잘못 만들지 않고 막은 뒤, 끝에 <code>mkdir -p</code> 재전송을 묻습니다</td><td><code>-mkdir</code></td></tr><tr><td>원격 디스크 여유 점검</td><td>여유가 <code>전송크기 + max(50MB, 10%)</code> 보다 작으면 막습니다</td><td>없음</td></tr><tr><td>공유 스토리지 여러 번 쓰기 차단</td><td>여러 서버에 보낼 때 <code>/user/</code>, <code>nfs</code>, <code>autofs</code>, <code>lustre</code>, <code>gpfs</code>, <code>cifs</code> 경로를 막습니다</td><td><code>-dnlgjawkrdjqghkrdls</code></td></tr><tr><td>치명 경로 덮어쓰기 차단</td><td><code>/</code>, <code>/etc/passwd</code>, <code>/etc/shadow</code>, <code>/boot/*</code>, <code>/dev/*</code> 등을 막습니다</td><td><code>-dnlgjawkrdjqghkrdls</code></td></tr><tr><td>빈 파일 차단</td><td>0바이트 파일로 덮어쓰는 것을 막습니다</td><td><code>-allow-empty</code></td></tr></tbody></table>
+
+<h2>8. 실패하면 어떤 파일이 남고 어떻게 다시 하나?</h2>
+
+<p>실패한 서버가 있을 때만 <code>-w</code> 파일 이름 뒤에 접미사를 붙인 파일이 생깁니다. 이 파일을 그대로 <code>-w</code> 에 주면 실패한 서버만 다시 보냅니다.</p>
+
+<table class="wrapped"><tbody><tr><th>결과 파일</th><th>들어가는 서버</th><th>다음 조치</th></tr><tr><td><code>&lt;파일&gt;_res_off</code></td><td>DNS 실패, Timeout, 최종 인증 실패</td><td>네트워크·비밀번호를 확인하고 <code>-w &lt;파일&gt;_res_off -p '&lt;비밀번호&gt;'</code></td></tr><tr><td><code>&lt;파일&gt;_res_refsed</code></td><td>SSH 포트 닫힘(Connection Refused)</td><td>sshd·방화벽·포트(<code>-P</code>)를 확인</td></tr><tr><td><code>&lt;파일&gt;_res_fail</code></td><td>접속은 됐지만 복사·검증 실패(디스크 부족, 권한, 디렉토리 거절)</td><td>원인을 고치고 <code>-w &lt;파일&gt;_res_fail</code> <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Yellow</ac:parameter><ac:parameter ac:name="title">원인 먼저 확인</ac:parameter></ac:structured-macro></td></tr><tr><td><code>&lt;파일&gt;_res_cancel</code></td><td>Ctrl+C 2번으로 취소한 서버</td><td><code>-w &lt;파일&gt;_res_cancel</code></td></tr><tr><td><code>&lt;파일&gt;_os_install</code>, <code>_nosvrauto</code></td><td><code>-pm</code> 을 줬을 때 OS 설치 중, <code>/user/svrauto</code> 접근 불가</td><td>설치가 끝난 뒤 다시 보냄</td></tr></tbody></table>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">작업 요약 예시 (디렉토리 없음 구제 포함, 시험값)</ac:parameter><ac:plain-text-body><![CDATA[node01: ERROR: 원격 디렉토리가 존재하지 않습니다: /opt/newdir
+
+원격 디렉토리가 없어 실패한 서버가 1대 있습니다 (node01)
+  누락 경로: /opt/newdir
+디렉토리가 없는 1대 호스트에 디렉토리를 생성(mkdir -p)하고 다시 전송하시겠습니까? (y/N): y
+node01: 완료 -> /opt/newdir/app.conf (2.00MB, sha256:ea9a10f79cbe)
+
+================= 작업 요약 =================
+총 대상 서버 : 3 대 (소요시간: 261.416276ms)
+ 동시 전송 수 : 50
+ 정상 복사·검증 완료 : 3 대
+ 복사·검증 실패 : 0 대
+ 접속·인증 불가(Timeout/인증실패 등) : 0 대
+ Refused(포트 닫힘) : 0 대
+=============================================]]></ac:plain-text-body></ac:structured-macro>
+
+<h2>9. 문제가 생기면?</h2>
+
+<table class="wrapped"><tbody><tr><th>증상</th><th>확인할 것</th></tr><tr><td><code>SSH 인증 설정 오류: 사용 가능한 SSH 키가 없고 -p/-askpass 비밀번호도 지정되지 않았습니다.</code></td><td>관리 서버에 SSH 키가 없습니다. <code>-p</code> 나 <code>-askpass</code> 를 줍니다.</td></tr><tr><td><code>원격 디렉토리가 존재하지 않습니다</code></td><td>끝의 질문에 <code>y</code> 로 답하거나 <code>-mkdir</code> 을 주고 다시 실행합니다.</td></tr><tr><td>디스크 여유 부족으로 <code>_res_fail</code></td><td>원격 서버의 <code>df -Pk &lt;경로&gt;</code> 를 확인하고 공간을 만든 뒤 <code>_res_fail</code> 로 다시 보냅니다.</td></tr><tr><td>공유 스토리지 차단 메시지</td><td><code>/user/</code> 나 NFS 경로는 여러 서버가 같은 파일을 봅니다. 서버 1대에만 보내면 됩니다. 꼭 필요할 때만 <code>-dnlgjawkrdjqghkrdls</code> 를 씁니다.</td></tr><tr><td>진행률 막대가 안 보인다</td><td>출력을 파일·파이프로 돌렸거나 <code>-script</code> 를 줬습니다. 정상 동작입니다.</td></tr><tr><td>큰 파일을 여러 서버에 보낼 때 느리다</td><td>용량별 상한(예: 500MB 이상 3대)이 걸렸습니다. 네트워크 여유가 있을 때만 <code>-cf &lt;N&gt;</code> 으로 올립니다.</td></tr></tbody></table>
+
+<h2>10. 자주 묻는 질문 (FAQ)</h2>
+
+<table class="wrapped"><tbody><tr><th>질문</th><th>답</th></tr><tr><td>원격 서버의 파일을 가져올 수 있나요?</td><td>아니요. <code>goscp</code> 는 관리 서버에서 원격 서버로 보내기만 합니다.</td></tr><tr><td>기존 파일은 어떻게 되나요?</td><td>덮어쓰기 전에 <code>&lt;파일&gt;.bak</code> 으로 백업합니다. 백업이 필요 없으면 <code>-no-bak</code> 을 줍니다.</td></tr><tr><td>비밀번호를 줘도 키로 먼저 접속하나요?</td><td>예. <code>gossh</code> 와 같이 항상 키를 먼저 씁니다. 키가 실패한 서버에만 비밀번호를 씁니다.</td></tr><tr><td>실패한 서버만 다시 보내려면?</td><td>결과 파일(<code>_res_fail</code>, <code>_res_off</code> 등)을 <code>-w</code> 에 주고 같은 명령을 다시 실행합니다.</td></tr><tr><td>스크립트에서 결과만 받고 싶어요.</td><td><code>-script</code> 를 줍니다. 요약, 색상, 질문, 진행률 막대 없이 결과만 나옵니다.</td></tr></tbody></table>
+
+<h2>실행 전후 체크리스트</h2>
+
+<ac:task-list><ac:task><ac:task-id>1</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body><code>goscp -h &lt;옵션&gt;</code> 으로 쓸 옵션(<code>-r</code>, <code>-P</code>, <code>-p</code>, <code>-mkdir</code>, <code>-no-bak</code>)을 확인했다.</ac:task-body></ac:task><ac:task><ac:task-id>2</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>처음 쓰는 경로는 서버 1~2대로 먼저 보내 보았다.</ac:task-body></ac:task><ac:task><ac:task-id>3</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>작업 요약에서 <code>복사·검증 실패</code> 와 <code>접속·인증 불가</code> 가 0 대인지 확인했다. 아니면 <code>_res_*</code> 파일을 확인했다.</ac:task-body></ac:task></ac:task-list>
+
+<h2>참고한 소스</h2><ul><li>main.go: 옵션 표, 병렬·단일 모드 분기, 요약 (<code>main.go</code>)</li><li>auth.go: SSH 키 우선, 비밀번호 폴백 (<code>auth.go</code>)</li><li>guard.go: 용량별 동시성 상한, 치명 경로 차단 (<code>guard.go</code>)</li><li>transfer.go: 사전점검, 임시 파일 수신, .bak 백업, 원자적 교체, 3중 검증 (<code>transfer.go</code>)</li><li>progress.go: scp 방식 진행률 막대 (<code>progress.go</code>)</li></ul>

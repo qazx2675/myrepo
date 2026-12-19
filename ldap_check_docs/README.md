@@ -1,21 +1,23 @@
 # ldap_check 문서 안내
 
-- **도구 이름**: ldap_check (실행 파일 ldap_check.sh)
-- **하는 일**: 서버의 LDAP · DNS · NTP · autofs 설정 파일이 기준값(ldap_config.conf)과 같은지 점검합니다. 서버가 어느 인프라·사이트에 속하는지 판별합니다.
-- **실행**: 한 서버: bash /user/asdf/ldap_check.sh여러 서버: gossh -script -w hosts.txt "bash /user/asdf/ldap_check.sh"
-- **본문 파일**: [`ldap_check.xhtml`](./ldap_check.xhtml)
-- **작성 방식**: ASD-STE100 규칙(짧은 문장, 한 단계에 한 동작, 도구 이름 반복)의 질문-답변 형식. Confluence Intelligence 가 각 절만 읽어도 답할 수 있도록 작성했습니다.
+- **도구 이름**: ldap_check (단독 bash ldap_check.sh)
+- **하는 일**: LDAP·DNS·NTP·autofs 설정이 인프라·사이트 기준값과 같은지 읽기 전용으로 검증합니다(RHEL 6~10).
+- **상태**: 2026-12-19 갱신
+- **본문 파일**: [`ldap_check.xhtml`](./ldap_check.xhtml), [`ldap_check_guide.xhtml`](./ldap_check_guide.xhtml)
+- **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
-## Confluence 에 붙여 넣는 방법
+**2026-12-19 갱신 내용**: VIP 대역, storage 가 같은 사이트 판별, CCC 인프라, 자산현황 셋째 칸 무시, 기대값 지정 모드와 /appl 마운트 확인(12-16 판)을 `ldap_check.xhtml` 3.4절·6절에 더하고 변경 안내를 추가했습니다.
 
-1. `.xhtml` 파일 전체 내용을 복사합니다. `<root>` 래퍼가 없는 Storage Format 본문 조각입니다.
-2. Confluence 페이지를 편집 모드로 열고 **Source Editor (`<>`)** 를 엽니다.
-3. 복사한 내용을 붙여 넣고 **Apply** 를 누릅니다.
-4. `info`·`warning`·`note`·`code`·`toc` 매크로와 표가 정상인지 확인하고 저장합니다.
+## Confluence 에 올리는 방법
 
-## 본문 구성
+페이지마다 아래 순서로 올립니다. 그림은 첨부파일 이름(`ri:attachment`)으로 연결되므로 **파일 이름을 바꾸지 마십시오.**
 
-`ldap_check.xhtml`:
+### `ldap_check.xhtml` — 상세 참고 문서 (질문-답변)
+
+1. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
+2. `ldap_check.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+
+본문 구성:
 
 - 0. 도구 요약 (핵심 사실)
 - 1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)
@@ -25,3 +27,18 @@
 - 5. 기준 파일(ldap_config.conf)의 키는 무엇인가?
 - 6. 문제가 생기면?
 - 7. 자주 묻는 질문 (FAQ)
+
+### `ldap_check_guide.xhtml` — 2026-12 변경 안내 (그림 포함, archify)
+
+1. 페이지에 그림 1장(PNG)을 먼저 첨부합니다: `guide_mount_flow.png`
+2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
+3. `ldap_check_guide.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+
+본문 구성:
+
+- 1. 무엇이 바뀌었나?
+- 2. /appl 마운트 확인은 어떻게 동작하나?
+- 3. CCC 인프라는 어떻게 점검하나?
+- 4. 문제가 생기면?
+- 5. 자주 묻는 질문 (FAQ)
+- 참고한 소스
