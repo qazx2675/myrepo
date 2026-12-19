@@ -13,7 +13,9 @@
 - **비활성 계정을 비밀번호 다름으로 보던 문제**: 계정 목록에 `Enabled=false` 로 있는 user1·user2 는 `계정 비활성` 사유로 기록하고, fix 는 비밀번호를 바꾸지 않고 수동 조치로 남깁니다(user2 는 로그인 시도도 하지 않음). `Enabled` 필드가 없는 BMC 는 예전과 같습니다.
 - **cron 이 rf.conf 없이 돌 때 알 수 없던 문제**: 로그에 `경고: rf.conf(2순위 계정)를 읽지 못함` 을 남기고, `-cron-line` 은 `-rf-conf`·`RF_TOOL_CONF` 로 바꾼 경로를 crontab 줄에 `RF_TOOL_CONF=` 로 넣습니다.
 - **짧은 실행의 CPU % 가 튀던 문제**(예: 0초 실행 148.9%): 1초 미만 구간은 퍼센트를 계산하지 않습니다.
-- 시험: `account_cloudfix_test.go`. 바이너리는 다시 빌드하지 않았습니다.
+- 시험: `account_cloudfix_test.go`, 클라우드 mock 팜(49대·170대·6대)으로 cron 환경(`env -i`, `/bin/sh`) 실행. 실제 장비는 확인하지 못했습니다.
+- `bin/biostool`(os8) 다시 빌드: go1.27.5, 9330848 바이트, sha256 `40febdad75beac3c9af600494c51a9bc63baeb85fafcba5473754899b07ca122`.
+- `bin/biostool_os6` 는 **더 이상 쓰지 않아(사용자 결정, 2026-12-19) 다시 빌드하지 않았습니다** — 이 변경 이전 소스(9171f7b5)의 바이너리 그대로입니다.
 
 ### 추가 (공용 계정 2개 접근 확인 `bash bios.sh access` · 점검 끝 user2 로그인 확인) - 2026-12-18
 
