@@ -17,4 +17,4 @@ PLAN.md 1~5단계 구현.
 - 번들: gossh, goscp, toolhub(mn/mnc) — BUNDLE.md
 - 오프라인 빌드(setup.sh, vendor), install.sh, 통합 시험(e2e_test.go), 리소스 점검(test/resource_check.sh)
 
-태그: `v1.0.0` (CHANGELOG 2026-12-19 항목)
+태그: `gosh-v1.0.0` (CHANGELOG 2026-12-19 항목, 저장소에 여러 프로젝트가 있어 gosh- 접두어를 붙임)
