@@ -298,3 +298,55 @@ func TestClassifyPartialAccountList(t *testing.T) {
 		t.Errorf("user1 partial fix case %d", cs)
 	}
 }
+
+// -cron -from 실행도 user.txt 에서 빠진(지금 todo 에 없는) 호스트를 todo 에 되살리지 않는다.
+func TestCronFromListKeepsRemovedOut(t *testing.T) {
+	dir := t.TempDir()
+	ts := cronTargets(2)
+	k0, k1 := normalizeAcctKey(ts[0].Input), normalizeAcctKey(ts[1].Input)
+	m := map[string]*acctState{
+		"gone-host": {Host: "gone-host", Checked: "2026-12-18", Result: acctResNoU2},
+		k1:          {Host: k1, Checked: "2026-12-18", Result: acctResRole},
+	}
+	must(t, saveAcctState(acctStatePath(dir), m))
+	must(t, os.WriteFile(filepath.Join(dir, acctTodoName), []byte("# todo\n"+k0+"\t-\tuser2없음\t-\n"+k1+"\t-\t권한다름\t-\n"), 0o600))
+	probe := func(tg Target) []*acctHost { return cronGroup(tg, acctResNoU2) }
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	_, err := runAccountCron(cronRC(ts[:1]), nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, FromList: true, cancel: make(chan struct{})})
+	must(t, err)
+	todo := readFileT(t, filepath.Join(dir, acctTodoName))
+	if strings.Contains(todo, "gone-host") || !strings.Contains(todo, k0) || !strings.Contains(todo, k1) {
+		t.Errorf("todo:\n%s", todo)
+	}
+}
+
+// 이름 해석에 실패한 호스트(새 서버를 hosts 보다 먼저 user.txt 에 넣은 경우)는 날짜를 넣지 않아 다음 실행에서 다시 확인한다.
+func TestCronNameErrorNotDated(t *testing.T) {
+	dir := t.TempDir()
+	ts := cronTargets(2)
+	ts[1].Err, ts[1].IP = StatusNoHostsEntry, ""
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	probe := func(tg Target) []*acctHost { return cronGroup(tg, acctResOK) }
+	_, err := runAccountCron(cronRC(ts), nil, cronOpts{Dir: dir, Now: clk.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	st, _ := loadAcctState(acctStatePath(dir))
+	if s := st[normalizeAcctKey(ts[1].Input)]; s == nil || s.Checked != "" || s.Result != acctResUnknown {
+		t.Fatalf("이름 해석 실패 행 %+v", s)
+	}
+	clk2 := newCronClock(cronAt(20, 0, 0, 1))
+	sum, err := runAccountCron(cronRC(ts), nil, cronOpts{Dir: dir, Now: clk2.Now, Probe: probe, cancel: make(chan struct{})})
+	must(t, err)
+	if sum.Due != 1 {
+		t.Errorf("다음 날 예정 %d (기대 1)", sum.Due)
+	}
+}
+
+// 잠금 PID 판정: 살아 있는 자기 자신은 살아 있고, 없는 PID·좀비는 아님 (리눅스에서만 의미 있음).
+func TestPidAliveSelfAndMissing(t *testing.T) {
+	if !pidAlive(os.Getpid()) {
+		t.Error("자기 PID 를 죽었다고 봄")
+	}
+	if pidAlive(0) || pidAlive(-1) {
+		t.Error("0/-1 을 살아 있다고 봄")
+	}
+}

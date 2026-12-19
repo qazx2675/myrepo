@@ -51,6 +51,18 @@ func pidAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	_, err := os.Stat("/proc/" + strconv.Itoa(pid))
-	return err == nil
+	// 좀비(Z: 끝났지만 부모가 아직 거두지 않음)·죽음(X)은 살아 있는 것으로 보지 않는다 — kill -9 된 cron 이
+	// 좀비로 남아 있는 동안 다음 실행이 잠금을 회수하지 못하고 "이미 실행 중" 으로 건너뛰지 않게.
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return false
+	}
+	// 형식: pid (comm) state ... — comm 에 괄호·공백이 있을 수 있어 마지막 ')' 뒤를 본다
+	if i := strings.LastIndexByte(string(b), ')'); i >= 0 && i+2 < len(b) {
+		switch b[i+2] {
+		case 'Z', 'X', 'x':
+			return false
+		}
+	}
+	return true
 }

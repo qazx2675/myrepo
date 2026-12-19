@@ -12,7 +12,7 @@ package main
 //   - 인증 차단(auth_fail_stop): 처음 N대를 한 대씩 확인해 모두 AUTH_FAIL 이면 멈춤 (공통 비밀번호 오류로 7만 대 잠금 방지).
 //     먼저 이전에 정상이던 호스트(카나리)로 확인해 그 호스트가 되면 차단하지 않습니다. 카나리 없이 웜업이 차단되면
 //     걸린 호스트는 로그인실패로 기록해 다음 실행이 같은 호스트에서 다시 멈추지 않게 합니다.
-//   - 상태는 100대마다·종료 시(SIGINT/SIGTERM 포함) 임시파일+rename 으로 저장합니다.
+//   - 상태는 100대마다(최소 30초 간격)·종료 시(SIGINT/SIGTERM 포함) 임시파일+rename 으로 저장합니다.
 //   - 결과: mgmt_account.log (실행 요약·부하·정상 외 호스트 줄, 이어 쓰기), mgmt_account_todo.txt (조치 필요, 매번 재작성).
 
 import (
@@ -40,6 +40,7 @@ const (
 	cronRecalc       = 60 * time.Second
 	cronSampleGap    = 5 * time.Second
 	cronFlushEvery   = 100
+	cronFlushGap     = 30 * time.Second // 중간 저장 사이 최소 간격 (실제 시간)
 	cronStopBefore   = 5 * time.Minute  // WindowEnd 이만큼 전부터 새 호스트 시작 안 함
 	cronTargetBefore = 30 * time.Minute // WindowEnd 이만큼 전까지 끝내는 것이 목표
 	cronLockMaxAge   = 24 * time.Hour   // 이보다 오래된 잠금은 PID 와 무관하게 회수 (PID 재사용 대비)
@@ -82,6 +83,7 @@ type cronOpts struct {
 	MinJ, MaxJ int                      // 5, 30
 	Probe      func(Target) []*acctHost // 기본 env.probeVerify
 	FlushEvery int                      // 상태 저장 간격(대), 기본 100
+	FlushGap   time.Duration            // 중간 저장 사이 최소 실제 시간, 기본 30초 (음수면 간격 없음 — 시험용)
 	FromList   bool                     // -from 으로 대상을 받음 (todo 를 user.txt 기준으로 거르지 않음)
 	CycleDays  int                      // 확인 주기(일), 기본 30
 
@@ -341,8 +343,12 @@ type cronExec struct {
 	abnormal int
 	lines    []string
 	saveErr  error
-	jmin     int
-	jmax     int
+	saveMu   sync.Mutex // 중간 저장끼리 차례 (마지막 저장은 워커가 모두 끝난 뒤)
+	// 마지막 중간 저장 시점 (완료 수·실제 시각)
+	flushedAt   int
+	flushedWall time.Time
+	jmin        int
+	jmax        int
 }
 
 func (x *cronExec) probe(t Target) (g []*acctHost) {
@@ -367,15 +373,38 @@ func (x *cronExec) record(t Target, g []*acctHost) {
 	key := normalizeAcctKey(t.Input)
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	prev := ""
+	if p := x.m[key]; p != nil {
+		prev = p.Checked
+	}
 	recordAcctResult(x.m, key, st, now)
+	if t.Err != "" {
+		// 이름 해석 실패(hosts 항목 없음 등)는 BMC 에 접속하지 않은 것이라 날짜를 넣지 않는다 (통신불가와 같음):
+		// 새 서버를 user.txt 에 먼저 넣고 hosts 를 나중에 고쳐도 한 달을 기다리지 않고 다음 실행에서 확인.
+		x.m[key].Checked = prev
+	}
 	setAcctInfo(x.m, key, t.IP, det)
 	x.done++
 	if st != acctResOK {
 		x.abnormal++
 		x.lines = append(x.lines, cronLogLine(now, host, t.IP, st, det))
 	}
-	if x.done%x.o.FlushEvery == 0 {
-		if err := saveAcctState(x.statePath, x.m); err != nil && x.saveErr == nil {
+	// 중간 저장: FlushEvery 대마다, 단 실제 시간으로 cronFlushGap 이상 간격을 둔다. 7만 대 상태 파일(약 5MB)을
+	// 100대마다 fsync 하며 다시 쓰면 밤새 수 GB 를 쓰고(빨리 끝나는 호스트가 많으면 CPU 100% 이상), 저장하는 동안
+	// 잠금을 잡고 있어 다른 워커가 모두 멈췄다. 이제 사본을 떠서 잠금 밖에서 저장한다 (저장끼리는 saveMu 로 차례).
+	if x.done-x.flushedAt >= x.o.FlushEvery && time.Since(x.flushedWall) >= x.o.FlushGap {
+		x.flushedAt, x.flushedWall = x.done, time.Now()
+		snap := make(map[string]*acctState, len(x.m))
+		for k, v := range x.m {
+			c := *v
+			snap[k] = &c
+		}
+		x.mu.Unlock()
+		x.saveMu.Lock()
+		err := saveAcctState(x.statePath, snap)
+		x.saveMu.Unlock()
+		x.mu.Lock()
+		if err != nil && x.saveErr == nil {
 			x.saveErr = err
 		}
 	}
@@ -452,6 +481,9 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	}
 	if o.FlushEvery <= 0 {
 		o.FlushEvery = cronFlushEvery
+	}
+	if o.FlushGap == 0 {
+		o.FlushGap = cronFlushGap
 	}
 	if o.Probe == nil {
 		if env == nil {
@@ -680,12 +712,14 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	if err := saveAcctState(x.statePath, x.m); err != nil {
 		errs = append(errs, "상태 저장: "+err.Error())
 	}
-	var listed map[string]bool // -from 실행은 대상이 todo 자체라 거르지 않음
-	if !o.FromList {
-		listed = map[string]bool{}
-		for _, t := range ts {
-			listed[normalizeAcctKey(t.Input)] = true
-		}
+	// todo 에 쓸 호스트: 평소에는 지금 user.txt 의 호스트. -from 실행은 대상이 todo 파일이라 user.txt 를 모르므로
+	// 지금 todo·보류 파일에 있던 호스트 + 이번 대상만 (user.txt 에서 빠져 todo 에 없던 호스트를 되살리지 않음).
+	listed := map[string]bool{}
+	if o.FromList {
+		listed = todoListedKeys(o.Dir)
+	}
+	for _, t := range ts {
+		listed[normalizeAcctKey(t.Input)] = true
 	}
 	if _, err := writeAcctTodo(o.Dir, x.m, listed); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
@@ -735,8 +769,12 @@ func cronLogBlock(s cronSummary, lines []string, errs []string) string {
 	}
 	fmt.Fprintf(&b, "=== %s ~ %s  예정 %d / 완료 %d / 정상 외 %d / 미완료 %d\n",
 		s.Start.Format(cronTimeLayout), end, s.Due, s.Done, s.Abnormal, s.Unfinished)
+	jmin, jmax := s.JMin, s.JMax
+	if jmax == 0 && s.Done > 0 { // 모두 웜업(한 대씩)에서 끝남
+		jmin, jmax = 1, 1
+	}
 	fmt.Fprintf(&b, "    부하: CPU 평균 %.1f%% 최대 %.1f%% · 메모리 평균 %.0fMB 최대 %.0fMB · 동시 %d~%d\n",
-		s.CPUAvg, s.CPUPeak, s.MemAvgMB, s.MemPeakMB, s.JMin, s.JMax)
+		s.CPUAvg, s.CPUPeak, s.MemAvgMB, s.MemPeakMB, jmin, jmax)
 	switch s.Stop {
 	case cronStopDeadline:
 		fmt.Fprintf(&b, "    중단: %s 이후 새 호스트를 시작하지 않음 — 미완료 %d대는 다음 실행에서 먼저 점검\n", s.Deadline.Format("15:04"), s.Unfinished)
