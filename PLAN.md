@@ -87,8 +87,10 @@ RHEL 8.10 (`x86_64`, UTF-8, `root` / 공용 NFS 계정) 환경의 GNOME 데스�
 | NFS I/O · 잠금 | 키 입력당 RPC `0` · `flock` 호출 `0` | `nfsiostat`, `strace -c` |
 
 ## 6. 단계별 구현 체크리스트
-- [ ] 1단계: Go Multi-call(`gosh`) 뼈대, `<GOSH_HOME>` 자동 탐지, `csh/tcsh` PTY 래퍼, 하단 1줄 상태바(DECSTBM + `TIOCSWINSZ`), `exit`/시그널 복구
-- [ ] 2단계: 라인 에디터(고스트 완성 + `Ctrl+R` + `Tab`), `hl` 하이라이터 & 빈 프롬프트 회색 안내, `F2`/`help`, 대화형 전용 `root` 가드
-- [ ] 3단계: 두벌식 오토마타(`Ctrl+Space` + `F9`), 무소음 `IME:SYS`, 격리 `VIMINIT`(`\v`/`\h`/`\t`, `F1` 확장 치트시트, `ESC` 자동 `EN`, `vimdiff` `&diff` 보호)
-- [ ] 4단계: 2단계 Bash 문법 브리지(`export`/`unset`→`csh`, Bash 전용→`bash -c`) + `/dev/tty` 분리 출력 + `:b`/`:c`
-- [ ] 5단계: `ipinfo`(`/user/caedhcp/{3옥텟}` 캐시), `unzi`, `/opt/gosh` 및 공용 NFS(`.cshrc`) 패키징, RHEL 8.10 실환경 + 커널/리소스 검증
+- [x] 1단계: Go Multi-call(`gosh`) 뼈대, `<GOSH_HOME>` 자동 탐지, `csh/tcsh` PTY 래퍼, 하단 1줄 상태바(DECSTBM + `TIOCSWINSZ`), `exit`/시그널 복구
+- [x] 2단계: 라인 에디터(고스트 완성 + `Ctrl+R` + `Tab`), `hl` 하이라이터 & 빈 프롬프트 회색 안내, `F2`/`help`, 대화형 전용 `root` 가드
+- [x] 3단계: 두벌식 오토마타(`Ctrl+Space` + `F9`), 무소음 `IME:SYS`, 격리 `VIMINIT`(`\v`/`\h`/`\t`, `F1` 확장 치트시트, `ESC` 자동 `EN`, `vimdiff` `&diff` 보호)
+- [x] 4단계: 2단계 Bash 문법 브리지(`export`/`unset`→`csh`, Bash 전용→`bash -c`) + `/dev/tty` 분리 출력 + `:b`/`:c`
+- [x] 5단계: `ipinfo`(`/user/caedhcp/{3옥텟}` 캐시), `unzi`, `/opt/gosh` 및 공용 NFS(`.cshrc`) 패키징, RHEL 8.10 실환경 + 커널/리소스 검증
+
+> 구현 완료(2026-12-19, v1.0.0). 사용법은 README.md, 실환경 확인 항목은 PR_CHECKLIST.md 참고. 5단계의 RHEL 8.10 실환경 검증은 현장 확인이 남아 있습니다.

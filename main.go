@@ -1,0 +1,174 @@
+// gosh — RHEL 8.10 csh/tcsh 를 시스템 설정 무수정으로 감싸는 Go PTY 래퍼 셸.
+//
+// 멀티콜 바이너리: 실행 이름(심볼릭 링크)에 따라 gosh / ipinfo / unzi / hl 로 동작한다.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"gosh/internal/home"
+	"gosh/internal/shell"
+)
+
+// Version 은 빌드 때 -ldflags "-X main.Version=..." 로 바꿀 수 있다.
+var Version = "1.0.0"
+
+func main() {
+	if os.Getenv("GOMAXPROCS") == "" {
+		runtime.GOMAXPROCS(2)
+	}
+	name := filepath.Base(os.Args[0])
+	args := os.Args[1:]
+	// "gosh ipinfo ..." 처럼 하위 명령으로도 부를 수 있다
+	if name == "gosh" || strings.HasPrefix(name, "gosh") {
+		if len(args) > 0 {
+			switch args[0] {
+			case "ipinfo", "unzi", "hl":
+				name, args = args[0], args[1:]
+			}
+		}
+	}
+	switch name {
+	case "ipinfo":
+		os.Exit(ipinfoMain(args))
+	case "unzi":
+		os.Exit(unziMain(args))
+	case "hl":
+		os.Exit(hlMain(args))
+	}
+	os.Exit(goshMain(args))
+}
+
+func goshMain(args []string) int {
+	fs := flag.NewFlagSet("gosh", flag.ContinueOnError)
+	shellFlag := fs.String("shell", "", "하위 셸 경로 (기본: 부모 csh/tcsh → $SHELL → /bin/tcsh → /bin/csh)")
+	noStatus := fs.Bool("no-status", false, "하단 상태바를 끈다")
+	guardFlag := fs.String("guard", "", "위험 명령 확인: root(기본, root 일 때만) | all(모든 사용자) | off")
+	doctor := fs.Bool("doctor", false, "설치·환경 점검 결과를 출력하고 끝낸다")
+	links := fs.Bool("links", false, "<GOSH_HOME>/bin 에 ipinfo/unzi/hl 심볼릭 링크를 만든다")
+	nested := fs.Bool("nested", false, "gosh 안에서 gosh 를 또 실행하는 것을 허용한다")
+	debug := fs.String("debug", "", "디버그 로그 파일")
+	ver := fs.Bool("version", false, "버전 출력")
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
+
+사용법: gosh [옵션]
+  csh 에서 bash 치듯 gosh 를 입력해 들어가고, exit 로 원래 csh 에 돌아갑니다.
+
+옵션:
+`, Version)
+		fs.PrintDefaults()
+		fmt.Fprintf(os.Stderr, `
+멀티콜: ipinfo, unzi, hl 이름의 링크로 실행하면 그 도구로 동작합니다 (gosh ipinfo ... 도 가능).
+환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOMAXPROCS
+`)
+	}
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	h := home.Detect()
+	if *ver {
+		fmt.Printf("gosh %s (%s/%s, %s)\nGOSH_HOME=%s\n", Version, runtime.GOOS, runtime.GOARCH, runtime.Version(), h)
+		return 0
+	}
+	if *links {
+		return makeLinks(h)
+	}
+	sh := pickShell(*shellFlag)
+	if *doctor {
+		return doctorMain(h, sh)
+	}
+	if os.Getenv("GOSH_ACTIVE") == "1" && !*nested {
+		fmt.Fprintln(os.Stderr, "gosh: 이미 gosh 세션 안입니다. (exit 로 나가거나, 정말 겹쳐 실행하려면 gosh -nested)")
+		return 1
+	}
+	if sh == "" {
+		fmt.Fprintln(os.Stderr, "gosh: csh/tcsh 를 찾을 수 없습니다. -shell 로 지정하세요.")
+		return 1
+	}
+	g := *guardFlag
+	if g == "" {
+		g = os.Getenv("GOSH_GUARD")
+	}
+	if g == "" {
+		g = "root"
+	}
+	code, err := shell.Run(shell.Config{
+		Home:     h,
+		Shell:    sh,
+		Version:  Version,
+		HistPath: home.HistoryPath(h),
+		NoStatus: *noStatus,
+		Guard:    g,
+		Debug:    *debug,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gosh:", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	return code
+}
+
+func isCsh(p string) bool {
+	b := filepath.Base(p)
+	b = strings.TrimPrefix(b, "-")
+	return b == "csh" || b == "tcsh"
+}
+
+// pickShell 은 하위 셸을 고른다.
+func pickShell(flagVal string) string {
+	if flagVal != "" {
+		return flagVal
+	}
+	if v := os.Getenv("GOSH_SHELL"); v != "" {
+		return v
+	}
+	// gosh 를 실행한 부모가 csh/tcsh 이면 같은 것을 쓴다
+	if exe, err := os.Readlink("/proc/" + strconv.Itoa(os.Getppid()) + "/exe"); err == nil && isCsh(exe) {
+		if fi, err := os.Stat(exe); err == nil && !fi.IsDir() {
+			return exe
+		}
+	}
+	if v := os.Getenv("SHELL"); v != "" && isCsh(v) {
+		return v
+	}
+	for _, c := range []string{"/bin/tcsh", "/bin/csh", "/usr/bin/tcsh", "/usr/bin/csh"} {
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+func makeLinks(h string) int {
+	bin := filepath.Join(h, "bin")
+	rc := 0
+	for _, n := range []string{"ipinfo", "unzi", "hl"} {
+		p := filepath.Join(bin, n)
+		if fi, err := os.Lstat(p); err == nil {
+			if fi.Mode()&os.ModeSymlink == 0 {
+				fmt.Printf("건너뜀: %s (링크가 아닌 파일이 이미 있음)\n", p)
+				continue
+			}
+			os.Remove(p)
+		}
+		if err := os.Symlink("gosh", p); err != nil {
+			fmt.Fprintf(os.Stderr, "실패: %s: %v\n", p, err)
+			rc = 1
+			continue
+		}
+		fmt.Printf("링크: %s -> gosh\n", p)
+	}
+	return rc
+}

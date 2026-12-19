@@ -1,0 +1,399 @@
+package shell
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gosh/internal/width"
+)
+
+var cshBuiltins = strings.Fields(`alias bg bindkey break breaksw builtins case cd chdir complete continue default dirs echo echotc
+else end endif endsw eval exec exit fg filetest foreach glob goto hashstat history hup if jobs kill limit log login logout
+ls-F newgrp nice nohup notify onintr popd printenv pushd rehash repeat sched set setenv settc setty shift source stop
+suspend switch telltc time umask unalias uncomplete unhash unlimit unset unsetenv wait where which while @`)
+
+var goshBuiltins = []string{"hl", "help", ":b", ":c", "ghist"}
+
+// cmdCache 는 PATH 안의 실행 파일 이름을 기억한다 (키 입력마다 디스크를 읽지 않도록).
+type cmdCache struct {
+	path  string
+	names map[string]bool
+	list  []string
+}
+
+func newCmdCache() *cmdCache { return &cmdCache{} }
+
+func (c *cmdCache) invalidate() { c.names = nil }
+
+func (c *cmdCache) load(path string) {
+	if c.names != nil && c.path == path {
+		return
+	}
+	c.path = path
+	c.names = map[string]bool{}
+	for _, d := range strings.Split(path, ":") {
+		if d == "" || d == "." {
+			continue
+		}
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if e.IsDir() {
+				continue
+			}
+			c.names[e.Name()] = true
+		}
+	}
+	for _, b := range cshBuiltins {
+		c.names[b] = true
+	}
+	for _, b := range goshBuiltins {
+		c.names[b] = true
+	}
+	c.list = c.list[:0]
+	for n := range c.names {
+		c.list = append(c.list, n)
+	}
+	sort.Strings(c.list)
+}
+
+func (s *Session) shellCwd() string {
+	if s.shellPid > 0 {
+		if d, err := os.Readlink("/proc/" + strconv.Itoa(s.shellPid) + "/cwd"); err == nil {
+			return d
+		}
+	}
+	d, _ := os.Getwd()
+	return d
+}
+
+func (s *Session) isKnownCommand(w string) bool {
+	if w == "" {
+		return false
+	}
+	if strings.ContainsRune(w, '/') {
+		p := s.expandTilde(w)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(s.shellCwd(), p)
+		}
+		fi, err := os.Stat(p)
+		return err == nil && !fi.IsDir() && fi.Mode()&0111 != 0
+	}
+	if s.aliases[w] {
+		return true
+	}
+	s.cmds.load(s.shellPATH)
+	return s.cmds.names[w]
+}
+
+func (s *Session) expandTilde(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			return h + p[1:]
+		}
+	}
+	return p
+}
+
+func unescapeWord(w string) string {
+	var b strings.Builder
+	for i := 0; i < len(w); i++ {
+		if w[i] == '\\' && i+1 < len(w) {
+			i++
+		}
+		b.WriteByte(w[i])
+	}
+	return strings.Trim(b.String(), `"'`)
+}
+
+func escapeWord(w string) string {
+	var b strings.Builder
+	for _, r := range w {
+		if strings.ContainsRune(" \t'\"\\$`!&;|()<>*?[]{}#", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+type cand struct {
+	text  string // 넣을 문자열 (단어 전체)
+	show  string // 목록에 보일 이름
+	isDir bool
+}
+
+// candidates 는 현재 단어의 완성 후보를 돌려준다.
+func (s *Session) candidates(word string, idx int, first string) []cand {
+	var out []cand
+	raw := unescapeWord(word)
+	if strings.HasPrefix(raw, "$") {
+		pre := raw[1:]
+		seen := map[string]bool{}
+		for _, e := range os.Environ() {
+			k := e[:strings.Index(e, "=")]
+			if strings.HasPrefix(k, pre) && !seen[k] {
+				seen[k] = true
+				out = append(out, cand{text: "$" + k, show: "$" + k})
+			}
+		}
+		return out
+	}
+	if idx == 0 && !strings.ContainsRune(raw, '/') {
+		s.cmds.load(s.shellPATH)
+		seen := map[string]bool{}
+		for a := range s.aliases {
+			if strings.HasPrefix(a, raw) {
+				seen[a] = true
+				out = append(out, cand{text: a, show: a})
+			}
+		}
+		for _, n := range s.cmds.list {
+			if strings.HasPrefix(n, raw) && !seen[n] {
+				out = append(out, cand{text: n, show: n})
+			}
+		}
+		return out
+	}
+	dirOnly := first == "cd" || first == "pushd" || first == "rmdir" || first == "chdir"
+	out = s.fileCands(raw, dirOnly)
+	if !strings.ContainsRune(raw, '/') && hostCommand(first) {
+		for _, h := range knownHosts() {
+			if strings.HasPrefix(h, raw) {
+				out = append(out, cand{text: h, show: h})
+			}
+		}
+	}
+	return out
+}
+
+func hostCommand(c string) bool {
+	switch c {
+	case "ssh", "gossh", "goscp", "scp", "ping", "ipinfo", "telnet", "nslookup", "host", "dig", "traceroute", "sftp", "rsync", "curl", "wget", "nc":
+		return true
+	}
+	return false
+}
+
+func (s *Session) fileCands(raw string, dirOnly bool) []cand {
+	dir, base := filepath.Split(raw)
+	look := s.expandTilde(dir)
+	if look == "" {
+		look = "."
+	}
+	if !filepath.IsAbs(look) {
+		look = filepath.Join(s.shellCwd(), look)
+	}
+	ents, err := os.ReadDir(look)
+	if err != nil {
+		return nil
+	}
+	var out []cand
+	for _, e := range ents {
+		n := e.Name()
+		if !strings.HasPrefix(n, base) {
+			continue
+		}
+		if strings.HasPrefix(n, ".") && !strings.HasPrefix(base, ".") {
+			continue
+		}
+		isDir := e.IsDir()
+		if e.Type()&os.ModeSymlink != 0 {
+			if fi, err := os.Stat(filepath.Join(look, n)); err == nil && fi.IsDir() {
+				isDir = true
+			}
+		}
+		if dirOnly && !isDir {
+			continue
+		}
+		show := n
+		if isDir {
+			show += "/"
+		}
+		out = append(out, cand{text: dir + n, show: show, isDir: isDir})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].show < out[j].show })
+	return out
+}
+
+var hostCache []string
+
+func knownHosts() []string {
+	if hostCache != nil {
+		return hostCache
+	}
+	seen := map[string]bool{}
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if h == "" || seen[h] || strings.ContainsAny(h, "*?|[]") {
+			return
+		}
+		seen[h] = true
+		hostCache = append(hostCache, h)
+	}
+	if f, err := os.Open("/etc/hosts"); err == nil {
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			l := sc.Text()
+			if i := strings.Index(l, "#"); i >= 0 {
+				l = l[:i]
+			}
+			fs := strings.Fields(l)
+			for _, h := range fs[min1(len(fs)):] {
+				add(h)
+			}
+		}
+		f.Close()
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if f, err := os.Open(filepath.Join(home, ".ssh", "known_hosts")); err == nil {
+			sc := bufio.NewScanner(f)
+			sc.Buffer(make([]byte, 64*1024), 1<<20)
+			n := 0
+			for sc.Scan() && n < 5000 {
+				fs := strings.Fields(sc.Text())
+				if len(fs) == 0 || strings.HasPrefix(fs[0], "|") || strings.HasPrefix(fs[0], "@") {
+					continue
+				}
+				for _, h := range strings.Split(fs[0], ",") {
+					h = strings.TrimPrefix(h, "[")
+					if i := strings.Index(h, "]"); i >= 0 {
+						h = h[:i]
+					}
+					add(h)
+				}
+				n++
+			}
+			f.Close()
+		}
+	}
+	sort.Strings(hostCache)
+	if hostCache == nil {
+		hostCache = []string{}
+	}
+	return hostCache
+}
+
+func min1(n int) int {
+	if n > 0 {
+		return 1
+	}
+	return 0
+}
+
+func commonPrefix(cs []cand) string {
+	if len(cs) == 0 {
+		return ""
+	}
+	p := cs[0].text
+	for _, c := range cs[1:] {
+		for !strings.HasPrefix(c.text, p) {
+			_, sz := lastRune(p)
+			p = p[:len(p)-sz]
+			if p == "" {
+				return ""
+			}
+		}
+	}
+	return p
+}
+
+func lastRune(s string) (rune, int) {
+	rs := []rune(s)
+	if len(rs) == 0 {
+		return 0, 0
+	}
+	r := rs[len(rs)-1]
+	return r, len(string(r))
+}
+
+// complete 는 Tab 완성이다.
+func (s *Session) complete() {
+	word, start, idx := s.buf.currentWord()
+	first := firstWord(string(s.buf.r[:start]))
+	if seg := string(s.buf.r[:start]); strings.LastIndexAny(seg, ";|&`(") >= 0 {
+		seg = seg[strings.LastIndexAny(seg, ";|&`(")+1:]
+		first = firstWord(seg)
+	}
+	cs := s.candidates(word, idx, first)
+	switch len(cs) {
+	case 0:
+		s.out.WriteString("\a")
+		s.render()
+		return
+	case 1:
+		c := cs[0]
+		ins := escapeWord(c.text)
+		if c.isDir {
+			ins += "/"
+		} else {
+			ins += " "
+		}
+		s.buf.replaceWord(start, ins)
+		s.render()
+		return
+	}
+	cp := commonPrefix(cs)
+	if len([]rune(cp)) > len([]rune(unescapeWord(word))) {
+		s.buf.replaceWord(start, escapeWord(cp))
+		s.render()
+		return
+	}
+	s.listCands(cs)
+}
+
+// listCands 는 후보를 여러 열로 보여 주고 프롬프트를 다시 그린다.
+func (s *Session) listCands(cs []cand) {
+	saved := append([]rune(nil), s.buf.r...)
+	cur := s.buf.cur
+	s.finishLine()
+	maxW := 0
+	for _, c := range cs {
+		if w := width.String(c.show); w > maxW {
+			maxW = w
+		}
+	}
+	colW := maxW + 2
+	ncol := (s.cols - 1) / colW
+	if ncol < 1 {
+		ncol = 1
+	}
+	limit := 200
+	shown := cs
+	if len(shown) > limit {
+		shown = shown[:limit]
+	}
+	nrow := (len(shown) + ncol - 1) / ncol
+	for r := 0; r < nrow; r++ {
+		var b strings.Builder
+		for c := 0; c < ncol; c++ {
+			i := c*nrow + r
+			if i >= len(shown) {
+				break
+			}
+			name := shown[i].show
+			if shown[i].isDir {
+				b.WriteString("\x1b[1;34m" + name + "\x1b[0m")
+			} else {
+				b.WriteString(name)
+			}
+			if c < ncol-1 {
+				b.WriteString(strings.Repeat(" ", colW-width.String(name)))
+			}
+		}
+		s.out.WriteString(b.String() + "\r\n")
+	}
+	if len(cs) > limit {
+		s.out.WriteString("\x1b[2m… 외 " + strconv.Itoa(len(cs)-limit) + "개\x1b[0m\r\n")
+	}
+	s.redrawPrompt()
+	s.buf.r = saved
+	s.buf.cur = cur
+	s.render()
+}

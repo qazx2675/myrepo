@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="900" viewBox="0 0 760 900" font-family="sans-serif" font-size="13">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#555"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<line x1="380" y1="60.0" x2="380" y2="90.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="380" y1="130.0" x2="380" y2="160.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="380" y1="200.0" x2="380" y2="230.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="380" y1="270.0" x2="380" y2="305.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="380" y1="345.0" x2="380" y2="380.0" stroke="#555" marker-end="url(#ar)"/>
+<text x="386.0" y="358.5" fill="#333">예</text>
+<line x1="455.0" y1="325" x2="575.0" y2="325" stroke="#555" marker-end="url(#ar)"/>
+<text x="521.0" y="321.0" fill="#333">5초 없음</text>
+<line x1="380" y1="420.0" x2="380" y2="455.0" stroke="#555" marker-end="url(#ar)"/>
+<text x="386.0" y="433.5" fill="#333">Enter</text>
+<line x1="380" y1="495.0" x2="380" y2="530.0" stroke="#555" marker-end="url(#ar)"/>
+<text x="386.0" y="508.5" fill="#333">아니오</text>
+<line x1="380" y1="570.0" x2="380" y2="605.0" stroke="#555" marker-end="url(#ar)"/>
+<text x="386.0" y="583.5" fill="#333">아니오</text>
+<line x1="305.0" y1="550" x2="198.0" y2="550" stroke="#555" marker-end="url(#ar)"/>
+<text x="257.5" y="546.0" fill="#333">예</text>
+<path d="M120,570.0 L120,625 L212.0,625" fill="none" stroke="#555" marker-end="url(#ar)"/>
+<text x="126" y="597.5" fill="#333">yes</text>
+<line x1="380" y1="645.0" x2="380" y2="675.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="380" y1="715.0" x2="380" y2="745.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="380" y1="785.0" x2="380" y2="815.0" stroke="#555" marker-end="url(#ar)"/>
+<line x1="534.5" y1="400" x2="549.5" y2="400" stroke="#555" marker-end="url(#ar)"/>
+<text x="548.0" y="396.0" fill="#333">exit</text>
+<path d="M476.0,835.0 L740,835.0 L740,365.0 L455.0,325.0" fill="none" stroke="#999" stroke-dasharray="5,4" marker-end="url(#ar)"/>
+<text x="600" y="829.0" fill="#666">다음 프롬프트</text>
+<path d="M239.0,475.0 L60,475.0 L60,400 L225.5,400" fill="none" stroke="#999" stroke-dasharray="5,4" marker-end="url(#ar)"/>
+<text x="64" y="469.0" fill="#666">예 (바로 처리)</text>
+<rect x="302.0" y="20.0" width="156" height="40" rx="20" fill="#dbeafe" stroke="#64748b"/>
+<text x="380" y="45" text-anchor="middle" fill="#0f172a">csh 에서 gosh 실행</text>
+<rect x="243.5" y="90.0" width="273" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="115" text-anchor="middle" fill="#0f172a">GOSH_HOME 탐지 · 기록 읽기 · 창 크기</text>
+<rect x="221.0" y="160.0" width="318" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="185" text-anchor="middle" fill="#0f172a">PTY 열고 csh/tcsh 실행 (높이 H-1, 상태바)</text>
+<rect x="144.5" y="230.0" width="471" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="255" text-anchor="middle" fill="#0f172a">source $GOSH_INIT (표지 · edit 끄기 · PATH · VIMINIT)</text>
+<rect x="305.0" y="305.0" width="150" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
+<text x="380" y="330" text-anchor="middle" fill="#0f172a">프롬프트 표지 받음?</text>
+<rect x="575.0" y="305.0" width="150" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="650" y="330" text-anchor="middle" fill="#0f172a">패스스루 모드</text>
+<rect x="225.5" y="380.0" width="309" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="405" text-anchor="middle" fill="#0f172a">라인 에디터: 고스트 · Ctrl+R · Tab · 한영</text>
+<rect x="239.0" y="455.0" width="282" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
+<text x="380" y="480" text-anchor="middle" fill="#0f172a">gosh 내장? (hl · help · ghist)</text>
+<rect x="305.0" y="530.0" width="150" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
+<text x="380" y="555" text-anchor="middle" fill="#0f172a">root 위험 명령?</text>
+<rect x="42.0" y="530.0" width="156" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="120" y="555" text-anchor="middle" fill="#0f172a">[GUARD] yes 확인</text>
+<rect x="212.0" y="605.0" width="336" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="630" text-anchor="middle" fill="#0f172a">bash 브리지 (export→setenv · bash 위임)</text>
+<rect x="275.0" y="675.0" width="210" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="700" text-anchor="middle" fill="#0f172a">하위 셸로 전송 (커널 에코 거르기)</text>
+<rect x="225.5" y="745.0" width="309" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="770" text-anchor="middle" fill="#0f172a">실행 중: 키 그대로 전달 · vim Alt-Screen</text>
+<rect x="284.0" y="815.0" width="192" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="840" text-anchor="middle" fill="#0f172a">출력: hl 강조 · 상태바 유지</text>
+<rect x="549.5" y="380.0" width="201" height="40" rx="20" fill="#dbeafe" stroke="#64748b"/>
+<text x="650" y="405" text-anchor="middle" fill="#0f172a">exit → 터미널 복구 → csh</text>
+</svg>

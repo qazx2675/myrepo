@@ -1,0 +1,38 @@
+# ARCHITECTURE.md
+
+| 폴더/파일 | 역할 |
+|---|---|
+| main.go | 멀티콜 진입점 (gosh / ipinfo / unzi / hl), gosh 옵션, 하위 셸 선택 |
+| cmd_tools.go | ipinfo · unzi · hl(필터·제어) · `-doctor` 명령 구현 |
+| internal/shell/session.go | PTY 세션 본체: 하위 셸 실행, 메인 루프, 출력 처리(프롬프트 표지·에코 거르기·Alt-Screen·스크롤 영역), 종료·시그널 |
+| internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |
+| internal/shell/complete.go | Tab 완성 (명령·파일·호스트), 명령 존재 캐시 |
+| internal/shell/status.go | 하단 상태바 |
+| internal/shell/builtins.go | 내장 명령(hl, help, ghist), F2 치트시트, mn cd 파일·hl 제어 파일 처리 |
+| internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
+| internal/shell/input.go | 키 입력 파서 (ESC 시퀀스, 붙여넣기) |
+| internal/shell/pty.go | PTY 열기, 창 크기, raw 모드 |
+| internal/shell/linebuf.go | 입력 줄 편집 상태 (커서, 지우기, 붙이기) |
+| internal/hangul/ | 두벌식 한글 오토마타 |
+| internal/guard/ | root 위험 명령 패턴 |
+| internal/bridge/ | bash → csh 변환 / bash 위임 판단 |
+| internal/hl/ | 출력 스트림 강조 필터 (ANSI 안전) |
+| internal/history/ | 격리 기록 (O_APPEND, 잠금 없음), 고스트 제안, 퍼지 검색 |
+| internal/hosts/ | gossh 형식 호스트 파일, 범위 확장 |
+| internal/dhcp/ | /user/caedhcp/{3옥텟} ISC DHCP 파싱·캐시 |
+| internal/unzi/ | 압축 형식 판별·해제 (경로 탈출 방지) |
+| internal/width/ | 터미널 표시 폭 (한글 2칸) |
+| internal/home/ | <GOSH_HOME> 자동 탐지, 기록 파일 위치 |
+| share/etc/gosh.csh | 하위 셸에 source 되는 세션 초기화 (프롬프트 표지, edit 끄기, PATH, VIMINIT) |
+| share/etc/vimrc | 격리 Vim 설정 (\v \h \t, F1, vimdiff 보호) |
+| share/cshrc | NFS 공용 계정용 `.cshrc` 틀 (gosh 별칭만 등록) |
+| share/bin/mn | toolhub 래퍼 (mn/mnc), /tmp cd 파일 |
+| dist/gosh/ | 그대로 복사해 쓰는 <GOSH_HOME> (빌드된 gosh + 번들 도구) |
+| setup.sh / install.sh | 오프라인 빌드 / 설치 |
+| e2e_test.go | 실제 tcsh 위 PTY 통합 시험 |
+| test/resource_check.sh | 커널·리소스 기준 점검 |
+
+수정 요청이 "단축키 추가"면 internal/shell/editor.go 의 `promptKey`, "상태바 문구"면 status.go,
+"위험 명령 추가"면 internal/guard, "bash 문법 추가"면 internal/bridge, "Vim 기능"이면 share/etc/vimrc 만 보면 됩니다.
+
+작업 흐름도는 [WORKFLOW.md](WORKFLOW.md) 참고.

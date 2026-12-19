@@ -1,0 +1,31 @@
+# gosh 세션 초기화 — gosh 가 하위 csh/tcsh 시작 직후 한 번 source 한다.
+# 시스템·사용자 설정 파일은 건드리지 않고 이 세션 안에서만 적용된다. 직접 source 할 필요는 없다.
+#
+# 하는 일
+#  1) 프롬프트 앞뒤에 보이지 않는 표지(OSC 7766)를 붙여 gosh 가 프롬프트 위치를 안다
+#  2) tcsh 줄 편집(edit)을 끈다 — 입력 편집은 gosh 라인 에디터가 맡는다
+#  3) PATH 끝에 <GOSH_HOME>/bin 을 붙인다 (시스템 설치본 우선, 없으면 번들 폴백)
+#  4) VIMINIT 으로 격리 vimrc 를 쓴다 (/etc/vimrc, ~/.vimrc 무수정)
+set _ge=`printf '\033'`
+set _gb=`printf '\007'`
+if ( $?edit ) unset edit
+if ( $?prompt ) then
+    set _gp="$prompt:q"
+else
+    set _gp="%n@%m:%~%# "
+endif
+if ( "$_gp:q" == "" ) set _gp="%n@%m:%~%# "
+set prompt="%{${_ge}]7766;A${_gb}%}${_gp}%{${_ge}]7766;B${_gb}%}"
+unset _gp
+if ( $?GOSH_HOME ) then
+    if ( "$path" !~ *"$GOSH_HOME/bin"* ) set path=( $path:q "$GOSH_HOME/bin" )
+    setenv VIMINIT "source $GOSH_HOME/etc/vimrc"
+endif
+# 지금 PATH 와 alias 이름을 gosh 에 알린다 (명령 색 표시·Tab 완성용, 화면에는 보이지 않음)
+set _ga=`alias | awk '{print $1}'`
+echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}"
+unset _ga
+# 사용자가 precmd 를 쓰지 않을 때만: 프롬프트마다
+#  - PATH 를 gosh 에 알려 명령 색·Tab 완성에 쓴다
+#  - 사용자가 set prompt 로 프롬프트를 바꿔 표지가 사라졌으면 다시 붙인다
+if ( "`alias precmd`" == "" ) alias precmd 'echo -n "${_ge}]7766;P;${PATH}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'

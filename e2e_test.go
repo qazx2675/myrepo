@@ -1,0 +1,468 @@
+package main
+
+// e2e_test.go — 실제 tcsh 위에서 gosh 를 PTY 로 띄워 기능을 확인한다.
+// tcsh 가 없거나 -short 이면 건너뛴다.  실행: go test -mod=vendor -run E2E -v .
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[78=>c]`)
+
+func strip(b []byte) string { return ansiRe.ReplaceAllString(string(b), "") }
+
+var e2eHome string
+
+// buildHome 는 시험용 <GOSH_HOME> 을 만든다 (bin/gosh + 링크 + etc).
+func buildHome(t *testing.T) string {
+	t.Helper()
+	if e2eHome != "" {
+		return e2eHome
+	}
+	if testing.Short() {
+		t.Skip("short 모드")
+	}
+	if _, err := exec.LookPath("tcsh"); err != nil {
+		t.Skip("tcsh 없음")
+	}
+	dir, err := os.MkdirTemp("", "gosh-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"bin", "etc", "var"} {
+		os.MkdirAll(filepath.Join(dir, d), 0755)
+	}
+	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "bin", "gosh"), ".")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	for _, f := range []string{"gosh.csh", "vimrc"} {
+		b, err := os.ReadFile(filepath.Join("share", "etc", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, "etc", f), b, 0644)
+	}
+	for _, n := range []string{"ipinfo", "unzi", "hl"} {
+		os.Symlink("gosh", filepath.Join(dir, "bin", n))
+	}
+	e2eHome = dir
+	return dir
+}
+
+type pterm struct {
+	t    *testing.T
+	m    *os.File
+	cmd  *exec.Cmd
+	out  bytes.Buffer
+	done chan struct{}
+	data chan []byte
+}
+
+func startGosh(t *testing.T, rows, cols int, extraEnv ...string) *pterm {
+	t.Helper()
+	home := buildHome(t)
+	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.IoctlSetPointerInt(int(m.Fd()), unix.TIOCSPTLCK, 0)
+	n, _ := unix.IoctlGetInt(int(m.Fd()), unix.TIOCGPTN)
+	sl, err := os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.IoctlSetWinsize(int(sl.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)})
+	hdir := t.TempDir()
+	cmd := exec.Command(filepath.Join(home, "bin", "gosh"))
+	cmd.Dir = hdir
+	cmd.Env = append([]string{"HOME=" + hdir, "SHELL=/bin/tcsh", "TERM=xterm-256color", "PATH=" + os.Getenv("PATH"),
+		"GOSH_SHELL=" + mustLook("tcsh"), "GOSH_HISTORY=" + filepath.Join(hdir, "hist"), "LANG=C.UTF-8", "USER=tester"}, extraEnv...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = sl, sl, sl
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	sl.Close()
+	p := &pterm{t: t, m: m, cmd: cmd, done: make(chan struct{}), data: make(chan []byte, 256)}
+	go func() {
+		buf := make([]byte, 32768)
+		for {
+			n, err := m.Read(buf)
+			if n > 0 {
+				p.data <- append([]byte(nil), buf[:n]...)
+			}
+			if err != nil {
+				close(p.data)
+				return
+			}
+		}
+	}()
+	go func() { cmd.Wait(); close(p.done) }()
+	t.Cleanup(func() { cmd.Process.Kill(); m.Close() })
+	if !p.waitPrompt(0) {
+		t.Fatalf("프롬프트가 나오지 않음:\n%q", p.out.String())
+	}
+	p.pump(150 * time.Millisecond)
+	return p
+}
+
+func mustLook(n string) string {
+	p, _ := exec.LookPath(n)
+	return p
+}
+
+func (p *pterm) pump(d time.Duration) {
+	end := time.After(d)
+	for {
+		select {
+		case b, ok := <-p.data:
+			if !ok {
+				return
+			}
+			p.out.Write(b)
+		case <-end:
+			return
+		}
+	}
+}
+
+func (p *pterm) waitFor(s string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strip(p.out.Bytes()), s) {
+			return true
+		}
+		p.pump(50 * time.Millisecond)
+	}
+	return strings.Contains(strip(p.out.Bytes()), s)
+}
+
+// since 는 표시 이후 출력만 본다.
+func (p *pterm) mark() int { return p.out.Len() }
+func (p *pterm) since(m int) string {
+	return strip(p.out.Bytes()[m:])
+}
+
+func (p *pterm) send(s string) {
+	p.m.Write([]byte(s))
+	p.pump(60 * time.Millisecond)
+}
+
+func (p *pterm) run(cmdline string, want string) string {
+	p.t.Helper()
+	m := p.mark()
+	p.send(cmdline + "\r")
+	if !p.waitFor2(m, want, 4*time.Second) {
+		p.t.Fatalf("%q 실행 결과에 %q 없음:\n%s", cmdline, want, p.since(m))
+	}
+	p.pump(150 * time.Millisecond)
+	return p.since(m)
+}
+
+func (p *pterm) waitFor2(m int, s string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if strings.Contains(p.since(m), s) {
+			return true
+		}
+		p.pump(50 * time.Millisecond)
+	}
+	return false
+}
+
+// waitPrompt 는 다음 프롬프트(root "# ", 일반 사용자 "> ")를 기다린다.
+func (p *pterm) waitPrompt(m int) bool {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s := p.since(m)
+		if strings.Contains(s, "# ") || strings.Contains(s, "> ") || strings.Contains(s, "% ") {
+			return true
+		}
+		p.pump(50 * time.Millisecond)
+	}
+	return false
+}
+
+func (p *pterm) exitCode(d time.Duration) (int, bool) {
+	select {
+	case <-p.done:
+		return p.cmd.ProcessState.ExitCode(), true
+	case <-time.After(d):
+		return -1, false
+	}
+}
+
+func TestE2EBasic(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	if strings.Contains(strip(p.out.Bytes()), "gosh.csh") {
+		t.Errorf("초기화 명령 에코가 보임:\n%s", strip(p.out.Bytes()))
+	}
+	if !bytes.Contains(p.out.Bytes(), []byte("\x1b[1;23r")) {
+		t.Errorf("상태바 스크롤 영역(DECSTBM) 설정 없음")
+	}
+	out := p.run("stty size", "23 100")
+	_ = out
+	out = p.run("echo hello-gosh", "hello-gosh")
+	if strings.Contains(out, "echo hello-gosh\r\necho hello-gosh") {
+		t.Errorf("입력 줄이 두 번 보임(에코 거르기 실패):\n%s", out)
+	}
+	p.run("export GFOO=bar1", "setenv GFOO")
+	p.run("echo $GFOO", "bar1")
+	p.run("unset GFOO", "unsetenv GFOO")
+	p.run("echo $(echo sub)-ok 2>&1", "sub-ok")
+	p.run("X=5", "set X")
+	p.run("echo x=$X", "x=5")
+	p.run(`:b echo "bash:$BASH_VERSION" | cut -c1-5`, "bash:")
+	p.run("setenv C_OK yes; echo $C_OK", "yes")
+	p.send("exit 3\r")
+	code, ok := p.exitCode(3 * time.Second)
+	if !ok || code != 3 {
+		t.Fatalf("종료 코드 %d (끝남=%v), 3 이어야 함", code, ok)
+	}
+	if s := strip(p.out.Bytes()); strings.Contains(s[strings.LastIndex(s, "exit 3"):], "exit\r\n") {
+		t.Errorf("exit 뒤 tcsh 의 'exit' 출력이 보임")
+	}
+}
+
+func TestE2EHighlightAndRedirect(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	p.run("hl node01", "hl: node01")
+	m := p.mark()
+	p.send("echo node01 web\r")
+	p.waitFor2(m, "node01 web", 3*time.Second)
+	p.pump(200 * time.Millisecond)
+	raw := p.out.Bytes()[m:]
+	if !bytes.Contains(raw, []byte("\x1b[1;30;103mnode01\x1b[0m web")) {
+		t.Errorf("출력 강조 없음: %q", raw)
+	}
+	f := filepath.Join(t.TempDir(), "o.txt")
+	p.run("echo node01 > "+f+"; cat "+f+" | wc -c", "7")
+	b, _ := os.ReadFile(f)
+	if string(b) != "node01\n" {
+		t.Errorf("리다이렉션 파일에 제어 문자가 들어감: %q", b)
+	}
+	// 파이프 필터: 파일이면 색 없음
+	p.run("echo aa node01 | hl node01 > "+f+"; echo done", "done")
+	b, _ = os.ReadFile(f)
+	if string(b) != "aa node01\n" {
+		t.Errorf("hl 필터가 파일에 색을 넣음: %q", b)
+	}
+	p.run("hl -c", "강조 없음")
+}
+
+func TestE2EGuard(t *testing.T) {
+	p := startGosh(t, 24, 100, "GOSH_GUARD=all")
+	m := p.mark()
+	p.send("mkfs.goshtest /dev/null-x\r")
+	if !p.waitFor2(m, "[GUARD]", 3*time.Second) {
+		t.Fatalf("가드가 뜨지 않음: %s", p.since(m))
+	}
+	p.run("no", "취소했습니다")
+	m = p.mark()
+	p.send("mkfs.goshtest /dev/null-x\r")
+	p.waitFor2(m, "[GUARD]", 3*time.Second)
+	p.run("yes", "mkfs.goshtest: Command not found")
+	// 스크립트 안의 명령은 막지 않는다
+	sc := filepath.Join(t.TempDir(), "s.sh")
+	os.WriteFile(sc, []byte("#!/bin/sh\necho mkfs.inside-script\n"), 0755)
+	out := p.run("sh "+sc, "mkfs.inside-script")
+	if strings.Contains(out, "[GUARD]") {
+		t.Errorf("스크립트 실행을 가드가 막음")
+	}
+}
+
+func TestE2EHangulAndIME(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	p.send("echo ")
+	p.send("\x00") // Ctrl+Space
+	p.send("gksrmf")
+	p.send("\x00")
+	out := p.run("", "한글")
+	if !strings.Contains(out, "한글") {
+		t.Fatal(out)
+	}
+	m := p.mark()
+	p.send("echo 시스템")
+	p.pump(200 * time.Millisecond)
+	if !strings.Contains(p.since(m), "IME:SYS") {
+		t.Errorf("IME:SYS 배지 없음: %s", p.since(m))
+	}
+	p.run("", "시스템")
+}
+
+func TestE2EPasteAndTypeahead(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	m := p.mark()
+	p.send("\x1b[200~echo p-one\necho p-two\nec\x1b[201~")
+	if !p.waitFor2(m, "p-two", 3*time.Second) {
+		t.Fatalf("붙여넣은 둘째 줄이 실행되지 않음: %s", p.since(m))
+	}
+	p.send("ho p-three\r")
+	if !p.waitFor2(m, "p-three\r\n", 3*time.Second) {
+		t.Fatalf("남은 조각이 편집기에 남지 않음: %s", p.since(m))
+	}
+	p.pump(200 * time.Millisecond)
+	m = p.mark()
+	p.send("sleep 0.6; echo slept\r")
+	time.Sleep(150 * time.Millisecond)
+	p.send("echo ahead")
+	p.waitFor2(m, "slept", 3*time.Second)
+	p.pump(400 * time.Millisecond)
+	p.send("\r")
+	if !p.waitFor2(m, "ahead\r\n", 3*time.Second) {
+		t.Fatalf("미리 친 명령이 실행되지 않음: %s", p.since(m))
+	}
+	p.pump(200 * time.Millisecond)
+	if strings.Contains(p.since(m), "aheadecho") {
+		t.Errorf("미리 친 글자가 두 번 들어감: %s", p.since(m))
+	}
+}
+
+func TestE2EEditorFeatures(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	p.run("echo ghost-source-123", "ghost-source-123")
+	m := p.mark()
+	p.send("echo gho")
+	p.pump(150 * time.Millisecond)
+	if !bytes.Contains(p.out.Bytes()[m:], []byte("\x1b[90mst-source-123")) {
+		t.Errorf("고스트 제안이 보이지 않음: %q", p.out.Bytes()[m:])
+	}
+	p.send("\x1b[C") // →
+	p.run("", "ghost-source-123\r\n")
+	// Ctrl+R
+	m = p.mark()
+	p.send("\x12")
+	p.send("gs123")
+	p.pump(200 * time.Millisecond)
+	if !strings.Contains(p.since(m), "검색›") {
+		t.Errorf("검색 창 없음: %s", p.since(m))
+	}
+	p.send("\r")
+	p.run("", "ghost-source-123")
+	// Tab 완성 (현재 폴더 기준)
+	d := t.TempDir()
+	os.Mkdir(filepath.Join(d, "uniqdir-abc"), 0755)
+	p.run("cd "+d, "")
+	m = p.mark()
+	p.send("ls -d uniqd\t")
+	p.pump(200 * time.Millisecond)
+	p.run("", "uniqdir-abc")
+	// Ctrl+C 는 입력을 버린다
+	m = p.mark()
+	p.send("echo should-not-run\x03")
+	p.run("echo after-cancel", "after-cancel")
+	if strings.Contains(p.since(m), "should-not-run\r\nshould") {
+		t.Errorf("Ctrl+C 뒤에도 실행됨")
+	}
+	// 기록 파일
+	p.pump(100 * time.Millisecond)
+	// F2 도움말
+	m = p.mark()
+	p.send("\x1bOQ")
+	if !p.waitFor2(m, "gosh 단축키", 2*time.Second) {
+		t.Errorf("F2 도움말 없음")
+	}
+}
+
+func TestE2EVimAndStatus(t *testing.T) {
+	if _, err := exec.LookPath("vim"); err != nil {
+		t.Skip("vim 없음")
+	}
+	p := startGosh(t, 24, 100)
+	f := filepath.Join(t.TempDir(), "a.txt")
+	os.WriteFile(f, []byte("aa bb cc\n"), 0644)
+	m := p.mark()
+	p.send("vim " + f + "\r")
+	if !p.waitFor2(m, "Vim: F1", 3*time.Second) {
+		t.Fatalf("Vim 상태바 안내 없음: %s", p.since(m))
+	}
+	p.send("\\v")
+	p.send(":wq\r")
+	p.waitPrompt(m)
+	p.pump(300 * time.Millisecond)
+	b, _ := os.ReadFile(f)
+	if string(b) != "aa\nbb\ncc\n" {
+		t.Errorf("\\v 세로 펴기 결과: %q", b)
+	}
+	// Vim 안 한글 → ESC 자동 영문
+	m = p.mark()
+	p.send("vim " + f + "\r")
+	p.waitFor2(m, "Vim: F1", 3*time.Second)
+	p.send("O")
+	p.send("\x00")
+	p.send("gksrmf")
+	p.send("\x1b")
+	p.pump(200 * time.Millisecond)
+	p.send(":wq\r")
+	p.waitPrompt(m)
+	p.pump(300 * time.Millisecond)
+	b, _ = os.ReadFile(f)
+	if !strings.HasPrefix(string(b), "한글\n") {
+		t.Errorf("Vim 한글 입력 결과: %q", b)
+	}
+	if strings.Contains(p.since(m)[strings.LastIndex(p.since(m), "Vim"):], "[KR]") {
+		t.Errorf("ESC 뒤에도 KR 상태")
+	}
+}
+
+func TestE2EMnCdFile(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	d := t.TempDir()
+	cdf := filepath.Join(os.TempDir(), fmt.Sprintf("gosh_cd_%d_%d", os.Getuid(), p.cmd.Process.Pid))
+	os.WriteFile(cdf, []byte(`cd "`+d+`"`+"\n"), 0600)
+	p.run("", "[mn] → "+d)
+	p.run("pwd", d)
+}
+
+func TestE2ESuspendedExit(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	m := p.mark()
+	p.send("sleep 30\r")
+	time.Sleep(300 * time.Millisecond)
+	p.send("\x1a") // Ctrl+Z
+	p.waitFor2(m, "Suspended", 3*time.Second)
+	p.pump(300 * time.Millisecond)
+	p.run("exit", "suspended jobs")
+	p.run("echo still-here", "still-here")
+	p.send("kill -9 %1\r")
+	p.pump(300 * time.Millisecond)
+}
+
+func TestE2EHangupNoZombie(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	p.run("echo $$ > "+filepath.Join(os.TempDir(), "gosh-e2e-shellpid"), "")
+	b, _ := os.ReadFile(filepath.Join(os.TempDir(), "gosh-e2e-shellpid"))
+	shpid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	p.cmd.Process.Signal(syscall.SIGHUP)
+	if _, ok := p.exitCode(4 * time.Second); !ok {
+		t.Fatal("SIGHUP 뒤 gosh 가 끝나지 않음")
+	}
+	if shpid > 0 {
+		time.Sleep(200 * time.Millisecond)
+		if st, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", shpid)); err == nil && !strings.Contains(string(st), ") Z") {
+			t.Errorf("하위 셸이 살아 있음: %s", st)
+		}
+	}
+}
+
+func TestE2EResize(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	unix.IoctlSetWinsize(int(p.m.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 30, Col: 90})
+	p.cmd.Process.Signal(syscall.SIGWINCH)
+	p.pump(200 * time.Millisecond)
+	p.run("stty size", "29 90")
+}

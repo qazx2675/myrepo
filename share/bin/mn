@@ -1,0 +1,29 @@
+#!/bin/sh
+# mn / mnc — toolhub(디렉터리 점프) gosh 번들 래퍼.
+#   mn  : TUI,   mnc : 목록 출력 (이 파일 이름으로 구분)
+# 고른 폴더는 호스트 로컬 /tmp/gosh_cd_<uid>_<gosh pid> 에 적고, gosh 가 다음 프롬프트에서 cd 한다.
+# (NFS 공유 폴더를 쓰지 않으므로 여러 사람이 동시에 써도 충돌하지 않는다)
+# 시스템에 toolhub(mn alias)가 설치돼 있으면 그 alias 가 먼저 쓰이므로 이 파일은 폴백이다.
+SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
+HERE=$(cd "$(dirname "$SELF")" && pwd)
+BIN="$HERE/toolhub"
+MODE=tui
+case "$(basename "$0")" in mnc) MODE=list ;; esac
+if [ ! -x "$BIN" ]; then
+    echo "mn: toolhub 실행 파일이 없습니다: $BIN" >&2
+    exit 2
+fi
+UIDN=$(id -u)
+CDF="${TMPDIR:-/tmp}/gosh_cd_${UIDN}_${GOSH_PID:-$$}"
+( umask 077; : > "$CDF" ) 2>/dev/null
+set -- --cd-file "$CDF" --mode "$MODE" --hangul-key "${MN_HANGUL_KEY:-f2}" "$@"
+if [ -z "$MN_CONF" ] && [ -r "$HERE/../etc/dir.conf" ]; then
+    set -- --conf "$HERE/../etc/dir.conf" "$@"
+fi
+"$BIN" "$@"
+RC=$?
+if [ -z "$GOSH_PID" ] && [ -s "$CDF" ]; then
+    echo "※ gosh 밖에서는 폴더 이동을 할 수 없습니다. 이동할 곳: $(cat "$CDF")" >&2
+    rm -f "$CDF"
+fi
+exit $RC

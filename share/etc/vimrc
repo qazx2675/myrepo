@@ -1,0 +1,190 @@
+" gosh 격리 vimrc — gosh 세션의 VIMINIT 으로만 읽힌다.
+" /etc/vimrc, ~/.vimrc 는 수정하지 않는다. (~/.vimrc 도 함께 쓰려면: setenv GOSH_VIM_USERRC 1)
+" Vim 8.0(RHEL 8 기본) 이상에서 동작하도록 새 문법(const, lambda 일부)을 쓰지 않는다.
+set nocompatible
+set encoding=utf-8
+scriptencoding utf-8
+set fileencodings=ucs-bom,utf-8,euc-kr,cp949,latin1
+set showcmd
+set laststatus=2
+set wildmenu
+set ruler
+set backspace=indent,eol,start
+set incsearch
+set statusline=%f\ %m%r\ [%{&fenc==''?&enc:&fenc}]\ [%{&ff}]\ [%{&ft==''?'text':&ft}]%=%lL/%L\ ·\ col\ %c\
+if has('syntax') && !exists('g:syntax_on')
+  syntax on
+endif
+filetype on
+
+if $GOSH_VIM_USERRC ==# '1' && filereadable(expand('~/.vimrc'))
+  source ~/.vimrc
+endif
+
+" ---------------------------------------------------------------- 정렬
+" vimdiff(&diff) 에서는 비교 줄이 바뀌지 않도록 정렬을 막는다.
+function! s:Blocked()
+  if &diff
+    echohl WarningMsg
+    echo '[gosh] vimdiff 에서는 정렬(\v \h \t)이 비활성화됩니다'
+    echohl None
+    return 1
+  endif
+  return 0
+endfunction
+
+" l1..l2 줄을 list 로 바꾼다.
+function! s:Replace(l1, l2, list)
+  let n = a:l2 - a:l1 + 1
+  let m = len(a:list)
+  if m == 0
+    return
+  endif
+  if m >= n
+    call setline(a:l1, a:list[0 : n - 1])
+    if m > n
+      call append(a:l2, a:list[n :])
+    endif
+  else
+    call setline(a:l1, a:list)
+    silent execute (a:l1 + m) . ',' . a:l2 . 'delete _'
+  endif
+  execute a:l1
+endfunction
+
+function! s:Items(l1, l2)
+  let items = []
+  for ln in getline(a:l1, a:l2)
+    let items += split(ln, '\s\+')
+  endfor
+  return items
+endfunction
+
+" 세로 펴기: 공백/탭으로 나눈 항목을 1줄 1항목으로
+function! GoshVert(l1, l2)
+  if s:Blocked() | return | endif
+  call s:Replace(a:l1, a:l2, s:Items(a:l1, a:l2))
+endfunction
+
+" 가로 합치기: 여러 줄 항목을 공백 1칸으로 이어 한 줄로
+function! GoshHoriz(l1, l2)
+  if s:Blocked() | return | endif
+  let items = s:Items(a:l1, a:l2)
+  if empty(items) | return | endif
+  call s:Replace(a:l1, a:l2, [join(items, ' ')])
+endfunction
+
+" 표 컬럼 맞춤: column -t 처럼 열 너비를 맞춘다 (한글 폭 2칸 고려)
+function! GoshTable(l1, l2)
+  if s:Blocked() | return | endif
+  let rows = []
+  let widths = []
+  for ln in getline(a:l1, a:l2)
+    let cells = split(ln, '\s\+')
+    call add(rows, cells)
+    let i = 0
+    for c in cells
+      let w = strdisplaywidth(c)
+      if i >= len(widths)
+        call add(widths, w)
+      elseif w > widths[i]
+        let widths[i] = w
+      endif
+      let i += 1
+    endfor
+  endfor
+  let out = []
+  for cells in rows
+    let parts = []
+    let i = 0
+    for c in cells
+      if i < len(cells) - 1
+        call add(parts, c . repeat(' ', widths[i] - strdisplaywidth(c)))
+      else
+        call add(parts, c)
+      endif
+      let i += 1
+    endfor
+    call add(out, join(parts, '  '))
+  endfor
+  call s:Replace(a:l1, a:l2, out)
+endfunction
+
+command! -range Vv call GoshVert(<line1>, <line2>)
+command! -range Vh call GoshHoriz(<line1>, <line2>)
+command! -range Vt call GoshTable(<line1>, <line2>)
+
+nnoremap <silent> \v :<C-U>call GoshVert(line('.'), line('.') + v:count1 - 1)<CR>
+nnoremap <silent> \h :<C-U>call GoshHoriz(line('.'), line('.') + v:count1 - 1)<CR>
+nnoremap <silent> \t :<C-U>call GoshTable(line('.'), line('.') + v:count1 - 1)<CR>
+xnoremap <silent> \v :<C-U>call GoshVert(line("'<"), line("'>"))<CR>
+xnoremap <silent> \h :<C-U>call GoshHoriz(line("'<"), line("'>"))<CR>
+xnoremap <silent> \t :<C-U>call GoshTable(line("'<"), line("'>"))<CR>
+
+" ---------------------------------------------------------------- F1 치트시트
+let s:main_lines = [
+      \ ' gosh Vim 치트시트            (F1 또는 \? 로 닫기)',
+      \ ' 저장·종료  :w 저장  :q 종료  :wq 저장후종료  :q! 강제 종료',
+      \ ' 모드·한영  i/a/o 입력  ESC 일반 모드(자동 EN)  Ctrl+Space/F9 한영',
+      \ ' 자동 정렬  [N]\v · ggVG\v · :%Vv   세로 펴기 (1줄 1항목)',
+      \ '            [N]\h · ggVG\h · :%Vh   가로 합치기 (공백 연결)',
+      \ '            [N]\t · ggVG\t · :%Vt   표 컬럼 맞춤 (column -t)',
+      \ ' 외부 필터  :%!sort -u   :%!column -t   :%!grep 키워드',
+      \ '            :.!ipinfo -mac -w %   :.!date',
+      \ ' 열 편집    Ctrl+V 블록 선택 → I문자ESC / A문자ESC / d',
+      \ ' 일괄 편집  :g/패턴/d   :%s/구/신/gc   qa...q 매크로 · @a 실행',
+      \ ]
+let s:diff_lines = [
+      \ ' vimdiff 보호 모드            (F1 또는 \? 로 닫기)',
+      \ ' ]c / [c         다음 / 이전 차이점',
+      \ ' do / dp         가져오기(diffget) / 보내기(diffput)',
+      \ ' :diffupdate     비교 색상 다시 계산',
+      \ ' zo zc zR zM     같은 구간 펼치기 / 접기',
+      \ ' Ctrl+W w (h/l)  좌우 비교 창 전환',
+      \ ' :wqa / :qa!     전체 저장 종료 / 강제 종료',
+      \ ' ※ \v \h \t (:Vv :Vh :Vt) 정렬은 비교 줄 보호를 위해 차단됩니다',
+      \ ]
+
+function! s:PopFilter(id, key)
+  if a:key ==# "\<F1>" || a:key ==# "\<Esc>" || a:key ==# 'q'
+    call popup_close(a:id)
+    unlet! s:popid
+    return 1
+  endif
+  return 0
+endfunction
+
+function! GoshCheat()
+  let lines = &diff ? s:diff_lines : s:main_lines
+  " 이미 열려 있으면 닫는다 (토글)
+  if exists('s:popid')
+    call popup_close(s:popid)
+    unlet! s:popid
+    return
+  endif
+  let w = bufwinnr('__gosh_cheat__')
+  if w > 0
+    execute w . 'wincmd w'
+    close
+    return
+  endif
+  if exists('*popup_create')
+    let s:popid = popup_create(lines, {'pos': 'center', 'border': [], 'padding': [0, 1, 0, 1],
+          \ 'zindex': 200, 'mapping': 0, 'filter': function('s:PopFilter'), 'close': 'click'})
+    return
+  endif
+  " Vim 8.0: 세로 스플릿(vnew) 금지, 하단 수평 창만 쓴다 (vimdiff 좌우 정렬 보호)
+  let h = &diff ? 8 : len(lines)
+  execute 'botright ' . h . 'new'
+  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber norelativenumber nowrap
+  setlocal nodiff noscrollbind nocursorbind winfixheight
+  silent file __gosh_cheat__
+  call setline(1, lines)
+  setlocal nomodifiable
+  nnoremap <buffer> <silent> q :close<CR>
+  wincmd p
+endfunction
+
+nnoremap <silent> <F1> :call GoshCheat()<CR>
+inoremap <silent> <F1> <C-O>:call GoshCheat()<CR>
+nnoremap <silent> \? :call GoshCheat()<CR>

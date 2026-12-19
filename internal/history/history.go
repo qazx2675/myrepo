@@ -1,0 +1,194 @@
+// Package history 는 gosh 격리 히스토리이다.
+// NFS 에서도 안전하도록 잠금(flock/fcntl)을 쓰지 않고, 명령을 실행할 때 O_APPEND 로 한 줄씩만 쓴다.
+package history
+
+import (
+	"io"
+	"os"
+	"strings"
+)
+
+// MaxLoadBytes 는 시작할 때 파일 끝에서 읽는 최대 크기이다.
+const MaxLoadBytes = 2 << 20
+
+// MaxEntries 는 메모리에 두는 최대 개수이다.
+const MaxEntries = 20000
+
+// History 는 메모리 목록과 저장 경로를 가진다.
+type History struct {
+	Path    string
+	Entries []string // 오래된 것 → 최근 것, 중복 없음
+}
+
+// Load 는 path 의 끝부분을 읽는다. 파일이 없어도 오류가 아니다.
+func Load(path string) *History {
+	h := &History{Path: path}
+	f, err := os.Open(path)
+	if err != nil {
+		return h
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return h
+	}
+	off := int64(0)
+	if st.Size() > MaxLoadBytes {
+		off = st.Size() - MaxLoadBytes
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return h
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, MaxLoadBytes))
+	lines := strings.Split(string(data), "\n")
+	if off > 0 && len(lines) > 0 {
+		lines = lines[1:] // 잘린 첫 줄 버림
+	}
+	for _, l := range lines {
+		h.add(l)
+	}
+	return h
+}
+
+func (h *History) add(l string) {
+	l = strings.TrimRight(l, "\r")
+	if strings.TrimSpace(l) == "" {
+		return
+	}
+	n := len(h.Entries)
+	if n > 0 && h.Entries[n-1] == l {
+		return
+	}
+	// 이미 있으면 뒤로 옮긴다 (최근 사용 우선)
+	for i := n - 1; i >= 0 && i >= n-2000; i-- {
+		if h.Entries[i] == l {
+			copy(h.Entries[i:], h.Entries[i+1:])
+			h.Entries[n-1] = l
+			return
+		}
+	}
+	h.Entries = append(h.Entries, l)
+	if len(h.Entries) > MaxEntries {
+		h.Entries = append([]string(nil), h.Entries[len(h.Entries)-MaxEntries/2:]...)
+	}
+}
+
+// Add 는 메모리에 넣고 파일에 한 줄 덧붙인다. 공백으로 시작하는 명령은 기록하지 않는다.
+func (h *History) Add(l string) error {
+	if strings.HasPrefix(l, " ") || strings.TrimSpace(l) == "" || strings.ContainsAny(l, "\n\r") {
+		return nil
+	}
+	h.add(l)
+	if h.Path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(h.Path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write([]byte(l + "\n")) // 한 번의 write 로 끝낸다
+	cerr := f.Close()
+	if err != nil {
+		return err
+	}
+	return cerr
+}
+
+// Suggest 는 prefix 로 시작하는 가장 최근 항목을 돌려준다 (고스트 자동완성).
+func (h *History) Suggest(prefix string) string {
+	if prefix == "" {
+		return ""
+	}
+	for i := len(h.Entries) - 1; i >= 0; i-- {
+		e := h.Entries[i]
+		if len(e) > len(prefix) && strings.HasPrefix(e, prefix) {
+			return e
+		}
+	}
+	return ""
+}
+
+// Match 는 퍼지 검색 결과 하나이다.
+type Match struct {
+	Text  string
+	Score int
+	Pos   []int // 일치한 룬 위치
+}
+
+// Fuzzy 는 query 의 글자가 순서대로 들어 있는 항목을 점수순(최근 우선)으로 돌려준다.
+func (h *History) Fuzzy(query string, limit int) []Match {
+	var out []Match
+	q := []rune(strings.ToLower(query))
+	for i := len(h.Entries) - 1; i >= 0 && len(out) < 5000; i-- {
+		e := h.Entries[i]
+		sc, pos, ok := score([]rune(e), q)
+		if !ok {
+			continue
+		}
+		// 최근일수록 가점
+		sc += (i * 10) / (len(h.Entries) + 1)
+		out = append(out, Match{e, sc, pos})
+	}
+	// 안정 정렬(삽입 정렬은 느리므로 간단한 병합 대신 sort 사용)
+	sortMatches(out)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+func score(s, q []rune) (int, []int, bool) {
+	if len(q) == 0 {
+		return 0, nil, true
+	}
+	lower := []rune(strings.ToLower(string(s)))
+	if len(lower) != len(s) {
+		lower = s
+	}
+	// 연속 부분 문자열이면 큰 가점
+	if idx := indexRunes(lower, q); idx >= 0 {
+		pos := make([]int, len(q))
+		for i := range q {
+			pos[i] = idx + i
+		}
+		sc := 1000 - idx
+		if idx == 0 {
+			sc += 200
+		}
+		return sc, pos, true
+	}
+	pos := make([]int, 0, len(q))
+	j := 0
+	gaps := 0
+	last := -1
+	for i, r := range lower {
+		if j < len(q) && r == q[j] {
+			if last >= 0 {
+				gaps += i - last - 1
+			}
+			pos = append(pos, i)
+			last = i
+			j++
+		}
+	}
+	if j < len(q) {
+		return 0, nil, false
+	}
+	return 500 - gaps, pos, true
+}
+
+func indexRunes(s, q []rune) int {
+	for i := 0; i+len(q) <= len(s); i++ {
+		ok := true
+		for k := range q {
+			if s[i+k] != q[k] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return i
+		}
+	}
+	return -1
+}

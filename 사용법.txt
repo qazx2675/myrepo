@@ -1,0 +1,61 @@
+# gosh 수동 시험용 명령 모음 (위에서부터 차례로)
+
+# 1) 빌드 (폐쇄망, vendor 사용)
+./setup.sh
+
+# 2) 설치 — 우리 서버
+sudo ./install.sh
+
+# 2) 설치 — 공용 NFS 계정 (본인 폴더)
+./install.sh /NFS/경로/gosh
+
+# 3) 점검
+/opt/gosh/bin/gosh -doctor
+
+# 4) csh 에서 들어가기 (공용 계정은 source 먼저)
+source /opt/gosh/.cshrc
+gosh
+
+# 5) 입력 편집 시험: 한 번 실행한 뒤 앞부분만 치고 → 키로 고스트 제안 받기
+echo hello-gosh
+# (echo he 까지 치고 → 누르기)
+
+# 6) Ctrl+R 누르고 hel 입력 → Enter
+
+# 7) bash 습관 브리지
+export TESTV=123
+echo $TESTV
+echo $(hostname) 2>&1
+
+# 8) hl 강조와 리다이렉션 무오염
+hl localhost
+ping -c 1 localhost
+ping -c 1 localhost > /tmp/gosh_ping.txt
+cat -v /tmp/gosh_ping.txt
+hl -c
+
+# 9) 한영: Ctrl+Space(또는 F9) 누르고 gksrmf 입력 → '한글', 다시 Ctrl+Space
+
+# 10) ipinfo / unzi
+ipinfo localhost 127.0.0.1
+ipinfo -mac -w /경로/hosts.txt
+unzi -l /경로/파일.tar.gz
+unzi -C /tmp/unzi_test /경로/파일.tar.gz
+
+# 11) Vim: 아래 파일을 열고 \t (표 맞춤), F1(또는 \?) 치트시트, :q!
+printf 'a 1\nbbb 22\n' > /tmp/gosh_v.txt
+vim /tmp/gosh_v.txt
+vimdiff /tmp/gosh_v.txt /etc/hostname
+
+# 12) root 위험 명령 가드 (실행되지 않는 가짜 명령으로 확인, no 입력 → 취소)
+mkfs.gosh-test /dev/null-x
+
+# 13) 기록 보기, 도움말
+ghist
+help
+
+# 14) 나가기
+exit
+
+# 15) 리소스 점검 (선택, 몇 분 걸림)
+bash test/resource_check.sh /opt/gosh/bin/gosh
