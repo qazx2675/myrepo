@@ -32,8 +32,8 @@
 <text x="380" y="45" text-anchor="middle" fill="#0f172a">csh 에서 gosh 실행</text>
 <rect x="243.5" y="90.0" width="273" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
 <text x="380" y="115" text-anchor="middle" fill="#0f172a">GOSH_HOME 탐지 · 기록 읽기 · 창 크기</text>
-<rect x="221.0" y="160.0" width="318" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
-<text x="380" y="185" text-anchor="middle" fill="#0f172a">PTY 열고 csh/tcsh 실행 (높이 H-1, 상태바)</text>
+<rect x="195.0" y="160.0" width="370" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+<text x="380" y="185" text-anchor="middle" fill="#0f172a">PTY 열고 csh/tcsh 실행 (높이 H-1-lk 줄, 상태바)</text>
 <rect x="144.5" y="230.0" width="471" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
 <text x="380" y="255" text-anchor="middle" fill="#0f172a">source $GOSH_INIT (표지 · edit 끄기 · PATH · VIMINIT)</text>
 <rect x="305.0" y="305.0" width="150" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
@@ -42,8 +42,8 @@
 <text x="650" y="330" text-anchor="middle" fill="#0f172a">패스스루 모드</text>
 <rect x="225.5" y="380.0" width="309" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
 <text x="380" y="405" text-anchor="middle" fill="#0f172a">라인 에디터: 고스트 · Ctrl+R · Tab · 한영</text>
-<rect x="239.0" y="455.0" width="282" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
-<text x="380" y="480" text-anchor="middle" fill="#0f172a">gosh 내장? (hl · help · ghist)</text>
+<rect x="200.0" y="455.0" width="360" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
+<text x="380" y="480" text-anchor="middle" fill="#0f172a">gosh 내장? (lk·Alt+번호 · hl · help · ghist)</text>
 <rect x="305.0" y="530.0" width="150" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
 <text x="380" y="555" text-anchor="middle" fill="#0f172a">root 위험 명령?</text>
 <rect x="42.0" y="530.0" width="156" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>

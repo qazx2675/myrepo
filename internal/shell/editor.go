@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -223,6 +224,9 @@ func (s *Session) promptKey(k key) {
 		s.pasteKey(k)
 		return
 	}
+	if s.lkJumpKey(k) {
+		return
+	}
 	if k.kind != kEsc {
 		s.escAt = time.Time{}
 	}
@@ -298,10 +302,12 @@ func (s *Session) promptKey(k key) {
 		// csh(set filec) 처럼 Esc 두 번 = 이름 완성
 		if !s.escAt.IsZero() && time.Since(s.escAt) < time.Second {
 			s.escAt = time.Time{}
+			s.lkDisarm()
 			s.complete()
 			return
 		}
 		s.escAt = time.Now()
+		s.lkArm()
 		s.render()
 		return
 	case kFn:
@@ -482,6 +488,15 @@ func (s *Session) runLine(line string) {
 		if err := s.hist.Add(line); err != nil {
 			s.dbg("history: %v", err)
 		}
+	}
+	if f := strings.Fields(trim); len(f) > 0 && f[0] == "lk" && !strings.ContainsAny(trim, "|><;&`") {
+		// lk 바로가기: 이동이면 csh 에 cd 를 보내고, 나머지(등록·목록·삭제)는 gosh 가 처리
+		if cmd := s.lkCommand(f[1:]); cmd != "" {
+			s.dispatch(cmd)
+			return
+		}
+		s.redrawPrompt()
+		return
 	}
 	if s.builtin(trim) {
 		s.redrawPrompt()
@@ -679,7 +694,39 @@ func (s *Session) confirmKey(k key) {
 
 // ---------------- Ctrl+R 퍼지 검색 ----------------
 
+// histArchivePaths 는 Ctrl+R 이 함께 찾는 기록 파일들이다:
+// gosh 기록 파일 전체(같은 폴더의 서버별 history.* 포함)와 tcsh 기록 파일($histfile 또는 ~/.history).
+func (s *Session) histArchivePaths() []string {
+	var ps []string
+	if s.cfg.HistPath != "" {
+		dir := filepath.Dir(s.cfg.HistPath)
+		base := filepath.Base(s.cfg.HistPath)
+		if i := strings.IndexByte(base, '.'); i > 0 {
+			base = base[:i]
+		}
+		if m, _ := filepath.Glob(filepath.Join(dir, base+".*")); len(m) > 0 {
+			for _, f := range m {
+				if f != s.cfg.HistPath && !strings.Contains(filepath.Base(f), ".tmp") {
+					ps = append(ps, f)
+				}
+			}
+		}
+		if f := filepath.Join(dir, base); f != s.cfg.HistPath {
+			ps = append(ps, f)
+		}
+		ps = append(ps, s.cfg.HistPath)
+	}
+	hf := s.cshHistFile
+	if hf == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			hf = filepath.Join(h, ".history")
+		}
+	}
+	return append([]string{hf}, ps...)
+}
+
 func (s *Session) startSearch() {
+	s.hist.LoadArchive(s.histArchivePaths())
 	s.ui = uiSearch
 	s.needStatus = true
 	s.search = searchState{saved: s.buf.String()}

@@ -7,7 +7,9 @@
 | internal/shell/session.go | PTY 세션 본체: 하위 셸 실행, 메인 루프, 출력 처리(프롬프트 표지·에코 거르기·Alt-Screen·스크롤 영역), 종료·시그널 |
 | internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |
 | internal/shell/complete.go | Tab 완성 (명령·파일·호스트), 명령 존재 캐시 |
-| internal/shell/status.go | 하단 상태바 |
+| internal/shell/status.go | 하단 상태바 (+ 아래 줄 lk 바로가기 목록) |
+| internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기, 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Alt+번호·Esc 뒤 번호 이동 |
+| internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
 | internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리 |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
@@ -19,14 +21,14 @@
 | internal/bridge/ | bash → csh 변환 / bash 위임 판단 |
 | internal/hl/ | 출력 스트림 강조 필터 (ANSI 안전, 이름 경계 검사), 파일 종류 판별과 종류별 색 |
 | internal/guide/ | F2 "경로 및 도움말" 화면: help.txt 렌더링, toolhub 목록 실행, 경로 종류별 색 |
-| internal/history/ | 격리 기록 (O_APPEND, 잠금 없음), 고스트 제안, 퍼지 검색 |
+| internal/history/ | 격리 기록 (O_APPEND, 잠금 없음), 고스트 제안, 퍼지 검색 (Ctrl+R 은 기록 파일 전체와 tcsh ~/.history 까지) |
 | internal/hosts/ | gossh 형식 호스트 파일, 범위 확장 |
 | internal/dhcp/ | /user/caedhcp/{3옥텟} ISC DHCP 파싱·캐시 |
 | internal/unzi/ | 압축 형식 판별·해제 (경로 탈출 방지) |
 | internal/width/ | 터미널 표시 폭 (한글 2칸) |
 | internal/home/ | <GOSH_HOME> 자동 탐지, 기록 파일 위치 |
 | share/etc/gosh.csh | 하위 셸에 source 되는 세션 초기화 (프롬프트 표지, edit 끄기, PATH, VIMINIT) |
-| share/etc/vimrc | 격리 Vim 설정 (\v \h \t, F1, vimdiff 보호) |
+| share/etc/vimrc | 격리 Vim 설정 (F1 치트시트 오른쪽 자동 열림, F3 표 정렬, F4 펴기/합치기, F5 명령 찾기, 한글 상태 명령 langmap, 마우스 휠, vimdiff 보호) |
 | share/cshrc | NFS 공용 계정용 `.cshrc` 틀 (gosh 별칭만 등록) |
 | share/bin/mn | toolhub 래퍼 (mn/mnc), /tmp cd 파일 |
 | dist/gosh/ | 그대로 복사해 쓰는 <GOSH_HOME> (빌드된 gosh + 번들 도구) |
@@ -35,6 +37,6 @@
 | test/resource_check.sh | 커널·리소스 기준 점검 |
 
 수정 요청이 "단축키 추가"면 internal/shell/editor.go 의 `promptKey`, "상태바 문구"면 status.go,
-"위험 명령 추가"면 internal/guard, "bash 문법 추가"면 internal/bridge, "Vim 기능"이면 share/etc/vimrc 만 보면 됩니다.
+"바로가기"면 internal/shell/lk.go, "위험 명령 추가"면 internal/guard, "bash 문법 추가"면 internal/bridge, "Vim 기능"이면 share/etc/vimrc 만 보면 됩니다.
 
 작업 흐름도는 [WORKFLOW.md](WORKFLOW.md) 참고.

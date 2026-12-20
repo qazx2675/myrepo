@@ -102,32 +102,38 @@ type Session struct {
 	needRegion bool
 
 	// 편집기
-	buf        lineBuf
-	ghost      string
-	ui         uiMode
-	navIdx     int
-	navPrefix  string
-	navSaved   string
-	kr         bool
-	imeSys     bool
-	imeEnvHint string
-	ham        hangul.Automaton
-	curRow     int // 렌더한 커서 줄 (프롬프트 마지막 줄 기준)
-	endRow     int
-	endCol     int
-	panelRows  int
-	drawn      bool
-	search     searchState
-	confirm    confirmState
-	pending    string   // 프롬프트를 벗어날 때 남은 입력 (다음 프롬프트에서 복원)
-	queue      []string // 여러 줄 붙여넣기 대기열
-	pst        pasteState
-	escAt      time.Time       // 직전 Esc (Esc 두 번 = 완성)
-	noGhost    bool            // GOSH_GHOST=off: 회색 제안 끔
-	envSet     map[string]bool // 이 세션에서 setenv 한 이름
-	complMode  string          // tcsh complete 변수 (enhance / igncase 면 대소문자 무시 완성)
-	rawTyped   []rune          // 실행 중 정규 모드로 미리 친 글자
-	interrupt  time.Time
+	buf         lineBuf
+	ghost       string
+	ui          uiMode
+	navIdx      int
+	navPrefix   string
+	navSaved    string
+	kr          bool
+	imeSys      bool
+	imeEnvHint  string
+	ham         hangul.Automaton
+	curRow      int // 렌더한 커서 줄 (프롬프트 마지막 줄 기준)
+	endRow      int
+	endCol      int
+	panelRows   int
+	drawn       bool
+	search      searchState
+	confirm     confirmState
+	pending     string   // 프롬프트를 벗어날 때 남은 입력 (다음 프롬프트에서 복원)
+	queue       []string // 여러 줄 붙여넣기 대기열
+	pst         pasteState
+	escAt       time.Time       // 직전 Esc (Esc 두 번 = 완성)
+	lkArmAt     time.Time       // Esc 뒤 바로가기 번호를 기다리는 중
+	noGhost     bool            // GOSH_GHOST=off: 회색 제안 끔
+	envSet      map[string]bool // 이 세션에서 setenv 한 이름
+	complMode   string
+	cshHistFile string // tcsh $histfile (없으면 ~/.history)
+	lk          lkState
+	lkN         int      // 상태줄 아래 바로가기 줄 수
+	lkLines     []string // 그려 둘 바로가기 줄
+	lkCwd       string   // tcsh complete 변수 (enhance / igncase 면 대소문자 무시 완성)
+	rawTyped    []rune   // 실행 중 정규 모드로 미리 친 글자
+	interrupt   time.Time
 
 	hist      *history.History
 	shellPATH string
@@ -201,6 +207,12 @@ func Run(cfg Config) (int, error) {
 	}
 	s.rows, s.cols = rows, cols
 	s.statusOn = !cfg.NoStatus && rows >= 4
+	s.lkLoad()
+	s.lkCwd, _ = os.Getwd()
+	s.lkLines = s.lkRows()
+	if s.statusOn {
+		s.lkN = len(s.lkLines)
+	}
 
 	m, sl, err := openPTY()
 	if err != nil {
@@ -241,9 +253,10 @@ func Run(cfg Config) (int, error) {
 	s.oldTerm = old
 	defer s.cleanup()
 
-	// 하단 1줄을 비우고 스크롤 영역 설정
+	// 하단(상태줄 + 바로가기 줄)을 비우고 스크롤 영역 설정
 	if s.statusOn {
-		s.out.WriteString("\n\x1b[A")
+		n := s.bar()
+		s.out.WriteString(strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
 		s.applyRegion()
 		s.drawStatus()
 	}
@@ -269,10 +282,7 @@ func Run(cfg Config) (int, error) {
 }
 
 func (s *Session) childRows() int {
-	if s.statusOn {
-		return s.rows - 1
-	}
-	return s.rows
+	return s.rows - s.bar()
 }
 
 func (s *Session) childEnv() []string {
@@ -530,7 +540,10 @@ func (s *Session) cleanup() {
 	s.out.WriteString("\x1b[?2004l")
 	if s.statusOn {
 		// 스크롤 영역 해제, 상태바 지우기
-		s.out.WriteString("\x1b7\x1b[r\x1b8\x1b7\x1b[" + strconv.Itoa(s.rows) + ";1H\x1b[0m\x1b[2K\x1b8")
+		s.out.WriteString("\x1b7\x1b[r\x1b8")
+		for r := s.rows - s.bar() + 1; r <= s.rows; r++ {
+			s.out.WriteString("\x1b7\x1b[" + strconv.Itoa(r) + ";1H\x1b[0m\x1b[2K\x1b8")
+		}
 	}
 	s.out.WriteString("\x1b[0m")
 	s.flush()
@@ -787,6 +800,8 @@ func (s *Session) onMarker(p string) {
 		for _, a := range strings.Fields(p[2:]) {
 			s.aliases[a] = true
 		}
+	case strings.HasPrefix(p, "H;"):
+		s.cshHistFile = strings.TrimSpace(p[2:])
 	case strings.HasPrefix(p, "C;"):
 		s.complMode = strings.TrimSpace(p[2:])
 	case strings.HasPrefix(p, "P;"):
@@ -801,7 +816,7 @@ func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte
 	switch {
 	case final == 'r' && priv == 0 && s.statusOn:
 		ps := parseParams(params)
-		top, bot := 1, s.rows-1
+		top, bot := 1, s.rows-s.bar()
 		if len(ps) >= 1 && ps[0] > 0 {
 			top = ps[0]
 		}
@@ -883,6 +898,7 @@ func (s *Session) enterPrompt() {
 		return
 	}
 	s.refreshHL()
+	s.lkRefresh()
 	s.ui = uiNormal
 	s.needStatus = true
 	s.buf.reset()
@@ -938,6 +954,11 @@ func (s *Session) resize() {
 	s.rows, s.cols = rows, cols
 	wasOn := s.statusOn
 	s.statusOn = !s.cfg.NoStatus && rows >= 4
+	s.lkLines = s.lkRows()
+	s.lkN = 0
+	if s.statusOn {
+		s.lkN = len(s.lkLines)
+	}
 	setWinsize(s.ptmFd, s.childRows(), cols)
 	if wasOn && !s.statusOn {
 		s.out.WriteString("\x1b7\x1b[r\x1b8")
@@ -973,7 +994,7 @@ func (s *Session) flushShellInput() {
 }
 
 func (s *Session) applyRegion() {
-	s.out.WriteString(fmt.Sprintf("\x1b7\x1b[1;%dr\x1b8", s.rows-1))
+	s.out.WriteString(fmt.Sprintf("\x1b7\x1b[1;%dr\x1b8", s.rows-s.bar()))
 }
 
 func detectIME() string {

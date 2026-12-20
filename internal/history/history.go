@@ -3,6 +3,7 @@
 package history
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -18,6 +19,62 @@ const MaxEntries = 20000
 type History struct {
 	Path    string
 	Entries []string // 오래된 것 → 최근 것, 중복 없음
+
+	// Archive 는 Ctrl+R 검색용 전체 기록이다 (기록 파일 전체 + tcsh ~/.history 등). 오래된 것 → 최근 것.
+	Archive []string
+	arcSig  string
+}
+
+// MaxArchive 는 검색용으로 읽는 최대 줄 수이다.
+const MaxArchive = 300000
+
+// LoadArchive 는 paths 의 파일을 처음부터 끝까지 읽어 검색용 전체 기록을 만든다.
+// 파일 크기·시각이 그대로면 다시 읽지 않는다. tcsh 기록 파일의 "#+시각" 줄은 건너뛴다.
+func (h *History) LoadArchive(paths []string) {
+	var sig strings.Builder
+	var ok []string
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		fmt.Fprintf(&sig, "%s:%d:%d;", p, fi.Size(), fi.ModTime().UnixNano())
+		ok = append(ok, p)
+	}
+	if sig.String() == h.arcSig {
+		return
+	}
+	h.arcSig = sig.String()
+	seen := map[string]bool{}
+	var all []string
+	for _, p := range ok {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(data), "\n") {
+			l = strings.TrimRight(l, "\r")
+			if strings.TrimSpace(l) == "" || strings.HasPrefix(l, "#+") {
+				continue
+			}
+			all = append(all, l)
+		}
+	}
+	// 같은 명령은 가장 최근 것만 남긴다
+	var out []string
+	for i := len(all) - 1; i >= 0 && len(out) < MaxArchive; i-- {
+		if !seen[all[i]] {
+			seen[all[i]] = true
+			out = append(out, all[i])
+		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	h.Archive = out
 }
 
 // Load 는 path 의 끝부분을 읽는다. 파일이 없어도 오류가 아니다.
@@ -119,15 +176,27 @@ type Match struct {
 func (h *History) Fuzzy(query string, limit int) []Match {
 	var out []Match
 	q := []rune(strings.ToLower(query))
-	for i := len(h.Entries) - 1; i >= 0 && len(out) < 5000; i-- {
-		e := h.Entries[i]
+	// 메모리 목록(최근) 다음에 전체 기록(Archive)까지 본다. 화면 표시만 limit 개로 자른다.
+	seen := make(map[string]bool, len(h.Entries))
+	total := len(h.Entries) + len(h.Archive)
+	try := func(e string, rank int) {
+		if seen[e] {
+			return
+		}
+		seen[e] = true
 		sc, pos, ok := score([]rune(e), q)
 		if !ok {
-			continue
+			return
 		}
 		// 최근일수록 가점
-		sc += (i * 10) / (len(h.Entries) + 1)
+		sc += (rank * 10) / (total + 1)
 		out = append(out, Match{e, sc, pos})
+	}
+	for i := len(h.Entries) - 1; i >= 0 && len(out) < 50000; i-- {
+		try(h.Entries[i], len(h.Archive)+i)
+	}
+	for i := len(h.Archive) - 1; i >= 0 && len(out) < 50000; i-- {
+		try(h.Archive[i], i)
 	}
 	// 안정 정렬(삽입 정렬은 느리므로 간단한 병합 대신 sort 사용)
 	sortMatches(out)

@@ -137,7 +137,8 @@ is_link_name() { case " $LINKS " in *" $1 "*) return 0 ;; esac; return 1; }
 OLD_HELP_SUMS="4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
 501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
-f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded"
+f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded
+dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c"
 
 # 텍스트 파일의 CRLF → LF
 fix_crlf() { if grep -q "$(printf '\r')" "$1" 2>/dev/null; then sed -i 's/\r$//' "$1"; fi; }

@@ -12,6 +12,10 @@
   - [ ] hl: 지정한 디렉토리에서만 이름 강조, 다른 경로의 같은 이름은 강조 안 됨
   - [ ] F2: 사용법 아래 toolhub 경로 목록, 경로 종류별 색
   - [ ] `./deploy.sh` 안의 위험 명령이 막히지 않고, `>` 파일에 제어 문자가 없는지
+  - [ ] lk: `lk -s 이름` 뒤 상태줄 아래 줄 표시, `lk 이름`·`Alt+번호`·`Esc` 뒤 번호로 이동, 숫자 아닌 키는 평소 입력
+  - [ ] Ctrl+R: `history` 출력이 짧아도 예전 기록(`~/.history` 포함)까지 찾는지
+  - [ ] vim: 오른쪽 치트시트 자동 열림, 한글 상태에서 `i`·`dd`·`u`, 마우스 휠
+  - [ ] GNOME Terminal 셸 화면에서 마우스 휠·Shift+PageUp 으로 지난 출력이 보이는지
   - [ ] `bash test/resource_check.sh` 통과 (유휴 CPU 0, RSS ≤25MB, NLWP ≤8, 누수 0)
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인

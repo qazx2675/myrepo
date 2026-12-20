@@ -17,6 +17,16 @@ if has('syntax') && !exists('g:syntax_on')
 endif
 filetype on
 
+" 마우스 휠 스크롤: ~/.vimrc 가 없을 때 그냥 vim 이 쓰는 기본(defaults.vim 의 mouse=a)과 같게 한다.
+" (VIMINIT 을 쓰면 defaults.vim 을 건너뛰어 휠이 안 먹는 문제가 있었다)
+" 끄기: setenv GOSH_VIM_MOUSE off — 그러면 터미널 기본(드래그 복사)만 쓴다
+if has('mouse') && $GOSH_VIM_MOUSE !~? '^\%(off\|0\|no\)$'
+  set mouse=a
+  if has('mouse_sgr')
+    set ttymouse=sgr
+  endif
+endif
+
 if $GOSH_VIM_USERRC ==# '1' && filereadable(expand('~/.vimrc'))
   source ~/.vimrc
 endif
@@ -224,7 +234,8 @@ command! -range=0 V if <count> | call GoshToggle([<line1>, <line2>]) | else | ca
 
 " ---------------------------------------------------------------- F1 치트시트
 let s:main_lines = [
-      \ ' gosh Vim 치트시트          F1 · \? · q 닫기 · 위치 바꾸기 :Cheat 오른쪽',
+      \ ' gosh Vim 치트시트                      위치 바꾸기 :Cheat 오른쪽',
+      \ '   F1 = 닫기  ·  다시 F1 = 열기   ',
       \ '',
       \ ' 저장·종료   :w 저장    :q 종료    :wq 저장 후 종료    :q! 저장 안 하고 종료',
       \ '             (치트시트가 열려 있어도 :q 한 번에 종료)',
@@ -250,7 +261,9 @@ let s:main_lines = [
 " 오른쪽 옆에 열 때 쓰는 좁은 판 (폭 약 44칸)
 let s:side_lines = [
       \ ' gosh Vim 치트시트',
-      \ ' F1 · q 닫기   :Cheat 아래 (창 안에선 m)',
+      \ '   F1 = 닫기  ·  다시 F1 = 열기   ',
+      \ ' 위치 :Cheat 아래 (창 안에선 m)',
+      \ ' 자동으로 안 열기 :Cheat 자동끔',
       \ '',
       \ ' 저장·종료',
       \ '   :w 저장        :q 종료',
@@ -306,6 +319,7 @@ function! s:Colors()
   hi def GoshScript term=bold cterm=bold ctermfg=114 gui=bold guifg=#87d787
   hi def GoshText   ctermfg=186 guifg=#d7d787
   hi def GoshDim    ctermfg=244 guifg=#808080
+  hi def GoshClose  term=reverse cterm=bold ctermfg=16 ctermbg=220 gui=bold guifg=#000000 guibg=#ffd700
   hi def GoshPopup  ctermfg=252 ctermbg=235 guifg=#d0d0d0 guibg=#262626
   hi def GoshBorder ctermfg=81 ctermbg=235 guifg=#5fd7ff guibg=#262626
 endfunction
@@ -318,6 +332,7 @@ augroup END
 function! GoshCheatSyntax()
   syntax clear
   syntax match GoshHead   /\%1l.*/
+  syntax match GoshClose  /^   F1 = 닫기.*/
   syntax match GoshSec    /^ \S\+\%( \S\+\)\?\ze\s\{2,}/
   syntax match GoshSec    /^ \S\+\%( \S\+\)\?$/
   syntax match GoshCmd    /:[%.]\?[A-Za-z!/&]\S*\%( [-A-Za-z0-9%.!_/]\+\)\?/
@@ -344,7 +359,7 @@ function! s:CheatPos()
       return v
     endif
   endif
-  return $GOSH_CHEAT_POS ==# 'right' ? 'right' : 'bottom'
+  return $GOSH_CHEAT_POS ==# 'bottom' ? 'bottom' : 'right'
 endfunction
 
 function! s:SaveCheatPos(pos)
@@ -375,6 +390,15 @@ endfunction
 " :Cheat 오른쪽 | :Cheat 아래 (right | bottom): 위치를 정하고 그 위치로 연다. 인자 없으면 아래와 오른쪽을 바꾼다
 function! GoshCheatAt(arg)
   let a = tolower(a:arg)
+  if a =~# '^자동\s*끔\|^auto\s*off\|^noauto'
+    call s:SaveCheatAuto(0)
+    echo '[gosh] 다음부터 vim 을 열 때 치트시트를 자동으로 열지 않습니다 (다시 켜기: :Cheat 자동켬)'
+    return
+  elseif a =~# '^자동\|^auto'
+    call s:SaveCheatAuto(1)
+    echo '[gosh] 다음부터 vim 을 열면 치트시트도 함께 엽니다'
+    return
+  endif
   if a =~# '^\%(오른\|우\|r\|옆\|v\)'
     let pos = 'right'
   elseif a =~# '^\%(아래\|밑\|하\|b\|d\|h\)'
@@ -387,6 +411,42 @@ function! GoshCheatAt(arg)
   call GoshCheat()
 endfunction
 command! -nargs=? Cheat call GoshCheatAt(<q-args>)
+
+" vim 을 열면 치트시트를 함께 연다 (기본 켬). 끄기: :Cheat 자동끔 또는 setenv GOSH_CHEAT_AUTO off
+let s:cheat_auto_file = expand('~/.cache/gosh/vim_cheat_auto')
+function! s:CheatAuto()
+  if exists('g:gosh_cheat_auto')
+    return g:gosh_cheat_auto
+  endif
+  if $GOSH_CHEAT_AUTO =~? '^\%(off\|0\|no\|false\)$'
+    return 0
+  endif
+  if filereadable(s:cheat_auto_file)
+    return get(readfile(s:cheat_auto_file, '', 1), 0, '1') !=# '0'
+  endif
+  return 1
+endfunction
+
+function! s:SaveCheatAuto(on)
+  let g:gosh_cheat_auto = a:on
+  try
+    call mkdir(fnamemodify(s:cheat_auto_file, ':h'), 'p', 0700)
+    call writefile([a:on ? '1' : '0'], s:cheat_auto_file)
+  catch
+  endtry
+endfunction
+
+function! s:AutoCheat()
+  " vimdiff·좁은 화면·도움말 같은 특수 창에서는 열지 않는다
+  if !s:CheatAuto() || &diff || &columns < 90 || &lines < 15 || !empty(&buftype)
+    return
+  endif
+  call GoshCheat()
+endfunction
+augroup gosh_cheat_auto
+  autocmd!
+  autocmd VimEnter * nested call s:AutoCheat()
+augroup END
 
 function! s:CloseCheat()
   if exists('s:popid')
@@ -430,7 +490,8 @@ function! GoshCheat()
     let lines = s:side_lines
   endif
   let width = max(map(copy(lines), 'strdisplaywidth(v:val)')) + 2
-  if exists('*popup_create') && !get(g:, 'gosh_no_popup', 0)
+  " 오른쪽 옆은 팝업이 아니라 창으로 연다 (본문을 가리지 않고 키도 가로채지 않음)
+  if pos !=# 'right' && exists('*popup_create') && !get(g:, 'gosh_no_popup', 0)
     let opt = {'border': [], 'padding': [0, 1, 0, 1],
           \ 'zindex': 200, 'mapping': 0, 'filter': function('s:PopFilter'), 'close': 'click',
           \ 'highlight': 'GoshPopup', 'borderhighlight': ['GoshBorder']}
@@ -759,3 +820,13 @@ inoremap <silent> <F1> <C-O>:call GoshCheat()<CR>
 nnoremap <silent> \? :call GoshCheat()<CR>
 nnoremap <silent> <F2> :call GoshPaths()<CR>
 inoremap <silent> <F2> <C-O>:call GoshPaths()<CR>
+
+" ---------------------------------------------------------------- 한글 상태에서도 일반 모드 명령
+" 시스템 입력기(ibus 등)가 한글 상태여도 ESC 뒤 i · dd · yy · u · x 같은 명령이 듣도록
+" 두벌식 자모를 같은 자리 영문 키로 본다 (입력 모드에서 친 한글은 그대로 한글)
+if has('langmap') && exists('+langmap') && &encoding ==# 'utf-8'
+  set langmap=ㅂq,ㅈw,ㄷe,ㄱr,ㅅt,ㅛy,ㅕu,ㅑi,ㅐo,ㅔp,ㅁa,ㄴs,ㅇd,ㄹf,ㅎg,ㅗh,ㅓj,ㅏk,ㅣl,ㅋz,ㅌx,ㅊc,ㅍv,ㅠb,ㅜn,ㅡm,ㅃQ,ㅉW,ㄸE,ㄲR,ㅆT,ㅒO,ㅖP
+  if exists('+langremap')
+    set nolangremap
+  endif
+endif

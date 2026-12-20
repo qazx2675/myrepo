@@ -561,6 +561,148 @@ func TestE2ECshCompat(t *testing.T) {
 	_ = out
 }
 
+// lk 바로가기: 등록하면 상태줄 아래에 보이고, lk 이름으로 이동, 하위 셸 화면 줄 수도 줄어든다
+func TestE2ELk(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	out := p.run("stty size", "100")
+	if !strings.Contains(out, "23 100") {
+		t.Fatalf("바로가기 없을 때 하위 셸 줄 수가 23 이 아님: %s", out)
+	}
+	p.run("lk", "바로가기가 없습니다")
+	d := t.TempDir()
+	os.Mkdir(filepath.Join(d, "proj"), 0755)
+	p.run("cd "+filepath.Join(d, "proj"), "")
+	m := p.mark()
+	p.send("lk -s pj\r")
+	if !p.waitFor2(m, "pj → ", 2*time.Second) {
+		t.Fatalf("lk -s 안내 없음: %s", p.since(m))
+	}
+	p.pump(300 * time.Millisecond)
+	if !strings.Contains(p.out.String()[m:], "lk(Alt+번호)› ") {
+		t.Errorf("상태줄 아래 바로가기 줄이 없음: %q", p.out.String()[m:])
+	}
+	out = p.run("stty size", "100")
+	if !strings.Contains(out, "22 100") {
+		t.Errorf("바로가기 한 줄 뒤 하위 셸 줄 수가 22 가 아님: %s", out)
+	}
+	p.run("cd /", "")
+	p.run("lk pj", "")
+	p.run("pwd", filepath.Join(d, "proj"))
+	// 이름 완성
+	m = p.mark()
+	p.send("lk p\t")
+	p.pump(200 * time.Millisecond)
+	p.send("\x15")
+	p.pump(100 * time.Millisecond)
+	// 잘못된 이름
+	p.run("lk -s 'a b'", "쓸 수 없습니다")
+	p.run("lk nope", "없는 바로가기")
+	// 여러 개면 여러 줄
+	for i := 0; i < 30; i++ {
+		p.run(fmt.Sprintf("lk -s name%02d", i), fmt.Sprintf("name%02d", i))
+	}
+	out = p.run("stty size", "100")
+	if !strings.Contains(out, "21 100") && !strings.Contains(out, "20 100") {
+		t.Errorf("바로가기가 많을 때 여러 줄이 아님: %s", out)
+	}
+	out = p.run("lk", "name29")
+	if !strings.Contains(out, "pj") {
+		t.Errorf("목록에 pj 없음: %s", out)
+	}
+	// 지우기 → 다시 한 줄도 없음
+	var names []string
+	for i := 0; i < 30; i++ {
+		names = append(names, fmt.Sprintf("name%02d", i))
+	}
+	p.run("lk -d pj "+strings.Join(names, " "), "지웠습니다")
+	out = p.run("stty size", "100")
+	if !strings.Contains(out, "23 100") {
+		t.Errorf("모두 지운 뒤 하위 셸 줄 수가 23 이 아님: %s", out)
+	}
+}
+
+// lk 바로가기는 Alt+번호(동시에), 또는 Esc 를 누른 뒤 번호로도 이동한다. 숫자가 아니면 평소 입력
+func TestE2ELkAltNumber(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	d := t.TempDir()
+	for _, n := range []string{"one", "two"} {
+		os.Mkdir(filepath.Join(d, n), 0755)
+		p.run("cd "+filepath.Join(d, n), "")
+		p.run("lk -s "+n, n)
+	}
+	m := p.mark()
+	p.run("cd /", "")
+	if !strings.Contains(p.out.String()[m:], "1 ") {
+		t.Logf("번호 표시 확인용 출력: %q", p.since(m))
+	}
+	// 1) Alt+2 동시에 (ESC 2 가 한 번에 옴)
+	p.send("\x1b2")
+	p.pump(400 * time.Millisecond)
+	p.run("pwd", filepath.Join(d, "two"))
+	// 2) Esc 따로 → 1
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("1")
+	p.pump(400 * time.Millisecond)
+	p.run("pwd", filepath.Join(d, "one"))
+	// 3) Esc 따로 → 숫자 아닌 키 = 평소 입력 (이동 안 함)
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("echo stay-here-42\r")
+	p.pump(300 * time.Millisecond)
+	out := p.run("pwd", "/")
+	if !strings.Contains(p.out.String(), "stay-here-42") || !strings.Contains(out, filepath.Join(d, "one")) {
+		t.Errorf("Esc 뒤 일반 키가 평소대로 처리되지 않음: %s", out)
+	}
+	// 4) 취소 뒤 숫자는 그냥 숫자
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("x")
+	p.send("\x7f")
+	p.send("echo 2x9\r")
+	p.pump(300 * time.Millisecond)
+	out = p.run("pwd", "/")
+	if !strings.Contains(out, filepath.Join(d, "one")) {
+		t.Errorf("취소 뒤 숫자가 이동으로 처리됨: %s", out)
+	}
+	// 5) 치던 줄은 Alt+번호 이동 뒤 그대로 돌아온다
+	p.send("echo kept")
+	p.send("\x1b2")
+	p.pump(500 * time.Millisecond)
+	p.send("\r")
+	p.run("pwd", filepath.Join(d, "two"))
+	if !strings.Contains(p.out.String(), "kept") {
+		t.Errorf("치던 줄이 돌아오지 않음")
+	}
+	// 6) 없는 번호는 안내만
+	p.run("", "")
+	m = p.mark()
+	p.send("\x1b9")
+	p.pump(300 * time.Millisecond)
+	if !strings.Contains(p.since(m), "9번 바로가기가 없습니다") {
+		t.Errorf("없는 번호 안내 없음: %q", p.since(m))
+	}
+}
+
+// Ctrl+R 은 tcsh ~/.history 에 있던 예전 기록까지 찾는다
+func TestE2ECtrlRCshHistory(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	home := strings.TrimSpace(strings.Split(p.run("echo $HOME", "/"), "\n")[1])
+	home = strings.TrimSpace(strings.TrimPrefix(home, "\r"))
+	if err := os.WriteFile(filepath.Join(home, ".history"), []byte("#+1700000000\necho from-old-csh-777\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := p.mark()
+	p.send("\x12")
+	p.send("oldcsh777")
+	p.pump(300 * time.Millisecond)
+	if !strings.Contains(p.since(m), "from-old-csh-777") {
+		t.Fatalf("Ctrl+R 이 ~/.history 기록을 못 찾음: %s", p.since(m))
+	}
+	p.send("\r")
+	p.run("", "from-old-csh-777")
+}
+
 // GOSH_GHOST=off 면 회색 제안을 그리지 않는다
 func TestE2ENoGhost(t *testing.T) {
 	p := startGosh(t, 24, 100, "GOSH_GHOST=off")

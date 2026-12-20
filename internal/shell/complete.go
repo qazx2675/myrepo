@@ -16,7 +16,7 @@ else end endif endsw eval exec exit fg filetest foreach glob goto hashstat histo
 ls-F newgrp nice nohup notify onintr popd printenv pushd rehash repeat sched set setenv settc setty shift source stop
 suspend switch telltc time umask unalias uncomplete unhash unlimit unset unsetenv wait where which while @`)
 
-var goshBuiltins = []string{"hl", "help", ":b", ":c", "ghist"}
+var goshBuiltins = []string{"hl", "help", ":b", ":c", "ghist", "lk"}
 
 // cmdCache 는 PATH 안의 실행 파일 이름을 기억한다 (키 입력마다 디스크를 읽지 않도록).
 type cmdCache struct {
@@ -182,6 +182,16 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		}
 		return out
 	}
+	if first == "lk" && (idx == 1 || idx >= 2 && strings.HasPrefix(firstArg(s.buf.String()), "-d")) && !strings.HasPrefix(raw, "-") {
+		// lk 바로가기 이름 완성
+		s.lkLoad()
+		for _, it := range s.lk.items {
+			if s.hasPre(it.name, raw) {
+				out = append(out, cand{text: it.name, show: it.name})
+			}
+		}
+		return out
+	}
 	dirOnly := first == "cd" || first == "pushd" || first == "rmdir" || first == "chdir"
 	out = s.fileCands(raw, dirOnly)
 	if !strings.ContainsRune(raw, '/') && hostCommand(first) {
@@ -192,6 +202,15 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		}
 	}
 	return out
+}
+
+// firstArg 는 줄의 둘째 단어(첫 인자)를 돌려준다.
+func firstArg(line string) string {
+	f := strings.Fields(line)
+	if len(f) >= 2 {
+		return f[1]
+	}
+	return ""
 }
 
 func hostCommand(c string) bool {

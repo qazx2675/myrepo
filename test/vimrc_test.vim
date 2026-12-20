@@ -68,6 +68,16 @@ set nodiff
 " F1(아래 창 방식)·F2 를 열고 QuitPre 가 함께 닫는지
 let g:gosh_no_popup = 1
 enew!
+" 기본 위치는 오른쪽 옆 (저장한 값·변수 없을 때)
+call GoshCheat()
+if bufwinnr('__gosh_cheat__') < 0 || winwidth(bufwinnr('__gosh_cheat__')) >= &columns
+  call add(g:fail, '기본 위치가 오른쪽 옆이 아님')
+endif
+if empty(filter(getbufline(winbufnr(bufwinnr('__gosh_cheat__')), 1, 3), 'v:val =~# "F1 = 닫기"'))
+  call add(g:fail, 'F1 닫기 안내가 위쪽에 없음')
+endif
+call GoshCheat()
+let g:gosh_cheat_pos = 'bottom'
 call GoshCheat()
 if bufwinnr('__gosh_cheat__') < 0 | call add(g:fail, 'F1 창이 안 열림') | endif
 " 치트시트 위치: 안에서 m → 오른쪽 옆(세로 분할), 다시 m → 아래. 고른 위치는 파일에 남는다
@@ -142,5 +152,20 @@ if winnr('$') != 1 | call add(g:fail, 'QuitPre 뒤 남은 창 ' . winnr('$')) | 
 let g:gosh_no_popup = 0
 call GoshFind('바꾸기')
 doautocmd QuitPre
+" :Cheat 자동끔 / 자동켬 은 파일에 남는다
+Cheat 자동끔
+if get(readfile(expand('~/.cache/gosh/vim_cheat_auto')), 0, '') !=# '0' | call add(g:fail, '자동끔 저장 안 됨') | endif
+Cheat 자동켬
+if get(readfile(expand('~/.cache/gosh/vim_cheat_auto')), 0, '') !=# '1' | call add(g:fail, '자동켬 저장 안 됨') | endif
+" 한글 상태(두벌식 자모)로 친 일반 모드 명령: ㅇㅇ = dd, ㅕ = u (langmap 은 실제로 친 키에만 적용 → feedkeys)
+enew!
+call setline(1, ['one', 'two', 'three'])
+normal! gg
+call feedkeys("ㅇㅇ", "xt")
+if getline(1, '$') != ['two', 'three'] | call add(g:fail, 'ㅇㅇ 이 dd 로 동작 안 함: ' . string(getline(1, '$'))) | endif
+call feedkeys("ㅕ", "xt")
+if getline(1, '$') != ['one', 'two', 'three'] | call add(g:fail, 'ㅕ 가 u 로 동작 안 함: ' . string(getline(1, '$'))) | endif
+call feedkeys("ㅑ한글\<Esc>", "xt")
+if getline(1) !=# '한글one' | call add(g:fail, 'ㅑ(i) 뒤 입력한 한글이 그대로가 아님: ' . getline(1)) | endif
 call writefile(empty(g:fail) ? ['PASS'] : g:fail, $VT_OUT)
 qa!

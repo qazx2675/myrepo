@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gosh 실제 구동 화면</title>
-<meta name="claude:search" content="gosh 셸 v1.1 을 실제 터미널에서 띄워 찍은 화면 모음입니다. 회색 제안, 기록 검색, 경로 기준 강조(hl), yes 와 명령을 그대로 입력하는 위험 명령 확인, F2 경로 및 도움말, vim F3 표 정렬·F4 펴기/합치기·F1 치트시트·F2 경로 창을 기능별 스크린샷과 설명으로 보여줍니다. 터미널 스크린샷 갤러리, 기능 소개 페이지입니다.">
+<meta name="claude:search" content="gosh 셸 v1.4 를 실제 터미널에서 띄워 찍은 화면 모음입니다. 회색 제안, 기록 검색, 경로 기준 강조(hl), yes 와 명령을 그대로 입력하는 위험 명령 확인, F2 경로 및 도움말, vim F3 표 정렬·F4 펴기/합치기·F1 치트시트·F2 경로 창을 기능별 스크린샷과 설명으로 보여줍니다. 터미널 스크린샷 갤러리, 기능 소개 페이지입니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&family=Noto+Sans+KR:wght@400;700;800&display=swap" rel="stylesheet">
 <style>
@@ -48,23 +48,48 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.3, 실제로 써 본 화면</h1>
-      <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.3 에서는 엑셀 등 여러 줄을 잘못 붙여넣어도 바로 실행되지 않게 막고, Tab·↑·Esc·Ctrl+D 를 csh 원래 동작으로 되돌렸습니다.</p>
+      <h1>gosh v1.4, 실제로 써 본 화면</h1>
+      <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Alt+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
-        <li><b>26장</b>실제 사용 화면</li>
+        <li><b>31장</b>실제 사용 화면</li>
         <li><b>3건</b>찍다가 찾아 고침</li>
       </ul>
     </div>
-    <figure class="shot"><img src="img/p1_paste_excel.png" alt="엑셀에서 복사한 4줄을 붙여넣자 실행하지 않고 확인 창을 띄운 화면" width="1007" height="567"></figure>
+    <figure class="shot"><img src="img/l4_alt2.png" alt="Esc 뒤 3, Alt+2 로 바로가기 폴더를 오간 화면. 맨 아래 줄에 번호 붙은 바로가기 목록" width="1007" height="567"></figure>
   </div>
 </header>
 
 <nav class="scroll" aria-label="섹션">
-  <a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
+  <a href="#lk">바로가기 lk</a><a href="#v14">Ctrl+R·vim</a><a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
 </nav>
 
 <main>
+<section id="lk"><div class="wrap">
+  <h2>바로가기 lk: 상태줄 아래 줄에 번호와 함께</h2>
+  <p class="sub">v1.4. 자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나열됩니다 (화면 너비에 맞춰, 많으면 최대 3줄). <code>lk 이름</code>, <code>Alt+번호</code>, 또는 <code>Esc</code> 를 누른 뒤 번호로 이동합니다. 이름은 2~6글자로 짧게 하기를 권장합니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/l1_lk_list.png" alt="lk 목록과 맨 아래 바로가기 줄" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>lk 목록.</b> 번호·이름·경로와 저장 위치. 맨 아래 줄에는 지금 있는 폴더(as)가 반전으로 보입니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/l2_esc_wait.png" alt="Esc 를 누르자 상태줄에 번호 안내가 뜬 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>Esc 를 따로 누르면.</b> 상태줄에 "번호를 누르면 이동 · 다른 키는 그냥 입력" 이 3초 동안 뜹니다. 숫자가 아닌 키를 누르면 바로 평소 입력입니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/l4_alt2.png" alt="번호로 log, bk 폴더로 이동한 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>번호로 이동.</b> Esc 뒤 3 → <code>/var/log</code>, Alt+2 → <code>/data/backup/daily</code>. 화면에는 <code>lk 이름</code> 으로 남습니다.</figcaption></figure>
+  </div>
+  <p class="note">터미널은 Alt 만 눌렀다 뗀 것은 프로그램에 보내지 않습니다. 그래서 "Alt 따로 누르기"는 csh·tcsh 에서 Alt 대신 쓰는 <code>Esc</code> 로 합니다.</p>
+</div></section>
+
+<section id="v14"><div class="wrap">
+  <h2>Ctrl+R 은 예전 기록 전체, vim 은 치트시트를 바로</h2>
+  <p class="sub">v1.4. <code>history</code> 출력이 몇 줄로 제한돼 있어도 Ctrl+R 은 저장된 기록 전체와 tcsh <code>~/.history</code> 까지 찾습니다. vim 을 열면 오른쪽에 치트시트가 열리고 맨 위 노란 줄이 <code>F1 = 닫기</code> 입니다. 한글 입력 상태에서도 <code>i</code>·<code>dd</code>·<code>u</code> 가 동작하고, 마우스 휠로 스크롤됩니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/l5_ctrlr_old.png" alt="history 3 은 최근 3개뿐이지만 Ctrl+R 로 예전 rsync 명령을 찾은 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>Ctrl+R.</b> <code>history 3</code> 에는 안 보이는 예전 <code>rsync</code> 명령을 <code>~/.history</code> 에서 찾았습니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/l6_vim_auto.png" alt="vim 을 열자 오른쪽에 치트시트가 자동으로 열린 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>vim 자동 치트시트.</b> 오른쪽이 기본, 노란 줄로 F1 닫기를 크게 보여 줍니다. <code>:Cheat 아래</code>, <code>:Cheat 자동끔</code>.</figcaption></figure>
+  </div>
+</div></section>
+
 <section id="paste"><div class="wrap">
   <h2>여러 줄을 잘못 붙여넣어도 바로 실행되지 않습니다</h2>
   <p class="sub">v1.3. 엑셀·메모장에서 복사한 여러 줄은 줄 수와 처음 3줄을 보여 주고 묻습니다. <code>y</code> 차례로 실행(줄마다 위험 명령 확인 그대로), <code>e</code> 한 줄로 합쳐 넣기, <code>Esc</code>·<code>n</code>·Enter 는 취소이고 취소가 기본입니다.</p>
@@ -93,11 +118,11 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 </div></section>
 
 <section id="cheat"><div class="wrap">
-  <h2>vim 치트시트는 아래 또는 오른쪽 옆에</h2>
+  <h2>vim 치트시트는 오른쪽 옆(기본) 또는 아래에</h2>
   <p class="sub">v1.2.2. <code>:Cheat 오른쪽</code> / <code>:Cheat 아래</code>, 치트시트 창 안에서는 <code>m</code>. 고른 위치는 다음에도 그대로이고, vimdiff 에서는 늘 아래에 엽니다.</p>
   <div class="pair">
     <figure><div class="shot"><img src="img/v_bottom.png" alt="아래에 연 치트시트" loading="lazy" width="1007" height="567"></div>
-      <figcaption><b>아래 (기본).</b> Vim 8.0 처럼 아래 창으로 엽니다.</figcaption></figure>
+      <figcaption><b>아래.</b> <code>:Cheat 아래</code> 로 바꿉니다. (v1.4 부터 기본은 오른쪽)</figcaption></figure>
     <figure><div class="shot"><img src="img/v_right.png" alt="오른쪽 옆에 연 좁은 치트시트" loading="lazy" width="1007" height="567"></div>
       <figcaption><b>오른쪽 옆.</b> 폭 44칸짜리 좁은 판으로 세로로 나눠 엽니다. 편집 창이 넓게 남습니다.</figcaption></figure>
   </div>

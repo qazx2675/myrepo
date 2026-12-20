@@ -36,7 +36,11 @@ set _ga=`alias | awk '{print $1}'`
 # tcsh 의 complete 설정(enhance·igncase = 대소문자 무시 완성)도 알려 gosh 완성이 따라간다
 set _gc=""
 if ( $?complete ) eval 'set _gc="$complete"'
-echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}${_ge}]7766;C;${_gc}${_gb}"
+# tcsh 기록 파일 위치도 알려 Ctrl+R 이 예전 csh 기록까지 찾게 한다
+set _gh=""
+if ( $?histfile ) eval 'set _gh="$histfile"'
+echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;H;${_gh}${_gb}"
+unset _gh
 unset _ga
 # 사용자가 precmd 를 쓰지 않을 때만: 프롬프트마다
 #  - PATH 를 gosh 에 알려 명령 색·Tab 완성에 쓴다
