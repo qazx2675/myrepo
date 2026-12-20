@@ -8,3 +8,4 @@ dist/gosh/bin/ipinfo
 dist/gosh/bin/unzi
 dist/gosh/bin/mnc
 dist/gosh/bin/.*.old.*
+.swp
