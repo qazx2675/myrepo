@@ -23,10 +23,12 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 
 ## 실제 사용 화면
 
-실제 터미널(xfce4-terminal, GNOME Terminal 과 같은 VTE 엔진)에서 gosh v1.1 을 띄워 찍은 화면입니다. 전체 18장과 설명은 [docs/showcase/index.html](docs/showcase/index.html) (브라우저로 열기).
+실제 터미널(xfce4-terminal, GNOME Terminal 과 같은 VTE 엔진)에서 gosh 를 띄워 찍은 화면입니다. 전체 26장과 설명은 [docs/showcase/index.html](docs/showcase/index.html) (브라우저로 열기).
 
-| hl 경로 기준 강조 | 위험 명령 `yes <명령>` 확인 |
+| 여러 줄 붙여넣기 확인 (v1.3) | Tab 은 csh 처럼 파일 완성 |
 |---|---|
+| ![paste](docs/showcase/img/p1_paste_excel.png) | ![tab](docs/showcase/img/t1_tab_list.png) |
+| **hl 경로 기준 강조** | **위험 명령 `yes <명령>` 확인** |
 | ![hl](docs/showcase/img/c03_hl.png) | ![guard](docs/showcase/img/c05_guard.png) |
 | **F2 경로 및 도움말** | **Vim F5 명령 찾기** |
 | ![F2](docs/showcase/img/c07_f2_bottom.png) | ![F5](docs/showcase/img/e1_find.png) |

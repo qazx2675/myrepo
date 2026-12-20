@@ -116,9 +116,9 @@ func (s *Session) pastePreview() string {
 	var b strings.Builder
 	what := ""
 	if strings.Contains(s.pst.text, "\t") {
-		what = " — 칸 구분(탭)이 있어 엑셀·표에서 복사한 내용으로 보입니다"
+		what = " · 탭이 있어 엑셀·표 데이터로 보입니다"
 	}
-	fmt.Fprintf(&b, "\x1b[1;30;43m[붙여넣기]\x1b[0m \x1b[1;33m%d줄을 붙여넣었습니다. 아직 실행하지 않았습니다%s\x1b[0m\r\n", len(lines), what)
+	fmt.Fprintf(&b, "\x1b[1;30;43m[붙여넣기]\x1b[0m \x1b[1;33m%d줄을 붙여넣었습니다 · 아직 실행 안 함%s\x1b[0m\r\n", len(lines), what)
 	maxW := s.cols - 6
 	if maxW < 20 {
 		maxW = 20
@@ -128,8 +128,16 @@ func (s *Session) pastePreview() string {
 			fmt.Fprintf(&b, "\x1b[2m    … 외 %d줄\x1b[0m\r\n", len(lines)-3)
 			break
 		}
-		l = strings.ReplaceAll(l, "\t", "→")
-		fmt.Fprintf(&b, "\x1b[2m%3d\x1b[0m %s\r\n", i+1, width.Truncate(l, maxW))
+		// 탭(칸 구분)은 흐린 | 로 보여 준다
+		cells := strings.Split(l, "\t")
+		for j := range cells {
+			cells[j] = width.Truncate(cells[j], maxW)
+		}
+		shown := strings.Join(cells, "\x1b[2m | \x1b[0m")
+		if width.String(strings.Join(cells, " | ")) > maxW {
+			shown = width.Truncate(strings.Join(cells, " | "), maxW)
+		}
+		fmt.Fprintf(&b, "\x1b[2m%3d\x1b[0m %s\r\n", i+1, shown)
 	}
 	return b.String()
 }

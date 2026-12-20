@@ -48,23 +48,60 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.1, 실제로 써 본 화면</h1>
-      <p class="lede">요청하신 10가지를 고친 뒤 실제 터미널에서 키를 눌러 가며 찍었습니다. 찍는 중에 찾은 문제 3건도 고쳐 v1.1.1 로 올렸습니다.</p>
+      <h1>gosh v1.3, 실제로 써 본 화면</h1>
+      <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.3 에서는 엑셀 등 여러 줄을 잘못 붙여넣어도 바로 실행되지 않게 막고, Tab·↑·Esc·Ctrl+D 를 csh 원래 동작으로 되돌렸습니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
-        <li><b>18장</b>실제 사용 화면</li>
+        <li><b>26장</b>실제 사용 화면</li>
         <li><b>3건</b>찍다가 찾아 고침</li>
       </ul>
     </div>
-    <figure class="shot"><img src="img/c03_hl.png" alt="hl 로 지정한 파일이 종류별 색으로 강조되고 다른 폴더의 같은 이름은 강조되지 않은 화면" width="1007" height="567"></figure>
+    <figure class="shot"><img src="img/p1_paste_excel.png" alt="엑셀에서 복사한 4줄을 붙여넣자 실행하지 않고 확인 창을 띄운 화면" width="1007" height="567"></figure>
   </div>
 </header>
 
 <nav class="scroll" aria-label="섹션">
-  <a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
+  <a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
 </nav>
 
 <main>
+<section id="paste"><div class="wrap">
+  <h2>여러 줄을 잘못 붙여넣어도 바로 실행되지 않습니다</h2>
+  <p class="sub">v1.3. 엑셀·메모장에서 복사한 여러 줄은 줄 수와 처음 3줄을 보여 주고 묻습니다. <code>y</code> 차례로 실행(줄마다 위험 명령 확인 그대로), <code>e</code> 한 줄로 합쳐 넣기, <code>Esc</code>·<code>n</code>·Enter 는 취소이고 취소가 기본입니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/p1_paste_excel.png" alt="엑셀 데이터 붙여넣기 확인 창" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>엑셀 4줄 붙여넣기.</b> 칸 구분(탭)을 알아채 "엑셀·표 데이터로 보입니다" 라고 알리고, 아무것도 실행하지 않았습니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/p2_paste_join.png" alt="e 로 한 줄로 합쳐 넣은 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>e 한 줄로 넣기.</b> 탭·줄바꿈을 공백으로 바꿔 입력줄에 넣었습니다. Enter 를 눌러야 실행됩니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/p3_paste_cancel.png" alt="명령 3줄 붙여넣기를 Esc 로 취소한 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>Esc 취소.</b> rm -rf 가 섞인 3줄을 붙여넣었다가 Esc 로 취소했습니다. 한 줄도 실행되지 않았습니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/r1_running_paste.png" alt="명령 실행 중 붙여넣기를 상태바에서 묻는 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>실행 중 붙여넣기.</b> sleep 이 도는 동안 붙여넣은 2줄을 상태바에서 묻습니다. 다른 키를 누르면 버립니다.</figcaption></figure>
+  </div>
+  <p class="sub">한 줄 + 줄바꿈은 입력줄에만 넣고 Enter 를 기다립니다. vim 같은 전체 화면 프로그램 안에서는 그대로 들어가고, ssh·gossh 로 붙은 원격 셸 안은 보호하지 못합니다. 예전처럼 바로 실행하려면 <code>setenv GOSH_PASTE run</code>.</p>
+</div></section>
+
+<section id="csh"><div class="wrap">
+  <h2>Tab·↑·Esc·Ctrl+D 는 csh 원래대로</h2>
+  <p class="sub">v1.2.3·v1.3. Tab 은 언제나 파일·명령 이름 완성이고 회색 제안은 → 로만 들어갑니다. ↑ 는 친 글자와 상관없이 바로 앞 명령, Esc 두 번은 완성, 줄 끝 Ctrl+D 는 후보 목록입니다. <code>${#배열}</code>·<code>unset</code> 도 csh 그대로 처리하고, <code>set complete=enhance</code> 면 대소문자 무시 완성을 따라갑니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/t1_tab_list.png" alt="cat 뒤 Tab 이 파일 목록을 보여 준 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>cat 뒤 Tab.</b> 회색으로 예전 명령(readme.txt)이 떠 있어도 Tab 은 이 폴더 파일 목록을 보여 줍니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/t2_ctrld.png" alt="줄 끝 Ctrl+D 로 후보 목록을 본 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>줄 끝 Ctrl+D.</b> tcsh 처럼 <code>ls m</code> 뒤 Ctrl+D 로 후보(mix.txt, mybin)만 보고, 입력줄은 그대로입니다.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="cheat"><div class="wrap">
+  <h2>vim 치트시트는 아래 또는 오른쪽 옆에</h2>
+  <p class="sub">v1.2.2. <code>:Cheat 오른쪽</code> / <code>:Cheat 아래</code>, 치트시트 창 안에서는 <code>m</code>. 고른 위치는 다음에도 그대로이고, vimdiff 에서는 늘 아래에 엽니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/v_bottom.png" alt="아래에 연 치트시트" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>아래 (기본).</b> Vim 8.0 처럼 아래 창으로 엽니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/v_right.png" alt="오른쪽 옆에 연 좁은 치트시트" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>오른쪽 옆.</b> 폭 44칸짜리 좁은 판으로 세로로 나눠 엽니다. 편집 창이 넓게 남습니다.</figcaption></figure>
+  </div>
+</div></section>
 <section id="hl"><div class="wrap">
   <h2>hl 은 지정한 폴더에서만, 종류별 한 가지 색으로</h2>
   <p class="sub">요청 4·5번. /tmp/demo2 에서 지정한 auto_setup 은 /tmp/other 의 같은 이름에는 칠해지지 않습니다. 디렉토리는 파랑, .sh 는 초록, .txt 는 노랑, 바이너리는 하늘색이고, 상태바에는 hl 이 더 이상 보이지 않습니다.</p>
