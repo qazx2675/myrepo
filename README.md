@@ -21,6 +21,18 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 
 ---
 
+## 실제 사용 화면
+
+실제 터미널(xfce4-terminal, GNOME Terminal 과 같은 VTE 엔진)에서 gosh v1.1 을 띄워 찍은 화면입니다. 전체 18장과 설명은 [docs/showcase/index.html](docs/showcase/index.html) (브라우저로 열기).
+
+| hl 경로 기준 강조 | 위험 명령 `yes <명령>` 확인 |
+|---|---|
+| ![hl](docs/showcase/img/c03_hl.png) | ![guard](docs/showcase/img/c05_guard.png) |
+| **F2 경로 및 도움말** | **Vim F5 명령 찾기** |
+| ![F2](docs/showcase/img/c07_f2_bottom.png) | ![F5](docs/showcase/img/e1_find.png) |
+
+---
+
 ## 1. 빌드 및 설치 방법
 
 이 폴더(브랜치)를 통째로 내려받으면 **인터넷 없이(폐쇄망)** 빌드·설치할 수 있습니다.
@@ -285,6 +297,7 @@ IP 를 넣으면 역방향 조회합니다.
 | 문서 | 내용 |
 |---|---|
 | [PLAN.md](PLAN.md) | 원래 설계·구현 계획서 (체크리스트 완료 표시) |
+| [docs/showcase/index.html](docs/showcase/index.html) | 실제 사용 화면 18장과 기능별 설명 (img/ 에 원본 PNG) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 폴더·파일별 역할, 어디를 고치면 되는지 |
 | [WORKFLOW.md](WORKFLOW.md) / workflow.svg | 명령 한 줄이 처리되는 흐름도 |
 | [CHANGELOG.md](CHANGELOG.md) | 버전별 변경 내역 |

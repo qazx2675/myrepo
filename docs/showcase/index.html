@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gosh 실제 구동 화면</title>
+<meta name="claude:search" content="gosh 셸 v1.1 을 실제 터미널에서 띄워 찍은 화면 모음입니다. 회색 제안, 기록 검색, 경로 기준 강조(hl), yes 와 명령을 그대로 입력하는 위험 명령 확인, F2 경로 및 도움말, vim F3 표 정렬·F4 펴기/합치기·F1 치트시트·F2 경로 창을 기능별 스크린샷과 설명으로 보여줍니다. 터미널 스크린샷 갤러리, 기능 소개 페이지입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&family=Noto+Sans+KR:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f3ebe7);--soft:light-dark(#5a4f4a,#c2b4ad);--teal:light-dark(#0d7680,#3fb6bf);--claret:light-dark(#990f3d,#e0567f);--card:light-dark(#fff4f0,#2a201c);--line:light-dark(#e9c5bb,#43342e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Libre Franklin","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+html{scroll-padding-top:72px}
+a{color:var(--teal)}
+code{font-family:ui-monospace,"D2Coding","NanumGothicCoding",monospace;font-size:.92em;background:var(--card);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{padding:40px 0 28px}
+header .grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:36px;align-items:center}
+h1{font-weight:800;font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0 0 16px;letter-spacing:-.01em}
+.lede{font-size:17px;color:var(--soft);margin:0 0 18px;max-width:34em}
+.facts{display:flex;flex-wrap:wrap;gap:10px 22px;margin:0;padding:0;list-style:none}
+.facts li{font-size:14px}.facts b{display:block;font-size:24px;color:var(--claret);font-weight:800;line-height:1.1}
+.shot{margin:0;background:#1e1e1e;border-radius:10px;padding:6px;box-shadow:0 10px 30px rgba(60,20,10,.22)}
+.shot img{display:block;width:100%;height:auto;border-radius:5px}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px 20px;background:var(--ink);scrollbar-width:thin}
+nav.scroll a{flex:none;color:var(--bg);text-decoration:none;font-size:14px;padding:8px 12px;border-radius:999px}
+nav.scroll a:hover,nav.scroll a:focus-visible{background:var(--claret);color:#fff;outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5;justify-content:center}}
+section{padding:44px 0;border-top:1px solid var(--line)}
+section:nth-of-type(even){background:var(--card)}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0 0 6px;font-weight:800}
+.sub{color:var(--soft);margin:0 0 22px;max-width:46em}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:24px}
+figure figcaption{font-size:15px;margin-top:10px;color:var(--ink)}
+figcaption b{color:var(--teal)}
+.one{max-width:960px}
+.note{border-left:4px solid var(--claret);padding:10px 16px;background:var(--bg);margin:18px 0 0;font-size:15px;max-width:52em}
+.fixes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin:0;padding:0;list-style:none}
+.fixes li{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px 16px;font-size:15px}
+.fixes b{display:block;color:var(--claret);margin-bottom:4px}
+footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid var(--line)}
+@media(max-width:820px){header .grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <div class="grid">
+    <div>
+      <h1>gosh v1.1, 실제로 써 본 화면</h1>
+      <p class="lede">요청하신 10가지를 고친 뒤 실제 터미널에서 키를 눌러 가며 찍었습니다. 찍는 중에 찾은 문제 3건도 고쳐 v1.1.1 로 올렸습니다.</p>
+      <ul class="facts">
+        <li><b>10건</b>요청 반영</li>
+        <li><b>18장</b>실제 사용 화면</li>
+        <li><b>3건</b>찍다가 찾아 고침</li>
+      </ul>
+    </div>
+    <figure class="shot"><img src="img/c03_hl.png" alt="hl 로 지정한 파일이 종류별 색으로 강조되고 다른 폴더의 같은 이름은 강조되지 않은 화면" width="1007" height="567"></figure>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="섹션">
+  <a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
+</nav>
+
+<main>
+<section id="hl"><div class="wrap">
+  <h2>hl 은 지정한 폴더에서만, 종류별 한 가지 색으로</h2>
+  <p class="sub">요청 4·5번. /tmp/demo2 에서 지정한 auto_setup 은 /tmp/other 의 같은 이름에는 칠해지지 않습니다. 디렉토리는 파랑, .sh 는 초록, .txt 는 노랑, 바이너리는 하늘색이고, 상태바에는 hl 이 더 이상 보이지 않습니다.</p>
+  <figure class="one"><div class="shot"><img src="img/c03_hl.png" alt="hl 목록과 ls 결과" loading="lazy" width="1007" height="567"></div>
+    <figcaption><b>위에서부터.</b> <code>hl</code> 목록(종류·경로 표시) → 지금 폴더의 <code>ls -F</code> 는 강조 → <code>ls /tmp/other</code> 의 auto_setup 은 강조 안 됨 → <code>cd /tmp/other; ls; cd /tmp/demo2; ls -F</code> 처럼 한 줄에서 옮겨도 폴더마다 맞게 칠합니다.</figcaption></figure>
+</div></section>
+
+<section id="guard"><div class="wrap">
+  <h2>위험 명령은 yes 와 명령을 그대로 쳐야 실행됩니다</h2>
+  <p class="sub">요청 3번. <code>yes</code> 만 치거나 장치 이름이 다르면 이유를 보여 주고 다시 입력하게 합니다. 공백이 몇 칸이든, 옵션 순서가 달라도 같은 명령이면 실행합니다.</p>
+  <figure class="one"><div class="shot"><img src="img/c05_guard.png" alt="GUARD 확인 흐름" loading="lazy" width="1007" height="567"></div>
+    <figcaption><b>세 번 입력.</b> <code>yes</code> → “명령을 그대로 입력하세요”, <code>yes mkfs.goshtest /dev/sdz9</code> → “다릅니다”, <code>yes  mkfs.goshtest   /dev/sdz1</code> (공백 여러 칸) → 실행. 시험용 가짜 명령이라 “Command not found” 가 나옵니다.</figcaption></figure>
+</div></section>
+
+<section id="f2"><div class="wrap">
+  <h2>F2 는 “경로 및 도움말”입니다</h2>
+  <p class="sub">요청 8·9번. 위에는 gosh 사용법, 아래에는 toolhub 경로 목록이 나옵니다. 사용법은 <code>&lt;설치경로&gt;/etc/help.txt</code> 를 고치면 바로 바뀌고, 경로 목록은 toolhub 의 <code>dir.conf</code> 에서 읽습니다. 두 파일 위치도 화면 안에 적혀 있습니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/c06_f2_top.png" alt="F2 위쪽 사용법" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>위쪽.</b> 키는 노란색으로 맞추고, hl 색 견본도 보여 줍니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c07_f2_bottom.png" alt="F2 아래쪽 설정 파일과 경로 목록" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>아래쪽.</b> 설정 파일 위치, 그 아래 toolhub 경로. 경로는 실제로 확인해 디렉토리 파랑 · 스크립트 초록 · 텍스트 노랑 · 바이너리 하늘색.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="edit"><div class="wrap">
+  <h2>“회색 제안”과 “기록 검색”이 무엇인지 화면에 씁니다</h2>
+  <p class="sub">요청 6·7번. 상태바와 도움말의 <code>^R</code>, <code>^C</code> 같은 표기를 모두 Ctrl+R 처럼 바꾸고, 하는 일을 이름으로 적었습니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/c01_ghost.png" alt="ip 까지 치자 회색으로 이어지는 제안" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>회색 제안.</b> <code>ip</code> 까지 치면 예전에 친 <code>ipinfo localhost</code> 가 회색으로 이어집니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c02_ghost_taken.png" alt="→ 를 눌러 제안이 들어간 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>→ 로 넣기.</b> → 를 누르면 회색 글자가 그대로 입력됩니다. 상태바 안내도 “→ 회색 제안 넣기”입니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c08_ctrlr.png" alt="Ctrl+R 기록 검색 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>Ctrl+R 기록 검색.</b> <code>lsf</code> 처럼 글자 몇 개로 예전 명령을 찾습니다. 상태바도 “기록 검색 중”으로 바뀝니다.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="vim"><div class="wrap">
+  <h2>vim 정렬은 F3·F4 한 번이면 됩니다</h2>
+  <p class="sub">요청 1번. dd 처럼 선택 없이 누르면 커서가 있는 문단(빈 줄 사이)에 바로 적용되고, 입력 모드에서도 같은 키로 됩니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/c09_vim_before.png" alt="정렬 전 hosts.txt" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>정렬 전.</b> 칸이 들쭉날쭉한 호스트 목록과, 한 줄에 이어 쓴 web01~04.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c10_vim_f3.png" alt="F3 으로 표 정렬된 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F3 표 정렬.</b> 커서 문단 3줄만 열이 맞춰지고 아래 줄은 그대로입니다. 한글 폭도 맞춥니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c11_vim_f4_insert.png" alt="입력 모드에서 F4 로 펴진 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F4 펴기 (입력 모드).</b> <code>-- INSERT --</code> 상태에서 F4 를 누르자 한 줄이 1줄 1항목으로 펴졌습니다. 한 번 더 누르면 다시 한 줄로 합쳐집니다.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="vimhelp"><div class="wrap">
+  <h2>vim F1·F2 는 읽기 쉽게, :q 한 번에 종료</h2>
+  <p class="sub">요청 2·10번. 치트시트는 구역별로 정리하고 키·명령·경로에 색을 넣었습니다. vim 안에서도 F2 로 경로 목록을 볼 수 있고, 창이 열려 있어도 한 번에 나갑니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/c12_vim_f1.png" alt="vim F1 치트시트 팝업" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F1 치트시트.</b> 어두운 팝업, 키는 노랑 · 명령은 하늘색 · 디렉토리는 파랑.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c13_vim_f2.png" alt="vim F2 경로 창" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F2 경로 창.</b> 아래 창에 경로 목록이 바로 보이고, 종류별 색이 들어갑니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/c14_after_q.png" alt="종료 후 셸로 돌아온 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>한 번에 종료.</b> F2 창을 연 채로 <code>:q!</code> 한 번에 vim 이 끝나고 셸로 돌아왔습니다.</figcaption></figure>
+  </div>
+  <p class="note">RHEL 8 의 Vim 8.0 에서는 F1 치트시트가 팝업 대신 화면 아래 창으로 열립니다. 이때도 :q 한 번에 같이 닫힙니다.</p>
+</div></section>
+
+<section id="more"><div class="wrap">
+  <h2>F4 두 번이면 처음 모양, F5 로 명령 찾기</h2>
+  <p class="sub">v1.1.2·v1.1.3 에서 더한 것. 가로·세로가 섞인 줄을 F4 로 편 뒤 다시 F4 를 누르면 들여쓰기까지 처음 모양으로 돌아옵니다. F5 를 누르고 하고 싶은 일을 한글로 치면 맞는 vim 명령을 보여 줍니다.</p>
+  <div class="pair">
+    <figure><div class="shot"><img src="img/d1_f4_spread.png" alt="섞인 줄을 F4 로 편 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F4 한 번.</b> <code>web01 web02</code> / <code>  web03</code> / <code>web04</code> 가 1줄 1항목으로 펴집니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/d2_f4_back.png" alt="다시 F4 로 처음 모양이 된 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F4 한 번 더.</b> 들여쓰기까지 처음 모양 그대로 돌아옵니다. 그사이 내용을 고쳤으면 보통 규칙대로 합칩니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/e1_find.png" alt="F5 명령 찾기에 줄 삭제를 친 화면" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F5 명령 찾기.</b> “줄 삭제” 를 치면 <code>dd</code>, <code>D</code>, <code>:g/패턴/d</code> 처럼 맞는 명령을 보여 줍니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/e2_find2.png" alt=":Find 한글 깨짐 결과" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>:Find 단어.</b> “한글 깨짐” 처럼 상황을 쳐도 찾습니다 (<code>:e ++enc=euc-kr</code>).</figcaption></figure>
+    <figure><div class="shot"><img src="img/e3_f1.png" alt="새 치트시트" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>F1 치트시트.</b> 되돌리기(u, Ctrl+R, :e!)·기본 편집·이동·찾기를 넣고, 예전 정렬 방식 줄은 뺐습니다.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="env"><div class="wrap">
+  <h2>찍으면서 찾은 3가지를 고쳐 v1.1.1 로 올렸습니다</h2>
+  <ul class="fixes">
+    <li><b>탭 뒤 이름</b>ls 가 탭으로 띄운 두 번째 열이나 줄 첫머리의 이름이 강조되지 않던 것을 고쳤습니다.</li>
+    <li><b>다른 폴더 목록</b><code>ls /다른/폴더</code> 결과의 같은 이름까지 칠하던 것을 멈추게 했습니다.</li>
+    <li><b>상태바 안내</b>Ctrl+R 검색 중에도 일반 안내가 남던 것을 “기록 검색 중”으로 바로 바꿉니다.</li>
+  </ul>
+  <p class="note">촬영 환경: Ubuntu 위 xfce4-terminal(GNOME Terminal 과 같은 VTE 엔진), tcsh, Vim 9. myrepo gosh 브랜치 27c4a38.</p>
+</div></section>
+</main>
+
+<footer><div class="wrap">gosh v1.1.3 · myrepo gosh 브랜치</div></footer>
+</body>
+</html>
