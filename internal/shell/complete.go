@@ -129,6 +129,27 @@ type cand struct {
 	isDir bool
 }
 
+// foldName 은 tcsh complete 설정에 맞춰 비교용 이름을 만든다.
+//
+//	igncase: 대소문자 무시 · enhance: 대소문자 무시 + '-' 와 '_' 를 같게 본다
+func foldName(mode, n string) string {
+	switch mode {
+	case "enhance":
+		return strings.ReplaceAll(strings.ToLower(n), "-", "_")
+	case "igncase":
+		return strings.ToLower(n)
+	}
+	return n
+}
+
+// hasPre 는 완성 앞부분 비교 (tcsh complete 설정을 따른다).
+func (s *Session) hasPre(name, pre string) bool {
+	if s.complMode == "enhance" || s.complMode == "igncase" {
+		return strings.HasPrefix(foldName(s.complMode, name), foldName(s.complMode, pre))
+	}
+	return strings.HasPrefix(name, pre)
+}
+
 // candidates 는 현재 단어의 완성 후보를 돌려준다.
 func (s *Session) candidates(word string, idx int, first string) []cand {
 	var out []cand
@@ -149,13 +170,13 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		s.cmds.load(s.shellPATH)
 		seen := map[string]bool{}
 		for a := range s.aliases {
-			if strings.HasPrefix(a, raw) {
+			if s.hasPre(a, raw) {
 				seen[a] = true
 				out = append(out, cand{text: a, show: a})
 			}
 		}
 		for _, n := range s.cmds.list {
-			if strings.HasPrefix(n, raw) && !seen[n] {
+			if s.hasPre(n, raw) && !seen[n] {
 				out = append(out, cand{text: n, show: n})
 			}
 		}
@@ -165,7 +186,7 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 	out = s.fileCands(raw, dirOnly)
 	if !strings.ContainsRune(raw, '/') && hostCommand(first) {
 		for _, h := range knownHosts() {
-			if strings.HasPrefix(h, raw) {
+			if s.hasPre(h, raw) {
 				out = append(out, cand{text: h, show: h})
 			}
 		}
@@ -197,7 +218,7 @@ func (s *Session) fileCands(raw string, dirOnly bool) []cand {
 	var out []cand
 	for _, e := range ents {
 		n := e.Name()
-		if !strings.HasPrefix(n, base) {
+		if !s.hasPre(n, base) {
 			continue
 		}
 		if strings.HasPrefix(n, ".") && !strings.HasPrefix(base, ".") {
@@ -287,6 +308,24 @@ func min1(n int) int {
 	return 0
 }
 
+// commonPrefixC 는 complete 설정이 대소문자 무시면 무시하고 공통 앞부분을 구한다 (글자는 첫 후보 것).
+func (s *Session) commonPrefixC(cs []cand) string {
+	if s.complMode != "enhance" && s.complMode != "igncase" || len(cs) == 0 {
+		return commonPrefix(cs)
+	}
+	first := []rune(cs[0].text)
+	n := len(first)
+	for _, c := range cs[1:] {
+		r := []rune(c.text)
+		i := 0
+		for i < n && i < len(r) && foldName(s.complMode, string(first[i])) == foldName(s.complMode, string(r[i])) {
+			i++
+		}
+		n = i
+	}
+	return string(first[:n])
+}
+
 func commonPrefix(cs []cand) string {
 	if len(cs) == 0 {
 		return ""
@@ -339,9 +378,27 @@ func (s *Session) complete() {
 		s.render()
 		return
 	}
-	cp := commonPrefix(cs)
-	if len([]rune(cp)) > len([]rune(unescapeWord(word))) {
+	cp := s.commonPrefixC(cs)
+	if raw := unescapeWord(word); len([]rune(cp)) > len([]rune(raw)) ||
+		(len([]rune(cp)) == len([]rune(raw)) && cp != raw && raw != "") {
 		s.buf.replaceWord(start, escapeWord(cp))
+		s.render()
+		return
+	}
+	s.listCands(cs)
+}
+
+// listOnly 는 tcsh 의 줄 끝 Ctrl+D: 고치지 않고 완성 후보만 보여 준다.
+func (s *Session) listOnly() {
+	word, start, idx := s.buf.currentWord()
+	first := firstWord(string(s.buf.r[:start]))
+	if seg := string(s.buf.r[:start]); strings.LastIndexAny(seg, ";|&`(") >= 0 {
+		seg = seg[strings.LastIndexAny(seg, ";|&`(")+1:]
+		first = firstWord(seg)
+	}
+	cs := s.candidates(word, idx, first)
+	if len(cs) == 0 {
+		s.out.WriteString("\a")
 		s.render()
 		return
 	}

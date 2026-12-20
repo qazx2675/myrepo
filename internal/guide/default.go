@@ -8,14 +8,17 @@ const DefaultHelp = `# gosh "경로 및 도움말"(F2 · help) 위쪽에 나오�
 == 입력 편집
 →                   회색 제안 넣기: 치는 동안 예전 기록에서 이어질 명령이 회색으로 보이면 → 로만 넣습니다
 Ctrl+→ 또는 Alt+F   회색 제안을 한 단어만 넣기
-Tab                 명령·파일·폴더·호스트 이름 완성 (여러 개면 목록) — 회색 제안은 넣지 않음
+Tab 또는 Esc Esc   명령·파일·폴더·호스트 이름 완성 (여러 개면 목록) — 회색 제안은 넣지 않음
+Ctrl+D (줄 끝)      완성 후보 목록만 보기 (tcsh 와 같음) · set complete=enhance 면 대소문자 무시
 Ctrl+R              기록 검색: 예전에 친 명령을 글자 몇 개로 찾습니다 (↑↓ 고르기 · Enter 넣기 · ESC 취소)
-↑ / ↓               지금 친 앞부분으로 시작하는 기록만 차례로 보기
+↑ / ↓               csh 처럼 바로 앞 / 뒤 명령    Alt+P / Alt+N  지금 친 앞부분으로 시작하는 기록만
 Ctrl+A / Ctrl+E     줄 처음 / 줄 끝          Ctrl+← / Ctrl+→  단어 단위 이동
 Ctrl+W / U / K      단어 / 앞쪽 / 뒤쪽 지우기    Ctrl+Y  지운 내용 다시 붙이기
 Alt+.               이전 명령의 마지막 인자 넣기  Ctrl+L  화면 지우기
 Ctrl+C              입력 취소                Ctrl+D  빈 줄에서 gosh 종료
 (공백)명령          공백으로 시작한 명령은 기록에 남지 않습니다
+여러 줄 붙여넣기    바로 실행하지 않고 묻습니다: y 차례로 실행 · e 한 줄로 넣기 · Esc 취소(기본)
+                    한 줄 + 줄바꿈은 입력줄에만 넣고 Enter 를 기다립니다 (GOSH_PASTE=run 이면 예전처럼)
 == 한영
 Ctrl+Space 또는 F9  한영 전환 (두벌식)        ESC  영문으로 (Vim 에서도)
 시스템 입력기       ibus·fcitx 로 친 한글이 들어오면 상태바에 [IME:SYS]
@@ -25,7 +28,7 @@ hl · hl -d · hl -c  목록 · 해제 · 전체 해제
 색                  @DIR 디렉토리 @SCRIPT 스크립트(.sh 등) @TEXT 텍스트(.txt 등) @BIN 바이너리·명령
 명령 | hl 단어      파이프 출력에서 글자 그대로 강조 (파일로 > 저장하면 색 없음)
 == bash 습관
-export K=V          setenv 로 바꿔 실행      unset K → unsetenv      K=V → set
+export K=V          setenv 로 바꿔 실행      K=V → set    (unset 은 csh 그대로, 환경변수는 unsetenv)
 $(..) 2>&1 for 등   bash 로 자동 실행         :b 명령  bash 로 강제     :c 명령  변환 없이 csh 로
 == 도구
 ipinfo              ipinfo 호스트... · ipinfo -w hosts.txt · ipinfo -mac -w hosts.txt

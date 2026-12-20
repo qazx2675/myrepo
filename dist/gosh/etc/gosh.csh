@@ -33,9 +33,12 @@ if ( $?GOSH_HOME ) then
 endif
 # 지금 PATH 와 alias 이름을 gosh 에 알린다 (명령 색 표시·Tab 완성용, 화면에는 보이지 않음)
 set _ga=`alias | awk '{print $1}'`
-echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}"
+# tcsh 의 complete 설정(enhance·igncase = 대소문자 무시 완성)도 알려 gosh 완성이 따라간다
+set _gc=""
+if ( $?complete ) eval 'set _gc="$complete"'
+echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}${_ge}]7766;C;${_gc}${_gb}"
 unset _ga
 # 사용자가 precmd 를 쓰지 않을 때만: 프롬프트마다
 #  - PATH 를 gosh 에 알려 명령 색·Tab 완성에 쓴다
 #  - 사용자가 set prompt 로 프롬프트를 바꿔 표지가 사라졌으면 다시 붙인다
-if ( "`alias precmd`" == "" ) alias precmd 'echo -n "${_ge}]7766;P;${PATH}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'
+if ( "`alias precmd`" == "" ) alias precmd 'set _gc=""; if ( $?complete ) eval '"'"'set _gc="$complete"'"'"'; echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;C;${_gc}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'

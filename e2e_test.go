@@ -226,7 +226,10 @@ func TestE2EBasic(t *testing.T) {
 	}
 	p.run("export GFOO=bar1", "setenv GFOO")
 	p.run("echo $GFOO", "bar1")
+	// unset 은 csh 그대로(셸 변수만) 두고, 환경변수는 unsetenv 하라고 안내만 한다
 	p.run("unset GFOO", "unsetenv GFOO")
+	p.run("echo $GFOO", "bar1")
+	p.run("unsetenv GFOO", "")
 	p.run("echo $(echo sub)-ok 2>&1", "sub-ok")
 	p.run("X=5", "set X")
 	p.run("echo x=$X", "x=5")
@@ -360,8 +363,16 @@ func TestE2EPasteAndTypeahead(t *testing.T) {
 	p := startGosh(t, 24, 100)
 	m := p.mark()
 	p.send("\x1b[200~echo p-one\necho p-two\nec\x1b[201~")
-	if !p.waitFor2(m, "p-two", 3*time.Second) {
-		t.Fatalf("붙여넣은 둘째 줄이 실행되지 않음: %s", p.since(m))
+	if !p.waitFor2(m, "3줄을 붙여넣었습니다", 2*time.Second) {
+		t.Fatalf("여러 줄 붙여넣기 확인 창이 없음: %s", p.since(m))
+	}
+	p.pump(200 * time.Millisecond)
+	if strings.Contains(p.since(m), "\np-one\r\n") {
+		t.Fatalf("확인 전에 실행됨: %s", p.since(m))
+	}
+	p.send("y")
+	if !p.waitFor2(m, "p-two\r\n", 3*time.Second) {
+		t.Fatalf("y 뒤 붙여넣은 둘째 줄이 실행되지 않음: %s", p.since(m))
 	}
 	p.send("ho p-three\r")
 	if !p.waitFor2(m, "p-three\r\n", 3*time.Second) {
@@ -381,6 +392,195 @@ func TestE2EPasteAndTypeahead(t *testing.T) {
 	p.pump(200 * time.Millisecond)
 	if strings.Contains(p.since(m), "aheadecho") {
 		t.Errorf("미리 친 글자가 두 번 들어감: %s", p.since(m))
+	}
+}
+
+// 붙여넣기 안전장치: 여러 줄은 묻고, 취소가 기본, 한 줄 + 줄바꿈은 Enter 를 기다린다
+func TestE2EPasteGuard(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	// Esc 취소: 아무것도 실행하지 않음
+	m := p.mark()
+	p.send("\x1b[200~echo nope-1\necho nope-2\n\x1b[201~")
+	if !p.waitFor2(m, "2줄을 붙여넣었습니다", 2*time.Second) {
+		t.Fatalf("확인 창 없음: %s", p.since(m))
+	}
+	p.send("\x1b")
+	p.pump(300 * time.Millisecond)
+	if !strings.Contains(p.since(m), "취소했습니다") || strings.Contains(p.since(m), "\nnope-1\r\n") {
+		t.Fatalf("Esc 취소가 안 됨: %s", p.since(m))
+	}
+	// Enter 도 취소 (실수로 누른 Enter 가 실행하지 않게)
+	m = p.mark()
+	p.send("\x1b[200~echo nope-3\necho nope-4\x1b[201~")
+	p.waitFor2(m, "붙여넣었습니다", 2*time.Second)
+	p.send("\r")
+	p.pump(300 * time.Millisecond)
+	if strings.Contains(p.since(m), "\nnope-3\r\n") {
+		t.Fatalf("Enter 로 실행됨: %s", p.since(m))
+	}
+	// e: 탭·줄바꿈을 공백으로 한 줄에 합쳐 입력줄에 (실행은 Enter)
+	m = p.mark()
+	p.send("echo ")
+	p.send("\x1b[200~host-a\thost-b\r\nhost-c\r\n\x1b[201~")
+	if !p.waitFor2(m, "엑셀", 2*time.Second) {
+		t.Errorf("탭 있는 붙여넣기에 표 안내가 없음: %s", p.since(m))
+	}
+	p.send("e")
+	p.pump(200 * time.Millisecond)
+	if strings.Contains(p.since(m), "\nhost-a host-b host-c\r\n") {
+		t.Fatalf("e 뒤 Enter 없이 실행됨: %s", p.since(m))
+	}
+	p.run("", "host-a host-b host-c\r\n")
+	// 한 줄 + 끝 줄바꿈: 입력줄에만, Enter 로 실행
+	m = p.mark()
+	p.send("\x1b[200~echo single-x\n\x1b[201~")
+	p.pump(300 * time.Millisecond)
+	if strings.Contains(p.since(m), "\nsingle-x\r\n") {
+		t.Fatalf("한 줄 붙여넣기가 바로 실행됨: %s", p.since(m))
+	}
+	p.run("", "single-x\r\n")
+	// 붙여넣기 표시 없이 한 번에 몰려 온 여러 줄도 붙여넣기로 봄
+	m = p.mark()
+	p.send("echo raw-a\necho raw-b\n")
+	if !p.waitFor2(m, "2줄을 붙여넣었습니다", 2*time.Second) {
+		t.Fatalf("표시 없는 여러 줄을 못 알아챔: %s", p.since(m))
+	}
+	p.send("n")
+	p.pump(300 * time.Millisecond)
+	if strings.Contains(p.since(m), "\nraw-a\r\n") {
+		t.Fatalf("n 인데 실행됨: %s", p.since(m))
+	}
+	// 실행 중 붙여넣기: 묻고, 버리면 나중에도 실행되지 않음
+	m = p.mark()
+	p.send("sleep 0.8\r")
+	time.Sleep(200 * time.Millisecond)
+	p.send("echo run-a\necho run-b\n")
+	p.pump(200 * time.Millisecond)
+	if !strings.Contains(p.out.String()[m:], "실행 중에 2줄을 붙여넣었습니다") {
+		t.Errorf("실행 중 붙여넣기 안내 없음: %q", p.out.String()[m:])
+	}
+	p.send("n")
+	p.pump(1200 * time.Millisecond)
+	if strings.Contains(p.since(m), "\nrun-a\r\n") {
+		t.Fatalf("버린 붙여넣기가 실행됨: %s", p.since(m))
+	}
+	p.run("echo still-ok", "still-ok\r\n")
+	// 위험 명령은 y 뒤에도 가드 확인 (일반 사용자는 GOSH 가드 all 일 때)
+}
+
+// 붙여넣기를 y 로 실행해도 위험 명령은 가드가 한 번 더 묻는다
+func TestE2EPasteGuardDanger(t *testing.T) {
+	// 안전: 진짜 shutdown 이 아니라 글자만 찍는 가짜 명령을 PATH 맨 앞에 둔다
+	fake := t.TempDir()
+	os.WriteFile(filepath.Join(fake, "shutdown"), []byte("#!/bin/sh\necho FAKE-SHUTDOWN-RAN\n"), 0755)
+	p := startGosh(t, 24, 100, "GOSH_GUARD=all", "PATH="+fake+":"+os.Getenv("PATH"))
+	p.run("which shutdown", fake)
+	m := p.mark()
+	p.send("\x1b[200~echo safe-1\nshutdown -h now\necho after-2\n\x1b[201~")
+	p.waitFor2(m, "3줄을 붙여넣었습니다", 2*time.Second)
+	p.send("y")
+	if !p.waitFor2(m, "[GUARD]", 3*time.Second) {
+		t.Fatalf("y 뒤 위험 명령 가드가 없음: %s", p.since(m))
+	}
+	if strings.Count(p.since(m), "safe-1\r\n") < 2 { // 미리보기 1번 + 실행 결과
+		t.Errorf("앞 줄이 실행되지 않음: %s", p.since(m))
+	}
+	p.send("\x1b")
+	p.pump(400 * time.Millisecond)
+	if strings.Contains(p.since(m), "\nafter-2\r\n") || strings.Contains(p.since(m), "FAKE-SHUTDOWN-RAN") {
+		t.Fatalf("가드 취소 뒤 실행됨: %s", p.since(m))
+	}
+}
+
+// csh·tcsh 기존 사용감: 배열 개수, unset, Esc 두 번 완성, 줄 끝 Ctrl+D 목록, ↑ 순서, 대소문자 무시 완성
+func TestE2ECshCompat(t *testing.T) {
+	p := startGosh(t, 24, 100, "GOSH_KEEP_ENV_X=1")
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "alpha.conf"), nil, 0644)
+	os.WriteFile(filepath.Join(d, "alpine.txt"), nil, 0644)
+	os.WriteFile(filepath.Join(d, "Documents-list"), nil, 0644)
+	p.run("cd "+d, "")
+	// 1) ${#배열} 은 csh 가 처리 (bash 로 넘기지 않음)
+	p.run("set arr=(a b c)", "")
+	out := p.run("echo cnt-${#arr}", "cnt-")
+	if !strings.Contains(out, "cnt-3") || strings.Contains(out, "[bridge]") {
+		t.Errorf("${#arr} 가 csh 로 처리되지 않음: %s", out)
+	}
+	// 2) unset 은 셸 변수만, 환경변수는 남는다 (안내 한 줄)
+	p.run("setenv GOSH_KEEP_ENV_X envval; set GOSH_KEEP_ENV_X=shval", "")
+	out = p.run("unset GOSH_KEEP_ENV_X", "unsetenv")
+	if strings.Contains(out, "[bridge]") {
+		t.Errorf("unset 이 바뀌어 실행됨: %s", out)
+	}
+	p.run("echo v-$GOSH_KEEP_ENV_X", "v-envval")
+	// 3) Esc 두 번 = 완성
+	m := p.mark()
+	p.send("ls alph")
+	p.send("\x1b")
+	p.send("\x1b")
+	p.pump(200 * time.Millisecond)
+	p.run("", "alpha.conf")
+	// 4) 줄 끝 Ctrl+D = 후보 목록 (줄은 그대로)
+	m = p.mark()
+	p.send("ls alp\x04")
+	if !p.waitFor2(m, "alpine.txt", 2*time.Second) || !strings.Contains(p.since(m), "alpha.conf") {
+		t.Errorf("Ctrl+D 후보 목록 없음: %s", p.since(m))
+	}
+	p.send("\x03")
+	p.pump(150 * time.Millisecond)
+	// 5) ↑ 는 친 글자와 상관없이 바로 앞 명령, Alt+P 는 앞부분 찾기
+	p.run("echo first-cmd", "first-cmd")
+	p.run("echo second-cmd", "second-cmd")
+	m = p.mark()
+	p.send("echo f\x1b[A")
+	p.pump(150 * time.Millisecond)
+	p.send("\r")
+	if !p.waitFor2(m, "\nsecond-cmd\r\n", 2*time.Second) {
+		t.Errorf("↑ 가 바로 앞 명령이 아님: %s", p.since(m))
+	}
+	p.pump(150 * time.Millisecond)
+	m = p.mark()
+	p.send("echo f\x1bp")
+	p.pump(150 * time.Millisecond)
+	p.send("\r")
+	if !p.waitFor2(m, "\nfirst-cmd\r\n", 2*time.Second) {
+		t.Errorf("Alt+P 앞부분 찾기 안 됨: %s", p.since(m))
+	}
+	p.pump(150 * time.Millisecond)
+	// 7) tcsh complete=enhance 면 대소문자 무시 완성
+	p.run("set complete=enhance", "")
+	m = p.mark()
+	p.send("ls docu\t")
+	p.pump(200 * time.Millisecond)
+	p.run("", "Documents-list")
+	p.run("unset complete", "")
+	m = p.mark()
+	p.send("ls docu\t")
+	p.pump(200 * time.Millisecond)
+	out = p.run("", "No such file")
+	_ = out
+}
+
+// GOSH_GHOST=off 면 회색 제안을 그리지 않는다
+func TestE2ENoGhost(t *testing.T) {
+	p := startGosh(t, 24, 100, "GOSH_GHOST=off")
+	p.run("echo ghost-src-777", "ghost-src-777")
+	m := p.mark()
+	p.send("echo gh")
+	p.pump(200 * time.Millisecond)
+	if bytes.Contains(p.out.Bytes()[m:], []byte("\x1b[90most-src")) {
+		t.Errorf("GOSH_GHOST=off 인데 회색 제안이 보임")
+	}
+	p.send("\x03")
+}
+
+// GOSH_PASTE=run 이면 예전처럼 바로 실행
+func TestE2EPasteRunMode(t *testing.T) {
+	p := startGosh(t, 24, 100, "GOSH_PASTE=run")
+	m := p.mark()
+	p.send("\x1b[200~echo old-1\necho old-2\n\x1b[201~")
+	if !p.waitFor2(m, "old-2\r\n", 3*time.Second) {
+		t.Fatalf("GOSH_PASTE=run 인데 실행 안 됨: %s", p.since(m))
 	}
 }
 

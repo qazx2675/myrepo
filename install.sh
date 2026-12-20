@@ -133,6 +133,12 @@ LINKS="hl ipinfo unzi mnc"
 
 is_link_name() { case " $LINKS " in *" $1 "*) return 0 ;; esac; return 1; }
 
+# 예전 버전 etc/help.txt 기본본의 sha256 (이것과 같으면 사용자가 고치지 않은 것 → 업그레이드 때 새 사용법으로 바꿈)
+OLD_HELP_SUMS="4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
+501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
+a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
+f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded"
+
 # 텍스트 파일의 CRLF → LF
 fix_crlf() { if grep -q "$(printf '\r')" "$1" 2>/dev/null; then sed -i 's/\r$//' "$1"; fi; }
 
@@ -168,7 +174,14 @@ for f in "$SRC/etc"/*; do
       # 현장에서 고쳐 쓰는 파일은 덮어쓰지 않는다 (새 기본본은 .new 로 옆에)
       if [ -f "$DEST/etc/$n" ]; then
         tmp="$DEST/etc/$n.new"; cp "$f" "$tmp"; fix_crlf "$tmp"
-        if cmp -s "$tmp" "$DEST/etc/$n"; then rm -f "$tmp"; else echo "유지: $DEST/etc/$n (고친 내용 보존, 새 기본본은 $n.new)"; fi
+        if cmp -s "$tmp" "$DEST/etc/$n"; then rm -f "$tmp"; continue; fi
+        # 예전 버전 기본본을 그대로 쓰고 있으면(고친 적 없음) 새 기본본으로 바꾼다
+        cur=$(tr -d '\r' < "$DEST/etc/$n" | sha256sum 2>/dev/null | cut -c1-64)
+        if [ "$n" = help.txt ] && printf '%s\n' $OLD_HELP_SUMS | grep -qx "$cur"; then
+          mv -f "$tmp" "$DEST/etc/$n"; chmod 644 "$DEST/etc/$n"; echo "갱신: $DEST/etc/$n (고친 적 없는 예전 기본본 → 새 사용법)"
+        else
+          echo "유지: $DEST/etc/$n (고친 내용 보존, 새 기본본은 $n.new)"
+        fi
         continue
       fi ;;
   esac

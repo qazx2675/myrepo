@@ -51,6 +51,7 @@ const (
 	uiNormal uiMode = iota
 	uiSearch
 	uiConfirm
+	uiPaste
 )
 
 // Session 은 gosh 실행 하나의 모든 상태이다. 메인 루프 고루틴 하나만 만진다.
@@ -120,7 +121,12 @@ type Session struct {
 	confirm    confirmState
 	pending    string   // 프롬프트를 벗어날 때 남은 입력 (다음 프롬프트에서 복원)
 	queue      []string // 여러 줄 붙여넣기 대기열
-	rawTyped   []rune   // 실행 중 정규 모드로 미리 친 글자
+	pst        pasteState
+	escAt      time.Time       // 직전 Esc (Esc 두 번 = 완성)
+	noGhost    bool            // GOSH_GHOST=off: 회색 제안 끔
+	envSet     map[string]bool // 이 세션에서 setenv 한 이름
+	complMode  string          // tcsh complete 변수 (enhance / igncase 면 대소문자 무시 완성)
+	rawTyped   []rune          // 실행 중 정규 모드로 미리 친 글자
 	interrupt  time.Time
 
 	hist      *history.History
@@ -173,6 +179,10 @@ func Run(cfg Config) (int, error) {
 	s.hlf.Boundary = true
 	s.shellPATH = os.Getenv("PATH")
 	s.cmds = newCmdCache()
+	switch strings.ToLower(os.Getenv("GOSH_GHOST")) {
+	case "off", "0", "no", "false":
+		s.noGhost = true
+	}
 
 	if t, err := os.OpenFile("/dev/tty", os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0); err == nil {
 		s.tty = t
@@ -777,6 +787,8 @@ func (s *Session) onMarker(p string) {
 		for _, a := range strings.Fields(p[2:]) {
 			s.aliases[a] = true
 		}
+	case strings.HasPrefix(p, "C;"):
+		s.complMode = strings.TrimSpace(p[2:])
 	case strings.HasPrefix(p, "P;"):
 		if v := p[2:]; v != s.shellPATH {
 			s.shellPATH = v
@@ -893,6 +905,15 @@ func (s *Session) enterPrompt() {
 		s.rawTyped = s.rawTyped[:0]
 	}
 	s.needStatus = true
+	if s.pst.running {
+		// 실행 중에 붙여넣고 아직 답하지 않은 내용: 프롬프트에서 다시 묻는다
+		s.pst.running = false
+		s.pst.saved, s.pst.cur = s.buf.String(), s.buf.cur
+		s.typeahead = nil
+		s.setStatusMsg("", 0)
+		s.showPaste()
+		return
+	}
 	ta := s.typeahead
 	s.typeahead = nil
 	s.render()

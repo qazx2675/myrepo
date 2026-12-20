@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -33,6 +34,18 @@ type confirmState struct {
 // ---------------- 입력 ----------------
 
 func (s *Session) handleInput(b []byte) {
+	// 붙여넣기 표시 없이 한 번에 몰려 들어온 여러 줄은 붙여넣기로 본다 (안전장치)
+	if !s.keys.pasting && len(s.keys.pend) == 0 && s.mode != mStartup {
+		if s.mode == mPrompt && s.ui == uiPaste && time.Since(s.pst.at) < 300*time.Millisecond &&
+			!strings.ContainsRune(string(b), 0x1b) && len(b) > 1 {
+			s.pasteMore(string(b))
+			return
+		}
+		if isPasteChunk(b) && (s.mode == mPrompt || s.canonicalInput()) {
+			s.handleKey(key{kind: kPaste, text: string(b), raw: string(b)})
+			return
+		}
+	}
 	for _, k := range s.keys.feed(b) {
 		s.handleKey(k)
 	}
@@ -106,6 +119,12 @@ func (s *Session) flushPreeditPTY() {
 
 // runningKey 는 명령 실행 중 키 입력을 처리한다 (기본은 그대로 PTY 로).
 func (s *Session) runningKey(k key) {
+	if s.runPasteKey(k) {
+		return
+	}
+	if k.kind == kPaste && s.pasteWhileRunning(k.text) {
+		return
+	}
 	if s.kr {
 		if k.kind == kRune && k.r < 0x80 {
 			if c, ok := s.ham.Feed(k.r); ok {
@@ -200,6 +219,12 @@ func (s *Session) promptKey(k key) {
 	case uiConfirm:
 		s.confirmKey(k)
 		return
+	case uiPaste:
+		s.pasteKey(k)
+		return
+	}
+	if k.kind != kEsc {
+		s.escAt = time.Time{}
 	}
 	// 한글 조합
 	if s.kr && k.kind == kRune && k.r < 0x80 {
@@ -224,7 +249,7 @@ func (s *Session) promptKey(k key) {
 		b.insert(string(k.r))
 		s.navIdx = -1
 	case kPaste:
-		s.paste(k.text)
+		s.pasteAtPrompt(k.text)
 		return
 	case kEnter:
 		s.accept()
@@ -270,6 +295,15 @@ func (s *Session) promptKey(k key) {
 			s.needStatus = true
 		}
 		s.navIdx = -1
+		// csh(set filec) 처럼 Esc 두 번 = 이름 완성
+		if !s.escAt.IsZero() && time.Since(s.escAt) < time.Second {
+			s.escAt = time.Time{}
+			s.complete()
+			return
+		}
+		s.escAt = time.Now()
+		s.render()
+		return
 	case kFn:
 		switch k.n {
 		case 1, 2:
@@ -295,6 +329,11 @@ func (s *Session) promptKey(k key) {
 			if n := len(s.hist.Entries); n > 0 {
 				b.insert(lastArg(s.hist.Entries[n-1]))
 			}
+		case 'p', 'P':
+			// tcsh Esc-p 처럼: 지금 친 앞부분으로 시작하는 기록 찾기
+			s.histNavPrefix(-1)
+		case 'n', 'N':
+			s.histNavPrefix(1)
 		}
 	case kCtrl:
 		switch k.r {
@@ -332,6 +371,11 @@ func (s *Session) promptKey(k key) {
 				s.writePTY([]byte{4})
 				return
 			}
+			if b.atEnd() {
+				// tcsh 처럼: 줄 끝 Ctrl+D = 완성 후보 목록
+				s.listOnly()
+				return
+			}
 			b.del()
 		case 'c':
 			s.cancelLine("^C")
@@ -357,11 +401,27 @@ func (s *Session) promptKey(k key) {
 	s.render()
 }
 
+// histNav 는 ↑↓ (Ctrl+P/N): csh·tcsh 처럼 친 글자와 상관없이 바로 앞·뒤 명령으로 간다.
 func (s *Session) histNav(dir int) {
+	if s.navIdx < 0 || s.navPrefix != "" {
+		s.navIdx = -1
+	}
+	s.histWalk(dir, false)
+}
+
+// histNavPrefix 는 Alt+P/N (tcsh Esc-p/Esc-n): 지금 친 앞부분으로 시작하는 기록만 찾는다.
+func (s *Session) histNavPrefix(dir int) {
+	s.histWalk(dir, true)
+}
+
+func (s *Session) histWalk(dir int, prefix bool) {
 	e := s.hist.Entries
 	if s.navIdx < 0 {
-		s.navPrefix = s.buf.String()
-		s.navSaved = s.navPrefix
+		s.navPrefix = ""
+		if prefix {
+			s.navPrefix = s.buf.String()
+		}
+		s.navSaved = s.buf.String()
 		s.navIdx = len(e)
 	}
 	i := s.navIdx
@@ -375,36 +435,12 @@ func (s *Session) histNav(dir int) {
 			s.buf.set(s.navSaved)
 			return
 		}
-		if strings.HasPrefix(e[i], s.navPrefix) && e[i] != s.buf.String() {
+		if strings.HasPrefix(e[i], s.navPrefix) && (s.navPrefix == "" || e[i] != s.buf.String()) {
 			s.navIdx = i
 			s.buf.set(e[i])
 			return
 		}
 	}
-}
-
-// paste 는 붙여넣기를 처리한다. 여러 줄이면 완성된 줄들은 셸로 보내고 마지막 조각만 편집기에 남긴다.
-func (s *Session) paste(text string) {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	clean := strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || r >= 0x20 && r != 0x7f {
-			return r
-		}
-		return -1
-	}, text)
-	if !strings.Contains(clean, "\n") {
-		s.buf.insert(clean)
-		s.render()
-		return
-	}
-	full := string(s.buf.r[:s.buf.cur]) + clean + string(s.buf.r[s.buf.cur:])
-	i := strings.LastIndex(full, "\n")
-	lines := strings.Split(full[:i], "\n")
-	// 여러 줄 붙여넣기: 한 줄씩 입력한 것처럼 차례로 실행한다 (브리지·가드도 줄마다 적용)
-	s.queue = append(s.queue[:0], lines...)
-	s.pending = full[i+1:]
-	s.runQueued()
 }
 
 // runQueued 는 붙여넣기 대기열의 다음 줄을 편집기에 넣고 실행한다.
@@ -468,6 +504,15 @@ func (s *Session) dispatch(line string) {
 		s.out.WriteString("\x1b[2;36m[bridge] " + r.Note + ": " + r.Line + "\x1b[0m\r\n")
 		send = r.Line
 	}
+	if f := strings.Fields(send); len(f) >= 2 && f[0] == "unset" {
+		// bash 습관: unset 으로 환경변수를 지우려 했을 수 있다 (csh unset 은 셸 변수만)
+		for _, v := range f[1:] {
+			if _, ok := os.LookupEnv(v); ok || s.envSet[v] {
+				s.out.WriteString("\x1b[2;36m[gosh] unset 은 셸 변수만 지웁니다. 환경변수 " + v + " 도 지우려면: unsetenv " + v + "\x1b[0m\r\n")
+				break
+			}
+		}
+	}
 	if len(send) > 4000 {
 		s.out.WriteString("\x1b[33m[gosh] 한 줄이 4000바이트를 넘어 터미널 입력 한도에서 잘릴 수 있습니다\x1b[0m\r\n")
 	}
@@ -484,6 +529,20 @@ func (s *Session) dispatch(line string) {
 
 // updateKnown 은 사용자가 alias 를 정의하면 명령 강조용 목록에 넣는다.
 func (s *Session) updateKnown(line string) {
+	// setenv 로 만든 환경변수 이름 (unset 안내용)
+	for _, seg := range strings.Split(line, ";") {
+		if g := strings.Fields(seg); len(g) >= 2 {
+			switch g[0] {
+			case "setenv":
+				if s.envSet == nil {
+					s.envSet = map[string]bool{}
+				}
+				s.envSet[g[1]] = true
+			case "unsetenv":
+				delete(s.envSet, g[1])
+			}
+		}
+	}
 	f := strings.Fields(line)
 	if len(f) >= 2 && f[0] == "alias" {
 		s.aliases[f[1]] = true
@@ -781,6 +840,9 @@ func (s *Session) renderWith(extras bool) {
 	var panel []string
 
 	switch s.ui {
+	case uiPaste:
+		plast = "\x1b[1;33m" + pastePrompt + "\x1b[0m"
+		s.ghost = ""
 	case uiConfirm:
 		plast = "\x1b[1;33m" + confirmPrompt + "\x1b[0m"
 		for _, r := range s.confirm.buf.r[:s.confirm.buf.cur] {
@@ -825,7 +887,7 @@ func (s *Session) renderWith(extras bool) {
 			cells = append(cells, cell{r, styles[cur+i]})
 		}
 		s.ghost = ""
-		if extras && s.ui == uiNormal {
+		if extras && s.ui == uiNormal && !s.noGhost {
 			if s.buf.atEnd() && !s.buf.empty() && !s.ham.Composing() {
 				if sug := s.hist.Suggest(line); sug != "" {
 					s.ghost = sug[len(line):]
@@ -932,6 +994,9 @@ func (s *Session) moveToEnd() {
 	if s.ui == uiConfirm {
 		plast = confirmPrompt
 	}
+	if s.ui == uiPaste {
+		plast = pastePrompt
+	}
 	p := pos{}
 	for _, r := range []rune(width.StripANSI(plast)) {
 		p = advance(p, width.Rune(r), s.cols)
@@ -939,6 +1004,9 @@ func (s *Session) moveToEnd() {
 	src := s.buf.r
 	if s.ui == uiConfirm {
 		src = s.confirm.buf.r
+	}
+	if s.ui == uiPaste {
+		src = nil
 	}
 	for _, r := range src {
 		p = advance(p, width.Rune(r), s.cols)

@@ -35,6 +35,8 @@ func (s *Session) statusParts() []part {
 		hint = "Vim: F1 치트시트 · F5 명령 찾기 · F3 표 정렬 · F4 펴기/합치기 · F2 경로·도움말 · ESC 자동 EN · " + s.krKeyHint() + " 한영"
 	case s.mode == mPrompt && s.ui == uiSearch:
 		hint = "기록 검색 중: ↑↓ 선택 · Enter 넣기 · ESC 취소"
+	case s.mode == mPrompt && s.ui == uiPaste:
+		hint = "붙여넣기 확인: y 차례로 실행 · e 한 줄로 넣기 · Esc 취소 (아무것도 실행 안 함)"
 	case s.mode == mPrompt && s.ui == uiConfirm:
 		hint = "위험 명령 확인: yes 와 명령을 그대로 입력 · Enter(빈 줄) 취소"
 	case s.mode == mPrompt:

@@ -21,6 +21,11 @@ echo hello-gosh
 # (echo he 까지 치고 → 누르기)
 
 # 6) Ctrl+R 누르고 hel 입력 → Enter
+#    ↑ 는 바로 앞 명령, Alt+P 는 친 앞부분으로 찾기, Esc Esc · Tab 이름 완성, 줄 끝 Ctrl+D 후보 목록
+
+# 6-1) 붙여넣기 안전장치: 아래 두 줄을 복사해 붙여넣으면 바로 실행되지 않고 묻는다 (y 실행 · e 한 줄로 · Esc 취소)
+#   echo paste-1
+#   echo paste-2
 
 # 7) bash 습관 브리지
 export TESTV=123

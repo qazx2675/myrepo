@@ -47,9 +47,7 @@ func Convert(line string) Result {
 	if r, ok := convertExport(t); ok {
 		return r
 	}
-	if r, ok := convertUnset(t); ok {
-		return r
-	}
+	// unset 은 csh 에서도 올바른 명령(셸 변수 지우기)이라 바꾸지 않는다. 환경변수는 unsetenv
 	if r, ok := convertAssign(t); ok {
 		return r
 	}
@@ -199,30 +197,6 @@ func restoreCmdSub(s string) string {
 	return strings.ReplaceAll(s, "\x03", ")")
 }
 
-func convertUnset(t string) (Result, bool) {
-	if !strings.HasPrefix(t, "unset ") {
-		return Result{}, false
-	}
-	ws, ok := splitWords(strings.TrimSpace(t[6:]))
-	if !ok || len(ws) == 0 {
-		return Result{}, false
-	}
-	var parts []string
-	for _, w := range ws {
-		if w.text == "-v" {
-			continue
-		}
-		if w.text == "-f" || !nameRe.MatchString(w.text) {
-			return Result{}, false
-		}
-		parts = append(parts, "unsetenv "+w.text, "unset "+w.text)
-	}
-	if len(parts) == 0 {
-		return Result{}, false
-	}
-	return Result{Line: strings.Join(parts, "; "), Kind: Converted, Note: "unset → unsetenv"}, true
-}
-
 func convertAssign(t string) (Result, bool) {
 	ws, ok := splitWords(protectCmdSub(t))
 	if !ok || len(ws) == 0 {
@@ -250,7 +224,8 @@ var bashPats = []pat{
 	{regexp.MustCompile(`\d>&\d`), "2>&1 리다이렉션"},
 	{regexp.MustCompile(`(^|\s)\d>`), "2> 리다이렉션"},
 	{regexp.MustCompile(`&>`), "&> 리다이렉션"},
-	{regexp.MustCompile(`\$\{[^}]*(:-|:=|:\+|:\?|#|%|/|\^|,)`), "${변수:-기본값} 확장"},
+	// ${이름 바로 뒤에 연산자}만 bash 로 본다. csh 의 ${#배열}(개수)·${%이름}(글자 수)·${이름:h} 수식어는 그대로
+	{regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(:-|:=|:\+|:\?|#|%|/|\^|,)`), "${변수:-기본값} 확장"},
 	{regexp.MustCompile(`\[\[`), "[[ 조건식"},
 	{regexp.MustCompile(`<<<`), "<<< here-string"},
 	{regexp.MustCompile(`[<>]\(`), "<( ) 프로세스 치환"},

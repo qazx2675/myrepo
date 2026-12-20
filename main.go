@@ -77,7 +77,7 @@ func goshMain(args []string) int {
 		fs.PrintDefaults()
 		fmt.Fprintf(os.Stderr, `
 멀티콜: ipinfo, unzi, hl 이름의 링크로 실행하면 그 도구로 동작합니다 (gosh ipinfo ... 도 가능).
-환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOMAXPROCS
+환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOSH_PASTE(ask|run), GOSH_GHOST(on|off), GOMAXPROCS
 `)
 	}
 	if err := fs.Parse(args); err != nil {
