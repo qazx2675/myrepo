@@ -67,10 +67,13 @@ type Session struct {
 	out       bytes.Buffer
 	debug     *os.File
 
-	vt     vtParser
-	hlf    hl.Filter
-	hlHold []byte
-	hlTime time.Time
+	vt        vtParser
+	hlf       hl.Filter
+	hlEntries []hlEntry
+	hlCwd     string
+	hlCwdAt   time.Time
+	hlHold    []byte
+	hlTime    time.Time
 
 	mode      smode
 	startBuf  bytes.Buffer
@@ -160,7 +163,8 @@ func Run(cfg Config) (int, error) {
 		s.host = s.host[:i]
 	}
 	s.imeEnvHint = detectIME()
-	s.hlf.SetWords(nil)
+	s.hlf.SetItems(nil)
+	s.hlf.Boundary = true
 	s.shellPATH = os.Getenv("PATH")
 	s.cmds = newCmdCache()
 
@@ -676,6 +680,9 @@ func (s *Session) onSeg(b []byte, k segKind) {
 		s.interrupt = time.Now()
 		s.out.WriteString("\x1b[?2004l")
 	}
+	if k == segText && len(s.hlEntries) > 0 && !s.alt {
+		s.hlCheckCwd()
+	}
 	if k == segText && s.hlf.Active() && !s.alt {
 		s.hlEmit(b)
 		return
@@ -839,6 +846,7 @@ func (s *Session) enterPrompt() {
 	if s.checkSideFiles() {
 		return
 	}
+	s.refreshHL()
 	s.ui = uiNormal
 	s.buf.reset()
 	s.navIdx = -1

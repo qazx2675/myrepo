@@ -249,3 +249,171 @@ func containsAny(list []string, vals ...string) bool {
 	}
 	return false
 }
+
+// ---------------------------------------------------------------- 확인 입력 비교
+
+// Dangerous 는 줄에서 위험하다고 본 단순 명령들을 돌려준다 (확인 입력 비교용).
+func Dangerous(line string) [][]string {
+	var out [][]string
+	if forkBomb.MatchString(line) {
+		return nil
+	}
+	for _, cmd := range splitCommands(line) {
+		if checkSimple(append([]string(nil), cmd...)) != "" {
+			out = append(out, cmd)
+		}
+	}
+	return out
+}
+
+// canon 은 단순 명령 하나를 비교용 문자열로 바꾼다.
+// 공백 수·따옴표·옵션 순서·묶은 짧은 옵션(-rf = -r -f = -fr)·key=value 순서는 무시하고,
+// 명령 이름과 옵션이 아닌 인자의 순서는 그대로 비교한다.
+func canon(a []string) string {
+	if len(a) == 0 {
+		return ""
+	}
+	opts := map[string]int{}
+	var pos []string
+	head := []string{}
+	i := 0
+	// 앞쪽 sudo/env 같은 접두어와 그 옵션, VAR=val 은 접두어로 묶는다
+	for i < len(a) && (prefixes[base(a[i])] || (strings.Contains(a[i], "=") && !strings.HasPrefix(a[i], "-") && !strings.HasPrefix(a[i], "/"))) {
+		head = append(head, a[i])
+		i++
+		for i < len(a) && strings.HasPrefix(a[i], "-") && len(head) > 0 && prefixes[base(head[len(head)-1])] {
+			head = append(head, a[i])
+			if (a[i] == "-u" || a[i] == "-g") && i+1 < len(a) {
+				i++
+				head = append(head, a[i])
+			}
+			i++
+		}
+	}
+	if i >= len(a) {
+		return strings.Join(head, " ")
+	}
+	cmd := a[i]
+	endOpts := false
+	for _, x := range a[i+1:] {
+		switch {
+		case endOpts:
+			pos = append(pos, x)
+		case x == "--":
+			endOpts = true
+		case strings.HasPrefix(x, "--"):
+			opts[x]++
+		case strings.HasPrefix(x, "-") && len(x) > 1 && !isDigits(x[1:]):
+			for _, c := range x[1:] {
+				opts["-"+string(c)]++
+			}
+		case strings.Contains(x, "=") && !strings.HasPrefix(x, ">"):
+			opts[x]++
+		default:
+			pos = append(pos, x)
+		}
+	}
+	keys := make([]string, 0, len(opts))
+	for k, n := range opts {
+		for j := 0; j < n; j++ {
+			keys = append(keys, k)
+		}
+	}
+	sortStrings(keys)
+	return strings.Join(head, " ") + "\x00" + cmd + "\x00" + strings.Join(keys, " ") + "\x00" + strings.Join(pos, "\x01")
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sortStrings(a []string) {
+	for i := 1; i < len(a); i++ {
+		for j := i; j > 0 && a[j] < a[j-1]; j-- {
+			a[j], a[j-1] = a[j-1], a[j]
+		}
+	}
+}
+
+func canonLine(line string) []string {
+	var out []string
+	for _, c := range splitCommands(line) {
+		out = append(out, canon(c))
+	}
+	return out
+}
+
+// Match 는 확인 입력(yes 뒤의 명령)이 실행하려는 줄과 같은지 본다.
+// 줄 전체와 같거나, 줄 안의 위험한 명령 하나와 같으면 true. 어떤 입력에도 패닉하지 않는다.
+func Match(line, typed string) bool {
+	typed = strings.TrimSpace(typed)
+	if typed == "" {
+		return false
+	}
+	if strings.Join(strings.Fields(line), " ") == strings.Join(strings.Fields(typed), " ") {
+		return true
+	}
+	if forkBomb.MatchString(line) {
+		return forkBomb.MatchString(typed) && strings.Join(strings.Fields(line), "") == strings.Join(strings.Fields(typed), "")
+	}
+	tl, ll := canonLine(typed), canonLine(line)
+	if len(tl) == 0 {
+		return false
+	}
+	if equalStrings(tl, ll) {
+		return true
+	}
+	if len(tl) == 1 {
+		for _, d := range Dangerous(line) {
+			if canon(d) == tl[0] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ConfirmAnswer 는 확인 입력을 해석한다.
+//
+//	ok      : "yes <명령>" 이 줄과 일치
+//	cancel  : 빈 입력·no·n
+//	그 밖에는 msg 에 다시 입력하라는 안내를 돌려준다.
+func ConfirmAnswer(line, ans string) (ok, cancel bool, msg string) {
+	a := strings.TrimSpace(ans)
+	low := strings.ToLower(a)
+	if a == "" || low == "no" || low == "n" {
+		return false, true, ""
+	}
+	f := strings.Fields(a)
+	if strings.ToLower(f[0]) != "yes" {
+		return false, false, "yes 로 시작해 명령을 그대로 입력하세요"
+	}
+	rest := strings.TrimSpace(a[len(f[0]):])
+	if rest == "" {
+		return false, false, "yes 뒤에 실행할 명령을 그대로 입력하세요"
+	}
+	if Match(line, rest) {
+		return true, false, ""
+	}
+	return false, false, "입력한 명령이 실행하려는 명령과 다릅니다"
+}

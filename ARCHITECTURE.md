@@ -8,15 +8,17 @@
 | internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |
 | internal/shell/complete.go | Tab 완성 (명령·파일·호스트), 명령 존재 캐시 |
 | internal/shell/status.go | 하단 상태바 |
-| internal/shell/builtins.go | 내장 명령(hl, help, ghist), F2 치트시트, mn cd 파일·hl 제어 파일 처리 |
+| internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리 |
+| internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
 | internal/shell/input.go | 키 입력 파서 (ESC 시퀀스, 붙여넣기) |
 | internal/shell/pty.go | PTY 열기, 창 크기, raw 모드 |
 | internal/shell/linebuf.go | 입력 줄 편집 상태 (커서, 지우기, 붙이기) |
 | internal/hangul/ | 두벌식 한글 오토마타 |
-| internal/guard/ | root 위험 명령 패턴 |
+| internal/guard/ | root 위험 명령 패턴, `yes <명령>` 확인 입력 비교(공백·옵션 순서 무시) |
 | internal/bridge/ | bash → csh 변환 / bash 위임 판단 |
-| internal/hl/ | 출력 스트림 강조 필터 (ANSI 안전) |
+| internal/hl/ | 출력 스트림 강조 필터 (ANSI 안전, 이름 경계 검사), 파일 종류 판별과 종류별 색 |
+| internal/guide/ | F2 "경로 및 도움말" 화면: help.txt 렌더링, toolhub 목록 실행, 경로 종류별 색 |
 | internal/history/ | 격리 기록 (O_APPEND, 잠금 없음), 고스트 제안, 퍼지 검색 |
 | internal/hosts/ | gossh 형식 호스트 파일, 범위 확장 |
 | internal/dhcp/ | /user/caedhcp/{3옥텟} ISC DHCP 파싱·캐시 |

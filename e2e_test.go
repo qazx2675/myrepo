@@ -49,7 +49,7 @@ func buildHome(t *testing.T) string {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	for _, f := range []string{"gosh.csh", "vimrc"} {
+	for _, f := range []string{"gosh.csh", "vimrc", "help.txt"} {
 		b, err := os.ReadFile(filepath.Join("share", "etc", f))
 		if err != nil {
 			t.Fatal(err)
@@ -240,19 +240,53 @@ func TestE2EBasic(t *testing.T) {
 
 func TestE2EHighlightAndRedirect(t *testing.T) {
 	p := startGosh(t, 24, 100)
-	p.run("hl node01", "hl: node01")
-	m := p.mark()
-	p.send("echo node01 web\r")
-	p.waitFor2(m, "node01 web", 3*time.Second)
-	p.pump(200 * time.Millisecond)
-	raw := p.out.Bytes()[m:]
-	if !bytes.Contains(raw, []byte("\x1b[1;30;103mnode01\x1b[0m web")) {
-		t.Errorf("출력 강조 없음: %q", raw)
+	d1, d2 := t.TempDir(), t.TempDir()
+	os.Mkdir(filepath.Join(d1, "auto_setup"), 0755)
+	os.Mkdir(filepath.Join(d2, "auto_setup"), 0755)
+	os.WriteFile(filepath.Join(d1, "run.sh"), []byte("echo"), 0755)
+	dirBadge := "\x1b[1;97;44m"
+	p.run("cd "+d1, "")
+	m0 := p.mark()
+	p.run("hl auto_setup run.sh", "지금 디렉토리에서")
+	if raw := p.out.Bytes()[m0:]; !bytes.Contains(raw, []byte(dirBadge+"auto_setup")) || !bytes.Contains(raw, []byte("\x1b[1;30;102mrun.sh")) {
+		t.Errorf("hl 목록 색이 종류별이 아님: %q", raw)
+	}
+	// 입력 줄 표시는 빼고, Enter 뒤 실행 출력만 본다
+	hit := func(cmd, want string) bool {
+		p.send(cmd)
+		p.pump(150 * time.Millisecond)
+		m := p.mark()
+		p.send("\r")
+		p.waitFor2(m, want, 3*time.Second)
+		p.pump(200 * time.Millisecond)
+		raw := p.out.Bytes()[m:]
+		i := bytes.Index(raw, []byte(dirBadge))
+		return i >= 0 && bytes.Contains(raw[i:], []byte("auto_setup\x1b[0m"))
+	}
+	if !hit("echo auto_setup ok1", "ok1") {
+		t.Errorf("지정한 디렉토리에서 강조 안 됨")
+	}
+	if hit("echo "+d2+"/auto_setup ok2", "ok2") {
+		t.Errorf("다른 경로의 같은 이름이 강조됨")
+	}
+	if !hit("echo "+d1+"/auto_setup ok3", "ok3") {
+		t.Errorf("절대 경로가 강조 안 됨")
+	}
+	if hit("echo auto_setup_old ok4", "ok4") {
+		t.Errorf("이름 일부가 강조됨")
+	}
+	p.run("cd "+d2, "")
+	if hit("echo auto_setup ok5", "ok5") {
+		t.Errorf("다른 디렉토리에서 이름만으로 강조됨")
+	}
+	if strings.Contains(p.since(0), "hl:") && strings.Contains(p.since(0), " hl: ") {
+		t.Errorf("상태바에 hl 이 보임")
 	}
 	f := filepath.Join(t.TempDir(), "o.txt")
-	p.run("echo node01 > "+f+"; cat "+f+" | wc -c", "7")
+	p.run("cd "+d1, "")
+	p.run("echo auto_setup > "+f+"; cat "+f+" | wc -c", "11")
 	b, _ := os.ReadFile(f)
-	if string(b) != "node01\n" {
+	if string(b) != "auto_setup\n" {
 		t.Errorf("리다이렉션 파일에 제어 문자가 들어감: %q", b)
 	}
 	// 파이프 필터: 파일이면 색 없음
@@ -275,7 +309,9 @@ func TestE2EGuard(t *testing.T) {
 	m = p.mark()
 	p.send("mkfs.goshtest /dev/null-x\r")
 	p.waitFor2(m, "[GUARD]", 3*time.Second)
-	p.run("yes", "mkfs.goshtest: Command not found")
+	p.run("yes", "yes 뒤에 실행할 명령")
+	p.run("\x15yes mkfs.goshtest /dev/other", "실행하려는 명령과 다릅니다")
+	p.run("\x15yes   mkfs.goshtest    /dev/null-x", "mkfs.goshtest: Command not found")
 	// 스크립트 안의 명령은 막지 않는다
 	sc := filepath.Join(t.TempDir(), "s.sh")
 	os.WriteFile(sc, []byte("#!/bin/sh\necho mkfs.inside-script\n"), 0755)
@@ -373,8 +409,8 @@ func TestE2EEditorFeatures(t *testing.T) {
 	// F2 도움말
 	m = p.mark()
 	p.send("\x1bOQ")
-	if !p.waitFor2(m, "gosh 단축키", 2*time.Second) {
-		t.Errorf("F2 도움말 없음")
+	if !p.waitFor2(m, "경로 및 도움말", 2*time.Second) || !p.waitFor2(m, "== 경로", 3*time.Second) {
+		t.Errorf("F2 경로 및 도움말 없음: %s", p.since(m))
 	}
 }
 
@@ -465,4 +501,36 @@ func TestE2EResize(t *testing.T) {
 	p.cmd.Process.Signal(syscall.SIGWINCH)
 	p.pump(200 * time.Millisecond)
 	p.run("stty size", "29 90")
+}
+
+// TestVimrc 는 Vim F1~F4·:T·:V·:q 동작을 vim 을 직접 돌려 시험한다.
+func TestVimrc(t *testing.T) {
+	if _, err := exec.LookPath("vim"); err != nil {
+		t.Skip("vim 없음")
+	}
+	home := buildHome(t)
+	out := filepath.Join(t.TempDir(), "vt.out")
+	script, _ := filepath.Abs(filepath.Join("test", "vimrc_test.vim"))
+	cmd := exec.Command("vim", "-Nu", "NONE", "-es", "-S", script)
+	cmd.Env = append(os.Environ(), "GOSH_HOME="+home, "VT_OUT="+out)
+	cmd.Run()
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("vim 시험 결과 없음: %v", err)
+	}
+	if strings.TrimSpace(string(b)) != "PASS" {
+		t.Fatalf("vimrc 시험 실패:\n%s", b)
+	}
+	// :q 한 번으로 도움말 창과 함께 끝나는지 (팝업·아래 창 두 방식)
+	for _, nopop := range []string{"0", "1"} {
+		q := filepath.Join(t.TempDir(), "q.vim")
+		os.WriteFile(q, []byte("source $GOSH_HOME/etc/vimrc\nlet g:gosh_no_popup = "+nopop+"\ncall GoshCheat()\ncall GoshPaths()\nquit\ncall writefile(['STILL'], $VT_OUT)\nqa!\n"), 0644)
+		os.Remove(out)
+		c := exec.Command("vim", "-Nu", "NONE", "-es", "-S", q)
+		c.Env = append(os.Environ(), "GOSH_HOME="+home, "VT_OUT="+out)
+		c.Run()
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf(":q 한 번에 끝나지 않음 (no_popup=%s)", nopop)
+		}
+	}
 }

@@ -10,6 +10,7 @@
 | bin/toolhub | `toolhub_os8` | toolhub / 56246bc (2026-12-17) | mn/mnc 디렉터리 점프 TUI |
 | bin/mn, bin/mnc | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 /tmp/gosh_cd_<uid>_<pid> 에 적고 gosh 가 cd |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / 56246bc | toolhub 추천 작업 예시 |
+| etc/dir.conf.sample | share/etc/dir.conf.sample | 이 브랜치 | mn 경로 목록 예시. `dir.conf` 로 복사하면 mn 과 F2 아래쪽에 나옴 |
 
 - mn 디렉터리 목록은 `<GOSH_HOME>/etc/dir.conf` 에 두면 읽습니다 (형식은 toolhub 의 dir.conf.sample).
 - 새 버전으로 바꾸려면 원본 브랜치의 바이너리를 `dist/gosh/bin/` 에 덮어쓰고 이 표를 고친 뒤 커밋하십시오.

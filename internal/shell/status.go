@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"gosh/internal/hl"
 	"gosh/internal/width"
 )
 
@@ -27,33 +26,23 @@ func (s *Session) statusParts() []part {
 	if s.kr && s.mode != mPrompt && s.ham.Composing() {
 		ps = append(ps, part{" 조합:" + s.ham.Preedit() + " ", "\x1b[4;1;33;48;5;236m"})
 	}
-	if s.hlf.Active() {
-		ps = append(ps, part{" hl:", statusBG})
-		for i, w := range s.hlf.Words() {
-			if i >= 6 {
-				ps = append(ps, part{fmt.Sprintf(" +%d", len(s.hlf.Words())-6), statusBG})
-				break
-			}
-			ps = append(ps, part{" ", statusBG}, part{w, hl.Color(i)})
-		}
-	}
 	ps = append(ps, part{" │ ", statusBG})
 	hint := ""
 	switch {
 	case s.statusMsg != "":
 		ps = append(ps, part{s.statusMsg, "\x1b[1;33;48;5;236m"})
 	case s.alt:
-		hint = "Vim: F1 치트시트 · ESC 자동 EN · " + s.krKeyHint() + " 한영"
+		hint = "Vim: F1 치트시트 · F2 경로·도움말 · F3 표 정렬 · F4 펴기/합치기 · ESC 자동 EN · " + s.krKeyHint() + " 한영"
 	case s.mode == mPrompt && s.ui == uiSearch:
-		hint = "검색 중: ↑↓ 선택 · Enter 넣기 · ESC 취소"
+		hint = "기록 검색 중: ↑↓ 선택 · Enter 넣기 · ESC 취소"
 	case s.mode == mPrompt && s.ui == uiConfirm:
-		hint = "위험 명령 확인: yes 입력 시 실행"
+		hint = "위험 명령 확인: yes 와 명령을 그대로 입력 · Enter(빈 줄) 취소"
 	case s.mode == mPrompt:
-		hint = "→ 제안 수락 · ^R 검색 · F2 도움 · " + s.krKeyHint() + " 한영"
+		hint = "→ 회색 제안 넣기 · Ctrl+R 기록 검색 · F2 경로·도움말 · " + s.krKeyHint() + " 한영"
 	case s.mode == mStartup:
 		hint = "gosh 시작 중…"
 	default:
-		hint = "실행 중 · ^C 중단 · " + s.krKeyHint() + " 한영"
+		hint = "실행 중 · Ctrl+C 중단 · " + s.krKeyHint() + " 한영"
 	}
 	if hint != "" {
 		ps = append(ps, part{hint, statusBG + "\x00hint"})
@@ -65,7 +54,7 @@ func (s *Session) krKeyHint() string {
 	if s.imeEnvHint != "" {
 		return "F9" // 시스템 IME 가 Ctrl+Space 를 가져갈 수 있다
 	}
-	return "^Space"
+	return "Ctrl+Space"
 }
 
 // statusLine 은 상태바 한 줄 전체(제어열 포함)를 만든다.

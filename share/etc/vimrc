@@ -121,29 +121,146 @@ xnoremap <silent> \v :<C-U>call GoshVert(line("'<"), line("'>"))<CR>
 xnoremap <silent> \h :<C-U>call GoshHoriz(line("'<"), line("'>"))<CR>
 xnoremap <silent> \t :<C-U>call GoshTable(line("'<"), line("'>"))<CR>
 
+" ---------------------------------------------------------------- F3 / F4 (선택 없이 바로)
+" dd 가 커서 줄에 바로 듣듯, 선택하지 않으면 커서가 있는 문단(빈 줄 사이 덩어리)에 바로 적용한다.
+" 입력 모드·일반 모드 어디서나 같은 키로 동작하고, 선택(Visual)했으면 선택한 줄에만 적용한다.
+function! s:Para()
+  let l = line('.')
+  if getline(l) =~# '^\s*$'
+    return [l, l]
+  endif
+  let a = l
+  while a > 1 && getline(a - 1) !~# '^\s*$'
+    let a -= 1
+  endwhile
+  let b = l
+  while b < line('$') && getline(b + 1) !~# '^\s*$'
+    let b += 1
+  endwhile
+  return [a, b]
+endfunction
+
+function! s:Range(vis)
+  if a:vis
+    return [line("'<"), line("'>")]
+  endif
+  return s:Para()
+endfunction
+
+function! s:Done(what, r)
+  if &diff | return | endif
+  redraw
+  echo '[gosh] ' . a:what . ' (' . a:r[0] . (a:r[1] > a:r[0] ? '~' . a:r[1] : '') . '줄)'
+endfunction
+
+" F3: 표 정렬 (column -t)
+function! GoshF3(vis)
+  let r = s:Range(a:vis)
+  if getline(r[0]) =~# '^\s*$' && r[0] == r[1]
+    echo '[gosh] 빈 줄입니다. 정렬할 줄 위에서 F3 을 누르세요'
+    return
+  endif
+  call GoshTable(r[0], r[1])
+  call s:Done('표 정렬', r)
+endfunction
+
+" F4: 펴기/합치기. 한 줄에 항목이 여러 개인 줄이 있으면 1줄 1항목으로 펴고,
+"     모두 한 항목씩이면 한 줄로 합친다. 다시 누르면 되돌아간다.
+function! GoshF4(vis)
+  call GoshToggle(s:Range(a:vis))
+endfunction
+
+function! GoshToggle(r)
+  let r = a:r
+  let multi = 0
+  for ln in getline(r[0], r[1])
+    if len(split(ln, '\s\+')) > 1
+      let multi = 1
+      break
+    endif
+  endfor
+  if multi
+    call GoshVert(r[0], r[1])
+    call s:Done('세로 펴기', r)
+  else
+    call GoshHoriz(r[0], r[1])
+    call s:Done('가로 합치기', r)
+  endif
+endfunction
+
+nnoremap <silent> <F3> :<C-U>call GoshF3(0)<CR>
+inoremap <silent> <F3> <C-O>:call GoshF3(0)<CR>
+xnoremap <silent> <F3> :<C-U>call GoshF3(1)<CR>
+nnoremap <silent> <F4> :<C-U>call GoshF4(0)<CR>
+inoremap <silent> <F4> <C-O>:call GoshF4(0)<CR>
+xnoremap <silent> <F4> :<C-U>call GoshF4(1)<CR>
+" :T(표 정렬) :V(펴기/합치기) — 범위를 주면 그 줄, 안 주면 커서 문단
+command! -range=0 T if <count> | call GoshTable(<line1>, <line2>) | else | call GoshF3(0) | endif
+command! -range=0 V if <count> | call GoshToggle([<line1>, <line2>]) | else | call GoshF4(0) | endif
+
 " ---------------------------------------------------------------- F1 치트시트
 let s:main_lines = [
-      \ ' gosh Vim 치트시트            (F1 또는 \? 로 닫기)',
-      \ ' 저장·종료  :w 저장  :q 종료  :wq 저장후종료  :q! 강제 종료',
-      \ ' 모드·한영  i/a/o 입력  ESC 일반 모드(자동 EN)  Ctrl+Space/F9 한영',
-      \ ' 자동 정렬  [N]\v · ggVG\v · :%Vv   세로 펴기 (1줄 1항목)',
-      \ '            [N]\h · ggVG\h · :%Vh   가로 합치기 (공백 연결)',
-      \ '            [N]\t · ggVG\t · :%Vt   표 컬럼 맞춤 (column -t)',
-      \ ' 외부 필터  :%!sort -u   :%!column -t   :%!grep 키워드',
-      \ '            :.!ipinfo -mac -w %   :.!date',
-      \ ' 열 편집    Ctrl+V 블록 선택 → I문자ESC / A문자ESC / d',
-      \ ' 일괄 편집  :g/패턴/d   :%s/구/신/gc   qa...q 매크로 · @a 실행',
+      \ ' gosh Vim 치트시트                         F1 · \? · q 로 닫기',
+      \ '',
+      \ ' 저장·종료   :w 저장    :q 종료    :wq 저장 후 종료    :q! 저장 안 하고 종료',
+      \ '             (치트시트가 열려 있어도 :q 한 번에 종료)',
+      \ ' 모드·한영   i a o 입력    ESC 일반 모드(자동 EN)    Ctrl+Space / F9 한영',
+      \ '',
+      \ ' 바로 정렬   F3   표 정렬 (열 맞춤, column -t)',
+      \ '             F4   펴기/합치기 (1줄 1항목 ↔ 한 줄)',
+      \ '             선택 없이 누르면 커서 문단(빈 줄 사이), 선택했으면 선택 줄만',
+      \ '             입력 모드에서도 같은 키 · :T :V 명령도 같음',
+      \ ' 예전 방식   \t 표   \v 세로 펴기   \h 가로 합치기   (ggVG\t 처럼 선택 후)',
+      \ '',
+      \ ' 외부 필터   :%!sort -u    :%!column -t    :%!grep 키워드',
+      \ '             :.!ipinfo -mac -w %    :.!date    :r !ls /etc/',
+      \ ' 열 편집     Ctrl+V 블록 선택 → I 글자 ESC  /  A 글자 ESC  /  d',
+      \ ' 일괄 편집   :g/패턴/d    :%s/구/신/gc    qa ... q 매크로 기록 · @a 실행',
+      \ ' 경로·도움   F2   gosh 경로 및 도움말 (mn 경로 목록)',
       \ ]
 let s:diff_lines = [
-      \ ' vimdiff 보호 모드            (F1 또는 \? 로 닫기)',
-      \ ' ]c / [c         다음 / 이전 차이점',
-      \ ' do / dp         가져오기(diffget) / 보내기(diffput)',
-      \ ' :diffupdate     비교 색상 다시 계산',
-      \ ' zo zc zR zM     같은 구간 펼치기 / 접기',
-      \ ' Ctrl+W w (h/l)  좌우 비교 창 전환',
-      \ ' :wqa / :qa!     전체 저장 종료 / 강제 종료',
-      \ ' ※ \v \h \t (:Vv :Vh :Vt) 정렬은 비교 줄 보호를 위해 차단됩니다',
+      \ ' vimdiff 보호 모드                         F1 · \? · q 로 닫기',
+      \ '',
+      \ ' ]c / [c          다음 / 이전 차이점',
+      \ ' do / dp          가져오기(diffget) / 보내기(diffput)',
+      \ ' :diffupdate      비교 색상 다시 계산',
+      \ ' zo zc zR zM      같은 구간 펼치기 / 접기',
+      \ ' Ctrl+W w         좌우 비교 창 전환',
+      \ ' :wqa / :qa!      전체 저장 후 종료 / 저장 안 하고 종료',
+      \ ' ※ F3 F4 \t \v \h 정렬은 비교 줄 보호를 위해 꺼집니다',
       \ ]
+
+" 치트시트·경로 창 색: 제목, 구역 이름, 키, 명령, 디렉토리·스크립트·텍스트·바이너리
+function! s:Colors()
+  hi def GoshHead   term=bold cterm=bold ctermfg=81 gui=bold guifg=#5fd7ff
+  hi def GoshSec    term=bold cterm=bold ctermfg=255 gui=bold
+  hi def GoshKey    term=bold cterm=bold ctermfg=221 gui=bold guifg=#ffd75f
+  hi def GoshCmd    ctermfg=117 guifg=#87d7ff
+  hi def GoshBin    term=bold cterm=bold ctermfg=51 gui=bold guifg=#00ffff
+  hi def GoshDir    term=bold cterm=bold ctermfg=75 gui=bold guifg=#5fafff
+  hi def GoshScript term=bold cterm=bold ctermfg=114 gui=bold guifg=#87d787
+  hi def GoshText   ctermfg=186 guifg=#d7d787
+  hi def GoshDim    ctermfg=244 guifg=#808080
+  hi def GoshPopup  ctermfg=252 ctermbg=235 guifg=#d0d0d0 guibg=#262626
+  hi def GoshBorder ctermfg=81 ctermbg=235 guifg=#5fd7ff guibg=#262626
+endfunction
+call s:Colors()
+augroup gosh_colors
+  autocmd!
+  autocmd ColorScheme * call s:Colors()
+augroup END
+
+function! GoshCheatSyntax()
+  syntax clear
+  syntax match GoshHead   /\%1l.*/
+  syntax match GoshSec    /^ \S\+\%( \S\+\)\?\ze\s\{2,}/
+  syntax match GoshCmd    /:[%.]\?[A-Za-z!/&]\S*\%( [-A-Za-z0-9%.!_/]\+\)\?/
+  syntax match GoshBin    /\<\%(sort\|column\|grep\|ipinfo\|date\|ls\|awk\|sed\|mn\)\>/
+  syntax match GoshKey    /\<F\d\+\>\|Ctrl+\S\+\|\<ESC\>\|\\[tvh?]\|ggVG\|\]c\|\[c\|\<d[op]\>\|\<z[ocRM]\>/
+  syntax match GoshDir    /\%(^\|\s\)\zs\/\S*\//
+  syntax match GoshScript /\S\+\.sh\>/
+  syntax match GoshDim    /(.\{-})\|※.*/
+endfunction
 
 function! s:PopFilter(id, key)
   if a:key ==# "\<F1>" || a:key ==# "\<Esc>" || a:key ==# 'q'
@@ -168,9 +285,13 @@ function! GoshCheat()
     close
     return
   endif
-  if exists('*popup_create')
+  if exists('*popup_create') && !get(g:, 'gosh_no_popup', 0)
     let s:popid = popup_create(lines, {'pos': 'center', 'border': [], 'padding': [0, 1, 0, 1],
-          \ 'zindex': 200, 'mapping': 0, 'filter': function('s:PopFilter'), 'close': 'click'})
+          \ 'zindex': 200, 'mapping': 0, 'filter': function('s:PopFilter'), 'close': 'click',
+          \ 'highlight': 'GoshPopup', 'borderhighlight': ['GoshBorder']})
+    if exists('*win_execute')
+      call win_execute(s:popid, 'call GoshCheatSyntax()')
+    endif
     return
   endif
   " Vim 8.0: 세로 스플릿(vnew) 금지, 하단 수평 창만 쓴다 (vimdiff 좌우 정렬 보호)
@@ -181,10 +302,118 @@ function! GoshCheat()
   silent file __gosh_cheat__
   call setline(1, lines)
   setlocal nomodifiable
+  call GoshCheatSyntax()
   nnoremap <buffer> <silent> q :close<CR>
+  nnoremap <buffer> <silent> <F1> :close<CR>
   wincmd p
 endfunction
+
+" ---------------------------------------------------------------- F2 경로 및 도움말
+" gosh -paths 결과(<GOSH_HOME>/etc/help.txt + toolhub 경로 목록)를 아래 창에 연다.
+" 경로는 실제로 확인해 종류별 색: 디렉토리 파랑 · 스크립트 초록 · 텍스트 노랑 · 바이너리 하늘색
+function! s:PathKind(p)
+  if isdirectory(a:p)
+    return 'GoshDir'
+  elseif !filereadable(a:p)
+    return 'GoshDim'
+  endif
+  let ext = tolower(fnamemodify(a:p, ':e'))
+  if index(['sh', 'bash', 'csh', 'tcsh', 'ksh', 'py', 'pl'], ext) >= 0
+    return 'GoshScript'
+  elseif index(['txt', 'log', 'conf', 'cfg', 'ini', 'md', 'csv', 'json', 'yaml', 'yml', 'xml', 'list'], ext) >= 0
+    return 'GoshText'
+  elseif executable(a:p)
+    return 'GoshBin'
+  endif
+  return 'GoshText'
+endfunction
+
+function! GoshPathsSyntax()
+  syntax clear
+  syntax match GoshKey  /^\S.\{-}\ze\s\{2,}/
+  syntax match GoshHead /^━━.*\|^==.*/
+  syntax match GoshDim  /|_.*/
+  let n = 0
+  let seen = {}
+  for ln in getline(1, '$')
+    let start = 0
+    while n < 300
+      let m = matchstrpos(ln, '\%(^\|[ (\[]\)\zs/[^ |,;()\[\]]*', start)
+      if m[1] < 0
+        break
+      endif
+      let start = m[2]
+      let p = m[0]
+      if p ==# '' || has_key(seen, p)
+        continue
+      endif
+      let seen[p] = 1
+      let n += 1
+      let g = s:PathKind(p)
+      if g !=# ''
+        execute 'syntax match ' . g . ' /\V' . escape(p, '/\') . '\m\ze\%($\|[^A-Za-z0-9_.-]\)/'
+      endif
+    endwhile
+  endfor
+endfunction
+
+function! GoshPaths()
+  let w = bufwinnr('__gosh_paths__')
+  if w > 0
+    execute w . 'wincmd w'
+    close
+    return
+  endif
+  let bin = $GOSH_HOME . '/bin/gosh'
+  if !executable(bin)
+    echo '[gosh] gosh 실행 파일을 찾지 못했습니다: ' . bin
+    return
+  endif
+  let lines = systemlist('env NO_COLOR=1 ' . shellescape(bin) . ' -paths')
+  if v:shell_error || empty(lines)
+    echo '[gosh] 경로 및 도움말을 읽지 못했습니다'
+    return
+  endif
+  let h = min([len(lines), max([8, &lines / 2])])
+  execute 'botright ' . h . 'new'
+  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber norelativenumber nowrap
+  setlocal nodiff noscrollbind nocursorbind winfixheight
+  silent file __gosh_paths__
+  call setline(1, lines)
+  setlocal nomodifiable
+  call GoshPathsSyntax()
+  " 아래쪽 경로 목록(mn)이 바로 보이도록 끝에 맞춘다 (위로 올리면 사용법)
+  normal! Gzb
+  nnoremap <buffer> <silent> q :close<CR>
+  nnoremap <buffer> <silent> <F2> :close<CR>
+  " 커서는 원래 창으로 돌려보낸다 (긴 목록은 Ctrl+W w 로 들어가 움직이기)
+  wincmd p
+endfunction
+
+" ---------------------------------------------------------------- 도움말 창이 남아 있어도 :q 한 번에 종료
+function! s:CloseHelpers()
+  if exists('s:popid')
+    call popup_close(s:popid)
+    unlet! s:popid
+  endif
+  let cur = winnr()
+  for name in ['__gosh_cheat__', '__gosh_paths__']
+    let w = bufwinnr(name)
+    " 도움말 창 안에서 :q 하면 그 창만 닫는다
+    if w > 0 && w != cur && bufname(winbufnr(cur)) !~# '^__gosh_'
+      execute w . 'close'
+      let cur = winnr()
+    endif
+  endfor
+endfunction
+augroup gosh_quit
+  autocmd!
+  autocmd QuitPre * call s:CloseHelpers()
+  autocmd BufEnter __gosh_cheat__,__gosh_paths__ if winnr('$') == 1 | quit | endif
+augroup END
 
 nnoremap <silent> <F1> :call GoshCheat()<CR>
 inoremap <silent> <F1> <C-O>:call GoshCheat()<CR>
 nnoremap <silent> \? :call GoshCheat()<CR>
+nnoremap <silent> <F2> :call GoshPaths()<CR>
+inoremap <silent> <F2> <C-O>:call GoshPaths()<CR>

@@ -1,0 +1,249 @@
+package shell
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"gosh/internal/hl"
+)
+
+// hlEntry 는 hl 로 지정한 대상 하나이다.
+// 경로(path)로 지정하면 그 경로가 있는 디렉토리(또는 그 위)에 있을 때와 절대 경로로 나올 때만 강조한다.
+// PATH 의 명령(cmd)은 위치와 상관없이 강조한다.
+type hlEntry struct {
+	path string
+	cmd  string
+	kind hl.Kind
+}
+
+func (e hlEntry) key() string {
+	if e.cmd != "" {
+		return "cmd:" + e.cmd
+	}
+	return e.path
+}
+
+// hlResolve 는 hl 인자를 대상으로 바꾼다.
+func (s *Session) hlResolve(name, cwd string) hlEntry {
+	n := strings.TrimSpace(name)
+	if n != "/" {
+		n = strings.TrimRight(n, "/")
+	}
+	n = s.expandTilde(n)
+	p := n
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	p = filepath.Clean(p)
+	if _, err := os.Lstat(p); err == nil || strings.ContainsRune(name, '/') {
+		return hlEntry{path: p, kind: hl.Classify(p)}
+	}
+	if s.isKnownCommand(n) {
+		return hlEntry{cmd: n, kind: hl.KCommand}
+	}
+	return hlEntry{path: p, kind: hl.KMissing}
+}
+
+// hlItems 는 현재 디렉토리 기준으로 출력에서 찾을 글자열과 색을 만든다.
+func hlItems(entries []hlEntry, cwd string) []hl.Item {
+	var items []hl.Item
+	prefix := strings.TrimRight(cwd, "/") + "/"
+	for _, e := range entries {
+		c := e.kind.Badge()
+		if e.cmd != "" {
+			items = append(items, hl.Item{Word: e.cmd, Color: c})
+			continue
+		}
+		items = append(items, hl.Item{Word: e.path, Color: c})
+		if cwd != "" && strings.HasPrefix(e.path, prefix) && len(e.path) > len(prefix) {
+			items = append(items, hl.Item{Word: e.path[len(prefix):], Color: c})
+		}
+	}
+	return items
+}
+
+// hlVisibleHere 는 지금 디렉토리에서 이름만으로 강조되는지 알려준다.
+func hlVisibleHere(e hlEntry, cwd string) bool {
+	if e.cmd != "" {
+		return true
+	}
+	return strings.HasPrefix(e.path, strings.TrimRight(cwd, "/")+"/")
+}
+
+// refreshHL 은 디렉토리 이동·종류 변화를 반영한다 (프롬프트마다 호출).
+func (s *Session) refreshHL() {
+	if len(s.hlEntries) == 0 {
+		if s.hlf.Active() {
+			s.hlf.SetItems(nil)
+		}
+		return
+	}
+	cwd := s.shellCwd()
+	for i := range s.hlEntries {
+		if s.hlEntries[i].cmd == "" {
+			s.hlEntries[i].kind = hl.Classify(s.hlEntries[i].path)
+		}
+	}
+	s.hlCwd = cwd
+	s.hlCwdAt = time.Time{} // 다음 명령의 첫 출력에서 한 번 더 본다
+	s.hlf.SetItems(hlItems(s.hlEntries, cwd))
+}
+
+// hlCheckCwd 는 실행 중 출력에서 디렉토리가 바뀌었는지 본다 ("cd 경로; ls" 같은 줄).
+// /proc/<셸>/cwd 읽기는 로컬 커널 호출이라 가볍지만, 0.01초에 한 번만 본다.
+func (s *Session) hlCheckCwd() {
+	now := time.Now()
+	if now.Sub(s.hlCwdAt) < 10*time.Millisecond {
+		return
+	}
+	s.hlCwdAt = now
+	if cwd := s.shellCwd(); cwd != s.hlCwd {
+		s.hlFlushHold()
+		s.hlCwd = cwd
+		s.hlf.SetItems(hlItems(s.hlEntries, cwd))
+	}
+}
+
+// hlApply 는 add/del/clear 요청을 반영한다. 결과 메시지를 돌려준다.
+func (s *Session) hlApply(op string, args []string, cwd string) []string {
+	var msgs []string
+	switch op {
+	case "clear":
+		s.hlEntries = nil
+	case "del":
+		for _, a := range args {
+			e := s.hlResolve(a, cwd)
+			found := false
+			for i, x := range s.hlEntries {
+				if x.key() == e.key() || (e.kind == hl.KMissing && x.cmd == a) {
+					s.hlEntries = append(s.hlEntries[:i], s.hlEntries[i+1:]...)
+					found = true
+					break
+				}
+			}
+			if !found {
+				msgs = append(msgs, "hl: 지정되지 않은 대상입니다: "+a)
+			}
+		}
+	case "add":
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") {
+				msgs = append(msgs, "hl: 모르는 옵션입니다: "+a)
+				continue
+			}
+			e := s.hlResolve(a, cwd)
+			dup := false
+			for _, x := range s.hlEntries {
+				dup = dup || x.key() == e.key()
+			}
+			if !dup {
+				s.hlEntries = append(s.hlEntries, e)
+			}
+			if e.kind == hl.KMissing {
+				msgs = append(msgs, "hl: 아직 없는 경로라 생기면 강조합니다: "+e.path)
+			}
+		}
+	}
+	s.saveHLState()
+	s.refreshHL()
+	s.needStatus = true
+	return msgs
+}
+
+func (s *Session) saveHLState() {
+	p := RuntimeFile("hlstate")
+	if len(s.hlEntries) == 0 {
+		os.Remove(p)
+		return
+	}
+	var b strings.Builder
+	for _, e := range s.hlEntries {
+		t := e.path
+		if e.cmd != "" {
+			t = e.cmd
+		}
+		b.WriteString(e.kind.Name() + "\t" + t + "\n")
+	}
+	os.WriteFile(p, []byte(b.String()), 0600)
+}
+
+// hlCommand 는 프롬프트의 hl 명령이다.
+func (s *Session) hlCommand(args []string) {
+	cwd := s.shellCwd()
+	var msgs []string
+	switch {
+	case len(args) == 0:
+	case args[0] == "-c":
+		msgs = s.hlApply("clear", nil, cwd)
+	case args[0] == "-d":
+		msgs = s.hlApply("del", args[1:], cwd)
+	case args[0] == "-h" || args[0] == "--help":
+		s.out.WriteString(hlUsage)
+		return
+	default:
+		msgs = s.hlApply("add", args, cwd)
+	}
+	for _, m := range msgs {
+		s.out.WriteString("\x1b[33m" + m + "\x1b[0m\r\n")
+	}
+	s.out.WriteString(s.hlListing(cwd))
+}
+
+const hlUsage = "사용법: hl 이름...  지정 | hl  목록 | hl -d 이름  해제 | hl -c  전체 해제\r\n" +
+	"  지정한 파일·폴더는 그 경로가 있는 디렉토리에서만 이름으로 강조하고, 절대 경로는 어디서나 강조합니다.\r\n" +
+	"  색은 종류별로 정해져 있습니다: 디렉토리 · 스크립트(.sh 등) · 텍스트(.txt 등) · 바이너리/명령\r\n"
+
+func (s *Session) hlListing(cwd string) string {
+	if len(s.hlEntries) == 0 {
+		return "\x1b[2mhl: 강조 없음\x1b[0m\r\n"
+	}
+	es := append([]hlEntry(nil), s.hlEntries...)
+	sort.SliceStable(es, func(i, j int) bool { return es[i].kind < es[j].kind })
+	var b strings.Builder
+	for _, e := range es {
+		name := e.cmd
+		where := "어디서나 (명령)"
+		if name == "" {
+			name = filepath.Base(e.path)
+			where = e.path
+		}
+		mark := " "
+		if hlVisibleHere(e, cwd) {
+			mark = "\x1b[32m●\x1b[0m"
+		}
+		b.WriteString(mark + " " + e.kind.Badge() + name + "\x1b[0m  \x1b[2m" + e.kind.Name() + " · " + where + "\x1b[0m\r\n")
+	}
+	b.WriteString("\x1b[2m● 지금 디렉토리에서 이름으로 강조됨\x1b[0m\r\n")
+	return b.String()
+}
+
+// hlSideFile 은 gosh 안에서 실행된 hl 도구가 남긴 요청을 처리한다.
+// 한 줄에 "add|del <디렉토리>\t<이름>..." 또는 "clear" 이다.
+func (s *Session) hlSideFile() {
+	b, err := os.ReadFile(RuntimeFile("hl"))
+	if err != nil {
+		return
+	}
+	os.Remove(RuntimeFile("hl"))
+	for _, ln := range strings.Split(string(b), "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if ln == "clear" {
+			s.hlApply("clear", nil, "")
+			continue
+		}
+		op, rest, _ := strings.Cut(ln, " ")
+		dir, names, ok := strings.Cut(rest, "\t")
+		if !ok || (op != "add" && op != "del") {
+			continue
+		}
+		for _, m := range s.hlApply(op, strings.Split(names, "\t"), dir) {
+			s.out.WriteString("\x1b[33m" + m + "\x1b[0m\r\n")
+		}
+	}
+}

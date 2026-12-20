@@ -12,7 +12,6 @@ import (
 	"gosh/internal/guard"
 	"gosh/internal/hangul"
 	"gosh/internal/history"
-	"gosh/internal/hl"
 	"gosh/internal/width"
 )
 
@@ -551,8 +550,16 @@ func (s *Session) startConfirm(line, why string) {
 	s.showConfirm()
 }
 
+// confirmPrompt 는 위험 명령 확인 입력 줄의 앞머리이다.
+const confirmPrompt = "  입력 (Enter=취소): "
+
 func (s *Session) showConfirm() {
 	s.out.WriteString("\x1b[1;97;41m[GUARD]\x1b[0m \x1b[1;31m위험 명령: " + s.confirm.why + "\x1b[0m\r\n")
+	s.out.WriteString("\x1b[1;33m  실행하려면 그대로 입력하세요:\x1b[0m \x1b[1myes " + strings.TrimSpace(s.confirm.line) + "\x1b[0m\r\n")
+	s.confirmRedraw()
+}
+
+func (s *Session) confirmRedraw() {
 	s.mode = mPrompt
 	s.ui = uiConfirm
 	s.drawn = false
@@ -569,11 +576,17 @@ func (s *Session) confirmKey(k key) {
 		b.backspace()
 	case kEnter:
 		ans := strings.TrimSpace(b.String())
+		ok, cancel, msg := guard.ConfirmAnswer(s.confirm.line, ans)
 		s.renderWith(false)
 		s.moveToEnd()
 		s.out.WriteString("\r\n")
+		if !ok && !cancel {
+			s.out.WriteString("\x1b[33m  [GUARD] " + msg + " (고쳐서 다시 Enter · 빈 줄 Enter 나 ESC 는 취소)\x1b[0m\r\n")
+			s.confirmRedraw()
+			return
+		}
 		s.ui = uiNormal
-		if ans == "yes" {
+		if ok {
 			s.mode = mRunning
 			s.out.WriteString("\x1b[?2004l")
 			s.dispatch(s.confirm.line)
@@ -771,7 +784,7 @@ func (s *Session) renderWith(extras bool) {
 
 	switch s.ui {
 	case uiConfirm:
-		plast = "\x1b[1;33m  실행하려면 yes 입력 (Enter=취소): \x1b[0m"
+		plast = "\x1b[1;33m" + confirmPrompt + "\x1b[0m"
 		for _, r := range s.confirm.buf.r[:s.confirm.buf.cur] {
 			cells = append(cells, cell{r, ""})
 		}
@@ -919,7 +932,7 @@ func (s *Session) moveToEnd() {
 	s.out.WriteString("\r")
 	plast := promptLastLine(s.prompt)
 	if s.ui == uiConfirm {
-		plast = "  실행하려면 yes 입력 (Enter=취소): "
+		plast = confirmPrompt
 	}
 	p := pos{}
 	for _, r := range []rune(width.StripANSI(plast)) {
@@ -1022,16 +1035,13 @@ func (s *Session) lineStyles(line string) []string {
 		}
 		i = j
 	}
-	// hl 단어 강조 (바이트 → 룬 위치)
+	// hl 강조 (바이트 → 룬 위치)
 	if s.hlf.Active() {
-		for wi, w := range s.hlf.Words() {
-			wr := []rune(w)
-			for k := 0; k+len(wr) <= len(rs); k++ {
-				if string(rs[k:k+len(wr)]) == w {
-					for m := k; m < k+len(wr); m++ {
-						st[m] = hl.Color(wi)
-					}
-				}
+		for _, rg := range s.hlf.Ranges(line) {
+			a := utf8.RuneCountInString(line[:rg.Start])
+			b := utf8.RuneCountInString(line[:rg.End])
+			for m := a; m < b && m < len(st); m++ {
+				st[m] = rg.Color
 			}
 		}
 	}

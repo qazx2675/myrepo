@@ -304,10 +304,12 @@ func humanBytes(n int64) string {
 
 func hlMain(args []string) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprint(os.Stderr, `hl — 단어를 고대비 배경색으로 강조
+		fmt.Fprint(os.Stderr, `hl — 지정한 파일·폴더·명령을 출력에서 종류별 색으로 강조
 
-gosh 프롬프트에서:  hl 이름...(추가) | hl(목록) | hl -d 이름(해제) | hl -c(전체 해제)
-파이프 필터:        명령 | hl 단어...   (출력이 파일이면 색을 넣지 않음)
+gosh 프롬프트에서:  hl 이름...(지정) | hl(목록) | hl -d 이름(해제) | hl -c(전체 해제)
+  지정한 경로는 그 경로가 있는 디렉토리에서만 이름으로 강조하고, 절대 경로는 어디서나 강조합니다.
+  색: 디렉토리 파랑 · 스크립트(.sh 등) 초록 · 텍스트(.txt 등) 노랑 · 바이너리/명령 하늘색
+파이프 필터:        명령 | hl 단어...   (글자 그대로 찾음, 출력이 파일이면 색을 넣지 않음)
 `)
 		return 0
 	}
@@ -328,20 +330,30 @@ gosh 프롬프트에서:  hl 이름...(추가) | hl(목록) | hl -d 이름(해�
 	}
 	state, _ := os.ReadFile(shell.ClientRuntimeFile("hlstate"))
 	if len(args) == 0 {
-		cur := strings.Fields(string(state))
-		if len(cur) == 0 {
+		lines := strings.Split(strings.TrimSpace(string(state)), "\n")
+		if strings.TrimSpace(string(state)) == "" {
 			fmt.Println("hl: 강조 없음")
-		} else {
-			fmt.Println("hl:", strings.Join(cur, " "))
+			return 0
+		}
+		for _, ln := range lines {
+			kind, target, _ := strings.Cut(ln, "\t")
+			fmt.Printf("  %s  (%s)\n", target, kind)
 		}
 		return 0
 	}
-	cmd := "add " + strings.Join(args, " ")
+	cwd, _ := os.Getwd()
+	var cmd string
 	switch args[0] {
 	case "-c":
 		cmd = "clear"
 	case "-d":
-		cmd = "del " + strings.Join(args[1:], " ")
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "hl: -d 뒤에 해제할 이름을 적으세요")
+			return 1
+		}
+		cmd = "del " + cwd + "\t" + strings.Join(args[1:], "\t")
+	default:
+		cmd = "add " + cwd + "\t" + strings.Join(args, "\t")
 	}
 	f, err := os.OpenFile(shell.ClientRuntimeFile("hl"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
 	if err != nil {
@@ -358,7 +370,16 @@ func hlFilter(words []string) int {
 	color := isTTY(os.Stdout) && os.Getenv("NO_COLOR") == ""
 	var f hl.Filter
 	if color {
-		f.SetWords(words)
+		// 지금 디렉토리에 있는 이름이면 종류 색, 아니면 기본 강조색
+		var items []hl.Item
+		for _, w := range words {
+			c := hl.MatchColor
+			if k := hl.Classify(w); k != hl.KMissing {
+				c = k.Badge()
+			}
+			items = append(items, hl.Item{Word: w, Color: c})
+		}
+		f.SetItems(items)
 	}
 	in := bufio.NewReaderSize(os.Stdin, 32*1024)
 	out := bufio.NewWriterSize(os.Stdout, 32*1024)

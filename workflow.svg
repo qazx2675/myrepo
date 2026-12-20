@@ -18,7 +18,7 @@
 <line x1="305.0" y1="550" x2="198.0" y2="550" stroke="#555" marker-end="url(#ar)"/>
 <text x="257.5" y="546.0" fill="#333">예</text>
 <path d="M120,570.0 L120,625 L212.0,625" fill="none" stroke="#555" marker-end="url(#ar)"/>
-<text x="126" y="597.5" fill="#333">yes</text>
+<text x="126" y="597.5" fill="#333">일치</text>
 <line x1="380" y1="645.0" x2="380" y2="675.0" stroke="#555" marker-end="url(#ar)"/>
 <line x1="380" y1="715.0" x2="380" y2="745.0" stroke="#555" marker-end="url(#ar)"/>
 <line x1="380" y1="785.0" x2="380" y2="815.0" stroke="#555" marker-end="url(#ar)"/>
@@ -47,7 +47,7 @@
 <rect x="305.0" y="530.0" width="150" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
 <text x="380" y="555" text-anchor="middle" fill="#0f172a">root 위험 명령?</text>
 <rect x="42.0" y="530.0" width="156" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
-<text x="120" y="555" text-anchor="middle" fill="#0f172a">[GUARD] yes 확인</text>
+<text x="120" y="555" text-anchor="middle" fill="#0f172a">[GUARD] yes 명령 입력</text>
 <rect x="212.0" y="605.0" width="336" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
 <text x="380" y="630" text-anchor="middle" fill="#0f172a">bash 브리지 (export→setenv · bash 위임)</text>
 <rect x="275.0" y="675.0" width="210" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>

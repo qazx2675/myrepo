@@ -27,3 +27,50 @@ func TestDanger(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirmMatch(t *testing.T) {
+	type c struct {
+		line, ans  string
+		ok, cancel bool
+	}
+	cases := []c{
+		{"rm -rf /", "yes rm -rf /", true, false},
+		{"rm -rf /", "yes   rm   -rf   /  ", true, false},
+		{"rm -rf /", "yes rm -fr /", true, false},
+		{"rm -rf /", "yes rm -r -f /", true, false},
+		{"rm -rf /", "YES rm -f -r /", true, false},
+		{"rm -rf /", "yes rm -rf /tmp", false, false},
+		{"rm -rf /", "yes", false, false},
+		{"rm -rf /", "yes rm", false, false},
+		{"rm -rf /", "", false, true},
+		{"rm -rf /", "no", false, true},
+		{"rm -rf /", "rm -rf /", false, false},
+		{"mkfs.xfs -f -L data /dev/sdb1", "yes mkfs.xfs -L data -f /dev/sdb1", true, false},
+		{"mkfs.xfs /dev/sdb1", "yes mkfs.xfs /dev/sdc1", false, false},
+		{"dd if=/dev/zero of=/dev/sda bs=1M", "yes dd of=/dev/sda bs=1M if=/dev/zero", true, false},
+		{"dd if=/dev/zero of=/dev/sda bs=1M", "yes dd if=/dev/zero of=/dev/sdb bs=1M", false, false},
+		{"sudo rm -rf /etc", "yes sudo rm -fr /etc", true, false},
+		{"sudo rm -rf /etc", "yes rm -rf /etc", false, false},
+		{"ls; rm -rf /", "yes rm -rf /", true, false},
+		{"ls; rm -rf /", "yes ls ; rm -fr /", true, false},
+		{"rm -rf '/'", "yes rm -rf /", true, false},
+		{"kill -9 -1", "yes kill -9 -1", true, false},
+		{"kill -9 -1", "yes kill -1 -9", false, false},
+		{":(){ :|:& };:", "yes :(){ :|:& };:", true, false},
+		{"shutdown -h now", "yes shutdown -h now", true, false},
+		{"shutdown -h now", "yes shutdown now -h", true, false},
+		{"echo x > /dev/sda", "yes echo x >/dev/sda", true, false},
+	}
+	for _, x := range cases {
+		ok, cancel, _ := ConfirmAnswer(x.line, x.ans)
+		if ok != x.ok || cancel != x.cancel {
+			t.Errorf("ConfirmAnswer(%q, %q) = ok %v cancel %v, want %v %v", x.line, x.ans, ok, cancel, x.ok, x.cancel)
+		}
+	}
+	// 이상한 입력에도 패닉하지 않아야 한다
+	weird := []string{"yes '", "yes \"", "yes \\", "yes ;;;", "yes |", "yes -", "yes --", "yes >", "yes `", "yes $(", "yes \t\t", "yes 한글 명령", "yes rm -", "yes ()"}
+	for _, w := range weird {
+		ConfirmAnswer("rm -rf /", w)
+		ConfirmAnswer("dd of=/dev/sda", w)
+	}
+}

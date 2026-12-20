@@ -13,15 +13,16 @@ flowchart TD
     E -- "예" --> F["라인 에디터<br/>고스트 · Ctrl+R · Tab · 한영"]
     E -- "5초 안에 없음" --> P["패스스루 모드"]
     F --> G["Enter"]
-    G --> H{"gosh 내장?<br/>hl · help · ghist"}
+    G --> H{"gosh 내장?<br/>hl · help(F2) · ghist"}
     H -- "예" --> F
     H -- "아니오" --> I{"root 위험 명령?"}
-    I -- "예" --> J["[GUARD] yes 확인"]
+    I -- "예" --> J["[GUARD] yes &lt;명령&gt; 그대로 입력"]
+    J -- "다르게 입력" --> J
     J -- "취소" --> F
-    J -- "yes" --> K
+    J -- "일치" --> K
     I -- "아니오" --> K["bash 브리지<br/>export→setenv · bash 위임"]
     K --> L["하위 셸로 전송<br/>(커널 에코 거르기)"]
     L --> M["실행 중: 키 입력 그대로 전달<br/>vim 등 Alt-Screen 패스스루"]
-    M --> N["출력: hl 강조 · 상태바 유지<br/>(리다이렉션 파일은 원본 그대로)"]
+    M --> N["출력: hl 경로 기준 강조 · 상태바 유지<br/>(리다이렉션 파일은 원본 그대로)"]
     N --> E
     F -- "exit" --> Z["터미널 복구 → 원래 csh"]

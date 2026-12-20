@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gosh/internal/guide"
 	"gosh/internal/home"
 	"gosh/internal/shell"
 )
@@ -55,6 +56,7 @@ func goshMain(args []string) int {
 	nested := fs.Bool("nested", false, "gosh 안에서 gosh 를 또 실행하는 것을 허용한다")
 	debug := fs.String("debug", "", "디버그 로그 파일")
 	ver := fs.Bool("version", false, "버전 출력")
+	paths := fs.Bool("paths", false, "F2 '경로 및 도움말' 내용을 출력하고 끝낸다 (Vim F2 도 이것을 씀)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
 
@@ -82,6 +84,10 @@ func goshMain(args []string) int {
 	}
 	if *links {
 		return makeLinks(h)
+	}
+	if *paths {
+		fmt.Print(guide.Text(h, home.HistoryPath(h), isTTY(os.Stdout) && os.Getenv("NO_COLOR") == ""))
+		return 0
 	}
 	sh := pickShell(*shellFlag)
 	if *doctor {

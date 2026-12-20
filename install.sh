@@ -34,6 +34,12 @@ for d in bin etc; do
   for f in "$SRC/$d"/* "$SRC/$d"/.[!.]*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     n=$(basename "$f")
+    # 현장에서 고쳐 쓰는 파일은 덮어쓰지 않는다 (새 내용은 .new 로 옆에 둔다)
+    if [ "$d/$n" = etc/help.txt ] && [ -f "$DEST/$d/$n" ] && ! cmp -s "$f" "$DEST/$d/$n"; then
+      cp -a "$f" "$DEST/$d/$n.new"
+      echo "유지: $DEST/$d/$n (고친 내용 보존, 새 기본본은 $n.new)"
+      continue
+    fi
     cp -a "$f" "$DEST/$d/.$n.new.$$"
     mv -f "$DEST/$d/.$n.new.$$" "$DEST/$d/$n"
   done

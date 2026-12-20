@@ -27,11 +27,14 @@ export TESTV=123
 echo $TESTV
 echo $(hostname) 2>&1
 
-# 8) hl 강조와 리다이렉션 무오염
-hl localhost
-ping -c 1 localhost
-ping -c 1 localhost > /tmp/gosh_ping.txt
-cat -v /tmp/gosh_ping.txt
+# 8) hl 경로 기준 강조와 리다이렉션 무오염
+mkdir -p /tmp/gosh_hl/a/auto_setup /tmp/gosh_hl/b/auto_setup
+cd /tmp/gosh_hl/a
+hl auto_setup
+ls                      # auto_setup 이 파란 배경 (디렉토리 색)
+ls /tmp/gosh_hl/b       # 다른 경로의 같은 이름은 강조 안 됨
+cd /tmp/gosh_hl/b; ls   # 다른 디렉토리에서도 강조 안 됨
+ls /tmp/gosh_hl/a/auto_setup > /tmp/gosh_ls.txt; cat -v /tmp/gosh_ls.txt
 hl -c
 
 # 9) 한영: Ctrl+Space(또는 F9) 누르고 gksrmf 입력 → '한글', 다시 Ctrl+Space
@@ -42,17 +45,23 @@ ipinfo -mac -w /경로/hosts.txt
 unzi -l /경로/파일.tar.gz
 unzi -C /tmp/unzi_test /경로/파일.tar.gz
 
-# 11) Vim: 아래 파일을 열고 \t (표 맞춤), F1(또는 \?) 치트시트, :q!
-printf 'a 1\nbbb 22\n' > /tmp/gosh_v.txt
+# 11) Vim: 파일을 열고 F3(표 정렬), F4(펴기/합치기, 한 번 더 누르면 되돌아감),
+#     입력 모드(i)에서도 F3·F4, F1 치트시트, F2 경로 및 도움말, 창을 연 채로 :q 한 번에 종료
+printf 'a 1 x\nbbb 22 y\n' > /tmp/gosh_v.txt
 vim /tmp/gosh_v.txt
 vimdiff /tmp/gosh_v.txt /etc/hostname
 
-# 12) root 위험 명령 가드 (실행되지 않는 가짜 명령으로 확인, no 입력 → 취소)
+# 12) root 위험 명령 가드 (실행되지 않는 가짜 명령으로 확인)
 mkfs.gosh-test /dev/null-x
+#   yes                              → "yes 뒤에 명령을 그대로" 안내
+#   yes mkfs.gosh-test /dev/other    → "다릅니다" 안내 (Ctrl+U 로 지우고 다시)
+#   yes  mkfs.gosh-test   /dev/null-x → 실행 (공백 수는 달라도 됨)
+#   빈 줄 Enter 또는 no              → 취소
 
-# 13) 기록 보기, 도움말
+# 13) 기록 보기, 경로 및 도움말 (F2 와 같음)
 ghist
 help
+#   아래쪽 경로 목록이 비어 있으면: cp /opt/gosh/etc/dir.conf.sample /opt/gosh/etc/dir.conf
 
 # 14) 나가기
 exit
