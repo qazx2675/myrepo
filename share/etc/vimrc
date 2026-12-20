@@ -165,27 +165,51 @@ function! GoshF3(vis)
 endfunction
 
 " F4: 펴기/합치기. 한 줄에 항목이 여러 개인 줄이 있으면 1줄 1항목으로 펴고,
-"     모두 한 항목씩이면 한 줄로 합친다. 다시 누르면 되돌아간다.
+"     모두 한 항목씩이면 한 줄로 합친다. 바로 다시 누르면 바꾸기 전 모양 그대로 되돌린다.
 function! GoshF4(vis)
   call GoshToggle(s:Range(a:vis))
 endfunction
 
 function! GoshToggle(r)
   let r = a:r
+  if &diff
+    call GoshVert(r[0], r[1])
+    return
+  endif
+  " 바로 전에 F4 로 바꾼 그 줄들에서 다시 누르면, 바꾸기 전 모양 그대로 되돌린다
+  " (그사이 내용을 고쳤으면 기록을 버리고 보통 규칙대로 펴기/합치기)
+  if exists('b:gosh_f4') && b:gosh_f4.tick == b:changedtick
+        \ && r[0] <= b:gosh_f4.e && r[1] >= b:gosh_f4.s
+        \ && getline(b:gosh_f4.s, b:gosh_f4.e) ==# b:gosh_f4.res
+    let st = b:gosh_f4
+    unlet b:gosh_f4
+    call s:Replace(st.s, st.e, st.orig)
+    call s:Done('원래 모양으로 되돌림', [st.s, st.s + len(st.orig) - 1])
+    return
+  endif
+  unlet! b:gosh_f4
+  let orig = getline(r[0], r[1])
   let multi = 0
-  for ln in getline(r[0], r[1])
+  for ln in orig
     if len(split(ln, '\s\+')) > 1
       let multi = 1
       break
     endif
   endfor
+  let before = line('$')
   if multi
     call GoshVert(r[0], r[1])
-    call s:Done('세로 펴기', r)
+    let what = '세로 펴기'
   else
     call GoshHoriz(r[0], r[1])
-    call s:Done('가로 합치기', r)
+    let what = '가로 합치기'
   endif
+  let e = r[1] + line('$') - before
+  if e < r[0]
+    return
+  endif
+  let b:gosh_f4 = {'s': r[0], 'e': e, 'orig': orig, 'res': getline(r[0], e), 'tick': b:changedtick}
+  call s:Done(what . ' · 다시 F4 = 원래대로', [r[0], e])
 endfunction
 
 nnoremap <silent> <F3> :<C-U>call GoshF3(0)<CR>
@@ -206,8 +230,13 @@ let s:main_lines = [
       \ '             (치트시트가 열려 있어도 :q 한 번에 종료)',
       \ ' 모드·한영   i a o 입력    ESC 일반 모드(자동 EN)    Ctrl+Space / F9 한영',
       \ '',
+      \ ' 되돌리기    u 되돌리기 (F3·F4 도 한 번에)    Ctrl+R 다시 하기    . 방금 한 일 반복',
+      \ '             :e! 저장한 상태로 다시 읽기 (저장 전 고친 내용 버림)',
+      \ ' 기본 편집   dd 줄 삭제   yy 줄 복사   p 붙여넣기   x 글자 삭제   (3dd 처럼 숫자 = 여러 줄)',
+      \ ' 이동·찾기   gg 처음  G 끝  :숫자 그 줄로    /단어 찾기 · n 다음 · N 이전',
+      \ '',
       \ ' 바로 정렬   F3   표 정렬 (열 맞춤, column -t)',
-      \ '             F4   펴기/합치기 (1줄 1항목 ↔ 한 줄)',
+      \ '             F4   펴기/합치기 (1줄 1항목 ↔ 한 줄), 바로 다시 F4 = 원래 모양',
       \ '             선택 없이 누르면 커서 문단(빈 줄 사이), 선택했으면 선택 줄만',
       \ '             입력 모드에서도 같은 키 · :T :V 명령도 같음',
       \ ' 예전 방식   \t 표   \v 세로 펴기   \h 가로 합치기   (ggVG\t 처럼 선택 후)',
@@ -257,6 +286,8 @@ function! GoshCheatSyntax()
   syntax match GoshCmd    /:[%.]\?[A-Za-z!/&]\S*\%( [-A-Za-z0-9%.!_/]\+\)\?/
   syntax match GoshBin    /\<\%(sort\|column\|grep\|ipinfo\|date\|ls\|awk\|sed\|mn\)\>/
   syntax match GoshKey    /\<F\d\+\>\|Ctrl+\S\+\|\<ESC\>\|\\[tvh?]\|ggVG\|\]c\|\[c\|\<d[op]\>\|\<z[ocRM]\>/
+  syntax match GoshKey    /\%(^ \S\+\s\+\|\s\s\|^\s\+\)\zs\%(u\|\.\|dd\|yy\|p\|x\|gg\|G\|n\|N\|3dd\|i a o\)\ze\s/
+  syntax match GoshCmd    /:e!\|:숫자\|\/단어/
   syntax match GoshDir    /\%(^\|\s\)\zs\/\S*\//
   syntax match GoshScript /\S\+\.sh\>/
   syntax match GoshDim    /(.\{-})\|※.*/
