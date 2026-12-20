@@ -70,6 +70,48 @@ let g:gosh_no_popup = 1
 enew!
 call GoshCheat()
 if bufwinnr('__gosh_cheat__') < 0 | call add(g:fail, 'F1 창이 안 열림') | endif
+" 치트시트 위치: 안에서 m → 오른쪽 옆(세로 분할), 다시 m → 아래. 고른 위치는 파일에 남는다
+let cw = bufwinnr('__gosh_cheat__')
+let ch = winheight(cw)
+execute cw . 'wincmd w'
+call GoshCheatMove()
+let cw = bufwinnr('__gosh_cheat__')
+if cw < 0
+  call add(g:fail, 'm 뒤 치트시트가 없음')
+elseif winwidth(cw) >= &columns || winheight(cw) <= ch
+  call add(g:fail, 'm 뒤 오른쪽 옆이 아님 ' . winwidth(cw) . 'x' . winheight(cw))
+endif
+if get(readfile(expand('~/.cache/gosh/vim_cheat_pos')), 0, '') !=# 'right'
+  call add(g:fail, '오른쪽 위치가 저장 안 됨')
+endif
+if bufname('%') =~# '^__gosh_' | call add(g:fail, 'm 뒤 커서가 원래 창에 없음') | endif
+call GoshCheat()
+unlet! g:gosh_cheat_pos
+call GoshCheat()
+if winwidth(bufwinnr('__gosh_cheat__')) >= &columns | call add(g:fail, '저장된 오른쪽 위치로 다시 안 열림') | endif
+" vimdiff 에서는 저장값과 상관없이 아래
+call GoshCheat()
+set diff
+call GoshCheat()
+if winwidth(bufwinnr('__gosh_cheat__')) < &columns | call add(g:fail, 'diff 인데 오른쪽에 열림') | endif
+call GoshCheat()
+set nodiff
+execute bufwinnr('__gosh_cheat__') . 'wincmd w'
+call GoshCheat()
+call GoshCheat()
+execute bufwinnr('__gosh_cheat__') . 'wincmd w'
+call GoshCheatMove()
+if get(readfile(expand('~/.cache/gosh/vim_cheat_pos')), 0, '') !=# 'bottom'
+  call add(g:fail, '아래 위치가 저장 안 됨')
+endif
+if winwidth(bufwinnr('__gosh_cheat__')) < &columns | call add(g:fail, '다시 m 뒤 아래가 아님') | endif
+" :Cheat 오른쪽 / :Cheat 아래 (편집 창에서 바로)
+Cheat 오른쪽
+if winwidth(bufwinnr('__gosh_cheat__')) >= &columns | call add(g:fail, ':Cheat 오른쪽 이 오른쪽이 아님') | endif
+if bufname('%') =~# '^__gosh_' | call add(g:fail, ':Cheat 뒤 커서가 원래 창에 없음') | endif
+Cheat 아래
+if winwidth(bufwinnr('__gosh_cheat__')) < &columns | call add(g:fail, ':Cheat 아래 가 아래가 아님') | endif
+if len(filter(range(1, winnr('$')), 'bufname(winbufnr(v:val)) ==# "__gosh_cheat__"')) != 1 | call add(g:fail, ':Cheat 뒤 치트시트 창이 하나가 아님') | endif
 call GoshPaths()
 if bufwinnr('__gosh_paths__') < 0 | call add(g:fail, 'F2 창이 안 열림') | endif
 if bufname('%') =~# '^__gosh_' | call add(g:fail, 'F2 뒤 커서가 원래 창에 없음') | endif

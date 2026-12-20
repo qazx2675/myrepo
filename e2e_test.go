@@ -566,7 +566,7 @@ func TestVimrc(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "vt.out")
 	script, _ := filepath.Abs(filepath.Join("test", "vimrc_test.vim"))
 	cmd := exec.Command("vim", "-Nu", "NONE", "-es", "-S", script)
-	cmd.Env = append(os.Environ(), "GOSH_HOME="+home, "VT_OUT="+out)
+	cmd.Env = append(os.Environ(), "GOSH_HOME="+home, "VT_OUT="+out, "HOME="+t.TempDir())
 	cmd.Run()
 	b, err := os.ReadFile(out)
 	if err != nil {
@@ -581,7 +581,7 @@ func TestVimrc(t *testing.T) {
 		os.WriteFile(q, []byte("source $GOSH_HOME/etc/vimrc\nlet g:gosh_no_popup = "+nopop+"\ncall GoshCheat()\ncall GoshPaths()\nquit\ncall writefile(['STILL'], $VT_OUT)\nqa!\n"), 0644)
 		os.Remove(out)
 		c := exec.Command("vim", "-Nu", "NONE", "-es", "-S", q)
-		c.Env = append(os.Environ(), "GOSH_HOME="+home, "VT_OUT="+out)
+		c.Env = append(os.Environ(), "GOSH_HOME="+home, "VT_OUT="+out, "HOME="+t.TempDir())
 		c.Run()
 		if _, err := os.Stat(out); err == nil {
 			t.Errorf(":q 한 번에 끝나지 않음 (no_popup=%s)", nopop)

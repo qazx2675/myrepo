@@ -224,7 +224,7 @@ command! -range=0 V if <count> | call GoshToggle([<line1>, <line2>]) | else | ca
 
 " ---------------------------------------------------------------- F1 치트시트
 let s:main_lines = [
-      \ ' gosh Vim 치트시트                         F1 · \? · q 로 닫기',
+      \ ' gosh Vim 치트시트          F1 · \? · q 닫기 · 위치 바꾸기 :Cheat 오른쪽',
       \ '',
       \ ' 저장·종료   :w 저장    :q 종료    :wq 저장 후 종료    :q! 저장 안 하고 종료',
       \ '             (치트시트가 열려 있어도 :q 한 번에 종료)',
@@ -246,6 +246,42 @@ let s:main_lines = [
       \ ' 일괄 편집   :g/패턴/d    :%s/구/신/gc    qa ... q 매크로 기록 · @a 실행',
       \ ' 경로·도움   F2   gosh 경로 및 도움말 (mn 경로 목록)',
       \ ' 명령 찾기   F5   하고 싶은 일을 한글로 (예: 줄 삭제, 바꾸기)  · :Find 단어',
+      \ ]
+" 오른쪽 옆에 열 때 쓰는 좁은 판 (폭 약 44칸)
+let s:side_lines = [
+      \ ' gosh Vim 치트시트',
+      \ ' F1 · q 닫기   :Cheat 아래 (창 안에선 m)',
+      \ '',
+      \ ' 저장·종료',
+      \ '   :w 저장        :q 종료',
+      \ '   :wq 저장 후 종료',
+      \ '   :q! 저장 안 하고 종료',
+      \ ' 모드·한영',
+      \ '   i a o 입력     ESC 일반 모드',
+      \ '   Ctrl+Space / F9 한영',
+      \ ' 되돌리기',
+      \ '   u 되돌리기     Ctrl+R 다시 하기',
+      \ '   . 방금 한 일 반복',
+      \ '   :e! 저장한 상태로 다시 읽기',
+      \ ' 기본 편집',
+      \ '   dd 줄 삭제     yy 줄 복사',
+      \ '   p 붙여넣기     x 글자 삭제',
+      \ ' 이동·찾기',
+      \ '   gg 처음  G 끝  :숫자 그 줄로',
+      \ '   /단어 찾기 · n 다음 · N 이전',
+      \ ' 바로 정렬',
+      \ '   F3 표 정렬 (열 맞춤)',
+      \ '   F4 펴기/합치기, 다시 F4 = 원래',
+      \ '   (선택하면 선택 줄만, 입력 중에도)',
+      \ ' 외부 필터',
+      \ '   :%!sort -u    :%!column -t',
+      \ '   :.!ipinfo -mac -w %',
+      \ ' 열·일괄 편집',
+      \ '   Ctrl+V 블록 → I 글자 ESC',
+      \ '   :%s/구/신/gc    :g/패턴/d',
+      \ ' 경로·찾기',
+      \ '   F2 경로 및 도움말',
+      \ '   F5 명령 찾기 · :Find 단어',
       \ ]
 let s:diff_lines = [
       \ ' vimdiff 보호 모드                         F1 · \? · q 로 닫기',
@@ -283,6 +319,7 @@ function! GoshCheatSyntax()
   syntax clear
   syntax match GoshHead   /\%1l.*/
   syntax match GoshSec    /^ \S\+\%( \S\+\)\?\ze\s\{2,}/
+  syntax match GoshSec    /^ \S\+\%( \S\+\)\?$/
   syntax match GoshCmd    /:[%.]\?[A-Za-z!/&]\S*\%( [-A-Za-z0-9%.!_/]\+\)\?/
   syntax match GoshBin    /\<\%(sort\|column\|grep\|ipinfo\|date\|ls\|awk\|sed\|mn\)\>/
   syntax match GoshKey    /\<F\d\+\>\|Ctrl+\S\+\|\<ESC\>\|\\[tvh?]\|ggVG\|\]c\|\[c\|\<d[op]\>\|\<z[ocRM]\>/
@@ -293,13 +330,84 @@ function! GoshCheatSyntax()
   syntax match GoshDim    /(.\{-})\|※.*/
 endfunction
 
+" 치트시트 위치: bottom(아래, 기본) | right(오른쪽 옆)
+"   치트시트 안에서 m 으로 바꾸면 다음에도 그 위치로 연다 (~/.cache/gosh/vim_cheat_pos)
+"   처음 값은 환경변수 GOSH_CHEAT_POS 또는 let g:gosh_cheat_pos = 'right' 로도 정할 수 있다
+let s:cheat_pos_file = expand('~/.cache/gosh/vim_cheat_pos')
+function! s:CheatPos()
+  if exists('g:gosh_cheat_pos')
+    return g:gosh_cheat_pos ==# 'right' ? 'right' : 'bottom'
+  endif
+  if filereadable(s:cheat_pos_file)
+    let v = get(readfile(s:cheat_pos_file, '', 1), 0, '')
+    if v ==# 'right' || v ==# 'bottom'
+      return v
+    endif
+  endif
+  return $GOSH_CHEAT_POS ==# 'right' ? 'right' : 'bottom'
+endfunction
+
+function! s:SaveCheatPos(pos)
+  let g:gosh_cheat_pos = a:pos
+  try
+    call mkdir(fnamemodify(s:cheat_pos_file, ':h'), 'p', 0700)
+    call writefile([a:pos], s:cheat_pos_file)
+  catch
+  endtry
+endfunction
+
 function! s:PopFilter(id, key)
   if a:key ==# "\<F1>" || a:key ==# "\<Esc>" || a:key ==# 'q'
     call popup_close(a:id)
     unlet! s:popid
     return 1
   endif
+  if a:key ==# 'm'
+    call popup_close(a:id)
+    unlet! s:popid
+    call s:SaveCheatPos(s:CheatPos() ==# 'right' ? 'bottom' : 'right')
+    call GoshCheat()
+    return 1
+  endif
   return 0
+endfunction
+
+" :Cheat 오른쪽 | :Cheat 아래 (right | bottom): 위치를 정하고 그 위치로 연다. 인자 없으면 아래와 오른쪽을 바꾼다
+function! GoshCheatAt(arg)
+  let a = tolower(a:arg)
+  if a =~# '^\%(오른\|우\|r\|옆\|v\)'
+    let pos = 'right'
+  elseif a =~# '^\%(아래\|밑\|하\|b\|d\|h\)'
+    let pos = 'bottom'
+  else
+    let pos = s:CheatPos() ==# 'right' ? 'bottom' : 'right'
+  endif
+  call s:SaveCheatPos(pos)
+  call s:CloseCheat()
+  call GoshCheat()
+endfunction
+command! -nargs=? Cheat call GoshCheatAt(<q-args>)
+
+function! s:CloseCheat()
+  if exists('s:popid')
+    call popup_close(s:popid)
+    unlet! s:popid
+  endif
+  let w = bufwinnr('__gosh_cheat__')
+  if w > 0
+    let cur = winnr()
+    execute w . 'close'
+    if cur != w
+      execute (cur > w ? cur - 1 : cur) . 'wincmd w'
+    endif
+  endif
+endfunction
+
+" 치트시트 창 안에서 m: 아래 ↔ 오른쪽
+function! GoshCheatMove()
+  call s:SaveCheatPos(s:CheatPos() ==# 'right' ? 'bottom' : 'right')
+  close
+  call GoshCheat()
 endfunction
 
 function! GoshCheat()
@@ -316,26 +424,51 @@ function! GoshCheat()
     close
     return
   endif
+  " vimdiff 에서는 좌우 비교 줄맞춤을 지키려고 늘 아래에 연다
+  let pos = &diff ? 'bottom' : s:CheatPos()
+  if pos ==# 'right'
+    let lines = s:side_lines
+  endif
+  let width = max(map(copy(lines), 'strdisplaywidth(v:val)')) + 2
   if exists('*popup_create') && !get(g:, 'gosh_no_popup', 0)
-    let s:popid = popup_create(lines, {'pos': 'center', 'border': [], 'padding': [0, 1, 0, 1],
+    let opt = {'border': [], 'padding': [0, 1, 0, 1],
           \ 'zindex': 200, 'mapping': 0, 'filter': function('s:PopFilter'), 'close': 'click',
-          \ 'highlight': 'GoshPopup', 'borderhighlight': ['GoshBorder']})
+          \ 'highlight': 'GoshPopup', 'borderhighlight': ['GoshBorder']}
+    if pos ==# 'right'
+      call extend(opt, {'pos': 'topright', 'line': 1, 'col': &columns})
+    else
+      let opt.pos = 'center'
+    endif
+    let s:popid = popup_create(lines, opt)
     if exists('*win_execute')
       call win_execute(s:popid, 'call GoshCheatSyntax()')
     endif
     return
   endif
-  " Vim 8.0: 세로 스플릿(vnew) 금지, 하단 수평 창만 쓴다 (vimdiff 좌우 정렬 보호)
-  let h = &diff ? 8 : len(lines)
-  execute 'botright ' . h . 'new'
-  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber norelativenumber nowrap
-  setlocal nodiff noscrollbind nocursorbind winfixheight
+  if pos ==# 'right'
+    " 오른쪽 옆: 좁은 판을 쓴다. 화면이 아주 좁으면 절반까지만 쓰고 넘치는 줄은 접는다
+    let wd = min([width, max([30, &columns / 2])])
+    execute 'botright vertical ' . wd . 'new'
+    setlocal winfixwidth
+    if wd < width
+      setlocal wrap linebreak
+    else
+      setlocal nowrap
+    endif
+  else
+    let h = &diff ? 8 : len(lines)
+    execute 'botright ' . h . 'new'
+    setlocal winfixheight nowrap
+  endif
+  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber norelativenumber
+  setlocal nodiff noscrollbind nocursorbind nofoldenable
   silent file __gosh_cheat__
   call setline(1, lines)
   setlocal nomodifiable
   call GoshCheatSyntax()
   nnoremap <buffer> <silent> q :close<CR>
   nnoremap <buffer> <silent> <F1> :close<CR>
+  nnoremap <buffer> <silent> m :call GoshCheatMove()<CR>
   wincmd p
 endfunction
 
@@ -407,6 +540,7 @@ let s:find_items = [
       \ [']c / [c', 'vimdiff: 다음 / 이전 차이', 'diff 차이 비교 다음'],
       \ ['do / dp', 'vimdiff: 가져오기 / 보내기', 'diff get put 비교 가져오기 보내기'],
       \ ['F1', 'Vim 치트시트', 'help cheat 도움말 단축키'],
+      \ [':Cheat 오른쪽  /  :Cheat 아래', '치트시트를 오른쪽 옆 / 아래에 열기 (고른 위치 기억, 창 안에선 m)', 'cheat 치트시트 위치 오른쪽 아래 옆 세로 가로 옮기기'],
       \ ['F2', 'gosh 경로 및 도움말 (mn 경로 목록)', 'path toolhub mn 경로 도움말 폴더'],
       \ ]
 
