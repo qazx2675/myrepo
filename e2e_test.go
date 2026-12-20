@@ -413,6 +413,36 @@ func TestE2EEditorFeatures(t *testing.T) {
 	p.send("ls -d uniqd\t")
 	p.pump(200 * time.Millisecond)
 	p.run("", "uniqdir-abc")
+	// 회색 제안이 떠 있어도 Tab 은 파일 이름 완성 (예전 명령을 넣지 않음)
+	os.WriteFile(filepath.Join(d, "other-conf.txt"), []byte("other-conf-body\n"), 0644)
+	os.WriteFile(filepath.Join(d, "first.conf"), []byte("first-body\n"), 0644)
+	p.run("cat first.conf", "first-body")
+	m = p.mark()
+	p.send("cat ")
+	p.pump(150 * time.Millisecond)
+	if !bytes.Contains(p.out.Bytes()[m:], []byte("\x1b[90mfirst.conf")) {
+		t.Errorf("cat 뒤 회색 제안이 안 보임: %q", p.out.Bytes()[m:])
+	}
+	p.send("\t") // 빈 단어에서 Tab: 예전 명령 대신 이 폴더 파일 목록
+	p.pump(250 * time.Millisecond)
+	if !strings.Contains(p.since(m), "other-conf.txt") {
+		t.Errorf("cat 뒤 Tab 에 파일 목록이 안 나옴: %s", p.since(m))
+	}
+	p.send("oth\t")
+	p.pump(200 * time.Millisecond)
+	out := p.run("", "other-conf-body")
+	if strings.Contains(out, "first-body") {
+		t.Errorf("Tab 이 회색 제안을 넣음: %s", out)
+	}
+	// End / Ctrl+E 도 제안을 넣지 않고 줄 끝으로만
+	m = p.mark()
+	p.send("cat ")
+	p.pump(100 * time.Millisecond)
+	p.send("\x05\x1b[Fother-conf.txt")
+	out = p.run("", "other-conf-body")
+	if strings.Contains(out, "first-body") {
+		t.Errorf("End/Ctrl+E 가 회색 제안을 넣음: %s", out)
+	}
 	// Ctrl+C 는 입력을 버린다
 	m = p.mark()
 	p.send("echo should-not-run\x03")

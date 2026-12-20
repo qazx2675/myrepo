@@ -244,9 +244,7 @@ func (s *Session) promptKey(k key) {
 	case kHome:
 		b.home()
 	case kEnd:
-		if b.atEnd() && s.ghost != "" {
-			b.insert(s.ghost)
-		}
+		// End 는 줄 끝으로만 간다. 회색 제안은 → 로만 넣는다 (csh 처럼 예측 가능하게)
 		b.end()
 	case kCtrlLeft:
 		b.wordLeft()
@@ -261,12 +259,9 @@ func (s *Session) promptKey(k key) {
 	case kDown:
 		s.histNav(1)
 	case kTab:
-		if b.atEnd() && s.ghost != "" {
-			b.insert(s.ghost)
-		} else {
-			s.complete()
-			return
-		}
+		// Tab 은 언제나 csh 처럼 파일·명령 이름 완성. 회색 제안(예전 명령)은 넣지 않는다
+		s.complete()
+		return
 	case kAltBackspace:
 		b.killWordAltBack()
 	case kEsc:
@@ -306,9 +301,6 @@ func (s *Session) promptKey(k key) {
 		case 'a':
 			b.home()
 		case 'e':
-			if b.atEnd() && s.ghost != "" {
-				b.insert(s.ghost)
-			}
 			b.end()
 		case 'b':
 			b.left()
