@@ -67,6 +67,9 @@ func (f *Filter) SetItems(items []Item) {
 	}
 }
 
+// Sep 는 글자 구간 사이에 탭·줄바꿈 같은 제어 문자가 지나갔음을 알린다 (다음 글자 앞은 경계).
+func (f *Filter) Sep() { f.prev = ' ' }
+
 // Items 는 현재 강조 항목을 돌려준다.
 func (f *Filter) Items() []Item { return append([]Item(nil), f.items...) }
 

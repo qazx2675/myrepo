@@ -486,6 +486,7 @@ func (s *Session) dispatch(line string) {
 		s.exitBuf.Reset()
 	}
 	s.updateKnown(send)
+	s.hlBeforeRun(send)
 	s.writePTY([]byte(send + "\n"))
 }
 
@@ -522,6 +523,7 @@ func (s *Session) redrawPrompt() {
 	s.out.Write(s.prompt)
 	s.mode = mPrompt
 	s.ui = uiNormal
+	s.needStatus = true
 	s.buf.reset()
 	s.navIdx = -1
 	s.drawn = false
@@ -562,6 +564,7 @@ func (s *Session) showConfirm() {
 func (s *Session) confirmRedraw() {
 	s.mode = mPrompt
 	s.ui = uiConfirm
+	s.needStatus = true
 	s.drawn = false
 	s.curRow, s.endRow, s.panelRows = 0, 0, 0
 	s.render()
@@ -586,6 +589,7 @@ func (s *Session) confirmKey(k key) {
 			return
 		}
 		s.ui = uiNormal
+		s.needStatus = true
 		if ok {
 			s.mode = mRunning
 			s.out.WriteString("\x1b[?2004l")
@@ -626,6 +630,7 @@ func (s *Session) confirmKey(k key) {
 
 func (s *Session) startSearch() {
 	s.ui = uiSearch
+	s.needStatus = true
 	s.search = searchState{saved: s.buf.String()}
 	s.search.query.set(s.buf.String())
 	s.updateSearch()
@@ -650,6 +655,7 @@ func (s *Session) endSearch(accept bool) {
 		s.buf.set(s.search.saved)
 	}
 	s.ui = uiNormal
+	s.needStatus = true
 	s.render()
 }
 
@@ -959,6 +965,7 @@ func (s *Session) finishLine() {
 	ui := s.ui
 	if ui == uiSearch {
 		s.ui = uiNormal
+		s.needStatus = true
 	}
 	s.renderWith(false)
 	s.moveToEnd()
@@ -1084,7 +1091,7 @@ func (s *Session) searchPanel(cols int) []string {
 	if s.ham.Composing() {
 		pre = "\x1b[4m" + s.ham.Preedit() + "\x1b[0m"
 	}
-	head := fmt.Sprintf("\x1b[1;36m검색›\x1b[0m %s%s\x1b[7m \x1b[0m  \x1b[2m%d건 · ↑↓ 선택 · Enter 넣기 · ESC 취소\x1b[0m", q, pre, len(s.search.results))
+	head := fmt.Sprintf("\x1b[1;36m기록 검색›\x1b[0m %s%s\x1b[7m \x1b[0m  \x1b[2m%d건 · ↑↓ 선택 · Enter 넣기 · ESC 취소\x1b[0m", q, pre, len(s.search.results))
 	lines := []string{head}
 	res := s.search.results
 	first := 0

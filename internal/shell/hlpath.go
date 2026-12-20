@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"gosh/internal/hl"
 )
@@ -48,7 +47,8 @@ func (s *Session) hlResolve(name, cwd string) hlEntry {
 }
 
 // hlItems 는 현재 디렉토리 기준으로 출력에서 찾을 글자열과 색을 만든다.
-func hlItems(entries []hlEntry, cwd string) []hl.Item {
+// rel 이 false 면 이름(상대 경로)은 빼고 절대 경로와 명령만 찾는다.
+func hlItems(entries []hlEntry, cwd string, rel bool) []hl.Item {
 	var items []hl.Item
 	prefix := strings.TrimRight(cwd, "/") + "/"
 	for _, e := range entries {
@@ -58,7 +58,7 @@ func hlItems(entries []hlEntry, cwd string) []hl.Item {
 			continue
 		}
 		items = append(items, hl.Item{Word: e.path, Color: c})
-		if cwd != "" && strings.HasPrefix(e.path, prefix) && len(e.path) > len(prefix) {
+		if rel && cwd != "" && strings.HasPrefix(e.path, prefix) && len(e.path) > len(prefix) {
 			items = append(items, hl.Item{Word: e.path[len(prefix):], Color: c})
 		}
 	}
@@ -88,22 +88,59 @@ func (s *Session) refreshHL() {
 		}
 	}
 	s.hlCwd = cwd
-	s.hlCwdAt = time.Time{} // 다음 명령의 첫 출력에서 한 번 더 본다
-	s.hlf.SetItems(hlItems(s.hlEntries, cwd))
+	s.hlOther = false
+	s.hlf.SetItems(hlItems(s.hlEntries, cwd, true))
 }
 
 // hlCheckCwd 는 실행 중 출력에서 디렉토리가 바뀌었는지 본다 ("cd 경로; ls" 같은 줄).
-// /proc/<셸>/cwd 읽기는 로컬 커널 호출이라 가볍지만, 0.01초에 한 번만 본다.
+// /proc/<셸>/cwd 읽기는 로컬 커널 호출(NFS 아님)이라 출력 조각마다 봐도 가볍다.
 func (s *Session) hlCheckCwd() {
-	now := time.Now()
-	if now.Sub(s.hlCwdAt) < 10*time.Millisecond {
-		return
-	}
-	s.hlCwdAt = now
 	if cwd := s.shellCwd(); cwd != s.hlCwd {
 		s.hlFlushHold()
 		s.hlCwd = cwd
-		s.hlf.SetItems(hlItems(s.hlEntries, cwd))
+		s.hlf.SetItems(hlItems(s.hlEntries, cwd, !s.hlOther))
+	}
+}
+
+// hlBeforeRun 은 실행할 줄이 다른 디렉토리를 가리키는지 본다 ("ls /tmp/other" 등).
+// 그러면 그 명령의 출력에 나오는 이름은 지금 디렉토리의 것이 아니므로 이름 강조를 멈추고
+// 절대 경로·명령만 강조한다. cd/pushd 의 인자는 셸이 실제로 옮겨 가므로 따로 추적한다.
+func (s *Session) hlBeforeRun(line string) {
+	if len(s.hlEntries) == 0 {
+		return
+	}
+	cwd := s.shellCwd()
+	other := false
+	for _, seg := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '|' || r == '&' || r == '(' || r == ')' || r == '`' }) {
+		f := strings.Fields(seg)
+		if len(f) == 0 || f[0] == "cd" || f[0] == "pushd" || f[0] == "popd" || f[0] == "chdir" {
+			continue
+		}
+		for _, a := range f[1:] {
+			a = strings.Trim(a, `"'`)
+			if a == "" || strings.HasPrefix(a, "-") || strings.ContainsAny(a, "*?[$<>=") {
+				continue
+			}
+			p := s.expandTilde(a)
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(cwd, p)
+			}
+			p = filepath.Clean(p)
+			if p == cwd {
+				continue
+			}
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				other = true
+				break
+			}
+		}
+		if other {
+			break
+		}
+	}
+	if other != s.hlOther {
+		s.hlOther = other
+		s.hlf.SetItems(hlItems(s.hlEntries, cwd, !other))
 	}
 }
 

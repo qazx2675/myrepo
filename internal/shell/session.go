@@ -71,7 +71,7 @@ type Session struct {
 	hlf       hl.Filter
 	hlEntries []hlEntry
 	hlCwd     string
-	hlCwdAt   time.Time
+	hlOther   bool // 실행 중인 명령이 다른 디렉토리를 가리킴 → 이름 강조 멈춤
 	hlHold    []byte
 	hlTime    time.Time
 
@@ -688,6 +688,10 @@ func (s *Session) onSeg(b []byte, k segKind) {
 		return
 	}
 	s.hlFlushHold()
+	if k == segCtrl && len(b) > 0 && b[0] != 0x1b {
+		// 탭·줄바꿈 뒤는 이름의 시작이 될 수 있다 (색 제어열은 경계를 바꾸지 않음)
+		s.hlf.Sep()
+	}
 	s.out.Write(b)
 }
 
@@ -848,6 +852,7 @@ func (s *Session) enterPrompt() {
 	}
 	s.refreshHL()
 	s.ui = uiNormal
+	s.needStatus = true
 	s.buf.reset()
 	s.navIdx = -1
 	s.drawn = false

@@ -272,6 +272,18 @@ func TestE2EHighlightAndRedirect(t *testing.T) {
 	if !hit("echo "+d1+"/auto_setup ok3", "ok3") {
 		t.Errorf("절대 경로가 강조 안 됨")
 	}
+	if !hit("printf 'x\\tauto_setup ok6\\n'", "ok6") {
+		t.Errorf("탭 뒤 이름이 강조 안 됨")
+	}
+	if !hit("echo first; echo auto_setup ok7", "ok7") {
+		t.Errorf("줄 첫머리 이름이 강조 안 됨")
+	}
+	if hit("ls "+d2+"; echo ok8", "ok8") {
+		t.Errorf("다른 디렉토리 목록의 같은 이름이 강조됨")
+	}
+	if !hit("ls; echo ok9", "ok9") {
+		t.Errorf("지금 디렉토리 목록에서 강조 안 됨")
+	}
 	if hit("echo auto_setup_old ok4", "ok4") {
 		t.Errorf("이름 일부가 강조됨")
 	}
