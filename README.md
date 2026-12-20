@@ -112,6 +112,17 @@ exit                         # 원래 csh 로 복귀
 
 gosh 는 실행한 csh/tcsh 를 그대로 하위 셸로 띄우므로 `~/.cshrc` 의 alias·setenv·프롬프트가 그대로 적용됩니다.
 
+**로그인 셸이 bash 인 계정(root 등)** 이면 bash 에서 바로 실행해도 됩니다. gosh 는 하위 셸로 tcsh(없으면 csh)를 띄웁니다.
+
+```bash
+/NFS/경로/gosh/bin/gosh      # bash 에서도 그대로
+exit                         # 원래 bash 로 복귀
+```
+
+시작할 때 `프롬프트를 감지하지 못해 기본(패스스루) 모드로 동작합니다` 가 나오면 `gosh -doctor` 로 확인하십시오.
+- `etc/gosh.csh: 확인 (Windows 줄바꿈(CR) 포함 …)` → v1.2.1 부터 gosh 가 알아서 고쳐 쓰지만, 받은 설치 폴더에서 `bash install.sh <설치경로>` 를 다시 실행하면 파일도 고쳐집니다.
+- `하위 셸: 확인 (csh/tcsh 가 없습니다)` → tcsh 를 설치하거나 `-shell /경로/tcsh` 로 지정하십시오. bash 는 하위 셸로 쓸 수 없습니다.
+
 ### 2-2. 입력 편집
 
 | 키 | 동작 |

@@ -6,8 +6,14 @@
 #  2) tcsh 줄 편집(edit)을 끈다 — 입력 편집은 gosh 라인 에디터가 맡는다
 #  3) PATH 끝에 <GOSH_HOME>/bin 을 붙인다 (시스템 설치본 우선, 없으면 번들 폴백)
 #  4) VIMINIT 으로 격리 vimrc 를 쓴다 (/etc/vimrc, ~/.vimrc 무수정)
-set _ge=`printf '\033'`
-set _gb=`printf '\007'`
+# 표지 문자(ESC, BEL)는 gosh 가 환경변수로 넘겨 준다. 직접 source 했을 때만 printf 로 만든다.
+if ( $?GOSH_E && $?GOSH_B ) then
+    set _ge="$GOSH_E"
+    set _gb="$GOSH_B"
+else
+    set _ge=`printf '\033'`
+    set _gb=`printf '\007'`
+endif
 if ( $?edit ) unset edit
 if ( $?prompt ) then
     set _gp="$prompt:q"
@@ -19,7 +25,11 @@ set prompt="%{${_ge}]7766;A${_gb}%}${_gp}%{${_ge}]7766;B${_gb}%}"
 unset _gp
 if ( $?GOSH_HOME ) then
     if ( "$path" !~ *"$GOSH_HOME/bin"* ) set path=( $path:q "$GOSH_HOME/bin" )
-    setenv VIMINIT "source $GOSH_HOME/etc/vimrc"
+    if ( $?GOSH_VIMRC ) then
+        setenv VIMINIT "source $GOSH_VIMRC"
+    else
+        setenv VIMINIT "source $GOSH_HOME/etc/vimrc"
+    endif
 endif
 # 지금 PATH 와 alias 이름을 gosh 에 알린다 (명령 색 표시·Tab 완성용, 화면에는 보이지 않음)
 set _ga=`alias | awk '{print $1}'`

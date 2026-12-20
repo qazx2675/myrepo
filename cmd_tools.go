@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -419,11 +420,33 @@ func doctorMain(h, sh string) int {
 	}
 	fmt.Printf("gosh %s 점검\n", Version)
 	fmt.Printf("  GOSH_HOME   : %s\n", h)
-	_, err := os.Stat(filepath.Join(h, "etc", "gosh.csh"))
-	fmt.Printf("  etc/gosh.csh: %s\n", ok(err == nil))
-	_, err = os.Stat(filepath.Join(h, "etc", "vimrc"))
-	fmt.Printf("  etc/vimrc   : %s\n", ok(err == nil))
-	fmt.Printf("  하위 셸     : %s %s\n", sh, ok(sh != ""))
+	for _, n := range []string{"gosh.csh", "vimrc"} {
+		b, err := os.ReadFile(filepath.Join(h, "etc", n))
+		st := ok(err == nil)
+		switch {
+		case err != nil:
+			st += " (없음 — 바이너리에 든 기본 설정으로 동작)"
+		case bytes.ContainsRune(b, '\r'):
+			st = ok(false) + " (Windows 줄바꿈(CR) 포함 — gosh 가 고쳐서 쓰지만, install.sh 를 다시 실행하면 파일도 고쳐집니다)"
+		}
+		fmt.Printf("  %-12s: %s\n", "etc/"+n, st)
+	}
+	shv := ""
+	if sh != "" {
+		if out, err := exec.Command(sh, "-f", "-c", "echo $version").Output(); err == nil {
+			if f := strings.Fields(string(out)); len(f) >= 2 {
+				shv = f[0] + " " + f[1]
+			}
+		}
+	}
+	if sh == "" {
+		fmt.Printf("  하위 셸     : %s (csh/tcsh 가 없습니다 — tcsh 를 설치하거나 -shell 로 지정)\n", ok(false))
+	} else {
+		fmt.Printf("  하위 셸     : %s %s %s\n", sh, shv, ok(true))
+	}
+	if ls := os.Getenv("SHELL"); ls != "" && !isCsh(ls) {
+		fmt.Printf("  로그인 셸   : %s — gosh 는 여기서 실행해도 하위 셸로 %s 를 띄웁니다\n", ls, sh)
+	}
 	hp := home.HistoryPath(h)
 	if hp == "" {
 		hp = "쓸 수 있는 곳이 없음 (기록을 남기지 않음)"

@@ -4,6 +4,7 @@
 package main
 
 import (
+	_ "embed"
 	"flag"
 	"fmt"
 	"os"
@@ -19,6 +20,14 @@ import (
 
 // Version 은 빌드 때 -ldflags "-X main.Version=..." 로 바꿀 수 있다.
 var Version = "1.0.0"
+
+// builtinInit 은 etc/gosh.csh 가 없거나 비었을 때 쓰는 기본 초기화 스크립트다.
+//
+//go:embed share/etc/gosh.csh
+var builtinInit []byte
+
+//go:embed share/etc/vimrc
+var builtinVimrc []byte
 
 func main() {
 	if os.Getenv("GOMAXPROCS") == "" {
@@ -116,6 +125,9 @@ func goshMain(args []string) int {
 		NoStatus: *noStatus,
 		Guard:    g,
 		Debug:    *debug,
+
+		InitScript: builtinInit,
+		VimRC:      builtinVimrc,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gosh:", err)
@@ -134,11 +146,15 @@ func isCsh(p string) bool {
 
 // pickShell 은 하위 셸을 고른다.
 func pickShell(flagVal string) string {
-	if flagVal != "" {
-		return flagVal
-	}
-	if v := os.Getenv("GOSH_SHELL"); v != "" {
-		return v
+	// gosh 는 csh/tcsh 위에서만 동작한다. bash 등을 지정하면 알리고 무시한다.
+	for _, c := range []struct{ name, val string }{{"-shell", flagVal}, {"GOSH_SHELL", os.Getenv("GOSH_SHELL")}} {
+		if c.val == "" {
+			continue
+		}
+		if isCsh(c.val) {
+			return c.val
+		}
+		fmt.Fprintf(os.Stderr, "gosh: %s=%s 는 csh/tcsh 가 아니라서 쓰지 않습니다 (gosh 는 csh/tcsh 위에서 동작)\n", c.name, c.val)
 	}
 	// gosh 를 실행한 부모가 csh/tcsh 이면 같은 것을 쓴다
 	if exe, err := os.Readlink("/proc/" + strconv.Itoa(os.Getppid()) + "/exe"); err == nil && isCsh(exe) {

@@ -32,6 +32,9 @@ type Config struct {
 	NoStatus bool
 	Guard    string // root(기본) | all | off
 	Debug    string // 디버그 로그 파일 (비면 끔)
+	// InitScript 는 바이너리에 든 gosh.csh 기본본. etc/gosh.csh 가 없거나 비었을 때 쓴다.
+	InitScript []byte
+	VimRC      []byte // vimrc 기본본 (같은 용도)
 }
 
 type smode int
@@ -77,6 +80,9 @@ type Session struct {
 
 	mode      smode
 	startBuf  bytes.Buffer
+	initPath  string // 하위 셸이 source 할 초기화 파일
+	cleanInit func()
+	vimrcPath string
 	startAt   time.Time
 	initCmd   string
 	capturing bool
@@ -198,6 +204,14 @@ func Run(cfg Config) (int, error) {
 	copyTermios(s.ttyFd, slFd)
 	setWinsize(slFd, s.childRows(), cols)
 
+	initPath, cleanup := prepareInit(cfg.Home, cfg.InitScript)
+	s.initPath = initPath
+	defer cleanup()
+	s.cleanInit = cleanup
+	vimPath, vimDone := prepareEtc(cfg.Home, "vimrc", cfg.VimRC)
+	s.vimrcPath = vimPath
+	defer vimDone()
+
 	s.cmd = exec.Command(cfg.Shell)
 	s.cmd.Env = s.childEnv()
 	s.cmd.Stdin, s.cmd.Stdout, s.cmd.Stderr = sl, sl, sl
@@ -260,7 +274,7 @@ func (s *Session) childEnv() []string {
 			k = e[:i]
 		}
 		switch k {
-		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "PATH", "VIMINIT", "GOMAXPROCS":
+		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", "PATH", "VIMINIT", "GOMAXPROCS":
 			continue
 		}
 		env = append(env, e)
@@ -278,8 +292,11 @@ func (s *Session) childEnv() []string {
 		"GOSH_HOME="+s.cfg.Home,
 		"GOSH_PID="+strconv.Itoa(os.Getpid()),
 		"GOSH_ACTIVE=1",
-		"GOSH_INIT="+filepath.Join(s.cfg.Home, "etc", "gosh.csh"),
-		"VIMINIT=source "+vimEscape(filepath.Join(s.cfg.Home, "etc", "vimrc")),
+		"GOSH_INIT="+s.initFile(),
+		"GOSH_E=\x1b", // gosh.csh 가 표지를 만들 때 쓴다 (printf 에 기대지 않도록)
+		"GOSH_B=\x07",
+		"VIMINIT=source "+vimEscape(s.vimrc()),
+		"GOSH_VIMRC="+vimEscape(s.vimrc()), // gosh.csh 가 VIMINIT 을 다시 정할 때 쓴다
 	)
 	return env
 }
@@ -569,14 +586,16 @@ func (s *Session) onTimer() {
 		s.afterOutput()
 	}
 	if s.mode == mStartup && now.Sub(s.startAt) >= 5*time.Second {
-		// 프롬프트 표지를 받지 못함: 그대로 보여주고 패스스루로 동작
+		// 프롬프트 표지를 받지 못함: 초기화 찌꺼기를 지우고 안내한 뒤 패스스루로 동작
 		s.dbg("startup timeout")
 		b := s.startBuf.Bytes()
 		s.startBuf = bytes.Buffer{}
 		s.mode = mRunning
+		b = cleanStartup(b, s.initCmd, startupHelp(s.cfg.Home, s.cfg.Shell))
 		var tmp vtParser
 		tmp.feed(b, s)
-		s.setStatusMsg("프롬프트를 감지하지 못해 기본(패스스루) 모드로 동작합니다", 8*time.Second)
+		s.cleanInit()
+		s.setStatusMsg("프롬프트를 감지하지 못해 기본(패스스루) 모드로 동작합니다 — gosh -doctor 로 확인", 15*time.Second)
 	}
 	if len(s.typeahead) > 0 && now.Sub(s.lastOut) >= 400*time.Millisecond {
 		// 프롬프트가 오지 않았으니 셸이 직접 읽도록 넘긴다
@@ -818,6 +837,7 @@ func (s *Session) finishStartup() {
 	b := s.startBuf.Bytes()
 	s.startBuf = bytes.Buffer{}
 	s.mode = mRunning
+	s.cleanInit()
 	b = cutInitEcho(b, s.initCmd)
 	var tmp vtParser
 	tmp.feed(b, s)

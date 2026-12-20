@@ -74,7 +74,11 @@ type pterm struct {
 
 func startGosh(t *testing.T, rows, cols int, extraEnv ...string) *pterm {
 	t.Helper()
-	home := buildHome(t)
+	return startGoshAt(t, buildHome(t), rows, cols, extraEnv...)
+}
+
+func startGoshAt(t *testing.T, home string, rows, cols int, extraEnv ...string) *pterm {
+	t.Helper()
 	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -516,6 +520,44 @@ func TestE2EResize(t *testing.T) {
 }
 
 // TestVimrc 는 Vim F1~F4·:T·:V·:q 동작을 vim 을 직접 돌려 시험한다.
+// Windows 를 거쳐 CRLF 가 된 설정 파일 + bash 로그인 셸에서도 정상 모드로 들어가야 한다 (.58 사례).
+func TestE2ECRLFConfigFromBash(t *testing.T) {
+	src := buildHome(t)
+	home := t.TempDir()
+	for _, d := range []string{"bin", "etc", "var"} {
+		os.MkdirAll(filepath.Join(home, d), 0755)
+	}
+	b, _ := os.ReadFile(filepath.Join(src, "bin", "gosh"))
+	os.WriteFile(filepath.Join(home, "bin", "gosh"), b, 0755)
+	for _, f := range []string{"gosh.csh", "vimrc", "help.txt"} {
+		b, _ := os.ReadFile(filepath.Join(src, "etc", f))
+		b = bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
+		os.WriteFile(filepath.Join(home, "etc", f), b, 0644)
+	}
+	p := startGoshAt(t, home, 24, 100, "SHELL=/bin/bash", "GOSH_SHELL=")
+	out := p.run("echo crlf-ok", "crlf-ok")
+	p.pump(300 * time.Millisecond)
+	all := strip(p.out.Bytes())
+	for _, bad := range []string{"7766", "^M", "패스스루", "GOSH_INIT"} {
+		if strings.Contains(all, bad) {
+			t.Fatalf("%q 가 보임:\n%s", bad, all)
+		}
+	}
+	// vim 도 CR 을 뺀 vimrc 를 쓴다
+	m := p.mark()
+	out = p.run(`echo "$VIMINIT"`, "source")
+	if strings.Contains(p.since(m), home+"/etc/vimrc") {
+		t.Fatalf("CRLF vimrc 를 그대로 씀: %s", out)
+	}
+	p.send("exit\r")
+	if _, ok := p.exitCode(3 * time.Second); !ok {
+		t.Fatal("exit 안 됨")
+	}
+	if m, _ := filepath.Glob(filepath.Join(os.TempDir(), "gosh-init-*")); len(m) > 0 {
+		t.Fatalf("임시 사본이 남음: %v", m)
+	}
+}
+
 func TestVimrc(t *testing.T) {
 	if _, err := exec.LookPath("vim"); err != nil {
 		t.Skip("vim 없음")

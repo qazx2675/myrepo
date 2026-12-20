@@ -13,6 +13,8 @@ bash install.sh
 # 4) csh 에서 들어가기
 source <설치경로>/.cshrc
 gosh
+#    로그인 셸이 bash 이면(root 등) 바로:  <설치경로>/bin/gosh   (하위 셸은 tcsh 로 뜸)
+#    "기본(패스스루) 모드" 안내가 나오면:  <설치경로>/bin/gosh -doctor
 
 # 5) 입력 편집 시험: 한 번 실행한 뒤 앞부분만 치고 → 키로 고스트 제안 받기
 echo hello-gosh
