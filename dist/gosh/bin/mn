@@ -8,7 +8,7 @@ SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
 HERE=$(cd "$(dirname "$SELF")" && pwd)
 BIN="$HERE/toolhub"
 MODE=tui
-case "$(basename "$0")" in mnc) MODE=list ;; esac
+case "${MN_MODE:-$(basename "$0")}" in mnc|list) MODE=list ;; esac
 if [ ! -x "$BIN" ]; then
     echo "mn: toolhub 실행 파일이 없습니다: $BIN" >&2
     exit 2

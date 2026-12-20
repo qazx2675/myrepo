@@ -546,3 +546,15 @@ func TestVimrc(t *testing.T) {
 		}
 	}
 }
+
+// TestDistInstallInSync 는 dist/gosh/install.sh 가 최상위 install.sh 와 같은지 본다 (setup.sh 를 다시 돌렸는지).
+func TestDistInstallInSync(t *testing.T) {
+	a, err1 := os.ReadFile("install.sh")
+	b, err2 := os.ReadFile(filepath.Join("dist", "gosh", "install.sh"))
+	if err1 != nil || err2 != nil {
+		t.Skip("install.sh 없음")
+	}
+	if string(a) != string(b) {
+		t.Fatal("dist/gosh/install.sh 가 install.sh 와 다릅니다. bash setup.sh 를 다시 실행하십시오")
+	}
+}

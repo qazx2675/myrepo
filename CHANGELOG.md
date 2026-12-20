@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 2026-12-20 — v1.2.0 (설치: Windows 경유·NFS 공유 경로)
+
+- install.sh: 인자 없이 실행하면 설치 경로를 묻고, 원본·경로·파일시스템을 보여 준 뒤 확인을 받고 설치 (`-y` 로 생략)
+- install.sh: Windows 에서 받아 옮긴 사본도 설치 — CRLF 줄바꿈을 LF 로, 빠진 실행 권한을 되살리고, 글자 파일로 바뀐 링크(hl ipinfo unzi mnc)를 새로 만듦. 링크를 못 만드는 파일시스템이면 작은 실행 스크립트로 대신
+- install.sh: 설치 전 `SHA256SUMS` 와 ELF 머리로 바이너리 변형 확인, 설치 뒤 gosh 실행 확인
+- install.sh (NFS): root squash 로 쓸 수 없을 때 안내, 업그레이드 때 실행 파일을 지우지 않고 `.이름.old.날짜` 로 옮겨 다른 서버에서 실행 중인 gosh 보호(7일 뒤 정리), 다른 계정이 읽을 수 있게 권한 정리, `/opt/gosh` 기본값 대신 경로를 물음
+- 명령 기록: 설치 폴더가 NFS 등 네트워크 파일시스템이면 서버마다 `var/history.<서버이름>` 로 나눔. `gosh -doctor` 가 실제 기록 파일과 NFS 여부를 표시
+- 한 파일 설치본 `dist/gosh-linux-amd64.tar.gz` (권한·링크·LF 보존) 와 `dist/gosh/SHA256SUMS` 를 setup.sh 가 만듦
+- `.gitattributes`: Windows 체크아웃에서도 글자 파일은 LF, 바이너리는 변환하지 않음. 링크는 저장소에서 빼고 설치 때 만듦
+- 번들 gossh·goscp·toolhub 를 원본 소스에서 새로 빌드 (BUNDLE.md)
+
 ## 2026-12-20 — v1.1.3
 
 - Vim F5 · `:Find 단어` 명령 찾기: 하고 싶은 일을 한글(또는 영어)로 치면 맞는 vim 명령 70여 개 중에서 골라 보여 줌 (예: 줄 삭제, 바꾸기, 줄번호, 한글 깨짐)

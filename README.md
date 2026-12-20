@@ -41,42 +41,56 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 ### 1-1. 내려받기
 
 ```bash
-# 인터넷이 되는 PC 에서
+# 인터넷이 되는 PC 에서 (Windows 도 됨)
 git clone -b gosh https://github.com/qazx2675/myrepo.git gosh
 # 또는 GitHub 웹에서 gosh 브랜치 → Code → Download ZIP
 ```
 
-폴더째(또는 zip 으로) 폐쇄망 서버에 옮깁니다.
+서버가 GitHub 에 접속하지 못하면 둘 중 하나를 서버로 옮깁니다.
+
+- **한 파일 설치본 (권장)**: `dist/gosh-linux-amd64.tar.gz` 하나만 옮기면 됩니다. 실행 권한·링크·줄바꿈이 그대로 들어 있어 Windows 를 거쳐도 망가지지 않습니다.
+- **폴더째**: Windows 에서 받은 폴더를 그대로 옮겨도 됩니다. 링크가 글자 파일로 바뀌거나 실행 권한·줄바꿈(CRLF)이 바뀌어 있어도 `install.sh` 가 설치하면서 바로잡습니다.
 
 ### 1-2. 빌드 (선택 — 미리 빌드된 dist/gosh 를 그대로 써도 됨)
 
-필요: Go 1.20 이상 (`go version`). 빌드는 `vendor/` 만 쓰고 인터넷 접속을 시도하지 않습니다.
+`dist/gosh/` 와 `dist/gosh-linux-amd64.tar.gz` 에는 gosh 와 번들 도구(gossh·goscp·toolhub)가 모두 빌드되어 들어 있습니다.
+gosh 를 직접 다시 빌드하려면 Go 1.20 이상이 필요합니다 (`vendor/` 만 쓰고 인터넷 접속을 시도하지 않음).
 
 ```bash
 cd gosh
-./setup.sh            # → dist/gosh/bin/gosh 생성 (CGO_ENABLED=0, linux/amd64 정적 바이너리)
+bash setup.sh         # → dist/gosh/bin/gosh, dist/gosh/SHA256SUMS, dist/gosh-linux-amd64.tar.gz
 ```
 
 ### 1-3. 설치
 
 ```bash
-# 우리 소유 서버: /opt/gosh 에 설치
-sudo ./install.sh
-sudo ./install.sh --link       # 선택: /usr/local/bin/gosh 링크도 만들기
+# 한 파일 설치본을 옮긴 경우
+tar xzf gosh-linux-amd64.tar.gz
+bash gosh/install.sh          # 설치할 경로를 물어봄 → NFS 공유 경로를 입력
 
-# 타 부서·공용 서버(NFS 계정): 본인 폴더에 설치 (root 불필요)
-./install.sh /NFS/경로/gosh
+# 저장소 폴더를 옮긴 경우 (폴더 최상위에서)
+bash install.sh               # 설치할 경로를 물어봄
+bash install.sh /NFS/경로/gosh   # 경로를 바로 적어도 됨 (-y 를 붙이면 확인도 묻지 않음)
 ```
 
-`install.sh` 는 `dist/gosh` 를 대상 폴더로 복사하고 `.cshrc` 의 폴백 경로만 실제 경로로 바꿉니다.
-`/bin/csh`, `/etc/csh.*`, `~/.cshrc`, `/etc/vimrc`, `~/.vimrc`, `/etc/profile.d/*` 는 건드리지 않고 `chsh` 도 쓰지 않습니다.
-다시 실행하면 업그레이드되며, 기록 파일(`var/history`)은 그대로 둡니다.
+- 설치 경로를 물어보고, 설치 원본·경로·파일시스템 종류를 보여 준 뒤 확인을 받고 설치합니다. 없는 폴더는 새로 만듭니다.
+- 설치 전에 바이너리가 전송 중 바뀌지 않았는지 `SHA256SUMS` 로 확인합니다. 다르면 설치하지 않습니다.
+- `bash install.sh` 처럼 bash 로 실행하면 실행 권한이 빠져 있어도 됩니다. install.sh 자체가 CRLF 로 바뀌어 실행되지 않으면 `sed -i 's/\r$//' install.sh` 후 다시 실행하십시오.
+
+**NFS 공유 경로에 설치할 때**
+
+- **root squash**: NFS 는 보통 root 를 nobody 로 바꾸므로 `sudo` 로는 쓸 수 없는 경우가 많습니다. 그 폴더 주인 계정으로 sudo 없이 실행하십시오 (쓸 수 없으면 install.sh 가 이렇게 안내합니다).
+- **여러 서버가 같은 경로를 쓸 때**: 업그레이드할 때 실행 파일을 지우지 않고 `.gosh.old.날짜` 로 옆에 옮긴 뒤 새 파일을 넣습니다. 다른 서버에서 gosh 를 쓰는 중이어도 멈추지 않고, 7일 지난 예전 파일은 다음 설치 때 지웁니다.
+- **명령 기록**: 설치 폴더가 NFS 위면 서버마다 `var/history.<서버이름>` 에 따로 적습니다 (여러 서버가 한 파일에 동시에 쓰면 줄이 섞일 수 있음). 다른 계정은 설치 폴더에 쓸 수 없으므로 자기 `~/.gosh/history` 를 씁니다.
+- **잠금**: gosh 는 파일 잠금(flock)을 쓰지 않습니다. 세션마다 쓰는 임시 파일은 서버 로컬 `/tmp` 에만 둡니다.
+- 다른 계정도 쓸 수 있도록 bin·etc 는 읽기·실행 권한(755/644), 기록 폴더 var 는 주인만(700) 으로 맞춥니다.
+- 다시 설치하면 업그레이드입니다. 고친 `etc/help.txt`·`etc/dir.conf` 와 명령 기록은 그대로 두고, 새 기본본은 `.new` 로 옆에 둡니다.
 
 ### 1-4. 점검
 
 ```bash
-/opt/gosh/bin/gosh -doctor      # 설정 파일·번들 도구·입력기 환경 점검
-bash test/resource_check.sh /opt/gosh/bin/gosh   # PLAN.md 5장 리소스 기준 점검 (선택)
+<설치경로>/bin/gosh -doctor      # 설정 파일·번들 도구·기록 파일·입력기 환경 점검
+bash test/resource_check.sh <설치경로>/bin/gosh   # PLAN.md 5장 리소스 기준 점검 (선택)
 ```
 
 ---
@@ -86,11 +100,11 @@ bash test/resource_check.sh /opt/gosh/bin/gosh   # PLAN.md 5장 리소스 기준
 ### 2-1. 들어가기 / 나가기
 
 ```csh
-# 우리 서버 (/opt/gosh 또는 --link 설치)
-gosh                         # 또는 /opt/gosh/bin/gosh
-
-# 공용 서버 NFS 계정 — 본인 터미널 세션에만 별칭 등록 (공용 ~/.cshrc 무수정)
+# 설치 경로(예: NFS 공유 경로)의 .cshrc 를 source — 본인 터미널 세션에만 별칭 등록 (공용 ~/.cshrc 무수정)
 source /NFS/경로/gosh/.cshrc
+gosh
+
+# /usr/local/bin 링크를 만든 서버라면 바로
 gosh
 
 exit                         # 원래 csh 로 복귀
@@ -314,9 +328,9 @@ IP 를 넣으면 역방향 조회합니다.
 우리 소유 서버라면 어디서든 `gosh` 만 치도록 링크를 만들 수 있습니다.
 
 ```bash
-sudo ./install.sh --link        # /usr/local/bin/gosh -> /opt/gosh/bin/gosh
-# 또는 직접
-sudo ln -s /opt/gosh/bin/gosh /usr/local/bin/gosh
+sudo bash install.sh --link /설치/경로/gosh   # 설치 + /usr/local/bin/gosh 링크
+# 또는 이미 설치했으면 직접
+sudo ln -s /설치/경로/gosh/bin/gosh /usr/local/bin/gosh
 ```
 
 공용 서버에서는 링크를 만들지 말고 `source /NFS/경로/gosh/.cshrc` 로 본인 세션에서만 쓰십시오.

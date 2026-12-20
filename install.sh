@@ -1,53 +1,209 @@
 #!/usr/bin/env bash
-# install.sh — dist/gosh 를 <GOSH_HOME> 으로 복사한다. 시스템 설정 파일은 건드리지 않는다.
+# install.sh — gosh 를 원하는 폴더(<GOSH_HOME>)에 설치한다. 시스템 설정 파일은 건드리지 않는다.
 #
-#   sudo ./install.sh                 /opt/gosh 에 설치 (우리 소유 서버)
-#   ./install.sh /NFS/경로/gosh        원하는 폴더에 설치 (공용 서버 NFS 계정, root 불필요)
-#   sudo ./install.sh --link          /opt/gosh 설치 + /usr/local/bin/gosh 링크 (선택)
+#   bash install.sh                  설치할 경로를 물어본 뒤 설치 (NFS 공유 경로 권장)
+#   bash install.sh /NFS/경로/gosh    그 경로에 설치 (경로는 묻지 않음)
+#   bash install.sh -y /NFS/경로/gosh 확인 질문도 없이 설치 (스크립트용)
+#   bash install.sh --link 경로       설치 + /usr/local/bin/gosh 링크 (sudo 필요, 선택)
 #
-# 다시 실행하면 업그레이드: var/history(기록)는 그대로 둔다.
-set -euo pipefail
-cd "$(dirname "$0")"
+# Windows 에서 내려받아 옮긴 사본도 그대로 설치된다:
+#   줄바꿈(CRLF)·실행 권한·심볼릭 링크가 망가져 있어도 설치하면서 바로잡는다.
+#   (install.sh 자체가 CRLF 로 바뀌어 실행되지 않으면:  sed -i 's/\r$//' install.sh )
+# NFS 에 설치할 때:
+#   - root squash 때문에 sudo 로는 못 쓸 수 있다. 그 폴더 주인 계정으로 sudo 없이 실행한다.
+#   - 다른 서버에서 gosh 를 쓰는 중에도 업그레이드할 수 있다 (실행 중인 파일은 지우지 않고 옆으로 옮김).
+#   - 명령 기록은 서버마다 따로 남긴다 (여러 서버가 한 파일에 동시에 쓰지 않음).
+# 다시 실행하면 업그레이드: 명령 기록과 고친 etc/help.txt, etc/dir.conf 는 그대로 둔다.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
 
-DEST=/opt/gosh
+DEST=""
 LINK=0
+YES=0
 for a in "$@"; do
   case "$a" in
     --link) LINK=1 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -y|--yes) YES=1 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -*) echo "모르는 옵션: $a (도움말: bash install.sh -h)" >&2; exit 2 ;;
     *) DEST="$a" ;;
   esac
 done
 
-SRC=dist/gosh
-if [ ! -x "$SRC/bin/gosh" ]; then
-  echo "오류: $SRC/bin/gosh 가 없습니다. 먼저 ./setup.sh 로 빌드하십시오." >&2
+# 설치 원본: 저장소에서 실행하면 dist/gosh, 설치본 묶음(tar.gz)을 풀어 실행하면 이 폴더
+if [ -f "$here/dist/gosh/bin/gosh" ]; then
+  SRC="$here/dist/gosh"
+elif [ -f "$here/bin/gosh" ]; then
+  SRC="$here"
+else
+  echo "오류: gosh 실행 파일을 찾지 못했습니다 ($here/dist/gosh/bin/gosh). 저장소 최상위나 묶음을 푼 폴더에서 실행하십시오." >&2
   exit 2
 fi
 
-mkdir -p "$DEST"
+ask() { # ask "질문" → 답 (터미널에서 읽음)
+  ans=""
+  if [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; then
+    printf '%s' "$1" > /dev/tty
+    IFS= read -r ans < /dev/tty || ans=""
+  fi
+  printf '%s' "$ans" | tr -d '\r'
+}
+has_tty() { [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; }
+
+if [ -z "$DEST" ]; then
+  if ! has_tty; then
+    echo "오류: 설치 경로를 적어 주십시오.  예) bash install.sh /NFS/경로/gosh" >&2
+    exit 2
+  fi
+  echo "gosh 설치"
+  echo "  설치할 폴더를 입력하세요. 여러 서버에서 같이 쓰려면 NFS 공유 경로를 적으세요."
+  echo "  (없는 폴더면 새로 만듭니다. 예: /NFS/tools/gosh)"
+  DEST=$(ask "설치 경로: ")
+  [ -n "$DEST" ] || { echo "취소했습니다 (경로를 입력하지 않음)." >&2; exit 1; }
+fi
+case "$DEST" in
+  "~"|"~/"*) DEST="$HOME${DEST#\~}" ;;
+esac
+case "$DEST" in
+  /*) ;;
+  *) DEST="$(pwd)/$DEST" ;;
+esac
+while [ "${DEST%/}" != "$DEST" ]; do DEST=${DEST%/}; done
+[ -n "$DEST" ] || { echo "오류: / 에는 설치할 수 없습니다." >&2; exit 2; }
+
+# 쓰기 확인 (NFS root squash 안내)
+mkdir -p "$DEST" 2>/dev/null || true
+probe="$DEST/.gosh_write_test.$$"
+if ! ( : > "$probe" ) 2>/dev/null; then
+  echo "오류: $DEST 에 쓸 수 없습니다." >&2
+  if [ "$(id -u)" = 0 ]; then
+    echo "  NFS 경로라면 root squash 때문에 root(sudo)는 쓸 수 없는 경우가 많습니다." >&2
+    echo "  그 폴더 주인 계정으로 sudo 없이 다시 실행하십시오:  bash install.sh $DEST" >&2
+  else
+    echo "  폴더 권한을 확인하거나, 쓸 수 있는 경로를 적으십시오." >&2
+  fi
+  exit 1
+fi
+rm -f "$probe"
 DEST=$(cd "$DEST" && pwd)
-mkdir -p "$DEST/bin" "$DEST/etc" "$DEST/var"
-# 바이너리·설정 복사 (심볼릭 링크는 링크로).
-# 누군가 gosh 를 쓰는 중이어도 업그레이드되도록 임시 이름으로 복사한 뒤 rename 한다 (Text file busy 방지)
-for d in bin etc; do
-  for f in "$SRC/$d"/* "$SRC/$d"/.[!.]*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    n=$(basename "$f")
-    # 현장에서 고쳐 쓰는 파일은 덮어쓰지 않는다 (새 내용은 .new 로 옆에 둔다)
-    if [ "$d/$n" = etc/help.txt ] && [ -f "$DEST/$d/$n" ] && ! cmp -s "$f" "$DEST/$d/$n"; then
-      cp -a "$f" "$DEST/$d/$n.new"
-      echo "유지: $DEST/$d/$n (고친 내용 보존, 새 기본본은 $n.new)"
-      continue
+if [ "$(cd "$SRC" && pwd)" = "$DEST" ]; then
+  echo "오류: 설치 원본과 같은 폴더에는 설치할 수 없습니다: $DEST" >&2
+  exit 2
+fi
+fstype=$(stat -f -c %T "$DEST" 2>/dev/null || echo "?")
+ver=$(tr -d '\r\n' < "$SRC/VERSION" 2>/dev/null || echo "?")
+
+echo
+echo "  설치 원본 : $SRC (gosh $ver)"
+echo "  설치 경로 : $DEST  (파일시스템: $fstype)"
+[ -f "$DEST/bin/gosh" ] && echo "  이미 설치되어 있어 업그레이드합니다 (명령 기록·고친 설정은 유지)."
+if [ "$YES" = 0 ] && has_tty; then
+  a=$(ask "설치할까요? [Y/n] ")
+  case "$a" in ""|y|Y|yes|YES|예|네) ;; *) echo "취소했습니다."; exit 1 ;; esac
+fi
+
+# ---------------------------------------------------------------- 원본 점검 (Windows 경유로 망가졌는지)
+BINS="gosh gossh goscp toolhub"
+bad=0
+if [ -f "$SRC/SHA256SUMS" ] && command -v sha256sum >/dev/null 2>&1; then
+  while read -r sum name; do
+    name=$(printf '%s' "${name#\*}" | tr -d '\r')
+    [ -n "$name" ] && [ -f "$SRC/$name" ] || continue
+    got=$(sha256sum "$SRC/$name" | cut -d' ' -f1)
+    if [ "$got" != "$sum" ]; then
+      echo "오류: $name 의 내용이 빌드 때와 다릅니다 (전송 중 변형). 다시 받아 주십시오." >&2
+      bad=1
     fi
-    cp -a "$f" "$DEST/$d/.$n.new.$$"
-    mv -f "$DEST/$d/.$n.new.$$" "$DEST/$d/$n"
-  done
+  done < "$SRC/SHA256SUMS"
+fi
+for b in $BINS; do
+  f="$SRC/bin/$b"
+  [ -f "$f" ] || continue
+  if [ "$(head -c 4 "$f" | od -An -c | tr -d ' \n')" != "177ELF" ]; then
+    echo "오류: $f 가 리눅스 실행 파일이 아닙니다 (줄바꿈 변환 등으로 망가졌을 수 있음)." >&2
+    bad=1
+  fi
 done
-[ -f "$DEST/var/history" ] || : > "$DEST/var/history"
-chmod 600 "$DEST/var/history" 2>/dev/null || true
-# .cshrc 의 폴백 경로를 실제 설치 경로로
-sed "s|__GOSH_HOME__|$DEST|" "$SRC/.cshrc" > "$DEST/.cshrc"
+[ "$bad" = 0 ] || exit 1
+
+# ---------------------------------------------------------------- 복사
+mkdir -p "$DEST/bin" "$DEST/etc" "$DEST/var"
+stamp=$(date +%Y%m%d%H%M%S)
+LINKS="hl ipinfo unzi mnc"
+
+is_link_name() { case " $LINKS " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# 텍스트 파일의 CRLF → LF
+fix_crlf() { if grep -q "$(printf '\r')" "$1" 2>/dev/null; then sed -i 's/\r$//' "$1"; fi; }
+
+# 다른 서버에서 실행 중일 수 있는 실행 파일은 지우지 않고 옆으로 옮긴 뒤 새 파일을 넣는다
+# (NFS 에서는 지워진 실행 파일을 다른 서버가 계속 읽다가 멈출 수 있음)
+put() { # put 원본 대상 모드
+  tmp="$2.new.$$"
+  cp "$1" "$tmp"
+  chmod "$3" "$tmp"
+  if [ -e "$2" ] && ! [ -L "$2" ]; then
+    if cmp -s "$tmp" "$2"; then rm -f "$tmp"; chmod "$3" "$2"; return 0; fi
+    if [ "$3" = 755 ]; then mv -f "$2" "$(dirname "$2")/.$(basename "$2").old.$stamp"; fi
+  else
+    rm -f "$2"
+  fi
+  mv -f "$tmp" "$2"
+}
+
+for f in "$SRC/bin"/*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  n=$(basename "$f")
+  is_link_name "$n" && continue        # 링크는 아래에서 새로 만든다
+  case "$n" in *.old.*|*.new.*) continue ;; esac
+  put "$f" "$DEST/bin/$n" 755
+done
+fix_crlf "$DEST/bin/mn"
+
+for f in "$SRC/etc"/*; do
+  [ -f "$f" ] || continue
+  n=$(basename "$f")
+  case "$n" in
+    help.txt|dir.conf)
+      # 현장에서 고쳐 쓰는 파일은 덮어쓰지 않는다 (새 기본본은 .new 로 옆에)
+      if [ -f "$DEST/etc/$n" ]; then
+        tmp="$DEST/etc/$n.new"; cp "$f" "$tmp"; fix_crlf "$tmp"
+        if cmp -s "$tmp" "$DEST/etc/$n"; then rm -f "$tmp"; else echo "유지: $DEST/etc/$n (고친 내용 보존, 새 기본본은 $n.new)"; fi
+        continue
+      fi ;;
+  esac
+  put "$f" "$DEST/etc/$n" 644
+  fix_crlf "$DEST/etc/$n"
+done
+
+# 링크: Windows 를 거치면 링크가 글자 파일로 바뀌므로 항상 새로 만든다
+mklink() { # mklink 대상이름 링크이름
+  rm -f "$DEST/bin/$2"
+  if ! ln -s "$1" "$DEST/bin/$2" 2>/dev/null; then
+    # 링크를 못 만드는 파일시스템이면 작은 실행 스크립트로 대신한다
+    if [ "$2" = mnc ]; then
+      printf '#!/bin/sh\nMN_MODE=list exec "$(dirname "$0")/mn" "$@"\n' > "$DEST/bin/$2"
+    else
+      printf '#!/bin/sh\nexec "$(dirname "$0")/gosh" %s "$@"\n' "$2" > "$DEST/bin/$2"
+    fi
+    chmod 755 "$DEST/bin/$2"
+  fi
+}
+for n in hl ipinfo unzi; do mklink gosh "$n"; done
+mklink mn mnc
+
+# .cshrc (폴백 경로를 실제 설치 경로로)
+tmp="$DEST/.cshrc.new.$$"
+tr -d '\r' < "$SRC/.cshrc" | sed "s|__GOSH_HOME__|$DEST|" > "$tmp"
+chmod 644 "$tmp"; mv -f "$tmp" "$DEST/.cshrc"
+if [ -f "$SRC/VERSION" ]; then tr -d '\r' < "$SRC/VERSION" > "$DEST/VERSION"; chmod 644 "$DEST/VERSION"; fi
+
+# 다른 사용자·다른 서버도 읽고 실행할 수 있게 (기록 폴더는 주인만)
+chmod 755 "$DEST" "$DEST/bin" "$DEST/etc" 2>/dev/null || true
+chmod 700 "$DEST/var" 2>/dev/null || true
+
+# 예전 실행 파일 정리: 7일 넘은 것만 (그 사이 다른 서버의 gosh 는 다시 시작했을 것)
+find "$DEST/bin" -maxdepth 1 -name '.*.old.*' -mtime +7 -exec rm -f {} + 2>/dev/null || true
 
 if [ "$LINK" = 1 ]; then
   if [ -w /usr/local/bin ]; then
@@ -58,9 +214,19 @@ if [ "$LINK" = 1 ]; then
   fi
 fi
 
-echo "설치 완료: $DEST"
+# 설치 확인
+if ! "$DEST/bin/gosh" -version >/dev/null 2>&1; then
+  echo "오류: 설치한 gosh 가 실행되지 않습니다: $DEST/bin/gosh" >&2
+  exit 1
+fi
+
 echo
-echo '다음으로 진행하십시오:'
+echo "설치 완료: $DEST  ($("$DEST/bin/gosh" -version | head -n 1))"
+if [ ! -f "$DEST/etc/dir.conf" ] && [ ! -f /etc/dir/dir.conf ]; then
+  echo "  참고: F2·mn 경로 목록이 비어 있습니다. 쓰려면:  cp $DEST/etc/dir.conf.sample $DEST/etc/dir.conf  후 고치기"
+fi
+echo
+echo '다음으로 진행하십시오 (각 서버, 각 사용자):'
 echo "  1) csh 에서:  source $DEST/.cshrc   그다음  gosh"
 echo "     (매번 쓰려면 본인 ~/.cshrc 끝에 직접 한 줄 추가 — 공용 계정이면 넣지 마십시오)"
 echo "  2) 점검:      $DEST/bin/gosh -doctor"

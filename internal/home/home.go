@@ -4,6 +4,9 @@ package home
 import (
 	"os"
 	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // Detect 는 os.Executable() 과 심볼릭 링크 해석으로 GOSH_HOME 을 돌려준다.
@@ -31,6 +34,16 @@ func HistoryPath(home string) string {
 		return p
 	}
 	p := filepath.Join(home, "var", "history")
+	// NFS 처럼 여러 서버가 같은 폴더를 쓰면 서버마다 다른 파일에 적는다.
+	// (NFS 의 O_APPEND 는 서버 사이에서 원자적이지 않아 한 파일에 동시에 쓰면 줄이 섞일 수 있음)
+	if OnNetworkFS(filepath.Dir(p)) {
+		if h, err := os.Hostname(); err == nil && h != "" {
+			if i := strings.IndexByte(h, '.'); i > 0 {
+				h = h[:i]
+			}
+			p += "." + h
+		}
+	}
 	if writable(p) {
 		return p
 	}
@@ -43,6 +56,24 @@ func HistoryPath(home string) string {
 		}
 	}
 	return ""
+}
+
+// OnNetworkFS 는 폴더가 NFS·CIFS 같은 네트워크 파일시스템 위에 있는지 본다.
+func OnNetworkFS(dir string) bool {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return false
+	}
+	switch uint32(st.Type) {
+	case 0x6969, // NFS
+		0xFF534D42, // CIFS
+		0xFE534D42, // SMB2
+		0x517B,     // SMB
+		0x01021997, // 9P
+		0x65735546: // FUSE (sshfs 등)
+		return true
+	}
+	return false
 }
 
 func writable(p string) bool {

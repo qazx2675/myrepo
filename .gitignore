@@ -1,3 +1,10 @@
 dist/gosh/var/history
 /gosh
 *.log
+
+# 링크는 install.sh 가 만든다 (Windows 에서 받으면 글자 파일로 바뀌므로 저장소에 넣지 않음)
+dist/gosh/bin/hl
+dist/gosh/bin/ipinfo
+dist/gosh/bin/unzi
+dist/gosh/bin/mnc
+dist/gosh/bin/.*.old.*

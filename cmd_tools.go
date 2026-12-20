@@ -18,6 +18,7 @@ import (
 
 	"gosh/internal/dhcp"
 	"gosh/internal/hl"
+	"gosh/internal/home"
 	"gosh/internal/hosts"
 	"gosh/internal/shell"
 	"gosh/internal/unzi"
@@ -423,11 +424,14 @@ func doctorMain(h, sh string) int {
 	_, err = os.Stat(filepath.Join(h, "etc", "vimrc"))
 	fmt.Printf("  etc/vimrc   : %s\n", ok(err == nil))
 	fmt.Printf("  하위 셸     : %s %s\n", sh, ok(sh != ""))
-	hp := os.Getenv("GOSH_HISTORY")
+	hp := home.HistoryPath(h)
 	if hp == "" {
-		hp = filepath.Join(h, "var", "history")
+		hp = "쓸 수 있는 곳이 없음 (기록을 남기지 않음)"
 	}
 	fmt.Printf("  기록 파일   : %s\n", hp)
+	if home.OnNetworkFS(h) {
+		fmt.Printf("  설치 위치   : 네트워크 파일시스템(NFS 등) — 기록은 서버마다 따로, 실행 파일 교체는 다른 서버 실행 중에도 안전\n")
+	}
 	for _, t := range []string{"ipinfo", "unzi", "hl", "gossh", "goscp", "mn", "mnc"} {
 		p := filepath.Join(h, "bin", t)
 		_, e1 := os.Stat(p)
