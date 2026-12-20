@@ -73,7 +73,32 @@ if bufwinnr('__gosh_cheat__') < 0 | call add(g:fail, 'F1 창이 안 열림') | e
 call GoshPaths()
 if bufwinnr('__gosh_paths__') < 0 | call add(g:fail, 'F2 창이 안 열림') | endif
 if bufname('%') =~# '^__gosh_' | call add(g:fail, 'F2 뒤 커서가 원래 창에 없음') | endif
+" F5 명령 찾기 (아래 창 방식)
+call GoshFind('줄 삭제')
+let fw = bufwinnr('__gosh_find__')
+if fw < 0
+  call add(g:fail, 'F5 창이 안 열림')
+else
+  let fl = getbufline(winbufnr(fw), 1, '$')
+  if empty(filter(copy(fl), 'v:val =~# "^ dd "'))
+    call add(g:fail, 'F5 줄 삭제 에 dd 없음: ' . string(fl))
+  endif
+endif
+call GoshFind('되돌리기')
+let fl = getbufline(winbufnr(bufwinnr('__gosh_find__')), 1, '$')
+if empty(filter(copy(fl), 'v:val =~# "^ u "'))
+  call add(g:fail, 'F5 되돌리기 에 u 없음: ' . string(fl))
+endif
+call GoshFind('없는말zzz')
+let fl = getbufline(winbufnr(bufwinnr('__gosh_find__')), 1, '$')
+if empty(filter(copy(fl), 'v:val =~# "맞는 명령이 없습니다"'))
+  call add(g:fail, 'F5 없는 말 안내 없음')
+endif
 doautocmd QuitPre
 if winnr('$') != 1 | call add(g:fail, 'QuitPre 뒤 남은 창 ' . winnr('$')) | endif
+" 팝업 방식 명령 찾기도 오류 없이 열리고 닫히는지
+let g:gosh_no_popup = 0
+call GoshFind('바꾸기')
+doautocmd QuitPre
 call writefile(empty(g:fail) ? ['PASS'] : g:fail, $VT_OUT)
 qa!

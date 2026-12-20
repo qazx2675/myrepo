@@ -32,7 +32,7 @@ func (s *Session) statusParts() []part {
 	case s.statusMsg != "":
 		ps = append(ps, part{s.statusMsg, "\x1b[1;33;48;5;236m"})
 	case s.alt:
-		hint = "Vim: F1 치트시트 · F2 경로·도움말 · F3 표 정렬 · F4 펴기/합치기 · ESC 자동 EN · " + s.krKeyHint() + " 한영"
+		hint = "Vim: F1 치트시트 · F5 명령 찾기 · F3 표 정렬 · F4 펴기/합치기 · F2 경로·도움말 · ESC 자동 EN · " + s.krKeyHint() + " 한영"
 	case s.mode == mPrompt && s.ui == uiSearch:
 		hint = "기록 검색 중: ↑↓ 선택 · Enter 넣기 · ESC 취소"
 	case s.mode == mPrompt && s.ui == uiConfirm:

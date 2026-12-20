@@ -26,7 +26,7 @@ endif
 function! s:Blocked()
   if &diff
     echohl WarningMsg
-    echo '[gosh] vimdiff 에서는 정렬(\v \h \t)이 비활성화됩니다'
+    echo '[gosh] vimdiff 에서는 정렬(F3 F4)이 꺼집니다'
     echohl None
     return 1
   endif
@@ -239,13 +239,13 @@ let s:main_lines = [
       \ '             F4   펴기/합치기 (1줄 1항목 ↔ 한 줄), 바로 다시 F4 = 원래 모양',
       \ '             선택 없이 누르면 커서 문단(빈 줄 사이), 선택했으면 선택 줄만',
       \ '             입력 모드에서도 같은 키 · :T :V 명령도 같음',
-      \ ' 예전 방식   \t 표   \v 세로 펴기   \h 가로 합치기   (ggVG\t 처럼 선택 후)',
       \ '',
       \ ' 외부 필터   :%!sort -u    :%!column -t    :%!grep 키워드',
       \ '             :.!ipinfo -mac -w %    :.!date    :r !ls /etc/',
       \ ' 열 편집     Ctrl+V 블록 선택 → I 글자 ESC  /  A 글자 ESC  /  d',
       \ ' 일괄 편집   :g/패턴/d    :%s/구/신/gc    qa ... q 매크로 기록 · @a 실행',
       \ ' 경로·도움   F2   gosh 경로 및 도움말 (mn 경로 목록)',
+      \ ' 명령 찾기   F5   하고 싶은 일을 한글로 (예: 줄 삭제, 바꾸기)  · :Find 단어',
       \ ]
 let s:diff_lines = [
       \ ' vimdiff 보호 모드                         F1 · \? · q 로 닫기',
@@ -256,7 +256,7 @@ let s:diff_lines = [
       \ ' zo zc zR zM      같은 구간 펼치기 / 접기',
       \ ' Ctrl+W w         좌우 비교 창 전환',
       \ ' :wqa / :qa!      전체 저장 후 종료 / 저장 안 하고 종료',
-      \ ' ※ F3 F4 \t \v \h 정렬은 비교 줄 보호를 위해 꺼집니다',
+      \ ' ※ F3 F4 정렬은 비교 줄 보호를 위해 꺼집니다',
       \ ]
 
 " 치트시트·경로 창 색: 제목, 구역 이름, 키, 명령, 디렉토리·스크립트·텍스트·바이너리
@@ -338,6 +338,179 @@ function! GoshCheat()
   nnoremap <buffer> <silent> <F1> :close<CR>
   wincmd p
 endfunction
+
+" ---------------------------------------------------------------- F5 명령 찾기
+" 하고 싶은 일을 한글(또는 영어)로 치면 맞는 vim 명령을 찾아 보여 준다. 예) 줄 삭제, 바꾸기, 줄번호
+" 항목: [키/명령, 설명, 찾을 말]
+let s:find_items = [
+      \ [':w', '저장', 'save 쓰기'],
+      \ [':w 새이름', '다른 이름으로 저장', 'save as 사본'],
+      \ [':q', '종료 (도움말 창이 열려 있어도 한 번에)', 'quit 나가기 끝내기'],
+      \ [':wq  또는  ZZ', '저장하고 종료', 'save quit 나가기'],
+      \ [':q!', '저장하지 않고 종료', 'quit 강제 나가기 버리기'],
+      \ ['u', '되돌리기 (F3·F4 도 한 번에)', 'undo 취소 원복 실행취소 원래대로'],
+      \ ['Ctrl+R', '다시 하기 (되돌린 것을 다시)', 'redo 재실행'],
+      \ ['.', '방금 한 편집 반복', 'repeat 반복 다시'],
+      \ [':e!', '저장한 상태로 다시 읽기 (고친 내용 버림)', 'reload 원복 되돌리기 처음 버리기 새로고침'],
+      \ ['dd', '줄 삭제 (3dd = 3줄)', 'delete line 지우기 잘라내기 행'],
+      \ ['yy', '줄 복사 (3yy = 3줄)', 'copy yank line 행 복사'],
+      \ ['p / P', '붙여넣기 (커서 뒤 / 앞)', 'paste put 붙이기'],
+      \ ['x', '글자 하나 삭제', 'delete char 지우기 문자'],
+      \ ['dw / cw', '단어 삭제 / 단어 바꿔 쓰기', 'delete change word 낱말 지우기'],
+      \ ['D', '커서부터 줄 끝까지 삭제', 'delete end 뒤 지우기'],
+      \ ['dG / dgg', '여기부터 파일 끝 / 처음까지 삭제', 'delete 전부 아래 위 지우기'],
+      \ ['ggdG', '파일 내용 전체 삭제', 'delete all 전체 모두 지우기 비우기'],
+      \ ['ggyG', '파일 내용 전체 복사', 'copy all 전체 모두 복사'],
+      \ ['J', '아래 줄을 이 줄 뒤에 붙이기', 'join 줄 합치기 이어붙이기'],
+      \ ['F4', '펴기/합치기 (1줄 1항목 ↔ 한 줄), 바로 다시 F4 = 원래 모양', 'split join 세로 가로 펴기 합치기 줄바꿈 목록'],
+      \ ['F3', '표 정렬 (열 맞춤, column -t)', 'align table column 정렬 맞춤 열 칸'],
+      \ [':%!sort -u', '줄 정렬 + 중복 제거', 'sort uniq 정렬 중복 제거 오름차순'],
+      \ [':%!sort', '줄 정렬', 'sort 정렬 오름차순 순서'],
+      \ [':%!sort -r', '줄 거꾸로 정렬', 'sort reverse 역순 내림차순'],
+      \ [':%s/구/신/g', '파일 전체에서 바꾸기', 'replace substitute 바꾸기 치환 변경 전체'],
+      \ [':%s/구/신/gc', '하나씩 물어보며 바꾸기', 'replace confirm 바꾸기 치환 확인'],
+      \ [':s/구/신/g', '이 줄에서만 바꾸기', 'replace line 바꾸기 치환 현재 줄'],
+      \ ['/단어', '아래로 찾기 (n 다음, N 이전)', 'search find 찾기 검색'],
+      \ ['?단어', '위로 찾기', 'search backward 찾기 검색 위'],
+      \ ['*', '커서 아래 단어를 찾기', 'search word 찾기 같은 단어'],
+      \ [':noh', '찾기 강조 끄기', 'highlight off 강조 끄기 색 지우기'],
+      \ [':g/패턴/d', '패턴이 있는 줄 모두 삭제', 'delete match grep 지우기 포함 줄'],
+      \ [':v/패턴/d', '패턴이 없는 줄 모두 삭제 (있는 줄만 남기기)', 'keep grep 남기기 필터 지우기'],
+      \ [':g/^$/d', '빈 줄 모두 삭제', 'blank empty 빈줄 공백 지우기'],
+      \ [':%s/\s\+$//', '줄 끝 공백 지우기', 'trailing space 공백 끝 지우기'],
+      \ ['gg / G', '파일 처음 / 끝으로', 'top bottom 처음 끝 이동 맨위 맨아래'],
+      \ [':숫자  또는  숫자G', '그 줄로 이동', 'goto line 줄 번호 이동 행'],
+      \ ['0 / $', '줄 처음 / 줄 끝으로', 'begin end line 줄 처음 끝 이동'],
+      \ ['w / b', '다음 / 이전 단어로', 'word move 단어 이동'],
+      \ ['Ctrl+F / Ctrl+B', '한 화면 아래 / 위로', 'page scroll 페이지 화면 넘기기'],
+      \ ['i / a / o', '입력 시작 (커서 앞 / 뒤 / 새 줄)', 'insert 입력 쓰기 편집'],
+      \ ['ESC', '일반 모드로 (한글이면 영문으로 바뀜)', 'normal mode 모드 나가기'],
+      \ ['v / V / Ctrl+V', '글자 / 줄 / 블록 선택', 'select visual 선택 영역 블록'],
+      \ ['Ctrl+V → I 글자 ESC', '여러 줄 앞에 같은 글자 넣기', 'block insert 열 블록 앞에 추가 주석'],
+      \ ['Ctrl+V → A 글자 ESC', '여러 줄 끝에 같은 글자 넣기', 'block append 열 블록 뒤에 추가'],
+      \ ['>> / <<', '들여쓰기 / 내어쓰기', 'indent 들여쓰기 탭'],
+      \ ['~', '대소문자 바꾸기', 'case upper lower 대문자 소문자'],
+      \ ['gU / gu (선택 후)', '대문자로 / 소문자로', 'uppercase lowercase 대문자 소문자'],
+      \ [':set nu / :set nonu', '줄 번호 보이기 / 숨기기', 'number line 줄번호 행번호'],
+      \ [':set wrap! ', '긴 줄 접어 보기 켜기/끄기', 'wrap 줄바꿈 접기 긴 줄'],
+      \ [':set paste', '붙여넣을 때 자동 들여쓰기 끄기', 'paste indent 붙여넣기 들여쓰기'],
+      \ [':set list', '탭·줄 끝 보이기', 'tab whitespace 탭 공백 보이기'],
+      \ [':e ++enc=euc-kr', '한글이 깨질 때 EUC-KR 로 다시 읽기', 'encoding korean 한글 깨짐 인코딩 cp949'],
+      \ [':set ff=unix', '줄 끝을 리눅스(LF)로 (^M 없애기)', 'fileformat dos crlf 줄끝 ^M 윈도우'],
+      \ [':e 파일', '다른 파일 열기', 'open edit 열기 파일'],
+      \ [':r 파일  /  :r !명령', '파일 / 명령 결과를 끼워 넣기', 'read insert 넣기 명령 결과 읽기'],
+      \ [':.!ipinfo -mac -w %', '이 파일 호스트로 ipinfo 결과 넣기', 'ipinfo ip mac 호스트 주소'],
+      \ [':sp / :vsp 파일', '창 나눠 열기 (가로 / 세로)', 'split window 창 나누기 분할'],
+      \ ['Ctrl+W w', '창 옮기기', 'window switch 창 이동 전환'],
+      \ ['qa ... q  /  @a', '매크로 기록 / 실행 (10@a = 10번)', 'macro record 매크로 반복 녹화'],
+      \ ['ma / ''a', '자리 표시 / 그 자리로', 'mark 표시 북마크 위치'],
+      \ [']c / [c', 'vimdiff: 다음 / 이전 차이', 'diff 차이 비교 다음'],
+      \ ['do / dp', 'vimdiff: 가져오기 / 보내기', 'diff get put 비교 가져오기 보내기'],
+      \ ['F1', 'Vim 치트시트', 'help cheat 도움말 단축키'],
+      \ ['F2', 'gosh 경로 및 도움말 (mn 경로 목록)', 'path toolhub mn 경로 도움말 폴더'],
+      \ ]
+
+function! s:FindMatch(q)
+  let words = split(tolower(a:q), '\s\+')
+  let all = []
+  let any = []
+  for it in s:find_items
+    let hay = tolower(it[0] . ' ' . it[1] . ' ' . it[2])
+    let hit = 0
+    for w in words
+      if stridx(hay, w) >= 0
+        let hit += 1
+      endif
+    endfor
+    if hit == len(words)
+      call add(all, it)
+    elseif hit > 0
+      call add(any, it)
+    endif
+  endfor
+  return empty(all) ? any : all
+endfunction
+
+function! s:FindLines(q, list)
+  let lines = [' 명령 찾기: ' . a:q . '                 (q · ESC · F5 로 닫기)', '']
+  if empty(a:list)
+    call add(lines, ' 맞는 명령이 없습니다. 다른 말로 찾아 보세요 (예: 삭제, 복사, 바꾸기, 정렬, 줄번호)')
+    return lines
+  endif
+  let w = 0
+  for it in a:list
+    let w = max([w, strdisplaywidth(it[0])])
+  endfor
+  for it in a:list[:19]
+    call add(lines, ' ' . it[0] . repeat(' ', w - strdisplaywidth(it[0]) + 3) . it[1])
+  endfor
+  if len(a:list) > 20
+    call add(lines, ' … ' . (len(a:list) - 20) . '개 더 있습니다. 말을 더 붙여 좁혀 보세요')
+  endif
+  return lines
+endfunction
+
+function! GoshFindSyntax()
+  syntax clear
+  syntax match GoshHead /\%1l.*/
+  syntax match GoshKey  /^ \S.\{-}\ze\s\{3,}/
+  syntax match GoshDim  /(.\{-})\|^ … .*/
+endfunction
+
+function! s:FindPopFilter(id, key)
+  if a:key ==# "\<Esc>" || a:key ==# 'q' || a:key ==# "\<F5>"
+    call popup_close(a:id)
+    unlet! s:findpop
+    return 1
+  endif
+  return 0
+endfunction
+
+function! GoshFind(...)
+  if exists('s:findpop')
+    call popup_close(s:findpop)
+    unlet! s:findpop
+  endif
+  let w = bufwinnr('__gosh_find__')
+  if w > 0
+    execute w . 'close'
+  endif
+  let q = a:0 ? a:1 : ''
+  if q ==# ''
+    call inputsave()
+    let q = input('[gosh] 하고 싶은 일 (예: 줄 삭제, 바꾸기, 정렬): ')
+    call inputrestore()
+    redraw
+  endif
+  let q = substitute(q, '^\s\+\|\s\+$', '', 'g')
+  if q ==# ''
+    return
+  endif
+  let lines = s:FindLines(q, s:FindMatch(q))
+  if exists('*popup_create') && !get(g:, 'gosh_no_popup', 0)
+    let s:findpop = popup_create(lines, {'pos': 'center', 'border': [], 'padding': [0, 1, 0, 1],
+          \ 'zindex': 200, 'mapping': 0, 'filter': function('s:FindPopFilter'), 'close': 'click',
+          \ 'highlight': 'GoshPopup', 'borderhighlight': ['GoshBorder']})
+    if exists('*win_execute')
+      call win_execute(s:findpop, 'call GoshFindSyntax()')
+    endif
+    return
+  endif
+  execute 'botright ' . min([len(lines), max([6, &lines / 2])]) . 'new'
+  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber norelativenumber nowrap
+  setlocal nodiff noscrollbind nocursorbind winfixheight
+  silent file __gosh_find__
+  call setline(1, lines)
+  setlocal nomodifiable
+  call GoshFindSyntax()
+  nnoremap <buffer> <silent> q :close<CR>
+  nnoremap <buffer> <silent> <F5> :close<CR>
+  wincmd p
+endfunction
+
+command! -nargs=* Find call GoshFind(<q-args>)
+nnoremap <silent> <F5> :call GoshFind()<CR>
+inoremap <silent> <F5> <C-O>:call GoshFind()<CR>
 
 " ---------------------------------------------------------------- F2 경로 및 도움말
 " gosh -paths 결과(<GOSH_HOME>/etc/help.txt + toolhub 경로 목록)를 아래 창에 연다.
@@ -428,7 +601,11 @@ function! s:CloseHelpers()
     unlet! s:popid
   endif
   let cur = winnr()
-  for name in ['__gosh_cheat__', '__gosh_paths__']
+  if exists('s:findpop')
+    call popup_close(s:findpop)
+    unlet! s:findpop
+  endif
+  for name in ['__gosh_cheat__', '__gosh_paths__', '__gosh_find__']
     let w = bufwinnr(name)
     " 도움말 창 안에서 :q 하면 그 창만 닫는다
     if w > 0 && w != cur && bufname(winbufnr(cur)) !~# '^__gosh_'
@@ -440,7 +617,7 @@ endfunction
 augroup gosh_quit
   autocmd!
   autocmd QuitPre * call s:CloseHelpers()
-  autocmd BufEnter __gosh_cheat__,__gosh_paths__ if winnr('$') == 1 | quit | endif
+  autocmd BufEnter __gosh_cheat__,__gosh_paths__,__gosh_find__ if winnr('$') == 1 | quit | endif
 augroup END
 
 nnoremap <silent> <F1> :call GoshCheat()<CR>
