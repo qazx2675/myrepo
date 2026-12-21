@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +181,94 @@ func TestRoleFlagOnlyVerifyFix(t *testing.T) {
 	err := cmdAccount([]string{"create", "-role", "-conf", filepath.Join(dir, "bios.conf")})
 	if err == nil || !strings.Contains(err.Error(), "-role") {
 		t.Errorf("create -role: %v", err)
+	}
+}
+
+// -role 인데 user1 권한을 판정하지 못하면(목록 실패·목록에 없음·RoleId 모름) 정상이 아니라 확인불가.
+func TestU1RoleCheckUnknown(t *testing.T) {
+	adm := []acctMember{{UserName: testUser, RoleID: "Administrator"}}
+	if d, e, _ := u1RoleCheck(nil, errors.New("HTTP 403"), testUser); d || !strings.Contains(e, "계정 목록을 읽지 못함") {
+		t.Errorf("목록 실패: %t %q", d, e)
+	}
+	if d, e, _ := u1RoleCheck(adm, nil, "other"); d || !strings.Contains(e, "보이지 않음") {
+		t.Errorf("목록에 없음: %t %q", d, e)
+	}
+	if d, e, _ := u1RoleCheck([]acctMember{{UserName: testUser, RoleID: "CustomRole"}}, nil, testUser); d || !strings.Contains(e, "RoleId CustomRole") {
+		t.Errorf("RoleId 모름: %t %q", d, e)
+	}
+	if d, e, _ := u1RoleCheck(adm, nil, testUser); d || e != "" {
+		t.Errorf("Administrator: %t %q", d, e)
+	}
+	if d, e, c := u1RoleCheck([]acctMember{{UserName: testUser, RoleID: "ReadOnly"}}, nil, testUser); !d || e != "" || c != "ReadOnly" {
+		t.Errorf("ReadOnly: %t %q %q", d, e, c)
+	}
+	h := &acctHost{User: testUser, Status: acctPrimaryOK, u1RoleErr: "권한 확인 못 함 — 계정 목록에 보이지 않음"}
+	if st, d := classifyVerifyDetail([]*acctHost{h}); st != acctResUnknown || !strings.HasPrefix(d, "user1(") {
+		t.Errorf("분류 %s %q", st, d)
+	}
+	if verifyUser1Text(h) != "ROLE(?)" {
+		t.Errorf("user1 칸 %s", verifyUser1Text(h))
+	}
+	// mock: user1 이 Administrator 면 -role 이어도 정상
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: []mockbmc.Account{{UserName: testUser, Password: testPass, RoleID: "Administrator", Enabled: true}}})
+	if g := roleScopeEnv(t, false, true).probeVerify(acctTarget(t, s)); g[0].u1RoleErr != "" || g[0].u1RoleDiff {
+		t.Errorf("Administrator 인데 %q %t", g[0].u1RoleErr, g[0].u1RoleDiff)
+	}
+}
+
+// 대화형 access -role: user1 권한다름 호스트는 생성·재설정 질문 없이 보고만 하고 BMC 쓰기도 없다.
+func TestVerifyRoleInteractiveNoWrites(t *testing.T) {
+	seed := []mockbmc.Account{{UserName: testUser, Password: testPass, RoleID: "Operator", Enabled: true}}
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: seed})
+	rc := u1OnlyRC(t, s.URL())
+	af := &accountFlags{stdinOK: true, listMax: 20, defaultNo: true, role: true}
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	must(t, runAccountVerify(rc, roleScopeEnv(t, false, true), af, dir, 4, painter{}, feedStdin(t, "y\ny\ny\n"), &buf))
+	out := buf.String()
+	if strings.Contains(out, "[y/N]") || strings.Contains(out, "[Y/n]") {
+		t.Errorf("질문이 나옴:\n%s", out)
+	}
+	if !strings.Contains(out, "user1=ROLE(Operator)") || !strings.Contains(out, "Administrator 아님 1") {
+		t.Errorf("out:\n%s", out)
+	}
+	for _, m := range []string{"POST", "PATCH", "DELETE", "PUT"} {
+		if n := s.Count(m, acctCollPath); n != 0 {
+			t.Errorf("%s %s %d회", m, acctCollPath, n)
+		}
+	}
+	if a, _ := findMockAcct(s, testUser); a.RoleID != "Operator" {
+		t.Error("user1 권한이 바뀜")
+	}
+}
+
+// 점검 끝 계정 단계: -user2 만이면 user2 권한 제안·PATCH 없음, -user2 -role 이면 예전처럼 권한 변경 계획.
+func TestOfferAccountCreateRoleScope(t *testing.T) {
+	fastCheck(t)
+	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: roleSeed("Operator")})
+	rc := checkRCFor(t, 1, "", s.URL())
+	rc.Fallback = fbCreds(t, fbConf("hpe"))
+	withUser2(t, rc)
+	rc.Conf.User2Roles = map[string]string{"hpe": roleAdministrator}
+
+	noRole := acctScope(rc, true, false)
+	run, err := doCheck(noRole, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	must(t, err)
+	var out bytes.Buffer
+	must(t, offerAccountCreate(noRole, run, false, false, false, feedStdin(t, "\n"), &out, reportOpts{}))
+	if len(patchCalls(s)) != 0 || strings.Contains(out.String(), "권한이 설정") || strings.Contains(out.String(), "권한 변경") {
+		t.Errorf("-user2 만인데 권한 제안·PATCH:\n%s", out.String())
+	}
+	if a, _ := findMockAcct(s, user2Name); a.RoleID != "Operator" {
+		t.Errorf("user2 권한이 바뀜 %+v", a)
+	}
+
+	withRole := acctScope(rc, true, true)
+	run, err = doCheck(withRole, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	must(t, err)
+	var dry bytes.Buffer
+	must(t, offerAccountCreate(withRole, run, true, false, false, feedStdin(t, ""), &dry, reportOpts{}))
+	if !strings.Contains(dry.String(), "["+acctWouldRoleUpdate+"] 1대") {
+		t.Errorf("-user2 -role 인데 권한 변경 계획 없음:\n%s", dry.String())
 	}
 }
