@@ -48,7 +48,7 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.4.4, 실제로 써 본 화면</h1>
+      <h1>gosh v1.5.0, 실제로 써 본 화면</h1>
       <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Esc+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
@@ -61,10 +61,16 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 </header>
 
 <nav class="scroll" aria-label="섹션">
-  <a href="#lk">바로가기 lk</a><a href="#v14">Ctrl+R·vim</a><a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
+  <a href="#auto">ssh 자동 실행</a><a href="#lk">바로가기 lk</a><a href="#v14">Ctrl+R·vim</a><a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
 </nav>
 
 <main>
+<section id="auto"><div class="wrap">
+  <h2>v1.5: svr* 서버에 ssh 로 들어가면 gosh 가 바로</h2>
+  <p class="sub"><code>etc/autostart.conf</code> 에 호스트 이름 패턴(예 <code>svr*</code>)을 적고 <code>~/.login</code> 끝에 한 줄을 넣으면, 그 서버에 ssh 로 들어갈 때 NFS 경로의 gosh 가 바로 뜹니다. 로그인 셸을 gosh 로 바꾸므로 접속 하나에 gosh 하나이고, 접속을 끊으면 함께 끝납니다.</p>
+  <p class="note">ssh 로 두 서버를 80번 오가며 시험했을 때 gosh 프로세스는 늘지 않았고 메모리도 약 11MB 에서 멈췄습니다. 패턴이 다른 서버, NFS 가 없을 때, scp·<code>ssh 서버 명령</code> 은 평소 셸 그대로입니다. 확인: <code>gosh -autostart-check -v</code></p>
+</div></section>
+
 <section id="lk"><div class="wrap">
   <h2>바로가기 lk: 상태줄 아래 줄에 번호와 함께</h2>
   <p class="sub">v1.4. 자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나열됩니다 (화면 너비에 맞춰, 많으면 최대 3줄). <code>lk 이름</code>, 또는 빈 줄에서 <code>Esc</code> 를 누른 뒤 번호(Esc+번호)로 이동합니다. 번호는 <code>lk -n 이름 번호</code> 로 바꿉니다. 이름은 2~6글자로 짧게 하기를 권장합니다.</p>

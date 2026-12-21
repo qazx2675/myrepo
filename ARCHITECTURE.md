@@ -3,6 +3,8 @@
 | 폴더/파일 | 역할 |
 |---|---|
 | main.go | 멀티콜 진입점 (gosh / ipinfo / unzi / hl), gosh 옵션, 하위 셸 선택 |
+| autostart.go | ssh 로그인 자동 실행: 호스트 패턴(etc/autostart.conf)·터미널·겹침 검사(-autostart-check), 실패 시 평소 셸로 |
+| share/autostart.csh | 로그인 셸에서 source 하는 자동 실행 스크립트 (install.sh 가 설치 경로를 넣어 <GOSH_HOME>/autostart.csh 로) |
 | cmd_tools.go | ipinfo · unzi · hl(필터·제어) · `-doctor` 명령 구현 |
 | internal/shell/session.go | PTY 세션 본체: 하위 셸 실행, 메인 루프, 출력 처리(프롬프트 표지·에코 거르기·Alt-Screen·스크롤 영역), 종료·시그널 |
 | internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |

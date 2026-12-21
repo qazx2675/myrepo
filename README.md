@@ -125,6 +125,29 @@ gosh 는 실행한 csh/tcsh 를 그대로 하위 셸로 띄우므로 `~/.cshrc` 
 exit                         # 원래 bash 로 복귀
 ```
 
+### 2-1a. ssh 로그인 때 자동 실행 (선택)
+
+지정한 호스트 이름(예: `svr` 로 시작하는 서버)에 ssh 로 들어가면, NFS 경로에 닿을 때 그 경로의 gosh 가 바로 뜹니다.
+svr1 에서 gosh 를 쓰다가 `ssh svr2` 해도 svr2 에서 gosh 가 뜨고, `exit` 하면 svr1 의 gosh 로 돌아옵니다.
+
+1. 대상 호스트 지정 (NFS 공유 설치면 한 번만):
+   ```csh
+   cp <설치경로>/etc/autostart.conf.sample <설치경로>/etc/autostart.conf
+   vi <설치경로>/etc/autostart.conf     # 예) svr*   (한 줄에 하나, * ? [] 사용, 대소문자 무시)
+   ```
+2. 로그인 셸에 한 줄 — `~/.login` 맨 끝(내 계정만, 홈이 NFS 면 모든 서버에 적용) 또는 `/etc/csh.login` 맨 끝(그 서버의 모든 계정, root 필요):
+   ```csh
+   if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) source <설치경로>/autostart.csh
+   ```
+   install.sh 가 끝에 실제 경로를 넣은 이 줄을 보여 줍니다.
+3. 확인: `<설치경로>/bin/gosh -autostart-check -v` (자동 실행할지, 안 하면 이유)
+
+- **접속 하나에 gosh 하나**: 로그인 셸을 gosh 로 바꾸므로(`exec`) 겹겹이 쌓이지 않고, 접속을 끊으면 gosh 도 함께 끝납니다. svr1↔svr2 를 80번 오가며 시험했을 때 프로세스는 늘지 않았고 gosh 메모리도 약 11MB 에서 멈췄습니다.
+- **평소 셸 그대로인 경우**: 호스트 이름이 패턴과 다를 때, NFS 가 마운트되지 않았거나 5초 안에 응답이 없을 때, `scp`·`ssh 서버 명령`(비대화형), 이미 gosh 안일 때, 같은 서버에서 gosh 를 쓰는 중(`su -` 등), `GOSH_NO_AUTO` 환경변수나 `~/.gosh/noauto` 파일이 있을 때.
+- **gosh 가 뜨지 못하면** 로그인을 막지 않고 평소 셸로 이어 갑니다. 한 번만 평소 셸로 들어가려면 `ssh -t 서버 env GOSH_NO_AUTO=1 tcsh -l`.
+- `.login` 은 대화형 로그인 셸만 읽으므로, 서버 안에서 새로 여는 터미널 창(로그인 셸이 아님)에서는 자동으로 뜨지 않습니다 (`gosh` 로 시작).
+- 업그레이드(install.sh)는 `autostart.csh` 를 바뀐 경우에만 다시 쓰고, 고친 `etc/autostart.conf` 는 건드리지 않습니다.
+
 시작할 때 `프롬프트를 감지하지 못해 기본(패스스루) 모드로 동작합니다` 가 나오면 `gosh -doctor` 로 확인하십시오.
 - `etc/gosh.csh: 확인 (Windows 줄바꿈(CR) 포함 …)` → v1.2.1 부터 gosh 가 알아서 고쳐 쓰지만, 받은 설치 폴더에서 `bash install.sh <설치경로>` 를 다시 실행하면 파일도 고쳐집니다.
 - `하위 셸: 확인 (csh/tcsh 가 없습니다)` → tcsh 를 설치하거나 `-shell /경로/tcsh` 로 지정하십시오. bash 는 하위 셸로 쓸 수 없습니다.
@@ -326,6 +349,8 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | `-paths` | | F2 "경로 및 도움말" 내용을 출력 (Vim F2 도 이것을 씀) |
 | `-links` | | `<GOSH_HOME>/bin` 에 ipinfo/unzi/hl 링크 생성 |
 | `-nested` | 꺼짐 | gosh 안에서 gosh 를 또 실행 허용 (기본은 거부) |
+| `-autostart-check [-v]` | | 자동 실행 조건을 보고 0(실행)/1(안 함)으로 끝남. `-v` 면 이유 출력 (2-1a) |
+| `-auto` | | 자동 실행으로 시작 (autostart.csh 가 씀, 뜨지 못하면 평소 로그인 셸로) |
 | `-debug 파일` | | 내부 디버그 로그 |
 | `-version` | | 버전·GOSH_HOME 출력 |
 

@@ -18,6 +18,7 @@
   - [ ] GNOME Terminal 셸 화면에서 마우스 휠·Shift+PageUp 으로 지난 출력이 보이는지
   - [ ] `bash test/resource_check.sh` 통과 (유휴 CPU 0, RSS ≤25MB, NLWP ≤8, 누수 0)
 - [ ] 이미 설치된 경로에 install.sh 재실행: 바뀌는 파일 목록만 나오고, 같은 파일·var/·고친 설정은 그대로
+- [ ] 자동 실행: 패턴 맞는 서버 ssh 로그인 → gosh, 다른 서버·scp·ssh 명령·NFS 없음 → 평소 셸, 오가도 gosh 누적 없음
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인
 - [ ] 흐름이 바뀌었으면 WORKFLOW.md / workflow.svg / ARCHITECTURE.md 갱신

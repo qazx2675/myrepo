@@ -145,7 +145,7 @@ OLD_HELP_SUMS="4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
 501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
 f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded
-dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287"
+dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a ad6e959fcf6d218c8dfecc8f910b10422ef2391ab172985cb29dff43dca16f07 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287"
 OLD_VIMRC_SUMS="3520ba1d0a5cf31ba9db87681e032ed9f76dc9f942bce3a43fa552d9cd7f46b1 89a4e79820173b365cae8a847da0b882e48132da0b4f4a19e77f2aca45030120 8e440a2639d736125637ccb401e2b37a60d798695ffe5c6db686cb4314324b15 9dbec64ac452f892d48ebeeb7e2da5b83df7bb887865cf560e9212a687ea72c8 af7a043ed96fb1c6870f800db80786467f38266aeff334627eb9eb9d76f34051 b555097e7ccccbc36df62c66574f4324428087dc4c9ff7de2b055ab047065123 b67296e5785c423af33ceacb247ea7a4e5df5b14584f6b6e23b1e46032b954bb c2dfeec28df307da0be4a5ff46d578ee945c5cc9855d4e129be01d8aa5288c53"
 
 is_keep() { case " $KEEP_FILES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -161,8 +161,19 @@ same_file() { # same_file 원본 대상 text(0|1)
   if [ "$3" = 1 ]; then [ "$(nocr_sum "$1")" = "$(nocr_sum "$2")" ]; else cmp -s "$1" "$2"; fi
 }
 
+# 설치 경로가 들어가는 파일(.cshrc, autostart.csh)은 미리 만들어 두고 다른 파일처럼 비교한다
+GEN=$(mktemp -d "${TMPDIR:-/tmp}/gosh-install.XXXXXX")
+trap 'rm -rf "$GEN"' EXIT
+for g in .cshrc autostart.csh; do
+  [ -f "$SRC/$g" ] || continue
+  tr -d '\r' < "$SRC/$g" | sed "s|__GOSH_HOME__|$DEST|g" > "$GEN/$g"
+done
+
 # 설치할 파일 목록: "종류 원본 대상이름"  (종류: bin | text | keep)
 plan_list() {
+  for g in .cshrc autostart.csh; do
+    [ -f "$GEN/$g" ] && echo "text $GEN/$g $g"
+  done
   for f in "$SRC/bin"/*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     n=$(basename "$f")
@@ -287,11 +298,6 @@ mklink() { # mklink 대상이름 링크이름  (이미 맞게 있으면 건드�
 for n in hl ipinfo unzi; do mklink gosh "$n"; done
 mklink mn mnc
 
-# .cshrc (폴백 경로를 실제 설치 경로로)
-tmp="$DEST/.cshrc.new.$$"
-tr -d '\r' < "$SRC/.cshrc" | sed "s|__GOSH_HOME__|$DEST|" > "$tmp"
-chmod 644 "$tmp"
-if [ -f "$DEST/.cshrc" ] && cmp -s "$tmp" "$DEST/.cshrc"; then rm -f "$tmp"; else mv -f "$tmp" "$DEST/.cshrc"; fi
 if [ -f "$SRC/VERSION" ]; then
   tr -d '\r' < "$SRC/VERSION" > "$DEST/VERSION.new.$$"; chmod 644 "$DEST/VERSION.new.$$"
   if cmp -s "$DEST/VERSION.new.$$" "$DEST/VERSION" 2>/dev/null; then rm -f "$DEST/VERSION.new.$$"; else mv -f "$DEST/VERSION.new.$$" "$DEST/VERSION"; fi
@@ -330,3 +336,9 @@ echo "  1) csh 에서:  source $DEST/.cshrc   그다음  gosh"
 echo "     (매번 쓰려면 본인 ~/.cshrc 끝에 직접 한 줄 추가 — 공용 계정이면 넣지 마십시오)"
 echo "  2) 점검:      $DEST/bin/gosh -doctor"
 echo "  3) 나가기:    gosh 안에서 exit"
+echo
+echo '(선택) ssh 로그인 때 gosh 자동 실행 — 지정한 호스트 이름(예: svr*)의 서버에서만:'
+echo "  a) 대상 호스트:  cp $DEST/etc/autostart.conf.sample $DEST/etc/autostart.conf  후 패턴 고치기"
+echo "  b) ~/.login 맨 끝(내 계정) 또는 /etc/csh.login 맨 끝(서버의 모든 계정)에 한 줄:"
+echo "     if ( { /usr/bin/timeout 5 /usr/bin/test -r $DEST/autostart.csh } ) source $DEST/autostart.csh"
+echo "  c) 확인:  $DEST/bin/gosh -autostart-check -v"

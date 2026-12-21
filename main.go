@@ -65,6 +65,9 @@ func goshMain(args []string) int {
 	nested := fs.Bool("nested", false, "gosh 안에서 gosh 를 또 실행하는 것을 허용한다")
 	debug := fs.String("debug", "", "디버그 로그 파일")
 	ver := fs.Bool("version", false, "버전 출력")
+	autoCheck := fs.Bool("autostart-check", false, "자동 실행 조건(호스트 이름·터미널·겹침)을 보고 0(실행)/1(안 함)로 끝낸다. -v 와 같이 쓰면 이유 출력")
+	auto := fs.Bool("auto", false, "자동 실행으로 시작 (뜨지 못하면 평소 로그인 셸로 이어 감)")
+	verbose := fs.Bool("v", false, "-autostart-check 이유 출력")
 	paths := fs.Bool("paths", false, "F2 '경로 및 도움말' 내용을 출력하고 끝낸다 (Vim F2 도 이것을 씀)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
@@ -98,7 +101,22 @@ func goshMain(args []string) int {
 		fmt.Print(guide.Text(h, home.HistoryPath(h), isTTY(os.Stdout) && os.Getenv("NO_COLOR") == ""))
 		return 0
 	}
+	if *autoCheck {
+		return autostartCheck(h, *verbose)
+	}
 	sh := pickShell(*shellFlag)
+	if *auto && autostartCheck(h, false) != 0 {
+		// 로그인 스크립트가 검사 결과를 잘못 읽었어도 조건이 안 맞으면 gosh 를 띄우지 않는다
+		autoPlain(sh)
+	}
+	if *auto {
+		defer func() {
+			if r := recover(); r != nil {
+				autoFallback(sh)
+				panic(r)
+			}
+		}()
+	}
 	if *doctor {
 		return doctorMain(h, sh)
 	}
@@ -108,6 +126,9 @@ func goshMain(args []string) int {
 	}
 	if sh == "" {
 		fmt.Fprintln(os.Stderr, "gosh: csh/tcsh 를 찾을 수 없습니다. -shell 로 지정하세요.")
+		if *auto {
+			autoFallback("")
+		}
 		return 1
 	}
 	g := *guardFlag
@@ -131,6 +152,9 @@ func goshMain(args []string) int {
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gosh:", err)
+		if *auto {
+			autoFallback(sh) // 시작 단계 실패: 로그인이 막히지 않게 평소 셸로
+		}
 		if code == 0 {
 			code = 1
 		}

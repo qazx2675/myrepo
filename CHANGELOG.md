@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2026-12-21 — v1.5.0 (ssh 로그인 때 자동 실행)
+
+- 지정한 호스트 이름(`etc/autostart.conf`, 예 `svr*`)의 서버에 대화형으로 로그인하면 NFS 경로의 gosh 를 바로 띄움. `~/.login` 또는 `/etc/csh.login` 끝에 한 줄 (install.sh 가 실제 경로를 넣어 보여 줌)
+- 로그인 셸을 gosh 로 바꿔(exec) 접속 하나에 gosh 하나. ssh 로 오가며 80번 시험: 프로세스 누적 없음, gosh 메모리 약 11MB 에서 멈춤, 6단 연결도 모두 정리
+- 평소 셸 그대로: 패턴이 다른 서버, NFS 미마운트·5초 무응답, scp·명령 실행, 이미 gosh 안, 같은 서버에서 gosh 사용 중, `GOSH_NO_AUTO`·`~/.gosh/noauto`. gosh 가 뜨지 못하면 평소 셸로 이어 감
+- 새 옵션 `-autostart-check [-v]`, `-auto`. 새 파일 `autostart.csh`, `etc/autostart.conf.sample`
+- install.sh: autostart.csh·.cshrc 도 바뀐 경우에만 다시 쓰고 미리 보기에 표시, 고친 autostart.conf 는 그대로. v1.4.4 기본 help.txt 도 새 사용법으로 바꿈
+
 ## 2026-12-21 — v1.4.4 (hl 목록 저장)
 
 - hl 지정 목록을 exit 뒤에도 남도록 저장 (lk 와 같은 자리: `<설치경로>/var/hl.<사용자>`, 못 쓰면 `~/.gosh/hl`). 다른 창에서 바꾼 것도 다음 프롬프트·hl 명령에 반영. 업그레이드는 `var/` 를 그대로 두므로 목록이 유지됨
