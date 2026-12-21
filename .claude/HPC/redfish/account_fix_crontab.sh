@@ -7,10 +7,13 @@
 #   bash account_fix_crontab.sh -y         # 묻지 않고 조치 (실패 대상은 한 번만 자동 재조치, 제안 중지 질문은 -y 로 답하지 않음)
 #   bash account_fix_crontab.sh -dry-run   # 조치 계획만 출력
 #   bash account_fix_crontab.sh -no-prompt # 케이스별 목록만 출력
+#   bash account_fix_crontab.sh -user2     # user2 케이스도 조치 (기본은 user1 만, user2=·pass2.enc 필요)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
 #          todo·보류 파일에 조치할 호스트가 있으면 bin/biostool account fix 실행 (나머지 인자는 그대로 전달).
-# 케이스: user1 없음 → user1+user2 생성 / user2 없음·권한 다름 → user2 생성·권한 변경 / user2 로그인 실패 → pass2.enc 로 재설정 /
+# 케이스(기본, user1 만): user1 없음 → user1 생성 / user1 로그인 실패 → rf.conf 벤더 관리자로 pass.enc 재설정 (따로 묻고, N 이면
+#         mgmt_account_hold.txt 에 보류). user2 관련 todo 행은 user1 만 다시 확인해 정상이면 todo 에서 뺌.
+# -user2: user1 없음 → user1+user2 생성 / user2 없음·권한 다름 → user2 생성·권한 변경 / user2 로그인 실패 → pass2.enc 로 재설정 /
 #         user1 로그인 실패 → rf.conf 벤더 관리자로 pass.enc 재설정 (따로 묻고, N 이면 mgmt_account_hold.txt 에 보류).
 # 재부팅·BIOS 변경은 하지 않습니다. cron 점검이 실행 중이면 끝난 뒤 다시 실행하라는 안내와 함께 종료합니다.
 set -euo pipefail
@@ -32,23 +35,31 @@ usage() {
   -conf <파일>     설정 파일 (기본 bios.conf) — todo·보류 파일은 이 파일이 있는 폴더에서 찾음
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf, 없어도 됨)
+  -user2           user2 케이스(user2 없음·권한 다름·로그인 실패)도 다시 확인·조치 (없으면 user1 만).
+                   bios.conf 의 user2= 와 pass2.enc 가 필요합니다
 
 대상: mgmt_account_todo.txt (cron 점검 결과) + mgmt_account_hold.txt (보류한 user1 비밀번호 조치).
       손으로 고쳐도 됩니다 (# 줄·빈 줄·읽을 수 없는 줄은 건너뜀).
 
 처음 한 번 준비할 것:
   bash account_verify.sh -cron-line   # crontab 에 넣을 줄 (사람이 crontab -e 로 넣음)
-  bash encrypt.sh / bash encrypt.sh 2 # pass.enc / pass2.enc
+  bash encrypt.sh / bash encrypt.sh 2 # pass.enc / pass2.enc (pass2.enc 는 -user2 일 때만)
   /etc/rf_tool/rf.conf                # (선택) user1 없음·user1 비밀번호 재설정에 쓰는 벤더 admin 계정
 USAGE
 }
 
 args=()
+with_user2=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
       exit 0
+      ;;
+    -user2 | --user2)
+      with_user2=1
+      args+=("$1")
+      shift
       ;;
     *)
       args+=("$1")
@@ -90,15 +101,15 @@ missing=0
 if [ ! -f "$conf" ]; then
   echo "[없음] $conf  -> cp bios.conf.example $conf  후 user= 과 user2= 입력" >&2
   missing=1
-elif [ -z "$user2" ]; then
-  echo "[없음] $conf 의 user2=  -> 두 번째 계정 ID 를 user2= 에 적으십시오" >&2
+elif [ "$with_user2" = "1" ] && [ -z "$user2" ]; then
+  echo "[없음] $conf 의 user2=  -> 두 번째 계정 ID 를 user2= 에 적으십시오 (user1 만 조치하려면 -user2 없이)" >&2
   missing=1
 fi
 if [ ! -f "$passfile" ] || [ ! -f "$keyfile" ]; then
   echo "[없음] $passfile / $keyfile  -> bash encrypt.sh  (1순위 계정의 비밀번호를 암호화해 생성)" >&2
   missing=1
 fi
-if [ ! -f "$pass2file" ]; then
+if [ "$with_user2" = "1" ] && [ ! -f "$pass2file" ]; then
   echo "[없음] $pass2file  -> bash encrypt.sh 2  (두 번째 계정 user2 의 비밀번호를 암호화해 생성)" >&2
   missing=1
 fi

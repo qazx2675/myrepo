@@ -58,6 +58,7 @@ func cmdBios(args []string) error {
 	plain := fs.Bool("plain", false, "TUI 없이 색 없는 평문으로 출력 (설정 질문 없음)")
 	autoCheck := fs.Bool("auto-check", false, "비대화형 점검: -auto-check <user> <targets.txt> → ./check.res_<user> (설정 없음)")
 	auto := fs.Bool("auto", false, "비대화형 점검: -auto <user> <targets.txt> → ./check.res_<user> + _postapply (설정 없음, 점검만)")
+	user2 := fs.Bool("user2", false, "점검 끝 계정 단계에서 user2 도 확인·생성·재설정 (없으면 user1 만)")
 	addXMLRouting(fs, o) // 대상을 xml_host_prefix·-user-xml 로 Redfish / XML 로 나눈다
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -134,7 +135,7 @@ func cmdBios(args []string) error {
 			return err
 		}
 		if ui, err := tuiOpenTTY(); err == nil {
-			return runBiosTUI(ui, biosTUIArgs{O: o, UserSet: explicitUser, Ref: cref, Ignore: ign}, os.Stdout)
+			return runBiosTUI(ui, biosTUIArgs{O: o, UserSet: explicitUser, Ref: cref, Ignore: ign, User2: *user2}, os.Stdout)
 		}
 		if err := validProfileName(o.profile); err != nil { // TUI 를 못 열면 아래 평문 흐름 (프로파일 필요)
 			return err
@@ -187,7 +188,7 @@ func cmdBios(args []string) error {
 	var warns []string
 	u, err := runUnified(rc, unifiedOpts{
 		Profile: prof, FromDump: o.fromDump, ResultDir: rc.Conf.ResultDir, HostsPath: o.hosts, Ignore: ign,
-		Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, ProbeUser2: autoUser == "",
+		Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, ProbeUser2: autoUser == "" && *user2,
 	})
 	if u == nil {
 		return err
@@ -263,7 +264,7 @@ func cmdBios(args []string) error {
 	}
 	fmt.Printf("\n결과 폴더: %s/ (result.tsv, CSV %d개)\n", dir, len(csvs))
 	// 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 계정 생성을 묻는다 (터미널 입력일 때만, 기본 Y).
-	if aerr := offerAccountCreate(rc, u.Check, false, false, false, os.Stdin, os.Stdout, reportOpts{Color: color}); aerr != nil {
+	if aerr := offerAccountCreate(acctScope(rc, *user2), u.Check, false, false, false, os.Stdin, os.Stdout, reportOpts{Color: color}); aerr != nil {
 		fmt.Fprintln(os.Stderr, "경고: 계정 생성 단계 오류: "+aerr.Error())
 	}
 	return cmpErr

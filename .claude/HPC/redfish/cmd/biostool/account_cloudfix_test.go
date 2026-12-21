@@ -238,10 +238,10 @@ func TestCronNoFallbackWarnAndCronLineEnv(t *testing.T) {
 	if log := readFileT(t, filepath.Join(dir, acctLogName)); !strings.Contains(log, "경고: rf.conf(2순위 계정)를 읽지 못함") {
 		t.Errorf("log:\n%s", log)
 	}
-	if got := cronLineText("/opt/tool", "/opt/tool/rf.conf"); got != "0 0 * * * cd /opt/tool && RF_TOOL_CONF=/opt/tool/rf.conf bash account_verify.sh -cron >/dev/null 2>&1" {
+	if got := cronLineText("/opt/tool", "/opt/tool/rf.conf", false); got != "0 0 * * * cd /opt/tool && RF_TOOL_CONF=/opt/tool/rf.conf bash account_verify.sh -cron >/dev/null 2>&1" {
 		t.Errorf("cron line %q", got)
 	}
-	if got := cronLineText("/opt/tool", defaultRFConf); strings.Contains(got, "RF_TOOL_CONF") {
+	if got := cronLineText("/opt/tool", defaultRFConf, false); strings.Contains(got, "RF_TOOL_CONF") {
 		t.Errorf("기본 경로인데 env 를 넣음: %q", got)
 	}
 }

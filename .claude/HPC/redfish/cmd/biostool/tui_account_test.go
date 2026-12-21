@@ -86,7 +86,7 @@ func TestTUIAccountStepRechecksAllChanged(t *testing.T) {
 		{"profile-result", "qq"}, // 재점검 결과를 합친 화면
 	}
 	var h0, h1 *hostCheck
-	fr, err := runFlowAcct(t, biosTUIArgs{O: o, UserSet: true}, script, []string{"y"}, func(i int, f *biosFlow) {
+	fr, err := runFlowAcct(t, biosTUIArgs{O: o, UserSet: true, User2: true}, script, []string{"y"}, func(i int, f *biosFlow) {
 		switch i {
 		case 0:
 			h0, h1 = f.u.Check.Hosts[0], f.u.Check.Hosts[1]

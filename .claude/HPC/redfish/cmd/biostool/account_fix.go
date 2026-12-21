@@ -12,6 +12,7 @@ package main
 //     4 user1 로그인 실패(계정은 있음) → rf.conf 벤더 관리자로 user1 비밀번호를 pass.enc 값으로 (resetUser1Pass) — 따로 묻고 기본 N,
 //     N 이면 mgmt_account_hold.txt 에 남김
 //     5 통신불가 → 조치 없음 (결과표에만)
+//     기본은 user1 만 다시 확인하므로 케이스 2·3 이 없고 케이스 1 은 user1 만 만듭니다. -user2 를 주면 위 1~5 그대로입니다.
 //   - 1~3 은 목록을 보여 주고 한 번 [y/N], 4 는 따로 [y/N]. -y 면 묻지 않고 모두 진행합니다. -no-prompt 는 목록만, -dry-run 은 계획만.
 //   - 조치가 성공했다고 나온 호스트는 다시 읽기 전용 확인을 해 OK 일 때만 성공으로 칩니다
 //     (예: user1 을 만들었지만 user2 비밀번호가 여전히 다르면 실패로 남겨 cron 이 한 달 동안 놓치지 않게).
@@ -67,6 +68,23 @@ var fixCaseTitle = map[int]string{
 	fixCaseUnreach: "5. 통신불가 → 조치 없음",
 	fixCaseUnknown: "확인불가 → 조치 없음 (BMC 에서 직접 확인)",
 	fixCaseOK:      "이미 정상 → 조치 불필요",
+}
+
+// fixCaseNoU1User1Only 는 user1 만 확인할 때(-user2 없음) 케이스 1 묶음 제목입니다.
+const fixCaseNoU1User1Only = "1. user1 없음 → user1 생성"
+
+// fixTitle 은 묶음 제목입니다. 케이스 1 묶음의 조치에 user2 가 없으면(user1 만 확인) user1 생성 제목을 씁니다.
+func fixTitle(cs int, rs []fixRow) string {
+	if cs == fixCaseNoU1 {
+		u2 := false
+		for _, r := range rs {
+			u2 = u2 || strings.Contains(r.Action, "user2")
+		}
+		if !u2 {
+			return fixCaseNoU1User1Only
+		}
+	}
+	return fixCaseTitle[cs]
 }
 
 // 결과 칸 값 (fixRow.Result).
@@ -272,13 +290,17 @@ func classifyFix(g []*acctHost) (cs int, caseText, action string, manual bool) {
 	if len(g) > 1 && g[1] != nil && g[1].disabled && (g[1].Status == acctPresent || g[1].Status == acctNeedRoleUpdate) {
 		return fixCaseUnknown, "user2 비활성 (수동)", "- (BMC 에서 활성화)", false
 	}
+	mk := "user1+user2 생성"
+	if len(g) < 2 { // user1 만 확인 (-user2 없음)
+		mk = "user1 생성"
+	}
 	switch {
 	case h.Status == StatusAuthFail:
-		return fixCaseNoU1, "user1 인증실패", "user1+user2 생성 (관리자 직접 입력)", true
+		return fixCaseNoU1, "user1 인증실패", mk + " (관리자 직접 입력)", true
 	case h.Status == acctNeedCreate && h.u1Listed:
 		return fixCaseU1Login, "user1 로그인실패", "user1 비밀번호 재설정 (rf.conf 관리자)", false
 	case h.Status == acctNeedCreate:
-		return fixCaseNoU1, acctResNoU1, "user1+user2 생성 (rf.conf 관리자)", false
+		return fixCaseNoU1, acctResNoU1, mk + " (rf.conf 관리자)", false
 	}
 	if len(g) > 1 && g[1] != nil {
 		u := g[1]
@@ -448,7 +470,9 @@ func fixManualText(r fixRow, user1, user2, role2 string) string {
 	switch {
 	case r.Case == fixCaseNoU1:
 		fmt.Fprintf(&b, "  1. %s → %s 이름·pass.enc 비밀번호로 계정 생성, 권한 Administrator\n", web, user1)
-		fmt.Fprintf(&b, "  2. %s 도 없으면 같은 메뉴에서 %s 이름·pass2.enc 비밀번호로 생성, 권한 %s\n", user2, user2, role2)
+		if user2 != "" { // user1 만 확인(-user2 없음)이면 user2 안내는 하지 않는다
+			fmt.Fprintf(&b, "  2. %s 도 없으면 같은 메뉴에서 %s 이름·pass2.enc 비밀번호로 생성, 권한 %s\n", user2, user2, role2)
+		}
 	case r.Case == fixCaseU2 && r.CaseText == acctResRole:
 		fmt.Fprintf(&b, "  1. %s → %s 계정의 권한을 bios.conf user2_role 권한(%s)으로 변경\n", web, user2, role2)
 	case r.Case == fixCaseU2:
@@ -457,6 +481,8 @@ func fixManualText(r fixRow, user1, user2, role2 string) string {
 		fmt.Fprintf(&b, "  1. %s → %s 계정의 비밀번호를 pass2.enc 값으로 재설정, 잠금 해제 확인\n", web, user2)
 	case r.Case == fixCaseU1Login:
 		fmt.Fprintf(&b, "  1. %s → %s 계정의 비밀번호를 pass.enc 값으로 재설정, 잠금 해제 확인\n", web, user1)
+	case user2 == "":
+		fmt.Fprintf(&b, "  1. %s → %s 계정 이름·권한·비밀번호(pass.enc)·잠금 상태 확인\n", web, user1)
 	default:
 		fmt.Fprintf(&b, "  1. %s → %s·%s 계정 이름·권한·비밀번호(pass.enc/pass2.enc)·잠금 상태 확인\n", web, user1, user2)
 	}
@@ -1010,7 +1036,7 @@ func printFixTable(w io.Writer, rows []fixRow, p painter, max int, withResult bo
 		if len(rs) == 0 {
 			continue
 		}
-		fmt.Fprintf(w, "\n%s (%d대)\n", fixCaseTitle[cs], len(rs))
+		fmt.Fprintf(w, "\n%s (%d대)\n", fixTitle(cs, rs), len(rs))
 		fmt.Fprintln(w, line(cols, ""))
 		for i, r := range rs {
 			if i >= max {
@@ -1249,15 +1275,20 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	if err != nil {
 		return err
 	}
-	if rc.Conf.User2 == "" {
-		return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오")
+	if af.user2 && rc.Conf.User2 == "" {
+		return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 조치하려면 -user2 없이)")
 	}
-	env, err := newAcctEnv(rc, co.dryRun)
+	// -user2 가 없으면 user1 만 다시 확인·조치합니다 (user2 케이스 2·3 없음, user1 이 정상이면 "이미 정상" 으로 todo 에서 빠짐).
+	rc, env, err := acctScopeEnv(rc, co.dryRun, af.user2)
 	if err != nil {
 		return err
 	}
 	af.color = useColor()
-	fmt.Printf("설정: %s (id=%s, dry-run=%t)\n", co.conf, acctSpecsText(env.accounts()), co.dryRun)
+	ids := acctSpecsText(env.accounts())
+	if !af.user2 {
+		ids += " — user1 만 확인·조치 (user2 도 하려면 -user2)"
+	}
+	fmt.Printf("설정: %s (id=%s, dry-run=%t)\n", co.conf, ids, co.dryRun)
 	fmt.Printf("툴 폴더: %s\n", filepath.ToSlash(dir))
 	if rc.Fallback == nil || len(rc.Fallback.vendors()) == 0 {
 		fmt.Println("※ rf.conf 에 벤더 관리자 계정이 없습니다 — user1 없음은 관리자 직접 입력으로만, user1 비밀번호 재설정은 할 수 없습니다.")

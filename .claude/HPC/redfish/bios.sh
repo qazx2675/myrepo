@@ -67,6 +67,7 @@ usage() {
                                    Cisco 장비는 XML 선택: hostname 이 c 로 시작하면 자동, IP 는 -user-xml 파일에
                                    (접두어는 bios.conf xml_host_prefix, -user-xml 만 주면 user.txt 는 읽지 않음)
   -plain                           TUI 없이 색 없는 평문으로 출력 (설정 질문 없음)
+  -user2                           점검 끝 계정 단계에서 user2 도 확인·생성 (기본 user1 만)
   -ref <hostname>                  전체비교 비교서버 (쉼표·공백으로 여러 개)
   -ref-json <파일>                  전체비교 기준 속성 JSON (파일 이름만 주면 bios.conf refs_dir 에서 찾음)
   -diff <파일>                      전체비교 기준 목록 diff.txt
@@ -84,13 +85,14 @@ usage() {
 
 점검 끝 계정 생성 질문 (TUI·-plain):
   1순위 계정(bios.conf user)이 거부되어 2순위(/etc/rf_tool/rf.conf) 계정으로 점검한 호스트가 있으면
-  "계정을 만들까요? [Y/n]" 을 묻습니다 (빈 입력 = Y, 터미널 입력일 때만). bios.conf 에 user2 가 있으면
-  같은 호스트에 두 번째 계정(user2_role 권한)도 함께 만듭니다. -auto / -auto-check 는 묻지 않습니다.
+  "계정을 만들까요? [Y/n]" 을 묻습니다 (빈 입력 = Y, 터미널 입력일 때만). 기본은 user1 만 봅니다.
+  -user2 를 주면(bash bios.sh -user2) user2 도 확인하고 bios.conf 의 user2 가 없는 호스트에
+  두 번째 계정(user2_role 권한)도 함께 만듭니다. -auto / -auto-check 는 묻지 않습니다.
 
 기능별 명령 (bash bios.sh <명령> [옵션...], 옵션은 각 명령의 -h 참고):
   account   [-dry-run] [-ucsm] ...     1순위(+ user2) 계정 생성        = bash account_create.sh
-  access    [-dry-run] [-no-prompt] ...  공용 계정 2개(user1·user2) 접근 확인 → [y/N] 생성·재설정 = bash account_verify.sh
-  fix       [-y] [-dry-run] [-no-prompt] ...  cron 점검 결과(mgmt_account_todo.txt·보류) 케이스별 조치 = bash account_fix_crontab.sh
+  access    [-dry-run] [-no-prompt] [-user2] ...  공용 계정 접근 확인(기본 user1 만, -user2 면 user2 도) → [y/N] 생성·재설정 = bash account_verify.sh
+  fix       [-y] [-dry-run] [-no-prompt] [-user2] ...  cron 점검 결과(mgmt_account_todo.txt·보류) 케이스별 조치(기본 user1 만) = bash account_fix_crontab.sh
   passwd    [-dry-run] [-ucsm] ...     1순위 계정 비밀번호 변경         = bin/biostool account change
   profile add -profile VM (-tag 태그 | -model "벤더/모델") -set "속성=값" [-set ...] [-force]
                                        프로파일에 태그·모델별 설정 행 추가 (verified=N, 충돌은 -force 없으면 중단) = bin/biostool profile add

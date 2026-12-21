@@ -94,6 +94,9 @@ type acctHost struct {
 	// disabled 는 계정 목록에 이름이 있지만 Enabled=false 인 계정이라는 표시입니다 (user1 칸: u1Listed 와 함께, user2 칸: PRESENT 와 함께).
 	// 비밀번호를 바꿔도 로그인되지 않으므로 cron·fix 는 비밀번호 재설정 대상으로 보지 않고 수동 조치로 남깁니다.
 	disabled bool
+	// u1ListErr 는 2순위로만 접속한 세션에서 계정 목록을 읽지 못했다는 표시입니다 (user1 만 확인할 때 —
+	// user1 이 없는지 비밀번호가 다른지 모름. 두 계정을 볼 때는 user2 칸의 Detail 로 같은 것을 알 수 있음).
+	u1ListErr bool
 }
 
 func newAcctHost(t Target, op string) *acctHost { return &acctHost{Target: t, Op: op, Rollback: "-"} }
@@ -188,6 +191,9 @@ type acctEnv struct {
 	// asked 는 설정에 user2 권한이 없는 벤더(키 fallbackVendorKey, 모르는 벤더는 "")에 운영자가 이번 실행에서 답한 권한입니다
 	// (askUser2Roles. 파일에는 쓰지 않음). createHosts 가 env 를 복사해도 같은 map 을 씁니다.
 	asked map[string]string
+	// u1Only 는 user1 만 확인한다는 표시입니다 (access·-cron·fix·점검 끝 계정 단계에서 -user2 를 주지 않음, acctScopeEnv).
+	// 2순위로만 접속한 호스트는 user1 이 없는지 비밀번호가 다른지 가르려고 같은 세션에서 계정 목록을 읽습니다.
+	u1Only bool
 }
 
 // newAcctEnv 는 계정 작업 환경을 만듭니다. bios.conf 에 user2 가 있으면 pass2_file 을 key_file 로 복호화해
@@ -203,6 +209,31 @@ func newAcctEnv(rc *runContext, dryRun bool) (*acctEnv, error) {
 		e.specs = append(e.specs, acctSpec{User: rc.Conf.User2, Pass: p2, Role: rc.Conf.User2Role, Second: true})
 	}
 	return e, nil
+}
+
+// acctScope 는 로그인 확인 경로(access·-cron·fix·점검 끝 계정 단계)의 실행 문맥입니다. withUser2(-user2)면 rc 그대로,
+// 아니면 bios.conf 의 user2 설정을 지운 복사본입니다 — user2 로그인·목록 확인·생성·재설정·권한 질문이 모두 빠지고
+// pass2.enc 도 읽지 않습니다 (rc 원본은 바꾸지 않음). account create(bash bios.sh account)는 이 함수를 쓰지 않습니다.
+func acctScope(rc *runContext, withUser2 bool) *runContext {
+	if withUser2 || rc == nil || rc.Conf == nil || rc.Conf.User2 == "" {
+		return rc
+	}
+	c := *rc.Conf
+	c.User2, c.User2Role, c.User2Roles = "", "", nil
+	r := *rc
+	r.Conf = &c
+	return &r
+}
+
+// acctScopeEnv 는 acctScope 한 문맥과 그 계정 환경입니다. withUser2 가 아니면 user1 만 확인합니다 (u1Only).
+func acctScopeEnv(rc *runContext, dryRun, withUser2 bool) (*runContext, *acctEnv, error) {
+	src := acctScope(rc, withUser2)
+	env, err := newAcctEnv(src, dryRun)
+	if err != nil {
+		return src, nil, err
+	}
+	env.u1Only = !withUser2
+	return src, env, nil
 }
 
 // accounts 는 만들 계정 목록입니다 (specs 가 비면 1순위 계정 하나, 관리자).
@@ -489,7 +520,7 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	if li.Source == credPrimary {
 		h.Status = acctPrimaryOK
 	}
-	if len(hs) > 1 {
+	if len(hs) > 1 || (e.u1Only && li.Source != credPrimary) {
 		members, lerr := listAccounts(c, accountsCollection(c))
 		partial := false // 멤버 일부를 읽지 못함 (멤버 GET 실패) — 이름이 안 보여도 "없다" 고 단정하지 않는다
 		for _, m := range members {
@@ -503,6 +534,7 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 				h.Detail = acctListPartial
 			}
 		}
+		h.u1ListErr = lerr != nil && li.Source != credPrimary
 		for _, x := range hs[1:] {
 			x.Source, x.Vendor, x.Model = li.Source, h.Vendor, h.Model
 			switch {
@@ -1330,10 +1362,11 @@ const accountUsage = `사용법:
                                    (벤더별 user2_role_<vendor> 우선, 이미 있는 user2 의 권한이 다르면 권한만 바꾼다)
                                    user2 권한이 설정에 없으면 터미널에서 벤더마다 한 번 묻는다 (터미널이 아니면 만들지 않음)
   biostool account change [옵션]   1순위 계정의 비밀번호 변경 (새 비밀번호는 터미널에서 직접 2번 입력)
-  biostool account verify [옵션]   1순위(user)·2순위(user2) 계정으로 실제 로그인되는지 확인 (user2 필요, 각 계정 호스트당 1회)
-                                   안 되는 호스트를 보여 준 뒤 [y/N](기본 N)으로 없는 계정 생성·user2 비밀번호 재설정
+  biostool account verify [옵션]   1순위 계정(user1)으로 실제 로그인되는지 확인 (호스트당 1회). 기본은 user1 만 확인하고
+                                   -user2 를 주면 두 번째 계정(user2)도 확인한다 (user2·pass2.enc 필요, 계정마다 호스트당 1회)
+                                   안 되는 호스트를 보여 준 뒤 [y/N](기본 N)으로 없는 계정 생성(-user2 면 user2 비밀번호 재설정도)
   biostool account fix [옵션]      cron 이 남긴 mgmt_account_todo.txt·mgmt_account_hold.txt 를 케이스별로 조치 (bash bios.sh fix)
-                                   user1 없음→생성, user2 없음·권한→생성/변경, user2 로그인 실패→재설정 을 한 번 [y/N],
+                                   user1 없음→생성 을 한 번 [y/N] (-user2 면 user2 없음·권한→생성/변경, user2 로그인 실패→재설정 도),
                                    user1 로그인 실패(rf.conf 관리자로 user1 비밀번호 재설정)는 따로 [y/N] — N 이면 보류 파일에 남김
 
 옵션:
@@ -1349,7 +1382,8 @@ const accountUsage = `사용법:
   -cron             (verify) crontab 모드: 점검 예정 호스트만(30일 주기) 읽기 전용 확인, 질문·BMC 쓰기 없음
                     결과는 툴 폴더 mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt·state/account_check.tsv
   -window HH:MM     (verify -cron) 시간창 끝 (기본 08:00, 5분 전부터 새 호스트 시작 안 함)
-  -cron-line        (verify) crontab 에 넣을 줄만 출력
+  -cron-line        (verify) crontab 에 넣을 줄만 출력 (-user2 와 함께 주면 그 줄에도 -user2 가 들어감)
+  -user2            (verify·fix, -cron 포함) user2 도 확인·조치 (없으면 user1 만 — user2 로그인 시도·user2 케이스 없음)
 `
 
 type accountFlags struct {
@@ -1374,6 +1408,9 @@ type accountFlags struct {
 	// (서버별 계정이 없는 것만) — 뒤로 미루고 AUTH_FAIL 차단기에 세지 않습니다 (공장 기본값 서버 몇 대가 앞에 있어도 멈추지 않게).
 	from      string
 	adminFail map[string]bool
+
+	// user2 는 -user2: verify·fix(-cron 포함)에서 user2 도 확인·조치합니다 (없으면 user1 만, acctScopeEnv).
+	user2 bool
 }
 
 func cmdAccount(args []string) error {
@@ -1397,6 +1434,7 @@ func cmdAccount(args []string) error {
 	cronLine := fs.Bool("cron-line", false, "(verify) crontab 에 넣을 줄만 출력")
 	window := fs.String("window", "08:00", "(verify -cron) 시간창 끝 HH:MM — 5분 전부터 새 호스트 시작 안 함")
 	from := fs.String("from", "", "(verify·create) 대상 목록 대신 todo·보류 파일의 첫 열 또는 mgmt_account.log 의 호스트")
+	fs.BoolVar(&af.user2, "user2", false, "(verify·fix) user2 도 확인·조치 (없으면 user1 만)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -1418,6 +1456,9 @@ func cmdAccount(args []string) error {
 	if op != "fix" && af.yes {
 		return errors.New("-y 는 account fix 에서만 씁니다")
 	}
+	if op != "verify" && op != "fix" && af.user2 {
+		return errors.New("-user2 는 account verify·fix 에서만 씁니다 (account create 는 bios.conf 에 user2 가 있으면 늘 함께 만듭니다)")
+	}
 	if op == "fix" {
 		if af.ucsm {
 			return errors.New("account fix 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
@@ -1426,11 +1467,11 @@ func cmdAccount(args []string) error {
 	}
 	if *cronLine {
 		rfp, _ := rfConfPath(co.rfConf)
-		fmt.Println(cronLineText(toolDir(co.conf), rfp))
+		fmt.Println(cronLineText(toolDir(co.conf), rfp, af.user2))
 		return nil
 	}
 	if *cronMode {
-		return cmdAccountCron(co, *window, *from)
+		return cmdAccountCron(co, *window, *from, af.user2)
 	}
 	var rc *runContext
 	var err error
@@ -1459,8 +1500,9 @@ func cmdAccount(args []string) error {
 	}
 	if op == "verify" {
 		// rf.conf(2순위 계정)가 없어도 오류가 아닙니다: 1순위 계정이 안 되는 호스트는 보고·직접 입력만 합니다.
-		if rc.Conf.User2 == "" {
-			return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오")
+		// user2 는 -user2 일 때만 필요합니다 (기본은 user1 만 확인).
+		if af.user2 && rc.Conf.User2 == "" {
+			return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 확인하려면 -user2 없이)")
 		}
 		af.defaultNo = true
 		if *from != "" && !co.dryRun {
@@ -1471,8 +1513,13 @@ func cmdAccount(args []string) error {
 		return errors.New("rf.conf 에 벤더 admin 계정이 없습니다. 계정 생성은 2순위(admin) 계정이 필요합니다 — /etc/rf_tool/rf.conf 를 확인하십시오 (-rf-conf)")
 	}
 	env := &acctEnv{conf: rc.Conf, password: rc.Password, fb: rc.Fallback, dryRun: co.dryRun}
-	if op == "create" || op == "verify" {
+	switch op {
+	case "create":
 		if env, err = newAcctEnv(rc, co.dryRun); err != nil {
+			return err
+		}
+	case "verify":
+		if rc, env, err = acctScopeEnv(rc, co.dryRun, af.user2); err != nil {
 			return err
 		}
 	}
@@ -1487,6 +1534,9 @@ func cmdAccount(args []string) error {
 		ids = acctSpecsText(env.accounts())
 		if len(rc.Conf.User2Roles) > 0 && rc.Conf.User2 != "" {
 			ids += " [" + rc.Conf.User2 + " 벤더별 권한: " + rc.Conf.user2RolesText() + "]"
+		}
+		if op == "verify" && !af.user2 {
+			ids += " — user1 만 확인 (user2 도 확인하려면 -user2)"
 		}
 	}
 	fmt.Printf("설정: %s (id=%s, 동시 %d, dry-run=%t)\n", co.conf, ids, workers, co.dryRun)
@@ -1521,7 +1571,8 @@ func prepareFrom(co *commonOpts, from string) (*runContext, error) {
 // cmdAccountCron 은 account verify -cron 입니다: 잠금 → 준비 → runAccountCron. 표준입력을 열지 않고 결과 폴더도 만들지 않습니다.
 // 실행 전 실패(잠금·설정·대상)는 mgmt_account.log 에 한 줄 남깁니다 (cron 은 출력을 버리므로).
 // 다른 cron 이 실행 중이면 한 줄 남기고 종료코드 0.
-func cmdAccountCron(co *commonOpts, window, from string) error {
+// withUser2(-user2)가 아니면 user1 만 확인하고, 상태 파일에 남은 user2 관련 행은 미확인으로 되돌립니다 (resetUser2States).
+func cmdAccountCron(co *commonOpts, window, from string, withUser2 bool) error {
 	dir := toolDir(co.conf)
 	fail := func(err error) error {
 		_ = appendCronLog(dir, cronNoteLine(time.Now(), "실행 실패: "+err.Error()))
@@ -1557,14 +1608,14 @@ func cmdAccountCron(co *commonOpts, window, from string) error {
 	if err != nil {
 		return fail(err)
 	}
-	if rc.Conf.User2 == "" {
-		return fail(errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오"))
+	if withUser2 && rc.Conf.User2 == "" {
+		return fail(errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 확인하려면 -user2 없이)"))
 	}
-	env, err := newAcctEnv(rc, false)
+	rc, env, err := acctScopeEnv(rc, false, withUser2)
 	if err != nil {
 		return fail(err)
 	}
-	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != "", Warns: warns})
+	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != "", Warns: warns, User1Only: !withUser2})
 	if sum.End.IsZero() && err != nil {
 		return fail(err)
 	}

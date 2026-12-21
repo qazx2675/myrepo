@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# account_verify.sh — 공용 계정 2개(user1·user2) 접근 확인(biostool account verify) 실행 래퍼.
+# account_verify.sh — 공용 계정 접근 확인(biostool account verify) 실행 래퍼. 기본 user1 만, -user2 면 user2 도.
 #
 # 사용법:
-#   bash account_verify.sh                 # 두 계정으로 실제 로그인 확인 → 안 되는 서버 목록 → [y/N](기본 N) 생성·재설정
+#   bash account_verify.sh                 # user1 로 실제 로그인 확인 → 안 되는 서버 목록 → [y/N](기본 N) 생성
+#   bash account_verify.sh -user2          # user2 도 확인 (user2 생성·비밀번호 재설정 포함, user2=·pass2.enc 필요)
 #   bash account_verify.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
 #   bash account_verify.sh -no-prompt      # 묻지 않고 확인 결과만 출력
 #   bash account_verify.sh -user list.txt -j 50
 #   bash account_verify.sh -from mgmt_account_todo.txt   # todo·보류 파일의 호스트만 확인 (user.txt 불필요)
 #   bash account_verify.sh -cron           # crontab 용: 점검 예정 호스트만 읽기 전용 확인, 질문·쓰기 없음 → mgmt_account.log
-#   bash account_verify.sh -cron-line      # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음)
+#   bash account_verify.sh -cron-line      # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음, -user2 와 함께면 그 줄에도 -user2)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
 #          bin/biostool account verify 실행 (나머지 인자는 그대로 전달).
-# 호스트마다 1순위 계정(bios.conf user + pass.enc)과 두 번째 계정(user2 + pass2.enc)으로
+# 호스트마다 1순위 계정(bios.conf user + pass.enc)으로, -user2 를 주면 두 번째 계정(user2 + pass2.enc)으로도
 # 실제 로그인을 1번씩 시도합니다 (잠금 방지로 재시도 없음). 계정이 없는 곳은 만들고,
-# user2 가 있는데 로그인이 안 되는 곳은 1순위 계정으로 비밀번호를 pass2.enc 값으로 재설정합니다 (묻고 나서, 기본 N).
+# (-user2) user2 가 있는데 로그인이 안 되는 곳은 1순위 계정으로 비밀번호를 pass2.enc 값으로 재설정합니다 (묻고 나서, 기본 N).
 # 1순위 계정이 안 되면 rf.conf 의 벤더 admin(2순위) 계정을 쓰며, rf.conf 가 없으면 그런 호스트는 보고만 합니다.
 # 재부팅·BIOS 변경은 하지 않습니다.
 set -euo pipefail
@@ -41,13 +42,15 @@ usage() {
                    질문·BMC 쓰기 없음, 동시 5~30 자동, 07:55 이후 새 시작 없음, 중복 실행은 잠금으로 건너뜀.
                    결과: mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt(조치 필요, bash bios.sh fix)
   -window HH:MM    (-cron) 시간창 끝 (기본 08:00)
-  -cron-line       crontab 에 넣을 줄만 출력
+  -cron-line       crontab 에 넣을 줄만 출력 (-user2 와 함께 주면 그 줄에도 -user2)
+  -user2           user2 도 확인 (없으면 user1 만 — user2 로그인 시도·user2 생성·재설정 없음).
+                   bios.conf 의 user2= 와 pass2.enc 가 필요합니다 (없으면 user1 만 확인할 때는 필요 없음)
 
 처음 한 번 준비할 것:
-  cp bios.conf.example bios.conf      # user= (1순위), user2= (두 번째 계정) 입력
+  cp bios.conf.example bios.conf      # user= (1순위), user2= (두 번째 계정, -user2 로 확인할 때만) 입력
   cp user.txt.example  user.txt       # 대상 (hostname / hostname-m / IP) 한 줄씩
   bash encrypt.sh                     # 1순위 계정 비밀번호 -> pass.enc + key.bin
-  bash encrypt.sh 2                   # 두 번째 계정 비밀번호 -> pass2.enc (같은 key.bin)
+  bash encrypt.sh 2                   # (-user2 일 때) 두 번째 계정 비밀번호 -> pass2.enc (같은 key.bin)
   /etc/rf_tool/rf.conf                # (선택) 1순위 계정이 안 되는 호스트에 계정을 만들 벤더 admin 계정명
   bash encrypt.sh rf [벤더]           # (선택) 그 admin 비밀번호 -> rf.enc
 USAGE
@@ -57,6 +60,7 @@ args=()
 cron=0
 cron_line=0
 has_from=0
+with_user2=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
@@ -66,6 +70,7 @@ while [ $# -gt 0 ]; do
     -cron | --cron) cron=1 ;;
     -cron-line | --cron-line) cron_line=1 ;;
     -from | --from | -from=* | --from=*) has_from=1 ;;
+    -user2 | --user2) with_user2=1 ;;
   esac
   args+=("$1")
   shift
@@ -125,8 +130,8 @@ if [ ! -f "$conf" ]; then
   echo "[없음] $conf  -> cp bios.conf.example $conf  후 user= 과 user2= 입력" >&2
   missing=1
   reasons+=("$conf 없음")
-elif [ -z "$user2" ]; then
-  echo "[없음] $conf 의 user2=  -> 두 번째 계정 ID 를 user2= 에 적으십시오 (접근 확인은 두 계정이 모두 필요합니다)" >&2
+elif [ "$with_user2" = "1" ] && [ -z "$user2" ]; then
+  echo "[없음] $conf 의 user2=  -> 두 번째 계정 ID 를 user2= 에 적으십시오 (-user2 는 user2 계정이 필요합니다, user1 만 확인하려면 -user2 없이)" >&2
   missing=1
   reasons+=("$conf 의 user2= 없음")
 fi
@@ -140,7 +145,7 @@ if [ ! -f "$passfile" ] || [ ! -f "$keyfile" ]; then
   missing=1
   reasons+=("$passfile/$keyfile 없음")
 fi
-if [ ! -f "$pass2file" ]; then
+if [ "$with_user2" = "1" ] && [ ! -f "$pass2file" ]; then
   echo "[없음] $pass2file  -> bash encrypt.sh 2  (두 번째 계정 user2 의 비밀번호를 암호화해 생성)" >&2
   missing=1
   reasons+=("$pass2file 없음")

@@ -560,7 +560,7 @@ func TestCmdAccountFix(t *testing.T) {
 	_, err = fmt.Fprintf(f, "user2=%s\npass2_file=%s\nuser2_role=Operator\ninsecure=true\n", user2Name, p2)
 	must(t, err)
 	must(t, f.Close())
-	args := []string{"fix", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")}
+	args := []string{"fix", "-user2", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")}
 
 	// todo·보류 파일이 없으면 오류 없이 끝
 	out, err := rtCapture(t, func() error { return cmdAccount(append(args, "-y")) })

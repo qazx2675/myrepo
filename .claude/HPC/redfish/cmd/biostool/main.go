@@ -179,6 +179,7 @@ func cmdCheck(args []string) error {
 	stdinOK := fs.Bool("stdin-ok", false, "자동화용: 표준입력이 터미널이 아니어도 Y/N 을 읽음")
 	listMax := fs.Int("list-max", 100, "[OK] 호스트 이름을 나열할 최대 대수")
 	failMax := fs.Int("fail-max", 200, "[FAIL 상세]·[설정 불가] 에 보여 줄 최대 줄 수")
+	user2 := fs.Bool("user2", false, "점검 끝 계정 단계에서 user2 도 확인·생성·재설정 (없으면 user1 만)")
 	addXMLRouting(fs, o) // xml_host_prefix 이름·-user-xml 대상은 XML API 로 점검만 (설정 제외)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -210,7 +211,7 @@ func cmdCheck(args []string) error {
 	}
 	printSummary(rc, o, profilePath)
 
-	run, err := doCheck(rc, checkOpts{Profile: prof, FromDump: o.fromDump, ResultDir: rc.Conf.ResultDir, RetryFromDir: o.retryFrom, ProbeUser2: true})
+	run, err := doCheck(rc, checkOpts{Profile: prof, FromDump: o.fromDump, ResultDir: rc.Conf.ResultDir, RetryFromDir: o.retryFrom, ProbeUser2: *user2})
 	if run == nil {
 		return err
 	}
@@ -225,7 +226,7 @@ func cmdCheck(args []string) error {
 		fmt.Fprintln(os.Stderr, "경고: 결과 파일 기록 중 오류: "+err.Error())
 	}
 	// 1순위 계정이 없어 2순위로 접속한 호스트가 있으면 계정 생성을 제안한다 (기본 Y, 터미널일 때만 묻는다).
-	if aerr := offerAccountCreate(rc, run, o.dryRun, *noPrompt, *stdinOK, os.Stdin, os.Stdout, ropts); aerr != nil {
+	if aerr := offerAccountCreate(acctScope(rc, *user2), run, o.dryRun, *noPrompt, *stdinOK, os.Stdin, os.Stdout, ropts); aerr != nil {
 		fmt.Fprintln(os.Stderr, "경고: 계정 생성 단계 오류: "+aerr.Error())
 	}
 	if o.dryRun {

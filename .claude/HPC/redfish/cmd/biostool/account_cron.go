@@ -4,6 +4,7 @@ package main
 //
 //   - 대상: 상태 파일(state/account_check.tsv)에 없거나 마지막 확인 날짜가 30일 이상 지난 호스트 (dueTargets).
 //   - 확인은 probeVerify(1순위 로그인 → 목록 → user2 로그인 1회) 하나뿐이고 BMC 쓰기·질문·표준입력 읽기가 없습니다.
+//     기본은 user1 만 확인합니다 (-user2 일 때만 user2 목록·로그인 확인, User1Only).
 //   - 시간창: 새 시작 마감 = WindowEnd-5분 (기본 07:55), 목표 종료 = WindowEnd-30분 (07:30).
 //     마감은 "시작 시각 뒤에 오는 첫 WindowEnd" 기준입니다: 00:00~07:59 에 시작하면 그날 07:55,
 //     08:00 이후 손으로 시작하면 다음 날 07:55 (07:55~07:59 에 시작하면 새로 시작하는 호스트 없음).
@@ -87,6 +88,9 @@ type cronOpts struct {
 	FromList   bool                     // -from 으로 대상을 받음 (todo 를 user.txt 기준으로 거르지 않음)
 	CycleDays  int                      // 확인 주기(일), 기본 30
 	Warns      []string                 // 준비 단계 경고 (rf.conf 권한·평문·서버별 계정 비밀번호 없음 등) — 로그에 "경고:" 로 남김
+	// User1Only 는 -user2 없이 돌린 cron 입니다 (user1 만 확인). 시작할 때 상태 파일의 user2 관련 행(acctUser2State)을
+	// 미확인으로 되돌려 이번 실행에서 user1 기준으로 다시 확인하고, todo 에도 남기지 않습니다 (resetUser2States).
+	User1Only bool
 
 	cancel <-chan struct{} // 시험용 취소 (nil 이면 SIGINT/SIGTERM 을 받음)
 	onJobs func(int)       // 시험용: 동시 수가 정해질 때마다 불림
@@ -179,7 +183,7 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 		if h.u1Listed {
 			return acctResLogin, u1 + " 계정은 있으나 비밀번호 다름 — 2순위로만 접속"
 		}
-		if len(g) > 1 && g[1] != nil && g[1].Status == acctNeedCreate && g[1].Detail != "" {
+		if h.u1ListErr || (len(g) > 1 && g[1] != nil && g[1].Status == acctNeedCreate && g[1].Detail != "") {
 			// 같은 세션에서 계정 목록을 읽지 못함 → user1 이 없는지 비밀번호가 다른지 모름
 			return acctResUnknown, u1 + " 로그인 거부, 2순위로만 접속 — 계정 목록을 읽지 못해 user1 유무 모름"
 		}
@@ -227,6 +231,34 @@ func acctTodoResult(r string) bool {
 		return true
 	}
 	return false
+}
+
+// acctUser2State 는 상태 행이 user2 때문에 정상 외인지 봅니다: user2없음·권한다름, 또는 사유가 "user2(" 로 시작하는 로그인실패.
+func acctUser2State(st *acctState) bool {
+	if st == nil {
+		return false
+	}
+	switch st.Result {
+	case acctResNoU2, acctResRole:
+		return true
+	case acctResLogin:
+		return strings.HasPrefix(st.Detail, "user2(")
+	}
+	return false
+}
+
+// resetUser2States 는 user2 관련 행(acctUser2State)을 미확인으로 되돌립니다 (Checked·Result·사유·FixFails·Muted 초기화, IP 는 유지).
+// -user2 없이(user1 만) 돌릴 때 옛 user2 결과가 정상 외로 계속 남지 않게 하고, 그 호스트는 다음 확인에서 user1 기준으로 다시 봅니다.
+// 되돌린 행 수를 돌려줍니다.
+func resetUser2States(m map[string]*acctState) int {
+	n := 0
+	for _, st := range m {
+		if acctUser2State(st) {
+			st.Checked, st.Result, st.Detail, st.FixFails, st.Muted = "", "", "", 0, false
+			n++
+		}
+	}
+	return n
 }
 
 // cronHardenConf 는 cron 모드 요청 설정입니다: 타임아웃 10초, 통신 오류 재시도 1회 (로그인 거부는 재시도 없음).
@@ -511,6 +543,9 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	x.cond = sync.NewCond(&x.mu)
 	if x.m, err = loadAcctState(x.statePath); err != nil {
 		return sum, fmt.Errorf("상태 파일 %s: %w", x.statePath, err)
+	}
+	if o.User1Only {
+		resetUser2States(x.m) // 미확인 → 이번 실행의 점검 예정 맨 앞, todo 에서도 빠짐
 	}
 
 	if o.cancel == nil {
@@ -1073,7 +1108,8 @@ func cronLockPID(p string) int {
 // cronLineText 는 crontab 에 넣을 줄입니다 (매일 00:00, 툴 폴더로 이동해 래퍼 실행, 출력은 버림 — 결과는 mgmt_account.log).
 // rfConf 가 기본 위치(/etc/rf_tool/rf.conf)가 아니면(-rf-conf·RF_TOOL_CONF 로 바꿨으면) 그 절대 경로를 RF_TOOL_CONF 로 넣습니다:
 // cron 은 로그인 셸 환경변수를 받지 않으므로, 넣지 않으면 cron 실행만 rf.conf 없이 돌아 user1 없음·비밀번호 다름을 가르지 못합니다.
-func cronLineText(dir, rfConf string) string {
+// withUser2 면 user2 도 확인하도록 -user2 를 붙입니다 (기본은 user1 만).
+func cronLineText(dir, rfConf string, withUser2 bool) string {
 	env := ""
 	if rfConf != "" && rfConf != defaultRFConf {
 		if a, err := filepath.Abs(rfConf); err == nil {
@@ -1081,7 +1117,11 @@ func cronLineText(dir, rfConf string) string {
 		}
 		env = envRFConf + "=" + shQuote(rfConf) + " "
 	}
-	return "0 0 * * * cd " + shQuote(dir) + " && " + env + "bash account_verify.sh -cron >/dev/null 2>&1"
+	opt := "-cron"
+	if withUser2 {
+		opt += " -user2"
+	}
+	return "0 0 * * * cd " + shQuote(dir) + " && " + env + "bash account_verify.sh " + opt + " >/dev/null 2>&1"
 }
 
 // shQuote 는 sh 에 그대로 넘길 수 있게 필요할 때만 작은따옴표로 감쌉니다.

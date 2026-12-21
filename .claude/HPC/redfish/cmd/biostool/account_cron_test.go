@@ -497,8 +497,19 @@ func TestCronLineOutput(t *testing.T) {
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
-	if got := cronLineText("/opt/my tool", ""); got != "0 0 * * * cd '/opt/my tool' && bash account_verify.sh -cron >/dev/null 2>&1" {
+	if got := cronLineText("/opt/my tool", "", false); got != "0 0 * * * cd '/opt/my tool' && bash account_verify.sh -cron >/dev/null 2>&1" {
 		t.Errorf("공백 경로 %q", got)
+	}
+	// -cron-line -user2 → 그 줄에도 -user2
+	out, err = rtCapture(t, func() error {
+		return cmdAccount([]string{"verify", "-cron-line", "-user2", "-conf", filepath.Join(dir, "bios.conf")})
+	})
+	must(t, err)
+	if want := "0 0 * * * cd " + dir + " && bash account_verify.sh -cron -user2 >/dev/null 2>&1\n"; out != want {
+		t.Errorf("-user2: got %q\nwant %q", out, want)
+	}
+	if err := cmdAccount([]string{"create", "-user2"}); err == nil {
+		t.Error("create -user2 를 받아들임")
 	}
 	if err := cmdAccount([]string{"create", "-cron"}); err == nil {
 		t.Error("create -cron 을 받아들임")
@@ -550,7 +561,7 @@ func TestVerifyFromTodo(t *testing.T) {
 		strings.ToUpper(host)+"\t127.0.0.1\tuser2없음\t-",
 	)
 	out, err := rtCapture(t, func() error {
-		return cmdAccount([]string{"verify", "-from", from, "-no-prompt", "-conf", env.conf, "-hosts", env.hosts,
+		return cmdAccount([]string{"verify", "-user2", "-from", from, "-no-prompt", "-conf", env.conf, "-hosts", env.hosts,
 			"-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")})
 	})
 	must(t, err)

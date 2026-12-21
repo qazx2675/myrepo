@@ -49,6 +49,7 @@ type biosTUIArgs struct {
 	UserSet bool       // -user 를 직접 줌 → 대상을 묻지 않고 그 파일을 쓴다
 	Ref     compareRef // -ref / -ref-json / -diff (비었으면 기준 메뉴)
 	Ignore  *ignoreSet // loadIgnore 결과
+	User2   bool       // -user2: 점검 끝 계정 단계에서 user2 도 확인·생성·재설정 (없으면 user1 만)
 }
 
 // biosFlow 는 대화형 흐름 1회의 상태입니다.
@@ -139,7 +140,7 @@ func (f *biosFlow) accountStep() (savedPaths []string) {
 		return nil
 	}
 	run := f.u.Check
-	changed, err := offerAccountCreateP(f.rc, run, false, false, newTUIPrompter(ui), reportOpts{})
+	changed, err := offerAccountCreateP(acctScope(f.rc, f.a.User2), run, false, false, newTUIPrompter(ui), reportOpts{})
 	if err != nil {
 		f.warns = append(f.warns, "계정 생성 단계 오류: "+err.Error())
 	}
@@ -577,7 +578,7 @@ func (f *biosFlow) collect(prof *Profile) error {
 		defer p.Stop()
 		f.u, err = runUnified(f.rc, unifiedOpts{
 			Profile: prof, FromDump: f.a.O.fromDump, ResultDir: f.rc.Conf.ResultDir, HostsPath: f.a.O.hosts, Ignore: f.a.Ignore,
-			Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: true,
+			Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: f.a.User2,
 		})
 		return nil
 	})
@@ -1320,7 +1321,7 @@ func (f *biosFlow) recheckHostsFor(idx []int, profileOnly bool) {
 		defer p.Stop()
 		re, err = runUnified(&sub, unifiedOpts{
 			Profile: f.u.Check.prof, ResultDir: filepath.Join(f.u.Check.Dir, "recheck"), HostsPath: f.a.O.hosts, Ignore: f.a.Ignore,
-			Collect: progStage{P: p, Idx: 1, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: true, // 종료 때 user2 생성 제안이 새 결과로도 나오게
+			Collect: progStage{P: p, Idx: 1, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: f.a.User2, // 종료 때 user2 생성 제안이 새 결과로도 나오게
 		})
 		return nil
 	})
