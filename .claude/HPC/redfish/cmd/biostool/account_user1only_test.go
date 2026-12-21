@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"biostool/internal/mockbmc"
@@ -202,8 +203,11 @@ func TestCronUser1OnlyResetsUser2States(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Dir(acctStatePath(dir)), 0o700))
 	must(t, os.WriteFile(acctStatePath(dir), []byte(acctStateHeader+"\n"+strings.Join(rows, "\n")+"\n"), 0o600))
 	m := map[string]int{}
+	var mu sync.Mutex // probe 는 워커 여러 개에서 동시에 불린다
 	probe := func(tg Target) []*acctHost {
+		mu.Lock()
 		m[tg.Input]++
+		mu.Unlock()
 		return cronGroup(tg, acctResOK)[:1] // user1 만 확인한 결과
 	}
 	clk := newCronClock(cronAt(19, 0, 0, 1))
@@ -391,5 +395,67 @@ func TestTUIAccountStepDefaultUser1Only(t *testing.T) {
 	}
 	if _, ok := findMockAcct(b, user2Name); ok {
 		t.Errorf("B 에 user2 가 만들어짐")
+	}
+}
+
+// 2026-12-21 통합: 서버별 관리자 계정(rf.conf host:<호스트>_user)도 user1 만 확인할 때 그대로 쓴다.
+// 벤더 계정이 안 되는 서버에서 1순위가 거부되면 서버별 계정 1회로 접속해 같은 세션의 목록으로 user1 없음/비밀번호 다름을 가르고,
+// user2 로그인은 하지 않는다 (세션 생성 = 1순위 1회 + 서버별 계정 1회).
+func TestUser1OnlyHostAdmin(t *testing.T) {
+	badU1 := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot = hostAdmUser, hostAdmPass, true
+		o.Accounts = &mockbmc.AccountOptions{Slots: []mockbmc.Account{
+			{UserName: testUser, Password: "different", RoleID: "Administrator", Enabled: true},
+			{UserName: user2Name, Password: "whatever", RoleID: roleOperator, Enabled: true}}}
+	})
+	noU1 := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot, o.Accounts = hostAdmUser, hostAdmPass, true, &mockbmc.AccountOptions{}
+	})
+	tb, tn := acctTarget(t, badU1), acctTarget(t, noU1)
+	env := u1OnlyEnv(t)
+	env.fb = fbCreds(t, fbConf("hpe")+
+		"host:"+tb.Input+"_user="+hostAdmUser+"\nhost:"+tb.Input+"_pass="+hostAdmPass+"\n"+
+		"host:"+tn.Input+"_user="+hostAdmUser+"\nhost:"+tn.Input+"_pass="+hostAdmPass+"\n")
+
+	for _, c := range []struct {
+		name   string
+		s      *mockbmc.Server
+		tg     Target
+		st     string
+		fixCs  int
+		listed bool
+	}{
+		{"user1 비밀번호 다름", badU1, tb, acctResLogin, fixCaseU1Login, true},
+		{"user1 없음", noU1, tn, acctResNoU1, fixCaseNoU1, false},
+	} {
+		before := sessCount(c.s)
+		g := env.probeVerify(c.tg)
+		if len(g) != 1 {
+			t.Fatalf("%s: user1 만 확인이면 칸 1개 (%d)", c.name, len(g))
+		}
+		h := g[0]
+		if h.Source != credFallback || h.u1Listed != c.listed {
+			t.Errorf("%s: Source=%q u1Listed=%t Status=%s Detail=%q", c.name, h.Source, h.u1Listed, h.Status, h.Detail)
+		}
+		if st, d := classifyVerifyDetail(g); st != c.st || strings.Contains(d, "user2") {
+			t.Errorf("%s: 분류 %s %q", c.name, st, d)
+		}
+		if cs, _, _, _ := classifyFix(g); cs != c.fixCs {
+			t.Errorf("%s: fix 케이스 %d (기대 %d)", c.name, cs, c.fixCs)
+		}
+		if d := sessCount(c.s) - before; d != 2 {
+			t.Errorf("%s: 세션 생성 %d회 (기대 2: 1순위 + 서버별 계정, user2 없음)", c.name, d)
+		}
+	}
+}
+
+// crontab 줄: 바꾼 rf.conf 경로(RF_TOOL_CONF=)와 -user2 가 함께 들어간다.
+func TestCronLineRFConfAndUser2(t *testing.T) {
+	want := "0 0 * * * cd /opt/tool && RF_TOOL_CONF=/opt/tool/rf.conf bash account_verify.sh -cron -user2 >/dev/null 2>&1"
+	if got := cronLineText("/opt/tool", "/opt/tool/rf.conf", true); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := cronLineText("/opt/tool", defaultRFConf, false); got != "0 0 * * * cd /opt/tool && bash account_verify.sh -cron >/dev/null 2>&1" {
+		t.Errorf("기본 %q", got)
 	}
 }
