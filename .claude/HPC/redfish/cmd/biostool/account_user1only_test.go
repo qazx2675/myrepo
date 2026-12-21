@@ -28,25 +28,28 @@ func u1OnlyRC(t *testing.T, urls ...string) *runContext {
 	t.Helper()
 	rc := checkRCFor(t, 1, "", urls...)
 	rc.Conf.User2, rc.Conf.User2Role = user2Name, roleOperator
-	return acctScope(rc, false)
+	return acctScope(rc, false, false)
 }
 
 func TestAcctScope(t *testing.T) {
 	rc := checkRCFor(t, 1, "", "127.0.0.1:1")
 	rc.Conf.User2, rc.Conf.User2Role, rc.Conf.Pass2File = user2Name, roleOperator, filepath.Join(t.TempDir(), "없는-pass2.enc")
-	if got := acctScope(rc, true); got != rc {
-		t.Error("-user2 면 rc 그대로여야 함")
+	if got := acctScope(rc, true, true); got.Conf.User2 != user2Name || got.Conf.roleOff || !got.Conf.u1Role || rc.Conf.u1Role {
+		t.Error("-user2 -role 이면 user2 설정 그대로·권한 비교 켬, 원본은 그대로여야 함")
 	}
-	s := acctScope(rc, false)
+	if got := acctScope(rc, true, false); got.Conf.User2 != user2Name || !got.Conf.roleOff || got.Conf.u1Role {
+		t.Error("-user2 만이면 user2 설정 그대로·권한 비교 끔")
+	}
+	s := acctScope(rc, false, false)
 	if s.Conf.User2 != "" || s.Conf.User2Role != "" || rc.Conf.User2 != user2Name {
 		t.Fatalf("scope user2 %q / 원본 %q", s.Conf.User2, rc.Conf.User2)
 	}
 	// pass2.enc 가 없어도 user1 만 볼 때는 읽지 않으므로 오류가 아니다
-	_, env, err := acctScopeEnv(rc, false, false)
+	_, env, err := acctScopeEnv(rc, false, false, false)
 	if err != nil || len(env.accounts()) != 1 || !env.u1Only {
 		t.Fatalf("user1 만: err %v specs %d u1Only %t", err, len(env.accounts()), env != nil && env.u1Only)
 	}
-	if _, _, err := acctScopeEnv(rc, false, true); err == nil {
+	if _, _, err := acctScopeEnv(rc, false, true, true); err == nil {
 		t.Error("-user2 인데 pass2.enc 가 없어도 오류가 아님")
 	}
 }
@@ -279,7 +282,7 @@ func TestFixDefaultUser1Only(t *testing.T) {
 		o.Fail = map[string]mockbmc.Fault{"GET /redfish/v1/AccountService/Accounts": {Status: 500}}
 	})
 	rc, _, dir := fixSetup(t, c1.URL(), c2.URL(), c3.URL(), c4.URL(), noList.URL())
-	rc = acctScope(rc, false)
+	rc = acctScope(rc, false, false)
 	var out bytes.Buffer
 	res, err := runAccountFix(rc, u1OnlyEnv(t), &accountFlags{}, dir, fixPr(t, "y\nn\n", &out))
 	must(t, err)
@@ -452,10 +455,10 @@ func TestUser1OnlyHostAdmin(t *testing.T) {
 // crontab 줄: 바꾼 rf.conf 경로(RF_TOOL_CONF=)와 -user2 가 함께 들어간다.
 func TestCronLineRFConfAndUser2(t *testing.T) {
 	want := "0 0 * * * cd /opt/tool && RF_TOOL_CONF=/opt/tool/rf.conf bash account_verify.sh -cron -user2 >/dev/null 2>&1"
-	if got := cronLineText("/opt/tool", "/opt/tool/rf.conf", true); got != want {
+	if got := cronLineText("/opt/tool", "/opt/tool/rf.conf", true, false); got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
-	if got := cronLineText("/opt/tool", defaultRFConf, false); got != "0 0 * * * cd /opt/tool && bash account_verify.sh -cron >/dev/null 2>&1" {
+	if got := cronLineText("/opt/tool", defaultRFConf, false, false); got != "0 0 * * * cd /opt/tool && bash account_verify.sh -cron >/dev/null 2>&1" {
 		t.Errorf("기본 %q", got)
 	}
 }

@@ -497,7 +497,7 @@ func TestCronLineOutput(t *testing.T) {
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
-	if got := cronLineText("/opt/my tool", "", false); got != "0 0 * * * cd '/opt/my tool' && bash account_verify.sh -cron >/dev/null 2>&1" {
+	if got := cronLineText("/opt/my tool", "", false, false); got != "0 0 * * * cd '/opt/my tool' && bash account_verify.sh -cron >/dev/null 2>&1" {
 		t.Errorf("공백 경로 %q", got)
 	}
 	// -cron-line -user2 → 그 줄에도 -user2
