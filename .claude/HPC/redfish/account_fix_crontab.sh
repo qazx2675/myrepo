@@ -8,12 +8,13 @@
 #   bash account_fix_crontab.sh -dry-run   # 조치 계획만 출력
 #   bash account_fix_crontab.sh -no-prompt # 케이스별 목록만 출력
 #   bash account_fix_crontab.sh -user2     # user2 케이스도 조치 (기본은 user1 만, user2=·pass2.enc 필요)
+#   bash account_fix_crontab.sh -role      # 권한다름도 다시 확인 (기본은 권한 비교 없음, -user2 와 함께면 user2 권한 변경)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
 #          todo·보류 파일에 조치할 호스트가 있으면 bin/biostool account fix 실행 (나머지 인자는 그대로 전달).
 # 케이스(기본, user1 만): user1 없음 → user1 생성 / user1 로그인 실패 → rf.conf 벤더 관리자로 pass.enc 재설정 (따로 묻고, N 이면
 #         mgmt_account_hold.txt 에 보류). user2 관련 todo 행은 user1 만 다시 확인해 정상이면 todo 에서 뺌.
-# -user2: user1 없음 → user1+user2 생성 / user2 없음·권한 다름 → user2 생성·권한 변경 / user2 로그인 실패 → pass2.enc 로 재설정 /
+# -user2: user1 없음 → user1+user2 생성 / user2 없음 → user2 생성 (-role 이면 권한 다름 → 권한 변경) / user2 로그인 실패 → pass2.enc 로 재설정 /
 #         user1 로그인 실패 → rf.conf 벤더 관리자로 pass.enc 재설정 (따로 묻고, N 이면 mgmt_account_hold.txt 에 보류).
 # 재부팅·BIOS 변경은 하지 않습니다. cron 점검이 실행 중이면 끝난 뒤 다시 실행하라는 안내와 함께 종료합니다.
 set -euo pipefail
@@ -35,7 +36,8 @@ usage() {
   -conf <파일>     설정 파일 (기본 bios.conf) — todo·보류 파일은 이 파일이 있는 폴더에서 찾음
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf, 없어도 됨)
-  -user2           user2 케이스(user2 없음·권한 다름·로그인 실패)도 다시 확인·조치 (없으면 user1 만).
+  -user2           user2 케이스(user2 없음·로그인 실패, -role 과 함께면 권한 다름)도 다시 확인·조치 (없으면 user1 만).
+  -role            권한도 비교 (없으면 권한다름 케이스 없음). user1 권한다름은 수동 조치 안내만.
                    bios.conf 의 user2= 와 pass2.enc 가 필요합니다
 
 대상: mgmt_account_todo.txt (cron 점검 결과) + mgmt_account_hold.txt (보류한 user1 비밀번호 조치).

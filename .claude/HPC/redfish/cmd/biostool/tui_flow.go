@@ -50,6 +50,7 @@ type biosTUIArgs struct {
 	Ref     compareRef // -ref / -ref-json / -diff (비었으면 기준 메뉴)
 	Ignore  *ignoreSet // loadIgnore 결과
 	User2   bool       // -user2: 점검 끝 계정 단계에서 user2 도 확인·생성·재설정 (없으면 user1 만)
+	Role    bool       // -role: 점검 끝 계정 단계에서 user2 권한도 비교·변경 (없으면 권한 조사 없음)
 }
 
 // biosFlow 는 대화형 흐름 1회의 상태입니다.
@@ -140,7 +141,7 @@ func (f *biosFlow) accountStep() (savedPaths []string) {
 		return nil
 	}
 	run := f.u.Check
-	changed, err := offerAccountCreateP(acctScope(f.rc, f.a.User2), run, false, false, newTUIPrompter(ui), reportOpts{})
+	changed, err := offerAccountCreateP(acctScope(f.rc, f.a.User2, f.a.Role), run, false, false, newTUIPrompter(ui), reportOpts{})
 	if err != nil {
 		f.warns = append(f.warns, "계정 생성 단계 오류: "+err.Error())
 	}

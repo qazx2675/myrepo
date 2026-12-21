@@ -313,6 +313,9 @@ func classifyFix(g []*acctHost) (cs int, caseText, action string, manual bool) {
 			return fixCaseU2, acctResNoU2, "user2 생성", false
 		}
 	}
+	if h.u1RoleDiff { // -role: user1 권한은 자동으로 바꾸지 않는다 (로그인한 관리자 계정 자신의 권한)
+		return fixCaseUnknown, "user1 권한 다름 (수동)", "- (BMC 에서 Administrator 로 변경)", false
+	}
 	return fixCaseUnknown, acctResUnknown, "-", false
 }
 
@@ -486,7 +489,14 @@ func fixManualText(r fixRow, user1, user2, role2 string) string {
 	default:
 		fmt.Fprintf(&b, "  1. %s → %s·%s 계정 이름·권한·비밀번호(pass.enc/pass2.enc)·잠금 상태 확인\n", web, user1, user2)
 	}
-	b.WriteString("  조치 후 확인: bash bios.sh access -from mgmt_account_todo.txt\n")
+	chk := "bash bios.sh access -from mgmt_account_todo.txt"
+	if user2 != "" { // -user2 로 조치 중이면 확인도 user2 까지 (없으면 user1 만 확인해 user2 문제가 정상으로 지워짐)
+		chk += " -user2"
+	}
+	if strings.Contains(r.CaseText, "권한") {
+		chk += " -role"
+	}
+	b.WriteString("  조치 후 확인: " + chk + "\n")
 	return b.String()
 }
 
@@ -1279,7 +1289,7 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 		return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 조치하려면 -user2 없이)")
 	}
 	// -user2 가 없으면 user1 만 다시 확인·조치합니다 (user2 케이스 2·3 없음, user1 이 정상이면 "이미 정상" 으로 todo 에서 빠짐).
-	rc, env, err := acctScopeEnv(rc, co.dryRun, af.user2)
+	rc, env, err := acctScopeEnv(rc, co.dryRun, af.user2, af.role)
 	if err != nil {
 		return err
 	}
@@ -1287,6 +1297,9 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	ids := acctSpecsText(env.accounts())
 	if !af.user2 {
 		ids += " — user1 만 확인·조치 (user2 도 하려면 -user2)"
+	}
+	if !af.role {
+		ids += ", 권한 비교 없음 (-role)"
 	}
 	fmt.Printf("설정: %s (id=%s, dry-run=%t)\n", co.conf, ids, co.dryRun)
 	fmt.Printf("툴 폴더: %s\n", filepath.ToSlash(dir))

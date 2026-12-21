@@ -91,6 +91,8 @@ type cronOpts struct {
 	// User1Only 는 -user2 없이 돌린 cron 입니다 (user1 만 확인). 시작할 때 상태 파일의 user2 관련 행(acctUser2State)을
 	// 미확인으로 되돌려 이번 실행에서 user1 기준으로 다시 확인하고, todo 에도 남기지 않습니다 (resetUser2States).
 	User1Only bool
+	// NoRole 은 -role 없이 돌린 cron 입니다 (권한 비교 없음). 시작할 때 상태 파일의 권한다름 행을 미확인으로 되돌립니다 (resetScopeStates).
+	NoRole bool
 
 	cancel <-chan struct{} // 시험용 취소 (nil 이면 SIGINT/SIGTERM 을 받음)
 	onJobs func(int)       // 시험용: 동시 수가 정해질 때마다 불림
@@ -196,7 +198,7 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 		return acctResUnknown, strings.TrimSpace(h.Status + " " + h.Detail)
 	}
 	if len(g) < 2 || g[1] == nil {
-		return acctResOK, ""
+		return u1RoleResult(h)
 	}
 	u := g[1]
 	u2 := "user2(" + sanitizeDetail(u.User) + ")"
@@ -214,11 +216,19 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 	case u.Status == acctNeedCreate:
 		return acctResUnknown, u2 + " " + u.Detail
 	case u.Status == acctPresent && u.Login == acctLoginOK:
-		return acctResOK, ""
+		return u1RoleResult(h)
 	case u.Status == StatusUnreachable || u.Status == StatusTimeout:
 		return acctResUnreach, u.Detail
 	}
 	return acctResUnknown, strings.TrimSpace(u2 + " " + u.Status + " " + u.Detail)
+}
+
+// u1RoleResult 는 user1(1순위 접속 OK)·user2 가 모두 정상일 때의 결과입니다: -role 로 user1 권한이 Administrator 계열이 아니면 권한다름.
+func u1RoleResult(h *acctHost) (string, string) {
+	if h.u1RoleDiff {
+		return acctResRole, "user1(" + sanitizeDetail(h.User) + ") 권한 " + orDefault(sanitizeDetail(h.curRole), "?") + " → " + roleAdministrator
+	}
+	return acctResOK, ""
 }
 
 // acctDisabledText 는 계정 목록에 있으나 Enabled=false 인 계정의 사유입니다 (fix 는 이 계정의 비밀번호를 바꾸지 않음).
@@ -239,27 +249,33 @@ func acctUser2State(st *acctState) bool {
 		return false
 	}
 	switch st.Result {
-	case acctResNoU2, acctResRole:
+	case acctResNoU2:
 		return true
+	case acctResRole:
+		return !strings.HasPrefix(st.Detail, "user1(") // user1 권한다름(-role)은 user2 행이 아님
 	case acctResLogin:
 		return strings.HasPrefix(st.Detail, "user2(")
 	}
 	return false
 }
 
-// resetUser2States 는 user2 관련 행(acctUser2State)을 미확인으로 되돌립니다 (Checked·Result·사유·FixFails·Muted 초기화, IP 는 유지).
-// -user2 없이(user1 만) 돌릴 때 옛 user2 결과가 정상 외로 계속 남지 않게 하고, 그 호스트는 다음 확인에서 user1 기준으로 다시 봅니다.
-// 되돌린 행 수를 돌려줍니다.
-func resetUser2States(m map[string]*acctState) int {
+// resetScopeStates 는 이번 실행이 조사하지 않는 항목의 행을 미확인으로 되돌립니다: user1Only 면 user2 관련 행(acctUser2State),
+// noRole 이면 권한다름 행(user1·user2 모두). 옛 결과가 정상 외로 계속 남지 않고 이번 실행에서 다시 확인됩니다. 되돌린 행 수를 돌려줍니다.
+func resetScopeStates(m map[string]*acctState, user1Only, noRole bool) int {
 	n := 0
 	for _, st := range m {
-		if acctUser2State(st) {
+		if (user1Only && acctUser2State(st)) || (noRole && st != nil && st.Result == acctResRole) {
 			st.Checked, st.Result, st.Detail, st.FixFails, st.Muted = "", "", "", 0, false
 			n++
 		}
 	}
 	return n
 }
+
+// resetUser2States 는 user2 관련 행(acctUser2State)을 미확인으로 되돌립니다 (Checked·Result·사유·FixFails·Muted 초기화, IP 는 유지).
+// -user2 없이(user1 만) 돌릴 때 옛 user2 결과가 정상 외로 계속 남지 않게 하고, 그 호스트는 다음 확인에서 user1 기준으로 다시 봅니다.
+// 되돌린 행 수를 돌려줍니다.
+func resetUser2States(m map[string]*acctState) int { return resetScopeStates(m, true, false) }
 
 // cronHardenConf 는 cron 모드 요청 설정입니다: 타임아웃 10초, 통신 오류 재시도 1회 (로그인 거부는 재시도 없음).
 func cronHardenConf(c *Config) {
@@ -544,8 +560,8 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	if x.m, err = loadAcctState(x.statePath); err != nil {
 		return sum, fmt.Errorf("상태 파일 %s: %w", x.statePath, err)
 	}
-	if o.User1Only {
-		resetUser2States(x.m) // 미확인 → 이번 실행의 점검 예정 맨 앞, todo 에서도 빠짐
+	if o.User1Only || o.NoRole {
+		resetScopeStates(x.m, o.User1Only, o.NoRole) // 미확인 → 이번 실행의 점검 예정 맨 앞, todo 에서도 빠짐
 	}
 
 	if o.cancel == nil {
@@ -1108,8 +1124,8 @@ func cronLockPID(p string) int {
 // cronLineText 는 crontab 에 넣을 줄입니다 (매일 00:00, 툴 폴더로 이동해 래퍼 실행, 출력은 버림 — 결과는 mgmt_account.log).
 // rfConf 가 기본 위치(/etc/rf_tool/rf.conf)가 아니면(-rf-conf·RF_TOOL_CONF 로 바꿨으면) 그 절대 경로를 RF_TOOL_CONF 로 넣습니다:
 // cron 은 로그인 셸 환경변수를 받지 않으므로, 넣지 않으면 cron 실행만 rf.conf 없이 돌아 user1 없음·비밀번호 다름을 가르지 못합니다.
-// withUser2 면 user2 도 확인하도록 -user2 를 붙입니다 (기본은 user1 만).
-func cronLineText(dir, rfConf string, withUser2 bool) string {
+// withUser2 면 user2 도 확인하도록 -user2 를, withRole 이면 권한도 비교하도록 -role 을 붙입니다 (기본은 user1 계정 유무·로그인만).
+func cronLineText(dir, rfConf string, withUser2, withRole bool) string {
 	env := ""
 	if rfConf != "" && rfConf != defaultRFConf {
 		if a, err := filepath.Abs(rfConf); err == nil {
@@ -1120,6 +1136,9 @@ func cronLineText(dir, rfConf string, withUser2 bool) string {
 	opt := "-cron"
 	if withUser2 {
 		opt += " -user2"
+	}
+	if withRole {
+		opt += " -role"
 	}
 	return "0 0 * * * cd " + shQuote(dir) + " && " + env + "bash account_verify.sh " + opt + " >/dev/null 2>&1"
 }

@@ -40,6 +40,12 @@ type Config struct {
 	XMLHostPrefix []string
 	// User2Roles 는 벤더별 두 번째 계정 권한입니다 (user2_role_<vendor>, 키는 fallbackVendors 소문자). 없는 벤더·모르는 벤더는 User2Role.
 	User2Roles map[string]string
+
+	// roleOff·u1Role 은 로그인 확인 경로(access·-cron·fix·점검 끝 계정 단계)의 권한 조사 범위입니다 (acctScope 가 정함, 파일 설정 아님).
+	// roleOff 면 권한 비교(user2 권한다름·권한 변경)를 하지 않고, u1Role 이면 user1 권한도 Administrator 와 비교합니다 (-role).
+	// account create(bash bios.sh account)는 acctScope 를 거치지 않으므로 둘 다 false — 예전 그대로 user2 권한을 맞춥니다.
+	roleOff bool
+	u1Role  bool
 }
 
 func defaultConfig() Config {

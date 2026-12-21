@@ -4,12 +4,13 @@
 # 사용법:
 #   bash account_verify.sh                 # user1 로 실제 로그인 확인 → 안 되는 서버 목록 → [y/N](기본 N) 생성
 #   bash account_verify.sh -user2          # user2 도 확인 (user2 생성·비밀번호 재설정 포함, user2=·pass2.enc 필요)
+#   bash account_verify.sh -role           # 권한도 비교 (user1 은 Administrator 인지, -user2 와 함께면 user2 권한도)
 #   bash account_verify.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
 #   bash account_verify.sh -no-prompt      # 묻지 않고 확인 결과만 출력
 #   bash account_verify.sh -user list.txt -j 50
 #   bash account_verify.sh -from mgmt_account_todo.txt   # todo·보류 파일의 호스트만 확인 (user.txt 불필요)
 #   bash account_verify.sh -cron           # crontab 용: 점검 예정 호스트만 읽기 전용 확인, 질문·쓰기 없음 → mgmt_account.log
-#   bash account_verify.sh -cron-line      # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음, -user2 와 함께면 그 줄에도 -user2)
+#   bash account_verify.sh -cron-line      # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음, -user2·-role 과 함께면 그 줄에도)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
 #          bin/biostool account verify 실행 (나머지 인자는 그대로 전달).
@@ -42,8 +43,10 @@ usage() {
                    질문·BMC 쓰기 없음, 동시 5~30 자동, 07:55 이후 새 시작 없음, 중복 실행은 잠금으로 건너뜀.
                    결과: mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt(조치 필요, bash bios.sh fix)
   -window HH:MM    (-cron) 시간창 끝 (기본 08:00)
-  -cron-line       crontab 에 넣을 줄만 출력 (-user2 와 함께 주면 그 줄에도 -user2)
+  -cron-line       crontab 에 넣을 줄만 출력 (-user2·-role 과 함께 주면 그 줄에도 들어감)
   -user2           user2 도 확인 (없으면 user1 만 — user2 로그인 시도·user2 생성·재설정 없음).
+  -role            권한도 비교 (없으면 권한 조사 없음). user1 은 Administrator 가 아니면 권한다름으로
+                   보고만 하고(자동 변경 없음), -user2 와 함께면 user2 권한이 user2_role 과 다를 때 권한다름·권한 변경.
                    bios.conf 의 user2= 와 pass2.enc 가 필요합니다 (없으면 user1 만 확인할 때는 필요 없음)
 
 처음 한 번 준비할 것:

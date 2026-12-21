@@ -93,7 +93,7 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 			}
 		case h.Status == "" && h.CredSource == credPrimary && h.user2 == acctNeedCreate && rc.Conf.User2 != "":
 			u2 = append(u2, h)
-		case h.Status == "" && h.CredSource == credPrimary && h.user2 == acctPresent && rc.Conf.User2 != "" &&
+		case h.Status == "" && h.CredSource == credPrimary && h.user2 == acctPresent && rc.Conf.User2 != "" && !rc.Conf.roleOff &&
 			user2RoleDiffers(&acctMember{RoleID: h.user2Role}, rc.Conf.user2RoleFor(hostVendor(h))):
 			u2 = append(u2, h) // user2 는 있지만 권한이 설정과 다름 → 권한만 바꿀 대상
 		case h.Status == StatusAuthFail:
@@ -178,7 +178,11 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	}
 	if both := append(append([][]*acctHost(nil), needFB...), needU2...); len(both) > 0 {
 		if len(needFB) > 0 && len(specs) > 1 {
-			fmt.Fprintf(w, "두 번째 계정 %s(%s)도 같은 호스트에 함께 만듭니다 (이미 있으면 건너뜀, 권한이 다르면 권한만 바꿈).\n", specs[1].User, rc.Conf.user2RolesText())
+			how := "이미 있으면 건너뜀, 권한이 다르면 권한만 바꿈"
+			if rc.Conf.roleOff {
+				how = "이미 있으면 건너뜀, 권한은 비교하지 않음 — -role"
+			}
+			fmt.Fprintf(w, "두 번째 계정 %s(%s)도 같은 호스트에 함께 만듭니다 (%s).\n", specs[1].User, rc.Conf.user2RolesText(), how)
 		}
 		proceed := true
 		if !noPrompt { // -no-prompt 는 만들지 않으므로 묻지 않는다

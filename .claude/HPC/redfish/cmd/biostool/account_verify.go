@@ -137,9 +137,13 @@ func (e *acctEnv) resetUser2Pass(h *acctHost) {
 // ---- account verify 명령 ----
 
 // verifyUser1Text 는 account_verify.tsv 의 user1 칸 값입니다: OK(1순위 계정으로 접속) / FALLBACK(2순위로만 접속) / 그 밖은 상태.
+// -role 로 user1 권한을 비교해 Administrator 계열이 아니면 ROLE(<현재 RoleId>) 입니다.
 func verifyUser1Text(h *acctHost) string {
 	switch h.Status {
 	case acctPrimaryOK:
+		if h.u1RoleDiff {
+			return "ROLE(" + orDefault(sanitizeDetail(h.curRole), "?") + ")"
+		}
 		return "OK"
 	case acctNeedCreate:
 		return "FALLBACK"
@@ -295,13 +299,16 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	}
 
 	// 2. 요약·목록·결과 파일
-	var c1 struct{ ok, fb, auth, other int }
+	var c1 struct{ ok, fb, auth, other, role int }
 	var c2 struct{ ok, fail, missing, unknown int }
 	var bad []*acctHost // 접근이 안 되는 호스트 (user1 칸 기준 목록 행)
 	for _, g := range groups {
 		switch g[0].Status {
 		case acctPrimaryOK:
 			c1.ok++
+			if g[0].u1RoleDiff {
+				c1.role++
+			}
 		case acctNeedCreate:
 			c1.fb++
 		case StatusAuthFail:
@@ -323,12 +330,17 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 				c2.unknown++
 			}
 		}
-		if g[0].Status != acctPrimaryOK || u2 != "OK" {
+		if g[0].Status != acctPrimaryOK || g[0].u1RoleDiff || u2 != "OK" {
 			bad = append(bad, g[0])
 		}
 	}
 	fmt.Fprintf(w, "\n접근 확인 결과 (%d대)\n", n)
 	fmt.Fprintf(w, "  user1(%s) 접속 OK %d / 2순위로만 %d / 인증 실패 %d / 그 밖 %d\n", sanitizeDetail(user1), c1.ok, c1.fb, c1.auth, c1.other)
+	if env.u1Role {
+		fmt.Fprintf(w, "  user1 권한(-role): Administrator 아님 %d — BMC 에서 직접 바꾸십시오 (자동 변경 없음)\n", c1.role)
+	} else {
+		fmt.Fprintln(w, "  권한은 비교하지 않았습니다 (비교하려면 -role)")
+	}
 	if withU2 {
 		fmt.Fprintf(w, "  user2(%s) 로그인 OK %d / 실패 %d / 없음 %d / 미확인 %d\n", sanitizeDetail(user2), c2.ok, c2.fail, c2.missing, c2.unknown)
 	} else {
