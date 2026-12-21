@@ -4,6 +4,23 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 변경 (권한 비교도 옵션 — `-role`, 기본 조사는 user1 계정 유무·로그인뿐) - 2026-12-21
+
+요청: "권한도 일단 기본값으로 제외하고 옵션을 줘야 조사하도록 한다. 기본값 조사는 user1 계정의 여부이다." 아래 `-user2` 변경과 같은 로그인 확인 경로에 `-role` 을 더했습니다. 사양·가정은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 13절.
+
+- **기본(옵션 없음)**: user1 이 있고 로그인되는지만 봅니다. 권한 조회·비교가 없어 `권한다름` 케이스, 권한 질문(`user2_role` 묻기), 권한 변경 제안·PATCH 가 log·todo·상태·fix·TUI 어디에도 나오지 않습니다. user1 없음·로그인실패·통신불가·확인불가 판정용 목록 읽기와 로그인 횟수는 그대로입니다.
+- **`-user2` 만**: user2 유무·로그인(+ 생성·pass2.enc 재설정). 이미 있는 user2 의 권한은 비교·변경하지 않습니다(`updateRole` 건너뜀).
+- **`-role` 만**: user1 권한을 Administrator 와 비교합니다(1순위 세션에서 계정 목록 GET 1회, 로그인 추가 없음). 다르면 `권한다름` — 사유 `user1(<ID>) 권한 <현재> → Administrator`, access 표 `ROLE(<현재>)`, 요약 줄 「user1 권한(-role): Administrator 아님 N」. 자동 변경은 하지 않고 fix 는 「user1 권한 다름 (수동)」 안내만 합니다. 권한을 판정할 수 없으면(목록을 못 읽음 — 권한 낮은 user1 에 흔함, 목록에 user1 안 보임, RoleId 를 모름) 정상으로 두지 않고 `확인불가`(`user1(<ID>) 권한 확인 못 함 — …`, 표 `ROLE(?)`, 요약 「확인 못 함 N」)입니다.
+- **`-user2 -role`**: 2026-12-21 이전 동작(user2 권한다름·권한 변경) + user1 권한 비교.
+- **cron**: `-cron-line -user2 -role` 이면 줄에 `-cron -user2 -role`. `-role` 없는 cron 은 시작할 때 상태 파일의 `권한다름` 행(user1·user2)을 미확인으로 되돌려 다시 확인합니다(`resetScopeStates`). 이미 넣은 crontab 줄은 업데이트 뒤 권한을 보지 않으므로, 예전처럼 보려면 `-cron` 뒤에 `-user2 -role` 을 붙이십시오.
+- **fix 안내**: 수동 조치의 「조치 후 확인」 명령에 `-user2`(user2 조치 중일 때)·`-role`(권한 케이스일 때)을 붙여, 기본(user1 만) 확인이 user2·권한 문제를 정상으로 지우지 않게 했습니다.
+- **바뀌지 않는 것**: `bash bios.sh account`(`account create`)는 예전 그대로 user2 권한을 맞춥니다. `account create`·`change` 에 `-role` 을 주면 오류.
+- **구현**: `Config.roleOff`·`u1Role`(파일 설정 아님) 을 `acctScope(rc, withUser2, withRole)` 가 정하고 `newAcctEnv` 가 `skipRole`·`u1Role` 로 옮깁니다. `probe` 는 `skipRole` 이면 `acctNeedRoleUpdate` 를 만들지 않고, `u1Role` 이면 1순위 접속 세션에서 user1 권한을 봅니다. `account_check.go` 의 점검 끝 권한 제안도 `roleOff` 면 없음. `-role` 플래그: `account verify`·`fix`, `bios`/`check`(점검 끝 계정 단계, TUI `Role`).
+- **가정(사용자 확인 전)**: user1 기대 권한은 Administrator 계열(벤더별 관리자 RoleId 포함, RoleId 를 모르면 다르다고 하지 않음). user1 권한은 로그인한 관리자 자신의 권한이라 자동 변경하지 않음. 점검 끝 계정 단계의 `-role` 은 user2 권한(-user2 와 함께)만 켬. 
+- 시험: `account_role_opt_test.go`(기본 계정 목록 GET 0회·정상, `-role` 권한다름·세션 1회·자동 변경 없음, `-user2` 만 user2 권한 그대로·`updateRole` 안 함, `-user2 -role` 예전 권한다름, `resetScopeStates` 조합 4가지, 기본 cron 이 권한다름 행 되돌림·todo 에 없음, `syncVerifyOK` user1 만 정상이면 user2 행 정상 처리, crontab 줄 `-role`, `create -role` 오류, `u1RoleCheck` 판정 불가 3가지 → 확인불가, 대화형 `access -role` 질문·BMC 쓰기 없음, 점검 끝 계정 단계 `-user2` 만이면 권한 제안·PATCH 없음·`-user2 -role` 이면 권한 변경 계획). 기존 권한 시험은 옵션을 받지 않는 `newAcctEnv` 문맥(권한 비교 켬)이라 그대로 통과.
+- 바이너리: 이 절과 아래 `-user2`·12-19 통합 변경을 모두 담은 소스(HEAD)로 다시 빌드 — `bin/biostool`(os8) go1.26.5, 8876194 바이트, sha256 `96f8b5a09a50c9f4c39af4c49c810a178fda89eeeba2cbc452a2e1072af9580e`; `bin/biostool_os6` go1.20.14, 7471104 바이트, sha256 `009799d8d04c00e15c852090b7067df9a6cefc9d5b4f7748d3035fa9236b9542` (12-19 결정대로 os6 는 쓰지 않지만 옛 소스 바이너리가 os8 과 어긋나지 않게 같은 소스로 맞춤 — 쓰지 않으면 교체하지 않아도 됨). 12-19 빌드는 go1.27.5 였고 이번은 랩 표준 go1.26.5 입니다(차이는 툴체인 버전뿐, 시험·종단 확인은 이 바이너리로 함).
+- 랩 종단 확인(mockbmc): user1 권한 Operator 인 mock — 기본 `access` 는 「권한은 비교하지 않았습니다」·할 일 없음(계정 목록 GET 0 은 단위 시험으로 확인), `-role` 은 `user1=ROLE(Operator)`·「Administrator 아님 1」; `-cron -role` 은 상태·todo 에 `권한다름 user1(rfuser) 권한 Operator → Administrator`, 이어서 기본 `-cron` 이 그 행을 되돌려 `OK`·todo 권한다름 0; user2 권한 ReadOnly(설정 Operator) mock — `-cron -user2` 는 OK, `-cron -user2 -role` 은 `권한다름 user2(ops1) 권한 ReadOnly → Operator`; `fix -role -no-prompt` 는 「user1 권한 다름 (수동)」; mock 권한은 바뀌지 않음; `-cron-line -user2 -role` 줄 확인; 기존 기본/`-user2`/서버별 관리자/20대 cron 시험 재확인(로그인 실패 0·쓰기 0); 출력·결과에 비밀번호 없음.
+
 ### 변경 (로그인 확인은 기본 user1 만, `-user2` 를 줘야 user2 도 확인) - 2026-12-21
 
 로그인 확인 경로 네 곳이 기본으로 user1(1순위 계정)만 확인합니다. user2 를 보려면 `-user2` 를 줍니다(주면 지금까지와 똑같이 동작). 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 12절(8~10절 동작은 `-user2` 일 때 그대로).
@@ -18,8 +35,6 @@
 - 시험: `account_user1only_test.go`(기본 verify 에서 user2 로그인 0회·세션 생성 1회·tsv user2 열 `-`, 기본 생성은 user1 만, 기본 cron 의 2순위 판정·20대 로그에 user2 없음·상태 행 되돌림, fix 기본 케이스·수동 안내, `cmdAccount fix`/`verify` 기본, TUI 기본 계정 단계), user2 를 시험하던 기존 시험은 `-user2`(`User2: true`)를 주도록 고침. `offer_mixed.golden` 은 그대로.
 - 랩 종단 확인(mockbmc, user1 있음·user2 없음): 기본 `access -no-prompt` 는 「모든 호스트에서 user1 이 로그인됩니다」, mock 세션 생성 1·로그인 실패 0; `-user2` 는 `user2=MISSING` 과 생성 계획을 보여 줌; 기본 `-cron` 20대는 정상 외 0·로그/todo 에 user2 0줄·쓰기 0; `user2=` 없는 bios.conf 에서 `-user2` 는 래퍼가 거부하고 기본은 실행됨; 출력·결과 파일에 비밀번호 없음.
 - **12-19 다른 세션 변경과 통합**(2026-12-21, `origin/bios-collect` 위로 rebase): 계정 cron·fix 수정, 카나리 인증 확인, `#muted`, 비활성 계정, `account create -from`, rf.conf `host:<호스트>_user` 서버별 관리자 계정은 그대로 두고, 그 위에서 로그인 확인 기본 user1 만이 동작합니다. `-cron-line` 은 바꾼 rf.conf 경로(`RF_TOOL_CONF=`)와 `-user2` 를 함께 넣습니다. 서버별 관리자 계정은 user1 만 확인할 때도 2순위 접속·같은 세션 목록 판정에 그대로 쓰입니다(`TestUser1OnlyHostAdmin`, 랩: 공장 기본값 mock 에서 기본 `access` 가 서버별 계정 1회로 접속해 user1 없음 판정, user2 로그인 0회). ACCOUNT_SPEC 의 이 절은 다른 세션의 11절(생성 대상 지정·서버별 관리자 계정) 뒤로 12절이 되었습니다.
-- `bin/biostool`(os8) 통합 소스로 다시 빌드: go1.26.5, 8872098 바이트, sha256 `9c383e3f357a7d7bd8fefe80a0832a03ef31ca5add00c01d7bfec00d1b896e3d` (12-19 빌드는 go1.27.5 였음 — 랩 표준 go1.26.5 로 빌드, 동작 차이 없음).
-- `bin/biostool_os6` 도 같은 소스로 함께 빌드: go1.20.14, 7462912 바이트, sha256 `829f2034ab40dc7cc95f0791f955f265714a1c7236db2dc10402f4443892d050`. 12-19 결정대로 os6 는 쓰지 않지만, 옛 소스(9171f7b5) 바이너리가 남아 os8 과 동작이 어긋나지 않게 같은 소스로 맞춰 두었습니다(쓰지 않으면 교체하지 않아도 됨).
 
 ### 추가 (계정 생성 대상 지정 `-from` · 서버별 관리자 계정) - 2026-12-19
 
