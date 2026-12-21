@@ -22,7 +22,7 @@ mkdir -p "$OUT/bin" "$OUT/etc" "$OUT/var"
 go build -mod=vendor -trimpath -ldflags "-s -w -X main.Version=$VER" -o "$OUT/bin/gosh" .
 
 # 설정 파일·래퍼 (share/ 가 원본)
-cp share/etc/gosh.csh share/etc/vimrc share/etc/help.txt share/etc/dir.conf.sample share/etc/autostart.conf.sample "$OUT/etc/"
+cp share/etc/gosh.csh share/etc/vimrc share/etc/help.txt share/etc/dir.conf.sample share/etc/autostart.conf.sample share/etc/complete.conf.sample "$OUT/etc/"
 cp share/cshrc "$OUT/.cshrc"
 cp share/autostart.csh "$OUT/autostart.csh"
 cp share/bin/mn "$OUT/bin/mn"

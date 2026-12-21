@@ -127,6 +127,8 @@ type cand struct {
 	text  string // 넣을 문자열 (단어 전체)
 	show  string // 목록에 보일 이름
 	isDir bool
+	// noSpace: 완성 뒤 띄어쓰기를 붙이지 않음 (--opt= 처럼 값이 이어지는 후보)
+	noSpace bool
 }
 
 // foldName 은 tcsh complete 설정에 맞춰 비교용 이름을 만든다.
@@ -193,6 +195,12 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		return out
 	}
 	dirOnly := first == "cd" || first == "pushd" || first == "rmdir" || first == "chdir"
+	if !dirOnly {
+		// 하위 명령·옵션·서비스 이름 (argcomp.go). 후보가 없으면 예전처럼 파일 이름
+		if cs, ok := s.argCands(s.wordsBeforeCursor(), raw); ok && len(cs) > 0 {
+			return cs
+		}
+	}
 	out = s.fileCands(raw, dirOnly)
 	if !strings.ContainsRune(raw, '/') && hostCommand(first) {
 		for _, h := range knownHosts() {
@@ -202,6 +210,20 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		}
 	}
 	return out
+}
+
+// wordsBeforeCursor 는 현재 명령(; | & 뒤)에서 커서 단어 앞의 단어들 (\ 와 따옴표를 푼 것).
+func (s *Session) wordsBeforeCursor() []string {
+	_, start, _ := s.buf.currentWord()
+	seg := string(s.buf.r[:start])
+	if i := strings.LastIndexAny(seg, ";|&`("); i >= 0 {
+		seg = seg[i+1:]
+	}
+	f := strings.Fields(seg)
+	for i := range f {
+		f[i] = unescapeWord(f[i])
+	}
+	return f
 }
 
 // firstArg 는 줄의 둘째 단어(첫 인자)를 돌려준다.
@@ -390,7 +412,7 @@ func (s *Session) complete() {
 		ins := escapeWord(c.text)
 		if c.isDir {
 			ins += "/"
-		} else {
+		} else if !c.noSpace {
 			ins += " "
 		}
 		s.buf.replaceWord(start, ins)

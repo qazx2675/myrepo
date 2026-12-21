@@ -1,0 +1,17 @@
+# gosh Tab 인자 완성 추가 표 (선택)
+# 쓰려면 이 파일을 같은 폴더에 complete.conf 로 복사해 고치십시오. 고치면 다음 Tab 부터 바로 반영됩니다.
+# 기본 표(systemctl, journalctl, service, firewall-cmd, nmcli, ip, dnf/yum, rpm, virsh, ipmitool, git 등)에
+# 덧붙여집니다. 표에 없는 명령도 옵션(-로 시작)은 man 페이지에서 찾아 줍니다. 명령은 실행하지 않습니다.
+#
+# 형식:  경로 : 후보...
+#   경로   명령 [하위명령 ...]   각 칸은 a|b 로 여러 개, @ 는 "앞의 값 아무거나"
+#   후보   하위명령, -옵션, --값받는옵션= , @종류
+#          종류: unit(systemd 유닛) service target iface(네트워크 장치) host user group signal zone file dir
+#   경로 끝이 옵션이면 그 옵션 뒤에 올 값 후보
+#
+# 예:
+# toolhub : list run edit --dir=
+# toolhub run : @file
+# toolhub --dir : /data/auto_setup /home-test
+# myctl : start stop status -v --verbose
+# myctl start|stop|status : @service

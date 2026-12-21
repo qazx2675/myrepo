@@ -161,6 +161,7 @@ if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) sour
 | → | 회색 제안 완성: 치는 동안 예전 기록에서 이어질 명령이 회색으로 보이면 → 로만 넣음 (Tab·End 로는 들어가지 않음) |
 | Alt+F / Ctrl+→ | 회색 제안에서 한 단어만 넣기 |
 | Tab · Esc Esc | csh 처럼 명령·파일·폴더·호스트 이름 완성 (여러 개면 공통 부분, 그다음 목록). 회색 제안이 떠 있어도 제안 대신 이름 완성. tcsh 에 `set complete=enhance`(또는 `igncase`)가 있으면 대소문자 무시 |
+| Tab (명령 뒤) | 하위 명령·옵션·값 완성: `systemctl st`→`status`, `systemctl status ss`→`sshd`, `journalctl -u`·`--unit=` 뒤 유닛, `nmcli con`·`ip addr`·`dnf`·`firewall-cmd --zone=` 등. `-` 로 시작하면 옵션 (표에 없는 명령은 man 페이지에서). 명령을 실행하지 않고 유닛 폴더·man 파일만 읽음. 후보가 없으면 예전처럼 파일 이름. 표 덧붙이기: `etc/complete.conf` (예시 `complete.conf.sample`) |
 | Ctrl+D (줄 끝) | 완성 후보 목록만 보기 (tcsh 와 같음). 빈 줄에서는 gosh 종료 |
 | Ctrl+R | 기록 검색: 예전에 친 명령을 글자 몇 개로 찾음 — 글자 순서만 맞으면 됨 (↑↓ 선택 · Enter 넣기 · ESC 취소). gosh 기록 파일 전체와 tcsh 기록(`~/.history` 또는 `$histfile`)까지 찾습니다 (`set history` 로 출력을 줄여 놓아도 상관없음) |
 | ↑ / ↓ | csh 처럼 바로 앞 / 뒤 명령 (친 글자와 상관없이) |

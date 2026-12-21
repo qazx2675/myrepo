@@ -1167,3 +1167,29 @@ func TestE2ESSHHandoff(t *testing.T) {
 		t.Errorf("패턴 밖 서버는 그대로여야 함: %q", out)
 	}
 }
+
+// TestE2EArgComplete 는 Tab 으로 하위 명령·옵션이 완성되고, 파일 완성은 그대로인지 본다 (v1.7.0).
+func TestE2EArgComplete(t *testing.T) {
+	home := buildHome(t)
+	os.WriteFile(filepath.Join(home, "etc", "complete.conf"), []byte("zztool : deploy-all rollback --zz-env=\n"), 0644)
+	defer os.Remove(filepath.Join(home, "etc", "complete.conf"))
+	bin := t.TempDir()
+	for _, n := range []string{"systemctl", "zztool"} {
+		os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\necho ARGS: \"$@\"\n"), 0755)
+	}
+	p := startGoshAt(t, home, 24, 100, "PATH="+bin+":"+os.Getenv("PATH"))
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "stat-file.txt"), nil, 0644)
+	p.run("cd "+d, "")
+	p.send("systemctl --no-pa\t")
+	p.send("stat\t")
+	p.run("", "ARGS: --no-pager status")
+	p.send("zztool dep\t")
+	p.send("--zz-e\tprod")
+	p.run("", "ARGS: deploy-all --zz-env=prod")
+	// 표에 없는 자리는 예전처럼 파일 이름
+	p.send("zztool deploy-all stat-\t")
+	p.run("", "ARGS: deploy-all stat-file.txt")
+	p.send("echo stat-\t")
+	p.run("", "stat-file.txt")
+}

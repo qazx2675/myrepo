@@ -48,7 +48,7 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.6.1, 실제로 써 본 화면</h1>
+      <h1>gosh v1.7.0, 실제로 써 본 화면</h1>
       <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Esc+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
@@ -114,7 +114,7 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 
 <section id="csh"><div class="wrap">
   <h2>Tab·↑·Esc·Ctrl+D 는 csh 원래대로</h2>
-  <p class="sub">v1.2.3·v1.3. Tab 은 언제나 파일·명령 이름 완성이고 회색 제안은 → 로만 들어갑니다. ↑ 는 친 글자와 상관없이 바로 앞 명령, Esc 두 번은 완성, 줄 끝 Ctrl+D 는 후보 목록입니다. <code>${#배열}</code>·<code>unset</code> 도 csh 그대로 처리하고, <code>set complete=enhance</code> 면 대소문자 무시 완성을 따라갑니다.</p>
+  <p class="sub">v1.2.3·v1.3. Tab 은 언제나 파일·명령 이름 완성이고 회색 제안은 → 로만 들어갑니다. ↑ 는 친 글자와 상관없이 바로 앞 명령, Esc 두 번은 완성, 줄 끝 Ctrl+D 는 후보 목록입니다. <code>${#배열}</code>·<code>unset</code> 도 csh 그대로 처리하고, <code>set complete=enhance</code> 면 대소문자 무시 완성을 따라갑니다. v1.7 부터는 명령 뒤에서 하위 명령·옵션·서비스 이름도 완성합니다 (<code>systemctl st</code>→<code>status</code>, <code>status ss</code>→<code>sshd</code>).</p>
   <div class="pair">
     <figure><div class="shot"><img src="img/t1_tab_list.png" alt="cat 뒤 Tab 이 파일 목록을 보여 준 화면" loading="lazy" width="1007" height="567"></div>
       <figcaption><b>cat 뒤 Tab.</b> 회색으로 예전 명령(readme.txt)이 떠 있어도 Tab 은 이 폴더 파일 목록을 보여 줍니다.</figcaption></figure>

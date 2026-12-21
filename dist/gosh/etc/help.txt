@@ -6,6 +6,7 @@
 →                   회색 제안 완성: 치는 동안 예전 기록에서 이어질 명령이 회색으로 보이면 → 로만 넣습니다 (끄려면 setenv GOSH_GHOST off)
 Ctrl+→ 또는 Alt+F   회색 제안을 한 단어만 넣기
 Tab 또는 Esc Esc   명령·파일·폴더·호스트 이름 완성 (여러 개면 목록) — 회색 제안은 넣지 않음
+                   명령 뒤에선 하위 명령·옵션·서비스 이름도 (systemctl st→status, sshd), -로 시작하면 옵션
 Ctrl+D (줄 끝)      완성 후보 목록만 보기 (tcsh 와 같음) · set complete=enhance 면 대소문자 무시
 Ctrl+R              기록 검색: 예전에 친 명령을 글자 몇 개로 찾습니다 (↑↓ 고르기 · Enter 넣기 · ESC 취소)
                     gosh 기록 전체와 tcsh ~/.history 까지 찾습니다

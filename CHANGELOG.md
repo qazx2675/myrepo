@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 2026-12-22 — v1.7.0 (Tab 으로 옵션·하위 명령 완성)
+
+- 사용자 요청: 명령 옵션과 `systemctl status` 같은 하위 명령 자동완성. 사용자 조건: 지금까지 만든 기능은 동작 변화·버그 없이 그대로
+- 명령 뒤 Tab: 하위 명령(systemctl, journalctl, service, hostnamectl, timedatectl, firewall-cmd, nmcli, ip, dnf/yum, rpm, tuned-adm, chronyc, virsh, ipmitool, podman/docker, git 등), 2단 하위 명령(nmcli con up, ip addr show, dnf clean all), 옵션 값(--type=, -u 유닛, --zone=)
+- 서비스·유닛 이름은 /etc·/usr/lib systemd 유닛 폴더에서 (systemctl 을 실행하지 않음). `sshd` 처럼 .service 는 줄여 보여 주고, 점을 치면 전체 이름
+- `-` 로 시작하는 단어: 표의 옵션, 표에 없는 명령은 man 페이지(로컬 .gz)에서 옵션을 뽑음. `--opt=` 처럼 값을 받는 옵션은 띄어쓰기 없이 이어 침
+- `sudo 명령` 도 같은 완성, `sudo` 바로 뒤는 명령 이름
+- 기존 동작 유지: 첫 단어 명령 완성, cd 폴더 완성, lk 이름, $변수, 경로(/ ./ ~), 호스트 이름, 대소문자 설정 그대로. 표에 후보가 없으면 예전처럼 파일 이름
+- 표 덧붙이기: `etc/complete.conf` (예시 `etc/complete.conf.sample`, 업그레이드가 건드리지 않음)
+- install.sh: v1.6.1 기본 help.txt 도 새 사용법으로 바꿈
+
 ## 2026-12-21 — v1.6.1 (ssh 로 넘어가도 상태창 하나)
 
 - 사용자 보고 수정: a서버 gosh 에서 b서버로 넘어가면 아래 상태창이 두 겹으로 쌓이던 문제. autostart.conf 패턴 서버로 ssh 하는 동안 우리 상태창·lk 줄을 내리고 화면 전체를 넘김 → 원격 gosh 상태창 하나만 보임. 돌아오면 다시 띄움
