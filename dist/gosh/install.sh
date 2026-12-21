@@ -145,7 +145,7 @@ OLD_HELP_SUMS="4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
 501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
 f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded
-dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a 0e4ab40e730949c345030e6a8c6ca8e14bfb5d114e82a0a996976f958543171f ad6e959fcf6d218c8dfecc8f910b10422ef2391ab172985cb29dff43dca16f07 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287"
+dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a ce6ead42a842a5d0bc6aa410f2a77a71fcd3b701fa550babfcf59cdf17afcf82 0e4ab40e730949c345030e6a8c6ca8e14bfb5d114e82a0a996976f958543171f ad6e959fcf6d218c8dfecc8f910b10422ef2391ab172985cb29dff43dca16f07 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287"
 OLD_VIMRC_SUMS="3520ba1d0a5cf31ba9db87681e032ed9f76dc9f942bce3a43fa552d9cd7f46b1 89a4e79820173b365cae8a847da0b882e48132da0b4f4a19e77f2aca45030120 8e440a2639d736125637ccb401e2b37a60d798695ffe5c6db686cb4314324b15 9dbec64ac452f892d48ebeeb7e2da5b83df7bb887865cf560e9212a687ea72c8 af7a043ed96fb1c6870f800db80786467f38266aeff334627eb9eb9d76f34051 b555097e7ccccbc36df62c66574f4324428087dc4c9ff7de2b055ab047065123 b67296e5785c423af33ceacb247ea7a4e5df5b14584f6b6e23b1e46032b954bb c2dfeec28df307da0be4a5ff46d578ee945c5cc9855d4e129be01d8aa5288c53"
 
 is_keep() { case " $KEEP_FILES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -337,8 +337,8 @@ echo "     (매번 쓰려면 본인 ~/.cshrc 끝에 직접 한 줄 추가 — �
 echo "  2) 점검:      $DEST/bin/gosh -doctor"
 echo "  3) 나가기:    gosh 안에서 exit"
 echo
-echo '(선택) ssh 로그인 때 gosh 자동 실행 — 지정한 호스트 이름(예: svr*)의 서버에서만:'
-echo "  a) 대상 호스트:  cp $DEST/etc/autostart.conf.sample $DEST/etc/autostart.conf  후 패턴 고치기"
-echo "  b) ~/.login 맨 끝(내 계정) 또는 /etc/csh.login 맨 끝(서버의 모든 계정)에 한 줄:"
-echo "     if ( { /usr/bin/timeout 5 /usr/bin/test -r $DEST/autostart.csh } ) source $DEST/autostart.csh"
-echo "  c) 확인:  $DEST/bin/gosh -autostart-check -v"
+echo '(선택) 다른 서버로 gosh 이어 가기 — gosh 안에서 ssh 로 들어가는 서버(공용 서버 등, 그 서버엔 설정 없음):'
+echo "  a) 호스트 지정:  cp $DEST/etc/autostart.conf.sample $DEST/etc/autostart.conf  후 패턴(예 pub*) 고치기"
+echo "  b) gosh 안에서 평소처럼  ssh 호스트"
+echo "  (우리 서버에 처음 로그인할 때도 띄우려면 그 서버 ~/.login 끝에 한 줄:"
+echo "     if ( { /usr/bin/timeout 5 /usr/bin/test -r $DEST/autostart.csh } ) source $DEST/autostart.csh )"

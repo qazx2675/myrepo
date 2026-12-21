@@ -48,7 +48,7 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.5.1, 실제로 써 본 화면</h1>
+      <h1>gosh v1.6.0, 실제로 써 본 화면</h1>
       <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Esc+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
@@ -61,14 +61,14 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 </header>
 
 <nav class="scroll" aria-label="섹션">
-  <a href="#auto">ssh 자동 실행</a><a href="#lk">바로가기 lk</a><a href="#v14">Ctrl+R·vim</a><a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
+  <a href="#auto">ssh 이어 가기</a><a href="#lk">바로가기 lk</a><a href="#v14">Ctrl+R·vim</a><a href="#paste">붙여넣기 안전장치</a><a href="#csh">csh 그대로</a><a href="#cheat">치트시트 위치</a><a href="#hl">hl 경로 강조</a><a href="#guard">위험 명령</a><a href="#f2">경로 및 도움말</a><a href="#edit">회색 제안·기록 검색</a><a href="#vim">vim F3·F4</a><a href="#vimhelp">vim F1·F2·:q</a><a href="#more">F4·F5</a><a href="#env">고친 것</a>
 </nav>
 
 <main>
 <section id="auto"><div class="wrap">
-  <h2>v1.5: svr* 서버에 ssh 로 들어가면 gosh 가 바로</h2>
-  <p class="sub"><code>etc/autostart.conf</code> 에 호스트 이름 패턴(예 <code>svr*</code>)을 적고 <code>~/.login</code> 끝에 한 줄을 넣으면, 그 서버에 ssh 로 들어갈 때 NFS 경로의 gosh 가 바로 뜹니다. 로그인 셸을 gosh 로 바꾸므로 접속 하나에 gosh 하나이고, 접속을 끊으면 함께 끝납니다.</p>
-  <p class="note">ssh 로 두 서버를 80번 오가며 시험했을 때 gosh 프로세스는 늘지 않았고 메모리도 약 11MB 에서 멈췄습니다. 패턴이 다른 서버, NFS 가 없을 때, scp·<code>ssh 서버 명령</code> 은 평소 셸 그대로입니다. 확인: <code>gosh -autostart-check -v</code></p>
+  <h2>v1.6: 공용 서버로 ssh 해도 gosh 가 이어서</h2>
+  <p class="sub">우리 서버의 gosh 안에서 <code>ssh 공용서버</code> 를 치면, 공용 서버에는 아무 설정 없이 그 서버에서도 같은 NFS 경로의 gosh 가 뜹니다. 이어 갈 호스트는 <code>etc/autostart.conf</code> 에 패턴(예 <code>pub*</code>)으로 적고, <code>exit</code> 하면 우리 서버의 gosh 로 돌아옵니다.</p>
+  <p class="note">원격 서버를 80번 오가며 시험했을 때 원격 gosh 는 접속마다 1개였다가 끊으면 0개였고, 우리 서버 gosh 메모리도 약 11.5MB 에서 멈췄습니다. <code>ssh 호스트 명령</code>·scp 는 그대로이고, 원격에서 NFS 에 닿지 않으면 평소 셸이 뜹니다.</p>
 </div></section>
 
 <section id="lk"><div class="wrap">

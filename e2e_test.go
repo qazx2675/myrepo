@@ -1118,3 +1118,25 @@ func TestDistInstallInSync(t *testing.T) {
 		t.Fatal("dist/gosh/install.sh 가 install.sh 와 다릅니다. bash setup.sh 를 다시 실행하십시오")
 	}
 }
+
+// TestE2ECursorClampAboveBar 는 top·less 처럼 셸 영역 아래로 커서를 옮기는 출력이
+// 상태줄·lk 줄로 내려가지 않고 셸 영역 마지막 줄에 머무는지 본다 (v1.6.0).
+func TestE2ECursorClampAboveBar(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	m := p.mark()
+	p.send("printf '\\033[24;5HX\\033[40dY\\033[30fZ\\033[3;2HW\\n'\r")
+	if !p.waitPrompt(m) {
+		t.Fatalf("prompt not back: %q", p.since(m))
+	}
+	out := string(p.out.Bytes()[m:])
+	for _, want := range []string{"\x1b[23;5HX", "\x1b[23dY", "\x1b[23;1fZ", "\x1b[3;2HW"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in %q", want, out)
+		}
+	}
+	for _, bad := range []string{"\x1b[24;5H", "\x1b[40d", "\x1b[30f"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("unclamped %q in output", bad)
+		}
+	}
+}

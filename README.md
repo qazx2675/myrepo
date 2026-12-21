@@ -125,28 +125,29 @@ gosh 는 실행한 csh/tcsh 를 그대로 하위 셸로 띄우므로 `~/.cshrc` 
 exit                         # 원래 bash 로 복귀
 ```
 
-### 2-1a. ssh 로그인 때 자동 실행 (선택)
+### 2-1a. 다른 서버로 gosh 이어 가기 (ssh)
 
-지정한 호스트 이름(예: `svr` 로 시작하는 서버)에 ssh 로 들어가면, NFS 경로에 닿을 때 그 경로의 gosh 가 바로 뜹니다.
-svr1 에서 gosh 를 쓰다가 `ssh svr2` 해도 svr2 에서 gosh 가 뜨고, `exit` 하면 svr1 의 gosh 로 돌아옵니다.
+우리 서버에서 gosh 를 쓰다가 `ssh 공용서버` 로 들어가면, **공용 서버에는 아무 설정 없이** 그 서버에서도 같은 NFS 경로의 gosh 가 이어서 뜹니다.
+`exit` 하면 접속이 끝나고 우리 서버의 gosh 로 돌아옵니다.
 
-1. 대상 호스트 지정 (NFS 공유 설치면 한 번만):
+1. 이어 갈 호스트 지정 (NFS 공유 설치면 한 번만):
    ```csh
    cp <설치경로>/etc/autostart.conf.sample <설치경로>/etc/autostart.conf
-   vi <설치경로>/etc/autostart.conf     # 예) svr*   (한 줄에 하나, * ? [] 사용, 대소문자 무시)
+   vi <설치경로>/etc/autostart.conf     # 예) pub*  svr*   (* ? [] 사용, 대소문자 무시)
    ```
-2. 로그인 셸에 한 줄 — `~/.login` 맨 끝(내 계정만, 홈이 NFS 면 모든 서버에 적용) 또는 `/etc/csh.login` 맨 끝(그 서버의 모든 계정, root 필요):
-   ```csh
-   if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) source <설치경로>/autostart.csh
-   ```
-   install.sh 가 끝에 실제 경로를 넣은 이 줄을 보여 줍니다.
-3. 확인: `<설치경로>/bin/gosh -autostart-check -v` (자동 실행할지, 안 하면 이유)
+2. 그다음 gosh 안에서 평소처럼 `ssh 호스트` (또는 `ssh 사용자@호스트`, `ssh -p 포트 호스트` 등)를 치면 됩니다. 화면에 `[gosh] 호스트 에서도 gosh 로 이어 갑니다` 가 한 줄 보입니다.
 
-- **접속 하나에 gosh 하나**: 로그인 셸을 gosh 로 바꾸므로(`exec`) 겹겹이 쌓이지 않고, 접속을 끊으면 gosh 도 함께 끝납니다. svr1↔svr2 를 80번 오가며 시험했을 때 프로세스는 늘지 않았고 gosh 메모리도 약 11MB 에서 멈췄습니다.
-- **평소 셸 그대로인 경우**: 호스트 이름이 패턴과 다를 때, NFS 가 마운트되지 않았거나 5초 안에 응답이 없을 때, `scp`·`ssh 서버 명령`(비대화형), 이미 gosh 안일 때, 같은 서버에서 gosh 를 쓰는 중(`su -` 등), `GOSH_NO_AUTO` 환경변수나 `~/.gosh/noauto` 파일이 있을 때.
-- **gosh 가 뜨지 못하면** 로그인을 막지 않고 평소 셸로 이어 갑니다. 한 번만 평소 셸로 들어가려면 `ssh -t 서버 env GOSH_NO_AUTO=1 tcsh -l`.
-- `.login` 은 대화형 로그인 셸만 읽으므로, 서버 안에서 새로 여는 터미널 창(로그인 셸이 아님)에서는 자동으로 뜨지 않습니다 (`gosh` 로 시작).
-- 업그레이드(install.sh)는 `autostart.csh` 를 바뀐 경우에만 다시 쓰고, 고친 `etc/autostart.conf` 는 건드리지 않습니다.
+- **어떻게 하나**: gosh 가 그 줄을 `ssh -t 호스트 '…'` 로 바꿔 보냅니다. 원격에서는 로그인 셸이 그 명령을 받아, 같은 경로의 `bin/gosh` 에 5초 안에 닿으면 gosh 를, 아니면 평소 로그인 셸을 띄웁니다. 원격 gosh 의 하위 셸은 로그인 셸이라 `~/.cshrc`·`~/.login` 이 평소처럼 적용됩니다.
+- **접속 하나에 gosh 하나**: 원격 gosh 는 그 접속 자체라서, `exit` 하면 접속도 함께 끝나고 아무것도 남지 않습니다. 원격 서버를 80번 오가며 시험했을 때 원격 gosh 는 접속마다 1개였다가 끊으면 0개였고, 우리 서버 gosh 의 메모리도 약 11.5MB 에서 멈췄습니다. 4단으로 이어 들어갔다 나와도 모두 정리됐습니다.
+- **그대로 두는 것**: `ssh 호스트 명령`(원격 명령 실행), `scp`, `ssh -T`·`-N`·`-f` 등 터미널을 쓰지 않는 ssh, 따옴표·파이프·리다이렉션이 든 줄, 패턴과 다른 호스트. IP 로 접속하면 IP 가 패턴과 맞을 때만 이어 갑니다.
+- 원격 서버에서 NFS 경로가 마운트되어 있지 않거나 응답이 없으면 평소 로그인 셸이 뜹니다 (설치 경로가 원격에서도 같은 경로여야 함).
+- 끄기: `setenv GOSH_SSH_AUTO off`.
+
+**(선택) 우리 서버에 처음 로그인할 때도 바로 gosh**: 우리 소유 서버라면 그 서버의 `~/.login` 맨 끝(또는 `/etc/csh.login`)에 아래 한 줄을 넣으면, 그 서버(패턴과 맞을 때)에 대화형으로 로그인할 때도 gosh 가 뜹니다. 공용 서버에는 넣지 않아도 위 방식으로 이어집니다.
+```csh
+if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) source <설치경로>/autostart.csh
+```
+확인은 `<설치경로>/bin/gosh -autostart-check -v`. scp·명령 실행·이미 gosh 안·같은 서버에서 gosh 사용 중·`GOSH_NO_AUTO`·`~/.gosh/noauto` 면 평소 셸이고, gosh 가 뜨지 못해도 로그인은 막히지 않습니다.
 
 시작할 때 `프롬프트를 감지하지 못해 기본(패스스루) 모드로 동작합니다` 가 나오면 `gosh -doctor` 로 확인하십시오.
 - `etc/gosh.csh: 확인 (Windows 줄바꿈(CR) 포함 …)` → v1.2.1 부터 gosh 가 알아서 고쳐 쓰지만, 받은 설치 폴더에서 `bash install.sh <설치경로>` 를 다시 실행하면 파일도 고쳐집니다.
@@ -189,6 +190,7 @@ svr1 에서 gosh 를 쓰다가 `ssh svr2` 해도 svr2 에서 gosh 가 뜨고, `e
 
 - 터미널 높이 H 중 1..H-1 줄만 하위 셸에 주고(`TIOCSWINSZ`), 마지막 줄에 상태바를 고정합니다(DECSTBM).
 - vim·top·less 같은 전체 화면 프로그램은 그대로(Raw PTY 패스스루) 동작하고, 상태바는 Vim 안내로 바뀝니다.
+  끝낼 때 커서를 화면 맨 아래로 옮기는 프로그램(top 등)도 프롬프트는 상태줄 위에 그대로 나옵니다.
 
 ### 2-4. 한영 전환
 
@@ -352,10 +354,11 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | `-nested` | 꺼짐 | gosh 안에서 gosh 를 또 실행 허용 (기본은 거부) |
 | `-autostart-check [-v]` | | 자동 실행 조건을 보고 0(실행)/1(안 함)으로 끝남. `-v` 면 이유 출력 (2-1a) |
 | `-auto` | | 자동 실행으로 시작 (autostart.csh 가 씀, 뜨지 못하면 평소 로그인 셸로) |
+| `-remote` | | 다른 서버의 gosh 가 ssh 로 이어 띄울 때 씀: 하위 셸을 로그인 셸로, 뜨지 못하면 평소 로그인 셸로 (2-1a) |
 | `-debug 파일` | | 내부 디버그 로그 |
 | `-version` | | 버전·GOSH_HOME 출력 |
 
-환경변수: `GOSH_SHELL`(하위 셸), `GOSH_GUARD`(가드), `GOSH_HISTORY`(기록 파일), `GOSH_VIM_USERRC=1`(~/.vimrc 도 읽기), `GOMAXPROCS`(기본 2).
+환경변수: `GOSH_SHELL`(하위 셸), `GOSH_GUARD`(가드), `GOSH_HISTORY`(기록 파일), `GOSH_VIM_USERRC=1`(~/.vimrc 도 읽기), `GOSH_SSH_AUTO=off`(ssh 로 이어 가기 끔), `GOMAXPROCS`(기본 2).
 
 ### ipinfo
 

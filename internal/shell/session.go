@@ -30,6 +30,7 @@ type Config struct {
 	Version  string
 	HistPath string
 	NoStatus bool
+	Login    bool   // 하위 셸을 로그인 셸로 (ssh 로 이어 띄운 원격 gosh: ~/.login 등 평소 로그인과 같게)
 	Guard    string // root(기본) | all | off
 	Debug    string // 디버그 로그 파일 (비면 끔)
 	// InitScript 는 바이너리에 든 gosh.csh 기본본. etc/gosh.csh 가 없거나 비었을 때 쓴다.
@@ -237,6 +238,9 @@ func Run(cfg Config) (int, error) {
 	defer vimDone()
 
 	s.cmd = exec.Command(cfg.Shell)
+	if cfg.Login {
+		s.cmd.Args[0] = "-" + filepath.Base(cfg.Shell)
+	}
 	s.cmd.Env = s.childEnv()
 	s.cmd.Stdin, s.cmd.Stdout, s.cmd.Stderr = sl, sl, sl
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
@@ -816,6 +820,25 @@ func (s *Session) onMarker(p string) {
 
 func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte {
 	switch {
+	case (final == 'H' || final == 'f' || final == 'd') && priv == 0 && s.statusOn:
+		// top 처럼 "화면 맨 아래 + 1" 줄로 커서를 보내는 프로그램이 있다 (끝낼 때 \e[행+1;1H).
+		// 하위 셸 화면(rows-bar) 밖이면 상태줄·lk 줄로 내려가므로 하위 셸 마지막 줄로 붙잡는다.
+		ps := parseParams(params)
+		if len(ps) == 0 || ps[0] <= 0 {
+			return nil
+		}
+		last := s.rows - s.bar()
+		if ps[0] <= last {
+			return nil
+		}
+		if final == 'd' {
+			return []byte(fmt.Sprintf("\x1b[%dd", last))
+		}
+		col := 1
+		if len(ps) >= 2 && ps[1] > 0 {
+			col = ps[1]
+		}
+		return []byte(fmt.Sprintf("\x1b[%d;%d%c", last, col, final))
 	case final == 'r' && priv == 0 && s.statusOn:
 		ps := parseParams(params)
 		top, bot := 1, s.rows-s.bar()

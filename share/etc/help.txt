@@ -17,8 +17,8 @@ Ctrl+C              입력 취소                Ctrl+D  빈 줄에서 gosh 종�
 (공백)명령          공백으로 시작한 명령은 기록에 남지 않습니다
 여러 줄 붙여넣기    바로 실행하지 않고 묻습니다: y 차례로 실행 · e 한 줄로 넣기 · Esc 취소(기본)
                     한 줄 + 줄바꿈은 입력줄에만 넣고 Enter 를 기다립니다 (GOSH_PASTE=run 이면 예전처럼)
-== 자동 실행 (선택)
-ssh 로그인 자동 실행  etc/autostart.conf 의 호스트(예 svr*)에 들어가면 gosh 가 바로 뜸 (설정은 README 2-1a, 확인 gosh -autostart-check -v)
+== 다른 서버로 이어 가기
+ssh 호스트           etc/autostart.conf 의 호스트(예 svr*)면 접속한 서버에서도 gosh 가 이어서 뜸 (그 서버엔 설정 없음, NFS 에 닿지 않으면 평소 셸)
 == 바로가기 lk
 lk -s 이름          지금 폴더를 바로가기로 등록 (이름은 짧게 권장: 2~6자, 예 lk -s as)
 lk 이름             그 폴더로 이동          lk  목록 · lk -d 이름  지우기
