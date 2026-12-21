@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -70,7 +68,6 @@ func TestFrameIsExact(t *testing.T) {
 			c.Lines = append(c.Lines, strings.Repeat("a", i%7)+longKo)
 		}
 		a.command.SetText(longKo)
-		a.target.SetText(longKo)
 		a.fail(longKo)
 		a.out.set(c, longKo)
 		a.out.sel = buildSelection(a.out.doc, ShapeColumn, Pos{2, 4}, Pos{6, 31})
@@ -85,51 +82,18 @@ func TestFrameIsExact(t *testing.T) {
 		}
 		for i := range a.out.cands {
 			a.out.candSel, a.focus = i, focus{fCands, 0}
-			a.tab = tabCmd
 			checkFrame(t, sz+" candidates", a)
-			a.tab = tabLoop
-			checkFrame(t, sz+" loop candidates", a)
 		}
+		a.out.cap.Pasted = true
+		checkFrame(t, sz+" pasted candidates", a)
 		a.out.clearSel()
-		for i, d := range a.loop.tpls {
-			a.loop.choose(i)
-			for _, cond := range append([]string{""}, d.Conds...) {
-				a.loop.cond = cond
-				for n, it := range a.loop.items() {
-					if it.tf != nil && it.key != "file" {
-						it.tf.SetText(longKo)
-					}
-					a.focus = focus{fItem, n}
-					a.loop.build()
-					checkFrame(t, sz+" "+d.ID+" "+cond, a)
-				}
-			}
-		}
-		a.loop.openText("for i in 1; do\n\techo " + longKo + "\ndone" + strings.Repeat("\n"+longKo, 30))
-		a.focus = focus{fText, 0}
-		for i := 0; i < 33; i++ {
-			a.handle(Event{Kind: evDown})
-			checkFrame(t, sz+" editor", a)
-		}
-		a.toFields(func() {})
-		checkFrame(t, sz+" question", a)
-		a.dlg = nil
 		for _, danger := range []bool{false, true} {
 			a.confirmRun(plan{label: longKo, text: strings.Repeat(longKo+"\n", 40), danger: danger, notes: []string{longKo}})
 			a.dlg.note = longKo
 			checkFrame(t, sz+" preview", a)
 		}
 		a.dlg = nil
-		a.tab, a.focus = tabHist, focus{fHist, 0}
-		checkFrame(t, sz+" empty history", a)
-		a.hist.view = make([]Entry, 50)
-		for i := range a.hist.view {
-			a.hist.view[i] = Entry{Name: longKo, Desc: longKo, Target: longKo, Command: strings.Repeat(longKo+"\n", 30)}
-		}
-		a.hist.sel = 40
-		checkFrame(t, sz+" history", a)
 	}
-	KeepHostFile()
 }
 
 func TestSmallScreen(t *testing.T) {
@@ -156,168 +120,10 @@ func TestDangerous(t *testing.T) {
 	}
 }
 
-func TestIsGossh(t *testing.T) {
-	for _, s := range []string{`gossh hosts 'a; b | c'`, `gossh -b hosts "df -h"`, `gossh hosts 'it'\''s; x'`} {
-		if !isGossh(s) {
-			t.Errorf("must be gossh: %s", s)
-		}
-	}
-	// gossh does not ask about the second command, so cmdpick must ask.
-	for _, s := range []string{"gossh h 'ls'; reboot", "gossh h 'ls'\nreboot", "gossh h 'ls' && reboot", "gossh h ls | reboot",
-		`gossh h "$(reboot)"`, "gossh h `reboot`", "reboot gossh h", "gosshx h reboot", `gossh h 'ls`, `gossh h \'; reboot; echo \'`} {
-		if isGossh(s) {
-			t.Errorf("must not be gossh: %s", s)
-		}
-	}
-	if got := withConfirm("gossh h 'reboot'"); got != "gossh -dnlgjawkrdjqghkrdls h 'reboot'" {
-		t.Error(got)
-	}
-}
-
-func TestSyntaxError(t *testing.T) {
-	if e := syntaxError("for i in 1 2; do echo $i; done"); e != "" {
-		t.Error(e)
-	}
-	if e := syntaxError("echo a\nfor i in 1; echo $i\ndone"); !strings.HasPrefix(e, "2번째 줄: for i in 1; echo $i\n") {
-		t.Error(e)
-	}
-	// bash -n does not read a heredoc body or the command for gossh.
-	for _, s := range []string{"ssh node bash -s <<'EOF'\nfor i in 1\necho\nEOF", "gossh h 'if true; echo'"} {
-		c := checksOf(s)
-		if len(c) != 2 || syntaxError(c[0]) != "" || syntaxError(c[1]) == "" {
-			t.Errorf("%q: %q", s, c)
-		}
-	}
-}
-
-func TestLoopServer(t *testing.T) {
-	a := newApp()
-	a.loop.setSpec(LoopSpec{Template: tplCount, Fields: map[string]string{"start": "1", "end": "2", "command": "echo {}"}, Remote: "node01"})
-	if a.loop.err != nil {
-		t.Fatal(a.loop.err)
-	}
-	for text, want := range map[string]string{a.loop.res.Text: "node01", "ssh -o BatchMode=yes root@n1 'df'": "root@n1",
-		"for i in 1; do ssh n; done": "", "": "", withFilter(Capture{Target: "n2", Command: "a\nb"}, ""): "n2"} {
-		if got := loopServer(text); got != want {
-			t.Errorf("%q: %q, want %q", text, got, want)
-		}
-	}
-}
-
-func TestLoopChoices(t *testing.T) {
-	ids := func(cs []loopChoice) (out []string) {
-		for _, c := range cs {
-			out = append(out, c.spec.Template+"@"+c.spec.Remote)
-		}
-		return out
-	}
-	for _, c := range []struct {
-		cap  Capture
-		want []string
-	}{
-		{Capture{Command: "nslookup dns.google"}, []string{"hostfile@", "values"}},
-		{Capture{Command: "getent hosts node"}, []string{"hostfile@"}},
-		{Capture{Command: "df -h"}, []string{"vals@"}},
-		{Capture{Command: "ls /tmp", Target: "n1"}, []string{"vals@n1", "vals@"}},
-	} {
-		got := ids(loopChoices(c.cap, "awk 'NR==1'"))
-		if got[0] != c.want[0] {
-			t.Errorf("%v: %v", c.cap, got)
-		}
-	}
-	if w, sure := hostWords("getent hosts node"); !sure || w[0] != "node" {
-		t.Error(w, sure)
-	}
-}
-
-// Every template and condition must keep its values through the fields.
-func TestSpecRoundTrip(t *testing.T) {
-	a := newApp()
-	for i, d := range a.loop.tpls {
-		for _, cond := range append([]string{""}, d.Conds...) {
-			a.loop.choose(i)
-			a.loop.cond = cond
-			for _, it := range a.loop.items() {
-				if it.tf != nil {
-					it.tf.SetText("v " + it.key)
-				}
-			}
-			want := a.loop.spec()
-			a.loop.setSpec(want)
-			if got := a.loop.spec(); !reflect.DeepEqual(got, want) {
-				t.Errorf("%s %s: %+v\nwant %+v", d.ID, cond, got, want)
-			}
-		}
-	}
-}
-
 func typeText(a *app, s string) {
 	for _, r := range s {
 		a.handle(Event{Kind: evRune, R: r})
 	}
-}
-
-func TestEditor(t *testing.T) {
-	a := newApp()
-	a.w, a.h = 80, 24
-	a.tab = tabLoop
-	a.loop.openText("ab\n\tcd")
-	a.focus = focus{fText, 0}
-	a.handle(Event{Kind: evRight})
-	a.handle(Event{Kind: evEnter})
-	typeText(a, "q;")
-	if got := a.loop.ed.String(); got != "a\nq;b\n\tcd" {
-		t.Errorf("%q", got)
-	}
-	a.handle(Event{Kind: evHome})
-	a.handle(Event{Kind: evBackspace})
-	a.handle(Event{Kind: evEnd})
-	a.handle(Event{Kind: evDelete})
-	a.handle(Event{Kind: evPaste, Text: "1\n2"})
-	if got := a.loop.ed.String(); got != "aq;b1\n2\tcd" {
-		t.Errorf("%q", got)
-	}
-	a.handle(Event{Kind: evFn, N: 2})
-	typeText(a, "gksrmf")
-	if got := a.loop.ed.String(); got != "aq;b1\n2한글\tcd" {
-		t.Errorf("%q", got)
-	}
-	// A discarded edit needs a confirmation.
-	a.handle(Event{Kind: evEsc})
-	a.handle(Event{Kind: evRune, R: 'r'})
-	if a.dlg == nil || !a.loop.edited {
-		t.Fatal("no question")
-	}
-	a.handle(Event{Kind: evEsc})
-	if !a.loop.edited {
-		t.Fatal("Esc discarded the edit")
-	}
-	a.handle(Event{Kind: evRune, R: 'r'})
-	a.handle(Event{Kind: evEnter})
-	if a.loop.edited || a.dlg != nil {
-		t.Fatal("the fields must be back")
-	}
-}
-
-// Live generation makes a host file again and again. Nothing may stay behind.
-func TestNoStrayHostFiles(t *testing.T) {
-	dir := t.TempDir()
-	old, _ := os.Getwd()
-	os.Chdir(dir)
-	defer os.Chdir(old)
-	t.Setenv("TMPDIR", dir)
-	a := newApp()
-	a.w, a.h = 80, 24
-	a.openSpec(templateFromFilter("nslookup dns.google", "awk 'NR==1'", "dns.google"), "file")
-	a.field().Clear()
-	typeText(a, "n1,n2,n3")
-	a.goTab(tabCmd)
-	a.goTab(tabLoop)
-	a.stop()
-	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) > 0 {
-		t.Error(left)
-	}
-	typedFile = ""
 }
 
 func TestLetterKeysAreTextInFields(t *testing.T) {
@@ -328,8 +134,8 @@ func TestLetterKeysAreTextInFields(t *testing.T) {
 		t.Error(a.command.String())
 	}
 	a.handle(Event{Kind: evPaste, Text: "ls\nreboot\n"})
-	if a.command.String() != "qspvalg" || !a.bad {
-		t.Error("a paste of two lines must be refused")
+	if a.command.String() != "qspvalg" || !a.bad || a.out.cap != nil {
+		t.Error("a paste of two lines must be refused while the command is not empty")
 	}
 	a.handle(Event{Kind: evEsc})
 	typeText(a, "q")
@@ -352,5 +158,69 @@ func TestDangerNeedsName(t *testing.T) {
 		if a.dlg == nil || a.run != nil || a.dlg.note == "" {
 			t.Fatalf("%q was accepted", s)
 		}
+	}
+}
+
+// v0.2.0: with an empty command, a paste of several lines goes to the output, and a picked filter goes
+// to the command line alone with the cursor in front.
+func TestPasteAndPick(t *testing.T) {
+	a := newApp()
+	a.w, a.h = 80, 24
+	a.handle(Event{Kind: evPaste, Text: "12-20 node01 91% warn\n12-20 node02 45% ok\n"})
+	if a.out.cap == nil || !a.out.cap.Pasted || len(a.out.doc.Lines) != 2 || a.focus.kind != fOut {
+		t.Fatalf("paste did not open: %+v", a.out.cap)
+	}
+	if !strings.Contains(a.outTitle(), "붙여넣은 글 2줄") {
+		t.Error(a.outTitle())
+	}
+	text, front := a.pickedText(Candidate{Filter: "awk '{print $2}'"})
+	if text != " | awk '{print $2}'" || !front {
+		t.Errorf("%q %v", text, front)
+	}
+	a.out.cands = []Candidate{{Label: "열", Filter: "awk '{print $2}'"}}
+	a.focus = focus{fCands, 0}
+	a.handle(Event{Kind: evEnter})
+	if !a.quit || a.picked != " | awk '{print $2}'" || !a.pasted {
+		t.Errorf("Enter: quit=%v picked=%q pasted=%v", a.quit, a.picked, a.pasted)
+	}
+	// a normal command keeps the command in front of the filter
+	b := newApp()
+	b.out.set(Capture{Command: "cat df.txt", Lines: []string{"a b"}}, "cat df.txt")
+	if text, front := b.pickedText(Candidate{Filter: "awk '{print $2}'"}); text != "cat df.txt | awk '{print $2}'" || front {
+		t.Errorf("%q %v", text, front)
+	}
+}
+
+func TestRemovedKeysDoNothing(t *testing.T) {
+	a := newApp()
+	a.w, a.h = 80, 24
+	a.out.set(Capture{Command: "x", Lines: []string{"a b c"}}, "x")
+	a.out.cands = []Candidate{{Label: "열", Filter: "awk '{print $2}'"}}
+	a.focus = focus{fCands, 0}
+	for _, r := range "lgspvo" {
+		a.handle(Event{Kind: evRune, R: r})
+	}
+	for _, n := range []int{6, 7, 8} {
+		a.handle(Event{Kind: evFn, N: n})
+	}
+	if a.quit || a.dlg != nil || a.picked != "" {
+		t.Errorf("removed keys did something: quit=%v dlg=%v picked=%q", a.quit, a.dlg != nil, a.picked)
+	}
+	a.handle(Event{Kind: evRune, R: 'a'})
+	if !a.out.adding {
+		t.Error("A must start adding an area")
+	}
+}
+
+func TestCtrlDragAdds(t *testing.T) {
+	m, ok := parseSGRMouse([]byte("16;5;3"), 'M')
+	if !ok || !m.Ctrl || m.Btn != btnLeft || m.Kind != mousePress {
+		t.Fatalf("%+v %v", m, ok)
+	}
+	if m, _ := parseSGRMouse([]byte("0;5;3"), 'M'); m.Ctrl {
+		t.Error("no ctrl")
+	}
+	if m, _ := parseSGRMouse([]byte("48;6;3"), 'M'); !m.Ctrl || m.Kind != mouseDrag {
+		t.Errorf("ctrl drag %+v", m)
 	}
 }

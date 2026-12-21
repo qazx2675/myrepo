@@ -1,4 +1,4 @@
-// app_out.go - the output pane with the selection and the candidates. Both run tabs use it.
+// app_out.go - the output pane with the selection and the candidates.
 package main
 
 import (
@@ -140,7 +140,7 @@ func (a *app) suggest() {
 			if a.focus.kind == fOut {
 				a.focus = focus{fCands, 0}
 			}
-			a.say("위아래로 고르고 Enter 로 선택하십시오. 선택한 명령은 종료할 때 출력됩니다")
+			a.say("위아래로 고르고 Enter 를 누르면 셸 입력줄에 들어갑니다 (실행은 셸에서 Enter)")
 		})
 	}()
 }
@@ -158,6 +158,9 @@ func (a *app) pressOut(m MouseEvt) {
 		return
 	}
 	p, gutter := o.posAt(m.X, m.Y)
+	if m.Ctrl && len(o.sel.Areas) > 0 {
+		o.adding = true // Ctrl 누른 채 끌면 떨어진 영역을 더함 (엑셀의 Ctrl+클릭처럼)
+	}
 	o.begin(p, gutter)
 	moved := gutter
 	a.drag = func(m MouseEvt) {
@@ -265,14 +268,6 @@ func (a *app) commonKey(ev Event) bool {
 	switch letter(ev) {
 	case 'q':
 		a.tryQuit()
-	case 's':
-		a.saveCurrent()
-	case 'p':
-		a.printCurrent()
-	case 'o':
-		o.errBig = !o.errBig
-	case 'v':
-		a.fullLines()
 	case 'a':
 		if len(o.doc.Lines) > 0 {
 			o.adding, a.focus = true, focus{fOut, 0}
@@ -282,33 +277,6 @@ func (a *app) commonKey(ev Event) bool {
 		return false
 	}
 	return true
-}
-
-// fullLines is the V key: the selection takes full lines, or a new selection of full lines starts.
-func (a *app) fullLines() {
-	o := &a.out
-	if len(o.doc.Lines) == 0 || a.run != nil {
-		return
-	}
-	a.focus = focus{fOut, 0}
-	switch {
-	case o.active:
-		o.lines = true
-		o.update()
-	case len(o.sel.Areas) > 0 && !o.adding:
-		var full Selection
-		for _, ar := range o.sel.Areas { // line by line: the areas can have gaps
-			full = addSelection(full, buildSelection(o.doc, ShapeLines, Pos{ar.Line, 0}, Pos{ar.Line, 0}))
-		}
-		if first, last := o.sel.Areas[0].Line, o.sel.Areas[len(o.sel.Areas)-1].Line; last-first+1 == len(o.sel.Areas) {
-			full = buildSelection(o.doc, ShapeLines, Pos{first, 0}, Pos{last, 0})
-		}
-		o.sel = full
-		a.suggest()
-	default:
-		o.begin(o.cur, true)
-		a.say("위아래로 줄을 넓히고 Space 또는 Enter 로 끝냅니다")
-	}
 }
 
 func (a *app) candKey(ev Event) {
@@ -331,45 +299,21 @@ func (a *app) candKey(ev Event) {
 	case evPgDn:
 		o.prevTop += 4
 	case evEnter:
-		a.picked = withFilter(*o.cap, c.Filter)
-		KeepHostFile()
-		a.say("선택했습니다. Q 로 종료하면 출력합니다: " + a.picked)
+		a.pickAndQuit(a.pickedText(*c))
 	case evEsc:
 		a.dropSel()
 	}
-	switch letter(ev) {
-	case 'l':
-		a.loopMenu(*c)
-	case 'g':
-		a.manyServers(*c)
-	}
 }
 
-// current returns the command that P prints and the entry that S saves, "" if there is none.
-func (a *app) current() (string, Entry) {
+// pickedText is what Enter puts on the shell command line. For pasted text there is no command:
+// only " | filter", and the cursor goes to the front so that the operator types the input command.
+func (a *app) pickedText(c Candidate) (string, bool) {
 	o := &a.out
-	if c := o.cand(); c != nil {
-		local := *o.cap
-		local.Target = ""
-		return withFilter(*o.cap, c.Filter), Entry{Target: o.cap.Target, Command: withFilter(local, c.Filter)}
+	if o.cap.Pasted {
+		f := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.Filter), "|"))
+		return " | " + f, true
 	}
-	if a.tab == tabLoop {
-		return a.loop.current()
-	}
-	c := Capture{Target: strings.TrimSpace(a.target.String()), Command: strings.TrimSpace(a.command.String())}
-	if c.Command == "" {
-		return "", Entry{}
-	}
-	return withFilter(c, ""), Entry{Target: c.Target, Command: c.Command}
-}
-
-func (a *app) printCurrent() {
-	text, _ := a.current()
-	if text == "" {
-		a.fail("출력할 명령이 없습니다")
-		return
-	}
-	a.printAndQuit(text)
+	return withFilter(*o.cap, c.Filter), false
 }
 
 // ---- drawing ----
@@ -381,6 +325,9 @@ func (a *app) outTitle() string {
 	}
 	if o.cap == nil {
 		return "결과"
+	}
+	if o.cap.Pasted {
+		return fmt.Sprintf("붙여넣은 글 %d줄", len(o.doc.Lines))
 	}
 	s := fmt.Sprintf("결과 %d줄", len(o.doc.Lines))
 	if o.cap.ExitCode != 0 {
@@ -421,7 +368,7 @@ func (a *app) drawOut(x, y, w, h int) []string {
 		if n >= len(o.doc.Lines) {
 			text := ""
 			if n == 0 && o.cap == nil {
-				text = " 명령의 결과가 여기에 나옵니다"
+				text = " 명령의 결과가 여기에 나옵니다. 명령을 비워 두고 글을 붙여 넣어도 됩니다 (Ctrl+Shift+V)"
 			} else if n == 0 {
 				text = " (출력 없음)"
 			}
@@ -457,10 +404,10 @@ func (a *app) drawOut(x, y, w, h int) []string {
 }
 
 var candHelp = []string{
-	" 드래그: 한 줄 안이면 줄의 일부, 여러 줄에 걸치면 열 블록을 선택합니다",
-	" 줄 번호를 드래그하거나 V 를 누르면 줄 전체를 선택합니다",
-	" A 를 누르고 다시 드래그하면 떨어진 영역을 추가합니다",
+	" 드래그: 한 줄 안이면 줄의 일부, 여러 줄에 걸치면 열 블록을 선택합니다. 줄 번호를 끌면 줄 전체",
+	" Ctrl 누른 채 끌면 떨어진 영역을 더합니다 (안 되면 A 를 누르고 끌기)",
 	" 키보드: Esc 로 입력칸을 나와 방향키로 옮기고 Space 로 시작과 끝을 정합니다",
+	" 후보에서 Enter: 명령이 셸 입력줄에 들어갑니다. 실행은 셸에서 Enter",
 }
 
 // drawCands draws the list of candidates, the output of the selected one, and its full command.
@@ -515,7 +462,8 @@ func (a *app) drawCands(x, y, w, h int) []string {
 		}
 		rows = append(rows, left+" | "+right)
 	}
-	full := wrapW("명령: "+strings.ReplaceAll(withFilter(*o.cap, c.Filter), "\n", " "), w-2)
+	pick, _ := a.pickedText(*c)
+	full := wrapW("명령: "+strings.ReplaceAll(pick, "\n", " "), w-2)
 	for i := 0; i < cmdH; i++ {
 		s := ""
 		if i < len(full) {

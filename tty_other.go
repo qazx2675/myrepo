@@ -25,3 +25,7 @@ func waitInput(fd, wake uintptr, wait time.Duration) waitResult { return waitSto
 func setGroup(cmd *exec.Cmd) {}
 
 func killGroup(cmd *exec.Cmd) { _ = cmd.Process.Kill() }
+
+func stuff(tty *os.File, text string) error {
+	return errors.New("리눅스에서만 사용할 수 있습니다")
+}

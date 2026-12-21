@@ -136,15 +136,10 @@ func (a *app) frame() []string {
 	}
 	out := []string{a.header()}
 	h := a.h - 3
-	switch {
-	case a.dlg != nil:
+	if a.dlg != nil {
 		out = append(out, a.drawDialog(1, h)...)
-	case a.tab == tabCmd:
+	} else {
 		out = append(out, a.drawCmd(1, h)...)
-	case a.tab == tabLoop:
-		out = append(out, a.drawLoop(1, h)...)
-	default:
-		out = append(out, a.drawHist(1, h)...)
 	}
 	style, msg := "", a.msg
 	if a.bad {
@@ -163,25 +158,9 @@ func (a *app) elapsed() string {
 func (a *app) header() string {
 	l := newLine(a.w, false)
 	l.add(sgrBold, " cmdpick  ")
-	for i, name := range []string{"F6 명령", "F7 반복문", "F8 기록"} {
-		i, style := i, ""
-		if i == a.tab {
-			style = sgrReverse
-		}
-		if a.dlg == nil {
-			a.onClick(l.used, 0, strWidth(name)+2, 1, func(MouseEvt) { a.goTab(i) })
-		}
-		l.add(style, " "+name+" ")
-	}
-	host := a.target.String()
-	if a.tab == tabLoop {
-		host = a.loop.server()
-	}
-	if a.tab != tabHist {
-		l.add(sgrTarget, truncW("  대상: "+a.serverName(strings.TrimSpace(host)), a.w-l.used-12))
-	}
+	l.add(sgrDim, truncW("끌어서 선택 · Ctrl 누른 채 끌면(또는 A) 영역 추가 · Enter 는 셸 입력줄에 넣기", a.w-l.used-12))
 	mode := "[영]"
-	if f := a.field(); f != nil && f.Hangul() || a.editing() && a.loop.ed.korean {
+	if f := a.field(); f != nil && f.Hangul() {
 		mode = "[한]"
 	}
 	l.padTo(a.w - 9)
@@ -202,34 +181,23 @@ func kk(text string, k evKind) keyHint { return keyHint{text, Event{Kind: k}} }
 func fk(text string, n int) keyHint    { return keyHint{text, Event{Kind: evFn, N: n}} }
 
 func (a *app) keyHints() []keyHint {
-	quit := rk("Q:종료", 'q')
+	quit := rk("Q:끝", 'q')
 	switch {
 	case a.dlg != nil:
 		return a.dlg.hints()
 	case a.run != nil:
 		return []keyHint{kk("Esc/Ctrl+C:중지", evEsc)}
-	case a.editing():
-		return []keyHint{fk("F5:실행", 5), kk("Esc:편집칸 나가기", evEsc), fk("F2:한/영", 2), kk("Ctrl+C:종료", evCtrlC)}
 	}
 	switch a.focus.kind {
-	case fCommand, fTarget:
-		return []keyHint{kk("Enter:실행", evEnter), kk("Tab:다음 칸", evTab), kk("Esc:입력칸 나가기", evEsc),
-			fk("F2:한/영", 2), kk("Ctrl+C:종료", evCtrlC)}
+	case fCommand:
+		return []keyHint{kk("Enter:실행", evEnter), kk("Tab:결과로", evTab), kk("Esc:입력칸 나가기", evEsc),
+			fk("F2:한/영", 2), kk("Ctrl+C:끝", evCtrlC)}
 	case fCands:
-		return []keyHint{kk("Enter:선택", evEnter), rk("L:반복문", 'l'), rk("G:여러서버", 'g'), rk("S:저장", 's'),
-			rk("P:출력", 'p'), rk("A:추가", 'a'), rk("V:줄전체", 'v'), quit}
-	case fOut:
-		h := []keyHint{rk("Space:선택", ' '), rk("V:줄전체", 'v'), rk("A:영역추가", 'a')}
-		if len(a.out.errDoc.Lines) > 0 {
-			h = append(h, rk("O:오류크게", 'o'))
-		}
-		return append(h, rk("S:저장", 's'), rk("P:출력", 'p'), kk("Tab:이동", evTab), quit)
-	case fSearch:
-		return []keyHint{kk("Enter:열기(실행 안 함)", evEnter), kk("Tab:목록", evTab), fk("F2:한/영", 2), kk("Ctrl+C:종료", evCtrlC)}
-	case fHist:
-		return []keyHint{kk("Enter:열기(실행 안 함)", evEnter), kk("Tab:검색", evTab), quit}
+		return []keyHint{kk("Enter:입력줄에 넣기", evEnter), kk("↑↓:후보", evUp), rk("A:영역추가", 'a'),
+			kk("Esc:선택 취소", evEsc), quit}
 	}
-	return a.loopHints(quit)
+	return []keyHint{rk("드래그·Space:선택", ' '), rk("A:영역추가", 'a'), kk("Tab:이동", evTab),
+		kk("Esc:선택 취소", evEsc), quit}
 }
 
 func (a *app) keyLine(y int) string {

@@ -157,7 +157,7 @@ func TestPty(t *testing.T) {
 	}
 	run := func(s string) ptyStep { return key(Event{Kind: evRune, R: rune(s[0])}, s) }
 	ms := func(kind mouseKind, btn, x, y int) Event {
-		return Event{Kind: evMouse, Mouse: MouseEvt{kind, btn, x, y}}
+		return Event{Kind: evMouse, Mouse: MouseEvt{Kind: kind, Btn: btn, X: x, Y: y}}
 	}
 	ready := ptyStep{Want: "ready 100x30"}
 	answer := key(Event{}, "\x03", "yes\n", "두번\n")

@@ -5,11 +5,10 @@
 # 설치 위치 (PREFIX 기본값 /usr/local):
 #   $PREFIX/lib/cmdpick/cmdpick.sh            bash 래퍼
 #   $PREFIX/lib/cmdpick/cmdpick_os8           실행 파일
-#   $PREFIX/lib/cmdpick/cmdpick_history.tsv   공용 기록 파일 (없을 때만 만들고 모든 사용자가 쓸 수 있게 0666)
 #   $PREFIX/bin/cmdpick                       래퍼를 가리키는 링크
 # 같은 이름의 파일이 이미 있으면 $PREFIX/lib/cmdpick/backup/<날짜-시각>/ 으로 복사해 둔 뒤 바꿉니다.
 # 다른 도구(toolhub, gossh 등)의 파일은 만들거나 바꾸지 않습니다. 셸 설정 파일도 건드리지 않습니다.
-# --uninstall: 설치한 파일만 지웁니다. 기록 파일과 백업은 그대로 둡니다.
+# --uninstall: 설치한 파일만 지웁니다. 백업과 v0.1 의 기록 파일(있으면)은 그대로 둡니다.
 #
 # 시험용: PREFIX=/임시/폴더 ./install.sh  (이 경우 root 가 아니어도 됩니다)
 # 종료 코드: 0 성공, 1 실패(아무것도 반쯤 설치하지 않음), 2 잘못된 옵션
@@ -27,7 +26,7 @@ PREFIX="${PREFIX%/}"
 usage() {
     echo "사용법: $0 [--uninstall]" >&2
     echo "  (옵션 없음)   cmdpick 을 설치합니다 (기본 $PREFIX 아래, root 필요)" >&2
-    echo "  --uninstall   설치한 파일을 지웁니다. 기록 파일은 남깁니다" >&2
+    echo "  --uninstall   설치한 파일을 지웁니다" >&2
     echo "  환경 변수 PREFIX 로 설치 위치를 바꿀 수 있습니다. 예: PREFIX=/tmp/x $0" >&2
 }
 
@@ -102,13 +101,12 @@ report() {
             echo "예전 파일로 되돌리는 명령 (제거 뒤에 실행):"
             for f in "${RESTORE[@]}"; do echo "  $f"; done
         fi
-        echo "제거하는 명령 (기록 파일은 남습니다):"
+        echo "제거하는 명령:"
         echo "  ${pfx}bash $(q "$SELF") --uninstall"
     else
         echo "다시 설치하는 명령:"
         echo "  ${pfx}bash $(q "$SELF")"
     fi
-    echo "공용 기록 파일 (제거해도 지우지 않습니다): $HIST"
     return 0
 }
 trap report EXIT
@@ -158,10 +156,7 @@ if [ "$MODE" = uninstall ]; then
             KEPT+=("$f (없음)")
         fi
     done
-    if [ -e "$HIST" ]; then
-        n="$(grep -c '' "$HIST" 2>/dev/null)"; n="${n:-0}"
-        KEPT+=("$HIST (기록 ${n}줄, 지우지 않음)")
-    fi
+    [ -e "$HIST" ] && KEPT+=("$HIST (v0.1 기록 파일, 지우지 않음 — v0.2 부터 쓰지 않습니다)")
     if [ -d "$BACKUP_ROOT" ]; then
         for d in "$BACKUP_ROOT"/*/; do
             [ -d "$d" ] && KEPT+=("백업 ${d%/} (지우지 않음)")
@@ -179,7 +174,6 @@ fi
 if [ "$(readlink -f "$SCRIPT_DIR")" = "$(readlink -f "$LIB_DIR" 2>/dev/null || echo "$LIB_DIR")" ]; then
     fail "설치 폴더($LIB_DIR)가 이 파일이 있는 폴더와 같습니다. 다른 곳에서 실행하십시오."
 fi
-[ -d "$HIST" ] && fail "기록 파일 위치가 폴더입니다: $HIST"
 [ -e "$LINK" ] && [ ! -L "$LINK" ] && [ -d "$LINK" ] && fail "링크 위치가 폴더입니다: $LINK"
 
 # 아무것도 바꾸기 전에 권한을 모두 확인한다
@@ -229,19 +223,8 @@ mv -T -f -- "$TMP_L" "$LINK"  || fail "링크를 놓지 못했습니다: $LINK"
 CHANGED+=("링크: $LINK -> $WRAP")
 STAGED=()
 
-# 4) 공용 기록 파일: 없을 때만 만든다. 있으면 내용은 건드리지 않는다
-if [ -e "$HIST" ]; then
-    n="$(grep -c '' "$HIST" 2>/dev/null)"; n="${n:-0}"
-    KEPT+=("$HIST (이미 있음, 기록 ${n}줄, 내용 그대로)")
-    perm="$(stat -c %a "$HIST" 2>/dev/null || echo 0)"
-    if [ ! -w "$HIST" ] || [ $((8#$perm & 2)) -eq 0 ]; then
-        echo "알림: 기록 파일의 권한이 0666 이 아닙니다. 다른 사용자가 저장하지 못할 수 있습니다. 필요하면: chmod 666 $(q "$HIST")" >&2
-    fi
-else
-    ( umask 000; set -C; : > "$HIST" ) 2>/dev/null || fail "기록 파일을 만들지 못했습니다: $HIST"
-    chmod 666 "$HIST" 2>/dev/null
-    CHANGED+=("생성: $HIST (비어 있음, 모든 사용자가 쓸 수 있음 0666)")
-fi
+# 4) v0.1 의 공용 기록 파일은 v0.2 부터 쓰지 않는다. 있으면 그대로 둔다
+[ -e "$HIST" ] && KEPT+=("$HIST (v0.1 기록 파일, 그대로 둠 — v0.2 부터 쓰지 않습니다)")
 
 OK=1
 exit 0

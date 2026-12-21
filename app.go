@@ -1,31 +1,20 @@
 // app.go - state, event loop, focus and keys. The drawing helpers are in app_draw.go.
+// v0.2.0: one screen (command, output, candidates). Enter on a candidate puts the command on the
+// shell command line (see inject.go); it does not run it.
 package main
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
-)
-
-const (
-	tabCmd = iota
-	tabLoop
-	tabHist
 )
 
 type fkind int
 
 const (
-	fTarget fkind = iota
-	fCommand
+	fCommand fkind = iota
 	fOut
 	fCands
-	fList // loop templates
-	fItem // loop field idx
-	fText // generated loop
-	fSearch
-	fHist
 )
 
 type focus struct {
@@ -48,7 +37,6 @@ type app struct {
 	w, h  int
 	host  string
 
-	tab   int
 	focus focus
 	msg   string
 	bad   bool
@@ -56,14 +44,12 @@ type app struct {
 	hits  []hit
 	drag  func(MouseEvt) // gets drag and release after a press in the output
 
-	target, command TextField
-	untrusted       string // command from the shared history: always show the preview
-	out             outPane
-	loop            loopTab
-	hist            histTab
-	run             *runState
+	command TextField
+	out     outPane
+	run     *runState
 
-	picked string // printed at exit
+	picked string // goes to the shell command line at exit (inject.go)
+	pasted bool   // picked is a filter for pasted text: the cursor goes to the front
 	quit   bool
 	code   int
 }
@@ -71,18 +57,17 @@ type app struct {
 func newApp() *app {
 	a := &app{async: make(chan func(), 16), done: make(chan struct{})}
 	a.host, _ = os.Hostname()
-	a.loop.init()
-	a.hist.path = historyPath()
 	a.focus = focus{fCommand, 0}
 	a.say("명령을 입력하고 Enter 를 누르십시오")
 	return a
 }
 
 // runTUI shows the screen until the operator quits. start runs before the first key.
-func runTUI(tty *os.File, start func(*app)) (picked string, code int, err error) {
+// pasted reports that picked is a filter for pasted text (no command before it).
+func runTUI(tty *os.File, start func(*app)) (picked string, pasted bool, code int, err error) {
 	a := newApp()
 	if a.t, err = openTerm(tty, tty, true); err != nil {
-		return "", 1, err
+		return "", false, 1, err
 	}
 	defer a.stop()
 	defer a.t.Close()
@@ -91,7 +76,7 @@ func runTUI(tty *os.File, start func(*app)) (picked string, code int, err error)
 	start(a)
 	for !a.quit {
 		if err := a.scr.Draw(a.frame(), a.w, a.h); err != nil {
-			return "", 1, err
+			return "", false, 1, err
 		}
 		var tick <-chan time.Time
 		if a.run != nil {
@@ -105,10 +90,10 @@ func runTUI(tty *os.File, start func(*app)) (picked string, code int, err error)
 		case <-tick:
 		}
 	}
-	return a.picked, a.code, nil
+	return a.picked, a.pasted, a.code, nil
 }
 
-// stop ends the running command and removes a host file that no command uses.
+// stop ends the running command.
 func (a *app) stop() {
 	close(a.done)
 	if a.out.cancel != nil {
@@ -118,9 +103,6 @@ func (a *app) stop() {
 		a.run.cancel()
 		<-a.run.done
 	}
-	if typedFile != "" {
-		os.Remove(typedFile)
-	}
 }
 
 // post gives a result to the main goroutine.
@@ -129,20 +111,6 @@ func (a *app) post(f func()) {
 	case a.async <- f:
 	case <-a.done:
 	}
-}
-
-func historyPath() string {
-	if p := os.Getenv("HISTORY_FILE"); p != "" {
-		return p
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "cmdpick_history.tsv"
-	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
-	}
-	return filepath.Join(filepath.Dir(exe), "cmdpick_history.tsv")
 }
 
 func (a *app) say(s string)  { a.msg, a.bad = s, false }
@@ -187,15 +155,8 @@ func (a *app) handle(ev Event) {
 	case ev.Kind == evEsc && a.run != nil:
 		a.cancelRun()
 	case ev.Kind == evFn:
-		switch ev.N {
-		case 5:
-			if a.tab == tabLoop {
-				a.runLoop(false)
-			} else if a.tab == tabCmd {
-				a.runCommand()
-			}
-		case 6, 7, 8:
-			a.goTab(ev.N - 6)
+		if ev.N == 5 {
+			a.runCommand()
 		}
 	default:
 		a.key(ev)
@@ -207,42 +168,9 @@ func (a *app) cancelRun() {
 	a.say("멈추는 중입니다...")
 }
 
-func (a *app) goTab(n int) {
-	a.tab, a.drag = n, nil
-	a.focus = [...]focus{{fCommand, 0}, {fList, 0}, {fSearch, 0}}[n]
-	switch n {
-	case tabCmd:
-		a.say("명령을 입력하고 Enter 를 누르십시오")
-	case tabLoop:
-		a.out.clearSel() // the candidates cover the fields
-		a.loop.build()
-		a.say("위아래로 템플릿을 고르고 Tab 으로 칸을 채우십시오")
-	case tabHist:
-		a.loadHist()
-	}
-}
-
-// order gives the parts of the tab that can have the focus.
+// order gives the parts of the screen that can have the focus.
 func (a *app) order() []focus {
-	var out []focus
-	switch a.tab {
-	case tabCmd:
-		out = []focus{{fTarget, 0}, {fCommand, 0}, {fOut, 0}}
-	case tabLoop:
-		if a.candsShown() {
-			out = []focus{{fOut, 0}}
-			break
-		}
-		out = []focus{{fList, 0}}
-		if !a.loop.edited {
-			for i := range a.loop.items() {
-				out = append(out, focus{fItem, i})
-			}
-		}
-		out = append(out, focus{fText, 0}, focus{fOut, 0})
-	case tabHist:
-		return []focus{{fSearch, 0}, {fHist, 0}}
-	}
+	out := []focus{{fCommand, 0}, {fOut, 0}}
 	if a.out.cand() != nil {
 		out = append(out, focus{fCands, 0})
 	}
@@ -268,30 +196,15 @@ func (a *app) field() *TextField {
 		}
 		return a.dlg.fields[a.dlg.focus].tf
 	}
-	switch a.focus.kind {
-	case fTarget:
-		return &a.target
-	case fCommand:
+	if a.focus.kind == fCommand {
 		return &a.command
-	case fSearch:
-		return &a.hist.q
-	case fItem:
-		if it := a.loop.items(); a.focus.idx < len(it) {
-			return it[a.focus.idx].tf
-		}
 	}
 	return nil
-}
-
-func (a *app) editing() bool {
-	return a.dlg == nil && a.tab == tabLoop && a.focus.kind == fText && a.loop.edited
 }
 
 func (a *app) toggleHangul() {
 	if f := a.field(); f != nil {
 		f.ToggleHangul()
-	} else if a.editing() {
-		a.loop.ed.ToggleHangul()
 	} else {
 		a.fail("한/영 전환은 입력칸에서만 됩니다")
 	}
@@ -327,7 +240,11 @@ func (a *app) typeKey(t *TextField, ev Event) bool {
 	}
 	s := strings.Trim(ev.Text, "\n")
 	if strings.Contains(s, "\n") {
-		a.fail("입력칸에는 한 줄만 붙여 넣을 수 있습니다. 여러 줄은 반복문 탭의 직접 편집(E)에 붙여 넣으십시오")
+		if t == &a.command && strings.TrimSpace(a.command.String()) == "" {
+			a.pasteText(ev.Text) // 명령이 비어 있으면 여러 줄은 결과 칸으로
+			return true
+		}
+		a.fail("입력칸에는 한 줄만 붙여 넣을 수 있습니다. 명령을 비우면 결과 칸에 여러 줄을 붙여 넣을 수 있습니다")
 		return true
 	}
 	t.Commit()
@@ -336,23 +253,7 @@ func (a *app) typeKey(t *TextField, ev Event) bool {
 }
 
 func (a *app) key(ev Event) {
-	if a.editing() {
-		if ev.Kind == evEsc {
-			a.loop.leaveEdit()
-			a.focus = focus{fList, 0}
-			a.say("편집칸에서 나왔습니다")
-		} else {
-			a.loop.ed.Key(ev)
-		}
-		return
-	}
 	if f := a.field(); f != nil && a.typeKey(f, ev) {
-		switch a.focus.kind {
-		case fItem:
-			a.loop.build()
-		case fSearch:
-			a.hist.filter()
-		}
 		return
 	}
 	switch ev.Kind {
@@ -364,7 +265,7 @@ func (a *app) key(ev Event) {
 		return
 	}
 	switch a.focus.kind {
-	case fTarget, fCommand:
+	case fCommand:
 		switch ev.Kind {
 		case evEnter:
 			a.runCommand()
@@ -375,10 +276,6 @@ func (a *app) key(ev Event) {
 		a.outKey(ev)
 	case fCands:
 		a.candKey(ev)
-	case fList, fItem, fText:
-		a.loopKey(ev)
-	case fSearch, fHist:
-		a.histKey(ev)
 	}
 }
 
@@ -401,14 +298,13 @@ func (a *app) tryQuit() {
 	a.quit = true
 }
 
-// printAndQuit ends the program. main prints the text after the terminal is normal again.
-func (a *app) printAndQuit(text string) {
+// pickAndQuit ends the program. main puts the text on the shell command line after the terminal is normal again.
+func (a *app) pickAndQuit(text string, pasted bool) {
 	if a.run != nil {
 		a.tryQuit()
 		return
 	}
-	KeepHostFile()
-	a.picked, a.quit = text, true
+	a.picked, a.pasted, a.quit = text, pasted, true
 }
 
 func (a *app) mouse(m MouseEvt) {

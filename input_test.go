@@ -14,7 +14,7 @@ func TestInputEvents(t *testing.T) {
 		return
 	}
 	mouse := func(kind mouseKind, btn, x, y int) []Event {
-		return []Event{{Kind: evMouse, Mouse: MouseEvt{kind, btn, x, y}}}
+		return []Event{{Kind: evMouse, Mouse: MouseEvt{Kind: kind, Btn: btn, X: x, Y: y}}}
 	}
 	for in, want := range map[string][]Event{
 		"한q":                                 {{Kind: evRune, R: '한'}, {Kind: evRune, R: 'q'}},

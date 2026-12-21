@@ -59,11 +59,8 @@ esac
 EOF
 chmod 755 "$DEMO/bin/nslookup"
 ln -s "$WRAP" "$DEMO/bin/cmdpick"
-: > "$DEMO/history.tsv"       # 이 데모만 쓰는 기록 파일. 설치된 기록은 건드리지 않습니다.
-chmod 666 "$DEMO/history.tsv"
 
 export PATH="$DEMO/bin:$PATH"
-export HISTORY_FILE="$DEMO/history.tsv"
 cd "$DEMO" || exit 1
 
 if [ "$MODE" = check ]; then
@@ -76,15 +73,13 @@ if [ "$MODE" = check ]; then
     [ "$(grep -vc '^#\|^$' hosts.txt)" = 3 ] && ok "hosts.txt 서버 3개" || bad "hosts.txt"
     out="$(cmdpick -h 2>&1)"; rc=$?
     [ "$rc" = 0 ] && printf '%s' "$out" | grep -q "cmdpick" && ok "래퍼 도움말 (종료 코드 0)" || bad "래퍼 도움말 rc=$rc"
-    out="$(cmdpick a b c 2>&1)"; rc=$?
+    out="$(cmdpick a b 2>&1)"; rc=$?
     [ "$rc" = 2 ] && ok "잘못된 인자는 종료 코드 2" || bad "잘못된 인자 rc=$rc"
     # wrapper: environment, arguments, exit status, missing binary (with a fake binary, never the real one)
     mkdir "$DEMO/wrap" && cp "$WRAP" "$DEMO/wrap/cmdpick.sh"
-    printf '#!/bin/bash\necho "HF=$HISTORY_FILE ARGS=$#:$1|$2"\nexit 7\n' > "$DEMO/wrap/cmdpick_os8"; chmod 755 "$DEMO/wrap/cmdpick_os8"
-    out="$(env -u HISTORY_FILE "$DEMO/wrap/cmdpick.sh" x "a b")"; rc=$?
-    [ "$rc" = 7 ] && [ "$out" = "HF=$DEMO/wrap/cmdpick_history.tsv ARGS=2:x|a b" ] && ok "래퍼: 기본 기록 경로, 인자, 종료 코드 전달" || bad "래퍼 전달: rc=$rc out=$out"
-    out="$(HISTORY_FILE=/x/y "$DEMO/wrap/cmdpick.sh")"
-    [ "$out" = "HF=/x/y ARGS=0:|" ] && ok "래퍼: 환경 변수 HISTORY_FILE 우선" || bad "래퍼 환경 변수: $out"
+    printf '#!/bin/bash\necho "ARGS=$#:$1|$2"\nexit 7\n' > "$DEMO/wrap/cmdpick_os8"; chmod 755 "$DEMO/wrap/cmdpick_os8"
+    out="$("$DEMO/wrap/cmdpick.sh" x "a b")"; rc=$?
+    [ "$rc" = 7 ] && [ "$out" = "ARGS=2:x|a b" ] && ok "래퍼: 인자, 종료 코드 전달" || bad "래퍼 전달: rc=$rc out=$out"
     rm -f "$DEMO/wrap/cmdpick_os8"; out="$("$DEMO/wrap/cmdpick.sh" 2>&1)"; rc=$?
     [ "$rc" = 1 ] && printf "%s" "$out" | grep -q "찾을 수 없습니다" && ok "래퍼: 실행 파일이 없으면 한글 오류, 종료 코드 1" || bad "래퍼 오류 안내: rc=$rc"
     exit "$fail"
@@ -94,24 +89,20 @@ cat <<EOF
 
 == cmdpick 체험 ==
 예제 폴더: $DEMO
-(이 폴더, 이 데모용 nslookup 흉내, 이 데모용 기록 파일은 끝나면 지워집니다)
+(이 폴더와 이 데모용 nslookup 흉내는 끝나면 지워집니다)
 
 복사해서 실행해 보십시오:
 
-  # 1. df 결과에서 사용률(40%)만 뽑기: 40% 를 마우스로 끌고 후보를 고릅니다
+  # 1. df 결과에서 사용률(40%)만 뽑기: 40% 를 마우스로 끌고 후보를 고른 뒤 Enter → 셸 입력줄에 명령이 들어옵니다
   cmdpick 'cat df.txt'
 
-  # 2. 서버 이름마다 "이름 IP" 한 줄: nslookup 결과에서 IP 만 끌고 L 키를 누릅니다
+  # 2. nslookup 결과에서 IP 만 뽑기. Ctrl 누른 채 이름도 끌면 두 열을 함께 뽑습니다
   cmdpick 'nslookup node01'
-  (호스트 파일 칸에는 hosts.txt 를 적고 F5 를 누릅니다. 기대 결과: node01 10.0.0.11 / node02 10.0.0.12 / node03 조회실패)
 
-  # 3. 빈 화면에서 시작해 F7(반복문)에서 템플릿을 고르기
+  # 3. 빈 화면에서 시작해 결과 칸에 글을 붙여 넣고(Ctrl+Shift+V) 끌기 → Enter 하면 필터만 들어오고 커서는 맨 앞
   cmdpick
 
-  # 4. 파일 템플릿 연습: 패턴 files/*.log, 조건 "결과에 글자가 있으면" 으로 ERROR 가 든 로그만
-  cmdpick 'ls files'
-
-  # 5. 위험한 명령의 확인창 보기: reboot 라는 낱말이 있어 확인창이 뜹니다 (실행되는 것은 echo 뿐이라 안전합니다)
+  # 4. 위험한 명령의 확인창 보기: reboot 라는 낱말이 있어 확인창이 뜹니다 (실행되는 것은 echo 뿐이라 안전합니다)
   cmdpick 'echo reboot'
 
 마우스로 끌어지지 않으면: 결과 영역에서 방향키로 옮기고 Space 로 시작, 방향키로 넓힌 뒤 Space 또는 Enter.

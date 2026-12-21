@@ -23,6 +23,7 @@ type MouseEvt struct {
 	Kind mouseKind
 	Btn  int // button code without the modifier and motion bits
 	X, Y int
+	Ctrl bool // Ctrl was down (the terminal sends it in the button code)
 }
 
 // parseSGRMouse parses the part after "ESC [ <" up to (not including) the final byte.
@@ -55,7 +56,7 @@ func parseSGRMouse(p []byte, fin byte) (MouseEvt, bool) {
 		return MouseEvt{}, false
 	}
 	const modifiers, motion = 4 | 8 | 16, 32
-	m := MouseEvt{Btn: v[0] &^ (modifiers | motion), X: v[1] - 1, Y: v[2] - 1}
+	m := MouseEvt{Btn: v[0] &^ (modifiers | motion), X: v[1] - 1, Y: v[2] - 1, Ctrl: v[0]&16 != 0}
 	switch {
 	case m.Btn == btnWheelUp || m.Btn == btnWheelDown:
 		if fin == 'm' {
