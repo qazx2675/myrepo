@@ -48,15 +48,15 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.4, 실제로 써 본 화면</h1>
-      <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Alt+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
+      <h1>gosh v1.4.1, 실제로 써 본 화면</h1>
+      <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Esc+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
         <li><b>31장</b>실제 사용 화면</li>
         <li><b>3건</b>찍다가 찾아 고침</li>
       </ul>
     </div>
-    <figure class="shot"><img src="img/l4_alt2.png" alt="Esc 뒤 3, Alt+2 로 바로가기 폴더를 오간 화면. 맨 아래 줄에 번호 붙은 바로가기 목록" width="1007" height="567"></figure>
+    <figure class="shot"><img src="img/l4_alt2.png" alt="Esc+2, Esc+3 으로 바로가기 폴더를 오간 화면. 맨 아래 줄에 번호 붙은 바로가기 목록" width="1007" height="567"></figure>
   </div>
 </header>
 
@@ -67,16 +67,16 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <main>
 <section id="lk"><div class="wrap">
   <h2>바로가기 lk: 상태줄 아래 줄에 번호와 함께</h2>
-  <p class="sub">v1.4. 자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나열됩니다 (화면 너비에 맞춰, 많으면 최대 3줄). <code>lk 이름</code>, <code>Alt+번호</code>, 또는 <code>Esc</code> 를 누른 뒤 번호로 이동합니다. 이름은 2~6글자로 짧게 하기를 권장합니다.</p>
+  <p class="sub">v1.4. 자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나열됩니다 (화면 너비에 맞춰, 많으면 최대 3줄). <code>lk 이름</code>, 또는 빈 줄에서 <code>Esc</code> 를 누른 뒤 번호(Esc+번호)로 이동합니다. 번호는 <code>lk -n 이름 번호</code> 로 바꿉니다. 이름은 2~6글자로 짧게 하기를 권장합니다.</p>
   <div class="pair">
-    <figure><div class="shot"><img src="img/l1_lk_list.png" alt="lk 목록과 맨 아래 바로가기 줄" loading="lazy" width="1007" height="567"></div>
-      <figcaption><b>lk 목록.</b> 번호·이름·경로와 저장 위치. 맨 아래 줄에는 지금 있는 폴더(as)가 반전으로 보입니다.</figcaption></figure>
+    <figure><div class="shot"><img src="img/l1_lk_list.png" alt="lk -n 으로 번호를 바꾼 뒤 lk 목록과 맨 아래 바로가기 줄" loading="lazy" width="1007" height="567"></div>
+      <figcaption><b>번호 바꾸기와 목록.</b> <code>lk -n log 2</code> 로 log 를 2번으로 옮긴 뒤 <code>lk</code>. 맨 아래 줄에는 지금 있는 폴더(as)가 반전으로 보입니다.</figcaption></figure>
     <figure><div class="shot"><img src="img/l2_esc_wait.png" alt="Esc 를 누르자 상태줄에 번호 안내가 뜬 화면" loading="lazy" width="1007" height="567"></div>
-      <figcaption><b>Esc 를 따로 누르면.</b> 상태줄에 "번호를 누르면 이동 · 다른 키는 그냥 입력" 이 3초 동안 뜹니다. 숫자가 아닌 키를 누르면 바로 평소 입력입니다.</figcaption></figure>
+      <figcaption><b>Esc 를 누르면.</b> 상태줄에 "번호를 누르면 이동 · 다른 키는 그냥 입력" 이 3초 동안 뜹니다. 숫자가 아닌 키를 누르면 바로 평소 입력입니다.</figcaption></figure>
     <figure><div class="shot"><img src="img/l4_alt2.png" alt="번호로 log, bk 폴더로 이동한 화면" loading="lazy" width="1007" height="567"></div>
-      <figcaption><b>번호로 이동.</b> Esc 뒤 3 → <code>/var/log</code>, Alt+2 → <code>/data/backup/daily</code>. 화면에는 <code>lk 이름</code> 으로 남습니다.</figcaption></figure>
+      <figcaption><b>번호로 이동.</b> Esc 누르고 2 → <code>/var/log</code>, Esc 누르고 3 → <code>/data/backup/daily</code>. 화면에는 <code>lk 이름</code> 으로 남습니다.</figcaption></figure>
   </div>
-  <p class="note">터미널은 Alt 만 눌렀다 뗀 것은 프로그램에 보내지 않습니다. 그래서 "Alt 따로 누르기"는 csh·tcsh 에서 Alt 대신 쓰는 <code>Esc</code> 로 합니다.</p>
+  <p class="note">Alt+번호는 GNOME Terminal(탭 전환)이나 ETX 가 먼저 가져가는 경우가 많아 Esc+번호를 기본으로 씁니다. Esc 두 번(이름 완성)은 예전 그대로입니다.</p>
 </div></section>
 
 <section id="v14"><div class="wrap">

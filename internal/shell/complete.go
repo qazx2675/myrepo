@@ -182,7 +182,7 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		}
 		return out
 	}
-	if first == "lk" && (idx == 1 || idx >= 2 && strings.HasPrefix(firstArg(s.buf.String()), "-d")) && !strings.HasPrefix(raw, "-") {
+	if first == "lk" && (idx == 1 || idx >= 2 && strings.HasPrefix(firstArg(s.buf.String()), "-d") || idx == 2 && firstArg(s.buf.String()) == "-n") && !strings.HasPrefix(raw, "-") {
 		// lk 바로가기 이름 완성
 		s.lkLoad()
 		for _, it := range s.lk.items {

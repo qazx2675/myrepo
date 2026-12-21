@@ -578,7 +578,7 @@ func TestE2ELk(t *testing.T) {
 		t.Fatalf("lk -s 안내 없음: %s", p.since(m))
 	}
 	p.pump(300 * time.Millisecond)
-	if !strings.Contains(p.out.String()[m:], "lk(Alt+번호)› ") {
+	if !strings.Contains(p.out.String()[m:], "lk(Esc+번호)› ") {
 		t.Errorf("상태줄 아래 바로가기 줄이 없음: %q", p.out.String()[m:])
 	}
 	out = p.run("stty size", "100")
@@ -621,7 +621,7 @@ func TestE2ELk(t *testing.T) {
 	}
 }
 
-// lk 바로가기는 Alt+번호(동시에), 또는 Esc 를 누른 뒤 번호로도 이동한다. 숫자가 아니면 평소 입력
+// lk 바로가기는 빈 줄에서 Esc 를 누른 뒤 번호로 이동한다 (터미널이 보내 주면 Alt+번호도). 숫자가 아니면 평소 입력
 func TestE2ELkAltNumber(t *testing.T) {
 	p := startGosh(t, 24, 100)
 	d := t.TempDir()
@@ -674,6 +674,16 @@ func TestE2ELkAltNumber(t *testing.T) {
 	if !strings.Contains(p.out.String(), "kept") {
 		t.Errorf("치던 줄이 돌아오지 않음")
 	}
+	// 번호 바꾸기: two 를 1번으로 → Esc+1 은 two
+	p.run("lk -n two 1", "1번으로 옮겼습니다")
+	p.run("cd /", "")
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("1")
+	p.pump(400 * time.Millisecond)
+	p.run("pwd", filepath.Join(d, "two"))
+	p.run("lk -n two x", "번호는 1 이상")
+	p.run("lk -n nope 1", "없는 이름")
 	// 6) 없는 번호는 안내만
 	p.run("", "")
 	m = p.mark()

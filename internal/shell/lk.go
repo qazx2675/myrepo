@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -176,6 +177,8 @@ func (s *Session) lkCommand(args []string) string {
 		dim("lk -s 이름 [경로]   지금 폴더(또는 경로)를 바로가기로 등록 — 이름은 짧게 (예: lk -s as)")
 		dim("lk 이름             그 폴더로 이동")
 		dim("lk                  목록        lk -d 이름...  지우기")
+		dim("lk -n 이름 번호     번호 바꾸기 (예: lk -n as 1 → as 가 1번, 나머지는 한 칸씩 밀림)")
+		dim("빈 줄에서 Esc 누르고 번호 → 아래 줄 그 번호 폴더로 이동")
 		dim("등록한 이름은 상태줄 아래 줄에 보입니다")
 		return ""
 	case args[0] == "-s":
@@ -236,6 +239,34 @@ func (s *Session) lkCommand(args []string) string {
 		}
 		s.lkRelayout()
 		return ""
+	case args[0] == "-n":
+		// 번호 지정: lk -n 이름 번호 → 그 이름을 그 번호 자리로 옮기고 나머지는 한 칸씩 밀림
+		if len(args) != 3 {
+			errf("사용법: lk -n 이름 번호   (예: lk -n as 1)")
+			return ""
+		}
+		i := s.lkFind(args[1])
+		if i < 0 {
+			errf("없는 이름: " + args[1])
+			return ""
+		}
+		n, err := strconv.Atoi(args[2])
+		if err != nil || n < 1 {
+			errf("번호는 1 이상의 숫자로 적으십시오: " + args[2])
+			return ""
+		}
+		if n > len(s.lk.items) {
+			n = len(s.lk.items)
+		}
+		it := s.lk.items[i]
+		s.lk.items = append(s.lk.items[:i], s.lk.items[i+1:]...)
+		s.lk.items = append(s.lk.items[:n-1], append([]lkItem{it}, s.lk.items[n-1:]...)...)
+		dim(fmt.Sprintf("[lk] %s 을(를) %d번으로 옮겼습니다 (빈 줄에서 Esc 누르고 %d)", it.name, n, n))
+		if err := s.lkSave(); err != nil {
+			errf("저장 실패: " + err.Error())
+		}
+		s.lkRelayout()
+		return ""
 	case strings.HasPrefix(args[0], "-"):
 		errf("모르는 옵션: " + args[0] + " (lk -h)")
 		return ""
@@ -264,7 +295,7 @@ func (s *Session) lkList() {
 	for i, it := range s.lk.items {
 		num := "  "
 		if i < 9 {
-			num = fmt.Sprintf("\x1b[38;5;179m%d\x1b[0m ", i+1) // Alt+번호
+			num = fmt.Sprintf("\x1b[38;5;179m%d\x1b[0m ", i+1) // Esc+번호
 		}
 		mark := ""
 		if fi, err := os.Stat(it.path); err != nil || !fi.IsDir() {
@@ -273,7 +304,7 @@ func (s *Session) lkList() {
 		fmt.Fprintf(&s.out, "  "+num+"\x1b[1;36m%s\x1b[0m%s  %s%s\r\n", it.name, strings.Repeat(" ", w-width.String(it.name)), it.path, mark)
 	}
 	if f := s.lkFile(); f != "" {
-		s.out.WriteString("\x1b[2m  번호 = Alt+번호(또는 Esc 뒤 번호)로 이동 · 저장: " + f + "\x1b[0m\r\n")
+		s.out.WriteString("\x1b[2m  번호 = 빈 줄에서 Esc 누르고 번호로 이동 · 저장: " + f + "\x1b[0m\r\n")
 	}
 }
 
@@ -292,7 +323,7 @@ func (s *Session) lkRows() []string {
 	cwd := s.lkCwd
 	head := " lk› "
 	if cols := s.cols; cols >= 70 {
-		head = " lk(Alt+번호)› "
+		head = " lk(Esc+번호)› "
 	}
 	cols := s.cols
 	if cols < 20 {
@@ -311,7 +342,7 @@ func (s *Session) lkRows() []string {
 	for i, it := range s.lk.items {
 		num := ""
 		if i < 9 {
-			num = fmt.Sprintf("%d ", i+1) // Alt+번호로 바로 이동
+			num = fmt.Sprintf("%d ", i+1) // Esc+번호로 바로 이동
 		}
 		w := width.String(num) + width.String(it.name) + 2
 		if used+w > cols && used > width.String(head) {
@@ -403,7 +434,7 @@ func (s *Session) lkRelayout() {
 	s.drawStatus()
 }
 
-// ---------------- Alt+숫자 바로 이동 ----------------
+// ---------------- Esc+번호 바로 이동 ----------------
 
 // lkArmWindow 는 Esc(또는 Alt 만 눌렀다 뗀 것으로 터미널이 보내는 Esc) 뒤 숫자를 기다리는 시간.
 const lkArmWindow = 3 * time.Second
@@ -432,7 +463,7 @@ func (s *Session) lkDisarm() {
 	}
 }
 
-// lkJumpKey 는 Alt+숫자(동시에) 또는 Esc 뒤 숫자를 바로가기 이동으로 처리한다.
+// lkJumpKey 는 Esc 뒤 숫자(빈 줄에서), 또는 터미널이 보내 주면 Alt+숫자를 바로가기 이동으로 처리한다.
 // 처리했으면 true. 숫자가 아니면 기다리던 상태를 바로 끝내고 false(평소처럼 처리).
 func (s *Session) lkJumpKey(k key) bool {
 	armed := !s.lkArmAt.IsZero() && time.Since(s.lkArmAt) < lkArmWindow

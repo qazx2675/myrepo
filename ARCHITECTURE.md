@@ -8,7 +8,7 @@
 | internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |
 | internal/shell/complete.go | Tab 완성 (명령·파일·호스트), 명령 존재 캐시 |
 | internal/shell/status.go | 하단 상태바 (+ 아래 줄 lk 바로가기 목록) |
-| internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기, 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Alt+번호·Esc 뒤 번호 이동 |
+| internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기·번호 바꾸기(-n), 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Esc+번호 이동 |
 | internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
 | internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리 |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |

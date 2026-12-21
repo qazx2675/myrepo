@@ -14,7 +14,7 @@ flowchart TD
     E -- "예" --> F["라인 에디터<br/>고스트 · Ctrl+R · Tab · 한영"]
     E -- "5초 안에 없음" --> P["패스스루 모드"]
     F --> G["Enter"]
-    F -- "Alt+번호 / Esc 뒤 번호" --> LK["lk 바로가기로 cd"]
+    F -- "빈 줄에서 Esc+번호" --> LK["lk 바로가기로 cd"]
     LK --> E
     G --> H{"gosh 내장?<br/>lk · hl · help(F2) · ghist"}
     H -- "예" --> F

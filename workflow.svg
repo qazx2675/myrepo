@@ -43,7 +43,7 @@
 <rect x="225.5" y="380.0" width="309" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
 <text x="380" y="405" text-anchor="middle" fill="#0f172a">라인 에디터: 고스트 · Ctrl+R · Tab · 한영</text>
 <rect x="200.0" y="455.0" width="360" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
-<text x="380" y="480" text-anchor="middle" fill="#0f172a">gosh 내장? (lk·Alt+번호 · hl · help · ghist)</text>
+<text x="380" y="480" text-anchor="middle" fill="#0f172a">gosh 내장? (lk·Esc+번호 · hl · help · ghist)</text>
 <rect x="305.0" y="530.0" width="150" height="40" rx="6" fill="#fef3c7" stroke="#64748b"/>
 <text x="380" y="555" text-anchor="middle" fill="#0f172a">root 위험 명령?</text>
 <rect x="42.0" y="530.0" width="156" height="40" rx="6" fill="#f1f5f9" stroke="#64748b"/>
