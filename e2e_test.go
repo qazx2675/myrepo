@@ -765,23 +765,69 @@ func TestE2ELkAltNumber(t *testing.T) {
 		t.Errorf("치던 줄이 돌아오지 않음")
 	}
 	// 번호 바꾸기: two 를 1번으로 → Esc+1 은 two
-	p.run("lk -n two 1", "1번으로 옮겼습니다")
+	p.run("lk -n two 1", "1 칸으로 옮겼습니다")
 	p.run("cd /", "")
 	p.send("\x1b")
 	p.pump(150 * time.Millisecond)
 	p.send("1")
 	p.pump(400 * time.Millisecond)
 	p.run("pwd", filepath.Join(d, "two"))
-	p.run("lk -n two x", "번호는 1 이상")
+	p.run("lk -n two ?", "칸은 1~9 또는 A~Z")
 	p.run("lk -n nope 1", "없는 이름")
 	// 6) 없는 번호는 안내만
 	p.run("", "")
 	m = p.mark()
 	p.send("\x1b9")
 	p.pump(300 * time.Millisecond)
-	if !strings.Contains(p.since(m), "9번 바로가기가 없습니다") {
+	if !strings.Contains(p.since(m), "9 칸 바로가기가 없습니다") {
 		t.Errorf("없는 번호 안내 없음: %q", p.since(m))
 	}
+}
+
+// 10번째 바로가기부터는 A~Z 칸: 빈 줄에서 Esc 누르고 대문자로 이동, 소문자는 평소 입력
+func TestE2ELkLetterSlots(t *testing.T) {
+	p := startGosh(t, 30, 120)
+	d := t.TempDir()
+	for i := 1; i <= 11; i++ {
+		dir := filepath.Join(d, fmt.Sprintf("d%02d", i))
+		os.Mkdir(dir, 0755)
+		p.run(fmt.Sprintf("lk -s s%02d %s", i, dir), fmt.Sprintf("s%02d", i))
+	}
+	out := p.run("lk", "s11")
+	if !strings.Contains(out, "A s10") || !strings.Contains(out, "B s11") || !strings.Contains(out, "9 s09") {
+		t.Errorf("목록에 A·B 칸 표시가 없음: %q", out)
+	}
+	p.run("cd /", "")
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("A")
+	p.pump(400 * time.Millisecond)
+	p.run("pwd", filepath.Join(d, "d10"))
+	// 한꺼번에 들어온 Esc+대문자도
+	p.send("\x1bB")
+	p.pump(400 * time.Millisecond)
+	p.run("pwd", filepath.Join(d, "d11"))
+	// Esc 뒤 소문자는 평소 입력 (이동하지 않음)
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("echo low-ok\r")
+	out = p.run("pwd", "/")
+	if !strings.Contains(out, filepath.Join(d, "d11")) || !strings.Contains(p.out.String(), "low-ok") {
+		t.Errorf("Esc 뒤 소문자가 평소 입력이 아님: %q", out)
+	}
+	// 없는 칸 대문자는 그냥 글자
+	p.send("\x1b")
+	p.pump(150 * time.Millisecond)
+	p.send("Z")
+	p.send("\x15")
+	p.run("pwd", filepath.Join(d, "d11"))
+	// lk -n 으로 글자 칸 지정 (소문자로 적어도 됨)
+	p.run("lk -n s01 a", "A 칸으로 옮겼습니다")
+	out = p.run("lk", "s01")
+	if !strings.Contains(out, "A s01") || !strings.Contains(out, "9 s10") {
+		t.Errorf("lk -n 글자 칸이 반영 안 됨: %q", out)
+	}
+	p.run("lk -n s01 ?", "칸은 1~9 또는 A~Z")
 }
 
 // Ctrl+R 은 tcsh ~/.history 에 있던 예전 기록까지 찾는다

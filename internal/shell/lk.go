@@ -177,8 +177,8 @@ func (s *Session) lkCommand(args []string) string {
 		dim("lk -s 이름 [경로]   지금 폴더(또는 경로)를 바로가기로 등록 — 이름은 짧게 (예: lk -s as)")
 		dim("lk 이름             그 폴더로 이동")
 		dim("lk                  목록        lk -d 이름...  지우기")
-		dim("lk -n 이름 번호     번호 바꾸기 (예: lk -n as 1 → as 가 1번, 나머지는 한 칸씩 밀림)")
-		dim("빈 줄에서 Esc 누르고 번호 → 아래 줄 그 번호 폴더로 이동")
+		dim("lk -n 이름 칸       칸 바꾸기 (1~9, 그다음 A~Z. 예: lk -n as 1 → as 가 1번, 나머지는 한 칸씩 밀림)")
+		dim("빈 줄에서 Esc 누르고 번호(1~9)나 대문자(A~Z) → 아래 줄 그 칸 폴더로 이동")
 		dim("등록한 이름은 상태줄 아래 줄에 보입니다")
 		return ""
 	case args[0] == "-s":
@@ -242,7 +242,7 @@ func (s *Session) lkCommand(args []string) string {
 	case args[0] == "-n":
 		// 번호 지정: lk -n 이름 번호 → 그 이름을 그 번호 자리로 옮기고 나머지는 한 칸씩 밀림
 		if len(args) != 3 {
-			errf("사용법: lk -n 이름 번호   (예: lk -n as 1)")
+			errf("사용법: lk -n 이름 칸   (칸은 1~9 또는 A~Z, 예: lk -n as 1 · lk -n logs B)")
 			return ""
 		}
 		i := s.lkFind(args[1])
@@ -250,9 +250,13 @@ func (s *Session) lkCommand(args []string) string {
 			errf("없는 이름: " + args[1])
 			return ""
 		}
-		n, err := strconv.Atoi(args[2])
-		if err != nil || n < 1 {
-			errf("번호는 1 이상의 숫자로 적으십시오: " + args[2])
+		n := 0
+		if r := []rune(args[2]); len(r) == 1 && lkSlotIndex(r[0]) >= 0 {
+			n = lkSlotIndex(r[0]) + 1
+		} else if v, err := strconv.Atoi(args[2]); err == nil && v >= 1 {
+			n = v
+		} else {
+			errf("칸은 1~9 또는 A~Z 로 적으십시오: " + args[2])
 			return ""
 		}
 		if n > len(s.lk.items) {
@@ -261,7 +265,8 @@ func (s *Session) lkCommand(args []string) string {
 		it := s.lk.items[i]
 		s.lk.items = append(s.lk.items[:i], s.lk.items[i+1:]...)
 		s.lk.items = append(s.lk.items[:n-1], append([]lkItem{it}, s.lk.items[n-1:]...)...)
-		dim(fmt.Sprintf("[lk] %s 을(를) %d번으로 옮겼습니다 (빈 줄에서 Esc 누르고 %d)", it.name, n, n))
+		lab := lkSlotLabel(n - 1)
+		dim(fmt.Sprintf("[lk] %s 을(를) %s 칸으로 옮겼습니다 (빈 줄에서 Esc 누르고 %s)", it.name, lab, lab))
 		if err := s.lkSave(); err != nil {
 			errf("저장 실패: " + err.Error())
 		}
@@ -294,8 +299,8 @@ func (s *Session) lkList() {
 	}
 	for i, it := range s.lk.items {
 		num := "  "
-		if i < 9 {
-			num = fmt.Sprintf("\x1b[38;5;179m%d\x1b[0m ", i+1) // Esc+번호
+		if l := lkSlotLabel(i); l != "" {
+			num = "\x1b[38;5;179m" + l + "\x1b[0m " // Esc+번호/대문자
 		}
 		mark := ""
 		if fi, err := os.Stat(it.path); err != nil || !fi.IsDir() {
@@ -304,7 +309,7 @@ func (s *Session) lkList() {
 		fmt.Fprintf(&s.out, "  "+num+"\x1b[1;36m%s\x1b[0m%s  %s%s\r\n", it.name, strings.Repeat(" ", w-width.String(it.name)), it.path, mark)
 	}
 	if f := s.lkFile(); f != "" {
-		s.out.WriteString("\x1b[2m  번호 = 빈 줄에서 Esc 누르고 번호로 이동 · 저장: " + f + "\x1b[0m\r\n")
+		s.out.WriteString("\x1b[2m  칸 = 빈 줄에서 Esc 누르고 번호(1~9)·대문자(A~Z)로 이동 · 저장: " + f + "\x1b[0m\r\n")
 	}
 }
 
@@ -341,8 +346,8 @@ func (s *Session) lkRows() []string {
 	n := 0
 	for i, it := range s.lk.items {
 		num := ""
-		if i < 9 {
-			num = fmt.Sprintf("%d ", i+1) // Esc+번호로 바로 이동
+		if l := lkSlotLabel(i); l != "" {
+			num = l + " " // Esc+번호/대문자로 바로 이동
 		}
 		w := width.String(num) + width.String(it.name) + 2
 		if used+w > cols && used > width.String(head) {
@@ -439,7 +444,7 @@ func (s *Session) lkRelayout() {
 // lkArmWindow 는 Esc(또는 Alt 만 눌렀다 뗀 것으로 터미널이 보내는 Esc) 뒤 숫자를 기다리는 시간.
 const lkArmWindow = 3 * time.Second
 
-const lkArmMsg = "바로가기: 번호(1~9)를 누르면 이동 · 다른 키는 그냥 입력"
+const lkArmMsg = "바로가기: 번호(1~9)나 대문자(A~Z)를 누르면 이동 · 다른 키는 그냥 입력"
 
 // lkArm 은 빈 줄에서 Esc 를 누르면 다음 숫자 하나를 바로가기 번호로 받을 준비를 한다.
 func (s *Session) lkArm() {
@@ -471,8 +476,11 @@ func (s *Session) lkJumpKey(k key) bool {
 	switch {
 	case k.kind == kAlt && k.r >= '1' && k.r <= '9':
 		n = int(k.r - '0')
-	case armed && k.kind == kRune && k.r >= '1' && k.r <= '9':
-		n = int(k.r - '0')
+	case k.kind == kAlt && k.r >= 'A' && k.r <= 'Z' && k.r != 'P' && k.r != 'N' && len(s.buf.r) == 0:
+		// Esc 와 대문자가 한 번에 들어온 경우 (Alt+P/N 앞부분 검색은 그대로)
+		n = lkSlotIndex(k.r) + 1
+	case armed && k.kind == kRune && ((k.r >= '1' && k.r <= '9') || (k.r >= 'A' && k.r <= 'Z')):
+		n = lkSlotIndex(k.r) + 1
 	}
 	if k.kind != kEsc {
 		s.lkDisarm()
@@ -483,10 +491,10 @@ func (s *Session) lkJumpKey(k key) bool {
 	s.lkLoad()
 	if n > len(s.lk.items) {
 		if k.kind == kAlt {
-			s.setStatusMsg(fmt.Sprintf("[lk] %d번 바로가기가 없습니다 (등록 %d개)", n, len(s.lk.items)), 3*time.Second)
+			s.setStatusMsg(fmt.Sprintf("[lk] %s 칸 바로가기가 없습니다 (등록 %d개)", lkSlotLabel(n-1), len(s.lk.items)), 3*time.Second)
 			return true
 		}
-		return false // Esc 뒤 없는 번호: 그냥 숫자로 입력
+		return false // Esc 뒤 없는 칸: 그냥 글자로 입력
 	}
 	it := s.lk.items[n-1]
 	if fi, err := os.Stat(it.path); err != nil || !fi.IsDir() {
@@ -508,4 +516,28 @@ func (s *Session) lkJumpKey(k key) bool {
 	s.out.WriteString("\x1b[?2004l")
 	s.dispatch("cd " + cshQuote(it.path))
 	return true
+}
+
+// lkSlotLabel 은 i 번째(0부터) 바로가기의 칸 이름이다: 1~9, 그다음 A~Z. 그 뒤는 칸 없음("").
+func lkSlotLabel(i int) string {
+	switch {
+	case i >= 0 && i < 9:
+		return string(rune('1' + i))
+	case i >= 9 && i < 35:
+		return string(rune('A' + i - 9))
+	}
+	return ""
+}
+
+// lkSlotIndex 는 칸 이름 한 글자를 0부터의 순번으로 바꾼다 (소문자는 lk -n 에서만 대문자로 봄). 아니면 -1.
+func lkSlotIndex(r rune) int {
+	switch {
+	case r >= '1' && r <= '9':
+		return int(r - '1')
+	case r >= 'A' && r <= 'Z':
+		return int(r-'A') + 9
+	case r >= 'a' && r <= 'z':
+		return int(r-'a') + 9
+	}
+	return -1
 }
