@@ -94,7 +94,7 @@ README 순서(빌드/설치 → 사용 → 옵션 → 문서), Disclaimer("설�
 - 통신 오류(타임아웃·TLS)는 `LOGIN_UNKNOWN` 으로 세고 재설정 대상에서 뺍니다. 로그인 실패(`LOGIN_FAIL`)만 재설정 대상입니다.
 - user1 이 2순위로만 붙은 호스트는 user2 로그인은 시도·보고하되 재설정하지 않습니다 (재설정은 1순위 세션이 필요) — 1순위 계정을 만든 뒤 다시 실행하도록 안내합니다.
 - 쓰기 허용목록(`checkAccountPatchBody`)은 바꾸지 않습니다: 재설정은 허용된 `{"Password": ...}` 만 보냅니다. `Enabled` 변경·잠금 해제는 하지 않습니다. 비활성·잠긴 user2 는 `RESET_FAIL`("비활성·잠금일 수 있음, BMC 에서 확인") 이고 롤백하지 않습니다 (옛 비밀번호는 원래 안 되던 값). 이름이 대소문자만 다른 계정은 재설정하지 않습니다.
-- `bios.conf` 에 user2 가 없으면 `account verify` 는 오류(종료 1)와 `user2=`·`bash encrypt.sh 2` 안내로 끝나고, 점검 끝 단계는 아무것도 하지 않습니다. `rf.conf` 는 없어도 됩니다.
+- (2026-12-21 부터 user2 확인은 `-user2` 일 때만 — 12절) `-user2` 인데 `bios.conf` 에 user2 가 없으면 `account verify` 는 오류(종료 1)와 `user2=`·`bash encrypt.sh 2` 안내로 끝나고, 점검 끝 단계는 아무것도 하지 않습니다. `rf.conf` 는 없어도 됩니다.
 - 비밀번호(pass.enc·pass2.enc·직접 입력)는 화면·로그·결과 파일·에러 메시지·argv 에 남기지 않습니다. 결과 파일은 0600 입니다. Cisco XML 대상은 제외합니다.
 
 ## 9. 계정 추가 흐름 수정 · cron 점검 (2026-12-18)
@@ -165,3 +165,23 @@ README 순서(빌드/설치 → 사용 → 옵션 → 문서), Disclaimer("설�
 | 설정 실수 | 서버별 계정 비밀번호가 없으면 오류로 멈추지 않고 그 서버만 건너뜀 + 경고(cron 은 로그에) — 서버 한 대 때문에 전체가 멈추지 않게. 벤더 계정 비밀번호 없음은 예전처럼 오류 |
 | 차단기 | 기록상(todo·로그·상태 파일) "rf.conf 관리자로도 안 됨"(서버별 계정 없음)인 호스트는 create 에서 뒤로 미루고 `auth_fail_stop` 에 세지 않음. cron 첫 실행(카나리 없음)에서 앞 N대가 모두 AUTH_FAIL 이면 목록 뒤쪽에서 고르게 N대를 더 확인해 하나라도 접속되면 계속(모두 실패면 멈춤, 시도 최대 2N대) |
 | 생성 실패 표시 | POST/PATCH 가 거부·끊기면 `REJECTED`(끊김은 "만들어졌을 수 있음" 안내). 예전에는 점검 상태 `NEED_CREATE` 로 남아 실패로 세지 않았음 |
+
+## 12. 로그인 확인은 기본 user1 만 — `-user2` (2026-12-21)
+
+요청: "로그인 확인 중 user1 계정만 확인하는 걸 기본값으로 하고 user2 는 옵션을 줘야 조사 가능하도록." 8~10절의 user2 동작은 `-user2` 를 줄 때만 그대로 일어납니다.
+
+| 항목 | 결정 |
+|---|---|
+| 대상 경로 | `bash bios.sh access`(`account verify`), `account_verify.sh -cron`, `bash bios.sh fix`(`account fix`, `account_fix_crontab.sh`), 점검 끝 계정 단계(`bash bios.sh` TUI·`-plain`, `biostool check`) |
+| 기본(옵션 없음) | user1 만 확인. user2 로그인 시도·목록 확인·생성·재설정·권한 질문 없음. 로그·todo·상태·조치 제안·TUI 목록에 user2 케이스(user2없음·권한다름·user2 로그인실패) 없음. `pass2.enc` 를 읽지 않으므로 `user2=`·`pass2.enc` 가 없어도 실행됨 |
+| `-user2` | 지금까지와 똑같이 동작(user2=·pass2.enc 필요, 없으면 래퍼·바이너리가 안내하고 끝남) |
+| 바뀌지 않음 | `bash bios.sh account`(`account_create.sh`) 는 bios.conf 에 user2 가 있으면 늘 user1+user2 를 만듦. `account create`·`change` 에 `-user2` 를 주면 오류 |
+| crontab 줄 | `-cron-line` 은 예전 줄 그대로, `-cron-line -user2` 는 `-cron -user2` 가 든 줄. 이미 넣은 줄은 업데이트 뒤 user1 만 확인하므로 user2 도 보려면 `-user2` 를 붙임 |
+| 상태·todo 호환 | `-user2` 없는 cron 은 시작할 때 상태 파일의 user2 관련 행(`user2없음`·`권한다름`·사유가 `user2(` 로 시작하는 `로그인실패`)을 미확인으로 되돌려 그 실행에서 user1 기준으로 다시 확인(todo 에도 남지 않음). user1 행·5열 옛 행은 그대로. `fix` 기본은 todo 의 user2 행을 user1 만 다시 확인해 정상이면 「이미 정상」으로 뺌. 나중에 `-user2` 로 바꾸면 최근(30일 안) 정상 행은 주기가 올 때까지 기다리므로 즉시 확인은 `bash bios.sh access -user2` |
+
+### 지킬 것
+
+- 구현은 bios.conf 의 user2 설정을 지운 실행 문맥(`acctScope`·`acctScopeEnv`)으로 기존 경로를 그대로 탑니다. user2 판정·생성·재설정 로직은 바꾸지 않았습니다.
+- user1 만 볼 때 2순위(rf.conf)로만 접속한 호스트는 같은 세션에서 계정 목록을 읽어 `user1없음` / `로그인실패`(user1 비밀번호 다름) / `확인불가`(목록을 못 읽음)를 가릅니다. 로그인 횟수는 늘지 않습니다(1순위 1회 + 필요하면 2순위 1회).
+- user1 만 볼 때 `account_verify.tsv` 의 `user2` 열은 `-` 입니다(열 구성은 같음). 단계 표시는 `[1/2]`·`[2/2]` 입니다.
+- 비밀번호는 argv·로그·출력·결과·상태 파일 어디에도 남기지 않습니다(변경 없음).

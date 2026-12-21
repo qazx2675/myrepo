@@ -4,6 +4,22 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 변경 (로그인 확인은 기본 user1 만, `-user2` 를 줘야 user2 도 확인) - 2026-12-21
+
+로그인 확인 경로 네 곳이 기본으로 user1(1순위 계정)만 확인합니다. user2 를 보려면 `-user2` 를 줍니다(주면 지금까지와 똑같이 동작). 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 12절(8~10절 동작은 `-user2` 일 때 그대로).
+
+- **대상**: `bash bios.sh access`(`account verify`), `account_verify.sh -cron`, `bash bios.sh fix`(`account fix`, `account_fix_crontab.sh`), 점검 끝 계정 단계(`bash bios.sh` TUI·`-plain`, `biostool check`).
+  `-user2` 가 없으면 user2 로그인 시도·user2 목록 확인·user2 생성·비밀번호 재설정·권한 질문이 모두 빠지고, 로그·todo·상태 파일·조치 제안에 user2 케이스(user2없음·권한다름·user2 로그인실패)가 나오지 않으며, `pass2.enc` 도 읽지 않습니다(`user2=`·`pass2.enc` 가 없어도 실행됨).
+- **바뀌지 않는 것**: `bash bios.sh account`(`account_create.sh`, user1+user2 생성)는 그대로입니다.
+- **구현**(`account.go` `acctScope`·`acctScopeEnv`): bios.conf 의 user2 설정을 지운 실행 문맥으로 기존 경로를 그대로 탑니다(user2 로직 자체는 손대지 않음). user1 만 볼 때 2순위(rf.conf)로만 접속한 호스트는 같은 세션에서 계정 목록을 읽어 `user1없음` / `로그인실패`(user1 비밀번호 다름) / `확인불가`(목록을 못 읽음)를 가릅니다 — 예전과 같은 판정, 추가 로그인 없음.
+- **cron**: `-cron-line` 은 예전 줄 그대로(`-cron`), `-cron-line -user2` 는 `-cron -user2` 가 들어간 줄을 출력합니다. **사내 crontab 에 이미 넣은 줄은 업데이트 뒤 자동으로 user1 만 확인합니다** — 예전처럼 user2 도 보려면 그 줄의 `-cron` 뒤에 `-user2` 를 붙이십시오.
+- **상태·todo 호환**: `-user2` 없이 cron 이 돌면 상태 파일(`state/account_check.tsv`)의 user2 관련 행(`user2없음`·`권한다름`·사유가 `user2(` 로 시작하는 `로그인실패`)을 미확인으로 되돌려 그 실행에서 user1 기준으로 다시 확인합니다(todo 에도 남지 않음). user1 관련 행·5열 옛 행은 그대로 읽습니다. `fix` 는 todo 에 남은 user2 행을 user1 만 다시 확인해 정상이면 「이미 정상」으로 todo 에서 뺍니다. 반대로 나중에 `-user2` 로 바꾸면 최근(30일 안) 정상 행은 주기가 돌아올 때까지 기다리므로, 바로 보려면 `bash bios.sh access -user2` 를 쓰십시오.
+- **래퍼**: `account_verify.sh`·`account_fix_crontab.sh` 는 `-user2` 일 때만 `user2=`·`pass2.enc` 를 요구합니다. `bios.sh` 도움말·각 래퍼 사용법·`biostool account` 도움말에 `-user2` 추가. `account create`·`change` 에 `-user2` 를 주면 오류.
+- 시험: `account_user1only_test.go`(기본 verify 에서 user2 로그인 0회·세션 생성 1회·tsv user2 열 `-`, 기본 생성은 user1 만, 기본 cron 의 2순위 판정·20대 로그에 user2 없음·상태 행 되돌림, fix 기본 케이스·수동 안내, `cmdAccount fix`/`verify` 기본, TUI 기본 계정 단계), user2 를 시험하던 기존 시험은 `-user2`(`User2: true`)를 주도록 고침. `offer_mixed.golden` 은 그대로.
+- 랩 종단 확인(mockbmc, user1 있음·user2 없음): 기본 `access -no-prompt` 는 「모든 호스트에서 user1 이 로그인됩니다」, mock 세션 생성 1·로그인 실패 0; `-user2` 는 `user2=MISSING` 과 생성 계획을 보여 줌; 기본 `-cron` 20대는 정상 외 0·로그/todo 에 user2 0줄·쓰기 0; `user2=` 없는 bios.conf 에서 `-user2` 는 래퍼가 거부하고 기본은 실행됨; 출력·결과 파일에 비밀번호 없음.
+- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8827042 바이트, sha256 `92bfd75983ec53d334005a357a74360747e718437d6a3ef13fb9ae2b000bdcd5`.
+- `bin/biostool_os6` 도 함께 빌드: go1.20.14, 7421952 바이트, sha256 `62a9c4403adb5e965df76b82ce9139763f7d9b944e2bc772a07065e3f4ec3ab3`.
+
 ### 추가 (계정 생성 대상 지정 `-from` · 서버별 관리자 계정) - 2026-12-19
 
 - **점검 결과를 그대로 생성 대상으로**(`account.go`, `account_cron.go`, `account_create.sh`): `bash bios.sh account -from mgmt_account_todo.txt` 또는 `-from mgmt_account.log` 로 cron 점검이 남긴 호스트만 점검해 없는 계정만 만듭니다(user.txt 불필요, `#muted` 줄 제외, 로그는 날짜·시각 다음 열을 호스트로 읽고 같은 호스트는 한 번). `verify -from` 도 로그 형식을 읽습니다. 래퍼는 `-from`·`-user`·`-conf` 상대경로를 호출한 폴더 기준으로도 찾습니다(`lib.sh fix_path_args`).
