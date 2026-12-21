@@ -644,7 +644,10 @@ bash bios.sh account
 #   필요: -user2 일 때만 bios.conf 의 user2= + pass2.enc (bash encrypt.sh 2). rf.conf 는 없어도 됨 (없으면 user1 이 안 되는 서버는 보고만)
 bash bios.sh access -dry-run
 bash bios.sh access
-bash bios.sh access -user2           # user2 도 확인 (예전 동작)
+bash bios.sh access -user2           # user2 도 확인 (계정 유무·로그인만, 권한은 -role)
+bash bios.sh access -role            # user1 권한이 Administrator 인지도 확인 (다르면 권한다름 보고만, 자동 변경 없음)
+bash bios.sh access -user2 -role     # user2 권한(user2_role)까지 확인·권한 변경 (2026-12-21 이전 기본 동작)
+#   (2026-12-21) 기본 조사는 user1 계정이 있고 로그인되는지뿐. 권한 비교는 -role 을 줄 때만 (권한 조회·권한다름·권한 변경 질문 없음)
 
 # TUI(bash bios.sh) 점검 끝의 계정 추가는 TUI 화면 안에서 묻고, 만들거나 바꾼 호스트 전부를 TUI 안에서 재점검해 결과에 합친다
 #   (원래 결과 폴더 파일은 합친 결과로 바뀌고 이전 파일은 *_before.* 로 보관, TUI 를 닫으면 "결과 저장:" / "계정 결과:" 경로가 찍힌다)
@@ -655,7 +658,9 @@ bash bios.sh access -user2           # user2 도 확인 (예전 동작)
 #   동시 5~30 자동, 중복 실행은 잠금, 통신불가는 다음 날 재시도, 로그인실패는 날짜를 넣어 매일 재시도하지 않음
 bash bios.sh access -cron-line       # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음, user1 만 확인)
 bash bios.sh access -cron-line -user2   # user2 도 확인하는 줄 (이미 넣은 줄은 업데이트 뒤 user1 만 → user2 도 보려면 -cron 뒤에 -user2)
+bash bios.sh access -cron-line -user2 -role   # 권한까지 확인하는 줄 (예전 동작, 이미 넣은 줄에 -role 을 붙여도 됨)
 #   -user2 없이 돌면 상태 파일의 user2 관련 행(user2없음·권한다름·user2 로그인실패)은 미확인으로 되돌려 user1 기준으로 다시 확인
+#   -role 없이 돌면 권한다름 행(user1·user2)도 미확인으로 되돌려 권한 없이 다시 확인
 bash bios.sh access -cron            # 한 번 실행 (= bash account_verify.sh -cron, -window HH:MM 으로 끝 시각 변경)
 #   결과: mgmt_account.log (이어 쓰기: 실행 요약·CPU/메모리 부하·정상 외 호스트 줄), mgmt_account_todo.txt (조치 필요, 매번 다시 씀)
 less mgmt_account.log
@@ -663,6 +668,7 @@ cat mgmt_account_todo.txt
 
 # 조치: todo(+보류 로그)를 케이스별로 한 번에 조치 (user1 없음 / user2 없음·권한 / user2 비밀번호 / user1 비밀번호 / 통신불가)
 #   기본은 user1 케이스만 (user2 케이스는 bash bios.sh fix -user2), todo 의 user2 행은 user1 만 다시 확인해 정상이면 뺌
+#   권한다름은 -role 을 줄 때만 (fix -user2 -role = user2 권한 변경, user1 권한다름은 수동 조치 안내만)
 #   1~3 은 목록 보고 한 번 [y/N], user1 비밀번호 재설정은 따로 [y/N] (N 이면 mgmt_account_hold.txt 에 보류, 다음 실행에서 다시 제안)
 #   실패 대상만 다시 조치할지 묻고, 같은 호스트가 2번 이상 실패하면 "더 이상 묻지 않을까요? [y/N]" → y 면 수동 조치 방법 출력·제안 중지
 bash bios.sh fix                     # = bash account_fix_crontab.sh

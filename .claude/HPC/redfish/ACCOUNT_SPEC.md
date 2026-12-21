@@ -189,3 +189,24 @@ README 순서(빌드/설치 → 사용 → 옵션 → 문서), Disclaimer("설�
 - user1 만 볼 때 2순위(rf.conf)로만 접속한 호스트는 같은 세션에서 계정 목록을 읽어 `user1없음` / `로그인실패`(user1 비밀번호 다름) / `확인불가`(목록을 못 읽음)를 가릅니다. 로그인 횟수는 늘지 않습니다(1순위 1회 + 필요하면 2순위 1회).
 - user1 만 볼 때 `account_verify.tsv` 의 `user2` 열은 `-` 입니다(열 구성은 같음). 단계 표시는 `[1/2]`·`[2/2]` 입니다.
 - 비밀번호는 argv·로그·출력·결과·상태 파일 어디에도 남기지 않습니다(변경 없음).
+
+## 13. 권한 비교도 옵션 — `-role` (2026-12-21)
+
+요청: "권한도 일단 기본값으로 제외하고 옵션을 줘야 조사하도록 한다. 기본값 조사는 user1 계정의 여부이다. 그외는 옵션을 넣으면 조사되도록 한다." 12절과 같은 경로(access·`-cron`·fix·점검 끝 계정 단계)에 적용합니다.
+
+| 항목 | 결정 |
+|---|---|
+| 기본(옵션 없음) | user1 계정이 있고 로그인되는지만 봄. 권한 조회(user1 권한 비교용 계정 목록 GET) 없음, `권한다름` 케이스·권한 질문·권한 변경 제안 없음. user1 없음·로그인실패·통신불가·확인불가를 가르는 데 원래 필요한 목록 읽기는 그대로, 로그인 횟수도 그대로 |
+| `-user2` 만 | user2 가 있고 로그인되는지(+ 없으면 생성, 로그인 실패면 pass2.enc 재설정). 이미 있는 user2 의 권한은 비교·변경하지 않음 |
+| `-role` 만 | user1 권한을 Administrator 와 비교(1순위로 접속한 세션에서 계정 목록 1회 GET). 다르면 `권한다름` — 사유 `user1(<ID>) 권한 <현재> → Administrator`, access 표 user1 칸 `ROLE(<현재>)`. 자동 변경 없음(fix 는 「user1 권한 다름 (수동)」 안내만) |
+| `-user2 -role` | 2026-12-21 이전 동작 + user1 권한 비교. user2 권한이 `user2_role*` 과 다르면 `권한다름`·권한 변경(PATCH RoleId) |
+| crontab 줄 | `-cron-line -user2 -role` 이면 줄에 `-cron -user2 -role` 이 들어감 |
+| 상태·todo 호환 | `-role` 없는 cron 은 시작할 때 `권한다름` 행(user1·user2 모두)을 미확인으로 되돌려 권한 없이 다시 확인. `-user2` 없이 `-role` 만이면 user1 권한다름 행(사유 `user1(`)은 user2 행으로 보지 않아 남김 |
+| 바뀌지 않음 | `bash bios.sh account`(`account create`) 는 예전 그대로 user2 권한을 맞춤. `account create`·`change` 에 `-role` 을 주면 오류 |
+
+### 가정 (사용자 확인 전)
+
+- user1 의 기대 권한은 Administrator 계열(Administrator 및 벤더별 관리자 RoleId, `user2RoleDiffers` 와 같은 판정)로 봤습니다. BMC 가 RoleId 를 주지 않으면 다르다고 하지 않습니다.
+- user1 권한다름은 로그인한 관리자 계정 자신의 권한이라 자동으로 바꾸지 않고 보고·수동 안내만 합니다.
+- user1 권한 비교는 access·`-cron`·fix 에만 넣었습니다. 점검 끝 계정 단계(TUI·`-plain`·`check`)의 `-role` 은 `-user2` 와 함께일 때 user2 권한 비교·변경만 켭니다.
+- 구현은 실행 문맥(`acctScope`)에 권한 비교 여부를 넣는 방식이라 판정 로직 자체는 바꾸지 않았습니다(`roleOff` 면 `acctNeedRoleUpdate`·`updateRole` 을 건너뜀).

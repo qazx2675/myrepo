@@ -179,7 +179,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 | 명령 | 하는 일 | 같은 동작 |
 |---|---|---|
 | `bash bios.sh account [-dry-run] [-ucsm]` | 1순위(+ `user2`) 계정 생성 (2.12절) | `bash account_create.sh` |
-| `bash bios.sh access [-dry-run] [-no-prompt] [-user2]` | 공용 계정 접근 확인(기본 user1 만, `-user2` 면 user2 도) → `[y/N]` 생성·재설정 (2.12절) | `bash account_verify.sh` |
+| `bash bios.sh access [-dry-run] [-no-prompt] [-user2] [-role]` | 공용 계정 접근 확인(기본 user1 유무·로그인만, `-user2` 면 user2 도, `-role` 이면 권한도) → `[y/N]` 생성·재설정 (2.12절) | `bash account_verify.sh` |
 | `bash bios.sh passwd [-dry-run] [-ucsm]` | 1순위 계정 비밀번호 변경 (2.12절) | `bin/biostool account change` |
 | `bash bios.sh profile add -profile <이름> (-tag <태그> \| -model "벤더/모델") -set "속성=값"` | 프로파일에 태그·모델별 설정 행 추가 (3.4절) | `bin/biostool profile add` |
 | `bash bios.sh trs [-targets IP,...]` | BMC 접속 장애(403 등) 진단 (1.5절) | `bash trs.sh` |
@@ -945,7 +945,12 @@ bash bios.sh account               # 점검 → [Y/n] → 호스트마다 admin 
 > bash bios.sh access -cron-line -user2   # user2 도 보는 crontab 줄
 > bash bios.sh fix -user2                 # user2 케이스도 조치
 > bash bios.sh -user2                     # 점검 끝 계정 단계에서 user2 도
+> bash bios.sh access -no-prompt -role    # user1 권한도 (Administrator 아니면 권한다름 보고만)
+> bash bios.sh access -user2 -role        # 권한까지 (user2 권한다름·권한 변경 = 2026-12-21 이전 동작)
+> bash bios.sh access -cron-line -user2 -role   # 권한까지 보는 crontab 줄
 > ```
+>
+> **권한도 옵션(`-role`, 같은 날 추가).** 기본 조사는 user1 계정이 있고 로그인되는지뿐입니다. `-role` 이 없으면 권한을 조회·비교하지 않으므로 `권한다름` 케이스, 권한 질문, 권한 변경 제안이 없고(`-user2` 만 줘도 이미 있는 user2 의 권한은 그대로), `-role` 없는 cron 은 상태 파일의 `권한다름` 행을 미확인으로 되돌려 다시 확인합니다. `-role` 을 주면 user1 권한을 Administrator 와 비교하고(다르면 `권한다름` 보고·수동 안내, 자동 변경 없음), `-user2` 와 함께면 user2 권한도 `user2_role*` 과 비교해 바꿉니다. 사양·가정은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 13절.
 >
 > 랩 mock(user1 있음·user2 없음)의 실제 화면 — 옵션 없음:
 >
