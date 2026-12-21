@@ -17,8 +17,9 @@
 - **래퍼**: `account_verify.sh`·`account_fix_crontab.sh` 는 `-user2` 일 때만 `user2=`·`pass2.enc` 를 요구합니다. `bios.sh` 도움말·각 래퍼 사용법·`biostool account` 도움말에 `-user2` 추가. `account create`·`change` 에 `-user2` 를 주면 오류.
 - 시험: `account_user1only_test.go`(기본 verify 에서 user2 로그인 0회·세션 생성 1회·tsv user2 열 `-`, 기본 생성은 user1 만, 기본 cron 의 2순위 판정·20대 로그에 user2 없음·상태 행 되돌림, fix 기본 케이스·수동 안내, `cmdAccount fix`/`verify` 기본, TUI 기본 계정 단계), user2 를 시험하던 기존 시험은 `-user2`(`User2: true`)를 주도록 고침. `offer_mixed.golden` 은 그대로.
 - 랩 종단 확인(mockbmc, user1 있음·user2 없음): 기본 `access -no-prompt` 는 「모든 호스트에서 user1 이 로그인됩니다」, mock 세션 생성 1·로그인 실패 0; `-user2` 는 `user2=MISSING` 과 생성 계획을 보여 줌; 기본 `-cron` 20대는 정상 외 0·로그/todo 에 user2 0줄·쓰기 0; `user2=` 없는 bios.conf 에서 `-user2` 는 래퍼가 거부하고 기본은 실행됨; 출력·결과 파일에 비밀번호 없음.
-- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8827042 바이트, sha256 `92bfd75983ec53d334005a357a74360747e718437d6a3ef13fb9ae2b000bdcd5`.
-- `bin/biostool_os6` 도 함께 빌드: go1.20.14, 7421952 바이트, sha256 `62a9c4403adb5e965df76b82ce9139763f7d9b944e2bc772a07065e3f4ec3ab3`.
+- **12-19 다른 세션 변경과 통합**(2026-12-21, `origin/bios-collect` 위로 rebase): 계정 cron·fix 수정, 카나리 인증 확인, `#muted`, 비활성 계정, `account create -from`, rf.conf `host:<호스트>_user` 서버별 관리자 계정은 그대로 두고, 그 위에서 로그인 확인 기본 user1 만이 동작합니다. `-cron-line` 은 바꾼 rf.conf 경로(`RF_TOOL_CONF=`)와 `-user2` 를 함께 넣습니다. 서버별 관리자 계정은 user1 만 확인할 때도 2순위 접속·같은 세션 목록 판정에 그대로 쓰입니다(`TestUser1OnlyHostAdmin`, 랩: 공장 기본값 mock 에서 기본 `access` 가 서버별 계정 1회로 접속해 user1 없음 판정, user2 로그인 0회). ACCOUNT_SPEC 의 이 절은 다른 세션의 11절(생성 대상 지정·서버별 관리자 계정) 뒤로 12절이 되었습니다.
+- `bin/biostool`(os8) 통합 소스로 다시 빌드: go1.26.5, 8872098 바이트, sha256 `9c383e3f357a7d7bd8fefe80a0832a03ef31ca5add00c01d7bfec00d1b896e3d` (12-19 빌드는 go1.27.5 였음 — 랩 표준 go1.26.5 로 빌드, 동작 차이 없음).
+- `bin/biostool_os6` 도 같은 소스로 함께 빌드: go1.20.14, 7462912 바이트, sha256 `829f2034ab40dc7cc95f0791f955f265714a1c7236db2dc10402f4443892d050`. 12-19 결정대로 os6 는 쓰지 않지만, 옛 소스(9171f7b5) 바이너리가 남아 os8 과 동작이 어긋나지 않게 같은 소스로 맞춰 두었습니다(쓰지 않으면 교체하지 않아도 됨).
 
 ### 추가 (계정 생성 대상 지정 `-from` · 서버별 관리자 계정) - 2026-12-19
 
