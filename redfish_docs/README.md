@@ -2,11 +2,13 @@
 
 - **도구 이름**: redfish (bash bios.sh, 실행 파일 bin/biostool)
 - **하는 일**: BMC Redfish API 로 BIOS 표준값 점검·전체비교·Pending 설정, BMC 계정 생성·비밀번호 변경, 관리망 계정 점검(access·cron·fix)을 합니다.
-- **상태**: 2026-12-19 갱신
+- **상태**: 2026-12-21 갱신
 - **본문 파일**: [`redfish.xhtml`](./redfish.xhtml), [`redfish_guide.xhtml`](./redfish_guide.xhtml)
 - **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
 **2026-12-19 갱신 내용**: `redfish.xhtml` 에 5-1절 "관리망 계정은 어떻게 점검하고 조치하나? (access, access -cron, fix)" 를 추가하고 명령 찾기 표·도구 요약·5.1 계정 생성(TUI 안 진행, 재점검 결과 갱신)을 고쳤습니다. 변경 안내 `redfish_guide.xhtml` 의 터미널 화면 3장은 원본 README 에 기록된 랩 mock BMC 실행 결과를 그대로 그림으로 만든 것입니다(계정·IP 는 mock 시험값). 같은 날 bios-collect ffe845fa 의 `bash bios.sh account -from <todo·로그>` 와 서버별 관리자 계정(`rf.conf` 의 `host:<호스트>_user`, `bash encrypt.sh rf-host <호스트>`)도 5-1절·5-1.1 과 변경 안내 5-1절에 반영했습니다.
+
+**2026-12-21 갱신 내용**: bios-collect 8ab818d0 기준으로, 로그인 확인(`access`·`-cron`·`fix`·점검 끝 계정 단계)의 기본이 user1 유무·로그인만 보고 user2 는 `-user2`, 권한 비교는 `-role` 을 줄 때만 보는 동작을 `redfish.xhtml`(도구 요약·명령 찾기·4장 계정 생성 질문·5-1절)과 `redfish_guide.xhtml`(1·3·4·5·6·7·8절)에 반영했습니다. 기본 access 화면 `term_rf_access_user1.png` 는 원본 README 에 기록된 랩 mock 실행 결과를 그림으로 만든 것입니다. 기존 `term_rf_access.png`·`term_rf_fix.png` 는 `-user2` 를 줬을 때의 화면으로 설명을 바꿨습니다.
 
 ## Confluence 에 올리는 방법
 
@@ -15,7 +17,7 @@
 ### `redfish.xhtml` — 상세 참고 문서 (질문-답변)
 
 1. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
-2. `redfish.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+2. `redfish.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다. 그림 1장(`term_rf_access_user1.png`)을 먼저 첨부합니다.
 
 본문 구성:
 
@@ -33,7 +35,7 @@
 
 ### `redfish_guide.xhtml` — 변경 안내와 관리망 계정 점검 (그림·화면 포함, archify)
 
-1. 페이지에 그림 4장(PNG)을 먼저 첨부합니다: `guide_acct_flow.png`, `term_rf_access.png`, `term_rf_cron.png`, `term_rf_fix.png`
+1. 페이지에 그림 5장(PNG)을 먼저 첨부합니다: `guide_acct_flow.png`, `term_rf_access_user1.png`, `term_rf_access.png`, `term_rf_cron.png`, `term_rf_fix.png`
 2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
 3. `redfish_guide.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
 
@@ -41,7 +43,7 @@
 
 - 1. 무엇이 바뀌었나?
 - 2. 관리망 계정 점검은 어떤 순서로 쓰나?
-- 3. 계정 2개 접근 확인(access)은 어떻게 하나?
+- 3. 계정 접근 확인(access)은 어떻게 하나?
 - 4. cron 점검은 어떻게 등록하고 무엇을 남기나?
 - 5. 조치(fix)는 어떻게 하나?
 - 5-1. cron 결과로 계정을 만들고, 벤더 계정이 안 되는 서버는 어떻게 하나?
