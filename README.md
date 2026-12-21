@@ -10,7 +10,7 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 - bash 습관 브리지: `export K=V` → `setenv`, `$(..)`·`2>&1`·`for` 등은 자동으로 bash 실행
 - 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + 번들 `gossh`·`goscp`·`mn`·`mnc`
 - F2 "경로 및 도움말": gosh 사용법(`etc/help.txt`, 고쳐 쓸 수 있음) + toolhub 경로 목록
-- 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F1 치트시트, F2 경로 및 도움말, vimdiff 보호
+- 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F6(F1) 치트시트, F2 경로 및 도움말, vimdiff 보호
 
 작업 흐름은 [WORKFLOW.md](WORKFLOW.md), 폴더별 역할은 [ARCHITECTURE.md](ARCHITECTURE.md), 원래 설계는 [PLAN.md](PLAN.md) 를 참고하세요.
 
@@ -289,8 +289,8 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | `F4` | 펴기/합치기: 여러 항목인 줄이 있으면 1줄 1항목으로 펴고, 모두 한 항목씩이면 한 줄로 합침. 바로 다시 누르면 바꾸기 전 모양(섞인 줄·들여쓰기 포함) 그대로 되돌림 |
 | `u` · `Ctrl+R` | 되돌리기 · 다시 하기 (F3·F4 도 `u` 한 번에 되돌아감), 저장 전 상태는 `:e!` |
 | `:T` · `:V` | F3 · F4 와 같은 일을 명령으로 (`:3,9T` 처럼 범위 지정 가능) |
-| (vim 을 열면) | 치트시트가 **오른쪽 옆에 자동으로** 열립니다 (화면이 90칸 미만·vimdiff 면 안 엶). 맨 위 노란 줄 `F1 = 닫기 · 다시 F1 = 열기` |
-| `F1` 또는 `\?` | 치트시트 닫기/열기 |
+| (vim 을 열면) | 치트시트가 **오른쪽 옆에 자동으로** 열립니다 (화면이 90칸 미만·vimdiff 면 안 엶). 맨 위 노란 줄 `F6 = 닫기 · 다시 F6 = 열기` |
+| `F6` (또는 `F1`, `\?`) | 치트시트 닫기/열기. GNOME Terminal 은 F1 을 터미널 도움말로 가져가서 F6 을 기본으로 안내합니다 |
 | `:Cheat 오른쪽` / `:Cheat 아래` | 치트시트를 오른쪽 옆(기본) / 아래에 열기. 치트시트 창 안에서는 `m` 으로 바꿈. 고른 위치는 다음에도 그대로(`~/.cache/gosh/vim_cheat_pos`). vimdiff 에서는 늘 아래 |
 | `:Cheat 자동끔` / `:Cheat 자동켬` | vim 을 열 때 치트시트를 자동으로 열지 않기 / 다시 열기 (`setenv GOSH_CHEAT_AUTO off` 도 됨) |
 | 한글 상태에서 명령 | 시스템 입력기가 한글이어도 일반 모드의 `i` `dd` `yy` `u` `x` 등이 동작합니다 (두벌식 자모를 같은 자리 영문 키로 봄, 입력 모드의 한글은 그대로) |
@@ -302,7 +302,8 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 - F3·F4 는 입력 모드·일반 모드·선택 모드 어디서나 같은 키로 동작합니다.
 - `vimdiff` / `vim -d` / `:diffthis` (`&diff`) 에서는 정렬(F3·F4)을 막고, 치트시트는 세로 분할 없이 하단 창으로 열며 내용이 diff 단축키(`]c` `[c` `do` `dp` …)로 바뀝니다. diff 색상과 colorscheme 은 건드리지 않습니다.
 - `~/.vimrc` 도 함께 쓰려면 `setenv GOSH_VIM_USERRC 1`.
-- GNOME Terminal 이 F1 을 도움말로 가져가면 `\?` 를 쓰십시오.
+- GNOME Terminal 은 F1(도움말)·F10(메뉴)·F11(전체 화면)을 터미널이 가져갑니다. gosh 는 F1 대신 F6 을 쓰고 F10·F11 은 쓰지 않습니다 (F2~F6·F9 는 GNOME Terminal 기본 단축키와 겹치지 않음).
+- F1 도 gosh 에 넘기려면: GNOME Terminal **편집 → 기본 설정 → 바로 가기 키**에서 "도움말 → 목차(F1)" 를 골라 Backspace 로 비우십시오.
 
 ---
 

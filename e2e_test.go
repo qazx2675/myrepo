@@ -821,7 +821,7 @@ func TestE2EVimAndStatus(t *testing.T) {
 	os.WriteFile(f, []byte("aa bb cc\n"), 0644)
 	m := p.mark()
 	p.send("vim " + f + "\r")
-	if !p.waitFor2(m, "Vim: F1", 3*time.Second) {
+	if !p.waitFor2(m, "Vim: F6", 3*time.Second) {
 		t.Fatalf("Vim 상태바 안내 없음: %s", p.since(m))
 	}
 	p.send("\\v")
@@ -835,7 +835,7 @@ func TestE2EVimAndStatus(t *testing.T) {
 	// Vim 안 한글 → ESC 자동 영문
 	m = p.mark()
 	p.send("vim " + f + "\r")
-	p.waitFor2(m, "Vim: F1", 3*time.Second)
+	p.waitFor2(m, "Vim: F6", 3*time.Second)
 	p.send("O")
 	p.send("\x00")
 	p.send("gksrmf")

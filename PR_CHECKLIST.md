@@ -6,8 +6,8 @@
   - [ ] RHEL 8.10 GNOME Terminal: `gosh` 진입 → 명령 → `exit` 복귀, 상태바 표시
   - [ ] 공용 NFS 계정: `source /경로/.cshrc` → `gosh` → `exit`, 다른 사용자 세션 영향 없음
   - [ ] ibus 한글 입력 → `IME:SYS`, Ctrl+Space/F9 두벌식, vim ESC 자동 EN
-  - [ ] vim / vimdiff 에서 F1·F2·F3·F4(입력 모드 포함)·`:q` 한 번 종료·diff 보호 (Vim 8.0 은 F1 이 아래 창)
-  - [ ] GNOME Terminal 이 F1 을 도움말로 가져가지 않는지 (가져가면 `\?`)
+  - [ ] vim / vimdiff 에서 F6(F1)·F2·F3·F4(입력 모드 포함)·`:q` 한 번 종료·diff 보호 (Vim 8.0 은 F1 이 아래 창)
+  - [ ] GNOME Terminal 에서 F6 으로 치트시트가 열리고 닫히는지 (F1 은 터미널 도움말이 가져감)
   - [ ] root 가드: `yes <명령>` 그대로 입력해야 실행, 공백·옵션 순서 달라도 실행
   - [ ] hl: 지정한 디렉토리에서만 이름 강조, 다른 경로의 같은 이름은 강조 안 됨
   - [ ] F2: 사용법 아래 toolhub 경로 목록, 경로 종류별 색

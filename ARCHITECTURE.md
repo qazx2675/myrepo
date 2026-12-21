@@ -28,7 +28,7 @@
 | internal/width/ | 터미널 표시 폭 (한글 2칸) |
 | internal/home/ | <GOSH_HOME> 자동 탐지, 기록 파일 위치 |
 | share/etc/gosh.csh | 하위 셸에 source 되는 세션 초기화 (프롬프트 표지, edit 끄기, PATH, VIMINIT) |
-| share/etc/vimrc | 격리 Vim 설정 (F1 치트시트 오른쪽 자동 열림, F3 표 정렬, F4 펴기/합치기, F5 명령 찾기, 한글 상태 명령 langmap, 마우스 휠, vimdiff 보호) |
+| share/etc/vimrc | 격리 Vim 설정 (F6·F1 치트시트 오른쪽 자동 열림, F3 표 정렬, F4 펴기/합치기, F5 명령 찾기, 한글 상태 명령 langmap, 마우스 휠, vimdiff 보호) |
 | share/cshrc | NFS 공용 계정용 `.cshrc` 틀 (gosh 별칭만 등록) |
 | share/bin/mn | toolhub 래퍼 (mn/mnc), /tmp cd 파일 |
 | dist/gosh/ | 그대로 복사해 쓰는 <GOSH_HOME> (빌드된 gosh + 번들 도구) |

@@ -232,10 +232,10 @@ xnoremap <silent> <F4> :<C-U>call GoshF4(1)<CR>
 command! -range=0 T if <count> | call GoshTable(<line1>, <line2>) | else | call GoshF3(0) | endif
 command! -range=0 V if <count> | call GoshToggle([<line1>, <line2>]) | else | call GoshF4(0) | endif
 
-" ---------------------------------------------------------------- F1 치트시트
+" ---------------------------------------------------------------- F6(F1) 치트시트
 let s:main_lines = [
       \ ' gosh Vim 치트시트                      위치 바꾸기 :Cheat 오른쪽',
-      \ '   F1 = 닫기  ·  다시 F1 = 열기   ',
+      \ '   F6 = 닫기  ·  다시 F6 = 열기  (F1 도 됨)   ',
       \ '',
       \ ' 저장·종료   :w 저장    :q 종료    :wq 저장 후 종료    :q! 저장 안 하고 종료',
       \ '             (치트시트가 열려 있어도 :q 한 번에 종료)',
@@ -260,8 +260,8 @@ let s:main_lines = [
       \ ]
 " 오른쪽 옆에 열 때 쓰는 좁은 판 (폭 약 44칸)
 let s:side_lines = [
-      \ ' gosh Vim 치트시트',
-      \ '   F1 = 닫기  ·  다시 F1 = 열기   ',
+      \ ' gosh Vim 치트시트            (F1 도 됨)',
+      \ '   F6 = 닫기  ·  다시 F6 = 열기   ',
       \ ' 위치 :Cheat 아래 (창 안에선 m)',
       \ ' 자동으로 안 열기 :Cheat 자동끔',
       \ '',
@@ -297,7 +297,7 @@ let s:side_lines = [
       \ '   F5 명령 찾기 · :Find 단어',
       \ ]
 let s:diff_lines = [
-      \ ' vimdiff 보호 모드                         F1 · \? · q 로 닫기',
+      \ ' vimdiff 보호 모드                         F6 · F1 · \? · q 로 닫기',
       \ '',
       \ ' ]c / [c          다음 / 이전 차이점',
       \ ' do / dp          가져오기(diffget) / 보내기(diffput)',
@@ -332,7 +332,7 @@ augroup END
 function! GoshCheatSyntax()
   syntax clear
   syntax match GoshHead   /\%1l.*/
-  syntax match GoshClose  /^   F1 = 닫기.*/
+  syntax match GoshClose  /^   F6 = 닫기.*/
   syntax match GoshSec    /^ \S\+\%( \S\+\)\?\ze\s\{2,}/
   syntax match GoshSec    /^ \S\+\%( \S\+\)\?$/
   syntax match GoshCmd    /:[%.]\?[A-Za-z!/&]\S*\%( [-A-Za-z0-9%.!_/]\+\)\?/
@@ -372,7 +372,7 @@ function! s:SaveCheatPos(pos)
 endfunction
 
 function! s:PopFilter(id, key)
-  if a:key ==# "\<F1>" || a:key ==# "\<Esc>" || a:key ==# 'q'
+  if a:key ==# "\<F1>" || a:key ==# "\<F6>" || a:key ==# "\<Esc>" || a:key ==# 'q'
     call popup_close(a:id)
     unlet! s:popid
     return 1
@@ -529,6 +529,7 @@ function! GoshCheat()
   call GoshCheatSyntax()
   nnoremap <buffer> <silent> q :close<CR>
   nnoremap <buffer> <silent> <F1> :close<CR>
+  nnoremap <buffer> <silent> <F6> :close<CR>
   nnoremap <buffer> <silent> m :call GoshCheatMove()<CR>
   wincmd p
 endfunction
@@ -600,7 +601,7 @@ let s:find_items = [
       \ ['ma / ''a', '자리 표시 / 그 자리로', 'mark 표시 북마크 위치'],
       \ [']c / [c', 'vimdiff: 다음 / 이전 차이', 'diff 차이 비교 다음'],
       \ ['do / dp', 'vimdiff: 가져오기 / 보내기', 'diff get put 비교 가져오기 보내기'],
-      \ ['F1', 'Vim 치트시트', 'help cheat 도움말 단축키'],
+      \ ['F6 (F1)', 'Vim 치트시트', 'help cheat 도움말 단축키 F1'],
       \ [':Cheat 오른쪽  /  :Cheat 아래', '치트시트를 오른쪽 옆 / 아래에 열기 (고른 위치 기억, 창 안에선 m)', 'cheat 치트시트 위치 오른쪽 아래 옆 세로 가로 옮기기'],
       \ ['F2', 'gosh 경로 및 도움말 (mn 경로 목록)', 'path toolhub mn 경로 도움말 폴더'],
       \ ]
@@ -815,8 +816,11 @@ augroup gosh_quit
   autocmd BufEnter __gosh_cheat__,__gosh_paths__,__gosh_find__ if winnr('$') == 1 | quit | endif
 augroup END
 
+" GNOME Terminal 은 F1 을 터미널 도움말로 가져가므로 F6 을 같이 쓴다
 nnoremap <silent> <F1> :call GoshCheat()<CR>
 inoremap <silent> <F1> <C-O>:call GoshCheat()<CR>
+nnoremap <silent> <F6> :call GoshCheat()<CR>
+inoremap <silent> <F6> <C-O>:call GoshCheat()<CR>
 nnoremap <silent> \? :call GoshCheat()<CR>
 nnoremap <silent> <F2> :call GoshPaths()<CR>
 inoremap <silent> <F2> <C-O>:call GoshPaths()<CR>

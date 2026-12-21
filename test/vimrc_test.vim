@@ -73,9 +73,17 @@ call GoshCheat()
 if bufwinnr('__gosh_cheat__') < 0 || winwidth(bufwinnr('__gosh_cheat__')) >= &columns
   call add(g:fail, '기본 위치가 오른쪽 옆이 아님')
 endif
-if empty(filter(getbufline(winbufnr(bufwinnr('__gosh_cheat__')), 1, 3), 'v:val =~# "F1 = 닫기"'))
-  call add(g:fail, 'F1 닫기 안내가 위쪽에 없음')
+if empty(filter(getbufline(winbufnr(bufwinnr('__gosh_cheat__')), 1, 3), 'v:val =~# "F6 = 닫기"'))
+  call add(g:fail, 'F6 닫기 안내가 위쪽에 없음')
 endif
+" F6 (GNOME Terminal 이 F1 을 가져갈 때 쓰는 키) 으로 닫고 다시 연다
+if maparg('<F6>', 'n') !~# 'GoshCheat' || maparg('<F6>', 'i') !~# 'GoshCheat'
+  call add(g:fail, 'F6 이 치트시트에 묶여 있지 않음')
+endif
+call feedkeys("\<F6>", 'xt')
+if bufwinnr('__gosh_cheat__') >= 0 | call add(g:fail, 'F6 으로 안 닫힘') | endif
+call feedkeys("\<F6>", 'xt')
+if bufwinnr('__gosh_cheat__') < 0 | call add(g:fail, 'F6 으로 안 열림') | endif
 call GoshCheat()
 let g:gosh_cheat_pos = 'bottom'
 call GoshCheat()
