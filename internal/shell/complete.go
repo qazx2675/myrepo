@@ -129,6 +129,7 @@ type cand struct {
 	isDir bool
 	// noSpace: 완성 뒤 띄어쓰기를 붙이지 않음 (--opt= 처럼 값이 이어지는 후보)
 	noSpace bool
+	desc    string // 목록에 보일 짧은 설명 (옵션·하위 명령)
 }
 
 // foldName 은 tcsh complete 설정에 맞춰 비교용 이름을 만든다.
@@ -447,10 +448,145 @@ func (s *Session) listOnly() {
 }
 
 // listCands 는 후보를 여러 열로 보여 주고 프롬프트를 다시 그린다.
+// 옵션 목록은 짧은 옵션을 먼저 한 줄로 모으고(D), 설명이 있으면 한 줄에 하나씩 설명과 함께 보인다(A).
 func (s *Session) listCands(cs []cand) {
 	saved := append([]rune(nil), s.buf.r...)
 	cur := s.buf.cur
 	s.finishLine()
+	var lines []string
+	hasDesc := false
+	for _, c := range cs {
+		if c.desc != "" {
+			hasDesc = true
+			break
+		}
+	}
+	short, long := splitShortLong(cs)
+	switch {
+	case hasDesc && len(short)+len(long) > 0:
+		lines = s.descLines(append(append([]cand(nil), short...), long...))
+	case hasDesc:
+		lines = s.descLines(cs)
+	case len(short) > 0 && len(long) > 0:
+		lines = append(s.wrapLine(short), s.colLines(long)...)
+	default:
+		lines = s.colLines(cs)
+	}
+	for _, l := range lines {
+		s.out.WriteString(l + "\r\n")
+	}
+	s.redrawPrompt()
+	s.buf.r = saved
+	s.buf.cur = cur
+	s.render()
+}
+
+// splitShortLong 은 후보가 모두 옵션이면 짧은 옵션(-a)과 긴 옵션(--all, -Dname)으로 나눈다. 아니면 둘 다 nil.
+func splitShortLong(cs []cand) (short, long []cand) {
+	for _, c := range cs {
+		if !strings.HasPrefix(c.show, "-") {
+			return nil, nil
+		}
+	}
+	for _, c := range cs {
+		if len(c.show) == 2 {
+			short = append(short, c)
+		} else {
+			long = append(long, c)
+		}
+	}
+	return short, long
+}
+
+// wrapLine 은 짧은 후보를 한 칸 띄어 화면 폭에서 줄바꿈해 늘어놓는다.
+func (s *Session) wrapLine(cs []cand) []string {
+	var out []string
+	var b strings.Builder
+	w := 0
+	for _, c := range cs {
+		cw := width.String(c.show)
+		if w > 0 && w+1+cw > s.cols-1 {
+			out = append(out, b.String())
+			b.Reset()
+			w = 0
+		}
+		if w > 0 {
+			b.WriteByte(' ')
+			w++
+		}
+		b.WriteString(c.show)
+		w += cw
+	}
+	if w > 0 {
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// descLines 는 "이름  설명" 을 한 줄에 하나씩 (이름 칸은 맞추고, 설명은 화면 폭에서 자름).
+func (s *Session) descLines(cs []cand) []string {
+	nameW := 0
+	for _, c := range cs {
+		if w := width.String(c.show); w > nameW {
+			nameW = w
+		}
+	}
+	if nameW > 26 {
+		nameW = 26
+	}
+	limit := s.rows - 6
+	if limit < 10 {
+		limit = 10
+	}
+	var out []string
+	for i, c := range cs {
+		if i >= limit {
+			out = append(out, "\x1b[2m… 외 "+strconv.Itoa(len(cs)-limit)+"개 (몇 글자 더 치고 Tab 으로 좁히기)\x1b[0m")
+			break
+		}
+		name := c.show
+		pad := nameW - width.String(name)
+		if pad < 0 {
+			pad = 0
+		}
+		line := name
+		if c.isDir {
+			line = "\x1b[1;34m" + name + "\x1b[0m"
+		}
+		if c.desc != "" {
+			room := s.cols - 1 - nameW - 2
+			if width.String(name) > nameW {
+				room = s.cols - 1 - width.String(name) - 2
+			}
+			if room > 4 {
+				line += strings.Repeat(" ", pad+2) + "\x1b[38;5;110m" + truncWidth(c.desc, room) + "\x1b[0m"
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// truncWidth 는 화면 폭 w 칸에 맞게 자른다 (넘치면 …).
+func truncWidth(t string, w int) string {
+	if width.String(t) <= w {
+		return t
+	}
+	var b strings.Builder
+	cur := 0
+	for _, r := range t {
+		rw := width.String(string(r))
+		if cur+rw > w-1 {
+			break
+		}
+		b.WriteRune(r)
+		cur += rw
+	}
+	return b.String() + "…"
+}
+
+// colLines 는 후보를 여러 열로 (예전 방식).
+func (s *Session) colLines(cs []cand) []string {
 	maxW := 0
 	for _, c := range cs {
 		if w := width.String(c.show); w > maxW {
@@ -467,6 +603,7 @@ func (s *Session) listCands(cs []cand) {
 	if len(shown) > limit {
 		shown = shown[:limit]
 	}
+	var out []string
 	nrow := (len(shown) + ncol - 1) / ncol
 	for r := 0; r < nrow; r++ {
 		var b strings.Builder
@@ -485,13 +622,10 @@ func (s *Session) listCands(cs []cand) {
 				b.WriteString(strings.Repeat(" ", colW-width.String(name)))
 			}
 		}
-		s.out.WriteString(b.String() + "\r\n")
+		out = append(out, b.String())
 	}
 	if len(cs) > limit {
-		s.out.WriteString("\x1b[2m… 외 " + strconv.Itoa(len(cs)-limit) + "개\x1b[0m\r\n")
+		out = append(out, "\x1b[2m… 외 "+strconv.Itoa(len(cs)-limit)+"개\x1b[0m")
 	}
-	s.redrawPrompt()
-	s.buf.r = saved
-	s.buf.cur = cur
-	s.render()
+	return out
 }

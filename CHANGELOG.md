@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 2026-12-22 — v1.8.0 (Tab 목록 다듬기, cmdpick 번들)
+
+- 사용자 선택: Tab 개선 A~D (E 서비스 상태 색은 뺌). 사용자 조건: 지금까지 만든 기능은 동작 변화·버그 없이 그대로
+- A: Tab 목록에 짧은 설명 (systemctl·journalctl·ls·dnf·nmcli·ip 등은 한글, 그 밖의 옵션은 man 의 첫 문장). 끄기: `etc/complete.conf` 에 `desc off`, 설명 고치기 `desc 명령 항목 설명`
+- B: `ls -la` 처럼 붙여 쓴 짧은 옵션이 모두 그 명령의 옵션이면 Tab 으로 확정 (예전엔 삐 소리)
+- C: 줄에 이미 친 옵션은 다음 목록에서 뺌
+- D: 옵션 목록에서 짧은 옵션은 한 줄로 먼저, 긴 옵션은 아래
+- cmdpick v0.2.0 을 번들에 넣음 (`bin/cmdpick`): 결과·붙여넣은 글을 끌어 awk/grep/sed 명령을 만들고 Enter 로 gosh 입력줄에 넣음 (실행 안 함). gosh 는 `/tmp/gosh_pick_<uid>_<pid>` 를 다음 프롬프트에서 읽어 입력줄에 넣고, 붙여넣은 글이면 커서를 맨 앞에 둠 (본인 소유 일반 파일만)
+- install.sh: 업그레이드하면 `bin/cmdpick` 이 새로 생기고, v1.7.0 기본 help.txt 를 새 사용법으로 바꿈
+
 ## 2026-12-22 — v1.7.0 (Tab 으로 옵션·하위 명령 완성)
 
 - 사용자 요청: 명령 옵션과 `systemctl status` 같은 하위 명령 자동완성. 사용자 조건: 지금까지 만든 기능은 동작 변화·버그 없이 그대로

@@ -217,14 +217,20 @@ func parseArgSpec(text string, into map[string]*argNode) {
 
 type argSpecs struct {
 	mu      sync.Mutex
-	builtin map[string]*argNode
 	merged  map[string]*argNode
+	descs   map[string]string // "명령\x00항목" → 짧은 설명
+	descOn  bool              // 목록에 설명 보이기 (etc/complete.conf 의 desc off 로 끔)
 	confMod int64
 	confSz  int64
-	man     map[string][]string
+	man     map[string]manInfo
 }
 
-var argSpecCache = &argSpecs{man: map[string][]string{}}
+type manInfo struct {
+	opts  []string
+	descs map[string]string
+}
+
+var argSpecCache = &argSpecs{man: map[string]manInfo{}}
 
 // specs 는 기본 표와 etc/complete.conf(있으면, 바뀌면 다시 읽음)를 합친 지도를 돌려준다.
 func (a *argSpecs) specs(home string) map[string]*argNode {
@@ -242,14 +248,64 @@ func (a *argSpecs) specs(home string) map[string]*argNode {
 		return a.merged
 	}
 	m := map[string]*argNode{}
+	d := map[string]string{}
+	on := true
 	parseArgSpec(builtinArgSpec, m)
+	parseDescs(builtinDescs, d, &on)
 	if mod >= 0 {
 		if b, err := os.ReadFile(conf); err == nil && len(b) < 1<<20 {
-			parseArgSpec(strings.ReplaceAll(string(b), "\r", ""), m)
+			t := strings.ReplaceAll(string(b), "\r", "")
+			parseArgSpec(t, m)
+			parseDescs(t, d, &on)
 		}
 	}
-	a.merged, a.confMod, a.confSz = m, mod, sz
+	a.merged, a.descs, a.descOn, a.confMod, a.confSz = m, d, on, mod, sz
 	return m
+}
+
+// parseDescs 는 "desc 명령 항목 설명…" 줄과 "desc off|on" 줄을 읽는다.
+func parseDescs(text string, into map[string]string, on *bool) {
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "desc" {
+			continue
+		}
+		switch {
+		case len(f) == 2 && (f[1] == "off" || f[1] == "no" || f[1] == "0"):
+			*on = false
+		case len(f) == 2 && (f[1] == "on" || f[1] == "yes" || f[1] == "1"):
+			*on = true
+		case len(f) >= 4:
+			for _, cmd := range strings.Split(f[1], "|") {
+				for _, it := range strings.Split(f[2], "|") {
+					into[cmd+"\x00"+strings.TrimSuffix(it, "=")] = strings.Join(f[3:], " ")
+				}
+			}
+		}
+	}
+}
+
+// descOn 은 목록에 설명을 보일지 (기본 켬, etc/complete.conf 에 desc off 면 끔).
+func (a *argSpecs) showDesc(home string) bool {
+	a.specs(home)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.descOn
+}
+
+// descFor 는 명령의 하위 명령·옵션 설명 (표 → man 페이지 순).
+func (a *argSpecs) descFor(cmd, item string) string {
+	k := strings.TrimSuffix(item, "=")
+	a.mu.Lock()
+	d := a.descs[cmd+"\x00"+k]
+	a.mu.Unlock()
+	if d != "" || !strings.HasPrefix(k, "-") {
+		return d
+	}
+	manOptions(cmd)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.man[cmd].descs[k]
 }
 
 var cmdPrefixes = map[string]bool{"sudo": true, "nohup": true, "time": true, "nice": true, "exec": true, "command": true}
@@ -336,14 +392,28 @@ func (s *Session) argCands(words []string, raw string) ([]cand, bool) {
 	}
 
 	if strings.HasPrefix(raw, "-") {
+		// C: 줄에 이미 친 옵션은 빼기
+		typed := map[string]bool{}
+		for _, w := range words[1:] {
+			if strings.HasPrefix(w, "-") {
+				if i := strings.Index(w, "="); i > 0 {
+					w = w[:i]
+				}
+				typed[w] = true
+			}
+		}
 		seen := map[string]bool{}
+		var all []string
 		addOpt := func(o string) {
 			k := strings.TrimSuffix(o, "=")
 			if seen[k] {
 				return
 			}
 			seen[k] = true
-			add(o, o, strings.HasSuffix(o, "="))
+			all = append(all, o)
+			if !typed[k] {
+				add(o, o, strings.HasSuffix(o, "="))
+			}
 		}
 		if node != nil {
 			for _, o := range node.opts {
@@ -360,7 +430,12 @@ func (s *Session) argCands(words []string, raw string) ([]cand, bool) {
 				addOpt(o)
 			}
 		}
+		// B: ls -la 처럼 붙여 쓴 짧은 옵션이 모두 이 명령의 옵션이면 그대로 확정
+		if len(out) == 0 && combinedShort(raw, all) {
+			out = append(out, cand{text: raw, show: raw})
+		}
 		sortCands(out)
+		s.addDescs(cmd, out)
 		return out, len(seen) > 0
 	}
 
@@ -376,11 +451,41 @@ func (s *Session) argCands(words []string, raw string) ([]cand, bool) {
 	for _, w := range node.words {
 		add(w, w, strings.HasSuffix(w, "="))
 	}
+	s.addDescs(cmd, out)
 	out = append(out, s.kindCands(node.kinds, raw)...)
 	if len(node.order) == 0 && len(out) == 0 && hasFileKind(node.kinds) {
 		return nil, false
 	}
 	return out, true
+}
+
+// combinedShort 는 -la 처럼 붙여 쓴 글자가 모두 한 글자 옵션(-l, -a)인지 본다.
+func combinedShort(raw string, opts []string) bool {
+	if len(raw) < 3 || strings.HasPrefix(raw, "--") || strings.ContainsAny(raw, "=/") {
+		return false
+	}
+	short := map[byte]bool{}
+	for _, o := range opts {
+		if len(o) == 2 && o[0] == '-' && o[1] != '-' {
+			short[o[1]] = true
+		}
+	}
+	for i := 1; i < len(raw); i++ {
+		if !short[raw[i]] {
+			return false
+		}
+	}
+	return true
+}
+
+// addDescs 는 설명 보이기가 켜져 있으면 후보에 설명을 붙인다 (A).
+func (s *Session) addDescs(cmd string, cs []cand) {
+	if len(cs) < 2 || !argSpecCache.showDesc(s.cfg.Home) {
+		return
+	}
+	for i := range cs {
+		cs[i].desc = argSpecCache.descFor(cmd, cs[i].text)
+	}
 }
 
 func hasFileKind(kinds []string) bool {
@@ -563,7 +668,7 @@ func passwdNames(path string) []string {
 var manDirs = []string{"/usr/share/man", "/usr/local/share/man", "/usr/man"}
 
 var (
-	manFont  = regexp.MustCompile(`\\f[BIRPC(][A-Z]?|\\f\[[A-Z]*\]|\\&|\\%|\\\(em|\\\(en`)
+	manFont  = regexp.MustCompile(`\\f\([A-Z]{2}|\\f[BIRPC1-4]|\\f\[[A-Z]*\]|\\&|\\%|\\\(em|\\\(en|\\e`)
 	manOptRe = regexp.MustCompile(`(?:^|[\s,\[|(])(--?[A-Za-z0-9][A-Za-z0-9_.-]*=?)`)
 	mdocFl   = regexp.MustCompile(`\bFl\s+([A-Za-z0-9-][A-Za-z0-9_-]*)`)
 )
@@ -576,17 +681,17 @@ func manOptions(cmd string) []string {
 	argSpecCache.mu.Lock()
 	if o, ok := argSpecCache.man[cmd]; ok {
 		argSpecCache.mu.Unlock()
-		return o
+		return o.opts
 	}
 	argSpecCache.mu.Unlock()
-	var opts []string
+	var mi manInfo
 	if p := findMan(cmd); p != "" {
-		opts = parseManOptions(readMan(p))
+		mi.opts, mi.descs = parseManPage(readMan(p))
 	}
 	argSpecCache.mu.Lock()
-	argSpecCache.man[cmd] = opts
+	argSpecCache.man[cmd] = mi
 	argSpecCache.mu.Unlock()
-	return opts
+	return mi.opts
 }
 
 func findMan(cmd string) string {
@@ -639,24 +744,71 @@ func readMan(p string) string {
 	return s
 }
 
-// parseManOptions 는 man 원문에서 옵션 설명 줄(.TP/.IP/.B 등으로 시작하거나 -로 시작하는 줄)의 옵션을 모은다.
+// parseManOptions 는 man 원문에서 옵션만 돌려준다.
 func parseManOptions(src string) []string {
+	o, _ := parseManPage(src)
+	return o
+}
+
+// parseManPage 는 man 원문에서 옵션 설명 줄(.TP/.IP/.B 등으로 시작하거나 -로 시작하는 줄)의 옵션과,
+// 그 다음 본문 줄의 첫 문장(설명)을 모은다.
+func parseManPage(src string) ([]string, map[string]string) {
 	seen := map[string]bool{}
+	descs := map[string]string{}
 	var out []string
+	var pending []string // 설명을 기다리는 옵션
 	add := func(o string) {
 		k := strings.TrimSuffix(o, "=")
-		if len(k) < 2 || k == "--" || seen[k] || strings.HasSuffix(k, "-") || strings.HasSuffix(k, ".") {
+		if len(k) < 2 || k == "--" || strings.HasSuffix(k, "-") || strings.HasSuffix(k, ".") {
 			return
 		}
 		// -1 같은 숫자 옵션은 두되 -123 처럼 긴 숫자는 본문 숫자일 수 있어 뺀다
 		if len(k) > 3 && strings.Trim(k, "-0123456789") == "" {
 			return
 		}
+		pending = append(pending, k)
+		if seen[k] {
+			return
+		}
 		seen[k] = true
 		out = append(out, o)
 	}
+	var buf strings.Builder
+	flush := func() {
+		t := strings.Join(strings.Fields(buf.String()), " ")
+		buf.Reset()
+		if len(pending) == 0 || t == "" {
+			return
+		}
+		if i := strings.Index(t, ". "); i > 0 {
+			t = t[:i]
+		}
+		t = strings.TrimSpace(strings.TrimSuffix(t, "."))
+		if rs := []rune(t); len(rs) > 90 {
+			t = string(rs[:90])
+		}
+		if len([]rune(t)) >= 8 && strings.Contains(t, " ") {
+			for _, k := range pending {
+				if descs[k] == "" {
+					descs[k] = t
+				}
+			}
+		}
+		pending = nil
+	}
+	feed := func(t string) {
+		if len(pending) == 0 {
+			return
+		}
+		buf.WriteString(t + " ")
+		if b := strings.TrimSpace(buf.String()); strings.Contains(b, ". ") || strings.HasSuffix(b, ".") || len(b) > 200 {
+			flush()
+		}
+	}
 	for _, line := range strings.Split(src, "\n") {
 		if strings.HasPrefix(line, ".It") || strings.HasPrefix(line, ".Op") || strings.HasPrefix(line, ".Fl") {
+			flush()
+			pending = nil
 			for _, m := range mdocFl.FindAllStringSubmatch(line, -1) {
 				add("-" + m[1])
 			}
@@ -671,11 +823,21 @@ func parseManOptions(src string) []string {
 		t := strings.TrimSpace(l)
 		if strings.HasPrefix(t, ".") {
 			f := strings.Fields(t)
-			if len(f) < 2 {
+			switch {
+			case len(f) == 1 && f[0] == ".TP":
+				if buf.Len() > 0 {
+					flush()
+				}
+				continue
+			case len(f) >= 1 && (f[0] == ".PP" || f[0] == ".SH" || f[0] == ".SS" || f[0] == ".LP" || f[0] == ".P" || f[0] == ".RE"):
+				flush()
+				pending = nil
+				continue
+			case len(f) < 2:
 				continue
 			}
 			switch f[0] {
-			case ".B", ".BR", ".BI", ".IP", ".TP", ".I", ".IR", ".OP", ".PD":
+			case ".B", ".BR", ".BI", ".IP", ".TP", ".I", ".IR", ".IB", ".RB", ".RI", ".OP":
 				t = strings.Join(f[1:], " ")
 			default:
 				continue
@@ -683,12 +845,33 @@ func parseManOptions(src string) []string {
 		}
 		t = strings.Trim(t, `"`)
 		if !strings.HasPrefix(t, "-") {
+			feed(t)
 			continue
 		}
-		for _, m := range manOptRe.FindAllStringSubmatch(t, -1) {
+		// 새 옵션 줄: 앞 옵션의 설명이 "or" 처럼 이어주는 말뿐이면 같은 설명을 함께 받는다
+		if b := strings.TrimSpace(buf.String()); b == "" || b == "or" || b == "," || len(b) < 3 {
+			buf.Reset()
+		} else {
+			flush()
+			pending = nil
+		}
+		opts := manOptRe.FindAllStringSubmatch(t, -1)
+		for _, m := range opts {
 			add(m[1])
 		}
+		// "-a, --all  do not ignore entries" 처럼 같은 줄에 설명이 붙은 경우
+		if len(opts) > 0 {
+			last := strings.TrimSpace(opts[len(opts)-1][0])
+			if i := strings.LastIndex(t, last); i >= 0 {
+				rest := strings.TrimSpace(t[i+len(last):])
+				rest = strings.TrimLeft(rest, "=[]<>ABCDEFGHIJKLMNOPQRSTUVWXYZ_ ")
+				if len(rest) > 8 && strings.Count(rest, " ") >= 1 {
+					feed(rest)
+				}
+			}
+		}
 	}
+	flush()
 	sort.Strings(out)
-	return out
+	return out, descs
 }

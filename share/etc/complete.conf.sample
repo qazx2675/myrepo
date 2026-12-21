@@ -9,6 +9,11 @@
 #          종류: unit(systemd 유닛) service target iface(네트워크 장치) host user group signal zone file dir
 #   경로 끝이 옵션이면 그 옵션 뒤에 올 값 후보
 #
+# 목록 설명 (Tab 목록에서 이름 옆에 보이는 한 줄):
+#   desc off                      설명 끄기 (기본은 켬, 다시 켜려면 desc on)
+#   desc 명령[|명령] 항목[|항목] 설명…   설명 고치기·더하기   예) desc systemctl status 상태 보기
+#   표에 없는 옵션의 설명은 man 페이지의 첫 문장(영문)을 씁니다.
+#
 # 예:
 # toolhub : list run edit --dir=
 # toolhub run : @file

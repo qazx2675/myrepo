@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 func isRoot() bool { return os.Geteuid() == 0 }
@@ -116,4 +117,36 @@ func (s *Session) checkSideFiles() bool {
 	esc = strings.ReplaceAll(esc, "!", `\!`)
 	s.sendHidden("cd '" + esc + "'")
 	return true
+}
+
+// pickSideFile 은 cmdpick 이 고른 명령(/tmp/gosh_pick_<uid>_<gosh pid>)을 다음 프롬프트의 입력줄에 넣는다.
+// 실행하지 않는다 (사용자가 Enter). 첫 줄은 커서 위치(front|end), 둘째 줄이 명령이다.
+// 다른 사용자가 만든 파일·링크는 읽지 않는다.
+func (s *Session) pickSideFile() {
+	p := RuntimeFile("pick")
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return
+	}
+	defer os.Remove(p)
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Getuid() || fi.Size() > 64*1024 {
+		return
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	lines := strings.SplitN(strings.ReplaceAll(string(b), "\r", ""), "\n", 3)
+	if len(lines) < 2 {
+		return
+	}
+	cmd := strings.TrimRight(lines[1], " \t")
+	if strings.TrimSpace(cmd) == "" || strings.ContainsAny(cmd, "\x00\x1b") {
+		return
+	}
+	if s.pending != "" { // 실행 중에 친 글자가 있으면 그 뒤가 아니라 cmdpick 명령만
+		s.pending = ""
+	}
+	s.pending, s.pendFront = cmd, lines[0] == "front"
 }

@@ -1,12 +1,13 @@
 # BUNDLE.md — 번들 도구
 
-`dist/gosh/bin/` 에 함께 넣은 도구입니다. 2026-12-20 에 각 원본 소스에서 새로 빌드했습니다 (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`, 정적 linux/amd64, 각자의 테스트 통과).
+`dist/gosh/bin/` 에 함께 넣은 도구입니다. cmdpick 은 2026-12-22, 나머지는 2026-12-20 에 각 원본 소스에서 새로 빌드했습니다 (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`, 정적 linux/amd64, 각자의 테스트 통과).
 `PATH="$PATH:<GOSH_HOME>/bin"` 순서라 서버에 같은 이름의 도구가 설치돼 있으면 그쪽을 먼저 씁니다.
 
 | 파일 | 원본 | 원본 브랜치 / 커밋 | 비고 |
 |---|---|---|---|
 | bin/gossh | gossh-standalone 소스 | gossh-standalone / 8b70242 | 병렬 SSH (pdsh 방식) |
 | bin/goscp | goscp-standalone 소스 | goscp-standalone / 599bb58 | 병렬 SCP, 3-way SHA-256 검증 |
+| bin/cmdpick | cmdpick 소스 (v0.2.0, `cmdpick_os8`) | cmdpick / 2fd7762 | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌) |
 | bin/toolhub | master `.claude/HPC/toolhub` 소스 | master / cc888a8 (toolhub v0.4.0, toolhub 브랜치 56246bc 와 같은 소스) | mn/mnc 디렉터리 점프 TUI |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 /tmp/gosh_cd_<uid>_<pid> 에 적고 gosh 가 cd |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / 56246bc | toolhub 추천 작업 예시 |

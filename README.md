@@ -8,7 +8,7 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 - 한영 전환(Ctrl+Space / F9, 자체 두벌식), 시스템 입력기 한글이 들어오면 자동 `IME:SYS`
 - root 위험 명령(rm -rf /, dd of=/dev/sd*, mkfs …)은 프롬프트에서 직접 입력했을 때만 `yes 명령` 을 그대로 입력해야 실행
 - bash 습관 브리지: `export K=V` → `setenv`, `$(..)`·`2>&1`·`for` 등은 자동으로 bash 실행
-- 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + 번들 `gossh`·`goscp`·`mn`·`mnc`
+- 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + 번들 `gossh`·`goscp`·`mn`·`mnc`·`cmdpick`
 - F2 "경로 및 도움말": gosh 사용법(`etc/help.txt`, 고쳐 쓸 수 있음) + toolhub 경로 목록
 - 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F6(F1) 치트시트, F2 경로 및 도움말, vimdiff 보호
 
@@ -55,7 +55,7 @@ git clone -b gosh https://github.com/qazx2675/myrepo.git gosh
 
 ### 1-2. 빌드 (선택 — 미리 빌드된 dist/gosh 를 그대로 써도 됨)
 
-`dist/gosh/` 와 `dist/gosh-linux-amd64.tar.gz` 에는 gosh 와 번들 도구(gossh·goscp·toolhub)가 모두 빌드되어 들어 있습니다.
+`dist/gosh/` 와 `dist/gosh-linux-amd64.tar.gz` 에는 gosh 와 번들 도구(gossh·goscp·toolhub·cmdpick)가 모두 빌드되어 들어 있습니다.
 gosh 를 직접 다시 빌드하려면 Go 1.20 이상이 필요합니다 (`vendor/` 만 쓰고 인터넷 접속을 시도하지 않음).
 
 ```bash
@@ -162,6 +162,7 @@ if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) sour
 | Alt+F / Ctrl+→ | 회색 제안에서 한 단어만 넣기 |
 | Tab · Esc Esc | csh 처럼 명령·파일·폴더·호스트 이름 완성 (여러 개면 공통 부분, 그다음 목록). 회색 제안이 떠 있어도 제안 대신 이름 완성. tcsh 에 `set complete=enhance`(또는 `igncase`)가 있으면 대소문자 무시 |
 | Tab (명령 뒤) | 하위 명령·옵션·값 완성: `systemctl st`→`status`, `systemctl status ss`→`sshd`, `journalctl -u`·`--unit=` 뒤 유닛, `nmcli con`·`ip addr`·`dnf`·`firewall-cmd --zone=` 등. `-` 로 시작하면 옵션 (표에 없는 명령은 man 페이지에서). 명령을 실행하지 않고 유닛 폴더·man 파일만 읽음. 후보가 없으면 예전처럼 파일 이름. 표 덧붙이기: `etc/complete.conf` (예시 `complete.conf.sample`) |
+| Tab 목록 (v1.8) | 이름 옆에 짧은 설명 (자주 쓰는 명령은 한글, 그 밖의 옵션은 man 의 첫 문장). 짧은 옵션(-a -l …)은 한 줄로 먼저, 긴 옵션은 아래. `ls -la` 처럼 붙여 쓴 짧은 옵션도 Tab 으로 확정. 줄에 이미 친 옵션은 목록에서 뺌. 설명 끄기: `etc/complete.conf` 에 `desc off` |
 | Ctrl+D (줄 끝) | 완성 후보 목록만 보기 (tcsh 와 같음). 빈 줄에서는 gosh 종료 |
 | Ctrl+R | 기록 검색: 예전에 친 명령을 글자 몇 개로 찾음 — 글자 순서만 맞으면 됨 (↑↓ 선택 · Enter 넣기 · ESC 취소). gosh 기록 파일 전체와 tcsh 기록(`~/.history` 또는 `$histfile`)까지 찾습니다 (`set history` 로 출력을 줄여 놓아도 상관없음) |
 | ↑ / ↓ | csh 처럼 바로 앞 / 뒤 명령 (친 글자와 상관없이) |
@@ -309,7 +310,17 @@ unzi -l x.rar                         # 목록만
 gossh -w hosts.txt "uptime"           # 번들 (시스템에 설치돼 있으면 그쪽이 먼저)
 goscp -w hosts.txt a.tar /tmp/        # 번들
 mn / mnc                              # toolhub 디렉터리 점프 — 고르면 gosh 가 cd 해 줌
+cmdpick 'df -h'                       # 결과에서 필요한 글자를 끌면 awk/grep/sed 후보 → Enter 하면 입력줄에 들어옴
+cmdpick                               # 명령 칸을 비워 두고 결과 칸에 글을 붙여 넣고 끌기 (필터만, 커서 맨 앞)
 ```
+
+**cmdpick** (번들 v0.2.0, 사용자와 정한 간소화 시안대로)
+
+- 결과를 마우스로 끌면(드래그가 안 되면 방향키로 옮기고 Space 로 시작·끝) 그 글자만 출력하는 `awk`·`grep`·`sed` 후보를 실제로 돌려 맞는 것만 보여 줍니다. `↑↓` 로 고르고 오른쪽에서 미리 봅니다.
+- `Ctrl` 누른 채 끌면 떨어진 영역을 더합니다 (엑셀의 Ctrl+클릭처럼). 터미널이 Ctrl 을 보내지 않으면 `A` 를 누르고 끕니다. 두 영역은 `print $5, $6` 처럼 공백 하나로 이어 출력합니다.
+- 후보에서 `Enter`: cmdpick 이 닫히고 **gosh 입력줄에 명령이 들어와 있습니다** (실행은 Enter 한 번 더). 붙여넣은 글에서 고른 경우는 ` | awk '…'` 만 넣고 커서를 맨 앞에 둡니다. 앞에 `cat app.log` 처럼 입력 명령을 씁니다.
+- gosh 밖(csh·tcsh·bash)에서도 됩니다. 터미널 입력에 글자를 넣고, tcsh·bash 는 커서를 맨 앞으로 옮깁니다. 터미널이 막으면 명령을 화면에 출력합니다.
+- `Esc` 선택 취소, `Q` 끝, `F2` 한/영. 위험한 명령은 서버 이름을 입력해야 실행합니다.
 
 `PATH="$PATH:<GOSH_HOME>/bin"` 순서라 `/usr/local/bin` 등에 설치된 시스템 도구를 먼저 쓰고, 없는 서버에서만 번들로 폴백합니다.
 
@@ -404,7 +415,7 @@ IP 를 넣으면 역방향 조회합니다.
 | [WORKFLOW.md](WORKFLOW.md) / workflow.svg | 명령 한 줄이 처리되는 흐름도 |
 | [CHANGELOG.md](CHANGELOG.md) | 버전별 변경 내역 |
 | [PR_CHECKLIST.md](PR_CHECKLIST.md) | 배포·수정 전 확인 목록 |
-| [BUNDLE.md](BUNDLE.md) | 번들 도구(gossh, goscp, toolhub)의 출처·버전 |
+| [BUNDLE.md](BUNDLE.md) | 번들 도구(gossh, goscp, toolhub, cmdpick)의 출처·버전 |
 | [사용법.txt](사용법.txt) | 직접 시험할 명령만 모은 목록 |
 | my_shell-*.html | 설계 단계 UI 프로토타입·가이드 (Archify) |
 | test/resource_check.sh | 커널·리소스 5단계 기준 점검 스크립트 |

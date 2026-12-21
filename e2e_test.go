@@ -1192,4 +1192,16 @@ func TestE2EArgComplete(t *testing.T) {
 	p.run("", "ARGS: deploy-all stat-file.txt")
 	p.send("echo stat-\t")
 	p.run("", "stat-file.txt")
+	// A: 목록에 설명, D: 짧은 옵션 먼저 한 줄, B: 붙여 쓴 짧은 옵션 확정
+	m := p.mark()
+	p.send("systemctl st\t")
+	p.pump(250 * time.Millisecond)
+	if out := p.since(m); !strings.Contains(out, "상태 보기") || !strings.Contains(out, "멈춤") {
+		t.Errorf("설명이 안 보임: %q", out)
+	}
+	p.send("\x15")
+	p.pump(100 * time.Millisecond)
+	p.send("systemctl -la\t")
+	p.send("--no-pa\t")
+	p.run("", "ARGS: -la --no-pager")
 }

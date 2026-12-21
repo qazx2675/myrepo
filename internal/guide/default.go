@@ -10,6 +10,8 @@ const DefaultHelp = `# gosh "경로 및 도움말"(F2 · help) 위쪽에 나오�
 Ctrl+→ 또는 Alt+F   회색 제안을 한 단어만 넣기
 Tab 또는 Esc Esc   명령·파일·폴더·호스트 이름 완성 (여러 개면 목록) — 회색 제안은 넣지 않음
                    명령 뒤에선 하위 명령·옵션·서비스 이름도 (systemctl st→status, sshd), -로 시작하면 옵션
+                   목록에 짧은 설명이 붙고 짧은 옵션은 한 줄로 먼저 · ls -la 처럼 붙여 써도 확정 · 친 옵션은 목록에서 빠짐
+                   설명 끄기: <설치경로>/etc/complete.conf 에 desc off 한 줄 (예시 complete.conf.sample)
 Ctrl+D (줄 끝)      완성 후보 목록만 보기 (tcsh 와 같음) · set complete=enhance 면 대소문자 무시
 Ctrl+R              기록 검색: 예전에 친 명령을 글자 몇 개로 찾습니다 (↑↓ 고르기 · Enter 넣기 · ESC 취소)
                     gosh 기록 전체와 tcsh ~/.history 까지 찾습니다
@@ -46,6 +48,8 @@ ipinfo              ipinfo 호스트... · ipinfo -w hosts.txt · ipinfo -mac -w
 unzi                unzi 파일... [-C 폴더] [-l 목록] [-o 덮어쓰기]
 mn · mnc            경로 이동: mn 번호 · mn 키워드 · mn (화면에서 고르기) · mnc (목록)
 gossh · goscp       병렬 SSH · 병렬 복사 (서버에 설치본이 있으면 그쪽 우선)
+cmdpick 명령        명령 결과를 띄워 필요한 글자를 끌면 awk/grep/sed 후보 · Enter 하면 그 명령이 입력줄에 (실행은 Enter 한 번 더)
+                    cmdpick 만 치고 결과 칸에 글을 붙여 넣어도 됨 (필터만 넣고 커서는 맨 앞) · Ctrl+끌기(또는 A)로 영역 더하기
 ghist [단어]        gosh 기록 보기
 == Vim (gosh 안에서 연 vim)
 F6 (또는 F1)        Vim 치트시트 닫기/열기 (vim 을 열면 오른쪽에 자동으로 열림 · :Cheat 아래 / 창 안에서 m 으로 위치 바꿈)

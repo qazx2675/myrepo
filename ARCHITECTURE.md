@@ -5,6 +5,7 @@
 | main.go | 멀티콜 진입점 (gosh / ipinfo / unzi / hl), gosh 옵션, 하위 셸 선택 |
 | internal/autostart/ | 이어 갈 호스트 패턴(etc/autostart.conf) 읽기·비교, 대화형 ssh 줄에서 대상 호스트 찾기 |
 | internal/shell/sshauto.go | gosh 안 `ssh 호스트` → `ssh -t 호스트 '…gosh -remote…'` 로 바꿔 원격에서 gosh 이어 띄우기 |
+| internal/shell/argdesc.go | Tab 목록 한글 설명 표 (`desc 명령 항목 설명`, etc/complete.conf 로 덧붙이기·`desc off`) |
 | internal/shell/argcomp.go | Tab 인자 완성: 하위 명령·옵션 표(+ etc/complete.conf), systemd 유닛 폴더, man 페이지 옵션 추출 (명령 실행 없음) |
 | autostart.go | 로그인 자동 실행·-remote: 호스트 패턴(etc/autostart.conf)·터미널·겹침 검사(-autostart-check), 실패 시 평소 셸로 |
 | share/autostart.csh | 로그인 셸에서 source 하는 자동 실행 스크립트 (install.sh 가 설치 경로를 넣어 <GOSH_HOME>/autostart.csh 로) |
@@ -15,7 +16,7 @@
 | internal/shell/status.go | 하단 상태바 (+ 아래 줄 lk 바로가기 목록) |
 | internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기·번호 바꾸기(-n), 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Esc+번호 이동 |
 | internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
-| internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리 |
+| internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(/tmp/gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |
 | internal/shell/hlstore.go | hl 지정 목록 저장·불러오기 (var/hl.<사용자> 또는 ~/.gosh/hl, 다른 창 변경 반영) |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |

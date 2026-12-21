@@ -201,3 +201,104 @@ func TestManOptionsRealPage(t *testing.T) {
 	}
 	t.Skip("man 페이지 없음")
 }
+
+func descOf(cs []cand, text string) string {
+	for _, c := range cs {
+		if c.text == text {
+			return c.desc
+		}
+	}
+	return "?"
+}
+
+func TestArgCandsImprovements(t *testing.T) {
+	s := testSession(t)
+	// A: 설명
+	cs, _ := s.argCands([]string{"systemctl"}, "st")
+	if descOf(cs, "status") != "상태 보기" || descOf(cs, "stop") != "멈춤" {
+		t.Fatalf("desc %+v", cs)
+	}
+	cs, _ = s.argCands([]string{"ls"}, "-")
+	if descOf(cs, "-l") == "" || descOf(cs, "--all") != "숨김 파일까지" {
+		t.Fatalf("option desc %+v", cs)
+	}
+	// B: 붙여 쓴 짧은 옵션
+	cs, _ = s.argCands([]string{"ls"}, "-la")
+	if !reflect.DeepEqual(names(cs), []string{"-la"}) || cs[0].noSpace {
+		t.Fatalf("combined %+v", cs)
+	}
+	if cs, _ := s.argCands([]string{"ls"}, "-lq"); len(cs) != 0 {
+		t.Fatalf("combined with unknown letter %+v", cs)
+	}
+	// C: 이미 친 옵션 빼기
+	cs, _ = s.argCands([]string{"systemctl", "--no-pager", "--type=service"}, "--")
+	for _, c := range cs {
+		if c.text == "--no-pager" || c.text == "--type=" {
+			t.Fatalf("typed option listed again: %v", names(cs))
+		}
+	}
+	if !has(cs, "--all", "--full") {
+		t.Fatalf("others missing %v", names(cs))
+	}
+	// 같은 옵션을 이미 쳤어도 그 하나만 남으면 그대로 (후보 1개면 설명 없음)
+	cs, _ = s.argCands([]string{"systemctl", "--no-pager"}, "--no-l")
+	if !reflect.DeepEqual(names(cs), []string{"--no-legend"}) || cs[0].desc != "" {
+		t.Fatalf("single %+v", cs)
+	}
+}
+
+func TestArgDescToggle(t *testing.T) {
+	s := testSession(t)
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "etc"), 0755)
+	conf := filepath.Join(home, "etc", "complete.conf")
+	os.WriteFile(conf, []byte("desc off\n"), 0644)
+	s.cfg.Home = home
+	t.Cleanup(func() { argSpecCache.merged = nil })
+	cs, _ := s.argCands([]string{"systemctl"}, "st")
+	for _, c := range cs {
+		if c.desc != "" {
+			t.Fatalf("desc off but %+v", c)
+		}
+	}
+	os.WriteFile(conf, []byte("desc on\ndesc systemctl status 내 설명\n"), 0644)
+	cs, _ = s.argCands([]string{"systemctl"}, "st")
+	if descOf(cs, "status") != "내 설명" || descOf(cs, "stop") != "멈춤" {
+		t.Fatalf("desc on + override %+v", cs)
+	}
+}
+
+func TestParseManDescs(t *testing.T) {
+	src := strings.Join([]string{
+		`.TP`,
+		`\fB\-a\fR, \fB\-\-all\fR`,
+		`do not ignore entries starting with . And more text.`,
+		`.TP`,
+		`\fB\-\-color\fR[=\fIWHEN\fR]`,
+		`colorize the output`,
+		`.SH SEE ALSO`,
+		`text after`,
+	}, "\n")
+	opts, d := parseManPage(src)
+	if len(opts) != 3 || d["-a"] != "do not ignore entries starting with" || d["--all"] != d["-a"] || d["--color"] != "colorize the output" {
+		t.Fatalf("%v %q", opts, d)
+	}
+}
+
+func TestListLayouts(t *testing.T) {
+	s := &Session{cols: 60, rows: 30}
+	short, long := splitShortLong([]cand{{show: "-a"}, {show: "--all"}, {show: "-l"}})
+	if len(short) != 2 || len(long) != 1 {
+		t.Fatalf("split %v %v", short, long)
+	}
+	if a, b := splitShortLong([]cand{{show: "-a"}, {show: "file"}}); a != nil || b != nil {
+		t.Fatal("mixed list must not split")
+	}
+	if l := s.wrapLine([]cand{{show: "-a"}, {show: "-b"}}); !reflect.DeepEqual(l, []string{"-a -b"}) {
+		t.Fatalf("wrap %v", l)
+	}
+	l := s.descLines([]cand{{show: "status", desc: "상태 보기"}, {show: "start", desc: strings.Repeat("길다 ", 30)}})
+	if len(l) != 2 || !strings.Contains(l[0], "상태 보기") || !strings.Contains(l[1], "…") {
+		t.Fatalf("desc lines %q", l)
+	}
+}

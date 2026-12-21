@@ -29,14 +29,14 @@ cp share/bin/mn "$OUT/bin/mn"
 cp install.sh "$OUT/install.sh"
 cp VERSION "$OUT/VERSION"
 chmod 755 "$OUT/bin/gosh" "$OUT/bin/mn" "$OUT/install.sh"
-for b in gossh goscp toolhub; do [ -f "$OUT/bin/$b" ] && chmod 755 "$OUT/bin/$b"; done
+for b in gossh goscp toolhub cmdpick; do [ -f "$OUT/bin/$b" ] && chmod 755 "$OUT/bin/$b"; done
 # 링크(hl ipinfo unzi → gosh, mnc → mn)는 저장소에 넣지 않는다 (Windows 에서 받으면 글자 파일로 바뀜).
 # install.sh 가 설치할 때 만들고, 아래 묶음(tar.gz)에는 링크로 들어간다.
 rm -f "$OUT/bin/mnc" "$OUT/bin/ipinfo" "$OUT/bin/unzi" "$OUT/bin/hl"
 touch "$OUT/var/.keep"
 
 # 바이너리 무결성 확인 파일 (install.sh 가 설치 전에 확인)
-( cd "$OUT" && sha256sum bin/gosh $(for b in gossh goscp toolhub; do [ -f "bin/$b" ] && echo "bin/$b"; done) > SHA256SUMS )
+( cd "$OUT" && sha256sum bin/gosh $(for b in gossh goscp toolhub cmdpick; do [ -f "bin/$b" ] && echo "bin/$b"; done) > SHA256SUMS )
 
 # 한 파일 설치본: Windows 를 거쳐 옮겨도 권한·링크·줄바꿈이 그대로 남는다
 #   서버에서:  tar xzf gosh-linux-amd64.tar.gz && bash gosh/install.sh
@@ -51,7 +51,7 @@ tar -C "$TMPD" --owner=0 --group=0 --numeric-owner --sort=name --mtime="@$EPOCH"
 
 echo
 echo "빌드 완료: $OUT/bin/gosh ($("$OUT/bin/gosh" -version | head -n 1))"
-for b in gossh goscp toolhub; do
+for b in gossh goscp toolhub cmdpick; do
   [ -x "$OUT/bin/$b" ] || echo "참고: 번들 $b 가 없습니다 ($OUT/bin/$b). BUNDLE.md 참고"
 done
 echo
