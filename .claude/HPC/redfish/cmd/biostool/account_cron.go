@@ -225,6 +225,9 @@ func classifyVerifyDetail(g []*acctHost) (string, string) {
 
 // u1RoleResult 는 user1(1순위 접속 OK)·user2 가 모두 정상일 때의 결과입니다: -role 로 user1 권한이 Administrator 계열이 아니면 권한다름.
 func u1RoleResult(h *acctHost) (string, string) {
+	if h.u1RoleErr != "" {
+		return acctResUnknown, "user1(" + sanitizeDetail(h.User) + ") " + h.u1RoleErr
+	}
 	if h.u1RoleDiff {
 		return acctResRole, "user1(" + sanitizeDetail(h.User) + ") 권한 " + orDefault(sanitizeDetail(h.curRole), "?") + " → " + roleAdministrator
 	}

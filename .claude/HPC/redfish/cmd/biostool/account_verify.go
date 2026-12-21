@@ -144,6 +144,9 @@ func verifyUser1Text(h *acctHost) string {
 		if h.u1RoleDiff {
 			return "ROLE(" + orDefault(sanitizeDetail(h.curRole), "?") + ")"
 		}
+		if h.u1RoleErr != "" {
+			return "ROLE(?)"
+		}
 		return "OK"
 	case acctNeedCreate:
 		return "FALLBACK"
@@ -299,7 +302,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	}
 
 	// 2. 요약·목록·결과 파일
-	var c1 struct{ ok, fb, auth, other, role int }
+	var c1 struct{ ok, fb, auth, other, role, roleUnk int }
 	var c2 struct{ ok, fail, missing, unknown int }
 	var bad []*acctHost // 접근이 안 되는 호스트 (user1 칸 기준 목록 행)
 	for _, g := range groups {
@@ -308,6 +311,8 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			c1.ok++
 			if g[0].u1RoleDiff {
 				c1.role++
+			} else if g[0].u1RoleErr != "" {
+				c1.roleUnk++
 			}
 		case acctNeedCreate:
 			c1.fb++
@@ -330,14 +335,14 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 				c2.unknown++
 			}
 		}
-		if g[0].Status != acctPrimaryOK || g[0].u1RoleDiff || u2 != "OK" {
+		if g[0].Status != acctPrimaryOK || g[0].u1RoleDiff || g[0].u1RoleErr != "" || u2 != "OK" {
 			bad = append(bad, g[0])
 		}
 	}
 	fmt.Fprintf(w, "\n접근 확인 결과 (%d대)\n", n)
 	fmt.Fprintf(w, "  user1(%s) 접속 OK %d / 2순위로만 %d / 인증 실패 %d / 그 밖 %d\n", sanitizeDetail(user1), c1.ok, c1.fb, c1.auth, c1.other)
 	if env.u1Role {
-		fmt.Fprintf(w, "  user1 권한(-role): Administrator 아님 %d — BMC 에서 직접 바꾸십시오 (자동 변경 없음)\n", c1.role)
+		fmt.Fprintf(w, "  user1 권한(-role): Administrator 아님 %d / 확인 못 함 %d — 다르면 BMC 에서 직접 바꾸십시오 (자동 변경 없음)\n", c1.role, c1.roleUnk)
 	} else {
 		fmt.Fprintln(w, "  권한은 비교하지 않았습니다 (비교하려면 -role)")
 	}
@@ -351,7 +356,11 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		byHost[g[0]] = g
 	}
 	if len(bad) > 0 {
-		fmt.Fprintf(w, "\n%s\n", p.yellow(fmt.Sprintf("※ 접근이 안 되는 호스트 %d대", len(bad))))
+		what := "접근이 안 되는 호스트"
+		if env.u1Role {
+			what = "접근이 안 되거나 user1 권한이 다른(확인 못 한) 호스트"
+		}
+		fmt.Fprintf(w, "\n%s\n", p.yellow(fmt.Sprintf("※ %s %d대", what, len(bad))))
 		printVerifyHosts(w, bad, af.listMax, func(h *acctHost) string {
 			g := byHost[h]
 			s := "user1=" + verifyUser1Text(g[0])

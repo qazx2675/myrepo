@@ -99,6 +99,8 @@ type acctHost struct {
 	u1ListErr bool
 	// u1RoleDiff 는 -role 로 user1 권한을 비교했을 때 1순위 계정의 BMC RoleId 가 Administrator 계열이 아니라는 표시입니다 (curRole 에 현재 값).
 	u1RoleDiff bool
+	// u1RoleErr 는 -role 인데 user1 권한을 판정하지 못한 이유입니다 (목록 못 읽음·목록에 user1 없음·RoleId 모름) — 정상으로 보지 않고 확인불가.
+	u1RoleErr string
 }
 
 func newAcctHost(t Target, op string) *acctHost { return &acctHost{Target: t, Op: op, Rollback: "-"} }
@@ -534,10 +536,8 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	// 계정 목록은 user2 를 볼 때, user1 만 보며 2순위로 접속했을 때(user1 없음/비밀번호 다름 판정), -role 로 user1 권한을 볼 때만 읽는다.
 	if len(hs) > 1 || (e.u1Only && li.Source != credPrimary) || (e.u1Role && li.Source == credPrimary) {
 		members, lerr := listAccounts(c, accountsCollection(c))
-		if lerr == nil && e.u1Role && li.Source == credPrimary {
-			if m := findAccountExact(members, h.User); user2RoleDiffers(m, roleAdministrator) {
-				h.u1RoleDiff, h.curRole = true, m.RoleID
-			}
+		if e.u1Role && li.Source == credPrimary {
+			h.u1RoleDiff, h.u1RoleErr, h.curRole = u1RoleCheck(members, lerr, h.User)
 		}
 		partial := false // 멤버 일부를 읽지 못함 (멤버 GET 실패) — 이름이 안 보여도 "없다" 고 단정하지 않는다
 		for _, m := range members {
@@ -579,6 +579,22 @@ const acctListPartial = "계정 목록 일부를 읽지 못함 — 계정 유무
 
 // user2RoleDiffers 는 이미 있는 user2 멤버 m(이름이 정확히 같은 것, 없으면 nil)의 권한이 want 와 달라 바꿀 대상인지 봅니다.
 // 현재 RoleId 가 허용 범위(acctRoleIDs) 밖이거나 모르면 바꾸지 않습니다 (되돌릴 값도 허용 범위여야 하므로).
+// u1RoleCheck 는 -role 의 user1 권한 판정입니다: Administrator 계열이 아니면 diff, 판정할 수 없으면 errText(정상으로 보지 않음).
+// 권한이 낮은 user1 은 계정 목록을 못 읽는 BMC 가 많아, 목록 실패·user1 안 보임·RoleId 모름을 모두 확인불가로 둡니다.
+func u1RoleCheck(members []acctMember, lerr error, user string) (diff bool, errText, cur string) {
+	if lerr != nil {
+		return false, "권한 확인 못 함 — 계정 목록을 읽지 못함 (" + errBrief(lerr) + ")", ""
+	}
+	m := findAccountExact(members, user)
+	switch {
+	case m == nil:
+		return false, "권한 확인 못 함 — 계정 목록에 보이지 않음", ""
+	case acctRoleOf(m.RoleID) == "":
+		return false, "권한 확인 못 함 — RoleId " + orDefault(sanitizeDetail(m.RoleID), "없음"), m.RoleID
+	}
+	return user2RoleDiffers(m, roleAdministrator), "", m.RoleID
+}
+
 func user2RoleDiffers(m *acctMember, want string) bool {
 	if m == nil || want == "" { // 설정에 권한이 없으면(want "") 비교할 기준이 없어 바꾸지 않는다
 		return false
