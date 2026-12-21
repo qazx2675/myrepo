@@ -365,6 +365,48 @@ func TestE2EHlLsHeader(t *testing.T) {
 	}
 }
 
+// hl 지정 목록은 exit 뒤 다시 들어와도 남아 있고, 다른 창에서 바꾼 것도 다음 프롬프트에 반영된다
+func TestE2EHlPersist(t *testing.T) {
+	home := buildHome(t)
+	shared := t.TempDir()
+	env := "GOSH_HISTORY=" + filepath.Join(shared, "hist")
+	d := t.TempDir()
+	os.Mkdir(filepath.Join(d, "auto_setup"), 0755)
+	p := startGoshAt(t, home, 24, 100, env)
+	p.run("cd "+d, "")
+	p.run("hl auto_setup", "지금 디렉토리에서")
+	// 같은 기록 폴더를 쓰는 두 번째 창
+	q := startGoshAt(t, home, 24, 100, env)
+	out := q.run("hl", "auto_setup")
+	if !strings.Contains(out, filepath.Join(d, "auto_setup")) {
+		t.Errorf("다른 창에서 hl 목록이 안 보임: %q", out)
+	}
+	p.send("exit\r")
+	select {
+	case <-p.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("exit 안 됨")
+	}
+	b, err := os.ReadFile(filepath.Join(shared, "hl.tester"))
+	if err != nil || !strings.Contains(string(b), "path\t"+filepath.Join(d, "auto_setup")) {
+		t.Fatalf("hl 저장 파일이 없거나 내용이 다름: %v %q", err, b)
+	}
+	r := startGoshAt(t, home, 24, 100, env)
+	out = r.run("hl", "auto_setup")
+	if !strings.Contains(out, filepath.Join(d, "auto_setup")) {
+		t.Errorf("exit 뒤 다시 들어오니 hl 이 사라짐: %q", out)
+	}
+	r.run("cd "+d, "")
+	if out = r.run("ls", "auto_setup"); !strings.Contains(out, "★ hl: auto_setup") {
+		t.Errorf("다시 들어온 뒤 ls 위 hl 줄이 없음: %q", out)
+	}
+	// 지우기도 다른 창에 반영
+	r.run("hl -c", "강조 없음")
+	if out = q.run("hl", ""); !strings.Contains(out, "강조 없음") {
+		t.Errorf("다른 창에서 지운 hl 이 남아 있음: %q", out)
+	}
+}
+
 func TestE2EGuard(t *testing.T) {
 	p := startGosh(t, 24, 100, "GOSH_GUARD=all")
 	m := p.mark()

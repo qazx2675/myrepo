@@ -147,6 +147,7 @@ func (s *Session) hlBeforeRun(line string) {
 // hlApply 는 add/del/clear 요청을 반영한다. 결과 메시지를 돌려준다.
 func (s *Session) hlApply(op string, args []string, cwd string) []string {
 	var msgs []string
+	s.hlLoadSaved() // 다른 창에서 바꾼 것 위에 고친다
 	switch op {
 	case "clear":
 		s.hlEntries = nil
@@ -185,6 +186,9 @@ func (s *Session) hlApply(op string, args []string, cwd string) []string {
 		}
 	}
 	s.saveHLState()
+	if err := s.hlSaveStore(); err != nil {
+		msgs = append(msgs, "hl: "+err.Error())
+	}
 	s.refreshHL()
 	s.needStatus = true
 	return msgs
@@ -210,6 +214,9 @@ func (s *Session) saveHLState() {
 // hlCommand 는 프롬프트의 hl 명령이다.
 func (s *Session) hlCommand(args []string) {
 	cwd := s.shellCwd()
+	if s.hlLoadSaved() { // 다른 창에서 바꾼 hl 목록
+		s.refreshHL()
+	}
 	var msgs []string
 	switch {
 	case len(args) == 0:

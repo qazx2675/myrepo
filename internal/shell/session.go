@@ -129,6 +129,7 @@ type Session struct {
 	complMode   string
 	cshHistFile string // tcsh $histfile (없으면 ~/.history)
 	lk          lkState
+	hls         hlStore  // hl 지정 목록 저장 파일
 	lkN         int      // 상태줄 아래 바로가기 줄 수
 	lkLines     []string // 그려 둘 바로가기 줄
 	lkCwd       string   // tcsh complete 변수 (enhance / igncase 면 대소문자 무시 완성)
@@ -208,6 +209,7 @@ func Run(cfg Config) (int, error) {
 	s.rows, s.cols = rows, cols
 	s.statusOn = !cfg.NoStatus && rows >= 4
 	s.lkLoad()
+	s.hlLoadSaved()
 	s.lkCwd, _ = os.Getwd()
 	s.lkLines = s.lkRows()
 	if s.statusOn {
@@ -897,6 +899,7 @@ func (s *Session) enterPrompt() {
 	if s.checkSideFiles() {
 		return
 	}
+	s.hlLoadSaved() // 다른 창에서 바꾼 hl 목록
 	s.refreshHL()
 	s.lkRefresh()
 	s.ui = uiNormal

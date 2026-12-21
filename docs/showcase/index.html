@@ -48,7 +48,7 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.4.3, 실제로 써 본 화면</h1>
+      <h1>gosh v1.4.4, 실제로 써 본 화면</h1>
       <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Esc+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
@@ -133,7 +133,7 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
   <figure class="one"><div class="shot"><img src="img/c03_hl.png" alt="hl 목록과 ls 결과" loading="lazy" width="1007" height="567"></div>
     <figcaption><b>위에서부터.</b> <code>hl</code> 목록(종류·경로 표시) → 지금 폴더의 <code>ls -F</code> 는 강조 → <code>ls /tmp/other</code> 의 auto_setup 은 강조 안 됨 → <code>cd /tmp/other; ls; cd /tmp/demo2; ls -F</code> 처럼 한 줄에서 옮겨도 폴더마다 맞게 칠합니다.</figcaption></figure>
   <figure class="one" style="margin-top:24px"><div class="shot"><img src="img/h1_ls_hl_line.png" alt="ls 와 ls -l 위에 hl 항목이 한 줄로 먼저 보이는 화면" loading="lazy" width="1007" height="567"></div>
-    <figcaption><b>v1.4.3: ls 위에 hl 한 줄.</b> 화면에 바로 나오는 <code>ls</code>·<code>ls -l</code> 위에 이 폴더의 hl 항목(scripts, install.sh)이 <code>★ hl:</code> 한 줄로 먼저 보입니다. ls 출력은 그대로이고, <code>ls | grep s</code> 같은 파이프에는 붙지 않습니다.</figcaption></figure>
+    <figcaption><b>v1.4.3: ls 위에 hl 한 줄.</b> 화면에 바로 나오는 <code>ls</code>·<code>ls -l</code> 위에 이 폴더의 hl 항목(scripts, install.sh)이 <code>★ hl:</code> 한 줄로 먼저 보입니다. ls 출력은 그대로이고, <code>ls | grep s</code> 같은 파이프에는 붙지 않습니다. v1.4.4 부터 hl 지정 목록은 exit 뒤에도 남습니다.</figcaption></figure>
 </div></section>
 
 <section id="guard"><div class="wrap">
