@@ -99,6 +99,8 @@ README 순서(빌드/설치 → 사용 → 옵션 → 문서), Disclaimer("설�
 
 ## 9. 계정 추가 흐름 수정 · cron 점검 (2026-12-18)
 
+> 2026-12-21: cron 점검은 기본 user1 만 확인합니다. 아래 user2 동작은 `-user2` 일 때만 — 11절.
+
 설계 문서: `docs/superpowers/plans/2026-12-18-account-cron-fix.md`(인터뷰 결정 D1~D14 포함). 구현은 `cmd/biostool/account_state.go`·`account_cron.go`·`account_load_*.go`(cron), `account_prompt*.go`·`tui_flow.go`(TUI 안 진행), 래퍼 `account_verify.sh -cron`.
 
 ### 인터뷰 결정 (요약)
@@ -131,6 +133,8 @@ README 순서(빌드/설치 → 사용 → 옵션 → 문서), Disclaimer("설�
 - 실장비 미확인: 시간창·동시 수·부하 수치는 mock 으로만 확인했습니다. 처음에는 `user.txt` 일부로 `bash bios.sh access -cron` 을 한 번 손으로 돌려 보십시오.
 
 ## 10. 조치 스크립트 `account fix` (2026-12-18)
+
+> 2026-12-21: `fix` 는 기본 user1 케이스(1·4·5)만 다룹니다. 케이스 2·3(user2)은 `-user2` 일 때만 — 11절.
 
 구현은 `cmd/biostool/account_fix.go`, 래퍼 `account_fix_crontab.sh`(= `bash bios.sh fix`).
 

@@ -253,12 +253,28 @@ func TestAcctUser2State(t *testing.T) {
 			t.Errorf("%+v: %t", c.st, got)
 		}
 	}
+	// 두 계정 cron 이 실제로 남기는 사유로도 확인 (user2 로그인실패·권한다름·user2없음 → true, user1 쪽 → false)
+	tg := cronTargets(1)[0]
+	for _, w := range []struct {
+		res  string
+		want bool
+	}{{acctResLogin, true}, {acctResRole, true}, {acctResNoU2, true}, {acctResNoU1, false}, {acctResOK, false}} {
+		res, det := classifyVerifyDetail(cronGroup(tg, w.res))
+		if got := acctUser2State(&acctState{Result: res, Detail: det}); res != w.res || got != w.want {
+			t.Errorf("%s: 분류 %s %q → %t", w.res, res, det, got)
+		}
+	}
 }
 
 // fix 기본(user1 만): user2 케이스(2·3·권한) 가 없고, user1 이 정상인 호스트는 이미 정상으로 todo 에서 빠진다.
 func TestFixDefaultUser1Only(t *testing.T) {
 	c1, c2, c3, c4 := fixMockNoU1(t), fixMockNoU2(t), fixMockBadU2(t), fixMockBadU1(t)
-	rc, _, dir := fixSetup(t, c1.URL(), c2.URL(), c3.URL(), c4.URL())
+	noList := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) { // 2순위로만 접속 + 목록 못 읽음 → 확인불가
+		o.User, o.Pass, o.OpenServiceRoot = fbUser, fbPass, true
+		o.Accounts = &mockbmc.AccountOptions{Slots: []mockbmc.Account{fixU2()}}
+		o.Fail = map[string]mockbmc.Fault{"GET /redfish/v1/AccountService/Accounts": {Status: 500}}
+	})
+	rc, _, dir := fixSetup(t, c1.URL(), c2.URL(), c3.URL(), c4.URL(), noList.URL())
 	rc = acctScope(rc, false)
 	var out bytes.Buffer
 	res, err := runAccountFix(rc, u1OnlyEnv(t), &accountFlags{}, dir, fixPr(t, "y\nn\n", &out))
@@ -271,6 +287,7 @@ func TestFixDefaultUser1Only(t *testing.T) {
 		{inputOf(c2), fixCaseOK},
 		{inputOf(c3), fixCaseOK},
 		{inputOf(c4), fixCaseU1Login},
+		{inputOf(noList), fixCaseUnknown},
 	}
 	for _, w := range want {
 		if r := fixRowFor(t, res, w.in); r.Case != w.cs {
@@ -279,6 +296,9 @@ func TestFixDefaultUser1Only(t *testing.T) {
 	}
 	if _, ok := findMockAcct(c1, testUser); !ok {
 		t.Error("케이스 1: user1 이 만들어지지 않음")
+	}
+	if n := noList.Writes(); n != 0 {
+		t.Errorf("확인불가 호스트에 쓰기 %d건", n)
 	}
 	if _, ok := findMockAcct(c1, user2Name); !ok { // c1 에는 원래 user2 가 있었음 (그대로)
 		t.Error("c1 의 user2 가 사라짐")
