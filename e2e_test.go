@@ -317,6 +317,54 @@ func TestE2EHighlightAndRedirect(t *testing.T) {
 	p.run("hl -c", "강조 없음")
 }
 
+// hl 로 지정한 항목은 화면에 바로 나오는 ls 위에 한 줄로 먼저 보인다. ls 출력·파이프·파일은 그대로
+func TestE2EHlLsHeader(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	d := t.TempDir()
+	os.Mkdir(filepath.Join(d, "auto_setup"), 0755)
+	os.WriteFile(filepath.Join(d, "run.sh"), []byte("echo"), 0755)
+	os.WriteFile(filepath.Join(d, "zz.txt"), []byte("x"), 0644)
+	p.run("cd "+d, "")
+	p.run("hl auto_setup run.sh", "지금 디렉토리에서")
+	out := p.run("ls", "zz.txt")
+	if !strings.Contains(out, "★ hl: auto_setup  run.sh") {
+		t.Errorf("ls 위에 hl 줄이 없음: %q", out)
+	}
+	if i, j := strings.Index(out, "★ hl:"), strings.Index(out, "zz.txt"); i < 0 || i > j {
+		t.Errorf("hl 줄이 ls 출력보다 앞이 아님: %q", out)
+	}
+	out = p.run("ls -l", "zz.txt")
+	if !strings.Contains(out, "★ hl:") {
+		t.Errorf("ls -l 위에 hl 줄이 없음: %q", out)
+	}
+	out = p.run("ls "+d, "zz.txt")
+	if !strings.Contains(out, "★ hl:") {
+		t.Errorf("ls 폴더 위에 hl 줄이 없음: %q", out)
+	}
+	out = p.run("ls / ; echo ok1", "ok1")
+	if strings.Contains(out, "★ hl:") {
+		t.Errorf("여러 명령인데 hl 줄이 나옴: %q", out)
+	}
+	out = p.run("ls | cat", "zz.txt")
+	if strings.Contains(out, "★ hl:") {
+		t.Errorf("파이프인데 hl 줄이 나옴: %q", out)
+	}
+	f := filepath.Join(t.TempDir(), "o.txt")
+	p.run("ls > "+f+"; echo ok2", "ok2")
+	if b, _ := os.ReadFile(f); strings.Contains(string(b), "hl") || strings.Contains(string(b), "\x1b") {
+		t.Errorf("파일에 hl 줄이나 제어 문자가 들어감: %q", b)
+	}
+	out = p.run("ls /tmp >& /dev/null; echo ok3", "ok3")
+	if strings.Contains(out, "★ hl:") {
+		t.Errorf("다른 폴더인데 hl 줄이 나옴: %q", out)
+	}
+	p.run("cd /", "")
+	out = p.run("ls", "")
+	if strings.Contains(out, "★ hl:") {
+		t.Errorf("hl 항목이 없는 폴더에서 hl 줄이 나옴: %q", out)
+	}
+}
+
 func TestE2EGuard(t *testing.T) {
 	p := startGosh(t, 24, 100, "GOSH_GUARD=all")
 	m := p.mark()

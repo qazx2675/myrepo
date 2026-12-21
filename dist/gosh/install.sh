@@ -13,7 +13,8 @@
 #   - root squash 때문에 sudo 로는 못 쓸 수 있다. 그 폴더 주인 계정으로 sudo 없이 실행한다.
 #   - 다른 서버에서 gosh 를 쓰는 중에도 업그레이드할 수 있다 (실행 중인 파일은 지우지 않고 옆으로 옮김).
 #   - 명령 기록은 서버마다 따로 남긴다 (여러 서버가 한 파일에 동시에 쓰지 않음).
-# 다시 실행하면 업그레이드: 명령 기록과 고친 etc/help.txt, etc/dir.conf 는 그대로 둔다.
+# 다시 실행하면 업그레이드: 바뀐 파일 목록(이전 버전 → 새 버전)을 먼저 보여 주고, 확인하면 바뀐 파일만 바꾼다.
+#   같은 파일은 건드리지 않고, 명령 기록·lk 목록(var/)과 고친 etc/help.txt, etc/dir.conf, etc/vimrc 는 그대로 둔다.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -24,7 +25,7 @@ for a in "$@"; do
   case "$a" in
     --link) LINK=1 ;;
     -y|--yes) YES=1 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     -*) echo "모르는 옵션: $a (도움말: bash install.sh -h)" >&2; exit 2 ;;
     *) DEST="$a" ;;
   esac
@@ -96,8 +97,12 @@ ver=$(tr -d '\r\n' < "$SRC/VERSION" 2>/dev/null || echo "?")
 echo
 echo "  설치 원본 : $SRC (gosh $ver)"
 echo "  설치 경로 : $DEST  (파일시스템: $fstype)"
-[ -f "$DEST/bin/gosh" ] && echo "  이미 설치되어 있어 업그레이드합니다 (명령 기록·고친 설정은 유지)."
-if [ "$YES" = 0 ] && has_tty; then
+UPGRADE=0
+if [ -f "$DEST/bin/gosh" ]; then
+  UPGRADE=1
+  oldver=$(tr -d '\r\n' < "$DEST/VERSION" 2>/dev/null || echo "?")
+  echo "  이미 설치되어 있습니다 (gosh $oldver) → 바뀐 파일만 바꿉니다. 명령 기록·lk 목록·고친 설정은 그대로."
+elif [ "$YES" = 0 ] && has_tty; then
   a=$(ask "설치할까요? [Y/n] ")
   case "$a" in ""|y|Y|yes|YES|예|네) ;; *) echo "취소했습니다."; exit 1 ;; esac
 fi
@@ -126,31 +131,113 @@ for b in $BINS; do
 done
 [ "$bad" = 0 ] || exit 1
 
-# ---------------------------------------------------------------- 복사
+# ---------------------------------------------------------------- 복사 (바뀐 파일만)
 mkdir -p "$DEST/bin" "$DEST/etc" "$DEST/var"
 stamp=$(date +%Y%m%d%H%M%S)
 LINKS="hl ipinfo unzi mnc"
 
 is_link_name() { case " $LINKS " in *" $1 "*) return 0 ;; esac; return 1; }
 
-# 예전 버전 etc/help.txt 기본본의 sha256 (이것과 같으면 사용자가 고치지 않은 것 → 업그레이드 때 새 사용법으로 바꿈)
+# 현장에서 고쳐 쓰는 설정 파일: 고친 적이 있으면 덮어쓰지 않고 새 기본본을 <이름>.new 로 옆에 둔다
+KEEP_FILES="help.txt dir.conf vimrc"
+# 예전 버전 기본본의 sha256 (이것과 같으면 고치지 않은 것 → 새 기본본으로 바꿈)
 OLD_HELP_SUMS="4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
 501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
 f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded
-dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287"
+dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287"
+OLD_VIMRC_SUMS="3520ba1d0a5cf31ba9db87681e032ed9f76dc9f942bce3a43fa552d9cd7f46b1 89a4e79820173b365cae8a847da0b882e48132da0b4f4a19e77f2aca45030120 8e440a2639d736125637ccb401e2b37a60d798695ffe5c6db686cb4314324b15 9dbec64ac452f892d48ebeeb7e2da5b83df7bb887865cf560e9212a687ea72c8 af7a043ed96fb1c6870f800db80786467f38266aeff334627eb9eb9d76f34051 b555097e7ccccbc36df62c66574f4324428087dc4c9ff7de2b055ab047065123 b67296e5785c423af33ceacb247ea7a4e5df5b14584f6b6e23b1e46032b954bb c2dfeec28df307da0be4a5ff46d578ee945c5cc9855d4e129be01d8aa5288c53"
+
+is_keep() { case " $KEEP_FILES " in *" $1 "*) return 0 ;; esac; return 1; }
+old_sums_of() { case "$1" in help.txt) printf '%s\n' $OLD_HELP_SUMS ;; vimrc) printf '%s\n' $OLD_VIMRC_SUMS ;; esac; }
+nocr_sum() { tr -d '\r' < "$1" | sha256sum | cut -c1-64; }
 
 # 텍스트 파일의 CRLF → LF
 fix_crlf() { if grep -q "$(printf '\r')" "$1" 2>/dev/null; then sed -i 's/\r$//' "$1"; fi; }
 
+# 같은지 비교 (텍스트는 CRLF 를 뺀 내용으로)
+same_file() { # same_file 원본 대상 text(0|1)
+  [ -f "$2" ] && ! [ -L "$2" ] || return 1
+  if [ "$3" = 1 ]; then [ "$(nocr_sum "$1")" = "$(nocr_sum "$2")" ]; else cmp -s "$1" "$2"; fi
+}
+
+# 설치할 파일 목록: "종류 원본 대상이름"  (종류: bin | text | keep)
+plan_list() {
+  for f in "$SRC/bin"/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    n=$(basename "$f")
+    is_link_name "$n" && continue
+    case "$n" in *.old.*|*.new.*) continue ;; esac
+    if [ "$n" = mn ]; then echo "text $f bin/$n"; else echo "bin $f bin/$n"; fi
+  done
+  for f in "$SRC/etc"/*; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f")
+    if is_keep "$n"; then echo "keep $f etc/$n"; else echo "text $f etc/$n"; fi
+  done
+}
+
+# 파일 하나의 상태: same | new | change | keep(고친 내용 보존) | refresh(고친 적 없는 예전 기본본 → 새 기본본)
+file_state() { # file_state 종류 원본 대상
+  kind=$1; src=$2; dst=$3
+  [ -e "$dst" ] || { echo new; return; }
+  t=1; [ "$kind" = bin ] && t=0
+  if same_file "$src" "$dst" "$t"; then echo same; return; fi
+  if [ "$kind" = keep ]; then
+    if old_sums_of "$(basename "$dst")" | grep -qx "$(nocr_sum "$dst")"; then echo refresh; else echo keep; fi
+    return
+  fi
+  echo change
+}
+
+# ---------------------------------------------------------------- 바뀌는 파일 미리 보기
+changes=0; same=0; report=""
+while read -r kind src rel; do
+  st=$(file_state "$kind" "$src" "$DEST/$rel")
+  case "$st" in
+    same) same=$((same + 1)) ;;
+    new) changes=$((changes + 1)); report="$report  새 파일   $rel\n" ;;
+    change) changes=$((changes + 1)); report="$report  바뀜      $rel\n" ;;
+    refresh) changes=$((changes + 1)); report="$report  바뀜      $rel  (고친 적 없는 예전 기본본 → 새 기본본)\n" ;;
+    keep)
+      if [ -f "$DEST/$rel.new" ] && same_file "$src" "$DEST/$rel.new" 1; then
+        report="$report  유지      $rel  (고친 내용 보존, 새 기본본 $rel.new 는 이미 있음)\n"
+      else
+        changes=$((changes + 1)); report="$report  유지      $rel  (고친 내용 보존, 새 기본본은 $rel.new 로 옆에)\n"
+      fi ;;
+  esac
+done <<PLAN
+$(plan_list)
+PLAN
+
+if [ "$UPGRADE" = 1 ]; then
+  echo
+  echo "  gosh $oldver → $ver 에서 바뀌는 파일:"
+  if [ "$changes" = 0 ]; then
+    echo "  (없음 — 모든 파일이 같습니다)"
+  else
+    printf "$report"
+  fi
+  echo "  같은 파일 ${same}개는 건드리지 않습니다. var/(명령 기록·lk 목록)는 그대로입니다."
+  if [ "$changes" = 0 ] && [ "$oldver" = "$ver" ]; then
+    echo "바꿀 것이 없어 끝냅니다."
+    exit 0
+  fi
+  if [ "$YES" = 0 ] && has_tty; then
+    a=$(ask "이대로 적용할까요? [Y/n] ")
+    case "$a" in ""|y|Y|yes|YES|예|네) ;; *) echo "취소했습니다 (아무것도 바꾸지 않음)."; exit 1 ;; esac
+  fi
+fi
+
 # 다른 서버에서 실행 중일 수 있는 실행 파일은 지우지 않고 옆으로 옮긴 뒤 새 파일을 넣는다
 # (NFS 에서는 지워진 실행 파일을 다른 서버가 계속 읽다가 멈출 수 있음)
-put() { # put 원본 대상 모드
+put() { # put 원본 대상 모드 text(0|1)
+  if same_file "$1" "$2" "$4"; then chmod "$3" "$2" 2>/dev/null || true; return 0; fi
   tmp="$2.new.$$"
   cp "$1" "$tmp"
+  [ "$4" = 1 ] && fix_crlf "$tmp"
   chmod "$3" "$tmp"
   if [ -e "$2" ] && ! [ -L "$2" ]; then
-    if cmp -s "$tmp" "$2"; then rm -f "$tmp"; chmod "$3" "$2"; return 0; fi
     if [ "$3" = 755 ]; then mv -f "$2" "$(dirname "$2")/.$(basename "$2").old.$stamp"; fi
   else
     rm -f "$2"
@@ -158,40 +245,34 @@ put() { # put 원본 대상 모드
   mv -f "$tmp" "$2"
 }
 
-for f in "$SRC/bin"/*; do
-  [ -e "$f" ] || [ -L "$f" ] || continue
-  n=$(basename "$f")
-  is_link_name "$n" && continue        # 링크는 아래에서 새로 만든다
-  case "$n" in *.old.*|*.new.*) continue ;; esac
-  put "$f" "$DEST/bin/$n" 755
-done
-fix_crlf "$DEST/bin/mn"
-
-for f in "$SRC/etc"/*; do
-  [ -f "$f" ] || continue
-  n=$(basename "$f")
-  case "$n" in
-    help.txt|dir.conf)
-      # 현장에서 고쳐 쓰는 파일은 덮어쓰지 않는다 (새 기본본은 .new 로 옆에)
-      if [ -f "$DEST/etc/$n" ]; then
-        tmp="$DEST/etc/$n.new"; cp "$f" "$tmp"; fix_crlf "$tmp"
-        if cmp -s "$tmp" "$DEST/etc/$n"; then rm -f "$tmp"; continue; fi
-        # 예전 버전 기본본을 그대로 쓰고 있으면(고친 적 없음) 새 기본본으로 바꾼다
-        cur=$(tr -d '\r' < "$DEST/etc/$n" | sha256sum 2>/dev/null | cut -c1-64)
-        if [ "$n" = help.txt ] && printf '%s\n' $OLD_HELP_SUMS | grep -qx "$cur"; then
-          mv -f "$tmp" "$DEST/etc/$n"; chmod 644 "$DEST/etc/$n"; echo "갱신: $DEST/etc/$n (고친 적 없는 예전 기본본 → 새 사용법)"
-        else
-          echo "유지: $DEST/etc/$n (고친 내용 보존, 새 기본본은 $n.new)"
-        fi
-        continue
-      fi ;;
+while read -r kind src rel; do
+  dst="$DEST/$rel"
+  case "$kind" in
+    bin) put "$src" "$dst" 755 0 ;;
+    text)
+      mode=644; [ "${rel%%/*}" = bin ] && mode=755
+      put "$src" "$dst" "$mode" 1 ;;
+    keep)
+      st=$(file_state "$kind" "$src" "$dst")
+      case "$st" in
+        same) chmod 644 "$dst" 2>/dev/null || true ;;
+        new|refresh)
+          put "$src" "$dst" 644 1
+          [ "$st" = refresh ] && echo "갱신: $dst (고친 적 없는 예전 기본본 → 새 기본본)" ;;
+        keep)
+          if ! { [ -f "$dst.new" ] && same_file "$src" "$dst.new" 1; }; then
+            cp "$src" "$dst.new"; fix_crlf "$dst.new"; chmod 644 "$dst.new"
+          fi
+          echo "유지: $dst (고친 내용 보존, 새 기본본은 $(basename "$dst").new)" ;;
+      esac ;;
   esac
-  put "$f" "$DEST/etc/$n" 644
-  fix_crlf "$DEST/etc/$n"
-done
+done <<PLAN
+$(plan_list)
+PLAN
 
 # 링크: Windows 를 거치면 링크가 글자 파일로 바뀌므로 항상 새로 만든다
-mklink() { # mklink 대상이름 링크이름
+mklink() { # mklink 대상이름 링크이름  (이미 맞게 있으면 건드리지 않음)
+  if [ -L "$DEST/bin/$2" ] && [ "$(readlink "$DEST/bin/$2")" = "$1" ]; then return 0; fi
   rm -f "$DEST/bin/$2"
   if ! ln -s "$1" "$DEST/bin/$2" 2>/dev/null; then
     # 링크를 못 만드는 파일시스템이면 작은 실행 스크립트로 대신한다
@@ -209,8 +290,12 @@ mklink mn mnc
 # .cshrc (폴백 경로를 실제 설치 경로로)
 tmp="$DEST/.cshrc.new.$$"
 tr -d '\r' < "$SRC/.cshrc" | sed "s|__GOSH_HOME__|$DEST|" > "$tmp"
-chmod 644 "$tmp"; mv -f "$tmp" "$DEST/.cshrc"
-if [ -f "$SRC/VERSION" ]; then tr -d '\r' < "$SRC/VERSION" > "$DEST/VERSION"; chmod 644 "$DEST/VERSION"; fi
+chmod 644 "$tmp"
+if [ -f "$DEST/.cshrc" ] && cmp -s "$tmp" "$DEST/.cshrc"; then rm -f "$tmp"; else mv -f "$tmp" "$DEST/.cshrc"; fi
+if [ -f "$SRC/VERSION" ]; then
+  tr -d '\r' < "$SRC/VERSION" > "$DEST/VERSION.new.$$"; chmod 644 "$DEST/VERSION.new.$$"
+  if cmp -s "$DEST/VERSION.new.$$" "$DEST/VERSION" 2>/dev/null; then rm -f "$DEST/VERSION.new.$$"; else mv -f "$DEST/VERSION.new.$$" "$DEST/VERSION"; fi
+fi
 
 # 다른 사용자·다른 서버도 읽고 실행할 수 있게 (기록 폴더는 주인만)
 chmod 755 "$DEST" "$DEST/bin" "$DEST/etc" 2>/dev/null || true

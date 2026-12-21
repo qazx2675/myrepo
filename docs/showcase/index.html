@@ -48,11 +48,11 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
 <header class="wrap">
   <div class="grid">
     <div>
-      <h1>gosh v1.4.2, 실제로 써 본 화면</h1>
+      <h1>gosh v1.4.3, 실제로 써 본 화면</h1>
       <p class="lede">실제 터미널에서 키를 눌러 가며 찍었습니다. v1.4 에서는 자주 가는 폴더로 한 번에 가는 바로가기 <code>lk</code>(상태줄 아래 줄, Esc+번호)를 넣고, Ctrl+R 이 예전 기록 전체를 찾게 했으며, vim 을 열면 오른쪽에 치트시트가 바로 열립니다.</p>
       <ul class="facts">
         <li><b>10건</b>요청 반영</li>
-        <li><b>31장</b>실제 사용 화면</li>
+        <li><b>32장</b>실제 사용 화면</li>
         <li><b>3건</b>찍다가 찾아 고침</li>
       </ul>
     </div>
@@ -132,6 +132,8 @@ footer{padding:28px 0 48px;font-size:14px;color:var(--soft);border-top:1px solid
   <p class="sub">요청 4·5번. /tmp/demo2 에서 지정한 auto_setup 은 /tmp/other 의 같은 이름에는 칠해지지 않습니다. 디렉토리는 파랑, .sh 는 초록, .txt 는 노랑, 바이너리는 하늘색이고, 상태바에는 hl 이 더 이상 보이지 않습니다.</p>
   <figure class="one"><div class="shot"><img src="img/c03_hl.png" alt="hl 목록과 ls 결과" loading="lazy" width="1007" height="567"></div>
     <figcaption><b>위에서부터.</b> <code>hl</code> 목록(종류·경로 표시) → 지금 폴더의 <code>ls -F</code> 는 강조 → <code>ls /tmp/other</code> 의 auto_setup 은 강조 안 됨 → <code>cd /tmp/other; ls; cd /tmp/demo2; ls -F</code> 처럼 한 줄에서 옮겨도 폴더마다 맞게 칠합니다.</figcaption></figure>
+  <figure class="one" style="margin-top:24px"><div class="shot"><img src="img/h1_ls_hl_line.png" alt="ls 와 ls -l 위에 hl 항목이 한 줄로 먼저 보이는 화면" loading="lazy" width="1007" height="567"></div>
+    <figcaption><b>v1.4.3: ls 위에 hl 한 줄.</b> 화면에 바로 나오는 <code>ls</code>·<code>ls -l</code> 위에 이 폴더의 hl 항목(scripts, install.sh)이 <code>★ hl:</code> 한 줄로 먼저 보입니다. ls 출력은 그대로이고, <code>ls | grep s</code> 같은 파이프에는 붙지 않습니다.</figcaption></figure>
 </div></section>
 
 <section id="guard"><div class="wrap">

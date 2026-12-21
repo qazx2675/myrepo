@@ -284,3 +284,59 @@ func (s *Session) hlSideFile() {
 		}
 	}
 }
+
+// hlLsHeader 는 화면에 바로 나오는 ls 앞에, 그 폴더에서 hl 로 지정한 항목을 한 줄로 먼저 보여 준다.
+// ls 출력 자체는 바꾸지 않는다. 파이프·리다이렉션·여러 명령·글로브 인자면 아무것도 하지 않는다.
+func (s *Session) hlLsHeader(line string) string {
+	if len(s.hlEntries) == 0 || strings.EqualFold(os.Getenv("GOSH_HL_LS"), "off") {
+		return ""
+	}
+	trim := strings.TrimSpace(line)
+	if trim == "" || strings.ContainsAny(trim, "|><;&`()$*?[{") {
+		return ""
+	}
+	f := strings.Fields(trim)
+	switch f[0] {
+	case "ls":
+	case "ll", "la", "l", "lsl", "lla":
+		if !s.aliases[f[0]] {
+			return ""
+		}
+	default:
+		return ""
+	}
+	cwd := s.shellCwd()
+	dir := cwd
+	n := 0
+	for _, a := range f[1:] {
+		if a == "--" || strings.HasPrefix(a, "-") {
+			continue
+		}
+		n++
+		p := s.expandTilde(strings.Trim(a, `"'`))
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(cwd, p)
+		}
+		dir = filepath.Clean(p)
+	}
+	if n > 1 {
+		return ""
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	var names []string
+	for _, e := range s.hlEntries {
+		if e.cmd != "" || filepath.Dir(e.path) != dir {
+			continue
+		}
+		if _, err := os.Lstat(e.path); err != nil {
+			continue
+		}
+		names = append(names, e.kind.Badge()+filepath.Base(e.path)+"\x1b[0m")
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "\x1b[2m★ hl:\x1b[0m " + strings.Join(names, "  ") + "\r\n"
+}

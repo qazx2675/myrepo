@@ -528,6 +528,9 @@ func (s *Session) dispatch(line string) {
 			}
 		}
 	}
+	if h := s.hlLsHeader(send); h != "" {
+		s.out.WriteString(h)
+	}
 	if len(send) > 4000 {
 		s.out.WriteString("\x1b[33m[gosh] 한 줄이 4000바이트를 넘어 터미널 입력 한도에서 잘릴 수 있습니다\x1b[0m\r\n")
 	}
