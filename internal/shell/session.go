@@ -69,6 +69,7 @@ type Session struct {
 	rows      int
 	cols      int
 	statusOn  bool
+	handedOff bool // ssh 로 넘어간 동안 화면 아래 줄을 원격 gosh 에 넘김 (상태창 겹침 방지)
 	out       bytes.Buffer
 	debug     *os.File
 
@@ -918,6 +919,7 @@ func cutInitEcho(b []byte, cmd string) []byte {
 // enterPrompt 는 프롬프트가 완성되면 편집기를 연다.
 func (s *Session) enterPrompt() {
 	s.mode = mPrompt
+	s.takeBack()
 	s.interrupt = time.Time{}
 	if s.checkSideFiles() {
 		return
@@ -979,7 +981,7 @@ func (s *Session) resize() {
 	}
 	s.rows, s.cols = rows, cols
 	wasOn := s.statusOn
-	s.statusOn = !s.cfg.NoStatus && rows >= 4
+	s.statusOn = !s.cfg.NoStatus && rows >= 4 && !s.handedOff
 	s.lkLines = s.lkRows()
 	s.lkN = 0
 	if s.statusOn {

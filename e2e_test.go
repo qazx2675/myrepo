@@ -1140,3 +1140,30 @@ func TestE2ECursorClampAboveBar(t *testing.T) {
 		}
 	}
 }
+
+// TestE2ESSHHandoff 는 autostart.conf 패턴 서버로 ssh 하는 동안 우리 상태창을 내려
+// 원격 gosh 상태창과 겹치지 않고, 끝나면 다시 띄우는지 본다 (v1.6.1). ssh 는 가짜 스크립트.
+func TestE2ESSHHandoff(t *testing.T) {
+	home := buildHome(t)
+	os.WriteFile(filepath.Join(home, "etc", "autostart.conf"), []byte("fakehost*\n"), 0644)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho FAKESSH rows=$(stty size)\n"), 0755)
+	p := startGoshAt(t, home, 24, 100, "PATH="+bin+":"+os.Getenv("PATH"))
+	p.run("stty size", "23 100")
+	m := p.mark()
+	p.send("ssh fakehost1\r")
+	if !p.waitPrompt(m) {
+		t.Fatalf("prompt not back: %q", p.since(m))
+	}
+	out := p.since(m)
+	if !strings.Contains(out, "FAKESSH rows=24 100") {
+		t.Errorf("ssh 동안 화면 전체를 넘겨야 함: %q", out)
+	}
+	p.run("stty size", "23 100")
+	m = p.mark()
+	p.send("ssh otherhost\r")
+	p.waitPrompt(m)
+	if out := p.since(m); !strings.Contains(out, "FAKESSH rows=23 100") {
+		t.Errorf("패턴 밖 서버는 그대로여야 함: %q", out)
+	}
+}

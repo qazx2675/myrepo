@@ -519,6 +519,7 @@ func (s *Session) dispatch(line string) {
 		s.out.WriteString("\x1b[2;36m[bridge] " + r.Note + ": " + r.Line + "\x1b[0m\r\n")
 		send = r.Line
 	}
+	handoff := s.sshHandoff(send)
 	if r, host := s.sshRewrite(send); host != "" {
 		s.out.WriteString("\x1b[2;36m[gosh] " + host + " 에서도 gosh 로 이어 갑니다 (NFS 에 닿지 않으면 평소 셸 · 끄기 setenv GOSH_SSH_AUTO off)\x1b[0m\r\n")
 		send = r
@@ -539,6 +540,9 @@ func (s *Session) dispatch(line string) {
 		s.out.WriteString("\x1b[33m[gosh] 한 줄이 4000바이트를 넘어 터미널 입력 한도에서 잘릴 수 있습니다\x1b[0m\r\n")
 	}
 	s.echo = []byte(send + "\r\n")
+	if handoff {
+		s.handOff()
+	}
 	if f := strings.Fields(send); len(f) >= 1 && len(f) <= 2 && (f[0] == "exit" || f[0] == "logout") {
 		s.exiting = true
 		s.exitAt = time.Time{}
