@@ -40,6 +40,11 @@ const (
 
 var exampleTimeoutErr = errors.New("dial tcp 10.0.0.11:22: i/o timeout")
 
+// -J 예시: 점프 서버 이름과 점프 서버에서도 대상에 닿지 않을 때의 오류(OpenSSH 점프 서버가 돌려주는 형식).
+const exampleJumpHost = "jump01"
+
+var exampleJumpErr = errors.New("ssh: rejected: connect failed (No route to host)")
+
 func isHelpArg(a string) bool {
 	switch a {
 	case "-h", "-help", "--h", "--help":
@@ -198,6 +203,9 @@ type exampleRun struct {
 	script      bool
 	pm          bool
 	concurrency int
+	jump        bool                                             // -J: 접속불가 호스트는 점프 경유도 실패한 문구, 작업 요약에 점프 줄
+	jumpConc    int                                              // -Jc 값(0 이면 기본값)
+	viaJump     []string                                         // -J: 점프 경유로 성공한 호스트(결과는 정상 호스트와 같게 나옴)
 	before      func()                                           // 호스트 실행 전 출력(질문·안내 등)
 	finish      func(outputs map[string]string, failed []string) // 묶음 출력 대신(-rpm)
 }
@@ -217,10 +225,14 @@ func (r exampleRun) run() {
 	outputs := map[string]string{}
 	var mu sync.Mutex
 	success := 0
+	downErr := connectFailErr(exampleTimeoutErr)
+	if r.jump {
+		downErr = hostConnectErr(&jumpFailErr{exampleTimeoutErr, exampleJumpErr, exampleJumpHost})
+	}
 	for _, h := range r.hosts {
 		switch {
 		case unreach[h]:
-			printPdshStyle(h, "", connectFailErr(exampleTimeoutErr))
+			printPdshStyle(h, "", downErr)
 		case osInst[h]:
 			printOSInstalling(h)
 		default:
@@ -235,7 +247,7 @@ func (r exampleRun) run() {
 			printRetryNotice(len(r.unreachable))
 		}
 		for _, h := range r.unreachable {
-			printPdshStyle(h, "", connectFailErr(exampleTimeoutErr))
+			printPdshStyle(h, "", downErr)
 		}
 	}
 	if r.finish != nil {
@@ -251,7 +263,7 @@ func (r exampleRun) run() {
 	if conc == 0 {
 		conc = 1000
 	}
-	printSummary(runSummary{
+	s := runSummary{
 		total: len(r.hosts), concurrency: conc, success: success,
 		elapsed: exampleElapsed, pmMode: r.pm,
 		osInstallHosts: r.osInstall, noSvrAutoHosts: r.noSvrAuto,
@@ -259,7 +271,21 @@ func (r exampleRun) run() {
 		osInstallFile: exampleHostFile + sufOSInstall, noSvrAutoFile: exampleHostFile + sufNoSvrAuto,
 		offFile: exampleHostFile + sufResOff, refusedFile: exampleHostFile + sufResRefused,
 		cancelFile: exampleHostFile + sufResCancel,
-	})
+	}
+	if r.jump {
+		s.jumpOn, s.jumpConcurrency, s.jumpOKHosts = true, r.jumpConc, r.viaJump
+		if s.jumpConcurrency == 0 {
+			s.jumpConcurrency = defaultJumpConcurrency
+		}
+	}
+	printSummary(s)
+}
+
+// jumpRun은 -J 예시다: svr1~3 은 직접 접속, svr4 는 직접 접속이 안 돼 점프 서버 경유로 성공, svr5 는 둘 다 실패.
+func jumpRun(jc int) exampleRun {
+	hosts := exampleHosts(5)
+	return exampleRun{hosts: hosts, out: kernelOutput(hosts), unreachable: []string{"svr5"},
+		jump: true, jumpConc: jc, viaJump: []string{"svr4"}}
 }
 
 // exampleHosts는 hostnamefile 에 "svr[1-n]" 한 줄이 있을 때와 같은 호스트 목록이다.
@@ -474,6 +500,29 @@ func helpExamples() map[string][]helpExample {
 			args: []string{"-lu", "-w", exampleHostFile},
 			note: "시작 2026111900, 끝 2026111923 을 입력한 예시입니다(svr4 는 응답 없는 서버, svr5 는 /var/log/secure* 를 못 읽는 서버).",
 			run:  luExample,
+		}},
+		"J": {
+			{
+				args: []string{"-w", exampleHostFile, "-J", exampleJumpHost, uname},
+				note: "svr1~3 은 직접 접속, svr4 는 직접 접속이 안 돼 " + exampleJumpHost + " 경유로 성공, svr5 는 직접·점프 경유 모두 실패한 예시입니다.",
+				run:  jumpRun(0).run,
+			},
+			{
+				args: []string{"-w", exampleHostFile, "-J", "admin@" + exampleJumpHost + ":2222", uname},
+				note: "점프 서버에 admin 계정, 2222 포트로 접속합니다(계정을 빼면 -u 값, 포트를 빼면 22). 점프 서버 접속이 실패하거나 포워딩을 막았으면 [점프] 안내가 한 번만 나옵니다. ※ 줄은 화면 설명입니다.",
+				run: func() {
+					fmt.Fprintln(os.Stderr, "※ 점프 서버 비밀번호·키가 맞지 않는 경우:")
+					fmt.Fprintln(os.Stderr, colorize(colorYellow, jumpConnectFailMsg(errors.New("ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain"))))
+					fmt.Fprintln(os.Stderr, "※ 점프 서버가 포워딩을 막은 경우(AllowTcpForwarding no):")
+					fmt.Fprintln(os.Stderr, colorize(colorYellow, jumpNoForwardMsg))
+					fmt.Fprintln(os.Stderr, "※ 두 경우 모두 점프 경유가 필요한 호스트는 접속불가로 분류되고, 직접 되는 호스트는 그대로 실행됩니다.")
+				},
+			},
+		},
+		"Jc": {{
+			args: []string{"-w", exampleHostFile, "-J", exampleJumpHost, "-Jc", "20", uname},
+			note: "점프 서버를 거치는 세션을 동시에 20개까지만 엽니다. 작업 요약의 \"점프 동시 접속 수\" 만 달라집니다.",
+			run:  jumpRun(20).run,
 		}},
 		"tl": {{
 			args: []string{"-w", exampleHostFile, "-tl"},

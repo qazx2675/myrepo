@@ -934,7 +934,10 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 		atomic.AddInt64(&notRunCount, 1)
 		return
 	}
-	defer func() { <-sem }()
+	// ★ -J 점프 경유로 넘어가면 이 슬롯(-c)을 먼저 반납하고 -Jc 슬롯을 잡는다(한 번만 반납).
+	var semOnce sync.Once
+	releaseSem := func() { semOnce.Do(func() { <-sem }) }
+	defer releaseSem()
 	if atomic.LoadInt32(&aborted) == 1 {
 		atomic.AddInt64(&notRunCount, 1)
 		return
@@ -942,58 +945,27 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 	ctl := registerHost(host)
 	defer unregisterHost(host, ctl)
 
-	// ★ "host:port" 표기는 그대로 쓰고, 그 외(일반 호스트명/IPv4/IPv6 주소)는 -P 포트를 붙인다.
-	// IPv6 주소(예: fe80::1)는 콜론이 들어있어도 포트 표기가 아니므로 [주소]:포트로 만든다.
-	target := host
-	if net.ParseIP(host) != nil || !strings.Contains(host, ":") {
-		target = net.JoinHostPort(host, port)
-	}
-
-	// 0. ★ DNS 조회 선행 — 대량 동시 실행 시 리졸버 혼잡으로 간헐적 실패가 나는 걸 짧은 재시도로
-	// 흡수한다. 여기서 최종 실패하면 ssh.Dial까지 갈 필요 없이 바로 접속불가로 분류한다.
-	if err := lookupHostWithRetry(ctl.ctx, dnsSem, host); err != nil {
-		if ctl.wasCanceled() {
-			handleCanceled(host)
-			return
-		}
-		printPdshStyle(host, "", fmt.Errorf("DNS 조회 실패: %v", err))
-		mu.Lock()
-		*failedHosts = append(*failedHosts, host)
-		mu.Unlock()
-		return
-	}
-
 	config := newSSHClientConfig(user, authMethods, timeout)
 
-	// 1. SSH 접속 시도
-	// ssh.Dial과 동일한 동작(TCP 접속 후 SSH 핸드셰이크)이지만, Ctrl+C로 걸린 접속을 끊을 수
-	// 있도록 컨텍스트/연결을 직접 다룬다.
-	var client *ssh.Client
-	dialer := net.Dialer{Timeout: timeout}
-	conn, err := dialer.DialContext(ctl.ctx, "tcp", target)
-	if err == nil {
-		ctl.setConn(conn)
-		// ★ -t는 로그인(핸드셰이크+인증) 완료까지만 적용한다. TCP만 받고 SSH 응답이 없는 서버(멈춘
-		// sshd, 인증 지연 등)에서 무한 대기하던 문제 수정. 로그인에 성공하면 제한을 바로 해제하므로
-		// 그 뒤 실행하는 명령(드라이버 설치처럼 10분 이상 걸리는 작업 포함)에는 영향이 없다.
-		conn.SetDeadline(time.Now().Add(timeout))
-		c, chans, reqs, herr := ssh.NewClientConn(conn, target, config)
-		if herr != nil {
-			conn.Close()
-			err = herr
-		} else {
-			conn.SetDeadline(time.Time{})
-			client = ssh.NewClient(c, chans, reqs)
-		}
-	}
+	// 0~1. ★ 접속은 공용 함수 connectTarget(jump.go)으로 한다.
+	//   - "host:port" 표기는 그대로, 그 외(호스트명/IPv4/IPv6)는 -P 포트를 붙인다(IPv6 는 [주소]:포트).
+	//   - DNS 조회 선행: 대량 동시 실행 시 리졸버 혼잡으로 인한 간헐적 실패를 짧은 재시도로 흡수한다.
+	//   - TCP 접속 후 SSH 핸드셰이크(Ctrl+C 로 걸린 접속을 끊을 수 있게 컨텍스트/연결을 직접 다룸).
+	//   - -t는 로그인(핸드셰이크+인증) 완료까지만 적용한다. 로그인에 성공하면 제한을 바로 해제하므로
+	//     그 뒤 실행하는 명령(드라이버 설치처럼 10분 이상 걸리는 작업 포함)에는 영향이 없다.
+	//   - -J 를 줬으면 접속 단계에서 실패한 호스트만 점프 서버 경유로 한 번 더 접속한다.
+	client, viaJump, err := connectTarget(host, port, config, timeout, dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSem})
 	if err != nil {
 		if ctl.wasCanceled() {
 			handleCanceled(host)
 			return
 		}
-		printPdshStyle(host, "", connectFailErr(err))
+		printPdshStyle(host, "", hostConnectErr(err))
 		mu.Lock()
-		if strings.Contains(strings.ToLower(err.Error()), "connection refused") {
+		var de *dnsLookupErr
+		if errors.As(err, &de) {
+			*failedHosts = append(*failedHosts, host)
+		} else if strings.Contains(strings.ToLower(directErr(err).Error()), "connection refused") {
 			*refusedHosts = append(*refusedHosts, host)
 		} else {
 			*failedHosts = append(*failedHosts, host)
@@ -1048,6 +1020,9 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 	}
 	printCommandResult(host, stdoutBuf.String(), stderrBuf.String(), err, bunchMode, bunchOutputs, mu)
 
+	if viaJump {
+		activeJump.recordOK(host)
+	}
 	mu.Lock()
 	*successCount++
 	if pmNoSvrAuto {
@@ -1387,6 +1362,19 @@ var optionDocs = []optionDoc{
 		"범위 안에 로그인이 없으면 호스트|| , 접속불가는 호스트|-|- , 접속은 되지만 /var/log/secure* 를 읽을 수 없으면 호스트|!|! (경고에 목록). 진행·경고는 표준에러라 표준출력은 표만 나옵니다.",
 		"<호스트파일>_loginuser.txt 에도 같은 표를 저장합니다.",
 	}},
+	{"J", "<점프서버>", "점프 서버([계정@]호스트[:포트]): 직접 접속이 안 되는 호스트만 점프 서버 경유로 재시도", []string{
+		"호스트마다 지금처럼 직접 접속을 먼저 시도하고, 접속 단계(DNS 조회 실패·TCP 시간초과·Refused·경로 없음·로그인 전 끊김)에서",
+		"실패한 호스트만 점프 서버를 거쳐 한 번 더 접속합니다(ssh -J 와 같은 TCP 포워딩, 점프 서버에 설치하는 것 없음).",
+		"인증 실패(unable to authenticate)나 로그인 뒤 실패는 점프로 다시 시도하지 않습니다. 대상 이름 해석은 점프 서버가 합니다.",
+		"계정을 빼면 -u 값(기본 root), 포트를 빼면 22 입니다. IPv6 는 [주소]:포트 로 씁니다. 점프 서버 인증은 -p / -i / 기본 키를 똑같이 씁니다.",
+		"점프 서버 접속은 처음 필요할 때 한 번만 하고 모든 호스트가 같이 씁니다(실패하면 [점프] 안내 한 줄, 그 호스트들은 접속불가).",
+		"점프 서버가 포워딩을 막았으면(AllowTcpForwarding no) 그 안내를 한 줄 찍고 그 호스트들은 접속불가입니다. 직접 되는 호스트는 그대로 실행됩니다.",
+		"-sv, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다. 작업 요약에 점프 동시 접속 수·점프 경유 성공 호스트가 나옵니다.",
+	}},
+	{"Jc", "<N>", fmt.Sprintf("점프 서버 경유 동시 접속 수 (기본 %d, -J 와 함께)", defaultJumpConcurrency), []string{
+		"점프 서버를 거치는 세션이 동시에 이 수를 넘지 않습니다(경유를 시작해서 그 호스트 작업이 끝날 때까지 셉니다).",
+		"직접 접속의 -c 와는 따로 셉니다. 1 이상이어야 합니다.",
+	}},
 }
 
 // optionLabel은 도움말에 쓰는 옵션 표기("-w <파일>", "-b")를 만든다(-h <옵션> 예시와 같이 씀).
@@ -1406,6 +1394,7 @@ func printUsage() {
 	fmt.Fprintf(&b, "대화형 접속: %s -i <호스트>   (ssh <호스트> 와 같음)\n", name)
 	fmt.Fprintf(&b, "조사(-sv): %s -sv -w <호스트파일>   (명령어 여러 개를 물어본 뒤 호스트|결과 표로 저장)\n", name)
 	fmt.Fprintf(&b, "접속 user 조회(-lu): %s -lu -w <호스트파일>   (시작·끝 시간을 물어본 뒤 서버별 로그인 user 를 호스트|접속성공시간|계정 표로 저장)\n", name)
+	fmt.Fprintf(&b, "점프 서버 경유(-J): %s -J [계정@]<점프호스트>[:포트] -w <호스트파일> \"명령어\"   (직접 접속이 안 되는 호스트만 점프 서버 경유로 재시도)\n", name)
 	fmt.Fprintf(&b, "옵션별 사용법·출력 예시:%s -h <옵션> [<옵션> ...]   (예: %s -h -b)\n\n", name, name)
 
 	label := optionLabel
@@ -1532,6 +1521,11 @@ type runSummary struct {
 	noSvrAutoHosts              []string
 	failedHosts, refusedHosts   []string
 
+	// -J 를 준 경우에만: 점프 경유 동시 접속 수와 점프 경유로 성공한 호스트
+	jumpOn          bool
+	jumpConcurrency int
+	jumpOKHosts     []string
+
 	// 목록 저장 안내에 쓰는 결과 파일 이름
 	osInstallFile, noSvrAutoFile, offFile, refusedFile, cancelFile string
 }
@@ -1540,7 +1534,18 @@ func printSummary(s runSummary) {
 	fmt.Fprintln(os.Stderr, colorize(colorCyanB, "\n================= 작업 요약 ================="))
 	fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대 (소요시간: %v)\n", s.total, s.elapsed)
 	fmt.Fprintf(os.Stderr, " 동시 접속 수 : %d\n", s.concurrency)
+	if s.jumpOn {
+		fmt.Fprintf(os.Stderr, " 점프 동시 접속 수 : %d\n", s.jumpConcurrency)
+	}
 	fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 정상 접속 가능 : %d 대", s.success)))
+
+	// 점프 경유 성공 출력 (-J 를 줬고 점프 경유로 성공한 호스트가 있을 때만)
+	if s.jumpOn && len(s.jumpOKHosts) > 0 {
+		fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 점프 경유 성공 : %d 대", len(s.jumpOKHosts))))
+		for _, h := range s.jumpOKHosts {
+			fmt.Fprintf(os.Stderr, "   - %s\n", h)
+		}
+	}
 
 	// OS 설치 중 출력 (-pm 옵션을 준 경우에만 기록되므로 바로 출력)
 	if len(s.osInstallHosts) > 0 {
@@ -1632,6 +1637,8 @@ func main() {
 	rpmMode := flag.Bool("rpm", false, "비교서버와 설치된 rpm 패키지(이름.아키텍처, 버전 무시) 비교 후 보고서 저장")
 	svMode := flag.Bool("sv", false, "조사: 명령어 여러 개를 대화형으로 입력받아 모든 서버에서 실행하고 호스트|결과 표로 저장")
 	luMode := flag.Bool("lu", false, "접속 user 조회: 시간 범위 안에 SSH 로그인한 user 를 /var/log/secure* 에서 찾아 호스트|접속성공시간|계정 표로 저장")
+	jumpSpec := flag.String("J", "", "점프 서버 [계정@]호스트[:포트]: 직접 접속이 안 되는 호스트만 점프 서버 경유로 재시도")
+	jumpConc := flag.Int("Jc", defaultJumpConcurrency, "점프 서버 경유 동시 접속 수")
 
 	// ★ "gossh -h <옵션> ..." 은 그 옵션의 설명·사용법·출력 예시를 보여준다(helpexample.go).
 	// "-h" 단독은 지금처럼 flag 패키지가 전체 도움말(printUsage)을 출력한다.
@@ -1650,10 +1657,37 @@ func main() {
 
 	args := flag.Args()
 
+	// ★ -J 점프 서버: 값을 먼저 검사한다(-J "" 처럼 빈 값도 오류). 접속은 처음 필요할 때 한 번만 한다(jump.go).
+	jumpSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "J" {
+			jumpSet = true
+		}
+	})
+	if *jumpConc < 1 {
+		fmt.Fprintf(os.Stderr, "-Jc 값이 올바르지 않습니다: %d (1 이상)\n", *jumpConc)
+		os.Exit(1)
+	}
+	var jumpUser, jumpHost, jumpPort string
+	if jumpSet {
+		var jerr error
+		jumpUser, jumpHost, jumpPort, jerr = parseJumpSpec(*jumpSpec, *user)
+		if jerr != nil {
+			fmt.Fprintf(os.Stderr, "-J 값이 올바르지 않습니다: %v (형식: [계정@]호스트[:포트])\n", jerr)
+			os.Exit(1)
+		}
+	}
+
 	// ★ [대화형 접속] -w 와 명령 없이 "-i <호스트>" 만 주면 ssh <호스트> 처럼 셸로 접속한다.
 	// -w 가 있으면 -i 는 지금처럼 키 파일 경로다(ip_change·ldap_setting 이 -w ... -i <키> 로 부름).
 	if *hostFile == "" && *keyPath != "" && len(args) == 0 {
-		os.Exit(runInteractive(*keyPath, *user, *port, *password, time.Duration(*timeoutSec)*time.Second))
+		if jumpSet {
+			activeJump = newJumpConfig(jumpUser, jumpHost, jumpPort, interactiveJumpAuth(*password, jumpUser, jumpHost),
+				time.Duration(*timeoutSec)*time.Second, *jumpConc)
+		}
+		code := runInteractive(*keyPath, *user, *port, *password, time.Duration(*timeoutSec)*time.Second)
+		activeJump.close()
+		os.Exit(code)
 	}
 
 	doTmp := *tmpMode || *tlMode
@@ -1683,6 +1717,11 @@ func main() {
 	authMethods, err := getAuthMethods(*keyPath, *password)
 	if err != nil {
 		log.Fatalf("SSH 인증 설정 오류: %v\n", err)
+	}
+
+	if jumpSet {
+		// 점프 서버 인증은 대상 서버와 같은 방법(-p / -i 키 / 기본 키)을 쓴다.
+		activeJump = newJumpConfig(jumpUser, jumpHost, jumpPort, authMethods, time.Duration(*timeoutSec)*time.Second, *jumpConc)
 	}
 
 	cleanHostFile := strings.TrimPrefix(*hostFile, "^")
@@ -1796,18 +1835,22 @@ func main() {
 
 	// ★ -sv: 조사 명령어를 대화형으로 받아 전체 호스트에서 실행하고 표로 저장한다(survey.go).
 	if *svMode {
-		os.Exit(runSurvey(hosts, cleanHostFile, surveyOpts{
+		code := runSurvey(hosts, cleanHostFile, surveyOpts{
 			user: *user, auth: authMethods, port: *port, timeout: time.Duration(*timeoutSec) * time.Second,
 			concurrency: *concurrency, forceConc: *forceConcurrency,
-		}))
+		})
+		activeJump.close()
+		os.Exit(code)
 	}
 
 	// ★ -lu: 시작·끝 시간을 물어 /var/log/secure* 의 SSH 로그인 user 를 조회하고 표로 저장한다(loginuser.go).
 	if *luMode {
-		os.Exit(runLoginUser(hosts, cleanHostFile, surveyOpts{
+		code := runLoginUser(hosts, cleanHostFile, surveyOpts{
 			user: *user, auth: authMethods, port: *port, timeout: time.Duration(*timeoutSec) * time.Second,
 			concurrency: *concurrency, forceConc: *forceConcurrency,
-		}))
+		})
+		activeJump.close()
+		os.Exit(code)
 	}
 
 	// ★ -tmp/-limit/-tl: 질문을 한 번에 모두 받은 뒤, 원격에서 실행할 스크립트를 명령어로 삼는다.
@@ -1978,18 +2021,23 @@ func main() {
 	writeHostsToFile(osInstallFilename, osInstallHosts)
 	writeHostsToFile(noSvrAutoFilename, noSvrAutoHosts)
 	writeHostsToFile(cancelFilename, canceledHosts)
+	activeJump.close()
 
 	// -script 옵션이 없을 때만 요약 출력. 표준에러로 보낸다 — 이 블록은 데이터가 아니라
 	// 상태 요약이라, "gossh -w a cmd > res" 같은 단순 리다이렉션에서 res에 섞이면 안 된다.
 	if !*scriptMode {
-		printSummary(runSummary{
+		s := runSummary{
 			total: len(hosts), concurrency: effectiveConcurrency, success: successCount,
 			elapsed: time.Since(startTime), pmMode: *pmMode,
 			osInstallHosts: osInstallHosts, noSvrAutoHosts: noSvrAutoHosts,
 			failedHosts: failedHosts, refusedHosts: refusedHosts,
 			osInstallFile: osInstallFilename, noSvrAutoFile: noSvrAutoFilename,
 			offFile: offFilename, refusedFile: refusedFilename, cancelFile: cancelFilename,
-		})
+		}
+		if activeJump != nil {
+			s.jumpOn, s.jumpConcurrency, s.jumpOKHosts = true, activeJump.limit, activeJump.okHostsInOrder(hosts)
+		}
+		printSummary(s)
 	}
 }
 

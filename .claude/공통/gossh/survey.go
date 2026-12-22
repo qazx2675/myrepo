@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/signal"
 	"regexp"
@@ -435,29 +434,15 @@ func surveyScript(cmd string) string {
 }
 
 // surveyConnect는 호스트에 SSH 로 접속한다(DNS 선행 조회 → TCP → 핸드셰이크·인증, 접속 설정은 다른 옵션과 같다).
-func surveyConnect(host string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl) (*ssh.Client, error) {
-	if err := lookupHostWithRetry(ctl.ctx, dnsSem, host); err != nil {
-		return nil, fmt.Errorf("DNS 조회 실패: %v", err)
-	}
-	target := host
-	if net.ParseIP(host) != nil || !strings.Contains(host, ":") {
-		target = net.JoinHostPort(host, o.port)
-	}
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctl.ctx, "tcp", target)
+// 접속은 공용 함수 connectTarget(jump.go)으로 한다: Ctrl+C 두 번이면 연결을 닫아 걸린 접속·명령을 끝내고,
+// -t 는 로그인(핸드셰이크+인증)까지만, -J 면 접속 단계 실패 호스트만 점프 서버 경유로 재시도(releaseSlot 은 그 직전에 부름).
+func surveyConnect(host string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl, releaseSlot func()) (*ssh.Client, error) {
+	client, _, err := connectTarget(host, o.port, newSSHClientConfig(o.user, o.auth, timeout), timeout,
+		dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSlot})
 	if err != nil {
-		return nil, connectFailErr(err)
+		return nil, hostConnectErr(err)
 	}
-	// Ctrl+C 두 번이면 이 연결을 닫아 걸린 접속·명령을 끝낸다
-	ctl.setConn(conn)
-	conn.SetDeadline(time.Now().Add(timeout)) // -t 는 로그인(핸드셰이크+인증)까지만
-	c, chans, reqs, err := ssh.NewClientConn(conn, target, newSSHClientConfig(o.user, o.auth, timeout))
-	if err != nil {
-		conn.Close()
-		return nil, connectFailErr(err)
-	}
-	conn.SetDeadline(time.Time{})
-	return ssh.NewClient(c, chans, reqs), nil
+	return client, nil
 }
 
 // surveyExec는 세션 하나에서 명령어 하나를 실행하고 표준출력을 돌려준다. 종료코드가 0이 아니어도 출력은 결과로 쓴다.
@@ -479,8 +464,8 @@ func surveyExec(client *ssh.Client, cmd string) (string, error) {
 
 // surveyRunHost는 호스트 하나에 접속해 명령어들을 차례로(명령어마다 세션 하나) 실행한다.
 // Ctrl+C 로 취소되면 그때까지 끝난 명령 결과만 남기고 canceled 로 돌려준다.
-func surveyRunHost(host string, cmds []string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl) surveyHost {
-	client, err := surveyConnect(host, o, timeout, dnsSem, ctl)
+func surveyRunHost(host string, cmds []string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl, releaseSlot func()) surveyHost {
+	client, err := surveyConnect(host, o, timeout, dnsSem, ctl, releaseSlot)
 	if err != nil {
 		if ctl.wasCanceled() {
 			return surveyHost{err: "Ctrl+C 취소", canceled: true}
@@ -553,14 +538,17 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 				var r surveyHost
 				select {
 				case sem <- struct{}{}:
+					// -J 점프 경유로 넘어가면 이 슬롯을 먼저 반납한다(한 번만)
+					var once sync.Once
+					releaseSlot := func() { once.Do(func() { <-sem }) }
 					if in.aborted() {
 						r = surveyHost{err: "전체 중단으로 실행 안 함", canceled: true}
 					} else {
 						ctl := in.add(h)
-						r = surveyRunHost(h, cmds, o, timeout, dnsSem, ctl)
+						r = surveyRunHost(h, cmds, o, timeout, dnsSem, ctl, releaseSlot)
 						in.done(h, ctl)
 					}
-					<-sem
+					releaseSlot()
 				case <-in.abort:
 					r = surveyHost{err: "전체 중단으로 실행 안 함", canceled: true}
 				}
