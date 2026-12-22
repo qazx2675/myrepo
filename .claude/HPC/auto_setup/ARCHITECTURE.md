@@ -151,7 +151,7 @@
 ### check.go 의 준비확인
 
 - **후보**: (미처리 && ping up && seen_down) || (기동 직후 1회)
-- **local**: `gossh -pm -script -w <tmpfile> "cat /proc/uptime"`; `<tmpfile>_os_install` 에 없으면 anaconda 아님
+- **local**: `gossh -pm -w <tmpfile> "cat /proc/uptime"`; `<tmpfile>_os_install` 에 없으면 anaconda 아님
 - **os6**: ssh 로 os6_mgmt 에 임시 파일 생성 → gossh 실행 → 결과 수집 (원격 명령은 `remoteBash` 로 `bash -c` 감싸기)
 - **시간 제한 (0.8.0)**: 두 경로 모두 호출 1회 전체 60초(`checkTimeout`) — 넘으면 프로세스 그룹을 종료하고 받은 출력까지만 해석, 호스트는 무응답 + 사유 `시간 초과(60초)`
 - **출력 해석 (0.8.0)**: `parseGossh(out, hosts)` 하나가 준비확인(`parseCheck`)과 LDAP(`gosshBatch`)의 응답을 나눈다. 호스트 이름은 정확히 같은 이름 → 짧은 이름 순, 하나도 못 찾으면 `gosshOut.Head`(원본 앞 5줄)로 로그·`출력 형식 불일치` 표시

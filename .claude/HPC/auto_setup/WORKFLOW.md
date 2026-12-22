@@ -138,7 +138,7 @@ jobs/<jobid>.json 생성
 ```bash
 # 후보: (미처리 && ping up && seen_down) || (기동 후 1회)
 #       || (ping 정보가 1분 넘게 없음) || (5분마다 기다리는 서버 전체 — 재부팅이 빨라 꺼짐을 못 본 경우) (0.8.7)
-# gossh -pm -script -w <list> "cat /proc/uptime; date +%s; stat -c %Y /root/anaconda-ks.cfg; :"
+# gossh -pm -w <list> "cat /proc/uptime; date +%s; stat -c %Y /root/anaconda-ks.cfg; :"
 # READY = 응답 있음 && anaconda 아님 && uptime < (지금 − submitted) && 기존 OS 아님
 # 기존 OS = 설치 기록(anaconda-ks.cfg)이 이번 부팅보다 48시간 넘게 오래됨 → READY 아님, 설치를 계속 기다림 (0.8.8)
 #           파일이 없으면 종전처럼 uptime 만으로 판정

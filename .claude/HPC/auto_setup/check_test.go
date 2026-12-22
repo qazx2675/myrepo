@@ -45,11 +45,11 @@ func TestCheckLocal(t *testing.T) {
 		if name != "gossh" {
 			t.Fatalf("명령: %s", name)
 		}
-		want := []string{"-pm", "-script", "-w"}
-		if len(args) != 5 || args[0] != want[0] || args[1] != want[1] || args[2] != want[2] || args[4] != readyCmd {
+		want := []string{"-pm", "-w"}
+		if len(args) != 4 || args[0] != want[0] || args[1] != want[1] || args[3] != readyCmd {
 			t.Fatalf("인자: %v", args)
 		}
-		listFile = args[3]
+		listFile = args[2]
 		b, err := os.ReadFile(listFile)
 		if err != nil || string(b) != "a\nb\nc\n" {
 			t.Fatalf("목록 파일: %q %v", b, err)
@@ -101,7 +101,7 @@ func TestCheckOS6(t *testing.T) {
 		if !strings.HasPrefix(r, "bash -c '") {
 			t.Fatalf("bash -c 로 감싸야 함: %s", r)
 		}
-		for _, s := range []string{`f=$(mktemp "$_t/as.XXXXXXXX")`, `trap "rm -f \"\$f\" \"\$f\"_*" EXIT`, "cat > $f", `'\''/stub/gossh'\'' -pm -script -w $f '\''` + readyCmd + `'\''`,
+		for _, s := range []string{`f=$(mktemp "$_t/as.XXXXXXXX")`, `trap "rm -f \"\$f\" \"\$f\"_*" EXIT`, "cat > $f", `'\''/stub/gossh'\'' -pm -w $f '\''` + readyCmd + `'\''`,
 			"echo ==OSI==", "cat ${f}_os_install", "rm -f $f ${f}_*"} {
 			if !strings.Contains(r, s) {
 				t.Fatalf("원격 문자열에 %q 없음: %s", s, r)
@@ -151,6 +151,37 @@ func TestParseCheckWhy(t *testing.T) {
 	}
 	if res["c"].Why != "OS 설치중" || res["d"].Why != "" {
 		t.Fatalf("c/d: %+v %+v", res["c"], res["d"])
+	}
+}
+
+// 상한에 걸려 끊겨도, 그 전에 접속이 실패한 호스트의 사유는 남아야 한다.
+// 새 gossh 는 -script 면 실패 줄을 재검증 뒤로 미루므로, 준비확인은 -script 없이 불러야 한다 (local·os6 공통).
+func TestCheckTimeoutKeepsFailReason(t *testing.T) {
+	oldM, oldG := os6_mgmt, os6_gossh
+	os6_mgmt, os6_gossh = "mgmtstub", "/stub/gossh"
+	t.Cleanup(func() { os6_mgmt, os6_gossh = oldM, oldG })
+	const fail = "SSH 접속 실패: dial tcp 10.0.0.2:22: connect: connection refused"
+	fakeExternal(t, func(stdin, name string, args ...string) (string, error) {
+		out := "a: 10.5 20.0\n"
+		if !strings.Contains(strings.Join(args, " "), "-script") {
+			out += "b: ERROR: " + fail + "\n"
+		}
+		return out, errCheckTimeout // c 가 멈춰 재검증 전에 끊김
+	})
+	for _, route := range []string{"local", "os6"} {
+		res, err := NewRealChecker().Check(route, []string{"a", "b", "c"})
+		if err != nil {
+			t.Fatal(route, err)
+		}
+		if !res["a"].Responded {
+			t.Errorf("%s a: %+v", route, res["a"])
+		}
+		if !strings.Contains(res["b"].Why, fail) {
+			t.Errorf("%s b: 접속 실패 사유가 사라짐: %+v", route, res["b"])
+		}
+		if !strings.Contains(res["c"].Why, "시간 초과") {
+			t.Errorf("%s c: %+v", route, res["c"])
+		}
 	}
 }
 
