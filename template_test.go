@@ -133,3 +133,18 @@ func TestRender(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestExtractHostAndOSNames(t *testing.T) {
+	_, slots := SplitTemplate("OO 등 OO대 OO인프라 OS재설치 (OO)")
+	for work, want := range map[string][]string{
+		"web1 재설치 완료":                         {"web1", "1", "", ""},
+		"WEB01/WEB02 Rocky Linux 8.10 재설치 완료": {"WEB01", "2", "", "Rocky Linux 8.10"},
+		"eth0 설정 후 node-3 재기동 완료":             {"node-3", "1", "", ""},
+		"db03 disk2 교체 완료":                    {"db03", "1", "", ""},
+		"a01 디스크 교체 완료":                       {"a01", "1", "", ""},
+	} {
+		if got := ExtractValues(work, slots); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %q, 기대 %q", work, got, want)
+		}
+	}
+}

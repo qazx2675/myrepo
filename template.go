@@ -136,16 +136,16 @@ func Render(parts []string, slots []Slot, values []string) string {
 }
 
 var (
-	osRe     = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])((?:rocky|rhel|centos|ubuntu|almalinux|alma|debian|sles|suse|redhat|esxi|windows(?:\s*server)?)\s*v?\d+(?:\.\d+)*)`)
+	osRe     = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])((?:rocky|rhel|centos|ubuntu|almalinux|alma|debian|sles|suse|redhat|oracle|esxi|windows(?:\s*server)?)(?:\s*linux)?\s*v?\d+(?:\.\d+)*)`)
 	ipRe     = regexp.MustCompile(`\d{1,3}(?:\.\d{1,3}){3}`)
 	tokenRe  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*`)
 	countRe  = regexp.MustCompile(`(?:^|[^0-9A-Za-z.])(\d+)\s*대`)
 	etcRe    = regexp.MustCompile(`(?:^|[^가-힣])(등|외)(?:[^가-힣]|$|[을를의])`)
 	parenRe  = regexp.MustCompile(`\(([^()]*)\)`)
-	digitRun = regexp.MustCompile(`\d{2,}`)
+	digitRun = regexp.MustCompile(`\d{2,}|^[A-Za-z]{2,}\d$|-[A-Za-z]*\d$`)
 	incNoRe  = regexp.MustCompile(`^[A-Z]+-\d+$`)
 	// 호스트가 아닌 장치명·버전 접두어
-	notHostRe = regexp.MustCompile(`(?i)^(raid|nvme|sata|sas|ddr|vlan|eth|ens|eno|enp|bond|lun|vmnic|vmk|vmhba|ssd|hdd|mlx|ext|xfs|kb|cve|ipv|x|v)\d`)
+	notHostRe = regexp.MustCompile(`(?i)^(raid|nvme|sata|sas|ddr|vlan|eth|ens|eno|enp|bond|lun|vmnic|vmk|vmhba|ssd|hdd|mlx|ext|xfs|kb|cve|ipv|x|v|ver|el|port|disk|slot|bay|cpu|gpu|dimm|psu|fan|nic|hba|bios|usb|pci|pcie|sd|md|rev|step|http|tls|ipmi|idrac|ilo|python|java|php|mysql|cuda|gen)-?\d`)
 	hostPart  = regexp.MustCompile(`^[A-Za-z]*\d{2,}$`)
 )
 
