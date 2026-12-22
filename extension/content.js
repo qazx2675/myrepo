@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.0';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.1';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -399,6 +399,32 @@
     const t = resolvePath(row, cfg.row.targetPath) || resolvePath(row, cellPathOf(cfg)) || row;
     if (t.matches('a,button,[onclick],[role=button]')) return t;
     return t.querySelector('a[href],a[onclick],button,[onclick],[role=button]') || t;
+  }
+  function looseRowCfg(cfg) {
+    return Object.assign({}, cfg, { row: Object.assign({}, cfg.row, { rowSig: [] }) });
+  }
+  // 기본 클릭 대상이 안 열릴 때 행 안에서 대신 눌러 볼 요소를 고른다.
+  function altClickTarget(row, curTarget, no) {
+    const WL = globalThis.ISVWorklog;
+    if (!row || !WL || !WL.hasNo) return null;
+    const ACT = 'a,button,[onclick]';
+    const ALL = 'a,button,[onclick],[role=button],td,[role=gridcell],div,span';
+    const cands = [...row.querySelectorAll(ALL)].filter((e) => isVisible(e) && WL.hasNo(textOf(e), no));
+    const acts = cands.filter((e) => e.matches(ACT));
+    const pool = acts.length ? acts : cands;
+    const depthOf = (e) => { let d = 0; for (let x = e; x && x !== row; x = x.parentElement) d++; return d; };
+    let best = null;
+    for (const e of pool) {
+      const m = { el: e, area: area(e), depth: depthOf(e), len: textOf(e).length };
+      if (!best || m.area < best.area || (m.area === best.area && (m.depth > best.depth || (m.depth === best.depth && m.len < best.len)))) {
+        best = m;
+      }
+    }
+    let target = best ? best.el : null;
+    if (!target || target === curTarget) {
+      target = [...row.querySelectorAll(ACT)].find((e) => e !== curTarget && isVisible(e)) || row;
+    }
+    return target && target !== curTarget ? target : null;
   }
 
   function findModal(doc, cfg) {
@@ -3262,7 +3288,6 @@
       // (클릭으로 받은 건은 내용 비교 기준(sig)이 달라 직접 받으면 늘 "바뀜"이 되므로 클릭으로 다시 연다)
       let res = await this.grabById(sec._failed || sec._src === 'direct' ? sec._id : '', sec._key, doc);
       if (!res) {
-        const WL = globalThis.ISVWorklog;
         if (sec._q) {
           const sr = await this.searchRow(sec._q, rs);
           if (!this.open || sr.error === '중지됨') return 'stop';
@@ -3270,12 +3295,8 @@
             if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: ' + sr.error;
             return 'fail';
           }
-          const qFinder = () => {
-            const rows = findRows(doc, this.cfg);
-            return rows.find((r) => (WL && WL.hasNo ? WL.hasNo(textOf(r), sec._q) : textOf(r) === sr.key)) || null;
-          };
-          try { res = await captureRow(doc, this.cfg, qFinder, this.lastKey === sr.key ? '' : this.prevSig, this.timeoutMs, rs, sr.key); }
-          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+          const qFinder = () => this.searchRows(sec._q, doc)[0] || null;
+          res = await this.captureSearched(doc, qFinder, this.lastKey === sr.key ? '' : this.prevSig, rs, sec._pg, sr.key, sr.row, sec._q, sr.took, false);
         } else {
           // 지금 그려져 있지 않으면(화면에 보이는 줄만 그리는 목록) 목록을 내려 가며 찾는다
           if (!finder() && !(await seekRow(doc, this.cfg, finder, rs))) {
@@ -3443,7 +3464,7 @@
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
       this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null; this.retryPending = false;
-      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null;
+      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null; this.searchTargetPath = null;
       this.parallel = false; this.parallelRunning = false; this.wframes = []; this.wstates = []; // 동시 수집용
       this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
@@ -3550,7 +3571,7 @@
       return this.dok(D, r, key) ? { node: r.node, sig: r.text, id, src: 'direct' } : null;
     },
     // 한 행을 받는다: 직접 받기(다음 행 몇 건은 미리 요청) → 실패하면 captureRow(클릭). 결과 모양은 captureRow 와 같고, 직접이면 src:'direct'
-    async grabRow(doc, cfg, finder, prevSig, st, page, key, row, ahead) {
+    async grabRow(doc, cfg, finder, prevSig, st, page, key, row, ahead, timeoutMs) {
       const D = this.direct;
       let id = '';
       if (D) {
@@ -3565,7 +3586,7 @@
           if (this.dok(D, r, key)) return { node: r.node, sig: r.text, id, src: 'direct' };
         }
       }
-      const res = await captureRow(doc, cfg, finder, prevSig, this.timeoutMs, st, key);
+      const res = await captureRow(doc, cfg, finder, prevSig, timeoutMs != null ? timeoutMs : this.timeoutMs, st, key);
       if (id) res.id = id;
       return res;
     },
@@ -3933,8 +3954,203 @@
       return false;
     },
     // ─── 번호 조회: 사이트 검색창에 번호를 넣어 일치하는 건을 하나씩 열어 붙인다 ───
-    async searchRow(no, st) {
+    // 번호 조회용 행 찾기: (1) 학습 행 → (2) 클래스 조건 완화 → (3) 둘 다 없을 때만 문서 전체의 같은 태그
+    searchRows(no, doc) {
+      const d = doc || document;
+      const cfg = this.cfg;
       const WL = globalThis.ISVWorklog;
+      if (!cfg || !cfg.row || !no || !(WL && WL.hasNo)) return [];
+      const match = (r) => WL.hasNo(textOf(r), no);
+      const seen = new Set();
+      const out = [];
+      const add = (list) => {
+        for (const r of list) {
+          if (!seen.has(r) && match(r)) { seen.add(r); out.push(r); }
+        }
+      };
+      add(findRows(d, cfg));
+      add(findRows(d, looseRowCfg(cfg)));
+      if (!out.length && cfg.row.rowTag) {
+        const modal = findModal(d, cfg);
+        const low = String(no).toLowerCase();
+        const cands = [...d.getElementsByTagName(cfg.row.rowTag)].filter((el) => {
+          if (isOurs(el) || (modal && modal.contains(el))) return false;
+          if (!rawText(el).toLowerCase().includes(low)) return false;
+          if (!isVisible(el) || !match(el)) return false;
+          if (isTextInput(el) || [...el.querySelectorAll('input,textarea')].some(isTextInput)) return false;
+          return true;
+        });
+        for (const el of cands) {
+          if (!cands.some((o) => o !== el && el.contains(o))) out.push(el);
+        }
+      }
+      if (out.length > 1) {
+        const inFirst = out.filter((r) => WL.hasNo([...r.children].slice(0, 2).map(textOf).join(' '), no));
+        if (inFirst.length && inFirst.length < out.length) {
+          const firstSet = new Set(inFirst);
+          return inFirst.concat(out.filter((r) => !firstSet.has(r)));
+        }
+      }
+      return out;
+    },
+    cfgForSearchRow(row) {
+      if (this.searchTargetPath && row && resolvePath(row, this.searchTargetPath)) {
+        return Object.assign({}, this.cfg, { row: Object.assign({}, this.cfg.row, { targetPath: this.searchTargetPath }) });
+      }
+      return this.cfg;
+    },
+    // 조회한 행의 상세를 연다: 조회 시간에 맞춰 대기 시간을 늘리고, 열리지 않으면 다른 클릭 대상으로 한 번 더 시도한다.
+    async captureSearched(doc, finder, prevSig, rs, pg, key, row, no, took, useGrab) {
+      const tm = Math.max(this.timeoutMs, Math.min(30000, Math.round((took || 0) * 1.5)));
+      const cfgUse = this.cfgForSearchRow(row);
+      const run = async (cfg, allowGrab) => {
+        try {
+          return allowGrab
+            ? await this.grabRow(doc, cfg, finder, prevSig, rs, pg, key, row, null, tm)
+            : await captureRow(doc, cfg, finder, prevSig, tm, rs, key);
+        } catch (e) {
+          return { error: '오류: ' + (e && e.message) };
+        }
+      };
+      let res = await run(cfgUse, useGrab);
+      if (!this.open || res.node || res.error === '중지됨') return res;
+      if (String(res.error || '').startsWith('상세 창이 열리지 않음')) {
+        const live = finder() || (row && row.isConnected ? row : null);
+        const curTarget = live ? clickTargetOf(live, cfgUse) : null;
+        const alt = live ? altClickTarget(live, curTarget, no) : null;
+        const tp = alt ? relPath(live, alt) : null;
+        if (tp) {
+          const retryCfg = Object.assign({}, this.cfg, { row: Object.assign({}, this.cfg.row, { targetPath: tp }) });
+          if (clickTargetOf(live, retryCfg) !== curTarget) {
+            const r2 = await run(retryCfg, false);
+            if (res.id && !r2.id) r2.id = res.id;
+            res = r2;
+            if (res.node) this.searchTargetPath = tp;
+          }
+        }
+      }
+      return res;
+    },
+    // 조회·복원 공통 대기: 클릭 전에 네트워크 카운터와 목록 DOM 감시기를 걸고, 끝날 때 모두 해제한다.
+    async waitSearch(kick, st, decide) {
+      const cfg = this.cfg;
+      const loose = looseRowCfg(cfg);
+      const cSel = cfg.row.containerSel;
+      const cSelLoose = cfg.row.containerSelLoose;
+      const rowTag = cfg.row.rowTag;
+      const sig = cfg.row.rowSig || [];
+      const getContainer = () => {
+        const r = findRows(document, loose);
+        if (r.length) return r[0].parentElement;
+        let c = q(document, cSel);
+        if (c && isOurs(c)) c = null;
+        if (!c && cSelLoose) c = qa(document, cSelLoose).find((e) => !isOurs(e)) || null;
+        return c;
+      };
+      const getRows = () => findRows(document, loose);
+      let listEl = getContainer();
+      const before = getRows().map(textOf).join('\n');
+      const runId = (this.netRun = (this.netRun || 0) + 1);
+      const net = { started: 0, pending: 0 };
+      const t0 = Date.now();
+      let idleSince = t0;
+      let last = before;
+      let stableSince = t0;
+      let listTouched = false;
+      const onNet = (e) => {
+        try {
+          const d = JSON.parse(e.detail);
+          if (!d || d.run !== runId) return;
+          const prevPending = net.pending;
+          net.started = Number(d.started) || 0;
+          net.pending = Number(d.pending) || 0;
+          if (net.pending > 0) idleSince = 0;
+          else if (prevPending > 0 || !idleSince) idleSince = Date.now();
+        } catch (er) { /* 무시 */ }
+      };
+      const isInContainer = (el, modal) => {
+        if (!el || el.nodeType !== 1 || isOurs(el) || (modal && modal.contains(el))) return false;
+        if (listEl && listEl.isConnected && listEl.contains(el)) return true;
+        const cur = getContainer();
+        if (cur) {
+          listEl = cur;
+          if (cur.contains(el)) return true;
+        }
+        try { if (cSel && el.closest(cSel)) return true; } catch (e) { /* 무시 */ }
+        try { if (cSelLoose && el.closest(cSelLoose)) return true; } catch (e) { /* 무시 */ }
+        return false;
+      };
+      const isRowLike = (e) => e.tagName === rowTag && (rowTag !== 'DIV' || e.getAttribute('role') === 'row' || (sig.length > 0 && stableClasses(e).some((c) => sig.includes(c))));
+      const hasContainerOrRow = (n, modal) => {
+        if (!n || n.nodeType !== 1 || isOurs(n) || (modal && modal.contains(n))) return false;
+        if (listEl && (n === listEl || n.contains(listEl))) return true;
+        try { if (cSel && (n.matches(cSel) || n.querySelector(cSel))) return true; } catch (e) { /* 무시 */ }
+        try { if (cSelLoose && (n.matches(cSelLoose) || n.querySelector(cSelLoose))) return true; } catch (e) { /* 무시 */ }
+        if (rowTag) {
+          if (isRowLike(n)) return true;
+          for (const e of n.getElementsByTagName(rowTag)) if (isRowLike(e)) return true;
+        }
+        return false;
+      };
+      const mo = new MutationObserver((muts) => {
+        const modal = findModal(document, cfg);
+        let hit = false;
+        for (const m of muts) {
+          const el = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
+          if (!el || isOurs(el)) continue;
+          if (isInContainer(el, modal)) { hit = true; break; }
+          if (m.type === 'childList') {
+            for (const n of m.addedNodes) if (hasContainerOrRow(n, modal)) { hit = true; break; }
+            if (hit) break;
+            for (const n of m.removedNodes) if (hasContainerOrRow(n, modal)) { hit = true; break; }
+            if (hit) break;
+          }
+        }
+        if (hit) {
+          listTouched = true;
+          stableSince = Date.now();
+        }
+      });
+      document.addEventListener('isv-net', onNet);
+      document.dispatchEvent(new CustomEvent('isv-net-start', { detail: runId }));
+      mo.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
+      try {
+        kick();
+        let sec = -1;
+        while (true) {
+          await sleep(150);
+          if (!this.open || (st && st.stopped)) return { error: '중지됨' };
+          const now = Date.now();
+          const elapsed = now - t0;
+          const s2 = Math.floor(elapsed / 1000);
+          if (s2 !== sec) {
+            sec = s2;
+            if (st && st.note) st.note('조회 응답 대기 ' + s2 + '초');
+          }
+          const rows = getRows();
+          const cur = rows.map(textOf).join('\n');
+          if (cur !== last) {
+            last = cur;
+            stableSince = now;
+            if (cur !== before) listTouched = true;
+          }
+          const stableMs = now - stableSince;
+          const idleMs = net.pending === 0 && idleSince ? now - idleSince : 0;
+          const limit = net.pending > 0 ? 90000 : 30000;
+          const atLimit = elapsed >= limit;
+          const isWaitRow = rows.length === 1 && rows[0].children.length <= 1 && cur.length < 40 && LOADING_TEXT.test(cur);
+          const hasRows = rows.length > 0 && !isWaitRow;
+          const out = decide({ elapsed, net, idleMs, listTouched, stableMs, hasRows, last, atLimit });
+          if (out !== undefined) return out;
+          if (atLimit) return { error: listTouched || !last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
+        }
+      } finally {
+        document.dispatchEvent(new CustomEvent('isv-net-stop'));
+        document.removeEventListener('isv-net', onNet);
+        try { mo.disconnect(); } catch (e) { /* 무시 */ }
+      }
+    },
+    async searchRow(no, st) {
       const left = findModal(document, this.cfg);
       if (left) await closeModal(document, this.cfg, left, st);
       if (!this.open || st.stopped) return { error: '중지됨' };
@@ -3942,45 +4158,31 @@
       if (!rsv) return { error: '입력 칸 또는 [조회] 버튼을 찾지 못함' };
       const { input, btn } = rsv;
       if (this.sOrig === undefined) this.sOrig = input.value;
-      const listText = () => findRows(document, this.cfg).map(textOf).join('\n');
-      const before = listText();
-      setInputVal(input, no);
-      if (btn) fire(btn);
-      else pressEnter(input);
       this.sDirty = true;
-      const t0 = Date.now();
-      const limit = Math.max(this.timeoutMs || 6000, 10000);
-      let last = before, stableSince = t0, changed = false;
-      while (Date.now() - t0 < limit) {
-        await sleep(150);
-        if (!this.open || st.stopped) return { error: '중지됨' };
-        const rows = findRows(document, this.cfg);
-        const texts = rows.map(textOf);
-        const cur = texts.join('\n');
-        if (cur !== last) {
-          last = cur;
-          stableSince = Date.now();
-          if (cur !== before) changed = true;
-          continue;
+      return this.waitSearch(() => {
+        setInputVal(input, no);
+        if (btn) fire(btn);
+        else pressEnter(input);
+      }, st, (w) => {
+        const matches = this.searchRows(no);
+        const pick = () => ({ row: matches[0], key: textOf(matches[0]), took: w.elapsed });
+        if (w.atLimit) {
+          if (matches.length) return pick();
+          return { error: w.listTouched || !w.last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
         }
-        const elapsed = Date.now() - t0;
-        const stableMs = Date.now() - stableSince;
-        const matches = [];
-        for (let i = 0; i < rows.length; i++) {
-          if (WL && WL.hasNo && WL.hasNo(texts[i], no)) matches.push({ row: rows[i], key: texts[i] });
+        if (matches.length) {
+          if (w.listTouched && w.stableMs >= 500 && ((w.net.pending === 0 && w.idleMs >= 300) || w.stableMs >= 2000)) return pick();
+          if (!w.listTouched && w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1000) return pick();
+          return undefined;
         }
-        if (matches.length && elapsed >= 300 && stableMs >= 500) {
-          const inFirst = matches.filter((m) => {
-            const cells = [...m.row.children].slice(0, 2).map(textOf).join(' ');
-            return WL.hasNo(cells, no);
-          });
-          return inFirst.length === 1 ? inFirst[0] : matches[0];
-        }
-        if (changed && !matches.length && stableMs >= 3000 && !spinVisible(document.body)) {
+        if (w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1500 && w.stableMs >= 1500 && !spinVisible(document.body)) {
           return { error: '조회 결과에 없음' };
         }
-      }
-      return { error: changed || !last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
+        if (w.net.started === 0 && w.listTouched && w.hasRows && w.stableMs >= 3000 && !spinVisible(document.body)) {
+          return { error: '조회 결과에 없음' };
+        }
+        return undefined;
+      });
     },
     async restoreSearch() {
       if (!this.sDirty || !this.open) return;
@@ -3989,21 +4191,17 @@
       const rsv = resolveSearch(document, this.cfg);
       if (!rsv) return;
       const { input, btn } = rsv;
-      const listText = () => findRows(document, this.cfg).map(textOf).join('\n');
-      const before = listText();
-      setInputVal(input, this.sOrig === undefined ? '' : this.sOrig);
-      if (btn) fire(btn);
-      else pressEnter(input);
-      const t0 = Date.now();
-      let last = before, stableSince = t0, changed = false;
-      while (Date.now() - t0 < Math.max(this.timeoutMs || 6000, 10000)) {
-        await sleep(150);
-        if (!this.open) return;
-        const cur = listText();
-        if (cur !== last) { last = cur; stableSince = Date.now(); if (cur !== before) changed = true; continue; }
-        if (changed && cur.trim() && Date.now() - stableSince >= 500) break;
-      }
-      this.sDirty = false;
+      await this.waitSearch(() => {
+        setInputVal(input, this.sOrig === undefined ? '' : this.sOrig);
+        if (btn) fire(btn);
+        else pressEnter(input);
+      }, null, (w) => {
+        if (w.atLimit) return true;
+        if (w.listTouched && w.hasRows && w.stableMs >= 500 && ((w.net.pending === 0 && w.idleMs >= 300) || w.stableMs >= 2000)) return true;
+        if (w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1500) return true;
+        return undefined;
+      });
+      if (this.open) this.sDirty = false;
     },
     async searchMissing() {
       if (this.searching || !this.open) return;
@@ -4082,15 +4280,10 @@
           const firstNo = incNo(key);
           const rowNo = firstNo && firstNo.toLowerCase() === no.toLowerCase() ? firstNo : no;
           const title = key.slice(0, 120);
-          const finder = () => {
-            const rows = findRows(document, this.cfg);
-            return rows.find((r) => (WL && WL.hasNo ? WL.hasNo(textOf(r), no) : textOf(r) === key)) || null;
-          };
+          const finder = () => this.searchRows(no)[0] || null;
           const prevSig = this.lastKey === key ? '' : this.prevSig;
           rs.note = (t) => this.setProg(lab + ' — ' + t);
-          let res;
-          try { res = await this.grabRow(document, this.cfg, finder, prevSig, rs, pg, key, sr.row, null); }
-          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+          const res = await this.captureSearched(document, finder, prevSig, rs, pg, key, sr.row, no, sr.took, true);
           rs.note = null;
           if (!this.open) return;
           if (res.error === '중지됨') break;
