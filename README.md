@@ -5,7 +5,7 @@
 | 파일 | 용도 |
 |---|---|
 | `worklog-autofill.exe` | 엑셀을 만드는 프로그램 v0.1.1. 설치 없이 실행합니다. 엑셀이 필요합니다. |
-| `extension/` | 크롬 확장 "인시던트 이어보기" v1.5.0 |
+| `extension/` | 크롬 확장 "인시던트 이어보기" v1.4.0 |
 | `incident-scroll-viewer-extension.zip` | 위 `extension/` 폴더를 압축한 파일(반입용). 풀어서 나온 `extension` 폴더를 크롬에서 고릅니다. |
 | `사용법.md` | 처음 설정과 사용 순서 |
 
