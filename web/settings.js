@@ -74,18 +74,23 @@ const Settings = (() => {
 
   // 순서대로 하나씩 보낸다. fn 은 서버가 확인해 준 마지막 설정의 복사본을 바꾼다.
   // 거절되면 화면의 값은 그대로 두고(입력한 글이 남는다) 오류를 그 카드에 보인다. 성공하면 true.
-  function mutate(fn, field) {
+  // word 는 모든 상세 내용에 쓰는 가중치를 바꿀 때 그 단어다. 추천할 때 이 단어의 값을 맞춘다.
+  function mutate(fn, field, word) {
     const p = queue.then(async () => {
       if (conflict || !cur) return false;
-      const next = plain(cur);
+      let next = plain(cur), r = null, d = null;
       fn(next);
-      let r = null, others = 0;
       if (shared(next) !== shared(cur)) {
         status('다른 상세 내용의 변화 확인 중…', 'busy');
-        r = await call('settings/impact', {settings: next, text: $('text').value, numbers: openNumbers()});
+        const ask = {settings: next, text: $('text').value, numbers: openNumbers(), word: word || '', marks: {}, all: {}};
+        r = await call('settings/impact', ask);
         if (r.ok) {
-          if (r.data.pickCount && !await askImpact(r.data)) { clearErr(field); status('취소했습니다. 바뀐 것이 없습니다'); return false; }
-          others = r.data.pickCount + r.data.scoreOnly;
+          d = r.data;
+          if (d.fresh) {
+            d = await askImpact(ask, d);
+            if (!d) { clearErr(field); status('취소했습니다. 가중치와 추천 결과가 그대로입니다'); return false; }
+          }
+          next = {...ask.settings, local: d.local}; // 확인 창에서 본 그대로 저장한다
         }
       }
       if (!r || r.ok) {
@@ -96,7 +101,8 @@ const Settings = (() => {
         accept(r.data);
         clearErr(field);
         $('saveErr').textContent = '';
-        status('저장됨 ' + clock() + (others ? ` · 다른 글 ${others}건의 점수도 바뀜` : ''));
+        const more = d ? [d.applied && `새 항목 적용 ${d.applied}건`, d.kept && `예외로 유지 ${d.kept}건`, d.scoreOnly && `점수만 바뀜 ${d.scoreOnly}건`].filter(Boolean) : [];
+        status('저장됨 ' + clock() + (more.length ? ' · 다른 글: ' + more.join(', ') : ''));
         render();
         scheduleTest();
         return true;
@@ -115,33 +121,187 @@ const Settings = (() => {
   // 지금 표에서 자동으로 고른 행의 번호. 직접 고른 행은 설정이 바뀌어도 그대로라 뺀다.
   const openNumbers = () => typeof rows === 'undefined' ? [] : [...new Set(rows.filter(r => !r.manual && r.found && !r.edited.ref).map(r => r.no))];
 
-  // 선택이 바뀌는 글을 보여 주고 저장할지 묻는다. 닫거나 Esc 를 누르면 false.
-  function askImpact(d) {
-    const FROM = {row: '지금 표', learned: '확인한 작업', past: '과거 기록'};
-    const pick = (name, unsure) => (name || '맞는 항목 없음') + (unsure ? ' (추정)' : '');
-    $('imMsg').textContent = `이대로 저장하면 다른 글 ${d.pickCount}건의 선택이 달라집니다.` + (d.scoreOnly ? ` 선택은 같고 점수만 바뀌는 글은 ${d.scoreOnly}건입니다.` : '');
-    $('imList').replaceChildren(...d.picks.map(p => {
-      const e = h('div', 'im');
-      e.append(h('div', 'note', FROM[p.from] + (p.name ? ' ' + p.name : '') + ' · ' + p.text), h('span', '', pick(p.before, p.beforeUnsure) + ' → '), h('b', '', pick(p.after, p.afterUnsure)));
+  // ---------- 저장 전 확인 ----------
+
+  const button = (text, cls, onclick) => { const b = h('button', cls, text); b.type = 'button'; b.onclick = onclick; return b; };
+  // '디스크'를, '메모리'를, '재부팅'을
+  const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1) - 0xAC00; return `'${w}'` + (c >= 0 && c < 11172 && c % 28 ? a : b); };
+  const eul = w => josa(w, '을', '를');
+  const times = v => '×' + v + (/[036]$/.test(String(v)) ? '으로' : '로'); // ×3으로, ×2.1로
+
+  // 글에서 바뀐 단어에 표시를 한다.
+  function marked(text, list) {
+    const e = h('span'), low = lower(text);
+    for (let i = 0; i < text.length;) {
+      let at = -1, len = 0;
+      for (const w of list) {
+        const k = low.indexOf(lower(w), i);
+        if (k >= 0 && (at < 0 || k < at || k === at && w.length > len)) { at = k; len = w.length; }
+      }
+      if (at < 0 || low.length !== text.length) { e.append(text.slice(i)); break; }
+      e.append(text.slice(i, at), h('mark', '', text.slice(at, at + len)));
+      i = at + len;
+    }
+    return e;
+  }
+
+  function verdict(c) {
+    const e = h('span');
+    e.append(h('span', c.lockKept === c.locks ? 'ok' : 'no', `고정 ${c.lockKept}/${c.locks}건 유지`));
+    if (c.apps) e.append(', ', h('span', c.appMoved === c.apps ? 'ok' : 'no', `적용 ${c.appMoved}/${c.apps}건 변경`));
+    e.append(`, 체크하지 않은 글 중 ${c.except}건은 예외로 유지`);
+    return e;
+  }
+
+  // 항목이 바뀌는 글마다 어떻게 할지 묻는다. 체크할 때마다 서버가 실제로 다시 채점한다.
+  // 저장을 누르면 마지막 답을, 닫거나 Esc 를 누르면 null 을 준다. ask.settings 에는 조정한 가중치가 남는다.
+  function askImpact(ask, first) {
+    const FROM = {row: '', learned: '확인한 작업', past: '과거 기록'};
+    const dlg = $('dImpact'), start = ask.settings.weights;
+    let d = first, seq = 0;
+    const adjust = set => {
+      const ws = structuredClone(ask.settings.weights);
+      for (const s of set) {
+        const w = ws.find(x => lower(x.word) === lower(s.word));
+        if (w) w.value = s.value; else ws.push({...s});
+      }
+      return ws;
+    };
+    const again = async () => {
+      const mine = ++seq;
+      $('imOk').disabled = true;
+      $('imBusy').textContent = '다시 계산하는 중…';
+      const r = await call('settings/impact', ask);
+      if (mine !== seq) return; // 그 사이 다른 것을 체크했다
+      $('imBusy').textContent = r.ok ? '' : r.data.error;
+      if (!r.ok) return;
+      d = r.data;
+      draw();
+      $('imOk').disabled = false;
+    };
+    const setWeights = ws => { ask.settings = {...ask.settings, weights: ws}; again(); };
+
+    const name = (n, pts, unsure) => n ? `${n} ${pts}점${unsure ? ' (추정)' : ''}` : '맞는 항목 없음';
+    const stepText = s => s.word ? `'${s.word}' ×${s.was} → ${times(s.now)} ${s.from}점 → ${s.to}점 (${s.to > s.from ? '+' : ''}${s.to - s.from})`
+      : `규칙·제외 단어로 ${s.from}점 → ${s.to}점 (${s.to > s.from ? '+' : ''}${s.to - s.from})`;
+    function card(p) {
+      const e = h('div', 'im ' + p.mark), chg = h('div', 'chg'), why = h('div', 'imwhy'), ck = h('div', 'imck');
+      const id = [FROM[p.from], p.name].filter(Boolean).join(' ');
+      const t = h('div');
+      t.append(h('b', '', id), p.frozen ? h('span', 'tagx', '지금 예외') : '', ' ', marked(p.text, d.changes.map(c => c.word)));
+      if (p.changed) chg.append(h('s', '', name(p.before, p.beforePoints, p.beforeUnsure)), ' → ', h('b', '', name(p.after, p.afterPoints, p.afterUnsure)));
+      else chg.append(name(p.after, p.afterPoints, p.afterUnsure) + ' 그대로 ', h('span', p.mark === 'app' ? 'no' : 'ok', p.mark === 'app' ? '이 값으로는 바뀌지 않습니다' : '바뀌지 않습니다'));
+      for (const it of p.items) {
+        const row = h('div', 'imbar'), bar = h('span', 't'), a = h('i'), b = h('u');
+        a.style.width = Math.min(it.from, it.to) + '%';
+        b.style.width = Math.max(0, it.to - it.from) + '%';
+        bar.append(a, b);
+        row.append(h('span', '', it.name), bar, h('span', '', it.from === it.to ? it.to + '점' : `${it.from} → ${it.to}점`));
+        why.append(row);
+      }
+      for (const it of p.items) for (const s of it.steps) why.append(h('span', s.to > s.from ? 'up' : 'up down', `${it.name}: ${stepText(s)}`));
+      if (p.changed && !p.items.some(it => it.steps.length)) why.append(h('span', 'note', '점수가 1점도 달라지지 않는 작은 차이로 순서가 바뀌었습니다.'));
+      for (const [kind, text] of [['app', '새 항목 적용'], ['lock', '바뀌면 안 됨']]) {
+        const l = h('label'), c = h('input');
+        c.type = 'checkbox';
+        c.id = 'im-' + kind + '-' + p.key;
+        c.checked = p.mark === kind;
+        c.onchange = () => {
+          if (c.checked) ask.marks[p.key] = kind;
+          else if (kind === 'app' && ask.all[p.from === 'row' ? 'row' : 'past']) ask.marks[p.key] = 'off';
+          else delete ask.marks[p.key];
+          const other = document.getElementById('im-' + (kind === 'app' ? 'lock' : 'app') + '-' + p.key);
+          if (c.checked) other.checked = false;
+          again();
+        };
+        l.append(c, text);
+        ck.append(l);
+      }
+      e.append(t, chg, why, ck);
       return e;
-    }));
-    $('imNote').textContent = (d.pickCount > d.picks.length ? `앞의 ${d.picks.length}건만 보입니다. ` : '') + (d.skipped ? `영향을 받는 과거 기록 중 오래된 ${d.skipped}건은 확인하지 못했습니다. ` : '')
-      + "가중치는 '테스트 중인 상세 내용에만'으로 추가하면 다른 글이 바뀌지 않습니다.";
-    const dlg = $('dImpact');
+    }
+    function section(key, title, list, count) {
+      const box = h('div', 'imsec'), head = h('div', 'imhead');
+      head.append(h('h3', '', `${title} ${count}건`));
+      if (count > 1) {
+        head.append(button(ask.all[key] ? '모두 적용 취소' : '모두 새 항목 적용', '', () => {
+          ask.all[key] = !ask.all[key];
+          for (const p of list) if (ask.marks[p.key] === 'off') delete ask.marks[p.key];
+          again();
+        }));
+      }
+      box.append(head, ...list.map(card));
+      if (!list.length) box.append(h('p', 'note', '항목이 바뀌는 글이 없습니다.'));
+      const hidden = count - list.filter(p => p.changed).length;
+      if (hidden > 0) box.append(h('p', 'note', `나머지 ${hidden}건은 보이지 않습니다. ${ask.all[key] ? '새 항목을 적용합니다.' : '예외로 두어 지금 항목을 유지합니다.'}`));
+      return box;
+    }
+    function help() {
+      const c = d.count, box = h('div', 'imhelp'), opts = h('div', 'imopts'), changed = JSON.stringify(ask.settings.weights) !== JSON.stringify(start);
+      const undo = () => button('처음 넣은 값으로 되돌리기', '', () => setWeights(start));
+      if (!c.locks) { if (changed) { box.append(undo()); return box; } return null; }
+      const bad = c.locks - c.lockKept;
+      if (!bad) {
+        box.append(h('h3', '', '바뀌면 안 되는 글을 모두 지켰습니다'), verdict(c));
+        if (changed) box.append(undo());
+        return box;
+      }
+      box.append(h('h3', '', d.byValue || d.byWord ? '이렇게 조정하면 고정한 글이 바뀌지 않습니다' : '맞는 값을 찾지 못했습니다'), h('p', '', `지금 값으로는 고정한 ${c.locks}건 중 ${bad}건이 바뀝니다.`));
+      const opt = (title, note, a, label) => {
+        const o = h('div', 'imopt');
+        o.append(h('b', '', title), note ? h('span', 'note', note) : '');
+        if (a) o.append(verdict(a.count), button(label, 'main', () => setWeights(adjust(a.set))));
+        opts.append(o);
+      };
+      box.append(opts);
+      const w = ask.word, now = (ask.settings.weights.find(x => lower(x.word) === lower(w)) || {value: 1}).value;
+      if (d.byValue) {
+        const a = d.byValue, v = a.set[0].value;
+        opt(`${eul(w)} ×${now} 대신 ${times(v)}`, a.hi > a.lo ? `×${a.lo}부터 ×${a.hi}까지 가능합니다.` : `×${v}만 가능합니다.`, a, `${times(v)} 맞추기`);
+      } else if (w) opt(`'${w}' 값만으로는 맞출 수 없습니다`, d.late ? '시간 안에 모든 값을 확인하지 못했습니다.' : c.apps ? '적용할 글을 바꾸는 값이면 고정한 글도 함께 바뀝니다.' : '어떤 값으로도 고정한 글이 바뀝니다.');
+      if (d.byWord) opt(`${w ? `${josa(w, '은', '는')} ×${now} 그대로 두고 ` : ''}${d.byWord.set.map(s => `${eul(s.word)} ${times(s.value)}`).join(', ')} 함께 올리기`, '고정한 글의 원래 항목을 받쳐 주는 단어입니다.', d.byWord, '함께 올리기');
+      if (!d.byValue && !d.byWord) box.append(h('p', '', '이대로 저장하면 고정한 글도 그 글만 예외로 두어 지금 항목을 유지합니다.'));
+      if (changed) box.append(undo());
+      return box;
+    }
+    function draw() {
+      const keep = document.activeElement && document.activeElement.id, list = $('imList'), y = list.scrollTop;
+      const at = p => p.from === 'row' ? 'row' : 'past', past = d.pickCount - d.rowCount;
+      $('imTitle').textContent = d.changes.map(c => `'${c.word}' ×${c.was} → ×${c.now}`).join(', ') || '다른 상세 내용의 항목이 바뀝니다';
+      $('imMsg').textContent = `작성할 상세 내용 ${d.rowCount}건, 저장된 기록 ${past}건의 항목이 달라집니다.`
+        + (d.scoreOnly ? ` 항목은 같고 점수만 바뀌는 글은 ${d.scoreOnly}건입니다${d.unsureOnly ? `(그중 ${d.unsureOnly}건은 추정 표시가 달라짐)` : ''}.` : '')
+        + (d.skipped ? ` 영향을 받는 과거 기록 중 오래된 ${d.skipped}건은 확인하지 못했고 새 가중치를 따릅니다.` : '');
+      const tip = help();
+      $('imHelp').replaceChildren(...(tip ? [tip] : []));
+      list.replaceChildren(section('row', '작성할 상세 내용', d.picks.filter(p => at(p) === 'row'), d.rowCount),
+        section('past', '저장된 기록', d.picks.filter(p => at(p) === 'past'), past));
+      const bad = d.count.locks - d.count.lockKept;
+      $('imNote').replaceChildren(h('b', '', `${d.applied}건 적용`), `, ${d.kept}건 예외로 유지`, bad ? h('span', 'no', ` · 고정한 글 ${bad}건이 아직 바뀌는 값입니다`) : '');
+      list.scrollTop = y;
+      if (keep && keep.startsWith('im-') && document.getElementById(keep)) document.getElementById(keep).focus({preventScroll: true});
+    }
     opener = document.activeElement;
     return new Promise(done => {
       let yes = false;
+      $('imBusy').textContent = '';
+      $('imOk').disabled = false;
       $('imOk').onclick = () => { yes = true; dlg.close(); };
-      dlg.addEventListener('close', () => done(yes), {once: true});
+      dlg.addEventListener('close', () => { seq++; done(yes ? d : null); }, {once: true});
+      $('imList').scrollTop = 0;
+      draw();
       dlg.showModal();
     });
   }
 
-  // 지문이 key 인 글의 가중치를 바꾼다. 비면 그 글의 기록을 없앤다. 다른 글의 값은 건드리지 않는다.
+  // 지문이 key 인 글의 가중치를 바꾼다. 가중치도 예외도 없으면 그 글의 기록을 없앤다. 다른 글의 값은 건드리지 않는다.
   function setLocal(n, key, change) {
-    const old = n.local.find(l => l.key === key), weights = change(old ? old.weights : []);
+    const old = n.local.find(l => l.key === key) || {weights: []}, weights = change(old.weights);
     n.local = n.local.filter(l => l.key !== key);
-    if (weights.length) n.local.push({key, weights, at: new Date().toLocaleDateString('sv-SE')});
+    if (weights.length || old.base) n.local.push({...old, key, weights, at: new Date().toLocaleDateString('sv-SE')});
+  }
+  // 예외를 풀어 전체 설정을 따르게 한다. 그 글에만 정한 가중치는 남긴다.
+  function unfreeze(n, hit) {
+    n.local = n.local.filter(l => !hit(l) || l.weights.length).map(l => { if (!hit(l)) return l; const {base, ...rest} = l; return rest; });
   }
 
   // 지금까지 보낸 저장이 모두 끝나기를 기다린다.
@@ -248,16 +408,23 @@ const Settings = (() => {
 
   const weightText = v => v.word + ' ×' + v.value;
   function renderLocal() {
-    const mine = cur.local.find(l => l.key === textKey), rest = cur.local.filter(l => l !== mine);
+    const mine = cur.local.find(l => l.key === textKey), rest = cur.local.filter(l => l !== mine), kept = rest.filter(l => l.base).length;
     chips('lweights', mine ? mine.weights : [], weightText, v => { const key = mine.key; mutate(n => setLocal(n, key, ws => ws.filter(w => w.word !== v.word)), 'weights'); });
+    if (mine && mine.base) {
+      if (!mine.weights.length) $('lweights').replaceChildren();
+      $('lweights').append(h('span', 'tagx', '예외로 유지 중 · 모든 상세 내용의 설정을 따르지 않음'), button('예외 풀기', '', () => { const key = mine.key; mutate(n => unfreeze(n, l => l.key === key), 'weights'); }));
+    }
     $('others').hidden = !rest.length;
-    $('others').querySelector('summary').textContent = `다른 상세 내용에만 쓰는 가중치 ${rest.length}건`;
-    $('otherList').replaceChildren(...rest.map(l => {
-      const row = h('div', 'line'), x = h('button', '', '삭제');
-      x.type = 'button';
-      x.onclick = () => mutate(n => setLocal(n, l.key, () => []), 'weights');
-      row.append(h('span', '', l.weights.map(weightText).join(', ') + (l.at ? ' · ' + l.at + ' 저장' : '')), x);
+    $('others').querySelector('summary').textContent = [rest.length - kept && `다른 상세 내용에만 쓰는 가중치 ${rest.length - kept}건`, kept && `예외로 유지하는 글 ${kept}건`].filter(Boolean).join(' · ');
+    $('otherList').replaceChildren(...rest.slice(-100).reverse().map(l => {
+      const row = h('div', 'line');
+      row.append(h('span', '', [l.base && '예외로 유지', l.weights.map(weightText).join(', '), l.at && l.at + ' 저장'].filter(Boolean).join(' · ')),
+        button('삭제', '', () => mutate(n => { n.local = n.local.filter(x => x.key !== l.key); }, 'weights')));
       return row;
+    }));
+    if (rest.length > 100) $('otherList').append(h('p', 'note', '최근 100건만 보입니다.'));
+    if (kept) $('otherList').append(button(`예외 ${kept}건 모두 풀기`, '', () => {
+      if (confirm(`예외로 유지하는 글 ${kept}건이 모든 상세 내용의 설정을 따르게 됩니다. 풀까요?`)) mutate(n => unfreeze(n, l => l.base && l.key !== (mine && mine.key)), 'weights');
     }));
   }
 
@@ -265,7 +432,7 @@ const Settings = (() => {
     renderRules();
     chips('newWords', words, v => v, v => { words = words.filter(w => w !== v); render(); });
     renderLocal();
-    chips('weights', cur.weights, v => v.word + ' ×' + v.value, v => mutate(n => { n.weights = n.weights.filter(w => w.word !== v.word); }, 'weights'));
+    chips('weights', cur.weights, v => v.word + ' ×' + v.value, v => mutate(n => { n.weights = n.weights.filter(w => w.word !== v.word); }, 'weights', v.word));
     chips('ignore', cur.ignore, v => v, v => mutate(n => { n.ignore = n.ignore.filter(w => w !== v); }, 'ignore'));
     chips('infra', cur.infra, v => v, v => mutate(n => { n.infra = n.infra.filter(w => w !== v); }, 'infra'));
     chips('phrase', cur.phrases, v => v, v => mutate(n => { n.phrases = n.phrases.filter(w => w !== v); }, 'phrases'));
@@ -365,14 +532,15 @@ const Settings = (() => {
     const addWeight = async () => {
       const v = $('wWord').value.trim(), value = Math.max(0.1, Math.min(10, Number($('wVal').value) || 1)), text = $('text').value;
       if (!v) return;
-      let change = n => { n.weights = withWeight(n.weights, v, value); };
+      let word = v, change = n => { n.weights = withWeight(n.weights, v, value); };
       if ($('wScope').value === 'one') {
         if (!text.trim()) { showErr('weights', '3번 칸에 테스트할 상세 내용을 먼저 넣으세요.'); return; }
         const r = await call('settings/test', {settings: plain(cur), text}); // 화면의 지문은 늦게 바뀔 수 있어 지금 글로 다시 묻는다
         if (!r.ok) { showErr('weights', r.data.error); return; }
+        word = '';
         change = n => setLocal(n, r.data.key, ws => withWeight(ws, v, value));
       }
-      const ok = await mutate(change, 'weights');
+      const ok = await mutate(change, 'weights', word);
       $('wScope').value = 'one'; // 전체 적용은 한 번만. 다음 조정이 실수로 다른 글까지 바꾸지 않게 한다
       if (ok) { $('wWord').value = ''; $('wWord').focus(); }
     };

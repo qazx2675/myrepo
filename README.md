@@ -35,7 +35,7 @@ Go 1.26 이상이 필요합니다. 처음 한 번은 `go-ole` 모듈을 받아�
 
 1. `worklog-autofill.exe` 와 같은 폴더의 `worklog-data.json`, `worklog-history.json`, `worklog-draft.json`, `worklog-settings-backup.json` 을 지웁니다. 레지스트리나 다른 폴더에 남는 설정은 없습니다. 화면용 브라우저 임시 폴더 `%TEMP%\worklog_autofill_profile` 도 지워도 됩니다.
 2. 만든 엑셀이 필요 없으면 `업무량_날짜_시각.xlsx` 를 지웁니다.
-3. 이전 버전으로 돌아가는 방법은 [사용법.md](사용법.md) 를 보세요. (v0.3.0, v0.2.0, v0.1.1)
+3. 이전 버전으로 돌아가는 방법은 [사용법.md](사용법.md) 를 보세요. (v0.4.0, v0.3.0, v0.2.0, v0.1.1)
 
 ## 확인하지 못한 것
 

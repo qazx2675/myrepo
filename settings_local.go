@@ -4,24 +4,30 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	maxLocal      = 500
-	maxImpactPast = 1000 // 다시 채점하는 과거 줄의 한도. 넘으면 최근 것부터 보고, 못 본 수를 알린다
-	maxImpactShow = 50
+	maxLocal  = 500
+	maxFrozen = 3000 // 예외로 유지하는 글
 )
 
-// LocalWeights 는 상세 내용 하나에만 쓰는 가중치다. 인시던트 본문은 저장하지 않으므로 글 대신 지문(Key)만 둔다.
+// LocalWeights 는 상세 내용 하나에만 쓰는 설정이다. 인시던트 본문은 저장하지 않으므로 글 대신 지문(Key)만 둔다.
 type LocalWeights struct {
 	Key     string   `json:"key"`
 	Weights []Weight `json:"weights"`
 	At      string   `json:"at"` // 정한 날짜. 화면의 목록에만 쓴다
+	// Base 가 있으면 이 글은 예외다. 전체 설정을 따르지 않고, 예외로 둘 때의 설정(Base)으로 점수를 매긴다.
+	Base *Frozen `json:"base,omitempty"`
+}
+
+// Frozen 은 예외로 둔 글이 쓰는 전체 설정이다. 그 글에 실제로 영향이 있는 것만 담는다.
+type Frozen struct {
+	Weights []Weight `json:"weights"`
+	Rules   []Rule   `json:"rules"`
+	Ignore  []string `json:"ignore"`
 }
 
 // detailKey 는 상세 내용의 지문이다. 띄어쓰기와 줄바꿈만 다른 글은 같고, 글자가 하나라도 다르면 다르다. 빈 글은 "" 다.
@@ -37,6 +43,7 @@ func detailKey(detail string) string {
 func cleanLocal(in []LocalWeights) ([]LocalWeights, error) {
 	out := []LocalWeights{}
 	seen := map[string]bool{}
+	frozen := 0
 	for _, l := range in {
 		if b, err := hex.DecodeString(l.Key); err != nil || len(b) != sha256.Size || l.Key != strings.ToLower(l.Key) || seen[l.Key] {
 			return nil, fmt.Errorf("한 상세 내용에만 쓰는 가중치의 값이 맞지 않습니다. 화면을 다시 불러오세요")
@@ -45,172 +52,108 @@ func cleanLocal(in []LocalWeights) ([]LocalWeights, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(ws) == 0 {
+		if l.Base != nil {
+			var f Frozen
+			if f.Weights, err = cleanWeights(l.Base.Weights); err != nil {
+				return nil, err
+			}
+			if f.Rules, err = cleanRules(l.Base.Rules); err != nil {
+				return nil, err
+			}
+			if f.Ignore, err = cleanList("무시할 문자열", l.Base.Ignore, maxIgnore, maxIgnoreRunes); err != nil {
+				return nil, err
+			}
+			l.Base = &f
+			frozen++
+		} else if len(ws) == 0 {
 			continue
 		}
 		if _, err := time.Parse(time.DateOnly, l.At); err != nil {
 			l.At = ""
 		}
 		seen[l.Key] = true
-		out = append(out, LocalWeights{l.Key, ws, l.At})
+		out = append(out, LocalWeights{l.Key, ws, l.At, l.Base})
 	}
-	if len(out) > maxLocal {
+	if frozen > maxFrozen {
+		return nil, fmt.Errorf("예외로 유지하는 글은 %d건까지 저장할 수 있습니다 (현재 %d건). '모두 새 항목 적용'을 쓰거나 예외 목록을 지우세요", maxFrozen, frozen)
+	}
+	if len(out)-frozen > maxLocal {
 		return nil, fmt.Errorf("한 상세 내용에만 쓰는 가중치는 %d건까지 저장할 수 있습니다. 쓰지 않는 것을 지우세요", maxLocal)
 	}
 	return out, nil
 }
 
-// weightsFor 는 이 상세 내용에 쓸 가중치다. 이 글에만 정한 값이 뒤에 와서 전체 가중치를 이긴다.
-func (m *Matcher) weightsFor(detail string) []userWord {
+// view 는 글 하나를 채점할 때 쓰는 설정이다.
+type view struct {
+	weights []userWord
+	ignore  []string
+	rules   []boundRule
+}
+
+// localView 는 글 하나에만 쓰는 값이다. base 가 nil 이면 전체 설정을 따른다.
+type localView struct {
+	words []userWord
+	base  *view
+}
+
+// viewOf 는 이 상세 내용에 쓸 설정이다. 이 글에만 정한 가중치가 뒤에 와서 전체 가중치를 이긴다.
+func (m *Matcher) viewOf(detail string) view {
+	v := view{m.weights, m.ignore, m.rules}
 	if len(m.local) == 0 {
-		return m.weights
+		return v
 	}
-	return append(slices.Clone(m.weights), m.local[detailKey(detail)]...)
+	l := m.local[detailKey(detail)]
+	if l.base != nil {
+		v = *l.base
+	}
+	if len(l.words) > 0 {
+		v.weights = append(slices.Clone(v.weights), l.words...)
+	}
+	return v
 }
 
-// ---------- 저장하기 전에 다른 상세 내용의 변화 보기 ----------
+// unfrozen 은 예외를 모두 풀어, 모든 글이 전체 설정을 따르는 제안기다.
+func (m *Matcher) unfrozen() *Matcher {
+	n := *m
+	n.local = make(map[string]localView, len(m.local))
+	for k, l := range m.local {
+		n.local[k] = localView{words: l.words}
+	}
+	return &n
+}
 
-// sameView 는 두 설정이 이 글을 똑같이 보는지다. true 면 점수도 같으므로 다시 채점하지 않는다.
-func sameView(a, b *Matcher, detail string) bool {
-	da := prepDetail(detail, a.ignore)
-	if da != prepDetail(detail, b.ignore) || !reflect.DeepEqual(ruleHits(a.rules, da), ruleHits(b.rules, da)) {
-		return false
-	}
-	at := func(mul []float32, i int) float32 {
-		if mul == nil {
-			return 1
+// freeze 는 cfg 의 전체 설정에서 이 글에 영향이 있는 것만 고른다. 이것으로 채점하면 cfg 로 채점한 것과 같다.
+func freeze(cfg Settings, detail string) *Frozen {
+	f := &Frozen{[]Weight{}, []Rule{}, []string{}}
+	text := prepDetail(detail, nil)
+	for _, w := range foldedByLength(cfg.Ignore) {
+		if strings.Contains(foldText(text), w) {
+			f.Ignore = append(f.Ignore, w)
+			text = removeWords(text, []string{w})
 		}
-		return mul[i]
 	}
-	sa, sb := evidence(da, a.weightsFor(detail)), evidence(da, b.weightsFor(detail))
-	for i := range sa { // 같은 글이라 줄과 조각은 같고 가중치만 다를 수 있다
-		for j := range sa[i].items {
-			if at(sa[i].mul, j) != at(sb[i].mul, j) {
-				return false
+	for i, on := range matchedRules(cfg.Rules, cfg.Ignore, detail) {
+		if on {
+			f.Rules = append(f.Rules, cfg.Rules[i])
+		}
+	}
+	segs := evidence(text, nil)
+	for _, w := range cfg.Weights {
+		if inSegments(segs, w.Word) {
+			f.Weights = append(f.Weights, w)
+		}
+	}
+	return f
+}
+
+// inSegments 는 가중치 낱말이 글의 근거 줄에 있는지다.
+func inSegments(segs []segment, word string) bool {
+	for _, u := range userWords([]Weight{{word, 1}}) {
+		for _, s := range segs {
+			if findItems(s.items, u.items, 0) >= 0 {
+				return true
 			}
 		}
 	}
-	return true
-}
-
-type impactText struct{ from, name, text string }
-
-// impactPick 은 선택이 바뀌는 글 하나다. Before, After 는 항목 이름이고 제안이 없으면 빈 글이다.
-type impactPick struct {
-	From         string `json:"from"` // row(지금 표), learned(확인한 작업), past(과거 기록)
-	Name         string `json:"name"`
-	Text         string `json:"text"`
-	Before       string `json:"before"`
-	After        string `json:"after"`
-	BeforeUnsure bool   `json:"beforeUnsure"`
-	AfterUnsure  bool   `json:"afterUnsure"`
-}
-
-type impactReply struct {
-	Total     int          `json:"total"`     // 살펴본 글
-	Skipped   int          `json:"skipped"`   // 영향을 받지만 한도 때문에 채점하지 못한 과거 줄
-	PickCount int          `json:"pickCount"` // 선택 항목이나 추정 표시가 바뀌는 글
-	ScoreOnly int          `json:"scoreOnly"` // 점수만 바뀌는 글
-	Picks     []impactPick `json:"picks"`
-}
-
-// impactOf 는 설정을 a 에서 b 로 바꿀 때 texts 의 결과가 어떻게 달라지는지 센다. ok 가 false 면 계산하지 못했다.
-func impactOf(a, b *Matcher, texts []impactText) (out impactReply, ok bool) {
-	out = impactReply{Total: len(texts), Picks: []impactPick{}}
-	hit := make([]bool, len(texts))
-	const chunk = 200
-	if !eachParallel((len(texts)+chunk-1)/chunk, func(c int) {
-		for i := c * chunk; i < min((c+1)*chunk, len(texts)); i++ {
-			hit[i] = !sameView(a, b, texts[i].text)
-		}
-	}) {
-		return out, false
-	}
-	var todo []impactText
-	past := 0
-	for i, t := range texts {
-		if !hit[i] {
-			continue
-		}
-		if t.from == "past" {
-			if past++; past > maxImpactPast {
-				out.Skipped++
-				continue
-			}
-		}
-		todo = append(todo, t)
-	}
-	before, after := make([]Analysis, len(todo)), make([]Analysis, len(todo))
-	if !eachParallel(len(todo), func(i int) { before[i], after[i] = a.Analyze(todo[i].text), b.Analyze(todo[i].text) }) {
-		return out, false
-	}
-	name := func(row int) string {
-		if row < 0 {
-			return ""
-		}
-		return a.refs[row].Gubun + " · " + a.refs[row].Detail
-	}
-	for i, t := range todo {
-		x, y := before[i].Suggestion, after[i].Suggestion
-		if x.Row == y.Row && x.Unsure == y.Unsure {
-			if !reflect.DeepEqual(before[i].Candidates, after[i].Candidates) {
-				out.ScoreOnly++
-			}
-			continue
-		}
-		if out.PickCount++; len(out.Picks) < maxImpactShow {
-			text := []rune(oneLine(t.text))
-			out.Picks = append(out.Picks, impactPick{t.from, t.name, string(text[:min(len(text), 80)]), name(x.Row), name(y.Row), x.Unsure, y.Unsure})
-		}
-	}
-	return out, true
-}
-
-// handleSettingsImpact 는 저장하지 않은 설정이 다른 상세 내용의 결과를 바꾸는지 본다. 아무것도 저장하지 않는다.
-// 지금 표의 행, 사용자가 확인한 작업, 과거 기록(최근 것부터)의 순서로 본다. 시험 중인 글(text)은 바꾸려는 글이라 뺀다.
-func (s *Server) handleSettingsImpact(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Settings Settings `json:"settings"`
-		Text     string   `json:"text"`
-		Numbers  []string `json:"numbers"`
-	}
-	if !readBody(w, r, &req) {
-		return
-	}
-	cfg, err := NormalizeSettings(req.Settings)
-	if err != nil {
-		failSettings(w, err)
-		return
-	}
-	ix, ok := s.index(r.Context())
-	if !ok {
-		return // 화면이 요청을 거두었다
-	}
-	var texts []impactText
-	seen := map[string]bool{"": true, detailKey(req.Text): true}
-	add := func(from, name, text string) {
-		if k := detailKey(text); !seen[k] {
-			seen[k] = true
-			texts = append(texts, impactText{from, name, text})
-		}
-	}
-	for _, no := range req.Numbers[:min(len(req.Numbers), maxRows)] {
-		if it, ok := s.pool.Get(no); ok {
-			add("row", no, it.Detail)
-		}
-	}
-	for _, l := range slices.Backward(s.st.Snapshot().Learned) {
-		add("learned", "", l.Work)
-	}
-	for _, t := range slices.Backward(ix.past.texts) {
-		add("past", "", t)
-	}
-	out := impactReply{Picks: []impactPick{}}
-	if len(ix.m.refs) > 0 {
-		if out, ok = impactOf(ix.m, ix.m.With(cfg), texts); !ok {
-			fail(w, http.StatusInternalServerError, internalError)
-			return
-		}
-	}
-	reply(w, http.StatusOK, out)
+	return false
 }

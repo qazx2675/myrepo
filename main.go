@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func main() {
 	noWindow := flag.Bool("no-window", false, "창을 열지 않고 주소만 출력 (점검용)")

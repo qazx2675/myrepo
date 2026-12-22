@@ -169,9 +169,12 @@ LDAP 설정 변경 부탁드립니다.
   <p class="note">적용하기 전에 지금 설정을 자동으로 백업해 되돌릴 수 있게 합니다.</p>
   <p class="err" id="st-impErr" role="alert"></p>
   <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doImp">적용</button></div></dialog>
-<dialog id="st-dImpact" class="wide"><h2>다른 상세 내용의 선택이 바뀝니다</h2><p id="st-imMsg"></p><div id="st-imList" class="imlist"></div>
-  <p class="note" id="st-imNote"></p>
-  <div class="row end"><button type="button" data-close class="main" autofocus>취소 (바꾸지 않음)</button><button type="button" id="st-imOk">그래도 저장</button></div></dialog>
+<dialog id="st-dImpact" class="wide" aria-labelledby="st-imTitle"><h2 id="st-imTitle"></h2><p id="st-imMsg"></p>
+  <p class="note">'새 항목 적용'은 이 글을 새 항목으로 바꿉니다. '바뀌면 안 됨'은 지금 항목을 지키는 가중치를 추천합니다. 둘 다 체크하지 않으면 이 글 하나만 예외로 두어 지금 항목을 유지합니다. 이미 만든 엑셀은 바뀌지 않습니다.</p>
+  <div id="st-imHelp"></div>
+  <div id="st-imList" class="imlist"></div>
+  <p class="note" id="st-imBusy" role="status"></p>
+  <div class="row end"><span id="st-imNote" class="imsum"></span><button type="button" data-close autofocus>취소 (바꾸지 않음)</button><button type="button" id="st-imOk" class="main">저장</button></div></dialog>
 <dialog id="st-dUndo"><h2>가져오기 전으로 되돌리기</h2><p>가져오기 전의 설정으로 되돌립니다. 그 뒤에 바꾼 설정은 사라집니다.</p>
   <p class="err" id="st-undoErr" role="alert"></p>
   <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doUndo">되돌리기</button></div></dialog>
