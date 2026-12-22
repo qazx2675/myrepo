@@ -14,6 +14,8 @@ import (
 type Data struct {
 	RefPath  string    `json:"refPath"`
 	HistPath string    `json:"histPath"`
+	RefTime  string    `json:"refTime"` // 마지막으로 읽은 시각
+	HistTime string    `json:"histTime"`
 	Refs     []RefRow  `json:"refs"`
 	Hist     []HistRow `json:"hist"`
 	Learned  []Learned `json:"learned"`
