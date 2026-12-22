@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.3';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.0';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -400,32 +400,6 @@
     if (t.matches('a,button,[onclick],[role=button]')) return t;
     return t.querySelector('a[href],a[onclick],button,[onclick],[role=button]') || t;
   }
-  function looseRowCfg(cfg) {
-    return Object.assign({}, cfg, { row: Object.assign({}, cfg.row, { rowSig: [] }) });
-  }
-  // 기본 클릭 대상이 안 열릴 때 행 안에서 대신 눌러 볼 요소를 고른다.
-  function altClickTarget(row, curTarget, no) {
-    const WL = globalThis.ISVWorklog;
-    if (!row || !WL || !WL.hasNo) return null;
-    const ACT = 'a,button,[onclick]';
-    const ALL = 'a,button,[onclick],[role=button],td,[role=gridcell],div,span';
-    const cands = [...row.querySelectorAll(ALL)].filter((e) => isVisible(e) && WL.hasNo(textOf(e), no));
-    const acts = cands.filter((e) => e.matches(ACT));
-    const pool = acts.length ? acts : cands;
-    const depthOf = (e) => { let d = 0; for (let x = e; x && x !== row; x = x.parentElement) d++; return d; };
-    let best = null;
-    for (const e of pool) {
-      const m = { el: e, area: area(e), depth: depthOf(e), len: textOf(e).length };
-      if (!best || m.area < best.area || (m.area === best.area && (m.depth > best.depth || (m.depth === best.depth && m.len < best.len)))) {
-        best = m;
-      }
-    }
-    let target = best ? best.el : null;
-    if (!target || target === curTarget) {
-      target = [...row.querySelectorAll(ACT)].find((e) => e !== curTarget && isVisible(e)) || row;
-    }
-    return target && target !== curTarget ? target : null;
-  }
 
   function findModal(doc, cfg) {
     // 뷰어 안 복사본(같은 id·class)은 제외
@@ -621,15 +595,14 @@
     }
     try { return fr.contentDocument && (fr.contentDocument.body || fr.contentDocument.documentElement); } catch (e) { return null; }
   }
-  // ignoreLabel: 코멘트처럼 항목마다 앞 이름이 달라지는 칸은 이름이 달라도 경로로 찾은 칸을 그대로 쓴다.
-  function resolveInRoot(root, spec, strictLabel, ignoreLabel) {
+  function resolveInRoot(root, spec, strictLabel) {
     if (!root || !spec) return null;
     if (spec.id) {
       const byId = root.id === spec.id ? root : root.querySelector('#' + CSS.escape(spec.id));
       if (byId && !(strictLabel && spec.label && findFieldLabel(byId) !== spec.label)) return byId;
     }
     const el = spec.rel ? resolvePath(root, spec.rel) : null;
-    if (el && (ignoreLabel || !spec.label || findFieldLabel(el) === spec.label)) return el;
+    if (el && (!spec.label || findFieldLabel(el) === spec.label)) return el;
     if (spec.label) {
       for (const lb of root.querySelectorAll('th,dt,label')) {
         if (cleanCell(textOf(lb)) !== spec.label) continue;
@@ -667,52 +640,7 @@
       work: extractField(node, f.work, { multiline: true, strictLabel: true }),
     };
   }
-  // 학습한 코멘트 칸이 "같은 모양이 반복되는 목록"의 한 항목이면 그 목록 전체를 범위로 본다(학습을 다시 하지 않아도 적용).
-  // ① 같은 부모 아래 같은 태그이고 상태용이 아닌 클래스를 함께 가진 형제가 있고, 속 구조(자식 태그 나열)가 같은 것이 절반을 넘을 때 묶는다
-  //   (LI·P 는 클래스가 없어도 됨. TD/TH 와 TH 가 있는 TR = 정보 표의 줄은 묶지 않음).
-  //   코멘트 이름(CMT_RE)이 붙은 칸은 그 이름이 붙은 형제끼리만 묶는다(옆의 본문 영역이 섞이지 않게).
-  // ② 항목 안쪽 칸이면 위로 최대 4단계까지 올라가 찾는다. 형제들 안에도 같은 모양의 칸이 있어야 한다.
-  // ③ 묶을 형제가 없으면 가장 가까운 "코멘트" 이름의 바깥 영역 전체, 그것도 없으면 지정한 칸 하나.
-  function cmtRange(el, root) {
-    if (!el) return [];
-    const keys = (x) => [...x.classList].filter((c) => !STATE_CLASS.test(c));
-    const kin = (a, b) => {
-      if (a.tagName !== b.tagName) return false;
-      const ka = keys(a), kb = keys(b);
-      if (!ka.length && !kb.length) return a.tagName === 'LI' || a.tagName === 'P';
-      return ka.some((c) => kb.includes(c));
-    };
-    const ok = (x) => !/^(TD|TH|BODY|HTML)$/.test(x.tagName) && !(x.tagName === 'TR' && x.querySelector(':scope > th'));
-    const sig = (x) => [...x.children].map((c) => c.tagName).join();
-    const like = (x) => [...x.querySelectorAll(el.tagName)].some((c) => !keys(el).length || kin(el, c));
-    let x = el;
-    for (let up = 0; x && x !== root && up <= 4; up++, x = x.parentElement) {
-      if (!ok(x) || !x.parentElement) continue;
-      const named = isCmtNamed(x);
-      const g = [...x.parentElement.children].filter((c) => ok(c) && kin(x, c) && (!named || isCmtNamed(c)));
-      if (g.length < 2) continue;
-      if (g.filter((c) => sig(c) === sig(x) && (up === 0 || like(c))).length * 2 > g.length) return g;
-    }
-    for (x = el; x && x !== root; x = x.parentElement) if (isCmtNamed(x)) return [x];
-    return [el];
-  }
   const CMT_RE = /cmt|comment|reply|댓글|코멘트/i;
-  function isCmtNamed(el) {
-    return CMT_RE.test(typeof el.className === 'string' ? el.className : '') || CMT_RE.test(typeof el.id === 'string' ? el.id : '');
-  }
-  // 지정한 코멘트 범위는 작은 스크롤 상자로 남기지 않고 펼쳐, 뷰어에서 모든 코멘트가 보이게 한다.
-  function expandCmt(root, cfg, frameIdx) {
-    const spec = cfg && cfg.fields && cfg.fields.cmt;
-    if (!root || !spec || spec.frameIdx !== frameIdx) return;
-    const open = (x) => {
-      if (!/(auto|scroll)/.test(cssOf(x).overflowY)) return; // 붙일 때 목록이 숨겨져 있으면 크기가 0 이라 스타일로만 본다
-      for (const [k, v] of [['max-height', 'none'], ['height', 'auto'], ['overflow-y', 'visible'], ['overflow-x', 'visible']]) x.style.setProperty(k, v, 'important');
-    };
-    for (const el of cmtRange(resolveInRoot(root, spec, false, true), root)) {
-      [...el.querySelectorAll('*')].reverse().forEach(open);
-      for (let x = el; x && x !== root; x = x.parentElement) open(x);
-    }
-  }
   const BLOCK_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
   function joinLines(arr) {
@@ -794,18 +722,23 @@
     const root = body && body.shadowRoot && body.shadowRoot.querySelector('[data-isv-root]');
     if (!root) return { detail: '', comment: '', hasBody: false };
     const cmtSpec = (cfg && cfg.fields && cfg.fields.cmt) || null;
+    const isCmtByRe = (el) => {
+      const cls = typeof el.className === 'string' ? el.className : '';
+      const id = typeof el.id === 'string' ? el.id : '';
+      return CMT_RE.test(cls) || CMT_RE.test(id);
+    };
     let matchedSpec = false;
-    const cmtSet = new Set(); // 학습한 코멘트 범위(반복 목록이면 목록 전체)
+    let specMainEl = null;
     const specFrameEls = new Map();
     if (cmtSpec) {
       if (cmtSpec.frameIdx >= 0) {
         const fr = root.querySelectorAll('iframe')[cmtSpec.frameIdx];
-        const froot = fr ? frameRootOf(fr) : null; // srcdoc 은 부를 때마다 새로 파싱하므로 이 froot 를 그대로 걷는다
-        const hit = froot ? resolveInRoot(froot, cmtSpec, false, true) : null;
-        if (hit) { matchedSpec = true; cmtRange(hit, froot).forEach((n) => cmtSet.add(n)); specFrameEls.set(cmtSpec.frameIdx, { froot, hit }); }
+        const froot = fr ? frameRootOf(fr) : null;
+        const hit = froot ? resolveInRoot(froot, cmtSpec) : null;
+        if (hit) { matchedSpec = true; specFrameEls.set(cmtSpec.frameIdx, { froot, hit }); }
       } else {
-        const hit = resolveInRoot(root, cmtSpec, false, true);
-        if (hit) { matchedSpec = true; cmtRange(hit, root).forEach((n) => cmtSet.add(n)); }
+        const hit = resolveInRoot(root, cmtSpec);
+        if (hit) { matchedSpec = true; specMainEl = hit; }
       }
     }
     const det = [], cmt = [];
@@ -813,7 +746,8 @@
     iframes.forEach((fr, i) => { fr._isvFidx = i; });
     try {
       collectLines(root, det, cmt, {
-        isCmt: (n) => (matchedSpec ? cmtSet.has(n) : isCmtNamed(n)),
+        targetCmtEl: specMainEl,
+        isCmt: (n, targetCmtEl) => (matchedSpec ? n === targetCmtEl : isCmtByRe(n)),
         frameInfo: (n) => {
           const fidx = n._isvFidx;
           return fidx !== undefined ? specFrameEls.get(fidx) : null;
@@ -822,45 +756,27 @@
     } finally {
       iframes.forEach((fr) => { delete fr._isvFidx; });
     }
-    const comment = joinLines(cmt);
-    // 지정한 자리가 이 건에서 비어 있으면(모양이 다른 건) 이름으로 코멘트를 다시 찾는다
-    if (matchedSpec && !comment) {
-      const alt = readDetailTexts(sec, null);
-      if (alt.comment) return Object.assign(alt, { cmtRange: true });
-    }
-    return { detail: joinLines(det), comment, hasBody: true, cmtRange: matchedSpec || !!(cmtSpec && comment) };
+    return { detail: joinLines(det), comment: joinLines(cmt), hasBody: true };
   }
-  // 작업내용 정하는 순서: ① 학습한 작업내용 칸의 완료 작업 줄 → ② 상세 → ③ 코멘트(학습한 코멘트 범위가 있으면 자동, 없으면 체크했을 때만)
-  //   → ④ 그래도 없으면 완료 표현이 없는 글을 그대로(학습한 작업내용 칸 → 학습한 코멘트 범위) 쓰고 asIs 로 표시. 모두 없으면 확인 필요.
-  // 출처는 상세/코멘트/없음 셋 중 하나. auto: 학습한 코멘트 범위를 자동으로 본 경우(체크 칸 불필요).
   function resolveWork(sec, cfg) {
     const WL = globalThis.ISVWorklog;
-    const base = { work: '', src: '없음', needCheck: false, cmtEmpty: false, hasBody: true, asIs: false, cut: false, auto: false };
     const learned = WL && WL.pickLearned ? cleanCell(WL.pickLearned(sec._workLearned)) : '';
-    if (learned) return Object.assign(base, { work: learned, src: '상세' });
+    if (learned) {
+      return { work: learned, src: '상세', needCheck: false, cmtEmpty: false, hasBody: true };
+    }
     const texts = readDetailTexts(sec, cfg);
-    base.hasBody = texts.hasBody;
-    const auto = !!(texts.hasBody && texts.cmtRange); // 학습한 코멘트 범위가 이 건에서 실제로 찾아짐
-    base.auto = auto;
-    base.needCheck = !auto;
     const detWork = WL && WL.findWork ? cleanCell(WL.findWork(texts.detail)) : '';
-    if (detWork) return Object.assign(base, { work: detWork, src: '상세', needCheck: false });
-    const useCmt = texts.hasBody && (auto || sec._wChk);
-    if (useCmt) {
-      // 학습한 범위는 처음 3건이 아니라 해당 줄을 모두 본다
-      const info = auto && WL && WL.findWorkInfo ? WL.findWorkInfo(texts.comment) : { text: WL && WL.findWork ? WL.findWork(texts.comment) : '', cut: false };
-      const cmtWork = cleanCell(info.text);
-      if (cmtWork) return Object.assign(base, { work: cmtWork, src: '코멘트', cut: info.cut });
+    if (detWork) {
+      return { work: detWork, src: '상세', needCheck: false, cmtEmpty: false, hasBody: texts.hasBody };
     }
-    // 완료 표현이 없는 글: 범위 안의 쓸 만한 줄을 그대로(내용을 만들지 않음). 뜻은 사용자가 보고 확인한다.
-    const rw = WL && WL.rangeWork ? WL.rangeWork(sec._workLearned) : { text: '' };
-    if (cleanCell(rw.text)) return Object.assign(base, { work: cleanCell(rw.text), src: '상세', asIs: true, cut: rw.cut });
-    if (auto) {
-      const rc = WL && WL.rangeWork ? WL.rangeWork(texts.comment, { stripAuthor: true }) : { text: '' };
-      if (cleanCell(rc.text)) return Object.assign(base, { work: cleanCell(rc.text), src: '코멘트', asIs: true, cut: rc.cut });
+    if (sec._wChk && texts.hasBody) {
+      const cmtWork = WL && WL.findWork ? cleanCell(WL.findWork(texts.comment)) : '';
+      if (cmtWork) {
+        return { work: cmtWork, src: '코멘트', needCheck: true, cmtEmpty: false, hasBody: true };
+      }
+      return { work: '', src: '없음', needCheck: true, cmtEmpty: true, hasBody: true };
     }
-    base.cmtEmpty = !!useCmt;
-    return base;
+    return { work: '', src: '없음', needCheck: true, cmtEmpty: false, hasBody: texts.hasBody };
   }
 
   // ───────────────────────── 복사(클론) ─────────────────────────
@@ -953,8 +869,6 @@
           try {
             const cd = c.contentDocument;
             restoreScroll(cd);
-            const vr = c.closest('[data-isv-root]');
-            if (vr) expandCmt(cd.body, viewer.cfg, [...vr.querySelectorAll('iframe')].indexOf(c));
             // 복사된 프레임 안을 클릭한 뒤에도 j/k/Esc 가 동작하도록
             cd.addEventListener('keydown', (ev) => viewer.onKey(ev));
             if (viewer.lastQ) viewer.searchFrameLater(c);
@@ -1793,46 +1707,6 @@
     el.dispatchEvent(new w.Event('change', { bubbles: true }));
     el.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true }));
   }
-  // 지금 화면의 조회 조건(기간·상태 등)을 숨은 화면에 그대로 옮긴다. 번호 칸(skip)과 목록 안의 칸은 뺀다.
-  function copyConditions(from, to, cfg, skip) {
-    const SKIP = /^(hidden|password|file|button|submit|reset|image)$/i;
-    const collect = (doc) => {
-      const rows = findRows(doc, cfg), m = new Map(), seen = {};
-      for (const e of doc.querySelectorAll('input,select,textarea')) {
-        if (isOurs(e) || SKIP.test(e.type || '') || rows.some((r) => r.contains(e))) continue;
-        let k = e.id ? '#' + e.id : '';
-        if (!k) {
-          if (!e.name) continue;
-          k = e.name + '|' + e.type + '|' + (/^(radio|checkbox)$/.test(e.type) ? e.value : '');
-          seen[k] = (seen[k] || 0) + 1;
-          k += '|' + seen[k];
-        }
-        if (!m.has(k)) m.set(k, e);
-      }
-      return m;
-    };
-    const dst = collect(to), w = to.defaultView;
-    for (const [k, e] of collect(from)) {
-      const x = dst.get(k);
-      if (!x || x === skip || x.tagName !== e.tagName || x.type !== e.type) continue;
-      try {
-        if (/^(radio|checkbox)$/.test(e.type)) {
-          if (x.checked === e.checked) continue;
-          x.checked = e.checked;
-        } else if (e.type === 'select-multiple') {
-          const on = new Set([...e.selectedOptions].map((o) => o.value));
-          if ([...x.options].every((o) => o.selected === on.has(o.value))) continue;
-          for (const o of x.options) o.selected = on.has(o.value);
-        } else {
-          if (x.value === e.value) continue;
-          if (e.tagName === 'SELECT' && ![...x.options].some((o) => o.value === e.value)) x.add(new w.Option(textOf(e.selectedOptions[0]), e.value));
-          const proto = e.tagName === 'SELECT' ? w.HTMLSelectElement : e.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement : w.HTMLInputElement;
-          Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(x, e.value);
-        }
-        x.dispatchEvent(new w.Event('change', { bubbles: true }));
-      } catch (er) { /* 이 칸은 건너뜀 */ }
-    }
-  }
   function pressEnter(el) {
     const w = el.ownerDocument.defaultView;
     const ko = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
@@ -1851,7 +1725,7 @@
       user: '3/10 단계: 상세 창에서 [사용자이름] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
       dept: '4/10 단계: 상세 창에서 [부서] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
       work: '5/10 단계: 상세 창에서 [작업내용] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
-      cmt: '6/10 단계: 상세 창에서 [코멘트 영역]을 클릭하세요. 코멘트가 여러 개면 한 개만 눌러도 같은 모양 전체를 범위로 봅니다. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      cmt: '6/10 단계: 상세 창에서 [코멘트 영역]을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
       close: '7/10 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
       next: '8/10 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
       sin: '9/10 단계: 검색 영역의 [인시던트 번호 입력 칸]을 클릭하세요(실제로 입력·조회하지 않습니다). 사용하지 않으면 [건너뛰기].',
@@ -2171,13 +2045,7 @@
       this.tmp.fields[kind] = info;
       const idx = FIELD_STEPS.indexOf(kind);
       const name = FIELD_NAMES[kind] || kind;
-      let sample = info.sample ? ' ("' + info.sample + '")' : '';
-      if (kind === 'cmt') {
-        // 코멘트가 같은 모양으로 반복되면 한 건만 눌러도 목록 전체가 범위가 된다(건수를 알려 줌)
-        const md = this.tmp.modalEl;
-        const n = cmtRange(el, el.ownerDocument === md.ownerDocument ? md : (el.ownerDocument.body || el.ownerDocument.documentElement)).length;
-        if (n > 1) sample += ' · 같은 모양 ' + n + '건을 모두 코멘트 범위로 봅니다';
-      }
+      const sample = info.sample ? ' ("' + info.sample + '")' : '';
       this.hideHl();
       this.lastTarget = null; this.cands = null;
       if (idx >= 0 && idx < FIELD_STEPS.length - 1) {
@@ -2555,7 +2423,7 @@
 
   const viewer = {
     open: false, errors: [], state: null,
-    async tryStart(filterText) {
+    async tryStart() {
       if (this.open) return;
       const cfg = await findCfg();
       if (!cfg) {
@@ -2570,7 +2438,7 @@
         return;
       }
       broadcast({ cmd: 'view-started' });
-      this.start(cfg, filterText ? { filterText } : undefined);
+      this.start(cfg);
     },
     async trySearch(text) {
       if (this.open) {
@@ -3065,13 +2933,11 @@
       const txt = bar.querySelector('.isv-wtxt');
       const lbl = bar.querySelector('.isv-wlbl');
       const chk = bar.querySelector('.isv-wchk');
-      bar.classList.toggle('isv-warn', !res.work || res.asIs);
+      bar.classList.toggle('isv-warn', !res.work);
       if (res.work) {
-        txt.textContent = '작업내용: ' + res.work + ' (출처: ' + res.src + ')' +
-          (res.asIs ? ' ※ 완료 표현이 없어 ' + (res.src === '코멘트' ? '학습한 코멘트 범위' : '학습한 작업내용 칸') + '의 글을 그대로 썼습니다. 내용을 확인하세요.' : (res.auto && res.src === '코멘트' ? ' · 학습한 코멘트 범위 전체에서 찾음' : '')) +
-          (res.cut ? ' (너무 길어 앞부분만 담았습니다)' : '');
+        txt.textContent = '작업내용: ' + res.work + ' (출처: ' + res.src + ')';
       } else if (res.cmtEmpty) {
-        txt.textContent = '작업내용: 확인 필요 (' + (res.auto ? '학습한 코멘트 범위에도 쓸 내용 없음' : '코멘트에도 없음') + ') (출처: 없음)';
+        txt.textContent = '작업내용: 확인 필요 (코멘트에도 없음) (출처: 없음)';
       } else {
         txt.textContent = '작업내용: 확인 필요 (출처: 없음)';
       }
@@ -3335,10 +3201,7 @@
       sec._dept = flds.dept;
       sec._workLearned = flds.work;
       this.listAll.appendChild(sec);
-      if (body.shadowRoot) {
-        restoreScroll(body.shadowRoot);
-        expandCmt(node, this.cfg, -1);
-      }
+      if (body.shadowRoot) restoreScroll(body.shadowRoot);
       this.io.observe(sec);
       this.fio.observe(sec);
       // 이미지 등이 늦게 들어와 너비가 바뀌는 경우: 잠시 뒤 한 번 더(화면 근처일 때만)
@@ -3376,7 +3239,7 @@
     },
     // 새로고침할 쪽의 문서: 처음 화면은 그대로, 다음 쪽은 주소 방식이면 숨은 프레임에 그 주소를 다시 연다
     async refreshDoc(pg) {
-      if (pg.search || pg.doc === document) return document;
+      if (pg.doc === document) return document;
       const nx = this.cfg.next;
       if (!nx || nx.mode !== 'url' || !pg.url) {
         // 클릭 방식: 숨은 프레임에 지금 열려 있는 쪽만 새로고침(다른 쪽은 다시 열 수 없음)
@@ -3399,6 +3262,7 @@
       // (클릭으로 받은 건은 내용 비교 기준(sig)이 달라 직접 받으면 늘 "바뀜"이 되므로 클릭으로 다시 연다)
       let res = await this.grabById(sec._failed || sec._src === 'direct' ? sec._id : '', sec._key, doc);
       if (!res) {
+        const WL = globalThis.ISVWorklog;
         if (sec._q) {
           const sr = await this.searchRow(sec._q, rs);
           if (!this.open || sr.error === '중지됨') return 'stop';
@@ -3406,9 +3270,12 @@
             if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: ' + sr.error;
             return 'fail';
           }
-          doc = sr.doc;
-          const qFinder = () => this.searchRows(sec._q, doc)[0] || null;
-          res = await this.captureSearched(doc, qFinder, this.lastKey === sr.key ? '' : this.prevSig, rs, sec._pg, sr.key, sr.row, sec._q, sr.took, false);
+          const qFinder = () => {
+            const rows = findRows(doc, this.cfg);
+            return rows.find((r) => (WL && WL.hasNo ? WL.hasNo(textOf(r), sec._q) : textOf(r) === sr.key)) || null;
+          };
+          try { res = await captureRow(doc, this.cfg, qFinder, this.lastKey === sr.key ? '' : this.prevSig, this.timeoutMs, rs, sr.key); }
+          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
         } else {
           // 지금 그려져 있지 않으면(화면에 보이는 줄만 그리는 목록) 목록을 내려 가며 찾는다
           if (!finder() && !(await seekRow(doc, this.cfg, finder, rs))) {
@@ -3547,7 +3414,6 @@
       sr.appendChild(node);
       node.setAttribute('data-isv-root', '1');
       restoreScroll(sr);
-      expandCmt(node, this.cfg, -1);
       const flds = extractFields(node, this.cfg);
       sec._user = flds.user;
       sec._dept = flds.dept;
@@ -3577,7 +3443,7 @@
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
       this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null; this.retryPending = false;
-      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null; this.searchTargetPath = null; this.sframe = null; this.sframeBad = false;
+      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null;
       this.parallel = false; this.parallelRunning = false; this.wframes = []; this.wstates = []; // 동시 수집용
       this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
@@ -3603,11 +3469,6 @@
         this.setFilter(opt.searchText);
         await this.searchMissing();
         return;
-      }
-      if (opt && opt.filterText) {
-        this.fBox.classList.add('on');
-        this.fIn.value = opt.filterText;
-        this.setFilter(opt.filterText);
       }
       const nx = cfg.next;
       const page = {
@@ -3689,7 +3550,7 @@
       return this.dok(D, r, key) ? { node: r.node, sig: r.text, id, src: 'direct' } : null;
     },
     // 한 행을 받는다: 직접 받기(다음 행 몇 건은 미리 요청) → 실패하면 captureRow(클릭). 결과 모양은 captureRow 와 같고, 직접이면 src:'direct'
-    async grabRow(doc, cfg, finder, prevSig, st, page, key, row, ahead, timeoutMs) {
+    async grabRow(doc, cfg, finder, prevSig, st, page, key, row, ahead) {
       const D = this.direct;
       let id = '';
       if (D) {
@@ -3704,7 +3565,7 @@
           if (this.dok(D, r, key)) return { node: r.node, sig: r.text, id, src: 'direct' };
         }
       }
-      const res = await captureRow(doc, cfg, finder, prevSig, timeoutMs != null ? timeoutMs : this.timeoutMs, st, key);
+      const res = await captureRow(doc, cfg, finder, prevSig, this.timeoutMs, st, key);
       if (id) res.id = id;
       return res;
     },
@@ -4072,314 +3933,54 @@
       return false;
     },
     // ─── 번호 조회: 사이트 검색창에 번호를 넣어 일치하는 건을 하나씩 열어 붙인다 ───
-    // 번호 조회용 행 찾기: (1) 학습 행 → (2) 클래스 조건 완화 → (3) 둘 다 없을 때만 문서 전체의 같은 태그
-    searchRows(no, doc) {
-      const d = doc || document;
-      const cfg = this.cfg;
-      const WL = globalThis.ISVWorklog;
-      if (!cfg || !cfg.row || !no || !(WL && WL.hasNo)) return [];
-      const match = (r) => WL.hasNo(textOf(r), no);
-      const seen = new Set();
-      const out = [];
-      const add = (list) => {
-        for (const r of list) {
-          if (!seen.has(r) && match(r)) { seen.add(r); out.push(r); }
-        }
-      };
-      add(findRows(d, cfg));
-      add(findRows(d, looseRowCfg(cfg)));
-      if (!out.length && cfg.row.rowTag) {
-        const modal = findModal(d, cfg);
-        const low = String(no).toLowerCase();
-        const cands = [...d.getElementsByTagName(cfg.row.rowTag)].filter((el) => {
-          if (isOurs(el) || (modal && modal.contains(el))) return false;
-          if (!rawText(el).toLowerCase().includes(low)) return false;
-          if (!isVisible(el) || !match(el)) return false;
-          if (isTextInput(el) || [...el.querySelectorAll('input,textarea')].some(isTextInput)) return false;
-          return true;
-        });
-        for (const el of cands) {
-          if (!cands.some((o) => o !== el && el.contains(o))) out.push(el);
-        }
-      }
-      if (out.length > 1) {
-        const inFirst = out.filter((r) => WL.hasNo([...r.children].slice(0, 2).map(textOf).join(' '), no));
-        if (inFirst.length && inFirst.length < out.length) {
-          const firstSet = new Set(inFirst);
-          return inFirst.concat(out.filter((r) => !firstSet.has(r)));
-        }
-      }
-      return out;
-    },
-    cfgForSearchRow(row) {
-      if (this.searchTargetPath && row && resolvePath(row, this.searchTargetPath)) {
-        return Object.assign({}, this.cfg, { row: Object.assign({}, this.cfg.row, { targetPath: this.searchTargetPath }) });
-      }
-      return this.cfg;
-    },
-    // 조회한 행의 상세를 연다: 조회 시간에 맞춰 대기 시간을 늘리고, 열리지 않으면 다른 클릭 대상으로 한 번 더 시도한다.
-    async captureSearched(doc, finder, prevSig, rs, pg, key, row, no, took, useGrab) {
-      const tm = Math.max(this.timeoutMs, Math.min(30000, Math.round((took || 0) * 1.5)));
-      const cfgUse = this.cfgForSearchRow(row);
-      const run = async (cfg, allowGrab) => {
-        try {
-          return allowGrab
-            ? await this.grabRow(doc, cfg, finder, prevSig, rs, pg, key, row, null, tm)
-            : await captureRow(doc, cfg, finder, prevSig, tm, rs, key);
-        } catch (e) {
-          return { error: '오류: ' + (e && e.message) };
-        }
-      };
-      let res = await run(cfgUse, useGrab);
-      if (!this.open || res.node || res.error === '중지됨') return res;
-      if (String(res.error || '').startsWith('상세 창이 열리지 않음')) {
-        const live = finder() || (row && row.isConnected ? row : null);
-        const curTarget = live ? clickTargetOf(live, cfgUse) : null;
-        const alt = live ? altClickTarget(live, curTarget, no) : null;
-        const tp = alt ? relPath(live, alt) : null;
-        if (tp) {
-          const retryCfg = Object.assign({}, this.cfg, { row: Object.assign({}, this.cfg.row, { targetPath: tp }) });
-          if (clickTargetOf(live, retryCfg) !== curTarget) {
-            const r2 = await run(retryCfg, false);
-            if (res.id && !r2.id) r2.id = res.id;
-            res = r2;
-            if (res.node) this.searchTargetPath = tp;
-          }
-        }
-      }
-      return res;
-    },
-    // 조회·복원 공통 대기: 클릭 전에 네트워크 카운터와 목록 DOM 감시기를 걸고, 끝날 때 모두 해제한다.
-    async waitSearch(kick, st, decide, ctx) {
-      // 숨은 화면은 조회하면 문서가 통째로 바뀔 수 있어, 지금 문서를 계속 따라간다
-      const docNow = () => (ctx && ctx.frame ? this.frameDoc(ctx.frame) : document);
-      let doc = docNow();
-      if (!doc) return { error: '조회 화면을 열지 못함' };
-      const cfg = this.cfg;
-      const loose = looseRowCfg(cfg);
-      const cSel = cfg.row.containerSel;
-      const cSelLoose = cfg.row.containerSelLoose;
-      const rowTag = cfg.row.rowTag;
-      const sig = cfg.row.rowSig || [];
-      const getContainer = () => {
-        const r = findRows(doc, loose);
-        if (r.length) return r[0].parentElement;
-        let c = q(doc, cSel);
-        if (c && isOurs(c)) c = null;
-        if (!c && cSelLoose) c = qa(doc, cSelLoose).find((e) => !isOurs(e)) || null;
-        return c;
-      };
-      const getRows = () => findRows(doc, loose);
-      let listEl = getContainer();
-      const before = getRows().map(textOf).join('\n');
-      const runId = (this.netRun = (this.netRun || 0) + 1);
-      const net = { started: 0, pending: 0 };
-      const t0 = Date.now();
-      let idleSince = t0;
-      let last = before;
-      let stableSince = t0;
-      let listTouched = false;
-      const onNet = (e) => {
-        try {
-          const d = JSON.parse(e.detail);
-          if (!d || d.run !== runId) return;
-          const prevPending = net.pending;
-          net.started = Number(d.started) || 0;
-          net.pending = Number(d.pending) || 0;
-          if (net.pending > 0) idleSince = 0;
-          else if (prevPending > 0 || !idleSince) idleSince = Date.now();
-        } catch (er) { /* 무시 */ }
-      };
-      const isInContainer = (el, modal) => {
-        if (!el || el.nodeType !== 1 || isOurs(el) || (modal && modal.contains(el))) return false;
-        if (listEl && listEl.isConnected && listEl.contains(el)) return true;
-        const cur = getContainer();
-        if (cur) {
-          listEl = cur;
-          if (cur.contains(el)) return true;
-        }
-        try { if (cSel && el.closest(cSel)) return true; } catch (e) { /* 무시 */ }
-        try { if (cSelLoose && el.closest(cSelLoose)) return true; } catch (e) { /* 무시 */ }
-        return false;
-      };
-      const isRowLike = (e) => e.tagName === rowTag && (rowTag !== 'DIV' || e.getAttribute('role') === 'row' || (sig.length > 0 && stableClasses(e).some((c) => sig.includes(c))));
-      const hasContainerOrRow = (n, modal) => {
-        if (!n || n.nodeType !== 1 || isOurs(n) || (modal && modal.contains(n))) return false;
-        if (listEl && (n === listEl || n.contains(listEl))) return true;
-        try { if (cSel && (n.matches(cSel) || n.querySelector(cSel))) return true; } catch (e) { /* 무시 */ }
-        try { if (cSelLoose && (n.matches(cSelLoose) || n.querySelector(cSelLoose))) return true; } catch (e) { /* 무시 */ }
-        if (rowTag) {
-          if (isRowLike(n)) return true;
-          for (const e of n.getElementsByTagName(rowTag)) if (isRowLike(e)) return true;
-        }
-        return false;
-      };
-      const mo = new MutationObserver((muts) => {
-        const modal = findModal(doc, cfg);
-        let hit = false;
-        for (const m of muts) {
-          const el = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
-          if (!el || isOurs(el)) continue;
-          if (isInContainer(el, modal)) { hit = true; break; }
-          if (m.type === 'childList') {
-            for (const n of m.addedNodes) if (hasContainerOrRow(n, modal)) { hit = true; break; }
-            if (hit) break;
-            for (const n of m.removedNodes) if (hasContainerOrRow(n, modal)) { hit = true; break; }
-            if (hit) break;
-          }
-        }
-        if (hit) {
-          listTouched = true;
-          stableSince = Date.now();
-        }
-      });
-      let leaving = false, movedAt = 0, win = null;
-      const onLeave = () => { leaving = true; };
-      const attach = () => {
-        doc.addEventListener('isv-net', onNet);
-        doc.dispatchEvent(new CustomEvent('isv-net-start', { detail: runId }));
-        mo.observe(doc.body || doc.documentElement, { childList: true, subtree: true, characterData: true });
-        win = doc.defaultView;
-        if (win) win.addEventListener('beforeunload', onLeave);
-      };
-      const detach = () => {
-        try {
-          doc.dispatchEvent(new CustomEvent('isv-net-stop'));
-          doc.removeEventListener('isv-net', onNet);
-          if (win) win.removeEventListener('beforeunload', onLeave);
-        } catch (e) { /* 이미 닫힌 문서 */ }
-        try { mo.disconnect(); } catch (e) { /* 무시 */ }
-      };
-      attach();
-      try {
-        kick();
-        let sec = -1;
-        while (true) {
-          await sleep(150);
-          if (!this.open || (st && st.stopped)) return { error: '중지됨' };
-          const now = Date.now();
-          const elapsed = now - t0;
-          const s2 = Math.floor(elapsed / 1000);
-          if (s2 !== sec) {
-            sec = s2;
-            if (st && st.note) st.note('조회 응답 대기 ' + s2 + '초');
-          }
-          const nd = docNow();
-          if (!nd) {
-            if (elapsed >= 90000) return { error: '조회 결과 화면을 읽지 못함' };
-            continue;
-          }
-          if (nd !== doc) {
-            // 조회로 페이지가 새로 열림: 새 문서에 다시 붙는다
-            detach();
-            doc = nd; listEl = null; leaving = false; movedAt = now;
-            net.started = 0; net.pending = 0; idleSince = now;
-            listTouched = true; stableSince = now;
-            attach();
-          }
-          if (movedAt && doc.readyState !== 'complete' && now - movedAt < 10000) stableSince = now;
-          const rows = getRows();
-          const cur = rows.map(textOf).join('\n');
-          if (cur !== last) {
-            last = cur;
-            stableSince = now;
-            if (cur !== before) listTouched = true;
-          }
-          const stableMs = now - stableSince;
-          const idleMs = net.pending === 0 && idleSince ? now - idleSince : 0;
-          const moving = leaving && !(listTouched && stableMs >= 3000); // 새 페이지 응답을 기다리는 중
-          const limit = net.pending > 0 || moving ? 90000 : 30000;
-          const atLimit = elapsed >= limit;
-          const isWaitRow = rows.length === 1 && rows[0].children.length <= 1 && cur.length < 40 && LOADING_TEXT.test(cur);
-          const hasRows = rows.length > 0 && !isWaitRow;
-          if (moving && !atLimit) continue;
-          const out = decide({ doc, moved: !!movedAt, elapsed, net, idleMs, listTouched, stableMs, hasRows, last, atLimit });
-          if (out !== undefined) return out;
-          if (atLimit) return { error: listTouched || !last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
-        }
-      } finally {
-        detach();
-      }
-    },
-    // 조회할 화면을 정한다: 숨은 화면(기본) → 막혀 있으면 지금 화면.
-    // 조회하면 페이지가 새로 열리는 사이트에서는 지금 화면에서 조회하면 이 코드도 함께 사라지기 때문이다.
-    async searchCtx(st) {
-      if (this.sframeBad) return { frame: null, doc: document };
-      const ready = () => { const d = this.sframe && this.frameDoc(this.sframe); return d && resolveSearch(d, this.cfg) ? d : null; };
-      let d = ready();
-      if (d) return { frame: this.sframe, doc: d };
-      if (this.sframe) this.sframe.remove();
-      const f = this.sframe = this.newFrame();
-      if (st && st.note) st.note('조회 화면 준비 중');
-      const ok = await this.frameLoad(f, () => { f.src = location.href; });
-      const t0 = Date.now();
-      while (ok && this.open && !(st && st.stopped) && !(d = ready()) && Date.now() - t0 < 8000) await sleep(200);
-      if (d) {
-        await sleep(500); // 화면 스크립트가 버튼을 준비할 시간
-        d = ready();
-      }
-      if (d) return { frame: f, doc: d };
-      if (this.open && !(st && st.stopped)) this.sframeBad = true;
-      f.remove(); this.sframe = null;
-      return { frame: null, doc: document };
-    },
     async searchRow(no, st) {
-      const ctx = await this.searchCtx(st);
+      const WL = globalThis.ISVWorklog;
+      const left = findModal(document, this.cfg);
+      if (left) await closeModal(document, this.cfg, left, st);
       if (!this.open || st.stopped) return { error: '중지됨' };
-      const left = findModal(ctx.doc, this.cfg);
-      if (left) await closeModal(ctx.doc, this.cfg, left, st);
-      if (!this.open || st.stopped) return { error: '중지됨' };
-      const rsv = resolveSearch(ctx.doc, this.cfg);
+      const rsv = resolveSearch(document, this.cfg);
       if (!rsv) return { error: '입력 칸 또는 [조회] 버튼을 찾지 못함' };
       const { input, btn } = rsv;
-      let onHide = null;
-      if (ctx.frame) copyConditions(document, ctx.doc, this.cfg, input);
-      else {
-        if (this.sOrig === undefined) this.sOrig = input.value;
-        this.sDirty = true;
-        // 지금 화면이 새로 열리면 뷰어가 멈추므로, 열린 화면에서 이어보기를 자동으로 시작하게 표시해 둔다
-        onHide = () => {
-          try {
-            sessionStorage.setItem('isv-autostart', '1');
-            sessionStorage.setItem('isv-autofilter', this.fIn.value);
-            if (this.vw && this.vw !== window) this.vw.close();
-          } catch (e) { /* 무시 */ }
-        };
-        window.addEventListener('pagehide', onHide);
+      if (this.sOrig === undefined) this.sOrig = input.value;
+      const listText = () => findRows(document, this.cfg).map(textOf).join('\n');
+      const before = listText();
+      setInputVal(input, no);
+      if (btn) fire(btn);
+      else pressEnter(input);
+      this.sDirty = true;
+      const t0 = Date.now();
+      const limit = Math.max(this.timeoutMs || 6000, 10000);
+      let last = before, stableSince = t0, changed = false;
+      while (Date.now() - t0 < limit) {
+        await sleep(150);
+        if (!this.open || st.stopped) return { error: '중지됨' };
+        const rows = findRows(document, this.cfg);
+        const texts = rows.map(textOf);
+        const cur = texts.join('\n');
+        if (cur !== last) {
+          last = cur;
+          stableSince = Date.now();
+          if (cur !== before) changed = true;
+          continue;
+        }
+        const elapsed = Date.now() - t0;
+        const stableMs = Date.now() - stableSince;
+        const matches = [];
+        for (let i = 0; i < rows.length; i++) {
+          if (WL && WL.hasNo && WL.hasNo(texts[i], no)) matches.push({ row: rows[i], key: texts[i] });
+        }
+        if (matches.length && elapsed >= 300 && stableMs >= 500) {
+          const inFirst = matches.filter((m) => {
+            const cells = [...m.row.children].slice(0, 2).map(textOf).join(' ');
+            return WL.hasNo(cells, no);
+          });
+          return inFirst.length === 1 ? inFirst[0] : matches[0];
+        }
+        if (changed && !matches.length && stableMs >= 3000 && !spinVisible(document.body)) {
+          return { error: '조회 결과에 없음' };
+        }
       }
-      try {
-        return await this.waitSearch(() => {
-          setInputVal(input, no);
-          if (btn) fire(btn);
-          else pressEnter(input);
-        }, st, (w) => this.judgeSearch(no, w), ctx);
-      } finally {
-        if (onHide) window.removeEventListener('pagehide', onHide);
-      }
-    },
-    // 조회 결과 판정: 찾음 {row,key,took,doc} / 못 찾음 {error} / 더 기다림 undefined
-    judgeSearch(no, w) {
-      const matches = this.searchRows(no, w.doc);
-      const pick = () => ({ row: matches[0], key: textOf(matches[0]), took: w.elapsed, doc: w.doc });
-      if (w.atLimit) {
-        if (matches.length) return pick();
-        return { error: w.listTouched || !w.last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
-      }
-      if (matches.length) {
-        if (w.listTouched && w.stableMs >= 500 && ((w.net.pending === 0 && w.idleMs >= 300) || w.stableMs >= 2000)) return pick();
-        if (!w.listTouched && w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1000) return pick();
-        return undefined;
-      }
-      const spin = () => spinVisible(w.doc.body);
-      if (w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1500 && w.stableMs >= 1500 && !spin()) {
-        return { error: '조회 결과에 없음' };
-      }
-      if (w.net.started === 0 && w.listTouched && w.hasRows && w.stableMs >= 3000 && !spin()) {
-        return { error: '조회 결과에 없음' };
-      }
-      // 페이지가 새로 열렸는데 목록이 비어 있음
-      if (w.moved && w.net.pending === 0 && w.stableMs >= 6000 && !spin()) return { error: '조회 결과에 없음' };
-      return undefined;
+      return { error: changed || !last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
     },
     async restoreSearch() {
       if (!this.sDirty || !this.open) return;
@@ -4388,17 +3989,21 @@
       const rsv = resolveSearch(document, this.cfg);
       if (!rsv) return;
       const { input, btn } = rsv;
-      await this.waitSearch(() => {
-        setInputVal(input, this.sOrig === undefined ? '' : this.sOrig);
-        if (btn) fire(btn);
-        else pressEnter(input);
-      }, null, (w) => {
-        if (w.atLimit) return true;
-        if (w.listTouched && w.hasRows && w.stableMs >= 500 && ((w.net.pending === 0 && w.idleMs >= 300) || w.stableMs >= 2000)) return true;
-        if (w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1500) return true;
-        return undefined;
-      });
-      if (this.open) this.sDirty = false;
+      const listText = () => findRows(document, this.cfg).map(textOf).join('\n');
+      const before = listText();
+      setInputVal(input, this.sOrig === undefined ? '' : this.sOrig);
+      if (btn) fire(btn);
+      else pressEnter(input);
+      const t0 = Date.now();
+      let last = before, stableSince = t0, changed = false;
+      while (Date.now() - t0 < Math.max(this.timeoutMs || 6000, 10000)) {
+        await sleep(150);
+        if (!this.open) return;
+        const cur = listText();
+        if (cur !== last) { last = cur; stableSince = Date.now(); if (cur !== before) changed = true; continue; }
+        if (changed && cur.trim() && Date.now() - stableSince >= 500) break;
+      }
+      this.sDirty = false;
     },
     async searchMissing() {
       if (this.searching || !this.open) return;
@@ -4477,10 +4082,15 @@
           const firstNo = incNo(key);
           const rowNo = firstNo && firstNo.toLowerCase() === no.toLowerCase() ? firstNo : no;
           const title = key.slice(0, 120);
-          const finder = () => this.searchRows(no, sr.doc)[0] || null;
+          const finder = () => {
+            const rows = findRows(document, this.cfg);
+            return rows.find((r) => (WL && WL.hasNo ? WL.hasNo(textOf(r), no) : textOf(r) === key)) || null;
+          };
           const prevSig = this.lastKey === key ? '' : this.prevSig;
           rs.note = (t) => this.setProg(lab + ' — ' + t);
-          const res = await this.captureSearched(sr.doc, finder, prevSig, rs, pg, key, sr.row, no, sr.took, true);
+          let res;
+          try { res = await this.grabRow(document, this.cfg, finder, prevSig, rs, pg, key, sr.row, null); }
+          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
           rs.note = null;
           if (!this.open) return;
           if (res.error === '중지됨') break;
@@ -4489,7 +4099,7 @@
           if (res.node) {
             found++;
             if (!res.src) this.prevSig = res.sig;
-            const sec = this.addItem(title, res.node, null, pg.label, sr.doc);
+            const sec = this.addItem(title, res.node, null, pg.label, document);
             Object.assign(sec, { _key: key, _no: rowNo, _q: no, _pg: pg, _sig: res.sig, _id: res.id, _src: res.src, _log: lg });
             this.lastKey = key;
             lg.status = '불러옴';
@@ -4505,12 +4115,6 @@
         }
         if (this.state) for (const k of this.learnedKeys()) if (rs[k] !== undefined) this.state[k] = rs[k];
         if (this.open) await this.restoreSearch();
-      } catch (e) {
-        // 조용히 멈추지 않게 이유를 화면에 남긴다
-        const m = '조회 중 오류: ' + (e && e.message);
-        this.errors.push(m);
-        if (this.open) { this.setProg(m); this.fSt.textContent = m; }
-        return;
       } finally {
         this.searching = false;
         if (this.open) this.resumeLoadNext();
@@ -4613,7 +4217,7 @@
       timerWin = window;
       for (const f of this.wframes || []) { try { f.remove(); } catch (e) { /* 무시 */ } }
       this.wframes = [];
-      this.d = null; this.frame = null; this.sframe = null;
+      this.d = null; this.frame = null;
       if (IS_TOP) panel.show();
     },
   };
@@ -4874,9 +4478,7 @@
 
   // 다음 페이지 이동 후 자동 이어보기(프레임 차단 사이트 대비)
   if (sessionStorage.getItem('isv-autostart') === '1') {
-    const flt = sessionStorage.getItem('isv-autofilter') || '';
     sessionStorage.removeItem('isv-autostart');
-    sessionStorage.removeItem('isv-autofilter');
-    setTimeout(() => viewer.tryStart(flt), 1000);
+    setTimeout(() => viewer.tryStart(), 1000);
   }
 })();
