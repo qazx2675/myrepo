@@ -22,6 +22,7 @@
 - [ ] Tab 인자 완성: systemctl st→status, systemctl status 서비스 이름, journalctl -u 유닛, nmcli con / ip addr 하위 명령, `ls --col` 옵션, 표 밖 자리는 파일 이름 그대로
 - [ ] Tab 목록 (v1.8): 후보 옆 설명, `desc off` 로 꺼짐, `ls -la` Tab 확정, 이미 친 옵션 빠짐, 짧은 옵션 한 줄 먼저
 - [ ] cmdpick: `cmdpick 'df -h'` 끌기→후보 Enter→gosh 입력줄에 들어오고 실행은 안 됨, 붙여넣기 모드는 커서 맨 앞, ETX·GNOME Terminal 에서 Ctrl+끌기(안 되면 A)
+- [ ] less·top·vim 실행 중 창 크기 바꾸고 끝내기 → 프롬프트가 상태창 위에 보이는지
 - [ ] 자동 실행: 패턴 맞는 서버 ssh 로그인 → gosh, 다른 서버·scp·ssh 명령·NFS 없음 → 평소 셸, 오가도 gosh 누적 없음
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인

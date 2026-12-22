@@ -1221,3 +1221,26 @@ func TestE2EArgComplete(t *testing.T) {
 	p.send("--no-pa\t")
 	p.run("", "ARGS: -la --no-pager")
 }
+
+// TestE2EPromptAboveBar 는 프롬프트마다 커서를 셸 영역 안으로 되돌리는 순서열을 보내고,
+// 소프트 리셋(\e[!p)으로 풀린 스크롤 영역을 다시 잡는지 본다 (v1.8.3).
+// less·top 실행 중 창 크기가 바뀌면 끝날 때 커서가 상태줄 자리에 놓여 프롬프트가 가려지던 문제.
+func TestE2EPromptAboveBar(t *testing.T) {
+	p := startGosh(t, 24, 100)
+	m := p.mark()
+	p.run("echo ok", "ok")
+	if out := string(p.out.Bytes()[m:]); !strings.Contains(out, "\x1b7\x1b[r\x1b8\n\x1b[1A\x1b7\x1b[1;23r\x1b8") {
+		t.Errorf("프롬프트에서 커서를 셸 영역으로 되돌리지 않음: %q", out)
+	}
+	m = p.mark()
+	p.send("printf '\\033[\\041p'\r") // csh 의 ! 기록 치환을 피해 8진수로
+	if !p.waitPrompt(m) {
+		t.Fatalf("prompt not back: %q", p.since(m))
+	}
+	out := string(p.out.Bytes()[m:])
+	i := strings.Index(out, "\x1b[!p")
+	if i < 0 || !strings.Contains(out[i:], "\x1b[1;23r") {
+		t.Errorf("소프트 리셋 뒤 스크롤 영역을 다시 잡지 않음: %q", out)
+	}
+	p.run("stty size", "23 100")
+}

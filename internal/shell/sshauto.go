@@ -67,21 +67,38 @@ func (s *Session) handOff() {
 }
 
 // takeBack 은 ssh 가 끝나 프롬프트로 돌아오면 상태줄·lk 줄을 다시 연다.
-func (s *Session) takeBack() {
+func (s *Session) takeBack() bool {
 	if !s.handedOff {
-		return
+		return false
 	}
 	s.handedOff = false
 	s.statusOn = !s.cfg.NoStatus && s.rows >= 4
 	if !s.statusOn {
-		return
+		return true
 	}
 	s.lkLines = s.lkRows()
 	s.lkN = len(s.lkLines)
 	n := s.bar()
-	// 커서 줄 아래로 n 줄을 비워(화면 끝이면 위로 밀림) 상태창 자리를 만든다
-	s.out.WriteString("\x1b[0m" + strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
+	// 커서 줄 아래로 n 줄을 비워(화면 끝이면 위로 밀림) 상태창 자리를 만든다.
+	// 원격 프로그램이 스크롤 영역을 남기고 끊겼어도 밀리도록 먼저 화면 전체로 푼다
+	s.out.WriteString("\x1b[0m\x1b7\x1b[r\x1b8" + strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
 	s.applyRegion()
 	setWinsize(s.ptmFd, s.childRows(), s.cols)
+	s.needStatus = true
+	return true
+}
+
+// keepAboveBar 는 프롬프트 줄이 아래 상태줄·lk 줄 자리에 있으면 그 줄을 셸 영역 마지막 줄로 끌어올린다.
+// less·top·vim 이 떠 있는 동안 창 크기가 바뀌면, 끝날 때 터미널이 되돌린 커서가 상태줄 자리에 놓여
+// 프롬프트와 출력이 상태창에 가려진 채 계속된다 (스크롤 영역 밖이라 줄바꿈해도 안 밀림).
+// 화면 전체를 스크롤 영역으로 잠깐 풀고 상태창 줄 수만큼 줄바꿈한 뒤 그만큼 올라가면,
+// 커서가 이미 셸 영역 안이면 제자리로 돌아오고(화면 변화 없음), 상태창 자리였으면 내용이 그만큼 위로 밀린다.
+func (s *Session) keepAboveBar() {
+	if !s.statusOn || s.alt {
+		return
+	}
+	n := s.bar()
+	s.out.WriteString("\x1b7\x1b[r\x1b8" + strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
+	s.applyRegion()
 	s.needStatus = true
 }

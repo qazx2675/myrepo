@@ -871,6 +871,10 @@ func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte
 				}
 			}
 		}
+	case final == 'p' && bytes.Contains(seq, []byte("!p")):
+		// DECSTR(소프트 리셋, tput init·reset 이 보냄)은 스크롤 영역을 화면 전체로 되돌린다 → 다시 잡기
+		s.needRegion = true
+		s.needStatus = true
 	case final == 'J' && priv == 0:
 		ps := parseParams(params)
 		if len(ps) > 0 && (ps[0] == 2 || ps[0] == 3) {
@@ -920,7 +924,9 @@ func cutInitEcho(b []byte, cmd string) []byte {
 // enterPrompt 는 프롬프트가 완성되면 편집기를 연다.
 func (s *Session) enterPrompt() {
 	s.mode = mPrompt
-	s.takeBack()
+	if !s.takeBack() {
+		s.keepAboveBar()
+	}
 	s.interrupt = time.Time{}
 	if s.checkSideFiles() {
 		return
