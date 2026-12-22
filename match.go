@@ -8,12 +8,19 @@ import (
 	"sync"
 )
 
-// RefRow 는 기준표 한 행이다.
+// RefRow 는 기준표 한 행이다. Time 은 기준표 4번째 칸의 처리시간으로, 분(숫자 글)이나 = 로 시작하는 함수이고 없으면 빈 글이다.
+// 기준표 행을 가리킬 때(비교, 색인 열쇠)는 Time 을 빼고 Key 를 쓴다.
 type RefRow struct {
 	Gubun    string `json:"gubun"`
 	Detail   string `json:"detail"`
 	Template string `json:"template"`
+	Time     string `json:"time,omitempty"`
 }
+
+// refKey 는 처리시간을 뺀 기준표 행이다.
+type refKey struct{ Gubun, Detail, Template string }
+
+func (r RefRow) Key() refKey { return refKey{r.Gubun, r.Detail, r.Template} }
 
 // HistRow 는 과거 업무량 한 행이다.
 type HistRow struct {
@@ -240,7 +247,7 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 	for i := range m.pairRef {
 		m.pairRef[i] = -1
 	}
-	byFull := map[RefRow]int{}
+	byFull := map[refKey]int{}
 	details, tpls := make([][]uint64, len(refs)), make([][]uint64, len(refs))
 	detailText, gubunText := make([]string, len(refs)), make([]string, len(refs))
 	for i, r := range refs {
@@ -248,8 +255,8 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 		if p, ok := past.pairs[m.keys[i]]; ok && m.pairRef[p] < 0 {
 			m.pairRef[p] = int32(i)
 		}
-		if _, ok := byFull[r]; !ok {
-			byFull[r] = i
+		if _, ok := byFull[r.Key()]; !ok {
+			byFull[r.Key()] = i
 		}
 		details[i], tpls[i] = unitKeys(textItems(r.Detail)), unitKeys(textItems(r.Template))
 		detailText[i], gubunText[i] = r.Detail, r.Gubun
@@ -264,7 +271,7 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 			k := pairKey(l.Gubun, l.Detail)
 			m.learnt[k] = addTime(m.learnt[k], l.Minutes, int32(i))
 		}
-		if r, ok := byFull[RefRow{l.Gubun, l.Detail, l.Template}]; ok {
+		if r, ok := byFull[refKey{l.Gubun, l.Detail, l.Template}]; ok {
 			rows = append(rows, unitKeys(textItems(l.Work)))
 			m.learned.label = append(m.learned.label, int32(r))
 			m.learned.count = append(m.learned.count, 1)
@@ -581,4 +588,9 @@ func (m *Matcher) Minutes(gubun, detail string) (int, bool) {
 		}
 	}
 	return best.minutes, best.n > 0
+}
+
+// timeFor 는 고른 기준표 행의 처리시간을 정한다. 기준표, 공통 함수, 가장 많이 쓴 과거 시간의 순서다. 행이 없으면 공통 함수만 본다.
+func (m *Matcher) timeFor(ref *RefRow, common string) (text, from string) {
+	return chooseTime(ref, common, func() (int, bool) { return m.Minutes(ref.Gubun, ref.Detail) })
 }

@@ -12,10 +12,10 @@ import (
 
 func mixRefs() []RefRow {
 	return []RefRow{
-		{"서비스 요청관리", "OS 패치", "OO 등 OO대 OO인프라 OS 패치 적용"},
-		{"서비스 요청관리", "LDAP 변경", "OO 등 OO대 OO인프라 LDAP 설정 변경"},
-		{"인시던트관리", "장애 점검", "OO 등 OO대 OO인프라 장애 점검"},
-		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 OO인프라 하드웨어 교체 (OO)"},
+		{"서비스 요청관리", "OS 패치", "OO 등 OO대 OO인프라 OS 패치 적용", ""},
+		{"서비스 요청관리", "LDAP 변경", "OO 등 OO대 OO인프라 LDAP 설정 변경", ""},
+		{"인시던트관리", "장애 점검", "OO 등 OO대 OO인프라 장애 점검", ""},
+		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 OO인프라 하드웨어 교체 (OO)", ""},
 	}
 }
 
@@ -68,7 +68,7 @@ func TestRank(t *testing.T) {
 	}
 	many := make([]RefRow, 12)
 	for i := range many {
-		many[i] = RefRow{"구분", fmt.Sprintf("장애 점검 %c", '가'+i), "OO 장애 점검"}
+		many[i] = RefRow{"구분", fmt.Sprintf("장애 점검 %c", '가'+i), "OO 장애 점검", ""}
 	}
 	if n := len(NewMatcher(many, nil, nil).Rank("장애 점검 요청")); n != maxCandidates {
 		t.Errorf("후보 %d개", n)
@@ -155,7 +155,7 @@ func TestWeights(t *testing.T) {
 		t.Errorf("방화벽 4: %+v", s)
 	}
 	// AD 는 ADD, LOAD 와 맞지 않는다
-	adRefs := []RefRow{{"가", "AD 변경", "OO AD 변경"}, {"가", "디스크 증설", "OO 디스크 증설"}}
+	adRefs := []RefRow{{"가", "AD 변경", "OO AD 변경", ""}, {"가", "디스크 증설", "OO 디스크 증설", ""}}
 	m := NewMatcher(adRefs, nil, nil, Weight{"AD", 10})
 	if s, _ := m.Suggest("ADD 디스크 증설, LOAD 확인 요청"); s.Row != 1 {
 		t.Errorf("AD 와 ADD: %+v", s)

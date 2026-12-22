@@ -213,9 +213,9 @@ func newCompleter(cfg Settings, past pastWords, learned []Learned) *Completer {
 	if cfg.UseHistory {
 		c.past = past
 		var words entrySet
-		seen := map[RefRow]bool{}
+		seen := map[refKey]bool{}
 		for i, l := range learned {
-			if r := (RefRow{"", l.Detail, l.Template}); !seen[r] {
+			if r := (refKey{"", l.Detail, l.Template}); !seen[r] {
 				seen[r] = true
 				parts, _ := SplitTemplate(l.Template)
 				addWords(&words, l.Detail+" "+strings.Join(parts, " "), int32(i))

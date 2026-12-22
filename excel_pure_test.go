@@ -128,10 +128,10 @@ func TestRefRows(t *testing.T) {
 		{"서비스 요청관리", "OS 재설치 ", "OO 재설치"},
 	})
 	want := []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 교체"},
-		{"인시던트관리", "장애 점검", "OO 점검"},
-		{"인시던트관리", "장애 점검", "OO 재점검"},
-		{"서비스 요청관리", "OS 재설치", "OO 재설치"},
+		{"인시던트관리", "하드웨어 교체", "OO 교체", ""},
+		{"인시던트관리", "장애 점검", "OO 점검", ""},
+		{"인시던트관리", "장애 점검", "OO 재점검", ""},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치", ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -141,7 +141,7 @@ func TestRefRows(t *testing.T) {
 		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 교체"},
 		{"", "장애 점검", "OO 점검"},
 	})
-	want = []RefRow{{"인시던트관리", "하드웨어 교체", "OO 등 OO대 교체"}, {"인시던트관리", "장애 점검", "OO 점검"}}
+	want = []RefRow{{"인시던트관리", "하드웨어 교체", "OO 등 OO대 교체", ""}, {"인시던트관리", "장애 점검", "OO 점검", ""}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("제목 없음: got %v", got)
 	}
@@ -217,7 +217,7 @@ func TestCheckFileMissing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "없는파일.xlsx") || strings.Contains(err.Error(), `\`) {
 		t.Fatal(err)
 	}
-	if _, err := WriteResult("", t.TempDir(), nil, time.Now()); err == nil {
+	if _, err := WriteResult("", t.TempDir(), nil, WriteOptions{}, time.Now()); err == nil {
 		t.Fatal("빈 행을 받음")
 	}
 }
@@ -226,5 +226,43 @@ func TestCheckFileMissing(t *testing.T) {
 func TestWorklogBelowRejectsNumberColumn(t *testing.T) {
 	if ok, _ := worklogBelow([][]string{{"1", "46000", "x86", "구분", "세부", "작업", "", "사람", "부서"}, {"2", "46001"}}); ok {
 		t.Fatal("번호 열이 있는 표를 받음")
+	}
+}
+
+// 기준표 4번째 칸은 처리시간이다. 없는 표도 그대로 읽는다.
+func TestRefRowsTime(t *testing.T) {
+	got := refRows([][]string{
+		{"분류", "내용", "작업", "처리시간"},
+		{"인시던트관리", "하드웨어 교체", "OO 교체", "30"},
+		{"", "장애 점검", "OO 점검", "=XLOOKUP(F3,기준표!B:B,기준표!D:D)"},
+		{"", "", "OO 재점검", ""},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치"},     // 줄이 짧아도 된다
+		{"인시던트관리", "하드웨어 교체", "OO 교체", "45"}, // 같은 행이 또 나오면 처음 값을 둔다
+	})
+	want := []RefRow{
+		{"인시던트관리", "하드웨어 교체", "OO 교체", "30"},
+		{"인시던트관리", "장애 점검", "OO 점검", "=XLOOKUP(F3,기준표!B:B,기준표!D:D)"},
+		{"인시던트관리", "장애 점검", "OO 재점검", ""},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치", ""},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q", got)
+	}
+	// 같은 행이 앞에는 시간이 없고 뒤에는 있으면 있는 쪽을 쓴다
+	got = refRows([][]string{{"가", "나", "OO 다", ""}, {"가", "나", "OO 다", "20"}})
+	if len(got) != 1 || got[0].Time != "20" {
+		t.Fatalf("got %q", got)
+	}
+	// 3열 표 (v0.2.0 형식)
+	got = refRows([][]string{{"가", "나", "OO 다"}})
+	if len(got) != 1 || got[0].Time != "" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRefKeyIgnoresTime(t *testing.T) {
+	a, b := RefRow{"가", "나", "OO", "30"}, RefRow{"가", "나", "OO", ""}
+	if a.Key() != b.Key() {
+		t.Fatal("시간이 다르면 다른 행으로 봄")
 	}
 }

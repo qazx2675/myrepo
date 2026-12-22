@@ -26,27 +26,30 @@ const (
 // fakeExcel 은 엑셀 없이 부른 값을 기록한다.
 type fakeExcel struct {
 	refs    []RefRow
+	sheet   RefSheet
 	hist    []HistRow
 	err     error
 	written []OutRow
+	opt     WriteOptions  // 마지막 WriteResult 의 옵션
+	warns   []string      // WriteResult 가 돌려줄 경고
 	hold    chan struct{} // 있으면 닫힐 때까지 쓰기를 멈춘다
 	started chan struct{}
 }
 
 func (f *fakeExcel) api() ExcelAPI {
 	return ExcelAPI{
-		ReadReference: func(string) ([]RefRow, error) { return f.refs, f.err },
+		ReadReference: func(string) ([]RefRow, RefSheet, error) { return f.refs, f.sheet, f.err },
 		ReadHistory:   func(string) ([]HistRow, error) { return f.hist, f.err },
-		WriteResult: func(_, dir string, rows []OutRow, _ time.Time) (string, error) {
+		WriteResult: func(_, dir string, rows []OutRow, opt WriteOptions, _ time.Time) (WriteReport, error) {
 			if f.hold != nil {
 				close(f.started)
 				<-f.hold
 			}
 			if f.err != nil {
-				return "", f.err
+				return WriteReport{}, f.err
 			}
-			f.written = rows
-			return filepath.Join(dir, "업무량_20261222_101112.xlsx"), nil
+			f.written, f.opt = rows, opt
+			return WriteReport{Path: filepath.Join(dir, "업무량_20261222_101112.xlsx"), Warnings: f.warns}, nil
 		},
 	}
 }
@@ -423,7 +426,7 @@ func TestServerGenerate(t *testing.T) {
 	}
 
 	post(t, s, "/api/generate", map[string]any{"rows": []genRow{}}, 400)
-	post(t, s, "/api/generate", map[string]any{"rows": []genRow{row("REQ1110007", "작업", &RefRow{"없는", "행", "OO"}, false)}}, 400)
+	post(t, s, "/api/generate", map[string]any{"rows": []genRow{row("REQ1110007", "작업", &RefRow{"없는", "행", "OO", ""}, false)}}, 400)
 	long := row("REQ1110008", "", nil, false)
 	long.Text = strings.Repeat("가", maxCellRunes+1)
 	f.written = nil
@@ -645,13 +648,13 @@ func TestServerPanic(t *testing.T) {
 	}
 
 	write, read := s.xl.WriteResult, s.xl.ReadReference
-	s.xl.WriteResult = func(string, string, []OutRow, time.Time) (string, error) { panic("비밀 내용") }
+	s.xl.WriteResult = func(string, string, []OutRow, WriteOptions, time.Time) (WriteReport, error) { panic("비밀 내용") }
 	gen := map[string]any{"rows": []genRow{{No: "REQ1112222", Detail: osDetail, Ref: &f.refs[2]}}}
 	check(post(t, s, "/api/generate", gen, 500))
 	s.xl.WriteResult = write
 	post(t, s, "/api/generate", gen, 200)
 
-	s.xl.ReadReference = func(string) ([]RefRow, error) { panic("비밀 내용") }
+	s.xl.ReadReference = func(string) ([]RefRow, RefSheet, error) { panic("비밀 내용") }
 	check(post(t, s, "/api/pick", map[string]string{"kind": "ref", "path": `C:\a\b.xlsx`}, 500))
 	s.xl.ReadReference = read
 

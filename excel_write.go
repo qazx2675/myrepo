@@ -13,20 +13,34 @@ import (
 	"github.com/go-ole/go-ole/oleutil"
 )
 
+// WriteOptions 는 결과 파일에 더 쓸 내용이다.
+type WriteOptions struct {
+	Target int       // 하루 목표(분). 통계의 목표 칸에 들어간다
+	Ref    *RefSheet // 시간 함수가 참조할 기준표 시트. 없으면 기준표를 참조하는 함수는 쓰지 못한다
+}
+
+// WriteReport 는 만든 파일과, 만들면서 알릴 일(비워 둔 처리시간 등)이다. 경고는 사용자에게 그대로 보인다.
+type WriteReport struct {
+	Path     string
+	Warnings []string
+}
+
 // WriteResult 는 새 행만 든 새 엑셀 파일을 만들고 그 경로를 돌려준다.
 // 과거 업무량이 있으면 제목과 서식을 그대로 가져온다.
-func WriteResult(histPath, outDir string, rows []OutRow, now time.Time) (string, error) {
+// 처리시간 함수나 통계를 쓰지 못해도 파일은 만들고, 그 사실을 Warnings 로 알린다.
+func WriteResult(histPath, outDir string, rows []OutRow, opt WriteOptions, now time.Time) (WriteReport, error) {
 	if len(rows) == 0 {
-		return "", errors.New("엑셀로 만들 행이 없습니다. 날짜와 인시던트번호 목록을 먼저 넣으세요")
+		return WriteReport{}, errors.New("엑셀로 만들 행이 없습니다. 날짜와 인시던트번호 목록을 먼저 넣으세요")
 	}
 	dir, err := filepath.Abs(outDir)
 	if err != nil {
-		return "", errors.New("결과 폴더 위치를 알 수 없습니다. 프로그램을 다른 폴더로 옮겨 다시 실행하세요")
+		return WriteReport{}, errors.New("결과 폴더 위치를 알 수 없습니다. 프로그램을 다른 폴더로 옮겨 다시 실행하세요")
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return "", errors.New("결과 폴더를 찾을 수 없습니다. 폴더가 있는지 확인하세요")
+		return WriteReport{}, errors.New("결과 폴더를 찾을 수 없습니다. 폴더가 있는지 확인하세요")
 	}
 	out := ""
+	var warns []string
 	finish := func(wb, ws *ole.IDispatch, h *header, dataRow int) error {
 		if err := writeRows(wb, ws, h, dataRow, rows); err != nil {
 			return err
@@ -34,6 +48,8 @@ func WriteResult(histPath, outDir string, rows []OutRow, now time.Time) (string,
 		if err := cleanBook(wb, ws, h.bottom); err != nil {
 			return err
 		}
+		warns = append(warns, writeTimes(wb, ws, h, rows, opt.Ref)...)
+		warns = append(warns, writeStats(ws, h, len(rows), opt.Target)...)
 		showTop(wb, ws)
 		if out = outputPath(dir, now); out == "" {
 			return errors.New("결과 파일 이름을 정하지 못했습니다. 결과 폴더에 쓸 수 있는지 확인하세요")
@@ -63,7 +79,7 @@ func WriteResult(histPath, outDir string, rows []OutRow, now time.Time) (string,
 	} else {
 		abs, e := checkFile(histPath)
 		if e != nil {
-			return "", e
+			return WriteReport{}, e
 		}
 		err = withExcel(func(app, books *ole.IDispatch) error {
 			return withSource(books, abs, func(src *ole.IDispatch) error { return copySheet(app, src, abs, finish) })
@@ -74,9 +90,9 @@ func WriteResult(histPath, outDir string, rows []OutRow, now time.Time) (string,
 		if errors.As(err, &oe) {
 			err = fmt.Errorf("결과 엑셀을 만들지 못했습니다. 다시 시도하고, 계속되면 과거 업무량 파일이 엑셀에서 정상인지 확인하세요%s", comCode(err))
 		}
-		return "", err
+		return WriteReport{}, err
 	}
-	return out, nil
+	return WriteReport{Path: out, Warnings: warns}, nil
 }
 
 // plainHeader 는 과거 파일이 없을 때 기본 제목을 만든다.
@@ -283,39 +299,58 @@ func writeRows(wb, ws *ole.IDispatch, h *header, dataRow int, rows []OutRow) err
 		}
 	}
 
+	// 열마다 한 번에 쓴다. 행마다 칸마다 엑셀을 부르면 수백 행에서 느리다.
 	base1904 := getBool(wb, "Date1904")
+	names := []string{colDate, colInfra, colGubun, colDetail, colWork, colUser, colDept, colNo} // 처리시간은 따로 쓴다
+	grids := map[string][][]any{}
+	marks := map[string][]int{}
+	for _, name := range names {
+		grids[name] = make([][]any, n)
+	}
 	for i, row := range rows {
 		infra := row.Infra
 		if strings.TrimSpace(infra) == "" {
 			infra = "OO"
 		}
-		values := map[string]any{ // 처리시간은 비워 둔다
-			colDate: "", colInfra: infra, colGubun: row.Gubun, colDetail: row.Detail,
+		values := map[string]string{
+			colInfra: infra, colGubun: row.Gubun, colDetail: row.Detail,
 			colWork: row.Work, colUser: row.User, colDept: row.Dept, colNo: row.No,
 		}
-		if serial, ok := dateSerial(row.Date, base1904); ok {
-			values[colDate] = serial
-		}
-		for name, v := range values {
+		for _, name := range names {
+			if name == colDate {
+				if serial, ok := dateSerial(row.Date, base1904); ok {
+					grids[name][i] = []any{serial}
+					continue
+				}
+				values[name] = "" // 날짜를 읽지 못하면 확인 필요
+			}
+			s := values[name]
 			mark := row.Unsure && (name == colGubun || name == colDetail || name == colWork)
-			if s, ok := v.(string); ok {
-				if strings.TrimSpace(s) == "" {
-					s = needCheck
-				}
-				mark = mark || needsYellow(s)
-				// 앞의 작은따옴표는 "글로 저장" 표시다. 값에는 들어가지 않고, 수식·숫자·날짜로 바뀌지 않는다.
-				v = "'" + s
+			if strings.TrimSpace(s) == "" {
+				s = needCheck
 			}
-			c := h.cols[name]
-			err := with(ws, "Range", func(cell *ole.IDispatch) error {
-				if err := put(cell, "Value2", v); err != nil || !mark {
-					return err
-				}
-				return with(cell, "Interior", func(in *ole.IDispatch) error { return put(in, "Color", yellow) })
-			}, addr(first+i, c, first+i, c))
-			if err != nil {
-				return fmt.Errorf("%d번째 항목의 %s 값을 쓰지 못했습니다. 값이 너무 길지 않은지 확인하세요%s", i+1, name, comCode(err))
+			if mark || needsYellow(s) {
+				marks[name] = append(marks[name], i)
 			}
+			// 앞의 작은따옴표는 "글로 저장" 표시다. 값에는 들어가지 않고, 수식·숫자·날짜로 바뀌지 않는다.
+			grids[name][i] = []any{"'" + s}
+		}
+	}
+	for _, name := range names {
+		c := h.cols[name]
+		if err := putBlock(ws, addr(first, c, first+n-1, c), "Value2", grids[name]); err != nil {
+			return fmt.Errorf("%s 열의 값을 쓰지 못했습니다. 값이 너무 길지 않은지 확인하세요%s", name, comCode(err))
+		}
+		// 이어진 행은 한 번에 칠한다
+		for k := 0; k < len(marks[name]); {
+			e := k
+			for e+1 < len(marks[name]) && marks[name][e+1] == marks[name][e]+1 {
+				e++
+			}
+			if err := markYellow(ws, addr(first+marks[name][k], c, first+marks[name][e], c)); err != nil {
+				return err
+			}
+			k = e + 1
 		}
 	}
 	return nil

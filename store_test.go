@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestStoreReopen(t *testing.T) {
 	}
 	err = s.Update(func(d *Data) {
 		d.RefPath = `C:\x\ref.xlsx`
-		d.Refs = []RefRow{{"가", "나", "OO 다"}}
+		d.Refs = []RefRow{{"가", "나", "OO 다", ""}}
 		d.OldHist = []HistRow{{Gubun: "가", Detail: "나", Work: "작업", No: "REQ-1"}}
 		d.Known = []string{"REQ-1"}
 		d.Learned = []Learned{{Work: "작업", Gubun: "가", Detail: "나", Template: "OO 다"}}
@@ -143,5 +144,17 @@ func TestStoreTwoInstances(t *testing.T) {
 	add(b, "REQ-3")
 	if got := fmt.Sprint(b.Snapshot().Known); got != "[REQ-1 REQ-2 REQ-3]" {
 		t.Errorf("Known %s", got)
+	}
+}
+
+// 같은 작업내용을 다시 배울 때 처리시간을 확인하지 않았더라도 앞서 확인한 분은 남긴다.
+func TestTrimLearnedKeepsMinutes(t *testing.T) {
+	l := func(work, detail string, min int) Learned {
+		return Learned{Work: work, Gubun: "가", Detail: detail, Template: "OO", Minutes: min}
+	}
+	got := trimLearned([]Learned{l("a", "나", 45), l("a", "나", 0), l("b", "나", 20), l("b", "나", 30), l("c", "나", 10), l("c", "다", 0)})
+	want := []Learned{l("a", "나", 45), l("b", "나", 30), l("c", "다", 0)}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
 }

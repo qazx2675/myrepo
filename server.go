@@ -48,9 +48,9 @@ var webTypes = map[string]string{
 
 // ExcelAPI 는 엑셀을 쓰는 함수 묶음이다. 시험에서는 가짜로 바꾼다.
 type ExcelAPI struct {
-	ReadReference func(path string) ([]RefRow, error)
+	ReadReference func(path string) ([]RefRow, RefSheet, error)
 	ReadHistory   func(path string) ([]HistRow, error)
-	WriteResult   func(histPath, outDir string, rows []OutRow, now time.Time) (string, error)
+	WriteResult   func(histPath, outDir string, rows []OutRow, opt WriteOptions, now time.Time) (WriteReport, error)
 }
 
 // Server 는 화면과 API 를 제공한다.
@@ -233,8 +233,9 @@ type fileState struct {
 type stateReply struct {
 	Version string `json:"version"`
 	csvReply
-	Refs      []RefRow  `json:"refs"`
+	Refs      []RefRow  `json:"refs"` // 각 행의 time 은 기준표 4번째 칸(분이나 함수)이다
 	Ref       fileState `json:"ref"`
+	RefSheet  string    `json:"refSheet"` // 결과 파일에 넣을 기준표 시트 이름. 없으면 빈 글(기준표를 다시 읽어야 함수가 기준표를 쓸 수 있다)
 	Hist      fileState `json:"hist"`
 	Ready     bool      `json:"ready"`     // 과거 기록을 쓸 준비가 됨
 	HistError string    `json:"histError"` // 과거 기록을 쓰지 못하는 이유. 없으면 빈 글
@@ -246,7 +247,7 @@ func (s *Server) state() stateReply {
 	ready, msg := s.past.ready()
 	return stateReply{
 		Version: version, csvReply: s.csvState(), Ready: ready, HistError: msg,
-		Refs: append([]RefRow{}, d.Refs...),
+		Refs: append([]RefRow{}, d.Refs...), RefSheet: d.refSheetName(),
 		Ref:  fileState{Path: d.RefPath, Count: len(d.Refs), Time: d.RefTime, Missing: isMissing(d.RefPath)},
 		Hist: fileState{Path: d.HistPath, Count: d.histCount(), Time: d.HistTime, Missing: isMissing(d.HistPath)},
 	}
@@ -358,9 +359,15 @@ func (s *Server) load(w http.ResponseWriter, kind, path string) {
 	now := time.Now().Format(histTimeFormat)
 	if kind == "ref" {
 		var rows []RefRow
-		rows, err = s.xl.ReadReference(path)
+		var sheet RefSheet
+		rows, sheet, err = s.xl.ReadReference(path)
 		save = func() error {
-			return s.st.Update(func(d *Data) { d.RefPath, d.Refs, d.RefTime = path, rows, now })
+			return s.st.Update(func(d *Data) {
+				d.RefPath, d.Refs, d.RefTime, d.RefSheet = path, rows, now, nil
+				if sheet.Name != "" {
+					d.RefSheet = &sheet
+				}
+			})
 		}
 	} else {
 		var rows []HistRow
@@ -471,6 +478,10 @@ type gridRow struct {
 	slotReply
 	DupPast bool `json:"dupPast"` // 과거 업무량이나 이미 만든 파일에 있음
 	DupList bool `json:"dupList"` // 목록에 두 번 이상 있음
+	// Time 은 화면에 보일 처리시간이다. 분(숫자 글)이나 = 로 시작하는 함수(고르지 않은 첫 행 기준 그대로)이고 없으면 빈 글이다.
+	// TimeFrom 은 출처로 ref(기준표), common(설정의 공통 함수), past(가장 많이 쓴 과거 시간, 추정), 없으면 빈 글이다.
+	Time     string `json:"time"`
+	TimeFrom string `json:"timeFrom"`
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -484,10 +495,11 @@ func fillSlots(detail, template string) slotReply {
 func incKey(no string) string { return strings.ToUpper(strings.TrimSpace(no)) }
 
 // buildRow 는 번호 하나의 내용과 제안을 만든다. 날짜와 중복 표시는 부르는 쪽이 채운다.
-func (s *Server) buildRow(m *Matcher, refs []RefRow, no string) gridRow {
+func (s *Server) buildRow(m *Matcher, refs []RefRow, no, common string) gridRow {
 	row := gridRow{Suggestion: Suggestion{Row: -1}, Candidates: []Candidate{}, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
 	it, ok := s.pool.Get(no)
 	if !ok {
+		row.Time, row.TimeFrom = chooseTime(nil, common, nil)
 		return row
 	}
 	row.Found, row.User, row.Dept, row.Detail = true, it.User, it.Dept, it.Detail
@@ -497,6 +509,7 @@ func (s *Server) buildRow(m *Matcher, refs []RefRow, no string) gridRow {
 		row.Ref = &refs[n]
 		row.slotReply = fillSlots(it.Detail, refs[n].Template)
 	}
+	row.Time, row.TimeFrom = m.timeFor(row.Ref, common)
 	return row
 }
 
@@ -524,7 +537,7 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 		return // 기다리는 동안 화면이 요청을 거두었다
 	}
 	built := make([]gridRow, len(numbers))
-	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i]) }) {
+	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i], ix.common) }) {
 		fail(w, http.StatusInternalServerError, internalError)
 		return
 	}
@@ -544,11 +557,36 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"rows": rows, "warnings": append([]string{}, warnings...), "missing": missing})
 }
 
+// handleSlots 는 양식의 자리를 채운다. ref 를 함께 보내면 그 기준표 행의 처리시간도 준다.
+// 사용자가 다른 기준표 행을 고르면 화면이 이 길로 처리시간을 다시 얻는다. ref 의 time 은 믿지 않고 저장된 기준표에서 찾는다.
 func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Detail, Template string }
-	if readBody(w, r, &req) {
-		reply(w, http.StatusOK, fillSlots(req.Detail, req.Template))
+	var req struct {
+		Detail, Template string
+		Ref              *RefRow
 	}
+	if !readBody(w, r, &req) {
+		return
+	}
+	out := struct {
+		slotReply
+		Time     string `json:"time"`
+		TimeFrom string `json:"timeFrom"`
+	}{slotReply: fillSlots(req.Detail, req.Template)}
+	if req.Ref == nil {
+		out.Time, out.TimeFrom = chooseTime(nil, s.st.Snapshot().Cfg().TimeFormula, nil)
+		reply(w, http.StatusOK, out)
+		return
+	}
+	ix, ok := s.index(r.Context()) // 과거 시간까지 볼 수 있게 색인을 기다린다
+	if !ok {
+		return // 기다리는 동안 화면이 요청을 거두었다
+	}
+	var ref *RefRow
+	if i := slices.IndexFunc(ix.m.refs, func(x RefRow) bool { return x.Key() == req.Ref.Key() }); i >= 0 {
+		ref = &ix.m.refs[i]
+	}
+	out.Time, out.TimeFrom = ix.m.timeFor(ref, ix.common)
+	reply(w, http.StatusOK, out)
 }
 
 // ---------- 초안 ----------
@@ -639,12 +677,26 @@ type genRow struct {
 	Ref    *RefRow `json:"ref"`    // 고른 기준표 행
 	Text   string  `json:"text"`   // 작업내용
 	Unsure bool    `json:"unsure"`
+	// Time 은 화면이 보인 처리시간이다. "" 는 비움, "30" 은 분, "=" 로 시작하면 함수다. 필드가 없으면(옛 화면) 서버가 정한다.
+	Time *string `json:"time"`
+	// TimeFrom 은 그 시간의 출처다. ref, common, past 는 기준표·공통 함수·과거 추정이고, 빈 글은 사용자가 직접 넣은 것이다.
+	TimeFrom string `json:"timeFrom"`
+	// Manual 은 인시던트가 아닌 업무로 직접 더한 행이다. 번호가 비면 - 로 쓴다.
+	Manual bool `json:"manual"`
+
+	minutes int // 사용자가 확인한 분. 0 이면 없음
 }
 
 // outRow 는 엑셀에 쓸 행을 만든다. 모든 칸은 한 줄이다.
 func (g genRow) outRow() OutRow {
 	o := OutRow{Date: oneLine(g.Date), Infra: oneLine(g.Infra), Gubun: oneLine(g.Gubun), Work: oneLine(g.Text),
-		User: oneLine(g.User), Dept: oneLine(g.Dept), No: oneLine(g.No)}
+		User: oneLine(g.User), Dept: oneLine(g.Dept), No: oneLine(g.No), Manual: g.Manual}
+	if g.Manual && o.No == "" {
+		o.No = "-" // 인시던트 번호가 없는 업무. 확인 필요로 칠하지 않는다
+	}
+	if g.Time != nil {
+		o.Time = strings.TrimSpace(*g.Time)
+	}
 	if g.Ref != nil {
 		o.Gubun, o.Detail, o.Unsure = g.Ref.Gubun, g.Ref.Detail, g.Unsure
 	}
@@ -665,6 +717,9 @@ func (o OutRow) tooLong() bool {
 func (s *Server) learn(ctx context.Context, rows []genRow) (out []Learned, ok bool) {
 	var sure []genRow
 	for _, g := range rows {
+		if g.Manual && strings.TrimSpace(g.Detail) == "" {
+			g.Detail = g.Text // 직접 더한 업무는 쓴 작업내용으로 배운다
+		}
 		if g.Ref != nil && !g.Unsure && strings.TrimSpace(g.Detail) != "" {
 			sure = append(sure, g)
 		}
@@ -685,7 +740,7 @@ func (s *Server) learn(ctx context.Context, rows []genRow) (out []Learned, ok bo
 		if rs := []rune(segs[i]); len(rs) > maxLearnRunes {
 			segs[i] = string(rs[:maxLearnRunes])
 		}
-		out = append(out, Learned{Work: segs[i], Gubun: g.Ref.Gubun, Detail: g.Ref.Detail, Template: g.Ref.Template})
+		out = append(out, Learned{Work: segs[i], Gubun: g.Ref.Gubun, Detail: g.Ref.Detail, Template: g.Ref.Template, Minutes: g.minutes})
 	}
 	return out, ok
 }
@@ -708,11 +763,42 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	defer s.busy.Store(false)
 
 	d := s.st.Snapshot()
+	cfg := d.Cfg()
+	var ix *index // 처리시간을 보내지 않은 행(옛 화면)이 있을 때만 쓴다
 	var out []OutRow
 	for i, g := range req.Rows {
-		if g.Ref != nil && !slices.Contains(d.Refs, *g.Ref) {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행에서 고른 구분과 세부내용이 지금 기준표에 없습니다. 다시 고르세요", i+1))
+		// 화면이 보낸 ref 에는 처리시간이 없거나 옛것일 수 있어 구분·세부내용·양식으로 찾고, 저장된 기준표 행으로 바꿔 쓴다.
+		if g.Ref != nil {
+			at := slices.IndexFunc(d.Refs, func(x RefRow) bool { return x.Key() == g.Ref.Key() })
+			if at < 0 {
+				fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행에서 고른 구분과 세부내용이 지금 기준표에 없습니다. 다시 고르세요", i+1))
+				return
+			}
+			g.Ref = &d.Refs[at]
+		}
+		if !slices.Contains([]string{"", "ref", "common", "past"}, g.TimeFrom) {
+			fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행의 처리시간 출처가 올바르지 않습니다. 화면을 새로 고친 뒤 다시 만드세요", i+1))
 			return
+		}
+		if g.Time != nil {
+			t, err := NormalizeTime(*g.Time)
+			if err != nil {
+				fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행의 처리시간을 쓸 수 없습니다. %s", i+1, err.Error()))
+				return
+			}
+			g.Time = &t
+			if n, ok := ParseMinutes(t); ok && g.TimeFrom == "" {
+				req.Rows[i].minutes = n // 사용자가 직접 확인한 분은 학습한다. 기준표·공통 함수·과거 추정은 배우지 않는다
+			}
+		} else {
+			if ix == nil {
+				var ok bool
+				if ix, ok = s.index(r.Context()); !ok {
+					return
+				}
+			}
+			t, _ := ix.m.timeFor(g.Ref, cfg.TimeFormula)
+			g.Time = &t
 		}
 		o := g.outRow()
 		if o.tooLong() {
@@ -727,17 +813,19 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	path, err := s.xl.WriteResult(d.HistPath, s.outDir, out, time.Now())
+	rep, err := s.xl.WriteResult(d.HistPath, s.outDir, out, WriteOptions{Target: cfg.Target, Ref: d.RefSheet}, time.Now())
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	path := rep.Path
 	s.mu.Lock()
 	s.lastOut = path
 	s.mu.Unlock()
 
-	var warnings []string
-	res := map[string]any{"name": filepath.Base(path), "path": path, "learned": len(learned)}
+	// 처리시간 함수나 통계를 쓰지 못한 일은 warnings 로 따로 주고, 옛 화면이 보도록 warning 글에도 넣는다.
+	warnings := append([]string{}, rep.Warnings...)
+	res := map[string]any{"name": filepath.Base(path), "path": path, "learned": len(learned), "warnings": append([]string{}, rep.Warnings...)}
 	err = s.st.Update(func(d *Data) {
 		d.Learned = append(d.Learned, learned...)
 		known := map[string]bool{}
@@ -745,7 +833,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			known[incKey(no)] = true
 		}
 		for _, o := range out {
-			if k := incKey(o.No); k != "" && !known[k] {
+			if k := incKey(o.No); k != "" && !o.Manual && !known[k] { // 직접 더한 업무의 번호는 인시던트가 아니다
 				known[k] = true
 				d.Known = append(d.Known, o.No)
 			}

@@ -298,13 +298,13 @@ func TestExcelReadReference(t *testing.T) {
 		addSheet(t, wb, "안내", func(ws *ole.IDispatch) { set(t, ws, "A1", "이 파일은 기준표입니다") })
 	})
 	before := sum(t, path)
-	got, err := ReadReference(path)
+	got, err := readRefRows(path)
 	must(t, err)
 	want := []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 교체"},
-		{"인시던트관리", "장애 점검", "OO 점검"},
-		{"서비스 요청관리", "OS 재설치", "OO 재설치"},
-		{"서비스 요청관리", "계정 생성", "OO 계정"},
+		{"인시던트관리", "하드웨어 교체", "OO 교체", ""},
+		{"인시던트관리", "장애 점검", "OO 점검", ""},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치", ""},
+		{"서비스 요청관리", "계정 생성", "OO 계정", ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -335,9 +335,9 @@ func TestExcelReadReferenceRenamed(t *testing.T) {
 			fillRef(ws, [][]string{{"항목", "설명", "비고"}, {"사용법", "아래 시트를 보세요", "문의는 팀장"}})
 		})
 	})
-	got, err := ReadReference(path)
+	got, err := readRefRows(path)
 	must(t, err)
-	want := []RefRow{{"인시던트관리", "하드웨어 교체", "OO 교체"}, {"서비스 요청관리", "OS 재설치", "OO 등 OO대 재설치"}}
+	want := []RefRow{{"인시던트관리", "하드웨어 교체", "OO 교체", ""}, {"서비스 요청관리", "OS 재설치", "OO 등 OO대 재설치", ""}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
@@ -346,16 +346,16 @@ func TestExcelReadReferenceRenamed(t *testing.T) {
 		fillRef(ws, [][]string{{"a", "b", "c"}, {"인시던트관리", "장애 점검", "점검"}})
 		addSheet(t, wb, "빈시트", func(*ole.IDispatch) {})
 	})
-	got, err = ReadReference(plain)
+	got, err = readRefRows(plain)
 	must(t, err)
-	if want := []RefRow{{"인시던트관리", "장애 점검", "점검"}}; !reflect.DeepEqual(got, want) {
+	if want := []RefRow{{"인시던트관리", "장애 점검", "점검", ""}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
 }
 
 func TestExcelReadErrors(t *testing.T) {
 	one := makeBook(t, "한칸.xlsx", xlOpenXMLWorkbook, func(_, ws *ole.IDispatch) { set(t, ws, "A1", "x") })
-	_, err := ReadReference(one)
+	_, err := readRefRows(one)
 	if err == nil || !strings.Contains(err.Error(), "한칸.xlsx") || !strings.Contains(err.Error(), "기준표를 찾지 못했습니다") {
 		t.Error(err)
 	}
@@ -367,7 +367,7 @@ func TestExcelReadErrors(t *testing.T) {
 	if _, err = ReadHistory(part); err == nil || !strings.Contains(err.Error(), "일부.xlsx") || !strings.Contains(err.Error(), "업무량 표를 찾지 못했습니다") {
 		t.Error(err)
 	}
-	if _, err = WriteResult(part, t.TempDir(), sampleRows, fixedNow); err == nil || !strings.Contains(err.Error(), "업무량 표를 찾지 못했습니다") {
+	if _, err = plainWrite(part, t.TempDir(), sampleRows, fixedNow); err == nil || !strings.Contains(err.Error(), "업무량 표를 찾지 못했습니다") {
 		t.Error(err)
 	}
 	// 암호 파일은 숨은 암호 창에서 멈추지 않고 오류가 나야 한다.
@@ -477,7 +477,7 @@ func TestExcelReadWhileOpen(t *testing.T) {
 	}()
 	<-ready
 	got, err := ReadHistory(path)
-	_, err2 := WriteResult(path, t.TempDir(), sampleRows, fixedNow)
+	_, err2 := plainWrite(path, t.TempDir(), sampleRows, fixedNow)
 	close(done)
 	must(t, <-ended)
 	must(t, err)
@@ -508,7 +508,7 @@ func TestExcelWriteResult(t *testing.T) {
 		t.Run(fmt.Sprint(dataRows), func(t *testing.T) {
 			hist := pastBook(t, "과거.xlsx", xlOpenXMLWorkbook, dataRows, nil)
 			before, dir := sum(t, hist), t.TempDir()
-			out, err := WriteResult(hist, dir, sampleRows, fixedNow)
+			out, err := plainWrite(hist, dir, sampleRows, fixedNow)
 			must(t, err)
 			if filepath.Base(out) != "업무량_20261222_090807.xlsx" || filepath.Dir(out) != dir {
 				t.Error(out)
@@ -552,7 +552,7 @@ func TestExcelWriteResult(t *testing.T) {
 			})
 			checkNoLeak(t, out)
 
-			again, err := WriteResult(hist, dir, sampleRows[:1], fixedNow)
+			again, err := plainWrite(hist, dir, sampleRows[:1], fixedNow)
 			must(t, err)
 			if filepath.Base(again) != "업무량_20261222_090807_2.xlsx" {
 				t.Error(again)
@@ -585,7 +585,7 @@ func TestExcelWriteRenamedHeaders(t *testing.T) {
 			}
 		})
 	})
-	out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+	out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 	must(t, err)
 	inspect(t, out, func(wb, ws *ole.IDispatch) {
 		checkSample(t, wb, ws, 5)
@@ -599,7 +599,7 @@ func TestExcelWriteRenamedHeaders(t *testing.T) {
 }
 
 func TestExcelWritePlain(t *testing.T) {
-	out, err := WriteResult("", t.TempDir(), sampleRows, fixedNow)
+	out, err := plainWrite("", t.TempDir(), sampleRows, fixedNow)
 	must(t, err)
 	inspect(t, out, func(wb, ws *ole.IDispatch) {
 		checkSample(t, wb, ws, 2)
@@ -627,7 +627,7 @@ func TestExcelWriteInfraAndMarkers(t *testing.T) {
 	}
 	hist := pastBook(t, "과거.xlsx", xlOpenXMLWorkbook, 2, nil)
 	for path, first := range map[string]int{"": 2, hist: 5} {
-		out, err := WriteResult(path, t.TempDir(), rows, fixedNow)
+		out, err := plainWrite(path, t.TempDir(), rows, fixedNow)
 		must(t, err)
 		inspect(t, out, func(_, ws *ole.IDispatch) {
 			for i, r := range rows {
@@ -655,7 +655,7 @@ func TestExcelWriteNoPastRow(t *testing.T) {
 	hist := pastBook(t, "제목만.xlsx", xlOpenXMLWorkbook, 0, func(_, ws *ole.IDispatch) {
 		must(t, setFill(ws, "A5:I9", 0x0000FF))
 	})
-	out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+	out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 	must(t, err)
 	inspect(t, out, func(wb, ws *ole.IDispatch) {
 		checkSample(t, wb, ws, 5)
@@ -708,7 +708,7 @@ func TestExcelWriteMessySheet(t *testing.T) {
 		must(t, rangeCall(ws, "A4:J41", "AutoFilter", 5, "없는값"))
 	})
 	before := sum(t, hist)
-	out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+	out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 	must(t, err)
 	if before != sum(t, hist) {
 		t.Error("원본이 바뀜")
@@ -763,7 +763,7 @@ func TestExcelWriteTable(t *testing.T) {
 			}, "A4:I10")
 		}))
 	})
-	out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+	out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 	must(t, err)
 	inspect(t, out, func(wb, ws *ole.IDispatch) {
 		checkSample(t, wb, ws, 5)
@@ -790,20 +790,20 @@ func TestExcelWriteVariants(t *testing.T) {
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
 			hist := pastBook(t, name+".xlsx", xlOpenXMLWorkbook, 2, extra)
-			out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+			out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 			must(t, err)
 			inspect(t, out, func(wb, ws *ole.IDispatch) { checkSample(t, wb, ws, 5) })
 		})
 	}
 	t.Run("xls", func(t *testing.T) {
 		hist := pastBook(t, "옛날.xls", 56, 2, nil)
-		out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+		out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 		must(t, err)
 		inspect(t, out, func(wb, ws *ole.IDispatch) { checkSample(t, wb, ws, 5) })
 	})
 	t.Run("1904", func(t *testing.T) {
 		hist := pastBook(t, "맥.xlsx", xlOpenXMLWorkbook, 2, func(wb, _ *ole.IDispatch) { must(t, put(wb, "Date1904", true)) })
-		out, err := WriteResult(hist, t.TempDir(), sampleRows[:1], fixedNow)
+		out, err := plainWrite(hist, t.TempDir(), sampleRows[:1], fixedNow)
 		must(t, err)
 		inspect(t, out, func(_, ws *ole.IDispatch) {
 			if s := rangeStr(ws, "A5", "Text"); s != "12/18/2026" {
@@ -813,14 +813,14 @@ func TestExcelWriteVariants(t *testing.T) {
 	})
 	t.Run("시트 암호", func(t *testing.T) {
 		hist := pastBook(t, "잠금.xlsx", xlOpenXMLWorkbook, 2, func(_, ws *ole.IDispatch) { must(t, call(ws, "Protect", "synthetic")) })
-		_, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+		_, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 		if err == nil || !strings.Contains(err.Error(), "잠금.xlsx") || !strings.Contains(err.Error(), "보호") {
 			t.Error(err)
 		}
 	})
 	t.Run("문서 구조 보호", func(t *testing.T) {
 		hist := pastBook(t, "구조.xlsx", xlOpenXMLWorkbook, 2, func(wb, _ *ole.IDispatch) { must(t, call(wb, "Protect", "synthetic", true)) })
-		out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+		out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 		t.Log(out, err)
 		if err != nil && !strings.Contains(err.Error(), "보호") {
 			t.Error(err)
@@ -839,7 +839,7 @@ func TestExcelHugeUsedRange(t *testing.T) {
 		t.Errorf("%d행", len(got))
 	}
 	start = time.Now()
-	out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+	out, err := plainWrite(hist, t.TempDir(), sampleRows, fixedNow)
 	must(t, err)
 	t.Logf("쓰기 %v", time.Since(start))
 	inspect(t, out, func(wb, ws *ole.IDispatch) { checkSample(t, wb, ws, 5) })
@@ -875,4 +875,16 @@ func TestExcelReadHistory30000(t *testing.T) {
 	if took > 30*time.Second {
 		t.Errorf("너무 느림 %v", took)
 	}
+}
+
+// plainWrite 는 처리시간·기준표 없이 결과 파일 경로만 돌려주는 WriteResult 다. 옛 시험이 쓴다.
+func plainWrite(hist, dir string, rows []OutRow, now time.Time) (string, error) {
+	rep, err := WriteResult(hist, dir, rows, WriteOptions{Target: 450}, now)
+	return rep.Path, err
+}
+
+// readRefRows 는 기준표 행만 돌려주는 ReadReference 다.
+func readRefRows(path string) ([]RefRow, error) {
+	rows, _, err := ReadReference(path)
+	return rows, err
 }

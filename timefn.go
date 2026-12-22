@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -189,6 +190,9 @@ func CheckFormula(formula string) error {
 			if !ok {
 				return errors.New("작은따옴표(')가 짝이 맞지 않습니다")
 			}
+			if strings.ContainsAny(string(rs[i:end]), "[]") { // '[파일.xlsx]시트'!A1 은 다른 파일이다
+				return errors.New("대괄호([ ])는 쓸 수 없습니다. 다른 파일이나 표 이름은 참조할 수 없습니다")
+			}
 			i = end
 		case r == '[' || r == ']':
 			return errors.New("대괄호([ ])는 쓸 수 없습니다. 다른 파일이나 표 이름은 참조할 수 없습니다")
@@ -259,4 +263,101 @@ func ParseMinutes(s string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// FormulaSheets 는 함수가 시트 이름을 붙여 참조하는 시트 이름을 처음 나온 순서로 준다. 문자열 안의 글은 보지 않는다.
+func FormulaSheets(formula string) []string {
+	rs := []rune(formula)
+	var out []string
+	add := func(name string) {
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	for i := 0; i < len(rs); {
+		switch r := rs[i]; {
+		case r == '"':
+			i, _ = skipQuoted(rs, i, '"')
+		case r == '\'':
+			end, ok := skipQuoted(rs, i, '\'')
+			if ok && end < len(rs) && rs[end] == '!' {
+				add(strings.ReplaceAll(string(rs[i+1:end-1]), "''", "'"))
+			}
+			i = end
+		case isWordRune(r):
+			j := readWord(rs, i)
+			if j < len(rs) && rs[j] == '!' {
+				add(string(rs[i:j]))
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+// RefTimeCell 은 기준표 4번째 칸이 처리시간으로 무엇을 뜻하는지 정한다. formula 는 칸의 수식 글(상수면 값 그대로),
+// value 는 계산된 값이다. 결과는 분(숫자 글), 함수(= 로 시작), 또는 빈 글이다.
+//   - 수식이 아니면 값이 분일 때만 쓴다.
+//   - 시트 이름을 붙여 참조하는 함수는 업무량 행에 쓰는 함수로 보고 그대로 둔다. (기준표 시트가 결과에 들어간다)
+//   - 시트 이름 없이 기준표 칸만 계산하는 수식(=B2*2, =30+15)은 업무량 행에서는 다른 칸을 가리키게 되므로 계산된 값을 쓴다.
+//   - 값이 분이 아닌 숫자면 쓰지 않고, 값이 오류나 글이면(기준표 시트에서는 계산할 수 없는 함수) 함수로 본다.
+func RefTimeCell(formula, value string) string {
+	minutes := func(s string) string {
+		if n, ok := ParseMinutes(s); ok {
+			return strconv.Itoa(n)
+		}
+		return ""
+	}
+	f := strings.TrimSpace(formula)
+	if !strings.HasPrefix(f, "=") || CheckFormula(f) != nil {
+		return minutes(value)
+	}
+	if len(FormulaSheets(f)) > 0 {
+		return f
+	}
+	if v := minutes(value); v != "" {
+		return v
+	}
+	if _, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+		return "" // 분이 아닌 숫자
+	}
+	return f
+}
+
+// NormalizeTime 은 화면이 보낸 처리시간을 검사해 빈 글, 분(숫자 글), 함수 중 하나로 만든다.
+func NormalizeTime(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(s, "=") {
+		if err := CheckFormula(s); err != nil {
+			return "", err
+		}
+		return s, nil
+	}
+	n, ok := ParseMinutes(s)
+	if !ok {
+		return "", errors.New("처리시간은 0~1440 사이의 분(정수)이나 =로 시작하는 함수만 쓸 수 있습니다")
+	}
+	return strconv.Itoa(n), nil
+}
+
+// chooseTime 은 사용자가 직접 넣은 시간이 없을 때의 순서로 처리시간을 정한다. 기준표, 설정의 공통 함수, 가장 많이 쓴 과거 시간이다.
+// 두 번째 값은 출처로 ref, common, past 중 하나이고, 시간이 없으면 빈 글이다. past 는 행이 있을 때만 부른다.
+func chooseTime(ref *RefRow, common string, past func() (int, bool)) (text, from string) {
+	if ref != nil && ref.Time != "" {
+		return ref.Time, "ref"
+	}
+	if common != "" {
+		return common, "common"
+	}
+	if ref != nil && past != nil {
+		if n, ok := past(); ok && n > 0 {
+			return strconv.Itoa(n), "past"
+		}
+	}
+	return "", ""
 }

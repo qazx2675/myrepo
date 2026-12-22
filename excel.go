@@ -25,7 +25,24 @@ type OutRow struct {
 	Dept   string `json:"dept"`
 	No     string `json:"no"`
 	Unsure bool   `json:"unsure"`
+	Time   string `json:"time"`   // 처리시간. 빈 글, 분(숫자 글), 또는 = 로 시작하는 함수(첫 행 기준, 행마다 번호를 바꿔 쓴다)
+	Manual bool   `json:"manual"` // 인시던트가 아닌 업무로 직접 더한 행
 }
+
+// RefSheet 는 기준표가 든 시트의 값이다. 시간 함수가 기준표를 참조할 때 결과 파일에 같은 이름·같은 위치로 넣는다.
+// Top, Left 는 1부터 센 시트의 첫 칸이다. 수식과 서식은 담지 않는다.
+type RefSheet struct {
+	Name  string     `json:"name"`
+	Top   int        `json:"top"`
+	Left  int        `json:"left"`
+	Cells [][]string `json:"cells"`
+	Cut   bool       `json:"cut,omitempty"` // 한도(5,000행, 30열)를 넘어 뒷부분을 뺌
+}
+
+const (
+	maxRefSheetRows = 5000
+	maxRefSheetCols = 30
+)
 
 const needCheck = "확인 필요"
 
@@ -54,7 +71,7 @@ const (
 
 var (
 	histColumns = []string{colDate, colInfra, colGubun, colDetail, colWork, colTime, colUser, colDept, colNo}
-	refColumns  = []string{colGubun, colDetail, colWork}
+	refColumns  = []string{colGubun, colDetail, colWork, colTime} // 기준표 A~D
 )
 
 // ---------- 엑셀 없이 시험할 수 있는 함수 ----------
@@ -141,7 +158,7 @@ func refError(path string) error {
 	return fmt.Errorf("%q 파일에서 기준표를 찾지 못했습니다. A열 구분, B열 세부내용, C열 작업내용 순서인지 확인하세요. 제목 이름은 달라도 됩니다", filepath.Base(path))
 }
 
-// refRows 는 A~C 값을 기준표 행으로 바꾼다. 제목은 이름이 아니라 위치로 정한다.
+// refRows 는 A~C 값을 기준표 행으로 바꾼다. D 는 RefTimeCell 을 거친 처리시간이고 없어도 된다. 제목은 이름이 아니라 위치로 정한다.
 // 처음 20행에서 A, B, C 가 모두 찬 첫 줄이 제목이다. 그 줄의 C 에 칸(OO 등)이 있으면 제목이 없는 표이고 그 줄이 첫 자료다.
 func refRows(grid [][]string) []RefRow {
 	start, head := len(grid), []string(nil)
@@ -158,7 +175,7 @@ func refRows(grid [][]string) []RefRow {
 		break
 	}
 	var out []RefRow
-	seen := map[RefRow]bool{}
+	seen := map[refKey]int{} // 같은 행이 또 나오면 처음 것을 두되, 처리시간이 비어 있으면 뒤의 값을 쓴다
 	gubun, detail := "", ""
 	for _, line := range grid[start:] {
 		a, b, c := strings.TrimSpace(cellAt(line, 0)), strings.TrimSpace(cellAt(line, 1)), strings.TrimSpace(cellAt(line, 2))
@@ -174,10 +191,12 @@ func refRows(grid [][]string) []RefRow {
 		if b != "" {
 			detail = b
 		}
-		row := RefRow{Gubun: gubun, Detail: detail, Template: c} // 빈 세부내용은 같은 구분 안의 위 값을 쓴다
-		if !seen[row] {
-			seen[row] = true
+		row := RefRow{Gubun: gubun, Detail: detail, Template: c, Time: strings.TrimSpace(cellAt(line, 3))} // 빈 세부내용은 같은 구분 안의 위 값을 쓴다
+		if i, ok := seen[row.Key()]; !ok {
+			seen[row.Key()] = len(out)
 			out = append(out, row)
+		} else if out[i].Time == "" {
+			out[i].Time = row.Time
 		}
 	}
 	return out
@@ -389,38 +408,32 @@ func readError(path string, err error) error {
 	return err
 }
 
-// ReadReference 는 기준표(A 구분, B 세부내용, C 작업내용)를 읽는다. 열 위치로 정하고 제목 이름은 보지 않는다.
+// ReadReference 는 기준표(A 구분, B 세부내용, C 작업내용, D 처리시간)를 읽는다. 열 위치로 정하고 제목 이름은 보지 않는다.
 // 칸(OO 등)이 있는 작업내용이 든 첫 시트를 쓰고, 없으면 기준표 행이 나온 첫 시트를 쓴다.
-func ReadReference(path string) ([]RefRow, error) {
+// D 는 없어도 된다. 있으면 RefTimeCell 로 분이나 함수를 정한다. 기준표 시트의 값도 함께 돌려준다.
+func ReadReference(path string) ([]RefRow, RefSheet, error) {
 	abs, err := checkFile(path)
 	if err != nil {
-		return nil, err
+		return nil, RefSheet{}, err
 	}
 	var out []RefRow
+	var sheet RefSheet
 	err = withExcel(func(_, books *ole.IDispatch) error {
 		return withSource(books, abs, func(wb *ole.IDispatch) error {
 			return with(wb, "Worksheets", func(sheets *ole.IDispatch) error {
 				var first []RefRow
+				firstAt, outAt := 0, 0
 				for i, n := 1, int(getNum(sheets, "Count")); i <= n && out == nil; i++ {
 					err := with(sheets, "Item", func(ws *ole.IDispatch) error {
-						rows, _, err := usedEnd(ws)
+						got, err := readRefSheetRows(ws)
 						if err != nil {
 							return err
 						}
-						h := &header{lastRow: rows, cols: map[string]int{}}
-						for j, c := range refColumns {
-							h.cols[c] = j + 1
-						}
-						var grid [][]string
-						if err := eachChunk(ws, h, func(_ int, g [][]string) { grid = append(grid, g...) }); err != nil {
-							return err
-						}
-						got := refRows(grid)
 						if first == nil {
-							first = got
+							first, firstAt = got, i
 						}
 						if slices.ContainsFunc(got, func(r RefRow) bool { _, slots := SplitTemplate(r.Template); return len(slots) > 0 }) {
-							out = got
+							out, outAt = got, i
 						}
 						return nil
 					}, i)
@@ -429,19 +442,97 @@ func ReadReference(path string) ([]RefRow, error) {
 					}
 				}
 				if out == nil {
-					out = first
+					out, outAt = first, firstAt
 				}
-				return nil
+				if len(out) == 0 {
+					return nil
+				}
+				return with(sheets, "Item", func(ws *ole.IDispatch) (err error) {
+					sheet, err = snapshotSheet(ws)
+					return err
+				}, outAt)
 			})
 		})
 	})
 	if err != nil {
-		return nil, readError(abs, err)
+		return nil, RefSheet{}, readError(abs, err)
 	}
 	if len(out) == 0 {
-		return nil, refError(abs)
+		return nil, RefSheet{}, refError(abs)
 	}
-	return out, nil
+	return out, sheet, nil
+}
+
+// readRefSheetRows 는 시트 한 장의 기준표 행을 읽는다. D 열에 수식이 있을 때만 수식 글을 따로 읽는다.
+func readRefSheetRows(ws *ole.IDispatch) ([]RefRow, error) {
+	rows, _, err := usedEnd(ws)
+	if err != nil {
+		return nil, err
+	}
+	h := &header{lastRow: rows, cols: map[string]int{}}
+	for j, c := range refColumns {
+		h.cols[c] = j + 1
+	}
+	const timeCol = 4
+	hasFormula := false
+	if rows > 0 {
+		err = with(ws, "Range", func(r *ole.IDispatch) error {
+			b, ok := getVal(r, "HasFormula").(bool)
+			hasFormula = b || !ok // 일부만 수식이면 값이 비어 있다
+			return nil
+		}, addr(1, timeCol, rows, timeCol))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var grid [][]string
+	var readErr error
+	err = eachChunk(ws, h, func(top int, g [][]string) {
+		if hasFormula && readErr == nil {
+			var f [][]string
+			if f, readErr = readBlock(ws, "Formula", addr(top, timeCol, top+len(g)-1, timeCol)); readErr == nil {
+				for r := range g {
+					g[r][timeCol-1] = RefTimeCell(cellAt(f[r], 0), g[r][timeCol-1])
+				}
+			}
+		} else if !hasFormula {
+			for r := range g {
+				g[r][timeCol-1] = RefTimeCell("", g[r][timeCol-1])
+			}
+		}
+		grid = append(grid, g...)
+	})
+	if err = errors.Join(err, readErr); err != nil {
+		return nil, err
+	}
+	return refRows(grid), nil
+}
+
+// snapshotSheet 는 시트의 사용 범위 값을 읽는다. 한도를 넘으면 앞부분만 읽고 Cut 을 켠다.
+func snapshotSheet(ws *ole.IDispatch) (RefSheet, error) {
+	sh := RefSheet{Name: getStr(ws, "Name"), Top: 1, Left: 1}
+	rows, cols, err := usedEnd(ws)
+	if err != nil {
+		return sh, err
+	}
+	err = with(ws, "UsedRange", func(u *ole.IDispatch) error {
+		sh.Top, sh.Left = int(getNum(u, "Row")), int(getNum(u, "Column"))
+		return nil
+	})
+	if err != nil {
+		return sh, err
+	}
+	nr, nc := rows-sh.Top+1, cols-sh.Left+1
+	if nr > maxRefSheetRows || nc > maxRefSheetCols {
+		sh.Cut = true
+		nr, nc = min(nr, maxRefSheetRows), min(nc, maxRefSheetCols)
+	}
+	if nr < 1 || nc < 1 {
+		sh.Cells = [][]string{}
+		return sh, nil
+	}
+	sh.Cells, err = readBlock(ws, "Value2", addr(sh.Top, sh.Left, sh.Top+nr-1, sh.Left+nc-1))
+	return sh, err
 }
 
 // ReadHistory 는 과거 업무량을 읽는다. 월별로 나뉜 파일을 위해 업무량 표가 있는 시트를 모두 읽는다.

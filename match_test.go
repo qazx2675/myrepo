@@ -9,10 +9,10 @@ import (
 
 func testRefs() []RefRow {
 	return []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 OO인프라 하드웨어 교체 (OO)"},
-		{"인시던트관리", "장애 점검", "OO 등 OO대 OO인프라 장애 점검 (OO)"},
-		{"서비스 요청관리", "OS 재설치", "OO 등 OO대 OO인프라 OS재설치 (OO)"},
-		{"서비스 요청관리", "계정 생성", "OO 등 OO대 OO인프라 계정 생성 (OO)"},
+		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 OO인프라 하드웨어 교체 (OO)", ""},
+		{"인시던트관리", "장애 점검", "OO 등 OO대 OO인프라 장애 점검 (OO)", ""},
+		{"서비스 요청관리", "OS 재설치", "OO 등 OO대 OO인프라 OS재설치 (OO)", ""},
+		{"서비스 요청관리", "계정 생성", "OO 등 OO대 OO인프라 계정 생성 (OO)", ""},
 	}
 }
 
@@ -70,8 +70,8 @@ func TestSuggest(t *testing.T) {
 
 func TestSuggestTie(t *testing.T) {
 	refs := []RefRow{
-		{"구분A", "서버 점검", "OO 서버 점검"},
-		{"구분B", "서버 점검", "OO 서버 점검"},
+		{"구분A", "서버 점검", "OO 서버 점검", ""},
+		{"구분B", "서버 점검", "OO 서버 점검", ""},
 	}
 	got := Suggest("서버 점검 완료", refs, nil, nil)
 	if got.Unsure != true || got.Row < 0 {
@@ -109,10 +109,10 @@ func TestNormalize(t *testing.T) {
 
 func TestSuggestShortWork(t *testing.T) {
 	refs := []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 OO인프라 하드웨어 교체 (OO)"},
-		{"인시던트관리", "장애 점검", "OO 등 OO대 OO인프라 장애 점검"},
-		{"서비스 요청관리", "OS 재설치", "OO 등 OO대 OO인프라 OS재설치 (OO)"},
-		{"서비스 요청관리", "계정 생성", "OO 등 OO대 OO인프라 계정 생성"},
+		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 OO인프라 하드웨어 교체 (OO)", ""},
+		{"인시던트관리", "장애 점검", "OO 등 OO대 OO인프라 장애 점검", ""},
+		{"서비스 요청관리", "OS 재설치", "OO 등 OO대 OO인프라 OS재설치 (OO)", ""},
+		{"서비스 요청관리", "계정 생성", "OO 등 OO대 OO인프라 계정 생성", ""},
 	}
 	for _, c := range []struct {
 		work   string
@@ -175,7 +175,7 @@ func TestMatcherLongText(t *testing.T) {
 }
 
 func TestMatcherShortSegmentCannotWin(t *testing.T) {
-	refs := []RefRow{{"가", "교체", "OO 교체"}, {"나", "재설치", "OO 재설치 완료"}}
+	refs := []RefRow{{"가", "교체", "OO 교체", ""}, {"나", "재설치", "OO 재설치 완료", ""}}
 	// "교체" 한 줄은 글자쌍이 1개라 이길 수 없다
 	s, _ := NewMatcher(refs, nil, nil).Suggest("교체\nweb01 서버 재설치 완료 요청")
 	if s.Row != 1 {
@@ -227,7 +227,7 @@ func TestMatcherConcurrent(t *testing.T) {
 func BenchmarkMatcher(b *testing.B) {
 	refs := make([]RefRow, 100)
 	for i := range refs {
-		refs[i] = RefRow{fmt.Sprintf("구분%d", i%5), fmt.Sprintf("작업%d 점검 교체 설치", i), fmt.Sprintf("OO 등 OO대 작업%d 점검 (OO)", i)}
+		refs[i] = RefRow{fmt.Sprintf("구분%d", i%5), fmt.Sprintf("작업%d 점검 교체 설치", i), fmt.Sprintf("OO 등 OO대 작업%d 점검 (OO)", i), ""}
 	}
 	hist := make([]HistRow, 5000)
 	for i := range hist {

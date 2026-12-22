@@ -48,7 +48,7 @@ func synthRefs(n int) []RefRow {
 	things := strings.Fields("서버 스토리지 네트워크 방화벽 계정 디스크 메모리 LDAP DNS 백업 인증서 펌웨어")
 	for i := range out {
 		d := things[i%len(things)] + " " + acts[i/len(things)%len(acts)]
-		out[i] = RefRow{fmt.Sprintf("구분%d", i%5), d, "OO 등 OO대 OO인프라 " + d + " (OO)"}
+		out[i] = RefRow{fmt.Sprintf("구분%d", i%5), d, "OO 등 OO대 OO인프라 " + d + " (OO)", ""}
 	}
 	return out
 }

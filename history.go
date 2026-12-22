@@ -181,6 +181,8 @@ type index struct {
 	m     *Matcher
 	c     *Completer
 	known map[string]bool // 이미 만든 파일의 번호
+	// common 은 설정의 공통 처리시간 함수다.
+	common string
 }
 
 // used 는 과거 업무량이나 이미 만든 파일에 있는 번호인지 본다.
@@ -288,7 +290,7 @@ func (s *Server) index(ctx context.Context) (*index, bool) {
 	}
 	d := s.st.Snapshot()
 	cfg := d.Cfg()
-	x := &index{rev: d.rev, past: past, m: newMatcher(d.Refs, past, d.Learned, cfg), c: newCompleter(cfg, past.comp, d.Learned), known: map[string]bool{}}
+	x := &index{rev: d.rev, past: past, m: newMatcher(d.Refs, past, d.Learned, cfg), c: newCompleter(cfg, past.comp, d.Learned), known: map[string]bool{}, common: cfg.TimeFormula}
 	for _, no := range d.Known {
 		x.known[incKey(no)] = true
 	}

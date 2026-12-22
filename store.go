@@ -25,8 +25,17 @@ type Data struct {
 	OldHist []HistRow `json:"hist,omitempty"`
 	// Settings 는 한 번도 저장하지 않았으면 nil 이다. 그러면 기본값을 쓴다.
 	Settings *Settings `json:"settings,omitempty"`
+	// RefSheet 는 기준표가 든 시트의 값이다. 시간 함수가 기준표를 참조할 때 결과 파일에 넣는다. v0.2.0 자료에는 없다.
+	RefSheet *RefSheet `json:"refSheet,omitempty"`
 
 	rev int64 // 저장할 때마다 늘어난다. 색인을 다시 만들지 정하는 데 쓴다
+}
+
+func (d Data) refSheetName() string {
+	if d.RefSheet == nil {
+		return ""
+	}
+	return d.RefSheet.Name
 }
 
 func (d Data) histCount() int { return max(d.HistCount, len(d.OldHist)) }
@@ -88,6 +97,10 @@ func cloneData(d Data) Data {
 	d.Refs = append([]RefRow(nil), d.Refs...)
 	d.Learned = append([]Learned(nil), d.Learned...)
 	d.Known = append([]string(nil), d.Known...)
+	if d.RefSheet != nil { // 칸은 만든 뒤 바꾸지 않으므로 겉만 복사한다
+		c := *d.RefSheet
+		d.RefSheet = &c
+	}
 	if d.Settings != nil {
 		c := d.Cfg()
 		d.Settings = &c
@@ -111,13 +124,17 @@ func (s *Store) Rev() int64 {
 
 // trimLearned 는 같은 작업내용을 하나로 줄이고(최신 유지) 최근 maxLearned 개만 남긴다.
 func trimLearned(in []Learned) []Learned {
-	seen := map[string]bool{}
+	seen := map[string]int{} // 작업내용 -> rev 에서의 위치
 	var rev []Learned
 	for i := len(in) - 1; i >= 0; i-- {
-		if seen[in[i].Work] {
+		if at, ok := seen[in[i].Work]; ok {
+			// 최신 것에 처리시간이 없으면, 같은 기준표 행에 앞서 확인한 분을 물려받는다
+			if r := &rev[at]; r.Minutes == 0 && in[i].Minutes > 0 && in[i].Gubun == r.Gubun && in[i].Detail == r.Detail && in[i].Template == r.Template {
+				r.Minutes = in[i].Minutes
+			}
 			continue
 		}
-		seen[in[i].Work] = true
+		seen[in[i].Work] = len(rev)
 		rev = append(rev, in[i])
 		if len(rev) == maxLearned {
 			break
