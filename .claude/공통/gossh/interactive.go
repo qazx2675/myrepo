@@ -58,6 +58,7 @@ func runInteractive(host, user, port, password string, timeout time.Duration) in
 	// -J 를 줬으면 직접 접속이 접속 단계에서 실패할 때 안내를 찍고 점프 서버 경유로 접속한다.
 	opts := dialOpts{noLoginLimit: true}
 	if activeJump != nil {
+		activeJump.noLoginLimit = true // 점프 서버 비밀번호도 사람이 치므로 점프 서버 로그인에도 -t 제한을 두지 않는다
 		opts.beforeJump = func() {
 			fmt.Fprintf(os.Stderr, "[점프] 직접 접속 실패, %s 경유로 접속합니다.\n", activeJump.name)
 		}
