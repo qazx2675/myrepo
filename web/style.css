@@ -29,7 +29,7 @@ textarea{display:block;width:100%;margin-top:6px;padding:8px;font:14px/1.6 Conso
 select,input{display:block;font:14px "Malgun Gothic",sans-serif;padding:6px 8px;border:1px solid #9aa6b5;border-radius:5px;background:#fff;color:var(--ink);min-width:110px;max-width:100%}
 .bar input{flex:1 1 220px}
 .empty{background:var(--warn)}
-main{max-width:1500px}
+main{max-width:1800px}
 .ver{font-size:13px;font-weight:400;color:var(--sub)}
 .need{background:var(--warn)!important}
 .notice{margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--tool);border-radius:6px;background:#f4f6fc;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -56,7 +56,8 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid tr.on td{background:#eef3ff}
 .grid td.idx{color:var(--sub);text-align:right}
 .grid td.no{font-weight:700}
-.grid td.mark{white-space:normal;min-width:150px}
+.grid td.mark{white-space:normal;min-width:112px}
+.grid td:has(.sent){width:100%}
 .grid input,.grid select{display:block;font:13px "Malgun Gothic",sans-serif;height:28px;border:1px solid transparent;background:transparent;width:100%;min-width:0;padding:2px 4px;border-radius:3px}
 .grid input:hover,.grid select:hover{border-color:#b8c2cf}
 .grid input:focus,.grid select:focus{outline:2px solid var(--tool);background:#fff}
@@ -64,7 +65,7 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid [data-c=infra]{width:38px}
 .grid [data-c=g]{width:84px}
 .grid [data-c=d]{width:100px}
-.grid [data-c=user]{width:56px}
+.grid [data-c=user]{width:78px}
 .grid [data-c=dept]{width:92px}
 .sent{position:relative;min-width:230px;height:28px}
 .sent.need{background:var(--warn)}
@@ -82,3 +83,5 @@ aside pre{white-space:pre-wrap;font:14px/1.7 "Malgun Gothic",sans-serif;margin:6
 .summary{margin:14px 0 0;font-weight:700}
 .result{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 :focus-visible{outline:3px solid #7fa2ff;outline-offset:1px}
+/* 좁은 창에서는 상세 내용을 표 위에 고정 높이로 두어 작업내용 칸을 넓힌다 */
+@media(max-width:1400px){.work{grid-template-columns:minmax(0,1fr)}.work aside{order:-1;position:static}.work aside pre{height:72px;max-height:none}}
