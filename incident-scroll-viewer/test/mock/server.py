@@ -34,16 +34,24 @@ def inc(i):
 
 def detail_data(i):
     d = inc(i)
+    if i == 1:
+        body = '현상: 서버%d /data 사용량 %d%% 초과\n원인: 로그 누적\n요청일: 2026-12-18\n조치: web01 등 12대 Rocky 8.10 재설치 완료' % (i % 5 + 1, 80 + i % 20)
+    elif i == 2:
+        body = '현상: 서버%d /data 사용량 %d%% 초과\n원인: 확인 필요\n요청 사항: 서버 상태 확인 부탁드립니다' % (i % 5 + 1, 80 + i % 20)
+    elif i == 3:
+        body = '현상: 서버%d /data 사용량 %d%% 초과\n원인: 분석 중\n상태 안내: 담당자 확인 예정입니다' % (i % 5 + 1, 80 + i % 20)
+    else:
+        body = '현상: 서버%d /data 사용량 %d%% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 %d)' % (i % 5 + 1, 80 + i % 20, i)
     return {
         'no': 'REQ-%d' % (1000 + i),
         'title': d['title'],
         'status': d['status'],
         'who': d['who'],
         'dept': d['dept'],
-        'body': '현상: 서버%d /data 사용량 %d%% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 %d)' % (i % 5 + 1, 80 + i % 20, i),
+        'body': body,
         'comments': [
             {'author': '담당자%d' % n, 'date': '2026-12-%02d' % ((i + n) % 28 + 1),
-             'text': '인시던트 %d 코멘트 %d - 조치 내용 기록' % (i, n)}
+             'text': 'web02 디스크 교체 완료했습니다. 확인 부탁드립니다.' if (i == 2 and n == 1) else '인시던트 %d 코멘트 %d - 조치 내용 기록' % (i, n)}
             for n in range(1, 9)
         ],
     }

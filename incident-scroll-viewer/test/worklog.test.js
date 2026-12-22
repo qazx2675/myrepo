@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseLine, findWork, formatSummary } = require('../extension/worklog.js');
+const { parseLine, findWork, pickLearned, formatSummary } = require('../extension/worklog.js');
 
 test('parseLine: 날짜와 검색 셀 분리', () => {
   const t = new Date(2026, 11, 22);
@@ -60,11 +60,37 @@ test('findWork: 완료된 작업내용 추출', () => {
     ['계정 생성되었습니다', '계정 생성되었습니다'],
     ['요청하신 web01 재설치 완료했습니다', '요청하신 web01 재설치 완료했습니다'],
     ['web01 재설치 요청 완료', ''],
-    ['담당자1 : web01 재설치 완료', 'web01 재설치 완료']
+    ['담당자1 : web01 재설치 완료', 'web01 재설치 완료'],
+    ['web01 재설치 완료되었습니다. 확인 부탁드립니다', 'web01 재설치 완료되었습니다'],
+    ['web01 재설치 완료되었습니다.', 'web01 재설치 완료되었습니다'],
+    ['Rocky 8.10 재설치 완료', 'Rocky 8.10 재설치 완료'],
+    ['2026-12-18 14:30 web01 재설치 완료', '2026-12-18 14:30 web01 재설치 완료'],
+    ['http://a.b/c 설정 변경 완료', 'http://a.b/c 설정 변경 완료'],
+    ['1팀장 : web01 재설치 완료', '1팀장 : web01 재설치 완료'],
+    ['담당자1:web01 재설치 완료', '담당자1:web01 재설치 완료'],
+    ['web01 재설치 완료! 확인 부탁드립니다? a02 교체 완료.', 'web01 재설치 완료! / a02 교체 완료']
   ];
 
   for (const [input, expected] of cases) {
     assert.equal(findWork(input), expected, input);
+  }
+});
+
+test('pickLearned: 학습한 작업내용 칸 값 판정', () => {
+  const cases = [
+    ['현상: a 초과\n원인: 분석 중\n상태 안내: 담당자 확인 예정입니다', ''],
+    ['현상: a\n조치: web01 등 12대 Rocky 8.10 재설치 완료', 'web01 등 12대 Rocky 8.10 재설치 완료'],
+    ['web01 메모리 교체', 'web01 메모리 교체'],
+    ['web01 메모리 교체.', 'web01 메모리 교체'],
+    ['-', ''],
+    ['없음', ''],
+    ['', ''],
+    [null, ''],
+    ['작업내용: web01 메모리 교체 완료', 'web01 메모리 교체 완료']
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.equal(pickLearned(input), expected, String(input));
   }
 });
 

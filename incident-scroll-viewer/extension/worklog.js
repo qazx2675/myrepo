@@ -13,7 +13,7 @@
   const NEGATE_WORK = /(?:미완료|완료\s*(?:되지\s*않|못|안|전)|되지\s*않았|하지\s*못|못\s*했|못\s*함|안\s*됨|안\s*됐|불가)/;
   const ACTION_WORD = /(?:재설치|설치|교체|재기동|재시작|리부팅|점검|변경|수정|적용|패치|업데이트|업그레이드|증설|축소|추가|삭제|제거|생성|복구|복원|백업|이전|이관|배포|반영|설정|구성|초기화|차단|허용|오픈|개방|등록|해제|중지|중단|시작|기동|실행|정리)/;
   const DONE_WORD = /(?:완료|처리했|처리함|조치했|조치함|적용했|적용함|변경했|변경함|교체했|교체함|설치했|설치함|수정했|수정함|복구했|복구함|반영했|반영함|마쳤|끝났|정상화|(?:했|하였|되었|됐)(?:습니다|어요|다|음)?)/;
-  const AUTHOR_PREFIX = /^([^:]{1,20}?)\s*:\s*(.+)$/;
+  const AUTHOR_PREFIX = /^([^:]{1,20}?)\s*:\s+(.+)$/;
   const VALID_SRC = new Set(['상세', '코멘트', '없음']);
 
   function stripQuotes(s) {
@@ -82,7 +82,7 @@
   function stripAuthorPrefix(line) {
     const m = line.match(AUTHOR_PREFIX);
     if (!m) return line;
-    if (/^\d+$/.test(m[1].trim())) return line;
+    if (/^\d/.test(m[1].trim())) return line;
     return m[2].trim();
   }
 
@@ -120,17 +120,35 @@
       picked = [];
       for (const rawLine of lines) {
         if (!rawLine) continue;
-        const cur = stripAuthorPrefix(rawLine);
-        if (!cur) continue;
-        if (NEGATE_WORK.test(cur)) continue;
-        if (REJECT_WORK.test(cur.replace(POLITE_PREFIX, ''))) continue;
-        if (ACTION_WORD.test(cur) && DONE_WORD.test(cur)) {
-          picked.push(cur);
+        const stripped = stripAuthorPrefix(rawLine);
+        if (!stripped) continue;
+        for (const sent of stripped.split(/(?<=[.!?])\s+/)) {
+          const cur = sent.trim().replace(/\.+$/, '');
+          if (!cur) continue;
+          if (NEGATE_WORK.test(cur)) continue;
+          if (REJECT_WORK.test(cur.replace(POLITE_PREFIX, ''))) continue;
+          if (ACTION_WORD.test(cur) && DONE_WORD.test(cur)) {
+            picked.push(cur);
+          }
         }
       }
     }
 
     return picked.slice(0, 3).join(' / ').slice(0, 300);
+  }
+
+  // 학습한 작업내용 칸의 원문을 검증해 한 줄 값으로 뽑는다.
+  function pickLearned(text) {
+    if (text == null) return '';
+    const lines = String(text)
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return '';
+    if (lines.length >= 2) return findWork(text);
+    const line = lines[0];
+    if (LABEL_INLINE.test(line) || LABEL_ONLY.test(line)) return findWork(text);
+    return isUsableLabelValue(line) ? line.replace(/\.+$/, '') : '';
   }
 
   // 줄바꿈을 ' / '로 합쳐 한 줄 값으로 정리한다.
@@ -177,7 +195,7 @@
     return `${header}\n${blocks.join('\n---\n')}`;
   }
 
-  const api = { parseLine, findWork, formatSummary };
+  const api = { parseLine, findWork, pickLearned, formatSummary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.ISVWorklog = api;
   else if (typeof window !== 'undefined') window.ISVWorklog = api;
