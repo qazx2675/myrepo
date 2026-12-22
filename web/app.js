@@ -121,6 +121,7 @@ function showState(st) {
     const s = f.state = st[f.kind];
     f.path.textContent = s.path || '선택한 파일이 없습니다.';
     f.info.textContent = s.path ? `${s.count.toLocaleString()}행, ${s.time}에 읽음` : '';
+    if (f.kind === 'hist' && st.histError) f.info.append(el('br'), el('span', {className: 'need', textContent: st.histError}));
     if (s.missing) {
       f.info.append(el('br'), el('span', {className: 'need',
         textContent: '이 위치에 파일이 없습니다. 다시 선택하세요. 지금은 전에 읽은 내용을 씁니다.'}));
@@ -204,25 +205,37 @@ const keyOf = no => no.trim().toUpperCase();
 const goodDate = Grid.validDate;
 
 // 서버가 준 양식 조각으로 자동으로 채운 값의 위치를 구한다. 조각을 이어 붙인 글과 다르면 비운다.
-function autoRanges(x) {
+function slotInfo(x) {
   const out = [];
-  let pos = 0;
+  let pos = 0, inf = null;
   x.parts.forEach((p, i) => {
     pos += p.length;
     if (i >= x.slots.length) return;
     const v = x.values[i], fill = v && x.slots[i].kind !== 'infra';
     if (fill) out.push([pos, v.length]);
+    else if (x.slots[i].kind === 'infra' && !inf) inf = [pos, x.slots[i].marker.length]; // 인프라 값을 넣을 자리
     pos += fill ? v.length : x.slots[i].marker.length;
   });
-  return pos === x.text.length ? out : [];
+  return pos === x.text.length ? {auto: out, inf} : {auto: [], inf: null};
 }
+const autoRanges = x => slotInfo(x).auto;
 
 function fromServer(n, key, count) {
   const ref = n.ref ? refs.find(x => Grid.sameRef(x, n.ref)) || n.ref : null;
   return {key, date: n.date, no: n.no, user: n.user, dept: n.dept, detail: n.detail, found: n.found,
-    ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, auto: autoRanges(n), infra: 'OO',
+    ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, ...slotInfo(n), infra: 'OO',
     dupPast: n.dupPast, dupList: n.dupList, dupCount: count,
-    ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false};
+    time: n.time || '', timeFrom: n.timeFrom || '', cands: n.candidates || [], manual: false,
+    ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
+}
+
+// 직접 더한 행. 인시던트가 아니라서 CSV 에서 오는 값이 없고, 모든 칸을 사용자가 정한다.
+let manualSeq = 0;
+function newManual(date) {
+  return {key: 'm\n' + Date.now().toString(36) + '.' + (manualSeq++), date, no: '', user: '', dept: '', detail: '', found: true,
+    ref: null, gubun: null, unsure: false, text: '', auto: [], inf: null, infra: 'OO', dupPast: false, dupList: false, dupCount: 1,
+    time: '', timeFrom: '', cands: [], manual: true, after: '', before: [],
+    ok: false, edited: {time: true}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
 }
 
 // 같은 번호·같은 차례의 옛 행에서 사용자가 고친 값만 이어받는다. 나머지는 새로 받은 값을 쓴다.
@@ -238,6 +251,7 @@ function mergeRow(r, o) {
       r.ref = mine;
       r.gubun = o.gubun;
       r.needSlots = !!mine; // 글을 새 양식으로 다시 채워야 한다(고친 글이 있으면 그대로 둔다)
+      r.needTime = !!mine && !oe.time; // 시간도 그 기준표 행의 것으로
     }
   } else if (o.ok && o.ref && r.ref && Grid.sameRef(o.ref, r.ref)) {
     r.unsure = false;
@@ -246,8 +260,14 @@ function mergeRow(r, o) {
   if (oe.text) {
     r.text = o.text;
     r.auto = o.auto || [];
+    r.inf = o.inf || null;
     r.edited.text = true;
     r.needSlots = false;
+  } else if (r.edited.infra) Grid.applyInfra(r); // 고른 인프라 값을 새로 만든 글에도 넣는다
+  if (oe.time) { // 사용자가 넣은 시간은 어떤 경우에도 그대로 둔다
+    r.time = o.time;
+    r.timeFrom = '';
+    r.edited.time = true;
   }
   r.undo = o.undo || null;
   return r;
@@ -257,7 +277,9 @@ function mergeRow(r, o) {
 function recToOld(rec) {
   const o = {key: String(rec.key), edited: {}, ref: null, gubun: null, text: '', auto: []};
   for (const f of ['date', 'infra', 'user', 'dept']) if (f in rec) { o[f] = String(rec[f]); o.edited[f] = true; }
+  if ('time' in rec) { o.time = String(rec.time); o.edited.time = true; }
   if ('text' in rec) {
+    o.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
     o.text = String(rec.text);
     o.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
     o.edited.text = true;
@@ -271,17 +293,40 @@ function recToOld(rec) {
 function rowRec(r) {
   const rec = {key: r.key};
   for (const f of ['date', 'infra', 'user', 'dept']) if (r.edited[f]) rec[f] = r[f];
-  if (r.edited.text) { rec.text = r.text; rec.auto = r.auto; }
+  if (r.edited.text) { rec.text = r.text; rec.auto = r.auto; rec.inf = r.inf; }
   if (r.edited.ref) { rec.ref = r.ref; rec.gubun = r.gubun; }
+  if (r.edited.time) rec.time = r.time;
   if (r.ok && r.ref) rec.ok = r.ref;
   return Object.keys(rec).length > 1 ? rec : null;
+}
+
+// 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
+function manualRec(r, i) {
+  return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
+    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, ok: !!r.ok};
+}
+
+// 초안에서 읽은 직접 더한 행. 모르는 모양의 값은 버린다.
+function manualFromRec(rec) {
+  const r = newManual(String(rec.date || ''));
+  r.key = String(rec.key);
+  for (const f of ['no', 'infra', 'user', 'dept', 'text']) if (typeof rec[f] === 'string') r[f] = rec[f];
+  r.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
+  r.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
+  if (typeof rec.time === 'string') r.time = rec.time;
+  r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || null : null;
+  r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
+  r.after = rec.after === null || typeof rec.after === 'string' ? rec.after : null;
+  r.before = (Array.isArray(rec.before) ? rec.before : []).filter(k => typeof k === 'string');
+  return r;
 }
 
 let buildSeq = 0, buildTimer = 0;
 const schedule = () => { clearTimeout(buildTimer); buildTimer = setTimeout(() => rebuild(), 400); touchDraft(); };
 
 // 목록과 첨부로 행을 다시 만든다. 늦게 온 답은 버린다.
-async function rebuild(oldRows) {
+// oldRows: 초안에서 읽은 옛 행 기록. manualRecs: 초안에서 읽은 직접 더한 행 기록.
+async function rebuild(oldRows, manualRecs) {
   clearTimeout(buildTimer);
   const seq = ++buildSeq, msg = $('#buildMsg');
   try {
@@ -289,16 +334,22 @@ async function rebuild(oldRows) {
     if (seq !== buildSeq) return;
     await Grid.idle(); // 한글을 치는 중이면 끝날 때까지 기다린다
     if (seq !== buildSeq) return;
-    const old = new Map((oldRows || rows).map(o => [o.key, o]));
+    const old = new Map((oldRows || rows).filter(o => !o.manual).map(o => [o.key, o]));
     const count = {}, total = {};
     for (const n of out.rows) total[keyOf(n.no)] = (total[keyOf(n.no)] || 0) + 1;
-    rows = out.rows.map(n => {
+    const made = out.rows.map(n => {
       const k = keyOf(n.no);
       count[k] = (count[k] || 0) + 1;
       const key = k + '\n' + count[k];
       return mergeRow(fromServer(n, key, total[k]), old.get(key));
     });
+    // 직접 더한 행은 목록이 바뀌어도 남는다. 바로 위 행이 없어졌으면 가까운 위 행 아래로 간다.
+    const manuals = manualRecs ? manualRecs.map(manualFromRec) : rows.filter(r => r.manual);
+    if (!manualRecs) { const keys = rows.map(r => r.key); rows.forEach((r, i) => { if (r.manual) Object.assign(r, Pure.anchorOf(keys, i)); }); }
+    const byKey = new Map([...made, ...manuals].map(r => [r.key, r]));
+    rows = Pure.placeManual(made.map(r => r.key), manuals).map(k => byKey.get(k));
     Grid.render(rows);
+    renderDays();
     $('#empty').hidden = rows.length > 0;
     $('#warnings').replaceChildren(...out.warnings.map(w => el('li', {textContent: w})));
     const miss = out.missing;
@@ -309,7 +360,7 @@ async function rebuild(oldRows) {
     say($('#genMsg'), '');
     summarize();
     lockButtons();
-    for (const r of rows) if (r.needSlots) fillSlots(r); // 열기만 한 창은 초안을 저장하지 않는다
+    for (const r of rows) if (r.needSlots || r.needTime) fillSlots(r); // 열기만 한 창은 초안을 저장하지 않는다
   } catch (e) {
     if (seq === buildSeq) say(msg, e.message, true);
   }
@@ -318,14 +369,22 @@ $('#targets').addEventListener('input', schedule);
 
 // 고른 양식으로 글을 다시 채운다. 그 사이 사용자가 글을 쳤거나 다른 양식을 골랐으면 버린다.
 async function fillSlots(r) {
-  const seq = r.seq, tv = r.tv;
-  r.needSlots = false;
+  const seq = r.seq, tv = r.tv, text = r.needSlots, time = r.needTime;
+  r.needSlots = r.needTime = false;
+  if (!r.ref) return;
   try {
-    const out = await api('slots', {detail: r.detail, template: r.ref.template});
-    if (r.seq !== seq || r.tv !== tv) return;
-    r.text = out.text;
-    r.auto = autoRanges(out);
+    const out = await api('slots', {detail: r.detail, template: r.ref.template, ref: refOf(r.ref)});
+    if (r.seq !== seq) return;
+    if (text && r.tv === tv) {
+      const info = slotInfo(out);
+      r.text = out.text;
+      r.auto = info.auto;
+      r.inf = info.inf;
+      Grid.applyInfra(r);
+    }
+    if (time && !r.edited.time) { r.time = out.time || ''; r.timeFrom = out.timeFrom || ''; }
     Grid.refresh(r);
+    updateDay(r.date);
     summarize();
   } catch (e) {
     say($('#buildMsg'), e.message, true);
@@ -349,16 +408,20 @@ async function choose(r, ref) {
   choosing++;
   lockButtons();
   try {
-    const out = await api('slots', {detail: r.detail, template: ref.template});
+    const out = await api('slots', {detail: r.detail, template: ref.template, ref: refOf(ref)});
     if (seq !== r.seq) return; // 그 사이 또 골랐다
     r.ref = ref;
     r.gubun = ref.gubun;
     if (r.tv === tv) { // 그 사이 친 글이 없을 때만 글을 바꾼다
-      r.undo = r.edited.text ? {text: r.text, auto: r.auto} : null;
+      const info = slotInfo(out);
+      r.undo = r.edited.text ? {text: r.text, auto: r.auto, inf: r.inf} : null;
       r.text = out.text;
-      r.auto = autoRanges(out);
+      r.auto = info.auto;
+      r.inf = info.inf;
       r.edited.text = false;
+      Grid.applyInfra(r); // 고른 인프라 값은 새 글에도 넣는다
     }
+    if (!r.edited.time) { r.time = out.time || ''; r.timeFrom = out.timeFrom || ''; } // 사용자가 넣은 시간은 그대로 둔다
   } catch (e) {
     if (seq !== r.seq) return;
     say($('#genMsg'), e.message, true);
@@ -367,9 +430,83 @@ async function choose(r, ref) {
     lockButtons();
   }
   Grid.refresh(r); // 실패했으면 고르기 전 값으로 되돌아간다
+  updateDay(r.date);
   summarize();
   touchDraft();
 }
+
+const refOf = x => ({gubun: x.gubun, detail: x.detail, template: x.template});
+
+// ---------- 날짜별 처리시간 합계 (보여 주기만 한다. 시간을 바꾸지 않는다) ----------
+
+let target = 450;   // 하루 목표(분). 설정의 값이다
+const dayEls = new Map();
+
+function dayChip(d) {
+  const c = dayEls.get(d.date) || el('span', {className: 'chip'});
+  c.textContent = Pure.dayText(d, target);
+  c.classList.toggle('short', d.sum < target);
+  dayEls.set(d.date, c);
+  return c;
+}
+
+// 표 전체를 다시 그렸을 때만 모든 날짜를 다시 만든다.
+function renderDays() {
+  dayEls.clear();
+  $('#days').replaceChildren(...Pure.dayTotals(rows).map(dayChip));
+}
+
+// 한 줄을 고치면 그 날짜의 글만 바꾼다. 날짜가 새로 생기거나 없어지면 순서 때문에 다시 그린다.
+function updateDay(date) {
+  if (!Pure.validDate(date)) return;
+  const d = Pure.dayOf(rows, date), has = dayEls.has(date);
+  if (!d.count === has) { renderDays(); return; }
+  if (d.count) dayChip(d);
+}
+
+// 설정의 하루 목표를 읽는다. 읽지 못하면 지금 값을 쓴다.
+async function loadTarget() {
+  try {
+    const c = await Settings.fetchConfig();
+    if (c && Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
+  } catch { /* 합계는 보여 주기만 한다 */ }
+}
+// 설정 화면에서 돌아오면 목표가 바뀌었을 수 있다.
+new MutationObserver(() => { if (!$('#settingsView').hidden) return; loadTarget(); }).observe($('#settingsView'), {attributes: true, attributeFilter: ['hidden']});
+
+// ---------- 직접 더한 행 ----------
+
+// after 행 바로 아래에 날짜를 같게 하여 더한다. after 가 없으면 맨 끝에 더한다.
+function addManual(after) {
+  const at = after ? rows.indexOf(after) : rows.length - 1;
+  const last = rows[at];
+  const r = newManual(last ? last.date : new Date().toLocaleDateString('sv'));
+  rows.splice(at + 1, 0, r);
+  $('#empty').hidden = true;
+  Grid.inserted(r);
+  Grid.activate(r);
+  (r.ui.i || r.ui.d).focus();
+  r.ui.tr.scrollIntoView({block: 'nearest'});
+  updateDay(r.date);
+  summarize();
+  lockButtons();
+  touchDraft();
+}
+
+function removeManual(r) {
+  const at = rows.indexOf(r);
+  if (at < 0) return;
+  rows.splice(at, 1);
+  Grid.removed(r);
+  const near = rows[Math.min(at, rows.length - 1)];
+  if (near) near.ui.t.focus();
+  $('#empty').hidden = rows.length > 0;
+  updateDay(r.date);
+  summarize();
+  lockButtons();
+  touchDraft();
+}
+$('#addManual').onclick = () => addManual(Grid.current());
 
 function summarize() {
   const c = Grid.counts();
@@ -377,24 +514,40 @@ function summarize() {
   $('#summary').textContent = c.total ? '이대로 만들어도 되며, 비어 있거나 OO가 남은 칸은 엑셀에서 노란색으로 표시합니다.' : '';
 }
 
-Grid.init({changed: () => { summarize(); touchDraft(); }, choose});
+Grid.init({
+  changed: (r, prevDate) => { summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
+  choose, add: addManual, remove: removeManual,
+});
 $('#only').onchange = e => Grid.setFilter(e.target.checked);
 
 $('#generate').onclick = async () => {
   if (working) return;
   $('#result').hidden = true;
+  $('#genWarn').replaceChildren();
   await idleSave();
   genBusy = true; // 만드는 동안은 초안을 저장하지 않는다. 끝난 뒤 새 번호로 이어서 저장한다
   try {
+    // 틀린 처리시간은 보내지 않는다(서버도 막는다). 어느 행인지 알려 주고 그 칸에 둔다.
+    const badTime = rows.map((r, i) => Pure.parseTime(r.time).ok ? 0 : i + 1).filter(Boolean);
+    if (badTime.length) {
+      say($('#genMsg'), `${badTime.slice(0, 8).join(', ')}번째 행의 처리시간을 확인하세요. 분(숫자)이나 =로 시작하는 함수만 쓸 수 있습니다.`, true);
+      rows[badTime[0] - 1].ui.time.focus();
+      return;
+    }
     const body = {rev, rows: rows.map(r => ({date: goodDate(r.date) ? r.date : '', no: r.no, infra: r.infra, user: r.user, dept: r.dept,
-      detail: r.detail, gubun: r.gubun || '', ref: r.ref, text: r.text, unsure: r.unsure}))};
+      detail: r.detail, gubun: r.gubun || '', ref: r.ref, text: r.text, unsure: r.unsure,
+      time: Pure.parseTime(r.time).value, timeFrom: r.edited.time ? '' : r.timeFrom || '', manual: r.manual}))};
     const c = Grid.counts();
     const out = await slow($('#genMsg'), '엑셀을 만드는 중입니다', () => api('generate', body));
     if (!out) return;
     rev = out.rev;
     $('#outName').textContent = out.name;
-    $('#outNote').textContent = out.warning || `확인한 ${out.learned}건을 다음 제안에 씁니다.` +
+    $('#outNote').textContent = `확인한 ${out.learned}건을 다음 제안에 씁니다.` +
       (c.markers ? ` OO가 ${c.markers}곳 남아 노란색으로 표시했습니다.` : '') + (c.bad ? ` 확인 필요한 행이 ${c.bad}건 있습니다.` : '');
+    // 엑셀에서 못 쓴 것이나 저장하지 못한 일은 사라지지 않게 목록으로 남긴다(다음에 만들 때까지).
+    // warning 은 warnings 에 저장 실패 안내까지 더한 글이다. 줄마다 하나씩 보인다.
+    const list = out.warning ? out.warning.split('\n') : out.warnings || [];
+    $('#genWarn').replaceChildren(...list.filter(Boolean).map(w => el('li', {textContent: w})));
     say($('#openMsg'), '');
     $('#result').hidden = false;
     $('#result').scrollIntoView({block: 'nearest'});
@@ -426,7 +579,7 @@ let genBusy = false;
 let revStale = false;  // 창을 떠나며 보낸 저장의 새 번호를 모름
 
 function setSave(text, isError) { say($('#saveMsg'), text, isError); }
-const snapshot = () => ({text: $('#targets').value, rows: rows.map(rowRec).filter(Boolean)});
+const snapshot = () => ({text: $('#targets').value, rows: rows.map((r, i) => r.manual ? manualRec(r, i) : rowRec(r)).filter(Boolean)});
 
 // 수정이 생겼음을 알린다. 500ms 뒤에 저장한다. 저장이 실패한 동안은 5초마다 다시 하는 쪽에 맡긴다.
 function touchDraft() {
@@ -526,11 +679,13 @@ $('#restartYes').onclick = async () => {
   $('#targets').value = '';
   rows = [];
   Grid.render(rows);
+  renderDays();
   $('#empty').hidden = false;
   $('#resume').hidden = true;
   $('#result').hidden = true;
   say($('#buildMsg'), '');
   say($('#csvMsg'), '');
+  $('#genWarn').replaceChildren();
   say(msg, '');
   setSave('');
   $('#warnings').replaceChildren();
@@ -569,11 +724,12 @@ async function start() {
     fatal(e.message);
     return;
   }
+  loadTarget();
   if (!draft) return;
   rev = draft.rev;
   $('#targets').value = draft.text;
   $('#resume').hidden = false;
   const recs = Array.isArray(draft.rows) ? draft.rows.filter(x => x && typeof x === 'object' && typeof x.key === 'string') : [];
-  await rebuild(recs.map(recToOld));
+  await rebuild(recs.filter(x => !x.manual).map(recToOld), recs.filter(x => x.manual));
 }
 start();

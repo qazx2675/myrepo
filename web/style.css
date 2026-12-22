@@ -85,3 +85,26 @@ aside pre{white-space:pre-wrap;font:14px/1.7 "Malgun Gothic",sans-serif;margin:6
 :focus-visible{outline:3px solid #7fa2ff;outline-offset:1px}
 /* 좁은 창에서는 상세 내용을 표 위에 고정 높이로 두어 작업내용 칸을 넓힌다 */
 @media(max-width:1400px){.work{grid-template-columns:minmax(0,1fr)}.work aside{order:-1;position:static}.work aside pre{height:72px;max-height:none}}
+
+/* 처리시간 칸, 날짜별 합계, 직접 더한 행 */
+.grid td.tm{white-space:nowrap;min-width:118px}
+.grid td.tm input{display:inline-block;width:54px;text-align:right}
+.grid td.tm input.fn{text-align:center;color:var(--tool);font-weight:700}
+.grid td.tm input.bad{outline:2px solid var(--bad);color:var(--bad)}
+.src{display:inline-block;margin-left:3px;font-size:11px;color:var(--sub);vertical-align:middle}
+.src.est{background:var(--warn);color:var(--warnink);border-radius:3px;padding:0 3px;font-weight:700}
+.src.none{color:var(--warnink)}
+.src.err{color:var(--bad);font-weight:700}
+.grid td.act{white-space:nowrap}
+.grid td.act button{padding:0 6px;font-size:12px;line-height:20px}
+.grid td.act button.ico{font-weight:700}
+.grid [data-c=no]{width:92px;font-weight:700}
+.days{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.days:empty{display:none}
+.chip{display:inline-block;padding:1px 9px;border:1px solid var(--line);border-radius:12px;background:#f1f5ee;font-size:13px}
+.chip.short{background:var(--warn);border-color:#e1cf6a;color:var(--warnink)}
+.genwarn{margin:10px 0 0;padding:8px 12px 8px 28px;border:1px solid #e1cf6a;border-left:4px solid #c9a800;border-radius:6px;background:var(--warn);color:var(--warnink);font-size:14px}
+.genwarn:empty{display:none}
+/* 함수를 고칠 때는 칸이 이웃 칸 위로 넓어진다 */
+.grid td.tm{position:relative}
+.grid td.tm input:focus{position:absolute;left:2px;top:2px;width:340px;z-index:4;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.25)}

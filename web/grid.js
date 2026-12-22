@@ -63,12 +63,37 @@ const Grid = (() => {
     return !isNaN(t) && t.toISOString().slice(0, 10) === d;
   }
 
+  // 인프라구분 칸의 값을 글의 인프라 자리에 넣는다. 사용자가 그 자리를 고쳐서 찾을 수 없으면 글은 그대로 둔다.
+  // 칸이 비면 OO 자리로 되돌린다.
+  function applyInfra(r) {
+    if (!r.inf) return;
+    const v = r.infra.trim() || 'OO';
+    const out = Pure.replaceSpan(r.text, r.inf, v);
+    if (!out || out.text === r.text) return;
+    r.auto = shiftAuto(r.auto, r.text, out.text);
+    r.text = out.text;
+    r.inf = out.span;
+    r.tv++;
+    r.edited.text = true;
+  }
+
   const sameRef = (a, b) => !!a && !!b && a.gubun === b.gubun && a.detail === b.detail && a.template === b.template;
 
   // 확인이 필요한 행인지 계산해 행에 적어 둔다.
   function evalRow(r) {
     r.left = leftover(r.text).length;
-    r.bad = !r.found || !r.ref || !validDate(r.date) || !r.user.trim() || !r.dept.trim() || !r.text.trim() || r.left > 0 || r.unsure;
+    r.timeBad = !Pure.parseTime(r.time).ok;
+    // 직접 더한 행은 인시던트가 아니라서 CSV, 기준표 행, 요청자, 부서를 꼭 요구하지 않는다.
+    r.bad = r.manual ? !validDate(r.date) || !r.text.trim() || r.left > 0 || r.timeBad
+      : !r.found || !r.ref || !validDate(r.date) || !r.user.trim() || !r.dept.trim() || !r.text.trim() || r.left > 0 || r.unsure || r.timeBad;
+  }
+
+  // ---------- 처리시간 칸 ----------
+  const FROM = {ref: '기준표', common: '공통 함수', past: '과거 추정'};
+  // 칸에 보일 글. 함수는 함수 두 글자만 보이고 식은 설명(title)과 고칠 때 보인다.
+  function timeShown(r) {
+    const p = Pure.parseTime(r.time);
+    return p.ok && p.kind === 'fn' ? '함수' : r.time;
   }
 
   // ---------- 한 행 만들기 ----------
@@ -92,16 +117,32 @@ const Grid = (() => {
     const tagPast = el('span', {className: 'tag g', textContent: '과거에 있음'});
     const undo = el('button', {type: 'button', className: 'small', textContent: '되돌리기'});
     undo.dataset.act = 'undo';
-    const ui = r.ui = {tr, g, d, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, undo, noCell: el('td'), numCell: el('td'),
-      date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'), optG: undefined};
+    const tagManual = el('span', {className: 'tag g', textContent: '직접 추가'});
+    const time = input('time', '처리시간(분)'), tsrc = el('span', {className: 'src'});
+    const add = el('button', {type: 'button', className: 'small ico', textContent: '＋', title: '아래에 행 추가 (Alt+Enter)'});
+    add.dataset.act = 'add';
+    add.setAttribute('aria-label', '이 행 아래에 행 추가');
+    const del = el('button', {type: 'button', className: 'small', textContent: '삭제'});
+    del.dataset.act = 'del';
+    del.setAttribute('aria-label', '직접 더한 행 삭제');
+    const ui = r.ui = {tr, g, d, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, undo, noCell: el('td'), numCell: el('td'),
+      date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'), optG: undefined,
+      time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
     ui.infra.maxLength = 50;
     ui.user.maxLength = ui.dept.maxLength = 200;
+    time.maxLength = 1000;
     ui.numCell.className = 'no';
+    if (r.manual) { // 번호는 글 상자다. 비우면 엑셀에 - 로 쓴다
+      ui.no = input('no', '인시던트번호(없으면 비움)');
+      ui.no.maxLength = 40;
+      ui.no.placeholder = '-';
+      ui.numCell.append(ui.no);
+    }
     g.append(new Option('선택', ''), ...names.map((n, i) => new Option(n || '(빈 구분)', i)));
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
-      el('td', {}, g), el('td', {}, d), el('td', {}, wrap), el('td', {}, ui.user), el('td', {}, ui.dept),
-      el('td', {className: 'mark'}, tagMiss, tagGuess, ok, tagDup, tagPast, undo));
+      el('td', {}, g), el('td', {}, d), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
+      el('td', {className: 'mark'}, tagManual, tagMiss, tagGuess, ok, tagDup, tagPast, undo), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
     refresh(r);
     return tr;
@@ -147,13 +188,15 @@ const Grid = (() => {
     const at = r.ref ? refs.findIndex(x => sameRef(x, r.ref)) : -1;
     u.d.value = at < 0 ? '' : at;
     u.date.classList.toggle('need', !validDate(r.date));
-    u.user.classList.toggle('need', !r.user.trim());
-    u.dept.classList.toggle('need', !r.dept.trim());
-    u.g.classList.toggle('need', r.gubun === null);
-    u.d.classList.toggle('need', !r.ref);
+    u.user.classList.toggle('need', !r.user.trim() && !r.manual);
+    u.dept.classList.toggle('need', !r.dept.trim() && !r.manual);
+    u.g.classList.toggle('need', r.gubun === null && !r.manual);
+    u.d.classList.toggle('need', !r.ref && !r.manual);
     u.wrap.classList.toggle('need', !r.text.trim());
     u.tr.classList.toggle('bad', r.bad);
-    u.numCell.textContent = r.no;
+    if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; } else u.numCell.textContent = r.no;
+    refreshTime(r);
+    u.tagManual.hidden = !r.manual;
     u.tagMiss.hidden = r.found;
     u.tagGuess.hidden = u.ok.hidden = !(r.ref && r.unsure);
     u.ok.setAttribute('aria-label', r.no + ' 추정이 맞음');
@@ -162,6 +205,21 @@ const Grid = (() => {
     u.tagPast.hidden = !r.dupPast;
     u.undo.hidden = !r.undo;
     paint(r);
+  }
+
+  // 처리시간 칸과 그 옆의 출처 글. 치고 있는 칸의 글은 그대로 둔다.
+  function refreshTime(r) {
+    const u = r.ui, p = Pure.parseTime(r.time), typing = document.activeElement === u.time;
+    const shown = typing ? r.time : timeShown(r);
+    if (u.time.value !== shown) u.time.value = shown;
+    const none = p.ok && p.kind === 'none';
+    u.time.classList.toggle('need', none || !p.ok);
+    u.time.classList.toggle('bad', !p.ok);
+    u.time.classList.toggle('fn', p.ok && p.kind === 'fn');
+    u.time.title = !p.ok ? p.msg : p.kind === 'fn' ? r.time : '';
+    const from = r.edited.time ? '' : FROM[r.timeFrom] || '';
+    u.tsrc.textContent = !p.ok ? '숫자나 =함수만' : none ? '없음' : from;
+    u.tsrc.className = 'src' + (!p.ok ? ' err' : none ? ' none' : r.timeFrom === 'past' && !r.edited.time ? ' est' : '');
   }
 
   // ---------- 눌러 본 행과 오른쪽 상세 ----------
@@ -173,9 +231,13 @@ const Grid = (() => {
     showPanel();
   }
   function showPanel() {
-    panelTitle.textContent = active ? active.no + ' 상세 내용' : '상세 내용';
-    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' :
+    panelTitle.textContent = active ? (active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
+    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
       active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 CSV에 이 번호가 없습니다.';
+  }
+
+  function renumber() {
+    rows.forEach((r, i) => { const c = r.ui.tr.firstElementChild; if (c.textContent !== String(i + 1)) c.textContent = i + 1; });
   }
 
   // ---------- 보기 거르기 ----------
@@ -217,6 +279,11 @@ const Grid = (() => {
       if (n) { e.preventDefault(); pick(n, e.shiftKey); }
       return; // 더 갈 곳이 없으면 브라우저 기본 동작
     }
+    if (e.key === 'Enter' && e.altKey && !e.ctrlKey && !e.metaKey) { // 이 행 아래에 직접 더한 행
+      e.preventDefault();
+      hooks.add(tr._r);
+      return;
+    }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     let dir = 0;
     if (e.key === 'Enter') dir = e.shiftKey ? -1 : 1;
@@ -227,6 +294,7 @@ const Grid = (() => {
     if (!n) return;
     if (c === 't') { pick(n); return; }
     const x = n.querySelector(`[data-c="${c}"]`);
+    if (!x) return; // 번호 글 상자는 직접 더한 행에만 있다
     x.focus();
     if (x.select) x.select();
     n.scrollIntoView({block: 'nearest'});
@@ -236,6 +304,10 @@ const Grid = (() => {
     const t = e.target, tr = t.closest && t.closest('tr');
     if (!tr || !tr._r) return;
     activate(tr._r);
+    if (t.dataset.c === 'time') { // 함수는 식이 보이게 하고 글을 모두 골라 바로 바꿀 수 있게 한다
+      t.value = tr._r.time;
+      t.select();
+    }
     // Tab 으로 작업내용에 들어오면 글 전체가 아니라 첫 OO 자리만 고른다.
     if (t.dataset.c === 't' && tabbing) {
       const m = leftover(t.value), h = m.length ? m[0] : null;
@@ -247,17 +319,37 @@ const Grid = (() => {
     const t = e.target, c = t.dataset && t.dataset.c, tr = c && t.closest('tr');
     if (!tr) return;
     const r = tr._r;
+    let prev;
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, t.value);
+      if (r.inf) r.inf = shiftAuto([r.inf], r.text, t.value)[0] || null; // 고친 부분에 걸치면 인프라 자리를 잃는다
       r.text = t.value;
       r.tv++;
       r.edited.text = true;
+    } else if (c === 'time') { // 사용자가 친 시간은 다시 제안하거나 설정을 바꿔도 덮어쓰지 않는다
+      r.time = t.value;
+      r.timeFrom = '';
+      r.edited.time = true;
+    } else if (c === 'no' && r.manual) {
+      r.no = t.value;
     } else if (FIELDS.includes(c)) {
+      prev = r[c];
       r[c] = t.value;
       r.edited[c] = true;
+      if (c === 'infra' && !e.isComposing) applyInfra(r); // 조합 중에는 끝난 뒤에 넣는다
     } else return;
     refresh(r);
-    hooks.changed(r);
+    hooks.changed(r, c === 'date' ? prev : undefined);
+  }
+
+  // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
+  function onFocusout(e) {
+    const t = e.target, tr = t.dataset && t.dataset.c === 'time' && t.closest('tr');
+    if (!tr) return;
+    const r = tr._r, p = Pure.parseTime(r.time);
+    if (p.ok && p.value !== r.time.trim() && r.edited.time) r.time = p.value;
+    refreshTime(r);
+    if (r.edited.time) hooks.changed(r);
   }
 
   function onChange(e) {
@@ -281,6 +373,13 @@ const Grid = (() => {
     const b = e.target.closest && e.target.closest('button[data-act]');
     if (!b) return;
     const r = b.closest('tr')._r;
+    if (b.dataset.act === 'add') { hooks.add(r); return; }
+    if (b.dataset.act === 'del') {
+      if (b.dataset.ask) { clearTimeout(+b.dataset.ask); hooks.remove(r); return; }
+      b.textContent = '삭제할까요?'; // 두 번 눌러야 지운다
+      b.dataset.ask = setTimeout(() => { b.textContent = '삭제'; delete b.dataset.ask; }, 3000);
+      return;
+    }
     if (b.dataset.act === 'ok') {
       r.unsure = false;
       r.ok = true;
@@ -290,6 +389,7 @@ const Grid = (() => {
     } else if (r.undo) {
       r.text = r.undo.text;
       r.auto = r.undo.auto;
+      r.inf = r.undo.inf || null;
       r.tv++;
       r.edited.text = true;
       r.undo = null;
@@ -300,9 +400,16 @@ const Grid = (() => {
   }
 
   function onComposition(e) {
-    if (e.target.dataset.c !== 't' && !FIELDS.includes(e.target.dataset.c)) return;
+    if (!e.target.dataset.c) return;
     if (e.type === 'compositionstart') composing++;
     else if (composing > 0 && --composing === 0) { const w = idleWaiters; idleWaiters = []; w.forEach(f => f()); }
+    if (e.type === 'compositionend' && e.target.dataset.c === 'infra') { // 조합이 끝난 인프라 값을 글에 넣는다
+      const r = e.target.closest('tr')._r;
+      r.infra = e.target.value;
+      applyInfra(r);
+      refresh(r);
+      hooks.changed(r);
+    }
   }
 
   // ---------- 바깥에서 쓰는 것 ----------
@@ -316,6 +423,7 @@ const Grid = (() => {
       tbody.addEventListener('mousedown', () => { tabbing = false; });
       tbody.addEventListener('focusin', onFocusin);
       tbody.addEventListener('input', onInput);
+      tbody.addEventListener('focusout', onFocusout);
       tbody.addEventListener('change', onChange);
       tbody.addEventListener('click', onClick);
       tbody.addEventListener('compositionstart', onComposition);
@@ -353,6 +461,20 @@ const Grid = (() => {
     },
     refresh,
     activate,
+    current: () => active,
+    // app.js 가 rows 에 넣은 행 r 의 줄을 만들어 끼운다. 번호를 다시 매긴다.
+    inserted(r) {
+      const at = rows.indexOf(r), tr = makeRow(r, at + 1);
+      tbody.insertBefore(tr, at + 1 < rows.length ? rows[at + 1].ui.tr : null);
+      renumber();
+      applyFilter(true);
+      return tr;
+    },
+    removed(r) {
+      if (r.ui) r.ui.tr.remove();
+      if (active === r) { active = null; showPanel(); }
+      renumber();
+    },
     setFilter(on) { only = on; applyFilter(false); },
     counts() {
       let bad = 0, left = 0, markers = 0, unsure = 0;
@@ -363,6 +485,6 @@ const Grid = (() => {
       }
       return {total: rows.length, bad, left, markers, unsure};
     },
-    validDate, sameRef, leftover, markerSpans, evalRow, NEED,
+    applyInfra, validDate, sameRef, leftover, markerSpans, evalRow, NEED,
   };
 })();
