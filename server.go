@@ -84,6 +84,11 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, s.state()) })
 	api.HandleFunc("GET /api/settings", s.handleSettingsGet)
 	api.HandleFunc("POST /api/settings", s.handleSettingsSave)
+	api.HandleFunc("POST /api/settings/test", s.handleSettingsTest)
+	api.HandleFunc("POST /api/settings/export", s.handleSettingsExport)
+	api.HandleFunc("POST /api/settings/import/preview", s.handleImportPreview)
+	api.HandleFunc("POST /api/settings/import/apply", s.handleImportApply)
+	api.HandleFunc("POST /api/settings/import/undo", s.handleImportUndo)
 	api.HandleFunc("POST /api/pick", s.handlePick)
 	api.HandleFunc("POST /api/reload", s.handleReload)
 	api.HandleFunc("POST /api/csv", s.handleCSV)
@@ -141,7 +146,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.touch()
 	limit := int64(maxBody)
-	if slices.Contains([]string{"/api/csv", "/api/draft", "/api/generate", "/api/settings"}, r.URL.Path) {
+	if slices.Contains([]string{"/api/csv", "/api/draft", "/api/generate", "/api/settings", "/api/settings/test"}, r.URL.Path) {
 		limit = maxBigBody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)

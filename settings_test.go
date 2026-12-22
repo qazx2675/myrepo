@@ -140,7 +140,7 @@ func TestSettingsRoutes(t *testing.T) {
 	out := post(t, s, "/api/settings", map[string]any{
 		"target": 480, "timeFormula": "=XLOOKUP(D3,기준표!B:B,기준표!D:D)",
 		"infra": []string{" 서버 ", "서버", ""}, "phrases": []string{},
-		"usePhrases": false, "useHistory": true,
+		"usePhrases": false, "useHistory": true, "rev": 0,
 	}, 200)
 	if out["target"] != float64(480) || out["usePhrases"] != false {
 		t.Errorf("저장 응답: %v", out)
@@ -168,6 +168,7 @@ func TestSettingsRoutes(t *testing.T) {
 		"함수":    {"target": 450, "timeFormula": "=RTD(1)"},
 		"너무 많음": {"target": 450, "infra": tooMany},
 	} {
+		body["rev"] = settingsRev(t, s)
 		r := post(t, s, "/api/settings", body, 400)
 		msg, _ := r["error"].(string)
 		if msg == "" || !strings.ContainsFunc(msg, func(r rune) bool { return r >= '가' && r <= '힣' }) {

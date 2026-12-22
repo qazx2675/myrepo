@@ -1,8 +1,8 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"unicode/utf8"
 )
@@ -167,57 +167,56 @@ func cleanRules(in []Rule) ([]Rule, error) {
 	return out, nil
 }
 
-// NormalizeSettings 는 받은 설정을 검사하고 정리한다. 고칠 수 없는 값은 오류로 알린다.
+// fieldError 는 어느 카드의 값이 잘못되었는지 함께 알리는 오류다. 글은 Err 와 같다.
+// Field 는 화면의 카드 이름이다: rules, weights, ignore, infra, phrases, time.
+type fieldError struct {
+	Field string
+	Err   error
+}
+
+func (e *fieldError) Error() string { return e.Err.Error() }
+func (e *fieldError) Unwrap() error { return e.Err }
+
+func inField(field string, err error) error { return &fieldError{field, err} }
+
+// fieldOf 는 오류가 가리키는 카드다. 모르면 빈 글이다.
+func fieldOf(err error) string {
+	var fe *fieldError
+	if errors.As(err, &fe) {
+		return fe.Field
+	}
+	return ""
+}
+
+// NormalizeSettings 는 받은 설정을 검사하고 정리한다. 고칠 수 없는 값은 오류로 알린다. 오류는 fieldOf 로 카드를 알 수 있다.
 func NormalizeSettings(in Settings) (Settings, error) {
 	if in.Target < 1 || in.Target > maxMinutes {
-		return Settings{}, fmt.Errorf("하루 목표 시간은 1~%d분 사이여야 합니다", maxMinutes)
+		return Settings{}, inField("time", fmt.Errorf("하루 목표 시간은 1~%d분 사이여야 합니다", maxMinutes))
 	}
 	f := strings.TrimSpace(in.TimeFormula)
 	if err := CheckFormula(f); err != nil {
-		return Settings{}, fmt.Errorf("처리시간 함수: %w", err)
+		return Settings{}, inField("time", fmt.Errorf("처리시간 함수: %w", err))
 	}
 	infra, err := cleanList("인프라구분", in.Infra, maxInfra, maxInfraRunes)
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, inField("infra", err)
 	}
 	phrases, err := cleanList("자동완성 문구", in.Phrases, maxPhrases, maxPhraseRune)
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, inField("phrases", err)
 	}
 	weights, err := cleanWeights(in.Weights)
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, inField("weights", err)
 	}
 	rules, err := cleanRules(in.Rules)
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, inField("rules", err)
 	}
 	ignore, err := cleanList("무시할 문자열", in.Ignore, maxIgnore, maxIgnoreRunes)
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, inField("ignore", err)
 	}
 	return Settings{Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory}, nil
-}
-
-func (s *Server) handleSettingsGet(w http.ResponseWriter, _ *http.Request) {
-	reply(w, http.StatusOK, s.st.Snapshot().Cfg())
-}
-
-// handleSettingsSave 는 설정 전체를 바꾼다. 과거 기록 파일은 건드리지 않는다.
-func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
-	var req Settings
-	if !readBody(w, r, &req) {
-		return
-	}
-	cfg, err := NormalizeSettings(req)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.st.Update(func(d *Data) { d.Settings = &cfg }); err != nil {
-		fail(w, http.StatusInternalServerError, "설정을 저장하지 못했습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요")
-		return
-	}
-	reply(w, http.StatusOK, cfg)
 }

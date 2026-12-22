@@ -25,6 +25,8 @@ type Data struct {
 	OldHist []HistRow `json:"hist,omitempty"`
 	// Settings 는 한 번도 저장하지 않았으면 nil 이다. 그러면 기본값을 쓴다.
 	Settings *Settings `json:"settings,omitempty"`
+	// SettingsRev 는 설정을 저장할 때마다 바뀌는 임의 번호다. 설정을 저장한 적이 없으면 0 이다. 두 창이 서로 덮어쓰지 않게 한다.
+	SettingsRev int64 `json:"settingsRev,omitempty"`
 	// RefSheet 는 기준표가 든 시트의 값이다. 시간 함수가 기준표를 참조할 때 결과 파일에 넣는다. v0.2.0 자료에는 없다.
 	RefSheet *RefSheet `json:"refSheet,omitempty"`
 
@@ -149,6 +151,12 @@ func trimLearned(in []Learned) []Learned {
 
 // Update 는 과거 기록을 뺀 자료를 바꾼다. 복사본에 fn 을 적용하고 임시 파일에 쓴 뒤 바꿔치기로 저장한다. 실패하면 메모리도 그대로다.
 func (s *Store) Update(fn func(*Data)) error {
+	return s.UpdateIf(func(d *Data) error { fn(d); return nil })
+}
+
+// UpdateIf 는 Update 와 같지만 fn 이 오류를 주면 아무것도 저장하지 않고 그 오류를 그대로 준다.
+// fn 은 다른 창이 저장한 내용까지 다시 읽은 뒤에 불리므로, 번호를 확인하는 데 쓸 수 있다.
+func (s *Store) UpdateIf(fn func(*Data) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := cloneData(s.data)
@@ -159,7 +167,9 @@ func (s *Store) Update(fn func(*Data)) error {
 			d = disk
 		}
 	}
-	fn(&d)
+	if err := fn(&d); err != nil {
+		return err
+	}
 	d.Learned = trimLearned(d.Learned)
 	b, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {

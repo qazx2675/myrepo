@@ -325,7 +325,7 @@ func TestServerNotReady(t *testing.T) {
 	post(t, s, "/api/draft", map[string]any{"rows": []any{}, "rev": 0}, 200)
 	get(t, s, "/api/draft")
 	get(t, s, "/api/settings")
-	post(t, s, "/api/settings", map[string]any{"target": 450}, 200)
+	saveSettings(t, s, map[string]any{"target": 450})
 	post(t, s, "/api/slots", map[string]any{"detail": "", "template": "OO"}, 200)
 	post(t, s, "/api/heartbeat", nil, 200)
 	upload(t, s, "b.csv", csvBody("REQ1112223|홍길동|점검"), 200)
@@ -515,7 +515,7 @@ func TestSpeedManyRows(t *testing.T) {
 					post(t, s, "/api/complete", map[string]string{"field": "work", "text": text}, 200)
 				})
 			}
-			within(t, "설정 저장", 100*time.Millisecond, func() { post(t, s, "/api/settings", map[string]any{"target": 450}, 200) })
+			within(t, "설정 저장", 100*time.Millisecond, func() { saveSettings(t, s, map[string]any{"target": 450}) })
 			within(t, "설정 저장 뒤 첫 요청", 100*time.Millisecond, func() { s.index(t.Context()) })
 			within(t, "초안 저장", 100*time.Millisecond, func() {
 				post(t, s, "/api/draft", map[string]any{"text": "2026-12-18 REQ1112222", "rows": []any{}, "rev": 0}, 200)

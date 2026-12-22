@@ -119,7 +119,7 @@ func TestServerComplete(t *testing.T) {
 	if rest("work", "OS 패") != "치 완료" || rest("user", "홍") != "길동" || rest("work", "없음") != "" {
 		t.Error("완성 결과가 틀림")
 	}
-	post(t, s, "/api/settings", map[string]any{"target": 450, "phrases": []string{"OS 패치 진행"}, "usePhrases": true, "useHistory": false}, 200)
+	saveSettings(t, s, map[string]any{"target": 450, "phrases": []string{"OS 패치 진행"}, "usePhrases": true, "useHistory": false})
 	if rest("work", "OS 패") != "치 진행" || rest("user", "홍") != "" {
 		t.Error("설정이 바로 반영되지 않음")
 	}

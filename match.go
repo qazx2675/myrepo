@@ -453,16 +453,22 @@ type Analysis struct {
 	scores     []rowScore // 기준표 순서
 }
 
+// prepDetail 은 점수를 매기기 전에 상세 내용을 다듬는다. 너무 길면 자르고, 무시할 문자열(소문자)을 공백으로 바꾼다.
+// 조건이 맞는지 보는 글도 같은 글이다.
+func prepDetail(detail string, ignore []string) string {
+	if rs := []rune(detail); len(rs) > maxDetailRunes {
+		detail = string(rs[:maxDetailRunes])
+	}
+	return removeWords(detail, ignore)
+}
+
 // Analyze 는 상세 내용 전체로 기준표 행의 점수를 매긴다. 화면의 상세 내용과 채운 값은 바꾸지 않는다.
 func (m *Matcher) Analyze(detail string) Analysis {
 	a := Analysis{Suggestion: Suggestion{Row: -1}, Candidates: []Candidate{}}
 	if len(m.refs) == 0 {
 		return a
 	}
-	if rs := []rune(detail); len(rs) > maxDetailRunes {
-		detail = string(rs[:maxDetailRunes])
-	}
-	detail = removeWords(detail, m.ignore)
+	detail = prepDetail(detail, m.ignore)
 	a.segs = evidence(detail, m.weights)
 	a.scores = m.score(a.segs)
 	hits := ruleHits(m.rules, detail)

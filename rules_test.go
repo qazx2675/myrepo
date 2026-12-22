@@ -364,8 +364,8 @@ func TestServerScoringSettings(t *testing.T) {
 		t.Fatalf("처음 = %+v", before)
 	}
 	ix, _ := s.index(t.Context())
-	post(t, s, "/api/settings", map[string]any{"target": 450,
-		"rules": []Rule{rule(-30, ruleAny, "서비스 요청관리", "OS 패치", "LDAP")}, "ignore": []string{"example.com"}, "weights": []Weight{{"LDAP", 2}}}, 200)
+	saveSettings(t, s, map[string]any{"target": 450,
+		"rules": []Rule{rule(-30, ruleAny, "서비스 요청관리", "OS 패치", "LDAP")}, "ignore": []string{"example.com"}, "weights": []Weight{{"LDAP", 2}}})
 	row := rowsOf(t, s, "REQ1112222").Rows[0]
 	if row.Suggestion.Row != rowLDAP || row.Suggestion.Unsure || row.Candidates[1].Why[0].Points != -30 || row.Detail != equalMix {
 		t.Errorf("저장 뒤 = %+v", row)
