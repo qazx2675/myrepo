@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +58,8 @@ type sugCand struct {
 	filter     string
 	fixed      bool
 	exactOnly  bool // keep only when the output equals the selection
+	whole      bool // the selection must be whole output lines, not a part of longer lines
+	similar    bool // nothing fits exactly, this is only close
 }
 
 type sugRes struct {
@@ -75,17 +78,38 @@ func Suggest(ctx context.Context, c Capture, s Selection) []Candidate {
 	sel := sugSelLines(c, groups)
 	x := &sugX{c: c, cache: map[string][][]sugSpan{}}
 
-	var cands []sugCand
 	if s.Shape == ShapeLines {
-		cands = x.linesCands(groups)
-	} else {
-		cands = x.build(groups, sugExts(c, groups))
+		return sugFinish(sugVerify(ctx, c.Raw, x.linesCands(groups), sel))
 	}
-	res := sugVerify(ctx, c.Raw, cands, sel)
-	if len(res) == 0 && s.Shape != ShapeLines {
-		res = sugVerify(ctx, c.Raw, append(x.fallback(groups), x.perLine(groups)...), sel)
+	res := x.find(ctx, groups, sel)
+	if len(res) == 0 {
+		res = x.similar(ctx, groups, sel)
 	}
 	return sugFinish(res)
+}
+
+// find returns the commands that print the selection. The order of the rules: whole fields and pieces,
+// parts of fields (suggest_part.go), then character positions and one rule for each line.
+func (x *sugX) find(ctx context.Context, groups []sugGroup, sel []string) []sugRes {
+	res := sugVerify(ctx, x.c.Raw, x.build(groups, sugExts(x.c, groups)), sel)
+	if len(res) > 0 {
+		return append(x.keyFirst(ctx, groups, sel), res...)
+	}
+	res = x.parts(ctx, groups, sel)
+	old := sugVerify(ctx, x.c.Raw, append(x.fallback(groups), x.perLine(groups)...), sel)
+	if len(res) == 0 {
+		res = old
+	} else {
+		for _, r := range old { // a character position is wrong on lines where the length is different
+			if r.exact && !(r.cand.fixed && r.cand.tier != sugTPos) {
+				res = append(res, r)
+			}
+		}
+	}
+	if len(res) == 0 {
+		res = x.partPerLine(ctx, groups, sel)
+	}
+	return res
 }
 
 // ---- selection ----
@@ -172,6 +196,17 @@ func sugContains(out, sel []string) bool {
 		j++
 	}
 	return true
+}
+
+// sugHasLines: every selected line is a complete output line, in order.
+func sugHasLines(out, sel []string) bool {
+	j := 0
+	for _, w := range out {
+		if j < len(sel) && w == sel[j] {
+			j++
+		}
+	}
+	return j == len(sel)
 }
 
 func sugEqual(out, sel []string) bool {
@@ -428,6 +463,8 @@ func sugFSFlag(fs string) string {
 type sugX struct {
 	c     Capture
 	cache map[string][][]sugSpan
+	res   map[string]*regexp.Regexp // for suggest_part.go
+	tar   map[string]bool
 }
 
 func (x *sugX) toks(fs string, line int) []sugSpan {
@@ -835,6 +872,9 @@ func sugVerify(ctx context.Context, raw []byte, cands []sugCand, sel []string) [
 			if !sugContains(ol, sel) {
 				return
 			}
+			if cands[i].whole && !sugHasLines(ol, sel) {
+				return
+			}
 			exact := sugEqual(ol, sel)
 			if cands[i].exactOnly && !exact {
 				return
@@ -884,7 +924,7 @@ func sugFinish(res []sugRes) []Candidate {
 			label = r.cand.exactLabel
 		}
 		out = append(out, Candidate{Label: label, Filter: r.cand.filter, Output: r.out,
-			Exact: r.exact, Fixed: r.cand.fixed})
+			Exact: r.exact, Fixed: r.cand.fixed, Similar: r.cand.similar})
 		if len(out) == sugMax {
 			break
 		}

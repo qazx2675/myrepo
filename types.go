@@ -41,4 +41,6 @@ type Candidate struct {
 	Output string // real output of Filter on Capture.Raw
 	Exact  bool   // Output equals the selected text
 	Fixed  bool   // uses a line number or a character position ("위치 고정")
+	// Similar: nothing prints exactly the selection, and this is the closest command ("비슷함")
+	Similar bool
 }

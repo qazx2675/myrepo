@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""End-to-end test of cmdpick v0.2: drives the real binary in a pseudo terminal under tcsh.
+"""End-to-end test of cmdpick: drives the real binary in a pseudo terminal under tcsh.
 
 Usage: python3 test/e2e.py BINARY [GOSH_BINARY]
 Needs Linux, python3, tcsh and the pyte module (pip install pyte). With GOSH_BINARY, the same flow runs
 inside gosh, where the picked command goes to gosh's line editor instead of TIOCSTI.
 Checks: drag -> candidates -> Enter puts the command on the command line (not run) -> Enter runs it;
+Ctrl+drag of a name and a number without its unit;
 an empty command + paste -> drag + Ctrl+drag -> Enter puts " | filter" with the cursor in front.
 """
 import fcntl
@@ -32,6 +33,9 @@ with open(os.path.join(WORK, "df.txt"), "w") as f:
             "/dev/sda3      14% /\n/dev/sda1      25% /boot\n")
 with open(os.path.join(WORK, "app.log"), "w") as f:
     f.write("12-20 10:01 node01 disk /data 91% warn\n12-20 10:02 node02 disk /data 45% ok\n")
+with open(os.path.join(WORK, "disk.txt"), "w") as f:
+    f.write("Filesystem             Size  Used Avail Use% Mounted on\ndevtmpfs                32G     0   32G   0% /dev\n"
+            "/dev/mapper/rhel-root   70G   53G   18G  75% /\n/dev/mapper/rhel-data  1.8T  1.8T     0 100% /data\n")
 os.makedirs(os.path.join(WORK, "bin"))
 os.symlink(BIN, os.path.join(WORK, "bin", "cmdpick"))
 
@@ -113,6 +117,19 @@ def flow(t, prompt):
     t.send("cat app.log", 0.5)
     t.send("\r", 1.5)
     t.has_run(["node01 91%", "node02 45%"])
+    # v0.3.0: the partition and the number without %
+    t.send("clear\r", 0.5)
+    t.send("cmdpick 'cat disk.txt'\r", 2.0)
+    a, b = t.find("/dev/mapper/rhel-root"), t.find("75%")
+    t.drag(a[0], a[1], a[0] + 20, a[1])
+    t.drag(b[0], b[1], b[0] + 1, b[1], ctrl=True)
+    t.find("{sub(/%$/")
+    t.send("\r", 1.5)
+    line, _ = t.line()
+    want = """cat disk.txt | awk 'NR>1{sub(/%$/, "", $5); print $1,$5}'"""
+    assert line.endswith(prompt + want), line
+    t.send("\r", 1.5)
+    t.has_run(["devtmpfs 0", "/dev/mapper/rhel-root 75", "/dev/mapper/rhel-data 100"])
 
 
 env = {"TERM": "xterm-256color", "LANG": "C.UTF-8", "HOME": WORK, "SHELL": "/bin/tcsh",

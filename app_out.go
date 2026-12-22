@@ -140,6 +140,10 @@ func (a *app) suggest() {
 			if a.focus.kind == fOut {
 				a.focus = focus{fCands, 0}
 			}
+			if found[0].Similar {
+				a.fail("딱 맞는 명령이 없어 가장 비슷한 명령을 보여 줍니다. 오른쪽 출력을 확인하고 고르십시오")
+				return
+			}
 			a.say("위아래로 고르고 Enter 를 누르면 셸 입력줄에 들어갑니다 (실행은 셸에서 Enter)")
 		})
 	}()
@@ -338,6 +342,9 @@ func (a *app) outTitle() string {
 
 func (a *app) candTitle() string {
 	if n := len(a.out.cands); n > 0 {
+		if a.out.cands[0].Similar {
+			return fmt.Sprintf("비슷한 후보 %d개 (딱 맞는 명령 없음)", n)
+		}
 		return fmt.Sprintf("후보 %d개", n)
 	}
 	return "후보"

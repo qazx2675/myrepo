@@ -224,3 +224,13 @@ func TestCtrlDragAdds(t *testing.T) {
 		t.Errorf("ctrl drag %+v", m)
 	}
 }
+
+func TestSimilarTitle(t *testing.T) {
+	a := newApp()
+	a.w, a.h = 80, 24
+	a.out.set(Capture{Command: "x", Lines: []string{"a b c"}}, "x")
+	a.out.cands = []Candidate{{Label: "비슷함: 열 전체", Filter: "awk '{print $2}'", Similar: true}}
+	if s := checkFrame(t, "similar", a); !strings.Contains(s, "비슷한 후보 1개 (딱 맞는 명령 없음)") {
+		t.Error(s)
+	}
+}
