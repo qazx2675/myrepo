@@ -17,6 +17,7 @@ var (
 	reDateYMD  = regexp.MustCompile(`^(\d{4})[-./](\d{1,2})[-./](\d{1,2})\.?$`)
 	reDate8    = regexp.MustCompile(`^(\d{4})(\d{2})(\d{2})$`)
 	reDateMD   = regexp.MustCompile(`^(\d{1,2})[-./](\d{1,2})\.?$`)
+	reIncNo    = regexp.MustCompile(`(?i)^REQ-?\d{3,}$`) // 실제 번호 양식: REQ1112222
 	reTimeOnly = regexp.MustCompile(`^\d{1,2}:\d{2}(:\d{2})?$`)
 )
 
@@ -56,7 +57,7 @@ func classifyToken(tok string, year int) (isDate, isTime bool, date string, vali
 }
 
 // ParseTargets 는 "날짜 번호" 목록을 읽는다. 순서와 중복은 그대로 둔다.
-// 번호는 날짜나 시간이 아닌 첫 토큰이고 숫자를 하나 이상 가져야 한다.
+// 번호는 REQ1112222 모양을 먼저 찾고, 없으면 날짜나 시간이 아닌 첫 토큰이다. 숫자를 하나 이상 가져야 한다.
 func ParseTargets(text string, now time.Time) (items []Target, warnings []string) {
 	text = strings.TrimPrefix(text, "\uFEFF")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
@@ -79,7 +80,7 @@ func ParseTargets(text string, now time.Time) (items []Target, warnings []string
 				} else if !ok {
 					badDate = true
 				}
-			case no == "":
+			case no == "" || reIncNo.MatchString(tok) && !reIncNo.MatchString(no):
 				no = tok
 			}
 		}

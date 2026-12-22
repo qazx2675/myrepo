@@ -62,3 +62,13 @@ func TestParseTargetsShortDate(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTargetsFindsReqNumber(t *testing.T) {
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	for _, line := range []string{"2026-12-18 REQ1112222", "REQ1112222\t2026-12-18", "2026-12-18 web01 REQ1112222 재기동", "1 2026-12-18 REQ1112222"} {
+		items, _ := ParseTargets(line, now)
+		if len(items) != 1 || items[0] != (Target{"2026-12-18", "REQ1112222"}) {
+			t.Errorf("%q: %v", line, items)
+		}
+	}
+}

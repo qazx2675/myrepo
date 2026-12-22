@@ -46,6 +46,7 @@
 - Never change the source Excel or CSV files.
 - All text that the user sees is Korean.
 - Error messages do not contain folder paths or incident contents.
+- The incident number format is `REQ1112222` (REQ and 7 digits, no hyphen). It is never a host name or a value for a marker.
 - Test data is synthetic. Do not commit `worklog-data*`, `worklog-draft*`, or output files.
 - Column order of the output file does not change. 처리시간 stays empty.
 
@@ -57,6 +58,23 @@
 4. A CSV attached after the user edited rows must not remove those edits (Task 5).
 5. Korean IME composition must not move the cursor on Enter or Tab (Task 5).
 6. A restart must not change rows to `CSV에 없음` (Task 4).
+
+## Known failures of the SOP tool and cross-checker
+
+These failures occurred in the two earlier local-web tools. They must not occur here. "Keep" means that the current code already prevents the failure and a test must protect it.
+
+| # | Earlier failure | Source | Here |
+|---|---|---|---|
+| R1 | The server stopped by itself while the window was in the background or minimized. | SOP `bc977f64`, cross-checker `36e3e0fa` | Keep the 10-minute limit, the web lock, and the grace time after sleep. **Add** `--disable-background-timer-throttling` and `--disable-renderer-backgrounding`. |
+| R2 | The server stopped during a long Excel job. | SOP `bc977f64` | Keep the `busy` check in `shouldExit`. |
+| R3 | A panic gave only "통신 오류". | SOP `bc977f64` | **Add** a recover step that returns a JSON error with status 500 and clears `busy`. A panic in a worker goroutine must not stop the process. |
+| R4 | The first start could not connect to 127.0.0.1 behind the company proxy. | cross-checker `652b0a1c`, `1bc549ce` | **Add** `--no-proxy-server`. Also search Edge and Chrome under `%ProgramFiles%`, `%ProgramFiles(x86)%` and `%LocalAppData%`. |
+| R5 | The page opened before the server listened, or the exit of the browser process stopped the server. | cross-checker `afe90d61` | Keep `net.Listen` before the window. Do not connect the server life to the browser process. |
+| R6 | The page stayed disconnected after one failed request. | cross-checker `36e3e0fa` | Keep the repeated heartbeat. **Add** a retry for a failed draft save, and tell the user until it succeeds. |
+| R7 | An old process or old page stayed in use after an update. | cross-checker `36e3e0fa` | Keep the random port, the token, and `no-store`. Show the version in the page. |
+| R8 | Two windows can write the same file. | new risk of the draft file | **Add** a revision to the draft. A save with an old revision gives 409 and does not overwrite. |
+| R9 | Old input stayed when the data changed. | cross-checker `36e3e0fa` | Rows use number plus occurrence as their key. Late replies are ignored by sequence number. |
+| R10 | The output file was open in Excel, or Excel waited behind a dialog. | SOP user guide | Keep the unique file name and the message after 60 seconds. |
 
 ## File Structure
 
@@ -88,7 +106,7 @@
 - [ ] **Step 1: Write failing tests**
   - `TestDecodeText`: UTF-8, UTF-8 with BOM, UTF-16LE with BOM, and CP949 bytes of `홍길동/인프라팀` all give the same text. Bytes with NUL and no BOM give an error.
   - `TestParseCSVKeepsRows`: `"\r\n제목,x\r\n..."` keeps the empty first row. A quoted field with `,`, `""`, and a line break stays one field.
-  - `TestReadIncidentCSV`: rows 1 and 2 are ignored even when row 2 looks like data. Row 3 gives C, H, and K. Rows without a number increase `skipped`. `="REQ-1"` gives `REQ-1`. A file with no row that has a number gives an error.
+  - `TestReadIncidentCSV`: rows 1 and 2 are ignored even when row 2 looks like data. Row 3 gives C, H, and K. Rows without a number increase `skipped`. `="REQ1112222"` gives `REQ1112222`. A file with no row that has a number gives an error.
   - `TestSplitUserDept`: `홍길동/인프라팀/서버파트` → `홍길동`, `인프라팀/서버파트`. `홍길동` → `홍길동`, empty. The full-width `／` works too.
   - `TestPoolMerge`: the later file wins, an empty later value does not replace, and number comparison ignores case and outer spaces (`incKey`).
 - [ ] **Step 2: Run** `go test -run 'Decode|ParseCSV|Incident|Split.*Dept|Pool' ./...` — expected: FAIL, undefined names.
@@ -144,8 +162,8 @@ The error for unreadable bytes is: `CSV 내용을 읽을 수 없습니다. 보�
 | `POST /api/csv/clear` | `{}` | `{files, total}` |
 | `POST /api/rows` | `{text}` | `{rows, warnings, missing}` |
 | `POST /api/slots` | `{detail, template}` | `{parts, slots, values, text}` |
-| `GET /api/draft` | none | `{text, items, rows}`, or `null` |
-| `POST /api/draft` | `{text, rows}` | `{}` |
+| `GET /api/draft` | none | `{text, items, rows, rev}`, or `null` |
+| `POST /api/draft` | `{text, rows, rev}` | `{rev}`, or 409 |
 | `POST /api/draft/clear` | `{}` | `{}` |
 | `POST /api/generate` | `{rows}` | as now |
 
@@ -159,6 +177,9 @@ The error for unreadable bytes is: `CSV 내용을 읽을 수 없습니다. 보�
   - `TestServerGenerate`: the exact `text` of the user reaches the writer, also after a deleted marker. `infra` reaches the writer. Line breaks become spaces. A reference row that no longer exists gives 400.
   - `TestServerLearnedIsNormalized`: the data file does not contain the host name or the original detail sentence.
   - `TestServerDraftRestart`: save a draft, make a new server on the same folder, and call `GET /api/draft`. `/api/rows` with the same text then gives `found:true`.
+  - `TestServerPanic`: a panic in a fake Excel function and in a row worker gives 500 with a JSON `error`. The next request works, and `busy` is false.
+  - `TestDraftRevision`: two servers on one folder. The save with the old revision gives 409, and the file keeps the newer content.
+  - `TestLaunchArgs`: the arguments contain `--no-proxy-server`, `--disable-background-timer-throttling`, `--disable-renderer-backgrounding`, and the separate profile folder.
   - `TestDraft`: save, reopen, clear, and a broken file. A failed export keeps the draft. A successful export deletes it.
 - [ ] **Step 2: Run** `go test ./...` — expected: FAIL.
 - [ ] **Step 3: Implement.** Move the atomic write code of `Store.Update` to `func writeFileAtomic(path string, b []byte) error` and use it for both files. Put `worklog-draft.json` next to `worklog-data.json`. The draft contains only the incidents of the target list, not the full CSV pool. On save, the server puts these incidents into `items` (`[]CSVItem`). On `GET /api/draft`, it adds `items` to an empty pool under the name `이어서 수정`. Treat `rows` as raw JSON on the server. Learn only the normalized winning segment (maximum 300 characters). `store.go` promises not to store incident text. Remove `/api/parse`, `pasteHint`, and the `summary` files.
@@ -189,8 +210,8 @@ The error for unreadable bytes is: `CSV 내용을 읽을 수 없습니다. 보�
   - A non-infra marker is left, or the row is `추정`.
 
    Apply the filter when the box changes, not on each key.
-- [ ] **Step 6: Draft.** Save 500 ms after an edit and when the page becomes hidden. At start, load the draft and show `이어서 수정합니다` with `[새로 시작]`. `[새로 시작]` asks for confirmation. Show an error when a save fails.
-- [ ] **Step 7: Verify in the browser** with synthetic CSV files, 50 rows, and 200 rows. Check each line of Review Focus, a sentence longer than the input, a width of 1280 px, and that the console has no error. Run `go test -run WebFiles ./...`.
+- [ ] **Step 6: Draft.** Save 500 ms after an edit and when the page becomes hidden. At start, load the draft and show `이어서 수정합니다` with `[새로 시작]`. `[새로 시작]` asks for confirmation. When a save fails, show an error and try again every 5 seconds. For 409, stop saving and show `다른 창에서 수정 중입니다. 이 창을 닫고 그 창에서 이어서 하세요`. Show the version in the page.
+- [ ] **Step 7: Verify in the browser** with synthetic CSV files, 50 rows, and 200 rows. Check each line of Review Focus and R1 to R10, a sentence longer than the input, a width of 1280 px, and that the console has no error. Run `go test -run WebFiles ./...`.
 - [ ] **Step 8: Commit** `feat: 한 줄 표에서 작업내용 대량 수정`
 
 ### Task 6: Documents, build, and release
