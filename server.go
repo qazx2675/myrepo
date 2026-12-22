@@ -80,6 +80,8 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 
 	api := http.NewServeMux() // 다른 메서드는 405 가 된다
 	api.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, s.state()) })
+	api.HandleFunc("GET /api/settings", s.handleSettingsGet)
+	api.HandleFunc("POST /api/settings", s.handleSettingsSave)
 	api.HandleFunc("POST /api/pick", s.handlePick)
 	api.HandleFunc("POST /api/reload", s.handleReload)
 	api.HandleFunc("POST /api/csv", s.handleCSV)

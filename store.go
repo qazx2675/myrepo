@@ -21,6 +21,8 @@ type Data struct {
 	Hist     []HistRow `json:"hist"`
 	Learned  []Learned `json:"learned"`
 	Known    []string  `json:"known"`
+	// Settings 는 한 번도 저장하지 않았으면 nil 이다. 그러면 기본값을 쓴다.
+	Settings *Settings `json:"settings,omitempty"`
 }
 
 const maxLearned = 2000
@@ -80,6 +82,10 @@ func cloneData(d Data) Data {
 	d.Hist = append([]HistRow(nil), d.Hist...)
 	d.Learned = append([]Learned(nil), d.Learned...)
 	d.Known = append([]string(nil), d.Known...)
+	if d.Settings != nil {
+		c := d.Cfg()
+		d.Settings = &c
+	}
 	return d
 }
 
