@@ -21,13 +21,16 @@ const Settings = (() => {
   let saved = {y: 0, grid: 0};
   let words = [];          // 규칙을 만드는 중인 문자열
   let ruleEls = [];
+  let textKey = '';        // 마지막으로 시험한 글의 지문(서버가 준다). 빈 글이면 ''
   let testSeq = 0, testTimer = 0, inputTimer = {};
   let pendingFile = null, pendingInfo = null;
 
   const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, phrases: c.phrases, weights: c.weights,
-    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory});
+    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local});
   // 목록·점수에 영향이 있는 값. 이 값이 바뀌었으면 돌아갈 때 행을 다시 제안한다.
-  const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula]);
+  const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local]);
+  // 모든 상세 내용의 점수에 영향이 있는 값. 바꾸기 전에 다른 글의 변화를 본다.
+  const shared = c => JSON.stringify([c.rules, c.weights, c.ignore]);
 
   // ---------- 서버 ----------
 
@@ -76,13 +79,24 @@ const Settings = (() => {
       if (conflict || !cur) return false;
       const next = plain(cur);
       fn(next);
-      status('저장 중…', 'busy');
-      const r = await call('settings', {...next, rev: cur.rev});
+      let r = null, others = 0;
+      if (shared(next) !== shared(cur)) {
+        status('다른 상세 내용의 변화 확인 중…', 'busy');
+        r = await call('settings/impact', {settings: next, text: $('text').value, numbers: openNumbers()});
+        if (r.ok) {
+          if (r.data.pickCount && !await askImpact(r.data)) { clearErr(field); status('취소했습니다. 바뀐 것이 없습니다'); return false; }
+          others = r.data.pickCount + r.data.scoreOnly;
+        }
+      }
+      if (!r || r.ok) {
+        status('저장 중…', 'busy');
+        r = await call('settings', {...next, rev: cur.rev});
+      }
       if (r.ok) {
         accept(r.data);
         clearErr(field);
         $('saveErr').textContent = '';
-        status('저장됨 ' + clock());
+        status('저장됨 ' + clock() + (others ? ` · 다른 글 ${others}건의 점수도 바뀜` : ''));
         render();
         scheduleTest();
         return true;
@@ -96,6 +110,38 @@ const Settings = (() => {
     });
     queue = p.catch(() => {});
     return p;
+  }
+
+  // 지금 표에서 자동으로 고른 행의 번호. 직접 고른 행은 설정이 바뀌어도 그대로라 뺀다.
+  const openNumbers = () => typeof rows === 'undefined' ? [] : [...new Set(rows.filter(r => !r.manual && r.found && !r.edited.ref).map(r => r.no))];
+
+  // 선택이 바뀌는 글을 보여 주고 저장할지 묻는다. 닫거나 Esc 를 누르면 false.
+  function askImpact(d) {
+    const FROM = {row: '지금 표', learned: '확인한 작업', past: '과거 기록'};
+    const pick = (name, unsure) => (name || '맞는 항목 없음') + (unsure ? ' (추정)' : '');
+    $('imMsg').textContent = `이대로 저장하면 다른 글 ${d.pickCount}건의 선택이 달라집니다.` + (d.scoreOnly ? ` 선택은 같고 점수만 바뀌는 글은 ${d.scoreOnly}건입니다.` : '');
+    $('imList').replaceChildren(...d.picks.map(p => {
+      const e = h('div', 'im');
+      e.append(h('div', 'note', FROM[p.from] + (p.name ? ' ' + p.name : '') + ' · ' + p.text), h('span', '', pick(p.before, p.beforeUnsure) + ' → '), h('b', '', pick(p.after, p.afterUnsure)));
+      return e;
+    }));
+    $('imNote').textContent = (d.pickCount > d.picks.length ? `앞의 ${d.picks.length}건만 보입니다. ` : '') + (d.skipped ? `영향을 받는 과거 기록 중 오래된 ${d.skipped}건은 확인하지 못했습니다. ` : '')
+      + "가중치는 '테스트 중인 상세 내용에만'으로 추가하면 다른 글이 바뀌지 않습니다.";
+    const dlg = $('dImpact');
+    opener = document.activeElement;
+    return new Promise(done => {
+      let yes = false;
+      $('imOk').onclick = () => { yes = true; dlg.close(); };
+      dlg.addEventListener('close', () => done(yes), {once: true});
+      dlg.showModal();
+    });
+  }
+
+  // 지문이 key 인 글의 가중치를 바꾼다. 비면 그 글의 기록을 없앤다. 다른 글의 값은 건드리지 않는다.
+  function setLocal(n, key, change) {
+    const old = n.local.find(l => l.key === key), weights = change(old ? old.weights : []);
+    n.local = n.local.filter(l => l.key !== key);
+    if (weights.length) n.local.push({key, weights, at: new Date().toLocaleDateString('sv-SE')});
   }
 
   // 지금까지 보낸 저장이 모두 끝나기를 기다린다.
@@ -200,9 +246,25 @@ const Settings = (() => {
     if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
   }
 
+  const weightText = v => v.word + ' ×' + v.value;
+  function renderLocal() {
+    const mine = cur.local.find(l => l.key === textKey), rest = cur.local.filter(l => l !== mine);
+    chips('lweights', mine ? mine.weights : [], weightText, v => { const key = mine.key; mutate(n => setLocal(n, key, ws => ws.filter(w => w.word !== v.word)), 'weights'); });
+    $('others').hidden = !rest.length;
+    $('others').querySelector('summary').textContent = `다른 상세 내용에만 쓰는 가중치 ${rest.length}건`;
+    $('otherList').replaceChildren(...rest.map(l => {
+      const row = h('div', 'line'), x = h('button', '', '삭제');
+      x.type = 'button';
+      x.onclick = () => mutate(n => setLocal(n, l.key, () => []), 'weights');
+      row.append(h('span', '', l.weights.map(weightText).join(', ') + (l.at ? ' · ' + l.at + ' 저장' : '')), x);
+      return row;
+    }));
+  }
+
   function render() {
     renderRules();
     chips('newWords', words, v => v, v => { words = words.filter(w => w !== v); render(); });
+    renderLocal();
     chips('weights', cur.weights, v => v.word + ' ×' + v.value, v => mutate(n => { n.weights = n.weights.filter(w => w.word !== v.word); }, 'weights'));
     chips('ignore', cur.ignore, v => v, v => mutate(n => { n.ignore = n.ignore.filter(w => w !== v); }, 'ignore'));
     chips('infra', cur.infra, v => v, v => mutate(n => { n.infra = n.infra.filter(w => w !== v); }, 'infra'));
@@ -230,6 +292,7 @@ const Settings = (() => {
     const note = $('testNote');
     if (!r.ok) { note.textContent = r.data.error; return; }
     const d = r.data;
+    if (textKey !== d.key) { textKey = d.key; renderLocal(); }
     ruleEls.forEach((e, i) => e.classList.toggle('hit', !!d.matched[i]));
     note.textContent = d.ready ? (d.histError || '') : '과거 기록을 준비하는 중입니다. 준비되는 동안은 기준표만으로 점수를 냅니다.';
     const box = $('res');
@@ -298,10 +361,23 @@ const Settings = (() => {
     listAdder('addI', 'iWord', 'ignore', (n, v) => { if (!dup(n.ignore, v)) n.ignore.push(v); });
     listAdder('addF', 'fWord', 'infra', (n, v) => { if (!dup(n.infra, v)) n.infra.push(v); });
     listAdder('addP', 'pWord', 'phrases', (n, v) => { if (!dup(n.phrases, v)) n.phrases.push(v); });
-    listAdder('addW', 'wWord', 'weights', (n, v) => {
-      n.weights = n.weights.filter(x => lower(x.word) !== lower(v));
-      n.weights.push({word: v, value: Math.max(0.1, Math.min(10, Number($('wVal').value) || 1))});
-    });
+    const withWeight = (list, v, value) => [...list.filter(x => lower(x.word) !== lower(v)), {word: v, value}];
+    const addWeight = async () => {
+      const v = $('wWord').value.trim(), value = Math.max(0.1, Math.min(10, Number($('wVal').value) || 1)), text = $('text').value;
+      if (!v) return;
+      let change = n => { n.weights = withWeight(n.weights, v, value); };
+      if ($('wScope').value === 'one') {
+        if (!text.trim()) { showErr('weights', '3번 칸에 테스트할 상세 내용을 먼저 넣으세요.'); return; }
+        const r = await call('settings/test', {settings: plain(cur), text}); // 화면의 지문은 늦게 바뀔 수 있어 지금 글로 다시 묻는다
+        if (!r.ok) { showErr('weights', r.data.error); return; }
+        change = n => setLocal(n, r.data.key, ws => withWeight(ws, v, value));
+      }
+      const ok = await mutate(change, 'weights');
+      $('wScope').value = 'one'; // 전체 적용은 한 번만. 다음 조정이 실수로 다른 글까지 바꾸지 않게 한다
+      if (ok) { $('wWord').value = ''; $('wWord').focus(); }
+    };
+    $('addW').onclick = addWeight;
+    enterClicks($('wWord'), $('addW'));
     for (const [id, key] of [['usePhrases', 'usePhrases'], ['useHistory', 'useHistory']]) {
       $(id).onchange = async () => {
         const v = $(id).checked;
@@ -463,6 +539,7 @@ const Settings = (() => {
     status('불러오는 중…', 'busy');
     if (!await load()) { return; }
     openFp = fingerprint(cur);
+    $('wScope').value = 'one';
     document.getElementById('mainView').hidden = true;
     document.getElementById('settingsView').hidden = false;
     scrollTo(0, 0);
@@ -494,6 +571,8 @@ const Settings = (() => {
     get config() { return cur ? plain(cur) : null; },
     get isOpen() { return !document.getElementById('settingsView').hidden; },
     open, close,
+    // 표에서 보던 상세 내용을 점수 테스트에 넣고 연다. 글이 표와 같아야 그 글에만 쓰는 가중치가 맞는다.
+    async openWith(text) { $('text').value = text; await open(); if (api.isOpen) $('text').focus(); },
     async fetchConfig() { const r = await call('settings'); return r.ok ? r.data : null; },
   };
 

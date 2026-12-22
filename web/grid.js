@@ -5,7 +5,7 @@ const Grid = (() => {
   const NEED = '확인 필요';
   const FIELDS = ['date', 'infra', 'user', 'dept']; // 글자 칸. 칸 이름은 행의 값 이름과 같다
   const hooks = {};   // changed(r): 값이 바뀜, choose(r, ref): 세부내용을 고름
-  let tbody, panelTitle, panelText;
+  let tbody, panelTitle, panelText, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
   let infraList = [];           // 설정의 인프라구분 목록
   let P = null;                 // 열려 있는 목록 상자: {row, kind: 'item'|'infra', input, items, hi}
@@ -237,6 +237,7 @@ const Grid = (() => {
     showPanel();
   }
   function showPanel() {
+    panelTest.hidden = !(active && !active.manual && active.found && active.detail);
     panelTitle.textContent = active ? (active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
     panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
       active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 CSV에 이 번호가 없습니다.';
@@ -560,6 +561,8 @@ const Grid = (() => {
       addEventListener('resize', () => closePop(true));
       panelTitle = document.querySelector('#pn');
       panelText = document.querySelector('#pd');
+      panelTest = document.querySelector('#pdTest');
+      panelTest.onclick = () => { if (active) Settings.openWith(active.detail); };
       tbody.addEventListener('keydown', onKeydown);
       tbody.addEventListener('mousedown', () => { tabbing = false; });
       tbody.addEventListener('focusin', onFocusin);

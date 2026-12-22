@@ -231,7 +231,7 @@ func (s *Server) handleSettingsTest(w http.ResponseWriter, r *http.Request) {
 		cands = append(cands, testCandidate{c.Row, ref.Gubun, ref.Detail, c.Points, c.Base, why})
 	}
 	reply(w, http.StatusOK, map[string]any{
-		"ready": ready, "histError": histErr, "refCount": len(m.refs),
+		"key": detailKey(req.Text), "ready": ready, "histError": histErr, "refCount": len(m.refs),
 		"candidates": cands, "suggestion": a.Suggestion,
 		"matched": matchedRules(cfg.Rules, cfg.Ignore, req.Text), "unknown": unknownRules(cfg.Rules, m.refs),
 	})

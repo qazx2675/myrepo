@@ -108,6 +108,7 @@ type Past struct {
 	rows  labelled         // 같은 줄을 하나로 줄인 색인. 이름표는 pairs 의 번호다
 	nums  map[string]struct{}
 	comp  pastWords
+	texts []string // rows 와 같은 순서의 작업내용. 설정을 바꿀 때 전후를 비교하는 데 쓴다
 }
 
 // squash 는 띄어쓰기와 대소문자가 다른 이름을 같게 만든다.
@@ -163,6 +164,7 @@ func NewPast(hist []HistRow) *Past {
 			r = int32(len(rows))
 			at[rowKey{pair, norm[i]}] = r
 			rows = append(rows, units[i])
+			p.texts = append(p.texts, h.Work)
 			p.rows.label, p.rows.count = append(p.rows.label, pair), append(p.rows.count, 0)
 		}
 		p.rows.count[r]++

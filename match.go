@@ -231,6 +231,7 @@ type Matcher struct {
 
 	// 설정에서 온 값. With 는 이것만 바꾼다
 	weights []userWord
+	local   map[string][]userWord // detailKey → 그 글에만 쓰는 가중치
 	ignore  []string
 	rules   []boundRule
 }
@@ -285,6 +286,10 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 func (m *Matcher) With(cfg Settings) *Matcher {
 	n := *m
 	n.weights, n.ignore, n.rules = userWords(cfg.Weights), foldedByLength(cfg.Ignore), bindRules(cfg.Rules, m.keys)
+	n.local = make(map[string][]userWord, len(cfg.Local))
+	for _, l := range cfg.Local {
+		n.local[l.Key] = userWords(l.Weights)
+	}
 	return &n
 }
 
@@ -468,8 +473,9 @@ func (m *Matcher) Analyze(detail string) Analysis {
 	if len(m.refs) == 0 {
 		return a
 	}
+	weights := m.weightsFor(detail)
 	detail = prepDetail(detail, m.ignore)
-	a.segs = evidence(detail, m.weights)
+	a.segs = evidence(detail, weights)
 	a.scores = m.score(a.segs)
 	hits := ruleHits(m.rules, detail)
 	var top []rowScore

@@ -72,6 +72,14 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st .savestate.bad{color:var(--bad)}
 .st .savestate.busy{color:var(--sub);font-weight:400}
 .st dialog{border:1px solid var(--line);border-radius:10px;padding:18px;max-width:520px;width:92%;color:var(--ink);font-size:14px}
+.st dialog.wide{max-width:760px}
+.st .scope{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px;align-items:center}
+.st .scope>b{font-weight:400;color:var(--sub);font-size:13px}
+@media(max-width:560px){.st .scope{grid-template-columns:minmax(0,1fr);gap:0}}
+.st details summary{cursor:pointer;color:var(--sub);font-size:13px;margin-top:6px}
+.st .imlist{max-height:46vh;overflow:auto;margin-top:8px}
+.st .im{border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin-top:6px;overflow-wrap:anywhere}
+.st .im b{color:var(--bad)}
 .st dialog::backdrop{background:#0006}
 .st label.ck{display:flex;gap:8px;align-items:center;padding:3px 0}
 .st input[type=checkbox],.st input[type=radio]{display:inline-block;min-width:0;width:auto;margin:0}

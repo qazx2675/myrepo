@@ -31,17 +31,19 @@ type Settings struct {
 	TimeFormula string   `json:"timeFormula"` // 처리시간 칸에 넣을 공통 함수
 	Infra       []string `json:"infra"`       // 인프라구분 목록
 	Phrases     []string `json:"phrases"`     // 직접 등록한 자동완성 문구
-	Weights     []Weight `json:"weights"`     // 낱말의 가중치
+	Weights     []Weight `json:"weights"`     // 낱말의 가중치. 모든 상세 내용에 쓴다
 	Rules       []Rule   `json:"rules"`       // 문자열이 있으면 항목의 점수를 올리거나 내리는 조건
 	Ignore      []string `json:"ignore"`      // 점수를 매길 때 상세 내용에서 지울 문자열
 	UsePhrases  bool     `json:"usePhrases"`
 	UseHistory  bool     `json:"useHistory"`
+	// Local 은 상세 내용 하나에만 쓰는 가중치다. 내보내는 설정 파일에는 넣지 않는다.
+	Local []LocalWeights `json:"local"`
 }
 
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
 	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
-		UsePhrases: true, UseHistory: true}
+		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}}
 }
 
 // Cfg 는 저장된 설정을 준다. 저장한 적이 없으면 기본값이다. 목록은 nil 이 아니다.
@@ -57,6 +59,10 @@ func (d Data) Cfg() Settings {
 	c.Rules = append([]Rule{}, c.Rules...)
 	for i, r := range c.Rules {
 		c.Rules[i].Words = append([]string{}, r.Words...)
+	}
+	c.Local = append([]LocalWeights{}, c.Local...)
+	for i, l := range c.Local {
+		c.Local[i].Weights = append([]Weight{}, l.Weights...)
 	}
 	return c
 }
@@ -209,6 +215,10 @@ func NormalizeSettings(in Settings) (Settings, error) {
 	if err != nil {
 		return Settings{}, inField("weights", err)
 	}
+	local, err := cleanLocal(in.Local)
+	if err != nil {
+		return Settings{}, inField("weights", err)
+	}
 	rules, err := cleanRules(in.Rules)
 	if err != nil {
 		return Settings{}, inField("rules", err)
@@ -218,5 +228,5 @@ func NormalizeSettings(in Settings) (Settings, error) {
 		return Settings{}, inField("ignore", err)
 	}
 	return Settings{Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
-		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory}, nil
+		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory, Local: local}, nil
 }

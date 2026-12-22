@@ -85,6 +85,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("GET /api/settings", s.handleSettingsGet)
 	api.HandleFunc("POST /api/settings", s.handleSettingsSave)
 	api.HandleFunc("POST /api/settings/test", s.handleSettingsTest)
+	api.HandleFunc("POST /api/settings/impact", s.handleSettingsImpact)
 	api.HandleFunc("POST /api/settings/export", s.handleSettingsExport)
 	api.HandleFunc("POST /api/settings/import/preview", s.handleImportPreview)
 	api.HandleFunc("POST /api/settings/import/apply", s.handleImportApply)
