@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -94,23 +93,13 @@ func fetchRemoteFile(host, path, user string, auth []ssh.AuthMethod, port string
 
 // fetchRemoteCmd는 비교서버에 접속해 명령을 실행하고 표준출력을 돌려준다.
 func fetchRemoteCmd(host, cmd, user string, auth []ssh.AuthMethod, port string, timeout time.Duration) ([]byte, error) {
-	target := host
-	if net.ParseIP(host) != nil || !strings.Contains(host, ":") {
-		target = net.JoinHostPort(host, port)
-	}
-	conn, err := net.DialTimeout("tcp", target, timeout)
-	if err != nil {
-		return nil, err
-	}
-	conn.SetDeadline(time.Now().Add(timeout))
+	// 접속은 공용 함수 connectTarget(jump.go): TCP → 핸드셰이크(-t 는 로그인까지), DNS 선행 조회 없음,
+	// -J 면 접속 단계 실패 시 점프 서버 경유로 재시도.
 	cfg := newSSHClientConfig(user, auth, timeout)
-	c, chans, reqs, err := ssh.NewClientConn(conn, target, cfg)
+	client, _, err := connectTarget(host, port, cfg, timeout, dialOpts{})
 	if err != nil {
-		conn.Close()
 		return nil, err
 	}
-	conn.SetDeadline(time.Time{})
-	client := ssh.NewClient(c, chans, reqs)
 	defer client.Close()
 	sess, err := client.NewSession()
 	if err != nil {

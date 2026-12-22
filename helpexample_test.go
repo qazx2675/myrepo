@@ -6,8 +6,11 @@ import (
 	"testing"
 )
 
-// 19개 옵션 모두 설명·사용법·출력결과가 비어 있지 않고, 색상 없이 만들면 이스케이프 코드가 없어야 한다.
+// 21개 옵션 모두 설명·사용법·출력결과가 비어 있지 않고, 색상 없이 만들면 이스케이프 코드가 없어야 한다.
 func TestHelpExampleAllOptions(t *testing.T) {
+	if len(optionDocs) != 21 {
+		t.Errorf("옵션 수 = %d, 21 이어야 함(-J·-Jc 포함)", len(optionDocs))
+	}
 	cwd, _ := os.Getwd()
 	before, _ := os.ReadDir(".")
 	ex := helpExamples()
@@ -50,6 +53,25 @@ func TestHelpExampleBunch(t *testing.T) {
 	d, _ = findOptionDoc("-script")
 	if text := helpExampleText(d, false); strings.Contains(text[strings.Index(text, "출력결과:"):], "작업 요약") {
 		t.Errorf("-script 예시에 작업 요약이 있음")
+	}
+}
+
+// -J 예시는 점프 경유 성공 호스트와 점프 동시 접속 수를 작업 요약에 보여야 하고, -J 없는 예시에는 점프 줄이 없어야 한다.
+func TestHelpExampleJump(t *testing.T) {
+	d, _ := findOptionDoc("-J")
+	text := helpExampleText(d, false)
+	for _, want := range []string{"점프 동시 접속 수 : 50", "점프 경유 성공 : 1 대", "   - svr4", "svr5: ERROR: SSH 접속 실패:", "점프 서버 " + exampleJumpHost + " 경유도 실패", jumpNoForwardMsg} {
+		if !strings.Contains(text, want) {
+			t.Errorf("-J 예시에 %q 없음:\n%s", want, text)
+		}
+	}
+	d, _ = findOptionDoc("Jc")
+	if text := helpExampleText(d, false); !strings.Contains(text, "점프 동시 접속 수 : 20") {
+		t.Errorf("-Jc 예시에 점프 동시 접속 수 20 없음:\n%s", text)
+	}
+	d, _ = findOptionDoc("b")
+	if text := helpExampleText(d, false); strings.Contains(text, "점프") {
+		t.Errorf("-b 예시에 점프 줄이 있음")
 	}
 }
 
