@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -218,9 +217,7 @@ func parseConfirmHosts(lines []string) []string {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		for _, tok := range strings.FieldsFunc(line, func(r rune) bool {
-			return r == ',' || r == '|' || unicode.IsSpace(r)
-		}) {
+		for _, tok := range splitHostTokens(line, ",|") {
 			for _, h := range expandHostLine(tok) {
 				if !seen[h] {
 					seen[h] = true

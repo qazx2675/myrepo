@@ -817,3 +817,67 @@ func TestLoadingBarAndByteProgress(t *testing.T) {
 	}
 }
 
+func TestHostRangeCommaInBrackets(t *testing.T) {
+	want := []string{"qwer2660", "qwer2671", "qwer2826", "qwer2827", "a1", "b2"}
+	f := writeTempFile(t, t.TempDir(), "hosts", []byte("qwer[2660,2671,2826-2827],a1 b2\n"))
+	got, err := loadHostsFile(f)
+	if err != nil || strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("loadHostsFile = %q (err=%v), want %q", got, err, want)
+	}
+	if got := parseConfirmHosts([]string{"qwer[2660,2671,2826-2827] | a1,b2"}); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("parseConfirmHosts = %q, want %q", got, want)
+	}
+	// 닫히지 않은 대괄호는 이전처럼 쉼표에서 나눈다.
+	if got := splitHostTokens("a[1,b2", ","); strings.Join(got, " ") != "a[1 b2" {
+		t.Errorf("닫히지 않은 대괄호 = %q", got)
+	}
+}
+
+func TestPrepareSourcesDirSymlinkAndDotDot(t *testing.T) {
+	tmp := t.TempDir()
+	real := filepath.Join(tmp, "real")
+	tree := filepath.Join(tmp, "tree")
+	for _, d := range []string{filepath.Join(real, "sub"), tree} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTempFile(t, real, "f1", []byte("1"))
+	writeTempFile(t, filepath.Join(real, "sub"), "f2", []byte("2"))
+	writeTempFile(t, tree, "z", []byte("z"))
+	link := filepath.Join(tmp, "lnk")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("심볼릭 링크를 만들 수 없음: %v", err)
+	}
+	if err := os.Symlink(real, filepath.Join(tree, "inner")); err != nil {
+		t.Fatal(err)
+	}
+	for src, want := range map[string]string{link: "f1 sub/f2", tree: "inner/f1 inner/sub/f2 z"} {
+		m, err := prepareSources([]string{src}, true, false)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		var got []string
+		for _, f := range m.files {
+			got = append(got, f.relPath)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: 파일 = %q, want %q", src, got, want)
+		}
+	}
+
+	// 상위를 가리키는 링크는 끝없이 돌지 않고 오류로 끝난다.
+	if err := os.Symlink(tree, filepath.Join(tree, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareSources([]string{tree}, true, false); err == nil || !strings.Contains(err.Error(), "순환") {
+		t.Errorf("순환 링크 오류 없음: %v", err)
+	}
+
+	// 이름이 .. 인 원본은 대상의 상위 폴더에 쓰게 되므로 거부한다.
+	for _, p := range []string{"..", "../..", "./../"} {
+		if _, err := prepareSources([]string{p}, true, true); err == nil || !strings.Contains(err.Error(), "유효하지 않은 원본") {
+			t.Errorf("%s 가 거부되지 않음: %v", p, err)
+		}
+	}
+}

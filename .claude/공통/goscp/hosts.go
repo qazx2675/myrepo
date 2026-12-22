@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var hostRangeRegex = regexp.MustCompile(`(.*?)\[([^\]]+)\](.*)`)
@@ -241,6 +242,29 @@ func mergeRangeTokens(tokens []string) []string {
 	return out
 }
 
+// splitHostTokens는 줄을 공백과 seps 문자로 나누되, 닫힌 대괄호 안(qwer[2660,2671])에서는 나누지 않는다.
+func splitHostTokens(line, seps string) []string {
+	var out []string
+	start, inBracket := 0, false
+	for i, r := range line {
+		switch {
+		case r == '[':
+			inBracket = strings.IndexByte(line[i:], ']') > 0
+		case r == ']':
+			inBracket = false
+		case !inBracket && (unicode.IsSpace(r) || strings.ContainsRune(seps, r)):
+			if i > start {
+				out = append(out, line[start:i])
+			}
+			start = i + utf8.RuneLen(r)
+		}
+	}
+	if start < len(line) {
+		out = append(out, line[start:])
+	}
+	return out
+}
+
 // loadHostsFile은 호스트 파일을 읽고 범위 확장 및 중복 제거 후 호스트 목록을 반환한다.
 func loadHostsFile(path string) ([]string, error) {
 	file, err := os.Open(path)
@@ -257,12 +281,8 @@ func loadHostsFile(path string) ([]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		for _, token := range strings.FieldsFunc(line, func(r rune) bool {
-			return r == ',' || unicode.IsSpace(r)
-		}) {
-			if token != "" {
-				hosts = append(hosts, expandHostLine(token)...)
-			}
+		for _, token := range splitHostTokens(line, ",") {
+			hosts = append(hosts, expandHostLine(token)...)
 		}
 	}
 	if err := scanner.Err(); err != nil {
