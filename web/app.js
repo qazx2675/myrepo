@@ -521,6 +521,8 @@ Grid.init({
   changed: (r, prevDate) => { summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
   choose, add: addManual, remove: removeManual,
 });
+// 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
+Complete.init($('#b'), (field, text) => api('complete', {field, text}).then(r => (r && r.rest) || ''));
 $('#only').onchange = e => Grid.setFilter(e.target.checked);
 
 $('#generate').onclick = async () => {

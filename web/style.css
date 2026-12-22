@@ -118,3 +118,6 @@ aside pre{white-space:pre-wrap;font:14px/1.7 "Malgun Gothic",sans-serif;margin:6
 .pop .opt .pts{color:var(--tool);min-width:36px;text-align:right}
 .pop .opt .now{font-size:11px;color:var(--sub)}
 .pop .opt .why{flex-basis:100%;font-size:12px;color:var(--warnink);padding-left:2px}
+
+/* 회색 자동완성 층. 표 전체에 하나뿐이다 */
+.ghost{position:fixed;z-index:15;pointer-events:none;overflow:hidden;white-space:pre;color:#8a94a3}
