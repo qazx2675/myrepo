@@ -8,7 +8,7 @@
 | `survey.go` | `-sv` 조사: 명령어 수량·내용 질문, 미리보기 키(엔터·호스트명·`Ni`·`a`·`Nd`·`next`) 해석(`parsePreviewKey`), 호스트마다 SSH 1회·명령어마다 세션 1개로 `bash -s` 표준입력 실행(`surveyScript`, 명령어 글자 그대로), 표 만들기(`buildSurveyTable`), 2줄 이상 결과 경고·재입력, `_survey.tsv`/`_survey.txt` 저장. 접속·동시성·재검증은 `main.go` 의 `newSSHClientConfig`·`lookupHostWithRetry`·`autofsSafeConcurrency` 재사용. 단위 테스트는 `survey_test.go` |
 | `loginuser.go` | `-lu` 접속 user 조회: 시작·끝 시간(`YYYYMMDDHH`) 검사·질문(`parseLUTime`·`askLURange`), 연말을 넘는 범위 판정(`luRange.wrap`), 원격 조회 스크립트 생성(`luScript`, awk 로 `/var/log/secure*` 의 성공한 SSH 로그인을 계정별 마지막 시각으로 집계), 출력 해석·`호스트\|접속성공시간\|계정` 표 만들기(`parseLUOutput`·`buildLoginUserTable`), `_loginuser.txt` 저장. 원격 실행은 `survey.go` 의 `surveyOpts.run` 재사용. |
 | `interactive.go` | `-i <호스트>` 대화형 접속(`runInteractive`): 키→`-p`→비밀번호 질문, pty·raw 모드·창 크기 전달. raw 모드·창 크기·비밀번호 입력은 `term_linux.go` |
-| `jump.go` | `-J`/`-Jc` 점프 서버 경유 접속: `-J` 값 해석(`parseJumpSpec`), 공통 접속 함수 `connectTarget`(직접 접속 → 접속 단계 실패(`isConnLevelErr`)만 점프 `direct-tcpip` 재시도), 점프 접속 1회 공유·실패 기억·keepalive(`jumpConfig`), `-Jc` 세마포어, 단계별 오류 타입(`dnsLookupErr`·`tcpDialErr`·`jumpFailErr`)으로 기존 문구·Refused 분류 유지. 본 명령·`survey.go`·`tmplimit.go`·`interactive.go` 가 모두 이 함수로 접속. 단위 테스트는 `jump_test.go`(프로세스 안 가짜 SSH·점프 서버) |
+| `jump.go` | `-J`/`-Jc` 점프 서버 경유 접속: `-J` 값 해석(`parseJumpSpec`), 공통 접속 함수 `connectTarget`(직접 접속 → 접속 단계 실패(`isConnLevelErr`)만 점프 `direct-tcpip` 재시도), 점프 접속 1회 공유·실패 기억·keepalive(`jumpConfig`), `-Jc` 세마포어, 단계별 오류 타입(`dnsLookupErr`·`tcpDialErr`·`jumpFailErr`)으로 기존 문구·Refused 분류 유지, 재검증(`dialOpts.retry`)은 1차에서 직접·점프가 모두 실패한 호스트(`jumpConfig.failed`)를 직접만 접속(1차 직접 실패가 DNS 면 점프도, `jumpRetryAllowed`), 대화형 점프 로그인은 `-t` 제한 없음(`noLoginLimit`). 본 명령·`survey.go`·`tmplimit.go`·`interactive.go` 가 모두 이 함수로 접속. 단위 테스트는 `jump_test.go`(프로세스 안 가짜 SSH·점프 서버) |
 | `danger.go` | 위험 명령 판정(`isDangerousCommand`), 대상 호스트 재입력 읽기·펼치기·대조(`readConfirmLines`/`parseConfirmHosts`/`diffHostSets`). 단위 테스트는 `danger_test.go` |
 | `helpexample.go` | `gossh -h <옵션>`: 옵션 설명·사용법(옵션 강조)·출력 예시. 가짜 호스트 결과를 실제 출력 함수(`printCommandResult`·`printBunched`·`printSummary`·`writeRPMReport`·`askSpecial`·`confirmDanger` 등)에 넣어 만듦 — 출력 형식을 바꾸면 예시도 같이 바뀜. 단위 테스트는 `helpexample_test.go` |
 | `term_linux.go` | 터미널 크기 조회·키 입력 모드(`-m`) — Linux 전용 |
@@ -51,7 +51,7 @@ flowchart TD
     H --> I["명령 실행 → stdout / stderr 분리 수집<br/>이스케이프 코드 제거"]
     I --> J["진행률 실시간 표시 (-m: 오래 걸리는 호스트 보기)"]
     J --> K{"1차 접속불가 호스트?"}
-    K -- 예 --> L["낮은 동시성(≤50)으로 재검증<br/>로그인 제한 8초, 명령까지 재실행"]
+    K -- 예 --> L["낮은 동시성(≤50)으로 재검증<br/>로그인 제한 8초, 명령까지 재실행<br/>(-J: 1차에 직접·점프 모두 실패면 직접만, DNS 실패는 점프도)"]
     K -- 아니오 --> M
     L --> M["출력<br/>호스트명: 출력줄 (-b 면 같은 결과끼리 그룹)"]
     M --> N["요약 + 특이 호스트 결과 파일<br/>_res_off · _res_refsed · _os_install · _nosvrauto · _res_cancel"]

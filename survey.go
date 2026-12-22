@@ -436,9 +436,10 @@ func surveyScript(cmd string) string {
 // surveyConnect는 호스트에 SSH 로 접속한다(DNS 선행 조회 → TCP → 핸드셰이크·인증, 접속 설정은 다른 옵션과 같다).
 // 접속은 공용 함수 connectTarget(jump.go)으로 한다: Ctrl+C 두 번이면 연결을 닫아 걸린 접속·명령을 끝내고,
 // -t 는 로그인(핸드셰이크+인증)까지만, -J 면 접속 단계 실패 호스트만 점프 서버 경유로 재시도(releaseSlot 은 그 직전에 부름).
-func surveyConnect(host string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl, releaseSlot func()) (*ssh.Client, error) {
+// retry 는 재검증(2차) 접속이다: 1차에서 직접·점프가 모두 실패한 호스트는 직접만 시도한다(DNS 실패였으면 점프도, jump.go).
+func surveyConnect(host string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl, releaseSlot func(), retry bool) (*ssh.Client, error) {
 	client, _, err := connectTarget(host, o.port, newSSHClientConfig(o.user, o.auth, timeout), timeout,
-		dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSlot})
+		dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSlot, retry: retry})
 	if err != nil {
 		return nil, hostConnectErr(err)
 	}
@@ -464,8 +465,8 @@ func surveyExec(client *ssh.Client, cmd string) (string, error) {
 
 // surveyRunHost는 호스트 하나에 접속해 명령어들을 차례로(명령어마다 세션 하나) 실행한다.
 // Ctrl+C 로 취소되면 그때까지 끝난 명령 결과만 남기고 canceled 로 돌려준다.
-func surveyRunHost(host string, cmds []string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl, releaseSlot func()) surveyHost {
-	client, err := surveyConnect(host, o, timeout, dnsSem, ctl, releaseSlot)
+func surveyRunHost(host string, cmds []string, o surveyOpts, timeout time.Duration, dnsSem chan struct{}, ctl *hostCtl, releaseSlot func(), retry bool) surveyHost {
+	client, err := surveyConnect(host, o, timeout, dnsSem, ctl, releaseSlot, retry)
 	if err != nil {
 		if ctl.wasCanceled() {
 			return surveyHost{err: "Ctrl+C 취소", canceled: true}
@@ -512,7 +513,7 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 	defer in.watch()()
 	atomic.StoreInt32(&surveyAborted, 0)
 
-	pass := func(list []string, conc int, timeout time.Duration, progress bool) {
+	pass := func(list []string, conc int, timeout time.Duration, progress, isRetry bool) {
 		sem := make(chan struct{}, conc)
 		var wg sync.WaitGroup
 		var done int64
@@ -545,7 +546,7 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 						r = surveyHost{err: "전체 중단으로 실행 안 함", canceled: true}
 					} else {
 						ctl := in.add(h)
-						r = surveyRunHost(h, cmds, o, timeout, dnsSem, ctl, releaseSlot)
+						r = surveyRunHost(h, cmds, o, timeout, dnsSem, ctl, releaseSlot, isRetry)
 						in.done(h, ctl)
 					}
 					releaseSlot()
@@ -565,7 +566,7 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 		}
 	}
 
-	pass(hosts, conc, o.timeout, full)
+	pass(hosts, conc, o.timeout, full, false)
 
 	// 접속불가로 나온 호스트는 전체 실행일 때만 낮은 동시성·짧은 제한시간으로 한 번 더 확인한다(기존 재검증과 같은 방식).
 	if full && !in.aborted() {
@@ -585,7 +586,7 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 				rt = retryConnectTimeout
 			}
 			printRetryNotice(len(retry))
-			pass(retry, rc, rt, false)
+			pass(retry, rc, rt, false, true)
 		}
 	}
 	return res

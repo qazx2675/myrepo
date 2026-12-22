@@ -50,6 +50,7 @@ type jumpConfig struct {
 	limit            int
 	sem              chan struct{} // -Jc: 점프 경유 세션 수 제한(경유를 시작해서 그 호스트 세션이 끝날 때까지 잡음)
 	notify           func(string)  // [점프] 안내 한 줄 출력(테스트에서 바꿈)
+	noLoginLimit     bool          // -i 대화형: 점프 서버 비밀번호를 사람이 치는 동안 기다려야 해서 점프 서버 로그인에 -t 제한을 두지 않음(TCP 연결 -t 는 그대로)
 
 	once      sync.Once // 점프 접속은 처음 필요할 때 한 번만(실패도 기억해서 호스트마다 다시 하지 않음)
 	client    *ssh.Client
@@ -60,7 +61,39 @@ type jumpConfig struct {
 	dials     int32 // 점프 서버 접속 시도 횟수(테스트 확인용)
 
 	mu      sync.Mutex
-	okHosts []string // 점프 경유로 성공한 호스트(작업 요약용)
+	okHosts []string               // 점프 경유로 성공한 호스트(작업 요약용)
+	failed  map[string]jumpFailRec // 직접·점프 모두 실패한 호스트의 마지막 실패(재검증이 점프를 건너뛸지 정하는 데 씀)
+}
+
+// jumpFailRec는 한 호스트의 가장 최근 접속에서 직접 접속도 점프 경유도 실패했다는 기록이다.
+type jumpFailRec struct {
+	direct, jump error
+}
+
+// markFail은 직접·점프가 모두 실패했음을 기록한다(호스트마다 마지막 한 건만).
+func (j *jumpConfig) markFail(host string, direct, jump error) {
+	j.mu.Lock()
+	if j.failed == nil {
+		j.failed = map[string]jumpFailRec{}
+	}
+	j.failed[host] = jumpFailRec{direct, jump}
+	j.mu.Unlock()
+}
+
+// takeFail은 호스트의 지난 실패 기록을 꺼내고 지운다. 접속을 시작할 때마다 불러서, 기록은 항상 바로 앞 접속의 것만 남는다.
+func (j *jumpConfig) takeFail(host string) (jumpFailRec, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	r, ok := j.failed[host]
+	delete(j.failed, host)
+	return r, ok
+}
+
+// jumpRetryAllowed는 재검증(2차)에서 점프를 다시 쓸지다. 1차에서 직접·점프가 모두 실패했으면 재검증은 직접만 하는 게 맞다
+// (대기가 직접→점프→직접 으로 3번). 단 1차 직접 실패가 DNS 조회 실패였으면 일시적일 수 있어서 점프도 다시 쓴다.
+func jumpRetryAllowed(firstDirect error) bool {
+	var de *dnsLookupErr
+	return errors.As(firstDirect, &de)
 }
 
 // parseJumpSpec은 -J 값 "[계정@]호스트[:포트]" 를 나눈다. 계정이 없으면 defUser(-u), 포트가 없으면 22.
@@ -146,7 +179,9 @@ func (j *jumpConfig) connect() (*ssh.Client, error) {
 		d := net.Dialer{Timeout: j.timeout}
 		conn, err := d.Dial("tcp", j.addr)
 		if err == nil {
-			conn.SetDeadline(time.Now().Add(j.timeout)) // 점프 서버 로그인에도 -t 적용
+			if !j.noLoginLimit {
+				conn.SetDeadline(time.Now().Add(j.timeout)) // 점프 서버 로그인에도 -t 적용(-i 대화형은 사람이 비밀번호를 치므로 제외)
+			}
 			c, chans, reqs, herr := ssh.NewClientConn(conn, j.addr, newSSHClientConfig(j.user, j.auth, j.timeout))
 			if herr != nil {
 				conn.Close()
@@ -334,6 +369,7 @@ type dialOpts struct {
 	dnsSem       chan struct{} // nil 이면 DNS 선행 조회를 하지 않음(-tmp/-limit/-rpm 비교서버, -i)
 	noLoginLimit bool          // -i 대화형: 사람이 비밀번호를 치는 동안 기다려야 해서 로그인에 제한시간 없음
 	beforeJump   func()        // 점프 경유 직전에 부름(직접 접속 동시 실행 슬롯 반납, -i 안내)
+	retry        bool          // 재검증(2차) 접속: 1차에서 직접·점프가 모두 실패한 호스트는 직접만 시도(1차 직접 실패가 DNS 였으면 점프도)
 }
 
 // connectTarget은 대상 호스트에 접속하는 공용 함수다. 직접 접속을 지금과 똑같이(DNS 선행 조회 → TCP → 핸드셰이크·인증,
@@ -346,6 +382,13 @@ func connectTarget(host, port string, cfg *ssh.ClientConfig, timeout time.Durati
 	}
 	canceled := func() bool { return ctx.Err() != nil || (o.ctl != nil && o.ctl.wasCanceled()) }
 	target := targetAddr(host, port)
+
+	j := activeJump
+	var prev jumpFailRec // 바로 앞 접속(1차)에서 직접·점프가 모두 실패했다는 기록
+	var hadPrev bool
+	if j != nil {
+		prev, hadPrev = j.takeFail(host)
+	}
 
 	var derr error
 	if o.dnsSem != nil {
@@ -360,9 +403,13 @@ func connectTarget(host, port string, cfg *ssh.ClientConfig, timeout time.Durati
 		}
 		derr = err
 	}
-	j := activeJump
 	if j == nil || canceled() || !isConnLevelErr(derr) {
 		return nil, false, derr
+	}
+	// ★ 재검증: 1차에서 직접·점프가 모두 실패한 호스트는 직접만 다시 본다(대기 3번: 직접→점프→직접). 1차 직접 실패가
+	// DNS 조회 실패였으면 일시적일 수 있어서 점프도 다시 쓴다. 돌려주는 오류는 1차와 같은 형식(점프 사유는 1차 것).
+	if o.retry && hadPrev && !jumpRetryAllowed(prev.direct) {
+		return nil, false, &jumpFailErr{derr, prev.jump, j.name}
 	}
 
 	// ★ 점프 경유: 직접 접속용 슬롯을 먼저 반납하고(-c 슬롯을 잡은 채 -Jc 를 기다리지 않음) -Jc 슬롯을 잡는다.
@@ -380,6 +427,7 @@ func connectTarget(host, port string, cfg *ssh.ClientConfig, timeout time.Durati
 	conn, err := j.dialVia(ctx, target, timeout)
 	if err != nil {
 		release()
+		j.markFail(host, derr, err)
 		return nil, false, &jumpFailErr{derr, err, j.name}
 	}
 	if o.ctl != nil {
@@ -404,6 +452,7 @@ func connectTarget(host, port string, cfg *ssh.ClientConfig, timeout time.Durati
 	if herr != nil {
 		conn.Close()
 		release()
+		j.markFail(host, derr, herr)
 		return nil, false, &jumpFailErr{derr, herr, j.name}
 	}
 	client := ssh.NewClient(c, chans, reqs)

@@ -925,7 +925,7 @@ func runPmCheck(ctx context.Context, client *ssh.Client) (osInstall, svrautoOK b
 	}
 }
 
-func runSSHCommand(host string, command string, user string, authMethods []ssh.AuthMethod, port string, timeout time.Duration, pmMode bool, bunchMode bool, bunchOutputs map[string]string, wg *sync.WaitGroup, sem chan struct{}, dnsSem chan struct{}, successCount *int, failedHosts *[]string, refusedHosts *[]string, osInstallHosts *[]string, noSvrAutoHosts *[]string, mu *sync.Mutex, completed *int64) {
+func runSSHCommand(host string, command string, user string, authMethods []ssh.AuthMethod, port string, timeout time.Duration, pmMode bool, bunchMode bool, bunchOutputs map[string]string, wg *sync.WaitGroup, sem chan struct{}, dnsSem chan struct{}, successCount *int, failedHosts *[]string, refusedHosts *[]string, osInstallHosts *[]string, noSvrAutoHosts *[]string, mu *sync.Mutex, completed *int64, retry bool) {
 	defer wg.Done()
 	defer atomic.AddInt64(completed, 1) // ★ 진행률 카운트 — 성공/실패 어떤 경로로 끝나든 항상 1 증가
 	select {
@@ -954,7 +954,7 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 	//   - -t는 로그인(핸드셰이크+인증) 완료까지만 적용한다. 로그인에 성공하면 제한을 바로 해제하므로
 	//     그 뒤 실행하는 명령(드라이버 설치처럼 10분 이상 걸리는 작업 포함)에는 영향이 없다.
 	//   - -J 를 줬으면 접속 단계에서 실패한 호스트만 점프 서버 경유로 한 번 더 접속한다.
-	client, viaJump, err := connectTarget(host, port, config, timeout, dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSem})
+	client, viaJump, err := connectTarget(host, port, config, timeout, dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSem, retry: retry})
 	if err != nil {
 		if ctl.wasCanceled() {
 			handleCanceled(host)
@@ -1291,9 +1291,11 @@ var optionDocs = []optionDoc{
 	}},
 	{"P", "<포트>", "SSH 포트 (기본 22)", []string{
 		"호스트 파일에 host:포트 형태로 적은 호스트는 그 포트를 우선 사용합니다.",
+		"1~65535 여야 합니다. 아니면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
 	}},
 	{"c", "<N>", "동시 접속 수 (기본 1000)", []string{
 		fmt.Sprintf("명령어에 /user/ 경로가 들어 있으면 autofs 보호를 위해 자동으로 %d으로 제한됩니다.", autofsSafeConcurrency),
+		"1 이상이어야 합니다. 0 이하면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
 	}},
 	{"cf", "<N>", "동시 접속 수 강제 지정 (/user/ 자동 제한 무시)", []string{
 		"/user/ 경로 감지로 인한 자동 제한을 무시하고 이 값으로 병렬 실행합니다.",
@@ -1302,6 +1304,8 @@ var optionDocs = []optionDoc{
 		"TCP 연결 + SSH 핸드셰이크 + 인증(로그인)까지만 적용됩니다. 로그인한 뒤 명령 실행 시간에는 제한이 없어서",
 		"10분 이상 걸리는 드라이버 설치 같은 작업도 끊기지 않습니다.",
 		"1차 실행 후 접속불가로 분류된 호스트는 낮은 동시성과 최대 8초 제한으로 한 번 더 재검증합니다.",
+		"1 이상(초)이어야 합니다. 0 이하면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
+		"-J 를 쓰면 1차에서 직접·점프가 모두 실패한 호스트의 재검증은 직접 접속만 합니다(1차 직접 실패가 DNS 조회 실패였으면 점프도).",
 	}},
 	{"b", "", "결과가 같은 호스트끼리 묶어서 출력 (clush -b 방식)", []string{
 		"결과 본문이 같은 호스트를 esxi[0001-0010] 같은 요약 표기로 묶어 한 번만 출력합니다.",
@@ -1610,6 +1614,21 @@ func printOSInstalling(host string) {
 	emit(os.Stderr, colorize(colorYellow, fmt.Sprintf("%s: OS 설치중 (~/.profile anaconda 감지)", host))+"\n")
 }
 
+// checkOptionValues는 -c(동시 접속 수)·-t(접속 제한시간 초)·-P(포트) 값이 쓸 수 있는 값인지 본다.
+// 틀리면 한글 오류를 돌려준다(-Jc 와 같은 문구 형식). 호스트 파일의 host:포트 표기는 여기서 보지 않는다.
+func checkOptionValues(conc, timeoutSec int, port string) error {
+	if conc < 1 {
+		return fmt.Errorf("-c 값이 올바르지 않습니다: %d (1 이상)", conc)
+	}
+	if timeoutSec < 1 {
+		return fmt.Errorf("-t 값이 올바르지 않습니다: %d (1 이상, 초 단위)", timeoutSec)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strings.Trim(port, "0123456789") != "" {
+		return fmt.Errorf("-P 값이 올바르지 않습니다: %q (1~65535)", port)
+	}
+	return nil
+}
+
 // connectFailErr는 SSH 접속 실패 메시지 형식이다(-h 예시의 접속불가 호스트도 같은 형식).
 func connectFailErr(err error) error {
 	return fmt.Errorf("SSH 접속 실패: %v", err)
@@ -1664,6 +1683,11 @@ func main() {
 			jumpSet = true
 		}
 	})
+	// ★ -c/-t/-P 값 검사: -c 0 은 멈추고 -c -1 은 패닉, -t 0 은 곧바로 시간 초과, -P 는 접속불가 호스트로 보이던 문제.
+	if err := checkOptionValues(*concurrency, *timeoutSec, *port); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if *jumpConc < 1 {
 		fmt.Fprintf(os.Stderr, "-Jc 값이 올바르지 않습니다: %d (1 이상)\n", *jumpConc)
 		os.Exit(1)
@@ -1958,7 +1982,7 @@ func main() {
 
 	for _, host := range hosts {
 		wg.Add(1)
-		go runSSHCommand(host, command, *user, authMethods, *port, timeout, *pmMode, bunchMode, bunchOutputs, &wg, sem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed)
+		go runSSHCommand(host, command, *user, authMethods, *port, timeout, *pmMode, bunchMode, bunchOutputs, &wg, sem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed, false)
 	}
 
 	wg.Wait()
@@ -1991,6 +2015,7 @@ func main() {
 			// ★ 재검증은 1차 실행의 혼잡이 풀린 뒤라 정상 호스트는 금방 접속된다. 접속(로그인) 제한시간을
 			// 최대 8초로 줄여서 응답 없는 호스트 때문에 늘어나는 시간을 줄인다(-t가 더 짧으면 -t 사용).
 			// 본 명령 실행 시간에는 제한이 없다.
+			// -J 를 줬으면 1차에서 직접·점프가 모두 실패한 호스트는 여기서 직접만 시도한다(dialOpts.retry, jump.go).
 			retryTimeout := timeout
 			if retryTimeout > retryConnectTimeout {
 				retryTimeout = retryConnectTimeout
@@ -1998,7 +2023,7 @@ func main() {
 			var retryWG sync.WaitGroup
 			for _, h := range retryHosts {
 				retryWG.Add(1)
-				go runSSHCommand(h, command, *user, authMethods, *port, retryTimeout, *pmMode, bunchMode, bunchOutputs, &retryWG, retrySem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed)
+				go runSSHCommand(h, command, *user, authMethods, *port, retryTimeout, *pmMode, bunchMode, bunchOutputs, &retryWG, retrySem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed, true)
 			}
 			retryWG.Wait()
 			if recovered := successCount - successBefore; recovered > 0 && !*scriptMode {
