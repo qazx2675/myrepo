@@ -93,6 +93,9 @@
   const SBUSY = SEARCH && !!P.get('sbusy');
   const SNET = SEARCH && !!P.get('snet');
   const SLINK = SEARCH && !!P.get('slink');
+  // snav=1: 조회하면 목록만 바뀌지 않고 페이지 전체가 새로 열림(sdelay 뒤 이동) / noframe=1: 프레임 안에서는 화면을 비움(프레임 차단 흉내)
+  const SNAV = SEARCH && !!P.get('snav');
+  if (P.get('noframe') && window !== window.top) { document.body.innerHTML = ''; throw new Error('noframe'); }
   let sPending = 0;
   function inc(id) {
     if (SEARCH && id === 901) return { id, no: 'REQ-100', title: '[REQ-100] 접두 번호 테스트 인시던트', st: '접수', who: '사용자1', dept: '인프라팀', date: '2026-12-10' };
@@ -159,6 +162,12 @@
       const to = sTo.value;
       const status = sStatus.value;
       window.__mock.searches.push({ no, from, to, status });
+      if (SNAV) {
+        const u = new URLSearchParams(location.search);
+        for (const [k, v] of [['qno', no], ['qfrom', from], ['qto', to], ['qstatus', status]]) u.set(k, v);
+        setTimeout(() => { location.href = 'list.html?' + u.toString(); }, SDELAY);
+        return;
+      }
       const seq = ++sSeq;
       if (SCLEAR) body.innerHTML = '<tr><td colspan="5" style="text-align:center">잠시만 기다려 주세요</td></tr>';
       const done = () => {
@@ -191,6 +200,14 @@
         done();
       }, SDELAY);
     };
+    // snav 로 새로 열린 화면: 조회 조건을 되살리고 결과를 처음부터 그린다
+    if (SNAV && P.get('qno') !== null) {
+      sNo.value = P.get('qno'); sFrom.value = P.get('qfrom'); sTo.value = P.get('qto'); sStatus.value = P.get('qstatus');
+      if (sNo.value) {
+        const low = sNo.value.toLowerCase();
+        renderDivRows(pool.filter((id) => { const d = inc(id); return d.no.toLowerCase().includes(low) && !(sFrom.value && d.date < sFrom.value) && !(sTo.value && d.date > sTo.value) && !(sStatus.value && d.st !== sStatus.value); }), '조회된 데이터가 없습니다', true);
+      }
+    }
     sBtn.addEventListener('click', runMockSearch);
     sNo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runMockSearch(); } });
   }
