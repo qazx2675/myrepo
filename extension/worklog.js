@@ -195,7 +195,41 @@
     return `${header}\n${blocks.join('\n---\n')}`;
   }
 
-  const api = { parseLine, findWork, pickLearned, formatSummary };
+  // 줄에서 검색할 인시던트 번호 하나를 우선순위에 따라 고른다(날짜 모양 토큰 제외).
+  const DATE_TOKEN_RE = /(?<![A-Za-z0-9_-])(?:\d{4}[-./_]\d{1,2}[-./_]\d{1,2}|(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?![A-Za-z0-9_-])/g;
+  const NO_PATTERNS = [
+    /REQ[\w-]*\d/i,
+    /[A-Za-z]{2,}[-_]?\d[\w-]*/,
+    /\d{4,}[\w-]*/
+  ];
+
+  function pickNo(cells) {
+    if (!Array.isArray(cells) || cells.length === 0) return '';
+    const tokens = [];
+    for (const cell of cells) {
+      const cleaned = String(cell == null ? '' : cell).replace(DATE_TOKEN_RE, ' ');
+      const found = cleaned.match(/[A-Za-z0-9_-]+/g);
+      if (found) tokens.push(...found);
+    }
+    for (const re of NO_PATTERNS) {
+      for (const tok of tokens) {
+        if (re.test(tok)) return tok;
+      }
+    }
+    return '';
+  }
+
+  // 글자 안에 인시던트 번호가 독립된 토큰(앞뒤가 영숫자·_·- 아님)으로 있는지 확인한다.
+  function hasNo(text, no) {
+    const rawNo = String(no == null ? '' : no);
+    const rawText = String(text == null ? '' : text);
+    if (!rawNo || !rawText) return false;
+    const esc = rawNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('(?:^|[^A-Za-z0-9_-])' + esc + '(?=$|[^A-Za-z0-9_-])', 'i');
+    return re.test(rawText);
+  }
+
+  const api = { parseLine, findWork, pickLearned, formatSummary, pickNo, hasNo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.ISVWorklog = api;
   else if (typeof window !== 'undefined') window.ISVWorklog = api;

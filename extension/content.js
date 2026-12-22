@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.4.0';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.0';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -113,6 +113,7 @@
       case 'view-started': if (IS_TOP) panel.viewStarted(); break;
       case 'learn-start': learn.start(msg.mode); break;
       case 'field-learn': learn.startFields(msg.mode); break;
+      case 'search-learn': learn.startSearch(msg.mode); break;
       case 'learn-paste': learn.paste(msg.text); break;
       case 'direct-learn': return dlearn.run();
       case 'direct-paste': return dlearn.run(String(msg.text || ''));
@@ -122,6 +123,9 @@
       case 'learn-action': if (learn.active) learn.action(msg.action); break;
       case 'learn-done': if (IS_TOP) panel.setLearning(false); break;
       case 'view-start': viewer.tryStart(); break;
+      case 'search-start': viewer.trySearch(msg.text); break;
+      case 'search-need-learn': if (IS_TOP) viewer.searchFailMsg = msg.text; break;
+      case 'view-failed': if (IS_TOP) { viewer.waitStarted = false; panel.setStatus(msg.text); panel.closePreWin(); panel.show(); } break;
       case 'diag': runDiag(); break;
       case 'reset': resetConfig(); break;
       case 'clear-seen': clearSeen(); break;
@@ -1616,40 +1620,145 @@
     return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + cls + ' "' + textOf(el).slice(0, 30) + '"';
   }
 
+  // ───────────────────────── 검색 영역 찾기·조작 ─────────────────────────
+  function isTextInput(el) {
+    if (!el || el.nodeType !== 1 || isOurs(el) || !isVisible(el)) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName === 'INPUT') {
+      const tp = (el.getAttribute('type') || 'text').toLowerCase();
+      return /^(text|search|number|tel)$/.test(tp);
+    }
+    return false;
+  }
+  function pickSearchInput(t) {
+    if (!t || t.nodeType !== 1 || isOurs(t)) return null;
+    if (isTextInput(t)) return t;
+    if (t.tagName === 'LABEL' && t.htmlFor) {
+      const lb = t.ownerDocument.getElementById(t.htmlFor);
+      if (isTextInput(lb)) return lb;
+    }
+    const inside = [...t.querySelectorAll('input,textarea')].filter(isTextInput);
+    return inside.length === 1 ? inside[0] : null;
+  }
+  function btnTextOf(el) {
+    return (textOf(el) || el.value || el.title || el.getAttribute('aria-label') || '').trim();
+  }
+  // 학습한 검색 입력 칸과 [조회] 버튼을 현재 문서에서 찾는다(id → 유일한 sel → name/버튼 글자 → selNth).
+  function resolveSearch(doc, cfg) {
+    const sr = cfg && cfg.search;
+    if (!sr || !sr.input) return null;
+    const si = sr.input;
+    let input = null;
+    if (si.id) {
+      const byId = doc.getElementById(si.id);
+      if (isTextInput(byId)) input = byId;
+    }
+    if (!input && si.sel) {
+      const list = qa(doc, si.sel).filter(isTextInput);
+      if (list.length === 1) input = list[0];
+    }
+    if (!input && si.name) {
+      const byName = qa(doc, 'input[name="' + CSS.escape(si.name) + '"],textarea[name="' + CSS.escape(si.name) + '"]').filter(isTextInput);
+      if (byName.length === 1) input = byName[0];
+      else if (byName.length > 1) {
+        input = (si.ph && byName.find((e) => (e.getAttribute('placeholder') || '') === si.ph)) || byName[0];
+      }
+    }
+    if (!input && si.ph) {
+      const byPh = qa(doc, 'input,textarea').filter((e) => isTextInput(e) && (e.getAttribute('placeholder') || '') === si.ph);
+      if (byPh.length === 1) input = byPh[0];
+    }
+    if (!input && si.selNth) {
+      input = qa(doc, si.selNth).find(isTextInput) || null;
+    }
+    if (!input) return null;
+    if (sr.btn === null || sr.btn === undefined) return { input, btn: null };
+    const sb = sr.btn;
+    let btn = null;
+    if (sb.sel && sb.sel.startsWith('#') && !/[\s>+~]/.test(sb.sel)) {
+      const byId = q(doc, sb.sel);
+      if (byId && !isOurs(byId) && isVisible(byId)) btn = byId;
+    }
+    if (!btn && sb.sel) {
+      const list = qa(doc, sb.sel).filter((e) => !isOurs(e) && isVisible(e));
+      if (list.length === 1) btn = list[0];
+    }
+    if (!btn && sb.text) {
+      const cands = qa(doc, 'a,button,input[type=button],input[type=submit],[onclick],[role=button]')
+        .filter((e) => !isOurs(e) && isVisible(e) && btnTextOf(e) === sb.text);
+      if (cands.length === 1) btn = cands[0];
+      else if (cands.length > 1) {
+        btn = (sb.sel && cands.find((e) => { try { return e.matches(sb.sel); } catch (er) { return false; } })) || cands[0];
+      }
+    }
+    if (!btn && sb.selNth) {
+      btn = qa(doc, sb.selNth).find((e) => !isOurs(e) && isVisible(e)) || null;
+    }
+    if (!btn) return null;
+    return { input, btn };
+  }
+  function setInputVal(el, val) {
+    const w = el.ownerDocument.defaultView;
+    const proto = el.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (setter && setter.set) setter.set.call(el, val);
+    else el.value = val;
+    el.dispatchEvent(new w.Event('input', { bubbles: true }));
+    el.dispatchEvent(new w.Event('change', { bubbles: true }));
+    el.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true }));
+  }
+  function pressEnter(el) {
+    const w = el.ownerDocument.defaultView;
+    const ko = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    el.dispatchEvent(new w.KeyboardEvent('keydown', ko));
+    el.dispatchEvent(new w.KeyboardEvent('keypress', ko));
+    el.dispatchEvent(new w.KeyboardEvent('keyup', ko));
+  }
+
   // ───────────────────────── 학습 ─────────────────────────
   const FIELD_STEPS = ['user', 'dept', 'work', 'cmt'];
   const FIELD_NAMES = { user: '사용자이름', dept: '부서', work: '작업내용', cmt: '코멘트 영역' };
   const MSG = {
     click: {
-      row: '1/8 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.',
-      modal: '2/8 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게',
-      user: '3/8 단계: 상세 창에서 [사용자이름] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
-      dept: '4/8 단계: 상세 창에서 [부서] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
-      work: '5/8 단계: 상세 창에서 [작업내용] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
-      cmt: '6/8 단계: 상세 창에서 [코멘트 영역]을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
-      close: '7/8 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
-      next: '8/8 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
+      row: '1/10 단계: 목록에서 첫 번째 인시던트를 평소처럼 클릭하세요.',
+      modal: '2/10 단계: 열린 상세 창 안에 마우스를 올리세요. 파란 테두리가 상세 창 전체(본문+코멘트)를 감싸면 클릭하세요. 키보드 ↑ 더 넓게 / ↓ 더 좁게',
+      user: '3/10 단계: 상세 창에서 [사용자이름] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      dept: '4/10 단계: 상세 창에서 [부서] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      work: '5/10 단계: 상세 창에서 [작업내용] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      cmt: '6/10 단계: 상세 창에서 [코멘트 영역]을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      close: '7/10 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
+      next: '8/10 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
+      sin: '9/10 단계: 검색 영역의 [인시던트 번호 입력 칸]을 클릭하세요(실제로 입력·조회하지 않습니다). 사용하지 않으면 [건너뛰기].',
+      sbtn: '10/10 단계: 검색 영역의 [조회] 버튼을 클릭하세요(실제로 조회하지 않습니다). 엔터로 조회하면 [건너뛰기].',
     },
     paste: {
-      row: '1/8 단계 (HTML 붙여넣기): F12 → 요소 선택(Ctrl+Shift+C) → 첫 번째 인시던트 제목 클릭 → Elements 에서 선택된 줄 우클릭 → Copy → Copy outerHTML → 아래 칸에 붙여넣기. 확장이 그 요소를 찾아 대신 클릭합니다.',
-      modal: '2/8 단계 (HTML 붙여넣기): 상세 창이 열렸습니다. Elements 에서 상세 창 전체(본문+코멘트를 감싸는 바깥 요소)를 Copy outerHTML 해서 붙여넣으세요. (마우스로 지정해도 됩니다)',
-      user: '3/8 단계 (HTML 붙여넣기): 상세 창에서 [사용자이름] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
-      dept: '4/8 단계 (HTML 붙여넣기): 상세 창에서 [부서] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
-      work: '5/8 단계 (HTML 붙여넣기): 상세 창에서 [작업내용] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
-      cmt: '6/8 단계 (HTML 붙여넣기): 상세 창에서 [코멘트 영역] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
-      close: '7/8 단계 (HTML 붙여넣기): 상세 창의 닫기 버튼 요소를 Copy outerHTML 해서 붙여넣으세요. 확장이 대신 눌러 창을 닫습니다. Esc 로만 닫히면 [Esc로 닫힘].',
-      next: '8/8 단계 (HTML 붙여넣기): 목록 아래 페이지 번호 "2" 요소를 Copy outerHTML 해서 붙여넣으세요. 페이지는 이동하지 않습니다. 다음 페이지가 없으면 [건너뛰기].',
+      row: '1/10 단계 (HTML 붙여넣기): F12 → 요소 선택(Ctrl+Shift+C) → 첫 번째 인시던트 제목 클릭 → Elements 에서 선택된 줄 우클릭 → Copy → Copy outerHTML → 아래 칸에 붙여넣기. 확장이 그 요소를 찾아 대신 클릭합니다.',
+      modal: '2/10 단계 (HTML 붙여넣기): 상세 창이 열렸습니다. Elements 에서 상세 창 전체(본문+코멘트를 감싸는 바깥 요소)를 Copy outerHTML 해서 붙여넣으세요. (마우스로 지정해도 됩니다)',
+      user: '3/10 단계 (HTML 붙여넣기): 상세 창에서 [사용자이름] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      dept: '4/10 단계 (HTML 붙여넣기): 상세 창에서 [부서] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      work: '5/10 단계 (HTML 붙여넣기): 상세 창에서 [작업내용] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      cmt: '6/10 단계 (HTML 붙여넣기): 상세 창에서 [코멘트 영역] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      close: '7/10 단계 (HTML 붙여넣기): 상세 창의 닫기 버튼 요소를 Copy outerHTML 해서 붙여넣으세요. 확장이 대신 눌러 창을 닫습니다. Esc 로만 닫히면 [Esc로 닫힘].',
+      next: '8/10 단계 (HTML 붙여넣기): 목록 아래 페이지 번호 "2" 요소를 Copy outerHTML 해서 붙여넣으세요. 페이지는 이동하지 않습니다. 다음 페이지가 없으면 [건너뛰기].',
+      sin: '9/10 단계 (HTML 붙여넣기): 검색 영역의 [인시던트 번호 입력 칸] 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 없으면 [건너뛰기])',
+      sbtn: '10/10 단계 (HTML 붙여넣기): 검색 영역의 [조회] 버튼 요소를 Copy outerHTML 해서 붙여넣으세요. (직접 클릭해도 됩니다, 엔터로 조회하면 [건너뛰기])',
     },
   };
 
   const learn = {
     active: false, step: null, tmp: null, hl: null, cands: null, idx: 0, lastTarget: null, mode: 'click',
-    fieldsOnly: false, openedForFields: false, targetCfg: null, busy: false, frameWins: [], frameLoads: [],
+    fieldsOnly: false, searchOnly: false, openedForFields: false, targetCfg: null, busy: false, frameWins: [], frameLoads: [],
     msg(step) {
       const t = (MSG[this.mode] || MSG.click)[step];
-      if (!this.fieldsOnly) return t;
-      const map = { user: '1/4 단계', dept: '2/4 단계', work: '3/4 단계', cmt: '4/4 단계' };
-      return map[step] ? t.replace(/^\d+\/8 단계/, map[step]) : t;
+      if (this.fieldsOnly) {
+        const map = { user: '1/4 단계', dept: '2/4 단계', work: '3/4 단계', cmt: '4/4 단계' };
+        return map[step] ? t.replace(/^\d+\/10 단계/, map[step]) : t;
+      }
+      if (this.searchOnly) {
+        const map = { sin: '1/2 단계', sbtn: '2/2 단계' };
+        return map[step] ? t.replace(/^\d+\/10 단계/, map[step]) : t;
+      }
+      return t;
     },
     bindEvents() {
       this.onClick = (e) => this.click(e);
@@ -1723,10 +1832,25 @@
       this.attachModalFrames();
       status(this.msg('user'));
     },
+    async startSearch(mode) {
+      if (this.busy) return;
+      const cfg = await findCfgLoose();
+      if (!cfg) return;
+      this.stop();
+      this.active = true;
+      this.searchOnly = true;
+      this.targetCfg = cfg;
+      this.mode = mode === 'paste' ? 'paste' : 'click';
+      this.step = 'sin';
+      this.tmp = { search: {} };
+      this.bindEvents();
+      status(this.msg('sin'));
+    },
     stop() {
       if (!this.active) return;
       this.active = false;
       this.fieldsOnly = false;
+      this.searchOnly = false;
       this.openedForFields = false;
       this.targetCfg = null;
       this.lastTarget = null;
@@ -1869,6 +1993,16 @@
       if (this.step === 'next') {
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         this.doNext(t.closest('a,button,[onclick],input') || t);
+        return;
+      }
+      if (this.step === 'sin') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        this.doSin(t, false);
+        return;
+      }
+      if (this.step === 'sbtn') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        this.doSbtn(t.closest('a,button,input,[onclick],[role=button]') || t);
       }
     },
     // ── 각 단계 처리(클릭·붙여넣기 공용). byPaste=true 면 확장이 대신 클릭한다.
@@ -1940,12 +2074,47 @@
     },
     doNext(a) {
       this.tmp.next = analyzeNext(a);
-      this.finish();
+      this.toSin();
+    },
+    toSin() {
+      this.step = 'sin';
+      status(this.msg('sin'));
+    },
+    doSin(t, byPaste) {
+      const inp = pickSearchInput(t);
+      if (!inp) {
+        status('인시던트 번호 입력 칸(글자 입력란)을 다시 지정해 주세요.');
+        return false;
+      }
+      this.tmp.search = {
+        input: {
+          sel: cssPath(inp, false),
+          selNth: cssPath(inp, true),
+          id: goodId(inp.id) ? inp.id : '',
+          name: inp.getAttribute('name') || '',
+          ph: inp.getAttribute('placeholder') || '',
+        },
+        btn: null,
+      };
+      if (byPaste) this.flash(inp);
+      this.step = 'sbtn';
+      status('인시던트 번호 입력 칸 지정됨.\n' + this.msg('sbtn'));
+      return true;
+    },
+    doSbtn(b) {
+      this.tmp.search = this.tmp.search || {};
+      this.tmp.search.btn = {
+        sel: cssPath(b, false),
+        selNth: cssPath(b, true),
+        text: btnTextOf(b).slice(0, 30),
+      };
+      if (this.searchOnly) this.finishSearch();
+      else this.finish();
     },
     // 패널에 붙여넣은 HTML/선택자로 현재 단계를 진행
     paste(text) {
       if (!this.active || this.step === 'wait') return;
-      if (this.step !== 'row' && !(this.tmp && (this.tmp.row || this.fieldsOnly))) return; // 행을 지정한 프레임만
+      if (this.step !== 'row' && !(this.tmp && (this.tmp.row || this.fieldsOnly || this.searchOnly))) return; // 행을 지정한 프레임만
       const sn = parseSnippet(text);
       if (!sn) return;
       if (FIELD_STEPS.includes(this.step)) {
@@ -1968,12 +2137,18 @@
       }
       const hit = findBySnippet(document, sn);
       if (!hit) return; // 다른 프레임이 찾을 수 있음 → 못 찾으면 패널이 안내
-      broadcast({ cmd: 'paste-ok', text: '찾았습니다: ' + descEl(hit.el) + ' (일치도 ' + hit.score + '%)' });
       const el = hit.el;
+      if (this.step === 'sin') {
+        if (!this.doSin(el, true)) return;
+        broadcast({ cmd: 'paste-ok', text: '찾았습니다: ' + descEl(el) + ' (일치도 ' + hit.score + '%)' });
+        return;
+      }
+      broadcast({ cmd: 'paste-ok', text: '찾았습니다: ' + descEl(el) + ' (일치도 ' + hit.score + '%)' });
       if (this.step === 'row') this.doRow(el, null, true);
       else if (this.step === 'modal') { this.flash(el); this.doModal(el); }
       else if (this.step === 'close') this.doClose(el, true);
       else if (this.step === 'next') { this.flash(el); this.doNext(el.closest('a,button,[onclick],input') || el); }
+      else if (this.step === 'sbtn') { this.flash(el); this.doSbtn(el.closest('a,button,input,[onclick],[role=button]') || el); }
     },
     toNext() {
       this.step = 'wait';
@@ -1988,7 +2163,7 @@
         broadcast({ cmd: 'learn-done' });
         return;
       }
-      if (!this.tmp || (!this.tmp.row && !this.fieldsOnly)) return; // 행을 클릭한 프레임만 처리
+      if (!this.tmp || (!this.tmp.row && !this.fieldsOnly && !this.searchOnly)) return; // 행을 클릭한 프레임만 처리
       if (FIELD_STEPS.includes(this.step) && a === 'skip') {
         const cur = this.step;
         const idx = FIELD_STEPS.indexOf(cur);
@@ -2016,7 +2191,37 @@
         this.toNext();
         return;
       }
-      if (this.step === 'next' && a === 'skip') { this.tmp.next = null; this.finish(); }
+      if (this.step === 'next' && a === 'skip') { this.tmp.next = null; this.toSin(); return; }
+      if (this.step === 'sin' && a === 'skip') {
+        this.tmp.search = null;
+        if (this.searchOnly) this.finishSearch();
+        else this.finish();
+        return;
+      }
+      if (this.step === 'sbtn' && a === 'skip') {
+        this.tmp.search = this.tmp.search || {};
+        this.tmp.search.btn = null;
+        if (this.searchOnly) this.finishSearch();
+        else this.finish();
+      }
+    },
+    async finishSearch() {
+      const cfg = this.targetCfg;
+      const search = this.tmp && this.tmp.search !== undefined ? this.tmp.search : null;
+      this.stop();
+      const s = await loadStore();
+      let saved = false;
+      for (const c0 of Object.values(s.paths)) {
+        if (c0.path === cfg.path && c0.learnedAt === cfg.learnedAt) {
+          c0.search = search;
+          saved = true;
+        }
+      }
+      if (saved) await saveStore(s);
+      const how = search && search.input ? (search.btn ? '버튼 클릭 "' + (search.btn.text || '') + '"' : 'Enter 키') : '건너뜀';
+      status((saved ? '조회 학습 완료!' : '학습한 설정을 찾지 못해 저장하지 못했습니다.') + ' (방식: ' + how + ')');
+      broadcast({ cmd: 'learn-done' });
+      broadcast({ cmd: 'direct-state' });
     },
     async finishFields() {
       const cfg = this.targetCfg;
@@ -2051,6 +2256,7 @@
         fields: this.tmp.fields || {},
         close: this.tmp.close || { type: 'auto' },
         next: this.tmp.next || null,
+        search: this.tmp.search !== undefined ? this.tmp.search : null,
       };
       this.stop();
       const s = await loadStore();
@@ -2072,6 +2278,12 @@
       if (p !== location.pathname && findRows(document, cfg).length) return cfg;
     }
     return null;
+  }
+  async function findCfgLoose() {
+    const c = await findCfg();
+    if (c) return c;
+    const s = await loadStore();
+    return s.paths[location.pathname] || null;
   }
 
   async function runDiag() {
@@ -2112,6 +2324,12 @@
       if (!nx) L.push('  [다음 페이지] 없음(학습에서 건너뜀)');
       else if (nx.mode === 'url') L.push('  [다음 페이지] 주소 방식: 파라미터 ' + nx.param + ' +' + nx.delta + ' → ' + buildNextUrl(location.href, nx));
       else L.push('  [다음 페이지] 클릭 방식: 페이지 영역 ' + nx.pagerSel + ' / 현재 ' + currentPageNumByPager(document, nx) + '쪽');
+      const sr = cfg.search;
+      if (!sr || !sr.input) L.push('  [번호 조회] 미학습');
+      else {
+        const rsv = resolveSearch(document, cfg);
+        L.push('  [번호 조회] 입력 ' + (sr.input.id ? '#' + sr.input.id : sr.input.sel) + ' / 버튼 ' + (sr.btn ? '"' + (sr.btn.text || '') + '" (' + sr.btn.sel + ')' : 'Enter') + ' → 현재 찾기: ' + (rsv ? '성공' : '실패'));
+      }
     }
     if (viewer.errors.length) {
       L.push('', '● 최근 실패');
@@ -2222,6 +2440,46 @@
       broadcast({ cmd: 'view-started' });
       this.start(cfg);
     },
+    async trySearch(text) {
+      if (this.open) {
+        broadcast({ cmd: 'view-started' });
+        this.fIn.value = text;
+        this.fBox.classList.add('on');
+        this.setFilter(text);
+        if (this.vw && this.vw !== window) { try { this.vw.focus(); } catch (e) { /* 무시 */ } }
+        this.searchMissing();
+        return;
+      }
+      const cfg = await findCfgLoose();
+      const waitFail = (fallback) => {
+        if (!IS_TOP) return;
+        this.waitStarted = true;
+        this.searchFailMsg = fallback || '';
+        setTimeout(() => {
+          if (!this.waitStarted) return;
+          this.waitStarted = false;
+          panel.setStatus(this.searchFailMsg || '이 페이지에서 학습한 설정을 찾지 못했습니다. 검색 결과 화면에서 [학습]을 먼저 하세요.');
+          panel.closePreWin();
+          panel.show();
+        }, 1500);
+      };
+      if (!cfg) { waitFail(''); return; }
+      if (!cfg.search || !resolveSearch(document, cfg)) {
+        const msg = '번호 조회가 학습되지 않았거나 현재 화면에서 입력 칸/[조회] 버튼을 찾지 못했습니다. 검색 화면에서 [조회 학습]을 먼저 하세요.';
+        broadcast({ cmd: 'search-need-learn', text: msg });
+        waitFail(msg);
+        return;
+      }
+      const WL = globalThis.ISVWorklog;
+      const parsed = this.parseFilter(text);
+      const hasAny = parsed.some((r) => WL && WL.pickNo && WL.pickNo(r.cells));
+      if (!hasAny) {
+        broadcast({ cmd: 'view-failed', text: '입력한 내용에서 인시던트 번호를 찾지 못했습니다.' });
+        return;
+      }
+      broadcast({ cmd: 'view-started' });
+      this.start(cfg, { searchText: text });
+    },
     build() {
       const w = this.useWin ? openViewerWin() : null;
       this.vw = w || window;
@@ -2248,7 +2506,7 @@
         '<span class="isv-hits"></span><label><input type="checkbox" class="isv-only"> 일치하는 건만 보기</label>' +
         '<button class="isv-btn isv-fbtn" title="엑셀에서 복사한 인시던트 목록으로 거르기">목록 필터</button></div>' +
         '<div class="isv-flt"><textarea class="isv-fin" placeholder="엑셀에서 날짜+인시던트 번호(또는 번호만)를 복사해 붙여넣기(Ctrl+V). 한 줄에 한 건."></textarea>' +
-        '<div class="isv-fc"><div><button class="isv-btn isv-fapply">필터 적용</button> <button class="isv-btn isv-fclear">필터 해제</button></div><div class="isv-fst"></div></div>' +
+        '<div class="isv-fc"><div><button class="isv-btn isv-fapply">필터 적용</button> <button class="isv-btn isv-fsearch">못 찾은 번호 조회</button> <button class="isv-btn isv-fclear">필터 해제</button></div><div class="isv-fst"></div></div>' +
         '<div class="isv-fex"><div class="isv-fex-h"><span>엑셀 복사용 (이름 ⇥ 부서 ⇥ 인시던트)</span><button class="isv-btn isv-fcopy">복사</button><span class="isv-fcopy-st"></span></div>' +
         '<textarea class="isv-fout" readonly wrap="off" placeholder="목록 필터를 적용하면 탭으로 구분된 목록이 표시됩니다."></textarea></div>' +
         '<div class="isv-fex isv-wex"><div class="isv-fex-h"><span>업무량용 요약 (v1)</span><button class="isv-btn isv-wcopy">업무량용 복사</button><span class="isv-wcopy-st"></span></div>' +
@@ -2280,7 +2538,7 @@
       this.prog = d.querySelector('.isv-prog');
       this.cnt = d.querySelector('.isv-cnt');
       d.querySelector('.isv-close').onclick = () => this.close();
-      d.querySelector('.isv-stop').onclick = () => { this.state.stopped = true; if (this.rstate) this.rstate.stopped = true; this.setProg('중지했습니다.'); };
+      d.querySelector('.isv-stop').onclick = () => { this.state.stopped = true; if (this.rstate) this.rstate.stopped = true; if (this.sstate) this.sstate.stopped = true; this.setProg('중지했습니다.'); };
       this.rfSel = d.querySelector('.isv-rf');
       this.rfSel.onchange = () => { this.refreshMin = Number(this.rfSel.value) || 0; this.lastRefreshEnd = Date.now(); setOpts({ refreshMin: this.refreshMin }); this.showNextRefresh(); };
       d.querySelector('.isv-rnow').onclick = () => this.refreshAll(true);
@@ -2320,6 +2578,11 @@
       this.wCopySt = d.querySelector('.isv-wcopy-st');
       this.fBtn.onclick = () => { this.fBox.classList.toggle('on'); if (this.fBox.classList.contains('on')) this.fIn.focus(); };
       d.querySelector('.isv-fapply').onclick = () => this.setFilter(this.fIn.value);
+      d.querySelector('.isv-fsearch').onclick = () => {
+        if (this.searching) { this.fSt.textContent = '조회 중입니다. 끝난 뒤 다시 누르세요.'; return; }
+        if (this.fIn.value !== (this.lastFilterText || '')) this.setFilter(this.fIn.value);
+        this.searchMissing();
+      };
       d.querySelector('.isv-fclear').onclick = () => { this.fIn.value = ''; this.clearFilter(); };
       d.querySelector('.isv-fcopy').onclick = () => this.copyFilterOut();
       d.querySelector('.isv-wcopy').onclick = () => this.copyWorkOut();
@@ -2602,6 +2865,7 @@
         .filter(Boolean);
     },
     setFilter(text) {
+      this.lastFilterText = String(text || '');
       const lines = this.parseFilter(text);
       if (!lines.length) { this.clearFilter(); this.fSt.textContent = '붙여넣은 목록이 없습니다.'; return; }
       this.filter = lines;
@@ -2623,7 +2887,7 @@
       clearTimeout(this.fTimer);
       this.restoreOriginals();
       this.listF.textContent = ''; this.tocF.textContent = '';
-      this.filter = null; this.fMiss = 0; this.wEntries = null;
+      this.filter = null; this.lastFilterText = ''; this.fMiss = 0; this.wEntries = null;
       this.list = this.listAll; this.toc = this.tocAll;
       this.listAll.style.display = ''; this.tocAll.style.display = '';
       this.listF.style.display = 'none'; this.tocF.style.display = 'none';
@@ -2766,12 +3030,26 @@
           mkA(card.dataset.n, idx + '. ' + label + '  (번호 없음)', 'isv-missa', card);
           return;
         }
+        const WL = globalThis.ISVWorklog;
+        const pNo = WL && WL.pickNo ? WL.pickNo(cells) : '';
+        const pLow = pNo.toLowerCase();
+        const failReason = pLow && this.qFail ? this.qFail.get(pLow) : '';
         let hit = null;
-        for (const c of cells) {
-          const nk = norm(c);
-          if (nk.length < 2) continue;
-          hit = info.find((x) => x.title.includes(nk)) || info.find((x) => bodyOf(x).includes(nk));
-          if (hit) break;
+        if (pNo) {
+          hit = info.find((x) => {
+            const s = x.s;
+            if (s._q && String(s._q).toLowerCase() === pLow) return true;
+            if (s._no && String(s._no).toLowerCase() === pLow) return true;
+            return !!(WL && WL.hasNo && WL.hasNo(s._title, pNo));
+          }) || null;
+        }
+        if (!hit && !failReason) {
+          for (const c of cells) {
+            const nk = norm(c);
+            if (nk.length < 2) continue;
+            hit = info.find((x) => x.title.includes(nk)) || info.find((x) => bodyOf(x).includes(nk));
+            if (hit) break;
+          }
         }
         const key = norm(cells[0]);
         const raw = cleanCell(cells[0] || '');
@@ -2821,8 +3099,14 @@
         if (key) usedKey.set(key, idx);
         wEntries.push({ type: 'miss', date, raw });
         const p = document.createElement('div');
-        p.textContent = '불러온 인시던트(전체 ' + this.count + '건)에서 찾지 못했습니다: ' + label +
-          (this.ended ? '' : '  — 아래로 스크롤해 다음 페이지를 더 불러오면 자동으로 다시 찾습니다.');
+        if (failReason) {
+          p.textContent = '조회했지만 찾지 못했습니다: ' + label + ' — ' + failReason + '. 화면의 기간 등 조회 조건을 확인하세요.';
+        } else {
+          const canSearch = !!(this.cfg && this.cfg.search && this.cfg.search.input);
+          p.textContent = '불러온 인시던트(전체 ' + this.count + '건)에서 찾지 못했습니다: ' + label +
+            (this.ended ? '' : '  — 아래로 스크롤해 다음 페이지를 더 불러오면 자동으로 다시 찾습니다.') +
+            (canSearch ? '  [못 찾은 번호 조회]를 누르면 사이트에서 찾습니다.' : '');
+        }
         const card = mkCard('isv-miss', idx, '찾지 못함 · ' + label, p);
         card.dataset.fi = idx;
         this.listF.appendChild(card);
@@ -2899,7 +3183,7 @@
       head.className = 'isv-head';
       head.innerHTML = '<span class="isv-no"></span><span class="isv-t"></span>';
       head.firstChild.textContent = n;
-      head.lastChild.textContent = pageNum + '쪽 · ' + title;
+      head.lastChild.textContent = (typeof pageNum === 'number' ? pageNum + '쪽 · ' : pageNum + ' · ') + title;
       const body = document.createElement('div');
       body.className = 'isv-body' + (err ? ' isv-errbody' : '');
       if (node) {
@@ -2932,7 +3216,7 @@
       this.cnt.textContent = n;
       this.items.push(sec);
       // 필터 중 못 찾은 항목이 있으면 새로 불러온 건으로 다시 맞춰 본다
-      if (this.filter && this.fMiss) { clearTimeout(this.fTimer); this.fTimer = setTimeout(() => this.applyFilter(true), 1500); }
+      if (this.filter && this.fMiss && !this.searching) { clearTimeout(this.fTimer); this.fTimer = setTimeout(() => this.applyFilter(true), 1500); }
       else if (this.filter) this.updFilterStatus();
       // 검색어가 있으면 새 건만 찾아 결과에 더한다(전체를 다시 찾지 않음)
       if (this.lastQ && !this.filter) { this.searchSec(sec); this.collectHits(true); }
@@ -2943,7 +3227,7 @@
     // ─── 자동 새로고침: 불러온 건을 원래 화면에서 다시 열어, 내용이 바뀐 건만 바꿔 넣는다 ───
     tickRefresh() {
       if (!this.open || this.refreshing) return;
-      const idle = !this.collecting && !this.loading && !this.parallelRunning;
+      const idle = !this.collecting && !this.loading && !this.parallelRunning && !this.searching;
       if (this.refreshPending && idle) { this.refreshAll(true); return; }
       if (this.refreshMin > 0 && idle && Date.now() - this.lastRefreshEnd >= this.refreshMin * 60000) this.refreshAll(false);
     },
@@ -2978,14 +3262,30 @@
       // (클릭으로 받은 건은 내용 비교 기준(sig)이 달라 직접 받으면 늘 "바뀜"이 되므로 클릭으로 다시 연다)
       let res = await this.grabById(sec._failed || sec._src === 'direct' ? sec._id : '', sec._key, doc);
       if (!res) {
-      // 지금 그려져 있지 않으면(화면에 보이는 줄만 그리는 목록) 목록을 내려 가며 찾는다
-      if (!finder() && !(await seekRow(doc, this.cfg, finder, rs))) {
-        if (!this.open || rs.stopped) return 'stop';
-        if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: 목록에서 행을 찾지 못함';
-        return 'fail';
-      }
-      try { res = await captureRow(doc, this.cfg, finder, this.lastKey === sec._key ? '' : this.prevSig, this.timeoutMs, rs, sec._key); }
-      catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+        const WL = globalThis.ISVWorklog;
+        if (sec._q) {
+          const sr = await this.searchRow(sec._q, rs);
+          if (!this.open || sr.error === '중지됨') return 'stop';
+          if (sr.error) {
+            if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: ' + sr.error;
+            return 'fail';
+          }
+          const qFinder = () => {
+            const rows = findRows(doc, this.cfg);
+            return rows.find((r) => (WL && WL.hasNo ? WL.hasNo(textOf(r), sec._q) : textOf(r) === sr.key)) || null;
+          };
+          try { res = await captureRow(doc, this.cfg, qFinder, this.lastKey === sr.key ? '' : this.prevSig, this.timeoutMs, rs, sr.key); }
+          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+        } else {
+          // 지금 그려져 있지 않으면(화면에 보이는 줄만 그리는 목록) 목록을 내려 가며 찾는다
+          if (!finder() && !(await seekRow(doc, this.cfg, finder, rs))) {
+            if (!this.open || rs.stopped) return 'stop';
+            if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: 목록에서 행을 찾지 못함';
+            return 'fail';
+          }
+          try { res = await captureRow(doc, this.cfg, finder, this.lastKey === sec._key ? '' : this.prevSig, this.timeoutMs, rs, sec._key); }
+          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+        }
       }
       if (!this.open || res.error === '중지됨') return 'stop';
       if (!res.node) {
@@ -3028,12 +3328,14 @@
     },
     async refreshAll(manual) {
       if (!this.open || this.refreshing) return;
-      if (this.collecting || this.loading || this.parallelRunning) {
+      if (this.collecting || this.loading || this.parallelRunning || this.searching) {
         this.refreshPending = true;
         // 실패한 건은 기다리지 않고 지금 불러오는 쪽에서 바로(건과 건 사이에) 다시 불러온다
         if (manual) {
-          this.retryPending = true;
-          this.setProg('불러오는 중입니다. 지금 쪽의 실패한 건은 바로 다시 불러오고, 전체 새로고침은 불러오기가 끝나면(또는 일시정지 중이면 곧) 합니다.');
+          if (!this.searching) this.retryPending = true;
+          this.setProg(this.searching
+            ? '번호 조회 중입니다. 조회가 끝나면 새로고침합니다.'
+            : '불러오는 중입니다. 지금 쪽의 실패한 건은 바로 다시 불러오고, 전체 새로고침은 불러오기가 끝나면(또는 일시정지 중이면 곧) 합니다.');
         }
         return;
       }
@@ -3056,6 +3358,7 @@
             const items = this.items.filter((x) => x._pg === pg && failedSet.has(x) === failedPass);
             if (!items.length) continue;
             if (!this.open || rs.stopped) break;
+            if (!pg.search && pg.doc === document) await this.restoreSearch();
             const doc = await this.refreshDoc(pg);
             if (!doc) { fail += items.length; i += items.length; continue; }
             for (const sec of items) {
@@ -3075,6 +3378,7 @@
           }
         }
       } finally {
+        if (this.open) await this.restoreSearch();
         this.refreshing = false;
         this.lastRefreshEnd = Date.now();
       }
@@ -3089,6 +3393,10 @@
         if (this.lastQ) this.scheduleSearch(true);
       }
       // 새로고침하는 동안 미뤄진 다음 페이지 불러오기
+      this.resumeLoadNext();
+    },
+    // 미뤄진 다음 페이지 불러오기
+    resumeLoadNext() {
       if (!this.ended && !this.state.stopped && this.cfg.next) {
         const r = this.sent.getBoundingClientRect(), m = this.main.getBoundingClientRect();
         if (r.top < m.bottom + 400) setTimeout(() => this.loadNext(), 50);
@@ -3120,7 +3428,7 @@
       // 위쪽 건의 높이가 바뀌어도 보고 있던 화면이 밀리지 않게
       if (above) this.main.scrollTop += sec.offsetHeight - h0;
     },
-    async start(cfg) {
+    async start(cfg, opt) {
       this.open = true;
       this.cfg = cfg;
       this.count = 0;
@@ -3135,6 +3443,7 @@
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
       this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null; this.retryPending = false;
+      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null;
       this.parallel = false; this.parallelRunning = false; this.wframes = []; this.wstates = []; // 동시 수집용
       this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
@@ -3149,6 +3458,18 @@
       this.skipSeen = (await loadStore()).opts.skipSeen === true; // 기본 끔
       this.seenRec = await loadSeen();
       this.skipped = 0;
+      // 상세 요청 직접 받기: 학습한 요청이 있고 옵션이 꺼져 있지 않으면 쓴다(시작 전에 첫 행으로 확인)
+      this.t0 = Date.now(); this.dnote = '';
+      this.direct = cfg.direct && so.direct !== false ? { d: cfg.direct, on: true, fails: 0, n: 0 } : null;
+      if (opt && opt.searchText) {
+        this.ended = true;
+        this.sent.textContent = '번호로 조회한 결과입니다.';
+        this.fBox.classList.add('on');
+        this.fIn.value = opt.searchText;
+        this.setFilter(opt.searchText);
+        await this.searchMissing();
+        return;
+      }
       const nx = cfg.next;
       const page = {
         doc: document,
@@ -3159,9 +3480,6 @@
       else page.label = page.num;
       this.page = page;
       this.pages.push(page);
-      // 상세 요청 직접 받기: 학습한 요청이 있고 옵션이 꺼져 있지 않으면 쓴다(시작 전에 첫 행으로 확인)
-      this.t0 = Date.now(); this.dnote = '';
-      this.direct = cfg.direct && so.direct !== false ? { d: cfg.direct, on: true, fails: 0, n: 0 } : null;
       if (this.direct) await this.preflightDirect(page);
       const wn = parseInt(so.workers, 10);
       const W = Math.max(1, Math.min(4, isNaN(wn) ? 3 : wn));
@@ -3614,8 +3932,201 @@
       }
       return false;
     },
+    // ─── 번호 조회: 사이트 검색창에 번호를 넣어 일치하는 건을 하나씩 열어 붙인다 ───
+    async searchRow(no, st) {
+      const WL = globalThis.ISVWorklog;
+      const left = findModal(document, this.cfg);
+      if (left) await closeModal(document, this.cfg, left, st);
+      if (!this.open || st.stopped) return { error: '중지됨' };
+      const rsv = resolveSearch(document, this.cfg);
+      if (!rsv) return { error: '입력 칸 또는 [조회] 버튼을 찾지 못함' };
+      const { input, btn } = rsv;
+      if (this.sOrig === undefined) this.sOrig = input.value;
+      const listText = () => findRows(document, this.cfg).map(textOf).join('\n');
+      const before = listText();
+      setInputVal(input, no);
+      if (btn) fire(btn);
+      else pressEnter(input);
+      this.sDirty = true;
+      const t0 = Date.now();
+      const limit = Math.max(this.timeoutMs || 6000, 10000);
+      let last = before, stableSince = t0, changed = false;
+      while (Date.now() - t0 < limit) {
+        await sleep(150);
+        if (!this.open || st.stopped) return { error: '중지됨' };
+        const rows = findRows(document, this.cfg);
+        const texts = rows.map(textOf);
+        const cur = texts.join('\n');
+        if (cur !== last) {
+          last = cur;
+          stableSince = Date.now();
+          if (cur !== before) changed = true;
+          continue;
+        }
+        const elapsed = Date.now() - t0;
+        const stableMs = Date.now() - stableSince;
+        const matches = [];
+        for (let i = 0; i < rows.length; i++) {
+          if (WL && WL.hasNo && WL.hasNo(texts[i], no)) matches.push({ row: rows[i], key: texts[i] });
+        }
+        if (matches.length && elapsed >= 300 && stableMs >= 500) {
+          const inFirst = matches.filter((m) => {
+            const cells = [...m.row.children].slice(0, 2).map(textOf).join(' ');
+            return WL.hasNo(cells, no);
+          });
+          return inFirst.length === 1 ? inFirst[0] : matches[0];
+        }
+        if (changed && !matches.length && stableMs >= 3000 && !spinVisible(document.body)) {
+          return { error: '조회 결과에 없음' };
+        }
+      }
+      return { error: changed || !last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
+    },
+    async restoreSearch() {
+      if (!this.sDirty || !this.open) return;
+      const hasNormal = this.pages && this.pages.some((p) => !p.search);
+      if (!hasNormal) return; // 번호로만 조회한 뷰어에서는 화면을 그대로 둔다
+      const rsv = resolveSearch(document, this.cfg);
+      if (!rsv) return;
+      const { input, btn } = rsv;
+      const listText = () => findRows(document, this.cfg).map(textOf).join('\n');
+      const before = listText();
+      setInputVal(input, this.sOrig === undefined ? '' : this.sOrig);
+      if (btn) fire(btn);
+      else pressEnter(input);
+      const t0 = Date.now();
+      let last = before, stableSince = t0, changed = false;
+      while (Date.now() - t0 < Math.max(this.timeoutMs || 6000, 10000)) {
+        await sleep(150);
+        if (!this.open) return;
+        const cur = listText();
+        if (cur !== last) { last = cur; stableSince = Date.now(); if (cur !== before) changed = true; continue; }
+        if (changed && cur.trim() && Date.now() - stableSince >= 500) break;
+      }
+      this.sDirty = false;
+    },
+    async searchMissing() {
+      if (this.searching || !this.open) return;
+      if (!this.cfg || !this.cfg.search || !resolveSearch(document, this.cfg)) {
+        this.fSt.textContent = '번호 조회가 학습되지 않았거나 현재 화면에서 입력 칸/[조회] 버튼을 찾지 못했습니다. 검색 화면에서 [조회 학습]을 먼저 하세요.';
+        return;
+      }
+      const WL = globalThis.ISVWorklog;
+      const learned = {};
+      if (this.state) for (const k of this.learnedKeys()) if (this.state[k] !== undefined) learned[k] = this.state[k];
+      const rs = this.sstate = Object.assign(learned, { stopped: false, closeFails: 0, paused: false });
+      this.searching = true;
+      let found = 0, notFound = 0, failed = 0;
+      try {
+        if (this.collecting || this.loading || this.parallelRunning || this.refreshing) {
+          this.setProg('불러오기가 끝나면 조회합니다');
+          this.fSt.textContent = '불러오기가 끝나면 조회합니다';
+          while (this.open && !rs.stopped && (this.collecting || this.loading || this.parallelRunning || this.refreshing)) {
+            await sleep(300);
+          }
+        }
+        if (!this.open || rs.stopped) return;
+        if (!this.filter || !this.filter.length) {
+          this.fSt.textContent = '조회할 목록이 없습니다.';
+          return;
+        }
+        const hasItem = (no) => {
+          const low = String(no).toLowerCase();
+          return this.items.some((sec) => {
+            if (sec._q && String(sec._q).toLowerCase() === low) return true;
+            if (sec._no && String(sec._no).toLowerCase() === low) return true;
+            return !!(WL && WL.hasNo && WL.hasNo(sec._title, no));
+          });
+        };
+        const todo = [];
+        const seenQ = new Set();
+        for (const row of this.filter) {
+          const no = WL && WL.pickNo ? WL.pickNo(row.cells) : '';
+          if (!no) continue;
+          const low = no.toLowerCase();
+          if (seenQ.has(low) || hasItem(no)) continue;
+          seenQ.add(low);
+          todo.push(no);
+        }
+        if (!todo.length) {
+          clearTimeout(this.fTimer); this.fTimer = null;
+          this.applyFilter(true);
+          this.fSt.textContent += '\n(조회할 새 번호가 없습니다.)';
+          return;
+        }
+        if (!this.searchPage) {
+          this.searchPage = { doc: document, url: location.href, num: 0, label: '조회', search: true };
+          this.pages.push(this.searchPage);
+        }
+        const pg = this.searchPage;
+        for (let idx = 0; idx < todo.length; idx++) {
+          while (this.state && this.state.paused && this.open && !rs.stopped) await sleep(200);
+          if (!this.open || rs.stopped) break;
+          const no = todo[idx];
+          const lab = '조회 ' + (idx + 1) + ' / ' + todo.length + ' ' + no;
+          this.setProg(lab);
+          this.fSt.textContent = lab;
+          if (this.qFail) this.qFail.delete(no.toLowerCase());
+          rs.note = (t) => this.setProg(lab + ' — ' + t);
+          const sr = await this.searchRow(no, rs);
+          rs.note = null;
+          if (!this.open) return;
+          if (sr.error === '중지됨') break;
+          if (sr.error) {
+            notFound++;
+            if (this.qFail) this.qFail.set(no.toLowerCase(), sr.error);
+            this.log.push({ no, page: pg.label, title: no, status: '못 찾음', reason: sr.error });
+            continue;
+          }
+          const key = sr.key;
+          const firstNo = incNo(key);
+          const rowNo = firstNo && firstNo.toLowerCase() === no.toLowerCase() ? firstNo : no;
+          const title = key.slice(0, 120);
+          const finder = () => {
+            const rows = findRows(document, this.cfg);
+            return rows.find((r) => (WL && WL.hasNo ? WL.hasNo(textOf(r), no) : textOf(r) === key)) || null;
+          };
+          const prevSig = this.lastKey === key ? '' : this.prevSig;
+          rs.note = (t) => this.setProg(lab + ' — ' + t);
+          let res;
+          try { res = await this.grabRow(document, this.cfg, finder, prevSig, rs, pg, key, sr.row, null); }
+          catch (e) { res = { error: '오류: ' + (e && e.message) }; }
+          rs.note = null;
+          if (!this.open) return;
+          if (res.error === '중지됨') break;
+          const lg = { no: rowNo, page: pg.label, title, status: '', reason: '' };
+          this.log.push(lg);
+          if (res.node) {
+            found++;
+            if (!res.src) this.prevSig = res.sig;
+            const sec = this.addItem(title, res.node, null, pg.label, document);
+            Object.assign(sec, { _key: key, _no: rowNo, _q: no, _pg: pg, _sig: res.sig, _id: res.id, _src: res.src, _log: lg });
+            this.lastKey = key;
+            lg.status = '불러옴';
+            if (rowNo) { this.seenRec[rowNo] = Date.now(); saveSeen(this.seenRec); }
+          } else {
+            failed++;
+            const err = pg.label + ' ' + no + ' [' + title.slice(0, 40) + '] ' + res.error;
+            this.errors.push(err);
+            const sec = this.addItem(title, null, res.error, pg.label);
+            Object.assign(sec, { _key: key, _no: rowNo, _q: no, _pg: pg, _sig: '', _id: res.id, _log: lg, _failed: true, _err: err });
+            lg.status = '실패'; lg.reason = res.error;
+          }
+        }
+        if (this.state) for (const k of this.learnedKeys()) if (rs[k] !== undefined) this.state[k] = rs[k];
+        if (this.open) await this.restoreSearch();
+      } finally {
+        this.searching = false;
+        if (this.open) this.resumeLoadNext();
+      }
+      if (!this.open) return;
+      clearTimeout(this.fTimer);
+      this.fTimer = null;
+      this.applyFilter(true);
+      this.setProg((rs.stopped ? '조회 중지: ' : '조회 완료: ') + '찾음 ' + found + ' · 못 찾음 ' + notFound + ' · 실패 ' + failed);
+    },
     async loadNext() {
-      if (this.loading || this.refreshing || this.ended || !this.open || this.state.stopped || this.parallel) return;
+      if (this.loading || this.refreshing || this.searching || this.ended || !this.open || this.state.stopped || this.parallel) return;
       this.loading = true;
       this.sent.textContent = '다음 페이지 불러오는 중…';
       try {
@@ -3694,6 +4205,7 @@
       this.open = false;
       if (this.state) this.state.stopped = true;
       if (this.rstate) this.rstate.stopped = true;
+      if (this.sstate) this.sstate.stopped = true;
       clearInterval(this.rTimer);
       if (this.hlWins) { this.clearHl('isv-hit'); this.clearHl('isv-cur'); }
       clearTimeout(this.sTimer);
@@ -3753,6 +4265,8 @@
         .pz .pm{color:#6b7280;font-size:12px;margin-top:4px;min-height:16px}
         .dz{margin-top:10px;border-top:1px solid #e5e7eb;padding-top:8px;color:#374151}
         .dz textarea.dpin{display:block;height:60px;white-space:pre-wrap;margin-top:6px}
+        .qz{margin-top:8px;border-top:1px solid #e5e7eb;padding-top:8px;color:#374151}
+        .qz textarea.qin{display:block;height:70px;margin-top:4px;white-space:pre-wrap}
       </style>
       <div class="p">
         <div class="h"><span>인시던트 이어보기 <small style="opacity:.6">v${VERSION}</small></span><button class="cl" title="닫기">✕</button></div>
@@ -3764,9 +4278,16 @@
             <button class="x diag">진단</button>
             <button class="x reset">설정 초기화</button>
           </div>
+          <div class="qz nr">
+            <b>번호로 조회</b>
+            <textarea class="qin" placeholder="예: 2026-12-18 REQ-1234 (한 줄에 한 건, 날짜 없이 번호만 넣어도 됩니다)"></textarea>
+            <div class="row"><button class="x pri qgo">번호로 조회</button></div>
+          </div>
           <div class="row nr" style="align-items:center">
             <button class="x flearn">항목 학습</button>
             <span class="fst" style="font-size:12px;color:#4b5563"></span>
+            <button class="x slearn">조회 학습</button>
+            <span class="sst" style="font-size:12px;color:#4b5563"></span>
           </div>
           <div class="mode nr">학습 방식:
             <label><input type="radio" name="lm" value="click" checked> 직접 클릭</label>
@@ -3825,6 +4346,17 @@
         if ($('.vwin').checked) { try { this.preWin = window.open('', VIEW_WIN, 'popup=yes,width=1280,height=900'); } catch (e) { /* 무시 */ } }
         this.setStatus('이어보기를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'view-start' });
       };
+      const runQ = () => {
+        const text = $('.qin').value;
+        if (!text.trim()) { this.setStatus('조회할 인시던트 번호를 입력하세요.'); return; }
+        this.preWin = null;
+        if ($('.vwin').checked) { try { this.preWin = window.open('', VIEW_WIN, 'popup=yes,width=1280,height=900'); } catch (e) { /* 무시 */ } }
+        this.setStatus('번호 조회를 준비하는 중…'); this.hide(); viewer.waitStarted = false; broadcast({ cmd: 'search-start', text });
+      };
+      $('.qgo').onclick = runQ;
+      $('.qin').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runQ(); }
+      });
       const modeOf = () => (root.querySelector('input[name=lm]:checked') || {}).value || 'click';
       root.querySelectorAll('input[name=lm]').forEach((r) => { r.onchange = () => broadcast({ cmd: 'set-opts', opts: { learnMode: modeOf() } }); });
       $('.learn').onclick = () => {
@@ -3848,6 +4380,20 @@
           this.setStatus('목록이 있는 화면에서 학습한 설정을 찾지 못했습니다. 먼저 [학습]을 하세요.');
         }, 4000);
         broadcast({ cmd: 'field-learn', mode });
+      };
+      $('.slearn').onclick = () => {
+        const mode = modeOf();
+        this.box.classList.toggle('pastemode', mode === 'paste');
+        this.setLearning(true);
+        this.dg.style.display = 'none';
+        this.pin.value = ''; this.pm.textContent = '';
+        this.setStatus('조회 학습을 준비하는 중…');
+        clearTimeout(this.slearnT);
+        this.slearnT = setTimeout(() => {
+          this.setLearning(false);
+          this.setStatus('학습한 설정을 찾지 못했습니다. 먼저 [학습]을 하세요.');
+        }, 4000);
+        broadcast({ cmd: 'search-learn', mode });
       };
       this.pin = $('.pin');
       this.pm = $('.pm');
@@ -3901,7 +4447,7 @@
       try { if (this.preWin && !this.preWin.closed && (!viewer.vw || viewer.vw !== this.preWin || !viewer.open)) this.preWin.close(); } catch (e) { /* 무시 */ }
       this.preWin = null;
     },
-    setStatus(t) { if (!this.host) this.build(); clearTimeout(this.dT); clearTimeout(this.flearnT); this.stEl.textContent = t; },
+    setStatus(t) { if (!this.host) this.build(); clearTimeout(this.dT); clearTimeout(this.flearnT); clearTimeout(this.slearnT); this.stEl.textContent = t; },
     // 배운 상세 요청이 있는지, 직접 받기 사용 여부를 패널에 맞춘다
     refreshDirect() {
       if (!this.root) return;
@@ -3917,6 +4463,10 @@
           if (cfgs.some((c) => c.fields && c.fields.work)) done.push('작업내용');
           if (cfgs.some((c) => c.fields && c.fields.cmt)) done.push('코멘트');
           fst.textContent = done.length ? '(' + done.join('·') + ' 학습됨)' : '(미학습)';
+        }
+        const sst = this.root.querySelector('.sst');
+        if (sst) {
+          sst.textContent = cfgs.some((c) => c.search && c.search.input) ? '(학습됨)' : '(미학습)';
         }
       });
     },
