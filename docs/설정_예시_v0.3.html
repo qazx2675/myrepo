@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무량 자동완성 설정 예시 (v0.3)</title>
+<style>
+:root{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--bg:#f4f6f9;--tool:#2f4ea8;--soft:#eaf0ff;--bad:#b3261e;--badbg:#fdecea;--good:#1b6e3c;--goodbg:#e6f4ea}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "Malgun Gothic","Segoe UI",sans-serif;word-break:keep-all}
+.page{max-width:1360px;margin:0 auto;padding:20px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
+.note{color:var(--sub);font-size:13px;margin:2px 0 0}
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;align-items:start}
+.col{display:grid;gap:14px}
+@media(max-width:980px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.badge{font-size:12px;color:var(--tool);background:var(--soft);border-radius:20px;padding:1px 10px;white-space:nowrap}
+button{font:inherit;border:1px solid #aab4c2;background:#fff;color:var(--ink);border-radius:6px;padding:5px 12px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--tool)}
+button.add{border-color:var(--tool);color:var(--tool);font-weight:700}
+button.main{background:var(--tool);border-color:var(--tool);color:#fff;font-weight:700}
+input[type=text],input[type=number],select,textarea{font:inherit;border:1px solid #aab4c2;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink);min-width:0}
+:is(button,input,select,textarea):focus-visible{outline:2px solid var(--tool);outline-offset:1px}
+textarea{width:100%;resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.row>input[type=text]{flex:1 1 140px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chip{display:inline-flex;align-items:center;gap:4px;background:var(--soft);border-radius:20px;padding:2px 4px 2px 11px;font-size:13px}
+.chip button{border:0;background:transparent;padding:0 6px;color:var(--sub);line-height:1.5}
+.chip button:hover{color:var(--bad)}
+.label{font-weight:700;margin-top:10px}
+.rule{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin-top:8px}
+.rule.off .say{opacity:.45}
+.rule.hit{border-color:var(--tool);background:#f8faff}
+.w{background:var(--soft);border-radius:5px;padding:0 7px;font-weight:700}
+.item{font-weight:700}
+.pt{border-radius:5px;padding:0 7px;font-weight:700;white-space:nowrap}
+.pt.minus{color:var(--bad);background:var(--badbg)}.pt.plus{color:var(--good);background:var(--goodbg)}
+.build{border:1px dashed #9fb0d8;border-radius:8px;padding:12px;margin-top:12px;background:#fafbff;display:grid;gap:9px}
+.build .step{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center}
+.build .step>b{color:var(--tool)}
+.build input[type=number]{width:76px}
+.sw{position:relative;display:inline-block;width:36px;height:20px;flex:none}
+.sw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;border-radius:20px;background:#b9c2ce;transition:.15s}
+.sw i::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+i{background:var(--tool)}.sw input:checked+i::after{left:18px}
+.sw input:focus-visible+i{outline:2px solid var(--tool);outline-offset:2px}
+.line{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f5}
+.line:last-child{border:0}
+.res{display:grid;grid-template-columns:104px minmax(0,1fr) 54px;gap:8px;align-items:center;margin-top:9px}
+.bar{height:14px;border-radius:4px;background:#e9edf3;overflow:hidden}.bar i{display:block;height:100%;background:#a9b7d6}
+.res.top .bar i{background:var(--tool)}.res.top{font-weight:700}
+.res b{text-align:right}
+.why{grid-column:2/4;font-size:12.5px;color:var(--sub);margin-top:-6px}
+.pick{margin-top:12px;border-radius:7px;padding:8px 11px;background:var(--goodbg);color:var(--good);font-weight:700}
+.pick.unsure{background:#fff4d6;color:#7a5200}
+.err{color:var(--bad);font-weight:700;min-height:1.6em;margin:0}
+dialog{border:1px solid var(--line);border-radius:10px;padding:18px;max-width:480px;width:92%}
+dialog::backdrop{background:#0006}
+label.ck{display:flex;gap:8px;align-items:center;padding:3px 0}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1d2530;color:#fff;border-radius:8px;padding:8px 16px;opacity:0;transition:.2s;pointer-events:none}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <div><h1>설정</h1><p class="note">눌러 볼 수 있는 예시입니다. 항목, 문장, 점수는 모두 가짜이며 새로고침하면 처음으로 돌아갑니다.</p></div>
+  <div class="row"><button id="imp">설정 파일 가져오기</button><button id="exp" class="main">설정 파일로 내보내기</button><input type="file" id="file" accept=".json" hidden></div>
+</header>
+<div class="grid">
+<div class="col">
+  <section class="card">
+    <div class="head"><h2>1. 조건별 점수 규칙</h2><span class="badge">위에서부터 모두 적용</span></div>
+    <p class="note">상세 내용(K열)에 특정 문자열이 있으면 고른 항목의 점수를 내리거나 올립니다. 대소문자는 구분하지 않습니다.</p>
+    <div id="rules"></div>
+    <div class="build">
+      <div class="step"><b>만약</b><div>
+        <div class="chips" id="newWords"></div>
+        <div class="row"><input type="text" id="word" placeholder="예: LDAP" aria-label="찾을 문자열"><button id="addWord">+ 문자열</button>
+        <select id="mode" aria-label="조건"><option value="any">하나라도 있으면</option><option value="all">모두 있으면</option></select></div></div></div>
+      <div class="step"><b>항목</b><div class="row"><select id="item" aria-label="점수를 바꿀 항목"></select><span>의 점수를</span></div></div>
+      <div class="step"><b>점수</b><div class="row"><input type="number" id="pts" min="1" max="100" value="30" aria-label="점수"><span>점</span><select id="sign" aria-label="감소 또는 증가"><option value="-1">감소</option><option value="1">증가</option></select><button class="add" id="addRule">+ 규칙 추가</button></div></div>
+      <p class="err" id="ruleErr" role="alert"></p>
+    </div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>2. 단어 가중치와 제외 단어</h2><span class="badge">모든 항목에 적용</span></div>
+    <div class="label">가중치 (숫자가 클수록 그 단어를 중요하게 봄, 보통은 1)</div>
+    <div class="chips" id="weights"></div>
+    <div class="row"><input type="text" id="wWord" placeholder="단어 (예: LDAP)"><input type="number" id="wVal" min="0.1" max="10" step="0.5" value="3" style="width:76px" aria-label="가중치"><button class="add" id="addW">+ 가중치 추가</button></div>
+    <div class="label">제외 단어 (도메인, 서명처럼 점수에서 빼고 볼 글자)</div>
+    <div class="chips" id="ignore"></div>
+    <div class="row"><input type="text" id="iWord" placeholder="예: corp.local"><button class="add" id="addI">+ 제외 추가</button></div>
+  </section>
+</div>
+<div class="col">
+  <section class="card">
+    <div class="head"><h2>3. 실시간 점수 테스트</h2><span class="badge">규칙을 바꾸면 바로 반영</span></div>
+    <textarea id="text" rows="5" aria-label="시험할 상세 내용">안녕하세요.
+web01 서버 OS 패치 후 LDAP 로그인이 안 됩니다.
+LDAP 설정 변경 부탁드립니다.
+담당: user01@corp.local</textarea>
+    <div id="res"></div><div id="pick" class="pick"></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>4. 인프라구분과 자동완성</h2><span class="badge">회색 제안</span></div>
+    <div class="label" style="margin-top:0">인프라구분 목록</div><div class="chips" id="infra"></div>
+    <div class="row"><input type="text" id="fWord" placeholder="예: 개발"><button class="add" id="addF">+ 추가</button></div>
+    <div class="label">직접 지정 문구</div><div class="chips" id="phrase"></div>
+    <div class="row"><input type="text" id="pWord" placeholder="예: OS 패치 진행"><button class="add" id="addP">+ 추가</button></div>
+    <div style="margin-top:8px"><div class="line"><span>직접 지정 문구로 자동완성</span><span class="sw"><input type="checkbox" checked aria-label="직접 지정 문구로 자동완성"><i></i></span></div>
+    <div class="line"><span>과거 기록으로 자동완성</span><span class="sw"><input type="checkbox" checked aria-label="과거 기록으로 자동완성"><i></i></span></div></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>5. 처리시간</h2><span class="badge">단위: 분</span></div>
+    <div class="line"><span>날짜별 목표 시간</span><input type="number" id="target" value="450" style="width:90px" aria-label="날짜별 목표 시간"></div>
+    <div class="label">공통 함수</div>
+    <input type="text" id="fn" style="width:100%" value="=XLOOKUP(D3,기준표!B:B,기준표!D:D)" aria-label="공통 함수">
+    <p class="note">D3처럼 적으면 각 행 번호로 바뀝니다. 기준표에 시간이 있는 항목은 그 시간을 먼저 씁니다.</p>
+  </section>
+</div>
+</div>
+</div>
+<dialog id="dExp"><h2>설정 파일로 내보내기</h2><p class="note">받은 사람이 [설정 파일 가져오기]로 그대로 쓸 수 있습니다. 넣을 항목을 고르세요.</p>
+  <div id="parts"></div>
+  <p class="note"><b>파일에 들어가지 않는 것:</b> 과거 기록, 요청자 이름과 부서, 인시던트 내용, 엑셀 파일 경로</p>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button data-close>취소</button><button class="main" id="doExp">파일 저장</button></div></dialog>
+<dialog id="dImp"><h2>설정 파일 가져오기</h2><div id="impInfo"></div>
+  <label class="ck"><input type="radio" name="how" value="merge" checked> 내 설정에 합치기 (겹치는 것은 하나만, 내 값 유지)</label>
+  <label class="ck"><input type="radio" name="how" value="replace"> 파일 내용으로 바꾸기 (파일에 든 항목만)</label>
+  <p class="note">적용하기 전에 지금 설정을 자동으로 백업해 되돌릴 수 있게 합니다.</p>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button data-close>취소</button><button class="main" id="doImp">적용</button></div></dialog>
+<div id="toast" role="status"></div>
+<script>
+const $=id=>document.getElementById(id);
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const ITEMS={"OS 패치":["os","패치","버전"],"LDAP 변경":["ldap","변경","계정"],"서버 재기동":["재기동","재부팅","서버"],"계정 생성":["계정","생성","입사"],"방화벽 정책":["방화벽","정책","포트"]};
+let S={rules:[
+  {on:true,words:["LDAP"],mode:"any",item:"OS 패치",pts:-30},
+  {on:true,words:["재기동","패치"],mode:"all",item:"서버 재기동",pts:-20},
+  {on:false,words:["입사","신규"],mode:"any",item:"계정 생성",pts:25}],
+ weights:[{word:"LDAP",value:2}],ignore:["corp.local"],infra:["운영","개발"],phrases:["OS 패치 진행","LDAP 설정 변경 완료"]};
+let words=[],incoming=null;
+const NAMES={rules:"조건별 점수 규칙",weights:"단어 가중치",ignore:"제외 단어",infra:"인프라구분",phrases:"직접 지정 문구",time:"처리시간 함수와 목표 시간"};
+const has=(t,w)=>t.toLowerCase().includes(w.toLowerCase());
+const matches=(r,t)=>r.mode==="all"?r.words.every(w=>has(t,w)):r.words.some(w=>has(t,w));
+function toast(m){$("toast").textContent=m;$("toast").classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>$("toast").classList.remove("on"),2600)}
+function chips(id,list,text,after){const b=$(id);b.replaceChildren();if(!list.length)b.append(el("span","note","없음"));
+  list.forEach((v,i)=>{const c=el("span","chip",text(v)),x=el("button","","×");x.setAttribute("aria-label",text(v)+" 삭제");x.onclick=()=>{list.splice(i,1);after()};c.append(x);b.append(c)})}
+function sentence(r){const s=el("div","say");s.append("만약 ");
+  r.words.forEach((w,i)=>{if(i)s.append(r.mode==="all"?" 그리고 ":" 또는 ");s.append(el("span","w",w))});
+  s.append(" 글자가 있으면 → ",el("span","item",r.item)," ",el("span","pt "+(r.pts<0?"minus":"plus"),Math.abs(r.pts)+"점 "+(r.pts<0?"감소":"증가")));return s}
+function cleanText(){let t=$("text").value;S.ignore.forEach(w=>{if(w)t=t.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"gi")," ")});return t}
+function score(){const t=cleanText();return Object.entries(ITEMS).map(([name,ks])=>{
+    let got=0,max=0;ks.forEach((k,i)=>{const w=[3,2,1][i],f=S.weights.find(x=>x.word.toLowerCase()===k),v=w*(f?f.value:1);max+=w;if(has(t,k))got+=v});
+    const base=Math.min(100,Math.round(got/max*70)),why=[];let p=base;
+    S.rules.forEach(r=>{if(r.on&&r.item===name&&matches(r,t)){p+=r.pts;why.push(r.words.join(r.mode==="all"?"+":"/")+" 규칙 "+(r.pts>0?"+":"")+r.pts)}});
+    return {name,base,p:Math.max(0,Math.min(100,p)),why}}).sort((a,b)=>b.p-a.p)}
+function draw(){
+  const t=cleanText(),box=$("rules");box.replaceChildren();
+  if(!S.rules.length)box.append(el("p","note","규칙이 없습니다. 아래에서 추가하세요."));
+  S.rules.forEach((r,i)=>{const d=el("div","rule"+(r.on?"":" off")+(r.on&&matches(r,t)?" hit":"")),sw=el("span","sw"),c=el("input");c.type="checkbox";c.checked=r.on;c.setAttribute("aria-label","규칙 사용");c.onchange=()=>{r.on=c.checked;draw()};sw.append(c,el("i"));
+    const x=el("button","","삭제");x.onclick=()=>{S.rules.splice(i,1);draw()};d.append(sw,sentence(r),x);box.append(d)});
+  chips("newWords",words,v=>v,draw);chips("weights",S.weights,v=>v.word+" ×"+v.value,draw);chips("ignore",S.ignore,v=>v,draw);chips("infra",S.infra,v=>v,draw);chips("phrase",S.phrases,v=>v,draw);
+  const L=score(),R=$("res");R.replaceChildren();
+  L.slice(0,4).forEach((o,i)=>{const d=el("div","res"+(i===0&&o.p?" top":"")),b=el("div","bar"),f=el("i");f.style.width=o.p+"%";b.append(f);d.append(el("span","",o.name),b,el("b","",o.p+"점"));if(o.why.length)d.append(el("div","why","원래 "+o.base+"점 · "+o.why.join(" · ")));R.append(d)});
+  const un=L[0].p<20||L[0].p-L[1].p<10,p=$("pick");p.className="pick"+(un?" unsure":"");p.textContent=L[0].p<20?"맞는 항목이 없어 직접 골라야 합니다.":un?`${L[0].name} 선택 · 점수가 비슷해 '추정'으로 표시`:`${L[0].name} 자동 선택`}
+const takeWord=()=>{const v=$("word").value.trim();if(v&&!words.some(w=>w.toLowerCase()===v.toLowerCase()))words.push(v);$("word").value=""};
+$("addWord").onclick=()=>{takeWord();draw();$("word").focus()};
+$("addRule").onclick=()=>{takeWord();const n=Number($("pts").value);
+  $("ruleErr").textContent=!words.length?"찾을 문자열을 하나 이상 넣으세요.":!(n>=1&&n<=100)?"점수는 1부터 100까지 넣으세요.":"";
+  if(!$("ruleErr").textContent){S.rules.push({on:true,words,mode:$("mode").value,item:$("item").value,pts:n*Number($("sign").value)});words=[];toast("규칙을 추가했습니다")}draw()};
+const adder=(btn,inp,fn)=>{const go=()=>{const v=$(inp).value.trim();if(v){fn(v);$(inp).value="";draw()}};$(btn).onclick=go;$(inp).onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)go()}};
+const uniq=(l,v)=>{if(!l.includes(v))l.push(v)};
+adder("addW","wWord",v=>{S.weights=S.weights.filter(x=>x.word.toLowerCase()!==v.toLowerCase());S.weights.push({word:v,value:Math.max(.1,Math.min(10,Number($("wVal").value)||1))})});
+adder("addI","iWord",v=>uniq(S.ignore,v));adder("addF","fWord",v=>uniq(S.infra,v));adder("addP","pWord",v=>uniq(S.phrases,v));
+$("word").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)$("addWord").click()};
+$("text").oninput=draw;
+Object.keys(ITEMS).forEach(n=>$("item").append(new Option(n,n)));
+document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+$("exp").onclick=()=>{$("parts").replaceChildren();Object.entries(NAMES).forEach(([k,n])=>{const l=el("label","ck"),c=el("input");c.type="checkbox";c.checked=true;c.value=k;l.append(c,n+(S[k]?` (${S[k].length}개)`:""));$("parts").append(l)});$("dExp").showModal()};
+$("doExp").onclick=()=>{const o={kind:"worklog-settings",version:1};$("parts").querySelectorAll("input:checked").forEach(c=>o[c.value]=c.value==="time"?{target:Number($("target").value),formula:$("fn").value}:S[c.value]);
+  const a=el("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(o,null,2)],{type:"application/json"}));a.download="업무량_설정.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);$("dExp").close();toast("업무량_설정.json 을 저장했습니다")};
+$("imp").onclick=()=>$("file").click();
+$("file").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;let o;try{o=JSON.parse(await f.text())}catch{}
+  if(!o||o.kind!=="worklog-settings"){toast("업무량 자동완성 설정 파일이 아닙니다");return}
+  incoming=o;$("impInfo").replaceChildren(el("p","note",f.name+"에 들어 있는 것"));const u=el("ul");Object.entries(NAMES).forEach(([k,n])=>{if(o[k])u.append(el("li","",n+(Array.isArray(o[k])?` ${o[k].length}개`:"")))});$("impInfo").append(u);$("dImp").showModal()};
+$("doImp").onclick=()=>{const rep=document.querySelector("[name=how]:checked").value==="replace",before=JSON.stringify(S);
+  for(const k of ["rules","weights","ignore","infra","phrases"]){if(!Array.isArray(incoming[k]))continue;if(rep)S[k]=structuredClone(incoming[k]);else incoming[k].forEach(v=>{const id=x=>k==="weights"?x.word.toLowerCase():k==="rules"?JSON.stringify([x.words,x.mode,x.item]):x;if(!S[k].some(x=>id(x)===id(v)))S[k].push(structuredClone(v))})}
+  if(rep&&incoming.time){$("target").value=incoming.time.target;$("fn").value=incoming.time.formula}
+  $("dImp").close();draw();toast(before===JSON.stringify(S)?"새로 추가된 것이 없습니다":"설정을 가져왔습니다")};
+draw();
+</script>
+</body>
+</html>

@@ -35,6 +35,10 @@
 | Mixed incidents | One incident can contain more than one kind of work, such as a patch and an LDAP change. A weighted score selects the reference row. |
 | Weights | The tool calculates the score. The user can also set a word and its weight in the settings, such as `LDAP 3`. |
 | Choices | The highest score is selected. The best candidates stand first in the list with their points. Close scores are shown as `추정`. |
+| Score rules | A rule such as "if the text contains `LDAP`, lower OS 패치 by 30 points". One or more strings, any or all of them, lower or raise, on or off. |
+| Ignore words | Domains and similar strings that do not count for the score, as in the `gsearch` settings. |
+| Settings page | The user approved `docs/설정_예시_v0.3.html` on 2026-12-22. Build this page. |
+| Share | Export the settings to a file. Another person can import it. |
 | 인프라구분 | A list from the settings plus free input. A selection also replaces the infra marker in the sentence. |
 
 ## Assumptions
@@ -191,7 +195,15 @@ Requests that come before the index is ready wait for it only when they need it.
 
 - [ ] **Step 1: Time.** Add an editable 처리시간 cell. A function is shown as `함수` with its text on focus. A past time has the `추정` colour. Above the grid, show one chip for each date: `12-18 380분 · 70분 부족`, and `함수 3건은 엑셀에서 계산` when functions exist.
 - [ ] **Step 2: Manual rows.** `[아래에 행 추가]` and `Alt+Enter` add a row below the active row with the same date. All cells can be edited, and the number is a text box. `[삭제]` exists only for manual rows. A manual row keeps its place after the row above it. If that row disappears, it goes after the nearest earlier row. The draft keeps manual rows.
-- [ ] **Step 3: Settings panel.** Target minutes, common function with the note `F3처럼 적으면 각 행 번호로 바뀝니다`, infra list (one for each line), phrases (one for each line), weights (one for each line, `LDAP 3`), and two switches. In the 세부내용 list, show the candidates first with their points (`LDAP 변경 · 62점`), then all rows in the order of the reference table.
+- [ ] **Step 3: Settings page (Task 10a, before the grid).** Follow the approved example, with the two switches and the live score test. In addition: Target minutes, common function with the note `F3처럼 적으면 각 행 번호로 바뀝니다`, infra list (one for each line), phrases (one for each line), weights (one for each line, `LDAP 3`), and two switches. In the 세부내용 list, show the candidates first with their points (`LDAP 변경 · 62점`), then all rows in the order of the reference table.
+   - `POST /api/settings/test {settings, text}` gives the ranked candidates with `base`, `points`, and `why`. It does not save anything.
+   - The item of a rule is a real pair from the reference table, or a complete 구분. A rule for an unknown item stays and is marked `기준표에 없는 항목`.
+   - Export gives `업무량_설정.json` with `kind: "worklog-settings"`, `version: 1`, and only the selected parts. It never contains past records, names of requesters, incident text, or file paths.
+   - Import checks the complete file before it changes anything. The size limit is 1 MB. It shows the parts and the counts, then the user selects merge or replace. Merge keeps the values of the user.
+   - A common function from an imported file passes `CheckFormula`, is shown to the user, and needs a selected check box.
+   - Before an import, the server keeps the old settings as `worklog-settings-backup.json`. `[가져오기 전으로 되돌리기]` restores them.
+   - A change is saved at once. The candidates and points of the open rows are calculated again. A row that the user edited keeps its selection and sentence.
+   - Settings have a revision, so that a second window gets a message and does not overwrite them.
 - [ ] **Step 4: Infra.** The cell offers the list and free input. A change also replaces the infra marker of the sentence, but only if the user did not edit that marker.
 - [ ] **Step 5: Grey text.** Show it in the layer behind the input, only at the end of the text and without a selection. Ask the server 80 ms after the last key, and ignore late replies. `→` takes all, `Ctrl+→` takes one word, `Esc` hides it. Do nothing during IME composition. Tab, Enter, ↑, and ↓ keep their meaning.
 - [ ] **Step 6: Verify in the browser** with 200 rows and 50,000 synthetic past rows.
