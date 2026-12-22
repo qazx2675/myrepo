@@ -123,3 +123,25 @@ func TestStoreUpdateWriteFailKeepsData(t *testing.T) {
 		t.Error("저장 실패 시 메모리도 바뀌면 안 됨")
 	}
 }
+
+// 툴을 두 개 켜도 서로의 학습 내용을 지우지 않아야 한다.
+func TestStoreTwoInstances(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "worklog-data.json")
+	a, _ := OpenStore(p)
+	b, _ := OpenStore(p)
+	add := func(s *Store, no string) {
+		if err := s.Update(func(d *Data) { d.Known = append(d.Known, no) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(a, "REQ-1")
+	add(b, "REQ-2")
+	if got := fmt.Sprint(b.Snapshot().Known); got != "[REQ-1 REQ-2]" {
+		t.Errorf("Known %s", got)
+	}
+	os.Remove(p) // 파일이 없어지면 메모리 내용으로 다시 만든다
+	add(b, "REQ-3")
+	if got := fmt.Sprint(b.Snapshot().Known); got != "[REQ-1 REQ-2 REQ-3]" {
+		t.Errorf("Known %s", got)
+	}
+}

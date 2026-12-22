@@ -92,6 +92,13 @@ func (s *Store) Update(fn func(*Data)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := cloneData(s.data)
+	// 다른 창이 그동안 저장한 내용을 덮어쓰지 않도록 파일을 다시 읽는다.
+	if b, err := os.ReadFile(s.path); err == nil {
+		var disk Data
+		if json.Unmarshal(b, &disk) == nil {
+			d = disk
+		}
+	}
 	fn(&d)
 	d.Learned = trimLearned(d.Learned)
 	b, err := json.MarshalIndent(d, "", "  ")
