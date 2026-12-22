@@ -87,6 +87,13 @@
   // search=1: 상단 검색 폼(기간·상태·번호·조회 버튼) 표시, 페이지 이동 없이 목록만 다시 그림
   const SEARCH = !!P.get('search');
   const SDELAY = P.get('sdelay') !== null ? (Number(P.get('sdelay')) || 0) : 300;
+  // sclear=1: 조회 중 대기 행 표시 / sclass=1: 결과 행 className='on' / sbusy=1: 조회 중 상세 열기 무시 / snet=1: 실제 fetch 대기 / slink=1: 결과 행은 제목 링크만 클릭 가능
+  const SCLEAR = SEARCH && !!P.get('sclear');
+  const SCLASS = SEARCH && !!P.get('sclass');
+  const SBUSY = SEARCH && !!P.get('sbusy');
+  const SNET = SEARCH && !!P.get('snet');
+  const SLINK = SEARCH && !!P.get('slink');
+  let sPending = 0;
   function inc(id) {
     if (SEARCH && id === 901) return { id, no: 'REQ-100', title: '[REQ-100] 접두 번호 테스트 인시던트', st: '접수', who: '사용자1', dept: '인프라팀', date: '2026-12-10' };
     if (SEARCH && id === 902) return { id, no: 'REQ-1902', title: '[REQ-1902] 기간 밖 오래된 인시던트', st: '완료', who: '사용자2', dept: '개발팀', date: '2026-10-15' };
@@ -98,27 +105,34 @@
   const start = (page - 1) * PER;
   const ids = [];
   for (let i = start; i < Math.min(start + PER, TOTAL); i++) ids.push(i + 1);
-  function renderDivRows(listIds, emptyMsg) {
+  function renderDivRows(listIds, emptyMsg, isResult) {
     body.innerHTML = '';
     if (!listIds.length) {
       body.innerHTML = '<tr><td colspan="5" style="text-align:center">' + (emptyMsg || '검색 결과가 없습니다.') + '</td></tr>';
       return;
     }
+    const useOn = !!(isResult && SCLASS);
+    const linkOnly = !!(isResult && SLINK);
     listIds.forEach((id, k) => {
       const d = inc(id);
       const tr = document.createElement('tr');
       if (NOID) {
-        tr.className = 'clk';
+        tr.className = useOn ? 'on' : 'clk';
         rowIds.set(tr, id);
         tr.addEventListener('click', () => openDetail(rowIds.get(tr)));
         tr.innerHTML = '<td>-</td><td>' + d.title.replace(/ #\d+$/, '') + '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
         body.appendChild(tr);
         return;
       }
-      // 홀수 행: tr onclick / 짝수 행: a href="javascript:"
-      if (k % 2 === 0) { tr.className = 'clk'; tr.setAttribute('onclick', 'openDetail(' + id + ')'); }
+      // 홀수 행: tr onclick / 짝수 행: a href="javascript:" (slink=1 결과 행은 제목 링크만 클릭 가능)
+      if (useOn) tr.className = 'on';
+      else if (k % 2 === 0) tr.className = 'clk';
+      if (k % 2 === 0 && !linkOnly) tr.setAttribute('onclick', 'openDetail(' + id + ')');
       tr.dataset.id = id;
-      tr.innerHTML = '<td>' + id + '</td><td>' + (k % 2 === 0 ? d.title : '<a href="javascript:void(0);" onclick="openDetail(' + id + ');return false;">' + d.title + '</a>') +
+      const titleCell = (linkOnly || k % 2 !== 0)
+        ? '<a href="javascript:void(0);" onclick="openDetail(' + id + ');return false;">' + d.title + '</a>'
+        : d.title;
+      tr.innerHTML = '<td>' + id + '</td><td>' + titleCell +
         '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
       body.appendChild(tr);
     });
@@ -138,15 +152,17 @@
     const pool = [];
     for (let i = 1; i <= TOTAL; i++) pool.push(i);
     pool.push(901, 902);
-    let sTimer = null;
+    let sTimer = null, sSeq = 0;
     const runMockSearch = () => {
       const no = sNo.value.trim();
       const from = sFrom.value;
       const to = sTo.value;
       const status = sStatus.value;
       window.__mock.searches.push({ no, from, to, status });
-      clearTimeout(sTimer);
-      sTimer = setTimeout(() => {
+      const seq = ++sSeq;
+      if (SCLEAR) body.innerHTML = '<tr><td colspan="5" style="text-align:center">잠시만 기다려 주세요</td></tr>';
+      const done = () => {
+        if (seq !== sSeq) return;
         if (!no) { renderDivRows(ids); return; }
         const low = no.toLowerCase();
         const hit = pool.filter((id) => {
@@ -157,7 +173,22 @@
           if (status && d.st !== status) return false;
           return true;
         });
-        renderDivRows(hit, '조회된 데이터가 없습니다');
+        renderDivRows(hit, '조회된 데이터가 없습니다', true);
+      };
+      if (SNET) {
+        sPending++;
+        fetch('/api/detail?id=1&delay=' + SDELAY)
+          .then((r) => r.text())
+          .catch(() => {})
+          .then(() => { sPending = Math.max(0, sPending - 1); done(); });
+        return;
+      }
+      if (sTimer !== null) { clearTimeout(sTimer); sTimer = null; sPending = Math.max(0, sPending - 1); }
+      sPending++;
+      sTimer = setTimeout(() => {
+        sTimer = null;
+        sPending = Math.max(0, sPending - 1);
+        done();
       }, SDELAY);
     };
     sBtn.addEventListener('click', runMockSearch);
@@ -272,6 +303,7 @@
     return false;
   }
   function openDetail(id) {
+    if (SBUSY && sPending > 0) return;
     if (mode === 'dyn') return openDyn(id);
     if (mode === 'grid') return openGridDetail(id);
     const L = document.getElementById('detailLayer');
