@@ -506,6 +506,7 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 	if conc < 1 {
 		conc = 1
 	}
+	activeJump.capTo(conc) // 점프 경유 동시 수 = min(-Jc, 이 실행의 동시 수)
 	res := map[string]surveyHost{}
 	var mu sync.Mutex
 	dnsSem := make(chan struct{}, dnsLookupConcurrency)
@@ -586,6 +587,7 @@ func (o surveyOpts) run(hosts, cmds []string, full bool) map[string]surveyHost {
 				rt = retryConnectTimeout
 			}
 			printRetryNotice(len(retry))
+			activeJump.beginRecheck() // -J: 점프 서버가 일시적 이유로 실패해 있었으면 재검증에서 한 번 더 접속
 			pass(retry, rc, rt, false, true)
 		}
 	}

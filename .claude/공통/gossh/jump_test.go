@@ -565,7 +565,7 @@ func TestCheckOptionValues(t *testing.T) {
 		{"-P 앞뒤 공백", 1000, 15, " 22", "-P 값이 올바르지 않습니다"},
 	}
 	for _, c := range cases {
-		err := checkOptionValues(c.conc, c.timeout, c.port)
+		_, err := checkOptionValues(c.conc, false, "", c.timeout, c.port)
 		if c.wantErr == "" {
 			if err != nil {
 				t.Errorf("%s: 통과해야 하는데 오류 %v", c.name, err)

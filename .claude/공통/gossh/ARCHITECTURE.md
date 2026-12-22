@@ -25,7 +25,8 @@
 - **"-sv 조사 동작 변경"** → `survey.go` (`main.go` 는 flag 정의와 `runSurvey` 호출만). 표 형식·키 해석은 `survey_test.go` 로 확인
 - **"-lu 접속 user 조회 동작 변경"** → `loginuser.go` (`main.go` 는 flag 정의와 `runLoginUser` 호출만). 시간 검사·스크립트·표 형식은 `loginuser_test.go` 로 확인 (스크립트는 가짜 로그 폴더 + `bash` 로 실행).
 - **"접속불가 판정·재검증 조정"** → DNS 선행 조회 / 재검증 부분
-- **"접속 방식·점프 서버 동작 변경"** → `jump.go` 의 `connectTarget`(모든 접속이 여기를 지남). 점프로 재시도할 오류는 `isConnLevelErr`, `-c`/`-Jc` 자리 반환은 `dialOpts.beforeJump` 와 `client.Wait()` 고루틴. `-J` 없이는 `activeJump == nil` 이라 직접 접속만 하므로 출력이 이전과 같아야 하며, 바꾸면 `jump_test.go` 와 `-J` 없는 출력 비교를 다시 확인. 흐름도는 `jump-flow.svg`.
+- **"접속 방식·점프 서버 동작 변경"** → `jump.go` 의 `connectTarget`(모든 접속이 여기를 지남). 점프로 재시도할 오류는 `isConnLevelErr`, `-c`/`-Jc` 자리 반환은 `dialOpts.beforeJump` 와 `client.Wait()` 고루틴. `-J` 없이는 `activeJump == nil` 이라 직접 접속만 하므로 출력이 이전과 같아야 하며, 바꾸면 `jump_test.go` 와 `-J` 없는 출력 비교를 다시 확인. 흐름도는 `jump-flow.svg`. 점프 동시 수는 `capTo`(min(-Jc, 실제 -c)), 점프 접속 실패 기억은 `connMu`+`beginRecheck`(접속 단계 오류만 재검증 때 지움), 재검증 점프 생략은 `markFail`/`takeFail`+`dialOpts.retry`(점프 서버 자체 접속 실패 `jumpConnErr` 는 기록 안 함), 요약 점프 줄은 `used()`, 키 교환까지 간 직접 접속은 점프 안 함(`connectTarget` 의 HostKeyCallback 감싸기).
+- **"`-script` 출력"** → `main.go` 의 `heldFails`(1차 실패를 보류했다가 재검증 뒤 호스트당 한 번 출력).
 - **"결과 파일 추가"** → 결과 파일 기록·시작 시 정리 부분 (README 5장 표도 갱신)
 - gossh를 부르는 도구(`esxi-log-check`, `OS 환경설정 체크`, `ip_change`, `ldap_setting`, `조사`)가 출력 형식(`호스트: 줄`)에 의존하므로, 출력 형식을 바꾸면 그 도구들도 함께 확인하세요.
 

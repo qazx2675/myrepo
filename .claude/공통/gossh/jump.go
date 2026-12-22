@@ -47,18 +47,25 @@ type jumpConfig struct {
 	name             string // 안내에 쓰는 이름(포트가 22 가 아니면 호스트:포트)
 	auth             []ssh.AuthMethod
 	timeout          time.Duration
-	limit            int
-	sem              chan struct{} // -Jc: 점프 경유 세션 수 제한(경유를 시작해서 그 호스트 세션이 끝날 때까지 잡음)
+	jc               int           // -Jc 값 그대로
+	limit            int           // 실제 점프 경유 동시 수 = min(-Jc, 실제 -c) (capTo)
+	sem              chan struct{} // 점프 경유 세션 수 제한(경유를 시작해서 그 호스트 세션이 끝날 때까지 잡음)
+	semMu            sync.Mutex    // sem·limit 교체(capTo)와 읽기
 	notify           func(string)  // [점프] 안내 한 줄 출력(테스트에서 바꿈)
 	noLoginLimit     bool          // -i 대화형: 점프 서버 비밀번호를 사람이 치는 동안 기다려야 해서 점프 서버 로그인에 -t 제한을 두지 않음(TCP 연결 -t 는 그대로)
 
-	once      sync.Once // 점프 접속은 처음 필요할 때 한 번만(실패도 기억해서 호스트마다 다시 하지 않음)
-	client    *ssh.Client
-	err       error
-	stopKA    chan struct{}
-	closeOnce sync.Once
-	fwdOnce   sync.Once
-	dials     int32 // 점프 서버 접속 시도 횟수(테스트 확인용)
+	// 점프 접속은 처음 필요할 때 한 번만 한다(connMu 를 잡고 접속하므로 동시에 온 호스트는 그 한 번을 기다림).
+	// 실패도 기억해서 호스트마다 다시 하지 않는다. 단 재검증 시작(beginRecheck) 때 일시적 실패(시간초과·EOF 등)는
+	// 한 번 더 접속해 본다. 점프 서버 인증 실패는 끝까지 기억한다.
+	connMu       sync.Mutex
+	client       *ssh.Client
+	err          error
+	closed       bool
+	failNotified bool
+	stopKA       chan struct{}
+	fwdOnce      sync.Once
+	dials        int32 // 점프 서버 접속 시도 횟수(테스트 확인용)
+	attempts     int32 // 점프 경유를 시도한 호스트 수(작업 요약에 점프 줄을 찍을지)
 
 	mu      sync.Mutex
 	okHosts []string               // 점프 경유로 성공한 호스트(작업 요약용)
@@ -155,10 +162,61 @@ func newJumpConfig(user, host, port string, auth []ssh.AuthMethod, timeout time.
 	return &jumpConfig{
 		user: user, host: host, port: port,
 		addr: net.JoinHostPort(host, port), name: name,
-		auth: auth, timeout: timeout, limit: limit,
+		auth: auth, timeout: timeout, jc: limit, limit: limit,
 		sem:    make(chan struct{}, limit),
 		notify: func(s string) { emit(os.Stderr, colorize(colorYellow, s)+"\n") },
 	}
+}
+
+// capTo는 점프 경유 동시 수를 min(-Jc, n) 으로 맞춘다(n = 실제 -c: -cf 또는 /user/ 자동 제한 450 반영).
+// 점프 경유 세션도 -c 를 넘지 않게 하기 위해서다. 호스트 실행 전에 부른다(이미 잡힌 슬롯은 잡은 채널에 반납됨).
+func (j *jumpConfig) capTo(n int) {
+	if j == nil {
+		return
+	}
+	l := j.jc
+	if n >= 1 && n < l {
+		l = n
+	}
+	j.semMu.Lock()
+	if l != j.limit {
+		j.limit = l
+		j.sem = make(chan struct{}, l)
+	}
+	j.semMu.Unlock()
+}
+
+// slots는 지금의 점프 경유 슬롯 채널을 돌려준다.
+func (j *jumpConfig) slots() chan struct{} {
+	j.semMu.Lock()
+	defer j.semMu.Unlock()
+	return j.sem
+}
+
+// effLimit는 실제 점프 경유 동시 수다(작업 요약용).
+func (j *jumpConfig) effLimit() int {
+	j.semMu.Lock()
+	defer j.semMu.Unlock()
+	return j.limit
+}
+
+// used는 점프 경유를 한 호스트라도 시도했는지다(작업 요약에 점프 줄을 찍을지).
+func (j *jumpConfig) used() bool {
+	return j != nil && atomic.LoadInt32(&j.attempts) > 0
+}
+
+// beginRecheck는 재검증을 시작하기 전에 부른다.
+// 점프 서버 접속이 일시적 이유(시간초과·EOF·끊김·Refused 등)로 실패해 있었으면 한 번 더 접속해 보게 기억을 지운다.
+// 점프 서버 인증 실패 같은 실패는 그대로 기억한다(호스트마다 다시 접속하지 않음).
+func (j *jumpConfig) beginRecheck() {
+	if j == nil {
+		return
+	}
+	j.connMu.Lock()
+	if !j.closed && j.client == nil && j.err != nil && isConnLevelErr(j.err) {
+		j.err = nil
+	}
+	j.connMu.Unlock()
 }
 
 // interactiveJumpAuth는 -i <호스트> 대화형 접속에서 점프 서버 인증 방법이다(키 자동 탐색 → -p, -p 가 없으면 물어봄).
@@ -172,32 +230,39 @@ func interactiveJumpAuth(password, user, host string) []ssh.AuthMethod {
 	return auth
 }
 
-// connect는 점프 서버에 한 번만 접속한다. 실패하면 [점프] 안내를 한 번 찍고 그 실패를 계속 돌려준다.
+// connect는 점프 서버에 한 번만 접속한다. 실패하면 [점프] 안내를 한 번 찍고 그 실패를 계속 돌려준다
+// (beginRecheck 가 일시적 실패 기억을 지웠으면 한 번 더 접속한다).
 func (j *jumpConfig) connect() (*ssh.Client, error) {
-	j.once.Do(func() {
-		atomic.AddInt32(&j.dials, 1)
-		d := net.Dialer{Timeout: j.timeout}
-		conn, err := d.Dial("tcp", j.addr)
-		if err == nil {
-			if !j.noLoginLimit {
-				conn.SetDeadline(time.Now().Add(j.timeout)) // 점프 서버 로그인에도 -t 적용(-i 대화형은 사람이 비밀번호를 치므로 제외)
-			}
-			c, chans, reqs, herr := ssh.NewClientConn(conn, j.addr, newSSHClientConfig(j.user, j.auth, j.timeout))
-			if herr != nil {
-				conn.Close()
-				err = herr
-			} else {
-				conn.SetDeadline(time.Time{})
-				j.client = ssh.NewClient(c, chans, reqs)
-				j.stopKA = make(chan struct{})
-				go j.keepAlive(j.client, j.stopKA)
-			}
+	j.connMu.Lock()
+	defer j.connMu.Unlock()
+	if j.client != nil || j.err != nil {
+		return j.client, j.err
+	}
+	atomic.AddInt32(&j.dials, 1)
+	d := net.Dialer{Timeout: j.timeout}
+	conn, err := d.Dial("tcp", j.addr)
+	if err == nil {
+		if !j.noLoginLimit {
+			conn.SetDeadline(time.Now().Add(j.timeout)) // 점프 서버 로그인에도 -t 적용(-i 대화형은 사람이 비밀번호를 쳐서 제외)
 		}
-		if err != nil {
-			j.err = err
+		c, chans, reqs, herr := ssh.NewClientConn(conn, j.addr, newSSHClientConfig(j.user, j.auth, j.timeout))
+		if herr != nil {
+			conn.Close()
+			err = herr
+		} else {
+			conn.SetDeadline(time.Time{})
+			j.client = ssh.NewClient(c, chans, reqs)
+			j.stopKA = make(chan struct{})
+			go j.keepAlive(j.client, j.stopKA)
+		}
+	}
+	if err != nil {
+		j.err = err
+		if !j.failNotified {
+			j.failNotified = true
 			j.notify(jumpConnectFailMsg(err))
 		}
-	})
+	}
 	return j.client, j.err
 }
 
@@ -222,15 +287,21 @@ func (j *jumpConfig) close() {
 	if j == nil {
 		return
 	}
-	j.once.Do(func() { j.err = errors.New("점프 연결 종료됨") }) // 아직 접속 안 했으면 이후 접속하지 않게
-	j.closeOnce.Do(func() {
-		if j.stopKA != nil {
-			close(j.stopKA)
-		}
-		if j.client != nil {
-			j.client.Close()
-		}
-	})
+	j.connMu.Lock()
+	defer j.connMu.Unlock()
+	if j.closed {
+		return
+	}
+	j.closed = true
+	if j.client == nil {
+		j.err = errors.New("점프 연결 종료됨") // 아직 접속 안 했으면 이후 접속하지 않게
+	}
+	if j.stopKA != nil {
+		close(j.stopKA)
+	}
+	if j.client != nil {
+		j.client.Close()
+	}
 }
 
 // dialVia는 점프 서버에서 target(호스트:포트)으로 TCP 채널을 연다. 이름 해석은 점프 서버가 한다.
@@ -238,7 +309,7 @@ func (j *jumpConfig) close() {
 func (j *jumpConfig) dialVia(ctx context.Context, target string, timeout time.Duration) (net.Conn, error) {
 	client, err := j.connect()
 	if err != nil {
-		return nil, fmt.Errorf("점프 서버 접속 실패: %v", err)
+		return nil, &jumpConnErr{err}
 	}
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -295,6 +366,13 @@ type tcpDialErr struct{ err error }
 
 func (e *tcpDialErr) Error() string { return e.err.Error() }
 func (e *tcpDialErr) Unwrap() error { return e.err }
+
+// jumpConnErr는 점프 서버 접속 자체가 실패한 경우다(문구는 예전 "점프 서버 접속 실패: ..." 그대로).
+// 이 경우는 대상 호스트 탓이 아니라서 재검증에서 점프를 다시 쓴다(markViaFailed 안 함).
+type jumpConnErr struct{ err error }
+
+func (e *jumpConnErr) Error() string { return "점프 서버 접속 실패: " + e.err.Error() }
+func (e *jumpConnErr) Unwrap() error { return e.err }
 
 // jumpFailErr는 직접 접속도 점프 경유도 실패한 경우다. 접속불가/Refused 분류는 직접 접속 오류(Unwrap)로 한다.
 type jumpFailErr struct {
@@ -396,14 +474,27 @@ func connectTarget(host, port string, cfg *ssh.ClientConfig, timeout time.Durati
 			derr = &dnsLookupErr{err}
 		}
 	}
+	// ★ -J 일 때만: 직접 접속이 키 교환(서버 호스트 키 받기)까지 갔는지 기록한다. 거기까지 갔으면 직접 닿는 서버라서
+	// 그 뒤의 실패(인증 실패 지연으로 인한 핸드셰이크 시간초과 등)는 점프로 다시 시도하지 않는다.
+	var kexReached int32
+	dcfg := cfg
+	if j != nil && cfg.HostKeyCallback != nil {
+		c2 := *cfg
+		orig := cfg.HostKeyCallback
+		c2.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			atomic.StoreInt32(&kexReached, 1)
+			return orig(hostname, remote, key)
+		}
+		dcfg = &c2
+	}
 	if derr == nil {
-		client, err := dialDirect(ctx, target, cfg, timeout, o)
+		client, err := dialDirect(ctx, target, dcfg, timeout, o)
 		if err == nil {
 			return client, false, nil
 		}
 		derr = err
 	}
-	if j == nil || canceled() || !isConnLevelErr(derr) {
+	if j == nil || canceled() || !isConnLevelErr(derr) || atomic.LoadInt32(&kexReached) == 1 {
 		return nil, false, derr
 	}
 	// ★ 재검증: 1차에서 직접·점프가 모두 실패한 호스트는 직접만 다시 본다(대기 3번: 직접→점프→직접). 1차 직접 실패가
@@ -411,23 +502,30 @@ func connectTarget(host, port string, cfg *ssh.ClientConfig, timeout time.Durati
 	if o.retry && hadPrev && !jumpRetryAllowed(prev.direct) {
 		return nil, false, &jumpFailErr{derr, prev.jump, j.name}
 	}
+	atomic.AddInt32(&j.attempts, 1)
 
-	// ★ 점프 경유: 직접 접속용 슬롯을 먼저 반납하고(-c 슬롯을 잡은 채 -Jc 를 기다리지 않음) -Jc 슬롯을 잡는다.
+	// ★ 점프 경유: 직접 접속용 슬롯을 먼저 반납하고(-c 슬롯을 잡은 채 점프 슬롯을 기다리지 않음) 점프 슬롯을 잡는다.
+	// 점프 슬롯 수는 min(-Jc, 실제 -c) 라서(capTo) 점프 경유 세션도 -c 를 넘지 않는다. 슬롯은 잡은 채널에 반납한다.
 	if o.beforeJump != nil {
 		o.beforeJump()
 	}
+	sem := j.slots()
 	select {
-	case j.sem <- struct{}{}:
+	case sem <- struct{}{}:
 	case <-ctx.Done():
 		return nil, false, derr
 	}
 	var relOnce sync.Once
-	release := func() { relOnce.Do(func() { <-j.sem }) }
+	release := func() { relOnce.Do(func() { <-sem }) }
 
 	conn, err := j.dialVia(ctx, target, timeout)
 	if err != nil {
 		release()
-		j.markFail(host, derr, err)
+		// 점프 서버 자체에 접속하지 못한 경우는 기록하지 않는다: 재검증 때 점프 서버에 다시 접속해 볼 수 있어야 한다(beginRecheck).
+		var jce *jumpConnErr
+		if !errors.As(err, &jce) {
+			j.markFail(host, derr, err)
+		}
 		return nil, false, &jumpFailErr{derr, err, j.name}
 	}
 	if o.ctl != nil {

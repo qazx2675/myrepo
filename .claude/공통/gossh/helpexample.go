@@ -232,7 +232,9 @@ func (r exampleRun) run() {
 	for _, h := range r.hosts {
 		switch {
 		case unreach[h]:
-			printPdshStyle(h, "", downErr)
+			if !r.script { // -script 는 재검증 뒤 최종 결과만 한 번 찍는다
+				printPdshStyle(h, "", downErr)
+			}
 		case osInst[h]:
 			printOSInstalling(h)
 		default:

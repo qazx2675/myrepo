@@ -942,6 +942,7 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 		atomic.AddInt64(&notRunCount, 1)
 		return
 	}
+	forgetHeldFail(host) // -script: 재검증에서 실제로 다시 실행하는 호스트는 1차 실패 줄을 버린다(최종 결과만 찍음)
 	ctl := registerHost(host)
 	defer unregisterHost(host, ctl)
 
@@ -960,7 +961,7 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 			handleCanceled(host)
 			return
 		}
-		printPdshStyle(host, "", hostConnectErr(err))
+		printFail(host, hostConnectErr(err))
 		mu.Lock()
 		var de *dnsLookupErr
 		if errors.As(err, &de) {
@@ -1000,7 +1001,7 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 			handleCanceled(host)
 			return
 		}
-		printPdshStyle(host, "", fmt.Errorf("세션 생성 실패: %v", err))
+		printFail(host, fmt.Errorf("세션 생성 실패: %v", err))
 		mu.Lock()
 		*failedHosts = append(*failedHosts, host)
 		mu.Unlock()
@@ -1296,9 +1297,11 @@ var optionDocs = []optionDoc{
 	{"c", "<N>", "동시 접속 수 (기본 1000)", []string{
 		fmt.Sprintf("명령어에 /user/ 경로가 들어 있으면 autofs 보호를 위해 자동으로 %d으로 제한됩니다.", autofsSafeConcurrency),
 		"1 이상이어야 합니다. 0 이하면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
+		"-J 점프 경유 세션도 이 수(자동 제한·-cf 반영)를 넘지 않습니다(점프 동시 수 = -Jc 와 이 수 중 작은 값).",
 	}},
 	{"cf", "<N>", "동시 접속 수 강제 지정 (/user/ 자동 제한 무시)", []string{
 		"/user/ 경로 감지로 인한 자동 제한을 무시하고 이 값으로 병렬 실행합니다.",
+		"1 이상의 숫자여야 합니다(0·음수·숫자 아님은 실행 전에 오류, 종료코드 1). 주지 않으면 지금처럼 -c 와 자동 제한을 씁니다.",
 	}},
 	{"t", "<초>", "접속 제한시간 (기본 15초, 명령 실행 시간엔 미적용)", []string{
 		"TCP 연결 + SSH 핸드셰이크 + 인증(로그인)까지만 적용됩니다. 로그인한 뒤 명령 실행 시간에는 제한이 없어서",
@@ -1372,12 +1375,16 @@ var optionDocs = []optionDoc{
 		"인증 실패(unable to authenticate)나 로그인 뒤 실패는 점프로 다시 시도하지 않습니다. 대상 이름 해석은 점프 서버가 합니다.",
 		"계정을 빼면 -u 값(기본 root), 포트를 빼면 22 입니다. IPv6 는 [주소]:포트 로 씁니다. 점프 서버 인증은 -p / -i / 기본 키를 똑같이 씁니다.",
 		"점프 서버 접속은 처음 필요할 때 한 번만 하고 모든 호스트가 같이 씁니다(실패하면 [점프] 안내 한 줄, 그 호스트들은 접속불가).",
+		"점프 서버 접속이 시간초과·끊김 같은 일시적 이유로 실패했으면 재검증 때 한 번 더 접속해 봅니다(점프 서버 인증 실패는 다시 하지 않음).",
+		"직접 접속이 키 교환까지 된 호스트(직접 닿는 서버)는 그 뒤 인증 실패·시간초과가 나도 점프로 다시 시도하지 않습니다.",
+		"-i <호스트> 대화형에서는 점프 서버 비밀번호를 사람이 치므로 점프 서버 로그인에도 제한시간을 두지 않습니다.",
 		"점프 서버가 포워딩을 막았으면(AllowTcpForwarding no) 그 안내를 한 줄 찍고 그 호스트들은 접속불가입니다. 직접 되는 호스트는 그대로 실행됩니다.",
-		"-sv, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다. 작업 요약에 점프 동시 접속 수·점프 경유 성공 호스트가 나옵니다.",
+		"-sv, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다. 점프 경유를 한 호스트라도 시도했으면 작업 요약에 점프 동시 접속 수·점프 경유 성공 호스트가 나옵니다.",
 	}},
 	{"Jc", "<N>", fmt.Sprintf("점프 서버 경유 동시 접속 수 (기본 %d, -J 와 함께)", defaultJumpConcurrency), []string{
 		"점프 서버를 거치는 세션이 동시에 이 수를 넘지 않습니다(경유를 시작해서 그 호스트 작업이 끝날 때까지 셉니다).",
-		"직접 접속의 -c 와는 따로 셉니다. 1 이상이어야 합니다.",
+		"실제 점프 동시 수는 이 값과 실제 -c(/user/ 자동 제한 450·-cf 반영) 중 작은 값입니다. 예: -c 1 이면 점프 경유도 한 대씩.",
+		"점프 서버 sshd 는 -t 가 지나 gossh 가 포기한 연결 시도도 한동안 붙잡고 있어서, 응답 없는 대역이 많으면 -Jc 를 낮추세요. 1 이상이어야 합니다.",
 	}},
 }
 
@@ -1614,19 +1621,78 @@ func printOSInstalling(host string) {
 	emit(os.Stderr, colorize(colorYellow, fmt.Sprintf("%s: OS 설치중 (~/.profile anaconda 감지)", host))+"\n")
 }
 
-// checkOptionValues는 -c(동시 접속 수)·-t(접속 제한시간 초)·-P(포트) 값이 쓸 수 있는 값인지 본다.
-// 틀리면 한글 오류를 돌려준다(-Jc 와 같은 문구 형식). 호스트 파일의 host:포트 표기는 여기서 보지 않는다.
-func checkOptionValues(conc, timeoutSec int, port string) error {
+// checkOptionValues는 -c(동시 접속 수)·-cf(강제 동시 수, 줬을 때만)·-t(접속 제한시간 초)·-P(포트) 값을 검사하고
+// -cf 값(안 줬으면 0)을 돌려준다. 틀리면 한글 오류(-Jc 와 같은 문구 형식). 호스트 파일의 host:포트 표기는 여기서 보지 않는다.
+func checkOptionValues(conc int, cfSet bool, cf string, timeoutSec int, port string) (int, error) {
 	if conc < 1 {
-		return fmt.Errorf("-c 값이 올바르지 않습니다: %d (1 이상)", conc)
+		return 0, fmt.Errorf("-c 값이 올바르지 않습니다: %d (1 이상)", conc)
+	}
+	fc := 0
+	if cfSet {
+		n, err := strconv.Atoi(strings.TrimSpace(cf))
+		if err != nil || n < 1 {
+			return 0, fmt.Errorf("-cf 값이 올바르지 않습니다: %q (1 이상)", cf)
+		}
+		fc = n
 	}
 	if timeoutSec < 1 {
-		return fmt.Errorf("-t 값이 올바르지 않습니다: %d (1 이상, 초 단위)", timeoutSec)
+		return 0, fmt.Errorf("-t 값이 올바르지 않습니다: %d (1 이상, 초 단위)", timeoutSec)
 	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strings.Trim(port, "0123456789") != "" {
-		return fmt.Errorf("-P 값이 올바르지 않습니다: %q (1~65535)", port)
+		return 0, fmt.Errorf("-P 값이 올바르지 않습니다: %q (1~65535)", port)
 	}
-	return nil
+	return fc, nil
+}
+
+// ★ -script 1차 실행의 실패 줄 보류(재검증 결과만 한 번 찍기 위해). -script 가 아니면 쓰지 않는다.
+var heldFails struct {
+	sync.Mutex
+	on bool
+	m  map[string]error
+}
+
+// holdFails는 실패 줄 보류를 켜고 끈다(끈 뒤에도 모은 줄은 flushHeldFails 전까지 남음).
+func holdFails(on bool) {
+	heldFails.Lock()
+	heldFails.on = on
+	if on && heldFails.m == nil {
+		heldFails.m = map[string]error{}
+	}
+	heldFails.Unlock()
+}
+
+// printFail은 본 명령의 접속·세션 실패 줄을 찍는다(-script 1차 실행이면 모아 두기만 함).
+func printFail(host string, err error) {
+	heldFails.Lock()
+	if heldFails.on {
+		heldFails.m[host] = err
+		heldFails.Unlock()
+		return
+	}
+	heldFails.Unlock()
+	printPdshStyle(host, "", err)
+}
+
+// forgetHeldFail은 호스트를 다시 실행할 때 모아 둔 1차 실패 줄을 버린다(재검증 결과가 최종).
+func forgetHeldFail(host string) {
+	heldFails.Lock()
+	if !heldFails.on {
+		delete(heldFails.m, host)
+	}
+	heldFails.Unlock()
+}
+
+// flushHeldFails는 아직 남은(다시 실행되지 못한) 1차 실패 줄을 호스트 파일 순서로 찍는다.
+func flushHeldFails(hosts []string) {
+	heldFails.Lock()
+	m := heldFails.m
+	heldFails.m = nil
+	heldFails.Unlock()
+	for _, h := range hosts {
+		if err, ok := m[h]; ok {
+			printPdshStyle(h, "", err)
+		}
+	}
 }
 
 // connectFailErr는 SSH 접속 실패 메시지 형식이다(-h 예시의 접속불가 호스트도 같은 형식).
@@ -1641,7 +1707,7 @@ func main() {
 	keyPath := flag.String("i", "", "SSH 키 파일 경로")
 	port := flag.String("P", "22", "SSH 포트")
 	concurrency := flag.Int("c", 1000, "동시 접속 수")
-	forceConcurrency := flag.Int("cf", 0, "동시 접속 수 강제 지정 (autofs /user/ 경로 감지로 인한 자동 제한을 무시)")
+	forceConcStr := flag.String("cf", "", "동시 접속 수 강제 지정 (autofs /user/ 경로 감지로 인한 자동 제한을 무시)")
 	timeoutSec := flag.Int("t", 15, "접속 타임아웃 초 (기본 15초)")
 	dangerConfirm := flag.Bool("dnlgjawkrdjqghkrdls", false, "위험 작업 강제 실행 확인 옵션")
 	// ★ 실행 파일 이름이 pdsh면 -script 기본값을 true로 (필요하면 -script=false로 명시적 해제 가능)
@@ -1683,11 +1749,20 @@ func main() {
 			jumpSet = true
 		}
 	})
-	// ★ -c/-t/-P 값 검사: -c 0 은 멈추고 -c -1 은 패닉, -t 0 은 곧바로 시간 초과, -P 는 접속불가 호스트로 보이던 문제.
-	if err := checkOptionValues(*concurrency, *timeoutSec, *port); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	// ★ -c/-cf/-t/-P 값 검사: -c 0 은 멈추고 -c -1 은 패닉, -cf 0/-1 은 조용히 무시, -t 0 은 곧바로 시간 초과,
+	// -P 99999 는 접속불가 호스트로 보이던 문제. 실행 전에 오류를 내고 종료코드 1 로 끝낸다(-Jc 와 같은 문구 형식).
+	cfSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "cf" {
+			cfSet = true
+		}
+	})
+	fc, verr := checkOptionValues(*concurrency, cfSet, *forceConcStr, *timeoutSec, *port)
+	if verr != nil {
+		fmt.Fprintln(os.Stderr, verr)
 		os.Exit(1)
 	}
+	forceConcurrency := &fc
 	if *jumpConc < 1 {
 		fmt.Fprintf(os.Stderr, "-Jc 값이 올바르지 않습니다: %d (1 이상)\n", *jumpConc)
 		os.Exit(1)
@@ -1792,6 +1867,8 @@ func main() {
 			printAutofsLimitNotice(*concurrency)
 		}
 	}
+	// ★ 점프 경유 동시 수 = min(-Jc, 실제 -c): 점프 경유 세션도 -c(·/user/ 450 자동 제한·-cf)를 넘지 않는다.
+	activeJump.capTo(effectiveConcurrency)
 
 	// ★ 위험어 판정은 danger.go 의 isDangerousCommand (기존 7개는 부분일치, 새 위험어는 독립 명령일 때만).
 	isDangerous := isDangerousCommand(command)
@@ -1980,12 +2057,18 @@ func main() {
 
 	startInterruptHandler()
 
+	// ★ -script: 1차 실행의 접속 실패 줄은 바로 찍지 않고 모아 둔다. 재검증이 같은 호스트를 다시 실행해 최종 결과를
+	// 한 번만 찍는다(예전엔 같은 ERROR 줄이 두 번). 재검증에서 실행되지 못한 호스트(Ctrl+C 중단)는 끝에 1차 줄을 찍는다.
+	if *scriptMode {
+		holdFails(true)
+	}
 	for _, host := range hosts {
 		wg.Add(1)
 		go runSSHCommand(host, command, *user, authMethods, *port, timeout, *pmMode, bunchMode, bunchOutputs, &wg, sem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed, false)
 	}
 
 	wg.Wait()
+	holdFails(false)
 
 	if progressEnabled {
 		close(progressStop)
@@ -2020,6 +2103,7 @@ func main() {
 			if retryTimeout > retryConnectTimeout {
 				retryTimeout = retryConnectTimeout
 			}
+			activeJump.beginRecheck() // -J: 점프 서버가 일시적 이유로 실패해 있었으면 재검증에서 한 번 더 접속
 			var retryWG sync.WaitGroup
 			for _, h := range retryHosts {
 				retryWG.Add(1)
@@ -2031,6 +2115,8 @@ func main() {
 			}
 		}
 	}
+
+	flushHeldFails(hosts) // -script: 재검증으로 다시 실행되지 못한 호스트의 1차 실패 줄
 
 	if *rpmMode {
 		unreachable := append(append([]string{}, failedHosts...), refusedHosts...)
@@ -2059,8 +2145,8 @@ func main() {
 			osInstallFile: osInstallFilename, noSvrAutoFile: noSvrAutoFilename,
 			offFile: offFilename, refusedFile: refusedFilename, cancelFile: cancelFilename,
 		}
-		if activeJump != nil {
-			s.jumpOn, s.jumpConcurrency, s.jumpOKHosts = true, activeJump.limit, activeJump.okHostsInOrder(hosts)
+		if activeJump.used() { // 점프 경유를 한 호스트라도 시도했을 때만 점프 줄
+			s.jumpOn, s.jumpConcurrency, s.jumpOKHosts = true, activeJump.effLimit(), activeJump.okHostsInOrder(hosts)
 		}
 		printSummary(s)
 	}
