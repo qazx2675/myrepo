@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseLine, findWork, pickLearned, formatSummary } = require('../extension/worklog.js');
+const { parseLine, findWork, pickLearned, formatSummary, pickNo, hasNo } = require('../extension/worklog.js');
 
 test('parseLine: 날짜와 검색 셀 분리', () => {
   const t = new Date(2026, 11, 22);
@@ -152,4 +152,50 @@ test('formatSummary: 계약 v1 형식과 줄바꿈/구분선 방어', () => {
   assert.equal(safe.includes('제목: 첫째 줄 / 둘째 줄'), true);
   assert.equal(safe.includes('작업내용: ---'), true);
   assert.equal(safe.split('\n').includes('---'), false);
+});
+
+test('pickNo: 우선순위·날짜 제외·parseLine 연동', () => {
+  const t = new Date(2026, 11, 22);
+  const lineCases = [
+    ['2026-12-18 REQ-1002', 'REQ-1002'],
+    ['REQ-1002', 'REQ-1002'],
+    ['12/18\tREQ-1002\t제목', 'REQ-1002'],
+    ['2026-12-18', ''],
+    ['12월 18일 INC20260001', 'INC20260001']
+  ];
+  for (const [line, expected] of lineCases) {
+    const parsed = parseLine(line, t);
+    assert.equal(pickNo(parsed ? parsed.cells : []), expected, line);
+  }
+
+  const cellCases = [
+    [['2026-12-18'], ''],
+    [['20261218'], ''],
+    [['2026/12/18'], ''],
+    [['2026.12.18'], ''],
+    [['123456', 'INC20260001', 'REQ-9'], 'REQ-9'],
+    [['123456', 'INC20260001'], 'INC20260001'],
+    [['2026-12-18', '20261218', '12345'], '12345'],
+    [['제목 [REQ-1002] 건'], 'REQ-1002'],
+    [['SR_1234-A'], 'SR_1234-A'],
+    [['abc'], ''],
+    [[], '']
+  ];
+  for (const [cells, expected] of cellCases) {
+    assert.equal(pickNo(cells), expected, JSON.stringify(cells));
+  }
+});
+
+test('hasNo: 토큰 경계·대소문자 무시·정규식 이스케이프', () => {
+  assert.equal(hasNo('[REQ-100] 서버 점검', 'REQ-100'), true);
+  assert.equal(hasNo('req-100', 'REQ-100'), true);
+  assert.equal(hasNo('REQ-1001', 'REQ-100'), false);
+  assert.equal(hasNo('XREQ-100', 'REQ-100'), false);
+  assert.equal(hasNo('REQ-100_1', 'REQ-100'), false);
+  assert.equal(hasNo('REQ-100-1', 'REQ-100'), false);
+  assert.equal(hasNo('XREQ-100, REQ-100', 'REQ-100'), true);
+  assert.equal(hasNo('REQ+100 완료', 'REQ+100'), true);
+  assert.equal(hasNo('REQa100 완료', 'REQ.100'), false);
+  assert.equal(hasNo('REQ-100', ''), false);
+  assert.equal(hasNo('', 'REQ-100'), false);
 });

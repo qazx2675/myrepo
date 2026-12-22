@@ -44,6 +44,12 @@
 <div class="gnb">모의 사내 인시던트 관리</div>
 <div class="wrap">
   <div class="search">검색어: <b id="q"></b> / 상세 방식: <b id="mode"></b></div>
+  <div class="search-form" id="searchForm" style="display:none;margin-bottom:10px;padding:8px;background:#eef2ff;border:1px solid #c7d2fe;font-size:13px">
+    기간 <input type="date" id="sFrom" value="2026-12-01"> ~ <input type="date" id="sTo" value="2026-12-31">
+    상태 <select id="sStatus"><option value="">전체</option><option value="접수">접수</option><option value="처리중">처리중</option><option value="완료">완료</option><option value="보류">보류</option></select>
+    번호 <input type="text" id="sNo" placeholder="인시던트 번호">
+    <button type="button" id="sBtn">조회</button>
+  </div>
   <table class="tbl_list">
     <thead><tr><th>번호</th><th>제목</th><th>상태</th><th>등록자</th><th>등록일</th></tr></thead>
     <tbody id="listBody"></tbody>
@@ -78,35 +84,85 @@
   // (다음 쪽을 여는 숨은 프레임에서도 보이도록 localStorage 사용)
   document.getElementById('mode').textContent = mode;
 
+  // search=1: 상단 검색 폼(기간·상태·번호·조회 버튼) 표시, 페이지 이동 없이 목록만 다시 그림
+  const SEARCH = !!P.get('search');
+  const SDELAY = P.get('sdelay') !== null ? (Number(P.get('sdelay')) || 0) : 300;
   function inc(id) {
+    if (SEARCH && id === 901) return { id, no: 'REQ-100', title: '[REQ-100] 접두 번호 테스트 인시던트', st: '접수', who: '사용자1', dept: '인프라팀', date: '2026-12-10' };
+    if (SEARCH && id === 902) return { id, no: 'REQ-1902', title: '[REQ-1902] 기간 밖 오래된 인시던트', st: '완료', who: '사용자2', dept: '개발팀', date: '2026-10-15' };
     const st = ['접수', '처리중', '완료', '보류'][id % 4];
     const dept = ['인프라팀', '플랫폼팀', '보안팀', '개발팀'][id % 4];
-    return { id, title: '[REQ-' + (1000 + id) + '] 서버' + (id % 5 + 1) + ' 디스크 사용량 경고 #' + id, st, who: '사용자' + (id % 3 + 1), dept, date: '2026-12-' + String((id % 28) + 1).padStart(2, '0') };
+    return { id, no: 'REQ-' + (1000 + id), title: '[REQ-' + (1000 + id) + '] 서버' + (id % 5 + 1) + ' 디스크 사용량 경고 #' + id, st, who: '사용자' + (id % 3 + 1), dept, date: '2026-12-' + String((id % 28) + 1).padStart(2, '0') };
   }
   const body = document.getElementById('listBody');
   const start = (page - 1) * PER;
   const ids = [];
   for (let i = start; i < Math.min(start + PER, TOTAL); i++) ids.push(i + 1);
-  if (!ids.length) body.innerHTML = '<tr><td colspan="5" style="text-align:center">검색 결과가 없습니다.</td></tr>';
-  if (mode === 'grid') renderGrid(ids);
-  else ids.forEach((id, k) => {
-    const d = inc(id);
-    const tr = document.createElement('tr');
-    if (NOID) {
-      tr.className = 'clk';
-      rowIds.set(tr, id);
-      tr.addEventListener('click', () => openDetail(rowIds.get(tr)));
-      tr.innerHTML = '<td>-</td><td>' + d.title.replace(/ #\d+$/, '') + '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
-      body.appendChild(tr);
+  function renderDivRows(listIds, emptyMsg) {
+    body.innerHTML = '';
+    if (!listIds.length) {
+      body.innerHTML = '<tr><td colspan="5" style="text-align:center">' + (emptyMsg || '검색 결과가 없습니다.') + '</td></tr>';
       return;
     }
-    // 홀수 행: tr onclick / 짝수 행: a href="javascript:"
-    if (k % 2 === 0) { tr.className = 'clk'; tr.setAttribute('onclick', 'openDetail(' + id + ')'); }
-    tr.dataset.id = id;
-    tr.innerHTML = '<td>' + id + '</td><td>' + (k % 2 === 0 ? d.title : '<a href="javascript:void(0);" onclick="openDetail(' + id + ');return false;">' + d.title + '</a>') +
-      '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
-    body.appendChild(tr);
-  });
+    listIds.forEach((id, k) => {
+      const d = inc(id);
+      const tr = document.createElement('tr');
+      if (NOID) {
+        tr.className = 'clk';
+        rowIds.set(tr, id);
+        tr.addEventListener('click', () => openDetail(rowIds.get(tr)));
+        tr.innerHTML = '<td>-</td><td>' + d.title.replace(/ #\d+$/, '') + '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
+        body.appendChild(tr);
+        return;
+      }
+      // 홀수 행: tr onclick / 짝수 행: a href="javascript:"
+      if (k % 2 === 0) { tr.className = 'clk'; tr.setAttribute('onclick', 'openDetail(' + id + ')'); }
+      tr.dataset.id = id;
+      tr.innerHTML = '<td>' + id + '</td><td>' + (k % 2 === 0 ? d.title : '<a href="javascript:void(0);" onclick="openDetail(' + id + ');return false;">' + d.title + '</a>') +
+        '</td><td>' + d.st + '</td><td>' + d.who + '</td><td>' + d.date + '</td>';
+      body.appendChild(tr);
+    });
+  }
+  if (mode === 'grid') {
+    if (!ids.length) body.innerHTML = '<tr><td colspan="5" style="text-align:center">검색 결과가 없습니다.</td></tr>';
+    renderGrid(ids);
+  } else renderDivRows(ids);
+  if (SEARCH) {
+    window.__mock = { searches: [] };
+    document.getElementById('searchForm').style.display = 'block';
+    const sFrom = document.getElementById('sFrom');
+    const sTo = document.getElementById('sTo');
+    const sStatus = document.getElementById('sStatus');
+    const sNo = document.getElementById('sNo');
+    const sBtn = document.getElementById('sBtn');
+    const pool = [];
+    for (let i = 1; i <= TOTAL; i++) pool.push(i);
+    pool.push(901, 902);
+    let sTimer = null;
+    const runMockSearch = () => {
+      const no = sNo.value.trim();
+      const from = sFrom.value;
+      const to = sTo.value;
+      const status = sStatus.value;
+      window.__mock.searches.push({ no, from, to, status });
+      clearTimeout(sTimer);
+      sTimer = setTimeout(() => {
+        if (!no) { renderDivRows(ids); return; }
+        const low = no.toLowerCase();
+        const hit = pool.filter((id) => {
+          const d = inc(id);
+          if (!d.no.toLowerCase().includes(low)) return false;
+          if (from && d.date < from) return false;
+          if (to && d.date > to) return false;
+          if (status && d.st !== status) return false;
+          return true;
+        });
+        renderDivRows(hit, '조회된 데이터가 없습니다');
+      }, SDELAY);
+    };
+    sBtn.addEventListener('click', runMockSearch);
+    sNo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runMockSearch(); } });
+  }
   // mode=grid: 링크·onclick 없는 div 그리드. 행 class 가 짝/홀·상태마다 다르고, 화면에 보이는 행만 그림(가상 스크롤).
   // 클릭은 바깥 컨테이너 한 곳에서 받는다(React/그리드 라이브러리 방식 흉내).
   function renderGrid(ids) {
@@ -174,7 +230,7 @@
         : id === 3
           ? '현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 분석 중\n상태 안내: 담당자 확인 예정입니다'
           : '현상: 서버' + (id % 5 + 1) + ' /data 사용량 ' + (80 + id % 20) + '% 초과\n원인: 로그 누적\n조치: 로그 정리 및 로테이션 설정 (인시던트 ' + id + ')';
-    return '<table class="info-tbl"><tr><th>번호</th><td>REQ-' + (1000 + id) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr><tr><th>부서</th><td>' + d.dept + '</td></tr></table>' +
+    return '<table class="info-tbl"><tr><th>번호</th><td>' + (d.no || 'REQ-' + (1000 + id)) + '</td></tr><tr><th>제목</th><td>' + d.title + '</td></tr><tr><th>상태</th><td>' + d.st + '</td></tr><tr><th>등록자</th><td>' + d.who + '</td></tr><tr><th>부서</th><td>' + d.dept + '</td></tr></table>' +
       '<div class="desc">' + descText + '</div>' +
       // late=N: 코멘트를 본문보다 N ms 늦게 붙임(내용이 나눠서 도착하는 사이트)
       (LATE ? (setTimeout(() => document.querySelectorAll('.cmt-area[data-late="' + id + '"]').forEach((e) => { e.innerHTML = c; e.removeAttribute('data-late'); }), LATE), '<div class="cmt-area" data-late="' + id + '"></div>') : '<div class="cmt-area">' + c + '</div>') +
