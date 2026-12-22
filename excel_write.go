@@ -17,7 +17,7 @@ import (
 // 과거 업무량이 있으면 제목과 서식을 그대로 가져온다.
 func WriteResult(histPath, outDir string, rows []OutRow, now time.Time) (string, error) {
 	if len(rows) == 0 {
-		return "", errors.New("엑셀로 만들 행이 없습니다. 요약을 먼저 붙여넣으세요")
+		return "", errors.New("엑셀로 만들 행이 없습니다. 날짜와 인시던트번호 목록을 먼저 넣으세요")
 	}
 	dir, err := filepath.Abs(outDir)
 	if err != nil {
@@ -285,8 +285,12 @@ func writeRows(wb, ws *ole.IDispatch, h *header, dataRow int, rows []OutRow) err
 
 	base1904 := getBool(wb, "Date1904")
 	for i, row := range rows {
+		infra := row.Infra
+		if strings.TrimSpace(infra) == "" {
+			infra = "OO"
+		}
 		values := map[string]any{ // 처리시간은 비워 둔다
-			colDate: "", colInfra: "OO", colGubun: row.Gubun, colDetail: row.Detail,
+			colDate: "", colInfra: infra, colGubun: row.Gubun, colDetail: row.Detail,
 			colWork: row.Work, colUser: row.User, colDept: row.Dept, colNo: row.No,
 		}
 		if serial, ok := dateSerial(row.Date, base1904); ok {

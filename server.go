@@ -5,15 +5,20 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed web
@@ -21,10 +26,15 @@ var webFiles embed.FS
 
 const (
 	maxBody          = 2 << 20
+	maxBigBody       = 20 << 20         // CSV, 초안, 엑셀 만들기
 	heartbeatTimeout = 10 * time.Minute // 브라우저가 죽은 경우. 창이 뒤에 있으면 신호가 1분에 한 번으로 줄어든다
 	closeGrace       = 10 * time.Second // 창 닫힘과 새로고침을 구분하는 시간
 	csp              = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-	pasteHint        = ". 확장의 [업무량용 복사]로 복사한 내용을 붙여넣으세요"
+	maxRows          = 2000 // 목록 한 번에 만들 수 있는 행 수
+	maxCellRunes     = 5000 // 엑셀 한 칸의 한도(32,767자)보다 넉넉히 작게 잡는다
+	maxLearnRunes    = 300
+	resumeName       = "이어서 수정" // 초안에서 되살린 인시던트의 첨부 이름
+	internalError    = "처리 중 문제가 생겼습니다. 다시 시도하고, 계속되면 프로그램을 다시 실행하세요"
 )
 
 // 레지스트리의 잘못된 형식 때문에 스크립트가 막히지 않도록 직접 정한다.
@@ -48,7 +58,11 @@ type Server struct {
 	xl                  ExcelAPI
 	token, host, outDir string
 	api                 http.Handler
+	draft               *Draft
+	pool                Pool       // 첨부한 CSV 를 합친 인시던트
+	csvMu               sync.Mutex // 첨부는 한 번에 하나씩 합친다
 
+	suggest  func(m *Matcher, detail string) (Suggestion, string)
 	pickFile func(kind, dir string) (string, error) // 취소하면 ""
 	openPath func(path string, inFolder bool) error // inFolder 면 폴더에서 파일을 선택해 보여준다
 	busy     atomic.Bool                            // 파일 선택, 읽기, 만들기는 한 번에 하나만
@@ -60,15 +74,21 @@ type Server struct {
 
 // NewServer 는 서버를 만든다. host 는 "127.0.0.1:포트"다.
 func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
-	s := &Server{st: st, xl: xl, token: token, host: host, outDir: outDir, pickFile: pickExcelFile, openPath: shellOpen}
+	s := &Server{st: st, xl: xl, token: token, host: host, outDir: outDir, suggest: (*Matcher).Suggest, pickFile: pickExcelFile, openPath: shellOpen}
+	s.draft = &Draft{path: filepath.Join(filepath.Dir(st.path), "worklog-draft.json")}
 	s.beat.Store(time.Now().Unix())
 
 	api := http.NewServeMux() // 다른 메서드는 405 가 된다
 	api.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, s.state()) })
 	api.HandleFunc("POST /api/pick", s.handlePick)
 	api.HandleFunc("POST /api/reload", s.handleReload)
-	api.HandleFunc("POST /api/parse", s.handleParse)
+	api.HandleFunc("POST /api/csv", s.handleCSV)
+	api.HandleFunc("POST /api/csv/clear", s.handleCSVClear)
+	api.HandleFunc("POST /api/rows", s.handleRows)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
+	api.HandleFunc("GET /api/draft", s.handleDraftLoad)
+	api.HandleFunc("POST /api/draft", s.handleDraftSave)
+	api.HandleFunc("POST /api/draft/clear", s.handleDraftClear)
 	api.HandleFunc("POST /api/generate", s.handleGenerate)
 	api.HandleFunc("POST /api/open", s.handleOpen)
 	api.HandleFunc("POST /api/heartbeat", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, struct{}{}) })
@@ -81,6 +101,12 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if recover() != nil { // 패닉 값에는 인시던트 내용이 있을 수 있어 어디에도 쓰지 않는다
+			os.Stderr.Write(debug.Stack())
+			fail(w, http.StatusInternalServerError, internalError)
+		}
+	}()
 	h := w.Header()
 	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -109,7 +135,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.touch()
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	limit := int64(maxBody)
+	if slices.Contains([]string{"/api/csv", "/api/draft", "/api/generate"}, r.URL.Path) {
+		limit = maxBigBody
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	s.api.ServeHTTP(w, r)
 }
 
@@ -147,7 +177,7 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	case err == nil:
 		return true
 	case errors.As(err, &tooBig):
-		fail(w, http.StatusRequestEntityTooLarge, "내용이 너무 큽니다(최대 2MB). 나누어 붙여넣으세요")
+		fail(w, http.StatusRequestEntityTooLarge, "내용이 너무 큽니다. 목록을 나누어 진행하세요")
 	default:
 		fail(w, http.StatusBadRequest, "요청 형식이 잘못되었습니다")
 	}
@@ -163,6 +193,29 @@ func (s *Server) begin(w http.ResponseWriter) bool {
 	return true
 }
 
+// eachParallel 은 fn(0)~fn(n-1) 을 CPU 수만큼 나누어 부른다. 과거 자료가 많으면 제안이 느리기 때문이다.
+// 하나라도 패닉이 나면 false 를 주고, 프로그램은 계속된다.
+func eachParallel(n int, fn func(i int)) bool {
+	var failed atomic.Bool
+	workers := make(chan struct{}, runtime.NumCPU())
+	var wg sync.WaitGroup
+	for i := range n {
+		workers <- struct{}{}
+		wg.Go(func() {
+			defer func() {
+				if recover() != nil {
+					os.Stderr.Write(debug.Stack())
+					failed.Store(true)
+				}
+				<-workers
+			}()
+			fn(i)
+		})
+	}
+	wg.Wait()
+	return !failed.Load()
+}
+
 // ---------- 1 파일 ----------
 
 type fileState struct {
@@ -173,6 +226,8 @@ type fileState struct {
 }
 
 type stateReply struct {
+	Version string `json:"version"`
+	csvReply
 	Refs      []RefRow  `json:"refs"`
 	Ref       fileState `json:"ref"`
 	Hist      fileState `json:"hist"`
@@ -182,6 +237,7 @@ type stateReply struct {
 func (s *Server) state() stateReply {
 	d := s.st.Snapshot()
 	return stateReply{
+		Version: version, csvReply: s.csvState(),
 		Refs: append([]RefRow{}, d.Refs...),
 		Ref:  fileState{Path: d.RefPath, Count: len(d.Refs), Time: d.RefTime, Missing: isMissing(d.RefPath)},
 		Hist: fileState{Path: d.HistPath, Count: len(d.Hist), Time: d.HistTime, Missing: isMissing(d.HistPath)},
@@ -315,37 +371,97 @@ func (s *Server) load(w http.ResponseWriter, kind, path string) {
 // 저장 오류의 원문에는 폴더 경로가 있어 보여주지 않는다.
 const saveFailed = "읽은 내용을 저장하지 못했습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요"
 
-// ---------- 2 붙여넣기 ----------
+// ---------- 2 CSV 첨부와 행 만들기 ----------
 
-// slotReply 는 양식 문장의 조각과 자리별 값이다.
+type csvReply struct {
+	Files []PoolFile `json:"files"`
+	Total int        `json:"total"` // 합친 인시던트 수
+}
+
+func (s *Server) csvState() csvReply { return csvReply{s.pool.Files(), s.pool.Len()} }
+
+// uploadName 은 화면에 보일 파일 이름이다. 폴더와 제어 문자를 뺀다.
+func uploadName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(name, ""))
+	name = strings.TrimSpace(name[strings.LastIndexAny(name, `/\`)+1:])
+	if name == "" {
+		return "이름 없는 파일"
+	}
+	if rs := []rune(name); len(rs) > 200 {
+		name = string(rs[:200])
+	}
+	return name
+}
+
+// handleCSV 는 CSV 한 개의 바이트를 받아 합친다. 읽지 못하면 앞의 첨부는 그대로다. 엑셀 작업 중에도 받는다.
+func (s *Server) handleCSV(w http.ResponseWriter, r *http.Request) {
+	b, err := io.ReadAll(r.Body)
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		fail(w, http.StatusRequestEntityTooLarge, "파일이 너무 큽니다(최대 20MB). 기간을 나누어 내려받은 뒤 첨부하세요")
+		return
+	case err != nil:
+		fail(w, http.StatusBadRequest, "파일을 끝까지 받지 못했습니다. 다시 첨부하세요")
+		return
+	}
+	s.csvMu.Lock()
+	defer s.csvMu.Unlock()
+	items, skipped, err := ReadIncidentCSV(b)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	added, merged := s.pool.Add(uploadName(r.URL.Query().Get("name")), items)
+	reply(w, http.StatusOK, struct {
+		csvReply
+		Added   int `json:"added"`
+		Merged  int `json:"merged"`
+		Skipped int `json:"skipped"`
+	}{s.csvState(), added, merged, skipped})
+}
+
+func (s *Server) handleCSVClear(w http.ResponseWriter, _ *http.Request) {
+	s.csvMu.Lock()
+	defer s.csvMu.Unlock()
+	s.pool.Clear()
+	reply(w, http.StatusOK, s.csvState())
+}
+
+// slotReply 는 양식 문장의 조각, 자리별 값, 값을 채운 문장이다.
 type slotReply struct {
 	Parts  []string `json:"parts"`
 	Slots  []Slot   `json:"slots"`
 	Values []string `json:"values"`
+	Text   string   `json:"text"`
 }
 
-type parsedItem struct {
-	Incident
+// gridRow 는 목록 한 줄로 만든 화면의 한 행이다.
+type gridRow struct {
+	Date       string     `json:"date"`
+	No         string     `json:"no"` // 목록에 적은 그대로
+	User       string     `json:"user"`
+	Dept       string     `json:"dept"`
+	Detail     string     `json:"detail"`     // K열 상세 내용
+	Found      bool       `json:"found"`      // 첨부한 CSV 에 있음
+	Ref        *RefRow    `json:"ref"`        // 제안한 행. 없으면 null
+	Suggestion Suggestion `json:"suggestion"` // row -1 은 제안 없음
 	slotReply
-	Suggestion Suggestion `json:"suggestion"`
-	Ref        *RefRow    `json:"ref"` // 제안한 행. 없으면 null
-	Duplicate  bool       `json:"duplicate"`
-	DupPast    bool       `json:"dupPast"`  // 과거 업무량이나 이미 만든 파일에 있음
-	DupPaste   bool       `json:"dupPaste"` // 붙여넣은 내용에 두 번 이상 있음
+	DupPast bool `json:"dupPast"` // 과거 업무량이나 이미 만든 파일에 있음
+	DupList bool `json:"dupList"` // 목록에 두 번 이상 있음
 }
 
-// realWork 는 작업내용을 한 줄로 만든다. "확인 필요"는 작업내용이 아니다.
-func realWork(work string) string {
-	work = strings.Join(strings.Fields(work), " ")
-	if work == needCheck {
-		return ""
-	}
-	return work
-}
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-func fillSlots(work, template string) slotReply {
+func fillSlots(detail, template string) slotReply {
 	parts, slots := SplitTemplate(template)
-	return slotReply{Parts: parts, Slots: append([]Slot{}, slots...), Values: ExtractValues(realWork(work), slots)}
+	values := ExtractDetail(detail, slots)
+	return slotReply{Parts: parts, Slots: append([]Slot{}, slots...), Values: values, Text: Render(parts, slots, values)}
 }
 
 func incKey(no string) string { return strings.ToUpper(strings.TrimSpace(no)) }
@@ -365,77 +481,215 @@ func usedNumbers(d Data) map[string]bool {
 	return used
 }
 
-func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) {
+// buildRow 는 번호 하나의 내용과 제안을 만든다. 날짜와 중복 표시는 부르는 쪽이 채운다.
+func (s *Server) buildRow(m *Matcher, refs []RefRow, no string) gridRow {
+	row := gridRow{Suggestion: Suggestion{Row: -1}, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
+	it, ok := s.pool.Get(no)
+	if !ok {
+		return row
+	}
+	row.Found, row.User, row.Dept, row.Detail = true, it.User, it.Dept, it.Detail
+	row.Suggestion, _ = s.suggest(m, it.Detail)
+	if n := row.Suggestion.Row; n >= 0 {
+		row.Ref = &refs[n]
+		row.slotReply = fillSlots(it.Detail, refs[n].Template)
+	}
+	return row
+}
+
+// handleRows 는 "날짜 번호" 목록을 행으로 만든다. 순서와 중복은 목록 그대로다.
+func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Text string }
 	if !readBody(w, r, &req) {
 		return
 	}
-	incs, warnings, err := ParseSummary(req.Text)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error()+pasteHint)
+	targets, warnings := ParseTargets(req.Text, time.Now())
+	if len(targets) > maxRows {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("목록이 너무 깁니다(최대 %d줄). 나누어 만드세요", maxRows))
 		return
 	}
-	if len(incs) == 0 {
-		fail(w, http.StatusBadRequest, "인시던트 번호가 있는 항목이 없습니다"+pasteHint)
-		return
+	count := map[string]int{}
+	var numbers []string // 서로 다른 번호. 같은 번호는 한 번만 계산한다
+	for _, t := range targets {
+		k := incKey(t.No)
+		if count[k]++; count[k] == 1 {
+			numbers = append(numbers, t.No)
+		}
 	}
 	d := s.st.Snapshot()
-	used, seen := usedNumbers(d), map[string]int{}
-	for _, in := range incs {
-		seen[incKey(in.No)]++
+	m, used := NewMatcher(d.Refs, d.Hist, d.Learned), usedNumbers(d)
+	built := make([]gridRow, len(numbers))
+	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(m, d.Refs, numbers[i]) }) {
+		fail(w, http.StatusInternalServerError, internalError)
+		return
 	}
-	items := make([]parsedItem, len(incs))
-	workers := make(chan struct{}, runtime.NumCPU())
-	var wg sync.WaitGroup
-	for i, in := range incs {
-		workers <- struct{}{}
-		wg.Go(func() { // 과거 자료가 많으면 제안이 느려 나누어 계산한다
-			defer func() { <-workers }()
-			it := parsedItem{Incident: in, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
-			it.Work = realWork(in.Work)
-			it.Suggestion = Suggest(it.Work, d.Refs, d.Hist, d.Learned)
-			if n := it.Suggestion.Row; n >= 0 {
-				it.Ref = &d.Refs[n]
-				it.slotReply = fillSlots(it.Work, it.Ref.Template)
-			}
-			it.DupPast, it.DupPaste = used[incKey(in.No)], seen[incKey(in.No)] > 1
-			it.Duplicate = it.DupPast || it.DupPaste
-			items[i] = it
-		})
+	byNo, missing := map[string]gridRow{}, []string{}
+	for i, no := range numbers {
+		byNo[incKey(no)] = built[i]
+		if !built[i].Found {
+			missing = append(missing, no)
+		}
 	}
-	wg.Wait()
-	reply(w, http.StatusOK, map[string]any{"items": items, "warnings": append([]string{}, warnings...)})
+	rows := make([]gridRow, len(targets))
+	for i, t := range targets {
+		k := incKey(t.No)
+		rows[i] = byNo[k]
+		rows[i].Date, rows[i].No, rows[i].DupPast, rows[i].DupList = t.Date, t.No, used[k], count[k] > 1
+	}
+	reply(w, http.StatusOK, map[string]any{"rows": rows, "warnings": append([]string{}, warnings...), "missing": missing})
 }
 
 func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Work, Template string }
+	var req struct{ Detail, Template string }
 	if readBody(w, r, &req) {
-		reply(w, http.StatusOK, fillSlots(req.Work, req.Template))
+		reply(w, http.StatusOK, fillSlots(req.Detail, req.Template))
+	}
+}
+
+// ---------- 초안 ----------
+
+// handleDraftLoad 는 저장된 초안을 주고, 첨부에 없는 인시던트를 되살린다. 초안이 없으면 null 이다.
+func (s *Server) handleDraftLoad(w http.ResponseWriter, _ *http.Request) {
+	data, err := s.draft.Load()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "저장된 수정 내용을 읽지 못했습니다. 잠시 뒤 다시 시도하세요")
+		return
+	}
+	if data != nil {
+		s.csvMu.Lock()
+		defer s.csvMu.Unlock()
+		var lost []CSVItem
+		for _, it := range data.Items {
+			if _, ok := s.pool.Get(it.No); !ok {
+				lost = append(lost, it)
+			}
+		}
+		if len(lost) > 0 {
+			s.pool.Add(resumeName, lost)
+		}
+		data.Items = append([]CSVItem{}, data.Items...)
+	}
+	reply(w, http.StatusOK, data)
+}
+
+func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text string
+		Rows json.RawMessage
+		Rev  int64
+	}
+	if !readBody(w, r, &req) {
+		return
+	}
+	data := DraftData{Text: req.Text, Items: []CSVItem{}, Rows: req.Rows}
+	targets, _ := ParseTargets(req.Text, time.Now())
+	seen := map[string]bool{}
+	for _, t := range targets {
+		if it, ok := s.pool.Get(t.No); ok && !seen[incKey(t.No)] {
+			seen[incKey(t.No)] = true
+			data.Items = append(data.Items, it)
+		}
+	}
+	rev, err := s.draft.Save(req.Rev, data)
+	replyRev(w, rev, err, "수정한 내용을 저장하지 못했습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요")
+}
+
+// handleDraftClear 는 초안을 지운다. rev 가 없으면 이 프로그램이 마지막으로 읽거나 쓴 번호로 확인한다.
+func (s *Server) handleDraftClear(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Rev *int64 }
+	if !readBody(w, r, &req) {
+		return
+	}
+	rev := s.draft.Last()
+	if req.Rev != nil {
+		rev = *req.Rev
+	}
+	rev, err := s.draft.Clear(rev)
+	replyRev(w, rev, err, "저장된 수정 내용을 지우지 못했습니다. 잠시 뒤 다시 시도하세요")
+}
+
+// replyRev 는 초안의 새 번호나 오류를 보낸다. 오류의 원문에는 폴더 경로가 있어 msg 로 바꾼다.
+func replyRev(w http.ResponseWriter, rev int64, err error, msg string) {
+	switch {
+	case errors.Is(err, errDraftTaken):
+		fail(w, http.StatusConflict, err.Error())
+	case err != nil:
+		fail(w, http.StatusInternalServerError, msg)
+	default:
+		reply(w, http.StatusOK, map[string]int64{"rev": rev})
 	}
 }
 
 // ---------- 3 엑셀 만들기 ----------
 
-// genRow 는 화면에서 확인한 한 행이다. Work 는 요약의 원래 작업내용이고, 결과 문장은 서버가 만든다.
+// genRow 는 화면에서 확인한 한 행이다. Text 는 사용자가 고친 그대로 쓴다.
 type genRow struct {
-	Date   string   `json:"date"`
-	No     string   `json:"no"`
-	User   string   `json:"user"`
-	Dept   string   `json:"dept"`
-	Work   string   `json:"work"`
-	Gubun  string   `json:"gubun"` // 구분만 고른 경우
-	Ref    *RefRow  `json:"ref"`   // 고른 기준표 행
-	Values []string `json:"values"`
-	Unsure bool     `json:"unsure"`
+	Date   string  `json:"date"`
+	No     string  `json:"no"`
+	Infra  string  `json:"infra"` // 인프라구분. 비우면 OO
+	User   string  `json:"user"`
+	Dept   string  `json:"dept"`
+	Detail string  `json:"detail"` // K열 상세 내용. 엑셀에 쓰지 않고 학습에만 쓴다
+	Gubun  string  `json:"gubun"`  // 구분만 고른 경우
+	Ref    *RefRow `json:"ref"`    // 고른 기준표 행
+	Text   string  `json:"text"`   // 작업내용
+	Unsure bool    `json:"unsure"`
+}
+
+// outRow 는 엑셀에 쓸 행을 만든다. 모든 칸은 한 줄이다.
+func (g genRow) outRow() OutRow {
+	o := OutRow{Date: oneLine(g.Date), Infra: oneLine(g.Infra), Gubun: oneLine(g.Gubun), Work: oneLine(g.Text),
+		User: oneLine(g.User), Dept: oneLine(g.Dept), No: oneLine(g.No)}
+	if g.Ref != nil {
+		o.Gubun, o.Detail, o.Unsure = g.Ref.Gubun, g.Ref.Detail, g.Unsure
+	}
+	return o
+}
+
+func (o OutRow) tooLong() bool {
+	for _, v := range []string{o.Date, o.Infra, o.Gubun, o.Work, o.User, o.Dept, o.No} {
+		if utf8.RuneCountInString(v) > maxCellRunes {
+			return true
+		}
+	}
+	return false
+}
+
+// learn 은 사용자가 확인한 선택을 학습 자료로 만든다. 인시던트 원문이 아니라 정규화한 한 줄만 담는다.
+func (s *Server) learn(d Data, rows []genRow) (out []Learned, ok bool) {
+	var sure []genRow
+	for _, g := range rows {
+		if g.Ref != nil && !g.Unsure && strings.TrimSpace(g.Detail) != "" {
+			sure = append(sure, g)
+		}
+	}
+	if len(sure) == 0 {
+		return nil, true
+	}
+	m, segs := NewMatcher(d.Refs, d.Hist, d.Learned), make([]string, len(sure))
+	ok = eachParallel(len(sure), func(i int) { _, segs[i] = s.suggest(m, sure[i].Detail) })
+	for i, g := range sure {
+		if segs[i] == "" {
+			continue
+		}
+		if rs := []rune(segs[i]); len(rs) > maxLearnRunes {
+			segs[i] = string(rs[:maxLearnRunes])
+		}
+		out = append(out, Learned{Work: segs[i], Gubun: g.Ref.Gubun, Detail: g.Ref.Detail, Template: g.Ref.Template})
+	}
+	return out, ok
 }
 
 func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Rows []genRow }
+	var req struct {
+		Rows []genRow
+		Rev  int64
+	}
 	if !readBody(w, r, &req) {
 		return
 	}
 	if len(req.Rows) == 0 {
-		fail(w, http.StatusBadRequest, "엑셀로 만들 행이 없습니다. 요약을 먼저 붙여넣으세요")
+		fail(w, http.StatusBadRequest, "엑셀로 만들 행이 없습니다. 날짜와 인시던트번호 목록을 먼저 넣으세요")
 		return
 	}
 	if !s.begin(w) {
@@ -445,26 +699,22 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	d := s.st.Snapshot()
 	var out []OutRow
-	var learned []Learned
-	var numbers []string
-	for _, g := range req.Rows {
-		o := OutRow{Date: g.Date, Gubun: strings.TrimSpace(g.Gubun), User: strings.TrimSpace(g.User), Dept: strings.TrimSpace(g.Dept), No: strings.TrimSpace(g.No)}
-		if g.Ref != nil {
-			if !slices.Contains(d.Refs, *g.Ref) {
-				fail(w, http.StatusBadRequest, "기준표가 바뀌어 없는 행이 선택되어 있습니다. 요약을 다시 읽고 확인하세요")
-				return
-			}
-			for i, v := range g.Values {
-				g.Values[i] = strings.Join(strings.Fields(v), " ")
-			}
-			parts, slots := SplitTemplate(g.Ref.Template)
-			o.Gubun, o.Detail, o.Work, o.Unsure = g.Ref.Gubun, g.Ref.Detail, Render(parts, slots, g.Values), g.Unsure
-			if work := realWork(g.Work); work != "" && !g.Unsure {
-				learned = append(learned, Learned{Work: work, Gubun: g.Ref.Gubun, Detail: g.Ref.Detail, Template: g.Ref.Template})
-			}
+	for i, g := range req.Rows {
+		if g.Ref != nil && !slices.Contains(d.Refs, *g.Ref) {
+			fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행에서 고른 구분과 세부내용이 지금 기준표에 없습니다. 다시 고르세요", i+1))
+			return
+		}
+		o := g.outRow()
+		if o.tooLong() {
+			fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행의 글이 너무 깁니다(한 칸에 최대 %d자). 줄인 뒤 다시 만드세요", i+1, maxCellRunes))
+			return
 		}
 		out = append(out, o)
-		numbers = append(numbers, o.No)
+	}
+	learned, ok := s.learn(d, req.Rows)
+	if !ok {
+		fail(w, http.StatusInternalServerError, internalError)
+		return
 	}
 
 	path, err := s.xl.WriteResult(d.HistPath, s.outDir, out, time.Now())
@@ -476,6 +726,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	s.lastOut = path
 	s.mu.Unlock()
 
+	var warnings []string
 	res := map[string]any{"name": filepath.Base(path), "path": path, "learned": len(learned)}
 	err = s.st.Update(func(d *Data) {
 		d.Learned = append(d.Learned, learned...)
@@ -483,16 +734,24 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		for _, no := range d.Known {
 			known[incKey(no)] = true
 		}
-		for _, no := range numbers {
-			if k := incKey(no); k != "" && !known[k] {
+		for _, o := range out {
+			if k := incKey(o.No); k != "" && !known[k] {
 				known[k] = true
-				d.Known = append(d.Known, no)
+				d.Known = append(d.Known, o.No)
 			}
 		}
 	})
 	if err != nil {
 		res["learned"] = 0
-		res["warning"] = "엑셀 파일은 만들었지만 선택한 내용을 기억하지 못했습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요"
+		warnings = append(warnings, "엑셀 파일은 만들었지만 선택한 내용을 기억하지 못했습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요")
+	}
+	rev, err := s.draft.Finish(req.Rev)
+	if err != nil {
+		warnings = append(warnings, "엑셀 파일은 만들었지만 저장된 수정 내용을 지우지 못했습니다. 다음에 열면 이번 내용이 다시 보일 수 있습니다")
+	}
+	res["rev"] = rev // 화면이 다음 저장에 쓸 번호
+	if len(warnings) > 0 {
+		res["warning"] = strings.Join(warnings, "\n")
 	}
 	reply(w, http.StatusOK, res)
 }

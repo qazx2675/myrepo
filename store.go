@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,12 +44,35 @@ func OpenStore(path string) (*Store, error) {
 	}
 	if err := json.Unmarshal(b, &s.data); err != nil {
 		s.data = Data{}
-		bak := fmt.Sprintf("%s.broken-%s", path, time.Now().Format("20060102-150405"))
-		if err := os.Rename(path, bak); err != nil {
+		if err := moveBroken(path); err != nil {
 			return nil, fmt.Errorf("깨진 데이터 파일을 옮기지 못했습니다: %w", err)
 		}
 	}
 	return s, nil
+}
+
+// moveBroken 은 깨진 파일을 지우지 않고 옆으로 옮긴다.
+func moveBroken(path string) error {
+	return os.Rename(path, fmt.Sprintf("%s.broken-%s", path, time.Now().Format("20060102-150405")))
+}
+
+// writeFileAtomic 은 임시 파일에 다 쓴 뒤 바꿔치기한다. 도중에 PC가 꺼져도 이전 파일이 남는다.
+func writeFileAtomic(path string, b []byte) error {
+	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	tmp, err := os.CreateTemp(filepath.Dir(path), name+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(b)
+	if err := errors.Join(werr, tmp.Sync(), tmp.Close()); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 func cloneData(d Data) Data {
@@ -105,18 +129,7 @@ func (s *Store) Update(fn func(*Data)) error {
 	if err != nil {
 		return fmt.Errorf("데이터를 만들지 못했습니다: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), "worklog-data-*.tmp")
-	if err != nil {
-		return fmt.Errorf("데이터 파일을 저장하지 못했습니다: %w", err)
-	}
-	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmp.Name())
-		return fmt.Errorf("데이터 파일을 저장하지 못했습니다: %v", errors.Join(werr, cerr))
-	}
-	if err := os.Rename(tmp.Name(), s.path); err != nil {
-		os.Remove(tmp.Name())
+	if err := writeFileAtomic(s.path, b); err != nil {
 		return fmt.Errorf("데이터 파일을 저장하지 못했습니다: %w", err)
 	}
 	s.data = d

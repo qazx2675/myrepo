@@ -1,4 +1,4 @@
-// 업무량 자동완성: 인시던트 요약을 팀 업무량 엑셀의 새 행으로 바꾼다.
+// 업무량 자동완성: 인시던트 목록 CSV 와 날짜·번호 목록으로 팀 업무량 엑셀의 새 행을 만든다.
 //
 // 점검용 실행(창을 열지 않고 고정 포트와 자료 폴더 사용. 여전히 127.0.0.1 과 토큰만 허용):
 //
@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 )
+
+const version = "0.2.0"
 
 func main() {
 	noWindow := flag.Bool("no-window", false, "창을 열지 않고 주소만 출력 (점검용)")
@@ -80,21 +82,38 @@ func main() {
 	srv.Shutdown(ctx)
 }
 
+// launchArgs 는 주소창 없는 창을 여는 인자다.
+func launchArgs(url, profile string) []string {
+	return []string{
+		"--app=" + url, "--window-size=1500,950", "--user-data-dir=" + profile,
+		"--no-first-run", "--no-default-browser-check",
+		"--no-proxy-server", // 회사 프록시가 127.0.0.1 을 막지 않게 한다
+		// 창이 뒤에 있거나 최소화되어도 신호가 끊기지 않게 한다
+		"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+	}
+}
+
+// browserPaths 는 Edge, Chrome 순서의 설치 위치 후보다. 사용자 폴더에만 설치된 경우도 찾는다.
+func browserPaths(getenv func(string) string) []string {
+	var out []string
+	for _, exe := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`} {
+		for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "LocalAppData"} {
+			if dir := getenv(env); dir != "" {
+				out = append(out, filepath.Join(dir, exe))
+			}
+		}
+	}
+	return out
+}
+
 // launchWindow 는 Edge 나 Chrome 을 주소창 없는 창으로 연다. 없으면 기본 브라우저를 쓴다.
 func launchWindow(url string) error {
-	for _, p := range []string{
-		`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
-		`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
-		`C:\Program Files\Google\Chrome\Application\chrome.exe`,
-		`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
-	} {
+	args := launchArgs(url, filepath.Join(os.TempDir(), "worklog_autofill_profile"))
+	for _, p := range browserPaths(os.Getenv) {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
-		cmd := exec.Command(p, "--app="+url, "--window-size=1180,900",
-			"--user-data-dir="+filepath.Join(os.TempDir(), "worklog_autofill_profile"),
-			"--no-first-run", "--no-default-browser-check")
-		if cmd.Start() == nil {
+		if exec.Command(p, args...).Start() == nil {
 			return nil
 		}
 	}

@@ -284,6 +284,13 @@ func (p *Pool) Get(no string) (CSVItem, bool) {
 	return it, ok
 }
 
+// Len 은 합친 인시던트 수다.
+func (p *Pool) Len() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.items)
+}
+
 // Files 는 첨부한 파일 목록의 복사본이다.
 func (p *Pool) Files() []PoolFile {
 	p.mu.Lock()

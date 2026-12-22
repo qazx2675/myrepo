@@ -487,7 +487,7 @@ func TestExcelQuitsAfterErrorAndPanic(t *testing.T) {
 	err := withExcel(func(_, books *ole.IDispatch) error {
 		return withSource(books, path, func(*ole.IDispatch) error { panic("시험") })
 	})
-	if err == nil || !strings.Contains(err.Error(), "내부 오류") {
+	if err == nil || !strings.Contains(err.Error(), "내부 오류") || strings.Contains(err.Error(), "시험") {
 		t.Error(err)
 	}
 	if left := waitNoNewExcel(before); left != nil {
@@ -606,6 +606,43 @@ func TestExcelWritePlain(t *testing.T) {
 			t.Error(f)
 		}
 	})
+}
+
+// 사용자가 고친 인프라구분과 문장이 그대로 들어가고, 남은 O.O 자리는 노란색이다.
+func TestExcelWriteInfraAndMarkers(t *testing.T) {
+	row := func(infra, work string) OutRow {
+		return OutRow{Date: "2026-12-18", Infra: infra, Gubun: "서비스 요청관리", Detail: "펌웨어", Work: work, User: "홍길동", Dept: "개발1팀", No: "REQ1112222"}
+	}
+	rows := []OutRow{
+		row("서버", "db03 서버인프라 펌웨어 8.10 적용"),
+		row("", "db03 서버인프라 펌웨어 O.O 적용"),
+		row("○○", "db03 펌웨어 vO.O.O 적용"),
+		row("네트워크", strings.Repeat("가", maxCellRunes)),
+	}
+	hist := pastBook(t, "과거.xlsx", xlOpenXMLWorkbook, 2, nil)
+	for path, first := range map[string]int{"": 2, hist: 5} {
+		out, err := WriteResult(path, t.TempDir(), rows, fixedNow)
+		must(t, err)
+		inspect(t, out, func(_, ws *ole.IDispatch) {
+			for i, r := range rows {
+				infra, work := addr(first+i, 2, first+i, 2), addr(first+i, 5, first+i, 5)
+				want := r.Infra
+				if want == "" {
+					want = "OO"
+				}
+				if got := rangeStr(ws, infra, "Value2"); got != want {
+					t.Errorf("%s 인프라구분 %q, want %q", infra, got, want)
+				}
+				if got := rangeStr(ws, work, "Value2"); got != r.Work {
+					t.Errorf("%s 작업내용 %q", work, got)
+				}
+				marked := i == 1 || i == 2
+				if (fill(ws, infra) == yellow) != marked || (fill(ws, work) == yellow) != marked {
+					t.Errorf("%d번째 행 노란색이 맞지 않음", i+1)
+				}
+			}
+		})
+	}
 }
 
 func TestExcelWriteNoPastRow(t *testing.T) {

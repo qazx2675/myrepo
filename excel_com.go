@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"syscall"
@@ -23,8 +25,9 @@ func withExcel(fn func(app, books *ole.IDispatch) error) (err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("엑셀 처리 중 내부 오류가 났습니다. 다시 시도하세요: %v", p)
+		if recover() != nil {
+			os.Stderr.Write(debug.Stack()) // 패닉 값에는 셀 내용이 있을 수 있어 쓰지 않는다
+			err = errors.New("엑셀 처리 중 내부 오류가 났습니다. 다시 시도하세요")
 		}
 	}()
 

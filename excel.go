@@ -17,6 +17,7 @@ import (
 // OutRow 는 결과 엑셀에 쓸 한 행이다.
 type OutRow struct {
 	Date   string `json:"date"`
+	Infra  string `json:"infra"` // 비우면 OO
 	Gubun  string `json:"gubun"`
 	Detail string `json:"detail"`
 	Work   string `json:"work"`
@@ -25,6 +26,8 @@ type OutRow struct {
 	No     string `json:"no"`
 	Unsure bool   `json:"unsure"`
 }
+
+const needCheck = "확인 필요"
 
 const (
 	colDate   = "날짜"
