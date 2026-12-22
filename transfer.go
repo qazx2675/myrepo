@@ -72,8 +72,8 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 		}
 
 		base := filepath.Base(clean)
-		if base == "." || base == string(filepath.Separator) || base == "" {
-			return nil, fmt.Errorf("유효하지 않은 원본 경로입니다: %s", raw)
+		if base == "." || base == ".." || base == string(filepath.Separator) || base == "" {
+			return nil, fmt.Errorf("유효하지 않은 원본 경로입니다: %s (디렉토리 이름이 드러나는 경로로 지정하세요)", raw)
 		}
 
 		if info.IsDir() {
@@ -90,10 +90,7 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 			}
 			seenTopName[base] = true
 
-			err := filepath.WalkDir(clean, func(p string, d fs.DirEntry, werr error) error {
-				if werr != nil {
-					return werr
-				}
+			err := walkFollow(clean, nil, func(p string, fi fs.FileInfo) error {
 				relOS, err := filepath.Rel(clean, p)
 				if err != nil {
 					return err
@@ -110,10 +107,6 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 					}
 				}
 
-				fi, err := os.Stat(p)
-				if err != nil {
-					return err
-				}
 				mode := fi.Mode() & 0777
 				if fi.IsDir() {
 					if mode == 0 {
@@ -221,6 +214,39 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 	}
 
 	return m, nil
+}
+
+// walkFollow는 디렉토리를 가리키는 심볼릭 링크도 따라가며 이름순으로 순회한다(scp -r 과 같음).
+// parents는 지금까지 내려온 상위 디렉토리들로, 같은 디렉토리를 다시 만나면 순환으로 보고 중단한다.
+func walkFollow(p string, parents []fs.FileInfo, fn func(string, fs.FileInfo) error) error {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if fi.IsDir() {
+		for _, parent := range parents {
+			if os.SameFile(parent, fi) {
+				return fmt.Errorf("심볼릭 링크가 상위 디렉토리를 가리켜 순환합니다: %s", p)
+			}
+		}
+	}
+	if err := fn(p, fi); err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return nil
+	}
+	children, err := os.ReadDir(p)
+	if err != nil {
+		return err
+	}
+	parents = append(parents, fi)
+	for _, c := range children {
+		if err := walkFollow(filepath.Join(p, c.Name()), parents, fn); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func hashFileSHA256(p string) (string, error) {
