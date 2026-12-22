@@ -233,7 +233,7 @@ func checkSample(t *testing.T, wb, ws *ole.IDispatch, first int) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
-	yellowCells := []string{"010010000", "111110110", "011110000", "110000000"}
+	yellowCells := []string{"010011000", "111111110", "011111000", "110001000"}
 	for r, line := range yellowCells {
 		for c, y := range line {
 			a := addr(first+r, c+1, first+r, c+1)
@@ -659,7 +659,7 @@ func TestExcelWriteNoPastRow(t *testing.T) {
 	must(t, err)
 	inspect(t, out, func(wb, ws *ole.IDispatch) {
 		checkSample(t, wb, ws, 5)
-		if fill(ws, "F5") != 0xFFFFFF || rangeStr(ws, "A5:A8", "NumberFormat") != "yyyy-mm-dd" {
+		if fill(ws, "C5") != 0xFFFFFF || rangeStr(ws, "A5:A8", "NumberFormat") != "yyyy-mm-dd" {
 			t.Error("기본 서식이 아님")
 		}
 	})

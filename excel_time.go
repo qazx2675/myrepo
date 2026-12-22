@@ -192,6 +192,21 @@ func fillRange(ws *ole.IDispatch, a string, color int) error {
 	}, a)
 }
 
+// markRows 는 col 열에서 idx 번째 행들(first 가 0번, 오름차순)을 노랗게 칠한다. 이어진 행은 한 번에 칠한다.
+func markRows(ws *ole.IDispatch, col, first int, idx []int) error {
+	for k := 0; k < len(idx); {
+		e := k
+		for e+1 < len(idx) && idx[e+1] == idx[e]+1 {
+			e++
+		}
+		if err := markYellow(ws, addr(first+idx[k], col, first+idx[e], col)); err != nil {
+			return err
+		}
+		k = e + 1
+	}
+	return nil
+}
+
 // calcSheet 는 시트의 함수만 다시 계산한다. 계산 방식은 바꾸지 않는다. 같이 열린 과거 파일이 느려지지 않게 한다.
 func calcSheet(ws *ole.IDispatch) { call(ws, "Calculate") }
 
@@ -201,7 +216,14 @@ func calcSheet(ws *ole.IDispatch) { call(ws, "Calculate") }
 // 쓸 수 없는 함수와 계산이 안 되는 함수는 칸을 비우거나 노랗게 하고 경고로 돌려준다. 내보내기는 멈추지 않는다.
 func writeTimes(wb, ws *ole.IDispatch, h *header, rows []OutRow, ref *RefSheet) []string {
 	first, n, col := h.bottom+1, len(rows), h.cols[colTime]
-	if !slices.ContainsFunc(rows, func(r OutRow) bool { return strings.TrimSpace(r.Time) != "" }) {
+	var formulas, bad []int // bad: 노랗게 칠할 행
+	for i, r := range rows {
+		if strings.TrimSpace(r.Time) == "" {
+			bad = append(bad, i)
+		}
+	}
+	if len(bad) == n { // 시간을 하나도 주지 않았다
+		markRows(ws, col, first, bad)
 		return nil
 	}
 	sheet := getStr(ws, "Name")
@@ -210,7 +232,6 @@ func writeTimes(wb, ws *ole.IDispatch, h *header, rows []OutRow, ref *RefSheet) 
 	for i := range grid {
 		grid[i] = []any{nil}
 	}
-	var formulas, bad []int
 	var warns []string        // 행과 관계없는 경고
 	byRow := map[int]string{} // 행마다 한 가지 경고. 행 순서로 돌려준다
 	problem := func(i int, why string) {
@@ -299,9 +320,7 @@ func writeTimes(wb, ws *ole.IDispatch, h *header, rows []OutRow, ref *RefSheet) 
 		}
 	}
 	slices.Sort(bad)
-	for _, i := range slices.Compact(bad) {
-		markYellow(ws, cell(i))
-	}
+	markRows(ws, col, first, slices.Compact(bad))
 	return finish()
 }
 

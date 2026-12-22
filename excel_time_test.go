@@ -190,6 +190,7 @@ func TestExcelTimeFormulaRefused(t *testing.T) {
 		{Date: "2026-12-18", Detail: "OS 재설치", No: "REQ1112225", Time: fnLookup},
 		{Date: "2026-12-18", Detail: "OS 재설치", No: "REQ1112226", Time: "=WEBSERVICE(\"http://x\")"},
 		{Date: "2026-12-18", Detail: "OS 재설치", No: "REQ1112227", Time: "1시간"},
+		{Date: "2026-12-18", Detail: "OS 재설치", No: "REQ1112228", Time: ""},
 	}
 	rep, err := WriteResult(hist, t.TempDir(), rows, WriteOptions{Target: 450, Ref: testRefSheet}, fixedNow)
 	must(t, err)
@@ -203,7 +204,7 @@ func TestExcelTimeFormulaRefused(t *testing.T) {
 		}
 	}
 	inspect(t, rep.Path, func(wb, ws *ole.IDispatch) {
-		for _, r := range []int{5, 6, 7, 10, 11} { // 비운 칸은 노랗다
+		for _, r := range []int{5, 6, 7, 10, 11, 12} { // 비운 칸은 노랗다. 시간을 주지 않은 칸도 그렇다
 			if rangeStr(ws, fmt.Sprintf("F%d", r), "Formula") != "" || fill(ws, fmt.Sprintf("F%d", r)) != yellow {
 				t.Errorf("F%d = %q %x", r, rangeStr(ws, fmt.Sprintf("F%d", r), "Formula"), fill(ws, fmt.Sprintf("F%d", r)))
 			}

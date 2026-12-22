@@ -341,16 +341,8 @@ func writeRows(wb, ws *ole.IDispatch, h *header, dataRow int, rows []OutRow) err
 		if err := putBlock(ws, addr(first, c, first+n-1, c), "Value2", grids[name]); err != nil {
 			return fmt.Errorf("%s 열의 값을 쓰지 못했습니다. 값이 너무 길지 않은지 확인하세요%s", name, comCode(err))
 		}
-		// 이어진 행은 한 번에 칠한다
-		for k := 0; k < len(marks[name]); {
-			e := k
-			for e+1 < len(marks[name]) && marks[name][e+1] == marks[name][e]+1 {
-				e++
-			}
-			if err := markYellow(ws, addr(first+marks[name][k], c, first+marks[name][e], c)); err != nil {
-				return err
-			}
-			k = e + 1
+		if err := markRows(ws, c, first, marks[name]); err != nil {
+			return err
 		}
 	}
 	return nil
