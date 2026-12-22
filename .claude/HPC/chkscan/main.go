@@ -4,6 +4,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+
+	"github.com/gdamore/tcell/v2"
 )
 
 const version = "0.1.0"
@@ -12,7 +14,7 @@ func main() {
 	runSh := flag.String("run-sh", "", "run.sh 경로")
 	runTxt := flag.String("run-txt", "", "run.txt 경로")
 	dir := flag.String("dir", "", "체크 스크립트 폴더")
-	list := flag.Bool("list", false, "목록만 출력")
+	list := flag.Bool("list", false, "전체 요약을 한 줄씩 출력")
 	result := flag.String("result", "", "서버 한 대의 실행 결과 파일")
 	ver := flag.Bool("version", false, "버전 출력")
 	flag.Parse()
@@ -34,24 +36,24 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	if *list || *result != "" {
-		items, err := Load(*runSh, *runTxt, *dir)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "오류:", err)
-			os.Exit(2)
-		}
-		if *result != "" {
-			b, err := os.ReadFile(*result)
-			if err == nil {
-				var tsv string
-				if tsv, err = ResultText(DecodeText(b), items); err == nil {
-					fmt.Print(tsv)
-					return
-				}
+	items, err := Load(*runSh, *runTxt, *dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "오류:", err)
+		os.Exit(2)
+	}
+	if *result != "" {
+		b, err := os.ReadFile(*result)
+		if err == nil {
+			var tsv string
+			if tsv, err = ResultText(DecodeText(b), items); err == nil {
+				fmt.Print(tsv)
+				return
 			}
-			fmt.Fprintln(os.Stderr, "오류:", err)
-			os.Exit(2)
 		}
+		fmt.Fprintln(os.Stderr, "오류:", err)
+		os.Exit(2)
+	}
+	if *list {
 		for _, it := range items {
 			for _, l := range SummaryLines(it) {
 				fmt.Println(l)
@@ -59,16 +61,12 @@ func main() {
 		}
 		return
 	}
-	entries, err := LoadList(*runTxt, *dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "오류:", err)
-		os.Exit(2)
+	s, err := tcell.NewScreen()
+	if err == nil {
+		err = RunTUI(s, items, *runSh+" → "+*runTxt, ".chkscan_state.json")
 	}
-	for _, e := range entries {
-		if e.Err != "" {
-			fmt.Printf("%d %s  [%s]\n", e.No, e.Name, e.Err)
-		} else {
-			fmt.Printf("%d %s\n", e.No, e.Name)
-		}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "오류: 화면을 열지 못했습니다:", err)
+		os.Exit(1)
 	}
 }
