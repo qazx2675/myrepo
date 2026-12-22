@@ -60,6 +60,9 @@ const Grid = (() => {
     return auto.flatMap(([s, l]) => s + l <= p ? [[s, l]] : s >= a.length - q ? [[s + d, l]] : []);
   }
 
+  // 같은 글이면 건드리지 않는다. 글 노드를 새로 만들면 긴 표 전체가 다시 배치된다.
+  function setText(node, text) { if (node.textContent !== String(text)) node.textContent = text; }
+
   function validDate(d) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < '1905-01-01') return false;
     const t = new Date(d + 'T00:00:00Z');
@@ -156,6 +159,11 @@ const Grid = (() => {
     const hits = markerSpans(s).map(([a, b, inf]) => [a, b, inf ? 'inf' : '']);
     for (const [a, l] of r.auto) if (a + l <= s.length) hits.push([a, a + l, 'auto']);
     hits.sort((x, y) => x[0] - y[0]);
+    // 칠할 곳이 없으면 뒤 층은 비워 둔다. 같은 내용이면 다시 만들지 않는다(표가 길 때 줄 하나의 DOM 변경도 비싸다).
+    const key = hits.length ? s + '\u0001' + hits.join(';') : '';
+    if (u.paintKey === key) return;
+    u.paintKey = key;
+    if (!hits.length) { u.back.replaceChildren(); return; }
     const nodes = [];
     let p = 0;
     for (const [a, b, c] of hits) {
@@ -166,7 +174,15 @@ const Grid = (() => {
     }
     nodes.push(s.slice(p));
     u.back.replaceChildren(el('span', {className: 'in'}, ...nodes));
-    u.back.scrollLeft = u.t.scrollLeft;
+    syncLater(u);
+  }
+
+  // 뒤 층의 가로 위치는 입력 칸과 맞춘다. scrollLeft 를 읽으면 그 자리에서 배치가 다시 계산되므로
+  // 키마다 하지 않고 화면을 그리기 직전에 한 번에 한다.
+  const syncQ = new Set();
+  function syncLater(u) {
+    if (!syncQ.size) requestAnimationFrame(() => { for (const x of syncQ) x.back.scrollLeft = x.t.scrollLeft; syncQ.clear(); });
+    syncQ.add(u);
   }
 
   // 행 하나를 값에 맞게 다시 그린다. 입력 중인 칸의 글은 그대로 둔다.
@@ -183,14 +199,14 @@ const Grid = (() => {
     u.i.title = u.i.value;
     u.wrap.classList.toggle('need', !r.text.trim());
     u.tr.classList.toggle('bad', r.bad);
-    if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; } else u.numCell.textContent = r.no;
+    if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; } else setText(u.numCell, r.no);
     refreshTime(r);
     u.tagManual.hidden = !r.manual;
     u.tagMiss.hidden = r.found;
     u.tagGuess.hidden = u.ok.hidden = !(r.ref && r.unsure);
     u.ok.setAttribute('aria-label', r.no + ' 추정이 맞음');
     u.tagDup.hidden = !r.dupList;
-    u.tagDup.textContent = '같은 번호 ' + r.dupCount;
+    setText(u.tagDup, '같은 번호 ' + r.dupCount);
     u.tagPast.hidden = !r.dupPast;
     u.undo.hidden = !r.undo;
     paint(r);
@@ -207,8 +223,9 @@ const Grid = (() => {
     u.time.classList.toggle('fn', p.ok && p.kind === 'fn');
     u.time.title = !p.ok ? p.msg : p.kind === 'fn' ? r.time : '';
     const from = r.edited.time ? '' : FROM[r.timeFrom] || '';
-    u.tsrc.textContent = !p.ok ? '숫자나 =함수만' : none ? '없음' : from;
-    u.tsrc.className = 'src' + (!p.ok ? ' err' : none ? ' none' : r.timeFrom === 'past' && !r.edited.time ? ' est' : '');
+    setText(u.tsrc, !p.ok ? '숫자나 =함수만' : none ? '없음' : from);
+    const cls = 'src' + (!p.ok ? ' err' : none ? ' none' : r.timeFrom === 'past' && !r.edited.time ? ' est' : '');
+    if (u.tsrc.className !== cls) u.tsrc.className = cls;
   }
 
   // ---------- 눌러 본 행과 오른쪽 상세 ----------

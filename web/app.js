@@ -34,8 +34,11 @@ async function api(path, body, opt) {
   return data;
 }
 
+// 같은 글이면 건드리지 않는다. 글 노드를 새로 만들면 긴 표가 있는 화면 전체가 다시 배치된다.
+function put(node, text) { if (node.textContent !== text) node.textContent = text; }
+
 function say(node, text, isError) {
-  node.textContent = text;
+  put(node, text);
   node.classList.toggle('error', !!isError);
 }
 
@@ -446,7 +449,7 @@ const dayEls = new Map();
 
 function dayChip(d) {
   const c = dayEls.get(d.date) || el('span', {className: 'dchip'});
-  c.textContent = Pure.dayText(d, target);
+  put(c, Pure.dayText(d, target));
   c.classList.toggle('short', d.sum < target);
   dayEls.set(d.date, c);
   return c;
@@ -513,8 +516,8 @@ $('#addManual').onclick = () => addManual(Grid.current());
 
 function summarize() {
   const c = Grid.counts();
-  $('#sum').textContent = c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '';
-  $('#summary').textContent = c.total ? '이대로 만들어도 되며, 비어 있거나 OO가 남은 칸은 엑셀에서 노란색으로 표시합니다.' : '';
+  put($('#sum'), c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '');
+  put($('#summary'), c.total ? '이대로 만들어도 되며, 비어 있거나 OO가 남은 칸은 엑셀에서 노란색으로 표시합니다.' : '');
 }
 
 Grid.init({
