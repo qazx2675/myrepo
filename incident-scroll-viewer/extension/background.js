@@ -9,7 +9,7 @@ async function ensureInjected(tabId) {
     // 확장 설치 전에 열려 있던 탭: 스크립트를 직접 주입한다.
     try {
       await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['main.js'], world: 'MAIN' });
-      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] });
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['worklog.js', 'content.js'] });
       return true;
     } catch (e2) {
       console.warn('[인시던트 이어보기] 주입 실패:', e2);
