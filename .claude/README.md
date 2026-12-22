@@ -33,7 +33,7 @@ vCenter/ESXi VM 관련 점검·설정·테스트 도구.
 | 폴더 | 설명 |
 |---|---|
 | [`OS 환경설정 체크`](./HPC/OS%20환경설정%20체크/) | `gossh` 기반으로 OS 배포 후 상태 점검 → 환경설정 적용 → 재점검까지 한 번에 처리하는 자동화 스크립트(`os_check_final_annotated.sh`). |
-| [`ldap_setting`](./HPC/ldap_setting/) | 자산현황(`hostname<TAB>site`)을 읽어 인프라·사이트별 LDAP/DNS/NTP/autofs 설정 7종을 `gossh`로 일괄 적용하는 Go 엔진(`ldap-config-engine`)과 배포 래퍼(`deploy_ldap.sh`). 파일 전체를 덮지 않고 해당 키만 수술적으로 갱신하며, 바뀐 파일에 대응하는 서비스만 재시작. RHEL7/8 및 `s4` 호스트 예외 분기 포함. |
+| [`ldap_setting`](./HPC/ldap_setting/) | 자산현황(`hostname<TAB>site`)을 읽어 인프라·사이트별 LDAP/DNS/NTP/autofs 설정 7종을 `gossh`로 일괄 적용하는 Go 엔진(`ldap-config-engine`)과 대화형 실행 스크립트(`ldap_change.sh`). 파일 전체를 덮지 않고 해당 키만 수술적으로 갱신하며, 바뀐 파일에 대응하는 서비스만 재시작. RHEL7/8 및 `s4` 호스트 예외 분기 포함. |
 | [`ldap_check`](./HPC/ldap_check/) | 위 설정이 제대로 반영됐는지 노드에서 로컬 점검하는 단독 bash 스크립트(`ldap_check.sh`). DNS+NTP / LDAP / auto.appl 3중 교차 검증으로 인프라·사이트를 판별하고 7개 파일을 OK/FAIL로 출력. jq 불필요, `gossh` 일괄 점검용. |
 | [`ip_change`](./HPC/ip_change/) | Red Hat Enterprise Linux(RHEL) 대상 노드들의 IP·게이트웨이 설정을 ifcfg 파일 전체를 덮어쓰지 않고 `IPADDR`/`GATEWAY` 키만 수술적으로 갱신하여 `gossh`로 일괄 배포하는 Go 도구(`ip-change-engine`). 원본 파일 자동 백업 및 표준 라이브러리 기반 오프라인 정적 빌드 지원. |
 | [`awxkit`](./HPC/awxkit/) | Ansible AWX 서버 조작 및 상태 점검을 위한 Go 도구 7종(`awxkit-doctor`, `awxkit-nodeinfo`, `awxkit-ls`, `awxkit-survey`, `awxkit-invsync`, `awxkit-dhcp`, `awxkit-pxe`)과 자동 빌드/실행 bash 래퍼 스크립트 모음. 폐쇄망 환경 오프라인 빌드(`vendor/`) 지원. |

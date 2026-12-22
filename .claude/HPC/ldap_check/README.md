@@ -45,8 +45,8 @@ cp ldap_check.sh ldap_config.conf /user/asdf/
 chmod 600 /user/asdf/ldap_config.conf
 ```
 
-마운트가 안 되는 노드가 있어도 괜찮습니다. `../ldap_setting/scripts/deploy_ldap.sh` 가
-그런 노드에는 스크립트를 `/root` 로 밀어 넣고 실행한 뒤 지웁니다.
+마운트가 안 되는 노드가 있어도 괜찮습니다. `../ldap_setting/ldap_change.sh -check` 는
+공유 경로를 쓰지 않고 검사 스크립트를 노드로 보내 실행한 뒤 지웁니다.
 
 <!-- dev-only -->
 ### 1.4 설치 확인

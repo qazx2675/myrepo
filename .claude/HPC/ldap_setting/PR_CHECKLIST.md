@@ -3,7 +3,7 @@
 - [ ] 오프라인 빌드 성공 (`./setup.sh`)
 - [ ] 단위 테스트 통과 (`go test ./...`)
 - [ ] `go vet ./...` 통과
-- [ ] `bash -n setup.sh scripts/deploy_ldap.sh test_all.sh` 통과
+- [ ] `bash -n setup.sh ldap_change.sh test_all.sh` 통과
 - [ ] `./test_all.sh` 왕복 테스트 통과 (PASS 22 / FAIL 0)
 - [ ] `apply_body.sh` 를 고쳤다면 `../ldap_check/ldap_check.sh` 의 대응 검사도 같이 고쳤는지
 - [ ] `conf/ldap_config.conf.sample` 을 고쳤다면 `../ldap_check/ldap_config.conf.sample` 도 같이 고쳤는지

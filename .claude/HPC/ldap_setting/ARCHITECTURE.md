@@ -22,7 +22,6 @@
 | `internal/render/rollback_body.sh` | 되돌리기 본체. `<파일>.bak.<시점>` 조회·복원(`auto.appl`, `auto.master` 포함) 후 대응 서비스만 재시작. 파일을 삭제하지는 않음 |
 | `internal/render/apply_body.sh` | **실제 설정을 바꾸는 본체.** 노드에서 OS/s4 판정, 키 단위 갱신, 백업, 일반 인프라의 `/etc/auto.master` 보장(파일 없으면 미생성) 및 CCC 인프라의 `/etc/auto.appl` 백업 이동·`/etc/auto.master` 정리, 서비스 재시작 |
 | `internal/remote/` | gossh 호출. base64 로 인코딩해 원격 주입하고 `<host>: <내용>` 출력을 파싱 |
-| `scripts/deploy_ldap.sh` | 관리자용 래퍼. 계정 선택 → 엔진 실행 → 전 노드 검증 |
 | `ldap_change.sh` | **대화형 실행 스크립트**(`scripts/run.sh` 를 대체, `ip_change.sh` 와 같은 방식). 계정 선택(`user_route`, `LDAPC_USER`) → 대상(`{user}.txt`, `-hosts`) → 인프라 선택/수동 입력 3종(`-manual-input -manual-kind`) → CCC 번호 입력·자산현황 미등록 서버 사이트 선택(`-list-unknown-hosts`, `-site-file`) → 재시작·이동 질문 → dry-run → 요약 → 적용 → 적용에 성공한 노드만 체크. `-check`, `-rollback`, `-p`, `-h [주제]` |
 | `test_change.sh`, `test_change.py`, `testdata/fakegossh.sh`, `testdata/fakeip.sh` | `ldap_change.sh`, `ip_change.sh` 를 PTY 에서 돌려 보는 시험. 진짜 엔진 + 가짜 gossh(노드는 fixture 폴더) + 가짜 IP 엔진 |
 | `test_link_ssh.sh`, `test_link_ssh.py` | IP 연계 → LDAP 적용(이동) → 안내된 gossh/-check 를 그대로 실행하는 전체 흐름을 실제 gossh/SSH 와 컨테이너 노드로 시험 |
@@ -115,11 +114,11 @@
 
 ```mermaid
 flowchart TD
-    A["준비<br/>conf/ldap_config.conf · conf/assets.txt (hostname site, 탭/공백)"] --> B["1) deploy_ldap.sh -infra X -dry-run<br/>무엇이 바뀔지 확인 (파일 변경 없음)"]
-    B --> C["2) ldap-config-engine -host 소수노드<br/>로그인 · id · ls /appl 확인"]
+    A["준비<br/>conf/ldap_config.conf · conf/assets.txt (hostname site, 탭/공백)"] --> B["1) ldap_change.sh (dry-run)<br/>무엇이 바뀔지 확인 (파일 변경 없음)"]
+    B --> C["2) 소수 노드에 적용<br/>로그인 · id · ls /appl 확인"]
     C --> D{"문제 없음?"}
     D -- 아니오 --> R["rollback (.bak.시각 복원) · 원인 수정"] --> B
-    D -- 예 --> E["3) deploy_ldap.sh -infra X<br/>전체 적용 + 검증"]
+    D -- 예 --> E["3) ldap_change.sh<br/>전체 적용 + 체크"]
     E --> F["엔진: 자산현황을 사이트별로 묶음"]
     F --> G["사이트별 적용 스크립트 1개 생성<br/>(노드별 아님 → gossh 호출은 사이트 수만큼)"]
     G --> H["base64 파이프로 gossh 전송 · 실행"]
@@ -127,7 +126,7 @@ flowchart TD
     I --> J["대상 파일 키 단위 갱신<br/>ldap.conf · autofs_ldap_auth.conf · autofs.conf<br/>nslcd/sssd · resolv.conf · ntp/chrony · auto.appl · auto.master"]
     J --> K["변경 전 원본 .bak.시각 백업<br/>바뀐 게 없으면 NOCHANGE"]
     K --> L["바뀐 파일에 대응하는 서비스만 재시작<br/>nslcd · sssd · autofs · ntpd · chronyd"]
-    L --> M["ldap_check.sh 로 3중 교차 검증<br/>(4) 나중에 -check-only 로 재검증)"]
+    L --> M["ldap_check.sh 로 3중 교차 검증<br/>(4) 나중에 -check 로 재검증)"]
     M --> N["무작위 노드 몇 대 직접 확인"]
 ```
 

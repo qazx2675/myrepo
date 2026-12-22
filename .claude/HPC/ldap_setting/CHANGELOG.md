@@ -1,5 +1,11 @@
 # CHANGELOG — ldap_setting
 
+## scripts/deploy_ldap.sh 삭제
+
+- 삭제 이유: `ldap_change.sh` 가 대신하며, 대상 파일(`-host-file`)을 엔진에 넘기지 않아 자산현황의 모든 노드에 실행되는 문제가 있었음.
+- 대체 명령: 적용 `./ldap_change.sh -hosts <파일>`, 체크 `-check`, 되돌리기 `-rollback`. 백업 시점을 고르는 것은 엔진의 `-list-backups`, `-rollback-to`(README 2.4).
+- 문서, 흐름도, `setup.sh` 안내, CI 문법 검사(이제 `ldap_change.sh` 를 검사)에서 함께 정리. 엔진 동작은 바뀌지 않음.
+
 ## 시험(test_all.sh): 묶음 동시 실행 시험이 가끔 실패하던 문제
 
 - 증상: CI 에서 실행할 때마다 V-01, V-04, V-07, M-01, "VIP/기본 사이트 체크" 중 1~2건이 바뀌어 가며 실패. 랩에서는 재현 안 됨.

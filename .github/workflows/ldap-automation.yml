@@ -30,7 +30,7 @@ jobs:
       - name: 단위 테스트
         run: go test ./...
       - name: bash 문법 검사
-        run: bash -n setup.sh scripts/deploy_ldap.sh test_all.sh
+        run: bash -n setup.sh ldap_change.sh test_all.sh
       # 적용 → 검증 왕복 테스트. ../ldap_check 를 사용하므로 저장소 전체 체크아웃이 필요합니다.
       - name: 왕복 회귀 테스트
         run: ./setup.sh && ./test_all.sh

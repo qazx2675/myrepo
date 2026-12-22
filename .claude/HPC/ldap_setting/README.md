@@ -113,22 +113,18 @@ cd /root/ldap_setting
 
 ### 2.1 표준 절차 — 반드시 이 순서로
 
-> 적용, 체크, 되돌리기는 묻는 대로 답하며 쓸 수 있는 **`./ldap_change.sh`**(2.1-a)를 권장합니다. 아래 `deploy_ldap.sh` 방식은
-> 새 설정 파일 양식, VIP 대역, CCC 인프라, auto.appl 이동, `/appl` 마운트 체크를 지원하지 않습니다 (3.2).
+적용, 체크, 되돌리기는 묻는 대로 답하며 쓰는 **`./ldap_change.sh`** 로 합니다(자세한 내용은 2.1-a).
 
 ```bash
-# 1) 무엇이 바뀔지 먼저 확인 (파일을 건드리지 않음)
-./scripts/deploy_ldap.sh -infra zxcv -dry-run
+# 1) 소수 노드에 먼저 적용하고 로그인·id·ls /appl 확인
+#    (hosts_test.txt 에 hostname 몇 대. 바뀔 내용(dry-run)을 먼저 보여 주고 y/N 을 묻습니다. N 이면 아무것도 바꾸지 않음)
+./ldap_change.sh -hosts hosts_test.txt
 
-# 2) 소수 노드에 먼저 적용하고 로그인·id·ls /appl 확인
-./bin/ldap-config-engine -config conf/ldap_config.conf -assets conf/assets.txt \
-                         -infra zxcv -host svr001
+# 2) 문제 없으면 전체 적용 + 체크
+./ldap_change.sh -hosts hosts.txt
 
-# 3) 문제 없으면 전체 적용 + 검증
-./scripts/deploy_ldap.sh -infra zxcv
-
-# 4) 나중에 검증만 다시
-./scripts/deploy_ldap.sh -infra zxcv -check-only
+# 3) 나중에 체크만 다시
+./ldap_change.sh -check -hosts hosts.txt
 ```
 
 ### 2.1-a 대화형으로 실행하기 — `ldap_change.sh`
@@ -225,10 +221,6 @@ user 선택 -> 대상 확인 -> 저장된 인프라 선택 또는 수동 입력(
 `../ip_change/README.md`). 이 스크립트는 IP 툴을 호출하지 않습니다. 연계할 때 쓰는 환경변수: `LDAPC_USER`(계정), `LDAPC_FROM_IP`(연계 실행: 재시작 질문 앞 경고와 폴더 이름),
 `LDAPC_LINK_OUT`(만든 `targets.txt` 경로를 적을 파일), `LDAPC_COLOR`(색 유지). 직접 실행할 때는 쓰지 않습니다.
 
-**`scripts/deploy_ldap.sh` 의 한계**: 이 스크립트는 그대로 두었지만 새 설정 파일 양식(`@template`), VIP 대역, CCC 인프라(`kind = ccc`), 사이트별 공통 URI 순서, auto.appl 이동 방식, `/appl` 마운트 체크,
-인프라를 지정한 체크를 지원하지 않습니다. **적용과 체크에는 `ldap_change.sh` 를 쓰십시오.** (`deploy_ldap.sh` 는 예전 방식으로 쓰던 곳을 위해 남겨 둔 것입니다.)
-`scripts/run.sh` 는 삭제되었고 `ldap_change.sh` 가 대신합니다.
-
 도움말은 `./ldap_change.sh -h` (옵션과 주제 목록), `-h check` 또는 `-h -check` 처럼 보면 됩니다. 주제: `run`, `manual`, `site`, `vip`, `template`, `mv_appl`, `link`.
 `-h` 는 명령줄 어디에 있어도 도움말만 보여 주므로(`-rollback -h` 는 되돌리지 않고 전체 도움말) 계정, 엔진, 설정 파일 없이도 볼 수 있습니다.
 
@@ -266,17 +258,21 @@ OK           85대
 전부 같은 시점 값을 쓰므로**, 시점 하나가 "그 적용 직전 상태" 를 정확히 가리킵니다.
 
 ```bash
+# 가장 최근 적용을 취소 (재시작 여부를 묻고 확인 후 실행)
+./ldap_change.sh -rollback -hosts hosts.txt
+```
+
+백업 시점을 직접 골라야 하면 엔진을 실행합니다. **`-host-file`(또는 `-host`)을 빠뜨리면 자산현황의 모든 노드가 대상**이 되므로 반드시 지정하십시오.
+
+```bash
 # 1) 어떤 시점으로 돌아갈 수 있는지 먼저 확인
-./scripts/deploy_ldap.sh -list-backups
+./bin/ldap-config-engine -assets conf/assets.txt -host-file hosts.txt -list-backups
 
 # 2) 무엇이 복원될지 확인 (파일을 건드리지 않음)
-./scripts/deploy_ldap.sh -rollback -dry-run
+./bin/ldap-config-engine -assets conf/assets.txt -host-file hosts.txt -rollback-to 20260907153012 -dry-run
 
-# 3) 가장 최근 적용을 취소
-./scripts/deploy_ldap.sh -rollback -infra zxcv
-
-# 4) 특정 시점으로 되돌리기
-./scripts/deploy_ldap.sh -rollback-to 20260907153012 -infra zxcv
+# 3) 특정 시점으로 되돌리기
+./bin/ldap-config-engine -assets conf/assets.txt -host-file hosts.txt -rollback-to 20260907153012
 ```
 
 `-list-backups` 출력:
@@ -288,7 +284,7 @@ OK           85대
 ```
 
 - 되돌리기에는 **`-infra` 가 필요 없습니다.** 노드에 남아 있는 백업만 보고 판단합니다.
-  다만 `-infra` 를 함께 주면 되돌린 뒤 검증까지 이어서 수행합니다.
+  되돌린 뒤의 검증은 `./ldap_change.sh -check -hosts hosts.txt` 로 합니다.
 - 복원된 파일에 대응하는 **서비스만** 재시작합니다(적용과 같은 표).
 - 되돌리기는 새 백업을 만들지 않습니다. 같은 시점으로 두 번 되돌리면 두 번째는 `NOCHANGE` 입니다.
 - **적용이 새로 만들어낸 파일**(그 전에 없던 파일, 보통 `autofs_ldap_auth.conf`)은 백업이
@@ -469,29 +465,7 @@ rm -rf "$d"
 - 출력: `BASENODE|`, `BASE|<묶음>|<경로>|SAVED/MISSING/FAIL|..`, `BASEGROUP|` 줄과 `결과: 완료`. 종료 0(성공), 1(일부 실패·노드 확인 실패), 2(옵션 오류). 원래 값은 출력하지 않습니다.
 - `ldap_change.sh` 에서는 인프라 목록 뒤 `N+4`(설정 파일 미리보기), `N+5`(표준본 불러오기) 또는 `--preview <인프라>`, `--import-base <RHEL8·9 노드|-> <RHEL6·7 노드|->` 로 씁니다.
 
-### 3.2 `scripts/deploy_ldap.sh`
-
-> **한계**: 새 설정 파일 양식(`@template`), VIP 대역, CCC 인프라(`kind = ccc`), 사이트별 공통 URI 순서, auto.appl 이동 방식, `/appl` 마운트 체크, 인프라를 지정한 체크를 지원하지 않습니다.
-> 적용과 체크에는 `ldap_change.sh`(2.1-a)를 쓰십시오. 이 스크립트는 예전 방식으로 쓰던 곳을 위해 남겨 둔 것입니다.
-
-| 옵션 | 설명 |
-|---|---|
-| `-infra <이름>` | 대상 인프라. 적용·검증에는 필수, 되돌리기에는 선택 |
-| `-dry-run` | 적용·되돌리기 없이 확인만 |
-| `-config <경로>` | 설정 파일 (환경변수 `CONFIG` 로도 지정) |
-| `-assets <경로>` | 자산현황 파일 (환경변수 `ASSETS`) |
-| `-check-only` | 설정 적용을 건너뛰고 검증만 |
-| `-list-backups` | 각 노드의 백업 시점 목록을 조회하고 종료 |
-| `-rollback` | 가장 최근 시점으로 되돌리기. `-infra` 를 함께 주면 검증까지 수행 |
-| `-rollback-to <시점>` | 지정한 시점으로 되돌리기 |
-| `-h` | 도움말 |
-
-| 환경변수 | 기본값 | 설명 |
-|---|---|---|
-| `SHARED_CHECK` | `/user/asdf/ldap_check.sh` | 공유 경로의 검사 스크립트 위치 |
-| `CHECK_LOCAL` | `../../ldap_check/ldap_check.sh` | 공유 경로가 없는 노드에 밀어 넣을 원본 |
-
-### 3.3 `ldap_config.conf` 키
+### 3.2 `ldap_config.conf` 키
 
 | 키 | 설명 |
 |---|---|
@@ -597,10 +571,6 @@ ldap-config-engine -config /etc/ldap-automation/ldap_config.conf \
                    -infra zxcv -dry-run
 ```
 
-> `deploy_ldap.sh` 는 자기 위치를 기준으로 `../bin`, `../conf`, `../../ldap_check` 를 찾습니다.
-> 전역으로 쓰려면 링크 대신 저장소 경로에서 실행하거나, `-config` / `-assets` / `CHECK_LOCAL` 을
-> 절대 경로로 지정하십시오.
-
 해제:
 
 ```bash
@@ -630,9 +600,8 @@ sudo rm -f /usr/local/bin/ldap-config-engine
 복사하지 마십시오 — 서비스 재시작을 빠뜨리기 쉽습니다.
 
 ```bash
-./scripts/deploy_ldap.sh -list-backups            # 어느 시점으로 갈 수 있는지
-./scripts/deploy_ldap.sh -rollback -dry-run       # 무엇이 복원될지
-./scripts/deploy_ldap.sh -rollback -infra zxcv    # 되돌리고 검증
+./ldap_change.sh -rollback -hosts hosts.txt    # 가장 최근 적용을 취소
+./ldap_change.sh -check -hosts hosts.txt       # 되돌린 뒤 확인
 ```
 
 롤백도 되돌린 파일에 대응하는 서비스만 재시작합니다. 다만 **롤백 역시 인증 설정을 바꾸는
