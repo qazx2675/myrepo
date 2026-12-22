@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.2';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.3';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -621,14 +621,15 @@
     }
     try { return fr.contentDocument && (fr.contentDocument.body || fr.contentDocument.documentElement); } catch (e) { return null; }
   }
-  function resolveInRoot(root, spec, strictLabel) {
+  // ignoreLabel: 코멘트처럼 항목마다 앞 이름이 달라지는 칸은 이름이 달라도 경로로 찾은 칸을 그대로 쓴다.
+  function resolveInRoot(root, spec, strictLabel, ignoreLabel) {
     if (!root || !spec) return null;
     if (spec.id) {
       const byId = root.id === spec.id ? root : root.querySelector('#' + CSS.escape(spec.id));
       if (byId && !(strictLabel && spec.label && findFieldLabel(byId) !== spec.label)) return byId;
     }
     const el = spec.rel ? resolvePath(root, spec.rel) : null;
-    if (el && (!spec.label || findFieldLabel(el) === spec.label)) return el;
+    if (el && (ignoreLabel || !spec.label || findFieldLabel(el) === spec.label)) return el;
     if (spec.label) {
       for (const lb of root.querySelectorAll('th,dt,label')) {
         if (cleanCell(textOf(lb)) !== spec.label) continue;
@@ -666,7 +667,52 @@
       work: extractField(node, f.work, { multiline: true, strictLabel: true }),
     };
   }
+  // 학습한 코멘트 칸이 "같은 모양이 반복되는 목록"의 한 항목이면 그 목록 전체를 범위로 본다(학습을 다시 하지 않아도 적용).
+  // ① 같은 부모 아래 같은 태그이고 상태용이 아닌 클래스를 함께 가진 형제가 있고, 속 구조(자식 태그 나열)가 같은 것이 절반을 넘을 때 묶는다
+  //   (LI·P 는 클래스가 없어도 됨. TD/TH 와 TH 가 있는 TR = 정보 표의 줄은 묶지 않음).
+  //   코멘트 이름(CMT_RE)이 붙은 칸은 그 이름이 붙은 형제끼리만 묶는다(옆의 본문 영역이 섞이지 않게).
+  // ② 항목 안쪽 칸이면 위로 최대 4단계까지 올라가 찾는다. 형제들 안에도 같은 모양의 칸이 있어야 한다.
+  // ③ 묶을 형제가 없으면 가장 가까운 "코멘트" 이름의 바깥 영역 전체, 그것도 없으면 지정한 칸 하나.
+  function cmtRange(el, root) {
+    if (!el) return [];
+    const keys = (x) => [...x.classList].filter((c) => !STATE_CLASS.test(c));
+    const kin = (a, b) => {
+      if (a.tagName !== b.tagName) return false;
+      const ka = keys(a), kb = keys(b);
+      if (!ka.length && !kb.length) return a.tagName === 'LI' || a.tagName === 'P';
+      return ka.some((c) => kb.includes(c));
+    };
+    const ok = (x) => !/^(TD|TH|BODY|HTML)$/.test(x.tagName) && !(x.tagName === 'TR' && x.querySelector(':scope > th'));
+    const sig = (x) => [...x.children].map((c) => c.tagName).join();
+    const like = (x) => [...x.querySelectorAll(el.tagName)].some((c) => !keys(el).length || kin(el, c));
+    let x = el;
+    for (let up = 0; x && x !== root && up <= 4; up++, x = x.parentElement) {
+      if (!ok(x) || !x.parentElement) continue;
+      const named = isCmtNamed(x);
+      const g = [...x.parentElement.children].filter((c) => ok(c) && kin(x, c) && (!named || isCmtNamed(c)));
+      if (g.length < 2) continue;
+      if (g.filter((c) => sig(c) === sig(x) && (up === 0 || like(c))).length * 2 > g.length) return g;
+    }
+    for (x = el; x && x !== root; x = x.parentElement) if (isCmtNamed(x)) return [x];
+    return [el];
+  }
   const CMT_RE = /cmt|comment|reply|댓글|코멘트/i;
+  function isCmtNamed(el) {
+    return CMT_RE.test(typeof el.className === 'string' ? el.className : '') || CMT_RE.test(typeof el.id === 'string' ? el.id : '');
+  }
+  // 지정한 코멘트 범위는 작은 스크롤 상자로 남기지 않고 펼쳐, 뷰어에서 모든 코멘트가 보이게 한다.
+  function expandCmt(root, cfg, frameIdx) {
+    const spec = cfg && cfg.fields && cfg.fields.cmt;
+    if (!root || !spec || spec.frameIdx !== frameIdx) return;
+    const open = (x) => {
+      if (!/(auto|scroll)/.test(cssOf(x).overflowY)) return; // 붙일 때 목록이 숨겨져 있으면 크기가 0 이라 스타일로만 본다
+      for (const [k, v] of [['max-height', 'none'], ['height', 'auto'], ['overflow-y', 'visible'], ['overflow-x', 'visible']]) x.style.setProperty(k, v, 'important');
+    };
+    for (const el of cmtRange(resolveInRoot(root, spec, false, true), root)) {
+      [...el.querySelectorAll('*')].reverse().forEach(open);
+      for (let x = el; x && x !== root; x = x.parentElement) open(x);
+    }
+  }
   const BLOCK_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
   function joinLines(arr) {
@@ -748,23 +794,18 @@
     const root = body && body.shadowRoot && body.shadowRoot.querySelector('[data-isv-root]');
     if (!root) return { detail: '', comment: '', hasBody: false };
     const cmtSpec = (cfg && cfg.fields && cfg.fields.cmt) || null;
-    const isCmtByRe = (el) => {
-      const cls = typeof el.className === 'string' ? el.className : '';
-      const id = typeof el.id === 'string' ? el.id : '';
-      return CMT_RE.test(cls) || CMT_RE.test(id);
-    };
     let matchedSpec = false;
-    let specMainEl = null;
+    const cmtSet = new Set(); // 학습한 코멘트 범위(반복 목록이면 목록 전체)
     const specFrameEls = new Map();
     if (cmtSpec) {
       if (cmtSpec.frameIdx >= 0) {
         const fr = root.querySelectorAll('iframe')[cmtSpec.frameIdx];
-        const froot = fr ? frameRootOf(fr) : null;
-        const hit = froot ? resolveInRoot(froot, cmtSpec) : null;
-        if (hit) { matchedSpec = true; specFrameEls.set(cmtSpec.frameIdx, { froot, hit }); }
+        const froot = fr ? frameRootOf(fr) : null; // srcdoc 은 부를 때마다 새로 파싱하므로 이 froot 를 그대로 걷는다
+        const hit = froot ? resolveInRoot(froot, cmtSpec, false, true) : null;
+        if (hit) { matchedSpec = true; cmtRange(hit, froot).forEach((n) => cmtSet.add(n)); specFrameEls.set(cmtSpec.frameIdx, { froot, hit }); }
       } else {
-        const hit = resolveInRoot(root, cmtSpec);
-        if (hit) { matchedSpec = true; specMainEl = hit; }
+        const hit = resolveInRoot(root, cmtSpec, false, true);
+        if (hit) { matchedSpec = true; cmtRange(hit, root).forEach((n) => cmtSet.add(n)); }
       }
     }
     const det = [], cmt = [];
@@ -772,8 +813,7 @@
     iframes.forEach((fr, i) => { fr._isvFidx = i; });
     try {
       collectLines(root, det, cmt, {
-        targetCmtEl: specMainEl,
-        isCmt: (n, targetCmtEl) => (matchedSpec ? n === targetCmtEl : isCmtByRe(n)),
+        isCmt: (n) => (matchedSpec ? cmtSet.has(n) : isCmtNamed(n)),
         frameInfo: (n) => {
           const fidx = n._isvFidx;
           return fidx !== undefined ? specFrameEls.get(fidx) : null;
@@ -782,27 +822,45 @@
     } finally {
       iframes.forEach((fr) => { delete fr._isvFidx; });
     }
-    return { detail: joinLines(det), comment: joinLines(cmt), hasBody: true };
+    const comment = joinLines(cmt);
+    // 지정한 자리가 이 건에서 비어 있으면(모양이 다른 건) 이름으로 코멘트를 다시 찾는다
+    if (matchedSpec && !comment) {
+      const alt = readDetailTexts(sec, null);
+      if (alt.comment) return Object.assign(alt, { cmtRange: true });
+    }
+    return { detail: joinLines(det), comment, hasBody: true, cmtRange: matchedSpec || !!(cmtSpec && comment) };
   }
+  // 작업내용 정하는 순서: ① 학습한 작업내용 칸의 완료 작업 줄 → ② 상세 → ③ 코멘트(학습한 코멘트 범위가 있으면 자동, 없으면 체크했을 때만)
+  //   → ④ 그래도 없으면 완료 표현이 없는 글을 그대로(학습한 작업내용 칸 → 학습한 코멘트 범위) 쓰고 asIs 로 표시. 모두 없으면 확인 필요.
+  // 출처는 상세/코멘트/없음 셋 중 하나. auto: 학습한 코멘트 범위를 자동으로 본 경우(체크 칸 불필요).
   function resolveWork(sec, cfg) {
     const WL = globalThis.ISVWorklog;
+    const base = { work: '', src: '없음', needCheck: false, cmtEmpty: false, hasBody: true, asIs: false, cut: false, auto: false };
     const learned = WL && WL.pickLearned ? cleanCell(WL.pickLearned(sec._workLearned)) : '';
-    if (learned) {
-      return { work: learned, src: '상세', needCheck: false, cmtEmpty: false, hasBody: true };
-    }
+    if (learned) return Object.assign(base, { work: learned, src: '상세' });
     const texts = readDetailTexts(sec, cfg);
+    base.hasBody = texts.hasBody;
+    const auto = !!(texts.hasBody && texts.cmtRange); // 학습한 코멘트 범위가 이 건에서 실제로 찾아짐
+    base.auto = auto;
+    base.needCheck = !auto;
     const detWork = WL && WL.findWork ? cleanCell(WL.findWork(texts.detail)) : '';
-    if (detWork) {
-      return { work: detWork, src: '상세', needCheck: false, cmtEmpty: false, hasBody: texts.hasBody };
+    if (detWork) return Object.assign(base, { work: detWork, src: '상세', needCheck: false });
+    const useCmt = texts.hasBody && (auto || sec._wChk);
+    if (useCmt) {
+      // 학습한 범위는 처음 3건이 아니라 해당 줄을 모두 본다
+      const info = auto && WL && WL.findWorkInfo ? WL.findWorkInfo(texts.comment) : { text: WL && WL.findWork ? WL.findWork(texts.comment) : '', cut: false };
+      const cmtWork = cleanCell(info.text);
+      if (cmtWork) return Object.assign(base, { work: cmtWork, src: '코멘트', cut: info.cut });
     }
-    if (sec._wChk && texts.hasBody) {
-      const cmtWork = WL && WL.findWork ? cleanCell(WL.findWork(texts.comment)) : '';
-      if (cmtWork) {
-        return { work: cmtWork, src: '코멘트', needCheck: true, cmtEmpty: false, hasBody: true };
-      }
-      return { work: '', src: '없음', needCheck: true, cmtEmpty: true, hasBody: true };
+    // 완료 표현이 없는 글: 범위 안의 쓸 만한 줄을 그대로(내용을 만들지 않음). 뜻은 사용자가 보고 확인한다.
+    const rw = WL && WL.rangeWork ? WL.rangeWork(sec._workLearned) : { text: '' };
+    if (cleanCell(rw.text)) return Object.assign(base, { work: cleanCell(rw.text), src: '상세', asIs: true, cut: rw.cut });
+    if (auto) {
+      const rc = WL && WL.rangeWork ? WL.rangeWork(texts.comment, { stripAuthor: true }) : { text: '' };
+      if (cleanCell(rc.text)) return Object.assign(base, { work: cleanCell(rc.text), src: '코멘트', asIs: true, cut: rc.cut });
     }
-    return { work: '', src: '없음', needCheck: true, cmtEmpty: false, hasBody: texts.hasBody };
+    base.cmtEmpty = !!useCmt;
+    return base;
   }
 
   // ───────────────────────── 복사(클론) ─────────────────────────
@@ -895,6 +953,8 @@
           try {
             const cd = c.contentDocument;
             restoreScroll(cd);
+            const vr = c.closest('[data-isv-root]');
+            if (vr) expandCmt(cd.body, viewer.cfg, [...vr.querySelectorAll('iframe')].indexOf(c));
             // 복사된 프레임 안을 클릭한 뒤에도 j/k/Esc 가 동작하도록
             cd.addEventListener('keydown', (ev) => viewer.onKey(ev));
             if (viewer.lastQ) viewer.searchFrameLater(c);
@@ -1791,7 +1851,7 @@
       user: '3/10 단계: 상세 창에서 [사용자이름] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
       dept: '4/10 단계: 상세 창에서 [부서] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
       work: '5/10 단계: 상세 창에서 [작업내용] 항목을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
-      cmt: '6/10 단계: 상세 창에서 [코멘트 영역]을 클릭하세요. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
+      cmt: '6/10 단계: 상세 창에서 [코멘트 영역]을 클릭하세요. 코멘트가 여러 개면 한 개만 눌러도 같은 모양 전체를 범위로 봅니다. (↑ 더 넓게 / ↓ 더 좁게, 없으면 [건너뛰기])',
       close: '7/10 단계: 상세 창의 닫기 버튼(X 또는 닫기)을 클릭하세요. Esc 키로만 닫히면 패널의 [Esc로 닫힘]을 누르세요.',
       next: '8/10 단계: 목록 아래 페이지 번호 "2"를 클릭하세요(실제로 이동하지 않습니다). 다음 페이지가 없으면 [건너뛰기].',
       sin: '9/10 단계: 검색 영역의 [인시던트 번호 입력 칸]을 클릭하세요(실제로 입력·조회하지 않습니다). 사용하지 않으면 [건너뛰기].',
@@ -2111,7 +2171,13 @@
       this.tmp.fields[kind] = info;
       const idx = FIELD_STEPS.indexOf(kind);
       const name = FIELD_NAMES[kind] || kind;
-      const sample = info.sample ? ' ("' + info.sample + '")' : '';
+      let sample = info.sample ? ' ("' + info.sample + '")' : '';
+      if (kind === 'cmt') {
+        // 코멘트가 같은 모양으로 반복되면 한 건만 눌러도 목록 전체가 범위가 된다(건수를 알려 줌)
+        const md = this.tmp.modalEl;
+        const n = cmtRange(el, el.ownerDocument === md.ownerDocument ? md : (el.ownerDocument.body || el.ownerDocument.documentElement)).length;
+        if (n > 1) sample += ' · 같은 모양 ' + n + '건을 모두 코멘트 범위로 봅니다';
+      }
       this.hideHl();
       this.lastTarget = null; this.cands = null;
       if (idx >= 0 && idx < FIELD_STEPS.length - 1) {
@@ -2999,11 +3065,13 @@
       const txt = bar.querySelector('.isv-wtxt');
       const lbl = bar.querySelector('.isv-wlbl');
       const chk = bar.querySelector('.isv-wchk');
-      bar.classList.toggle('isv-warn', !res.work);
+      bar.classList.toggle('isv-warn', !res.work || res.asIs);
       if (res.work) {
-        txt.textContent = '작업내용: ' + res.work + ' (출처: ' + res.src + ')';
+        txt.textContent = '작업내용: ' + res.work + ' (출처: ' + res.src + ')' +
+          (res.asIs ? ' ※ 완료 표현이 없어 ' + (res.src === '코멘트' ? '학습한 코멘트 범위' : '학습한 작업내용 칸') + '의 글을 그대로 썼습니다. 내용을 확인하세요.' : (res.auto && res.src === '코멘트' ? ' · 학습한 코멘트 범위 전체에서 찾음' : '')) +
+          (res.cut ? ' (너무 길어 앞부분만 담았습니다)' : '');
       } else if (res.cmtEmpty) {
-        txt.textContent = '작업내용: 확인 필요 (코멘트에도 없음) (출처: 없음)';
+        txt.textContent = '작업내용: 확인 필요 (' + (res.auto ? '학습한 코멘트 범위에도 쓸 내용 없음' : '코멘트에도 없음') + ') (출처: 없음)';
       } else {
         txt.textContent = '작업내용: 확인 필요 (출처: 없음)';
       }
@@ -3267,7 +3335,10 @@
       sec._dept = flds.dept;
       sec._workLearned = flds.work;
       this.listAll.appendChild(sec);
-      if (body.shadowRoot) restoreScroll(body.shadowRoot);
+      if (body.shadowRoot) {
+        restoreScroll(body.shadowRoot);
+        expandCmt(node, this.cfg, -1);
+      }
       this.io.observe(sec);
       this.fio.observe(sec);
       // 이미지 등이 늦게 들어와 너비가 바뀌는 경우: 잠시 뒤 한 번 더(화면 근처일 때만)
@@ -3476,6 +3547,7 @@
       sr.appendChild(node);
       node.setAttribute('data-isv-root', '1');
       restoreScroll(sr);
+      expandCmt(node, this.cfg, -1);
       const flds = extractFields(node, this.cfg);
       sec._user = flds.user;
       sec._dept = flds.dept;
