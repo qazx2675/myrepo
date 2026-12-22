@@ -52,3 +52,13 @@ func TestParseTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTargetsShortDate(t *testing.T) {
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	for _, d := range []string{"12-18", "12.18", "12/18", "2026.12.18."} {
+		items, warnings := ParseTargets(d+" REQ-1002", now)
+		if len(items) != 1 || items[0] != (Target{"2026-12-18", "REQ-1002"}) || len(warnings) != 0 {
+			t.Errorf("%s: %v %v", d, items, warnings)
+		}
+	}
+}

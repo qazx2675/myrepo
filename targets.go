@@ -14,9 +14,9 @@ type Target struct {
 }
 
 var (
-	reDateYMD  = regexp.MustCompile(`^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$`)
+	reDateYMD  = regexp.MustCompile(`^(\d{4})[-./](\d{1,2})[-./](\d{1,2})\.?$`)
 	reDate8    = regexp.MustCompile(`^(\d{4})(\d{2})(\d{2})$`)
-	reDateMD   = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})$`)
+	reDateMD   = regexp.MustCompile(`^(\d{1,2})[-./](\d{1,2})\.?$`)
 	reTimeOnly = regexp.MustCompile(`^\d{1,2}:\d{2}(:\d{2})?$`)
 )
 
