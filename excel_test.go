@@ -17,6 +17,7 @@ import (
 	"time"
 
 	ole "github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 )
 
 // ---------- 엑셀 프로세스 확인 ----------
@@ -313,21 +314,60 @@ func TestExcelReadReference(t *testing.T) {
 	}
 }
 
+// 제목 이름이 달라도 열 위치로 읽고, 앞에 있는 안내 시트에 끌려가지 않는다.
+func TestExcelReadReferenceRenamed(t *testing.T) {
+	fillRef := func(ws *ole.IDispatch, lines [][]string) {
+		for i, line := range lines {
+			for j, v := range line {
+				set(t, ws, addr(i+1, j+1, i+1, j+1), v)
+			}
+		}
+	}
+	path := makeBook(t, "다른제목.xlsx", xlOpenXMLWorkbook, func(wb, ws *ole.IDispatch) {
+		fillRef(ws, [][]string{
+			{"기준표 2026", "", ""},
+			{"분류", "상세", "작업"},
+			{"인시던트관리", "하드웨어 교체", "OO 교체"},
+			{"분류", "상세", "작업"},
+			{"서비스 요청관리", "OS 재설치", "OO 등 OO대 재설치"},
+		})
+		addSheet(t, wb, "안내", func(ws *ole.IDispatch) { // 3칸이 모두 찬 안내 시트는 칸(OO)이 없어 기준표로 뽑히지 않는다
+			fillRef(ws, [][]string{{"항목", "설명", "비고"}, {"사용법", "아래 시트를 보세요", "문의는 팀장"}})
+		})
+	})
+	got, err := ReadReference(path)
+	must(t, err)
+	want := []RefRow{{"인시던트관리", "하드웨어 교체", "OO 교체"}, {"서비스 요청관리", "OS 재설치", "OO 등 OO대 재설치"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
+	}
+	// 어느 시트에도 칸이 없으면 기준표 행이 나온 첫 시트를 쓴다.
+	plain := makeBook(t, "칸없음.xlsx", xlOpenXMLWorkbook, func(wb, ws *ole.IDispatch) {
+		fillRef(ws, [][]string{{"a", "b", "c"}, {"인시던트관리", "장애 점검", "점검"}})
+		addSheet(t, wb, "빈시트", func(*ole.IDispatch) {})
+	})
+	got, err = ReadReference(plain)
+	must(t, err)
+	if want := []RefRow{{"인시던트관리", "장애 점검", "점검"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
+	}
+}
+
 func TestExcelReadErrors(t *testing.T) {
 	one := makeBook(t, "한칸.xlsx", xlOpenXMLWorkbook, func(_, ws *ole.IDispatch) { set(t, ws, "A1", "x") })
 	_, err := ReadReference(one)
-	if err == nil || !strings.Contains(err.Error(), "한칸.xlsx") || !strings.Contains(err.Error(), "구분, 세부내용, 작업내용") {
+	if err == nil || !strings.Contains(err.Error(), "한칸.xlsx") || !strings.Contains(err.Error(), "기준표를 찾지 못했습니다") {
 		t.Error(err)
 	}
 	part := makeBook(t, "일부.xlsx", xlOpenXMLWorkbook, func(_, ws *ole.IDispatch) {
-		for i, h := range histColumns[:7] {
+		for i, h := range histColumns[:6] { // 6칸뿐이면 제목 줄이 아니다
 			set(t, ws, addr(3, i+1, 3, i+1), h)
 		}
 	})
-	if _, err = ReadHistory(part); err == nil || !strings.Contains(err.Error(), "없는 열: 부서, 구분(인시던트).") {
+	if _, err = ReadHistory(part); err == nil || !strings.Contains(err.Error(), "일부.xlsx") || !strings.Contains(err.Error(), "업무량 표를 찾지 못했습니다") {
 		t.Error(err)
 	}
-	if _, err = WriteResult(part, t.TempDir(), sampleRows, fixedNow); err == nil || !strings.Contains(err.Error(), "없는 열: 부서, 구분(인시던트).") {
+	if _, err = WriteResult(part, t.TempDir(), sampleRows, fixedNow); err == nil || !strings.Contains(err.Error(), "업무량 표를 찾지 못했습니다") {
 		t.Error(err)
 	}
 	// 암호 파일은 숨은 암호 창에서 멈추지 않고 오류가 나야 한다.
@@ -351,20 +391,35 @@ func TestExcelReadErrors(t *testing.T) {
 	}
 }
 
+// 제목 이름이 달라도 A~I 위치로 읽는다. 통계 시트와 안내 시트는 읽지 않는다.
 func TestExcelReadHistoryOrderAndSheets(t *testing.T) {
-	order := []int{8, 4, 3, 2, 0, 1, 5, 6, 7} // 열 순서를 섞는다
+	renamed := []string{"일자", "인프라", "분류", "상세", "작업", "시간", "요청", "팀", "번호"}
 	path := makeBook(t, "과거.xlsx", xlOpenXMLWorkbook, func(wb, ws *ole.IDispatch) {
 		fillSheet := func(ws *ole.IDispatch, top int, no any) {
-			for i, k := range order {
-				set(t, ws, addr(top, i+3, top, i+3), histColumns[k])
+			for i, h := range renamed {
+				set(t, ws, addr(top, i+1, top, i+1), h)
 			}
-			must(t, rangeCall(ws, addr(top, 3, top+1, 3), "Merge")) // 세로로 병합된 제목
-			for i, v := range []any{no, "작업1", "세부1", "구분1"} {
+			must(t, rangeCall(ws, addr(top, 1, top+1, 1), "Merge")) // 세로로 병합된 제목
+			set(t, ws, addr(top+2, 1, top+2, 1), 46000)
+			for i, v := range []any{"구분1", "세부1", "작업1"} {
 				set(t, ws, addr(top+2, i+3, top+2, i+3), v)
 			}
+			set(t, ws, addr(top+2, 9, top+2, 9), no)
 		}
 		fillSheet(ws, 18, 1001)
-		addSheet(t, wb, "12월", func(ws *ole.IDispatch) { fillSheet(ws, 2, "REQ-7") })
+		addSheet(t, wb, "12월", func(ws *ole.IDispatch) {
+			fillSheet(ws, 2, "REQ-7")
+			for i, h := range renamed { // 중간에 반복된 제목은 읽지 않는다
+				set(t, ws, addr(5, i+1, 5, i+1), h)
+			}
+		})
+		addSheet(t, wb, "통계", func(ws *ole.IDispatch) {
+			for i, h := range []string{"구분", "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월"} {
+				set(t, ws, addr(1, i+1, 1, i+1), h)
+				set(t, ws, addr(2, i+1, 2, i+1), map[bool]any{true: "서버", false: i}[i == 0])
+			}
+		})
+		addSheet(t, wb, "안내", func(ws *ole.IDispatch) { set(t, ws, "A1", "이 파일은 업무량입니다") })
 	})
 	got, err := ReadHistory(path)
 	must(t, err)
@@ -408,8 +463,8 @@ func TestExcelReadWhileOpen(t *testing.T) {
 			defer wb.Release()
 			defer call(wb, "Close", false)
 			excelMuFree(func() { close(ready); <-done })
-			if getStr(wb, "FullName") == "" {
-				return fmt.Errorf("사용자의 파일이 닫힘")
+			if _, err := oleutil.GetProperty(wb, "FullName"); err != nil {
+				return fmt.Errorf("사용자의 파일을 쓸 수 없음%s", comCode(err))
 			}
 			return nil
 		})
@@ -503,6 +558,38 @@ func TestExcelWriteResult(t *testing.T) {
 			})
 		})
 	}
+}
+
+// 제목 이름이 달라도 A~I 위치로 쓰고, 과거 제목은 그대로 둔다. 자료가 있는 시트가 제목만 있는 시트보다 먼저 뽑힌다.
+func TestExcelWriteRenamedHeaders(t *testing.T) {
+	renamed := []string{"일자", "인프라", "분류", "상세", "작업", "시\n간", "요청", "팀", "번호"}
+	hist := pastBook(t, "다른제목.xlsx", xlOpenXMLWorkbook, 3, func(wb, ws *ole.IDispatch) {
+		for i, h := range renamed {
+			set(t, ws, addr(4, i+1, 4, i+1), h)
+		}
+		addSheet(t, wb, "제목만", func(ws *ole.IDispatch) {
+			for i, h := range renamed {
+				set(t, ws, addr(1, i+1, 1, i+1), h)
+			}
+		})
+		addSheet(t, wb, "통계", func(ws *ole.IDispatch) {
+			for i := 1; i <= 9; i++ {
+				set(t, ws, addr(1, i, 1, i), fmt.Sprintf("열%d", i))
+				set(t, ws, addr(2, i, 2, i), "서버")
+			}
+		})
+	})
+	out, err := WriteResult(hist, t.TempDir(), sampleRows, fixedNow)
+	must(t, err)
+	inspect(t, out, func(wb, ws *ole.IDispatch) {
+		checkSample(t, wb, ws, 5)
+		for i, h := range renamed {
+			if got := rangeStr(ws, addr(4, i+1, 4, i+1), "Value2"); got != h {
+				t.Errorf("제목 %q, want %q", got, h)
+			}
+		}
+	})
+	checkNoLeak(t, out)
 }
 
 func TestExcelWritePlain(t *testing.T) {

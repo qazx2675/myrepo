@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,8 @@ const (
 	colNo     = "구분(인시던트)"
 
 	headerScanRows = 20
+	minHeaderCells = 7   // 제목 줄에서 A~I 중 채워져 있어야 하는 칸 수
+	belowScanRows  = 200 // 제목 아래에서 날짜를 찾는 행 수
 	readChunk      = 5000
 	yellow         = 0xA8F1FF // #FFF1A8 (엑셀은 BGR 순서)
 
@@ -59,46 +62,104 @@ func normHeader(s string) string {
 	return strings.Join(strings.Fields(s), "")
 }
 
-// findHeader 는 names 가 모두 있는 행(0부터)과 열 위치를 찾는다.
-// 없으면 row 는 -1, missing 은 가장 비슷한 행에 없는 열이다.
-func findHeader(grid [][]string, names []string) (row int, cols map[string]int, missing []string) {
-	missing = names
-	for r, line := range grid {
-		found := map[string]int{}
-		for c, v := range line {
-			n := normHeader(v)
-			if _, dup := found[n]; !dup && slices.Contains(names, n) {
-				found[n] = c
+// cellAt 은 줄이 짧아도 안전하게 칸 값을 돌려준다.
+func cellAt(line []string, i int) string {
+	if i < len(line) {
+		return line[i]
+	}
+	return ""
+}
+
+var (
+	dateNumRe = regexp.MustCompile(`^(?:\d{2,4}\s*[-./]\s*)?\d{1,2}\s*[-./]\s*\d{1,2}\.?(?:$|[\sT(（]|[월화수목금토일])`)
+	dateKorRe = regexp.MustCompile(`^(?:\d{2,4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일`)
+)
+
+// isDateLike 는 날짜처럼 보이는 값인지 본다. 엑셀 날짜는 Value2 로 읽으면 46000 같은 숫자다.
+// 1, 2, 3 같은 일련번호는 날짜가 아니다. 그래야 맨 앞에 번호 열이 있는 표를 한 칸 밀려 읽지 않는다.
+func isDateLike(s string) bool {
+	s = strings.TrimSpace(s)
+	if n, err := strconv.ParseFloat(s, 64); err == nil {
+		return n >= 30000 && n < 80000 // 1982년 ~ 2119년
+	}
+	return dateNumRe.MatchString(s) || dateKorRe.MatchString(s)
+}
+
+// findHeader 는 과거 업무량의 제목 행(0부터)을 찾는다. 제목 이름은 보지 않는다.
+// 처음 20행 중 A~I 가 minHeaderCells 칸 이상 차 있고 A 가 비지 않았으며 날짜가 아닌 첫 행이다. 없으면 -1.
+func findHeader(grid [][]string) int {
+	for r, line := range grid[:min(len(grid), headerScanRows)] {
+		filled := 0
+		for i := range histColumns {
+			if strings.TrimSpace(cellAt(line, i)) != "" {
+				filled++
 			}
 		}
-		if len(found) == len(names) {
-			return r, found, nil
-		}
-		if len(names)-len(found) < len(missing) {
-			missing = nil
-			for _, n := range names {
-				if _, ok := found[n]; !ok {
-					missing = append(missing, n)
-				}
-			}
+		if a := strings.TrimSpace(cellAt(line, 0)); filled >= minHeaderCells && a != "" && !isDateLike(a) {
+			return r
 		}
 	}
-	return -1, nil, missing
+	return -1
 }
 
-func headerError(path string, missing []string) error {
-	return fmt.Errorf("%q 파일에서 제목 행을 찾지 못했습니다. 없는 열: %s. 처음 %d행 안에 이 제목이 있는지 확인하거나 다른 파일을 고르세요",
-		filepath.Base(path), strings.Join(missing, ", "), headerScanRows)
+// worklogBelow 는 제목 아래 칸으로 업무량 시트인지 가린다. 자료가 없거나 A 에 날짜가 있으면 업무량 시트다.
+// 날짜 없이 자료만 있으면(통계 시트 등) 아니다.
+func worklogBelow(below [][]string) (ok, hasData bool) {
+	hasDate := false
+	for _, line := range below {
+		for i := range histColumns {
+			if strings.TrimSpace(cellAt(line, i)) != "" {
+				hasData = true
+			}
+		}
+		if isDateLike(cellAt(line, 0)) {
+			hasDate = true
+		}
+	}
+	return !hasData || hasDate, hasData
 }
 
-// refRows 는 제목 아래의 A~C 값을 기준표 행으로 바꾼다.
+// sameHeader 는 줄이 제목(head 는 normHeader 를 거친 값)과 칸마다 같은지 본다. 반복된 제목 줄을 알아보는 데 쓴다.
+func sameHeader(line, head []string) bool {
+	for i, h := range head {
+		if normHeader(cellAt(line, i)) != h {
+			return false
+		}
+	}
+	return true
+}
+
+func headerError(path string) error {
+	return fmt.Errorf("%q 파일에서 업무량 표를 찾지 못했습니다. A~I열이 날짜, 인프라구분, 구분, 세부내용, 작업내용, 처리시간, 요청자, 부서, 인시던트 번호 순서인지, 처음 %d행 안에 제목 줄이 있는지 확인하세요. 제목 이름은 달라도 됩니다",
+		filepath.Base(path), headerScanRows)
+}
+
+func refError(path string) error {
+	return fmt.Errorf("%q 파일에서 기준표를 찾지 못했습니다. A열 구분, B열 세부내용, C열 작업내용 순서인지 확인하세요. 제목 이름은 달라도 됩니다", filepath.Base(path))
+}
+
+// refRows 는 A~C 값을 기준표 행으로 바꾼다. 제목은 이름이 아니라 위치로 정한다.
+// 처음 20행에서 A, B, C 가 모두 찬 첫 줄이 제목이다. 그 줄의 C 에 칸(OO 등)이 있으면 제목이 없는 표이고 그 줄이 첫 자료다.
 func refRows(grid [][]string) []RefRow {
+	start, head := len(grid), []string(nil)
+	for r, line := range grid[:min(len(grid), headerScanRows)] {
+		a, b, c := strings.TrimSpace(cellAt(line, 0)), strings.TrimSpace(cellAt(line, 1)), strings.TrimSpace(cellAt(line, 2))
+		if a == "" || b == "" || c == "" {
+			continue
+		}
+		if _, slots := SplitTemplate(c); len(slots) > 0 {
+			start = r
+		} else {
+			start, head = r+1, []string{normHeader(a), normHeader(b), normHeader(c)}
+		}
+		break
+	}
 	var out []RefRow
 	seen := map[RefRow]bool{}
 	gubun, detail := "", ""
-	for _, line := range grid {
-		a, b, c := strings.TrimSpace(line[0]), strings.TrimSpace(line[1]), strings.TrimSpace(line[2])
-		if normHeader(a) == colGubun && normHeader(b) == colDetail { // 중간에 반복된 제목
+	for _, line := range grid[start:] {
+		a, b, c := strings.TrimSpace(cellAt(line, 0)), strings.TrimSpace(cellAt(line, 1)), strings.TrimSpace(cellAt(line, 2))
+		if head != nil && sameHeader(line, head) { // 중간에 반복된 제목
 			continue
 		}
 		if a != "" {
@@ -212,9 +273,12 @@ func usedEnd(ws *ole.IDispatch) (rows, cols int, err error) {
 }
 
 // header 는 찾은 제목이다. 행과 열은 1부터 센다. bottom 은 세로로 병합된 제목의 끝 행이다.
+// text 는 제목 줄 각 칸의 normHeader 값이고, hasData 는 제목 아래에 자료가 있는지다.
 type header struct {
 	bottom, lastRow int
 	cols            map[string]int
+	text            []string
+	hasData         bool
 }
 
 func (h *header) span() (lo, hi int) {
@@ -225,30 +289,41 @@ func (h *header) span() (lo, hi int) {
 	return lo, hi
 }
 
-// sheetHeader 는 시트의 처음 20행에서 제목을 찾는다. 없으면 h 는 nil.
-func sheetHeader(ws *ole.IDispatch, names []string) (h *header, missing []string, err error) {
-	rows, cols, err := usedEnd(ws)
+// sheetHeader 는 시트의 처음 20행에서 제목을 찾는다. 열은 A~I 로 정해져 있다. 제목이 없거나 업무량 시트가 아니면 h 는 nil.
+func sheetHeader(ws *ole.IDispatch) (h *header, err error) {
+	rows, _, err := usedEnd(ws)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	grid, err := readBlock(ws, "Value2", addr(1, 1, min(rows, headerScanRows), cols))
+	grid, err := readBlock(ws, "Value2", addr(1, 1, min(rows, headerScanRows), len(histColumns)))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	r, found, missing := findHeader(grid, names)
+	r := findHeader(grid)
 	if r < 0 {
-		return nil, missing, nil
+		return nil, nil
 	}
-	h = &header{lastRow: rows, cols: map[string]int{}}
-	for n, c := range found {
-		h.cols[n] = c + 1
-		high, err := mergedRows(ws, r+1, c+1)
+	var below [][]string
+	if first := r + 2; first <= rows { // 날짜는 제목 바로 아래 일부만 본다
+		if below, err = readBlock(ws, "Value2", addr(first, 1, min(rows, r+1+belowScanRows), len(histColumns))); err != nil {
+			return nil, err
+		}
+	}
+	ok, hasData := worklogBelow(below)
+	if !ok {
+		return nil, nil
+	}
+	h = &header{lastRow: rows, hasData: hasData, cols: map[string]int{}}
+	for i, n := range histColumns {
+		h.cols[n] = i + 1
+		h.text = append(h.text, normHeader(cellAt(grid[r], i)))
+		high, err := mergedRows(ws, r+1, i+1)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		h.bottom = max(h.bottom, r+high)
 	}
-	return h, nil, nil
+	return h, nil
 }
 
 // mergedRows 는 셀이 든 병합 영역의 행 수다. 병합이 없으면 1.
@@ -261,22 +336,16 @@ func mergedRows(ws *ole.IDispatch, r, c int) (n int, err error) {
 	return n, err
 }
 
-// eachHeader 는 제목이 있는 시트마다 fn 을 부른다. fn 이 false 를 주면 멈춘다.
-func eachHeader(wb *ole.IDispatch, path string, names []string, fn func(ws *ole.IDispatch, h *header) (more bool, err error)) error {
+// eachHeader 는 업무량 표가 있는 시트마다 fn 을 부른다. fn 이 false 를 주면 멈춘다.
+func eachHeader(wb *ole.IDispatch, path string, fn func(ws *ole.IDispatch, h *header) (more bool, err error)) error {
 	return with(wb, "Worksheets", func(sheets *ole.IDispatch) error {
-		missing, found := names, false
+		found := false
 		for i, n := 1, int(getNum(sheets, "Count")); i <= n; i++ {
 			more := true
 			err := with(sheets, "Item", func(ws *ole.IDispatch) error {
-				h, miss, err := sheetHeader(ws, names)
-				if err != nil {
+				h, err := sheetHeader(ws)
+				if err != nil || h == nil {
 					return err
-				}
-				if h == nil {
-					if len(miss) < len(missing) {
-						missing = miss
-					}
-					return nil
 				}
 				found = true
 				more, err = fn(ws, h)
@@ -290,7 +359,7 @@ func eachHeader(wb *ole.IDispatch, path string, names []string, fn func(ws *ole.
 			}
 		}
 		if !found {
-			return headerError(path, missing)
+			return headerError(path)
 		}
 		return nil
 	})
@@ -317,7 +386,8 @@ func readError(path string, err error) error {
 	return err
 }
 
-// ReadReference 는 기준표(A 구분, B 세부내용, C 작업내용)를 읽는다. 제목이 있는 첫 시트를 쓴다.
+// ReadReference 는 기준표(A 구분, B 세부내용, C 작업내용)를 읽는다. 열 위치로 정하고 제목 이름은 보지 않는다.
+// 칸(OO 등)이 있는 작업내용이 든 첫 시트를 쓰고, 없으면 기준표 행이 나온 첫 시트를 쓴다.
 func ReadReference(path string) ([]RefRow, error) {
 	abs, err := checkFile(path)
 	if err != nil {
@@ -326,16 +396,39 @@ func ReadReference(path string) ([]RefRow, error) {
 	var out []RefRow
 	err = withExcel(func(_, books *ole.IDispatch) error {
 		return withSource(books, abs, func(wb *ole.IDispatch) error {
-			return eachHeader(wb, abs, refColumns, func(ws *ole.IDispatch, h *header) (bool, error) {
-				for i, n := range refColumns {
-					if h.cols[n] != i+1 {
-						return false, fmt.Errorf("%q 파일의 열 순서가 다릅니다. A열 구분, B열 세부내용, C열 작업내용 순서인 기준표를 고르세요", filepath.Base(abs))
+			return with(wb, "Worksheets", func(sheets *ole.IDispatch) error {
+				var first []RefRow
+				for i, n := 1, int(getNum(sheets, "Count")); i <= n && out == nil; i++ {
+					err := with(sheets, "Item", func(ws *ole.IDispatch) error {
+						rows, _, err := usedEnd(ws)
+						if err != nil {
+							return err
+						}
+						h := &header{lastRow: rows, cols: map[string]int{}}
+						for j, c := range refColumns {
+							h.cols[c] = j + 1
+						}
+						var grid [][]string
+						if err := eachChunk(ws, h, func(_ int, g [][]string) { grid = append(grid, g...) }); err != nil {
+							return err
+						}
+						got := refRows(grid)
+						if first == nil {
+							first = got
+						}
+						if slices.ContainsFunc(got, func(r RefRow) bool { _, slots := SplitTemplate(r.Template); return len(slots) > 0 }) {
+							out = got
+						}
+						return nil
+					}, i)
+					if err != nil {
+						return err
 					}
 				}
-				var grid [][]string
-				err := eachChunk(ws, h, func(_ int, g [][]string) { grid = append(grid, g...) })
-				out = refRows(grid)
-				return false, err
+				if out == nil {
+					out = first
+				}
+				return nil
 			})
 		})
 	})
@@ -343,12 +436,12 @@ func ReadReference(path string) ([]RefRow, error) {
 		return nil, readError(abs, err)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%q 파일에 기준표 내용이 없습니다. 제목 아래에 행이 있는지 확인하세요", filepath.Base(abs))
+		return nil, refError(abs)
 	}
 	return out, nil
 }
 
-// ReadHistory 는 과거 업무량을 읽는다. 월별로 나뉜 파일을 위해 제목이 있는 시트를 모두 읽는다.
+// ReadHistory 는 과거 업무량을 읽는다. 월별로 나뉜 파일을 위해 업무량 표가 있는 시트를 모두 읽는다.
 func ReadHistory(path string) ([]HistRow, error) {
 	abs, err := checkFile(path)
 	if err != nil {
@@ -357,13 +450,13 @@ func ReadHistory(path string) ([]HistRow, error) {
 	out := []HistRow{}
 	err = withExcel(func(_, books *ole.IDispatch) error {
 		return withSource(books, abs, func(wb *ole.IDispatch) error {
-			return eachHeader(wb, abs, histColumns, func(ws *ole.IDispatch, h *header) (bool, error) {
+			return eachHeader(wb, abs, func(ws *ole.IDispatch, h *header) (bool, error) {
 				lo, _ := h.span()
 				return true, eachChunk(ws, h, func(_ int, grid [][]string) {
 					for _, line := range grid {
 						get := func(n string) string { return strings.TrimSpace(line[h.cols[n]-lo]) }
 						row := HistRow{Gubun: get(colGubun), Detail: get(colDetail), Work: get(colWork), No: get(colNo)}
-						if row != (HistRow{}) && normHeader(row.No) != colNo { // 빈 행과 반복된 제목은 뺀다
+						if row != (HistRow{}) && !sameHeader(line, h.text) { // 빈 행과 반복된 제목은 뺀다
 							out = append(out, row)
 						}
 					}

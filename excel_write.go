@@ -100,18 +100,26 @@ func plainHeader(ws *ole.IDispatch) (*header, error) {
 
 // copySheet 는 제목이 있는 시트를 새 통합 문서로 복사하고 과거 자료를 지운 뒤 finish 를 부른다.
 func copySheet(app, src *ole.IDispatch, path string, finish func(wb, ws *ole.IDispatch, h *header, dataRow int) error) error {
-	// 보이는 시트를 먼저 고르고, 없으면 숨긴 시트를 쓴다.
-	index, visible := 0, false
-	err := eachHeader(src, path, histColumns, func(ws *ole.IDispatch, _ *header) (bool, error) {
-		visible = getNum(ws, "Visible") == xlSheetVisible
-		if index == 0 || visible {
-			index = int(getNum(ws, "Index"))
+	// 자료가 있는 시트를 먼저, 같으면 보이는 시트를 먼저 고른다. 그래도 같으면 앞의 시트다.
+	index, rank := 0, -1
+	err := eachHeader(src, path, func(ws *ole.IDispatch, h *header) (bool, error) {
+		visible := getNum(ws, "Visible") == xlSheetVisible
+		r := 0
+		if h.hasData {
+			r += 2
 		}
-		return !visible, nil
+		if visible {
+			r++
+		}
+		if r > rank {
+			index, rank = int(getNum(ws, "Index")), r
+		}
+		return r < 3, nil // 자료가 있는 보이는 시트보다 나은 시트는 없다
 	})
 	if err != nil {
 		return err
 	}
+	visible := rank&1 == 1
 	// Index 는 차트 시트도 세므로 Worksheets 가 아니라 Sheets 에서 얻는다.
 	err = with(src, "Sheets", func(ws *ole.IDispatch) error {
 		if !visible { // 숨긴 시트는 복사되지 않는다. 원본은 저장하지 않으므로 바뀌지 않는다
@@ -144,12 +152,12 @@ func copySheet(app, src *ole.IDispatch, path string, finish func(wb, ws *ole.IDi
 		if err := dropFilters(ws); err != nil {
 			return err
 		}
-		h, missing, err := sheetHeader(ws, histColumns)
+		h, err := sheetHeader(ws)
 		if err != nil {
 			return err
 		}
 		if h == nil {
-			return headerError(path, missing)
+			return headerError(path)
 		}
 		dataRow, err := trimData(ws, h)
 		if err != nil {

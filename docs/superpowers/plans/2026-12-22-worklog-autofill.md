@@ -234,7 +234,7 @@ func WriteResult(histPath, outDir string, rows []OutRow, now time.Time) (string,
 
 - [ ] **Step 1: Write the failing tests.** The tests make synthetic workbooks through COM in `t.TempDir()`.
   - `ReadReference` skips the header row, fills merged or blank A cells from the cell above, skips rows with a blank B and C, and removes equal rows.
-  - `ReadHistory` finds the header in the first 20 rows of any sheet by name, in any column order. It ignores spaces and line breaks in header names. `구분(인시던트)` and `구분` are different columns. If the header is missing, the error names the missing columns in Korean.
+  - `ReadHistory` reads by column position, not by header name (changed in v0.1.1). In the first 20 rows of each sheet, a row with at least 7 of the 9 cells filled is the title row. Columns A–I are read as date, infrastructure type, category, detail, work content, processing time, requester, department, and incident number, in this order. Sheets whose column A has no dates are skipped.
   - `ReadHistory` reads 5,000 rows in less than 10 seconds.
   - `WriteResult` makes `업무량_YYYYMMDD_HHMMSS.xlsx`. If the name exists, it adds `_2`. The header text, column widths, and first data row format equal the past workbook. The file contains the new rows only and one sheet. `처리시간` is empty. `인프라구분` is `OO`. The date is a real Excel date. Cells with `OO` or `확인 필요` have fill color `#FFF1A8`. If `Unsure` is true, `구분`, `세부내용` and `작업내용` also have this color. Other cells do not get this color.
   - A work text `=1+1` has `HasFormula = false` and the value `=1+1`.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	ole "github.com/go-ole/go-ole"
@@ -82,6 +83,10 @@ func openBooks(app *ole.IDispatch) (n float64) {
 // quitExcel 은 우리 엑셀을 끝낸다. 우리 파일은 이미 닫혔으므로, 시작 때(base)보다 많으면 사용자가
 // 탐색기에서 연 것이 숨은 엑셀로 들어온 경우다. 이때는 끄지 않고 화면에 보여준다.
 func quitExcel(app *ole.IDispatch, base float64) {
+	// 엑셀이 바쁘면 호출을 거절한다. 그대로 두면 숨은 엑셀이 남으므로 잠시 기다린다.
+	for i := 0; i < 50 && with(app, "Workbooks", func(*ole.IDispatch) error { return nil }) != nil; i++ {
+		time.Sleep(200 * time.Millisecond)
+	}
 	if openBooks(app) > base {
 		put(app, "ScreenUpdating", true)
 		put(app, "DisplayAlerts", true)
@@ -89,7 +94,9 @@ func quitExcel(app *ole.IDispatch, base float64) {
 		put(app, "UserControl", true)
 		return
 	}
-	call(app, "Quit")
+	for i := 0; i < 50 && call(app, "Quit") != nil; i++ {
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // getDisp 는 하위 객체를 얻는다. Names.Item 처럼 속성이 아니라 메서드인 것도 있어 VBA 처럼 둘 다 허용한다.
