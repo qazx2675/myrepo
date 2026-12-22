@@ -1160,12 +1160,22 @@ func TestE2ESSHHandoff(t *testing.T) {
 		t.Errorf("ssh 동안 화면 전체를 넘겨야 함: %q", out)
 	}
 	p.run("stty size", "23 100")
+	// v1.8.1: 패턴 밖 서버도 접속한 동안 상태창을 내림
 	m = p.mark()
 	p.send("ssh otherhost\r")
 	p.waitPrompt(m)
-	if out := p.since(m); !strings.Contains(out, "FAKESSH rows=23 100") {
-		t.Errorf("패턴 밖 서버는 그대로여야 함: %q", out)
+	if out := p.since(m); !strings.Contains(out, "FAKESSH rows=24 100") {
+		t.Errorf("패턴 밖 서버도 화면 전체를 넘겨야 함: %q", out)
 	}
+	p.run("stty size", "23 100")
+	// 원격 명령이 붙은 ssh 는 그대로
+	m = p.mark()
+	p.send("ssh otherhost uptime\r")
+	p.waitPrompt(m)
+	if out := p.since(m); !strings.Contains(out, "FAKESSH rows=23 100") {
+		t.Errorf("원격 명령 ssh 는 상태창 그대로여야 함: %q", out)
+	}
+	p.run("stty size", "23 100")
 }
 
 // TestE2EArgComplete 는 Tab 으로 하위 명령·옵션이 완성되고, 파일 완성은 그대로인지 본다 (v1.7.0).

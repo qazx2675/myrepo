@@ -39,21 +39,15 @@ func (s *Session) sshRewrite(line string) (string, string) {
 	return out, host
 }
 
-// sshHandoff 는 이 줄이 autostart.conf 패턴 서버로 들어가는 대화형 ssh 인지 본다.
-// 그런 서버에선 원격 gosh 가 자기 상태창을 그리므로, 접속한 동안 우리 상태창을 내려 겹치지 않게 한다.
+// sshHandoff 는 이 줄이 다른 서버로 들어가는 대화형 ssh 인지 본다.
+// autostart.conf 패턴 서버에선 원격 gosh 가 자기 상태창을 그리고, 그 밖의 서버에선 원격 셸이 화면 전체를 쓰므로,
+// 접속한 동안 우리 상태창을 내리고 돌아오면 다시 띄운다 (v1.8.1부터 패턴과 상관없이).
+// 원격 명령이 붙은 ssh(ssh 호스트 uptime), -T·-N 등은 그대로 둔다.
 func (s *Session) sshHandoff(line string) bool {
-	if !s.statusOn || s.cfg.Home == "" {
+	if !s.statusOn {
 		return false
 	}
-	host, ok := autostart.SSHTarget(line)
-	if !ok {
-		return false
-	}
-	pats, err := autostart.Patterns(s.cfg.Home)
-	if err != nil {
-		return false
-	}
-	_, ok = autostart.Match(host, pats)
+	_, ok := autostart.SSHTarget(line)
 	return ok
 }
 
