@@ -123,7 +123,10 @@ func checkLocal(hosts []string) (map[string]CheckResult, error) {
 	}
 	f.Close()
 
-	out, err := runExternalDiag("", "gossh", "-pm", "-script", "-w", p, readyCmd)
+	// -script 를 붙이지 않는다: gossh 는 -script 일 때 접속 실패 줄을 모아 두었다가 재검증 뒤에 내므로,
+	// 상한(checkTimeout)에 걸려 끊기면 이미 실패한 호스트의 사유까지 사라져 모두 "시간 초과" 로만 보인다.
+	// 요약 줄은 호스트 이름이 아니어서 parseGossh 가 버린다.
+	out, err := runExternalDiag("", "gossh", "-pm", "-w", p, readyCmd)
 	if err != nil && err != errCheckTimeout && strings.TrimSpace(out) == "" {
 		if _, ok := err.(*exec.ExitError); !ok {
 			return nil, err // gossh 실행 자체 실패
@@ -170,7 +173,8 @@ func checkOS6(hosts []string) (map[string]CheckResult, error) {
 	}
 	// exec 로 직접 ssh 를 호출하므로 로컬 셸 확장이 없다 → 원격에서 bash 가 $ 를 확장하도록 remoteBash 로 감싼다
 	// (os6_mgmt 의 로그인 셸이 csh 계열이어도 동작: $(...) 는 csh 에서 오류). os6_gossh 경로는 shq 로 인용.
-	inner := remoteTmpSh("f", false, false) + "cat > $f; " + shq(os6_gossh) + ` -pm -script -w $f ` + shq(readyCmd) + `; ` +
+	// -script 를 붙이지 않는 이유는 checkLocal 과 같다.
+	inner := remoteTmpSh("f", false, false) + "cat > $f; " + shq(os6_gossh) + ` -pm -w $f ` + shq(readyCmd) + `; ` +
 		"echo " + osiMarker + "; cat ${f}_os_install 2>/dev/null; rm -f $f ${f}_*"
 	out, err := runExternalDiag(hostList(hosts), "ssh", "-o", "BatchMode=yes", "-o", sshConnectOpt(), os6_mgmt, remoteBash(inner))
 	if !strings.Contains(out, osiMarker) {
