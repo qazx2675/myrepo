@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.5.0"
+const version = "0.5.1"
 
 func main() {
 	noWindow := flag.Bool("no-window", false, "창을 열지 않고 주소만 출력 (점검용)")
@@ -92,6 +92,8 @@ func launchArgs(url, profile string) []string {
 		"--no-proxy-server", // 회사 프록시가 127.0.0.1 을 막지 않게 한다
 		// 창이 뒤에 있거나 최소화되어도 신호가 끊기지 않게 한다
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+		// 브라우저가 스스로 하는 업데이트 확인, 동기화 같은 외부 통신을 줄인다
+		"--disable-background-networking", "--disable-component-update", "--disable-sync",
 	}
 }
 

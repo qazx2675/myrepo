@@ -15,6 +15,7 @@ func TestLaunchArgs(t *testing.T) {
 		"--disable-background-timer-throttling", // 창이 뒤에 있어도 신호가 느려지지 않는다
 		"--disable-renderer-backgrounding",
 		"--no-first-run", "--no-default-browser-check",
+		"--disable-background-networking", "--disable-component-update", "--disable-sync",
 	} {
 		if !slices.Contains(args, want) {
 			t.Errorf("%s 가 없음: %q", want, args)
