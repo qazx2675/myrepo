@@ -440,7 +440,7 @@ func round(x float64) int { return int(math.Round(points(x))) }
 // Analysis 는 상세 내용 하나의 결과다. Work 는 1위를 가장 잘 받쳐 주는 줄의 정규화한 글이다.
 type Analysis struct {
 	Suggestion Suggestion
-	Candidates []Candidate // 점수가 높은 순서. 제안이 없으면 빈 목록
+	Candidates []Candidate // 점수가 높은 순서. 조건으로 모두 내려가면 제안 없이 후보만 있다
 	Work       string
 	segs       []segment
 	scores     []rowScore // 기준표 순서
@@ -469,7 +469,7 @@ func (m *Matcher) Analyze(detail string) Analysis {
 			}
 			s.x = strength(p)
 		}
-		if s.x >= minScore {
+		if s.x >= minScore || s.raw >= minScore { // 조건으로 내려간 행도 이유를 보여 주려고 남긴다
 			top = append(top, *s)
 		}
 	}
@@ -498,6 +498,9 @@ func (m *Matcher) Analyze(detail string) Analysis {
 		if i > 0 && s.x > win.x*(1-lead) {
 			unsure = true
 		}
+	}
+	if win.x < minScore { // 조건으로 모두 내려가면 고르지 않는다
+		return a
 	}
 	a.Suggestion = Suggestion{Row: win.row, Score: float64(round(win.x)) / 100, Unsure: unsure}
 	if win.raw > 0 { // 조건만으로 뽑힌 행은 받쳐 주는 줄이 없다

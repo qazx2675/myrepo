@@ -467,7 +467,7 @@ type gridRow struct {
 	Found      bool        `json:"found"`      // 첨부한 CSV 에 있음
 	Ref        *RefRow     `json:"ref"`        // 제안한 행. 없으면 null
 	Suggestion Suggestion  `json:"suggestion"` // row -1 은 제안 없음
-	Candidates []Candidate `json:"candidates"` // 점수가 높은 기준표 행. 첫 번째가 제안한 행이다
+	Candidates []Candidate `json:"candidates"` // 점수가 높은 기준표 행. 제안이 있으면 첫 번째가 제안한 행이다
 	slotReply
 	DupPast bool `json:"dupPast"` // 과거 업무량이나 이미 만든 파일에 있음
 	DupList bool `json:"dupList"` // 목록에 두 번 이상 있음

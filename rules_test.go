@@ -186,7 +186,7 @@ func TestRules(t *testing.T) {
 				t.Errorf("순서가 틀림: %+v", a.Candidates)
 			}
 		}
-		if len(a.Candidates) > 0 && a.Suggestion.Row != a.Candidates[0].Row {
+		if a.Suggestion.Row >= 0 && a.Suggestion.Row != a.Candidates[0].Row {
 			t.Errorf("1위와 제안이 다름: %+v", a)
 		}
 		return a, by
@@ -239,7 +239,11 @@ func TestRules(t *testing.T) {
 	if by[rowPatch].Points != 100 || by[rowLDAP].Points != 100 || !a.Suggestion.Unsure {
 		t.Errorf("최대 = %+v", a)
 	}
-	if a, _ := run(equalMix, Settings{Rules: []Rule{rule(-100, ruleAny, svc, "", "web01")}}); a.Suggestion.Row != -1 || len(a.Candidates) != 0 || a.Candidates == nil {
+	// 크게 내려간 항목도 이유와 함께 목록에 남는다. 모두 내려가면 고르지 않는다
+	if a, by := run(equalMix, Settings{Rules: []Rule{rule(-70, ruleAny, svc, "OS 패치", "LDAP")}}); a.Suggestion.Row != rowLDAP || len(by[rowPatch].Why) != 1 || by[rowPatch].Base != base[rowPatch] {
+		t.Errorf("크게 내림 = %+v", a)
+	}
+	if a, _ := run(equalMix, Settings{Rules: []Rule{rule(-100, ruleAny, svc, "", "web01")}}); a.Suggestion.Row != -1 || len(a.Candidates) != 2 || a.Work != "" {
 		t.Errorf("모두 내림 = %+v", a)
 	}
 	// 저장하지 않은 설정으로 시험해도 원래 제안기는 그대로다
