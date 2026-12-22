@@ -1,0 +1,54 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseTargets(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.Local)
+	text := strings.Join([]string{
+		"2026-12-18\tINC-1",
+		"INC-2   2026.12.18",
+		"",
+		"2026/12/18 INC-1",
+		"20261218 INC-3",
+		"12/18 INC-4",
+		"2026-12-18 09:30:15 INC-5",
+		"INC-6",
+		"2026-02-30 INC-7",
+		"날짜 인시던트번호",
+		"2026-12-18",
+		"20269999",
+	}, "\n")
+	items, warns := ParseTargets(text, now)
+	want := []Target{
+		{"2026-12-18", "INC-1"},
+		{"2026-12-18", "INC-2"},
+		{"2026-12-18", "INC-1"},
+		{"2026-12-18", "INC-3"},
+		{"2026-12-18", "INC-4"},
+		{"2026-12-18", "INC-5"},
+		{"", "INC-6"},
+		{"", "INC-7"},
+		{"", "20269999"},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("items %d: %+v", len(items), items)
+	}
+	for i, w := range want {
+		if items[i] != w {
+			t.Errorf("%d: %+v want %+v", i, items[i], w)
+		}
+	}
+	// 경고: INC-6(8줄), INC-7(9줄), 머리말(10줄), 날짜만(11줄), 20269999(12줄)
+	if len(warns) != 5 {
+		t.Fatalf("warns %d: %q", len(warns), warns)
+	}
+	for i, n := range []string{"8", "9", "10", "11", "12"} {
+		if !strings.Contains(warns[i], n+"번째 줄") {
+			t.Errorf("warn %d: %q", i, warns[i])
+		}
+	}
+}
