@@ -39,11 +39,11 @@ func TestSuggest(t *testing.T) {
 		{name: "양식이 다른 학습은 무시", work: "디스크 불량 조치",
 			learned: []Learned{{Work: "디스크 불량 조치 완료", Gubun: "인시던트관리", Detail: "하드웨어 교체", Template: "다른 양식"}}, wantRow: -1},
 		{name: "과거 이력으로 제안", work: "web02 메모리 교체 완료",
-			hist: []HistRow{{"인시던트관리", "장애 점검", "web01 메모리 교체 완료", "REQ-1"}}, wantRow: 1},
+			hist: []HistRow{{Gubun: "인시던트관리", Detail: "장애 점검", Work: "web01 메모리 교체 완료", No: "REQ-1"}}, wantRow: 1},
 		{name: "이력에 없는 행은 무시", work: "방화벽 정책 적용 완료",
-			hist: []HistRow{{"없는구분", "없음", "방화벽 정책 적용 완료", "REQ-1"}}, wantRow: -1},
+			hist: []HistRow{{Gubun: "없는구분", Detail: "없음", Work: "방화벽 정책 적용 완료", No: "REQ-1"}}, wantRow: -1},
 		{name: "학습이 이력보다 우선", work: "메모리 교체 완료",
-			hist:    []HistRow{{"인시던트관리", "장애 점검", "메모리 교체 완료", "REQ-1"}},
+			hist:    []HistRow{{Gubun: "인시던트관리", Detail: "장애 점검", Work: "메모리 교체 완료", No: "REQ-1"}},
 			learned: []Learned{{Work: "메모리 교체 완료", Gubun: "인시던트관리", Detail: "하드웨어 교체", Template: refs[0].Template}}, wantRow: 0},
 	}
 	f := false
@@ -78,9 +78,9 @@ func TestSuggestTie(t *testing.T) {
 		t.Fatalf("동점은 추정 표시: %+v", got)
 	}
 	hist := []HistRow{
-		{"구분B", "서버 점검", "무관한 글", "REQ-1"},
-		{"구분B", "서버 점검", "다른 글", "REQ-2"},
-		{"구분A", "서버 점검", "또 다른 글", "REQ-3"},
+		{Gubun: "구분B", Detail: "서버 점검", Work: "무관한 글", No: "REQ-1"},
+		{Gubun: "구분B", Detail: "서버 점검", Work: "다른 글", No: "REQ-2"},
+		{Gubun: "구분A", Detail: "서버 점검", Work: "또 다른 글", No: "REQ-3"},
 	}
 	got = Suggest("서버 점검 완료", refs, hist, nil)
 	if got.Row != 1 || !got.Unsure {
@@ -197,13 +197,16 @@ func TestSplitSegments(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("%q", got)
 	}
-	if n := len(splitSegments(strings.Repeat("가나다.\n", 100))); n != 40 {
-		t.Errorf("최대 40줄: %d", n)
+	if n := len(splitSegments(strings.Repeat("가나다.\n", 300))); n != maxSegments {
+		t.Errorf("최대 %d줄: %d", maxSegments, n)
+	}
+	if got := splitSegments("LDAP 변경 요청드립니다 OS 패치도 해 주세요 감사합니다"); len(got) != 3 {
+		t.Errorf("마침표 없는 글: %q", got)
 	}
 }
 
 func TestMatcherConcurrent(t *testing.T) {
-	m := NewMatcher(testRefs(), []HistRow{{"인시던트관리", "장애 점검", "web01 메모리 교체 완료", "REQ1112222"}}, nil)
+	m := NewMatcher(testRefs(), []HistRow{{Gubun: "인시던트관리", Detail: "장애 점검", Work: "web01 메모리 교체 완료", No: "REQ1112222"}}, nil)
 	want, wt := m.Suggest("안녕하세요.\nweb02 서버 OS 재설치 요청\n감사합니다")
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {
@@ -229,7 +232,7 @@ func BenchmarkMatcher(b *testing.B) {
 	hist := make([]HistRow, 5000)
 	for i := range hist {
 		r := refs[i%100]
-		hist[i] = HistRow{r.Gubun, r.Detail, fmt.Sprintf("web%02d 서버 작업%d 점검 후 교체 완료 %d", i%90, i%100, i), "REQ1112222"}
+		hist[i] = HistRow{Gubun: r.Gubun, Detail: r.Detail, Work: fmt.Sprintf("web%02d 서버 작업%d 점검 후 교체 완료 %d", i%90, i%100, i), No: "REQ1112222"}
 	}
 	details := make([]string, 50)
 	for i := range details {

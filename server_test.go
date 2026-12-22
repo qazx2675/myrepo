@@ -115,7 +115,7 @@ func TestServerGuards(t *testing.T) {
 		{"화면은 토큰 불필요", "GET", "/", func(r *http.Request) { r.Header.Del("X-Token"); r.Header.Del("Origin") }, 200},
 		{"없는 파일", "GET", "/server.go", nil, 404},
 	}
-	for _, p := range []string{"pick", "reload", "csv", "csv/clear", "rows", "slots", "draft/clear", "generate", "open", "heartbeat", "closing"} {
+	for _, p := range []string{"pick", "reload", "csv", "csv/clear", "rows", "slots", "draft/clear", "generate", "open", "heartbeat", "closing", "complete"} {
 		cases = append(cases, struct {
 			name, method, path string
 			edit               func(*http.Request)
@@ -182,7 +182,7 @@ func TestServerPick(t *testing.T) {
 	// 직접 입력한 경로. 탐색기의 "경로로 복사"는 따옴표를 붙인다
 	s.pickFile = func(string, string) (string, error) { t.Error("창이 열림"); return "", nil }
 	post(t, s, "/api/pick", map[string]string{"kind": "hist", "path": ` "` + path + `" `}, 200)
-	if d := st.Snapshot(); d.HistPath != path || len(d.Hist) != 1 || d.HistTime == "" {
+	if d := st.Snapshot(); d.HistPath != path || d.HistCount != 1 || d.HistTime == "" {
 		t.Errorf("과거 업무량 = %+v", d)
 	}
 	for _, bad := range []string{"기준표.xlsx", "http://a.test/b.xlsx", `C:\a\b.exe`} {
@@ -307,12 +307,15 @@ func TestServerCSV(t *testing.T) {
 func TestServerRows(t *testing.T) {
 	s, st, f := newTestServer(t)
 	hist := append(f.hist, HistRow{Gubun: "인시던트관리", Detail: "장애 점검", Work: "x", No: "req1112223"})
-	st.Update(func(d *Data) { d.Refs, d.Hist, d.Known = f.refs, hist, []string{"REQ1112224"} })
+	st.Update(func(d *Data) { d.Refs, d.Known = f.refs, []string{"REQ1112224"} })
+	if err := st.SaveHistory(`C:\a\과거.xlsx`, "2026-12-20 09:00", hist); err != nil {
+		t.Fatal(err)
+	}
 	upload(t, s, "a.csv", csvBody("REQ1112222|홍길동/개발1팀|"+osDetail, "REQ1112223|김철수|"), 200)
 
 	calls := atomic.Int64{}
-	suggest := s.suggest
-	s.suggest = func(m *Matcher, detail string) (Suggestion, string) { calls.Add(1); return suggest(m, detail) }
+	analyze := s.analyze
+	s.analyze = func(m *Matcher, detail string) Analysis { calls.Add(1); return analyze(m, detail) }
 
 	text := "2026-12-18 REQ1112222\n2026-12-17 REQ1112224\n2026-12-19 req1112222\nREQ1112223\n2026-12-20 REQ1112225\n2026-12-20 REQ1112224"
 	out := rowsOf(t, s, text)
@@ -652,11 +655,11 @@ func TestServerPanic(t *testing.T) {
 	check(post(t, s, "/api/pick", map[string]string{"kind": "ref", "path": `C:\a\b.xlsx`}, 500))
 	s.xl.ReadReference = read
 
-	suggest := s.suggest
-	s.suggest = func(*Matcher, string) (Suggestion, string) { panic("비밀 내용") }
+	analyze := s.analyze
+	s.analyze = func(*Matcher, string) Analysis { panic("비밀 내용") }
 	check(post(t, s, "/api/rows", map[string]string{"text": "REQ1112222"}, 500))
 	check(post(t, s, "/api/generate", gen, 500))
-	s.suggest = suggest
+	s.analyze = analyze
 	if out := rowsOf(t, s, "REQ1112222"); !out.Rows[0].Found {
 		t.Errorf("패닉 뒤 행 = %+v", out)
 	}

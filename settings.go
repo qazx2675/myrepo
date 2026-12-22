@@ -13,6 +13,16 @@ const (
 	maxPhrases    = 1000
 	maxInfraRunes = 100
 	maxPhraseRune = 500
+
+	maxWeights     = 200
+	maxWeightRunes = 50
+	maxWeight      = 10
+	maxRules       = 300
+	maxRuleWords   = 10
+	maxRuleRunes   = 100
+	maxRulePoints  = 100
+	maxIgnore      = 200
+	maxIgnoreRunes = 100
 )
 
 // Settings 는 화면의 설정이다. 한 번 저장하면 목록이 비어 있거나 false 여도 그대로 남는다.
@@ -21,13 +31,17 @@ type Settings struct {
 	TimeFormula string   `json:"timeFormula"` // 처리시간 칸에 넣을 공통 함수
 	Infra       []string `json:"infra"`       // 인프라구분 목록
 	Phrases     []string `json:"phrases"`     // 직접 등록한 자동완성 문구
+	Weights     []Weight `json:"weights"`     // 낱말의 가중치
+	Rules       []Rule   `json:"rules"`       // 문자열이 있으면 항목의 점수를 올리거나 내리는 조건
+	Ignore      []string `json:"ignore"`      // 점수를 매길 때 상세 내용에서 지울 문자열
 	UsePhrases  bool     `json:"usePhrases"`
 	UseHistory  bool     `json:"useHistory"`
 }
 
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
-	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, UsePhrases: true, UseHistory: true}
+	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
+		UsePhrases: true, UseHistory: true}
 }
 
 // Cfg 는 저장된 설정을 준다. 저장한 적이 없으면 기본값이다. 목록은 nil 이 아니다.
@@ -38,6 +52,12 @@ func (d Data) Cfg() Settings {
 	c := *d.Settings
 	c.Infra = append([]string{}, c.Infra...)
 	c.Phrases = append([]string{}, c.Phrases...)
+	c.Weights = append([]Weight{}, c.Weights...)
+	c.Ignore = append([]string{}, c.Ignore...)
+	c.Rules = append([]Rule{}, c.Rules...)
+	for i, r := range c.Rules {
+		c.Rules[i].Words = append([]string{}, r.Words...)
+	}
 	return c
 }
 
@@ -77,6 +97,76 @@ func nonEmpty(in []string) []string {
 	return out
 }
 
+// cleanWeights 는 낱말을 다듬고 빈 줄을 뺀다. 같은 낱말(대소문자 무시)이 두 번 있으면 어느 값이 맞는지 알 수 없어 오류다.
+func cleanWeights(in []Weight) ([]Weight, error) {
+	out := []Weight{}
+	seen := map[string]bool{}
+	for _, w := range in {
+		word := oneLine(w.Word)
+		if word == "" {
+			continue
+		}
+		if n := utf8.RuneCountInString(word); n > maxWeightRunes {
+			return nil, fmt.Errorf("가중치 낱말은 %d자 이하여야 합니다 (현재 %d자)", maxWeightRunes, n)
+		}
+		if len(userWords([]Weight{{word, 1}})) == 0 {
+			return nil, fmt.Errorf("가중치 낱말 %q 은(는) 쓸 수 없습니다. 한글이나 두 글자 이상의 영문으로 적으세요", word)
+		}
+		if !(w.Value >= 0 && w.Value <= maxWeight) {
+			return nil, fmt.Errorf("가중치 %q 의 값은 0~%d 사이여야 합니다", word, maxWeight)
+		}
+		if k := strings.ToLower(word); seen[k] {
+			return nil, fmt.Errorf("가중치 낱말 %q 이(가) 두 번 있습니다. 하나만 남기세요", word)
+		} else {
+			seen[k] = true
+		}
+		out = append(out, Weight{word, w.Value})
+	}
+	if len(out) > maxWeights {
+		return nil, fmt.Errorf("가중치는 %d개까지 등록할 수 있습니다 (현재 %d개)", maxWeights, len(out))
+	}
+	return out, nil
+}
+
+// cleanRules 는 조건을 검사한다. 기준표에 없는 항목은 오류가 아니다(다른 사람이 준 설정일 수 있다).
+func cleanRules(in []Rule) ([]Rule, error) {
+	if len(in) > maxRules {
+		return nil, fmt.Errorf("점수 조건은 %d개까지 등록할 수 있습니다 (현재 %d개)", maxRules, len(in))
+	}
+	out := []Rule{}
+	for i, r := range in {
+		fail := func(msg string) ([]Rule, error) { return nil, fmt.Errorf("%d번째 점수 조건: %s", i+1, msg) }
+		words, err := cleanList("문자열", r.Words, maxRuleWords, maxRuleRunes)
+		if err != nil {
+			return fail(err.Error())
+		}
+		seen := map[string]bool{}
+		r.Words = []string{}
+		for _, w := range words { // 찾을 때 대소문자를 보지 않으므로 같은 것은 하나만 둔다
+			if k := foldText(w); !seen[k] {
+				seen[k] = true
+				r.Words = append(r.Words, w)
+			}
+		}
+		r.Gubun, r.Detail = oneLine(r.Gubun), oneLine(r.Detail)
+		if r.Mode == "" {
+			r.Mode = ruleAny
+		}
+		switch {
+		case len(r.Words) == 0:
+			return fail("찾을 문자열을 적으세요")
+		case r.Mode != ruleAny && r.Mode != ruleAll:
+			return fail("'하나라도'와 '모두' 중에서 고르세요")
+		case r.Gubun == "":
+			return fail("구분을 고르세요")
+		case r.Points == 0 || r.Points < -maxRulePoints || r.Points > maxRulePoints:
+			return fail(fmt.Sprintf("점수는 -%d~%d 사이이고 0이 아니어야 합니다", maxRulePoints, maxRulePoints))
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // NormalizeSettings 는 받은 설정을 검사하고 정리한다. 고칠 수 없는 값은 오류로 알린다.
 func NormalizeSettings(in Settings) (Settings, error) {
 	if in.Target < 1 || in.Target > maxMinutes {
@@ -94,7 +184,19 @@ func NormalizeSettings(in Settings) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return Settings{Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases,
+	weights, err := cleanWeights(in.Weights)
+	if err != nil {
+		return Settings{}, err
+	}
+	rules, err := cleanRules(in.Rules)
+	if err != nil {
+		return Settings{}, err
+	}
+	ignore, err := cleanList("무시할 문자열", in.Ignore, maxIgnore, maxIgnoreRunes)
+	if err != nil {
+		return Settings{}, err
+	}
+	return Settings{Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory}, nil
 }
 

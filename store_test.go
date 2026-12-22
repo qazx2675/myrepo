@@ -20,9 +20,9 @@ func TestStoreReopen(t *testing.T) {
 	err = s.Update(func(d *Data) {
 		d.RefPath = `C:\x\ref.xlsx`
 		d.Refs = []RefRow{{"가", "나", "OO 다"}}
-		d.Hist = []HistRow{{"가", "나", "작업", "REQ-1"}}
+		d.OldHist = []HistRow{{Gubun: "가", Detail: "나", Work: "작업", No: "REQ-1"}}
 		d.Known = []string{"REQ-1"}
-		d.Learned = []Learned{{"작업", "가", "나", "OO 다"}}
+		d.Learned = []Learned{{Work: "작업", Gubun: "가", Detail: "나", Template: "OO 다"}}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestStoreReopen(t *testing.T) {
 	}
 	d := s2.Snapshot()
 	if d.RefPath != `C:\x\ref.xlsx` || len(d.Refs) != 1 || d.Refs[0].Template != "OO 다" ||
-		len(d.Hist) != 1 || d.Hist[0].No != "REQ-1" || len(d.Known) != 1 || len(d.Learned) != 1 {
+		len(d.OldHist) != 1 || d.OldHist[0].No != "REQ-1" || len(d.Known) != 1 || len(d.Learned) != 1 {
 		t.Errorf("다시 열면 같아야 함: %+v", d)
 	}
 	ents, _ := os.ReadDir(filepath.Dir(p))

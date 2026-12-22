@@ -68,6 +68,8 @@ func main() {
 		stop("브라우저를 열지 못했습니다. Edge 나 Chrome 이 설치되어 있는지 확인하세요.")
 	}
 
+	s.preparePast() // 창을 연 뒤에 과거 기록을 읽는다
+
 	prev := time.Now().Unix()
 	for !s.shouldExit(time.Now()) {
 		time.Sleep(2 * time.Second)

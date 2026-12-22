@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
@@ -62,7 +63,7 @@ type Server struct {
 	pool                Pool       // 첨부한 CSV 를 합친 인시던트
 	csvMu               sync.Mutex // 첨부는 한 번에 하나씩 합친다
 
-	suggest  func(m *Matcher, detail string) (Suggestion, string)
+	analyze  func(m *Matcher, detail string) Analysis
 	pickFile func(kind, dir string) (string, error) // 취소하면 ""
 	openPath func(path string, inFolder bool) error // inFolder 면 폴더에서 파일을 선택해 보여준다
 	busy     atomic.Bool                            // 파일 선택, 읽기, 만들기는 한 번에 하나만
@@ -70,11 +71,12 @@ type Server struct {
 	closed   atomic.Int64                           // 창 닫힘 신호 시각(초). 0 이면 열려 있음
 	mu       sync.Mutex
 	lastOut  string // 마지막으로 만든 파일. 이 파일만 열 수 있다
+	past     pastIndex
 }
 
 // NewServer 는 서버를 만든다. host 는 "127.0.0.1:포트"다.
 func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
-	s := &Server{st: st, xl: xl, token: token, host: host, outDir: outDir, suggest: (*Matcher).Suggest, pickFile: pickExcelFile, openPath: shellOpen}
+	s := &Server{st: st, xl: xl, token: token, host: host, outDir: outDir, analyze: (*Matcher).Analyze, pickFile: pickExcelFile, openPath: shellOpen}
 	s.draft = &Draft{path: filepath.Join(filepath.Dir(st.path), "worklog-draft.json")}
 	s.beat.Store(time.Now().Unix())
 
@@ -88,6 +90,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/csv/clear", s.handleCSVClear)
 	api.HandleFunc("POST /api/rows", s.handleRows)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
+	api.HandleFunc("POST /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/draft", s.handleDraftLoad)
 	api.HandleFunc("POST /api/draft", s.handleDraftSave)
 	api.HandleFunc("POST /api/draft/clear", s.handleDraftClear)
@@ -138,7 +141,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.touch()
 	limit := int64(maxBody)
-	if slices.Contains([]string{"/api/csv", "/api/draft", "/api/generate"}, r.URL.Path) {
+	if slices.Contains([]string{"/api/csv", "/api/draft", "/api/generate", "/api/settings"}, r.URL.Path) {
 		limit = maxBigBody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -151,9 +154,9 @@ func (s *Server) touch() {
 	s.closed.Store(0)
 }
 
-// shouldExit 는 창이 닫혔거나 오래 소식이 없는지 본다. 엑셀 작업 중에는 끝내지 않는다.
+// shouldExit 는 창이 닫혔거나 오래 소식이 없는지 본다. 엑셀 작업이나 과거 기록 준비 중에는 끝내지 않는다.
 func (s *Server) shouldExit(now time.Time) bool {
-	if s.busy.Load() {
+	if s.busy.Load() || s.past.running() {
 		return false
 	}
 	t, closed := now.Unix(), s.closed.Load()
@@ -233,16 +236,19 @@ type stateReply struct {
 	Refs      []RefRow  `json:"refs"`
 	Ref       fileState `json:"ref"`
 	Hist      fileState `json:"hist"`
+	Ready     bool      `json:"ready"`     // 과거 기록을 쓸 준비가 됨
+	HistError string    `json:"histError"` // 과거 기록을 쓰지 못하는 이유. 없으면 빈 글
 	Cancelled bool      `json:"cancelled"`
 }
 
 func (s *Server) state() stateReply {
 	d := s.st.Snapshot()
+	ready, msg := s.past.ready()
 	return stateReply{
-		Version: version, csvReply: s.csvState(),
+		Version: version, csvReply: s.csvState(), Ready: ready, HistError: msg,
 		Refs: append([]RefRow{}, d.Refs...),
 		Ref:  fileState{Path: d.RefPath, Count: len(d.Refs), Time: d.RefTime, Missing: isMissing(d.RefPath)},
-		Hist: fileState{Path: d.HistPath, Count: len(d.Hist), Time: d.HistTime, Missing: isMissing(d.HistPath)},
+		Hist: fileState{Path: d.HistPath, Count: d.histCount(), Time: d.HistTime, Missing: isMissing(d.HistPath)},
 	}
 }
 
@@ -347,23 +353,31 @@ func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 
 // load 는 파일을 읽어 저장한다. 읽지 못하면 이전 자료를 그대로 둔다.
 func (s *Server) load(w http.ResponseWriter, kind, path string) {
-	var set func(*Data)
+	var save func() error
 	var err error
-	now := time.Now().Format("2006-01-02 15:04")
+	now := time.Now().Format(histTimeFormat)
 	if kind == "ref" {
 		var rows []RefRow
 		rows, err = s.xl.ReadReference(path)
-		set = func(d *Data) { d.RefPath, d.Refs, d.RefTime = path, rows, now }
+		save = func() error {
+			return s.st.Update(func(d *Data) { d.RefPath, d.Refs, d.RefTime = path, rows, now })
+		}
 	} else {
 		var rows []HistRow
 		rows, err = s.xl.ReadHistory(path)
-		set = func(d *Data) { d.HistPath, d.Hist, d.HistTime = path, rows, now }
+		save = func() error {
+			if err := s.st.SaveHistory(path, now, rows); err != nil {
+				return err
+			}
+			s.startPast(func() ([]HistRow, string) { return rows, "" })
+			return nil
+		}
 	}
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	if err := s.st.Update(set); err != nil {
+	if err := save(); err != nil {
 		fail(w, http.StatusInternalServerError, saveFailed)
 		return
 	}
@@ -445,14 +459,15 @@ type slotReply struct {
 
 // gridRow 는 목록 한 줄로 만든 화면의 한 행이다.
 type gridRow struct {
-	Date       string     `json:"date"`
-	No         string     `json:"no"` // 목록에 적은 그대로
-	User       string     `json:"user"`
-	Dept       string     `json:"dept"`
-	Detail     string     `json:"detail"`     // K열 상세 내용
-	Found      bool       `json:"found"`      // 첨부한 CSV 에 있음
-	Ref        *RefRow    `json:"ref"`        // 제안한 행. 없으면 null
-	Suggestion Suggestion `json:"suggestion"` // row -1 은 제안 없음
+	Date       string      `json:"date"`
+	No         string      `json:"no"` // 목록에 적은 그대로
+	User       string      `json:"user"`
+	Dept       string      `json:"dept"`
+	Detail     string      `json:"detail"`     // K열 상세 내용
+	Found      bool        `json:"found"`      // 첨부한 CSV 에 있음
+	Ref        *RefRow     `json:"ref"`        // 제안한 행. 없으면 null
+	Suggestion Suggestion  `json:"suggestion"` // row -1 은 제안 없음
+	Candidates []Candidate `json:"candidates"` // 점수가 높은 기준표 행. 첫 번째가 제안한 행이다
 	slotReply
 	DupPast bool `json:"dupPast"` // 과거 업무량이나 이미 만든 파일에 있음
 	DupList bool `json:"dupList"` // 목록에 두 번 이상 있음
@@ -468,30 +483,16 @@ func fillSlots(detail, template string) slotReply {
 
 func incKey(no string) string { return strings.ToUpper(strings.TrimSpace(no)) }
 
-// usedNumbers 는 과거 업무량과 이미 만든 파일의 번호다. 한 칸에 여러 번호가 있으면 나누어 본다.
-func usedNumbers(d Data) map[string]bool {
-	used := map[string]bool{}
-	for _, no := range d.Known {
-		used[incKey(no)] = true
-	}
-	for _, h := range d.Hist {
-		used[incKey(h.No)] = true
-		for _, no := range strings.FieldsFunc(h.No, func(r rune) bool { return strings.ContainsRune(" ,;/\t\r\n", r) }) {
-			used[incKey(no)] = true
-		}
-	}
-	return used
-}
-
 // buildRow 는 번호 하나의 내용과 제안을 만든다. 날짜와 중복 표시는 부르는 쪽이 채운다.
 func (s *Server) buildRow(m *Matcher, refs []RefRow, no string) gridRow {
-	row := gridRow{Suggestion: Suggestion{Row: -1}, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
+	row := gridRow{Suggestion: Suggestion{Row: -1}, Candidates: []Candidate{}, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
 	it, ok := s.pool.Get(no)
 	if !ok {
 		return row
 	}
 	row.Found, row.User, row.Dept, row.Detail = true, it.User, it.Dept, it.Detail
-	row.Suggestion, _ = s.suggest(m, it.Detail)
+	a := s.analyze(m, it.Detail)
+	row.Suggestion, row.Candidates = a.Suggestion, append(row.Candidates, a.Candidates...)
 	if n := row.Suggestion.Row; n >= 0 {
 		row.Ref = &refs[n]
 		row.slotReply = fillSlots(it.Detail, refs[n].Template)
@@ -518,10 +519,12 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 			numbers = append(numbers, t.No)
 		}
 	}
-	d := s.st.Snapshot()
-	m, used := NewMatcher(d.Refs, d.Hist, d.Learned), usedNumbers(d)
+	ix, ok := s.index(r.Context())
+	if !ok {
+		return // 기다리는 동안 화면이 요청을 거두었다
+	}
 	built := make([]gridRow, len(numbers))
-	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(m, d.Refs, numbers[i]) }) {
+	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i]) }) {
 		fail(w, http.StatusInternalServerError, internalError)
 		return
 	}
@@ -536,7 +539,7 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 	for i, t := range targets {
 		k := incKey(t.No)
 		rows[i] = byNo[k]
-		rows[i].Date, rows[i].No, rows[i].DupPast, rows[i].DupList = t.Date, t.No, used[k], count[k] > 1
+		rows[i].Date, rows[i].No, rows[i].DupPast, rows[i].DupList = t.Date, t.No, ix.used(t.No), count[k] > 1
 	}
 	reply(w, http.StatusOK, map[string]any{"rows": rows, "warnings": append([]string{}, warnings...), "missing": missing})
 }
@@ -658,7 +661,8 @@ func (o OutRow) tooLong() bool {
 }
 
 // learn 은 사용자가 확인한 선택을 학습 자료로 만든다. 인시던트 원문이 아니라 정규화한 한 줄만 담는다.
-func (s *Server) learn(d Data, rows []genRow) (out []Learned, ok bool) {
+// 섞인 인시던트에서는 사용자가 고른 행을 받쳐 주는 줄을 담는다.
+func (s *Server) learn(ctx context.Context, rows []genRow) (out []Learned, ok bool) {
 	var sure []genRow
 	for _, g := range rows {
 		if g.Ref != nil && !g.Unsure && strings.TrimSpace(g.Detail) != "" {
@@ -668,8 +672,12 @@ func (s *Server) learn(d Data, rows []genRow) (out []Learned, ok bool) {
 	if len(sure) == 0 {
 		return nil, true
 	}
-	m, segs := NewMatcher(d.Refs, d.Hist, d.Learned), make([]string, len(sure))
-	ok = eachParallel(len(sure), func(i int) { _, segs[i] = s.suggest(m, sure[i].Detail) })
+	ix, ok := s.index(ctx)
+	if !ok {
+		return nil, false
+	}
+	segs := make([]string, len(sure))
+	ok = eachParallel(len(sure), func(i int) { segs[i] = ix.m.workFor(s.analyze(ix.m, sure[i].Detail), *sure[i].Ref) })
 	for i, g := range sure {
 		if segs[i] == "" {
 			continue
@@ -713,7 +721,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, o)
 	}
-	learned, ok := s.learn(d, req.Rows)
+	learned, ok := s.learn(r.Context(), req.Rows)
 	if !ok {
 		fail(w, http.StatusInternalServerError, internalError)
 		return

@@ -460,6 +460,8 @@ func ReadHistory(path string) ([]HistRow, error) {
 						get := func(n string) string { return strings.TrimSpace(line[h.cols[n]-lo]) }
 						row := HistRow{Gubun: get(colGubun), Detail: get(colDetail), Work: get(colWork), No: get(colNo)}
 						if row != (HistRow{}) && !sameHeader(line, h.text) { // 빈 행과 반복된 제목은 뺀다
+							row.Infra, row.User, row.Dept = get(colInfra), get(colUser), get(colDept)
+							row.Minutes, _ = ParseMinutes(get(colTime))
 							out = append(out, row)
 						}
 					}

@@ -13,25 +13,32 @@ import (
 
 // Data 는 PC에 저장하는 내용이다. 인시던트 본문과 코멘트는 저장하지 않는다.
 type Data struct {
-	RefPath  string    `json:"refPath"`
-	HistPath string    `json:"histPath"`
-	RefTime  string    `json:"refTime"` // 마지막으로 읽은 시각
-	HistTime string    `json:"histTime"`
-	Refs     []RefRow  `json:"refs"`
-	Hist     []HistRow `json:"hist"`
-	Learned  []Learned `json:"learned"`
-	Known    []string  `json:"known"`
+	RefPath   string    `json:"refPath"`
+	HistPath  string    `json:"histPath"`
+	RefTime   string    `json:"refTime"` // 마지막으로 읽은 시각
+	HistTime  string    `json:"histTime"`
+	HistCount int       `json:"histCount"` // 과거 기록의 줄 수. 줄은 worklog-history.json 에 있다
+	Refs      []RefRow  `json:"refs"`
+	Learned   []Learned `json:"learned"`
+	Known     []string  `json:"known"`
+	// OldHist 는 v0.2.0 까지 이 파일에 두던 과거 기록이다. 처음 켤 때 worklog-history.json 으로 옮기고 비운다.
+	OldHist []HistRow `json:"hist,omitempty"`
 	// Settings 는 한 번도 저장하지 않았으면 nil 이다. 그러면 기본값을 쓴다.
 	Settings *Settings `json:"settings,omitempty"`
+
+	rev int64 // 저장할 때마다 늘어난다. 색인을 다시 만들지 정하는 데 쓴다
 }
+
+func (d Data) histCount() int { return max(d.HistCount, len(d.OldHist)) }
 
 const maxLearned = 2000
 
 // Store 는 worklog-data.json 을 읽고 쓴다.
 type Store struct {
-	path string
-	mu   sync.Mutex
-	data Data
+	path   string
+	mu     sync.Mutex
+	data   Data
+	histMu sync.Mutex // 과거 기록 파일은 한 번에 하나씩 읽고 쓴다
 }
 
 // OpenStore 는 파일을 읽는다. 파일이 없으면 빈 상태로 시작하고, 깨졌으면 옮겨 두고 빈 상태로 시작한다.
@@ -79,7 +86,6 @@ func writeFileAtomic(path string, b []byte) error {
 
 func cloneData(d Data) Data {
 	d.Refs = append([]RefRow(nil), d.Refs...)
-	d.Hist = append([]HistRow(nil), d.Hist...)
 	d.Learned = append([]Learned(nil), d.Learned...)
 	d.Known = append([]string(nil), d.Known...)
 	if d.Settings != nil {
@@ -94,6 +100,13 @@ func (s *Store) Snapshot() Data {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return cloneData(s.data)
+}
+
+// Rev 는 지금까지 저장한 횟수다.
+func (s *Store) Rev() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.rev
 }
 
 // trimLearned 는 같은 작업내용을 하나로 줄이고(최신 유지) 최근 maxLearned 개만 남긴다.
@@ -117,7 +130,7 @@ func trimLearned(in []Learned) []Learned {
 	return out
 }
 
-// Update 는 복사본에 fn 을 적용하고 임시 파일에 쓴 뒤 바꿔치기로 저장한다. 실패하면 메모리도 그대로다.
+// Update 는 과거 기록을 뺀 자료를 바꾼다. 복사본에 fn 을 적용하고 임시 파일에 쓴 뒤 바꿔치기로 저장한다. 실패하면 메모리도 그대로다.
 func (s *Store) Update(fn func(*Data)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,6 +151,7 @@ func (s *Store) Update(fn func(*Data)) error {
 	if err := writeFileAtomic(s.path, b); err != nil {
 		return fmt.Errorf("데이터 파일을 저장하지 못했습니다: %w", err)
 	}
+	d.rev = s.data.rev + 1
 	s.data = d
 	return nil
 }

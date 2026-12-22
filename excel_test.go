@@ -395,7 +395,7 @@ func TestExcelReadErrors(t *testing.T) {
 func TestExcelReadHistoryOrderAndSheets(t *testing.T) {
 	renamed := []string{"일자", "인프라", "분류", "상세", "작업", "시간", "요청", "팀", "번호"}
 	path := makeBook(t, "과거.xlsx", xlOpenXMLWorkbook, func(wb, ws *ole.IDispatch) {
-		fillSheet := func(ws *ole.IDispatch, top int, no any) {
+		fillSheet := func(ws *ole.IDispatch, top int, no, minutes any) {
 			for i, h := range renamed {
 				set(t, ws, addr(top, i+1, top, i+1), h)
 			}
@@ -404,11 +404,14 @@ func TestExcelReadHistoryOrderAndSheets(t *testing.T) {
 			for i, v := range []any{"구분1", "세부1", "작업1"} {
 				set(t, ws, addr(top+2, i+3, top+2, i+3), v)
 			}
-			set(t, ws, addr(top+2, 9, top+2, 9), no)
+			for i, v := range []any{minutes, "홍길동", "개발1팀", no} {
+				set(t, ws, addr(top+2, i+6, top+2, i+6), v)
+			}
+			set(t, ws, addr(top+2, 2, top+2, 2), "x86")
 		}
-		fillSheet(ws, 18, 1001)
+		fillSheet(ws, 18, 1001, 30)
 		addSheet(t, wb, "12월", func(ws *ole.IDispatch) {
-			fillSheet(ws, 2, "REQ-7")
+			fillSheet(ws, 2, "REQ-7", "45분")
 			for i, h := range renamed { // 중간에 반복된 제목은 읽지 않는다
 				set(t, ws, addr(5, i+1, 5, i+1), h)
 			}
@@ -423,7 +426,10 @@ func TestExcelReadHistoryOrderAndSheets(t *testing.T) {
 	})
 	got, err := ReadHistory(path)
 	must(t, err)
-	want := []HistRow{{"구분1", "세부1", "작업1", "REQ-7"}, {"구분1", "세부1", "작업1", "1001"}}
+	want := []HistRow{
+		{Gubun: "구분1", Detail: "세부1", Work: "작업1", No: "REQ-7", Infra: "x86", Minutes: 45, User: "홍길동", Dept: "개발1팀"},
+		{Gubun: "구분1", Detail: "세부1", Work: "작업1", No: "1001", Infra: "x86", Minutes: 30, User: "홍길동", Dept: "개발1팀"},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
@@ -437,7 +443,7 @@ func TestExcelReadHistory5000(t *testing.T) {
 	took := time.Since(start)
 	must(t, err)
 	t.Logf("5,000행 읽기 %v", took)
-	if len(got) != 5000 || got[0].No != "REQ-1005" || got[4999] != (HistRow{"인시던트관리", "과거세부", "과거작업", "REQ-6004"}) {
+	if len(got) != 5000 || got[0].No != "REQ-1005" || got[4999] != (HistRow{Gubun: "인시던트관리", Detail: "과거세부", Work: "과거작업", No: "REQ-6004", Infra: "x86", User: "과거사람", Dept: "과거부서"}) {
 		t.Fatalf("%d행, %v, %v", len(got), got[0], got[len(got)-1])
 	}
 	if took > 10*time.Second {
@@ -837,4 +843,36 @@ func TestExcelHugeUsedRange(t *testing.T) {
 	must(t, err)
 	t.Logf("쓰기 %v", time.Since(start))
 	inspect(t, out, func(wb, ws *ole.IDispatch) { checkSample(t, wb, ws, 5) })
+}
+
+// 3만 행을 나누어 읽는다. 읽는 동안 화면의 신호가 없어도 서버가 끝나지 않는다.
+func TestExcelReadHistory30000(t *testing.T) {
+	path := pastBook(t, "아주큰파일.xlsx", xlOpenXMLWorkbook, 30000, func(_, ws *ole.IDispatch) {
+		must(t, rangePut(ws, "E5:E30004", "Formula", `="web"&ROW()&" 등 "&MOD(ROW(),40)&"대 OS 패치 진행 "&MOD(ROW(),700)`))
+		must(t, rangePut(ws, "F5:F30004", "Formula", "=10*(1+MOD(ROW(),6))"))
+	})
+	s, st, _ := newTestServer(t)
+	during := make(chan bool, 1)
+	s.xl.ReadHistory = func(p string) ([]HistRow, error) {
+		go func() { time.Sleep(200 * time.Millisecond); during <- s.shouldExit(time.Now().Add(time.Hour)) }()
+		return ReadHistory(p)
+	}
+	start := time.Now()
+	post(t, s, "/api/pick", map[string]string{"kind": "hist", "path": path}, 200)
+	took := time.Since(start)
+	start = time.Now()
+	ix, ok := s.index(t.Context())
+	if !ok || ix.past.total != 30000 || st.Snapshot().HistCount != 30000 {
+		t.Fatalf("읽은 행 = %+v", st.Snapshot().HistCount)
+	}
+	t.Logf("30,000행: 엑셀 읽기와 저장 %v, 색인 %v", took, time.Since(start))
+	if <-during {
+		t.Error("읽는 동안 종료하려 함")
+	}
+	if n, ok := ix.m.Minutes("인시던트관리", "과거세부"); !ok || n < 10 || n > 60 {
+		t.Errorf("과거 시간 = %d %v", n, ok)
+	}
+	if took > 30*time.Second {
+		t.Errorf("너무 느림 %v", took)
+	}
 }
