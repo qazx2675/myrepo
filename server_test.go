@@ -765,7 +765,7 @@ func TestServerExit(t *testing.T) {
 // 화면 파일에 인라인 코드, 외부 주소, innerHTML 이 없어야 한다.
 func TestWebFilesSafe(t *testing.T) {
 	s, _, _ := newTestServer(t)
-	for path, typ := range map[string]string{"/": "text/html", "/app.js": "javascript", "/grid.js": "javascript", "/style.css": "text/css", "/icon.svg": "image/svg"} {
+	for path, typ := range map[string]string{"/": "text/html", "/app.js": "javascript", "/grid.js": "javascript", "/settings.js": "javascript", "/style.css": "text/css", "/settings.css": "text/css", "/icon.svg": "image/svg"} {
 		w := do(s, "GET", path, "", nil)
 		b, _ := io.ReadAll(w.Body)
 		text := strings.ReplaceAll(string(b), "http://www.w3.org/2000/svg", "")

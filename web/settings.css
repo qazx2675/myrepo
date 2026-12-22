@@ -1,0 +1,81 @@
+/* 설정 화면. 승인된 예시(docs/설정_예시_v0.3.html)와 같은 모양이고, 모든 규칙은 .st 안에서만 쓴다. */
+.topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.topbar h1{margin:0}
+main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff;--bad:#b3261e;--badbg:#fdecea;--good:#1b6e3c;--goodbg:#e6f4ea;
+  max-width:1360px;padding:20px;font-size:14px;line-height:1.6}
+.st h1{font-size:20px;margin:0}
+.st h2{font-size:15px;margin:0}
+.st p{margin:0}
+.st .note{color:var(--sub);font-size:13px;margin:2px 0 0}
+.st .warnnote{color:#7a5200;background:#fff4d6;border-radius:6px;padding:6px 10px;margin:6px 0}
+.st .sthead{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.st .cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;align-items:start}
+.st .col{display:grid;gap:14px}
+@media(max-width:980px){.st .cols{grid-template-columns:minmax(0,1fr)}}
+.st .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.st .head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.st .badge{font-size:12px;color:var(--tool);background:var(--soft);border-radius:20px;padding:1px 10px;white-space:nowrap}
+.st button{font:inherit;border:1px solid #aab4c2;background:#fff;color:var(--ink);border-radius:6px;padding:5px 12px;cursor:pointer;white-space:nowrap}
+.st button:hover:not(:disabled){border-color:var(--tool);background:#fff}
+.st button.add{border-color:var(--tool);color:var(--tool);font-weight:700}
+.st button.main{background:var(--tool);border-color:var(--tool);color:#fff;font-weight:700}
+.st button.main:hover:not(:disabled){background:#26418c}
+.st input[type=text],.st input[type=number],.st select,.st textarea{display:inline-block;font:inherit;border:1px solid #aab4c2;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink);min-width:0;max-width:100%}
+.st :is(button,input,select,textarea):focus-visible{outline:2px solid var(--tool);outline-offset:1px}
+.st textarea{display:block;width:100%;margin:0;resize:vertical}
+.st .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.st .row.end{justify-content:flex-end;margin-top:12px}
+.st .row>input[type=text]{flex:1 1 140px}
+.st input.num{width:76px}
+.st input.wide{width:90px}
+.st input.full{display:block;width:100%}
+.st .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.st .chip{display:inline-flex;align-items:center;gap:4px;background:var(--soft);border-radius:20px;padding:2px 4px 2px 11px;font-size:13px}
+.st .chip button{border:0;background:transparent;padding:0 6px;color:var(--sub);line-height:1.5}
+.st .chip button:hover:not(:disabled){color:var(--bad);background:transparent}
+.st .label{font-weight:700;margin-top:10px}
+.st .label.first{margin-top:0}
+.st .rule{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin-top:8px}
+.st .rule.off .say{opacity:.45}
+.st .rule.hit{border-color:var(--tool);background:#f8faff}
+.st .w{background:var(--soft);border-radius:5px;padding:0 7px;font-weight:700}
+.st .item{font-weight:700}
+.st .unk{font-size:12px;color:#7a5200;background:#fff4d6;border-radius:5px;padding:0 6px;margin-left:4px;white-space:nowrap}
+.st .pt{border-radius:5px;padding:0 7px;font-weight:700;white-space:nowrap}
+.st .pt.minus{color:var(--bad);background:var(--badbg)}
+.st .pt.plus{color:var(--good);background:var(--goodbg)}
+.st .build{border:1px dashed #9fb0d8;border-radius:8px;padding:12px;margin-top:12px;background:#fafbff;display:grid;gap:9px}
+.st .build .step{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center}
+.st .build .step>b{color:var(--tool)}
+.st .sw{position:relative;display:inline-block;width:36px;height:20px;flex:none}
+.st .sw input{position:absolute;inset:0;width:100%;height:100%;min-width:0;margin:0;padding:0;opacity:0;cursor:pointer;z-index:1}
+.st .sw i{position:absolute;inset:0;border-radius:20px;background:#b9c2ce;transition:.15s}
+.st .sw i::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.st .sw input:checked+i{background:var(--tool)}
+.st .sw input:checked+i::after{left:18px}
+.st .sw input:focus-visible+i{outline:2px solid var(--tool);outline-offset:2px}
+.st .switches{margin-top:8px}
+.st .line{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f5}
+.st .line:last-child{border:0}
+.st .sres{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) 54px;gap:8px;align-items:center;margin-top:9px}
+.st .sbar{height:14px;border-radius:4px;background:#e9edf3;overflow:hidden}
+.st .sbar i{display:block;height:100%;background:#a9b7d6}
+.st .sres.top .sbar i{background:var(--tool)}
+.st .sres.top{font-weight:700}
+.st .sres b{text-align:right}
+.st .why{grid-column:2/4;font-size:12.5px;color:var(--sub);margin-top:-6px}
+.st .pick{margin-top:12px;border-radius:7px;padding:8px 11px;background:var(--goodbg);color:var(--good);font-weight:700}
+.st .pick.unsure{background:#fff4d6;color:#7a5200}
+.st .err{color:var(--bad);font-weight:700;min-height:1.6em;margin:0}
+.st .conflict{border:1px solid var(--bad);background:var(--badbg);color:var(--bad);font-weight:700;border-radius:8px;padding:8px 12px;margin-bottom:12px}
+.st .savestate{margin-left:6px;font-weight:700;color:var(--good)}
+.st .savestate.bad{color:var(--bad)}
+.st .savestate.busy{color:var(--sub);font-weight:400}
+.st dialog{border:1px solid var(--line);border-radius:10px;padding:18px;max-width:520px;width:92%;color:var(--ink);font-size:14px}
+.st dialog::backdrop{background:#0006}
+.st label.ck{display:flex;gap:8px;align-items:center;padding:3px 0}
+.st input[type=checkbox],.st input[type=radio]{display:inline-block;min-width:0;width:auto;margin:0}
+.st .fnbox{margin:4px 0;padding:6px 8px;background:#f4f6f9;border-radius:6px;font:13px Consolas,"Malgun Gothic",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.st ul{margin:4px 0;padding-left:20px}
+#st-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1d2530;color:#fff;border-radius:8px;padding:8px 16px;opacity:0;transition:.2s;pointer-events:none;max-width:90vw}
+#st-toast.on{opacity:1}

@@ -6,12 +6,14 @@
 <title>업무량 자동완성</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/settings.css">
 <script src="/grid.js" defer></script>
 <script src="/app.js" defer></script>
+<script src="/settings.js" defer></script>
 </head>
 <body>
-<main>
-<h1>업무량 자동완성 <span id="ver" class="ver"></span></h1>
+<main id="mainView">
+<div class="topbar"><h1>업무량 자동완성 <span id="ver" class="ver"></span></h1><button type="button" id="openSettings">설정</button></div>
 <p class="sub">인시던트 목록 CSV와 날짜·번호 목록으로 새 업무량 엑셀의 행을 만듭니다. 기존 엑셀과 CSV는 읽기만 합니다.</p>
 <p id="fatal" class="msg error" role="alert" hidden></p>
 <div id="resume" class="notice" hidden>
@@ -78,6 +80,91 @@
 <p class="sub">기존 엑셀은 바꾸지 않았습니다. 되돌리려면 만든 파일을 지우면 됩니다.</p>
 </div>
 </div>
+</main>
+
+<main id="settingsView" class="st" hidden>
+<header class="sthead">
+  <div><h1>설정</h1><p class="note">바꾸면 바로 저장됩니다. 점수 규칙의 항목은 읽어 둔 기준표를 따릅니다. <span id="st-save" class="savestate" role="status"></span></p></div>
+  <div class="row"><button type="button" id="st-back">← 돌아가기</button><button type="button" id="st-undo" hidden>가져오기 전으로 되돌리기</button><button type="button" id="st-imp">설정 파일 가져오기</button><button type="button" id="st-exp" class="main">설정 파일로 내보내기</button><input type="file" id="st-file" accept=".json,application/json" hidden></div>
+</header>
+<p id="st-conflict" class="conflict" role="alert" hidden><span id="st-conflictMsg"></span> <button type="button" id="st-reload" class="main">새로 불러오기</button></p>
+<p id="st-saveErr" class="err" role="alert"></p>
+<div class="cols">
+<div class="col">
+  <section class="card">
+    <div class="head"><h2>1. 조건별 점수 규칙</h2><span class="badge">위에서부터 모두 적용</span></div>
+    <p class="note">상세 내용(K열)에 특정 문자열이 있으면 고른 항목의 점수를 내리거나 올립니다. 대소문자는 구분하지 않습니다.</p>
+    <p id="st-noRef" class="note warnnote" hidden>기준표 엑셀을 아직 읽지 않았습니다. 설정을 닫고 맨 위 '1 파일'에서 기준표를 읽은 뒤 이 화면을 다시 열면 항목을 고를 수 있습니다. 이미 있는 규칙은 그대로 둡니다.</p>
+    <div id="st-rules"></div>
+    <div class="build">
+      <div class="step"><b>만약</b><div>
+        <div class="chips" id="st-newWords"></div>
+        <div class="row"><input type="text" id="st-word" placeholder="예: LDAP" aria-label="찾을 문자열"><button type="button" id="st-addWord">+ 문자열</button>
+        <select id="st-mode" aria-label="조건"><option value="any">하나라도 있으면</option><option value="all">모두 있으면</option></select></div></div></div>
+      <div class="step"><b>항목</b><div class="row"><select id="st-item" aria-label="점수를 바꿀 항목"></select><span>의 점수를</span></div></div>
+      <div class="step"><b>점수</b><div class="row"><input type="number" id="st-pts" min="1" max="100" value="30" aria-label="점수"><span>점</span><select id="st-sign" aria-label="감소 또는 증가"><option value="-1">감소</option><option value="1">증가</option></select><button type="button" class="add" id="st-addRule">+ 규칙 추가</button></div></div>
+      <p class="err" id="st-ruleErr" data-err="rules" role="alert"></p>
+    </div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>2. 단어 가중치와 제외 단어</h2><span class="badge">모든 항목에 적용</span></div>
+    <div class="label">가중치 (숫자가 클수록 그 단어를 중요하게 봄, 보통은 1)</div>
+    <div class="chips" id="st-weights"></div>
+    <div class="row"><input type="text" id="st-wWord" placeholder="단어 (예: LDAP)"><input type="number" id="st-wVal" class="num" min="0.1" max="10" step="0.5" value="3" aria-label="가중치"><button type="button" class="add" id="st-addW">+ 가중치 추가</button></div>
+    <p class="err" data-err="weights" role="alert"></p>
+    <div class="label">제외 단어 (도메인, 서명처럼 점수에서 빼고 볼 글자)</div>
+    <div class="chips" id="st-ignore"></div>
+    <div class="row"><input type="text" id="st-iWord" placeholder="예: corp.local"><button type="button" class="add" id="st-addI">+ 제외 추가</button></div>
+    <p class="err" data-err="ignore" role="alert"></p>
+  </section>
+</div>
+<div class="col">
+  <section class="card">
+    <div class="head"><h2>3. 실시간 점수 테스트</h2><span class="badge">규칙을 바꾸면 바로 반영</span></div>
+    <textarea id="st-text" rows="5" aria-label="시험할 상세 내용">안녕하세요.
+web01 서버 OS 패치 후 LDAP 로그인이 안 됩니다.
+LDAP 설정 변경 부탁드립니다.
+담당: user01@corp.local</textarea>
+    <p id="st-testNote" class="note" role="status"></p>
+    <div id="st-res"></div><div id="st-pick" class="pick"></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>4. 인프라구분과 자동완성</h2><span class="badge">회색 제안</span></div>
+    <div class="label first">인프라구분 목록</div><div class="chips" id="st-infra"></div>
+    <div class="row"><input type="text" id="st-fWord" placeholder="예: 개발"><button type="button" class="add" id="st-addF">+ 추가</button></div>
+    <p class="err" data-err="infra" role="alert"></p>
+    <div class="label">직접 지정 문구</div><div class="chips" id="st-phrase"></div>
+    <div class="row"><input type="text" id="st-pWord" placeholder="예: OS 패치 진행"><button type="button" class="add" id="st-addP">+ 추가</button></div>
+    <p class="err" data-err="phrases" role="alert"></p>
+    <div class="switches"><div class="line"><span>직접 지정 문구로 자동완성</span><span class="sw"><input type="checkbox" id="st-usePhrases" aria-label="직접 지정 문구로 자동완성"><i></i></span></div>
+    <div class="line"><span>과거 기록으로 자동완성</span><span class="sw"><input type="checkbox" id="st-useHistory" aria-label="과거 기록으로 자동완성"><i></i></span></div></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>5. 처리시간</h2><span class="badge">단위: 분</span></div>
+    <div class="line"><span>날짜별 목표 시간</span><input type="number" id="st-target" class="num wide" min="1" aria-label="날짜별 목표 시간"></div>
+    <div class="label">공통 함수</div>
+    <input type="text" id="st-fn" class="full" spellcheck="false" placeholder="=XLOOKUP(D3,기준표!B:B,기준표!D:D)" aria-label="공통 함수">
+    <p class="note">D3처럼 적으면 각 행 번호로 바뀝니다. 기준표에 시간이 있는 항목은 그 시간을 먼저 씁니다.</p>
+    <p class="err" data-err="time" role="alert"></p>
+  </section>
+</div>
+</div>
+<dialog id="st-dExp"><h2>설정 파일로 내보내기</h2><p class="note">받은 사람이 [설정 파일 가져오기]로 그대로 쓸 수 있습니다. 넣을 항목을 고르세요.</p>
+  <div id="st-parts"></div>
+  <p class="note"><b>파일에 들어가지 않는 것:</b> 과거 기록, 요청자 이름과 부서, 인시던트 내용, 엑셀 파일 경로</p>
+  <p class="err" id="st-expErr" role="alert"></p>
+  <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doExp">파일 저장</button></div></dialog>
+<dialog id="st-dImp"><h2>설정 파일 가져오기</h2><div id="st-impInfo"></div>
+  <div id="st-impFormula" hidden><label class="ck"><input type="checkbox" id="st-impUseFn"> 이 파일의 공통 함수도 적용하기 (기본은 적용 안 함)</label><pre id="st-impFn" class="fnbox"></pre><p class="note" id="st-impFnNote"></p></div>
+  <label class="ck"><input type="radio" name="st-how" value="merge" checked> 내 설정에 합치기 (겹치는 것은 하나만, 내 값 유지)</label>
+  <label class="ck"><input type="radio" name="st-how" value="replace"> 파일 내용으로 바꾸기 (파일에 든 항목만)</label>
+  <p class="note">적용하기 전에 지금 설정을 자동으로 백업해 되돌릴 수 있게 합니다.</p>
+  <p class="err" id="st-impErr" role="alert"></p>
+  <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doImp">적용</button></div></dialog>
+<dialog id="st-dUndo"><h2>가져오기 전으로 되돌리기</h2><p>가져오기 전의 설정으로 되돌립니다. 그 뒤에 바꾼 설정은 사라집니다.</p>
+  <p class="err" id="st-undoErr" role="alert"></p>
+  <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doUndo">되돌리기</button></div></dialog>
+<div id="st-toast" role="status"></div>
 </main>
 </body>
 </html>
