@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -467,6 +468,28 @@ func TestSlowInput(t *testing.T) {
 		if d := time.Since(start); d > 2*time.Second || a.Err != "" || len(a.Checks) == 0 {
 			t.Errorf("%s: %v err=%q checks=%d", name, d, a.Err, len(a.Checks))
 		}
+	}
+}
+
+// 많은 반복은 모두 나오거나 ? 로 보여야 한다. 말없이 잘리면 안 된다.
+func TestLongLoop(t *testing.T) {
+	loop := func(n int, body string) Analysis {
+		src := "for p in"
+		for i := 1; i <= n; i++ {
+			src += fmt.Sprint(" a", i)
+		}
+		return Analyze(src+"; do "+body+"; done", nil)
+	}
+	one := `rpm -q $p >/dev/null || echo "FAIL pkg $p"`
+	if a := loop(120, one); len(a.Checks) != 120 || a.Checks[119].Target != "rpm -q a120" {
+		t.Errorf("120개: %d", len(a.Checks))
+	}
+	if a := loop(501, one); len(a.Checks) != 1 || !strings.Contains(a.Checks[0].Target, "?") {
+		t.Errorf("501개: %+v", a.Checks)
+	}
+	a := loop(500, strings.Repeat(one+"; ", 30)+"true")
+	if last := a.Checks[len(a.Checks)-1]; last.Std != "?스크립트가 커서 일부만 분석" {
+		t.Errorf("한도 초과: %+v", last)
 	}
 }
 

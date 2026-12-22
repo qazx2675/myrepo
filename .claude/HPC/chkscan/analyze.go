@@ -34,7 +34,7 @@ type Analysis struct {
 
 const (
 	hole     = "<값>"
-	maxLoop  = 50
+	maxLoop  = 500
 	maxSteps = 20000
 	maxAlts  = 40
 	maxDepth = 8
@@ -400,6 +400,9 @@ func Analyze(src string, env map[string]string) (res Analysis) {
 		a.finish(p)
 	}
 	a.missed(f)
+	if a.steps > maxSteps { // 빠진 점검이 있다는 것을 화면에 보인다
+		a.addCheck(Check{Std: "?스크립트가 커서 일부만 분석", Line: 1})
+	}
 	a.commands(f)
 	for _, c := range a.res.Checks {
 		a.res.Stds = addRef(a.res.Stds, Ref{c.Std, c.Line, c.Unknown})
@@ -1995,7 +1998,7 @@ func (a *analyzer) forClause(x *syntax.ForClause) {
 			}
 		}
 	}
-	if !known {
+	if !known || len(words) > maxLoop {
 		a.unsettle(x)
 		if ok {
 			a.env[it.Name.Value] = nil
@@ -2003,7 +2006,7 @@ func (a *analyzer) forClause(x *syntax.ForClause) {
 		a.once(x.Do)
 		return
 	}
-	for _, w := range words[:min(len(words), maxLoop)] {
+	for _, w := range words {
 		if a.dead != 0 {
 			return
 		}
