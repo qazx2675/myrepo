@@ -269,6 +269,29 @@
       const ct = (id === 2 && i === 1) ? 'web02 디스크 교체 완료했습니다. 확인 부탁드립니다.' : '인시던트 ' + id + ' 코멘트 ' + i + ' - 조치 내용 기록';
       c += '<div class="cmt"><span class="who">담당자' + i + '</span> : ' + ct + '</div>';
     }
+    // cm=last|many|mixed|plain|req: 코멘트 구성 시험(합성 글만). last=마지막(8번째)만 완료 작업 / many=1~6번 모두 완료 작업 / plain=완료 표현 없는 기록 글(작성자·날짜가 별도 줄) / req=요청·예정·부정 글뿐
+    const CM = P.get('cm');
+    if (CM) {
+      const sets = {
+        last: [7, ['web02 메모리 증설 완료했습니다']],
+        many: [0, ['a01 디스크 교체 완료했습니다', 'a02 로그 정리 완료했습니다', 'a03 서비스 재기동 완료했습니다', 'a04 설정 변경 완료했습니다', 'a05 패치 적용 완료했습니다', 'a06 백업 복구 완료했습니다']],
+        plain: [0, ['web02 디스크 사용량 확인 결과 정상 범위', '로그 로테이션 주기 7일로 안내', '', '서버 상태 모니터링 지속']],
+        mixed: [0, ['a01 디스크 교체 완료했습니다', '조치: a02 로그 정리', 'a03 서비스 재기동 완료했습니다', 'a04 설정 변경 완료했습니다', 'a05 패치 적용 완료했습니다']],
+        req: [0, ['서버 상태 확인 부탁드립니다', '내일 재기동 예정입니다', '작업은 완료되지 않았습니다', '교체 가능한가요?']]
+      };
+      const s = sets[CM];
+      if (s) {
+        c = '';
+        const n = CM === 'last' ? 8 : s[1].length;
+        for (let i = 0; i < n; i++) {
+          const t = CM === 'last' ? (i === 7 ? s[1][0] : '인시던트 ' + id + ' 코멘트 ' + (i + 1) + ' - 조치 내용 기록') : s[1][i];
+          if (t === '') { c += '<div class="cmt"><span class="who">담당자' + (i + 1) + '</span><br><span class="dt">2026-12-18 10:2' + i + '</span></div>'; continue; }
+          c += '<div class="cmt"><span class="who">담당자' + (i + 1) + '</span><br><span class="dt">2026-12-18 10:2' + i + '</span><br>' + t + '</div>';
+        }
+        // cbare=1: 코멘트 항목에 class 가 없음
+        if (P.get('cbare')) c = c.replace(/<div class="cmt">/g, '<div>');
+      }
+    }
     const ex = JSON.parse(localStorage.getItem('mockExtra') || '{}');
     if (ex[id]) c += '<div class="cmt"><span class="who">추가</span> : ' + ex[id] + '</div>';
     const descText = id === 1

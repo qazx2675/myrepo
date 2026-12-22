@@ -86,8 +86,40 @@
     return m[2].trim();
   }
 
-  // 본문이나 코멘트에서 완료된 작업내용을 뽑는다.
-  function findWork(text) {
+  // 한 줄에서 완료된 작업 문장만 뽑는다.
+  function doneSentences(line) {
+    const out = [];
+    for (const sent of stripAuthorPrefix(line).split(/(?<=[.!?])\s+/)) {
+      const cur = sent.trim().replace(/\.+$/, '');
+      if (!cur || NEGATE_WORK.test(cur) || REJECT_WORK.test(cur.replace(POLITE_PREFIX, ''))) continue;
+      if (ACTION_WORD.test(cur) && DONE_WORD.test(cur)) out.push(cur);
+    }
+    return out;
+  }
+
+  // 학습한 범위용: "조치: …" 같은 라벨 줄이 있어도 나머지 완료 줄을 빼지 않고 순서대로 모두 모은다.
+  function allWorkItems(text) {
+    const lines = String(text == null ? '' : text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const bare = stripAuthorPrefix(lines[i]);
+      const m = lines[i].match(LABEL_INLINE) || bare.match(LABEL_INLINE);
+      if (m) {
+        if (isUsableLabelValue(m[1].trim())) out.push(m[1].trim());
+        continue;
+      }
+      const nx = lines[i + 1];
+      if (LABEL_ONLY.test(lines[i]) || LABEL_ONLY.test(bare)) {
+        if (nx && !FIELD_LABEL.test(nx) && !LABEL_INLINE.test(nx) && isUsableLabelValue(nx)) { out.push(nx); i++; }
+        continue;
+      }
+      out.push(...doneSentences(lines[i]));
+    }
+    return out;
+  }
+
+  // 본문이나 코멘트에서 완료된 작업내용 후보를 모은다(자르기 전).
+  function workItems(text) {
     const lines = String(text == null ? '' : text)
       .split(/\r?\n/)
       .map((s) => s.trim());
@@ -120,21 +152,81 @@
       picked = [];
       for (const rawLine of lines) {
         if (!rawLine) continue;
-        const stripped = stripAuthorPrefix(rawLine);
-        if (!stripped) continue;
-        for (const sent of stripped.split(/(?<=[.!?])\s+/)) {
-          const cur = sent.trim().replace(/\.+$/, '');
-          if (!cur) continue;
-          if (NEGATE_WORK.test(cur)) continue;
-          if (REJECT_WORK.test(cur.replace(POLITE_PREFIX, ''))) continue;
-          if (ACTION_WORD.test(cur) && DONE_WORD.test(cur)) {
-            picked.push(cur);
-          }
-        }
+        picked.push(...doneSentences(rawLine));
       }
     }
 
-    return picked.slice(0, 3).join(' / ').slice(0, 300);
+    return picked;
+  }
+
+  // 학습한 범위 안의 글은 처음 3건이 아니라 해당하는 줄을 모두(중복 제외, 순서 유지) 담는다.
+  // WORK_MAX 글자를 넘으면 줄 단위로 끊고 cut=true (첫 줄 하나가 넘으면 그 줄을 자른다).
+  const WORK_MAX = 500;
+  function capJoin(items, max) {
+    const out = [];
+    let len = 0;
+    let cut = false;
+    for (const it of items) {
+      if (out.includes(it)) continue;
+      const add = (out.length ? 3 : 0) + it.length;
+      if (len + add > max) {
+        if (out.length === 0) out.push(it.slice(0, max));
+        cut = true;
+        break;
+      }
+      out.push(it);
+      len += add;
+    }
+    return { text: out.join(' / '), cut };
+  }
+
+  // 본문이나 코멘트에서 완료된 작업내용을 뽑는다. 기본은 처음 3건·300자(범위를 학습하지 않은 글).
+  // opts.all 이면 해당 줄을 모두 담는다(WORK_MAX 글자까지).
+  function findWork(text, opts) {
+    if (opts && opts.all) return findWorkInfo(text).text;
+    return workItems(text).slice(0, 3).join(' / ').slice(0, 300);
+  }
+
+  // findWork(all) 와 같지만 글자 수 때문에 잘렸는지도 알려 준다.
+  function findWorkInfo(text) {
+    return capJoin(allWorkItems(text), WORK_MAX);
+  }
+
+  // ── 완료 표현이 없는 범위 글을 그대로 쓸 때 ──
+  const UI_WORD = /^(?:수정|삭제|답글|댓글|코멘트|등록|취소|저장|확인|더보기|닫기|목록|reply|edit|delete|save|cancel|more)$/i;
+  const NAME_ONLY = /^[가-힣]{2,4}\d{0,2}(?:\s*[(\[][^)\]]{1,20}[)\]])?$/;
+  const TIME_ONLY = /^\d{1,2}:\d{2}(?::\d{2})?$/;
+
+  // 범위 글에서 쓸 만한 줄만 남긴다. 작성자·날짜만 있는 줄, 빈 값, 단추 글자, 요청·예정·부정 글은 뺀다.
+  // opts.stripAuthor(코멘트): 줄 앞의 "작성자 : " 를 떼고 본다. 없으면 "현상: ..." 같은 앞 이름을 그대로 둔다.
+  function rangeItems(text, opts) {
+    const strip = !!(opts && opts.stripAuthor);
+    const year = new Date().getFullYear();
+    const out = [];
+    for (const raw of String(text == null ? '' : text).split(/\r?\n/)) {
+      let line = raw.replace(/\s+/g, ' ').trim();
+      if (strip) line = stripAuthorPrefix(line);
+      if (!/[0-9A-Za-z가-힣]/.test(line)) continue;
+      if (TIME_ONLY.test(line) || UI_WORD.test(line) || FIELD_LABEL.test(line) || LABEL_ONLY.test(line)) continue;
+      const lead = splitLeadingDate(line, year);
+      if (lead && !lead.rest) continue;
+      if (NAME_ONLY.test(line) && !ACTION_WORD.test(line)) continue;
+      for (const sent of line.split(/(?<=[.!?])\s+/)) {
+        const cur = sent.trim().replace(/\.+$/, '');
+        if (cur.length < 3 || EMPTY_VALUE.test(cur) || cur === '확인 필요') continue;
+        const lv = cur.match(/^([^:]{1,20}?)\s*:\s*(.*)$/);
+        if (lv && (!isUsableLabelValue(lv[2]) || lv[2] === '확인 필요')) continue;
+        if (NEGATE_WORK.test(cur)) continue;
+        if (REJECT_WORK.test(cur.replace(POLITE_PREFIX, ''))) continue;
+        out.push(cur);
+      }
+    }
+    return out;
+  }
+
+  // 완료 표현이 없는 범위의 글을 그대로 한 줄로 만든다(내용을 만들지 않음). 쓸 줄이 없으면 ''.
+  function rangeWork(text, opts) {
+    return capJoin(rangeItems(text, opts), WORK_MAX);
   }
 
   // 학습한 작업내용 칸의 원문을 검증해 한 줄 값으로 뽑는다.
@@ -145,7 +237,7 @@
       .map((s) => s.trim())
       .filter(Boolean);
     if (lines.length === 0) return '';
-    if (lines.length >= 2) return findWork(text);
+    if (lines.length >= 2) return findWork(text, { all: true });
     const line = lines[0];
     if (LABEL_INLINE.test(line) || LABEL_ONLY.test(line)) return findWork(text);
     return isUsableLabelValue(line) ? line.replace(/\.+$/, '') : '';
@@ -229,7 +321,7 @@
     return re.test(rawText);
   }
 
-  const api = { parseLine, findWork, pickLearned, formatSummary, pickNo, hasNo };
+  const api = { parseLine, findWork, findWorkInfo, rangeWork, rangeItems, pickLearned, formatSummary, pickNo, hasNo, WORK_MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.ISVWorklog = api;
   else if (typeof window !== 'undefined') window.ISVWorklog = api;
