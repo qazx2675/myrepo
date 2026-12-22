@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무량 자동완성 - 흐름도와 예시</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2530;--sub:#5a6675;--line:#d5dbe3;--ext:#0b6e75;--tool:#2f4fa8;--warn:#fff1a8;--warnink:#6b5200}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 "Malgun Gothic","Segoe UI",sans-serif;word-break:keep-all}
+main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:19px;margin:40px 0 6px}
+p{margin:0 0 12px}
+.sub{color:var(--sub)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px}
+.scroll{overflow-x:auto}
+svg{display:block;min-width:900px;width:100%;height:auto}
+svg text{font:13px "Malgun Gothic",sans-serif;fill:var(--ink);text-anchor:middle}
+svg .lane{font-weight:700;text-anchor:start}
+svg .small{font-size:12px;fill:var(--sub)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+.inc h3{font-size:15px;margin:0 0 6px}
+.inc dl{display:grid;grid-template-columns:72px 1fr;gap:2px 8px;margin:0 0 10px;font-size:14px}
+.inc dt{color:var(--sub)}.inc dd{margin:0}
+label.chk{display:flex;gap:8px;align-items:center;cursor:pointer;border-top:1px solid var(--line);padding-top:10px}
+.need{background:var(--warn);color:var(--warnink);padding:1px 6px;border-radius:4px;font-weight:700}
+pre{margin:0;font:13px/1.6 Consolas,"Malgun Gothic",monospace;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#eef1f5;white-space:nowrap}
+#xl td{white-space:nowrap}
+td.y{background:var(--warn);color:var(--warnink)}
+.row{border-bottom:1px solid var(--line);padding:14px 0}
+.row:first-child{padding-top:0}.row:last-child{border:0;padding-bottom:0}
+.fields{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.fields label{font-size:13px;color:var(--sub)}
+textarea{display:block;width:100%;margin-top:6px;padding:8px;font:14px/1.6 Consolas,"Malgun Gothic",monospace;border:1px solid #9aa6b5;border-radius:5px;background:#fff;color:var(--ink)}
+select,input[type=text],input[type=date]{display:block;font:14px "Malgun Gothic",sans-serif;padding:6px 8px;border:1px solid #9aa6b5;border-radius:5px;background:#fff;color:var(--ink);min-width:110px}
+input.empty{background:var(--warn)}
+:focus-visible{outline:3px solid #7fa2ff;outline-offset:1px}
+</style>
+</head>
+<body>
+<main>
+<h1>업무량 자동완성: 흐름도와 예시</h1>
+<p class="sub">인터뷰 내용을 확인하기 위한 시안입니다. 실제 프로그램이 아니며, 이름·번호·양식은 모두 가상입니다.</p>
+
+<h2>1. 전체 흐름</h2>
+<div class="card scroll">
+<svg viewBox="0 0 960 520" role="img" aria-label="확장에서 요약을 복사하고 툴에 붙여넣어 새 엑셀을 만드는 흐름">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5a6675"/></marker></defs>
+<rect x="5" y="5" width="950" height="230" rx="8" fill="#e9f5f5"/>
+<rect x="5" y="272" width="950" height="243" rx="8" fill="#ecf0fb"/>
+<text class="lane" x="20" y="32">크롬 확장 "인시던트 이어보기" (수정: agy)</text>
+<text class="lane" x="112" y="298">업무량 자동완성 툴, Windows (제작: Claude)</text>
+<g fill="none" stroke="#5a6675" stroke-width="1.5" marker-end="url(#a)">
+<path d="M170 98H208"/><path d="M360 98H398"/><path d="M512 98H558"/><path d="M455 136V163"/>
+<path d="M535 192H635V128"/><path d="M710 98H758"/>
+<path d="M835 126V253H95V318"/>
+<path d="M170 348H208"/><path d="M360 348H398"/><path d="M550 348H588"/><path d="M740 348H778"/>
+<path d="M285 440V378" stroke-dasharray="5 4"/><path d="M665 376V438" stroke-dasharray="5 4"/><path d="M590 468H372" stroke-dasharray="5 4"/>
+</g>
+<g fill="#fff" stroke="#0b6e75" stroke-width="1.5">
+<rect x="20" y="70" width="150" height="56" rx="6"/><rect x="210" y="70" width="150" height="56" rx="6"/>
+<path d="M455 60L512 98L455 136L400 98z"/>
+<rect x="560" y="70" width="150" height="56" rx="6"/><rect x="760" y="70" width="150" height="56" rx="6"/>
+<rect x="375" y="165" width="160" height="54" rx="6" fill="#fff1a8"/>
+</g>
+<g fill="#fff" stroke="#2f4fa8" stroke-width="1.5">
+<rect x="20" y="320" width="150" height="56" rx="6"/><rect x="210" y="320" width="150" height="56" rx="6"/><rect x="400" y="320" width="150" height="56" rx="6"/><rect x="590" y="320" width="150" height="56" rx="6"/><rect x="780" y="320" width="150" height="56" rx="6"/>
+<rect x="200" y="440" width="170" height="56" rx="6"/><rect x="590" y="440" width="150" height="56" rx="6"/>
+</g>
+<text x="95" y="94">날짜+번호 입력,</text><text x="95" y="112">번호로만 검색</text>
+<text x="285" y="94">상세페이지에서</text><text x="285" y="112">작업내용 찾기</text>
+<text x="455" y="103">찾았나?</text><text class="small" x="535" y="90">예</text><text class="small" x="478" y="154">아니요</text>
+<text x="455" y="187">"확인 필요" 표시</text><text x="455" y="206">+ 코멘트 확인 체크</text>
+<text x="635" y="103">건별 요약</text><text class="small" x="700" y="187">코멘트에서 다시 찾기</text>
+<text x="835" y="103">[업무량용 복사]</text>
+<text class="small" x="465" y="248">사용자가 복사한 내용을 붙여넣기</text>
+<text x="95" y="353">요약 붙여넣기</text>
+<text x="285" y="344">기준표에서 가장</text><text x="285" y="362">비슷한 행 제안</text>
+<text x="475" y="344">작업내용의</text><text x="475" y="362">OO 자리 채우기</text>
+<text x="665" y="344">사용자가</text><text x="665" y="362">확인·수정</text>
+<text x="855" y="344">새 엑셀 저장</text><text x="855" y="362">(새 행만)</text>
+<text x="285" y="464">기준표 엑셀 +</text><text x="285" y="482">과거 업무량 엑셀</text>
+<text x="665" y="464">고친 결과를</text><text x="665" y="482">PC에 기억</text>
+<text class="small" x="480" y="460">다음 제안에 반영</text>
+</svg>
+</div>
+
+<h2>2. 확장에서 요약하기</h2>
+<p>한 줄에 <strong>날짜 인시던트번호</strong> 순서로 입력합니다. 검색에는 번호만 쓰고, 날짜는 엑셀에 넣기 위해 그대로 전달합니다. 날짜를 고치면 아래 단계에 반영됩니다.</p>
+<div class="card" style="margin-bottom:12px"><label class="sub" for="list">날짜와 인시던트번호 (엑셀에서 두 열을 복사해 붙여넣어도 됩니다)</label>
+<textarea id="list" rows="3" spellcheck="false">2026-12-18	INC-0001
+2026-12-21	INC-0002
+2026-12-22	INC-0003</textarea></div>
+<p>INC-0002의 체크박스를 켜 보세요. 코멘트에서 찾은 내용이 아래 모든 단계에 반영됩니다.</p>
+<div class="grid" id="incs"></div>
+
+<h2>3. 복사되는 내용</h2>
+<p>확장의 [업무량용 복사]를 누르면 아래 글이 복사됩니다. 사람이 읽고 고칠 수 있는 형식입니다.</p>
+<div class="card"><pre id="clip"></pre></div>
+
+<h2>4. 기준표 엑셀</h2>
+<p>A, B, C 열 순서로 된 표를 업로드합니다. 구분을 고르면 그에 속한 세부내용만 선택할 수 있습니다.</p>
+<div class="card scroll"><table><thead><tr><th>A 구분</th><th>B 세부내용</th><th>C 작업내용</th></tr></thead><tbody id="ref"></tbody></table></div>
+
+<h2>5. 툴에서 확인하고 고치기</h2>
+<p>제안된 행이 틀리면 목록에서 바꿉니다. 노란 칸은 찾지 못한 값입니다.</p>
+<div class="card">
+<div id="tool"></div>
+</div>
+
+<h2>6. 만들어지는 엑셀</h2>
+<p>기존 엑셀은 읽기만 하고, 제목줄과 새 행만 담은 새 파일을 만듭니다. 처리시간은 기존 함수를 쓰도록 비워 둡니다.</p>
+<div class="card scroll"><table id="xl"><thead><tr><th>날짜</th><th>인프라구분</th><th>구분</th><th>세부내용</th><th>작업내용</th><th>처리시간</th><th>요청자</th><th>부서</th><th>구분(인시던트)</th></tr></thead><tbody></tbody></table></div>
+
+<h2>7. 확인해 주세요</h2>
+<p>답변에 없어서 제가 이렇게 가정했습니다. 다르면 번호로 알려 주세요.</p>
+<div class="card"><ol style="margin:0;padding-left:22px">
+<li>날짜가 없거나 잘못된 줄도 번호로 검색하고, 날짜 칸만 "확인 필요"로 표시합니다. 툴에서 행마다 고칠 수 있습니다.</li>
+<li>작업내용 문장 안의 인프라 자리도 인프라구분 칸처럼 항상 OO로 남깁니다.</li>
+<li>나중에 채우려고 남긴 OO도 노란색으로 칠합니다.</li>
+<li>같은 인시던트 번호가 과거 엑셀에 이미 있으면 막지 않고 경고만 합니다.</li>
+<li>PC에는 고친 결과(요약 문구와 선택한 행)만 저장하고, 인시던트 원문은 저장하지 않습니다.</li>
+<li>SOP 툴과 같이 Go 단일 exe로 만들고, 화면은 이 PC에서만 열리며, 외부 통신은 하지 않습니다.</li>
+</ol></div>
+</main>
+<script>
+const REF=[
+ ['인시던트관리','하드웨어 교체','OO 등 OO대 OO인프라 하드웨어 교체 (OO)',['대상','대수','인프라','부품']],
+ ['인시던트관리','장애 점검','OO 등 OO대 OO인프라 장애 점검',['대상','대수','인프라']],
+ ['서비스 요청관리','OS 재설치','OO 등 OO대 OO인프라 OS재설치 (OO)',['대상','대수','인프라','버전']],
+ ['서비스 요청관리','계정 생성','OO 등 OO대 OO인프라 계정 생성',['대상','대수','인프라']]
+];
+const INC=[
+ {no:'INC-0001',who:'홍길동',dept:'개발1팀',src:'상세',work:'web01 등 12대 Rocky 8.10 재설치 완료',ref:2,v:{대상:'web01',대수:'12',버전:'Rocky 8.10'}},
+ {no:'INC-0002',who:'김예시',dept:'분석팀',src:'',work:'',cWork:'node21 등 3대 계정 생성 완료했습니다',cRef:3,cV:{대상:'node21',대수:'3'},ref:-1,v:{}},
+ {no:'INC-0003',who:'이가상',dept:'운영팀',src:'상세',work:'db03 등 2대 하드웨어 교체 완료',ref:0,v:{대상:'db03',대수:'2'}}
+];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const NEED='<span class="need">확인 필요</span>';
+function sentence(i){
+  if(i.ref<0)return '확인 필요';
+  const p=REF[i.ref][2].split('OO');
+  return p.map((t,k)=>t+(k<p.length-1?(REF[i.ref][3][k]!=='인프라'&&i.v[REF[i.ref][3][k]]||'OO'):'')).join('');
+}
+function drawInc(){
+  $('#incs').innerHTML=INC.map((i,n)=>`<div class="card inc"><h3>${i.no}</h3><dl><dt>날짜</dt><dd>${i.date||NEED}</dd><dt>요청자</dt><dd>${i.who}</dd><dt>부서</dt><dd>${i.dept}</dd><dt>작업내용</dt><dd>${i.work?esc(i.work):NEED}</dd><dt>찾은 곳</dt><dd>${i.src||'상세페이지에 없음'}</dd></dl>${i.cWork?`<label class="chk"><input type="checkbox" data-c="${n}" ${i.src==='코멘트'?'checked':''}>코멘트에서 작업내용 확인</label>`:''}</div>`).join('');
+  $('#clip').textContent='[업무량요약 v1]\n'+INC.map(i=>`날짜: ${i.date||'확인 필요'}\n인시던트: ${i.no}\n요청자: ${i.who}\n부서: ${i.dept}\n작업내용: ${i.work||'확인 필요'}\n출처: ${i.src||'없음'}`).join('\n---\n');
+}
+function drawTool(){
+  $('#tool').innerHTML=INC.map((i,n)=>{
+    const g=i.ref<0?(i.g||''):REF[i.ref][0];
+    const gs=[...new Set(REF.map(r=>r[0]))];
+    const slots=i.ref<0?'':REF[i.ref][3].filter(s=>s!=='인프라').map(s=>`<label>${s}<input type="text" data-n="${n}" data-s="${s}" class="${i.v[s]?'':'empty'}" value="${esc(i.v[s]||'')}" placeholder="OO"></label>`).join('');
+    return `<div class="row"><strong>${i.no}</strong> <span class="sub">${i.work?esc(i.work):''}</span>${i.work?'':NEED}<div class="fields"><label>날짜<input type="date" data-d="${n}" class="${i.date?'':'empty'}" value="${i.date}"></label><label>구분<select data-g="${n}"><option value="">선택</option>${gs.map(x=>`<option ${x===g?'selected':''}>${x}</option>`).join('')}</select></label><label>세부내용<select data-r="${n}"><option value="-1">선택</option>${REF.map((r,k)=>r[0]===g?`<option value="${k}" ${k===i.ref?'selected':''}>${r[1]}</option>`:'').join('')}</select></label>${slots}</div></div>`;
+  }).join('');
+}
+function drawXl(){
+  const y=(t,c)=>`<td class="${c?'y':''}">${esc(t)}</td>`;
+  $('#xl tbody').innerHTML=INC.map(i=>{
+    const r=REF[i.ref],s=sentence(i),d=i.date;
+    return '<tr>'+y(d||'확인 필요',!d)+y('OO',true)+y(r?r[0]:'확인 필요',!r)+y(r?r[1]:'확인 필요',!r)+y(s,!r||s.includes('OO'))+'<td></td>'+y(i.who)+y(i.dept)+y(i.no)+'</tr>';
+  }).join('');
+}
+$('#ref').innerHTML=REF.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+function readList(){
+  INC.forEach(i=>i.date='');
+  for(const line of $('#list').value.split('\n')){
+    const m=line.trim().match(/^(\d{4})[-.\/](\d{1,2})[-.\/](\d{1,2})\s+(\S+)$/);
+    const i=m&&INC.find(x=>x.no===m[4]);
+    if(!i)continue;
+    const iso=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`,t=new Date(iso+'T00:00:00Z');
+    if(!isNaN(t)&&t.toISOString().slice(0,10)===iso)i.date=iso;
+  }
+}
+$('#list').addEventListener('input',()=>{readList();drawInc();drawTool();drawXl();});
+readList();
+document.addEventListener('change',e=>{
+  const d=e.target.dataset;
+  if(d.c!==undefined){const i=INC[d.c],on=e.target.checked;i.src=on?'코멘트':'';i.work=on?i.cWork:'';i.ref=on?i.cRef:-1;i.v=on?{...i.cV}:{};i.g='';drawInc();drawTool();drawXl();$(`[data-c="${d.c}"]`).focus();}
+  if(d.g!==undefined){const i=INC[d.g];i.g=e.target.value;i.ref=-1;drawTool();drawXl();$(`[data-g="${d.g}"]`).focus();}
+  if(d.r!==undefined){const i=INC[d.r];if(i.ref>=0)i.g=REF[i.ref][0];i.ref=+e.target.value;drawTool();drawXl();$(`[data-r="${d.r}"]`).focus();}
+});
+document.addEventListener('input',e=>{
+  const d=e.target.dataset;
+  if(d.d!==undefined){INC[d.d].date=e.target.value;e.target.classList.toggle('empty',!e.target.value);drawXl();}
+  if(d.s){INC[d.n].v[d.s]=e.target.value.trim();e.target.classList.toggle('empty',!e.target.value.trim());drawXl();}
+});
+drawInc();drawTool();drawXl();
+</script>
+</body>
+</html>
