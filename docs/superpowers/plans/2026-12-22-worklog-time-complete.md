@@ -32,6 +32,9 @@
 | Past records | One file. A new file replaces the old file. Tens of thousands of rows must work. |
 | Speed | Tens of thousands of past rows must not make the tool slow (user, 2026-12-22). See Speed Limits. |
 | Use of past records | Suggest 구분, 세부내용, and 처리시간. |
+| Mixed incidents | One incident can contain more than one kind of work, such as a patch and an LDAP change. A weighted score selects the reference row. |
+| Weights | The tool calculates the score. The user can also set a word and its weight in the settings, such as `LDAP 3`. |
+| Choices | The highest score is selected. The best candidates stand first in the list with their points. Close scores are shown as `추정`. |
 | 인프라구분 | A list from the settings plus free input. A selection also replaces the infra marker in the sentence. |
 
 ## Assumptions
@@ -98,7 +101,8 @@ Requests that come before the index is ready wait for it only when they need it.
 **Files:** Create `settings.go`, `settings_test.go`, `timefn.go`, `timefn_test.go`. Modify `store.go`, `server.go`.
 
 **Interfaces — Produces:**
-- `type Settings struct { Target int; TimeFormula string; Infra, Phrases []string; UsePhrases, UseHistory bool }` with JSON names `target, timeFormula, infra, phrases, usePhrases, useHistory`. Defaults: 450, empty, empty, empty, true, true. Old data files without settings get the defaults.
+- `type Settings struct { Target int; TimeFormula string; Infra, Phrases []string; Weights []Weight; UsePhrases, UseHistory bool }` with JSON names `target, timeFormula, infra, phrases, weights, usePhrases, useHistory`. Defaults: 450, empty, empty, empty, true, true. Old data files without settings get the defaults.
+- `type Weight struct { Word string; Value float64 }` with JSON names `word, value`. The value is 0 to 10. 1 is neutral, and 0 ignores the word.
 - `func ShiftFormula(formula string, row int) string`
 - `func CheckFormula(formula string) error`
 - `func ParseMinutes(s string) (int, bool)`
@@ -129,6 +133,8 @@ Requests that come before the index is ready wait for it only when they need it.
 - `HistRow` gets `Infra string`, `Minutes int`, `User string`, `Dept string`. Learned results also keep `Minutes` when the time was a number.
 - `worklog-history.json` keeps the past rows apart from `worklog-data.json`. Existing `hist` data moves to the new file at the first start. `Store.Update` no longer writes past rows.
 - `func (m *Matcher) Minutes(gubun, detail string) (int, bool)`: the most frequent past time for this pair. With equal counts, the newest one.
+- `type Candidate struct { Row, Points int }` with JSON names `row, points`. `func (m *Matcher) Rank(detail string) []Candidate` gives at most 5 reference rows, best first, with 0 to 100 points.
+- `NewMatcher` also takes the weights. `Suggestion.Row` is the first candidate. Rows of `/api/rows` get `candidates`.
 - `func NewCompleter(s Settings, hist []HistRow, learned []Learned) *Completer`
 - `func (c *Completer) Complete(field, text string) string`: only the text to add. `field` is `work`, `infra`, `user`, or `dept`.
 - `POST /api/complete {field, text}` gives `{rest}`.
@@ -137,10 +143,17 @@ Requests that come before the index is ready wait for it only when they need it.
   - Migration keeps every row. A broken history file moves aside, and the start continues.
   - `Complete` for `work`: `OS 패` gives `치 진행` from a registered phrase. A phrase comes before a record. The most frequent sentence comes first, then the newest. If the whole text matches nothing, the last word is completed. A space at the end, an empty text, and an exact match give an empty result. Each off switch removes its source. The comparison ignores letter case, and the typed text does not change.
   - `Complete` never returns a host name, an IP address, or an incident number from a past sentence. The rest stops before such a value.
+  - `Rank` scores the complete detail text, not only one sentence. The table contains: a text with a patch and an LDAP change where each kind wins in its own case, an equal mix that gives `Unsure`, a greeting that gives no points, and the same word many times that does not win by its count alone.
+  - A weight `LDAP 3` moves an equal mix to the LDAP row. A weight 0 removes the effect of the word. Words match without letter case, also with a Korean ending (`LDAP를`).
   - `infra` uses the settings list, then past values. `user` and `dept` use past values.
-  - The indexed search gives the same result as the full search for 500 random synthetic rows.
+  - The indexed search finds the same similar past rows as the full search for 500 random synthetic rows.
   - Benchmarks with 50,000 past rows: the values of Speed Limits. Also measure rows that are almost equal, because they make the longest index lists.
-- [ ] **Step 2: Implement.** Remove equal rows (same normalized work, 구분, 세부내용) and keep the count and the newest position. Use an index from letter pairs to row numbers, and score only the rows with the most common pairs. Use a sorted list and binary search for completion. Build both once for each change of data, not for each request.
+- [ ] **Step 2: Implement.** The points of a reference row come from these parts:
+  - words of 구분, 세부내용, and the template that occur in the detail text. A rare word counts more than a common one, and a repeated word counts only a little more.
+  - the most similar past rows and learned rows, which vote for their pair.
+  - the user weight, which multiplies the part of its word.
+
+   Set `Unsure` when the best points are low, or when the second candidate is close. Remove equal rows (same normalized work, 구분, 세부내용) and keep the count and the newest position. Use an index from letter pairs to row numbers, and score only the rows with the most common pairs. Use a sorted list and binary search for completion. Build both once for each change of data, not for each request.
 - [ ] **Step 3: Excel test** (`-tags excel`): read a synthetic file with 30,000 rows and record the time. The page heartbeat must not stop the server during this read.
 - [ ] **Step 4: Commit** `feat: 과거 기록 수만 줄 학습과 자동완성 색인`
 
@@ -178,7 +191,7 @@ Requests that come before the index is ready wait for it only when they need it.
 
 - [ ] **Step 1: Time.** Add an editable 처리시간 cell. A function is shown as `함수` with its text on focus. A past time has the `추정` colour. Above the grid, show one chip for each date: `12-18 380분 · 70분 부족`, and `함수 3건은 엑셀에서 계산` when functions exist.
 - [ ] **Step 2: Manual rows.** `[아래에 행 추가]` and `Alt+Enter` add a row below the active row with the same date. All cells can be edited, and the number is a text box. `[삭제]` exists only for manual rows. A manual row keeps its place after the row above it. If that row disappears, it goes after the nearest earlier row. The draft keeps manual rows.
-- [ ] **Step 3: Settings panel.** Target minutes, common function with the note `F3처럼 적으면 각 행 번호로 바뀝니다`, infra list (one for each line), phrases (one for each line), and two switches.
+- [ ] **Step 3: Settings panel.** Target minutes, common function with the note `F3처럼 적으면 각 행 번호로 바뀝니다`, infra list (one for each line), phrases (one for each line), weights (one for each line, `LDAP 3`), and two switches. In the 세부내용 list, show the candidates first with their points (`LDAP 변경 · 62점`), then all rows in the order of the reference table.
 - [ ] **Step 4: Infra.** The cell offers the list and free input. A change also replaces the infra marker of the sentence, but only if the user did not edit that marker.
 - [ ] **Step 5: Grey text.** Show it in the layer behind the input, only at the end of the text and without a selection. Ask the server 80 ms after the last key, and ignore late replies. `→` takes all, `Ctrl+→` takes one word, `Esc` hides it. Do nothing during IME composition. Tab, Enter, ↑, and ↓ keep their meaning.
 - [ ] **Step 6: Verify in the browser** with 200 rows and 50,000 synthetic past rows.
