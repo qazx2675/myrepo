@@ -6,7 +6,10 @@ const Grid = (() => {
   const FIELDS = ['date', 'infra', 'user', 'dept']; // 글자 칸. 칸 이름은 행의 값 이름과 같다
   const hooks = {};   // changed(r): 값이 바뀜, choose(r, ref): 세부내용을 고름
   let tbody, panelTitle, panelText;
-  let refs = [], names = [];
+  let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
+  let infraList = [];           // 설정의 인프라구분 목록
+  let P = null;                 // 열려 있는 목록 상자: {row, kind: 'item'|'infra', input, items, hi}
+  let pop = null;               // 목록 상자 하나를 모든 칸이 나눠 쓴다. 열 때만 내용을 만든다
   let rows = [];
   let active = null;      // 눌러서 보고 있는 행
   let only = false;       // 확인 필요한 행만 보기
@@ -105,9 +108,6 @@ const Grid = (() => {
       e.setAttribute('aria-label', cls);
       return e;
     };
-    const g = el('select'), d = el('select');
-    g.dataset.c = 'g'; d.dataset.c = 'd';
-    g.setAttribute('aria-label', '구분'); d.setAttribute('aria-label', '세부내용');
     const back = el('div', {className: 'back'}), t = input('t', '작업내용'), wrap = el('div', {className: 'sent'}, back, t);
     const tagGuess = el('span', {className: 'tag', textContent: '추정'});
     const ok = el('button', {type: 'button', className: 'small', textContent: '맞음'});
@@ -125,8 +125,12 @@ const Grid = (() => {
     const del = el('button', {type: 'button', className: 'small', textContent: '삭제'});
     del.dataset.act = 'del';
     del.setAttribute('aria-label', '직접 더한 행 삭제');
-    const ui = r.ui = {tr, g, d, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, undo, noCell: el('td'), numCell: el('td'),
-      date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'), optG: undefined,
+    const item = input('i', '항목(구분 · 세부내용)');
+    item.placeholder = '항목 고르기';
+    item.setAttribute('role', 'combobox');
+    item.setAttribute('aria-haspopup', 'listbox');
+    const ui = r.ui = {tr, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, undo, noCell: el('td'), numCell: el('td'),
+      date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
       time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
     ui.infra.maxLength = 50;
@@ -139,24 +143,12 @@ const Grid = (() => {
       ui.no.placeholder = '-';
       ui.numCell.append(ui.no);
     }
-    g.append(new Option('선택', ''), ...names.map((n, i) => new Option(n || '(빈 구분)', i)));
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
-      el('td', {}, g), el('td', {}, d), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
+      el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
       el('td', {className: 'mark'}, tagManual, tagMiss, tagGuess, ok, tagDup, tagPast, undo), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
     refresh(r);
     return tr;
-  }
-
-  // 세부내용 목록을 구분에 맞게 다시 채운다.
-  function fillDetail(r) {
-    const u = r.ui;
-    const mine = refs.map((x, i) => [x, i]).filter(([x]) => x.gubun === r.gubun);
-    u.d.replaceChildren(new Option('선택', ''), ...mine.map(([x, i]) => {
-      const many = mine.filter(([y]) => y.detail === x.detail).length > 1;
-      return new Option((x.detail || '(빈 세부내용)') + (many ? ` | ${x.template || '(빈 작업내용)'}` : ''), i);
-    }));
-    u.optG = r.gubun;
   }
 
   function paint(r) {
@@ -183,15 +175,12 @@ const Grid = (() => {
     evalRow(r);
     for (const f of FIELDS) if (u[f].value !== r[f]) u[f].value = r[f];
     if (u.t.value !== r.text) u.t.value = r.text;
-    if (u.optG !== r.gubun) fillDetail(r);
-    u.g.value = r.gubun === null ? '' : names.indexOf(r.gubun);
-    const at = r.ref ? refs.findIndex(x => sameRef(x, r.ref)) : -1;
-    u.d.value = at < 0 ? '' : at;
+    if (!(P && P.row === r && P.kind === 'item')) u.i.value = itemLabel(r); // 거르는 글을 치는 중이면 그대로 둔다
     u.date.classList.toggle('need', !validDate(r.date));
     u.user.classList.toggle('need', !r.user.trim() && !r.manual);
     u.dept.classList.toggle('need', !r.dept.trim() && !r.manual);
-    u.g.classList.toggle('need', r.gubun === null && !r.manual);
-    u.d.classList.toggle('need', !r.ref && !r.manual);
+    u.i.classList.toggle('need', !r.ref && !r.manual);
+    u.i.title = u.i.value;
     u.wrap.classList.toggle('need', !r.text.trim());
     u.tr.classList.toggle('bad', r.bad);
     if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; } else u.numCell.textContent = r.no;
@@ -246,6 +235,132 @@ const Grid = (() => {
     for (const r of rows) r.ui.tr.hidden = only && !r.bad && !(keep && r === active);
   }
 
+  // ---------- 목록 상자 (항목 고르기, 인프라구분 고르기) ----------
+
+  function itemLabel(r) {
+    if (r.ref) {
+      const i = refs.findIndex(x => sameRef(x, r.ref));
+      return i >= 0 ? labels[i] : (r.ref.gubun || '') + ' · ' + (r.ref.detail || '');
+    }
+    return r.gubun ? r.gubun + ' · (세부내용을 고르세요)' : '';
+  }
+
+  // 점수를 바꾼 조건을 설정 화면과 같은 말로 쓴다. 예: 원래 60점 · LDAP 규칙 -30
+  const whyText = c => c.why && c.why.length ? '원래 ' + c.base + '점 · ' + c.why.map(w => w.words.join('/') + ' 규칙 ' + (w.points > 0 ? '+' : '') + w.points).join(' · ') : '';
+
+  // 항목 목록: 점수가 있는 후보를 점수 순으로, 그다음 나머지 항목을 기준표 순서로. filter 의 낱말이 모두 든 것만.
+  function itemEntries(r, filter) {
+    const toks = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const ok = i => !toks.length || toks.every(w => labels[i].toLowerCase().includes(w));
+    const cur = r.ref ? refs.findIndex(x => sameRef(x, r.ref)) : -1;
+    const seen = new Set(), out = [];
+    if (r.manual && !toks.length) out.push({i: -1, label: '(항목 없이 직접 쓴 문장만)', cur: !r.ref});
+    for (const c of (r.cands || []).filter(c => refs[c.row]).sort((x, y) => y.points - x.points)) {
+      seen.add(c.row);
+      if (ok(c.row)) out.push({i: c.row, label: labels[c.row], points: c.points, why: whyText(c), cur: c.row === cur});
+    }
+    refs.forEach((x, i) => { if (!seen.has(i) && ok(i)) out.push({i, label: labels[i], cur: i === cur}); });
+    return out;
+  }
+
+  function infraEntries(r, filter) {
+    const f = filter.trim().toLowerCase();
+    return infraList.filter(v => !f || v.toLowerCase().includes(f)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
+  }
+
+  function closePop(restore) {
+    if (!P) return;
+    const {row, kind, input} = P;
+    P = null;
+    pop.hidden = true;
+    pop.replaceChildren();
+    if (restore && kind === 'item') input.value = itemLabel(row);
+    input.removeAttribute('aria-expanded');
+  }
+
+  function setHi(n) {
+    const rows_ = pop.querySelectorAll('.opt');
+    if (!rows_.length) return;
+    P.hi = Math.max(-1, Math.min(rows_.length - 1, n));
+    rows_.forEach((e, k) => e.classList.toggle('hi', k === P.hi));
+    if (P.hi >= 0) rows_[P.hi].scrollIntoView({block: 'nearest'});
+  }
+
+  function openPop(r, kind, input, filter) {
+    const items = kind === 'item' ? itemEntries(r, filter) : infraEntries(r, filter);
+    if (!items.length) { if (P) closePop(false); return; }
+    P = {row: r, kind, input, items, hi: -1};
+    const frag = document.createDocumentFragment();
+    const scored = items.filter(e => e.points !== undefined).length;
+    let sepA = false, sepB = false;
+    items.forEach((e, k) => {
+      if (scored && e.points !== undefined && !sepA) { sepA = true; frag.append(el('div', {className: 'sep', textContent: '점수가 높은 순'})); }
+      if (scored && e.points === undefined && e.i !== -1 && !sepB) { sepB = true; frag.append(el('div', {className: 'sep', textContent: '그 밖의 항목(기준표 순서)'})); }
+      const o = el('div', {className: 'opt' + (e.cur ? ' cur' : '')}, el('span', {className: 'lab', textContent: e.label}));
+      o.dataset.k = k;
+      o.setAttribute('role', 'option');
+      if (e.points !== undefined) o.append(el('b', {className: 'pts', textContent: e.points + '점'}));
+      if (e.cur && kind === 'item' && r.unsure) o.append(el('span', {className: 'tag', textContent: '추정'}));
+      if (e.cur) o.append(el('span', {className: 'now', textContent: '현재'}));
+      if (e.why) o.append(el('div', {className: 'why', textContent: e.why}));
+      frag.append(o);
+    });
+    pop.replaceChildren(frag);
+    pop.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    const rc = input.getBoundingClientRect(), room = innerHeight - rc.bottom, down = room >= 220 || room >= rc.top;
+    pop.style.left = Math.max(4, Math.min(rc.left, innerWidth - 440)) + 'px';
+    pop.style.minWidth = Math.max(300, rc.width) + 'px';
+    pop.style.maxHeight = Math.max(140, Math.min(380, (down ? room : rc.top) - 12)) + 'px';
+    pop.style.top = down ? rc.bottom + 2 + 'px' : 'auto';
+    pop.style.bottom = down ? 'auto' : innerHeight - rc.top + 2 + 'px';
+    const cur = items.findIndex(e => e.cur);
+    setHi(kind === 'item' ? (filter.trim() || cur < 0 ? 0 : cur) : -1);
+  }
+
+  // 고른 줄을 적용한다.
+  function pickEntry(k) {
+    if (!P) return;
+    const {row: r, kind, input} = P, e = P.items[k];
+    closePop(true);
+    if (!e) return;
+    if (kind === 'item') {
+      if (e.i >= 0 && r.ref && sameRef(refs[e.i], r.ref)) { // 지금 것을 다시 고르면 추정을 확인한 것으로 본다
+        if (r.unsure) { r.unsure = false; r.ok = true; refresh(r); hooks.changed(r); }
+        return;
+      }
+      if (e.i < 0 && !r.ref) return;
+      hooks.choose(r, e.i < 0 ? null : refs[e.i]);
+    } else {
+      input.value = r.infra = e.i;
+      r.edited.infra = true;
+      applyInfra(r);
+      refresh(r);
+      hooks.changed(r);
+    }
+  }
+
+  // 목록이 열려 있을 때의 키. 처리했으면 true.
+  function popKey(e) {
+    if (!P || P.input !== e.target) return false;
+    const n = pop.querySelectorAll('.opt').length;
+    switch (e.key) {
+      case 'ArrowDown': setHi(P.hi + 1); break;
+      case 'ArrowUp': setHi(P.hi < 0 ? n - 1 : P.hi - 1); break;
+      case 'PageDown': setHi(P.hi + 8); break;
+      case 'PageUp': setHi(P.hi - 8); break;
+      case 'Enter':
+        if (P.hi < 0) { closePop(true); return false; } // 고르지 않았으면 닫고 원래 Enter 대로 아래 행으로
+        pickEntry(P.hi);
+        break;
+      case 'Escape': closePop(true); break;
+      case 'Tab': closePop(true); return false;
+      default: return false;
+    }
+    e.preventDefault();
+    return true;
+  }
+
   // ---------- 키보드 ----------
   const visible = tr => !tr.hidden;
   function neighbor(tr, dir, test) {
@@ -270,6 +385,12 @@ const Grid = (() => {
     if (!c) return;
     if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중에는 움직이지 않는다
     const tr = t.closest('tr');
+    if (popKey(e)) return;
+    if ((c === 'i' || c === 'infra') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
+      e.preventDefault();
+      openPop(tr._r, c === 'i' ? 'item' : 'infra', t, '');
+      return;
+    }
     tabbing = e.key === 'Tab';
     if (e.key === 'Tab' && c === 't' && !e.ctrlKey && !e.altKey) {
       const m = leftover(t.value);
@@ -304,6 +425,7 @@ const Grid = (() => {
     const t = e.target, tr = t.closest && t.closest('tr');
     if (!tr || !tr._r) return;
     activate(tr._r);
+    if (t.dataset.c === 'i' && !tabbing) t.select();
     if (t.dataset.c === 'time') { // 함수는 식이 보이게 하고 글을 모두 골라 바로 바꿀 수 있게 한다
       t.value = tr._r.time;
       t.select();
@@ -320,6 +442,7 @@ const Grid = (() => {
     if (!tr) return;
     const r = tr._r;
     let prev;
+    if (c === 'i') { openPop(r, 'item', t, t.value); return; } // 글자를 치면 목록을 거른다
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, t.value);
       if (r.inf) r.inf = shiftAuto([r.inf], r.text, t.value)[0] || null; // 고친 부분에 걸치면 인프라 자리를 잃는다
@@ -337,6 +460,7 @@ const Grid = (() => {
       r[c] = t.value;
       r.edited[c] = true;
       if (c === 'infra' && !e.isComposing) applyInfra(r); // 조합 중에는 끝난 뒤에 넣는다
+      if (c === 'infra' && P && P.input === t) openPop(r, 'infra', t, t.value); // 열려 있으면 거른다
     } else return;
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
@@ -344,6 +468,7 @@ const Grid = (() => {
 
   // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
   function onFocusout(e) {
+    if (P && P.input === e.target) closePop(true);
     const t = e.target, tr = t.dataset && t.dataset.c === 'time' && t.closest('tr');
     if (!tr) return;
     const r = tr._r, p = Pure.parseTime(r.time);
@@ -352,24 +477,13 @@ const Grid = (() => {
     if (r.edited.time) hooks.changed(r);
   }
 
-  function onChange(e) {
-    const t = e.target, c = t.dataset && t.dataset.c, tr = c && t.closest('tr');
-    if (c !== 'g' && c !== 'd') return;
-    const r = tr._r;
-    if (c === 'g') {
-      r.seq++;
-      r.edited.ref = true;
-      r.gubun = t.value === '' ? null : names[t.value];
-      r.ref = null;
-      r.unsure = r.ok = false;
-      refresh(r);
-      hooks.changed(r);
-    } else {
-      hooks.choose(r, t.value === '' ? null : refs[t.value]);
-    }
-  }
-
   function onClick(e) {
+    const cc = e.target.dataset && e.target.dataset.c;
+    if (cc === 'i' || cc === 'infra') { // 누르면 목록을 연다. 이미 열려 있으면 닫는다
+      if (P && P.input === e.target) closePop(true);
+      else openPop(e.target.closest('tr')._r, cc === 'i' ? 'item' : 'infra', e.target, '');
+      return;
+    }
     const b = e.target.closest && e.target.closest('button[data-act]');
     if (!b) return;
     const r = b.closest('tr')._r;
@@ -385,7 +499,7 @@ const Grid = (() => {
       r.ok = true;
       refresh(r);
       hooks.changed(r);
-      r.ui.d.focus();
+      r.ui.i.focus();
     } else if (r.undo) {
       r.text = r.undo.text;
       r.auto = r.undo.auto;
@@ -417,6 +531,16 @@ const Grid = (() => {
     init(h) {
       Object.assign(hooks, h);
       tbody = document.querySelector('#b');
+      pop = el('div', {className: 'pop', hidden: true});
+      pop.setAttribute('role', 'listbox');
+      pop.addEventListener('mousedown', e => { // 입력 칸이 초점을 잃지 않게 한다
+        e.preventDefault();
+        const o = e.target.closest('.opt');
+        if (o) pickEntry(+o.dataset.k);
+      });
+      document.body.append(pop);
+      document.addEventListener('scroll', e => { if (P && !pop.contains(e.target)) closePop(true); }, true);
+      addEventListener('resize', () => closePop(true));
       panelTitle = document.querySelector('#pn');
       panelText = document.querySelector('#pd');
       tbody.addEventListener('keydown', onKeydown);
@@ -424,7 +548,6 @@ const Grid = (() => {
       tbody.addEventListener('focusin', onFocusin);
       tbody.addEventListener('input', onInput);
       tbody.addEventListener('focusout', onFocusout);
-      tbody.addEventListener('change', onChange);
       tbody.addEventListener('click', onClick);
       tbody.addEventListener('compositionstart', onComposition);
       tbody.addEventListener('compositionend', onComposition);
@@ -436,12 +559,17 @@ const Grid = (() => {
     },
     // 한글 조합이 끝날 때까지 기다린다. 조합 중에 칸을 다시 만들면 입력이 깨진다.
     idle() { return composing ? new Promise(f => idleWaiters.push(f)) : Promise.resolve(); },
+    setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {
       refs = list;
-      names = [...new Set(refs.map(x => x.gubun))];
+      labels = refs.map(x => {
+        const many = refs.filter(y => y.gubun === x.gubun && y.detail === x.detail).length > 1; // 같은 이름이면 작업내용으로 구분
+        return (x.gubun || '(빈 구분)') + ' · ' + (x.detail || '(빈 세부내용)') + (many ? ' | ' + (x.template || '(빈 작업내용)') : '');
+      });
     },
     // 행 전체를 새로 그린다. 보던 칸은 같은 번호의 같은 칸으로 되돌린다.
     render(list) {
+      closePop(false);
       const was = document.activeElement, tr0 = was && tbody.contains(was) ? was.closest('tr') : null;
       const key = tr0 ? tr0._r.key : '', col = key ? was.dataset.c : '';
       const from = key ? was.selectionStart : null, to = key ? was.selectionEnd : null;

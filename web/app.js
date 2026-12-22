@@ -235,7 +235,7 @@ function newManual(date) {
   return {key: 'm\n' + Date.now().toString(36) + '.' + (manualSeq++), date, no: '', user: '', dept: '', detail: '', found: true,
     ref: null, gubun: null, unsure: false, text: '', auto: [], inf: null, infra: 'OO', dupPast: false, dupList: false, dupCount: 1,
     time: '', timeFrom: '', cands: [], manual: true, after: '', before: [],
-    ok: false, edited: {time: true}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
+    ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
 }
 
 // 같은 번호·같은 차례의 옛 행에서 사용자가 고친 값만 이어받는다. 나머지는 새로 받은 값을 쓴다.
@@ -303,7 +303,7 @@ function rowRec(r) {
 // 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
 function manualRec(r, i) {
   return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
-    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, ok: !!r.ok};
+    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok};
 }
 
 // 초안에서 읽은 직접 더한 행. 모르는 모양의 값은 버린다.
@@ -314,6 +314,8 @@ function manualFromRec(rec) {
   r.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
   r.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
   if (typeof rec.time === 'string') r.time = rec.time;
+  if (['ref', 'common', 'past'].includes(rec.timeFrom)) r.timeFrom = rec.timeFrom;
+  r.edited.time = rec.timeEdited === true;
   r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || null : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
   r.after = rec.after === null || typeof rec.after === 'string' ? rec.after : null;
@@ -443,7 +445,7 @@ let target = 450;   // 하루 목표(분). 설정의 값이다
 const dayEls = new Map();
 
 function dayChip(d) {
-  const c = dayEls.get(d.date) || el('span', {className: 'chip'});
+  const c = dayEls.get(d.date) || el('span', {className: 'dchip'});
   c.textContent = Pure.dayText(d, target);
   c.classList.toggle('short', d.sum < target);
   dayEls.set(d.date, c);
@@ -469,6 +471,7 @@ async function loadTarget() {
   try {
     const c = await Settings.fetchConfig();
     if (c && Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
+    if (c) Grid.setInfra(c.infra);
   } catch { /* 합계는 보여 주기만 한다 */ }
 }
 // 설정 화면에서 돌아오면 목표가 바뀌었을 수 있다.
@@ -485,7 +488,7 @@ function addManual(after) {
   $('#empty').hidden = true;
   Grid.inserted(r);
   Grid.activate(r);
-  (r.ui.i || r.ui.d).focus();
+  r.ui.i.focus();
   r.ui.tr.scrollIntoView({block: 'nearest'});
   updateDay(r.date);
   summarize();

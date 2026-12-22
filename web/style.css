@@ -63,8 +63,7 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid input:focus,.grid select:focus{outline:2px solid var(--tool);background:#fff}
 .grid [data-c=date]{width:80px}
 .grid [data-c=infra]{width:38px}
-.grid [data-c=g]{width:84px}
-.grid [data-c=d]{width:100px}
+.grid [data-c=i]{width:190px;text-overflow:ellipsis}
 .grid [data-c=user]{width:78px}
 .grid [data-c=dept]{width:92px}
 .sent{position:relative;min-width:230px;height:28px}
@@ -101,10 +100,21 @@ aside pre{white-space:pre-wrap;font:14px/1.7 "Malgun Gothic",sans-serif;margin:6
 .grid [data-c=no]{width:92px;font-weight:700}
 .days{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .days:empty{display:none}
-.chip{display:inline-block;padding:1px 9px;border:1px solid var(--line);border-radius:12px;background:#f1f5ee;font-size:13px}
-.chip.short{background:var(--warn);border-color:#e1cf6a;color:var(--warnink)}
+.dchip{display:inline-block;padding:1px 9px;border:1px solid var(--line);border-radius:12px;background:#f1f5ee;font-size:13px}
+.dchip.short{background:var(--warn);border-color:#e1cf6a;color:var(--warnink)}
 .genwarn{margin:10px 0 0;padding:8px 12px 8px 28px;border:1px solid #e1cf6a;border-left:4px solid #c9a800;border-radius:6px;background:var(--warn);color:var(--warnink);font-size:14px}
 .genwarn:empty{display:none}
 /* 함수를 고칠 때는 칸이 이웃 칸 위로 넓어진다 */
 .grid td.tm{position:relative}
 .grid td.tm input:focus{position:absolute;left:2px;top:2px;width:340px;z-index:4;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+
+/* 항목·인프라구분 목록 상자 */
+.pop{position:fixed;z-index:20;overflow:auto;background:#fff;border:1px solid #7f8ea3;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:13px}
+.pop .sep{position:sticky;top:0;background:#eef1f5;color:var(--sub);font-size:12px;padding:2px 8px;border-bottom:1px solid var(--line)}
+.pop .opt{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 8px;cursor:pointer;border-bottom:1px solid #f0f2f5}
+.pop .opt .lab{flex:1 1 auto}
+.pop .opt.hi{background:#dfe8ff}
+.pop .opt.cur .lab{font-weight:700}
+.pop .opt .pts{color:var(--tool);min-width:36px;text-align:right}
+.pop .opt .now{font-size:11px;color:var(--sub)}
+.pop .opt .why{flex-basis:100%;font-size:12px;color:var(--warnink);padding-left:2px}
