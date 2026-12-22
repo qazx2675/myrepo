@@ -515,6 +515,7 @@ func (s *Session) lkJumpKey(k key) bool {
 	s.mode = mRunning
 	s.out.WriteString("\x1b[?2004l")
 	s.dispatch("cd " + cshQuote(it.path))
+	s.recordMnMove(it.path) // mn "자주 검색됨" 횟수에 더하기 (뒤에서, 실패해도 이동은 그대로)
 	return true
 }
 

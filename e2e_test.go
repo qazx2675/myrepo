@@ -1244,3 +1244,84 @@ func TestE2EPromptAboveBar(t *testing.T) {
 	}
 	p.run("stty size", "23 100")
 }
+
+// TestE2ELkMnStats 는 Esc+번호 이동이 mn "자주 검색됨" 기록(mn_stats.log)에 한 줄씩 더해지고,
+// 기록 파일이 없거나 쓸 수 없거나 여러 창이 함께 써도 이동·입력은 그대로인지 본다 (v1.9.0).
+func TestE2ELkMnStats(t *testing.T) {
+	home := buildHome(t)
+	sd := t.TempDir()
+	d := t.TempDir()
+	for _, n := range []string{"one", "two"} {
+		os.Mkdir(filepath.Join(d, n), 0755)
+	}
+	one, two := filepath.Join(d, "one"), filepath.Join(d, "two")
+	conf := filepath.Join(sd, "dir.conf")
+	os.WriteFile(conf, []byte("[시험]\n"+one+" | 하나\n"), 0644) // two 는 dir.conf 에 없음
+	stats := filepath.Join(sd, "mn_stats.log")
+	os.WriteFile(stats, nil, 0666)
+	env := []string{"MN_CONF=" + conf, "MN_STATS=" + stats, "GOSH_HISTORY=" + filepath.Join(sd, "hist")}
+	p := startGoshAt(t, home, 24, 100, env...)
+	for _, n := range []string{"one", "two"} {
+		p.run("cd "+filepath.Join(d, n), "")
+		p.run("lk -s "+n, n)
+	}
+	p.run("cd /", "")
+	jump := func(p *pterm, k, want string) {
+		t.Helper()
+		p.send("\x1b")
+		p.pump(150 * time.Millisecond)
+		p.send(k)
+		p.pump(400 * time.Millisecond)
+		p.run("pwd", want)
+	}
+	count := func() int {
+		b, _ := os.ReadFile(stats)
+		n := 0
+		for _, l := range strings.Split(string(b), "\n") {
+			if l == "" {
+				continue
+			}
+			f := strings.SplitN(l, "\t", 2)
+			if len(f) != 2 || len(f[0]) != 16 || f[1] != one {
+				t.Errorf("기록 줄 형식이 다름: %q", l)
+			}
+			n++
+		}
+		return n
+	}
+	jump(p, "1", one)
+	time.Sleep(200 * time.Millisecond)
+	if n := count(); n != 1 {
+		t.Fatalf("Esc+1 이동 뒤 기록 1줄이어야 함: %d", n)
+	}
+	jump(p, "2", two) // dir.conf 에 없는 폴더는 세지 않음
+	p.run("lk one", "")
+	p.run("pwd", one) // lk 이름 이동은 세지 않음 (Esc 이동만)
+	time.Sleep(200 * time.Millisecond)
+	if n := count(); n != 1 {
+		t.Errorf("dir.conf 밖·lk 이름 이동은 세지 않아야 함: %d", n)
+	}
+	// 여러 창이 함께 기록
+	q := startGoshAt(t, home, 24, 100, env...)
+	q.run("cd /", "")
+	for i := 0; i < 5; i++ {
+		jump(p, "1", one)
+		jump(q, "1", one)
+		jump(p, "2", two)
+		jump(q, "2", two)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := count(); n != 11 {
+		t.Errorf("두 창 10번 이동 뒤 기록이 11줄이어야 함: %d", n)
+	}
+	// 기록 파일이 폴더(쓸 수 없음)·없음이어도 이동·입력 그대로
+	os.Remove(stats)
+	jump(p, "1", one)
+	if _, err := os.Stat(stats); err == nil {
+		t.Errorf("없는 기록 파일을 만들었음")
+	}
+	os.Mkdir(stats, 0755)
+	jump(p, "2", two)
+	jump(p, "1", one)
+	p.run("echo after-mnstats-ok", "after-mnstats-ok")
+}
