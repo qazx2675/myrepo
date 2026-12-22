@@ -32,6 +32,16 @@ func TestSplitTemplate(t *testing.T) {
 		{"점검 (OO 포함)", []SlotKind{"paren"}, []string{"OO"}},
 		{"OOO대 점검", []SlotKind{"count"}, []string{"OOO"}},
 		{"마커 없음", nil, nil},
+		{"Rocky O.O 재설치", []SlotKind{"version"}, []string{"O.O"}},
+		{"버전 O.O.O 적용", []SlotKind{"version"}, []string{"O.O.O"}},
+		{"OO.OO 적용", []SlotKind{"version"}, []string{"OO.OO"}},
+		{"○.○ 적용", []SlotKind{"version"}, []string{"○.○"}},
+		{"Rocky vO.O 재설치", []SlotKind{"version"}, []string{"O.O"}},
+		{"점검 (O.O)", []SlotKind{"version"}, []string{"O.O"}},
+		{"O.O대 점검", []SlotKind{"version"}, []string{"O.O"}},
+		{"OO. 점검", []SlotKind{"target"}, []string{"OO"}},
+		{"I/O 점검 OS 점검", nil, nil},
+		{"OO 등 OO대 OS재설치 (OO.OO)", []SlotKind{"target", "count", "version"}, []string{"OO", "OO", "OO.OO"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.tpl, func(t *testing.T) {
@@ -146,5 +156,70 @@ func TestExtractHostAndOSNames(t *testing.T) {
 		if got := ExtractValues(work, slots); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, 기대 %q", work, got, want)
 		}
+	}
+}
+
+func TestSplitTemplateDotParts(t *testing.T) {
+	parts, slots := SplitTemplate("Rocky vO.O 재설치")
+	if len(slots) != 1 || parts[0] != "Rocky v" || parts[1] != " 재설치" {
+		t.Errorf("v 는 본문에 남는다: %q %v", parts, slots)
+	}
+	parts, slots = SplitTemplate("패치 OO.")
+	if len(slots) != 1 || slots[0].Marker != "OO" || parts[1] != "." {
+		t.Errorf("끝 점은 문장의 점: %q %v", parts, slots)
+	}
+	if _, s := SplitTemplate("OO 등 재설치"); !s[0].Etc {
+		t.Error("등이 이어지면 Etc")
+	}
+	if _, s := SplitTemplate("OO 재설치"); s[0].Etc {
+		t.Error("Etc 아님")
+	}
+}
+
+func TestExtractDetail(t *testing.T) {
+	_, slots := SplitTemplate("OO 등 OO대 OO인프라 OS재설치 (OO) vO.O")
+	_, noEtc := SplitTemplate("OO 재설치 OO.OO")
+	tests := []struct {
+		name   string
+		detail string
+		slots  []Slot
+		want   []string
+	}{
+		{"호스트 하나", "안녕하세요.\nweb01 서버 재설치 요청드립니다.\n감사합니다.", slots, []string{"web01", "1", "", "", ""}},
+		{"호스트 둘 등 있음", "web01, web02 재설치", slots, []string{"web01", "2", "", "", ""}},
+		{"호스트 둘 등 없음", "web01, web02 재설치", noEtc, []string{"", ""}},
+		{"외도 허용", "web01 외 web02 재설치", func() []Slot { _, s := SplitTemplate("OO 외 OO.OO"); return s }(), []string{"web01", ""}},
+		{"버전 하나", "Rocky 8.10 재설치", slots, []string{"", "", "", "Rocky 8.10", "8.10"}},
+		{"버전 두개", "Rocky 8.8 → 8.10 업그레이드", slots, []string{"", "", "", "", ""}},
+		{"에서", "8.8에서 8.10 으로", noEtc, []string{"", ""}},
+		{"IP는 버전 아님", "10.0.0.5 점검", noEtc, []string{"10.0.0.5", ""}},
+		{"날짜 연도", "2026.12.18 에 작업", noEtc, []string{"", ""}},
+		{"날짜 단어", "12.18 까지 처리 부탁", noEtc, []string{"", ""}},
+		{"시각", "10.30시 작업", noEtc, []string{"", ""}},
+		{"자리수 달라도", "패치 4.18.0 적용", noEtc, []string{"", "4.18.0"}},
+		{"괄호 잡담", "web01 점검 (긴급)", slots, []string{"web01", "1", "", "", ""}},
+		{"괄호 내선", "web01 점검 (내선 1234)", slots, []string{"web01", "1", "", "", ""}},
+		{"괄호 OS", "web01 (Rocky 8.10) 점검", slots, []string{"web01", "1", "", "Rocky 8.10", "8.10"}},
+		{"이메일은 호스트 아님", "문의 user01@corp.example.com web01 점검", slots, []string{"web01", "1", "", "", ""}},
+		{"인시던트번호는 호스트 아님", "REQ1112222 관련 web01 서버 재기동 요청", slots, []string{"web01", "1", "", "", ""}},
+		{"인시던트번호만", "REQ1112222 관련 요청", slots, []string{"", "", "", "", ""}},
+		{"한글이 붙은 번호", "REQ1112222건 REQ1112223의 web03 점검", slots, []string{"web03", "1", "", "", ""}},
+		{"하이픈 번호", "REQ-1001 건 web01 교체", slots, []string{"web01", "1", "", "", ""}},
+		{"인프라는 늘 빈 값", "web01 인프라 점검", slots, []string{"web01", "1", "", "", ""}},
+		{"빈 글", "", slots, []string{"", "", "", "", ""}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExtractDetail(tc.detail, tc.slots); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExtractValuesKeepsVersionEmpty(t *testing.T) {
+	_, slots := SplitTemplate("Rocky O.O")
+	if got := ExtractValues("Rocky 8.10", slots); got[0] != "" {
+		t.Errorf("옛 함수는 버전을 채우지 않는다: %q", got)
 	}
 }

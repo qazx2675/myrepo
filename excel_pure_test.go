@@ -179,7 +179,7 @@ func TestDateSerial(t *testing.T) {
 func TestNeedsYellow(t *testing.T) {
 	for s, want := range map[string]bool{
 		"OO": true, "web01 등 OO대": true, "확인 필요": true, "ㅇㅇ 점검": true,
-		"BOOT 설정": false, "OOM 조치": false, "web01": false, "": false,
+		"Rocky O.O 재설치": true, "vO.O": true, "v8.10": false, "BOOT 설정": false, "OOM 조치": false, "web01": false, "": false,
 	} {
 		if got := needsYellow(s); got != want {
 			t.Errorf("%q: %v", s, got)

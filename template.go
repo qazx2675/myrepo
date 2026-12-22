@@ -15,13 +15,16 @@ const (
 	KindCount  SlotKind = "count"
 	KindInfra  SlotKind = "infra"
 	KindParen  SlotKind = "paren"
-	KindOther  SlotKind = "other"
+	// KindVersion 은 점이 든 마커(O.O)다. 괄호 안이나 "대" 앞이어도 항상 버전이다.
+	KindVersion SlotKind = "version"
+	KindOther   SlotKind = "other"
 )
 
 // Slot 은 양식 문장 안의 OO 자리 하나다. Marker 는 원래 표시(OO, ㅇㅇ, ○○)다.
 type Slot struct {
 	Kind   SlotKind `json:"kind"`
 	Marker string   `json:"marker"`
+	Etc    bool     `json:"-"` // 마커 뒤에 등/외가 이어진다 (여러 대를 뜻한다)
 }
 
 func isMarkerRune(r rune) bool { return r == 'O' || r == '○' || r == 'ㅇ' }
@@ -41,7 +44,9 @@ func afterCountOK(rest []rune) bool {
 }
 
 // markerSpans 는 문장 안 마커의 [시작,끝) 룬 위치를 돌려준다.
-// 마커는 O, ○, ㅇ 두 개 이상이며 앞뒤가 영문·숫자가 아니어야 한다.
+// 마커는 O, ○, ㅇ 두 개 이상이거나, 한 개 이상의 묶음을 점 하나로 이은 것(O.O, OO.OO)이다.
+// 앞뒤가 영문·숫자가 아니어야 하며, 점 마커 바로 앞의 v/V 한 글자는 본문에 남긴다.
+// 마지막 점은 문장의 점이므로 마커에 넣지 않는다.
 func markerSpans(rs []rune) [][2]int {
 	var spans [][2]int
 	for i := 0; i < len(rs); {
@@ -53,9 +58,20 @@ func markerSpans(rs []rune) [][2]int {
 		for j < len(rs) && isMarkerRune(rs[j]) {
 			j++
 		}
+		dotted := false
+		for j+1 < len(rs) && rs[j] == '.' && isMarkerRune(rs[j+1]) {
+			j++
+			for j < len(rs) && isMarkerRune(rs[j]) {
+				j++
+			}
+			dotted = true
+		}
 		beforeOK := i == 0 || !isASCIIAlnum(rs[i-1])
+		if dotted && !beforeOK && (rs[i-1] == 'v' || rs[i-1] == 'V') && (i == 1 || !isASCIIAlnum(rs[i-2])) {
+			beforeOK = true // vO.O
+		}
 		afterOK := j == len(rs) || !isASCIIAlnum(rs[j])
-		if j-i >= 2 && beforeOK && afterOK {
+		if (dotted || j-i >= 2) && beforeOK && afterOK {
 			spans = append(spans, [2]int{i, j})
 		}
 		i = j
@@ -69,7 +85,7 @@ func SplitTemplate(tpl string) (parts []string, slots []Slot) {
 	prev := 0
 	for _, sp := range markerSpans(rs) {
 		parts = append(parts, string(rs[prev:sp[0]]))
-		slots = append(slots, Slot{Kind: slotKind(rs, sp), Marker: string(rs[sp[0]:sp[1]])})
+		slots = append(slots, Slot{Kind: slotKind(rs, sp), Marker: string(rs[sp[0]:sp[1]]), Etc: etcAfter(rs[sp[1]:])})
 		prev = sp[1]
 	}
 	parts = append(parts, string(rs[prev:]))
@@ -78,6 +94,9 @@ func SplitTemplate(tpl string) (parts []string, slots []Slot) {
 
 func slotKind(rs []rune, sp [2]int) SlotKind {
 	rest := rs[sp[1]:]
+	if strings.ContainsRune(string(rs[sp[0]:sp[1]]), '.') {
+		return KindVersion
+	}
 	if strings.HasPrefix(string(rest), "인프라") {
 		return KindInfra
 	}
@@ -99,14 +118,19 @@ func slotKind(rs []rune, sp [2]int) SlotKind {
 	if open > 0 {
 		return KindParen
 	}
-	t := []rune(strings.TrimLeft(string(rest), " "))
-	if len(t) > 0 && (t[0] == '등' || t[0] == '외') && afterEtcOK(t[1:]) {
+	if etcAfter(rest) {
 		return KindTarget
 	}
 	if strings.TrimSpace(string(rs[:sp[0]])) == "" {
 		return KindTarget // 문장 맨 앞의 자리
 	}
 	return KindOther
+}
+
+// etcAfter 는 마커 뒤에 등/외가 이어지는지 본다.
+func etcAfter(rest []rune) bool {
+	t := []rune(strings.TrimLeft(string(rest), " "))
+	return len(t) > 0 && (t[0] == '등' || t[0] == '외') && afterEtcOK(t[1:])
 }
 
 func afterEtcOK(rest []rune) bool {
@@ -143,7 +167,9 @@ var (
 	etcRe    = regexp.MustCompile(`(?:^|[^가-힣])(등|외)(?:[^가-힣]|$|[을를의])`)
 	parenRe  = regexp.MustCompile(`\(([^()]*)\)`)
 	digitRun = regexp.MustCompile(`\d{2,}|^[A-Za-z]{2,}\d$|-[A-Za-z]*\d$`)
-	incNoRe  = regexp.MustCompile(`^[A-Z]+-\d+$`)
+	incNoRe  = regexp.MustCompile(`^(?:[A-Z]+-\d+|(?i:req)-?\d{3,})$`) // REQ1112222, REQ-1001
+	// 인시던트번호는 본문 어디에 있어도 식별자다. 앞뒤에 한글이 붙어도 찾는다.
+	incAnyRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9])req-?\d{3,}`)
 	// 호스트가 아닌 장치명·버전 접두어
 	notHostRe = regexp.MustCompile(`(?i)^(raid|nvme|sata|sas|ddr|vlan|eth|ens|eno|enp|bond|lun|vmnic|vmk|vmhba|ssd|hdd|mlx|ext|xfs|kb|cve|ipv|x|v|ver|el|port|disk|slot|bay|cpu|gpu|dimm|psu|fan|nic|hba|bios|usb|pci|pcie|sd|md|rev|step|http|tls|ipmi|idrac|ilo|python|java|php|mysql|cuda|gen)-?\d`)
 	hostPart  = regexp.MustCompile(`^[A-Za-z]*\d{2,}$`)
@@ -267,9 +293,91 @@ func distinct(in []string) []string {
 
 // ExtractValues 는 작업내용 한 줄에서 슬롯별 값을 뽑는다. 애매하면 빈 문자열이다.
 func ExtractValues(work string, slots []Slot) []string {
+	return extractCore(work, slots, false)
+}
+
+var (
+	emailRe   = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+`)
+	urlRe     = regexp.MustCompile(`(?i)https?://[^\s]+`)
+	verRe     = regexp.MustCompile(`\d+(?:\.\d+)+`)
+	dateWorRe = regexp.MustCompile(`일시|날짜|일자|기간|일정|예정|작업일|요청일|납기|마감|까지|부터|오전|오후|[월화수목금토일]요일|\([월화수목금토일]\)`)
+	unitAftRe = regexp.MustCompile(`^(?:[일월년시분초배개건명원]|\s*(?:%|[KMGTP]i?B|[KMGT]?bps|[GMK]Hz|℃))`)
+)
+
+func blankAll(s string, re *regexp.Regexp) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string { return strings.Repeat(" ", len(m)) })
+}
+
+// ExtractDetail 은 인시던트 상세 내용(여러 줄)에서 슬롯별 값을 뽑는다.
+// 틀린 값보다 빈 값이 낫다. 확실한 것만 채운다.
+func ExtractDetail(detail string, slots []Slot) []string {
+	d := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(detail)
+	d = blankAll(blankAll(d, urlRe), emailRe)
+	return extractCore(d, slots, true)
+}
+
+// onlyVersion 은 글에서 버전이 딱 하나일 때만 돌려준다. IP, 날짜, 시각, 단위 숫자는 버전이 아니다.
+func onlyVersion(s string) string {
+	var found []string
+	for _, m := range verRe.FindAllStringIndex(s, -1) {
+		a, b := m[0], m[1]
+		v := s[a:b]
+		comps := strings.Split(v, ".")
+		if len(comps) > 3 {
+			continue // IP 주소 등
+		}
+		before := []rune(s[:a])
+		if n := len(before); n > 0 {
+			p := before[n-1]
+			switch {
+			case p == '.' || p == ',' || p == '/' || p == '_' || p == '-' && n > 1 && isASCIIAlnum(before[n-2]):
+				continue
+			case isASCIIAlnum(p):
+				if !((p == 'v' || p == 'V') && (n == 1 || !isASCIIAlnum(before[n-2]))) {
+					continue
+				}
+			}
+		}
+		after := []rune(s[b:])
+		if len(after) > 0 && (isASCIIAlnum(after[0]) || after[0] == '_') {
+			continue
+		}
+		if unitAftRe.MatchString(s[b:]) {
+			continue
+		}
+		n := func(i int) int { x, _ := strconv.Atoi(comps[i]); return x }
+		year := len(comps[0]) == 4 && n(0) >= 1900 && n(0) <= 2100
+		shaped := len(comps) == 2 && n(0) >= 1 && n(0) <= 12 && n(1) >= 1 && n(1) <= 31 ||
+			len(comps) == 3 && len(comps[0]) == 2 && n(1) >= 1 && n(1) <= 12 && n(2) >= 1 && n(2) <= 31
+		if year {
+			continue
+		}
+		if shaped {
+			bs := []rune(s[:a])
+			if len(bs) > 6 {
+				bs = bs[len(bs)-6:]
+			}
+			as := []rune(s[b:])
+			if len(as) > 5 {
+				as = as[:5]
+			}
+			if dateWorRe.MatchString(string(bs) + " " + string(as)) {
+				continue
+			}
+		}
+		found = append(found, v)
+	}
+	if found = distinct(found); len(found) == 1 {
+		return found[0]
+	}
+	return ""
+}
+
+func extractCore(work string, slots []Slot, detail bool) []string {
 	vals := make([]string, len(slots))
 	osParen, osFound, masked := scanOS(work)
 	hits, rng := scanHosts(masked)
+	hostRng := rng
 	var names []string
 	for _, h := range hits {
 		names = append(names, h.val)
@@ -318,7 +426,7 @@ func ExtractValues(work string, slots []Slot) []string {
 	}
 
 	paren := osParen
-	if !osFound {
+	if !osFound && !detail {
 		if ms := parenRe.FindAllStringSubmatch(work, -1); len(ms) == 1 {
 			c := strings.TrimSpace(ms[0][1])
 			if h, _ := scanHosts(c); c != "" && len(h) == 0 && len([]rune(c)) <= 40 && !allDigits(c) {
@@ -331,6 +439,13 @@ func ExtractValues(work string, slots []Slot) []string {
 		switch s.Kind {
 		case KindTarget:
 			vals[i] = target
+			if detail && !s.Etc && (len(names) >= 2 || hostRng) {
+				vals[i] = "" // 여러 대를 하나로 말할 수 없다
+			}
+		case KindVersion:
+			if detail {
+				vals[i] = onlyVersion(work)
+			}
 		case KindCount:
 			vals[i] = count
 		case KindParen:

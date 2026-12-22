@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+)
 
 func testRefs() []RefRow {
 	return []RefRow{
@@ -125,6 +130,116 @@ func TestSuggestShortWork(t *testing.T) {
 	} {
 		if s := Suggest(c.work, refs, nil, nil); s.Row != c.row || s.Unsure != c.unsure {
 			t.Errorf("%s: %+v, 기대 행 %d 추정 %v", c.work, s, c.row, c.unsure)
+		}
+	}
+}
+
+func TestNormalizeIdempotent(t *testing.T) {
+	for _, in := range []string{
+		"web01 등 12대 Rocky 8.10 재설치 완료", "ㅇ,ㅇ 점검", "ㅇ OO ㅇ 점검", "O.O vO.O 패치", "REQ1112222 관련 web01 점검",
+		"10.0.0.5 점검 BOOT 설정", "", "ㅇ ㅇㅇ ㅇ", "○ 점검 ○", "OO ㅇ,ㅇ",
+	} {
+		once := normalize(in)
+		if twice := normalize(once); twice != once {
+			t.Errorf("%q: %q 다시 정규화하면 %q", in, once, twice)
+		}
+	}
+}
+
+func TestNormalizeIncidentNumber(t *testing.T) {
+	for _, in := range []string{"REQ1112222 관련 web01 서버 재기동 요청", "REQ1112222 관련 요청", "REQ1112222건 처리", "REQ-1001 건 처리", "req1112222의 점검"} {
+		if got := normalize(in); strings.Contains(got, "req") {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestMatcherLongText(t *testing.T) {
+	refs := testRefs()
+	line := "web01 서버 OS 재설치 요청드립니다."
+	long := "안녕하세요.\nREQ1112222 관련 요청입니다.\n" + line + "\n감사합니다.\n수고하세요"
+	want, _ := NewMatcher(refs, nil, nil).Suggest(line)
+	got, text := NewMatcher(refs, nil, nil).Suggest(long)
+	if want.Row < 0 || got.Row != want.Row {
+		t.Fatalf("긴 글 %+v, 한 줄 %+v", got, want)
+	}
+	if strings.Contains(text, "req") || !strings.Contains(text, "재설치") {
+		t.Errorf("이긴 줄의 정규화한 글: %q", text)
+	}
+	if s, text := NewMatcher(refs, nil, nil).Suggest("안녕하세요.\n감사합니다."); s.Row != -1 || text != "" {
+		t.Errorf("인사말만: %+v %q", s, text)
+	}
+	if s, _ := NewMatcher(refs, nil, nil).Suggest(""); s.Row != -1 {
+		t.Errorf("빈 글: %+v", s)
+	}
+}
+
+func TestMatcherShortSegmentCannotWin(t *testing.T) {
+	refs := []RefRow{{"가", "교체", "OO 교체"}, {"나", "재설치", "OO 재설치 완료"}}
+	// "교체" 한 줄은 글자쌍이 1개라 이길 수 없다
+	s, _ := NewMatcher(refs, nil, nil).Suggest("교체\nweb01 서버 재설치 완료 요청")
+	if s.Row != 1 {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestMatcherDifferentRowsUnsure(t *testing.T) {
+	refs := testRefs()
+	s, _ := NewMatcher(refs, nil, nil).Suggest("web01 서버 OS 재설치 요청\n계정 생성 요청")
+	if s.Row < 0 || !s.Unsure {
+		t.Errorf("다른 행을 비슷하게 가리키면 추정: %+v", s)
+	}
+}
+
+func TestSplitSegments(t *testing.T) {
+	got := splitSegments("Rocky 8.10 설치.완료\r\n10.0.0.5 점검! 끝? 네.")
+	want := []string{"Rocky 8.10 설치", "완료", "10.0.0.5 점검", "끝", "네"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("%q", got)
+	}
+	if n := len(splitSegments(strings.Repeat("가나다.\n", 100))); n != 40 {
+		t.Errorf("최대 40줄: %d", n)
+	}
+}
+
+func TestMatcherConcurrent(t *testing.T) {
+	m := NewMatcher(testRefs(), []HistRow{{"인시던트관리", "장애 점검", "web01 메모리 교체 완료", "REQ1112222"}}, nil)
+	want, wt := m.Suggest("안녕하세요.\nweb02 서버 OS 재설치 요청\n감사합니다")
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				if s, tx := m.Suggest("안녕하세요.\nweb02 서버 OS 재설치 요청\n감사합니다"); s != want || tx != wt {
+					t.Errorf("결과가 달라짐: %+v %q", s, tx)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func BenchmarkMatcher(b *testing.B) {
+	refs := make([]RefRow, 100)
+	for i := range refs {
+		refs[i] = RefRow{fmt.Sprintf("구분%d", i%5), fmt.Sprintf("작업%d 점검 교체 설치", i), fmt.Sprintf("OO 등 OO대 작업%d 점검 (OO)", i)}
+	}
+	hist := make([]HistRow, 5000)
+	for i := range hist {
+		r := refs[i%100]
+		hist[i] = HistRow{r.Gubun, r.Detail, fmt.Sprintf("web%02d 서버 작업%d 점검 후 교체 완료 %d", i%90, i%100, i), "REQ1112222"}
+	}
+	details := make([]string, 50)
+	for i := range details {
+		details[i] = fmt.Sprintf("안녕하세요.\nREQ11122%02d 관련 요청입니다.\nweb%02d 서버 작업%d 점검 및 교체 부탁드립니다.\n다음 주 월요일 오전 작업 가능한지 확인 부탁드립니다.\n감사합니다.", i, i, i*2)
+	}
+	b.ResetTimer()
+	for n := 0; n < b.N; n++ {
+		m := NewMatcher(refs, hist, nil)
+		for _, d := range details {
+			m.Suggest(d)
 		}
 	}
 }
