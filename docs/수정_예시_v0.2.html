@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>업무량 자동완성 v0.2 예시</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2530;--sub:#5a6675;--line:#d5dbe3;--tool:#2f4fa8;--warn:#fff1a8;--auto:#d8ecff;--bad:#a4262c}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Malgun Gothic",sans-serif;word-break:keep-all}
+main{max-width:1500px;margin:auto;padding:20px}
+h1{font-size:23px;margin:0}h2{font-size:18px;margin:26px 0 6px}p{margin:0 0 8px}.sub{color:var(--sub);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}.flow div{flex:1 1 170px;border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:#fff;font-size:14px}.flow b{display:block;color:var(--tool)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.two,.work{grid-template-columns:1fr!important}}
+button{font:14px "Malgun Gothic",sans-serif;padding:7px 14px;border:1px solid #9aa6b5;border-radius:5px;background:#fff;cursor:pointer}
+button.primary{background:var(--tool);color:#fff;font-weight:700}
+textarea{width:100%;font:14px/1.6 Consolas,"Malgun Gothic",monospace;padding:8px;border:1px solid #9aa6b5;border-radius:5px}
+.drop{border:2px dashed #9aa6b5;border-radius:8px;padding:18px;text-align:center}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
+.scroll{overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:13px}th{position:sticky;top:0;background:#e9edf5;z-index:2;text-align:left}
+th,td{border-bottom:1px solid var(--line);padding:2px 4px;white-space:nowrap}th{padding:6px 4px}
+tr.on td{background:#eef3ff}
+td input,td select{font:13px "Malgun Gothic",sans-serif;height:28px;border:1px solid transparent;background:transparent;width:100%;padding:2px 4px}
+td input:hover,td select:hover{border-color:#b8c2cf}td input:focus,td select:focus{outline:2px solid var(--tool);background:#fff}
+td select[data-c=g]{min-width:86px}td select[data-c=d]{min-width:112px}.need{background:var(--warn)!important}
+.sent{position:relative;min-width:400px;height:28px}
+.sent .back{position:absolute;inset:0;overflow:hidden;white-space:pre;font:13px/26px "Malgun Gothic",sans-serif;padding:0 5px;color:transparent;pointer-events:none}
+.sent input{position:absolute;inset:0;padding:0 4px}.sent input:focus{background:transparent}
+mark{background:#ffd84d;color:transparent}mark.inf{background:#e3e6eb}mark.auto{background:#bfe0ff}
+.tag{font-size:12px;padding:0 5px;border-radius:4px;background:var(--warn)}.tag.g{background:#e3e6eb}
+aside{position:sticky;top:10px;border:1px solid var(--line);border-radius:6px;padding:12px;background:#fbfcfe}aside pre{white-space:pre-wrap;font:14px/1.7 "Malgun Gothic",sans-serif;margin:6px 0 0;max-height:440px;overflow:auto}
+kbd{border:1px solid #9aa6b5;border-radius:4px;padding:0 6px;background:#fff;font-size:13px}
+#out td{padding:4px 6px}#out .y{background:var(--warn)}li{margin:3px 0}
+</style></head><body><main>
+<h1>업무량 자동완성 v0.2 예시</h1><p class="sub">모두 가상 데이터입니다. 실제 파일을 읽거나 저장하지 않습니다.</p>
+<h2>흐름</h2><div class="flow">
+<div><b>1 기준 자료</b>기준표, 과거 업무량(지금과 같음)</div><div><b>2 목록 CSV</b>여러 개 첨부. 3번째 줄부터 읽고 같은 번호는 하나로 합침</div>
+<div><b>3 날짜와 번호</b>적은 순서와 중복을 그대로 행으로 만듦</div><div><b>4 자동 제안</b>K열을 보고 구분·세부내용·확실한 값만 채움</div>
+<div><b>5 한 줄 표에서 수정</b>Tab으로 OO만 이동. 자동 저장</div><div><b>6 엑셀 만들기</b>같은 순서로 출력. 남은 OO는 노란색</div></div>
+<h2>1 인시던트 목록과 대상</h2><div class="two">
+<div class="card"><p><b>인시던트 목록 CSV</b></p><div class="drop">CSV 파일을 여기에 끌어다 놓거나<br><button id="add">예시 CSV 첨부</button></div><ul id="files"></ul><p id="dup" class="sub"></p></div>
+<div class="card"><label for="t"><b>날짜 인시던트번호</b> <span class="sub">한 줄에 하나. 중복과 순서를 그대로 씁니다.</span></label><textarea id="t" rows="8" spellcheck="false"></textarea></div></div>
+<div id="warn" class="bar"></div>
+<h2>2 확인하고 수정</h2><div class="card">
+<div class="bar"><b id="sum"></b><label><input type="checkbox" id="only"> 확인 필요한 행만 보기</label><span class="sub"><kbd>Tab</kbd> 다음 OO <kbd>Shift+Tab</kbd> 이전 OO <kbd>Enter</kbd> 아래 행 <kbd>↑</kbd><kbd>↓</kbd> 위아래</span></div>
+<p class="sub"><mark style="color:inherit">노랑</mark> 채울 자리 <mark class="auto" style="color:inherit">파랑</mark> K열에서 자동으로 채운 값 <mark class="inf" style="color:inherit">회색</mark> 인프라 자리(Tab은 건너뛰고, 클릭하면 수정)</p>
+<div class="work"><div class="scroll"><table><thead><tr><th>#<th>날짜<th>번호<th>인프라<th>구분<th>세부내용<th>작업내용(바로 수정)<th>요청자<th>부서<th>표시</tr></thead><tbody id="b"></tbody></table></div>
+<aside><b id="pn">상세 내용</b><pre id="pd">행을 누르면 K열 상세 내용이 나옵니다.</pre></aside></div>
+<div class="bar"><button class="primary" id="gen">엑셀 만들기</button><span id="msg" class="sub"></span></div></div>
+<div id="res" hidden><h2>3 만들어지는 엑셀</h2><div class="card scroll"><table id="out"></table></div></div>
+<h2>제가 정한 부분(다르면 알려주세요)</h2><ol class="card" style="padding-left:34px">
+<li>같은 번호가 여러 CSV에 있으면 <b>나중에 첨부한 파일</b>의 값을 씁니다. 그 값이 비어 있으면 먼저 첨부한 값을 씁니다.</li>
+<li>H열은 <b>첫 번째 /</b> 에서 나눕니다. 예: 홍길동/인프라팀/서버파트 → 부서는 "인프라팀/서버파트".</li>
+<li>Tab은 "OO인프라"의 OO를 건너뜁니다. 고치려면 클릭합니다.</li>
+<li>구분이나 세부내용을 바꾸면 작업내용이 새 양식으로 바뀝니다. 고친 문장이 있었다면 [되돌리기]가 나옵니다.</li>
+<li>"확인 필요한 행만 보기"에서 고치는 중인 행은 바로 사라지지 않습니다. 다시 체크하면 정리됩니다.</li></ol>
+</main><script>
+'use strict';
+const $=s=>document.querySelector(s),el=(t,p,...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+const RX=()=>/(?<![A-Za-z0-9])(?:[O○ㅇ]+(?:\.[O○ㅇ]+)+|[O○ㅇ]{2,})(?![A-Za-z0-9])/g;
+const REF=[['서버','OS 패치','OO 등 OO대 OS O.O 버전 패치'],['서버','장애 조치','OO 서버 장애 점검 및 조치'],['서버','디스크','OO인프라 OO 서버 디스크 증설'],['계정','계정 생성','OO 계정 생성 (OO명)'],['계정','권한 변경','OO 권한 변경'],['네트워크','방화벽','OO 구간 방화벽 정책 OO건 적용']];
+const KTXT=[h=>`안녕하세요.\n${h} 서버 OS를 8.10 버전으로 패치 부탁드립니다.\n작업 시간은 18시 이후로 요청합니다.`,h=>`${h} 서버 응답이 없습니다. 확인 부탁드립니다.`,h=>`${h} 서버 디스크 사용량이 90%를 넘었습니다. 증설 요청합니다.`,()=>'신규 입사자 계정 생성을 요청합니다.',()=>'공유 폴더 권한 변경을 요청합니다.',()=>'개발망과 운영망 구간 방화벽 정책 적용 요청합니다.'];
+const pool={},files=[];
+function mk(n,from,to){const rows=[];for(let i=from;i<=to;i++){const h='web'+String(i%30+1).padStart(2,'0'),k=i%6;rows.push({no:'REQ-'+(1000+i),h:`사용자${i%7+1}/${['인프라팀/서버파트','개발팀','보안팀'][i%3]}`,k:KTXT[k](h),kind:k,host:h})}return{n,rows}}
+const CSV=[mk('인시던트_11월.csv',1,30),mk('인시던트_12월.csv',26,60)];
+$('#t').value=[...Array(45)].map((_,i)=>`2026-12-${String(i%20+1).padStart(2,'0')} REQ-${1001+i+(i>40?20:0)}`).concat('2026-12-21 REQ-1002','2026-12-22 REQ-1002').join('\n');
+let rows=[];
+$('#add').onclick=()=>{const f=CSV[files.length];if(!f)return;let d=0;files.push(f);for(const r of f.rows){if(pool[r.no])d++;pool[r.no]=r}
+ $('#files').append(el('li',{textContent:`${f.n}: ${f.rows.length}건`}));$('#dup').textContent=`전체 ${Object.keys(pool).length}건. 겹친 번호 ${files.length>1?d:0}건은 하나로 합쳤습니다.`;if(files.length===CSV.length)$('#add').textContent='예시 CSV를 모두 첨부했습니다';build()};
+function fill(r){const t=REF[r.ref][2],s=r.src;r.auto=[];if(!s)return t;let x=t;if(s.kind===0){r.auto=[s.host,'1','8.10'];x=`${s.host} 등 1대 OS 8.10 버전 패치`.replace(' 등','')}else if(s.kind===1){r.auto=[s.host];x=t.replace('OO',s.host)}else if(s.kind===2){r.auto=[s.host];x=t.replace(' OO ',` ${s.host} `)}return x}
+function build(){const old=new Map(rows.map(r=>[r.key,r])),n={};rows=$('#t').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const [d,no='']=l.split(/\s+/),key=no+'#'+(n[no]=(n[no]||0)+1),src=pool[no],o=old.get(key);
+ if(o&&o.src===src){o.date=d;return o}const r={key,date:d,no,infra:'OO',src,ref:src?src.kind:-1,text:'',auto:[]};if(src){const i=src.h.indexOf('/');r.user=src.h.slice(0,i);r.dept=src.h.slice(i+1);r.text=fill(r)}else r.user=r.dept='';r.base=r.text;return r});draw()}
+$('#t').oninput=build;
+const left=r=>[...r.text.matchAll(RX())].filter(m=>!r.text.slice(m.index+m[0].length).startsWith('인프라'));
+const bad=r=>!r.src||r.ref<0||left(r).length>0||!r.user||!r.dept||!r.text;
+function draw(){const cnt={};rows.forEach(r=>cnt[r.no]=(cnt[r.no]||0)+1);$('#b').replaceChildren(...rows.filter(r=>!$('#only').checked||bad(r)).map(r=>line(r,rows.indexOf(r)+1,cnt)));const miss=[...new Set(rows.filter(r=>!r.src).map(r=>r.no))];
+ $('#warn').replaceChildren(...(miss.length?[el('span',{className:'tag',textContent:`CSV에 없는 번호 ${miss.length}건`}),el('span',{className:'sub',textContent:miss.slice(0,8).join(', ')+(miss.length>8?' 외':'')+' · CSV를 더 첨부하면 자동으로 채웁니다.'})]:[]));sum()}
+function sum(){$('#sum').textContent=`전체 ${rows.length}건 · 확인 필요 ${rows.filter(bad).length}건`}
+$('#only').onchange=draw;
+function line(r,i,cnt){const tr=el('tr'),inp=(k,w,c)=>{const e=el('input',{value:r[k]});e.dataset.c=c;e.style.width=w;const m=()=>e.classList.toggle('need',!e.value.trim());e.oninput=()=>{r[k]=e.value;m();sum()};m();return e};
+ const g=el('select'),d=el('select');g.dataset.c='g';d.dataset.c='d';g.append(new Option('선택',''),...[...new Set(REF.map(x=>x[0]))].map(x=>new Option(x)));
+ const t=el('input',{spellcheck:false}),back=el('div',{className:'back'}),undo=el('button',{textContent:'되돌리기',hidden:true});t.dataset.c='t';undo.style.cssText='padding:0 6px;font-size:12px';
+ const paint=()=>{back.replaceChildren();let p=0;const s=r.text,hit=[...s.matchAll(RX())].map(m=>[m.index,m[0].length,s.slice(m.index+m[0].length).startsWith('인프라')?'inf':'']);let q=0;for(const a of r.auto){const k=s.indexOf(a,q);if(k>=0){hit.push([k,a.length,'auto']);q=k+a.length}}hit.sort((a,b)=>a[0]-b[0]);for(const[k,l,c]of hit){if(k<p)continue;back.append(s.slice(p,k),el('mark',{className:c,textContent:s.slice(k,k+l)}));p=k+l}back.append(s.slice(p));back.scrollLeft=t.scrollLeft;t.classList.toggle('need',!s)};
+ const sync=()=>{g.value=r.ref<0?'':REF[r.ref][0];d.replaceChildren(new Option('선택',''),...REF.map((x,j)=>[x,j]).filter(([x])=>x[0]===g.value).map(([x,j])=>new Option(x[1],j)));d.value=r.ref<0?'':r.ref;g.classList.toggle('need',!g.value);d.classList.toggle('need',!d.value);t.value=r.text;paint()};
+ t.oninput=()=>{r.text=t.value;paint();sum()};t.onscroll=()=>back.scrollLeft=t.scrollLeft;
+ g.onchange=()=>{const v=g.value;r.ref=-1;d.replaceChildren(new Option('선택',''),...REF.map((x,j)=>[x,j]).filter(([x])=>x[0]===v).map(([x,j])=>new Option(x[1],j)));d.classList.add('need');g.classList.toggle('need',!v);sum()};
+ d.onchange=()=>{const was=[r.text,r.auto,r.edRef],ch=r.text!==r.base&&r.text;r.ref=d.value===''?-1:+d.value;if(r.ref>=0){r.text=REF[r.ref][2];r.auto=[];if(r.src&&r.src.kind===r.ref)r.text=fill(r);r.base=r.text}if(ch){undo.hidden=false;undo.onclick=()=>{r.text=was[0];r.auto=was[1];undo.hidden=true;sync();sum()}}sync();sum()};
+ tr.append(el('td',{textContent:i}),el('td',{},inp('date','88px','date')),el('td',{textContent:r.no}),el('td',{},inp('infra','44px','infra')),el('td',{},g),el('td',{},d),el('td',{},el('div',{className:'sent'},back,t)),el('td',{},inp('user','72px','user')),el('td',{},inp('dept','130px','dept')),el('td',{},...(r.src?[]:[el('span',{className:'tag',textContent:'CSV에 없음'})]),...(cnt[r.no]>1?[el('span',{className:'tag g',textContent:'같은 번호 '+cnt[r.no]})]:[]),undo));
+ tr.addEventListener('focusin',()=>{document.querySelectorAll('tr.on').forEach(x=>x.classList.remove('on'));tr.classList.add('on');$('#pn').textContent=r.no+' 상세 내용';$('#pd').textContent=r.src?r.src.k:'첨부한 CSV에 이 번호가 없습니다.'});
+ tr._r=r;sync();return tr}
+function pick(tr,back){const t=tr.querySelector('[data-c=t]'),m=left(tr._r);t.focus();const h=back?m.at(-1):m[0];if(h)t.setSelectionRange(h.index,h.index+h[0].length);else t.setSelectionRange(t.value.length,t.value.length);tr.scrollIntoView({block:'nearest'})}
+$('#b').addEventListener('keydown',e=>{const t=e.target,c=t.dataset.c;if(!c||e.isComposing)return;const tr=t.closest('tr');
+ if(e.key==='Tab'&&c==='t'){const m=left(tr._r),h=e.shiftKey?m.filter(x=>x.index+x[0].length<=t.selectionStart).at(-1):m.find(x=>x.index>=t.selectionEnd);if(h){e.preventDefault();t.setSelectionRange(h.index,h.index+h[0].length);return}
+  let n=tr;do n=e.shiftKey?n.previousElementSibling:n.nextElementSibling;while(n&&!left(n._r).length);if(n){e.preventDefault();pick(n,e.shiftKey)}return}
+ const dir=e.key==='Enter'?(e.shiftKey?-1:1):t.tagName==='SELECT'?0:e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(!dir)return;e.preventDefault();const n=dir>0?tr.nextElementSibling:tr.previousElementSibling;if(!n)return;if(c==='t')pick(n);else{const x=n.querySelector(`[data-c=${c}]`);x.focus();if(x.select)x.select()}});
+$('#gen').onclick=()=>{if(!rows.length)return;const n=rows.filter(bad).length;$('#msg').textContent=n?`확인 필요 ${n}건이 남아 노란색으로 표시했습니다.`:'모두 채웠습니다.';const H=['날짜','인프라구분','구분','세부내용','작업내용','처리시간','요청자','부서','구분(인시던트)'];
+ $('#out').replaceChildren(el('tr',{},...H.map(x=>el('th',{textContent:x}))),...rows.map(r=>el('tr',{},...[r.date,r.infra,r.ref<0?'':REF[r.ref][0],r.ref<0?'':REF[r.ref][1],r.text,null,r.user,r.dept,r.no].map(v=>{const s=v===null?'':v||'확인 필요';return el('td',{textContent:s,className:s==='확인 필요'||RX().test(s)?'y':''})}))));$('#res').hidden=false;$('#res').scrollIntoView()};
+build();
+</script></body></html>
