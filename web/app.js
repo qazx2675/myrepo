@@ -1,20 +1,22 @@
 'use strict';
 // 외부 글은 textContent 와 value 로만 넣는다.
 const TOKEN = location.hash.slice(1);
-const NEED = '확인 필요';
-const KIND = {target: '대상', count: '대수', infra: '인프라', paren: '괄호 안', other: '기타'};
 const $ = s => document.querySelector(s);
 
 let refs = [];      // 기준표
-let rows = [];      // 화면의 행
-let lastText = '';  // 마지막으로 읽은 요약
+let rows = [];      // 화면의 행. 목록에 적은 순서와 같다
 let working = false; // 엑셀 작업 중
 let choosing = 0;    // 고른 행의 자리를 받아오는 중
+let uploading = 0;   // CSV 를 보내는 중
 
 function el(tag, props, ...children) {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...children);
   return e;
+}
+
+function fail(message, status) {
+  return Object.assign(new Error(message), {status});
 }
 
 async function api(path, body, opt) {
@@ -25,10 +27,10 @@ async function api(path, body, opt) {
       headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'},
       body: body === undefined ? undefined : JSON.stringify(body), ...opt});
   } catch {
-    throw new Error('프로그램과 연결이 끊겼습니다. 프로그램을 다시 실행하세요.');
+    throw fail('프로그램과 연결이 끊겼습니다. 프로그램을 다시 실행하세요.', 0);
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || '요청을 처리하지 못했습니다.');
+  if (!r.ok) throw fail((data && data.error) || '요청을 처리하지 못했습니다.', r.status);
   return data;
 }
 
@@ -68,7 +70,9 @@ function lockButtons() {
     f.pick.disabled = f.read.disabled = working;
     f.reload.disabled = working || !f.state.path;
   }
-  $('#generate').disabled = working || choosing > 0 || rows.length === 0;
+  $('#generate').disabled = working || choosing > 0 || uploading > 0 || rows.length === 0;
+  $('#csvPick').disabled = $('#csvClear').disabled = uploading > 0;
+  $('#csvClear').disabled = uploading > 0 || csvFiles === 0;
 }
 
 // ---------- 1 파일 ----------
@@ -94,7 +98,7 @@ const files = [...document.querySelectorAll('.file')].map(box => {
     if (st.cancelled) return;
     f.input.value = '';
     say(f.msg, '읽었습니다.');
-    if (rows.length) await parse(lastText); // 새 자료로 다시 제안한다. 고친 값은 남는다
+    if (rows.length) await rebuild(); // 새 자료로 다시 제안한다. 고친 값은 남는다
   };
   f.pick.onclick = () => load('pick', {}, '파일 창에서 고르면 읽습니다');
   f.reload.onclick = () => load('reload', {}, '엑셀을 읽는 중입니다');
@@ -106,8 +110,13 @@ const files = [...document.querySelectorAll('.file')].map(box => {
   return f;
 });
 
+let csvFiles = 0; // 첨부한 파일 수
+
 function showState(st) {
   refs = st.refs;
+  Grid.setRefs(refs);
+  $('#ver').textContent = 'v' + st.version;
+  showCSV(st);
   for (const f of files) {
     const s = f.state = st[f.kind];
     f.path.textContent = s.path || '선택한 파일이 없습니다.';
@@ -120,212 +129,279 @@ function showState(st) {
   lockButtons();
 }
 
-// ---------- 2 붙여넣기 ----------
+// ---------- 2 CSV 와 목록 ----------
 
-let parseSeq = 0;
-async function parse(text) {
-  const seq = ++parseSeq, btn = $('#parse'), msg = $('#parseMsg');
-  btn.disabled = true;
-  say(msg, '읽는 중입니다');
+function showCSV(st) {
+  csvFiles = st.files.length;
+  $('#csvList').replaceChildren(...st.files.map(f => {
+    const s = f.sample, line = [s.no, s.user + (s.dept ? '/' + s.dept : ''), oneLine(s.detail).slice(0, 40)].filter(Boolean).join(' · ');
+    return el('li', {}, `${f.name}: ${f.count.toLocaleString()}건`, el('span', {className: 'sample', textContent: '첫 건: ' + line}));
+  }));
+  $('#csvTotal').textContent = st.files.length ? `합친 인시던트 ${st.total.toLocaleString()}건. 같은 번호는 하나로 합칩니다.` : '';
+  lockButtons();
+}
+const oneLine = s => (s || '').split(/\s+/).filter(Boolean).join(' ');
+
+async function postCSV(file) {
+  let r;
   try {
-    const out = await api('parse', {text});
-    if (seq !== parseSeq) return;
-    lastText = text;
-    const next = await mergeRows(out.items);
-    if (seq !== parseSeq) return;
-    for (const r of next) Object.assign(r, r.edited);
-    rows = next;
-    $('#rows').replaceChildren(...rows.map(drawRow));
+    r = await fetch('/api/csv?name=' + encodeURIComponent(file.name), {method: 'POST', headers: {'X-Token': TOKEN, 'Content-Type': 'application/octet-stream'}, body: file});
+  } catch {
+    throw fail('프로그램과 연결이 끊겼습니다. 프로그램을 다시 실행하세요.', 0);
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw fail((data && data.error) || '파일을 처리하지 못했습니다.', r.status);
+  return data;
+}
+
+// 파일을 고른 순서대로 하나씩 보낸다. 나중에 보낸 파일의 값이 이긴다.
+async function addFiles(list) {
+  const picked = [...list];
+  if (!picked.length) return;
+  uploading++;
+  lockButtons();
+  const notes = [];
+  let bad = false;
+  for (const f of picked) {
+    if (!/\.csv$/i.test(f.name)) { bad = true; notes.push(`${f.name}: CSV 파일만 첨부할 수 있습니다.`); continue; }
+    say($('#csvMsg'), `${f.name} 읽는 중입니다`);
+    try {
+      const out = await postCSV(f);
+      showCSV(out);
+      notes.push(`${f.name}: 새 ${out.added}건, 겹친 ${out.merged}건` + (out.skipped ? `, 번호가 없어 건너뜀 ${out.skipped}줄` : ''));
+    } catch (e) {
+      bad = true;
+      notes.push(`${f.name}: ${e.message}`);
+    }
+  }
+  uploading--;
+  lockButtons();
+  say($('#csvMsg'), notes.join(' / '), bad);
+  schedule();
+}
+
+$('#csvPick').onclick = () => $('#csvInput').click();
+$('#csvInput').onchange = e => { const l = [...e.target.files]; e.target.value = ''; addFiles(l); };
+$('#csvClear').onclick = async () => {
+  try {
+    showCSV(await api('csv/clear', {}));
+    say($('#csvMsg'), '첨부를 비웠습니다.');
+    schedule();
+  } catch (e) {
+    say($('#csvMsg'), e.message, true);
+  }
+};
+// 창 밖에 놓친 파일을 브라우저가 열지 않게 한다.
+for (const ev of ['dragover', 'drop']) addEventListener(ev, e => e.preventDefault());
+const drop = $('#drop');
+drop.addEventListener('dragover', () => $('.drop').classList.add('over'));
+drop.addEventListener('dragleave', () => $('.drop').classList.remove('over'));
+drop.addEventListener('drop', e => { $('.drop').classList.remove('over'); addFiles(e.dataTransfer.files); });
+
+// ---------- 행 만들기 ----------
+
+const keyOf = no => no.trim().toUpperCase();
+const goodDate = Grid.validDate;
+
+// 서버가 준 양식 조각으로 자동으로 채운 값의 위치를 구한다. 조각을 이어 붙인 글과 다르면 비운다.
+function autoRanges(x) {
+  const out = [];
+  let pos = 0;
+  x.parts.forEach((p, i) => {
+    pos += p.length;
+    if (i >= x.slots.length) return;
+    const v = x.values[i], fill = v && x.slots[i].kind !== 'infra';
+    if (fill) out.push([pos, v.length]);
+    pos += fill ? v.length : x.slots[i].marker.length;
+  });
+  return pos === x.text.length ? out : [];
+}
+
+function fromServer(n, key, count) {
+  const ref = n.ref ? refs.find(x => Grid.sameRef(x, n.ref)) || n.ref : null;
+  return {key, date: n.date, no: n.no, user: n.user, dept: n.dept, detail: n.detail, found: n.found,
+    ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, auto: autoRanges(n), infra: 'OO',
+    dupPast: n.dupPast, dupList: n.dupList, dupCount: count,
+    ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false};
+}
+
+// 같은 번호·같은 차례의 옛 행에서 사용자가 고친 값만 이어받는다. 나머지는 새로 받은 값을 쓴다.
+function mergeRow(r, o) {
+  if (!o) return r;
+  const oe = o.edited;
+  for (const f of ['date', 'infra', 'user', 'dept']) if (oe[f]) { r[f] = o[f]; r.edited[f] = true; }
+  const mine = o.ref ? refs.find(x => Grid.sameRef(x, o.ref)) : null;
+  if (oe.ref && (o.ref ? mine : o.gubun === null || refs.some(x => x.gubun === o.gubun))) {
+    r.edited.ref = true;
+    r.unsure = false;
+    if (!(mine && Grid.sameRef(mine, r.ref))) {
+      r.ref = mine;
+      r.gubun = o.gubun;
+      r.needSlots = !!mine; // 글을 새 양식으로 다시 채워야 한다(고친 글이 있으면 그대로 둔다)
+    }
+  } else if (o.ok && o.ref && r.ref && Grid.sameRef(o.ref, r.ref)) {
+    r.unsure = false;
+    r.ok = true;
+  }
+  if (oe.text) {
+    r.text = o.text;
+    r.auto = o.auto || [];
+    r.edited.text = true;
+    r.needSlots = false;
+  }
+  r.undo = o.undo || null;
+  return r;
+}
+
+// 초안의 행 기록을 옛 행처럼 읽는다. 기록에 있는 칸이 사용자가 고친 칸이다.
+function recToOld(rec) {
+  const o = {key: String(rec.key), edited: {}, ref: null, gubun: null, text: '', auto: []};
+  for (const f of ['date', 'infra', 'user', 'dept']) if (f in rec) { o[f] = String(rec[f]); o.edited[f] = true; }
+  if ('text' in rec) {
+    o.text = String(rec.text);
+    o.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
+    o.edited.text = true;
+  }
+  if ('ref' in rec) { o.ref = rec.ref || null; o.gubun = typeof rec.gubun === 'string' ? rec.gubun : null; o.edited.ref = true; }
+  if (rec.ok) { o.ok = true; if (!o.edited.ref) o.ref = rec.ok; }
+  return o;
+}
+
+// 고친 칸만 초안에 담는다. 나머지는 CSV 와 기준표에서 다시 만들 수 있다.
+function rowRec(r) {
+  const rec = {key: r.key};
+  for (const f of ['date', 'infra', 'user', 'dept']) if (r.edited[f]) rec[f] = r[f];
+  if (r.edited.text) { rec.text = r.text; rec.auto = r.auto; }
+  if (r.edited.ref) { rec.ref = r.ref; rec.gubun = r.gubun; }
+  if (r.ok && r.ref) rec.ok = r.ref;
+  return Object.keys(rec).length > 1 ? rec : null;
+}
+
+let buildSeq = 0, buildTimer = 0;
+const schedule = () => { clearTimeout(buildTimer); buildTimer = setTimeout(() => rebuild(), 400); touchDraft(); };
+
+// 목록과 첨부로 행을 다시 만든다. 늦게 온 답은 버린다.
+async function rebuild(oldRows) {
+  clearTimeout(buildTimer);
+  const seq = ++buildSeq, msg = $('#buildMsg');
+  try {
+    const out = await api('rows', {text: $('#targets').value});
+    if (seq !== buildSeq) return;
+    await Grid.idle(); // 한글을 치는 중이면 끝날 때까지 기다린다
+    if (seq !== buildSeq) return;
+    const old = new Map((oldRows || rows).map(o => [o.key, o]));
+    const count = {}, total = {};
+    for (const n of out.rows) total[keyOf(n.no)] = (total[keyOf(n.no)] || 0) + 1;
+    rows = out.rows.map(n => {
+      const k = keyOf(n.no);
+      count[k] = (count[k] || 0) + 1;
+      const key = k + '\n' + count[k];
+      return mergeRow(fromServer(n, key, total[k]), old.get(key));
+    });
+    Grid.render(rows);
+    $('#empty').hidden = rows.length > 0;
     $('#warnings').replaceChildren(...out.warnings.map(w => el('li', {textContent: w})));
-    say(msg, `${rows.length}건을 읽었습니다.` + (refs.length ? '' : ' 기준표를 선택하면 행을 제안합니다.'));
+    const miss = out.missing;
+    say(msg, rows.length ? `${rows.length}건의 행을 만들었습니다.` + (miss.length
+      ? ` CSV에 없는 번호 ${miss.length}건(${miss.slice(0, 6).join(', ')}${miss.length > 6 ? ' 외' : ''}). CSV를 더 첨부하면 자동으로 채웁니다.` : '')
+      + (refs.length ? '' : ' 기준표를 선택하면 행을 제안합니다.') : '');
     $('#result').hidden = true;
     say($('#genMsg'), '');
     summarize();
     lockButtons();
+    for (const r of rows) if (r.needSlots) fillSlots(r); // 열기만 한 창은 초안을 저장하지 않는다
   } catch (e) {
-    if (seq === parseSeq) say(msg, e.message, true);
-  } finally {
-    if (seq === parseSeq) btn.disabled = false;
+    if (seq === buildSeq) say(msg, e.message, true);
   }
 }
-$('#parse').onclick = () => parse($('#text').value);
-$('#text').addEventListener('paste', () => setTimeout(() => parse($('#text').value)));
+$('#targets').addEventListener('input', schedule);
 
-const sameRef = (a, b) => a && b && a.gubun === b.gubun && a.detail === b.detail && a.template === b.template;
-
-// 다시 읽어도 같은 번호의 행에서 사용자가 고친 값은 남긴다.
-async function mergeRows(items) {
-  const count = {}, old = new Map(rows.map(r => [r.key, r]));
-  return Promise.all(items.map(async it => {
-    count[it.no] = (count[it.no] || 0) + 1;
-    const r = {...it, key: it.no + '\n' + count[it.no], gubun: it.ref ? it.ref.gubun : null,
-      unsure: it.suggestion.unsure, chosen: false, edited: {}, typed: {}, seq: 0};
-    const o = old.get(r.key);
-    if (!o) return r;
-    r.typed = o.typed;
-    r.edited = o.edited;
-    if (o.chosen && (o.ref ? refs.some(x => sameRef(x, o.ref)) : refs.some(x => x.gubun === o.gubun))) {
-      r.chosen = true;
-      r.unsure = false;
-      r.gubun = o.gubun;
-      r.ref = o.ref;
-      if (r.ref) Object.assign(r, await api('slots', {work: r.work, template: r.ref.template}));
-    } else if (o.ok && o.work === r.work && sameRef(o.ref, r.ref)) {
-      r.ok = true;
-      r.unsure = false;
-    }
-    return r;
-  }));
+// 고른 양식으로 글을 다시 채운다. 그 사이 사용자가 글을 쳤거나 다른 양식을 골랐으면 버린다.
+async function fillSlots(r) {
+  const seq = r.seq, tv = r.tv;
+  r.needSlots = false;
+  try {
+    const out = await api('slots', {detail: r.detail, template: r.ref.template});
+    if (r.seq !== seq || r.tv !== tv) return;
+    r.text = out.text;
+    r.auto = autoRanges(out);
+    Grid.refresh(r);
+    summarize();
+  } catch (e) {
+    say($('#buildMsg'), e.message, true);
+  }
 }
 
 // ---------- 3 확인 ----------
 
-// 종류와 순서가 같은 자리에는 사용자가 입력한 값을 이어 쓴다.
-function slotKeys(r) {
-  const n = {};
-  return r.slots.map(s => s.kind + (n[s.kind] = (n[s.kind] || 0) + 1));
-}
-function slotValues(r) {
-  return slotKeys(r).map((k, i) => r.slots[i].kind === 'infra' ? '' : (k in r.typed ? r.typed[k] : r.values[i]).trim());
-}
-const goodDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= '1905-01-01';
-
-function drawRow(r) {
-  const head = el('div', {className: 'head'}, el('strong', {textContent: r.no}));
-  if (r.dupPast) head.append(el('span', {className: 'tag dup', textContent: '이미 과거 업무량이나 만든 파일에 있는 번호'}));
-  if (r.dupPaste) head.append(el('span', {className: 'tag dup', textContent: '붙여넣은 내용에 두 번 이상 있는 번호'}));
-  const guess = el('span', {className: 'tag', textContent: '추정'});
-  const ok = el('button', {type: 'button', className: 'small', textContent: '맞음'});
-  ok.setAttribute('aria-label', r.no + ' 추정이 맞음');
-  head.append(guess, ok);
-
-  const work = el('div', {}, '작업내용: ');
-  work.append(r.work || el('span', {className: 'need', textContent: NEED}));
-  if (r.src) work.append(el('span', {className: 'sub', textContent: ` (출처: ${r.src})`}));
-
-  const field = (name, label, props) => {
-    const input = el('input', {value: r[name], ...props});
-    const mark = () => input.classList.toggle('empty', name === 'date' ? !goodDate(input.value) : !input.value.trim());
-    input.oninput = () => { r[name] = r.edited[name] = input.value; mark(); summarize(); };
-    mark();
-    return el('label', {}, label, input);
-  };
-  const gubun = el('select'), detail = el('select');
-  const slotBox = el('span', {className: 'fields'});
-  const preview = el('p', {className: 'preview'});
-
-  const names = [...new Set(refs.map(x => x.gubun))];
-  gubun.append(new Option('선택', ''), ...names.map((g, i) => new Option(g || '(빈 구분)', i)));
-
-  const drawDetail = () => {
-    gubun.value = r.gubun === null ? '' : names.indexOf(r.gubun);
-    const mine = refs.map((x, i) => [x, i]).filter(([x]) => x.gubun === r.gubun);
-    detail.replaceChildren(new Option('선택', ''), ...mine.map(([x, i]) => {
-      const many = mine.filter(([y]) => y.detail === x.detail).length > 1;
-      return new Option((x.detail || '(빈 세부내용)') + (many ? ` | ${x.template || '(빈 작업내용)'}` : ''), i);
-    }));
-    detail.value = r.ref ? refs.findIndex(x => sameRef(x, r.ref)) : '';
-  };
-  const drawMarks = () => {
-    guess.hidden = ok.hidden = !(r.ref && r.unsure);
-    gubun.classList.toggle('empty', r.gubun === null);
-    detail.classList.toggle('empty', !r.ref);
-  };
-  const drawPreview = () => {
-    preview.replaceChildren('작업내용 결과: ');
-    if (!r.ref || !r.ref.template) {
-      preview.append(el('span', {className: 'need', textContent: NEED}));
-      return;
-    }
-    const v = slotValues(r);
-    r.parts.forEach((p, i) => {
-      preview.append(p);
-      if (i < v.length) preview.append(v[i] || el('span', {className: 'need', textContent: r.slots[i].marker}));
-    });
-  };
-  const drawSlots = () => {
-    const keys = slotKeys(r);
-    slotBox.replaceChildren(...(r.ref ? r.slots : []).map((s, i) => {
-      const many = keys.filter(k => k.startsWith(s.kind)).length > 1;
-      const name = KIND[s.kind] + (many ? ' ' + keys[i].slice(s.kind.length) : '');
-      if (s.kind === 'infra') return el('span', {className: 'fixed'}, name + ' (고정)', el('b', {textContent: s.marker}));
-      const input = el('input', {type: 'text', maxLength: 500, placeholder: s.marker, value: keys[i] in r.typed ? r.typed[keys[i]] : r.values[i]});
-      const mark = () => input.classList.toggle('empty', !input.value.trim());
-      input.oninput = () => { r.typed[keys[i]] = input.value; mark(); drawPreview(); summarize(); };
-      mark();
-      return el('label', {}, name, input);
-    }));
-    drawPreview();
-  };
-
-  ok.onclick = () => { r.unsure = false; r.ok = true; drawMarks(); summarize(); detail.focus(); };
-  gubun.onchange = () => {
-    r.seq++;
-    r.chosen = true;
-    r.gubun = gubun.value === '' ? null : names[gubun.value];
+// 세부내용을 고르면 글을 그 양식으로 바꾼다. 고친 글이 있었으면 [되돌리기]로 돌아올 수 있다.
+async function choose(r, ref) {
+  const seq = ++r.seq, tv = r.tv;
+  r.edited.ref = true;
+  r.unsure = r.ok = false;
+  if (!ref) {
     r.ref = null;
-    r.unsure = false;
-    drawDetail(); drawMarks(); drawSlots(); summarize();
-  };
-  detail.onchange = async () => {
-    const seq = ++r.seq, ref = detail.value === '' ? null : refs[detail.value];
-    r.chosen = true;
-    r.unsure = false;
-    if (ref) {
-      choosing++;
-      lockButtons();
-      try {
-        const out = await api('slots', {work: r.work, template: ref.template});
-        if (seq !== r.seq) return;
-        Object.assign(r, out);
-      } catch (e) {
-        if (seq !== r.seq) return;
-        drawDetail(); // 고르기 전으로 되돌린다
-        say($('#genMsg'), e.message, true);
-        return;
-      } finally {
-        choosing--;
-        lockButtons();
-      }
-    }
+    Grid.refresh(r);
+    summarize();
+    touchDraft();
+    return;
+  }
+  choosing++;
+  lockButtons();
+  try {
+    const out = await api('slots', {detail: r.detail, template: ref.template});
+    if (seq !== r.seq) return; // 그 사이 또 골랐다
     r.ref = ref;
-    drawMarks(); drawSlots(); summarize();
-  };
-
-  drawDetail(); drawMarks(); drawSlots();
-  const box = el('div', {className: 'row'}, head, work);
-  if (r.title) box.append(el('div', {className: 'sub', textContent: '제목: ' + r.title}));
-  box.append(el('div', {className: 'fields'},
-    field('date', '날짜', {type: 'date', min: '1905-01-01', max: '9999-12-31'}),
-    el('label', {}, '구분', gubun), el('label', {}, '세부내용', detail), slotBox,
-    field('user', '요청자', {type: 'text', maxLength: 200, placeholder: NEED}),
-    field('dept', '부서', {type: 'text', maxLength: 200, placeholder: NEED})), preview);
-  return box;
+    r.gubun = ref.gubun;
+    if (r.tv === tv) { // 그 사이 친 글이 없을 때만 글을 바꾼다
+      r.undo = r.edited.text ? {text: r.text, auto: r.auto} : null;
+      r.text = out.text;
+      r.auto = autoRanges(out);
+      r.edited.text = false;
+    }
+  } catch (e) {
+    if (seq !== r.seq) return;
+    say($('#genMsg'), e.message, true);
+  } finally {
+    choosing--;
+    lockButtons();
+  }
+  Grid.refresh(r); // 실패했으면 고르기 전 값으로 되돌아간다
+  summarize();
+  touchDraft();
 }
 
 function summarize() {
-  let need = 0, oo = 0, unsure = 0;
-  for (const r of rows) {
-    const noCell = !goodDate(r.date) || !r.user.trim() || !r.dept.trim() || r.gubun === null || !r.ref || !r.ref.detail || !r.ref.template;
-    if (noCell) need++;
-    if (r.ref && slotValues(r).some((v, i) => !v && r.slots[i].kind !== 'infra')) oo++;
-    if (r.ref && r.unsure) unsure++;
-  }
-  $('#summary').textContent = rows.length
-    ? `전체 ${rows.length}건 중 확인 필요 ${need}건, OO가 남은 행 ${oo}건, 추정 ${unsure}건. 이대로 만들어도 되며 해당 칸은 노란색으로 표시합니다.` : '';
+  const c = Grid.counts();
+  $('#sum').textContent = c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '';
+  $('#summary').textContent = c.total ? '이대로 만들어도 되며, 비어 있거나 OO가 남은 칸은 엑셀에서 노란색으로 표시합니다.' : '';
 }
 
+Grid.init({changed: () => { summarize(); touchDraft(); }, choose});
+$('#only').onchange = e => Grid.setFilter(e.target.checked);
+
 $('#generate').onclick = async () => {
+  if (working) return;
   $('#result').hidden = true;
-  const body = {rows: rows.map(r => ({date: goodDate(r.date) ? r.date : '', no: r.no, user: r.user, dept: r.dept, work: r.work,
-    gubun: r.gubun || '', ref: r.ref, values: r.ref ? slotValues(r) : [], unsure: r.unsure}))};
-  const out = await slow($('#genMsg'), '엑셀을 만드는 중입니다', () => api('generate', body));
-  if (!out) return;
-  $('#outName').textContent = out.name;
-  $('#outNote').textContent = out.warning || `확인한 ${out.learned}건을 다음 제안에 씁니다.`;
-  say($('#openMsg'), '');
-  $('#result').hidden = false;
-  $('#result').scrollIntoView({block: 'nearest'});
+  await idleSave();
+  genBusy = true; // 만드는 동안은 초안을 저장하지 않는다. 끝난 뒤 새 번호로 이어서 저장한다
+  try {
+    const body = {rev, rows: rows.map(r => ({date: goodDate(r.date) ? r.date : '', no: r.no, infra: r.infra, user: r.user, dept: r.dept,
+      detail: r.detail, gubun: r.gubun || '', ref: r.ref, text: r.text, unsure: r.unsure}))};
+    const c = Grid.counts();
+    const out = await slow($('#genMsg'), '엑셀을 만드는 중입니다', () => api('generate', body));
+    if (!out) return;
+    rev = out.rev;
+    $('#outName').textContent = out.name;
+    $('#outNote').textContent = out.warning || `확인한 ${out.learned}건을 다음 제안에 씁니다.` +
+      (c.markers ? ` OO가 ${c.markers}곳 남아 노란색으로 표시했습니다.` : '') + (c.bad ? ` 확인 필요한 행이 ${c.bad}건 있습니다.` : '');
+    say($('#openMsg'), '');
+    $('#result').hidden = false;
+    $('#result').scrollIntoView({block: 'nearest'});
+  } finally {
+    genBusy = false;
+    if (dirty) touchDraft();
+  }
 };
 for (const b of document.querySelectorAll('[data-open]')) {
   b.onclick = async () => {
@@ -338,6 +414,130 @@ for (const b of document.querySelectorAll('[data-open]')) {
   };
 }
 
+// ---------- 초안 저장 ----------
+
+let rev = 0;           // 서버 초안의 번호. 없으면 0
+let saving = null;     // 저장 중인 요청
+let dirty = false;     // 아직 저장하지 않은 수정이 있음
+let stopped = false;   // 다른 창이 초안을 가져가 더 저장하지 않음
+let saveFailed = false;
+let saveTimer = 0;
+let genBusy = false;
+let revStale = false;  // 창을 떠나며 보낸 저장의 새 번호를 모름
+
+function setSave(text, isError) { say($('#saveMsg'), text, isError); }
+const snapshot = () => ({text: $('#targets').value, rows: rows.map(rowRec).filter(Boolean)});
+
+// 수정이 생겼음을 알린다. 500ms 뒤에 저장한다. 저장이 실패한 동안은 5초마다 다시 하는 쪽에 맡긴다.
+function touchDraft() {
+  if (stopped) return;
+  dirty = true;
+  if (saveFailed || genBusy) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 500);
+}
+
+// 저장은 한 번에 하나만 보낸다. 보내는 동안 또 고쳤으면 끝난 뒤 새 번호로 한 번 더 보낸다.
+function flush() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (stopped || saving || !dirty || genBusy) return saving;
+  dirty = false;
+  saving = (async () => {
+    try {
+      const out = await api('draft', {...snapshot(), rev});
+      rev = out.rev;
+      saveFailed = false;
+      setSave('저장했습니다 ' + new Date().toLocaleTimeString('ko-KR'));
+    } catch (e) {
+      dirty = true;
+      if (e.status === 409) {
+        stopped = true;
+        setSave(e.message, true);
+      } else {
+        saveFailed = true;
+        setSave(`수정한 내용을 저장하지 못했습니다. 5초 뒤 다시 시도합니다. (${e.message})`, true);
+        saveTimer = setTimeout(flush, 5000);
+      }
+    } finally {
+      saving = null;
+      if (dirty && !saveFailed && !stopped && !saveTimer) saveTimer = setTimeout(flush, 0);
+    }
+  })();
+  return saving;
+}
+
+// 저장 중인 요청과 밀린 수정이 끝나기를 기다린다. 실패하면 더 기다리지 않는다.
+async function idleSave() {
+  for (let i = 0; i < 5; i++) {
+    const p = flush();
+    if (!p) return;
+    await p;
+    if (saveFailed || stopped) return;
+  }
+}
+
+// 창이 가려지면 바로 저장한다. 같은 길로 보내므로 자기 자신과 부딪히지 않는다.
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+
+function leaveDraft() {
+  if (!dirty || saving || stopped || genBusy) return;
+  const body = JSON.stringify({...snapshot(), rev});
+  if (new Blob([body]).size > 60000) return; // keepalive 요청의 한도
+  fetch('/api/draft', {method: 'POST', keepalive: true, headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'}, body}).catch(() => {});
+  dirty = false;
+  revStale = true;
+}
+
+// 앞뒤로 가기로 이 화면이 되살아나면 서버의 번호를 다시 읽는다.
+async function resync() {
+  if (!revStale || saving) return;
+  revStale = false;
+  try {
+    const d = await api('draft');
+    rev = d ? d.rev : 0;
+  } catch (e) {
+    setSave(e.message, true);
+  }
+}
+
+// ---------- 새로 시작 ----------
+
+$('#restart').onclick = () => { $('#restart').hidden = true; $('#restartAsk').hidden = false; $('#restartYes').focus(); };
+$('#restartNo').onclick = () => { $('#restart').hidden = false; $('#restartAsk').hidden = true; $('#restart').focus(); };
+$('#restartYes').onclick = async () => {
+  const msg = $('#restartMsg');
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  genBusy = true; // 지우는 동안 저장이 끼어들지 않게 한다
+  try {
+    if (saving) await saving;
+    rev = (await api('draft/clear', {rev})).rev;
+    showCSV(await api('csv/clear', {}));
+  } catch (e) {
+    $('#restartAsk').hidden = true;
+    $('#restart').hidden = false;
+    say(msg, e.message, true);
+    genBusy = false;
+    return;
+  }
+  genBusy = false;
+  dirty = saveFailed = stopped = false;
+  $('#targets').value = '';
+  rows = [];
+  Grid.render(rows);
+  $('#empty').hidden = false;
+  $('#resume').hidden = true;
+  $('#result').hidden = true;
+  say($('#buildMsg'), '');
+  say($('#csvMsg'), '');
+  say(msg, '');
+  setSave('');
+  $('#warnings').replaceChildren();
+  summarize();
+  lockButtons();
+};
+
 // ---------- 시작과 종료 ----------
 
 function fatal(text) {
@@ -346,9 +546,34 @@ function fatal(text) {
 }
 const beat = () => api('heartbeat', {}).then(() => fatal(''), e => fatal(e.message));
 setInterval(beat, 5000);
-addEventListener('pageshow', beat);
-addEventListener('pagehide', () => { api('closing', {}, {keepalive: true}).catch(() => {}); });
+addEventListener('pageshow', e => { beat(); if (e.persisted) resync(); });
+addEventListener('pagehide', () => {
+  leaveDraft();
+  api('closing', {}, {keepalive: true}).catch(() => {});
+});
 // 잠금을 쥔 화면은 브라우저가 재우지 않는다. 오래 뒤에 두어도 입력이 남는다.
 if (navigator.locks) navigator.locks.request('worklog-open', {mode: 'shared'}, () => new Promise(() => {}));
 
-api('state').then(showState, e => fatal(e.message));
+// 초안을 먼저 읽는다(첨부에 없는 인시던트가 되살아난다). 그 다음 상태와 행을 읽는다.
+async function start() {
+  let draft = null;
+  try {
+    draft = await api('draft');
+  } catch (e) {
+    stopped = true; // 읽지 못한 초안을 덮어쓰지 않는다
+    setSave(e.message, true);
+  }
+  try {
+    showState(await api('state'));
+  } catch (e) {
+    fatal(e.message);
+    return;
+  }
+  if (!draft) return;
+  rev = draft.rev;
+  $('#targets').value = draft.text;
+  $('#resume').hidden = false;
+  const recs = Array.isArray(draft.rows) ? draft.rows.filter(x => x && typeof x === 'object' && typeof x.key === 'string') : [];
+  await rebuild(recs.map(recToOld));
+}
+start();
