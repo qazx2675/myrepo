@@ -405,6 +405,12 @@ func TestE2EHlPersist(t *testing.T) {
 	if out = q.run("hl", ""); !strings.Contains(out, "강조 없음") {
 		t.Errorf("다른 창에서 지운 hl 이 남아 있음: %q", out)
 	}
+	// v1.8.2: 프롬프트가 이미 떠 있는 창도 다른 창(다른 서버)에서 지정한 hl 을 바로 다음 명령부터 반영
+	q.run("cd "+d, "")
+	r.run("hl auto_setup", "지금 디렉토리에서")
+	if out = q.run("ls", "auto_setup"); !strings.Contains(out, "★ hl: auto_setup") {
+		t.Errorf("떠 있던 창의 첫 ls 에 다른 창 hl 이 안 보임: %q", out)
+	}
 }
 
 func TestE2EGuard(t *testing.T) {

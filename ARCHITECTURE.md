@@ -17,7 +17,7 @@
 | internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기·번호 바꾸기(-n), 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Esc+번호 이동 |
 | internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
 | internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(/tmp/gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |
-| internal/shell/hlstore.go | hl 지정 목록 저장·불러오기 (var/hl.<사용자> 또는 ~/.gosh/hl, 다른 창 변경 반영) |
+| internal/shell/hlstore.go | hl 지정 목록 저장·불러오기 (var/hl.<사용자> 또는 ~/.gosh/hl, 다른 창·다른 서버 변경을 명령마다 반영, NFS 묵은 시각 피하려 열어서 읽기) |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
 | internal/shell/input.go | 키 입력 파서 (ESC 시퀀스, 붙여넣기) |

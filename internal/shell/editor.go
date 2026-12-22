@@ -533,6 +533,9 @@ func (s *Session) dispatch(line string) {
 			}
 		}
 	}
+	if s.hlLoadSaved() { // 프롬프트가 뜬 뒤 다른 창·다른 서버에서 바꾼 hl 목록을 이 명령부터
+		s.refreshHL()
+	}
 	if h := s.hlLsHeader(send); h != "" {
 		s.out.WriteString(h)
 	}

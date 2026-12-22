@@ -50,7 +50,7 @@ func (s *Session) hlLoadSaved() bool {
 	if f == "" {
 		return false
 	}
-	fi, err := os.Stat(f)
+	fi, err := statFresh(f)
 	if err != nil {
 		return false
 	}
@@ -121,4 +121,19 @@ func (s *Session) hlSaveStore() error {
 		s.hls.mtime, s.hls.size = fi.ModTime(), fi.Size()
 	}
 	return nil
+}
+
+// statFresh 는 파일을 열어서 크기·시각을 읽는다. NFS 는 stat 만 하면 최대 수십 초 묵은 값을 주지만
+// 열 때는 서버에 다시 물어서(close-to-open), 다른 서버에서 고친 hl·lk 목록이 다음 명령에 바로 보인다.
+// 못 열면(권한 등) 예전처럼 stat.
+func statFresh(p string) (os.FileInfo, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, err
+		}
+		return os.Stat(p)
+	}
+	defer f.Close()
+	return f.Stat()
 }

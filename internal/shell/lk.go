@@ -81,7 +81,7 @@ func (s *Session) lkLoad() bool {
 	if f == "" {
 		return false
 	}
-	fi, err := os.Stat(f)
+	fi, err := statFresh(f)
 	if err != nil {
 		if len(s.lk.items) > 0 && os.IsNotExist(err) {
 			s.lk.items = nil
