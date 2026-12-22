@@ -1,0 +1,7 @@
+check_selinux.sh
+./check_chrony.sh
+bash check_ulimit.sh pd
+
+# 한글 주석: 위 ulimit 줄은 인자를 받는다
+check_ldap.sh
+check_kdump.sh
