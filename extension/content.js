@@ -15,7 +15,7 @@
   const IS_TOP = window === window.top;
   const HAS_API = !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   // 사용자가 어떤 판을 쓰는지 알 수 있도록 화면에 표시하는 버전(manifest.json 과 맞춘다)
-  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.1';
+  const VERSION = (HAS_API && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.5.2';
   const FRAME_ID = Math.random().toString(36).slice(2);
   const STORE_KEY = 'isv:' + location.origin;
   const STATE_CLASS = /^(on|active|show|shown|open|opened|in|fade|selected|select|hover|focus|focused|visible|hidden|hide|current|cur|now|ing|is-.+|ng-.+|ui-state-.+|v-.+)$/i;
@@ -1733,6 +1733,46 @@
     el.dispatchEvent(new w.Event('change', { bubbles: true }));
     el.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true }));
   }
+  // 지금 화면의 조회 조건(기간·상태 등)을 숨은 화면에 그대로 옮긴다. 번호 칸(skip)과 목록 안의 칸은 뺀다.
+  function copyConditions(from, to, cfg, skip) {
+    const SKIP = /^(hidden|password|file|button|submit|reset|image)$/i;
+    const collect = (doc) => {
+      const rows = findRows(doc, cfg), m = new Map(), seen = {};
+      for (const e of doc.querySelectorAll('input,select,textarea')) {
+        if (isOurs(e) || SKIP.test(e.type || '') || rows.some((r) => r.contains(e))) continue;
+        let k = e.id ? '#' + e.id : '';
+        if (!k) {
+          if (!e.name) continue;
+          k = e.name + '|' + e.type + '|' + (/^(radio|checkbox)$/.test(e.type) ? e.value : '');
+          seen[k] = (seen[k] || 0) + 1;
+          k += '|' + seen[k];
+        }
+        if (!m.has(k)) m.set(k, e);
+      }
+      return m;
+    };
+    const dst = collect(to), w = to.defaultView;
+    for (const [k, e] of collect(from)) {
+      const x = dst.get(k);
+      if (!x || x === skip || x.tagName !== e.tagName || x.type !== e.type) continue;
+      try {
+        if (/^(radio|checkbox)$/.test(e.type)) {
+          if (x.checked === e.checked) continue;
+          x.checked = e.checked;
+        } else if (e.type === 'select-multiple') {
+          const on = new Set([...e.selectedOptions].map((o) => o.value));
+          if ([...x.options].every((o) => o.selected === on.has(o.value))) continue;
+          for (const o of x.options) o.selected = on.has(o.value);
+        } else {
+          if (x.value === e.value) continue;
+          if (e.tagName === 'SELECT' && ![...x.options].some((o) => o.value === e.value)) x.add(new w.Option(textOf(e.selectedOptions[0]), e.value));
+          const proto = e.tagName === 'SELECT' ? w.HTMLSelectElement : e.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement : w.HTMLInputElement;
+          Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(x, e.value);
+        }
+        x.dispatchEvent(new w.Event('change', { bubbles: true }));
+      } catch (er) { /* 이 칸은 건너뜀 */ }
+    }
+  }
   function pressEnter(el) {
     const w = el.ownerDocument.defaultView;
     const ko = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
@@ -2449,7 +2489,7 @@
 
   const viewer = {
     open: false, errors: [], state: null,
-    async tryStart() {
+    async tryStart(filterText) {
       if (this.open) return;
       const cfg = await findCfg();
       if (!cfg) {
@@ -2464,7 +2504,7 @@
         return;
       }
       broadcast({ cmd: 'view-started' });
-      this.start(cfg);
+      this.start(cfg, filterText ? { filterText } : undefined);
     },
     async trySearch(text) {
       if (this.open) {
@@ -3265,7 +3305,7 @@
     },
     // 새로고침할 쪽의 문서: 처음 화면은 그대로, 다음 쪽은 주소 방식이면 숨은 프레임에 그 주소를 다시 연다
     async refreshDoc(pg) {
-      if (pg.doc === document) return document;
+      if (pg.search || pg.doc === document) return document;
       const nx = this.cfg.next;
       if (!nx || nx.mode !== 'url' || !pg.url) {
         // 클릭 방식: 숨은 프레임에 지금 열려 있는 쪽만 새로고침(다른 쪽은 다시 열 수 없음)
@@ -3295,6 +3335,7 @@
             if (sec._failed && sec._log) sec._log.reason += ' / 다시 시도: ' + sr.error;
             return 'fail';
           }
+          doc = sr.doc;
           const qFinder = () => this.searchRows(sec._q, doc)[0] || null;
           res = await this.captureSearched(doc, qFinder, this.lastKey === sr.key ? '' : this.prevSig, rs, sec._pg, sr.key, sr.row, sec._q, sr.took, false);
         } else {
@@ -3464,7 +3505,7 @@
       this.items = []; // 뷰어에 붙인 건(새로고침 대상)
       this.pages = []; // 불러온 쪽(새로고침 때 다시 찾을 곳)
       this.collecting = false; this.refreshing = false; this.refreshPending = false; this.rstate = null; this.retryPending = false;
-      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null; this.searchTargetPath = null;
+      this.searching = false; this.sstate = null; this.qFail = new Map(); this.sOrig = undefined; this.sDirty = false; this.searchPage = null; this.searchTargetPath = null; this.sframe = null; this.sframeBad = false;
       this.parallel = false; this.parallelRunning = false; this.wframes = []; this.wstates = []; // 동시 수집용
       this.useWin = (await loadStore()).opts.viewWin !== false; // 기본: 새 창
       this.build();
@@ -3490,6 +3531,11 @@
         this.setFilter(opt.searchText);
         await this.searchMissing();
         return;
+      }
+      if (opt && opt.filterText) {
+        this.fBox.classList.add('on');
+        this.fIn.value = opt.filterText;
+        this.setFilter(opt.filterText);
       }
       const nx = cfg.next;
       const page = {
@@ -4032,7 +4078,11 @@
       return res;
     },
     // 조회·복원 공통 대기: 클릭 전에 네트워크 카운터와 목록 DOM 감시기를 걸고, 끝날 때 모두 해제한다.
-    async waitSearch(kick, st, decide) {
+    async waitSearch(kick, st, decide, ctx) {
+      // 숨은 화면은 조회하면 문서가 통째로 바뀔 수 있어, 지금 문서를 계속 따라간다
+      const docNow = () => (ctx && ctx.frame ? this.frameDoc(ctx.frame) : document);
+      let doc = docNow();
+      if (!doc) return { error: '조회 화면을 열지 못함' };
       const cfg = this.cfg;
       const loose = looseRowCfg(cfg);
       const cSel = cfg.row.containerSel;
@@ -4040,14 +4090,14 @@
       const rowTag = cfg.row.rowTag;
       const sig = cfg.row.rowSig || [];
       const getContainer = () => {
-        const r = findRows(document, loose);
+        const r = findRows(doc, loose);
         if (r.length) return r[0].parentElement;
-        let c = q(document, cSel);
+        let c = q(doc, cSel);
         if (c && isOurs(c)) c = null;
-        if (!c && cSelLoose) c = qa(document, cSelLoose).find((e) => !isOurs(e)) || null;
+        if (!c && cSelLoose) c = qa(doc, cSelLoose).find((e) => !isOurs(e)) || null;
         return c;
       };
-      const getRows = () => findRows(document, loose);
+      const getRows = () => findRows(doc, loose);
       let listEl = getContainer();
       const before = getRows().map(textOf).join('\n');
       const runId = (this.netRun = (this.netRun || 0) + 1);
@@ -4093,7 +4143,7 @@
         return false;
       };
       const mo = new MutationObserver((muts) => {
-        const modal = findModal(document, cfg);
+        const modal = findModal(doc, cfg);
         let hit = false;
         for (const m of muts) {
           const el = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
@@ -4111,9 +4161,24 @@
           stableSince = Date.now();
         }
       });
-      document.addEventListener('isv-net', onNet);
-      document.dispatchEvent(new CustomEvent('isv-net-start', { detail: runId }));
-      mo.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
+      let leaving = false, movedAt = 0, win = null;
+      const onLeave = () => { leaving = true; };
+      const attach = () => {
+        doc.addEventListener('isv-net', onNet);
+        doc.dispatchEvent(new CustomEvent('isv-net-start', { detail: runId }));
+        mo.observe(doc.body || doc.documentElement, { childList: true, subtree: true, characterData: true });
+        win = doc.defaultView;
+        if (win) win.addEventListener('beforeunload', onLeave);
+      };
+      const detach = () => {
+        try {
+          doc.dispatchEvent(new CustomEvent('isv-net-stop'));
+          doc.removeEventListener('isv-net', onNet);
+          if (win) win.removeEventListener('beforeunload', onLeave);
+        } catch (e) { /* 이미 닫힌 문서 */ }
+        try { mo.disconnect(); } catch (e) { /* 무시 */ }
+      };
+      attach();
       try {
         kick();
         let sec = -1;
@@ -4127,6 +4192,20 @@
             sec = s2;
             if (st && st.note) st.note('조회 응답 대기 ' + s2 + '초');
           }
+          const nd = docNow();
+          if (!nd) {
+            if (elapsed >= 90000) return { error: '조회 결과 화면을 읽지 못함' };
+            continue;
+          }
+          if (nd !== doc) {
+            // 조회로 페이지가 새로 열림: 새 문서에 다시 붙는다
+            detach();
+            doc = nd; listEl = null; leaving = false; movedAt = now;
+            net.started = 0; net.pending = 0; idleSince = now;
+            listTouched = true; stableSince = now;
+            attach();
+          }
+          if (movedAt && doc.readyState !== 'complete' && now - movedAt < 10000) stableSince = now;
           const rows = getRows();
           const cur = rows.map(textOf).join('\n');
           if (cur !== last) {
@@ -4136,53 +4215,99 @@
           }
           const stableMs = now - stableSince;
           const idleMs = net.pending === 0 && idleSince ? now - idleSince : 0;
-          const limit = net.pending > 0 ? 90000 : 30000;
+          const moving = leaving && !(listTouched && stableMs >= 3000); // 새 페이지 응답을 기다리는 중
+          const limit = net.pending > 0 || moving ? 90000 : 30000;
           const atLimit = elapsed >= limit;
           const isWaitRow = rows.length === 1 && rows[0].children.length <= 1 && cur.length < 40 && LOADING_TEXT.test(cur);
           const hasRows = rows.length > 0 && !isWaitRow;
-          const out = decide({ elapsed, net, idleMs, listTouched, stableMs, hasRows, last, atLimit });
+          if (moving && !atLimit) continue;
+          const out = decide({ doc, moved: !!movedAt, elapsed, net, idleMs, listTouched, stableMs, hasRows, last, atLimit });
           if (out !== undefined) return out;
           if (atLimit) return { error: listTouched || !last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
         }
       } finally {
-        document.dispatchEvent(new CustomEvent('isv-net-stop'));
-        document.removeEventListener('isv-net', onNet);
-        try { mo.disconnect(); } catch (e) { /* 무시 */ }
+        detach();
       }
     },
+    // 조회할 화면을 정한다: 숨은 화면(기본) → 막혀 있으면 지금 화면.
+    // 조회하면 페이지가 새로 열리는 사이트에서는 지금 화면에서 조회하면 이 코드도 함께 사라지기 때문이다.
+    async searchCtx(st) {
+      if (this.sframeBad) return { frame: null, doc: document };
+      const ready = () => { const d = this.sframe && this.frameDoc(this.sframe); return d && resolveSearch(d, this.cfg) ? d : null; };
+      let d = ready();
+      if (d) return { frame: this.sframe, doc: d };
+      if (this.sframe) this.sframe.remove();
+      const f = this.sframe = this.newFrame();
+      if (st && st.note) st.note('조회 화면 준비 중');
+      const ok = await this.frameLoad(f, () => { f.src = location.href; });
+      const t0 = Date.now();
+      while (ok && this.open && !(st && st.stopped) && !(d = ready()) && Date.now() - t0 < 8000) await sleep(200);
+      if (d) {
+        await sleep(500); // 화면 스크립트가 버튼을 준비할 시간
+        d = ready();
+      }
+      if (d) return { frame: f, doc: d };
+      if (this.open && !(st && st.stopped)) this.sframeBad = true;
+      f.remove(); this.sframe = null;
+      return { frame: null, doc: document };
+    },
     async searchRow(no, st) {
-      const left = findModal(document, this.cfg);
-      if (left) await closeModal(document, this.cfg, left, st);
+      const ctx = await this.searchCtx(st);
       if (!this.open || st.stopped) return { error: '중지됨' };
-      const rsv = resolveSearch(document, this.cfg);
+      const left = findModal(ctx.doc, this.cfg);
+      if (left) await closeModal(ctx.doc, this.cfg, left, st);
+      if (!this.open || st.stopped) return { error: '중지됨' };
+      const rsv = resolveSearch(ctx.doc, this.cfg);
       if (!rsv) return { error: '입력 칸 또는 [조회] 버튼을 찾지 못함' };
       const { input, btn } = rsv;
-      if (this.sOrig === undefined) this.sOrig = input.value;
-      this.sDirty = true;
-      return this.waitSearch(() => {
-        setInputVal(input, no);
-        if (btn) fire(btn);
-        else pressEnter(input);
-      }, st, (w) => {
-        const matches = this.searchRows(no);
-        const pick = () => ({ row: matches[0], key: textOf(matches[0]), took: w.elapsed });
-        if (w.atLimit) {
-          if (matches.length) return pick();
-          return { error: w.listTouched || !w.last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
-        }
-        if (matches.length) {
-          if (w.listTouched && w.stableMs >= 500 && ((w.net.pending === 0 && w.idleMs >= 300) || w.stableMs >= 2000)) return pick();
-          if (!w.listTouched && w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1000) return pick();
-          return undefined;
-        }
-        if (w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1500 && w.stableMs >= 1500 && !spinVisible(document.body)) {
-          return { error: '조회 결과에 없음' };
-        }
-        if (w.net.started === 0 && w.listTouched && w.hasRows && w.stableMs >= 3000 && !spinVisible(document.body)) {
-          return { error: '조회 결과에 없음' };
-        }
+      let onHide = null;
+      if (ctx.frame) copyConditions(document, ctx.doc, this.cfg, input);
+      else {
+        if (this.sOrig === undefined) this.sOrig = input.value;
+        this.sDirty = true;
+        // 지금 화면이 새로 열리면 뷰어가 멈추므로, 열린 화면에서 이어보기를 자동으로 시작하게 표시해 둔다
+        onHide = () => {
+          try {
+            sessionStorage.setItem('isv-autostart', '1');
+            sessionStorage.setItem('isv-autofilter', this.fIn.value);
+            if (this.vw && this.vw !== window) this.vw.close();
+          } catch (e) { /* 무시 */ }
+        };
+        window.addEventListener('pagehide', onHide);
+      }
+      try {
+        return await this.waitSearch(() => {
+          setInputVal(input, no);
+          if (btn) fire(btn);
+          else pressEnter(input);
+        }, st, (w) => this.judgeSearch(no, w), ctx);
+      } finally {
+        if (onHide) window.removeEventListener('pagehide', onHide);
+      }
+    },
+    // 조회 결과 판정: 찾음 {row,key,took,doc} / 못 찾음 {error} / 더 기다림 undefined
+    judgeSearch(no, w) {
+      const matches = this.searchRows(no, w.doc);
+      const pick = () => ({ row: matches[0], key: textOf(matches[0]), took: w.elapsed, doc: w.doc });
+      if (w.atLimit) {
+        if (matches.length) return pick();
+        return { error: w.listTouched || !w.last.trim() ? '조회 결과에 없음' : '조회 결과가 바뀌지 않음(시간 초과)' };
+      }
+      if (matches.length) {
+        if (w.listTouched && w.stableMs >= 500 && ((w.net.pending === 0 && w.idleMs >= 300) || w.stableMs >= 2000)) return pick();
+        if (!w.listTouched && w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1000) return pick();
         return undefined;
-      });
+      }
+      const spin = () => spinVisible(w.doc.body);
+      if (w.net.started > 0 && w.net.pending === 0 && w.idleMs >= 1500 && w.stableMs >= 1500 && !spin()) {
+        return { error: '조회 결과에 없음' };
+      }
+      if (w.net.started === 0 && w.listTouched && w.hasRows && w.stableMs >= 3000 && !spin()) {
+        return { error: '조회 결과에 없음' };
+      }
+      // 페이지가 새로 열렸는데 목록이 비어 있음
+      if (w.moved && w.net.pending === 0 && w.stableMs >= 6000 && !spin()) return { error: '조회 결과에 없음' };
+      return undefined;
     },
     async restoreSearch() {
       if (!this.sDirty || !this.open) return;
@@ -4280,10 +4405,10 @@
           const firstNo = incNo(key);
           const rowNo = firstNo && firstNo.toLowerCase() === no.toLowerCase() ? firstNo : no;
           const title = key.slice(0, 120);
-          const finder = () => this.searchRows(no)[0] || null;
+          const finder = () => this.searchRows(no, sr.doc)[0] || null;
           const prevSig = this.lastKey === key ? '' : this.prevSig;
           rs.note = (t) => this.setProg(lab + ' — ' + t);
-          const res = await this.captureSearched(document, finder, prevSig, rs, pg, key, sr.row, no, sr.took, true);
+          const res = await this.captureSearched(sr.doc, finder, prevSig, rs, pg, key, sr.row, no, sr.took, true);
           rs.note = null;
           if (!this.open) return;
           if (res.error === '중지됨') break;
@@ -4292,7 +4417,7 @@
           if (res.node) {
             found++;
             if (!res.src) this.prevSig = res.sig;
-            const sec = this.addItem(title, res.node, null, pg.label, document);
+            const sec = this.addItem(title, res.node, null, pg.label, sr.doc);
             Object.assign(sec, { _key: key, _no: rowNo, _q: no, _pg: pg, _sig: res.sig, _id: res.id, _src: res.src, _log: lg });
             this.lastKey = key;
             lg.status = '불러옴';
@@ -4308,6 +4433,12 @@
         }
         if (this.state) for (const k of this.learnedKeys()) if (rs[k] !== undefined) this.state[k] = rs[k];
         if (this.open) await this.restoreSearch();
+      } catch (e) {
+        // 조용히 멈추지 않게 이유를 화면에 남긴다
+        const m = '조회 중 오류: ' + (e && e.message);
+        this.errors.push(m);
+        if (this.open) { this.setProg(m); this.fSt.textContent = m; }
+        return;
       } finally {
         this.searching = false;
         if (this.open) this.resumeLoadNext();
@@ -4410,7 +4541,7 @@
       timerWin = window;
       for (const f of this.wframes || []) { try { f.remove(); } catch (e) { /* 무시 */ } }
       this.wframes = [];
-      this.d = null; this.frame = null;
+      this.d = null; this.frame = null; this.sframe = null;
       if (IS_TOP) panel.show();
     },
   };
@@ -4671,7 +4802,9 @@
 
   // 다음 페이지 이동 후 자동 이어보기(프레임 차단 사이트 대비)
   if (sessionStorage.getItem('isv-autostart') === '1') {
+    const flt = sessionStorage.getItem('isv-autofilter') || '';
     sessionStorage.removeItem('isv-autostart');
-    setTimeout(() => viewer.tryStart(), 1000);
+    sessionStorage.removeItem('isv-autofilter');
+    setTimeout(() => viewer.tryStart(flt), 1000);
   }
 })();
