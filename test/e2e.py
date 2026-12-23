@@ -101,6 +101,20 @@ def flow(t, prompt):
     assert line.count("awk") == 1, "printed twice: " + line
     t.send("\r", 1.5)
     t.has_run(["0%", "0%", "14%", "25%", prompt.rstrip()])
+    # v0.3.1: R puts the whole command as one single-quoted word, for gossh·pdsh (cursor in front)
+    t.send("clear\r", 0.5)
+    t.send("cmdpick 'cat df.txt'\r", 2.0)
+    a, b = t.find("14%"), t.find("25%")
+    t.drag(a[0], a[1] - 2, a[0] + 2, b[1])
+    t.find("R:gossh")
+    t.send("r", 1.5)
+    line, x = t.line()
+    want = " 'cat df.txt | awk '\\''NR>1{print $2}'\\'''"
+    assert line.endswith(prompt + want), line
+    assert x == len(prompt), "cursor %d, want %d (front)" % (x, len(prompt))
+    t.send("tcsh -fc", 0.5)  # the remote shell reads the word again, as with gossh·pdsh
+    t.send("\r", 1.5)
+    t.has_run(["0%", "0%", "14%", "25%", prompt.rstrip()])
     t.send("cmdpick\r", 1.5)
     t.send("\x1b[200~12-20 10:01 node01 disk /data 91% warn\n12-20 10:02 node02 disk /data 45% ok\n"
            "12-20 10:03 node07 disk /home 97% warn\n\x1b[201~", 1.0)

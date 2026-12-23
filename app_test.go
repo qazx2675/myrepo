@@ -234,3 +234,26 @@ func TestSimilarTitle(t *testing.T) {
 		t.Error(s)
 	}
 }
+
+// R 은 gossh·pdsh 로 보낼 수 있게 명령 전체를 작은따옴표 한 단어로 넣는다 (v0.3.1)
+func TestRemoteText(t *testing.T) {
+	a := &app{}
+	a.out.cap = &Capture{Command: "df -h"}
+	got, err := a.remoteText(Candidate{Filter: "awk 'NR==6{print $2,$3,$4}'"})
+	want := ` 'df -h | awk '\''NR==6{print $2,$3,$4}'\'''`
+	if err != nil || got != want {
+		t.Fatalf("got %q %v, want %q", got, err, want)
+	}
+	a.out.cap = &Capture{Command: "dmesg"}
+	if _, err := a.remoteText(Candidate{Filter: "grep -v 'a!b'"}); err == nil {
+		t.Errorf("! 가 든 명령은 원격용 불가여야 함 (원격 csh 기록 치환)")
+	}
+	a.out.cap = &Capture{Pasted: true}
+	if _, err := a.remoteText(Candidate{Filter: "awk '{print $1}'"}); err == nil {
+		t.Error("붙여넣은 글은 원격용 불가여야 함")
+	}
+	a.out.cap = &Capture{Command: "cat <<E\nx\nE"}
+	if _, err := a.remoteText(Candidate{Filter: "awk '{print $1}'"}); err == nil {
+		t.Error("여러 줄은 불가여야 함")
+	}
+}

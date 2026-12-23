@@ -193,8 +193,11 @@ func (a *app) keyHints() []keyHint {
 		return []keyHint{kk("Enter:실행", evEnter), kk("Tab:결과로", evTab), kk("Esc:입력칸 나가기", evEsc),
 			fk("F2:한/영", 2), kk("Ctrl+C:끝", evCtrlC)}
 	case fCands:
-		return []keyHint{kk("Enter:입력줄에 넣기", evEnter), kk("↑↓:후보", evUp), rk("A:영역추가", 'a'),
-			kk("Esc:선택 취소", evEsc), quit}
+		h := []keyHint{kk("Enter:입력줄에 넣기", evEnter)}
+		if o := a.out.cap; o != nil && !o.Pasted {
+			h = append(h, rk("R:gossh·pdsh용", 'r'))
+		}
+		return append(h, kk("↑↓:후보", evUp), rk("A:영역추가", 'a'), kk("Esc:선택 취소", evEsc), quit)
 	}
 	return []keyHint{rk("드래그·Space:선택", ' '), rk("A:영역추가", 'a'), kk("Tab:이동", evTab),
 		kk("Esc:선택 취소", evEsc), quit}

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -293,6 +294,14 @@ func (a *app) candKey(ev Event) {
 	if a.commonKey(ev) {
 		return
 	}
+	if letter(ev) == 'r' {
+		if t, err := a.remoteText(*c); err != nil {
+			a.fail(err.Error())
+		} else {
+			a.pickAndQuit(t, true)
+		}
+		return
+	}
 	switch ev.Kind {
 	case evUp:
 		o.candSel, o.prevTop = clamp(o.candSel-1, 0, o.candSel), 0
@@ -318,6 +327,27 @@ func (a *app) pickedText(c Candidate) (string, bool) {
 		return " | " + f, true
 	}
 	return withFilter(*o.cap, c.Filter), false
+}
+
+// remoteText is what R puts on the shell command line: the whole command as one quoted word for
+// gossh·pdsh·ssh (gossh -w hosts '명령'). Inside "..." csh replaces $2 with nothing before gossh sees it,
+// and pdsh·ssh hand the words to the remote shell, which reads them again; one single-quoted word
+// survives both. tcsh and bash read the quoting in the same way. The cursor goes to the front, after a
+// space, so that the operator types "gossh -w hosts" in front.
+func (a *app) remoteText(c Candidate) (string, error) {
+	o := &a.out
+	if o.cap.Pasted {
+		return "", errors.New("붙여넣은 글에는 실행할 명령이 없어 원격용을 만들 수 없습니다. 명령 칸에 명령을 넣고 실행한 결과에서 고르십시오")
+	}
+	cmd := withFilter(*o.cap, c.Filter)
+	if strings.Contains(cmd, "\n") {
+		return "", errors.New("여러 줄 명령은 원격용 한 단어로 만들 수 없습니다")
+	}
+	if strings.Contains(cmd, "!") {
+		// 원격 셸이 csh 면 작은따옴표 안의 ! 도 기록 치환으로 바꾼다 (bash 와 함께 맞는 표기가 없음)
+		return "", errors.New("! 가 든 명령은 원격 csh 가 바꿔 버려 원격용으로 넣지 않습니다. Enter 로 넣은 뒤 직접 고치십시오")
+	}
+	return " " + shQuote(cmd), nil
 }
 
 // ---- drawing ----
