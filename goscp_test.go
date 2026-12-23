@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os/exec"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -878,6 +880,53 @@ func TestPrepareSourcesDirSymlinkAndDotDot(t *testing.T) {
 	for _, p := range []string{"..", "../..", "./../"} {
 		if _, err := prepareSources([]string{p}, true, true); err == nil || !strings.Contains(err.Error(), "유효하지 않은 원본") {
 			t.Errorf("%s 가 거부되지 않음: %v", p, err)
+		}
+	}
+}
+
+// -r·여러 파일(tar 경로)로 보낸 파일은 원본의 수정 시각을 그대로 가져야 한다(예전엔 1970-01-01).
+func TestMultiTarKeepsModTime(t *testing.T) {
+	tarBin, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skip("tar 없음")
+	}
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "pkg")
+	writeTempFile(t, src, "a.sh", []byte("#!/bin/sh\necho A\n"))
+	writeTempFile(t, src, "sub/b.conf", []byte("key=value\n"))
+	want := map[string]time.Time{
+		"a.sh":       time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC),
+		"sub/b.conf": time.Date(2021, 11, 12, 13, 14, 15, 0, time.UTC),
+	}
+	for rel, mt := range want {
+		if err := os.Chtimes(filepath.Join(src, rel), mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := prepareSources([]string{src}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := writeManifestTar(&buf, m, nil); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(tmp, "out")
+	if err := os.MkdirAll(out, 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tarBin, "-xf", "-", "-C", out)
+	cmd.Stdin = &buf
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tar -xf 실패: %v %s", err, b)
+	}
+	for rel, mt := range want {
+		fi, err := os.Stat(filepath.Join(out, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.ModTime().Equal(mt) {
+			t.Errorf("%s 수정 시각 = %v, want %v", rel, fi.ModTime().UTC(), mt)
 		}
 	}
 }

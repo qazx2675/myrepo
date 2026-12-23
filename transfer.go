@@ -35,6 +35,7 @@ type sourceEntry struct {
 	isDir     bool
 	size      int64
 	mode      fs.FileMode
+	modTime   time.Time // 원본 수정 시각 (tar 로 보낼 때 그대로 넘김)
 	sha256Hex string
 	data      []byte // totalBytes <= memCacheLimitBytes 일 때만 메모리 캐시
 }
@@ -118,6 +119,7 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 							relPath:   rel,
 							isDir:     true,
 							mode:      mode,
+							modTime:   fi.ModTime(),
 						})
 					}
 					return nil
@@ -141,6 +143,7 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 					isDir:     false,
 					size:      fi.Size(),
 					mode:      mode,
+					modTime:   fi.ModTime(),
 					sha256Hex: sum,
 				})
 				m.totalBytes += fi.Size()
@@ -177,6 +180,7 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 			isDir:     false,
 			size:      info.Size(),
 			mode:      mode,
+			modTime:   info.ModTime(),
 			sha256Hex: sum,
 		})
 		m.totalBytes += info.Size()
@@ -896,44 +900,7 @@ echo "GOSCP_OK:$DEST_ROOT|$FILE_CNT|$BAK_CNT"
 
 	pr, pw := io.Pipe()
 	go func() {
-		tw := tar.NewWriter(pw)
-		for _, e := range m.entries {
-			if e.isDir {
-				hdr := &tar.Header{
-					Name:     e.relPath + "/",
-					Mode:     int64(e.mode & 0777),
-					Typeflag: tar.TypeDir,
-				}
-				if err := tw.WriteHeader(hdr); err != nil {
-					pw.CloseWithError(err)
-					return
-				}
-				continue
-			}
-			hdr := &tar.Header{
-				Name:     e.relPath,
-				Mode:     int64(e.mode & 0777),
-				Size:     e.size,
-				Typeflag: tar.TypeReg,
-			}
-			if err := tw.WriteHeader(hdr); err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-			r, err := e.openReader()
-			if err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-			cr := wrapCountingReader(r, onBytes)
-			_, copyErr := io.Copy(tw, cr)
-			cr.Close()
-			if copyErr != nil {
-				pw.CloseWithError(copyErr)
-				return
-			}
-		}
-		if err := tw.Close(); err != nil {
+		if err := writeManifestTar(pw, m, onBytes); err != nil {
 			pw.CloseWithError(err)
 			return
 		}
@@ -975,6 +942,46 @@ echo "GOSCP_OK:$DEST_ROOT|$FILE_CNT|$BAK_CNT"
 }
 
 // transferMultiFallback는 원격에 tar가 없을 때 단일 파일 세션을 순차로 열어 전송·검증한다.
+// writeManifestTar는 전송 원본 목록을 tar 스트림으로 쓴다(원격에서 tar -xf 로 풂).
+func writeManifestTar(w io.Writer, m *sourceManifest, onBytes func(int64)) error {
+	tw := tar.NewWriter(w)
+	for _, e := range m.entries {
+		if e.isDir {
+			hdr := &tar.Header{
+				Name:     e.relPath + "/",
+				Mode:     int64(e.mode & 0777),
+				ModTime:  e.modTime.Truncate(time.Second),
+				Typeflag: tar.TypeDir,
+			}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			continue
+		}
+		hdr := &tar.Header{
+			Name:     e.relPath,
+			Mode:     int64(e.mode & 0777),
+			Size:     e.size,
+			ModTime:  e.modTime.Truncate(time.Second),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		r, err := e.openReader()
+		if err != nil {
+			return err
+		}
+		cr := wrapCountingReader(r, onBytes)
+		_, copyErr := io.Copy(tw, cr)
+		cr.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+	}
+	return tw.Close()
+}
+
 func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool, onBytes func(int64)) (string, error) {
 	// 먼저 필요한 하위 디렉토리 생성
 	var dirs []string
