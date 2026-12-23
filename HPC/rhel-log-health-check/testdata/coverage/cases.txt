@@ -1,0 +1,265 @@
+# 판정 | 반복 | 기대 태그 | 출처 | 로그 본문(시각·호스트명은 시험이 붙임)
+# 판정: C=크리티컬, W=경고, N=아무 데도 나오면 안 됨
+# --- 커널·OS
+C|1|OS:커널BUG|kernel/fork.c (printk 시각 포함)|kernel: [ 8123.551020] BUG: Bad rss-counter state mm:00000000a1b2c3d4 type:MM_ANONPAGES val:1
+C|1|OS:커널BUG|mm/slub.c|kernel: BUG kmalloc-256 (Tainted: G    B  OE    --------- -  -): Poison overwritten
+C|1|OS:커널Oops|arch/x86/kernel/dumpstack.c __die|kernel: divide error: 0000 [#1] SMP NOPTI
+C|1|OS:커널Oops|arch/x86/kernel/dumpstack.c __die|kernel: stack segment: 0000 [#1] PREEMPT SMP PTI
+C|1|OS:커널Oops|kernel/exit.c|kernel: Fixing recursive fault but reboot is needed!
+C|1|OS:RCU-Stall|kernel/rcu/tree_exp.h|kernel: rcu: INFO: rcu_preempt detected expedited stalls on CPUs/tasks: { 12-...D } 21342 jiffies s: 581 root: 0x1/.
+C|1|OS:RCU-Stall|kernel/rcu/tasks.h|kernel: rcu_tasks: INFO: rcu_tasks detected stalls on tasks:
+C|1|OS:NMI/더블폴트|arch/x86/kernel/dumpstack.c|kernel: PANIC: double fault, error_code: 0x0
+C|1|OS:커널메모리손상|lib/list_debug.c|kernel: list_del corruption. prev->next should be ffff8a1c2e3f4a00, but was dead000000000100
+C|1|OS:커널메모리손상|mm/swapfile.c|kernel: get_swap_device: Bad swap file entry 3ffffffffffff
+C|1|OS:스왑-I/O|mm/page_io.c|kernel: Read-error on swap-device (253:1:1845120)
+C|1|OS:파일핸들고갈|fs/file_table.c|kernel: VFS: file-max limit 6553500 reached
+# --- CPU·메모리·PCIe·전원
+C|1|HW:CPU-MCE|mce/core.c (제외 규칙이 삼키던 줄)|kernel: mce: Uncorrected memory error in page 0x28f4a21 ignored
+C|1|HW:메모리-ECC(UE)|mm/memory-failure.c v3.10|kernel: MCE 0x28f4a21: Killing oracle:18422 due to hardware memory corruption
+C|1|HW:메모리-ECC(UE)|mm/memory-failure.c|kernel: Memory failure: 0x28f4a21: recovery action for reserved kernel page: Ignored
+C|1|HW:메모리-ECC(UE)|mm/memory-failure.c|kernel: Memory failure: 0x28f4a21: forcibly killing java:21044 because of failure to unmap corrupted page
+C|1|HW:메모리-ECC(UE)|firmware/efi/cper.c|kernel: {3}[Hardware Error]:   error_type: 14, scrub uncorrected error
+C|1|HW:메모리-ECC(UE)|rasdaemon ras-mc-handler|rasdaemon[1822]: <...>-3112 [041]  0.001122: mc_event: 2026-12-20 03:11:20 +0900 1 Uncorrected error: memory read error on CPU_SrcID#0_MC#1_Chan#0_DIMM#0
+C|1|HW:CPU-MCE|mce/core.c|kernel: mce: Memory error not recovered
+C|1|HW:CPU-MCE|mce/core.c|kernel: mce: CPUs not responding to MCE broadcast (may include false positives): 12,60
+C|1|HW:CPU-MCE|mcelog p4.c|mcelog: Processor context corrupt
+C|1|HW:임계과열|thermal/intel/therm_throt.c (RHEL 9·10 문구)|kernel: CPU12: Core temperature is above threshold, cpu clock is throttled (total events = 1)
+C|1|HW:임계과열|kernel/reboot.c|kernel: reboot: HARDWARE PROTECTION shutdown (Temperature too high)
+C|1|HW:NMI-하드웨어|arch/x86/kernel/nmi.c|kernel: NMI: PCI system error (SERR) for reason b1 on CPU 0.
+C|1|HW:NMI-하드웨어|arch/x86/kernel/nmi.c|kernel: NMI: IOCK error (debug interrupt?) for reason 61 on CPU 0.
+C|1|HW:PCIe-AER|pci/pcie/err.c|kernel: pcieport 0000:80:01.0: AER: device recovery failed
+C|1|HW:PCIe-DPC|pci/pcie/dpc.c|kernel: pcieport 0000:80:01.0: DPC: containment event, status:0x1f01 source:0x0000
+C|1|HW:PCIe-DPC|pci/pcie/dpc.c (제외 규칙이 삼키던 줄)|kernel: pcieport 0000:80:01.0: DPC: unmasked uncorrectable error detected
+C|1|HW:PCIe-장치응답없음|pci/pci.c|kernel: nvme 0000:82:00.0: not ready 65535ms after FLR; giving up
+C|1|HW:PCIe-장치응답없음|pci/hotplug/pciehp_ctrl.c|kernel: pcieport 0000:80:01.0: pciehp: Slot(12): Power fault
+C|1|HW:IOMMU오류|iommu/intel/dmar.c|kernel: DMAR: VT-d detected Invalidation Time-out Error: SID 0
+C|1|HW:IOMMU오류|iommu/amd/iommu.c|kernel: AMD-Vi: Completion-Wait loop timed out
+C|1|HW:IOMMU오류|iommu/amd/iommu.c|kernel: AMD-Vi: Event logged [IOTLB_INV_TIMEOUT device=0000:41:00.0 address=0x100005fa0]
+C|1|HW:전원/팬-IPMI|ipmievd|ipmievd[2211]: Power Supply sensor PS Redundancy Redundancy Lost asserted
+# --- 디스크·RAID
+C|3|HW:디스크-I/O|block/blk-core.c v4.18 (RHEL 8 초기)|kernel: print_req_error: I/O error, dev sdc, sector 88219648
+C|3|HW:디스크-I/O|block/blk-mq.c v6.12 (RHEL 9·10)|kernel: critical target error, dev sdc, sector 88219648 op 0x1:(WRITE) flags 0x800 phys_seg 1 prio class 2
+C|3|HW:디스크-I/O|block/blk-mq.c v6.12|kernel: timeout error, dev nvme0n1, sector 88219648 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+C|1|HW:디스크-이탈|scsi_error.c|kernel: sd 2:0:0:0: Device offlined - not ready after error recovery
+C|1|HW:디스크-이탈|sd.c|kernel: sd 2:0:0:0: [sdb] Medium access timeout failure. Offlining disk!
+C|1|HW:디스크-이탈|libata-core.c v3.10~5.14|kernel: ata3.00: disabled
+C|1|HW:디스크-이탈|libata-core.c v6.12|kernel: ata3.00: disable device
+C|1|HW:디스크-이탈|libata-eh.c|kernel: ata3: reset failed, giving up
+C|1|HW:디스크-NVMe|nvme/host/pci.c v6.12|kernel: nvme nvme2: Disabling device after reset failure: -19
+C|1|HW:디스크-NVMe|nvme/host/pci.c v6.12|kernel: nvme nvme2: IO queues lost
+C|1|HW:디스크-NVMe|nvme/host/pci.c|kernel: nvme nvme2: failure state error detected, request disconnect
+C|1|HW:디스크-SMART|smartd.cpp (SAS/SCSI)|smartd[1630]: Device: /dev/sdd, SMART Failure: HARDWARE IMPENDING FAILURE GENERAL HARD DRIVE FAILURE
+C|1|HW:디스크-SMART|smartd.cpp (NVMe)|smartd[1630]: Device: /dev/nvme0, Critical Warning (0x04): Reliability
+C|1|HW:디스크-SMART|smartd.cpp|smartd[1630]: Device: /dev/sdd [SAT], Temperature 71 Celsius reached critical limit of 65 Celsius (Min/Max 25/71!)
+C|1|HW:RAID컨트롤러|mpt3sas_base.c|kernel: mpt3sas_cm0: SAS host is non-operational !!!!
+C|1|HW:RAID컨트롤러|mpt3sas_base.c|kernel: mpt3sas_cm0: diag reset: FAILED
+C|1|HW:RAID컨트롤러|hpsa.c|kernel: hpsa 0000:03:00.0: Controller lockup detected: 0x00130000 after 30
+C|1|HW:RAID컨트롤러|megaraid_sas_base.c megasas_decode_evt|kernel: megaraid_sas 0000:18:00.0: 6155 (651120021s/0x0001/CRIT) - VD 01/1 is now DEGRADED
+C|1|HW:RAID컨트롤러|megaraid_sas_base.c|kernel: megaraid_sas 0000:18:00.0: megasas_reset_fusion:4912 OCR failed and HBA is killed.
+C|1|HW:SW-RAID|md.c|kernel: md: kicking non-fresh sdb1 from array!
+C|1|HW:SW-RAID|raid1.c (부팅 때 이미 빠진 채 조립)|kernel: md/raid1:md0: active with 1 out of 2 mirrors
+C|1|HW:SW-RAID|raid5.c|kernel: md/raid:md1: raid level 5 active with 3 out of 4 devices, algorithm 2
+C|1|HW:SW-RAID|raid5.c|kernel: md/raid:md1: not enough operational devices (2/4 failed)
+C|1|HW:SW-RAID|raid5.c|kernel: md/raid:md1: read error not correctable (sector 1203392 on sdc1).
+C|1|HW:SW-RAID|raid1.c|kernel: md/raid1:md0: sda: unrecoverable I/O read error for block 88192
+C|1|HW:SW-RAID|mdadm mdmonitor.c|mdadm[1422]: DegradedArray event detected on md device /dev/md0
+C|1|HW:SW-RAID|mdadm mdmonitor.c|mdadm[1422]: Fail event detected on md device /dev/md0, component device /dev/sdb1
+C|1|HW:SW-RAID|dm-raid.c|kernel: device-mapper: raid: Failed to read superblock of device at position 1
+# --- 파일시스템·스토리지 연결
+C|1|OS:LVM공간고갈|dm-thin.c|kernel: device-mapper: thin: 253:4: switching pool to out-of-data-space (queue IO) mode
+C|1|OS:LVM공간고갈|dm-thin.c|kernel: device-mapper: thin: 253:4: metadata operation 'dm_pool_alloc_data_block' failed: error = -28
+C|1|OS:LVM공간고갈|dm-thin.c|kernel: device-mapper: thin: 253:4: aborting current metadata transaction
+C|1|OS:LVM공간고갈|dmeventd_thin.c|dmeventd[1201]: WARNING: Thin pool vg0-pool00-tpool data is now 100.00% full.
+C|1|OS:LVM공간고갈|dm-snap.c|kernel: device-mapper: snapshots: Invalidating snapshot: Unable to allocate exception.
+C|1|OS:파일시스템-XFS|xfs_mount.c|kernel: XFS (dm-3): log mount/recovery failed: error -117
+C|1|OS:파일시스템-XFS|xfs_log.c|kernel: XFS (dm-3): log mount failed
+C|1|OS:파일시스템-XFS|xfs_aops.c|kernel: XFS (dm-3): writeback error on sector 1180591620
+C|1|OS:파일시스템-XFS|fs/xfs/kmem.c|kernel: XFS: java(21044) possible memory allocation deadlock size 65552 in kmem_realloc (mode:0x2400240)
+C|1|OS:파일시스템-EXT4|jbd2/journal.c|kernel: Aborting journal on device dm-0-8.
+C|1|OS:파일시스템-EXT4|jbd2/commit.c|kernel: JBD2: Detected IO errors while flushing file data on dm-1-8
+C|1|OS:파일시스템-EXT4|jbd2/journal.c|kernel: JBD2: I/O error when updating journal superblock for dm-0-8.
+C|1|OS:파일시스템-EXT4|ext4/super.c|kernel: EXT4-fs (sdb1): error loading journal
+C|1|OS:파일시스템-EXT4|ext4/inode.c|kernel: EXT4-fs (dm-1): This should not happen!! Data will be lost
+C|1|OS:파일시스템-GFS2|gfs2/util.c|kernel: GFS2: fsid=hpc:home.0: fatal: filesystem consistency error
+C|1|OS:파일시스템-Lustre|lustre ptlrpc/import.c|kernel: LustreError: 167-0: scratch-OST0004-osc-ffff8a1c2e3f4a00: This client was evicted by scratch-OST0004; in progress operations using this service will fail.
+C|1|OS:파일시스템-Lustre|libcfs LBUG|kernel: LustreError: 21044:0:(osc_request.c:1212:osc_brw_prep_request()) LBUG
+C|1|OS:파일시스템-GPFS|IBM Storage Scale|mmfs: [ID 702911 daemon.error] mmfs:Error=MMFS_SYSTEM_UNMOUNT, ID=0xC954F85D, Tag=1213
+C|3|OS:마운트실패|systemd job.c|systemd[1]: Failed to mount /data.
+W|1|OS:마운트실패|systemd job.c (1회)|systemd[1]: Failed to mount /mnt/backup.
+C|3|OS:마운트실패|systemd job.c (combined 표기)|systemd[1]: Failed to mount data.mount - /data.
+C|1|OS:부팅실패|systemd job.c|systemd[1]: Dependency failed for Local File Systems.
+C|1|OS:Multipath단절|multipathd main.c|multipathd[1122]: mpatha: Disable queueing
+C|3|OS:Multipath경로실패|dm-mpath.c|kernel: device-mapper: multipath: 253:4: Failing path 8:16.
+C|3|OS:SAN-NVMeoF단절|nvme/host/rdma.c|kernel: nvme nvme5: Failed reconnect attempt 7
+C|3|OS:스토리지-NFS|sunrpc/clnt.c|kernel: nfs: server nas01 not responding, timed out
+C|3|OS:디스크가득참|ENOSPC|rsyslogd[1455]: file '/var/log/messages'[7] write error - see https://www.rsyslog.com/solving-rsyslog-write-errors/ for help OS error: No space left on device [v8.2102.0]
+# --- GPU·IB
+C|1|HW:GPU-Xid|NVIDIA Xid 46 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 46, pid=21044, Channel ID 00000010
+C|1|HW:GPU-Xid|NVIDIA Xid 54 (보조 전원)|kernel: NVRM: Xid (PCI:0000:3b:00): 54, Auxiliary power is not connected
+C|1|HW:GPU-Xid|NVIDIA Xid 109 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 109, pid=21044, name=python3, Ch 00000010, errorString CTX SWITCH TIMEOUT
+C|1|HW:GPU-Xid|NVIDIA Xid 110 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 110, pid='<unknown>', name=<unknown>, SEC_FAULT
+C|1|HW:GPU-Xid|NVIDIA Xid 136 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 136, pid='<unknown>', name=<unknown>, NVLINK training failed
+C|1|HW:GPU-Xid|NVIDIA Xid 140 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 140, pid='<unknown>', name=<unknown>, An uncorrectable ECC error detected
+C|1|HW:GPU-Xid|NVIDIA Xid 143 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 143, GPU_INIT_ERROR
+C|1|HW:GPU-Xid|NVIDIA Xid 145 (NVLink5)|kernel: NVRM: Xid (PCI:0000:3b:00): 145, NVLINK: RLW Error
+C|1|HW:GPU-Xid|NVIDIA Xid 149 (NVLink5)|kernel: NVRM: Xid (PCI:0000:3b:00): 149, NETIR_LINK_EVT Fatal
+C|1|HW:GPU-Xid|NVIDIA Xid 154|kernel: NVRM: Xid (PCI:0000:3b:00): 154, GPU recovery action changed from 0x0 (None) to 0x2 (Node Reboot Required)
+C|1|HW:GPU-Xid|NVIDIA Xid 158 (RESET_GPU)|kernel: NVRM: Xid (PCI:0000:3b:00): 158, GPU Fatal Timeout
+C|1|HW:GPU-Xid|nverror.h 171|kernel: NVRM: Xid (PCI:0000:3b:00): 171, Uncorrectable DRAM error
+C|1|HW:GPU-초기화실패|nvidia osinit.c|kernel: NVRM: GPU 0000:3b:00.0: RmInitAdapter failed! (0x26:0x56:1463)
+C|1|HW:GPU-초기화실패|nvidia nv.c|kernel: NVRM: The NVIDIA probe routine failed for 1 device(s).
+C|1|HW:GPU-초기화실패|nvidia (사용자 모듈과 커널 모듈 판 불일치)|kernel: NVRM: API mismatch: the client has the version 580.95.05, but#012NVRM: this kernel module has the version 570.86.15.
+C|1|OS:GPU-FabricManager|systemd service.c|systemd[1]: nvidia-fabricmanager.service: Failed with result 'exit-code'.
+C|1|OS:GPU-FabricManager|systemd job.c|systemd[1]: Failed to start NVIDIA fabric manager service.
+C|1|HW:IB-HCA|mlx5/core/health.c|kernel: mlx5_core 0000:af:00.0: poll_health:822:(pid 0): Fatal error 1 detected
+C|1|HW:IB-HCA|mlx5/core/health.c|kernel: mlx5_core 0000:af:00.0: mlx5_health_try_recover:335:(pid 1201): health recovery flow aborted, PCI reads still not working
+C|1|HW:IB-HCA|mlx5/core/cmd.c|kernel: mlx5_core 0000:af:00.0: wait_func:1137:(pid 21044): CREATE_MKEY(0x200) timeout. Will cause a leak of a command resource
+C|1|HW:IB-HCA|mlx5/core/events.c|kernel: mlx5_core 0000:af:00.0: temp_warn:141:(pid 0): High temperature on sensors with bit set 0 1
+C|1|HW:IB-HCA|mlx4/catas.c|kernel: mlx4_core 0000:03:00.0: Internal error detected:
+C|1|HW:IB-HCA|mlx4/cmd.c|kernel: mlx4_core 0000:03:00.0: command 0x31 timed out (go bit not cleared)
+C|3|HW:IB-링크|ipoib_main.c|kernel: ib0: transmit timeout: latency 1312 msecs
+C|3|HW:IB-링크|mlx5/core/events.c|kernel: mlx5_core 0000:af:00.0: Port module event[error]: module 0, Cable error, Bus stuck (I2C or data shorted)
+# --- 네트워크
+C|1|OS:네트워크-NIC행|bnxt.c|kernel: bnxt_en 0000:19:00.0 ens1f0np0: TX timeout detected, starting reset task!
+C|1|OS:네트워크-NIC행|mlx5/core/en_main.c|kernel: mlx5_core 0000:af:00.0 ens2f0np0: TX timeout detected
+C|1|OS:네트워크-NIC행|tg3.c|kernel: tg3 0000:02:00.0 eno1: transmit timed out, resetting
+C|1|OS:네트워크-NIC행|i40e_main.c|kernel: i40e 0000:5e:00.0: tx_timeout recovery unsuccessful, device is in non-recoverable state.
+C|1|HW:NIC-하드웨어|ixgbe_main.c|kernel: ixgbe 0000:05:00.0: Adapter removed
+C|1|HW:NIC-하드웨어|igb_main.c|kernel: igb 0000:02:00.0 eno1: PCIe link lost
+C|1|HW:NIC-하드웨어|ixgbe_main.c|kernel: ixgbe 0000:05:00.0 eth0: Network adapter has been stopped because it has over heated. Restart the computer.
+C|1|HW:NIC-하드웨어|bnxt.c|kernel: bnxt_en 0000:19:00.0 ens1f0np0: Detected firmware fatal condition, initiating reset
+C|3|OS:네트워크-NIC행|e1000e/netdev.c|kernel: e1000e 0000:00:1f.6 eno1: Detected Hardware Unit Hang:
+C|3|OS:네트워크-테이블고갈|nf_conntrack_core.c|kernel: nf_conntrack: nf_conntrack: table full, dropping packet
+C|3|OS:네트워크-테이블고갈|net/core/neighbour.c|kernel: neighbour: arp_cache: neighbor table overflow!
+C|3|OS:네트워크-테이블고갈|net/ipv4/tcp.c|kernel: TCP: out of memory -- consider tuning tcp_mem
+# --- 부팅·데몬
+C|1|OS:부팅실패|systemd emergency.target (messages에 남는 문구)|systemd[1]: Reached target Emergency Mode.
+C|1|OS:부팅실패|systemd emergency.service|systemd[1]: Started Emergency Shell.
+C|1|OS:부팅실패|systemd-fsck|systemd-fsck[812]: /dev/sda3: UNEXPECTED INCONSISTENCY; RUN fsck MANUALLY.
+C|1|OS:systemd크래시|systemd main.c (RHEL 7 은 [1] 없이 찍힘)|systemd: Freezing execution.
+C|1|OS:systemd크래시|systemd main.c|systemd[1]: Caught <ABRT>, core dump failed (child 21044, code=killed, status=6/ABRT).
+C|2|OS:핵심데몬크래시|systemd service.c|systemd[1]: sshd.service: Failed with result 'core-dump'.
+C|2|OS:핵심데몬크래시|systemd RHEL 7 문구|systemd: Unit sssd.service entered failed state.
+# --- 경고 단계
+W|1|HW:메모리-ECC(CE)|edac_mc.c|kernel: EDAC MC0: 1 CE memory read error on CPU_SrcID#0_MC#0_Chan#1_DIMM#0 (channel:1 slot:0 page:0x28f4a offset:0xc00 grain:32 syndrome:0x0)
+W|1|HW:메모리-ECC(CE)|rasdaemon|rasdaemon[1822]: <...>-3112 [041]  0.001122: mc_event: 2026-12-20 03:11:20 +0900 1 Corrected error: memory read error on CPU_SrcID#0_MC#1_Chan#0_DIMM#0
+W|1|HW:메모리-ECC(CE)|apei/ghes.c|kernel: {7}[Hardware Error]: event severity: corrected
+W|1|HW:메모리-ECC(CE)폭주|mce/intel.c|kernel: mce: CMCI storm detected: switching to poll mode
+W|1|HW:메모리-ECC(CE)폭주|mcelog page.c|mcelog: Corrected memory errors on page 28f4a21000 exceed threshold 10 in 24h: 10 in 24h
+W|1|HW:메모리-ECC(CE)폭주|ras/cec.c|kernel: RAS: Soft-offlining pfn: 0x28f4a21
+W|1|HW:PCIe-AER(보정)|pci/pcie/aer.c|kernel: pcieport 0000:80:01.0: AER: Corrected error received: 0000:82:00.0
+W|1|HW:PCIe-슬롯링크|pciehp_ctrl.c|kernel: pcieport 0000:80:01.0: pciehp: Slot(12): Link Down
+W|1|HW:NMI-원인미상|arch/x86/kernel/nmi.c|kernel: Uhhuh. NMI received for unknown reason 3d on CPU 0.
+W|1|HW:IOMMU-접근오류|iommu/intel/dmar.c|kernel: DMAR: [DMA Read NO_PASID] Request device [3b:00.0] fault addr 0xfffff000 [fault reason 0x06] PTE Read access is not set
+W|1|HW:IOMMU-접근오류|iommu/amd/iommu.c|kernel: AMD-Vi: Event logged [IO_PAGE_FAULT device=0000:41:00.0 domain=0x0010 address=0xfffff000 flags=0x0050]
+W|1|HW:디스크-SMART경고|smartd.cpp|smartd[1630]: Device: /dev/sdd [SAT], ATA error count increased from 0 to 3
+W|1|HW:디스크-SATA링크|libata-core.c|kernel: ata3: COMRESET failed (errno=-16)
+W|1|HW:RAID-리셋|mpt3sas_scsih.c|kernel: mpt3sas_cm0: host reset: SUCCESS scmd(00000000a1b2c3d4)
+W|1|HW:RAID-리셋|mpt3sas_base.c|kernel: mpt3sas_cm0: log_info(0x31120303): originator(PL), code(0x12), sub_code(0x0303)
+W|1|HW:RAID-이벤트|megaraid_sas_base.c|kernel: megaraid_sas 0000:18:00.0: 6156 (651120021s/0x0002/WARN) - PD 04(e0x20/s4) Path 5000c500a1b2c3d4  reset (Type 03)
+W|1|HW:디스크-용량변경|genhd|kernel: sdb: detected capacity change from 960197124096 to 0
+W|1|HW:GPU-Xid(앱)|NVIDIA Xid 31 (RESTART_APP)|kernel: NVRM: Xid (PCI:0000:3b:00): 31, pid=4401, name=python3, Ch 00000008, intr 00000000. MMU Fault
+W|1|HW:GPU-Xid(기타)|NVIDIA Xid 160 (채널 정비)|kernel: NVRM: Xid (PCI:0000:3b:00): 160, CHANNEL_RETIREMENT_EVENT
+W|1|HW:GPU-SXid|nvswitch error_nvswitch.h|kernel: nvidia-nvswitch0: SXid (PCI:0000:c1:00.0): 24007, Correctable, Link 32 sourcetrack error
+W|1|HW:IB-경고|mlx5/core/events.c|kernel: mlx5_core 0000:af:00.0: mlx5_pcie_event:301:(pid 1201): Detected insufficient power on the PCIe slot (27W).
+W|1|HW:IB-경고|infiniband/hw/mlx5/cq.c|kernel: infiniband mlx5_0: dump_cqe:272:(pid 0): dump error cqe
+W|1|OS:커널경고|WARN()|kernel: WARNING: CPU: 3 PID: 1234 at net/sched/sch_generic.c:472 dev_watchdog+0x258/0x260
+W|1|OS:메모리할당실패|mm/page_alloc.c|kernel: kworker/12:1: page allocation failure: order:5, mode:0xcc0(GFP_KERNEL), nodemask=(null)
+W|1|OS:태스크Hang|hung_task.c (1회)|kernel: INFO: task jbd2/dm-0:812 blocked for more than 120 seconds.
+W|1|OS:시계불안정|time/clocksource.c|kernel: clocksource: timekeeping watchdog on CPU12: Marking clocksource 'tsc' as unstable because the skew is too large:
+W|3|OS:시각동기실패|chrony sources.c|chronyd[1201]: Can't synchronise: no selectable sources
+W|1|OS:프로세스제한|kernel/cgroup/pids.c|kernel: cgroup: fork rejected by pids controller in /user.slice/user-1001.slice
+W|1|OS:프로세스제한|fork EAGAIN|sshd[21044]: error: fork: Resource temporarily unavailable
+W|1|OS:앱크래시|x86 fault.c|kernel: python3[9911]: segfault at 10 ip 00007f3a sp 00007ffd error 4 in libfoo.so[7f3a+1000]
+W|1|OS:앱크래시|systemd-coredump|systemd-coredump[9920]: Process 9911 (python3) of user 1001 dumped core.
+W|1|OS:서비스실패|systemd service.c|systemd[1]: myapp.service: Failed with result 'exit-code'.
+W|1|OS:서비스실패|systemd job.c|systemd[1]: Failed to start My Application.
+W|1|OS:서비스실패|systemd RHEL 7 문구|systemd: Unit myapp.service entered failed state.
+W|1|OS:디스크가득참|ENOSPC (1회)|myapp[2211]: write failed: No space left on device
+W|1|OS:파일시스템-경고|ext4/super.c|kernel: EXT4-fs (sda1): warning: mounting fs with errors, running e2fsck is recommended
+W|1|OS:파일시스템-Lustre|lustre ptlrpc/import.c|kernel: Lustre: scratch-OST0004-osc-ffff8a1c: Connection to scratch-OST0004 (at 10.0.0.4@o2ib) was lost; in progress operations using this service will wait for recovery to complete
+W|1|OS:스토리지-NFS경고|fs/nfs/nfs4state.c|kernel: NFS: state manager: check lease failed on NFSv4 server nas01 with error 13
+W|1|OS:자동마운트|autofs|automount[1711]: mount(nfs): nfs: mount failure nas01:/appl on /user/appl
+W|1|OS:계정조회(LDAP)|sssd/nslcd|nslcd[1502]: [8b4567] <passwd="user01"> failed to bind to LDAP server ldap://ldap01/: Can't contact LDAP server: Connection timed out
+W|1|OS:네트워크-본딩일부|bond_main.c|kernel: bond0: (slave ens1f0): link status definitely down, disabling slave
+W|1|OS:네트워크-본딩일부|bond_3ad.c|kernel: bond0: Warning: No 802.3ad response from the link partner for any adapters in the bond
+W|1|OS:네트워크-IP충돌|net/ipv6/addrconf.c|kernel: IPv6: ens1f0: IPv6 duplicate address fe80::1 used by 52:54:00:12:34:56 detected!
+W|5|OS:네트워크-링크끊김|igb·mlx5|kernel: mlx5_core 0000:af:00.0 ens2f0np0: Link down
+W|1|OS:로그유실|rsyslog imjournal|rsyslogd[1455]: imjournal: 81234 messages lost due to rate-limiting (20000 allowed within 600 seconds)
+W|1|OS:로그유실|journald-server.c|systemd-journald[812]: Suppressed 8123 messages from myapp.service
+W|1|OS:전원버튼|logind-button.c|systemd-logind[1311]: Power key pressed.
+W|1|OS:kdump불가|kdumpctl|kdumpctl[1822]: kdump: No memory reserved for crash kernel
+W|1|OS:감사로그|kernel/audit.c|kernel: audit: backlog limit exceeded
+W|1|HW:서버관리에이전트|Dell iSM|dsm_ism_srvmgrd[2211]: The power supplies are not redundant.
+# --- 정상: 어디에도 나오면 안 됨
+N|1|-|부팅|kernel: Linux version 5.14.0-503.el9.x86_64 (mockbuild@builder) (gcc (GCC) 11.5.0) #1 SMP PREEMPT_DYNAMIC
+N|1|-|mpt3sas 부팅 줄(default 안의 fault)|kernel: mpt3sas_cm0: CurrentHostPageSize is 0: Setting default host page size to 4k
+N|1|-|megaraid_sas 부팅 줄(default 안의 fault)|kernel: megaraid_sas 0000:18:00.0: Max firmware commands: 5101 shared with default hw_queues = 64 poll_queues 0
+N|1|-|megaraid_sas 부팅 줄|kernel: megaraid_sas 0000:18:00.0: Performance mode :Balanced
+N|1|-|DPC 부팅 줄|kernel: pcieport 0000:80:01.0: DPC: error containment capabilities: Int Msg #0, RPExt+ PoisonedTLP+ SwTrigger+ RP PIO Log 4, DL_ActiveErr+
+N|1|-|AER 부팅 줄|kernel: pcieport 0000:80:01.0: AER: enabled with IRQ 34
+N|1|-|DMAR 부팅 줄|kernel: DMAR: DRHD base: 0x000000fed90000 flags: 0x1
+N|1|-|DMAR 부팅 줄|kernel: DMAR-IR: Enabled IRQ remapping in x2apic mode
+N|1|-|md 정상 조립|kernel: md/raid1:md0: active with 2 out of 2 mirrors
+N|1|-|md 정상 조립|kernel: md/raid:md1: raid level 6 active with 12 out of 12 devices, algorithm 2
+N|1|-|XFS 정상 마운트|kernel: XFS (dm-0): Ending clean mount
+N|1|-|EXT4 정상 마운트|kernel: EXT4-fs (sda1): mounted filesystem with ordered data mode. Quota mode: none.
+N|1|-|EDAC 초기화|kernel: EDAC MC0: Giving out device to module skx_edac controller Skylake Socket#0 IMC#0: DEV 0000:3a:0a.0 (INTERRUPT)
+N|1|-|thin 준비|kernel: device-mapper: thin: Data device (dm-3) discard unsupported: Disabling discard passdown.
+N|1|-|mlx5 부팅|kernel: mlx5_core 0000:af:00.0: firmware version: 28.39.2048
+N|1|-|mlx5 부팅|kernel: mlx5_core 0000:af:00.0: Port module event: module 0, Cable plugged
+N|1|-|NVIDIA 로드|kernel: NVRM: loading NVIDIA UNIX Open Kernel Module for x86_64  580.95.05  Release Build
+N|1|-|NVIDIA GPU 없는 노드|kernel: NVRM: No NVIDIA GPU found.
+N|1|-|GPU 복구 조치 해제|kernel: NVRM: Xid (PCI:0000:3b:00): 154, GPU recovery action changed from 0x2 (Node Reboot Required) to 0x0 (None)
+N|1|-|온도 정상|kernel: CPU12: Core temperature/speed normal (total events = 1)
+N|1|-|smartd 정상|smartd[1630]: Device: /dev/nvme0, SMART/Health Information: PASSED, Critical Warning: 0x00
+N|1|-|mdadm 정상|mdadm[1422]: RebuildFinished event detected on md device /dev/md0
+N|1|-|inotify 한도(디스크 아님)|tail[2211]: inotify resources exhausted: No space left on device
+N|1|-|inotify 한도(디스크 아님)|systemd[1]: Failed to add /run/systemd/ask-password to directory watch: No space left on device
+N|1|-|/sys 마운트 실패(컨테이너)|systemd[1]: Failed to mount /sys/kernel/config.
+N|1|-|NFS 회복|kernel: nfs: server nas01 OK
+N|1|-|정상 종료|systemd[1]: Reached target Shutdown.
+N|1|-|정상 부팅|systemd[1]: Reached target Multi-User System.
+N|1|-|정상 서비스|systemd[1]: Started OpenSSH server daemon.
+N|1|-|USB 광학|kernel: blk_update_request: I/O error, dev sr0, sector 0 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 0
+N|1|-|chrony 정상|chronyd[1201]: Selected source 10.0.0.1 (ntp01)
+N|1|-|앱 디버그|myapp[2211]: debug: No space left on device simulated
+N|1|-|hung task 설정 줄|systemd-sysctl[812]: Couldn't write '120' to 'kernel/hung_task_timeout_secs', ignoring: No such file or directory
+# 커널 오류 문구 전체와 대조해 더 찾은 것
+C|1|HW:IOMMU오류|amd iommu.c|kernel: AMD-Vi: Command buffer timeout
+C|1|HW:IOMMU오류|amd iommu.c|kernel: iommu ivhd0: AMD-Vi: Event logged [IOTLB_INV_TIMEOUT device=c1:00.0 address=0x105f7a1a0]
+C|1|HW:RAID컨트롤러|aacraid commsup.c|kernel: aacraid 0000:18:00.0: Host adapter is dead (or got a PCI error) -3
+C|1|HW:RAID컨트롤러|megaraid_sas_base.c|kernel: megaraid_sas 0000:18:00.0: timed out while waiting for HBA to recover
+C|1|HW:RAID컨트롤러|megaraid_sas_fusion.c|kernel: megaraid_sas 0000:18:00.0: Controller is not OPERATIONAL,SCSI host:0
+C|1|HW:RAID컨트롤러|mpt3sas_base.c|kernel: mpt3sas_cm0: _config_request: failed due to ioc not operational
+C|1|HW:NIC-하드웨어|ice_main.c|kernel: ice 0000:18:00.0: PF reset check: unrecoverable device error 1
+C|1|HW:NIC-하드웨어|ice_main.c|kernel: ice 0000:18:00.0: ice_reset_all_vfs failed, device is unrecoverable
+C|1|HW:NIC-하드웨어|i40e_main.c|kernel: i40e 0000:18:00.0: Entering recovery mode due to repeated FW resets. This may take several minutes.
+C|1|HW:PCIe-장치응답없음|pci.c (RHEL9)|kernel: nvidia 0000:3b:00.0: Unable to change power state from D3cold to D0, device inaccessible
+C|1|OS:파일시스템-EXT4|jbd2 journal.c (RHEL7)|kernel: journal commit I/O error
+C|1|OS:파일시스템-EXT4|jbd2 recovery.c|kernel: JBD2: Invalid checksum recovering data block 1294 in log
+C|1|OS:파일시스템-EXT4|jbd2 journal.c|kernel: JBD2: journal transaction 81 on dm-2-8 is corrupt.
+C|1|OS:파일시스템-XFS|xfs_aops.c|kernel: XFS (dm-2): page discard on page 00000000d9a4e6b1, inode 0x8a, offset 4096.
+C|1|OS:파일시스템-XFS|xfs_log_recover.c|kernel: XFS (dm-2): log recovery read I/O error at daddr 0x23f1 len 8 error -5
+C|1|OS:파일시스템-XFS|xfs_log_recover.c|kernel: XFS (dm-2): log record CRC mismatch: found 0x5f31, expected 0x9921.
+C|1|OS:파일시스템-XFS|xfs_log_recover.c|kernel: XFS (dm-2): xlog_recover_process_one_iunlink agi read failed agno 1 error 5
+C|1|OS:파일시스템-XFS|xfs_mount.c|kernel: XFS (dm-2): xfs_mount_reset_sbqflags: Superblock update failed!
+W|1|OS:네트워크-장치해제지연|dev.c|kernel: unregister_netdevice: waiting for eth0 to become free. Usage count = 1
+W|1|OS:커널오류(기타)|mpi3mr|kernel: mpi3mr0: Issue IOCFacts: command timed out
+W|1|OS:커널오류(기타)|bnxt|kernel: bnxt_en 0000:18:00.0 eno1: Error (timeout: 500) msg {0x23 0x45} len:0
+W|1|OS:커널오류(기타)|tg3|kernel: tg3 0000:18:00.0 eno1: Buffer corrupted on device! (12 != 13)
+W|1|OS:커널오류(기타)|mlx5 cmd.c (printk 시각)|kernel: [ 9213.112233] mlx5_core 0000:af:00.0: mlx5_cmd_check:810:(pid 7712): CREATE_MKEY(0x200) op_mod(0x0) failed, status bad resource(0x5), syndrome (0x3f0)
+W|1|OS:커널오류(기타)|megaraid|kernel: megaraid_sas 0000:18:00.0: DCMD(opcode: 0x2010000) is timed out, func:megasas_issue_blocked_cmd
+W|1|OS:커널오류(기타)|hpsa|kernel: hpsa 0000:18:00.0: controller message 01:00 timed out
+W|1|OS:커널오류(기타)|nvme pci.c|kernel: nvme nvme0: Device shutdown incomplete; abort shutdown
+W|1|OS:커널오류(기타)|swapfile.c|kernel: Not enough memory for swap heads, swap is disabled
+N|1|-|부팅 정상 줄|kernel: ERST: Error Record Serialization Table (ERST) support is initialized.
+N|1|-|부팅 정상 줄|kernel: RAS: Correctable Errors collector initialized.
+N|1|-|부팅 흔한 줄|kernel: bnxt_en 0000:18:00.0: Direct firmware load for bnxt/x.bin failed with error -2
+N|1|-|부팅 흔한 줄|kernel: ACPI BIOS Error (bug): Could not resolve symbol [\_SB.PC00], AE_NOT_FOUND (20210604/dswload2-162)
+N|1|-|부팅 흔한 줄|kernel: sd 0:0:0:0: [sda] Asking for cache data failed
+N|1|-|부팅 흔한 줄|kernel: nvidia: module verification failed: signature and/or required key missing - tainting kernel
+N|1|-|부팅 정상 줄|kernel: bond0: Setting fail_over_mac to active (1)
+N|1|-|부팅 정상 줄|kernel: EXT4-fs (dm-1): mounted filesystem with ordered data mode. Opts: errors=remount-ro
+N|1|-|부팅 정상 줄|kernel: scsi host0: error handler registered
+N|1|-|부팅 정상 줄|kernel: mlx5_core 0000:af:00.0: Rate limit: 127 rates are supported, range: 0Mbps to 97656Mbps

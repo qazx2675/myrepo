@@ -2,22 +2,17 @@ package main
 
 import (
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// 재부팅 탐지 보조: 로그 시각 해석, 마커를 부팅 단위로 묶기, last(wtmp) 대조.
+// 재부팅 탐지 보조: 로그 시각 해석, last(wtmp) 재부팅 기록과 로그 부팅 마커 대조.
 // 시각은 모두 "대상 호스트의 현지 시각"을 그대로 UTC 슬롯에 담아(naive) 비교한다.
 // syslog·last·date 모두 같은 호스트의 현지 시각을 찍으므로 타임존 변환이 필요 없다.
 
-const (
-	// bootClusterGap: 같은 파일에서 이 줄 수 안에 연달아 나온 마커는 한 번의 부팅으로 본다.
-	bootClusterGap = 5000
-	// lastMatchTolerance: last 재부팅 시각과 로그 마커 시각 허용 오차.
-	lastMatchTolerance = 15 * time.Minute
-)
+// lastMatchTolerance: last 재부팅 시각과 로그 마커 시각 허용 오차.
+const lastMatchTolerance = 15 * time.Minute
 
 // last 대조 결과
 const (
@@ -27,6 +22,12 @@ const (
 	LastExpired    = "expired"     // 남아 있는 로그보다 이전(logrotate로 삭제됨)
 	LastUnknown    = "unknown"     // 로그 시각을 해석하지 못해 판단 불가
 )
+
+// LastBoot는 last(wtmp)에 남은 재부팅 1건과 로그 대조 결과다.
+type LastBoot struct {
+	Time   time.Time
+	Status string
+}
 
 var (
 	// rsyslog 시작 줄은 서비스 재시작에도 찍히므로 '약한' 마커로 둔다.
@@ -39,21 +40,13 @@ var (
 	}
 	// rsyslog 기본(Traditional) 형식: "Dec  8 09:00:05 host ..."
 	tradTimeRE = regexp.MustCompile(`^([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2})`)
-	// RFC3339/ISO 형식: "2026-12-08T09:00:05.123+09:00 host ..."
-	isoTimeRE = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})`)
+	// RHEL 9 ISO 형식: "2026-12-08T09:00:05.123+09:00 host ..."
+	bootIsoTimeRE = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})`)
 	// last -F: "Tue Dec  8 09:00:20 2026"
 	lastFullRE = regexp.MustCompile(`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) +([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})`)
-	// last (-F 없이): "Tue Dec  8 09:00"
+	// last (-F 미지원 구버전): "Tue Dec  8 09:00"
 	lastShortRE = regexp.MustCompile(`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) +([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2})`)
 )
-
-type bootMarker struct {
-	File    string
-	FileIdx int // 0=현재 messages, 클수록 오래된 로테이션
-	Line    int
-	Text    string
-	Time    time.Time
-}
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
@@ -68,6 +61,7 @@ func inferYear(mon time.Month, day, h, mi, s int, now time.Time) time.Time {
 
 // parseLogTime은 로그 한 줄 머리의 시각을 해석한다.
 func parseLogTime(line string, now time.Time) (time.Time, bool) {
+	line = strings.TrimSpace(line)
 	if m := tradTimeRE.FindStringSubmatch(line); m != nil {
 		mon, ok := monthNames[m[1]]
 		if !ok {
@@ -75,7 +69,7 @@ func parseLogTime(line string, now time.Time) (time.Time, bool) {
 		}
 		return inferYear(mon, atoi(m[2]), atoi(m[3]), atoi(m[4]), atoi(m[5]), now), true
 	}
-	if m := isoTimeRE.FindStringSubmatch(line); m != nil {
+	if m := bootIsoTimeRE.FindStringSubmatch(line); m != nil {
 		return time.Date(atoi(m[1]), time.Month(atoi(m[2])), atoi(m[3]), atoi(m[4]), atoi(m[5]), atoi(m[6]), 0, time.UTC), true
 	}
 	return time.Time{}, false
@@ -92,7 +86,7 @@ func parseNow(lines []string) time.Time {
 	return time.Date(n.Year(), n.Month(), n.Day(), n.Hour(), n.Minute(), n.Second(), 0, time.UTC)
 }
 
-// parseLast는 `last -F reboot` 출력에서 재부팅 시각을 뽑는다(최신 순 그대로).
+// parseLast는 last 출력에서 reboot 줄의 재부팅 시각을 뽑는다(최신 순 그대로).
 func parseLast(lines []string, now time.Time) []LastBoot {
 	var res []LastBoot
 	for _, l := range lines {
@@ -114,48 +108,6 @@ func parseLast(lines []string, now time.Time) []LastBoot {
 	return res
 }
 
-// clusterBoots는 마커 줄들을 부팅 단위로 묶어 시간순(오래된 것 먼저)으로 돌려준다.
-// 한 번의 부팅에는 Linux version / Command line / rsyslogd start / Startup finished 등
-// 여러 줄이 찍히므로 줄마다 '재부팅 1회'로 세면 안 된다.
-func clusterBoots(ms []bootMarker) []RebootWindow {
-	sort.SliceStable(ms, func(i, j int) bool {
-		if ms[i].FileIdx != ms[j].FileIdx {
-			return ms[i].FileIdx > ms[j].FileIdx
-		}
-		return ms[i].Line < ms[j].Line
-	})
-	var out []RebootWindow
-	var cur *RebootWindow
-	var curHasKernel bool
-	lastLine := 0
-	for _, m := range ms {
-		isKernel := kernelStartRE.MatchString(m.Text)
-		weak := weakMarkerRE.MatchString(m.Text)
-		if cur == nil || m.File != cur.File || m.Line-lastLine > bootClusterGap || (isKernel && curHasKernel) {
-			out = append(out, RebootWindow{File: m.File, MarkerLine: m.Line, MarkerText: m.Text, Weak: true})
-			cur = &out[len(out)-1]
-			curHasKernel = false
-		}
-		cur.Markers++
-		if !weak {
-			cur.Weak = false
-		}
-		if isKernel {
-			curHasKernel = true
-		}
-		if !m.Time.IsZero() {
-			if cur.Time.IsZero() || m.Time.Before(cur.Time) {
-				cur.Time = m.Time
-			}
-			if m.Time.After(cur.EndTime) {
-				cur.EndTime = m.Time
-			}
-		}
-		lastLine = m.Line
-	}
-	return out
-}
-
 func near(t time.Time, w *RebootWindow) bool {
 	if w.Time.IsZero() {
 		return false
@@ -164,11 +116,11 @@ func near(t time.Time, w *RebootWindow) bool {
 }
 
 // compareLast는 last 재부팅마다 로그 마커가 있는지 판정하고, 마커 묶음마다 last 기록 유무를 표시한다.
-func compareLast(r *HostReport, clusters []RebootWindow) {
+func compareLast(r *HostReport, windows []RebootWindow) {
 	for i := range r.LastBoots {
 		lb := &r.LastBoots[i]
-		for j := range clusters {
-			if near(lb.Time, &clusters[j]) {
+		for j := range windows {
+			if near(lb.Time, &windows[j]) {
 				lb.Status = LastMatched
 				break
 			}
@@ -192,11 +144,11 @@ func compareLast(r *HostReport, clusters []RebootWindow) {
 	if len(r.LastBoots) == 0 {
 		return
 	}
-	for j := range clusters {
-		clusters[j].InLast = "no"
+	for j := range windows {
+		windows[j].InLast = "no"
 		for _, lb := range r.LastBoots {
-			if near(lb.Time, &clusters[j]) {
-				clusters[j].InLast = "yes"
+			if near(lb.Time, &windows[j]) {
+				windows[j].InLast = "yes"
 				break
 			}
 		}

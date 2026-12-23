@@ -1,142 +1,257 @@
 # rhel-log-health-check
 
-RHEL/Rocky 다중 호스트 **로그 이상 + 사용량** 점검 도구 (Go, 읽기 전용).
+여러 대의 RHEL·Rocky Linux 서버를 대상으로 치명 장애 로그, OS 설치일자, 재부팅 전후 문맥, CPU와 메모리 90% 이상 고부하 시점을 한 번에 수집해 점검하는 읽기 전용 도구입니다.
 
-- `/var/log/messages`에서 **크리티컬 / OS / 하드웨어 / 파일시스템** 이상 패턴을 탐지
-- 하드웨어 장애는 **dmesg와 교차확인**
-- **재부팅** 감지 후 전후 로그 확인(깊이 설정 가능, 기본 최근 1회)
-  - 현재 `messages` + 로테이션본 전체(`messages-YYYYMMDD`, `messages.1`, `.gz` 포함)를 검사
-  - 한 번의 부팅에 찍히는 여러 마커 줄은 1회로 묶음
-  - **`last -F reboot`(wtmp) 기록과 대조**해 "로그에 흔적 없는 재부팅"을 따로 표시
-- **특정일** 로그 존재/이상 여부 검사(로테이션본 `messages-YYYYMMDD`, `messages.N`, `.gz` 포함)
-- **sar**로 CPU/메모리 평균 사용률과 90% 이상 구간(연속 시 범위로 묶음) 출력
-- 대상 호스트는 파일에 줄바꿈으로 입력, 사용자 제작 **gossh**로 병렬 접속(worker pool)
+정적 바이너리인 `rhel-health-check`와 실행 스크립트 `health_check.sh`가 저장소에 함께 들어 있어 Go 컴파일러가 없는 폐쇄망 환경에서도 곧바로 실행할 수 있습니다.
 
-대상 서버를 변경하는 명령은 전혀 실행하지 않습니다. 원격에서는 `grep / sed / zcat / dmesg / sar / last`만 돌려 결과만 가져옵니다.
+---
 
-## 요구사항
+## 어떻게 동작하는지
 
-- 빌드 머신: Go 1.21+ (표준 라이브러리만 사용 → **외부 모듈 없음, 인터넷 불필요**)
-- 점검 서버: 대상 호스트로 명령을 보내는 `gossh`(또는 임의의 러너)
-- 대상 호스트: `grep`, `sed`, `dmesg`, `sysstat`(sar) — 표준 RHEL/Rocky 기본 포함
+`health_check.sh`가 점검 대상을 고른 뒤 `rhel-health-check` 바이너리를 호출하면, 관리 서버에서 대상 서버들로 읽기 전용 원격 점검을 세 단계로 실행합니다.
 
-## 폐쇄망 빌드
+### 1단계: 로그, `dmesg`, 설치일, 재부팅 흔적 일괄 수집
 
-이 폴더를 통째로 가져가면 오프라인에서 바로 빌드됩니다.
+기본 `gossh` 모드에서는 호스트를 100대씩 묶어 배치로 명령을 보냅니다. 각 대상 서버의 `/var/log/messages`와 보관된 로테이션 파일 전체(`messages-YYYYMMDD[.gz]`와 `messages.1`, `messages.2.gz` 같은 숫자형 모두)를 한꺼번에 조회하며, `.gz`, `.xz`, `.bz2` 압축 로그도 바로 풀어서 읽습니다.
 
-```sh
-cd rhel-log-health-check
-go build -o rhel-health-check .
+전송량을 줄이고 `gossh`의 위험 명령어 차단에 걸리지 않기 위해 원격 필터 정규식에서 일부 예약어를 문자 클래스 형태로 감싸 보냅니다. 특정 일자를 지정하면 해당 날짜가 찍힌 과거 로테이션 파일만 골라 추가로 확인합니다.
+
+### 2단계: 재부팅 서버 전후 1000줄 정밀 확인
+
+1단계에서 부팅 마커가 발견된 호스트만 골라 병렬로 다시 접속합니다. 같은 파일에서 5000줄 안에 몰려 있는 부팅 마커는 한 번의 재부팅으로 묶고(새 `Linux version` 줄이 나오면 다음 부팅으로 나눔), 각 재부팅 시점 앞뒤 1000줄을 읽어 직전·직후 치명 로그가 있었는지 확인합니다.
+
+부팅 마커는 대소문자 구분 없이 찾으며, printk 타임스탬프가 붙은 커널 줄(`kernel: [    0.000000] Linux version`)과 RHEL 6~9의 rsyslogd 시작 줄(`rsyslogd: [origin ...] start`)도 잡습니다. rsyslogd 시작 줄만 있는 묶음은 rsyslog 서비스 재시작일 수 있어 따로 표시합니다. 부팅보다 한 시간 넘게 앞선 rsyslog 재시작 줄은 그 부팅과 묶지 않습니다. 예전 기본 `boot_markers`가 그대로 든 `config.json`은 실행 시 새 기본값으로 바꿔 씁니다.
+
+### `last` 재부팅 기록 대조
+
+1단계에서 `last -F`(wtmp)의 재부팅 기록도 함께 읽어, 로그에서 찾은 재부팅과 ±15분 안에서 맞춰 봅니다. 리포트의 `last 대조` 줄에서 각 재부팅을 `로그에서 부팅 확인`, `[주의] 검사한 로그 기간 안인데 부팅 마커 없음`(패턴 미탐 또는 로그 유실 의심), `검사 범위 밖`(`-rotated`로 일부만 검사), `로그 보관 기간 밖`으로 나눠 보여 줍니다. 요약 표의 `재부팅` 칸에는 미탐 의심 건수가 `(미탐N)`으로 붙습니다. `-no-last`로 끌 수 있습니다.
+
+### 3단계: 최근 30일 `sar` CPU·메모리 사용률 수집
+
+1단계 접속에 성공한 서버들을 대상으로 `/var/log/sa` 아래의 `saYYYYMMDD` 또는 `saDD` 파일을 읽어 최근 30일치 `sar -u`와 `sar -r` 값을 모읍니다. CPU와 메모리 사용률이 90% 이상 올라간 연속 구간을 추려 시작·종료 시각과 피크 값을 기록합니다. `--no-sar` 옵션을 주면 이 단계는 건너뜁니다.
+
+### 오탐 배제, `dmesg` 연관 연결, 설치일 검증
+
+수집된 로그는 바로 경고로 올리지 않고 두 번 걸러 판정합니다. 먼저 `debug` 메시지, 단일 비트 ECC 보정 로그, 드라이버 초기화 알림, 온도 정상 복구, 사용자 공간 `traps:` GPF나 사용자 GPU Xid, 광학 드라이버 프로브 같은 경고성 문구를 1차에서 덜어냅니다.
+
+덜어낸 것 가운데 보정된 메모리·PCIe 오류, 사용자 GPU Xid, 파일시스템 경고, 커널 `WARNING`은 버리지 않고 아래 경고 단계에서 횟수를 셉니다.
+
+남은 로그 가운데 6개 도메인의 치명 규칙에 맞는 항목만 추린 뒤, 내부 가중치로 확정 여부를 가립니다. 리포트 바깥에는 점수 숫자를 노출하지 않고 태그별 의심 확률과 1줄 확인 힌트만 보여 줍니다.
+
+확정된 로그는 파일과 장애 태그 단위로 묶입니다. 같은 태그가 4건 이상 몰리면 최초 로그와 최근 로그만 남기고 발생 시각 범위를 덧붙여 요약합니다. `dmesg` 출력과 장애 태그 또는 장치 식별자가 맞으면 해당 로그 바로 아래에 `↳ [dmesg 연관: ...]` 줄을 이어 붙이고, `messages`에 없는 항목만 `[dmesg 단독 검출]`로 따로 적습니다.
+
+### 경고 단계
+
+크리티컬이 아닌 이상 징후는 `경고` 칸에 종류마다 한 묶음으로 횟수, 기간, 대상 장치, 가장 최근 로그 한 줄을 보여 줍니다. 크리티컬 건수에는 들어가지 않으며, 크리티컬 없이 경고만 있는 서버는 상태가 `WARN`입니다. 한두 번뿐이라 크리티컬 기준에 못 미친 로그도 여기에 나옵니다. 따로 분류되지 않은 커널·드라이버 오류는 `OS:커널오류(기타)`로 모읍니다. `-no-warn`을 주면 예전처럼 크리티컬만 봅니다.
+
+```text
+#   경고      : 2종 (크리티컬 아님·참고용)
+#     (경고) [HW:PCIe-AER(보정)] 6000건 (Dec 20 03:11:22) — 보정된 PCIe 오류 — 많으면 슬롯·라이저·케이블 접촉 확인
+#       대상: 0000:81:00.0 6000건
+#       최근: [messages:6000] Dec 20 03:11:22 node01 kernel: pcieport 0000:80:01.0: AER: Corrected error received: 0000:81:00.0
 ```
 
-다른 아키텍처로 크로스컴파일:
+### 로그를 끝까지 읽기
 
-```sh
-GOOS=linux GOARCH=amd64 go build -o rhel-health-check .
+전원이 갑자기 끊기면 로그 파일에 빈 바이트(NUL)가 끼는데, 그 뒤의 줄도 빠짐없이 읽습니다. 같은 로그가 수천 줄 쏟아지면 종류별로 일부만 가져오고 나머지는 개수만 세므로, 뒤에 찍힌 다른 장애가 잘려 나가지 않습니다.
+
+### 커널 덤프와 비정상 종료
+
+`/etc/kdump.conf`의 `path`(없으면 `/var/crash`)에 있는 최근 덤프 10개를 읽어, 검사하는 로그 기간 안에 생긴 덤프는 `OS:커널덤프` 크리티컬로 패닉 원인 줄과 함께 보여 줍니다. 그보다 오래된 덤프와 손으로 일으킨 시험 덤프는 경고로 둡니다.
+
+재부팅 앞에 정상 종료 기록이 없고 부팅 때 파일시스템 복구 흔적까지 있으면 `OS:비정상종료` 크리티컬, 종료 기록만 없으면 `OS:비정상종료(의심)` 경고입니다. 이때는 BMC·SEL의 전원 기록을 함께 확인하세요.
+
+OS 설치일자는 `rpm -q basesystem` 설치 시각과 `/var/log/anaconda/anaconda.log`, `/var/log/anaconda.log`, `/root/anaconda.log`, `/root/anaconda-ks.cfg`, `/root/install.log`의 타임스탬프를 교차 대조해 판별합니다.
+
+정상 상태에서는 출처 파일 경로를 가리고 `YYYY-MM-DD` 날짜만 보여 줍니다. 반대로 참조 파일의 수정일, 생성일, 메타데이터 변경 시각이 기준일과 엇갈려 수정된 정황이 보일 때만 노란색 경고와 함께 의심 파일 경로와 사유를 적습니다. 이 경고는 참고용이며 크리티컬 장애 건수에는 들어가지 않습니다.
+
+### 원격 로그인 셸이 csh·tcsh인 서버
+
+원격 점검 명령은 대상 서버의 로그인 셸(csh·tcsh·bash 무엇이든)에서 `printf '%b' '...' | bash` 형태로 보내 항상 bash가 실행합니다. 예전에는 로그인 셸이 csh·tcsh인 서버에서 bash 문법 스크립트가 돌지 않아 설치일이 `확인 불가`, 재부팅 시점과 요약이 `-`로만 나왔습니다. 대상 서버에는 `/bin/bash`만 있으면 됩니다.
+
+접속 계정이 `/var/log/messages`를 읽을 권한이 없으면(일반 계정으로 접속한 경우) 재부팅 표 위에 노란색 `[주의]` 문구로 계정 이름과 함께 알려 줍니다. 이때는 gossh 설정에서 root로 접속하도록 맞추면 됩니다.
+
+---
+
+## 어떻게 사용하는지
+
+### 1. 폐쇄망 환경에서 바로 실행하기
+
+저장소를 받은 디렉터리에서 바이너리와 스크립트에 실행 권한을 준 뒤 호스트 목록만 준비하면 됩니다.
+
+```bash
+chmod +x rhel-health-check health_check.sh
+cp hosts.example.txt hosts.txt
+vi hosts.txt
+
+# 대화형 메뉴로 실행
+./health_check.sh
+
+# 질문 없이 기본값으로 바로 실행
+./health_check.sh -y --hosts hosts.txt
 ```
 
-의존성이 표준 라이브러리뿐이라 `GOFLAGS=-mod=mod`, 모듈 다운로드, 벤더링이 필요 없습니다.
+### 2. `health_check.sh` 상단 변수 맞추기
 
-## 설정
+운영 환경에 맞게 `health_check.sh` 맨 위 변수를 채우면 매번 인자를 넘기지 않아도 됩니다. `USER_ROUTE`를 채우면 실행할 때 `user`를 고르고 해당 이름의 호스트 목록 파일을 자동으로 연결합니다.
 
-`config.example.json`을 복사해 환경에 맞게 수정합니다.
+| 변수 이름 | 기본값 | 설명 |
+|---|---|---|
+| `GOSSH_BIN` | 비어 있음 | `PATH`나 `/usr/local/bin`에 `gossh`가 없을 때 넣는 실행 파일 절대 경로 |
+| `USER_ROUTE` | 비어 있음 | AWX `awx_node_info.sh` 방식의 `info_mn.sh`와 `info.sh`가 들어 있는 디렉터리 또는 `user` 이름을 출력하는 스크립트 경로 |
+| `HOSTS_DIR` | 비어 있음 | `user` 선택 시 `${user}.txt`를 찾을 디렉터리로, 비워 두면 스크립트 위치와 현재 디렉터리 순으로 탐색 |
+| `DEFAULT_HOSTS` | `hosts.txt` | `USER_ROUTE`를 쓰지 않을 때 읽는 기본 호스트 파일 이름 |
+| `CONFIG_FILE` | 비어 있음 | 사용자 정의 설정 JSON 파일 경로 |
+| `REPORT_DIR` | `LOG` | ANSI 색상 코드를 뺀 평문 리포트를 저장할 디렉터리 |
 
-```sh
-cp config.example.json config.json
+### 3. 실행 시 묻는 질문과 기본값
+
+`./health_check.sh`를 실행하면 `USER_ROUTE`가 지정된 경우 먼저 `user`를 고른 뒤 세 가지만 묻습니다. `USER_ROUTE`와 `--hosts` 옵션이 모두 비어 있을 때만 호스트 목록 파일 경로를 먼저 확인합니다.
+
+1. 로테이션 로그 검사 개수는 기본값 `all`로 보관 파일 전체를 검사합니다. `0`을 입력하면 현재 `messages`만 보고, 숫자를 입력하면 최근 로테이션 그 개수만 봅니다. 일부만 보면 그 이전 재부팅은 리포트에서 빠집니다.
+2. 특정일 추가 검사는 `YYYY-MM-DD` 날짜를 입력할 때만 그날 로그를 별도로 뒤집니다. 그냥 Enter를 누르면 건너뜁니다.
+3. 사용량 특정 기간 지정 여부는 기본값이 `N`입니다. `y`를 고를 때만 `sar` 시작일과 종료일을 묻고, 그 외에는 최근 30일 범위와 경보 임계값 90%로 조회합니다.
+
+재부팅 검사는 보관 로그 내 모든 재부팅 전후 1000줄을 항상 기본으로 확인하므로 따로 묻지 않습니다. 자동화 배치에서 질문까지 모두 생략하려면 `-y` 플래그나 `HEALTH_USER` 환경변수를 함께 넘기세요.
+
+```bash
+HEALTH_USER=prod ./health_check.sh -y
 ```
 
-- `runner`: 원격 실행 커맨드 템플릿. `{host}`=대상 호스트, `{cmd}`=실행할 셸 명령.
-  - 기본: `["gossh","{host}","{cmd}"]` — **gossh 호출 형식이 다르면 이 줄만 바꾸면 됩니다.**
-  - 예) 일반 ssh: `["ssh","-o","BatchMode=yes","{host}","{cmd}"]`
-  - 전제: 러너는 `{cmd}`(여러 줄 셸 스크립트)를 원격 셸에서 실행하고 그 호스트의 stdout을 돌려줘야 합니다. 호스트별로 한 번씩 호출합니다.
-- `messages_path`: 기본 `/var/log/messages`
-- `sa_dir`: sar 파일 디렉터리, 기본 `/var/log/sa`
-- `patterns`: 그룹명 → 정규식(ERE) 목록. 그룹명이 리포트 분류에 쓰입니다. 환경에서 자주 보는 하드웨어 키워드를 `hardware` 그룹에 추가하세요.
-- `hardware_key`: dmesg와 교차확인할 그룹명(기본 `hardware`)
-- `boot_markers`: 재부팅 식별 패턴(대소문자 무시). 기본값은 `kernel: [    0.000000] Linux version`처럼 printk 타임스탬프가 붙은 줄과 `rsyslogd: [origin ...] start` 줄까지 잡습니다.
-  - **예전 config.json을 쓰고 있다면** 이 항목을 `config.example.json` 값으로 바꾸세요. 예전 기본값 그대로면 실행 시 새 기본값으로 자동 대체하고 알림을 띄웁니다.
-- `last_cmd`: wtmp 재부팅 기록 명령. 기본 `last -F reboot`(연도·초 포함). 권한이 필요하면 `sudo last -F reboot`.
+### 4. 리포트 읽는 순서
 
-설정을 주지 않으면(`-config` 생략) 내장 기본값으로 동작합니다.
+리포트는 위에 호스트별 상세 내용을 두고 맨 아래에 전체 요약을 배치합니다. 긴 출력에서 요약을 먼저 보려면 터미널 끝이나 `LOG/health-report-*.txt` 파일 하단부터 확인하세요.
 
-## 실행
+1. 맨 아래 `[전체 요약]` 줄과 요약 표에서 `CRITICAL`, `WARN`, `OK`, `CONN_ERR` 대수와 `HW연관` 여부, 90% 이상 최신 피크 시점을 훑어봅니다.
+2. 바로 아래 `[90%+ 고부하 발생 시점 요약]` 블록에서 CPU와 메모리 사용률이 90%를 넘은 날짜와 시간 구간을 확인합니다.
+3. 이상이 잡힌 호스트의 상세 블록으로 올라가 `HW:` 또는 `OS:` 태그, 의심 확률, `↳ [dmesg 연관: ...]` 줄, 1줄 조치 힌트를 대조합니다.
+4. 노란색 `[경고] OS 설치일 참조 파일 수정 의심` 문구가 떴다면 해당 참조 파일이 나중에 손대졌는지 따로 점검합니다.
 
-```sh
-# 기본: 최근 로그 이상 + 최근 재부팅 전후 + sar(최근 30일)
-./rhel-health-check -hosts hosts.txt -config config.json
+리포트에 나오는 조치 힌트는 로그 패턴을 대조해 추정한 참고 문구입니다. 환경이나 장비 구성에 따라 다를 수 있으므로 실제 교체나 복구 작업 전에 반드시 원문 로그와 장비 상태를 추가로 확인해야 합니다.
 
-# 재부팅 전후 깊이 지정, 보관 로그 내 모든 재부팅 확인
-./rhel-health-check -hosts hosts.txt -reboot-depth 500 -all-reboots
+---
 
-# 특정일 로그 점검
-./rhel-health-check -hosts hosts.txt -date 2026-12-05
+## 탐지 대상과 오탐 배제
 
-# sar 날짜 범위 지정, 임계값 85%
-./rhel-health-check -hosts hosts.txt -from 2026-12-01 -to 2026-12-07 -threshold 85
+### 6개 치명 장애 도메인
 
-# 사용량 생략(로그만)
-./rhel-health-check -hosts hosts.txt -no-sar
+| 도메인 | 대표 태그 | 주요 탐지 패턴 |
+|---|---|---|
+| 커널과 OS 치명 오류 | `OS:커널패닉`, `OS:커널BUG`, `OS:커널Oops`, `OS:커널GPF`, `OS:CPU락업(Hard)`, `OS:태스크Hang`, `OS:RCU-Stall`, `OS:메모리고갈(OOM)` | `kernel panic`, `BUG:`, `Oops:`, `general protection fault`, `hard/soft lockup`, D-state `blocked` 반복, `detected stall`, OOM Killer 및 `systemd-oomd` 종료 |
+| 서버 하드웨어 | `HW:CPU-MCE`, `HW:메모리-ECC(UE)`, `HW:펌웨어-GHES/BERT`, `HW:PCIe-AER`, `HW:임계과열`, `HW:전원/팬-IPMI` | MCE 치명 오류, EDAC 비보정 ECC, APEI GHES 치명 메모리 손상 및 `FRU:` 위치, PCIe AER Fatal/Uncorrected, 온도 임계 초과, IPMI PSU·팬·전압 실패 |
+| 물리 스토리지 HW | `HW:디스크-NVMe`, `HW:디스크-SMART`, `HW:디스크-미디어오류`, `HW:RAID컨트롤러`, `HW:SW-RAID`, `HW:디스크-I/O`, `HW:디스크-SATA/SCSI` | NVMe 타임아웃·`Unrecovered Read Error`·`Write Fault`·컨트롤러 다운, `smartd` 치명 경고, `critical medium error`, RAID/HBA(`megaraid_sas`, `mpt3sas`, `mpi3mr`, `smartpqi`, `hpsa`, `aacraid`) Fault, `md/raid` 이탈 |
+| SAN 패브릭과 파일시스템 | `OS:Multipath단절`, `OS:SAN-iSCSI단절`, `OS:SAN-FC경로단절`, `OS:파일시스템-RO`, `OS:파일시스템-XFS`, `OS:파일시스템-EXT4`, `OS:LVM공간고갈`, `OS:스토리지-NFS` | Multipath `all paths down`, iSCSI·FC 포트 단절, 읽기전용 리마운트, XFS 강제 셧다운과 `log I/O error`, EXT4/JBD2 저널 중단, Thin-Pool 고갈, NFS 무응답 반복 |
+| GPU와 InfiniBand | `HW:GPU-Xid`, `HW:GPU-버스이탈`, `HW:IB-HCA` | NVIDIA 치명 Xid(`48, 56~64, 74, 79, 92, 94, 95, 119, 120`), `fallen off the bus`, `nvidia-fabricmanager`·`nvswitch` 치명 오류, Mellanox `mlx4/5_core` 펌웨어·헬스 오류 |
+| 네트워크와 핵심 데몬 | `OS:네트워크-Bonding`, `OS:네트워크-NIC행`, `OS:부팅실패`, `OS:systemd크래시`, `OS:데몬-SSSD`, `OS:루트디스크/인증`, `OS:핵심데몬크래시` | Bonding 전체 슬레이브 단절, `NETDEV WATCHDOG` TX 타임아웃, 응급 셸 진입 및 루트 마운트 실패, `systemd[1]` 코어덤프, `sssd` 비정상 종료, 인증 토큰 오류, 핵심 데몬 `segfault` 반복 |
+
+### 2026-12-23에 더한 크리티컬
+
+| 도메인 | 새로 잡는 것 |
+|---|---|
+| 커널 | `Oops`의 다른 형태(0으로 나누기 등), `OS:커널메모리손상`, `OS:스왑-I/O`, `OS:파일핸들고갈`, RHEL 9 방식 RCU 스톨 |
+| 서버 하드웨어 | RHEL 9·10 과열 문구, `HW:NMI-하드웨어`, `HW:PCIe-DPC`, `HW:PCIe-장치응답없음`, `HW:IOMMU오류`, 보정 안 된 메모리 오류의 여러 문구 |
+| 물리 스토리지 | RHEL 9·10 I/O 오류 문구, `HW:디스크-이탈`, SAS·NVMe SMART 경고, 컨트롤러 멈춤, 디스크가 빠진 채 조립된 `HW:SW-RAID` |
+| SAN과 파일시스템 | XFS 로그 복구 실패, EXT4·JBD2 저널 오류, `OS:마운트실패`(3회 이상, 한두 번은 경고), Thin-Pool 고갈, `OS:SAN-NVMeoF단절`, Lustre·GPFS·GFS2 |
+| GPU와 InfiniBand | Xid `46, 54, 109, 110, 136, 140, 143~150, 154~158` 등, `HW:GPU-초기화실패`(드라이버 판 불일치 포함), `OS:GPU-FabricManager`, `HW:IB-링크`, mlx4·mlx5 치명 오류 |
+| 네트워크와 데몬 | `HW:NIC-하드웨어`, NIC 멈춤, `OS:네트워크-테이블고갈`, `OS:디스크가득참`, 응급 모드 문구, 핵심 서비스 실패 반복 |
+| 재부팅 | `OS:비정상종료`, `OS:커널덤프` |
+
+GPFS와 서버 제조사 관리 프로그램의 문구는 공식 자료로 확인하지 못해, 알려진 형태로만 넣었습니다.
+
+### 경고 단계에서 보는 것
+
+| 분야 | 태그 |
+|---|---|
+| 하드웨어 | `HW:메모리-ECC(CE)`, `HW:메모리-ECC(CE)폭주`, `HW:PCIe-AER(보정)`, `HW:PCIe-슬롯링크`, `HW:IOMMU-접근오류`, `HW:NMI-원인미상`, `HW:BMC통신`, `HW:서버관리에이전트`, `HW:USB` |
+| 디스크·RAID | `HW:디스크-SMART경고`, `HW:디스크-SATA링크`, `HW:디스크-용량변경`, `HW:RAID-이벤트`, `HW:RAID-리셋` |
+| GPU·InfiniBand | `HW:GPU-Xid(앱)`, `HW:GPU-Xid(기타)`, `HW:GPU-SXid`, `HW:IB-경고` |
+| 커널·앱 | `OS:커널경고`, `OS:커널오류(기타)`, `OS:메모리할당실패`, `OS:시계불안정`, `OS:프로세스제한`, `OS:앱크래시`, `OS:kdump불가`, `OS:감사로그` |
+| 파일시스템 | `OS:파일시스템-경고`, `OS:파일시스템-Lustre`, `OS:스토리지-NFS경고`, `OS:네트워크스토리지`, `OS:자동마운트` |
+| 네트워크·데몬 | `OS:네트워크-본딩일부`, `OS:네트워크-IP충돌`, `OS:네트워크-링크끊김`(5회 이상), `OS:네트워크-장치해제지연`, `OS:계정조회(LDAP)`, `OS:시각동기실패`(3회 이상), `OS:로그유실`, `OS:전원버튼`, `OS:서비스실패` |
+
+### 크리티컬에서 빼는 항목
+
+보정된 ECC·PCIe 오류, 사용자 Xid, 파일시스템 경고, 커널 `WARNING`은 크리티컬에서만 빼고 경고에서 셉니다.
+
+
+- `debug:` 디버그 로그
+- 단일 비트 자동 보정 ECC(`Corrected error`, `CMCI`, `single-bit ECC`)와 단발성 APEI 보정 블록
+- 부팅 시 `EDAC` 드라이버 초기화, `rasdaemon` 트레이스포인트 활성화, `mcelog` 정상 기동 알림
+- 온도 정상 복구(`temperature normal`)와 치명 오류가 동반되지 않은 단순 `EXT4`/`XFS` 경고
+- 사용자 애플리케이션에서 유발된 GPU Xid(`13, 31, 32, 43, 45`)와 사용자 공간 `traps:` GPF
+- 단독 크래시가 없는 비치명 커널 `WARNING: CPU:` 스택 추적
+- 광학·이동식 드라이브(`sr*`, `scd*`, `fd*`, `loop*`)의 미디어 미삽입 프로브
+- SAN 경로 단절(`Multipath`, `iSCSI`, `FC`)과 같은 블록 장치에서 파생된 2차 `HW:디스크-I/O` 오류
+
+---
+
+## `rhel-health-check` 직접 실행과 주요 플래그
+
+`health_check.sh`를 거치지 않고 바이너리를 직접 호출해 세부 옵션을 바꿀 수 있습니다.
+
+```bash
+# 기본 실행: 현재 + 보관 로테이션 전체, 모든 재부팅 전후 1000줄, last 대조, sar 30일
+./rhel-health-check -hosts hosts.txt
+
+# gossh 경로를 직접 넘겨 실행
+./rhel-health-check -hosts hosts.txt -gossh-bin /opt/mgmt/bin/gossh
+
+# 보관 로그 전체 + 특정일 추가 검사
+./rhel-health-check -hosts hosts.txt -all-logs -date 2026-12-10
 ```
-
-리포트는 콘솔과 파일(`-out`, 기본 `health-report-<시각>.txt`)에 동시에 남습니다. 출력이 폐쇄망 밖으로 나갈 일이 없습니다.
-
-### 플래그
 
 | 플래그 | 기본값 | 설명 |
 |---|---|---|
-| `-hosts` | `hosts.txt` | 대상 호스트 목록(줄바꿈, `#` 주석) |
-| `-config` | (내장 기본값) | 설정 JSON |
-| `-date` | | 특정일 로그 검사 (YYYY-MM-DD) |
-| `-reboot-depth` | `300` | 재부팅 전후로 볼 줄 수 |
-| `-all-reboots` | `false` | 보관 로그 내 모든 재부팅(기본: 최근 1회) |
-| `-from` / `-to` | 30일 전 / 오늘 | sar 날짜 범위 |
-| `-threshold` | `90` | 사용률 경보 임계값(%) |
-| `-concurrency` | `10` | 동시 접속 호스트 수 |
-| `-timeout` | `120` | 호스트별 원격 명령 타임아웃(초) |
-| `-no-sar` | `false` | sar 점검 생략 |
-| `-rotated` | `-1` | 재부팅 검사에 넣을 로테이션 파일 수(최신 순). `-1`=남아 있는 전체, `0`=현재 파일만 |
-| `-no-last` | `false` | last(wtmp) 대조 생략 |
-| `-out` | 자동 | 리포트 저장 경로 |
+| `-hosts` | `hosts.txt` | 대상 호스트 목록 파일 경로로 `#` 주석 허용 |
+| `-config` | 내장 기본값 | 설정 JSON 파일 경로 |
+| `-gossh-bin` | 자동 탐색 | `gossh` 실행 파일 경로로 `GOSSH_BIN` 환경변수 지원 |
+| `-rotated` | `-1` | 현재 `messages` 외에 추가로 읽을 최근 로테이션 개수로 `-1`은 보관된 전체, `0`은 현재 파일만 검사 |
+| `-all-logs` | `false` | 보관된 로테이션(`messages-*`, `messages.N`) 전체 검사로 `-rotated -1`과 같음 |
+| `-min-score` | 내장 기본값 | 내부 판정 임계값 조정용으로 `0`을 주면 기본 설정 적용 |
+| `-date` | 비어 있음 | `YYYY-MM-DD` 형식 특정일 로그 존재 여부와 이상 유무 추가 검사 |
+| `-reboot-depth` | `1000` | 재부팅 전후로 확인할 로그 줄 수 |
+| `-all-reboots` | `true` | 보관 로그 안의 모든 재부팅 확인으로 `-all-reboots=false`는 최근 1회만 확인 |
+| `-from` / `-to` | 30일 전 / 오늘 | `YYYY-MM-DD` 형식의 `sar` 조회 기간 |
+| `-threshold` | `90` | 고부하 구간으로 기록할 CPU·메모리 임계값, 단위 퍼센트 |
+| `-concurrency` | `10` | 재부팅 컨텍스트 및 `per_host` 동시 실행 수 |
+| `-batch-size` | `100` | `gossh` 일괄 실행 시 한 번에 묶을 호스트 수로 `0`을 주면 분할 안 함 |
+| `-timeout` | `120` | 명령 실행 타임아웃, 단위 초 |
+| `-color` | `auto` | 터미널 색상 출력 모드: `auto`, `always`, `never` |
+| `-no-sar` | `false` | `sar` 사용량 점검 생략 |
+| `-no-last` | `false` | `last`(wtmp) 재부팅 기록과 로그 부팅 마커 대조 생략 |
+| `-no-warn` | `false` | 경고 단계를 빼고 크리티컬만 표시 |
+| `-out` | 자동 생성 | 평문 리포트 저장 경로로 비워 두면 `health-report-<시각>.txt`로 저장 |
 
-## 동작 방식 (호스트당 최대 3회 원격 호출)
+---
 
-1. **로그 1회**: messages 이상(grep) + dmesg 하드웨어(grep) + 재부팅 마커(현재+로테이션, gz는 zcat) + (지정 시) 날짜 검사 + `last -F reboot`
-2. **재부팅 컨텍스트 1회**: 선택된 재부팅 위치(파일+줄번호) 전후 `-reboot-depth`줄을 sed로 추출
-3. **sar 1회**: from~to 각 날짜 sa 파일에서 `sar -u`(CPU)·`sar -r`(MEM)를 한 번에 수집
+## 출력을 터미널에 잘못 붙여넣어도 안전하게
 
-sa 파일명은 신형 `saYYYYMMDD` 우선, 없으면 구형 `saDD`로 자동 처리합니다.
+리포트(화면 출력과 저장 파일)와 진행 메시지는 모든 줄이 `# `로 시작하는 셸 주석입니다. 로그 원문에 `;`, `|`, `$( )`, 백틱, `>` 같은 셸 문법이 섞여 있어도 터미널에 통째로 붙여넣었을 때 아무 명령도 실행되지 않습니다. 로그에서 온 ESC·CR 같은 제어문자는 `\x1b`처럼 보이는 표기로, 탭은 공백으로 바꿔 출력합니다.
 
-## 재부팅 판정 방식
+원격 점검 스크립트는 `( ... )` 서브셸로 감싸 보내므로, 그 내용을 붙여넣어도 `exit`가 현재 셸을 닫지 않습니다. 원격 스크립트에는 재부팅·종료 계열 명령이 없습니다(`last` 결과는 `grep '^reb[o]ot'`로 거름). `health_check.sh`도 전체를 서브셸로 감쌌고, 터미널에 붙여넣은 경우를 감지하면 아무것도 실행하지 않고 안내만 출력합니다.
 
-- 마커 줄(Linux version, Command line, Startup finished, rsyslogd start …)을 파일·줄 순서로 모아 **같은 파일에서 5000줄 이내로 이어지면 한 번의 부팅**으로 묶습니다. 새 `Linux version` 줄이 나오면 새 부팅입니다.
-- `rsyslogd ... start` 줄만 있는 묶음은 서비스 재시작일 수 있어 "약한 마커"로 표시하고, 기본(최근 1회)에서는 커널/systemd 마커가 있는 부팅을 우선 고릅니다.
-- `last -F reboot`의 재부팅마다 ±15분 안에 로그 마커가 있는지 봅니다.
-  - **로그에서 부팅 확인** / **[주의] 검사한 로그 기간 안인데 마커 없음**(패턴 미탐 또는 로그 유실 의심) / **검사 범위 밖**(`-rotated`로 줄여서 안 본 로테이션) / **보관 기간 밖**(logrotate로 이미 삭제)
-  - "가장 오래된 기록"은 검사한 가장 오래된 파일의 첫 줄 시각입니다.
-- syslog 기본 포맷은 연도가 없어 대상 호스트의 현재 날짜 기준으로 연도를 붙입니다(1년 넘은 로그는 연도가 틀릴 수 있음).
+csh·tcsh(와 기본 설정의 zsh)는 터미널에서 직접 입력한 `#` 줄을 주석으로 보지 않고 `#`라는 명령으로 실행하려 합니다. 그래서 리포트에서는 명령을 이어 붙이거나 다시 불러올 수 있는 문자 `;` `|` `&` `<` `>` 백틱 `!`를 전각 문자(`；` `｜` `＆` `＜` `＞` `｀` `！`)로 바꿔 출력합니다. csh에 붙여넣어도 줄마다 `#: Command not found.` 같은 오류만 나고 아무 명령도 실행되지 않습니다. 로그 원문을 그대로 보려면 대상 서버의 원본 로그를 확인하세요.
 
-## 붙여넣기 안전
+csh 터미널에 원격 점검 스크립트나 `health_check.sh` 본문을 붙여넣으면 bash 문법이라 줄마다 오류가 나고, `grep`처럼 입력을 기다리는 명령이 있으면 Ctrl-C로 빠져나오면 됩니다. 재부팅·종료 계열 명령은 들어 있지 않습니다.
 
-리포트·진행 메시지를 실수로 터미널에 붙여넣어도 명령이 실행되지 않게 만들었습니다.
+---
 
-- 출력하는 **모든 줄 앞에 `# `**가 붙어 셸 주석이 됩니다. 로그 원문(예: sshd 사용자명)에 `; reboot`, `$(...)`, 백틱, `>` 같은 문자열이 섞여 있어도 실행·리다이렉트되지 않습니다.
-- 로그 속 **터미널 제어문자(ESC, BEL, CR 등)는 `\xNN`으로 바꿔** 출력합니다. ESC 시퀀스로 화면을 가리거나 클립보드를 바꾸는 일을 막습니다.
-- 원격 스크립트에는 재부팅·종료 계열 명령이 없고(`go test`로 확인), 전체를 `( ... )` 서브셸로 감싸 붙여넣어도 현재 셸을 닫거나(`exit`) 설정을 바꾸지 않습니다.
-- bash·sh는 대화형에서도 `#` 주석을 인식하지만, **csh·tcsh(와 기본 설정의 zsh)는 터미널에서 직접 입력한 `#` 줄을 `#`라는 명령으로 실행하려 합니다.** 그래서 명령을 이어 붙이거나 다시 불러올 수 있는 문자 `;` `|` `&` `<` `>` 백틱 `!`는 전각 문자(`；` `｜` `＆` `＜` `＞` `｀` `！`)로 바꿔 출력합니다. csh에 붙여넣어도 줄마다 `#: Command not found.` 같은 오류만 나고 아무 명령도 실행되지 않습니다(`go test`가 pty로 tcsh·csh에 붙여넣어 확인). 로그 원문 그대로는 대상 서버의 원본 로그에서 확인하세요.
+## 설정 파일에서 바꿀 수 있는 것
 
-## 전제 / 주의
+`config.example.json`에 없는 항목은 내장 기본값을 씁니다. `crash_dir`로 커널 덤프 위치를 직접 정할 수 있고, `warn_rules`로 경고 규칙을 통째로 바꿀 수 있습니다. 특정 경고가 회사 환경에서 너무 자주 나오면 `warn_rules`에서 그 규칙을 빼거나 `repeat_min`으로 최소 횟수를 정하면 됩니다.
 
-- **sar**: 대상 호스트에 sysstat가 설치·수집 중이어야 합니다. CPU는 `sar -u`의 `100-%idle`, 메모리는 `sar -r`의 `%memused` 기준. sa 파일이 없으면 "데이터 없음"으로 표시됩니다.
-- **dmesg**: 커널 링버퍼 특성상 재부팅하면 비므로, 하드웨어 장애가 messages에만 있고 dmesg에 없을 수 있습니다(리포트에 그렇게 표시). 접근에 권한이 필요하면 러너에서 `sudo dmesg`로 바꾸세요.
-- **로그 날짜**: rsyslog 기본 포맷(연도 없음, 일자 공백 패딩: `Dec  1`)을 가정합니다. `RSYSLOG_TraditionalFileFormat` 기준.
-- **gossh**: 호출 형식/옵션이 다르면 `config.json`의 `runner`만 맞추면 됩니다.
-- **원격 로그인 셸**: `{cmd}`에는 점검 스크립트가 `printf '%b' '...' | bash` 한 줄로 들어가서, 대상 계정의 로그인 셸이 csh·tcsh여도 항상 bash로 실행됩니다(대상 호스트에 `/bin/bash` 필요). 예전에는 csh 계정에서 bash 문법이 돌지 않아 재부팅·last·날짜 결과가 비어 나왔습니다.
-- **권한**: `/var/log/messages`를 읽으려면 root로 접속해야 합니다. 일반 계정이면 로그·재부팅 결과가 비어 나옵니다.
-- 패턴은 모두 `config.json`에서 수정 가능합니다. 오탐이 많으면 해당 패턴을 좁히세요.
+---
 
-## HOME-TEST(Claude Code)로 검증
+## 소스 코드는 어디에
 
-1. 이 폴더를 점검용 VM/워크스테이션으로 가져갑니다.
-2. 단위 테스트: `go test ./...` (로그 분류·재부팅·sar 파싱 검증 포함)
-3. 실제 호스트 대상: `config.json`의 `runner`를 환경의 gossh로 맞춘 뒤 소수 호스트로 먼저 실행해 리포트를 확인합니다.
-4. 러너를 `["bash","-c","{cmd}"]`로, `messages_path`를 샘플 로그로 두면 원격 없이 로컬에서 파이프라인을 재현할 수 있습니다(테스트 코드가 이 방식 사용).
+`rhel-log-health-check` 브랜치에는 서버에서 실행하는 데 필요한 파일(`rhel-health-check` 바이너리, `health_check.sh`, 설정·호스트 예시, 문서)만 있습니다. 바이너리는 Go 표준 라이브러리만으로 만든 정적 실행 파일이라 관리 서버에 Go가 없어도 됩니다.
+
+Go 소스와 시험은 `master` 브랜치의 `HPC/rhel-log-health-check`에 있습니다. 외부 모듈이 없어 그 폴더만 있으면 인터넷 없이 빌드됩니다.
+
+```bash
+cd HPC/rhel-log-health-check
+go test ./...
+./setup.sh
+```
+
+시험에 쓰는 로그 문구와 기대 판정은 `testdata/coverage/cases.txt`에 한 줄씩 있습니다. 놓친 로그를 찾으면 여기에 한 줄을 더하고 `rules_more.go`(크리티컬)나 `warn.go`(경고)에 규칙을 넣으면 됩니다. 어떤 문제를 왜 고쳤는지는 `탐지확대_계획서.md`에 있습니다.
