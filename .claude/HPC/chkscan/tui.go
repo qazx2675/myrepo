@@ -177,11 +177,11 @@ func (u *ui) hit(i int, q string) bool {
 	return strings.Contains(strings.ToLower(it.Name+"\n"+it.Src), strings.ToLower(q))
 }
 
-// status 는 결과를 붙인 뒤의 OK/FAIL 이다.
+// status 는 결과를 붙인 뒤의 OK/FAIL 이다. 하나라도 가릴 수 없으면 ? 다.
 func (u *ui) status(no int) string {
 	s := ""
 	for _, r := range u.rows {
-		if r.No == no && s != "FAIL" {
+		if r.No == no && s != "FAIL" && (s != "?" || r.Status == "FAIL") {
 			s = r.Status
 		}
 	}
@@ -642,6 +642,8 @@ func (u *ui) drawList(x, w int) {
 		}
 		if s := u.status(it.No); s == "FAIL" {
 			tail = append(tail, span{" FAIL", stFail})
+		} else if s == "?" {
+			tail = append(tail, span{" 미확인", stWarn})
 		} else if s != "" {
 			tail = append(tail, span{" " + s, stOK})
 		}
@@ -802,6 +804,8 @@ func (u *ui) bottomLines(w int) (out []span, cx, cy int) {
 				st = stDim
 			} else if r.Status == "FAIL" {
 				st = stFail
+			} else if r.Status == "?" {
+				st = stWarn
 			}
 			add(pad(r.Status, 4)+"  "+pad(clean(r.Item), iw)+"  "+pad(clean(r.Value), vw)+"  "+r.Where, st)
 		}

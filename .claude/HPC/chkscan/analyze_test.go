@@ -40,13 +40,19 @@ func TestDemo(t *testing.T) {
 		name string
 		want Check
 	}{
-		{"selinux", Check{"selinux", "/etc/selinux/config", "SELINUX=disabled", 4, false}},
-		{"chrony", Check{"chrony", "systemctl is-active chronyd", "active", 3, false}},
-		{"ulimit", Check{"ulimit", "/etc/security/limits.conf", "nofile>=65536", 5, false}},
-		{"ldap", Check{"ldap_site", "/etc/sssd/sssd.conf", "ldap_uri 값 있음", 4, false}},
-		{"kdump", Check{"kdump", "/sys/kernel/kexec_crash_size", "?get_kdump_size", 4, true}},
+		{"selinux", Check{"selinux", "/etc/selinux/config", "SELINUX=disabled", 4, false, ""}},
+		{"chrony", Check{"chrony", "systemctl is-active chronyd", "active", 3, false, ""}},
+		{"ulimit", Check{"ulimit", "/etc/security/limits.conf", "nofile>=65536", 5, false, ""}},
+		{"ldap", Check{"ldap_site", "/etc/sssd/sssd.conf", "ldap_uri 값 있음", 4, false, ""}},
+		{"kdump", Check{"kdump", "/sys/kernel/kexec_crash_size", "?get_kdump_size", 4, true, ""}},
 	} {
 		a := Analyze(demo(t, c.name), nil)
+		if len(a.Checks) == 1 {
+			if a.Checks[0].Msg == "" {
+				t.Errorf("%s: 문구 없음", c.name)
+			}
+			a.Checks[0].Msg = ""
+		}
 		if a.Err != "" || len(a.Checks) != 1 || a.Checks[0] != c.want {
 			t.Errorf("%s: err=%q got %+v want %+v", c.name, a.Err, a.Checks, c.want)
 		}

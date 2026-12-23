@@ -25,12 +25,57 @@ type Entry struct {
 // DecodeText drops BOM and CR; EUC-KR to UTF-8 when b is not valid UTF-8.
 func DecodeText(b []byte) string {
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
-	if !utf8.Valid(b) {
-		if d, err := korean.EUCKR.NewDecoder().Bytes(b); err == nil {
-			b = d
+	if !utf8.Valid(b) { // 두 인코딩이 섞인 파일이 있어 줄마다 정한다
+		ls := bytes.Split(b, []byte("\n"))
+		for i, l := range ls {
+			if isUTF8(l) {
+				ls[i] = bytes.ToValidUTF8(l, []byte("\uFFFD"))
+			} else if d, err := korean.EUCKR.NewDecoder().Bytes(l); err == nil {
+				ls[i] = d
+			}
 		}
+		b = bytes.Join(ls, []byte("\n"))
 	}
 	return strings.ReplaceAll(string(b), "\r", "")
+}
+
+// isUTF8 은 한글 같은 3바이트 글자가 깨진 바이트만큼은 있는 줄을 UTF-8 로 본다.
+func isUTF8(l []byte) bool {
+	wide, bad, multi := 0, 0, 0
+	for len(l) > 0 {
+		r, n := utf8.DecodeRune(l)
+		switch {
+		case wide > 0 && !utf8.FullRune(l): // 글자 중간에서 잘린 끝
+			return wide >= bad
+		case r == utf8.RuneError && n == 1:
+			bad++
+		case n >= 3:
+			wide++
+		case n == 2:
+			multi++
+		}
+		l = l[n:]
+	}
+	return wide > 0 && wide >= bad || bad+multi == 0
+}
+
+// script 는 bash, sh 와 그 옵션을 떼고 스크립트와 인자만 남긴다.
+func script(f []string) []string {
+	if b := filepath.Base(f[0]); b != "bash" && b != "sh" {
+		return f
+	}
+	f = f[1:]
+	for len(f) > 0 && len(f[0]) > 1 && (f[0][0] == '-' || f[0][0] == '+') {
+		o := f[0]
+		f = f[1:]
+		if o == "--" {
+			break
+		}
+		if len(f) > 0 && !strings.HasPrefix(o, "--") && strings.ContainsAny(o[len(o)-1:], "oO") { // 값을 받는 옵션
+			f = f[1:]
+		}
+	}
+	return f
 }
 
 func fileExists(p string) bool {
@@ -49,10 +94,7 @@ func LoadList(runTxt, scriptDir string) ([]Entry, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		f := strings.Fields(line)
-		if f[0] == "bash" || f[0] == "sh" {
-			f = f[1:]
-		}
+		f := script(strings.Fields(line))
 		if len(f) == 0 {
 			continue
 		}

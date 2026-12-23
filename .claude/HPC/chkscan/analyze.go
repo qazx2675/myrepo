@@ -24,6 +24,7 @@ type Check struct {
 	Std     string // the condition that means OK
 	Line    int    // line of the condition
 	Unknown bool   // true when Std contains ?
+	Msg     string // 이 체크가 출력하는 FAIL 문구. 여러 개면 줄바꿈으로 나눈다
 }
 
 type Analysis struct {
@@ -321,7 +322,10 @@ const ( // 끝나는 범위
 )
 
 type exitRec struct {
-	c     *cond
+	c     *cond // 결과 표기에 쓰는 조건: FAIL 을 따로 출력한 앞 갈래는 뺀다
+	full  *cond // 실제로 여기까지 오는 조건
+	env   map[string][]alt
+	brk   bool
 	kind  string // 그때까지 출력한 결과, 오류 종료는 "ERR"
 	level int
 	line  int
@@ -329,6 +333,7 @@ type exitRec struct {
 
 type pending struct {
 	item   string
+	msg    string
 	frames []frame
 	line   int
 	site   uint
@@ -347,6 +352,7 @@ type analyzer struct {
 	last    *cond
 	depth   int
 	steps   int
+	argv    []val            // "$@", 모르면 nil
 	saved   map[string][]alt // 함수를 나갈 때 되돌릴 변수
 	pend    []pending
 	sites   map[uint]bool
@@ -432,8 +438,9 @@ func filesByText(src string) []Ref {
 
 func (a *analyzer) addCheck(c Check) {
 	c.Unknown = strings.Contains(c.Std, "?")
-	for _, o := range a.res.Checks {
+	for i, o := range a.res.Checks {
 		if o.Item == c.Item && o.Target == c.Target && o.Std == c.Std {
+			a.res.Checks[i].Msg = strings.Join(appendNew(strings.Split(o.Msg, "\n"), c.Msg), "\n")
 			return
 		}
 	}
@@ -454,7 +461,7 @@ func (a *analyzer) finish(p pending) {
 	}
 	a.sites[p.site] = true
 	if len(fs) == 0 {
-		a.addCheck(Check{Item: p.item, Std: "?조건 없음", Line: p.line})
+		a.addCheck(Check{Item: p.item, Std: "?조건 없음", Line: p.line, Msg: p.msg})
 		return
 	}
 	near, outer := fs[len(fs)-1], fs[:len(fs)-1]
@@ -500,13 +507,17 @@ func (a *analyzer) finish(p pending) {
 	if near.c.flag || near.line == 0 {
 		near.line = near.c.line()
 	}
-	a.addCheck(Check{Item: p.item, Target: tgt, Std: std, Line: near.line})
+	a.addCheck(Check{Item: p.item, Target: tgt, Std: std, Line: near.line, Msg: p.msg})
 }
 
 // missed 는 흐름을 따라가며 못 잡은 FAIL 출력을 ? 로라도 남긴다.
 func (a *analyzer) missed(f *syntax.File) {
 	syntax.Walk(f, func(n syntax.Node) bool {
-		if x, ok := n.(*syntax.CallExpr); !ok || a.sites[x.Pos().Offset()] {
+		x, ok := n.(*syntax.CallExpr)
+		if !ok || len(x.Args) == 0 || a.sites[x.Pos().Offset()] {
+			return true
+		}
+		if c := x.Args[0].Lit(); c != "echo" && c != "printf" {
 			return true
 		}
 		t := reEcho.ReplaceAllString(a.text(n), "")
@@ -516,7 +527,11 @@ func (a *analyzer) missed(f *syntax.File) {
 			if strings.ContainsAny(it, "$`") {
 				it = "?"
 			}
-			a.addCheck(Check{Item: it, Std: "?조건 확인 필요", Line: line(n)})
+			msg := "" // printf 의 문구는 알 수 없다
+			if x.Args[0].Lit() == "echo" {
+				msg = strings.TrimSpace(reExpand.ReplaceAllString(t, hole))
+			}
+			a.addCheck(Check{Item: it, Std: "?조건 확인 필요", Line: line(n), Msg: msg})
 		}
 		return true
 	})
@@ -1033,6 +1048,10 @@ func (a *analyzer) callFiles(c *syntax.CallExpr) {
 func (a *analyzer) words(ws []*syntax.Word) []val {
 	out := []val{}
 	for _, w := range ws {
+		if vs, ok := a.allArgs(w); ok {
+			out = append(out, vs...)
+			continue
+		}
 		out = append(out, a.word(w))
 	}
 	return out
@@ -1733,6 +1752,7 @@ func (a *analyzer) fork(arms []arm) {
 			msgs[i] = a.msg
 			for j := range a.exits {
 				a.exits[j].c = join('&', own, a.exits[j].c)
+				a.exits[j].full = join('&', full, a.exits[j].full)
 			}
 			outs = append(outs, outcome{full, a.env, a.msg, a.dead, a.exits})
 			a.env, a.path, a.exits, a.msg, a.dead = env, path, exits, msg, 0
@@ -1767,6 +1787,23 @@ func (a *analyzer) fork(arms []arm) {
 	}
 	if len(live) == 0 {
 		a.dead = dead
+		return
+	}
+	a.merge(live)
+}
+
+// merge 는 여러 길의 변수를 하나로 합치고 그 뒤 코드를 이어 간다.
+func (a *analyzer) merge(outs []outcome) {
+	var live []outcome
+	for _, o := range outs {
+		if o.c.op != 'f' {
+			live = append(live, o)
+		}
+	}
+	if len(outs) > 0 {
+		a.dead = 0
+	}
+	if len(live) == 0 {
 		return
 	}
 	a.env = map[string][]alt{}
@@ -1811,22 +1848,32 @@ func (a *analyzer) leave(e exitRec) {
 	}
 }
 
-// scope 는 body 안의 level 탈출을 끝내고 더 바깥으로 나가는 탈출만 남긴다. 탈출이 있었는지 돌려준다.
-func (a *analyzer) scope(level int, body func()) bool {
+// scope 는 body 안의 level 탈출을 끝내고 더 바깥으로 나가는 탈출만 남긴다. 탈출이 있었는지와
+// body 다음(return, continue 포함)으로 가는 길, break 한 길을 준다. 변수를 합치는 것은 부른 쪽이 한다.
+func (a *analyzer) scope(level int, body func()) (left bool, next, broke []outcome) {
 	path, exits := a.path, a.exits
 	a.exits = nil
 	body()
 	got := a.exits
 	a.path, a.exits = path, exits
+	rest := cTrue // 앞에서 빠져나가지 않은 조건
 	for _, e := range got {
 		if e.level != level {
 			a.leave(e)
+			continue
+		}
+		o := outcome{c: join('&', rest, e.full), env: e.env}
+		rest = join('&', rest, not(e.full))
+		if e.brk {
+			broke = append(broke, o)
+		} else {
+			next = append(next, o)
 		}
 	}
-	if a.dead == level {
-		a.dead = 0
+	if a.dead == 0 {
+		next = append([]outcome{{c: rest, env: a.env}}, next...) // 나중에 끝난 길이 앞에 온다
 	}
-	return len(got) > 0
+	return len(got) > 0, next, broke
 }
 
 func (a *analyzer) runList(list []*syntax.Stmt) *cond {
@@ -1983,18 +2030,27 @@ func (a *analyzer) caseClause(x *syntax.CaseClause) {
 
 func (a *analyzer) forClause(x *syntax.ForClause) {
 	it, ok := x.Loop.(*syntax.WordIter)
-	var words []string
+	var words []val
 	known := ok && !x.Select && it.InPos.IsValid()
 	if ok {
 		for _, w := range it.Items {
+			if vs, ok := a.allArgs(w); ok {
+				for _, v := range vs {
+					known = known && v.known
+				}
+				words = append(words, vs...)
+				continue
+			}
 			v := a.word(w)
 			switch {
 			case !v.known || strings.Contains(v.text, "{"):
 				known = false
 			case strings.HasPrefix(a.text(w), `"`) || strings.HasPrefix(a.text(w), "'"):
-				words = append(words, v.text)
+				words = append(words, lit(v.text))
 			default:
-				words = append(words, strings.Fields(v.text)...)
+				for _, f := range strings.Fields(v.text) {
+					words = append(words, lit(f))
+				}
 			}
 		}
 	}
@@ -2006,20 +2062,48 @@ func (a *analyzer) forClause(x *syntax.ForClause) {
 		a.once(x.Do)
 		return
 	}
+	alive, falls := cTrue, true // alive 는 아직 break 하지 않은 조건
+	var broke []outcome
 	for _, w := range words {
-		if a.dead != 0 {
-			return
+		if a.dead != 0 || alive.op == 'f' {
+			break
 		}
-		a.addFile(w, line(x))
-		a.set(it.Name.Value, lit(w))
-		a.scope(deadLoop, func() { a.runList(x.Do) })
+		a.addFile(w.text, line(x))
+		a.set(it.Name.Value, w)
+		n := len(a.exits)
+		_, next, b := a.scope(deadLoop, func() { a.runList(x.Do) })
+		for i := n; i < len(a.exits); i++ {
+			a.exits[i].full = join('&', alive, a.exits[i].full)
+		}
+		for i := range b {
+			c := b[i].c
+			b[i].c = join('&', alive, c)
+			broke = append([]outcome{b[i]}, broke...)
+			b[i].c = not(c)
+		}
+		for _, o := range b {
+			alive = join('&', alive, o.c)
+		}
+		if falls = len(next) > 0; !falls {
+			break
+		}
+		a.merge(next)
+	}
+	if len(broke) > 0 {
+		if falls {
+			broke = append([]outcome{{c: alive, env: a.env}}, broke...)
+		}
+		a.merge(broke)
 	}
 }
 
 // once 는 몇 번 돌지 모르는 반복을 0번 또는 1번 도는 갈림길로 본다.
 func (a *analyzer) once(body []*syntax.Stmt) {
 	in := &cond{op: 'a', size: 1, at: &atom{loop: true}}
-	a.fork([]arm{{cond: func() *cond { return in }, body: func() { a.scope(deadLoop, func() { a.runList(body) }) }}, {}})
+	a.fork([]arm{{cond: func() *cond { return in }, body: func() {
+		_, next, broke := a.scope(deadLoop, func() { a.runList(body) })
+		a.merge(append(next, broke...))
+	}}, {}})
 }
 
 // reSet 은 변수가 바뀔 수 있는 곳이다.
@@ -2061,8 +2145,9 @@ func (a *analyzer) unsettle(loop syntax.Node) {
 // positional 은 $1.. 을 채우고 이전 값을 준다. args 가 nil 이면 모르는 값이다.
 func (a *analyzer) positional(args []val) map[string][]alt {
 	save := map[string][]alt{}
+	a.argv = args
 	all := val{known: true, raw: "$*"}
-	for i := 1; i <= 9; i++ {
+	for i := 1; i <= max(9, len(args)); i++ {
 		k := strconv.Itoa(i)
 		save[k], a.env[k] = a.env[k], nil
 		if i <= len(args) {
@@ -2083,23 +2168,34 @@ func (a *analyzer) positional(args []val) map[string][]alt {
 	return save
 }
 
+// allArgs 는 w 가 "$@" 이고 인자를 알 때 그 인자들이다.
+func (a *analyzer) allArgs(w *syntax.Word) ([]val, bool) {
+	if a.argv == nil || len(w.Parts) != 1 || ident(w) != "@" {
+		return nil, false
+	}
+	_, quoted := w.Parts[0].(*syntax.DblQuoted)
+	return a.argv, quoted
+}
+
 func (a *analyzer) callFn(name string, args []val) *cond {
 	a.called[name] = true
 	un := unknown(name, nil)
 	if a.depth >= maxDepth {
 		return un
 	}
-	outer, c := a.saved, cTrue
+	outer, argv, c := a.saved, a.argv, cTrue
 	a.saved = a.positional(args)
 	a.depth++
-	if a.scope(deadFn, func() { c = a.run(a.funcs[name].Body) }) {
+	left, next, _ := a.scope(deadFn, func() { c = a.run(a.funcs[name].Body) })
+	if left {
 		c = un
 	}
+	a.merge(next)
 	a.depth--
 	for k, v := range a.saved {
 		a.env[k] = v
 	}
-	a.saved = outer
+	a.saved, a.argv = outer, argv
 	return c
 }
 
@@ -2136,7 +2232,7 @@ func (a *analyzer) call(s *syntax.Stmt, x *syntax.CallExpr) *cond {
 		a.print(name, x, args[1:])
 		return cTrue
 	case "exit", "return", "continue", "break":
-		e := exitRec{c: cTrue, kind: a.msg, level: deadExit, line: line(x)}
+		e := exitRec{c: cTrue, full: cTrue, env: clone(a.env), brk: name == "break", kind: a.msg, level: deadExit, line: line(x)}
 		if name == "return" && a.depth > 0 {
 			e.level = deadFn
 		} else if name == "continue" || name == "break" {
@@ -2176,8 +2272,9 @@ func (a *analyzer) call(s *syntax.Stmt, x *syntax.CallExpr) *cond {
 var (
 	reAnsi    = regexp.MustCompile(`(?:\\033|\\0?33|\\e|\\E|\\x1[bB]|\x1b)\[[0-9;]*m`)
 	reStatus  = regexp.MustCompile(`^\s*(OK|FAIL|INFO)(?:[^A-Za-z0-9_]|$)`)
-	reVerb    = regexp.MustCompile(`%[-+ 0#]*[0-9*]*(?:\.[0-9*]+)?[a-zA-Z%]`)
+	reVerb    = regexp.MustCompile(`%([-+ 0#]*)(\*|[0-9]*)(\.(?:\*|[0-9]*))?[a-zA-Z%]`)
 	reEcho    = regexp.MustCompile(`^(?:echo|printf)\s+(?:-\w+\s+)?`)
+	reExpand  = regexp.MustCompile(`\$(?:\w+|\{[^}]*\}|\([^)]*\))|\x60[^\x60]*\x60`)
 	reEchoOpt = regexp.MustCompile(`^-[neE]+$`)
 	escapes   = strings.NewReplacer(`\n`, "\n", `\t`, "\t")
 )
@@ -2191,6 +2288,48 @@ func itemOf(text string) string {
 		return "?"
 	}
 	return strings.TrimRight(f[0], ":,|")
+}
+
+// format 은 printf 처럼 형식을 채운다. 인자가 남으면 형식을 되풀이한다.
+func format(f string, args []val) string {
+	var sb strings.Builder
+	next := func() (v val) {
+		if len(args) > 0 {
+			v, args = args[0], args[1:]
+		}
+		return v
+	}
+	for {
+		n := len(args)
+		sb.WriteString(reVerb.ReplaceAllStringFunc(f, func(m string) string {
+			if strings.HasSuffix(m, "%") {
+				return "%"
+			}
+			p := reVerb.FindStringSubmatch(m)
+			if p[2] == "*" {
+				p[2] = next().text
+			}
+			if p[3] == ".*" {
+				next()
+			}
+			v := next()
+			width, err := strconv.Atoi(p[2])
+			if !v.known || v.more || err != nil || width > 200 { // 모르는 값은 채움 공백도 <값> 에 든다
+				return v.text
+			}
+			fill := strings.Repeat(" ", max(0, width-len([]rune(v.text))))
+			switch {
+			case strings.Contains(p[1], "-"):
+				return v.text + fill
+			case strings.Contains(p[1], "0") && !strings.HasSuffix(m, "s"):
+				return strings.ReplaceAll(fill, " ", "0") + v.text
+			}
+			return fill + v.text
+		}))
+		if len(args) == 0 || len(args) == n {
+			return sb.String()
+		}
+	}
 }
 
 func (a *analyzer) print(name string, x *syntax.CallExpr, ws []*syntax.Word) {
@@ -2226,13 +2365,7 @@ func (a *analyzer) print(name string, x *syntax.CallExpr, ws []*syntax.Word) {
 			text += " " + v.text
 		}
 	} else if len(vs) > 0 {
-		i := 1
-		text = reVerb.ReplaceAllStringFunc(vs[0].text, func(m string) string {
-			if i++; m != "%%" && i <= len(vs) {
-				return vs[i-1].text
-			}
-			return ""
-		})
+		text = format(vs[0].text, vs[1:])
 	}
 	ln, got := line(x), ""
 	for _, t := range strings.Split(escapes.Replace(reAnsi.ReplaceAllString(text, "")), "\n") {
@@ -2246,7 +2379,7 @@ func (a *analyzer) print(name string, x *syntax.CallExpr, ws []*syntax.Word) {
 			got = m[1]
 		}
 		if m[1] == "FAIL" {
-			a.pend = append(a.pend, pending{itemOf(t), append([]frame{}, a.path...), ln, x.Pos().Offset()})
+			a.pend = append(a.pend, pending{itemOf(t), t, append([]frame{}, a.path...), ln, x.Pos().Offset()})
 		}
 	}
 	if got != "" {

@@ -6,11 +6,14 @@
 # ===== 0. 코드 받기 =====
 # 저장소 폴더로 이동 (경로는 환경에 맞게)
 cd <저장소 폴더>
+# 주의: git reset --hard 는 커밋하지 않은 수정을 모두 지운다. chkscan.sh 에 적은 경로 3개도 지워진다.
+#       먼저 다른 이름으로 복사해 두고, 받은 뒤에 다시 적는다. (환경변수로 주면 지워지지 않는다)
+cp -p .claude/HPC/chkscan/chkscan.sh ~/chkscan.sh.bak
 # 최신 코드로 맞추기 (브랜치 이름은 상황에 맞게)
 git fetch && git reset --hard origin/master
 # master 가 sparse-checkout 이면 chkscan 경로를 추가 (처음 한 번)
 git sparse-checkout add .claude/HPC/chkscan
-# 배포용 브랜치 chkscan 을 받을 때는 파일이 저장소 루트에 있다
+# 배포용 브랜치 chkscan 을 받을 때는 파일이 저장소 루트에 있다 (백업도 ./chkscan.sh 로)
 git fetch && git reset --hard origin/chkscan
 # 작업 폴더로 이동 (master 기준)
 cd .claude/HPC/chkscan
@@ -45,6 +48,7 @@ vi chkscan.sh
 # ? 는 "판단 못 함, 코드를 보고 메모(m 키)를 적는다" 는 뜻이다.
 #   ? 가 나오는 모양: while read 아래의 값 목록, 배열, 와일드카드 비교, =~
 #   source 로 불러온 파일 안의 값은 읽지 않는다. grep -x 는 "문구 있음" 으로 보인다.
+# 결과 표의 ? (목록에서는 미확인) 는 OK 인지 FAIL 인지 가릴 수 없다는 뜻이다. 직접 확인한다.
 # 한글 입력 상태에서는 키 두 개가 합쳐질 수 있으니 영문 입력으로 바꾸고 쓴다.
 # EUC-KR 터미널이면 LANG 을 ko_KR.eucKR 로 맞춘다.
 # run.txt 에 같은 줄이 여러 번 있으면 선택과 메모를 함께 쓴다.

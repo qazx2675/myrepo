@@ -8,7 +8,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-const version = "0.1.0"
+const version = "0.1.1"
 
 func main() {
 	runSh := flag.String("run-sh", "", "run.sh 경로")

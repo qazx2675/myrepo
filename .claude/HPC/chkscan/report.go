@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Item struct {
@@ -160,37 +162,105 @@ func matchMsg(msg, line string) (int, string, bool) {
 	return 0, "", false
 }
 
-// MatchResult 는 서버 한 대의 출력 줄을 체크에 연결한다.
+var reSpaces = regexp.MustCompile(`\s+`)
+
+// weak 는 문구에서 상태 단어와 <값> 을 빼면 남는 글자가 없는지 본다. 어느 스크립트의 출력인지 가릴 수 없다.
+func weak(msg string) bool {
+	return strings.Contains(msg, hole) &&
+		!strings.ContainsFunc(strings.ReplaceAll(reStatusWord.ReplaceAllString(msg, ""), hole, ""),
+			func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
+var reStatusWord = regexp.MustCompile(`^(OK|FAIL|INFO)`)
+
+// MatchResult 는 서버 한 대의 출력 줄을 체크에 연결한다. 확실하지 않으면 OK 대신 ? 로 둔다.
 func MatchResult(out string, items []Item) []ResultRow {
-	type slot struct {
-		fail  bool
-		set   bool
-		value string
-	}
-	slots := make([][]slot, len(items))
+	type at struct{ item, check int }
+	rows := map[at]*ResultRow{}
+	var order []at
 	for i, it := range items {
-		n := len(it.Checks)
-		if n == 0 {
-			n = 1
+		for k := 0; k < max(1, len(it.Checks)); k++ {
+			r := &ResultRow{"OK", shortName(it.Name), "-", "-", it.No}
+			why := ""
+			switch {
+			case len(it.Checks) > 0:
+				r.Item = checkItem(it, it.Checks[k])
+				if it.Checks[k].Msg == "" {
+					why = it.Checks[k].Std
+				}
+			case it.Entry.Err != "":
+				why = "?" + it.Entry.Err
+			case it.Analysis.Err != "":
+				why = "?" + it.Analysis.Err
+			case len(it.Msgs) == 0:
+				why = "?FAIL 출력 없음"
+			}
+			if why != "" {
+				r.Status, r.Where = "?", why
+			}
+			rows[at{i, k}] = r
+			order = append(order, at{i, k})
 		}
-		slots[i] = make([]slot, n)
 	}
+	where := func(p at) string {
+		if cs := items[p.item].Checks; len(cs) > 0 {
+			return cs[p.check].Target + " | " + cs[p.check].Std
+		}
+		return "?FAIL 출력 없음"
+	}
+
+	// 같은 문구를 쓰는 체크는 한 무리다. 줄 수가 무리보다 적으면 어느 것이 실패했는지 모른다.
+	type group struct {
+		at     []at
+		values []string
+	}
+	var groups []*group
+	byKey := map[string]*group{}
 	var loose []ResultRow
 	for _, raw := range strings.Split(DecodeText([]byte(out)), "\n") {
-		raw = strings.TrimSpace(reAnsi.ReplaceAllString(raw, ""))
+		raw = strings.TrimSpace(reSpaces.ReplaceAllString(reAnsi.ReplaceAllString(raw, ""), " "))
 		cands := []string{raw}
 		if s := reHost.ReplaceAllString(raw, ""); s != raw {
 			cands = append(cands, s)
 		}
-		bi, bm, bs, bv, bline := -1, -1, 0, "", ""
+		best, value, bline := 0, "", ""
+		var hits, vague []at
+		try := func(p at, msg, line string) {
+			sc, v, ok := matchMsg(reSpaces.ReplaceAllString(msg, " "), line)
+			switch {
+			case !ok:
+			case weak(msg):
+				vague = append(vague, p)
+			case sc > best:
+				best, value, bline, hits = sc, v, line, []at{p}
+			case sc == best && line == bline && hits[len(hits)-1] != p:
+				hits = append(hits, p)
+			}
+		}
 		for _, line := range cands {
 			if !reStatus.MatchString(line) {
 				continue
 			}
-			for i, it := range items {
-				for k, m := range it.Msgs {
-					if sc, v, ok := matchMsg(m.Text, line); ok && sc > bs {
-						bi, bm, bs, bv, bline = i, k, sc, v, line
+			fail := strings.HasPrefix(line, "FAIL")
+			for _, p := range order {
+				it := items[p.item]
+				owned := map[string]bool{}
+				for _, c := range it.Checks {
+					for _, m := range strings.Split(c.Msg, "\n") {
+						owned[m] = true
+					}
+				}
+				if fail && len(it.Checks) > 0 {
+					for _, m := range strings.Split(it.Checks[p.check].Msg, "\n") {
+						if m != "" {
+							try(p, m, line)
+						}
+					}
+				}
+				for _, m := range it.Msgs {
+					// 체크에 없는 FAIL 문구는 그 스크립트의 어느 체크인지 모른다
+					if (fail && !owned[m.Text]) || (!fail && p.check == 0) {
+						try(p, m.Text, line)
 					}
 				}
 			}
@@ -198,64 +268,69 @@ func MatchResult(out string, items []Item) []ResultRow {
 				bline = line
 			}
 		}
-		if bline == "" {
-			continue
-		}
-		fail := strings.HasPrefix(bline, "FAIL")
-		if bi < 0 {
-			if fail {
-				loose = append(loose, ResultRow{"FAIL", "연결 안 됨", bline, "해당 문구를 가진 스크립트 없음", 0})
-			}
-			continue
-		}
-		it, k := items[bi], 0
-		if fail {
-			want := itemOf(items[bi].Msgs[bm].Text)
-			for j, c := range it.Checks {
-				if c.Item == want {
-					k = j
+		switch fail := strings.HasPrefix(bline, "FAIL"); {
+		case bline == "":
+		case !fail:
+			for _, p := range hits { // 값이 없는 줄은 자리를 차지하지 않는다
+				if r := rows[p]; value != "" && r.Value == "-" {
+					r.Value = value
 					break
 				}
 			}
-		}
-		if bv == "" {
-			bv = "-"
-		}
-		s := &slots[bi][k]
-		if fail && !s.fail {
-			*s = slot{true, true, bv}
-		} else if !s.set {
-			*s = slot{false, true, bv}
-		}
-	}
-	var rows []ResultRow
-	for i, it := range items {
-		for k, s := range slots[i] {
-			r := ResultRow{"OK", shortName(it.Name), "-", "-", it.No}
-			if len(it.Checks) > 0 {
-				r.Item = checkItem(it, it.Checks[k])
-			}
-			if s.set {
-				r.Value = s.value
-			}
-			if s.fail {
-				r.Status = "FAIL"
-				r.Where = "?FAIL 출력 없음"
-				if len(it.Checks) > 0 {
-					r.Where = it.Checks[k].Target + " | " + it.Checks[k].Std
+		case len(hits) == 0:
+			loose = append(loose, ResultRow{"FAIL", "연결 안 됨", bline, "해당 문구를 가진 스크립트 없음", 0})
+			for _, p := range vague {
+				if r := rows[p]; r.Status == "OK" {
+					r.Status, r.Where = "?", "?연결 안 된 FAIL 이 이 스크립트의 것일 수 있음: "+where(p)
 				}
 			}
-			rows = append(rows, r)
+		default:
+			key := fmt.Sprint(hits)
+			if byKey[key] == nil {
+				byKey[key] = &group{at: hits}
+				groups = append(groups, byKey[key])
+			}
+			if value == "" {
+				value = "-"
+			}
+			byKey[key].values = append(byKey[key].values, value)
 		}
 	}
-	return append(rows, loose...)
+	for _, sure := range []bool{true, false} {
+		for _, g := range groups {
+			if sure != (len(g.values) >= len(g.at)) {
+				continue
+			}
+			for i, p := range g.at {
+				r := rows[p]
+				if r.Status == "FAIL" {
+					continue
+				}
+				if sure {
+					r.Status, r.Value, r.Where = "FAIL", g.values[i], where(p)
+				} else {
+					r.Status, r.Value = "?", strings.Join(appendNew(nil, g.values...), ", ")
+					r.Where = "?같은 문구 " + strconv.Itoa(len(g.at)) + "개 중 하나 이상 실패: " + where(p)
+				}
+			}
+		}
+	}
+	var res []ResultRow
+	for _, p := range order {
+		res = append(res, *rows[p])
+	}
+	return append(res, loose...)
 }
 
 func ResultTSV(rows []ResultRow) string {
 	var b strings.Builder
 	b.WriteString("결과\t항목\t현재 값\t확인할 곳과 기준\n")
 	for _, r := range rows {
-		b.WriteString(r.Status + "\t" + r.Item + "\t" + r.Value + "\t" + r.Where + "\n")
+		cells := []string{r.Status, r.Item, r.Value, r.Where}
+		for i, c := range cells { // 칸 안의 탭과 줄바꿈은 열을 밀어낸다
+			cells[i] = reSpaces.ReplaceAllString(c, " ")
+		}
+		b.WriteString(strings.Join(cells, "\t") + "\n")
 	}
 	return b.String()
 }
