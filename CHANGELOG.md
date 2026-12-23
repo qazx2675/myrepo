@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2026-12-23 — v1.13.1 (번들 cmdpick v0.3.2: R 로 넣은 명령이 예전 gossh 에서도 그대로)
+
+- 사용자 보고: cmdpick 명령을 gossh 로 보내면 syntax error, R 로 넣어도 안 됨. 실제 gossh 로 재현: 명령 앞뒤 따옴표를 잘라 내는 예전 gossh(strings.Trim)는 R 모양 끝 ' 를 잘라 원격 Unmatched ' / unexpected EOF. 번들·master gossh 는 R 이 됨. 큰따옴표로 감싸면 어느 gossh 든 awk syntax error
+- cmdpick v0.3.2: R 모양 안에 따옴표 없이(역슬래시로) 넣어 예전 gossh·원격 bash·tcsh 모두 그대로. R 안내는 밝은 노랑 바탕 검은 글자. 한글 입력 상태에서 누른 R(ㄱ·ㄲ)·A·Q 도 같은 키로 (예전엔 한글 상태 R 이 아무 일 없음)
+- 원인은 아직 확정 아님: 사용자 쪽 /usr/local/bin/gossh 가 쓰이고, 최신 gossh(-J 있는 판)에서는 예전 R 모양도 실제로 됨
+- help.txt cmdpick 줄에 R 설명 한 줄
+- 업그레이드: bin/cmdpick, bin/gosh(버전), etc/help.txt(고친 적 없으면)
+
 ## 2026-12-23 — v1.13.0 (경유 서버 이름은 예시로만, install.sh 기본값 없음)
 
 - 사용자 선택: 공개 저장소의 문서·도움말·설치·시험·화면에서 실제 경유 서버 이름을 빼고 예시 이름 `jumphost` 로 씀 (예전 커밋 기록은 그대로)

@@ -1,4 +1,4 @@
-<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh v1.13.0 사용 안내. 그림은 이 페이지에 첨부한 <code>gosh-NN-*.png</code> 파일입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh v1.13.1 사용 안내. 그림은 이 페이지에 첨부한 <code>gosh-NN-*.png</code> 파일입니다.</p></ac:rich-text-body></ac:structured-macro>
 <ac:structured-macro ac:name="toc"><ac:parameter ac:name="maxLevel">2</ac:parameter></ac:structured-macro>
 <h2>1. gosh 시작하기와 설치</h2>
 <p>gosh 는 지금 쓰는 csh·tcsh 를 그대로 띄우고 그 위에서 입력을 도와주는 셸입니다. csh 설정 파일과 시스템 파일은 고치지 않고, <code>gosh</code> 로 들어가 <code>exit</code> 로 원래 셸로 돌아옵니다.</p>
@@ -52,8 +52,8 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <p><em>그림 6-1. yes 만 치거나 장치 이름이 다르면 이유를 보여 주고 다시 묻습니다 (시험용 가짜 명령).</em></p>
 <h2>7. F2 경로 및 도움말</h2>
 <p>프롬프트에서 <code>F2</code> 를 누르면 gosh 사용법과 toolhub 경로 목록이 나옵니다. 사용법은 <code>&lt;설치경로&gt;/etc/help.txt</code>, 경로 목록은 <code>dir.conf</code> 에서 읽으며 두 파일 위치도 화면에 적혀 있습니다. <code>help</code> 명령도 같습니다.</p>
-<p><ac:image ac:width="760" ac:alt="F2 화면 (v1.13.0): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다."><ri:attachment ri:filename="gosh-16-f2-help.png" /></ac:image></p>
-<p><em>그림 7-1. F2 화면 (v1.13.0): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다.</em></p>
+<p><ac:image ac:width="760" ac:alt="F2 화면 (v1.13.1): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다."><ri:attachment ri:filename="gosh-16-f2-help.png" /></ac:image></p>
+<p><em>그림 7-1. F2 화면 (v1.13.1): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다.</em></p>
 <h2>8. 바로가기 lk (Esc+번호)</h2>
 <p>자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나옵니다. <code>lk 이름</code>, 또는 빈 줄에서 <code>Esc</code> 를 누른 뒤 3초 안에 번호를 누르면 이동합니다. 10번째부터는 대문자 A~Z 입니다.</p>
 <ul><li><code>lk -n 이름 칸</code> 으로 칸을 바꾸고, <code>lk -d 이름</code> 으로 지웁니다. 이름은 2~6글자를 권장합니다.</li><li>목록은 NFS 설치 폴더에 있어 다른 서버의 gosh 에도 다음 명령부터 반영됩니다.</li><li>Alt+번호는 GNOME Terminal·ETX 가 먼저 가져가는 경우가 많아 Esc+번호를 씁니다.</li></ul>
@@ -84,7 +84,7 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <p><em>그림 11-3. 끈 상태로 Enter 하면 직접 접속, 다시 F3 을 누르면 경유 켬.</em></p>
 <h2>12. cmdpick: 결과에서 끌어서 명령 만들기</h2>
 <p><code>cmdpick '명령'</code> 으로 결과를 띄우고 필요한 글자를 마우스로 끌면 awk·grep·sed 후보가 나옵니다. Enter 하면 그 명령이 gosh 입력줄에 들어가고, 실행은 Enter 한 번 더입니다.</p>
-<ul><li>Ctrl 누른 채 끌면(또는 A) 영역을 더합니다. 명령 없이 <code>cmdpick</code> 만 치고 결과를 붙여 넣어도 됩니다.</li><li>후보에서 <code>R</code> 은 gossh·pdsh 로 보낼 모양(명령 전체를 작은따옴표 한 단어)으로 넣습니다.</li><li>창이 80x24 보다 넓어야 열립니다. gosh 상태줄이 한 줄을 쓰므로 터미널을 조금 크게 띄웁니다.</li></ul>
+<ul><li>Ctrl 누른 채 끌면(또는 A) 영역을 더합니다. 명령 없이 <code>cmdpick</code> 만 치고 결과를 붙여 넣어도 됩니다.</li><li>후보에서 <code>R</code>(화면 아래 노란 칸) 은 gossh·pdsh 로 보낼 모양(명령 전체를 따옴표 없는 한 단어)으로 넣고 커서를 맨 앞에 둡니다. 앞에 <code>gossh -w 호스트파일</code> 을 쳐서 보냅니다. Enter 로 넣은 줄은 이 터미널용입니다.</li><li>창이 80x24 보다 넓어야 열립니다. gosh 상태줄이 한 줄을 쓰므로 터미널을 조금 크게 띄웁니다.</li></ul>
 <p><ac:image ac:width="760" ac:alt="Use% 칸을 끌자 awk 후보가 나왔습니다 (예시 파일)."><ri:attachment ri:filename="gosh-25-cmdpick-drag.png" /></ac:image></p>
 <p><em>그림 12-1. Use% 칸을 끌자 awk 후보가 나왔습니다 (예시 파일).</em></p>
 <p><ac:image ac:width="760" ac:alt="Enter: 명령이 입력줄에 들어가고 실행은 기다립니다."><ri:attachment ri:filename="gosh-26-cmdpick-inserted.png" /></ac:image></p>
@@ -115,4 +115,4 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <p><em>그림 14-9. vim 안 F2: 경로 목록 창.</em></p>
 <p><ac:image ac:width="760" ac:alt="F2 창을 연 채로 :q! 한 번에 셸로 돌아옵니다."><ri:attachment ri:filename="gosh-36-vim-quit-once.png" /></ac:image></p>
 <p><em>그림 14-10. F2 창을 연 채로 :q! 한 번에 셸로 돌아옵니다.</em></p>
-<p><em>gosh v1.13.0 · 이 본문은 docs/confluence/build.py 로 만들었습니다.</em></p>
+<p><em>gosh v1.13.1 · 이 본문은 docs/confluence/build.py 로 만들었습니다.</em></p>

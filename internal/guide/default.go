@@ -52,6 +52,7 @@ mn · mnc            경로 이동: mn 번호 · mn 키워드 · mn (화면에�
 gossh · goscp       병렬 SSH · 병렬 복사 (서버에 설치본이 있으면 그쪽 우선)
 cmdpick 명령        명령 결과를 띄워 필요한 글자를 끌면 awk/grep/sed 후보 · Enter 하면 그 명령이 입력줄에 (실행은 Enter 한 번 더)
                     cmdpick 만 치고 결과 칸에 글을 붙여 넣어도 됨 (필터만 넣고 커서는 맨 앞) · Ctrl+끌기(또는 A)로 영역 더하기
+                    gossh·pdsh 로 보낼 때는 후보에서 R (노란 칸): 따옴표 없는 한 단어로 넣고 커서 맨 앞 → 앞에 gossh -w 호스트파일
 ghist [단어]        gosh 기록 보기
 == Vim (gosh 안에서 연 vim)
 F6 (또는 F1)        Vim 치트시트 닫기/열기 (vim 을 열면 오른쪽에 자동으로 열림 · :Cheat 아래 / 창 안에서 m 으로 위치 바꿈)

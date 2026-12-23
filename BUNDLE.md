@@ -7,7 +7,7 @@
 |---|---|---|---|
 | bin/gossh | gossh-standalone 소스 | gossh-standalone / 8b70242 | 병렬 SSH (pdsh 방식) |
 | bin/goscp | goscp-standalone 소스 | goscp-standalone / 599bb58 | 병렬 SCP, 3-way SHA-256 검증 |
-| bin/cmdpick | cmdpick 소스 (v0.3.1, `cmdpick_os8`) | cmdpick / acb9363 | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌), R 은 gossh·pdsh 로 보낼 작은따옴표 한 단어 |
+| bin/cmdpick | cmdpick 소스 (v0.3.2, `cmdpick_os8`) | cmdpick / b6d4d4f | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌), R 은 gossh·pdsh 로 보낼 따옴표 없는 한 단어 |
 | bin/toolhub | master `.claude/HPC/toolhub` 소스 | master / 9c22f0e (toolhub v0.4.0 + 추천작업에서 deploy_ldap.sh 제거, toolhub 브랜치 d4b7948 와 같은 소스) | mn/mnc 디렉터리 점프 TUI. 이동마다 etc/mn_stats.log 에 한 줄(자주 검색됨) |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 /tmp/gosh_cd_<uid>_<pid> 에 적고 gosh 가 cd |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / d4b7948 (내용 같음) | toolhub 추천 작업 예시 |
