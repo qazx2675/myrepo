@@ -35,6 +35,8 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 
 ---
 
+> Confluence 에 올릴 사용 안내(저장 형식 XHTML, 그림 36장, 한 파일 HTML 안내)는 [docs/confluence](docs/confluence/README.md) 에 있습니다.
+
 ## 1. 빌드 및 설치 방법
 
 이 폴더(브랜치)를 통째로 내려받으면 **인터넷 없이(폐쇄망)** 빌드·설치할 수 있습니다.

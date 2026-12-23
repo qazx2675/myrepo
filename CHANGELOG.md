@@ -8,6 +8,7 @@
 - 고치지 않음: n, 링크, 쓸 수 없음, 백업 실패, 쓸 수 없는 이름. 어느 경우든 설치는 계속
 - 시험: install_test.go (새 파일·줄바꿈 없는 600 파일·두 번 설치·n·주석 줄·링크·.tcshrc·잘못된 이름·쓸 수 없음·-y·터미널 없음, 일찍 exit 하는 .cshrc 끝 값도 gosh 가 읽음)
 - 업그레이드: bin/gosh(버전 표시만), 새 install.sh 로 실행하면 줄이 없을 때 한 번 물음. etc 는 v1.11.0 과 같음
+- 문서: docs/confluence 에 Confluence 등록용 저장 형식 XHTML 두 판(그림 첨부 판, gosh-guide.html 첨부 판), 그림 36장(v1.12.0 새 화면: 경유 안내·F3·Tab 설명·install.sh 질문·cmdpick·F2), 한 파일 HTML 안내, build.py·check.py
 
 ## 2026-12-23 — v1.11.0 (F3 으로 ssh·scp 경유 켜기/끄기)
 
