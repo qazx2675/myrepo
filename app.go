@@ -287,8 +287,23 @@ func letter(ev Event) rune {
 	if ev.R >= 'A' && ev.R <= 'Z' {
 		return ev.R + 'a' - 'A'
 	}
+	if k, ok := jamoKey[ev.R]; ok {
+		return k // 한글 입력 상태에서 누른 R·A·Q (ㄱ·ㅁ·ㅂ) 도 같은 키로
+	}
 	return ev.R
 }
+
+// jamoKey maps a jamo that a Hangul input method sends back to the English key (ㄱ, ㄲ → r).
+var jamoKey = func() map[rune]rune {
+	m := map[rune]rune{}
+	for k, j := range hanKeys {
+		if k >= 'A' && k <= 'Z' {
+			k += 'a' - 'A'
+		}
+		m[j] = k
+	}
+	return m
+}()
 
 func (a *app) tryQuit() {
 	if a.run != nil {

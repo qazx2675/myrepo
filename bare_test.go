@@ -85,3 +85,11 @@ func run(t *testing.T, sh, cmd string) string {
 	}
 	return string(out)
 }
+
+func TestLetterHangul(t *testing.T) {
+	for r, want := range map[rune]rune{'R': 'r', 'ㄱ': 'r', 'ㄲ': 'r', 'ㅁ': 'a', 'ㅂ': 'q', 'ㅃ': 'q', 'x': 'x'} {
+		if got := letter(Event{Kind: evRune, R: r}); got != want {
+			t.Errorf("%q -> %q, want %q", r, got, want)
+		}
+	}
+}
