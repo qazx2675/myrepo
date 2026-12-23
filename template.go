@@ -83,9 +83,15 @@ func markerSpans(rs []rune) [][2]int {
 func SplitTemplate(tpl string) (parts []string, slots []Slot) {
 	rs := []rune(tpl)
 	prev := 0
+	hasTarget := false
 	for _, sp := range markerSpans(rs) {
 		parts = append(parts, string(rs[prev:sp[0]]))
-		slots = append(slots, Slot{Kind: slotKind(rs, sp), Marker: string(rs[sp[0]:sp[1]]), Etc: etcAfter(rs[sp[1]:])})
+		kind := slotKind(rs, sp)
+		if kind == KindOther && !hasTarget && serverAfter(rs[sp[1]:]) {
+			kind = KindTarget // 앞에 대상 자리가 없는 "OO 서버"
+		}
+		hasTarget = hasTarget || kind == KindTarget
+		slots = append(slots, Slot{Kind: kind, Marker: string(rs[sp[0]:sp[1]]), Etc: etcAfter(rs[sp[1]:])})
 		prev = sp[1]
 	}
 	parts = append(parts, string(rs[prev:]))
@@ -97,7 +103,7 @@ func slotKind(rs []rune, sp [2]int) SlotKind {
 	if strings.ContainsRune(string(rs[sp[0]:sp[1]]), '.') {
 		return KindVersion
 	}
-	if strings.HasPrefix(string(rest), "인프라") {
+	if strings.HasPrefix(strings.TrimLeft(string(rest), " "), "인프라") {
 		return KindInfra
 	}
 	if len(rest) > 0 && rest[0] == '대' {
@@ -125,6 +131,12 @@ func slotKind(rs []rune, sp [2]int) SlotKind {
 		return KindTarget // 문장 맨 앞의 자리
 	}
 	return KindOther
+}
+
+// serverAfter 는 마커 뒤에 "서버" 가 이어지는지 본다. "서버실" 같은 단어는 거른다.
+func serverAfter(rest []rune) bool {
+	t, ok := strings.CutPrefix(strings.TrimLeft(string(rest), " "), "서버")
+	return ok && afterCountOK([]rune(t))
 }
 
 // etcAfter 는 마커 뒤에 등/외가 이어지는지 본다.

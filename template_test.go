@@ -41,6 +41,12 @@ func TestSplitTemplate(t *testing.T) {
 		{"O.O대 점검", []SlotKind{"version"}, []string{"O.O"}},
 		{"OO. 점검", []SlotKind{"target"}, []string{"OO"}},
 		{"I/O 점검 OS 점검", nil, nil},
+		{"OO 인프라 OO 서버 OS 패치(OO대 O.O -> O.O)", []SlotKind{"infra", "target", "count", "version", "version"}, []string{"OO", "OO", "OO", "O.O", "O.O"}},
+		{"인프라 OO 서버 OS 패치(OO대)", []SlotKind{"target", "count"}, []string{"OO", "OO"}},
+		{"OO인프라 OO서버를 점검", []SlotKind{"infra", "target"}, []string{"OO", "OO"}},
+		{"설정 OO 서버실 점검", []SlotKind{"other"}, []string{"OO"}},
+		{"점검 (OO 서버)", []SlotKind{"paren"}, []string{"OO"}},
+		{"OO 등 OO대 OO서버 재설치", []SlotKind{"target", "count", "other"}, []string{"OO", "OO", "OO"}},
 		{"OO 등 OO대 OS재설치 (OO.OO)", []SlotKind{"target", "count", "version"}, []string{"OO", "OO", "OO.OO"}},
 	}
 	for _, tc := range tests {
@@ -221,5 +227,18 @@ func TestExtractValuesKeepsVersionEmpty(t *testing.T) {
 	_, slots := SplitTemplate("Rocky O.O")
 	if got := ExtractValues("Rocky 8.10", slots); got[0] != "" {
 		t.Errorf("옛 함수는 버전을 채우지 않는다: %q", got)
+	}
+}
+
+// 띄어 쓴 "OO 인프라" 에 서버명이 들어가고 "OO 서버" 가 비던 문제
+func TestFillInfraServer(t *testing.T) {
+	const tpl = "OO 인프라 OO 서버 OS 패치(OO대 O.O -> O.O)"
+	for detail, want := range map[string]string{
+		"web01 서버 OS 패치 요청드립니다.":        "OO 인프라 web01 서버 OS 패치(1대 O.O -> O.O)",
+		"web01, web02 서버 OS 패치 요청드립니다.": "OO 인프라 OO 서버 OS 패치(2대 O.O -> O.O)",
+	} {
+		if got := fillSlots(detail, tpl).Text; got != want {
+			t.Errorf("%s: got %q want %q", detail, got, want)
+		}
 	}
 }

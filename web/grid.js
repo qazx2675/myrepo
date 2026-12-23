@@ -43,7 +43,7 @@ const Grid = (() => {
       let before = i === 0 || !isAN(s[i - 1]);
       if (dotted && !before && (s[i - 1] === 'v' || s[i - 1] === 'V') && (i === 1 || !isAN(s[i - 2]))) before = true;
       const after = j === s.length || !isAN(s[j]);
-      if ((dotted || j - i >= 2) && before && after) out.push([i, j, s.startsWith('인프라', j)]);
+      if ((dotted || j - i >= 2) && before && after) out.push([i, j, /^ *인프라/.test(s.slice(j))]);
       i = j;
     }
     return out;
