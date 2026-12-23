@@ -61,7 +61,7 @@
   <li>대상 ESXi 호스트 목록 <code>worklist.txt</code> 를 만듭니다.</li>
   <li>VM 생성에 쓰는 호스트 그룹 매핑 <code>hostgroup.txt</code> 를 만듭니다.</li>
   <li>태그를 쓰려면 vCenter 에 사용자 지정 특성 <code>DEPT_NAME</code>, <code>PURPOSE</code>, <code>VM_TYPE</code> 을 먼저 만듭니다.</li>
-  <li><code>export VC_PASSWORD='&lt;vCenter 암호&gt;'</code> 를 실행합니다. 기본 계정은 <code>lscsystems@vsphere.local</code> 입니다 (<code>-id</code> 로 바꿉니다).</li>
+  <li><code>export VC_PASSWORD='&lt;vCenter 암호&gt;'</code> 를 실행합니다. vCenter 계정은 <code>-id</code> 로 지정합니다. 이 문서의 <code>vcuser@vsphere.local</code> 은 <strong>예시</strong>이며 실제 기본값이 아닙니다.</li>
 </ol>
 
 <h2>3. 어떤 순서로 실행하나?</h2>
@@ -103,11 +103,12 @@
 </table>
 <ac:structured-macro ac:name="code">
   <ac:parameter ac:name="language">bash</ac:parameter>
-  <ac:plain-text-body><![CDATA[cd vm-param-fix
+  <ac:plain-text-body><![CDATA[# vcuser@vsphere.local 은 예시입니다. 실제로 쓰는 vCenter 계정으로 바꾸십시오.
+cd vm-param-fix
 ./vm-param-fix \
   -checkResult /path/to/check_detail.csv \
   -vcTargetIP <vCenter> \
-  -id lscsystems@vsphere.local \
+  -id vcuser@vsphere.local \
   -workDir . \
   -affinityTool ./affinity_setting \
   -lpageTool ./lpage_setting \

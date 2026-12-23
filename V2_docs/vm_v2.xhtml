@@ -75,7 +75,7 @@
 <h3>2.1 암호는 어떻게 저장되나?</h3>
 <ul>
   <li><code>passwd_update.sh</code> 는 <code>secret/key</code>(권한 600)로 암호를 암호화해 <code>secret/*.enc</code> 에 저장합니다 (openssl aes-256-cbc). OS6 와 OS8 에서 같이 읽습니다.</li>
-  <li>기본 vCenter 계정은 <code>lscsystems@vsphere.local</code> 입니다. 다른 계정은 <code>./passwd_update.sh -id &lt;계정&gt;</code> 으로 등록합니다.</li>
+  <li>vCenter 계정은 도구에 기본값이 정해져 있습니다. 이 문서의 <code>vcuser@vsphere.local</code> 은 <strong>예시</strong>이며 실제 기본값이 아닙니다. 다른 계정은 <code>./passwd_update.sh -id &lt;계정&gt;</code> 으로 등록합니다.</li>
   <li><code>vm_setup.sh</code> 는 시작할 때 <code>VC_PASSWORD</code>, <code>VC_PASS</code>, <code>VCENTER_PASS</code>, <code>ESXI_PASSWORD</code> 환경변수를 지웁니다. 그 다음 암호 파일을 읽고, 없으면 직접 입력을 받습니다.</li>
 </ul>
 
@@ -181,10 +181,11 @@
 </table>
 
 <h2>6. 하위 도구를 단독으로 실행하려면?</h2>
-<p><code>VMsetup/*-source/</code> 의 도구는 단독으로도 실행합니다. 공통 옵션은 <code>-vcTargetIP</code>, <code>-id</code>(기본 <code>lscsystems@vsphere.local</code>), <code>-worklistFile</code> 입니다. 암호는 <code>VC_PASSWORD</code> 환경변수로 줍니다.</p>
+<p><code>VMsetup/*-source/</code> 의 도구는 단독으로도 실행합니다. 공통 옵션은 <code>-vcTargetIP</code>, <code>-id</code>(vCenter 계정, 예: <code>vcuser@vsphere.local</code>), <code>-worklistFile</code> 입니다. 암호는 <code>VC_PASSWORD</code> 환경변수로 줍니다.</p>
 <ac:structured-macro ac:name="code">
   <ac:parameter ac:name="language">bash</ac:parameter>
-  <ac:plain-text-body><![CDATA[export VC_PASSWORD="$(. /home/V2/secret_lib.sh; secret_get vcenter lscsystems@vsphere.local)"
+  <ac:plain-text-body><![CDATA[# vcuser@vsphere.local 은 예시입니다. 실제로 쓰는 vCenter 계정으로 바꾸십시오.
+export VC_PASSWORD="$(. /home/V2/secret_lib.sh; secret_get vcenter vcuser@vsphere.local)"
 cd /home/V2/VMsetup
 ./power_setting-source/power_setting -vcTargetIP=<vCenter> -worklistFile=<user>.txt
 ./pci_passthrough-source/pci_passthrough -vcTargetIP=<vCenter> -worklistFile=<user>.txt -ev01Pci=mellanox -ev02Pci=nvidia
