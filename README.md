@@ -343,6 +343,7 @@ unzi a.tar.gz b.zip c.7z              # 형식 자동 판별
 unzi -C /tmp/out pkg.tar.xz           # 대상 폴더 (없으면 생성)
 unzi -l x.rar                         # 목록만
 gossh -w hosts.txt "uptime"           # 번들 (시스템에 설치돼 있으면 그쪽이 먼저)
+gossh -w hosts.txt -J jumphost "uptime"   # 모든 대상을 경유 서버를 거쳐 (경유 서버는 root·포트 22, 번들 v1.14.0 부터)
 goscp -w hosts.txt a.tar /tmp/        # 번들
 mn / mnc                              # toolhub 디렉터리 점프 — 고르면 gosh 가 cd 해 줌
 cmdpick 'df -h'                       # 결과에서 필요한 글자를 끌면 awk/grep/sed 후보 → Enter 하면 입력줄에 들어옴

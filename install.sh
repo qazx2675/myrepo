@@ -233,7 +233,8 @@ is_link_name() { case " $LINKS " in *" $1 "*) return 0 ;; esac; return 1; }
 # 현장에서 고쳐 쓰는 설정 파일: 고친 적이 있으면 덮어쓰지 않고 새 기본본을 <이름>.new 로 옆에 둔다
 KEEP_FILES="help.txt dir.conf vimrc"
 # 예전 버전 기본본의 sha256 (이것과 같으면 고치지 않은 것 → 새 기본본으로 바꿈)
-OLD_HELP_SUMS="064d7d53b8bf0e6fff02e546c25a853c7880d745c25d9203a82af7edaf919e4c
+OLD_HELP_SUMS="28eeb13d5a207cbbdce5556bf3bfcda6c7f2efac0e158bb0dbb24ccd1d6ce1a3
+064d7d53b8bf0e6fff02e546c25a853c7880d745c25d9203a82af7edaf919e4c
 4a6d549ae133857334bc4aa0f618216673c3645824cf21f202246808711b480e
 53a2d35a97475e2c8a484a8e5b8f6b87e1ee0b9513d76df5de88f468845e4be9
 4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486

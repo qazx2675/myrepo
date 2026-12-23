@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 2026-12-23 — v1.14.0 (번들 gossh 를 -J 있는 새 판으로)
+
+- 사용자 선택: 번들 bin/gossh 를 gossh-standalone b57e9d1(master d7c6fc1 과 같은 소스)로 바꿈. `gossh -w 호스트파일 -J 경유서버 "명령"` 이면 모든 대상을 경유 서버를 거쳐 접속(경유 서버 계정 root·포트 22 고정), DNS 조회 한 번
+- 명령을 원격에 넘기는 방식은 그대로: cmdpick R 로 넣은 명령을 새 gossh 로 직접·-J 경유 모두, 원격 tcsh·bash 에서 후보 8개 확인
+- gosh 의 ssh·scp 경유(F3)는 gossh 를 건드리지 않음(그대로). help.txt 에 gossh -J 한 줄, README 예시 한 줄
+- 번들 goscp 는 그대로(599bb58, 브랜치 최신은 7ef1581)
+- 서버에 /usr/local/bin/gossh 가 있으면 PATH 순서상 그쪽이 먼저 실행됨
+- 업그레이드: bin/gossh, bin/gosh(버전), etc/help.txt(고친 적 없으면)
+
 ## 2026-12-23 — v1.13.1 (번들 cmdpick v0.3.2: R 로 넣은 명령이 예전 gossh 에서도 그대로)
 
 - 사용자 보고: cmdpick 명령을 gossh 로 보내면 syntax error, R 로 넣어도 안 됨. 실제 gossh 로 재현: 명령 앞뒤 따옴표를 잘라 내는 예전 gossh(strings.Trim)는 R 모양 끝 ' 를 잘라 원격 Unmatched ' / unexpected EOF. 번들·master gossh 는 R 이 됨. 큰따옴표로 감싸면 어느 gossh 든 awk syntax error

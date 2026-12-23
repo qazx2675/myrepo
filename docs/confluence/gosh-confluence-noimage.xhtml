@@ -1,4 +1,4 @@
-<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh v1.13.1 사용 안내. 화면 그림은 첨부한 <code>gosh-guide.html</code> 에 있습니다. 각 절의 '화면' 줄에 적힌 번호를 그 파일에서 찾아 보십시오.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh v1.14.0 사용 안내. 화면 그림은 첨부한 <code>gosh-guide.html</code> 에 있습니다. 각 절의 '화면' 줄에 적힌 번호를 그 파일에서 찾아 보십시오.</p></ac:rich-text-body></ac:structured-macro>
 <p>화면 안내 파일: <ac:link><ri:attachment ri:filename="gosh-guide.html" /><ac:plain-text-link-body><![CDATA[gosh-guide.html]]></ac:plain-text-link-body></ac:link> (내려받아 브라우저로 열기, 그림까지 한 파일)</p>
 <ac:structured-macro ac:name="toc"><ac:parameter ac:name="maxLevel">2</ac:parameter></ac:structured-macro>
 <h2>1. gosh 시작하기와 설치</h2>
@@ -29,7 +29,7 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <ac:structured-macro ac:name="note"><ac:rich-text-body><p>화면: 첨부한 <code>gosh-guide.html</code> 의 「6. 위험 명령 확인」 그림 6-1 참고</p><ul><li>그림 6-1: yes 만 치거나 장치 이름이 다르면 이유를 보여 주고 다시 묻습니다 (시험용 가짜 명령).</li></ul></ac:rich-text-body></ac:structured-macro>
 <h2>7. F2 경로 및 도움말</h2>
 <p>프롬프트에서 <code>F2</code> 를 누르면 gosh 사용법과 toolhub 경로 목록이 나옵니다. 사용법은 <code>&lt;설치경로&gt;/etc/help.txt</code>, 경로 목록은 <code>dir.conf</code> 에서 읽으며 두 파일 위치도 화면에 적혀 있습니다. <code>help</code> 명령도 같습니다.</p>
-<ac:structured-macro ac:name="note"><ac:rich-text-body><p>화면: 첨부한 <code>gosh-guide.html</code> 의 「7. F2 경로 및 도움말」 그림 7-1 참고</p><ul><li>그림 7-1: F2 화면 (v1.13.1): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다.</li></ul></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="note"><ac:rich-text-body><p>화면: 첨부한 <code>gosh-guide.html</code> 의 「7. F2 경로 및 도움말」 그림 7-1 참고</p><ul><li>그림 7-1: F2 화면 (v1.14.0): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다.</li></ul></ac:rich-text-body></ac:structured-macro>
 <h2>8. 바로가기 lk (Esc+번호)</h2>
 <p>자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나옵니다. <code>lk 이름</code>, 또는 빈 줄에서 <code>Esc</code> 를 누른 뒤 3초 안에 번호를 누르면 이동합니다. 10번째부터는 대문자 A~Z 입니다.</p>
 <ul><li><code>lk -n 이름 칸</code> 으로 칸을 바꾸고, <code>lk -d 이름</code> 으로 지웁니다. 이름은 2~6글자를 권장합니다.</li><li>목록은 NFS 설치 폴더에 있어 다른 서버의 gosh 에도 다음 명령부터 반영됩니다.</li><li>Alt+번호는 GNOME Terminal·ETX 가 먼저 가져가는 경우가 많아 Esc+번호를 씁니다.</li></ul>
@@ -43,7 +43,7 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <h2>11. 경유 서버 (ssh -J) 와 F3 켜기/끄기</h2>
 <p><code>~/.cshrc</code> 에 <code>setenv GOSH_SSH_JUMP jumphost</code> 가 있으면, gosh 안에서 친 <code>ssh</code>·<code>scp</code> 를 실행하기 전에 ping 한 번(1초)으로 직접 닿는지 봅니다. 안 닿으면 ssh 는 <code>-J jumphost</code>, scp 는 <code>-o ProxyJump=jumphost</code> 를 붙이고 두 줄로 알려 줍니다(v1.10).</p>
 <p>프롬프트에서 <code>F3</code> 을 누르면 그 창만 경유를 끄고, 한 번 더 누르면 다시 켭니다(v1.11). 치던 줄과 커서는 그대로이고, 새 창은 켜진 상태로 시작합니다.</p>
-<ul><li>그대로 두는 것: 변수가 없을 때, <code>gossh</code>·<code>goscp</code>, 이미 <code>-J</code>·ProxyJump·ProxyCommand 를 쓴 줄, 경유 서버 자신, ssh·scp alias</li><li>ping 을 막아 둔 서버는 직접 닿아도 경유합니다 (경유 서버에서 닿으면 접속은 됨).</li><li>vim·less·top·원격 ssh 가 떠 있을 때 F3 은 그 프로그램 몫입니다 (vim 의 F3 표 정렬 그대로).</li></ul>
+<ul><li>그대로 두는 것: 변수가 없을 때, <code>gossh</code>·<code>goscp</code>, 이미 <code>-J</code>·ProxyJump·ProxyCommand 를 쓴 줄, 경유 서버 자신, ssh·scp alias</li><li>ping 을 막아 둔 서버는 직접 닿아도 경유합니다 (경유 서버에서 닿으면 접속은 됨).</li><li>번들 <code>gossh</code> 는 따로 <code>gossh -w 호스트파일 -J 경유서버 "명령"</code> 으로 모든 대상을 경유 서버(계정 root·포트 22)를 거쳐 접속합니다 (v1.14). F3 은 gossh 에 영향이 없습니다.</li><li>vim·less·top·원격 ssh 가 떠 있을 때 F3 은 그 프로그램 몫입니다 (vim 의 F3 표 정렬 그대로).</li></ul>
 <ac:structured-macro ac:name="note"><ac:rich-text-body><p>화면: 첨부한 <code>gosh-guide.html</code> 의 「11. 경유 서버 (ssh -J) 와 F3 켜기/끄기」 그림 11-1~11-3 참고</p><ul><li>그림 11-1: node07 은 직접 닿지 않아 ssh·scp 가 jumphost 경유로, 닿는 web01 은 그대로 (시험용 ssh 로 찍음).</li><li>그림 11-2: ssh node07 uptime 을 치다가 F3: 경유 끔 안내가 나오고 치던 줄은 그대로입니다.</li><li>그림 11-3: 끈 상태로 Enter 하면 직접 접속, 다시 F3 을 누르면 경유 켬.</li></ul></ac:rich-text-body></ac:structured-macro>
 <h2>12. cmdpick: 결과에서 끌어서 명령 만들기</h2>
 <p><code>cmdpick '명령'</code> 으로 결과를 띄우고 필요한 글자를 마우스로 끌면 awk·grep·sed 후보가 나옵니다. Enter 하면 그 명령이 gosh 입력줄에 들어가고, 실행은 Enter 한 번 더입니다.</p>
@@ -56,4 +56,4 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <p>gosh 안에서 vim 을 열면 오른쪽에 치트시트가 자동으로 열리고 맨 위 노란 줄이 <code>F6 = 닫기</code> 입니다. 한글 입력 상태에서도 <code>i</code>·<code>dd</code>·<code>u</code> 가 동작하고 마우스 휠로 스크롤됩니다. 시스템 vimrc 는 고치지 않습니다.</p>
 <ul><li><code>F3</code> 표 정렬, <code>F4</code> 펴기/합치기(두 번이면 처음 모양), <code>F5</code>·<code>:Find 단어</code> 명령 찾기, <code>F2</code> 경로 창</li><li><code>:Cheat 아래</code>·<code>:Cheat 오른쪽</code>·<code>:Cheat 자동끔</code>, 창이 열려 있어도 <code>:q</code> 한 번에 종료</li></ul>
 <ac:structured-macro ac:name="note"><ac:rich-text-body><p>화면: 첨부한 <code>gosh-guide.html</code> 의 「14. Vim: 치트시트와 F3~F6」 그림 14-1~14-10 참고</p><ul><li>그림 14-1: vim 을 열면 오른쪽 치트시트, 노란 줄로 F6 닫기.</li><li>그림 14-2: 정렬 전: 칸이 들쭉날쭉한 호스트 목록.</li><li>그림 14-3: F3 표 정렬: 커서 문단만 열이 맞춰집니다.</li><li>그림 14-4: 입력 모드에서 F4: 한 줄이 1줄 1항목으로 펴집니다.</li><li>그림 14-5: F4 한 번: 1줄 1항목.</li><li>그림 14-6: F4 한 번 더: 들여쓰기까지 처음 모양.</li><li>그림 14-7: F5 명령 찾기: '줄 삭제' 를 치면 맞는 명령을 보여 줍니다.</li><li>그림 14-8: F1(또는 F6) 치트시트 팝업.</li><li>그림 14-9: vim 안 F2: 경로 목록 창.</li><li>그림 14-10: F2 창을 연 채로 :q! 한 번에 셸로 돌아옵니다.</li></ul></ac:rich-text-body></ac:structured-macro>
-<p><em>gosh v1.13.1 · 이 본문은 docs/confluence/build.py 로 만들었습니다.</em></p>
+<p><em>gosh v1.14.0 · 이 본문은 docs/confluence/build.py 로 만들었습니다.</em></p>
