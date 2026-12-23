@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (GPU 체크스크립트)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -8,16 +10,17 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. GPU 체크스크립트: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>GPU 전력 제한 점검, power limit·power cap 확인, nvidia-smi 점검</td></tr>
     <tr><td>하는 일</td><td>GPU 전력 제한(power limit, 최대 전력의 75%)이 서버에 제대로 적용되어 있는지 점검합니다.</td></tr>
     <tr><td>실행 명령</td><td><code>./check-gpu-power-limit.sh</code> (옵션 없음)</td></tr>
-    <tr><td>여러 서버</td><td><code>gossh -w gpu.txt "bash /tools/check-gpu-power-limit.sh"</code></td></tr>
+    <tr><td>여러 서버</td><td><code>gossh -w gpu.txt "bash &lt;스크립트 폴더&gt;/check-gpu-power-limit.sh"</code></td></tr>
     <tr><td>서버 변경</td><td>하지 않습니다. 조회만 합니다. 전력 제한 값을 바꾸지 않습니다.</td></tr>
     <tr><td>출력</td><td>한 줄에 항목 하나. <code>OK</code> 또는 <code>FAIL</code>, 탭, 설명 순서입니다.</td></tr>
     <tr><td>필요한 것</td><td>대상 서버의 <code>nvidia-smi</code> 와 <code>systemctl</code></td></tr>
@@ -31,22 +34,22 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. GPU 체크스크립트: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>실행 명령</th></tr>
   </thead>
   <tbody>
     <tr><td>서버 1대를 점검한다</td><td><code>./check-gpu-power-limit.sh</code></td></tr>
-    <tr><td>여러 서버를 한 번에 점검하고 파일로 남긴다</td><td><code>gossh -w gpu.txt "bash /tools/check-gpu-power-limit.sh" &gt; gpu_check.txt</code></td></tr>
+    <tr><td>여러 서버를 한 번에 점검하고 파일로 남긴다</td><td><code>gossh -w gpu.txt "bash &lt;스크립트 폴더&gt;/check-gpu-power-limit.sh" &gt; gpu_check.txt</code></td></tr>
     <tr><td>문제가 있는 서버만 본다</td><td><code>grep FAIL gpu_check.txt</code></td></tr>
     <tr><td>GPU 의 지금 전력 제한을 직접 본다</td><td><code>nvidia-smi --query-gpu=index,power.limit --format=csv</code></td></tr>
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. GPU 체크스크립트: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
-  <li>스크립트를 모든 대상 서버가 볼 수 있는 공용 경로에 둡니다(예: <code>/tools</code>).</li>
+  <li>스크립트를 모든 대상 서버가 볼 수 있는 공용 경로(NFS 등)에 둡니다. 아래 명령의 <code>&lt;스크립트 폴더&gt;</code> 를 그 경로로 바꿔 쓰십시오.</li>
   <li>스크립트 위쪽의 변수를 고칩니다. 아래 표를 보십시오.</li>
   <li>실행 권한을 줍니다: <code>chmod +x check-gpu-power-limit.sh</code></li>
 </ol>
@@ -73,7 +76,7 @@
   <li>모든 GPU 의 지금 전력 제한이 목표값과 같은지 봅니다. GPU 마다 한 줄이 나옵니다.</li>
 </ol>
 
-<h2>4. 결과는 어떻게 읽나?</h2>
+<h2>4. GPU 체크스크립트: 결과는 어떻게 읽나?</h2>
 
 <h3>4.1 서버 1대</h3>
 <p><ac:image ac:width="601" ac:alt="그림 1. 서버 1대를 점검한 화면: GPU 1 의 전력 제한이 목표 825W 와 달라 FAIL 입니다"><ri:attachment ri:filename="term_gpu_check.png"/></ac:image></p>
@@ -82,7 +85,7 @@
 <h3>4.2 여러 서버</h3>
 <p><code>gossh</code> 로 실행하면 줄 앞에 서버 이름이 붙습니다. 결과를 파일로 저장하고 <code>FAIL</code> 만 찾으십시오.</p>
 <p><ac:image ac:width="733" ac:alt="그림 2. gossh 로 4대를 점검하고 FAIL 만 찾은 화면"><ri:attachment ri:filename="term_gpu_check_all.png"/></ac:image></p>
-<p><em>그림 2. gossh 로 4대를 점검하고 FAIL 만 찾은 화면</em></p>
+<p><em>그림 2. gossh 로 4대를 점검하고 FAIL 만 찾은 화면. gpu04 는 서비스가 active 가 아니고 GPU 4개가 모두 1100W 입니다. gpu03 은 서비스가 enabled 가 아닙니다. gpu02 는 GPU 1 이 800W 입니다. 그림의 /tools 는 시험용 경로입니다</em></p>
 
 <h3>4.3 FAIL 문구는 무슨 뜻인가?</h3>
 <table>
@@ -100,14 +103,14 @@
   </tbody>
 </table>
 
-<h2>5. 문제가 생기면?</h2>
+<h2>5. GPU 체크스크립트: 문제가 생기면?</h2>
 <ul>
   <li><strong>GPU 값은 모두 OK 인데 <code>service is not active</code> 만 나온다:</strong> 서비스 파일의 <code>[Service]</code> 가 <code>Type=oneshot</code> 이고 <code>RemainAfterExit=yes</code> 가 없으면, 서비스는 일을 마친 뒤 <code>inactive</code> 로 돌아갑니다. 전력 제한이 맞아도 이 항목은 <code>FAIL</code> 입니다. 서비스 파일에 <code>RemainAfterExit=yes</code> 를 넣고 <code>systemctl daemon-reload</code> 뒤 다시 시작하면 <code>active</code> 로 남습니다. 서버 1대로 먼저 확인하십시오.</li>
   <li><strong>모든 GPU 가 FAIL 이다:</strong> <code>TARGET_POWER_LIMIT_W</code> 가 그 GPU 모델의 75% 값인지 확인하십시오.</li>
   <li><strong>여러 서버 결과에 이름이 없는 서버가 있다:</strong> <code>gossh</code> 가 접속하지 못한 서버입니다. <code>gpu.txt_res_off</code> 를 확인하십시오.</li>
 </ul>
 
-<h2>6. 자주 묻는 질문 (FAQ)</h2>
+<h2>6. GPU 체크스크립트: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. 이 스크립트가 GPU 전력 제한을 바꾸나요?</strong><br/>
 A. 아니요. 확인만 합니다. 값은 <code>gpu-power-limit</code> 서비스가 <code>nvidia-smi -pl</code> 로 설정합니다.</p>
@@ -120,3 +123,6 @@ A. 아니요. <code>nvidia-smi</code> 나 GPU 가 없을 때만 1 로 끝납니�
 
 <p><strong>Q. GPU 드라이버 설치도 하나요?</strong><br/>
 A. 아니요. 드라이버와 DCGM 설치는 <code>gpu_install</code> 을 쓰십시오.</p>
+
+<p><strong>Q. GPU 체크스크립트는 무엇을 하는 도구인가요?</strong><br/>
+A. <code>check-gpu-power-limit.sh</code> 는 GPU 전력 제한(최대 전력의 75%)이 적용되어 있는지, 이를 설정하는 <code>gpu-power-limit</code> 서비스가 켜져 있는지 확인하는 읽기 전용 스크립트입니다. 결과는 한 줄에 하나씩 <code>OK</code> 또는 <code>FAIL</code> 로 나옵니다.</p>

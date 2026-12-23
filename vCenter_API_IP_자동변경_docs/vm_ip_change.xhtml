@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (vm-ip-change)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -12,13 +14,14 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. vm-ip-change: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>vm-ip-change</code> (vCenter API IP 자동변경)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>VM IP 변경, vCenter API IP 자동변경, 네트워크 끊긴 VM 복구</td></tr>
     <tr><td>하는 일</td><td>SSH 로 접속할 수 없는 RHEL 8.10 VM 의 IP 를 바꿉니다. 네트워크 대신 vCenter → ESXi → VMware Tools(Guest Operations API)를 거쳐 VM 안에서 <code>nmcli</code> 를 실행합니다.</td></tr>
     <tr><td>실행 명령</td><td><code>./bin/vm-ip-change -vcenter vcenter.txt -list list.txt</code></td></tr>
     <tr><td>입력 파일</td><td><code>vcenter.txt</code>(vCenter 주소 목록), <code>list.txt</code>(<code>VM이름 새IP</code> 목록)</td></tr>
@@ -37,7 +40,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. vm-ip-change: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>명령 또는 키</th></tr>
@@ -54,7 +57,7 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. vm-ip-change: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
   <li><code>vcenter.txt</code> 에 vCenter 주소를 한 줄에 하나씩 씁니다. <code>#</code> 주석과 빈 줄은 무시합니다. 쓴 순서대로 VM 을 찾습니다.</li>
   <li><code>list.txt</code> 에 <code>VM이름 새IP</code> 를 한 줄에 하나씩 씁니다. VM 이름은 vCenter 인벤토리에 보이는 이름입니다. 게스트 OS 호스트명이나 도메인을 쓰지 마십시오.</li>
@@ -146,7 +149,7 @@ read -rs -p "GUEST_PASSWORD: " GUEST_PASSWORD; echo; export GUEST_PASSWORD]]></a
   <li><code>ev02</code> 대상이면 짝 VM(<code>ev01</code>)의 서비스와 부하가 정상인지</li>
 </ul>
 
-<h2>7. 문제가 생기면?</h2>
+<h2>7. vm-ip-change: 문제가 생기면?</h2>
 <ul>
   <li><strong>바로 종료코드 1 로 끝난다:</strong> 환경변수 4개(<code>VC_USER</code>, <code>VC_PASSWORD</code>, <code>GUEST_USER</code>, <code>GUEST_PASSWORD</code>)가 모두 있는지 확인하십시오.</li>
   <li><strong>VM 을 찾지 못한다:</strong> <code>list.txt</code> 의 이름이 vCenter 인벤토리의 VM 이름과 같은지 확인하십시오. 도메인을 붙이지 마십시오. <code>vcenter.txt</code> 에 해당 vCenter 가 있는지 확인하십시오.</li>
@@ -155,7 +158,7 @@ read -rs -p "GUEST_PASSWORD: " GUEST_PASSWORD; echo; export GUEST_PASSWORD]]></a
   <li><strong>새 IP 로 통신이 안 된다:</strong> VM 콘솔로 접속해 <code>revert.sh</code> 로 되돌리거나 VLAN·포트그룹을 확인하십시오.</li>
 </ul>
 
-<h2>8. 자주 묻는 질문 (FAQ)</h2>
+<h2>8. vm-ip-change: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. vm-ip-change 는 무엇을 하는 도구인가요?</strong><br/>
 A. SSH 로 접속할 수 없는 RHEL 8.10 VM 의 IP 를 vCenter API 와 VMware Tools 를 통해 바꾸는 도구입니다. 실행 명령은 <code>./bin/vm-ip-change -vcenter vcenter.txt -list list.txt</code> 입니다.</p>

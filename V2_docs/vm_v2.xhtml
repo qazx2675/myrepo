@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (V2)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -12,20 +14,21 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. V2: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>V2</code> (VM 자동화 V2: <code>vm_setup.sh</code> + <code>vm-param-check</code>)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>VM 자동화, VM 생성, vm_setup.sh, vm-param-check, VM 설정 체크·교정</td></tr>
     <tr><td>하는 일</td><td>BM(ESXi 호스트)마다 VM <code>ev01</code> ~ <code>ev99</code> 를 만들고, 포트그룹·CPU 토폴로지·affinity·HugePage·PCI 패스스루·전원정책·라이선스·태그를 설정합니다. 그 다음 VM 설정이 스펙과 같은지 체크하고, 다르면 교정합니다.</td></tr>
     <tr><td>VM 생성·설정 명령</td><td><code>cd VMsetup &amp;&amp; ./vm_setup.sh</code></td></tr>
     <tr><td>체크·교정 명령</td><td><code>vm-param-check</code> (교정은 <code>-fix</code>)</td></tr>
     <tr><td>스펙 저장 위치</td><td><code>SPEC_DIR/</code> (생성과 체크가 같은 스펙을 씁니다)</td></tr>
     <tr><td>암호 등록</td><td><code>./passwd_update.sh</code> (vCenter·ESXi 암호를 암호화해 저장)</td></tr>
     <tr><td>VM 수</td><td>BM 당 최대 99대 (<code>ev01</code> ~ <code>ev99</code>). <code>ev100</code> 이상은 지원하지 않습니다.</td></tr>
-    <tr><td>동작 환경</td><td>OS8(Rocky/RHEL 8): 사전 빌드 바이너리. OS6(RHEL/CentOS 6): <code>bin_os6/*.gz</code> 압축 해제 + Bash 4.1 + openssl</td></tr>
+    <tr><td>동작 환경</td><td>OS8(Rocky/RHEL 8). 실행 파일은 각 도구 폴더(<code>VMsetup/*-source/</code>, <code>vm-param-check</code>)에 압축 없이 들어 있어 빌드가 필요 없습니다. OS6 용 실행 파일은 2026-11-29 부터 제공하지 않습니다.</td></tr>
     <tr><td>V1 과 차이</td><td>V1(<code>VM_setup</code>)은 <code>ev01</code> ~ <code>ev03</code> 만 지원합니다. V2 는 <code>ev01</code> ~ <code>ev99</code>, 통합 실행(<code>vm_setup.sh</code>), 공유 스펙(<code>SPEC_DIR</code>), 암호 파일, PCI 패스스루, 체크·교정 통합을 추가했습니다.</td></tr>
     <tr><td>서버 변경</td><td>합니다. vCenter·ESXi·VM 설정을 실제로 바꿉니다.</td></tr>
   </tbody>
@@ -37,7 +40,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. V2: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>명령</th></tr>
@@ -62,9 +65,9 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. V2: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
-  <li>V2 폴더 전체를 서버에 둡니다. 바이너리에 실행 권한(<code>chmod +x</code>)이 있는지 확인합니다. OS6 는 <code>bin_os6/*.gz</code> 의 압축을 풉니다.</li>
+  <li>V2 폴더 전체를 서버에 둡니다. 바이너리에 실행 권한(<code>chmod +x</code>)이 있는지 확인합니다. 2026-11-29 부터 <code>bin_os6/</code> 와 <code>bin_os8/</code> 폴더는 없습니다.</li>
   <li><code>./passwd_update.sh</code> 로 vCenter 암호를, <code>./passwd_update.sh -esxi</code> 로 ESXi 암호를 등록합니다.</li>
   <li><code>VMsetup/&lt;user&gt;.txt</code>(BM 목록)를 만듭니다.</li>
   <li><code>VMsetup/vswitch_&lt;user&gt;.txt</code>(BM 별 포트그룹·VLAN)를 만듭니다.</li>
@@ -185,8 +188,8 @@
 <ac:structured-macro ac:name="code">
   <ac:parameter ac:name="language">bash</ac:parameter>
   <ac:plain-text-body><![CDATA[# vcuser@vsphere.local 은 예시입니다. 실제로 쓰는 vCenter 계정으로 바꾸십시오.
-export VC_PASSWORD="$(. /home/V2/secret_lib.sh; secret_get vcenter vcuser@vsphere.local)"
-cd /home/V2/VMsetup
+export VC_PASSWORD="$(. <V2 폴더>/secret_lib.sh; secret_get vcenter vcuser@vsphere.local)"
+cd <V2 폴더>/VMsetup
 ./power_setting-source/power_setting -vcTargetIP=<vCenter> -worklistFile=<user>.txt
 ./pci_passthrough-source/pci_passthrough -vcTargetIP=<vCenter> -worklistFile=<user>.txt -ev01Pci=mellanox -ev02Pci=nvidia
 ./nic_assign-source/nic_assign -vcTargetIP=<vCenter> -mapFile=nic_map.txt -concurrency=20
@@ -213,7 +216,7 @@ cd /home/V2/VMsetup
   </tbody>
 </table>
 
-<h2>7. 문제가 생기면?</h2>
+<h2>7. V2: 문제가 생기면?</h2>
 <ul>
   <li><strong>로그인에 실패한다:</strong> <code>./passwd_update.sh -list</code> 로 암호가 등록되어 있고 복호화되는지 확인하십시오.</li>
   <li><strong>스펙을 찾지 못한다:</strong> 폴더 이름이 하이픈 4조각 규칙에 맞는지 확인하십시오. <code>-specExport</code> 로 해석 결과를 보십시오.</li>
@@ -225,7 +228,7 @@ cd /home/V2/VMsetup
   <li><strong>진행 기록을 보려면:</strong> <code>VMsetup/run_&lt;user&gt;/run.log</code> 와 <code>logs/</code> 를 보십시오.</li>
 </ul>
 
-<h2>8. 자주 묻는 질문 (FAQ)</h2>
+<h2>8. V2: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. V2 는 무엇을 하는 도구인가요?</strong><br/>
 A. ESXi 호스트에 VM(<code>ev01</code> ~ <code>ev99</code>)을 만들고 CPU·메모리·HugePage·affinity·PCI·포트그룹 등을 한 번에 설정한 뒤, 설정이 스펙과 같은지 체크하는 VM 자동화 도구입니다. 실행 명령은 <code>VMsetup/vm_setup.sh</code> 입니다.</p>
@@ -247,3 +250,9 @@ A. VM_setup(V1) 은 <code>ev01</code> ~ <code>ev03</code> 만 지원하고 도�
 
 <p><strong>Q. VM 의 IP 를 바꾸려면?</strong><br/>
 A. V2 는 IP 를 바꾸지 않습니다. VM 게스트 OS 의 IP 변경은 <code>vm-ip-change</code>(vCenter API IP 자동변경) 도구를 쓰십시오.</p>
+
+<p><strong>Q. V2 를 OS6 관리 서버에서 쓸 수 있나요?</strong><br/>
+A. 아니요. OS6(RHEL/CentOS 6)용 실행 파일은 2026-11-29 부터 제공하지 않습니다. OS8(Rocky/RHEL 8) 서버에서 실행하십시오.</p>
+
+<p><strong>Q. vCenter 암호를 바꾸거나 다시 등록하려면?</strong><br/>
+A. <code>./passwd_update.sh</code> 를 다시 실행합니다. 다른 계정은 <code>-id &lt;계정&gt;</code>, ESXi root 암호는 <code>-esxi</code> 를 붙입니다. 등록 상태는 <code>./passwd_update.sh -list</code> 로 봅니다.</p>

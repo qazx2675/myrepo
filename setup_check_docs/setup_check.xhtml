@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (setup_check)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -14,19 +16,22 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. setup_check: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
-    <tr><td>도구 이름</td><td><code>setup_check</code> (프로그램 <code>new_setup</code>, 바이너리 <code>bin/new_setup</code>, RHEL 6 용 <code>bin/new_setup_os6</code>)</td></tr>
+    <tr><td>도구 이름</td><td><code>setup_check</code> (신규 서버 설치 점검 도구, 프로그램 <code>new_setup</code>, 바이너리 <code>bin/new_setup</code>)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>new_setup, new_setup.sh, 신규 서버 설치 점검, 설치 완료 판정, 셋업 체크</td></tr>
+    <tr><td>실행하는 서버</td><td>RHEL 8 / Rocky 8 관리 서버. <code>new_setup.sh</code> 가 OS 를 보고 바이너리를 고릅니다. RHEL 6 관리 서버용 <code>bin/new_setup_os6</code> 는 옛 판이라 <code>-run</code>, <code>-std</code>, <code>troubleshoot.sh</code> 를 쓸 수 없습니다.</td></tr>
     <tr><td>하는 일</td><td>새로 OS 를 설치한 서버의 설치 상태를 판정합니다. 결과를 8열 표(<code>hostname|상태|설정체크|CPU테스트|stress-ng|H/T|OS|비고</code>)로 출력합니다.</td></tr>
     <tr><td>설치 상태 5종</td><td><code>완료</code> / <code>디스크미인식</code> / <code>설치정지</code> / <code>OS설치중</code> / <code>접속불가</code></td></tr>
     <tr><td>판정만 하기</td><td><code>bash new_setup.sh hosts.txt</code> (읽기 전용)</td></tr>
     <tr><td>끝까지 자동 진행</td><td><code>bash new_setup.sh -run hosts.txt</code> — 설정수정(<code>config_check</code>) → CPU 테스트 → stress-ng(<code>stress-test</code>)를 진행합니다. 화면(TUI)으로 제어합니다.</td></tr>
     <tr><td>완전 무인 진행</td><td><code>bash new_setup.sh -run -auto hosts.txt</code> (최대 12시간)</td></tr>
     <tr><td>설정 파일</td><td><code>new_setup.conf</code>. <code>bash setup.sh</code> 로 만듭니다.</td></tr>
+    <tr><td>정상값 비교 (<code>-std</code>)</td><td>서버별 정상 커널 버전과 H/T 를 적은 파일을 주면 다른 서버를 <code>비고</code> 열에 표시합니다. 판정과 진행에는 영향이 없습니다.</td></tr>
     <tr><td>문제 진단</td><td><code>bash troubleshoot.sh</code> (읽기 전용)</td></tr>
     <tr><td>서버 변경</td><td>기본 판정은 없음. <code>-run</code> 은 <code>config_check.sh -auto</code>(설정 변경)와 <code>stress-test -batch</code>(부하, AWX 템플릿 인벤토리 임시 변경)를 실행합니다.</td></tr>
     <tr><td>다른 도구와의 관계</td><td><code>gossh</code>(정보 수집), <code>config_check</code>(설정 점검·수정), <code>stress-test</code>(부하테스트)를 실행합니다.</td></tr>
@@ -42,7 +47,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. setup_check: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>실행 명령</th><th>서버 변경 여부</th></tr>
@@ -51,6 +56,7 @@
     <tr><td>설정 파일을 처음 만든다</td><td><code>bash setup.sh</code></td><td>없음</td></tr>
     <tr><td>신규 설치 서버의 상태를 판정한다</td><td><code>bash new_setup.sh hosts.txt</code></td><td>없음</td></tr>
     <tr><td>판정 결과를 파일로 저장한다</td><td><code>bash new_setup.sh -c /경로/my.conf -er error_list.txt hosts.txt &gt; result.txt</code></td><td>없음</td></tr>
+    <tr><td>커널 버전과 H/T 가 정상값과 같은지 본다</td><td><code>bash new_setup.sh -std std.txt hosts.txt</code></td><td>없음</td></tr>
     <tr><td>설정수정·CPU·stress-ng 까지 화면으로 진행한다</td><td><code>bash new_setup.sh -run hosts.txt</code></td><td>있음</td></tr>
     <tr><td>사람 없이 끝까지 자동으로 진행한다</td><td><code>bash new_setup.sh -run -auto hosts.txt</code></td><td>있음</td></tr>
     <tr><td>이전 <code>-run</code> 작업을 버리고 새로 시작한다</td><td><code>bash new_setup.sh -run -new hosts.txt</code></td><td>있음</td></tr>
@@ -61,7 +67,7 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. setup_check: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
   <li><code>bash setup.sh</code> 를 실행합니다. 기본·부하(<code>-run</code>)·고급 항목을 차례로 묻습니다. Enter 는 현재 값 유지, <code>-</code> 는 비우기입니다.</li>
   <li><code>setup.sh</code> 는 기존 설정을 <code>&lt;설정파일&gt;.bak</code> 으로 백업하고 저장합니다. 설정 폴더 밖(<code>/etc</code> 등)에는 쓰지 않습니다.</li>
@@ -76,6 +82,7 @@
   <li><strong>호스트 파일:</strong> <code>gossh -w</code> 와 같은 형식입니다. 빈 줄과 <code>#</code> 주석은 무시합니다. 쉼표·공백으로 나눕니다. <code>node[01-10]</code> 범위를 펼칩니다. 중복은 뺍니다.</li>
   <li><strong>주의:</strong> 쉼표를 먼저 나누므로 <code>a[1,3,5-7]</code> 처럼 괄호 안에 쉼표를 쓰지 마십시오.</li>
   <li><strong>장애 목록:</strong> <code>-er &lt;파일&gt;</code>. 한 줄에 <code>hostname&lt;TAB&gt;장애사유</code>. 지정하지 않으면 현재 폴더의 <code>error_list.txt</code> 를 씁니다. 사유는 <code>비고</code> 열에 나옵니다.</li>
+  <li><strong>정상값 파일 (선택):</strong> <code>-std &lt;파일&gt;</code>. 한 줄에 <code>hostname 커널버전 ON</code> 또는 <code>OFF</code> 를 공백으로 나누어 씁니다(예: <code>node01 4.18.0-553.el8_10.x86_64 ON</code>). 상태가 <code>완료</code> 인 서버만 비교합니다. 다르면 <code>비고</code> 에 <code>정상값 불일치(커널 기대 A 실제 B, H/T 기대 ON 실제 OFF)</code> 를 적습니다. 칸이 3개가 아니거나 같은 서버가 두 번 나오면 종료 코드 2 로 끝납니다.</li>
 </ul>
 
 <h2>3. 기본 판정은 어떻게 하나?</h2>
@@ -85,8 +92,8 @@
   <li>OS 설치 중인 서버(<code>_os_install</code>)는 <code>/tmp/anaconda.log</code> 를 한 번 더 봅니다. <code>DISK_PATTERN</code> 이 있으면 <code>디스크미인식</code>, <code>ERROR_PATTERN</code> 이 있으면 <code>설치정지</code>, 그 밖에는 <code>OS설치중</code> 입니다.</li>
   <li>그 밖의 서버는 <code>완료</code> 입니다. <code>완료</code> 서버는 아래를 판정합니다.
     <ul>
-      <li>설정체크: 관리 서버에서 <code>config_check.sh -auto-check new_setup targets.txt</code> 를 실행합니다.</li>
-      <li>CPU테스트: CPU 벤더(<code>vendor_id</code>)별 로그(<code>CPU_INTEL_*</code> / <code>CPU_AMD_*</code>)를 봅니다.</li>
+      <li>설정체크: 관리 서버에서 <code>config_check.sh -auto-check new_setup targets.txt</code> 를 실행합니다. <code>FAIL</code> 줄이 있으면 <code>X</code>, 없으면 <code>O</code> 입니다. <code>usb0</code> 이 든 FAIL 줄은 세지 않고 <code>비고</code> 에 <code>usb0 무시</code> 로 적습니다.</li>
+      <li>CPU테스트: CPU 벤더(<code>vendor_id</code>)별 로그를 봅니다. Intel 은 <code>/var/cpudiag/result.log</code>, AMD 는 <code>/var/cpudiag/results.json</code> 입니다(설정 키 <code>CPU_INTEL_*</code> / <code>CPU_AMD_*</code> 로 바꿈).</li>
       <li>stress-ng: <code>/var/log/messages*</code> 에 <code>stress-ng</code> 가 있는지 봅니다.</li>
       <li>H/T: <code>lscpu</code> 의 Thread(s) per core. OS: <code>uname -r</code>(<code>KERNEL_NAME</code> 로 이름 바꾸기 가능)</li>
     </ul>
@@ -100,7 +107,7 @@
   <ac:parameter ac:name="language">text</ac:parameter>
   <ac:plain-text-body><![CDATA[hostname|상태|설정체크|CPU테스트|stress-ng|H/T|OS|비고
 node01|완료|O|O|O|ON|4.18.0-553.el8_10.x86_64|
-node02|완료|O|NOTRUN|X|ON|4.18.0-553.el8_10.x86_64|메모리 불량
+node02|완료|O|NOTRUN|NOTRUN|ON|4.18.0-553.el8_10.x86_64|메모리 불량
 node03|OS설치중|-|-|-|-|-|
 node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
 </ac:structured-macro>
@@ -111,36 +118,53 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
   <tbody>
     <tr><td>1. <code>hostname</code></td><td>호스트 파일의 이름 (입력 순서)</td></tr>
     <tr><td>2. <code>상태</code></td><td><code>완료</code> / <code>디스크미인식</code> / <code>설치정지</code> / <code>OS설치중</code> / <code>접속불가</code>. 우선순위: <code>디스크미인식</code> &gt; <code>설치정지</code> &gt; <code>OS설치중</code></td></tr>
-    <tr><td>3. <code>설정체크</code></td><td><code>O</code> / <code>X</code> / <code>출력없음</code> / <code>-</code>. <code>완료</code> 가 아니면 3~7열은 모두 <code>-</code></td></tr>
+    <tr><td>3. <code>설정체크</code></td><td><code>O</code>(FAIL 없음) / <code>X</code>(FAIL 있음) / 결과를 받지 못한 이유 / <code>-</code>(<code>OS_CHECK_SH</code> 가 비었거나 실행 실패). <code>완료</code> 가 아니면 3~7열은 모두 <code>-</code></td></tr>
     <tr><td>4. <code>CPU테스트</code></td><td><code>O</code> / <code>X</code> / <code>NOTRUN</code>(로그 없음)</td></tr>
     <tr><td>5. <code>stress-ng</code></td><td><code>O</code> / <code>NOTRUN</code></td></tr>
     <tr><td>6. <code>H/T</code></td><td><code>ON</code> / <code>OFF</code> / <code>-</code></td></tr>
     <tr><td>7. <code>OS</code></td><td>커널 버전 또는 <code>KERNEL_NAME</code> 표시 이름 / <code>-</code></td></tr>
-    <tr><td>8. <code>비고</code></td><td>장애 목록의 사유</td></tr>
+    <tr><td>8. <code>비고</code></td><td>장애 목록의 사유, <code>usb0 무시</code>, <code>정상값 불일치(...)</code>, <code>정상값 확인불가(...)</code></td></tr>
+  </tbody>
+</table>
+<p>설정체크 결과를 받지 못하면 <code>설정체크</code> 열에 아래 이유가 나옵니다. 모두 통과가 아닙니다.</p>
+<table>
+  <thead>
+    <tr><th>설정체크 값</th><th>뜻</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>접속안됨</code></td><td><code>config_check</code> 의 <code>gossh</code> 가 접속하지 못했습니다(시간 초과, DNS 실패, 취소).</td></tr>
+    <tr><td><code>ssh거부</code></td><td>22번 포트가 거부되었습니다.</td></tr>
+    <tr><td><code>OS설치중</code></td><td><code>~/.profile</code> 에 <code>anaconda</code> 가 있습니다.</td></tr>
+    <tr><td><code>svrauto없음</code></td><td>접속은 되지만 <code>/user/svrauto</code> 가 없습니다(autofs 미마운트).</td></tr>
+    <tr><td><code>체크경로없음</code></td><td>점검 스크립트 경로가 마운트되지 않아 <code>No such file or directory</code> 오류만 나왔습니다.</td></tr>
+    <tr><td><code>결과없음</code></td><td>접속은 됐지만 결과 줄이 하나도 없습니다.</td></tr>
   </tbody>
 </table>
 <p>기본 판정의 원본 <code>gossh</code> 출력은 <code>&lt;호스트파일&gt;_new_setup.log</code> 에 기록합니다. 실행할 때마다 새로 씁니다.</p>
 
 <h2>4. <code>-run</code> 은 어떤 순서로 진행하나?</h2>
-<p><code>-run</code> 은 <code>완료</code> 서버의 설정체크·CPU테스트·stress-ng 세 열이 모두 <code>O</code> 가 될 때까지 진행합니다.</p>
+<p><code>-run</code> 은 <code>완료</code> 서버의 설정체크·CPU테스트·stress-ng 세 열을 모두 <code>O</code> 로 만드는 작업입니다. 단계가 끝날 때마다 다시 판정하고 <code>c</code>(계속) / <code>r</code>(다시) / <code>x</code>(O 가 아닌 서버를 빼고 계속) / <code>s</code>(중지)를 묻습니다. 대상이 없는 단계는 질문 없이 건너뜁니다.</p>
 <ol>
   <li><strong>판정:</strong> 3절의 기본 판정을 합니다.</li>
   <li><strong>설정수정:</strong> <code>완료</code> 이고 설정체크가 <code>O</code> 가 아닌 서버에 <code>config_check.sh -auto &lt;user&gt; &lt;목록&gt;</code> 를 실행합니다. 그다음 <code>-auto-check</code> 로 다시 판정합니다.</li>
-  <li><strong>CPU 테스트:</strong> 설정체크 <code>O</code> 이고 CPU <code>NOTRUN</code> 인 서버에 <code>stress-test -steps a -batch</code> 를 실행합니다. CPU 결과와 재부팅(<code>btime</code>)을 감시합니다.</li>
-  <li><strong>stress-ng:</strong> 설정체크 <code>O</code>, CPU <code>O</code>, stress-ng 가 <code>O</code> 가 아닌 서버에 <code>stress-test -steps b -end ... -batch</code> 를 실행합니다.</li>
+  <li><strong>CPU 테스트:</strong> 설정체크가 <code>O</code> 또는 <code>X</code> 이고 CPU 가 <code>NOTRUN</code> 인 서버에 <code>stress-test -steps a -batch</code> 를 실행합니다. CPU 결과와 재부팅(<code>btime</code>)을 감시합니다.</li>
+  <li><strong>stress-ng:</strong> 설정체크가 <code>O</code> 또는 <code>X</code>, CPU 가 <code>O</code>, stress-ng 가 <code>O</code> 가 아닌 서버에 <code>stress-test -steps b -end ... -batch</code> 를 실행합니다.</li>
   <li><strong>완료:</strong> 결과를 <code>./&lt;호스트파일&gt;_run/result.txt</code> 에 저장합니다.</li>
 </ol>
 <ul>
-  <li>이전 실행이 중단되어 CPU <code>X</code> 인 <code>완료</code> 서버가 있으면, 시작할 때 1분 로드가 3 미만인 서버만 골라 다시 실행할지 묻습니다(<code>y/n</code>).</li>
-  <li>대화형 <code>-run</code> 은 stress-ng 종료 시각 5개 값(<code>end_year</code>~<code>end_min</code>)을 화면에서 입력받습니다. <code>k</code> 를 누르면 stress-ng 만 건너뜁니다.</li>
+  <li>설정체크 <code>X</code> 서버도 설정수정 단계 뒤에 부하테스트를 합니다. 설정수정 질문에서 <code>c</code> 를 고르면 <code>X</code> 서버가 부하 대상에 들어가고, <code>x</code> 를 고르면 빠집니다. 결과를 받지 못한 서버(<code>접속안됨</code> 등)와 <code>-</code> 서버는 부하테스트를 하지 않습니다.</li>
+  <li>이전 실행이 중단되어 CPU <code>X</code> 인 <code>완료</code> 서버가 있으면, CPU 테스트를 시작할 때 1분 로드가 3 미만인 서버만 골라 다시 실행할지 묻습니다(<code>y/n</code>).</li>
+  <li>대화형 <code>-run</code> 은 stress-ng 종료 시각 5개 값(<code>end_year</code>~<code>end_min</code>)을 화면에서 입력받습니다. <code>k</code> 를 누르면 stress-ng 만 건너뜁니다. CPU 테스트와 같이 물을 때 <code>k</code> 를 누르면 4단계에서 한 번 더 묻습니다.</li>
   <li><code>-run -auto</code> 는 종료 시각을 "실행 당일 + 2일 00:00" 으로 자동 설정합니다.</li>
   <li><code>stress-test</code> 가 <code>[인벤토리사용중]</code> 을 출력하면 화면에서 <code>r</code>(다시 확인) / <code>x</code>(묶음 중단)를 묻습니다. 기다리는 동안 <code>STRESS_TIMEOUT</code> 은 멈춥니다.</li>
-  <li><code>-run</code> 은 백그라운드 작업자로 동작합니다. 터미널이 끊겨도 작업은 계속합니다. 같은 폴더에서 다시 실행하면 화면에 다시 붙습니다.</li>
+  <li><code>-run</code> 은 백그라운드 작업자로 동작합니다. 터미널이 끊겨도 작업은 계속합니다. 같은 폴더에서 같은 명령을 다시 실행하면 "기존 작업을 끄고 다시 실행할까요? (y/N)" 를 묻습니다. <code>N</code> 이면 진행 중인 화면에 다시 붙습니다. <code>y</code> 이면 기존 작업을 중지하고 처음부터 다시 시작합니다.</li>
+  <li>실행 중에 <code>new_setup.conf</code> 를 고치면 다음 단계나 <code>r</code>(다시)부터 새 값을 씁니다. <code>GOSSH</code> 경로는 처음 값을 계속 씁니다.</li>
   <li><code>-new</code> 는 기존 <code>./&lt;호스트파일&gt;_run</code> 폴더를 <code>.old-&lt;시각&gt;</code> 으로 보관하고 새로 시작합니다. 작업자가 살아 있으면 거부합니다.</li>
 </ul>
 
 <p><ac:image ac:width="835" ac:alt="그림 2. -run 의 1단계 판정 화면"><ri:attachment ri:filename="term_sc_judge.png"/></ac:image></p>
 <p><em>그림 2. -run 의 1단계 판정 화면</em></p>
+<p>그림 2 는 2026-11 판의 화면입니다. 화면의 <code>출력없음</code> 은 지금 판에서 <code>접속안됨</code>, <code>체크경로없음</code> 같은 이유로 나누어 나옵니다.</p>
 <p><ac:image ac:width="900" ac:alt="그림 3. -run 의 stress-ng 종료 시각 입력: k 를 누르면 stress-ng 만 건너뜁니다"><ri:attachment ri:filename="term_sc_endtime.png"/></ac:image></p>
 <p><em>그림 3. -run 의 stress-ng 종료 시각 입력: k 를 누르면 stress-ng 만 건너뜁니다</em></p>
 
@@ -148,7 +172,10 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
 <ul>
   <li>사람 입력 없이 끝까지 진행합니다. 전체 제한 시간은 <code>AUTO_LIMIT</code>(기본 12시간)입니다.</li>
   <li>환경 실패(job 생성 전 실패, 설정수정 명령 오류, SSH 실패 등)는 서버 시도 횟수에 세지 않습니다. 5분 → 10분 → 20분 → 30분 간격으로 다시 시도합니다.</li>
-  <li>서버는 최대 3번 시도한 뒤 포기합니다.</li>
+  <li>서버마다 설정수정, CPU, stress-ng 를 각각 최대 3번 시도한 뒤 포기합니다. 단, 설정수정을 3번 해도 설정체크가 <code>X</code> 인 서버는 포기하지 않고 CPU·stress-ng 부하테스트를 계속합니다. 마지막 오류에 <code>설정체크 X(설정수정 3회)</code> 가 남습니다.</li>
+  <li>아직 <code>완료</code> 가 아닌 서버는 10분(<code>AUTO_RECHECK</code>)마다 다시 판정하고, <code>완료</code> 가 되면 작업에 넣습니다.</li>
+  <li>12시간이 지나면 새 작업을 시작하지 않습니다. 이미 시작한 작업은 마치고 결과를 저장한 뒤 끝납니다.</li>
+  <li>stress-ng 는 실행이 확인된 서버만 <code>O</code> 로 바꿉니다. 확인 전에는 <code>stress-ng 실행중</code> 으로 보입니다.</li>
   <li>사용자에게 묻는 것은 2가지뿐입니다: ① <code>-yaml-state</code> 불일치 때 덮어쓰기(<code>y</code>/<code>s</code>), ② <code>[인벤토리사용중]</code>(<code>r</code>/<code>x</code>).</li>
 </ul>
 
@@ -164,17 +191,19 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
     <tr><td><code>c</code> / <code>r</code> / <code>x</code> / <code>s</code> / <code>k</code></td><td>단계 질문 응답: 계속 / 다시 시도 / O 가 아닌 서버를 빼고 계속 / 작업 중지 / stress-ng 건너뛰기. 한글 자판 상태에서도 됩니다.</td></tr>
     <tr><td><code>y</code> / <code>n</code></td><td>CPU <code>X</code> 서버 재실행 질문 응답</td></tr>
     <tr><td><code>v</code> / <code>f</code></td><td><code>|</code> 구분 결과 보기 켜기/끄기 / O 가 아닌 서버만 보기</td></tr>
-    <tr><td><code>p</code></td><td>벤더별 진행 보고 글 만들기·보기 (<code>1</code> 전일 저장본, <code>2</code> 전날 코멘트 붙여넣기 또는 <code>@파일</code>)</td></tr>
+    <tr><td><code>p</code></td><td>벤더별 진행 보고 글(설치현황)을 바로 만들어 보여 줍니다. 전날 이전의 저장본이 있으면 전일대비를 함께 적습니다. 보기 화면에서 <code>1</code> 모두 / <code>2</code> 접속가능 / <code>3</code> 접속불가 로 범위를 바꿉니다. <code>c</code> 를 누르면 전날 보고 글을 붙여 넣어(<code>Ctrl-D</code> 로 끝냄, <code>@파일</code> 도 됨) 전일대비 기준으로 씁니다.</td></tr>
     <tr><td><code>l</code></td><td>아래쪽 <code>worker.log</code> 로그 창 켜기/끄기</td></tr>
     <tr><td><code>s</code> / <code>S</code> (질문이 없을 때)</td><td>작업 전체 중지 요청 (<code>y/N</code> 확인). 중지해도 그때까지의 표를 <code>result.txt</code> 로 저장합니다.</td></tr>
     <tr><td><code>↑↓</code> <code>PgUp</code> <code>PgDn</code> <code>Home</code> <code>End</code> <code>g</code> <code>G</code> <code>Space</code> <code>b</code></td><td>표 스크롤</td></tr>
     <tr><td><code>q</code></td><td>화면만 닫기. 백그라운드 작업은 계속합니다.</td></tr>
-    <tr><td><code>?</code> / <code>Ctrl-L</code></td><td>도움말 / 화면 다시 그리기</td></tr>
+    <tr><td><code>Ctrl-L</code></td><td>새로고침. 작업이 실행 중이면 재판정도 요청합니다.</td></tr>
+    <tr><td><code>?</code></td><td>도움말</td></tr>
   </tbody>
 </table>
 
 <p><ac:image ac:width="900" ac:alt="그림 5. p 를 눌러 만든 벤더별 진행 보고 글"><ri:attachment ri:filename="term_sc_report.png"/></ac:image></p>
 <p><em>그림 5. p 를 눌러 만든 벤더별 진행 보고 글</em></p>
+<p>그림 5 는 2026-11 판의 화면입니다. 지금 판은 맨 위에 <code>[설치현황] 12/19 14:30 기준 · 호스트파일 이름 · 총 N대</code> 줄이 있고, 벤더마다 설정체크 정상·불일치 대수를 적고, 마지막에 <code>전체:</code> 합계 줄을 적습니다. 보고 글은 <code>./&lt;호스트파일&gt;_run/report_YYYYMMDD.txt</code> 에도 저장합니다.</p>
 
 <h2>5. 설정 파일(<code>new_setup.conf</code>)의 키는 무엇인가?</h2>
 <p><code>-c</code> 가 없으면 <code>./new_setup.conf</code> → 실행 파일 폴더 → <code>bin/</code> 의 상위 폴더 순서로 찾습니다.</p>
@@ -187,10 +216,10 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
     <tr><td><code>DISK_PATTERN</code></td><td><code>Disk "" given in clearpart command does not exist</code></td><td><code>디스크미인식</code> 판정 문구 (여러 줄 가능)</td></tr>
     <tr><td><code>ERROR_PATTERN</code></td><td>비움</td><td><code>설치정지</code> 판정 문구. 비우면 <code>설치정지</code> 를 판정하지 않습니다.</td></tr>
     <tr><td><code>KERNEL_NAME</code></td><td>비움</td><td>OS 열 표시 이름 (<code>KERNEL_NAME=&lt;uname -r&gt;=&lt;표시명&gt;</code>)</td></tr>
-    <tr><td><code>OS_CHECK_SH</code> / <code>OS_CHECK_EXCLUDE</code></td><td>비움</td><td><code>config_check.sh</code> 경로(<code>-auto-check</code> 지원 필수) / 무시할 FAIL 문구(<code>|</code> 구분)</td></tr>
+    <tr><td><code>OS_CHECK_SH</code> / <code>OS_CHECK_EXCLUDE</code></td><td>비움</td><td><code>config_check.sh</code> 경로(<code>-auto-check</code> 지원 필수, 비우면 설정체크 열이 <code>-</code>) / 설정체크를 항상 <code>O</code> 로 볼 서버의 hostname 문자열(<code>|</code> 구분, 예: <code>asdf|qwer</code>)</td></tr>
     <tr><td><code>CPU_INTEL_LOG</code> / <code>_OK</code> / <code>_LINE</code></td><td><code>/var/cpudiag/result.log</code> / <code>Completed successfully. No issues detected.</code> / 비움</td><td>Intel CPU 로그 경로(<code>*</code>, <code>?</code> 면 최신 파일), 성공 문구, 필터 줄</td></tr>
     <tr><td><code>CPU_AMD_LOG</code> / <code>_OK</code> / <code>_LINE</code></td><td><code>/var/cpudiag/results.json</code> / <code>PASS</code> / <code>Result</code></td><td>AMD 로그. <code>Result</code> 줄이 있고 모두 <code>PASS</code> 면 <code>O</code></td></tr>
-    <tr><td><code>STRESS_TEST</code> / <code>STRESS_TEST_CONF</code></td><td>비움</td><td>(<code>-run</code>) <code>stress-test</code> 경로와 설정 파일. 설정 파일을 비우면 user 에 맞춰 찾습니다.</td></tr>
+    <tr><td><code>STRESS_TEST</code> / <code>STRESS_TEST_CONF</code></td><td>비움</td><td>(<code>-run</code>) <code>stress-test</code> 경로와 설정 파일. 상대경로는 <code>new_setup.conf</code> 가 있는 폴더 기준입니다. 설정 파일은 비우는 것을 권장합니다. 비우면 <code>stress-test</code> 폴더의 <code>conf/&lt;user&gt;_setting.conf</code> 를 씁니다.</td></tr>
     <tr><td><code>STRESS_REMOTE</code></td><td>비움</td><td>(<code>-run</code>) B 서버. 지정하면 <code>stress-test</code> 를 B 서버에서 SSH 로 실행합니다. <code>STRESS_TEST</code>·<code>_CONF</code> 는 B 서버의 절대경로여야 합니다.</td></tr>
     <tr><td><code>STRESS_IGNORE_OFFLINE</code></td><td><code>n</code></td><td><code>y</code> 면 <code>stress-test</code> 에 <code>-ignore-offline</code> 을 넘깁니다.</td></tr>
     <tr><td><code>USER_ROUTE</code></td><td>비움</td><td>user 메뉴 스크립트(<code>info_mn.sh</code>/<code>info.sh</code>) 폴더. 없으면 <code>-user</code>, 그다음 <code>$USER</code></td></tr>
@@ -215,7 +244,7 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
   </tbody>
 </table>
 
-<h2>7. 문제가 생기면?</h2>
+<h2>7. setup_check: 문제가 생기면?</h2>
 <ul>
   <li><strong>원인을 모르겠다:</strong> <code>bash troubleshoot.sh</code>(환경), <code>bash troubleshoot.sh hosts.txt</code>(<code>-run</code> 상태), <code>bash troubleshoot.sh -host node01 -check</code>(서버 1대 판정 근거)를 실행합니다. 모두 읽기 전용입니다.</li>
   <li><strong>시작하자마자 종료 코드 2 로 멈춘다:</strong> <code>DISK_PATTERN</code>/<code>ERROR_PATTERN</code> 같은 설정 문구에 <code>reboot</code>, <code>poweroff</code>, <code>shutdown</code>, <code>halt</code>, <code>init 0</code>, <code>init 6</code>, <code>ddc</code> 가 있으면 <code>gossh</code> 가 차단합니다. 문구를 바꾸십시오.</li>
@@ -223,9 +252,11 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
   <li><strong>stress-ng 를 했는데 <code>NOTRUN</code> 이다:</strong> <code>/var/log/messages*</code> 중 압축하지 않은 파일만 봅니다. <code>.gz</code> 로 압축된 로그는 보지 않습니다.</li>
   <li><strong><code>설치정지</code> 가 나오지 않는다:</strong> <code>ERROR_PATTERN</code> 을 채워야 판정합니다.</li>
   <li><strong><code>-run -new</code> 가 거부된다:</strong> 이전 작업자가 아직 실행 중입니다. 화면에서 <code>S</code> 로 중지한 뒤 다시 하십시오.</li>
+  <li><strong><code>-run</code> 이 도중에 멈춘 것 같다:</strong> <code>bash troubleshoot.sh hosts.txt</code> 를 실행합니다. "워커가 죽어 있습니다" 가 나오면 같은 명령 <code>bash new_setup.sh -run hosts.txt</code> 를 다시 실행하면 이어서 진행합니다. "질문에 대한 답을 기다리는 중" 이면 화면에서 답을 입력해야 진행됩니다. 보고서는 <code>./new_setup_doctor_&lt;시각&gt;.txt</code> 에도 저장합니다.</li>
+  <li><strong>설정체크가 <code>-</code> 이다:</strong> <code>OS_CHECK_SH</code> 가 비었거나, 지정한 <code>config_check.sh</code> 가 <code>-auto-check</code> 를 지원하지 않거나, 실행에 실패했습니다.</li>
 </ul>
 
-<h2>8. 자주 묻는 질문 (FAQ)</h2>
+<h2>8. setup_check: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. setup_check(new_setup) 는 무엇을 하는 도구인가요?</strong><br/>
 A. 새로 OS 를 설치한 서버의 설치 상태를 5종으로 판정하고, 설정체크·CPU·stress-ng·H/T·OS 를 8열 표로 보여 주는 도구입니다. <code>-run</code> 을 쓰면 설정수정과 부하테스트까지 이어서 진행합니다.</p>
@@ -237,7 +268,7 @@ A. <code>bash new_setup.sh hosts.txt</code> 를 실행합니다. <code>상태</c
 A. <code>bash new_setup.sh -run hosts.txt</code> 를 실행합니다. 사람 없이 하려면 <code>-run -auto</code> 를 씁니다.</p>
 
 <p><strong>Q. <code>-run</code> 화면을 닫으면 작업이 멈추나요?</strong><br/>
-A. 아니요. <code>q</code> 는 화면만 닫습니다. 같은 폴더에서 <code>bash new_setup.sh -run hosts.txt</code> 를 다시 실행하면 화면에 다시 붙습니다.</p>
+A. 아니요. <code>q</code> 는 화면만 닫습니다. 같은 폴더에서 <code>bash new_setup.sh -run hosts.txt</code> 를 다시 실행하고 질문에 <code>N</code> 을 입력하면 진행 중인 화면에 다시 붙습니다.</p>
 
 <p><strong>Q. <code>디스크미인식</code> 은 무슨 뜻인가요?</strong><br/>
 A. OS 설치 로그(<code>/tmp/anaconda.log</code>)에 <code>DISK_PATTERN</code> 문구가 있다는 뜻입니다. 설치할 디스크를 찾지 못한 상태입니다.</p>
@@ -247,3 +278,12 @@ A. 그 CPU 벤더의 테스트 로그 파일이 없다는 뜻입니다. CPU 테�
 
 <p><strong>Q. 설정 파일은 어떻게 만드나요?</strong><br/>
 A. <code>bash setup.sh</code> 를 실행하고 질문에 답합니다.</p>
+
+<p><strong>Q. setup_check 의 설정체크가 <code>X</code> 인 서버도 부하테스트를 하나요?</strong><br/>
+A. 예. <code>-run</code> 은 설정수정을 먼저 하고, 그래도 <code>X</code> 이면 질문에서 <code>c</code>(계속)를 골랐을 때 CPU·stress-ng 부하테스트를 합니다. <code>-run -auto</code> 는 설정수정을 3번 한 뒤 부하테스트를 계속합니다.</p>
+
+<p><strong>Q. setup_check 의 기본 판정은 서버를 바꾸나요?</strong><br/>
+A. 아니요. <code>bash new_setup.sh hosts.txt</code> 는 조회만 합니다. <code>-run</code> 을 붙이면 설정을 수정하고 CPU·stress-ng 부하를 겁니다.</p>
+
+<p><strong>Q. 설치현황을 보고하는 글을 만들려면?</strong><br/>
+A. <code>bash new_setup.sh -run hosts.txt</code> 화면에서 <code>p</code> 를 누릅니다. 벤더별 OS 설치 대수, 부하테스트 대수, 접속불가 서버를 적은 글이 나오고 <code>./&lt;호스트파일&gt;_run/report_YYYYMMDD.txt</code> 에 저장됩니다. 벤더는 <code>new_setup.conf</code> 의 <code>VENDOR_&lt;이름&gt;</code> 으로 정합니다.</p>

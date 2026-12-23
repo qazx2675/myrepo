@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gossh)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 아래처럼 질문하십시오.</p>
@@ -30,10 +32,10 @@
 <h2>2. gossh 는 어떻게 실행하나?</h2>
 <ac:structured-macro ac:name="note">
   <ac:rich-text-body>
-    <p><strong>정기 자동 실행(크론탭) 안내</strong></p>
+    <p><strong>정기 조사 자동 실행(크론탭) 안내</strong></p>
     <ul>
-      <li><strong>매월 01일 00시에 자동 실행되도록 크론탭(crontab)에 등록되어 있습니다. 그전에 필터된 파일만 등록하십시오.</strong></li>
-      <li><strong>업데이트 일시를 놓쳤다면</strong> 아래 수동 실행 방법으로 직접 실행하십시오.</li>
+      <li><strong>정기 조사는 매월 01일 00시에 자동 실행되도록 크론탭(crontab)에 등록되어 있습니다. 그전에 필터된 파일만 등록하십시오.</strong> 이 일정은 정기 조사에만 적용됩니다. 사람이 직접 입력하는 <code>gossh</code> 명령은 입력할 때 한 번만 실행됩니다.</li>
+      <li><strong>업데이트 일시를 놓쳤다면</strong> 정기 조사를 직접 실행하십시오. 자산 조사는 <code>survey</code> 도구의 <code>./run_survey.sh</code> 로 실행합니다.</li>
     </ul>
   </ac:rich-text-body>
 </ac:structured-macro>
@@ -65,6 +67,7 @@
     <tr><td><code>-pm</code></td><td>OS 설치 중이거나 마운트 이상인 서버를 먼저 거를 때</td><td><code>_os_install</code>, <code>_nosvrauto</code> 파일 생성</td></tr>
     <tr><td><code>-m</code></td><td>60초 이상 끝나지 않는 서버를 실시간으로 볼 때</td><td>Linux 터미널 전용</td></tr>
     <tr><td><code>-script</code></td><td>스크립트에서 결과만 받을 때</td><td>색과 요약을 숨깁니다.</td></tr>
+    <tr><td><code>-J &lt;점프 서버&gt;</code></td><td>직접 접속이 안 되는 서버에 점프 서버(경유 서버)를 거쳐 접속할 때</td><td>점프 서버 계정 <code>root</code>, 포트 22 고정 (2026-12-23)</td></tr>
     <tr><td><code>-c &lt;개수&gt;</code></td><td>동시 접속 수를 바꿀 때</td><td>기본 <code>1000</code>. 명령에 <code>/user/</code> 가 있으면 <code>450</code></td></tr>
     <tr><td><code>-t &lt;초&gt;</code></td><td>접속 대기 시간을 바꿀 때</td><td>기본 <code>15</code>초</td></tr>
     <tr><td><code>-dnlgjawkrdjqghkrdls</code></td><td>차단된 위험 명령을 꼭 실행해야 할 때만</td><td>서버 목록 재입력과 <code>y</code> 확인 필요</td></tr>
@@ -119,7 +122,7 @@
 <ac:structured-macro ac:name="warning">
   <ac:rich-text-body>
     <ol>
-      <li><strong>파일 전송(SCP/SFTP) 기능은 없습니다.</strong> 파일 복사는 <code>scp</code> 또는 <code>rsync</code> 를 쓰십시오.</li>
+      <li><strong>파일 전송(SCP/SFTP) 기능은 없습니다.</strong> 여러 서버에 파일을 복사하려면 <code>goscp</code> 를 쓰십시오.</li>
       <li><strong>재부팅·종료 같은 위험 명령은 기본으로 차단합니다.</strong> 예: <code>reboot</code>, <code>poweroff</code>, <code>shutdown</code>, <code>halt</code>, <code>init 0</code>, <code>init 6</code>, <code>ddc</code>. 전체 목록은 gossh 상세 문서를 보십시오.</li>
       <li><strong>동시 접속 수(<code>-c</code>)는 기본값을 쓰십시오.</strong> 명령에 <code>/user/</code> 가 있으면 시스템 부하를 막기 위해 동시 접속 수를 자동으로 450 으로 줄입니다.</li>
       <li><strong>설정을 바꾼 뒤에는 직접 확인하십시오.</strong> 서버 몇 대를 무작위로 골라 직접 접속하고 반영 여부를 확인하십시오.</li>

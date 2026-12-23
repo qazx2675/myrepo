@@ -11,13 +11,13 @@
   - `T4` 데몬 · TUI형 (2개)
   - `T5` 복합 Suite · 파이프라인형 (3개)
 
-- **작성 방식**: 모든 `.xhtml` 은 ASD-STE100 규칙(짧은 문장, 한 단계에 한 동작, 도구 이름 반복)으로 쓴 **질문-답변 형식**입니다. 공통 구성: `0. 도구 요약` → `1. 명령 찾기` → `2. 준비` → 기능별 질문 → `문제가 생기면?` → `FAQ`. Confluence Intelligence(질문형 AI)가 각 절만 읽어도 정확히 답하도록 했습니다. 모의 테스트·배포(빌드/업데이트) 내용은 넣지 않았습니다.
+- **작성 방식**: 모든 `.xhtml` 은 ASD-STE100 규칙(짧은 문장, 한 단계에 한 동작, 도구 이름 반복)으로 쓴 **질문-답변 형식**입니다. 공통 구성: `툴/스크립트 경로` 칸(지워도 됨) → `0. 도구 요약` → `1. 명령 찾기` → `2. 준비` → 기능별 질문 → `문제가 생기면?` → `FAQ`. 여러 도구에 같은 제목이 있으면 제목 앞에 도구 이름을 붙입니다. Confluence Intelligence(질문형 AI)가 각 절만 읽어도 정확히 답하도록 했습니다. 모의 테스트·배포(빌드/업데이트) 내용은 넣지 않았습니다.
 
 ## 도구 찾기 목차 (`99_tools_index.xhtml`)
 
 [`99_tools_index.xhtml`](./99_tools_index.xhtml) 은 사용자가 어떤 도구를 써야 할지 모를 때 Confluence Intelligence 가 **도구 이름**으로 안내하도록 만든 목차 페이지입니다.
 
-- 하려는 일 → 도구 이름 · 실행 명령 표 (도구 전체, `gossh` 사용 가이드 포함. 2026-12-24 에 GPU 체크스크립트·GSearch·gosh 추가)
+- 하려는 일 → 도구 이름 · 실행 명령 표 (도구 전체, `gossh` 사용 가이드 포함. 2026-12-24 에 GPU 체크스크립트·GSearch·gosh·gpu_install 추가)
 - 비슷한 도구 고르는 기준 (`ip_change` vs `vm-ip-change`, `ldap_setting` vs `ldap_check`, `auto_setup` vs `pm_monitor` vs `setup_check` 등)
 - 서버 OS 설치부터 인계까지 작업 순서별 도구
 - 도구 이름순 전체 목록과 FAQ
@@ -32,10 +32,63 @@
 2. 폴더의 PNG 를 모두 선택해 페이지에 **먼저 첨부**합니다. **파일 이름을 바꾸지 마십시오.**
 3. 페이지를 **편집** 모드로 열고 **소스 편집기(`<>`)** 를 엽니다. 기존 내용을 모두 지웁니다.
 4. `.xhtml` 파일 내용을 전부 붙여 넣고 **Apply / 적용** 후 저장합니다. `<root>` 태그 없이 바로 시작하는 본문입니다.
-5. 그림, 표, 목차가 보이는지 확인합니다.
+5. 맨 위 **툴/스크립트 경로** 칸에 경로를 적습니다. 필요 없으면 표를 지웁니다.
+6. 그림, 표, 목차가 보이는지 확인합니다.
 
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
+
+## 2026-12-24 Confluence Intelligence 점검 (모든 페이지를 다시 붙여 넣기)
+
+모든 `.xhtml` 34개의 본문이 바뀌었습니다. **그림은 바뀌지 않았으므로 이미 첨부한 PNG 는 그대로 두고 본문만 다시 붙여 넣습니다.**
+
+- **맨 위 경로 칸**: 목차를 뺀 33개 페이지의 첫 줄에 `툴/스크립트 경로 (도구이름)` 표가 있습니다. 오른쪽 빈칸에 경로를 적습니다. 경로가 필요 없으면 표를 누르고 표 삭제를 합니다. 본문은 이 표를 가리키지 않으므로 지워도 됩니다. 목차 페이지는 도구가 여러 개라 넣지 않았습니다.
+- **제목에 도구 이름**: `문제가 생기면?`, `FAQ`, `도구 요약` 처럼 여러 페이지에 똑같이 있던 제목 앞에 도구 이름을 붙였습니다.
+- **찾는 말**: 도구 요약 표에 `다른 이름·찾는 말` 줄을 넣었습니다 (예: gossh 는 병렬 SSH·pdsh).
+- **오래된 설명**: 도구의 지금 코드와 다른 내용을 고쳤습니다 (auto_setup LDAP 복원, gpu_install 설치 순서, V2 의 OS6 지원, ldap_check 의 없어진 스크립트 등).
+- **없던 답**: gosh·ldap_setting·gpu_install 에 도구 요약과 FAQ 를 넣고, 목차에 `gpu_install` 을 넣었습니다.
+
+### 올릴 때 지킬 것
+
+1. 페이지 제목에 도구 이름을 넣습니다. Atlassian 설명에 따르면 검색할 때 페이지 제목을 본문 조각마다 함께 씁니다. 아래 제목을 권합니다.
+2. 같은 내용의 두 판(`goscp`, 레드햇 log check, `gosh` 의 가이드 첨부 판)은 하나만 올립니다. 둘 다 올리면 답의 출처가 겹칩니다. 예전 판 페이지도 지우거나 보관합니다.
+3. Confluence Intelligence 는 질문하는 사람이 볼 수 있는 페이지만 찾습니다. 그림 안의 글자는 읽지 못하는 것으로 알려져 있어, 필요한 내용은 본문에도 적었습니다.
+
+| 문서 | 권하는 페이지 제목 |
+|---|---|
+| `99_tools_index.xhtml` | 도구 찾기 목차 (HPC·VM 도구 목록) |
+| `auto_setup_docs/auto_setup.xhtml` | auto_setup 사용 안내 (OS 설치 자동 감시) |
+| `awx_script_docs/awx_script.xhtml` | awx_script 사용 안내 (AWX OS 설치 등록) |
+| `config_check_docs/config_check.xhtml` | config_check 사용 안내 (OS 설정 점검·수정) |
+| `GPU_체크스크립트_docs/gpu_check.xhtml` | GPU 체크스크립트 사용 안내 (GPU 전력 제한 점검) |
+| `gpu_install_docs/gpu_install_confluence.xhtml` | gpu_install 사용 안내 (NVIDIA 드라이버·DCGM 설치) |
+| `gpu_install_docs/gpu_install_guide.xhtml` | gpu_install 설치 흐름과 조치 안내 |
+| `ip_change_docs/ip_change.xhtml` | ip_change 사용 안내 (서버 IP 변경) |
+| `ip_change_docs/ip_change_guide.xhtml` | ip_change 화면 안내 |
+| `ldap_check_docs/ldap_check.xhtml` | ldap_check 사용 안내 (LDAP·DNS·NTP·autofs 점검) |
+| `ldap_check_docs/ldap_check_guide.xhtml` | ldap_check 변경 안내 |
+| `ldap_setting_docs/ldap_setting.xhtml` | ldap_setting 사용 안내 (LDAP·DNS·NTP·autofs 변경) |
+| `OS_환경설정_체크_docs/os_config_check.xhtml` | OS 환경설정 체크 사용 안내 |
+| `pm_monitor_docs/pm_monitor.xhtml` | pm_monitor 사용 안내 (OS 설치 진행 감시) |
+| `redfish_docs/redfish.xhtml` | redfish 사용 안내 (BIOS 점검·BMC 계정) |
+| `redfish_docs/redfish_guide.xhtml` | redfish 변경 안내 (관리망 계정 점검) |
+| `rhel_log_check_docs/rhel_log_check.xhtml` | 레드햇 log check 사용 안내 (서버 장애 로그 점검) |
+| `setup_check_docs/setup_check.xhtml` | setup_check 사용 안내 (new_setup, 신규 설치 점검) |
+| `stress-test_docs/stress_test.xhtml` | stress-test 사용 안내 (CPU 부하테스트) |
+| `조사_docs/survey.xhtml` | survey 사용 안내 (자산 조사) |
+| `V2_docs/vm_v2.xhtml` | V2 사용 안내 (VM 생성·설정·체크) |
+| `VM_setup_docs/vm_setup.xhtml` | VM_setup 사용 안내 (V1, 예전 도구) |
+| `vCenter_API_IP_자동변경_docs/vm_ip_change.xhtml` | vm-ip-change 사용 안내 (vCenter API 로 VM IP 변경) |
+| `gossh_docs/gossh.xhtml` | gossh 사용 안내 (여러 서버 명령 실행) |
+| `gossh_docs/gossh_usage_guide.xhtml` | gossh 처음 쓰는 사람 안내 |
+| `gossh_docs/gossh_guide.xhtml` | gossh 변경 안내 |
+| `goscp_docs/goscp.xhtml` | goscp 사용 안내 (여러 서버 파일 복사) |
+| `gosh_docs/gosh-confluence.xhtml` | gosh 사용 안내 (csh 셸 도우미) |
+| `gsearch_docs/gsearch.xhtml` | GSearch 사용 안내 (구글 AI 검색 확장 프로그램) |
+| `toolhub_docs/toolhub.xhtml` | toolhub 사용 안내 (통합관리툴 mn·mnc) |
+| `dirmap_docs/dirmap.xhtml` | dirmap 사용 안내 (폴더 구조 보기) |
+
+---
 
 ## 2026-12-24 실제 이미지 문서 17개 (HPC 12개 · 공통 5개)
 
@@ -74,6 +127,8 @@
 node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --name <문서이름>
 ```
 
+2026-12-24 점검에서는 `.xhtml` 만 고치고 `*.archify.md` 와 가이드 HTML 은 고치지 않았습니다. 원본에서 다시 만들면 맨 위 경로 칸, 제목의 도구 이름, 더한 FAQ 가 없어지므로 다시 넣어야 합니다.
+
 ---
 
 ## 2026-12-23 업데이트 (Confluence 에 올릴 페이지)
@@ -109,7 +164,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
-| `H1` | `T4` | [`auto_setup_docs/`](./auto_setup_docs/README.md) | [`auto_setup.xhtml`](./auto_setup_docs/auto_setup.xhtml) | AWX OS 설치 완료 후 ping·준비확인을 감시해 LDAP 복원·`config_check.sh` 자동 실행, TUI 상태판/변경 메뉴 제공. 늦게 READY 된 서버(`stuck_hold_hours`, 기본 24h)는 `보류` 후 `h`→`u` 로 해제 |
+| `H1` | `T4` | [`auto_setup_docs/`](./auto_setup_docs/README.md) | [`auto_setup.xhtml`](./auto_setup_docs/auto_setup.xhtml) | AWX OS 설치 완료 후 ping·준비확인을 감시해 `config_check.sh` 자동 실행, LDAP 은 비교 후 `l` 키로 복원, TUI 상태판/변경 메뉴 제공. 늦게 READY 된 서버(`stuck_hold_hours`, 기본 24h)는 `보류` 후 `h`→`u` 로 해제 |
 | `H2` | `T5` | [`awx_script_docs/`](./awx_script_docs/README.md) | [`awx_script.xhtml`](./awx_script_docs/awx_script.xhtml) | HPC 노드정보 수집·가공 → AWX 인벤토리/DHCP/PXE 일괄 등록 Bash Suite |
 | `H4` | `T3` | [`config_check_docs/`](./config_check_docs/README.md) | [`config_check.xhtml`](./config_check_docs/config_check.xhtml) | OS 체크 → `y`/`n`/`set` 환경설정 적용 → 재체크 → 벤더 코멘트 생성 Bash 도구 |
 | `H7` | `T3` | [`ip_change_docs/`](./ip_change_docs/README.md) | [`ip_change.xhtml`](./ip_change_docs/ip_change.xhtml) | RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 일괄 변경(DHCP 전환·새 프로필·백업·롤백)하는 엔진 + 대화형 `ip_change.sh` (흐름도·실제 화면 안내 `ip_change_guide.xhtml` 과 PNG 10장 포함, 12-07 판) |
@@ -122,7 +177,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H14` | `T2` | [`stress-test_docs/`](./stress-test_docs/README.md) | [`stress_test.xhtml`](./stress-test_docs/stress_test.xhtml) | AWX `cpu`/`stress-ng` 부하 실행 및 `gossh` `/proc/loadavg` 1분 로드 감시·실행 판정 바이너리 |
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
 | `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
-| `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 6장 포함) |
+| `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 8장 포함) |
 | `H18` | `T2` | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | [`gpu_check.xhtml`](./GPU_체크스크립트_docs/gpu_check.xhtml) | GPU 전력 제한(최대 전력의 75%)과 systemd 서비스 상태를 읽기 전용으로 점검하는 Bash 스크립트. gossh 로 일괄 실행 후 `grep FAIL` (PNG 2장) |
 
 ### VM (3개)

@@ -19,5 +19,5 @@ NVIDIA 드라이버(`.run`) + CUDA 버전별 DCGM 4 일괄 설치 도구(`gpu_in
 ## Confluence 적용 방법
 
 1. Confluence 페이지 편집 모드에서 `fig1`~`fig8` PNG 8장을 페이지 첨부파일로 업로드합니다.
-2. Source Editor(`<>`)를 열고 `gpu_install_confluence.xhtml` 전체 내용을 붙여넣은 뒤 저장합니다.
+2. Source Editor(`<>`)를 열고 `gpu_install_confluence.xhtml` 전체 내용을 붙여넣은 뒤 저장합니다. 맨 위 **툴/스크립트 경로** 칸에 경로를 적습니다. 필요 없으면 그 표를 지웁니다.
 3. `gpu_install_guide.xhtml` 은 다른 페이지에 같은 방법으로 붙여넣고 `guide_*.png` 2장을 그 페이지에 첨부합니다.

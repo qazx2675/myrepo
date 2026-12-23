@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gossh)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -14,20 +16,21 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. gossh: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>gossh</code> (병렬 SSH 실행 도구 v2). 같은 실행 파일을 <code>pdsh</code> 이름으로도 씁니다.</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>여러 서버에 명령 실행, 병렬 SSH, pdsh, clush, 고 SSH</td></tr>
     <tr><td>실행 파일</td><td><code>gossh_os8</code> (RHEL 8 / Rocky 8 이상, x86_64 정적 바이너리). 서버에는 <code>gossh</code> 와 <code>pdsh</code> 이름으로 설치되어 있습니다.</td></tr>
     <tr><td>하는 일</td><td>여러 서버(수천 대)에 같은 명령을 동시에 SSH 로 실행합니다. 결과를 <code>호스트: 출력줄</code> 형태로 모아서 출력합니다.</td></tr>
     <tr><td>추가 기능</td><td>같은 결과 묶기(<code>-b</code>), 여러 명령 조사 표(<code>-sv</code>), 접속 user 조회(<code>-lu</code>), RPM 패키지 비교(<code>-rpm</code>), <code>/tmp</code> 정리 설정·<code>limits.conf</code> 복사(<code>-tmp</code>/<code>-limit</code>/<code>-tl</code>), 한 서버 대화형 접속(<code>-i &lt;호스트&gt;</code>), 점프 서버 경유 접속(<code>-J</code>)</td></tr>
     <tr><td>기본 실행 형태</td><td><code>gossh -w hosts.txt "명령"</code></td></tr>
     <tr><td>인증 순서</td><td>SSH 키를 먼저 시도합니다. 키가 실패한 서버에만 비밀번호(<code>-p</code>)를 씁니다. 비밀번호는 <code>password</code> 방식과 <code>keyboard-interactive</code> 방식으로 보냅니다(2026-12-10).</td></tr>
     <tr><td>위험 명령</td><td>재부팅·종료·디스크 삭제·네트워크 끊기 명령은 기본으로 차단합니다.</td></tr>
-    <tr><td>파일 전송</td><td>하지 않습니다. <code>scp</code>/<code>sftp</code> 기능이 없습니다. 파일 복사는 <code>scp</code> 또는 <code>rsync</code> 를 쓰십시오.</td></tr>
+    <tr><td>파일 전송</td><td>하지 않습니다. <code>scp</code>/<code>sftp</code> 기능이 없습니다. 여러 서버에 파일을 복사하려면 <code>goscp</code> 를 쓰십시오(예: <code>goscp -w hosts.txt ./app.conf /etc/myapp/app.conf</code>).</td></tr>
     <tr><td>다른 도구와의 관계</td><td><code>survey</code>(조사), <code>setup_check</code>, <code>stress-test</code>, <code>auto_setup</code>, <code>pm_monitor</code>, <code>config_check</code>, <code>OS 환경설정 체크</code>, <code>ip_change</code>, <code>ldap_setting</code>, <code>ldap_check</code> 가 내부에서 <code>gossh</code> 를 실행합니다.</td></tr>
     <tr><td>OS6 서버</td><td>OS6 관리 서버에서 실행할 때는 <code>gossh_os6</code>(Go 1.20 정적 빌드, 2026-12-10 다시 제공)을 씁니다. OS8 관리 서버의 <code>gossh_os8</code> 로도 OS6 서버에 접속할 수 있습니다. <code>update.sh</code> 는 <code>gossh_os8</code> 만 복사합니다.</td></tr>
   </tbody>
@@ -39,7 +42,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. gossh: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>실행 명령</th><th>서버 변경 여부</th></tr>
@@ -63,7 +66,7 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. gossh: 처음 사용하기 전에 무엇을 준비하나?</h2>
 
 <h3>2.1 호스트 파일은 어떻게 만드나?</h3>
 <ul>
@@ -130,7 +133,7 @@ gossh -w hosts.txt "java -version 2>&1" > java_ver.txt]]></ac:plain-text-body>
 
 <h2>5. 여러 명령의 조사 표(<code>-sv</code>)는 어떻게 만드나?</h2>
 <ol>
-  <li><code>gossh -sv -w hosts.txt</code> 를 실행합니다. 명령 인자는 쓰지 않습니다.</li>
+  <li><code>gossh -sv -w hosts.txt</code> 를 실행합니다. 명령 인자는 쓰지 않습니다. 조사할 명령의 개수를 물으면 숫자를 입력합니다.</li>
   <li>조사할 명령을 한 줄에 하나씩 입력합니다.</li>
   <li>미리보기 단계에서 서버 1대로 시험합니다. 아래 키를 씁니다.</li>
   <li><code>next</code> 를 입력합니다. 모든 서버에서 실행합니다.</li>
@@ -283,7 +286,7 @@ gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"   # 동시 접속을 20대로 �
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>11. 옵션·결과 파일 참고표</h2>
+<h2>11. gossh: 옵션·결과 파일 참고표</h2>
 
 <h3>11.1 옵션 전체</h3>
 <table>
@@ -334,7 +337,7 @@ gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"   # 동시 접속을 20대로 �
   </tbody>
 </table>
 
-<h2>12. 문제가 생기면?</h2>
+<h2>12. gossh: 문제가 생기면?</h2>
 <ul>
   <li><strong>접속이 안 되는 서버가 있다:</strong> <code>&lt;hostfile&gt;_res_off</code> 와 <code>&lt;hostfile&gt;_res_refsed</code> 를 확인합니다. 서버 전원·네트워크·SSH 서비스를 확인한 뒤 <code>gossh -w &lt;hostfile&gt;_res_off "명령"</code> 으로 다시 실행합니다.</li>
   <li><strong>RHEL 6 같은 오래된 서버에 접속이 안 된다:</strong> <code>gossh</code> 는 최신 암호를 먼저 쓰고, 실패하면 오래된 암호(<code>aes128-cbc</code>, <code>3des-cbc</code>, <code>arcfour*</code>)와 키 교환(<code>diffie-hellman-group*</code>)으로 다시 접속합니다. 옵션은 필요 없습니다. 서버가 <code>blowfish-cbc</code> 만 지원하면 접속할 수 없습니다.</li>
@@ -345,7 +348,7 @@ gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"   # 동시 접속을 20대로 �
   <li><strong>출력에 <code>pdsh</code> 진행률이 안 나온다:</strong> 실행 파일 이름이 <code>pdsh</code> 이면 <code>-script</code> 가 기본으로 켜집니다. 정상입니다.</li>
 </ul>
 
-<h2>13. 자주 묻는 질문 (FAQ)</h2>
+<h2>13. gossh: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. gossh 는 무엇을 하는 도구인가요?</strong><br/>
 A. 여러 서버에 같은 명령을 동시에 SSH 로 실행하고 결과를 모아 보여 주는 도구입니다. 기본 형태는 <code>gossh -w hosts.txt "명령"</code> 입니다.</p>
@@ -354,7 +357,7 @@ A. 여러 서버에 같은 명령을 동시에 SSH 로 실행하고 결과를 �
 A. <code>gossh -w hosts.txt -b "df -h"</code> 를 실행합니다. <code>-b</code> 가 같은 결과를 묶으므로 다른 서버만 눈에 띕니다.</p>
 
 <p><strong>Q. gossh 로 파일을 복사할 수 있나요?</strong><br/>
-A. 아니요. <code>gossh</code> 에는 파일 전송 기능이 없습니다. <code>scp</code> 또는 <code>rsync</code> 를 쓰십시오. 예외로 <code>-limit</code> 는 기준 서버의 <code>limits.conf</code> 하나만 복사합니다.</p>
+A. 아니요. <code>gossh</code> 에는 파일 전송 기능이 없습니다. 여러 서버에 파일이나 디렉토리를 복사하려면 <code>goscp -w hosts.txt &lt;로컬파일&gt; &lt;원격경로&gt;</code> 를 쓰십시오. 예외로 <code>-limit</code> 는 기준 서버의 <code>limits.conf</code> 하나만 복사합니다.</p>
 
 <p><strong>Q. gossh 로 재부팅할 수 있나요?</strong><br/>
 A. 기본으로는 할 수 없습니다. <code>reboot</code> 등은 차단합니다. 꼭 필요하면 <code>-dnlgjawkrdjqghkrdls</code> 플래그를 추가하고 서버 목록 재입력과 <code>y</code> 확인을 거쳐야 합니다.</p>
@@ -372,10 +375,19 @@ A. <code>gossh -w hosts.txt -rpm</code> 을 실행하고 기준 서버를 입력
 A. 예. 항상 키를 먼저 시도합니다. 키가 실패한 서버에만 비밀번호를 씁니다.</p>
 
 <p><strong>Q. 직접 접속이 안 되는 대역의 서버에 명령을 실행하려면?</strong><br/>
-A. <code>gossh -w hosts.txt -J &lt;점프 서버&gt; "명령"</code> 을 실행합니다. 7-1절을 보십시오.</p>
+A. <code>gossh -w hosts.txt -J &lt;점프 서버&gt; "명령"</code> 을 실행합니다. 모든 대상 서버에 점프 서버(경유 서버, bastion)를 거쳐 접속합니다. 점프 서버의 계정은 <code>root</code>, 포트는 22 로 고정입니다. 점프 서버에 설치할 것은 없습니다.</p>
 
 <p><strong>Q. 동시 접속 수를 바꿔도 되나요?</strong><br/>
 A. 기본값(1000)을 쓰십시오. 명령에 <code>/user/</code> 가 있으면 autofs 보호를 위해 자동으로 450 이 됩니다.</p>
 
 <p><strong>Q. 접속이 안 된 서버만 다시 실행하려면?</strong><br/>
 A. <code>gossh -w &lt;hostfile&gt;_res_off "명령"</code> 을 실행합니다. 결과 파일은 한 줄에 서버 하나라서 그대로 <code>-w</code> 에 씁니다.</p>
+
+<p><strong>Q. gossh 의 종료 코드는 서버 실패를 알려 주나요?</strong><br/>
+A. 아니요. 일부 서버가 실패하거나 접속이 안 되어도 <code>gossh</code> 의 종료 코드는 0 입니다. 실패한 서버는 화면의 요약과 결과 파일 <code>&lt;hostfile&gt;_res_off</code>, <code>&lt;hostfile&gt;_res_refsed</code> 로 확인하십시오. 옵션 값이 틀리거나 위험 명령이 차단되면 명령을 실행하지 않고 종료 코드 1 로 끝납니다.</p>
+
+<p><strong>Q. gossh 와 pdsh 는 무엇이 다른가요?</strong><br/>
+A. 같은 실행 파일입니다. <code>pdsh</code> 이름으로 실행하면 <code>-script</code> 가 기본으로 켜져서 진행률·요약·색이 나오지 않습니다.</p>
+
+<p><strong>Q. gossh 로 원격 명령이 오래 걸리면 중간에 끊기나요?</strong><br/>
+A. 아니요. <code>-t</code>(기본 15초)는 접속과 로그인까지만 적용합니다. 로그인한 뒤의 명령 실행 시간에는 제한이 없습니다. 멈춘 서버만 끊으려면 Ctrl+C 를 1초 안에 2번 누릅니다.</p>

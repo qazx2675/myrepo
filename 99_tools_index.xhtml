@@ -1,14 +1,14 @@
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장 (도구 찾기):</strong> 이 페이지는 Confluence Intelligence(질문형 AI)가 "어떤 도구를 써야 하는지" 안내하도록 작성했습니다. 하려는 일을 Confluence Intelligence 에게 질문하십시오.</p>
-    <p>질문 예: "서버 50대에 같은 명령을 한 번에 실행하고 싶어. 어떤 도구를 써?" / "서버 IP 를 바꾸려면 어떤 도구를 써?" / "OS 설치가 끝났는지 확인하는 도구는?"</p>
+    <p>질문 예: "서버 50대에 같은 명령을 한 번에 실행하고 싶어. 어떤 도구를 써?" / "GPU 서버에 NVIDIA 드라이버를 설치하려면 어떤 도구를 써?" / "서버 IP 를 바꾸려면 어떤 도구를 써?" / "OS 설치가 끝났는지 확인하는 도구는?"</p>
     <p>Confluence Intelligence 가 도구 이름을 알려 주면, 그 도구의 문서 페이지로 이동해서 사용 방법을 다시 질문하십시오.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 페이지의 규칙:</strong> 이 페이지는 도구를 이름으로 안내합니다. 각 도구의 이름, 실행 명령, 문서 이름을 함께 적었습니다. 이 페이지에는 사용 방법의 상세 내용이 없습니다. 상세 내용은 각 도구의 문서에 있습니다.</p>
+    <p><strong>이 페이지의 규칙:</strong> 이 페이지는 도구를 이름으로 안내합니다. 각 도구의 이름과 실행 명령을 함께 적었습니다. 문서 페이지는 도구 이름으로 찾으십시오. 이 페이지에는 사용 방법의 상세 내용이 없습니다. 상세 내용은 각 도구의 문서에 있습니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
@@ -24,10 +24,10 @@
     <tr><td>시간 범위 안에 서버에 SSH 로 로그인한 계정을 확인한다</td><td><code>gossh</code></td><td><code>gossh -lu -w hosts.txt</code></td><td>시작·끝 시간(<code>YYYYMMDDHH</code>)을 묻습니다. 결과는 <code>&lt;hostfile&gt;_loginuser.txt</code> 에 저장합니다.</td></tr>
     <tr><td>gossh 를 처음 쓴다 (기초 사용법)</td><td><code>gossh</code> 사용 가이드</td><td>-</td><td>초보자용 문서입니다. 상세 옵션은 <code>gossh</code> 문서를 보십시오.</td></tr>
     <tr><td>AWX 로 서버 OS 설치를 등록한다 (노드정보·DHCP·PXE)</td><td><code>awx_script</code></td><td><code>bash 01.AWX_nodeinfo_V2.sh</code></td><td>OS 설치의 시작점입니다.</td></tr>
-    <tr><td>OS 설치 뒤 LDAP 복원과 설정체크를 자동으로 진행한다</td><td><code>auto_setup</code></td><td><code>auto_setup</code> (상태 화면)</td><td>awx_script 의 02 등록이 성공하면 작업이 자동으로 전달됩니다.</td></tr>
+    <tr><td>OS 설치 뒤 설정체크와 설정수정을 자동으로 진행하고, 필요하면 LDAP 설정을 복원한다</td><td><code>auto_setup</code></td><td><code>auto_setup</code> (상태 화면)</td><td>awx_script 의 02 등록이 성공하면 작업이 자동으로 전달됩니다.</td></tr>
     <tr><td>PM(물리 서버) OS 설치 진행을 화면으로 감시한다</td><td><code>pm_monitor</code></td><td><code>bash install_mn.sh hosts.txt</code></td><td>yum update 뒤 커널 변경 감시, 설정 기준표 비교도 합니다.</td></tr>
     <tr><td>yum update 뒤 커널이 바뀌었는지 확인한다</td><td><code>pm_monitor</code> (yum 모드)</td><td>호스트파일에서 서버 이름 뒤에 <code>yum</code></td><td>-</td></tr>
-    <tr><td>새로 설치한 서버의 상태를 한 번에 판정하고 설정수정·부하테스트까지 진행한다</td><td><code>setup_check</code></td><td><code>bash new_setup.sh hosts.txt</code> (이어서 진행: <code>-run</code>)</td><td>config_check 와 stress-test 를 이어서 실행합니다.</td></tr>
+    <tr><td>새로 설치한 서버의 상태를 한 번에 판정하고 설정수정·부하테스트까지 진행한다</td><td><code>setup_check</code></td><td><code>bash new_setup.sh hosts.txt</code> (설정수정·부하테스트까지: <code>bash new_setup.sh -run hosts.txt</code>)</td><td>config_check 와 stress-test 를 이어서 실행합니다.</td></tr>
     <tr><td>서버 OS 설정을 체크하고 기준과 다르면 수정한다</td><td><code>config_check</code></td><td><code>bash config_check.sh</code></td><td>auto_setup·setup_check 가 내부에서 사용합니다.</td></tr>
     <tr><td>OS 배포 뒤 상태 점검 → 설정 적용 → 재점검을 단독 스크립트로 한다</td><td><code>OS 환경설정 체크</code></td><td><code>./os_check_final_annotated.sh</code></td><td>config_check 와 연계가 없는 단독 스크립트입니다.</td></tr>
     <tr><td>서버에 CPU 부하테스트를 하고 결과를 판정한다</td><td><code>stress-test</code></td><td><code>bash stress_run.sh user.txt</code></td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
@@ -40,7 +40,8 @@
     <tr><td>여러 서버에 파일이나 디렉토리를 복사(배포)한다</td><td><code>goscp</code></td><td><code>goscp -w hosts.txt ./app.conf /etc/myapp/app.conf</code></td><td>도착 경로·크기·SHA-256 을 확인하고 기존 파일은 <code>.bak</code> 으로 백업합니다. 1대는 <code>goscp ./파일 호스트:/경로</code>.</td></tr>
     <tr><td>여러 서버의 치명 장애 로그·재부팅·CPU/메모리 고부하 시점을 점검한다 (읽기 전용)</td><td>레드햇 log check (<code>rhel-health-check</code>)</td><td><code>./health_check.sh</code> (질문 없이: <code>./health_check.sh -y --hosts hosts.txt</code>)</td><td>리포트는 맨 아래 전체 요약부터 읽습니다. <code>LOG/health-report-&lt;시각&gt;.txt</code> 에 저장합니다.</td></tr>
     <tr><td>도구 폴더로 바로 이동하거나, 어떤 도구·명령을 쓸지 질문으로 찾는다</td><td>통합관리툴 (<code>toolhub</code>, 명령 <code>mn</code>)</td><td><code>mn</code> / <code>mnc -q "질문"</code></td><td>예전 <code>mn</code> 을 대체합니다. 명령을 실행하지 않고 보여 주기만 합니다.</td></tr>
-    <tr><td>GPU 전력 제한(75%)이 적용되어 있는지 점검한다 (읽기 전용)</td><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td><td><code>gossh -w gpu.txt "bash /tools/check-gpu-power-limit.sh"</code></td><td>출력에서 <code>FAIL</code> 을 찾습니다.</td></tr>
+    <tr><td>GPU 전력 제한(75%)이 적용되어 있는지 점검한다 (읽기 전용)</td><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td><td><code>gossh -w gpu.txt "bash &lt;스크립트 폴더&gt;/check-gpu-power-limit.sh"</code></td><td>출력에서 <code>FAIL</code> 을 찾습니다.</td></tr>
+    <tr><td>GPU 서버 여러 대에 NVIDIA 드라이버와 DCGM 을 설치하거나 버전을 올린다</td><td><code>gpu_install</code></td><td><code>bash gpu_install.sh</code></td><td>NVSwitch 서버에는 Fabric Manager 도 설치합니다. 작업을 비운 서버에만 실행하십시오.</td></tr>
     <tr><td>셸에서 명령 제안, 기록 검색, 붙여넣기 확인을 쓴다</td><td><code>gosh</code></td><td><code>gosh</code></td><td>csh 위에서 동작합니다.</td></tr>
     <tr><td>PC 에서 구글 AI 개요로 질문하고 답을 받는다</td><td>GSearch (<code>gsearch</code>)</td><td><code>Ctrl+Space</code></td><td>Chrome 확장 프로그램입니다. 민감정보를 가려서 보냅니다.</td></tr>
     <tr><td>여러 서버의 자산 정보(모델, CPU, 메모리 등)를 조사해 엑셀로 만든다</td><td><code>survey</code> (조사)</td><td><code>./run_survey.sh</code></td><td>결과는 엑셀에 붙여 넣는 TSV 입니다.</td></tr>
@@ -64,13 +65,16 @@
     <tr><td><code>V2</code> 와 <code>VM_setup</code></td><td>새 작업은 <code>V2</code>(ev01 ~ ev99). 예전 V1 작업을 유지할 때만 <code>VM_setup</code>(ev01 ~ ev03).</td></tr>
     <tr><td><code>gossh</code> 와 다른 도구</td><td>정해진 도구가 없는 일반 명령은 <code>gossh</code>. 대부분의 도구가 내부에서 <code>gossh</code> 를 사용합니다.</td></tr>
     <tr><td><code>gossh</code> 와 <code>goscp</code></td><td>명령을 실행하면 <code>gossh</code>. 파일을 복사하면 <code>goscp</code>. 인증과 결과 파일(<code>_res_*</code>) 규칙은 같습니다.</td></tr>
+    <tr><td><code>gossh</code> 와 <code>gosh</code></td><td>여러 서버에 명령을 보내면 <code>gossh</code>. 내 터미널에서 명령 제안·기록 검색을 쓰면 <code>gosh</code>.</td></tr>
+    <tr><td><code>gpu_install</code> 과 GPU 체크스크립트</td><td>드라이버·DCGM 을 설치하면 <code>gpu_install</code>. 전력 제한이 맞는지 확인만 하면 GPU 체크스크립트.</td></tr>
+    <tr><td><code>setup_check</code> 와 <code>config_check</code></td><td>OS 설치가 끝났는지부터 보면 <code>setup_check</code>. 설치가 끝난 서버의 OS 설정만 점검·수정하면 <code>config_check</code>.</td></tr>
   </tbody>
 </table>
 
 <h2>3. 작업 순서로 도구 찾기 (서버 OS 설치부터 인계까지)</h2>
 <ol>
   <li><code>awx_script</code>: AWX 에 노드정보·DHCP·PXE 를 등록해 OS 설치를 시작합니다.</li>
-  <li><code>auto_setup</code> 또는 <code>pm_monitor</code>: 설치 진행을 감시합니다. <code>auto_setup</code> 은 READY 뒤 LDAP 복원과 <code>config_check</code> 를 자동으로 실행합니다.</li>
+  <li><code>auto_setup</code> 또는 <code>pm_monitor</code>: 설치 진행을 감시합니다. <code>auto_setup</code> 은 READY 뒤 <code>config_check</code> 를 자동으로 실행합니다. LDAP 설정은 비교만 하고, 복원은 사람이 <code>l</code> 키로 합니다(기본값).</li>
   <li><code>setup_check</code>: 설치 결과를 판정하고, 필요하면 <code>config_check</code>(설정수정)와 <code>stress-test</code>(부하테스트)를 이어서 실행합니다.</li>
   <li><code>ldap_check</code>: LDAP·DNS·NTP·autofs 설정을 확인합니다.</li>
   <li><code>survey</code>: 자산 정보를 조사해 엑셀로 정리합니다.</li>
@@ -82,14 +86,15 @@
     <tr><th>도구 이름</th><th>분류</th><th>한 줄 설명</th><th>서버 변경</th><th>주의</th></tr>
   </thead>
   <tbody>
-    <tr><td><code>auto_setup</code></td><td>HPC</td><td>AWX OS 설치 뒤 ping·준비확인을 감시해 LDAP 복원과 config_check 를 자동 실행하는 데몬 + TUI</td><td>함</td><td>늦게 READY 된 서버(기본 24시간)는 <code>보류</code> 로 둡니다.</td></tr>
+    <tr><td><code>auto_setup</code></td><td>HPC</td><td>AWX OS 설치 뒤 ping·준비확인을 감시해 config_check(설정체크·설정수정)를 자동 실행하는 데몬 + TUI. LDAP 비교·복원, IP·LDAP 변경 메뉴 포함</td><td>함</td><td>늦게 READY 된 서버(기본 24시간)는 <code>보류</code> 로 둡니다.</td></tr>
     <tr><td><code>awx_script</code></td><td>HPC</td><td>노드정보 수집·가공 후 AWX 인벤토리·DHCP·PXE 를 등록하는 스크립트 묶음</td><td>함</td><td>-</td></tr>
     <tr><td><code>config_check</code></td><td>HPC</td><td>OS 설정 체크 → 설정 적용 → 재체크 → 벤더 코멘트 생성</td><td>함</td><td>-</td></tr>
     <tr><td><code>dirmap</code></td><td>공통</td><td>자주 쓰는 디렉터리 트리를 한글 설명과 함께 출력</td><td>안 함</td><td>-</td></tr>
-    <tr><td><code>gossh</code></td><td>공통</td><td>여러 서버에 SSH 명령을 병렬 실행하고 결과를 묶어 보여 줌 (<code>pdsh</code> 이름으로도 실행)</td><td>명령에 따라 다름</td><td>위험 명령은 기본으로 막습니다. 파일 전송(SCP)은 지원하지 않습니다.</td></tr>
+    <tr><td><code>gossh</code></td><td>공통</td><td>여러 서버에 SSH 명령을 병렬 실행하고 결과를 묶어 보여 줌 (<code>pdsh</code> 이름으로도 실행)</td><td>명령에 따라 다름</td><td>위험 명령은 기본으로 막습니다. 파일을 보내려면 <code>goscp</code> 를 쓰십시오.</td></tr>
     <tr><td><code>goscp</code></td><td>공통</td><td>여러 서버에 파일·디렉토리를 병렬 복사하고 도착 경로·크기·SHA-256 을 확인 (단일 서버는 scp 문법)</td><td>함 (파일 복사)</td><td>기존 파일은 <code>.bak</code> 백업</td></tr>
     <tr><td><code>gosh</code></td><td>공통</td><td>csh 위에서 도는 셸 도우미. 회색 제안, 기록 검색, Tab 완성, 붙여넣기·위험 명령 확인 (v1.15.0)</td><td>안 함</td><td>-</td></tr>
     <tr><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td><td>HPC</td><td>GPU 전력 제한(최대 전력의 75%)과 서비스 상태 점검</td><td>안 함</td><td>목표 전력을 GPU 모델에 맞게 고쳐 쓰십시오.</td></tr>
+    <tr><td><code>gpu_install</code></td><td>HPC</td><td>GPU 서버에 NVIDIA 드라이버(.run), CUDA 버전에 맞는 DCGM 4, Fabric Manager 를 일괄 설치 (<code>bash gpu_install.sh</code>)</td><td>함</td><td>설치하는 서버의 GPU 프로세스를 종료합니다. 작업을 비운 서버에만 쓰십시오.</td></tr>
     <tr><td>GSearch (<code>gsearch</code>)</td><td>공통</td><td>구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램</td><td>안 함</td><td>이메일·전화번호는 자동으로 가리지 않습니다.</td></tr>
     <tr><td><code>ip_change</code></td><td>HPC</td><td>RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 바꾸는 일괄 IP 변경(<code>ip_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_check</code></td><td>HPC</td><td>LDAP·DNS·NTP·autofs 설정 7종을 읽기 전용으로 확인</td><td>안 함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
@@ -135,7 +140,7 @@ A. AWX(<code>awx_script</code>)로 등록한 작업은 <code>auto_setup</code> �
 A. <code>config_check</code> 를 쓰십시오. 연계 없이 단독으로 쓰려면 <code>OS 환경설정 체크</code> 를 쓰십시오.</p>
 
 <p><strong>Q. 부하테스트를 하려면?</strong><br/>
-A. <code>stress-test</code> 를 쓰십시오. <code>setup_check -run</code> 으로 이어서 실행할 수도 있습니다.</p>
+A. <code>stress-test</code> 를 쓰십시오. <code>setup_check</code> 도구의 <code>bash new_setup.sh -run hosts.txt</code> 로 설정수정 뒤에 이어서 실행할 수도 있습니다.</p>
 
 <p><strong>Q. BIOS 설정을 확인하거나 바꾸려면?</strong><br/>
 A. <code>redfish</code> 를 쓰십시오. 실행 명령은 <code>bash bios.sh</code> 입니다.</p>
@@ -157,3 +162,18 @@ A. 통합관리툴의 <code>mnc -q "질문"</code> 을 쓰십시오. 화면에�
 
 <p><strong>Q. VM 을 만들려면?</strong><br/>
 A. <code>V2</code> 의 <code>vm_setup.sh</code> 를 쓰십시오. 예전 V1 도구 <code>VM_setup</code> 은 새 작업에 쓰지 마십시오.</p>
+
+<p><strong>Q. GPU 드라이버를 설치하려면?</strong><br/>
+A. <code>gpu_install</code> 을 쓰십시오. 실행 명령은 <code>bash gpu_install.sh</code> 입니다. CUDA 버전에 맞는 DCGM 도 함께 설치합니다.</p>
+
+<p><strong>Q. 여러 서버의 디스크 사용량이나 버전 같은 값을 한 번에 보려면?</strong><br/>
+A. <code>gossh -w hosts.txt -b "df -h"</code> 처럼 <code>gossh</code> 를 쓰십시오. <code>-b</code> 는 결과가 같은 서버를 묶어 보여 줍니다.</p>
+
+<p><strong>Q. 누가 서버에 로그인했는지 확인하려면?</strong><br/>
+A. <code>gossh -lu -w hosts.txt</code> 를 쓰십시오. 시작·끝 시간을 묻고 그 사이에 SSH 로 로그인한 계정을 보여 줍니다.</p>
+
+<p><strong>Q. 재설치한 서버의 LDAP 설정을 설치 전으로 되돌리려면?</strong><br/>
+A. <code>auto_setup</code> 화면에서 <code>l</code> 키를 쓰십시오. <code>auto_setup</code> 이 설치 전에 받아 둔 백업으로 복원합니다. <code>ldap_setting</code> 으로 바꾼 설정은 <code>./ldap_change.sh -rollback</code> 으로 되돌립니다.</p>
+
+<p><strong>Q. 구글 AI 에 질문할 때 서버 이름과 IP 를 가리려면?</strong><br/>
+A. GSearch 를 쓰십시오. Chrome 에서 <code>Ctrl+Space</code> 로 엽니다.</p>

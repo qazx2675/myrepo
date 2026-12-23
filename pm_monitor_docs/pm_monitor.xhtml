@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (pm_monitor)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -14,13 +16,14 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. pm_monitor: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>pm_monitor</code> (프로그램 <code>install_mn</code>, 버전 v0.5.0)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>OS 설치 진행 감시, 설치 모니터링, yum update 커널 변경 확인</td></tr>
     <tr><td>하는 일</td><td>PM(물리 서버) 의 OS 설치 진행, <code>yum update</code> 후 커널 변경, 서버 설정을 1분마다 감시해 화면(TUI)으로 보여 줍니다.</td></tr>
     <tr><td>실행 명령</td><td><code>bash install_mn.sh &lt;호스트파일&gt; [oklist.txt]</code> (root 로 실행)</td></tr>
     <tr><td>판정 방법</td><td>ping, 22번 포트, <code>gossh -pm</code> 으로 서버마다 상태 하나를 판정합니다.</td></tr>
@@ -40,7 +43,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령이나 키를 쓰나? (명령 찾기)</h2>
+<h2>1. pm_monitor: 어떤 일을 하려면 어떤 명령이나 키를 쓰나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>명령 또는 키</th></tr>
@@ -58,17 +61,20 @@
     <tr><td>ping X 서버를 DHCP 서버에서 조회한다</td><td>화면에서 <code>d</code></td></tr>
     <tr><td>서버 설정(커널·appl·dns·LDAP·h/t)을 본다</td><td>화면에서 <code>l</code></td></tr>
     <tr><td>기준표와 다른 서버만 본다</td><td><code>l</code> 화면 안에서 <code>m</code></td></tr>
+    <tr><td>설정을 다시 조사한다</td><td><code>l</code> 화면 안에서 <code>u</code></td></tr>
+    <tr><td>완료된 서버 목록을 본다</td><td>화면에서 <code>t</code> (<code>&lt;호스트파일&gt;.done.txt</code> 에도 저장)</td></tr>
     <tr><td>yum 서버의 커널 변경 표를 본다</td><td>화면에서 <code>y</code></td></tr>
     <tr><td>설정 결과를 엑셀에 붙여 넣는다</td><td><code>cat hosts.txt.res</code> 출력을 복사</td></tr>
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. pm_monitor: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
   <li>root 로 로그인합니다.</li>
   <li><code>pm_monitor</code> 폴더로 이동합니다. 실행 권한이 없으면 <code>chmod +x install_mn.sh install_mn_os8</code> 을 실행합니다. 빌드는 필요 없습니다.</li>
   <li>설정 파일을 만듭니다: <code>cp pm_monitor.conf.sample pm_monitor.conf</code>. 필요한 줄의 <code>#</code> 을 지우고 고칩니다. 설정 파일이 없으면 기본값으로 실행하고 경고 1줄을 보여 줍니다.</li>
   <li>호스트파일을 만듭니다 (2.1절).</li>
+  <li><code>gossh</code> 가 설치되어 있는지 확인합니다. <code>PATH</code> 에 없으면 <code>pm_monitor.conf</code> 의 <code>gossh=</code> 에 경로를 씁니다.</li>
   <li>(선택) 기준표 <code>oklist.txt</code> 를 만듭니다 (6.2절).</li>
 </ol>
 
@@ -89,7 +95,7 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
 </ac:structured-macro>
 
 <h3>2.2 결과 파일은 어디에 생기나?</h3>
-<p>상태 기록 <code>&lt;호스트파일&gt;.pm_state.json</code> 과 설정 결과표 <code>&lt;호스트파일&gt;.res</code> 는 <strong>실행한 폴더</strong>에 생깁니다. 호스트파일이 있는 폴더가 아닙니다. 다시 실행하면 상태 기록을 이어서 씁니다.</p>
+<p>상태 기록 <code>&lt;호스트파일&gt;.pm_state.json</code>, 설정 결과표 <code>&lt;호스트파일&gt;.res</code>, 완료 목록 <code>&lt;호스트파일&gt;.done.txt</code> 는 <strong>실행한 폴더</strong>에 생깁니다. 호스트파일이 있는 폴더가 아닙니다. 다시 실행하면 상태 기록을 이어서 씁니다.</p>
 
 <h2>3. OS 설치 상태는 어떻게 판정하나?</h2>
 <p><ac:image ac:width="900" ac:alt="그림 1. install_mn(pm_monitor) 수집과 판정 흐름"><ri:attachment ri:filename="guide_pm_monitor_flow.png"/></ac:image></p>
@@ -191,11 +197,11 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
     <tr><th>언제</th><th>대상과 동작</th></tr>
   </thead>
   <tbody>
-    <tr><td>자동 조사</td><td>아직 조사하지 않은 서버를 회차마다 최대 100대 조사합니다. 성공한 서버는 자동으로 다시 조사하지 않습니다. 대상: yum 서버는 <code>yum_update/접속가능</code> 일 때만, OS 서버는 ping 이 닿는 동안</td></tr>
+    <tr><td>자동 조사</td><td>아직 조사하지 않은 서버를 회차마다 모두 조사합니다(예전의 회차당 100대 제한은 2026-11-21 에 없앴습니다). 실패한 서버는 다음 회차에 다시 시도합니다. 성공한 서버는 자동으로 다시 조사하지 않습니다. 대상: yum 서버는 <code>yum_update/접속가능</code> 일 때만, OS 서버는 ping 이 닿는 동안</td></tr>
     <tr><td><code>l</code> 키</td><td>대상 전체를 다시 조사합니다. 응답 없는 서버는 이전 값을 그대로 두고 비고에 실패 이유를 남깁니다. 대상: yum 서버는 <code>yum_update/접속가능</code> 만, OS 서버는 상태와 관계없이 전부</td></tr>
   </tbody>
 </table>
-<p>서버가 많을 때는 <code>l</code> 을 자주 누르지 마십시오. 누를 때마다 전체를 다시 조사하므로 관리 서버 부하가 커집니다. 8000대는 자동 조사로 모두 채우는 데 80회차(약 80분) 이상 걸립니다.</p>
+<p>서버가 많을 때는 <code>l</code> 을 자주 누르지 마십시오. 누를 때마다 전체를 다시 조사하므로 관리 서버 부하가 커집니다.</p>
 
 <h3>6.2 기준표 <code>oklist.txt</code> 형식</h3>
 <p>엑셀에서 복사해 붙여 넣은 탭 구분 7칸입니다: <code>hostname</code>, <code>OS커널</code>, <code>appl</code>, <code>dns</code>, <code>ldap_URI</code>, <code>binddn</code>, <code>h/t</code></p>
@@ -277,7 +283,7 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
 </table>
 <p>관리 서버를 여러 사람이 같이 쓰므로 부하를 낮게 유지합니다: ping 초당 500개, 22번 포트 동시 100개, <code>gossh</code> 는 한 번에 하나만 <code>nice -n 10</code> 으로 실행합니다.</p>
 
-<h2>9. 문제가 생기면?</h2>
+<h2>9. pm_monitor: 문제가 생기면?</h2>
 <ul>
   <li><strong>사용법만 나오고 끝난다(종료 코드 2):</strong> 호스트파일 인자가 없거나 파일이 없습니다.</li>
   <li><strong>oklist 오류로 끝난다(종료 코드 1):</strong> oklist 파일을 읽을 수 없습니다. 경로를 확인하십시오.</li>
@@ -288,7 +294,7 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
   <li><strong><code>d</code> 에 "dhcp_server 미설정" 이 나온다:</strong> <code>pm_monitor.conf</code> 에 <code>dhcp_server</code> 를 쓰십시오.</li>
 </ul>
 
-<h2>10. 자주 묻는 질문 (FAQ)</h2>
+<h2>10. pm_monitor: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. pm_monitor 는 무엇을 하는 도구인가요?</strong><br/>
 A. PM 서버의 OS 설치 진행, yum update 후 커널 변경, 서버 설정을 1분마다 감시해 화면으로 보여 주는 도구입니다. 실행 명령은 <code>bash install_mn.sh &lt;호스트파일&gt;</code> 입니다.</p>
@@ -313,3 +319,9 @@ A. 실행한 폴더의 <code>&lt;호스트파일&gt;.res</code> 내용을 복사
 
 <p><strong>Q. pm_monitor 와 setup_check 는 무엇이 다른가요?</strong><br/>
 A. <code>pm_monitor</code> 는 설치 진행을 계속 감시하는 화면입니다. <code>setup_check</code> 는 한 번 판정하고, <code>-run</code> 으로 설정수정·부하테스트까지 진행합니다.</p>
+
+<p><strong>Q. pm_monitor 가 <code>yum update</code> 를 실행해 주나요?</strong><br/>
+A. 아니요. <code>pm_monitor</code> 는 감시만 합니다. <code>yum update</code> 와 재부팅은 사람이 따로 실행합니다.</p>
+
+<p><strong>Q. pm_monitor 를 시작할 때 root 가 필요한가요?</strong><br/>
+A. 예. raw ICMP 로 ping 을 보내므로 root 로 실행해야 합니다. 수집이 시작되지 않으면 <code>/run/install_mn/</code> 폴더의 로그를 보십시오.</p>

@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (redfish)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 본 문서는 일반 사용자와 Confluence Intelligence(질문형 AI)가 쉽게 이해하고 답할 수 있도록 정리되어 있습니다. 궁금한 점은 페이지 상단 또는 우측의 Confluence Intelligence에게 바로 질문해 보세요.</p>
@@ -14,7 +16,7 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. redfish: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr>
@@ -24,15 +26,16 @@
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>redfish</code> (실행 파일 이름 <code>biostool</code>)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>BIOS 점검·설정, BMC 계정, iDRAC·iLO·XCC, 관리망 계정 점검, bios.sh</td></tr>
     <tr><td>하는 일</td><td>서버 BMC 에 Redfish API 로 접속해 BIOS 설정을 <strong>점검</strong>하고, 같은 모델끼리 BIOS 전체 속성을 <strong>비교</strong>하고, 사람이 확인(y)한 항목만 <strong>Pending(예약) 설정</strong>합니다. BMC 계정 생성·비밀번호 변경도 합니다.</td></tr>
     <tr><td>유일한 실행 진입점</td><td><code>bash bios.sh</code> — 모든 기능을 <code>bash bios.sh &lt;명령&gt;</code> 형태로 실행합니다. BIOS 체크는 <code>bios.sh</code> 만 사용합니다.</td></tr>
-    <tr><td>실행 위치</td><td>도구 폴더 <code>/root/server_vm_python/redhfish/V2</code> 에서 <code>bash bios.sh</code> 실행</td></tr>
+    <tr><td>실행 위치</td><td><code>bios.sh</code> 가 있는 도구 폴더에서 <code>bash bios.sh</code> 실행</td></tr>
     <tr><td>지원 벤더</td><td>Dell(iDRAC), HPE(iLO), Lenovo(XCC), Supermicro — Redfish / Cisco(CIMC·UCSM) — XML API</td></tr>
     <tr><td>설정(쓰기) 가능 벤더</td><td>Dell, HPE, Lenovo 만. 프로파일에서 모델을 지정한 <code>verified=Y</code> 행만 설정 가능. Cisco·Supermicro 는 점검 전용</td></tr>
     <tr><td>재부팅</td><td>하지 않습니다. 설정은 BMC 의 Pending(다음 재부팅 때 반영)까지만 예약합니다.</td></tr>
     <tr><td>비밀번호 보관</td><td>평문 저장 없음. AES-256-GCM 암호화 파일 <code>pass.enc</code>·<code>pass2.enc</code>·<code>rf.enc</code> 와 키 파일 <code>key.bin</code></td></tr>
     <tr><td>관리망 계정 점검 (2026-12-18, 2026-12-21 변경)</td><td>공용 계정 접근 확인 <code>bash bios.sh access</code>(기본은 user1 유무·로그인만, <code>-user2</code> 면 user2 도, <code>-role</code> 이면 권한도), 월 주기 cron 점검 <code>bash bios.sh access -cron</code>(읽기 전용), 케이스별 조치 <code>bash bios.sh fix</code>. 자세한 내용은 5-1절.</td></tr>
-    <tr><td>실행 파일</td><td>OS8 용 <code>bin/biostool</code> 만 씁니다. <code>bin/biostool_os6</code> 은 2026-11-29 이후 수정이 들어가 있지 않아 쓰지 않습니다.</td></tr>
+    <tr><td>실행 파일</td><td>OS8 용 <code>bin/biostool</code> 만 씁니다. <code>bin/biostool_os6</code> 은 쓰지 않습니다(2026-12-19 결정).</td></tr>
     <tr><td>현재 검증 상태</td><td>실제 물리 BMC 에서는 검증되지 않음 (실장비 최초 적용은 1대부터 확인)</td></tr>
   </tbody>
 </table>
@@ -55,7 +58,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. redfish: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr>
@@ -90,12 +93,12 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. redfish: 처음 사용하기 전에 무엇을 준비하나?</h2>
 
 <h3>2.1 처음 한 번 준비하는 파일</h3>
 <ac:structured-macro ac:name="code">
   <ac:parameter ac:name="language">bash</ac:parameter>
-  <ac:plain-text-body><![CDATA[cd /root/server_vm_python/redhfish/V2
+  <ac:plain-text-body><![CDATA[cd <bios.sh 가 있는 폴더>
 cp bios.conf.example bios.conf          # user= 에 BMC 공용 계정 ID 입력 (나머지는 기본값)
 bash bios.sh encrypt                    # 공용 계정 비밀번호 입력(2회) → pass.enc + key.bin 생성 (권한 600)
 cp user.txt.example user.txt            # 점검할 대상을 한 줄에 하나씩 (TUI 에서는 화면에 붙여넣어도 됨)
@@ -158,7 +161,7 @@ sudo vi /etc/rf_tool/rf.conf        # dell_user=...  hpe_user=...  lenovo_user=.
 sudo chmod 600 /etc/rf_tool/rf.conf
 
 # 2. 벤더 비밀번호 암호화 → rf.enc
-cd /root/server_vm_python/redhfish/V2
+cd <bios.sh 가 있는 폴더>
 bash bios.sh encrypt rf             # rf.conf 에 계정명이 있는 벤더를 차례로 묻는다
 bash bios.sh encrypt rf dell        # Dell 만 갱신
 bash bios.sh encrypt rf hpe         # HPE 만 갱신
@@ -454,7 +457,7 @@ bash bios.sh account -from mgmt_account_todo.txt]]></ac:plain-text-body>
 </ol>
 <p>중단 기준: <code>AUTH_FAIL</code>(계정부터 확인), 예상 밖의 <code>REJECTED</code>/<code>SET_ERROR</code>/<code>APPLY_UNCONFIRMED</code>, <code>PENDING_EXISTS</code> 다수 (남의 Pending 을 건드리지 않고 멈춘 것이므로 원인 확인), 한 모델에서 <code>MAPPING_MISSING</code>.</p>
 
-<h2>7. 설정·옵션·결과 파일·상태 코드 참고표</h2>
+<h2>7. redfish: 설정·옵션·결과 파일·상태 코드 참고표</h2>
 
 <h3>7.1 <code>bios.sh</code> 주요 옵션</h3>
 <table>
@@ -560,7 +563,7 @@ bash bios.sh account -from mgmt_account_todo.txt]]></ac:plain-text-body>
   </tbody>
 </table>
 
-<h2>8. 문제가 생기면? (진단·백업·롤백)</h2>
+<h2>8. redfish: 문제가 생기면? (진단·백업·롤백)</h2>
 
 <h3>8.1 BMC 에 접속이 안 될 때</h3>
 <ac:structured-macro ac:name="code">
@@ -591,7 +594,7 @@ bash bios.sh trs-cisco -targets <IP>        # Cisco UNSUPPORTED·XML 실패 원�
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>9. 자주 묻는 질문 (FAQ)</h2>
+<h2>9. redfish: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. BIOS 점검은 어떤 명령으로 실행하나요?</strong><br/>
 A. <code>bash bios.sh</code> 하나로 실행합니다. 화면 없이 읽기 전용으로 하려면 <code>bash bios.sh -plain -profile VM -user user.txt</code> 입니다.</p>

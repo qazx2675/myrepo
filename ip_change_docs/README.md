@@ -18,7 +18,7 @@
 
 1. 이 폴더의 PNG 10장을 **먼저** 페이지에 첨부합니다. 모두 선택해 한 번에 끌어다 놓습니다.
 2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
-3. `ip_change.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+3. `ip_change.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다. 맨 위 **툴/스크립트 경로** 칸에 경로를 적습니다. 필요 없으면 그 표를 지웁니다.
 
 그림 번호:
 
@@ -37,11 +37,11 @@
 
 본문 구성:
 
-- 0. 도구 요약 (핵심 사실)
+- 0. ip_change: 도구 요약 (핵심 사실)
 - 1. Confluence Intelligence 에 이렇게 질문하세요
 - 2. 용어는 무슨 뜻인가요?
-- 3. 어떤 일을 하려면 어떤 명령을 실행하나요? (명령 찾기)
-- 4. 처음 사용하기 전에 무엇을 준비하나요?
+- 3. ip_change: 어떤 일을 하려면 어떤 명령을 실행하나요? (명령 찾기)
+- 4. ip_change: 처음 사용하기 전에 무엇을 준비하나요?
 - 5. ip_change.sh 로 IP 를 바꾸려면? (권장 흐름)
 - 6. 엔진 ip-change-engine_os8 을 직접 실행하려면?
 - 7. 상황별로 ip_change 를 어떻게 실행하나요?
@@ -49,17 +49,17 @@
 - 9. 결과 표와 OK·WARN·FAIL 은 어떻게 읽나요?
 - 10. 바꾼 IP 를 되돌리려면? (백업과 롤백)
 - 11. ip_change 의 로그와 이력은 어디에 있나요?
-- 12. 옵션·설정 참고표
+- 12. ip_change: 옵션·설정 참고표
 - 13. auto_setup 의 m 메뉴로 IP 를 바꾸려면? (os8_mgmt 전용)
-- 14. 문제가 생기면?
+- 14. ip_change: 문제가 생기면?
 - 15. 안전 규칙은 무엇인가요?
-- 16. 자주 묻는 질문 (FAQ)
+- 16. ip_change: 자주 묻는 질문 (FAQ)
 
 ### `ip_change_guide.xhtml` — 흐름도·실제 화면 안내 (archify)
 
 1. 페이지에 그림 10장(PNG)을 먼저 첨부합니다: `term_help.png`, `guide_wrapper_diagram.png`, `term_wrapper_check.png`, `term_wrapper_apply.png`, `term_check.png`, `guide_node_diagram.png`, `term_oldgw.png`, `term_oldgw_fix.png`, `term_fail.png`, `term_rollback.png`
 2. 편집 화면에서 소스 편집기(`<>`)를 엽니다.
-3. `ip_change_guide.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다.
+3. `ip_change_guide.xhtml` 내용을 모두 붙여 넣고 **Apply** 후 저장합니다. 맨 위 **툴/스크립트 경로** 칸에 경로를 적습니다. 필요 없으면 그 표를 지웁니다.
 
 본문 구성:
 
@@ -70,4 +70,4 @@
 - 5. 결과 상태는 무엇을 뜻하나요?
 - 6. 되돌리려면 어떻게 하나요?
 - 7. 실행하기 전에 무엇을 확인하나요?
-- 참고한 소스
+- ip_change: 참고한 소스

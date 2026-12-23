@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (VM_setup)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -12,13 +14,14 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. VM_setup: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>VM_setup</code> (VM 자동화 V1, 레거시 CLI 도구 모음)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>VM 자동화 V1, 예전 VM 도구, vm_create, vm-param-fix</td></tr>
     <tr><td>하는 일</td><td>ESXi 호스트를 vCenter 에 등록하고, 라이선스·vSwitch 를 설정하고, VM <code>ev01</code> ~ <code>ev03</code> 을 만들고, affinity·HugePage·NUMA·태그를 설정하고, MAC 목록을 만듭니다. <code>vm-param-fix</code> 로 체크 CSV 를 읽어 설정을 보정합니다.</td></tr>
     <tr><td>실행 방법</td><td>통합 실행 스크립트가 없습니다. 하위 도구를 순서대로 하나씩 실행합니다.</td></tr>
     <tr><td>VM 수</td><td>호스트 당 최대 3대 (<code>ev01</code> ~ <code>ev03</code>)</td></tr>
@@ -35,7 +38,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>1. 어떤 일을 하려면 어떤 도구를 실행하나? (명령 찾기)</h2>
+<h2>1. VM_setup: 어떤 일을 하려면 어떤 도구를 실행하나? (명령 찾기)</h2>
 <p>모든 도구는 먼저 <code>export VC_PASSWORD='&lt;vCenter 암호&gt;'</code> 가 필요합니다.</p>
 <table>
   <thead>
@@ -55,7 +58,7 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. VM_setup: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
   <li>하위 도구 바이너리와 <code>vm-param-fix/</code> 폴더(<code>power_setting</code> 바이너리 포함)를 서버에 둡니다. 실행 권한을 확인합니다.</li>
   <li>대상 ESXi 호스트 목록 <code>worklist.txt</code> 를 만듭니다.</li>
@@ -153,7 +156,7 @@ cd vm-param-fix
   </tbody>
 </table>
 
-<h2>7. 문제가 생기면?</h2>
+<h2>7. VM_setup: 문제가 생기면?</h2>
 <ul>
   <li><strong>vCenter 로그인에 실패한다:</strong> <code>VC_PASSWORD</code> 와 <code>-id</code> 계정을 확인하십시오.</li>
   <li><strong>4대 이상의 VM 을 만들어야 한다:</strong> VM_setup 은 3대까지만 지원합니다. V2 를 쓰십시오.</li>
@@ -163,7 +166,7 @@ cd vm-param-fix
   <li><strong>vm-param-fix 가 ev03 을 보정하지 못한다:</strong> 알려진 한계입니다. <code>vm-param-check -fix</code>(V2)를 쓰십시오.</li>
 </ul>
 
-<h2>8. 자주 묻는 질문 (FAQ)</h2>
+<h2>8. VM_setup: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. VM_setup 은 무엇을 하는 도구인가요?</strong><br/>
 A. ESXi 호스트 등록, 라이선스, vSwitch, VM(<code>ev01</code> ~ <code>ev03</code>) 생성, affinity·HugePage·NUMA·태그 설정, MAC 목록 생성을 하는 V1(레거시) VM 자동화 도구 모음입니다. 도구를 하나씩 실행합니다.</p>

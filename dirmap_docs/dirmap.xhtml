@@ -1,3 +1,5 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (dirmap)</th><td><br/></td></tr></tbody></table>
+
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
     <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
@@ -12,13 +14,14 @@
 
 <ac:structured-macro ac:name="toc"/>
 
-<h2>0. 도구 요약 (핵심 사실)</h2>
+<h2>0. dirmap: 도구 요약 (핵심 사실)</h2>
 <table>
   <thead>
     <tr><th>항목</th><th>내용</th></tr>
   </thead>
   <tbody>
     <tr><td>도구 이름</td><td><code>dirmap</code> (실행 파일 <code>dirmap.sh</code>)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>폴더 구조 보기, 디렉터리 트리, 폴더 설명</td></tr>
     <tr><td>하는 일</td><td>디렉터리의 하위 폴더 구조를 <code>tree</code> 모양으로 출력합니다. 등록한 폴더 아래에는 한국어 설명(<code>└ : 설명</code>)을 함께 출력합니다.</td></tr>
     <tr><td>언제 쓰나</td><td>작업 디렉터리에 어떤 폴더가 있는지, 각 폴더가 무슨 용도인지 한눈에 보고 싶을 때 씁니다. 신규 인원에게 폴더 용도를 알려 줄 때도 씁니다.</td></tr>
     <tr><td>실행 명령</td><td><code>./dirmap.sh</code> 또는 <code>./dirmap.sh &lt;경로&gt; &lt;깊이&gt; [제외패턴]</code></td></tr>
@@ -29,7 +32,7 @@
   </tbody>
 </table>
 
-<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<h2>1. dirmap: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 <table>
   <thead>
     <tr><th>하고 싶은 일</th><th>실행 명령</th></tr>
@@ -43,7 +46,7 @@
   </tbody>
 </table>
 
-<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<h2>2. dirmap: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
   <li><code>dirmap.sh</code> 파일을 서버의 작업 폴더에 복사합니다.</li>
   <li>실행 권한을 줍니다: <code>chmod +x dirmap.sh</code></li>
@@ -118,7 +121,7 @@
   </tbody>
 </table>
 
-<h2>5. 문제가 생기면?</h2>
+<h2>5. dirmap: 문제가 생기면?</h2>
 <ac:structured-macro ac:name="warning">
   <ac:rich-text-body>
     <ul>
@@ -129,7 +132,7 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
-<h2>6. 자주 묻는 질문 (FAQ)</h2>
+<h2>6. dirmap: 자주 묻는 질문 (FAQ)</h2>
 
 <p><strong>Q. dirmap 은 무엇을 하는 도구인가요?</strong><br/>
 A. 폴더 구조를 <code>tree</code> 모양으로 출력하고, 등록한 폴더에 한국어 설명을 붙여 출력하는 Bash 스크립트입니다. 실행 파일은 <code>dirmap.sh</code> 입니다.</p>
