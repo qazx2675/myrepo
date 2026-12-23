@@ -347,6 +347,12 @@ func (a *app) remoteText(c Candidate) (string, error) {
 		// 원격 셸이 csh 면 작은따옴표 안의 ! 도 기록 치환으로 바꾼다 (bash 와 함께 맞는 표기가 없음)
 		return "", errors.New("! 가 든 명령은 원격 csh 가 바꿔 버려 원격용으로 넣지 않습니다. Enter 로 넣은 뒤 직접 고치십시오")
 	}
+	// gossh 중에는 명령 앞뒤의 따옴표를 잘라 내는 판이 있어, 원격에 갈 글에 따옴표가 없게 만든다
+	if bare, ok := bareRemote(cmd); ok {
+		cmd = bare
+	} else if strings.HasSuffix(cmd, "'") || strings.HasSuffix(cmd, `"`) {
+		cmd += " " // 바꿀 수 없으면 끝 따옴표가 잘리지 않게 공백 하나
+	}
 	return " " + shQuote(cmd), nil
 }
 

@@ -47,7 +47,7 @@ cmdpick (gosh 번들: <GOSH_HOME>/bin/cmdpick) 또는 $PREFIX/bin/cmdpick → cm
 | `input.go`, `mouse.go`, `hotkey.go` | 키·마우스(Ctrl 비트 포함)·붙여넣기 이벤트, 한/영 전환 키 |
 | `textfield.go`, `hangul.go` | 한 줄 입력칸, 두벌식 한글 조합(toolhub 에서 복사) |
 | `app.go` | 상태, 이벤트 루프, 포커스, 키 |
-| `app_cmd.go`, `app_out.go` | 명령 칸과 붙여넣기, 결과 영역(선택·후보·Enter, R = gossh·pdsh 용 한 단어 `remoteText`) |
+| `app_cmd.go`, `app_out.go` | 명령 칸과 붙여넣기, 결과 영역(선택·후보·Enter, R = gossh·pdsh 용 한 단어 `remoteText`, 안은 따옴표 없이 `bareRemote`(quote.go)) |
 | `app_dialog.go`, `app_draw.go` | 위험 확인 창, 화면 그리기 도구 |
 | `*_test.go` | 단위 시험 |
 

@@ -109,7 +109,8 @@ def flow(t, prompt):
     t.find("R:gossh")
     t.send("r", 1.5)
     line, x = t.line()
-    want = " 'cat df.txt | awk '\\''NR>1{print $2}'\\'''"
+    # v0.3.2: no quotes inside the word, so a gossh that cuts the outer quotes still gets the command
+    want = r" 'cat df.txt | awk NR\>1\{print\ \$2\}'"
     assert line.endswith(prompt + want), line
     assert x == len(prompt), "cursor %d, want %d (front)" % (x, len(prompt))
     t.send("tcsh -fc", 0.5)  # the remote shell reads the word again, as with gossh·pdsh

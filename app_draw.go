@@ -16,6 +16,8 @@ const (
 	sgrWarn   = "\x1b[33m"
 	sgrBad    = "\x1b[31m"
 	sgrTarget = "\x1b[36m"
+	// sgrRemote marks the R key: black on yellow, readable on light and dark terminals
+	sgrRemote = "\x1b[1;30;43m"
 )
 
 // clamp limits v. If hi < lo, the result is lo.
@@ -172,13 +174,14 @@ func (a *app) header() string {
 
 // keyHint is one item of the key line. A click on it sends the key.
 type keyHint struct {
-	text string
-	ev   Event
+	text  string
+	ev    Event
+	style string // "" = bold
 }
 
-func rk(text string, r rune) keyHint   { return keyHint{text, Event{Kind: evRune, R: r}} }
-func kk(text string, k evKind) keyHint { return keyHint{text, Event{Kind: k}} }
-func fk(text string, n int) keyHint    { return keyHint{text, Event{Kind: evFn, N: n}} }
+func rk(text string, r rune) keyHint   { return keyHint{text: text, ev: Event{Kind: evRune, R: r}} }
+func kk(text string, k evKind) keyHint { return keyHint{text: text, ev: Event{Kind: k}} }
+func fk(text string, n int) keyHint    { return keyHint{text: text, ev: Event{Kind: evFn, N: n}} }
 
 func (a *app) keyHints() []keyHint {
 	quit := rk("Q:끝", 'q')
@@ -195,7 +198,9 @@ func (a *app) keyHints() []keyHint {
 	case fCands:
 		h := []keyHint{kk("Enter:입력줄에 넣기", evEnter)}
 		if o := a.out.cap; o != nil && !o.Pasted {
-			h = append(h, rk("R:gossh·pdsh용", 'r'))
+			r := rk("R:gossh·pdsh용", 'r')
+			r.style = sgrRemote
+			h = append(h, r)
 		}
 		return append(h, kk("↑↓:후보", evUp), rk("A:영역추가", 'a'), kk("Esc:선택 취소", evEsc), quit)
 	}
@@ -213,7 +218,11 @@ func (a *app) keyLine(y int) string {
 		}
 		l.add("", " ")
 		a.onClick(l.used, y, w, 1, func(MouseEvt) { a.handle(k.ev) })
-		l.add(sgrBold, k.text)
+		st := sgrBold
+		if k.style != "" {
+			st = k.style
+		}
+		l.add(st, k.text)
 		l.add("", " ")
 	}
 	l.padTo(a.w)

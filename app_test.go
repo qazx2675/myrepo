@@ -235,12 +235,12 @@ func TestSimilarTitle(t *testing.T) {
 	}
 }
 
-// R 은 gossh·pdsh 로 보낼 수 있게 명령 전체를 작은따옴표 한 단어로 넣는다 (v0.3.1)
+// R 은 gossh·pdsh 로 보낼 수 있게 명령 전체를 한 단어로 넣는다 (v0.3.1, 안은 따옴표 없이 v0.3.2)
 func TestRemoteText(t *testing.T) {
 	a := &app{}
 	a.out.cap = &Capture{Command: "df -h"}
 	got, err := a.remoteText(Candidate{Filter: "awk 'NR==6{print $2,$3,$4}'"})
-	want := ` 'df -h | awk '\''NR==6{print $2,$3,$4}'\'''`
+	want := ` 'df -h | awk NR==6\{print\ \$2,\$3,\$4\}'` // 원격에 갈 글에 따옴표가 없음
 	if err != nil || got != want {
 		t.Fatalf("got %q %v, want %q", got, err, want)
 	}
