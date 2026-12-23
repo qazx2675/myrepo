@@ -50,7 +50,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | 문서 폴더 | 이미지 판 (`images/` 의 PNG 첨부) | 가이드 첨부 판 (HTML 1개 첨부) | 바뀐 것 |
 |---|---|---|---|
 | [`goscp_docs/`](./goscp_docs/README.md) | `goscp.xhtml` (PNG 6장) | `goscp_guide_attach.xhtml` + `goscp_guide.html` | 12-23 판: 디렉토리 링크, `..` 거부, 쉼표 호스트 표기 |
-| [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (PNG 4장) | `rhel_log_check_guide_attach.xhtml` + `rhel_log_check_guide.html` | 12-24: 도구 새 판(5cf81fe5)에 맞춤. 경고 단계, 새 탐지 항목, 커널 덤프·비정상 종료, 그림 3장 교체 |
+| [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (PNG 4장) | `rhel_log_check_guide_attach.xhtml` + `rhel_log_check_guide.html` | 12-24: 도구 새 판(226254a5)에 맞춤. 경고 단계, 로그 못 읽은 서버 `NO_LOG`, 새 탐지 항목, 커널 덤프·비정상 종료, 그림 3장 교체 |
 
 ## 2026-12-19 업데이트 (Confluence 에 올릴 페이지)
 
