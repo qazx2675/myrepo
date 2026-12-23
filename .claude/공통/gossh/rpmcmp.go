@@ -196,7 +196,11 @@ func writeRPMReport(refHost string, ref map[string]bool, hosts []string, outputs
 		title := map[string]string{"확인불가": "확인불가 (접속됐으나 rpm 목록을 받지 못함)", "접속불가": "접속불가", "동일": "동일"}[st]
 		for _, g := range groups {
 			if g.status == st {
-				fmt.Fprintf(&b, "\n[%d] %s\n   %s\n", sec, title, joinHosts(g.hosts))
+				names := joinHosts(g.hosts)
+				if st != "동일" { // 남은 서버는 묶지 않고 한 줄에 한 대씩
+					names = strings.Join(g.hosts, "\n   ")
+				}
+				fmt.Fprintf(&b, "\n[%d] %s\n   %s\n", sec, title, names)
 				sec++
 			}
 		}
