@@ -191,7 +191,7 @@ const Grid = (() => {
     evalRow(r);
     for (const f of FIELDS) if (u[f].value !== r[f]) u[f].value = r[f];
     if (u.t.value !== r.text) u.t.value = r.text;
-    if (!(P && P.row === r && P.kind === 'item')) u.i.value = itemLabel(r); // 거르는 글을 치는 중이면 그대로 둔다
+    if (!(P && P.input === u.i)) u.i.value = itemLabel(r); // 거르는 글을 치는 중이면 그대로 둔다
     u.date.classList.toggle('need', !validDate(r.date));
     u.user.classList.toggle('need', !r.user.trim() && !r.manual);
     u.dept.classList.toggle('need', !r.dept.trim() && !r.manual);
@@ -288,11 +288,11 @@ const Grid = (() => {
 
   function closePop(restore) {
     if (!P) return;
-    const {row, kind, input} = P;
+    const {row, input} = P;
     P = null;
     pop.hidden = true;
     pop.replaceChildren();
-    if (restore && kind === 'item') input.value = itemLabel(row);
+    if (restore && input === row.ui.i) input.value = itemLabel(row);
     input.removeAttribute('aria-expanded');
   }
 
@@ -333,7 +333,13 @@ const Grid = (() => {
     pop.style.top = down ? rc.bottom + 2 + 'px' : 'auto';
     pop.style.bottom = down ? 'auto' : innerHeight - rc.top + 2 + 'px';
     const cur = items.findIndex(e => e.cur);
-    setHi(kind === 'item' ? (filter.trim() || cur < 0 ? 0 : cur) : -1);
+    setHi(input === r.ui.i ? (filter.trim() || cur < 0 ? 0 : cur) : -1);
+  }
+
+  // 작업내용 칸이 비어 있으면 항목 목록을 연다. 저절로 열리므로 고른 줄 없이 시작한다.
+  function openEmpty(r) {
+    if (!r.ui.t.value.trim()) openPop(r, 'item', r.ui.t, '');
+    else if (P && P.input === r.ui.t) closePop(false);
   }
 
   // 고른 줄을 적용한다.
@@ -343,7 +349,7 @@ const Grid = (() => {
     closePop(true);
     if (!e) return;
     if (kind === 'item') {
-      if (e.i >= 0 && r.ref && sameRef(refs[e.i], r.ref)) { // 지금 것을 다시 고르면 추정을 확인한 것으로 본다
+      if (e.i >= 0 && r.ref && sameRef(refs[e.i], r.ref) && input !== r.ui.t) { // 지금 것을 다시 고르면 추정을 확인한 것으로 본다
         if (r.unsure) { r.unsure = false; r.ok = true; refresh(r); hooks.changed(r); }
         return;
       }
@@ -404,9 +410,9 @@ const Grid = (() => {
     if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중에는 움직이지 않는다
     const tr = t.closest('tr');
     if (popKey(e)) return;
-    if ((c === 'i' || c === 'infra') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
+    if ((c === 'i' || c === 'infra' || c === 't' && !t.value.trim()) && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
       e.preventDefault();
-      openPop(tr._r, c === 'i' ? 'item' : 'infra', t, '');
+      openPop(tr._r, c === 'infra' ? 'infra' : 'item', t, '');
       return;
     }
     tabbing = e.key === 'Tab';
@@ -482,6 +488,7 @@ const Grid = (() => {
     } else return;
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
+    if (c === 't') openEmpty(r);
   }
 
   // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
@@ -500,6 +507,11 @@ const Grid = (() => {
     if (cc === 'i' || cc === 'infra') { // 누르면 목록을 연다. 이미 열려 있으면 닫는다
       if (P && P.input === e.target) closePop(true);
       else openPop(e.target.closest('tr')._r, cc === 'i' ? 'item' : 'infra', e.target, '');
+      return;
+    }
+    if (cc === 't') {
+      if (P && P.input === e.target) closePop(true);
+      else openEmpty(e.target.closest('tr')._r);
       return;
     }
     const b = e.target.closest && e.target.closest('button[data-act]');
@@ -557,7 +569,9 @@ const Grid = (() => {
         if (o) pickEntry(+o.dataset.k);
       });
       document.body.append(pop);
-      document.addEventListener('scroll', e => { if (P && !pop.contains(e.target)) closePop(true); }, true);
+      document.addEventListener('scroll', e => { // 글을 지우면 작업내용 칸 자체의 가로 위치가 바뀐다. 그때는 닫지 않는다.
+        if (P && !pop.contains(e.target) && e.target !== P.input && e.target !== P.row.ui.back) closePop(true);
+      }, true);
       addEventListener('resize', () => closePop(true));
       panelTitle = document.querySelector('#pn');
       panelText = document.querySelector('#pd');
