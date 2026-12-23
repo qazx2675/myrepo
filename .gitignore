@@ -1,0 +1,4 @@
+# 선택·메모 저장 파일 (실행한 폴더에 생김)
+.chkscan_state.json
+.chkscan_state.*
+# chkscan_os8 바이너리는 커밋한다(회사에 Go 없음) - 제외하지 말 것

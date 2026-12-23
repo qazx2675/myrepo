@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>chkscan 시안</title>
+<style>
+:root{--bg:#f5f6f4;--fg:#1f2622;--sub:#5b655f;--line:#d3d9d4;--card:#fff;--acc:#1d6b52}
+@media(prefers-color-scheme:dark){:root{--bg:#161a18;--fg:#e3e8e4;--sub:#9aa69f;--line:#333b36;--card:#1e2421;--acc:#6fc7a5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+main{max-width:1180px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:28px;margin:0 0 4px}h2{font-size:20px;margin:44px 0 10px}
+p{margin:0 0 12px;max-width:75ch}.sub{color:var(--sub)}
+code,pre,.tui{font-family:Consolas,"D2Coding","Courier New",monospace}
+code{background:var(--card);border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:.92em}
+pre.box{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:14px;line-height:1.55;margin:0 0 12px}
+ol.flow{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;counter-reset:s}
+ol.flow li{counter-increment:s;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;font-size:15px}
+ol.flow li b{display:block}ol.flow li b::before{content:counter(s) ". ";color:var(--acc)}
+ol.flow .where{color:var(--sub);font-size:13px}
+ol.asm li{margin-bottom:8px;max-width:80ch}
+.wrap{overflow-x:auto;border-radius:6px}
+.tui{min-width:900px;background:#10151a;color:#cfd8dc;border:1px solid #3b4750;border-radius:6px;font-size:14px;line-height:1.5;outline:none}
+.tui:focus{border-color:#58b894}
+.bar{padding:4px 12px;background:#1b242b;display:flex;justify-content:space-between;gap:12px}
+.panes{display:grid;grid-template-columns:215px 1fr 310px;height:400px}
+.pane{overflow:auto;border-right:1px solid #3b4750;padding-bottom:8px}.pane:last-child{border:0}
+.pt{position:sticky;top:0;background:#10151a;color:#8fa3ae;padding:4px 10px;border-bottom:1px solid #26313a}
+.it{padding:1px 10px;cursor:pointer;white-space:pre}.it.cur{background:#24503f;color:#fff}
+.ln{white-space:pre;padding:0 10px}.ln i{font-style:normal;color:#61727d;display:inline-block;width:3ch;text-align:right;margin-right:1.5ch}
+.ln.mk{background:#1a2b26}.ln.on{background:#5a4a14;color:#fff}
+.sec{color:#7fd0ae;padding:8px 10px 0}.an{padding:1px 10px;cursor:pointer;overflow-wrap:anywhere;word-break:normal}.an:hover{background:#1f2a31}.an s{text-decoration:none;color:#7d909b}
+.ok{color:#7fd0ae}.fail{color:#ff9385}.info{color:#8cc4f0}.warn{color:#f0c86a}
+.bot{border-top:1px solid #3b4750;min-height:210px;max-height:290px;overflow:auto;padding:8px 12px;white-space:pre-wrap}
+.keys{border-top:1px solid #3b4750;padding:6px 10px;display:flex;flex-wrap:wrap;gap:6px}
+.keys button{font:inherit;background:#1b242b;color:#cfd8dc;border:1px solid #3b4750;border-radius:4px;padding:2px 9px;cursor:pointer}
+.keys button:hover,.keys button:focus-visible{background:#24503f;color:#fff}.keys b{color:#f0c86a}
+.bot input{font:inherit;width:70%;background:#0a0e11;color:#fff;border:1px solid #58b894;padding:3px 6px}
+table{border-collapse:collapse;white-space:nowrap}td{padding:0 18px 0 0;vertical-align:top}
+</style>
+</head>
+<body>
+<main>
+<h1>chkscan 시안</h1>
+<p class="sub">표준 체크 스크립트가 무엇을 보는지 찾아서, 손으로 옮겨 적을 짧은 프롬프트로 만드는 도구. 2026-12-23, 화면의 스크립트·경로·결과는 모두 가상입니다.</p>
+
+<h2>눌러보기</h2>
+<p>아래 화면을 한 번 누른 뒤 키보드로 쓰거나 버튼을 누르세요. 오른쪽 분석 항목을 누르면 그 값이 나온 코드 줄로 이동합니다.</p>
+<div class="wrap"><div class="tui" id="tui" tabindex="0" aria-label="chkscan 화면 예시">
+  <div class="bar"><span>chkscan  /가상/run.sh → /가상/run.txt</span><span id="st"></span></div>
+  <div class="panes"><div class="pane" id="L"></div><div class="pane" id="C"></div><div class="pane" id="R"></div></div>
+  <div class="bot" id="B"></div>
+  <div class="keys" id="K"></div>
+</div></div>
+
+<h2>작업 흐름</h2>
+<ol class="flow">
+<li><b>경로 채우기</b>스크립트 위쪽의 빈 변수 3개를 채웁니다.<div class="where">회사, 처음 한 번</div></li>
+<li><b>분석 보기</b>run.txt에 적힌 스크립트를 읽어 파일·명령·기준값을 찾습니다. 실행하지 않습니다.<div class="where">회사</div></li>
+<li><b>결과 붙이기</b>직접 실행해 저장한 출력을 넣으면 FAIL을 해당 스크립트에 연결합니다.<div class="where">회사, 선택</div></li>
+<li><b>고르고 메모</b>리뉴얼할 스크립트를 고르고 원하는 수정을 적습니다.<div class="where">회사</div></li>
+<li><b>옮겨 적기</b>짧은 프롬프트를 보고 외부 AI에 입력합니다. 민감한 값은 직접 거릅니다.<div class="where">회사 → 외부</div></li>
+</ol>
+
+<h2>직접 채울 빈 변수</h2>
+<pre class="box">RUN_SH=""       # run.sh 경로
+RUN_TXT=""      # 실행 목록(run.txt) 경로
+SCRIPT_DIR=""   # 실제 체크 스크립트가 있는 폴더</pre>
+<p>비어 있거나 없는 경로면 어느 변수를 채워야 하는지 알려주고 끝냅니다.</p>
+
+<h2>TUI 없이 쓰기</h2>
+<pre class="box">chkscan.sh                  # TUI 열기
+chkscan.sh -list            # 전체 요약을 한 줄씩 출력
+chkscan.sh -result out.txt  # OK/FAIL 표를 탭 구분으로 출력</pre>
+
+<h2>확인이 필요한 가정</h2>
+<ol class="asm">
+<li>도구 이름은 임시로 <code>chkscan</code>입니다.</li>
+<li>관리서버(RHEL 8)에서 돌립니다. Go 실행 파일 하나와 bash 래퍼로 만들고, 인터넷이나 추가 설치가 필요 없습니다.</li>
+<li>출력에 FAIL이 없는 스크립트는 OK로 봅니다. 지금 출력은 모두 정상일 때 OK 한 줄뿐이라, 실행되지 않은 스크립트와 구별할 수 없습니다.</li>
+<li>FAIL 줄은 스크립트 안의 <code>echo "FAIL …"</code> 문구와 맞춰 연결합니다. 못 찾은 줄은 버리지 않고 "연결 안 됨"으로 보여줍니다.</li>
+<li>실행해야만 정해지는 값은 추측하지 않고 <code>?</code>로 표시합니다. 5번 kdump가 그 예입니다. 원본을 AI에 줄 수 없으니, <code>?</code>는 코드를 보고 메모로 채워야 합니다.</li>
+<li>메모와 선택은 실행한 폴더의 파일에 저장해 다음에 이어서 씁니다. 원본 스크립트는 바꾸지 않습니다.</li>
+<li>한 스크립트가 여러 항목을 체크하면 1-1, 1-2처럼 항목마다 한 줄씩 나눕니다.</li>
+</ol>
+</main>
+<script>
+const S=[
+{n:'selinux',f:'check_selinux.sh',code:`#!/bin/bash
+f=/etc/selinux/config
+v=$(grep ^SELINUX= $f | cut -d= -f2)
+if [ "$v" = disabled ]; then
+  echo "OK"
+else
+  echo "FAIL selinux $v"
+fi`,file:[['/etc/selinux/config','f=/etc']],cmd:[['grep, cut','grep ^SELINUX']],std:[['SELINUX=disabled','= disabled']],msg:[['FAIL selinux <값>','FAIL selinux']],sum:'/etc/selinux/config | SELINUX=disabled'},
+{n:'chrony',f:'check_chrony.sh',code:`#!/bin/bash
+s=$(systemctl is-active chronyd)
+if [ "$s" != active ]; then
+  echo "FAIL chrony $s"
+  exit 1
+fi
+echo "OK"`,file:[],cmd:[['systemctl is-active chronyd','systemctl']],std:[['active','!= active']],msg:[['FAIL chrony <값>','FAIL chrony']],sum:'systemctl is-active chronyd | active'},
+{n:'ulimit',f:'check_ulimit.sh',code:`#!/bin/bash
+MIN=65536
+conf=/etc/security/limits.conf
+cur=$(awk '$3=="nofile"{print $4}' $conf | tail -1)
+if [ "\${cur:-0}" -ge $MIN ]; then
+  echo "OK"
+else
+  echo "FAIL ulimit nofile $cur"
+fi`,file:[['/etc/security/limits.conf','conf=']],cmd:[['awk, tail','awk']],std:[['nofile>=65536','MIN=65536']],msg:[['FAIL ulimit nofile <값>','FAIL ulimit']],sum:'/etc/security/limits.conf | nofile>=65536'},
+{n:'ldap_site',f:'check_ldap.sh',code:`#!/bin/bash
+c=/etc/sssd/sssd.conf
+site=$(awk -F= '/^ldap_uri/{print $2}' $c)
+if [ -z "$site" ]; then
+  echo "FAIL ldap_site empty"
+else
+  echo "INFO ldap $site"
+fi`,file:[['/etc/sssd/sssd.conf','c=/etc']],cmd:[['awk','awk']],std:[['ldap_uri 값이 있음','-z "$site"']],msg:[['FAIL ldap_site empty','FAIL ldap_site'],['INFO ldap <값>','INFO ldap']],sum:'/etc/sssd/sssd.conf | ldap_uri 있음'},
+{n:'kdump',f:'check_kdump.sh',code:`#!/bin/bash
+want=$(get_kdump_size $(uname -r))
+now=$(cat /sys/kernel/kexec_crash_size)
+if [ "$now" = "$want" ]; then
+  echo "OK"
+else
+  echo "FAIL kdump $now"
+fi`,file:[['/sys/kernel/kexec_crash_size','cat /sys']],cmd:[['uname, cat','uname'],['get_kdump_size (정의 못 찾음)','get_kdump','warn']],std:[['? 실행해야 정해짐: get_kdump_size','want=','warn']],msg:[['FAIL kdump <값>','FAIL kdump']],sum:'/sys/kernel/kexec_crash_size | ?get_kdump_size'}];
+const RES=[['FAIL chrony inactive',1,'inactive'],['FAIL ulimit nofile 1024',2,'1024'],['INFO ldap ldap://siteA',3,'ldap://siteA'],['FAIL ntp_drift 3.2s',-1,'3.2s']];
+let cur=0,sel=new Set(),memo={},on=0,view='sum',res=false,q='';
+const $=i=>document.getElementById(i),E=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const lineOf=(s,k)=>s.code.split('\n').findIndex(l=>l.includes(k))+1;
+const stat=i=>!res?'':RES.some(r=>r[1]==i&&r[0].startsWith('FAIL'))?'FAIL':'OK';
+const row=i=>`${i+1} ${S[i].n} | ${S[i].sum}`;
+const hit=s=>!q||(s.f+s.code).toLowerCase().includes(q.toLowerCase());
+function prompt(){
+  const ids=[...(sel.size?sel:new Set([cur]))].sort((a,b)=>a-b);
+  return ['아래 체크를 bash로 작성. 스크립트마다 뼈대 통일.','정상=OK, 비정상=FAIL 항목 값',...ids.map(row),...ids.filter(i=>memo[i]).map(i=>`메모 ${i+1}: ${memo[i]}`)].join('\n');
+}
+function draw(){
+  const s=S[cur];
+  $('st').textContent=`${S.length}개 · 선택 ${sel.size}${q?' · 검색 '+q:''}`;
+  $('L').innerHTML='<div class="pt">run.txt</div>'+S.map((x,i)=>hit(x)?`<div class="it ${i==cur?'cur':''}" data-i="${i}">${sel.has(i)?'[x]':'[ ]'} ${i+1} ${x.n}${memo[i]?' ✎':''}${stat(i)?` <span class="${stat(i)=='OK'?'ok':'fail'}">${stat(i)}</span>`:''}</div>`:'').join('');
+  const all=[...s.file,...s.cmd,...s.std,...s.msg].map(a=>lineOf(s,a[1]));
+  $('C').innerHTML=`<div class="pt">${s.f} (읽기 전용)</div>`+s.code.split('\n').map((l,i)=>`<div class="ln ${all.includes(i+1)?'mk':''} ${on==i+1?'on':''}"><i>${i+1}</i>${E(l)}</div>`).join('');
+  const sec=(t,a)=>`<div class="sec">${t}</div>`+(a.length?a.map(x=>`<div class="an ${x[2]||''}" data-l="${lineOf(s,x[1])}"><s>${lineOf(s,x[1])}행</s> ${E(x[0])}</div>`).join(''):'<div class="an"><s>없음</s></div>');
+  $('R').innerHTML='<div class="pt">분석</div>'+sec('설정 파일',s.file)+sec('명령어',s.cmd)+sec('기준값',s.std)+sec('출력 문구',s.msg);
+  const B=$('B');
+  if(view=='sum')B.innerHTML='<span class="ok">요약</span>\n'+E(row(cur))+(memo[cur]?'\n메모: '+E(memo[cur]):'');
+  if(view=='pr'){const p=prompt();B.innerHTML=`<span class="ok">옮겨 적을 프롬프트</span>  ${p.split('\n').length}줄 · ${p.length}자\n\n`+E(p)+(p.includes('?')?'\n\n<span class="warn">? 표시는 코드만으로 알 수 없는 기준입니다. m 키로 메모를 적어 주세요.</span>':'');}
+  if(view=='res')B.innerHTML='<span class="ok">실행 결과 (탭 구분)</span>\n<table>'+[['결과','항목','현재 값','확인할 곳과 기준']].concat(S.map((x,i)=>{const r=RES.find(r=>r[1]==i);return[stat(i),x.n,r?r[2]:'-',stat(i)=='FAIL'?x.sum:'-']}),RES.filter(r=>r[1]<0).map(r=>['FAIL','연결 안 됨',r[0],'해당 문구를 가진 스크립트 없음'])).map(r=>`<tr class="${r[0]=='FAIL'?'fail':''}">${r.map(c=>`<td>${E(c)}</td>`).join('')}</tr>`).join('')+'</table>';
+  if(view=='memo'||view=='find'){
+    const m=view=='memo';
+    B.innerHTML=`<span class="ok">${m?s.n+' 수정 요청 메모':'이름과 코드에서 검색'}</span>\n<input id="in" aria-label="${m?'메모':'검색어'}">\nEnter ${m?'저장':'검색'} · Esc 취소`;
+    const I=$('in');I.value=m?(memo[cur]||''):q;I.focus();
+    I.onkeydown=e=>{e.stopPropagation();if(e.isComposing)return;
+      if(e.key=='Enter'){if(m){I.value.trim()?memo[cur]=I.value.trim():delete memo[cur]}else{q=I.value.trim();const k=S.findIndex(hit);if(k<0){q='';}else if(!hit(S[cur])){cur=k;on=0}}view='sum';draw();$('tui').focus()}
+      if(e.key=='Escape'){view='sum';draw();$('tui').focus()}};
+  }
+}
+function move(d){let i=cur;do{i+=d}while(S[i]&&!hit(S[i]));if(S[i]){cur=i;on=0;if(view!='res')view='sum'}}
+const A={ArrowUp:()=>move(-1),ArrowDown:()=>move(1),Space:()=>sel.has(cur)?sel.delete(cur):sel.add(cur),KeyA:()=>sel.size==S.length?sel.clear():S.forEach((_,i)=>sel.add(i)),KeyM:()=>view='memo',KeyP:()=>view='pr',KeyR:()=>{res=true;view='res'},Slash:()=>view='find',Escape:()=>{view='sum';q='';on=0}};
+$('K').innerHTML=[['ArrowUp','↑','위'],['ArrowDown','↓','아래'],['Space','Space','고르기'],['KeyA','a','전체'],['KeyM','m','메모'],['KeyP','p','프롬프트'],['KeyR','r','결과 붙이기'],['Slash','/','검색'],['Escape','Esc','처음 화면']].map(k=>`<button data-k="${k[0]}"><b>${k[1]}</b> ${k[2]}</button>`).join('');
+$('tui').onkeydown=e=>{if(e.target.tagName=='BUTTON'&&(e.code=='Space'||e.code=='Enter'))return;if(A[e.code]&&!e.ctrlKey&&!e.metaKey){e.preventDefault();A[e.code]();draw()}};
+$('K').onclick=e=>{const b=e.target.closest('button');if(b){A[b.dataset.k]();draw()}};
+$('L').onclick=e=>{const b=e.target.closest('[data-i]');if(b){cur=+b.dataset.i;on=0;if(view!='res')view='sum';draw()}};
+$('R').onclick=e=>{const b=e.target.closest('[data-l]');if(b){on=+b.dataset.l;draw()}};
+draw();
+</script>
+</body>
+</html>
