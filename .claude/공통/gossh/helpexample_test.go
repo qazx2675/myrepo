@@ -56,18 +56,18 @@ func TestHelpExampleBunch(t *testing.T) {
 	}
 }
 
-// -J 예시는 점프 경유 성공 호스트와 점프 동시 접속 수를 작업 요약에 보여야 하고, -J 없는 예시에는 점프 줄이 없어야 한다.
+// -J 예시는 점프 서버 이름과 실제 동시 접속 수를 작업 요약에 보여야 하고, -J 없는 예시에는 점프 줄이 없어야 한다.
 func TestHelpExampleJump(t *testing.T) {
 	d, _ := findOptionDoc("-J")
 	text := helpExampleText(d, false)
-	for _, want := range []string{"점프 동시 접속 수 : 50", "점프 경유 성공 : 1 대", "   - svr4", "svr5: ERROR: SSH 접속 실패:", "점프 서버 " + exampleJumpHost + " 경유도 실패", jumpNoForwardMsg} {
+	for _, want := range []string{" 동시 접속 수 : 50\n", " 점프 서버 : " + exampleJumpHost + " (모든 대상 경유)", "svr5: ERROR: SSH 접속 실패: 점프 서버 " + exampleJumpHost + " 경유 실패: ", jumpNoForwardMsg} {
 		if !strings.Contains(text, want) {
 			t.Errorf("-J 예시에 %q 없음:\n%s", want, text)
 		}
 	}
 	d, _ = findOptionDoc("Jc")
-	if text := helpExampleText(d, false); !strings.Contains(text, "점프 동시 접속 수 : 20") {
-		t.Errorf("-Jc 예시에 점프 동시 접속 수 20 없음:\n%s", text)
+	if text := helpExampleText(d, false); !strings.Contains(text, " 동시 접속 수 : 20\n") {
+		t.Errorf("-Jc 예시에 동시 접속 수 20 없음:\n%s", text)
 	}
 	d, _ = findOptionDoc("b")
 	if text := helpExampleText(d, false); strings.Contains(text, "점프") {

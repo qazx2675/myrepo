@@ -1,7 +1,7 @@
 package main
 
-// 2026-12-22 버그 수정 묶음(-c/-cf/-t/-P 검사, 점프 동시 수 -c 상한, 대화형 점프 로그인 제한시간 없음,
-// 점프 실패 기억 재검증 때 초기화, 재검증 경유 생략, 작업 요약 점프 줄, -script 실패 줄 한 번, 키 교환 뒤 점프 안 함) 테스트.
+// 2026-12-22 버그 수정 묶음(-c/-cf/-t/-P 검사, 대화형 점프 로그인 제한시간 없음,
+// 점프 실패 기억 재검증 때 초기화, 작업 요약 점프 줄, -script 실패 줄 한 번) 테스트.
 
 import (
 	"errors"
@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,54 +79,6 @@ func TestCheckOptionValuesCf(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), strings.TrimSpace(want)+"이 올바르지 않습니다") {
 			t.Errorf("%+v: 오류 = %v, %q 로 시작해야 함", v, err, strings.TrimSpace(want))
 		}
-	}
-}
-
-// 점프 동시 수는 min(-Jc, -c): -c 1 이면 점프 경유 세션도 한 번에 하나.
-func TestJumpCapToConcurrency(t *testing.T) {
-	var cur, max int32
-	target := startTarget(t, func(string) string {
-		n := atomic.AddInt32(&cur, 1)
-		for {
-			m := atomic.LoadInt32(&max)
-			if n <= m || atomic.CompareAndSwapInt32(&max, m, n) {
-				break
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-		atomic.AddInt32(&cur, -1)
-		return "ok\n"
-	})
-	remap := map[string]string{}
-	var hosts []string
-	for i := 0; i < 4; i++ {
-		c := closedAddr(t)
-		remap[c] = target
-		hosts = append(hosts, c)
-	}
-	fj := startJump(t, false, remap)
-	j, _ := setJump(t, fj.addr, 50, 5*time.Second)
-	j.capTo(1000)
-	if j.effLimit() != 50 {
-		t.Errorf("-c 1000 -Jc 50 → %d, 50 이어야 함", j.effLimit())
-	}
-	j.capTo(1)
-	if j.effLimit() != 1 {
-		t.Fatalf("-c 1 → %d, 1 이어야 함", j.effLimit())
-	}
-	var wg sync.WaitGroup
-	for _, h := range hosts {
-		wg.Add(1)
-		go func(h string) {
-			defer wg.Done()
-			if out, via, err := runHost(h, testPW, 5*time.Second, dialOpts{}); err != nil || !via || out != "ok\n" {
-				t.Errorf("%s: out=%q via=%v err=%v", h, out, via, err)
-			}
-		}(h)
-	}
-	wg.Wait()
-	if m := atomic.LoadInt32(&max); m != 1 {
-		t.Errorf("-c 1 인데 동시 점프 경유 세션 최대 = %d", m)
 	}
 }
 
@@ -245,68 +196,15 @@ func TestJumpRecheckRetriesTransientOnly(t *testing.T) {
 	}
 }
 
-// 점프 서버 자체에 접속하지 못해 실패한 호스트는 "직접·점프 모두 실패" 로 기록하지 않는다.
-// 그래야 재검증(retry)에서 점프 서버가 살아났을 때 점프 경유를 다시 쓸 수 있다(beginRecheck).
-func TestJumpConnFailNotMarkedForRetry(t *testing.T) {
-	down := closedAddr(t)
-	j, _ := setJump(t, closedAddr(t), 50, 2*time.Second) // 점프 서버도 Refused
-	if _, via, err := runHost(down, testPW, 2*time.Second, dialOpts{}); err == nil || via {
-		t.Fatalf("1차: 실패해야 함 via=%v err=%v", via, err)
-	}
-	if _, ok := j.takeFail(down); ok {
-		t.Error("점프 서버 접속 실패인데 재검증 점프 생략 기록이 남음")
-	}
-
-	// 점프 서버까지는 됐는데 경유가 실패한 경우는 기록한다(재검증은 직접만)
-	fj := startJump(t, false, nil)
-	j2, _ := setJump(t, fj.addr, 50, 2*time.Second)
-	runHost(down, testPW, 2*time.Second, dialOpts{})
-	if _, ok := j2.takeFail(down); !ok {
-		t.Error("경유 실패인데 기록이 없음")
-	}
-}
-
-// 직접 접속이 키 교환까지 된 호스트는 그 뒤 시간초과(느린 인증 실패)가 나도 점프로 다시 시도하지 않는다.
-func TestNoJumpAfterKexReached(t *testing.T) {
-	target := slowAuthServer(t, 1500*time.Millisecond)
-	fj := startJump(t, false, nil)
-	j, _ := setJump(t, fj.addr, 50, 2*time.Second)
-	_, via, err := runHost(target, "wrong", 500*time.Millisecond, dialOpts{})
-	if err == nil || via {
-		t.Fatalf("결과 via=%v err=%v", via, err)
-	}
-	if !isConnLevelErr(err) {
-		t.Logf("참고: 오류가 접속 단계 오류로 보이지 않음: %v", err)
-	}
-	if atomic.LoadInt32(&fj.accepts) != 0 || j.used() {
-		t.Errorf("키 교환까지 된 호스트인데 점프를 시도함: accepts=%d used=%v err=%v", fj.accepts, j.used(), err)
-	}
-}
-
-// 작업 요약의 점프 줄은 점프 경유를 시도한 호스트가 있을 때만(직접만 성공하면 used=false, 요약에 점프 줄 없음).
-func TestSummaryJumpLineOnlyWhenUsed(t *testing.T) {
-	target := startTarget(t, echoOK)
-	fj := startJump(t, false, map[string]string{})
-	j, _ := setJump(t, fj.addr, 50, 3*time.Second)
-	if _, via, err := runHost(target, testPW, 3*time.Second, dialOpts{}); err != nil || via {
-		t.Fatalf("직접 접속 via=%v err=%v", via, err)
-	}
-	if j.used() {
-		t.Error("직접만 성공했는데 used=true")
-	}
+// 작업 요약의 점프 줄은 -J 를 줬을 때만 나온다.
+func TestSummaryJumpLine(t *testing.T) {
 	out := captureStderr(t, func() { printSummary(runSummary{total: 1, concurrency: 1000, success: 1}) })
 	if strings.Contains(out, "점프") {
-		t.Errorf("점프 안 쓴 요약에 점프 줄: %q", out)
+		t.Errorf("-J 없는 요약에 점프 줄: %q", out)
 	}
-	runHost(closedAddr(t), testPW, 3*time.Second, dialOpts{})
-	if !j.used() {
-		t.Error("점프 경유를 시도했는데 used=false")
-	}
-	out = captureStderr(t, func() {
-		printSummary(runSummary{total: 1, concurrency: 1, jumpOn: true, jumpConcurrency: j.effLimit()})
-	})
-	if !strings.Contains(out, " 점프 동시 접속 수 : 50") {
-		t.Errorf("점프 쓴 요약에 점프 줄 없음: %q", out)
+	out = captureStderr(t, func() { printSummary(runSummary{total: 1, concurrency: 50, jumpName: "jumphost"}) })
+	if !strings.Contains(out, " 점프 서버 : jumphost (모든 대상 경유)\n") {
+		t.Errorf("-J 요약에 점프 줄 없음: %q", out)
 	}
 }
 

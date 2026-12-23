@@ -96,7 +96,7 @@ func fetchRemoteCmd(host, cmd, user string, auth []ssh.AuthMethod, port string, 
 	// 접속은 공용 함수 connectTarget(jump.go): TCP → 핸드셰이크(-t 는 로그인까지), DNS 선행 조회 없음,
 	// -J 면 접속 단계 실패 시 점프 서버 경유로 재시도.
 	cfg := newSSHClientConfig(user, auth, timeout)
-	client, _, err := connectTarget(host, port, cfg, timeout, dialOpts{})
+	client, err := connectTarget(host, port, cfg, timeout, dialOpts{})
 	if err != nil {
 		return nil, err
 	}

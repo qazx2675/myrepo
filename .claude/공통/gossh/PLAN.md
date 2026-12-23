@@ -791,3 +791,11 @@ Ctrl+C 진행 중 목록)의 압축 표기는 그대로 유지(이번 변경 대
 구현: `main.go` `checkOptionValues`(`-cf` 는 문자열 flag 로 바꿔 직접 검사), `heldFails`(-script 1차 실패 보류 후 호스트 순서로 한 번 출력). `jump.go` `capTo`(min(-Jc, 실제 -c)), `connMu`/`closed`(sync.Once 대신, `beginRecheck` 가 접속 단계 오류만 지움), 점프 서버 자체 접속 실패(`jumpConnErr`)는 `markFail` 하지 않음(재검증에서 점프 재사용), `attempts`/`used`(요약), 키 교환 도달 표시(HostKeyCallback 감싸기). `survey.go` 도 `capTo`·`beginRecheck` 호출. 테스트 `fixes_test.go`.
 
 검증: CHANGELOG 2026-12-22(옵션 값 검사…) 항목 참고. OS8 빌드만.
+
+## v2 30번째 업데이트: `-J` 바로 경유, 접속 속도 (2026-12-23)
+
+요청: `-J` 는 `gossh -w file -J hostname "명령어"` 로 쓰고 계정은 root, 포트는 22 만. 한 대 기준으로 ssh 보다 느린 것 개선.
+
+원인: ① `-J` 가 직접 접속을 먼저 해서 직접 닿지 않는 서버는 `-t` 15초를 기다린 뒤 경유. ② 같은 이름을 선행 조회와 접속에서 두 번 조회. ③ AAAA 답이 없는 DNS 서버에서 조회마다 끝까지 대기. ④ 첫 DNS 서버가 죽으면 그 서버에만 다시 물어 실패.
+
+구현: `jump.go` `connectTarget`(직접 또는 `connectVia`), `parseJumpHost`, `capConc`. 28·29번째의 "직접 실패만 재시도" 관련 코드(`markFail`·`dialOpts.retry`·`beforeJump`·`capTo` 등)는 제거. 신규 `resolve.go`. 검증은 CHANGELOG 2026-12-23 항목.
