@@ -16,8 +16,8 @@ const (
 	sgrWarn   = "\x1b[33m"
 	sgrBad    = "\x1b[31m"
 	sgrTarget = "\x1b[36m"
-	// sgrRemote marks the R key: black on yellow, readable on light and dark terminals
-	sgrRemote = "\x1b[1;30;43m"
+	// sgrRemote marks the R key: black on bright yellow (not bold: bold black turns grey), readable on light and dark terminals
+	sgrRemote = "\x1b[30;103m"
 )
 
 // clamp limits v. If hi < lo, the result is lo.
