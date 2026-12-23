@@ -50,6 +50,7 @@ var webTypes = map[string]string{
 type ExcelAPI struct {
 	ReadReference func(path string) ([]RefRow, RefSheet, error)
 	ReadHistory   func(path string) ([]HistRow, error)
+	ReadIncident  func(path string) (items []CSVItem, skipped int, sheet string, err error)
 	WriteResult   func(histPath, outDir string, rows []OutRow, opt WriteOptions, now time.Time) (WriteReport, error)
 }
 
@@ -70,7 +71,10 @@ type Server struct {
 	beat     atomic.Int64                           // 마지막 요청 시각(초). 절전 시간도 세도록 벽시계를 쓴다
 	closed   atomic.Int64                           // 창 닫힘 신호 시각(초). 0 이면 열려 있음
 	mu       sync.Mutex
-	lastOut  string // 마지막으로 만든 파일. 이 파일만 열 수 있다
+	reading  atomic.Int32 // 엑셀로 여는 중인 목록 파일 수
+	csvRound int          // 첨부를 비운 횟수. csvMu 로 지킨다
+	incDir   string       // 목록 파일을 마지막으로 고른 폴더
+	lastOut  string       // 마지막으로 만든 파일. 이 파일만 열 수 있다
 	past     pastIndex
 }
 
@@ -93,6 +97,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/pick", s.handlePick)
 	api.HandleFunc("POST /api/reload", s.handleReload)
 	api.HandleFunc("POST /api/csv", s.handleCSV)
+	api.HandleFunc("POST /api/csv/pick", s.handleCSVPick)
 	api.HandleFunc("POST /api/csv/clear", s.handleCSVClear)
 	api.HandleFunc("POST /api/rows", s.handleRows)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
@@ -162,7 +167,7 @@ func (s *Server) touch() {
 
 // shouldExit 는 창이 닫혔거나 오래 소식이 없는지 본다. 엑셀 작업이나 과거 기록 준비 중에는 끝내지 않는다.
 func (s *Server) shouldExit(now time.Time) bool {
-	if s.busy.Load() || s.past.running() {
+	if s.busy.Load() || s.reading.Load() > 0 || s.past.running() {
 		return false
 	}
 	t, closed := now.Unix(), s.closed.Load()
@@ -427,38 +432,140 @@ func uploadName(name string) string {
 	return name
 }
 
+const fileTooBig = "파일이 너무 큽니다(최대 20MB). 기간을 나누어 내려받은 뒤 첨부하세요"
+
 // handleCSV 는 목록 파일(CSV, xlsx) 한 개의 바이트를 받아 합친다. 읽지 못하면 앞의 첨부는 그대로다. 엑셀 작업 중에도 받는다.
+// 직접 읽지 못하는 파일은 임시 사본을 엑셀로 연다. 브라우저는 원래 경로를 알려 주지 않는다.
 func (s *Server) handleCSV(w http.ResponseWriter, r *http.Request) {
 	b, err := io.ReadAll(r.Body)
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
-		fail(w, http.StatusRequestEntityTooLarge, "파일이 너무 큽니다(최대 20MB). 기간을 나누어 내려받은 뒤 첨부하세요")
+		fail(w, http.StatusRequestEntityTooLarge, fileTooBig)
 		return
 	case err != nil:
 		fail(w, http.StatusBadRequest, "파일을 끝까지 받지 못했습니다. 다시 첨부하세요")
 		return
 	}
-	s.csvMu.Lock()
-	defer s.csvMu.Unlock()
-	items, skipped, sheet, err := ReadIncidentFile(b)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+	name := uploadName(r.URL.Query().Get("name"))
+	s.addIncidents(w, name, b, func(direct error) (items []CSVItem, skipped int, sheet string, err error) {
+		err = withIncidentCopy(incidentExt(name, b, direct), b, func(path string) (err error) {
+			items, skipped, sheet, err = s.readIncident(path)
+			return err
+		})
+		if err != nil {
+			err = fmt.Errorf("%w. 보안 파일은 사본이 열리지 않을 수 있습니다. [원본 위치에서 읽기]로 이 파일을 골라 주세요", err)
+		}
+		return
+	})
+}
+
+// handleCSVPick 은 파일 창에서 고른 목록 파일을 원래 위치에서 읽는다. 사본이 열리지 않는 보안 파일을 위한 길이다.
+func (s *Server) handleCSVPick(w http.ResponseWriter, _ *http.Request) {
+	if !s.begin(w) {
 		return
 	}
-	added, merged := s.pool.Add(uploadName(r.URL.Query().Get("name")), items)
+	defer s.busy.Store(false)
+	s.mu.Lock()
+	dir := s.incDir
+	s.mu.Unlock()
+	if dir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, "Downloads")
+		}
+	}
+	path, err := s.pickFile("inc", dir)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if path == "" {
+		reply(w, http.StatusOK, struct {
+			csvReply
+			Cancelled bool `json:"cancelled"`
+		}{s.csvState(), true})
+		return
+	}
+	s.mu.Lock()
+	s.incDir = filepath.Dir(path)
+	s.mu.Unlock()
+	if !slices.Contains(incidentExts, strings.ToLower(filepath.Ext(path))) {
+		fail(w, http.StatusBadRequest, "엑셀(.xlsx, .xls)이나 CSV 파일을 고르세요")
+		return
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		fail(w, http.StatusBadRequest, "파일을 찾을 수 없습니다. 다시 고르세요")
+		return
+	}
+	if st.Size() > maxBigBody {
+		fail(w, http.StatusRequestEntityTooLarge, fileTooBig)
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil { // 이 프로그램이 읽지 못해도 엑셀은 열 수 있다
+		b = []byte{0}
+	}
+	s.addIncidents(w, uploadName(path), b, func(error) ([]CSVItem, int, string, error) {
+		items, skipped, sheet, err := s.readIncident(path)
+		if err != nil {
+			err = fmt.Errorf("%w. 이 파일이 엑셀에서 직접 열리는지 확인하세요", err)
+		}
+		return items, skipped, sheet, err
+	})
+}
+
+// readIncident 는 엑셀로 읽는다. 읽는 동안에는 창이 닫혀도 프로그램이 끝나지 않는다.
+func (s *Server) readIncident(path string) ([]CSVItem, int, string, error) {
+	s.reading.Add(1)
+	defer s.reading.Add(-1)
+	items, skipped, sheet, err := s.xl.ReadIncident(path)
+	if err == nil && garbled(items) {
+		err = errCSVUnreadable
+	}
+	return items, skipped, sheet, err
+}
+
+// addIncidents 는 목록 파일을 직접 읽고, 안 되면 byExcel 로 읽어 합친 뒤 답한다.
+// 엑셀은 느리므로 그동안 csvMu 를 쥐지 않는다. 그 사이 첨부를 비웠으면 합치지 않는다.
+func (s *Server) addIncidents(w http.ResponseWriter, name string, b []byte, byExcel func(direct error) ([]CSVItem, int, string, error)) {
+	direct := func() (items []CSVItem, skipped int, sheet string, round int, err error) {
+		s.csvMu.Lock()
+		defer s.csvMu.Unlock()
+		items, skipped, sheet, err = ReadIncidentFile(b)
+		return items, skipped, sheet, s.csvRound, err
+	}
+	items, skipped, sheet, round, err := direct()
+	excel := err != nil && needsExcel(name, b, err)
+	if excel {
+		items, skipped, sheet, err = byExcel(err)
+	}
+	s.csvMu.Lock()
+	defer s.csvMu.Unlock()
+	switch {
+	case err != nil:
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	case round != s.csvRound:
+		fail(w, http.StatusConflict, "읽는 동안 첨부를 비워서 이 파일은 넣지 않았습니다. 필요하면 다시 첨부하세요")
+		return
+	}
+	added, merged := s.pool.Add(name, items)
 	reply(w, http.StatusOK, struct {
 		csvReply
+		Name    string `json:"name"`
 		Added   int    `json:"added"`
 		Merged  int    `json:"merged"`
 		Skipped int    `json:"skipped"`
 		Sheet   string `json:"sheet"` // 보이는 시트가 여럿일 때 읽은 시트
-	}{s.csvState(), added, merged, skipped, sheet})
+		Excel   bool   `json:"excel"` // 엑셀로 열어 읽음
+	}{s.csvState(), name, added, merged, skipped, sheet, excel})
 }
 
 func (s *Server) handleCSVClear(w http.ResponseWriter, _ *http.Request) {
 	s.csvMu.Lock()
 	defer s.csvMu.Unlock()
+	s.csvRound++
 	s.pool.Clear()
 	reply(w, http.StatusOK, s.csvState())
 }

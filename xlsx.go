@@ -13,7 +13,7 @@ import (
 	"unicode/utf16"
 )
 
-// 인시던트 목록 xlsx 를 엑셀 없이 읽는다. 열 위치와 시작 줄은 CSV 와 같다(csvlist.go 의 상수).
+// 인시던트 목록 xlsx 를 엑셀 없이 읽는다. 이렇게 읽지 못하는 파일은 incident_excel.go 가 엑셀로 연다. 열 위치와 시작 줄은 CSV 와 같다(csvlist.go 의 상수).
 // 빈 칸과 빈 줄은 XML 에 없을 수 있어서 순서가 아니라 칸 주소와 줄 번호로 자리를 맞춘다.
 
 // xlsxMaxUnpacked 는 파일 하나에서 압축을 풀어 읽는 최대 크기다. 작게 눌린 큰 파일이 프로그램을 멈추지 않게 한다.
@@ -50,13 +50,17 @@ func utf16Pattern(s string) []byte {
 // sheet 는 보이는 시트가 둘 이상일 때 읽은 시트의 이름이다.
 func ReadIncidentFile(b []byte) (items []CSVItem, skipped int, sheet string, err error) {
 	switch {
-	case bytes.HasPrefix(b, []byte("PK\x03\x04")), bytes.HasPrefix(b, []byte("PK\x05\x06")):
+	case isZip(b):
 		return readIncidentXLSX(b)
 	case bytes.HasPrefix(b, oleMagic):
 		return nil, 0, "", oleError(b)
 	}
 	items, skipped, err = ReadIncidentCSV(b)
 	return items, skipped, "", err
+}
+
+func isZip(b []byte) bool {
+	return bytes.HasPrefix(b, []byte("PK\x03\x04")) || bytes.HasPrefix(b, []byte("PK\x05\x06"))
 }
 
 // oleError 는 옛 형식 상자(OLE)에 든 파일이 무엇인지 알려 준다. 암호나 권한 보호를 건 xlsx 도 이 상자에 들어간다.
@@ -128,13 +132,33 @@ func readIncidentXLSX(b []byte) (items []CSVItem, skipped int, sheet string, err
 		n, _ := strconv.Atoi(c.text)
 		return need[n]
 	}
+	list := make([]incSheet, len(read))
+	for i, sh := range read {
+		list[i] = incSheet{name: sh.name, skipped: sh.skipped}
+		for _, r := range sh.rows {
+			list[i].rows = append(list[i].rows, incRow{text(r.no), text(r.user), text(r.detail)})
+		}
+	}
+	return pickIncidentSheet(list)
+}
 
-	// 실제 번호 양식(REQ1112222)이 있는 첫 시트를 고른다. 없으면 C열에 값이 있는 첫 시트다.
+// incRow 는 한 줄의 C, H, K 열이다.
+type incRow struct{ no, user, detail string }
+
+// incSheet 는 보이는 시트 하나에서 읽은 줄이다. skipped 는 C열이 빈 줄 수다.
+type incSheet struct {
+	name    string
+	rows    []incRow
+	skipped int
+}
+
+// pickIncidentSheet 는 실제 번호 양식(REQ1112222)이 있는 첫 시트를 고른다. 없으면 C열에 값이 있는 첫 시트다.
+func pickIncidentSheet(sheets []incSheet) (items []CSVItem, skipped int, sheet string, err error) {
 	found := false
-	for _, sh := range read {
+	for _, sh := range sheets {
 		list, skip, real := []CSVItem{}, sh.skipped, false
 		for _, r := range sh.rows {
-			it, ok := newIncident(text(r.no), text(r.user), text(r.detail))
+			it, ok := newIncident(r.no, r.user, r.detail)
 			if !ok {
 				skip++
 				continue
@@ -152,7 +176,7 @@ func readIncidentXLSX(b []byte) (items []CSVItem, skipped int, sheet string, err
 	if !found {
 		return nil, 0, "", errNoIncident
 	}
-	if len(read) < 2 {
+	if len(sheets) < 2 {
 		sheet = ""
 	}
 	return items, skipped, sheet, nil
@@ -397,6 +421,8 @@ func cellValue(kind, v string) xlsxCell {
 		if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
 			v = strconv.FormatFloat(f, 'f', -1, 64)
 		}
+	case "e": // #N/A 같은 오류 값은 빈 칸으로 본다. 엑셀로 읽을 때와 같다
+		v = ""
 	case "b":
 		v = map[string]string{"1": "TRUE", "0": "FALSE"}[strings.TrimSpace(v)]
 	default:

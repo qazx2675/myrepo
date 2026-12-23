@@ -270,12 +270,20 @@ func checkFile(path string) (string, error) {
 	return abs, nil
 }
 
+// openError 는 엑셀이 파일을 열지 못한 오류다. cause 는 엑셀이 준 것으로 폴더 경로가 있을 수 있다.
+type openError struct {
+	msg   string
+	cause error
+}
+
+func (e *openError) Error() string { return e.msg }
+
 // withSource 는 사용자 파일을 읽기 전용으로 열고, 저장하지 않고 닫는다.
 func withSource(books *ole.IDispatch, path string, fn func(wb *ole.IDispatch) error) error {
 	// 가짜 암호를 주면 암호가 걸린 파일에서 숨은 암호 창 대신 오류가 난다. 다른 파일에서는 무시된다.
 	wb, err := getDisp(books, "Open", path, 0, true, 5, "-")
 	if err != nil {
-		return fmt.Errorf("%q 파일을 열 수 없습니다. 엑셀에서 열리는지, 암호가 걸려 있는지 확인하세요%s", filepath.Base(path), comCode(err))
+		return &openError{fmt.Sprintf("%q 파일을 열 수 없습니다. 엑셀에서 열리는지, 암호가 걸려 있는지 확인하세요%s", filepath.Base(path), comCode(err)), err}
 	}
 	defer wb.Release()
 	defer call(wb, "Close", false)

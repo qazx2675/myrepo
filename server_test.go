@@ -34,12 +34,20 @@ type fakeExcel struct {
 	warns   []string      // WriteResult 가 돌려줄 경고
 	hold    chan struct{} // 있으면 닫힐 때까지 쓰기를 멈춘다
 	started chan struct{}
+
+	incident func(path string) ([]CSVItem, int, string, error) // 없으면 열지 못한 것으로 답한다
 }
 
 func (f *fakeExcel) api() ExcelAPI {
 	return ExcelAPI{
 		ReadReference: func(string) ([]RefRow, RefSheet, error) { return f.refs, f.sheet, f.err },
 		ReadHistory:   func(string) ([]HistRow, error) { return f.hist, f.err },
+		ReadIncident: func(path string) ([]CSVItem, int, string, error) {
+			if f.incident == nil {
+				return nil, 0, "", errors.New("엑셀이 파일을 열지 못했습니다")
+			}
+			return f.incident(path)
+		},
 		WriteResult: func(_, dir string, rows []OutRow, opt WriteOptions, _ time.Time) (WriteReport, error) {
 			if f.hold != nil {
 				close(f.started)
@@ -286,7 +294,7 @@ func TestServerCSV(t *testing.T) {
 	}
 
 	// 읽지 못하는 파일은 첨부 목록을 바꾸지 않는다
-	if out := upload(t, s, "보안.csv", "DRM\x00\x01\x02", 400); !strings.Contains(out["error"].(string), "보안(DRM)") {
+	if out := upload(t, s, "보안.csv", "DRM\x00\x01\x02", 400); !strings.Contains(out["error"].(string), "엑셀이 파일을 열지 못했습니다") {
 		t.Errorf("DRM = %v", out)
 	}
 	upload(t, s, "다른표.csv", "a\r\nb\r\nc\r\n", 400)

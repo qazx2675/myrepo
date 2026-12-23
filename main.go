@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 func main() {
 	noWindow := flag.Bool("no-window", false, "창을 열지 않고 주소만 출력 (점검용)")
@@ -57,7 +57,7 @@ func main() {
 	key := make([]byte, 32)
 	rand.Read(key)
 	token, host := hex.EncodeToString(key), ln.Addr().String()
-	s := NewServer(st, ExcelAPI{ReadReference, ReadHistory, WriteResult}, token, host, dir)
+	s := NewServer(st, ExcelAPI{ReadReference, ReadHistory, ReadIncidentExcel, WriteResult}, token, host, dir)
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
 

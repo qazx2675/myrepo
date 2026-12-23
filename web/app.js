@@ -74,7 +74,8 @@ function lockButtons() {
     f.reload.disabled = working || !f.state.path;
   }
   $('#generate').disabled = working || choosing > 0 || uploading > 0 || rows.length === 0;
-  $('#csvPick').disabled = $('#csvClear').disabled = uploading > 0;
+  $('#csvPick').disabled = uploading > 0;
+  $('#csvOrig').disabled = uploading > 0 || working;
   $('#csvClear').disabled = uploading > 0 || csvFiles === 0;
 }
 
@@ -149,6 +150,11 @@ const oneLine = s => (s || '').split(/\s+/).filter(Boolean).join(' ');
 async function postCSV(file) {
   let r;
   try {
+    await file.slice(0, 1).arrayBuffer(); // 브라우저가 읽지 못하는 파일을 연결 끊김과 구분한다
+  } catch {
+    throw fail('브라우저가 이 파일을 읽지 못했습니다. [원본 위치에서 읽기]로 골라 주세요.', 0);
+  }
+  try {
     r = await fetch('/api/csv?name=' + encodeURIComponent(file.name), {method: 'POST', headers: {'X-Token': TOKEN, 'Content-Type': 'application/octet-stream'}, body: file});
   } catch {
     throw fail('프로그램과 연결이 끊겼습니다. 프로그램을 다시 실행하세요.', 0);
@@ -157,6 +163,25 @@ async function postCSV(file) {
   if (!r.ok) throw fail((data && data.error) || '파일을 처리하지 못했습니다.', r.status);
   return data;
 }
+
+// 엑셀로 여는 파일은 몇 초가 걸린다. 멈춘 것처럼 보이지 않게 지난 시간을 보여준다.
+async function timed(label, slowHint, fn) {
+  const node = $('#csvMsg'), t0 = Date.now();
+  const tick = () => {
+    const sec = Math.round((Date.now() - t0) / 1000);
+    say(node, label + (sec >= 2 ? ` (${sec}초)${slowHint}` : '') + (sec >= 60 ? ' 오래 걸리면 엑셀의 로그인·보안 창이 떠 있는지 확인하세요.' : ''));
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+const addedNote = (name, out) => `${name}: 새 ${out.added}건, 겹친 ${out.merged}건` + (out.skipped ? `, 번호가 없어 건너뜀 ${out.skipped}줄` : '') +
+  (out.sheet ? `, '${out.sheet}' 시트만 읽음` : '') + (out.excel ? ', 엑셀로 열어 읽음' : '');
 
 // 파일을 고른 순서대로 하나씩 보낸다. 나중에 보낸 파일의 값이 이긴다.
 async function addFiles(list) {
@@ -168,11 +193,10 @@ async function addFiles(list) {
   let bad = false;
   for (const f of picked) {
     if (!/\.(xlsx|csv|xls)$/i.test(f.name)) { bad = true; notes.push(`${f.name}: 엑셀(xlsx)이나 CSV 파일만 첨부할 수 있습니다.`); continue; } // 형식은 서버가 내용으로 가린다
-    say($('#csvMsg'), `${f.name} 읽는 중입니다`);
     try {
-      const out = await postCSV(f);
+      const out = await timed(`${f.name} 읽는 중입니다`, ' 보안 파일이면 엑셀로 열어 읽습니다.', () => postCSV(f));
       showCSV(out);
-      notes.push(`${f.name}: 새 ${out.added}건, 겹친 ${out.merged}건` + (out.skipped ? `, 번호가 없어 건너뜀 ${out.skipped}줄` : '') + (out.sheet ? `, '${out.sheet}' 시트만 읽음` : ''));
+      notes.push(addedNote(f.name, out));
     } catch (e) {
       bad = true;
       notes.push(`${f.name}: ${e.message}`);
@@ -184,6 +208,25 @@ async function addFiles(list) {
   schedule();
 }
 
+// 파일 창에서 고른 파일을 원래 위치에서 읽는다. 사본이 열리지 않는 보안 파일에 쓴다.
+$('#csvOrig').onclick = async () => {
+  uploading++;
+  lockButtons();
+  let note = '', bad = false, cancelled = false;
+  try {
+    const out = await timed('파일 창에서 고르면 읽습니다', '', () => api('csv/pick', {}));
+    showCSV(out);
+    cancelled = out.cancelled;
+    if (!cancelled) note = addedNote(out.name, out);
+  } catch (e) {
+    bad = true;
+    note = e.message;
+  }
+  uploading--;
+  lockButtons();
+  say($('#csvMsg'), note, bad);
+  if (!bad && !cancelled) schedule();
+};
 $('#csvPick').onclick = () => $('#csvInput').click();
 $('#csvInput').onchange = e => { const l = [...e.target.files]; e.target.value = ''; addFiles(l); };
 $('#csvClear').onclick = async () => {

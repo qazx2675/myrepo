@@ -75,6 +75,10 @@ func pickExcelFile(kind, dir string) (path string, err error) {
 	if kind == "hist" {
 		title = "과거 업무량 엑셀 선택"
 	}
+	filter := "엑셀 파일\x00*.xlsx;*.xlsm;*.xlsb;*.xls\x00"
+	if kind == "inc" {
+		title, filter = "인시던트 목록 파일 선택", "엑셀, CSV 파일\x00*.xlsx;*.csv;*.xls;*.xlsm;*.xlsb\x00"
+	}
 	withCOM(func() {
 		// 브라우저 창 뒤에 숨지 않도록, 보이지 않는 '항상 위' 창을 주인으로 쓴다.
 		const topmostTool, popup = 0x8 | 0x80, 0x80000000
@@ -89,7 +93,7 @@ func pickExcelFile(kind, dir string) (path string, err error) {
 		buf := make([]uint16, 4096)
 		ofn := openFileName{
 			owner:   owner,
-			filter:  utf16z("엑셀 파일\x00*.xlsx;*.xlsm;*.xlsb;*.xls\x00"),
+			filter:  utf16z(filter),
 			file:    &buf[0],
 			maxFile: uint32(len(buf)),
 			title:   utf16z(title),
