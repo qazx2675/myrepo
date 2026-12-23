@@ -7,7 +7,7 @@
 |---|---|---|---|
 | bin/gossh | gossh-standalone 소스 | gossh-standalone / 8b70242 | 병렬 SSH (pdsh 방식) |
 | bin/goscp | goscp-standalone 소스 | goscp-standalone / 599bb58 | 병렬 SCP, 3-way SHA-256 검증 |
-| bin/cmdpick | cmdpick 소스 (v0.3.0, `cmdpick_os8`) | cmdpick / 9762014 | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌) |
+| bin/cmdpick | cmdpick 소스 (v0.3.1, `cmdpick_os8`) | cmdpick / acb9363 | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌), R 은 gossh·pdsh 로 보낼 작은따옴표 한 단어 |
 | bin/toolhub | master `.claude/HPC/toolhub` 소스 | master / cc888a8 (toolhub v0.4.0, toolhub 브랜치 56246bc 와 같은 소스) | mn/mnc 디렉터리 점프 TUI |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 /tmp/gosh_cd_<uid>_<pid> 에 적고 gosh 가 cd |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / 56246bc | toolhub 추천 작업 예시 |

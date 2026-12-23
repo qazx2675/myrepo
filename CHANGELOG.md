@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 2026-12-23 — v1.9.2 (번들 cmdpick v0.3.1: gossh·pdsh 로 보낼 모양)
+
+- 사용자 보고: cmdpick 이 만든 `awk 'NR==6{print $2,$3,$4}'` 를 gossh·pdsh 로 보내면 `{print ,,}` syntax error. 큰따옴표로 감싸면 csh 가 `$2` 를 빈 값으로 바꾸는 것이 원인 (cmdpick·gosh 잘못 아님, 따옴표 방식 문제)
+- bin/cmdpick 을 cmdpick 브랜치 acb9363 (v0.3.1) 로 교체: 후보에서 `R` 을 누르면 명령 전체를 작은따옴표 한 단어로 입력줄에 넣고 커서를 맨 앞에 둠 → 앞에 `gossh -w hosts` 나 `pdsh -w 서버` 를 써 넣고 Enter. Enter 는 그대로
+- gosh 코드는 그대로 (업그레이드로 바뀌는 파일: bin/cmdpick, bin/gosh 버전 표기)
+
 ## 2026-12-23 — v1.9.1 (번들 cmdpick v0.3.0)
 
 - 사용자 요청: cmdpick 이 더 다양한 선택을 지원. `df -h` 에서 파티션과 `%` 를 뺀 숫자를 Ctrl 로 함께 골라도 명령이 나옴
