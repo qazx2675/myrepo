@@ -50,7 +50,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | 문서 폴더 | 이미지 판 (`images/` 의 PNG 첨부) | 가이드 첨부 판 (HTML 1개 첨부) | 바뀐 것 |
 |---|---|---|---|
 | [`goscp_docs/`](./goscp_docs/README.md) | `goscp.xhtml` (PNG 6장) | `goscp_guide_attach.xhtml` + `goscp_guide.html` | 12-23 판: 디렉토리 링크, `..` 거부, 쉼표 호스트 표기 |
-| [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (PNG 4장) | `rhel_log_check_guide_attach.xhtml` + `rhel_log_check_guide.html` | 질문 화면 추가, 화면 2장 다시 찍음, 설명 보완 |
+| [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (PNG 4장) | `rhel_log_check_guide_attach.xhtml` + `rhel_log_check_guide.html` | 12-24: 도구 새 판(5cf81fe5)에 맞춤. 경고 단계, 새 탐지 항목, 커널 덤프·비정상 종료, 그림 3장 교체 |
 
 ## 2026-12-19 업데이트 (Confluence 에 올릴 페이지)
 
@@ -88,7 +88,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H13` | `T2` | [`setup_check_docs/`](./setup_check_docs/README.md) | [`setup_check.xhtml`](./setup_check_docs/setup_check.xhtml) | 신규 OS 설치 5상태 일괄 판정 및 `config_check`·`stress-test`(`-run`) 자동 연계 도구 |
 | `H14` | `T2` | [`stress-test_docs/`](./stress-test_docs/README.md) | [`stress_test.xhtml`](./stress-test_docs/stress_test.xhtml) | AWX `cpu`/`stress-ng` 부하 실행 및 `gossh` `/proc/loadavg` 1분 로드 감시·실행 판정 바이너리 |
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
-| `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
+| `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 6장 포함) |
 
 ### VM (3개)
