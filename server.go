@@ -27,7 +27,7 @@ var webFiles embed.FS
 
 const (
 	maxBody          = 2 << 20
-	maxBigBody       = 20 << 20         // CSV, 초안, 엑셀 만들기
+	maxBigBody       = 20 << 20         // 인시던트 목록, 초안, 엑셀 만들기
 	heartbeatTimeout = 10 * time.Minute // 브라우저가 죽은 경우. 창이 뒤에 있으면 신호가 1분에 한 번으로 줄어든다
 	closeGrace       = 10 * time.Second // 창 닫힘과 새로고침을 구분하는 시간
 	csp              = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -60,7 +60,7 @@ type Server struct {
 	token, host, outDir string
 	api                 http.Handler
 	draft               *Draft
-	pool                Pool       // 첨부한 CSV 를 합친 인시던트
+	pool                Pool       // 첨부한 목록 파일을 합친 인시던트
 	csvMu               sync.Mutex // 첨부는 한 번에 하나씩 합친다
 
 	analyze  func(m *Matcher, detail string) Analysis
@@ -400,7 +400,7 @@ func (s *Server) load(w http.ResponseWriter, kind, path string) {
 // 저장 오류의 원문에는 폴더 경로가 있어 보여주지 않는다.
 const saveFailed = "읽은 내용을 저장하지 못했습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요"
 
-// ---------- 2 CSV 첨부와 행 만들기 ----------
+// ---------- 2 인시던트 목록 첨부와 행 만들기 ----------
 
 type csvReply struct {
 	Files []PoolFile `json:"files"`
@@ -427,7 +427,7 @@ func uploadName(name string) string {
 	return name
 }
 
-// handleCSV 는 CSV 한 개의 바이트를 받아 합친다. 읽지 못하면 앞의 첨부는 그대로다. 엑셀 작업 중에도 받는다.
+// handleCSV 는 목록 파일(CSV, xlsx) 한 개의 바이트를 받아 합친다. 읽지 못하면 앞의 첨부는 그대로다. 엑셀 작업 중에도 받는다.
 func (s *Server) handleCSV(w http.ResponseWriter, r *http.Request) {
 	b, err := io.ReadAll(r.Body)
 	var tooBig *http.MaxBytesError
@@ -441,7 +441,7 @@ func (s *Server) handleCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	s.csvMu.Lock()
 	defer s.csvMu.Unlock()
-	items, skipped, err := ReadIncidentCSV(b)
+	items, skipped, sheet, err := ReadIncidentFile(b)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -449,10 +449,11 @@ func (s *Server) handleCSV(w http.ResponseWriter, r *http.Request) {
 	added, merged := s.pool.Add(uploadName(r.URL.Query().Get("name")), items)
 	reply(w, http.StatusOK, struct {
 		csvReply
-		Added   int `json:"added"`
-		Merged  int `json:"merged"`
-		Skipped int `json:"skipped"`
-	}{s.csvState(), added, merged, skipped})
+		Added   int    `json:"added"`
+		Merged  int    `json:"merged"`
+		Skipped int    `json:"skipped"`
+		Sheet   string `json:"sheet"` // 보이는 시트가 여럿일 때 읽은 시트
+	}{s.csvState(), added, merged, skipped, sheet})
 }
 
 func (s *Server) handleCSVClear(w http.ResponseWriter, _ *http.Request) {
@@ -477,7 +478,7 @@ type gridRow struct {
 	User       string      `json:"user"`
 	Dept       string      `json:"dept"`
 	Detail     string      `json:"detail"`     // K열 상세 내용
-	Found      bool        `json:"found"`      // 첨부한 CSV 에 있음
+	Found      bool        `json:"found"`      // 첨부한 파일에 있음
 	Ref        *RefRow     `json:"ref"`        // 제안한 행. 없으면 null
 	Suggestion Suggestion  `json:"suggestion"` // row -1 은 제안 없음
 	Candidates []Candidate `json:"candidates"` // 점수가 높은 기준표 행. 제안이 있으면 첫 번째가 제안한 행이다

@@ -10,7 +10,7 @@ import (
 	"unsafe"
 )
 
-// CSV 의 열 위치다(0부터). 머리글 이름은 보지 않고 위치만 쓴다.
+// 인시던트 목록(CSV, xlsx)의 열 위치다(0부터). 머리글 이름은 보지 않고 위치만 쓴다.
 const (
 	csvColNo     = 2  // C열 인시던트번호
 	csvColUser   = 7  // H열 이름/부서
@@ -18,9 +18,13 @@ const (
 	csvFirstRow  = 2  // 3번째 줄부터 실제 내용
 )
 
-var errCSVUnreadable = errors.New("CSV 내용을 읽을 수 없습니다. 보안(DRM)이 걸린 파일이면 해제한 뒤 다시 첨부하세요")
+var (
+	errCSVUnreadable = errors.New("파일 내용을 읽을 수 없습니다. 보안(DRM)이 걸린 파일이면 해제한 뒤 다시 첨부하세요")
+	errNoIncident    = errors.New("인시던트번호를 찾을 수 없습니다. 인시던트 목록 파일인지, C열에 번호가 있는지 확인하세요")
+	errMarkup        = errors.New("내용이 웹 페이지(HTML, XML) 형식이라 읽지 못합니다. 엑셀로 열어 .xlsx 로 다시 저장한 뒤 첨부하세요")
+)
 
-// CSVItem 은 CSV 한 줄에서 읽은 인시던트다.
+// CSVItem 은 목록 한 줄에서 읽은 인시던트다.
 type CSVItem struct {
 	No     string `json:"no"`
 	User   string `json:"user"`
@@ -183,11 +187,34 @@ func splitUserDept(h string) (user, dept string) {
 	return strings.TrimSpace(h), ""
 }
 
+// newIncident 는 C, H, K 열의 글로 인시던트를 만든다. 번호가 없으면 ok 가 거짓이다.
+func newIncident(no, user, detail string) (it CSVItem, ok bool) {
+	if no = cleanNo(no); no == "" {
+		return it, false
+	}
+	u, d := splitUserDept(user)
+	return CSVItem{No: no, User: u, Dept: d, Detail: cleanDetail(detail)}, true
+}
+
+// isMarkup 은 확장자만 엑셀이나 CSV 이고 내용은 HTML, XML 인 파일인지 본다.
+func isMarkup(text string) bool {
+	head := strings.ToLower(strings.TrimSpace(text[:min(len(text), 512)]))
+	for _, p := range []string{"<!doctype", "<html", "<head", "<meta", "<style", "<table", "<?xml", "<!--", "mime-version:"} {
+		if strings.HasPrefix(head, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadIncidentCSV 는 3번째 줄부터 C, H, K 열을 읽는다. skipped 는 번호가 없어 건너뛴 줄 수다.
 func ReadIncidentCSV(b []byte) (items []CSVItem, skipped int, err error) {
 	text, err := decodeText(b)
 	if err != nil {
 		return nil, 0, err
+	}
+	if isMarkup(text) {
+		return nil, 0, errMarkup
 	}
 	rows := parseCSV(text)
 	if len(rows) > csvFirstRow {
@@ -198,16 +225,15 @@ func ReadIncidentCSV(b []byte) (items []CSVItem, skipped int, err error) {
 	}
 	for i := csvFirstRow; i < len(rows); i++ {
 		r := rows[i]
-		no := cleanNo(cell(r, csvColNo))
-		if no == "" {
+		it, ok := newIncident(cell(r, csvColNo), cell(r, csvColUser), cell(r, csvColDetail))
+		if !ok {
 			skipped++
 			continue
 		}
-		u, d := splitUserDept(cell(r, csvColUser))
-		items = append(items, CSVItem{No: no, User: u, Dept: d, Detail: cleanDetail(cell(r, csvColDetail))})
+		items = append(items, it)
 	}
 	if len(items) == 0 {
-		return nil, skipped, errors.New("인시던트번호를 찾을 수 없습니다. 인시던트 목록 CSV인지, C열에 번호가 있는지 확인하세요")
+		return nil, skipped, errNoIncident
 	}
 	return items, skipped, nil
 }
@@ -219,7 +245,7 @@ type PoolFile struct {
 	Sample CSVItem `json:"sample"`
 }
 
-// Pool 은 첨부한 모든 CSV 를 번호 기준으로 합친 목록이다.
+// Pool 은 첨부한 모든 목록 파일을 번호 기준으로 합친 목록이다.
 type Pool struct {
 	mu    sync.Mutex
 	items map[string]CSVItem

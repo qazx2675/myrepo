@@ -89,7 +89,7 @@ const Grid = (() => {
   function evalRow(r) {
     r.left = leftover(r.text).length;
     r.timeBad = !Pure.parseTime(r.time).ok;
-    // 직접 더한 행은 인시던트가 아니라서 CSV, 기준표 행, 요청자, 부서를 꼭 요구하지 않는다.
+    // 직접 더한 행은 인시던트가 아니라서 목록 파일, 기준표 행, 요청자, 부서를 꼭 요구하지 않는다.
     r.bad = r.manual ? !validDate(r.date) || !r.text.trim() || r.left > 0 || r.timeBad
       : !r.found || !r.ref || !validDate(r.date) || !r.user.trim() || !r.dept.trim() || !r.text.trim() || r.left > 0 || r.unsure || r.timeBad;
   }
@@ -115,7 +115,7 @@ const Grid = (() => {
     const tagGuess = el('span', {className: 'tag', textContent: '추정'});
     const ok = el('button', {type: 'button', className: 'small', textContent: '맞음'});
     ok.dataset.act = 'ok';
-    const tagMiss = el('span', {className: 'tag', textContent: 'CSV에 없음'});
+    const tagMiss = el('span', {className: 'tag', textContent: '첨부에 없음'});
     const tagDup = el('span', {className: 'tag g'});
     const tagPast = el('span', {className: 'tag g', textContent: '과거에 있음'});
     const undo = el('button', {type: 'button', className: 'small', textContent: '되돌리기'});
@@ -240,7 +240,7 @@ const Grid = (() => {
     panelTest.hidden = !(active && !active.manual && active.found && active.detail);
     panelTitle.textContent = active ? (active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
     panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
-      active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 CSV에 이 번호가 없습니다.';
+      active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 파일에 이 번호가 없습니다.';
   }
 
   function renumber() {

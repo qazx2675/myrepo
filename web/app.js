@@ -7,7 +7,7 @@ let refs = [];      // 기준표
 let rows = [];      // 화면의 행. 목록에 적은 순서와 같다
 let working = false; // 엑셀 작업 중
 let choosing = 0;    // 고른 행의 자리를 받아오는 중
-let uploading = 0;   // CSV 를 보내는 중
+let uploading = 0;   // 목록 파일을 보내는 중
 
 function el(tag, props, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -133,7 +133,7 @@ function showState(st) {
   lockButtons();
 }
 
-// ---------- 2 CSV 와 목록 ----------
+// ---------- 2 인시던트 목록 파일과 대상 ----------
 
 function showCSV(st) {
   csvFiles = st.files.length;
@@ -167,12 +167,12 @@ async function addFiles(list) {
   const notes = [];
   let bad = false;
   for (const f of picked) {
-    if (!/\.csv$/i.test(f.name)) { bad = true; notes.push(`${f.name}: CSV 파일만 첨부할 수 있습니다.`); continue; }
+    if (!/\.(xlsx|csv|xls)$/i.test(f.name)) { bad = true; notes.push(`${f.name}: 엑셀(xlsx)이나 CSV 파일만 첨부할 수 있습니다.`); continue; } // 형식은 서버가 내용으로 가린다
     say($('#csvMsg'), `${f.name} 읽는 중입니다`);
     try {
       const out = await postCSV(f);
       showCSV(out);
-      notes.push(`${f.name}: 새 ${out.added}건, 겹친 ${out.merged}건` + (out.skipped ? `, 번호가 없어 건너뜀 ${out.skipped}줄` : ''));
+      notes.push(`${f.name}: 새 ${out.added}건, 겹친 ${out.merged}건` + (out.skipped ? `, 번호가 없어 건너뜀 ${out.skipped}줄` : '') + (out.sheet ? `, '${out.sheet}' 시트만 읽음` : ''));
     } catch (e) {
       bad = true;
       notes.push(`${f.name}: ${e.message}`);
@@ -232,7 +232,7 @@ function fromServer(n, key, count) {
     ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
 }
 
-// 직접 더한 행. 인시던트가 아니라서 CSV 에서 오는 값이 없고, 모든 칸을 사용자가 정한다.
+// 직접 더한 행. 인시던트가 아니라서 목록 파일에서 오는 값이 없고, 모든 칸을 사용자가 정한다.
 let manualSeq = 0;
 function newManual(date) {
   return {key: 'm\n' + Date.now().toString(36) + '.' + (manualSeq++), date, no: '', user: '', dept: '', detail: '', found: true,
@@ -292,7 +292,7 @@ function recToOld(rec) {
   return o;
 }
 
-// 고친 칸만 초안에 담는다. 나머지는 CSV 와 기준표에서 다시 만들 수 있다.
+// 고친 칸만 초안에 담는다. 나머지는 목록 파일과 기준표에서 다시 만들 수 있다.
 function rowRec(r) {
   const rec = {key: r.key};
   for (const f of ['date', 'infra', 'user', 'dept']) if (r.edited[f]) rec[f] = r[f];
@@ -359,7 +359,7 @@ async function rebuild(oldRows, manualRecs) {
     $('#warnings').replaceChildren(...out.warnings.map(w => el('li', {textContent: w})));
     const miss = out.missing;
     say(msg, rows.length ? `${rows.length}건의 행을 만들었습니다.` + (miss.length
-      ? ` CSV에 없는 번호 ${miss.length}건(${miss.slice(0, 6).join(', ')}${miss.length > 6 ? ' 외' : ''}). CSV를 더 첨부하면 자동으로 채웁니다.` : '')
+      ? ` 첨부 파일에 없는 번호 ${miss.length}건(${miss.slice(0, 6).join(', ')}${miss.length > 6 ? ' 외' : ''}). 파일을 더 첨부하면 자동으로 채웁니다.` : '')
       + (refs.length ? '' : ' 기준표를 선택하면 행을 제안합니다.') : '');
     $('#result').hidden = true;
     say($('#genMsg'), '');

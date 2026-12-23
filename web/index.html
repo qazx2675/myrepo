@@ -16,12 +16,12 @@
 <body>
 <main id="mainView">
 <div class="topbar"><h1>업무량 자동완성 <span id="ver" class="ver"></span></h1><button type="button" id="openSettings">설정</button></div>
-<p class="sub">인시던트 목록 CSV와 날짜·번호 목록으로 새 업무량 엑셀의 행을 만듭니다. 기존 엑셀과 CSV는 읽기만 합니다.</p>
+<p class="sub">인시던트 목록 파일(엑셀 xlsx, CSV)과 날짜·번호 목록으로 새 업무량 엑셀의 행을 만듭니다. 기존 엑셀과 목록 파일은 읽기만 합니다.</p>
 <p id="fatal" class="msg error" role="alert" hidden></p>
 <div id="resume" class="notice" hidden>
 <span>이어서 수정합니다.</span>
 <button type="button" id="restart">새로 시작</button>
-<span id="restartAsk" hidden>수정한 내용과 첨부한 CSV가 지워집니다. 새로 시작할까요?
+<span id="restartAsk" hidden>수정한 내용과 첨부한 파일이 지워집니다. 새로 시작할까요?
 <button type="button" id="restartYes" class="small">예, 새로 시작</button>
 <button type="button" id="restartNo" class="small">아니요</button></span>
 <span id="restartMsg" class="msg" role="status"></span>
@@ -42,11 +42,11 @@
 <h2>2 인시던트 목록과 대상</h2>
 <div class="two">
 <div class="card" id="drop">
-<p><b>인시던트 목록 CSV</b></p>
+<p><b>인시던트 목록 파일 (xlsx, CSV)</b></p>
 <div class="drop">
-<p>CSV 파일을 여기에 끌어다 놓거나 [파일 첨부]를 누르세요. 여러 개를 한꺼번에 고를 수 있습니다.</p>
+<p>내려받은 엑셀(xlsx)이나 CSV 파일을 여기에 끌어다 놓거나 [파일 첨부]를 누르세요. 여러 개를 한꺼번에 고를 수 있습니다.</p>
 <div class="bar center"><button type="button" id="csvPick">파일 첨부</button><button type="button" id="csvClear" disabled>첨부 비우기</button></div>
-<input type="file" id="csvInput" accept=".csv" multiple hidden>
+<input type="file" id="csvInput" accept=".xlsx,.csv" multiple hidden>
 </div>
 <ul id="csvList" class="filelist"></ul>
 <p id="csvTotal" class="sub" role="status"></p>
@@ -73,7 +73,7 @@
 <div class="scroll"><table class="grid"><thead><tr>
 <th>#</th><th>날짜</th><th>번호</th><th>인프라</th><th>항목(구분 · 세부내용)</th><th>작업내용(바로 수정)</th><th>처리시간(분)</th><th>요청자</th><th>부서</th><th>표시</th><th>행</th>
 </tr></thead><tbody id="b"></tbody></table>
-<p id="empty" class="sub pad">아직 만든 행이 없습니다. CSV를 첨부하고 날짜와 번호를 적으세요.</p></div>
+<p id="empty" class="sub pad">아직 만든 행이 없습니다. 인시던트 목록 파일을 첨부하고 날짜와 번호를 적으세요.</p></div>
 <aside><div class="bar"><b id="pn">상세 내용</b><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><pre id="pd">행을 누르면 K열 상세 내용이 나옵니다.</pre></aside>
 </div>
 <p id="summary" class="summary" role="status"></p>
