@@ -143,14 +143,14 @@ func markUnclean(r *HostReport, i int, opt Options) {
 	if i > 0 && r.Reboots[i-1].File == w.File {
 		from = r.Reboots[i-1].EndLine // 앞선 재부팅의 종료 기록과 섞이지 않게
 	}
-	before, clean, recovered := 0, false, ""
+	before, clean, recovered := 0, false, CtxLine{}
 	for _, c := range w.Context {
 		switch {
 		case c.Line > from && c.Line < w.StartLine:
 			before++
 			clean = clean || cleanStopRE.MatchString(c.Text)
-		case c.Line >= w.StartLine && recovered == "" && recoveryRE.MatchString(c.Text):
-			recovered = c.Text
+		case c.Line >= w.StartLine && recovered.Line == 0 && recoveryRE.MatchString(c.Text):
+			recovered = c
 		}
 	}
 	if clean || before < 5 {
@@ -159,7 +159,7 @@ func markUnclean(r *HostReport, i int, opt Options) {
 	w.Unclean = true
 	ts := extractSyslogTime(w.MarkerText)
 	mark := RawLogLine{File: w.File, Line: w.StartLine, Text: w.MarkerText}
-	if recovered == "" {
+	if recovered.Line == 0 {
 		if !opt.NoWarn {
 			addWarning(r, tagUnclean+"(의심)", "critical_os", hintUnclean, "", ts, mark)
 		}
@@ -176,6 +176,6 @@ func markUnclean(r *HostReport, i int, opt Options) {
 	r.Criticals = append(r.Criticals, TagIncident{
 		File: w.File, Tag: tagUnclean, Group: "critical_os", Hint: hintUnclean, Confidence: 95,
 		Evidence: []string{"정상 종료 기록 없음", "부팅 때 파일시스템 복구 흔적"}, TotalCount: 1, FirstTime: ts, LastTime: ts,
-		Lines: []RawLogLine{mark, {File: w.File, Line: w.StartLine, Text: recovered}},
+		Lines: []RawLogLine{mark, {File: w.File, Line: recovered.Line, Text: recovered.Text}},
 	})
 }

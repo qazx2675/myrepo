@@ -323,7 +323,7 @@ func buildLogCmd(cfg *Config, opt Options) string {
 	// 접속 계정과 messages 읽기 권한: root가 아니면 로그·재부팅이 비어 보이므로 리포트에 이유를 적는다.
 	b.WriteString("echo '===ACCESS==='\n")
 	b.WriteString("echo \"user=$(id -un 2>/dev/null)\"\n")
-	b.WriteString("if [ -e \"$MSG\" ] && [ ! -r \"$MSG\" ]; then echo 'msg=noread'; fi\n")
+	b.WriteString("if [ ! -e \"$MSG\" ]; then echo 'msg=missing'; elif [ ! -r \"$MSG\" ]; then echo 'msg=noread'; fi\n")
 
 	b.WriteString("echo '===OSRELEASE==='\n")
 	b.WriteString("cat /etc/redhat-release 2>/dev/null | head -n 1\n")
@@ -358,6 +358,9 @@ func buildLogCmd(cfg *Config, opt Options) string {
 	}
 	b.WriteString("for _f in $_ROT; do [ -f \"$_f\" ] && _FILES=\"$_FILES $_f\"; done\n")
 	b.WriteString("[ -f \"$MSG\" ] && _FILES=\"$_FILES $MSG\"\n")
+	// 읽을 로그가 하나도 없는지 본다. 로테이션 직후에는 현재 파일만 비어 있을 수 있어 보관 파일까지 함께 본다.
+	b.WriteString("echo '===LOGANY==='\n")
+	b.WriteString("for _f in $_FILES; do [ -s \"$_f\" ] && { echo 1; break; }; done\n")
 
 	// 보관된 로테이션 전체 개수와 검사 대상 각 파일의 첫 줄(로그가 언제부터 남아 있는지, last 대조용)
 	b.WriteString("echo '===ROTCOUNT==='\n")
@@ -763,8 +766,12 @@ func parseHostLogPhase(cfg *Config, opt Options, r *HostReport, out string) {
 					r.LoginUser = strings.TrimPrefix(l, "user=")
 				case l == "msg=noread":
 					r.MsgNoRead = true
+				case l == "msg=missing":
+					r.MsgMissing = true
 				}
 			}
+		case s.Name == "LOGANY":
+			r.MsgEmpty = strings.TrimSpace(strings.Join(s.Lines, "")) == ""
 		case s.Name == "LAST":
 			r.LastChecked = true
 			lastLines = append(lastLines, s.Lines...)

@@ -87,6 +87,8 @@ type HostReport struct {
 	LogSince            time.Time // 검사한 로그 중 가장 오래된 기록 시각
 	LoginUser           string    // 원격 접속 계정(id -un)
 	MsgNoRead           bool      // messages 파일이 있지만 읽을 권한이 없음
+	MsgMissing          bool      // messages 파일이 없거나 그 폴더에 들어갈 수 없음
+	MsgEmpty            bool      // 검사할 로그 파일이 모두 비어 있음
 	RotScanned          int       // 검사한 로테이션 파일 수
 	RotTotal            int       // 보관된 로테이션 파일 수
 	Date                *DateResult
@@ -236,8 +238,30 @@ func isHostCritical(r *HostReport) bool {
 	return r != nil && r.Err == nil && (len(r.Criticals) > 0 || len(r.UnlinkedDmesg) > 0)
 }
 
+// isHostNoLog는 messages를 읽지 못해 이상 유무를 말할 수 없는 호스트다. 다른 곳에서 찾은 크리티컬이 있으면 그쪽이 먼저다.
+func isHostNoLog(r *HostReport) bool {
+	return r != nil && r.Err == nil && !isHostCritical(r) && noLogReason(r) != ""
+}
+
+// noLogReason은 messages를 읽지 못한 이유와 할 일을 한 줄로 낸다. 읽었으면 빈 문자열.
+func noLogReason(r *HostReport) string {
+	switch {
+	case r.MsgNoRead:
+		who := r.LoginUser
+		if who == "" {
+			who = "?"
+		}
+		return fmt.Sprintf("접속 계정(%s)이 messages 로그를 읽을 권한이 없어 로그·재부팅 확인이 비어 있습니다. root로 접속하도록 gossh 설정을 확인하세요.", who)
+	case r.MsgMissing:
+		return "messages 로그 파일을 찾을 수 없어 로그·재부팅을 확인하지 못했습니다. rsyslog가 설치·실행 중인지, 설정의 messages_path가 맞는지 확인하세요."
+	case r.MsgEmpty:
+		return "messages 로그가 비어 있어 로그·재부팅을 확인하지 못했습니다. rsyslog가 실행 중인지, 디스크가 가득 차지 않았는지 확인하세요."
+	}
+	return ""
+}
+
 func isHostWarn(r *HostReport) bool {
-	return r != nil && r.Err == nil && !isHostCritical(r) && len(r.Warnings) > 0
+	return r != nil && r.Err == nil && !isHostCritical(r) && !isHostNoLog(r) && len(r.Warnings) > 0
 }
 
 func hasConfirmedHW(r *HostReport) bool {
@@ -461,7 +485,7 @@ func RenderReport(reports []*HostReport, opt Options) string {
 
 	b.WriteString("\n" + colorize(clr, ansiDim, strings.Repeat("=", 86)) + "\n")
 
-	var critCnt, warnCnt, okCnt, errCnt, tamperCnt, lastMissCnt int
+	var critCnt, warnCnt, noLogCnt, okCnt, errCnt, tamperCnt, lastMissCnt int
 	for _, r := range reports {
 		if r == nil {
 			continue
@@ -477,6 +501,8 @@ func RenderReport(reports []*HostReport, opt Options) string {
 			}
 			if isHostCritical(r) {
 				critCnt++
+			} else if isHostNoLog(r) {
+				noLogCnt++
 			} else if isHostWarn(r) {
 				warnCnt++
 			} else {
@@ -495,6 +521,9 @@ func RenderReport(reports []*HostReport, opt Options) string {
 		colorize(clr, ansiGreenBold, fmt.Sprintf("OK %d대", okCnt)),
 		colorize(clr, ansiYellowBold, fmt.Sprintf("접속실패 %d대", errCnt)),
 	)
+	if noLogCnt > 0 {
+		summaryLine += "  /  " + colorize(clr, ansiYellowBold, fmt.Sprintf("로그 못 읽음 %d대", noLogCnt))
+	}
 	if tamperCnt > 0 {
 		summaryLine += "  /  " + colorize(clr, ansiYellowBold, fmt.Sprintf("설치파일 수정의심 %d대(경고)", tamperCnt))
 	}
@@ -531,6 +560,8 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 			status = colorize(clr, ansiYellowBold, "CONN_ERR")
 		} else if isHostCritical(r) {
 			status = colorize(clr, ansiRedBold, "CRITICAL")
+		} else if isHostNoLog(r) {
+			status = colorize(clr, ansiYellowBold, "NO_LOG")
 		} else if isHostWarn(r) {
 			status = colorize(clr, ansiYellowBold, "WARN")
 		}
@@ -558,10 +589,10 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 			nCrit := len(r.Criticals) + len(r.UnlinkedDmesg)
 			if nCrit > 0 {
 				critStr = colorize(clr, ansiRedBold, fmt.Sprintf("%d건", nCrit))
-			} else {
+			} else if !isHostNoLog(r) {
 				critStr = "0건"
 			}
-			if !opt.NoWarn {
+			if !opt.NoWarn && (len(r.Warnings) > 0 || !isHostNoLog(r)) {
 				warnStr = fmt.Sprintf("%d종", len(r.Warnings))
 				if len(r.Warnings) > 0 {
 					warnStr = colorize(clr, ansiYellowBold, warnStr)
@@ -574,7 +605,9 @@ func renderSummaryTable(reports []*HostReport, opt Options, clr bool) string {
 			if hasConfirmedHW(r) {
 				hwStr = colorize(clr, ansiMagentaBold, "O")
 			}
-			rbStr = fmt.Sprintf("%d회", len(r.Reboots))
+			if len(r.Reboots) > 0 || !isHostNoLog(r) {
+				rbStr = fmt.Sprintf("%d회", len(r.Reboots))
+			}
 			if n := lastCount(r.LastBoots, LastMissing); n > 0 {
 				rbStr += colorize(clr, ansiRedBold, fmt.Sprintf("(미탐%d)", n))
 			}
@@ -718,6 +751,8 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 		badge = colorize(clr, ansiYellowBold, "[CONN_ERR]")
 	} else if isHostCritical(r) {
 		badge = colorize(clr, ansiRedBold, "[CRITICAL]")
+	} else if isHostNoLog(r) {
+		badge = colorize(clr, ansiYellowBold, "[NO_LOG]")
 	} else if isHostWarn(r) {
 		badge = colorize(clr, ansiYellowBold, "[WARN]")
 	}
@@ -756,7 +791,9 @@ func renderHost(r *HostReport, opt Options, clr bool) string {
 	// 크리티컬 장애
 	filterNote := fmt.Sprintf("경고/오탐 제외 %d건, 임계미달 %d건", r.FilteredCount, r.BelowThresholdCount)
 	totalCritCount := len(r.Criticals) + len(r.UnlinkedDmesg)
-	if totalCritCount == 0 {
+	if isHostNoLog(r) {
+		fmt.Fprintf(&b, "  크리티컬  : %s\n", colorize(clr, ansiYellowBold, "확인 못 함 (로그를 읽지 못함)"))
+	} else if totalCritCount == 0 {
 		fmt.Fprintf(&b, "  크리티컬  : %s %s\n",
 			colorize(clr, ansiGreenBold, "없음"),
 			colorize(clr, ansiDim, "("+filterNote+")"))
@@ -959,11 +996,14 @@ var lastStatusText = map[string]string{
 	LastMissing:    "[주의] 검사한 로그 기간 안인데 부팅 마커 없음 (패턴 미탐 또는 로그 유실 의심)",
 	LastNotScanned: "검사 범위 밖 (남은 로테이션을 다 보지 않음 — -all-logs 또는 -rotated -1 로 전체 검사)",
 	LastExpired:    "로그 보관 기간 밖 (logrotate로 이미 삭제된 기간)",
-	LastUnknown:    "판단 불가 (로그 시각 형식 해석 실패)",
+	LastUnknown:    "판단 불가 (로그를 읽지 못했거나 시각을 해석하지 못함)",
 }
 
 // renderWarnings는 경고를 종류별 두 줄(횟수·기간·장치, 가장 최근 로그)로 그린다.
 func renderWarnings(r *HostReport, clr bool) string {
+	if len(r.Warnings) == 0 && noLogReason(r) != "" {
+		return "  경고      : 확인 못 함\n"
+	}
 	if len(r.Warnings) == 0 {
 		return "  경고      : 없음\n"
 	}
@@ -1033,18 +1073,17 @@ func fmtT(t time.Time) string {
 // renderReboots는 로그 재부팅 마커와 last(wtmp) 대조 결과를 그린다.
 func renderReboots(r *HostReport, opt Options, clr bool) string {
 	var b strings.Builder
-	if r.MsgNoRead {
-		who := r.LoginUser
-		if who == "" {
-			who = "?"
-		}
-		fmt.Fprintf(&b, "  %s\n", colorize(clr, ansiYellowBold, fmt.Sprintf("[주의] 접속 계정(%s)이 messages 로그를 읽을 권한이 없어 로그·재부팅 확인이 비어 있습니다. root로 접속하도록 gossh 설정을 확인하세요.", who)))
+	why := noLogReason(r)
+	if why != "" {
+		fmt.Fprintf(&b, "  %s\n", colorize(clr, ansiYellowBold, "[주의] "+why))
 	}
 	scope := fmt.Sprintf("로테이션 %d/%d 검사", r.RotScanned, r.RotTotal)
 	if !r.LogSince.IsZero() {
 		scope += ", 가장 오래된 기록 " + fmtT(r.LogSince)
 	}
-	if len(r.Reboots) == 0 {
+	if len(r.Reboots) == 0 && why != "" {
+		fmt.Fprintf(&b, "  재부팅    : 확인 못 함 [%s]\n", scope)
+	} else if len(r.Reboots) == 0 {
 		fmt.Fprintf(&b, "  재부팅    : 보관 로그 내 흔적 없음 [%s]\n", scope)
 	} else {
 		fmt.Fprintf(&b, "  재부팅    : %s [%s]\n", colorize(clr, ansiMagentaBold, fmt.Sprintf("%d회 확인", len(r.Reboots))), scope)
