@@ -1411,7 +1411,7 @@ exit 0
 	// ~/.cshrc 의 setenv 도 처음부터 반영 (gosh.csh 가 알려 줌), 사용자 precmd 가 있어도
 	hdir := t.TempDir()
 	os.WriteFile(filepath.Join(hdir, ".cshrc"), []byte("setenv GOSH_SSH_JUMP buddy3\nalias precmd 'true'\n"), 0644)
-	q := startGoshAt(t, home, 24, 120, env, "HOME="+hdir)
+	q := startGoshAt(t, home, 24, 200, env, "HOME="+hdir) // 넓게: 긴 호스트 이름에도 상태바 안내 끝(F3)이 보이게
 	if out = q.run("ssh far5", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far5") {
 		t.Errorf(".cshrc 설정이 반영 안 됨: %q", out)
 	}
@@ -1473,5 +1473,5 @@ exit 0
 	if out = q.run("ssh far9x", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far9x") {
 		t.Errorf("setenv 뒤 켜져야 함: %q", out)
 	}
-	q.run("stty size", "23 120")
+	q.run("stty size", "23 200")
 }
