@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # install.sh — gosh 를 원하는 폴더(<GOSH_HOME>)에 설치한다. 시스템 설정 파일은 건드리지 않는다.
+#   (물어서 답하면 실행한 계정의 ~/.cshrc 끝에 경유 서버 한 줄만 더한다: setenv GOSH_SSH_JUMP 이름)
 #
 #   bash install.sh                  설치할 경로를 물어본 뒤 설치 (NFS 공유 경로 권장)
 #   bash install.sh /NFS/경로/gosh    그 경로에 설치 (경로는 묻지 않음)
@@ -25,7 +26,7 @@ for a in "$@"; do
   case "$a" in
     --link) LINK=1 ;;
     -y|--yes) YES=1 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     -*) echo "모르는 옵션: $a (도움말: bash install.sh -h)" >&2; exit 2 ;;
     *) DEST="$a" ;;
   esac
@@ -65,6 +66,83 @@ ask() { # ask "질문" → 답 (터미널에서 읽음)
   printf '%s' "$ans" | tr -d '\r'
 }
 has_tty() { [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; }
+
+# 경유 서버 줄: gosh 안에서 직접 닿지 않는 서버는 ssh·scp 가 이 서버를 거친다 (GOSH_SSH_JUMP, gosh 밖 csh 엔 환경변수 하나뿐).
+# 실행한 계정의 ~/.cshrc(~/.tcshrc 가 있으면 tcsh 가 그것만 읽으므로 그쪽) 끝에 한 줄만 더한다. 기존 내용은 그대로, 먼저 백업.
+# 이미 GOSH_SSH_JUMP 줄이 있으면(주석 포함) 묻지 않는다. 물을 수 없거나(-y·터미널 없음) 넣을 수 없으면 넣을 줄만 안내. 실패해도 설치는 계속.
+add_jump() {
+  JLINE_HINT="setenv GOSH_SSH_JUMP buddy3"
+  if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
+    return 0
+  fi
+  rc="$HOME/.cshrc"
+  if [ -e "$HOME/.tcshrc" ] || [ -L "$HOME/.tcshrc" ]; then
+    rc="$HOME/.tcshrc"
+  fi
+  for f in "$HOME/.cshrc" "$HOME/.tcshrc"; do
+    if [ -f "$f" ] && grep -q 'GOSH_SSH_JUMP' "$f" 2>/dev/null; then
+      echo "경유 서버: $f 에 GOSH_SSH_JUMP 줄이 이미 있어 그대로 둡니다."
+      return 0
+    fi
+  done
+  if [ "$YES" = 1 ] || ! has_tty; then
+    echo "경유 서버(선택): gosh 에서 직접 닿지 않는 서버를 경유로 접속하려면 $rc 끝에 한 줄:  $JLINE_HINT"
+    return 0
+  fi
+  echo
+  echo "경유 서버: gosh 안에서 직접 닿지 않는 서버는 ssh·scp 가 이 서버를 거쳐 접속합니다 (gosh 안에서 F3 으로 켜고 끄기)."
+  echo "  $rc 끝에 한 줄을 더합니다 (기존 내용은 그대로, 백업을 남김). 공용 계정이면 n 을 입력하십시오."
+  j=$(ask "  경유 서버 이름 [Enter=buddy3, n=넣지 않음]: ")
+  j=$(printf '%s' "$j" | tr -d ' \t')
+  case "$j" in
+    "") j=buddy3 ;;
+    n|N|no|NO|-|아니오|아니요|건너뛰기)
+      echo "  넣지 않았습니다. 나중에 쓰려면 $rc 끝에:  $JLINE_HINT"
+      return 0 ;;
+  esac
+  bad_j=0
+  case "$j" in off|OFF|0|none|false) bad_j=1 ;; esac
+  if [ "$bad_j" = 1 ] || ! printf '%s' "$j" | grep -Eq '^[][A-Za-z0-9_.@:,-]+$' || [ "${j#-}" != "$j" ]; then
+    echo "  알림: '$j' 는 서버 이름으로 쓸 수 없어 넣지 않았습니다. 직접 넣으려면 $rc 끝에:  $JLINE_HINT" >&2
+    return 0
+  fi
+  line="setenv GOSH_SSH_JUMP $j"
+  if [ -L "$rc" ]; then
+    echo "  알림: $rc 가 링크라 (다른 파일·다른 사람과 같이 쓸 수 있어) 고치지 않았습니다. 직접 넣으려면:  $line" >&2
+    return 0
+  fi
+  if [ -e "$rc" ] && { [ ! -f "$rc" ] || [ ! -w "$rc" ]; }; then
+    echo "  알림: $rc 에 쓸 수 없어 고치지 않았습니다. 직접 넣으려면:  $line" >&2
+    return 0
+  fi
+  if [ -f "$rc" ]; then
+    bak="$rc.gosh-bak.$(date +%Y%m%d%H%M%S)"
+    if ! cp -p "$rc" "$bak" 2>/dev/null; then
+      rm -f "$bak" 2>/dev/null
+      echo "  알림: 백업($bak)을 만들 수 없어 $rc 를 고치지 않았습니다. 직접 넣으려면:  $line" >&2
+      return 0
+    fi
+    # 끝에 줄바꿈이 없으면 줄바꿈부터 (마지막 줄과 붙지 않게)
+    if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then
+      nl='\n'
+    else
+      nl=''
+    fi
+    if printf "$nl%s\n" "$line" >> "$rc" 2>/dev/null; then
+      echo "  추가: $rc 끝에  $line   (백업: $bak)"
+      echo "  지금 열린 창에는 새 창부터 적용됩니다 (바로 쓰려면 gosh 안에서  $line )."
+    else
+      echo "  알림: $rc 에 쓰지 못했습니다 (백업 $bak 은 그대로). 직접 넣으려면:  $line" >&2
+    fi
+  else
+    if ( umask 022; printf '%s\n' "$line" > "$rc" ) 2>/dev/null; then
+      echo "  추가: $rc 를 새로 만들어  $line"
+    else
+      echo "  알림: $rc 를 만들지 못했습니다. 직접 넣으려면:  $line" >&2
+    fi
+  fi
+  return 0
+}
 
 if [ -z "$DEST" ]; then
   if ! has_tty; then
@@ -249,6 +327,7 @@ if [ "$UPGRADE" = 1 ]; then
   if [ "$changes" = 0 ] && [ "$oldver" = "$ver" ]; then
     echo "바꿀 것이 없어 끝냅니다."
     make_stats
+    add_jump || true
     exit 0
   fi
   if [ "$YES" = 0 ] && has_tty; then
@@ -343,6 +422,8 @@ if ! "$DEST/bin/gosh" -version >/dev/null 2>&1; then
   echo "오류: 설치한 gosh 가 실행되지 않습니다: $DEST/bin/gosh" >&2
   exit 1
 fi
+
+add_jump || true
 
 echo
 echo "설치 완료: $DEST  ($("$DEST/bin/gosh" -version | head -n 1))"
