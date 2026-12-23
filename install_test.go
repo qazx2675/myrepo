@@ -27,6 +27,12 @@ type ipty struct {
 
 func runInstallPty(t *testing.T, home string, args ...string) *ipty {
 	t.Helper()
+	// 시험 기계의 /usr/local/bin 은 보지 않게 빈 폴더를 준다
+	return runInstallPtyEnv(t, home, []string{"GOSH_SYSBIN_DIR=" + t.TempDir()}, args...)
+}
+
+func runInstallPtyEnv(t *testing.T, home string, env []string, args ...string) *ipty {
+	t.Helper()
 	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Skip("pty 없음")
@@ -38,7 +44,7 @@ func runInstallPty(t *testing.T, home string, args ...string) *ipty {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", append([]string{"install.sh"}, args...)...)
-	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}
+	cmd.Env = append([]string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}, env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = sl, sl, sl
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	if err := cmd.Start(); err != nil {
@@ -260,7 +266,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	}
 	h10 := t.TempDir()
 	cmd := exec.Command("bash", "install.sh", filepath.Join(t.TempDir(), "g"))
-	cmd.Env = []string{"HOME=" + h10, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}
+	cmd.Env = []string{"HOME=" + h10, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "GOSH_SYSBIN_DIR=" + t.TempDir()}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // 제어 터미널 없음
 	b, err := cmd.CombinedOutput()
 	if err != nil {
@@ -282,5 +288,111 @@ func TestInstallCshrcJump(t *testing.T) {
 		if !strings.Contains(string(b), "rc=1") {
 			t.Errorf("비대화형 csh 는 .cshrc 앞에서 exit 해야 함: %s", b)
 		}
+	}
+}
+
+const sysbinQ = "를 번들 판으로 바꿀까요? (예전 파일은 백업) [y/N] "
+
+// TestInstallSysbin 은 /usr/local/bin(시험에선 GOSH_SYSBIN_DIR)에 이미 있는 gossh·goscp 가 번들과 다를 때
+// 한 번 묻고, 예일 때만 백업을 남기고 권한을 그대로 둔 채 바꾸는지, Enter·-y·링크·없는 파일은 그대로인지 본다 (v1.14.2).
+func TestInstallSysbin(t *testing.T) {
+	bundle := filepath.Join("dist", "gosh", "bin")
+	if _, err := os.Stat(filepath.Join(bundle, "gossh")); err != nil {
+		t.Skip("dist/gosh 없음")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash 없음")
+	}
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep 없음")
+	}
+	sb := t.TempDir()
+	env := []string{"GOSH_SYSBIN_DIR=" + sb}
+	oldBytes, _ := os.ReadFile(sleepBin) // 다른 내용의 실행 파일 (실행 중 바꾸기도 본다)
+	gossh := filepath.Join(sb, "gossh")
+	if err := os.WriteFile(gossh, oldBytes, 0750); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(gossh, 0750)
+	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)
+	os.Chtimes(gossh, old, old)
+	// goscp 는 링크 (고치지 않음), toolhub 처럼 목록에 없는 건 보지 않음
+	os.WriteFile(filepath.Join(sb, "real-goscp"), []byte("#!/bin/sh\necho old\n"), 0755)
+	os.Symlink(filepath.Join(sb, "real-goscp"), filepath.Join(sb, "goscp"))
+	dest := filepath.Join(t.TempDir(), "g")
+	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, ".cshrc"), []byte("#setenv GOSH_SSH_JUMP x\n"), 0644) // 경유 질문은 건너뜀
+
+	// 0) -y: 바꾸지 않고 명령만 안내
+	p := runInstallPtyEnv(t, home, env, "-y", dest)
+	out := p.wait()
+	if b, _ := os.ReadFile(gossh); !bytes.Equal(b, oldBytes) || !strings.Contains(out, "이번 설치에서는 바꾸지 않았습니다") || strings.Contains(out, sysbinQ) {
+		t.Fatalf("-y 인데 바꿈 또는 안내 없음:\n%s", out)
+	}
+	if !strings.Contains(out, "는 링크(") || !strings.Contains(out, "2026-01-02 03:04") {
+		t.Errorf("링크 안내나 지금 파일 날짜가 없음:\n%s", out)
+	}
+
+	// 1) Enter: 바꾸지 않고, 다음 설치에서는 다시 묻지 않음
+	p = runInstallPtyEnv(t, home, env, dest)
+	p.expect(sysbinQ)
+	p.send("\r")
+	out = p.wait()
+	if b, _ := os.ReadFile(gossh); !bytes.Equal(b, oldBytes) || !strings.Contains(out, "바꾸지 않았습니다") {
+		t.Fatalf("Enter 인데 바꿈:\n%s", out)
+	}
+	p = runInstallPtyEnv(t, home, env, dest)
+	out = p.wait()
+	if strings.Contains(out, sysbinQ) || !strings.Contains(out, "지난번에 바꾸지 않기로 해") {
+		t.Fatalf("Enter 한 두 파일을 다시 물음:\n%s", out)
+	}
+
+	// 2) 내용이 또 달라지면 다시 묻고, 예 → 실행 중이어도 바꾸고, 권한 그대로, 백업은 실행 권한 없이
+	oldBytes = append(oldBytes, 0)
+	os.WriteFile(gossh, oldBytes, 0750)
+	run := exec.Command(gossh, "30")
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+	p = runInstallPtyEnv(t, home, env, dest)
+	p.expect(sysbinQ)
+	p.send("y\r")
+	out = p.wait()
+	want, _ := os.ReadFile(filepath.Join(dest, "bin", "gossh"))
+	got, _ := os.ReadFile(gossh)
+	if !bytes.Equal(got, want) || !strings.Contains(out, "바꿨습니다: "+gossh) {
+		t.Fatalf("예 인데 바뀌지 않음:\n%s", out)
+	}
+	if fi, _ := os.Stat(gossh); fi.Mode().Perm() != 0750 {
+		t.Errorf("권한이 바뀜: %v", fi.Mode().Perm())
+	}
+	baks, _ := filepath.Glob(filepath.Join(sb, ".gossh.gosh-bak.*"))
+	if len(baks) != 1 {
+		t.Fatalf("백업 %d 개:\n%s", len(baks), out)
+	}
+	if fi, _ := os.Stat(baks[0]); fi.Mode().Perm()&0111 != 0 {
+		t.Errorf("백업에 실행 권한이 남음: %v", fi.Mode().Perm())
+	}
+	if b, _ := os.ReadFile(baks[0]); !bytes.Equal(b, oldBytes) {
+		t.Errorf("백업 내용이 예전 파일과 다름")
+	}
+	if left, _ := filepath.Glob(filepath.Join(sb, ".gossh.gosh-new.*")); len(left) != 0 {
+		t.Errorf("임시 파일이 남음: %v", left)
+	}
+	if b, _ := os.ReadFile(filepath.Join(sb, "real-goscp")); string(b) != "#!/bin/sh\necho old\n" {
+		t.Errorf("링크 대상이 바뀜")
+	}
+
+	// 3) 같아졌으면 다시 묻지도 알리지도 않음. 없는 파일은 만들지 않음
+	os.Remove(filepath.Join(sb, "goscp"))
+	p = runInstallPtyEnv(t, home, env, dest)
+	out = p.wait()
+	if strings.Contains(out, "서버에 따로 설치된") {
+		t.Errorf("같은데 다시 알림:\n%s", out)
+	}
+	if _, err := os.Lstat(filepath.Join(sb, "goscp")); err == nil {
+		t.Errorf("없던 goscp 를 만듦")
 	}
 }

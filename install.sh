@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # install.sh — gosh 를 원하는 폴더(<GOSH_HOME>)에 설치한다. 시스템 설정 파일은 건드리지 않는다.
 #   (물어서 답하면 실행한 계정의 ~/.cshrc 끝에 경유 서버 한 줄만 더한다: setenv GOSH_SSH_JUMP 이름)
+#   (/usr/local/bin 에 gossh·goscp 가 이미 있고 번들과 다르면 바꿀지 묻는다. 예일 때만 백업 후 바꾼다)
 #
 #   bash install.sh                  설치할 경로를 물어본 뒤 설치 (NFS 공유 경로 권장)
 #   bash install.sh /NFS/경로/gosh    그 경로에 설치 (경로는 묻지 않음)
@@ -317,6 +318,95 @@ done <<PLAN
 $(plan_list)
 PLAN
 
+# 서버에 따로 설치된 gossh·goscp: /usr/local/bin 이 PATH 에서 gosh 번들(<GOSH_HOME>/bin)보다 앞이라 그쪽이 실행된다.
+# 이미 있고 번들과 내용이 다를 때만 어떤 파일인지 보여 주고 한 번 묻는다. 예면 백업(실행 권한 뺀 숨은 파일)을 남기고
+# 권한·소유자를 그대로 둔 채 바꾼다(새 파일로 바꿔 넣어 실행 중이어도 됨). Enter 는 바꾸지 않고, 같은 두 파일은 다음에 묻지 않는다.
+# 없는 파일은 만들지 않고, 링크는 고치지 않는다. -y·터미널 없음은 바꾸는 명령만 안내. 실패해도 설치는 계속.
+SYSBIN_DIR=${GOSH_SYSBIN_DIR:-/usr/local/bin}
+sysbin_hint() { # sysbin_hint 새파일 서버파일
+  b="$(dirname "$2")/.$(basename "$2").gosh-bak"
+  echo "    바꾸려면 root 로:  cp -p '$2' '$b' && chmod a-x '$b'"
+  echo "                       cp -p '$2' '$2.gosh-new' && cat '$1' > '$2.gosh-new' && mv -f '$2.gosh-new' '$2'"
+}
+sysbin_info() { # sysbin_info 이름표 파일
+  printf '    %s %s  (%s, %s 바이트)\n' "$1" "$2" "$(date -r "$2" '+%Y-%m-%d %H:%M' 2>/dev/null)" "$(wc -c < "$2" | tr -d ' ')"
+}
+update_sysbin() {
+  shown=0
+  skipf="$DEST/var/sysbin_skip"
+  host=$(hostname 2>/dev/null || uname -n)
+  for t in gossh goscp; do
+    new="$DEST/bin/$t"; old="$SYSBIN_DIR/$t"
+    [ -f "$new" ] || continue
+    { [ -e "$old" ] || [ -L "$old" ]; } || continue
+    if [ -L "$old" ]; then
+      real=$(readlink -f "$old" 2>/dev/null || true)
+      if [ -n "$real" ] && cmp -s "$real" "$new"; then continue; fi
+      [ "$shown" = 1 ] || { echo; echo "서버에 따로 설치된 gossh·goscp ($SYSBIN_DIR 가 PATH 에서 gosh 번들보다 먼저 실행됩니다):"; shown=1; }
+      echo "  $old 는 링크(→ ${real:-?})라 고치지 않았습니다. 번들 판: $new"
+      continue
+    fi
+    [ -f "$old" ] || continue
+    cmp -s "$old" "$new" && continue
+    osum=$(sha256sum < "$old" | cut -c1-64); nsum=$(sha256sum < "$new" | cut -c1-64)
+    [ "$shown" = 1 ] || { echo; echo "서버에 따로 설치된 gossh·goscp ($SYSBIN_DIR 가 PATH 에서 gosh 번들보다 먼저 실행됩니다):"; shown=1; }
+    if [ -f "$skipf" ] && grep -qxF "$host $old $osum $nsum" "$skipf" 2>/dev/null; then
+      echo "  $old: 번들 판과 다르지만 지난번에 바꾸지 않기로 해 그대로 둡니다."
+      sysbin_hint "$new" "$old"
+      continue
+    fi
+    echo "  $t 이 번들 판과 다릅니다:"
+    sysbin_info "지금:" "$old"
+    bsrc="$new"; [ -f "$SRC/bin/$t" ] && bsrc="$SRC/bin/$t"   # 설치본 날짜는 설치한 때라, 받은 꾸러미의 날짜를 보인다
+    sysbin_info "번들:" "$bsrc"
+    if [ "$old" -nt "$bsrc" ]; then
+      echo "    (지금 파일이 번들보다 나중 날짜입니다. 더 새 판일 수 있으니 확인하고 고르십시오.)"
+    fi
+    if [ "$YES" = 1 ] || ! has_tty; then
+      echo "    이번 설치에서는 바꾸지 않았습니다."
+      sysbin_hint "$new" "$old"
+      continue
+    fi
+    a=$(ask "    $old 를 번들 판으로 바꿀까요? (예전 파일은 백업) [y/N] ")
+    case "$a" in
+      y|Y|yes|YES|예|네) ;;
+      *)
+        echo "    바꾸지 않았습니다. 다음 설치에서는 이 두 파일로 다시 묻지 않습니다."
+        sysbin_hint "$new" "$old"
+        if [ -d "$DEST/var" ] && { [ ! -e "$skipf" ] || [ -w "$skipf" ]; }; then
+          printf '%s %s %s %s\n' "$host" "$old" "$osum" "$nsum" >> "$skipf" 2>/dev/null || true
+        fi
+        continue ;;
+    esac
+    if [ ! -w "$SYSBIN_DIR" ]; then
+      echo "    $SYSBIN_DIR 에 쓸 권한이 없어 바꾸지 못했습니다."
+      sysbin_hint "$new" "$old"
+      continue
+    fi
+    bak="$SYSBIN_DIR/.$t.gosh-bak.$(date +%Y%m%d%H%M%S)"
+    tmp="$SYSBIN_DIR/.$t.gosh-new.$$"
+    if ! cp -p "$old" "$bak" 2>/dev/null || ! chmod a-x "$bak" 2>/dev/null; then
+      rm -f "$bak" 2>/dev/null || true
+      echo "    백업을 만들 수 없어 바꾸지 않았습니다."
+      sysbin_hint "$new" "$old"
+      continue
+    fi
+    omode=$(stat -c %a "$old" 2>/dev/null || echo 755)
+    if cp "$new" "$tmp" 2>/dev/null && chmod --reference="$old" "$tmp" 2>/dev/null \
+       && { [ "$(stat -c %u:%g "$old")" = "$(stat -c %u:%g "$tmp")" ] || chown --reference="$old" "$tmp" 2>/dev/null; } \
+       && mv -f "$tmp" "$old" 2>/dev/null && cmp -s "$old" "$new"; then
+      echo "    바꿨습니다: $old  (백업: $bak, 실행 권한 뺌)"
+      echo "    되돌리려면:  mv -f '$bak' '$old' && chmod $omode '$old'"
+    else
+      rm -f "$tmp" 2>/dev/null || true
+      if cmp -s "$old" "$bak"; then rm -f "$bak" 2>/dev/null || true; fi
+      echo "    바꾸지 못했습니다 (권한·소유자를 그대로 둘 수 없거나 쓰기 실패). $old 는 그대로입니다."
+      sysbin_hint "$new" "$old"
+    fi
+  done
+  return 0
+}
+
 if [ "$UPGRADE" = 1 ]; then
   echo
   echo "  gosh $oldver → $ver 에서 바뀌는 파일:"
@@ -330,6 +420,7 @@ if [ "$UPGRADE" = 1 ]; then
     echo "바꿀 것이 없어 끝냅니다."
     make_stats
     add_jump || true
+    update_sysbin || true
     exit 0
   fi
   if [ "$YES" = 0 ] && has_tty; then
@@ -426,6 +517,7 @@ if ! "$DEST/bin/gosh" -version >/dev/null 2>&1; then
 fi
 
 add_jump || true
+update_sysbin || true
 
 echo
 echo "설치 완료: $DEST  ($("$DEST/bin/gosh" -version | head -n 1))"

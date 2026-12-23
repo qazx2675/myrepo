@@ -41,6 +41,7 @@ SECTIONS = [
         "items": [
             "**경유 서버 질문 (v1.12)**: 설치 끝에 `경유 서버 이름 (Enter=넣지 않음):` 을 한 번 묻습니다. 이름(예: `jumphost`)을 적으면 실행한 계정의 `~/.cshrc` 끝에 `setenv GOSH_SSH_JUMP 이름` 한 줄만 더하고, 먼저 `~/.cshrc.gosh-bak.날짜` 로 백업합니다. 그냥 Enter 하면 넣지 않습니다.",
             "이미 `GOSH_SSH_JUMP` 줄이 있거나(주석 포함) `-y`·터미널 없이 실행하면 묻지 않습니다. `~/.tcshrc` 가 있으면 tcsh 는 그것만 읽으므로 그쪽에 넣습니다. 공용 계정이면 그냥 Enter 합니다.",
+            "**서버의 gossh·goscp (v1.14.2)**: `/usr/local/bin` 에 gossh·goscp 가 있고 번들과 다르면 설치 끝에 날짜·크기를 보여 주고 바꿀지 한 번 묻습니다. `y` 일 때만 백업(`.gossh.gosh-bak.날짜`, 실행 권한 뺌)을 남기고 권한·소유자 그대로 바꿉니다. Enter·`-y`·권한 없음은 바꾸지 않고 root 로 칠 명령만 보여 줍니다.",
             "점검: `<설치경로>/bin/gosh -doctor`",
         ],
         "figs": [

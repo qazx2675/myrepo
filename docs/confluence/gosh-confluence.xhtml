@@ -1,4 +1,4 @@
-<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh v1.14.1 사용 안내. 그림은 이 페이지에 첨부한 <code>gosh-NN-*.png</code> 파일입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh v1.14.2 사용 안내. 그림은 이 페이지에 첨부한 <code>gosh-NN-*.png</code> 파일입니다.</p></ac:rich-text-body></ac:structured-macro>
 <ac:structured-macro ac:name="toc"><ac:parameter ac:name="maxLevel">2</ac:parameter></ac:structured-macro>
 <h2>1. gosh 시작하기와 설치</h2>
 <p>gosh 는 지금 쓰는 csh·tcsh 를 그대로 띄우고 그 위에서 입력을 도와주는 셸입니다. csh 설정 파일과 시스템 파일은 고치지 않고, <code>gosh</code> 로 들어가 <code>exit</code> 로 원래 셸로 돌아옵니다.</p>
@@ -7,7 +7,7 @@
 bash gosh/install.sh /NFS/경로/gosh      # 경로를 빼면 물어봄, -y 면 확인 없이
 source /NFS/경로/gosh/.cshrc              # 그다음
 gosh]]></ac:plain-text-body></ac:structured-macro>
-<ul><li><strong>경유 서버 질문 (v1.12)</strong>: 설치 끝에 <code>경유 서버 이름 (Enter=넣지 않음):</code> 을 한 번 묻습니다. 이름(예: <code>jumphost</code>)을 적으면 실행한 계정의 <code>~/.cshrc</code> 끝에 <code>setenv GOSH_SSH_JUMP 이름</code> 한 줄만 더하고, 먼저 <code>~/.cshrc.gosh-bak.날짜</code> 로 백업합니다. 그냥 Enter 하면 넣지 않습니다.</li><li>이미 <code>GOSH_SSH_JUMP</code> 줄이 있거나(주석 포함) <code>-y</code>·터미널 없이 실행하면 묻지 않습니다. <code>~/.tcshrc</code> 가 있으면 tcsh 는 그것만 읽으므로 그쪽에 넣습니다. 공용 계정이면 그냥 Enter 합니다.</li><li>점검: <code>&lt;설치경로&gt;/bin/gosh -doctor</code></li></ul>
+<ul><li><strong>경유 서버 질문 (v1.12)</strong>: 설치 끝에 <code>경유 서버 이름 (Enter=넣지 않음):</code> 을 한 번 묻습니다. 이름(예: <code>jumphost</code>)을 적으면 실행한 계정의 <code>~/.cshrc</code> 끝에 <code>setenv GOSH_SSH_JUMP 이름</code> 한 줄만 더하고, 먼저 <code>~/.cshrc.gosh-bak.날짜</code> 로 백업합니다. 그냥 Enter 하면 넣지 않습니다.</li><li>이미 <code>GOSH_SSH_JUMP</code> 줄이 있거나(주석 포함) <code>-y</code>·터미널 없이 실행하면 묻지 않습니다. <code>~/.tcshrc</code> 가 있으면 tcsh 는 그것만 읽으므로 그쪽에 넣습니다. 공용 계정이면 그냥 Enter 합니다.</li><li><strong>서버의 gossh·goscp (v1.14.2)</strong>: <code>/usr/local/bin</code> 에 gossh·goscp 가 있고 번들과 다르면 설치 끝에 날짜·크기를 보여 주고 바꿀지 한 번 묻습니다. <code>y</code> 일 때만 백업(<code>.gossh.gosh-bak.날짜</code>, 실행 권한 뺌)을 남기고 권한·소유자 그대로 바꿉니다. Enter·<code>-y</code>·권한 없음은 바꾸지 않고 root 로 칠 명령만 보여 줍니다.</li><li>점검: <code>&lt;설치경로&gt;/bin/gosh -doctor</code></li></ul>
 <p><ac:image ac:width="760" ac:alt="설치 끝에 경유 서버 이름을 한 번 묻습니다. 쓰지 않거나 공용 계정이면 그냥 Enter."><ri:attachment ri:filename="gosh-01-install-jump-question.png" /></ac:image></p>
 <p><em>그림 1-1. 설치 끝에 경유 서버 이름을 한 번 묻습니다. 쓰지 않거나 공용 계정이면 그냥 Enter.</em></p>
 <p><ac:image ac:width="760" ac:alt="jumphost 를 적자 ~/.cshrc 에 setenv GOSH_SSH_JUMP jumphost 한 줄이 들어갔습니다 (이 예에서는 파일이 없어 새로 만듦)."><ri:attachment ri:filename="gosh-02-install-jump-added.png" /></ac:image></p>
@@ -52,8 +52,8 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <p><em>그림 6-1. yes 만 치거나 장치 이름이 다르면 이유를 보여 주고 다시 묻습니다 (시험용 가짜 명령).</em></p>
 <h2>7. F2 경로 및 도움말</h2>
 <p>프롬프트에서 <code>F2</code> 를 누르면 gosh 사용법과 toolhub 경로 목록이 나옵니다. 사용법은 <code>&lt;설치경로&gt;/etc/help.txt</code>, 경로 목록은 <code>dir.conf</code> 에서 읽으며 두 파일 위치도 화면에 적혀 있습니다. <code>help</code> 명령도 같습니다.</p>
-<p><ac:image ac:width="760" ac:alt="F2 화면 (v1.14.1): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다."><ri:attachment ri:filename="gosh-16-f2-help.png" /></ac:image></p>
-<p><em>그림 7-1. F2 화면 (v1.14.1): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다.</em></p>
+<p><ac:image ac:width="760" ac:alt="F2 화면 (v1.14.2): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다."><ri:attachment ri:filename="gosh-16-f2-help.png" /></ac:image></p>
+<p><em>그림 7-1. F2 화면 (v1.14.2): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다.</em></p>
 <h2>8. 바로가기 lk (Esc+번호)</h2>
 <p>자주 가는 폴더에서 <code>lk -s 이름</code> 으로 등록하면 상태줄 바로 아래 줄에 번호와 함께 나옵니다. <code>lk 이름</code>, 또는 빈 줄에서 <code>Esc</code> 를 누른 뒤 3초 안에 번호를 누르면 이동합니다. 10번째부터는 대문자 A~Z 입니다.</p>
 <ul><li><code>lk -n 이름 칸</code> 으로 칸을 바꾸고, <code>lk -d 이름</code> 으로 지웁니다. 이름은 2~6글자를 권장합니다.</li><li>목록은 NFS 설치 폴더에 있어 다른 서버의 gosh 에도 다음 명령부터 반영됩니다.</li><li>Alt+번호는 GNOME Terminal·ETX 가 먼저 가져가는 경우가 많아 Esc+번호를 씁니다.</li></ul>
@@ -115,4 +115,4 @@ gosh]]></ac:plain-text-body></ac:structured-macro>
 <p><em>그림 14-9. vim 안 F2: 경로 목록 창.</em></p>
 <p><ac:image ac:width="760" ac:alt="F2 창을 연 채로 :q! 한 번에 셸로 돌아옵니다."><ri:attachment ri:filename="gosh-36-vim-quit-once.png" /></ac:image></p>
 <p><em>그림 14-10. F2 창을 연 채로 :q! 한 번에 셸로 돌아옵니다.</em></p>
-<p><em>gosh v1.14.1 · 이 본문은 docs/confluence/build.py 로 만들었습니다.</em></p>
+<p><em>gosh v1.14.2 · 이 본문은 docs/confluence/build.py 로 만들었습니다.</em></p>
