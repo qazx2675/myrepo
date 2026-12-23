@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
@@ -219,20 +220,20 @@ func setJump(t *testing.T, addr string, limit int, timeout time.Duration) (*jump
 }
 
 // runHost는 본 명령처럼 공용 접속 함수로 접속해 명령 하나를 실행한다.
-func runHost(host, pw string, timeout time.Duration, o dialOpts) (string, bool, error) {
+func runHost(host, pw string, timeout time.Duration, o dialOpts) (string, error) {
 	cfg := newSSHClientConfig("u", []ssh.AuthMethod{ssh.Password(pw)}, timeout)
-	client, via, err := connectTarget(host, "22", cfg, timeout, o)
+	client, err := connectTarget(host, "22", cfg, timeout, o)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer client.Close()
 	sess, err := client.NewSession()
 	if err != nil {
-		return "", via, err
+		return "", err
 	}
 	defer sess.Close()
 	out, err := sess.Output("echo")
-	return string(out), via, err
+	return string(out), err
 }
 
 func echoOK(string) string { return "ok\n" }
@@ -292,79 +293,165 @@ func TestIsConnLevelErr(t *testing.T) {
 	}
 }
 
-// 직접 접속이 되는 호스트는 점프 서버를 건드리지 않는다(점프 접속 0회, 직접 슬롯 반납 호출 없음).
-func TestJumpDirectSuccessNoJump(t *testing.T) {
+// -J 값: 호스트만 적는다. root·22 는 적어도 되고, 다른 계정·포트는 오류.
+func TestParseJumpHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"jumphost": "jumphost", "root@jumphost": "jumphost", "jumphost:22": "jumphost", " jumphost ": "jumphost",
+		"10.0.0.1": "10.0.0.1", "[fe80::1]": "fe80::1", "fe80::1": "fe80::1",
+	} {
+		if got, err := parseJumpHost(in); err != nil || got != want {
+			t.Errorf("parseJumpHost(%q) = %q %v, want %q", in, got, err, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"admin@jumphost": "계정은 root 만", "jumphost:2222": "포트는 22 만", "": "비어 있습니다", "jump host": "쓸 수 없는 글자",
+	} {
+		if _, err := parseJumpHost(in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("parseJumpHost(%q) 오류 = %v, %q 가 들어 있어야 함", in, err, want)
+		}
+	}
+}
+
+// -J 를 주면 직접 닿는 호스트도 직접 접속하지 않고 점프 서버를 거친다. 점프 접속은 여러 호스트가 한 번만 같이 쓴다.
+func TestJumpAlwaysViaJump(t *testing.T) {
 	target := startTarget(t, echoOK)
 	fj := startJump(t, false, nil)
 	j, msgs := setJump(t, fj.addr, 50, 3*time.Second)
-	called := false
-	out, via, err := runHost(target, testPW, 3*time.Second, dialOpts{beforeJump: func() { called = true }})
-	if err != nil || out != "ok\n" || via {
-		t.Fatalf("직접 접속 결과 out=%q via=%v err=%v", out, via, err)
-	}
-	if atomic.LoadInt32(&fj.accepts) != 0 || atomic.LoadInt32(&j.dials) != 0 || called || len(msgs()) != 0 {
-		t.Errorf("직접 성공인데 점프를 건드림: accepts=%d dials=%d beforeJump=%v msgs=%v", fj.accepts, j.dials, called, msgs())
-	}
-}
-
-// 직접 접속이 안 되는(Refused) 호스트는 점프 경유로 성공하고, 점프 접속은 여러 호스트가 한 번만 같이 쓴다.
-func TestJumpDirectFailJumpSuccess(t *testing.T) {
-	target := startTarget(t, echoOK)
-	remap := map[string]string{}
-	var hosts []string
-	for i := 0; i < 3; i++ {
-		c := closedAddr(t)
-		remap[c] = target
-		hosts = append(hosts, c)
-	}
-	fj := startJump(t, false, remap)
-	j, msgs := setJump(t, fj.addr, 50, 3*time.Second)
-	for _, h := range hosts {
-		called := false
-		out, via, err := runHost(h, testPW, 3*time.Second, dialOpts{beforeJump: func() { called = true }})
-		if err != nil || out != "ok\n" || !via || !called {
-			t.Fatalf("%s: 점프 경유 결과 out=%q via=%v beforeJump=%v err=%v", h, out, via, called, err)
+	for i := 1; i <= 3; i++ {
+		if out, err := runHost(target, testPW, 3*time.Second, dialOpts{}); err != nil || out != "ok\n" {
+			t.Fatalf("out=%q err=%v", out, err)
+		}
+		if n := atomic.LoadInt32(&fj.opens); n != int32(i) {
+			t.Errorf("경유 채널 %d개, %d개여야 함", n, i)
 		}
 	}
-	if atomic.LoadInt32(&fj.accepts) != 1 || atomic.LoadInt32(&j.dials) != 1 {
-		t.Errorf("점프 접속은 한 번이어야 함: accepts=%d dials=%d", fj.accepts, j.dials)
-	}
-	if len(msgs()) != 0 {
-		t.Errorf("성공인데 [점프] 안내가 나옴: %v", msgs())
+	if atomic.LoadInt32(&fj.accepts) != 1 || atomic.LoadInt32(&j.dials) != 1 || len(msgs()) != 0 {
+		t.Errorf("점프 접속은 한 번, 안내 없음이어야 함: accepts=%d dials=%d msgs=%v", fj.accepts, j.dials, msgs())
 	}
 }
 
-// DNS 조회가 안 되는 이름은 점프 서버에 이름 그대로 넘겨서(점프 서버가 해석) 접속한다.
-func TestJumpDNSFailViaJump(t *testing.T) {
+// 직접 접속이 응답 없는(직접은 -t 까지 기다려야 하는) 대상도 기다리지 않고 바로 경유한다.
+// 이름은 여기서 조회하지 않고 그대로 넘겨 점프 서버가 해석한다.
+func TestJumpNoWaitForDirect(t *testing.T) {
 	const name = "gossh-jump-test.invalid"
-	if _, err := net.LookupHost(name); err == nil {
-		t.Skip("테스트 이름이 이 환경에서 해석됨")
-	}
 	target := startTarget(t, echoOK)
-	fj := startJump(t, false, map[string]string{name + ":2200": target})
+	fj := startJump(t, false, map[string]string{name + ":22": target})
 	setJump(t, fj.addr, 50, 3*time.Second)
-	out, via, err := runHost(name+":2200", testPW, 3*time.Second, dialOpts{dnsSem: make(chan struct{}, 1)})
-	if err != nil || out != "ok\n" || !via {
-		t.Fatalf("DNS 실패 → 점프 경유 결과 out=%q via=%v err=%v", out, via, err)
+	start := time.Now()
+	out, err := runHost(name, testPW, 3*time.Second, dialOpts{dnsSem: make(chan struct{}, 1)})
+	if err != nil || out != "ok\n" {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	if el := time.Since(start); el > 400*time.Millisecond { // DNS 재시도(250ms x 2)를 했다면 0.5초 이상
+		t.Errorf("바로 경유해야 하는데 %v 걸림", el)
 	}
 }
 
-// 점프 서버가 포워딩을 거부하면 안내는 한 번만, 호스트들은 접속불가(직접 오류는 Refused 그대로).
+// 점프 서버가 포워딩을 거부하면 안내는 한 번만, 호스트들은 접속불가.
 func TestJumpForwardDenied(t *testing.T) {
 	fj := startJump(t, true, nil)
 	_, msgs := setJump(t, fj.addr, 50, 3*time.Second)
 	for i := 0; i < 3; i++ {
-		_, via, err := runHost(closedAddr(t), testPW, 3*time.Second, dialOpts{})
-		var jf *jumpFailErr
-		if err == nil || via || !errors.As(err, &jf) {
-			t.Fatalf("포워딩 거부인데 결과 via=%v err=%v", via, err)
-		}
-		if !strings.Contains(directErr(err).Error(), "connection refused") {
-			t.Errorf("직접 오류가 Refused 여야 함: %v", directErr(err))
+		_, err := runHost(closedAddr(t), testPW, 3*time.Second, dialOpts{})
+		var jv *jumpViaErr
+		if !errors.As(err, &jv) || isRefusedErr(err) {
+			t.Fatalf("포워딩 거부 오류 = %v", err)
 		}
 	}
 	if m := msgs(); len(m) != 1 || m[0] != jumpNoForwardMsg {
 		t.Errorf("포워딩 거부 안내는 한 번: %q", m)
+	}
+}
+
+// Refused 분류: 대상의 포트가 닫힌 것만. 점프 서버 자체가 Refused 면 대상 탓이 아니라 접속불가다.
+func TestJumpRefusedClass(t *testing.T) {
+	fj := startJump(t, false, nil)
+	setJump(t, fj.addr, 50, 2*time.Second)
+	if _, err := runHost(closedAddr(t), testPW, 2*time.Second, dialOpts{}); !isRefusedErr(err) ||
+		!strings.HasPrefix(hostConnectErr(err).Error(), "SSH 접속 실패: 점프 서버 127.0.0.1 경유 실패: ") {
+		t.Errorf("대상 포트 닫힘 오류 = %v", err)
+	}
+	setJump(t, closedAddr(t), 50, 2*time.Second)
+	if _, err := runHost(closedAddr(t), testPW, 2*time.Second, dialOpts{}); err == nil || isRefusedErr(err) {
+		t.Errorf("점프 서버 Refused 오류 = %v", err)
+	}
+}
+
+// 쓰던 점프 연결이 도중에 끊기면 다음 호스트가 다시 접속한다.
+func TestJumpReconnectAfterDrop(t *testing.T) {
+	target := startTarget(t, echoOK)
+	fj := startJump(t, false, nil)
+	j, _ := setJump(t, fj.addr, 50, 2*time.Second)
+	c, err := j.connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if out, err := runHost(target, testPW, 2*time.Second, dialOpts{}); err == nil && out == "ok\n" {
+			if n := atomic.LoadInt32(&j.dials); n != 2 {
+				t.Errorf("점프 접속 시도 = %d, 2 여야 함", n)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("끊긴 뒤 다시 접속하지 못함")
+}
+
+// 점프 서버가 응답하지 않아도 Ctrl+C 취소는 바로 된다.
+func TestJumpCancelWhileConnecting(t *testing.T) {
+	silent := listenLocal(t) // 받기만 하고 SSH 인사를 하지 않음
+	setJump(t, silent.Addr().String(), 50, 5*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	ctl := &hostCtl{ctx: ctx, cancelFn: cancel}
+	time.AfterFunc(200*time.Millisecond, ctl.cancel)
+	start := time.Now()
+	if _, err := runHost("x", testPW, 5*time.Second, dialOpts{ctl: ctl}); err == nil {
+		t.Fatal("성공하면 안 됨")
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Errorf("취소까지 %v", el)
+	}
+}
+
+// 실제 동시 수 = min(-Jc, -c). -J 가 없으면 -c 그대로.
+func TestCapConc(t *testing.T) {
+	j := &jumpConfig{jc: 50}
+	for in, want := range map[int]int{1000: 50, 50: 50, 1: 1} {
+		if got := j.capConc(in); got != want {
+			t.Errorf("-Jc 50, -c %d → %d, %d 여야 함", in, got, want)
+		}
+	}
+	if got := (*jumpConfig)(nil).capConc(1000); got != 1000 {
+		t.Errorf("-J 없음: %d", got)
+	}
+}
+
+// 본 명령과 -sv: 1차와 재검증 모두 점프 서버를 거치고, 대상 포트가 닫혔으면 Refused 로 분류한다.
+func TestRunViaJumpAndRecheck(t *testing.T) {
+	fj := startJump(t, false, nil)
+	setJump(t, fj.addr, 50, 2*time.Second)
+	host := closedAddr(t)
+	auth := []ssh.AuthMethod{ssh.Password(testPW)}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var okN int
+	var failed, refused, osInst, noSvr []string
+	var completed int64
+	wg.Add(1)
+	runSSHCommand(host, "echo", "u", auth, "22", 2*time.Second, false, false, map[string]string{}, &wg,
+		make(chan struct{}, 1), make(chan struct{}, 1), &okN, &failed, &refused, &osInst, &noSvr, &mu, &completed)
+	if len(refused) != 1 || len(failed) != 0 || atomic.LoadInt32(&fj.opens) != 1 {
+		t.Errorf("본 명령: refused=%v failed=%v opens=%d", refused, failed, fj.opens)
+	}
+	o := surveyOpts{user: "u", auth: auth, port: "22", timeout: 2 * time.Second, concurrency: 4}
+	if res := o.run([]string{host}, []string{"echo"}, true); res[host].reachable {
+		t.Errorf("닫힌 포트인데 접속됨: %+v", res[host])
+	}
+	if n := atomic.LoadInt32(&fj.opens); n != 3 {
+		t.Errorf("-sv 1차 + 재검증 뒤 경유 채널 열기 %d회, 3회여야 함", n)
 	}
 }
 
@@ -388,8 +475,8 @@ func TestJumpConnectFailRemembered(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, via, err := runHost(closedAddr(t), testPW, 2*time.Second, dialOpts{}); err == nil || via {
-				t.Errorf("점프 접속 실패인데 성공: via=%v", via)
+			if _, err := runHost(closedAddr(t), testPW, 2*time.Second, dialOpts{}); err == nil {
+				t.Error("점프 접속 실패인데 성공")
 			}
 		}()
 	}
@@ -399,64 +486,6 @@ func TestJumpConnectFailRemembered(t *testing.T) {
 	}
 	if m := msgs(); len(m) != 1 || !strings.HasPrefix(m[0], "[점프] 점프 서버 접속 실패: ") {
 		t.Errorf("점프 접속 실패 안내는 한 번: %q", m)
-	}
-}
-
-// -Jc 2: 점프 경유 세션은 동시에 2개를 넘지 않는다(세션이 끝날 때까지 슬롯을 잡음).
-func TestJumpConcurrencyLimit(t *testing.T) {
-	var cur, max int32
-	target := startTarget(t, func(string) string {
-		n := atomic.AddInt32(&cur, 1)
-		for {
-			m := atomic.LoadInt32(&max)
-			if n <= m || atomic.CompareAndSwapInt32(&max, m, n) {
-				break
-			}
-		}
-		time.Sleep(300 * time.Millisecond)
-		atomic.AddInt32(&cur, -1)
-		return "ok\n"
-	})
-	remap := map[string]string{}
-	var hosts []string
-	for i := 0; i < 6; i++ {
-		c := closedAddr(t)
-		remap[c] = target
-		hosts = append(hosts, c)
-	}
-	fj := startJump(t, false, remap)
-	j, _ := setJump(t, fj.addr, 2, 5*time.Second)
-	var wg sync.WaitGroup
-	var okN int32
-	start := time.Now()
-	for _, h := range hosts {
-		wg.Add(1)
-		go func(h string) {
-			defer wg.Done()
-			if out, via, err := runHost(h, testPW, 5*time.Second, dialOpts{}); err == nil && via && out == "ok\n" {
-				atomic.AddInt32(&okN, 1)
-			} else {
-				t.Errorf("%s: out=%q via=%v err=%v", h, out, via, err)
-			}
-		}(h)
-	}
-	wg.Wait()
-	if okN != 6 {
-		t.Fatalf("성공 %d/6", okN)
-	}
-	if m := atomic.LoadInt32(&max); m > 2 || m < 1 {
-		t.Errorf("동시 점프 경유 세션 최대 = %d, 2 이하여야 함", m)
-	}
-	if el := time.Since(start); el < 850*time.Millisecond {
-		t.Errorf("6개를 2개씩(300ms) 하면 0.9초 이상 걸려야 함: %v", el)
-	}
-	// 세션이 모두 끝나면 슬롯이 모두 반납된다(client.Wait 고루틴은 비동기라 잠깐 기다림)
-	deadline := time.Now().Add(2 * time.Second)
-	for len(j.sem) != 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := len(j.sem); n != 0 {
-		t.Errorf("끝난 뒤 -Jc 슬롯 %d개가 남음", n)
 	}
 }
 
@@ -491,9 +520,9 @@ func TestJumpBlackholeTimeout(t *testing.T) {
 	}
 	for _, h := range []string{openHang, sshHang} {
 		start := time.Now()
-		_, via, err := runHost(h, testPW, time.Second, dialOpts{})
+		_, err := runHost(h, testPW, time.Second, dialOpts{})
 		el := time.Since(start)
-		if err == nil || via {
+		if err == nil {
 			t.Errorf("%s: 무응답 대상인데 성공", h)
 		}
 		if el > 3*time.Second {
@@ -501,30 +530,13 @@ func TestJumpBlackholeTimeout(t *testing.T) {
 		}
 		t.Logf("%s: %v 후 실패: %v", h, el.Round(time.Millisecond), err)
 	}
-	if n := len(j.sem); n != 0 {
-		t.Errorf("실패 뒤 -Jc 슬롯 %d개가 남음", n)
-	}
-}
-
-// 인증 실패는 접속 단계 실패가 아니므로 점프로 다시 시도하지 않는다.
-func TestJumpAuthFailNotRetried(t *testing.T) {
-	target := startTarget(t, echoOK)
-	fj := startJump(t, false, nil)
-	j, _ := setJump(t, fj.addr, 50, 3*time.Second)
-	_, via, err := runHost(target, "wrong", 3*time.Second, dialOpts{})
-	if err == nil || via || !strings.Contains(err.Error(), "unable to authenticate") {
-		t.Fatalf("인증 실패 결과 via=%v err=%v", via, err)
-	}
-	if atomic.LoadInt32(&fj.accepts) != 0 || atomic.LoadInt32(&j.dials) != 0 {
-		t.Errorf("인증 실패인데 점프를 시도함: accepts=%d dials=%d", fj.accepts, j.dials)
-	}
 }
 
 // -J 가 없으면 접속 실패 오류는 예전과 같다(DNS 문구, Refused 원문, 점프 문구 없음).
 func TestNoJumpErrorsUnchanged(t *testing.T) {
 	activeJump = nil
 	c := closedAddr(t)
-	_, _, err := runHost(c, testPW, time.Second, dialOpts{})
+	_, err := runHost(c, testPW, time.Second, dialOpts{})
 	if err == nil || strings.Contains(err.Error(), "점프") || !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("Refused 오류 = %v", err)
 	}
@@ -537,7 +549,7 @@ func TestNoJumpErrorsUnchanged(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- 재검증(2차)은 직접만 / 옵션 값 검사 / 대화형 점프 로그인
+// ---------------------------------------------------------------- 옵션 값 검사 / 대화형 점프 로그인
 
 // -c/-t/-P 값 검사: 1 미만과 범위 밖·숫자가 아닌 포트는 한글 오류, 정상 값은 통과.
 func TestCheckOptionValues(t *testing.T) {
@@ -575,158 +587,6 @@ func TestCheckOptionValues(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 			t.Errorf("%s: 오류 = %v, %q 가 들어 있어야 함", c.name, err, c.wantErr)
 		}
-	}
-}
-
-// 재검증에서 점프를 다시 쓰는 경우는 1차 직접 실패가 DNS 조회 실패일 때뿐이다.
-func TestJumpRetryAllowed(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"DNS 조회 실패", &dnsLookupErr{errors.New("lookup x: no such host")}, true},
-		{"DNS 조회 실패를 감싼 오류", &jumpFailErr{&dnsLookupErr{errors.New("no such host")}, errors.New("x"), "j"}, true},
-		{"TCP 시간초과", &tcpDialErr{errors.New("dial tcp 1.2.3.4:22: i/o timeout")}, false},
-		{"Refused", &tcpDialErr{errors.New("connect: connection refused")}, false},
-		{"핸드셰이크 EOF", errors.New("ssh: handshake failed: EOF"), false},
-		{"없음", nil, false},
-	}
-	for _, c := range cases {
-		if got := jumpRetryAllowed(c.err); got != c.want {
-			t.Errorf("%s: jumpRetryAllowed = %v, %v 여야 함", c.name, got, c.want)
-		}
-	}
-}
-
-// 1차에서 직접·점프가 모두 실패한 호스트는 재검증에서 점프 서버를 건드리지 않고 직접만 시도한다.
-// 1차를 거치지 않은 호스트나 재검증이 아닌 접속은 그대로 점프를 쓴다.
-func TestJumpRetryDirectOnly(t *testing.T) {
-	fj := startJump(t, false, nil) // 점프 서버는 있지만 대상(닫힌 포트)에 못 닿음 → 점프도 실패
-	setJump(t, fj.addr, 50, 2*time.Second)
-	host := closedAddr(t)
-
-	_, via, err := runHost(host, testPW, 2*time.Second, dialOpts{})
-	var jf *jumpFailErr
-	if err == nil || via || !errors.As(err, &jf) || atomic.LoadInt32(&fj.opens) != 1 {
-		t.Fatalf("1차: via=%v opens=%d err=%v (점프까지 한 번 시도하고 실패해야 함)", via, fj.opens, err)
-	}
-	firstMsg := err.Error()
-
-	// 재검증: 직접만. 점프 채널을 더 열지 않고, 오류는 1차와 같은 형식(직접 사유 + 1차 점프 사유).
-	_, via, err = runHost(host, testPW, 2*time.Second, dialOpts{retry: true})
-	if err == nil || via || !errors.As(err, &jf) {
-		t.Fatalf("재검증: via=%v err=%v", via, err)
-	}
-	if n := atomic.LoadInt32(&fj.opens); n != 1 {
-		t.Errorf("재검증이 점프를 다시 시도함: 채널 열기 %d회, 1회여야 함", n)
-	}
-	if !strings.Contains(directErr(err).Error(), "connection refused") || !strings.Contains(err.Error(), "경유도 실패") {
-		t.Errorf("재검증 오류 형식이 1차와 달라짐: %v (1차: %s)", err, firstMsg)
-	}
-
-	// 재검증이 아닌 접속은 기록과 상관없이 점프를 쓴다(예: -sv 를 같은 호스트 목록으로 다시 실행).
-	if _, _, err = runHost(host, testPW, 2*time.Second, dialOpts{}); err == nil || atomic.LoadInt32(&fj.opens) != 2 {
-		t.Errorf("재검증이 아닌 접속은 점프를 써야 함: opens=%d err=%v", fj.opens, err)
-	}
-
-	// 1차 기록이 없는 호스트는 재검증이어도 점프를 쓴다(1차에서 인증 실패 등 점프 전에 끝난 호스트).
-	if _, _, err = runHost(closedAddr(t), testPW, 2*time.Second, dialOpts{retry: true}); err == nil || atomic.LoadInt32(&fj.opens) != 3 {
-		t.Errorf("1차 기록이 없는 호스트는 점프를 써야 함: opens=%d err=%v", fj.opens, err)
-	}
-}
-
-// 1차 직접 실패가 DNS 조회 실패였으면 재검증은 직접을 다시 보고, 접속 단계에서 또 실패하면 점프도 다시 쓴다(직접→점프→직접→점프).
-func TestJumpRetryAfterDNSFailUsesJumpAgain(t *testing.T) {
-	const name = "gossh-jump-retry.invalid"
-	if _, err := net.LookupHost(name); err == nil {
-		t.Skip("테스트 이름이 이 환경에서 해석됨")
-	}
-	fj := startJump(t, false, nil) // 이름을 점프 서버도 못 풀어서 점프 실패
-	setJump(t, fj.addr, 50, 2*time.Second)
-	host := name + ":2200"
-	o := dialOpts{dnsSem: make(chan struct{}, 1)}
-
-	if _, _, err := runHost(host, testPW, 2*time.Second, o); err == nil || atomic.LoadInt32(&fj.opens) != 1 {
-		t.Fatalf("1차: opens=%d err=%v", fj.opens, err)
-	}
-	o.retry = true
-	_, _, err := runHost(host, testPW, 2*time.Second, o)
-	if err == nil || atomic.LoadInt32(&fj.opens) != 2 {
-		t.Fatalf("DNS 실패였으면 재검증도 점프를 써야 함: opens=%d err=%v", fj.opens, err)
-	}
-	var de *dnsLookupErr
-	if !errors.As(err, &de) {
-		t.Errorf("재검증 직접 오류도 DNS 조회 실패여야 함: %v", err)
-	}
-}
-
-// 1차 직접 실패가 DNS 였던 호스트가 재검증 때 DNS 가 풀려 직접 접속되면 그대로 성공한다(점프 미사용).
-func TestJumpRetryDirectRecovers(t *testing.T) {
-	target := startTarget(t, echoOK)
-	fj := startJump(t, false, nil)
-	j, _ := setJump(t, fj.addr, 50, 2*time.Second)
-	j.markFail(target, &dnsLookupErr{errors.New("no such host")}, errors.New("점프도 실패"))
-	out, via, err := runHost(target, testPW, 2*time.Second, dialOpts{retry: true})
-	if err != nil || via || out != "ok\n" || atomic.LoadInt32(&fj.opens) != 0 {
-		t.Fatalf("재검증 직접 성공: out=%q via=%v opens=%d err=%v", out, via, fj.opens, err)
-	}
-	if _, ok := j.takeFail(target); ok {
-		t.Errorf("접속이 끝난 뒤에는 지난 실패 기록이 남아 있으면 안 됨")
-	}
-}
-
-// -J 가 없으면 재검증 표시(retry)가 있어도 아무것도 달라지지 않는다.
-func TestJumpRetryNoJumpUnchanged(t *testing.T) {
-	activeJump = nil
-	c := closedAddr(t)
-	_, via, err := runHost(c, testPW, time.Second, dialOpts{retry: true})
-	var jf *jumpFailErr
-	if err == nil || via || errors.As(err, &jf) || !strings.Contains(err.Error(), "connection refused") {
-		t.Errorf("-J 없는 재검증 오류 = %v", err)
-	}
-}
-
-// 본 명령(runSSHCommand)의 재검증 호출: 1차는 점프까지, 재검증(retry)은 직접만. 접속불가 분류는 직접 접속 결과 기준.
-func TestRunSSHCommandRetryDirectOnly(t *testing.T) {
-	fj := startJump(t, false, nil)
-	setJump(t, fj.addr, 50, 2*time.Second)
-	host := closedAddr(t)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var okN int
-	var failed, refused, osInst, noSvr []string
-	var completed int64
-	auth := []ssh.AuthMethod{ssh.Password(testPW)}
-	run := func(retry bool) {
-		failed, refused = nil, nil
-		wg.Add(1)
-		runSSHCommand(host, "echo", "u", auth, "22", 2*time.Second, false, false, map[string]string{}, &wg,
-			make(chan struct{}, 1), make(chan struct{}, 1), &okN, &failed, &refused, &osInst, &noSvr, &mu, &completed, retry)
-		wg.Wait()
-	}
-	run(false)
-	if len(refused) != 1 || atomic.LoadInt32(&fj.opens) != 1 {
-		t.Fatalf("1차: refused=%v failed=%v opens=%d", refused, failed, fj.opens)
-	}
-	run(true)
-	if len(refused) != 1 || atomic.LoadInt32(&fj.opens) != 1 {
-		t.Errorf("재검증: refused=%v failed=%v opens=%d (점프 채널 열기는 1회 그대로여야 함)", refused, failed, fj.opens)
-	}
-}
-
-// -sv·-lu 의 재검증도 같다: 1차에서 직접·점프가 모두 실패한 호스트는 재검증에서 점프를 다시 시도하지 않는다.
-func TestSurveyRetryDirectOnly(t *testing.T) {
-	fj := startJump(t, false, nil)
-	setJump(t, fj.addr, 50, 2*time.Second)
-	host := closedAddr(t)
-	o := surveyOpts{user: "u", auth: []ssh.AuthMethod{ssh.Password(testPW)}, port: "22", timeout: 2 * time.Second, concurrency: 4}
-	res := o.run([]string{host}, []string{"echo"}, true)
-	if res[host].reachable {
-		t.Fatalf("닫힌 포트인데 접속됨: %+v", res[host])
-	}
-	if n := atomic.LoadInt32(&fj.opens); n != 1 {
-		t.Errorf("1차 + 재검증에서 점프 채널 열기 %d회, 1회(1차만)여야 함", n)
 	}
 }
 

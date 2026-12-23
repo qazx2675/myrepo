@@ -925,7 +925,7 @@ func runPmCheck(ctx context.Context, client *ssh.Client) (osInstall, svrautoOK b
 	}
 }
 
-func runSSHCommand(host string, command string, user string, authMethods []ssh.AuthMethod, port string, timeout time.Duration, pmMode bool, bunchMode bool, bunchOutputs map[string]string, wg *sync.WaitGroup, sem chan struct{}, dnsSem chan struct{}, successCount *int, failedHosts *[]string, refusedHosts *[]string, osInstallHosts *[]string, noSvrAutoHosts *[]string, mu *sync.Mutex, completed *int64, retry bool) {
+func runSSHCommand(host string, command string, user string, authMethods []ssh.AuthMethod, port string, timeout time.Duration, pmMode bool, bunchMode bool, bunchOutputs map[string]string, wg *sync.WaitGroup, sem chan struct{}, dnsSem chan struct{}, successCount *int, failedHosts *[]string, refusedHosts *[]string, osInstallHosts *[]string, noSvrAutoHosts *[]string, mu *sync.Mutex, completed *int64) {
 	defer wg.Done()
 	defer atomic.AddInt64(completed, 1) // ★ 진행률 카운트 — 성공/실패 어떤 경로로 끝나든 항상 1 증가
 	select {
@@ -934,10 +934,7 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 		atomic.AddInt64(&notRunCount, 1)
 		return
 	}
-	// ★ -J 점프 경유로 넘어가면 이 슬롯(-c)을 먼저 반납하고 -Jc 슬롯을 잡는다(한 번만 반납).
-	var semOnce sync.Once
-	releaseSem := func() { semOnce.Do(func() { <-sem }) }
-	defer releaseSem()
+	defer func() { <-sem }()
 	if atomic.LoadInt32(&aborted) == 1 {
 		atomic.AddInt64(&notRunCount, 1)
 		return
@@ -954,8 +951,8 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 	//   - TCP 접속 후 SSH 핸드셰이크(Ctrl+C 로 걸린 접속을 끊을 수 있게 컨텍스트/연결을 직접 다룸).
 	//   - -t는 로그인(핸드셰이크+인증) 완료까지만 적용한다. 로그인에 성공하면 제한을 바로 해제하므로
 	//     그 뒤 실행하는 명령(드라이버 설치처럼 10분 이상 걸리는 작업 포함)에는 영향이 없다.
-	//   - -J 를 줬으면 접속 단계에서 실패한 호스트만 점프 서버 경유로 한 번 더 접속한다.
-	client, viaJump, err := connectTarget(host, port, config, timeout, dialOpts{ctl: ctl, dnsSem: dnsSem, beforeJump: releaseSem, retry: retry})
+	//   - -J 를 줬으면 직접 접속하지 않고 바로 점프 서버를 거쳐 접속한다.
+	client, err := connectTarget(host, port, config, timeout, dialOpts{ctl: ctl, dnsSem: dnsSem})
 	if err != nil {
 		if ctl.wasCanceled() {
 			handleCanceled(host)
@@ -966,7 +963,7 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 		var de *dnsLookupErr
 		if errors.As(err, &de) {
 			*failedHosts = append(*failedHosts, host)
-		} else if strings.Contains(strings.ToLower(directErr(err).Error()), "connection refused") {
+		} else if isRefusedErr(err) {
 			*refusedHosts = append(*refusedHosts, host)
 		} else {
 			*failedHosts = append(*failedHosts, host)
@@ -1021,9 +1018,6 @@ func runSSHCommand(host string, command string, user string, authMethods []ssh.A
 	}
 	printCommandResult(host, stdoutBuf.String(), stderrBuf.String(), err, bunchMode, bunchOutputs, mu)
 
-	if viaJump {
-		activeJump.recordOK(host)
-	}
 	mu.Lock()
 	*successCount++
 	if pmNoSvrAuto {
@@ -1074,47 +1068,6 @@ func newSSHClientConfig(user string, auth []ssh.AuthMethod, timeout time.Duratio
 	cfg.Ciphers = sshCiphers
 	cfg.KeyExchanges = sshKeyExchanges
 	return cfg
-}
-
-// lookupHostWithRetry는 SSH 접속(ssh.Dial) 전에 이름 해석만 먼저 수행한다. 대량 동시 실행 시
-// 간헐적으로 DNS 조회가 실패/타임아웃되는 경우가 있어(리졸버 혼잡), 실제 접속 타임아웃(-t, 기본
-// 15초)만큼 기다리는 대신 250ms 간격으로 최대 2회만 짧게 재시도한다 — 진짜 접속불가 호스트에는
-// 영향이 없고(어차피 이후 ssh.Dial에서 -t 타임아웃으로 판정), DNS 혼잡으로 인한 오분류만 줄인다.
-func lookupHostWithRetry(ctx context.Context, dnsSem chan struct{}, host string) error {
-	if net.ParseIP(host) != nil {
-		return nil // IPv4/IPv6 주소는 이름 해석이 필요 없음
-	}
-	hostOnly := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		hostOnly = h
-	}
-	if net.ParseIP(hostOnly) != nil {
-		return nil // IP는 이름 해석이 필요 없음
-	}
-
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		select {
-		case dnsSem <- struct{}{}:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_, lastErr = net.DefaultResolver.LookupHost(lctx, hostOnly)
-		cancel()
-		<-dnsSem
-		if lastErr == nil {
-			return nil
-		}
-		if attempt < 2 {
-			select {
-			case <-time.After(250 * time.Millisecond):
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-	}
-	return lastErr
 }
 
 // ★ Ctrl+C 처리(pdsh 방식): 1회=진행 중 호스트 목록 표시, 1초 내 2회=현재 걸린 호스트 취소 후
@@ -1297,7 +1250,7 @@ var optionDocs = []optionDoc{
 	{"c", "<N>", "동시 접속 수 (기본 1000)", []string{
 		fmt.Sprintf("명령어에 /user/ 경로가 들어 있으면 autofs 보호를 위해 자동으로 %d으로 제한됩니다.", autofsSafeConcurrency),
 		"1 이상이어야 합니다. 0 이하면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
-		"-J 점프 경유 세션도 이 수(자동 제한·-cf 반영)를 넘지 않습니다(점프 동시 수 = -Jc 와 이 수 중 작은 값).",
+		"-J 를 쓰면 실제 동시 접속 수는 -Jc 와 이 수(자동 제한·-cf 반영) 중 작은 값입니다.",
 	}},
 	{"cf", "<N>", "동시 접속 수 강제 지정 (/user/ 자동 제한 무시)", []string{
 		"/user/ 경로 감지로 인한 자동 제한을 무시하고 이 값으로 병렬 실행합니다.",
@@ -1308,7 +1261,6 @@ var optionDocs = []optionDoc{
 		"10분 이상 걸리는 드라이버 설치 같은 작업도 끊기지 않습니다.",
 		"1차 실행 후 접속불가로 분류된 호스트는 낮은 동시성과 최대 8초 제한으로 한 번 더 재검증합니다.",
 		"1 이상(초)이어야 합니다. 0 이하면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
-		"-J 를 쓰면 1차에서 직접·점프가 모두 실패한 호스트의 재검증은 직접 접속만 합니다(1차 직접 실패가 DNS 조회 실패였으면 점프도).",
 	}},
 	{"b", "", "결과가 같은 호스트끼리 묶어서 출력 (clush -b 방식)", []string{
 		"결과 본문이 같은 호스트를 esxi[0001-0010] 같은 요약 표기로 묶어 한 번만 출력합니다.",
@@ -1369,22 +1321,20 @@ var optionDocs = []optionDoc{
 		"범위 안에 로그인이 없으면 호스트|| , 접속불가는 호스트|-|- , 접속은 되지만 /var/log/secure* 를 읽을 수 없으면 호스트|!|! (경고에 목록). 진행·경고는 표준에러라 표준출력은 표만 나옵니다.",
 		"<호스트파일>_loginuser.txt 에도 같은 표를 저장합니다.",
 	}},
-	{"J", "<점프서버>", "점프 서버([계정@]호스트[:포트]): 직접 접속이 안 되는 호스트만 점프 서버 경유로 재시도", []string{
-		"호스트마다 지금처럼 직접 접속을 먼저 시도하고, 접속 단계(DNS 조회 실패·TCP 시간초과·Refused·경로 없음·로그인 전 끊김)에서",
-		"실패한 호스트만 점프 서버를 거쳐 한 번 더 접속합니다(ssh -J 와 같은 TCP 포워딩, 점프 서버에 설치하는 것 없음).",
-		"인증 실패(unable to authenticate)나 로그인 뒤 실패는 점프로 다시 시도하지 않습니다. 대상 이름 해석은 점프 서버가 합니다.",
-		"계정을 빼면 -u 값(기본 root), 포트를 빼면 22 입니다. IPv6 는 [주소]:포트 로 씁니다. 점프 서버 인증은 -p / -i / 기본 키를 똑같이 씁니다.",
-		"점프 서버 접속은 처음 필요할 때 한 번만 하고 모든 호스트가 같이 씁니다(실패하면 [점프] 안내 한 줄, 그 호스트들은 접속불가).",
-		"점프 서버 접속이 시간초과·끊김 같은 일시적 이유로 실패했으면 재검증 때 한 번 더 접속해 봅니다(점프 서버 인증 실패는 다시 하지 않음).",
-		"직접 접속이 키 교환까지 된 호스트(직접 닿는 서버)는 그 뒤 인증 실패·시간초과가 나도 점프로 다시 시도하지 않습니다.",
-		"-i <호스트> 대화형에서는 점프 서버 비밀번호를 사람이 치므로 점프 서버 로그인에도 제한시간을 두지 않습니다.",
-		"점프 서버가 포워딩을 막았으면(AllowTcpForwarding no) 그 안내를 한 줄 찍고 그 호스트들은 접속불가입니다. 직접 되는 호스트는 그대로 실행됩니다.",
-		"-sv, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다. 점프 경유를 한 호스트라도 시도했으면 작업 요약에 점프 동시 접속 수·점프 경유 성공 호스트가 나옵니다.",
+	{"J", "<점프서버>", "점프 서버 호스트명: 모든 대상 서버에 이 서버를 거쳐 접속 (계정 root, 포트 22)", []string{
+		"gossh -w <호스트파일> -J <점프서버> \"명령어\" 로 씁니다. ssh -J 처럼 직접 접속은 해 보지 않고 바로 점프 서버를 거칩니다.",
+		"점프 서버에 설치하는 것은 없습니다(TCP 포워딩). 대상 서버 이름은 점프 서버가 해석합니다.",
+		"점프 서버 계정은 root, 포트는 22 만 씁니다. 다른 계정이나 포트를 적으면 실행 전에 오류를 내고 종료코드 1 로 끝납니다.",
+		"점프 서버 인증은 대상 서버와 똑같이 -p / -i / 기본 키를 씁니다. 대상 서버는 -u(기본 root), -P(기본 22)를 따릅니다.",
+		"점프 서버에는 한 번만 접속해서 모든 대상이 같이 씁니다. 실패하면 [점프] 안내를 한 줄 찍고 대상들은 접속불가가 됩니다.",
+		"점프 서버 접속이 시간초과·끊김 같은 일시적 이유로 실패했으면 재검증 때 한 번 더 접속해 봅니다(인증 실패는 다시 하지 않음).",
+		"점프 서버가 포워딩을 막았으면(AllowTcpForwarding no) 그 안내를 한 줄 찍고 대상들은 접속불가입니다.",
+		"-sv, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다.",
 	}},
 	{"Jc", "<N>", fmt.Sprintf("점프 서버 경유 동시 접속 수 (기본 %d, -J 와 함께)", defaultJumpConcurrency), []string{
-		"점프 서버를 거치는 세션이 동시에 이 수를 넘지 않습니다(경유를 시작해서 그 호스트 작업이 끝날 때까지 셉니다).",
-		"실제 점프 동시 수는 이 값과 실제 -c(/user/ 자동 제한 450·-cf 반영) 중 작은 값입니다. 예: -c 1 이면 점프 경유도 한 대씩.",
-		"점프 서버 sshd 는 -t 가 지나 gossh 가 포기한 연결 시도도 한동안 붙잡고 있어서, 응답 없는 대역이 많으면 -Jc 를 낮추세요. 1 이상이어야 합니다.",
+		"점프 서버를 거치는 접속이 동시에 이 수를 넘지 않습니다(그 호스트 작업이 끝날 때까지 셉니다).",
+		"실제 동시 수는 이 값과 -c(/user/ 자동 제한 450·-cf 반영) 중 작은 값입니다. 예: -c 1 이면 한 대씩.",
+		"점프 서버 sshd 는 -t 가 지나 gossh 가 포기한 연결 시도도 한동안 붙잡고 있어서, 응답 없는 서버가 많으면 -Jc 를 낮추세요. 1 이상이어야 합니다.",
 	}},
 }
 
@@ -1405,7 +1355,7 @@ func printUsage() {
 	fmt.Fprintf(&b, "대화형 접속: %s -i <호스트>   (ssh <호스트> 와 같음)\n", name)
 	fmt.Fprintf(&b, "조사(-sv): %s -sv -w <호스트파일>   (명령어 여러 개를 물어본 뒤 호스트|결과 표로 저장)\n", name)
 	fmt.Fprintf(&b, "접속 user 조회(-lu): %s -lu -w <호스트파일>   (시작·끝 시간을 물어본 뒤 서버별 로그인 user 를 호스트|접속성공시간|계정 표로 저장)\n", name)
-	fmt.Fprintf(&b, "점프 서버 경유(-J): %s -J [계정@]<점프호스트>[:포트] -w <호스트파일> \"명령어\"   (직접 접속이 안 되는 호스트만 점프 서버 경유로 재시도)\n", name)
+	fmt.Fprintf(&b, "점프 서버 경유(-J): %s -w <호스트파일> -J <점프호스트> \"명령어\"   (모든 대상에 점프 서버를 거쳐 접속, 계정 root·포트 22)\n", name)
 	fmt.Fprintf(&b, "옵션별 사용법·출력 예시:%s -h <옵션> [<옵션> ...]   (예: %s -h -b)\n\n", name, name)
 
 	label := optionLabel
@@ -1532,10 +1482,7 @@ type runSummary struct {
 	noSvrAutoHosts              []string
 	failedHosts, refusedHosts   []string
 
-	// -J 를 준 경우에만: 점프 경유 동시 접속 수와 점프 경유로 성공한 호스트
-	jumpOn          bool
-	jumpConcurrency int
-	jumpOKHosts     []string
+	jumpName string // -J 를 준 경우에만: 점프 서버 이름
 
 	// 목록 저장 안내에 쓰는 결과 파일 이름
 	osInstallFile, noSvrAutoFile, offFile, refusedFile, cancelFile string
@@ -1545,18 +1492,10 @@ func printSummary(s runSummary) {
 	fmt.Fprintln(os.Stderr, colorize(colorCyanB, "\n================= 작업 요약 ================="))
 	fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대 (소요시간: %v)\n", s.total, s.elapsed)
 	fmt.Fprintf(os.Stderr, " 동시 접속 수 : %d\n", s.concurrency)
-	if s.jumpOn {
-		fmt.Fprintf(os.Stderr, " 점프 동시 접속 수 : %d\n", s.jumpConcurrency)
+	if s.jumpName != "" {
+		fmt.Fprintf(os.Stderr, " 점프 서버 : %s (모든 대상 경유)\n", s.jumpName)
 	}
 	fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 정상 접속 가능 : %d 대", s.success)))
-
-	// 점프 경유 성공 출력 (-J 를 줬고 점프 경유로 성공한 호스트가 있을 때만)
-	if s.jumpOn && len(s.jumpOKHosts) > 0 {
-		fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 점프 경유 성공 : %d 대", len(s.jumpOKHosts))))
-		for _, h := range s.jumpOKHosts {
-			fmt.Fprintf(os.Stderr, "   - %s\n", h)
-		}
-	}
 
 	// OS 설치 중 출력 (-pm 옵션을 준 경우에만 기록되므로 바로 출력)
 	if len(s.osInstallHosts) > 0 {
@@ -1722,7 +1661,7 @@ func main() {
 	rpmMode := flag.Bool("rpm", false, "비교서버와 설치된 rpm 패키지(이름.아키텍처, 버전 무시) 비교 후 보고서 저장")
 	svMode := flag.Bool("sv", false, "조사: 명령어 여러 개를 대화형으로 입력받아 모든 서버에서 실행하고 호스트|결과 표로 저장")
 	luMode := flag.Bool("lu", false, "접속 user 조회: 시간 범위 안에 SSH 로그인한 user 를 /var/log/secure* 에서 찾아 호스트|접속성공시간|계정 표로 저장")
-	jumpSpec := flag.String("J", "", "점프 서버 [계정@]호스트[:포트]: 직접 접속이 안 되는 호스트만 점프 서버 경유로 재시도")
+	jumpSpec := flag.String("J", "", "점프 서버 호스트명: 모든 대상 호스트에 점프 서버를 거쳐 접속(계정 root, 포트 22)")
 	jumpConc := flag.Int("Jc", defaultJumpConcurrency, "점프 서버 경유 동시 접속 수")
 
 	// ★ "gossh -h <옵션> ..." 은 그 옵션의 설명·사용법·출력 예시를 보여준다(helpexample.go).
@@ -1741,6 +1680,7 @@ func main() {
 	colorOutEnabled = !*scriptMode && stdoutTTY
 
 	args := flag.Args()
+	useGoResolver()
 
 	// ★ -J 점프 서버: 값을 먼저 검사한다(-J "" 처럼 빈 값도 오류). 접속은 처음 필요할 때 한 번만 한다(jump.go).
 	jumpSet := false
@@ -1767,12 +1707,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "-Jc 값이 올바르지 않습니다: %d (1 이상)\n", *jumpConc)
 		os.Exit(1)
 	}
-	var jumpUser, jumpHost, jumpPort string
+	var jumpHost string
 	if jumpSet {
 		var jerr error
-		jumpUser, jumpHost, jumpPort, jerr = parseJumpSpec(*jumpSpec, *user)
+		jumpHost, jerr = parseJumpHost(*jumpSpec)
 		if jerr != nil {
-			fmt.Fprintf(os.Stderr, "-J 값이 올바르지 않습니다: %v (형식: [계정@]호스트[:포트])\n", jerr)
+			fmt.Fprintf(os.Stderr, "-J 값이 올바르지 않습니다: %v (형식: -J 호스트명)\n", jerr)
 			os.Exit(1)
 		}
 	}
@@ -1867,8 +1807,8 @@ func main() {
 			printAutofsLimitNotice(*concurrency)
 		}
 	}
-	// ★ 점프 경유 동시 수 = min(-Jc, 실제 -c): 점프 경유 세션도 -c(·/user/ 450 자동 제한·-cf)를 넘지 않는다.
-	activeJump.capTo(effectiveConcurrency)
+	// ★ -J 면 모든 호스트가 점프 서버를 거치므로 실제 동시 수 = min(-Jc, -c(·/user/ 450 자동 제한·-cf)).
+	effectiveConcurrency = activeJump.capConc(effectiveConcurrency)
 
 	// ★ 위험어 판정은 danger.go 의 isDangerousCommand (기존 7개는 부분일치, 새 위험어는 독립 명령일 때만).
 	isDangerous := isDangerousCommand(command)
@@ -1929,10 +1869,6 @@ func main() {
 			os.Exit(code)
 		}
 	}
-
-	// ★ glibc 리졸버는 대량 동시 조회 시 내부 스레드풀 제약으로 간헐적 실패/지연이 날 수 있어,
-	// Go 자체 순수 구현 리졸버를 쓰도록 강제한다(시스템 리졸버 스레드풀 병목 회피).
-	net.DefaultResolver = &net.Resolver{PreferGo: true}
 
 	// ★ -sv: 조사 명령어를 대화형으로 받아 전체 호스트에서 실행하고 표로 저장한다(survey.go).
 	if *svMode {
@@ -2064,7 +2000,7 @@ func main() {
 	}
 	for _, host := range hosts {
 		wg.Add(1)
-		go runSSHCommand(host, command, *user, authMethods, *port, timeout, *pmMode, bunchMode, bunchOutputs, &wg, sem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed, false)
+		go runSSHCommand(host, command, *user, authMethods, *port, timeout, *pmMode, bunchMode, bunchOutputs, &wg, sem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed)
 	}
 
 	wg.Wait()
@@ -2098,7 +2034,6 @@ func main() {
 			// ★ 재검증은 1차 실행의 혼잡이 풀린 뒤라 정상 호스트는 금방 접속된다. 접속(로그인) 제한시간을
 			// 최대 8초로 줄여서 응답 없는 호스트 때문에 늘어나는 시간을 줄인다(-t가 더 짧으면 -t 사용).
 			// 본 명령 실행 시간에는 제한이 없다.
-			// -J 를 줬으면 1차에서 직접·점프가 모두 실패한 호스트는 여기서 직접만 시도한다(dialOpts.retry, jump.go).
 			retryTimeout := timeout
 			if retryTimeout > retryConnectTimeout {
 				retryTimeout = retryConnectTimeout
@@ -2107,7 +2042,7 @@ func main() {
 			var retryWG sync.WaitGroup
 			for _, h := range retryHosts {
 				retryWG.Add(1)
-				go runSSHCommand(h, command, *user, authMethods, *port, retryTimeout, *pmMode, bunchMode, bunchOutputs, &retryWG, retrySem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed, true)
+				go runSSHCommand(h, command, *user, authMethods, *port, retryTimeout, *pmMode, bunchMode, bunchOutputs, &retryWG, retrySem, dnsSem, &successCount, &failedHosts, &refusedHosts, &osInstallHosts, &noSvrAutoHosts, &mu, &completed)
 			}
 			retryWG.Wait()
 			if recovered := successCount - successBefore; recovered > 0 && !*scriptMode {
@@ -2145,8 +2080,8 @@ func main() {
 			osInstallFile: osInstallFilename, noSvrAutoFile: noSvrAutoFilename,
 			offFile: offFilename, refusedFile: refusedFilename, cancelFile: cancelFilename,
 		}
-		if activeJump.used() { // 점프 경유를 한 호스트라도 시도했을 때만 점프 줄
-			s.jumpOn, s.jumpConcurrency, s.jumpOKHosts = true, activeJump.effLimit(), activeJump.okHostsInOrder(hosts)
+		if activeJump != nil {
+			s.jumpName = activeJump.name
 		}
 		printSummary(s)
 	}
