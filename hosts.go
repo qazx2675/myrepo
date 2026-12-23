@@ -137,44 +137,71 @@ func hasLetter(s string) bool {
 	return false
 }
 
+// numSet은 자릿수를 섞지 않고 묶을 수 있는 번호들이다. width 0 은 앞자리 0 이 없는 번호다.
+type numSet struct {
+	width int
+	nums  []int
+}
+
+// splitByWidth는 번호 문자열들을 자릿수별로 나눈다. 01 과 1 은 다른 이름이므로 섞으면 안 되고,
+// 앞자리 0 이 없는 10 은 01~09 와 같은 두 자리 묶음에 넣어도 이름이 바뀌지 않는다.
+func splitByWidth(numStrs []string) []numSet {
+	var sets []numSet
+	add := func(width, n int) {
+		for i := range sets {
+			if sets[i].width == width {
+				sets[i].nums = append(sets[i].nums, n)
+				return
+			}
+		}
+		sets = append(sets, numSet{width, []int{n}})
+	}
+	padded := map[int]bool{}
+	for _, s := range numStrs {
+		if len(s) > 1 && s[0] == '0' {
+			padded[len(s)] = true
+		}
+	}
+	for _, s := range numStrs {
+		n, _ := strconv.Atoi(s)
+		width := len(s)
+		if width == 1 || s[0] != '0' {
+			for width > 0 && !padded[width] {
+				width--
+			}
+		}
+		add(width, n)
+	}
+	return sets
+}
+
 // compressHosts는 호스트 목록을 clush NodeSet 스타일(예: svr[01-10])로 압축한다.
 func compressHosts(hosts []string) []string {
-	type group struct {
-		nums  []int
-		width int
-	}
-
-	groups := map[string]*group{}
+	groups := map[string][]string{}
 	var order []string
 	var singles []string
 
 	for _, h := range hosts {
 		prefix, numStr, ok := splitTrailingDigits(h)
+		if ok {
+			_, err := strconv.Atoi(numStr)
+			ok = err == nil
+		}
 		if !ok {
 			singles = append(singles, h)
 			continue
 		}
-		n, err := strconv.Atoi(numStr)
-		if err != nil {
-			singles = append(singles, h)
-			continue
-		}
-		g, exists := groups[prefix]
-		if !exists {
-			g = &group{}
-			groups[prefix] = g
+		if _, exists := groups[prefix]; !exists {
 			order = append(order, prefix)
 		}
-		g.nums = append(g.nums, n)
-		if len(numStr) > 1 && numStr[0] == '0' && len(numStr) > g.width {
-			g.width = len(numStr)
-		}
+		groups[prefix] = append(groups[prefix], numStr)
 	}
 
 	var out []string
 	for _, prefix := range order {
-		g := groups[prefix]
-		out = append(out, prefix+foldRangeSetBracketed(g.nums, g.width))
+		for _, set := range splitByWidth(groups[prefix]) {
+			out = append(out, prefix+foldRangeSetBracketed(set.nums, set.width))
+		}
 	}
 	out = mergeRangeTokens(out)
 	out = append(out, singles...)
@@ -185,59 +212,41 @@ func mergeRangeTokens(tokens []string) []string {
 	type key struct {
 		a, b, bracket string
 	}
-	type member struct {
-		n      int
-		numStr string
-		token  string
-	}
-	groups := map[key][]member{}
+	numsOf := map[key][]string{}
+	keyOf := map[string]key{}
 	var order []key
 	for _, t := range tokens {
 		m := foldedTokenRegex.FindStringSubmatch(t)
 		if m == nil || !hasLetter(m[3]) {
 			continue
 		}
-		n, err := strconv.Atoi(m[2])
-		if err != nil {
+		if _, err := strconv.Atoi(m[2]); err != nil {
 			continue
 		}
 		k := key{a: m[1], b: m[3], bracket: m[4]}
-		if _, ok := groups[k]; !ok {
+		if _, ok := numsOf[k]; !ok {
 			order = append(order, k)
 		}
-		groups[k] = append(groups[k], member{n: n, numStr: m[2], token: t})
+		numsOf[k] = append(numsOf[k], m[2])
+		keyOf[t] = k
 	}
 
-	replace := map[string]string{}
+	merged := map[key][]string{}
 	for _, k := range order {
-		ms := groups[k]
-		if len(ms) < 2 {
-			continue
+		for _, set := range splitByWidth(numsOf[k]) {
+			merged[k] = append(merged[k], k.a+foldRangeSetBracketed(set.nums, set.width)+k.b+"["+k.bracket+"]")
 		}
-		width := 0
-		nums := make([]int, len(ms))
-		for i, m := range ms {
-			nums[i] = m.n
-			if len(m.numStr) > 1 && m.numStr[0] == '0' && len(m.numStr) > width {
-				width = len(m.numStr)
-			}
-		}
-		merged := k.a + foldRangeSetBracketed(nums, width) + k.b + "[" + k.bracket + "]"
-		for _, m := range ms {
-			replace[m.token] = ""
-		}
-		replace[ms[0].token] = merged
 	}
 
 	var out []string
 	for _, t := range tokens {
-		if r, ok := replace[t]; ok {
-			if r != "" {
-				out = append(out, r)
-			}
+		k, ok := keyOf[t]
+		if !ok {
+			out = append(out, t)
 			continue
 		}
-		out = append(out, t)
+		out = append(out, merged[k]...)
+		merged[k] = nil
 	}
 	return out
 }
@@ -265,28 +274,47 @@ func splitHostTokens(line, seps string) []string {
 	return out
 }
 
-// loadHostsFile은 호스트 파일을 읽고 범위 확장 및 중복 제거 후 호스트 목록을 반환한다.
-func loadHostsFile(path string) ([]string, error) {
+// listLine은 목록 파일에서 빈 줄·주석을 뺀 한 줄이다.
+type listLine struct {
+	no   int
+	text string
+}
+
+// listLineText는 한 줄의 앞뒤 공백과 윈도우 메모장이 붙이는 BOM 을 떼고, 빈 줄·주석이면 ok=false 를 돌려준다.
+func listLineText(raw string) (text string, ok bool) {
+	text = strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
+	return text, text != "" && !strings.HasPrefix(text, "#")
+}
+
+func readListLines(path string) ([]listLine, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
 
-	var hosts []string
+	var lines []listLine
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		for _, token := range splitHostTokens(line, ",") {
-			hosts = append(hosts, expandHostLine(token)...)
+	for no := 1; scanner.Scan(); no++ {
+		if text, ok := listLineText(scanner.Text()); ok {
+			lines = append(lines, listLine{no, text})
 		}
 	}
-	if err := scanner.Err(); err != nil {
+	return lines, scanner.Err()
+}
+
+// loadHostsFile은 호스트 파일을 읽고 범위 확장 및 중복 제거 후 호스트 목록을 반환한다.
+func loadHostsFile(path string) ([]string, error) {
+	lines, err := readListLines(path)
+	if err != nil {
 		return nil, err
+	}
+	var hosts []string
+	for _, l := range lines {
+		for _, token := range splitHostTokens(l.text, ",") {
+			hosts = append(hosts, expandHostLine(token)...)
+		}
 	}
 
 	hostMap := make(map[string]bool)

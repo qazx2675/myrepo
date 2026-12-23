@@ -15,8 +15,6 @@ func enableCbreak(fd int) (restore func(), err error) {
 	return nil, errors.New("이 OS에서는 지원하지 않습니다")
 }
 
-func readConfirmTTY() (lines []string, ok bool) { return nil, false }
-
 func promptPassword(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)
 	s, err := stdinReader.ReadString('\n')
@@ -25,3 +23,5 @@ func promptPassword(prompt string) (string, error) {
 	}
 	return strings.TrimRight(s, "\r\n"), nil
 }
+
+func isTerminal(f *os.File) bool { return isCharDevice(f) }

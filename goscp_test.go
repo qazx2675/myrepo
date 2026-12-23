@@ -705,19 +705,7 @@ func TestSafetyGuards(t *testing.T) {
 		t.Fatalf("-allow-empty 시에도 실패: %v", err)
 	}
 
-	// 3) 치명 경로 가드
-	for _, p := range []string{"/", "/etc/passwd", "/etc/shadow", "/boot/vmlinuz", "/dev/sda"} {
-		if !isDangerousRemotePath(p) {
-			t.Errorf("치명 경로 미감지: %s", p)
-		}
-	}
-	for _, p := range []string{"/tmp/test", "/opt/app/conf", "/etc/myapp.conf"} {
-		if isDangerousRemotePath(p) {
-			t.Errorf("안전 경로 오탐지: %s", p)
-		}
-	}
-
-	// 4) parseRemoteTarget (Windows 드라이브 경로와 원격 경로 구분)
+	// 3) parseRemoteTarget (Windows 드라이브 경로와 원격 경로 구분)
 	if _, ok := parseRemoteTarget(`C:\Users\test\file.txt`); ok {
 		t.Errorf("Windows 경로를 원격 경로로 오인함")
 	}
@@ -825,9 +813,6 @@ func TestHostRangeCommaInBrackets(t *testing.T) {
 	got, err := loadHostsFile(f)
 	if err != nil || strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("loadHostsFile = %q (err=%v), want %q", got, err, want)
-	}
-	if got := parseConfirmHosts([]string{"qwer[2660,2671,2826-2827] | a1,b2"}); strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Errorf("parseConfirmHosts = %q, want %q", got, want)
 	}
 	// 닫히지 않은 대괄호는 이전처럼 쉼표에서 나눈다.
 	if got := splitHostTokens("a[1,b2", ","); strings.Join(got, " ") != "a[1 b2" {

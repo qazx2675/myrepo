@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,6 +31,11 @@ var optionDocs = []optionDoc{
 	{"w", "<파일>", "(선택*)", "호스트 목록 파일 (병렬 SCP 모드, *미지정 시 단일 scp 모드)", []string{
 		"한 줄에 호스트 하나, 또는 쉼표/공백으로 여러 개를 나열할 수 있습니다. # 으로 시작하는 줄은 주석입니다.",
 		"범위 표기를 지원합니다: esxi[0001-0020], qwer[2660,2671,2826-2829], hostname[0001-0002]ev[01-03]",
+		"gossh -b 가 내는 요약(svr[01-10],db1)을 그대로 넣어도 됩니다.",
+		"한 줄을 '서버  파일  /목적지' 세 칸으로 적으면 서버마다 다른 파일을 각자 경로로 보냅니다. 이때는 'goscp -w 파일' 까지만 칩니다.",
+		"  예) svrA  A.txt  /root        (칸은 공백·탭으로 띄움, 서버 칸에는 svr[01-10],db1 도 가능, 폴더는 -r)",
+		"  보내기 전에 서버별 파일과 경로를 표로 보여 주고, 틀린 줄이 하나라도 있으면 아무것도 보내지 않고 줄 번호를 알려 줍니다.",
+		"서버 이름을 가로로 띄어 나열한 목록이면 한 줄에 하나씩 세로로 정렬해 저장할지 묻습니다(원본은 .bak, -script 면 묻지 않음).",
 		"중복 호스트는 자동으로 제거됩니다. -w 파일, -w=파일, -w^파일, -w파일 형태 모두 가능합니다.",
 		"-w 없이 'goscp 파일 호스트:/경로' 로 실행하면 표준 scp 와 같은 단일 호스트 고속 모드로 동작합니다.",
 	}},
@@ -83,9 +87,9 @@ var optionDocs = []optionDoc{
 	{"script", "", "false", "요약·색상·질문 없이 순수 결과만 출력", []string{
 		"자동화 스크립트에서 호출할 때 사용합니다. 대화형 비밀번호/디렉토리 생성 질문도 생략됩니다.",
 	}},
-	{"dnlgjawkrdjqghkrdls", "", "false", "치명 경로 덮어쓰기 및 공유 스토리지 다중 쓰기 승인", []string{
-		"/etc/passwd, /etc/shadow, /boot/*, / 등 치명 경로와 NFS/autofs 다중 쓰기는 기본 차단됩니다.",
-		"이 옵션을 주면 대상 호스트 재입력 대조 및 y/N 확인 후 전송합니다.",
+	{"dnlgjawkrdjqghkrdls", "", "false", "공유 스토리지 다중 쓰기 승인", []string{
+		"여러 서버가 NFS/autofs(/user/ 등) 같은 공유 스토리지에 동시에 쓰는 것은 기본 차단되며, 이 옵션을 주면 전송합니다.",
+		"/, /etc/passwd, /boot 같은 시스템 경로는 막지 않습니다. 기존 파일은 .bak 으로 백업한 뒤 교체합니다.",
 	}},
 }
 
@@ -100,6 +104,7 @@ func buildUsageText(name string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s - 고속 병렬 SCP 및 단일 SCP 배포 도구 (gossh 인증·결과파일 규칙 호환)\n\n", name)
 	fmt.Fprintf(&b, "사용법 (병렬 모드): %s -w <호스트파일> [옵션] <로컬경로...> <원격경로>\n", name)
+	fmt.Fprintf(&b, "사용법 (서버마다 다른 파일): %s -w <목록파일> [옵션]    (목록 한 줄: 서버  파일  /목적지)\n", name)
 	fmt.Fprintf(&b, "사용법 (단일 모드): %s [옵션] <로컬경로...> [user@]호스트:<원격경로>\n", name)
 	fmt.Fprintf(&b, "옵션별 실제 사용 예시: %s -h <옵션> [<옵션> ...]   (예: %s -h -b, %s -h r, %s -h scp)\n\n", name, name, name, name)
 
@@ -132,8 +137,10 @@ func printUsageTo(w io.Writer, name string) {
 }
 
 type runSummary struct {
+	jobs                        int // 세 칸 목록이면 전체 파일 건수, 아니면 0
 	total, concurrency, success int
 	elapsed                     time.Duration
+	reachable                   int // -pm: 전송에 성공한 서버 수
 	pmMode                      bool
 	osInstallHosts              []string
 	noSvrAutoHosts              []string
@@ -151,9 +158,15 @@ type runSummary struct {
 
 func printSummary(s runSummary) {
 	fmt.Fprintln(os.Stderr, colorize(colorCyanB, "\n================= 작업 요약 ================="))
-	fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대 (소요시간: %v)\n", s.total, s.elapsed)
+	unit := "대"
+	if s.jobs > 0 {
+		unit = "건"
+		fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대, 파일 %d 건 (소요시간: %v)\n", s.total, s.jobs, s.elapsed)
+	} else {
+		fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대 (소요시간: %v)\n", s.total, s.elapsed)
+	}
 	fmt.Fprintf(os.Stderr, " 동시 전송 수 : %d\n", s.concurrency)
-	fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 정상 복사·검증 완료 : %d 대", s.success)))
+	fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 정상 복사·검증 완료 : %d %s", s.success, unit)))
 
 	if len(s.osInstallHosts) > 0 {
 		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" OS 설치중 : %d 대", len(s.osInstallHosts))))
@@ -164,11 +177,11 @@ func printSummary(s runSummary) {
 	}
 
 	if s.pmMode && len(s.noSvrAutoHosts) > 0 {
-		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" svrauto미접근 : 접속가능 %d대 중 %d대", s.success, len(s.noSvrAutoHosts))))
+		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" svrauto미접근 : 접속가능 %d대 중 %d대", s.reachable, len(s.noSvrAutoHosts))))
 		fmt.Fprintf(os.Stderr, "  -> %s 에 목록 저장됨\n", s.noSvrAutoFile)
 	}
 
-	copyFailLine := fmt.Sprintf(" 복사·검증 실패 : %d 대", len(s.copyFailedHosts))
+	copyFailLine := fmt.Sprintf(" 복사·검증 실패 : %d %s", len(s.copyFailedHosts), unit)
 	if len(s.copyFailedHosts) > 0 {
 		fmt.Fprintln(os.Stderr, colorize(colorRed, copyFailLine))
 		fmt.Fprintf(os.Stderr, "  -> %s 에 목록 저장됨\n", s.failFile)
@@ -176,7 +189,7 @@ func printSummary(s runSummary) {
 		fmt.Fprintln(os.Stderr, copyFailLine)
 	}
 
-	failLine := fmt.Sprintf(" 접속·인증 불가(Timeout/인증실패 등) : %d 대", len(s.failedHosts))
+	failLine := fmt.Sprintf(" 접속·인증 불가(Timeout/인증실패 등) : %d %s", len(s.failedHosts), unit)
 	if len(s.failedHosts) > 0 {
 		fmt.Fprintln(os.Stderr, colorize(colorRed, failLine))
 		fmt.Fprintf(os.Stderr, "  -> %s 에 목록 저장됨\n", s.offFile)
@@ -184,7 +197,7 @@ func printSummary(s runSummary) {
 		fmt.Fprintln(os.Stderr, failLine)
 	}
 
-	refusedLine := fmt.Sprintf(" Refused(포트 닫힘) : %d 대", len(s.refusedHosts))
+	refusedLine := fmt.Sprintf(" Refused(포트 닫힘) : %d %s", len(s.refusedHosts), unit)
 	if len(s.refusedHosts) > 0 {
 		fmt.Fprintln(os.Stderr, colorize(colorRed, refusedLine))
 		fmt.Fprintf(os.Stderr, "  -> %s 에 목록 저장됨\n", s.refusedFile)
@@ -193,11 +206,11 @@ func printSummary(s runSummary) {
 	}
 
 	if len(s.canceledHosts) > 0 {
-		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" 사용자 취소(Ctrl+C) : %d 대", len(s.canceledHosts))))
+		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" 사용자 취소(Ctrl+C) : %d %s", len(s.canceledHosts), unit)))
 		fmt.Fprintf(os.Stderr, "  -> %s 에 목록 저장됨\n", s.cancelFile)
 	}
 	if atomic.LoadInt32(&aborted) == 1 {
-		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" 전체 중단됨 : 미실행 %d 대", atomic.LoadInt64(&notRunCount))))
+		fmt.Fprintln(os.Stderr, colorize(colorYellow, fmt.Sprintf(" 전체 중단됨 : 미실행 %d %s", atomic.LoadInt64(&notRunCount), unit)))
 	}
 	fmt.Fprintln(os.Stderr, colorize(colorCyanB, "============================================="))
 }
@@ -228,7 +241,7 @@ func runCLI(argv []string) int {
 	mMode := fs.Bool("m", false, "행리스트보기 (60초 이상 진행 중 호스트)")
 	pmMode := fs.Bool("pm", false, "OS 설치중 감지 + /user/svrauto 접근 점검")
 	scriptMode := fs.Bool("script", false, "요약·색상·질문 없이 결과만 출력")
-	dangerConfirm := fs.Bool("dnlgjawkrdjqghkrdls", false, "치명 경로 덮어쓰기 및 공유 스토리지 다중 쓰기 승인")
+	dangerConfirm := fs.Bool("dnlgjawkrdjqghkrdls", false, "공유 스토리지 다중 쓰기 승인")
 
 	binName := filepath.Base(argv[0])
 	if len(argv) == 1 {
@@ -257,7 +270,37 @@ func runCLI(argv []string) int {
 	colorOutEnabled = !*scriptMode && stdoutTTY
 
 	args := fs.Args()
-	if len(args) < 2 {
+	cleanHostFile := strings.TrimPrefix(*hostFile, "^")
+
+	// 목록 파일을 먼저 읽어 세 칸(서버 파일 목적지) 목록인지 본다. 파일·경로 인자가 있으면 기존 방식이다.
+	var jobs []sendJob
+	if cleanHostFile != "" && (len(args) == 0 || len(args) >= 2) {
+		lines, err := readListLines(cleanHostFile)
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "호스트 파일을 열 수 없습니다: %v\n", err)
+			return 1
+		case len(args) == 0 && (hasJobLine(lines) || hasJobHint(lines)):
+			var problems []lineProblem
+			jobs, problems = parseJobLines(lines, jobOptions{recursive: *recursive, allowEmpty: *allowEmpty})
+			if len(problems) > 0 {
+				printLineProblems(cleanHostFile, problems)
+				return 1
+			}
+		case hasJobLine(lines):
+			fmt.Fprintf(os.Stderr, "%s 에 이미 서버마다 보낼 파일과 목적지가 적혀 있습니다. 뒤의 파일·경로는 빼고 '%s -w %s' 로 실행하세요. (아무것도 보내지 않았습니다)\n", cleanHostFile, binName, cleanHostFile)
+			return 1
+		case !*scriptMode && isTerminal(os.Stdin):
+			offerVertical(cleanHostFile, lines, promptLine)
+		}
+	}
+	jobMode := len(jobs) > 0
+
+	if len(args) < 2 && !jobMode {
+		if cleanHostFile != "" && len(args) == 0 {
+			fmt.Fprintf(os.Stderr, "보낼 파일과 경로가 없습니다. '%s -w %s <파일> <원격경로>' 로 실행하거나, 목록의 각 줄을 '서버  파일  /목적지' 세 칸으로 적어 주세요.\n전체 사용법: %s -h\n", binName, cleanHostFile, binName)
+			return 1
+		}
 		printUsageTo(os.Stderr, binName)
 		return 1
 	}
@@ -276,8 +319,12 @@ func runCLI(argv []string) int {
 		singleTarget = rt
 	}
 
-	localSources := args[:len(args)-1]
-	remoteDest := args[len(args)-1]
+	var localSources []string
+	remoteDest := ""
+	if !jobMode {
+		localSources = args[:len(args)-1]
+		remoteDest = args[len(args)-1]
+	}
 	effectiveUser := *user
 	effectivePort := *port
 	if singleMode {
@@ -312,21 +359,18 @@ func runCLI(argv []string) int {
 		return 1
 	}
 
-	// 로컬 소스 스캔 및 0바이트 가드 + 1회 해시 계산
-	manifest, err := prepareSources(localSources, *recursive, *allowEmpty)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		return 1
-	}
+	// 로컬 소스 스캔 및 0바이트 가드 + 1회 해시 계산 (세 칸 목록은 읽을 때 이미 마침)
+	var manifest *sourceManifest
 	topSingleDirName := ""
-	if manifest.topCount == 1 && manifest.hasDir {
-		topSingleDirName = filepath.Base(filepath.Clean(localSources[0]))
-	}
-
-	// 치명 경로 덮어쓰기 가드
-	if isDangerousRemotePath(remoteDest) && !*dangerConfirm {
-		printDangerBlocked(remoteDest)
-		return 1
+	if !jobMode {
+		manifest, err = prepareSources(localSources, *recursive, *allowEmpty)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%v\n", err)
+			return 1
+		}
+		if manifest.topCount == 1 && manifest.hasDir {
+			topSingleDirName = filepath.Base(filepath.Clean(localSources[0]))
+		}
 	}
 
 	net.DefaultResolver = &net.Resolver{PreferGo: true}
@@ -339,12 +383,6 @@ func runCLI(argv []string) int {
 	// 모드 2: 단일 호스트 표준 scp 호환 모드 (goscp file hostname:/root)
 	// =========================================================================
 	if singleMode {
-		if isDangerousRemotePath(remoteDest) && *dangerConfirm {
-			if code := confirmDangerSingle(singleTarget.Host, remoteDest); code >= 0 {
-				return code
-			}
-		}
-
 		opts := transferOpts{
 			user:          effectiveUser,
 			port:          effectivePort,
@@ -388,7 +426,6 @@ func runCLI(argv []string) int {
 	// =========================================================================
 	// 모드 1: 병렬 SCP 모드 (-w <hostfile>)
 	// =========================================================================
-	cleanHostFile := strings.TrimPrefix(*hostFile, "^")
 	offFilename := cleanHostFile + sufResOff
 	refusedFilename := cleanHostFile + sufResRefused
 	failFilename := cleanHostFile + sufResFail
@@ -400,23 +437,37 @@ func runCLI(argv []string) int {
 		os.Remove(f)
 	}
 
-	hosts, err := loadHostsFile(cleanHostFile)
-	if err != nil {
-		log.Fatalf("호스트 파일을 열 수 없습니다: %v\n", err)
+	if !jobMode {
+		hosts, err := loadHostsFile(cleanHostFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "호스트 파일을 열 수 없습니다: %v\n", err)
+			return 1
+		}
+		for _, h := range hosts {
+			jobs = append(jobs, sendJob{host: h, manifest: manifest, topDir: topSingleDirName, dest: remoteDest})
+		}
 	}
-	if len(hosts) == 0 {
+	if len(jobs) == 0 {
 		fmt.Fprintf(os.Stderr, "경고: %s 파일에 등록된 호스트가 없습니다.\n", cleanHostFile)
 		return 0
 	}
+	hosts := jobHosts(jobs)
 
-	if isDangerousRemotePath(remoteDest) && *dangerConfirm {
-		if code := confirmDangerHosts(hosts, remoteDest); code >= 0 {
-			return code
-		}
+	if jobMode && !*scriptMode {
+		fmt.Fprint(os.Stderr, jobPlanText(cleanHostFile, jobs))
 	}
 
-	// 용량별 및 로컬 /user/ 안전장치 기반 동시성 결정
-	effectiveConcurrency, limitNotice := calcEffectiveConcurrency(*concurrency, *forceConcurrency, manifest.totalBytes, localSources)
+	// 용량별 및 로컬 /user/ 안전장치 기반 동시성 결정 (서버마다 파일이 다르면 가장 큰 것 기준)
+	var maxBytes int64
+	for _, j := range jobs {
+		if j.manifest.totalBytes > maxBytes {
+			maxBytes = j.manifest.totalBytes
+		}
+		if jobMode {
+			localSources = append(localSources, j.src)
+		}
+	}
+	effectiveConcurrency, limitNotice := calcEffectiveConcurrency(*concurrency, *forceConcurrency, maxBytes, localSources)
 	if limitNotice != "" && !*scriptMode {
 		fmt.Fprintln(os.Stderr, colorize(colorYellow, limitNotice))
 	}
@@ -448,75 +499,71 @@ func runCLI(argv []string) int {
 	}
 
 	startTime := time.Now()
-	var completed int64
 
 	// 1차 병렬 전송
-	results := runBatchTransfer(hosts, manifest, topSingleDirName, remoteDest, opts, effectiveConcurrency, dnsSem, !*scriptMode, monitorOn, &completed)
+	results := runBatchTransfer(jobs, opts, effectiveConcurrency, dnsSem, !*scriptMode, monitorOn)
 
-	resultMap := make(map[string]hostResult, len(hosts))
-	for _, r := range results {
-		resultMap[r.host] = r
+	// 결과가 want 중 하나인 작업의 번호를 돌려준다.
+	pick := func(want ...transferOutcome) (idx []int) {
+		for i, r := range results {
+			for _, w := range want {
+				if r.outcome == w {
+					idx = append(idx, i)
+				}
+			}
+		}
+		return idx
+	}
+	jobsAt := func(idx []int) (out []sendJob) {
+		for _, i := range idx {
+			out = append(out, jobs[i])
+		}
+		return out
+	}
+	// 고른 작업만 낮은 동시성(최대 50)으로 다시 보내고 결과를 바꿔 넣는다.
+	resend := func(idx []int, o transferOpts, showProgress bool) {
+		conc := effectiveConcurrency
+		if conc > 50 {
+			conc = 50
+		}
+		for n, r := range runBatchTransfer(jobsAt(idx), o, conc, dnsSem, showProgress, false) {
+			results[idx[n]] = r
+		}
 	}
 
 	// 2차 재검증: 일시적 네트워크 혼잡(Timeout/Refused) 호스트만 낮은 동시성(최대 50, 타임아웃 최대 8초)으로 재시도
 	if atomic.LoadInt32(&aborted) != 1 {
-		var retryHosts []string
-		for _, h := range hosts {
-			r := resultMap[h]
-			if r.outcome == outcomeNetFail || r.outcome == outcomeRefused {
-				retryHosts = append(retryHosts, h)
-			}
-		}
-		if len(retryHosts) > 0 {
+		if retry := pick(outcomeNetFail, outcomeRefused); len(retry) > 0 {
 			if !*scriptMode {
-				fmt.Fprintf(os.Stderr, "재검증 중(%d대, 낮은 동시성으로 재시도)...\n", len(retryHosts))
-			}
-			retryConc := effectiveConcurrency
-			if retryConc > 50 {
-				retryConc = 50
+				fmt.Fprintf(os.Stderr, "재검증 중(%d대, 낮은 동시성으로 재시도)...\n", len(jobHosts(jobsAt(retry))))
 			}
 			retryOpts := opts
 			if retryOpts.timeout > retryConnectTimeout {
 				retryOpts.timeout = retryConnectTimeout
 			}
-			var retryCompleted int64
-			retryRes := runBatchTransfer(retryHosts, manifest, topSingleDirName, remoteDest, retryOpts, retryConc, dnsSem, false, false, &retryCompleted)
-			recovered := 0
-			for _, rr := range retryRes {
-				resultMap[rr.host] = rr
-				if rr.outcome == outcomeOK {
-					recovered++
+			resend(retry, retryOpts, false)
+			var recovered []int
+			for _, i := range retry {
+				if results[i].outcome == outcomeOK {
+					recovered = append(recovered, i)
 				}
 			}
-			if recovered > 0 && !*scriptMode {
-				fmt.Fprintf(os.Stderr, "재검증 결과: %d대는 실제로 접속/전송 완료됨.\n", recovered)
+			if len(recovered) > 0 && !*scriptMode {
+				fmt.Fprintf(os.Stderr, "재검증 결과: %d대는 실제로 접속/전송 완료됨.\n", len(jobHosts(jobsAt(recovered))))
 			}
 		}
 	}
 
 	// 구제 1: -p 미지정 시 키 인증 실패 호스트에 대해 비밀번호 입력받아 재전송
 	if atomic.LoadInt32(&aborted) != 1 && pwVal == "" && !*scriptMode {
-		var authFailHosts []string
-		for _, h := range hosts {
-			if resultMap[h].outcome == outcomeAuthFail {
-				authFailHosts = append(authFailHosts, h)
-			}
-		}
-		if len(authFailHosts) > 0 {
+		if authFail := pick(outcomeAuthFail); len(authFail) > 0 {
+			authFailHosts := jobHosts(jobsAt(authFail))
 			fmt.Fprintf(os.Stderr, "\n패스워드 없이 접속 불가능한 서버가 %d대 있습니다 (%s).\n", len(authFailHosts), strings.Join(compressHosts(authFailHosts), ","))
 			pw, perr := promptPassword("비밀번호를 입력해 해당 서버들만 재전송하시겠습니까? (빈 줄 Enter 시 건너뜀): ")
 			if perr == nil && pw != "" {
 				pwOpts := opts
 				pwOpts.authMethods = getPasswordOnlyAuthMethods(pw)
-				pwConc := effectiveConcurrency
-				if pwConc > 50 {
-					pwConc = 50
-				}
-				var pwCompleted int64
-				pwRes := runBatchTransfer(authFailHosts, manifest, topSingleDirName, remoteDest, pwOpts, pwConc, dnsSem, !*scriptMode, false, &pwCompleted)
-				for _, rr := range pwRes {
-					resultMap[rr.host] = rr
-				}
+				resend(authFail, pwOpts, !*scriptMode)
 				opts.authMethods = append(opts.authMethods, getPasswordOnlyAuthMethods(pw)...)
 			}
 		}
@@ -524,21 +571,15 @@ func runCLI(argv []string) int {
 
 	// 구제 2: 원격 디렉토리 부재로 실패한 호스트에 대해 디렉토리 생성 후 재전송 여부 질문
 	if atomic.LoadInt32(&aborted) != 1 && !*mkdirMode && !*scriptMode {
-		var missingHosts []string
-		missingDirsMap := map[string]bool{}
-		for _, h := range hosts {
-			r := resultMap[h]
-			if r.outcome == outcomeMissingDir {
-				missingHosts = append(missingHosts, h)
-				if r.missingDir != "" {
-					missingDirsMap[r.missingDir] = true
-				}
-			}
-		}
-		if len(missingHosts) > 0 {
+		if missing := pick(outcomeMissingDir); len(missing) > 0 {
+			missingHosts := jobHosts(jobsAt(missing))
 			var dirList []string
-			for d := range missingDirsMap {
-				dirList = append(dirList, d)
+			seenDir := map[string]bool{}
+			for _, i := range missing {
+				if d := results[i].missingDir; d != "" && !seenDir[d] {
+					seenDir[d] = true
+					dirList = append(dirList, d)
+				}
 			}
 			fmt.Fprintf(os.Stderr, "\n원격 디렉토리가 없어 실패한 서버가 %d대 있습니다 (%s)\n", len(missingHosts), strings.Join(compressHosts(missingHosts), ","))
 			if len(dirList) > 0 {
@@ -548,93 +589,78 @@ func runCLI(argv []string) int {
 			if ans == "y" || ans == "yes" {
 				mkOpts := opts
 				mkOpts.allowMkdir = true
-				mkConc := effectiveConcurrency
-				if mkConc > 50 {
-					mkConc = 50
-				}
-				var mkCompleted int64
-				mkRes := runBatchTransfer(missingHosts, manifest, topSingleDirName, remoteDest, mkOpts, mkConc, dnsSem, !*scriptMode, false, &mkCompleted)
-				for _, rr := range mkRes {
-					resultMap[rr.host] = rr
-				}
+				resend(missing, mkOpts, !*scriptMode)
 			}
 		}
 	}
 
-	// 최종 결과 집계 (hosts 원래 순서 유지)
-	var (
-		successCount    int
-		failedHosts     []string
-		refusedHosts    []string
-		copyFailedHosts []string
-		osInstallHosts  []string
-		noSvrAutoHosts  []string
-	)
+	// 최종 결과 집계 (목록 순서 유지)
+	okIdx := pick(outcomeOK)
+	osInstallJobs := jobsAt(pick(outcomeOSInstall))
+	refusedJobs := jobsAt(pick(outcomeRefused))
+	failedJobs := jobsAt(pick(outcomeNetFail, outcomeAuthFail))
+	copyFailedJobs := jobsAt(pick(outcomeMissingDir, outcomeCopyFail))
+	var canceledJobs, noSvrAutoJobs []sendJob
+	for _, i := range pick(outcomeCanceled) {
+		if !results[i].notRun { // 미실행은 notRunCount 로 집계
+			canceledJobs = append(canceledJobs, jobs[i])
+		}
+	}
 	bunchOutputs := map[string]string{}
-
-	for _, h := range hosts {
-		r := resultMap[h]
-		switch r.outcome {
-		case outcomeOK:
-			successCount++
-			if bunchMode {
-				bunchOutputs[h] = r.message
+	for _, i := range okIdx {
+		if bunchMode {
+			if prev := bunchOutputs[jobs[i].host]; prev != "" {
+				bunchOutputs[jobs[i].host] = prev + "\n" + results[i].message
+			} else {
+				bunchOutputs[jobs[i].host] = results[i].message
 			}
-			if r.svrautoBad {
-				noSvrAutoHosts = append(noSvrAutoHosts, h)
-			}
-		case outcomeOSInstall:
-			osInstallHosts = append(osInstallHosts, h)
-		case outcomeRefused:
-			refusedHosts = append(refusedHosts, h)
-		case outcomeNetFail, outcomeAuthFail:
-			failedHosts = append(failedHosts, h)
-		case outcomeMissingDir, outcomeCopyFail:
-			copyFailedHosts = append(copyFailedHosts, h)
-		case outcomeCanceled:
-			// Ctrl+C 2회 취소는 canceledHosts에 이미 기록됨, 미실행은 notRunCount로 집계
+		}
+		if results[i].svrautoBad {
+			noSvrAutoJobs = append(noSvrAutoJobs, jobs[i])
 		}
 	}
+	noSvrAutoHosts := jobHosts(noSvrAutoJobs)
 
 	if bunchMode {
 		printBunched(hosts, bunchOutputs)
-		printUnreachableGroup(failedHosts, refusedHosts)
+		printUnreachableGroup(jobHosts(failedJobs), jobHosts(refusedJobs))
 	}
 
-	canceledMu.Lock()
-	localCanceled := append([]string{}, canceledHosts...)
-	canceledMu.Unlock()
-
-	writeHostsToFile(offFilename, failedHosts)
-	writeHostsToFile(refusedFilename, refusedHosts)
-	writeHostsToFile(failFilename, copyFailedHosts)
-	writeHostsToFile(cancelFilename, localCanceled)
-	writeHostsToFile(osInstallFilename, osInstallHosts)
+	writeJobsToFile(offFilename, failedJobs)
+	writeJobsToFile(refusedFilename, refusedJobs)
+	writeJobsToFile(failFilename, copyFailedJobs)
+	writeJobsToFile(cancelFilename, canceledJobs)
+	writeJobsToFile(osInstallFilename, osInstallJobs)
 	writeHostsToFile(noSvrAutoFilename, noSvrAutoHosts)
 
 	if !*scriptMode {
-		printSummary(runSummary{
+		sum := runSummary{
 			total:           len(hosts),
 			concurrency:     effectiveConcurrency,
-			success:         successCount,
+			success:         len(okIdx),
+			reachable:       len(jobHosts(jobsAt(okIdx))),
 			elapsed:         time.Since(startTime),
 			pmMode:          *pmMode,
-			osInstallHosts:  osInstallHosts,
+			osInstallHosts:  jobHosts(osInstallJobs),
 			noSvrAutoHosts:  noSvrAutoHosts,
-			copyFailedHosts: copyFailedHosts,
-			failedHosts:     failedHosts,
-			refusedHosts:    refusedHosts,
-			canceledHosts:   localCanceled,
+			copyFailedHosts: jobNames(copyFailedJobs),
+			failedHosts:     jobNames(failedJobs),
+			refusedHosts:    jobNames(refusedJobs),
+			canceledHosts:   jobNames(canceledJobs),
 			osInstallFile:   osInstallFilename,
 			noSvrAutoFile:   noSvrAutoFilename,
 			failFile:        failFilename,
 			offFile:         offFilename,
 			refusedFile:     refusedFilename,
 			cancelFile:      cancelFilename,
-		})
+		}
+		if jobMode {
+			sum.jobs = len(jobs)
+		}
+		printSummary(sum)
 	}
 
-	if len(failedHosts) > 0 || len(refusedHosts) > 0 || len(copyFailedHosts) > 0 || len(localCanceled) > 0 {
+	if len(failedJobs) > 0 || len(refusedJobs) > 0 || len(copyFailedJobs) > 0 || len(canceledJobs) > 0 {
 		return 1
 	}
 	return 0

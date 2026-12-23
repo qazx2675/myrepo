@@ -5,7 +5,7 @@
 - `64MB` 이하 파일은 메모리에 한 번만 올려 모든 호스트에 재사용합니다.[](source:manifest)
 - SSH 키를 먼저 시도하고 실패한 호스트만 `-p` 비밀번호나 대화형 입력으로 폴백합니다.[](source:auth)
 - 원격 임시 파일로 받아 검증한 뒤 `.bak` 백업 후 `mv -f` 로 원자적 교체합니다.[](source:single)
-- 용량별 병렬 상한·디스크 여유·치명 경로 가드로 대량 장애를 미리 막습니다.[](source:guard)
+- 용량별 병렬 상한·디스크 여유·빈 파일 점검으로 대량 장애를 미리 막습니다.[](source:guard)
 
 @answer scope="goscp v1 · Rocky/RHEL 8+ 정적 바이너리 · 로컬 → 원격 배포"
 @meta locale=ko repo_url=https://github.com/qazx2675/myrepo repo_revision=61f20fb181f23414995420f3a565abea62709074
@@ -25,6 +25,7 @@
 | 실행 방식 | 명령 형태 | 특징 및 적합한 상황 |
 | --- | --- | --- |
 | 병렬 배포 (`-w`) | `goscp -w hosts.txt <로컬...> <원격경로>` | 수백 대 동시 배포, 진행률·묶음 출력(`-b`)·실패 목록 재실행 {good:대량 배포} |
+| 서버마다 다른 파일 | `goscp -w jobs.txt` | 목록 한 줄에 `서버  파일  /목적지` 를 적으면 서버마다 다른 파일을 각자 경로로 전송. 보내기 전에 서버별 표를 보여 줌 |
 | 단일 모드 (`scp`) | `goscp <로컬...> [user@]호스트:<원격경로>` | 기존 `scp` 문법 그대로 1대 고속 복사, 결과 파일 미생성 {good:즉시 단건 복사} |
 | 옵션·예시 조회 | `goscp -h` / `goscp -h <옵션>` | 전체 옵션표 출력, 특정 옵션 설명·실제 출력 예시 미리보기 |
 
@@ -42,7 +43,10 @@
 ./goscp ./app.conf node001:/root
 ./goscp -P 2222 -r ./pkg_dir admin@192.168.0.60:/opt/
 
-# 5) 전체 옵션표와 특정 옵션의 실제 출력 예시 확인
+# 5) 서버마다 다른 파일 보내기 (jobs.txt 한 줄: svrA  A.txt  /root)
+./goscp -w jobs.txt
+
+# 6) 전체 옵션표와 특정 옵션의 실제 출력 예시 확인
 ./goscp -h
 ./goscp -h -b
 ```
@@ -62,7 +66,7 @@
 | lane recover | 4. 구제·결과 정리 |
 | cli | 1. 인자·호스트 파싱 | frontend | prep |
 | manifest | 2. 원본 스캔·SHA-256 계산 | backend | prep | source:manifest |
-| guard_chk | 3. 0바이트·치명경로·용량제한 | security | prep | source:guard |
+| guard_chk | 3. 0바이트·용량제한·미리보기 | security | prep | source:guard |
 | dial | 4. DNS·SSH 접속 (키 우선) | backend | conn | source:auth |
 | pre | 5. 원격 사전점검 (경로·여유·FS) | backend | conn | source:preflight |
 | stage | 6. .tmp·tar 스트리밍 수신 | backend | sync | source:single |
@@ -81,9 +85,9 @@
 | rescue > files | 재시도 후 정리 |
 
 @steps id=flow-steps
-| s1 | 1. 인자·호스트 파싱 | `-w` 파일의 `svr[01-10]` 범위식을 펼치고 중복을 제거합니다. `-w` 가 없으면 마지막 인자를 `user@host:경로` 로 해석합니다. | goscp-flow | cli |
+| s1 | 1. 인자·호스트 파싱 | `-w` 파일의 `svr[01-10]` 범위식을 펼치고 중복을 제거합니다. 한 줄이 `서버 파일 /목적지` 세 칸이면 서버마다 다른 파일을 보냅니다. `-w` 가 없으면 마지막 인자를 `user@host:경로` 로 해석합니다. | goscp-flow | cli |
 | s2 | 2. 원본 스캔·SHA-256 계산 | `prepareSources` 가 모든 파일 크기·권한·SHA-256 해시를 1회 계산하고 `64MB` 이하는 메모리에 적재합니다. | goscp-flow | manifest |
-| s3 | 3. 0바이트·치명경로·용량제한 | 빈 파일과 `/etc/passwd` 같은 치명 경로를 차단하고, 총 용량에 따라 `calcEffectiveConcurrency` 가 병렬 수 상한을 적용합니다. | goscp-flow | guard_chk |
+| s3 | 3. 0바이트·용량제한·미리보기 | 빈 파일을 차단하고, 총 용량에 따라 `calcEffectiveConcurrency` 가 병렬 수 상한을 적용합니다. 서버마다 파일이 다르면 보낼 내용을 표로 먼저 보여 줍니다. | goscp-flow | guard_chk |
 | s4 | 4. DNS·SSH 접속 (키 우선) | 순수 Go DNS 리졸버로 이름 해석 뒤 개인키 인증을 먼저 시도하고, 실패 호스트만 `-p` 비밀번호로 폴백합니다. | goscp-flow | dial |
 | s5 | 5. 원격 사전점검 (경로·여유·FS) | 데이터 전송 전에 디렉토리 존재 여부, 공유 스토리지 다중 쓰기, `df -Pk` 여유 공간(`전송크기 + max(50MB, 10%)`)을 먼저 점검합니다. | goscp-flow | pre |
 | s6 | 6. .tmp·tar 스트리밍 수신 | 단일 파일은 `.goscp.*.tmp` 로, `-r`·다중 파일은 `tar` 스트림으로 임시 스테이징 폴더에 받습니다. | goscp-flow | stage |
@@ -138,7 +142,7 @@
 | 원격 디렉토리 부재 감지 | 없는 경로를 파일로 오생성하지 않고 차단 후 말미에 `mkdir -p` 재전송 질문 | `-mkdir` 로 자동 생성 |
 | 원격 디스크 여유 점검 | `df -Pk` 여유가 `전송크기 + max(50MB, 10%)` 미만이면 전송 전 차단 | (차단 후 `_res_fail` 기록) |
 | 공유 스토리지 다중 쓰기 차단 | 다중 호스트일 때 `/user/`, `nfs`, `autofs`, `lustre`, `gpfs`, `cifs` 차단 | `-dnlgjawkrdjqghkrdls` |
-| 치명 시스템 경로 가드 | `/`, `/etc/passwd`, `/etc/shadow`, `/boot/*`, `/dev/*` 덮어쓰기 차단 | `-dnlgjawkrdjqghkrdls` + 재입력 |
+| 세 칸 목록 사전 확인 | 틀린 줄이 하나라도 있으면 아무것도 보내지 않고 줄 번호를 모두 알려 줌 (시스템 경로는 막지 않음) | 항상 활성 |
 | 0바이트 빈 파일 차단 | 빈 파일(0 byte)로 설정 파일을 덮어쓰는 실수를 시작 전 차단 | `-allow-empty` |
 
 ## 실패하면 어떤 파일이 남고 어떻게 복구하나요? {#recovery}

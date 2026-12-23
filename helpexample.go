@@ -2,11 +2,10 @@ package main
 
 // goscp -h <옵션> : 옵션 설명 + 사용법(살펴보는 옵션만 다른 색) + 실제 출력 예시를 보여준다.
 // 출력 예시는 문자열을 임의로 적지 않고, 가짜 호스트 결과(svr1~svr11)를 실제 출력 함수
-// (printBunched, printUnreachableGroup, printSummary, renderHangListLocked, confirmDangerHosts,
-// printDangerBlocked, calcEffectiveConcurrency 등)에 넣어 만든다.
+// (printBunched, printUnreachableGroup, printSummary, renderHangListLocked, jobPlanText,
+// calcEffectiveConcurrency 등)에 넣어 만든다.
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -23,7 +22,10 @@ func stripANSI(s string) string {
 
 const colorHelpOpt = "\033[1;35m"
 
-const exampleHostFile = "hostnamefile"
+const (
+	exampleHostFile = "hostnamefile"
+	exampleJobFile  = "joblist"
+)
 
 var exampleElapsed = 2*time.Second + 41372915*time.Nanosecond
 
@@ -172,25 +174,6 @@ func captureOutput(fn func()) string {
 	return string(<-done)
 }
 
-type echoLines struct{ lines []string }
-
-func (e *echoLines) Read(p []byte) (int, error) {
-	if len(e.lines) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, e.lines[0]+"\n")
-	fmt.Fprint(os.Stderr, e.lines[0]+"\n")
-	e.lines = e.lines[1:]
-	return n, nil
-}
-
-func withInput(lines []string, fn func()) {
-	save := stdinReader
-	stdinReader = bufio.NewReader(&echoLines{lines: lines})
-	defer func() { stdinReader = save }()
-	fn()
-}
-
 type exampleRun struct {
 	hosts       []string
 	msgs        map[string]string
@@ -270,6 +253,7 @@ func (r exampleRun) run() {
 		total:           len(r.hosts),
 		concurrency:     conc,
 		success:         success,
+		reachable:       success,
 		elapsed:         exampleElapsed,
 		pmMode:          r.pm,
 		osInstallHosts:  r.osInstall,
@@ -326,6 +310,11 @@ func helpExamples() map[string][]helpExample {
 				args: []string{"-w", exampleHostFile, "./app.conf", "/etc/myapp/app.conf"},
 				note: exampleHostFile + " 내용이 \"svr[1-10]\" 한 줄이면 svr1 ~ svr10 10대로 확장되어 병렬 복사됩니다.",
 				run:  defaultCopyRun().run,
+			},
+			{
+				args: []string{"-w", exampleJobFile},
+				note: exampleJobFile + " 내용이 \"svrA  A.txt  /root\", \"svrB  X  /tmp\", \"svr[01-10]  app.conf  /etc/myapp/\" 세 줄인 예시입니다(서버마다 다른 파일).",
+				run:  jobExample,
 			},
 			{
 				args: []string{"./app.conf", "svr1:/root"},
@@ -523,29 +512,43 @@ func helpExamples() map[string][]helpExample {
 		}},
 		"dnlgjawkrdjqghkrdls": {
 			{
-				args: []string{"-w", exampleHostFile, "./passwd.new", "/etc/passwd"},
-				note: "치명 경로에 옵션 없이 복사를 시도하면 즉시 차단됩니다(종료코드 1).",
+				args: []string{"-w", exampleHostFile, "./app.conf", "/user/shared/app.conf"},
+				note: "여러 서버가 같은 공유 스토리지에 동시에 쓰는 전송은 옵션 없이는 차단됩니다.",
 				run: func() {
-					if isDangerousRemotePath("/etc/passwd") {
-						printDangerBlocked("/etc/passwd")
-					}
+					hosts := exampleHosts(2)
+					blocked := (&remoteOpError{code: "SHARED_FS", detail: "/user/(autofs)"}).Error()
+					exampleRun{hosts: hosts, copyFail: sameMsgs(hosts, blocked)}.run()
 				},
 			},
 			{
-				args: []string{"-w", exampleHostFile, "-dnlgjawkrdjqghkrdls", "./passwd.new", "/etc/passwd"},
-				note: "대상 호스트를 재입력(svr[1-10], 빈 줄로 끝)하고 y 를 입력해 승인한 예시입니다.",
+				args: []string{"-w", exampleHostFile, "-dnlgjawkrdjqghkrdls", "./app.conf", "/user/shared/app.conf"},
+				note: "옵션을 주면 차단하지 않고 보냅니다.",
 				run: func() {
-					exampleRun{
-						hosts: hosts10,
-						msgs:  sameMsgs(hosts10, "완료 -> /etc/passwd (2.4KB, sha256:c1dfd96eea8c) (.bak 백업)"),
-						before: func() {
-							withInput([]string{"svr[1-10]", "", "y"}, func() { confirmDangerHosts(hosts10, "/etc/passwd") })
-						},
-					}.run()
+					hosts := exampleHosts(2)
+					exampleRun{hosts: hosts, msgs: sameMsgs(hosts, "완료 -> /user/shared/app.conf (1.2KB, sha256:9f86d081884c)")}.run()
 				},
 			},
 		},
 	}
+}
+
+// jobExample은 세 칸 목록 실행 화면(보내기 전 표 -> 결과 -> 요약)을 보여준다.
+func jobExample() {
+	var jobs []sendJob
+	add := func(hosts, src, dest string, size int64) {
+		for _, h := range expandHostLine(hosts) {
+			jobs = append(jobs, sendJob{host: h, src: src, dest: dest, manifest: &sourceManifest{totalBytes: size}, listed: true})
+		}
+	}
+	add("svrA", "A.txt", "/root", 1229)
+	add("svrB", "X", "/tmp", 312)
+	add("svr[01-10]", "app.conf", "/etc/myapp/", 1229)
+	fmt.Fprint(os.Stderr, jobPlanText(exampleJobFile, jobs))
+	for _, j := range jobs {
+		msg := fmt.Sprintf("%s 완료 -> %s/%s (%s, sha256:9f86d081884c)", j.src, strings.TrimSuffix(j.dest, "/"), j.src, formatBytes(j.manifest.totalBytes))
+		fmt.Fprintln(os.Stdout, colorizeOut(colorGreen, j.host+": "+msg))
+	}
+	printSummary(runSummary{total: 12, jobs: len(jobs), concurrency: defaultConcurrency, success: len(jobs), elapsed: exampleElapsed})
 }
 
 func monitorExample() {

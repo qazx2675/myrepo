@@ -391,14 +391,12 @@ func (c *hostCtl) setConn(conn net.Conn) {
 }
 
 var (
-	activeMu      sync.Mutex
-	activeHosts   = map[string]*hostCtl{}
-	abortCh       = make(chan struct{})
-	abortOnce     sync.Once
-	aborted       int32
-	notRunCount   int64
-	canceledMu    sync.Mutex
-	canceledHosts []string
+	activeMu    sync.Mutex
+	activeHosts = map[string]*hostCtl{}
+	abortCh     = make(chan struct{})
+	abortOnce   sync.Once
+	aborted     int32
+	notRunCount int64
 )
 
 func resetExecState() {
@@ -408,9 +406,6 @@ func resetExecState() {
 	timingMu.Lock()
 	hostTimes = map[string]*hostTiming{}
 	timingMu.Unlock()
-	canceledMu.Lock()
-	canceledHosts = nil
-	canceledMu.Unlock()
 	abortCh = make(chan struct{})
 	abortOnce = sync.Once{}
 	atomic.StoreInt32(&aborted, 0)
@@ -456,13 +451,6 @@ func abortAll() {
 		close(abortCh)
 	})
 	cancelActiveHosts()
-}
-
-func handleCanceled(host string) {
-	emit(os.Stderr, colorize(colorYellow, fmt.Sprintf("%s: 사용자 취소", host))+"\n")
-	canceledMu.Lock()
-	canceledHosts = append(canceledHosts, host)
-	canceledMu.Unlock()
 }
 
 var interruptOnce sync.Once
@@ -597,6 +585,8 @@ func formatRate(bytesPerSec float64) string {
 type progressTracker struct {
 	totalHosts   int
 	perHostBytes int64
+	sizes        []int64 // 작업마다 크기가 다를 때만 채움 (비어 있으면 모두 perHostBytes)
+	unit         string  // 진행률에 쓰는 단위: 서버는 "대", 세 칸 목록은 "건"
 	label        string
 	singleMode   bool
 	startTime    time.Time
@@ -612,12 +602,32 @@ func newProgressTracker(totalHosts int, perHostBytes int64, label string, single
 	return &progressTracker{
 		totalHosts:   totalHosts,
 		perHostBytes: perHostBytes,
+		unit:         "대",
 		label:        label,
 		singleMode:   singleMode,
 		startTime:    time.Now(),
 		sent:         make([]int64, totalHosts),
 		done:         make([]int32, totalHosts),
 	}
+}
+
+// newBatchTracker는 작업마다 다른 크기를 반영한 병렬 모드 진행률을 만든다.
+func newBatchTracker(jobs []sendJob) *progressTracker {
+	pt := newProgressTracker(len(jobs), 0, "", false)
+	for _, j := range jobs {
+		pt.sizes = append(pt.sizes, j.manifest.totalBytes)
+		if j.listed {
+			pt.unit = "건"
+		}
+	}
+	return pt
+}
+
+func (pt *progressTracker) sizeOf(i int) int64 {
+	if i < len(pt.sizes) {
+		return pt.sizes[i]
+	}
+	return pt.perHostBytes
 }
 
 func (pt *progressTracker) addBytes(hostIdx int, n int64) {
@@ -643,22 +653,24 @@ func (pt *progressTracker) markDone(hostIdx int) {
 func (pt *progressTracker) snapshot() (pct int64, doneCnt int64, sentBytes int64, totalExpected int64, rate float64, etaStr string) {
 	doneCnt = atomic.LoadInt64(&pt.doneCount)
 	sentBytes = atomic.LoadInt64(&pt.totalSent)
-	totalExpected = int64(pt.totalHosts) * pt.perHostBytes
+	for i := 0; i < pt.totalHosts; i++ {
+		totalExpected += pt.sizeOf(i)
+	}
 
 	if pt.totalHosts <= 0 || doneCnt >= int64(pt.totalHosts) {
 		pct = 100
 	} else {
 		progressSum := float64(doneCnt)
-		if pt.perHostBytes > 0 {
+		if totalExpected > 0 {
 			for i := 0; i < pt.totalHosts; i++ {
 				if atomic.LoadInt32(&pt.done[i]) != 0 {
 					continue
 				}
 				s := atomic.LoadInt64(&pt.sent[i])
-				if s <= 0 {
+				if s <= 0 || pt.sizeOf(i) <= 0 {
 					continue
 				}
-				frac := float64(s) / float64(pt.perHostBytes)
+				frac := float64(s) / float64(pt.sizeOf(i))
 				if frac > 0.95 {
 					frac = 0.95
 				}
@@ -707,11 +719,11 @@ func (pt *progressTracker) formatLine() string {
 		}
 	} else {
 		if totalExpected > 0 {
-			line = fmt.Sprintf("%s %3d%%  %d/%d대  %s/%s  %s  %s",
-				bar, pct, doneCnt, pt.totalHosts, formatBytes(sentBytes), formatBytes(totalExpected), formatRate(rate), etaStr)
+			line = fmt.Sprintf("%s %3d%%  %d/%d%s  %s/%s  %s  %s",
+				bar, pct, doneCnt, pt.totalHosts, pt.unit, formatBytes(sentBytes), formatBytes(totalExpected), formatRate(rate), etaStr)
 		} else {
-			line = fmt.Sprintf("%s %3d%%  %d/%d대  %s",
-				bar, pct, doneCnt, pt.totalHosts, etaStr)
+			line = fmt.Sprintf("%s %3d%%  %d/%d%s  %s",
+				bar, pct, doneCnt, pt.totalHosts, pt.unit, etaStr)
 		}
 		if monitorOn {
 			line += fmt.Sprintf("  [Enter: 행리스트 - %d초+ %d대]", int(hangThreshold.Seconds()), countHangRunning())

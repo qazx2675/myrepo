@@ -54,6 +54,11 @@ type sourceManifest struct {
 
 // prepareSources는 로컬 경로들을 검증·스캔하고, 크기·권한·SHA-256 해시를 1회 계산한다.
 func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceManifest, error) {
+	return prepareSourcesWithin(paths, recursive, allowEmpty, memCacheLimitBytes)
+}
+
+// prepareSourcesWithin은 합계가 memLimit 이하일 때만 내용을 메모리에 올린다.
+func prepareSourcesWithin(paths []string, recursive bool, allowEmpty bool, memLimit int64) (*sourceManifest, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("전송할 로컬 파일이 지정되지 않았습니다")
 	}
@@ -203,7 +208,7 @@ func prepareSources(paths []string, recursive bool, allowEmpty bool) (*sourceMan
 		m.singleName = m.files[0].relPath
 	}
 
-	if m.totalBytes <= memCacheLimitBytes {
+	if m.totalBytes <= memLimit {
 		m.inMemory = true
 		for i := range m.entries {
 			if m.entries[i].isDir {
@@ -400,6 +405,7 @@ type hostResult struct {
 	message    string // 출력할 성공/오류 메시지
 	missingDir string // outcomeMissingDir 일 때 누락된 디렉토리 경로
 	svrautoBad bool
+	notRun     bool // 전체 중단으로 시도하지 않음(outcomeCanceled)
 }
 
 type transferOpts struct {
@@ -1127,62 +1133,95 @@ func runSingleTransfer(host string, m *sourceManifest, topSingleDirName, remoteD
 	return res
 }
 
-// runBatchTransfer는 호스트 목록에 대해 지정된 동시성으로 병렬 전송을 수행한다.
-func runBatchTransfer(hosts []string, m *sourceManifest, topSingleDirName, remoteDest string, opts transferOpts, concurrency int, dnsSem chan struct{}, showProgress bool, monitor bool, completed *int64) []hostResult {
-	results := make([]hostResult, len(hosts))
+// stopsHost는 이 결과가 나온 서버에 남은 파일도 보내 볼 필요가 없는지 판단한다.
+func (r hostResult) stopsHost() bool {
+	switch r.outcome {
+	case outcomeNetFail, outcomeRefused, outcomeAuthFail, outcomeCanceled, outcomeOSInstall:
+		return true
+	}
+	return false
+}
+
+// runBatchTransfer는 작업들을 지정된 동시성으로 병렬 전송하고, 작업 순서와 같은 순서로 결과를 돌려준다.
+// 서버가 같은 작업들은 목록 순서대로 하나씩 보낸다(한 서버에 접속이 몰려 sshd 가 끊는 것을 막음).
+func runBatchTransfer(jobs []sendJob, opts transferOpts, concurrency int, dnsSem chan struct{}, showProgress bool, monitor bool) []hostResult {
+	results := make([]hostResult, len(jobs))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, concurrency)
 
-	pt := newProgressTracker(len(hosts), m.totalBytes, m.displayLabel(topSingleDirName), false)
+	pt := newBatchTracker(jobs)
 	stopProgress := startProgressLoop(pt, showProgress, monitor)
 
-	for i, h := range hosts {
-		wg.Add(1)
-		go func(idx int, host string) {
-			defer wg.Done()
-			defer atomic.AddInt64(completed, 1)
-			select {
-			case sem <- struct{}{}:
-			case <-abortCh:
-				atomic.AddInt64(&notRunCount, 1)
-				pt.markDone(idx)
-				results[idx] = hostResult{host: host, outcome: outcomeCanceled, message: "전체 중단으로 미실행"}
-				return
-			}
-			defer func() { <-sem }()
-			if atomic.LoadInt32(&aborted) == 1 {
-				atomic.AddInt64(&notRunCount, 1)
-				pt.markDone(idx)
-				results[idx] = hostResult{host: host, outcome: outcomeCanceled, message: "전체 중단으로 미실행"}
-				return
-			}
-			res := transferToHost(host, m, topSingleDirName, remoteDest, opts, dnsSem, func(n int64) {
-				pt.addBytes(idx, n)
-			})
-			results[idx] = res
-			pt.markDone(idx)
-			if showProgress && stderrTTY {
-				setProgressText(pt.formatLine())
-			}
+	runOne := func(idx int, prev *hostResult) hostResult {
+		job := jobs[idx]
+		notRun := hostResult{host: job.host, outcome: outcomeCanceled, message: "전체 중단으로 미실행", notRun: true}
+		if prev != nil && !prev.notRun {
+			return *prev
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-abortCh:
+			atomic.AddInt64(&notRunCount, 1)
+			return notRun
+		}
+		defer func() { <-sem }()
+		if atomic.LoadInt32(&aborted) == 1 {
+			atomic.AddInt64(&notRunCount, 1)
+			return notRun
+		}
+		return transferToHost(job.host, job.manifest, job.topDir, job.dest, opts, dnsSem, func(n int64) {
+			pt.addBytes(idx, n)
+		})
+	}
 
-			switch res.outcome {
-			case outcomeOK:
-				if !opts.bunchMode {
-					emit(os.Stdout, colorizeOut(colorGreen, fmt.Sprintf("%s: %s", host, res.message))+"\n")
+	perHost := map[string][]int{}
+	for i, j := range jobs {
+		perHost[j.host] = append(perHost[j.host], i)
+	}
+	for _, h := range jobHosts(jobs) {
+		wg.Add(1)
+		go func(idxs []int) {
+			defer wg.Done()
+			var stop *hostResult
+			for _, idx := range idxs {
+				res := runOne(idx, stop)
+				if res.stopsHost() {
+					keep := res
+					stop = &keep
 				}
-			case outcomeOSInstall:
-				emit(os.Stderr, colorize(colorYellow, fmt.Sprintf("%s: %s", host, res.message))+"\n")
-			case outcomeCanceled:
-				if res.message == "사용자 취소" {
-					handleCanceled(host)
+				if jobs[idx].listed {
+					if res.outcome == outcomeOK {
+						res.message = jobs[idx].src + " " + res.message
+					} else {
+						res.message = fmt.Sprintf("%s -> %s : %s", jobs[idx].src, jobs[idx].dest, res.message)
+					}
 				}
-			default:
-				emit(os.Stderr, colorize(colorRed, fmt.Sprintf("%s: ERROR: %s", host, res.message))+"\n")
+				results[idx] = res
+				pt.markDone(idx)
+				if showProgress && stderrTTY {
+					setProgressText(pt.formatLine())
+				}
+				if !res.notRun {
+					emitResult(res, opts.bunchMode)
+				}
 			}
-		}(i, h)
+		}(perHost[h])
 	}
 
 	wg.Wait()
 	stopProgress(false)
 	return results
+}
+
+func emitResult(res hostResult, bunchMode bool) {
+	switch res.outcome {
+	case outcomeOK:
+		if !bunchMode {
+			emit(os.Stdout, colorizeOut(colorGreen, fmt.Sprintf("%s: %s", res.host, res.message))+"\n")
+		}
+	case outcomeOSInstall, outcomeCanceled:
+		emit(os.Stderr, colorize(colorYellow, fmt.Sprintf("%s: %s", res.host, res.message))+"\n")
+	default:
+		emit(os.Stderr, colorize(colorRed, fmt.Sprintf("%s: ERROR: %s", res.host, res.message))+"\n")
+	}
 }
