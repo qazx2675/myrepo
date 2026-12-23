@@ -11,6 +11,7 @@ Ctrl+→ 또는 Alt+F   회색 제안을 한 단어만 넣기
 Tab 또는 Esc Esc   명령·파일·폴더·호스트 이름 완성 (여러 개면 목록) — 회색 제안은 넣지 않음
                    명령 뒤에선 하위 명령·옵션·서비스 이름도 (systemctl st→status, sshd), -로 시작하면 옵션
                    목록에 짧은 설명이 붙고 짧은 옵션은 한 줄로 먼저 · ls -la 처럼 붙여 써도 확정 · 친 옵션은 목록에서 빠짐
+                   gossh·pdsh·ssh 로 보내는 명령도 (따옴표 안 포함): gossh -w 호스트파일 "systemc → "systemctl (후보는 이 서버 기준)
                    설명 끄기: <설치경로>/etc/complete.conf 에 desc off 한 줄 (예시 complete.conf.sample)
 Ctrl+D (줄 끝)      완성 후보 목록만 보기 (tcsh 와 같음) · set complete=enhance 면 대소문자 무시
 Ctrl+R              기록 검색: 예전에 친 명령을 글자 몇 개로 찾습니다 (↑↓ 고르기 · Enter 넣기 · ESC 취소)

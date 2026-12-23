@@ -69,12 +69,15 @@ SECTIONS = [
         ],
         "items": [
             "`systemctl st` → `status`, `systemctl status ss` → `sshd`, `ls -la` 처럼 붙인 옵션도 Tab 으로 확정",
+            "**gossh·pdsh·ssh 로 보내는 명령 (v1.16)**: `gossh -w hosts.txt \"systemc` 에서 Tab 을 누르면 `\"systemctl` 로 완성됩니다. 큰따옴표·작은따옴표 안이나 따옴표 없이도 되고, 그 뒤의 하위 명령·옵션·서비스 이름·경로와 `|` `;` `&&` 뒤의 명령도 완성합니다.",
+            "이때 후보는 gosh 가 도는 서버의 명령과 파일입니다. 원격 서버에 접속하지 않으므로 원격에만 있는 명령이나 파일은 나오지 않습니다. 그대로 끝까지 치면 됩니다.",
             "이미 친 옵션은 목록에서 빠지고, 짧은 옵션이 먼저 나옵니다. 설명은 `<설치경로>/etc/complete.conf` 에 `desc off` 한 줄로 끕니다.",
             "줄 끝 `Ctrl+D` 는 tcsh 처럼 후보만 보여 주고, `Esc` 두 번은 이름 완성입니다.",
         ],
         "figs": [
             ("src/t1_desc.png", "tab-option-desc", "ls - 뒤 Tab: 옵션마다 짧은 설명이 붙습니다."),
             ("src/t2_sub.png", "tab-subcommand", "systemctl st 뒤 Tab: 하위 명령 status 로 완성됩니다."),
+            ("src/t3_remote.png", "37:tab-remote-quote", "gossh -w hosts.txt \"systemc 뒤 Tab: 따옴표 안에서도 명령 이름이 완성되고, 이어서 st 뒤 Tab 은 하위 명령 목록을 보여 줍니다."),
             ("t1_tab_list.png", "tab-file-list", "회색 제안이 떠 있어도 Tab 은 이 폴더의 파일 목록을 보여 줍니다."),
             ("t2_ctrld.png", "ctrl-d-list", "줄 끝 Ctrl+D: 후보만 보고 입력줄은 그대로입니다."),
         ],
@@ -248,9 +251,13 @@ def figures():
     n = 0
     for si, sec in enumerate(SECTIONS, 1):
         for fi, (src, slug, cap) in enumerate(sec.get("figs", []), 1):
-            n += 1
+            if ":" in slug:  # "37:이름" = 번호를 정해 줌 (중간에 그림을 넣어도 이미 첨부한 다른 그림 이름이 안 바뀌게)
+                num, slug = slug.split(":")
+            else:
+                n += 1
+                num = n
             path = os.path.join(HERE, src) if src.startswith("src/") else os.path.join(SHOW, src)
-            name = "gosh-%02d-%s.png" % (n, slug)
+            name = "gosh-%02d-%s.png" % (int(num), slug)
             res.append((si, fi, path, name, cap))
     return res
 

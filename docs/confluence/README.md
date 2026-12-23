@@ -1,11 +1,11 @@
 # gosh 사용 안내를 Confluence 에 올리기
 
-이 폴더의 파일은 `python3 docs/confluence/build.py` 로 만들고 `python3 docs/confluence/check.py` 로 점검합니다 (gosh v1.12.0 기준, 절 14개, 그림 36장).
+이 폴더의 파일은 `python3 docs/confluence/build.py` 로 만들고 `python3 docs/confluence/check.py` 로 점검합니다 (gosh v1.16.0 기준, 절 14개, 그림 37장).
 
 | 파일 | 쓰는 곳 |
 |---|---|
 | `gosh-confluence.xhtml` | **판 A (그림 넣기)**: 본문. 그림은 첨부 파일 이름(`gosh-01-…png`)으로 연결됨 |
-| `images/gosh-NN-*.png` | 판 A 에서 페이지에 첨부할 그림 36장 (영문 이름, 번호로 겹치지 않음) |
+| `images/gosh-NN-*.png` | 판 A 에서 페이지에 첨부할 그림 37장 (영문 이름, 번호로 겹치지 않음) |
 | `gosh-confluence-noimage.xhtml` | **판 B (그림 안 될 때)**: 본문. 절마다 "첨부한 gosh-guide.html 의 「번호. 제목」 그림 n-m 참고" |
 | `gosh-guide.html` | 판 B 에서 첨부할 안내 파일. 그림까지 한 파일(약 3MB)이라 폐쇄망에서도 열림. 절·그림 번호는 두 본문과 같음 |
 
@@ -14,7 +14,7 @@
 Confluence 의 저장 형식(storage format)은 그림을 `<ac:image><ri:attachment ri:filename="이름"/></ac:image>` 로 넣고, **같은 이름의 파일이 그 페이지에 첨부돼 있어야** 보입니다. 순서가 중요합니다.
 
 1. 새 페이지를 만들고 제목(예: `gosh 사용 안내`)만 넣어 **게시**합니다.
-2. 페이지의 `…` → **첨부 파일** 에서 `images/` 폴더의 png 36장을 한 번에 끌어다 놓습니다. 이름은 바꾸지 않습니다.
+2. 페이지의 `…` → **첨부 파일** 에서 `images/` 폴더의 png 37장을 한 번에 끌어다 놓습니다. 이름은 바꾸지 않습니다.
 3. 페이지 편집 → 툴바의 소스 편집기(`<>`) 를 열고, `gosh-confluence.xhtml` 내용을 전부 붙여 넣은 뒤 저장·게시합니다.
 4. 그림이 모두 보이는지 확인합니다. 빠진 그림은 첨부 이름이 본문의 이름과 다른 경우입니다.
 

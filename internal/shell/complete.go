@@ -170,20 +170,7 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		return out
 	}
 	if idx == 0 && !strings.ContainsRune(raw, '/') {
-		s.cmds.load(s.shellPATH)
-		seen := map[string]bool{}
-		for a := range s.aliases {
-			if s.hasPre(a, raw) {
-				seen[a] = true
-				out = append(out, cand{text: a, show: a})
-			}
-		}
-		for _, n := range s.cmds.list {
-			if s.hasPre(n, raw) && !seen[n] {
-				out = append(out, cand{text: n, show: n})
-			}
-		}
-		return out
+		return s.cmdCands(raw)
 	}
 	if first == "lk" && (idx == 1 || idx >= 2 && strings.HasPrefix(firstArg(s.buf.String()), "-d") || idx == 2 && firstArg(s.buf.String()) == "-n") && !strings.HasPrefix(raw, "-") {
 		// lk 바로가기 이름 완성
@@ -195,14 +182,38 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 		}
 		return out
 	}
+	return s.argOrFileCands(s.wordsBeforeCursor(), raw, first)
+}
+
+// cmdCands 는 명령 자리의 후보: alias 와 PATH 의 명령 이름.
+func (s *Session) cmdCands(raw string) []cand {
+	var out []cand
+	s.cmds.load(s.shellPATH)
+	seen := map[string]bool{}
+	for a := range s.aliases {
+		if s.hasPre(a, raw) {
+			seen[a] = true
+			out = append(out, cand{text: a, show: a})
+		}
+	}
+	for _, n := range s.cmds.list {
+		if s.hasPre(n, raw) && !seen[n] {
+			out = append(out, cand{text: n, show: n})
+		}
+	}
+	return out
+}
+
+// argOrFileCands 는 명령 인자 자리의 후보: 하위 명령·옵션, 없으면 파일·호스트 이름. words 는 커서 단어 앞의 단어들.
+func (s *Session) argOrFileCands(words []string, raw, first string) []cand {
 	dirOnly := first == "cd" || first == "pushd" || first == "rmdir" || first == "chdir"
 	if !dirOnly {
 		// 하위 명령·옵션·서비스 이름 (argcomp.go). 후보가 없으면 예전처럼 파일 이름
-		if cs, ok := s.argCands(s.wordsBeforeCursor(), raw); ok && len(cs) > 0 {
+		if cs, ok := s.argCands(words, raw); ok && len(cs) > 0 {
 			return cs
 		}
 	}
-	out = s.fileCands(raw, dirOnly)
+	out := s.fileCands(raw, dirOnly)
 	if !strings.ContainsRune(raw, '/') && hostCommand(first) {
 		for _, h := range knownHosts() {
 			if s.hasPre(h, raw) {
@@ -394,15 +405,28 @@ func lastRune(s string) (rune, int) {
 	return r, len(string(r))
 }
 
-// complete 는 Tab 완성이다.
-func (s *Session) complete() {
+// completion 은 커서 자리의 후보와, 바꿀 단어의 시작 위치·지금 글자(푼 것)·감싼 따옴표(원격 명령줄일 때만)를 구한다.
+func (s *Session) completion() (cs []cand, start int, raw string, quote rune) {
+	rcs, rstart, rraw, quote, remote := s.remoteCands()
+	if remote && len(rcs) > 0 {
+		return rcs, rstart, rraw, quote
+	}
 	word, start, idx := s.buf.currentWord()
 	first := firstWord(string(s.buf.r[:start]))
 	if seg := string(s.buf.r[:start]); strings.LastIndexAny(seg, ";|&`(") >= 0 {
 		seg = seg[strings.LastIndexAny(seg, ";|&`(")+1:]
 		first = firstWord(seg)
 	}
-	cs := s.candidates(word, idx, first)
+	cs = s.candidates(word, idx, first)
+	if remote && quote != 0 && rstart > start {
+		start = rstart // 여는 따옴표는 남긴다
+	}
+	return cs, start, unescapeWord(word), quote
+}
+
+// complete 는 Tab 완성이다.
+func (s *Session) complete() {
+	cs, start, raw, quote := s.completion()
 	switch len(cs) {
 	case 0:
 		s.out.WriteString("\a")
@@ -410,8 +434,10 @@ func (s *Session) complete() {
 		return
 	case 1:
 		c := cs[0]
-		ins := escapeWord(c.text)
-		if c.isDir {
+		ins, cut := escapeCand(c.text, quote)
+		if cut {
+			s.out.WriteString("\a")
+		} else if c.isDir {
 			ins += "/"
 		} else if !c.noSpace {
 			ins += " "
@@ -421,24 +447,20 @@ func (s *Session) complete() {
 		return
 	}
 	cp := s.commonPrefixC(cs)
-	if raw := unescapeWord(word); len([]rune(cp)) > len([]rune(raw)) ||
+	if len([]rune(cp)) > len([]rune(raw)) ||
 		(len([]rune(cp)) == len([]rune(raw)) && cp != raw && raw != "") {
-		s.buf.replaceWord(start, escapeWord(cp))
-		s.render()
-		return
+		if ins, _ := escapeCand(cp, quote); quote == 0 || ins != string(s.buf.r[start:s.buf.cur]) {
+			s.buf.replaceWord(start, ins)
+			s.render()
+			return
+		}
 	}
 	s.listCands(cs)
 }
 
 // listOnly 는 tcsh 의 줄 끝 Ctrl+D: 고치지 않고 완성 후보만 보여 준다.
 func (s *Session) listOnly() {
-	word, start, idx := s.buf.currentWord()
-	first := firstWord(string(s.buf.r[:start]))
-	if seg := string(s.buf.r[:start]); strings.LastIndexAny(seg, ";|&`(") >= 0 {
-		seg = seg[strings.LastIndexAny(seg, ";|&`(")+1:]
-		first = firstWord(seg)
-	}
-	cs := s.candidates(word, idx, first)
+	cs, _, _, _ := s.completion()
 	if len(cs) == 0 {
 		s.out.WriteString("\a")
 		s.render()

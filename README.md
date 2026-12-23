@@ -35,7 +35,7 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 
 ---
 
-> Confluence 에 올릴 사용 안내(저장 형식 XHTML, 그림 36장, 한 파일 HTML 안내)는 [docs/confluence](docs/confluence/README.md) 에 있습니다.
+> Confluence 에 올릴 사용 안내(저장 형식 XHTML, 그림 37장, 한 파일 HTML 안내)는 [docs/confluence](docs/confluence/README.md) 에 있습니다.
 
 ## 1. 빌드 및 설치 방법
 
@@ -196,6 +196,7 @@ v1.12.0 부터는 `install.sh` 가 설치 끝에 경유 서버 이름을 물어 
 | Alt+F / Ctrl+→ | 회색 제안에서 한 단어만 넣기 |
 | Tab · Esc Esc | csh 처럼 명령·파일·폴더·호스트 이름 완성 (여러 개면 공통 부분, 그다음 목록). 회색 제안이 떠 있어도 제안 대신 이름 완성. tcsh 에 `set complete=enhance`(또는 `igncase`)가 있으면 대소문자 무시 |
 | Tab (명령 뒤) | 하위 명령·옵션·값 완성: `systemctl st`→`status`, `systemctl status ss`→`sshd`, `journalctl -u`·`--unit=` 뒤 유닛, `nmcli con`·`ip addr`·`dnf`·`firewall-cmd --zone=` 등. `-` 로 시작하면 옵션 (표에 없는 명령은 man 페이지에서). 명령을 실행하지 않고 유닛 폴더·man 파일만 읽음. 후보가 없으면 예전처럼 파일 이름. 표 덧붙이기: `etc/complete.conf` (예시 `complete.conf.sample`) |
+| Tab (gossh·pdsh·ssh 로 보내는 명령, v1.16) | `gossh -w 호스트파일 "systemc`→`"systemctl` 처럼 큰따옴표·작은따옴표 안에서도(따옴표 없이도) 첫 단어는 명령 이름, 그 뒤는 하위 명령·옵션·서비스·경로 완성. <code>&#124;</code> `;` `&&` 뒤도 같음. 여는 따옴표는 그대로 남고, 따옴표를 깨는 글자가 든 이름은 그 앞까지만 넣음. 후보는 이 서버의 명령·파일이라 원격에만 있는 것은 나오지 않음(원격에 접속하지 않음). `gossh -w`·`-J` 뒤와 `cat "파일` 같은 다른 따옴표는 예전 그대로 |
 | Tab 목록 (v1.8) | 이름 옆에 짧은 설명 (자주 쓰는 명령은 한글, 그 밖의 옵션은 man 의 첫 문장). 짧은 옵션(-a -l …)은 한 줄로 먼저, 긴 옵션은 아래. `ls -la` 처럼 붙여 쓴 짧은 옵션도 Tab 으로 확정. 줄에 이미 친 옵션은 목록에서 뺌. 설명 끄기: `etc/complete.conf` 에 `desc off` |
 | Ctrl+D (줄 끝) | 완성 후보 목록만 보기 (tcsh 와 같음). 빈 줄에서는 gosh 종료 |
 | Ctrl+R | 기록 검색: 예전에 친 명령을 글자 몇 개로 찾음 — 글자 순서만 맞으면 됨 (↑↓ 선택 · Enter 넣기 · ESC 취소). gosh 기록 파일 전체와 tcsh 기록(`~/.history` 또는 `$histfile`)까지 찾습니다 (`set history` 로 출력을 줄여 놓아도 상관없음) |

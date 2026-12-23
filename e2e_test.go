@@ -1222,6 +1222,24 @@ func TestE2EArgComplete(t *testing.T) {
 	p.run("", "ARGS: -la --no-pager")
 }
 
+// TestE2ERemoteQuoteComplete 는 gossh 로 보내는 따옴표 안에서 Tab 으로 완성한 줄이 csh 에서 그대로 한 인자로 넘어가는지 본다 (v1.16.0).
+func TestE2ERemoteQuoteComplete(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "gossh"), []byte("#!/bin/sh\necho \"N=$# LAST=[$3]\"\n"), 0755)
+	os.WriteFile(filepath.Join(bin, "zzremotecmd"), []byte("#!/bin/sh\n"), 0755)
+	p := startGosh(t, 24, 100, "PATH="+bin+":"+os.Getenv("PATH"))
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "my file.txt"), nil, 0644)
+	os.WriteFile(filepath.Join(d, "hosts.txt"), nil, 0644)
+	p.run("cd "+d, "")
+	for _, q := range []string{`"`, "'"} {
+		p.send("gossh -w ho\t" + q + "zzrem\t-x my\t| zzrem")
+		p.send("\x1b\x1b")
+		p.send(q)
+		p.run("", `N=3 LAST=[zzremotecmd -x my\ file.txt | zzremotecmd ]`)
+	}
+}
+
 // TestE2EPromptAboveBar 는 프롬프트마다 커서를 셸 영역 안으로 되돌리는 순서열을 보내고,
 // 소프트 리셋(\e[!p)으로 풀린 스크롤 영역을 다시 잡는지 본다 (v1.8.3).
 // less·top 실행 중 창 크기가 바뀌면 끝날 때 커서가 상태줄 자리에 놓여 프롬프트가 가려지던 문제.
