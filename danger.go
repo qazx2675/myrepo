@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -70,23 +69,16 @@ func isDangerousCommand(cmd string) bool {
 }
 
 // parseConfirmHosts 는 재입력된 줄들을 호스트 목록으로 바꾼다.
-// 구분자는 공백·탭·쉼표·| 이고, 각 토큰은 -w 와 같은 expandHostLine 으로 범위식을 펼친다. 중복은 제거한다.
+// 구분자는 공백·탭·쉼표·| 이고, 각 줄은 -w 와 같은 hostsFromLine 으로 읽어 범위식을 펼친다. 중복은 제거한다.
 // -w 파일처럼 # 으로 시작하는 줄은 주석으로 보고 건너뛴다(호스트 파일 내용을 그대로 붙여 넣어도 일치하게).
 func parseConfirmHosts(lines []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		for _, tok := range strings.FieldsFunc(line, func(r rune) bool {
-			return r == ',' || r == '|' || unicode.IsSpace(r)
-		}) {
-			for _, h := range expandHostLine(tok) {
-				if !seen[h] {
-					seen[h] = true
-					out = append(out, h)
-				}
+		for _, h := range hostsFromLine(line, ",|") {
+			if !seen[h] {
+				seen[h] = true
+				out = append(out, h)
 			}
 		}
 	}

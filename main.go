@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -463,6 +464,46 @@ func expandHostLine(line string) []string {
 	return results
 }
 
+// hostsFromLine은 -w 목록 파일의 한 줄을 호스트 목록으로 바꾼다. 공백과 seps 문자로 나누고 범위식을 펼친다.
+// # 으로 시작하는 줄과, -b 가 이름 줄 위아래에 찍는 구분선("-"만 있는 줄)은 건너뛴다. 그래서 -b 의 이름 줄을
+// 구분선까지 같이 복사해 넣어도 그대로 실행된다.
+func hostsFromLine(line, seps string) []string {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "#") || strings.Trim(line, "-") == "" {
+		return nil
+	}
+	var hosts []string
+	for _, tok := range splitHostTokens(line, seps) {
+		hosts = append(hosts, expandHostLine(tok)...)
+	}
+	return hosts
+}
+
+// splitHostTokens는 줄을 공백과 seps 문자로 나누되, 닫힌 대괄호 안(q[2660,2671])에서는 나누지 않는다.
+// 예전엔 괄호 안 쉼표에서도 나눠서, -b 요약을 목록 파일에 넣으면 "q[2660", "2671]" 같은 없는 서버가 됐다.
+func splitHostTokens(line, seps string) []string {
+	var out []string
+	start, inBracket := 0, false
+	for i, r := range line {
+		switch {
+		case r == '[':
+			next := strings.IndexAny(line[i+1:], "[]")
+			inBracket = next >= 0 && line[i+1+next] == ']'
+		case r == ']':
+			inBracket = false
+		case !inBracket && (unicode.IsSpace(r) || strings.ContainsRune(seps, r)):
+			if i > start {
+				out = append(out, line[start:i])
+			}
+			start = i + utf8.RuneLen(r)
+		}
+	}
+	if start < len(line) {
+		out = append(out, line[start:])
+	}
+	return out
+}
+
 // formatNum은 width>0이면 0-padding을 적용해 숫자를 문자열로 만든다.
 func formatNum(n, width int) string {
 	if width > 0 {
@@ -527,17 +568,50 @@ func foldRangeSetBracketed(nums []int, width int) string {
 	return "[" + foldRangeSet(nums, width) + "]"
 }
 
+// numGroup은 같은 폭으로 함께 접을 수 있는 숫자들이다(members 는 groupByWidth 에 준 목록의 위치).
+type numGroup struct {
+	nums    []int
+	members []int
+	width   int // 0-padding 폭, 0이면 패딩 없음
+}
+
+// groupByWidth는 숫자 문자열들을 함께 접어도 원래 표기로 되돌아가는 것끼리 나눈다(svr1 과 svr01 은 다른 서버).
+// 앞에 0이 붙은 숫자는 그 자릿수의 묶음에, 0이 없는 숫자는 자기 자릿수 이하인 가장 넓은 0 붙은 묶음에
+// (예: 009,010,100 -> [009-010,100]), 그런 묶음이 없으면 패딩 없는 묶음에 넣는다. 순서는 처음 나온 순서다.
+func groupByWidth(numStrs []string) []*numGroup {
+	padded := func(s string) bool { return len(s) > 1 && s[0] == '0' }
+	widths := map[int]bool{}
+	for _, s := range numStrs {
+		if padded(s) {
+			widths[len(s)] = true
+		}
+	}
+	byWidth := map[int]*numGroup{}
+	var groups []*numGroup
+	for i, s := range numStrs {
+		width := len(s)
+		for width > 0 && !widths[width] {
+			width--
+		}
+		g := byWidth[width]
+		if g == nil {
+			g = &numGroup{width: width}
+			byWidth[width] = g
+			groups = append(groups, g)
+		}
+		n, _ := strconv.Atoi(s) // 호출한 쪽이 숫자인지 확인한 것만 넘긴다
+		g.nums = append(g.nums, n)
+		g.members = append(g.members, i)
+	}
+	return groups
+}
+
 // compressHosts는 expandHostLine의 역방향이다: 접두어가 같은 호스트들의 끝자리 숫자를
 // clush(ClusterShell NodeSet)와 동일한 표기로 압축한다(예: "qwer[2660,2671,2676,2826-2829]").
 // 결과 토큰은 expandHostLine이 그대로 다시 풀 수 있는 형태라, 이 함수의 출력을 그대로
 // 파일에 저장해서 -w로 다시 넣어도 동작한다.
 func compressHosts(hosts []string) []string {
-	type group struct {
-		nums  []int
-		width int // 0-padding이 필요한 멤버가 있으면 그 폭(가장 넓은 것), 없으면 0
-	}
-
-	groups := map[string]*group{}
+	groups := map[string][]string{} // 접두어 -> 끝자리 숫자(문자열 그대로)
 	var order []string
 	var singles []string
 
@@ -547,30 +621,21 @@ func compressHosts(hosts []string) []string {
 			singles = append(singles, h)
 			continue
 		}
-		n, err := strconv.Atoi(numStr)
-		if err != nil {
+		if _, err := strconv.Atoi(numStr); err != nil {
 			singles = append(singles, h)
 			continue
 		}
-		g, exists := groups[prefix]
-		if !exists {
-			g = &group{}
-			groups[prefix] = g
+		if _, exists := groups[prefix]; !exists {
 			order = append(order, prefix)
 		}
-		g.nums = append(g.nums, n)
-		// ★ clush와 동일하게: 0-padding이 필요한 멤버(선행 0)가 하나라도 있으면 그 폭으로
-		// 통일해서 패딩하고, 전부 패딩이 없으면(자연수 그대로) 자릿수가 달라도 그냥 합친다
-		// (예: a9,a10,a11 -> a[9-11]).
-		if len(numStr) > 1 && numStr[0] == '0' && len(numStr) > g.width {
-			g.width = len(numStr)
-		}
+		groups[prefix] = append(groups[prefix], numStr)
 	}
 
 	var out []string
 	for _, prefix := range order {
-		g := groups[prefix]
-		out = append(out, prefix+foldRangeSetBracketed(g.nums, g.width))
+		for _, g := range groupByWidth(groups[prefix]) {
+			out = append(out, prefix+foldRangeSetBracketed(g.nums, g.width))
+		}
 	}
 	out = mergeRangeTokens(out)
 	out = append(out, singles...)
@@ -589,7 +654,6 @@ func mergeRangeTokens(tokens []string) []string {
 		a, b, bracket string
 	}
 	type member struct {
-		n      int
 		numStr string
 		token  string
 	}
@@ -605,36 +669,32 @@ func mergeRangeTokens(tokens []string) []string {
 		if !hasLetter(m[3]) {
 			continue
 		}
-		n, err := strconv.Atoi(m[2])
-		if err != nil {
+		if _, err := strconv.Atoi(m[2]); err != nil {
 			continue
 		}
 		k := key{a: m[1], b: m[3], bracket: m[4]}
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
-		groups[k] = append(groups[k], member{n: n, numStr: m[2], token: t})
+		groups[k] = append(groups[k], member{numStr: m[2], token: t})
 	}
 
 	replace := map[string]string{} // 원본 토큰 -> 합친 토큰(첫 멤버) 또는 "" (삭제)
 	for _, k := range order {
 		ms := groups[k]
-		if len(ms) < 2 {
-			continue // 합칠 상대가 없으면 그대로 둔다
-		}
-		width := 0
-		nums := make([]int, len(ms))
+		numStrs := make([]string, len(ms))
 		for i, m := range ms {
-			nums[i] = m.n
-			if len(m.numStr) > 1 && m.numStr[0] == '0' && len(m.numStr) > width {
-				width = len(m.numStr)
+			numStrs[i] = m.numStr
+		}
+		for _, g := range groupByWidth(numStrs) {
+			if len(g.members) < 2 {
+				continue // 합칠 상대가 없으면 그대로 둔다
 			}
+			for _, i := range g.members {
+				replace[ms[i].token] = ""
+			}
+			replace[ms[g.members[0]].token] = k.a + foldRangeSetBracketed(g.nums, g.width) + k.b + "[" + k.bracket + "]"
 		}
-		merged := k.a + foldRangeSetBracketed(nums, width) + k.b + "[" + k.bracket + "]"
-		for _, m := range ms {
-			replace[m.token] = ""
-		}
-		replace[ms[0].token] = merged
 	}
 
 	var out []string
@@ -810,17 +870,25 @@ func printBunched(hosts []string, outputs map[string]string) {
 }
 
 // printUnreachableGroup은 -b 모드에서 접속 자체가 안 된 호스트(타임아웃/Refused)를
-// 별도 그룹으로 묶어서 보여준다. 이 호스트들은 세션이 아예 생성되지 않아 결과 본문이
-// 없으므로(printBunched의 내용 비교 대상이 아님) 접속불가라는 이유 하나로만 묶는다.
+// 별도 그룹으로 보여준다. 이 호스트들은 세션이 아예 생성되지 않아 결과 본문이
+// 없으므로(printBunched의 내용 비교 대상이 아님) 접속불가라는 이유 하나로만 모은다.
+// 이름은 요약 표기로 묶지 않고 hosts(목록 파일) 순서대로 한 줄에 한 대씩 찍는다.
 // ★ 접속불가 그룹은 에러성 정보라 표준에러로 보낸다(printPdshStyle과 동일한 이유).
-func printUnreachableGroup(failedHosts, refusedHosts []string) {
-	unreachable := append(append([]string{}, failedHosts...), refusedHosts...)
+func printUnreachableGroup(hosts, failedHosts, refusedHosts []string) {
+	unreachable := map[string]bool{}
+	for _, h := range append(append([]string{}, failedHosts...), refusedHosts...) {
+		unreachable[h] = true
+	}
 	if len(unreachable) == 0 {
 		return
 	}
 	divider := strings.Repeat("-", 20)
 	fmt.Fprintln(os.Stderr, colorize(colorRed, divider))
-	fmt.Fprintln(os.Stderr, colorize(colorRed, strings.Join(compressHosts(unreachable), ",")))
+	for _, h := range hosts {
+		if unreachable[h] {
+			fmt.Fprintln(os.Stderr, colorize(colorRed, h))
+		}
+	}
 	fmt.Fprintln(os.Stderr, colorize(colorRed, divider))
 	fmt.Fprintln(os.Stderr, colorize(colorRed, "접속불가 (Timeout/Refused)"))
 }
@@ -1231,6 +1299,7 @@ var optionDocs = []optionDoc{
 	{"w", "<파일>", "호스트 목록 파일 (필수)", []string{
 		"한 줄에 호스트 하나, 또는 쉼표/공백으로 여러 개를 나열할 수 있습니다. # 으로 시작하는 줄은 주석입니다.",
 		"범위 표기를 지원합니다: esxi[0001-0020], qwer[2660,2671,2826-2829], hostname[0001-0002]ev[01-03]",
+		"-b 가 묶어서 출력한 서버 이름 줄을 그대로 넣어도 같은 서버들에 실행됩니다.",
 		"중복 호스트는 자동으로 제거됩니다. -w 파일, -w=파일, -w^파일, -w파일 형태 모두 가능합니다.",
 	}},
 	{"u", "<계정>", "SSH 접속 계정 (기본 root)", nil},
@@ -1264,7 +1333,8 @@ var optionDocs = []optionDoc{
 	}},
 	{"b", "", "결과가 같은 호스트끼리 묶어서 출력 (clush -b 방식)", []string{
 		"결과 본문이 같은 호스트를 esxi[0001-0010] 같은 요약 표기로 묶어 한 번만 출력합니다.",
-		"접속불가 호스트는 별도 그룹으로 표시됩니다. -script와 같이 쓰면 무시되고 호스트별로 출력합니다.",
+		"이름 줄을 -w 목록 파일에 그대로 넣으면 같은 서버들에 다시 실행됩니다(명령 결과 줄은 빼고 넣으세요).",
+		"접속불가 호스트는 별도 그룹에 한 줄에 한 대씩 표시됩니다. -script와 같이 쓰면 무시되고 호스트별로 출력합니다.",
 	}},
 	{"m", "", "행리스트보기 (오래 걸리는 호스트 확인)", []string{
 		fmt.Sprintf("실행 중 Enter를 누르면 %d초 이상 실행 중이거나 실행했던 호스트와 진행시간을 보여줍니다.", int(hangThreshold.Seconds())),
@@ -1830,19 +1900,9 @@ func main() {
 	// 스캐너가 조용히 멈춰서 호스트가 통째로 누락됐다. 최대 64MB까지 허용하고 오류는 알린다.
 	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
-			// ★ 한 줄에 "hostname1 hostname2 hostname3"처럼 공백(가로)으로 나열된 경우도
-			// 쉼표와 동일하게 각각 별도 호스트로 인식한다(쉼표+공백 혼용도 가능).
-			for _, token := range strings.FieldsFunc(line, func(r rune) bool {
-				return r == ',' || unicode.IsSpace(r)
-			}) {
-				if token != "" {
-					expanded := expandHostLine(token)
-					hosts = append(hosts, expanded...)
-				}
-			}
-		}
+		// ★ 한 줄에 "hostname1 hostname2 hostname3"처럼 공백(가로)으로 나열된 경우도
+		// 쉼표와 동일하게 각각 별도 호스트로 인식한다(쉼표+공백 혼용도 가능).
+		hosts = append(hosts, hostsFromLine(scanner.Text(), ",")...)
 	}
 	if err := scanner.Err(); err != nil {
 		log.Fatalf("호스트 파일을 읽는 중 오류가 발생했습니다: %v\n", err)
@@ -2058,7 +2118,7 @@ func main() {
 		writeRPMReport(rpmRefHost, rpmRef, hosts, bunchOutputs, unreachable, rpmReportFilename, rpmTabFilename, rpmDiffFilename, startTime)
 	} else if bunchMode {
 		printBunched(hosts, bunchOutputs)
-		printUnreachableGroup(failedHosts, refusedHosts)
+		printUnreachableGroup(hosts, failedHosts, refusedHosts)
 	}
 
 	// 결과 파일 생성 및 저장 (파일명은 실행 시작 시점에 이미 계산해 둠)

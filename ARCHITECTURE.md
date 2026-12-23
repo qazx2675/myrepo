@@ -23,6 +23,7 @@
 수정 요청별로 볼 곳 (모두 `main.go`):
 
 - **"옵션 추가"** → flag 정의 + README 4장 옵션 표 + `helpexample.go` 의 `helpExamples`(빠지면 `go test` 가 실패)
+- **"목록 파일 읽기·`-b` 요약 표기 변경"** → `hostsFromLine`·`splitHostTokens`·`expandHostLine`(읽기)과 `compressHosts`·`groupByWidth`·`mergeRangeTokens`(요약). 요약한 줄을 다시 읽으면 항상 같은 서버여야 하며 `hosts_test.go` 의 왕복 시험으로 확인
 - **"-sv 조사 동작 변경"** → `survey.go` (`main.go` 는 flag 정의와 `runSurvey` 호출만). 표 형식·키 해석은 `survey_test.go` 로 확인
 - **"-lu 접속 user 조회 동작 변경"** → `loginuser.go` (`main.go` 는 flag 정의와 `runLoginUser` 호출만). 시간 검사·스크립트·표 형식은 `loginuser_test.go` 로 확인 (스크립트는 가짜 로그 폴더 + `bash` 로 실행).
 - **"접속불가 판정·재검증 조정"** → DNS 선행 조회(`resolve.go`) / 재검증 부분

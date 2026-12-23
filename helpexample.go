@@ -254,7 +254,7 @@ func (r exampleRun) run() {
 		r.finish(outputs, r.unreachable)
 	} else if r.bunch {
 		printBunched(r.hosts, outputs)
-		printUnreachableGroup(r.unreachable, nil)
+		printUnreachableGroup(r.hosts, r.unreachable, nil)
 	}
 	if r.script {
 		return
