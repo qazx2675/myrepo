@@ -43,6 +43,15 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 
 ---
 
+## 2026-12-23 업데이트 (Confluence 에 올릴 페이지)
+
+`goscp` 와 레드햇 log check 는 두 판이 있습니다. 그림이 본문에 나오는 이미지 판을 먼저 쓰고, 그림이 안 나오면 가이드 첨부 판을 씁니다. 첨부할 파일과 순서는 각 폴더 README 에 있습니다. 아래 2026-12-19 표의 두 도구 행은 이 표로 바뀌었습니다.
+
+| 문서 폴더 | 이미지 판 (`images/` 의 PNG 첨부) | 가이드 첨부 판 (HTML 1개 첨부) | 바뀐 것 |
+|---|---|---|---|
+| [`goscp_docs/`](./goscp_docs/README.md) | `goscp.xhtml` (PNG 6장) | `goscp_guide_attach.xhtml` + `goscp_guide.html` | 12-23 판: 디렉토리 링크, `..` 거부, 쉼표 호스트 표기 |
+| [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (PNG 4장) | `rhel_log_check_guide_attach.xhtml` + `rhel_log_check_guide.html` | 질문 화면 추가, 화면 2장 다시 찍음, 설명 보완 |
+
 ## 2026-12-19 업데이트 (Confluence 에 올릴 페이지)
 
 | 구분 | 문서 폴더 | 올릴 페이지 | 바뀐 것 |
@@ -79,7 +88,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H13` | `T2` | [`setup_check_docs/`](./setup_check_docs/README.md) | [`setup_check.xhtml`](./setup_check_docs/setup_check.xhtml) | 신규 OS 설치 5상태 일괄 판정 및 `config_check`·`stress-test`(`-run`) 자동 연계 도구 |
 | `H14` | `T2` | [`stress-test_docs/`](./stress-test_docs/README.md) | [`stress_test.xhtml`](./stress-test_docs/stress_test.xhtml) | AWX `cpu`/`stress-ng` 부하 실행 및 `gossh` `/proc/loadavg` 1분 로드 감시·실행 판정 바이너리 |
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
-| `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 3장) |
+| `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 6장 포함) |
 
 ### VM (3개)
@@ -95,6 +104,6 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
 | `C1` | `T1` | [`gossh_docs/`](./gossh_docs/README.md) | [`gossh.xhtml`](./gossh_docs/gossh.xhtml), [`gossh_usage_guide.xhtml`](./gossh_docs/gossh_usage_guide.xhtml), [`gossh_guide.xhtml`](./gossh_docs/gossh_guide.xhtml) | `pdsh` 스타일 고속 병렬 SSH 실행 바이너리(다수 HPC·VM 도구의 공통 실행 기반) |
-| `C3` | `T1` | [`goscp_docs/`](./goscp_docs/README.md) | [`goscp.xhtml`](./goscp_docs/goscp.xhtml) | gossh 인증·결과 파일 규칙을 따르는 병렬 SCP 배포 바이너리. 도착 경로·크기·SHA-256 확인, .bak 백업, 진행률 막대 (PNG 5장) |
+| `C3` | `T1` | [`goscp_docs/`](./goscp_docs/README.md) | [`goscp.xhtml`](./goscp_docs/goscp.xhtml) | gossh 인증·결과 파일 규칙을 따르는 병렬 SCP 배포 바이너리. 도착 경로·크기·SHA-256 확인, .bak 백업, 진행률 막대 (PNG 6장) |
 | `C4` | `T4` | [`toolhub_docs/`](./toolhub_docs/README.md) | [`toolhub.xhtml`](./toolhub_docs/toolhub.xhtml) | 통합관리툴(mn·mnc, v0.4.0): 도구 목록 TUI·폴더 이동·추천 작업·질문 검색, 예전 mn 대체 (PNG 4장) |
 | `C2` | `T1` | [`dirmap_docs/`](./dirmap_docs/README.md) | [`dirmap.xhtml`](./dirmap_docs/dirmap.xhtml) | 자주 쓰는 디렉터리 트리 및 `FOLDER_DESC` 한글 주석을 함께 출력하는 Bash 스크립트 |

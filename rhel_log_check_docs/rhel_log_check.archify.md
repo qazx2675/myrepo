@@ -7,7 +7,7 @@
 - 리포트는 위에 호스트별 상세, **맨 아래에 전체 요약**이 있습니다. 긴 출력은 맨 아래부터 읽습니다.
 - 2026-12-17 부터 대상 서버의 로그인 셸이 `csh`·`tcsh` 여도 점검 스크립트를 `bash` 로 실행합니다.[](source:csh)
 
-@answer scope="rhel-log-health-check 브랜치 755f548e(2026-12-17) 기준 · 화면은 가짜 gossh 로 시험 로그 3대(node01~03)를 읽은 실제 실행 결과(-no-sar, hostname·로그는 시험값)"
+@answer scope="rhel-log-health-check 브랜치 755f548e(2026-12-17) 기준 · 화면은 가짜 gossh 로 시험 로그 3대(node01~03)를 읽은 실제 실행 결과(--no-sar, hostname·로그·설치일은 시험값)"
 @meta locale=ko
 @source readme title="README.md: 동작 방식, 플래그, 탐지 영역" path=README.md
 @source wrapper title="health_check.sh: 대화형 실행 스크립트" path=health_check.sh
@@ -21,7 +21,7 @@
 | 하는 일 | `/var/log/messages`(보관 로테이션 포함), `dmesg`, `last -F`, `sar` 를 읽어 치명 장애·재부팅·고부하 시점을 리포트로 만듭니다. |
 | 서버 변경 | 없음. 읽기 전용입니다. {good:읽기 전용} |
 | 접속 방법 | 관리 서버의 `gossh` 로 접속합니다. 호스트를 100대씩 묶어 실행합니다. |
-| 리포트 저장 | 화면과 같은 내용을 `LOG/health-report-<시각>.txt` 에 평문으로 저장합니다. |
+| 리포트 저장 | 화면과 같은 내용을 `LOG/health-report-<시각>.txt` 에 평문으로 저장합니다. `rhel-health-check` 를 직접 실행하면 현재 폴더에 `health-report-<시각>.txt` 로 저장합니다. |
 | 붙여넣기 안전 | 리포트의 모든 줄은 `# ` 로 시작합니다. 터미널에 잘못 붙여 넣어도 명령이 실행되지 않습니다. |
 | 판정 | `CRITICAL`(치명 로그 있음), `OK`, `CONN_ERR`(접속 실패) |
 
@@ -57,13 +57,16 @@
 
 ## 3. 실행하면 무엇을 묻나? {#questions}
 
-`./health_check.sh` 는 user 를 고른 뒤(`USER_ROUTE` 를 채운 경우) 세 가지만 묻습니다. Enter 만 누르면 기본값입니다.
+`USER_ROUTE` 를 채웠으면 user 를 먼저 고릅니다. 채우지 않고 `--hosts` 도 주지 않았으면 0번(호스트 목록 파일)을 묻습니다. 그다음 1~3번을 묻습니다. Enter 만 누르면 기본값입니다.
 
 | 질문 | 기본값 | 뜻 |
 | --- | --- | --- |
-| 로테이션 로그 검사 개수 | `all` | 보관 파일 전체를 봅니다. `0` 은 현재 `messages` 만, 숫자는 최근 그 개수만 봅니다. 일부만 보면 그 이전 재부팅은 리포트에서 빠집니다. |
-| 특정일 추가 검사 | 건너뜀 | `YYYY-MM-DD` 를 넣으면 그날 로그를 따로 확인합니다. |
-| 사용량 특정 기간 지정 | `N` | `y` 이면 `sar` 시작일·종료일을 묻습니다. `N` 이면 최근 30일, 임계값 90% 입니다. |
+| 0) 호스트 목록 파일 | `hosts.txt` | 점검할 서버 목록 파일입니다. user 를 골랐거나 `--hosts` 를 줬으면 묻지 않습니다. |
+| 1) 로테이션 로그 검사 개수 | `all` | 보관 파일 전체를 봅니다. `0` 은 현재 `messages` 만, 숫자는 최근 그 개수만 봅니다. 일부만 보면 그 이전 재부팅은 리포트에서 빠집니다. |
+| 2) 특정일 추가 검사 | 건너뜀 | `YYYY-MM-DD` 를 넣으면 그날 로그를 따로 확인합니다. |
+| 3) 사용량 특정 기간 지정 | `N` | `y` 이면 `sar` 시작일·종료일을 묻습니다. `N` 이면 최근 30일, 임계값 90% 입니다. |
+
+@image id=shot-ask path=images/term_rhel_ask.png alt="health_check.sh 가 묻는 0~3번 질문" caption="health_check.sh 질문: 0번과 1번은 Enter(기본값), 2번에 날짜를 넣은 예"
 
 재부팅 전후 1000줄 검사는 항상 하므로 묻지 않습니다. 질문을 모두 건너뛰려면 `-y` 를 줍니다.
 
@@ -113,9 +116,9 @@
 3. 상세 블록에서 `HW:`·`OS:` 태그, 의심 확률, `↳ [dmesg 연관: ...]` 줄, 1줄 힌트를 봅니다.
 4. 노란색 `[경고] OS 설치일 참조 파일 수정 의심` 은 참고용입니다. 크리티컬 건수에 들어가지 않습니다.
 
-@image id=shot-summary path=term_rhel_summary.png alt="rhel-health-check 리포트의 전체 요약" caption="전체 요약: node01 CRITICAL 5건(NVMe·I/O·XFS·MCE·ECC), node02 OK, node03 접속 실패"
+@image id=shot-summary path=images/term_rhel_summary.png alt="rhel-health-check 리포트의 전체 요약" caption="전체 요약: node01 CRITICAL 5건(NVMe·I/O·XFS·MCE·ECC), node02 OK, node03 접속 실패"
 
-@image id=shot-detail path=term_rhel_detail.png alt="rhel-health-check 리포트의 호스트별 상세" caption="호스트별 상세: 태그별 의심 확률, 원문 로그 줄 번호, 1줄 힌트, 재부팅 전후 크리티컬, last 대조"
+@image id=shot-detail path=images/term_rhel_detail.png alt="rhel-health-check 리포트의 호스트별 상세" caption="호스트별 상세: 태그별 의심 확률, 원문 로그 줄 번호, 1줄 힌트, 재부팅 전후 크리티컬, last 대조"
 
 @callout level=warning title="힌트는 참고용입니다"
 | 1줄 힌트는 로그 패턴으로 추정한 문구입니다. 부품 교체나 복구 전에 원본 로그와 장비 상태를 직접 확인합니다. |
@@ -151,6 +154,8 @@
 | 모든 서버가 `CONN_ERR` | `gossh -w hosts.txt uptime` 으로 접속을 먼저 확인합니다. `gossh` 경로는 `GOSSH_BIN` 이나 `--gossh` 로 줍니다. |
 | 재부팅 표 위에 노란색 `[주의]` 와 계정 이름 | 접속 계정이 `/var/log/messages` 를 읽을 수 없습니다. root 로 접속하게 맞춥니다. |
 | 설치일 `확인 불가`, 재부팅 `-` (예전 버전) | 대상 서버 로그인 셸이 csh·tcsh 였습니다. 2026-12-17 판(755f548e) 으로 바꾸면 해결됩니다. |
+| 2026-12-17 판에서도 설치일만 `확인 불가` | 그 서버에서 `rpm -q basesystem` 결과와 anaconda 설치 기록 파일을 찾지 못한 것입니다. |
+| 리포트의 로그에 `；` `＜` `＞` 같은 넓은 글자가 있다 | csh 에 붙여 넣어도 명령이 실행되지 않게 `;` `<` `>` 와 파이프 등을 넓은 글자로 바꿔 출력한 것입니다. 원문은 대상 서버의 로그에서 봅니다. |
 | 오래 걸린다 | `--no-sar` 로 sar 를 빼거나, `-rotated` 로 로테이션 개수를 줄입니다. 일부만 보면 그 이전 재부팅은 빠집니다. |
 | 리포트를 터미널에 붙여 넣었다 | 줄마다 `#` 주석이라 명령은 실행되지 않습니다. csh 에서는 `#: Command not found.` 만 나옵니다. |
 
@@ -161,5 +166,5 @@
 | 서버 설정을 바꾸나요? | 아니요. 로그와 명령 결과를 읽기만 합니다. 원격 스크립트에는 재부팅·종료 명령이 없습니다. |
 | 보정된(CE) ECC 오류도 잡나요? | 아니요. 단일 비트 보정 ECC 는 경고성이라 뺍니다. 비보정(UE) 오류만 `HW:메모리-ECC(UE)` 로 잡습니다. |
 | 의심 확률은 무엇인가요? | 내부 가중치로 계산한 확신 정도입니다. 점수 숫자는 보이지 않습니다. |
-| 리포트 파일은 어디에 있나요? | `LOG/health-report-<시각>.txt` 입니다. 색상 코드 없이 평문으로 저장합니다. |
+| 리포트 파일은 어디에 있나요? | `./health_check.sh` 로 실행하면 `LOG/health-report-<시각>.txt` 입니다. 색상 코드 없이 평문으로 저장합니다. |
 | 소스는 어디에 있나요? | 브랜치에는 실행 파일만 있습니다. Go 소스와 테스트는 같은 브랜치의 커밋 `595bb74` 에 있습니다. |
