@@ -71,7 +71,7 @@ has_tty() { [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; }
 # 실행한 계정의 ~/.cshrc(~/.tcshrc 가 있으면 tcsh 가 그것만 읽으므로 그쪽) 끝에 한 줄만 더한다. 기존 내용은 그대로, 먼저 백업.
 # 이미 GOSH_SSH_JUMP 줄이 있으면(주석 포함) 묻지 않는다. 물을 수 없거나(-y·터미널 없음) 넣을 수 없으면 넣을 줄만 안내. 실패해도 설치는 계속.
 add_jump() {
-  JLINE_HINT="setenv GOSH_SSH_JUMP buddy3"
+  JLINE_HINT="setenv GOSH_SSH_JUMP 경유서버이름"
   if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
     return 0
   fi
@@ -91,12 +91,11 @@ add_jump() {
   fi
   echo
   echo "경유 서버: gosh 안에서 직접 닿지 않는 서버는 ssh·scp 가 이 서버를 거쳐 접속합니다 (gosh 안에서 F3 으로 켜고 끄기)."
-  echo "  $rc 끝에 한 줄을 더합니다 (기존 내용은 그대로, 백업을 남김). 공용 계정이면 n 을 입력하십시오."
-  j=$(ask "  경유 서버 이름 [Enter=buddy3, n=넣지 않음]: ")
+  echo "  이름을 적으면 $rc 끝에 한 줄을 더합니다 (기존 내용은 그대로, 백업을 남김). 쓰지 않거나 공용 계정이면 그냥 Enter."
+  j=$(ask "  경유 서버 이름 (Enter=넣지 않음): ")
   j=$(printf '%s' "$j" | tr -d ' \t')
   case "$j" in
-    "") j=buddy3 ;;
-    n|N|no|NO|-|아니오|아니요|건너뛰기)
+    ""|n|N|no|NO|-|아니오|아니요|건너뛰기)
       echo "  넣지 않았습니다. 나중에 쓰려면 $rc 끝에:  $JLINE_HINT"
       return 0 ;;
   esac
@@ -234,7 +233,8 @@ is_link_name() { case " $LINKS " in *" $1 "*) return 0 ;; esac; return 1; }
 # 현장에서 고쳐 쓰는 설정 파일: 고친 적이 있으면 덮어쓰지 않고 새 기본본을 <이름>.new 로 옆에 둔다
 KEEP_FILES="help.txt dir.conf vimrc"
 # 예전 버전 기본본의 sha256 (이것과 같으면 고치지 않은 것 → 새 기본본으로 바꿈)
-OLD_HELP_SUMS="53a2d35a97475e2c8a484a8e5b8f6b87e1ee0b9513d76df5de88f468845e4be9
+OLD_HELP_SUMS="4a6d549ae133857334bc4aa0f618216673c3645824cf21f202246808711b480e
+53a2d35a97475e2c8a484a8e5b8f6b87e1ee0b9513d76df5de88f468845e4be9
 4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
 501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088

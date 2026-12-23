@@ -39,13 +39,13 @@ SECTIONS = [
         ],
         "code": "tar xzf gosh-linux-amd64.tar.gz\nbash gosh/install.sh /NFS/경로/gosh      # 경로를 빼면 물어봄, -y 면 확인 없이\nsource /NFS/경로/gosh/.cshrc              # 그다음\ngosh",
         "items": [
-            "**경유 서버 질문 (v1.12)**: 설치 끝에 `경유 서버 이름 [Enter=buddy3, n=넣지 않음]:` 을 한 번 묻습니다. Enter 하면 실행한 계정의 `~/.cshrc` 끝에 `setenv GOSH_SSH_JUMP buddy3` 한 줄만 더하고, 먼저 `~/.cshrc.gosh-bak.날짜` 로 백업합니다.",
-            "이미 `GOSH_SSH_JUMP` 줄이 있거나(주석 포함) `-y`·터미널 없이 실행하면 묻지 않습니다. `~/.tcshrc` 가 있으면 tcsh 는 그것만 읽으므로 그쪽에 넣습니다. 공용 계정이면 `n` 을 입력합니다.",
+            "**경유 서버 질문 (v1.12)**: 설치 끝에 `경유 서버 이름 (Enter=넣지 않음):` 을 한 번 묻습니다. 이름(예: `jumphost`)을 적으면 실행한 계정의 `~/.cshrc` 끝에 `setenv GOSH_SSH_JUMP 이름` 한 줄만 더하고, 먼저 `~/.cshrc.gosh-bak.날짜` 로 백업합니다. 그냥 Enter 하면 넣지 않습니다.",
+            "이미 `GOSH_SSH_JUMP` 줄이 있거나(주석 포함) `-y`·터미널 없이 실행하면 묻지 않습니다. `~/.tcshrc` 가 있으면 tcsh 는 그것만 읽으므로 그쪽에 넣습니다. 공용 계정이면 그냥 Enter 합니다.",
             "점검: `<설치경로>/bin/gosh -doctor`",
         ],
         "figs": [
-            ("src/i1_question.png", "install-jump-question", "설치 끝에 경유 서버 이름을 한 번 묻습니다. 공용 계정이면 n."),
-            ("src/i2_added.png", "install-jump-added", "Enter 를 누르자 ~/.cshrc 에 setenv GOSH_SSH_JUMP buddy3 한 줄이 들어갔습니다 (이 예에서는 파일이 없어 새로 만듦)."),
+            ("src/i1_question.png", "install-jump-question", "설치 끝에 경유 서버 이름을 한 번 묻습니다. 쓰지 않거나 공용 계정이면 그냥 Enter."),
+            ("src/i2_added.png", "install-jump-added", "jumphost 를 적자 ~/.cshrc 에 setenv GOSH_SSH_JUMP jumphost 한 줄이 들어갔습니다 (이 예에서는 파일이 없어 새로 만듦)."),
         ],
     },
     {
@@ -162,7 +162,7 @@ SECTIONS = [
         "slug": "jump",
         "title": "경유 서버 (ssh -J) 와 F3 켜기/끄기",
         "lead": [
-            "`~/.cshrc` 에 `setenv GOSH_SSH_JUMP buddy3` 가 있으면, gosh 안에서 친 `ssh`·`scp` 를 실행하기 전에 ping 한 번(1초)으로 직접 닿는지 봅니다. 안 닿으면 ssh 는 `-J buddy3`, scp 는 `-o ProxyJump=buddy3` 를 붙이고 두 줄로 알려 줍니다(v1.10).",
+            "`~/.cshrc` 에 `setenv GOSH_SSH_JUMP jumphost` 가 있으면, gosh 안에서 친 `ssh`·`scp` 를 실행하기 전에 ping 한 번(1초)으로 직접 닿는지 봅니다. 안 닿으면 ssh 는 `-J jumphost`, scp 는 `-o ProxyJump=jumphost` 를 붙이고 두 줄로 알려 줍니다(v1.10).",
             "프롬프트에서 `F3` 을 누르면 그 창만 경유를 끄고, 한 번 더 누르면 다시 켭니다(v1.11). 치던 줄과 커서는 그대로이고, 새 창은 켜진 상태로 시작합니다.",
         ],
         "items": [
@@ -171,7 +171,7 @@ SECTIONS = [
             "vim·less·top·원격 ssh 가 떠 있을 때 F3 은 그 프로그램 몫입니다 (vim 의 F3 표 정렬 그대로).",
         ],
         "figs": [
-            ("src/j1_notice.png", "jump-notice", "node07 은 직접 닿지 않아 ssh·scp 가 buddy3 경유로, 닿는 web01 은 그대로 (시험용 ssh 로 찍음)."),
+            ("src/j1_notice.png", "jump-notice", "node07 은 직접 닿지 않아 ssh·scp 가 jumphost 경유로, 닿는 web01 은 그대로 (시험용 ssh 로 찍음)."),
             ("src/j2_f3_off.png", "jump-f3-off", "ssh node07 uptime 을 치다가 F3: 경유 끔 안내가 나오고 치던 줄은 그대로입니다."),
             ("src/j3_f3_on.png", "jump-f3-on", "끈 상태로 Enter 하면 직접 접속, 다시 F3 을 누르면 경유 켬."),
         ],

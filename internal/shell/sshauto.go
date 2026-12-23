@@ -131,7 +131,7 @@ func (s *Session) toggleJump() {
 	j := sshjump.Value(s.jumpVal)
 	var msg string
 	if j == "" {
-		msg = "[gosh] 경유 서버가 없습니다. ~/.cshrc 에 setenv " + sshjump.EnvName + " buddy3 처럼 넣으면 F3 으로 켜고 끌 수 있습니다."
+		msg = "[gosh] 경유 서버가 없습니다. ~/.cshrc 에 setenv " + sshjump.EnvName + " jumphost 처럼 넣으면 F3 으로 켜고 끌 수 있습니다."
 	} else {
 		s.jumpOff = !s.jumpOff
 		name := sshjump.JumpName(j)

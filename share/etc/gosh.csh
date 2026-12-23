@@ -39,7 +39,7 @@ if ( $?complete ) eval 'set _gc="$complete"'
 # tcsh 기록 파일 위치도 알려 Ctrl+R 이 예전 csh 기록까지 찾게 한다
 set _gh=""
 if ( $?histfile ) eval 'set _gh="$histfile"'
-# 경유 서버(setenv GOSH_SSH_JUMP buddy3)도 알려 ssh·scp 가 직접 닿지 않을 때 경유하게 한다 (없으면 아무 일 없음)
+# 경유 서버(setenv GOSH_SSH_JUMP jumphost)도 알려 ssh·scp 가 직접 닿지 않을 때 경유하게 한다 (없으면 아무 일 없음)
 set _gj=""
 if ( $?GOSH_SSH_JUMP ) eval 'set _gj="$GOSH_SSH_JUMP:q"'
 echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;H;${_gh}${_gb}${_ge}]7766;J;${_gj}${_gb}"

@@ -92,7 +92,7 @@ func (p *ipty) wait() string {
 	return p.text()
 }
 
-const jumpQ = "경유 서버 이름 [Enter=buddy3, n=넣지 않음]: "
+const jumpQ = "경유 서버 이름 (Enter=넣지 않음): "
 
 func readFile(t *testing.T, p string) string {
 	b, err := os.ReadFile(p)
@@ -111,15 +111,27 @@ func TestInstallCshrcJump(t *testing.T) {
 		t.Skip("bash 없음")
 	}
 
-	// 1) .cshrc 없음 → Enter → buddy3 로 새로 만듦
-	h1, d1 := t.TempDir(), filepath.Join(t.TempDir(), "g")
-	p := runInstallPty(t, h1, d1)
+	// 0) 기본값 없음: 그냥 Enter → 넣지 않고 넣을 줄만 안내
+	h0 := t.TempDir()
+	p := runInstallPty(t, h0, filepath.Join(t.TempDir(), "g"))
 	p.expect("설치할까요?")
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("\r")
 	out := p.wait()
-	if got := readFile(t, filepath.Join(h1, ".cshrc")); got != "setenv GOSH_SSH_JUMP buddy3\n" {
+	if _, err := os.Stat(filepath.Join(h0, ".cshrc")); err == nil || !strings.Contains(out, "넣지 않았습니다") || !strings.Contains(out, "setenv GOSH_SSH_JUMP 경유서버이름") {
+		t.Errorf("Enter 인데 .cshrc 를 만듦 또는 안내 없음: %s", out)
+	}
+
+	// 1) .cshrc 없음 → 이름 입력 → 그 한 줄로 새로 만듦
+	h1, d1 := t.TempDir(), filepath.Join(t.TempDir(), "g")
+	p = runInstallPty(t, h1, d1)
+	p.expect("설치할까요?")
+	p.send("\r")
+	p.expect(jumpQ)
+	p.send("jumphost\r")
+	out = p.wait()
+	if got := readFile(t, filepath.Join(h1, ".cshrc")); got != "setenv GOSH_SSH_JUMP jumphost\n" {
 		t.Errorf("새 .cshrc 내용: %q\n%s", got, out)
 	}
 
@@ -190,7 +202,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.expect("설치할까요?")
 	p.send("\r")
 	p.expect(jumpQ)
-	p.send("\r")
+	p.send("jumphost\r")
 	out = p.wait()
 	if readFile(t, target) != "set shared=1\n" || !strings.Contains(out, "링크라") {
 		t.Errorf("링크 대상이 바뀜: %s", out)
@@ -203,9 +215,9 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.expect("설치할까요?")
 	p.send("\r")
 	p.expect(jumpQ)
-	p.send("\r")
+	p.send("jumphost\r")
 	p.wait()
-	if readFile(t, filepath.Join(h6, ".tcshrc")) != "set t=1\nsetenv GOSH_SSH_JUMP buddy3\n" {
+	if readFile(t, filepath.Join(h6, ".tcshrc")) != "set t=1\nsetenv GOSH_SSH_JUMP jumphost\n" {
 		t.Errorf(".tcshrc 에 안 들어감")
 	}
 	if _, err := os.Stat(filepath.Join(h6, ".cshrc")); err == nil {
@@ -232,7 +244,7 @@ func TestInstallCshrcJump(t *testing.T) {
 		p.expect("설치할까요?")
 		p.send("\r")
 		p.expect(jumpQ)
-		p.send("\r")
+		p.send("jumphost\r")
 		out = p.wait()
 		if readFile(t, filepath.Join(h8, ".cshrc")) != "set r=1\n" || !strings.Contains(out, "쓸 수 없어") || !strings.Contains(out, "설치 완료") {
 			t.Errorf("쓸 수 없는 .cshrc: %s", out)
@@ -243,7 +255,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	h9 := t.TempDir()
 	p = runInstallPty(t, h9, "-y", filepath.Join(t.TempDir(), "g"))
 	out = p.wait()
-	if _, err := os.Stat(filepath.Join(h9, ".cshrc")); err == nil || !strings.Contains(out, "setenv GOSH_SSH_JUMP buddy3") {
+	if _, err := os.Stat(filepath.Join(h9, ".cshrc")); err == nil || !strings.Contains(out, "setenv GOSH_SSH_JUMP 경유서버이름") {
 		t.Errorf("-y 인데 고침 또는 안내 없음: %s", out)
 	}
 	h10 := t.TempDir()
@@ -254,7 +266,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	if err != nil {
 		t.Fatalf("터미널 없는 설치 실패: %v\n%s", err, b)
 	}
-	if _, err := os.Stat(filepath.Join(h10, ".cshrc")); err == nil || !strings.Contains(string(b), "setenv GOSH_SSH_JUMP buddy3") {
+	if _, err := os.Stat(filepath.Join(h10, ".cshrc")); err == nil || !strings.Contains(string(b), "setenv GOSH_SSH_JUMP 경유서버이름") {
 		t.Errorf("터미널 없을 때 고침 또는 안내 없음: %s", b)
 	}
 

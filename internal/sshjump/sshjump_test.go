@@ -8,7 +8,7 @@ import (
 
 func TestValue(t *testing.T) {
 	for in, want := range map[string]string{
-		"buddy3": "buddy3", " admin@buddy3:2222 ": "admin@buddy3:2222", "a,b": "a,b",
+		"jumphost": "jumphost", " admin@jumphost:2222 ": "admin@jumphost:2222", "a,b": "a,b",
 		"": "", "off": "", "OFF": "", "0": "", "no": "", "a b": "", "-oProxyCommand=x": "", "a;b": "", "$x": "",
 	} {
 		if got := Value(in); got != want {
@@ -29,8 +29,8 @@ func TestParse(t *testing.T) {
 		{"ssh", "-p 2222 -l admin node7 uptime -a", []string{"node7"}, []string{"-p", "2222", "-l", "admin"}, false},
 		{"ssh", "-tt root@node7", []string{"root@node7"}, nil, false},
 		{"ssh", "-o ConnectTimeout=3 node7", []string{"node7"}, []string{"-o", "ConnectTimeout=3"}, false},
-		{"ssh", "-J buddy3 node7", nil, nil, true},
-		{"ssh", "-Jbuddy3 node7", nil, nil, true},
+		{"ssh", "-J jumphost node7", nil, nil, true},
+		{"ssh", "-Jjumphost node7", nil, nil, true},
 		{"ssh", "-o ProxyJump=b node7", nil, nil, true},
 		{"ssh", "-oProxyCommand=nc node7", nil, nil, true},
 		{"ssh", "-W h:22 b", nil, nil, true},
@@ -62,7 +62,7 @@ func TestParse(t *testing.T) {
 func TestHostOf(t *testing.T) {
 	for in, want := range map[string]string{
 		"node7": "node7", "root@node7": "node7", "ssh://u@node7:2222": "node7", "[fe80::1]": "fe80::1",
-		"u@[fe80::1]": "fe80::1", "fe80::1": "fe80::1", "buddy3:2222": "buddy3", "10.0.0.5": "10.0.0.5",
+		"u@[fe80::1]": "fe80::1", "fe80::1": "fe80::1", "jumphost:2222": "jumphost", "10.0.0.5": "10.0.0.5",
 	} {
 		if got := hostOf(in); got != want {
 			t.Errorf("hostOf(%q) = %q, want %q", in, got, want)
@@ -95,16 +95,16 @@ func TestDecide(t *testing.T) {
 		jump, prog, args string
 		use              bool
 	}{
-		{"buddy3", "ssh", "near1", false},
-		{"buddy3", "ssh", "far1", true},
-		{"buddy3", "ssh", "root@far1 uptime", true},
-		{"buddy3", "ssh", "web", true}, // ~/.ssh/config 별칭의 HostName 으로 ping
-		{"buddy3", "ssh", "prox", false},
-		{"buddy3", "ssh", "buddy3", false},
-		{"admin@buddy3:2222", "ssh", "buddy3.example", false},
-		{"buddy3", "ssh", "-J other far1", false},
-		{"buddy3", "scp", "a far2:/tmp", true},
-		{"buddy3", "scp", "a near2:/tmp", false},
+		{"jumphost", "ssh", "near1", false},
+		{"jumphost", "ssh", "far1", true},
+		{"jumphost", "ssh", "root@far1 uptime", true},
+		{"jumphost", "ssh", "web", true}, // ~/.ssh/config 별칭의 HostName 으로 ping
+		{"jumphost", "ssh", "prox", false},
+		{"jumphost", "ssh", "jumphost", false},
+		{"admin@jumphost:2222", "ssh", "jumphost.example", false},
+		{"jumphost", "ssh", "-J other far1", false},
+		{"jumphost", "scp", "a far2:/tmp", true},
+		{"jumphost", "scp", "a near2:/tmp", false},
 		{"", "ssh", "far1", false},
 		{"mysvr", "ssh", "far1", false}, // 지금 서버가 경유 서버
 	} {
@@ -118,14 +118,14 @@ func TestDecide(t *testing.T) {
 }
 
 func TestArgsNotice(t *testing.T) {
-	if got := Args("ssh", "buddy3", []string{"-p", "22", "far1"}); !reflect.DeepEqual(got, []string{"-J", "buddy3", "-p", "22", "far1"}) {
+	if got := Args("ssh", "jumphost", []string{"-p", "22", "far1"}); !reflect.DeepEqual(got, []string{"-J", "jumphost", "-p", "22", "far1"}) {
 		t.Errorf("ssh args %v", got)
 	}
-	if got := Args("scp", "buddy3", []string{"a", "far1:/x"}); !reflect.DeepEqual(got, []string{"-o", "ProxyJump=buddy3", "a", "far1:/x"}) {
+	if got := Args("scp", "jumphost", []string{"a", "far1:/x"}); !reflect.DeepEqual(got, []string{"-o", "ProxyJump=jumphost", "a", "far1:/x"}) {
 		t.Errorf("scp args %v", got)
 	}
-	n := Notice("buddy3", "far1")
-	for _, w := range []string{"far1", "buddy3 경유", "끄기: F3", "예전처럼 buddy3 에 먼저"} {
+	n := Notice("jumphost", "far1")
+	for _, w := range []string{"far1", "jumphost 경유", "끄기: F3", "예전처럼 jumphost 에 먼저"} {
 		if !strings.Contains(n, w) {
 			t.Errorf("안내에 %q 없음: %q", w, n)
 		}

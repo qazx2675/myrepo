@@ -1,8 +1,16 @@
 # CHANGELOG
 
+## 2026-12-23 — v1.13.0 (경유 서버 이름은 예시로만, install.sh 기본값 없음)
+
+- 사용자 선택: 공개 저장소의 문서·도움말·설치·시험·화면에서 실제 경유 서버 이름을 빼고 예시 이름 `jumphost` 로 씀 (예전 커밋 기록은 그대로)
+- install.sh: "경유 서버 이름 (Enter=넣지 않음):" 으로 기본값 없음. 이름을 적으면 지금처럼 ~/.cshrc 끝에 한 줄, 그냥 Enter·n 이면 넣지 않고 넣을 줄만 안내. 이미 GOSH_SSH_JUMP 줄이 있으면 그대로
+- 동작 변화 없음: 경유·F3 안내는 사용자가 설정한 이름을 그대로 보여 줌
+- docs/confluence 그림 중 이름이 보이던 6장을 다시 찍음 (파일 이름·번호 그대로)
+- 업그레이드: bin/gosh(버전 표시), etc/gosh.csh(주석 한 줄), etc/help.txt(고친 적 없으면)
+
 ## 2026-12-23 — v1.12.0 (install.sh 가 ~/.cshrc 에 경유 서버 한 줄)
 
-- 사용자 요청: "install.sh에는 ~/.cshrc에도 추가 해줘". 설치 끝에 "경유 서버 이름 [Enter=buddy3, n=넣지 않음]:" 을 한 번 묻고, 실행한 계정의 ~/.cshrc 끝에 `setenv GOSH_SSH_JUMP 이름` 한 줄만 더함
+- 사용자 요청: "install.sh에는 ~/.cshrc에도 추가 해줘". 설치 끝에 경유 서버 이름을 한 번 묻고, 실행한 계정의 ~/.cshrc 끝에 `setenv GOSH_SSH_JUMP 이름` 한 줄만 더함
 - 기존 내용은 그대로(끝에 줄바꿈이 없으면 줄바꿈부터), 먼저 ~/.cshrc.gosh-bak.날짜 백업, 권한·소유자 그대로. .cshrc 가 없으면 그 한 줄로 새로 만듦. ~/.tcshrc 가 있으면 tcsh 가 읽는 그쪽에
 - 묻지 않음: 이미 GOSH_SSH_JUMP 줄(주석 포함)이 있을 때(두 번 설치해도 한 줄), -y·터미널 없음(넣을 줄만 안내)
 - 고치지 않음: n, 링크, 쓸 수 없음, 백업 실패, 쓸 수 없는 이름. 어느 경우든 설치는 계속
@@ -22,7 +30,7 @@
 ## 2026-12-23 — v1.10.0 (직접 닿지 않는 서버는 경유 서버로 ssh -J)
 
 - 사용자 요청: ssh 접속 때 경유 서버를 거치는 `ssh -J 경유서버 대상`. 사용자가 정한 것: 경유 서버는 .cshrc 에서 설정, 가벼운 ping 으로 안 닿으면 경유, scp 도 같은 방식, gossh·goscp 는 영향 없음, 간결한 안내, csh 사용·지금까지 고친 기능 그대로
-- `setenv GOSH_SSH_JUMP buddy3` (~/.cshrc 또는 세션 중) 이 있을 때만 동작. gosh.csh 가 프롬프트마다 값을 알려 주고, 친 setenv·unsetenv 도 따라감 (사용자 precmd 가 있어도 .cshrc 값은 반영)
+- `setenv GOSH_SSH_JUMP jumphost` (~/.cshrc 또는 세션 중) 이 있을 때만 동작. gosh.csh 가 프롬프트마다 값을 알려 주고, 친 setenv·unsetenv 도 따라감 (사용자 precmd 가 있어도 .cshrc 값은 반영)
 - gosh 는 친 `ssh`·`scp` 줄 앞에 `<설치경로>/bin/gosh -sshjump` 를 붙이고, 그 gosh 가 하위 셸의 실제 변수를 다시 보고 ssh -G(별칭)·ping 1회(1초)로 판단해 ssh `-J`, scp `-o ProxyJump=` 를 붙여 exec. 경유할 때만 안내 두 줄
 - 그대로: 변수 없음, gossh·goscp, 이미 -J·ProxyJump·ProxyCommand(줄·ssh 설정), 대상·지금 서버가 경유 서버, alias, 원격 둘인 scp, ping 없음, OpenSSH 7.3 미만(안내 뒤 직접)
 - 사용자 요청: install.sh 와 브랜치에 toolhub 최신본 포함, mn "자주 검색됨" 횟수가 쌓이게. 원인: gosh 설치본엔 기록 파일(etc/mn_stats.log)이 없었고 toolhub·gosh 둘 다 파일을 만들지 않아 횟수가 안 쌓였음

@@ -24,9 +24,9 @@
 - [ ] cmdpick: `cmdpick 'df -h'` 끌기→후보 Enter→gosh 입력줄에 들어오고 실행은 안 됨, 붙여넣기 모드는 커서 맨 앞, ETX·GNOME Terminal 에서 Ctrl+끌기(안 되면 A)
 - [ ] less·top·vim 실행 중 창 크기 바꾸고 끝내기 → 프롬프트가 상태창 위에 보이는지
 - [ ] lk Esc+번호 이동 뒤 mn 자주 검색됨 횟수가 늘어나는지, mn_stats.log 쓸 수 없는 계정도 이동은 그대로인지
-- [ ] 경유: ~/.cshrc 에 setenv GOSH_SSH_JUMP buddy3 → 직접 안 닿는 대역은 ssh·scp 가 buddy3 경유, 닿는 서버·gossh·goscp·변수 없음은 그대로, OpenSSH 판 확인(7.3 이상)
+- [ ] 경유: ~/.cshrc 에 setenv GOSH_SSH_JUMP <실제 경유 서버> → 직접 안 닿는 대역은 ssh·scp 가 그 서버 경유, 닿는 서버·gossh·goscp·변수 없음은 그대로, OpenSSH 판 확인(7.3 이상)
 - [ ] 경유 F3: 프롬프트에서 F3 → "경유 끔 (이 창)" 한 줄, 치던 줄·커서 그대로, ssh 직접 → 다시 F3 → "경유 켬". vim 안 F3 은 표 정렬 그대로
-- [ ] install.sh 경유 줄: 처음 설치 때 "경유 서버 이름" 질문 → Enter → ~/.cshrc 끝에 setenv GOSH_SSH_JUMP buddy3, 백업 생김, 다시 설치하면 묻지 않음
+- [ ] install.sh 경유 줄: 처음 설치 때 "경유 서버 이름" 질문에 실제 경유 서버 이름 입력 → ~/.cshrc 끝에 그 한 줄, 백업 생김, 그냥 Enter 면 넣지 않음, 다시 설치하면 묻지 않음
 - [ ] 자동 실행: 패턴 맞는 서버 ssh 로그인 → gosh, 다른 서버·scp·ssh 명령·NFS 없음 → 평소 셸, 오가도 gosh 누적 없음
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인

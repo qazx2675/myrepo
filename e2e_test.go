@@ -1343,7 +1343,7 @@ echo "SSHARGS: $*"
 	os.WriteFile(filepath.Join(bin, "gossh"), []byte("#!/bin/sh\necho \"GOSSHARGS: $*\"\n"), 0755)
 	os.WriteFile(filepath.Join(bin, "ping"), []byte(`#!/bin/sh
 for a; do last=$a; done
-case "$last" in far*|buddy*) exit 1 ;; esac
+case "$last" in far*|jumphost*) exit 1 ;; esac
 exit 0
 `), 0755)
 	env := "PATH=" + bin + ":" + os.Getenv("PATH")
@@ -1353,24 +1353,24 @@ exit 0
 	if !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유로 접속") {
 		t.Errorf("변수 없을 때 그대로여야 함: %q", out)
 	}
-	p.run("setenv GOSH_SSH_JUMP buddy3", "")
+	p.run("setenv GOSH_SSH_JUMP jumphost", "")
 	out = p.run("ssh near1", "SSHARGS:")
 	if !strings.Contains(out, "SSHARGS: near1") || strings.Contains(out, "경유로 접속") {
 		t.Errorf("닿는 서버는 직접: %q", out)
 	}
 	out = p.run("ssh far1", "SSHARGS:")
-	if !strings.Contains(out, "SSHARGS: -J buddy3 far1") || !strings.Contains(out, "far1 에 직접 닿지 않아 buddy3 경유로 접속합니다") ||
+	if !strings.Contains(out, "SSHARGS: -J jumphost far1") || !strings.Contains(out, "far1 에 직접 닿지 않아 jumphost 경유로 접속합니다") ||
 		!strings.Contains(out, "끄기: F3") {
 		t.Errorf("닿지 않는 서버는 -J: %q", out)
 	}
 	out = p.run("ssh -p 2222 root@far2 'df -h | awk '\\''NR==2{print $2}'\\'''", "SSHARGS:")
-	if !strings.Contains(out, "SSHARGS: -J buddy3 -p 2222 root@far2 df -h | awk 'NR==2{print $2}'") {
+	if !strings.Contains(out, "SSHARGS: -J jumphost -p 2222 root@far2 df -h | awk 'NR==2{print $2}'") {
 		t.Errorf("원격 명령 ssh: %q", out)
 	}
-	if out = p.run("ssh myalias", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 myalias") {
+	if out = p.run("ssh myalias", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J jumphost myalias") {
 		t.Errorf("ssh 설정 별칭은 실제 이름(far9)으로 ping: %q", out)
 	}
-	if out = p.run("scp /etc/hosts far3:/tmp/", "SCPARGS:"); !strings.Contains(out, "SCPARGS: -o ProxyJump=buddy3 /etc/hosts far3:/tmp/") {
+	if out = p.run("scp /etc/hosts far3:/tmp/", "SCPARGS:"); !strings.Contains(out, "SCPARGS: -o ProxyJump=jumphost /etc/hosts far3:/tmp/") {
 		t.Errorf("scp 는 -o ProxyJump: %q", out)
 	}
 	if out = p.run("scp /etc/hosts near3:/tmp/", "SCPARGS:"); !strings.Contains(out, "SCPARGS: /etc/hosts near3:/tmp/") {
@@ -1378,7 +1378,7 @@ exit 0
 	}
 	for _, c := range []struct{ line, want string }{
 		{"ssh -J other far1", "SSHARGS: -J other far1"},
-		{"ssh buddy3", "SSHARGS: buddy3"},
+		{"ssh jumphost", "SSHARGS: jumphost"},
 		{"gossh -w hosts uptime", "GOSSHARGS: -w hosts uptime"},
 	} {
 		if out = p.run(c.line, c.want); strings.Contains(out, "경유로 접속") {
@@ -1410,9 +1410,9 @@ exit 0
 
 	// ~/.cshrc 의 setenv 도 처음부터 반영 (gosh.csh 가 알려 줌), 사용자 precmd 가 있어도
 	hdir := t.TempDir()
-	os.WriteFile(filepath.Join(hdir, ".cshrc"), []byte("setenv GOSH_SSH_JUMP buddy3\nalias precmd 'true'\n"), 0644)
+	os.WriteFile(filepath.Join(hdir, ".cshrc"), []byte("setenv GOSH_SSH_JUMP jumphost\nalias precmd 'true'\n"), 0644)
 	q := startGoshAt(t, home, 24, 200, env, "HOME="+hdir) // 넓게: 긴 호스트 이름에도 상태바 안내 끝(F3)이 보이게
-	if out = q.run("ssh far5", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far5") {
+	if out = q.run("ssh far5", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J jumphost far5") {
 		t.Errorf(".cshrc 설정이 반영 안 됨: %q", out)
 	}
 
@@ -1422,7 +1422,7 @@ exit 0
 	}
 	m = q.mark()
 	q.send("ssh far6\x1bOR")
-	if !q.waitFor2(m, "ssh·scp 경유 끔 (이 창)", 2*time.Second) || !q.waitFor2(m, "예전처럼 buddy3 에 먼저 접속해야 합니다", time.Second) {
+	if !q.waitFor2(m, "ssh·scp 경유 끔 (이 창)", 2*time.Second) || !q.waitFor2(m, "예전처럼 jumphost 에 먼저 접속해야 합니다", time.Second) {
 		t.Errorf("F3 끔 메시지 없음: %q", q.since(m))
 	}
 	if !q.waitFor2(m, "F3 경유 켜기", 2*time.Second) {
@@ -1431,7 +1431,7 @@ exit 0
 	if out = q.run("", "SSHARGS:"); !strings.Contains(out, "SSHARGS: far6") || strings.Contains(out, "-J") {
 		t.Errorf("F3 끈 뒤 친 줄이 그대로 직접 실행돼야 함: %q", out)
 	}
-	if out = q.run("printenv GOSH_SSH_JUMP", "buddy3"); !strings.Contains(out, "buddy3") {
+	if out = q.run("printenv GOSH_SSH_JUMP", "jumphost"); !strings.Contains(out, "jumphost") {
 		t.Errorf("F3 이 셸 변수를 바꾸면 안 됨: %q", out)
 	}
 	if out = q.run("history 3", "printenv"); !regexp.MustCompile(`\t\S+\tssh far6\r\n\s+\d+\t\S+\tprintenv GOSH_SSH_JUMP\r\n`).MatchString(out) {
@@ -1440,14 +1440,14 @@ exit 0
 	// 커서 가운데서 F3 → 다시 켬, 커서 위치 유지
 	m = q.mark()
 	q.send("echo ab\x1b[D\x1bOR")
-	if !q.waitFor2(m, "ssh·scp 경유 켬 (이 창)", 2*time.Second) || !q.waitFor2(m, "buddy3 경유로 접속합니다. 끄기: F3", time.Second) {
+	if !q.waitFor2(m, "ssh·scp 경유 켬 (이 창)", 2*time.Second) || !q.waitFor2(m, "jumphost 경유로 접속합니다. 끄기: F3", time.Second) {
 		t.Errorf("F3 켬 메시지 없음: %q", q.since(m))
 	}
 	q.send("X")
 	if out = q.run("", "aXb"); !strings.Contains(out, "aXb") {
 		t.Errorf("F3 뒤 커서가 옮겨짐: %q", out)
 	}
-	if out = q.run("ssh far7", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far7") {
+	if out = q.run("ssh far7", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J jumphost far7") {
 		t.Errorf("다시 켠 뒤 경유 안 됨: %q", out)
 	}
 	// 다른 프로그램이 떠 있으면 F3 은 그 프로그램 몫
@@ -1463,14 +1463,14 @@ exit 0
 	if strings.Contains(q.since(m), "경유 끔") {
 		t.Errorf("실행 중 F3 을 gosh 가 가로챔: %q", q.since(m))
 	}
-	if out = q.run("ssh far8", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far8") {
+	if out = q.run("ssh far8", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J jumphost far8") {
 		t.Errorf("실행 중 F3 뒤 상태가 바뀜: %q", out)
 	}
 	// 직접 setenv 하면 다시 켜짐
 	q.send("\x1bOR")
 	q.pump(300 * time.Millisecond)
-	q.run("setenv GOSH_SSH_JUMP buddy3", "")
-	if out = q.run("ssh far9x", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far9x") {
+	q.run("setenv GOSH_SSH_JUMP jumphost", "")
+	if out = q.run("ssh far9x", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J jumphost far9x") {
 		t.Errorf("setenv 뒤 켜져야 함: %q", out)
 	}
 	q.run("stty size", "23 200")

@@ -22,7 +22,7 @@ Ctrl+C              입력 취소                Ctrl+D  빈 줄에서 gosh 종�
                     한 줄 + 줄바꿈은 입력줄에만 넣고 Enter 를 기다립니다 (GOSH_PASTE=run 이면 예전처럼)
 == 다른 서버로 이어 가기
 ssh 호스트           etc/autostart.conf 의 호스트(예 svr*)면 접속한 서버에서도 gosh 가 이어서 뜸 (그 서버엔 설정 없음, NFS 에 닿지 않으면 평소 셸)
-경유 서버           ~/.cshrc 에 setenv GOSH_SSH_JUMP buddy3 → ping 이 안 닿는 서버는 ssh·scp 가 buddy3 경유(-J)로 접속
+경유 서버           ~/.cshrc 에 setenv GOSH_SSH_JUMP jumphost → ping 이 안 닿는 서버는 ssh·scp 가 jumphost 경유(-J)로 접속
                     (F3 으로 이 창만 끄기·켜기 · gossh·goscp 와 이미 -J 를 쓴 줄은 그대로)
 == 바로가기 lk
 lk -s 이름          지금 폴더를 바로가기로 등록 (이름은 짧게 권장: 2~6자, 예 lk -s as)

@@ -1,7 +1,7 @@
 // Package sshjump 는 gosh 안에서 친 ssh·scp 가 지금 서버에서 직접 닿지 않는 서버로 가면
 // 경유 서버(ssh -J)를 거치게 한다 (v1.10.0).
 //
-// 경유 서버는 하위 csh 의 환경변수 GOSH_SSH_JUMP 로 정한다 (~/.cshrc 의 setenv GOSH_SSH_JUMP buddy3).
+// 경유 서버는 하위 csh 의 환경변수 GOSH_SSH_JUMP 로 정한다 (~/.cshrc 의 setenv GOSH_SSH_JUMP jumphost).
 // 변수가 없으면 지금과 똑같이 ssh·scp 를 그대로 실행한다. gosh 는 이 변수가 있을 때만
 // "ssh …" 줄 앞에 "<GOSH_HOME>/bin/gosh -sshjump" 를 붙이고, 여기(하위 셸에서 실행되는 gosh)가
 // 실제 환경변수를 다시 확인한 뒤 ping 한 번으로 직접 닿는지 보고 ssh 를 exec 한다.
