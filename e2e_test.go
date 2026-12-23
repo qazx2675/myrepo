@@ -1325,3 +1325,85 @@ func TestE2ELkMnStats(t *testing.T) {
 	jump(p, "1", one)
 	p.run("echo after-mnstats-ok", "after-mnstats-ok")
 }
+
+// TestE2ESSHJump 는 GOSH_SSH_JUMP(경유 서버)가 있을 때 ping 으로 직접 닿지 않는 서버만 ssh -J·scp -o ProxyJump 로
+// 바꾸고, 변수가 없거나 이미 경유가 있거나 gossh 면 그대로인지 본다 (v1.10.0). ssh·scp·ping 은 가짜 스크립트.
+func TestE2ESSHJump(t *testing.T) {
+	home := buildHome(t)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "ssh"), []byte(`#!/bin/sh
+if [ "$1" = "-G" ]; then
+  for a; do last=$a; done
+  case "$last" in myalias) echo "hostname far9" ;; *) echo "hostname ${last#*@}" ;; esac
+  echo "proxyjump none"; exit 0
+fi
+echo "SSHARGS: $*"
+`), 0755)
+	os.WriteFile(filepath.Join(bin, "scp"), []byte("#!/bin/sh\necho \"SCPARGS: $*\"\n"), 0755)
+	os.WriteFile(filepath.Join(bin, "gossh"), []byte("#!/bin/sh\necho \"GOSSHARGS: $*\"\n"), 0755)
+	os.WriteFile(filepath.Join(bin, "ping"), []byte(`#!/bin/sh
+for a; do last=$a; done
+case "$last" in far*|buddy*) exit 1 ;; esac
+exit 0
+`), 0755)
+	env := "PATH=" + bin + ":" + os.Getenv("PATH")
+	p := startGoshAt(t, home, 24, 120, env)
+	// 변수가 없으면 지금과 같음
+	out := p.run("ssh far1", "SSHARGS:")
+	if !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유") {
+		t.Errorf("변수 없을 때 그대로여야 함: %q", out)
+	}
+	p.run("setenv GOSH_SSH_JUMP buddy3", "")
+	out = p.run("ssh near1", "SSHARGS:")
+	if !strings.Contains(out, "SSHARGS: near1") || strings.Contains(out, "경유") {
+		t.Errorf("닿는 서버는 직접: %q", out)
+	}
+	out = p.run("ssh far1", "SSHARGS:")
+	if !strings.Contains(out, "SSHARGS: -J buddy3 far1") || !strings.Contains(out, "far1 에 직접 닿지 않아 buddy3 경유로 접속합니다") ||
+		!strings.Contains(out, "unsetenv GOSH_SSH_JUMP") {
+		t.Errorf("닿지 않는 서버는 -J: %q", out)
+	}
+	out = p.run("ssh -p 2222 root@far2 'df -h | awk '\\''NR==2{print $2}'\\'''", "SSHARGS:")
+	if !strings.Contains(out, "SSHARGS: -J buddy3 -p 2222 root@far2 df -h | awk 'NR==2{print $2}'") {
+		t.Errorf("원격 명령 ssh: %q", out)
+	}
+	if out = p.run("ssh myalias", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 myalias") {
+		t.Errorf("ssh 설정 별칭은 실제 이름(far9)으로 ping: %q", out)
+	}
+	if out = p.run("scp /etc/hosts far3:/tmp/", "SCPARGS:"); !strings.Contains(out, "SCPARGS: -o ProxyJump=buddy3 /etc/hosts far3:/tmp/") {
+		t.Errorf("scp 는 -o ProxyJump: %q", out)
+	}
+	if out = p.run("scp /etc/hosts near3:/tmp/", "SCPARGS:"); !strings.Contains(out, "SCPARGS: /etc/hosts near3:/tmp/") {
+		t.Errorf("scp 닿는 서버는 그대로: %q", out)
+	}
+	for _, c := range []struct{ line, want string }{
+		{"ssh -J other far1", "SSHARGS: -J other far1"},
+		{"ssh buddy3", "SSHARGS: buddy3"},
+		{"gossh -w hosts uptime", "GOSSHARGS: -w hosts uptime"},
+	} {
+		if out = p.run(c.line, c.want); strings.Contains(out, "경유로 접속") {
+			t.Errorf("%s 는 그대로여야 함: %q", c.line, out)
+		}
+	}
+	// alias ssh 는 건드리지 않음
+	p.run("alias ssh 'echo ALIASED'", "")
+	if out = p.run("ssh far1", "ALIASED"); strings.Contains(out, "경유") {
+		t.Errorf("alias 는 그대로: %q", out)
+	}
+	p.run("unalias ssh", "")
+	// 끄기
+	p.run("unsetenv GOSH_SSH_JUMP", "")
+	if out = p.run("ssh far1", "SSHARGS:"); !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유") {
+		t.Errorf("unsetenv 뒤 그대로: %q", out)
+	}
+	p.run("echo after-jump-ok", "after-jump-ok")
+	p.run("stty size", "23 120")
+
+	// ~/.cshrc 의 setenv 도 처음부터 반영 (gosh.csh 가 알려 줌), 사용자 precmd 가 있어도
+	hdir := t.TempDir()
+	os.WriteFile(filepath.Join(hdir, ".cshrc"), []byte("setenv GOSH_SSH_JUMP buddy3\nalias precmd 'true'\n"), 0644)
+	q := startGoshAt(t, home, 24, 120, env, "HOME="+hdir)
+	if out = q.run("ssh far5", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far5") {
+		t.Errorf(".cshrc 설정이 반영 안 됨: %q", out)
+	}
+}

@@ -41,6 +41,21 @@ else
   exit 2
 fi
 
+# mn "자주 검색됨" 기록 파일: mn(toolhub)·gosh(lk Esc 이동)가 etc/dir.conf 옆의 mn_stats.log 에 이동 한 줄씩 붙인다.
+# 둘 다 파일을 만들지 않으므로 여기서 없을 때만 빈 파일(모든 사용자 쓰기 666)로 만든다. 있으면 내용·권한 그대로.
+make_stats() {
+  STATS="$DEST/etc/mn_stats.log"
+  if [ -e "$STATS" ] || [ -L "$STATS" ] || [ ! -d "$DEST/etc" ]; then
+    return 0
+  fi
+  if ( umask 000; : > "$STATS" ) 2>/dev/null && chmod 666 "$STATS" 2>/dev/null; then
+    echo "생성: $STATS (mn 자주 검색됨 횟수 기록, 모든 사용자 쓰기 가능)"
+  else
+    rm -f "$STATS" 2>/dev/null
+    echo "알림: $STATS 를 만들 수 없어 자주 검색됨 횟수 없이 동작합니다 (이동은 정상)" >&2
+  fi
+}
+
 ask() { # ask "질문" → 답 (터미널에서 읽음)
   ans=""
   if [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; then
@@ -145,7 +160,7 @@ OLD_HELP_SUMS="4591169e7d5cb48cfbc00faa6be8b3c490afdf64eb0a1003a6b0214c613da486
 501baafb62e8575e61d6742baaa3607e4d2a1280ab20d4337b9e78beadbe1b4d
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
 f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded
-dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a ce6ead42a842a5d0bc6aa410f2a77a71fcd3b701fa550babfcf59cdf17afcf82 0e4ab40e730949c345030e6a8c6ca8e14bfb5d114e82a0a996976f958543171f ad6e959fcf6d218c8dfecc8f910b10422ef2391ab172985cb29dff43dca16f07 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287 b02f8fb878ed65d631b1d984c72179361a1fad4f0117aa60ac84caedb15c1e62 bb8e671466ed2f2e53c52f7de055277914b2cf7f332f0dd92117547edfc3e1c2"
+dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a ce6ead42a842a5d0bc6aa410f2a77a71fcd3b701fa550babfcf59cdf17afcf82 0e4ab40e730949c345030e6a8c6ca8e14bfb5d114e82a0a996976f958543171f ad6e959fcf6d218c8dfecc8f910b10422ef2391ab172985cb29dff43dca16f07 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287 b02f8fb878ed65d631b1d984c72179361a1fad4f0117aa60ac84caedb15c1e62 bb8e671466ed2f2e53c52f7de055277914b2cf7f332f0dd92117547edfc3e1c2 390300dda79f989038c5b1791d97a58ef5305b9351ec4a24cbd8b8e1183c7a5f"
 OLD_VIMRC_SUMS="3520ba1d0a5cf31ba9db87681e032ed9f76dc9f942bce3a43fa552d9cd7f46b1 89a4e79820173b365cae8a847da0b882e48132da0b4f4a19e77f2aca45030120 8e440a2639d736125637ccb401e2b37a60d798695ffe5c6db686cb4314324b15 9dbec64ac452f892d48ebeeb7e2da5b83df7bb887865cf560e9212a687ea72c8 af7a043ed96fb1c6870f800db80786467f38266aeff334627eb9eb9d76f34051 b555097e7ccccbc36df62c66574f4324428087dc4c9ff7de2b055ab047065123 b67296e5785c423af33ceacb247ea7a4e5df5b14584f6b6e23b1e46032b954bb c2dfeec28df307da0be4a5ff46d578ee945c5cc9855d4e129be01d8aa5288c53"
 
 is_keep() { case " $KEEP_FILES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -232,6 +247,7 @@ if [ "$UPGRADE" = 1 ]; then
   echo "  같은 파일 ${same}개는 건드리지 않습니다. var/(명령 기록·lk 목록)는 그대로입니다."
   if [ "$changes" = 0 ] && [ "$oldver" = "$ver" ]; then
     echo "바꿀 것이 없어 끝냅니다."
+    make_stats
     exit 0
   fi
   if [ "$YES" = 0 ] && has_tty; then
@@ -306,6 +322,8 @@ fi
 # 다른 사용자·다른 서버도 읽고 실행할 수 있게 (기록 폴더는 주인만)
 chmod 755 "$DEST" "$DEST/bin" "$DEST/etc" 2>/dev/null || true
 chmod 700 "$DEST/var" 2>/dev/null || true
+
+make_stats
 
 # 예전 실행 파일 정리: 7일 넘은 것만 (그 사이 다른 서버의 gosh 는 다시 시작했을 것)
 find "$DEST/bin" -maxdepth 1 -name '.*.old.*' -mtime +7 -exec rm -f {} + 2>/dev/null || true

@@ -39,10 +39,14 @@ if ( $?complete ) eval 'set _gc="$complete"'
 # tcsh 기록 파일 위치도 알려 Ctrl+R 이 예전 csh 기록까지 찾게 한다
 set _gh=""
 if ( $?histfile ) eval 'set _gh="$histfile"'
-echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;H;${_gh}${_gb}"
+# 경유 서버(setenv GOSH_SSH_JUMP buddy3)도 알려 ssh·scp 가 직접 닿지 않을 때 경유하게 한다 (없으면 아무 일 없음)
+set _gj=""
+if ( $?GOSH_SSH_JUMP ) eval 'set _gj="$GOSH_SSH_JUMP:q"'
+echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;L;${_ga}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;H;${_gh}${_gb}${_ge}]7766;J;${_gj}${_gb}"
+unset _gj
 unset _gh
 unset _ga
 # 사용자가 precmd 를 쓰지 않을 때만: 프롬프트마다
 #  - PATH 를 gosh 에 알려 명령 색·Tab 완성에 쓴다
 #  - 사용자가 set prompt 로 프롬프트를 바꿔 표지가 사라졌으면 다시 붙인다
-if ( "`alias precmd`" == "" ) alias precmd 'set _gc=""; if ( $?complete ) eval '"'"'set _gc="$complete"'"'"'; echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;C;${_gc}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'
+if ( "`alias precmd`" == "" ) alias precmd 'set _gc=""; if ( $?complete ) eval '"'"'set _gc="$complete"'"'"'; set _gj=""; if ( $?GOSH_SSH_JUMP ) eval '"'"'set _gj="$GOSH_SSH_JUMP:q"'"'"'; echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;J;${_gj}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'

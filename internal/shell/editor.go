@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"gosh/internal/sshjump"
 	"os"
 	"path/filepath"
 	"time"
@@ -524,6 +525,7 @@ func (s *Session) dispatch(line string) {
 		s.out.WriteString("\x1b[2;36m[gosh] " + host + " 에서도 gosh 로 이어 갑니다 (NFS 에 닿지 않으면 평소 셸 · 끄기 setenv GOSH_SSH_AUTO off)\x1b[0m\r\n")
 		send = r
 	}
+	send = s.jumpWrap(send)
 	if f := strings.Fields(send); len(f) >= 2 && f[0] == "unset" {
 		// bash 습관: unset 으로 환경변수를 지우려 했을 수 있다 (csh unset 은 셸 변수만)
 		for _, v := range f[1:] {
@@ -569,6 +571,13 @@ func (s *Session) updateKnown(line string) {
 				s.envSet[g[1]] = true
 			case "unsetenv":
 				delete(s.envSet, g[1])
+			}
+			if g[1] == sshjump.EnvName && (g[0] == "setenv" || g[0] == "unsetenv") {
+				// 사용자가 precmd 를 따로 쓰면 프롬프트마다 알려 주지 않으므로 친 줄로도 따라간다
+				s.jumpVal = ""
+				if g[0] == "setenv" && len(g) >= 3 {
+					s.jumpVal = strings.Trim(g[2], `"'`)
+				}
 			}
 		}
 	}

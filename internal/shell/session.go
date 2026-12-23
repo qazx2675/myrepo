@@ -129,6 +129,7 @@ type Session struct {
 	lkArmAt     time.Time       // Esc 뒤 바로가기 번호를 기다리는 중
 	noGhost     bool            // GOSH_GHOST=off: 회색 제안 끔
 	envSet      map[string]bool // 이 세션에서 setenv 한 이름
+	jumpVal     string          // 하위 셸의 GOSH_SSH_JUMP (경유 서버, 비면 경유 안 함)
 	complMode   string
 	cshHistFile string // tcsh $histfile (없으면 ~/.history)
 	lk          lkState
@@ -812,6 +813,8 @@ func (s *Session) onMarker(p string) {
 		s.cshHistFile = strings.TrimSpace(p[2:])
 	case strings.HasPrefix(p, "C;"):
 		s.complMode = strings.TrimSpace(p[2:])
+	case strings.HasPrefix(p, "J;"):
+		s.jumpVal = strings.TrimSpace(p[2:]) // 하위 셸의 GOSH_SSH_JUMP (.cshrc·setenv)
 	case strings.HasPrefix(p, "P;"):
 		if v := p[2:]; v != s.shellPATH {
 			s.shellPATH = v

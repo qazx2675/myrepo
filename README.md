@@ -154,6 +154,25 @@ if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) sour
 - `etc/gosh.csh: 확인 (Windows 줄바꿈(CR) 포함 …)` → v1.2.1 부터 gosh 가 알아서 고쳐 쓰지만, 받은 설치 폴더에서 `bash install.sh <설치경로>` 를 다시 실행하면 파일도 고쳐집니다.
 - `하위 셸: 확인 (csh/tcsh 가 없습니다)` → tcsh 를 설치하거나 `-shell /경로/tcsh` 로 지정하십시오. bash 는 하위 셸로 쓸 수 없습니다.
 
+### 2-1b. 직접 닿지 않는 서버는 경유 서버로 (ssh -J, v1.10.0)
+
+지금 서버에서 직접 닿지 않는 대역은 경유 서버(예: buddy3)에 먼저 들어가 다시 ssh 하던 것을, gosh 가 대신 `ssh -J buddy3 대상` 으로 바꿔 줍니다.
+
+```csh
+# ~/.cshrc 끝에 한 줄 (gosh 를 쓰지 않을 때는 아무 영향 없음)
+setenv GOSH_SSH_JUMP buddy3          # admin@buddy3, buddy3:2222 처럼 -J 에 쓰는 모양 그대로
+```
+
+- gosh 안에서 친 `ssh 서버`, `ssh 서버 명령`, `scp … 서버:경로` 가 대상입니다. 실행 전에 ping 한 번(1초)으로 직접 닿는지 보고, 닿으면 예전 그대로, 안 닿으면 경유합니다. ssh 는 `-J 경유서버`, scp 는 옛 OpenSSH 도 아는 `-o ProxyJump=경유서버` 를 붙입니다. `~/.ssh/config` 의 별칭은 실제 HostName 으로 ping 합니다.
+- 경유할 때만 두 줄이 나옵니다.
+  ```
+  [gosh] node7 에 직접 닿지 않아 buddy3 경유로 접속합니다. 끄기: unsetenv GOSH_SSH_JUMP
+         끄면 직접 닿지 않는 서버는 예전처럼 buddy3 에 먼저 접속해야 합니다.
+  ```
+- 그대로 두는 것: 변수가 없을 때(지금과 완전히 같음), `gossh`·`goscp`, 이미 `-J`·`ProxyJump`·`ProxyCommand` 를 쓴 줄과 `~/.ssh/config` 에 경유가 있는 서버, 대상이 경유 서버이거나 지금 서버가 경유 서버일 때, `ssh`·`scp` 가 alias 일 때, 원격이 둘인 scp, ping 명령이 없을 때, OpenSSH 7.3 미만(그때는 한 줄 안내 뒤 직접 접속).
+- 끄기: `unsetenv GOSH_SSH_JUMP` (지금 창), 계속 끄려면 `~/.cshrc` 의 줄을 지웁니다. 세션 중 `setenv`·`unsetenv` 도 바로 반영됩니다.
+- 패턴 서버(`etc/autostart.conf`)로 경유해 들어가도 그 서버에서 gosh 가 이어집니다. ping 을 막아 둔 서버는 직접 닿아도 경유합니다(경유 서버가 닿으면 접속은 됨).
+
 ### 2-2. 입력 편집
 
 | 키 | 동작 |
@@ -289,7 +308,7 @@ lk -s logs /var/log   # 경로를 직접 적어 등록
 
 **칸으로 바로 이동 (Esc+번호, Esc+대문자)**: 아래 줄 이름 앞에 칸이 붙습니다. 1~9 다음 10번째부터는 A~Z(대문자)입니다. 빈 줄에서 `Esc` 를 누르고 3초 안에 칸 번호(1~9)나 대문자(A~Z, Shift+글자)를 누르면 그 폴더로 갑니다. Esc 를 누르면 상태줄에 안내가 뜨고, 다른 키(소문자 포함)를 누르면 바로 평소 입력입니다. 소문자를 쓰지 않는 것은 Esc 로 한글을 끄고 바로 `ls` 처럼 칠 때 잘못 이동하지 않게 하려는 것입니다. Esc 두 번(이름 완성)은 예전 그대로입니다.
 
-**mn 자주 검색됨에 더하기 (v1.9.0)**: Esc+번호·대문자로 실제 이동하면 mn(toolhub) 의 "자주 검색됨" 횟수에 1회가 더해집니다. toolhub 와 같은 기록 파일(`dir.conf` 와 같은 폴더의 `mn_stats.log`, 또는 `MN_STATS`)에 같은 형식으로 한 줄을 붙이고, `dir.conf` 에 있는 폴더만 셉니다. `lk 이름` 으로 친 이동과 폴더가 없어 못 간 경우는 세지 않습니다. 기록 파일이 없으면 만들지 않고, 쓸 수 없거나 NFS 가 느려도 이동과 입력은 기다리지 않습니다. 끄기: `setenv GOSH_MN_STATS off`.
+**mn 자주 검색됨에 더하기 (v1.9.0)**: Esc+번호·대문자로 실제 이동하면 mn(toolhub) 의 "자주 검색됨" 횟수에 1회가 더해집니다. toolhub 와 같은 기록 파일(`dir.conf` 와 같은 폴더의 `mn_stats.log`, 또는 `MN_STATS`)에 같은 형식으로 한 줄을 붙이고, `dir.conf` 에 있는 폴더만 셉니다. `lk 이름` 으로 친 이동과 폴더가 없어 못 간 경우는 세지 않습니다. 기록 파일이 없으면 만들지 않고(v1.10.0 부터 install.sh 가 `etc/mn_stats.log` 를 없을 때만 만듦), 쓸 수 없거나 NFS 가 느려도 이동과 입력은 기다리지 않습니다. 서버에 toolhub 가 따로 설치돼 `mn` 이 그쪽으로 실행되면 그 toolhub 는 자기 dir.conf 옆 기록을 보므로, gosh 의 `etc/dir.conf` 와 시스템 `dir.conf` 를 함께 두면 횟수가 나뉠 수 있습니다. 끄기: `setenv GOSH_MN_STATS off`.
 
 > Alt+번호는 GNOME Terminal(탭 전환)이나 ETX 가 먼저 가져가는 경우가 많아 Esc+번호를 기본으로 씁니다. 터미널이 Alt+번호를 넘겨 주면 그것도 같이 동작합니다.
 

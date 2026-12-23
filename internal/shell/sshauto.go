@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"gosh/internal/sshjump"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,4 +102,25 @@ func (s *Session) keepAboveBar() {
 	s.out.WriteString("\x1b7\x1b[r\x1b8" + strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
 	s.applyRegion()
 	s.needStatus = true
+}
+
+// jumpWrap 은 GOSH_SSH_JUMP(경유 서버)가 있을 때 친 줄이 ssh·scp 로 시작하면 앞에
+// "<GOSH_HOME>/bin/gosh -sshjump" 를 붙인다. 그 gosh 가 하위 셸의 실제 환경변수를 다시 보고
+// ping 한 번으로 직접 닿는지 확인한 뒤 ssh·scp 를 그대로 또는 -J 를 붙여 실행한다.
+// 변수가 없거나, ssh·scp 가 alias 이거나, 경로를 안전하게 넘길 수 없으면 줄은 그대로다.
+// gossh·goscp 는 이름이 달라 건드리지 않는다.
+func (s *Session) jumpWrap(line string) string {
+	if sshjump.Value(s.jumpVal) == "" || s.cfg.Home == "" || strings.ContainsAny(line, "\n\r") {
+		return line
+	}
+	t := strings.TrimLeft(line, " \t")
+	f := strings.Fields(t)
+	if len(f) < 2 || (f[0] != "ssh" && f[0] != "scp") || s.aliases[f[0]] {
+		return line
+	}
+	bin := filepath.Join(s.cfg.Home, "bin", "gosh")
+	if strings.ContainsAny(bin, " '\"$`\\!*?[]{}()<>|&;") {
+		return line
+	}
+	return bin + " -sshjump " + t
 }

@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 2026-12-23 — v1.10.0 (직접 닿지 않는 서버는 경유 서버로 ssh -J)
+
+- 사용자 요청: ssh 접속 때 경유 서버를 거치는 `ssh -J 경유서버 대상`. 사용자가 정한 것: 경유 서버는 .cshrc 에서 설정, 가벼운 ping 으로 안 닿으면 경유, scp 도 같은 방식, gossh·goscp 는 영향 없음, 간결한 안내, csh 사용·지금까지 고친 기능 그대로
+- `setenv GOSH_SSH_JUMP buddy3` (~/.cshrc 또는 세션 중) 이 있을 때만 동작. gosh.csh 가 프롬프트마다 값을 알려 주고, 친 setenv·unsetenv 도 따라감 (사용자 precmd 가 있어도 .cshrc 값은 반영)
+- gosh 는 친 `ssh`·`scp` 줄 앞에 `<설치경로>/bin/gosh -sshjump` 를 붙이고, 그 gosh 가 하위 셸의 실제 변수를 다시 보고 ssh -G(별칭)·ping 1회(1초)로 판단해 ssh `-J`, scp `-o ProxyJump=` 를 붙여 exec. 경유할 때만 안내 두 줄
+- 그대로: 변수 없음, gossh·goscp, 이미 -J·ProxyJump·ProxyCommand(줄·ssh 설정), 대상·지금 서버가 경유 서버, alias, 원격 둘인 scp, ping 없음, OpenSSH 7.3 미만(안내 뒤 직접)
+- 사용자 요청: install.sh 와 브랜치에 toolhub 최신본 포함, mn "자주 검색됨" 횟수가 쌓이게. 원인: gosh 설치본엔 기록 파일(etc/mn_stats.log)이 없었고 toolhub·gosh 둘 다 파일을 만들지 않아 횟수가 안 쌓였음
+- install.sh: 새 설치·업그레이드(바뀐 것이 없을 때도) 모두 etc/mn_stats.log 가 없을 때만 빈 파일(666)로 만듦. 있으면 내용·권한 그대로, 못 만들면 안내만 하고 설치는 계속
+- 번들 toolhub 를 최신 소스(master 9c22f0e, toolhub 브랜치 d4b7948: 추천작업에서 지워진 deploy_ldap.sh 명령 제거)로 다시 빌드. recommend.conf.sample 은 같음. 고친 dir.conf·recommend.conf 는 그대로
+- 설치본으로 확인: mn 번호+Enter, mn 화면 마우스 더블클릭, lk Esc+번호 이동이 모두 자주 검색됨에 올라감
+- 업그레이드: bin/gosh, bin/toolhub, etc/gosh.csh, etc/help.txt(고친 적 없으면), etc/mn_stats.log 새로(없을 때)
+
 ## 2026-12-23 — v1.9.2 (번들 cmdpick v0.3.1: gossh·pdsh 로 보낼 모양)
 
 - 사용자 보고: cmdpick 이 만든 `awk 'NR==6{print $2,$3,$4}'` 를 gossh·pdsh 로 보내면 `{print ,,}` syntax error. 큰따옴표로 감싸면 csh 가 `$2` 를 빈 값으로 바꾸는 것이 원인 (cmdpick·gosh 잘못 아님, 따옴표 방식 문제)
