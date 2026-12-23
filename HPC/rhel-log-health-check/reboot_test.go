@@ -50,6 +50,7 @@ func setupHost(t *testing.T, files []logFile) *Config {
 	cfg.Runner = []string{"bash", "-c", "{cmd}"}
 	cfg.MessagesPath = filepath.Join(dir, "messages")
 	cfg.InstallDatePaths = []string{filepath.Join(dir, "none")}
+	cfg.CrashDir = filepath.Join(dir, "crash")
 	cfg.TimeoutSec = 30
 	// last·현재 시각은 시험용 고정값(실행 머신의 wtmp·날짜에 영향받지 않게)
 	abs, _ := filepath.Abs(filepath.Join("testdata", "reboot", "last_reboot.txt"))
