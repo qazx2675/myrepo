@@ -345,8 +345,10 @@ unzi -C /tmp/out pkg.tar.xz           # 대상 폴더 (없으면 생성)
 unzi -l x.rar                         # 목록만
 gossh -w hosts.txt "uptime"           # 번들 (시스템에 설치돼 있으면 그쪽이 먼저)
 gossh -w hosts.txt -J jumphost "uptime"   # 모든 대상을 경유 서버를 거쳐 (경유 서버는 root·포트 22, 번들 v1.14.0 부터)
+gossh -w hosts.txt -b "uptime"        # 결과가 같은 서버를 svr[01-10],db1 처럼 묶음 → 그 줄을 그대로 -w 목록에 넣어 씀 (v1.15.0 부터)
 goscp -w hosts.txt a.tar /tmp/        # 번들
 goscp -w hosts.txt -r conf /tmp/      # 폴더 안 디렉토리 링크도 따라가 내용째 복사 (번들 v1.14.1 부터), 파일 수정 시각은 원본 그대로 (v1.14.2 부터)
+goscp -w joblist                      # 목록 한 줄에 "서버 파일 /목적지" 세 칸 → 서버마다 다른 파일 (보내기 전 표, v1.15.0 부터)
 mn / mnc                              # toolhub 디렉터리 점프 — 고르면 gosh 가 cd 해 줌
 cmdpick 'df -h'                       # 결과에서 필요한 글자를 끌면 awk/grep/sed 후보 → Enter 하면 입력줄에 들어옴
 cmdpick                               # 명령 칸을 비워 두고 결과 칸에 글을 붙여 넣고 끌기 (필터만, 커서 맨 앞)

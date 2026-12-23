@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 2026-12-24 — v1.15.0 (번들 gossh·goscp 새 판: gossh -b 요약 목록, goscp 세 칸 목록)
+
+- 사용자 선택("올릴 곳은 추천대로"): 번들 bin/gossh 를 gossh-standalone f9e4c7f(master 7fb1ef0 과 같은 소스), bin/goscp 를 goscp-standalone 9abeb14 로 바꿈
+- gossh: `-b` 가 묶어 준 요약 줄(`q[2660,2671],svr[01-02]`)을 그대로 `-w` 목록에 넣어 씀. 접속불가·인증 실패는 `-b` 화면과 결과 파일 모두 한 줄에 한 대. `svr1`·`svr01` 을 다른 서버로 요약
+- goscp: `-w 목록` 한 줄에 "서버 파일 /목적지" 세 칸이면 서버마다 다른 파일을 보내고, 보내기 전에 서버별 파일·경로 표를 보여 줌. 틀린 줄이 하나라도 있으면 아무것도 보내지 않고 줄 번호를 알림. 실패 줄은 `_res_*` 에 세 칸 그대로
+- goscp 달라진 점: 서버 이름을 가로로 띄어 적은 목록이면 세로로 정렬해 저장할지 물음(y 면 원본 `.bak`, `-script` 는 묻지 않음). 시스템 치명 경로 차단과 호스트 재입력 확인은 없앰(사용자 결정, 공유 스토리지 다중 쓰기 차단은 유지)
+- 기존 쓰는 법은 그대로: cmdpick R 명령 8개를 새 gossh 로 원격 tcsh·bash 직접·-J 경유 모두 확인, goscp 파일·-r(링크·수정 시각)·여러 대상·.bak·실패 후 -mkdir 재전송·단일 모드를 진짜 sshd 로 확인
+- help.txt 에 두 줄 (install.sh OLD_HELP_SUMS 에 v1.14.2 help)
+- 업그레이드로 바뀌는 설치 파일: bin/gossh, bin/goscp, bin/gosh(버전), etc/help.txt(고친 적 없으면), VERSION. /usr/local/bin 의 gossh·goscp 가 번들과 다르면 install.sh 가 바꿀지 물음
+
 ## 2026-12-23 — v1.14.2 (goscp -r 수정 시각 원본 그대로 + install.sh 가 서버의 gossh·goscp 도 바꿀지 물음)
 
 - 사용자 선택: goscp 에서 `-r`·여러 파일로 보낸 파일의 수정 시각이 1970-01-01 로 들어가던 문제를 고침 (goscp-standalone f3f792c, feat/goscp dd29781). 파일은 원본 시각, 폴더는 지금처럼 보낸 시각, 파일 하나 보내기는 그대로. 권한·소유자·.bak·검증 그대로

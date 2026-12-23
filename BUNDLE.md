@@ -1,12 +1,12 @@
 # BUNDLE.md — 번들 도구
 
-`dist/gosh/bin/` 에 함께 넣은 도구입니다. gossh·goscp·cmdpick·toolhub 모두 2026-12-23 에 각 원본 소스에서 새로 빌드했습니다 (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`, 정적 linux/amd64, 각자의 테스트 통과).
+`dist/gosh/bin/` 에 함께 넣은 도구입니다. gossh·goscp 는 2026-12-24, cmdpick·toolhub 은 2026-12-23 에 각 원본 소스에서 새로 빌드했습니다 (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`, 정적 linux/amd64, 각자의 테스트 통과).
 `PATH="$PATH:<GOSH_HOME>/bin"` 순서라 서버에 같은 이름의 도구가 설치돼 있으면 그쪽을 먼저 씁니다. `/usr/local/bin` 의 gossh·goscp 가 번들과 다르면 install.sh 가 바꿀지 묻습니다(v1.14.2, README 1-3).
 
 | 파일 | 원본 | 원본 브랜치 / 커밋 | 비고 |
 |---|---|---|---|
-| bin/gossh | gossh-standalone 소스 | gossh-standalone / b57e9d1 (master d7c6fc1 `.claude/공통/gossh` 와 같은 소스) | 병렬 SSH (pdsh 방식). `-J 경유서버` 면 모든 대상을 경유 서버(root·22)를 거쳐 접속 |
-| bin/goscp | goscp-standalone 소스 | goscp-standalone / f3f792c (feat/goscp dd29781 과 같은 소스) | 병렬 SCP, 3-way SHA-256 검증. `-r` 은 디렉토리 링크도 따라가 복사(순환 링크는 오류), 원본 `..` 거부, 호스트 파일의 `qwer[2660,2671]` 을 한 항목으로 읽음, `-r`·여러 파일은 파일 수정 시각을 원본 그대로 |
+| bin/gossh | gossh-standalone 소스 | gossh-standalone / f9e4c7f (master 7fb1ef0 `.claude/공통/gossh` 와 같은 소스) | 병렬 SSH (pdsh 방식). `-J 경유서버` 면 모든 대상을 경유 서버(root·22)를 거쳐 접속. `-b` 요약 줄(`svr[01-10],db1`)을 그대로 `-w` 목록에 씀, 접속불가는 한 줄에 한 대, `svr1`·`svr01` 구분 |
+| bin/goscp | goscp-standalone 소스 | goscp-standalone / 9abeb14 | 병렬 SCP, 3-way SHA-256 검증. `-w 목록` 한 줄에 "서버 파일 /목적지" 세 칸이면 서버마다 다른 파일(보내기 전 표, 틀린 줄이 있으면 아무것도 안 보냄), 가로로 적은 서버 목록은 세로 정렬할지 물음, 치명 경로 차단 없음(공유 스토리지 다중 쓰기 차단은 유지). `-r` 은 디렉토리 링크도 따라가 복사(순환 링크는 오류), 원본 `..` 거부, 호스트 파일의 `qwer[2660,2671]` 을 한 항목으로 읽음, `-r`·여러 파일은 파일 수정 시각을 원본 그대로 |
 | bin/cmdpick | cmdpick 소스 (v0.3.2, `cmdpick_os8`) | cmdpick / b6d4d4f | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌), R 은 gossh·pdsh 로 보낼 따옴표 없는 한 단어 |
 | bin/toolhub | master `.claude/HPC/toolhub` 소스 | master / 9c22f0e (toolhub v0.4.0 + 추천작업에서 deploy_ldap.sh 제거, toolhub 브랜치 d4b7948 와 같은 소스) | mn/mnc 디렉터리 점프 TUI. 이동마다 etc/mn_stats.log 에 한 줄(자주 검색됨) |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 /tmp/gosh_cd_<uid>_<pid> 에 적고 gosh 가 cd |
