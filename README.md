@@ -154,7 +154,7 @@ if ( { /usr/bin/timeout 5 /usr/bin/test -r <설치경로>/autostart.csh } ) sour
 - `etc/gosh.csh: 확인 (Windows 줄바꿈(CR) 포함 …)` → v1.2.1 부터 gosh 가 알아서 고쳐 쓰지만, 받은 설치 폴더에서 `bash install.sh <설치경로>` 를 다시 실행하면 파일도 고쳐집니다.
 - `하위 셸: 확인 (csh/tcsh 가 없습니다)` → tcsh 를 설치하거나 `-shell /경로/tcsh` 로 지정하십시오. bash 는 하위 셸로 쓸 수 없습니다.
 
-### 2-1b. 직접 닿지 않는 서버는 경유 서버로 (ssh -J, v1.10.0)
+### 2-1b. 직접 닿지 않는 서버는 경유 서버로 (ssh -J, v1.10.0 · F3 켜기/끄기 v1.11.0)
 
 지금 서버에서 직접 닿지 않는 대역은 경유 서버(예: buddy3)에 먼저 들어가 다시 ssh 하던 것을, gosh 가 대신 `ssh -J buddy3 대상` 으로 바꿔 줍니다.
 
@@ -166,11 +166,17 @@ setenv GOSH_SSH_JUMP buddy3          # admin@buddy3, buddy3:2222 처럼 -J 에 �
 - gosh 안에서 친 `ssh 서버`, `ssh 서버 명령`, `scp … 서버:경로` 가 대상입니다. 실행 전에 ping 한 번(1초)으로 직접 닿는지 보고, 닿으면 예전 그대로, 안 닿으면 경유합니다. ssh 는 `-J 경유서버`, scp 는 옛 OpenSSH 도 아는 `-o ProxyJump=경유서버` 를 붙입니다. `~/.ssh/config` 의 별칭은 실제 HostName 으로 ping 합니다.
 - 경유할 때만 두 줄이 나옵니다.
   ```
-  [gosh] node7 에 직접 닿지 않아 buddy3 경유로 접속합니다. 끄기: unsetenv GOSH_SSH_JUMP
+  [gosh] node7 에 직접 닿지 않아 buddy3 경유로 접속합니다. 끄기: F3
          끄면 직접 닿지 않는 서버는 예전처럼 buddy3 에 먼저 접속해야 합니다.
   ```
 - 그대로 두는 것: 변수가 없을 때(지금과 완전히 같음), `gossh`·`goscp`, 이미 `-J`·`ProxyJump`·`ProxyCommand` 를 쓴 줄과 `~/.ssh/config` 에 경유가 있는 서버, 대상이 경유 서버이거나 지금 서버가 경유 서버일 때, `ssh`·`scp` 가 alias 일 때, 원격이 둘인 scp, ping 명령이 없을 때, OpenSSH 7.3 미만(그때는 한 줄 안내 뒤 직접 접속).
-- 끄기: `unsetenv GOSH_SSH_JUMP` (지금 창), 계속 끄려면 `~/.cshrc` 의 줄을 지웁니다. 세션 중 `setenv`·`unsetenv` 도 바로 반영됩니다.
+- 켜기/끄기: 프롬프트에서 `F3` 을 누르면 그 창만 경유를 끄고, 한 번 더 누르면 다시 켭니다. 누를 때마다 한 줄이 나오고, 치던 줄과 커서는 그대로입니다. 새 창은 켜진 상태로 시작합니다. 상태바 안내 끝에 `F3 경유 끄기`/`F3 경유 켜기` 가 보입니다.
+  ```
+  [gosh] ssh·scp 경유 끔 (이 창). 직접 닿지 않는 서버는 예전처럼 buddy3 에 먼저 접속해야 합니다. 켜기: F3
+  [gosh] ssh·scp 경유 켬 (이 창). 직접 닿지 않는 서버는 buddy3 경유로 접속합니다. 끄기: F3
+  ```
+  변수가 없을 때 F3 은 `~/.cshrc` 에 넣을 줄만 알려 줍니다. vim·less·top·원격 ssh 처럼 다른 프로그램이 떠 있을 때 F3 은 그 프로그램 몫입니다(vim 의 F3 표 정렬 그대로). F3 은 하위 셸에 아무것도 보내지 않아 csh 변수·기록에 흔적이 없습니다.
+- `unsetenv GOSH_SSH_JUMP` 로 꺼도 되고, 계속 끄려면 `~/.cshrc` 의 줄을 지웁니다. 세션 중 `setenv`·`unsetenv` 도 바로 반영되고, 직접 `setenv` 하면 F3 으로 꺼 둔 창도 다시 켜집니다.
 - 패턴 서버(`etc/autostart.conf`)로 경유해 들어가도 그 서버에서 gosh 가 이어집니다. ping 을 막아 둔 서버는 직접 닿아도 경유합니다(경유 서버가 닿으면 접속은 됨).
 
 ### 2-2. 입력 편집

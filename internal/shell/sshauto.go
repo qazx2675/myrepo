@@ -110,7 +110,7 @@ func (s *Session) keepAboveBar() {
 // 변수가 없거나, ssh·scp 가 alias 이거나, 경로를 안전하게 넘길 수 없으면 줄은 그대로다.
 // gossh·goscp 는 이름이 달라 건드리지 않는다.
 func (s *Session) jumpWrap(line string) string {
-	if sshjump.Value(s.jumpVal) == "" || s.cfg.Home == "" || strings.ContainsAny(line, "\n\r") {
+	if sshjump.Value(s.jumpVal) == "" || s.jumpOff || s.cfg.Home == "" || strings.ContainsAny(line, "\n\r") {
 		return line
 	}
 	t := strings.TrimLeft(line, " \t")
@@ -123,4 +123,41 @@ func (s *Session) jumpWrap(line string) string {
 		return line
 	}
 	return bin + " -sshjump " + t
+}
+
+// toggleJump 는 프롬프트의 F3: 이 창의 ssh·scp 경유를 켜고 끈다. 하위 셸에는 아무것도 보내지
+// 않으므로 csh 변수·기록에 흔적이 없고, 치던 줄과 커서는 메시지 아래에 그대로 다시 그린다.
+func (s *Session) toggleJump() {
+	j := sshjump.Value(s.jumpVal)
+	var msg string
+	if j == "" {
+		msg = "[gosh] 경유 서버가 없습니다. ~/.cshrc 에 setenv " + sshjump.EnvName + " buddy3 처럼 넣으면 F3 으로 켜고 끌 수 있습니다."
+	} else {
+		s.jumpOff = !s.jumpOff
+		name := sshjump.JumpName(j)
+		if s.jumpOff {
+			msg = "[gosh] ssh·scp 경유 끔 (이 창). 직접 닿지 않는 서버는 예전처럼 " + name + " 에 먼저 접속해야 합니다. 켜기: F3"
+		} else {
+			msg = "[gosh] ssh·scp 경유 켬 (이 창). 직접 닿지 않는 서버는 " + name + " 경유로 접속합니다. 끄기: F3"
+		}
+	}
+	saved := append([]rune(nil), s.buf.r...)
+	cur := s.buf.cur
+	s.finishLine()
+	s.out.WriteString("\x1b[2;36m" + msg + "\x1b[0m\r\n")
+	s.redrawPrompt()
+	s.buf.r = saved
+	s.buf.cur = cur
+	s.render()
+}
+
+// jumpHint 는 상태바 프롬프트 안내에 붙일 F3 설명 (경유 서버가 없으면 빈 문자열).
+func (s *Session) jumpHint() string {
+	if sshjump.Value(s.jumpVal) == "" {
+		return ""
+	}
+	if s.jumpOff {
+		return " · F3 경유 켜기"
+	}
+	return " · F3 경유 끄기"
 }

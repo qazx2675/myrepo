@@ -130,6 +130,7 @@ type Session struct {
 	noGhost     bool            // GOSH_GHOST=off: 회색 제안 끔
 	envSet      map[string]bool // 이 세션에서 setenv 한 이름
 	jumpVal     string          // 하위 셸의 GOSH_SSH_JUMP (경유 서버, 비면 경유 안 함)
+	jumpOff     bool            // F3 으로 이 창의 경유를 끔 (새 창은 켜짐)
 	complMode   string
 	cshHistFile string // tcsh $histfile (없으면 ~/.history)
 	lk          lkState

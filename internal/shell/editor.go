@@ -316,6 +316,11 @@ func (s *Session) promptKey(k key) {
 		case 1, 2:
 			s.showHelp()
 			return
+		case 3:
+			if s.ui == uiNormal {
+				s.toggleJump()
+				return
+			}
 		}
 	case kAlt:
 		switch k.r {
@@ -577,6 +582,7 @@ func (s *Session) updateKnown(line string) {
 				s.jumpVal = ""
 				if g[0] == "setenv" && len(g) >= 3 {
 					s.jumpVal = strings.Trim(g[2], `"'`)
+					s.jumpOff = false // 직접 setenv 하면 켜려는 뜻
 				}
 			}
 		}

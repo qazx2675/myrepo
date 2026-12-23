@@ -309,12 +309,17 @@ func Args(prog, jump string, args []string) []string {
 
 // Notice 는 경유할 때 화면에 한 번 보이는 안내다.
 func Notice(jump, target string) string {
-	j := jump
-	if i := strings.IndexByte(j, ','); i > 0 {
-		j = j[:i]
+	j := JumpName(jump)
+	return fmt.Sprintf("\x1b[2;36m[gosh] %s 에 직접 닿지 않아 %s 경유로 접속합니다. 끄기: F3\x1b[0m\n"+
+		"\x1b[2;36m       끄면 직접 닿지 않는 서버는 예전처럼 %s 에 먼저 접속해야 합니다.\x1b[0m\n", target, j, j)
+}
+
+// JumpName 은 안내에 보일 경유 서버 이름이다 (여러 단계면 첫 서버).
+func JumpName(jump string) string {
+	if i := strings.IndexByte(jump, ','); i > 0 {
+		return jump[:i]
 	}
-	return fmt.Sprintf("\x1b[2;36m[gosh] %s 에 직접 닿지 않아 %s 경유로 접속합니다. 끄기: unsetenv %s\x1b[0m\n"+
-		"\x1b[2;36m       끄면 직접 닿지 않는 서버는 예전처럼 %s 에 먼저 접속해야 합니다.\x1b[0m\n", target, j, EnvName, j)
+	return jump
 }
 
 // Main 은 "gosh -sshjump ssh|scp 인자…" 로 불린다. 어떤 경우든 마지막엔 ssh·scp 를 exec 한다.

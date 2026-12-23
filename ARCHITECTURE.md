@@ -5,7 +5,7 @@
 | main.go | 멀티콜 진입점 (gosh / ipinfo / unzi / hl), gosh 옵션, 하위 셸 선택 |
 | internal/autostart/ | 이어 갈 호스트 패턴(etc/autostart.conf) 읽기·비교, 대화형 ssh 줄에서 대상 호스트 찾기 |
 | internal/sshjump/sshjump.go | `gosh -sshjump ssh|scp …`: GOSH_SSH_JUMP 가 있으면 ssh -G·ping 1회로 직접 닿는지 보고 -J / -o ProxyJump 를 붙여 exec |
-| internal/shell/sshauto.go | gosh 안 `ssh 호스트` → `ssh -t 호스트 '…gosh -remote…'` 로 바꿔 원격에서 gosh 이어 띄우기, 대화형 ssh 동안 상태창 내리기(handOff·takeBack, 패턴과 상관없이), 프롬프트마다 커서를 상태창 위로(keepAboveBar), GOSH_SSH_JUMP 가 있으면 ssh·scp 줄 앞에 gosh -sshjump(jumpWrap) |
+| internal/shell/sshauto.go | gosh 안 `ssh 호스트` → `ssh -t 호스트 '…gosh -remote…'` 로 바꿔 원격에서 gosh 이어 띄우기, 대화형 ssh 동안 상태창 내리기(handOff·takeBack, 패턴과 상관없이), 프롬프트마다 커서를 상태창 위로(keepAboveBar), GOSH_SSH_JUMP 가 있으면 ssh·scp 줄 앞에 gosh -sshjump(jumpWrap), 프롬프트 F3 으로 이 창의 경유 끄기·켜기(toggleJump, 하위 셸엔 아무것도 안 보냄) |
 | internal/shell/argdesc.go | Tab 목록 한글 설명 표 (`desc 명령 항목 설명`, etc/complete.conf 로 덧붙이기·`desc off`) |
 | internal/shell/argcomp.go | Tab 인자 완성: 하위 명령·옵션 표(+ etc/complete.conf), systemd 유닛 폴더, man 페이지 옵션 추출 (명령 실행 없음) |
 | autostart.go | 로그인 자동 실행·-remote: 호스트 패턴(etc/autostart.conf)·터미널·겹침 검사(-autostart-check), 실패 시 평소 셸로 |

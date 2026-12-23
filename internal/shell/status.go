@@ -40,7 +40,7 @@ func (s *Session) statusParts() []part {
 	case s.mode == mPrompt && s.ui == uiConfirm:
 		hint = "위험 명령 확인: yes 와 명령을 그대로 입력 · Enter(빈 줄) 취소"
 	case s.mode == mPrompt:
-		hint = "→ 회색 제안 완성 · Ctrl+R 기록 검색 · F2 경로·도움말 · " + s.krKeyHint() + " 한영"
+		hint = "→ 회색 제안 완성 · Ctrl+R 기록 검색 · F2 경로·도움말 · " + s.krKeyHint() + " 한영" + s.jumpHint()
 	case s.mode == mStartup:
 		hint = "gosh 시작 중…"
 	default:

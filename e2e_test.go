@@ -1350,17 +1350,17 @@ exit 0
 	p := startGoshAt(t, home, 24, 120, env)
 	// 변수가 없으면 지금과 같음
 	out := p.run("ssh far1", "SSHARGS:")
-	if !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유") {
+	if !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유로 접속") {
 		t.Errorf("변수 없을 때 그대로여야 함: %q", out)
 	}
 	p.run("setenv GOSH_SSH_JUMP buddy3", "")
 	out = p.run("ssh near1", "SSHARGS:")
-	if !strings.Contains(out, "SSHARGS: near1") || strings.Contains(out, "경유") {
+	if !strings.Contains(out, "SSHARGS: near1") || strings.Contains(out, "경유로 접속") {
 		t.Errorf("닿는 서버는 직접: %q", out)
 	}
 	out = p.run("ssh far1", "SSHARGS:")
 	if !strings.Contains(out, "SSHARGS: -J buddy3 far1") || !strings.Contains(out, "far1 에 직접 닿지 않아 buddy3 경유로 접속합니다") ||
-		!strings.Contains(out, "unsetenv GOSH_SSH_JUMP") {
+		!strings.Contains(out, "끄기: F3") {
 		t.Errorf("닿지 않는 서버는 -J: %q", out)
 	}
 	out = p.run("ssh -p 2222 root@far2 'df -h | awk '\\''NR==2{print $2}'\\'''", "SSHARGS:")
@@ -1387,17 +1387,26 @@ exit 0
 	}
 	// alias ssh 는 건드리지 않음
 	p.run("alias ssh 'echo ALIASED'", "")
-	if out = p.run("ssh far1", "ALIASED"); strings.Contains(out, "경유") {
+	if out = p.run("ssh far1", "ALIASED"); strings.Contains(out, "경유로 접속") {
 		t.Errorf("alias 는 그대로: %q", out)
 	}
 	p.run("unalias ssh", "")
 	// 끄기
 	p.run("unsetenv GOSH_SSH_JUMP", "")
-	if out = p.run("ssh far1", "SSHARGS:"); !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유") {
+	if out = p.run("ssh far1", "SSHARGS:"); !strings.Contains(out, "SSHARGS: far1") || strings.Contains(out, "경유로 접속") {
 		t.Errorf("unsetenv 뒤 그대로: %q", out)
 	}
 	p.run("echo after-jump-ok", "after-jump-ok")
 	p.run("stty size", "23 120")
+	// 변수가 없을 때 F3 은 넣는 법만 알려 주고 줄은 그대로
+	m := p.mark()
+	p.send("echo nojump-line\x1bOR")
+	if !p.waitFor2(m, "경유 서버가 없습니다", 2*time.Second) {
+		t.Errorf("변수 없을 때 F3 안내 없음: %q", p.since(m))
+	}
+	if out = p.run("", "nojump-line"); !strings.Contains(out, "nojump-line") {
+		t.Errorf("F3 뒤 친 줄이 없어짐: %q", out)
+	}
 
 	// ~/.cshrc 의 setenv 도 처음부터 반영 (gosh.csh 가 알려 줌), 사용자 precmd 가 있어도
 	hdir := t.TempDir()
@@ -1406,4 +1415,63 @@ exit 0
 	if out = q.run("ssh far5", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far5") {
 		t.Errorf(".cshrc 설정이 반영 안 됨: %q", out)
 	}
+
+	// F3: 이 창의 경유 끄기·켜기 (v1.11.0). 치던 줄·커서는 그대로, 하위 셸에는 흔적 없음
+	if !q.waitFor("F3 경유 끄기", 2*time.Second) {
+		t.Errorf("상태바에 F3 안내 없음")
+	}
+	m = q.mark()
+	q.send("ssh far6\x1bOR")
+	if !q.waitFor2(m, "ssh·scp 경유 끔 (이 창)", 2*time.Second) || !q.waitFor2(m, "예전처럼 buddy3 에 먼저 접속해야 합니다", time.Second) {
+		t.Errorf("F3 끔 메시지 없음: %q", q.since(m))
+	}
+	if !q.waitFor2(m, "F3 경유 켜기", 2*time.Second) {
+		t.Errorf("상태바가 켜기로 안 바뀜: %q", q.since(m))
+	}
+	if out = q.run("", "SSHARGS:"); !strings.Contains(out, "SSHARGS: far6") || strings.Contains(out, "-J") {
+		t.Errorf("F3 끈 뒤 친 줄이 그대로 직접 실행돼야 함: %q", out)
+	}
+	if out = q.run("printenv GOSH_SSH_JUMP", "buddy3"); !strings.Contains(out, "buddy3") {
+		t.Errorf("F3 이 셸 변수를 바꾸면 안 됨: %q", out)
+	}
+	if out = q.run("history 3", "printenv"); !regexp.MustCompile(`\t\S+\tssh far6\r\n\s+\d+\t\S+\tprintenv GOSH_SSH_JUMP\r\n`).MatchString(out) {
+		t.Errorf("F3 이 하위 셸에 무언가 보냄 (기록): %q", out)
+	}
+	// 커서 가운데서 F3 → 다시 켬, 커서 위치 유지
+	m = q.mark()
+	q.send("echo ab\x1b[D\x1bOR")
+	if !q.waitFor2(m, "ssh·scp 경유 켬 (이 창)", 2*time.Second) || !q.waitFor2(m, "buddy3 경유로 접속합니다. 끄기: F3", time.Second) {
+		t.Errorf("F3 켬 메시지 없음: %q", q.since(m))
+	}
+	q.send("X")
+	if out = q.run("", "aXb"); !strings.Contains(out, "aXb") {
+		t.Errorf("F3 뒤 커서가 옮겨짐: %q", out)
+	}
+	if out = q.run("ssh far7", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far7") {
+		t.Errorf("다시 켠 뒤 경유 안 됨: %q", out)
+	}
+	// 다른 프로그램이 떠 있으면 F3 은 그 프로그램 몫
+	m = q.mark()
+	q.send("cat -v\r")
+	q.pump(300 * time.Millisecond)
+	q.send("\x1bOR\r")
+	if !q.waitFor2(m, "^[OR", 2*time.Second) {
+		t.Errorf("실행 중 F3 이 프로그램에 안 감: %q", q.since(m))
+	}
+	q.send("\x04")
+	q.pump(300 * time.Millisecond)
+	if strings.Contains(q.since(m), "경유 끔") {
+		t.Errorf("실행 중 F3 을 gosh 가 가로챔: %q", q.since(m))
+	}
+	if out = q.run("ssh far8", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far8") {
+		t.Errorf("실행 중 F3 뒤 상태가 바뀜: %q", out)
+	}
+	// 직접 setenv 하면 다시 켜짐
+	q.send("\x1bOR")
+	q.pump(300 * time.Millisecond)
+	q.run("setenv GOSH_SSH_JUMP buddy3", "")
+	if out = q.run("ssh far9x", "SSHARGS:"); !strings.Contains(out, "SSHARGS: -J buddy3 far9x") {
+		t.Errorf("setenv 뒤 켜져야 함: %q", out)
+	}
+	q.run("stty size", "23 120")
 }

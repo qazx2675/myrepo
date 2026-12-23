@@ -125,7 +125,7 @@ func TestArgsNotice(t *testing.T) {
 		t.Errorf("scp args %v", got)
 	}
 	n := Notice("buddy3", "far1")
-	for _, w := range []string{"far1", "buddy3 경유", "unsetenv GOSH_SSH_JUMP", "예전처럼 buddy3 에 먼저"} {
+	for _, w := range []string{"far1", "buddy3 경유", "끄기: F3", "예전처럼 buddy3 에 먼저"} {
 		if !strings.Contains(n, w) {
 			t.Errorf("안내에 %q 없음: %q", w, n)
 		}
