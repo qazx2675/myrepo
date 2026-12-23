@@ -158,12 +158,13 @@ func isGoshBuiltin(n string) bool {
 
 // escapeCand 는 넣을 글자. 원격 명령줄을 감싼 따옴표(quote) 안이면 바깥 따옴표를 깨거나 이 셸이 먼저
 // 풀어 버리는 글자(같은 따옴표, 큰따옴표 안의 $ `)는 넣지 않고 그 앞까지만 돌려준다 (cut=true).
-func escapeCand(text string, quote rune) (out string, cut bool) {
+// 변수 이름(isVar)은 언제나 친 그대로 $이름.
+func escapeCand(text string, isVar bool, quote rune) (out string, cut bool) {
+	if isVar {
+		return text, false
+	}
 	if quote == 0 {
 		return escapeWord(text), false
-	}
-	if strings.HasPrefix(text, "$") { // 변수 이름 완성
-		return text, false
 	}
 	bad := string(quote)
 	if quote == '"' {

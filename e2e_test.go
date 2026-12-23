@@ -1240,6 +1240,17 @@ func TestE2ERemoteQuoteComplete(t *testing.T) {
 	}
 }
 
+// TestE2EVarComplete 는 $변수 를 Tab 으로 완성한 줄이 실제 csh 에서 값으로 풀리는지 본다 (v1.16.1).
+func TestE2EVarComplete(t *testing.T) {
+	p := startGosh(t, 24, 100, "ZZVAR_ONE=val-ok")
+	p.send("echo $ZZV\t")
+	p.run("", "val-ok")
+	p.send("echo \"$ZZV\t")
+	p.run("\"-q", "val-ok-q")
+	p.send("echo '$ZZV\t")
+	p.run("'", "\n$ZZVAR_ONE")
+}
+
 // TestE2EPromptAboveBar 는 프롬프트마다 커서를 셸 영역 안으로 되돌리는 순서열을 보내고,
 // 소프트 리셋(\e[!p)으로 풀린 스크롤 영역을 다시 잡는지 본다 (v1.8.3).
 // less·top 실행 중 창 크기가 바뀌면 끝날 때 커서가 상태줄 자리에 놓여 프롬프트가 가려지던 문제.

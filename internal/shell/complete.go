@@ -130,6 +130,7 @@ type cand struct {
 	// noSpace: 완성 뒤 띄어쓰기를 붙이지 않음 (--opt= 처럼 값이 이어지는 후보)
 	noSpace bool
 	desc    string // 목록에 보일 짧은 설명 (옵션·하위 명령)
+	isVar   bool   // $변수 이름: $ 를 이스케이프하지 않고 넣음
 }
 
 // foldName 은 tcsh complete 설정에 맞춰 비교용 이름을 만든다.
@@ -164,7 +165,7 @@ func (s *Session) candidates(word string, idx int, first string) []cand {
 			k := e[:strings.Index(e, "=")]
 			if strings.HasPrefix(k, pre) && !seen[k] {
 				seen[k] = true
-				out = append(out, cand{text: "$" + k, show: "$" + k})
+				out = append(out, cand{text: "$" + k, show: "$" + k, isVar: true})
 			}
 		}
 		return out
@@ -418,6 +419,16 @@ func (s *Session) completion() (cs []cand, start int, raw string, quote rune) {
 		first = firstWord(seg)
 	}
 	cs = s.candidates(word, idx, first)
+	if len(cs) > 0 && cs[0].isVar {
+		// $ 부터만 바꾼다: 앞에 친 따옴표나 \ 를 지우면 변수가 풀리는지가 달라진다
+		start += len([]rune(word[:strings.Index(word, "$")]))
+		if _, _, open, _ := splitCmd(s.buf.r[:s.buf.cur]); open != 0 && quote == 0 {
+			for i := range cs { // "$HOME 처럼 따옴표 안이면 띄어쓰기도 값이 되므로 붙이지 않는다
+				cs[i].noSpace = true
+			}
+		}
+		return cs, start, unescapeWord(word), quote
+	}
 	if remote && quote != 0 && rstart > start {
 		start = rstart // 여는 따옴표는 남긴다
 	}
@@ -434,7 +445,7 @@ func (s *Session) complete() {
 		return
 	case 1:
 		c := cs[0]
-		ins, cut := escapeCand(c.text, quote)
+		ins, cut := escapeCand(c.text, c.isVar, quote)
 		if cut {
 			s.out.WriteString("\a")
 		} else if c.isDir {
@@ -449,7 +460,7 @@ func (s *Session) complete() {
 	cp := s.commonPrefixC(cs)
 	if len([]rune(cp)) > len([]rune(raw)) ||
 		(len([]rune(cp)) == len([]rune(raw)) && cp != raw && raw != "") {
-		if ins, _ := escapeCand(cp, quote); quote == 0 || ins != string(s.buf.r[start:s.buf.cur]) {
+		if ins, _ := escapeCand(cp, cs[0].isVar, quote); quote == 0 || ins != string(s.buf.r[start:s.buf.cur]) {
 			s.buf.replaceWord(start, ins)
 			s.render()
 			return

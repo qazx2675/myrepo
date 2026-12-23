@@ -103,3 +103,44 @@ func TestRemoteComplete(t *testing.T) {
 		t.Errorf("Ctrl+D 목록: %q %q", o, s.buf.String())
 	}
 }
+
+// TestVarComplete 는 $변수 이름 완성이 $ 를 이스케이프하지 않고, 앞에 친 따옴표·역슬래시를 그대로 두는지 본다 (v1.16.1).
+func TestVarComplete(t *testing.T) {
+	s := testSession(t)
+	s.cols, s.rows = 100, 24
+	t.Setenv("ZZVAR_ONE", "/tmp")
+	t.Setenv("QQV_A", "1")
+	t.Setenv("QQV_B", "2")
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "$cash.txt"), nil, 0644)
+	wd, _ := os.Getwd()
+	os.Chdir(d)
+	defer os.Chdir(wd)
+	const g = "gossh -w hosts.txt "
+	for _, c := range [][2]string{
+		{`echo $ZZV`, `echo $ZZVAR_ONE `},
+		{`$ZZV`, `$ZZVAR_ONE `},
+		{`echo "$ZZV`, `echo "$ZZVAR_ONE`},
+		{`echo '$ZZV`, `echo '$ZZVAR_ONE`},
+		{`echo "a $ZZV`, `echo "a $ZZVAR_ONE`},
+		{`echo \$ZZV`, `echo \$ZZVAR_ONE `},
+		{`echo $QQ`, `echo $QQV_`},
+		{`echo "$QQ`, `echo "$QQV_`},
+		{`echo "$QQV_`, `echo "$QQV_`}, // 더 채울 것이 없으면 목록만
+		{`echo $NOSUCH_`, `echo $NOSUCH_`},
+		{g + `"echo $ZZV`, g + `"echo $ZZVAR_ONE `},
+		{g + `'echo $ZZV`, g + `'echo $ZZVAR_ONE `},
+		{g + `echo $ZZV`, g + `echo $ZZVAR_ONE `},
+		// 이름에 진짜 $ 가 든 파일은 예전처럼 이스케이프
+		{`cat `, `cat \$cash.txt `},
+		{g + `'cat `, g + `'cat \$cash.txt `},
+		{g + `"cat `, g + `"cat `},
+	} {
+		s.out.Reset()
+		s.buf.set(c[0])
+		s.complete()
+		if got := s.buf.String(); got != c[1] {
+			t.Errorf("%s\n got %q\nwant %q", c[0], got, c[1])
+		}
+	}
+}

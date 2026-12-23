@@ -1,6 +1,6 @@
 # gosh 사용 안내를 Confluence 에 올리기
 
-이 폴더의 파일은 `python3 docs/confluence/build.py` 로 만들고 `python3 docs/confluence/check.py` 로 점검합니다 (gosh v1.16.0 기준, 절 14개, 그림 37장).
+이 폴더의 파일은 `python3 docs/confluence/build.py` 로 만들고 `python3 docs/confluence/check.py` 로 점검합니다 (gosh v1.16.1 기준, 절 14개, 그림 37장).
 
 | 파일 | 쓰는 곳 |
 |---|---|
