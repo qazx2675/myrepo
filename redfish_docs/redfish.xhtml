@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오. 화면은 시험용 mock BMC 의 실행 결과입니다(계정·IP 는 시험값).</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -346,7 +348,9 @@ bash bios.sh passwd -ucsm       # 대상이 Cisco UCSM 일 때]]></ac:plain-text
 </ac:structured-macro>
 
 <h2>5-1. 관리망 계정은 어떻게 점검하고 조치하나? (<code>access</code>, <code>access -cron</code>, <code>fix</code>)</h2>
-<p>관리망 계정 점검은 모든 BMC 에서 공용 계정으로 실제 로그인되는지 확인하는 기능입니다(2026-12-18 추가). 2026-12-21 부터 <strong>기본은 1순위 계정(user1)이 있고 로그인되는지만</strong> 봅니다. <strong>두 번째 계정(user2)</strong> 은 <code>-user2</code>, <strong>권한 비교</strong> 는 <code>-role</code> 을 줄 때만 봅니다. 그림과 화면이 있는 안내는 같은 폴더의 <strong>레드피시 환경설정 체크툴 변경 안내</strong>(<code>redfish_guide</code>)를 보십시오.</p>
+<p>관리망 계정 점검은 모든 BMC 에서 공용 계정으로 실제 로그인되는지 확인하는 기능입니다(2026-12-18 추가). 2026-12-21 부터 <strong>기본은 1순위 계정(user1)이 있고 로그인되는지만</strong> 봅니다. <strong>두 번째 계정(user2)</strong> 은 <code>-user2</code>, <strong>권한 비교</strong> 는 <code>-role</code> 을 줄 때만 봅니다. 변경 내용만 모은 안내는 <strong>레드피시 환경설정 체크툴 변경 안내</strong>(<code>redfish_guide</code>)에 있습니다.</p>
+<p><ac:image ac:width="900" ac:alt="그림 1. 관리망 계정 점검·조치 흐름"><ri:attachment ri:filename="guide_acct_flow.png"/></ac:image></p>
+<p><em>그림 1. 관리망 계정 점검·조치 흐름</em></p>
 <table>
   <thead>
     <tr><th>명령</th><th>하는 일</th><th>BMC 쓰기</th></tr>
@@ -396,7 +400,16 @@ bash bios.sh passwd -ucsm       # 대상이 Cisco UCSM 일 때]]></ac:plain-text
   <li>Cisco XML 대상(UCSM·CIMC XML)은 확인 대상에서 뺍니다.</li>
 </ul>
 <p>기본(옵션 없음) <code>access</code> 의 화면은 아래와 같습니다(랩 mock BMC, user1 있음·user2 없음).</p>
-<p><ac:image ac:width="900" ac:alt="bash bios.sh access 기본 실행: user1 만 확인"><ri:attachment ri:filename="term_rf_access_user1.png" /></ac:image></p>
+<p><ac:image ac:width="577" ac:alt="그림 2. 기본 access: user1 만 확인하고 user2 는 확인하지 않았다고 알려 줍니다"><ri:attachment ri:filename="term_rf_access_user1.png"/></ac:image></p>
+<p><em>그림 2. 기본 access: user1 만 확인하고 user2 는 확인하지 않았다고 알려 줍니다</em></p>
+<p><code>-user2</code> 를 주면 두 번째 계정도 확인하고 조치합니다.</p>
+<p><ac:image ac:width="586" ac:alt="그림 3. access -user2: 없는 user2 는 만들고(CREATED), 로그인이 안 되는 user2 는 비밀번호를 다시 설정합니다(PASS_RESET)"><ri:attachment ri:filename="term_rf_access.png"/></ac:image></p>
+<p><em>그림 3. access -user2: 없는 user2 는 만들고(CREATED), 로그인이 안 되는 user2 는 비밀번호를 다시 설정합니다(PASS_RESET)</em></p>
+<p>cron 점검과 조치(<code>fix</code>)의 화면은 아래와 같습니다.</p>
+<p><ac:image ac:width="555" ac:alt="그림 4. access -cron: 200대 중 정상 외 55대. todo 에는 조치가 필요한 35대만 들어갑니다"><ri:attachment ri:filename="term_rf_cron.png"/></ac:image></p>
+<p><em>그림 4. access -cron: 200대 중 정상 외 55대. todo 에는 조치가 필요한 35대만 들어갑니다</em></p>
+<p><ac:image ac:width="613" ac:alt="그림 5. fix -user2: 케이스마다 목록을 보고 y 또는 n 으로 답합니다. n 은 보류로 남습니다"><ri:attachment ri:filename="term_rf_fix.png"/></ac:image></p>
+<p><em>그림 5. fix -user2: 케이스마다 목록을 보고 y 또는 n 으로 답합니다. n 은 보류로 남습니다</em></p>
 <h3>5-1.1 벤더 관리자 계정이 안 되는 서버는? (서버별 관리자 계정, 2026-12-19)</h3>
 <p>공장 기본값 그대로인 새 서버처럼 <code>rf.conf</code> 의 벤더 계정(<code>&lt;vendor&gt;_user</code>)이 안 되는 서버만, 서버별 관리자 계정을 적어 둡니다. 그 서버는 점검·cron·<code>account</code>·<code>fix</code> 모두에서 벤더 계정 대신 그 계정을 씁니다. 같은 벤더의 다른 서버는 벤더 계정을 그대로 씁니다.</p>
 <ac:structured-macro ac:name="code">

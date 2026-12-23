@@ -1,0 +1,122 @@
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<p><em>화면은 가짜 GPU 서버(시험값)에서 스크립트를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
+<ac:structured-macro ac:name="toc"/>
+
+<h2>0. 도구 요약 (핵심 사실)</h2>
+<table>
+  <thead>
+    <tr><th>항목</th><th>내용</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>도구 이름</td><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td></tr>
+    <tr><td>하는 일</td><td>GPU 전력 제한(power limit, 최대 전력의 75%)이 서버에 제대로 적용되어 있는지 점검합니다.</td></tr>
+    <tr><td>실행 명령</td><td><code>./check-gpu-power-limit.sh</code> (옵션 없음)</td></tr>
+    <tr><td>여러 서버</td><td><code>gossh -w gpu.txt "bash /tools/check-gpu-power-limit.sh"</code></td></tr>
+    <tr><td>서버 변경</td><td>하지 않습니다. 조회만 합니다. 전력 제한 값을 바꾸지 않습니다.</td></tr>
+    <tr><td>출력</td><td>한 줄에 항목 하나. <code>OK</code> 또는 <code>FAIL</code>, 탭, 설명 순서입니다.</td></tr>
+    <tr><td>필요한 것</td><td>대상 서버의 <code>nvidia-smi</code> 와 <code>systemctl</code></td></tr>
+    <tr><td>실행 전 확인</td><td>스크립트 위쪽의 <code>TARGET_POWER_LIMIT_W</code>(목표 전력)를 GPU 모델에 맞게 고칩니다.</td></tr>
+  </tbody>
+</table>
+
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p><strong>참고용 보조 도구입니다.</strong> <code>nvidia-smi</code> 의 출력 형식은 드라이버 버전에 따라 다를 수 있습니다. 많은 서버에 쓰기 전에 서버 몇 대에서 <code>nvidia-smi -q -d POWER</code> 결과와 직접 비교하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<h2>1. 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
+<table>
+  <thead>
+    <tr><th>하고 싶은 일</th><th>실행 명령</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>서버 1대를 점검한다</td><td><code>./check-gpu-power-limit.sh</code></td></tr>
+    <tr><td>여러 서버를 한 번에 점검하고 파일로 남긴다</td><td><code>gossh -w gpu.txt "bash /tools/check-gpu-power-limit.sh" &gt; gpu_check.txt</code></td></tr>
+    <tr><td>문제가 있는 서버만 본다</td><td><code>grep FAIL gpu_check.txt</code></td></tr>
+    <tr><td>GPU 의 지금 전력 제한을 직접 본다</td><td><code>nvidia-smi --query-gpu=index,power.limit --format=csv</code></td></tr>
+  </tbody>
+</table>
+
+<h2>2. 처음 사용하기 전에 무엇을 준비하나?</h2>
+<ol>
+  <li>스크립트를 모든 대상 서버가 볼 수 있는 공용 경로에 둡니다(예: <code>/tools</code>).</li>
+  <li>스크립트 위쪽의 변수를 고칩니다. 아래 표를 보십시오.</li>
+  <li>실행 권한을 줍니다: <code>chmod +x check-gpu-power-limit.sh</code></li>
+</ol>
+<table>
+  <thead>
+    <tr><th>변수</th><th>기본값</th><th>뜻</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>TARGET_POWER_LIMIT_W</code></td><td><code>825</code></td><td>목표 전력 제한(W, 정수). GPU 최대 전력 × 0.75 입니다. 예: 최대 1100W 이면 825</td></tr>
+    <tr><td><code>SERVICE_NAME</code></td><td><code>gpu-power-limit</code></td><td>전력 제한을 설정하는 systemd 서비스 이름</td></tr>
+    <tr><td><code>SERVICE_FILE</code></td><td><code>/etc/systemd/system/gpu-power-limit.service</code></td><td>서비스 파일 경로</td></tr>
+    <tr><td><code>SET_SCRIPT_PATH</code></td><td>비움</td><td>전력 제한을 설정하는 스크립트의 절대 경로. 비우면 이 항목을 점검하지 않습니다.</td></tr>
+  </tbody>
+</table>
+<p>GPU 모델이 섞여 있으면 모델마다 목표 전력이 다릅니다. 모델별로 스크립트를 따로 두고 서버 목록도 나누십시오.</p>
+
+<h2>3. 무엇을 점검하나?</h2>
+<ol>
+  <li>서비스 파일이 있는지 봅니다.</li>
+  <li>서비스 파일이 <code>SET_SCRIPT_PATH</code> 를 가리키는지 봅니다(값을 적었을 때만).</li>
+  <li>서비스가 <code>active</code> 인지 봅니다.</li>
+  <li>서비스가 <code>enabled</code> 인지 봅니다. 재부팅 뒤에도 적용되는지 확인하는 항목입니다.</li>
+  <li><code>nvidia-smi</code> 가 있는지 봅니다. 없으면 <code>FAIL</code> 을 출력하고 끝냅니다.</li>
+  <li>모든 GPU 의 지금 전력 제한이 목표값과 같은지 봅니다. GPU 마다 한 줄이 나옵니다.</li>
+</ol>
+
+<h2>4. 결과는 어떻게 읽나?</h2>
+
+<h3>4.1 서버 1대</h3>
+<p><ac:image ac:width="601" ac:alt="그림 1. 서버 1대를 점검한 화면: GPU 1 의 전력 제한이 목표 825W 와 달라 FAIL 입니다"><ri:attachment ri:filename="term_gpu_check.png"/></ac:image></p>
+<p><em>그림 1. 서버 1대를 점검한 화면: GPU 1 의 전력 제한이 목표 825W 와 달라 FAIL 입니다</em></p>
+
+<h3>4.2 여러 서버</h3>
+<p><code>gossh</code> 로 실행하면 줄 앞에 서버 이름이 붙습니다. 결과를 파일로 저장하고 <code>FAIL</code> 만 찾으십시오.</p>
+<p><ac:image ac:width="733" ac:alt="그림 2. gossh 로 4대를 점검하고 FAIL 만 찾은 화면"><ri:attachment ri:filename="term_gpu_check_all.png"/></ac:image></p>
+<p><em>그림 2. gossh 로 4대를 점검하고 FAIL 만 찾은 화면</em></p>
+
+<h3>4.3 FAIL 문구는 무슨 뜻인가?</h3>
+<table>
+  <thead>
+    <tr><th>문구</th><th>뜻</th><th>할 일</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>service file missing</code></td><td>서비스 파일이 없습니다.</td><td>전력 제한 서비스를 설치합니다.</td></tr>
+    <tr><td><code>ExecStart does not reference ...</code></td><td>서비스 파일이 다른 스크립트를 실행합니다.</td><td>서비스 파일의 <code>ExecStart=</code> 를 확인합니다.</td></tr>
+    <tr><td><code>service is not active</code></td><td>서비스가 실행 상태가 아닙니다.</td><td>5절 첫 항목을 먼저 보십시오.</td></tr>
+    <tr><td><code>service is not enabled</code></td><td>재부팅하면 전력 제한이 적용되지 않습니다.</td><td><code>systemctl enable gpu-power-limit</code></td></tr>
+    <tr><td><code>nvidia-smi not found</code></td><td>GPU 드라이버가 없습니다.</td><td>드라이버를 설치합니다(<code>gpu_install</code> 문서).</td></tr>
+    <tr><td><code>no GPU detected</code></td><td>드라이버가 GPU 를 찾지 못했습니다.</td><td><code>nvidia-smi</code> 를 직접 실행해 오류를 봅니다.</td></tr>
+    <tr><td><code>GPU N power limit = ...W (target ...W)</code></td><td>GPU 의 값이 목표와 다릅니다.</td><td>목표 전력이 그 GPU 모델에 맞는지 먼저 확인합니다. 맞으면 서비스를 다시 실행합니다.</td></tr>
+  </tbody>
+</table>
+
+<h2>5. 문제가 생기면?</h2>
+<ul>
+  <li><strong>GPU 값은 모두 OK 인데 <code>service is not active</code> 만 나온다:</strong> 서비스 파일의 <code>[Service]</code> 가 <code>Type=oneshot</code> 이고 <code>RemainAfterExit=yes</code> 가 없으면, 서비스는 일을 마친 뒤 <code>inactive</code> 로 돌아갑니다. 전력 제한이 맞아도 이 항목은 <code>FAIL</code> 입니다. 서비스 파일에 <code>RemainAfterExit=yes</code> 를 넣고 <code>systemctl daemon-reload</code> 뒤 다시 시작하면 <code>active</code> 로 남습니다. 서버 1대로 먼저 확인하십시오.</li>
+  <li><strong>모든 GPU 가 FAIL 이다:</strong> <code>TARGET_POWER_LIMIT_W</code> 가 그 GPU 모델의 75% 값인지 확인하십시오.</li>
+  <li><strong>여러 서버 결과에 이름이 없는 서버가 있다:</strong> <code>gossh</code> 가 접속하지 못한 서버입니다. <code>gpu.txt_res_off</code> 를 확인하십시오.</li>
+</ul>
+
+<h2>6. 자주 묻는 질문 (FAQ)</h2>
+
+<p><strong>Q. 이 스크립트가 GPU 전력 제한을 바꾸나요?</strong><br/>
+A. 아니요. 확인만 합니다. 값은 <code>gpu-power-limit</code> 서비스가 <code>nvidia-smi -pl</code> 로 설정합니다.</p>
+
+<p><strong>Q. 목표 전력은 얼마로 적나요?</strong><br/>
+A. GPU 최대 전력 × 0.75 를 정수로 적습니다. 최대 전력은 <code>nvidia-smi -q -d POWER</code> 의 Max Power Limit 에서 봅니다.</p>
+
+<p><strong>Q. 종료 코드로 정상·비정상을 구분할 수 있나요?</strong><br/>
+A. 아니요. <code>nvidia-smi</code> 나 GPU 가 없을 때만 1 로 끝납니다. 다른 <code>FAIL</code> 이 있어도 0 일 수 있으므로 출력에서 <code>FAIL</code> 을 찾으십시오.</p>
+
+<p><strong>Q. GPU 드라이버 설치도 하나요?</strong><br/>
+A. 아니요. 드라이버와 DCGM 설치는 <code>gpu_install</code> 을 쓰십시오.</p>

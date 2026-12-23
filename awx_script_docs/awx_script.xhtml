@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -91,6 +93,8 @@
 </ul>
 
 <h2>3. <code>01.AWX_nodeinfo_V2.sh</code> 는 어떤 순서로 진행하나?</h2>
+<p><ac:image ac:width="900" ac:alt="그림 1. AWX 노드정보 등록 흐름: 주황색은 작업자가 입력하거나 고르는 곳입니다"><ri:attachment ri:filename="guide_awx_flow.png"/></ac:image></p>
+<p><em>그림 1. AWX 노드정보 등록 흐름: 주황색은 작업자가 입력하거나 고르는 곳입니다</em></p>
 <ol>
   <li><strong>[1] user 선택:</strong> <code>LOG/${user}.log</code> 에 기록을 시작합니다.</li>
   <li><strong>[2] nodeinfo 사용 여부(Y/N):</strong> <code>Y</code> 면 <code>awxkit/nodeinfo.sh</code> 로 노드정보를 받습니다.</li>
@@ -106,9 +110,14 @@
   <li><strong>[15] 등록 후 확인:</strong> 등록 대상 서버 목록을 붙여 넣고 검증합니다(<code>AWX_VERIFY_FILE</code> 로 대신 가능).</li>
 </ol>
 
+<p><ac:image ac:width="523" ac:alt="그림 2. 01 의 [1]~[6]: hpc03 의 등록 IP 와 DNS IP 가 달라 a(모두 DNS 로)를 고른 예"><ri:attachment ri:filename="term_awx_dns.png"/></ac:image></p>
+<p><em>그림 2. 01 의 [1]~[6]: hpc03 의 등록 IP 와 DNS IP 가 달라 a(모두 DNS 로)를 고른 예</em></p>
+<p><ac:image ac:width="686" ac:alt="그림 3. 01 의 [7]~[13]: 사양별 yml 생성, 접속 확인, su 입력"><ri:attachment ri:filename="term_awx_inv.png"/></ac:image></p>
+<p><em>그림 3. 01 의 [7]~[13]: 사양별 yml 생성, 접속 확인, su 입력</em></p>
+
 <h2>4. <code>02.source_dhcp_pxe.sh</code> 는 무엇을 하나?</h2>
 <ol>
-  <li>OS 버전을 고릅니다: <code>1) 2024</code>, <code>2) 2025</code>, <code>3) 2026</code>, <code>4) 2026-OPC_MDP</code>, <code>5) 2026-ECAD_TCAD</code>(기본). <code>01</code> 이 넘긴 os 값은 쓰지 않습니다. <code>AWX_AUTO_OS</code> 로 지정할 수 있습니다.</li>
+  <li>OS 버전을 고릅니다. <code>1</code> 은 모든 yml 에 기본값(<code>2026-ECAD_TCAD</code>)을 씁니다. <code>2</code> 는 yml 마다 <code>2024</code>, <code>2025</code>, <code>2026</code>, <code>2026-OPC_MDP</code>, <code>2026-ECAD_TCAD</code> 중에서 고릅니다. <code>01</code> 이 넘긴 os 값은 쓰지 않습니다. <code>AWX_AUTO_OS</code> 로 지정할 수 있습니다.</li>
   <li>옵션 확인표를 봅니다. 고치려면 <code>N</code> 을 입력합니다. 13번째 태그 열도 보여 줍니다.</li>
   <li>yml 마다 차례로 <code>invsync.sh</code> 를 실행하고, 이어서 <code>dhcp.sh</code> 와 <code>pxe.sh</code> 를 동시에 실행합니다.</li>
   <li>그룹 yml 이 2개 이상이고 모두 성공하면 <code>_all</code> yml 로 <code>invsync.sh</code> 를 1번 실행합니다. <code>_all</code> yml 은 DHCP·PXE 에 쓰지 않습니다.</li>
@@ -116,6 +125,11 @@
   <li>(선택, <code>[Y/n]</code>) 파티션 표준을 <code>gossh lsblk</code> 로 확인합니다.</li>
 </ol>
 <p>배치 인자 형식: <code>&lt;yml&gt;=&lt;infra&gt;,&lt;os&gt;,&lt;boot&gt;,&lt;splunk&gt;[,&lt;tag&gt;]</code>. 인자가 없으면 현재 폴더의 yml 1개로 대화형 실행합니다.</p>
+
+<p><ac:image ac:width="757" ac:alt="그림 4. 02 실행 화면: OS 버전 선택, 옵션 확인표, yml 별 등록, 최종 수량"><ri:attachment ri:filename="term_awx_02.png"/></ac:image></p>
+<p><em>그림 4. 02 실행 화면: OS 버전 선택, 옵션 확인표, yml 별 등록, 최종 수량</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 5. 마무리: 파티션 확인, auto_setup 전달, 등록 후 확인"><ri:attachment ri:filename="term_awx_end.png"/></ac:image></p>
+<p><em>그림 5. 마무리: 파티션 확인, auto_setup 전달, 등록 후 확인</em></p>
 
 <h3>4.1 파티션 표준은 무엇인가?</h3>
 <ul>

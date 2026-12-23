@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -90,6 +92,8 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
 <p>상태 기록 <code>&lt;호스트파일&gt;.pm_state.json</code> 과 설정 결과표 <code>&lt;호스트파일&gt;.res</code> 는 <strong>실행한 폴더</strong>에 생깁니다. 호스트파일이 있는 폴더가 아닙니다. 다시 실행하면 상태 기록을 이어서 씁니다.</p>
 
 <h2>3. OS 설치 상태는 어떻게 판정하나?</h2>
+<p><ac:image ac:width="900" ac:alt="그림 1. install_mn(pm_monitor) 수집과 판정 흐름"><ri:attachment ri:filename="guide_pm_monitor_flow.png"/></ac:image></p>
+<p><em>그림 1. install_mn(pm_monitor) 수집과 판정 흐름</em></p>
 <table>
   <thead>
     <tr><th>상태 (필터 번호)</th><th>판정</th></tr>
@@ -111,6 +115,8 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
 </ul>
 
 <h2>4. 화면 키는 무엇인가?</h2>
+<p><ac:image ac:width="900" ac:alt="그림 2. 기본 화면: 위에 상태별 개수, 아래에 서버별 상태·경과·비고"><ri:attachment ri:filename="term_pm_main.png"/></ac:image></p>
+<p><em>그림 2. 기본 화면: 위에 상태별 개수, 아래에 서버별 상태·경과·비고</em></p>
 <table>
   <thead>
     <tr><th>키</th><th>동작</th></tr>
@@ -125,13 +131,20 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
     <tr><td><code>d</code></td><td>ping X 서버를 <code>dhcp_server</code> 에서 조회합니다. yum 서버는 뺍니다.</td></tr>
     <tr><td><code>l</code></td><td>서버 설정 표(제목 <code>LDAP·설정</code>). 누르면 대상 서버 전체를 다시 조사합니다 (6절).</td></tr>
     <tr><td><code>m</code></td><td>(<code>l</code> 화면 안, oklist 가 있을 때) 기준표와 다른 서버만 보기 켜기/끄기</td></tr>
+    <tr><td><code>u</code></td><td>(<code>l</code> 화면 안) 화면을 연 채로 서버를 다시 조사합니다.</td></tr>
+    <tr><td><code>t</code></td><td>완료 목록: 완료된 서버의 hostname·상태·설정동일여부. <code>&lt;호스트파일&gt;.done.txt</code> 에도 자동으로 저장합니다.</td></tr>
     <tr><td><code>y</code></td><td>yum 커널 표: hostname·벤더·상태·기준 커널·현재 커널·재부팅·비고. SSH·ping 을 하지 않습니다.</td></tr>
-    <tr><td><code>q</code></td><td>패널(<code>c r d l y</code>)에서는 기본 화면으로 돌아갑니다. 기본 화면에서는 화면만 닫습니다. 수집은 계속합니다.</td></tr>
+    <tr><td><code>q</code></td><td>패널(<code>c r d l t y</code>)에서는 기본 화면으로 돌아갑니다. 기본 화면에서는 화면만 닫습니다. 수집은 계속합니다.</td></tr>
     <tr><td><code>Q</code></td><td>수집까지 완전히 끝냅니다. 확인 문구에서 <code>y</code> 를 눌러야 끝납니다.</td></tr>
     <tr><td>Ctrl+C</td><td>화면만 닫습니다. 수집은 계속합니다. SSH 연결이 끊겨도 같습니다.</td></tr>
   </tbody>
 </table>
-<p><code>c r d l y</code> 는 한 번 더 누르면 닫힙니다. 키는 영문 자판 기준입니다.</p>
+<p><code>c r d l t y</code> 는 한 번 더 누르면 닫힙니다. 키는 영문 자판 기준입니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="그림 3. c 설치현황 코멘트: 복사해서 바로 전달할 수 있는 글입니다"><ri:attachment ri:filename="term_pm_c.png"/></ac:image></p>
+<p><em>그림 3. c 설치현황 코멘트: 복사해서 바로 전달할 수 있는 글입니다</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 4. r 점검요청 코멘트: 지연 서버를 벤더별로 나눕니다"><ri:attachment ri:filename="term_pm_r.png"/></ac:image></p>
+<p><em>그림 4. r 점검요청 코멘트: 지연 서버를 벤더별로 나눕니다</em></p>
 
 <h2>5. 백그라운드 수집은 어떻게 동작하나?</h2>
 <table>
@@ -195,6 +208,9 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
   <li>다른 칸은 <code>l</code> 표에서 빨간색으로 보입니다. 조사 값이 비었는데 기준에 값이 있으면 <code>(없음)</code> 을 빨간색으로 보여 줍니다.</li>
 </ul>
 
+<p><ac:image ac:width="900" ac:alt="그림 5. l 화면에서 m 을 누른 모습: 기준표와 다른 서버 3대만 나오고, 다른 칸은 빨간색입니다"><ri:attachment ri:filename="term_pm_l_diff.png"/></ac:image></p>
+<p><em>그림 5. l 화면에서 m 을 누른 모습: 기준표와 다른 서버 3대만 나오고, 다른 칸은 빨간색입니다</em></p>
+
 <h3>6.3 res 파일 <code>&lt;호스트파일&gt;.res</code></h3>
 <p>탭 구분, UTF-8 입니다. 머리줄 9칸 뒤에 모든 서버를 호스트파일 순서로 씁니다. 내용이 바뀔 때마다 갱신합니다.</p>
 <table>
@@ -235,6 +251,9 @@ svr004 kickstart  # yum 이 아니므로 OS 설치 감시]]></ac:plain-text-body
   <li><strong><code>r</code> 의 yum 블록:</strong> A) 재부팅이 확인되지 않음(접속가능) B) 재부팅했으나 커널이 바뀌지 않음(재부팅됨, 커널 동일) C) 재부팅 뒤 접속되지 않음</li>
   <li><strong>집계:</strong> 설치완료 집계는 OS 서버만 셉니다. yum 서버는 <code>yum update N대 중 M대 커널 변경 완료</code> 로 따로 셉니다.</li>
 </ul>
+
+<p><ac:image ac:width="900" ac:alt="그림 6. y yum 커널 표: 기준 커널과 현재 커널, 재부팅 시각을 비교합니다"><ri:attachment ri:filename="term_pm_y.png"/></ac:image></p>
+<p><em>그림 6. y yum 커널 표: 기준 커널과 현재 커널, 재부팅 시각을 비교합니다</em></p>
 
 <h2>8. 설정 파일(<code>pm_monitor.conf</code>)의 키는 무엇인가?</h2>
 <p>실행한 폴더의 <code>pm_monitor.conf</code> 를 읽습니다. 형식은 <code>key=value</code>, <code>#</code> 은 주석입니다.</p>

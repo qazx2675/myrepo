@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -25,9 +27,9 @@
     <tr><td>설정 파일</td><td><code>conf/conf.toml</code> 하나. 실행 파일 옆의 <code>conf/conf.toml</code> 만 읽습니다.</td></tr>
     <tr><td>입력 파일</td><td>표1 텍스트 <code>asset_list.txt</code> (탭 구분: <code>자산ID</code>, <code>hostname</code>, <code>상태</code>, <code>위치</code>)</td></tr>
     <tr><td>결과 파일</td><td><code>result_YYYYMMDD_HHMM.tsv</code>(항상), <code>result_vm_*.tsv</code>(VM 이 있을 때), <code>result_sdc_*.tsv</code>(SDC 서버가 있을 때)</td></tr>
-    <tr><td>ESXi·VM</td><td>ESXi 를 자동으로 판별합니다. 그 ESXi 의 VM(<code>&lt;esxi&gt;ev01~ev03</code>)을 2차로 조사합니다.</td></tr>
+    <tr><td>ESXi·VM</td><td>ESXi 를 자동으로 판별합니다. 그 ESXi 의 VM(<code>&lt;esxi&gt;ev01</code> 부터)을 2차로 조사합니다.</td></tr>
     <tr><td>서버 변경</td><td>하지 않습니다. 조회만 합니다.</td></tr>
-    <tr><td>지원 OS</td><td>RHEL/Rocky 6 이상. <code>survey</code>(RHEL 8+)와 <code>survey-rhel6</code>(RHEL 6) 바이너리를 씁니다.</td></tr>
+    <tr><td>지원 OS</td><td>RHEL/Rocky 8 이상 관리 서버에서 <code>survey</code> 바이너리를 실행합니다. RHEL 6 용 바이너리(<code>survey-rhel6</code>)는 더 이상 제공하지 않습니다.</td></tr>
     <tr><td>정기 실행</td><td>매월 01일 00시에 크론탭으로 자동 실행합니다.</td></tr>
   </tbody>
 </table>
@@ -63,7 +65,6 @@
   <ac:parameter ac:name="language">text</ac:parameter>
   <ac:plain-text-body><![CDATA[설치폴더/ (예: /root/HPC/조사)
 ├── survey                  RHEL 8+ 바이너리
-├── survey-rhel6            RHEL 6 바이너리 (A 서버가 RHEL 6 일 때)
 ├── run_survey.sh
 ├── conf/
 │   └── conf.toml           유일한 설정 파일
@@ -90,7 +91,7 @@ A-002	db01	운영	부산 B센터]]></ac:plain-text-body>
 <ol>
   <li><code>[server_a].enabled = true</code> 로 설정합니다.</li>
   <li>A 서버와 B 서버가 <code>[server_a].dir</code> 경로를 같은 절대경로로 공유합니다(autofs 등).</li>
-  <li>공유 폴더에 A 서버용 바이너리(<code>[server_a].bin</code>, 예: <code>survey-rhel6</code>)와 <code>conf/conf.toml</code> 이 있습니다.</li>
+  <li>공유 폴더에 A 서버용 바이너리(<code>[server_a].bin</code>, 기본 <code>survey</code>)와 <code>conf/conf.toml</code> 이 있습니다.</li>
   <li>B 서버에서 A 서버로 <code>[server_a].user</code>(기본 <code>root</code>) 계정의 비밀번호 없는 SSH 가 됩니다.</li>
   <li>A 서버에 <code>gossh</code> 가 설치되어 있습니다. 경로가 다르면 <code>[server_a].gossh_bin</code> 에 씁니다.</li>
 </ol>
@@ -100,11 +101,14 @@ A-002	db01	운영	부산 B센터]]></ac:plain-text-body>
   <li>(<code>run_survey.sh</code>) <code>[asset_filter]</code> 가 있으면 표1 을 걸러 <code>asset_file</code> 을 만듭니다.</li>
   <li>B 서버에서 <code>survey</code> 가 모든 서버를 <code>gossh</code> 로 조사합니다. 설정값(<code>/etc/auto.appl</code> 의 <code>/appl</code>)과 인프라망(<code>infra_survey.sh</code>, 실패하면 <code>ldap.conf</code> 의 binddn)을 봅니다.</li>
   <li>설정값이 <code>없음</code> 인 서버에 <code>uname</code> 을 실행합니다. <code>VMkernel</code> 이면 ESXi 로 판정합니다.</li>
-  <li>ESXi 마다 <code>&lt;esxi&gt;ev01</code>, <code>ev02</code>, <code>ev03</code> 이름을 DNS 로 찾습니다. 찾은 VM 만 2차로 조사합니다.</li>
+  <li>ESXi 마다 <code>&lt;esxi&gt;ev01</code> 부터 차례로 DNS 에서 찾습니다. 3번 연속 없으면 그 ESXi 의 찾기를 끝냅니다(ESXi 마다 최대 200대). 찾은 VM 만 2차로 조사합니다.</li>
   <li>(<code>run_survey.sh</code>) A 서버 재조사가 켜져 있고 <code>타임아웃</code>/<code>접속불가</code> 서버가 있으면, 공유 폴더에 <code>.resurvey.XXXXXX</code> 를 만들고 A 서버에서 1번 다시 조사합니다. 결과를 hostname 기준으로 합칩니다.</li>
   <li>TSV 파일을 만듭니다. 서버는 파일 사이에서 중복되지 않습니다.</li>
 </ol>
 <p>접속에 실패한 서버도 1행씩 기록합니다. 실패 이유는 <code>특이사항</code> 열에 적습니다.</p>
+
+<p><ac:image ac:width="900" ac:alt="그림 1. ./run_survey.sh 실행 화면: 조사, 타임아웃 서버 재조사, ESXi 의 VM 조사, 결과 파일 순서로 나옵니다"><ri:attachment ri:filename="term_survey_run.png"/></ac:image></p>
+<p><em>그림 1. ./run_survey.sh 실행 화면: 조사, 타임아웃 서버 재조사, ESXi 의 VM 조사, 결과 파일 순서로 나옵니다</em></p>
 
 <h2>4. 결과 파일은 어떻게 읽나?</h2>
 
@@ -121,13 +125,16 @@ A-002	db01	운영	부산 B센터]]></ac:plain-text-body>
 </table>
 <p>TSV 내용을 복사해 엑셀에 붙여 넣으면 탭으로 셀이 나뉩니다.</p>
 
+<p><ac:image ac:width="733" ac:alt="그림 2. 결과 파일 3종의 내용: SDC 서버와 VM 은 따로 저장합니다"><ri:attachment ri:filename="term_survey_result.png"/></ac:image></p>
+<p><em>그림 2. 결과 파일 3종의 내용: SDC 서버와 VM 은 따로 저장합니다</em></p>
+
 <h3>4.2 7개 열</h3>
 <table>
   <thead>
     <tr><th>열</th><th>값</th></tr>
   </thead>
   <tbody>
-    <tr><td>1. <code>hostname</code></td><td>표1 의 hostname. VM 은 <code>&lt;esxi&gt;ev01~03</code></td></tr>
+    <tr><td>1. <code>hostname</code></td><td>표1 의 hostname. VM 은 <code>&lt;esxi&gt;evNN</code></td></tr>
     <tr><td>2. <code>위치</code></td><td>표1 의 위치. VM 은 ESXi 의 위치</td></tr>
     <tr><td>3. <code>상태</code></td><td>표1 의 상태. VM 은 ESXi 의 상태</td></tr>
     <tr><td>4. <code>설정값</code></td><td><code>auto.appl</code> 의 <code>/appl</code> 줄 마지막 값(<code>이름:/경로</code>). 출력이 없으면 <code>없음</code>. 접속 실패면 빈칸</td></tr>
@@ -140,7 +147,7 @@ A-002	db01	운영	부산 B센터]]></ac:plain-text-body>
 <h3>4.3 ESXi 와 VM 은 어떻게 기록하나?</h3>
 <ul>
   <li>ESXi 행: <code>설정값</code>/<code>인프라망</code>/<code>appl설정유무</code> 는 <code>없음</code>, <code>특이사항</code> 은 <code>esxi</code> 입니다.</li>
-  <li>DNS 에서 찾지 못한 VM(예: 없는 <code>ev03</code>)은 행을 만들지 않습니다.</li>
+  <li>DNS 에서 찾지 못한 VM(예: 없는 <code>ev05</code>)은 행을 만들지 않습니다.</li>
   <li>DNS 에서 찾았지만 SSH 가 안 되는 VM 은 <code>접속불가</code> 로 기록합니다.</li>
   <li>조사할 수 있는 VM 이 하나도 없으면 ESXi 이름으로 <code>접속불가</code> 1행을 남깁니다.</li>
   <li><code>타임아웃</code> VM 은 1번 다시 조사합니다.</li>
@@ -154,9 +161,9 @@ A-002	db01	운영	부산 B센터]]></ac:plain-text-body>
   <tbody>
     <tr><td><code>[input].asset_file</code></td><td><code>/root/HPC/조사/asset_list.txt</code></td><td>표1 텍스트 경로</td></tr>
     <tr><td><code>[gossh].bin</code></td><td><code>/usr/local/bin/gossh</code></td><td><code>gossh</code> 경로</td></tr>
-    <tr><td><code>[gossh].concurrency</code></td><td><code>4000</code></td><td>동시 실행 수. 설정값 조사에만 씁니다.</td></tr>
-    <tr><td><code>[gossh].timeout</code></td><td><code>10</code></td><td>시간 제한(초). 모든 조사에 씁니다.</td></tr>
-    <tr><td><code>[gossh].retry_timeout</code></td><td><code>30</code></td><td>일반 서버의 <code>DNS 미등록</code>/<code>타임아웃</code> 재조사 시간 제한(초). VM 은 제외</td></tr>
+    <tr><td><code>[gossh].concurrency</code></td><td><code>400</code></td><td>동시 실행 수(상한 500). 모든 조사에 씁니다.</td></tr>
+    <tr><td><code>[gossh].timeout</code></td><td><code>10</code></td><td>시간 제한(초, 상한 20). 모든 조사에 씁니다.</td></tr>
+    <tr><td><code>[gossh].retry_timeout</code></td><td><code>20</code></td><td>일반 서버의 <code>DNS 미등록</code>/<code>타임아웃</code>, VM 의 <code>타임아웃</code> 재조사 시간 제한(초, 상한 30)</td></tr>
     <tr><td><code>[gossh].extra_args</code></td><td>비움</td><td><code>gossh</code> 에 넘길 추가 옵션</td></tr>
     <tr><td><code>[scripts].config_value</code></td><td><code>cat /etc/auto.appl | grep -v '#' | grep -w '/appl'</code></td><td>설정값 조사 명령</td></tr>
     <tr><td><code>[scripts].infra_net</code></td><td><code>/usr/local/bin/infra_survey.sh</code></td><td>인프라망 조사 스크립트. 비우면 인프라망 열이 빈칸입니다.</td></tr>
@@ -166,7 +173,7 @@ A-002	db01	운영	부산 B센터]]></ac:plain-text-body>
     <tr><td><code>[[mountpoint]].name</code> / <code>.location</code></td><td><code>nas-a</code> / <code>A센터</code></td><td>설정값의 스토리지 이름과 그 정상 위치. 표1 위치와 비교합니다.</td></tr>
     <tr><td><code>[asset_filter].source</code> / <code>.include</code> / <code>.exclude</code></td><td>원본 표1 / 비움</td><td>(<code>run_survey.sh</code> 전용) 표1 을 <code>egrep -E</code> 로 걸러 <code>asset_file</code> 을 만듭니다.</td></tr>
     <tr><td><code>[server_a].enabled</code> / <code>.host</code> / <code>.user</code></td><td><code>false</code> / <code>a-server</code> / <code>root</code></td><td>(<code>run_survey.sh</code> 전용) A 서버 재조사 사용 여부와 접속 정보</td></tr>
-    <tr><td><code>[server_a].dir</code> / <code>.bin</code> / <code>.gossh_bin</code></td><td><code>/user/autofs1/조사</code> / <code>survey-rhel6</code> / 비움</td><td>공유 폴더, A 서버용 바이너리, A 서버의 <code>gossh</code> 경로</td></tr>
+    <tr><td><code>[server_a].dir</code> / <code>.bin</code> / <code>.gossh_bin</code></td><td><code>/user/autofs1/조사</code> / <code>survey</code> / 비움</td><td>공유 폴더, A 서버용 바이너리, A 서버의 <code>gossh</code> 경로</td></tr>
   </tbody>
 </table>
 
@@ -203,7 +210,7 @@ A. <code>result_*.tsv</code> 내용을 복사해 엑셀에 붙여 넣습니다. 
 A. 서버의 <code>/appl</code> 스토리지 위치가 표1 의 위치와 다르거나, 그 스토리지가 <code>[[mountpoint]]</code> 에 정의되지 않았다는 뜻입니다.</p>
 
 <p><strong>Q. VM 도 조사되나요?</strong><br/>
-A. 예. ESXi 를 찾으면 <code>&lt;esxi&gt;ev01~ev03</code> 중 DNS 에 있는 VM 을 조사하고 <code>result_vm_*.tsv</code> 에 저장합니다.</p>
+A. 예. ESXi 를 찾으면 <code>&lt;esxi&gt;ev01</code> 부터 DNS 에 있는 VM 을 조사하고 <code>result_vm_*.tsv</code> 에 저장합니다.</p>
 
 <p><strong>Q. 내가 정한 명령 결과를 표로 만들고 싶어요.</strong><br/>
 A. <code>survey</code> 는 정해진 항목만 조사합니다. 원하는 명령을 조사하려면 <code>gossh -sv -w hosts.txt</code> 를 쓰십시오.</p>

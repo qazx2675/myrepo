@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오. 화면은 가짜 서버로 실행한 결과이거나 <code>gossh -h &lt;옵션&gt;</code> 의 내장 예시입니다.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -21,7 +23,7 @@
     <tr><td>도구 이름</td><td><code>gossh</code> (병렬 SSH 실행 도구 v2). 같은 실행 파일을 <code>pdsh</code> 이름으로도 씁니다.</td></tr>
     <tr><td>실행 파일</td><td><code>gossh_os8</code> (RHEL 8 / Rocky 8 이상, x86_64 정적 바이너리). 서버에는 <code>gossh</code> 와 <code>pdsh</code> 이름으로 설치되어 있습니다.</td></tr>
     <tr><td>하는 일</td><td>여러 서버(수천 대)에 같은 명령을 동시에 SSH 로 실행합니다. 결과를 <code>호스트: 출력줄</code> 형태로 모아서 출력합니다.</td></tr>
-    <tr><td>추가 기능</td><td>같은 결과 묶기(<code>-b</code>), 여러 명령 조사 표(<code>-sv</code>), 접속 user 조회(<code>-lu</code>), RPM 패키지 비교(<code>-rpm</code>), <code>/tmp</code> 정리 설정·<code>limits.conf</code> 복사(<code>-tmp</code>/<code>-limit</code>/<code>-tl</code>), 한 서버 대화형 접속(<code>-i &lt;호스트&gt;</code>)</td></tr>
+    <tr><td>추가 기능</td><td>같은 결과 묶기(<code>-b</code>), 여러 명령 조사 표(<code>-sv</code>), 접속 user 조회(<code>-lu</code>), RPM 패키지 비교(<code>-rpm</code>), <code>/tmp</code> 정리 설정·<code>limits.conf</code> 복사(<code>-tmp</code>/<code>-limit</code>/<code>-tl</code>), 한 서버 대화형 접속(<code>-i &lt;호스트&gt;</code>), 점프 서버 경유 접속(<code>-J</code>)</td></tr>
     <tr><td>기본 실행 형태</td><td><code>gossh -w hosts.txt "명령"</code></td></tr>
     <tr><td>인증 순서</td><td>SSH 키를 먼저 시도합니다. 키가 실패한 서버에만 비밀번호(<code>-p</code>)를 씁니다. 비밀번호는 <code>password</code> 방식과 <code>keyboard-interactive</code> 방식으로 보냅니다(2026-12-10).</td></tr>
     <tr><td>위험 명령</td><td>재부팅·종료·디스크 삭제·네트워크 끊기 명령은 기본으로 차단합니다.</td></tr>
@@ -53,6 +55,7 @@
     <tr><td>기준 서버의 <code>limits.conf</code> 를 복사한다</td><td><code>gossh -w hosts.txt -limit</code></td><td>있음 (<code>/etc/security/limits.conf</code>)</td></tr>
     <tr><td><code>-tmp</code> 와 <code>-limit</code> 를 한 번에 한다</td><td><code>gossh -w hosts.txt -tl</code></td><td>있음</td></tr>
     <tr><td>한 서버에 대화형으로 접속한다</td><td><code>gossh -i node001</code></td><td>사용자 입력에 따라 다름</td></tr>
+    <tr><td>직접 접속이 안 되는 서버에 점프 서버를 거쳐 실행한다</td><td><code>gossh -w hosts.txt -J jumphost "uname -r"</code></td><td>명령에 따라 다름</td></tr>
     <tr><td>오래 걸리는 서버를 실시간으로 본다</td><td><code>gossh -m -w hosts.txt "yum -y update"</code></td><td>명령에 따라 다름</td></tr>
     <tr><td>OS 설치 중인 서버를 먼저 걸러 낸다</td><td><code>gossh -pm -w hosts.txt "명령"</code></td><td>명령에 따라 다름</td></tr>
     <tr><td>스크립트에서 결과만 받는다 (색·요약 없음)</td><td><code>gossh -script -w hosts.txt "명령"</code></td><td>명령에 따라 다름</td></tr>
@@ -87,6 +90,9 @@ esxi[0001-0020]]]></ac:plain-text-body>
   <li>기본 계정은 <code>root</code> 입니다. 다른 계정은 <code>-u &lt;계정&gt;</code> 으로 지정합니다.</li>
 </ol>
 
+<p><ac:image ac:width="456" ac:alt="그림 1. gossh -h -p: 키로 안 되는 서버에만 비밀번호를 씁니다"><ri:attachment ri:filename="term_gossh_p.png"/></ac:image></p>
+<p><em>그림 1. gossh -h -p: 키로 안 되는 서버에만 비밀번호를 씁니다</em></p>
+
 <h2>3. 기본 명령 실행은 어떻게 하나?</h2>
 <ac:structured-macro ac:name="code">
   <ac:parameter ac:name="language">bash</ac:parameter>
@@ -111,6 +117,15 @@ gossh -w hosts.txt "java -version 2>&1" > java_ver.txt]]></ac:plain-text-body>
   <ac:parameter ac:name="language">bash</ac:parameter>
   <ac:plain-text-body><![CDATA[gossh -w web[01-20] -b "df -h"]]></ac:plain-text-body>
 </ac:structured-macro>
+<p><ac:image ac:width="632" ac:alt="그림 2. -b 실행 화면: 커널이 같은 서버끼리 묶이고, 접속하지 못한 svr08 은 따로 나옵니다"><ri:attachment ri:filename="term_gossh_b.png"/></ac:image></p>
+<p><em>그림 2. -b 실행 화면: 커널이 같은 서버끼리 묶이고, 접속하지 못한 svr08 은 따로 나옵니다</em></p>
+<p><strong>묶인 이름을 다시 쓰려면(2026-12-23 부터):</strong> <code>-b</code> 가 출력한 이름 줄(예: <code>svr[03,06-07]</code>)을 파일에 그대로 넣고 <code>-w</code> 로 주면 같은 서버들에 실행합니다. 이름 줄 위아래의 <code>----</code> 줄은 건너뜁니다. 명령 결과 줄은 빼고 넣으십시오.</p>
+<p><ac:image ac:width="445" ac:alt="그림 3. -b 의 이름 줄을 목록 파일로 다시 쓴 예"><ri:attachment ri:filename="term_gossh_b_reuse.png"/></ac:image></p>
+<p><em>그림 3. -b 의 이름 줄을 목록 파일로 다시 쓴 예</em></p>
+<ul>
+  <li>접속하지 못한 서버는 묶지 않고 한 줄에 한 대씩 보여 줍니다(2026-12-23 부터).</li>
+  <li><code>svr1</code> 과 <code>svr01</code> 은 다른 서버로 봅니다. 자릿수가 다르면 따로 적습니다.</li>
+</ul>
 <p><code>-script</code> 와 같이 쓰면 <code>-b</code> 는 동작하지 않습니다.</p>
 
 <h2>5. 여러 명령의 조사 표(<code>-sv</code>)는 어떻게 만드나?</h2>
@@ -135,6 +150,9 @@ gossh -w hosts.txt "java -version 2>&1" > java_ver.txt]]></ac:plain-text-body>
   </tbody>
 </table>
 <p>명령은 원격 <code>bash -s</code> 로 전달합니다. 그래서 기본 셸이 <code>csh</code>/<code>tcsh</code> 인 서버에서도 동작합니다. 결과가 2줄 이상이면 명령을 다시 입력하거나 줄을 <code>/</code> 로 합칠 수 있습니다.</p>
+
+<p><ac:image ac:width="807" ac:alt="그림 4. gossh -h -sv: 응답 없는 svr4 는 모든 칸이 - 입니다"><ri:attachment ri:filename="term_gossh_sv.png"/></ac:image></p>
+<p><em>그림 4. gossh -h -sv: 응답 없는 svr4 는 모든 칸이 - 입니다</em></p>
 
 <h2>5-1. 접속 user 조회(<code>-lu</code>)는 어떻게 하나?</h2>
 <p><code>-lu</code> 는 서버의 <code>/var/log/secure*</code> 에서 지정한 시간 범위 안에 SSH 로 로그인에 성공한 계정과 마지막 로그인 시각을 서버별로 모읍니다. 서버를 변경하지 않습니다.</p>
@@ -202,6 +220,24 @@ gossh -i node001:2222 -u admin -p '비밀번호']]></ac:plain-text-body>
   <li><code>-w</code> 와 같이 쓰면 <code>-i</code> 는 SSH 개인키 경로라는 뜻입니다.</li>
 </ul>
 
+<h2>7-1. 직접 접속이 안 되는 서버는 어떻게 하나? (<code>-J</code> 점프 서버 경유, 2026-12-23)</h2>
+<p><code>-J &lt;점프 서버&gt;</code> 를 주면 모든 대상 서버에 점프 서버를 거쳐 접속합니다. <code>ssh -J</code> 와 같은 방식이라 점프 서버에 설치하는 것은 없습니다.</p>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[gossh -w hosts.txt -J jumphost "uname -r"
+gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"   # 동시 접속을 20대로 줄임]]></ac:plain-text-body>
+</ac:structured-macro>
+<p><ac:image ac:width="900" ac:alt="그림 5. gossh -h -J 의 예시: 요약에 점프 서버 이름이 나오고, 점프 서버에서도 닿지 않는 svr5 는 접속 불가입니다"><ri:attachment ri:filename="term_gossh_jump.png"/></ac:image></p>
+<p><em>그림 5. gossh -h -J 의 예시: 요약에 점프 서버 이름이 나오고, 점프 서버에서도 닿지 않는 svr5 는 접속 불가입니다</em></p>
+<ul>
+  <li><strong>직접 접속은 해 보지 않습니다.</strong> 직접 닿는 서버도 점프 서버를 거칩니다. 직접 닿는 서버는 <code>-J</code> 없이 따로 실행하십시오.</li>
+  <li><strong>점프 서버 계정과 포트:</strong> <code>root</code> 와 22 로 고정입니다. 다른 계정이나 포트를 적으면 실행 전에 오류로 끝납니다. 대상 서버는 <code>-u</code>, <code>-P</code> 를 따릅니다.</li>
+  <li><strong>인증:</strong> 점프 서버와 대상 서버에 같은 키 또는 <code>-p</code> 비밀번호를 씁니다.</li>
+  <li><strong>서버 이름:</strong> 대상 서버 이름은 점프 서버가 찾습니다. 관리 서버의 <code>/etc/hosts</code> 에만 있는 이름은 쓸 수 없습니다.</li>
+  <li><strong>동시 접속 수:</strong> <code>-Jc</code>(기본 50)와 <code>-c</code> 중 작은 값입니다.</li>
+  <li><strong>같이 쓰는 옵션:</strong> <code>-sv</code>, <code>-lu</code>, <code>-tmp</code>, <code>-limit</code>, <code>-tl</code>, <code>-rpm</code>, <code>-i &lt;호스트&gt;</code></li>
+</ul>
+
 <h2>8. 실행 중에 어떻게 제어하나? (<code>-m</code>, Ctrl+C)</h2>
 
 <h3>8.1 오래 걸리는 서버 보기 (<code>-m</code>)</h3>
@@ -220,6 +256,9 @@ gossh -i node001:2222 -u admin -p '비밀번호']]></ac:plain-text-body>
   </tbody>
 </table>
 <p><strong><code>-sv</code>·<code>-lu</code> 실행 중에도 같은 규칙입니다(2026-12-11 부터).</strong> 2회는 걸린 서버만 취소하고 나머지를 계속합니다. 3회는 남은 서버를 실행하지 않고 <strong>지금까지 끝난 결과로 표와 결과 파일을 만듭니다</strong>(다시 입력 질문·재검증 없음). 취소·미실행 서버는 표의 칸이 <code>-</code> 이고, 표준에러에 <code>Ctrl+C 취소·미실행 N대</code> 로 나옵니다. 질문에 답하는 동안 누른 Ctrl+C 는 바로 종료합니다. 예전에는 <code>-sv</code>·<code>-lu</code> 에서 Ctrl+C 를 누르면 결과 없이 바로 끝났습니다.</p>
+
+<p><ac:image ac:width="727" ac:alt="그림 6. -sv·-lu 실행 중 Ctrl+C 를 눌렀을 때"><ri:attachment ri:filename="guide_ctrlc_flow.png"/></ac:image></p>
+<p><em>그림 6. -sv·-lu 실행 중 Ctrl+C 를 눌렀을 때</em></p>
 
 <h2>9. OS 설치 중 서버 거르기(<code>-pm</code>)와 autofs 보호는 무엇인가?</h2>
 <ul>
@@ -258,7 +297,9 @@ gossh -i node001:2222 -u admin -p '비밀번호']]></ac:plain-text-body>
     <tr><td><code>-i &lt;경로 또는 호스트&gt;</code></td><td>자동 탐색</td><td><code>-w</code> 와 같이 쓰면 개인키 경로. 혼자 쓰면 대화형 접속 대상</td></tr>
     <tr><td><code>-P &lt;포트&gt;</code></td><td><code>22</code></td><td>SSH 포트</td></tr>
     <tr><td><code>-c &lt;N&gt;</code></td><td><code>1000</code></td><td>동시 접속 수. 명령에 <code>/user/</code> 가 있으면 450</td></tr>
-    <tr><td><code>-cf &lt;N&gt;</code></td><td><code>0</code></td><td><code>/user/</code> 제한 대신 쓸 동시 접속 수</td></tr>
+    <tr><td><code>-cf &lt;N&gt;</code></td><td>없음</td><td><code>/user/</code> 제한 대신 쓸 동시 접속 수. 1 이상</td></tr>
+    <tr><td><code>-J &lt;점프 서버&gt;</code></td><td>없음</td><td>모든 대상 서버에 점프 서버를 거쳐 접속 (7-1절). 점프 서버 계정은 <code>root</code>, 포트는 22</td></tr>
+    <tr><td><code>-Jc &lt;N&gt;</code></td><td><code>50</code></td><td><code>-J</code> 를 쓸 때의 동시 접속 수. 1 이상</td></tr>
     <tr><td><code>-b</code></td><td>꺼짐</td><td>같은 출력의 서버를 묶어 출력</td></tr>
     <tr><td><code>-m</code></td><td>꺼짐</td><td>60초 이상 실행 중인 서버 목록 보기 (Enter 로 켜고 끔)</td></tr>
     <tr><td><code>-script</code></td><td>꺼짐 (<code>pdsh</code> 이름이면 켜짐)</td><td>진행률·요약·색을 끄고 <code>호스트: 출력줄</code> 만 출력</td></tr>
@@ -329,6 +370,9 @@ A. <code>gossh -w hosts.txt -rpm</code> 을 실행하고 기준 서버를 입력
 
 <p><strong>Q. 비밀번호를 줘도 키로 먼저 접속하나요?</strong><br/>
 A. 예. 항상 키를 먼저 시도합니다. 키가 실패한 서버에만 비밀번호를 씁니다.</p>
+
+<p><strong>Q. 직접 접속이 안 되는 대역의 서버에 명령을 실행하려면?</strong><br/>
+A. <code>gossh -w hosts.txt -J &lt;점프 서버&gt; "명령"</code> 을 실행합니다. 7-1절을 보십시오.</p>
 
 <p><strong>Q. 동시 접속 수를 바꿔도 되나요?</strong><br/>
 A. 기본값(1000)을 쓰십시오. 명령에 <code>/user/</code> 가 있으면 autofs 보호를 위해 자동으로 450 이 됩니다.</p>

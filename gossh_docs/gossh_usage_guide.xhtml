@@ -19,7 +19,8 @@
 
 <h2>1. gossh 는 무엇인가?</h2>
 <p><code>gossh</code> 는 여러 서버(수백 대 이상)에 같은 명령을 한 번에 실행하는 도구입니다. <code>gossh</code> 는 결과를 모아서 보여 주고, 결과가 다른 서버를 골라 줍니다.</p>
-<p><ac:image ac:alt="gossh 동작 흐름도"><ri:attachment ri:filename="workflow.svg"/></ac:image></p>
+<p><ac:image ac:width="840" ac:alt="그림 1. gossh 동작 흐름도"><ri:attachment ri:filename="guide_gossh_workflow.png"/></ac:image></p>
+<p><em>그림 1. gossh 동작 흐름도</em></p>
 <ul>
   <li><strong>일괄 점검:</strong> 서버 200대를 1대씩 확인하면 몇 시간이 걸립니다. <code>gossh</code> 는 한 번에 확인합니다. <code>-b</code> 를 쓰면 같은 결과를 묶으므로 문제가 있는 서버만 바로 보입니다.</li>
   <li><strong>기준 비교:</strong> 기준 서버와 다른 서버의 설치 패키지(<code>-rpm</code>)와 설정(<code>-tmp</code>, <code>-limit</code>)을 비교하고 차이만 보고합니다.</li>

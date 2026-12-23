@@ -8,7 +8,7 @@
 - 2026-12-09 부터 터미널에서 실행하면 `scp` 처럼 진행률 막대(로딩바)가 보입니다.[](source:progress)
 - 2026-12-23 판부터 `-r` 이 디렉토리 심볼릭 링크 안의 파일도 보내고, `node[01,03,05-06]` 처럼 쉼표가 든 호스트 표기를 바르게 읽습니다.[](source:hosts)
 
-@answer scope="goscp-standalone 브랜치 7ef15814(2026-12-23) 기준 · Rocky/RHEL 8 이상 정적 바이너리 goscp · 화면은 goscp -h <옵션> 의 내장 예시(가짜 서버 svr1~11)와 시험 폴더에서 실행한 결과"
+@answer scope="goscp-standalone 브랜치 9abeb14(2026-12-23) 기준 · Rocky/RHEL 8 이상 정적 바이너리 goscp · 화면은 goscp -h <옵션> 의 내장 예시(가짜 서버 svr1~11)와 시험 폴더에서 실행한 결과"
 @meta locale=ko
 @source main title="main.go: 옵션 표, 병렬·단일 모드 분기, 요약" path=main.go
 @source auth title="auth.go: SSH 키 우선, 비밀번호 폴백" path=auth.go
@@ -65,11 +65,11 @@ node[201,203,205-206]
 
 `goscp -h` 는 옵션 표를 보여 줍니다. `goscp -h <옵션>` 은 그 옵션의 설명, 사용법, 출력 예시를 보여 줍니다. 출력 예시는 서버에 접속하지 않고 가짜 서버(`svr1`~`svr11`)로 만든 화면입니다.
 
-@image id=shot-help path=images/term_goscp_help.png alt="goscp -h 옵션 표" caption="goscp -h: 병렬·단일 모드 사용법과 옵션 표"
+@image id=shot-help path=term_goscp_help.png alt="goscp -h 옵션 표" caption="goscp -h: 병렬·단일 모드 사용법과 옵션 표"
 
 아래는 `-b`(결과 묶기)의 예시 화면입니다. 결과가 같은 서버를 `svr[1-5]` 처럼 묶어 한 번만 보여 주고, 끝에 작업 요약이 나옵니다. 응답 없는 `svr11` 은 낮은 동시성으로 한 번 더 확인한 뒤 `_res_off` 에 저장합니다.
 
-@image id=shot-b path=images/term_goscp_b.png alt="goscp -h -b 출력 예시: 묶음 출력과 작업 요약" caption="goscp -h -b: .bak 백업한 서버, 새로 복사한 서버, 접속불가 서버가 따로 묶입니다."
+@image id=shot-b path=term_goscp_b.png alt="goscp -h -b 출력 예시: 묶음 출력과 작업 요약" caption="goscp -h -b: .bak 백업한 서버, 새로 복사한 서버, 접속불가 서버가 따로 묶입니다."
 
 ## 4. 실행하면 내부에서 어떤 순서로 동작하나? {#workflow}
 
@@ -147,7 +147,19 @@ node[201,203,205-206]
 
 링크를 따라가므로, 링크가 큰 디렉토리를 가리키면 전송 크기도 커집니다. 보내기 전에 `du -shL ./pkg_dir` 로 링크를 포함한 크기를 확인합니다.
 
-@image id=shot-link path=images/term_goscp_link.png alt="순환 링크와 상위 경로 원본을 거부하는 화면" caption="goscp -r 원본 검사: 순환 링크와 상위 경로(..)는 전송 전에 멈춥니다."
+@image id=shot-link path=term_goscp_link.png alt="순환 링크와 상위 경로 원본을 거부하는 화면" caption="goscp -r 원본 검사: 순환 링크와 상위 경로(..)는 전송 전에 멈춥니다."
+
+## 6-1. 서버마다 다른 파일을 다른 경로로 보내려면? (2026-12-23 추가) {#joblist}
+
+목록 파일 한 줄에 **서버, 파일, 목적지** 세 칸을 적고 `-w` 만 줍니다. 따로 켜는 옵션은 없습니다. `goscp` 는 어느 서버에 어떤 파일이 어디로 가는지 표로 먼저 보여 주고, 이어서 바로 보냅니다.
+
+@image id=shot-job path=term_goscp_job.png alt="goscp -w joblist 실행 화면" caption="goscp -w joblist: 서버 3대에 서로 다른 파일을 보낸 실행 화면(가짜 서버)"
+
+- 칸은 공백, 탭, 쉼표로 나눕니다. 이름에 공백이 든 파일은 쓸 수 없습니다.
+- 서버 칸에는 `svr[01-10],db1` 같은 표기도 씁니다. 디렉토리를 보내려면 `-r` 을 함께 줍니다.
+- 틀린 줄이 **하나라도 있으면 아무것도 보내지 않습니다**. 고칠 줄 번호를 모두 알려 줍니다.
+- 실패한 줄은 `_res_*` 파일에 세 칸 그대로 남습니다. `goscp -w joblist_res_fail` 로 다시 보냅니다.
+- `-r` 이나 여러 파일을 보내면 각 파일의 수정 시각을 원본 그대로 유지합니다.
 
 ## 7. 진행률 막대는 어떻게 보이나? (2026-12-09 추가) {#progress}
 
@@ -161,7 +173,7 @@ node[201,203,205-206]
 - `-script` 를 주거나, 출력을 파일·파이프로 돌리면 진행률 막대를 그리지 않습니다. 결과 줄만 나옵니다.
 - 진행률은 보낸 바이트 기준입니다. 끝난 뒤의 `완료 -> 경로 (크기, sha256:...)` 줄이 실제 검증 결과입니다.
 
-@image id=shot-scp path=images/term_goscp_scp.png alt="goscp -h scp 출력 예시: 단일 모드 진행률 막대" caption="goscp -h scp: 단일 모드 예시. 첫 줄이 진행률 막대의 마지막 모양입니다."
+@image id=shot-scp path=term_goscp_scp.png alt="goscp -h scp 출력 예시: 단일 모드 진행률 막대" caption="goscp -h scp: 단일 모드 예시. 첫 줄이 진행률 막대의 마지막 모양입니다."
 
 ## 8. 사고를 막는 안전장치는 무엇인가? {#guards}
 
@@ -238,7 +250,7 @@ node01: 완료 -> /opt/newdir/app.conf (2.00MB, sha256:ea9a10f79cbe)
 | 디렉토리 안의 링크도 보내나요? | 예. 2026-12-23 판부터 디렉토리를 가리키는 링크 안의 파일도 보냅니다. 링크 자체가 아니라 내용을 보냅니다. |
 | 비밀번호를 줘도 키로 먼저 접속하나요? | 예. `gossh` 와 같이 항상 키를 먼저 씁니다. 키가 실패한 서버에만 비밀번호를 씁니다. |
 | 실패한 서버만 다시 보내려면? | 결과 파일(`_res_fail`, `_res_off` 등)을 `-w` 에 주고 같은 명령을 다시 실행합니다. |
-| 지금 쓰는 파일이 2026-12-23 판인지 어떻게 확인하나요? | `sha256sum goscp` 를 실행합니다. `6edfcd11f490` 으로 시작하면 2026-12-23 판입니다. |
+| 지금 쓰는 파일이 2026-12-23 판인지 어떻게 확인하나요? | `sha256sum goscp` 를 실행합니다. `f362d8480076` 으로 시작하면 2026-12-23 판입니다. |
 | 스크립트에서 결과만 받고 싶어요. | `-script` 를 줍니다. 요약, 색상, 질문, 진행률 막대 없이 결과만 나옵니다. |
 
 ## 실행 전후 체크리스트 {#checklist}

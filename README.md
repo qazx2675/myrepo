@@ -1,6 +1,6 @@
 # Confluence Storage Format(`.xhtml`) 문서 모음
 
-선택된 **21개 프로젝트**(HPC 14개 · VM 3개 · 공통 4개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
+선택된 **24개 프로젝트**(HPC 15개 · VM 3개 · 공통 6개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
 
 - **제공 형태**: 모든 Go 도구는 사전 빌드 완료된 실행 바이너리 기준(Go 빌드 절차 제외), Bash 스크립트는 배치 후 즉시 실행 기준
 - **폴더 규칙**: `<프로젝트명>_docs/` (`<slug>.xhtml` + `README.md`)
@@ -17,19 +17,52 @@
 
 [`99_tools_index.xhtml`](./99_tools_index.xhtml) 은 사용자가 어떤 도구를 써야 할지 모를 때 Confluence Intelligence 가 **도구 이름**으로 안내하도록 만든 목차 페이지입니다.
 
-- 하려는 일 → 도구 이름 · 실행 명령 표 (20개 도구 전체, `gossh` 사용 가이드 포함. 2026-12-19 에 goscp·레드햇 log check·통합관리툴·관리망 계정 점검 추가)
+- 하려는 일 → 도구 이름 · 실행 명령 표 (도구 전체, `gossh` 사용 가이드 포함. 2026-12-24 에 GPU 체크스크립트·GSearch·gosh 추가)
 - 비슷한 도구 고르는 기준 (`ip_change` vs `vm-ip-change`, `ldap_setting` vs `ldap_check`, `auto_setup` vs `pm_monitor` vs `setup_check` 등)
 - 서버 OS 설치부터 인계까지 작업 순서별 도구
 - 도구 이름순 전체 목록과 FAQ
 
 ---
 
-## 사내 Confluence 업로드 방법
+## 사내 Confluence 업로드 방법 (그림 먼저, 본문 나중)
 
-1. 업로드하려는 `<프로젝트명>_docs/` 폴더 안의 `<slug>.xhtml` 파일 전체 내용을 복사합니다.
-   - `<root>` 래퍼 태그 없이 Confluence 매크로(`<ac:structured-macro ...>`)와 HTML로 바로 시작하는 Storage Format 본문 프래그먼트입니다.
-2. 사내 Confluence 페이지 **편집(Edit)** 모드에서 상단 **Source Editor (`<>`, 소스 편집기)** 또는 Storage Format 편집 창을 엽니다.
-3. 복사한 `.xhtml` 내용을 그대로 붙여넣고 **Apply / 적용**을 누른 뒤 `info`, `toc`, `code`, `warning`, `note` 매크로 및 표 렌더링을 확인하고 저장합니다.
+본문(`.xhtml`)과 그림(PNG)은 같은 `<프로젝트명>_docs/` 폴더에 있습니다. 그림은 첨부파일 이름으로 연결됩니다.
+
+1. Confluence 페이지를 만들고 한 번 저장합니다. 이미 있는 페이지면 그대로 씁니다.
+2. 폴더의 PNG 를 모두 선택해 페이지에 **먼저 첨부**합니다. **파일 이름을 바꾸지 마십시오.**
+3. 페이지를 **편집** 모드로 열고 **소스 편집기(`<>`)** 를 엽니다. 기존 내용을 모두 지웁니다.
+4. `.xhtml` 파일 내용을 전부 붙여 넣고 **Apply / 적용** 후 저장합니다. `<root>` 태그 없이 바로 시작하는 본문입니다.
+5. 그림, 표, 목차가 보이는지 확인합니다.
+
+- 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
+- 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
+
+## 2026-12-24 실제 이미지 문서 17개 (HPC 12개 · 공통 5개)
+
+아래 문서는 위 순서대로 올리면 그림이 본문 제자리에 나옵니다. 괄호는 그 페이지에 첨부할 PNG 수입니다.
+
+| 구분 | 문서 폴더 | 올릴 페이지 |
+|---|---|---|
+| HPC | [`auto_setup_docs/`](./auto_setup_docs/README.md) | `auto_setup.xhtml` (4장) |
+| HPC | [`awx_script_docs/`](./awx_script_docs/README.md) | `awx_script.xhtml` (5장) |
+| HPC | [`config_check_docs/`](./config_check_docs/README.md) | `config_check.xhtml` (4장) |
+| HPC | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | `gpu_check.xhtml` (2장) |
+| HPC | [`gpu_install_docs/`](./gpu_install_docs/README.md) | `gpu_install_confluence.xhtml` (8장) · `gpu_install_guide.xhtml` (2장) |
+| HPC | [`ip_change_docs/`](./ip_change_docs/README.md) | `ip_change.xhtml` (10장) · `ip_change_guide.xhtml` (10장) |
+| HPC | [`ldap_setting_docs/`](./ldap_setting_docs/README.md) | `ldap_setting.xhtml` (4장) |
+| HPC | [`pm_monitor_docs/`](./pm_monitor_docs/README.md) | `pm_monitor.xhtml` (6장) |
+| HPC | [`redfish_docs/`](./redfish_docs/README.md) | `redfish.xhtml` (5장) · `redfish_guide.xhtml` (5장) |
+| HPC | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (4장) |
+| HPC | [`setup_check_docs/`](./setup_check_docs/README.md) | `setup_check.xhtml` (5장) |
+| HPC | [`조사_docs/`](./조사_docs/README.md) | `survey.xhtml` (2장) |
+| 공통 | [`goscp_docs/`](./goscp_docs/README.md) | `goscp.xhtml` (7장) |
+| 공통 | [`gosh_docs/`](./gosh_docs/README.md) | `gosh-confluence.xhtml` (36장) |
+| 공통 | [`gossh_docs/`](./gossh_docs/README.md) | `gossh.xhtml` (6장) · `gossh_usage_guide.xhtml` (1장) · `gossh_guide.xhtml` (4장) |
+| 공통 | [`gsearch_docs/`](./gsearch_docs/README.md) | `gsearch.xhtml` (4장) |
+| 공통 | [`toolhub_docs/`](./toolhub_docs/README.md) | `toolhub.xhtml` (4장) |
+
+- `goscp`, 레드햇 log check, `gosh` 는 그림이 안 나올 때 쓰는 가이드 첨부 판도 있습니다. 각 폴더 README 를 보십시오.
+- 새 터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행해 찍었습니다. 회사 hostname·IP 는 없습니다.
 
 ---
 
@@ -47,9 +80,9 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 
 `goscp` 와 레드햇 log check 는 두 판이 있습니다. 그림이 본문에 나오는 이미지 판을 먼저 쓰고, 그림이 안 나오면 가이드 첨부 판을 씁니다. 첨부할 파일과 순서는 각 폴더 README 에 있습니다. 아래 2026-12-19 표의 두 도구 행은 이 표로 바뀌었습니다.
 
-| 문서 폴더 | 이미지 판 (`images/` 의 PNG 첨부) | 가이드 첨부 판 (HTML 1개 첨부) | 바뀐 것 |
+| 문서 폴더 | 이미지 판 (PNG 첨부) | 가이드 첨부 판 (HTML 1개 첨부) | 바뀐 것 |
 |---|---|---|---|
-| [`goscp_docs/`](./goscp_docs/README.md) | `goscp.xhtml` (PNG 6장) | `goscp_guide_attach.xhtml` + `goscp_guide.html` | 12-23 판: 디렉토리 링크, `..` 거부, 쉼표 호스트 표기 |
+| [`goscp_docs/`](./goscp_docs/README.md) | `goscp.xhtml` (PNG 7장) | `goscp_guide_attach.xhtml` + `goscp_guide.html` | 12-23 판: 디렉토리 링크, `..` 거부, 쉼표 호스트 표기 |
 | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (PNG 4장) | `rhel_log_check_guide_attach.xhtml` + `rhel_log_check_guide.html` | 12-24: 도구 새 판(226254a5)에 맞춤. 경고 단계, 로그 못 읽은 서버 `NO_LOG`, 새 탐지 항목, 커널 덤프·비정상 종료, 그림 3장 교체 |
 
 ## 2026-12-19 업데이트 (Confluence 에 올릴 페이지)
@@ -70,9 +103,9 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 - 각 폴더의 `*.archify.md` 는 archify 원본이고, `*_archify.html` 은 같은 내용을 archify 로 만든 단독 페이지입니다(브라우저로 열어 봄).
 - PNG 흐름도는 archify 원본의 그림을 그린 것이고, 터미널 화면은 가짜 서버(시험값)로 실제 실행하거나 도구의 내장 예시(`-h <옵션>`)를 그린 것입니다. 회사 hostname·IP 는 들어 있지 않습니다.
 
-## 프로젝트별 문서 목차 (총 21개)
+## 프로젝트별 문서 목차 (총 24개)
 
-### HPC (14개)
+### HPC (15개)
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
@@ -90,6 +123,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
 | `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 6장 포함) |
+| `H18` | `T2` | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | [`gpu_check.xhtml`](./GPU_체크스크립트_docs/gpu_check.xhtml) | GPU 전력 제한(최대 전력의 75%)과 systemd 서비스 상태를 읽기 전용으로 점검하는 Bash 스크립트. gossh 로 일괄 실행 후 `grep FAIL` (PNG 2장) |
 
 ### VM (3개)
 
@@ -99,11 +133,13 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `V7` | `T3` | [`vCenter_API_IP_자동변경_docs/`](./vCenter_API_IP_자동변경_docs/README.md) | [`vm_ip_change.xhtml`](./vCenter_API_IP_자동변경_docs/vm_ip_change.xhtml) | 네트워크 불통 RHEL 8.10 VM IP를 vCenter Guest Operations API(`nmcli`)로 재설정하는 바이너리 TUI |
 | `V11` | `T5` | [`VM_setup_docs/`](./VM_setup_docs/README.md) | [`vm_setup.xhtml`](./VM_setup_docs/vm_setup.xhtml) | V1 기준 ESXi/VM 개별 설정 9종 + `vm-param-fix`/`power_setting` 레거시 통합 가이드 |
 
-### 공통 (4개)
+### 공통 (6개)
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
 | `C1` | `T1` | [`gossh_docs/`](./gossh_docs/README.md) | [`gossh.xhtml`](./gossh_docs/gossh.xhtml), [`gossh_usage_guide.xhtml`](./gossh_docs/gossh_usage_guide.xhtml), [`gossh_guide.xhtml`](./gossh_docs/gossh_guide.xhtml) | `pdsh` 스타일 고속 병렬 SSH 실행 바이너리(다수 HPC·VM 도구의 공통 실행 기반) |
-| `C3` | `T1` | [`goscp_docs/`](./goscp_docs/README.md) | [`goscp.xhtml`](./goscp_docs/goscp.xhtml) | gossh 인증·결과 파일 규칙을 따르는 병렬 SCP 배포 바이너리. 도착 경로·크기·SHA-256 확인, .bak 백업, 진행률 막대 (PNG 6장) |
+| `C3` | `T1` | [`goscp_docs/`](./goscp_docs/README.md) | [`goscp.xhtml`](./goscp_docs/goscp.xhtml) | gossh 인증·결과 파일 규칙을 따르는 병렬 SCP 배포 바이너리. 도착 경로·크기·SHA-256 확인, .bak 백업, 진행률 막대, 서버마다 다른 파일 보내기 (PNG 7장) |
 | `C4` | `T4` | [`toolhub_docs/`](./toolhub_docs/README.md) | [`toolhub.xhtml`](./toolhub_docs/toolhub.xhtml) | 통합관리툴(mn·mnc, v0.4.0): 도구 목록 TUI·폴더 이동·추천 작업·질문 검색, 예전 mn 대체 (PNG 4장) |
+| `C5` | `T4` | [`gosh_docs/`](./gosh_docs/README.md) | [`gosh-confluence.xhtml`](./gosh_docs/gosh-confluence.xhtml) | csh 위에서 도는 셸 도우미 gosh(v1.15.0): 회색 제안, 기록 검색, Tab 완성, 붙여넣기 안전장치, 경유 서버 (PNG 36장) |
+| `C6` | `T1` | [`gsearch_docs/`](./gsearch_docs/README.md) | [`gsearch.xhtml`](./gsearch_docs/gsearch.xhtml) | 구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램. 보내기 전에 민감정보를 `***` 로 가림 (PNG 4장) |
 | `C2` | `T1` | [`dirmap_docs/`](./dirmap_docs/README.md) | [`dirmap.xhtml`](./dirmap_docs/dirmap.xhtml) | 자주 쓰는 디렉터리 트리 및 `FOLDER_DESC` 한글 주석을 함께 출력하는 Bash 스크립트 |

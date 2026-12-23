@@ -69,7 +69,7 @@
 | 2) 특정일 추가 검사 | 건너뜀 | `YYYY-MM-DD` 를 넣으면 그날 로그를 따로 확인합니다. |
 | 3) 사용량 특정 기간 지정 | `N` | `y` 이면 `sar` 시작일·종료일을 묻습니다. `N` 이면 최근 30일, 임계값 90% 입니다. |
 
-@image id=shot-ask path=images/term_rhel_ask.png alt="health_check.sh 가 묻는 0~3번 질문" caption="health_check.sh 질문: 0번과 1번은 Enter(기본값), 2번에 날짜를 넣은 예"
+@image id=shot-ask path=term_rhel_ask.png alt="health_check.sh 가 묻는 0~3번 질문" caption="health_check.sh 질문: 0번과 1번은 Enter(기본값), 2번에 날짜를 넣은 예"
 
 재부팅 전후 1000줄 검사는 항상 하므로 묻지 않습니다. 질문을 모두 건너뛰려면 `-y` 를 줍니다.
 
@@ -125,9 +125,9 @@
 4. `경고` 줄 아래 `(경고)` 묶음에서 횟수와 `대상:` 을 봅니다. 같은 장치에서 횟수가 계속 늘면 점검 대상입니다.
 5. 노란색 `[경고] OS 설치일 참조 파일 수정 의심` 은 참고용입니다. 크리티컬 건수와 `경고` 종류 수에 들어가지 않습니다.
 
-@image id=shot-summary path=images/term_rhel_summary.png alt="rhel-health-check 리포트의 전체 요약" caption="전체 요약: node01 CRITICAL 3건, node02 WARN(보정된 PCIe 오류·앱 크래시·자동 마운트), node03 OK, node04 접속 실패"
+@image id=shot-summary path=term_rhel_summary.png alt="rhel-health-check 리포트의 전체 요약" caption="전체 요약: node01 CRITICAL 3건, node02 WARN(보정된 PCIe 오류·앱 크래시·자동 마운트), node03 OK, node04 접속 실패"
 
-@image id=shot-detail path=images/term_rhel_detail.png alt="rhel-health-check 리포트의 호스트별 상세" caption="호스트별 상세: 태그별 의심 확률, 원문 로그 줄 번호, 1줄 힌트, 경고 묶음, 재부팅 전후 크리티컬, last 대조"
+@image id=shot-detail path=term_rhel_detail.png alt="rhel-health-check 리포트의 호스트별 상세" caption="호스트별 상세: 태그별 의심 확률, 원문 로그 줄 번호, 1줄 힌트, 경고 묶음, 재부팅 전후 크리티컬, last 대조"
 
 @callout level=warning title="힌트는 참고용입니다"
 | 1줄 힌트는 로그 패턴으로 추정한 문구입니다. 부품 교체나 복구 전에 원본 로그와 장비 상태를 직접 확인합니다. |

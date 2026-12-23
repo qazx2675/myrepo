@@ -1,0 +1,147 @@
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<p><em>설치 화면은 실제 Chrome 에서 찍은 화면입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
+<ac:structured-macro ac:name="toc"/>
+
+<h2>0. 도구 요약 (핵심 사실)</h2>
+<table>
+  <thead>
+    <tr><th>항목</th><th>내용</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>도구 이름</td><td>GSearch (<code>gsearch</code>, 구글 AI 개요 채팅)</td></tr>
+    <tr><td>종류</td><td>Chrome 확장 프로그램. 설치 파일이나 빌드가 필요 없습니다.</td></tr>
+    <tr><td>하는 일</td><td>일반 Google 검색의 <strong>AI 개요</strong>를 가져와 채팅 창처럼 묻고 답합니다. 보내기 전에 IP·호스트 이름 같은 민감정보를 <code>***</code> 로 가립니다.</td></tr>
+    <tr><td>여는 방법</td><td><code>Ctrl+Space</code>. Chrome 이 아닌 다른 프로그램을 쓰는 중에도 열립니다.</td></tr>
+    <tr><td>필요한 것</td><td>Chrome 과 Google 검색(<code>www.google.com</code>, <code>www.google.co.kr</code>) 접속</td></tr>
+    <tr><td>저장 위치</td><td>대화 기록과 설정은 내 PC 의 Chrome 저장소에만 저장합니다.</td></tr>
+    <tr><td>밖으로 나가는 것</td><td>질문은 Google 검색어로 전송됩니다. 가려지지 않은 글은 그대로 나갑니다.</td></tr>
+  </tbody>
+</table>
+
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p><strong>보내기 전에 미리보기를 확인하십시오.</strong> 자동 가리기는 정해진 형식만 찾습니다. 이메일, 전화번호, 사번, 비밀번호, 토큰은 가리지 않습니다. 회사 자료를 그대로 붙여 넣지 마십시오. AI 개요의 답은 틀릴 수 있으므로 명령을 실행하기 전에 직접 확인하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<h2>1. 어떤 일을 하려면 무엇을 누르나? (찾아보기)</h2>
+<table>
+  <thead>
+    <tr><th>하고 싶은 일</th><th>키 또는 버튼</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>창을 연다 / 최소화한다</td><td><code>Ctrl+Space</code></td></tr>
+    <tr><td>질문을 보낸다</td><td><code>Enter</code></td></tr>
+    <tr><td>줄을 바꾼다</td><td><code>Shift+Enter</code></td></tr>
+    <tr><td>지금 대화를 비운다</td><td>입력창에 <code>/clear</code></td></tr>
+    <tr><td>새 채팅을 연다</td><td><code>Ctrl+N</code> 또는 <strong>새 채팅</strong></td></tr>
+    <tr><td>입력창으로 간다</td><td><code>Ctrl+L</code></td></tr>
+    <tr><td>창을 숨긴다</td><td><code>Esc</code></td></tr>
+    <tr><td>같은 질문을 다시 한다</td><td>질문 아래의 다시 실행(<code>⟳</code>)</td></tr>
+    <tr><td>가리기 규칙과 단축키를 바꾼다</td><td><strong>설정 (마스킹·단축키)</strong></td></tr>
+  </tbody>
+</table>
+
+<h2>2. 어떻게 설치하나?</h2>
+<ol>
+  <li>받은 <code>gsearch-chat</code> 폴더를 PC 에 저장합니다(예: <code>C:\tools\gsearch-chat</code>). 설치 뒤에 이 폴더를 지우거나 옮기면 동작하지 않습니다.</li>
+  <li>Chrome 주소창에 <code>chrome://extensions</code> 를 입력합니다.</li>
+</ol>
+<p><ac:image ac:width="660" ac:alt="그림 1. Chrome 주소창에 chrome://extensions 를 입력합니다"><ri:attachment ri:filename="install-01-extensions-url.png"/></ac:image></p>
+<p><em>그림 1. Chrome 주소창에 chrome://extensions 를 입력합니다</em></p>
+<p>3. 오른쪽 위의 <strong>개발자 모드</strong>를 켭니다.</p>
+<p><ac:image ac:width="660" ac:alt="그림 2. 오른쪽 위의 개발자 모드 스위치"><ri:attachment ri:filename="install-02-dev-mode.png"/></ac:image></p>
+<p><em>그림 2. 오른쪽 위의 개발자 모드 스위치</em></p>
+<p>4. 왼쪽 위의 <strong>압축해제된 확장 프로그램을 로드합니다</strong>를 누릅니다.</p>
+<p><ac:image ac:width="660" ac:alt="그림 3. 압축해제된 확장 프로그램을 로드합니다 버튼"><ri:attachment ri:filename="install-03-load-unpacked.png"/></ac:image></p>
+<p><em>그림 3. 압축해제된 확장 프로그램을 로드합니다 버튼</em></p>
+<p>5. 저장한 <code>gsearch-chat</code> 폴더를 고르고 <strong>폴더 선택</strong>을 누릅니다.</p>
+<p><ac:image ac:width="562" ac:alt="그림 4. gsearch-chat 폴더를 고릅니다"><ri:attachment ri:filename="install-04-select-folder.png"/></ac:image></p>
+<p><em>그림 4. gsearch-chat 폴더를 고릅니다</em></p>
+<p>GSearch 카드가 목록에 나오면 <code>Ctrl+Space</code> 를 눌러 창이 열리는지 확인합니다. 회사 정책으로 개발자 모드가 막혀 있으면 설치할 수 없습니다.</p>
+
+<h2>3. 질문은 어떻게 하나?</h2>
+<ol>
+  <li><code>Ctrl+Space</code> 로 창을 엽니다.</li>
+  <li>질문을 적습니다. 가려진 부분이 있으면 입력창 아래에 미리보기가 나옵니다.</li>
+  <li>미리보기를 확인하고 <code>Enter</code> 를 누릅니다.</li>
+</ol>
+<ul>
+  <li><strong>답이 잘 나오는 질문:</strong> 단어보다 문장이 좋습니다. "~하는 방법", "~와 ~의 차이점", "~인 이유는?" 처럼 적으십시오.</li>
+  <li><strong>이어서 묻기:</strong> 같은 채팅에서 물으면 앞 대화의 요점을 함께 검색합니다. 새 주제는 <code>/clear</code> 나 새 채팅으로 시작하십시오.</li>
+  <li><strong>길이:</strong> 앞 대화까지 합쳐 1,000자가 기준입니다. 넘으면 오래된 질문부터 빼고 보냅니다. 뺀 질문은 화면에 알려 줍니다.</li>
+  <li><strong>고정 맥락:</strong> 자주 쓰는 조건(예: <code>RHEL 8 기준</code>)을 왼쪽 <strong>고정 맥락</strong>에 등록해 고르면 질문마다 자동으로 붙습니다.</li>
+  <li><strong>다시 실행:</strong> 다시 실행한 답은 <code>&lt; 1/2 &gt;</code> 로 앞의 답과 비교합니다.</li>
+  <li><strong>복사:</strong> 코드 상자마다 복사 버튼이 있습니다. 답 아래 버튼으로 전체 복사와 원본 Google 검색 결과 열기를 합니다.</li>
+</ul>
+
+<h2>4. 민감정보는 무엇을 가리나?</h2>
+<p>아래는 기본 설정에서 실제로 변환한 결과입니다(예시 값).</p>
+<table>
+  <thead>
+    <tr><th>종류</th><th>입력</th><th>보내기 전 결과</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>/user</code> 로 시작하는 경로</td><td><code>ssh /user/test/tmp/a.sh</code></td><td><code>ssh ***</code></td></tr>
+    <tr><td>IPv4</td><td><code>ping 10.20.30.40</code></td><td><code>ping ***</code></td></tr>
+    <tr><td>IPv6</td><td><code>fe80::1 응답 없음</code></td><td><code>*** 응답 없음</code></td></tr>
+    <tr><td>MAC 주소</td><td><code>aa:bb:cc:dd:ee:ff 등록</code></td><td><code>*** 등록</code></td></tr>
+    <tr><td>호스트 이름 (시작단어 + 숫자 4자리)</td><td><code>web1234 디스크 오류</code></td><td><code>*** 디스크 오류</code></td></tr>
+    <tr><td>VM 이름 (시작단어 + 숫자 4자리 + ev)</td><td><code>web1234ev01 부팅 안 됨</code></td><td><code>*** 부팅 안 됨</code></td></tr>
+    <tr><td>호스트 이름 뒤의 도메인</td><td><code>web1234.corp.internal 접속 불가</code></td><td><code>*** 접속 불가</code></td></tr>
+    <tr><td><strong>가리지 않음:</strong> 시작단어 목록에 없는 이름</td><td><code>node01 재부팅</code></td><td><code>node01 재부팅</code></td></tr>
+    <tr><td><strong>가리지 않음:</strong> 이메일·전화번호</td><td><code>kim@test.co.kr 010-1234-5678</code></td><td><code>kim@test.co.kr 010-1234-5678</code></td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>우리 서버 이름을 가리려면:</strong> 설정의 <strong>호스트네임 규칙</strong>에서 시작단어나 정규식을 추가합니다. 저장하기 전에 <strong>실시간 마스킹 테스트</strong>에서 확인하십시오.</li>
+  <li><strong>사내 도메인을 가리려면:</strong> 설정의 <strong>추가 사내 도메인 목록</strong>에 넣습니다.</li>
+  <li><strong>잘못 가려졌으면:</strong> 입력창 아래의 칩을 누릅니다. 그 질문에서만 가리기를 끕니다. 항상 빼려면 <strong>제외 목록</strong>에 넣습니다.</li>
+  <li><strong>마스킹 켜짐</strong> 버튼을 끄면 아무것도 가리지 않습니다. 보내기 전에 버튼 상태를 확인하십시오.</li>
+  <li>검색어로 보낼 때는 <code>***</code> 기호를 빼고 보냅니다.</li>
+</ul>
+
+<h2>5. 단축키는 어떻게 바꾸나?</h2>
+<ul>
+  <li><strong>창 열기(<code>Ctrl+Space</code>):</strong> Chrome 주소창에 <code>chrome://extensions/shortcuts</code> 를 입력하고 GSearch 항목에서 바꿉니다. 범위가 <strong>전역</strong>이어야 다른 프로그램 위에서도 열립니다.</li>
+  <li><strong>창 안의 키(<code>Esc</code>, <code>Ctrl+N</code>, <code>Ctrl+L</code>):</strong> GSearch 의 설정 화면에서 바꿉니다.</li>
+</ul>
+
+<h2>6. 새 판은 어떻게 적용하나?</h2>
+<ol>
+  <li>기존 <code>gsearch-chat</code> 폴더에 새 파일을 덮어씁니다.</li>
+  <li><code>chrome://extensions</code> 에서 GSearch 카드의 새로고침(<code>↻</code>)을 누릅니다.</li>
+</ol>
+
+<h2>7. 문제가 생기면?</h2>
+<table>
+  <thead>
+    <tr><th>증상</th><th>할 일</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>"AI 개요를 찾지 못했습니다"</td><td>Google 이 그 검색어에 AI 개요를 만들지 않은 것입니다. 질문 끝에 "방법", "이유", "차이점" 을 붙여 다시 실행합니다.</td></tr>
+    <tr><td>보안 확인(CAPTCHA)이 나온다</td><td>짧은 시간에 검색을 많이 보낸 것입니다. 열린 탭에서 직접 확인을 마치고 다시 시도합니다.</td></tr>
+    <tr><td><code>Ctrl+Space</code> 를 눌러도 안 열린다</td><td>다른 프로그램(한영 전환 등)이 같은 키를 쓰는지 봅니다. 5절에서 키를 바꿉니다. Chrome 이 실행 중인지도 확인합니다.</td></tr>
+    <tr><td>확장 프로그램이 사라졌거나 오류가 난다</td><td><code>gsearch-chat</code> 폴더를 옮겼거나 지웠는지 확인하고 2절로 다시 설치합니다.</td></tr>
+  </tbody>
+</table>
+
+<h2>8. 자주 묻는 질문 (FAQ)</h2>
+
+<p><strong>Q. Google AI 모드나 Gemini 를 쓰는 건가요?</strong><br/>
+A. 아니요. 일반 Google 검색 결과 위에 나오는 AI 개요를 가져옵니다. 그래서 AI 사이트가 막힌 환경에서도 Google 검색이 되면 쓸 수 있습니다.</p>
+
+<p><strong>Q. 인터넷이 전혀 안 되는 PC 에서도 되나요?</strong><br/>
+A. 설치는 폴더 복사만으로 되지만, 답을 가져오려면 Google 검색에 접속되어야 합니다.</p>
+
+<p><strong>Q. 대화 기록은 어디에 저장되나요?</strong><br/>
+A. 내 PC 의 Chrome 저장소에만 저장합니다. 단, 질문 자체는 Google 검색어로 전송됩니다.</p>
+
+<p><strong>Q. 이메일이나 전화번호도 가려 주나요?</strong><br/>
+A. 아니요. 기본 규칙에 없습니다. 직접 지우거나 설정에서 정규식을 추가하십시오.</p>

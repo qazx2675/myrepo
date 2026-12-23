@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -53,6 +55,8 @@
 </ol>
 
 <h2>3. 실행 모드 3가지는 어떻게 다른가?</h2>
+<p><ac:image ac:width="900" ac:alt="그림 1. config_check.sh 처리 흐름: 노란색은 작업자가 입력하는 곳입니다"><ri:attachment ri:filename="guide_config_check_flow.png"/></ac:image></p>
+<p><em>그림 1. config_check.sh 처리 흐름: 노란색은 작업자가 입력하는 곳입니다</em></p>
 <table>
   <thead>
     <tr><th>모드</th><th>진행 질문</th><th>수정 질문</th><th>적용 뒤 재점검</th><th>쓰는 곳</th></tr>
@@ -77,6 +81,11 @@
   <li><strong>결과 리포트를 확인합니다</strong> (5절).</li>
   <li><strong>무작위로 직접 확인합니다:</strong> <code>y</code> 적용 서버와 <code>set</code> 적용 서버(<code>p</code>/<code>d</code> 접두)에서 각각 1~3대를 골라 직접 접속하고 확인합니다.</li>
 </ol>
+
+<p><ac:image ac:width="452" ac:alt="그림 2. 대화형 실행: user 선택, 대상 확인, 체크 결과. h002 와 s003 이 FAIL 입니다"><ri:attachment ri:filename="term_cc_check.png"/></ac:image></p>
+<p><em>그림 2. 대화형 실행: user 선택, 대상 확인, 체크 결과. h002 와 s003 이 FAIL 입니다</em></p>
+<p><ac:image ac:width="889" ac:alt="그림 3. set 을 입력한 뒤: 설정 적용, 재체크, 최종 상태. FAIL 이 없어졌습니다"><ri:attachment ri:filename="term_cc_set.png"/></ac:image></p>
+<p><em>그림 3. set 을 입력한 뒤: 설정 적용, 재체크, 최종 상태. FAIL 이 없어졌습니다</em></p>
 
 <h2>5. 결과 리포트는 어떻게 읽나?</h2>
 <p><code>-auto</code> 와 <code>-auto-check</code> 는 결과를 <code>############### 결과 리포트 ###############</code> 줄 사이에 출력합니다.</p>
@@ -113,6 +122,9 @@
     <tr><td><code>X</code></td><td>분류되지 않은 서버</td></tr>
   </tbody>
 </table>
+
+<p><ac:image ac:width="445" ac:alt="그림 4. 벤더별 코멘트와 DHCP 정보, 기타 상태 서버"><ri:attachment ri:filename="term_cc_comment.png"/></ac:image></p>
+<p><em>그림 4. 벤더별 코멘트와 DHCP 정보, 기타 상태 서버</em></p>
 
 <h2>6. <code>auto_setup</code>·<code>setup_check</code> 와는 어떻게 연결하나?</h2>
 <ul>

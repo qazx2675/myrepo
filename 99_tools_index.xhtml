@@ -40,6 +40,9 @@
     <tr><td>여러 서버에 파일이나 디렉토리를 복사(배포)한다</td><td><code>goscp</code></td><td><code>goscp -w hosts.txt ./app.conf /etc/myapp/app.conf</code></td><td>도착 경로·크기·SHA-256 을 확인하고 기존 파일은 <code>.bak</code> 으로 백업합니다. 1대는 <code>goscp ./파일 호스트:/경로</code>.</td></tr>
     <tr><td>여러 서버의 치명 장애 로그·재부팅·CPU/메모리 고부하 시점을 점검한다 (읽기 전용)</td><td>레드햇 log check (<code>rhel-health-check</code>)</td><td><code>./health_check.sh</code> (질문 없이: <code>./health_check.sh -y --hosts hosts.txt</code>)</td><td>리포트는 맨 아래 전체 요약부터 읽습니다. <code>LOG/health-report-&lt;시각&gt;.txt</code> 에 저장합니다.</td></tr>
     <tr><td>도구 폴더로 바로 이동하거나, 어떤 도구·명령을 쓸지 질문으로 찾는다</td><td>통합관리툴 (<code>toolhub</code>, 명령 <code>mn</code>)</td><td><code>mn</code> / <code>mnc -q "질문"</code></td><td>예전 <code>mn</code> 을 대체합니다. 명령을 실행하지 않고 보여 주기만 합니다.</td></tr>
+    <tr><td>GPU 전력 제한(75%)이 적용되어 있는지 점검한다 (읽기 전용)</td><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td><td><code>gossh -w gpu.txt "bash /tools/check-gpu-power-limit.sh"</code></td><td>출력에서 <code>FAIL</code> 을 찾습니다.</td></tr>
+    <tr><td>셸에서 명령 제안, 기록 검색, 붙여넣기 확인을 쓴다</td><td><code>gosh</code></td><td><code>gosh</code></td><td>csh 위에서 동작합니다.</td></tr>
+    <tr><td>PC 에서 구글 AI 개요로 질문하고 답을 받는다</td><td>GSearch (<code>gsearch</code>)</td><td><code>Ctrl+Space</code></td><td>Chrome 확장 프로그램입니다. 민감정보를 가려서 보냅니다.</td></tr>
     <tr><td>여러 서버의 자산 정보(모델, CPU, 메모리 등)를 조사해 엑셀로 만든다</td><td><code>survey</code> (조사)</td><td><code>./run_survey.sh</code></td><td>결과는 엑셀에 붙여 넣는 TSV 입니다.</td></tr>
     <tr><td>자주 쓰는 디렉터리 구조를 설명과 함께 본다</td><td><code>dirmap</code></td><td><code>./dirmap.sh</code></td><td>-</td></tr>
     <tr><td>ESXi 에 VM 을 만들고 CPU·HugePage·affinity·PCI 를 설정한다</td><td><code>V2</code> (VM 자동화 V2)</td><td><code>cd VMsetup &amp;&amp; ./vm_setup.sh</code></td><td>BM 당 ev01 ~ ev99. 새 작업에는 V2 를 씁니다.</td></tr>
@@ -85,6 +88,9 @@
     <tr><td><code>dirmap</code></td><td>공통</td><td>자주 쓰는 디렉터리 트리를 한글 설명과 함께 출력</td><td>안 함</td><td>-</td></tr>
     <tr><td><code>gossh</code></td><td>공통</td><td>여러 서버에 SSH 명령을 병렬 실행하고 결과를 묶어 보여 줌 (<code>pdsh</code> 이름으로도 실행)</td><td>명령에 따라 다름</td><td>위험 명령은 기본으로 막습니다. 파일 전송(SCP)은 지원하지 않습니다.</td></tr>
     <tr><td><code>goscp</code></td><td>공통</td><td>여러 서버에 파일·디렉토리를 병렬 복사하고 도착 경로·크기·SHA-256 을 확인 (단일 서버는 scp 문법)</td><td>함 (파일 복사)</td><td>기존 파일은 <code>.bak</code> 백업</td></tr>
+    <tr><td><code>gosh</code></td><td>공통</td><td>csh 위에서 도는 셸 도우미. 회색 제안, 기록 검색, Tab 완성, 붙여넣기·위험 명령 확인 (v1.15.0)</td><td>안 함</td><td>-</td></tr>
+    <tr><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td><td>HPC</td><td>GPU 전력 제한(최대 전력의 75%)과 서비스 상태 점검</td><td>안 함</td><td>목표 전력을 GPU 모델에 맞게 고쳐 쓰십시오.</td></tr>
+    <tr><td>GSearch (<code>gsearch</code>)</td><td>공통</td><td>구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램</td><td>안 함</td><td>이메일·전화번호는 자동으로 가리지 않습니다.</td></tr>
     <tr><td><code>ip_change</code></td><td>HPC</td><td>RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 바꾸는 일괄 IP 변경(<code>ip_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_check</code></td><td>HPC</td><td>LDAP·DNS·NTP·autofs 설정 7종을 읽기 전용으로 확인</td><td>안 함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_setting</code></td><td>HPC</td><td>사이트별 LDAP·DNS·NTP·autofs 설정을 적용하고 필요한 서비스만 재시작 (실행: <code>./ldap_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>

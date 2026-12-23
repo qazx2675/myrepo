@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -92,6 +94,8 @@
 </ol>
 
 <h3>3.1 결과 표는 어떻게 읽나?</h3>
+<p><ac:image ac:width="874" ac:alt="그림 1. 기본 판정: 장애 목록(-er)의 사유가 마지막 비고 열에 붙습니다"><ri:attachment ri:filename="term_sc_basic.png"/></ac:image></p>
+<p><em>그림 1. 기본 판정: 장애 목록(-er)의 사유가 마지막 비고 열에 붙습니다</em></p>
 <ac:structured-macro ac:name="code">
   <ac:parameter ac:name="language">text</ac:parameter>
   <ac:plain-text-body><![CDATA[hostname|상태|설정체크|CPU테스트|stress-ng|H/T|OS|비고
@@ -135,6 +139,11 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
   <li><code>-new</code> 는 기존 <code>./&lt;호스트파일&gt;_run</code> 폴더를 <code>.old-&lt;시각&gt;</code> 으로 보관하고 새로 시작합니다. 작업자가 살아 있으면 거부합니다.</li>
 </ul>
 
+<p><ac:image ac:width="835" ac:alt="그림 2. -run 의 1단계 판정 화면"><ri:attachment ri:filename="term_sc_judge.png"/></ac:image></p>
+<p><em>그림 2. -run 의 1단계 판정 화면</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 3. -run 의 stress-ng 종료 시각 입력: k 를 누르면 stress-ng 만 건너뜁니다"><ri:attachment ri:filename="term_sc_endtime.png"/></ac:image></p>
+<p><em>그림 3. -run 의 stress-ng 종료 시각 입력: k 를 누르면 stress-ng 만 건너뜁니다</em></p>
+
 <h3>4.1 <code>-run -auto</code> 는 무엇이 다른가?</h3>
 <ul>
   <li>사람 입력 없이 끝까지 진행합니다. 전체 제한 시간은 <code>AUTO_LIMIT</code>(기본 12시간)입니다.</li>
@@ -142,6 +151,9 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
   <li>서버는 최대 3번 시도한 뒤 포기합니다.</li>
   <li>사용자에게 묻는 것은 2가지뿐입니다: ① <code>-yaml-state</code> 불일치 때 덮어쓰기(<code>y</code>/<code>s</code>), ② <code>[인벤토리사용중]</code>(<code>r</code>/<code>x</code>).</li>
 </ul>
+
+<p><ac:image ac:width="900" ac:alt="그림 4. -run -auto 에서 v 를 누른 결과 판: 포기한 서버와 그 이유가 오른쪽 열에 나옵니다"><ri:attachment ri:filename="term_sc_auto.png"/></ac:image></p>
+<p><em>그림 4. -run -auto 에서 v 를 누른 결과 판: 포기한 서버와 그 이유가 오른쪽 열에 나옵니다</em></p>
 
 <h3>4.2 <code>-run</code> 화면 키</h3>
 <table>
@@ -160,6 +172,9 @@ node04|접속불가|-|-|-|-|-|전원 케이블 불량]]></ac:plain-text-body>
     <tr><td><code>?</code> / <code>Ctrl-L</code></td><td>도움말 / 화면 다시 그리기</td></tr>
   </tbody>
 </table>
+
+<p><ac:image ac:width="900" ac:alt="그림 5. p 를 눌러 만든 벤더별 진행 보고 글"><ri:attachment ri:filename="term_sc_report.png"/></ac:image></p>
+<p><em>그림 5. p 를 눌러 만든 벤더별 진행 보고 글</em></p>
 
 <h2>5. 설정 파일(<code>new_setup.conf</code>)의 키는 무엇인가?</h2>
 <p><code>-c</code> 가 없으면 <code>./new_setup.conf</code> → 실행 파일 폴더 → <code>bin/</code> 의 상위 폴더 순서로 찾습니다.</p>

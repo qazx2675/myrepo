@@ -10,6 +10,8 @@
   </ac:rich-text-body>
 </ac:structured-macro>
 
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
 <ac:structured-macro ac:name="toc"/>
 
 <h2>0. 도구 요약 (핵심 사실)</h2>
@@ -103,6 +105,8 @@
 </ac:structured-macro>
 
 <h2>3. auto_setup 은 어떤 순서로 자동 진행하나?</h2>
+<p><ac:image ac:width="900" ac:alt="그림 1. auto_setup 전체 흐름: 주황색은 작업자가 직접 하는 곳입니다"><ri:attachment ri:filename="guide_auto_setup_flow.png"/></ac:image></p>
+<p><em>그림 1. auto_setup 전체 흐름: 주황색은 작업자가 직접 하는 곳입니다</em></p>
 <ol>
   <li><code>01.AWX_nodeinfo_V2.sh</code> 의 02 등록이 성공하면 작업 파일(<code>queue/*.job</code>)이 os8_mgmt 에 전달됩니다.</li>
   <li>데몬이 5초마다 queue 를 읽어 작업(<code>jobs/*.json</code>)을 만듭니다. 이때 ping 이 되는 서버의 LDAP 설정을 백업합니다 (<code>ldapbak/</code>).</li>
@@ -143,6 +147,9 @@
   <li><strong>로그:</strong> <code>늦은 READY 보류: &lt;호스트&gt; (정체 N시간, 기준 stuck_hold_hours=24, …)</code></li>
   <li><strong>보류 서버만 보기:</strong> 화면 2 에서 <code>f</code> (정체·보류·실패 서버만 표시)</li>
 </ul>
+<p><ac:image ac:width="900" ac:alt="그림 2. 화면 2 에서 h 를 누른 모습: 03번 서버가 보류이고, 맨 아래 줄에 u 보류 해제가 보입니다"><ri:attachment ri:filename="term_as_held.png"/></ac:image></p>
+<p><em>그림 2. 화면 2 에서 h 를 누른 모습: 03번 서버가 보류이고, 맨 아래 줄에 u 보류 해제가 보입니다</em></p>
+
 <p>서버 상태를 직접 확인한 뒤 아래 중 하나를 고르십시오.</p>
 <table>
   <thead>
@@ -164,6 +171,9 @@
 
 <h2>5. TUI 상태판은 어떻게 사용하나?</h2>
 <p><code>auto_setup</code> 을 실행하면 화면 1(작업·그룹 목록)이 열립니다. <code>Enter</code> 를 누르면 화면 2(호스트 표)가 열립니다. os8_mgmt 와 os6_mgmt 에서 같은 화면이 열립니다. 화면은 로컬 2초, 원격 10초마다 갱신합니다.</p>
+<p><ac:image ac:width="900" ac:alt="그림 3. 화면 1 작업·그룹 목록: 오른쪽 위에 데몬 실행 여부, 줄마다 진행 막대와 경과 시간이 나옵니다"><ri:attachment ri:filename="term_as_list.png"/></ac:image></p>
+<p><em>그림 3. 화면 1 작업·그룹 목록: 오른쪽 위에 데몬 실행 여부, 줄마다 진행 막대와 경과 시간이 나옵니다</em></p>
+
 <table>
   <thead>
     <tr><th>화면</th><th>키</th><th>동작</th></tr>
@@ -191,6 +201,8 @@
   </tbody>
 </table>
 <p>색: 완료 초록 / 진행 청록 / 대기 회색 / 경고·보류 노랑 / 정체·실패 빨강</p>
+<p><ac:image ac:width="900" ac:alt="그림 4. h → t(설정체크만)의 결과: FAIL 서버와 NO FAIL 서버, 결과 code 가 나옵니다"><ri:attachment ri:filename="term_as_result.png"/></ac:image></p>
+<p><em>그림 4. h → t(설정체크만)의 결과: FAIL 서버와 NO FAIL 서버, 결과 code 가 나옵니다</em></p>
 
 <h2>6. 추가 기능은 어떻게 사용하나?</h2>
 
