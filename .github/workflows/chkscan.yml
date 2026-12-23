@@ -1,0 +1,36 @@
+# .claude/HPC/chkscan 용 CI — 이 폴더가 바뀔 때만 실행된다.
+# -race 는 쓰지 않는다(시간 제한이 있는 테스트가 느려진다).
+# 이 폴더 자체가 저장소 루트가 되면 defaults.run.working-directory 블록을 제거한다.
+name: chkscan CI
+on:
+  push:
+    paths:
+      - '.claude/HPC/chkscan/**'
+      - '.github/workflows/chkscan.yml'
+  pull_request:
+    paths:
+      - '.claude/HPC/chkscan/**'
+      - '.github/workflows/chkscan.yml'
+jobs:
+  build-test:
+    name: chkscan (빌드·정적분석·테스트)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .claude/HPC/chkscan
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.23' }
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+      - name: 정적 바이너리 빌드 (CGO 없음, linux/amd64)
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o /tmp/chkscan_ci .
+      - name: bash 문법 검사
+        run: |
+          for f in chkscan.sh build.sh demo/run.sh; do bash -n "$f"; done
+      - name: 커밋된 바이너리 확인 (회사 환경에는 Go 가 없음)
+        run: |
+          test -s chkscan_os8
+          file chkscan_os8 | grep -q 'statically linked'
