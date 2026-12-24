@@ -195,6 +195,6 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `C1` | `T1` | [`gossh_docs/`](./gossh_docs/README.md) | [`gossh.xhtml`](./gossh_docs/gossh.xhtml), [`gossh_usage_guide.xhtml`](./gossh_docs/gossh_usage_guide.xhtml), [`gossh_guide.xhtml`](./gossh_docs/gossh_guide.xhtml) | `pdsh` 스타일 고속 병렬 SSH 실행 바이너리(다수 HPC·VM 도구의 공통 실행 기반) |
 | `C3` | `T1` | [`goscp_docs/`](./goscp_docs/README.md) | [`goscp.xhtml`](./goscp_docs/goscp.xhtml) | gossh 인증·결과 파일 규칙을 따르는 병렬 SCP 배포 바이너리. 도착 경로·크기·SHA-256 확인, .bak 백업, 진행률 막대, 서버마다 다른 파일 보내기 (PNG 7장) |
 | `C4` | `T4` | [`toolhub_docs/`](./toolhub_docs/README.md) | [`toolhub.xhtml`](./toolhub_docs/toolhub.xhtml) | 통합관리툴(mn·mnc, v0.4.0): 도구 목록 TUI·폴더 이동·추천 작업·질문 검색, 예전 mn 대체 (PNG 4장) |
-| `C5` | `T4` | [`gosh_docs/`](./gosh_docs/README.md) | [`gosh-confluence.xhtml`](./gosh_docs/gosh-confluence.xhtml) | csh 위에서 도는 셸 도우미 gosh(v1.16.1): 회색 제안, 기록 검색, Tab 완성, 붙여넣기 안전장치, 경유 서버 (PNG 37장) |
+| `C5` | `T4` | [`gosh_docs/`](./gosh_docs/README.md) | [`gosh-confluence.xhtml`](./gosh_docs/gosh-confluence.xhtml) | csh 위에서 도는 셸 도우미 gosh(v1.17.0): 회색 제안, 기록 검색, Tab 완성, 붙여넣기 안전장치, 경유 서버 (PNG 37장) |
 | `C6` | `T1` | [`gsearch_docs/`](./gsearch_docs/README.md) | [`gsearch.xhtml`](./gsearch_docs/gsearch.xhtml) | 구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램. 보내기 전에 민감정보를 `***` 로 가림 (PNG 4장) |
 | `C2` | `T1` | [`dirmap_docs/`](./dirmap_docs/README.md) | [`dirmap.xhtml`](./dirmap_docs/dirmap.xhtml) | 자주 쓰는 디렉터리 트리 및 `FOLDER_DESC` 한글 주석을 함께 출력하는 Bash 스크립트 |
