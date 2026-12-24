@@ -762,8 +762,23 @@ func (c *Client) do(method, p string, body interface{}) (int, http.Header, []byt
 			c.last = time.Now()
 			lc = strings.ToLower(path.Clean(next))
 		}
+		// POST·PATCH·DELETE 는 끝 "/" 만 다른 같은 호스트의 307/308 일 때만 메서드·본문 그대로 한 번 더 보낸다
+		// (HPE iLO4 는 끝에 "/" 가 없는 주소에 308 을 준다). 다른 경로·호스트·http 로는 본문(비밀번호)을 보내지 않는다.
+		if err == nil && method != http.MethodGet && (status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect) {
+			if next, ok := c.redirectTarget(hdr.Get("Location")); ok && next != send && strings.TrimSuffix(next, "/") == strings.TrimSuffix(send, "/") {
+				if _, aerr := checkAllowed(method, next, c.rfMode, c.sessClean); aerr == nil {
+					c.waitGap()
+					status, hdr, b, dialFail, err = c.roundTrip(method, next, payload, isSession)
+					c.last = time.Now()
+				}
+			}
+		}
 		if err == nil {
 			err = c.statusErr(status, lc, isSession, b)
+			var rf3 *RFError
+			if isRedirectStatus(status) && errors.As(err, &rf3) {
+				rf3.Detail += " → " + sanitizeDetail(hdr.Get("Location"))
+			}
 		}
 		if err == nil {
 			return status, hdr, b, nil

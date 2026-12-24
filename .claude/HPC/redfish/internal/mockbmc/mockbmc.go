@@ -90,6 +90,9 @@ type Options struct {
 	// 끄면(기본) 다른 경로와 같이 인증이 필요하다.
 	OpenServiceRoot bool
 
+	// SlashRedirect 면 HPE iLO4 처럼 끝에 "/" 가 없는 요청에 308 (Location: 같은 경로 + "/") 을 돌려준다.
+	SlashRedirect bool
+
 	// Accounts 가 nil 이 아니면 계정 서비스(AccountService/Accounts/Roles)를 동적으로 응답하고
 	// 계정 표로도 로그인을 받는다 (accounts.go).
 	Accounts *AccountOptions
@@ -645,7 +648,12 @@ func (s *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	sw := &statusWriter{ResponseWriter: w}
-	s.handle(sw, r, np, body)
+	if s.opts.SlashRedirect && !strings.HasSuffix(r.URL.Path, "/") {
+		sw.Header().Set("Location", r.URL.Path+"/")
+		sw.WriteHeader(http.StatusPermanentRedirect)
+	} else {
+		s.handle(sw, r, np, body)
+	}
 
 	s.mu.Lock()
 	s.calls[idx].Status = sw.status
