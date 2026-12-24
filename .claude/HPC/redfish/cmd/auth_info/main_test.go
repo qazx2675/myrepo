@@ -64,7 +64,7 @@ func TestItemsFilter(t *testing.T) {
 	for _, it := range items(tb.rows, "") {
 		got = append(got, it.key)
 	}
-	if want := "*PROBLEM TIMEOUT AUTH_FAIL NEW_STATE CREATED SKIP_EXISTS *S:BOTH *S:U1 *S:U2 *S:NONE *ALL"; strings.Join(got, " ") != want {
+	if want := "*PROBLEM *C:접속불가 TIMEOUT *C:로그인 거부 AUTH_FAIL *C:작업 실패 NEW_STATE *C:정상 CREATED SKIP_EXISTS *S:BOTH *S:U1 *S:U2 *S:NONE *ALL"; strings.Join(got, " ") != want {
 		t.Fatal(got)
 	}
 	its := items(tb.rows, "")
@@ -185,12 +185,12 @@ func TestKeys(t *testing.T) {
 		return q
 	}
 	press("\x1b[B")
-	if s.sel != "TIMEOUT" {
+	if s.sel != "*C:접속불가" {
 		t.Fatal(s.sel)
 	}
 	press("2")
 	press("5")
-	if s.sel != "TIMEOUT" || s.msg == "" {
+	if s.sel != "*C:접속불가" || s.msg == "" {
 		t.Fatal(s.sel, s.msg)
 	}
 	press("/sq1한\x7f\r")
@@ -214,4 +214,21 @@ func TestKeys(t *testing.T) {
 	if n := incompleteTail([]byte("a\xed\x95")); n != 1 {
 		t.Fatal(n)
 	}
+}
+
+func TestGroupItems(t *testing.T) {
+	tb, err := parse(strings.NewReader("hostname\tip\tresult\tdetail\na\t-\tUNREACHABLE\tx\nb\t-\tCREATED\tx\nc\t-\tTIMEOUT\tx\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items(tb.rows, "") {
+		if it.key != catKey(catConn) {
+			continue
+		}
+		if len(it.rows) != 2 || it.rows[0].host != "a" || it.rows[1].host != "c" || fileName(it.key) != "접속불가전체" {
+			t.Fatal(it.rows, fileName(it.key))
+		}
+		return
+	}
+	t.Fatal("접속불가 전체 줄이 없습니다")
 }

@@ -208,6 +208,17 @@ func items(rows []row, q string) []item {
 		}
 		sort.Strings(extra)
 		title := c.name
+		// 분류 모음 줄: 이 분류의 상태를 모두 한 목록으로 (파일 순서)
+		var group []row
+		for _, r := range all {
+			if classify(r.result) == ci {
+				group = append(group, r)
+			}
+		}
+		if len(group) > 0 {
+			out = append(out, item{key: catKey(ci), label: c.name + " 전체", color: c.color, cat: title, rows: group})
+			title = ""
+		}
 		for _, s := range append(states, extra...) {
 			if len(by[s]) > 0 {
 				out = append(out, item{key: s, label: s, color: c.color, cat: title, rows: by[s]})
@@ -222,6 +233,9 @@ func items(rows []row, q string) []item {
 	}
 	return append(out, item{key: keyAll, label: "전체", rows: all})
 }
+
+// catKey 는 분류 모음 줄의 key 입니다.
+func catKey(ci int) string { return "*C:" + cats[ci].name }
 
 func contains(a []string, s string) bool {
 	for _, x := range a {
@@ -239,6 +253,9 @@ func fileName(key string) string {
 		return "문제전체"
 	case keyAll:
 		return "전체"
+	}
+	if name, ok := strings.CutPrefix(key, "*C:"); ok {
+		return strings.ReplaceAll(name, " ", "") + "전체"
 	}
 	for _, g := range serverGroups {
 		if g.key == key {

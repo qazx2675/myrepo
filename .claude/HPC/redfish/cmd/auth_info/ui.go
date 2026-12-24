@@ -46,7 +46,7 @@ func clamp(v, n int) int {
 	return v
 }
 
-// jump 는 숫자 키 분류 이동입니다 (1 문제 전체, 2~6 분류의 첫 상태, 0 전체).
+// jump 는 숫자 키 분류 이동입니다 (1 문제 전체, 2~6 분류 모음, 7 서버 분류, 0 전체).
 func (s *state) jump(k rune, its []item) {
 	switch k {
 	case '1':
@@ -58,7 +58,7 @@ func (s *state) jump(k rune, its []item) {
 	default:
 		ci := int(k - '2')
 		for _, it := range its[1 : len(its)-1] {
-			if !strings.HasPrefix(it.key, serverPrefix) && classify(it.key) == ci {
+			if it.key == catKey(ci) {
 				s.sel, s.ri = it.key, 0
 				return
 			}
