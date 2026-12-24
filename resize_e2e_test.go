@@ -317,9 +317,7 @@ func TestE2EResizeBars(t *testing.T) {
 	}
 	sync(400 * time.Millisecond)
 	s.check(t, "실행 중 끌기", 60)
-	if !p.waitFor2(p.mark(), "# ", 4*time.Second) && !p.waitFor2(0, "# ", time.Second) {
-		t.Error("prompt not back")
-	}
+	p.run("stty size", "34 100") // sleep 이 끝나면 새 크기로 이어서 실행된다
 	sync(200 * time.Millisecond)
 	s.check(t, "실행 뒤 프롬프트", 60)
 
