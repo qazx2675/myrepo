@@ -63,16 +63,14 @@ func isRFHostKey(k string) bool {
 }
 
 // forTarget 은 t 에 서버별 계정이 있으면 그것을 쓰는 사본을, 없으면 f 그대로를 돌려줍니다.
-// user.txt 에 적은 입력·hostname·IP 중 하나가 키와 같으면(대소문자·공백 무시) 그 서버로 봅니다.
+// user.txt 에 적은 입력·hostname·IP·<hostname>-m·hosts 에서 그 IP 를 쓰는 이름 중 하나가 키와 같으면(Target.keys) 그 서버로 봅니다
+// (rf.conf 에는 BMC 이름 srv01-m 으로 적고, 재실행 목록에는 결과 파일의 hostname srv01 이 적히는 경우).
 func (f *fallbackCreds) forTarget(t Target) *fallbackCreds {
 	if f == nil || f.hosts == nil {
 		return f
 	}
 	m := f.hosts()
-	for _, k := range []string{t.Input, t.Hostname, t.IP} {
-		if k = normalizeAcctKey(k); k == "" {
-			continue
-		}
+	for _, k := range t.keys() {
 		if a, ok := m[k]; ok {
 			return &fallbackCreds{accts: f.accts, hosts: f.hosts, host: &a, hostNoPass: f.hostNoPass}
 		}
@@ -383,13 +381,31 @@ func (li loginInfo) stats(c *Client) CallStats {
 	return s
 }
 
+// loginChecked 는 로그인합니다. 세션이 없는(Basic 인증만 되는) BMC 는 Login 이 비밀번호를 보내지 않고 끝나므로,
+// 인증이 필요한 GET 을 한 번 해서 맞는지 확인합니다. 그 GET 의 인증 거부(401)만 실패로 보고 다른 오류는 로그인됨으로 둡니다.
+func loginChecked(c *Client) error {
+	if err := c.Login(); err != nil {
+		return err
+	}
+	if c.Stats().AuthMode != "basic" {
+		return nil
+	}
+	var v struct{}
+	if err := c.GetJSON("/redfish/v1/AccountService", &v); err != nil {
+		if st, _ := errStatus(err); st == StatusAuthFail {
+			return err
+		}
+	}
+	return nil
+}
+
 // loginWithFallback 은 o(1순위 계정)로 로그인하고, AUTH_FAIL 이면 fb 의 벤더 예비 계정으로 1회 다시 로그인합니다.
 // 돌려주는 Client 는 항상 nil 이 아니며(실패해도) 호출자가 Close 합니다. err 는 최종 로그인 오류입니다.
-// fb 가 nil(rf.conf 없음)이면 NewClient(o)+Login() 과 완전히 같습니다.
+// fb 가 nil(rf.conf 없음)이면 NewClient(o)+loginChecked() 와 완전히 같습니다.
 // 2순위 Client 는 TLS·타임아웃·간격·모드가 1순위와 같고 Retries 만 0 입니다.
 func loginWithFallback(o ClientOpts, fb *fallbackCreds) (*Client, loginInfo, error) {
 	c := NewClient(o)
-	err := c.Login()
+	err := loginChecked(c)
 	if err == nil {
 		return c, loginInfo{Source: credPrimary}, nil
 	}
@@ -420,7 +436,7 @@ func loginWithFallback(o ClientOpts, fb *fallbackCreds) (*Client, loginInfo, err
 	o2 := o
 	o2.User, o2.Pass, o2.Retries = user, pass, 0
 	c2 := NewClient(o2)
-	if err2 := c2.Login(); err2 != nil {
+	if err2 := loginChecked(c2); err2 != nil {
 		return c2, li, bothFailedErr(rf.HTTP, vendor, fb.hostSet(), err2)
 	}
 	li.Source = credFallback

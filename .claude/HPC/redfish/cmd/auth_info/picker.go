@@ -68,7 +68,7 @@ func (s *state) openPicker() {
 		}
 	}
 	if len(list) == 0 {
-		s.msg = "결과 파일이 없습니다 (results/*/account_result.tsv, auth_info_out/merged_*.tsv)"
+		s.msg = "결과 파일이 없습니다 (results(result_dir)/*/account_result.tsv, auth_info_out/merged_*.tsv)"
 		return
 	}
 	sort.Slice(list, func(i, k int) bool {
@@ -130,10 +130,10 @@ func (s *state) countOne() {
 	if info.err = err; err != nil {
 		return
 	}
-	hosts, _ := byHost(t.rows)
-	info.hosts, info.done, info.bad = len(hosts), len(doneHosts(t.rows)), 0
-	for _, r := range t.rows {
-		if classify(r.result) != catOK {
+	ss, _, _ := servers(t.rows)
+	info.hosts, info.done, info.bad = len(ss), len(doneHosts(t.rows)), 0
+	for _, r := range ss {
+		if hasProblem(r) {
 			info.bad++
 		}
 	}
@@ -165,7 +165,7 @@ func (s *state) pickScreen(width, height int) []string {
 	p.top = scroll(p.top, p.sel, len(p.list), h)
 	out := []string{
 		tuiSegLine(true, w, tuiSeg{fmt.Sprintf("결과 선택  최신 순 %d개 중 %d번째  (* = 지금 화면)", len(p.list), p.sel+1), "1"}),
-		tuiPaint(true, "90", tuiTrunc("  수정 시각    서버   완료  문제행  파일", w)),
+		tuiPaint(true, "90", tuiTrunc("  수정 시각    서버   완료    문제  파일", w)),
 		strings.Repeat("─", w),
 	}
 	cwd, _ := filepath.Abs(s.dir)

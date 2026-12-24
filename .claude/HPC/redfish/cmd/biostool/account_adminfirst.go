@@ -136,16 +136,7 @@ func (e *acctEnv) loginAdminRO(t Target) (a adminLogin) {
 	}
 	c := NewClient(e.opts(t, user, pass, ModeReadOnly, 0))
 	a.tried, a.err = gate.login(t, a.vendor, func() error {
-		err := c.Login()
-		if err == nil && c.Stats().AuthMode == "basic" { // 세션이 없는 BMC: 읽어 봐야 비밀번호가 맞는지 안다
-			var v struct{}
-			if gerr := c.GetJSON("/redfish/v1/AccountService", &v); gerr != nil {
-				if st, _ := errStatus(gerr); st == StatusAuthFail {
-					err = gerr
-				}
-			}
-		}
-		return err
+		return loginChecked(c)
 	})
 	if a.tried && a.err == nil {
 		a.c = c
@@ -192,7 +183,7 @@ func (e *acctEnv) probeAdminFirst(t Target, hs []*acctHost) {
 	// 목록이 비었거나 일부를 못 읽었으면 "없다" 고 단정하지 않고 user1 로그인으로 확인한다.
 	complete := lerr == nil && len(members) > 0 && !anyUnknown(members)
 	if h.u1Listed || !complete {
-		err := c1.Login()
+		err := loginChecked(c1)
 		switch st, _ := errStatus(err); {
 		case err == nil:
 			h.Source, h.Status, h.Detail = credPrimary, acctPrimaryOK, ""
@@ -208,6 +199,8 @@ func (e *acctEnv) probeAdminFirst(t Target, hs []*acctHost) {
 				x.setErr(err)
 			}
 			return
+		default:
+			h.u1Rejected = true
 		}
 	}
 	e.markUser2(hs, members, lerr)
@@ -239,6 +232,7 @@ func (e *acctEnv) probeUser1First(t Target, hs []*acctHost, adm adminLogin) {
 		return
 	}
 	h.Source, h.Status = li.Source, acctNeedCreate
+	h.u1Rejected = li.Source != credPrimary
 	if li.Source == credPrimary {
 		h.Status = acctPrimaryOK
 	}

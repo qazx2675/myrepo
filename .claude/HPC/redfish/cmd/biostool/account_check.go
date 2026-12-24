@@ -81,7 +81,15 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	w := pr.Out()
 	defer prFlushOut(pr)
 	var fb, u2, unfix, chk2 []*hostCheck
+	seen := map[string]bool{} // 같은 서버를 두 이름으로 적었으면 처음 것만 (한 BMC 에 두 번 만들지 않게)
 	for _, h := range run.Hosts {
+		if h != nil {
+			k := serverKey(h.Target)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+		}
 		if h != nil && !h.Target.XML && h.Status == "" && h.CredSource == credPrimary && h.user2 == acctPresent && rc.Conf.User2 != "" {
 			chk2 = append(chk2, h) // 4단계: user2 가 목록에 있음 → 실제로 로그인되는지 확인 (아래 switch 와 별개로 겹칠 수 있음)
 		}

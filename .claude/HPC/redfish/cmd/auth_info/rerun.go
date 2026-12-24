@@ -1,7 +1,8 @@
 package main
 
 // rerun.go — r 키 자동 재실행 (c 키는 1회 실행): 현재 목록에서 완료되지 않은 서버만 account_create.sh 로 실행하고
-// 결과를 화면의 표에 합친다. 완료 = user1·user2 계정이 둘 다 있음(SKIP_EXISTS 포함).
+// 결과를 화면의 표에 합친다. 완료 = user1 로그인 확인 + user2 계정이 있음(SKIP_EXISTS 포함).
+// user1 의 SKIP_EXISTS 는 로그인이 확인되지 않은 것이라 완료로 보지 않는다.
 
 import (
 	"errors"
@@ -24,37 +25,53 @@ const (
 // notTried 는 그 서버에 접속을 시도하지 않은 상태입니다 (횟수에 넣지 않음).
 var notTried = map[string]bool{"SKIPPED_AUTH_STOP": true, "SKIPPED_WARMUP_FAIL": true, "CANCELED": true}
 
-// byHost 는 행을 서버별로 묶습니다 (파일 순서). hostname 이 없는 행은 뺍니다.
-func byHost(rows []row) (order []string, by map[string][]row) {
-	by = map[string][]row{}
-	for _, r := range rows {
-		if r.host == "-" {
-			continue
-		}
-		if _, ok := by[r.host]; !ok {
-			order = append(order, r.host)
-		}
-		by[r.host] = append(by[r.host], r)
-	}
-	return order, by
-}
+// noRetry 는 다시 해도 같은 결과이거나 로그인 실패만 쌓이는 상태입니다. r 은 이런 서버를 실행하지 않습니다 (c 로 직접 1회 실행).
+var noRetry = map[string]bool{"RESET_FAIL": true, "NO_ACCOUNT": true, "ACCT_DISABLED": true, "NAME_CASE_DIFF": true}
 
-func exists(rows []row, account string) bool {
+// stopRound 는 biostool 이 비밀번호 문제로 보고 나머지 서버를 멈춘 상태입니다. 다음 회차를 돌리면 멈춘 뜻이 없어집니다.
+var stopRound = map[string]bool{"SKIPPED_AUTH_STOP": true, "SKIPPED_WARMUP_FAIL": true}
+
+func blocked(rows []row) bool {
 	for _, r := range rows {
-		if r.account == account && (present[r.result] || r.result == "SKIP_EXISTS") {
+		if noRetry[r.result] {
 			return true
 		}
 	}
 	return false
 }
 
-// doneHosts 는 완료된 서버입니다. 파일 어디에도 user2 가 없으면 user1 만 봅니다.
+// byHost 는 행을 서버(srv, setServers)별로 묶습니다 (파일 순서). hostname 도 IP 도 없는 행은 뺍니다.
+func byHost(rows []row) (order []string, by map[string][]row) {
+	by = map[string][]row{}
+	for _, r := range rows {
+		if r.host == "-" && r.ip == "-" {
+			continue
+		}
+		if _, ok := by[r.srv]; !ok {
+			order = append(order, r.srv)
+		}
+		by[r.srv] = append(by[r.srv], r)
+	}
+	return order, by
+}
+
+// exists 는 account 가 있는지 봅니다. SKIP_EXISTS 는 user2 에서만 있는 것으로 칩니다.
+func exists(rows []row, account string, user2 bool) bool {
+	for _, r := range rows {
+		if r.account == account && (present[r.result] || user2 && r.result == "SKIP_EXISTS") {
+			return true
+		}
+	}
+	return false
+}
+
+// doneHosts 는 완료된 서버입니다. user2 이름이 없으면(accountNames) user1 만 봅니다.
 func doneHosts(rows []row) map[string]bool {
 	order, by := byHost(rows)
 	u1, u2 := accountNames(order, by)
 	done := map[string]bool{}
 	for _, h := range order {
-		if u1 != "" && exists(by[h], u1) && (u2 == "" || exists(by[h], u2)) {
+		if u1 != "" && exists(by[h], u1, false) && (u2 == "" || exists(by[h], u2, true)) {
 			done[h] = true
 		}
 	}
@@ -64,8 +81,8 @@ func doneHosts(rows []row) map[string]bool {
 // resetOnly 는 없는 계정이 모두 NEED_RESET 인 서버인지 봅니다 (덮어쓰기 없이는 다시 해도 같음).
 func resetOnly(rows []row, u1, u2 string) bool {
 	found := false
-	for _, u := range []string{u1, u2} {
-		if u == "" || exists(rows, u) {
+	for i, u := range []string{u1, u2} {
+		if u == "" || exists(rows, u, i == 1) {
 			continue
 		}
 		reset := false
@@ -116,6 +133,7 @@ func mergeTable(t, nt *table) (*table, error) {
 		}
 		sb.WriteString(strings.Join(c, "\t") + "\n")
 	}
+	align(t.rows, nt.rows)
 	_, fresh := byHost(nt.rows)
 	put := map[string]bool{}
 	replace := func(h string) {
@@ -127,8 +145,8 @@ func mergeTable(t, nt *table) (*table, error) {
 		}
 	}
 	for _, r := range t.rows {
-		if _, ok := fresh[r.host]; ok {
-			replace(r.host)
+		if _, ok := fresh[r.srv]; ok {
+			replace(r.srv)
 		} else {
 			line(t.header, r)
 		}
@@ -142,16 +160,31 @@ func mergeTable(t, nt *table) (*table, error) {
 		return nil, err
 	}
 	m.path = t.path
+	align(t.rows, m.rows) // 실행 중인 대상 목록(srv)이 이름이 바뀌어도 이어지게
 	return m, nil
 }
 
-// resultFiles 는 dirs 아래의 results/*/account_result.tsv 입니다.
+// resultRoot 는 폴더 d 의 결과 폴더입니다: d/bios.conf 의 result_dir (상대 경로는 d 기준), 없으면 d/results.
+func resultRoot(d string) string {
+	conf, _ := confValues(filepath.Join(d, "bios.conf"))
+	r := conf["result_dir"]
+	if r == "" {
+		r = "results"
+	}
+	if filepath.IsAbs(r) {
+		return r
+	}
+	return filepath.Join(d, r)
+}
+
+// resultFiles 는 dirs 의 결과 폴더마다 */account_result.tsv 를 찾습니다.
 func resultFiles(dirs []string) map[string]time.Time {
 	out := map[string]time.Time{}
 	for _, d := range dirs {
-		subs, _ := os.ReadDir(filepath.Join(d, "results"))
+		root := resultRoot(d)
+		subs, _ := os.ReadDir(root)
 		for _, s := range subs {
-			p := filepath.Join(d, "results", s.Name(), "account_result.tsv")
+			p := filepath.Join(root, s.Name(), "account_result.tsv")
 			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 				out[p] = fi.ModTime()
 			}
@@ -171,6 +204,7 @@ type rerunJob struct {
 
 	tries    map[string]int
 	authFail map[string]bool // 한 번이라도 AUTH_FAIL 이면 낮은 한도를 유지
+	halted   bool            // 마지막 회차에서 biostool 이 비밀번호 문제로 멈췄음 (stopRound)
 }
 
 // atLimit 은 서버 h 가 시도 한도에 닿았는지 봅니다.
@@ -186,14 +220,15 @@ func (j *rerunJob) atLimit(h string, rows []row) bool {
 	return j.tries[h] >= rerunLimit
 }
 
-// next 는 다음 회차 대상입니다 (완료·한도 도달·덮어쓰기 없는 NEED_RESET 은 뺌).
+// next 는 다음 회차 대상입니다 (완료·한도 도달·noRetry 는 뺌). NEED_RESET 만 남은 서버는 덮어쓰기가 없거나,
+// 덮어쓰기로 이미 실행했는데도 그대로면(비밀번호 오타 의심으로 biostool 이 거부) 뺍니다.
 func (j *rerunJob) next(targets []string) []string {
 	done := doneHosts(j.t.rows)
 	order, by := byHost(j.t.rows)
 	u1, u2 := accountNames(order, by)
 	var out []string
 	for _, h := range targets {
-		if done[h] || j.atLimit(h, by[h]) || !j.overwrite && resetOnly(by[h], u1, u2) {
+		if done[h] || j.atLimit(h, by[h]) || blocked(by[h]) || (!j.overwrite || j.tries[h] > 0) && resetOnly(by[h], u1, u2) {
 			continue
 		}
 		out = append(out, h)
@@ -201,7 +236,25 @@ func (j *rerunJob) next(targets []string) []string {
 	return out
 }
 
-// writeTargets 는 dir/auth_info_out/rerun_targets.txt 에 대상을 0600 으로 쓰고 절대 경로를 돌려줍니다.
+// targetLines 는 대상 서버마다 재실행 목록의 한 줄(targetLine)을 만듭니다.
+func targetLines(rows []row, targets []string) []string {
+	_, by := byHost(rows)
+	var out []string
+	for _, h := range targets {
+		if len(by[h]) > 0 {
+			out = append(out, targetLine(by[h]))
+		}
+	}
+	return out
+}
+
+// threeNames 는 "hostname<TAB>서비스IP<TAB>관리IP" 입니다.
+func threeNames(rows []row) string {
+	host := serverName(rows)
+	return host + "\t" + serviceIP(host) + "\t" + mgmtIP(rows, host)
+}
+
+// writeTargets 는 dir/auth_info_out/rerun_targets.txt 에 대상 줄을 0600 으로 쓰고 절대 경로를 돌려줍니다.
 func writeTargets(dir string, targets []string) (string, error) {
 	out := filepath.Join(dir, "auth_info_out")
 	if err := os.MkdirAll(out, 0o700); err != nil {
@@ -219,7 +272,7 @@ func writeTargets(dir string, targets []string) (string, error) {
 
 // round 는 한 회차를 실행해 결과를 합치고, 실제로 시도한 대상 수를 돌려줍니다.
 func (j *rerunJob) round(targets []string) (int, error) {
-	file, err := writeTargets(j.dir, targets)
+	file, err := writeTargets(j.dir, targetLines(j.t.rows, targets))
 	if err != nil {
 		return 0, err
 	}
@@ -248,7 +301,11 @@ func (j *rerunJob) round(targets []string) (int, error) {
 	j.t = m
 	_, fresh := byHost(nt.rows)
 	n := 0
+	j.halted = false
 	for _, h := range targets {
+		for _, r := range fresh[h] {
+			j.halted = j.halted || stopRound[r.result]
+		}
 		for _, r := range fresh[h] {
 			if !notTried[r.result] {
 				j.tries[h]++
@@ -274,6 +331,9 @@ func (j *rerunJob) loop(targets []string) {
 			fmt.Fprintln(j.out, "\n중단 요청으로 반복을 멈춥니다")
 		case err != nil:
 			fmt.Fprintln(j.out, "\n반복 중지:", err)
+		case j.halted:
+			fmt.Fprintln(j.out, "\n반복 중지: 로그인 거부가 이어져 나머지 서버를 건너뛰었습니다 (SKIPPED_AUTH_STOP/SKIPPED_WARMUP_FAIL).\n"+
+				"비밀번호를 확인하십시오 (m 키의 1~3, pass.enc·pass2.enc·rf.enc). 확인하지 않고 다시 실행하면 계정이 잠길 수 있습니다.")
 		case n == 0:
 			fmt.Fprintln(j.out, "\n반복 중지: 이번 회차에 시도한 대상이 없습니다")
 		default:
@@ -314,7 +374,7 @@ func (j *rerunJob) finish(targets []string, now time.Time) {
 	var list strings.Builder
 	for _, h := range order {
 		if done[h] {
-			list.WriteString(h + "\n")
+			list.WriteString(threeNames(by[h]) + "\n")
 		}
 	}
 	limit := 0
@@ -368,7 +428,7 @@ func (j *rerunJob) finish(targets []string, now time.Time) {
 
 // summaryStatus 는 완료가 아닌 서버의 상태 문구입니다. 사유는 없는 계정 행의 result 값입니다.
 func summaryStatus(rows []row, u1, u2 string) string {
-	has1, has2 := u1 != "" && exists(rows, u1), u2 != "" && exists(rows, u2)
+	has1, has2 := u1 != "" && exists(rows, u1, false), u2 != "" && exists(rows, u2, true)
 	var reasons []string
 	add := func(account string) {
 		for _, r := range rows {
@@ -408,7 +468,7 @@ func summaryStatus(rows []row, u1, u2 string) string {
 	return "둘 다 없음: " + why
 }
 
-// saveSummary 는 dir/auth_info_out/summary.tsv 에 표 전체를 서버당 한 줄(ip, [상태])로 씁니다.
+// saveSummary 는 dir/auth_info_out/summary.tsv 에 표 전체를 서버당 한 줄(hostname, 서비스 IP, 관리 IP, [상태])로 씁니다.
 func saveSummary(dir string, rows []row) (string, error) {
 	out := filepath.Join(dir, "auth_info_out")
 	p := filepath.Join(out, "summary.tsv")
@@ -420,18 +480,11 @@ func saveSummary(dir string, rows []row) (string, error) {
 	u1, u2 := accountNames(order, by)
 	var sb strings.Builder
 	for _, h := range order {
-		name := h // ip 가 없으면 hostname
-		for _, r := range by[h] {
-			if r.ip != "-" {
-				name = r.ip
-				break
-			}
-		}
 		status := "완료"
 		if !done[h] {
 			status = summaryStatus(by[h], u1, u2)
 		}
-		fmt.Fprintf(&sb, "%s\t[%s]\n", name, status)
+		fmt.Fprintf(&sb, "%s\t[%s]\n", threeNames(by[h]), status)
 	}
 	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return p, err
@@ -501,7 +554,11 @@ func (c *console) interrupted() bool {
 }
 
 // line 은 q 를 묻고 한 줄을 받습니다. 중단 요청이 있었으면 false.
+// 질문이 보이기 전에 친 글자는 버립니다 (앞 단계에서 미리 친 y 가 덮어쓰기 질문의 답이 되지 않게).
 func (c *console) line(q string) (string, bool) {
+	if isTTY(int(os.Stdin.Fd())) {
+		flushInput(int(os.Stdin.Fd()))
+	}
 	fmt.Print(q)
 	a := readLine(os.Stdin)
 	return a, !c.interrupted()
@@ -534,22 +591,33 @@ func (s *state) job(c *console, script string, overwrite bool, extra ...string) 
 	j := &rerunJob{t: s.t, dir: s.dir, dirs: []string{filepath.Dir(script), s.dir}, overwrite: overwrite,
 		interrupted: c.interrupted, out: os.Stdout, tries: map[string]int{}, authFail: map[string]bool{}}
 	j.run = func(userFile string) error {
-		return c.sh(append([]string{script, "-user", userFile}, extra...)...)
+		return c.sh(append([]string{script, "-user", userFile}, append(hostsArgs(), extra...)...)...)
 	}
 	return j
 }
 
-// intro 는 실행 전에 제목·대상 수·예시 서버·설명을 보여 줍니다.
-func intro(title string, targets []string, lines ...string) {
-	n := len(targets)
-	if n > 5 {
-		n = 5
+// targetTable 은 실행 전에 보일 대상 표입니다 (앞 5대).
+func targetTable(rows []row, targets []string) string {
+	_, by := byHost(rows)
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "대상 %d대 (hosts 파일: %s)\n", len(targets), hostsPath())
+	line := func(c ...string) {
+		sb.WriteString("  " + tuiPadR(c[0], 24) + "  " + tuiPadR(c[1], 15) + "  " + c[2] + "\n")
 	}
-	sample := strings.Join(targets[:n], ", ")
-	if len(targets) > n {
-		sample += fmt.Sprintf(" 외 %d대", len(targets)-n)
+	line("hostname", "서비스 IP", "관리 IP")
+	for i, h := range targets {
+		if i == 5 {
+			fmt.Fprintf(&sb, "  … 외 %d대\n", len(targets)-i)
+			break
+		}
+		line(strings.Split(threeNames(by[h]), "\t")...)
 	}
-	fmt.Printf("\n\x1b[1;36m=== %s ===\x1b[0m\n대상 %d대: %s\n", title, len(targets), sample)
+	return sb.String()
+}
+
+// intro 는 실행 전에 제목·대상·설명을 보여 줍니다.
+func intro(title string, rows []row, targets []string, lines ...string) {
+	fmt.Printf("\n\x1b[1;36m=== %s ===\x1b[0m\n%s", title, targetTable(rows, targets))
 	for _, l := range lines {
 		fmt.Println(l)
 	}
@@ -563,7 +631,22 @@ func (s *state) rerun(c *console, targets []string) {
 		s.msg = err.Error()
 		return
 	}
-	intro("자동 재실행 (account_create.sh 반복)", targets,
+	_, by := byHost(s.t.rows)
+	var run []string
+	for _, h := range targets {
+		if !blocked(by[h]) {
+			run = append(run, h)
+		}
+	}
+	if len(run) == 0 {
+		s.msg = "자동 재실행할 서버가 없습니다: RESET_FAIL·NO_ACCOUNT·ACCT_DISABLED·NAME_CASE_DIFF 는 원인을 고친 뒤 c 로 실행하십시오"
+		return
+	}
+	if n := len(targets) - len(run); n > 0 {
+		fmt.Printf("\n%d대는 뺐습니다 (RESET_FAIL·NO_ACCOUNT·ACCT_DISABLED·NAME_CASE_DIFF: 원인을 고친 뒤 c 로 실행)\n", n)
+	}
+	targets = run
+	intro("자동 재실행 (account_create.sh 반복)", s.t.rows, targets,
 		fmt.Sprintf("완료되지 않은 서버만 실행합니다. 서버당 %d회(AUTH_FAIL 은 %d회)까지,", rerunLimit, rerunAuthLimit),
 		"더 할 것이 없으면 멈춥니다.",
 		"끝나면 결과를 화면에 합치고 파일로 저장합니다.")
@@ -605,7 +688,7 @@ func (s *state) createOnce(c *console, targets []string) {
 		s.msg = err.Error()
 		return
 	}
-	intro("계정 생성 1회 (account_create.sh)", targets,
+	intro("계정 생성 1회 (account_create.sh)", s.t.rows, targets,
 		"손으로 실행할 때처럼 한 번 돌립니다.", "생성·덮어쓰기 질문은 스크립트가 직접 묻습니다.")
 	fmt.Println("\n[1/2] y = 스크립트를 실행합니다.")
 	if !c.ask(fmt.Sprintf("%d대에 계정 생성을 실행할까요?", len(targets))) {

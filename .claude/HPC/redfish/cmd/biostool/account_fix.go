@@ -526,10 +526,31 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 			muted++
 			continue
 		}
+		es = append(es, e)
+	}
+	targets := fixTargets(rc, es)
+	if keep, dup, first := splitDup(targets); len(dup) > 0 { // 같은 서버를 다른 이름으로 적은 줄: 한 번만 조치하고 파일에서도 뺀다
+		dedupeTargets(w, targets)
+		gone := map[string]bool{}
+		for _, d := range dup {
+			gone[normalizeAcctKey(d.Input)] = true
+		}
+		without := func(in []fixEntry) (out []fixEntry) {
+			for _, e := range in {
+				if !gone[e.Key] {
+					out = append(out, e)
+				}
+			}
+			return out
+		}
+		es, all = without(es), without(all)
+		dropDupStates(m, dup, first)
+		targets = keep
+	}
+	for _, e := range es {
 		if e.Hold {
 			nHold++
 		}
-		es = append(es, e)
 	}
 	note := ""
 	if muted > 0 {
@@ -549,7 +570,6 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 	if rc != nil && rc.Conf != nil {
 		workers = acctWorkers(af.workers, rc.Conf.Concurrency)
 	}
-	targets := fixTargets(rc, es)
 	var groups [][]*acctHost
 	pr.Progress("현재 상태 확인 중 (읽기 전용)", func() { groups = fixProbeAll(env, targets, workers) })
 
@@ -1199,8 +1219,11 @@ func (e *acctEnv) resetUser1Pass(h *acctHost) {
 	c.AddSecret(sp.Pass)
 	h.Source = credFallback
 	h.Vendor, h.Model = lightInfo(c)
-	if admin, _, _ := e.fb.forTarget(t).lookup(vendor); strings.EqualFold(admin, sp.User) {
-		h.Status, h.Detail = acctResetFail, "rf.conf 관리자 계정 이름이 user1 과 같아 바꾸지 않음 (BMC 에서 확인)"
+	if vendor == "" { // 서버별 계정으로 붙어 ServiceRoot 로는 벤더를 몰랐을 때: 로그인 뒤 확인한 값
+		vendor = h.Vendor
+	}
+	if why := e.keepReason(t, vendor, sp.User); why != "" {
+		h.Status, h.Detail = acctResetFail, why
 		return
 	}
 	members, err := listAccounts(c, accountsCollection(c))
@@ -1285,6 +1308,7 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	if err != nil {
 		return err
 	}
+	nameTargets(rc.Targets, co.hosts, co.user)
 	if af.user2 && rc.Conf.User2 == "" {
 		return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 조치하려면 -user2 없이)")
 	}

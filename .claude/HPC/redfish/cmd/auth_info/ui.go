@@ -48,15 +48,13 @@ func (s *state) cached() *viewCache {
 		return c
 	}
 	if c.t != s.t {
-		hosts := map[string]bool{}
-		c.ok = 0
-		for _, r := range s.t.rows {
-			hosts[r.host] = true
-			if classify(r.result) == catOK {
+		ss, _, _ := servers(s.t.rows)
+		c.hosts, c.ok = len(ss), 0
+		for _, r := range ss {
+			if !hasProblem(r) {
 				c.ok++
 			}
 		}
-		c.hosts = len(hosts)
 	}
 	c.t, c.q, c.its, c.widths = s.t, s.q, items(s.t.rows, s.q), map[string][]int{}
 	return c
@@ -101,7 +99,7 @@ func (s *state) jump(k rune, its []item) {
 				return
 			}
 		}
-		s.msg = "해당 분류에 행이 없습니다"
+		s.msg = "해당 분류에 서버가 없습니다"
 		return
 	}
 	s.ri = 0
@@ -180,7 +178,7 @@ func (s *state) key(k tuiKey) bool {
 			if p, err := saveOne(s.dir, s.t.path, its[si]); err != nil {
 				s.msg = "저장 실패: " + err.Error()
 			} else {
-				s.msg = fmt.Sprintf("저장: %s (%d행)", p, n)
+				s.msg = fmt.Sprintf("저장: %s (%d대)", p, n)
 			}
 		case k.isRune('S'):
 			if p, c, err := saveStates(s.dir, s.t.path, its); err != nil {
@@ -201,8 +199,8 @@ func (s *state) key(k tuiKey) bool {
 			if !s.right {
 				t = rerunTargets(s.t.rows, its[si].rows)
 			} else if n > 0 { // 고른 서버 1대는 완료여도 빼지 않는다
-				if h := its[si].rows[clamp(s.ri, n)].host; h != "-" {
-					t = []string{h}
+				if r := its[si].rows[clamp(s.ri, n)]; r.host != "-" || r.ip != "-" {
+					t = []string{r.srv}
 				}
 			}
 			if len(t) > 0 {
@@ -318,7 +316,7 @@ var helpLines = []string{
 	"실행 (화면을 잠시 닫고 묻습니다)",
 	"  r              완료 안 된 서버만 계정 생성을 반복",
 	"  c              계정 생성 1회 (오른쪽에서는 고른 1대)",
-	"  m              설정: 계정·비밀번호, 로그인 확인, 조치",
+	"  m              설정: 계정·비밀번호, 로그인 확인, 조치, hosts 파일",
 	"저장",
 	"  s / S          지금 목록 / 상태별 파일과 summary.tsv",
 	"  q  Ctrl+C      종료",
@@ -348,10 +346,10 @@ func (s *state) render(width, height int) []string {
 	out := []string{
 		tuiSegLine(true, w, tuiSeg{"auth_info  " + titleOf(s.t, w-11), "1"}),
 		tuiSegLine(true, w,
-			tuiSeg{fmt.Sprintf("전체 %d행 (%d대)   ", len(s.t.rows), hosts), ""},
-			tuiSeg{fmt.Sprintf("문제 %d행", len(s.t.rows)-ok), "31"},
+			tuiSeg{fmt.Sprintf("전체 %d대   ", hosts), ""},
+			tuiSeg{fmt.Sprintf("문제 %d대", hosts-ok), "31"},
 			tuiSeg{"   ", ""},
-			tuiSeg{fmt.Sprintf("정상 %d행", ok), "32"},
+			tuiSeg{fmt.Sprintf("정상 %d대", ok), "32"},
 			tuiSeg{search, "1;33"}),
 		strings.Repeat("─", w),
 	}
@@ -388,15 +386,12 @@ func (s *state) render(width, height int) []string {
 }
 
 func (s *state) detailLines(r row, w, h int) []string {
-	var out []string
-	subs := r.sub // 서버 분류 줄이면 그 서버의 행을 차례로
-	if subs == nil {
-		subs = []row{r}
+	out := []string{"hostname : " + r.host, "서비스 IP: " + r.svc, "관리 IP  : " + r.ip}
+	for i := range out {
+		out[i] = tuiPaint(true, "1", tuiTrunc(out[i], w))
 	}
-	for k, x := range subs {
-		if k > 0 {
-			out = append(out, "")
-		}
+	for _, x := range r.sub { // 그 서버의 원래 행을 차례로
+		out = append(out, "")
 		for i, name := range s.t.header {
 			label := tuiPadR(name, 8) + " : "
 			n := tuiStrWidth(label)
@@ -469,12 +464,15 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 }
 
 func (s *state) tableLines(key string, rows []row, server bool, w, h int) []string {
-	heads := []string{"호스트", "IP", "벤더", "모델", "계정", "상태", "상세"}
+	heads := []string{"hostname", "서비스 IP", "관리 IP", "계정", "상태", "벤더", "모델", "상세"}
 	if server {
-		heads[4], heads[5] = "user1", "user2"
+		heads[3], heads[4] = "user1", "user2"
 	}
-	cells := func(r row) []string { return []string{r.host, r.ip, r.vendor, r.model, r.account, r.result, r.detail} }
-	const n = 6 // 상세를 뺀 열 수 (상세는 남는 폭)
+	// 서버 분류가 아니면 계정 상태는 "상태" 칸에 합쳐 있으므로 계정 칸을 쓰지 않는다.
+	cells := func(r row) []string {
+		return []string{r.host, r.svc, r.ip, r.account, r.result, r.vendor, r.model, r.detail}
+	}
+	const n = 7 // 상세를 뺀 열 수 (상세는 남는 폭)
 	full := s.view.widths[key]
 	if full == nil {
 		full = make([]int, n)
@@ -491,32 +489,31 @@ func (s *state) tableLines(key string, rows []row, server bool, w, h int) []stri
 		s.view.widths[key] = full
 	}
 	cw := append([]int(nil), full...) // 아래에서 창 폭에 맞춰 줄인다
-	// 좁으면 모델·벤더 열을 차례로 숨기고(상세 화면에는 모두 나옴), 그래도 넘치면 상태를 줄이고 계정을 숨긴 뒤
-	// IP·호스트 순으로 줄인다. 상세 칸은 최소 8칸을 남긴다.
+	low := 12                         // 상태 칸을 먼저 줄이는 한도
+	if !server {
+		cw[3], low = 0, 26 // "user1=OK user2=NEED_CREATE" 가 보이게
+	}
+	// 좁으면 모델·벤더·상세 열을 차례로 숨기고(상세 화면에는 모두 나옴), 그래도 넘치면 상태·hostname·IP 순으로 줄인다.
+	// 상태나 hostname 이 잘리면 고른 서버의 것을 맨 아래 줄에 다시 보이므로 IP 를 가장 늦게 줄인다. 상세 칸은 최소 8칸.
+	detail, gap := 8, 2
 	total := func() int {
-		t := 1 + 8
+		t := 1 + detail
 		for _, x := range cw {
 			if x > 0 {
-				t += x + 2
+				t += x + gap
 			}
 		}
 		return t
 	}
-	for _, i := range []int{3, 2} {
+	for _, i := range []int{6, 5} {
 		if total() > w {
 			cw[i] = 0
 		}
 	}
-	// 계정(user1·user2 행 구분)은 상태를 12칸까지 줄여도 넘칠 때만 숨긴다.
-	if over := total() - w; over > 0 && cw[5] > 12 {
-		if cw[5] -= over; cw[5] < 12 {
-			cw[5] = 12
-		}
+	if total() > w {
+		detail, gap = 0, 1
 	}
-	if total() > w && !server { // 서버 분류에서 4번 열은 user1 상태라 숨기지 않는다
-		cw[4] = 0
-	}
-	for _, c := range [][2]int{{5, 12}, {4, 12}, {1, 9}, {0, 8}, {5, 4}, {4, 4}, {1, 4}, {0, 4}} { // {열, 최소 폭}
+	for _, c := range [][2]int{{4, low}, {0, 14}, {4, 8}, {3, 8}, {0, 10}, {4, 4}, {3, 4}, {0, 8}, {1, 9}, {2, 9}, {1, 4}, {2, 4}, {0, 4}} { // {열, 최소 폭}
 		if over := total() - w; over > 0 && cw[c[0]] > c[1] {
 			if cw[c[0]] -= over; cw[c[0]] < c[1] {
 				cw[c[0]] = c[1]
@@ -528,17 +525,23 @@ func (s *state) tableLines(key string, rows []row, server bool, w, h int) []stri
 		sb.WriteString(" ")
 		for i := 0; i < n; i++ {
 			if cw[i] > 0 {
-				sb.WriteString(tuiPadR(c[i], cw[i]) + "  ")
+				sb.WriteString(tuiPadR(c[i], cw[i]) + strings.Repeat(" ", gap))
 			}
 		}
-		sb.WriteString(c[n])
+		if detail > 0 {
+			sb.WriteString(c[n])
+		}
 		return tuiPadR(sb.String(), w)
 	}
 	out := []string{tuiPaint(true, "90", line(heads))}
 	if len(rows) == 0 {
 		return append(out, tuiTrunc(" (행이 없습니다)", w))
 	}
+	cut := cw[0] < full[0] || cw[4] < full[4] || server && cw[3] < full[3]
 	vis := h - 1
+	if cut && vis > 3 {
+		vis--
+	}
 	s.page = vis
 	s.rtop = scroll(s.rtop, s.ri, len(rows), vis)
 	for i := s.rtop; i < len(rows) && i < s.rtop+vis; i++ {
@@ -547,6 +550,17 @@ func (s *state) tableLines(key string, rows []row, server bool, w, h int) []stri
 			l = tuiPaint(true, selStyle(s.right), l)
 		}
 		out = append(out, l)
+	}
+	if cut && h > 4 {
+		for len(out) < h-1 {
+			out = append(out, "")
+		}
+		r := rows[s.ri]
+		st := r.result
+		if server {
+			st = "user1=" + r.account + " user2=" + r.result
+		}
+		out = append(out, tuiPaint(true, "1;33", tuiTrunc(" → "+r.host+" "+st, w)))
 	}
 	return out
 }
@@ -590,6 +604,7 @@ func tui(t *table) error {
 
 	s := newState(t, dir)
 	s.dirs = append(searchDirs(), dir)
+	loadNames()
 	ready := make(chan struct{})
 	close(ready)
 	for {

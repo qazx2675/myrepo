@@ -909,7 +909,7 @@ RF_FORCE_OS6=1 bash testcase/rf_fallback_case.sh   # 커널과 무관하게 *_os
 
 1순위 계정(`bios.conf` 의 `user` + `pass.enc` 의 비밀번호)이 일부 BMC 에 없을 때 **같은 id/pw 의 관리자 계정을 만들고**(create), 필요하면 **비밀번호를 바꿉니다**(change). 확정 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md), 벤더별 API 근거는 `id_json/<벤더>/` 입니다.
 
-**점검 순서·자동 실행.** `account create` 는 vendor admin 으로 먼저 로그인해 계정 목록을 읽고, `user1` 이 목록에 있을 때만 `user1` 로 로그인해 봅니다. `-y` 는 묻지 않고 생성하고, 덮어쓰기는 `-overwrite` 를 함께 줘야 합니다. `bin/auth_info` 에서 `r`(자동 재실행)·`c`(1회 생성)·`m`(설정)·`o`(결과 선택)를 쓸 수 있습니다(`?` 로 도움말).
+**점검 순서·자동 실행.** `account create` 는 vendor admin 으로 먼저 로그인해 계정 목록을 읽고, `user1` 이 목록에 있을 때만 `user1` 로 로그인해 봅니다. `-y` 는 묻지 않고 생성하고, 덮어쓰기는 `-overwrite` 를 함께 줘야 합니다. `bin/auth_info` 에서 `r`(자동 재실행)·`c`(1회 생성)·`m`(설정)·`o`(결과 선택)를 쓸 수 있습니다(`?` 로 도움말). `r` 은 `SKIPPED_AUTH_STOP`·`SKIPPED_WARMUP_FAIL` 이 나오면 멈추고, `RESET_FAIL`·`NO_ACCOUNT`·`ACCT_DISABLED`·`NAME_CASE_DIFF` 서버는 실행하지 않습니다. 벤더 admin·서버별 admin 과 이름이 같은 계정, 벤더를 모르는 서버의 기존 계정은 비밀번호·권한을 바꾸지 않습니다.
 
 **판정 규칙.** 계정이 있으면 완료로 봅니다. `user1`·`user2` 중 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어써 둘 다 맞추고, `user1` 이 설정 비밀번호로 로그인되지 않을 때도 덮어씁니다. 덮어쓰기는 생성 확인과 별도로 `[y/N]`(기본 N) 를 묻고, 이전 비밀번호는 되돌릴 수 없습니다. `-verify` 를 주면 `user2` 도 실제 로그인까지 확인합니다. 차단(`SKIPPED_AUTH_STOP`)·접속불가 서버는 실행 끝에 `account_retry.txt` 로 저장되어 `bash account_create.sh -user <그 파일>` 로 그 서버만 다시 실행합니다. (`bash bios.sh` 점검 끝의 계정 생성 질문은 이 규칙을 쓰지 않습니다.)
 
@@ -1363,7 +1363,10 @@ $ bash account_create.sh
 | `PRIMARY_OK` | 1순위 계정으로 이미 로그인됨(만들 필요 없음) |
 | `PRESENT` | 두 번째 계정(`user2`)이 계정 목록에 이미 있음(만들 필요 없음) |
 | `SKIP_EXISTS` | 같은 id 가 이미 있음(덮어쓰지 않음). 비밀번호가 다르면 change 또는 BMC 에서 확인 |
-| `NEED_RESET` | (`account create`) 계정은 있으나 로그인되지 않거나, 짝 계정이 없어 비밀번호를 설정값으로 덮어쓸 대상. `[y/N]` 에 y 해야 덮어씁니다 |
+| `NEED_RESET` | (`account create`) 계정은 있으나 로그인되지 않거나, 짝 계정이 없어 비밀번호를 설정값으로 덮어쓸 대상. `[y/N]` 에 y 해야 덮어씁니다. user1 로그인이 한 대도 안 되고 거부가 `auth_fail_stop` 이상이면 비밀번호 오타로 보고 경고하며, y 대신 대상 대수를 입력해야 합니다(`-y -overwrite` 는 user1 덮어쓰기를 거부) |
+| `ACCT_DISABLED` | 계정이 비활성 상태. 덮어쓰지 않음 → BMC 에서 활성화 |
+| `NAME_CASE_DIFF` | 대소문자만 다른 계정이 있음. 만들거나 덮어쓰지 않음 → 이름을 맞춤 |
+| `RESET_FAIL` | 비밀번호 덮어쓰기 실패(관리자 계정과 같은 이름이라 거부한 경우 포함, 사유는 detail) |
 | `NO_ADMIN` | rf.conf 에 이 벤더 admin 이 없거나 벤더를 식별하지 못함 |
 | `REJECTED` / `NO_FREE_SLOT` | BMC 가 거부(암호 정책·권한 등, 사유가 detail 에) / 빈 슬롯 없음 |
 | `VERIFY_FAIL_ROLLED_BACK` | 검증 로그인 실패 → 만든 계정을 되돌림 |
@@ -1436,13 +1439,14 @@ $ bin/biostool account change
 
 ```bash
 bin/auth_info -w results/<실행시각>/account_result.tsv
-bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바이너리 폴더 → 그 상위 폴더 순, 처음 찾은 폴더 안에서 최신)
+bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바이너리 폴더 → 그 상위 폴더 순, 처음 찾은 폴더 안에서 최신, bios.conf 의 result_dir 를 따름)
 ```
 
-- 왼쪽 분류(0건 상태는 숨김): 문제 전체(정상이 아닌 모든 행) / 접속불가 / 로그인 거부 / 작업 실패(모르는 상태 포함) / 미실행 대상 / 정상 / 전체. 행은 파일 그대로라 user1·user2 는 2행이고, 머리에 행 수와 서버 수를 함께 보여 줍니다.
+- 왼쪽 분류(0건 상태는 숨김): 문제 전체(정상이 아닌 계정이 있는 모든 서버) / 접속불가 / 로그인 거부 / 작업 실패(모르는 상태 포함) / 미실행 대상 / 정상 / 전체. 목록은 서버 1대가 1줄이고 대수도 모두 서버(관리 IP) 단위입니다. 계정 상태는 `user1=OK user2=NEED_CREATE` 처럼 합쳐 보이고, `Enter` 상세에 원래 행이 모두 나옵니다. 계정마다 상태가 다르면 해당하는 분류마다 한 번씩 나옵니다. 이름이 달라도 IP 가 같으면 1대이고, IP 가 없으면(`NO_HOSTS_ENTRY`) 이름(소문자, 끝의 점·`-m` 제외)으로 구분합니다.
+- 서버는 `hostname`·`서비스 IP`(hosts 파일에서 hostname 의 주소)·`관리 IP`(접속한 BMC 주소)로 보입니다. 못 찾으면 `-`. 이름은 hosts 파일에서만 찾습니다(DNS 서버 사용 안 함). 파일은 `-hosts <파일>`(기본 `/etc/hosts`) 또는 `m` → 6 으로 바꾸고, `r`·`c`·`m` 에서 실행하는 스크립트에도 넘깁니다. 재실행 목록은 `관리IP hostname` 으로 써서 이름이 유지됩니다.
 - 키: `↑↓` 이동, `←→`·`Tab` 목록 전환, `PgUp`·`PgDn` 오른쪽 목록 넘기기, `1`~`6` 분류, `0` 전체, `/` 검색(모든 열, 대소문자 무시, `Esc` 지움), `Enter` 상세, `q`·`Ctrl+C` 종료.
-- 저장(검색 중이면 검색에 맞는 행만): `s` 현재 목록 → `account_result_<상태>.tsv`(`문제전체`·`전체` 포함), `S` 상태별 → `auth_info_out/<상태>.tsv`. **현재 폴더**에 열 `hostname`·`ip`·`result`·`detail`(탭 구분, 0600)로 저장합니다. 같은 이름은 새로 쓰고, `auth_info_out/` 의 예전 다른 파일은 지우지 않습니다. 원본 결과 파일은 덮어쓰지 않습니다.
-- 창이 좁으면 모델·벤더 열(더 좁으면 계정 열도)을 숨기고 나머지를 줄입니다(`Enter` 상세 화면에는 모든 열이 나옵니다). 최소 40x10.
+- 저장(검색 중이면 검색에 맞는 서버만, 서버당 한 줄): `s` 현재 목록 → `account_result_<상태>.tsv`(`문제전체`·`전체` 포함), `S` 상태별 → `auth_info_out/<상태>.tsv`. **현재 폴더**에 열 `hostname`·`service_ip`·`mgmt_ip`·`status`(합친 계정 상태)·`detail`(탭 구분, 0600)로 저장합니다. 같은 이름은 새로 쓰고, `auth_info_out/` 의 예전 다른 파일은 지우지 않습니다. 원본 결과 파일은 덮어쓰지 않습니다.
+- 창이 좁으면 모델·벤더·상세 열을 숨기고, 잘린 상태는 맨 아래 줄에 보입니다(`Enter` 상세 화면에는 모든 열이 나옵니다). 최소 40x10.
 
 ※ [Disclaimer] 본 도구는 참고용(보조 도구)입니다. 화면의 분류는 결과 파일의 `result` 값을 보여 줄 뿐이므로, 랜덤한 서버 몇 대를 직접 확인하십시오.
 

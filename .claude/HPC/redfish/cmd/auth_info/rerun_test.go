@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,8 +22,18 @@ func rrTable(t *testing.T, lines ...string) *table {
 	return tb
 }
 
+// rrIP 는 시험용 서버마다 다른 IP 입니다 (처음 부른 순서).
+var rrIPs = map[string]string{}
+
+func rrIP(host string) string {
+	if rrIPs[host] == "" {
+		rrIPs[host] = fmt.Sprintf("10.0.%d.%d", len(rrIPs)/200, len(rrIPs)%200+1)
+	}
+	return rrIPs[host]
+}
+
 func rrLine(host, acct, result string) string {
-	return host + "\t10.0.0.1\tv\tm\t" + acct + "\t" + result + "\t-"
+	return host + "\t" + rrIP(host) + "\tv\tm\t" + acct + "\t" + result + "\t-"
 }
 
 // rrJob 은 script(회차, 대상) 가 돌려준 내용을 결과 파일로 쓰는 가짜 실행기입니다 ("" 이면 파일 없음).
@@ -35,7 +46,11 @@ func rrJob(t *testing.T, tb *table, script func(int, []string) string) (*rerunJo
 		if err != nil {
 			t.Fatal(err)
 		}
-		hosts := strings.Fields(string(b))
+		var hosts []string // 줄은 "관리IP hostname"
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			f := strings.Fields(l)
+			hosts = append(hosts, f[len(f)-1])
+		}
 		calls = append(calls, hosts)
 		if len(calls) > 20 {
 			t.Fatal("무한 반복")
@@ -59,6 +74,11 @@ func TestDoneHosts(t *testing.T) {
 	if d := doneHosts(tb.rows); !d["a"] || d["b"] || d["c"] || !d["d"] {
 		t.Fatal(d)
 	}
+	// user1 의 SKIP_EXISTS 는 로그인이 확인되지 않은 것
+	late := rrTable(t, rrLine("a", "u1", "SKIP_EXISTS"), rrLine("a", "u2", "PRESENT"))
+	if d := doneHosts(late.rows); d["a"] {
+		t.Fatal("user1 SKIP_EXISTS 를 완료로 봄")
+	}
 	if got := rerunTargets(tb.rows, tb.rows); strings.Join(got, ",") != "b,c" {
 		t.Fatal(got)
 	}
@@ -72,9 +92,9 @@ func TestDoneHosts(t *testing.T) {
 }
 
 func TestRerunLimits(t *testing.T) {
-	tb := rrTable(t, rrLine("slow", "-", "TIMEOUT"), rrLine("auth", "-", "UNREACHABLE"), rrLine("skip", "-", "TIMEOUT"),
+	tb := rrTable(t, rrLine("slow", "-", "TIMEOUT"), rrLine("auth", "-", "UNREACHABLE"), rrLine("cancel", "-", "TIMEOUT"),
 		rrLine("ok", "u1", "NEED_CREATE"))
-	res := map[string]string{"slow": "TIMEOUT", "auth": "AUTH_FAIL", "skip": "SKIPPED_AUTH_STOP", "ok": "CREATED"}
+	res := map[string]string{"slow": "TIMEOUT", "auth": "AUTH_FAIL", "cancel": "CANCELED", "ok": "CREATED"}
 	j, calls := rrJob(t, tb, func(_ int, hosts []string) string {
 		out := rrHead
 		for _, h := range hosts {
@@ -82,7 +102,7 @@ func TestRerunLimits(t *testing.T) {
 		}
 		return out
 	})
-	targets := []string{"slow", "auth", "skip", "ok"}
+	targets := []string{"slow", "auth", "cancel", "ok"}
 	j.loop(targets)
 	count := map[string]int{}
 	for _, c := range *calls {
@@ -90,8 +110,8 @@ func TestRerunLimits(t *testing.T) {
 			count[h]++
 		}
 	}
-	// skip 은 횟수에 안 들어가고, 혼자 남은 회차에서 시도 0건으로 멈춘다
-	if count["slow"] != 3 || count["auth"] != 2 || count["ok"] != 1 || count["skip"] != 4 || j.tries["skip"] != 0 {
+	// cancel 은 횟수에 안 들어가고, 혼자 남은 회차에서 시도 0건으로 멈춘다
+	if count["slow"] != 3 || count["auth"] != 2 || count["ok"] != 1 || count["cancel"] != 4 || j.tries["cancel"] != 0 {
 		t.Fatal(count, j.tries)
 	}
 }
@@ -142,7 +162,7 @@ func TestMergeAndFinish(t *testing.T) {
 		j.finish([]string{"a", "c"}, now)
 	}
 	for _, name := range []string{"done_20260102030405.list", "done_20260102030405_2.list"} {
-		if b, err := os.ReadFile(filepath.Join(d, name)); err != nil || string(b) != "a\nb\n" {
+		if b, err := os.ReadFile(filepath.Join(d, name)); err != nil || string(b) != "a\t-\t10.9.9.9\nb\t-\t"+rrIP("b")+"\n" {
 			t.Fatal(name, string(b), err)
 		}
 	}
@@ -163,8 +183,8 @@ func TestSummary(t *testing.T) {
 	s := newState(tb, d)
 	s.q = "ok" // 검색 중이어도 전체
 	s.key(tuiKey{k: tkRune, r: 'S'})
-	want := "10.0.0.1\t[완료]\n10.0.0.1\t[user1만 있음: REJECTED]\n10.0.0.1\t[user2만 있음: AUTH_FAIL]\n" +
-		"10.0.0.1\t[둘 다 없음: AUTH_FAIL, REJECTED]\ndown\t[접속불가: TIMEOUT]\n"
+	want := "ok\t-\t" + tb.rows[0].ip + "\t[완료]\none\t-\t" + tb.rows[2].ip + "\t[user1만 있음: REJECTED]\ntwo\t-\t" + tb.rows[4].ip +
+		"\t[user2만 있음: AUTH_FAIL]\nnone\t-\t" + tb.rows[6].ip + "\t[둘 다 없음: AUTH_FAIL, REJECTED]\ndown\t-\t-\t[접속불가: TIMEOUT]\n"
 	b, err := os.ReadFile(filepath.Join(d, "auth_info_out", "summary.tsv"))
 	if err != nil || string(b) != want || !strings.Contains(s.msg, "summary.tsv") {
 		t.Fatal(err, string(b), s.msg)
@@ -213,7 +233,7 @@ func TestViewCache(t *testing.T) {
 		}
 	}
 	s.t = rrTable(t, rrLine("a", "u1", "PRESENT")) // 표가 바뀌면 다시 계산
-	if !strings.Contains(strings.Join(s.render(100, 30), "\n"), "전체 1행 (1대)") {
+	if !strings.Contains(strings.Join(s.render(100, 30), "\n"), "전체 1대") {
 		t.Fatal("표 교체가 반영되지 않음")
 	}
 }

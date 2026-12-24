@@ -32,8 +32,8 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 선택 [1-3]: → HPE 1대의 ops1 권한: Operator (이번 실행에만 적용, 설정 파일은 바꾸지 않음)
 
 계정을 만들까요? [rfuser(Administrator) 1대, ops1(Operator) 1대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
-[CREATED] 2대
-  <ADDR>  <ADDR>(ops1/Operator)
+[CREATED] 1대
+  <ADDR>(rfuser, ops1/Operator)
 
 계정 생성 결과 파일: <RUN>/account_result.tsv
 
@@ -70,14 +70,13 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 ※ 1순위 계정(rfuser)으로 점검했지만 두 번째 계정 ops1 가 없는 호스트 1대 — 1순위 계정으로 로그인해 ops1 만 만들 수 있습니다.
 user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 두 번째 계정 ops1(Operator)도 같은 호스트에 함께 만듭니다 (이미 있으면 건너뜀, 권한이 다르면 권한만 바꿈).
-  <ADDR>              HPE          ProLiant DL360 Gen10 권한 Administrator
-  <ADDR>(ops1)        HPE          ProLiant DL360 Gen10 권한 Operator
+  <ADDR>              HPE          ProLiant DL360 Gen10 rfuser 권한 Administrator, ops1 권한 Operator
   <ADDR>(ops1)        Dell         PowerEdge R660       권한 Operator
 만든 뒤에는 계정을 만들거나 바꾼 호스트를 모두 다시 점검해 결과를 합쳐 보여 줍니다.
 
 계정을 만들까요? [rfuser(Administrator) 1대, ops1(Operator) 2대] 재부팅·BIOS 변경은 없습니다. [Y/n]: 
-[CREATED] 3대
-  <ADDR>  <ADDR>(ops1/Operator)  <ADDR>(ops1/Operator)
+[CREATED] 2대
+  <ADDR>(ops1/Operator)  <ADDR>(rfuser, ops1/Operator)
 ※ 경고: Dell 빈 슬롯 PATCH 는 iDRAC8/9 에서 verified, iDRAC10 은 POST 만 verified — 거부되면 POST 로 다시 시도
 
 계정 생성 결과 파일: <RUN>/account_result.tsv

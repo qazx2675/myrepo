@@ -20,3 +20,7 @@ func tuiNotifyResize(c chan<- os.Signal) {}
 func tuiQuitSignals() []os.Signal { return []os.Signal{os.Interrupt} }
 
 func isTTY(fd int) bool { return true }
+
+func flushInput(fd int) {}
+
+func keepOwner(path string, fi os.FileInfo) {}

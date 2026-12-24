@@ -32,7 +32,7 @@ func TestAdminFirstLoginCounts(t *testing.T) {
 			{"user1 정상", []mockbmc.Account{keep, u1, u2}, 2, 0, acctPrimaryOK},
 			{"user1 정상, user2 없음", []mockbmc.Account{keep, u1}, 2, 0, acctPrimaryOK},
 			{"user1 비밀번호 다름", []mockbmc.Account{keep, u1bad, u2}, 2, 1, acctNeedReset},
-			{"user1 비활성", []mockbmc.Account{keep, u1off, u2}, 2, 1, acctNeedReset},
+			{"user1 비활성", []mockbmc.Account{keep, u1off, u2}, 2, 1, acctDisabled},
 		} {
 			s, env := owMock(t, ilo4, tc.seed...)
 			hs := env.probeCreateAll(acctTarget(t, s))

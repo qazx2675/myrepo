@@ -11,7 +11,7 @@ import (
 const head = "hostname\tip\tvendor\tmodel\top\tmethod\tresult\trollback\tdetail\twarn\taccount\trole\n"
 
 func line(host, result, detail string) string {
-	return host + "\t10.0.0.1\tdell\tR660\tcreate\t-\t" + result + "\t-\t" + detail + "\t-\tadmin1\tAdministrator\n"
+	return host + "\t" + rrIP(host) + "\tdell\tR660\tcreate\t-\t" + result + "\t-\t" + detail + "\t-\tadmin1\tAdministrator\n"
 }
 
 func sample(t *testing.T) *table {
@@ -68,10 +68,10 @@ func TestItemsFilter(t *testing.T) {
 		t.Fatal(got)
 	}
 	its := items(tb.rows, "")
-	if len(its[0].rows) != 3 || len(its[len(its)-1].rows) != 5 {
+	if len(its[0].rows) != 3 || len(its[len(its)-1].rows) != 4 {
 		t.Fatal(its)
 	}
-	for q, n := range map[string]int{"한글": 1, "r660": 5, "new_state": 1, "없음": 0} {
+	for q, n := range map[string]int{"한글": 1, "r660": 4, "new_state": 1, "없음": 0} {
 		if its := items(tb.rows, q); len(its[len(its)-1].rows) != n {
 			t.Errorf("%s: %d", q, len(its[len(its)-1].rows))
 		}
@@ -96,13 +96,14 @@ func TestSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p)
-	if !strings.HasPrefix(string(b), "hostname\tip\tresult\tdetail\nn1\t10.0.0.1\tTIMEOUT\ti/o timeout\n") || strings.Count(string(b), "\n") != 4 {
+	if !strings.HasPrefix(string(b), "hostname\tservice_ip\tmgmt_ip\tstatus\tdetail\nn1\t-\t"+rrIP("n1")+"\tuser1=TIMEOUT\ti/o timeout\n") || strings.Count(string(b), "\n") != 4 {
 		t.Fatalf("%q", b)
 	}
 	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
 		t.Error(fi.Mode())
 	}
-	if _, err := load(p); err != nil {
+	// 합친 상태를 원래 상태로 잘못 읽지 않게, 저장한 목록은 결과 파일로 불러오지 못한다.
+	if _, err := load(p); err == nil || !strings.Contains(err.Error(), "result") {
 		t.Error("저장 파일 다시 읽기", err)
 	}
 	// 파일에서 온 상태 값이 폴더를 벗어나지 않는다.

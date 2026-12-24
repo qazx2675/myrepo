@@ -74,36 +74,17 @@ const usageText = `사용법:
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usageText)
+		fmt.Fprint(os.Stderr, mainUsage)
 		os.Exit(1)
 	}
-	var err error
 	switch os.Args[1] {
-	case "check":
-		err = cmdCheck(os.Args[2:])
-	case "allcheck":
-		err = cmdAllCheck(os.Args[2:])
-	case "bios":
-		err = cmdBios(os.Args[2:])
-	case "dump":
-		err = cmdDump(os.Args[2:])
-	case "encrypt":
-		err = cmdEncrypt(os.Args[2:])
-	case "ucsm":
-		err = cmdUcsm(os.Args[2:])
-	case "account":
-		err = cmdAccount(os.Args[2:])
-	case "profile":
-		err = cmdProfile(os.Args[2:])
-	case "trs":
-		err = cmdTrs(os.Args[2:])
-	case "trs-cisco":
-		err = cmdTrsCisco(os.Args[2:])
 	case "-h", "--help", "help":
-		fmt.Print(usageText)
+		fmt.Print(mainUsage)
 		return
-	default:
-		fmt.Fprintf(os.Stderr, "알 수 없는 서브커맨드: %s\n\n%s", os.Args[1], usageText)
+	}
+	known, err := dispatch(os.Args[1], os.Args[2:])
+	if !known {
+		fmt.Fprintf(os.Stderr, "알 수 없는 서브커맨드: %s\n\n%s", os.Args[1], mainUsage)
 		os.Exit(1)
 	}
 	if err == nil || errors.Is(err, flag.ErrHelp) {

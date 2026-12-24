@@ -45,7 +45,7 @@ func TestPicker(t *testing.T) {
 	if s.pick != nil || s.t.path != good || s.q != "" || s.right || s.sel != keyProblem {
 		t.Fatal(s.t.path, s.q)
 	}
-	if !strings.Contains(strings.Join(s.render(100, 30), "\n"), "전체 2행 (2대)") {
+	if !strings.Contains(strings.Join(s.render(100, 30), "\n"), "전체 2대") {
 		t.Fatal("캐시가 남음")
 	}
 	press(tkRune, '?')

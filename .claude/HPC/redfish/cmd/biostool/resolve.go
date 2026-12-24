@@ -32,6 +32,8 @@ type Target struct {
 	XML bool
 	// Tag 는 user.txt 2번째 칸의 분류 태그입니다 (같은 태그 = 한 그룹). 없으면 빈 값.
 	Tag string
+	// names 는 계정 명령에서만 채웁니다 (nameTargets): 입력의 기본 이름과 hosts 에서 같은 IP 를 쓰는 이름들 (공백 구분).
+	names string
 }
 
 // ListLine 은 대상 목록 파일(retry.txt 등)에 쓰는 한 줄입니다: 태그가 없으면 Input, 있으면 "Input 태그".
@@ -201,6 +203,7 @@ func parseHosts(text string) map[string]string {
 //   - IP 리터럴            → 그대로
 //   - 이름-m               → hosts 에서 그 이름 조회
 //   - 이름 (접미사 없음)   → hosts 에서 이름-m 조회
+//   - FQDN (이름.도메인)   → 위로 없으면 hosts 에서 이름-m.도메인 조회 (짧은 이름으로는 찾지 않음)
 //
 // 각 형태 뒤에 ":포트" 를 붙일 수 있습니다 (`127.0.0.1:8443`, `[::1]:8443`, `이름-m:8443`).
 // 못 찾은 대상은 Err=StatusNoHostsEntry 로 표시해 목록에 남깁니다.
@@ -239,6 +242,7 @@ func resolveTargets(inputs []string, hostsPath string) ([]Target, error) {
 			}
 			hosts = parseHosts(string(data))
 		}
+		name = strings.TrimSuffix(name, ".")
 		mgmt := name
 		base := name
 		if hasSuffixFold(name, "-m") {
@@ -250,7 +254,11 @@ func resolveTargets(inputs []string, hostsPath string) ([]Target, error) {
 		if port != "" {
 			t.Hostname = base + ":" + port
 		}
-		if ip, ok := hosts[strings.ToLower(mgmt)]; ok {
+		ip, ok := hosts[strings.ToLower(mgmt)]
+		if short, domain, dot := strings.Cut(name, "."); !ok && dot {
+			ip, ok = hosts[strings.ToLower(trimMgmt(short)+"-m."+domain)]
+		}
+		if ok {
 			t.IP = ip
 		} else {
 			t.Err = StatusNoHostsEntry
@@ -258,6 +266,14 @@ func resolveTargets(inputs []string, hostsPath string) ([]Target, error) {
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// trimMgmt 는 BMC 이름 접미사 "-m" 을 뗍니다.
+func trimMgmt(s string) string {
+	if hasSuffixFold(s, "-m") {
+		return s[:len(s)-2]
+	}
+	return s
 }
 
 func hasSuffixFold(s, suffix string) bool {

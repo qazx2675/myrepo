@@ -97,6 +97,10 @@ func (e *acctEnv) resetUser2Pass(h *acctHost) {
 		h.Status, h.Detail = acctNoAccount, "이름이 정확히 같은 계정이 없음 — 재설정하지 않음"
 		return
 	}
+	if why := e.keepReason(t, h.Vendor, sp.User); why != "" {
+		h.Status, h.Detail = acctResetFail, why
+		return
+	}
 	h.Method = "PATCH " + m.Path
 	if e.dryRun {
 		h.Status = acctWouldReset
@@ -298,7 +302,17 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		})
 
 	if af.stateDir != "" {
-		syncVerifyOK(af.stateDir, targets, groups, w)
+		ts, gs := targets, groups // 같은 서버를 다른 이름으로 다시 적은 줄(dup)의 상태도 함께 갱신한다
+		at := map[string]int{}
+		for i, t := range targets {
+			at[serverKey(t)] = i
+		}
+		for _, d := range af.dup {
+			if i, ok := at[serverKey(d)]; ok {
+				ts, gs = append(ts[:len(ts):len(ts)], d), append(gs[:len(gs):len(gs)], groups[i])
+			}
+		}
+		syncVerifyOK(af.stateDir, ts, gs, w)
 	}
 
 	// 2. 요약·목록·결과 파일
@@ -435,7 +449,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			}
 		}
 		what := createWhat(need)
-		fmt.Fprintf(w, "\n만들 계정: %s\n", what)
+		fmt.Fprintf(w, "\n만들 계정: %s (서버 %d대)\n", what, len(need))
 		printAcctTargets(w, flattenAcct(need), af.listMax)
 		proceed := true
 		if env.dryRun {
@@ -552,7 +566,7 @@ func syncVerifyOK(dir string, targets []Target, groups [][]*acctHost, w io.Write
 	}
 	now := time.Now()
 	okKeys := map[string]bool{}
-	unmuted := 0
+	okServers, unmuted := map[string]bool{}, map[string]bool{}
 	for i, g := range groups {
 		if i >= len(targets) || classifyVerify(g) != acctResOK {
 			continue
@@ -563,11 +577,12 @@ func syncVerifyOK(dir string, targets []Target, groups [][]*acctHost, w io.Write
 			continue
 		}
 		if st.Muted {
-			unmuted++
+			unmuted[serverKey(targets[i])] = true
 		}
 		recordAcctResult(m, k, acctResOK, now)
 		setAcctInfo(m, k, targets[i].IP, "")
 		okKeys[k] = true
+		okServers[serverKey(targets[i])] = true
 	}
 	if len(okKeys) == 0 {
 		return
@@ -583,7 +598,7 @@ func syncVerifyOK(dir string, targets []Target, groups [][]*acctHost, w io.Write
 	if err := dropHoldKeys(dir, okKeys); err != nil {
 		errs = append(errs, "보류 파일 저장: "+err.Error())
 	}
-	fmt.Fprintf(w, "상태 파일 갱신: 정상 확인 %d대 (제안 중지 해제 %d대) — %s 에서 뺌\n", len(okKeys), unmuted, acctTodoName)
+	fmt.Fprintf(w, "상태 파일 갱신: 정상 확인 %d대 (제안 중지 해제 %d대) — %s 에서 뺌\n", len(okServers), len(unmuted), acctTodoName)
 	for _, e := range errs {
 		fmt.Fprintf(w, "※ %s\n", e)
 	}

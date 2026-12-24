@@ -594,6 +594,9 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 				ts = append(ts, t)
 			}
 		}
+		var dup, first []Target // 같은 서버를 다른 이름으로 다시 적은 것: 한 번만 확인한다
+		ts, dup, first = splitDup(ts)
+		dropDupStates(x.m, dup, first)
 		if rc.Conf != nil {
 			authStop = rc.Conf.AuthFailStop
 		}

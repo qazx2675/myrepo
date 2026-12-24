@@ -19,7 +19,9 @@ import (
 type row struct {
 	cells                                            []string
 	host, ip, vendor, model, account, result, detail string
-	sub                                              []row  // 서버 분류 줄일 때 그 서버의 원래 행들
+	svc                                              string // 서비스 IP (서버 1대를 합친 줄만, hosts 파일에서)
+	srv, key                                         string // 이 행이 속한 서버의 구분 이름과 key (setServers 가 채움)
+	sub                                              []row  // 서버 1대를 합친 줄일 때 그 서버의 원래 행들
 	low                                              string // 검색용: cells 를 소문자로 이은 것 (parse 가 채움)
 }
 
@@ -48,7 +50,7 @@ var cats = []category{
 	{"접속불가", "31", []string{"TIMEOUT", "UNREACHABLE", "NO_HOSTS_ENTRY"}},
 	{"로그인 거부", "31", []string{"AUTH_FAIL"}},
 	{"작업 실패", "31", []string{"NO_ADMIN", "NO_ACCOUNT", "REJECTED", "NO_FREE_SLOT", "VERIFY_FAIL_ROLLED_BACK", "ROLLBACK_FAILED",
-		"VERIFY_UNKNOWN", "ROLE_UPDATE_FAIL", "RESET_FAIL", "BMC_ERROR", "HTTP_ERROR", "XML_ERROR", "UNSUPPORTED"}},
+		"VERIFY_UNKNOWN", "ROLE_UPDATE_FAIL", "RESET_FAIL", "ACCT_DISABLED", "NAME_CASE_DIFF", "BMC_ERROR", "HTTP_ERROR", "XML_ERROR", "UNSUPPORTED"}},
 	{"미실행 대상", "33", []string{"NEED_CREATE", "NEED_ROLE_UPDATE", "WOULD_CREATE", "WOULD_CHANGE", "WOULD_ROLE_UPDATE", "WOULD_RESET",
 		"SKIPPED_WARMUP_FAIL", "SKIPPED_AUTH_STOP", "CANCELED"}},
 	{"정상", "32", []string{"CREATED", "PRIMARY_OK", "PRESENT", "SKIP_EXISTS", "CHANGED", "ROLE_UPDATED", "PASS_RESET"}},
@@ -129,6 +131,7 @@ func parse(r io.Reader) (*table, error) {
 		t.rows = append(t.rows, row{cells: c, host: get("hostname"), ip: get("ip"), vendor: get("vendor"), model: get("model"),
 			account: get("account"), result: get("result"), detail: get("detail"), low: strings.ToLower(strings.Join(c, "\t"))})
 	}
+	setServers(t.rows)
 	return t, nil
 }
 
@@ -152,15 +155,13 @@ func load(path string) (*table, error) {
 	return t, nil
 }
 
-// latest 는 dirs 순서로 보아 처음으로 results/*/account_result.tsv 가 있는 폴더에서 가장 최근에 수정한 파일을 돌려줍니다.
+// latest 는 dirs 순서로 보아 처음으로 결과 파일(resultFiles)이 있는 폴더에서 가장 최근에 수정한 파일을 돌려줍니다.
 func latest(dirs ...string) string {
 	for _, d := range dirs {
-		subs, _ := os.ReadDir(filepath.Join(d, "results"))
 		best, when := "", time.Time{}
-		for _, s := range subs {
-			p := filepath.Join(d, "results", s.Name(), "account_result.tsv")
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && (best == "" || !fi.ModTime().Before(when)) {
-				best, when = p, fi.ModTime()
+		for p, m := range resultFiles([]string{d}) {
+			if best == "" || m.After(when) || m.Equal(when) && p > best {
+				best, when = p, m
 			}
 		}
 		if best != "" {
@@ -201,19 +202,31 @@ func matches(r row, q string) bool {
 	return strings.Contains(low, strings.ToLower(q))
 }
 
-// items 는 검색어에 맞는 행으로 왼쪽 목록을 만듭니다 (0건 상태는 숨김, 문제 전체·전체는 늘 표시).
+// items 는 검색어에 맞는 서버로 왼쪽 목록을 만듭니다 (0건 상태는 숨김, 문제 전체·전체는 늘 표시).
+// 모든 목록은 서버 1대가 1줄입니다. 서버는 자기 행 중 하나라도 해당하는 분류마다 한 번씩 나옵니다.
 func items(rows []row, q string) []item {
+	ss, u1, u2 := servers(rows)
 	var all, problem []row
 	by := map[string][]row{}
-	for _, r := range rows {
-		if !matches(r, q) {
+	group := make([][]row, len(cats)) // 분류 모음 줄: 이 분류의 상태를 모두 한 목록으로 (파일 순서)
+	for _, s := range ss {
+		if !hit(s, q) {
 			continue
 		}
-		all = append(all, r)
-		if classify(r.result) != catOK {
-			problem = append(problem, r)
+		all = append(all, s)
+		if hasProblem(s) {
+			problem = append(problem, s)
 		}
-		by[r.result] = append(by[r.result], r)
+		var inCat [catOK + 1]bool
+		for i, r := range s.sub {
+			if ci := classify(r.result); !inCat[ci] {
+				inCat[ci] = true
+				group[ci] = append(group[ci], s)
+			}
+			if !hasResult(s.sub[:i], r.result) {
+				by[r.result] = append(by[r.result], s)
+			}
+		}
 	}
 	out := []item{{key: keyProblem, label: "문제 전체", color: "31", rows: problem}}
 	for ci, c := range cats {
@@ -226,15 +239,8 @@ func items(rows []row, q string) []item {
 		}
 		sort.Strings(extra)
 		title := c.name
-		// 분류 모음 줄: 이 분류의 상태를 모두 한 목록으로 (파일 순서)
-		var group []row
-		for _, r := range all {
-			if classify(r.result) == ci {
-				group = append(group, r)
-			}
-		}
-		if len(group) > 0 {
-			out = append(out, item{key: catKey(ci), label: c.name + " 전체", color: c.color, cat: title, rows: group})
+		if len(group[ci]) > 0 {
+			out = append(out, item{key: catKey(ci), label: c.name + " 전체", color: c.color, cat: title, rows: group[ci]})
 			title = ""
 		}
 		for _, s := range append(states, extra...) {
@@ -245,7 +251,7 @@ func items(rows []row, q string) []item {
 		}
 	}
 	title := "서버 분류"
-	for i, g := range serverRows(rows, q) {
+	for i, g := range serverRows(all, u1, u2) {
 		out = append(out, item{key: serverGroups[i].key, label: serverGroups[i].label, color: serverGroups[i].color, cat: title, rows: g})
 		title = ""
 	}
@@ -288,8 +294,9 @@ func fileName(key string) string {
 	}, key)
 }
 
-// writeRows 는 hostname·ip·result·detail 을 0600 탭 구분 파일로 씁니다. 원본 파일은 덮어쓰지 않습니다.
-func writeRows(path, src string, rows []row) error {
+// writeRows 는 서버당 한 줄을 0600 탭 구분 파일로 씁니다: hostname·서비스 IP·관리 IP·status(계정 상태를 합친 것)·detail,
+// 서버 분류(server)면 뒤의 두 열이 user1·user2. 원본 파일은 덮어쓰지 않습니다.
+func writeRows(path, src string, rows []row, server bool) error {
 	if fi, err := os.Stat(path); err == nil {
 		if si, err := os.Stat(src); err == nil && os.SameFile(fi, si) {
 			return errors.New("원본 파일은 덮어쓰지 않습니다: " + path)
@@ -307,17 +314,17 @@ func writeRows(path, src string, rows []row) error {
 		return err
 	}
 	var sb strings.Builder
-	if len(rows) > 0 && rows[0].sub != nil { // 서버 분류
-		sb.WriteString("hostname\tip\tuser1\tuser2\n")
+	if server {
+		sb.WriteString("hostname\tservice_ip\tmgmt_ip\tuser1\tuser2\n")
 	} else {
-		sb.WriteString("hostname\tip\tresult\tdetail\n")
+		sb.WriteString("hostname\tservice_ip\tmgmt_ip\tstatus\tdetail\n")
 	}
 	for _, r := range rows {
-		if r.sub != nil {
-			fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\n", r.host, r.ip, r.account, r.result)
-			continue
+		a, b := r.result, r.detail
+		if server {
+			a, b = r.account, r.result
 		}
-		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\n", r.host, r.ip, r.result, r.detail)
+		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\t%s\n", r.host, r.svc, r.ip, a, b)
 	}
 	_, err = f.WriteString(sb.String())
 	if e := f.Close(); err == nil {
@@ -329,7 +336,7 @@ func writeRows(path, src string, rows []row) error {
 // saveOne 은 현재 목록을 dir/account_result_<이름>.tsv 로 저장합니다.
 func saveOne(dir, src string, it item) (string, error) {
 	p := filepath.Join(dir, "account_result_"+fileName(it.key)+".tsv")
-	return p, writeRows(p, src, it.rows)
+	return p, writeRows(p, src, it.rows, strings.HasPrefix(it.key, serverPrefix))
 }
 
 // saveStates 는 상태별 파일을 dir/auth_info_out/ 에 저장합니다 (이전에 만든 다른 파일은 지우지 않음).
@@ -349,7 +356,7 @@ func saveStates(dir, src string, its []item) (string, int, error) {
 			name += "_"
 		}
 		used[name] = true
-		if err := writeRows(filepath.Join(out, name+".tsv"), src, it.rows); err != nil {
+		if err := writeRows(filepath.Join(out, name+".tsv"), src, it.rows, false); err != nil {
 			return out, n, err
 		}
 		n++
@@ -368,12 +375,16 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("auth_info", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	path := fs.String("w", "", "결과 파일(account_result.tsv)")
-	const usage = "사용법: auth_info [-w <account_result.tsv>]\n  -w 를 생략하면 results/*/account_result.tsv 중 최신 파일 (현재 폴더, 바이너리 폴더, 그 상위 폴더 순)"
+	hostsFile := fs.String("hosts", "", "hosts 파일")
+	const usage = "사용법: auth_info [-w <account_result.tsv>] [-hosts <파일>]\n  -w 를 생략하면 results/*/account_result.tsv 중 최신 파일 (현재 폴더, 바이너리 폴더, 그 상위 폴더 순. 그 폴더 bios.conf 의 result_dir 를 따름)\n  -hosts 는 이름과 IP 를 찾을 파일 (기본 /etc/hosts, DNS 서버에는 묻지 않음). 실행하는 스크립트에도 넘깁니다"
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		fmt.Println(usage)
 		return nil
 	} else if err != nil || fs.NArg() > 0 {
 		return errors.New("인자가 잘못되었습니다\n" + usage)
+	}
+	if err := useHosts(*hostsFile); err != nil {
+		return fmt.Errorf("hosts 파일을 읽을 수 없습니다: %v", err)
 	}
 	if *path == "" {
 		if *path = latest(searchDirs()...); *path == "" {

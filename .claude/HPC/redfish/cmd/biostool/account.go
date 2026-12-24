@@ -45,6 +45,8 @@ const (
 	acctChanged        = "CHANGED"                 // 비밀번호 변경 + 새 비밀번호 로그인 검증 통과
 	acctWouldChange    = "WOULD_CHANGE"            // dry-run
 	acctNoAccount      = "NO_ACCOUNT"              // 변경할 id 가 BMC 에 없음 (create 필요)
+	acctDisabled       = "ACCT_DISABLED"           // create 점검: 계정은 있으나 비활성 (비밀번호를 바꿔도 안 되므로 손대지 않음)
+	acctCaseDiff       = "NAME_CASE_DIFF"          // create 점검: 이름의 대소문자만 다른 계정이 있음 (만들지도 바꾸지도 않음)
 	acctSkippedWarmup  = "SKIPPED_WARMUP_FAIL"     // 웜업에서 실패가 많아 건너뜀
 	// 두 번째 계정(user2)이 이미 있는데 권한이 설정(user2_role / user2_role_<vendor>)과 다를 때 (1순위 계정 권한은 바꾸지 않음).
 	acctNeedRoleUpdate  = "NEED_ROLE_UPDATE"  // 점검: user2 권한이 설정과 다름 (권한 변경 대상)
@@ -94,6 +96,10 @@ type acctHost struct {
 	// disabled 는 계정 목록에 이름이 있지만 Enabled=false 인 계정이라는 표시입니다 (user1 칸: u1Listed 와 함께, user2 칸: PRESENT 와 함께).
 	// 비밀번호를 바꿔도 로그인되지 않으므로 cron·fix 는 비밀번호 재설정 대상으로 보지 않고 수동 조치로 남깁니다.
 	disabled bool
+	// otherName 은 계정 목록에 대소문자만 다른 이름으로 있을 때 그 이름입니다 (정확히 같은 이름이 있으면 "").
+	otherName string
+	// u1Rejected 는 create 점검에서 1순위 계정 로그인이 거부됐다는 표시입니다 (비밀번호 오타 의심 판정에 씀, passSuspect).
+	u1Rejected bool
 	// u1ListErr 는 2순위로만 접속한 세션에서 계정 목록을 읽지 못했다는 표시입니다 (user1 만 확인할 때 —
 	// user1 이 없는지 비밀번호가 다른지 모름. 두 계정을 볼 때는 user2 칸의 Detail 로 같은 것을 알 수 있음).
 	u1ListErr bool
@@ -501,7 +507,7 @@ func (e *acctEnv) resolveVendor(t Target) string {
 // verifyLogin 은 계정 user/pass 로 1회 로그인해 봅니다 (읽기 전용 Client, 재시도 없음).
 func (e *acctEnv) verifyLogin(t Target, user, pass string) error {
 	c := NewClient(e.opts(t, user, pass, ModeReadOnly, 0))
-	err := c.Login()
+	err := loginChecked(c)
 	_ = c.Close()
 	return err
 }
@@ -571,6 +577,14 @@ func anyUnknown(members []acctMember) bool {
 	return false
 }
 
+// otherName 은 findAccount 로 찾은 m 이 이름의 대소문자만 다른 계정이면 그 이름입니다 (정확히 같은 계정이 있으면 "").
+func otherName(members []acctMember, m *acctMember, name string) string {
+	if findAccountExact(members, name) != nil {
+		return ""
+	}
+	return m.UserName
+}
+
 // markUser1 은 관리자 세션의 계정 목록으로 user1 칸에 이름이 있는지·비활성인지·목록을 못 읽었는지 적습니다.
 func (h *acctHost) markUser1(members []acctMember, lerr error) {
 	h.u1ListErr = lerr != nil
@@ -580,6 +594,7 @@ func (h *acctHost) markUser1(members []acctMember, lerr error) {
 	if m := findAccount(members, h.User); m != nil {
 		h.u1Listed = true
 		h.disabled = m.Disabled
+		h.otherName = otherName(members, m, h.User)
 	} else if anyUnknown(members) {
 		h.Detail = acctListPartial
 	}
@@ -596,6 +611,7 @@ func (e *acctEnv) markUser2(hs []*acctHost, members []acctMember, lerr error) {
 			x.Status, x.Detail = acctNeedCreate, "계정 목록을 읽지 못함 — 생성 단계에서 다시 확인"
 		case m != nil:
 			x.Status, x.curRole, x.disabled = acctPresent, m.RoleID, m.Disabled
+			x.otherName = otherName(members, m, x.User)
 			if !e.skipRole && user2RoleDiffers(findAccountExact(members, x.User), x.acctRole()) {
 				x.Status = acctNeedRoleUpdate
 			}
@@ -727,6 +743,10 @@ func (e *acctEnv) createOne(c *Client, h *acctHost, vendor, coll string) {
 		if sp.Second {
 			h.curRole = m.RoleID
 			e.updateRole(c, h, findAccountExact(members, sp.User), sp, vendor)
+		} else if e.createMode {
+			// 점검 때 목록을 못 읽어 생성 대상이 됐지만 실은 있는 계정이다. 로그인은 되지 않았으므로 완료로 두지 않는다.
+			h.Status = acctNeedReset
+			h.Detail = "계정이 이미 있으나 설정 비밀번호로 로그인되는 것을 확인하지 못함 — 다시 실행하면 확인하고 덮어쓸지 묻습니다"
 		}
 		return
 	}
@@ -812,6 +832,10 @@ func (e *acctEnv) updateRole(c *Client, h *acctHost, m *acctMember, sp acctSpec,
 		return
 	case strings.EqualFold(e.loginUser(h.Target, vendor), sp.User):
 		h.Detail += " — 로그인한 관리자 계정과 같아 권한을 바꾸지 않음"
+		return
+	}
+	if why := e.keepReason(h.Target, vendor, sp.User); why != "" {
+		h.Detail += " — " + why
 		return
 	}
 	cands := roleCandidates(sp.Role, vendor, pickRole(c, sp.Role))
@@ -1185,7 +1209,7 @@ func (e *acctEnv) changeOnHost(h *acctHost) {
 // isAcctFailure 는 웜업에서 "이상 징후"로 세는 상태입니다.
 func isAcctFailure(st string) bool {
 	switch st {
-	case acctRejected, acctVerifyFailRB, acctRollbackFailed, acctRoleUpdateFail, StatusAuthFail:
+	case acctRejected, acctVerifyFailRB, acctRollbackFailed, acctRoleUpdateFail, acctResetFail, StatusAuthFail:
 		return true
 	}
 	return false
@@ -1256,7 +1280,11 @@ func (h *acctHost) row() []string {
 	if h.Op == "create" {
 		role = h.acctRole()
 	}
-	return []string{h.Target.Hostname, f(h.Target.IP), f(h.Vendor), f(h.Model), h.Op, f(h.Method), f(h.Status), f(h.Rollback), f(h.Detail), f(h.Warn), f(h.User), role}
+	detail := h.Detail
+	if detail == "" && h.Status == StatusNoHostsEntry && h.Target.Tag != "" {
+		detail = noHostsDetail + h.Target.Input // hostname 열은 2번째 칸이라 찾지 못한 이름을 남긴다 (auth_info 가 재실행 목록에 씀)
+	}
+	return []string{h.Target.Hostname, f(h.Target.IP), f(h.Vendor), f(h.Model), h.Op, f(h.Method), f(h.Status), f(h.Rollback), f(detail), f(h.Warn), f(h.User), role}
 }
 
 // label 은 요약에 보일 이름입니다: 두 번째 계정 칸은 "호스트(계정/권한)", 그 밖은 name().
@@ -1282,7 +1310,7 @@ func writeAcctResult(dir string, hosts []*acctHost) (string, error) {
 // acctSummaryOrder 는 요약에 보여 줄 상태 순서입니다.
 var acctSummaryOrder = []string{
 	acctCreated, acctChanged, acctRoleUpdated, acctPassReset, acctWouldCreate, acctWouldChange, acctWouldRoleUpdate, acctWouldReset, acctPrimaryOK, acctPresent,
-	acctExists, acctNeedCreate, acctNeedRoleUpdate,
+	acctExists, acctNeedCreate, acctNeedRoleUpdate, acctNeedReset, acctDisabled, acctCaseDiff,
 	acctVerifyFailRB, acctRollbackFailed, acctRoleUpdateFail, acctResetFail, acctVerifyUnknown, acctRejected, acctNoSlot, acctNoAdmin, acctNoAccount,
 	acctSkippedWarmup,
 }
@@ -1318,7 +1346,8 @@ func writeAcctReport(w io.Writer, hosts []*acctHost, listMax int, p painter) {
 	states = append(states, rest...)
 	for _, s := range states {
 		hs := by[s]
-		label := fmt.Sprintf("[%s] %d대", s, len(hs))
+		servers := acctByServer(hs) // 계정 칸이 아니라 서버(IP) 단위로 센다
+		label := fmt.Sprintf("[%s] %d대", s, len(servers))
 		switch s {
 		case acctCreated, acctChanged, acctRoleUpdated, acctPassReset:
 			label = p.green(label)
@@ -1326,13 +1355,13 @@ func writeAcctReport(w io.Writer, hosts []*acctHost, listMax int, p painter) {
 			label = p.boldRed(label)
 		case acctVerifyFailRB, acctRoleUpdateFail, acctResetFail, acctRejected, acctNoSlot, acctNoAdmin, acctNoAccount, StatusAuthFail:
 			label = p.red(label)
-		case acctExists, acctSkippedWarmup:
+		case acctExists, acctSkippedWarmup, acctNeedReset, acctDisabled, acctCaseDiff:
 			label = p.yellow(label)
 		}
 		fmt.Fprintln(w, label)
-		names := make([]string, 0, len(hs))
-		for _, h := range hs {
-			names = append(names, h.label())
+		names := make([]string, 0, len(servers))
+		for _, g := range servers {
+			names = append(names, serverLabel(g))
 		}
 		sort.Strings(names)
 		shown := names
@@ -1465,7 +1494,9 @@ const accountUsage = `사용법:
 `
 
 type accountFlags struct {
+	hosts    string // -hosts 가 기본값이 아닐 때 그 경로 (다시 실행할 명령 안내에 씀)
 	co       *commonOpts
+	dup      []Target // 대상 목록에서 뺀, 같은 서버를 다시 적은 줄 (dedupeTargets)
 	noPrompt bool
 	stdinOK  bool
 	workers  int
@@ -1595,6 +1626,11 @@ func cmdAccount(args []string) error {
 	if err != nil {
 		return err
 	}
+	if co.hosts != "/etc/hosts" {
+		af.hosts = co.hosts
+	}
+	nameTargets(rc.Targets, co.hosts, co.user)
+	rc.Targets, af.dup = dedupeTargets(os.Stdout, rc.Targets)
 	if op == "verify" {
 		// rf.conf(2순위 계정)가 없어도 오류가 아닙니다: 1순위 계정이 안 되는 호스트는 보고·직접 입력만 합니다.
 		// user2 는 -user2 일 때만 필요합니다 (기본은 user1 만 확인).
@@ -1707,6 +1743,7 @@ func cmdAccountCron(co *commonOpts, window, from string, withUser2, withRole boo
 	if err != nil {
 		return fail(err)
 	}
+	nameTargets(rc.Targets, co.hosts, co.user)
 	if withUser2 && rc.Conf.User2 == "" {
 		return fail(errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 확인하려면 -user2 없이)"))
 	}
@@ -1783,8 +1820,13 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	}
 	env.gate.report(os.Stdout)
 	resets := countResets(need)
+	suspect := passSuspect(groups, authStop)
+	if suspect > 0 && len(need) > 0 {
+		fmt.Printf("\n경고: 1순위 계정 %s 로 로그인된 서버가 한 대도 없고 %d대에서 거부되었습니다. 설정한 비밀번호(pass.enc)가 틀렸을 수 있습니다.\n", rc.Conf.User, suspect)
+		fmt.Println("  이대로 진행하면 모든 서버에 그 비밀번호가 들어갑니다. 확실하지 않으면 멈추고 bash encrypt.sh 로 다시 입력하십시오.")
+	}
 	if len(need) == 0 {
-		defer printCreateTail(os.Stdout, dir, groups, env.loginCheck)
+		defer printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
 		writeAcctReport(os.Stdout, hosts, af.listMax, p)
 		path, werr := writeAcctResult(dir, hosts)
 		fmt.Printf("\n생성할 호스트가 없습니다. 결과: %s\n", path)
@@ -1798,10 +1840,10 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	}
 	what := createWhat(need)
 	if what != "" {
-		fmt.Printf("\n만들 계정: %s\n", what)
+		fmt.Printf("\n만들 계정: %s (서버 %d대)\n", what, countHosts(need, func(h *acctHost) bool { return h.Status != acctNeedReset }))
 	}
 	if resets > 0 {
-		fmt.Printf("\n비밀번호를 설정값으로 덮어쓸 기존 계정: %d개\n", resets)
+		fmt.Printf("\n비밀번호를 설정값으로 덮어쓸 서버: %d대 (계정 %d개)\n", resetServers(need), resets)
 		if env.dryRun && af.yes && !af.overwrite {
 			fmt.Println("(실제 실행에서 -y 만 주면 이 계정들은 덮어쓰지 않습니다 — 덮어쓰려면 -y -overwrite)")
 		}
@@ -1812,6 +1854,9 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		pr := newTermPrompter(os.Stdin, os.Stdout, af.stdinOK)
 		if what != "" {
 			ok, err := confirmCreateYes(pr, what, af)
+			if err == nil && ok && suspect > 0 && !af.yes {
+				ok = confirmCount(pr, "만들", countHosts(need, func(h *acctHost) bool { return h.Status != acctNeedReset }))
+			}
 			if err != nil || !ok {
 				path, _ := writeAcctResult(dir, hosts)
 				fmt.Printf("생성하지 않고 종료합니다. 점검 결과: %s\n", path)
@@ -1819,40 +1864,25 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			}
 		}
 		if resets > 0 {
-			ok := false
-			switch {
-			case af.noPrompt:
-			case af.yes && af.overwrite:
-				ok = true
-				fmt.Printf("\n-y -overwrite 이므로 묻지 않고 기존 계정 %d개의 비밀번호를 덮어씁니다. 이전 비밀번호는 되돌릴 수 없습니다.\n", resets)
-			case af.yes:
-				fmt.Println("\n-y 만으로는 기존 계정의 비밀번호를 덮어쓰지 않습니다 (덮어쓰려면 -y -overwrite).")
-			case prInteractive(pr):
-				ok, _ = pr.Confirm(fmt.Sprintf("\n기존 계정 %d개의 비밀번호를 덮어쓸까요? 이전 비밀번호는 되돌릴 수 없습니다.", resets), false)
+			if suspect > 0 && af.yes && af.overwrite && !af.noPrompt {
+				before := resetServers(need)
+				if n := dropUser1Resets(need); n > 0 {
+					fmt.Printf("\n1순위 계정 비밀번호가 의심되어 -y -overwrite 여도 서버 %d대의 기존 계정은 덮어쓰지 않습니다 (NEED_RESET 으로 남음). pass.enc 를 확인한 뒤, 맞다면 -y 없이 실행해 답하십시오.\n", before-resetServers(need))
+					resets -= n
+				}
 			}
-			if !ok {
-				fmt.Printf("덮어쓰지 않습니다. 기존 계정 %d개는 결과에 NEED_RESET 으로 남고, 덮어쓸 때까지 다음 실행에도 대상으로 나옵니다.\n", resets)
+			if resets > 0 && !confirmOverwrite(pr, af, need, suspect > 0) {
+				fmt.Printf("덮어쓰지 않습니다. 서버 %d대의 기존 계정은 결과에 NEED_RESET 으로 남고, 덮어쓸 때까지 다음 실행에도 대상으로 나옵니다.\n", resetServers(need))
 				for _, h := range flattenAcct(need) {
 					h.reset = false
 				}
-				// 덮어쓰기만 있던 칸은 대상에서 뺀다 (NEED_RESET 으로 결과에 남음).
-				var rest [][]*acctHost
-				for _, g := range need {
-					var keep []*acctHost
-					for _, h := range g {
-						if h.Status != acctNeedReset {
-							keep = append(keep, h)
-						}
-					}
-					if len(keep) > 0 {
-						rest = append(rest, keep)
-					}
-				}
-				need = rest
+			}
+			{ // 덮어쓰지 않기로 한 칸은 대상에서 뺀다 (NEED_RESET 으로 결과에 남음).
+				need = needCreateGroups(need)
 				if len(need) == 0 {
 					path, werr := writeAcctResult(dir, hosts)
 					fmt.Printf("점검 결과: %s\n", path)
-					printCreateTail(os.Stdout, dir, groups, env.loginCheck)
+					printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
 					return werr
 				}
 			}
@@ -1870,7 +1900,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	if af.from != "" && !env.dryRun {
 		fmt.Printf("확인: bash bios.sh access -from %s  (정상이면 todo·보류 파일에서 빠집니다)\n", af.from)
 	}
-	printCreateTail(os.Stdout, dir, groups, env.loginCheck)
+	printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
 	printAcctDisclaimer(os.Stdout, "create", env.dryRun)
 	return werr
 }
@@ -1895,7 +1925,12 @@ func (af *accountFlags) isAdminFail(t Target, env *acctEnv) bool {
 	if af == nil || len(af.adminFail) == 0 || env.fb.forTarget(t).hostSet() {
 		return false
 	}
-	return af.adminFail[normalizeAcctKey(t.Input)]
+	for _, k := range t.keys() {
+		if af.adminFail[k] {
+			return true
+		}
+	}
+	return false
 }
 
 // deferAdminFail 은 isAdminFail 인 대상을 순서를 지킨 채 뒤로 옮기고 그 수를 돌려줍니다.
@@ -1955,7 +1990,7 @@ func needCreateGroups(groups [][]*acctHost) [][]*acctHost {
 	for _, g := range groups {
 		var keep []*acctHost
 		for _, h := range g {
-			if h != nil && (h.Status == acctNeedCreate || h.Status == acctNeedRoleUpdate || h.Status == acctNeedReset) {
+			if h != nil && (h.Status == acctNeedCreate || h.Status == acctNeedRoleUpdate || (h.Status == acctNeedReset && h.reset)) {
 				keep = append(keep, h)
 			}
 		}
@@ -2023,12 +2058,23 @@ func createHosts(env *acctEnv, need [][]*acctHost, workers int) {
 }
 
 func printAcctTargets(w io.Writer, hs []*acctHost, max int) {
-	for i, h := range hs {
+	servers := acctByServer(hs)
+	for i, g := range servers {
 		if max >= 0 && i >= max {
-			fmt.Fprintf(w, "  ... 외 %d대\n", len(hs)-max)
+			fmt.Fprintf(w, "  ... 외 %d대\n", len(servers)-max)
 			return
 		}
-		fmt.Fprintf(w, "  %-28s %-12s %-20s %s\n", h.name(), orDefault(sanitizeDetail(h.Vendor), "-"), orDefault(sanitizeDetail(h.Model), "-"), h.planText())
+		h := g[0]
+		name, plan := h.name(), h.planText()
+		if len(g) > 1 { // 한 서버에 할 일이 여럿이면 한 줄에 "계정 할일" 을 이어 쓴다
+			name = sanitizeDetail(h.Target.Hostname)
+			plans := make([]string, len(g))
+			for k, c := range g {
+				plans[k] = sanitizeDetail(c.User) + " " + c.planText()
+			}
+			plan = strings.Join(plans, ", ")
+		}
+		fmt.Fprintf(w, "  %-28s %-12s %-20s %s\n", name, orDefault(sanitizeDetail(h.Vendor), "-"), orDefault(sanitizeDetail(h.Model), "-"), plan)
 	}
 }
 

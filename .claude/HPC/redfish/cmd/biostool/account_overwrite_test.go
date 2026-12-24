@@ -180,7 +180,7 @@ func TestCreateTailRetryList(t *testing.T) {
 		return []*acctHost{{Target: Target{Input: name}, Status: st}}
 	}
 	var out strings.Builder
-	printCreateTail(&out, dir, [][]*acctHost{mk("a", StatusSkippedAuthStop), mk("b", StatusAuthFail), mk("c", StatusTimeout), mk("d", acctPrimaryOK)}, false)
+	printCreateTail(&out, dir, [][]*acctHost{mk("a", StatusSkippedAuthStop), mk("b", StatusAuthFail), mk("c", StatusTimeout), mk("d", acctPrimaryOK)}, false, "")
 	b, err := os.ReadFile(filepath.Join(dir, acctRetryFile))
 	if err != nil || string(b) != "a\nc\n" {
 		t.Fatalf("%q %v", b, err)

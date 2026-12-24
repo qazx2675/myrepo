@@ -1,0 +1,54 @@
+# 설치 (root, 내려받은 폴더에서)
+bash install.sh
+
+# 다른 폴더에 설치
+bash install.sh --prefix /data/auth_info
+
+# 대상 서버 적기 (한 줄에 하나: 접속대상 hostname)
+vi /opt/auth_info/user.txt
+
+# 계획만 보기 (BMC 에 쓰지 않음)
+bash /opt/auth_info/account_create.sh -dry-run
+
+# 계정 확인·생성 (만들기 전에 물음)
+bash /opt/auth_info/account_create.sh
+
+# 이미 있는 계정도 로그인까지 확인하며 실행
+bash /opt/auth_info/account_create.sh -verify
+
+# 결과 화면 (어느 폴더에서든, ? 는 도움말)
+auth_info
+
+# 특정 결과 파일 보기
+auth_info -w /opt/auth_info/results/20260101_090000/account_result.tsv
+
+# 이름과 IP 를 /etc/hosts 가 아닌 파일에서 찾기
+auth_info -hosts /root/hosts.new
+bash /opt/auth_info/account_create.sh -hosts /root/hosts.new
+
+# user1 로그인 확인
+bash /opt/auth_info/account_verify.sh
+
+# user2 까지 로그인 확인
+bash /opt/auth_info/account_verify.sh -user2
+
+# 비밀번호 다시 저장: user1
+bash /opt/auth_info/encrypt.sh
+
+# 비밀번호 다시 저장: user2
+bash /opt/auth_info/encrypt.sh 2
+
+# 벤더 관리자 비밀번호 저장 (dell hpe lenovo supermicro cisco cray)
+bash /opt/auth_info/encrypt.sh rf dell
+
+# 한 서버만 다른 관리자 계정을 쓸 때 (rf.conf 에 host:<호스트>_user= 를 적은 뒤)
+bash /opt/auth_info/encrypt.sh rf-host host0001
+
+# 매일 점검용 crontab 줄 출력 (crontab -e 로 직접 넣음)
+bash /opt/auth_info/account_verify.sh -cron-line
+
+# cron 점검에서 남은 서버 조치
+bash /opt/auth_info/bios.sh fix
+
+# 업그레이드 (새 버전 폴더에서, 설정·비밀번호는 그대로)
+bash install.sh

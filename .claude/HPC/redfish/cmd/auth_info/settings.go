@@ -106,7 +106,7 @@ func writeConf(path, data string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	f.Close() // 쓸 수 있는지만 본다 (읽기 전용 파일을 이름 바꾸기로 덮지 않게)
 	bak := path + ".bak"
 	if err := os.Remove(bak); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -125,11 +125,68 @@ func writeConf(path, data string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if err := f.Truncate(0); err != nil {
+	return replaceFile(path, data)
+}
+
+// replaceFile 은 있는 파일을 임시 파일 + 이름 바꾸기로 한 번에 바꿉니다 (도중에 끊겨도 반쪽 파일이 남지 않음).
+// 권한·소유자는 원본대로이고, 심볼릭 링크면 링크가 가리키는 파일을 바꿉니다.
+func replaceFile(path, data string) error {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
 		return err
 	}
+	fi, err := os.Stat(real)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(real), "."+filepath.Base(real)+".tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // 이름을 바꾼 뒤에는 없는 파일
 	_, err = f.WriteString(data)
-	return err
+	keepOwner(f.Name(), fi) // chown 이 권한 비트를 지울 수 있어 먼저
+	if err == nil {
+		err = f.Chmod(fi.Mode().Perm())
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), real)
+}
+
+// savedConf 는 editKeys 가 고친 설정 파일입니다 (이어지는 비밀번호 저장이 실패하면 되돌림).
+type savedConf struct {
+	path, before, after string
+	isNew               bool // 없던 파일
+}
+
+// revert 는 설정을 고치기 전으로 되돌립니다. keep 은 되돌리지 않을 항목입니다 (비밀번호까지 이미 저장한 계정).
+func (v *savedConf) revert(keep ...change) error {
+	if v == nil {
+		return nil
+	}
+	b, err := os.ReadFile(v.path)
+	if err != nil {
+		return err
+	}
+	if string(b) != v.after {
+		return errors.New(v.path + " 가 그 사이 바뀌어 되돌리지 않았습니다. 원본은 " + v.path + ".bak 입니다")
+	}
+	if v.isNew && len(keep) == 0 {
+		return os.Remove(v.path)
+	}
+	out := v.before
+	for _, ch := range keep {
+		out, _, _ = setKey(out, ch.key, ch.val)
+	}
+	return replaceFile(v.path, out)
 }
 
 // change 는 설정 파일에서 바꿀 key=val 하나입니다.
@@ -137,12 +194,14 @@ type change struct{ key, val string }
 
 // editKeys 는 바꿀 줄을 모두 보여 주고 y 를 한 번 받으면 한 번에 씁니다 (.bak 은 바꾸기 전 원본).
 // 그대로 진행해도 되면 true.
-func editKeys(c *console, path string, mode os.FileMode, changes ...change) bool {
+// 파일을 바꿨으면 saved 로 되돌릴 수 있습니다.
+func editKeys(c *console, path string, mode os.FileMode, changes ...change) (saved *savedConf, ok bool) {
 	b, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Println("오류:", err)
-		return false
+		return nil, false
 	}
+	isNew := err != nil
 	out := string(b)
 	fmt.Printf("\n%s 에서 바꿀 내용\n", path)
 	for _, ch := range changes {
@@ -158,18 +217,18 @@ func editKeys(c *console, path string, mode os.FileMode, changes ...change) bool
 		out = next
 	}
 	if out == string(b) {
-		return true
+		return nil, true
 	}
 	if !c.ask("바꿀까요?") {
 		fmt.Println("바꾸지 않았습니다")
-		return false
+		return nil, false
 	}
 	if err := writeConf(path, out, mode); err != nil {
 		fmt.Println("오류:", err)
-		return false
+		return nil, false
 	}
 	fmt.Println("저장했습니다")
-	return true
+	return &savedConf{path: path, before: string(b), after: out, isNew: isNew}, true
 }
 
 // confValues 는 설정 파일의 key=value 입니다 (키는 소문자, 같은 키는 마지막 값).
@@ -212,7 +271,7 @@ func rfConfFile(tool string) string {
 }
 
 // menuText 는 지금 값을 함께 보이는 설정 메뉴입니다. 비밀번호 줄(_pass)은 보이지 않습니다.
-func menuText(tool string, hosts int) string {
+func menuText(tool string, count int) string {
 	rfPath := rfConfFile(tool)
 	rf, rfErr := confValues(rfPath)
 	bios, _ := confValues(filepath.Join(tool, "bios.conf"))
@@ -250,31 +309,35 @@ func menuText(tool string, hosts int) string {
 		item("2", "서버별 관리자 계정", own, "한 서버만 쓰는 host:<호스트>_user 를 고치고 비밀번호를 저장합니다") +
 		item("3", "user1 / user2 계정", "user1="+orNone(bios["user"])+" user2="+orNone(bios["user2"])+" 권한="+orNone(bios["user2_role"]),
 			"bios.conf 를 고치고 pass.enc / pass2.enc 를 만듭니다") +
-		item("4", "로그인 확인", fmt.Sprintf("목록 %d대", hosts), "account_verify.sh 로 지금 목록의 서버에 로그인해 봅니다") +
+		item("4", "로그인 확인", fmt.Sprintf("목록 %d대", count), "account_verify.sh 로 지금 목록의 서버에 로그인해 봅니다") +
 		item("5", "문제 서버 조치", "cron 조치 목록 "+todo, "bios.sh fix 로 cron 점검에서 남은 서버를 조치합니다") +
+		item("6", "hosts 파일", hostsPath(), "이름과 IP 를 찾는 파일을 바꿉니다 (DNS 서버에는 묻지 않음)") +
 		" \x1b[1;33m0)\x1b[0m 돌아가기 (Enter, Esc+Enter 도 같음)\n"
 }
 
-// menu 는 m 키 설정 메뉴입니다. sel 은 고른 행, hosts 는 지금 목록의 서버들입니다.
-func (s *state) menu(c *console, sel row, hosts []string) {
+// menu 는 m 키 설정 메뉴입니다. sel 은 고른 행, srvs 는 지금 목록의 서버들입니다.
+func (s *state) menu(c *console, sel row, srvs []string) {
 	script, err := findScript("encrypt.sh")
 	if err != nil {
 		s.msg = err.Error()
 		return
 	}
-	fmt.Print(menuText(filepath.Dir(script), len(hosts)))
+	fmt.Print(menuText(filepath.Dir(script), len(srvs)))
 	n, ok := c.line("번호 선택: ")
 	n = strings.TrimSpace(n)
 	if !ok || n == "" || n == "0" || strings.Contains(n, "\x1b") {
 		return
 	}
-	if err := s.menuItem(c, n, sel, hosts); err != nil {
+	if err := s.menuItem(c, n, sel, srvs); err != nil {
 		fmt.Println("오류:", err)
 	}
+	loadNames() // user·user2 를 바꿨을 수 있다: 완료 판정·서버 분류를 새 이름으로
+	s.view = viewCache{}
+	s.stats = map[string]*resultInfo{} // o 목록의 완료 수도 이름에 달림
 	c.pause()
 }
 
-func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
+func (s *state) menuItem(c *console, n string, sel row, srvs []string) error {
 	script, err := findScript("encrypt.sh")
 	if err != nil {
 		return err
@@ -302,6 +365,16 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 	encrypt := func(args ...string) error {
 		return c.sh(append([]string{script}, args...)...)
 	}
+	// undo 는 비밀번호 저장이 실패했을 때 앞에서 바꾼 ID 를 되돌린다 (새 ID 와 옛 비밀번호가 짝이 되지 않게).
+	undo := func(saved *savedConf, err error, keep ...change) error {
+		if err == nil || saved == nil {
+			return err
+		}
+		if e := saved.revert(keep...); e != nil {
+			return fmt.Errorf("비밀번호를 저장하지 못했고(%v) ID 도 되돌리지 못했습니다: %v", err, e)
+		}
+		return fmt.Errorf("비밀번호를 저장하지 못해 %s 의 ID 를 바꾸기 전으로 되돌렸습니다 (%v)", saved.path, err)
+	}
 
 	switch n {
 	case "1", "2":
@@ -316,7 +389,11 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 			}
 			key, arg, kind = v+"_user", v, "rf"
 		} else {
-			h, err := input("호스트 (user.txt 에 적은 그대로, 또는 hostname·IP)", sel.host)
+			def := sel.host
+			if def == "-" {
+				def = sel.ip
+			}
+			h, err := input("호스트 (user.txt 에 적은 그대로, 또는 hostname·IP)", def)
 			if err != nil {
 				return err
 			}
@@ -330,15 +407,17 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 		if err != nil {
 			return err
 		}
+		var saved *savedConf
 		if id != "" {
 			if err := validID(id); err != nil {
 				return err
 			}
-			if !editKeys(c, rfConfFile(tool), 0o600, change{key, id}) {
+			var ok bool
+			if saved, ok = editKeys(c, rfConfFile(tool), 0o600, change{key, id}); !ok {
 				return nil
 			}
 		}
-		return encrypt(kind, arg)
+		return undo(saved, encrypt(kind, arg))
 	case "3":
 		conf := filepath.Join(tool, "bios.conf")
 		now, _ := confValues(conf)
@@ -369,8 +448,10 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 			}
 			changes = append(changes, change{key, v})
 		}
+		var saved *savedConf
+		var keep []change
 		if len(changes) > 0 {
-			editKeys(c, conf, 0o644, changes...)
+			saved, _ = editKeys(c, conf, 0o644, changes...)
 		}
 		for _, p := range []struct {
 			q    string
@@ -378,7 +459,14 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 		}{{"user1 비밀번호를 저장할까요 (encrypt.sh)?", nil}, {"user2 비밀번호를 저장할까요 (encrypt.sh 2)?", []string{"2"}}} {
 			if c.ask(p.q) {
 				if err := encrypt(p.args...); err != nil {
-					return err
+					return undo(saved, err, keep...)
+				}
+			}
+			if p.args == nil { // user1 은 끝났으므로 user2 에서 실패해도 되돌리지 않는다
+				for _, ch := range changes {
+					if ch.key == "user" {
+						keep = append(keep, ch)
+					}
 				}
 			}
 		}
@@ -388,21 +476,22 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 		if err != nil {
 			return err
 		}
-		if len(hosts) == 0 {
+		if len(srvs) == 0 {
 			return errors.New("목록에 서버가 없습니다")
 		}
 		args := []string{verify}
 		if c.ask("user2 도 확인할까요 (-user2)?") {
 			args = append(args, "-user2")
 		}
-		if !c.ask(fmt.Sprintf("%d대의 로그인을 확인할까요?", len(hosts))) {
+		fmt.Print("\n" + targetTable(s.t.rows, srvs))
+		if !c.ask(fmt.Sprintf("%d대의 로그인을 확인할까요?", len(srvs))) {
 			return nil
 		}
-		file, err := writeTargets(s.dir, hosts)
+		file, err := writeTargets(s.dir, targetLines(s.t.rows, srvs))
 		if err != nil {
 			return err
 		}
-		return c.sh(append(args, "-user", file)...)
+		return c.sh(append(append(args, "-user", file), hostsArgs()...)...)
 	case "5":
 		bios, err := findScript("bios.sh")
 		if err != nil {
@@ -425,7 +514,17 @@ func (s *state) menuItem(c *console, n string, sel row, hosts []string) error {
 		if c.stopped {
 			return nil
 		}
-		return c.sh(args...)
+		return c.sh(append(args, hostsArgs()...)...)
+	case "6":
+		p, err := input("hosts 파일 (기본 파일은 /etc/hosts)", hostsPath())
+		if err != nil {
+			return err
+		}
+		if err := useHosts(p); err != nil {
+			return fmt.Errorf("hosts 파일을 바꾸지 않았습니다: %v", err)
+		}
+		fmt.Printf("%s 을(를) 씁니다: 이름 %d개 (auth_info 를 끝낼 때까지)\n", hostsPath(), len(hosts.ip))
+		return nil
 	}
 	return errors.New("없는 번호입니다")
 }

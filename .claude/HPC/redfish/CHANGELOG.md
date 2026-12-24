@@ -4,6 +4,28 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 수정 (계정 덮어쓰기 안전장치) · 추가 (hosts·서버 단위 표시·배포판) - 2026-12-24
+
+- 점검 중 미리 친 입력이 덮어쓰기 질문의 답이 되던 문제, user1 비밀번호 오입력으로 전체를 덮어쓸 수 있던 문제(성공 0대면 서버 수 입력, `-y -overwrite` 거부), `r` 반복이 로그인 실패 차단을 무력화하던 문제를 고쳤습니다.
+- 관리자 계정은 바꾸지 않습니다(`account create`). 비활성·대소문자만 다른 계정은 따로 표시하고 `r` 에서 다시 시도하지 않습니다.
+- `auth_info`: 서버 1대 1줄, 대수는 관리망 IP 기준. hosts 파일(`-hosts`)로 이름을 찾고 `호스트이름 서비스IP 관리망IP` 로 표시합니다. `summary.tsv` 형식도 같습니다.
+- 배포판: `dist/` 와 `auth_info-dist` 브랜치(`install.sh`, RHEL8·RHEL6 바이너리).
+- `bin/biostool` sha256 `fac6a882f5a47d4a99bc9ff1898de8aa658e50ec3006e923161f9fbea4a4c197`, `bin/auth_info` sha256 `4c9fe58eaf4a765c5cea812b41240c07cb0fa2a2a6efcf84282c71a825ce878a`. 모의 서버 시험만 했습니다.
+
+### 고침 (계정 덮어쓰기·재실행 안전장치) - 2026-12-24
+
+- 덮어쓰기·생성 질문 직전에 입력을 비웁니다. 점검 중에 미리 친 `y` 가 덮어쓰기의 답이 되던 문제입니다(`auth_info` 의 질문도 같음).
+- user1 비밀번호를 잘못 저장하면 전체 서버를 덮어쓸 수 있던 문제: user1 로그인 0대 + 거부가 `auth_fail_stop` 이상이면 경고하고 대상 대수를 입력받습니다. `-y -overwrite` 는 user1 덮어쓰기를 거부합니다.
+- 벤더 admin·서버별 admin 과 이름이 같은 계정(대소문자 무시), 벤더를 모르는 서버의 기존 계정은 비밀번호·권한을 바꾸지 않습니다.
+- 새 상태 `ACCT_DISABLED`(비활성 계정), `NAME_CASE_DIFF`(대소문자만 다름). user1 덮어쓰기가 실패하면 user2 는 시도하지 않습니다.
+- 서버별 admin 을 `host:이름-m` 으로 적어도 `이름` 으로 실행할 때 찾습니다. Basic 인증만 되는 BMC 에서 틀린 비밀번호가 로그인 성공으로 보이던 문제를 고쳤습니다.
+- `auth_info`: `r` 은 `SKIPPED_AUTH_STOP`·`SKIPPED_WARMUP_FAIL` 에서 멈추고 다시 해도 같은 상태는 실행하지 않습니다. user1 의 `SKIP_EXISTS` 는 완료로 세지 않습니다. 계정 이름은 `bios.conf` 를 따르고(`m` 뒤에 다시 읽음), `result_dir` 를 따릅니다. 비밀번호 저장이 실패하면 바꾼 ID 를 되돌리고, 설정 파일은 임시 파일을 거쳐 한 번에 바꿉니다.
+- 대수를 계정 행이 아니라 서버(BMC IP) 단위로 셉니다. `auth_info` 의 목록·머리·`o` 화면·저장 파일은 서버당 한 줄이고(저장 파일의 `result` 열은 `status` 로 바뀜), `account create`·`verify` 요약도 같습니다. `account_result.tsv` 형식은 그대로입니다.
+- 대상 목록에 같은 서버를 IP·이름·`이름-m`·대소문자·FQDN·다른 이름으로 두 번 적으면 처음 것만 처리합니다(`create`·`change`·`verify`·`-cron`·`fix`·check 의 계정 생성). 한 BMC 에 로그인·생성이 두 번 나가던 문제입니다. FQDN 은 hosts 의 `이름-m.도메인` 도 찾습니다(BIOS 명령도 같음).
+- 계정 명령의 `user.txt` 두 번째 칸은 hostname 입니다(BIOS 명령에서는 그대로 태그). 없으면 이름에서 `-m` 을 뗀 것, IP 만 있으면 hosts 파일에서 거꾸로 찾습니다. `-from`·`fix`·`account_retry.txt` 에서도 유지됩니다.
+- `auth_info`: 서버를 hostname·서비스 IP·관리 IP 로 보이고, `-hosts <파일>`(`m` → 6)로 hosts 파일을 고릅니다. 저장 파일·`summary.tsv`·`done_*.list` 의 열이 바뀌었습니다. DNS 서버는 쓰지 않습니다.
+- `dist/`: `auth_info` 배포판(설치 스크립트·문서)과 이를 만드는 `dist/make_dist.sh`. 계정 전용 빌드 태그 `acctonly`.
+
 ### 추가 (`auth_info` 실행·설정, `account create` 자동 실행) - 2026-12-24
 
 - `auth_info`: `r` 자동 재실행(서버별 최대 3회, AUTH_FAIL 2회), `c` 계정 생성 1회, `m` 설정(벤더·서버별 admin, user1·user2, 암호 파일, 로그인 확인, fix), `o` 결과 파일 선택, `?` 도움말, `done_<시각>.list`, `S` 의 `summary.tsv`(`ip<TAB>[상태]`). 6400행에서 키 처리 27~29ms → 0.1ms (랩 측정).

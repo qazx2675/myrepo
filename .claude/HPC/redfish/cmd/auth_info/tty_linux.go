@@ -58,3 +58,16 @@ func isTTY(fd int) bool {
 	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&t)))
 	return e == 0
 }
+
+// flushInput 은 아직 읽지 않은 터미널 입력을 버립니다 (tcflush TCIFLUSH).
+func flushInput(fd int) {
+	const tcflsh = 0x540B
+	syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), tcflsh, 0 /* TCIFLUSH */)
+}
+
+// keepOwner 는 새로 쓴 파일의 소유자를 원본과 같게 합니다 (권한이 없으면 그대로 둠).
+func keepOwner(path string, fi os.FileInfo) {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		os.Chown(path, int(st.Uid), int(st.Gid))
+	}
+}
