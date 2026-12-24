@@ -107,6 +107,12 @@ func parseRefList(text string) ([]refEntry, error) {
 	return out, nil
 }
 
+// refArgEntries 는 -ref 값(쉼표·세미콜론·공백 구분 hostname)의 비교서버입니다
+// (태그 없음 — 태그 모드에서는 태그 있는 대상이 NO_REFERENCE 가 됨).
+func refArgEntries(s string) ([]refEntry, error) {
+	return parseRefList(strings.NewReplacer(",", "\n", ";", "\n", " ", "\n", "\t", "\n").Replace(s))
+}
+
 func loadRefList(path string) ([]refEntry, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -764,7 +770,7 @@ func (e *allEnv) classify(h *allHost) {
 					h.Detail = tl + " 의 기준이 " + e.refLabel + " 에 없음"
 				}
 			} else {
-				h.Status, h.Detail = StatusNoReference, "모델 키 "+s.Key+" 의 기준이 diff.txt 에 없음"
+				h.Status, h.Detail = StatusNoReference, "모델 키 "+s.Key+" 의 기준이 "+e.refLabel+" 에 없음"
 			}
 		}
 		return
@@ -1061,7 +1067,7 @@ func cmdAllCheck(args []string) error {
 	fs, o := newFlagSet("allcheck")
 	diff := fs.String("diff", "diff.txt", "기준(정상 설정값) 호스트 목록: 한 줄에 hostname")
 	expAttrs := fs.Bool("export-attrs", false, "읽은 BIOS 속성을 호스트마다 <결과 폴더>/attrs/<호스트>.json 으로 저장 (diff·vimdiff 로 눈으로 비교)")
-	ref := fs.String("ref", "", "비교서버 hostname (쉼표로 여러 개 가능). 지정하면 -diff 파일을 읽지 않고 리포트가 '비교서버' 표기를 씁니다")
+	ref := fs.String("ref", "", "비교서버 hostname (쉼표·공백으로 여러 개 가능). 지정하면 -diff 파일을 읽지 않고 리포트가 '비교서버' 표기를 씁니다")
 	ignore := fs.String("ignore", "ignore_attrs.txt", "비교에서 제외할 속성 목록 (없으면 내장 기본 목록)")
 	listMax := fs.Int("list-max", 20, "차이 상세·특이사항·오류에 나열할 최대 호스트 수")
 	diffMax := fs.Int("diff-max", 30, "호스트당 터미널에 보일 차이 속성 최대 수")
@@ -1097,8 +1103,7 @@ func cmdAllCheck(args []string) error {
 		if explicitDiff {
 			return fmt.Errorf("-ref 와 -diff 는 함께 쓸 수 없습니다 (비교서버를 직접 지정하거나 목록 파일을 쓰십시오)")
 		}
-		// -ref 는 쉼표·세미콜론 구분 hostname 만 받는다 (태그 없음 — 태그 모드에서는 태그 있는 대상이 NO_REFERENCE 가 됨).
-		if entries, err = parseRefList(strings.NewReplacer(",", "\n", ";", "\n").Replace(*ref)); err != nil {
+		if entries, err = refArgEntries(*ref); err != nil {
 			return err
 		}
 		if len(entries) == 0 {

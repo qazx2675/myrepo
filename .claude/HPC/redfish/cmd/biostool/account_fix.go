@@ -999,6 +999,7 @@ func (y fixYesPrompter) Confirm(q string, _ bool) (bool, error) {
 	return true, nil
 }
 func (y fixYesPrompter) interactive() bool { return prInteractive(y.acctPrompter) }
+func (y fixYesPrompter) secretOK() bool    { return prSecretOK(y.acctPrompter) }
 func (y fixYesPrompter) flushInput()       { prFlushInput(y.acctPrompter) }
 func (y fixYesPrompter) flushOut()         { prFlushOut(y.acctPrompter) }
 func (y fixYesPrompter) menuChoose() bool  { return prMenu(y.acctPrompter) }

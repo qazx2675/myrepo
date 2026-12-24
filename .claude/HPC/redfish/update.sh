@@ -23,6 +23,12 @@ work="" # ZIP 을 푼 임시 폴더 (끝나면 지움)
 cleanup() { [ -n "$work" ] && rm -rf "$work"; return 0; }
 
 main() {
+  case "${1:-}" in
+    -h | --help)
+      sed -n '2,/^set -/p' "$0" | sed '$d; s/^# \{0,1\}//'
+      return 0
+      ;;
+  esac
   local src_arg="${1:-}" src zip
   trap cleanup EXIT
 

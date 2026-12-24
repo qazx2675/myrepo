@@ -10,6 +10,7 @@
 #          bin/biostool allcheck -ref <비교서버> -export-attrs 실행(GET 4번/호스트, 로그인 1회).
 #          호스트마다 results/<일시>_all/attrs/<호스트>.json 이 만들어지고, 같은 폴더의 비교 리포트도 함께 나옵니다.
 set -euo pipefail
+caller_pwd="$PWD"
 cd "$(dirname "$0")"
 . ./lib.sh
 
@@ -67,6 +68,11 @@ if [ ${#pos[@]} -lt 1 ]; then
   exit 1
 fi
 ref="${pos[0]}"
+
+# 파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준으로 (lib.sh fix_path_args 는 전역 args 를 고친다)
+args=(${opts[@]+"${opts[@]}"})
+fix_path_args "$caller_pwd"
+opts=(${args[@]+"${args[@]}"})
 
 select_bin || exit 2
 

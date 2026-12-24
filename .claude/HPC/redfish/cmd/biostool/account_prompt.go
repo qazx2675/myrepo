@@ -27,11 +27,13 @@ var errPromptAbort = errors.New("입력이 취소되었습니다")
 
 // 선택 구현 (없으면 터미널과 같이 동작하는 기본값):
 //   - acctInteractive: 질문을 받을 수 있는가 (터미널 구현: -stdin-ok 이거나 표준입력이 터미널, TUI 는 항상)
+//   - acctSecretInput: 비밀번호를 입력받을 수 있는가 (터미널 구현: 표준입력이 터미널일 때만)
 //   - acctFlusher:     앞에서 눌러 둔 키를 비움 (터미널 구현만 — 점검 중 친 Enter 가 답으로 읽히지 않게)
 //   - acctOutFlusher:  Out 에 쌓은 글을 화면에 반영 (TUI 만)
 //   - acctMenuChooser: 권한을 번호 입력 줄이 아니라 Choose 목록으로 고르는 구현 (TUI 만)
 type (
 	acctInteractive interface{ interactive() bool }
+	acctSecretInput interface{ secretOK() bool }
 	acctFlusher     interface{ flushInput() }
 	acctOutFlusher  interface{ flushOut() }
 	acctMenuChooser interface{ menuChoose() bool }
@@ -40,6 +42,14 @@ type (
 func prInteractive(pr acctPrompter) bool {
 	if i, ok := pr.(acctInteractive); ok {
 		return i.interactive()
+	}
+	return true
+}
+
+// prSecretOK 는 비밀번호(Secret)를 입력받을 수 있는지입니다. 비밀번호는 터미널에서만 받으므로 -stdin-ok 파이프에서는 false.
+func prSecretOK(pr acctPrompter) bool {
+	if s, ok := pr.(acctSecretInput); ok {
+		return s.secretOK()
 	}
 	return true
 }
@@ -76,6 +86,8 @@ func (p *termPrompter) Out() io.Writer { return p.w }
 
 // interactive 는 터미널이 아니면 -stdin-ok 없이는 묻지 않는 규칙입니다.
 func (p *termPrompter) interactive() bool { return p.stdinOK || stdinIsTerminal(p.in) }
+
+func (p *termPrompter) secretOK() bool { return stdinIsTerminal(p.in) }
 
 func (p *termPrompter) flushInput() {
 	if stdinIsTerminal(p.in) {

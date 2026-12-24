@@ -4,6 +4,19 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 수정 (`bios.sh` 전체 검토에서 나온 8건) - 2026-12-24
+
+- 점검 끝 계정 생성 질문(기본 Y): user1 비밀번호를 잘못 저장한 채 Enter 하면 user1 이 없는 서버에 틀린 비밀번호로 계정이 만들어지던 문제. `access`·`fix` 와 같은 판정으로 경고하고 서버 수를 입력받습니다(TUI·`-plain`·`check`, 관리자 ID 직접 입력도 같음).
+- `srv1` 과 `srv1-m` 을 함께 적으면 `check.res_<user>`·요약의 difference 건수가 두 배가 되고 같은 줄이 두 번 나오던 문제: 이름이 같은 대상은 처음 줄만 점검합니다.
+- `-auto`·`-auto-check` 가 대상 파일·비밀번호 파일이 없어 시작하지 못하면 이전 `check.res_<user>` 의 OK 가 남던 문제: 시작할 때 지웁니다.
+- `check -stdin-ok`: 인증 실패 서버가 있으면 파이프로 넣은 `Y` 를 관리자 ID 로 읽어 설정이 늘 취소되던 문제: 터미널이 아니면 관리자 ID 를 묻지 않습니다.
+- `allcheck -ref "a b"`: 공백 뒤의 비교서버를 말없이 버리던 문제(`bios.sh -ref` 처럼 공백도 구분자).
+- `allcheck -ref`·`export` 의 `summary.tsv` 가 `diff.txt 에 없음` 이라고 적던 문구를 `비교서버 입력 에 없음` 으로.
+- `ucsm`·`export` 의 `-conf`·`-user`·`-hosts` 상대경로를 다른 명령처럼 호출한 폴더 기준으로 찾습니다.
+- `update -h` 가 사용법 대신 오류를 내던 문제.
+- 시험: `testcase/bios_wrapper_case.sh`(래퍼), 모의 BMC 540대에서 점검·전체비교·`check.res` 판정을 정답과 대조(모두 일치), TUI 수정 3가지의 실제 쓰기 대상 확인(재부팅 요청 0건). 실장비 시험은 하지 않았습니다.
+- `bin/biostool` sha256 `1f10e517eb439ad0a8fea66b86c0bca35646636e98a1669b3a7d87448e418f0f`.
+
 ### 수정 (`access` 의 user1 비밀번호 오입력 방지) - 2026-12-24
 
 - user1 비밀번호를 잘못 저장한 채 `bash bios.sh access`(`account_verify.sh`)의 생성 질문에 `y` 하면 user1 이 없는 서버에 틀린 비밀번호로 계정이 만들어지던 문제: `fix` 와 같은 판정(`passSuspectState`)으로 경고하고 `y` 대신 서버 수를 입력받습니다. 관리자 계정 직접 입력도 같습니다. `-no-prompt` 는 목록에 없는 서버에 로그인해 보지 않습니다.

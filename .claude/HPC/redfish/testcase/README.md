@@ -55,6 +55,10 @@ mock 은 기본으로 **비인증 ServiceRoot 를 401** 로 막습니다(클라�
 
 합성 데이터(`testdata/`)와 mock 으로 만든 시험이므로 실제 BMC 의 동작(벤더별 ServiceRoot 응답, 잠금 정책 등)은 검증하지 않습니다. 실장비에서 확인할 항목은 [FIRST_RUN.md](../FIRST_RUN.md) 26~30 입니다.
 
+## bios_wrapper_case.sh
+
+`bash testcase/bios_wrapper_case.sh` — `bios.sh` 래퍼 시험 (BMC·Go 불필요). 비대화형 실행이 시작하지 못했을 때 옛 `check.res_<user>` 를 남기지 않는지, `ucsm`·`export` 가 호출한 폴더의 파일을 찾는지, `update -h` 를 봅니다.
+
 ## demo_env.sh — 직접 눌러 보는 모의 환경
 
 TUI·전체비교·수정을 실제 장비 없이 눌러 보는 환경입니다 (`start` / `status` / `stop`, 시험 폴더 `/tmp/bios_demo`).

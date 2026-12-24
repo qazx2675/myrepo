@@ -9,6 +9,7 @@
 #          bin/biostool ucsm 실행. 대상 파일의 각 줄은 블레이드 BMC 가 아니라 UCSM(Fabric Interconnect VIP) 주소입니다.
 # UCSM 에 보내는 호출은 aaaLogin / configResolveClass(읽기) / aaaLogout 뿐입니다.
 set -euo pipefail
+caller_pwd="$PWD"
 cd "$(dirname "$0")"
 . ./lib.sh
 
@@ -47,6 +48,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# 파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준으로 (lib.sh fix_path_args)
+fix_path_args "$caller_pwd"
 select_bin || exit 2
 
 # 인자로 -conf/-user/-profile 을 바꿨으면 그 값을, 아니면 기본 파일명을 점검 대상으로 삼는다.

@@ -312,7 +312,31 @@ func classifyTargets(conf *Config, rfInputs, xmlInputs []string, hostsPath strin
 	for i := range xml {
 		xml[i].XML = true
 	}
-	return append(rf, xml...), nil
+	return dropSameHostname(rf, xml), nil
+}
+
+// dropSameHostname 은 rf 다음 xml 순서의 한 목록에서 호스트 이름이 같은 대상("srv1" 과 "srv1-m")을 처음 것만 남깁니다
+// (parseList 는 글자가 같은 줄만 지움. 남겨 두면 결과가 호스트 이름으로 합쳐져 건수가 두 배가 됨). 두 목록에 다 있으면 xml 쪽을 남깁니다.
+func dropSameHostname(rf, xml []Target) []Target {
+	seen := map[string]bool{}
+	for _, t := range xml {
+		seen[t.Hostname] = true
+	}
+	var out []Target
+	for _, t := range rf {
+		if !seen[t.Hostname] {
+			seen[t.Hostname] = true
+			out = append(out, t)
+		}
+	}
+	seen = map[string]bool{}
+	for _, t := range xml {
+		if !seen[t.Hostname] {
+			seen[t.Hostname] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // isIPInput 은 입력이 IP(포트 붙은 것 포함)인지 봅니다.

@@ -21,6 +21,7 @@ import (
 //     입력한 계정으로도 로그인되지 않은 호스트는 다시 보여 주고 다른 계정을 받습니다 (최대 manualMaxRounds 번).
 //     관리자 ID 를 빈 값으로 넣으면 user1 없는 호스트를 건너뛸지 [y/N] 로 묻고, n 이면 ID 를 다시 받습니다.
 //     user2 권한은 로그인 전에 인증 없는 ServiceRoot 로 확인한 벤더로 묻습니다 (resolveVendor).
+//  user1 로 로그인된 서버가 한 대도 없고 비밀번호 오입력이 의심되면(checkPassSuspect) 1·2·3 은 Enter·y 대신 서버 수를 입력해야 만듭니다.
 //  1·2 의 user2 권한 질문이 실패해도 그 묶음만 만들지 않고 3·4 는 계속합니다.
 //
 //  4. (user2 설정 시) 1순위 계정으로 접속했고 user2 가 목록에 있는 호스트 → user2 로 로그인을 호스트당 1회만 해 봅니다 (읽기 전용).
@@ -168,6 +169,15 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	var done [][]*acctHost // 실제로 처리한 호스트별 계정 칸 (결과 파일·재점검)
 
 	// 1·2: 확인 한 번으로 함께 만든다.
+	// user1 비밀번호 오입력이 의심되면 Enter·y 대신 서버 수를 받는다 (틀린 비밀번호로 user1 을 만들면 다음 실행의 의심 판정까지 풀린다).
+	suspect := false
+	if len(fb)+len(unfix) > 0 && !dryRun && !noPrompt && prInteractive(pr) && !primaryWorks(run) {
+		var warn strings.Builder // 진행 표시 중에는 화면에 쓰지 않고 모았다가 쓴다 (TUI)
+		pr.Progress("1순위 비밀번호 확인 중", func() {
+			suspect = checkPassSuspect(&warn, env, rc.ToolDir, run, fb, unfix, rc.Conf.AuthFailStop, workers)
+		})
+		fmt.Fprint(w, warn.String())
+	}
 	var needFB, needU2 [][]*acctHost
 	for _, h := range fb {
 		g := markNeed(newCreateHosts(h.Target, specs), h, credFallback)
@@ -214,7 +224,7 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 			if len(needFB) > 0 {
 				fmt.Fprintln(w, "만든 뒤에는 계정을 만들거나 바꾼 호스트를 모두 다시 점검해 결과를 합쳐 보여 줍니다.")
 			}
-			ok, err := confirmCreateP(pr, createWhat(both), af)
+			ok, err := confirmVerifyCreate(pr, createWhat(both), len(both), suspect, af)
 			if err != nil {
 				return nil, err
 			}
@@ -239,7 +249,9 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	}
 
 	// 3: AUTH_FAIL 호스트는 운영자가 입력한 관리자 계정으로.
-	if len(unfix) > 0 {
+	if len(unfix) > 0 && suspect && prSecretOK(pr) && !confirmCount(pr, "user1 을 만들", len(unfix)) {
+		fmt.Fprintln(w, "관리자 계정으로 만들지 않습니다.")
+	} else if len(unfix) > 0 {
 		done = append(done, manualCreate(env, unfix, af, dryRun, pr, p, workers)...)
 	}
 	// 4: 1순위 계정으로 접속한 호스트의 user2 로그인 확인 → 거부되면 [y/N] 으로 비밀번호 재설정.
@@ -257,6 +269,72 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 		return nil, err // dry-run 은 BMC 에 쓰지 않았으므로 바뀐 호스트가 없다 (다시 점검하지 않음)
 	}
 	return changed, err
+}
+
+// primaryWorks 는 점검한 서버 중 1순위 계정으로 로그인된 서버가 있는지 봅니다 (있으면 비밀번호는 맞음, Cisco XML 대상은 보지 않음).
+func primaryWorks(run *checkRun) bool {
+	for _, h := range run.Hosts {
+		if h != nil && !h.Target.XML && h.Status == "" && h.CredSource == credPrimary {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPassSuspect 는 점검한 목록에서 user1 비밀번호 오입력을 의심하는지 봅니다 (읽기 전용, passSuspectState).
+// 1순위 계정으로 로그인된 서버가 한 대도 없을 때(primaryWorks)만 부릅니다. fb 는 user1 이 "없어서" 거부됐을 수 있으므로, rf.conf 계정으로
+// 계정 목록을 봐서 user1 이 있는데(활성) 거부한 서버만 거부로 셉니다 (user1 은 다시 로그인해 보지 않음).
+func checkPassSuspect(w io.Writer, env *acctEnv, dir string, run *checkRun, fb, unfix []*hostCheck, limit, workers int) bool {
+	here := map[string]bool{}
+	for _, h := range run.Hosts {
+		if h != nil {
+			here[normalizeAcctKey(h.Target.Input)] = true
+		}
+	}
+	rejected := len(unfix)
+	if limit > 0 && rejected < limit {
+		rejected += env.countUser1Listed(fb, workers)
+	}
+	var m map[string]*acctState
+	if dir != "" {
+		var err error
+		if m, err = loadAcctState(acctStatePath(dir)); err != nil {
+			fmt.Fprintln(w, "경고: 상태 파일을 읽지 못했습니다: "+err.Error())
+		}
+	}
+	return passSuspectState(w, env, rejected, here, m, limit, "이대로 진행하면 user1 이 없는 서버에 그 비밀번호로 계정이 만들어집니다.")
+}
+
+// countUser1Listed 는 rf.conf 계정으로 계정 목록을 봐서 user1 이 활성으로 있는 서버 수입니다 (GET 만, 읽지 못한 서버는 세지 않음).
+func (e *acctEnv) countUser1Listed(hs []*hostCheck, workers int) int {
+	listed := make([]bool, len(hs))
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := range hs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer func() { <-sem; wg.Done() }()
+			adm := e.loginAdminRO(hs[i].Target)
+			if adm.c == nil {
+				return
+			}
+			defer adm.c.Close()
+			h := newAcctHost(hs[i].Target, "verify")
+			h.User = e.conf.User
+			ms, err := listAccounts(adm.c, accountsCollection(adm.c))
+			h.markUser1(ms, err)
+			listed[i] = h.u1Listed && !h.disabled
+		}(i)
+	}
+	wg.Wait()
+	n := 0
+	for _, v := range listed {
+		if v {
+			n++
+		}
+	}
+	return n
 }
 
 // changedTargets 는 실제로 바뀐 호스트입니다: 계정 칸 중 하나라도 CREATED·ROLE_UPDATED·PASS_RESET 이면 포함합니다
@@ -428,6 +506,9 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		return nil
 	case !prInteractive(pr):
 		fmt.Fprintf(w, "\n%s — 관리자 계정 직접 입력은 묻지 않습니다.\n", msgNonInteractive)
+		return nil
+	case !prSecretOK(pr): // -stdin-ok 파이프: ID 를 물으면 뒤 질문의 답(Y)을 삼키고, 비밀번호는 받을 수 없다
+		fmt.Fprintln(w, "\n표준입력이 터미널이 아니므로 관리자 계정 직접 입력은 묻지 않습니다 (비밀번호는 터미널에서만 입력).")
 		return nil
 	}
 	specs := env.accounts()

@@ -262,6 +262,7 @@ type runContext struct {
 	Targets  []Target
 	Password string         // 메모리에서만 사용. 출력 금지.
 	Fallback *fallbackCreds // rf.conf 의 2순위 계정 (nil 이면 기능 꺼짐). 출력 금지.
+	ToolDir  string         // 툴 폴더 (bios.conf 가 있는 곳). 점검 끝 계정 생성의 비밀번호 의심 판정이 상태 파일을 읽을 때만 씀.
 }
 
 // prepareWarnOut 은 prepare 의 경고·알림(rf.conf) 출력 곳입니다. TUI 가 열려 있는 동안에는 흐름(tui_flow.go)이
@@ -314,7 +315,7 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 	if err != nil {
 		return nil, err
 	}
-	rc := &runContext{Conf: conf, Targets: targets}
+	rc := &runContext{Conf: conf, Targets: targets, ToolDir: toolDir(o.conf)}
 	if o.fromDump == "" {
 		if rc.Password, err = readPassword(conf.PassFile, conf.KeyFile); err != nil {
 			return nil, err
