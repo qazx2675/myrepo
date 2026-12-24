@@ -281,6 +281,7 @@ func tuiOpen(env tuiEnv) (*TUI, error) {
 	u := &TUI{env: env, restore: restore, keys: make(chan tuiKey, 256), done: make(chan struct{}), filter: tuiFilterAll}
 	_, h := env.Size()
 	u.bodyH = tuiMaxInt(h-8, 1)
+	setPaceTUI(true)
 	go u.readKeys()
 	return u, nil
 }
@@ -348,6 +349,7 @@ func (u *TUI) Suspend(fn func()) error {
 			io.WriteString(env.Out, tuiEnterScreen)
 			u.env, u.restore, u.closed, u.last = env, restore, false, ""
 			u.keys, u.done = make(chan tuiKey, 256), make(chan struct{})
+			setPaceTUI(true)
 			go u.readKeys()
 			return nil
 		}
@@ -365,6 +367,7 @@ func (u *TUI) Close() {
 		return
 	}
 	u.closed = true
+	setPaceTUI(false)
 	close(u.done)
 	io.WriteString(u.env.Out, tuiLeaveScreen)
 	u.restore()
@@ -708,6 +711,19 @@ func (u *TUI) Browse() TUIAction {
 	return act
 }
 
+// paceRune 은 동시 실행 수(pace.go)에 쓰는 키면 그 글자, 아니면 0 입니다.
+func paceRune(k tuiKey) rune {
+	switch k.k {
+	case tkRune:
+		return k.r
+	case tkEnter:
+		return paceEnter
+	case tkEsc:
+		return paceEsc
+	}
+	return 0
+}
+
 // Progress 는 fn 을 다른 goroutine 에서 돌리며 진행 줄을 보여 줍니다. 그동안 결과 보기 키는 그대로 동작하고
 // Ctrl+X 는 취소 요청(j.Canceled 닫힘), q/Esc 는 관리망 그룹 줄에서 벤더 줄로 돌아가기만 하고 끝내지 않습니다
 // (Tab·e·r 도 무시). fn 이 끝날 때까지 기다려 그 오류를 돌려줍니다.
@@ -731,6 +747,7 @@ func (u *TUI) Progress(title string, fn func(j *TUIJob) error) error {
 		case k.isRune(tuiCtrlX):
 			j.doCancel()
 			u.msg = "취소를 요청했습니다 — 작업이 멈추기를 기다리는 중"
+		case paceRune(k) != 0 && paceKey(paceRune(k)):
 		case (k.k == tkEsc || k.isRune('q', 'Q')) && u.back():
 		case k.k == tkEsc || k.isRune('q', 'Q', 'e', 'E'):
 			u.msg = "작업 중입니다 — 취소는 Ctrl+X"
@@ -1474,6 +1491,9 @@ func (u *TUI) hintItems() []string {
 		out = append(out, "[진행]")
 		if u.inGroup {
 			out = append(out, quit)
+		}
+		if paceActive() {
+			out = append(out, "+/- 동시 수", "숫자+Enter 동시 수 지정")
 		}
 		return append(out, "Ctrl+X 작업 취소", "? 도움말")
 	}

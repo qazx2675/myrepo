@@ -125,13 +125,14 @@ func probeHandoffUser2(rc *runContext, hs []*hostCheck, workers int, w io.Writer
 	}
 	pg := newAcctProgress()
 	pg.start(1, "user2 확인", len(ps), "확인", "안 됨")
-	sem := make(chan struct{}, workers)
+	pool := newPool(workers, len(ps))
+	defer pool.done()
 	var wg sync.WaitGroup
 	for _, h := range ps {
 		wg.Add(1)
-		sem <- struct{}{}
+		pool.acquire()
 		go func(h *hostCheck) {
-			defer func() { <-sem; wg.Done() }()
+			defer func() { pool.release(); wg.Done() }()
 			c := NewClient(ClientOpts{BaseURL: h.Target.BaseURL(), User: rc.Conf.User, Pass: rc.Password, Insecure: rc.Conf.Insecure,
 				Timeout: rc.Conf.Timeout, Retries: rc.Conf.Retries, Mode: ModeReadOnly, Gap: checkClientGap})
 			defer c.Close()

@@ -1221,6 +1221,9 @@ func isAcctFailure(st string) bool {
 // (표본 acctWarmFailMin 이상) 남은 호스트는 skip 합니다. 그 뒤는 workers 개 워커로 병렬 처리합니다.
 // fn(i) 은 i 번째 호스트의 최종 상태를 돌려줍니다. 각 호출은 자기 칸에만 써야 합니다.
 func runAcctPool(n, workers, warm int, fn func(i int) string, skip func(i int)) {
+	pool := newPool(workers, n)
+	defer pool.done()
+	pool.setWarm(warm > 0)
 	next := 0
 	if warm > n {
 		warm = n
@@ -1237,30 +1240,16 @@ func runAcctPool(n, workers, warm int, fn func(i int) string, skip func(i int)) 
 		}
 		return
 	}
-	if workers < 1 {
-		workers = 1
-	}
-	if workers > n-next {
-		workers = n - next
-	}
-	if workers < 1 {
-		return
-	}
-	idx := make(chan int)
+	pool.setWarm(false)
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range idx {
-				fn(i)
-			}
-		}()
-	}
 	for ; next < n; next++ {
-		idx <- next
+		pool.acquire()
+		wg.Add(1)
+		go func(i int) {
+			defer func() { pool.release(); wg.Done() }()
+			fn(i)
+		}(next)
 	}
-	close(idx)
 	wg.Wait()
 }
 
@@ -1831,7 +1820,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		need, hostsN, cleared = dropUser1Creates(need)
 		if hostsN > 0 {
 			resets -= cleared
-			fmt.Printf("\n1순위 계정 비밀번호가 의심되어 -y 로는 서버 %d대에 1순위 계정을 만들지 않습니다 (NEED_CREATE 로 남음). pass.enc 를 확인한 뒤, 맞다면 -y 없이 실행해 답하십시오.\n", hostsN)
+			fmt.Printf("\n1순위 계정 비밀번호가 의심되어 -y 로는 서버 %d대에 1순위 계정을 만들지 않습니다 ("+uiName("NEED_CREATE")+" 상태로 남음). pass.enc 를 확인한 뒤, 맞다면 -y 없이 실행해 답하십시오.\n", hostsN)
 		}
 		if len(need) == 0 {
 			path, werr := writeAcctResult(dir, hosts)
@@ -1869,12 +1858,12 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			if suspect > 0 && af.yes && af.overwrite && !af.noPrompt {
 				before := resetServers(need)
 				if n := dropUser1Resets(need); n > 0 {
-					fmt.Printf("\n1순위 계정 비밀번호가 의심되어 -y -overwrite 여도 서버 %d대의 기존 계정은 덮어쓰지 않습니다 (NEED_RESET 으로 남음). pass.enc 를 확인한 뒤, 맞다면 -y 없이 실행해 답하십시오.\n", before-resetServers(need))
+					fmt.Printf("\n1순위 계정 비밀번호가 의심되어 -y -overwrite 여도 서버 %d대의 기존 계정은 덮어쓰지 않습니다 ("+uiName("NEED_RESET")+" 상태로 남음). pass.enc 를 확인한 뒤, 맞다면 -y 없이 실행해 답하십시오.\n", before-resetServers(need))
 					resets -= n
 				}
 			}
 			if resets > 0 && !confirmOverwrite(pr, af, need, suspect > 0) {
-				fmt.Printf("덮어쓰지 않습니다. 서버 %d대의 기존 계정은 결과에 NEED_RESET 으로 남고, 덮어쓸 때까지 다음 실행에도 대상으로 나옵니다.\n", resetServers(need))
+				fmt.Printf("덮어쓰지 않습니다. 서버 %d대의 기존 계정은 결과에 "+uiName("NEED_RESET")+" 상태로 남고, 덮어쓸 때까지 다음 실행에도 대상으로 나옵니다.\n", resetServers(need))
 				for _, h := range flattenAcct(need) {
 					h.reset = false
 				}
@@ -2230,7 +2219,7 @@ func printEncryptGuide(w io.Writer, hosts []*acctHost, conf *Config) {
 	fmt.Fprintln(w, "※ pass.enc 는 자동으로 바꾸지 않았습니다. 새 비밀번호로 바꾸려면 아래 명령을 복사해 실행하십시오 (csh/tcsh/bash 공통, 비밀번호는 실행 중 직접 입력):")
 	fmt.Fprintf(w, "    cd %s; bash encrypt.sh\n", cshQuote(wd))
 	if bad > 0 {
-		fmt.Fprintf(w, "※ 변경되지 않은 호스트 %d대는 이전 비밀번호가 그대로입니다. pass.enc 를 바꾸면 그 호스트는 점검에서 AUTH_FAIL 이 됩니다.\n", bad)
+		fmt.Fprintf(w, "※ 변경되지 않은 호스트 %d대는 이전 비밀번호가 그대로입니다. pass.enc 를 바꾸면 그 호스트는 점검에서 "+uiName("AUTH_FAIL")+" 상태가 됩니다.\n", bad)
 		fmt.Fprintln(w, "  전부 성공한 뒤에 바꾸거나, 실패 호스트를 먼저 정리하십시오 (결과 파일의 result 열 참고).")
 	}
 }

@@ -236,7 +236,11 @@ func (p *progress) lineLocked() string {
 	if p.extra != nil {
 		s += p.extra()
 	}
-	return s + fmt.Sprintf(" · 경과 %02d:%02d", el/60, el%60)
+	s += fmt.Sprintf(" · 경과 %02d:%02d", el/60, el%60)
+	if p.interactive {
+		s += paceText()
+	}
+	return s
 }
 
 // okTag 는 성공 여부를 카운터 이름으로 바꿉니다.

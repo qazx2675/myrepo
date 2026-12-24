@@ -345,7 +345,7 @@ func (j *rerunJob) loop(targets []string) {
 	j.tries, j.authFail = map[string]int{}, map[string]bool{}
 	for i := 1; ; i++ {
 		if suspect(j.t.rows) {
-			fmt.Fprintln(j.out, "\n반복 중지: 1순위 계정으로 로그인된 서버가 없고 여러 대가 비밀번호 재설정 필요(NEED_RESET) 상태입니다. 설정한 비밀번호(pass.enc)가 틀렸을 수 있습니다.\n"+
+			fmt.Fprintln(j.out, "\n반복 중지: 1순위 계정으로 로그인된 서버가 없고 여러 대가 비밀번호 재설정 필요 상태입니다. 설정한 비밀번호(pass.enc)가 틀렸을 수 있습니다.\n"+
 				"비밀번호를 확인한 뒤, 맞다면 c 를 눌러 서버 수를 입력하십시오.")
 			return
 		}
@@ -643,7 +643,7 @@ func targetTable(rows []row, targets []string) string {
 	line := func(c ...string) {
 		sb.WriteString("  " + tuiPadR(c[0], 24) + "  " + tuiPadR(c[1], 15) + "  " + c[2] + "\n")
 	}
-	line("hostname", "서비스 IP", "관리 IP")
+	line(koHeads["hostname"], "서비스 IP", "관리 IP")
 	for i, h := range targets {
 		if i == 5 {
 			fmt.Fprintf(&sb, "  … 외 %d대\n", len(targets)-i)

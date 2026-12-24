@@ -98,8 +98,11 @@ func sweepHosts(n, workers, authStop int, work func(i int) hostOutcome, skip fun
 		}
 	}()
 
+	pool := newPool(workers, n)
+	defer pool.done()
 	next, authFails := 0, 0
 	if authStop > 0 {
+		pool.setWarm(true)
 		attempts, loggedIn := 0, false
 		for next < n && !loggedIn && attempts < authStop {
 			o := work(next)
@@ -116,6 +119,7 @@ func sweepHosts(n, workers, authStop int, work func(i int) hostOutcome, skip fun
 			}
 			attempts++
 		}
+		pool.setWarm(false)
 		if authFails >= authStop {
 			for ; next < n; next++ {
 				skip(next)
@@ -124,43 +128,32 @@ func sweepHosts(n, workers, authStop int, work func(i int) hostOutcome, skip fun
 		}
 	}
 
-	if workers > n-next {
-		workers = n - next
-	}
-	if workers < 1 {
-		workers = 1
-	}
 	var mu sync.Mutex
 	stopped := false
-	idx := make(chan int)
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range idx {
-				mu.Lock()
-				st := stopped
-				mu.Unlock()
-				if st {
-					skip(i)
-					continue
-				}
-				if work(i) == outAuthFail && authStop > 0 {
-					mu.Lock()
-					authFails++
-					if authFails >= authStop {
-						stopped = true
-					}
-					mu.Unlock()
-				}
-			}
-		}()
-	}
 	for ; next < n; next++ {
-		idx <- next
+		pool.acquire() // 동시 실행 수는 실행 중에 바뀔 수 있다 (pace.go)
+		mu.Lock()
+		st := stopped
+		mu.Unlock()
+		if st {
+			pool.release()
+			skip(next)
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer func() { pool.release(); wg.Done() }()
+			if work(i) == outAuthFail && authStop > 0 {
+				mu.Lock()
+				authFails++
+				if authFails >= authStop {
+					stopped = true
+				}
+				mu.Unlock()
+			}
+		}(next)
 	}
-	close(idx)
 	wg.Wait()
 }
 

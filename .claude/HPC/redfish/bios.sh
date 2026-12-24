@@ -132,6 +132,11 @@ usage() {
 
 옛 이름: bios_check.sh (점검), all_bios_check.sh (전체비교) 는 그대로 쓸 수 있습니다 (옛 옵션은 옛 방식으로 동작).
 
+실행 중에 동시 실행 수 바꾸기 (접속하는 모든 명령, 터미널에서 실행할 때):
+  + / -                                늘리기 / 줄이기.  숫자를 치고 Enter 하면 그 수로 (1~300)
+                                       줄이면 접속 중인 서버는 끝까지 하고 새 서버만 덜 시작합니다. 이번 실행에만 적용됩니다
+                                       (계속 쓰려면 bios.conf 의 concurrency)
+
 실행 결과까지 보기 (모의 서버로 실행한 예시, 서버에 접속하지 않음):
   bash bios.sh -h <명령>               profile trs trs-cisco dump export ucsm check allcheck encrypt rf-conf korean account access fix passwd
   bash bios.sh -h <옵션>               -profile -ref -ref-json -diff -plain -user-xml -user2 -from-dump -auto-check

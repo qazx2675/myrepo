@@ -86,6 +86,8 @@ case "${1:-}" in
     esac
     sed -n '4,13p' "$home/auth_info.sh" | sed 's/^# \{0,1\}//'
     echo
+    echo "실행 중에 동시 실행 수 바꾸기: + 늘리기, - 줄이기, 숫자+Enter 지정 (1~300, 이번 실행만)"
+    echo
     echo "명령의 옵션과 실행 결과 예시: auth_info -h create | verify | fix | passwd | encrypt"
     echo
     echo "결과 화면의 옵션:"

@@ -995,17 +995,15 @@ func (y fixYesPrompter) menuChoose() bool  { return prMenu(y.acctPrompter) }
 // (todo 는 원래 인증 실패 호스트가 많아 차단기가 나머지를 건너뛰게 됨 — 호스트마다 로그인 1회는 같음).
 func fixProbeAll(env *acctEnv, ts []Target, workers int) [][]*acctHost {
 	out := make([][]*acctHost, len(ts))
-	if workers < 1 {
-		workers = 1
-	}
 	pg := newAcctProgressOne()
 	pg.start(1, "상태 확인", len(ts), "정상", "조치 필요")
 	defer pg.stop()
-	sem := make(chan struct{}, workers)
+	pool := newPool(workers, len(ts))
+	defer pool.done()
 	var wg sync.WaitGroup
 	for i := range ts {
 		wg.Add(1)
-		sem <- struct{}{}
+		pool.acquire()
 		go func(i int) {
 			defer func() {
 				if v := recover(); v != nil {
@@ -1013,7 +1011,7 @@ func fixProbeAll(env *acctEnv, ts []Target, workers int) [][]*acctHost {
 					h.Status, h.Detail = "INTERNAL_ERROR", fmt.Sprint("내부 오류: ", v)
 					out[i] = []*acctHost{h}
 				}
-				<-sem
+				pool.release()
 				wg.Done()
 			}()
 			out[i] = env.probeVerify(ts[i])

@@ -33,6 +33,7 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `rfselect.go` · `rfcmd_*.go` | `rf.conf` 찾기·고르기 메뉴·저장(`rf-conf` 명령) |
 | `secretfile*.go` | 비밀번호·설정 파일을 임시 파일에 쓰고 바꾸기, 잠금, `key.bin` 보호 |
 | `setgeneric.go` | Supermicro·조립 서버의 수정 조건과 요청(표준 `@Redfish.Settings`). Dell·HPE·Lenovo 는 기존 경로 그대로 |
+| `pace.go` · `pace_linux.go` | 실행 중에 동시 실행 수 바꾸기: 여러 대를 처리하는 곳은 모두 `newPool` 로 자리를 얻음. 줄 단위 명령에서는 처리하는 동안만 표준입력의 키를 읽고 터미널을 되돌림 |
 | `logclean.go` | 로그 100MB 정리, `run_history.txt`, `apply_result.tsv` 등 변경 기록 보존 |
 | `uiko.go` · `internal/uitext` | 화면의 한글 이름과 HTTP 코드 설명(한곳). 파일에 쓰는 코드는 바꾸지 않음 |
 | `screen*.go` · `internal/koterm` | 한글이 안 되는 터미널: 가상 터미널 안에서 실행하고 출력을 EUC-KR 이나 로마자로 바꿈(`korean` 명령) |

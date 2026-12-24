@@ -43,6 +43,8 @@ bash bios.sh -h trs
 bash bios.sh -h -ref
 bash bios.sh -h e
 
+# 실행 중에 동시 실행 수 바꾸기: 진행 줄이 나오는 동안 + 늘리기, - 줄이기, 숫자를 치고 Enter 하면 그 수로 (이번 실행만)
+
 # 한글이 깨지는 터미널: 화면 방식 고르기 (EUC-KR 변환, 글꼴 설치, 글꼴이 없는 콘솔은 로마자)
 bash bios.sh korean
 

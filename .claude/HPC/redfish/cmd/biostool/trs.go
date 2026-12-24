@@ -151,19 +151,17 @@ func trsMain(name, suffix string, args []string, run func(t Target, rc *runConte
 	if workers > 4 {
 		workers = 4
 	}
-	if workers < 1 {
-		workers = 1
-	}
 	pg := hostProgress("진단", n, "정상")
 	defer pg.Stop()
-	sem := make(chan struct{}, workers)
+	pool := newPool(workers, n)
+	defer pool.done()
 	var wg sync.WaitGroup
 	for i, t := range rc.Targets {
 		wg.Add(1)
-		sem <- struct{}{}
+		pool.acquire()
 		go func(i int, t Target) {
 			defer wg.Done()
-			defer func() { <-sem }()
+			defer func() { pool.release() }()
 			if t.Err != "" || t.BaseURL() == "" {
 				pg.Add(progTagErr)
 				reports[i] = fmt.Sprintf("== %s ==\n  대상을 해석하지 못했습니다 (%s)\n", t.Input, t.Err)

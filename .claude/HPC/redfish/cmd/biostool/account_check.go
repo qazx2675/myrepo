@@ -311,13 +311,14 @@ func checkPassSuspect(w io.Writer, env *acctEnv, dir string, run *checkRun, fb, 
 // countUser1Listed 는 rf.conf 계정으로 계정 목록을 봐서 user1 이 활성으로 있는 서버 수입니다 (GET 만, 읽지 못한 서버는 세지 않음).
 func (e *acctEnv) countUser1Listed(hs []*hostCheck, workers int) int {
 	listed := make([]bool, len(hs))
-	sem := make(chan struct{}, workers)
+	pool := newPool(workers, len(hs))
+	defer pool.done()
 	var wg sync.WaitGroup
 	for i := range hs {
 		wg.Add(1)
-		sem <- struct{}{}
+		pool.acquire()
 		go func(i int) {
-			defer func() { <-sem; wg.Done() }()
+			defer func() { pool.release(); wg.Done() }()
 			adm := e.loginAdminRO(hs[i].Target)
 			if adm.c == nil {
 				return
@@ -348,11 +349,9 @@ func verifyUser2Logins(env *acctEnv, hs []*hostCheck, workers int) []*acctHost {
 	if len(specs) < 2 {
 		return nil
 	}
-	if workers < 1 {
-		workers = 1
-	}
 	out := make([]*acctHost, len(hs))
-	sem := make(chan struct{}, workers)
+	pool := newPool(workers, len(hs))
+	defer pool.done()
 	var wg sync.WaitGroup
 	for i, h := range hs {
 		g := newCreateHosts(h.Target, specs[1:])[0]
@@ -363,9 +362,9 @@ func verifyUser2Logins(env *acctEnv, hs []*hostCheck, workers int) []*acctHost {
 		env.setRoles([]*acctHost{g}, hostVendor(h))
 		out[i] = g
 		wg.Add(1)
-		sem <- struct{}{}
+		pool.acquire()
 		go func() {
-			defer func() { <-sem; wg.Done() }()
+			defer func() { pool.release(); wg.Done() }()
 			err := env.verifyLogin(g.Target, g.spec.User, g.spec.Pass)
 			switch {
 			case err == nil:
@@ -573,10 +572,8 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 // 확인한 값(resolveVendor, 로그인 없음), 그래도 모르면 "" 입니다. user2 권한 질문을 실제 벤더로 묻기 위함입니다.
 func manualVendors(env *acctEnv, hs []*hostCheck, workers int) []string {
 	out := make([]string, len(hs))
-	if workers < 1 {
-		workers = 1
-	}
-	sem := make(chan struct{}, workers)
+	pool := newPool(workers, len(hs))
+	defer pool.done()
 	var wg sync.WaitGroup
 	for i, h := range hs {
 		if v := fallbackVendorKey(hostVendor(h)); v != "" {
@@ -584,9 +581,9 @@ func manualVendors(env *acctEnv, hs []*hostCheck, workers int) []string {
 			continue
 		}
 		wg.Add(1)
-		sem <- struct{}{}
+		pool.acquire()
 		go func(i int, t Target) {
-			defer func() { <-sem; wg.Done() }()
+			defer func() { pool.release(); wg.Done() }()
 			out[i] = env.resolveVendor(t)
 		}(i, h.Target)
 	}

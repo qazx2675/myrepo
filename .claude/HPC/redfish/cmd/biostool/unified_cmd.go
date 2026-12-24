@@ -67,6 +67,7 @@ func cmdBios(args []string) error {
 	autoUser := ""
 	var resFiles []string // 비대화형이 쓸 check.res_<user> (+ _postapply)
 	if *autoCheck || *auto {
+		paceKeysOff()
 		if *autoCheck && *auto {
 			return fmt.Errorf("-auto 와 -auto-check 는 함께 쓸 수 없습니다")
 		}
