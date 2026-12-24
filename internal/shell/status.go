@@ -117,10 +117,16 @@ func (s *Session) drawStatus() {
 	if !s.statusOn {
 		return
 	}
-	top := s.rows - s.lkN
-	fmt.Fprintf(&s.out, "\x1b7\x1b[%d;1H%s", top, s.statusLine())
+	s.barsShown = true
+	// 줄 번호 대신 화면 맨 아래에서 세어 그린다: 크기가 막 바뀌어 s.rows 가 한 발 늦어도 맨 아래에 놓인다.
+	// 폭이 막 줄었을 때 줄이 넘쳐 화면을 밀지 않도록 그리는 동안 자동 줄바꿈을 끈다.
+	// 줄마다 맨 아래에서 올라간다: 스크롤 영역 아래에서 \e[B 를 쓰면 영역 안으로 끌려가는 터미널(VTE)이 있다.
+	s.out.WriteString("\x1b7\x1b[?7l" + toBar(s.bar()) + s.statusLine())
 	for i := 0; i < s.lkN && i < len(s.lkLines); i++ {
-		fmt.Fprintf(&s.out, "\x1b[%d;1H%s", top+1+i, s.lkLines[i])
+		s.out.WriteString(toBar(s.lkN-i) + s.lkLines[i])
+	}
+	if !s.noWrap {
+		s.out.WriteString("\x1b[?7h")
 	}
 	s.out.WriteString("\x1b8")
 }

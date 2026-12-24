@@ -628,7 +628,7 @@ func (s *Session) redrawPrompt() {
 }
 
 func (s *Session) clearScreen() {
-	s.out.WriteString("\x1b[H\x1b[2J")
+	s.out.WriteString(s.barsErase() + "\x1b[H\x1b[2J") // 상태창이 스크롤백에 남지 않게 먼저 걷는다
 	if s.statusOn {
 		s.applyRegion()
 		s.drawStatus()
@@ -899,7 +899,13 @@ func promptLastLine(p []byte) string {
 	return s
 }
 
-func (s *Session) render() { s.renderWith(true) }
+// 크기를 바꾸는 동안(settle 전)에는 이미 그린 줄을 건드리지 않는다. 잠시 뒤 settle 이 지금 내용으로 다시 그린다.
+func (s *Session) render() {
+	if s.mode == mPrompt && s.drawn && !s.settleAt.IsZero() {
+		return
+	}
+	s.renderWith(true)
+}
 
 // renderWith 는 프롬프트 마지막 줄 + 입력 내용을 다시 그린다. extras=false 면 고스트·안내·검색창 없이.
 func (s *Session) renderWith(extras bool) {
@@ -989,19 +995,31 @@ func (s *Session) renderWith(extras bool) {
 	for _, r := range []rune(width.StripANSI(plast)) {
 		p = advance(p, width.Rune(r), cols)
 	}
+	next := layout{cols: s.cols}
+	for _, r := range []rune(width.StripANSI(plast)) {
+		next.w = append(next.w, uint8(width.Rune(r)))
+	}
+	next.cur = len(next.w)
 	c := p
 	e := p
 	for i, ce := range cells {
 		w := width.Rune(ce.r)
+		next.w = append(next.w, uint8(w))
 		if i < cursorIdx {
 			c = advance(c, w, cols)
+			next.cur++
 		}
 		e = advance(e, w, cols)
 	}
 	// 고스트·안내가 화면 줄을 넘치면 잘라낸다 (커서 뒤 장식만)
 	curP := norm(c, cols)
 	endP := norm(e, cols)
+	next.nl = e.col >= cols && cursorIdx == len(cells)
 
+	if s.drawn && s.lay.cols != s.cols {
+		s.curRow = s.promptUp() // 폭이 바뀐 뒤 아직 다시 맞추지 않음 (settle 전에 키를 침)
+	}
+	s.lay = next
 	o := &s.out
 	o.WriteString("\x1b[?25l")
 	if s.drawn && s.curRow > 0 {

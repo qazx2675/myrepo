@@ -57,9 +57,7 @@ func (s *Session) handOff() {
 	if !s.statusOn || s.handedOff {
 		return
 	}
-	for r := s.rows - s.bar() + 1; r <= s.rows; r++ {
-		s.out.WriteString(fmt.Sprintf("\x1b7\x1b[%d;1H\x1b[0m\x1b[2K\x1b8", r))
-	}
+	s.out.WriteString(s.barsErase())
 	s.out.WriteString("\x1b7\x1b[r\x1b8")
 	s.statusOn = false
 	s.handedOff = true
@@ -98,9 +96,7 @@ func (s *Session) keepAboveBar() {
 	if !s.statusOn || s.alt {
 		return
 	}
-	n := s.bar()
-	s.out.WriteString("\x1b7\x1b[r\x1b8" + strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
-	s.applyRegion()
+	s.out.WriteString(s.barsRoom())
 	s.needStatus = true
 }
 

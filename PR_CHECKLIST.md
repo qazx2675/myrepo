@@ -22,6 +22,8 @@
 - [ ] Tab 인자 완성: systemctl st→status, systemctl status 서비스 이름, journalctl -u 유닛, nmcli con / ip addr 하위 명령, `ls --col` 옵션, 표 밖 자리는 파일 이름 그대로
 - [ ] Tab 목록 (v1.8): 후보 옆 설명, `desc off` 로 꺼짐, `ls -la` Tab 확정, 이미 친 옵션 빠짐, 짧은 옵션 한 줄 먼저
 - [ ] cmdpick: `cmdpick 'df -h'` 끌기→후보 Enter→gosh 입력줄에 들어오고 실행은 안 됨, 붙여넣기 모드는 커서 맨 앞, ETX·GNOME Terminal 에서 Ctrl+끌기(안 되면 A)
+- [ ] 프롬프트가 맨 위·맨 아래일 때, 긴 입력 중, 명령이 도는 중에 창을 끌어 줄이고 늘리기 → 상태창 두 줄이 맨 아래에 한 벌만 (v1.17)
+- [ ] `clear`·Ctrl+L 뒤 위로 스크롤 → 상태창이 기록에 없는지 (v1.17)
 - [ ] less·top·vim 실행 중 창 크기 바꾸고 끝내기 → 프롬프트가 상태창 위에 보이는지
 - [ ] lk Esc+번호 이동 뒤 mn 자주 검색됨 횟수가 늘어나는지, mn_stats.log 쓸 수 없는 계정도 이동은 그대로인지
 - [ ] 경유: ~/.cshrc 에 setenv GOSH_SSH_JUMP <실제 경유 서버> → 직접 안 닿는 대역은 ssh·scp 가 그 서버 경유, 닿는 서버·gossh·goscp·변수 없음은 그대로, OpenSSH 판 확인(7.3 이상)

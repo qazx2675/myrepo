@@ -15,6 +15,7 @@
 | internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |
 | internal/shell/complete.go | Tab 완성 (명령·파일·호스트), 명령 존재 캐시 |
 | internal/shell/status.go | 하단 상태바 (+ 아래 줄 lk 바로가기 목록) |
+| internal/shell/bars.go | 창 크기 변경(SIGWINCH)·화면 지우기 때 상태창을 맨 아래 한 벌로 유지 |
 | internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기·번호 바꾸기(-n), 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Esc+번호 이동 |
 | internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
 | internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(/tmp/gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |

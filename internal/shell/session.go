@@ -102,6 +102,10 @@ type Session struct {
 
 	needStatus bool
 	needRegion bool
+	settleAt   time.Time // 크기 변경이 멎으면 한 번 더 맞출 시각
+	barsShown  bool      // 상태창이 지금 화면에 그려져 있음
+	noWrap     bool      // 하위 프로그램이 자동 줄바꿈(DECAWM)을 껐음
+	lay        layout    // 마지막으로 그린 프롬프트+입력의 폭 (접힌 첫 줄 찾기)
 
 	// 편집기
 	buf         lineBuf
@@ -601,6 +605,9 @@ func (s *Session) nextDeadline() time.Time {
 	if !s.interrupt.IsZero() {
 		set(s.interrupt.Add(80 * time.Millisecond))
 	}
+	if !s.settleAt.IsZero() {
+		set(s.settleAt)
+	}
 	if s.exiting && !s.exitAt.IsZero() {
 		set(s.exitAt.Add(300 * time.Millisecond))
 	}
@@ -617,6 +624,9 @@ func (s *Session) onTimer() {
 	if len(s.hlHold) > 0 && now.Sub(s.hlTime) >= 15*time.Millisecond {
 		s.hlFlushHold()
 		s.afterOutput()
+	}
+	if !s.settleAt.IsZero() && !now.Before(s.settleAt) {
+		s.settle()
 	}
 	if s.mode == mStartup && now.Sub(s.startAt) >= 5*time.Second {
 		// 프롬프트 표지를 받지 못함: 초기화 찌꺼기를 지우고 안내한 뒤 패스스루로 동작
@@ -691,6 +701,9 @@ func (s *Session) handleOutput(b []byte) {
 func (s *Session) afterOutput() {
 	if !s.vt.inGround() || len(s.hlHold) > 0 || s.mode == mStartup {
 		return
+	}
+	if s.barsHeld() {
+		return // 크기 변경이 멎으면 settle 이 자리를 내고 그린다
 	}
 	if s.needRegion && s.statusOn {
 		s.applyRegion()
@@ -859,14 +872,27 @@ func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte
 		}
 		return []byte(fmt.Sprintf("\x1b[%d;%dr", top, bot))
 	case priv == '?' && (final == 'h' || final == 'l'):
+		pre, post := "", ""
 		for _, n := range parseParams(params) {
+			if n == 7 {
+				s.noWrap = final == 'l'
+			}
 			if n == 1049 || n == 1047 || n == 47 {
 				was := s.alt
 				s.alt = final == 'h'
 				if s.alt != was {
 					s.hlFlushHold()
 					s.needStatus = true
-					if !s.alt {
+					if s.alt {
+						// 원래 화면에서 상태창을 걷고 넘어간다: vim·less 중에 크기가 바뀌면 원래 화면에 남은
+						// 상태창이 어디로 옮겨질지 알 수 없다. 돌아오면 다시 그린다
+						pre = s.barsErase()
+					} else {
+						s.barsShown = false // 원래 화면에는 걷고 갔다
+						// 되돌아온 커서가 상태창 자리일 수 있으니 자리를 낸 뒤에 그린다 (뒤따르는 출력·프롬프트가 가려지지 않게)
+						if s.statusOn {
+							post = s.barsRoom()
+						}
 						s.needRegion = true
 						if s.kr {
 							s.flushPreeditPTY()
@@ -875,20 +901,26 @@ func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte
 				}
 			}
 		}
+		if pre != "" || post != "" {
+			return []byte(pre + string(seq) + post)
+		}
 	case final == 'p' && bytes.Contains(seq, []byte("!p")):
 		// DECSTR(소프트 리셋, tput init·reset 이 보냄)은 스크롤 영역을 화면 전체로 되돌린다 → 다시 잡기
 		s.needRegion = true
 		s.needStatus = true
 	case final == 'J' && priv == 0:
 		ps := parseParams(params)
-		if len(ps) > 0 && (ps[0] == 2 || ps[0] == 3) {
-			s.needStatus = true
+		s.needStatus = true // \e[J 도 커서 아래 상태창까지 지운다
+		if (len(ps) == 0 || ps[0] == 0 || ps[0] == 2) && !s.alt {
+			// clear: 화면을 스크롤백으로 넘기는 터미널(VTE·tmux 등)에서 상태창이 위쪽 기록에 찍혀 남지 않게 먼저 걷는다
+			return append([]byte(s.barsErase()), seq...)
 		}
 	}
 	return nil
 }
 
 func (s *Session) onRIS() {
+	s.noWrap = false
 	s.needRegion = true
 	s.needStatus = true
 	s.alt = false
@@ -989,37 +1021,6 @@ func (s *Session) sendHidden(cmd string) {
 	s.writePTY([]byte(cmd + "\n"))
 }
 
-func (s *Session) resize() {
-	rows, cols, err := getWinsize(s.ttyFd)
-	if err != nil || rows == 0 {
-		return
-	}
-	s.rows, s.cols = rows, cols
-	wasOn := s.statusOn
-	s.statusOn = !s.cfg.NoStatus && rows >= 4 && !s.handedOff
-	s.lkLines = s.lkRows()
-	s.lkN = 0
-	if s.statusOn {
-		s.lkN = len(s.lkLines)
-	}
-	setWinsize(s.ptmFd, s.childRows(), cols)
-	if wasOn && !s.statusOn {
-		s.out.WriteString("\x1b7\x1b[r\x1b8")
-	}
-	if s.statusOn {
-		s.applyRegion()
-		s.drawStatus()
-	}
-	if s.mode == mPrompt {
-		// 줄바꿈 위치가 바뀌었으므로 현재 줄에서 다시 그린다
-		s.out.WriteString("\r\x1b[K")
-		s.drawn = false
-		s.curRow, s.endRow, s.panelRows = 0, 0, 0
-		s.render()
-	}
-	// 하위 셸에 SIGWINCH 는 커널이 보낸다(TIOCSWINSZ)
-}
-
 // flushShellInput 는 셸이 아직 읽지 않은 입력(정규 모드 줄 버퍼)을 버린다.
 // 줄 버퍼는 슬레이브 쪽 line discipline 에 있으므로 슬레이브를 잠깐 열어 TCIFLUSH 한다.
 func (s *Session) flushShellInput() {
@@ -1037,7 +1038,7 @@ func (s *Session) flushShellInput() {
 }
 
 func (s *Session) applyRegion() {
-	s.out.WriteString(fmt.Sprintf("\x1b7\x1b[1;%dr\x1b8", s.rows-s.bar()))
+	s.out.WriteString(s.regionSeq())
 }
 
 func detectIME() string {
