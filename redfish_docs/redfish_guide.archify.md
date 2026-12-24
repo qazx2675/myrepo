@@ -107,7 +107,7 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 | 인증 차단 | 이전에 정상이던 호스트 최대 `auth_fail_stop`(기본 3)대로 user1 을 먼저 확인합니다. 모두 인증 실패면 그날은 멈춥니다(공통 비밀번호가 틀려 수만 대가 잠기는 것을 막음). |
 | 중복 실행 | `state/account_cron.lock` 으로 막습니다. 끝난 프로세스의 잠금은 회수합니다. |
 | 상태 5종 | `통신불가`, `user1없음`·`user2없음`, `권한다름`, `로그인실패`, `확인불가`. 정상(`OK`)은 로그에 남기지 않습니다. `user2없음` 은 `-user2`, `권한다름` 은 `-role` 일 때만 나옵니다. |
-| crontab 줄의 옵션 | 옵션이 없으면 user1 만 봅니다. user2 와 권한도 보려면 줄의 `-cron` 뒤에 `-user2 -role` 을 붙입니다 {caution:확인 필요}. 옵션을 빼면 user2·`권한다름` 행은 todo 에서 빠집니다. |
+| crontab 줄의 옵션 | 옵션이 없으면 user1 만 봅니다. user2 와 권한도 보려면 줄의 `-cron` 뒤에 `-user2 -role` 을 붙입니다. 옵션을 빼면 user2·`권한다름` 행은 todo 에서 빠집니다. |
 
 @image id=shot-cron path=term_rf_cron.png alt="account_verify.sh -cron 실행과 mgmt_account.log, todo" caption="cron: 200대 중 정상 외 55대(통신불가 20 + 조치 필요 35). todo 에는 조치가 필요한 35대만 들어갑니다."
 

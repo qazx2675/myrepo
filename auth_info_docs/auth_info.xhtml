@@ -57,7 +57,7 @@ auth_info                                        # 3) 결과를 본다]]></ac:pl
 
 <p><ac:image ac:width="900" ac:alt="그림 2. 만들 계정과 덮어쓸 계정을 먼저 보여 주고 따로 묻습니다. 이 예는 생성은 y, 덮어쓰기는 n 으로 답한 화면입니다."><ri:attachment ri:filename="term_ai_create.png"/></ac:image></p><p><em>그림 2. 만들 계정과 덮어쓸 계정을 먼저 보여 주고 따로 묻습니다. 이 예는 생성은 y, 덮어쓰기는 n 으로 답한 화면입니다.</em></p>
 
-<table class="wrapped"><tbody><tr><th>질문</th><th>뜻</th><th>답</th></tr><tr><td><code>계정을 만들까요? [Y/n]</code></td><td>없는 계정을 새로 만듭니다.</td><td>Enter 또는 <code>y</code> 면 만듭니다.</td></tr><tr><td><code>비밀번호를 덮어쓸까요? [y/N]</code></td><td>이미 있는 계정의 비밀번호를 설정값으로 바꿉니다. 이전 비밀번호로 되돌릴 수 없습니다 {caution:주의}.</td><td>확실할 때만 <code>y</code>. Enter 는 바꾸지 않음.</td></tr><tr><td><code>서버 수 N 을(를) 입력하십시오</code></td><td>저장한 user1 비밀번호가 틀린 것 같다는 경고입니다 {bad:먼저 확인}.</td><td>Enter 로 멈추고 11장의 순서로 확인합니다.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>질문</th><th>뜻</th><th>답</th></tr><tr><td><code>계정을 만들까요? [Y/n]</code></td><td>없는 계정을 새로 만듭니다.</td><td>Enter 또는 <code>y</code> 면 만듭니다.</td></tr><tr><td><code>비밀번호를 덮어쓸까요? [y/N]</code></td><td>이미 있는 계정의 비밀번호를 설정값으로 바꿉니다. 이전 비밀번호로 되돌릴 수 없습니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Yellow</ac:parameter><ac:parameter ac:name="title">주의</ac:parameter></ac:structured-macro></td><td>확실할 때만 <code>y</code>. Enter 는 바꾸지 않음.</td></tr><tr><td><code>서버 수 N 을(를) 입력하십시오</code></td><td>저장한 user1 비밀번호가 틀린 것 같다는 경고입니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Red</ac:parameter><ac:parameter ac:name="title">먼저 확인</ac:parameter></ac:structured-macro></td><td>Enter 로 멈추고 11장의 순서로 확인합니다.</td></tr></tbody></table>
 
 <p><ac:image ac:width="900" ac:alt="그림 3. user1 로 로그인된 서버가 한 대도 없을 때 나오는 경고. 비밀번호를 잘못 저장했으면 모든 서버가 이렇게 나옵니다. Enter 로 멈추십시오."><ri:attachment ri:filename="term_ai_warn.png"/></ac:image></p><p><em>그림 3. user1 로 로그인된 서버가 한 대도 없을 때 나오는 경고. 비밀번호를 잘못 저장했으면 모든 서버가 이렇게 나옵니다. Enter 로 멈추십시오.</em></p>
 
@@ -110,7 +110,7 @@ bash /opt/auth_info/account_verify.sh -cron-line          # crontab 에 넣을 �
 bash /opt/auth_info/bios.sh fix -dry-run                  # cron 이 찾은 서버의 조치 계획만 보기
 bash /opt/auth_info/bios.sh fix                           # 목록을 보고 y 로 조치]]></ac:plain-text-body></ac:structured-macro>
 
-<ul><li>cron 점검은 서버마다 한 달에 한 번, 밤(00~08시)에 읽기만 합니다. 문제가 있는 서버는 <code>/opt/auth_info/mgmt_account_todo.txt</code> 에 남습니다.</li><li><strong><code>fix</code> 를 실행하기 전에</strong> 목록을 봅니다. 많은 서버가 한꺼번에 <code>user1 로그인실패</code> 이면 서버가 아니라 저장한 비밀번호가 틀린 것일 수 있습니다 {bad:먼저 확인}. 이때 <code>y</code> 를 누르면 모든 서버의 user1 비밀번호가 바뀝니다. 11장의 순서로 먼저 확인합니다.</li></ul>
+<ul><li>cron 점검은 서버마다 한 달에 한 번, 밤(00~08시)에 읽기만 합니다. 문제가 있는 서버는 <code>/opt/auth_info/mgmt_account_todo.txt</code> 에 남습니다.</li><li><strong><code>fix</code> 를 실행하기 전에</strong> 목록을 봅니다. 많은 서버가 한꺼번에 <code>user1 로그인실패</code> 이면 서버가 아니라 저장한 비밀번호가 틀린 것일 수 있습니다. 이때 <code>y</code> 를 누르면 모든 서버의 user1 비밀번호가 바뀝니다. 11장의 순서로 먼저 확인합니다.</li></ul>
 
 <h2>11. auth_info: 문제가 생기면?</h2>
 
