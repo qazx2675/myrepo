@@ -4,6 +4,18 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 추가 (계정 결과 보기 TUI — `bin/auth_info`) - 2026-12-24
+
+- **추가**: `cmd/auth_info` → `bin/auth_info` (RHEL8 정적 바이너리, 복사만 해서 실행). `account_result.tsv` 를 상태별로 보고, 검색·상세·저장(`s`/`S`)합니다. 읽기 전용이며 `biostool` 본체는 바꾸지 않았습니다. `build.sh` 에 빌드 한 줄 추가, os6 빌드는 없습니다. 사용법 README 2.13.
+- 검증(랩 RHEL8, 가짜 데이터): `go test ./cmd/auth_info`·`go vet`, 실제 바이너리를 pty 에서 키·창 크기·종료·저장 시험. 실제 결과 파일과 사람이 쓰는 터미널 프로그램(PuTTY 등)에서는 확인하지 않았습니다.
+- 바이너리(go1.26.5, `CGO_ENABLED=0 -trimpath -ldflags "-s -w"`):
+
+| 파일 | 크기(바이트) | sha256 |
+|---|---|---|
+| `bin/auth_info` | 1953954 | `3c996cff6ad381c071b4ec61ab4e4456667c9bfd50cc2af8e94758c25c0a1e8f` |
+
+※ [Disclaimer] 본 도구는 참고용(보조 도구)입니다. 랜덤한 서버 몇 대를 직접 확인하십시오.
+
 ### 변경 (권한 비교도 옵션 — `-role`, 기본 조사는 user1 계정 유무·로그인뿐) - 2026-12-21
 
 요청: "권한도 일단 기본값으로 제외하고 옵션을 줘야 조사하도록 한다. 기본값 조사는 user1 계정의 여부이다." 아래 `-user2` 변경과 같은 로그인 확인 경로에 `-role` 을 더했습니다. 사양·가정은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md) 13절.

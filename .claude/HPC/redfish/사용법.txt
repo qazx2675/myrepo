@@ -719,3 +719,16 @@ bash bios_check.sh --profile VM -no-prompt
 
 # 실행 (mock 의 -accounts 계층을 쓴다. 실제 BMC 접속 없음)
 bash testcase/rf_fallback_case.sh
+
+
+########################################################################
+# 계정 결과(account_result.tsv) 를 화면으로 보기 — 읽기 전용, 서버 접속 없음
+########################################################################
+
+# 결과 파일을 지정해 연다 (1~6 분류, 0 전체, / 검색, Enter 상세, s/S 저장, q 종료)
+bin/auth_info -w results/<실행시각>/account_result.tsv
+
+# -w 생략: 가장 최근 results/*/account_result.tsv 를 연다
+bin/auth_info
+
+# [Disclaimer] 참고용 도구입니다. 랜덤한 서버 몇 대는 직접 확인한다.

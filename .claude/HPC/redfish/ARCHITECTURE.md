@@ -66,6 +66,17 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 
 **Cisco UCSM(XML API) 점검 — `ucsm.go` + `internal/ucsmxml/`** (`biostool ucsm`, 래퍼 `ucsm_check.sh`, 읽기 전용·설정 기능 없음). 대상은 블레이드 BMC 가 아니라 UCSM(FI VIP) 주소이고, 기대값은 프로파일의 `# [xml]` 구역(`-profile <이름>`, 기본 VM)입니다. `ucsm.go` 는 `# [xml]` 구역 해석(`ucsmMap`·`addProfileRow`, `# UNMAPPED` 줄 포함), 모델 키 `ucsmModelKey`(TSV `UCS B200 M5` ↔ PID `UCSB-B200-M5` 를 맞추는 한곳의 규칙), 서버별 실효값 수집(dn 이 `<서버 dn>/bios/bios-settings/…` 인 인스턴스만, BIOS 정책 `bios-prof-*` 는 무시), 판정(OK·FAIL·UNVERIFIED·MAPPING_MISSING·UNSUPPORTED, 호스트 단위 AUTH_FAIL·UNREACHABLE·TIMEOUT·XML_ERROR)과 터미널 요약을 맡고, 호스트 순회·AUTH_FAIL 차단기는 `sweep.go`, 결과 폴더·0600 쓰기는 `check.go` 의 `newRunDir`·`writeTSV` 를 그대로 씁니다. UCSM 과의 통신은 **`internal/ucsmxml` 패키지만** 하며, 공개된 호출은 `Login`·`ResolveClass`·`Logout` 뿐이고 모든 요청은 전송 직전 단일 관문 `gate` 를 지납니다: 루트가 `aaaLogin`·`configResolveClass`·`aaaLogout` 이 아니거나, 자식 요소·추가 속성·남의 쿠키·`inHierarchical≠false`·허용목록(`computeBlade`·`computeRackUnit`·`lsServer` + 프로파일 `# [xml]` 의 `bios*` 클래스) 밖 classId 면 보내지 않고 `ErrNotAllowed`(`configConfMo`·`configResolveDn` 등 쓰기·임의 조회는 만들 수 없음). 별도 패키지로 둔 이유는 `redfish_test.go` 의 구조 가드(“`cmd/biostool` 에서 HTTP 는 `redfish.go` 만”)를 유지하면서 UCSM 전송 경로를 패키지 경계로 막기 위해서입니다. `biostool bios` 의 XML 대상(`xmlhost.go`)도 같은 `ucsmCheckHost`·`internal/ucsmxml` 을 재사용하므로 읽기 전용 관문이 그대로 적용됩니다. `ucsm` 서브커맨드의 결과는 Redfish 의 `result.tsv` 와 섞지 않고 `results/<일시>/ucsm_result.tsv` 에 씁니다 — 열: `ucsm_host ip protocol(xml) mgmt_version(UCSM) server_dn vendor model std_name xml_class attribute expected current result` (호스트 단위 오류는 `server_dn`·`std_name` 이 `-` 인 1행, serial 등 식별정보 없음). 테스트는 `ucsm_test.go`(가짜 UCSM 판정·AUTH_FAIL 1회·허용목록·비밀값 노출)와 `internal/ucsmxml/ucsmxml_test.go`(관문·마스킹).
 
+### Go 소스 — `cmd/auth_info/` (계정 결과 보기 TUI, biostool 과 독립, 표준 라이브러리만)
+
+| 파일 | 역할 |
+|---|---|
+| `main.go` | 인자(`-w`)·최신 결과 파일 찾기(`latest`), 탭 구분 파일 읽기(헤더 이름으로 열 찾기, 제어문자 치환), 상태 분류(`cats`·`classify`, 모르는 값은 작업 실패), 검색·왼쪽 목록(`items`), 저장(0600, 원본 보호) |
+| `ui.go` | 화면 상태·키 처리(`state.key`)·그리기(`state.render`)·TUI 실행과 터미널 복구 |
+| `term.go` | 키 파서·한글 표시 폭·색 (`cmd/biostool` 의 TUI 코드에서 필요한 부분만 옮김) |
+| `tty_linux.go` · `tty_other.go` | raw 모드·창 크기·시그널 (리눅스 전용) |
+
+화면 배치 시안: [docs/auth_info_mockup.html](docs/auth_info_mockup.html), 사양: [docs/auth_info_plan.md](docs/auth_info_plan.md). 새 상태가 생기면 `main.go` 의 `cats` 에 추가합니다.
+
 ### mock BMC (개발·검증 전용, 배포 대상 아님)
 
 | 경로 | 역할 |

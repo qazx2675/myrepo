@@ -1425,6 +1425,22 @@ $ bin/biostool account change
 - Cray XD2000 의 관리자 역할 이름·`PasswordChangeRequired` 동작, HPE iLO4 의 Oem 권한 방식, UCSM XML 쓰기는 문서 근거만 있습니다.
 - RHEL6 커널에서의 기동과 bash 4.1 에서의 `account_create.sh` 는 확인하지 못했습니다(랩은 EL8).
 
+### 2.13 계정 결과 보기 (TUI) — `bin/auth_info`
+
+`account_result.tsv` 를 상태별로 나눠 보는 화면입니다. 결과 파일은 읽기만 하고 서버에 접속하지 않습니다. RHEL8 정적 바이너리 하나라 **`bin/auth_info` 만 복사해도 실행**됩니다(`bash build.sh` 가 함께 빌드).
+
+```bash
+bin/auth_info -w results/<실행시각>/account_result.tsv
+bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바이너리 폴더 → 그 상위 폴더 순, 처음 찾은 폴더 안에서 최신)
+```
+
+- 왼쪽 분류(0건 상태는 숨김): 문제 전체(정상이 아닌 모든 행) / 접속불가 / 로그인 거부 / 작업 실패(모르는 상태 포함) / 미실행 대상 / 정상 / 전체. 행은 파일 그대로라 user1·user2 는 2행이고, 머리에 행 수와 서버 수를 함께 보여 줍니다.
+- 키: `↑↓` 이동, `←→`·`Tab` 목록 전환, `PgUp`·`PgDn` 오른쪽 목록 넘기기, `1`~`6` 분류, `0` 전체, `/` 검색(모든 열, 대소문자 무시, `Esc` 지움), `Enter` 상세, `q`·`Ctrl+C` 종료.
+- 저장(검색 중이면 검색에 맞는 행만): `s` 현재 목록 → `account_result_<상태>.tsv`(`문제전체`·`전체` 포함), `S` 상태별 → `auth_info_out/<상태>.tsv`. **현재 폴더**에 열 `hostname`·`ip`·`result`·`detail`(탭 구분, 0600)로 저장합니다. 같은 이름은 새로 쓰고, `auth_info_out/` 의 예전 다른 파일은 지우지 않습니다. 원본 결과 파일은 덮어쓰지 않습니다.
+- 창이 좁으면 모델·벤더 열(더 좁으면 계정 열도)을 숨기고 나머지를 줄입니다(`Enter` 상세 화면에는 모든 열이 나옵니다). 최소 40x10.
+
+※ [Disclaimer] 본 도구는 참고용(보조 도구)입니다. 화면의 분류는 결과 파일의 `result` 값을 보여 줄 뿐이므로, 랜덤한 서버 몇 대를 직접 확인하십시오.
+
 ---
 
 ## 3. 옵션별 상세 설명

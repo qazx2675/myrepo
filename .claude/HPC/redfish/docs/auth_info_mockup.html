@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>auth_info 화면 시안</title>
+<style>
+body{margin:0;padding:16px;background:#1b1d22;color:#d6d9df;font:13px/1.5 "D2Coding",Consolas,"Malgun Gothic",monospace}
+#term{background:#0f1115;border:1px solid #3a3f4b;border-radius:6px;max-width:1100px;margin:0 auto;overflow:hidden}
+.bar{padding:4px 10px;background:#232733;white-space:pre-wrap}
+.main{display:flex;height:430px}
+#left{width:250px;flex:none;border-right:1px solid #3a3f4b;overflow:auto}
+#right{flex:1;overflow:auto}
+.cat{padding:4px 10px 0;color:#6fd3e0;font-weight:bold}
+.it{display:flex;justify-content:space-between;padding:0 10px 0 18px;cursor:pointer}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:#171a21;text-align:left;font-weight:normal;color:#8b92a3}
+th,td{padding:0 8px;white-space:nowrap}
+td.d{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+tr.row{cursor:pointer}
+.sel{background:#2d4a7a;color:#fff}
+.dim .sel{background:#33384a}
+.ok{color:#7ddc85}.bad{color:#ff7b72}.warn{color:#e8c268}
+#detail{display:none;padding:8px 14px;white-space:pre-wrap}
+p{max-width:1100px;margin:10px auto;color:#8b92a3}
+</style></head><body>
+<div id="term" tabindex="0">
+<div class="bar" id="head"></div>
+<div class="main" id="main"><div id="left"></div><div id="right"></div></div>
+<div id="detail"></div>
+<div class="bar" id="foot"></div>
+</div>
+<p>화면을 한 번 클릭한 뒤 키보드로 눌러 보세요. 마우스 클릭은 시안 확인용이며 실제 TUI는 키보드만 사용합니다. 데이터는 모두 가짜입니다.</p>
+<script>
+const cats=[
+ ["접속불가","bad",["TIMEOUT","UNREACHABLE","NO_HOSTS_ENTRY"]],
+ ["로그인 거부","bad",["AUTH_FAIL"]],
+ ["작업 실패","bad",["NO_ADMIN","REJECTED","NO_FREE_SLOT","VERIFY_FAIL_ROLLED_BACK","ROLLBACK_FAILED","VERIFY_UNKNOWN","ROLE_UPDATE_FAIL","RESET_FAIL","BMC_ERROR","HTTP_ERROR","UNSUPPORTED"]],
+ ["미실행 대상","warn",["NEED_CREATE","NEED_ROLE_UPDATE","WOULD_CREATE","SKIPPED_WARMUP_FAIL","SKIPPED_AUTH_STOP"]],
+ ["정상","ok",["CREATED","PRIMARY_OK","PRESENT","SKIP_EXISTS","CHANGED","ROLE_UPDATED","PASS_RESET"]]];
+const spec=[["TIMEOUT",9,"Get /redfish/v1: i/o timeout"],["UNREACHABLE",6,"dial tcp: connect: no route to host"],["NO_HOSTS_ENTRY",3,"-"],["AUTH_FAIL",5,"세션 생성 요청이 실패했습니다 (HTTP 401)"],["REJECTED",2,"HTTP 400: password policy"],["NO_FREE_SLOT",1,"빈 슬롯 없음"],["NEED_CREATE",4,"2순위 계정으로만 로그인됨"],["CREATED",40,"-"],["PRIMARY_OK",55,"-"],["PRESENT",30,"-"]];
+let data=[],n=0;
+for(const[s,c,d]of spec)for(let i=0;i<c;i++){n++;const v=["dell","hpe","lenovo"][n%3];
+ data.push({host:"node"+String(n).padStart(3,"0"),ip:s=="NO_HOSTS_ENTRY"?"-":"10.1."+(n>>4)+"."+(10+n%200),vendor:v,model:{dell:"R660",hpe:"DL380",lenovo:"SR650"}[v],result:s,account:n%3?"admin1":"oper1",detail:d})}
+const ok=cats[4][2];
+let si=0,ri=0,pane=0,q="",typing=false,detail=false,msg="";
+const match=r=>!q||Object.values(r).join(" ").toLowerCase().includes(q.toLowerCase());
+function items(){const f=data.filter(match),out=[{k:"*PROBLEM",label:"문제 전체",cls:"bad",rows:f.filter(r=>!ok.includes(r.result))}];
+ for(const[name,cls,sts]of cats){let first=true;for(const s of sts){const rows=f.filter(r=>r.result==s);if(rows.length){out.push({k:s,label:s,cls,rows,cat:first?name:null});first=false}}}
+ out.push({k:"*ALL",label:"전체",cls:"",rows:f,cat:"-"});return out}
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function draw(){const it=items();si=Math.max(0,Math.min(si,it.length-1));const cur=it[si];ri=Math.max(0,Math.min(ri,cur.rows.length-1));
+ const hosts=a=>new Set(a.map(r=>r.host)).size;
+ head.innerHTML="auth_info  results/20261224_091500/account_result.tsv\n전체 "+data.length+"행 ("+hosts(data)+"대)   <span class=bad>문제 "+data.filter(r=>!ok.includes(r.result)).length+"행</span>   <span class=ok>정상 "+data.filter(r=>ok.includes(r.result)).length+"행</span>"+(q||typing?"   검색: "+esc(q)+(typing?"_":""):"");
+ left.className=pane?"dim":"";right.className=pane?"":"dim";
+ left.innerHTML=it.map((x,i)=>(x.cat?"<div class=cat>"+(x.cat=="-"?"":x.cat)+"</div>":"")+"<div class='it "+(i==si?"sel":x.cls)+"' data-s="+i+"><span>"+x.label+"</span><span>"+x.rows.length+"</span></div>").join("");
+ right.innerHTML="<table><tr><th>호스트</th><th>IP</th><th>벤더</th><th>모델</th><th>계정</th><th>상태</th><th>상세</th></tr>"+cur.rows.map((r,i)=>"<tr class='row "+(i==ri?"sel":"")+"' data-r="+i+">"+["host","ip","vendor","model","account","result"].map(k=>"<td>"+r[k]+"</td>").join("")+"<td class=d>"+esc(r.detail)+"</td></tr>").join("")+"</table>";
+ main.style.display=detail?"none":"flex";document.getElementById("detail").style.display=detail?"block":"none";
+ const r=cur.rows[ri];
+ if(detail&&r)document.getElementById("detail").textContent="hostname : "+r.host+"\nip       : "+r.ip+"\nvendor   : "+r.vendor+"\nmodel    : "+r.model+"\nop       : create\nmethod   : -\nresult   : "+r.result+"\nrollback : -\ndetail   : "+r.detail+"\nwarn     : -\naccount  : "+r.account+"\nrole     : Administrator";
+ foot.textContent=msg||(detail?"Esc 목록으로":typing?"Enter 확정   Esc 검색 지움":"↑↓ 이동  ←→/Tab 목록전환  1~6 분류  0 전체  / 검색  Enter 상세  s 저장  S 상태별 저장  q 종료");
+ const a=left.querySelector(".sel"),b=right.querySelector(".sel");a&&a.scrollIntoView({block:"nearest"});b&&b.scrollIntoView({block:"nearest"})}
+const jump=k=>{const i=items().findIndex(x=>x.k==k);if(i>=0){si=i;ri=0}};
+term.onkeydown=e=>{const k=e.key;msg="";
+ if(typing){if(k=="Enter")typing=false;else if(k=="Escape"){q="";typing=false}else if(k=="Backspace")q=q.slice(0,-1);else if(k.length==1)q+=k;ri=0}
+ else if(detail){if(k=="Escape"||k=="Enter"||k=="q")detail=false}
+ else if(k=="ArrowUp"||k=="ArrowDown"){const d=k=="ArrowUp"?-1:1;if(pane)ri+=d;else{si+=d;ri=0}}
+ else if(k=="PageUp"||k=="PageDown"){const d=k=="PageUp"?-15:15;if(pane)ri+=d}
+ else if(k=="Tab")pane=1-pane;else if(k=="ArrowRight")pane=1;else if(k=="ArrowLeft")pane=0;
+ else if(k=="/")typing=true;else if(k=="Escape")q="";
+ else if(k=="Enter"){if(pane)detail=true;else pane=1}
+ else if(k=="1")jump("*PROBLEM");else if(k=="0")jump("*ALL");
+ else if(k>="2"&&k<="6"){const sts=cats[+k-2][2],i=items().findIndex(x=>sts.includes(x.k));if(i>=0){si=i;ri=0}else msg="해당 분류에 행이 없습니다"}
+ else if(k=="s")msg="저장: account_result_"+items()[si].label.replace("*","")+".tsv ("+items()[si].rows.length+"행)";
+ else if(k=="S")msg="저장: auth_info_out/ 아래에 상태별 파일 "+(items().length-2)+"개";
+ else if(k=="q")msg="(시안) 종료";else return;
+ e.preventDefault();draw()};
+term.onclick=e=>{const s=e.target.closest("[data-s]"),r=e.target.closest("[data-r]");msg="";if(s){si=+s.dataset.s;ri=0;pane=0}if(r){ri=+r.dataset.r;pane=1}term.focus();draw()};
+term.ondblclick=e=>{if(e.target.closest("[data-r]")){detail=true;draw()}};
+draw();term.focus();
+</script></body></html>

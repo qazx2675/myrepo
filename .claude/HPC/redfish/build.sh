@@ -14,3 +14,4 @@ mkdir -p bin
 echo "빌드: $(go version)"
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/biostool ./cmd/biostool
 echo "-> bin/biostool"
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/auth_info ./cmd/auth_info # 계정 결과 확인 TUI

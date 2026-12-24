@@ -1,0 +1,338 @@
+// auth_info 는 biostool 의 account_result.tsv 를 상태별로 나눠 보는 TUI 입니다 (사양: docs/auth_info_plan.md).
+// 결과 파일은 읽기만 하며, 서버에 접속하지 않습니다.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// row 는 결과 파일의 한 줄입니다 (cells 는 헤더 순서의 전체 열).
+type row struct {
+	cells                                            []string
+	host, ip, vendor, model, account, result, detail string
+}
+
+type table struct {
+	path   string // 읽은 원본
+	header []string
+	rows   []row
+}
+
+// category 는 분류 하나입니다. 목록에 없는 상태는 "작업 실패" 로 보아 숨기지 않습니다.
+type category struct {
+	name, color string
+	states      []string
+}
+
+const (
+	catConn = iota
+	catAuth
+	catFail
+	catSkip
+	catOK
+)
+
+var cats = []category{
+	{"접속불가", "31", []string{"TIMEOUT", "UNREACHABLE", "NO_HOSTS_ENTRY"}},
+	{"로그인 거부", "31", []string{"AUTH_FAIL"}},
+	{"작업 실패", "31", []string{"NO_ADMIN", "NO_ACCOUNT", "REJECTED", "NO_FREE_SLOT", "VERIFY_FAIL_ROLLED_BACK", "ROLLBACK_FAILED",
+		"VERIFY_UNKNOWN", "ROLE_UPDATE_FAIL", "RESET_FAIL", "BMC_ERROR", "HTTP_ERROR", "XML_ERROR", "UNSUPPORTED"}},
+	{"미실행 대상", "33", []string{"NEED_CREATE", "NEED_ROLE_UPDATE", "WOULD_CREATE", "WOULD_CHANGE", "WOULD_ROLE_UPDATE", "WOULD_RESET",
+		"SKIPPED_WARMUP_FAIL", "SKIPPED_AUTH_STOP", "CANCELED"}},
+	{"정상", "32", []string{"CREATED", "PRIMARY_OK", "PRESENT", "SKIP_EXISTS", "CHANGED", "ROLE_UPDATED", "PASS_RESET"}},
+}
+
+// classify 는 result 값의 분류 번호입니다.
+func classify(result string) int {
+	for i, c := range cats {
+		for _, s := range c.states {
+			if s == result {
+				return i
+			}
+		}
+	}
+	for _, p := range []string{"SKIPPED_", "WOULD_", "NEED_"} {
+		if strings.HasPrefix(result, p) {
+			return catSkip
+		}
+	}
+	return catFail
+}
+
+// clean 은 제어문자 등 출력할 수 없는 글자를 '?' 로 바꿉니다 (터미널 제어 시퀀스 주입 방지).
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
+// parse 는 탭 구분 결과 파일을 읽습니다. 열은 헤더 이름으로 찾습니다.
+func parse(r io.Reader) (*table, error) {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n")
+	if strings.TrimSpace(lines[0]) == "" {
+		return nil, errors.New("헤더 줄이 없습니다 (빈 파일)")
+	}
+	split := func(l string) []string {
+		c := strings.Split(strings.TrimSuffix(l, "\r"), "\t")
+		for i := range c {
+			c[i] = clean(c[i])
+		}
+		return c
+	}
+	t := &table{header: split(lines[0])}
+	col := map[string]int{}
+	for i, h := range t.header {
+		col[h] = i
+	}
+	var missing []string
+	for _, n := range []string{"hostname", "ip", "result", "detail"} {
+		if _, ok := col[n]; !ok {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("필요한 열이 없습니다: %s (account_result.tsv 가 맞는지 확인하십시오)", strings.Join(missing, ", "))
+	}
+	for _, l := range lines[1:] {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		c := split(l)
+		for len(c) < len(t.header) {
+			c = append(c, "-")
+		}
+		get := func(n string) string {
+			if i, ok := col[n]; ok && c[i] != "" {
+				return c[i]
+			}
+			return "-"
+		}
+		t.rows = append(t.rows, row{cells: c, host: get("hostname"), ip: get("ip"), vendor: get("vendor"), model: get("model"),
+			account: get("account"), result: get("result"), detail: get("detail")})
+	}
+	return t, nil
+}
+
+func load(path string) (*table, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("파일이 없습니다: %s", path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("파일을 열 수 없습니다: %v", err)
+	}
+	defer f.Close()
+	t, err := parse(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	t.path = path
+	return t, nil
+}
+
+// latest 는 dirs 순서로 보아 처음으로 results/*/account_result.tsv 가 있는 폴더에서 가장 최근에 수정한 파일을 돌려줍니다.
+func latest(dirs ...string) string {
+	for _, d := range dirs {
+		subs, _ := os.ReadDir(filepath.Join(d, "results"))
+		best, when := "", time.Time{}
+		for _, s := range subs {
+			p := filepath.Join(d, "results", s.Name(), "account_result.tsv")
+			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && (best == "" || !fi.ModTime().Before(when)) {
+				best, when = p, fi.ModTime()
+			}
+		}
+		if best != "" {
+			return best
+		}
+	}
+	return ""
+}
+
+// item 은 왼쪽 목록의 한 줄입니다.
+type item struct {
+	key, label, color, cat string // cat: 이 줄 위에 보일 분류 제목 (분류의 첫 상태만)
+	rows                   []row
+}
+
+const (
+	keyProblem = "*PROBLEM"
+	keyAll     = "*ALL"
+)
+
+func matches(r row, q string) bool {
+	if q == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(strings.Join(r.cells, "\t")), strings.ToLower(q))
+}
+
+// items 는 검색어에 맞는 행으로 왼쪽 목록을 만듭니다 (0건 상태는 숨김, 문제 전체·전체는 늘 표시).
+func items(rows []row, q string) []item {
+	var all, problem []row
+	by := map[string][]row{}
+	for _, r := range rows {
+		if !matches(r, q) {
+			continue
+		}
+		all = append(all, r)
+		if classify(r.result) != catOK {
+			problem = append(problem, r)
+		}
+		by[r.result] = append(by[r.result], r)
+	}
+	out := []item{{key: keyProblem, label: "문제 전체", color: "31", rows: problem}}
+	for ci, c := range cats {
+		states := append([]string(nil), c.states...)
+		var extra []string // 목록에 없는 상태
+		for s := range by {
+			if classify(s) == ci && !contains(c.states, s) {
+				extra = append(extra, s)
+			}
+		}
+		sort.Strings(extra)
+		title := c.name
+		for _, s := range append(states, extra...) {
+			if len(by[s]) > 0 {
+				out = append(out, item{key: s, label: s, color: c.color, cat: title, rows: by[s]})
+				title = ""
+			}
+		}
+	}
+	return append(out, item{key: keyAll, label: "전체", rows: all})
+}
+
+func contains(a []string, s string) bool {
+	for _, x := range a {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// fileName 은 상태 값(파일에서 온 것)을 파일 이름에 쓸 수 있게 바꿉니다.
+func fileName(key string) string {
+	switch key {
+	case keyProblem:
+		return "문제전체"
+	case keyAll:
+		return "전체"
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return r
+		}
+		return '_'
+	}, key)
+}
+
+// writeRows 는 hostname·ip·result·detail 을 0600 탭 구분 파일로 씁니다. 원본 파일은 덮어쓰지 않습니다.
+func writeRows(path, src string, rows []row) error {
+	if fi, err := os.Stat(path); err == nil {
+		if si, err := os.Stat(src); err == nil && os.SameFile(fi, si) {
+			return errors.New("원본 파일은 덮어쓰지 않습니다: " + path)
+		}
+		if fi.IsDir() {
+			return errors.New("같은 이름의 폴더가 있습니다: " + path)
+		}
+	}
+	// 지우고 새로 만들어 기존 파일의 권한·링크를 이어받지 않는다.
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	var sb strings.Builder
+	sb.WriteString("hostname\tip\tresult\tdetail\n")
+	for _, r := range rows {
+		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\n", r.host, r.ip, r.result, r.detail)
+	}
+	_, err = f.WriteString(sb.String())
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	return err
+}
+
+// saveOne 은 현재 목록을 dir/account_result_<이름>.tsv 로 저장합니다.
+func saveOne(dir, src string, it item) (string, error) {
+	p := filepath.Join(dir, "account_result_"+fileName(it.key)+".tsv")
+	return p, writeRows(p, src, it.rows)
+}
+
+// saveStates 는 상태별 파일을 dir/auth_info_out/ 에 저장합니다 (이전에 만든 다른 파일은 지우지 않음).
+func saveStates(dir, src string, its []item) (string, int, error) {
+	out := filepath.Join(dir, "auth_info_out")
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		return out, 0, err
+	}
+	used := map[string]bool{}
+	n := 0
+	for _, it := range its {
+		if it.key == keyProblem || it.key == keyAll {
+			continue
+		}
+		name := fileName(it.key)
+		for used[name] {
+			name += "_"
+		}
+		used[name] = true
+		if err := writeRows(filepath.Join(out, name+".tsv"), src, it.rows); err != nil {
+			return out, n, err
+		}
+		n++
+	}
+	return out, n, nil
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "오류:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	fs := flag.NewFlagSet("auth_info", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	path := fs.String("w", "", "결과 파일(account_result.tsv)")
+	const usage = "사용법: auth_info [-w <account_result.tsv>]\n  -w 를 생략하면 results/*/account_result.tsv 중 최신 파일 (현재 폴더, 바이너리 폴더, 그 상위 폴더 순)"
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Println(usage)
+		return nil
+	} else if err != nil || fs.NArg() > 0 {
+		return errors.New("인자가 잘못되었습니다\n" + usage)
+	}
+	if *path == "" {
+		dirs := []string{"."}
+		if exe, err := os.Executable(); err == nil {
+			dirs = append(dirs, filepath.Dir(exe), filepath.Dir(filepath.Dir(exe)))
+		}
+		if *path = latest(dirs...); *path == "" {
+			return errors.New("results/*/account_result.tsv 를 찾지 못했습니다. -w 로 파일을 지정하십시오")
+		}
+	}
+	t, err := load(*path)
+	if err != nil {
+		return err
+	}
+	return tui(t)
+}

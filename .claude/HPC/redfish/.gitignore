@@ -24,3 +24,7 @@ ignore_attrs.txt
 /cmd/biostool/biostool
 /cmd/mockbmc/mockbmc
 /cmd/mockucsm/mockucsm
+
+# auth_info 저장 파일 (호스트·IP 목록)
+auth_info_out/
+account_result_*.tsv
