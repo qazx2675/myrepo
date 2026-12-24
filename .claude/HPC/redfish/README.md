@@ -363,7 +363,7 @@ bash bios.sh -auto       <user> targets.txt [-profile VM]
 - **예전 계정 명령을 그대로 입력해도 `auth_info` 가 실행됩니다**: `bash bios.sh account|access|fix|passwd`, `account_create.sh`·`account_verify.sh`·`account_fix_crontab.sh`, 이미 넣은 crontab 줄. `bin/biostool` 에는 계정을 만들거나 바꾸는 코드가 없습니다.
 - `auth_info` 를 찾는 순서: `bios.conf` 의 `auth_info_dir` → `/opt/auth_info`. 없으면 터미널에서는 메뉴(폴더 입력·설치 방법·취소), cron 은 `mgmt_account.log` 에 이유를 남기고 멈춥니다. `auth_info` 가 없어도 점검·비교·수정은 됩니다.
 - **점검 끝 계정 생성**: 묻는 조건과 질문은 예전과 같고, 만드는 일만 `auth_info` 가 합니다. 끝나면 바뀐 서버만 다시 점검해 같은 화면에 합칩니다.
-- **비밀번호 파일 공유**: `pass.enc`·`pass2.enc`·`rf.enc`·`key.bin` 은 한 벌입니다. `auth_info` 를 설치할 때 이 폴더를 함께 쓰기로 하면 직접 실행·cron 도 이 폴더의 파일을 봅니다. `key.bin` 이 없는데 다른 암호화 파일이 남아 있으면 새 열쇠를 만들지 않고 멈춥니다.
+- **비밀번호 파일 공유**: `pass.enc`·`pass2.enc`·`rf.enc`·`key.bin` 은 두 툴이 같은 파일을 봅니다. `auth_info` 를 설치할 때 이 폴더를 함께 쓰기로 하면 직접 실행·cron 도 이 폴더의 파일을 봅니다. `key.bin` 이 없는데 다른 암호화 파일이 남아 있으면 새 열쇠를 만들지 않고 멈춥니다.
 - **`rf.conf` 를 찾는 순서**: `-rf-conf` → 환경변수 `RF_TOOL_CONF` → `bios.conf` 의 `rf_conf`(저장한 선택) → `/etc/rf_tool/rf.conf` → 이 폴더와 바로 아래 폴더의 `rf.conf`. 여러 개면 고르는 메뉴가 나오고, "앞으로 이 파일만 사용"을 고르면 두 툴과 cron 이 그 파일만 씁니다. 바꾸기: `bash bios.sh rf-conf`.
 - **로그 100MB**: 서버에 접속하는 명령을 시작할 때 `results/` 의 실행 폴더와 `.log` 합계가 100MB 를 넘으면 가장 오래된 것부터 100MB 아래가 될 때까지 지웁니다. `run_history.txt`(한 줄에 `년월일시분 hostname|IP`), BIOS 변경 기록(`apply_result.tsv` 등), 설정·비밀번호·상태 파일은 지우지 않습니다. 두 툴이 폴더마다 따로 셉니다.
 - **대수**: 출력 줄 수가 아니라 대상 서버(관리 IP) 수입니다. 진행 상황은 서버에 접속하는 모든 명령에 나옵니다(표준에러, 결과 파일에는 섞이지 않음).
