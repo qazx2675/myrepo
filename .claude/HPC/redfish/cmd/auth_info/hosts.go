@@ -96,8 +96,14 @@ func splitHost(h string) (name, port string) {
 func serverName(rows []row) string {
 	port := serverPort(rows)
 	for _, r := range rows {
-		if n, _ := splitHost(r.host); r.host != "-" && net.ParseIP(n) == nil {
-			return r.host
+		if n, p := splitHost(r.host); r.host != "-" && net.ParseIP(n) == nil {
+			if len(n) > 2 && strings.EqualFold(n[len(n)-2:], "-m") {
+				n = n[:len(n)-2]
+			}
+			if p != "" {
+				n += ":" + p
+			}
+			return n
 		}
 	}
 	for _, r := range rows {

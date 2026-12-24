@@ -127,7 +127,7 @@ func TestMistypedUser1Password(t *testing.T) {
 			t.Errorf("%s: NEED_RESET %d\n%s", tc.name, left, res)
 		}
 	}
-	// 없는 계정을 만들 때도 (둘 다 있는 서버 3대가 거부, 1대는 user1 없음): y 다음 서버 수, -y 는 경고만 하고 만든다
+	// 없는 계정을 만들 때도 (둘 다 있는 서버 3대가 거부, 1대는 user1 없음): y 다음 서버 수, -y 는 user1 을 만들지 않는다
 	for _, tc := range []struct {
 		af    accountFlags
 		input string
@@ -135,13 +135,23 @@ func TestMistypedUser1Password(t *testing.T) {
 	}{
 		{accountFlags{stdinOK: true}, "y\ny\n\n", false},
 		{accountFlags{stdinOK: true}, "y\n1\n\n", true},
-		{accountFlags{yes: true}, "", true},
+		{accountFlags{yes: true}, "", false},
 	} {
 		none := owServers(t, 1, acc("keep", "k", "ReadOnly"))
 		rej := owServers(t, 3, bad, u2)
 		out, _ := runCreateReal(t, tc.af, tc.input, append(append([]*mockbmc.Server{}, rej...), none...))
 		if made := countPass(none, testUser, testPass) == 1; made != tc.made || countPass(rej, testUser, testPass) != 0 || !strings.Contains(out, "pass.enc)가 틀렸을 수") {
 			t.Errorf("%q yes=%t: 만듦 %t\n%s", tc.input, tc.af.yes, made, out)
+		}
+	}
+	// 섞인 서버군에서 -y -overwrite 를 두 번 실행해도 틀린 비밀번호가 퍼지지 않는다
+	none := owServers(t, 3, acc("keep", "k", "ReadOnly"))
+	rej := owServers(t, 12, bad, u2)
+	all := append(append([]*mockbmc.Server{}, rej...), none...)
+	for run := 1; run <= 2; run++ {
+		out, _ := runCreateReal(t, accountFlags{yes: true, overwrite: true}, "", all)
+		if countPass(rej, testUser, testPass) != 0 || countPass(none, testUser, testPass) != 0 {
+			t.Fatalf("%d회차: 의심 비밀번호가 적용됨\n%s", run, out)
 		}
 	}
 	// 계정이 아예 없는 서버뿐이면 (새 설치) 의심하지 않는다

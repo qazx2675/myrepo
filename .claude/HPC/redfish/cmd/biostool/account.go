@@ -1838,6 +1838,20 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		fmt.Printf("\n생성하지 않고 종료합니다. 점검 결과: %s\n", path)
 		return err
 	}
+	if suspect > 0 && af.yes && !af.noPrompt {
+		var hostsN, cleared int
+		need, hostsN, cleared = dropUser1Creates(need)
+		if hostsN > 0 {
+			resets -= cleared
+			fmt.Printf("\n1순위 계정 비밀번호가 의심되어 -y 로는 서버 %d대에 1순위 계정을 만들지 않습니다 (NEED_CREATE 로 남음). pass.enc 를 확인한 뒤, 맞다면 -y 없이 실행해 답하십시오.\n", hostsN)
+		}
+		if len(need) == 0 {
+			path, werr := writeAcctResult(dir, hosts)
+			fmt.Printf("점검 결과: %s\n", path)
+			printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
+			return werr
+		}
+	}
 	what := createWhat(need)
 	if what != "" {
 		fmt.Printf("\n만들 계정: %s (서버 %d대)\n", what, countHosts(need, func(h *acctHost) bool { return h.Status != acctNeedReset }))

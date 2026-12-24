@@ -393,6 +393,12 @@ func (j *rerunJob) finish(targets []string, now time.Time) {
 	next := "모두 완료했습니다"
 	if left > 0 {
 		next = "화면의 7(서버 분류)이나 summary.tsv 에서 사유를 확인하십시오"
+		for _, r := range j.t.rows {
+			if r.result == "NEED_RESET" || r.result == "NEED_CREATE" {
+				next += "\n    NEED_RESET/NEED_CREATE 가 비밀번호 의심 때문이면: 비밀번호 확인 후 c 를 눌러 서버 수를 입력하십시오"
+				break
+			}
+		}
 	}
 	fmt.Fprintln(j.out, "\n\x1b[1;36m=== 결과 ===\x1b[0m")
 	put("완료", fmt.Sprintf("%d대", len(done)))

@@ -167,6 +167,28 @@ func (e *acctEnv) applyGroup(hs []*acctHost) {
 	}
 }
 
+// dropUser1Creates 는 1순위 계정을 만들 칸을 대상에서 뺍니다 (의심되는 비밀번호로 만들면 다음 실행에서 "로그인 됨" 이 생겨 의심이 풀립니다).
+// 그 서버의 덮어쓰기 표시도 지웁니다 (1순위 계정 로그인이 필요). 남은 대상, 만들지 않는 서버 수, 지운 덮어쓰기 칸 수를 돌려줍니다.
+func dropUser1Creates(groups [][]*acctHost) (out [][]*acctHost, servers, cleared int) {
+	for _, g := range groups {
+		if h := g[0]; h.Status != acctNeedCreate || (h.spec != nil && h.spec.Second) {
+			out = append(out, g)
+			continue
+		}
+		servers++
+		for _, h := range g[1:] {
+			if h.reset {
+				h.reset = false
+				cleared++
+			}
+		}
+		if rest := needCreateGroups([][]*acctHost{g[1:]}); len(rest) > 0 {
+			out = append(out, rest[0])
+		}
+	}
+	return out, servers, cleared
+}
+
 // passSuspect 는 설정한 1순위 비밀번호가 틀린 것으로 의심할 때 로그인을 거부한 서버 수입니다 (의심하지 않으면 0).
 // 1순위 계정으로 로그인된 서버가 한 대도 없고, 거부한 서버가 limit(auth_fail_stop) 이상이면 의심합니다.
 // 계정이 목록에 없거나 비활성인 서버의 거부는 비밀번호 때문이 아니므로 세지 않습니다. limit 0 이면 판정하지 않습니다.
