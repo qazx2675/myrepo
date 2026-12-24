@@ -19,6 +19,7 @@ import (
 type row struct {
 	cells                                            []string
 	host, ip, vendor, model, account, result, detail string
+	sub                                              []row // 서버 분류 줄일 때 그 서버의 원래 행들
 }
 
 type table struct {
@@ -214,6 +215,11 @@ func items(rows []row, q string) []item {
 			}
 		}
 	}
+	title := "서버 분류"
+	for i, g := range serverRows(rows, q) {
+		out = append(out, item{key: serverGroups[i].key, label: serverGroups[i].label, color: serverGroups[i].color, cat: title, rows: g})
+		title = ""
+	}
 	return append(out, item{key: keyAll, label: "전체", rows: all})
 }
 
@@ -233,6 +239,11 @@ func fileName(key string) string {
 		return "문제전체"
 	case keyAll:
 		return "전체"
+	}
+	for _, g := range serverGroups {
+		if g.key == key {
+			return strings.ReplaceAll(g.label, " ", "")
+		}
 	}
 	return strings.Map(func(r rune) rune {
 		if r == '_' || r == '-' || r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
@@ -261,8 +272,16 @@ func writeRows(path, src string, rows []row) error {
 		return err
 	}
 	var sb strings.Builder
-	sb.WriteString("hostname\tip\tresult\tdetail\n")
+	if len(rows) > 0 && rows[0].sub != nil { // 서버 분류
+		sb.WriteString("hostname\tip\tuser1\tuser2\n")
+	} else {
+		sb.WriteString("hostname\tip\tresult\tdetail\n")
+	}
 	for _, r := range rows {
+		if r.sub != nil {
+			fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\n", r.host, r.ip, r.account, r.result)
+			continue
+		}
 		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\n", r.host, r.ip, r.result, r.detail)
 	}
 	_, err = f.WriteString(sb.String())
@@ -287,7 +306,7 @@ func saveStates(dir, src string, its []item) (string, int, error) {
 	used := map[string]bool{}
 	n := 0
 	for _, it := range its {
-		if it.key == keyProblem || it.key == keyAll {
+		if it.key == keyProblem || it.key == keyAll || strings.HasPrefix(it.key, serverPrefix) {
 			continue
 		}
 		name := fileName(it.key)

@@ -51,12 +51,14 @@ func (s *state) jump(k rune, its []item) {
 	switch k {
 	case '1':
 		s.sel = keyProblem
+	case '7':
+		s.sel = serverGroups[0].key
 	case '0':
 		s.sel = keyAll
 	default:
 		ci := int(k - '2')
 		for _, it := range its[1 : len(its)-1] {
-			if classify(it.key) == ci {
+			if !strings.HasPrefix(it.key, serverPrefix) && classify(it.key) == ci {
 				s.sel, s.ri = it.key, 0
 				return
 			}
@@ -128,7 +130,7 @@ func (s *state) key(k tuiKey) bool {
 			}
 		case k.isRune('/'):
 			s.typing = true
-		case k.k == tkRune && k.r >= '0' && k.r <= '6':
+		case k.k == tkRune && k.r >= '0' && k.r <= '7':
 			s.jump(k.r, its)
 		case k.isRune('s'):
 			if p, err := saveOne(s.dir, s.t.path, its[si]); err != nil {
@@ -186,7 +188,7 @@ func selStyle(focus bool) string {
 }
 
 func (s *state) footer(w int) []string {
-	text := "↑↓ 이동  ←→/Tab 목록전환  1~6 분류  0 전체  / 검색  Enter 상세  s 저장  S 상태별 저장  q 종료"
+	text := "↑↓ 이동  ←→/Tab 목록전환  1~6 분류  7 서버분류  0 전체  / 검색  Enter 상세  s 저장  S 상태별 저장  q 종료"
 	switch {
 	case s.msg != "":
 		return wrap(clean(s.msg), w)
@@ -270,14 +272,23 @@ func (s *state) render(width, height int) []string {
 
 func (s *state) detailLines(r row, w, h int) []string {
 	var out []string
-	for i, name := range s.t.header {
-		label := tuiPadR(name, 8) + " : "
-		n := tuiStrWidth(label)
-		for j, part := range wrap(r.cells[i], w-n) {
-			if j > 0 {
-				label = strings.Repeat(" ", n)
+	subs := r.sub // 서버 분류 줄이면 그 서버의 행을 차례로
+	if subs == nil {
+		subs = []row{r}
+	}
+	for k, x := range subs {
+		if k > 0 {
+			out = append(out, "")
+		}
+		for i, name := range s.t.header {
+			label := tuiPadR(name, 8) + " : "
+			n := tuiStrWidth(label)
+			for j, part := range wrap(x.cells[i], w-n) {
+				if j > 0 {
+					label = strings.Repeat(" ", n)
+				}
+				out = append(out, tuiTrunc(label+part, w))
 			}
-			out = append(out, tuiTrunc(label+part, w))
 		}
 	}
 	if len(out) > h {
@@ -324,7 +335,7 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 		s.top--
 	}
 
-	right := s.tableLines(its[si].rows, w-lw-1, h)
+	right := s.tableLines(its[si].rows, strings.HasPrefix(its[si].key, serverPrefix), w-lw-1, h)
 	var out []string
 	for i := 0; i < h; i++ {
 		l := strings.Repeat(" ", lw)
@@ -340,8 +351,11 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 	return out
 }
 
-func (s *state) tableLines(rows []row, w, h int) []string {
+func (s *state) tableLines(rows []row, server bool, w, h int) []string {
 	heads := []string{"호스트", "IP", "벤더", "모델", "계정", "상태", "상세"}
+	if server {
+		heads[4], heads[5] = "user1", "user2"
+	}
 	cells := func(r row) []string { return []string{r.host, r.ip, r.vendor, r.model, r.account, r.result, r.detail} }
 	const n = 6 // 상세를 뺀 열 수 (상세는 남는 폭)
 	cw := make([]int, n)
@@ -377,10 +391,10 @@ func (s *state) tableLines(rows []row, w, h int) []string {
 			cw[5] = 12
 		}
 	}
-	if total() > w {
+	if total() > w && !server { // 서버 분류에서 4번 열은 user1 상태라 숨기지 않는다
 		cw[4] = 0
 	}
-	for _, c := range [][2]int{{5, 12}, {1, 9}, {0, 8}, {5, 4}, {1, 4}, {0, 4}} { // {열, 최소 폭}
+	for _, c := range [][2]int{{5, 12}, {4, 12}, {1, 9}, {0, 8}, {5, 4}, {4, 4}, {1, 4}, {0, 4}} { // {열, 최소 폭}
 		if over := total() - w; over > 0 && cw[c[0]] > c[1] {
 			if cw[c[0]] -= over; cw[c[0]] < c[1] {
 				cw[c[0]] = c[1]

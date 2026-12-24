@@ -64,7 +64,7 @@ func TestItemsFilter(t *testing.T) {
 	for _, it := range items(tb.rows, "") {
 		got = append(got, it.key)
 	}
-	if want := "*PROBLEM TIMEOUT AUTH_FAIL NEW_STATE CREATED SKIP_EXISTS *ALL"; strings.Join(got, " ") != want {
+	if want := "*PROBLEM TIMEOUT AUTH_FAIL NEW_STATE CREATED SKIP_EXISTS *S:BOTH *S:U1 *S:U2 *S:NONE *ALL"; strings.Join(got, " ") != want {
 		t.Fatal(got)
 	}
 	its := items(tb.rows, "")

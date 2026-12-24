@@ -4,6 +4,11 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 추가 (`auth_info` 서버 분류) - 2026-12-24
+
+- 왼쪽 목록에 `서버 분류`: 둘 다 있음 / user1만 있음 / user2만 있음 / 둘 다 확인 안됨 (`7` 키로 이동, 서버 1대 1줄, `s` 저장은 hostname·ip·user1·user2). `SKIP_EXISTS` 는 로그인 확인이 안 된 것이라 "있음"으로 보지 않습니다.
+- `bin/auth_info`: go1.26.5, 1970338 바이트, sha256 `1824cf13605f125cfea87e199a70bfc030a06793477e9cb4955b81401781bc02`.
+
 ### 고침 (HPE iLO4 — 틀린 로그인이 HTTP 400) - 2026-12-24
 
 - **증상**: `HTTP_ERROR 세션 생성 요청이 실패했습니다 (HTTP 400)`. 현장 진단(`d400.sh`): iLO 4 v2.82 는 user1 로그인에 400 + `UnauthorizedLoginAttempt`, admin 은 201. iLO 5 v3.17 은 둘 다 201.
