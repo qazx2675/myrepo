@@ -6,10 +6,10 @@
 - **본문 파일**: [`redfish.xhtml`](./redfish.xhtml), [`redfish_guide.xhtml`](./redfish_guide.xhtml)
 - **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
-**이번에 다시 올릴 것** (bios-collect `1bb5ada`, auth_info-dist `cfb386f`, 2026-12-25): 두 페이지 모두 PNG 와 본문을 바꿉니다. 이미 올린 페이지면 같은 이름의 첨부를 새 파일로 덮어쓰고 새 PNG 를 더 첨부한 뒤 본문을 다시 붙여 넣습니다.
+**이번에 다시 올릴 것** (bios-collect `8b08ab8`, auth_info-dist `c7d46b7`, 2026-12-25): 두 페이지 모두 PNG 와 본문을 바꿉니다. 이미 올린 페이지면 같은 이름의 첨부를 새 파일로 덮어쓰고 새 PNG 를 더 첨부한 뒤 본문을 다시 붙여 넣습니다.
 
 - `bios.sh`(BIOS) 와 `auth_info`(계정) 의 역할을 나눠 적었습니다.
-- Supermicro·조립 서버 수정(4.5절), 실행 중 동시 실행 수 바꾸기(4.9절), `rf.conf` 고르기(3.1절), 100MB 자동 정리(7.3절), 화면의 한글과 파일의 코드 대조표(7.5절), 한글이 깨지는 터미널(8.3절)을 넣었습니다.
+- Supermicro·조립 서버 수정(4.5절), 동시 실행 수 바꾸기와 최대 수·열린 파일 수 한도(4.9절), `rf.conf` 고르기(3.1절), 100MB 자동 정리(7.3절), 화면의 한글과 파일의 코드 대조표(7.5절), 한글 화면 자동 맞춤(8.3절)을 넣었습니다.
 - 화면 그림은 모두 새로 찍었습니다(모의 BMC, 이름·IP·계정은 시험값).
 
 계정 생성과 결과 화면(`auth_info`)은 [`auth_info_docs/`](../auth_info_docs/README.md) 에 따로 있습니다.

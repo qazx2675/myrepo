@@ -6,7 +6,7 @@
 
 <ul><li><strong>바로 확인</strong>: <code>auth_info verify</code> 로 지금 로그인되는지 봅니다. 기본은 user1 만 보고, user2 는 <code>-user2</code>, 권한은 <code>-role</code> 을 붙입니다.</li><li><strong>매일 점검</strong>: <code>auth_info verify -cron</code> 을 crontab 에 넣으면 서버마다 한 달에 한 번씩 읽기 전용으로 확인합니다.</li><li><strong>조치</strong>: <code>auth_info fix</code> 가 문제 서버를 원인별로 묶어 보여 주고, <code>y</code> 를 누른 것만 고칩니다.</li><li><strong><code>auth_info</code> 가 실행합니다</strong>: 예전처럼 <code>bash bios.sh access</code>·<code>fix</code>·<code>account</code>·<code>passwd</code> 를 입력해도 <code>auth_info</code> 가 실행되고, 이미 넣은 crontab 줄도 그대로 됩니다. <code>bios.sh</code> 없이 <code>auth_info</code> 만 설치한 서버에서도 똑같이 씁니다. 설치 방법과 결과 화면은 <code>auth_info</code> 사용 안내에 있습니다.</li></ul>
 
-<p><em>기준: auth_info-dist 브랜치 cfb386f, bios-collect 브랜치 1bb5ada(2026-12-25) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)</em></p>
+<p><em>기준: auth_info-dist 브랜치 c7d46b7, bios-collect 브랜치 8b08ab8(2026-12-25) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)</em></p>
 
 <h2>1. redfish: 하려는 일에 맞는 명령은 무엇인가?</h2>
 
@@ -59,7 +59,7 @@ auth_info verify -cron -window 06:00   # 시간창 끝 시각 바꾸기 (기본 
 
 <p><ac:image ac:width="900" ac:alt="그림 6. 조치가 끝난 뒤: 성공 5대는 다시 확인해 정상인 서버, 보류 1대는 비밀번호를 바꾸지 않은 서버, 미조치 1대는 관리자 계정을 입력하지 않은 서버입니다."><ri:attachment ri:filename="term_rf_fix_done.png"/></ac:image></p><p><em>그림 6. 조치가 끝난 뒤: 성공 5대는 다시 확인해 정상인 서버, 보류 1대는 비밀번호를 바꾸지 않은 서버, 미조치 1대는 관리자 계정을 입력하지 않은 서버입니다.</em></p>
 
-<p>접속하는 동안 진행 줄에 <code>동시 50</code> 처럼 지금 수가 나옵니다. <code>+</code>·<code>-</code> 나 숫자와 <code>Enter</code> 로 바꿀 수 있습니다(<code>verify</code>·<code>create</code>·<code>passwd</code> 도 같고, cron 은 키를 받지 않음).</p>
+<p>접속하는 동안 진행 줄에 <code>동시 100/최대 300</code> 처럼 지금 수와 올릴 수 있는 최대가 나옵니다. <code>+</code>·<code>-</code> 나 숫자와 <code>Enter</code> 로 바꿀 수 있습니다(<code>verify</code>·<code>create</code>·<code>passwd</code> 도 같고, cron 은 키를 받지 않음).</p>
 
 <h2>5-1. redfish: cron 결과로 계정을 만들고, 벤더 계정이 안 되는 서버는 어떻게 하나?</h2>
 

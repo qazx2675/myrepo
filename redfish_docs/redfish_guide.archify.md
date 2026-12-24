@@ -7,7 +7,7 @@
 - **조치**: `auth_info fix` 가 문제 서버를 원인별로 묶어 보여 주고, `y` 를 누른 것만 고칩니다.
 - **`auth_info` 가 실행합니다**: 예전처럼 `bash bios.sh access`·`fix`·`account`·`passwd` 를 입력해도 `auth_info` 가 실행되고, 이미 넣은 crontab 줄도 그대로 됩니다. `bios.sh` 없이 `auth_info` 만 설치한 서버에서도 똑같이 씁니다. 설치 방법과 결과 화면은 `auth_info` 사용 안내에 있습니다.
 
-@answer scope="auth_info-dist 브랜치 cfb386f, bios-collect 브랜치 1bb5ada(2026-12-25) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)"
+@answer scope="auth_info-dist 브랜치 c7d46b7, bios-collect 브랜치 8b08ab8(2026-12-25) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)"
 @meta locale=ko
 @source readme title="README.md 2.12: 계정 생성, access, cron, fix" path=.claude/HPC/redfish/README.md
 @source spec title="ACCOUNT_SPEC.md: 계정 사양" path=.claude/HPC/redfish/ACCOUNT_SPEC.md
@@ -147,7 +147,7 @@ auth_info verify -cron -window 06:00   # 시간창 끝 시각 바꾸기 (기본 
 
 @image id=shot-fix-done path=term_rf_fix_done.png alt="auth_info fix -user2 의 조치 결과" caption="조치가 끝난 뒤: 성공 5대는 다시 확인해 정상인 서버, 보류 1대는 비밀번호를 바꾸지 않은 서버, 미조치 1대는 관리자 계정을 입력하지 않은 서버입니다."
 
-접속하는 동안 진행 줄에 `동시 50` 처럼 지금 수가 나옵니다. `+`·`-` 나 숫자와 `Enter` 로 바꿀 수 있습니다(`verify`·`create`·`passwd` 도 같고, cron 은 키를 받지 않음).
+접속하는 동안 진행 줄에 `동시 100/최대 300` 처럼 지금 수와 올릴 수 있는 최대가 나옵니다. `+`·`-` 나 숫자와 `Enter` 로 바꿀 수 있습니다(`verify`·`create`·`passwd` 도 같고, cron 은 키를 받지 않음).
 
 ## 5-1. cron 결과로 계정을 만들고, 벤더 계정이 안 되는 서버는 어떻게 하나? {#host-admin}
 
