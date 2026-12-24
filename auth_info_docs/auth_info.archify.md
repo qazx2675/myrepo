@@ -6,7 +6,7 @@
 - BMC 에 쓰기 전에 항상 목록을 보여 주고 묻습니다. 있는 계정의 비밀번호를 바꾸는 질문은 따로 나오고 기본값은 `N` 입니다.
 - 재부팅이나 BIOS 변경은 하지 않습니다. RHEL8 과 RHEL6 관리 서버에서 씁니다.
 
-@answer scope="auth_info-dist 브랜치 ad6fa22(2026-12-24) 기준 · 화면은 모의 BMC 에서 실제로 실행한 결과(서버 이름·IP·계정은 시험값)"
+@answer scope="auth_info-dist 브랜치 89144e6(2026-12-24) 기준 · 화면은 모의 BMC 에서 실제로 실행한 결과(서버 이름·IP·계정은 시험값)"
 @meta locale=ko
 @source readme title="auth_info-dist README.md: 설치와 옵션" path=README.md
 @source usage title="auth_info-dist 사용법.txt: 명령 모음" path=사용법.txt
@@ -226,10 +226,10 @@ bash /opt/auth_info/bios.sh fix -dry-run                  # cron 이 찾은 서�
 bash /opt/auth_info/bios.sh fix                           # 목록을 보고 y 로 조치
 ```
 
-- `-no-prompt` 없이 실행하면 user1 이 없는 서버에 계정을 만들지 묻습니다. **이 질문에는 비밀번호 경고가 나오지 않습니다.** 목록에 이미 계정이 있는 서버가 많이 보이면 저장한 비밀번호가 틀린 것일 수 있으니 `N` 으로 답합니다. 계정은 `account_create.sh` 로 만드는 것이 안전합니다.
+- `-no-prompt` 없이 실행하면 user1 이 없는 서버에 계정을 만들지 묻습니다. Enter 는 만들지 않습니다.
 - cron 점검은 서버마다 한 달에 한 번, 밤(00~08시)에 읽기만 합니다. 문제가 있는 서버는 `/opt/auth_info/mgmt_account_todo.txt` 에 남습니다.
-- `fix` 는 전에 정상이던 서버 3대까지 user1 로 로그인해 보고, 저장한 비밀번호가 맞는지 먼저 확인합니다.
-- `비밀번호(pass.enc)가 틀렸을 수 있습니다` 경고가 나오면 Enter 로 멈추고 11장의 순서로 확인합니다. 비밀번호가 맞으면 `fix` 를 다시 실행해 화면에 나온 서버 수를 입력합니다. `y` 로는 진행되지 않습니다.
+- `account_verify.sh` 와 `fix` 는 계정을 만들거나 바꾸기 전에, 전에 정상이던 서버 3대까지 user1 로 로그인해 보고 저장한 비밀번호가 맞는지 확인합니다.
+- `비밀번호(pass.enc)가 틀렸을 수 있습니다` 경고가 나오면 Enter 로 멈추고 11장의 순서로 확인합니다. 비밀번호가 맞으면 다시 실행해 화면에 나온 서버 수를 입력합니다. `y` 로는 진행되지 않습니다.
 
 ## 11. 문제가 생기면? {#trouble}
 

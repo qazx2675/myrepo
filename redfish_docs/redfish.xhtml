@@ -203,7 +203,7 @@ bash bios.sh -auto       <user> targets.txt    # 위와 같음 + check.res_<user
   <li><strong>[전체 설정 비교] 화면</strong>: 처음 Tab 을 누르면 비교 기준을 고릅니다 (4.4 참고). 같은 모델끼리만 비교합니다.</li>
   <li><strong>수정</strong>: <code>e</code> 키로 들어가 수정 방법을 고르고, 미리보기 → 확인(y) 후 BMC Pending 까지만 설정합니다. 설정을 보낸 호스트는 자동 재점검해 화면에 반영합니다.</li>
   <li><strong>요약</strong>: <code>q</code> 를 두 번 눌러 종료하면 OK / difference / N/A / 오류 건수, 결과 폴더, CSV 목록을 출력합니다.</li>
-  <li><strong>계정 생성 질문</strong>: 1순위 계정이 거부되어 2순위(<code>rf.conf</code>)로 점검한 호스트가 있으면 <code>계정을 만들까요? [Y/n]</code> 을 묻습니다 (빈 입력 = Y). 기본은 user1 만 봅니다. user2 도 확인·생성하려면 <code>bash bios.sh -user2</code>, 이미 있는 user2 의 권한까지 맞추려면 <code>-user2 -role</code> 을 붙입니다.</li>
+  <li><strong>계정 생성 질문</strong>: 1순위 계정이 거부되어 2순위(<code>rf.conf</code>)로 점검한 호스트가 있으면 <code>계정을 만들까요? [Y/n]</code> 을 묻습니다 (빈 입력 = Y). <code>비밀번호(pass.enc)가 틀렸을 수 있습니다</code> 경고가 나오면 <code>y</code>·Enter 대신 서버 수를 입력해야 만들어지므로, 멈추고 서버 1대에 user1 로 직접 로그인해 확인합니다. 기본은 user1 만 봅니다. user2 도 확인·생성하려면 <code>bash bios.sh -user2</code>, 이미 있는 user2 의 권한까지 맞추려면 <code>-user2 -role</code> 을 붙입니다.</li>
 </ol>
 
 <h3>4.3 TUI 키는 무엇인가?</h3>
@@ -304,7 +304,7 @@ bash bios.sh profile add -profile VM -model "DELL/R660" -set "ProcCStates=Disabl
 <h3>4.7 자동화에서 쓰는 비대화형 실행 (<code>-auto</code>, <code>-auto-check</code>)</h3>
 <ul>
   <li>묻지 않고 점검만 합니다 (설정 없음). 프로파일은 <code>-profile</code> 또는 <code>bios.conf</code> 의 <code>auto_profile</code> 입니다.</li>
-  <li><code>targets.txt</code> 와 결과 파일 <code>check.res_&lt;user&gt;</code>(<code>-auto</code> 는 <code>check.res_&lt;user&gt;_postapply</code> 도)는 <strong>호출한 폴더</strong> 기준입니다.</li>
+  <li><code>targets.txt</code> 와 결과 파일 <code>check.res_&lt;user&gt;</code>(<code>-auto</code> 는 <code>check.res_&lt;user&gt;_postapply</code> 도)는 <strong>호출한 폴더</strong> 기준입니다. 시작할 때 이전 결과 파일을 지우므로, 실행이 실패하면 결과 파일이 없습니다.</li>
   <li>점검을 끝냈으면 <code>FAIL</code> 이 있어도 종료코드 0 입니다. conf 오류·대상 없음·프로파일 없음 같은 치명적 오류만 0 이 아닙니다.</li>
 </ul>
 
@@ -418,7 +418,7 @@ bash bios.sh passwd -ucsm       # 대상이 Cisco UCSM 일 때]]></ac:plain-text
 <p><em>그림 4. access -cron: 200대 중 정상 외 55대. todo 에는 조치가 필요한 35대만 들어갑니다</em></p>
 <p><ac:image ac:width="613" ac:alt="그림 5. fix -user2: 케이스마다 목록을 보고 y 또는 n 으로 답합니다. n 은 보류로 남습니다"><ri:attachment ri:filename="term_rf_fix.png"/></ac:image></p>
 <p><em>그림 5. fix -user2: 케이스마다 목록을 보고 y 또는 n 으로 답합니다. n 은 보류로 남습니다</em></p>
-<ac:structured-macro ac:name="warning"><ac:rich-text-body><p><strong>fix 에서 <code>비밀번호(pass.enc)가 틀렸을 수 있습니다</code> 경고가 나오면:</strong> Enter 로 멈추고 서버 1대에 user1 로 직접 로그인해 확인하십시오. 틀렸으면 <code>bash encrypt.sh</code> 로 다시 저장합니다. 맞으면 <code>fix</code> 를 다시 실행해 <code>y</code> 대신 화면에 나온 서버 수를 입력합니다. <code>-y</code> 는 이때 user1 을 바꾸지 않습니다. 전에 정상이던 기록이 없는 첫 실행에서 거부한 서버가 3대보다 적으면 경고가 나오지 않으므로, 비밀번호를 새로 저장했으면 1대는 직접 로그인해 봅니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p><strong>access·fix 에서 <code>비밀번호(pass.enc)가 틀렸을 수 있습니다</code> 경고가 나오면:</strong> Enter 로 멈추고 서버 1대에 user1 로 직접 로그인해 확인하십시오. 틀렸으면 <code>bash encrypt.sh</code> 로 다시 저장합니다. 맞으면 다시 실행해 <code>y</code> 대신 화면에 나온 서버 수를 입력합니다. <code>-y</code> 는 이때 user1 을 바꾸지 않습니다. 전에 정상이던 기록이 없는 첫 실행에서 거부한 서버가 3대보다 적으면 경고가 나오지 않으므로, 비밀번호를 새로 저장했으면 1대는 직접 로그인해 봅니다.</p></ac:rich-text-body></ac:structured-macro>
 
 <h3>5-1.1 벤더 관리자 계정이 안 되는 서버는? (서버별 관리자 계정)</h3>
 <p>공장 기본값 그대로인 새 서버처럼 <code>rf.conf</code> 의 벤더 계정(<code>&lt;vendor&gt;_user</code>)이 안 되는 서버만, 서버별 관리자 계정을 적어 둡니다. 그 서버는 점검·cron·<code>account</code>·<code>fix</code> 모두에서 벤더 계정 대신 그 계정을 씁니다. 같은 벤더의 다른 서버는 벤더 계정을 그대로 씁니다.</p>

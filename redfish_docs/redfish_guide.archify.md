@@ -7,7 +7,7 @@
 - **조치**: `bash bios.sh fix` 가 문제 서버를 원인별로 묶어 보여 주고, `y` 를 누른 것만 고칩니다.
 - 계정을 새로 만들고 결과를 화면에서 이어서 처리하려면 `auth_info` 사용 안내를 보십시오.
 
-@answer scope="bios-collect 브랜치 HPC/redfish ac5258c(2026-12-24) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)"
+@answer scope="bios-collect 브랜치 HPC/redfish b8267e3(2026-12-24) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)"
 @meta locale=ko
 @source readme title="README.md 2.12: 계정 생성, access, cron, fix" path=.claude/HPC/redfish/README.md
 @source spec title="ACCOUNT_SPEC.md: 계정 사양" path=.claude/HPC/redfish/ACCOUNT_SPEC.md
@@ -83,7 +83,7 @@
 | user2 로그인 실패 (`-user2`) | 묻고 `y` 이면 user1 세션으로 user2 비밀번호를 `pass2.enc` 값으로 재설정합니다(`PASS_RESET`). 비활성·잠긴 계정은 `RESET_FAIL` 입니다. |
 | 통신 오류 | 로그인 실패가 아니라 `LOGIN_UNKNOWN`(미확인)입니다. 재설정 대상에서 뺍니다. |
 
-- **생성 질문에 `y` 를 누르기 전에** 목록을 봅니다. `access` 에는 비밀번호 오입력 경고가 없습니다. 이미 계정이 있을 서버가 많이 보이면 저장한 비밀번호가 틀린 것일 수 있으니 `N` 으로 답하고 서버 1대에 직접 로그인해 봅니다.
+- **`비밀번호(pass.enc)가 틀렸을 수 있습니다` 경고가 나오면** Enter 로 멈추고 서버 1대에 user1 로 직접 로그인해 확인합니다. 맞으면 다시 실행해 `y` 대신 화면에 나온 서버 수를 입력합니다. 경고가 나오지 않는 경우는 5장의 `fix` 와 같습니다.
 
 @image id=shot-access-user1 path=term_rf_access_user1.png alt="bash bios.sh access 기본 실행 화면" caption="기본 access: user1 만 확인하고 user2 는 확인하지 않았다고 알려 줍니다(랩 mock, user1 있음·user2 없음)."
 
@@ -174,10 +174,12 @@ bash bios.sh account -from mgmt_account_todo.txt
 
 `bash bios.sh`(TUI) 로 BIOS 를 점검하면, 끝날 때 user1 이 없는 서버에 계정을 만들지 묻습니다.
 
-1. 목록을 보고 `y` 를 누르면 벤더 관리자 계정으로 만듭니다.
+1. 목록을 보고 `y` 나 Enter 를 누르면 벤더 관리자 계정으로 만듭니다. 만들지 않으려면 `n` 을 누릅니다.
 2. 벤더 관리자 계정이 거부되면 관리자 ID·비밀번호를 묻습니다. 비밀번호는 `*` 로 보입니다.
 3. ID 칸에서 그냥 Enter 를 누르면 그 서버들을 건너뛸지 묻고, 남은 서버를 계속합니다.
 4. 만든 서버는 바로 다시 점검해 결과 파일에 합칩니다. 이전 파일은 `*_before.*` 로 남습니다.
+
+`비밀번호(pass.enc)가 틀렸을 수 있습니다` 경고가 나오면 `y`·Enter 대신 서버 수를 입력해야 만듭니다. 입력하지 말고 멈춘 뒤, 서버 1대에 user1 로 직접 로그인해 확인합니다. 틀렸으면 `bash encrypt.sh` 로 다시 저장합니다.
 
 기본은 user1 만 봅니다. user2 도 만들려면 `bash bios.sh -user2`, user2 권한까지 맞추려면 `-user2 -role` 을 붙입니다.
 
