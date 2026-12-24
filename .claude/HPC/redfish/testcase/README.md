@@ -31,7 +31,7 @@ RF_FORCE_OS6=1 bash testcase/rf_fallback_case.sh   # 커널과 무관하게 *_os
 | 10 | 19109 `hpe-dl360gen11` (`-account-deny-new-login`) | 만든 뒤 새 계정 로그인 거부 | `[VERIFY_FAIL_ROLLED_BACK]` |
 | 11 | 19107 | `account change -dry-run` | `[WOULD_CHANGE]`, 비밀번호 비노출 |
 
-시나리오 7~11 은 mock 의 계정 서비스(-accounts)를 씁니다. 계정 서비스가 없는 오래된 mockbmc 에서는 SKIP 으로 표시됩니다. **새 비밀번호를 터미널에서 입력하는 ccount change 의 실제 입력은 이 스크립트가 시험하지 않습니다**(터미널이 필요) — README 2.12절 절차로 직접 해 보십시오.
+시나리오 7~11 은 계정 기능이라 **auth_info** 가 실행합니다. `/opt/auth_info` 가 아닌 곳에 있으면 `AUTH_INFO_HOME=<폴더> bash testcase/rf_fallback_case.sh` 로 알려 주고, 없으면 그 시나리오만 SKIP 입니다. mock 의 계정 서비스(-accounts)를 씁니다. 계정 서비스가 없는 오래된 mockbmc 에서는 SKIP 으로 표시됩니다. **새 비밀번호를 터미널에서 입력하는 ccount change 의 실제 입력은 이 스크립트가 시험하지 않습니다**(터미널이 필요) — README 2.12절 절차로 직접 해 보십시오.
 
 ### 시나리오 2 와 `-open-serviceroot`
 
@@ -76,3 +76,7 @@ TUI·전체비교·수정을 실제 장비 없이 눌러 보는 환경입니다 
 | `user_xml.txt` (`127.0.0.1:19301`) | `-user-xml` 로 지정하는 IP 형태 XML 대상 |
 
 - 혼합 실행: `bash bios.sh -conf /tmp/bios_demo/bios.conf -hosts /tmp/bios_demo/hosts -profile DEMO -user /tmp/bios_demo/user.txt` (`-user-xml /tmp/bios_demo/user_xml.txt` 추가 가능). 전체 명령은 `start` 출력에 나옵니다.
+
+## help_examples.py
+
+`python3 testcase/help_examples.py check` — `bash bios.sh -h <명령|옵션>`, `auth_info -h <명령>` 이 보여 주는 실행 결과 예시(`help/*.txt`)가 지금 출력과 같은지 봅니다. 화면을 바꿨으면 `update` 로 다시 만듭니다. 모의 서버만 쓰고 실제 서버에는 접속하지 않습니다(root·Go·Python 필요, 개발 PC 용).

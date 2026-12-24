@@ -6,6 +6,8 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 
 ### Go 소스 — `cmd/biostool/` (package main, 표준 라이브러리만, Go 1.20 호환)
 
+> **두 툴로 나뉩니다 (2026-12-24).** 같은 소스를 빌드 태그로 나눠 빌드합니다. 태그 없음 = `bin/biostool`(BIOS, 계정 쓰기 코드와 허용 경로 없음), `-tags acctonly` = `bin/auth_info_core`(계정, BIOS 화면 없음). 파일 첫 줄의 `//go:build acctonly` 가 있으면 `auth_info` 에만 들어갑니다. 아래 표의 `biostool account …` 는 `auth_info_core account …` 입니다. 점검 끝의 계정 생성은 `authlink.go`(biostool) → `auth_info handoff` → `account_handoff.go` 로 이어지고, 비밀번호는 파일 경로만 넘깁니다. 규격 번호는 `dist/LINK_VERSION` 입니다.
+
 | 파일 | 역할 |
 |---|---|
 | `main.go` | CLI 진입점. 서브커맨드(`bios`·`check`·`allcheck`·`dump`·`encrypt`·`ucsm`·`account`)·공통 플래그·`usageText`, `prepare`(conf → 대상 해석 → 비밀번호 복호화), 실행 요약 출력 |
@@ -26,6 +28,15 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `account_cron.go` · `account_load_linux.go` · `account_load_other.go` | `biostool account verify -cron`: 잠금(`state/account_cron.lock`)·시간창(07:55 이후 새 시작 없음)·동시 5~30 자동 재계산·인증 차단·읽기 전용 확인(`probeVerify`)·상태 5종 분류(`classifyVerify`)·`mgmt_account.log`(이어 쓰기)·`mgmt_account_todo.txt`(재작성)·부하 측정(리눅스 `/proc/self` CPU·RSS 샘플, 그 밖은 0) |
 | `account_fix.go` | `biostool account fix`(= `bash bios.sh fix`): todo·보류 로그(`mgmt_account_hold.txt`) → 다시 읽기 전용 확인 → 케이스 1~5 목록 → 조치(user1+user2 생성 / user2 생성·권한 / user2 비밀번호 / user1 비밀번호 `resetUser1Pass`는 따로 확인·N 이면 보류. user1 비밀번호 오입력 의심 판정 `fixPassSuspect`·`passSuspectState`: 상태 파일의 전에 정상이던 서버로 확인, 의심되면 서버 수 입력·`-y` 거부) → 성공은 다시 확인 OK 일 때만 → 상태·todo·보류 갱신, 실패 대상만 재조치(`runAccountFixLoop`), 2회 실패 제안 중지(`fixMuteStep`, `#muted`), 결과표·`account_fix_<일시>.tsv` |
 | `dispatch.go` · `dispatch_acctonly.go` | 서브커맨드 실행과 도움말. `-tags acctonly` 배포판은 뒤의 파일(계정 전용) 사용 |
+| `authlink.go` · `noaccount.go` · `recheck.go` | (biostool) 계정 단계를 `auth_info` 로 넘기고, 돌아오면 바뀐 서버만 다시 점검 |
+| `account_handoff.go` · `account_names.go` · `account_notes.go` · `account_logsplit.go` · `account_secret_check.go` | (auth_info) 넘겨받은 목록 처리 / `user.txt` 둘째 칸의 태그·호스트 이름 구별 / HTTP 코드 설명 / cron 로그를 달마다 나눔 / 두 폴더의 비밀번호 비교 |
+| `rfselect.go` · `rfcmd_*.go` | `rf.conf` 찾기·고르기 메뉴·저장(`rf-conf` 명령) |
+| `secretfile*.go` | 비밀번호·설정 파일을 임시 파일에 쓰고 바꾸기, 잠금, `key.bin` 보호 |
+| `setgeneric.go` | Supermicro·조립 서버의 수정 조건과 요청(표준 `@Redfish.Settings`). Dell·HPE·Lenovo 는 기존 경로 그대로 |
+| `logclean.go` | 로그 100MB 정리, `run_history.txt`, `apply_result.tsv` 등 변경 기록 보존 |
+| `uiko.go` · `internal/uitext` | 화면의 한글 이름과 HTTP 코드 설명(한곳). 파일에 쓰는 코드는 바꾸지 않음 |
+| `screen*.go` · `internal/koterm` | 한글이 안 되는 터미널: 가상 터미널 안에서 실행하고 출력을 EUC-KR 이나 로마자로 바꿈(`korean` 명령) |
+| `internal/dirlock` | 결과 폴더가 쓰이는 중인지 flock 으로 표시(정리에서 제외) |
 | `xmodel.go` | 모델이 다른 대상끼리 비교(TUI 전체 설정 비교에서 고른 때만) |
 | `profile.go` | `profiles/<이름>.tsv` 로드·검증(`*` 행의 `verified=Y` 거부, 중복 검사), `rowsFor`(모델 정확 일치 우선 → `*`). 주석 줄 `# [redfish]` / `# [xml]` 로 구역을 나눠 `[xml]` 행(attribute = `클래스.속성`, 벤더 CISCO, `*` 모델 불가)은 `Profile.XML`(UCSM 기대값), `# UNMAPPED` 주석은 `MAPPING_MISSING` 사유로 읽음 |
 | `modelnorm.go` | 모델명 정규화 `normalizeModel`(프로파일의 model 열과 BMC 가 보고한 Model 을 같은 키로 맞추는 **한곳의 규칙**, allcheck 도 사용) |

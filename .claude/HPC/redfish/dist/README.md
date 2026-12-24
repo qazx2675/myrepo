@@ -1,6 +1,6 @@
 # auth_info — BMC 계정 생성·확인 도구
 
-여러 서버의 BMC(Redfish)에 공용 계정 user1·user2 를 만들고, 로그인이 되는지 확인하고, 결과를 화면에서 나눠 보는 도구입니다. 재부팅이나 BIOS 변경 기능은 없습니다.
+여러 서버의 BMC(Redfish)에 공용 계정 user1·user2 를 만들고, 로그인이 되는지 확인하고, 결과를 화면에서 나눠 보는 도구입니다. 재부팅이나 BIOS 변경 기능은 없습니다. **혼자서도 작동합니다**: BIOS 점검 도구(`bios.sh`)가 없는 서버에 이것만 설치해도 됩니다. `bios.sh` 와 함께 쓰면 점검에서 로그인에 실패한 서버를 이어받아 계정을 만듭니다.
 
 ## 1) 설치
 
@@ -21,9 +21,11 @@ bash install.sh
 | 벤더별 관리자 ID | `/etc/rf_tool/rf.conf` (권한 600) |
 | 벤더별 관리자 비밀번호 | `/opt/auth_info/rf.enc` (암호화) |
 
+`bios.sh` 폴더가 있으면 그 폴더의 `bios.conf` 와 비밀번호 파일을 **함께 쓸지** 묻습니다. 함께 쓰기로 하면 `auth_info` 를 직접 실행할 때와 cron 도 `bios.sh` 와 같은 파일을 봅니다(위치는 `auth_info.conf` 의 `bios_dir`). 두 곳에 이미 파일이 있으면 내용이 같은지 비교해 보여 주고, 고르지 않은 쪽은 이름을 바꿔 보관합니다.
+
 비밀번호는 `encrypt.sh` 에 직접 입력합니다. 화면에 보이지 않고, `install.sh` 와 `auth_info` 는 비밀번호를 읽지 않습니다. `key.bin` 은 비밀번호를 푸는 열쇠라 잃어버리면 비밀번호를 다시 저장해야 합니다.
 
-**업그레이드**: 새 버전 폴더에서 `bash install.sh` 를 다시 실행합니다. 바이너리·스크립트·문서만 바뀌고, 이미 있는 설정과 비밀번호 파일은 건드리지 않습니다.
+**업그레이드**: 새 버전 폴더에서 `bash install.sh` 를 다시 실행합니다. 바이너리·스크립트·문서만 바뀌고, 이미 있는 설정과 비밀번호 파일은 건드리지 않습니다. 이 판에서 없어진 옛 파일(`bin/biostool`, `bios.sh`)은 지우지 않고 `old/` 로 옮깁니다. 이미 넣은 crontab 줄은 그대로 됩니다.
 
 ## 2) 사용법
 
@@ -35,11 +37,12 @@ bash install.sh
    ```
    - 첫 칸은 접속할 BMC 의 관리망 IP 나 이름입니다. `web03` 처럼 적으면 `web03-m` 으로 접속합니다.
    - 이름은 hosts 파일(기본 `/etc/hosts`)에서만 찾고 DNS 서버에는 묻지 않습니다. 다른 파일은 `-hosts <파일>` 로 지정합니다.
+   - 둘째 칸에 `bios.sh` 의 태그가 적혀 있어도 됩니다. 숫자가 없는 말(`svr` `ser`)은 태그로 읽고 화면에 `svr001 [태그]` 처럼 따로 보여 줍니다. 숫자가 있는데 hosts 파일로 확인되지 않으면 호스트 이름인지 태그인지 한 번 묻고 기억합니다(cron 은 태그로 봄).
    - hostname 을 생략하면 이름에서 `-m` 을 뗀 것을 쓰고, IP 만 적었으면 hosts 파일에서 거꾸로 찾습니다.
    - 같은 서버를 IP 와 이름으로 두 번 적어도 관리 IP 가 같으면 한 번만 처리합니다.
 2. 계정을 확인하고 만듭니다. 만들기 전에 대상을 보여 주고 묻습니다.
    ```bash
-   bash /opt/auth_info/account_create.sh
+   auth_info create
    ```
 3. 결과를 봅니다. 어느 폴더에서든 실행됩니다. 2번을 한 번 이상 실행해 결과 파일이 있어야 열립니다.
    ```bash
@@ -74,23 +77,37 @@ bash install.sh
 - `RESET_FAIL`, `NO_ACCOUNT`, `ACCT_DISABLED`, `NAME_CASE_DIFF` 는 다시 해도 같은 결과라 실행하지 않습니다. 원인을 고친 뒤 `c` 로 실행합니다.
 - 불러온 결과 표 전체에서 user1 이 확인된 서버가 없고 user1 이 `NEED_RESET` 인 서버가 3대 이상이면(비밀번호 오타 의심) 실행하지 않고 멈춥니다. 비밀번호를 확인한 뒤 `c` 를 눌러 서버 수를 입력하십시오.
 
-자주 보는 결과입니다.
+자주 보는 결과입니다. 화면에는 한글로 나오고, 결과 파일에는 코드가 그대로 저장됩니다. HTTP 오류가 있으면 화면 오른쪽 아래에 그 코드의 뜻이 나옵니다(전체 표는 `?`).
 
-| 결과 | 뜻 | 할 일 |
+| 파일의 코드 | 화면과 뜻 | 할 일 |
 |---|---|---|
 | `PRIMARY_OK` `PRESENT` `CREATED` `PASS_RESET` | 정상 | 없음 |
-| `NEED_RESET` | 계정은 있으나 설정한 비밀번호로 로그인되지 않음 | 비밀번호를 확인하고, 맞으면 덮어쓰기 |
-| `NEED_CREATE` | 계정이 없음 (생성 대상). 비밀번호 의심으로 `-y` 가 건너뛴 user1 포함 | 생성 실행. 의심 경고가 있었으면 비밀번호 확인 후 `-y` 없이 |
-| `ACCT_DISABLED` | 계정이 비활성 상태 | BMC 에서 활성화 |
+| `NEED_RESET` | 비밀번호 재설정 필요. 계정은 있으나 설정한 비밀번호로 로그인되지 않음 | 비밀번호를 확인하고, 맞으면 덮어쓰기 |
+| `NEED_CREATE` | 생성 필요. 계정이 없음. 비밀번호 의심으로 `-y` 가 건너뛴 user1 포함 | 생성 실행. 의심 경고가 있었으면 비밀번호 확인 후 `-y` 없이 |
+| `ACCT_DISABLED` | 계정이 비활성 | BMC 에서 활성화 |
 | `NAME_CASE_DIFF` | 대소문자만 다른 계정이 있음 | `bios.conf` 의 ID 나 BMC 의 계정 이름을 맞춤 |
-| `NO_ADMIN` | 이 벤더의 관리자 계정이 설정되지 않음 | `m` → 1 |
-| `AUTH_FAIL` | 관리자 로그인 거부 | `m` → 1 또는 2 로 비밀번호 확인 |
-| `SKIP_EXISTS` | 같은 ID 가 있지만 로그인은 확인하지 못함 | `-verify` 로 다시 실행 |
-| `TIMEOUT` `UNREACHABLE` | 접속 불가 | 네트워크·BMC 확인 |
+| `NO_ADMIN` | rf.conf에 관리자 계정 없음 | `m` → 1 |
+| `AUTH_FAIL` | 로그인 거부 (관리자) | `m` → 1 또는 2 로 비밀번호 확인 |
+| `SKIP_EXISTS` | 같은 이름이 있어 만들지 않음. 로그인은 확인하지 못함 | `-verify` 로 다시 실행 |
+| `TIMEOUT` `UNREACHABLE` | 시간 초과, 응답 없음 | 네트워크·BMC 확인 |
 
 ## 3) 옵션
 
-`auth_info`
+명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `auth_info` | 결과 화면 |
+| `auth_info create` | 계정 확인·생성 (= `account_create.sh`) |
+| `auth_info verify` | 로그인 확인, `-cron` 으로 매일 점검 (= `account_verify.sh`) |
+| `auth_info fix` | cron 점검에서 남은 서버 조치 (= `account_fix_crontab.sh`) |
+| `auth_info passwd` | user1 비밀번호 변경 |
+| `auth_info encrypt [2 \| rf <벤더> \| rf-host <호스트>]` | 비밀번호 저장 |
+| `auth_info rf-conf` | 관리자 계정 파일(`rf.conf`) 보기·바꾸기 |
+| `auth_info korean` | 한글이 깨지는 터미널에서 화면 방식 고르기 (EUC-KR 변환, 글꼴 설치, 로마자) |
+| `auth_info -h <명령>` | 옵션과 모의 서버로 실행한 결과 예시 |
+
+`auth_info` (결과 화면)
 
 | 옵션 | 뜻 |
 |---|---|
@@ -115,6 +132,10 @@ bash install.sh
 | `-user2` | (verify) user2 도 확인 |
 | `-role` | (verify) 권한도 비교 |
 | `-j <N>` | 동시에 접속할 서버 수 (기본 100) |
+
+**관리자 계정 파일을 찾는 순서**: `-rf-conf` → `RF_TOOL_CONF` → 메뉴에서 저장한 파일 → `/etc/rf_tool/rf.conf` → `bios.sh` 폴더와 바로 아래 폴더. 여러 개면 고르는 메뉴가 나옵니다.
+
+**로그 정리**: 실행할 때 `results/` 와 `.log` 합계가 100MB 를 넘으면 가장 오래된 것부터 100MB 아래가 될 때까지 지웁니다. `run_history.txt`(년월일시분 hostname|IP), 설정, 비밀번호, 점검 기록은 지우지 않습니다. cron 로그는 달마다 파일이 나뉩니다.
 
 환경변수 `RF_TOOL_CONF` 로 `rf.conf` 위치를 바꿀 수 있습니다. 설치할 때 바꿨다면 실행할 때마다 같은 값이 필요합니다.
 

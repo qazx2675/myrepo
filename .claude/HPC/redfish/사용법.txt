@@ -31,11 +31,29 @@ cd .claude/HPC/redfish
 # user.txt 에 BMC 관리망 IP 를 한 줄에 하나씩 넣고 실행 (bios.conf·pass.enc·key.bin 은 bios.sh 와 같은 것을 사용)
 bash trs.sh
 
-# 같은 동작을 bios.sh 로 (bios.sh 하나로 모든 기능: account access fix passwd trs trs-cisco dump export ucsm check allcheck encrypt update)
+# 같은 동작을 bios.sh 로 (bios.sh 하나로 모든 기능: profile trs trs-cisco dump export ucsm check allcheck encrypt rf-conf korean update.
+#  account access fix passwd 는 입력하면 auth_info 가 실행한다)
 bash bios.sh trs
 
 # bios.sh 기능별 명령 목록 보기
 bash bios.sh -h
+
+# 명령이나 옵션을 붙이면 모의 서버로 실행한 결과 예시까지 보여 준다 (서버에 접속하지 않음)
+bash bios.sh -h trs
+bash bios.sh -h -ref
+bash bios.sh -h e
+
+# 한글이 깨지는 터미널: 화면 방식 고르기 (EUC-KR 변환, 글꼴 설치, 글꼴이 없는 콘솔은 로마자)
+bash bios.sh korean
+
+# 이번 한 번만 EUC-KR 로 (utf8 / euckr / ascii)
+BIOS_SCREEN=euckr bash bios.sh
+
+# 관리자 계정 파일(rf.conf)이 여러 개일 때 앞으로 쓸 파일 고르기 (두 툴과 cron 이 같은 파일을 씀)
+bash bios.sh rf-conf
+
+# 언제 어떤 서버에 실행했는지 (한 줄에 년월일시분 hostname|IP, 100MB 정리에서도 지워지지 않음)
+less run_history.txt
 
 # user.txt 없이 IP 를 직접 지정 / 추가 경로 GET (결과는 화면 + results/<일시>_trs/<호스트>.txt, 이 내용을 붙여 주면 원인 분석에 사용)
 bash trs.sh -targets 10.1.2.3 -path /redfish/v1/Systems/1/Bios/Settings
@@ -601,6 +619,9 @@ bash testcase/demo_env.sh stop
 # 14. 1순위 계정 생성 — 공용 계정이 없는 BMC 에 계정 만들기 (rf.conf 의 벤더 admin 으로 로그인, 재부팅·BIOS 변경 없음)
 ########################################################################
 
+# 14~15절의 계정 명령은 모두 auth_info 가 실행한다 (설치: auth_info-dist 브랜치에서 bash install.sh). 예전 명령을 그대로 써도 되고,
+# auth_info create / verify / fix / passwd 로 직접 실행해도 같다. 결과·cron 로그·todo 는 auth_info 폴더(/opt/auth_info)에 생긴다.
+
 # 필요한 것: bios.conf 의 user = 만들 계정 ID, pass.enc = 그 비밀번호, /etc/rf_tool/rf.conf = 벤더 admin 계정명 + rf.enc = 그 비밀번호 (bash encrypt.sh rf, 12절)
 bash encrypt.sh
 
@@ -708,17 +729,14 @@ awk -F'\t' '$7=="ROLLBACK_FAILED" || $7=="VERIFY_UNKNOWN"{print $1, $7, $9}' res
 
 
 ########################################################################
-# 15. 비밀번호 변경 — 바이너리를 직접 쓴다 (새 비밀번호는 터미널에서 직접 2번 입력, 붙여넣기 거부)
+# 15. 비밀번호 변경 — auth_info 가 실행한다 (새 비밀번호는 터미널에서 직접 2번 입력, 붙여넣기 거부)
 ########################################################################
 
 # 먼저 대상과 요청 형태만 본다 (새 비밀번호 입력 없음, 쓰기 없음)
-bin/biostool account change -dry-run
+bash bios.sh passwd -dry-run
 
 # 바꾼다: 새 비밀번호를 * 로 2번 입력 → [y/N] → 변경 → 새 비밀번호 로그인 검증 → 실패한 서버만 이전 비밀번호로 복원
-bin/biostool account change
-
-# RHEL6 에서는 _os6 바이너리
-bin/biostool_os6 account change
+bash bios.sh passwd
 
 # 끝나면 pass.enc 는 자동으로 바뀌지 않는다. 출력되는 안내 명령을 그대로 실행해 새 비밀번호로 암호화한다 (경로는 실제 출력 사용)
 cd <도구폴더>; bash encrypt.sh
@@ -731,8 +749,8 @@ bash bios_check.sh --profile VM -no-prompt
 # 16. 테스트케이스 시나리오 7~11 — 계정 생성·중복 건너뜀·슬롯 방식·검증 실패 롤백·변경 dry-run (13절 스크립트가 함께 실행)
 ########################################################################
 
-# 실행 (mock 의 -accounts 계층을 쓴다. 실제 BMC 접속 없음)
-bash testcase/rf_fallback_case.sh
+# 실행 (mock 의 -accounts 계층을 쓴다. 실제 BMC 접속 없음). auth_info 가 /opt/auth_info 가 아니면 폴더를 알려 준다
+AUTH_INFO_HOME=/opt/auth_info bash testcase/rf_fallback_case.sh
 
 
 ########################################################################
@@ -740,10 +758,10 @@ bash testcase/rf_fallback_case.sh
 ########################################################################
 
 # 결과 파일을 지정해 연다 (1~6 분류(2~6 은 "접속불가 전체" 같은 모음 줄), 7 서버분류(user1·user2 보유), 0 전체, / 검색, Enter 상세, s/S 저장, q 종료)
-bin/auth_info -w results/<실행시각>/account_result.tsv
+auth_info -w /opt/auth_info/results/<실행시각>/account_result.tsv
 
 # -w 생략: 가장 최근 results/*/account_result.tsv 를 연다
-bin/auth_info
+auth_info
 
 # [Disclaimer] 참고용 도구입니다. 랜덤한 서버 몇 대는 직접 확인한다.
 

@@ -2,15 +2,15 @@
 
 관리망 BMC 에 **Redfish** 로 접속해 서버의 BIOS 설정이 표준값(프로파일)과 같은지 **점검**하고, 사람이 승인(Y)한 항목만 BIOS **Pending** 으로 **설정**하는 도구입니다. Go(실제 작업) + bash(실행 편의) 한 쌍으로 만들어져 있고, Go 는 표준 라이브러리만 씁니다.
 
-- 대상: Dell(iDRAC), HPE(iLO), Lenovo(XCC), Cisco(CIMC), Supermicro. 점검은 5개 벤더 모두, **설정(쓰기)은 Dell·HPE·Lenovo 이고 모델을 지정한 `verified=Y` 행에만** 합니다.
+- 대상: Dell(iDRAC), HPE(iLO), Lenovo(XCC), Cisco(CIMC), Supermicro. 점검은 5개 벤더 모두, **설정(쓰기)은 Dell·HPE·Lenovo·Supermicro 와 표준 수정 경로를 주는 조립 서버이고(2.0절 표) 모델을 지정한 `verified=Y` 행에만** 합니다.
 - **재부팅은 하지 않습니다.** 설정은 BMC 의 Pending(다음 재부팅 때 반영)까지입니다. OS 설치 같은 정상 재부팅에서 반영됩니다.
 - 수천 대를 한 번에 처리합니다(동시 접속 기본 100). 일시 오류는 자동 재시도하고, 실패 목록(`retry.txt`)만 다시 돌릴 수 있습니다.
 - BMC 에 남기는 흔적을 줄이려고 호스트당 **로그인 1회**, 허용목록 밖 호출(로그 조회·ClearLog·Reset 등)은 **전송 전에 코드가 차단**합니다.
 - **`bash bios.sh` 하나로** 대상 입력 → 프로파일 점검 → (선택) BIOS 전체비교 → (선택) 수정까지 터미널 화면(TUI)에서 진행합니다. 호스트당 1회 접속으로 프로파일 결과와 전체비교를 함께 얻고, 결과는 색상 줄과 CSV 로 봅니다(2.0절). auto_setup 같은 자동화는 `bash bios.sh -auto <user> targets.txt` 로 점검만 합니다.
 - **Cisco 장비는 XML API 로 점검합니다(`bios.sh` 혼합 대상, 옛 방식 `bios_check.sh`·`all_bios_check.sh` 도 같은 분류).** hostname 이 `bios.conf` 의 `xml_host_prefix`(기본 `c`)로 시작하는 대상과 `-user-xml` 목록은 Cisco UCSM/CIMC XML API 로 읽고(읽기 전용: `aaaLogin`·`configResolveClass`·`aaaLogout`), 나머지는 Redfish 로 점검합니다. XML 대상은 프로파일 점검만 하고 전체비교·설정에서는 빠집니다(옛 방식 점검은 XML 의 FAIL 을 `[설정 불가]` 에 사유와 함께 보이고, `all_bios_check.sh` 는 로그인만 확인해 `XML_READONLY` 로 비교에서 뺍니다. XML 로그인 전에 실패하면 Redfish 로 1번 다시). 2.0절 “Cisco(XML) 혼합 대상”.
 - 사전조사(`xml.sh`)로 처음 만나는 모델의 속성 이름을 확인하고, 모델별 BIOS 전체 비교(`all_bios_check.sh`)도 할 수 있습니다.
-- 공용(1순위) 계정이 없는 BMC 는 벤더 admin(rf.conf, 2순위)으로 접속해 **계정을 만들 수 있고**(`bash bios.sh account`, 점검 끝 질문, 기본 Y — 권한이 다른 두 번째 계정 `user2` 도 함께), 공용 계정의 **비밀번호를 바꿀 수도 있습니다**(`bash bios.sh passwd`). 2.12절.
-- `bash bios.sh <명령>` 하나로 모든 기능(account·passwd·trs·trs-cisco·dump·export·ucsm·check·allcheck·encrypt·update)을 실행합니다. 2.0절.
+- 공용(1순위) 계정이 없는 BMC 는 벤더 admin(rf.conf, 2순위)으로 접속해 **계정을 만들 수 있고**(별도 툴 `auth_info` 가 실행. `bash bios.sh account`, 점검 끝 질문, 기본 Y — 권한이 다른 두 번째 계정 `user2` 도 함께), 공용 계정의 **비밀번호를 바꿀 수도 있습니다**(`bash bios.sh passwd`). 2.12절.
+- `bash bios.sh <명령>` 하나로 모든 기능(profile·trs·trs-cisco·dump·export·ucsm·check·allcheck·encrypt·rf-conf·korean·update)을 실행합니다. 계정 명령(account·access·fix·passwd)은 `auth_info` 로 이어집니다. 2.0절 "두 툴의 역할".
 
 > **현재 상태(v0.1.0): 실제 BMC 에 접속해 본 적이 없습니다.** 모든 검증은 합성 데이터로 만든 mock BMC 와 `-from-dump` 로만 했습니다. 같은 이유로 Cisco UCSM 점검(`ucsm_check.sh`, 2.9절)도 실제 UCSM 에 접속해 보지 않았습니다. 모델을 처음 만날 때의 절차와 사람이 확인할 항목은 [FIRST_RUN.md](FIRST_RUN.md) 에 모았습니다. 반드시 먼저 읽으십시오.
 
@@ -85,7 +85,7 @@ bash update.sh                      # /tmp 의 가장 최근 redfish ZIP 사용 
 
 | 항목 | 처리 |
 |---|---|
-| `bios.conf` `pass.enc` `key.bin` `user.txt` `diff.txt` `ignore_attrs.txt` `refs/` `results/` `dumps/` | **그대로 둠** (현장에서만 만드는 파일) |
+| `bios.conf` `pass.enc` `pass2.enc` `rf.enc` `rf.conf` `key.bin` `user.txt` `diff.txt` `ignore_attrs.txt` `refs/` `results/` `dumps/` `state/` `run_history.txt` | **그대로 둠** (현장에서만 만드는 파일) |
 | `profiles/` | 파일별: 현장에서 고치지 않은 파일은 새 버전으로 교체, 새 파일은 추가. 고친 파일(`verified=Y` 등)은 그대로 두고 새 버전을 `<이름>.new` 로 둠(`*.tsv` 가 아니라 읽히지 않음) → `diff profiles/VM.tsv profiles/VM.tsv.new` 로 비교해 필요한 줄만 옮김. 첫 업데이트는 기록(`.update_profiles.sha`)이 없어 새 버전과 다르면 모두 고친 파일로 봄 |
 | 그 밖의 항목 (bin/, 스크립트, 문서, cmd/ …) | 새 버전으로 교체 |
 | 새 버전에 없는 기존 항목 | 지우지 않고 목록만 보여 줌 |
@@ -178,9 +178,10 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 
 | 명령 | 하는 일 | 같은 동작 |
 |---|---|---|
-| `bash bios.sh account [-dry-run] [-ucsm]` | 1순위(+ `user2`) 계정 생성 (2.12절) | `bash account_create.sh` |
-| `bash bios.sh access [-dry-run] [-no-prompt] [-user2] [-role]` | 공용 계정 접근 확인(기본 user1 유무·로그인만, `-user2` 면 user2 도, `-role` 이면 권한도) → `[y/N]` 생성·재설정 (2.12절) | `bash account_verify.sh` |
-| `bash bios.sh passwd [-dry-run] [-ucsm]` | 1순위 계정 비밀번호 변경 (2.12절) | `bin/biostool account change` |
+| `bash bios.sh account [-dry-run] [-ucsm]` | 1순위(+ `user2`) 계정 생성 (2.12절) | `auth_info create` |
+| `bash bios.sh access [-dry-run] [-no-prompt] [-user2] [-role]` | 공용 계정 접근 확인(기본 user1 유무·로그인만, `-user2` 면 user2 도, `-role` 이면 권한도) → `[y/N]` 생성·재설정 (2.12절) | `auth_info verify` |
+| `bash bios.sh fix` | cron 점검에서 남은 서버 조치 (2.12절) | `auth_info fix` |
+| `bash bios.sh passwd [-dry-run] [-ucsm]` | 1순위 계정 비밀번호 변경 (2.12절) | `auth_info passwd` |
 | `bash bios.sh profile add -profile <이름> (-tag <태그> \| -model "벤더/모델") -set "속성=값"` | 프로파일에 태그·모델별 설정 행 추가 (3.4절) | `bin/biostool profile add` |
 | `bash bios.sh trs [-targets IP,...]` | BMC 접속 장애(403 등) 진단 (1.5절) | `bash trs.sh` |
 | `bash bios.sh trs-cisco [-targets IP,...]` | Cisco UNSUPPORTED·XML 실패 원인 진단 (1.6절) | `bash trs_cisco.sh` |
@@ -190,6 +191,8 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 | `bash bios.sh check -retry-from <폴더>` / `-dry-run` | 옛 점검: 재시도·dry-run (2.2·2.6절) | `bash bios_check.sh` |
 | `bash bios.sh allcheck [-ref 서버 \| -diff diff.txt]` | 옛 전체비교 (2.4절) | `bash all_bios_check.sh` |
 | `bash bios.sh encrypt [2]` | 비밀번호 암호화 (`2` = 두 번째 계정 → `pass2.enc`) | `bash encrypt.sh` |
+| `bash bios.sh rf-conf` | 관리자 계정 파일(`rf.conf`) 보기·바꾸기 | |
+| `bash bios.sh korean` | 한글이 깨지는 터미널에서 화면 방식 고르기 | |
 | `bash bios.sh update [ZIP]` | 새 버전으로 설치 폴더 갱신 (1.4절) | `bash update.sh` |
 
 **TUI 키**
@@ -209,7 +212,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 | `a` `o` `f` `n` | 필터: 전체 / OK 만 / difference 만 / N/A 만 (접속·조회 실패 포함) |
 | `s` | 요약: 호스트마다 한 줄(OK / difference / N/A 건수) |
 | `e` | 수정 단계로 바로 이동 (어디서든. “대표서버 기준으로 맞추기” / “점검 결과 기준 수정” / “BIOS 값 직접 입력” 선택. 설정 뒤에는 보낸 호스트를 자동 재점검하고 다시 `e` 가능) |
-| `?` | 도움말 (아무 키로 닫음) |
+| `?` | 도움말 (HTTP 코드 표 포함. `↑↓` 넘기기, `q`·`Esc`·`Enter` 로 닫음) |
 | `Ctrl+X` | **진행 중 작업 취소**: 접속·조회(아직 시작하지 않은 호스트는 접속하지 않고 `CANCELED`, `retry.txt` 로 다시 실행), 기준 조회, 설정 적용, 대상 붙여넣기·질문. 결과 화면에서는 아무것도 끝내지 않고 안내만 합니다 |
 | `Ctrl+C` / `Ctrl+Z` | **무시**됩니다 (“종료는 q 를 두 번 누르세요” 안내만). 터미널이 깨지지 않게 하려는 것입니다 |
 
@@ -272,7 +275,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 (아래 “태그”는 `[OK]`·`[difference]`·`[N/A]` 판정 태그가 아니라, 대상에 붙이는 묶음 이름입니다.)
 
 - `user.txt` 한 줄을 `호스트명` 또는 `호스트명 태그`(공백 또는 탭 하나)로 적습니다. 예) `192.168.1.1 asdf`. 태그는 한 단어(글자 제한 없음)이고 칸이 3개 이상이면 오류입니다. 같은 호스트가 또 나오면 처음 줄이 이기며, `-targets`(`trs`·`xml.sh` 등)와 `-ref` 에는 태그가 없습니다.
-- 태그로 쓰는 것은 BIOS 점검·비교뿐입니다. `account create`·`verify`·`auth_info` 에서는 이 칸이 출력에 보이는 hostname 이며, 서버는 관리 IP 로 구분하므로 같은 값이어도 합치지 않습니다.
+- 태그로 쓰는 것은 BIOS 점검·비교뿐입니다. `auth_info` 는 이 칸이 태그인지 호스트 이름인지 구별합니다: 숫자가 없으면(`svr` `ser`) 태그, 숫자가 있고 hosts 파일에서 그 이름이 이 서버를 가리키면 호스트 이름, 애매하면 한 번 묻고 답을 저장합니다. 서버는 관리 IP 로 구분하므로 같은 값이어도 합치지 않습니다.
 - **묶음**: 태그가 있는 호스트는 벤더·iLO/iDRAC 모델과 상관없이 **태그끼리만** 묶이고(합치지 않음) 결과 화면에서 맨 위 탭 **“태그”** 아래 태그별 하위 탭으로 나옵니다. 태그가 없는 호스트는 기존처럼 벤더 → BMC 모델 탭입니다.
 - **CSV**: 태그별로 `*_wide_hosts_tag_<태그>.csv`·`*_wide_attrs_tag_<태그>.csv`(한글은 그대로, 파일명에 못 쓰는 글자는 `_`, 이름이 겹치면 `_2`). `summary`·`long` CSV 는 태그가 하나라도 있을 때만 끝에 `호스트태그` 열이 생깁니다(태그 없는 실행은 이전과 같은 열).
 - **전체비교(태그 모드 = 대상 중 태그가 하나라도 있을 때)**: `diff.txt` 의 두 번째 칸이 **태그**입니다(`호스트명 태그`). 태그가 있는 대상은 **같은 태그의 기준**만, 태그가 없는 대상은 태그 없는 기준만 쓰며 모델 키는 여전히 같아야 합니다(같은 모델·같은 태그 기준이 여럿이면 BIOS 버전이 같은 쪽 우선은 그대로). 기준이 없으면 `NO_REFERENCE`(N/A, 설정 대상 제외)이고 특이사항에 `태그 <태그> 의 기준이 <diff.txt|비교서버 입력> 에 없음` 또는 `태그 <태그> 기준과 모델이 다름 (대상 모델 키 <키>)` 가 남습니다. 태그 모드에서 `diff.txt` 줄에 칸이 3개 이상이면 오류입니다.
@@ -346,6 +349,150 @@ bash bios.sh -auto       <user> targets.txt [-profile VM]
 ![auto 흐름도](workflow_auto.svg)
 
 **옛 래퍼와의 관계** — `bios_check.sh` 는 옛 전용 옵션(`-retry-from`·`-dry-run`·`-no-prompt`·`-stdin-ok`·`-list-max`·`-fail-max`)이 없고 프로파일을 줬거나 터미널이면 `bios.sh` 로 넘기고, 옵션이 있으면 옛 방식(`biostool check`, 2.1절)으로 동작합니다. `all_bios_check.sh` 는 인자 없이 터미널에서 실행하면 `bios.sh` TUI 로 넘어가고(옛 1.체크/2.전체비교 메뉴는 `-diff-max`·`-list-max`·`-export-attrs` 를 줄 때만), `-user`·`-diff`·`-ref`·`-from-dump`·`-retry-from` 을 주면 옛 방식(2.4절)입니다.
+
+#### 두 툴의 역할과 함께 바뀐 것 (2026-12-24)
+
+> 이 절이 최신입니다. 아래 절의 화면 예시 중 `[OK]`·`[CREATED]` 같은 영어 코드로 적힌 것은 **파일이나 파이프로 받은 출력**이고, 터미널에서는 이 절의 표대로 한글로 나옵니다.
+
+| 툴 | 하는 일 | 배포 |
+|---|---|---|
+| `bios.sh` (`bin/biostool`) | BIOS 점검·전체비교·수정·프로파일, 진단(`trs` `trs-cisco` `dump` `export` `ucsm`) | 이 폴더 |
+| `auth_info` (`/opt/auth_info`) | 계정 생성·확인·조치·비밀번호 변경, cron 점검, 결과 화면 | `auth_info-dist` 브랜치 |
+
+- **예전 계정 명령을 그대로 입력해도 `auth_info` 가 실행됩니다**: `bash bios.sh account|access|fix|passwd`, `account_create.sh`·`account_verify.sh`·`account_fix_crontab.sh`, 이미 넣은 crontab 줄. `bin/biostool` 에는 계정을 만들거나 바꾸는 코드가 없습니다.
+- `auth_info` 를 찾는 순서: `bios.conf` 의 `auth_info_dir` → `/opt/auth_info`. 없으면 터미널에서는 메뉴(폴더 입력·설치 방법·취소), cron 은 `mgmt_account.log` 에 이유를 남기고 멈춥니다. `auth_info` 가 없어도 점검·비교·수정은 됩니다.
+- **점검 끝 계정 생성**: 묻는 조건과 질문은 예전과 같고, 만드는 일만 `auth_info` 가 합니다. 끝나면 바뀐 서버만 다시 점검해 같은 화면에 합칩니다.
+- **비밀번호 파일 공유**: `pass.enc`·`pass2.enc`·`rf.enc`·`key.bin` 은 한 벌입니다. `auth_info` 를 설치할 때 이 폴더를 함께 쓰기로 하면 직접 실행·cron 도 이 폴더의 파일을 봅니다. `key.bin` 이 없는데 다른 암호화 파일이 남아 있으면 새 열쇠를 만들지 않고 멈춥니다.
+- **`rf.conf` 를 찾는 순서**: `-rf-conf` → 환경변수 `RF_TOOL_CONF` → `bios.conf` 의 `rf_conf`(저장한 선택) → `/etc/rf_tool/rf.conf` → 이 폴더와 바로 아래 폴더의 `rf.conf`. 여러 개면 고르는 메뉴가 나오고, "앞으로 이 파일만 사용"을 고르면 두 툴과 cron 이 그 파일만 씁니다. 바꾸기: `bash bios.sh rf-conf`.
+- **로그 100MB**: 서버에 접속하는 명령을 시작할 때 `results/` 의 실행 폴더와 `.log` 합계가 100MB 를 넘으면 가장 오래된 것부터 100MB 아래가 될 때까지 지웁니다. `run_history.txt`(한 줄에 `년월일시분 hostname|IP`), BIOS 변경 기록(`apply_result.tsv` 등), 설정·비밀번호·상태 파일은 지우지 않습니다. 두 툴이 폴더마다 따로 셉니다.
+- **대수**: 출력 줄 수가 아니라 대상 서버(관리 IP) 수입니다. 진행 상황은 서버에 접속하는 모든 명령에 나옵니다(표준에러, 결과 파일에는 섞이지 않음).
+- **도움말**: `bash bios.sh -h <명령|옵션>` 은 사용법과 함께 모의 서버로 실행한 결과 예시를 보여 줍니다. 서버에 접속하지 않습니다. 예) `bash bios.sh -h trs`, `bash bios.sh -h -ref`, `bash bios.sh -h e`.
+- **HTTP 오류 코드의 뜻**: 결과에 오류 코드가 있으면 화면 오른쪽 아래에 그 코드의 뜻만 나옵니다. 전체 표는 `?` 도움말에 있습니다.
+- **기준값 열**: 전체비교에서는 기준 서버의 이름(모르면 IP), 프로파일 점검에서는 프로파일 이름을 함께 표시합니다. 예) `기준값(svr001)`.
+
+**수정(e)이 되는 서버**
+
+| 서버 | 수정 | 조건 |
+|---|---|---|
+| Dell, HPE, Lenovo | 됨 | 예전과 같음 |
+| Supermicro X12·H12 이후 | 됨 | BIOS 설정용 라이선스가 필요할 수 있음 |
+| Supermicro X11 | BMC 가 수정 경로를 알려 줄 때만 | |
+| Redfish 로 BIOS 가 조회되는 조립 서버 | BMC 가 표준 수정 경로(`@Redfish.Settings`)와 속성 목록을 줄 때만 | 아니면 `서버에 수정 기능 없음` |
+| Cisco | 안 됨 | 읽기 전용 |
+
+모든 벤더에서 재부팅 요청과 즉시 적용 요청은 보내지 않습니다. 값은 다음 재부팅 때 반영됩니다. 새로 넣은 벤더는 **모의 서버로만 시험했으므로** 처음에는 1대에서 확인하십시오.
+
+**한글이 깨지는 터미널** — `bash bios.sh korean` (또는 `auth_info korean`)
+
+| 터미널 | 동작 |
+|---|---|
+| UTF-8 터미널 | 그대로 한글 |
+| EUC-KR 터미널(PuTTY 의 한글 EUC-KR 설정, `LANG=ko_KR.eucKR`) | 한글을 EUC-KR 로 바꿔 보냄 |
+| 글꼴이 없는 X 터미널(xterm, ETX) | 함께 넣은 나눔고딕코딩 글꼴을 사용자 폴더에 설치하고 그 글꼴로 새 창을 여는 명령을 알려 줌 (root 불필요) |
+| 글꼴을 바꿀 수 없는 콘솔(iDRAC·iLO 가상 콘솔, `TERM=linux`) | 한글을 그릴 수 없어 상태는 영어 코드로, 안내 문장은 로마자로 표시 |
+
+고른 방식은 터미널 종류마다 `~/.config/biostool/screen` 에 저장되고 두 툴이 함께 씁니다. 한 번만 바꾸려면 `BIOS_SCREEN=euckr bash bios.sh`(값: `utf8` `euckr` `ascii`)로 실행합니다. 저장되는 결과 파일은 항상 UTF-8 입니다.
+
+**화면의 한글과 파일의 코드**
+
+터미널 화면은 한글, 파일(`result.tsv`·CSV·`check.res_<user>`·`account_result.tsv`)과 파이프 출력은 예전 영어 코드 그대로입니다. BIOS 속성 이름과 값은 화면에서도 영어입니다.
+
+<details><summary>BIOS·접속 코드</summary>
+
+| 파일의 코드 | 화면 |
+|---|---|
+| `OK` | 정상 |
+| `difference` | 다름 |
+| `N/A` | 확인 불가 |
+| `SAME` | 기준과 같음 |
+| `FAIL` | 기준과 다름 |
+| `DIFF` | 기준과 다름 |
+| `UNVERIFIED` | 다름, 기준값이 확인 전이라 수정하지 않음 |
+| `PENDING_OK` | 재부팅하면 기준과 같아짐 |
+| `PENDING_EXISTS` | 다른 변경이 재부팅 대기 중 |
+| `PENDING_NO_JOB` | 예약 작업이 없어 재부팅해도 안 바뀔 수 있음 |
+| `MAPPING_MISSING` | 이 서버에 맞는 속성 없음 |
+| `ONLY_HOST` | 이 서버에만 있는 속성 |
+| `ONLY_REF` | 기준 서버에만 있는 속성 |
+| `REFERENCE` | 기준 서버 |
+| `NO_REFERENCE` | 기준 서버 없음 |
+| `REF_UNREACHABLE` | 기준 서버 접속 실패 |
+| `REF_CANCELED` | 기준 서버 조회를 취소함 |
+| `XML_READONLY` | 비교 제외 (Cisco, 읽기 전용) |
+| `BIOS_VER_DIFF` | 기준 서버와 BIOS 버전이 다름 |
+| `MULTI_REF` | 기준 서버가 여러 대 |
+| `NO_DUMP` | 덤프 없음 |
+| `UNMAPPED` | 프로파일에 대응 속성이 없음 |
+| `UNREACHABLE` | 응답 없음 |
+| `TIMEOUT` | 시간 초과 |
+| `AUTH_FAIL` | 로그인 거부 |
+| `SKIPPED_AUTH_STOP` | 로그인 거부가 많아 접속하지 않음 |
+| `NO_HOSTS_ENTRY` | hosts에 없음 |
+| `BMC_ERROR` | BMC 내부 오류 |
+| `HTTP_ERROR` | 요청 오류 |
+| `XML_ERROR` | XML 요청 오류 |
+| `UNSUPPORTED` | Redfish를 지원하지 않음 |
+| `CANCELED` | 취소함 |
+| `INTERNAL_ERROR` | 툴 내부 오류 |
+| `ERROR` | 기타 오류 |
+| `PARTIAL` | 일부만 저장됨 |
+| `SAVE_FAIL` | 저장 실패 |
+| `LIMIT` | 크기 제한으로 중단 |
+| `NOT_ALLOWED` | 허용하지 않은 요청이라 보내지 않음 |
+| `APPLIED` | 적용됨 |
+| `ALREADY_OK` | 이미 기준과 같아 보내지 않음 |
+| `APPLY_UNCONFIRMED` | 보냈지만 적용 확인 안 됨 |
+| `SET_ERROR` | 연결이 끊겨 적용 결과를 모름 |
+| `REJECTED` | 거부됨 |
+| `CHANGED` | 점검 뒤 값이 바뀌어 보내지 않음 |
+| `PROTECTED_ATTR` | 보호 속성이라 보내지 않음 |
+| `SKIPPED_READONLY` | 읽기 전용 속성이라 보내지 않음 |
+| `INVALID_VALUE` | 허용하지 않는 값이라 보내지 않음 |
+| `DEPENDS_ON_PROFILE` | 시스템 프로파일부터 바꿔야 함 |
+| `DUPLICATE_TARGET` | 같은 서버라 앞에서 처리함 |
+| `SET_UNSUPPORTED` | 서버에 수정 기능 없음 |
+| `SET_NOT_SUPPORTED_VENDOR` | 수정을 지원하지 않는 벤더 |
+
+</details>
+
+<details><summary>계정 코드</summary>
+
+| 파일의 코드 | 화면 |
+|---|---|
+| `NEED_CREATE` | 생성 필요 |
+| `FALLBACK` | 생성 필요 |
+| `CREATED` | 생성됨 |
+| `PRIMARY_OK` | user1 로그인 정상 |
+| `LOGIN_OK` | user2 로그인 정상 |
+| `LOGIN_FAIL` | user2 로그인 거부 |
+| `LOGIN_UNKNOWN` | user2 로그인 확인 안 됨 |
+| `PRESENT` | 계정이 이미 있음 |
+| `SKIP_EXISTS` | 같은 이름이 있어 만들지 않음 |
+| `MISSING` | 계정 없음 |
+| `NO_ACCOUNT` | 계정 없음 |
+| `UNKNOWN` | 계정 확인 안 됨 |
+| `ACCT_DISABLED` | 계정이 비활성 |
+| `NAME_CASE_DIFF` | 대소문자만 다른 계정이 있음 |
+| `NEED_RESET` | 비밀번호 재설정 필요 |
+| `PASS_RESET` | 비밀번호 재설정됨 |
+| `RESET_FAIL` | 재설정했지만 로그인 안 됨 |
+| `CHANGED` | 비밀번호 변경됨 |
+| `NEED_ROLE_UPDATE` | 권한 변경 필요 |
+| `ROLE_UPDATED` | 권한 변경됨 |
+| `ROLE_UPDATE_FAIL` | 권한 변경 실패 |
+| `NO_ADMIN` | rf.conf에 관리자 계정 없음 |
+| `NO_FREE_SLOT` | 계정을 더 만들 자리 없음 |
+| `REJECTED` | 거부됨 |
+| `VERIFY_UNKNOWN` | 만들었지만 로그인 확인 못 함 |
+| `VERIFY_FAIL_ROLLED_BACK` | 로그인이 안 돼 되돌림 |
+| `ROLLBACK_FAILED` | 되돌리기 실패, 직접 확인 필요 |
+| `SKIPPED_WARMUP_FAIL` | 앞 서버가 많이 실패해 건너뜀 |
+| `WOULD_CREATE` | 생성 예정 (실행 안 함) |
+| `WOULD_CHANGE` | 비밀번호 변경 예정 (실행 안 함) |
+| `WOULD_RESET` | 비밀번호 재설정 예정 (실행 안 함) |
+| `WOULD_ROLE_UPDATE` | 권한 변경 예정 (실행 안 함) |
+
+</details>
 
 #### Cisco(XML) 혼합 대상 — Redfish 와 XML API 를 한 번에
 
@@ -906,9 +1053,11 @@ RF_FORCE_OS6=1 bash testcase/rf_fallback_case.sh   # 커널과 무관하게 *_os
 | 11 | 19107 | `account change -dry-run` | `[WOULD_CHANGE]` (새 비밀번호 입력 없음, 쓰기 없음) |
 
 > 시나리오 2 는 mock 에 `-open-serviceroot` 플래그를 붙여 실행합니다(스크립트가 자동으로 붙임). mock 은 기본으로 비인증 ServiceRoot 를 401 로 막아 벤더 식별이 안 되기 때문입니다. 자세한 설명은 [testcase/README.md](testcase/README.md).
-> 시나리오 7~11 은 mock 의 `-accounts` 계층(계정 서비스)을 씁니다. 비밀번호 **변경의 실제 입력**(별표 표시·붙여넣기 거부)은 터미널이 필요해 스크립트가 시험하지 않으므로 2.12절 절차로 직접 해 보십시오.
+> 시나리오 7~11 은 `auth_info` 가 실행하며(`/opt/auth_info` 가 아니면 `AUTH_INFO_HOME=<폴더>`, 없으면 SKIP) mock 의 `-accounts` 계층(계정 서비스)을 씁니다. 비밀번호 **변경의 실제 입력**(별표 표시·붙여넣기 거부)은 터미널이 필요해 스크립트가 시험하지 않으므로 2.12절 절차로 직접 해 보십시오.
 
-### 2.12 1순위 계정 생성·비밀번호 변경 — `account_create.sh` / `biostool account`
+### 2.12 1순위 계정 생성·비밀번호 변경 — `auth_info` (`account_create.sh`)
+
+> **2026-12-24 부터 이 절의 기능은 모두 `auth_info` 가 실행합니다.** 아래의 `bash bios.sh account|access|fix|passwd`, `account_*.sh` 명령은 그대로 써도 되고, 실제로는 `auth_info create|verify|fix|passwd` 가 이 폴더의 `bios.conf`·비밀번호 파일·`user.txt` 로 돕니다. 상태 파일(`state/`)·`mgmt_account_todo.txt`·`mgmt_account_hold.txt`·cron 로그와 `account_result.tsv` 는 `auth_info` 폴더에 생깁니다(예전 기록은 처음 한 번 복사). cron 로그는 달마다 `mgmt_account_<년월>.log` 로 나뉩니다. 설치: `auth_info-dist` 브랜치의 `bash install.sh`.
 
 1순위 계정(`bios.conf` 의 `user` + `pass.enc` 의 비밀번호)이 일부 BMC 에 없을 때 **같은 id/pw 의 관리자 계정을 만들고**(create), 필요하면 **비밀번호를 바꿉니다**(change). 확정 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md), 벤더별 API 근거는 `id_json/<벤더>/` 입니다.
 
@@ -1382,20 +1531,18 @@ $ bash account_create.sh
 | `AUTH_FAIL` / `UNREACHABLE` / `TIMEOUT` … | admin 계정 거부, 접속 불가 등 호스트 오류(기존 상태 코드와 같음) |
 | `SKIPPED_WARMUP_FAIL` | 처음 10대에서 실패가 절반 이상이라 나머지는 건너뜀 |
 
-#### 바꾸기 (change) — 바이너리를 직접 씁니다
-
-비밀번호 변경은 바이너리를 직접 실행합니다(래퍼 없음).
+#### 바꾸기 (passwd)
 
 ```bash
-bin/biostool account change -dry-run      # 대상·요청 형태만 확인 (새 비밀번호 입력 없음)
-bin/biostool account change               # 새 비밀번호 입력 → y → 변경·검증·롤백
-bin/biostool_os6 account change           # RHEL6
+auth_info passwd -dry-run      # 대상·요청 형태만 확인 (새 비밀번호 입력 없음)
+auth_info passwd               # 새 비밀번호 입력 → y → 변경·검증·롤백
+bash bios.sh passwd            # 위와 같음
 ```
 
 실제 화면입니다(터미널에서 입력, 입력한 글자는 `*` 로만 보임):
 
 ```text
-$ bin/biostool account change
+$ auth_info passwd
 설정: bios.conf (id=biosadmin, 동시 5, dry-run=false)
 대상: 1개, 결과 폴더: results/20261010_131119
 
@@ -1440,13 +1587,13 @@ $ bin/biostool account change
 - Cray XD2000 의 관리자 역할 이름·`PasswordChangeRequired` 동작, HPE iLO4 의 Oem 권한 방식, UCSM XML 쓰기는 문서 근거만 있습니다.
 - RHEL6 커널에서의 기동과 bash 4.1 에서의 `account_create.sh` 는 확인하지 못했습니다(랩은 EL8).
 
-### 2.13 계정 결과 보기 (TUI) — `bin/auth_info`
+### 2.13 계정 결과 보기 (TUI) — `auth_info`
 
-`account_result.tsv` 를 상태별로 나눠 보는 화면입니다. 결과 파일은 읽기만 하고 서버에 접속하지 않습니다. RHEL8 정적 바이너리 하나라 **`bin/auth_info` 만 복사해도 실행**됩니다(`bash build.sh` 가 함께 빌드).
+`account_result.tsv` 를 상태별로 나눠 보는 화면입니다. 결과 파일은 읽기만 하고 서버에 접속하지 않습니다. `auth_info` 를 설치하면 어느 폴더에서든 실행됩니다.
 
 ```bash
-bin/auth_info -w results/<실행시각>/account_result.tsv
-bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바이너리 폴더 → 그 상위 폴더 순, 처음 찾은 폴더 안에서 최신, bios.conf 의 result_dir 를 따름)
+auth_info -w results/<실행시각>/account_result.tsv
+auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바이너리 폴더 → 그 상위 폴더 순, 처음 찾은 폴더 안에서 최신, bios.conf 의 result_dir 를 따름)
 ```
 
 - 왼쪽 분류(0건 상태는 숨김): 문제 전체(정상이 아닌 계정이 있는 모든 서버) / 접속불가 / 로그인 거부 / 작업 실패(모르는 상태 포함) / 미실행 대상 / 정상 / 전체. 목록은 서버 1대가 1줄이고 대수도 모두 서버(관리 IP) 단위입니다. 계정 상태는 `user1=OK user2=NEED_CREATE` 처럼 합쳐 보이고, `Enter` 상세에 원래 행이 모두 나옵니다. 계정마다 상태가 다르면 해당하는 분류마다 한 번씩 나옵니다. 이름이 달라도 IP 가 같으면 1대이고, IP 가 없으면(`NO_HOSTS_ENTRY`) 이름(소문자, 끝의 점·`-m` 제외)으로 구분합니다.
@@ -1463,7 +1610,7 @@ bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 
 
 ### 3.1 서브커맨드
 
-`biostool` 은 한 바이너리에 서브커맨드 여덟 개(`profile` 포함)가 있고, bash 래퍼가 파일 확인·바이너리 선택·프로파일 메뉴를 맡습니다. 직접 실행하려면 `bin/biostool help` 를 보십시오.
+`biostool` 은 한 바이너리에 서브커맨드가 모여 있고, bash 래퍼가 파일 확인·바이너리 선택·프로파일 메뉴를 맡습니다. 직접 실행하려면 `bin/biostool help` 를 보십시오.
 
 | 서브커맨드 | 래퍼 | 하는 일 | BMC 쓰기 |
 |---|---|---|---|
@@ -1472,7 +1619,7 @@ bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 
 | `allcheck` | `all_bios_check.sh` | 모델별 BIOS 전체 Attribute 비교 | 없음 |
 | `dump` | `xml.sh` | 사전조사 덤프(GET 전용) | 없음 |
 | `ucsm` | `ucsm_check.sh` | Cisco UCSM(XML API) 블레이드 BIOS 실효값 점검, 대상은 UCSM 주소 | 없음 |
-| `account` | `account_create.sh` (create 만, change 는 바이너리 직접) | 1순위 계정 생성(`create`) / 비밀번호 변경(`change`). 2.12절 | **계정 경로만**(POST·계정 멤버 PATCH, 이번에 만든 계정만 DELETE, UCSM 은 aaaUser 하나). Y/n 후 |
+| (`auth_info`) `account` | `auth_info create`·`verify`·`fix`·`passwd` — `biostool` 에는 없음 | 1순위 계정 생성(`create`) / 비밀번호 변경(`change`). 2.12절 | **계정 경로만**(POST·계정 멤버 PATCH, 이번에 만든 계정만 DELETE, UCSM 은 aaaUser 하나). Y/n 후 |
 | `encrypt` | `encrypt.sh` | 표준입력의 비밀번호를 AES-256-GCM 으로 암호화 | 해당 없음 |
 | `profile` | `bios.sh profile add` (전용 래퍼 없음) | 프로파일 TSV 에 태그·모델별 설정 행 추가(`verified=N` 고정). 3.4절 | 없음(프로파일 파일만 씀) |
 
@@ -1527,7 +1674,7 @@ bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 
 | `xml.sh` | `[--compact] [대상...]` | 대상 인자를 쉼표로 묶어 `biostool dump -targets …`. 대상이 없으면 `user.txt`. **설정은 항상 `./bios.conf` 를 쓰며 `-conf` 등 다른 옵션은 받지 않습니다**(알 수 없는 옵션은 오류). 일부 호스트가 실패해도 안내를 보여 준 뒤 종료코드를 전달 |
 | `all_bios_check.sh` | `[-ref <비교서버>] [biostool allcheck 옵션...]` | 인자 없이 터미널에서 실행하면 `bios.sh` TUI 로 넘김(옛 대화형 메뉴 대상 입력 → 1.체크 / 2.전체비교 → 비교서버 입력 은 `-diff-max`·`-list-max`·`-export-attrs` 를 줄 때만). 그 밖에는 파일 확인 후 `biostool allcheck` 실행 |
 | `ucsm_check.sh` | `[-user <파일>] [-profile <이름>] [-list-max N] ...` | 파일 확인 후 `biostool ucsm` 실행(읽기 전용). `-h` 도움말. 2.9절 |
-| `account_create.sh` | `[-dry-run] [-ucsm] [-j N] [biostool account create 옵션...]` | 파일(bios.conf·user.txt·pass.enc·rf.conf) 확인 후 `biostool account create`. 2.12절 |
+| `account_create.sh` | `[-dry-run] [-ucsm] [-j N] [auth_info create 옵션...]` | 파일(bios.conf·user.txt·pass.enc·rf.conf) 확인 후 `auth_info create`. 2.12절 |
 | `encrypt.sh` | `[2]` | 비밀번호를 두 번 입력받아 같을 때만 `pass.enc`·`key.bin`(권한 600) 생성. `2` 면 두 번째 계정(`user2`) 비밀번호 → `pass2.enc`(같은 key.bin) |
 | `mockbmc.sh` | `<트리이름> [포트]` 또는 `-dir <경로> -listen <주소> -user <ID> [-v]` | mock BMC 기동(개발·검증용). 비밀번호는 환경변수 `MOCKBMC_PASS`. 종료 시 집계 한 줄 출력 |
 | `setup.sh` / `build.sh` / `build_os6.sh` | (인자 없음) | 1.2절 |
@@ -1561,6 +1708,8 @@ bin/auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 
 | `protect_attrs` | (비어 있음) | | **절대 바꾸지 않을** BIOS 속성 패턴 **추가**. `\|` 로 구분, `*` 는 와일드카드, 대소문자 무시(예: `MemTest\|*Watchdog*\|ProcX2Apic`). 서버 고유값·부팅·보안·RAID·PXE·NIC 관련은 내장 목록으로 이미 막혀 있고 이 키나 `ignore_attrs.txt` 로 끌 수 없음(더하기만). 2.0절 |
 | `refs_dir` | `refs` | | 전체비교 기준 속성 JSON 폴더(`-ref-json` 이름 검색, TUI 기준 목록). `bios_export.sh` 결과 `attrs/<호스트>.json` 을 넣어 둠 |
 | `auto_profile` | (비어 있음) | | 비대화형 `-auto`/`-auto-check` 에서 `-profile` 을 주지 않았을 때 쓸 프로파일 이름. 비우면 `-profile` 필수 |
+| `auth_info_dir` | `/opt/auth_info` | | 계정 기능을 맡는 `auth_info` 설치 폴더. 찾지 못하면 메뉴에서 묻고 저장 |
+| `rf_conf` | (비어 있음) | | 메뉴에서 "앞으로 이 파일만 사용"으로 고른 관리자 계정 파일. `bash bios.sh rf-conf` 로 바꿈. 파일이 없어지면 다른 파일로 바꾸지 않고 다시 물음 |
 | `xml_host_prefix` | `c` | | `bios`·`check`·`allcheck` 에서 hostname(`-m`·포트를 뗀 이름, 대소문자 무시)이 이 접두어로 시작하면 Redfish 대신 Cisco UCSM/CIMC **XML API** 로 점검(읽기 전용, 전체비교·설정 제외). 쉼표로 여러 개(`c,ucs`). 비우면 이름으로는 XML 로 보내지 않음(`-user-xml` 목록만 XML). IP 대상은 접두어와 관계없이 Redfish. 2.0절 |
 
 같은 BMC 로 가는 연속 요청은 최소 100ms 간격을 두며(BMC 부하 방지), 환경변수 프록시는 거치지 않고 리다이렉트는 따라가지 않습니다.

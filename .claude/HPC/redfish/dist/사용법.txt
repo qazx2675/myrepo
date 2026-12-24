@@ -5,17 +5,17 @@ bash install.sh
 bash install.sh --prefix /data/auth_info
 
 # 대상 서버 적기 (한 줄에 하나: 접속대상 hostname)
-# 둘째 칸 hostname 은 화면에 보이는 이름이다. 서버는 관리 IP 로 구분하므로 같은 값을 적어도 합치지 않는다.
+# 둘째 칸에 bios.sh 의 태그(svr 처럼 숫자가 없는 말)를 적어도 된다. 호스트 이름인지 애매하면 한 번 묻는다. 서버는 관리 IP 로 구분한다.
 vi /opt/auth_info/user.txt
 
 # 계획만 보기 (BMC 에 쓰지 않음)
-bash /opt/auth_info/account_create.sh -dry-run
+auth_info create -dry-run
 
 # 계정 확인·생성 (만들기 전에 물음)
-bash /opt/auth_info/account_create.sh
+auth_info create
 
 # 이미 있는 계정도 로그인까지 확인하며 실행
-bash /opt/auth_info/account_create.sh -verify
+auth_info create -verify
 
 # 결과 화면 (어느 폴더에서든, ? 는 도움말)
 auth_info
@@ -25,33 +25,45 @@ auth_info -w /opt/auth_info/results/20260101_090000/account_result.tsv
 
 # 이름과 IP 를 /etc/hosts 가 아닌 파일에서 찾기
 auth_info -hosts /root/hosts.new
-bash /opt/auth_info/account_create.sh -hosts /root/hosts.new
+auth_info create -hosts /root/hosts.new
 
 # user1 로그인 확인
 # (user1 이 없는 서버가 있으면 만들지 묻습니다. 묻지 않게 하려면 -no-prompt)
-bash /opt/auth_info/account_verify.sh
+auth_info verify
 
 # user2 까지 로그인 확인
-bash /opt/auth_info/account_verify.sh -user2
+auth_info verify -user2
 
 # 비밀번호 다시 저장: user1
-bash /opt/auth_info/encrypt.sh
+auth_info encrypt
 
 # 비밀번호 다시 저장: user2
-bash /opt/auth_info/encrypt.sh 2
+auth_info encrypt 2
 
 # 벤더 관리자 비밀번호 저장 (dell hpe lenovo supermicro cisco cray)
-bash /opt/auth_info/encrypt.sh rf dell
+auth_info encrypt rf dell
 
 # 한 서버만 다른 관리자 계정을 쓸 때 (rf.conf 에 host:<호스트>_user= 를 적은 뒤)
-bash /opt/auth_info/encrypt.sh rf-host host0001
+auth_info encrypt rf-host host0001
 
 # 매일 점검용 crontab 줄 출력 (crontab -e 로 직접 넣음)
-bash /opt/auth_info/account_verify.sh -cron-line
+auth_info verify -cron-line
 
 # cron 점검에서 남은 서버 조치
 # (비밀번호가 틀렸을 수 있다는 경고가 나오면 멈추고, 서버 1대에 user1 로 직접 로그인해 확인. 맞으면 y 대신 서버 수 입력)
-bash /opt/auth_info/bios.sh fix
+auth_info fix
 
 # 업그레이드 (새 버전 폴더에서, 설정·비밀번호는 그대로)
 bash install.sh
+
+# user1 비밀번호 바꾸기 (계획만 보려면 -dry-run)
+auth_info passwd
+
+# 관리자 계정 파일(rf.conf)이 여러 개일 때 앞으로 쓸 파일 고르기
+auth_info rf-conf
+
+# 명령의 옵션과 실행 결과 예시 (서버에 접속하지 않음)
+auth_info -h create
+
+# 한글이 깨지는 터미널: 화면 방식 고르기 (EUC-KR 변환, 글꼴 설치, 글꼴이 없는 콘솔은 로마자)
+auth_info korean

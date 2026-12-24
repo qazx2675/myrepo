@@ -157,7 +157,7 @@ flowchart TD
     LP -->|아니오| DN(["끝"])
 ```
 
-## 6. 계정 생성 — `bash account_create.sh` (또는 `bios_check.sh` 끝의 Y/n), 비밀번호 변경은 `bin/biostool account change`
+## 6. 계정 생성 — `bash account_create.sh` (또는 `bios_check.sh` 끝의 Y/n), 비밀번호 변경은 `auth_info passwd` (모두 `auth_info` 가 실행)
 
 ```mermaid
 flowchart TD
