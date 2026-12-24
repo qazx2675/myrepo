@@ -3,7 +3,7 @@
 #
 # 사용법:
 #   bash account_fix_crontab.sh            # mgmt_account_todo.txt + mgmt_account_hold.txt → 케이스별 목록 → [y/N] 조치
-#   bash bios.sh fix                       # 같은 동작
+#   auth_info fix                       # 같은 동작
 #   bash account_fix_crontab.sh -y         # 묻지 않고 조치 (실패 대상은 한 번만 자동 재조치, 제안 중지 질문은 -y 로 답하지 않음)
 #   bash account_fix_crontab.sh -dry-run   # 조치 계획만 출력
 #   bash account_fix_crontab.sh -no-prompt # 케이스별 목록만 출력
@@ -11,7 +11,7 @@
 #   bash account_fix_crontab.sh -role      # 권한다름도 다시 확인 (기본은 권한 비교 없음, -user2 와 함께면 user2 권한 변경)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
-#          todo·보류 파일에 조치할 호스트가 있으면 bin/biostool account fix 실행 (나머지 인자는 그대로 전달).
+#          todo·보류 파일에 조치할 호스트가 있으면 auth_info_core account fix 실행 (나머지 인자는 그대로 전달).
 # 케이스(기본, user1 만): user1 없음 → user1 생성 / user1 로그인 실패 → rf.conf 벤더 관리자로 pass.enc 재설정 (따로 묻고, N 이면
 #         mgmt_account_hold.txt 에 보류). user2 관련 todo 행은 user1 만 다시 확인해 정상이면 todo 에서 뺌.
 # -user2: user1 없음 → user1+user2 생성 / user2 없음 → user2 생성 (-role 이면 권한 다름 → 권한 변경) / user2 로그인 실패 → pass2.enc 로 재설정 /
@@ -20,11 +20,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'USAGE'
 사용법:
-  bash account_fix_crontab.sh [biostool account fix 옵션...]      (= bash bios.sh fix)
+  bash account_fix_crontab.sh [auth_info fix 옵션...]      (= auth_info fix)
 
   -y               묻지 않고 조치 (user1 비밀번호 재설정 포함). 실패 대상만 한 번 자동 재조치.
                    2번 이상 실패한 호스트의 "더 이상 묻지 않을까요?" 는 -y 로 답하지 않음
@@ -56,6 +57,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example fix
       exit 0
       ;;
     -user2 | --user2)
@@ -92,12 +94,16 @@ opt_val() { # <옵션이름> <기본값>
   echo "$def"
 }
 
-conf="$(opt_val conf bios.conf)"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-pass2file="$(conf_val "$conf" pass2_file pass2.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+conf="$(opt_val conf "")"
+if [ -z "$conf" ]; then
+  conf="$(main_conf)" || exit 1
+  args=(-conf "$conf" ${args[@]+"${args[@]}"})
+fi
+account_home "$conf"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+pass2file="$(conf_path "$conf" pass2_file pass2.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 user2="$(conf_val "$conf" user2 "")"
-rfconf="$(opt_val rf-conf "${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}")"
 
 missing=0
 if [ ! -f "$conf" ]; then
@@ -119,12 +125,9 @@ if [ "$missing" = "1" ]; then
   echo "위 파일을 만든 뒤 다시 실행하십시오." >&2
   exit 1
 fi
-if [ ! -f "$rfconf" ]; then
-  echo "[경고] $rfconf 없음 — user1 없음은 관리자 직접 입력으로만, user1 비밀번호 재설정은 할 수 없습니다." >&2
-fi
 
-# 조치할 호스트 수: # 줄·빈 줄을 뺀 줄 (todo·보류 파일은 conf 가 있는 폴더 = 툴 폴더)
-tooldir="$(cd "$(dirname "$conf")" && pwd)"
+# 조치할 호스트 수: # 줄·빈 줄을 뺀 줄 (todo·보류 파일은 계정 기록 폴더, lib.sh account_home)
+tooldir="$AUTH_INFO_HOME"
 count_lines() { # <파일> → 주석·빈 줄 제외 줄 수 (파일 없으면 0)
   [ -f "$1" ] || { echo 0; return; }
   awk '{ sub(/^[ \t\r]+/, "") } $0 != "" && substr($0, 1, 1) != "#" { n++ } END { print n + 0 }' "$1"

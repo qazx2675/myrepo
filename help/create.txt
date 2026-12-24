@@ -1,0 +1,36 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ auth_info create
+※ 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+둘째 칸 5줄 확인
+  태그         svr          3대   숫자 없음
+  태그         ser          2대   숫자 없음
+설정: bios.conf (id=opsadmin(Administrator), 동시 100)
+대상: 5대, 결과 폴더: /opt/auth_info/results/20261224_230412
+
+[1/2] 점검 중 (읽기 전용, rf.conf 관리자로 계정 목록 확인 → 1순위 계정이 있으면 로그인 1회, 관리자가 안 되는 서버는 1순위 계정으로)
+[1/2 점검] 5/5대 · 접속 4 · 안 됨 1 · 경과 00:03
+
+점검 결과: 1순위 계정 로그인 됨 3대, 1순위 계정 생성 대상 1대, 있으나 로그인 안 됨(비밀번호 덮어쓰기 대상) 0대, 그 밖 1대
+
+만들 계정: opsadmin(Administrator) 1대 (서버 1대)
+  ser005 [ser]                 hpe          ProLiant DL360 Gen11 권한 Administrator
+
+계정을 만들까요? [opsadmin(Administrator) 1대] 재부팅·BIOS 변경은 없습니다. [Y/n]: y
+
+[2/2] 계정 생성 · 로그인 검증 · 실패 서버 롤백
+[2/2 생성] 1/1대 · 성공 1 · 실패 0 · 경과 00:03
+
+[생성됨] 1대
+  ser005
+
+결과 파일: /opt/auth_info/results/20261224_230412/account_result.tsv
+
+시도하지 못했거나 접속하지 못한 서버 1대 — 이 서버만 다시 실행:
+  auth_info create -user /opt/auth_info/results/20261224_230412/account_retry.txt
+
+지금은 user2 계정이 있으면 완료로 봅니다. 실제 로그인까지 확인하려면: auth_info create -verify
+  (로그인되지 않는 계정은 물어본 뒤 설정 비밀번호로 덮어씁니다)
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.

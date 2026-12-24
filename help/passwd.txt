@@ -1,0 +1,27 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ auth_info passwd -dry-run
+※ 이 도구는 참고용(보조 도구)입니다. 비밀번호를 바꾼 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+둘째 칸 5줄 확인
+  태그         svr          3대   숫자 없음
+  태그         ser          2대   숫자 없음
+설정: bios.conf (id=opsadmin, 동시 100, 미리보기: 보내지 않음)
+대상: 5대, 결과 폴더: /opt/auth_info/results/20261224_230412
+
+비밀번호 변경 · 새 비밀번호 로그인 검증 · 실패 서버 롤백 (미리보기: 보내지 않음)
+[비밀번호 변경] 5/5대 · 성공 1 · 실패 4 · 경과 00:03
+
+[비밀번호 변경 예정 (실행 안 함)] 1대
+  ser005
+[계정 없음] 3대
+  ser007  svr001  svr002
+    - svr001: BMC 에 id 가 없음 — auth_info create 로 먼저 만드십시오
+    - svr002: BMC 에 id 가 없음 — auth_info create 로 먼저 만드십시오
+    - ser007: BMC 에 id 가 없음 — auth_info create 로 먼저 만드십시오
+[응답 없음] 1대
+  svr008
+
+결과 파일: /opt/auth_info/results/20261224_230412/account_result.tsv
+
+※ 미리보기(-dry-run)라서 BMC 에는 아무것도 쓰지 않았습니다.

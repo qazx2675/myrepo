@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# account_create.sh — 1순위 계정 생성(biostool account create) 실행 래퍼.
+# account_create.sh — 1순위 계정 생성(auth_info create) 실행 래퍼.
 #
 # 사용법:
 #   bash account_create.sh                 # 점검 → 대상 목록 → Y/n(기본 Y) → 생성·검증·롤백
@@ -12,23 +12,24 @@
 #   bash account_create.sh -from mgmt_account_todo.txt   # 점검 결과(todo 또는 mgmt_account.log)의 호스트만 (user.txt 불필요)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
-#          bin/biostool account create 실행 (나머지 인자는 그대로 전달).
+#          auth_info_core account create 실행 (나머지 인자는 그대로 전달).
 # 1순위 계정(bios.conf user + pass.enc)이 BMC 에 없으면 rf.conf 의 벤더 admin(2순위) 계정으로
 # 로그인해 같은 id/pw 의 관리자 계정을 만듭니다. 재부팅·BIOS 변경은 하지 않습니다.
 # 계정이 있으면 완료로 봅니다. user1·user2 중 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어써 둘 다 맞춥니다
 # (덮어쓰기 전에 한 번 더 묻습니다, 기본 N). 차단·접속불가 서버는 results/…/account_retry.txt 로 따로 다시 실행합니다.
 # 벤더 admin 이 안 되는 서버(공장 기본값 등)는 rf.conf 에 host:<호스트>_user=<ID> 를 적고
 # bash encrypt.sh rf-host <호스트> 로 비밀번호를 저장하면 그 서버만 그 계정으로 만듭니다.
-# 비밀번호 변경(change)은 바이너리를 직접 쓰십시오: bin/biostool account change (사용법.txt 참고).
+# 비밀번호 변경(change)은 바이너리를 직접 쓰십시오: bin/auth_info_core account change (사용법.txt 참고).
 set -euo pipefail
 caller_pwd="$PWD" # -conf -user -from 등의 상대경로를 호출한 폴더 기준으로도 찾게 (lib.sh fix_path_args)
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF'
 사용법:
-  bash account_create.sh [biostool account create 옵션...]
+  bash account_create.sh [auth_info create 옵션...]
 
   -dry-run         전송 없이 만들 계획만 출력
   -no-prompt       묻지 않고 대상 목록만 출력
@@ -65,6 +66,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example create
       exit 0
       ;;
     *)
@@ -97,11 +99,15 @@ opt_val() { # <옵션이름> <기본값>
   echo "$def"
 }
 
-conf="$(opt_val conf bios.conf)"
+conf="$(opt_val conf "")"
+if [ -z "$conf" ]; then
+  conf="$(main_conf)" || exit 1
+  args=(-conf "$conf" ${args[@]+"${args[@]}"})
+fi
+account_home "$conf"
 userfile="$(opt_val user user.txt)"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
-rfconf="$(opt_val rf-conf "${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}")"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 fromfile="$(opt_val from '')"
 
 missing=0
@@ -111,7 +117,7 @@ if [ ! -f "$conf" ]; then
 fi
 if [ -n "$fromfile" ]; then
   if [ ! -f "$fromfile" ]; then
-    echo "[없음] $fromfile  -> bash bios.sh access -cron 결과(mgmt_account_todo.txt 또는 mgmt_account.log)를 주십시오" >&2
+    echo "[없음] $fromfile  -> auth_info verify -cron 결과(mgmt_account_todo.txt 또는 mgmt_account.log)를 주십시오" >&2
     missing=1
   fi
 elif [ ! -f "$userfile" ]; then
@@ -120,10 +126,6 @@ elif [ ! -f "$userfile" ]; then
 fi
 if [ ! -f "$passfile" ] || [ ! -f "$keyfile" ]; then
   echo "[없음] $passfile / $keyfile  -> bash encrypt.sh  (만들 계정의 비밀번호를 암호화해 생성)" >&2
-  missing=1
-fi
-if [ ! -f "$rfconf" ]; then
-  echo "[없음] $rfconf  -> 계정을 만들 벤더 admin 계정명(<vendor>_user)을 적고 chmod 600, 비밀번호는 bash encrypt.sh rf [벤더] (rf.enc)" >&2
   missing=1
 fi
 if [ "$missing" = "1" ]; then

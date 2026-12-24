@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# account_verify.sh — 공용 계정 접근 확인(biostool account verify) 실행 래퍼. 기본 user1 만, -user2 면 user2 도.
+# account_verify.sh — 공용 계정 접근 확인(auth_info verify) 실행 래퍼. 기본 user1 만, -user2 면 user2 도.
 #
 # 사용법:
 #   bash account_verify.sh                 # user1 로 실제 로그인 확인 → 안 되는 서버 목록 → [y/N](기본 N) 생성
@@ -13,7 +13,7 @@
 #   bash account_verify.sh -cron-line      # crontab 에 넣을 줄만 출력 (사람이 crontab -e 로 넣음, -user2·-role 과 함께면 그 줄에도)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택 → 필요한 파일 확인 →
-#          bin/biostool account verify 실행 (나머지 인자는 그대로 전달).
+#          auth_info_core account verify 실행 (나머지 인자는 그대로 전달).
 # 호스트마다 1순위 계정(bios.conf user + pass.enc)으로, -user2 를 주면 두 번째 계정(user2 + pass2.enc)으로도
 # 실제 로그인을 1번씩 시도합니다 (잠금 방지로 재시도 없음). 계정이 없는 곳은 만들고,
 # (-user2) user2 가 있는데 로그인이 안 되는 곳은 1순위 계정으로 비밀번호를 pass2.enc 값으로 재설정합니다 (묻고 나서, 기본 N).
@@ -23,11 +23,12 @@ set -euo pipefail
 caller_pwd="$PWD" # -conf -user -from 등의 상대경로를 호출한 폴더 기준으로도 찾게 (lib.sh fix_path_args)
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'USAGE'
 사용법:
-  bash account_verify.sh [biostool account verify 옵션...]
+  bash account_verify.sh [auth_info verify 옵션...]
 
   -dry-run         전송 없이 만들·재설정할 계획만 출력
   -no-prompt       묻지 않고 확인 결과만 출력
@@ -41,7 +42,7 @@ usage() {
   -from <파일>     user.txt 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
   -cron            crontab 모드: 상태 파일(state/account_check.tsv) 기준 30일 주기 점검 예정 호스트만 읽기 전용 확인.
                    질문·BMC 쓰기 없음, 동시 5~30 자동, 07:55 이후 새 시작 없음, 중복 실행은 잠금으로 건너뜀.
-                   결과: mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt(조치 필요, bash bios.sh fix)
+                   결과: mgmt_account.log(이어 쓰기)·mgmt_account_todo.txt(조치 필요, auth_info fix)
   -window HH:MM    (-cron) 시간창 끝 (기본 08:00)
   -cron-line       crontab 에 넣을 줄만 출력 (-user2·-role 과 함께 주면 그 줄에도 들어감)
   -user2           user2 도 확인 (없으면 user1 만 — user2 로그인 시도·user2 생성·재설정 없음).
@@ -68,6 +69,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example verify
+      help_example cron
       exit 0
       ;;
     -cron | --cron) cron=1 ;;
@@ -85,17 +88,18 @@ cron_log() { # <메시지>
   local old
   old="$(umask)"
   umask 077
-  printf '=== %s  실행 안 함: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>mgmt_account.log
+  printf '=== %s  %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${2:-실행 안 함}" "$1" >>"${AUTH_INFO_HOME:-$PWD}/mgmt_account.log"
   umask "$old"
 }
 
 if [ "$cron_line" = "1" ]; then
   select_bin || exit 2
+  export AUTH_INFO_HOME="$PWD" # crontab 줄은 이 폴더의 account_verify.sh 를 부른다
   exec "$BIN" account verify ${args[@]+"${args[@]}"}
 fi
 
 if ! select_bin; then
-  [ "$cron" = "1" ] && cron_log "바이너리 없음 (bin/biostool, bash build.sh)"
+  [ "$cron" = "1" ] && cron_log "바이너리 없음 ($BIN)"
   exit 2
 fi
 
@@ -119,13 +123,20 @@ opt_val() { # <옵션이름> <기본값>
   echo "$def"
 }
 
-conf="$(opt_val conf bios.conf)"
+conf="$(opt_val conf "")"
+if [ -z "$conf" ]; then
+  conf="$(main_conf)" || exit 1
+  args=(-conf "$conf" ${args[@]+"${args[@]}"})
+fi
+account_home "$conf"
+if [ "$cron" = 1 ] && [ "$(conf_val auth_info.conf share "")" = later ]; then
+  cron_log "비밀번호 파일이 bios.sh 폴더와 이 폴더에 따로 있습니다. 지금은 $(cd "$(dirname "$conf")" && pwd -P) 것을 씁니다 (정하기: bash install.sh)" 알림
+fi
 userfile="$(opt_val user user.txt)"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-pass2file="$(conf_val "$conf" pass2_file pass2.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+pass2file="$(conf_path "$conf" pass2_file pass2.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 user2="$(conf_val "$conf" user2 "")"
-rfconf="$(opt_val rf-conf "${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}")"
 
 missing=0
 reasons=()
@@ -165,9 +176,6 @@ fi
 if [ "$cron" = "1" ]; then
   # 확인만 하므로 rf.conf 안내·참고용 문구는 생략 (출력은 어차피 버려짐)
   exec "$BIN" account verify ${args[@]+"${args[@]}"}
-fi
-if [ ! -f "$rfconf" ]; then
-  echo "[경고] $rfconf 없음 — 1순위 계정이 거부되는 호스트는 계정을 자동으로 만들 수 없고 보고·관리자 직접 입력만 가능합니다." >&2
 fi
 
 echo "※ 이 도구는 참고용(보조 도구)입니다. 확인·생성·재설정한 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오."
