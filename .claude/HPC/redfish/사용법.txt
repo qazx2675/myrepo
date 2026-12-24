@@ -600,6 +600,14 @@ bash testcase/demo_env.sh stop
 # 필요한 것: bios.conf 의 user = 만들 계정 ID, pass.enc = 그 비밀번호, /etc/rf_tool/rf.conf = 벤더 admin 계정명 + rf.enc = 그 비밀번호 (bash encrypt.sh rf, 12절)
 bash encrypt.sh
 
+# 계정이 있으면 완료로 봅니다. user1·user2 중 하나라도 없으면 둘 다 설정값으로 맞춥니다.
+# (있는 쪽 비밀번호를 덮어쓰기 전에 y/N 로 한 번 더 묻습니다)
+# 있는 계정도 실제 로그인까지 확인:
+bash account_create.sh -verify
+
+# 차단(SKIPPED_AUTH_STOP)·접속불가 서버만 다시 실행 (경로는 실행 끝에 출력됩니다)
+bash account_create.sh -user results/<실행폴더>/account_retry.txt
+
 # 먼저 계획만 본다 (BMC 에 쓰지 않음. 대상 목록과 보낼 본문(비밀번호는 *****) 이 나온다)
 bash account_create.sh -dry-run
 

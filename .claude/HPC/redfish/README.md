@@ -909,6 +909,8 @@ RF_FORCE_OS6=1 bash testcase/rf_fallback_case.sh   # 커널과 무관하게 *_os
 
 1순위 계정(`bios.conf` 의 `user` + `pass.enc` 의 비밀번호)이 일부 BMC 에 없을 때 **같은 id/pw 의 관리자 계정을 만들고**(create), 필요하면 **비밀번호를 바꿉니다**(change). 확정 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md), 벤더별 API 근거는 `id_json/<벤더>/` 입니다.
 
+**판정 규칙.** 계정이 있으면 완료로 봅니다. `user1`·`user2` 중 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어써 둘 다 맞추고, `user1` 이 설정 비밀번호로 로그인되지 않을 때도 덮어씁니다. 덮어쓰기는 생성 확인과 별도로 `[y/N]`(기본 N) 를 묻고, 이전 비밀번호는 되돌릴 수 없습니다. `-verify` 를 주면 `user2` 도 실제 로그인까지 확인합니다. 차단(`SKIPPED_AUTH_STOP`)·접속불가 서버는 실행 끝에 `account_retry.txt` 로 저장되어 `bash account_create.sh -user <그 파일>` 로 그 서버만 다시 실행합니다. (`bash bios.sh` 점검 끝의 계정 생성 질문은 이 규칙을 쓰지 않습니다.)
+
 **준비.** 계정을 만드는 호출은 `rf.conf` 의 벤더 admin(2순위) 계정으로 합니다(2.10절). 만들 계정의 비밀번호는 `bash encrypt.sh` 로 `pass.enc` 에 넣어 둔 값입니다. `rf.conf` 에는 `dell` `hpe` `lenovo` `supermicro` `cisco` `cray` 의 `<vendor>_user` 를, 그 비밀번호는 `bash encrypt.sh rf [벤더]` 로 `rf.enc` 에 둡니다(2.10절). `bash bios.sh account` 는 `bash account_create.sh` 와 같습니다.
 
 #### 두 번째 공용 계정 (`user2`, 권한이 다른 계정)
@@ -1315,7 +1317,7 @@ $ bash account_create.sh
 |---|---|
 | 1. 점검 | 1순위 계정으로 로그인해 보고, 거부(401)되면 비인증 ServiceRoot 로 벤더를 식별해 rf.conf 의 그 벤더 admin 으로 1회 로그인(읽기 전용). `PRIMARY_OK`(이미 있음) / `NEED_CREATE`(생성 대상) 로 나눔 |
 | 2. 확인 | 대상 목록을 보여 주고 **한 번에** Y/n. 빈 입력은 Y(기본). 터미널이 아니면(`yes \|`, 파일) `-stdin-ok` 없이는 묻지 않고 만들지 않음. 묻기 직전에 점검 중 눌러 둔 Enter 는 버림 |
-| 3. 생성 | admin 계정으로 로그인해 계정 컬렉션을 읽고 **같은 id 가 있으면 건너뜀**(덮어쓰지 않음), 없으면 관리자 역할로 생성. Dell iDRAC8/9 는 빈 슬롯(3~16) PATCH, 그 밖은 컬렉션 POST(거부되면 빈 슬롯 PATCH, HPE iLO4 는 Oem 권한 방식) |
+| 3. 생성 | admin 계정으로 로그인해 계정 컬렉션을 읽고 **같은 id 가 있으면 새로 만들지 않음**(덮어쓰기는 위 판정 규칙), 없으면 관리자 역할로 생성. Dell iDRAC8/9 는 빈 슬롯(3~16) PATCH, 그 밖은 컬렉션 POST(거부되면 빈 슬롯 PATCH, HPE iLO4 는 Oem 권한 방식) |
 | 4. 검증 | 새 계정으로 **1회** 로그인. 통신 오류로 확인하지 못하면 롤백하지 않고 `VERIFY_UNKNOWN`(수동 확인) |
 | 5. 롤백 | 로그인이 **인증 거부**된 서버만, **이번 실행이 만든 계정**을 삭제(슬롯 방식은 비활성 후 이름 비우기). 원래 있던 계정은 건드리지 않음. 롤백도 실패하면 `ROLLBACK_FAILED`(수동 조치) |
 

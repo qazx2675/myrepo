@@ -97,6 +97,8 @@ type acctHost struct {
 	// u1ListErr 는 2순위로만 접속한 세션에서 계정 목록을 읽지 못했다는 표시입니다 (user1 만 확인할 때 —
 	// user1 이 없는지 비밀번호가 다른지 모름. 두 계정을 볼 때는 user2 칸의 Detail 로 같은 것을 알 수 있음).
 	u1ListErr bool
+	// reset 은 account create 에서 이 칸의 기존 계정 비밀번호를 설정값으로 덮어쓸 대상이라는 표시입니다.
+	reset bool
 	// u1RoleDiff 는 -role 로 user1 권한을 비교했을 때 1순위 계정의 BMC RoleId 가 Administrator 계열이 아니라는 표시입니다 (curRole 에 현재 값).
 	u1RoleDiff bool
 	// u1RoleErr 는 -role 인데 user1 권한을 판정하지 못한 이유입니다 (목록 못 읽음·목록에 user1 없음·RoleId 모름) — 정상으로 보지 않고 확인불가.
@@ -200,7 +202,9 @@ type acctEnv struct {
 	u1Only bool
 	// skipRole 이면 권한을 비교하지 않습니다 (-role 없음: user2 권한다름 판정·권한 변경 없음). u1Role 이면 user1 권한도 비교합니다 (-role).
 	skipRole bool
-	u1Role   bool
+	// createMode 는 account create 의 덮어쓰기 규칙(planOverwrite)을 켭니다. loginCheck 는 -verify 입니다.
+	createMode, loginCheck bool
+	u1Role                 bool
 }
 
 // newAcctEnv 는 계정 작업 환경을 만듭니다. bios.conf 에 user2 가 있으면 pass2_file 을 key_file 로 복호화해
@@ -570,6 +574,9 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 				x.Status = acctNeedCreate
 			}
 		}
+	}
+	if e.createMode {
+		e.planOverwrite(t, hs)
 	}
 	return hs
 }
@@ -1397,6 +1404,8 @@ const accountUsage = `사용법:
                                    bios.conf 에 user2(+pass2.enc, user2_role)가 있으면 두 번째 계정도 없는 곳에 만든다
                                    (벤더별 user2_role_<vendor> 우선, 이미 있는 user2 의 권한이 다르면 권한만 바꾼다)
                                    user2 권한이 설정에 없으면 터미널에서 벤더마다 한 번 묻는다 (터미널이 아니면 만들지 않음)
+                                   계정이 있으면 완료로 본다. user1·user2 중 하나라도 없으면 있는 쪽 비밀번호도 덮어써 맞추고,
+                                   user1 이 로그인되지 않아도 덮어쓴다 (덮어쓰기 전에 따로 [y/N]). -verify 면 user2 도 로그인 확인
   biostool account change [옵션]   1순위 계정의 비밀번호 변경 (새 비밀번호는 터미널에서 직접 2번 입력)
   biostool account verify [옵션]   1순위 계정(user1)으로 실제 로그인되는지 확인 (호스트당 1회). 기본은 user1 만 확인하고
                                    -user2 를 주면 두 번째 계정(user2)도 확인한다 (user2·pass2.enc 필요, 계정마다 호스트당 1회)
@@ -1413,6 +1422,7 @@ const accountUsage = `사용법:
   -y                (fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함)
   -j <N>            동시 처리 수 (기본 100, 최대 300)    -list-max <N>  상태별로 나열할 호스트 수 (기본 20)
   -ucsm             대상이 Cisco UCSM (XML API, 로컬 사용자). 대상은 UCSM 주소
+  -verify           (create) 있는 계정도 실제 로그인까지 확인하고, 안 되면 물어본 뒤 설정 비밀번호로 덮어쓴다
   -from <파일>      (verify·create) 대상 목록 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
                     또는 mgmt_account.log (날짜·시각 다음 열이 호스트, === 요약·들여 쓴 줄 무시). create 는 #muted 줄 제외
   -cron             (verify) crontab 모드: 점검 예정 호스트만(30일 주기) 읽기 전용 확인, 질문·BMC 쓰기 없음
@@ -1473,6 +1483,7 @@ func cmdAccount(args []string) error {
 	cronMode := fs.Bool("cron", false, "(verify) crontab 모드: 점검 예정 호스트만 읽기 전용 확인 (질문·쓰기 없음, 결과는 mgmt_account.log)")
 	cronLine := fs.Bool("cron-line", false, "(verify) crontab 에 넣을 줄만 출력")
 	window := fs.String("window", "08:00", "(verify -cron) 시간창 끝 HH:MM — 5분 전부터 새 호스트 시작 안 함")
+	loginCheck := fs.Bool("verify", false, "(create) 있는 계정도 실제 로그인까지 확인하고, 안 되면 설정 비밀번호로 덮어쓸 대상으로")
 	from := fs.String("from", "", "(verify·create) 대상 목록 대신 todo·보류 파일의 첫 열 또는 mgmt_account.log 의 호스트")
 	fs.BoolVar(&af.user2, "user2", false, "(verify·fix) user2 도 확인·조치 (없으면 user1 만)")
 	fs.BoolVar(&af.role, "role", false, "(verify·fix) 계정 권한도 비교 (없으면 권한 조사 없음)")
@@ -1487,6 +1498,9 @@ func cmdAccount(args []string) error {
 	}
 	if op != "verify" && (*cronMode || *cronLine) {
 		return errors.New("-cron, -cron-line 은 account verify 에서만 씁니다")
+	}
+	if *loginCheck && (op != "create" || af.ucsm) {
+		return errors.New("-verify 는 account create 에서만 씁니다 (-ucsm 제외)")
 	}
 	if *from != "" && op != "verify" && op != "create" {
 		return errors.New("-from 은 account verify·create 에서만 씁니다")
@@ -1562,6 +1576,7 @@ func cmdAccount(args []string) error {
 		if env, err = newAcctEnv(rc, co.dryRun); err != nil {
 			return err
 		}
+		env.createMode, env.loginCheck = !af.ucsm, *loginCheck
 	case "verify":
 		if rc, env, err = acctScopeEnv(rc, co.dryRun, af.user2, af.role); err != nil {
 			return err
@@ -1710,8 +1725,8 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	for _, g := range groups {
 		tot[g[0].Status]++
 	}
-	fmt.Printf("점검 결과: 1순위 계정으로 접속 %d대, 2순위로만 접속(생성 대상) %d대, 그 밖 %d대\n",
-		tot[acctPrimaryOK], tot[acctNeedCreate], n-tot[acctPrimaryOK]-tot[acctNeedCreate])
+	fmt.Printf("점검 결과: 1순위 계정으로 접속 %d대, 2순위로만 접속 — 생성 대상 %d대·비밀번호 덮어쓰기 대상 %d대, 그 밖 %d대\n",
+		tot[acctPrimaryOK], tot[acctNeedCreate], tot[acctNeedReset], n-tot[acctPrimaryOK]-tot[acctNeedCreate]-tot[acctNeedReset])
 	if specs := env.accounts(); len(specs) > 1 {
 		t2 := map[string]int{}
 		for _, g := range groups {
@@ -1720,7 +1735,9 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		fmt.Printf("두 번째 계정 %s(%s): 이미 있음 %d대, 생성 대상 %d대, 권한 변경 대상 %d대\n", specs[1].User, rc.Conf.user2RolesText(),
 			t2[acctPresent], t2[acctNeedCreate], t2[acctNeedRoleUpdate])
 	}
+	resets := countResets(need)
 	if len(need) == 0 {
+		defer printCreateTail(os.Stdout, dir, groups, env.loginCheck)
 		writeAcctReport(os.Stdout, hosts, af.listMax, p)
 		path, werr := writeAcctResult(dir, hosts)
 		fmt.Printf("\n생성할 호스트가 없습니다. 결과: %s\n", path)
@@ -1733,15 +1750,55 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		return err
 	}
 	what := createWhat(need)
-	fmt.Printf("\n만들 계정: %s\n", what)
+	if what != "" {
+		fmt.Printf("\n만들 계정: %s\n", what)
+	}
+	if resets > 0 {
+		fmt.Printf("\n비밀번호를 설정값으로 덮어쓸 기존 계정: %d개\n", resets)
+	}
 	printAcctTargets(os.Stdout, flattenAcct(need), af.listMax)
 
 	if !env.dryRun {
-		ok, err := confirmCreate(os.Stdin, os.Stdout, what, af)
-		if err != nil || !ok {
-			path, _ := writeAcctResult(dir, hosts)
-			fmt.Printf("생성하지 않고 종료합니다. 점검 결과: %s\n", path)
-			return err
+		pr := newTermPrompter(os.Stdin, os.Stdout, af.stdinOK)
+		if what != "" {
+			ok, err := confirmCreateP(pr, what, af)
+			if err != nil || !ok {
+				path, _ := writeAcctResult(dir, hosts)
+				fmt.Printf("생성하지 않고 종료합니다. 점검 결과: %s\n", path)
+				return err
+			}
+		}
+		if resets > 0 {
+			ok := false
+			if !af.noPrompt && prInteractive(pr) {
+				ok, _ = pr.Confirm(fmt.Sprintf("\n기존 계정 %d개의 비밀번호를 덮어쓸까요? 이전 비밀번호는 되돌릴 수 없습니다.", resets), false)
+			}
+			if !ok {
+				fmt.Println("덮어쓰지 않습니다.")
+				for _, h := range flattenAcct(need) {
+					h.reset = false
+				}
+				// 덮어쓰기만 있던 칸은 대상에서 뺀다 (NEED_RESET 으로 결과에 남음).
+				var rest [][]*acctHost
+				for _, g := range need {
+					var keep []*acctHost
+					for _, h := range g {
+						if h.Status != acctNeedReset {
+							keep = append(keep, h)
+						}
+					}
+					if len(keep) > 0 {
+						rest = append(rest, keep)
+					}
+				}
+				need = rest
+				if len(need) == 0 {
+					path, werr := writeAcctResult(dir, hosts)
+					fmt.Printf("점검 결과: %s\n", path)
+					printCreateTail(os.Stdout, dir, groups, env.loginCheck)
+					return werr
+				}
+			}
 		}
 	}
 	fmt.Printf("\n[2/2] %s\n", map[bool]string{true: "dry-run: 보낼 계획만 확인 (쓰기 없음)", false: "계정 생성 · 로그인 검증 · 실패 서버 롤백"}[env.dryRun])
@@ -1754,6 +1811,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	if af.from != "" && !env.dryRun {
 		fmt.Printf("확인: bash bios.sh access -from %s  (정상이면 todo·보류 파일에서 빠집니다)\n", af.from)
 	}
+	printCreateTail(os.Stdout, dir, groups, env.loginCheck)
 	printAcctDisclaimer(os.Stdout, "create", env.dryRun)
 	return werr
 }
@@ -1838,7 +1896,7 @@ func needCreateGroups(groups [][]*acctHost) [][]*acctHost {
 	for _, g := range groups {
 		var keep []*acctHost
 		for _, h := range g {
-			if h != nil && (h.Status == acctNeedCreate || h.Status == acctNeedRoleUpdate) {
+			if h != nil && (h.Status == acctNeedCreate || h.Status == acctNeedRoleUpdate || h.Status == acctNeedReset) {
 				keep = append(keep, h)
 			}
 		}
@@ -1855,6 +1913,9 @@ func createWhat(groups [][]*acctHost) string {
 	cnt := map[string]int{}
 	var order []string
 	for _, h := range flattenAcct(groups) {
+		if h.Status == acctNeedReset {
+			continue // 덮어쓰기는 따로 센다 (countResets)
+		}
 		k := fmt.Sprintf("%s(%s)", sanitizeDetail(h.User), h.acctRole())
 		if h.Status == acctNeedRoleUpdate {
 			k = fmt.Sprintf("%s 권한 변경(%s)", sanitizeDetail(h.User), h.acctRole())
@@ -1884,7 +1945,7 @@ func acctSpecsText(specs []acctSpec) string {
 func createHosts(env *acctEnv, need [][]*acctHost, workers int) {
 	runAcctPool(len(need), workers, acctWarmup,
 		func(i int) string {
-			env.createGroup(need[i])
+			env.applyGroup(need[i])
 			for _, h := range need[i] {
 				if isAcctFailure(h.Status) {
 					return h.Status
@@ -1912,6 +1973,9 @@ func printAcctTargets(w io.Writer, hs []*acctHost, max int) {
 
 // planText 는 대상 목록에 보일 할 일입니다: "권한 X" (만들 때) 또는 "권한 변경 현재 → 새" (user2 권한 변경).
 func (h *acctHost) planText() string {
+	if h.Status == acctNeedReset {
+		return "비밀번호 덮어쓰기"
+	}
 	if h.Status == acctNeedRoleUpdate {
 		return "권한 변경 " + orDefault(sanitizeDetail(h.curRole), "-") + " → " + h.acctRole()
 	}

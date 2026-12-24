@@ -3,6 +3,7 @@
 #
 # 사용법:
 #   bash account_create.sh                 # 점검 → 대상 목록 → Y/n(기본 Y) → 생성·검증·롤백
+#   bash account_create.sh -verify        # 있는 계정도 실제 로그인까지 확인 (안 되면 물어본 뒤 비밀번호 덮어쓰기)
 #   bash account_create.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
 #   bash account_create.sh -ucsm           # 대상이 Cisco UCSM(XML API) 일 때
 #   bash account_create.sh -user list.txt -j 50
@@ -12,6 +13,8 @@
 #          bin/biostool account create 실행 (나머지 인자는 그대로 전달).
 # 1순위 계정(bios.conf user + pass.enc)이 BMC 에 없으면 rf.conf 의 벤더 admin(2순위) 계정으로
 # 로그인해 같은 id/pw 의 관리자 계정을 만듭니다. 재부팅·BIOS 변경은 하지 않습니다.
+# 계정이 있으면 완료로 봅니다. user1·user2 중 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어써 둘 다 맞춥니다
+# (덮어쓰기 전에 한 번 더 묻습니다, 기본 N). 차단·접속불가 서버는 results/…/account_retry.txt 로 따로 다시 실행합니다.
 # 벤더 admin 이 안 되는 서버(공장 기본값 등)는 rf.conf 에 host:<호스트>_user=<ID> 를 적고
 # bash encrypt.sh rf-host <호스트> 로 비밀번호를 저장하면 그 서버만 그 계정으로 만듭니다.
 # 비밀번호 변경(change)은 바이너리를 직접 쓰십시오: bin/biostool account change (사용법.txt 참고).
