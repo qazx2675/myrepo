@@ -9,7 +9,7 @@
 #   auth_info passwd  [옵션]      user1 비밀번호 변경 (BMC 쪽만. 저장된 비밀번호는 auth_info encrypt)
 #   auth_info encrypt [2 | rf [벤더] | rf-host [호스트]]   비밀번호를 암호화해 저장
 #   auth_info rf-conf             관리자 계정 파일(rf.conf) 보기·바꾸기
-#   auth_info korean              이 터미널에서 한글이 깨질 때 화면 방식 고르기
+#   auth_info korean              한글 화면을 직접 고르기 (보통은 저절로 맞춰짐. 깨질 때만)
 #
 # 하는 일: 설치 폴더로 이동 → OS 에 맞는 바이너리 선택 → auth_info 실행.
 #   설치 폴더로 이동하므로 지금 폴더에 있는 같은 이름의 스크립트를 잘못 실행하지 않고,
@@ -86,7 +86,8 @@ case "${1:-}" in
     esac
     sed -n '4,13p' "$home/auth_info.sh" | sed 's/^# \{0,1\}//'
     echo
-    echo "실행 중에 동시 실행 수 바꾸기: + 늘리기, - 줄이기, 숫자+Enter 지정 (1~300, 이번 실행만)"
+    echo "실행 중에 동시 실행 수 바꾸기: + 늘리기, - 줄이기, 숫자+Enter 지정 (1~300, 이번 실행만. 늘 100 으로 시작)"
+    echo "  열린 파일 수 한도(ulimit -n)가 낮으면 그만큼만 올라가고 올리는 방법이 나옵니다"
     echo
     echo "명령의 옵션과 실행 결과 예시: auth_info -h create | verify | fix | passwd | encrypt"
     echo

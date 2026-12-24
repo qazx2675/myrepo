@@ -37,42 +37,56 @@ select_bin() {
   [ -x "$BIN" ]
 }
 
-# screen_mode: 이 터미널의 화면 글자 방식을 출력한다 (utf8 / euckr / ascii).
-#   BIOS_SCREEN 환경변수 → `korean` 명령으로 저장한 선택 (사용자 홈, TERM 마다) → 자동 판단 순서.
-#   자동 판단: 글꼴이 없는 리눅스 콘솔(TERM=linux)은 ascii, 로케일이 EUC-KR 이면 euckr, 나머지는 utf8.
-screen_mode() {
-  local m="${BIOS_SCREEN:-}" f="${XDG_CONFIG_HOME:-${HOME:-}/.config}/biostool/screen" loc="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
+# screen_saved: 이 터미널의 화면 글자 방식을 사용자가 정해 두었으면 출력한다 (utf8 / euckr / ascii).
+#   BIOS_SCREEN 환경변수 → `korean` 명령으로 저장한 선택 (사용자 홈, TERM 마다) 순서. 없으면 아무것도 출력하지 않는다.
+screen_saved() {
+  local m="${BIOS_SCREEN:-}" f="${XDG_CONFIG_HOME:-${HOME:-}/.config}/biostool/screen"
   case "$m" in utf8 | euckr | ascii) echo "$m"; return 0 ;; esac
   if [ -r "$f" ]; then
     m="$(awk -F= -v t="${TERM:-dumb}" '$1 == t { v = $2 } END { print v }' "$f" 2>/dev/null)"
-    case "$m" in utf8 | euckr | ascii) echo "$m"; return 0 ;; esac
+    case "$m" in utf8 | euckr | ascii) echo "$m" ;; esac
   fi
-  case "${TERM:-}:$loc" in
+  return 0
+}
+
+# screen_guess: 터미널을 재지 못할 때의 판단. 글꼴이 없는 리눅스 콘솔(TERM=linux)은 ascii, 로케일이 EUC-KR 이면 euckr, 나머지는 utf8.
+screen_guess() {
+  case "${TERM:-}:${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
     linux:*) echo ascii ;;
     *[eE][uU][cC][kK][rR] | *[eE][uU][cC]-[kK][rR] | *[cC][pP]949 | *[uU][hH][cC]) echo euckr ;;
     *) echo utf8 ;;
   esac
 }
 
-# screen_wrap <호출한 폴더> <스크립트 절대경로> [인자...]: 한글이 안 되는 터미널이면, 화면을 바꿔 주는
-#   바이너리(screen -mode) 안에서 같은 명령을 다시 실행한다 (exec, 돌아오지 않음). UTF-8 터미널·파이프·cron 은 아무것도 하지 않는다.
+# screen_wrap <호출한 폴더> <스크립트 절대경로> [인자...]: 터미널에 맞는 화면 방식을 정하고, UTF-8 이 아니면 화면을 바꿔 주는
+#   바이너리(screen -mode) 안에서 같은 명령을 다시 실행한다 (exec, 돌아오지 않음).
+#   사용자가 정한 것 → 터미널을 직접 잰 것(screen -probe) → screen_guess 순서. 파이프·cron·-auto 에서는 재지 않는다.
 screen_wrap() {
   if [ -n "${BIOS_SCREEN_ON:-}" ] || [ ! -t 0 ] || [ ! -t 1 ]; then return 0; fi
-  local mode from="$1" me="$2" b d name=biostool
+  local mode a probe=1 from="$1" me="$2" b d name=biostool
   shift 2
-  mode="$(screen_mode)"
-  [ "$mode" = utf8 ] && return 0
   [ "${1:-}" = korean ] && return 0 # 방식을 고르는 화면은 그대로
+  for a in "$@"; do
+    case "$a" in -auto | --auto | -auto-check | --auto-check | -cron | --cron) probe="" ;; esac
+  done
   d="$(dirname "$me")"
   [ -f "$d/auth_info.sh" ] && name=auth_info_core
   b="$d/bin/$name"
   case "$(uname -r)" in 0.* | 1.* | 2.*) b="${b}_os6" ;; esac
-  [ -x "$b" ] || return 0
+  mode="$(screen_saved)"
+  if [ -z "$mode" ] && [ -n "$probe" ] && [ -x "$b" ]; then mode="$("$b" screen -probe 2>/dev/null)" || mode=""; fi
+  case "$mode" in utf8 | euckr | ascii | switch) ;; *) mode="$(screen_guess)" ;; esac
+  if [ "$mode" = utf8 ] || [ ! -x "$b" ]; then
+    export BIOS_SCREEN_ON=1 # 이어서 부르는 스크립트가 다시 재지 않게
+    return 0
+  fi
   if [ "$mode" = ascii ]; then
-    echo "* No Korean font on this terminal: English codes and romanized Korean. To change: $([ "$name" = biostool ] && echo "bash bios.sh" || echo auth_info) korean" >&2
+    echo "* Korean cannot be drawn on this terminal: English codes and romanized Korean. To change: $([ "$name" = biostool ] && echo "bash bios.sh" || echo auth_info) korean" >&2
   fi
   cd "$from" 2>/dev/null || true
-  BIOS_SCREEN_ON=1 BIOS_SCREEN="$mode" exec "$b" screen -mode "$mode" -- bash "$me" "$@"
+  a="$mode"
+  [ "$mode" = switch ] && a=utf8
+  BIOS_SCREEN_ON=1 BIOS_SCREEN="$a" exec "$b" screen -mode "$mode" -- bash "$me" "$@"
 }
 
 # fix_path_args <호출한 폴더>: 전역 배열 args 의 파일·폴더 옵션(-conf -user -user-xml -hosts -ref-json -diff -ignore

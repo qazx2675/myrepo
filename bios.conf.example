@@ -18,7 +18,7 @@ key_file=key.bin
 #pass2_file=pass2.enc
 #rf_enc_file=rf.enc
 
-# 동시에 접속할 서버 수 / 요청 1건의 제한 시간(초) / 일시 오류 재시도 횟수
+# 처음 동시에 접속할 서버 수(최대 100, 실행 중에 + 로 올림) / 요청 1건의 제한 시간(초) / 일시 오류 재시도 횟수
 concurrency=100
 timeout=20
 retries=2
