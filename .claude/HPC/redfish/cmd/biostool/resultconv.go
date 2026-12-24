@@ -38,6 +38,9 @@ func profileLines(hosts []*hostCheck) []ResultLine {
 			} else {
 				l.Note = withNote(it.Result, h.ProtoNote)
 			}
+			if l.Reboot = it.rebootNote(); l.Reboot != "" { // 판정은 OK 그대로, 비고에만 붙인다
+				l.Note += " (" + l.Reboot + ")"
+			}
 			out = append(out, l)
 		}
 	}

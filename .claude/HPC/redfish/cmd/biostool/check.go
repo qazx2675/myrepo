@@ -50,6 +50,10 @@ type itemResult struct {
 	Verified bool
 	// JobUnknown 은 Dell PENDING_OK 인데 예약된 BIOS 설정 Job 이 있는지 확인하지 못했음을 뜻합니다 (리포트 경고용).
 	JobUnknown bool
+	// RebootTo 는 Result=OK 인데 이 속성에 기대값도 현재값도 아닌 Pending 이 걸려 있을 때 그 값입니다 (없으면 "").
+	// 지금은 맞지만 재부팅하면 표준에서 벗어난다. 판정(OK)은 바꾸지 않고 rebootNote 로 보이기만 한다.
+	RebootTo string
+	NoJob    bool // RebootTo 가 있는 Dell 인데 예약된 BIOS 설정 Job 이 없음 (Job 이 생기기 전에는 재부팅해도 안 바뀜)
 	// XML 대상(xmlhost.go)에서 서버가 여럿이라 나눠 보고할 때만: 줄 이름 "<호스트>/<서버 dn>", 그 서버 모델, 비고 꼬리 ("XML SP=<이름>").
 	Server string
 	Model  string
@@ -99,6 +103,34 @@ type hostCheck struct {
 	pendDiff map[string]string
 }
 
+// rebootNote 는 RebootTo 안내 글자입니다 (없으면 "").
+func (it itemResult) rebootNote() string {
+	switch {
+	case it.RebootTo == "":
+		return ""
+	case it.NoJob:
+		return "Pending " + it.RebootTo + rebootNoJobTail
+	case it.JobUnknown:
+		return "재부팅 후 " + it.RebootTo + ", Job 확인 필요"
+	}
+	return "재부팅 후 " + it.RebootTo
+}
+
+// rebootNoJobTail 은 적용할 Job 이 없는 Pending 안내의 꼬리입니다 (rebootSummary 가 이것으로 나눠 센다).
+const rebootNoJobTail = ", 적용 Job 없음"
+
+// rebootSummary 는 안내(rebootNote) 건수를 요약 글자로 만듭니다: 재부팅하면 바뀔 값 n건 / 적용 Job 없는 Pending m건.
+func rebootSummary(change, noJob int) string {
+	var p []string
+	if change > 0 {
+		p = append(p, "재부팅하면 바뀔 값 "+commaInt(change)+"건")
+	}
+	if noJob > 0 {
+		p = append(p, "적용 Job 없는 Pending "+commaInt(noJob)+"건")
+	}
+	return strings.Join(p, " · ")
+}
+
 func (h *hostCheck) setErr(err error) {
 	h.Status, h.HTTP = errStatus(err)
 	h.Detail = errBrief(err)
@@ -139,6 +171,16 @@ func (h *hostCheck) settable(it itemResult) bool {
 		return false
 	}
 	return it.Result == StatusFail || (it.Result == StatusPendingNoJob && it.Verified && h.Foreign == 0)
+}
+
+// hasReboot 는 지금은 맞지만 재부팅하면 바뀔 항목(RebootTo)이 있는지 봅니다.
+func (h *hostCheck) hasReboot() bool {
+	for _, it := range h.Items {
+		if it.RebootTo != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *hostCheck) hasStatus(st string) bool {
@@ -640,6 +682,9 @@ func (e *checkEnv) judge(h *hostCheck, m *memoGet, info *SystemInfo, attrs, pend
 			switch {
 			case matchAny(row.Allowed, it.Current):
 				it.Result = StatusOK
+				if ownConflict {
+					it.RebootTo = pv
+				}
 			case hasPend && matchAny(row.Allowed, pv):
 				it.Result = StatusPendingOK
 				it.Reason = "재부팅 대기 중 (Pending=기대값)"
@@ -660,10 +705,15 @@ func (e *checkEnv) judge(h *hostCheck, m *memoGet, info *SystemInfo, attrs, pend
 	}
 
 	// Dell: Pending 이 기대값이어도 예약된 BIOS 설정 Job 이 없으면 재부팅해도 반영되지 않을 수 있다 (GET 만 함).
-	if info.Vendor == "Dell" && info.ManagerPath != "" && h.hasStatus(StatusPendingOK) {
+	// 지금은 맞지만 Pending 이 다른 항목(RebootTo)도 같은 방법으로 Job 을 보고 안내 문구를 나눈다.
+	if info.Vendor == "Dell" && info.ManagerPath != "" && (h.hasStatus(StatusPendingOK) || h.hasReboot()) {
 		found, known := dellBiosJob(m.fetch, strings.TrimRight(info.ManagerPath, "/")+"/Jobs")
 		for i := range h.Items {
 			it := &h.Items[i]
+			if it.RebootTo != "" {
+				it.JobUnknown, it.NoJob = !found && !known, !found && known
+				continue
+			}
 			if it.Result != StatusPendingOK {
 				continue
 			}

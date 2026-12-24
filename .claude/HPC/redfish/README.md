@@ -239,6 +239,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 | `[difference]` | 노랑 | `FAIL`, `UNVERIFIED`, `PENDING_EXISTS`, `PENDING_NO_JOB`(전체비교는 값이 다름 `DIFF`, 대상에만 있는 속성 `ONLY_HOST` — 기준값은 `(없음)`) |
 | `[N/A]` | 회색 | `MAPPING_MISSING`, `NO_DUMP`, 대상에 속성이 없음(`ONLY_REF`), 접속·조회 실패 |
 
+- 지금은 기대값이지만 다른 값이 Pending 에 걸려 있으면 판정은 `[OK]` 그대로이고 비고(노랑)에 `OK (재부팅 후 <Pending 값>)` 이 붙습니다. 화면 제목 줄과 요약(`s`)에는 `재부팅하면 바뀔 값 N건` 이 나옵니다. Dell 에 적용할 BIOS 설정 Job 이 없으면 `OK (Pending <값>, 적용 Job 없음)`, 확인하지 못하면 `Job 확인 필요` 가 붙습니다. Pending 이 다른 허용값(`A|B` 의 B)이면 표시하지 않습니다. `-auto`·`-auto-check` 의 `check.res_<user>` 에는 나오지 않습니다.
 - 기준값 칸(프로파일 기대값 또는 비교서버 값)은 호스트 단위 오류 줄까지 **항상 초록**이고, 현재값 칸은 태그 색을 따릅니다. 호스트 단위 오류(접속 실패 등)는 태그·현재값·비고가 빨강입니다.
 - 값이 없는 칸(`-`)은 화면·CSV 에서 `(N/A)` 로 표시합니다. `profiles/*.tsv` 의 양식은 바뀌지 않습니다.
 - `NO_COLOR` 환경변수를 설정하거나 터미널이 아니면 색이 없습니다.
@@ -420,6 +421,7 @@ FAIL 3건(호스트 2대)을 Pending 으로 설정하시겠습니까? 재부팅�
 |---|---|
 | 상단 집계 | 호스트 대표 상태별 호스트 수. `OK` 줄 끝에 `ok.txt` 경로. 호스트 오류는 `기타 오류` 한 줄로 묶음(자세한 구분은 아래 구역) |
 | `[OK] N대` | 모든 항목이 OK/PENDING_OK 인 호스트 이름(PENDING_OK 는 `(재부팅 대기)` 표시). `-list-max`(기본 100)대를 넘으면 개수와 `ok.txt` 경로만 |
+| `[재부팅하면 바뀔 값]` | 지금은 기대값(OK)이지만 다른 값이 Pending 에 걸려 있는 항목: 호스트·모델·항목·속성·현재값·Pending 값. 판정과 `ok.txt` 는 그대로. `-fail-max` 줄을 넘으면 `result.tsv` 안내 |
 | `[FAIL 상세]` | **Y 로 설정할 수 있는** 항목: 호스트·모델·항목·속성·기대값·현재값. `-fail-max`(기본 200)줄을 넘으면 `fail.tsv` 안내 |
 | `[설정 불가]` | UNVERIFIED · PENDING_EXISTS · MAPPING_MISSING · (설정 못 하는) PENDING_NO_JOB 항목과 사유. MAPPING_MISSING 은 속성 이름 후보도 보여 줍니다 |
 | `[2순위 계정(rf.conf)으로 접속] N대` | 공용(1순위) 계정이 거부되어 벤더별 예비 계정으로 접속한 호스트(이름과 벤더만, 계정명 없음). 2.10절 |

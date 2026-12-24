@@ -232,6 +232,20 @@ func tuiCount(lines []ResultLine) (ok, diff, na int) {
 	return
 }
 
+// tuiCountReboot 는 줄들에서 재부팅하면 바뀔 값(change)과 적용 Job 이 없는 Pending(noJob)을 셉니다.
+func tuiCountReboot(lines ...ResultLine) (change, noJob int) {
+	for _, l := range lines {
+		switch {
+		case l.Reboot == "":
+		case strings.HasSuffix(l.Reboot, rebootNoJobTail):
+			noJob++
+		default:
+			change++
+		}
+	}
+	return
+}
+
 // tuiTagStyle 은 태그·현재값 색입니다: 호스트 오류 빨강, OK 초록, difference 노랑, N/A 회색 (XML 비교 제외 줄도 회색).
 func tuiTagStyle(l ResultLine) string {
 	if lineIsError(l) {
@@ -257,14 +271,14 @@ var tuiLineHead = []string{"태그", "host", "ip", "vendor", "model", "bios", "a
 
 // tuiLineRow 는 결과 줄 1개를 칸으로 나눕니다. 기준값은 항상 초록(호스트 오류 줄도), 태그·현재값은 태그 색,
 // 호스트 오류 줄은 태그·현재값·비고가 빨강.
-// 비고는 OK 줄이 초록, 그 밖(difference·N/A)은 노랑.
+// 비고는 OK 줄이 초록, 그 밖(difference·N/A)과 재부팅하면 바뀔 값이 있는 OK 줄은 노랑.
 func tuiLineRow(l ResultLine) []tuiSeg {
 	tag := tuiTagStyle(l)
 	note := tuiStYellow
 	switch {
 	case lineIsError(l):
 		note = tuiStRed
-	case l.Tag == TagOK:
+	case l.Tag == TagOK && l.Reboot == "":
 		note = tuiStGreen
 	}
 	return []tuiSeg{
@@ -282,6 +296,7 @@ type tuiHostSum struct {
 	Host, IP, Model, Mgmt string
 	OK, Diff, NA          int
 	Err                   string // 호스트 오류 비고 (없으면 "")
+	Reboot, NoJob         int    // 지금은 맞지만 재부팅하면 바뀔 값 / 그중 적용 Job 이 없는 Pending (tuiCountReboot)
 }
 
 // tuiSummarize 는 그룹의 줄을 호스트별로 셉니다 (g.Hosts 순서).
@@ -315,6 +330,8 @@ func tuiSummarize(g LineGroup) []tuiHostSum {
 		if l.HostError {
 			s.Err = tuiDash(l.Note)
 		}
+		ch, nj := tuiCountReboot(l)
+		s.Reboot, s.NoJob = s.Reboot+ch, s.NoJob+nj
 		switch l.Tag {
 		case TagOK:
 			s.OK++
@@ -342,18 +359,22 @@ func tuiSummaryRow(s tuiHostSum) []tuiSeg {
 	} else if s.Err != "" {
 		plain = tuiStRed
 	}
+	note := s.Err
+	if note == "" {
+		note, errSt = rebootSummary(s.Reboot, s.NoJob), tuiStYellow
+	}
 	return []tuiSeg{
 		{tuiDash(s.Host), plain}, {tuiDash(s.IP), plain}, {tuiDash(s.Model), plain}, {tuiDash(s.Mgmt), plain},
 		num(s.OK, tuiStGreen), num(s.Diff, tuiStYellow), num(s.NA, tuiStGray),
-		{s.Err, errSt},
+		{note, errSt},
 	}
 }
 
 // tuiTable 은 머리 줄과 행들을 칸 너비(표시 폭)에 맞춰 줄로 만듭니다 (칸 사이 2칸, 머리 줄은 굵게).
 // width>0 이면 칸 너비 상한을 줄여 가며(최소 6칸, 넘는 값은 …) 폭 안에 맞추고 그래도 넘치면 줄 끝을 자른다.
 // width<=0 이면 자르지 않는다 (평문 출력).
-func tuiTable(color bool, width int, head []string, rows [][]tuiSeg) []string {
-	cw := tuiColWidths(width, head, rows)
+func tuiTable(color bool, width int, head []string, rows [][]tuiSeg, keepLast bool) []string {
+	cw := tuiColWidths(width, head, rows, keepLast)
 	hs := make([]tuiSeg, len(head))
 	for c, h := range head {
 		hs[c] = tuiSeg{h, tuiStBold}
@@ -366,7 +387,8 @@ func tuiTable(color bool, width int, head []string, rows [][]tuiSeg) []string {
 }
 
 // tuiColWidths 는 tuiTable 의 칸 너비입니다 (TUI 는 이것만 미리 구해 두고 보이는 줄만 tuiTableRow 로 그린다).
-func tuiColWidths(width int, head []string, rows [][]tuiSeg) []int {
+// keepLast 면 마지막 칸(비고)을 폭의 1/4 까지 먼저 확보한다 — 재부팅하면 바뀔 값이 잘려 안 보이지 않게, 그런 줄이 있을 때만.
+func tuiColWidths(width int, head []string, rows [][]tuiSeg, keepLast bool) []int {
 	n := len(head)
 	cw := make([]int, n)
 	for c, h := range head {
@@ -378,10 +400,16 @@ func tuiColWidths(width int, head []string, rows [][]tuiSeg) []int {
 		}
 	}
 	if width > 0 {
+		capOf := func(c, limit int) int {
+			if c == n-1 && keepLast {
+				limit = tuiMaxInt(limit, width/4)
+			}
+			return tuiMinInt(cw[c], limit)
+		}
 		total := func(limit int) int {
 			t := 2 * (n - 1)
-			for _, w := range cw {
-				t += tuiMinInt(w, limit)
+			for c := range cw {
+				t += capOf(c, limit)
 			}
 			return t
 		}
@@ -393,7 +421,7 @@ func tuiColWidths(width int, head []string, rows [][]tuiSeg) []int {
 			limit--
 		}
 		for c := range cw {
-			cw[c] = tuiMinInt(cw[c], limit)
+			cw[c] = capOf(c, limit)
 		}
 	}
 	return cw
@@ -426,7 +454,8 @@ func tuiLineTable(color bool, width int, lines []ResultLine) []string {
 	for i, l := range lines {
 		rows[i] = tuiLineRow(l)
 	}
-	return tuiTable(color, width, tuiLineHead, rows)
+	ch, nj := tuiCountReboot(lines...)
+	return tuiTable(color, width, tuiLineHead, rows, ch+nj > 0)
 }
 
 // tuiSummaryTable 은 호스트별 요약 표(머리 줄 + 호스트들)입니다.
@@ -436,7 +465,8 @@ func tuiSummaryTable(color bool, width int, g LineGroup) []string {
 	for i, s := range sums {
 		rows[i] = tuiSummaryRow(s)
 	}
-	return tuiTable(color, width, tuiSummaryHead, rows)
+	ch, nj := tuiCountReboot(g.Lines...)
+	return tuiTable(color, width, tuiSummaryHead, rows, ch+nj > 0)
 }
 
 // tuiCountSegs 는 "OK 3  difference 1  N/A 0" 조각입니다.

@@ -45,6 +45,7 @@ type ResultLine struct {
 	HostError   bool   // 호스트 단위 오류 줄 (접속·조회 실패)
 	RefHost     string // 비교한 기준 호스트 hostname (전체비교만. 기준 자신이면 자기 자신, 프로파일 점검은 빈 값)
 	RefIP       string // 기준 호스트 IP
+	Reboot      string // 현재값은 기준에 맞지만 다른 Pending 이 걸려 있을 때의 안내 (rebootNote, 없으면 빈 값). 태그는 OK 그대로
 	HostTag     string // user.txt 의 그룹 태그 ("호스트 태그" 줄의 태그, 없으면 빈 값). Tag(OK/difference/N/A)와 다른 값입니다
 }
 

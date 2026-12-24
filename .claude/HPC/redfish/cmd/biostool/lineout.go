@@ -61,7 +61,7 @@ func formatLine(l ResultLine, color bool) string {
 	switch {
 	case lineIsError(l):
 		note = paint(lnRed, note)
-	case l.Tag == TagOK:
+	case l.Tag == TagOK && l.Reboot == "":
 		note = paint(lnGreen, note)
 	default:
 		note = paint(lnYellow, note)

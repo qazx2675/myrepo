@@ -154,6 +154,7 @@ func writeReport(w io.Writer, run *checkRun, o reportOpts) {
 	}
 
 	writeOKSection(w, run, o, p)
+	writeRebootSection(w, run, o, p)
 	writeFailSection(w, run, o, p)
 	writeBlockedSection(w, run, o, p)
 	writeFallbackSection(w, run, o, p)
@@ -222,6 +223,37 @@ func writeOKSection(w io.Writer, run *checkRun, o reportOpts, p painter) {
 		return
 	}
 	for _, l := range lines {
+		fmt.Fprintln(w, l)
+	}
+}
+
+// writeRebootSection 은 지금은 기대값이지만 Pending 때문에 재부팅하면 바뀔 항목입니다 (판정은 OK 그대로).
+func writeRebootSection(w io.Writer, run *checkRun, o reportOpts, p painter) {
+	var lines []string
+	change, noJob := 0, 0
+	for _, h := range run.Hosts {
+		for _, it := range h.Items {
+			if it.RebootTo == "" {
+				continue
+			}
+			if it.NoJob {
+				noJob++
+			} else {
+				change++
+			}
+			lines = append(lines, lineSafe(fmt.Sprintf("  %s  %s  %-16s %s  현재=%s  (%s)", h.Target.Hostname, modelLabel(h.Info), it.Std, it.Attr, it.Current, it.rebootNote())))
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "%s %s\n", p.yellow("[재부팅하면 바뀔 값]"), rebootSummary(change, noJob))
+	for i, l := range lines {
+		if i == o.FailMax {
+			fmt.Fprintf(w, "  외 %s건 → %s (result 가 OK 이고 pending 이 current 와 다른 행)\n", commaInt(len(lines)-i), filepath.ToSlash(filepath.Join(run.Dir, "result.tsv")))
+			break
+		}
 		fmt.Fprintln(w, l)
 	}
 }

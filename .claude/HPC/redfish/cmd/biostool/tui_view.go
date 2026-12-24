@@ -241,6 +241,7 @@ type tuiTableCache struct {
 	head         []string
 	rows         [][]tuiSeg
 	ok, diff, na int
+	reboot       string // 재부팅하면 바뀔 값 요약 (rebootSummary, 없으면 "")
 	cwValid      bool
 	w            int
 	color        bool
@@ -1130,6 +1131,7 @@ func (u *TUI) table() *tuiTableCache {
 	g := u.group()
 	*c = tuiTableCache{valid: true, gen: u.gen, vi: u.vi, gi: u.gi, filter: u.filter}
 	c.ok, c.diff, c.na = tuiCount(g.Lines)
+	c.reboot = rebootSummary(tuiCountReboot(g.Lines...))
 	if u.filter == tuiFilterSum {
 		c.head = tuiSummaryHead
 		for _, s := range tuiSummarize(*g) {
@@ -1149,7 +1151,7 @@ func (u *TUI) tableWidths(w int) *tuiTableCache {
 	c := u.table()
 	if !c.cwValid || c.w != w || c.color != u.env.Color {
 		c.cwValid, c.w, c.color = true, w, u.env.Color
-		c.cw = tuiColWidths(w, c.head, c.rows)
+		c.cw = tuiColWidths(w, c.head, c.rows, c.reboot != "")
 		hs := make([]tuiSeg, len(c.head))
 		for i, h := range c.head {
 			hs[i] = tuiSeg{h, tuiStBold}
@@ -1280,6 +1282,9 @@ func (u *TUI) titleLine(w int, g *LineGroup, n, end int) string {
 		c := u.table()
 		segs = append(segs, tuiSeg{"   [보기: " + tuiFilterName(u.filter) + "]  ", tuiStCyan})
 		segs = append(segs, tuiCountSegs(c.ok, c.diff, c.na)...)
+		if c.reboot != "" {
+			segs = append(segs, tuiSeg{"  " + c.reboot, tuiStYellow})
+		}
 	}
 	if n > 0 {
 		segs = append(segs, tuiSeg{fmt.Sprintf("   줄 %d-%d/%d", u.top+1, end, n), tuiStGray})

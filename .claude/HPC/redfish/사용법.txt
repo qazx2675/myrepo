@@ -332,6 +332,8 @@ bash bios_check.sh --profile VM -no-prompt
 # Y 적용은 프롬프트에서 직접 Y 를 입력한다. 재부팅은 하지 않고 BMC 의 Pending 까지만 설정된다 (다음 재부팅 때 반영)
 bash bios_check.sh --profile VM
 
+# 비고가 "OK (재부팅 후 값)" 이면 지금은 맞지만 다른 Pending 이 걸려 있어 재부팅하면 그 값으로 바뀐다 (판정은 OK, 누가 걸었는지 확인)
+
 # 설정 후 재점검: 적용한 항목은 재부팅 전까지 PENDING_OK ([OK] 에 "(재부팅 대기)"), 재부팅 후에는 OK
 bash bios_check.sh --profile VM -no-prompt
 
