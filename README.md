@@ -1,6 +1,6 @@
 # Confluence Storage Format(`.xhtml`) 문서 모음
 
-선택된 **24개 프로젝트**(HPC 15개 · VM 3개 · 공통 6개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
+선택된 **25개 프로젝트**(HPC 16개 · VM 3개 · 공통 6개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
 
 - **제공 형태**: 모든 Go 도구는 사전 빌드 완료된 실행 바이너리 기준(Go 빌드 절차 제외), Bash 스크립트는 배치 후 즉시 실행 기준
 - **폴더 규칙**: `<프로젝트명>_docs/` (`<slug>.xhtml` + `README.md`)
@@ -17,7 +17,7 @@
 
 [`99_tools_index.xhtml`](./99_tools_index.xhtml) 은 사용자가 어떤 도구를 써야 할지 모를 때 Confluence Intelligence 가 **도구 이름**으로 안내하도록 만든 목차 페이지입니다.
 
-- 하려는 일 → 도구 이름 · 실행 명령 표 (도구 전체, `gossh` 사용 가이드 포함. 2026-12-24 에 GPU 체크스크립트·GSearch·gosh·gpu_install 추가)
+- 하려는 일 → 도구 이름 · 실행 명령 표 (도구 전체, `gossh` 사용 가이드 포함)
 - 비슷한 도구 고르는 기준 (`ip_change` vs `vm-ip-change`, `ldap_setting` vs `ldap_check`, `auto_setup` vs `pm_monitor` vs `setup_check` 등)
 - 서버 OS 설치부터 인계까지 작업 순서별 도구
 - 도구 이름순 전체 목록과 FAQ
@@ -57,6 +57,7 @@
 | 문서 | 권하는 페이지 제목 |
 |---|---|
 | `99_tools_index.xhtml` | 도구 찾기 목차 (HPC·VM 도구 목록) |
+| `auth_info_docs/auth_info.xhtml` | auth_info 사용 안내 (BMC 계정 생성·확인) |
 | `auto_setup_docs/auto_setup.xhtml` | auto_setup 사용 안내 (OS 설치 자동 감시) |
 | `awx_script_docs/awx_script.xhtml` | awx_script 사용 안내 (AWX OS 설치 등록) |
 | `config_check_docs/config_check.xhtml` | config_check 사용 안내 (OS 설정 점검·수정) |
@@ -71,7 +72,7 @@
 | `OS_환경설정_체크_docs/os_config_check.xhtml` | OS 환경설정 체크 사용 안내 |
 | `pm_monitor_docs/pm_monitor.xhtml` | pm_monitor 사용 안내 (OS 설치 진행 감시) |
 | `redfish_docs/redfish.xhtml` | redfish 사용 안내 (BIOS 점검·BMC 계정) |
-| `redfish_docs/redfish_guide.xhtml` | redfish 변경 안내 (관리망 계정 점검) |
+| `redfish_docs/redfish_guide.xhtml` | redfish 관리망 계정 점검 안내 (access·cron·fix) |
 | `rhel_log_check_docs/rhel_log_check.xhtml` | 레드햇 log check 사용 안내 (서버 장애 로그 점검) |
 | `setup_check_docs/setup_check.xhtml` | setup_check 사용 안내 (new_setup, 신규 설치 점검) |
 | `stress-test_docs/stress_test.xhtml` | stress-test 사용 안내 (CPU 부하테스트) |
@@ -90,12 +91,13 @@
 
 ---
 
-## 2026-12-24 실제 이미지 문서 17개 (HPC 12개 · 공통 5개)
+## 2026-12-24 실제 이미지 문서 18개 (HPC 13개 · 공통 5개)
 
 아래 문서는 위 순서대로 올리면 그림이 본문 제자리에 나옵니다. 괄호는 그 페이지에 첨부할 PNG 수입니다.
 
 | 구분 | 문서 폴더 | 올릴 페이지 |
 |---|---|---|
+| HPC | [`auth_info_docs/`](./auth_info_docs/README.md) | `auth_info.xhtml` (7장) |
 | HPC | [`auto_setup_docs/`](./auto_setup_docs/README.md) | `auto_setup.xhtml` (4장) |
 | HPC | [`awx_script_docs/`](./awx_script_docs/README.md) | `awx_script.xhtml` (5장) |
 | HPC | [`config_check_docs/`](./config_check_docs/README.md) | `config_check.xhtml` (4장) |
@@ -158,9 +160,9 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 - 각 폴더의 `*.archify.md` 는 archify 원본이고, `*_archify.html` 은 같은 내용을 archify 로 만든 단독 페이지입니다(브라우저로 열어 봄).
 - PNG 흐름도는 archify 원본의 그림을 그린 것이고, 터미널 화면은 가짜 서버(시험값)로 실제 실행하거나 도구의 내장 예시(`-h <옵션>`)를 그린 것입니다. 회사 hostname·IP 는 들어 있지 않습니다.
 
-## 프로젝트별 문서 목차 (총 24개)
+## 프로젝트별 문서 목차 (총 25개)
 
-### HPC (15개)
+### HPC (16개)
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
@@ -177,6 +179,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H14` | `T2` | [`stress-test_docs/`](./stress-test_docs/README.md) | [`stress_test.xhtml`](./stress-test_docs/stress_test.xhtml) | AWX `cpu`/`stress-ng` 부하 실행 및 `gossh` `/proc/loadavg` 1분 로드 감시·실행 판정 바이너리 |
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
 | `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
+| `H19` | `T3` | [`auth_info_docs/`](./auth_info_docs/README.md) | [`auth_info.xhtml`](./auth_info_docs/auth_info.xhtml) | 여러 서버의 BMC(iLO·iDRAC·XCC 등)에 공용 계정 user1·user2 를 만들고 확인하는 배포판(`auth_info-dist` 브랜치, `install.sh`). 결과 화면 `auth_info` 에서 안 된 서버만 다시 실행하고 관리자 계정을 고침 (PNG 7장) |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 8장 포함) |
 | `H18` | `T2` | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | [`gpu_check.xhtml`](./GPU_체크스크립트_docs/gpu_check.xhtml) | GPU 전력 제한(최대 전력의 75%)과 systemd 서비스 상태를 읽기 전용으로 점검하는 Bash 스크립트. gossh 로 일괄 실행 후 `grep FAIL` (PNG 2장) |
 
