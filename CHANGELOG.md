@@ -11,7 +11,7 @@
 - 이어서 뜬 gosh(`-remote`): 하위 로그인 셸이 뜬 뒤에 상태창을 그림. 예전에는 로그인이 5초를 넘으면 기본(패스스루) 모드로 떨어졌는데, 이제 기다렸다가 평소처럼 뜸
 - 확인: 진짜 autofs 를 쓰는 시험 서버(Linux 6.8, OpenSSH 9.6, tcsh)에서 autofs 멈춤·NFS 서버 죽음 두 가지로 재현. 평소 접속은 v1.17.0 과 화면·커서가 같음. 시험 추가 TestE2ESSHWatch*
 - 한계: `/etc/csh.cshrc`·`~/.cshrc` 의 앞부분에서 멈추거나 홈이 멈춘 곳에 있으면 최소 셸도 안 열림 (README 2-1c)
-- 업그레이드로 바뀌는 설치 파일: bin/gosh, etc/help.txt(고친 적 없으면), VERSION
+- 업그레이드로 바뀌는 설치 파일: bin/gosh, install.sh, etc/help.txt(고친 적 없으면), VERSION
 
 ## 2026-12-24 — v1.17.0 (창 크기를 바꿔도 상태창이 맨 아래에 한 벌만, clear 뒤 스크롤백에 안 남음)
 
