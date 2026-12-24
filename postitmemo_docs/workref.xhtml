@@ -1,0 +1,198 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (윈도우메모)</th><td><br/></td></tr></tbody></table>
+
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<p><em>그림은 윈도우메모의 실제 화면입니다. 화면 속 문서는 시험용으로 지어낸 예시입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
+<ac:structured-macro ac:name="toc"/>
+
+<h2>0. 업무참고: 기능 요약 (핵심 사실)</h2>
+
+<table>
+  <thead>
+    <tr><th>항목</th><th>내용</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>기능 이름</td><td>업무참고 (윈도우메모의 기능)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>윈도우메모, PostitMemo, 포스트잇 메모, 업무 지침 찾기, Word 문서 검색, 관련 쪽 보기</td></tr>
+    <tr><td>하는 일</td><td>미리 등록한 Word 문서에서 고른 글과 관련 있는 곳을 <strong>5곳까지</strong> 찾고, 그 쪽을 작은 창에 보여 줍니다.</td></tr>
+    <tr><td>여는 방법</td><td>글을 고르고 <code>Alt+2</code>. 또는 <code>Alt+1</code> 로 원형 메뉴를 열고 <strong>기능</strong> 프리셋의 <strong>업무참고</strong></td></tr>
+    <tr><td>등록하는 문서</td><td>Word 문서(<code>.docx</code>) 1개</td></tr>
+    <tr><td>필요한 것</td><td>PC 에 설치된 Microsoft Word. 윈도우메모가 Word 를 화면에 보이지 않게 따로 띄워 문서를 읽습니다.</td></tr>
+    <tr><td>저장하는 것</td><td>등록한 파일의 경로만 저장합니다. 문서의 글과 쪽 그림은 메모리에만 두고 디스크에 쓰지 않습니다.</td></tr>
+    <tr><td>적용 판</td><td>윈도우메모 <code>2026-12-25 업무참고 (7차)</code>. 트레이 아이콘에 마우스를 올리면 판 이름이 나옵니다.</td></tr>
+  </tbody>
+</table>
+
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p><strong>터미널 위에서는 <code>Alt+2</code> 를 조심하십시오.</strong> 업무참고는 고른 글을 읽으려고 앞에 있는 창에 복사 키(<code>Ctrl+C</code>)를 보냅니다. ETX 같은 터미널에서 글을 고르지 않고 누르면 <strong>실행 중인 명령이 멈출 수 있습니다.</strong> 원형 메뉴의 업무참고 버튼도 같습니다. 터미널에서 본 내용을 찾는 방법은 4절에 있습니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<h2>1. 업무참고: 어떤 일을 하려면 무엇을 누르나? (찾아보기)</h2>
+
+<table>
+  <thead>
+    <tr><th>하고 싶은 일</th><th>키 또는 버튼</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>고른 글과 관련 있는 곳을 찾는다</td><td>글을 고르고 <code>Alt+2</code></td></tr>
+    <tr><td>검색어를 직접 적어 찾는다</td><td>아무것도 고르지 않고 <code>Alt+2</code> → 검색어 입력 → <code>Enter</code></td></tr>
+    <tr><td>찾은 곳의 쪽을 본다 / 닫는다</td><td>목록의 줄을 누른다 / 같은 줄을 다시 누른다</td></tr>
+    <tr><td>문서 전체에서 낱말을 찾는다</td><td><code>Ctrl+F</code> 또는 목록 아래 칸에 낱말 입력 → <code>Enter</code></td></tr>
+    <tr><td>다음 / 이전 낱말로 간다</td><td><code>Enter</code> 또는 <code>▼</code> / <code>Shift+Enter</code> 또는 <code>▲</code></td></tr>
+    <tr><td>쪽을 크게 / 작게 본다</td><td>쪽 창의 <code>＋</code> / <code>－</code> (60% ~ 160%)</td></tr>
+    <tr><td>쪽 창을 계속 띄워 둔다</td><td>쪽 창의 압정 버튼</td></tr>
+    <tr><td>창을 닫는다</td><td><code>Esc</code> 또는 창 바깥을 누른다</td></tr>
+    <tr><td>문서나 단축키를 바꾼다</td><td>환경설정의 <strong>업무참고</strong>, <strong>기능 단축키</strong></td></tr>
+  </tbody>
+</table>
+
+<h2>2. 업무 문서는 어떻게 등록하나?</h2>
+
+<ol>
+  <li>윈도우메모 창에서 <strong>환경설정</strong>을 엽니다.</li>
+  <li><strong>업무참고</strong> 항목으로 내려갑니다.</li>
+  <li><strong>파일 선택</strong>을 누르고 Word 문서(<code>.docx</code>)를 고릅니다. 문서 읽기가 바로 시작됩니다.</li>
+</ol>
+
+<p><ac:image ac:width="440" ac:alt="그림 1. 환경설정의 기능 단축키와 업무참고. 여기서 Word 문서를 등록합니다"><ri:attachment ri:filename="workref-01-register.png"/></ac:image></p>
+<p><em>그림 1. 환경설정의 기능 단축키와 업무참고. 여기서 Word 문서를 등록합니다</em></p>
+
+<ul>
+  <li><strong>문서를 바꾸려면:</strong> <strong>파일 선택</strong>으로 다른 문서를 고릅니다. 한 번에 1개만 등록합니다.</li>
+  <li><strong>문서를 고쳤으면:</strong> 다음에 <code>Alt+2</code> 를 누를 때 바뀐 것을 알아내어 다시 읽습니다. 바로 다시 읽으려면 <strong>다시 읽기</strong>를 누릅니다.</li>
+  <li><strong>등록을 없애려면:</strong> <strong>지우기</strong>를 누릅니다. Word 파일은 지워지지 않습니다.</li>
+  <li><strong>읽는 중에도</strong> 이미 읽은 부분은 찾을 수 있습니다. 목록 창에 읽은 쪽 수가 나옵니다.</li>
+</ul>
+
+<h2>3. 고른 글과 관련 있는 내용은 어떻게 찾나?</h2>
+
+<ol>
+  <li>찾고 싶은 글을 마우스로 끌어 고릅니다. 예: <code>계정 잠금 해제 요청</code></li>
+  <li><code>Alt+2</code> 를 누릅니다. 관련 있는 곳이 5곳까지 목록으로 나옵니다.</li>
+  <li>목록의 줄을 누르면 그 쪽이 옆에 나옵니다. 찾은 글은 옅은 보라색으로 표시합니다.</li>
+</ol>
+
+<p><ac:image ac:width="560" ac:alt="그림 2. 원형 메뉴로 여는 방법. 기능 프리셋의 업무참고 버튼"><ri:attachment ri:filename="workref-02-radial-menu.png"/></ac:image></p>
+<p><em>그림 2. 원형 메뉴로 여는 방법. 기능 프리셋의 업무참고 버튼</em></p>
+
+<p>단축키 대신 원형 메뉴를 써도 됩니다. <code>Alt+1</code> 로 메뉴를 열고 마우스 휠로 <strong>기능</strong> 프리셋으로 바꾼 다음 <strong>업무참고</strong>를 누릅니다.</p>
+
+<p><ac:image ac:width="780" ac:alt="그림 3. 관련 있는 곳 목록. 줄마다 제목, 내용, 쪽 번호가 나옵니다"><ri:attachment ri:filename="workref-03-list.png"/></ac:image></p>
+<p><em>그림 3. 관련 있는 곳 목록. 줄마다 제목, 내용, 쪽 번호가 나옵니다</em></p>
+
+<p><ac:image ac:width="700" ac:alt="그림 4. 첫째 줄을 눌러 1쪽을 연 화면"><ri:attachment ri:filename="workref-04-page.png"/></ac:image></p>
+<p><em>그림 4. 첫째 줄을 눌러 1쪽을 연 화면</em></p>
+
+<ul>
+  <li>목록 줄의 윗부분은 문서의 제목 경로(예: <code>계정 관리 &gt; 잠금 해제</code>), 아랫부분은 찾은 내용, 오른쪽은 쪽 번호입니다.</li>
+  <li>고른 글에 든 낱말로 찾습니다. 뜻은 같지만 글자가 다른 말은 찾지 못합니다. 결과가 없으면 문서에 있을 만한 낱말로 바꾸십시오.</li>
+  <li>고른 글을 읽은 뒤에는 클립보드를 원래 내용으로 되돌립니다.</li>
+  <li>압정 버튼으로 고정한 쪽 창은 목록을 닫아도 남습니다. 압정을 다시 누르면 고정이 풀립니다.</li>
+</ul>
+
+<h2>4. 글을 고르지 않고 검색어로 찾으려면?</h2>
+
+<ol>
+  <li>바탕화면의 빈 곳을 한 번 누릅니다. 이렇게 하면 복사 키가 다른 프로그램으로 가지 않습니다.</li>
+  <li><code>Alt+2</code> 를 누릅니다. <strong>업무 검색어 입력 후 Enter</strong> 칸이 나옵니다.</li>
+  <li>검색어를 적고 <code>Enter</code> 를 누릅니다.</li>
+</ol>
+
+<p>ETX 같은 터미널에서 본 내용을 찾을 때는 이 방법을 쓰십시오.</p>
+
+<h2>5. 문서 전체에서 낱말은 어떻게 찾나?</h2>
+
+<ol>
+  <li>업무참고 목록이 열린 상태에서 <code>Ctrl+F</code> 를 누르거나 <strong>문서 전체에서 낱말 찾기</strong> 칸을 누릅니다.</li>
+  <li>낱말을 적고 <code>Enter</code> 를 누릅니다. 낱말이 있는 쪽으로 이동하고 낱말에 색을 칠합니다.</li>
+  <li><code>Enter</code> 를 다시 누르면 다음 곳으로 갑니다. <code>1/1</code> 은 "전체 1곳 가운데 첫째"라는 뜻입니다.</li>
+</ol>
+
+<p><ac:image ac:width="700" ac:alt="그림 5. 문서 전체에서 90 을 찾은 화면"><ri:attachment ri:filename="workref-05-find-word.png"/></ac:image></p>
+<p><em>그림 5. 문서 전체에서 90 을 찾은 화면</em></p>
+
+<p>찾기 칸에서 <code>Esc</code> 를 한 번 누르면 찾기만 지웁니다. 한 번 더 누르면 창을 닫습니다.</p>
+
+<h2>6. 업무참고 단축키는 어떻게 바꾸나?</h2>
+
+<ol>
+  <li>환경설정의 <strong>기능 단축키</strong>로 갑니다.</li>
+  <li><strong>업무참고 키 입력 칸</strong>을 누르고 새 조합을 누릅니다. <code>Ctrl</code>, <code>Alt</code>, <code>Shift</code>, <code>Win</code> 중 하나가 들어가야 합니다.</li>
+</ol>
+
+<ul>
+  <li>이미 쓰는 조합이면 빨간 안내가 나오고 이전 값이 남습니다.</li>
+  <li>단축키를 쓰지 않으려면 <strong>업무참고 단축키 사용</strong>의 체크를 풉니다.</li>
+  <li>같은 곳에서 <strong>세로로</strong>, <strong>가로로</strong>, <strong>캡처</strong> 단축키도 정합니다. 세로로와 가로로는 처음에 조합이 없고 꺼져 있습니다.</li>
+</ul>
+
+<h2>7. 오른쪽 버튼 길게 누르기는 왜 꺼져 있나?</h2>
+
+<p>오른쪽 버튼을 길게 눌러 원형 메뉴를 여는 기능은 <strong>추천하지 않습니다.</strong> 이 기능을 켜면 오른쪽 클릭이 가끔 안 되는 버그가 있습니다. 원형 메뉴는 <code>Alt+1</code> 로 여십시오.</p>
+
+<p><ac:image ac:width="600" ac:alt="그림 6. 오른쪽 버튼 길게 누르기를 끈 상태와 도움말"><ri:attachment ri:filename="workref-06-right-hold.png"/></ac:image></p>
+<p><em>그림 6. 오른쪽 버튼 길게 누르기를 끈 상태와 도움말</em></p>
+
+<ul>
+  <li><strong>새로 설치한 PC:</strong> 처음부터 꺼져 있습니다.</li>
+  <li><strong>전에 쓰던 PC:</strong> 예전 설정을 그대로 씁니다. 켜져 있으면 환경설정의 <strong>원형 메뉴</strong>에서 <strong>오른쪽 버튼을 길게 눌러 원형 메뉴 열기</strong>의 체크를 푸십시오.</li>
+</ul>
+
+<h2>8. 업무참고: 문제가 생기면?</h2>
+
+<table>
+  <thead>
+    <tr><th>증상</th><th>할 일</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>"등록한 업무 문서가 없습니다."</td><td><strong>설정 열기</strong>를 누르고 2절대로 문서를 등록합니다.</td></tr>
+    <tr><td>"파일을 찾을 수 없습니다."</td><td>문서를 옮겼거나 이름을 바꿨는지 봅니다. <strong>파일 선택</strong>으로 다시 등록합니다.</td></tr>
+    <tr><td>"이 PC에 Word가 없습니다."</td><td>업무참고는 Word 가 있어야 문서를 읽습니다. Word 가 설치된 PC 에서 쓰십시오.</td></tr>
+    <tr><td>"Word가 문서를 열지 못했습니다. 암호나 보안 설정을 확인하세요."</td><td>암호가 걸린 문서는 읽지 못합니다. 암호가 없는 문서를 등록합니다.</td></tr>
+    <tr><td>"60초 동안 진행이 없습니다."</td><td><strong>취소</strong>를 누르고 환경설정에서 <strong>다시 읽기</strong>를 누릅니다.</td></tr>
+    <tr><td>"결과가 없습니다."</td><td>문서에 있을 만한 짧은 낱말로 다시 찾습니다. 목차 줄은 찾지 않습니다.</td></tr>
+    <tr><td>글을 골랐는데 검색어 칸이 나온다</td><td>그 프로그램에서 고른 글을 복사하지 못한 것입니다. 검색어 칸에 직접 적습니다.</td></tr>
+    <tr><td>"쪽 그림을 만들 수 없습니다. 글만 보여 줍니다."</td><td>그 쪽은 글로만 봅니다. 그림이 아주 많은 문서에서 나올 수 있습니다.</td></tr>
+    <tr><td><code>Alt+2</code> 를 눌러도 아무 일이 없다</td><td>다른 프로그램이 <code>Alt+2</code> 를 쓰는지 봅니다. 6절에서 조합을 바꾸거나 원형 메뉴로 엽니다.</td></tr>
+    <tr><td>원형 메뉴에 업무참고 버튼이 없다</td><td><strong>기능</strong> 프리셋에 빈 칸이 없으면 자동으로 들어가지 않습니다. 환경설정의 <strong>원형 메뉴</strong>에서 버튼 종류를 <strong>업무참고</strong>로 바꿉니다.</td></tr>
+  </tbody>
+</table>
+
+<h2>9. 업무참고: 아직 확인하지 않은 것</h2>
+
+<p>아래 동작은 만든 뒤 실제로 써서 확인하지 않았습니다 (2026-12-25 기준). 잘 안 되면 담당자에게 알려 주십시오.</p>
+
+<ul>
+  <li>Word, 웹 브라우저, 엑셀, 터미널에서 고른 글을 읽는 것</li>
+  <li>쪽 창의 <strong>Word에서 열기</strong> 버튼 (등록한 문서를 읽기 전용으로 열고 보던 쪽으로 가도록 만들었습니다)</li>
+  <li>창 모서리를 끌어 크기를 바꾸는 것</li>
+  <li>모니터를 여러 대 쓰는 PC</li>
+  <li>보안(DRM)이 걸린 문서, 쪽 수가 아주 많은 문서</li>
+</ul>
+
+<h2>10. 업무참고: 자주 묻는 질문 (FAQ)</h2>
+
+<p><strong>Q. 업무참고는 문서 내용을 밖으로 보내나요?</strong><br/>
+A. 아니요. 내 PC 의 Word 로 읽고 내 PC 안에서만 찾습니다. AI 나 인터넷 검색을 쓰지 않습니다.</p>
+
+<p><strong>Q. 업무참고가 Word 문서를 고치나요?</strong><br/>
+A. 아니요. 읽기 전용으로 엽니다.</p>
+
+<p><strong>Q. 업무참고에 문서를 여러 개 등록할 수 있나요?</strong><br/>
+A. 아니요. 1개만 등록합니다. 여러 지침을 함께 찾으려면 Word 문서 하나로 합쳐 등록하십시오.</p>
+
+<p><strong>Q. 업무참고에 PDF 나 엑셀, 한글 파일을 등록할 수 있나요?</strong><br/>
+A. 아니요. Word 문서(<code>.docx</code>)만 고를 수 있습니다.</p>
+
+<p><strong>Q. 업무참고가 더 잘 찾게 하려면 문서를 어떻게 쓰나요?</strong><br/>
+A. Word 의 제목 스타일(제목 1, 제목 2)로 제목을 넣으십시오. 제목도 함께 찾고, 목록에 제목 경로가 나옵니다. 제목 스타일이 없으면 <code>1.</code>, <code>1.2</code>, <code>제1장</code> 같은 번호로 제목을 알아냅니다.</p>
+
+<p><strong>Q. 업무참고를 쓰면 복사해 둔 내용이 없어지나요?</strong><br/>
+A. 고른 글을 읽은 뒤 원래 클립보드 내용으로 되돌리도록 만들었습니다.</p>

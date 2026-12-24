@@ -1,6 +1,6 @@
 # Confluence Storage Format(`.xhtml`) 문서 모음
 
-선택된 **25개 프로젝트**(HPC 16개 · VM 3개 · 공통 6개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
+선택된 **26개 프로젝트**(HPC 16개 · VM 3개 · 공통 7개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
 
 - **제공 형태**: 모든 Go 도구는 사전 빌드 완료된 실행 바이너리 기준(Go 빌드 절차 제외), Bash 스크립트는 배치 후 즉시 실행 기준
 - **폴더 규칙**: `<프로젝트명>_docs/` (`<slug>.xhtml` + `README.md`)
@@ -37,6 +37,13 @@
 
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
+
+## 2026-12-25 새 문서 (윈도우메모 업무참고)
+
+| 문서 폴더 | 올릴 페이지 | 내용 |
+|---|---|---|
+| [`postitmemo_docs/`](./postitmemo_docs/README.md) | `workref.xhtml` (PNG 6장) | 윈도우메모의 새 기능 업무참고. 아직 확인하지 않은 동작은 9절에 있음 |
+| 목차 | `99_tools_index.xhtml` | 윈도우메모 업무참고 행과 FAQ 추가 |
 
 ## 2026-12-25 업데이트 (BIOS 점검과 계정 도구 분리)
 
@@ -94,6 +101,7 @@
 | `goscp_docs/goscp.xhtml` | goscp 사용 안내 (여러 서버 파일 복사) |
 | `gosh_docs/gosh-confluence.xhtml` | gosh 사용 안내 (csh 셸 도우미) |
 | `gsearch_docs/gsearch.xhtml` | GSearch 사용 안내 (구글 AI 검색 확장 프로그램) |
+| `postitmemo_docs/workref.xhtml` | 윈도우메모 업무참고 사용 안내 (Word 업무 문서 찾기) |
 | `toolhub_docs/toolhub.xhtml` | toolhub 사용 안내 (통합관리툴 mn·mnc) |
 | `dirmap_docs/dirmap.xhtml` | dirmap 사용 안내 (폴더 구조 보기) |
 
@@ -168,7 +176,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 - 각 폴더의 `*.archify.md` 는 archify 원본이고, `*_archify.html` 은 같은 내용을 archify 로 만든 단독 페이지입니다(브라우저로 열어 봄).
 - PNG 흐름도는 archify 원본의 그림을 그린 것이고, 터미널 화면은 가짜 서버(시험값)로 실제 실행하거나 도구의 내장 예시(`-h <옵션>`)를 그린 것입니다. 회사 hostname·IP 는 들어 있지 않습니다.
 
-## 프로젝트별 문서 목차 (총 25개)
+## 프로젝트별 문서 목차 (총 26개)
 
 ### HPC (16개)
 
@@ -199,7 +207,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `V7` | `T3` | [`vCenter_API_IP_자동변경_docs/`](./vCenter_API_IP_자동변경_docs/README.md) | [`vm_ip_change.xhtml`](./vCenter_API_IP_자동변경_docs/vm_ip_change.xhtml) | 네트워크 불통 RHEL 8.10 VM IP를 vCenter Guest Operations API(`nmcli`)로 재설정하는 바이너리 TUI |
 | `V11` | `T5` | [`VM_setup_docs/`](./VM_setup_docs/README.md) | [`vm_setup.xhtml`](./VM_setup_docs/vm_setup.xhtml) | V1 기준 ESXi/VM 개별 설정 9종 + `vm-param-fix`/`power_setting` 레거시 통합 가이드 |
 
-### 공통 (6개)
+### 공통 (7개)
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
@@ -208,4 +216,5 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `C4` | `T4` | [`toolhub_docs/`](./toolhub_docs/README.md) | [`toolhub.xhtml`](./toolhub_docs/toolhub.xhtml) | 통합관리툴(mn·mnc, v0.4.0): 도구 목록 TUI·폴더 이동·추천 작업·질문 검색, 예전 mn 대체 (PNG 4장) |
 | `C5` | `T4` | [`gosh_docs/`](./gosh_docs/README.md) | [`gosh-confluence.xhtml`](./gosh_docs/gosh-confluence.xhtml) | csh 위에서 도는 셸 도우미 gosh(v1.18.0): 회색 제안, 기록 검색, Tab 완성, 붙여넣기 안전장치, 경유 서버, 멈춘 서버에 최소 셸로 접속 (PNG 37장) |
 | `C6` | `T1` | [`gsearch_docs/`](./gsearch_docs/README.md) | [`gsearch.xhtml`](./gsearch_docs/gsearch.xhtml) | 구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램. 보내기 전에 민감정보를 `***` 로 가림 (PNG 4장) |
+| `C7` | `T1` | [`postitmemo_docs/`](./postitmemo_docs/README.md) | [`workref.xhtml`](./postitmemo_docs/workref.xhtml) | 윈도우메모(PostitMemo)의 업무참고 기능: 등록한 Word 문서에서 고른 글과 관련 있는 곳을 5곳까지 찾아 그 쪽을 보여 줌, `Alt+2` (PNG 6장) |
 | `C2` | `T1` | [`dirmap_docs/`](./dirmap_docs/README.md) | [`dirmap.xhtml`](./dirmap_docs/dirmap.xhtml) | 자주 쓰는 디렉터리 트리 및 `FOLDER_DESC` 한글 주석을 함께 출력하는 Bash 스크립트 |

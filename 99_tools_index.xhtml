@@ -45,6 +45,7 @@
     <tr><td>GPU 서버 여러 대에 NVIDIA 드라이버와 DCGM 을 설치하거나 버전을 올린다</td><td><code>gpu_install</code></td><td><code>bash gpu_install.sh</code></td><td>NVSwitch 서버에는 Fabric Manager 도 설치합니다. 작업을 비운 서버에만 실행하십시오.</td></tr>
     <tr><td>셸에서 명령 제안, 기록 검색, 붙여넣기 확인을 쓴다</td><td><code>gosh</code></td><td><code>gosh</code></td><td>csh 위에서 동작합니다.</td></tr>
     <tr><td>PC 에서 구글 AI 개요로 질문하고 답을 받는다</td><td>GSearch (<code>gsearch</code>)</td><td><code>Ctrl+Space</code></td><td>Chrome 확장 프로그램입니다. 민감정보를 가려서 보냅니다.</td></tr>
+    <tr><td>PC 에서 고른 글과 관련 있는 내용을 Word 업무 문서에서 찾아 그 쪽을 본다</td><td>윈도우메모 업무참고 (<code>PostitMemo</code>)</td><td><code>Alt+2</code></td><td>Word 문서 1개를 먼저 등록합니다. 터미널에서는 글을 고르지 않고 누르지 마십시오.</td></tr>
     <tr><td>여러 서버의 자산 정보(모델, CPU, 메모리 등)를 조사해 엑셀로 만든다</td><td><code>survey</code> (조사)</td><td><code>./run_survey.sh</code></td><td>결과는 엑셀에 붙여 넣는 TSV 입니다.</td></tr>
     <tr><td>자주 쓰는 디렉터리 구조를 설명과 함께 본다</td><td><code>dirmap</code></td><td><code>./dirmap.sh</code></td><td>-</td></tr>
     <tr><td>ESXi 에 VM 을 만들고 CPU·HugePage·affinity·PCI 를 설정한다</td><td><code>V2</code> (VM 자동화 V2)</td><td><code>cd VMsetup &amp;&amp; ./vm_setup.sh</code></td><td>BM 당 ev01 ~ ev99. 새 작업에는 V2 를 씁니다.</td></tr>
@@ -113,6 +114,7 @@
     <tr><td><code>V2</code></td><td>VM</td><td>BM 당 VM ev01 ~ ev99 생성·설정(<code>vm_setup.sh</code>) + 체크·교정(<code>vm-param-check</code>)</td><td>함</td><td>먼저 <code>-n</code>(계획만 보기)으로 확인하십시오.</td></tr>
     <tr><td><code>VM_setup</code></td><td>VM</td><td>V1 레거시 VM 도구 모음 (ev01 ~ ev03, vm-param-fix)</td><td>함</td><td>새 작업에는 V2 를 쓰십시오.</td></tr>
     <tr><td><code>vm-ip-change</code></td><td>VM</td><td>SSH 가 안 되는 RHEL 8.10 VM 의 IP 를 vCenter API 로 변경</td><td>함</td><td>dry-run 이 없습니다. VM 1대로 먼저 확인하십시오.</td></tr>
+    <tr><td>윈도우메모 업무참고 (<code>PostitMemo</code>)</td><td>공통</td><td>등록한 Word 업무 문서에서 고른 글과 관련 있는 곳을 5곳까지 찾아 그 쪽을 보여 주는 윈도우용 메모장 기능</td><td>안 함</td><td>PC 에 Word 가 있어야 합니다. ETX 같은 터미널 위에서 <code>Alt+2</code> 를 누르면 실행 중인 명령이 멈출 수 있습니다.</td></tr>
   </tbody>
 </table>
 
@@ -182,3 +184,6 @@ A. <code>auto_setup</code> 화면에서 <code>l</code> 키를 쓰십시오. <cod
 
 <p><strong>Q. 구글 AI 에 질문할 때 서버 이름과 IP 를 가리려면?</strong><br/>
 A. GSearch 를 쓰십시오. Chrome 에서 <code>Ctrl+Space</code> 로 엽니다.</p>
+
+<p><strong>Q. 업무 지침이 든 Word 문서에서 관련 내용을 빨리 찾으려면?</strong><br/>
+A. 윈도우메모의 업무참고를 쓰십시오. 문서를 등록하고, 글을 고른 다음 <code>Alt+2</code> 를 누릅니다.</p>
