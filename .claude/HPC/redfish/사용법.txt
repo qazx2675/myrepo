@@ -202,6 +202,7 @@ bash bios.sh -plain -profile VM -ref-json <파일이름>.json
 bash bios.sh -plain -profile VM -diff diff.txt
 
 # 호스트에 태그를 붙여 점검한다: user.txt 를 "호스트명 태그" 로 적어 두면(예: 192.168.1.1 asdf) 결과·CSV 가 벤더와 상관없이 태그끼리 묶인다
+# (계정 생성·확인과 auth_info 에서는 둘째 칸이 태그가 아니라 화면에 보이는 hostname. 서버는 관리 IP 로 구분하므로 같은 값이어도 합치지 않는다)
 bash bios.sh -profile VM -user user.txt
 
 # 태그를 붙인 전체비교: diff.txt 도 "호스트명 태그" 로 적어 두면 같은 태그의 기준하고만 비교한다 (기준 호스트 diff.txt 의 두 번째 칸 = 태그)
@@ -743,8 +744,11 @@ bin/auth_info
 
 # auth_info 화면에서 하는 일 (? 를 누르면 전체 키 설명)
 #   r 자동 재실행   c 계정 생성(1회)   m 설정   o 결과 파일 선택   S 상태별+summary.tsv
+#   r 은 결과 표 전체에서 user1 확인 서버가 없고 user1 이 NEED_RESET 인 서버가 3대 이상이면 실행하지 않는다 (비밀번호 확인 후 c 를 눌러 서버 수 입력).
 # 묻지 않고 계정 생성 (기존 비밀번호는 덮어쓰지 않음)
 bash account_create.sh -y
 
 # 묻지 않고 생성 + 기존 계정 비밀번호 덮어쓰기 (되돌릴 수 없음)
 bash account_create.sh -y -overwrite
+# 주의: user1 비밀번호가 의심되면(user1 로그인이 된 서버 0대 + 거부 auth_fail_stop(3)대 이상) -y 는 user1 을 만들지도 덮어쓰지도 않는다.
+#   -y 없이 실행해 서버 수를 입력한다. 거부가 3대 미만이거나 한 대라도 로그인되면 이 보호가 꺼지므로, 전체 실행 전에 1대에 직접 로그인해 확인한다.

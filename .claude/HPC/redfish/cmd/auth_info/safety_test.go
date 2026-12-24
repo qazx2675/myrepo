@@ -137,3 +137,26 @@ func TestRevert(t *testing.T) {
 		t.Fatal("새로 만든 파일은 지워야 함")
 	}
 }
+
+// r 은 일부 서버만 넘기므로, 표 전체로 비밀번호 의심을 판정한다. IP 없는 같은 이름은 합치지 않는다.
+func TestRerunSuspectAndSharedName(t *testing.T) {
+	mk := func(host, ip, acct, result string) row { return row{host: host, ip: ip, account: acct, result: result} }
+	old1, old2 := confUser1, confUser2
+	confUser1, confUser2 = "u1", "u2"
+	defer func() { confUser1, confUser2 = old1, old2 }()
+	rows := []row{mk("a", "10.0.0.1", "u1", "NEED_RESET"), mk("b", "10.0.0.2", "u1", "NEED_RESET"), mk("c", "10.0.0.3", "u1", "NEED_RESET"), mk("d", "10.0.0.4", "u1", "NEED_CREATE")}
+	setServers(rows)
+	if !suspect(rows) {
+		t.Error("의심해야 함")
+	}
+	ok := append(rows, mk("e", "10.0.0.5", "u1", "PRIMARY_OK"))
+	setServers(ok)
+	if suspect(ok) {
+		t.Error("되는 서버가 있으면 의심하지 않음")
+	}
+	sh := []row{mk("asdf", "10.0.1.1", "u1", "PRIMARY_OK"), {host: "asdf", ip: "-", account: "u1", result: "NO_HOSTS_ENTRY", detail: "hosts 에 없음: nohost1-m"}, {host: "asdf", ip: "-", account: "u1", result: "NO_HOSTS_ENTRY", detail: "hosts 에 없음: nohost2-m"}}
+	setServers(sh)
+	if order, _ := byHost(sh); len(order) != 3 {
+		t.Errorf("서버 수 %d: %v", len(order), order)
+	}
+}

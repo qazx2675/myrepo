@@ -127,9 +127,18 @@ func (t Target) keys() []string {
 		}
 	}
 	add(t.Input)
-	add(t.Hostname)
 	add(t.IP)
-	if t.Hostname != "" {
+	// hostname 은 user.txt 둘째 칸일 수 있어, hosts 의 그 IP 이름이거나 적은 이름과 같을 때만 씁니다 (엉뚱한 서버의 host: 계정 적용 방지).
+	name, _, ok := splitPort(t.Hostname)
+	if !ok {
+		name = t.Hostname
+	}
+	real := t.Tag == "" || name != t.Tag || strings.EqualFold(t.Hostname, trimMgmt(t.Input))
+	for _, n := range strings.Fields(t.names) {
+		real = real || strings.EqualFold(t.Hostname, n) || strings.EqualFold(t.Hostname, trimMgmt(n))
+	}
+	if t.Hostname != "" && real {
+		add(t.Hostname)
 		add(t.Hostname + "-m")
 	}
 	for _, n := range strings.Fields(t.names) {

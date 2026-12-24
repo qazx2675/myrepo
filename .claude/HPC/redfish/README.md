@@ -71,7 +71,7 @@ mkdir -p refs                        # (선택) 전체비교 기준으로 고를
 `bash bios.sh` 로 쓸 때는 대상을 TUI 화면에서 직접 입력(붙여넣기)해도 되므로 `user.txt` 가 꼭 필요하지는 않습니다(`-plain`·`-user` 를 줄 때만 필요). `bios.conf` 에는 점검에서 뺄 속성(`exclude_attrs`), 전체비교 차이를 수정 대상에 넣을지(`allcheck_set`), 절대 바꾸지 않을 속성 추가(`protect_attrs`), 기준 JSON 폴더(`refs_dir`), 비대화형 기본 프로파일(`auto_profile`) 키가 있습니다(3.3절).
 
 - **BMC 비밀번호는 평문으로 디스크·명령행·로그에 남지 않습니다.** `encrypt.sh` 가 화면에 보이지 않게 두 번 입력받아 파이프(표준입력)로만 넘기고, AES-256-GCM 으로 암호화한 `pass.enc` 와 키 `key.bin` 으로 나눠 보관합니다. 둘은 짝이므로 함께 보관하고 **git 에 올리지 마십시오**.
-- `user.txt` 한 줄에 대상 하나: `IP` / `hostname-m` / `hostname`(+ 선택적으로 `:포트`). `hostname` 은 `/etc/hosts` 에서 `hostname-m` 의 IP 를, `hostname-m` 은 그 이름의 IP 를 찾습니다(`/etc/hosts` 형식은 `IP  hostname-m`, 한 줄에 별칭이 여럿이어도 됨). 빈 줄·`#` 주석은 무시하고 중복은 한 번만 처리합니다. `hostname` 뒤에 공백/탭 + 한 단어를 적으면 호스트 태그입니다(2.0절 “호스트 태그”).
+- `user.txt` 한 줄에 대상 하나: `IP` / `hostname-m` / `hostname`(+ 선택적으로 `:포트`). `hostname` 은 `/etc/hosts` 에서 `hostname-m` 의 IP 를, `hostname-m` 은 그 이름의 IP 를 찾습니다(`/etc/hosts` 형식은 `IP  hostname-m`, 한 줄에 별칭이 여럿이어도 됨). 빈 줄·`#` 주석은 무시하고 중복은 한 번만 처리합니다. `hostname` 뒤에 공백/탭 + 한 단어를 적으면 BIOS 점검·비교에서는 호스트 태그(2.0절 “호스트 태그”), 계정 생성·확인과 `auth_info` 에서는 화면에 보이는 hostname 입니다(서버는 관리 IP 로 구분하므로 같은 값이어도 합치지 않음).
 - `bios.conf`, `pass.enc`, `key.bin`, `user.txt`, `diff.txt`, `ignore_attrs.txt`, `results/`, `dumps/` 는 실제 호스트 이름·계정 정보가 들어가므로 `.gitignore` 로 커밋이 막혀 있습니다(예시 파일 `*.example` 만 저장소에 있습니다).
 
 ### 1.4 새 버전으로 업데이트 — `update.sh`
@@ -271,6 +271,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 (아래 “태그”는 `[OK]`·`[difference]`·`[N/A]` 판정 태그가 아니라, 대상에 붙이는 묶음 이름입니다.)
 
 - `user.txt` 한 줄을 `호스트명` 또는 `호스트명 태그`(공백 또는 탭 하나)로 적습니다. 예) `192.168.1.1 asdf`. 태그는 한 단어(글자 제한 없음)이고 칸이 3개 이상이면 오류입니다. 같은 호스트가 또 나오면 처음 줄이 이기며, `-targets`(`trs`·`xml.sh` 등)와 `-ref` 에는 태그가 없습니다.
+- 태그로 쓰는 것은 BIOS 점검·비교뿐입니다. `account create`·`verify`·`auth_info` 에서는 이 칸이 출력에 보이는 hostname 이며, 서버는 관리 IP 로 구분하므로 같은 값이어도 합치지 않습니다.
 - **묶음**: 태그가 있는 호스트는 벤더·iLO/iDRAC 모델과 상관없이 **태그끼리만** 묶이고(합치지 않음) 결과 화면에서 맨 위 탭 **“태그”** 아래 태그별 하위 탭으로 나옵니다. 태그가 없는 호스트는 기존처럼 벤더 → BMC 모델 탭입니다.
 - **CSV**: 태그별로 `*_wide_hosts_tag_<태그>.csv`·`*_wide_attrs_tag_<태그>.csv`(한글은 그대로, 파일명에 못 쓰는 글자는 `_`, 이름이 겹치면 `_2`). `summary`·`long` CSV 는 태그가 하나라도 있을 때만 끝에 `호스트태그` 열이 생깁니다(태그 없는 실행은 이전과 같은 열).
 - **전체비교(태그 모드 = 대상 중 태그가 하나라도 있을 때)**: `diff.txt` 의 두 번째 칸이 **태그**입니다(`호스트명 태그`). 태그가 있는 대상은 **같은 태그의 기준**만, 태그가 없는 대상은 태그 없는 기준만 쓰며 모델 키는 여전히 같아야 합니다(같은 모델·같은 태그 기준이 여럿이면 BIOS 버전이 같은 쪽 우선은 그대로). 기준이 없으면 `NO_REFERENCE`(N/A, 설정 대상 제외)이고 특이사항에 `태그 <태그> 의 기준이 <diff.txt|비교서버 입력> 에 없음` 또는 `태그 <태그> 기준과 모델이 다름 (대상 모델 키 <키>)` 가 남습니다. 태그 모드에서 `diff.txt` 줄에 칸이 3개 이상이면 오류입니다.
@@ -909,7 +910,7 @@ RF_FORCE_OS6=1 bash testcase/rf_fallback_case.sh   # 커널과 무관하게 *_os
 
 1순위 계정(`bios.conf` 의 `user` + `pass.enc` 의 비밀번호)이 일부 BMC 에 없을 때 **같은 id/pw 의 관리자 계정을 만들고**(create), 필요하면 **비밀번호를 바꿉니다**(change). 확정 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md), 벤더별 API 근거는 `id_json/<벤더>/` 입니다.
 
-**점검 순서·자동 실행.** `account create` 는 vendor admin 으로 먼저 로그인해 계정 목록을 읽고, `user1` 이 목록에 있을 때만 `user1` 로 로그인해 봅니다. `-y` 는 묻지 않고 생성하고, 덮어쓰기는 `-overwrite` 를 함께 줘야 합니다. `bin/auth_info` 에서 `r`(자동 재실행)·`c`(1회 생성)·`m`(설정)·`o`(결과 선택)를 쓸 수 있습니다(`?` 로 도움말). `r` 은 `SKIPPED_AUTH_STOP`·`SKIPPED_WARMUP_FAIL` 이 나오면 멈추고, `RESET_FAIL`·`NO_ACCOUNT`·`ACCT_DISABLED`·`NAME_CASE_DIFF` 서버는 실행하지 않습니다. 벤더 admin·서버별 admin 과 이름이 같은 계정, 벤더를 모르는 서버의 기존 계정은 비밀번호·권한을 바꾸지 않습니다.
+**점검 순서·자동 실행.** `account create` 는 vendor admin 으로 먼저 로그인해 계정 목록을 읽고, `user1` 이 목록에 있을 때만 `user1` 로 로그인해 봅니다. `-y` 는 묻지 않고 생성하고, 덮어쓰기는 `-overwrite` 를 함께 줘야 합니다. user1 비밀번호가 의심되면(user1 로그인이 된 서버가 한 대도 없고 거부가 `auth_fail_stop`(기본 3)대 이상) `-y` 는 user1 을 만들지도 덮어쓰지도 않습니다. `-y` 없이 실행해 서버 수를 입력하십시오. **한계:** 거부가 3대 미만이거나 한 대라도 로그인되면 이 보호가 꺼지므로, 전체 실행 전에 서버 1대에 의도한 비밀번호로 직접 로그인해 확인하십시오. `bin/auth_info` 에서 `r`(자동 재실행)·`c`(1회 생성)·`m`(설정)·`o`(결과 선택)를 쓸 수 있습니다(`?` 로 도움말). `r` 은 불러온 결과 표 전체에서 user1 이 확인된 서버가 없고 user1 이 `NEED_RESET` 인 서버가 3대 이상이면 실행하지 않고 `c` 를 누르라고 안내합니다. 또 `SKIPPED_AUTH_STOP`·`SKIPPED_WARMUP_FAIL` 이 나오면 멈추고, `RESET_FAIL`·`NO_ACCOUNT`·`ACCT_DISABLED`·`NAME_CASE_DIFF` 서버는 실행하지 않습니다. 벤더 admin·서버별 admin 과 이름이 같은 계정, 벤더를 모르는 서버의 기존 계정은 비밀번호·권한을 바꾸지 않습니다.
 
 **판정 규칙.** 계정이 있으면 완료로 봅니다. `user1`·`user2` 중 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어써 둘 다 맞추고, `user1` 이 설정 비밀번호로 로그인되지 않을 때도 덮어씁니다. 덮어쓰기는 생성 확인과 별도로 `[y/N]`(기본 N) 를 묻고, 이전 비밀번호는 되돌릴 수 없습니다. `-verify` 를 주면 `user2` 도 실제 로그인까지 확인합니다. 차단(`SKIPPED_AUTH_STOP`)·접속불가 서버는 실행 끝에 `account_retry.txt` 로 저장되어 `bash account_create.sh -user <그 파일>` 로 그 서버만 다시 실행합니다. (`bash bios.sh` 점검 끝의 계정 생성 질문은 이 규칙을 쓰지 않습니다.)
 
@@ -1363,7 +1364,7 @@ $ bash account_create.sh
 | `PRIMARY_OK` | 1순위 계정으로 이미 로그인됨(만들 필요 없음) |
 | `PRESENT` | 두 번째 계정(`user2`)이 계정 목록에 이미 있음(만들 필요 없음) |
 | `SKIP_EXISTS` | 같은 id 가 이미 있음(덮어쓰지 않음). 비밀번호가 다르면 change 또는 BMC 에서 확인 |
-| `NEED_RESET` | (`account create`) 계정은 있으나 로그인되지 않거나, 짝 계정이 없어 비밀번호를 설정값으로 덮어쓸 대상. `[y/N]` 에 y 해야 덮어씁니다. user1 로그인이 한 대도 안 되고 거부가 `auth_fail_stop` 이상이면 비밀번호 오타로 보고 경고하며, y 대신 대상 대수를 입력해야 합니다(`-y -overwrite` 는 user1 덮어쓰기를 거부) |
+| `NEED_RESET` | (`account create`) 계정은 있으나 로그인되지 않거나, 짝 계정이 없어 비밀번호를 설정값으로 덮어쓸 대상. `[y/N]` 에 y 해야 덮어씁니다. user1 로그인이 한 대도 안 되고 거부가 `auth_fail_stop` 이상이면 비밀번호 오타로 보고 경고하며, y 대신 대상 대수를 입력해야 합니다(이때 `-y` 는 user1 을 만들지 않고 `-y -overwrite` 도 덮어쓰지 않음. 거부가 그보다 적거나 한 대라도 로그인되면 판정하지 않으므로, 전체 실행 전에 1대에 직접 로그인해 확인) |
 | `ACCT_DISABLED` | 계정이 비활성 상태. 덮어쓰지 않음 → BMC 에서 활성화 |
 | `NAME_CASE_DIFF` | 대소문자만 다른 계정이 있음. 만들거나 덮어쓰지 않음 → 이름을 맞춤 |
 | `RESET_FAIL` | 비밀번호 덮어쓰기 실패(관리자 계정과 같은 이름이라 거부한 경우 포함, 사유는 detail) |
@@ -1639,7 +1640,7 @@ bash bios.sh profile add -profile VM -model "DELL/R660" -set "ProcCStates=Disabl
 
 | 파일 | 형식 |
 |---|---|
-| `user.txt` | 한 줄에 대상 하나(`IP` / `이름-m` / `이름`, 뒤에 `:포트` 가능, 뒤에 공백/탭 + 태그 한 단어를 선택으로 적을 수 있음). `#` 주석·빈 줄 무시, 중복은 처음 것만 |
+| `user.txt` | 한 줄에 대상 하나(`IP` / `이름-m` / `이름`, 뒤에 `:포트` 가능, 뒤에 공백/탭 + 태그 한 단어를 선택으로 적을 수 있음). `#` 주석·빈 줄 무시, 중복은 처음 것만. 태그는 BIOS 점검·비교용이고, 계정 명령·`auth_info` 에서는 표시용 hostname (서버는 관리 IP 로 구분하므로 같은 값이어도 합치지 않음) |
 | `diff.txt` | 한 줄에 기준 호스트 하나(`user.txt` 와 같은 이름 해석). 두 번째 칸은 태그(`user.txt` 에 태그가 있을 때만 쓰고 같은 태그의 대상과만 비교, 없으면 무시) |
 | `ignore_attrs.txt` | 한 줄에 패턴 하나, `#` 주석, 대소문자 무시, `*` 만 와일드카드. 파일이 있으면 그 파일만 씀(`allcheck`). `bios` 는 이 목록(없으면 내장 기본 목록)과 `bios.conf` 의 `exclude_attrs` 를 합쳐 씀 |
 | `refs/*.json` | `bios_export.sh`(`allcheck -export-attrs`)가 만든 호스트별 BIOS 속성 JSON(호스트·벤더·모델·BIOS 버전·속성 전체). 전체비교 기준으로 고르며 `refs_dir` 에 둠 |

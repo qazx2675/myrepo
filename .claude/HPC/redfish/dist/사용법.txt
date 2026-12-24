@@ -5,6 +5,7 @@ bash install.sh
 bash install.sh --prefix /data/auth_info
 
 # 대상 서버 적기 (한 줄에 하나: 접속대상 hostname)
+# 둘째 칸 hostname 은 화면에 보이는 이름이다. 서버는 관리 IP 로 구분하므로 같은 값을 적어도 합치지 않는다.
 vi /opt/auth_info/user.txt
 
 # 계획만 보기 (BMC 에 쓰지 않음)

@@ -220,6 +220,29 @@ func (j *rerunJob) atLimit(h string, rows []row) bool {
 	return j.tries[h] >= rerunLimit
 }
 
+// suspect 는 합친 결과 표 전체에서 1순위 계정이 되는 서버가 없고 rerunSuspect 대 이상이 NEED_RESET 인지 봅니다
+// (설정한 비밀번호 오타 의심). r 은 일부 서버만 넘겨 biostool 이 이 판정을 못 하므로 여기서 먼저 막습니다.
+func suspect(rows []row) bool {
+	order, by := byHost(rows)
+	u1, _ := accountNames(order, by)
+	n := 0
+	for _, h := range order {
+		if exists(by[h], u1, false) {
+			return false
+		}
+		for _, r := range by[h] {
+			if r.account == u1 && r.result == "NEED_RESET" {
+				n++
+				break
+			}
+		}
+	}
+	return u1 != "" && n >= rerunSuspect
+}
+
+// rerunSuspect 는 bios.conf auth_fail_stop 기본값과 같습니다.
+const rerunSuspect = 3
+
 // next 는 다음 회차 대상입니다 (완료·한도 도달·noRetry 는 뺌). NEED_RESET 만 남은 서버는 덮어쓰기가 없거나,
 // 덮어쓰기로 이미 실행했는데도 그대로면(비밀번호 오타 의심으로 biostool 이 거부) 뺍니다.
 func (j *rerunJob) next(targets []string) []string {
@@ -321,6 +344,11 @@ func (j *rerunJob) round(targets []string) (int, error) {
 func (j *rerunJob) loop(targets []string) {
 	j.tries, j.authFail = map[string]int{}, map[string]bool{}
 	for i := 1; ; i++ {
+		if suspect(j.t.rows) {
+			fmt.Fprintln(j.out, "\n반복 중지: 1순위 계정으로 로그인된 서버가 없고 여러 대가 NEED_RESET 입니다. 설정한 비밀번호(pass.enc)가 틀렸을 수 있습니다.\n"+
+				"비밀번호를 확인한 뒤, 맞다면 c 를 눌러 서버 수를 입력하십시오.")
+			return
+		}
 		if targets = j.next(targets); len(targets) == 0 {
 			return
 		}

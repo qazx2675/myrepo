@@ -11,7 +11,10 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `main.go` | CLI 진입점. 서브커맨드(`bios`·`check`·`allcheck`·`dump`·`encrypt`·`ucsm`·`account`)·공통 플래그·`usageText`, `prepare`(conf → 대상 해석 → 비밀번호 복호화), 실행 요약 출력 |
 | `conf.go` | `bios.conf` 파서와 기본값(`Config`). 알 수 없는 키·비밀번호 키는 오류. 통합 점검 키 `exclude_attrs`·`allcheck_set`·`protect_attrs`·`refs_dir`·`auto_profile` 포함 |
 | `account.go` | `biostool account create|change|verify` 본체: 점검(`probeCreate`)·생성(`createOnHost`)·검증·롤백(`rollbackCreate`)·변경(`changeOnHost`), 벤더별 생성 단계(`planCreate`), 워커풀+웜업(`runAcctPool`), 결과 `account_result.tsv`·요약·Y/n |
-| `account_overwrite.go` | `account create` 전용: 있으면 완료·하나라도 없으면 둘 다 맞춤 판정(`planOverwrite`), 적용(`applyGroup`), `account_retry.txt`·안내 |
+| `account_overwrite.go` | `account create` 전용: 있으면 완료·하나라도 없으면 둘 다 맞춤 판정(`planOverwrite`), 적용(`applyGroup`), `account_retry.txt`·안내. 비밀번호 오타 의심 판정 `passSuspect`, `-y` 일 때 user1 생성 제외 `dropUser1Creates` |
+| `account_adminfirst.go` | `account create` 점검 순서(rf.conf 관리자 먼저, `user1` 이 목록에 있을 때만 로그인)와 `auth_fail_stop` 차단 |
+| `account_progress.go` | `account create` 의 진행 줄(점검 [1/2] · 생성 [2/2]) |
+| `account_server.go` | 서버 단위 구분·집계(`serverKey`), 계정 명령의 hostname 결정(`nameTargets`), 중복 대상 정리 |
 | `account_gate.go` | 계정 쓰기 본문 검사(`checkAccountCreateBody`·`checkAccountPatchBody`): 허용 키·값·형태를 고정 (`redfish.go` `checkBody` 가 호출) |
 | `account_input.go` · `account_tty_linux.go` · `account_tty_other.go` | 새 비밀번호 터미널 입력(`*` 표시·2번 입력·붙여넣기 거부), csh 명령 인용(`cshQuote`), 입력 버퍼 비우기. raw 입력은 리눅스 전용(`syscall` ioctl) |
 | `account_role_ask.go` | `bios.conf` 에 user2 권한(`user2_role`·`user2_role_<벤더>`)이 없을 때 계정 생성 직전에 권한을 묻는 `askUser2Roles` (벤더마다 한 번, 답은 `acctEnv.asked`) |
@@ -22,6 +25,8 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `account_state.go` | 상태 파일 `state/account_check.tsv`(0700/0600, 7열: 호스트 키·마지막 확인 날짜·결과·조치 실패 횟수·제안 중지·IP·사유) 읽기·쓰기(100대마다·종료 시 임시파일+rename)와 점검 예정 판정 `dueTargets`(없음 또는 날짜가 30일 이상 전, 달력 날짜 비교, `Target.Input` 정규화로 중복 한 번) |
 | `account_cron.go` · `account_load_linux.go` · `account_load_other.go` | `biostool account verify -cron`: 잠금(`state/account_cron.lock`)·시간창(07:55 이후 새 시작 없음)·동시 5~30 자동 재계산·인증 차단·읽기 전용 확인(`probeVerify`)·상태 5종 분류(`classifyVerify`)·`mgmt_account.log`(이어 쓰기)·`mgmt_account_todo.txt`(재작성)·부하 측정(리눅스 `/proc/self` CPU·RSS 샘플, 그 밖은 0) |
 | `account_fix.go` | `biostool account fix`(= `bash bios.sh fix`): todo·보류 로그(`mgmt_account_hold.txt`) → 다시 읽기 전용 확인 → 케이스 1~5 목록 → 조치(user1+user2 생성 / user2 생성·권한 / user2 비밀번호 / user1 비밀번호 `resetUser1Pass`는 따로 확인·N 이면 보류) → 성공은 다시 확인 OK 일 때만 → 상태·todo·보류 갱신, 실패 대상만 재조치(`runAccountFixLoop`), 2회 실패 제안 중지(`fixMuteStep`, `#muted`), 결과표·`account_fix_<일시>.tsv` |
+| `dispatch.go` · `dispatch_acctonly.go` | 서브커맨드 실행과 도움말. `-tags acctonly` 배포판은 뒤의 파일(계정 전용) 사용 |
+| `xmodel.go` | 모델이 다른 대상끼리 비교(TUI 전체 설정 비교에서 고른 때만) |
 | `profile.go` | `profiles/<이름>.tsv` 로드·검증(`*` 행의 `verified=Y` 거부, 중복 검사), `rowsFor`(모델 정확 일치 우선 → `*`). 주석 줄 `# [redfish]` / `# [xml]` 로 구역을 나눠 `[xml]` 행(attribute = `클래스.속성`, 벤더 CISCO, `*` 모델 불가)은 `Profile.XML`(UCSM 기대값), `# UNMAPPED` 주석은 `MAPPING_MISSING` 사유로 읽음 |
 | `modelnorm.go` | 모델명 정규화 `normalizeModel`(프로파일의 model 열과 BMC 가 보고한 Model 을 같은 키로 맞추는 **한곳의 규칙**, allcheck 도 사용) |
 | `resolve.go` | 대상 목록 해석: `user.txt` 파싱, `/etc/hosts` 에서 `이름-m` 조회, `:포트`, 재시도 목록(`loadRetryList`), `NO_HOSTS_ENTRY`. `classifyTargets` 가 대상을 Redfish / XML 로 나눔(`xml_host_prefix` 로 시작하는 이름과 `-user-xml` 목록 = XML, IP 는 `-user-xml` 에 있을 때만) |
@@ -73,6 +78,11 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 |---|---|
 | `main.go` | 인자(`-w`)·최신 결과 파일 찾기(`latest`), 탭 구분 파일 읽기(헤더 이름으로 열 찾기, 제어문자 치환), 상태 분류(`cats`·`classify`, 모르는 값은 작업 실패), 검색·왼쪽 목록(`items`), 저장(0600, 원본 보호) |
 | `ui.go` | 화면 상태·키 처리(`state.key`)·그리기(`state.render`)·TUI 실행과 터미널 복구 |
+| `hosts.go` | hosts 파일로 서버 이름·IP 맞춤, 재실행 목록 줄(`targetLine`) |
+| `servers.go` | 서버 1대 1줄로 합치기와 user1·user2 유무 분류 |
+| `rerun.go` | `r` 자동 재실행·`c` 1회 실행, 비밀번호 오타 의심 중지(`suspect`), 결과 합치기 |
+| `picker.go` | `o` 키: 결과 파일 골라 불러오기 |
+| `settings.go` | `m` 설정 메뉴(계정 이름·비밀번호 저장·로그인 확인·조치 스크립트) |
 | `term.go` | 키 파서·한글 표시 폭·색 (`cmd/biostool` 의 TUI 코드에서 필요한 부분만 옮김) |
 | `tty_linux.go` · `tty_other.go` | raw 모드·창 크기·시그널 (리눅스 전용) |
 
@@ -95,6 +105,7 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 |---|---|
 | `profiles/VM.tsv` | 표준값(프로파일). 엑셀 표 시작값, 전부 `verified=N`. 프로파일 추가 = 파일 추가 |
 | `profiles/VM_research.tsv` | 표준값(프로파일, 연구용). `bios_json/` 조사 데이터에서 생성(`map_bios_attrs.ps1`), 전부 `verified=N` |
+| `dist/` | `auth_info` 배포판(계정 전용) 원본: `make_dist.sh`(배포 폴더 생성), `install.sh`, `auth_info.sh`, 예시 설정, 배포판 문서 |
 | `bios.conf.example` · `user.txt.example` · `diff.txt.example` · `ignore_attrs.txt.example` | 설정·입력 파일 예시(실제 값은 `.gitignore` 로 커밋 금지) |
 | `refs/` | 전체비교 기준으로 고를 속성 JSON 폴더(`bios.conf` 의 `refs_dir`). `bios_export.sh` 로 뽑은 `attrs/<호스트>.json` 을 복사해 둠(실제 값이라 커밋 금지) |
 | `bios.sh` | **통합 진입점**(TUI·`-plain`·`-auto`/`-auto-check`): 폴더 이동 → 바이너리 선택 → 필요 파일 확인 → `biostool bios`. `-auto` 는 호출한 폴더 기준으로 targets 경로·`-res-dir` 를 넘김. 첫 인자가 기능 이름(`account` `access` `passwd` `trs` `trs-cisco` `dump` `export` `ucsm` `check` `allcheck` `encrypt` `update`)이면 해당 래퍼로 넘김(새 기능 래퍼를 만들면 여기 `case` 에도 추가) |

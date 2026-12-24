@@ -63,10 +63,14 @@ func accountNames(order []string, by map[string][]row) (u1, u2 string) {
 // ip 열은 biostool 이 실제로 접속한 BMC IP 입니다. hostname 에 ":포트" 가 있으면 포트까지 같아야 같은 서버입니다.
 // srv 는 서버를 구분하는 이름이라, 이름이 같고 IP 가 다른 서버는 뒤에 key 를 붙입니다 (화면에는 row.host 를 씀).
 func setServers(rows []row) {
-	ip := map[string]string{}
+	ip := map[string]string{} // 이름의 IP. 두 개 이상이면 "-" (IP 없는 행을 어느 쪽에도 붙이지 않음)
 	for _, r := range rows {
-		if n := normName(r.host); r.host != "-" && r.ip != "-" && ip[n] == "" {
-			ip[n] = normIP(r.ip)
+		if n := normName(r.host); r.host != "-" && r.ip != "-" {
+			if a := normIP(r.ip); ip[n] == "" {
+				ip[n] = a
+			} else if ip[n] != a {
+				ip[n] = "-"
+			}
 		}
 	}
 	name := map[string]string{}
@@ -74,11 +78,17 @@ func setServers(rows []row) {
 	for i, r := range rows {
 		n := normName(r.host)
 		a := normIP(r.ip)
+		// hosts 에 없는 서버는 detail 에 찾던 이름이 있음: hostname 열(user.txt 둘째 칸)이 같아도 그 이름으로 구분
+		if f := strings.Fields(strings.TrimPrefix(r.detail, "hosts 에 없음: ")); a == "-" && strings.HasPrefix(r.detail, "hosts 에 없음: ") && len(f) > 0 {
+			n = normName(strings.TrimRight(f[0], ",;"))
+		}
 		if a == "-" && ip[n] != "" {
 			a = ip[n]
 		}
 		if keys[i] = "name:" + n; a != "-" {
 			keys[i] = a + "|" + hostPort(r.host)
+		} else {
+			keys[i] = "name:" + n
 		}
 		if name[keys[i]] == "" && r.host != "-" {
 			name[keys[i]] = r.host

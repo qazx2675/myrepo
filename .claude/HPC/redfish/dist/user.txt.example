@@ -3,6 +3,7 @@
 #   이름-m     /etc/hosts 에서 그 이름을 조회
 #   이름       /etc/hosts 에서 이름-m 을 조회
 # 뒤에 공백을 두고 hostname 을 적으면 화면과 저장 파일에 그 이름으로 나옵니다.
+# (서버는 관리 IP 로 구분하므로 같은 hostname 을 적어도 합치지 않습니다)
 #   형식: 접속대상 hostname   (서비스 IP 는 /etc/hosts 에서 hostname 으로 찾습니다)
 #
 # 예) 아래처럼 맨 앞의 # 없이 적습니다.
