@@ -1,2 +1,0 @@
-# gosh hl 지정 목록 (path<탭>경로 또는 cmd<탭>명령). hl 이름 / hl -d 이름 / hl -c 로 고치십시오
-path	/home/claude/myrepo/node01
