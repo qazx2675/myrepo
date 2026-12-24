@@ -194,7 +194,7 @@ func (p *setPlan) DirectLines() []string {
 	}
 	var rows []row
 	add := func(it setItem, tag string) {
-		rows = append(rows, row{it.hostIdx, fmt.Sprintf("%s  %s: %s -> %s (%s)", it.Host, sanitizeDetail(it.Attr), fullVal(it.From), fullVal(it.To), tag)})
+		rows = append(rows, row{it.hostIdx, fmt.Sprintf("%s  %s: %s -> %s (%s)", it.Host, it.attrText(), fullVal(it.From), fullVal(it.To), tag)})
 	}
 	for _, it := range p.Items {
 		tag := "수정대상"

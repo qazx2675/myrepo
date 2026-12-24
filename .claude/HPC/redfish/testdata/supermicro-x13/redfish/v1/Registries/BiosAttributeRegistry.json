@@ -1,0 +1,19 @@
+{
+  "@odata.id": "/redfish/v1/Registries/BiosAttributeRegistry",
+  "@odata.type": "#MessageRegistryFile.v1_1_0.MessageRegistryFile",
+  "Id": "BiosAttributeRegistry",
+  "Name": "BIOS Attribute Registry File",
+  "Registry": "BiosAttributeRegistry",
+  "Languages": [
+    "en"
+  ],
+  "Location": [
+    {
+      "Language": "en",
+      "Uri": "/registries/BiosAttributeRegistry.1.0.0.json"
+    }
+  ],
+  "Oem": {
+    "MockData": true
+  }
+}

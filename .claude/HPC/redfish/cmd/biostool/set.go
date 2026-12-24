@@ -23,7 +23,8 @@ import (
 // 안전장치 (겹겹이):
 //  1. 입력 재검증: 점검이 FAIL 로 넘긴 항목을 프로파일과 다시 대조해 모델을 지정한(model≠*) verified=Y 인
 //     같은 속성·기대값 행이 있는 것만 남긴다. BMC 모델명이 비면 쓰지 않는다.
-//  2. 벤더 제한: Dell·HPE·Lenovo 만 쓴다 (Cisco·Supermicro·기타는 접속도 하지 않음, 계획서 2장).
+//  2. 벤더 제한: Dell·HPE·Lenovo 와, 수정에 필요한 정보를 BMC 가 모두 알려 주는 그 밖의 서버(Supermicro·조립 서버, setgeneric.go)만
+//     쓴다. 조건이 모자라거나 Cisco 면 접속도 하지 않는다.
 //  3. 재조회: 로그인 후 Bios 현재값·Settings Pending·레지스트리를 다시 읽어, 점검 이후 바뀐 호스트는 쓰지 않는다
 //     (ALREADY_OK / PENDING_EXISTS / CHANGED). Dell 은 Pending 이 기대값이어도 예약된 BIOS 설정 Job 이 없으면
 //     (PENDING_NO_JOB) 같은 값을 다시 PATCH 하고 Job 을 만든다 — Job 존재를 확인하지 못하면 쓰지 않는다.
@@ -45,7 +46,7 @@ const (
 	StatusSkippedReadOnly       = "SKIPPED_READONLY"         // 레지스트리에서 ReadOnly → 보내지 않음
 	StatusInvalidValue          = "INVALID_VALUE"            // 허용값 밖·형식 불일치·안전 검사 거부 → 보내지 않음
 	StatusDependsOnProfile      = "DEPENDS_ON_PROFILE"       // 시스템 프로파일 변경이 먼저 → 재부팅 후 재점검
-	StatusSetNotSupportedVendor = "SET_NOT_SUPPORTED_VENDOR" // Dell·HPE·Lenovo 외 → 쓰지 않음
+	StatusSetNotSupportedVendor = "SET_NOT_SUPPORTED_VENDOR" // Cisco, 제조사를 알 수 없는 서버 → 쓰지 않음
 	StatusRejected              = "REJECTED"                 // BMC 가 400 등으로 거부
 	StatusSetUnsupported        = "SET_UNSUPPORTED"          // 405/501/404, Settings·Job 경로를 만들 수 없음
 	StatusSetError              = "SET_ERROR"                // 5xx·타임아웃·연결 끊김: 쓰기 결과 불명 (재시도하지 않음)
@@ -53,7 +54,7 @@ const (
 	StatusProtectedAttr         = "PROTECTED_ATTR"           // 보호 속성(protect.go)이 섞여 있음 → 그 호스트는 통째로 쓰지 않음
 )
 
-// setVendors 는 쓰기를 허용하는 벤더입니다 (normalizeVendor 결과).
+// setVendors 는 벤더 이름만으로 쓰기를 허용하는 벤더입니다 (normalizeVendor 결과). 그 밖의 서버는 setgeneric.go 의 조건을 봅니다.
 var setVendors = map[string]bool{"Dell": true, "HPE": true, "Lenovo": true}
 
 // profileStd 는 시스템 프로파일 항목(Dell SysProfile, HPE WorkloadProfile 등)의 std_name 입니다.
@@ -117,6 +118,9 @@ type setHost struct {
 	// okPend 는 사용자가 설정 미리보기에서 보고 포함하기로 한 남의 Pending (속성 → 값, setplan.go 만 채움).
 	// 재조회한 Pending 이 이 목록과 정확히 같은 것만 남의 것으로 보지 않는다 (그 뒤 새로 생긴 Pending 은 그대로 PENDING_EXISTS).
 	okPend map[string]string
+	// Dell·HPE·Lenovo 외 (setgeneric.go): 재조회한 시스템 정보와 계획 때 읽은 Settings 전체. PATCH 직전에 다시 읽어 비교한다.
+	info *SystemInfo
+	pend map[string]string
 }
 
 func (h *setHost) open() []*applyItem {
@@ -323,8 +327,8 @@ func (e *setEnv) runHost(h *setHost) {
 		e.verifyItem(h, it)
 	}
 	switch {
-	case h.Info == nil || !setVendors[h.Info.Vendor]:
-		h.finish(StatusSetNotSupportedVendor, "쓰기 대상 벤더가 아님 — Dell·HPE·Lenovo 만 설정합니다 (계획서 2장)")
+	case blocked(h.Info):
+		h.finish(setBlock(h.Info))
 		return
 	case h.Info.SettingsPath == "":
 		h.finish(StatusSetUnsupported, "점검 때 Bios Settings 경로가 없었음")
@@ -343,7 +347,7 @@ func (e *setEnv) runHost(h *setHost) {
 			h.finish(StatusHTTPError, "덤프 폴더를 읽을 수 없습니다")
 			return
 		}
-		e.planHost(h, newMemoGet(get))
+		e.planHost(h, newMemoGet(get), nil)
 		return
 	}
 	mode := ModeReadOnly // dry-run 은 쓰기가 구조적으로 불가능한 읽기 전용 Client 를 쓴다
@@ -365,7 +369,7 @@ func (e *setEnv) runHost(h *setHost) {
 		h.finishErr(lerr)
 		return
 	}
-	if e.planHost(h, newMemoGet(c.GetRaw)) && e.apply {
+	if e.planHost(h, newMemoGet(c.GetRaw), c) && e.apply {
 		e.send(h, c)
 	}
 }
@@ -431,8 +435,8 @@ func (e *setEnv) verifyItem(h *setHost, it *applyItem) {
 func bv(s string) string { return sanitizeDetail(clip(s, 60)) }
 
 // planHost 는 재조회로 상태를 다시 판정하고 보낼 계획을 만듭니다. 보낼 것이 있으면 true.
-// m 은 온라인(Client.GetRaw)이나 -from-dump(덤프 파일) 어느 쪽이든 GET 만 합니다.
-func (e *setEnv) planHost(h *setHost, m *memoGet) bool {
+// m 은 온라인(Client.GetRaw)이나 -from-dump(덤프 파일) 어느 쪽이든 GET 만 합니다. c 는 온라인일 때만 있습니다 (응답 헤더 확인용).
+func (e *setEnv) planHost(h *setHost, m *memoGet, c *Client) bool {
 	info, err := detectSystemWith(m.fetch)
 	if err != nil {
 		h.finishErr(err)
@@ -440,6 +444,11 @@ func (e *setEnv) planHost(h *setHost, m *memoGet) bool {
 	}
 	if why := changedWhy(h.Info, info); why != "" {
 		h.finish(StatusChanged, why)
+		return false
+	}
+	gen := genericVendor(info)
+	if st, why := setBlock(info); gen && st != "" {
+		h.finish(st, why)
 		return false
 	}
 	bb, err := m.fetch(info.BiosPath)
@@ -459,7 +468,18 @@ func (e *setEnv) planHost(h *setHost, m *memoGet) bool {
 	for k, v := range bios.Attributes {
 		cur[k] = rawToString(v)
 	}
-	sb, err := m.fetch(info.SettingsPath)
+	var sb []byte
+	if gen && c != nil {
+		var hdr http.Header
+		if hdr, sb, err = readSettings(c, info.SettingsPath); err == nil && !allowsPatch(hdr) {
+			h.finish(StatusSetUnsupported, "BMC 가 Settings 에 PATCH 를 허용하지 않음 (Allow: "+bv(strings.Join(hdr.Values("Allow"), ","))+") — 이 BMC 는 점검만 됨")
+			return false
+		}
+	} else if sb, err = m.fetch(info.SettingsPath); err != nil && gen && isSD(info.SettingsPath) && e.fromDump != nil {
+		if _, code := errStatus(err); code == http.StatusNotFound {
+			sb, err = []byte(`{"Attributes":{}}`), nil // 대기 중인 변경이 없으면 Bios/SD 가 없는 BMC (readSettings 와 같음)
+		}
+	}
 	if err != nil {
 		if _, code := errStatus(err); code == http.StatusNotFound {
 			h.finish(StatusSetUnsupported, "Settings 리소스를 읽을 수 없음 (HTTP 404) — Pending 을 확인할 수 없어 쓰지 않음")
@@ -472,6 +492,14 @@ func (e *setEnv) planHost(h *setHost, m *memoGet) bool {
 	if err != nil {
 		h.finishErr(err)
 		return false
+	}
+
+	if gen {
+		h.info, h.pend = info, pend
+		if at := settingsApplyTime(sb); at != "" && at != "OnReset" && !inList(info.ApplyTimes, "OnReset") {
+			h.finish(StatusSetUnsupported, "Settings 의 반영 시점이 재부팅 때(OnReset)가 아님 ("+bv(at)+") — 바로 적용될 수 있어 보내지 않음")
+			return false
+		}
 	}
 
 	// 우리 표준 속성(이 호스트에 매핑되는 프로파일 행)의 허용값. 그 값으로 대기 중인 Pending 은 남의 것이 아니다.
@@ -577,15 +605,32 @@ func (e *setEnv) planHost(h *setHost, m *memoGet) bool {
 			why = "해석할 수 없거나 비어 있음"
 			return nil
 		}
-		key := strings.ToLower(info.Vendor + "|" + info.Model + "|" + info.BiosVersion)
-		reg = e.regs.get(key, load)
-		if reg == nil {
+		if gen {
+			// 현재값·GrayOut 이 서버마다 다르게 들어 있는 레지스트리가 있어(Supermicro) 다른 서버 것을 쓰지 않는다.
+			reg = load()
+		} else if reg = e.regs.get(regKey(info), load); reg == nil {
 			// 캐시된 실패(다른 호스트의 일시 오류일 수 있음)를 그대로 믿지 않고 이 호스트에서 1회 다시 받는다.
 			// (이 호스트가 방금 실패한 경우는 memoGet 이 같은 결과를 돌려주므로 다시 보내지 않는다)
 			reg = load()
 		}
 		if reg == nil {
 			h.RegNote = "레지스트리를 읽지 못함 (" + why + ")"
+		}
+	}
+	if gen {
+		if reg == nil {
+			h.finish(StatusSetUnsupported, h.RegNote+" — 형식·보호 대상을 확인할 수 없어 설정하지 않음")
+			return false
+		}
+		for _, it := range h.open() {
+			st, why := genericAttrWhy(reg, it.Attr)
+			if st == StatusProtectedAttr {
+				h.finish(st, sanitizeDetail(it.Attr)+": "+why+" (이 호스트는 아무것도 보내지 않음)")
+				return false
+			}
+			if st != "" {
+				it.set(st, why)
+			}
 		}
 	}
 	for _, it := range h.open() {
@@ -854,7 +899,7 @@ func buildPlan(info *SystemInfo, onReset, haveReg bool, pendProf string, items [
 		return fail(StatusInvalidValue, "본문 JSON 변환 실패")
 	}
 	send, err := checkAllowed(http.MethodPatch, info.SettingsPath, ModeSet, "")
-	if err != nil {
+	if err != nil || (isSD(info.SettingsPath) && !genericVendor(info)) {
 		return fail(StatusSetUnsupported, "Settings 경로가 허용목록(Bios/Settings·Bios/Pending) 밖이라 보내지 않음")
 	}
 	canon, err := checkBody(http.MethodPatch, send, raw)
@@ -914,12 +959,23 @@ func (e *setEnv) send(h *setHost, c *Client) {
 			h.Notes = append(h.Notes, "Dell Jobs 기준 조회 실패: "+errBrief(err))
 		}
 	}
+	gen, ifMatch := h.info != nil, ""
+	if gen {
+		var s, why string
+		if ifMatch, s, why = h.genericRecheck(c, h.info); s != "" {
+			h.finish(s, why)
+			return
+		}
+	}
 	h.Tried = true
 	sentBefore := c.Stats().Patches
-	st, b, err := c.Patch(p.Path, json.RawMessage(p.Body))
+	st, b, err := c.PatchIfMatch(p.Path, json.RawMessage(p.Body), ifMatch)
 	h.Sent = c.Stats().Patches > sentBefore // 허용목록·본문 검사·인증 실패 기억으로 막혔으면 실제로는 보내지 않은 것
 	if err != nil {
 		s, why := writeErrStatus(st, err)
+		if gen {
+			s, why = genericWriteErr(h.info, st, err)
+		}
 		for _, it := range p.Items {
 			it.set(s, why)
 		}
@@ -930,9 +986,14 @@ func (e *setEnv) send(h *setHost, c *Client) {
 		h.Job, jobErr = dellJob(c, p, st, b, before)
 	}
 	var pend map[string]string
-	sb, gerr := c.GetRaw(p.Path)
-	if gerr == nil {
-		pend, gerr = parseAttrs(sb)
+	var gerr error
+	if gen {
+		pend, gerr = h.readBack(c, p)
+	} else {
+		var sb []byte
+		if sb, gerr = c.GetRaw(p.Path); gerr == nil {
+			pend, gerr = parseAttrs(sb)
+		}
 	}
 	suffix := ""
 	if h.Job != "" {

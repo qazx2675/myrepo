@@ -386,7 +386,7 @@ func TestAlignEmptyAndAllExcluded(t *testing.T) {
 		alignSpec{name: "h", bios: "1.0", vendor: "Supermicro", attrs: map[string]string{"A": "2"}},
 	)
 	c = buildAlignCands(&Config{}, u, cmp)
-	if r := alignOffOf(c, "A"); !strings.HasPrefix(r, "쓰기 대상 벤더가 아님") || strings.Contains(r, "건 제외") {
+	if r := alignOffOf(c, "A"); !strings.HasPrefix(r, "제조사 이름을 확인할 수 없어") || strings.Contains(r, "건 제외") {
 		t.Errorf("비쓰기 벤더 사유 = %q", r)
 	}
 	if p := alignPlan(c, []int{0, 1, 2}); !p.Empty() {

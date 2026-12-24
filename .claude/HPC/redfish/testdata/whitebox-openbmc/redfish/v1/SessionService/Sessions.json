@@ -1,0 +1,9 @@
+{
+  "@odata.id": "/redfish/v1/SessionService/Sessions",
+  "Name": "Sessions",
+  "Members": [],
+  "Members@odata.count": 0,
+  "Oem": {
+    "MockData": true
+  }
+}

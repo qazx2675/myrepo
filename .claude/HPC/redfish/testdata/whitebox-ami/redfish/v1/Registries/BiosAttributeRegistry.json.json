@@ -1,0 +1,217 @@
+{
+  "@odata.id": "/redfish/v1/Registries/BiosAttributeRegistry.json",
+  "@odata.type": "#AttributeRegistry.v1_3_5.AttributeRegistry",
+  "Id": "BiosAttributeRegistry",
+  "Name": "BIOS Attribute Registry (mock)",
+  "Language": "en",
+  "RegistryVersion": "1.0.0",
+  "OwningEntity": "MOCKBUILD Computer",
+  "RegistryEntries": {
+    "Attributes": [
+      {
+        "AttributeName": "ABCD001",
+        "DisplayName": "SMT Control",
+        "MenuPath": "./Advanced/CPU Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD001Auto",
+            "ValueDisplayName": "ABCD001Auto"
+          },
+          {
+            "ValueName": "ABCD001Disabled",
+            "ValueDisplayName": "ABCD001Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD002",
+        "DisplayName": "NUMA nodes per socket",
+        "MenuPath": "./AMD CBS/DF Common Options",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD002NPS1",
+            "ValueDisplayName": "ABCD002NPS1"
+          },
+          {
+            "ValueName": "ABCD002NPS4",
+            "ValueDisplayName": "ABCD002NPS4"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD003",
+        "DisplayName": "L1 Stream HW Prefetcher",
+        "MenuPath": "./AMD CBS/CPU Common Options",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD003Enabled",
+            "ValueDisplayName": "ABCD003Enabled"
+          },
+          {
+            "ValueName": "ABCD003Disabled",
+            "ValueDisplayName": "ABCD003Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD004",
+        "DisplayName": "cTDP",
+        "MenuPath": "./AMD CBS/NBIO Common Options",
+        "Type": "Integer",
+        "LowerBound": 100,
+        "UpperBound": 400,
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false
+      },
+      {
+        "AttributeName": "ABCD005",
+        "DisplayName": "Boot mode select",
+        "MenuPath": "./Boot",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD005UEFI",
+            "ValueDisplayName": "ABCD005UEFI"
+          },
+          {
+            "ValueName": "ABCD005LEGACY",
+            "ValueDisplayName": "ABCD005LEGACY"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD006",
+        "DisplayName": "Security Device Support",
+        "MenuPath": "./Advanced/Trusted Computing",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD006Enabled",
+            "ValueDisplayName": "ABCD006Enabled"
+          },
+          {
+            "ValueName": "ABCD006Disabled",
+            "ValueDisplayName": "ABCD006Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD007",
+        "DisplayName": "Onboard LAN1",
+        "MenuPath": "./Advanced/Onboard Devices",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD007Enabled",
+            "ValueDisplayName": "ABCD007Enabled"
+          },
+          {
+            "ValueName": "ABCD007Disabled",
+            "ValueDisplayName": "ABCD007Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD008",
+        "DisplayName": "",
+        "MenuPath": "./Advanced",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD008Enabled",
+            "ValueDisplayName": "ABCD008Enabled"
+          },
+          {
+            "ValueName": "ABCD008Disabled",
+            "ValueDisplayName": "ABCD008Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD009",
+        "DisplayName": "CSM Support",
+        "MenuPath": "./Advanced/CSM Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD009Enabled",
+            "ValueDisplayName": "ABCD009Enabled"
+          },
+          {
+            "ValueName": "ABCD009Disabled",
+            "ValueDisplayName": "ABCD009Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD010",
+        "DisplayName": "Global C-state Control",
+        "MenuPath": "./AMD CBS/CPU Common Options",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": true,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD010Enabled",
+            "ValueDisplayName": "ABCD010Enabled"
+          },
+          {
+            "ValueName": "ABCD010Disabled",
+            "ValueDisplayName": "ABCD010Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "ABCD011",
+        "DisplayName": "Serial Communication Port",
+        "MenuPath": "./Advanced/Super IO",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "ABCD011Enabled",
+            "ValueDisplayName": "ABCD011Enabled"
+          },
+          {
+            "ValueName": "ABCD011Disabled",
+            "ValueDisplayName": "ABCD011Disabled"
+          }
+        ]
+      }
+    ]
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

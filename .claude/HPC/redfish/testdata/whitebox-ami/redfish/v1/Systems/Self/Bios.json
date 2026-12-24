@@ -1,0 +1,34 @@
+{
+  "@odata.id": "/redfish/v1/Systems/Self/Bios",
+  "@odata.type": "#Bios.v1_1_1.Bios",
+  "Id": "Bios",
+  "Name": "Current BIOS Settings",
+  "AttributeRegistry": "BiosAttributeRegistry",
+  "Attributes": {
+    "ABCD001": "ABCD001Auto",
+    "ABCD002": "ABCD002NPS1",
+    "ABCD003": "ABCD003Enabled",
+    "ABCD004": 240,
+    "ABCD005": "ABCD005UEFI",
+    "ABCD006": "ABCD006Enabled",
+    "ABCD007": "ABCD007Enabled",
+    "ABCD008": "ABCD008Enabled",
+    "ABCD009": "ABCD009Disabled",
+    "ABCD010": "ABCD010Enabled",
+    "ABCD011": "ABCD011Enabled"
+  },
+  "@Redfish.Settings": {
+    "@odata.type": "#Settings.v1_3_3.Settings",
+    "SettingsObject": {
+      "@odata.id": "/redfish/v1/Systems/Self/Bios/SD"
+    }
+  },
+  "Actions": {
+    "#Bios.ResetBios": {
+      "target": "/redfish/v1/Systems/Self/Bios/Actions/Bios.ResetBios"
+    }
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

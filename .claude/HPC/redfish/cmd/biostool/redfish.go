@@ -83,10 +83,12 @@ func (e *RFError) Error() string {
 }
 
 var (
-	reJob      = regexp.MustCompile(`^/redfish/v1/managers/[^/]+/jobs$`)
-	reBiosSet  = regexp.MustCompile(`^/redfish/v1/systems/[^/]+/bios/(settings|pending)$`)
-	reSession  = regexp.MustCompile(`^/redfish/v1/sessionservice/sessions/[^/]+$`)
-	reJobBiosT = regexp.MustCompile(`^/redfish/v1/systems/[^/]+/bios/settings$`)
+	reJob     = regexp.MustCompile(`^/redfish/v1/managers/[^/]+/jobs$`)
+	reBiosSet = regexp.MustCompile(`^/redfish/v1/systems/[^/]+/bios/(settings|pending|sd)$`)
+	// Supermicro 는 속성 레지스트리 JSON 을 /redfish/v1 밖의 /registries/<이름>.json 으로 준다 (GET 만 허용).
+	reRegistryFile = regexp.MustCompile(`^/registries/[^/]+\.json$`)
+	reSession      = regexp.MustCompile(`^/redfish/v1/sessionservice/sessions/[^/]+$`)
+	reJobBiosT     = regexp.MustCompile(`^/redfish/v1/systems/[^/]+/bios/settings$`)
 	// 계정 컬렉션(생성 POST)과 멤버(PATCH/DELETE). AccountService/Accounts 와 Dell 의 Managers/<id>/Accounts 만.
 	reAcctColl   = regexp.MustCompile(`^/redfish/v1/(accountservice/accounts|managers/[^/]+/accounts)$`)
 	reAcctMember = regexp.MustCompile(`^/redfish/v1/(accountservice/accounts|managers/[^/]+/accounts)/[^/]+$`)
@@ -167,6 +169,9 @@ func checkAllowed(method, rawPath string, mode Mode, sessPath string) (string, e
 		return "", notAllowed(method, rawPath, err.Error())
 	}
 	lc := strings.ToLower(clean)
+	if method == http.MethodGet && reRegistryFile.MatchString(lc) {
+		return send, nil
+	}
 	if lc != "/redfish/v1" && !strings.HasPrefix(lc, "/redfish/v1/") {
 		return "", notAllowed(method, rawPath, "/redfish/v1 밖의 경로")
 	}
@@ -203,7 +208,7 @@ func checkAllowed(method, rawPath string, mode Mode, sessPath string) (string, e
 			return "", notAllowed(method, rawPath, "계정 모드가 아니면 계정 PATCH 불가")
 		}
 		if !reBiosSet.MatchString(lc) {
-			return "", notAllowed(method, rawPath, "Bios/Settings·Bios/Pending·계정 멤버 외 PATCH 금지")
+			return "", notAllowed(method, rawPath, "Bios/Settings·Bios/Pending·Bios/SD·계정 멤버 외 PATCH 금지")
 		}
 		if mode != ModeSet {
 			return "", notAllowed(method, rawPath, "읽기 전용 모드에서는 PATCH 불가")
@@ -403,6 +408,7 @@ type Client struct {
 	// acctRole 은 ModeAccount 에서 {"RoleId": R} PATCH 만 해도 되는 계정 멤버 경로입니다 (소문자 정규형, AllowAccountRoleTarget 로만 채움).
 	// 이 경로에는 다른 본문·DELETE 를 보내지 않고, 이 본문은 이 경로에만 보냅니다 (user2 권한 변경 전용).
 	acctRole map[string]bool
+	ifMatch  string // PatchIfMatch 가 보내는 동안만 채움 (그 밖의 요청에는 붙지 않음)
 }
 
 // NewClient 는 클라이언트를 만듭니다. 접속은 하지 않습니다.
@@ -508,6 +514,24 @@ func (c *Client) Patch(p string, body interface{}) (int, []byte, error) {
 	defer c.mu.Unlock()
 	st, _, b, err := c.do(http.MethodPatch, p, body)
 	return st, b, err
+}
+
+// PatchIfMatch 는 Patch 와 같고 If-Match 헤더를 붙입니다 (etag 가 "" 이면 붙이지 않음, setgeneric.go 전용).
+func (c *Client) PatchIfMatch(p string, body interface{}, etag string) (int, []byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ifMatch = etag
+	defer func() { c.ifMatch = "" }()
+	st, _, b, err := c.do(http.MethodPatch, p, body)
+	return st, b, err
+}
+
+// GetWithHeader 는 GetRaw 와 같고 응답 헤더도 돌려줍니다 (ETag·Allow 확인용).
+func (c *Client) GetWithHeader(p string) (http.Header, []byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, hdr, b, err := c.do(http.MethodGet, p, nil)
+	return hdr, b, err
 }
 
 // PostJob 은 Dell 설정 Job 을 만듭니다 (Managers/<id>/Jobs, ModeSet 전용, 자동 재시도 없음).
@@ -892,6 +916,9 @@ func (c *Client) roundTrip(method, send string, payload []byte, noAuth bool) (st
 	req.Header.Set("OData-Version", "4.0")
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method == http.MethodPatch && c.ifMatch != "" {
+		req.Header.Set("If-Match", c.ifMatch)
 	}
 	if !noAuth {
 		if c.authMode == "basic" {

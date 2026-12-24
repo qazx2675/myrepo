@@ -1,0 +1,33 @@
+{
+  "@odata.id": "/redfish/v1/Systems/system",
+  "@odata.type": "#ComputerSystem.v1_13_0.ComputerSystem",
+  "Id": "system",
+  "Name": "System",
+  "Manufacturer": "MOCKFORGE",
+  "Model": "OB-1000",
+  "SKU": "MOCK",
+  "SerialNumber": "MOCK-SN-13",
+  "BiosVersion": "v0.9 (mock)",
+  "PowerState": "On",
+  "Bios": {
+    "@odata.id": "/redfish/v1/Systems/system/Bios"
+  },
+  "Links": {
+    "ManagedBy": [
+      {
+        "@odata.id": "/redfish/v1/Managers/bmc"
+      }
+    ]
+  },
+  "Actions": {
+    "#ComputerSystem.Reset": {
+      "target": "/redfish/v1/Systems/system/Actions/ComputerSystem.Reset"
+    }
+  },
+  "LogServices": {
+    "@odata.id": "/redfish/v1/Systems/system/LogServices"
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

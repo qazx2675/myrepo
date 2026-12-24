@@ -14,8 +14,9 @@
 //	/redfish/v1/Registries/X.v1_0_0.json       <treeDir>/redfish/v1/Registries/X.v1_0_0.json.json
 //
 // 조회는 끝 슬래시와 대소문자를 무시합니다 (HPE iLO 의 "/redfish/v1/systems/1/bios/" 처럼).
+// 속성 레지스트리만은 /redfish/v1 밖의 /registries/<이름>.json 도 읽습니다 (Supermicro 방식, 파일은 registries/<이름>.json.json).
 // 이 규칙은 xml.sh(dump) 가 저장하는 덤프 디렉터리 레이아웃과 같아서, 덤프 디렉터리를 그대로
-// treeDir 로 넘겨 mock 으로 재생할 수 있습니다. /redfish/v1 밖의 파일과 .json 이 아닌 파일은 무시합니다.
+// treeDir 로 넘겨 mock 으로 재생할 수 있습니다. 그 밖의 /redfish/v1 밖 파일과 .json 이 아닌 파일은 무시합니다.
 //
 // # 동작 요약
 //
@@ -95,6 +96,9 @@ type Options struct {
 
 	// BadLogin400 면 HPE iLO4 처럼 틀린 로그인에 400 (UnauthorizedLoginAttempt) 을 돌려준다.
 	BadLogin400 bool
+
+	// Settings 가 nil 이 아니면 BIOS Settings 리소스가 벤더별 방식(ETag·If-Match·202·404 등)을 흉내 낸다 (settings.go).
+	Settings *SettingsOptions
 
 	// Accounts 가 nil 이 아니면 계정 서비스(AccountService/Accounts/Roles)를 동적으로 응답하고
 	// 계정 표로도 로그인을 받는다 (accounts.go).
@@ -177,18 +181,21 @@ type Host struct {
 	biosPaths []string          // 트리에 있는 .../systems/<id>/bios 경로 (Tree 와 공유)
 	done      chan struct{}     // 닫히면 지연 중인 요청을 끝낸다 (소유자가 닫음)
 
-	mu        sync.Mutex
-	over      map[string][]byte // 런타임 덮어쓰기 (nil 값이면 삭제된 리소스)
-	calls     []Call
-	logHits   int
-	sessions  map[string]*session // 토큰 → 세션
-	sessSeq   int
-	sessStats SessionStats
-	pending   map[string]map[string]interface{} // 소문자 Settings 경로 → 속성
-	jobs      []Job
-	rules     []*faultRule
-	accts     []Account      // 계정 서비스 슬롯 (Options.Accounts 가 있을 때)
-	loginFail map[string]int // 사용자별 로그인 실패 횟수 (LoginFails)
+	mu          sync.Mutex
+	over        map[string][]byte // 런타임 덮어쓰기 (nil 값이면 삭제된 리소스)
+	calls       []Call
+	logHits     int
+	sessions    map[string]*session // 토큰 → 세션
+	sessSeq     int
+	sessStats   SessionStats
+	pending     map[string]map[string]interface{} // 소문자 Settings 경로 → 속성
+	jobs        []Job
+	rules       []*faultRule
+	accts       []Account      // 계정 서비스 슬롯 (Options.Accounts 가 있을 때)
+	loginFail   map[string]int // 사용자별 로그인 실패 횟수 (LoginFails)
+	setGets     map[string]int // PATCH 뒤 Settings GET 횟수 (Settings.VisibleAfter)
+	otherChange *otherChange
+	ifMatches   []string // PATCH 마다 받은 If-Match (없으면 "")
 }
 
 // Server 는 mock BMC 1대를 단독 서버로 띄우는 래퍼입니다 (기록 조회·상태 변경은 Host 의 메서드).
@@ -248,7 +255,7 @@ func loadTree(dir string) (map[string][]byte, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		key := strings.ToLower("/" + rel[:len(rel)-len(".json")])
-		if key != root && !strings.HasPrefix(key, root+"/") {
+		if key != root && !strings.HasPrefix(key, root+"/") && !strings.HasPrefix(key, registriesDir) {
 			return nil
 		}
 		b, err := os.ReadFile(p)
@@ -670,7 +677,7 @@ func (s *Host) handle(w *statusWriter, r *http.Request, np string, body []byte) 
 	if s.applyFault(w, r, np) {
 		return
 	}
-	if np != root && !strings.HasPrefix(np, root+"/") {
+	if np != root && !strings.HasPrefix(np, root+"/") && !strings.HasPrefix(np, registriesDir) {
 		writeErr(w, http.StatusNotFound, "ResourceMissingAtURI", "not found")
 		return
 	}
@@ -691,8 +698,14 @@ func (s *Host) handle(w *statusWriter, r *http.Request, np string, body []byte) 
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if s.settingsGet(w, np) {
+			return
+		}
 		s.get(w, np)
 	case http.MethodPatch:
+		if s.settingsPrePatch(w, r, np) {
+			return
+		}
 		s.patch(w, np, body)
 	case http.MethodPost:
 		if reJobs.MatchString(np) {
@@ -1109,9 +1122,10 @@ func (s *Host) patch(w *statusWriter, np string, body []byte) {
 		if s.pending[np] == nil {
 			s.pending[np] = map[string]interface{}{}
 		}
-		for n, v := range req.Attributes {
+		for n, v := range s.settingsDropLocked(req.Attributes) { // 검사는 다 하고, 버리는 것은 저장할 때
 			s.pending[np][n] = v
 		}
+		s.settingsPatchedLocked(np)
 	}
 	s.mu.Unlock()
 
@@ -1125,7 +1139,7 @@ func (s *Host) patch(w *statusWriter, np string, body []byte) {
 			"@Message.ExtendedInfo": info}}))
 		return
 	}
-	writeJSON(w, http.StatusOK, mustJSON(map[string]interface{}{
+	writeJSON(w, s.settingsPatchStatus(), mustJSON(map[string]interface{}{
 		"@Message.ExtendedInfo": []map[string]interface{}{{
 			"MessageId": "Base.1.12.Success", "Message": "The request completed successfully; changes apply at next reset.",
 			"Severity": "OK"}}}))

@@ -1,0 +1,11 @@
+{
+  "@odata.id": "/redfish/v1/Systems/1/LogServices/Log1",
+  "Id": "Log1",
+  "Name": "Log",
+  "Entries": {
+    "@odata.id": "/redfish/v1/Systems/1/LogServices/Log1/Entries"
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

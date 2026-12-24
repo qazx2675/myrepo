@@ -101,6 +101,9 @@ type hostCheck struct {
 	// pendDiff 는 현재값과 다른(또는 현재 속성에 없는) Pending 전체입니다 (checkOpts.KeepAttrs 일 때만).
 	// 설정 계획(setplan.go)이 남의 Pending 목록을 보여 줄 때 씁니다 (추가 GET 없음).
 	pendDiff map[string]string
+	// reg 는 Dell·HPE·Lenovo·Cisco 외 서버의 속성 레지스트리입니다 (KeepAttrs 이고 쓸 수 있는 BMC 일 때만, 못 읽었으면 nil).
+	// 수정 미리보기가 화면 이름을 보이고 보호 대상을 미리 빼는 데 씁니다 (setgeneric.go).
+	reg *attrRegistry
 }
 
 // rebootNote 는 RebootTo 안내 글자입니다 (없으면 "").
@@ -576,8 +579,30 @@ func (e *checkEnv) evaluate(h *hostCheck, m *memoGet) {
 	}
 	if e.keep {
 		h.attrs = attrs
+		if st, _ := setBlock(info); st == "" && genericVendor(info) && !e.offline {
+			if h.reg = e.registry(m, info); h.reg == nil {
+				h.reg = loadRegistry(m, info) // 다른 호스트의 일시 오류가 기억된 것일 수 있어 이 호스트에서 한 번 더
+			}
+		}
 	}
 	e.judge(h, m, info, attrs, pend)
+}
+
+// registry 는 속성 레지스트리를 받습니다 (regKey 당 1회, 못 읽으면 nil).
+func (e *checkEnv) registry(m *memoGet, info *SystemInfo) *attrRegistry {
+	return e.regs.get(regKey(info), func() *attrRegistry { return loadRegistry(m, info) })
+}
+
+func loadRegistry(m *memoGet, info *SystemInfo) *attrRegistry {
+	b, err := m.fetch(info.RegistryPath)
+	if err != nil {
+		return nil
+	}
+	r, err := parseRegistry(b)
+	if err != nil || (genericVendor(info) && len(r.byName) == 0) {
+		return nil
+	}
+	return r
 }
 
 // lookupAttr 은 프로파일의 속성 이름을 BMC 의 실제 이름으로 찾습니다 (정확히 일치 우선, 없으면 대소문자 무시).
@@ -733,18 +758,7 @@ func (e *checkEnv) judge(h *hostCheck, m *memoGet, info *SystemInfo, attrs, pend
 	if h.hasStatus(StatusMappingMissing) {
 		var reg *attrRegistry
 		if info.RegistryPath != "" {
-			key := strings.ToLower(info.Vendor + "|" + info.Model + "|" + info.BiosVersion)
-			reg = e.regs.get(key, func() *attrRegistry {
-				b, err := m.fetch(info.RegistryPath)
-				if err != nil {
-					return nil
-				}
-				r, err := parseRegistry(b)
-				if err != nil {
-					return nil
-				}
-				return r
-			})
+			reg = e.registry(m, info)
 		}
 		h.Cands = findStdCandidates(attrs, reg)
 	}

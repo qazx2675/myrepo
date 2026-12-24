@@ -1,0 +1,13 @@
+{
+  "@odata.id": "/redfish/v1/Registries",
+  "Name": "Registries",
+  "Members": [
+    {
+      "@odata.id": "/redfish/v1/Registries/BiosAttributeRegistry"
+    }
+  ],
+  "Members@odata.count": 1,
+  "Oem": {
+    "MockData": true
+  }
+}

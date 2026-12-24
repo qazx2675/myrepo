@@ -1,0 +1,33 @@
+{
+  "@odata.id": "/redfish/v1/Systems/1",
+  "@odata.type": "#ComputerSystem.v1_13_0.ComputerSystem",
+  "Id": "1",
+  "Name": "System",
+  "Manufacturer": "Supermicro",
+  "Model": "SYS-MOCK-X13",
+  "SKU": "MOCK",
+  "SerialNumber": "MOCK-SN-11",
+  "BiosVersion": "2.1 (mock)",
+  "PowerState": "On",
+  "Bios": {
+    "@odata.id": "/redfish/v1/Systems/1/Bios"
+  },
+  "Links": {
+    "ManagedBy": [
+      {
+        "@odata.id": "/redfish/v1/Managers/1"
+      }
+    ]
+  },
+  "Actions": {
+    "#ComputerSystem.Reset": {
+      "target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"
+    }
+  },
+  "LogServices": {
+    "@odata.id": "/redfish/v1/Systems/1/LogServices"
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

@@ -117,7 +117,7 @@ func TestDirectPlanDecisions(t *testing.T) {
 		{p.Excluded, "hpe-b", "ProcTurbo", "이미 같은 값"},
 		{p.Excluded, "hpe-b", "Flag", "이미 같은 값"},
 		{p.Excluded, "dell-p", "ProcTurbo", "Dell 은 설정 Job 이 남의 Pending 까지 적용하므로 제외"},
-		{p.Excluded, "smc", "ProcTurbo", "쓰기 대상 벤더가 아님"},
+		{p.Excluded, "smc", "ProcTurbo", "제조사 이름을 확인할 수 없어"},
 	} {
 		if r := reasonOf(c.list, c.host, c.attr); !strings.Contains(r, c.want) {
 			t.Errorf("%s %s 사유 = %q, 기대 %q 포함", c.host, c.attr, r, c.want)
@@ -141,7 +141,7 @@ func TestDirectPlanDecisions(t *testing.T) {
 		"hpe-p  Sriov  Pending=Disabled",
 		"cisco  건너뜀: Cisco(XML) 대상",
 		"down  건너뜀: 점검 오류 (UNREACHABLE)",
-		"smc  쓰기 대상 벤더가 아님",
+		"smc  제조사 이름을 확인할 수 없어",
 		"ProcVirtualization: Enabled -> Dis?[2Jabled (수정대상)",
 	} {
 		if !strings.Contains(lines, w) {

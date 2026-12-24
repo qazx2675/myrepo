@@ -1,0 +1,13 @@
+{
+  "@odata.id": "/redfish/v1/Managers",
+  "Name": "Managers",
+  "Members": [
+    {
+      "@odata.id": "/redfish/v1/Managers/Self"
+    }
+  ],
+  "Members@odata.count": 1,
+  "Oem": {
+    "MockData": true
+  }
+}

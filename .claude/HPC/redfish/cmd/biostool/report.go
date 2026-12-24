@@ -605,6 +605,12 @@ func (r *checkRun) failItems() []failItem {
 	return out
 }
 
+// blocked 는 이 호스트에 쓸 수 없는지 봅니다 (setBlock).
+func blocked(info *SystemInfo) bool {
+	st, _ := setBlock(info)
+	return st != ""
+}
+
 // applyFails 는 승인된 FAIL 항목을 Pending 으로 설정하는 후크입니다 (구현은 set.go 의 doApply).
 // 테스트가 바꿔 쓸 수 있도록 변수입니다.
 var applyFails = doApply
@@ -630,13 +636,13 @@ func confirmApply(rc *runContext, run *checkRun, in io.Reader, w io.Writer, noPr
 		fmt.Fprintf(w, "\nFAIL %d건(호스트 %d대) — -no-prompt 이므로 묻지 않고 종료합니다 (아무것도 설정하지 않음).\n", len(fails), len(hostSet))
 		return nil
 	}
-	// 실제 적용 가능 건수: 쓰기 대상이 아닌 벤더·같은 BMC 중복 대상은 뺀다 (UNVERIFIED 는 처음부터 fails 에 없음).
+	// 실제 적용 가능 건수: 설정할 수 없는 서버(setBlock)·같은 BMC 중복 대상은 뺀다 (UNVERIFIED 는 처음부터 fails 에 없음).
 	nApp, nAppHosts, nVendor, nDup := 0, 0, 0, 0
 	for _, h := range applyHosts(fails) {
 		switch {
 		case h.DupOf != "":
 			nDup += len(h.Items)
-		case h.Info == nil || !setVendors[h.Info.Vendor]:
+		case blocked(h.Info):
 			nVendor += len(h.Items)
 		default:
 			nApp += len(h.Items)
@@ -644,7 +650,7 @@ func confirmApply(rc *runContext, run *checkRun, in io.Reader, w io.Writer, noPr
 		}
 	}
 	if nVendor+nDup > 0 {
-		fmt.Fprintf(w, "\n※ FAIL %d건(호스트 %d대) 중 %d건은 설정하지 않습니다 (쓰기 대상이 아닌 벤더 %d건, 같은 BMC 중복 대상 %d건 — 결과 파일에 사유 기록)\n",
+		fmt.Fprintf(w, "\n※ FAIL %d건(호스트 %d대) 중 %d건은 설정하지 않습니다 (설정할 수 없는 서버 %d건, 같은 BMC 중복 대상 %d건 — 결과 파일에 사유 기록)\n",
 			len(fails), len(hostSet), nVendor+nDup, nVendor, nDup)
 	}
 	fmt.Fprintf(w, "\n%s", p.cyan(fmt.Sprintf("FAIL %d건(호스트 %d대)을 Pending 으로 설정하시겠습니까? 재부팅은 하지 않습니다. (Y/N): ", nApp, nAppHosts)))

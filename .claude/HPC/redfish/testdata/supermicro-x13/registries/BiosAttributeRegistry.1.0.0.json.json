@@ -1,0 +1,244 @@
+{
+  "@odata.id": "/registries/BiosAttributeRegistry.1.0.0.json",
+  "@odata.type": "#AttributeRegistry.v1_3_5.AttributeRegistry",
+  "Id": "BiosAttributeRegistry",
+  "Name": "BIOS Attribute Registry (mock)",
+  "Language": "en",
+  "RegistryVersion": "1.0.0",
+  "OwningEntity": "Supermicro",
+  "RegistryEntries": {
+    "Attributes": [
+      {
+        "AttributeName": "HyperThreading_00A1",
+        "DisplayName": "Hyper-Threading",
+        "MenuPath": "./Advanced/CPU Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Enable",
+            "ValueDisplayName": "Enable"
+          },
+          {
+            "ValueName": "Disable",
+            "ValueDisplayName": "Disable"
+          }
+        ]
+      },
+      {
+        "AttributeName": "LLCPrefetch_00A2",
+        "DisplayName": "LLC Prefetch",
+        "MenuPath": "./Advanced/CPU Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Enable",
+            "ValueDisplayName": "Enable"
+          },
+          {
+            "ValueName": "Disable",
+            "ValueDisplayName": "Disable"
+          }
+        ]
+      },
+      {
+        "AttributeName": "SNC_00A3",
+        "DisplayName": "SNC (Sub NUMA)",
+        "MenuPath": "./Advanced/Chipset Configuration/Uncore Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Disable",
+            "ValueDisplayName": "Disable"
+          },
+          {
+            "ValueName": "Enable SNC2",
+            "ValueDisplayName": "Enable SNC2"
+          }
+        ]
+      },
+      {
+        "AttributeName": "PowerTechnology_00A4",
+        "DisplayName": "Power Technology",
+        "MenuPath": "./Advanced/CPU Configuration/Advanced Power Management",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Disable",
+            "ValueDisplayName": "Disable"
+          },
+          {
+            "ValueName": "Energy Efficient",
+            "ValueDisplayName": "Energy Efficient"
+          },
+          {
+            "ValueName": "Custom",
+            "ValueDisplayName": "Custom"
+          }
+        ]
+      },
+      {
+        "AttributeName": "PowerPerformanceTuning_00A5",
+        "DisplayName": "Power Performance Tuning",
+        "MenuPath": "./Advanced/CPU Configuration/Advanced Power Management",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": true,
+        "Value": [
+          {
+            "ValueName": "OS Controls EPB",
+            "ValueDisplayName": "OS Controls EPB"
+          },
+          {
+            "ValueName": "BIOS Controls EPB",
+            "ValueDisplayName": "BIOS Controls EPB"
+          }
+        ]
+      },
+      {
+        "AttributeName": "PatrolScrubInterval_00A6",
+        "DisplayName": "Patrol Scrub Interval",
+        "MenuPath": "./Advanced/Chipset Configuration/Memory",
+        "Type": "Integer",
+        "LowerBound": 1,
+        "UpperBound": 24,
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false
+      },
+      {
+        "AttributeName": "QuietPost_00A7",
+        "DisplayName": "Quiet Post",
+        "MenuPath": "./Advanced/Boot Feature",
+        "Type": "Boolean",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false
+      },
+      {
+        "AttributeName": "BootModeSelect_00A8",
+        "DisplayName": "Boot Mode Select",
+        "MenuPath": "./Boot",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Legacy",
+            "ValueDisplayName": "Legacy"
+          },
+          {
+            "ValueName": "UEFI",
+            "ValueDisplayName": "UEFI"
+          }
+        ]
+      },
+      {
+        "AttributeName": "SecurityFunction01",
+        "DisplayName": "Security Function",
+        "MenuPath": "./Security/SED",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Disabled",
+            "ValueDisplayName": "Disabled"
+          },
+          {
+            "ValueName": "Security Erase - PSID",
+            "ValueDisplayName": "Security Erase - PSID"
+          }
+        ]
+      },
+      {
+        "AttributeName": "KMSSecurityPolicy",
+        "DisplayName": "KMS Security Policy",
+        "MenuPath": "./Security",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Disabled",
+            "ValueDisplayName": "Disabled"
+          },
+          {
+            "ValueName": "Enabled",
+            "ValueDisplayName": "Enabled"
+          },
+          {
+            "ValueName": "Reset",
+            "ValueDisplayName": "Reset"
+          },
+          {
+            "ValueName": "Key Rotation",
+            "ValueDisplayName": "Key Rotation"
+          }
+        ]
+      },
+      {
+        "AttributeName": "TurboMode_00A9",
+        "DisplayName": "Turbo Mode",
+        "MenuPath": "./Advanced/CPU Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Enable",
+            "ValueDisplayName": "Enable"
+          },
+          {
+            "ValueName": "Disable",
+            "ValueDisplayName": "Disable"
+          }
+        ]
+      },
+      {
+        "AttributeName": "CPUStepping_00AA",
+        "DisplayName": "CPU Stepping",
+        "MenuPath": "./Advanced/CPU Configuration",
+        "Type": "Enumeration",
+        "ReadOnly": true,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "0x2",
+            "ValueDisplayName": "0x2"
+          }
+        ]
+      },
+      {
+        "AttributeName": "OwnerNote_00AB",
+        "DisplayName": "Owner Note",
+        "MenuPath": "./Main",
+        "Type": "String",
+        "MaxLength": 32,
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false
+      }
+    ]
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

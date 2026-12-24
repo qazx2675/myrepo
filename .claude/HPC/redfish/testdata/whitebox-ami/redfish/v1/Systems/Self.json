@@ -1,0 +1,33 @@
+{
+  "@odata.id": "/redfish/v1/Systems/Self",
+  "@odata.type": "#ComputerSystem.v1_13_0.ComputerSystem",
+  "Id": "Self",
+  "Name": "System",
+  "Manufacturer": "MOCKBUILD Computer",
+  "Model": "MB-2U4N",
+  "SKU": "MOCK",
+  "SerialNumber": "MOCK-SN-12",
+  "BiosVersion": "F12 (mock)",
+  "PowerState": "On",
+  "Bios": {
+    "@odata.id": "/redfish/v1/Systems/Self/Bios"
+  },
+  "Links": {
+    "ManagedBy": [
+      {
+        "@odata.id": "/redfish/v1/Managers/Self"
+      }
+    ]
+  },
+  "Actions": {
+    "#ComputerSystem.Reset": {
+      "target": "/redfish/v1/Systems/Self/Actions/ComputerSystem.Reset"
+    }
+  },
+  "LogServices": {
+    "@odata.id": "/redfish/v1/Systems/Self/LogServices"
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

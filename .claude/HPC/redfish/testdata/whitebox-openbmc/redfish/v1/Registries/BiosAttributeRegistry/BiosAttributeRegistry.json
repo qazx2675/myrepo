@@ -1,0 +1,84 @@
+{
+  "@odata.id": "/redfish/v1/Registries/BiosAttributeRegistry/BiosAttributeRegistry",
+  "@odata.type": "#AttributeRegistry.v1_3_5.AttributeRegistry",
+  "Id": "BiosAttributeRegistry",
+  "Name": "BIOS Attribute Registry (mock)",
+  "Language": "en",
+  "RegistryVersion": "1.0.0",
+  "OwningEntity": "MOCKFORGE",
+  "RegistryEntries": {
+    "Attributes": [
+      {
+        "AttributeName": "SmtMode",
+        "DisplayName": "SMT Mode",
+        "MenuPath": "./Processor",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Enabled",
+            "ValueDisplayName": "Enabled"
+          },
+          {
+            "ValueName": "Disabled",
+            "ValueDisplayName": "Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "LlcPrefetchMode",
+        "DisplayName": "LLC Prefetch",
+        "MenuPath": "./Processor",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Enabled",
+            "ValueDisplayName": "Enabled"
+          },
+          {
+            "ValueName": "Disabled",
+            "ValueDisplayName": "Disabled"
+          }
+        ]
+      },
+      {
+        "AttributeName": "DdrFreqLimit",
+        "DisplayName": "DDR frequency limit",
+        "MenuPath": "./Memory",
+        "Type": "Integer",
+        "LowerBound": 1600,
+        "UpperBound": 6400,
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false
+      },
+      {
+        "AttributeName": "PxeSupport",
+        "DisplayName": "PXE support",
+        "MenuPath": "./Network",
+        "Type": "Enumeration",
+        "ReadOnly": false,
+        "Hidden": false,
+        "GrayOut": false,
+        "Value": [
+          {
+            "ValueName": "Enabled",
+            "ValueDisplayName": "Enabled"
+          },
+          {
+            "ValueName": "Disabled",
+            "ValueDisplayName": "Disabled"
+          }
+        ]
+      }
+    ]
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

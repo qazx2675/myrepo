@@ -1,0 +1,30 @@
+{
+  "@odata.id": "/redfish/v1/Systems/system/Bios",
+  "@odata.type": "#Bios.v1_1_1.Bios",
+  "Id": "Bios",
+  "Name": "Current BIOS Settings",
+  "AttributeRegistry": "BiosAttributeRegistry",
+  "Attributes": {
+    "SmtMode": "Enabled",
+    "LlcPrefetchMode": "Enabled",
+    "DdrFreqLimit": 4800,
+    "PxeSupport": "Enabled"
+  },
+  "@Redfish.Settings": {
+    "@odata.type": "#Settings.v1_3_3.Settings",
+    "SettingsObject": {
+      "@odata.id": "/redfish/v1/Systems/system/Bios/Settings"
+    },
+    "SupportedApplyTimes": [
+      "OnReset"
+    ]
+  },
+  "Actions": {
+    "#Bios.ResetBios": {
+      "target": "/redfish/v1/Systems/system/Bios/Actions/Bios.ResetBios"
+    }
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

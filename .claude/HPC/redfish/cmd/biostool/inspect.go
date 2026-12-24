@@ -40,10 +40,11 @@ type SystemInfo struct {
 
 	SystemPath   string // 사용한 System (여러 개면 첫 번째)
 	BiosPath     string
-	SettingsPath string // Bios 의 SettingsObject, 없으면 추정(Settings/Pending)한 경로. 없으면 빈 문자열
-	SettingsFrom string // "SettingsObject" | "추정" | ""
-	ManagerPath  string // System 을 관리하는 Manager (Links.ManagedBy[0], 없으면 Managers 컬렉션 첫 번째)
-	RegistryPath string // 속성 레지스트리 JSON 의 위치 (Registries/<id> 의 Location[].Uri)
+	SettingsPath string   // Bios 의 SettingsObject, 없으면 추정(Settings/Pending)한 경로. 없으면 빈 문자열
+	SettingsFrom string   // "SettingsObject" | "추정" | ""
+	ApplyTimes   []string // @Redfish.Settings.SupportedApplyTimes (없으면 nil)
+	ManagerPath  string   // System 을 관리하는 Manager (Links.ManagedBy[0], 없으면 Managers 컬렉션 첫 번째)
+	RegistryPath string   // 속성 레지스트리 JSON 의 위치 (Registries/<id> 의 Location[].Uri)
 
 	RegistryID       string   // Bios.AttributeRegistry
 	RegistryFilePath string   // /redfish/v1/Registries/<id>
@@ -162,12 +163,16 @@ func (info *SystemInfo) fillSystem(get getFunc, sysPath string) error {
 	}
 	var bios struct {
 		AttributeRegistry string
-		Settings          struct{ SettingsObject odataLink } `json:"@Redfish.Settings"`
+		Settings          struct {
+			SettingsObject      odataLink
+			SupportedApplyTimes json.RawMessage
+		} `json:"@Redfish.Settings"`
 	}
 	if err := json.Unmarshal(bb, &bios); err != nil {
 		return badJSON("Bios")
 	}
 
+	_ = json.Unmarshal(bios.Settings.SupportedApplyTimes, &info.ApplyTimes)
 	if id := bios.Settings.SettingsObject.ID; id != "" {
 		info.SettingsPath, info.SettingsFrom = id, "SettingsObject"
 	} else {
@@ -359,6 +364,14 @@ type regAttr struct {
 	Values   []string // Enumeration 의 허용값 (ValueName)
 	Lower    string   // Integer 범위 (있을 때)
 	Upper    string
+
+	// 아래는 Dell·HPE·Lenovo 외 서버의 설정 조건에만 씁니다 (setgeneric.go).
+	Display   string // DisplayName
+	Menu      string // MenuPath
+	GrayOut   bool
+	Hidden    bool
+	Immutable bool
+	WriteOnly bool
 }
 
 // attrRegistry 는 속성 레지스트리 (이름은 정확히 일치 우선, 없으면 대소문자 무시).
@@ -394,6 +407,8 @@ func parseRegistry(b []byte) (*attrRegistry, error) {
 			LowerBound    json.RawMessage
 			UpperBound    json.RawMessage
 			Value         []struct{ ValueName string }
+			// 형식이 달라도 항목 전체를 버리지 않게 RawMessage 로 읽는다
+			DisplayName, MenuPath, GrayOut, Hidden, Immutable, WriteOnly json.RawMessage
 		}
 		if json.Unmarshal(raw, &a) != nil || a.AttributeName == "" {
 			continue
@@ -403,12 +418,28 @@ func parseRegistry(b []byte) (*attrRegistry, error) {
 			ra.Values = append(ra.Values, v.ValueName)
 		}
 		ra.Lower, ra.Upper = rawToString(a.LowerBound), rawToString(a.UpperBound)
+		ra.Display, ra.Menu = rawText(a.DisplayName), rawText(a.MenuPath)
+		ra.GrayOut, ra.Hidden, ra.Immutable, ra.WriteOnly = rawTrue(a.GrayOut), rawTrue(a.Hidden), rawTrue(a.Immutable), rawTrue(a.WriteOnly)
 		r.byName[ra.Name] = ra
 		if _, ok := r.byLower[strings.ToLower(ra.Name)]; !ok {
 			r.byLower[strings.ToLower(ra.Name)] = ra
 		}
 	}
 	return r, nil
+}
+
+// rawText 는 JSON 문자열이면 그 값, 아니면 "" 입니다.
+func rawText(raw json.RawMessage) string {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// rawTrue 는 true 또는 "true" 인지 봅니다 (대소문자 무시).
+func rawTrue(raw json.RawMessage) bool {
+	return strings.EqualFold(strings.Trim(strings.TrimSpace(string(raw)), `"`), "true")
 }
 
 // ---- 표준 4항목 이름 후보 탐색 ----

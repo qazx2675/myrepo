@@ -51,9 +51,18 @@ type setItem struct {
 	PendingHost bool   // 이 호스트에 남의 Pending 이 있음 → includePending=false 면 이 호스트는 설정하지 않음
 	Note        string // 미리보기 참고 (PENDING_NO_JOB, Pending 이 이미 목표값 등)
 	Reason      string // 수정제외 사유 (Protected·Excluded 에서만)
+	Label       string // 화면 이름 (Dell·HPE·Lenovo 외 서버에서 속성 이름과 다를 때만, setgeneric.go)
 
 	std     string // 프로파일 std_name (전체비교 항목은 SetSrcCompare, 시스템 프로파일로 보이는 속성은 profileStd)
 	hostIdx int    // u.Check.Hosts 의 위치 (applySetPlan 이 Host 이름과 함께 다시 확인)
+}
+
+// attrText 는 화면에 보일 속성 이름입니다: "ABCD001 (SMT Control)" (화면 이름이 없으면 이름만).
+func (it setItem) attrText() string {
+	if it.Label == "" {
+		return sanitizeDetail(it.Attr)
+	}
+	return sanitizeDetail(it.Attr) + " (" + it.Label + ")"
 }
 
 // allowed 는 목표값으로 인정하는 값들입니다 (프로파일 A|B, 전체비교는 기준값 하나).
@@ -346,8 +355,9 @@ func (p *setPlan) addItems(u *unifiedRun, i int, hc *hostCheck, items []setItem)
 
 	// 4) 호스트 단위 쓰기 가능 여부 (적용 때 runHost 가 다시 막지만 미리보기에 먼저 보인다)
 	switch {
-	case hc.Info == nil || !setVendors[hc.Info.Vendor]:
-		excludeAll(hostNote("쓰기 대상 벤더가 아님 — Dell·HPE·Lenovo 만 설정 (%d건 제외)", len(items)))
+	case blocked(hc.Info):
+		_, why := setBlock(hc.Info)
+		excludeAll(hostNote("%s (%d건 제외)", why, len(items)))
 		return
 	case hc.Info.SettingsPath == "":
 		excludeAll(hostNote("Bios Settings 경로가 없어 설정할 수 없음 (%d건 제외)", len(items)))
@@ -355,6 +365,16 @@ func (p *setPlan) addItems(u *unifiedRun, i int, hc *hostCheck, items []setItem)
 	case normalizeModel(hc.Info.Model) == "":
 		excludeAll(hostNote("BMC 가 보고한 모델명이 비어 있어 설정하지 않음 (%d건 제외)", len(items)))
 		return
+	}
+
+	if genericVendor(hc.Info) { // Supermicro·조립 서버: 레지스트리로 보호 대상을 미리 빼고 화면 이름을 붙인다 (setgeneric.go)
+		if hc.reg == nil {
+			excludeAll(hostNote("속성 레지스트리를 읽지 못해 형식·보호 대상을 확인할 수 없음 (%d건 제외)", len(items)))
+			return
+		}
+		if items = p.planGeneric(hc, items); len(items) == 0 {
+			return
+		}
 	}
 
 	// 5) 남의 Pending: 우리 표준값(이 호스트에 매핑되는 프로파일 행의 허용값)도 이번 목표값도 아닌 Pending (set.go planHost 와 같은 정의)
@@ -523,7 +543,7 @@ func (p *setPlan) Preview() []string {
 			if it.Source == SetSrcCompare {
 				src = "비교서버"
 			}
-			line := fmt.Sprintf("  %s  %s  %s → %s  (%s)", it.Host, sanitizeDetail(it.Attr), fullVal(it.From), fullVal(it.To), src)
+			line := fmt.Sprintf("  %s  %s  %s → %s  (%s)", it.Host, it.attrText(), fullVal(it.From), fullVal(it.To), src)
 			if it.PendingHost {
 				line += "  [남의 Pending]"
 			}
@@ -534,7 +554,7 @@ func (p *setPlan) Preview() []string {
 		}
 	}
 	for _, it := range p.Protected {
-		out = append(out, fmt.Sprintf("[보호] %s %s %s → %s (수정제외: %s)", it.Host, sanitizeDetail(it.Attr), fullVal(it.From), fullVal(it.To), it.Reason))
+		out = append(out, fmt.Sprintf("[보호] %s %s %s → %s (수정제외: %s)", it.Host, it.attrText(), fullVal(it.From), fullVal(it.To), it.Reason))
 	}
 	for _, c := range p.Conflicts {
 		out = append(out, fmt.Sprintf("[충돌] %s %s 프로파일=%s 비교서버=%s (둘 다 설정하지 않음)", c.Host, sanitizeDetail(c.Attr), fullVal(c.ProfileTo), fullVal(c.CompareTo)))
@@ -562,7 +582,7 @@ func (p *setPlan) confirmRows(withItems bool) []string {
 	}
 	var rows []row
 	add := func(it setItem, tag string) {
-		rows = append(rows, row{it.hostIdx, fmt.Sprintf("%s  %s  %s -> %s (%s)", it.Host, sanitizeDetail(it.Attr), fullVal(it.From), fullVal(it.To), tag)})
+		rows = append(rows, row{it.hostIdx, fmt.Sprintf("%s  %s  %s -> %s (%s)", it.Host, it.attrText(), fullVal(it.From), fullVal(it.To), tag)})
 	}
 	if withItems {
 		for _, it := range p.Items {

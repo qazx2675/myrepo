@@ -1,0 +1,36 @@
+{
+  "@odata.id": "/redfish/v1/Systems/1/Bios",
+  "@odata.type": "#Bios.v1_1_1.Bios",
+  "Id": "Bios",
+  "Name": "Current BIOS Settings",
+  "AttributeRegistry": "BiosAttributeRegistry",
+  "Attributes": {
+    "HyperThreading_00A1": "Enable",
+    "LLCPrefetch_00A2": "Enable",
+    "SNC_00A3": "Disable",
+    "PowerTechnology_00A4": "Custom",
+    "PowerPerformanceTuning_00A5": "OS Controls EPB",
+    "PatrolScrubInterval_00A6": 24,
+    "QuietPost_00A7": true,
+    "BootModeSelect_00A8": "UEFI",
+    "SecurityFunction01": "Disabled",
+    "KMSSecurityPolicy": "Disabled",
+    "TurboMode_00A9": "Enable",
+    "CPUStepping_00AA": "0x2",
+    "OwnerNote_00AB": "mock"
+  },
+  "@Redfish.Settings": {
+    "@odata.type": "#Settings.v1_3_3.Settings",
+    "SettingsObject": {
+      "@odata.id": "/redfish/v1/Systems/1/Bios/SD"
+    }
+  },
+  "Actions": {
+    "#Bios.ResetBios": {
+      "target": "/redfish/v1/Systems/1/Bios/Actions/Bios.ResetBios"
+    }
+  },
+  "Oem": {
+    "MockData": true
+  }
+}

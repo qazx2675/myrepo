@@ -1,0 +1,11 @@
+{
+  "@odata.id": "/redfish/v1/Systems/Self/Bios/SD",
+  "@odata.type": "#Bios.v1_1_1.Bios",
+  "Id": "SD",
+  "Name": "Future BIOS Settings",
+  "AttributeRegistry": "BiosAttributeRegistry",
+  "Attributes": {},
+  "Oem": {
+    "MockData": true
+  }
+}

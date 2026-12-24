@@ -344,7 +344,7 @@ func (cd *alignCand) label() string {
 			parts[k] += fmt.Sprintf("(%d)", cnt[v])
 		}
 	}
-	s := fmt.Sprintf("%s   %s -> %s   (%d대)", sanitizeDetail(cd.Attr), strings.Join(parts, " "), fullVal(cd.To), len(cd.Items))
+	s := fmt.Sprintf("%s   %s -> %s   (%d대)", cd.Items[0].attrText(), strings.Join(parts, " "), fullVal(cd.To), len(cd.Items))
 	if cd.BiosDiff > 0 {
 		s += fmt.Sprintf("  %s %d대", alignBiosWarn, cd.BiosDiff)
 	}

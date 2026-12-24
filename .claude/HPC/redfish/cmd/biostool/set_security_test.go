@@ -614,7 +614,7 @@ func TestSecPromptCountsApplicableOnly(t *testing.T) {
 	}
 	var out bytes.Buffer
 	must(t, confirmApply(rc, run, strings.NewReader("n\n"), &out, false, testROpts))
-	for _, w := range []string{"FAIL 1건(호스트 1대)을 Pending 으로 설정하시겠습니까?", "FAIL 3건(호스트 3대) 중 2건은 설정하지 않습니다 (쓰기 대상이 아닌 벤더 1건, 같은 BMC 중복 대상 1건"} {
+	for _, w := range []string{"FAIL 1건(호스트 1대)을 Pending 으로 설정하시겠습니까?", "FAIL 3건(호스트 3대) 중 2건은 설정하지 않습니다 (설정할 수 없는 서버 1건, 같은 BMC 중복 대상 1건"} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("프롬프트에 %q 없음:\n%s", w, out.String())
 		}

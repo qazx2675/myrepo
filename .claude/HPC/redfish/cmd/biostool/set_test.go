@@ -628,12 +628,12 @@ func TestSetVendorNotSupported(t *testing.T) {
 	applyY(t, rc, run)
 	res := applyResults(t, run)
 	wantStatus(t, res, cisco, "IntelHyperThread", StatusSetNotSupportedVendor)
-	wantStatus(t, res, smc, "Hyper-Threading[ALL]", StatusSetNotSupportedVendor)
+	wantStatus(t, res, smc, "Hyper-Threading[ALL]", StatusSetUnsupported) // 수정 경로(SettingsObject)를 알려 주지 않는 BMC
 	if cisco.Writes() != 0 || smc.Writes() != 0 {
 		t.Errorf("Writes cisco=%d smc=%d", cisco.Writes(), smc.Writes())
 	}
 	if cisco.Sessions() != sc || smc.Sessions() != ss {
-		t.Error("쓰기 대상이 아닌 벤더는 설정 단계에서 접속하지 않아야 함")
+		t.Error("쓸 수 없는 서버는 설정 단계에서 접속하지 않아야 함")
 	}
 }
 
