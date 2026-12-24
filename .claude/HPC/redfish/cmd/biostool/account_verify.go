@@ -214,6 +214,16 @@ func writeVerifyResult(dir string, groups [][]*acctHost) (string, error) {
 	return p, writeTSV(p, []string{"host", "ip", "vendor", "model", "user1", "user2", "detail"}, rows)
 }
 
+// confirmVerifyCreate 는 access 의 생성 확인입니다: user1 비밀번호가 의심되면 y 대신 서버 수 n 을 입력해야 예.
+// 물을 수 없을 때(-no-prompt, 터미널 아님)의 안내는 confirmCreateP 와 같습니다.
+func confirmVerifyCreate(pr acctPrompter, what string, n int, suspect bool, af *accountFlags) (bool, error) {
+	if !suspect || af.noPrompt || !prInteractive(pr) {
+		return confirmCreateP(pr, what, af)
+	}
+	fmt.Fprintf(pr.Out(), "\n계정을 만들까요? [%s] 재부팅·BIOS 변경은 없습니다.\n", what)
+	return confirmCount(pr, "만들", n), nil
+}
+
 // confirmReset 은 user2 비밀번호 재설정 여부를 묻습니다 (기본 N: 빈 입력·n·-no-prompt·터미널 아님 = 하지 않음).
 func confirmReset(in *os.File, w io.Writer, n int, user2 string, af *accountFlags) (bool, error) {
 	return confirmResetP(newTermPrompter(in, w, af.stdinOK), n, user2, af)
@@ -428,6 +438,18 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			manual = append(manual, &hostCheck{Target: g[0].Target, Status: StatusAuthFail, Detail: g[0].Detail})
 		}
 	}
+	// user1 비밀번호 오입력이 의심되면 y 대신 서버 수를 받는다 (틀린 비밀번호로 user1 을 만들면 다음 실행의 의심 판정까지 풀린다).
+	suspect := false
+	if len(need)+len(manual) > 0 {
+		var m map[string]*acctState
+		if af.toolDir != "" && !af.noPrompt { // -no-prompt 는 만들지 않으므로 목록에 없는 서버에 로그인해 보지 않는다
+			var err error
+			if m, err = loadAcctState(acctStatePath(af.toolDir)); err != nil {
+				fmt.Fprintln(w, "경고: 상태 파일을 읽지 못했습니다: "+err.Error())
+			}
+		}
+		suspect = verifyPassSuspect(w, env, groups, m, rc.Conf.AuthFailStop)
+	}
 	createStep := "[2/3]"
 	if !withU2 {
 		createStep = "[2/2]"
@@ -455,7 +477,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		if env.dryRun {
 			fmt.Fprintln(w, "dry-run: 위는 만들 계획입니다 (BMC 에 쓰지 않음).")
 		} else {
-			ok, err := confirmCreate(in, w, what, af)
+			ok, err := confirmVerifyCreate(newTermPrompter(in, w, af.stdinOK), what, len(need), suspect, af)
 			if err != nil {
 				return err
 			}
@@ -487,7 +509,12 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			}
 			fmt.Fprintf(w, "  %-28s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"))
 		}
-		done = append(done, manualCreate(env, manual, af, env.dryRun, newTermPrompter(in, w, af.stdinOK), p, workers)...)
+		pr := newTermPrompter(in, w, af.stdinOK)
+		if suspect && !env.dryRun && !af.noPrompt && prInteractive(pr) && !confirmCount(pr, "user1 을 만들", len(manual)) {
+			fmt.Fprintln(w, "계정을 만들지 않습니다.")
+		} else {
+			done = append(done, manualCreate(env, manual, af, env.dryRun, pr, p, workers)...)
+		}
 	}
 
 	// 4. user2 비밀번호 재설정

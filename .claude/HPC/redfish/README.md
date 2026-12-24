@@ -978,6 +978,7 @@ bash bios.sh account               # 점검 → [Y/n] → 호스트마다 admin 
 bash bios.sh access -dry-run       # 확인 + 만들·재설정할 계획만 출력 (BMC 에 쓰지 않음)
 bash bios.sh access                # 확인 → 목록 → [y/N] 생성 → [y/N] user2 비밀번호 재설정
 bash bios.sh access -no-prompt     # 묻지 않고 확인 결과만 (결과 파일 account_verify.tsv)
+# "비밀번호(pass.enc)가 틀렸을 수 있습니다" 경고가 나오면 멈추고 서버 1대에 user1 로 직접 로그인해 확인합니다 (맞으면 y 대신 서버 수 입력)
 ```
 
 - **준비**: `bios.conf` 에 `user2=` 가 있어야 하고 `pass2.enc`(`bash encrypt.sh 2`)가 있어야 합니다. 없으면 래퍼가 어느 파일이 없는지 알려 주고 끝납니다. `rf.conf`(2순위 admin 계정)는 없어도 되며, 없으면 1순위 계정이 안 되는 서버는 보고만 하고 관리자 ID/비밀번호 직접 입력(최대 3회)만 가능합니다.

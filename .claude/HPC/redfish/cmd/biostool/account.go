@@ -1514,6 +1514,8 @@ type accountFlags struct {
 
 	// stateDir 가 있으면(verify -from) 정상으로 확인된 호스트를 상태 파일·todo·보류 파일에 반영합니다 (제안 중지 해제 포함).
 	stateDir string
+	// toolDir 는 verify 가 user1 비밀번호 의심 판정에 쓸 상태 파일의 폴더입니다 (읽기만, passSuspectState).
+	toolDir string
 
 	// create -from: from 은 그 파일 이름(안내용), adminFail 은 기록상 rf.conf 관리자로도 로그인 안 되던 호스트
 	// (서버별 계정이 없는 것만) — 뒤로 미루고 AUTH_FAIL 차단기에 세지 않습니다 (공장 기본값 서버 몇 대가 앞에 있어도 멈추지 않게).
@@ -1638,6 +1640,7 @@ func cmdAccount(args []string) error {
 			return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 확인하려면 -user2 없이)")
 		}
 		af.defaultNo = true
+		af.toolDir = toolDir(co.conf)
 		if *from != "" && !co.dryRun {
 			af.stateDir = toolDir(co.conf)
 		}

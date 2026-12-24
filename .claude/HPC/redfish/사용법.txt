@@ -652,6 +652,7 @@ bash bios.sh account
 #   (-user2) user2 없음 = 1순위 계정으로 생성, user2 있는데 로그인 실패 = 1순위 계정으로 비밀번호를 pass2.enc 값으로 재설정
 #   필요: -user2 일 때만 bios.conf 의 user2= + pass2.enc (bash encrypt.sh 2). rf.conf 는 없어도 됨 (없으면 user1 이 안 되는 서버는 보고만)
 bash bios.sh access -dry-run
+# "비밀번호(pass.enc)가 틀렸을 수 있습니다" 경고가 나오면 멈추고 서버 1대에 user1 로 직접 로그인해 확인 (맞으면 y 대신 서버 수 입력)
 bash bios.sh access
 bash bios.sh access -user2           # user2 도 확인 (계정 유무·로그인만, 권한은 -role)
 bash bios.sh access -role            # user1 권한이 Administrator 인지도 확인 (다르면 권한다름 보고만, 자동 변경 없음)

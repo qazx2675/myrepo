@@ -4,6 +4,11 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 수정 (`access` 의 user1 비밀번호 오입력 방지) - 2026-12-24
+
+- user1 비밀번호를 잘못 저장한 채 `bash bios.sh access`(`account_verify.sh`)의 생성 질문에 `y` 하면 user1 이 없는 서버에 틀린 비밀번호로 계정이 만들어지던 문제: `fix` 와 같은 판정(`passSuspectState`)으로 경고하고 `y` 대신 서버 수를 입력받습니다. 관리자 계정 직접 입력도 같습니다. `-no-prompt` 는 목록에 없는 서버에 로그인해 보지 않습니다.
+- `bin/biostool` sha256 `5ac89440150ac2dd12655a61a4256347adbaced36da103bb406d4e4fbe27527d`. `bin/auth_info` 는 그대로입니다. 모의 서버 시험만 했습니다.
+
 ### 수정 (`fix` 의 user1 비밀번호 오입력 방지, `summary.tsv` 문구) - 2026-12-24
 
 - user1 비밀번호를 잘못 저장한 채 cron 점검 뒤 `bash bios.sh fix` 에 `y` 나 `-y` 로 답하면 정상 서버의 user1 비밀번호가 모두 틀린 값으로 바뀌던 문제: 전에 정상이던 서버(상태 파일 `OK`, 최근 순 3대)에 먼저 로그인해 보고, 모두 거부하면 경고하고 서버 수를 입력받습니다. 확인할 서버가 없으면 거부가 `auth_fail_stop` 대 이상일 때 같은 경고를 냅니다. `-y` 는 이때 user1 을 만들거나 바꾸지 않습니다(`fixPassSuspect`).

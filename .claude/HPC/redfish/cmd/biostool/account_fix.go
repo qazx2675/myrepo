@@ -904,23 +904,46 @@ func fixConfirm(pr acctPrompter, af *accountFlags, q string) bool {
 // fixCanaries 는 user1 비밀번호가 맞는지 볼 때 로그인해 보는 "전에 정상이던 서버" 수입니다.
 const fixCanaries = 3
 
-// fixPassSuspect 는 설정한 user1 비밀번호가 틀린 것으로 의심되는지 봅니다 (읽기 전용, 의심하면 경고를 씀).
-// todo 에는 안 되는 서버만 있으므로, 상태 파일에서 마지막 결과가 OK 인 서버에 user1 로 로그인해 봅니다 (최근 순 fixCanaries 대, 되면 멈춤).
-//   - 이 목록이나 그 서버에서 user1 로 로그인되면 비밀번호는 맞습니다.
-//   - 그 서버들이 거부하면 의심합니다 (거부 대수와 관계없이).
-//   - 답한 서버가 없으면(첫 실행 등) 이 목록에서 거부한 서버가 limit(auth_fail_stop) 이상일 때 의심합니다. limit 0 이면 이 판정은 하지 않습니다.
+// fixPassSuspect 는 fix 목록에서 user1 비밀번호 오입력을 의심하는지 봅니다 (passSuspectState).
 func fixPassSuspect(w io.Writer, env *acctEnv, plans []*fixPlan, m map[string]*acctState, limit int) bool {
 	rejected := 0
 	here := map[string]bool{}
 	for _, pl := range plans {
 		here[pl.row.Key] = true
-		switch h := pl.g[0]; {
-		case h.Status == acctPrimaryOK:
+		switch {
+		case pl.g[0].Status == acctPrimaryOK:
 			return false
 		case pl.row.Case == fixCaseU1Login || pl.manual:
 			rejected++
 		}
 	}
+	return passSuspectState(w, env, rejected, here, m, limit, "이대로 진행하면 그 비밀번호가 서버에 들어가고 이전 비밀번호로 되돌릴 수 없습니다.")
+}
+
+// verifyPassSuspect 는 access(account verify) 목록에서 user1 비밀번호 오입력을 의심하는지 봅니다 (passSuspectState).
+func verifyPassSuspect(w io.Writer, env *acctEnv, groups [][]*acctHost, m map[string]*acctState, limit int) bool {
+	rejected := 0
+	here := map[string]bool{}
+	for _, g := range groups {
+		h := g[0]
+		here[normalizeAcctKey(h.Target.Input)] = true
+		switch {
+		case h.Status == acctPrimaryOK:
+			return false
+		case h.Status == StatusAuthFail || (h.Status == acctNeedCreate && h.u1Listed && !h.disabled):
+			rejected++
+		}
+	}
+	return passSuspectState(w, env, rejected, here, m, limit, "이대로 진행하면 user1 이 없는 서버에 그 비밀번호로 계정이 만들어집니다.")
+}
+
+// passSuspectState 는 이 목록(here)에 user1 로 로그인된 서버가 없을 때, 설정한 user1 비밀번호가 틀린 것으로 의심되는지 봅니다
+// (읽기 전용, 의심하면 risk 를 넣은 경고를 씀). 상태 파일(m)에서 마지막 결과가 OK 인 다른 서버에 user1 로 로그인해 봅니다
+// (최근 순 fixCanaries 대, 되면 멈춤).
+//   - 그 서버에서 user1 로 로그인되면 비밀번호는 맞습니다.
+//   - 그 서버들이 거부하면 의심합니다 (거부 대수와 관계없이).
+//   - 답한 서버가 없으면(첫 실행 등) 이 목록에서 거부한 서버(rejected)가 limit(auth_fail_stop) 이상일 때 의심합니다. limit 0 이면 이 판정은 하지 않습니다.
+func passSuspectState(w io.Writer, env *acctEnv, rejected int, here map[string]bool, m map[string]*acctState, limit int, risk string) bool {
 	var ts []Target
 	for k, st := range m {
 		host, port, ok := splitPort(k)
@@ -932,9 +955,9 @@ func fixPassSuspect(w io.Writer, env *acctEnv, plans []*fixPlan, m map[string]*a
 		}
 	}
 	sort.Slice(ts, func(i, j int) bool { return ts[i].Input < ts[j].Input })
+	u := env.accounts()[0]
 	refused := 0
 	for _, t := range cronCanaries(ts, m, nil, fixCanaries) {
-		u := env.accounts()[0]
 		err := env.verifyLogin(t, u.User, u.Pass)
 		if err == nil {
 			return false
@@ -946,12 +969,11 @@ func fixPassSuspect(w io.Writer, env *acctEnv, plans []*fixPlan, m map[string]*a
 	if refused == 0 && (limit <= 0 || rejected < limit) {
 		return false
 	}
-	fmt.Fprintf(w, "\n경고: 1순위 계정 %s 의 비밀번호(pass.enc)가 틀렸을 수 있습니다. 로그인된 서버가 없고 이 목록 %d대에서 거부되었습니다.\n", env.accounts()[0].User, rejected)
+	fmt.Fprintf(w, "\n경고: 1순위 계정 %s 의 비밀번호(pass.enc)가 틀렸을 수 있습니다. 로그인된 서버가 없고 이 목록 %d대에서 거부되었습니다.\n", u.User, rejected)
 	if refused > 0 {
 		fmt.Fprintf(w, "  전에 정상이던 서버 %d대도 지금은 거부합니다.\n", refused)
 	}
-	fmt.Fprintln(w, "  이대로 진행하면 그 비밀번호가 서버에 들어가고 이전 비밀번호로 되돌릴 수 없습니다.\n"+
-		"  멈추고 서버 1대에 직접 로그인해 확인하십시오. 틀렸으면 bash encrypt.sh 로 다시 입력합니다.")
+	fmt.Fprintln(w, "  "+risk+"\n  멈추고 서버 1대에 직접 로그인해 확인하십시오. 틀렸으면 bash encrypt.sh 로 다시 입력합니다.")
 	return true
 }
 

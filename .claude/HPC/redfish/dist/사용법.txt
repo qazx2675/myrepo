@@ -28,6 +28,7 @@ auth_info -hosts /root/hosts.new
 bash /opt/auth_info/account_create.sh -hosts /root/hosts.new
 
 # user1 로그인 확인
+# (user1 이 없는 서버가 있으면 만들지 묻습니다. 묻지 않게 하려면 -no-prompt)
 bash /opt/auth_info/account_verify.sh
 
 # user2 까지 로그인 확인
