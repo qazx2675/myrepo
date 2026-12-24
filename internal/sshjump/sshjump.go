@@ -322,14 +322,8 @@ func JumpName(jump string) string {
 	return jump
 }
 
-// Main 은 "gosh -sshjump ssh|scp 인자…" 로 불린다. 어떤 경우든 마지막엔 ssh·scp 를 exec 한다.
-func Main(argv []string) int {
-	if len(argv) == 0 || (argv[0] != "ssh" && argv[0] != "scp") {
-		fmt.Fprintln(os.Stderr, "사용법: gosh -sshjump ssh|scp 인자…")
-		return 2
-	}
-	prog, args := argv[0], argv[1:]
-	jump := Value(os.Getenv(EnvName))
+// Apply 는 필요하면 경유를 붙인 인자를 돌려주고, 경유할 때는 안내를 한 번 보인다.
+func Apply(prog, jump string, args []string) []string {
 	final := args
 	if jump != "" {
 		p := Parse(prog, args)
@@ -342,6 +336,17 @@ func Main(argv []string) int {
 			}
 		}
 	}
+	return final
+}
+
+// Main 은 "gosh -sshjump ssh|scp 인자…" 로 불린다. 어떤 경우든 마지막엔 ssh·scp 를 exec 한다.
+func Main(argv []string) int {
+	if len(argv) == 0 || (argv[0] != "ssh" && argv[0] != "scp") {
+		fmt.Fprintln(os.Stderr, "사용법: gosh -sshjump ssh|scp 인자…")
+		return 2
+	}
+	prog, args := argv[0], argv[1:]
+	final := Apply(prog, Value(os.Getenv(EnvName)), args)
 	path, err := exec.LookPath(prog)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: Command not found.\n", prog)

@@ -21,6 +21,8 @@ import (
 	"gosh/internal/hangul"
 	"gosh/internal/history"
 	"gosh/internal/hl"
+
+	"gosh/internal/autostart"
 )
 
 // Config 는 세션 설정이다.
@@ -86,6 +88,7 @@ type Session struct {
 	initPath  string // 하위 셸이 source 할 초기화 파일
 	cleanInit func()
 	vimrcPath string
+	startWait bool // 로그인 셸이 늦어 상태창 없이 기다리는 중 (ssh 로 이어 뜬 gosh)
 	startAt   time.Time
 	initCmd   string
 	capturing bool
@@ -135,6 +138,10 @@ type Session struct {
 	envSet      map[string]bool // 이 세션에서 setenv 한 이름
 	jumpVal     string          // 하위 셸의 GOSH_SSH_JUMP (경유 서버, 비면 경유 안 함)
 	jumpOff     bool            // F3 으로 이 창의 경유를 끔 (새 창은 켜짐)
+	watch       *sshWatch       // 접속 중인 대화형 ssh (셸이 뜰 때까지만 봄)
+	watchOff    bool            // F4 로 멈춤 감지를 끔 (새 창은 켜짐)
+	minNext     string          // 다음 프롬프트에서 최소 셸로 다시 접속할 ssh 줄
+	probeCh     chan probeResult
 	complMode   string
 	cshHistFile string // tcsh $histfile (없으면 ~/.history)
 	lk          lkState
@@ -272,7 +279,11 @@ func Run(cfg Config) (int, error) {
 		n := s.bar()
 		s.out.WriteString(strings.Repeat("\n", n) + fmt.Sprintf("\x1b[%dA", n))
 		s.applyRegion()
-		s.drawStatus()
+		if !cfg.Login {
+			// ssh 로 이어 뜬 gosh 는 하위 로그인 셸이 뜬 뒤에 그린다: 로그인 설정에서 멈추면
+			// 화면에 아무것도 없어야 접속한 쪽 gosh 가 "셸이 안 뜸" 을 알아챈다 (sshwatch.go)
+			s.drawStatus()
+		}
 	}
 	s.flush()
 
@@ -286,6 +297,7 @@ func Run(cfg Config) (int, error) {
 	s.ptyCh = make(chan []byte)
 	s.ptyAck = make(chan struct{})
 	go s.ptyReader()
+	s.probeCh = make(chan probeResult, 4)
 	s.inCh = make(chan []byte)
 	go s.stdinReader()
 	s.sigCh = make(chan os.Signal, 16)
@@ -462,6 +474,8 @@ func (s *Session) loop() int {
 				continue
 			}
 			s.handleInput(b)
+		case r := <-s.probeCh:
+			s.watchProbed(r)
 		case sig := <-s.sigCh:
 			switch sig {
 			case syscall.SIGCHLD:
@@ -611,6 +625,9 @@ func (s *Session) nextDeadline() time.Time {
 	if s.exiting && !s.exitAt.IsZero() {
 		set(s.exitAt.Add(300 * time.Millisecond))
 	}
+	if t, ok := s.watchNext(); ok {
+		set(t)
+	}
 	if s.statusOn {
 		// 시계: 다음 분
 		t := now.Truncate(time.Minute).Add(time.Minute)
@@ -621,6 +638,7 @@ func (s *Session) nextDeadline() time.Time {
 
 func (s *Session) onTimer() {
 	now := time.Now()
+	s.watchTimer()
 	if len(s.hlHold) > 0 && now.Sub(s.hlTime) >= 15*time.Millisecond {
 		s.hlFlushHold()
 		s.afterOutput()
@@ -634,6 +652,15 @@ func (s *Session) onTimer() {
 		b := s.startBuf.Bytes()
 		s.startBuf = bytes.Buffer{}
 		s.mode = mRunning
+		if s.cfg.Login && !shellSpoke(b, s.initCmd) {
+			// 로그인 셸이 아직 ~/.cshrc·~/.login 을 읽는 중(느리거나 멈춤): 상태창 없이 그대로 보여 주며 기다린다.
+			// 초기화 명령은 이미 보내 두었으니 셸이 뜨면 평소처럼 프롬프트로 들어간다
+			s.startWait = true
+			s.handOff()
+			var tmp vtParser
+			tmp.feed(cleanStartup(b, s.initCmd, ""), s)
+			return
+		}
 		b = cleanStartup(b, s.initCmd, startupHelp(s.cfg.Home, s.cfg.Shell))
 		var tmp vtParser
 		tmp.feed(b, s)
@@ -685,6 +712,7 @@ func (s *Session) setStatusMsg(m string, d time.Duration) {
 
 func (s *Session) handleOutput(b []byte) {
 	s.lastOut = time.Now()
+	s.watchOutput(b)
 	s.vt.feed(b, s)
 	if len(b) >= 2 {
 		s.tail = append(s.tail[:0], b[len(b)-2:]...)
@@ -800,6 +828,10 @@ func (s *Session) onMarker(p string) {
 	case p == "A":
 		if s.mode == mStartup {
 			s.finishStartup()
+		}
+		if s.startWait {
+			s.startWait = false
+			s.cleanInit()
 		}
 		s.echo = nil
 		s.hlFlushHold()
@@ -960,6 +992,7 @@ func cutInitEcho(b []byte, cmd string) []byte {
 // enterPrompt 는 프롬프트가 완성되면 편집기를 연다.
 func (s *Session) enterPrompt() {
 	s.mode = mPrompt
+	s.watch = nil
 	if !s.takeBack() {
 		s.keepAboveBar()
 	}
@@ -976,6 +1009,20 @@ func (s *Session) enterPrompt() {
 	s.navIdx = -1
 	s.drawn = false
 	s.curRow, s.endRow, s.panelRows = 0, 0, 0
+	if s.minNext != "" {
+		// 멈춘 ssh 에서 y 를 눌렀다: 같은 서버에 최소 셸로 다시 접속
+		line := s.minNext
+		s.minNext = ""
+		host, _ := autostart.SSHTarget(line)
+		if cmd, h, why := s.minCommand(line, host); why == "" {
+			s.mode = mRunning
+			s.rawTyped, s.typeahead = s.rawTyped[:0], nil
+			s.runMin(cmd, h)
+			return
+		} else {
+			s.out.WriteString("\x1b[33m[gosh] " + why + "\x1b[0m\r\n")
+		}
+	}
 	s.out.WriteString("\x1b[?2004h")
 	if len(s.queue) > 0 {
 		s.runQueued()

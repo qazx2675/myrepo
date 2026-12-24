@@ -121,7 +121,7 @@ useradd|usermod : -u -g -G -d -s -c -m -M -r -e -f -L -U -a -p -l --uid= --gid= 
 usermod|userdel|passwd|chage|id|groups|su : @user
 usermod -g|-G|--gid|--groups|useradd -g|-G : @group
 useradd|usermod -s|--shell : /bin/bash /bin/csh /bin/tcsh /bin/sh /sbin/nologin
-ssh : -l -p -i -o -t -T -v -X -Y -A -L -R -D -N -f -C -q -J -F -4 -6
+ssh : -min -l -p -i -o -t -T -v -X -Y -A -L -R -D -N -f -C -q -J -F -4 -6
 ssh -o : StrictHostKeyChecking=no UserKnownHostsFile=/dev/null ConnectTimeout= ServerAliveInterval= BatchMode=yes PasswordAuthentication=no
 ssh -l : @user
 scp : -r -p -P -i -o -v -q -C -3 -4 -6 -l

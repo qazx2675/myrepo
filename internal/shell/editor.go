@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"gosh/internal/autostart"
 	"gosh/internal/bridge"
 	"gosh/internal/guard"
 	"gosh/internal/hangul"
@@ -121,6 +122,9 @@ func (s *Session) flushPreeditPTY() {
 
 // runningKey 는 명령 실행 중 키 입력을 처리한다 (기본은 그대로 PTY 로).
 func (s *Session) runningKey(k key) {
+	if s.watchKey(k) {
+		return
+	}
 	if s.runPasteKey(k) {
 		return
 	}
@@ -321,6 +325,11 @@ func (s *Session) promptKey(k key) {
 				s.toggleJump()
 				return
 			}
+		case 4:
+			if s.ui == uiNormal {
+				s.toggleWatch()
+				return
+			}
 		}
 	case kAlt:
 		switch k.r {
@@ -504,6 +513,14 @@ func (s *Session) runLine(line string) {
 		s.redrawPrompt()
 		return
 	}
+	if cmd, host, why := s.minLine(trim); why != "" {
+		s.out.WriteString("\x1b[33m[gosh] " + why + "\x1b[0m\r\n")
+		s.redrawPrompt()
+		return
+	} else if cmd != "" {
+		s.runMin(cmd, host)
+		return
+	}
 	if s.builtin(trim) {
 		s.redrawPrompt()
 		return
@@ -526,6 +543,8 @@ func (s *Session) dispatch(line string) {
 		send = r.Line
 	}
 	handoff := s.sshHandoff(send)
+	typed := send
+	watchHost, watch := autostart.SSHTarget(send)
 	if r, host := s.sshRewrite(send); host != "" {
 		s.out.WriteString("\x1b[2;36m[gosh] " + host + " 에서도 gosh 로 이어 갑니다 (NFS 에 닿지 않으면 평소 셸 · 끄기 setenv GOSH_SSH_AUTO off)\x1b[0m\r\n")
 		send = r
@@ -560,6 +579,9 @@ func (s *Session) dispatch(line string) {
 	}
 	s.updateKnown(send)
 	s.hlBeforeRun(send)
+	if watch && !s.aliases["ssh"] {
+		s.watchStart(typed, watchHost, false)
+	}
 	s.writePTY([]byte(send + "\n"))
 }
 

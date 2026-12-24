@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"gosh/internal/sshjump"
+	"gosh/internal/sshmin"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,6 +40,10 @@ func main() {
 	if len(args) > 0 && args[0] == "-sshjump" {
 		// gosh 가 GOSH_SSH_JUMP 가 있을 때 ssh·scp 줄 앞에 붙인다 (하위 셸에서 실행됨)
 		os.Exit(sshjump.Main(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "-sshmin" {
+		// "ssh -min 서버": 최소 셸로 접속 (하위 셸에서 실행됨)
+		os.Exit(sshmin.Main(args[1:]))
 	}
 	// "gosh ipinfo ..." 처럼 하위 명령으로도 부를 수 있다
 	if name == "gosh" || strings.HasPrefix(name, "gosh") {

@@ -137,6 +137,11 @@ func (s *Session) toggleJump() {
 			msg = "[gosh] ssh·scp 경유 켬 (이 창). 직접 닿지 않는 서버는 " + name + " 경유로 접속합니다. 끄기: F3"
 		}
 	}
+	s.promptNote(msg)
+}
+
+// promptNote 는 프롬프트에서 치던 줄과 커서를 그대로 둔 채 안내 한 줄을 끼워 넣는다.
+func (s *Session) promptNote(msg string) {
 	saved := append([]rune(nil), s.buf.r...)
 	cur := s.buf.cur
 	s.finishLine()

@@ -28,6 +28,10 @@ Ctrl+C              입력 취소                Ctrl+D  빈 줄에서 gosh 종�
 ssh 호스트           etc/autostart.conf 의 호스트(예 svr*)면 접속한 서버에서도 gosh 가 이어서 뜸 (그 서버엔 설정 없음, NFS 에 닿지 않으면 평소 셸)
 경유 서버           ~/.cshrc 에 setenv GOSH_SSH_JUMP jumphost → ping 이 안 닿는 서버는 ssh·scp 가 jumphost 경유(-J)로 접속
                     (F3 으로 이 창만 끄기·켜기 · gossh·goscp 와 이미 -J 를 쓴 줄은 그대로)
+ssh -min 서버       최소 셸(/bin/sh)로 접속: autofs·NFS 가 멈춰 로그인 셸이 안 뜨는 서버용 (경유도 그대로, 나가기 exit)
+                    명령은 로컬 폴더에서만 찾음. /usr/bin/uptime 처럼 전체 경로도 됨. 멈춘 폴더로 cd·ls 하거나 df 를 치면 다시 멈춤
+ssh 가 멈추면       로그인 뒤 10초 넘게 셸이 안 뜨면 묻습니다: y 최소 셸로 · n 계속 기다리기 · Ctrl+C 취소
+                    셸이 뜨기 전 Ctrl+C 는 언제나 접속 취소 · F4 로 이 창만 묻기 끄기·켜기 · 이미 들어간 뒤 멈추면 Enter 다음 ~. 으로 끊기
 == 바로가기 lk
 lk -s 이름          지금 폴더를 바로가기로 등록 (이름은 짧게 권장: 2~6자, 예 lk -s as)
 lk 이름             그 폴더로 이동          lk  목록 · lk -d 이름  지우기

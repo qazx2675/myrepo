@@ -272,6 +272,7 @@ desc git commit 커밋
 desc git checkout 브랜치·파일 바꾸기
 desc git branch 브랜치
 desc git clone 저장소 복사
+desc ssh -min 최소 셸로 (autofs·NFS 멈춘 서버)
 desc ssh -l 사용자 이름
 desc ssh -p 포트
 desc ssh -i 키 파일
