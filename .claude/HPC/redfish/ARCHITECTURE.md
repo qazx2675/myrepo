@@ -11,6 +11,7 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `main.go` | CLI 진입점. 서브커맨드(`bios`·`check`·`allcheck`·`dump`·`encrypt`·`ucsm`·`account`)·공통 플래그·`usageText`, `prepare`(conf → 대상 해석 → 비밀번호 복호화), 실행 요약 출력 |
 | `conf.go` | `bios.conf` 파서와 기본값(`Config`). 알 수 없는 키·비밀번호 키는 오류. 통합 점검 키 `exclude_attrs`·`allcheck_set`·`protect_attrs`·`refs_dir`·`auto_profile` 포함 |
 | `account.go` | `biostool account create|change|verify` 본체: 점검(`probeCreate`)·생성(`createOnHost`)·검증·롤백(`rollbackCreate`)·변경(`changeOnHost`), 벤더별 생성 단계(`planCreate`), 워커풀+웜업(`runAcctPool`), 결과 `account_result.tsv`·요약·Y/n |
+| `account_overwrite.go` | `account create` 전용: 있으면 완료·하나라도 없으면 둘 다 맞춤 판정(`planOverwrite`), 적용(`applyGroup`), `account_retry.txt`·안내 |
 | `account_gate.go` | 계정 쓰기 본문 검사(`checkAccountCreateBody`·`checkAccountPatchBody`): 허용 키·값·형태를 고정 (`redfish.go` `checkBody` 가 호출) |
 | `account_input.go` · `account_tty_linux.go` · `account_tty_other.go` | 새 비밀번호 터미널 입력(`*` 표시·2번 입력·붙여넣기 거부), csh 명령 인용(`cshQuote`), 입력 버퍼 비우기. raw 입력은 리눅스 전용(`syscall` ioctl) |
 | `account_role_ask.go` | `bios.conf` 에 user2 권한(`user2_role`·`user2_role_<벤더>`)이 없을 때 계정 생성 직전에 권한을 묻는 `askUser2Roles` (벤더마다 한 번, 답은 `acctEnv.asked`) |

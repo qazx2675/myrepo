@@ -1693,7 +1693,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	n := len(rc.Targets)
 	groups := make([][]*acctHost, n) // 호스트마다 계정 칸 (1순위가 첫 칸)
 	authStop := rc.Conf.AuthFailStop
-	fmt.Printf("\n[1/2] 점검 중 (읽기 전용, 1순위 계정 → 안 되면 2순위 계정 1회)\n")
+	fmt.Printf("\n[1/2] 점검 중 (읽기 전용, 1순위 계정 → 안 되면 2순위 계정 1회, user2 가 안 보이면 관리자로 목록 재확인)\n")
 	sweepHosts(n, workers, authStop,
 		func(i int) hostOutcome {
 			groups[i] = env.probeCreateAll(rc.Targets[i])
@@ -1774,7 +1774,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 				ok, _ = pr.Confirm(fmt.Sprintf("\n기존 계정 %d개의 비밀번호를 덮어쓸까요? 이전 비밀번호는 되돌릴 수 없습니다.", resets), false)
 			}
 			if !ok {
-				fmt.Println("덮어쓰지 않습니다.")
+				fmt.Printf("덮어쓰지 않습니다. 기존 계정 %d개는 결과에 NEED_RESET 으로 남고, 덮어쓸 때까지 다음 실행에도 대상으로 나옵니다.\n", resets)
 				for _, h := range flattenAcct(need) {
 					h.reset = false
 				}

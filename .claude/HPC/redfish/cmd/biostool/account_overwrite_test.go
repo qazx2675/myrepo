@@ -9,8 +9,12 @@ import (
 	"biostool/internal/mockbmc"
 )
 
-func owMock(t *testing.T, seed ...mockbmc.Account) (*mockbmc.Server, *acctEnv) {
-	s := acctMock(t, "hpe-dl360gen10", &mockbmc.AccountOptions{Slots: seed})
+// ilo4 면 현장의 HPE iLO4 처럼 끝 "/" 없는 요청에 308, 틀린 로그인에 400 을 돌려주는 모의 서버를 씁니다.
+func owMock(t *testing.T, ilo4 bool, seed ...mockbmc.Account) (*mockbmc.Server, *acctEnv) {
+	s := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
+		o.User, o.Pass, o.OpenServiceRoot, o.Accounts = fbUser, fbPass, true, &mockbmc.AccountOptions{Slots: seed}
+		o.SlashRedirect, o.BadLogin400 = ilo4, ilo4
+	})
 	env := acctEnvFor(t, "hpe")
 	twoSpecs(env, roleOperator)
 	env.createMode = true
@@ -43,8 +47,12 @@ func TestPlanOverwrite(t *testing.T) {
 		{"user1 다름 + user2 없음", []mockbmc.Account{u1bad}, false, acctNeedReset, acctNeedCreate, true, "PASS_RESET CREATED"},
 		{"둘 다 없음", nil, false, acctNeedCreate, acctNeedCreate, true, "CREATED CREATED"},
 	}
-	for _, tc := range cases {
-		s, env := owMock(t, append([]mockbmc.Account{acc("keep", "keep-pass", "ReadOnly")}, tc.seed...)...)
+	for i := 0; i < 2*len(cases); i++ {
+		tc, ilo4 := cases[i%len(cases)], i >= len(cases)
+		if ilo4 {
+			tc.name += " (iLO4)"
+		}
+		s, env := owMock(t, ilo4, append([]mockbmc.Account{acc("keep", "keep-pass", "ReadOnly")}, tc.seed...)...)
 		env.loginCheck = tc.verify
 		hs := env.probeCreateAll(acctTarget(t, s))
 		if hs[0].Status != tc.want1 || hs[1].Status != tc.want2 {
@@ -75,8 +83,9 @@ func TestCreateAsksBeforeOverwrite(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		reset bool
-	}{{"y\ny\n", true}, {"y\n\n", false}, {"y\nn\n", false}} {
-		s, env := owMock(t, acc(testUser, "old-1", "Administrator"))
+		ilo4  bool
+	}{{"y\ny\n", true, false}, {"y\n\n", false, false}, {"y\nn\n", false, false}, {"y\ny\n", true, true}} {
+		s, env := owMock(t, tc.ilo4, acc(testUser, "old-1", "Administrator"))
 		dir := t.TempDir()
 		in := filepath.Join(dir, "in")
 		if err := os.WriteFile(in, []byte(tc.input), 0o600); err != nil {

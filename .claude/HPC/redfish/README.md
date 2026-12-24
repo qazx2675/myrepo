@@ -1361,6 +1361,7 @@ $ bash account_create.sh
 | `PRIMARY_OK` | 1순위 계정으로 이미 로그인됨(만들 필요 없음) |
 | `PRESENT` | 두 번째 계정(`user2`)이 계정 목록에 이미 있음(만들 필요 없음) |
 | `SKIP_EXISTS` | 같은 id 가 이미 있음(덮어쓰지 않음). 비밀번호가 다르면 change 또는 BMC 에서 확인 |
+| `NEED_RESET` | (`account create`) 계정은 있으나 로그인되지 않거나, 짝 계정이 없어 비밀번호를 설정값으로 덮어쓸 대상. `[y/N]` 에 y 해야 덮어씁니다 |
 | `NO_ADMIN` | rf.conf 에 이 벤더 admin 이 없거나 벤더를 식별하지 못함 |
 | `REJECTED` / `NO_FREE_SLOT` | BMC 가 거부(암호 정책·권한 등, 사유가 detail 에) / 빈 슬롯 없음 |
 | `VERIFY_FAIL_ROLLED_BACK` | 검증 로그인 실패 → 만든 계정을 되돌림 |
