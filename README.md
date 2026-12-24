@@ -38,6 +38,14 @@
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
 
+## 2026-12-25 업데이트 (BIOS 점검과 계정 도구 분리)
+
+| 문서 폴더 | 다시 올릴 페이지 | 바뀐 것 |
+|---|---|---|
+| [`auth_info_docs/`](./auth_info_docs/README.md) | `auth_info.xhtml` (PNG 7장 교체) | 명령 통일(`auth_info create`·`verify`·`fix`·`passwd`), 화면 한글, 동시 실행 수 바꾸기, 100MB 자동 정리 |
+| [`redfish_docs/`](./redfish_docs/README.md) | `redfish.xhtml` (PNG 10장), `redfish_guide.xhtml` (PNG 6장) | `bios.sh` 는 BIOS, `auth_info` 는 계정. Supermicro·조립 서버 수정, 한글 화면과 파일 코드 대조표, 한글이 깨지는 터미널 |
+| 목차 | `99_tools_index.xhtml` | 위 두 도구의 명령과 설명 |
+
 ## 2026-12-24 Confluence Intelligence 점검 (모든 페이지를 다시 붙여 넣기)
 
 모든 `.xhtml` 34개의 본문이 바뀌었습니다. **그림은 바뀌지 않았으므로 이미 첨부한 PNG 는 그대로 두고 본문만 다시 붙여 넣습니다.**
@@ -71,8 +79,8 @@
 | `ldap_setting_docs/ldap_setting.xhtml` | ldap_setting 사용 안내 (LDAP·DNS·NTP·autofs 변경) |
 | `OS_환경설정_체크_docs/os_config_check.xhtml` | OS 환경설정 체크 사용 안내 |
 | `pm_monitor_docs/pm_monitor.xhtml` | pm_monitor 사용 안내 (OS 설치 진행 감시) |
-| `redfish_docs/redfish.xhtml` | redfish 사용 안내 (BIOS 점검·BMC 계정) |
-| `redfish_docs/redfish_guide.xhtml` | redfish 관리망 계정 점검 안내 (access·cron·fix) |
+| `redfish_docs/redfish.xhtml` | redfish 사용 안내 (BIOS 점검·수정, bios.sh) |
+| `redfish_docs/redfish_guide.xhtml` | 관리망 계정 점검 안내 (auth_info verify·cron·fix) |
 | `rhel_log_check_docs/rhel_log_check.xhtml` | 레드햇 log check 사용 안내 (서버 장애 로그 점검) |
 | `setup_check_docs/setup_check.xhtml` | setup_check 사용 안내 (new_setup, 신규 설치 점검) |
 | `stress-test_docs/stress_test.xhtml` | stress-test 사용 안내 (CPU 부하테스트) |
@@ -106,7 +114,7 @@
 | HPC | [`ip_change_docs/`](./ip_change_docs/README.md) | `ip_change.xhtml` (10장) · `ip_change_guide.xhtml` (10장) |
 | HPC | [`ldap_setting_docs/`](./ldap_setting_docs/README.md) | `ldap_setting.xhtml` (4장) |
 | HPC | [`pm_monitor_docs/`](./pm_monitor_docs/README.md) | `pm_monitor.xhtml` (6장) |
-| HPC | [`redfish_docs/`](./redfish_docs/README.md) | `redfish.xhtml` (5장) · `redfish_guide.xhtml` (5장) |
+| HPC | [`redfish_docs/`](./redfish_docs/README.md) | `redfish.xhtml` (10장) · `redfish_guide.xhtml` (6장) |
 | HPC | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | `rhel_log_check.xhtml` (4장) |
 | HPC | [`setup_check_docs/`](./setup_check_docs/README.md) | `setup_check.xhtml` (5장) |
 | HPC | [`조사_docs/`](./조사_docs/README.md) | `survey.xhtml` (2장) |
@@ -174,12 +182,12 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H9` | `T3` | [`ldap_setting_docs/`](./ldap_setting_docs/README.md) | [`ldap_setting.xhtml`](./ldap_setting_docs/ldap_setting.xhtml) | `./ldap_change.sh` 로 사이트별 LDAP·DNS·NTP·autofs 설정 키 갱신, 수동 입력·미리보기·체크·롤백 (흐름도 PNG 4장) |
 | `H10` | `T3` | [`OS_환경설정_체크_docs/`](./OS_환경설정_체크_docs/README.md) | [`os_config_check.xhtml`](./OS_환경설정_체크_docs/os_config_check.xhtml) | OS 배포 후 상태 점검·환경설정 적용·재점검 일괄 Bash |
 | `H11` | `T4` | [`pm_monitor_docs/`](./pm_monitor_docs/README.md) | [`pm_monitor.xhtml`](./pm_monitor_docs/pm_monitor.xhtml) | (v0.5.0) 1분 주기 ping·22포트·`gossh -pm` 기반 OS 설치 상태 판정 TUI. yum 모드(`yum update` 후 커널 변경 감시), 설정 조사(`oklist.txt` 기준 비교, `.res` 저장), 12시간 백그라운드 수집 |
-| `H12` | `T3` | [`redfish_docs/`](./redfish_docs/README.md) | [`redfish.xhtml`](./redfish_docs/redfish.xhtml) | BMC Redfish API 기반 BIOS 표준값 점검·전체비교·Pending 설정, BMC 계정 생성·비밀번호 변경·벤더 암호화 키 생성을 `bash bios.sh` 하나로 실행하는 바이너리+래퍼. 관리망 계정 점검(`access`·`access -cron`·`fix`, 5-1절)과 변경 안내 `redfish_guide.xhtml`(PNG 4장) 포함 |
+| `H12` | `T3` | [`redfish_docs/`](./redfish_docs/README.md) | [`redfish.xhtml`](./redfish_docs/redfish.xhtml) | BMC Redfish API 기반 BIOS 표준값 점검·전체비교·수정을 `bash bios.sh` 로 실행하는 바이너리+래퍼. 계정 기능은 `auth_info` 가 하며, 관리망 계정 점검 안내 `redfish_guide.xhtml`(PNG 6장) 포함 |
 | `H13` | `T2` | [`setup_check_docs/`](./setup_check_docs/README.md) | [`setup_check.xhtml`](./setup_check_docs/setup_check.xhtml) | 신규 OS 설치 5상태 일괄 판정 및 `config_check`·`stress-test`(`-run`) 자동 연계 도구 |
 | `H14` | `T2` | [`stress-test_docs/`](./stress-test_docs/README.md) | [`stress_test.xhtml`](./stress-test_docs/stress_test.xhtml) | AWX `cpu`/`stress-ng` 부하 실행 및 `gossh` `/proc/loadavg` 1분 로드 감시·실행 판정 바이너리 |
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
 | `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
-| `H19` | `T3` | [`auth_info_docs/`](./auth_info_docs/README.md) | [`auth_info.xhtml`](./auth_info_docs/auth_info.xhtml) | 여러 서버의 BMC(iLO·iDRAC·XCC 등)에 공용 계정 user1·user2 를 만들고 확인하는 배포판(`auth_info-dist` 브랜치, `install.sh`). 결과 화면 `auth_info` 에서 안 된 서버만 다시 실행하고 관리자 계정을 고침 (PNG 7장) |
+| `H19` | `T3` | [`auth_info_docs/`](./auth_info_docs/README.md) | [`auth_info.xhtml`](./auth_info_docs/auth_info.xhtml) | 여러 서버의 BMC(iLO·iDRAC·XCC 등)에 공용 계정 user1·user2 를 만들고 확인하는 배포판(`auth_info-dist` 브랜치, `install.sh`). `bios.sh` 없이 혼자 작동. 결과 화면 `auth_info` 에서 안 된 서버만 다시 실행하고 관리자 계정을 고침 (PNG 7장) |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 8장 포함) |
 | `H18` | `T2` | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | [`gpu_check.xhtml`](./GPU_체크스크립트_docs/gpu_check.xhtml) | GPU 전력 제한(최대 전력의 75%)과 systemd 서비스 상태를 읽기 전용으로 점검하는 Bash 스크립트. gossh 로 일괄 실행 후 `grep FAIL` (PNG 2장) |
 

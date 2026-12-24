@@ -36,8 +36,8 @@
     <tr><td>서버에 LDAP·DNS·NTP·autofs 설정을 적용한다</td><td><code>ldap_setting</code></td><td><code>./ldap_change.sh</code></td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>서버의 LDAP·DNS·NTP·autofs 설정이 맞는지 확인한다 (읽기 전용)</td><td><code>ldap_check</code></td><td><code>bash ldap_check.sh</code> (여러 서버: <code>gossh -script -w hosts.txt</code>)</td><td>AWX 표준 절차를 먼저 쓰십시오. AWX 로 실행할 수 없을 때만 씁니다.</td></tr>
     <tr><td>BIOS 설정을 표준값과 비교하거나 바꾼다</td><td><code>redfish</code></td><td><code>bash bios.sh</code></td><td>BMC Redfish API 를 사용합니다.</td></tr>
-    <tr><td>여러 서버의 BMC(iLO·iDRAC·XCC)에 공용 계정(user1·user2)을 만들고, 안 된 서버만 다시 실행한다</td><td><code>auth_info</code></td><td><code>bash /opt/auth_info/account_create.sh</code> → 결과 화면 <code>auth_info</code></td><td>재부팅·BIOS 변경은 하지 않습니다. RHEL8·RHEL6 관리 서버에서 씁니다.</td></tr>
-    <tr><td>관리망 BMC 공용 계정(user1·user2)으로 로그인되는지 확인하고 조치한다</td><td><code>redfish</code> (관리망 계정 점검)</td><td><code>bash bios.sh access</code> / 매일 점검 <code>bash bios.sh access -cron</code> / 조치 <code>bash bios.sh fix</code></td><td>cron 점검은 읽기 전용이고 한 달에 한 번씩 확인합니다. redfish 문서 5-1절.</td></tr>
+    <tr><td>여러 서버의 BMC(iLO·iDRAC·XCC)에 공용 계정(user1·user2)을 만들고, 안 된 서버만 다시 실행한다</td><td><code>auth_info</code></td><td><code>auth_info create</code> → 결과 화면 <code>auth_info</code></td><td>재부팅·BIOS 변경은 하지 않습니다. RHEL8·RHEL6 관리 서버에서 씁니다.</td></tr>
+    <tr><td>관리망 BMC 공용 계정(user1·user2)으로 로그인되는지 확인하고 조치한다</td><td><code>auth_info</code> (관리망 계정 점검)</td><td><code>auth_info verify</code> / 매일 점검 <code>auth_info verify -cron</code> / 조치 <code>auth_info fix</code></td><td>cron 점검은 읽기 전용이고 한 달에 한 번씩 확인합니다. redfish 문서 5-1절.</td></tr>
     <tr><td>여러 서버에 파일이나 디렉토리를 복사(배포)한다</td><td><code>goscp</code></td><td><code>goscp -w hosts.txt ./app.conf /etc/myapp/app.conf</code></td><td>도착 경로·크기·SHA-256 을 확인하고 기존 파일은 <code>.bak</code> 으로 백업합니다. 1대는 <code>goscp ./파일 호스트:/경로</code>.</td></tr>
     <tr><td>여러 서버의 치명 장애 로그·재부팅·CPU/메모리 고부하 시점을 점검한다 (읽기 전용)</td><td>레드햇 log check (<code>rhel-health-check</code>)</td><td><code>./health_check.sh</code> (질문 없이: <code>./health_check.sh -y --hosts hosts.txt</code>)</td><td>리포트는 맨 아래 전체 요약부터 읽습니다. <code>LOG/health-report-&lt;시각&gt;.txt</code> 에 저장합니다.</td></tr>
     <tr><td>도구 폴더로 바로 이동하거나, 어떤 도구·명령을 쓸지 질문으로 찾는다</td><td>통합관리툴 (<code>toolhub</code>, 명령 <code>mn</code>)</td><td><code>mn</code> / <code>mnc -q "질문"</code></td><td>예전 <code>mn</code> 을 대체합니다. 명령을 실행하지 않고 보여 주기만 합니다.</td></tr>
@@ -68,7 +68,7 @@
     <tr><td><code>gossh</code> 와 <code>goscp</code></td><td>명령을 실행하면 <code>gossh</code>. 파일을 복사하면 <code>goscp</code>. 인증과 결과 파일(<code>_res_*</code>) 규칙은 같습니다.</td></tr>
     <tr><td><code>gossh</code> 와 <code>gosh</code></td><td>여러 서버에 명령을 보내면 <code>gossh</code>. 내 터미널에서 명령 제안·기록 검색을 쓰면 <code>gosh</code>.</td></tr>
     <tr><td><code>gpu_install</code> 과 GPU 체크스크립트</td><td>드라이버·DCGM 을 설치하면 <code>gpu_install</code>. 전력 제한이 맞는지 확인만 하면 GPU 체크스크립트.</td></tr>
-    <tr><td><code>auth_info</code> 와 <code>redfish</code></td><td>BMC 계정만 만들고 확인하면 <code>auth_info</code>. BIOS 점검·설정까지 하면 <code>redfish</code>. 계정 기능은 두 도구가 같습니다.</td></tr>
+    <tr><td><code>auth_info</code> 와 <code>redfish</code></td><td>BMC 계정만 만들고 확인하면 <code>auth_info</code>. BIOS 를 점검하고 고치면 <code>redfish</code>(<code>bash bios.sh</code>). 둘 다 혼자 작동하고, 함께 쓰면 비밀번호 파일을 같이 씁니다. <code>bios.sh</code> 에서 계정 명령을 입력하면 <code>auth_info</code> 가 실행됩니다.</td></tr>
     <tr><td><code>setup_check</code> 와 <code>config_check</code></td><td>OS 설치가 끝났는지부터 보면 <code>setup_check</code>. 설치가 끝난 서버의 OS 설정만 점검·수정하면 <code>config_check</code>.</td></tr>
   </tbody>
 </table>
@@ -88,7 +88,7 @@
     <tr><th>도구 이름</th><th>분류</th><th>한 줄 설명</th><th>서버 변경</th><th>주의</th></tr>
   </thead>
   <tbody>
-    <tr><td><code>auth_info</code></td><td>HPC</td><td>여러 서버의 BMC 에 공용 계정(user1·user2)을 만들고 로그인을 확인. 결과 화면에서 안 된 서버만 다시 실행</td><td>함 (BMC 계정)</td><td>있는 계정의 비밀번호를 덮어쓰면 되돌릴 수 없습니다.</td></tr>
+    <tr><td><code>auth_info</code></td><td>HPC</td><td>여러 서버의 BMC 에 공용 계정(user1·user2)을 만들고 로그인을 확인. 결과 화면에서 안 된 서버만 다시 실행. 매일 점검(cron)·조치·비밀번호 변경</td><td>함 (BMC 계정)</td><td>있는 계정의 비밀번호를 덮어쓰면 되돌릴 수 없습니다.</td></tr>
     <tr><td><code>auto_setup</code></td><td>HPC</td><td>AWX OS 설치 뒤 ping·준비확인을 감시해 config_check(설정체크·설정수정)를 자동 실행하는 데몬 + TUI. LDAP 비교·복원, IP·LDAP 변경 메뉴 포함</td><td>함</td><td>늦게 READY 된 서버(기본 24시간)는 <code>보류</code> 로 둡니다.</td></tr>
     <tr><td><code>awx_script</code></td><td>HPC</td><td>노드정보 수집·가공 후 AWX 인벤토리·DHCP·PXE 를 등록하는 스크립트 묶음</td><td>함</td><td>-</td></tr>
     <tr><td><code>config_check</code></td><td>HPC</td><td>OS 설정 체크 → 설정 적용 → 재체크 → 벤더 코멘트 생성</td><td>함</td><td>-</td></tr>
@@ -104,7 +104,7 @@
     <tr><td><code>ldap_setting</code></td><td>HPC</td><td>사이트별 LDAP·DNS·NTP·autofs 설정을 적용하고 필요한 서비스만 재시작 (실행: <code>./ldap_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>OS 환경설정 체크</code></td><td>HPC</td><td>OS 배포 뒤 점검 → 설정 적용 → 재점검을 하는 단독 스크립트</td><td>함</td><td>-</td></tr>
     <tr><td><code>pm_monitor</code></td><td>HPC</td><td>PM 서버 OS 설치·yum 커널 변경·설정을 1분마다 감시하는 TUI (v0.5.0)</td><td>안 함</td><td>-</td></tr>
-    <tr><td><code>redfish</code></td><td>HPC</td><td>BMC Redfish API 로 BIOS 점검·비교·설정, BMC 계정 생성·비밀번호 변경, 관리망 계정 점검(access·cron·fix)</td><td>함</td><td>-</td></tr>
+    <tr><td><code>redfish</code></td><td>HPC</td><td>BMC Redfish API 로 BIOS 점검·비교·수정 (Dell·HPE·Lenovo·Supermicro·조립 서버, Cisco 는 점검만)</td><td>함</td><td>-</td></tr>
     <tr><td>레드햇 log check (<code>rhel-health-check</code>)</td><td>HPC</td><td>RHEL·Rocky 서버의 치명 장애 로그, 재부팅 전후 로그, OS 설치일, CPU·메모리 90% 이상 시점 점검</td><td>안 함</td><td>-</td></tr>
     <tr><td><code>setup_check</code></td><td>HPC</td><td>신규 OS 설치 상태 일괄 판정, <code>-run</code> 으로 config_check·stress-test 연계</td><td><code>-run</code> 일 때 함</td><td>-</td></tr>
     <tr><td><code>stress-test</code></td><td>HPC</td><td>AWX 로 CPU 부하를 실행하고 <code>/proc/loadavg</code> 로 실행 여부를 판정</td><td>부하 발생</td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
@@ -158,9 +158,9 @@ A. <code>goscp</code> 를 쓰십시오. 실행 명령은 <code>goscp -w hosts.tx
 A. 레드햇 log check(<code>rhel-health-check</code>)를 쓰십시오. 실행 명령은 <code>./health_check.sh</code> 입니다.</p>
 
 <p><strong>Q. 새 서버의 iLO·iDRAC 에 관리 계정을 한 번에 만들려면?</strong><br/>
-A. <code>auth_info</code> 를 쓰십시오. <code>bash /opt/auth_info/account_create.sh</code> 로 만들고 <code>auth_info</code> 화면에서 안 된 서버를 이어서 처리합니다.</p>
+A. <code>auth_info</code> 를 쓰십시오. <code>auth_info create</code> 로 만들고 <code>auth_info</code> 화면에서 안 된 서버를 이어서 처리합니다.</p>
 <p><strong>Q. BMC 공용 계정이 모든 서버에 있는지 확인하려면?</strong><br/>
-A. <code>redfish</code> 의 관리망 계정 점검을 쓰십시오. 실행 명령은 <code>bash bios.sh access</code>(매일 점검은 <code>bash bios.sh access -cron</code>)입니다.</p>
+A. <code>auth_info</code> 의 관리망 계정 점검을 쓰십시오. 실행 명령은 <code>auth_info verify</code>(매일 점검은 <code>auth_info verify -cron</code>)입니다.</p>
 
 <p><strong>Q. 어떤 도구의 어떤 명령을 쓸지 질문으로 찾고 싶어요.</strong><br/>
 A. 통합관리툴의 <code>mnc -q "질문"</code> 을 쓰십시오. 화면에서는 <code>mn</code> → 추천작업 탭 → <code>/</code> 입니다.</p>
