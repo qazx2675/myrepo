@@ -88,6 +88,7 @@ func main() {
 		return
 	}
 	known, err := dispatch(os.Args[1], os.Args[2:])
+	fmt.Fprint(os.Stderr, takeFileNote(ttyIsTerminal(int(os.Stderr.Fd())))) // 진행 줄이 없던 명령
 	if !known {
 		fmt.Fprintf(os.Stderr, "알 수 없는 서브커맨드: %s\n\n%s", os.Args[1], mainUsage)
 		os.Exit(1)
@@ -452,8 +453,8 @@ func printSummaryKO(rc *runContext, o *commonOpts, profilePath string) {
 	if c.AuthFailStop > 0 {
 		stop = fmt.Sprintf("%d대 거부되면 멈춤", c.AuthFailStop)
 	}
-	fmt.Printf("설정    %s (계정 %s, 동시 %d대, 대기 %s, %s, 재시도 %d번, 로그인 %s)\n",
-		o.conf, c.User, c.Concurrency, c.Timeout, cert, c.Retries, stop)
+	fmt.Printf("설정    %s (계정 %s, 동시 %s, 대기 %s, %s, 재시도 %d번, 로그인 %s)\n",
+		o.conf, c.User, c.concText(), c.Timeout, cert, c.Retries, stop)
 	var noEntry []string
 	for _, t := range rc.Targets {
 		if t.Err == StatusNoHostsEntry {

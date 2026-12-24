@@ -8,6 +8,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -81,6 +82,10 @@ func relayScreen(mode string, args []string) (int, error) {
 		restore = func() {}
 	}
 	defer restore()
+	if mode == koterm.Switch {
+		io.WriteString(out, vtUTF8On)
+		defer io.WriteString(out, vtUTF8Off)
+	}
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGWINCH, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
@@ -117,7 +122,11 @@ func relayScreen(mode string, args []string) (int, error) {
 	for { // 출력: 안쪽이 모두 끝나면 EIO
 		n, err := m.Read(buf)
 		if n > 0 {
-			if _, werr := out.Write(enc.Encode(buf[:n])); werr != nil {
+			b := buf[:n]
+			if mode != koterm.Switch {
+				b = enc.Encode(b)
+			}
+			if _, werr := out.Write(b); werr != nil {
 				syscall.Kill(-c.Process.Pid, syscall.SIGHUP)
 				break
 			}

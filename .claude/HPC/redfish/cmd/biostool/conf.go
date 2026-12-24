@@ -23,7 +23,8 @@ type Config struct {
 	Pass2File    string        // 두 번째 계정의 암호화된 비밀번호 파일 (기본 pass2.enc, key_file 로 복호화)
 	RFEncFile    string        // 2순위(rf.conf 벤더 admin) 계정의 암호화된 비밀번호 파일 (기본 rf.enc, key_file 로 복호화)
 	User2Role    string        // 두 번째 계정 권한: Administrator | Operator | ReadOnly (벤더별 값이 없을 때의 기본. 비면 계정 생성 때 터미널에서 묻는다)
-	Concurrency  int           // 동시 접속 호스트 수
+	Concurrency  int           // 처음 동시 접속 호스트 수 (100 까지, paceStart)
+	concWritten  int           // bios.conf 에 100 보다 크게 적혀 있던 수 (아니면 0)
 	Timeout      time.Duration // 요청 1건당 타임아웃
 	Insecure     bool          // true 면 TLS 인증서 검증 생략 (자체서명 BMC)
 	Retries      int           // 일시 오류 자동 재시도 횟수
@@ -57,7 +58,7 @@ func defaultConfig() Config {
 		KeyFile:       "key.bin",
 		Pass2File:     "pass2.enc",
 		RFEncFile:     "rf.enc",
-		Concurrency:   100,
+		Concurrency:   paceStart,
 		Timeout:       20 * time.Second,
 		Insecure:      true,
 		Retries:       2,
@@ -153,6 +154,9 @@ func parseConf(text, name string) (*Config, error) {
 			c.AllcheckSet, err = parseOnOff(name, lineNo, key, val)
 		case "concurrency":
 			c.Concurrency, err = parseIntAtLeast(name, lineNo, key, val, 1)
+			if c.Concurrency > paceStart { // 늘 100 까지로 시작하고, 더 올리는 것은 실행 중에 사용자가 (pace.go)
+				c.concWritten, c.Concurrency = c.Concurrency, paceStart
+			}
 		case "retries":
 			c.Retries, err = parseIntAtLeast(name, lineNo, key, val, 0)
 		case "auth_fail_stop":
@@ -191,6 +195,14 @@ func parseConf(text, name string) (*Config, error) {
 		// (account_role_ask.go, 터미널이 아니면 설정하라는 안내와 함께 만들지 않음).
 	}
 	return &c, nil
+}
+
+// concText 는 설정 줄에 보일 처음 동시 실행 수입니다. 적힌 수보다 낮춰 시작하면 그것도 알립니다.
+func (c *Config) concText() string {
+	if c.concWritten > 0 {
+		return fmt.Sprintf("%d대로 시작(bios.conf 는 %d)", c.Concurrency, c.concWritten)
+	}
+	return fmt.Sprintf("%d대", c.Concurrency)
 }
 
 // setUser2VendorRole 은 user2_role_<vendor> 한 줄을 읽습니다. 벤더는 rf.conf 와 같은 fallbackVendors, 값은 user2_role 과 같은

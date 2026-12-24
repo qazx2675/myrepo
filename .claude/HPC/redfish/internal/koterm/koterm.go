@@ -16,6 +16,8 @@ const (
 	UTF8  = "utf8"
 	EUCKR = "euckr"
 	ASCII = "ascii"
+
+	Switch = "switch" // UTF-8 로 바꿀 수 있는 터미널: 쓰는 동안만 바꿔 둔다 (글자는 그대로 보냄). 스스로 잴 때만 나온다
 )
 
 // cp949.bin 은 (유니코드 2바이트, CP949 2바이트) 쌍을 유니코드 순으로 늘어놓은 표입니다.

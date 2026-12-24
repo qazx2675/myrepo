@@ -121,7 +121,7 @@ usage() {
   allcheck  [-ref 서버 | -diff diff.txt] ...   옛 전체비교              = bash all_bios_check.sh
   encrypt   [2|rf [벤더]|rf-host [호스트]]  비밀번호 암호화 (2: 두 번째 계정 → pass2.enc, rf: 2순위 벤더 계정, rf-host: 서버별 관리자 → rf.enc) = bash encrypt.sh
   rf-conf                              관리자 계정 파일(rf.conf) 보기·바꾸기
-  korean                               이 터미널에서 한글이 깨질 때 화면 방식 고르기 (EUC-KR, 글꼴 설치)
+  korean                               한글 화면을 직접 고르기 (보통은 저절로 맞춰짐. 깨질 때만)
   update    [ZIP 경로]                 새 버전으로 설치 폴더 갱신         = bash update.sh
 
 계정 명령 (auth_info 가 실행합니다. 옵션은 auth_info <명령> -h):
@@ -135,7 +135,8 @@ usage() {
 실행 중에 동시 실행 수 바꾸기 (접속하는 모든 명령, 터미널에서 실행할 때):
   + / -                                늘리기 / 줄이기.  숫자를 치고 Enter 하면 그 수로 (1~300)
                                        줄이면 접속 중인 서버는 끝까지 하고 새 서버만 덜 시작합니다. 이번 실행에만 적용됩니다
-                                       (계속 쓰려면 bios.conf 의 concurrency)
+                                       (늘 100 으로 시작하고, 올릴 수 있는 최대가 진행 줄에 함께 나옵니다)
+                                       열린 파일 수 한도(ulimit -n)가 낮으면 그만큼만 올라가고 올리는 방법이 나옵니다
 
 실행 결과까지 보기 (모의 서버로 실행한 예시, 서버에 접속하지 않음):
   bash bios.sh -h <명령>               profile trs trs-cisco dump export ucsm check allcheck encrypt rf-conf korean account access fix passwd
@@ -172,7 +173,7 @@ help_topic() {
       help_example rf-conf
       ;;
     korean)
-      echo "korean: 한글이 깨지는 터미널에서 화면 방식을 고릅니다 (UTF-8, EUC-KR, 글꼴 설치, 로마자). 서버에 접속하지 않습니다."
+      echo "korean: 한글 화면은 실행할 때 터미널에 맞게 저절로 정해집니다. 그래도 깨질 때 직접 고릅니다 (UTF-8, EUC-KR, 글꼴 설치, 로마자). 서버에 접속하지 않습니다."
       help_example korean
       ;;
     e | edit | 수정)

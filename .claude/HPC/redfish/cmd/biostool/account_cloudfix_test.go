@@ -248,6 +248,19 @@ func TestCronNoFallbackWarnAndCronLineEnv(t *testing.T) {
 	}
 }
 
+// 열린 파일 수 한도가 낮으면 cron 은 멈추지 않고 낮춰서 돌고 로그에 한 줄 남긴다.
+func TestCronFileLimit(t *testing.T) {
+	resetPace(t)
+	setOpenFiles(t, 60)
+	dir := t.TempDir()
+	clk := newCronClock(cronAt(19, 0, 0, 1))
+	sum, err := runAccountCron(cronRC(cronTargets(12)), nil, cronOpts{Dir: dir, Now: clk.Now, MinJ: 5, MaxJ: 30, Probe: func(tg Target) []*acctHost { return cronGroup(tg, acctResOK) }, cancel: make(chan struct{})})
+	must(t, err)
+	if log := readFileT(t, filepath.Join(dir, acctLogName)); sum.Done != 12 || strings.Count(log, "동시 실행 수를 30 에서 10(으)로 낮춰") != 1 {
+		t.Errorf("done %d log:\n%s", sum.Done, log)
+	}
+}
+
 // 첫 실행에 목록 맨 앞 N대가 계정 없는 새 서버여도 목록 뒤쪽 확인에서 접속되면 첫날부터 끝까지 진행한다
 // (예전: 기록하지 않아 매일 같은 호스트에서 0대 처리로 멈춤 → 이후: 밤마다 N대씩만 기록하고 멈춤).
 func TestCronFirstRunNewHostsFrontRecovers(t *testing.T) {

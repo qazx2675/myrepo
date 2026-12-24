@@ -192,7 +192,7 @@ bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>
 | `bash bios.sh allcheck [-ref 서버 \| -diff diff.txt]` | 옛 전체비교 (2.4절) | `bash all_bios_check.sh` |
 | `bash bios.sh encrypt [2]` | 비밀번호 암호화 (`2` = 두 번째 계정 → `pass2.enc`) | `bash encrypt.sh` |
 | `bash bios.sh rf-conf` | 관리자 계정 파일(`rf.conf`) 보기·바꾸기 | |
-| `bash bios.sh korean` | 한글이 깨지는 터미널에서 화면 방식 고르기 | |
+| `bash bios.sh korean` | 자동으로 맞지 않을 때 한글 화면 방식 고르기 | |
 | `bash bios.sh update [ZIP]` | 새 버전으로 설치 폴더 갱신 (1.4절) | `bash update.sh` |
 
 **TUI 키**
@@ -383,27 +383,41 @@ bash bios.sh -auto       <user> targets.txt [-profile VM]
 
 모든 벤더에서 재부팅 요청과 즉시 적용 요청은 보내지 않습니다. 값은 다음 재부팅 때 반영됩니다. 새로 넣은 벤더는 **모의 서버로만 시험했으므로** 처음에는 1대에서 확인하십시오.
 
-**실행 중에 동시 실행 수 바꾸기** — 터미널에서 실행하면 진행 줄 끝에 지금 수가 나오고(`동시 100`), 서버에 접속하는 동안 바로 바꿀 수 있습니다.
+**실행 중에 동시 실행 수 바꾸기** — 터미널에서 실행하면 실행할 때마다 **100 으로 시작**합니다. 진행 줄 끝에 지금 수와 이 서버에서 올릴 수 있는 최대가 함께 나오고(`동시 100/최대 300`), 서버에 접속하는 동안 바로 바꿀 수 있습니다.
 
 | 키 | 하는 일 |
 |---|---|
 | `+` / `-` | 늘리기 / 줄이기 (10 까지 1, 50 까지 5, 그 위는 10 씩) |
 | 숫자 + `Enter` | 그 수로 바꾸기 (1~300). `Esc` 는 입력 취소 |
 
-- 줄이면 이미 접속한 서버는 끝까지 처리하고 새 서버만 덜 시작합니다. 바꾼 수는 그 실행의 다음 단계에도 쓰고, 다음 실행은 원래 수로 시작합니다(계속 쓰려면 `bios.conf` 의 `concurrency`).
+- 줄이면 이미 접속한 서버는 끝까지 처리하고 새 서버만 덜 시작합니다. 바꾼 수는 그 실행의 다음 단계에도 쓰고, 다음 실행은 다시 100 으로 시작합니다.
+- 최대는 300 과 열린 파일 수 한도가 허용하는 수 가운데 작은 쪽입니다.
+- 늘 100 보다 적게 시작하려면 `bios.conf` 의 `concurrency` 를 낮게 적습니다. 100 보다 크게 적어도 100 으로 시작합니다. `auth_info` 명령의 `-j <N>` 은 적은 수(300 까지)로 시작합니다.
 - 처음 몇 대를 한 대씩 확인하는 단계(계정 잠금 방지)는 수를 올려도 한 대씩입니다.
 - cron, `-auto`, 터미널이 아닌 실행에서는 키를 받지 않습니다.
 
-**한글이 깨지는 터미널** — `bash bios.sh korean` (또는 `auth_info korean`)
+**동시 실행 수가 더 올라가지 않을 때 (열린 파일 수, `ulimit -n`)** — 서버에 접속할 때마다 열린 파일이 하나씩 늘어납니다. 이 서버의 한도가 낮으면 접속이 실패하지 않게 한도 안의 최대까지만 올라가고, 그 까닭과 올리는 방법이 화면에 나옵니다.
 
-| 터미널 | 동작 |
+- **필요한 값**: `bios.sh` 는 동시 실행 수 + 40, `auth_info` 는 동시 실행 수 × 2 + 40 입니다. 300 이면 각각 340, 640 입니다.
+- **1024 이면 충분**: `ulimit -n` 은 보통 1024 가 기본값이고, 키로 올릴 수 있는 최대 300 까지 막히지 않습니다. 툴은 실행할 때 hard 한도(`ulimit -Hn`)까지 스스로 쓰므로 hard 가 크면 더 큰 수도 됩니다.
+- **지금 셸만 올리기**: `sudo prlimit --pid $$ --nofile=4096:4096` 뒤에 다시 실행합니다. root 셸이면 bash 는 `ulimit -n 4096`, csh 는 `limit -h descriptors 4096; limit descriptors 4096` 입니다.
+- **계속 쓰기 (root)**: `/etc/security/limits.conf` 끝에 `<ID> soft nofile 4096`, `<ID> hard nofile 4096` 두 줄을 넣고 다시 로그인합니다. 그래도 낮으면 `~/.bashrc`·`~/.cshrc` 에서 한도를 낮추는 줄이 있는지 봅니다. 원격 데스크톱(GUI·VNC)에서 연 창은 이 파일을 따르지 않을 수 있으니 그때는 위의 `prlimit` 을 씁니다.
+- **확인**: bash 는 `ulimit -Hn`, csh 는 `limit -h descriptors`.
+- 한도가 100 도 허용하지 않거나 `-j` 로 크게 시작할 때도 낮춰서 시작합니다. cron 과 `-auto` 는 멈추지 않고 낮춰서 실행하며 로그에 한 줄을 남깁니다. 시스템 설정은 툴이 바꾸지 않습니다.
+
+**한글이 깨지는 터미널** — 따로 할 일은 없습니다. 실행할 때 터미널에 한글을 숨겨서 써 보고 커서가 움직인 칸 수로 알맞은 방식을 정한 뒤 바로 지웁니다(0.05초 안팎, ssh 는 왕복 시간만큼).
+
+| 터미널 | 저절로 되는 것 |
 |---|---|
 | UTF-8 터미널 | 그대로 한글 |
 | EUC-KR 터미널(PuTTY 의 한글 EUC-KR 설정, `LANG=ko_KR.eucKR`) | 한글을 EUC-KR 로 바꿔 보냄 |
-| 글꼴이 없는 X 터미널(xterm, ETX) | 함께 넣은 나눔고딕코딩 글꼴을 사용자 폴더에 설치하고 그 글꼴로 새 창을 여는 명령을 알려 줌 (root 불필요) |
-| 글꼴을 바꿀 수 없는 콘솔(iDRAC·iLO 가상 콘솔, `TERM=linux`) | 한글을 그릴 수 없어 상태는 영어 코드로, 안내 문장은 로마자로 표시 |
+| 영문(Latin-1)으로 설정된 PuTTY | 실행하는 동안만 UTF-8 로 바꿔 한글을 그대로 보임. 끝나면 되돌림 |
+| 한글을 못 쓰는 `tmux`·`screen`·xterm, `TERM=linux` 콘솔 | 상태는 영어 코드로, 안내 문장은 로마자로 표시 |
+| 이 서버에서 연 xterm·xfce4-terminal·gnome-terminal·konsole 에 한글 글꼴이 없을 때 | 위와 같이 로마자. 한글로 보려면 `korean` 에서 글꼴 설치 |
 
-고른 방식은 터미널 종류마다 `~/.config/biostool/screen` 에 저장되고 두 툴이 함께 씁니다. 한 번만 바꾸려면 `BIOS_SCREEN=euckr bash bios.sh`(값: `utf8` `euckr` `ascii`)로 실행합니다. 저장되는 결과 파일은 항상 UTF-8 입니다.
+**저절로 되지 않는 경우**: ssh 로 들어온 터미널은 이 서버에서 글꼴이 있는지 알 수 없습니다. 터미널이 UTF-8 인데 한글이 네모로 보이면 `bash bios.sh korean`(또는 `auth_info korean`)에서 3번을 고릅니다. 함께 넣은 나눔고딕코딩 글꼴을 사용자 폴더에 설치하고 그 글꼴로 새 창을 여는 명령을 알려 주거나(root 불필요), 로마자로 바꿉니다. 커서 위치를 알려 주지 않는 터미널은 1초 기다린 뒤 로케일로 정하고, 같은 창에서는 다시 기다리지 않습니다.
+
+`korean` 에서 고른 방식은 터미널 종류마다 `~/.config/biostool/screen` 에 저장되고 자동 판단보다 먼저 씁니다. 두 툴이 함께 씁니다. 한 번만 바꾸려면 `BIOS_SCREEN=euckr bash bios.sh`(값: `utf8` `euckr` `ascii`)로 실행합니다. cron, 파이프, `-auto` 에서는 재지 않습니다. 저장되는 결과 파일은 항상 UTF-8 입니다.
 
 **화면의 한글과 파일의 코드**
 
@@ -1707,7 +1721,7 @@ auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바�
 | `user2_role` | (없음) | | 두 번째 계정 권한: `Administrator` / `Operator` / `ReadOnly` (대소문자 무시). `user2` 인데 권한이 해석되지 않는 벤더는 계정 생성 때 묻는다(2.12절) |
 | `user2_role_<벤더>` | (없음) | | 벤더별 두 번째 계정 권한(벤더 `dell` `hpe` `lenovo` `supermicro` `cisco` `cray`, 값은 `user2_role` 과 같음). 장비 벤더로 고르고 없으면 `user2_role`. 이미 있는 user2 의 권한이 다르면 RoleId 만 바꾸고 다시 읽어 확인, 틀리면 원래 권한으로 되돌림(`ROLE_UPDATED`/`ROLE_UPDATE_FAIL`). UCSM·HPE iLO4(Oem 권한)는 바꾸지 않음 |
 | `pass2_file` | `pass2.enc` | | 두 번째 계정의 암호화된 비밀번호 파일 (`bash encrypt.sh 2`, `key_file` 로 복호화) |
-| `concurrency` | `100` | | 동시에 접속할 호스트 수(1 이상). ulimit 은 3.5절 참고 |
+| `concurrency` | `100` | | 처음 동시에 접속할 호스트 수(1~100, 더 크게 적어도 100). 실행 중에 올립니다. ulimit 은 3.5절 참고 |
 | `timeout` | `20` | | 요청 1건당 타임아웃(초, 1 이상) |
 | `insecure` | `true` | | `true`: BMC 자체서명 인증서 검증 생략 / `false`: 검증 |
 | `retries` | `2` | | 일시 오류(UNREACHABLE·TIMEOUT·BMC_ERROR) 자동 재시도 횟수(0 이상, 코드 상한 5). **GET 과 세션 연결 실패만** 재시도하고 PATCH·Job POST·DELETE 는 재시도하지 않으며 401(AUTH_FAIL)은 어떤 경우에도 재시도하지 않음 |
@@ -1813,7 +1827,7 @@ bash bios.sh profile add -profile VM -model "DELL/R660" -set "ProcCStates=Disabl
 | `refs/*.json` | `bios_export.sh`(`allcheck -export-attrs`)가 만든 호스트별 BIOS 속성 JSON(호스트·벤더·모델·BIOS 버전·속성 전체). 전체비교 기준으로 고르며 `refs_dir` 에 둠 |
 | `targets.txt` (`-auto`) | `user.txt` 와 같은 형식(한 줄에 대상 하나). 호출한 폴더 기준 경로 |
 
-**동시 접속과 ulimit.** 호스트마다 연결이 열리므로 `ulimit -n`(열린 파일 수)은 `concurrency` 보다 넉넉해야 합니다(동시 수 + 수십 이상, 기본 100 이면 1024 로 충분). 수천 대를 처리하려고 `concurrency` 를 크게 올릴 때는 `ulimit -n` 도 함께 올리십시오.
+**동시 접속과 ulimit.** 호스트마다 연결이 열리므로 `ulimit -n`(열린 파일 수)이 동시 수 + 40 이상이어야 합니다(기본 100 이면 1024 로 충분). 모자라면 한도에 맞는 수로 낮춰 실행하고 올리는 방법을 알려 줍니다(2.0절 "동시 실행 수가 더 올라가지 않을 때").
 
 ### 3.6 결과 상태 코드 표
 

@@ -6,6 +6,7 @@ package main
 //	euckr : EUC-KR(CP949) 터미널. screen_linux.go 가 화면과 입력을 바꿔 준다.
 //	ascii : 한글 글꼴이 없는 콘솔. 결과는 영어 코드로, 설명은 로마자로 보인다.
 //
+// 보통은 실행할 때 터미널을 재어 스스로 정한다 (screen_probe_linux.go). 여기는 그 판단이 틀렸을 때 바꾸는 곳이다.
 // 고른 방식은 사용자 홈에 터미널 종류(TERM)마다 저장하고, lib.sh screen_wrap 이 읽는다. 결과 파일은 어느 방식이든 UTF-8 그대로다.
 
 import (
@@ -36,14 +37,18 @@ func cmdScreen(args []string) error {
 		return (&screenSetup{in: bufio.NewReader(os.Stdin), out: os.Stdout, tool: name, term: os.Getenv("TERM"), file: screenFile(),
 			display: os.Getenv("DISPLAY") != "", font: fontFile, run: runQuiet}).ask0()
 	}
-	if len(args) >= 4 && args[0] == "-mode" && args[2] == "--" && (args[1] == koterm.EUCKR || args[1] == koterm.ASCII) {
+	if len(args) == 1 && args[0] == "-probe" { // lib.sh screen_wrap 이 부름: 이 터미널에 맞는 방식 (모르면 빈 줄)
+		fmt.Println(probeScreen())
+		return nil
+	}
+	if len(args) >= 4 && args[0] == "-mode" && args[2] == "--" && (args[1] == koterm.EUCKR || args[1] == koterm.ASCII || args[1] == koterm.Switch) {
 		code, err := relayScreen(args[1], args[3:])
 		if err != nil {
 			return err
 		}
 		os.Exit(code)
 	}
-	return errors.New("사용법: screen -setup | screen -mode euckr|ascii -- <명령...>")
+	return errors.New("사용법: screen -setup | screen -probe | screen -mode euckr|ascii|switch -- <명령...>")
 }
 
 // screenFile 은 고른 화면 방식을 저장하는 파일입니다 (줄마다 "TERM=방식").

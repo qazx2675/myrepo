@@ -371,6 +371,7 @@ func (u *TUI) Close() {
 	close(u.done)
 	io.WriteString(u.env.Out, tuiLeaveScreen)
 	u.restore()
+	io.WriteString(u.env.Out, takeFileNote(true)) // 화면을 닫은 뒤에도 명령을 복사할 수 있게
 	if u.env.Close != nil {
 		u.env.Close()
 	}
@@ -640,6 +641,9 @@ func (u *TUI) key(k tuiKey, handle func(tuiKey) bool) bool {
 		return false
 	}
 	u.msg = ""
+	if u.job == nil {
+		hideFileGuide()
+	}
 	return handle(k)
 }
 
@@ -1388,6 +1392,11 @@ func (u *TUI) titleLine(w int, g *LineGroup, n, end int) string {
 func (u *TUI) footLines(w, h int) []string {
 	color := u.env.Color
 	out := append(u.httpNotes(w, h), tuiRule(color, w)) // HTTP 코드 설명(있을 때만) + 본문과 꼬리 사이 구분선
+	if g := fileGuide(); len(g) > 0 && h >= 18 {        // 동시 실행 수가 막혔을 때 올리는 방법 (조회가 끝난 뒤 키를 누르면 사라짐)
+		for _, l := range g {
+			out = append(out, tuiSegLine(color, w, tuiSeg{" " + l, tuiStYellow}))
+		}
+	}
 	if u.job != nil {
 		out = append(out, tuiSegLine(color, w, tuiSeg{" [진행] ", tuiStCyan}, tuiSeg{u.job.text(), tuiStYellow}))
 	}
@@ -1492,8 +1501,8 @@ func (u *TUI) hintItems() []string {
 		if u.inGroup {
 			out = append(out, quit)
 		}
-		if paceActive() {
-			out = append(out, "+/- 동시 수", "숫자+Enter 동시 수 지정")
+		if top := paceTop(); top > 0 {
+			out = append(out, fmt.Sprintf("+/- 동시 수(최대 %d)", top), "숫자+Enter 동시 수 지정")
 		}
 		return append(out, "Ctrl+X 작업 취소", "? 도움말")
 	}

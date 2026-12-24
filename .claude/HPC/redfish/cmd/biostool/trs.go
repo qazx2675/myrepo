@@ -153,7 +153,7 @@ func trsMain(name, suffix string, args []string, run func(t Target, rc *runConte
 	}
 	pg := hostProgress("진단", n, "정상")
 	defer pg.Stop()
-	pool := newPool(workers, n)
+	pool := newPoolPer(workers, n, 2) // 진단용 접속과 로그인을 함께 연다
 	defer pool.done()
 	var wg sync.WaitGroup
 	for i, t := range rc.Targets {

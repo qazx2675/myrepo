@@ -28,7 +28,7 @@ def run(cwd, cmd, steps=(), limit=20, size=(H, W)):
         os.chdir(cwd)
         for k in ("BIOS_SCREEN", "LANG", "LC_CTYPE"):
             os.environ.pop(k, None)
-        os.environ.update(TERM="xterm", LC_ALL="C.UTF-8", NO_COLOR="1", HOME=os.path.join(T, "home"))
+        os.environ.update(TERM="xterm", LC_ALL="C.UTF-8", NO_COLOR="1", BIOS_SCREEN="utf8", HOME=os.path.join(T, "home"))
         os.execvp("bash", ["bash", "-c", cmd])
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", size[0], size[1], 0, 0))
     buf, pos, end, steps = b"", 0, time.time() + limit, list(steps)

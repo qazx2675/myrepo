@@ -531,6 +531,13 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	if o.MaxJ <= 0 {
 		o.MaxJ = 30
 	}
+	if c := fileCap(openFiles(), connPerHost); o.MaxJ > c { // 열린 파일 수 한도 (pace_files.go)
+		noteFiles(o.MaxJ, c, connPerHost)
+		o.MaxJ = c
+		if o.MinJ > c {
+			o.MinJ = c
+		}
+	}
 	if o.MaxJ < o.MinJ {
 		o.MaxJ = o.MinJ
 	}
@@ -817,6 +824,9 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	}
 	if _, err := writeAcctTodo(o.Dir, x.m, listed); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
+	}
+	if w := fileNoteBrief(); w != "" {
+		o.Warns = append(append([]string(nil), o.Warns...), w)
 	}
 	block := cronLogBlock(sum, lines, append(append(append([]string(nil), o.Warns...), noteList(o.Note)...), errs...)) // 경고는 로그에만 (종료코드는 오류만)
 	if err := appendCronLog(o.Dir, block); err != nil {

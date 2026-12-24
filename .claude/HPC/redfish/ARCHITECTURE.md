@@ -34,9 +34,10 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `secretfile*.go` | 비밀번호·설정 파일을 임시 파일에 쓰고 바꾸기, 잠금, `key.bin` 보호 |
 | `setgeneric.go` | Supermicro·조립 서버의 수정 조건과 요청(표준 `@Redfish.Settings`). Dell·HPE·Lenovo 는 기존 경로 그대로 |
 | `pace.go` · `pace_linux.go` | 실행 중에 동시 실행 수 바꾸기: 여러 대를 처리하는 곳은 모두 `newPool` 로 자리를 얻음. 줄 단위 명령에서는 처리하는 동안만 표준입력의 키를 읽고 터미널을 되돌림 |
+| `pace_files.go` | 열린 파일 수 한도에 맞춘 동시 실행 수의 최대와 올리는 방법 안내 |
 | `logclean.go` | 로그 100MB 정리, `run_history.txt`, `apply_result.tsv` 등 변경 기록 보존 |
 | `uiko.go` · `internal/uitext` | 화면의 한글 이름과 HTTP 코드 설명(한곳). 파일에 쓰는 코드는 바꾸지 않음 |
-| `screen*.go` · `internal/koterm` | 한글이 안 되는 터미널: 가상 터미널 안에서 실행하고 출력을 EUC-KR 이나 로마자로 바꿈(`korean` 명령) |
+| `screen*.go` · `internal/koterm` | 한글이 안 되는 터미널: 가상 터미널 안에서 실행하고 출력을 EUC-KR 이나 로마자로 바꿈. 방식은 `lib.sh` 의 `screen_wrap` 이 정함: 사용자가 정한 것(`BIOS_SCREEN`, `korean`) → 터미널을 직접 잰 것(`screen_probe_linux.go`, 글꼴은 `internal/xwin`) → 로케일 |
 | `internal/dirlock` | 결과 폴더가 쓰이는 중인지 flock 으로 표시(정리에서 제외) |
 | `xmodel.go` | 모델이 다른 대상끼리 비교(TUI 전체 설정 비교에서 고른 때만) |
 | `profile.go` | `profiles/<이름>.tsv` 로드·검증(`*` 행의 `verified=Y` 거부, 중복 검사), `rowsFor`(모델 정확 일치 우선 → `*`). 주석 줄 `# [redfish]` / `# [xml]` 로 구역을 나눠 `[xml]` 행(attribute = `클래스.속성`, 벤더 CISCO, `*` 모델 불가)은 `Profile.XML`(UCSM 기대값), `# UNMAPPED` 주석은 `MAPPING_MISSING` 사유로 읽음 |

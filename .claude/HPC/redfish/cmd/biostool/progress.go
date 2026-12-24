@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -65,7 +66,11 @@ func newProgress(w io.Writer, interactive bool, stages int) *progress {
 
 // newStderrProgress 는 표준에러에 쓰는 진행 표시입니다 (표준출력은 결과 줄 전용). 표준에러가 터미널이면 대화형.
 func newStderrProgress(stages int) *progress {
-	return newProgress(os.Stderr, ttyIsTerminal(int(os.Stderr.Fd())), stages)
+	p := newProgress(os.Stderr, ttyIsTerminal(int(os.Stderr.Fd())), stages)
+	if p.interactive {
+		p.width = func() int { w, _ := tuiTermSize(int(os.Stderr.Fd())); return w }
+	}
+	return p
 }
 
 // newSinkProgress 는 진행 줄을 sink 로만 넘기는 진행 표시입니다 (TUI 가 열려 있는 동안 표준출력·표준에러에 쓰지 않게).
@@ -193,8 +198,19 @@ func (p *progress) drawLocked() {
 	if p.width != nil {
 		w = p.width() - 1 // 마지막 칸까지 쓰면 다음 줄로 넘어가는 터미널이 있음
 	}
+	if p.sink == nil { // 동시 실행 수가 막혔으면 까닭과 올리는 방법을 진행 줄 위에 한 번 (pace_files.go)
+		if s := takeFileNote(p.interactive); s != "" {
+			if p.interactive && p.drawn {
+				fmt.Fprint(p.w, "\r\x1b[K")
+			}
+			fmt.Fprint(p.w, s)
+		}
+	}
 	line := p.lineLocked()
 	if p.width != nil {
+		if tuiStrWidth(line) > w { // 좁으면 키 안내부터 뺀다
+			line = strings.TrimSuffix(line, paceHelp)
+		}
 		line = tuiTrunc(line, w)
 	}
 	if p.sink != nil {
@@ -256,9 +272,6 @@ func okTag(ok bool) string {
 func hostProgress(name string, total int, okText string) *progress {
 	p := newStderrProgress(0)
 	p.okText = okText
-	if p.interactive {
-		p.width = func() int { w, _ := tuiTermSize(int(os.Stderr.Fd())); return w }
-	}
 	p.Stage(1, name, total)
 	p.Start()
 	return p

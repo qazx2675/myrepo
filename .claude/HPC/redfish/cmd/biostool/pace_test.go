@@ -13,6 +13,7 @@ func resetPace(t *testing.T) {
 	f := func() {
 		pace.Lock()
 		pace.pool, pace.user, pace.buf, pace.keys, pace.tui, pace.off = nil, 0, "", false, false, false
+		pace.why, pace.note = "", nil
 		pace.Unlock()
 	}
 	f()

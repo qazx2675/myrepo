@@ -58,7 +58,7 @@ const (
 )
 
 const (
-	acctDefaultWorkers = 100
+	acctDefaultWorkers = paceStart
 	acctMaxWorkers     = 300
 	acctWarmup         = 10 // 처음 10대는 한 대씩 처리 (이상 징후 확인)
 	acctWarmFailMin    = 3  // 웜업 표본이 이만큼 이상이고 절반 이상 실패면 중단
