@@ -6,7 +6,7 @@
 
 <ul><li>계정은 <code>bash /opt/auth_info/account_create.sh</code> 로 만들고, 결과는 <code>auth_info</code> 화면에서 보고 이어서 처리합니다.</li><li>BMC 에 쓰기 전에 항상 목록을 보여 주고 묻습니다. 있는 계정의 비밀번호를 바꾸는 질문은 따로 나오고 기본값은 <code>N</code> 입니다.</li><li>재부팅이나 BIOS 변경은 하지 않습니다. RHEL8 과 RHEL6 관리 서버에서 씁니다.</li></ul>
 
-<p><em>기준: auth_info-dist 브랜치 1b27607(2026-12-24) 기준 · 화면은 모의 BMC 에서 실제로 실행한 결과(서버 이름·IP·계정은 시험값)</em></p>
+<p><em>기준: auth_info-dist 브랜치 ad6fa22(2026-12-24) 기준 · 화면은 모의 BMC 에서 실제로 실행한 결과(서버 이름·IP·계정은 시험값)</em></p>
 
 <h2>0. auth_info: 도구 요약 (핵심 사실)</h2>
 
@@ -61,7 +61,7 @@ auth_info                                        # 3) 결과를 본다]]></ac:pl
 
 <p><ac:image ac:width="900" ac:alt="그림 3. user1 로 로그인된 서버가 한 대도 없을 때 나오는 경고. 비밀번호를 잘못 저장했으면 모든 서버가 이렇게 나옵니다. Enter 로 멈추십시오."><ri:attachment ri:filename="term_ai_warn.png"/></ac:image></p><p><em>그림 3. user1 로 로그인된 서버가 한 대도 없을 때 나오는 경고. 비밀번호를 잘못 저장했으면 모든 서버가 이렇게 나옵니다. Enter 로 멈추십시오.</em></p>
 
-<ul><li>만든 계정은 새 비밀번호로 바로 로그인해 봅니다. 로그인이 거부되면 이번에 만든 계정만 지웁니다.</li><li>옵션 없이 실행하면 user2 는 <strong>있는지만</strong> 봅니다. 비밀번호까지 맞는지 보려면 <code>-verify</code> 를 붙입니다.</li><li>비활성 계정, 대소문자만 다른 계정, 벤더 관리자와 이름이 같은 계정은 건드리지 않습니다.</li></ul>
+<ul><li><strong>비밀번호를 새로 저장했으면 서버 1대에 user1 로 직접 로그인해 본 뒤 전체를 실행합니다.</strong> 위 경고는 로그인되는 서버가 1대라도 있거나, 거부한 서버가 3대보다 적으면 나오지 않습니다.</li><li>만든 계정은 새 비밀번호로 바로 로그인해 봅니다. 로그인이 거부되면 이번에 만든 계정만 지웁니다.</li><li>옵션 없이 실행하면 user2 는 <strong>있는지만</strong> 봅니다. 비밀번호까지 맞는지 보려면 <code>-verify</code> 를 붙입니다.</li><li>비활성 계정, 대소문자만 다른 계정, 벤더 관리자와 이름이 같은 계정은 건드리지 않습니다.</li></ul>
 
 <h2>6. auth_info 화면은 어떻게 보나?</h2>
 
@@ -81,7 +81,7 @@ auth_info                                        # 3) 결과를 본다]]></ac:pl
 
 <p><ac:image ac:width="900" ac:alt="그림 5. 1 시작, 2 로그인까지 확인, 3 기존 비밀번호 덮어쓰기. 3번은 확실하지 않으면 n 으로 답합니다."><ri:attachment ri:filename="term_ai_rerun.png"/></ac:image></p><p><em>그림 5. 1 시작, 2 로그인까지 확인, 3 기존 비밀번호 덮어쓰기. 3번은 확실하지 않으면 n 으로 답합니다.</em></p>
 
-<ul><li>서버마다 최대 3번, 로그인 거부(<code>AUTH_FAIL</code>)는 2번까지만 시도합니다.</li><li>끝나면 결과를 화면에 합치고 <code>/opt/auth_info</code> 에 완료 목록(<code>done_&lt;시각&gt;.list</code>)을, <code>auth_info_out/</code> 에 합친 결과(<code>merged_&lt;시각&gt;.tsv</code>)를 저장합니다.</li><li>나중에 전체 결과를 다시 보려면 <code>o</code> 를 누르고 <code>merged_&lt;시각&gt;.tsv</code> 를 고릅니다. <code>auth_info</code> 를 새로 열면 마지막에 실행한 일부 서버만 보일 수 있습니다.</li><li>로그인 거부가 이어져 <code>SKIPPED_AUTH_STOP</code> 이 나오면 멈춥니다. 계정이 잠기는 것을 막는 동작입니다. 비밀번호를 확인한 뒤 다시 실행합니다.</li></ul>
+<ul><li>서버마다 최대 3번, 로그인 거부(<code>AUTH_FAIL</code>)는 2번까지만 시도합니다.</li><li>끝나면 결과를 화면에 합치고 <code>/opt/auth_info</code> 에 완료 목록(<code>done_&lt;시각&gt;.list</code>)을, <code>auth_info_out/</code> 에 합친 결과(<code>merged_&lt;시각&gt;.tsv</code>)를 저장합니다.</li><li>나중에 전체 결과를 다시 보려면 <code>o</code> 를 누르고 <code>merged_&lt;시각&gt;.tsv</code> 를 고릅니다. <code>auth_info</code> 를 새로 열면 마지막에 실행한 일부 서버만 보일 수 있습니다.</li><li>user1 로 로그인된 서버가 하나도 없고 3대 이상이 <code>NEED_RESET</code> 이면 <code>반복 중지</code> 라고 나오고 아무것도 바꾸지 않습니다. 비밀번호를 확인한 뒤, 맞으면 <code>c</code> 를 누르고 서버 수를 입력합니다.</li><li>로그인 거부가 이어져 <code>SKIPPED_AUTH_STOP</code> 이 나오면 멈춥니다. 계정이 잠기는 것을 막는 동작입니다. 비밀번호를 확인한 뒤 다시 실행합니다.</li></ul>
 
 <p><ac:image ac:width="900" ac:alt="그림 6. 끝나면 완료·남음 대수와 저장한 파일 위치를 보여 줍니다."><ri:attachment ri:filename="term_ai_done.png"/></ac:image></p><p><em>그림 6. 끝나면 완료·남음 대수와 저장한 파일 위치를 보여 줍니다.</em></p>
 
@@ -110,7 +110,7 @@ bash /opt/auth_info/account_verify.sh -cron-line          # crontab 에 넣을 �
 bash /opt/auth_info/bios.sh fix -dry-run                  # cron 이 찾은 서버의 조치 계획만 보기
 bash /opt/auth_info/bios.sh fix                           # 목록을 보고 y 로 조치]]></ac:plain-text-body></ac:structured-macro>
 
-<ul><li>cron 점검은 서버마다 한 달에 한 번, 밤(00~08시)에 읽기만 합니다. 문제가 있는 서버는 <code>/opt/auth_info/mgmt_account_todo.txt</code> 에 남습니다.</li><li><strong><code>fix</code> 를 실행하기 전에</strong> 목록을 봅니다. 많은 서버가 한꺼번에 <code>user1 로그인실패</code> 이면 서버가 아니라 저장한 비밀번호가 틀린 것일 수 있습니다. 이때 <code>y</code> 를 누르면 모든 서버의 user1 비밀번호가 바뀝니다. 11장의 순서로 먼저 확인합니다.</li></ul>
+<ul><li><code>-no-prompt</code> 없이 실행하면 user1 이 없는 서버에 계정을 만들지 묻습니다. <strong>이 질문에는 비밀번호 경고가 나오지 않습니다.</strong> 목록에 이미 계정이 있는 서버가 많이 보이면 저장한 비밀번호가 틀린 것일 수 있으니 <code>N</code> 으로 답합니다. 계정은 <code>account_create.sh</code> 로 만드는 것이 안전합니다.</li><li>cron 점검은 서버마다 한 달에 한 번, 밤(00~08시)에 읽기만 합니다. 문제가 있는 서버는 <code>/opt/auth_info/mgmt_account_todo.txt</code> 에 남습니다.</li><li><code>fix</code> 는 전에 정상이던 서버 3대까지 user1 로 로그인해 보고, 저장한 비밀번호가 맞는지 먼저 확인합니다.</li><li><code>비밀번호(pass.enc)가 틀렸을 수 있습니다</code> 경고가 나오면 Enter 로 멈추고 11장의 순서로 확인합니다. 비밀번호가 맞으면 <code>fix</code> 를 다시 실행해 화면에 나온 서버 수를 입력합니다. <code>y</code> 로는 진행되지 않습니다.</li></ul>
 
 <h2>11. auth_info: 문제가 생기면?</h2>
 
@@ -118,8 +118,8 @@ bash /opt/auth_info/bios.sh fix                           # 목록을 보고 y �
 
 <ol><li>질문에 <code>y</code> 를 누르지 않고 Enter 로 멈춥니다.</li><li>서버 1대를 골라 BMC 웹에 user1 로 직접 로그인해 봅니다.</li><li>로그인되면 저장한 비밀번호가 틀린 것입니다. <code>bash /opt/auth_info/encrypt.sh</code> 로 다시 저장합니다.</li><li><code>bash /opt/auth_info/account_create.sh -dry-run</code> 으로 다시 확인합니다.</li></ol>
 
-<table class="wrapped"><tbody><tr><th>증상</th><th>확인할 것</th></tr><tr><td><code>[없음] bios.conf</code> 또는 <code>pass.enc</code></td><td>설치 때 건너뛴 값입니다. 화면에 나온 명령을 그대로 실행합니다.</td></tr><tr><td>벤더 비밀번호가 없다는 오류로 멈춘다</td><td><code>rf.conf</code> 에 ID 만 있고 비밀번호가 없습니다. <code>bash /opt/auth_info/encrypt.sh rf &lt;벤더&gt;</code> 를 실행합니다.</td></tr><tr><td>비밀번호 입력이 거부된다</td><td>관리자 비밀번호는 붙여넣을 수 없습니다. 키보드로 직접 입력합니다.</td></tr><tr><td><code>auth_info</code> 가 결과 파일이 없다고 한다</td><td><code>account_create.sh</code> 를 한 번 실행해야 결과가 생깁니다.</td></tr><tr><td><code>r</code> 에서 덮어쓰기에 <code>y</code> 를 했는데 <code>NEED_RESET</code> 이 남는다</td><td>남은 서버 중 로그인된 서버가 없으면 <code>r</code> 은 비밀번호가 틀린 것으로 보고 바꾸지 않습니다. 비밀번호가 맞는지 확인한 뒤 <code>c</code> 를 누르고 서버 수를 입력합니다.</td></tr><tr><td>화면에 일부 서버만 보인다</td><td>마지막 실행 결과가 열렸습니다. <code>o</code> 를 눌러 <code>merged_&lt;시각&gt;.tsv</code> 를 고릅니다.</td></tr><tr><td>접속불가 서버가 많다</td><td>관리 서버에서 관리망으로 가는 길이 막혔는지 확인합니다. 동시 접속을 <code>-j 30</code> 처럼 줄여 봅니다.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>증상</th><th>확인할 것</th></tr><tr><td><code>[없음] bios.conf</code> 또는 <code>pass.enc</code></td><td>설치 때 건너뛴 값입니다. 화면에 나온 명령을 그대로 실행합니다.</td></tr><tr><td>벤더 비밀번호가 없다는 오류로 멈춘다</td><td><code>rf.conf</code> 에 ID 만 있고 비밀번호가 없습니다. <code>bash /opt/auth_info/encrypt.sh rf &lt;벤더&gt;</code> 를 실행합니다.</td></tr><tr><td>비밀번호 입력이 거부된다</td><td>관리자 비밀번호는 붙여넣을 수 없습니다. 키보드로 직접 입력합니다.</td></tr><tr><td><code>auth_info</code> 가 결과 파일이 없다고 한다</td><td><code>account_create.sh</code> 를 한 번 실행해야 결과가 생깁니다.</td></tr><tr><td><code>r</code> 이 <code>반복 중지</code> 로 끝나거나, 덮어쓰기에 <code>y</code> 를 했는데 <code>NEED_RESET</code> 이 남는다</td><td><code>r</code> 이 비밀번호가 틀린 것으로 보고 바꾸지 않은 것입니다. 비밀번호가 맞는지 확인한 뒤 <code>c</code> 를 누르고 서버 수를 입력합니다.</td></tr><tr><td>화면에 일부 서버만 보인다</td><td>마지막 실행 결과가 열렸습니다. <code>o</code> 를 눌러 <code>merged_&lt;시각&gt;.tsv</code> 를 고릅니다.</td></tr><tr><td>접속불가 서버가 많다</td><td>관리 서버에서 관리망으로 가는 길이 막혔는지 확인합니다. 동시 접속을 <code>-j 30</code> 처럼 줄여 봅니다.</td></tr></tbody></table>
 
 <h2>12. auth_info: 자주 묻는 질문 (FAQ)</h2>
 
-<table class="wrapped"><tbody><tr><th>질문</th><th>답</th></tr><tr><td>실행하면 서버가 재부팅되나요?</td><td>아니요. BMC 계정만 다룹니다. 재부팅·BIOS 변경 기능은 없습니다.</td></tr><tr><td>두 번 실행해도 되나요?</td><td>네. 이미 있는 계정은 다시 만들지 않습니다.</td></tr><tr><td>묻지 않고 실행할 수 있나요?</td><td><code>-y</code> 를 붙이면 없는 계정만 묻지 않고 만듭니다. 있는 비밀번호는 바꾸지 않습니다. user1 비밀번호가 틀린 것 같으면 만들지도 않고 <code>NEED_CREATE</code> 로 남깁니다. <code>-y -overwrite</code> 는 있는 비밀번호도 묻지 않고 바꾸므로 평소에는 쓰지 않습니다.</td></tr><tr><td>비밀번호가 파일에 남나요?</td><td>암호문(<code>*.enc</code>)으로만 남습니다. <code>key.bin</code> 이 푸는 열쇠이므로 함께 밖으로 내보내지 않습니다.</td></tr><tr><td>대수가 user.txt 줄 수와 다릅니다.</td><td>같은 관리 IP 는 1대로 셉니다. 중복으로 뺀 줄은 실행할 때 <code>알림:</code> 으로 보여 줍니다.</td></tr><tr><td>계정이 잠기지 않나요?</td><td>로그인 거부가 3번(<code>auth_fail_stop</code>) 이어지면 새 서버 접속을 멈춥니다. 이 값을 <code>0</code> 으로 끄지 마십시오. 비밀번호 오입력 경고도 함께 꺼집니다.</td></tr><tr><td>결과를 그대로 믿어도 되나요?</td><td>참고용입니다. 만든 뒤에는 서버 몇 대에 직접 로그인해 확인하십시오.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>질문</th><th>답</th></tr><tr><td>실행하면 서버가 재부팅되나요?</td><td>아니요. BMC 계정만 다룹니다. 재부팅·BIOS 변경 기능은 없습니다.</td></tr><tr><td>두 번 실행해도 되나요?</td><td>네. 이미 있는 계정은 다시 만들지 않습니다.</td></tr><tr><td>묻지 않고 실행할 수 있나요?</td><td><code>-y</code> 를 붙이면 없는 계정만 묻지 않고 만듭니다. 있는 비밀번호는 바꾸지 않습니다. user1 비밀번호가 틀린 것 같으면 만들지도 않고 <code>NEED_CREATE</code> 로 남깁니다. <code>-y -overwrite</code> 는 있는 비밀번호도 묻지 않고 바꾸므로 평소에는 쓰지 않습니다. <code>fix -y</code> 도 비밀번호가 틀린 것 같으면 user1 을 바꾸지 않습니다.</td></tr><tr><td>비밀번호가 파일에 남나요?</td><td>암호문(<code>*.enc</code>)으로만 남습니다. <code>key.bin</code> 이 푸는 열쇠이므로 함께 밖으로 내보내지 않습니다.</td></tr><tr><td>대수가 user.txt 줄 수와 다릅니다.</td><td>같은 관리 IP 는 1대로 셉니다. 중복으로 뺀 줄은 실행할 때 <code>알림:</code> 으로 보여 줍니다.</td></tr><tr><td>계정이 잠기지 않나요?</td><td>로그인 거부가 3번(<code>auth_fail_stop</code>) 이어지면 새 서버 접속을 멈춥니다. 이 값을 <code>0</code> 으로 끄지 마십시오. 비밀번호 오입력 경고도 함께 꺼집니다.</td></tr><tr><td>결과를 그대로 믿어도 되나요?</td><td>참고용입니다. 만든 뒤에는 서버 몇 대에 직접 로그인해 확인하십시오.</td></tr></tbody></table>

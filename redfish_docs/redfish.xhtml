@@ -326,7 +326,7 @@ bash bios.sh account -ucsm            # 대상이 Cisco UCSM(XML API)일 때]]><
 <ul>
   <li><code>bash bios.sh</code>(TUI·<code>-plain</code>)도 점검 끝에 같은 질문을 합니다. TUI 에서는 질문·목록·진행이 TUI 화면 안에서 이루어지고(관리자 비밀번호는 <code>*</code> 로 가림), 관리자 ID 에 빈 입력을 하면 <code>user1 없는 호스트 N대를 건너뛸까요? [y/N]</code> 을 물은 뒤 남은 케이스를 계속합니다. 만들거나 바꾼 호스트 <strong>전부</strong>(user2 만 만든 호스트 포함)를 TUI 안에서 다시 점검해 결과에 합치고, 원래 결과 폴더의 <code>result.tsv</code>·<code>ok.txt</code>·<code>fail.tsv</code>·<code>retry.txt</code>·<code>profile_*.csv</code> 를 갱신합니다. 이전 파일은 <code>*_before.*</code> 로 보관합니다. TUI 가 닫힌 뒤 <code>결과 저장: …</code>, <code>계정 결과: …</code> 줄로 경로를 보여 줍니다.</li>
   <li><strong>이미 있는 계정:</strong> 설정한 비밀번호로 로그인되지 않으면 <code>비밀번호를 덮어쓸까요? [y/N]</code> 을 따로 묻습니다(기본 N). <code>y</code> 면 설정한 비밀번호로 바뀌고 이전 비밀번호로 되돌릴 수 없습니다. 답하지 않으면 <code>NEED_RESET</code> 으로 남습니다.</li>
-  <li><strong>비밀번호 오입력 경고:</strong> user1 로 로그인된 서버가 한 대도 없으면 저장한 비밀번호가 틀린 것으로 보고 <code>y</code> 대신 서버 수를 입력하라고 합니다. 이때는 Enter 로 멈추고 서버 1대에 직접 로그인해 확인합니다. 저장한 값이 틀렸으면 <code>bash encrypt.sh</code> 로 다시 저장합니다.</li>
+  <li><strong>비밀번호 오입력 경고:</strong> user1 로 로그인된 서버가 한 대도 없으면 저장한 비밀번호가 틀린 것으로 보고 <code>y</code> 대신 서버 수를 입력하라고 합니다. 이때는 Enter 로 멈추고 서버 1대에 직접 로그인해 확인합니다. 저장한 값이 틀렸으면 <code>bash encrypt.sh</code> 로 다시 저장합니다. 로그인되는 서버가 1대라도 있거나 거부한 서버가 3대보다 적으면 이 경고는 나오지 않습니다.</li>
   <li><strong>건드리지 않는 계정:</strong> 비활성 계정(<code>ACCT_DISABLED</code>), 대소문자만 다른 계정(<code>NAME_CASE_DIFF</code>), 벤더 관리자와 이름이 같은 계정은 바꾸지 않습니다. BMC 에서 직접 처리합니다.</li>
   <li>만든 뒤 새 계정으로 로그인 1회 검증하고, 인증 거부면 <strong>이번 실행이 만든 계정만</strong> 롤백합니다 (<code>VERIFY_FAIL_ROLLED_BACK</code>). 통신 오류로 확인하지 못하면 롤백하지 않고 <code>VERIFY_UNKNOWN</code>(수동 확인), 롤백도 실패하면 <code>ROLLBACK_FAILED</code>(수동 조치)입니다.</li>
   <li>결과는 <code>results/&lt;일시&gt;/account_result.tsv</code>(권한 0600, 비밀번호 없음), 생성 대상은 <code>account_targets.txt</code>, 만들 수 없는 호스트는 <code>account_unfixable.txt</code> 에 남습니다.</li>
@@ -418,7 +418,7 @@ bash bios.sh passwd -ucsm       # 대상이 Cisco UCSM 일 때]]></ac:plain-text
 <p><em>그림 4. access -cron: 200대 중 정상 외 55대. todo 에는 조치가 필요한 35대만 들어갑니다</em></p>
 <p><ac:image ac:width="613" ac:alt="그림 5. fix -user2: 케이스마다 목록을 보고 y 또는 n 으로 답합니다. n 은 보류로 남습니다"><ri:attachment ri:filename="term_rf_fix.png"/></ac:image></p>
 <p><em>그림 5. fix -user2: 케이스마다 목록을 보고 y 또는 n 으로 답합니다. n 은 보류로 남습니다</em></p>
-<ac:structured-macro ac:name="warning"><ac:rich-text-body><p><strong>fix 를 실행하기 전에:</strong> 많은 서버가 한꺼번에 <code>user1 로그인실패</code> 이면 저장한 비밀번호(<code>pass.enc</code>)가 틀린 것일 수 있습니다. 케이스 4 에 <code>y</code> 를 누르거나 <code>-y</code> 를 쓰면 모든 서버의 user1 비밀번호가 바뀝니다. 먼저 서버 1대에 user1 로 직접 로그인해 확인하십시오.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p><strong>fix 에서 <code>비밀번호(pass.enc)가 틀렸을 수 있습니다</code> 경고가 나오면:</strong> Enter 로 멈추고 서버 1대에 user1 로 직접 로그인해 확인하십시오. 틀렸으면 <code>bash encrypt.sh</code> 로 다시 저장합니다. 맞으면 <code>fix</code> 를 다시 실행해 <code>y</code> 대신 화면에 나온 서버 수를 입력합니다. <code>-y</code> 는 이때 user1 을 바꾸지 않습니다. 전에 정상이던 기록이 없는 첫 실행에서 거부한 서버가 3대보다 적으면 경고가 나오지 않으므로, 비밀번호를 새로 저장했으면 1대는 직접 로그인해 봅니다.</p></ac:rich-text-body></ac:structured-macro>
 
 <h3>5-1.1 벤더 관리자 계정이 안 되는 서버는? (서버별 관리자 계정)</h3>
 <p>공장 기본값 그대로인 새 서버처럼 <code>rf.conf</code> 의 벤더 계정(<code>&lt;vendor&gt;_user</code>)이 안 되는 서버만, 서버별 관리자 계정을 적어 둡니다. 그 서버는 점검·cron·<code>account</code>·<code>fix</code> 모두에서 벤더 계정 대신 그 계정을 씁니다. 같은 벤더의 다른 서버는 벤더 계정을 그대로 씁니다.</p>

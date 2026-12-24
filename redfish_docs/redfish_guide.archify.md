@@ -7,7 +7,7 @@
 - **조치**: `bash bios.sh fix` 가 문제 서버를 원인별로 묶어 보여 주고, `y` 를 누른 것만 고칩니다.
 - 계정을 새로 만들고 결과를 화면에서 이어서 처리하려면 `auth_info` 사용 안내를 보십시오.
 
-@answer scope="bios-collect 브랜치 HPC/redfish 1ee20395(2026-12-24) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)"
+@answer scope="bios-collect 브랜치 HPC/redfish ac5258c(2026-12-24) 기준 · 터미널 화면은 모의 BMC 에서 실제로 실행한 결과(계정·IP 는 시험값)"
 @meta locale=ko
 @source readme title="README.md 2.12: 계정 생성, access, cron, fix" path=.claude/HPC/redfish/README.md
 @source spec title="ACCOUNT_SPEC.md: 계정 사양" path=.claude/HPC/redfish/ACCOUNT_SPEC.md
@@ -83,6 +83,8 @@
 | user2 로그인 실패 (`-user2`) | 묻고 `y` 이면 user1 세션으로 user2 비밀번호를 `pass2.enc` 값으로 재설정합니다(`PASS_RESET`). 비활성·잠긴 계정은 `RESET_FAIL` 입니다. |
 | 통신 오류 | 로그인 실패가 아니라 `LOGIN_UNKNOWN`(미확인)입니다. 재설정 대상에서 뺍니다. |
 
+- **생성 질문에 `y` 를 누르기 전에** 목록을 봅니다. `access` 에는 비밀번호 오입력 경고가 없습니다. 이미 계정이 있을 서버가 많이 보이면 저장한 비밀번호가 틀린 것일 수 있으니 `N` 으로 답하고 서버 1대에 직접 로그인해 봅니다.
+
 @image id=shot-access-user1 path=term_rf_access_user1.png alt="bash bios.sh access 기본 실행 화면" caption="기본 access: user1 만 확인하고 user2 는 확인하지 않았다고 알려 줍니다(랩 mock, user1 있음·user2 없음)."
 
 @image id=shot-access path=term_rf_access.png alt="bash bios.sh access -user2 실행 화면" caption="-user2 를 줬을 때: 19402 는 user2 생성(CREATED), 19403 은 user2 비밀번호 재설정(PASS_RESET), 19404 는 user1 자체가 안 되는 서버로 남습니다."
@@ -125,7 +127,9 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 
 - 기본 `fix` 는 todo 에 남은 user2 행을 user1 만 다시 확인해 정상이면 `이미 정상` 으로 todo 에서 뺍니다. user2 케이스를 조치하려면 `fix -user2` 를 씁니다.
 - `-role` 로 찾은 user1 권한 다름은 자동으로 바꾸지 않고 `user1 권한 다름 (수동)` 안내만 합니다. 안내에 나온 확인 명령은 `-user2`·`-role` 이 붙은 그대로 실행합니다.
-- **케이스 4 에 `y` 를 누르기 전에** 대수를 봅니다. 많은 서버가 한꺼번에 `user1 로그인실패` 이면 저장한 비밀번호(`pass.enc`)가 틀린 것일 수 있습니다. 이때 `y` 나 `-y` 를 쓰면 모든 서버의 user1 비밀번호가 틀린 값으로 바뀝니다. 먼저 서버 1대에 직접 로그인해 확인합니다.
+- 조치 전에 전에 정상이던 서버 3대까지 user1 로 로그인해 보고, 저장한 비밀번호(`pass.enc`)가 맞는지 확인합니다.
+- **`비밀번호(pass.enc)가 틀렸을 수 있습니다` 경고가 나오면** Enter 로 멈추고 서버 1대에 user1 로 직접 로그인해 확인합니다. 틀렸으면 `bash encrypt.sh` 로 다시 저장합니다. 맞으면 `fix` 를 다시 실행해 `y` 대신 화면에 나온 서버 수를 입력합니다.
+- 전에 정상이던 기록이 없는 첫 실행에서는 거부한 서버가 3대보다 적으면 이 경고가 나오지 않습니다. 비밀번호를 새로 저장했으면 1대는 직접 로그인해 봅니다.
 - 케이스 4 에서 `N` 이면 바꾸지 않고 보류 로그에 남깁니다. 다음 `fix` 때 다시 제안합니다.
 - 실패가 있으면 `실패 N대만 다시 조치할까요? [y/N]` 을 묻습니다.
 - 같은 호스트가 2번 이상 실패하면 제안을 멈출지 묻고, `y` 이면 BMC 웹에서 직접 고치는 방법을 출력합니다. todo 에는 `#muted` 로 남고, 다음 점검에서 정상이면 자동으로 풀립니다.
@@ -135,7 +139,7 @@ bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (�
 | --- | --- |
 | `bash bios.sh fix -dry-run` | 조치 계획만 출력. BMC·상태·todo·보류 파일을 바꾸지 않습니다. |
 | `bash bios.sh fix -no-prompt` | 케이스별 목록만 출력 |
-| `bash bios.sh fix -y` | 묻지 않고 조치(user1 재설정 포함). 2회 실패 제안 중지 질문은 자동으로 답하지 않습니다. |
+| `bash bios.sh fix -y` | 묻지 않고 조치(user1 재설정 포함). 비밀번호가 틀린 것 같으면 user1 은 만들지도 바꾸지도 않습니다. 2회 실패 제안 중지 질문은 자동으로 답하지 않습니다. |
 
 @image id=shot-fix path=term_rf_fix.png alt="bash bios.sh fix 실행 화면" caption="fix -user2 를 줬을 때: 케이스 1~3 은 y, user1 재설정은 n(보류). 성공 25 / 실패 5 / 보류 5"
 
