@@ -496,10 +496,15 @@ func summaryStatus(rows []row, u1, u2 string) string {
 		return "user1만 있음: " + why
 	case has2:
 		return "user2만 있음: " + why
-	case u2 == "":
-		return "user1 없음: " + why
 	}
-	return "둘 다 없음: " + why
+	gone := "확인 안됨: " // 접속·인증 오류 등: 있는지 없는지 모름
+	if why == "NEED_CREATE" {
+		gone = "없음: "
+	}
+	if u2 == "" {
+		return "user1 " + gone + why
+	}
+	return "둘 다 " + gone + why
 }
 
 // saveSummary 는 dir/auth_info_out/summary.tsv 에 표 전체를 서버당 한 줄(hostname, 서비스 IP, 관리 IP, [상태])로 씁니다.

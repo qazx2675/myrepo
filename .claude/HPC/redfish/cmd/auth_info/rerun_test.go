@@ -184,13 +184,13 @@ func TestSummary(t *testing.T) {
 	s.q = "ok" // 검색 중이어도 전체
 	s.key(tuiKey{k: tkRune, r: 'S'})
 	want := "ok\t-\t" + tb.rows[0].ip + "\t[완료]\none\t-\t" + tb.rows[2].ip + "\t[user1만 있음: REJECTED]\ntwo\t-\t" + tb.rows[4].ip +
-		"\t[user2만 있음: AUTH_FAIL]\nnone\t-\t" + tb.rows[6].ip + "\t[둘 다 없음: AUTH_FAIL, REJECTED]\ndown\t-\t-\t[접속불가: TIMEOUT]\n"
+		"\t[user2만 있음: AUTH_FAIL]\nnone\t-\t" + tb.rows[6].ip + "\t[둘 다 확인 안됨: AUTH_FAIL, REJECTED]\ndown\t-\t-\t[접속불가: TIMEOUT]\n"
 	b, err := os.ReadFile(filepath.Join(d, "auth_info_out", "summary.tsv"))
 	if err != nil || string(b) != want || !strings.Contains(s.msg, "summary.tsv") {
 		t.Fatal(err, string(b), s.msg)
 	}
 	one := rrTable(t, rrLine("a", "user1", "NO_ADMIN"))
-	if got := summaryStatus(one.rows, "user1", ""); got != "user1 없음: NO_ADMIN" {
+	if got := summaryStatus(one.rows, "user1", ""); got != "user1 확인 안됨: NO_ADMIN" {
 		t.Fatal(got)
 	}
 }
@@ -235,5 +235,24 @@ func TestViewCache(t *testing.T) {
 	s.t = rrTable(t, rrLine("a", "u1", "PRESENT")) // 표가 바뀌면 다시 계산
 	if !strings.Contains(strings.Join(s.render(100, 30), "\n"), "전체 1대") {
 		t.Fatal("표 교체가 반영되지 않음")
+	}
+}
+
+// 확인하지 못한 서버를 "없음" 이라고 적지 않는다. 없음은 NEED_CREATE(목록에 없는 것을 봄)일 때만.
+func TestSummaryUnknownIsNotMissing(t *testing.T) {
+	for _, c := range []struct{ u1, u2, want string }{
+		{"NEED_CREATE", "NEED_CREATE", "둘 다 없음: NEED_CREATE"},
+		{"BMC_ERROR", "BMC_ERROR", "둘 다 확인 안됨: BMC_ERROR"},
+		{"AUTH_FAIL", "NEED_CREATE", "둘 다 확인 안됨: AUTH_FAIL, NEED_CREATE"},
+		{"NEED_CREATE", "", "user1 없음: NEED_CREATE"},
+		{"NO_ADMIN", "", "user1 확인 안됨: NO_ADMIN"},
+	} {
+		lines, u2 := []string{rrLine("a", "user1", c.u1)}, ""
+		if c.u2 != "" {
+			lines, u2 = append(lines, rrLine("a", "user2", c.u2)), "user2"
+		}
+		if got := summaryStatus(rrTable(t, lines...).rows, "user1", u2); got != c.want {
+			t.Errorf("%s/%s: %q, 기대 %q", c.u1, c.u2, got, c.want)
+		}
 	}
 }

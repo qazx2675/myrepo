@@ -4,6 +4,13 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 수정 (`fix` 의 user1 비밀번호 오입력 방지, `summary.tsv` 문구) - 2026-12-24
+
+- user1 비밀번호를 잘못 저장한 채 cron 점검 뒤 `bash bios.sh fix` 에 `y` 나 `-y` 로 답하면 정상 서버의 user1 비밀번호가 모두 틀린 값으로 바뀌던 문제: 전에 정상이던 서버(상태 파일 `OK`, 최근 순 3대)에 먼저 로그인해 보고, 모두 거부하면 경고하고 서버 수를 입력받습니다. 확인할 서버가 없으면 거부가 `auth_fail_stop` 대 이상일 때 같은 경고를 냅니다. `-y` 는 이때 user1 을 만들거나 바꾸지 않습니다(`fixPassSuspect`).
+- 한계: 전에 정상이던 기록이 없는 첫 실행에서 거부가 `auth_fail_stop`(3)대보다 적거나 `auth_fail_stop=0` 이면 경고하지 않습니다.
+- `auth_info` 의 `summary.tsv`: 접속·인증 오류로 확인하지 못한 서버를 `둘 다 없음` 으로 적던 것을 `둘 다 확인 안됨` 으로 고쳤습니다(없음은 `NEED_CREATE` 일 때만).
+- `bin/biostool` sha256 `acd59ff21de5bf0d75a7fa9b2e2969fa7afe76ae860c1f6cb7ee51a34717b816`, `bin/auth_info` sha256 `cef1878b7698667f42ad15a58a446854c2f2920cd1366623faac14d5ebde7294`. 모의 서버 시험만 했습니다.
+
 ### 수정 (두 번째 재검증에서 나온 3건) - 2026-12-24
 - `bin/biostool` sha256 `2d9ece5f0aea8a8a305ec7fe71e758627b8d283682546ac671c5ef5ac3252589`, `bin/auth_info` sha256 `f05f207d7ec5c30454523fb25538d469ab8d3acee4c29dff39da89f9172224d5`.
 

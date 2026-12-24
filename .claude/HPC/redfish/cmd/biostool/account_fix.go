@@ -14,6 +14,7 @@ package main
 //     5 통신불가 → 조치 없음 (결과표에만)
 //     기본은 user1 만 다시 확인하므로 케이스 2·3 이 없고 케이스 1 은 user1 만 만듭니다. -user2 를 주면 위 1~5 그대로입니다.
 //   - 1~3 은 목록을 보여 주고 한 번 [y/N], 4 는 따로 [y/N]. -y 면 묻지 않고 모두 진행합니다. -no-prompt 는 목록만, -dry-run 은 계획만.
+//     user1 비밀번호 오입력이 의심되면(fixPassSuspect) y 대신 서버 수를 받고, -y 여도 user1 을 만들거나 바꾸지 않습니다.
 //   - 조치가 성공했다고 나온 호스트는 다시 읽기 전용 확인을 해 OK 일 때만 성공으로 칩니다
 //     (예: user1 을 만들었지만 user2 비밀번호가 여전히 다르면 실패로 남겨 cron 이 한 달 동안 놓치지 않게).
 //   - 결과: 상태 파일(성공 = Checked 오늘·OK·FixFails 0, 시도했으나 실패 = FixFails+1), todo 재작성(성공 호스트 빠짐),
@@ -650,23 +651,46 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 	n13 := len(fbPl) + len(u2Pl) + len(manPl) + len(u2Reset)
 	n4 := len(by[fixCaseU1Login])
 
+	// user1 비밀번호 오입력이 의심되면 y 대신 서버 수를 받고, -y 로는 user1 을 만들거나 바꾸지 않는다.
+	// 의심할 때는 user1 로 로그인된 서버가 없으므로 1~3 은 모두 케이스 1(user1 생성)이다.
+	suspect := false
+	if n13+n4 > 0 {
+		limit := 0
+		if rc != nil && rc.Conf != nil {
+			limit = rc.Conf.AuthFailStop
+		}
+		pr.Progress("user1 비밀번호 확인 중 (읽기 전용)", func() { suspect = fixPassSuspect(w, env, plans, m, limit) })
+	}
+
 	go13, go4 := dry, dry
 	if !dry && n13 > 0 {
-		go13 = fixConfirm(pr, af, fmt.Sprintf("\n위 1~3 케이스 %d대를 조치할까요? 재부팅·BIOS 변경은 없습니다.", n13))
+		if q := fmt.Sprintf("\n위 1~3 케이스 %d대를 조치할까요? 재부팅·BIOS 변경은 없습니다.", n13); suspect {
+			go13 = fixConfirmSuspect(pr, af, q, "user1 을 만들", n13)
+		} else {
+			go13 = fixConfirm(pr, af, q)
+		}
 		if !go13 {
 			fmt.Fprintln(w, "1~3 케이스는 조치하지 않습니다.")
 		}
 	}
 	if !dry && n4 > 0 {
 		fmt.Fprintf(w, "\n케이스 4: user1 계정은 있지만 비밀번호가 pass.enc 와 다른 호스트 %d대\n", n4)
-		go4 = fixConfirm(pr, af, fixUser1Question)
+		if suspect {
+			go4 = fixConfirmSuspect(pr, af, fixUser1Question, "비밀번호를 덮어쓸", n4)
+		} else {
+			go4 = fixConfirm(pr, af, fixUser1Question)
+		}
 		if !go4 {
 			fmt.Fprintf(w, "user1 비밀번호를 바꾸지 않습니다. %d대를 %s 에 보류로 남깁니다.\n", n4, acctHoldName)
 		}
 	}
 	if !go13 {
+		why13 := "답: N"
+		if suspect {
+			why13 = "user1 비밀번호 의심"
+		}
 		for _, pl := range append(append(append(append([]*fixPlan(nil), fbPl...), u2Pl...), manPl...), u2Reset...) {
-			pl.row.Detail = "조치하지 않음 (답: N) — " + pl.det
+			pl.row.Detail = "조치하지 않음 (" + why13 + ") — " + pl.det
 		}
 		fbPl, u2Pl, manPl, u2Reset, needFB, needU2 = nil, nil, nil, nil, nil, nil
 	}
@@ -875,6 +899,73 @@ func fixConfirm(pr acctPrompter, af *accountFlags, q string) bool {
 	prFlushInput(pr)
 	ok, err := pr.Confirm(q, false)
 	return err == nil && ok
+}
+
+// fixCanaries 는 user1 비밀번호가 맞는지 볼 때 로그인해 보는 "전에 정상이던 서버" 수입니다.
+const fixCanaries = 3
+
+// fixPassSuspect 는 설정한 user1 비밀번호가 틀린 것으로 의심되는지 봅니다 (읽기 전용, 의심하면 경고를 씀).
+// todo 에는 안 되는 서버만 있으므로, 상태 파일에서 마지막 결과가 OK 인 서버에 user1 로 로그인해 봅니다 (최근 순 fixCanaries 대, 되면 멈춤).
+//   - 이 목록이나 그 서버에서 user1 로 로그인되면 비밀번호는 맞습니다.
+//   - 그 서버들이 거부하면 의심합니다 (거부 대수와 관계없이).
+//   - 답한 서버가 없으면(첫 실행 등) 이 목록에서 거부한 서버가 limit(auth_fail_stop) 이상일 때 의심합니다. limit 0 이면 이 판정은 하지 않습니다.
+func fixPassSuspect(w io.Writer, env *acctEnv, plans []*fixPlan, m map[string]*acctState, limit int) bool {
+	rejected := 0
+	here := map[string]bool{}
+	for _, pl := range plans {
+		here[pl.row.Key] = true
+		switch h := pl.g[0]; {
+		case h.Status == acctPrimaryOK:
+			return false
+		case pl.row.Case == fixCaseU1Login || pl.manual:
+			rejected++
+		}
+	}
+	var ts []Target
+	for k, st := range m {
+		host, port, ok := splitPort(k)
+		if !ok {
+			host = k
+		}
+		if st != nil && !here[k] && net.ParseIP(st.IP) != nil {
+			ts = append(ts, Target{Input: k, Hostname: host, IP: st.IP, Port: port})
+		}
+	}
+	sort.Slice(ts, func(i, j int) bool { return ts[i].Input < ts[j].Input })
+	refused := 0
+	for _, t := range cronCanaries(ts, m, nil, fixCanaries) {
+		u := env.accounts()[0]
+		err := env.verifyLogin(t, u.User, u.Pass)
+		if err == nil {
+			return false
+		}
+		if st, _ := errStatus(err); st == StatusAuthFail {
+			refused++
+		}
+	}
+	if refused == 0 && (limit <= 0 || rejected < limit) {
+		return false
+	}
+	fmt.Fprintf(w, "\n경고: 1순위 계정 %s 의 비밀번호(pass.enc)가 틀렸을 수 있습니다. 로그인된 서버가 없고 이 목록 %d대에서 거부되었습니다.\n", env.accounts()[0].User, rejected)
+	if refused > 0 {
+		fmt.Fprintf(w, "  전에 정상이던 서버 %d대도 지금은 거부합니다.\n", refused)
+	}
+	fmt.Fprintln(w, "  이대로 진행하면 그 비밀번호가 서버에 들어가고 이전 비밀번호로 되돌릴 수 없습니다.\n"+
+		"  멈추고 서버 1대에 직접 로그인해 확인하십시오. 틀렸으면 bash encrypt.sh 로 다시 입력합니다.")
+	return true
+}
+
+// fixConfirmSuspect 는 user1 비밀번호가 의심될 때의 확인입니다: y 대신 서버 수를 입력해야 예. -y 는 예로 치지 않습니다.
+func fixConfirmSuspect(pr acctPrompter, af *accountFlags, q, what string, n int) bool {
+	if af.yes {
+		fmt.Fprintln(pr.Out(), q+" [y/N]: N (비밀번호가 의심되어 -y 로는 진행하지 않음 — 맞다면 -y 없이 실행해 서버 수를 입력)")
+		return false
+	}
+	if !prInteractive(pr) {
+		return fixConfirm(pr, af, q)
+	}
+	fmt.Fprintln(pr.Out(), q)
+	return confirmCount(pr, what, n)
 }
 
 // fixYesPrompter 는 이미 승인한 조치 안에서 다시 나오는 확인 질문(manualCreate 의 생성 확인 등)에 예로 답합니다.
