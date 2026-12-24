@@ -34,7 +34,7 @@
     <tr><td>수정(쓰기)이 되는 서버</td><td>Dell, HPE, Lenovo, Supermicro, 그리고 Redfish 로 BIOS 가 조회되고 BMC 가 표준 수정 경로를 알려 주는 조립 서버(4.5절 표). Cisco 는 점검 전용. 프로파일 기준 수정은 모델을 지정한 <code>verified=Y</code> 행만 됩니다.</td></tr>
     <tr><td>화면 글자</td><td>터미널 화면은 한글, 결과 파일과 파이프 출력은 영어 코드입니다(7.5절 표). 한글이 깨지는 터미널은 <code>bash bios.sh korean</code>(8.3절).</td></tr>
     <tr><td>재부팅</td><td>하지 않습니다. 재부팅 요청과 즉시 적용 요청은 어떤 벤더에도 보내지 않습니다. 설정은 BMC 의 예약값(다음 재부팅 때 반영)까지입니다.</td></tr>
-    <tr><td>비밀번호 보관</td><td>평문 저장 없음. AES-256-GCM 암호화 파일 <code>pass.enc</code>·<code>pass2.enc</code>·<code>rf.enc</code> 와 키 파일 <code>key.bin</code>. <code>bios.sh</code> 와 <code>auth_info</code> 가 한 벌을 함께 씁니다.</td></tr>
+    <tr><td>비밀번호 보관</td><td>평문 저장 없음. AES-256-GCM 암호화 파일 <code>pass.enc</code>·<code>pass2.enc</code>·<code>rf.enc</code> 와 키 파일 <code>key.bin</code>. <code>bios.sh</code> 와 <code>auth_info</code> 가 같은 파일을 함께 씁니다.</td></tr>
     <tr><td>관리망 계정 점검</td><td>공용 계정 접근 확인 <code>auth_info verify</code>(기본은 user1 유무·로그인만, <code>-user2</code> 면 user2 도, <code>-role</code> 이면 권한도), 월 주기 cron 점검 <code>auth_info verify -cron</code>(읽기 전용), 케이스별 조치 <code>auth_info fix</code>. 자세한 내용은 5-1절.</td></tr>
     <tr><td>실행 파일</td><td>RHEL8 용 <code>bin/biostool</code>. 계정 배포판 <code>auth_info</code> 에는 RHEL6 용 실행 파일도 들어 있습니다("auth_info 사용 안내" 문서).</td></tr>
     <tr><td>현재 검증 상태</td><td>실제 물리 BMC 에서는 검증되지 않음. Supermicro·조립 서버 수정도 모의 서버로만 시험했습니다 (실장비 최초 적용은 1대부터 확인)</td></tr>
