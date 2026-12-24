@@ -826,7 +826,7 @@ func (c *Client) redirectTarget(loc string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if u.Host != "" && !strings.EqualFold(u.Host, c.base.Host) {
+	if u.Host != "" && !strings.EqualFold(strings.TrimSuffix(u.Host, ":443"), strings.TrimSuffix(c.base.Host, ":443")) {
 		return "", false
 	}
 	if u.Scheme != "" && !strings.EqualFold(u.Scheme, "https") {

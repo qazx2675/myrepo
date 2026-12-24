@@ -9,8 +9,8 @@
 - **증상**: iLO4 서버에서 `HTTP_ERROR 세션 생성 요청이 실패했습니다 (HTTP 308)`. 현장 진단(`d308.sh`) 3094대 중 3088대가 `R=308>/>200 S=308>/>400 A=308>/>401`, 5대는 `R=308>/>000`(조회 응답 없음, POST 는 같음), 1대는 접속불가.
 - **원인**: 끝에 `/` 가 없는 주소에 308 을 주는데, 리다이렉트는 GET 만 따라갔습니다.
 - **수정**(`cmd/biostool/redfish.go`): POST·PATCH·DELETE 도 307/308 이고 **같은 호스트에서 끝 `/` 만 다른 경우**에 한해 같은 메서드·본문으로 한 번 더 보냅니다. 다른 경로·다른 호스트·http 는 따라가지 않습니다. 3xx 오류 문구에 `→ Location` 을 덧붙입니다.
-- **시험**: `mockbmc` 에 `SlashRedirect` 옵션 추가, 점검→계정 생성 전체 흐름과 다른 호스트·경로 거부 시험(랩 go1.26.5). PATCH(권한 변경)·DELETE(되돌리기)를 따로 겨냥한 시험과 **실제 iLO4 확인은 하지 않았습니다.** `go test ./...` 의 `TestTermPrompterSameOutput`·`TestModeSetOnlyInSetPath` 2건은 수정 전 소스에서도 같게 실패합니다.
-- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8880290 바이트, sha256 `804913c7b2cd27479f9547bfff55ae25f96c1bce7907bab3a3fd6f5baa636bb7`. os6 바이너리는 다시 빌드하지 않았습니다.
+- **시험**: `mockbmc` 에 `SlashRedirect` 옵션 추가, 점검→계정 생성 전체 흐름과 다른 호스트·경로 거부 시험(랩 go1.26.5). PATCH(권한 변경)·DELETE(되돌리기)를 따로 겨냥한 시험과 **실제 iLO4 확인은 하지 않았습니다.** LF 소스에서 `go test ./...` 전부 통과. 절대 URL `Location` 의 기본 포트 `:443` 도 같은 호스트로 봅니다.
+- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8880290 바이트, sha256 `ff144c1aec1c0367ba7b6edec99a5ae99d55a1b9dcb10002c376e1aa24712597`. os6 바이너리는 다시 빌드하지 않았습니다.
 
 ### 추가 (계정 결과 보기 TUI — `bin/auth_info`) - 2026-12-24
 

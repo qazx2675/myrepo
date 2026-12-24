@@ -44,3 +44,13 @@ func TestPostRedirectSlashOnly(t *testing.T) {
 		}
 	}
 }
+
+// Location 이 절대 URL 이고 기본 포트 :443 을 붙여 와도 같은 호스트다.
+func TestRedirectDefaultPort(t *testing.T) {
+	c := NewClient(ClientOpts{BaseURL: "https://10.0.0.1", User: "u", Pass: "p", Insecure: true})
+	for loc, ok := range map[string]bool{"https://10.0.0.1/redfish/v1/": true, "https://10.0.0.1:443/redfish/v1/": true, "https://10.0.0.1:8443/redfish/v1/": false, "http://10.0.0.1:443/redfish/v1/": false} {
+		if _, got := c.redirectTarget(loc); got != ok {
+			t.Errorf("%s: %t, 기대 %t", loc, got, ok)
+		}
+	}
+}
