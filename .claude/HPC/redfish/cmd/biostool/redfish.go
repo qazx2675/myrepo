@@ -948,12 +948,29 @@ func (c *Client) waitGap() {
 }
 
 // statusErr 는 HTTP 상태를 분류합니다 (2xx 면 nil).
+var (
+	reMessageID = regexp.MustCompile(`"MessageI[dD]"\s*:\s*"(?:[A-Za-z0-9_]+\.)*([A-Za-z0-9_]+)"`)
+	reBadLogin  = regexp.MustCompile(`Unauthorized?LoginAttempt`)
+)
+
+// messageIDs 는 오류 본문의 MessageId 끝 이름들을 "," 로 잇습니다 (없으면 "").
+func messageIDs(body []byte) string {
+	var ids []string
+	for _, m := range reMessageID.FindAllSubmatch(body, 4) {
+		ids = append(ids, string(m[1]))
+	}
+	return strings.Join(ids, ",")
+}
+
 func (c *Client) statusErr(status int, lc string, isLogin bool, body []byte) error {
 	var st string
+	ids := messageIDs(body)
 	switch {
 	case status >= 200 && status < 300:
 		return nil
-	case status == http.StatusUnauthorized, status == http.StatusForbidden && isLogin:
+	case status == http.StatusUnauthorized, status == http.StatusForbidden && isLogin,
+		// HPE iLO4 는 ID·비밀번호가 틀려도 400 + UnauthorizedLoginAttempt 를 준다.
+		status == http.StatusBadRequest && isLogin && reBadLogin.MatchString(ids):
 		st = StatusAuthFail
 	case status >= 500:
 		st = StatusBMCError
@@ -963,12 +980,18 @@ func (c *Client) statusErr(status int, lc string, isLogin bool, body []byte) err
 		st = StatusHTTPError
 	}
 	detail := string(body)
+	if ids != "" && status == http.StatusBadRequest {
+		detail = ids + " | " + detail // BMC 가 준 이유를 잘리기 전 맨 앞에
+	}
 	if status >= 300 && status < 400 {
 		detail = "리다이렉트는 따라가지 않습니다"
 	}
 	if isLogin {
 		// 로그인 응답 본문에는 비밀번호가 되돌아올 수 있으므로 본문을 싣지 않는다.
 		detail = fmt.Sprintf("세션 생성 요청이 실패했습니다 (HTTP %d)", status)
+		if ids != "" && status == http.StatusBadRequest {
+			detail += " " + ids // MessageId 이름만 (비밀번호가 실릴 수 있는 MessageArgs 는 싣지 않는다)
+		}
 	}
 	return c.rfErr(st, status, detail)
 }

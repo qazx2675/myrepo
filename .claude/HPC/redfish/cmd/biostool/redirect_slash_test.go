@@ -14,6 +14,7 @@ func TestAccountCreateSlashRedirect(t *testing.T) {
 	s := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
 		o.User, o.Pass, o.OpenServiceRoot, o.Accounts = fbUser, fbPass, true, &mockbmc.AccountOptions{}
 		o.SlashRedirect = true
+		o.BadLogin400 = true
 	})
 	env := acctEnvFor(t, "hpe")
 	hs := env.probeCreateAll(acctTarget(t, s))
@@ -52,5 +53,24 @@ func TestRedirectDefaultPort(t *testing.T) {
 		if _, got := c.redirectTarget(loc); got != ok {
 			t.Errorf("%s: %t, 기대 %t", loc, got, ok)
 		}
+	}
+}
+
+// iLO4: 틀린 로그인의 400 은 AUTH_FAIL (admin 으로 넘어가야 함), 다른 400 은 HTTP_ERROR.
+// 생성 거부 사유(MessageId)는 일반 문구보다 앞에 남는다.
+func TestBadLogin400AndMessageID(t *testing.T) {
+	c := NewClient(ClientOpts{BaseURL: "https://10.0.0.1", User: "u", Pass: "p", Insecure: true})
+	body := func(id string) []byte {
+		return []byte(`{"error":{"@Message.ExtendedInfo":[{"MessageId":"iLO.0.10.` + id + `"}],"message":"See @Message.ExtendedInfo"}}`)
+	}
+	if got := rfStatus(t, c.statusErr(400, "/x", true, body("UnauthorizedLoginAttempt"))); got != StatusAuthFail {
+		t.Errorf("로그인 400: %s", got)
+	}
+	if got := rfStatus(t, c.statusErr(400, "/x", true, body("PropertyUnknown"))); got != StatusHTTPError {
+		t.Errorf("다른 400: %s", got)
+	}
+	err := c.statusErr(400, "/x", false, body("InvalidPasswordLength"))
+	if rfStatus(t, err) != StatusHTTPError || !strings.Contains(err.Error(), "InvalidPasswordLength | ") {
+		t.Errorf("사유 누락: %v", err)
 	}
 }

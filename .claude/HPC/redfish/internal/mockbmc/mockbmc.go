@@ -93,6 +93,9 @@ type Options struct {
 	// SlashRedirect 면 HPE iLO4 처럼 끝에 "/" 가 없는 요청에 308 (Location: 같은 경로 + "/") 을 돌려준다.
 	SlashRedirect bool
 
+	// BadLogin400 면 HPE iLO4 처럼 틀린 로그인에 400 (UnauthorizedLoginAttempt) 을 돌려준다.
+	BadLogin400 bool
+
 	// Accounts 가 nil 이 아니면 계정 서비스(AccountService/Accounts/Roles)를 동적으로 응답하고
 	// 계정 표로도 로그인을 받는다 (accounts.go).
 	Accounts *AccountOptions
@@ -814,6 +817,10 @@ func (s *Host) createSession(w *statusWriter, np string, body []byte) {
 		s.mu.Lock()
 		s.sessStats.LoginFailed++
 		s.mu.Unlock()
+		if s.opts.BadLogin400 {
+			writeErr(w, http.StatusBadRequest, "UnauthorizedLoginAttempt", "invalid credentials")
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, "NoValidSession", "invalid credentials")
 		return
 	}
