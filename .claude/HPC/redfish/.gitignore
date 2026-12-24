@@ -32,3 +32,6 @@ ignore_attrs.txt
 # auth_info 저장 파일 (호스트·IP 목록)
 auth_info_out/
 account_result_*.tsv
+
+# 시험 스크립트의 파이썬 캐시
+__pycache__/
