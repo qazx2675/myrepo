@@ -3,7 +3,7 @@
 $ bash bios.sh -profile VM     (결과 화면에서 e, 이어서 2 점검 결과 기준 수정)
  대상 › 프로파일 › 조회 › 결과 › [수정]
  수정 미리보기   줄 1-3/3
-수정 전 확인: 수정대상 1건 · 수정제외 1건 — 현재값 -> 변경값 (BMC Pending 까지만 설정, 재부팅 없음)
+수정 전 확인: 수정대상 1건 · 수정제외 1건 — 현재값 -> 변경값 (BMC 예약값까지만 설정, 재부팅 없음)
 svr002  ProcCStates  Enabled -> Disabled (수정대상)
 ser005  MinProcIdlePower  C6 -> NoCStates (수정제외: 프로파일 행 verified=N (다름, 기준값이 확인 전이라 수정하지 않음))
 
@@ -14,15 +14,15 @@ ser005  MinProcIdlePower  C6 -> NoCStates (수정제외: 프로파일 행 verifi
 $ (y 를 누른 뒤)
  대상 › 프로파일 › 조회 › 결과 › [수정]
  설정 결과   줄 1-10/10
-svr002  [완료] Pending 목표값 확인 1/1건
-    ProcCStates → Disabled  적용됨 (PATCH 200, 재조회 Pending=Disabled 확인; Dell: BIOS 설정 Job 생성 (HTTP 202 JID_000000000001))
+svr002  [완료] 예약값 확인 1/1건
+    ProcCStates → Disabled  적용됨 (PATCH 200, 재조회 예약값=Disabled 확인; Dell: BIOS 설정 Job 생성 (HTTP 202 JID_000000000001))
 설정 결과: 완료 1대, 실패·미반영 0대, 취소 0대, 제외 0대
 설정 결과 파일: results/20261224_230412/ (apply_result.tsv, applied.txt, apply_failed.txt, apply_requests.txt)
-※ 재부팅은 하지 않았습니다. 설정은 BMC 의 Pending 까지이며, 다음 재부팅(OS 설치 등) 때 BIOS 에 반영됩니다.
+※ 재부팅은 하지 않았습니다. 설정은 BMC 의 예약값까지이며, 다음 재부팅(OS 설치 등) 때 BIOS 에 반영됩니다.
 ※ 반영(재부팅) 후 bios_check.sh 로 재점검하십시오.
 ※ [Disclaimer] 설정 변경 후 랜덤한 서버 몇 대를 직접 확인해 실제 변경되었는지 확인하십시오.
 
-Pending 확인 1대 · 실패·미반영 0대
+예약값 확인 1대 · 실패·미반영 0대
 재부팅 후 반영됩니다 — 재부팅은 하지 않았습니다
 
 -----------------------------------------------------------------------------------------------------------------------------------------------------

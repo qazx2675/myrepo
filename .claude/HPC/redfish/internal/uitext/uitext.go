@@ -325,6 +325,7 @@ func httpRow(c int, write bool, when string) string {
 
 // words 는 밑줄이 없는 코드입니다. 흔한 낱말이라 코드로 쓰인 자리(대괄호 안, = 뒤, 두 칸으로 나뉜 열, 숫자 앞)에서만 바꿉니다.
 var reWord = regexp.MustCompile(`(^|\[|  |/ |\| |, |: |· |→ |\()([A-Z]{2,}|difference|N/A)(\]| [0-9]|  |$| 상세\]|,|\))`)
+var reUserCode = regexp.MustCompile(` (CREATED)(,|:| —|$)`) // "mgmt1 CREATED, mgmt2 CREATED — …"
 var reUser = regexp.MustCompile(`\b(user[12])=([A-Z][A-Z_]*)`)
 
 // Line 은 툴이 만든 글에서 결과 코드를 화면 이름으로 바꿉니다. 뒤가 빈칸으로 맞춘 열이면 늘어난 만큼 빈칸을 줄여 줄을 맞춥니다.
@@ -350,6 +351,9 @@ func Line(s string, name func(string) string) string {
 		}
 		return u + " " + strings.TrimPrefix(n, u+" ")
 	})
+	s = pendingKO(strings.ReplaceAll(s, "Pending 목표값 확인", "예약값 확인"))
+	s = reUserCode.ReplaceAllStringFunc(s, func(m string) string { return " " + name("CREATED") + m[len(" CREATED"):] })
+	s = strings.ReplaceAll(s, "다시 확인 OK", "다시 확인 정상")
 	s = replaceKeep(s, reCode.FindAllStringIndex(s, -1), name)
 	for i := 0; i < 2; i++ { // 붙어 있는 두 코드가 구분자를 나눠 쓰는 경우
 		var at [][]int
@@ -359,6 +363,41 @@ func Line(s string, name func(string) string) string {
 		s = replaceKeep(s, at, name)
 	}
 	return s
+}
+
+// pendingKO 는 Redfish 용어 Pending(다음 재부팅 때 들어갈 값)을 "예약값" 으로 바꿉니다. 경로(Bios/Pending)는 그대로 둡니다.
+func pendingKO(s string) string {
+	const w = "Pending"
+	var b strings.Builder
+	for {
+		i := strings.Index(s, w)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		pre, rest := s[:i], s[i+len(w):]
+		if (i > 0 && (s[i-1] == '/' || isWord(s[i-1]))) || (rest != "" && isWord(rest[0])) {
+			b.WriteString(pre + w)
+			s = rest
+			continue
+		}
+		ko := "예약값"
+		if p, ok := strings.CutSuffix(pre, "남의 "); ok {
+			pre, ko = p, "남이 예약한 값"
+		}
+		for _, j := range []string{" 이 ", " 은 ", " 을 ", " 으로 ", " 으로만 ", " 까지", " 에 "} { // 툴의 글은 영어 뒤 조사를 띄어 쓴다
+			if strings.HasPrefix(rest, j) {
+				rest = rest[1:]
+				break
+			}
+		}
+		b.WriteString(pre + ko)
+		s = rest
+	}
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
 }
 
 // replaceKeep 은 at 자리의 코드를 바꾸고, 바로 뒤에 두 칸 이상 빈칸이 있으면 늘어난 폭만큼 빈칸을 줄입니다 (한 칸은 남김).

@@ -71,6 +71,13 @@ func TestLine(t *testing.T) {
 		"  ProcCStates  FAIL        기대=Enabled 현재=OK":           "  ProcCStates  기준과 다름 기대=Enabled 현재=OK",
 		"속성 SYS_PROFILE=Enabled 값 MEMTEST":                      "속성 SYS_PROFILE=Enabled 값 MEMTEST",
 		"BMC 원문: Base.1.0.InsufficientPrivilege ERROR occurred": "BMC 원문: Base.1.0.InsufficientPrivilege ERROR occurred",
+		"  svr1  성공  mgmt1 CREATED, mgmt2 CREATED — 다시 확인 OK":   "  svr1  성공  mgmt1 생성됨, mgmt2 생성됨 — 다시 확인 정상",
+		"(BMC Pending 까지만 설정, 재부팅 없음)":                          "(BMC 예약값까지만 설정, 재부팅 없음)",
+		"[완료] Pending 목표값 확인 1/1건":                              "[완료] 예약값 확인 1/1건",
+		"재조회 Pending=Disabled 확인":                               "재조회 예약값=Disabled 확인",
+		"남의 Pending 이 있는 장비, 남의 Pending/Job":                    "남이 예약한 값이 있는 장비, 남이 예약한 값/Job",
+		"허용목록(Bios/Settings·Bios/Pending) 밖":                    "허용목록(Bios/Settings·Bios/Pending) 밖",
+		"PendingBoot=1 값 이 Pending":                             "PendingBoot=1 값 이 예약값",
 		"OK 3 / difference 1 / N/A 0":                           "정상 3 / 다름 1 / 확인 불가 0",
 	} {
 		if got := Line(in, Acct); got != want {

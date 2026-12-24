@@ -540,7 +540,7 @@ func (u *TUI) SetText(title string, lines []string) {
 	if !u.textMode {
 		u.resTitle, u.resTop = u.title, u.top
 	}
-	u.title, u.text, u.textMode = title, uiLines(lines), true
+	u.title, u.text, u.textMode = uiText(title), uiLines(lines), true
 	u.top = 0
 }
 
@@ -790,7 +790,7 @@ func (u *TUI) Progress(title string, fn func(j *TUIJob) error) error {
 func (u *TUI) Ask(question string) TUIAnswer {
 	u.drainKeys()
 	ans := TUIAbort
-	u.prompt = &tuiPrompt{kind: tpYesNo, title: question}
+	u.prompt = &tuiPrompt{kind: tpYesNo, title: uiText(question)}
 	defer func() { u.prompt = nil }()
 	u.run(func(k tuiKey) bool {
 		switch {
