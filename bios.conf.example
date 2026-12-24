@@ -1,0 +1,30 @@
+# auth_info 계정 도구 설정 — install.sh 가 물어보고 만듭니다. 직접 만들 때: cp bios.conf.example bios.conf
+# 형식: key=value (# 로 시작하는 줄·빈 줄 무시, 줄 끝 주석은 불가)
+# 비밀번호는 여기에 적지 않습니다 -> bash encrypt.sh (user1), bash encrypt.sh 2 (user2)
+
+# user1: 모든 서버에 두는 공용 계정 ID (필수)
+user=CHANGE_ME
+
+# user2: 두 번째 공용 계정 ID (선택, user 와 달라야 함)
+#user2=
+# user2 의 권한: Administrator / Operator / ReadOnly (없으면 계정 생성 때 터미널에서 묻습니다)
+#user2_role=
+# 벤더별로 다르게 (벤더: dell hpe lenovo supermicro cisco cray)
+#user2_role_hpe=Administrator
+
+# 암호화된 비밀번호 파일과 키 (encrypt.sh 가 600 으로 만듭니다)
+pass_file=pass.enc
+key_file=key.bin
+#pass2_file=pass2.enc
+#rf_enc_file=rf.enc
+
+# 동시에 접속할 서버 수 / 요청 1건의 제한 시간(초) / 일시 오류 재시도 횟수
+concurrency=100
+timeout=20
+retries=2
+
+# true: BMC 자체서명 인증서 검증 생략
+insecure=true
+
+# 계정 잠금 방지: 로그인 실패(401)가 이 수에 이르면 새 서버 접속을 멈춥니다 (0 이면 끔)
+auth_fail_stop=3

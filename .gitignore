@@ -1,0 +1,13 @@
+/results/
+/state/
+/auth_info_out/
+/user.txt
+/bios.conf
+/bios.conf.bak
+/rf.conf
+/pass.enc
+/pass2.enc
+/rf.enc
+/key.bin
+/mgmt_account*
+/account_result_*.tsv

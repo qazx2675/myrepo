@@ -1,0 +1,12 @@
+# 벤더 관리자(admin) 계정 ID — 위치: /etc/rf_tool/rf.conf (권한 600)
+# 계정을 만들 때 이 관리자 계정으로 BMC 에 로그인합니다.
+# 비밀번호는 여기에 적지 않습니다 -> bash encrypt.sh rf <벤더>
+# 주의: <벤더>_user 를 적으면 그 벤더의 비밀번호도 저장해야 합니다 (없으면 모든 명령이 오류로 멈춤).
+#dell_user=
+#hpe_user=
+#lenovo_user=
+#supermicro_user=
+#cisco_user=
+#cray_user=
+# 한 서버만 다른 관리자 계정을 쓸 때 (비밀번호: bash encrypt.sh rf-host <호스트>)
+#host:<호스트>_user=
