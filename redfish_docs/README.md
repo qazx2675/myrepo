@@ -6,7 +6,7 @@
 - **본문 파일**: [`redfish.xhtml`](./redfish.xhtml), [`redfish_guide.xhtml`](./redfish_guide.xhtml)
 - **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
-**지금 판에서 바뀐 것** (bios-collect `b8267e3`, 2026-12-24): 점검 끝 계정 질문의 비밀번호 경고와 `-auto` 결과 파일 설명을 고쳤습니다. 같은 날 앞선 판에서 5.1 계정 생성에 덮어쓰기 질문·비밀번호 오입력 경고·재실행 방법을 넣고, `redfish_guide.xhtml` 을 변경 이력 대신 사용 순서 중심으로 다시 썼습니다. 그림 5장은 그대로이므로 본문만 다시 붙여 넣습니다. 계정 생성과 결과 화면(`auth_info`)은 [`auth_info_docs/`](../auth_info_docs/README.md) 에 따로 있습니다.
+**지금 판에서 바뀐 것** (bios-collect `3216635`, 2026-12-24): 점검 결과의 `재부팅 후 값` 표시 설명을 `redfish.xhtml` 에 넣었습니다. 같은 날 앞선 판에서 점검 끝 계정 질문의 비밀번호 경고와 `-auto` 결과 파일 설명을 고쳤고, 5.1 계정 생성에 덮어쓰기 질문·비밀번호 오입력 경고·재실행 방법을 넣고, `redfish_guide.xhtml` 을 변경 이력 대신 사용 순서 중심으로 다시 썼습니다. 그림 5장은 그대로이므로 본문만 다시 붙여 넣습니다. 계정 생성과 결과 화면(`auth_info`)은 [`auth_info_docs/`](../auth_info_docs/README.md) 에 따로 있습니다.
 
 ## Confluence 에 올리는 방법
 

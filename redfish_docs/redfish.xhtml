@@ -252,6 +252,7 @@ bash bios.sh -auto       <user> targets.txt    # 위와 같음 + check.res_<user
   <li><strong>같은 모델끼리만</strong> 비교합니다. 비교서버와 BIOS 버전이 다른 호스트의 차이는 비교서버 값으로 설정하지 않고 수정제외로 표시합니다.</li>
   <li><strong>고유값은 항상 비교에서 제외</strong>합니다. 서비스태그·시리얼·MAC·IP/게이트웨이/DNS·iSCSI/NVMe-oF 식별자·서버 이름 등은 <code>ignore_attrs.txt</code> 가 있어도 제외되고, 값이 MAC·UUID·IP·<code>iqn.</code>/<code>nqn.</code> 모양이어도 제외됩니다. 더 빼려면 <code>ignore_attrs.txt</code> 나 <code>bios.conf</code> 의 <code>exclude_attrs</code> 에 적습니다.</li>
   <li>결과 태그 3종: <code>[OK]</code>(초록), <code>[difference]</code>(노랑), <code>[N/A]</code>(회색 — 판정할 수 없다는 뜻이며 “문제 없음”이 아님. 접속 실패도 N/A 로 나오므로 비고의 원래 상태명을 확인).</li>
+  <li>비고가 <code>OK (재부팅 후 값)</code> 이면 지금은 표준값이지만 재부팅하면 그 값으로 바뀝니다. 요약(<code>s</code>)에서 <code>재부팅하면 바뀔 값</code> 이 있는 서버를 찾아, 재부팅하기 전에 누가 예약한 값인지 확인합니다. Dell 에 <code>적용 Job 없음</code> 이 나오면 설정 Job 이 생기기 전에는 재부팅해도 바뀌지 않습니다.</li>
 </ul>
 
 <h3>4.5 BIOS 값을 수정하려면? (<code>e</code> 키, 3가지 방법)</h3>
@@ -562,7 +563,7 @@ bash bios.sh account -from mgmt_account_todo.txt]]></ac:plain-text-body>
     </tr>
   </thead>
   <tbody>
-    <tr><td>항목 점검</td><td><code>OK</code>(현재값 = 기대값), <code>PENDING_OK</code>(Pending 이 기대값, 재부팅 대기), <code>FAIL</code>(불일치, <code>verified=Y</code> 행), <code>UNVERIFIED</code>(불일치지만 <code>verified=N</code> 이라 점검만), <code>PENDING_EXISTS</code>(남의 Pending 이 있어 건드리지 않음), <code>PENDING_NO_JOB</code>(Dell Job 없음), <code>MAPPING_MISSING</code>(프로파일에 이 모델 행 없음)</td></tr>
+    <tr><td>항목 점검</td><td><code>OK</code>(현재값 = 기대값. 비고에 <code>재부팅 후 값</code> 이 있으면 재부팅할 때 바뀜), <code>PENDING_OK</code>(Pending 이 기대값, 재부팅 대기), <code>FAIL</code>(불일치, <code>verified=Y</code> 행), <code>UNVERIFIED</code>(불일치지만 <code>verified=N</code> 이라 점검만), <code>PENDING_EXISTS</code>(남의 Pending 이 있어 건드리지 않음), <code>PENDING_NO_JOB</code>(Dell Job 없음), <code>MAPPING_MISSING</code>(프로파일에 이 모델 행 없음)</td></tr>
     <tr><td>호스트 연결</td><td><code>UNREACHABLE</code>(연결 불가), <code>TIMEOUT</code>, <code>BMC_ERROR</code>(5xx), <code>AUTH_FAIL</code>(계정 거부, 재시도 금지), <code>SKIPPED_AUTH_STOP</code>(연속 인증 실패로 건너뜀), <code>UNSUPPORTED</code>, <code>HTTP_ERROR</code>, <code>NO_HOSTS_ENTRY</code>, <code>CANCELED</code></td></tr>
     <tr><td>설정 적용</td><td><code>APPLIED</code>(Pending 에 기대값이 들어간 것을 재조회로 확인 — BIOS 반영 완료가 아님), <code>APPLY_UNCONFIRMED</code>, <code>ALREADY_OK</code>, <code>CHANGED</code>, <code>SKIPPED_READONLY</code>, <code>INVALID_VALUE</code>, <code>DEPENDS_ON_PROFILE</code>, <code>SET_NOT_SUPPORTED_VENDOR</code>, <code>PROTECTED_ATTR</code>, <code>DUPLICATE_TARGET</code>, <code>REJECTED</code>, <code>SET_UNSUPPORTED</code>, <code>SET_ERROR</code></td></tr>
     <tr><td>전체 비교</td><td><code>SAME</code>, <code>DIFF</code>(값이 다름), <code>ONLY_REF</code>(기준에만 있음), <code>ONLY_HOST</code>(대상에만 있음), <code>REFERENCE</code>(기준 서버 자신), <code>NO_REFERENCE</code>, <code>REF_UNREACHABLE</code>, <code>BIOS_VER_DIFF</code></td></tr>
