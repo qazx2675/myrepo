@@ -284,7 +284,7 @@ func ucsmAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir strin
 	fmt.Printf("만들 UCSM 계정: %s\n", what)
 	printAcctTargets(os.Stdout, flattenAcct(need), af.listMax)
 	if !env.dryRun {
-		ok, err := confirmCreate(os.Stdin, os.Stdout, what, af)
+		ok, err := confirmCreateYes(newTermPrompter(os.Stdin, os.Stdout, af.stdinOK), what, af)
 		if err != nil || !ok {
 			path, _ := writeAcctResult(dir, hosts)
 			fmt.Printf("생성하지 않고 종료합니다. 점검 결과: %s\n", path)

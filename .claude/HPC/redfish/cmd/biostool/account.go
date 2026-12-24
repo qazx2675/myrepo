@@ -205,6 +205,10 @@ type acctEnv struct {
 	// createMode 는 account create 의 덮어쓰기 규칙(planOverwrite)을 켭니다. loginCheck 는 -verify 입니다.
 	createMode, loginCheck bool
 	u1Role                 bool
+	// gate 는 create 점검에서 틀린 벤더 관리자 비밀번호를 모든 서버에 시도하지 않게 막습니다 (nil 이면 막지 않음).
+	gate *adminGate
+	// prog 는 create 의 진행 줄입니다 (nil 이면 없음).
+	prog *acctProgress
 }
 
 // newAcctEnv 는 계정 작업 환경을 만듭니다. bios.conf 에 user2 가 있으면 pass2_file 을 key_file 로 복호화해
@@ -510,6 +514,7 @@ func (e *acctEnv) probeCreate(t Target) *acctHost { return e.probeCreateAll(t)[0
 // probeCreateAll 은 1순위 계정으로 로그인해 보고 (실패하면 2순위로) 어느 쪽으로 붙는지 기록합니다. 쓰기 없음.
 // 두 번째 계정이 있으면 같은 세션에서 계정 목록을 읽어 그 이름이 있는지(PRESENT) 없는지(NEED_CREATE) 봅니다
 // (두 번째 계정으로 로그인해 보지 않음 — 인증 실패 기록을 남기지 않기 위함). 목록을 못 읽으면 생성 단계에서 다시 확인합니다.
+// account create(createMode)는 순서가 다릅니다: 관리자 먼저 (probeAdminFirst).
 func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 	hs := newCreateHosts(t, e.accounts())
 	h := hs[0]
@@ -517,6 +522,11 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 		for _, x := range hs {
 			x.Status = t.Err
 		}
+		return hs
+	}
+	if e.createMode {
+		e.probeAdminFirst(t, hs)
+		e.planOverwrite(t, hs)
 		return hs
 	}
 	c, li, err := loginWithFallback(e.opts(t, e.conf.User, e.password, ModeReadOnly, e.conf.Retries), e.fb.forTarget(t))
@@ -543,42 +553,58 @@ func (e *acctEnv) probeCreateAll(t Target) []*acctHost {
 		if e.u1Role && li.Source == credPrimary {
 			h.u1RoleDiff, h.u1RoleErr, h.curRole = u1RoleCheck(members, lerr, h.User)
 		}
-		partial := false // 멤버 일부를 읽지 못함 (멤버 GET 실패) — 이름이 안 보여도 "없다" 고 단정하지 않는다
-		for _, m := range members {
-			partial = partial || m.Unknown
+		if li.Source != credPrimary {
+			h.markUser1(members, lerr)
 		}
-		if lerr == nil && li.Source != credPrimary {
-			if m := findAccount(members, h.User); m != nil {
-				h.u1Listed = true
-				h.disabled = m.Disabled
-			} else if partial {
-				h.Detail = acctListPartial
-			}
-		}
-		h.u1ListErr = lerr != nil && li.Source != credPrimary
-		for _, x := range hs[1:] {
-			x.Source, x.Vendor, x.Model = li.Source, h.Vendor, h.Model
-			switch {
-			case lerr != nil:
-				x.Status, x.Detail = acctNeedCreate, "계정 목록을 읽지 못함 — 생성 단계에서 다시 확인"
-			case findAccount(members, x.User) != nil:
-				x.Status = acctPresent
-				x.curRole = findAccount(members, x.User).RoleID
-				x.disabled = findAccount(members, x.User).Disabled
-				if !e.skipRole && user2RoleDiffers(findAccountExact(members, x.User), x.acctRole()) {
-					x.Status = acctNeedRoleUpdate
-				}
-			case partial:
-				x.Status, x.Detail = acctNeedCreate, acctListPartial
-			default:
-				x.Status = acctNeedCreate
-			}
-		}
-	}
-	if e.createMode {
-		e.planOverwrite(t, hs)
+		e.markUser2(hs, members, lerr)
 	}
 	return hs
+}
+
+// anyUnknown 은 읽지 못한 멤버가 있는지 봅니다 (멤버 GET 실패) — 이름이 안 보여도 "없다" 고 단정하지 않는다.
+func anyUnknown(members []acctMember) bool {
+	for _, m := range members {
+		if m.Unknown {
+			return true
+		}
+	}
+	return false
+}
+
+// markUser1 은 관리자 세션의 계정 목록으로 user1 칸에 이름이 있는지·비활성인지·목록을 못 읽었는지 적습니다.
+func (h *acctHost) markUser1(members []acctMember, lerr error) {
+	h.u1ListErr = lerr != nil
+	if lerr != nil {
+		return
+	}
+	if m := findAccount(members, h.User); m != nil {
+		h.u1Listed = true
+		h.disabled = m.Disabled
+	} else if anyUnknown(members) {
+		h.Detail = acctListPartial
+	}
+}
+
+// markUser2 는 계정 목록으로 두 번째 계정 칸을 판정합니다 (있음 / 권한 다름 / 없음, 목록이 불완전하면 Detail 에 사유).
+func (e *acctEnv) markUser2(hs []*acctHost, members []acctMember, lerr error) {
+	h := hs[0]
+	for _, x := range hs[1:] {
+		x.Source, x.Vendor, x.Model = h.Source, h.Vendor, h.Model
+		m := findAccount(members, x.User)
+		switch {
+		case lerr != nil:
+			x.Status, x.Detail = acctNeedCreate, "계정 목록을 읽지 못함 — 생성 단계에서 다시 확인"
+		case m != nil:
+			x.Status, x.curRole, x.disabled = acctPresent, m.RoleID, m.Disabled
+			if !e.skipRole && user2RoleDiffers(findAccountExact(members, x.User), x.acctRole()) {
+				x.Status = acctNeedRoleUpdate
+			}
+		case anyUnknown(members):
+			x.Status, x.Detail = acctNeedCreate, acctListPartial
+		default:
+			x.Status = acctNeedCreate
+		}
+	}
 }
 
 // acctListPartial 은 계정 목록은 읽었지만 멤버 일부를 읽지 못해 그 계정이 있는지 모를 때의 사유입니다 (cron·fix 는 확인불가로 봄).
@@ -1404,6 +1430,8 @@ const accountUsage = `사용법:
                                    bios.conf 에 user2(+pass2.enc, user2_role)가 있으면 두 번째 계정도 없는 곳에 만든다
                                    (벤더별 user2_role_<vendor> 우선, 이미 있는 user2 의 권한이 다르면 권한만 바꾼다)
                                    user2 권한이 설정에 없으면 터미널에서 벤더마다 한 번 묻는다 (터미널이 아니면 만들지 않음)
+                                   점검은 rf.conf 관리자로 먼저 로그인해 계정 목록을 보고, user1 은 목록에 있을 때만 로그인해 본다
+                                   (관리자로 안 되는 서버만 user1 로 확인)
                                    계정이 있으면 완료로 본다. user1·user2 중 하나라도 없으면 있는 쪽 비밀번호도 덮어써 맞추고,
                                    user1 이 로그인되지 않아도 덮어쓴다 (덮어쓰기 전에 따로 [y/N]). -verify 면 user2 도 로그인 확인
   biostool account change [옵션]   1순위 계정의 비밀번호 변경 (새 비밀번호는 터미널에서 직접 2번 입력)
@@ -1420,6 +1448,8 @@ const accountUsage = `사용법:
   -dry-run          전송 없이 계획만 출력              -no-prompt     묻지 않고 목록만 출력
   -stdin-ok         (create·verify·fix) 터미널이 아닌 입력의 y/n 허용
   -y                (fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함)
+                    (create) 묻지 않고 만든다 (터미널이 아니어도 됨). 기존 계정 비밀번호는 덮어쓰지 않는다
+  -overwrite        (create, -y 와 함께만) 기존 계정 비밀번호 덮어쓰기도 묻지 않고 한다 (이전 비밀번호는 되돌릴 수 없음)
   -j <N>            동시 처리 수 (기본 100, 최대 300)    -list-max <N>  상태별로 나열할 호스트 수 (기본 20)
   -ucsm             대상이 Cisco UCSM (XML API, 로컬 사용자). 대상은 UCSM 주소
   -verify           (create) 있는 계정도 실제 로그인까지 확인하고, 안 되면 물어본 뒤 설정 비밀번호로 덮어쓴다
@@ -1446,8 +1476,10 @@ type accountFlags struct {
 	defaultNo bool
 
 	// yes 는 fix 의 -y: 묻지 않고 모두 예 (user1 비밀번호 재설정 포함). color 는 fix 결과표 색.
-	yes   bool
-	color bool
+	// create 의 -y 는 생성만 묻지 않고 예이고, 기존 계정 덮어쓰기는 overwrite(-overwrite)도 있어야 합니다.
+	yes       bool
+	overwrite bool
+	color     bool
 
 	// stateDir 가 있으면(verify -from) 정상으로 확인된 호스트를 상태 파일·todo·보류 파일에 반영합니다 (제안 중지 해제 포함).
 	stateDir string
@@ -1479,7 +1511,8 @@ func cmdAccount(args []string) error {
 	fs.IntVar(&af.workers, "j", 0, "동시 처리 수 (기본 100, 최대 300)")
 	fs.IntVar(&af.listMax, "list-max", 20, "상태별로 나열할 호스트 수")
 	fs.BoolVar(&af.ucsm, "ucsm", false, "대상이 Cisco UCSM (XML API)")
-	fs.BoolVar(&af.yes, "y", false, "(fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함)")
+	fs.BoolVar(&af.yes, "y", false, "(fix) 묻지 않고 모두 예 (user1 비밀번호 재설정 포함), (create) 묻지 않고 생성 (기존 계정 덮어쓰기는 -overwrite 도 필요)")
+	fs.BoolVar(&af.overwrite, "overwrite", false, "(create, -y 와 함께만) 기존 계정 비밀번호도 묻지 않고 덮어씀")
 	cronMode := fs.Bool("cron", false, "(verify) crontab 모드: 점검 예정 호스트만 읽기 전용 확인 (질문·쓰기 없음, 결과는 mgmt_account.log)")
 	cronLine := fs.Bool("cron-line", false, "(verify) crontab 에 넣을 줄만 출력")
 	window := fs.String("window", "08:00", "(verify -cron) 시간창 끝 HH:MM — 5분 전부터 새 호스트 시작 안 함")
@@ -1508,8 +1541,14 @@ func cmdAccount(args []string) error {
 	if *from != "" && af.ucsm {
 		return errors.New("-from 은 -ucsm 과 함께 쓸 수 없습니다")
 	}
-	if op != "fix" && af.yes {
-		return errors.New("-y 는 account fix 에서만 씁니다")
+	if op != "fix" && op != "create" && af.yes {
+		return errors.New("-y 는 account fix·create 에서만 씁니다")
+	}
+	if af.overwrite && (op != "create" || af.ucsm) {
+		return errors.New("-overwrite 는 account create 에서만 씁니다 (-ucsm 제외)")
+	}
+	if af.overwrite && !af.yes {
+		return errors.New("-overwrite 는 -y 와 함께만 씁니다 (-y 없이는 덮어쓰기 전에 [y/N] 으로 묻습니다)")
 	}
 	if op != "verify" && op != "fix" && af.user2 {
 		return errors.New("-user2 는 account verify·fix 에서만 씁니다 (account create 는 bios.conf 에 user2 가 있으면 늘 함께 만듭니다)")
@@ -1693,12 +1732,17 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	n := len(rc.Targets)
 	groups := make([][]*acctHost, n) // 호스트마다 계정 칸 (1순위가 첫 칸)
 	authStop := rc.Conf.AuthFailStop
-	fmt.Printf("\n[1/2] 점검 중 (읽기 전용, 1순위 계정 → 안 되면 2순위 계정 1회, user2 가 안 보이면 관리자로 목록 재확인)\n")
+	fmt.Printf("\n[1/2] 점검 중 (읽기 전용, rf.conf 관리자로 계정 목록 확인 → 1순위 계정이 있으면 로그인 1회, 관리자가 안 되는 서버는 1순위 계정으로)\n")
+	env.gate = &adminGate{limit: authStop, known: func(t Target) bool { return af.isAdminFail(t, env) }}
+	env.prog = newAcctProgress()
+	env.prog.start(1, "점검", n, "접속", "안 됨")
+	defer env.prog.stop() // 패닉으로 빠져나갈 때도 줄을 바꾼다
 	sweepHosts(n, workers, authStop,
 		func(i int) hostOutcome {
 			groups[i] = env.probeCreateAll(rc.Targets[i])
 			h := groups[i][0]
-			// 2순위로 붙는 것이 이 작업의 정상 상황이므로 차단기에는 로그인 성공으로 센다.
+			env.prog.add(probeTag(h))
+			// 관리자든 1순위든 하나로 접속되면 차단기에는 로그인 성공으로 센다 (틀린 관리자 비밀번호는 env.gate 가 따로 막음).
 			switch {
 			case h.Status == StatusAuthFail && af.isAdminFail(rc.Targets[i], env):
 				return outOther // 이미 안 되던 서버: 공통 계정이 틀렸다는 증거가 아님
@@ -1716,7 +1760,9 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			for _, h := range groups[i] {
 				h.Status = StatusSkippedAuthStop
 			}
+			env.prog.add(acctTagSkip)
 		})
+	env.prog.stop()
 
 	hosts := flattenAcct(groups)
 	need := needCreateGroups(groups)
@@ -1725,7 +1771,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	for _, g := range groups {
 		tot[g[0].Status]++
 	}
-	fmt.Printf("점검 결과: 1순위 계정으로 접속 %d대, 2순위로만 접속 — 생성 대상 %d대·비밀번호 덮어쓰기 대상 %d대, 그 밖 %d대\n",
+	fmt.Printf("점검 결과: 1순위 계정 로그인 됨 %d대, 1순위 계정 생성 대상 %d대, 있으나 로그인 안 됨(비밀번호 덮어쓰기 대상) %d대, 그 밖 %d대\n",
 		tot[acctPrimaryOK], tot[acctNeedCreate], tot[acctNeedReset], n-tot[acctPrimaryOK]-tot[acctNeedCreate]-tot[acctNeedReset])
 	if specs := env.accounts(); len(specs) > 1 {
 		t2 := map[string]int{}
@@ -1735,6 +1781,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		fmt.Printf("두 번째 계정 %s(%s): 이미 있음 %d대, 생성 대상 %d대, 권한 변경 대상 %d대\n", specs[1].User, rc.Conf.user2RolesText(),
 			t2[acctPresent], t2[acctNeedCreate], t2[acctNeedRoleUpdate])
 	}
+	env.gate.report(os.Stdout)
 	resets := countResets(need)
 	if len(need) == 0 {
 		defer printCreateTail(os.Stdout, dir, groups, env.loginCheck)
@@ -1755,13 +1802,16 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	}
 	if resets > 0 {
 		fmt.Printf("\n비밀번호를 설정값으로 덮어쓸 기존 계정: %d개\n", resets)
+		if env.dryRun && af.yes && !af.overwrite {
+			fmt.Println("(실제 실행에서 -y 만 주면 이 계정들은 덮어쓰지 않습니다 — 덮어쓰려면 -y -overwrite)")
+		}
 	}
 	printAcctTargets(os.Stdout, flattenAcct(need), af.listMax)
 
 	if !env.dryRun {
 		pr := newTermPrompter(os.Stdin, os.Stdout, af.stdinOK)
 		if what != "" {
-			ok, err := confirmCreateP(pr, what, af)
+			ok, err := confirmCreateYes(pr, what, af)
 			if err != nil || !ok {
 				path, _ := writeAcctResult(dir, hosts)
 				fmt.Printf("생성하지 않고 종료합니다. 점검 결과: %s\n", path)
@@ -1770,7 +1820,14 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		}
 		if resets > 0 {
 			ok := false
-			if !af.noPrompt && prInteractive(pr) {
+			switch {
+			case af.noPrompt:
+			case af.yes && af.overwrite:
+				ok = true
+				fmt.Printf("\n-y -overwrite 이므로 묻지 않고 기존 계정 %d개의 비밀번호를 덮어씁니다. 이전 비밀번호는 되돌릴 수 없습니다.\n", resets)
+			case af.yes:
+				fmt.Println("\n-y 만으로는 기존 계정의 비밀번호를 덮어쓰지 않습니다 (덮어쓰려면 -y -overwrite).")
+			case prInteractive(pr):
 				ok, _ = pr.Confirm(fmt.Sprintf("\n기존 계정 %d개의 비밀번호를 덮어쓸까요? 이전 비밀번호는 되돌릴 수 없습니다.", resets), false)
 			}
 			if !ok {
@@ -1802,7 +1859,9 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		}
 	}
 	fmt.Printf("\n[2/2] %s\n", map[bool]string{true: "dry-run: 보낼 계획만 확인 (쓰기 없음)", false: "계정 생성 · 로그인 검증 · 실패 서버 롤백"}[env.dryRun])
+	env.prog.start(2, map[bool]string{true: "계획 확인", false: "생성"}[env.dryRun], len(need), "성공", "실패/미확인")
 	createHosts(env, need, workers)
+	env.prog.stop()
 	fmt.Println()
 	writeAcctReport(os.Stdout, flattenAcct(need), af.listMax, p)
 	path, werr := writeAcctResult(dir, hosts)
@@ -1946,6 +2005,7 @@ func createHosts(env *acctEnv, need [][]*acctHost, workers int) {
 	runAcctPool(len(need), workers, acctWarmup,
 		func(i int) string {
 			env.applyGroup(need[i])
+			env.prog.add(applyTag(need[i]))
 			for _, h := range need[i] {
 				if isAcctFailure(h.Status) {
 					return h.Status
@@ -1958,6 +2018,7 @@ func createHosts(env *acctEnv, need [][]*acctHost, workers int) {
 				h.Status = acctSkippedWarmup
 				h.Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
 			}
+			env.prog.add(acctTagSkip)
 		})
 }
 
@@ -1986,6 +2047,15 @@ func (h *acctHost) planText() string {
 // what 은 만들 계정 목록 (createWhat, 예: "admin1(Administrator) 3대, ops1(Operator) 5대").
 func confirmCreate(in *os.File, w io.Writer, what string, af *accountFlags) (bool, error) {
 	return confirmCreateP(newTermPrompter(in, w, af.stdinOK), what, af)
+}
+
+// confirmCreateYes 는 account create 의 확인입니다: -y 면 묻지 않고 예 (터미널이 아니어도), 아니면 confirmCreateP. -no-prompt 가 우선합니다.
+func confirmCreateYes(pr acctPrompter, what string, af *accountFlags) (bool, error) {
+	if af.yes && !af.noPrompt {
+		fmt.Fprintf(pr.Out(), "\n-y 이므로 묻지 않고 진행합니다 [%s].\n", what)
+		return true, nil
+	}
+	return confirmCreateP(pr, what, af)
 }
 
 // confirmCreateP 는 confirmCreate 의 질문·출력을 pr 로 합니다 (터미널 아님·-no-prompt 규칙은 그대로, TUI 는 항상 물음).

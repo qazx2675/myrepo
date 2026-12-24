@@ -112,6 +112,68 @@ func TestCreateAsksBeforeOverwrite(t *testing.T) {
 	}
 }
 
+// 터미널이 아닌 입력에서 -y 는 생성만, -y -overwrite 는 덮어쓰기까지 묻지 않고 합니다 (-no-prompt 가 우선).
+func TestCreateYesOverwrite(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		af    accountFlags
+		u2    bool // user2 가 이미 있음 (덮어쓰기만 남는 경우)
+		reset bool
+		made  bool // 실행 뒤 user2 가 설정 비밀번호로 있음
+	}{
+		{"-y", accountFlags{yes: true}, false, false, true},
+		{"-y -overwrite", accountFlags{yes: true, overwrite: true}, false, true, true},
+		{"-y, 덮어쓰기만", accountFlags{yes: true}, true, false, true},
+		{"-y -overwrite, 덮어쓰기만", accountFlags{yes: true, overwrite: true}, true, true, true},
+		{"-y -overwrite -no-prompt", accountFlags{yes: true, overwrite: true, noPrompt: true}, false, false, false},
+		{"-y -overwrite -no-prompt, 덮어쓰기만", accountFlags{yes: true, overwrite: true, noPrompt: true}, true, false, true},
+		{"옵션 없음", accountFlags{}, false, false, false},
+	} {
+		seed := []mockbmc.Account{acc(testUser, "old-1", "Administrator")}
+		if tc.u2 {
+			seed = append(seed, acc(user2Name, user2Pass, "Operator"))
+		}
+		s, env := owMock(t, false, seed...)
+		old := os.Stdin
+		os.Stdin = feedText(t, "") // 터미널이 아닌 빈 입력
+		tc.af.listMax = 20
+		rc := &runContext{Conf: env.conf, Targets: []Target{acctTarget(t, s)}}
+		out, err := rtCapture(t, func() error { return runAccountCreate(rc, env, &tc.af, t.TempDir(), 1, painter{}) })
+		os.Stdin = old
+		must(t, err)
+		a1, _ := findMockAcct(s, testUser)
+		a2, _ := findMockAcct(s, user2Name)
+		if (a1.Password == testPass) != tc.reset || (a2.Password == user2Pass) != tc.made {
+			t.Errorf("%s: user1 덮어씀=%t user2=%t\n%s", tc.name, a1.Password == testPass, a2.Password == user2Pass, out)
+		}
+		if strings.Contains(out, "[y/N]") || strings.Contains(out, "[Y/n]") {
+			t.Errorf("%s: 질문이 나옴\n%s", tc.name, out)
+		}
+		if skip := strings.Contains(out, "-y 만으로는"); skip != (tc.af.yes && !tc.af.overwrite) {
+			t.Errorf("%s: 건너뜀 안내 %t\n%s", tc.name, skip, out)
+		}
+		for _, pw := range []string{testPass, user2Pass, "old-1", fbPass} {
+			if strings.Contains(out, pw) {
+				t.Errorf("%s: 출력에 비밀번호가 있음", tc.name)
+			}
+		}
+	}
+}
+
+// -overwrite 는 create 에서 -y 와 함께일 때만 받습니다.
+func TestOverwriteFlagRules(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{"create -overwrite", "-y 와 함께만"},
+		{"create -y -overwrite -ucsm", "account create 에서만"},
+		{"fix -y -overwrite", "account create 에서만"},
+		{"change -y", "fix·create 에서만"},
+	} {
+		if err := cmdAccount(strings.Fields(tc.args)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", tc.args, err)
+		}
+	}
+}
+
 func TestCreateTailRetryList(t *testing.T) {
 	dir := t.TempDir()
 	mk := func(name, st string) []*acctHost {

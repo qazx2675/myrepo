@@ -45,6 +45,11 @@ type progress struct {
 	drawn  bool      // 대화형: 진행 줄이 화면에 남아 있음 (줄바꿈 전)
 	active bool      // 단계 진행 중
 
+	// width 가 있으면 대화형 줄을 이 폭(터미널 칸 수) 안으로 자른다 (넘치면 줄이 밀림).
+	width func() int
+	// render 가 있으면 기본 문구 대신 이 글을 쓴다 (account create).
+	render func(p *progress, width int) string
+
 	quit chan struct{}
 	wg   sync.WaitGroup
 }
@@ -174,7 +179,18 @@ func (p *progress) finishLocked() {
 
 // drawLocked 는 진행 줄을 그린다 (대화형은 제자리, 비대화형은 새 줄).
 func (p *progress) drawLocked() {
-	line := p.lineLocked()
+	line, w := "", 0
+	if p.width != nil {
+		w = p.width() - 1 // 마지막 칸까지 쓰면 다음 줄로 넘어가는 터미널이 있음
+	}
+	if p.render != nil {
+		line = p.render(p, w)
+	} else {
+		line = p.lineLocked()
+	}
+	if p.width != nil {
+		line = tuiTrunc(line, w)
+	}
 	if p.sink != nil {
 		p.sink(line)
 		p.last = p.now()

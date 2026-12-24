@@ -909,6 +909,8 @@ RF_FORCE_OS6=1 bash testcase/rf_fallback_case.sh   # 커널과 무관하게 *_os
 
 1순위 계정(`bios.conf` 의 `user` + `pass.enc` 의 비밀번호)이 일부 BMC 에 없을 때 **같은 id/pw 의 관리자 계정을 만들고**(create), 필요하면 **비밀번호를 바꿉니다**(change). 확정 사양은 [ACCOUNT_SPEC.md](ACCOUNT_SPEC.md), 벤더별 API 근거는 `id_json/<벤더>/` 입니다.
 
+**점검 순서·자동 실행.** `account create` 는 vendor admin 으로 먼저 로그인해 계정 목록을 읽고, `user1` 이 목록에 있을 때만 `user1` 로 로그인해 봅니다. `-y` 는 묻지 않고 생성하고, 덮어쓰기는 `-overwrite` 를 함께 줘야 합니다. `bin/auth_info` 에서 `r`(자동 재실행)·`c`(1회 생성)·`m`(설정)·`o`(결과 선택)를 쓸 수 있습니다(`?` 로 도움말).
+
 **판정 규칙.** 계정이 있으면 완료로 봅니다. `user1`·`user2` 중 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어써 둘 다 맞추고, `user1` 이 설정 비밀번호로 로그인되지 않을 때도 덮어씁니다. 덮어쓰기는 생성 확인과 별도로 `[y/N]`(기본 N) 를 묻고, 이전 비밀번호는 되돌릴 수 없습니다. `-verify` 를 주면 `user2` 도 실제 로그인까지 확인합니다. 차단(`SKIPPED_AUTH_STOP`)·접속불가 서버는 실행 끝에 `account_retry.txt` 로 저장되어 `bash account_create.sh -user <그 파일>` 로 그 서버만 다시 실행합니다. (`bash bios.sh` 점검 끝의 계정 생성 질문은 이 규칙을 쓰지 않습니다.)
 
 **준비.** 계정을 만드는 호출은 `rf.conf` 의 벤더 admin(2순위) 계정으로 합니다(2.10절). 만들 계정의 비밀번호는 `bash encrypt.sh` 로 `pass.enc` 에 넣어 둔 값입니다. `rf.conf` 에는 `dell` `hpe` `lenovo` `supermicro` `cisco` `cray` 의 `<vendor>_user` 를, 그 비밀번호는 `bash encrypt.sh rf [벤더]` 로 `rf.enc` 에 둡니다(2.10절). `bash bios.sh account` 는 `bash account_create.sh` 와 같습니다.

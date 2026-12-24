@@ -11,22 +11,60 @@ import (
 	"unicode/utf8"
 )
 
+// viewCache 는 표나 검색어가 바뀔 때만 다시 계산하는 값입니다 (6400행에서 키마다 계산하면 화면이 밀린다).
+type viewCache struct {
+	t         *table
+	q         string
+	its       []item
+	hosts, ok int
+	widths    map[string][]int // 왼쪽 항목별 오른쪽 표의 열 폭 (줄이기 전)
+}
+
 type state struct {
+	view           viewCache
 	t              *table
 	dir            string // 저장 위치 (현재 폴더)
 	q, sel, msg    string // 검색어, 왼쪽에서 고른 항목, 한 번 보이고 지우는 안내
 	ri             int    // 오른쪽 행 번호
 	right          bool   // 오른쪽 목록에 초점
 	typing, detail bool
-	top, rtop      int // 왼쪽·오른쪽 스크롤
-	page           int // PgUp/PgDn 이동 행 수 (그릴 때 정함)
+	top, rtop      int            // 왼쪽·오른쪽 스크롤
+	page           int            // PgUp/PgDn 이동 행 수 (그릴 때 정함)
+	action         func(*console) // 화면을 잠시 닫고 할 일 (r·c·m)
+	help           bool           // ? 도움말 화면
+	pick           *picker        // o 결과 선택 화면
+	stats          map[string]*resultInfo
+	dirs           []string // 결과 파일을 찾는 폴더
 }
 
-func newState(t *table, dir string) *state { return &state{t: t, dir: dir, sel: keyProblem, page: 10} }
+func newState(t *table, dir string) *state {
+	return &state{t: t, dir: dir, sel: keyProblem, page: 10, dirs: []string{dir}, stats: map[string]*resultInfo{}}
+}
+
+// cached 는 지금 표·검색어의 캐시를 돌려줍니다.
+func (s *state) cached() *viewCache {
+	c := &s.view
+	if c.t == s.t && c.q == s.q && c.its != nil {
+		return c
+	}
+	if c.t != s.t {
+		hosts := map[string]bool{}
+		c.ok = 0
+		for _, r := range s.t.rows {
+			hosts[r.host] = true
+			if classify(r.result) == catOK {
+				c.ok++
+			}
+		}
+		c.hosts = len(hosts)
+	}
+	c.t, c.q, c.its, c.widths = s.t, s.q, items(s.t.rows, s.q), map[string][]int{}
+	return c
+}
 
 // current 는 왼쪽 목록과 고른 줄 번호입니다. 고른 상태가 검색으로 사라지면 "문제 전체" 로 갑니다.
 func (s *state) current() ([]item, int) {
-	its := items(s.t.rows, s.q)
+	its := s.cached().its
 	for i, it := range its {
 		if it.key == s.sel {
 			return its, i
@@ -76,6 +114,12 @@ func (s *state) key(k tuiKey) bool {
 		return true
 	}
 	switch {
+	case s.pick != nil:
+		s.pickKey(k)
+	case s.help:
+		if k.k == tkEsc || k.k == tkEnter || k.isRune('q') || k.isRune('?') {
+			s.help = false
+		}
 	case s.typing:
 		switch {
 		case k.k == tkEnter:
@@ -141,9 +185,42 @@ func (s *state) key(k tuiKey) bool {
 		case k.isRune('S'):
 			if p, c, err := saveStates(s.dir, s.t.path, its); err != nil {
 				s.msg = "저장 실패: " + err.Error()
+			} else if _, err := saveSummary(s.dir, s.t.rows); err != nil {
+				s.msg = "summary.tsv 저장 실패: " + err.Error()
 			} else {
-				s.msg = fmt.Sprintf("저장: %s%c 아래에 상태별 파일 %d개", p, filepath.Separator, c)
+				s.msg = fmt.Sprintf("저장: %s%c 아래에 상태별 파일 %d개, summary.tsv", p, filepath.Separator, c)
 			}
+		case k.isRune('r'):
+			if t := rerunTargets(s.t.rows, its[si].rows); len(t) > 0 {
+				s.action = func(c *console) { s.rerun(c, t) }
+			} else {
+				s.msg = "재실행할 대상이 없습니다 (목록의 서버가 모두 완료)"
+			}
+		case k.isRune('c'):
+			var t []string
+			if !s.right {
+				t = rerunTargets(s.t.rows, its[si].rows)
+			} else if n > 0 { // 고른 서버 1대는 완료여도 빼지 않는다
+				if h := its[si].rows[clamp(s.ri, n)].host; h != "-" {
+					t = []string{h}
+				}
+			}
+			if len(t) > 0 {
+				s.action = func(c *console) { s.createOnce(c, t) }
+			} else {
+				s.msg = "계정을 생성할 대상이 없습니다"
+			}
+		case k.isRune('m'):
+			var sel row
+			if n > 0 {
+				sel = its[si].rows[clamp(s.ri, n)]
+			}
+			hosts, _ := byHost(its[si].rows)
+			s.action = func(c *console) { s.menu(c, sel, hosts) }
+		case k.isRune('o'):
+			s.openPicker()
+		case k.isRune('?'):
+			s.help = true
 		case k.isRune('q'):
 			return true
 		}
@@ -187,30 +264,64 @@ func selStyle(focus bool) string {
 	return "100"
 }
 
+// footGroups 는 목적별 키 안내입니다 (첫 단어가 묶음 이름).
+var footGroups = []string{
+	"이동  ↑↓ PgUp/PgDn  ←→/Tab 좌우  Enter 상세    ? 도움말  q 종료",
+	"보기  1~6 분류  7 서버분류  0 전체  / 검색  o 결과 선택",
+	"실행  r 자동 재실행  c 계정 생성(1회)  m 설정",
+	"저장  s 지금 목록  S 상태별+summary.tsv",
+}
+
 func (s *state) footer(w int) []string {
-	text := "↑↓ 이동  ←→/Tab 목록전환  1~6 분류  7 서버분류  0 전체  / 검색  Enter 상세  s 저장  S 상태별 저장  q 종료"
 	switch {
 	case s.msg != "":
 		return wrap(clean(s.msg), w)
+	case s.pick != nil:
+		return wrap("↑↓ PgUp/PgDn 이동   Enter 불러오기   Esc 돌아가기", w)
+	case s.help:
+		return []string{"Esc 돌아가기"}
 	case s.detail:
-		text = "Esc 목록으로"
+		return []string{"Esc 목록으로"}
 	case s.typing:
-		text = "Enter 확정   Esc 검색 지움"
+		return wrap("Enter 확정   Esc 검색 지움", w)
 	}
 	var out []string
-	line := ""
-	for _, part := range strings.Split(text, "  ") {
-		switch {
-		case line == "":
-			line = part
-		case tuiStrWidth(line+"  "+part) <= w:
-			line += "  " + part
-		default:
-			out = append(out, line)
-			line = part
+	for _, g := range footGroups {
+		if n := len(out); n > 0 && tuiStrWidth(out[n-1]+"   │ "+g) <= w {
+			out[n-1] += "   │ " + g
+			continue
 		}
+		out = append(out, wrap(g, w)...)
 	}
-	return append(out, line)
+	return out
+}
+
+// paintGroups 는 안내 줄의 묶음 이름에 색을 입힙니다 (폭을 맞춘 뒤에).
+func paintGroups(l string) string {
+	for _, g := range footGroups {
+		name, _, _ := strings.Cut(g, " ")
+		l = strings.Replace(l, name+"  ", tuiPaint(true, "1;36", name)+"  ", 1)
+	}
+	return l
+}
+
+var helpLines = []string{
+	"이동",
+	"  ↑ ↓            줄 이동",
+	"  PgUp PgDn      오른쪽 목록 한 화면 이동",
+	"  ← → Tab        왼쪽(분류)·오른쪽(서버) 사이 이동",
+	"  Enter          오른쪽으로 가기, 한 번 더 누르면 상세",
+	"보기",
+	"  1~6  7  0      분류 바로가기 / 서버 분류 / 전체",
+	"  /  Esc         검색 / 검색 지움",
+	"  o              다른 결과 파일 불러오기",
+	"실행 (화면을 잠시 닫고 묻습니다)",
+	"  r              완료 안 된 서버만 계정 생성을 반복",
+	"  c              계정 생성 1회 (오른쪽에서는 고른 1대)",
+	"  m              설정: 계정·비밀번호, 로그인 확인, 조치",
+	"저장",
+	"  s / S          지금 목록 / 상태별 파일과 summary.tsv",
+	"  q  Ctrl+C      종료",
 }
 
 // render 는 width x height 화면의 줄들을 만듭니다. 마지막 칸은 쓰지 않습니다(자동 줄바꿈·스크롤 방지).
@@ -219,17 +330,14 @@ func (s *state) render(width, height int) []string {
 	if width < 40 || height < 10 {
 		return []string{tuiTrunc("창이 너무 작습니다 (q 종료)", w)}
 	}
+	if s.pick != nil {
+		return s.pickScreen(width, height)
+	}
 	its, si := s.current()
 	cur := its[si]
 	s.ri = clamp(s.ri, len(cur.rows))
 
-	hosts, ok := map[string]bool{}, 0
-	for _, r := range s.t.rows {
-		hosts[r.host] = true
-		if classify(r.result) == catOK {
-			ok++
-		}
-	}
+	hosts, ok := s.view.hosts, s.view.ok
 	search := ""
 	if s.q != "" || s.typing {
 		search = "   검색: " + s.q
@@ -238,9 +346,9 @@ func (s *state) render(width, height int) []string {
 		}
 	}
 	out := []string{
-		tuiSegLine(true, w, tuiSeg{"auth_info  " + s.t.path, "1"}),
+		tuiSegLine(true, w, tuiSeg{"auth_info  " + titleOf(s.t, w-11), "1"}),
 		tuiSegLine(true, w,
-			tuiSeg{fmt.Sprintf("전체 %d행 (%d대)   ", len(s.t.rows), len(hosts)), ""},
+			tuiSeg{fmt.Sprintf("전체 %d행 (%d대)   ", len(s.t.rows), hosts), ""},
 			tuiSeg{fmt.Sprintf("문제 %d행", len(s.t.rows)-ok), "31"},
 			tuiSeg{"   ", ""},
 			tuiSeg{fmt.Sprintf("정상 %d행", ok), "32"},
@@ -254,7 +362,16 @@ func (s *state) render(width, height int) []string {
 	h := height - len(out) - len(foot) - 1 // 본문 줄 수 (-1: 아래 구분선)
 
 	var body []string
-	if s.detail && len(cur.rows) > 0 {
+	if s.help {
+		for _, l := range helpLines[:clamp(h, len(helpLines)+1)] {
+			if !strings.HasPrefix(l, " ") {
+				l = tuiPaint(true, "1;36", tuiTrunc(l, w))
+			} else {
+				l = tuiTrunc(l, w)
+			}
+			body = append(body, l)
+		}
+	} else if s.detail && len(cur.rows) > 0 {
 		body = s.detailLines(cur.rows[s.ri], w, h)
 	} else {
 		body = s.listLines(its, si, w, h)
@@ -265,7 +382,7 @@ func (s *state) render(width, height int) []string {
 	out = append(out, body...)
 	out = append(out, strings.Repeat("─", w))
 	for _, f := range foot {
-		out = append(out, tuiTrunc(f, w))
+		out = append(out, paintGroups(tuiTrunc(f, w)))
 	}
 	return out
 }
@@ -335,7 +452,7 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 		s.top--
 	}
 
-	right := s.tableLines(its[si].rows, strings.HasPrefix(its[si].key, serverPrefix), w-lw-1, h)
+	right := s.tableLines(its[si].key, its[si].rows, strings.HasPrefix(its[si].key, serverPrefix), w-lw-1, h)
 	var out []string
 	for i := 0; i < h; i++ {
 		l := strings.Repeat(" ", lw)
@@ -351,24 +468,29 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 	return out
 }
 
-func (s *state) tableLines(rows []row, server bool, w, h int) []string {
+func (s *state) tableLines(key string, rows []row, server bool, w, h int) []string {
 	heads := []string{"호스트", "IP", "벤더", "모델", "계정", "상태", "상세"}
 	if server {
 		heads[4], heads[5] = "user1", "user2"
 	}
 	cells := func(r row) []string { return []string{r.host, r.ip, r.vendor, r.model, r.account, r.result, r.detail} }
 	const n = 6 // 상세를 뺀 열 수 (상세는 남는 폭)
-	cw := make([]int, n)
-	for i := range cw {
-		cw[i] = tuiStrWidth(heads[i])
-	}
-	for _, r := range rows {
-		for i, c := range cells(r)[:n] {
-			if x := tuiStrWidth(c); x > cw[i] {
-				cw[i] = x
+	full := s.view.widths[key]
+	if full == nil {
+		full = make([]int, n)
+		for i := range full {
+			full[i] = tuiStrWidth(heads[i])
+		}
+		for _, r := range rows {
+			for i, c := range cells(r)[:n] {
+				if x := tuiStrWidth(c); x > full[i] {
+					full[i] = x
+				}
 			}
 		}
+		s.view.widths[key] = full
 	}
+	cw := append([]int(nil), full...) // 아래에서 창 폭에 맞춰 줄인다
 	// 좁으면 모델·벤더 열을 차례로 숨기고(상세 화면에는 모두 나옴), 그래도 넘치면 상태를 줄이고 계정을 숨긴 뒤
 	// IP·호스트 순으로 줄인다. 상세 칸은 최소 8칸을 남긴다.
 	total := func() int {
@@ -450,20 +572,36 @@ func tui(t *table) error {
 		return err
 	}
 	// 대체 화면, 커서 숨김, 자동 줄바꿈 끔
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?25l\x1b[?7l")
-	defer func() {
-		os.Stdout.WriteString("\x1b[?7h\x1b[?25h\x1b[?1049l")
-		restore()
-	}()
+	const enter, leave = "\x1b[?1049h\x1b[?25l\x1b[?7l", "\x1b[?7h\x1b[?25h\x1b[?1049l"
+	os.Stdout.WriteString(enter)
+	closed := false // 화면을 이미 되돌렸는지
+	closeScreen := func() {
+		if !closed {
+			os.Stdout.WriteString(leave)
+			restore()
+			closed = true
+		}
+	}
+	defer closeScreen()
 
 	keys := make(chan []tuiKey)
-	go readKeys(keys)
+	next := make(chan struct{}, 1) // 키를 다 처리한 뒤에만 다시 읽어, 재실행 중 입력을 가로채지 않는다
+	go readKeys(keys, next)
 
 	s := newState(t, dir)
+	s.dirs = append(searchDirs(), dir)
+	ready := make(chan struct{})
+	close(ready)
 	for {
 		w, h := tuiTermSize(outFd)
 		os.Stdout.WriteString("\x1b[H" + strings.Join(s.render(w, h), "\x1b[K\r\n") + "\x1b[K\x1b[J")
+		var idle <-chan struct{} // 결과 선택 화면의 건수는 키가 없는 틈에 하나씩 센다
+		if s.pending() {
+			idle = ready
+		}
 		select {
+		case <-idle:
+			s.countOne()
 		case <-quit:
 			return nil
 		case <-resize:
@@ -473,7 +611,31 @@ func tui(t *table) error {
 				if s.key(k) {
 					return nil
 				}
+				if s.action == nil {
+					continue
+				}
+				act := s.action
+				s.action = nil
+				closeScreen()
+				c := newConsole(restore)
+				act(c)
+				c.close()
+				if c.quit {
+					return nil
+				}
+				select {
+				case <-quit: // 실행 중의 Ctrl+C 는 console 이 처리했다
+				default:
+				}
+				r, err := tuiMakeRaw(in)
+				if err != nil {
+					return err
+				}
+				restore, closed = r, false
+				os.Stdout.WriteString(enter)
+				break // 'r'·'c'·'m' 뒤에 함께 들어온 키는 버린다
 			}
+			next <- struct{}{}
 		}
 	}
 }

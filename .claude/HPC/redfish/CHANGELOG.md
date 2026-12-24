@@ -4,6 +4,12 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 추가 (`auth_info` 실행·설정, `account create` 자동 실행) - 2026-12-24
+
+- `auth_info`: `r` 자동 재실행(서버별 최대 3회, AUTH_FAIL 2회), `c` 계정 생성 1회, `m` 설정(벤더·서버별 admin, user1·user2, 암호 파일, 로그인 확인, fix), `o` 결과 파일 선택, `?` 도움말, `done_<시각>.list`, `S` 의 `summary.tsv`(`ip<TAB>[상태]`). 6400행에서 키 처리 27~29ms → 0.1ms (랩 측정).
+- `account create`: `-y`(묻지 않고 생성), `-y -overwrite`(덮어쓰기까지). admin 계정으로 먼저 점검해 user1 이 없는 서버의 로그인 실패를 없앴습니다. admin 거부가 `auth_fail_stop` 에 이르면 예전 순서로 돌아갑니다. 점검·생성 단계에 고정 진행 바.
+- `bin/biostool` sha256 `def0e369a6c120bb8403760f958bde090bc3af0610deafba0d341219a130e8f0`, `bin/auth_info` sha256 `0081ae600459957693f4a55f95145e7984c4bc66177f14875acfef7c04d7b91d`. 랩 모의 서버·가짜 스크립트 시험만 했습니다.
+
 ### 바뀜 (`account create` — user1·user2 를 둘 다 맞춤) - 2026-12-24
 
 - 계정이 있으면 완료. 하나라도 없으면 있는 쪽 비밀번호도 설정값으로 덮어씁니다. user1 이 설정 비밀번호로 로그인되지 않으면 `-verify` 없이도 덮어쓸 대상입니다. 덮어쓰기는 따로 `[y/N]`.

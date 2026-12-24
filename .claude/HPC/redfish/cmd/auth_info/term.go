@@ -127,8 +127,8 @@ func incompleteTail(b []byte) int {
 }
 
 // readKeys 는 표준 입력을 읽어 키 묶음으로 보냅니다.
-func readKeys(ch chan<- []tuiKey) {
-	buf := make([]byte, 256)
+func readKeys(ch chan<- []tuiKey, next <-chan struct{}) {
+	buf := make([]byte, 4096) // 그리는 동안 밀린 키를 한 번에 받아, 다 처리한 뒤 한 번만 그린다
 	var rest []byte
 	for {
 		n, err := os.Stdin.Read(buf)
@@ -137,6 +137,9 @@ func readKeys(ch chan<- []tuiKey) {
 			cut := incompleteTail(b)
 			ch <- tuiParseKeys(b[:cut])
 			rest = append([]byte(nil), b[cut:]...)
+			if err == nil {
+				<-next
+			}
 		}
 		if err != nil {
 			ch <- []tuiKey{{k: tkEOF}}

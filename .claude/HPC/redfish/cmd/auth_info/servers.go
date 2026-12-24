@@ -59,10 +59,14 @@ func serverRows(rows []row, q string) [4][]row {
 		var why []string
 		for _, r := range sub {
 			hit = hit || matches(r, q)
-			for dst, v := range map[*string]string{&s.ip: r.ip, &s.vendor: r.vendor, &s.model: r.model} {
-				if *dst == "-" {
-					*dst = v
-				}
+			if s.ip == "-" {
+				s.ip = r.ip
+			}
+			if s.vendor == "-" {
+				s.vendor = r.vendor
+			}
+			if s.model == "-" {
+				s.model = r.model
 			}
 			switch r.account {
 			case u1:

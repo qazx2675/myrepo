@@ -19,11 +19,13 @@ import (
 type row struct {
 	cells                                            []string
 	host, ip, vendor, model, account, result, detail string
-	sub                                              []row // 서버 분류 줄일 때 그 서버의 원래 행들
+	sub                                              []row  // 서버 분류 줄일 때 그 서버의 원래 행들
+	low                                              string // 검색용: cells 를 소문자로 이은 것 (parse 가 채움)
 }
 
 type table struct {
-	path   string // 읽은 원본
+	path   string    // 읽은 원본
+	mtime  time.Time // 원본의 수정 시각
 	header []string
 	rows   []row
 }
@@ -125,7 +127,7 @@ func parse(r io.Reader) (*table, error) {
 			return "-"
 		}
 		t.rows = append(t.rows, row{cells: c, host: get("hostname"), ip: get("ip"), vendor: get("vendor"), model: get("model"),
-			account: get("account"), result: get("result"), detail: get("detail")})
+			account: get("account"), result: get("result"), detail: get("detail"), low: strings.ToLower(strings.Join(c, "\t"))})
 	}
 	return t, nil
 }
@@ -144,6 +146,9 @@ func load(path string) (*table, error) {
 		return nil, fmt.Errorf("%s: %v", path, err)
 	}
 	t.path = path
+	if fi, err := f.Stat(); err == nil {
+		t.mtime = fi.ModTime()
+	}
 	return t, nil
 }
 
@@ -165,6 +170,15 @@ func latest(dirs ...string) string {
 	return ""
 }
 
+// searchDirs 는 결과 파일을 찾는 폴더입니다 (현재 폴더, 바이너리 폴더, 그 상위 폴더 순).
+func searchDirs() []string {
+	dirs := []string{"."}
+	if exe, err := os.Executable(); err == nil {
+		dirs = append(dirs, filepath.Dir(exe), filepath.Dir(filepath.Dir(exe)))
+	}
+	return dirs
+}
+
 // item 은 왼쪽 목록의 한 줄입니다.
 type item struct {
 	key, label, color, cat string // cat: 이 줄 위에 보일 분류 제목 (분류의 첫 상태만)
@@ -180,7 +194,11 @@ func matches(r row, q string) bool {
 	if q == "" {
 		return true
 	}
-	return strings.Contains(strings.ToLower(strings.Join(r.cells, "\t")), strings.ToLower(q))
+	low := r.low
+	if low == "" {
+		low = strings.ToLower(strings.Join(r.cells, "\t"))
+	}
+	return strings.Contains(low, strings.ToLower(q))
 }
 
 // items 는 검색어에 맞는 행으로 왼쪽 목록을 만듭니다 (0건 상태는 숨김, 문제 전체·전체는 늘 표시).
@@ -358,11 +376,7 @@ func run(args []string) error {
 		return errors.New("인자가 잘못되었습니다\n" + usage)
 	}
 	if *path == "" {
-		dirs := []string{"."}
-		if exe, err := os.Executable(); err == nil {
-			dirs = append(dirs, filepath.Dir(exe), filepath.Dir(filepath.Dir(exe)))
-		}
-		if *path = latest(dirs...); *path == "" {
+		if *path = latest(searchDirs()...); *path == "" {
 			return errors.New("results/*/account_result.tsv 를 찾지 못했습니다. -w 로 파일을 지정하십시오")
 		}
 	}

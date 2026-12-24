@@ -1,7 +1,7 @@
 package main
 
 // account_overwrite.go — account create 전용 규칙.
-//   - 계정이 있으면 완료로 본다. user1 은 점검 때 로그인하므로 안 되면 늘 덮어쓸지 묻고,
+//   - 계정이 있으면 완료로 본다. user1 은 있으면 점검 때 로그인해 보므로 안 되면 늘 덮어쓸지 묻고,
 //     user2 는 -verify 일 때만 로그인해 보고 안 되면 덮어쓸지 묻는다.
 //   - user1·user2 중 하나라도 없으면, 있는 쪽의 비밀번호도 설정값으로 덮어써 둘 다 맞춘다.
 //   - 시도하지 못한 서버(차단·접속불가)는 목록 파일로 남겨 따로 다시 실행하게 한다.
@@ -25,12 +25,7 @@ func (e *acctEnv) planOverwrite(t Target, hs []*acctHost) {
 	if h.Source == "" {
 		return // 로그인하지 못한 서버
 	}
-	// user1 세션의 목록에서 user2 가 안 보이면 관리자 목록으로 다시 확인한다
-	// (권한에 따라 자기 계정만 보이는 BMC 가 있어, 있는데도 매번 생성 대상으로 남는다).
-	if h.Source == credPrimary && len(hs) > 1 && hs[1].Status == acctNeedCreate {
-		e.recheckByAdmin(t, hs[1])
-	}
-	// user1: 2순위로 접속했고 이름이 목록에 있으면 비밀번호가 다른 것 → 덮어쓸지 묻는다 (-verify 없이도)
+	// user1: 이름이 목록에 있는데 로그인되지 않으면 비밀번호가 다른 것 → 덮어쓸지 묻는다 (-verify 없이도)
 	if h.Status == acctNeedCreate && h.u1Listed {
 		h.Status, h.reset = acctNeedReset, true
 		h.Detail = "계정은 있으나 설정 비밀번호로 로그인되지 않음"
@@ -74,36 +69,6 @@ func (e *acctEnv) planOverwrite(t Target, hs []*acctHost) {
 		case acctNeedRoleUpdate:
 			x.reset = true
 		}
-	}
-}
-
-// recheckByAdmin 은 rf.conf 관리자 세션으로 두 번째 계정 칸 x 가 정말 없는지 다시 봅니다. 실패하면 "모름"으로 둡니다.
-func (e *acctEnv) recheckByAdmin(t Target, x *acctHost) {
-	c, _, err := e.openAdmin(t)
-	defer func() { _ = c.Close() }()
-	if err != nil {
-		x.Detail = "관리자로 계정 목록을 확인하지 못함 — 생성 단계에서 다시 확인"
-		return
-	}
-	members, err := listAccounts(c, accountsCollection(c))
-	if err != nil {
-		x.Detail = "계정 목록을 읽지 못함 — 생성 단계에서 다시 확인"
-		return
-	}
-	m := findAccount(members, x.User)
-	if m == nil {
-		for _, a := range members {
-			if a.Unknown {
-				x.Detail = acctListPartial
-				return
-			}
-		}
-		x.Detail = ""
-		return
-	}
-	x.Status, x.Detail, x.curRole, x.disabled = acctPresent, "", m.RoleID, m.Disabled
-	if !e.skipRole && user2RoleDiffers(findAccountExact(members, x.User), x.acctRole()) {
-		x.Status = acctNeedRoleUpdate
 	}
 }
 

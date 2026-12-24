@@ -400,7 +400,7 @@ func loginWithFallback(o ClientOpts, fb *fallbackCreds) (*Client, loginInfo, err
 	if !errors.As(err, &rf) || rf.Status != StatusAuthFail {
 		return c, loginInfo{}, err
 	}
-	const primary = "1순위 계정 인증 실패"
+	const primary = primaryAuthFail
 	if len(fb.vendors()) == 0 {
 		return c, loginInfo{}, &RFError{Status: StatusAuthFail, HTTP: rf.HTTP, Detail: primary + " — rf.conf 에 예비 계정 없음"}
 	}
@@ -421,19 +421,26 @@ func loginWithFallback(o ClientOpts, fb *fallbackCreds) (*Client, loginInfo, err
 	o2.User, o2.Pass, o2.Retries = user, pass, 0
 	c2 := NewClient(o2)
 	if err2 := c2.Login(); err2 != nil {
-		// 2순위가 인증이 아닌 이유(타임아웃 등)로 실패해도 최종 상태는 AUTH_FAIL 이다 (1순위가 이미 인증 거부됨).
-		st, code := errStatus(err2)
-		which := vendorLabel(vendor)
-		if fb.hostSet() {
-			which = "서버별 계정"
-		}
-		detail := primary + ", 2순위 계정도 실패 (" + which + ")"
-		if st != StatusAuthFail {
-			detail = primary + ", 2순위 계정도 실패 (" + which + ", " + errBrief(err2) + ")"
-			code = rf.HTTP
-		}
-		return c2, li, &RFError{Status: StatusAuthFail, HTTP: code, Detail: detail}
+		return c2, li, bothFailedErr(rf.HTTP, vendor, fb.hostSet(), err2)
 	}
 	li.Source = credFallback
 	return c2, li, nil
+}
+
+const primaryAuthFail = "1순위 계정 인증 실패"
+
+// bothFailedErr 는 1순위가 인증 거부(HTTP http)되고 2순위(벤더 vendor 또는 서버별 계정)도 err2 로 실패했을 때의 오류입니다.
+// 2순위가 인증이 아닌 이유(타임아웃 등)로 실패해도 최종 상태는 AUTH_FAIL 입니다 (1순위가 이미 인증 거부됨).
+func bothFailedErr(http int, vendor string, hostAcct bool, err2 error) *RFError {
+	st, code := errStatus(err2)
+	which := vendorLabel(vendor)
+	if hostAcct {
+		which = "서버별 계정"
+	}
+	detail := primaryAuthFail + ", 2순위 계정도 실패 (" + which + ")"
+	if st != StatusAuthFail {
+		detail = primaryAuthFail + ", 2순위 계정도 실패 (" + which + ", " + errBrief(err2) + ")"
+		code = http
+	}
+	return &RFError{Status: StatusAuthFail, HTTP: code, Detail: detail}
 }

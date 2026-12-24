@@ -4,6 +4,8 @@
 # 사용법:
 #   bash account_create.sh                 # 점검 → 대상 목록 → Y/n(기본 Y) → 생성·검증·롤백
 #   bash account_create.sh -verify        # 있는 계정도 실제 로그인까지 확인 (안 되면 물어본 뒤 비밀번호 덮어쓰기)
+#   bash account_create.sh -y              # 묻지 않고 생성 (자동 실행용, 기존 계정은 덮어쓰지 않음)
+#   bash account_create.sh -y -overwrite   # 기존 계정 비밀번호 덮어쓰기까지 묻지 않고
 #   bash account_create.sh -dry-run        # 보낼 계획만 출력 (BMC 에 쓰지 않음)
 #   bash account_create.sh -ucsm           # 대상이 Cisco UCSM(XML API) 일 때
 #   bash account_create.sh -user list.txt -j 50
@@ -30,6 +32,8 @@ usage() {
 
   -dry-run         전송 없이 만들 계획만 출력
   -no-prompt       묻지 않고 대상 목록만 출력
+  -y               묻지 않고 생성 (터미널이 아니어도 됨). 기존 계정 비밀번호는 덮어쓰지 않음
+  -overwrite       -y 와 함께만: 기존 계정 비밀번호 덮어쓰기도 묻지 않고 함 (이전 비밀번호는 되돌릴 수 없음)
   -stdin-ok        터미널이 아닌 입력의 y/n 도 읽음 (자동화용)
   -ucsm            대상이 Cisco UCSM (XML API, 로컬 사용자)
   -j <N>           동시 처리 수 (기본 100, 최대 300)
