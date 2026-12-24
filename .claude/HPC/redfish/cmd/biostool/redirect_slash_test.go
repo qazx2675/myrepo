@@ -73,4 +73,8 @@ func TestBadLogin400AndMessageID(t *testing.T) {
 	if rfStatus(t, err) != StatusHTTPError || !strings.Contains(err.Error(), "InvalidPasswordLength | ") {
 		t.Errorf("사유 누락: %v", err)
 	}
+	// REJECTED 행의 detail 을 만드는 함수도 MessageId 를 남겨야 한다.
+	if got := writeBrief(400, err); !strings.HasPrefix(got, "HTTP 400: InvalidPasswordLength | See @Message") {
+		t.Errorf("writeBrief: %q", got)
+	}
 }

@@ -9,8 +9,8 @@
 - **증상**: `HTTP_ERROR 세션 생성 요청이 실패했습니다 (HTTP 400)`. 현장 진단(`d400.sh`): iLO 4 v2.82 는 user1 로그인에 400 + `UnauthorizedLoginAttempt`, admin 은 201. iLO 5 v3.17 은 둘 다 201.
 - **원인**: 401 만 `AUTH_FAIL` 로 보고 있어 벤더 admin 계정으로 넘어가지 않았습니다.
 - **수정**(`redfish.go` `statusErr`): 로그인 400 이고 `MessageId` 가 `UnauthorizedLoginAttempt` 면 `AUTH_FAIL`(연속 인증 실패 차단에도 포함). HTTP 400 오류에는 `MessageId` 이름을 문구 앞(로그인은 뒤)에 남깁니다. `MessageArgs` 와 로그인 본문은 싣지 않습니다.
-- **시험**: 랩 go1.26.5, LF 소스에서 `go test ./...` 전부 통과. 실제 iLO4 확인은 하지 않았습니다. 계정 생성 `REJECTED` 의 사유는 아직 모릅니다(이 바이너리의 detail 에 나타납니다).
-- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8880290 바이트, sha256 `5831840e47d5abaae21dc4dfe6ebea74f4407c88b12fc207b4b91cab368a5a70`. os6 바이너리는 다시 빌드하지 않았습니다.
+- **시험**: 랩 go1.26.5, LF 소스에서 `go test ./...` 전부 통과. 실제 iLO4 확인은 하지 않았습니다. `REJECTED` 는 user1 로그인이 되는 iLO 5 v3.17 행일 수 있으며 사유는 아직 모릅니다. 이 바이너리는 `HTTP 400: <MessageId> | ...` 로 보여 줍니다.
+- `bin/biostool`(os8) 다시 빌드: go1.26.5, 8880290 바이트, sha256 `a4984da7f534f031c3109e542d1c8f3c04c60f81b8ed903c21fc72b45f44fbbf`. os6 바이너리는 다시 빌드하지 않았습니다.
 
 ### 고침 (HPE iLO4 — 로그인·계정 작업 HTTP 308) - 2026-12-24
 

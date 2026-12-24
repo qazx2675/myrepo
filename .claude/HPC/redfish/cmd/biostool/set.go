@@ -1067,7 +1067,12 @@ func bmcMessage(err error) string {
 	if len(msgs) == 0 {
 		return rf.Detail
 	}
-	return clip(strings.Join(msgs, " / "), detailLimit)
+	s := strings.Join(msgs, " / ")
+	// HTTP 400 의 MessageId(statusErr 가 Detail 맨 앞에 붙임)는 "See @Message.ExtendedInfo" 같은 일반 문구보다 쓸모 있다.
+	if i := strings.Index(rf.Detail, " | "); i > 0 && rf.HTTP == http.StatusBadRequest {
+		s = rf.Detail[:i] + " | " + s
+	}
+	return clip(s, detailLimit)
 }
 
 // ---- 출력 ----
