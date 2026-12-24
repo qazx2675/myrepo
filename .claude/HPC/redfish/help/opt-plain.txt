@@ -1,0 +1,41 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh -plain -profile VM
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+[1/3 설정 확인]
+[2/3 접속·조회] 5/5대 · 정상 2 · 다름 2 · 실패 1 · 경과 00:03
+[3/3 CSV 저장]
+== 프로파일 VM 점검 (대상 5대) ==
+[정상] svr001	192.0.2.11	Dell	PowerEdge R660	1.8.2	SysProfile	PerfOptimized	PerfOptimized	정상
+[정상] svr001	192.0.2.11	Dell	PowerEdge R660	1.8.2	LogicalProc	Enabled	Enabled	정상
+[정상] svr001	192.0.2.11	Dell	PowerEdge R660	1.8.2	LlcPrefetch	Enabled	Enabled	정상
+[정상] svr001	192.0.2.11	Dell	PowerEdge R660	1.8.2	SubNumaCluster	Disabled	Disabled	정상
+[정상] svr001	192.0.2.11	Dell	PowerEdge R660	1.8.2	ProcCStates	Disabled	Disabled	정상
+[정상] svr002	192.0.2.12	Dell	PowerEdge R660	1.8.2	SysProfile	PerfOptimized	PerfOptimized	정상
+[정상] svr002	192.0.2.12	Dell	PowerEdge R660	1.8.2	LogicalProc	Enabled	Enabled	정상
+[정상] svr002	192.0.2.12	Dell	PowerEdge R660	1.8.2	LlcPrefetch	Enabled	Enabled	정상
+[정상] svr002	192.0.2.12	Dell	PowerEdge R660	1.8.2	SubNumaCluster	Disabled	Disabled	정상
+[다름] svr002	192.0.2.12	Dell	PowerEdge R660	1.8.2	ProcCStates	Disabled	Enabled	기준과 다름
+[정상] ser005	192.0.2.15	HPE	ProLiant DL360 Gen11	U54 v1.40 (01/15/2025)	WorkloadProfile	GeneralPowerEfficientCompute	GeneralPowerEfficientCompute	정상
+[정상] ser005	192.0.2.15	HPE	ProLiant DL360 Gen11	U54 v1.40 (01/15/2025)	ProcHyperthreading	Enabled	Enabled	정상
+[정상] ser005	192.0.2.15	HPE	ProLiant DL360 Gen11	U54 v1.40 (01/15/2025)	LlcPrefetch	Enabled	Enabled	정상
+[정상] ser005	192.0.2.15	HPE	ProLiant DL360 Gen11	U54 v1.40 (01/15/2025)	SubNumaClustering	Disabled	Disabled	정상
+[다름] ser005	192.0.2.15	HPE	ProLiant DL360 Gen11	U54 v1.40 (01/15/2025)	MinProcIdlePower	NoCStates	C6	다름, 기준값이 확인 전이라 수정하지 않음
+[정상] ser007	192.0.2.17	Lenovo	ThinkSystem SR650 V3	ESE105F-1.10 (mock)	OperatingModes_ChooseOperatingMode	MaximumPerformance	MaximumPerformance	정상
+[정상] ser007	192.0.2.17	Lenovo	ThinkSystem SR650 V3	ESE105F-1.10 (mock)	Processors_HyperThreading	Enable	Enable	정상
+[정상] ser007	192.0.2.17	Lenovo	ThinkSystem SR650 V3	ESE105F-1.10 (mock)	Processors_LLCPrefetch	Enable	Enable	정상
+[정상] ser007	192.0.2.17	Lenovo	ThinkSystem SR650 V3	ESE105F-1.10 (mock)	Processors_SNC	Disable	Disable	정상
+[정상] ser007	192.0.2.17	Lenovo	ThinkSystem SR650 V3	ESE105F-1.10 (mock)	Processors_CStates	Enable	Enable	정상
+[확인 불가] svr008	192.0.2.18	-	-	-	-	(값 없음)	(값 없음)	응답 없음
+
+결과 폴더: results/20261224_230412/ (result.tsv, CSV 10개)
+
+user1 으로 로그인되지 않은 서버 1대
+
+  만들 수 있음       1대   rf.conf 관리자로 로그인됨: ser005
+
+접속하지 못한 서버 1대: svr008 — 만들지 않습니다
+
+계정은 auth_info 가 만듭니다: /opt/auth_info
+계정을 만들까요? [user1 1대] 재부팅·BIOS 변경은 없습니다. [Y/n]: n
+계정을 만들지 않습니다. 나중에 만들려면: bash bios.sh account (auth_info 가 실행됩니다)

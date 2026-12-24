@@ -115,7 +115,7 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 틀리면 호스트마다 인증 실패가 1회 늘어납니다 (계정 잠금 주의). 다른 벤더의 rf.conf 계정은 시도하지 않습니다.
 (서버마다 관리자가 정해져 있으면 rf.conf 에 host:<호스트>_user=<ID> 를 적고 bash encrypt.sh rf-host <호스트> 로 저장해 두면 다음부터 자동으로 씁니다)
 관리자 ID (빈 입력: 건너뜀): user1 없는 호스트 1대를 건너뛸까요? [y/N]: 관리자 ID (빈 입력: 건너뜀): user1 없는 호스트 1대를 건너뛸까요? [y/N]: 관리자 계정 직접 입력을 건너뜁니다.
-건너뜀: 1대 (남은 조치: bash bios.sh fix)
+건너뜀: 1대 (남은 조치: auth_info fix)
 
 ===== role-ask-fail =====
 
@@ -142,7 +142,7 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 (서버마다 관리자가 정해져 있으면 rf.conf 에 host:<호스트>_user=<ID> 를 적고 bash encrypt.sh rf-host <호스트> 로 저장해 두면 다음부터 자동으로 씁니다)
 관리자 ID (빈 입력: 건너뜀): user1 없는 호스트 1대를 건너뛸까요? [y/N]: 
 관리자 계정 직접 입력을 건너뜁니다.
-건너뜀: 1대 (남은 조치: bash bios.sh fix)
+건너뜀: 1대 (남은 조치: auth_info fix)
 
 ===== role-update =====
 
@@ -162,7 +162,7 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 로그인 거부 목록: <RUN>/account_user2_loginfail.txt
 
 1순위 계정으로 로그인해 ops1 의 비밀번호를 pass2.enc 값으로 재설정할까요? [1대] 재부팅·BIOS 변경은 없습니다. [y/N]: 
-비밀번호를 재설정하지 않습니다. 나중에: bash bios.sh access
+비밀번호를 재설정하지 않습니다. 나중에: auth_info verify
 
 계정 생성 결과 파일: <RUN>/account_result.tsv
 
@@ -228,4 +228,4 @@ user2 생성 대상 목록: <RUN>/account_user2_targets.txt
 ※ 1순위 계정(rfuser)으로 점검했지만 두 번째 계정 ops1 가 없는 호스트 1대 — 1순위 계정으로 로그인해 ops1 만 만들 수 있습니다.
 user2 생성 대상 목록: <RUN>/account_user2_targets.txt
   <ADDR>(ops1)        Dell         PowerEdge R660       권한 Operator
--no-prompt 이므로 묻지 않습니다. 만들려면: bash bios.sh account (또는 bash account_create.sh)
+-no-prompt 이므로 묻지 않습니다. 만들려면: auth_info create

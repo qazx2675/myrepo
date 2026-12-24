@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,6 +33,8 @@ type Target struct {
 	XML bool
 	// Tag 는 user.txt 2번째 칸의 분류 태그입니다 (같은 태그 = 한 그룹). 없으면 빈 값.
 	Tag string
+	// group 은 계정 명령에서 둘째 칸을 태그로 읽었을 때의 그 값입니다 (호스트 이름으로 읽었으면 빈 값).
+	group string
 	// names 는 계정 명령에서만 채웁니다 (nameTargets): 입력의 기본 이름과 hosts 에서 같은 IP 를 쓰는 이름들 (공백 구분).
 	names string
 }
@@ -312,29 +315,58 @@ func classifyTargets(conf *Config, rfInputs, xmlInputs []string, hostsPath strin
 	for i := range xml {
 		xml[i].XML = true
 	}
-	return dropSameHostname(rf, xml), nil
+	return dropSameServer(prepareWarnOut, rf, xml), nil
 }
 
-// dropSameHostname 은 rf 다음 xml 순서의 한 목록에서 호스트 이름이 같은 대상("srv1" 과 "srv1-m")을 처음 것만 남깁니다
-// (parseList 는 글자가 같은 줄만 지움. 남겨 두면 결과가 호스트 이름으로 합쳐져 건수가 두 배가 됨). 두 목록에 다 있으면 xml 쪽을 남깁니다.
-func dropSameHostname(rf, xml []Target) []Target {
-	seen := map[string]bool{}
+// dropSameServer 는 rf 다음 xml 순서의 한 목록에서 같은 서버를 처음 것만 남깁니다. 대수는 대상 서버 수로 세므로,
+// IP 와 이름으로 두 번 적은 서버도 한 대입니다 (관리 IP 기준, 포트를 적었으면 포트까지). 호스트 이름만 같은 것("srv1" 과 "srv1-m")도
+// 결과가 이름으로 합쳐져 건수가 두 배가 되므로 뺍니다. 두 목록에 다 있으면 xml 쪽을 남깁니다.
+// XML 대상은 이름으로만 봅니다: 서비스 프로파일 여러 개가 UCSM 주소 하나를 같이 씁니다.
+func dropSameServer(w io.Writer, rf, xml []Target) []Target {
+	inXML := map[string]bool{}
 	for _, t := range xml {
-		seen[t.Hostname] = true
+		inXML[t.Hostname] = true
 	}
-	var out []Target
+	var red, own []Target
 	for _, t := range rf {
+		switch {
+		case inXML[t.Hostname]:
+		case t.XML:
+			own = append(own, t)
+		default:
+			red = append(red, t)
+		}
+	}
+	keep := map[string]bool{}
+	kept, _ := dedupeTargets(w, red)
+	for _, t := range kept {
+		keep[t.Input] = true
+	}
+	for _, t := range own {
+		keep[t.Input] = true
+	}
+	tag := map[string]string{}
+	for _, t := range kept {
+		tag[t.Input] = t.Tag // 뒤에 적은 줄에만 태그가 있으면 이어받은 것
+	}
+	seen := map[string]bool{}
+	var out []Target
+	add := func(t Target) {
 		if !seen[t.Hostname] {
 			seen[t.Hostname] = true
 			out = append(out, t)
 		}
 	}
-	seen = map[string]bool{}
-	for _, t := range xml {
-		if !seen[t.Hostname] {
-			seen[t.Hostname] = true
-			out = append(out, t)
+	for _, t := range rf {
+		if !inXML[t.Hostname] && keep[t.Input] {
+			if !t.XML {
+				t.Tag = tag[t.Input]
+			}
+			add(t)
 		}
+	}
+	for _, t := range xml {
+		add(t)
 	}
 	return out
 }

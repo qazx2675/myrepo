@@ -11,3 +11,9 @@
 /key.bin
 /mgmt_account*
 /account_result_*.tsv
+/auth_info.conf
+/run_history.txt
+/old/
+/bios.conf.2*
+/*.enc.2*
+/key.bin.2*

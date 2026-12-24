@@ -683,7 +683,7 @@ var errPlanMismatch = errors.New("설정 계획이 점검 결과와 맞지 않�
 // includePending=false 면 남의 Pending 이 있는 호스트는 건너뜁니다. report 는 호스트별 진행 줄(시작·끝, 한 번에 하나씩
 // 불림), cancel 이 닫히면 아직 시작하지 않은 호스트는 건너뜁니다 (진행 중인 호스트는 PATCH·Job 사이에서 끊지 않고 마침).
 // 반환값이 nil 이 아니면 결과를 쓸 수 있고, 이때 error 는 결과 파일 기록 경고입니다.
-func applySetPlan(rc *runContext, u *unifiedRun, p *setPlan, includePending bool, report func(host, msg string), cancel <-chan struct{}) (*setOutcome, error) {
+func applySetPlan(rc *runContext, u *unifiedRun, p *setPlan, includePending bool, report func(host, msg string), cancel <-chan struct{}, prog ...*progress) (*setOutcome, error) {
 	switch {
 	case rc == nil || rc.Conf == nil || u == nil || u.Check == nil || p == nil:
 		return nil, errors.New("설정 계획·점검 결과가 없습니다 — 아무것도 설정하지 않음")
@@ -758,23 +758,33 @@ func applySetPlan(rc *runContext, u *unifiedRun, p *setPlan, includePending bool
 		}
 		todo = append(todo, h)
 	}
+	var pg *progress // 처리한 서버 수를 대상 서버 수로 보인다 (prog 를 주지 않으면 표시 없음)
+	if len(prog) > 0 && prog[0] != nil {
+		pg = prog[0]
+		pg.Stage(1, "적용", len(todo))
+		pg.Start()
+		defer pg.Stop()
+	}
 	sweepHosts(len(todo), rc.Conf.Concurrency, rc.Conf.AuthFailStop,
 		func(i int) hostOutcome {
 			h := todo[i]
 			select {
 			case <-cancel:
 				h.finish(StatusCanceled, "취소 (Ctrl+X) — 시작하지 않음")
+				pg.Add(progTagSkip)
 				say(h, hostHead(h, false))
 				return outNone
 			default:
 			}
 			say(h, "설정 시작")
 			e.runHost(h)
+			pg.Add(okTag(hostKind(h, false) == "완료"))
 			say(h, hostHead(h, false))
 			return outcomeOf(h.authStatus(), h.Stats, h.contacted)
 		},
 		func(i int) {
 			todo[i].finish(StatusSkippedAuthStop, "AUTH_FAIL 차단기(auth_fail_stop)가 작동해 접속하지 않았습니다")
+			pg.Add(progTagSkip)
 			say(todo[i], hostHead(todo[i], false))
 		})
 
@@ -794,7 +804,7 @@ func applySetPlan(rc *runContext, u *unifiedRun, p *setPlan, includePending bool
 		}
 		out.Lines = append(out.Lines, h.Target.Hostname+"  "+hostHead(h, userSkip[h]))
 		for _, it := range h.Items {
-			out.Lines = append(out.Lines, fmt.Sprintf("    %s → %s  %s (%s)", sanitizeDetail(it.Attr), planVal(it.Expected), it.Status, it.Detail))
+			out.Lines = append(out.Lines, fmt.Sprintf("    %s → %s  %s (%s)", sanitizeDetail(it.Attr), planVal(it.Expected), setStatusShown(it.Status, it.Detail), it.Detail))
 		}
 	}
 	sort.Ints(out.Tried)
@@ -828,6 +838,14 @@ func hostKind(h *setHost, userSkip bool) string {
 		return "완료"
 	}
 	return "미반영"
+}
+
+// setStatusShown 은 수정 결과의 화면 이름입니다. 값을 바꿀 때의 403 은 파일에는 AUTH_FAIL 이지만 로그인은 된 것이라 "권한 없음" 으로 구별합니다.
+func setStatusShown(status, detail string) string {
+	if uiKO && status == StatusAuthFail && strings.Contains(detail, "HTTP 403") {
+		return "권한 없음"
+	}
+	return uiName(status)
 }
 
 // hostHead 는 호스트 결과 머리 줄입니다 (report 와 setOutcome.Lines 가 같이 씀).

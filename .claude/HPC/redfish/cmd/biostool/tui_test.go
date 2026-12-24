@@ -1106,11 +1106,11 @@ func TestTUIHelp(t *testing.T) {
 	if !strings.Contains(r.out.String(), "도움말") || act != TUIQuit || !u.Quit() {
 		t.Errorf("? 뒤 q 는 도움말만 닫음 (그 뒤 입력 끝으로 종료): act=%v quit=%v", act, u.Quit())
 	}
-	if f := tuiLastFrame(r); strings.Contains(f, "아무 키나 누르면 닫힙니다") {
+	if f := tuiLastFrame(r); strings.Contains(f, "닫기: q, Esc, Enter") {
 		t.Errorf("도움말이 닫혀야 함:\n%s", f)
 	}
 	_, r, _ = browseKeys(t, "?", tuiSampleVGs())
-	if f := tuiLastFrame(r); !strings.Contains(f, "Tab / Shift+Tab") || !strings.Contains(f, "아무 키나 누르면 닫힙니다") {
+	if f := tuiLastFrame(r); !strings.Contains(f, "Tab / Shift+Tab") || !strings.Contains(f, "닫기: q, Esc, Enter") {
 		t.Errorf("도움말 화면:\n%s", f)
 	}
 }

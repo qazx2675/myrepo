@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -150,6 +149,10 @@ func saveRFEncVendor(path, keyFile, vendor, pass string) error {
 	if pass == "" {
 		return errors.New("비밀번호가 비어 있습니다")
 	}
+	return withSecretLock(keyFile, func() error { return saveRFEncLocked(path, keyFile, vendor, pass) })
+}
+
+func saveRFEncLocked(path, keyFile, vendor, pass string) error {
 	lines, _, err := readRFEncFile(path)
 	if err != nil {
 		return err
@@ -175,7 +178,7 @@ func saveRFEncVendor(path, keyFile, vendor, pass string) error {
 				return fmt.Errorf("%s 의 %s 항목이 %s 로 풀리지 않습니다 (다른 키로 만든 파일). 바꾸지 않았습니다", path, l.vendor, keyFile)
 			}
 		}
-	} else if key, err = loadOrCreateKey(keyFile); err != nil {
+	} else if key, err = keyForSave(keyFile, path); err != nil {
 		return fmt.Errorf("키 파일: %w", err)
 	}
 	ct, err := encrypt([]byte(pass), key)
@@ -201,28 +204,8 @@ func saveRFEncVendor(path, keyFile, vendor, pass string) error {
 		b.WriteString(entry)
 		b.WriteByte('\n')
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".rf.enc.tmp*")
-	if err != nil {
+	if err := replaceFile(path, []byte(b.String()), 0o600); err != nil {
 		return fmt.Errorf("암호문 저장: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // rename 성공 후에는 없는 파일이라 무시된다
-	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		tmp.Close()
-		return fmt.Errorf("암호문 권한 설정: %w", err)
-	}
-	if _, err := io.WriteString(tmp, b.String()); err != nil {
-		tmp.Close()
-		return fmt.Errorf("암호문 저장: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("암호문 저장: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("암호문 저장: %w", err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("암호문 권한 설정: %w", err)
 	}
 	return nil
 }

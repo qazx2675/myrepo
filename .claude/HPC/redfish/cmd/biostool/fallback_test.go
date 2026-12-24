@@ -173,20 +173,6 @@ func TestLoadRFConfFile(t *testing.T) {
 	}
 }
 
-func TestRFConfPath(t *testing.T) {
-	t.Setenv(envRFConf, "")
-	if p, ex := rfConfPath(""); p != defaultRFConf || ex {
-		t.Errorf("기본값 = %s %v", p, ex)
-	}
-	t.Setenv(envRFConf, "/env/rf.conf")
-	if p, ex := rfConfPath(""); p != "/env/rf.conf" || !ex {
-		t.Errorf("환경변수 = %s %v", p, ex)
-	}
-	if p, ex := rfConfPath("/flag/rf.conf"); p != "/flag/rf.conf" || !ex {
-		t.Errorf("플래그 우선 = %s %v", p, ex)
-	}
-}
-
 func TestVendorFromServiceRoot(t *testing.T) {
 	for _, c := range []struct{ body, want string }{
 		{`{"Vendor":"Dell"}`, "dell"},

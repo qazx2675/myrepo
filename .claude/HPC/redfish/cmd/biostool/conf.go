@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,8 @@ type Config struct {
 	RefsDir      string        // 기준 속성 JSON(bios_export / -export-attrs 결과) 폴더
 	AutoProfile  string        // 비대화형(bios -auto / -auto-check)에서 -profile 이 없을 때 쓸 프로파일 이름. 비면 없음
 	ProtectAttrs []string      // 절대 설정하지 않을 속성 패턴 추가분 (| 구분, * 와일드카드, 대소문자 무시). 내장 보호 목록(protect.go)에 더하기만 함
+	RFConf       string        // rf.conf 메뉴에서 "앞으로 이 파일만 사용"으로 저장한 파일 (rf_conf, rfselect.go). 비면 저장한 선택 없음
+	AuthInfoDir  string        // auth_info 설치 폴더 (auth_info_dir, authinfo.go). 비면 /opt/auth_info
 	// XMLHostPrefix 는 bios 에서 XML API(UCSM/CIMC, 읽기 전용)로 점검할 hostname 접두어입니다 (소문자, 쉼표 구분, 기본 c).
 	// 비면(xml_host_prefix=) 이름으로는 XML 로 보내지 않습니다 (-user-xml 목록만 XML). IP 대상은 접두어와 관계없이 Redfish.
 	XMLHostPrefix []string
@@ -76,7 +79,14 @@ func loadConf(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("설정 파일 %s: %w", path, err)
 	}
-	return parseConf(string(data), path)
+	c, err := parseConf(string(data), path)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range []*string{&c.PassFile, &c.KeyFile, &c.Pass2File, &c.RFEncFile, &c.RFConf} {
+		*p = secretPath(path, *p)
+	}
+	return c, nil
 }
 
 // parseConf 는 conf 텍스트를 해석합니다. name 은 오류 메시지용 파일명입니다.
@@ -110,6 +120,10 @@ func parseConf(text, name string) (*Config, error) {
 			setIfNotEmpty(&c.Pass2File, val)
 		case "rf_enc_file":
 			setIfNotEmpty(&c.RFEncFile, val)
+		case "rf_conf":
+			c.RFConf = val
+		case "auth_info_dir":
+			c.AuthInfoDir = val
 		case "user2_role":
 			if c.User2Role = acctRoleName(val); val != "" && c.User2Role == "" {
 				err = fmt.Errorf("%s:%d: user2_role 은 Administrator, Operator, ReadOnly 중 하나여야 합니다", name, lineNo)
@@ -272,4 +286,29 @@ func parseIntAtLeast(name string, lineNo int, key, val string, lo int) (int, err
 		return 0, fmt.Errorf("%s:%d: %s 은(는) %d 이상이어야 합니다 (현재 %d)", name, lineNo, key, lo, n)
 	}
 	return n, nil
+}
+
+// acctRoleName 은 user2_role 값을 표준 이름으로 바꿉니다 (대소문자 무시). 모르는 값이면 "".
+func acctRoleName(v string) string {
+	for _, r := range []string{roleAdministrator, roleOperator, roleReadOnly} {
+		if strings.EqualFold(v, r) {
+			return r
+		}
+	}
+	return ""
+}
+
+// 계정 권한 (bios.conf user2_role 값, 1순위 계정은 늘 Administrator).
+const (
+	roleAdministrator = "Administrator"
+	roleOperator      = "Operator"
+	roleReadOnly      = "ReadOnly"
+)
+
+// toolDir 은 툴 폴더(bios.conf 가 있는 폴더)의 절대 경로입니다. 래퍼가 스크립트 폴더로 cd 한 뒤 -conf bios.conf 로 부르므로 스크립트 폴더와 같습니다.
+func toolDir(conf string) string {
+	if a, err := filepath.Abs(conf); err == nil {
+		return filepath.Dir(a)
+	}
+	return filepath.Dir(conf)
 }

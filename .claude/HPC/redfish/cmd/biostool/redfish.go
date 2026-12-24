@@ -194,7 +194,7 @@ func checkAllowed(method, rawPath string, mode Mode, sessPath string) (string, e
 			return "", notAllowed(method, rawPath, "읽기 전용 모드에서는 Job 생성 불가")
 		}
 		if reAcctColl.MatchString(lc) {
-			if mode == ModeAccount {
+			if accountBuild && mode == ModeAccount {
 				return send, nil
 			}
 			return "", notAllowed(method, rawPath, "계정 모드가 아니면 계정 생성 불가")
@@ -202,7 +202,7 @@ func checkAllowed(method, rawPath string, mode Mode, sessPath string) (string, e
 		return "", notAllowed(method, rawPath, "세션 생성·Dell 설정 Job·계정 생성 외 POST(Actions 등) 금지")
 	case http.MethodPatch:
 		if reAcctMember.MatchString(lc) {
-			if mode == ModeAccount {
+			if accountBuild && mode == ModeAccount {
 				return send, nil
 			}
 			return "", notAllowed(method, rawPath, "계정 모드가 아니면 계정 PATCH 불가")
@@ -218,7 +218,7 @@ func checkAllowed(method, rawPath string, mode Mode, sessPath string) (string, e
 		if sessPath != "" && clean == sessPath && reSession.MatchString(lc) {
 			return send, nil
 		}
-		if reAcctMember.MatchString(lc) && mode == ModeAccount {
+		if accountBuild && reAcctMember.MatchString(lc) && mode == ModeAccount {
 			return send, nil // 이번 실행이 만든 멤버만 보낸다 (Client.do 가 acctOK 로 다시 확인)
 		}
 		return "", notAllowed(method, rawPath, "자기가 만든 세션·계정 외 DELETE 금지")
@@ -271,7 +271,7 @@ func checkAttributes(attrs map[string]json.RawMessage) error {
 // {"RoleId": R} 만 지나고 (checkAccountRolePatchBody, checkAccountPatchBody 의 형태는 쓰지 않음), 그 밖은 checkBody 와 같습니다.
 // do 와 roundTrip 이 같은 검사를 하도록 둘 다 이것을 부릅니다 (c.mu 보유).
 func (c *Client) checkPayload(method, send string, body []byte) ([]byte, error) {
-	if c.rfMode == ModeAccount && method == http.MethodPatch && c.acctRole[strings.ToLower(path.Clean(send))] {
+	if accountBuild && c.rfMode == ModeAccount && method == http.MethodPatch && c.acctRole[strings.ToLower(path.Clean(send))] {
 		return checkAccountRolePatchBody(body)
 	}
 	return checkBody(method, send, body)

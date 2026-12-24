@@ -7,16 +7,18 @@
 #         bash encrypt.sh rf         # rf.conf 에 <vendor>_user 가 있는 벤더를 차례로 물어 rf.enc 에 저장
 #         bash encrypt.sh rf-host srv01  # 서버별 관리자(rf.conf host:srv01_user) 비밀번호 -> rf.enc 의 host:srv01 항목만 갱신
 #         bash encrypt.sh rf-host    # rf.conf 에 host:<호스트>_user 가 있는 서버를 차례로 물어 rf.enc 에 저장
-#   벤더: dell hpe lenovo supermicro cisco cray. rf.conf 는 RF_TOOL_CONF 또는 /etc/rf_tool/rf.conf.
+#   벤더: dell hpe lenovo supermicro cisco cray. rf.conf 는 다른 명령과 같은 순서로 찾습니다 (bash bios.sh rf-conf 로 확인).
 #   pass.enc/pass2.enc: 비밀번호를 화면에 표시하지 않고 두 번 입력받아, 같을 때만 저장합니다.
 #   rf: 글자마다 * 로 표시하고 붙여넣기는 거부하며 두 번 입력이 같을 때만 저장합니다 (터미널에서 직접 입력).
 #       한 벤더만 갱신해도 rf.enc 의 다른 벤더 항목은 그대로 남습니다.
 #   비밀번호는 명령행 인자로 받거나 넘기지 않으므로 ps·쉘 히스토리에 남지 않습니다.
 #   저장 위치는 bios.conf 의 pass_file / pass2_file / rf_enc_file / key_file (없으면 pass.enc / pass2.enc / rf.enc / key.bin).
+#   auth_info 와 bios.sh 가 비밀번호 파일을 함께 쓰면 어느 쪽에서 실행해도 같은 파일에 저장합니다.
 #   key.bin 이 이미 있으면 그 키를 그대로 씁니다 (pass.enc·pass2.enc·rf.enc 는 같은 key.bin 으로 풉니다).
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 rf_vendors="dell hpe lenovo supermicro cisco cray"
 which=1
@@ -51,7 +53,8 @@ case "${1:-}" in
     [ -n "$rf_host" ] || rf_vendor="host:"
     ;;
   -h | --help)
-    sed -n '2,16p' "$0"
+    sed -n '2,18p' "$0"
+    help_example encrypt
     exit 0
     ;;
   *)
@@ -61,6 +64,7 @@ case "${1:-}" in
 esac
 
 select_bin || exit 2
+conf="$(main_conf)" || exit 1
 
 # fix_perm 은 파일 권한을 600 으로 맞춘다.
 fix_perm() {
@@ -75,9 +79,10 @@ fix_perm() {
 }
 
 if [ "$which" = "rf" ]; then
-  out="$(conf_val bios.conf rf_enc_file rf.enc)"
-  key="$(conf_val bios.conf key_file key.bin)"
-  rfconf="${RF_TOOL_CONF:-/etc/rf_tool/rf.conf}"
+  out="$(conf_path "$conf" rf_enc_file rf.enc)"
+  key="$(conf_path "$conf" key_file key.bin)"
+  rfconf="$("$BIN" rf-conf -path -conf "$conf")" || exit 1
+  [ -n "$rfconf" ] || rfconf=/etc/rf_tool/rf.conf # 어디에도 없을 때 안내할 기본 위치
   if [ ! -t 0 ]; then
     echo "오류: 2순위 계정 비밀번호는 터미널에서 직접 입력해야 합니다 (파이프·파일 입력 불가)" >&2
     exit 1
@@ -135,13 +140,13 @@ if [ "$which" = "rf" ]; then
 fi
 
 if [ "$which" = "2" ]; then
-  out="$(conf_val bios.conf pass2_file pass2.enc)"
-  label="두 번째 계정(user2=$(conf_val bios.conf user2 ''))"
+  out="$(conf_path "$conf" pass2_file pass2.enc)"
+  label="두 번째 계정(user2=$(conf_val "$conf" user2 ''))"
 else
-  out="$(conf_val bios.conf pass_file pass.enc)"
+  out="$(conf_path "$conf" pass_file pass.enc)"
   label="BMC"
 fi
-key="$(conf_val bios.conf key_file key.bin)"
+key="$(conf_path "$conf" key_file key.bin)"
 
 printf '%s 비밀번호: ' "$label" >&2
 IFS= read -rs pw || true

@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"biostool/internal/ucsmxml"
+	"biostool/internal/uitext"
 )
 
 // ucsm.go 는 `biostool ucsm` 의 본체이자 `biostool bios` 의 XML 대상(xmlhost.go)이 쓰는 UCSM/CIMC XML API 점검입니다:
@@ -272,10 +274,18 @@ func doUcsm(rc *runContext, o ucsmOpts) (*ucsmRun, error) {
 		return nil, fmt.Errorf("결과 폴더: %w", err)
 	}
 	run := &ucsmRun{Now: now, Dir: dir, Hosts: make([]*ucsmHost, len(rc.Targets))}
+	pg := hostProgress("UCSM 조회", len(rc.Targets), "정상")
+	defer pg.Stop()
+	var blades int32
+	pg.mu.Lock()
+	pg.extra = func() string { return fmt.Sprintf(" · 블레이드 %d개", atomic.LoadInt32(&blades)) }
+	pg.mu.Unlock()
 	sweepHosts(len(rc.Targets), rc.Conf.Concurrency, rc.Conf.AuthFailStop,
 		func(i int) hostOutcome {
 			h := ucsmCheckHost(rc.Conf, rc.Password, o.Map, rc.Targets[i])
 			run.Hosts[i] = h
+			atomic.AddInt32(&blades, int32(len(h.Servers)))
+			pg.Add(okTag(h.Status == ""))
 			return h.outcome()
 		},
 		func(i int) {
@@ -283,6 +293,7 @@ func doUcsm(rc *runContext, o ucsmOpts) (*ucsmRun, error) {
 			if h.Target.Err != "" {
 				h.Status = h.Target.Err // 이름 해석 실패는 원래 상태를 유지한다
 			}
+			pg.Add(progTagSkip)
 			run.Hosts[i] = h
 		})
 	return run, writeUcsmResult(run)
@@ -564,7 +575,7 @@ func writeUcsmReport(w io.Writer, run *ucsmRun, o ucsmReportOpts) {
 	fmt.Fprintln(w, "항목 판정:")
 	for _, st := range ucsmItemOrder {
 		n := items[st]
-		line := fmt.Sprintf("  %-16s %7s", st, commaInt(n))
+		line := "  " + countLine(st, n, 42)
 		switch {
 		case st == StatusOK && n > 0:
 			line = p.green(line)
@@ -586,6 +597,13 @@ func writeUcsmReport(w io.Writer, run *ucsmRun, o ucsmReportOpts) {
 	ucsmWriteHostErrors(w, run, hostErr, p)
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "%s 결과 파일: %s\n", p.cyan("*"), resultPath)
+	var hits []uitext.HTTPHit
+	for _, h := range run.Hosts {
+		if h.Status != "" {
+			hits = append(hits, uitext.Count(false, h.Detail)...)
+		}
+	}
+	printNotesFor(w, hits)
 }
 
 // ucsmWriteServers 는 st 항목이 있는 서버를 최대 ListMax 대까지, 그 항목과 함께 보여 줍니다.
@@ -777,7 +795,7 @@ func cmdUcsm(args []string) error {
 		return err
 	}
 	fmt.Println()
-	writeUcsmReport(os.Stdout, run, ucsmReportOpts{ListMax: *listMax, Color: useColor()})
+	writeUcsmReport(uiOut(os.Stdout), run, ucsmReportOpts{ListMax: *listMax, Color: useColor()})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "경고: 결과 파일 기록 중 오류: "+err.Error())
 	}

@@ -83,7 +83,7 @@ func runFlowTC(t *testing.T, a biosTUIArgs, initial string, script []flowStep, o
 	return fr, err
 }
 
-type applyFn = func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}) (*setOutcome, error)
+type applyFn = func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}, ...*progress) (*setOutcome, error)
 
 // swapFlowPlan 은 설정 계획·적용을 바꿔 끼웁니다. apply 가 nil 이면 불리면 실패.
 func swapFlowPlan(t *testing.T, build func(*Config, *unifiedRun, *compareResult) *setPlan, apply applyFn) {
@@ -93,7 +93,7 @@ func swapFlowPlan(t *testing.T, build func(*Config, *unifiedRun, *compareResult)
 	flowBuildPlan = build
 	flowApplyPlan = apply
 	if apply == nil {
-		flowApplyPlan = func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}) (*setOutcome, error) {
+		flowApplyPlan = func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}, ...*progress) (*setOutcome, error) {
 			t.Error("설정하면 안 되는데 applySetPlan 이 불림")
 			return &setOutcome{}, nil
 		}
@@ -436,7 +436,7 @@ func TestBiosFlowEditPendingBranches(t *testing.T) {
 					Items:   []setItem{{Host: ua, Attr: "ProcTurbo", From: "Enabled", To: "Disabled", Source: SetSrcProfile}},
 					Pending: []pendingInfo{{Host: ua, Attr: "ProcTurbo", Pending: "Enabled"}},
 				}
-			}, func(rc *runContext, u *unifiedRun, p *setPlan, inc bool, report func(string, string), cancel <-chan struct{}) (*setOutcome, error) {
+			}, func(rc *runContext, u *unifiedRun, p *setPlan, inc bool, report func(string, string), cancel <-chan struct{}, _ ...*progress) (*setOutcome, error) {
 				applied, include = true, inc
 				report(ua, "Pending 설정")
 				return &setOutcome{Lines: []string{ua + ": 설정 확인 OK"}, OK: 1}, nil
@@ -944,7 +944,7 @@ func TestSinkProgress(t *testing.T) {
 	p.Add(TagOK)
 	p.Add(progTagErr)
 	p.Stop()
-	if len(got) < 2 || !strings.HasPrefix(got[len(got)-1], "[2/4 접속·조회 2/3 · OK 1 difference 0 N/A 0 오류 1 · 경과 ") {
+	if len(got) < 2 || !strings.HasPrefix(got[len(got)-1], "[2/4 접속·조회] 2/3대 · 정상 1 · 실패 1 · 경과 ") {
 		t.Errorf("sink = %q", got)
 	}
 }

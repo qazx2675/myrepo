@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -18,9 +20,6 @@ import (
 //   - 직접 입력도 설정과 같은 검증(acctRoleName: 대소문자 무시 Administrator / Operator / ReadOnly)을 합니다.
 //     계정 쓰기 관문(allowedRoleIDs)이 그 밖의 권한은 BMC 로 보내지 않으므로, 받지 못하는 값은 묻는 자리에서 다시 묻습니다.
 //   - 터미널이 아니거나 -no-prompt 면 묻지 못하므로 오류로 알리고 만들지 않습니다 (설정 안내 포함).
-
-// maxRoleTry 는 한 벤더의 권한 질문을 다시 묻는 최대 횟수입니다.
-const maxRoleTry = 5
 
 // noRoleDetail 은 권한이 정해지지 않은 채 쓰기 직전까지 온 계정 칸의 사유입니다 (보내지 않음).
 func noRoleDetail(user string) string {

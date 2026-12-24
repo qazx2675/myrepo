@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -50,7 +52,7 @@ func fixSetup(t *testing.T, inputs ...string) (*runContext, *acctEnv, string) {
 	twoSpecs(env, roleOperator)
 	dir := t.TempDir()
 	var b strings.Builder
-	b.WriteString("# 조치 필요 (bash bios.sh fix)\n# host\tip\t상태\tdetail\n")
+	b.WriteString("# 조치 필요 (auth_info fix)\n# host\tip\t상태\tdetail\n")
 	for _, tg := range rc.Targets {
 		b.WriteString(tg.Input + "\t" + tg.IP + "\t로그인실패\t-\n")
 	}
@@ -372,7 +374,7 @@ func TestFixReadsDirtyTodo(t *testing.T) {
 	rc, env, dir := fixSetup(t, c2.URL())
 	in := inputOf(c2)
 	muted := "muted-host-m"
-	dirty := "\ufeff# 조치 필요 (bash bios.sh fix)\r\n" +
+	dirty := "\ufeff# 조치 필요 (auth_info fix)\r\n" +
 		"\r\n" +
 		"   \n" +
 		"#muted\tother-m\t-\t로그인실패\t-\n" +
@@ -560,7 +562,7 @@ func TestCmdAccountFix(t *testing.T) {
 	_, err = fmt.Fprintf(f, "user2=%s\npass2_file=%s\nuser2_role=Operator\ninsecure=true\n", user2Name, p2)
 	must(t, err)
 	must(t, f.Close())
-	args := []string{"fix", "-user2", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")}
+	args := []string{"fix", "-user2", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt")}
 
 	// todo·보류 파일이 없으면 오류 없이 끝
 	out, err := rtCapture(t, func() error { return cmdAccount(append(args, "-y")) })
@@ -571,7 +573,7 @@ func TestCmdAccountFix(t *testing.T) {
 	// user.txt 에 없는 호스트 + hosts 에 없는 이름(IP 열로 접속, 닫힌 443 → 통신불가)
 	host := inputOf(s)
 	env.writeFile(acctTodoName,
-		"# 조치 필요 (bash bios.sh fix)",
+		"# 조치 필요 (auth_info fix)",
 		host+"\t127.0.0.1\tuser2없음\t-",
 		"ghost-node\t127.0.0.1\t로그인실패\t-",
 	)
@@ -682,7 +684,7 @@ func TestFixMuteAfterTwoFails(t *testing.T) {
 	if !strings.Contains(o, "다음 호스트는 조치에 2번 이상 실패했습니다. 더 이상 묻지 않을까요? [y/N]") {
 		t.Fatalf("제안 중지 질문 없음:\n%s", o)
 	}
-	for _, want := range []string{"수동 조치", user2Name, "pass2.enc", "bash bios.sh access -from mgmt_account_todo.txt"} {
+	for _, want := range []string{"수동 조치", user2Name, "pass2.enc", "auth_info verify -from mgmt_account_todo.txt"} {
 		if !strings.Contains(o, want) {
 			t.Errorf("수동 조치 안내에 %q 없음:\n%s", want, o)
 		}
@@ -770,7 +772,7 @@ func TestFixLockedByCron(t *testing.T) {
 	must(t, err)
 	must(t, f.Close())
 	env.writeFile(acctTodoName, "# 조치 필요", "ghost-node\t127.0.0.1\t로그인실패\t-")
-	args := []string{"fix", "-y", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")}
+	args := []string{"fix", "-y", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt")}
 
 	release, ok, err := acctCronLock(env.dir)
 	if err != nil || !ok {
@@ -808,7 +810,7 @@ func TestFixManualTextCases(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := fixManualText(c.r, "u1name", "u2name", "Operator")
-		for _, w := range append(c.want, "bash bios.sh access -from mgmt_account_todo.txt") {
+		for _, w := range append(c.want, "auth_info verify -from mgmt_account_todo.txt") {
 			if !strings.Contains(got, w) {
 				t.Errorf("%s: %q 없음:\n%s", c.r.CaseText, w, got)
 			}

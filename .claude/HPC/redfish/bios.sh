@@ -8,18 +8,23 @@
 #   bash bios.sh -plain -profile VM -ref <비교서버> # 평문 + 비교서버와 BIOS 전체 값 비교
 #   bash bios.sh -auto-check <user> targets.txt   # 비대화형 점검 → 호출한 폴더에 check.res_<user>
 #   bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>_postapply (auto_setup 용)
-#   bash bios.sh <명령> [옵션...]                 # 기능별 명령 (account, access, fix, passwd, profile, trs, dump, export, ucsm, check, allcheck, encrypt, update)
+#   bash bios.sh <명령> [옵션...]                 # 기능별 명령 (profile, trs, trs-cisco, dump, export, ucsm, check, allcheck, encrypt, rf-conf, update)
+#   bash bios.sh account|access|fix|passwd        # 계정 명령: auth_info 가 실행
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택(없으면 빌드 시도) → 필요한 파일 확인 →
 #          bin/biostool bios 실행. 재부팅은 하지 않으며, 설정(TUI 에서만)은 BMC 의 Pending 까지만 합니다.
-#          점검 끝에 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 계정 생성을 묻습니다 (기본 Y).
+#          점검 끝에 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 계정 생성을 묻고 auth_info 로 만듭니다 (기본 Y).
 set -euo pipefail
 caller_pwd="$PWD" # 스크립트 위치로 이동하기 전 호출한 쪽 작업 폴더 (-auto 의 targets 경로·check.res_<user> 위치 기준)
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
+. "$script_dir/lib.sh"
+screen_wrap "$caller_pwd" "$script_dir/bios.sh" "$@" # 한글이 안 되는 터미널이면 화면을 바꿔 다시 실행
+
 # 기능별 명령: 첫 인자가 명령 이름이면 그 기능의 래퍼를 그대로 실행한다 (나머지 인자는 그대로 전달).
 # 래퍼가 각자 호출한 폴더 기준으로 경로를 해석하도록 이 스크립트 폴더로 이동하기 전에 넘긴다.
 case "${1:-}" in
+  # 계정 명령은 auth_info 가 실행한다 (account_*.sh 는 연결만 하는 스크립트, lib.sh run_auth_info)
   account) shift; exec bash "$script_dir/account_create.sh" "$@" ;;
   access) shift; exec bash "$script_dir/account_verify.sh" "$@" ;;
   fix) shift; exec bash "$script_dir/account_fix_crontab.sh" "$@" ;;
@@ -35,14 +40,27 @@ case "${1:-}" in
 esac
 
 cd "$script_dir"
-. ./lib.sh
 
-# passwd: 래퍼 없이 바이너리를 바로 쓴다 (bios.conf·user.txt 는 이 폴더 기준, account_create.sh 와 같음).
+# korean: 이 터미널에서 한글이 깨질 때 화면 방식을 고른다.
+if [ "${1:-}" = "korean" ]; then
+  select_bin || exit 2
+  exec "$BIN" screen -setup
+fi
+
+# passwd 도 auth_info 가 실행한다.
 if [ "${1:-}" = "passwd" ]; then
   shift
+  args=("$@")
+  run_auth_info passwd "$caller_pwd"
+fi
+
+# rf-conf: 관리자 계정 파일(rf.conf) 보기·바꾸기.
+if [ "${1:-}" = "rf-conf" ]; then
+  shift
+  args=("$@")
+  fix_path_args "$caller_pwd"
   select_bin || exit 2
-  echo "※ 이 도구는 참고용(보조 도구)입니다. 비밀번호를 바꾼 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오."
-  exec "$BIN" account change "$@"
+  exec "$BIN" rf-conf ${args[@]+"${args[@]}"}
 fi
 
 # profile: 래퍼 없이 바이너리를 바로 쓴다 (bash bios.sh profile add ... → biostool profile add ...).
@@ -86,16 +104,12 @@ usage() {
 
 점검 끝 계정 생성 질문 (TUI·-plain):
   1순위 계정(bios.conf user)이 거부되어 2순위(/etc/rf_tool/rf.conf) 계정으로 점검한 호스트가 있으면
-  "계정을 만들까요? [Y/n]" 을 묻습니다 (빈 입력 = Y, 터미널 입력일 때만). 기본은 user1 만 봅니다.
+  "계정을 만들까요? [Y/n]" 을 묻습니다 (빈 입력 = Y, 터미널 입력일 때만). 만드는 일은 auth_info 가 합니다. 기본은 user1 만 봅니다.
   -user2 를 주면(bash bios.sh -user2) user2 도 확인하고 bios.conf 의 user2 가 없는 호스트에
   두 번째 계정(user2_role 권한)도 함께 만듭니다. 이미 있는 user2 의 권한은 -role 을 줄 때만 비교·변경합니다.
   -auto / -auto-check 는 묻지 않습니다.
 
 기능별 명령 (bash bios.sh <명령> [옵션...], 옵션은 각 명령의 -h 참고):
-  account   [-dry-run] [-ucsm] ...     1순위(+ user2) 계정 생성        = bash account_create.sh
-  access    [-dry-run] [-no-prompt] [-user2] [-role] ...  공용 계정 접근 확인(기본 user1 유무·로그인만, -user2 면 user2 도, -role 이면 권한도) → [y/N] 생성·재설정 = bash account_verify.sh
-  fix       [-y] [-dry-run] [-no-prompt] [-user2] [-role] ...  cron 점검 결과(mgmt_account_todo.txt·보류) 케이스별 조치(기본 user1 만, 권한 비교 없음) = bash account_fix_crontab.sh
-  passwd    [-dry-run] [-ucsm] ...     1순위 계정 비밀번호 변경         = bin/biostool account change
   profile add -profile VM (-tag 태그 | -model "벤더/모델") -set "속성=값" [-set ...] [-force]
                                        프로파일에 태그·모델별 설정 행 추가 (verified=N, 충돌은 -force 없으면 중단) = bin/biostool profile add
   trs       [-targets IP,...] ...      BMC 접속 장애(403 등) 진단        = bash trs.sh
@@ -106,9 +120,22 @@ usage() {
   check     -retry-from <폴더> | -dry-run ...  옛 점검 (재시도·dry-run)  = bash bios_check.sh
   allcheck  [-ref 서버 | -diff diff.txt] ...   옛 전체비교              = bash all_bios_check.sh
   encrypt   [2|rf [벤더]|rf-host [호스트]]  비밀번호 암호화 (2: 두 번째 계정 → pass2.enc, rf: 2순위 벤더 계정, rf-host: 서버별 관리자 → rf.enc) = bash encrypt.sh
+  rf-conf                              관리자 계정 파일(rf.conf) 보기·바꾸기
+  korean                               이 터미널에서 한글이 깨질 때 화면 방식 고르기 (EUC-KR, 글꼴 설치)
   update    [ZIP 경로]                 새 버전으로 설치 폴더 갱신         = bash update.sh
 
+계정 명령 (auth_info 가 실행합니다. 옵션은 auth_info <명령> -h):
+  account   = auth_info create         user1(+ user2) 계정 생성
+  access    = auth_info verify         공용 계정 로그인 확인 (-cron 포함)
+  fix       = auth_info fix            cron 점검에서 남은 서버 조치
+  passwd    = auth_info passwd         user1 비밀번호 변경
+
 옛 이름: bios_check.sh (점검), all_bios_check.sh (전체비교) 는 그대로 쓸 수 있습니다 (옛 옵션은 옛 방식으로 동작).
+
+실행 결과까지 보기 (모의 서버로 실행한 예시, 서버에 접속하지 않음):
+  bash bios.sh -h <명령>               profile trs trs-cisco dump export ucsm check allcheck encrypt rf-conf korean account access fix passwd
+  bash bios.sh -h <옵션>               -profile -ref -ref-json -diff -plain -user-xml -user2 -from-dump -auto-check
+  bash bios.sh -h e                    BIOS 값 수정
 
 처음 한 번 준비할 것:
   cp bios.conf.example bios.conf      # user= 에 BMC 계정 ID 입력
@@ -117,11 +144,77 @@ usage() {
 EOF
 }
 
+# help_topic <명령 또는 옵션>: 설명과 실행 결과 예시 (bash bios.sh -h trs, bash bios.sh -h -ref). 서버에 접속하지 않는다.
+help_topic() {
+  local t="$1" d
+  case "$t" in
+    trs) exec bash trs.sh -h ;;
+    trs-cisco | trscisco) exec bash trs_cisco.sh -h ;;
+    dump) exec bash xml.sh -h ;;
+    export) exec bash bios_export.sh -h ;;
+    ucsm) exec bash ucsm_check.sh -h ;;
+    check) exec bash bios_check.sh -h ;;
+    allcheck) exec bash all_bios_check.sh -h ;;
+    encrypt) exec bash encrypt.sh -h ;;
+    update) exec bash update.sh -h ;;
+    profile)
+      select_bin || exit 2
+      "$BIN" profile add -h 2>&1 || true
+      help_example profile
+      ;;
+    rf-conf)
+      echo "rf-conf: 지금 쓰는 관리자 계정 파일(rf.conf)을 보고, 앞으로 쓸 파일을 고릅니다. 두 툴과 cron 이 같은 파일을 씁니다."
+      help_example rf-conf
+      ;;
+    korean)
+      echo "korean: 한글이 깨지는 터미널에서 화면 방식을 고릅니다 (UTF-8, EUC-KR, 글꼴 설치, 로마자). 서버에 접속하지 않습니다."
+      help_example korean
+      ;;
+    e | edit | 수정)
+      echo "수정(e): 결과 화면에서 e 를 누릅니다. Dell, HPE, Lenovo, Supermicro, Redfish 로 조회되는 조립 서버의 BIOS 값을 바꿉니다."
+      echo "         재부팅하지 않습니다. 값은 다음 재부팅 때 반영됩니다."
+      help_example opt-edit
+      ;;
+    account | access | fix | passwd | cron)
+      case "$t" in account) d=create ;; access) d=verify ;; *) d="$t" ;; esac
+      [ "$t" = cron ] && t="access -cron"
+      echo "$t: auth_info 가 실행하는 계정 명령입니다 (bash bios.sh $t = auth_info $([ "$d" = cron ] && echo "verify -cron" || echo "$d")). 옵션은 auth_info $([ "$d" = cron ] && echo verify || echo "$d") -h"
+      help_example "$d"
+      ;;
+    -*)
+      case "$1" in --*) t="-${1#--}" ;; -*) t="$1" ;; esac
+      # 위 사용법에서 그 옵션의 설명만 뽑는다
+      d="$(usage | grep -v 'bios\.sh -h <' | awk -v o="$t" '
+        $0 ~ "^  (bash bios\\.sh )?-" { on = 0; n = split($0, a, /[ ,]+/); for (i = 1; i <= n; i++) if (a[i] == o || a[i] == "-" o) on = 1 }
+        /^$/ { on = 0 }
+        on')"
+      if [ -z "$d" ]; then
+        echo "모르는 옵션입니다: $1   (전체 목록: bash bios.sh -h)" >&2
+        exit 1
+      fi
+      printf '%s\n' "$d"
+      t="${t#-}"
+      [ "$t" = auto ] && t=auto-check
+      [ "$t" = role ] && t=user2
+      [ "$t" = user ] && t=profile
+      help_example "opt-$t"
+      ;;
+    *)
+      echo "모르는 명령입니다: $t   (전체 목록: bash bios.sh -h)" >&2
+      exit 1
+      ;;
+  esac
+}
+
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
-      usage
+      if [ -n "${2:-}" ]; then
+        help_topic "$2"
+      else
+        usage
+      fi
       exit 0
       ;;
     --profile)
@@ -228,8 +321,8 @@ conf="$(opt_val conf bios.conf)"
 userfile="$(opt_val user user.txt)"
 userxml="$(opt_val user-xml "")"
 fromdump="$(opt_val from-dump "")"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 
 missing=0
 if [ ! -f "$conf" ]; then

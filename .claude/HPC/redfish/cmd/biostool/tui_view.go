@@ -53,6 +53,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"biostool/internal/uitext"
 )
 
 const (
@@ -73,7 +75,9 @@ type tuiEnv struct {
 	Resize  <-chan os.Signal                                        // 창 크기 변경 (nil 가능)
 	Color   bool
 	Close   func() // Close 때 마지막으로 부름 (시그널 해제·tty 닫기, nil 가능)
-	Ready   func() // 키 루프가 화면을 그리고 키를 기다리기 시작할 때 부름 (테스트가 키를 넣는 곳, nil 가능)
+	// Reopen 은 Suspend 가 끝난 뒤 터미널을 다시 여는 함수입니다 (nil 이면 Suspend 는 터미널을 놓지 않고 fn 만 부름 — 테스트).
+	Reopen func() (tuiEnv, error)
+	Ready  func() // 키 루프가 화면을 그리고 키를 기다리기 시작할 때 부름 (테스트가 키를 넣는 곳, nil 가능)
 }
 
 // tuiExit 는 끝내는 중에 시그널을 또 받았을 때 부르는 종료입니다 (테스트에서 바꿔 끼운다).
@@ -191,13 +195,15 @@ func (j *TUIJob) text() string {
 
 // TUI 는 결과 보기 화면 1개와 그 위에 뜨는 질문·입력·진행 줄입니다.
 type TUI struct {
-	env     tuiEnv
-	restore func()
-	keys    chan tuiKey
-	done    chan struct{}
-	quit    bool
-	closed  bool
+	nHost, nBad int // 결과에 나온 대상 수와 그중 실패 (제목 줄)
+	env         tuiEnv
+	restore     func()
+	keys        chan tuiKey
+	done        chan struct{}
+	quit        bool
+	closed      bool
 
+	helpTop  int // 도움말 첫 줄 (화면보다 길 때 스크롤)
 	title    string
 	vgs      []VendorGroups
 	text     []string
@@ -235,6 +241,7 @@ type TUI struct {
 // tuiTableCache 는 지금 보는 표의 행·칸 너비입니다. 행·건수는 (gen, 벤더, 그룹, 필터)가 바뀔 때만,
 // 칸 너비·머리 줄은 화면 폭·색이 바뀔 때만 다시 만들고, 그릴 때는 보이는 줄만 tuiTableRow 로 만든다.
 type tuiTableCache struct {
+	http         []uitext.HTTPHit // 이 표에 나온 HTTP 오류 코드
 	valid        bool
 	gen, vi, gi  int
 	filter       rune
@@ -281,9 +288,17 @@ func tuiOpen(env tuiEnv) (*TUI, error) {
 // tuiOpenTTY 는 제어 터미널(/dev/tty)로 TUI 를 엽니다. 표준입력이 파이프여도 키는 터미널에서 받는다.
 // SIGINT/SIGTERM/SIGHUP 을 받으면 메서드가 돌아오고(Quit) 호출한 쪽의 Close 가 터미널을 되돌린다.
 func tuiOpenTTY() (*TUI, error) {
-	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	env, err := tuiTTYEnv()
 	if err != nil {
 		return nil, err
+	}
+	return tuiOpen(env)
+}
+
+func tuiTTYEnv() (tuiEnv, error) {
+	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return tuiEnv{}, err
 	}
 	// f.Fd() 는 파일을 블로킹 모드로 바꿔 Close 가 읽기를 깨우지 못하게 하므로 SyscallConn 으로 fd 만 얻는다
 	fd := -1
@@ -292,13 +307,13 @@ func tuiOpenTTY() (*TUI, error) {
 	}
 	if fd < 0 || !ttyIsTerminal(fd) {
 		f.Close()
-		return nil, errors.New("터미널이 아닙니다")
+		return tuiEnv{}, errors.New("터미널이 아닙니다")
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, tuiQuitSignals()...)
 	winch := make(chan os.Signal, 1)
 	tuiNotifyResize(winch)
-	return tuiOpen(tuiEnv{
+	return tuiEnv{
 		In:      f,
 		Out:     f,
 		Size:    func() (int, int) { return tuiTermSize(fd) },
@@ -311,7 +326,37 @@ func tuiOpenTTY() (*TUI, error) {
 			signal.Stop(winch)
 			f.Close()
 		},
-	})
+		Reopen: tuiTTYEnv,
+	}, nil
+}
+
+// Suspend 는 화면과 키 입력을 터미널에 돌려준 채 fn 을 부르고(다른 프로그램이 터미널을 씀), 끝나면 화면을 다시 엽니다.
+// 보던 결과·탭·위치는 그대로입니다. 다시 열지 못하면 오류이고 그 뒤로는 닫힌 화면입니다 (Quit).
+func (u *TUI) Suspend(fn func()) error {
+	if u.env.Reopen == nil {
+		fn()
+		return nil
+	}
+	old := u.env
+	u.Close()
+	fn()
+	env, err := old.Reopen()
+	if err == nil {
+		env.Ready = old.Ready
+		var restore func()
+		if restore, err = env.MakeRaw(); err == nil {
+			io.WriteString(env.Out, tuiEnterScreen)
+			u.env, u.restore, u.closed, u.last = env, restore, false, ""
+			u.keys, u.done = make(chan tuiKey, 256), make(chan struct{})
+			go u.readKeys()
+			return nil
+		}
+		if env.Close != nil {
+			env.Close()
+		}
+	}
+	u.quit = true
+	return err
 }
 
 // Close 는 대체 화면을 나가고 터미널을 되돌립니다. 여러 번 불러도 된다.
@@ -332,11 +377,12 @@ func (u *TUI) Close() {
 func (u *TUI) Quit() bool { return u.quit }
 
 func (u *TUI) readKeys() {
+	in, keys, done := u.env.In, u.keys, u.done // Suspend 가 새 것으로 바꿔도 이 goroutine 은 처음 것만 본다
 	buf := make([]byte, 4096)
 	inPaste := false // 붙여넣기 시작~끝 표시 사이 (읽기 덩어리를 넘어 유지)
 	var pending []byte
 	for {
-		n, err := u.env.In.Read(buf)
+		n, err := in.Read(buf)
 		data := append(pending, buf[:n]...)
 		pending = nil
 		if i := tuiIncompleteTail(data, inPaste); i >= 0 && err == nil { // 읽기 경계에서 잘린 ESC 시퀀스는 다음 읽기와 이어 파싱
@@ -356,15 +402,15 @@ func (u *TUI) readKeys() {
 			// 붙여넣기 표시 안에 있거나, 같은 덩어리에서 뒤에 키가 더 있으면 붙여넣기로 본다 (표시를 안 보내는 터미널용)
 			k.paste = inPaste || i < len(ks)-1
 			select {
-			case u.keys <- k:
-			case <-u.done:
+			case keys <- k:
+			case <-done:
 				return
 			}
 		}
 		if err != nil {
 			select {
-			case u.keys <- tuiKey{k: tkEOF}:
-			case <-u.done:
+			case keys <- tuiKey{k: tkEOF}:
+			case <-done:
 			}
 			return
 		}
@@ -386,6 +432,7 @@ func (u *TUI) SetResults(title string, vgs []VendorGroups) {
 		ptop = u.resTop
 	}
 	u.title, u.vgs, u.text, u.textMode = title, vgs, nil, false
+	u.nHost, u.nBad = hostCounts(vgs)
 	u.vi, u.gi, u.top, u.filter, u.inGroup, u.refKey, u.xKey, u.cKey = 0, 0, 0, tuiFilterAll, false, false, false, false
 	if keep {
 		u.filter = pf
@@ -490,12 +537,12 @@ func (u *TUI) SetText(title string, lines []string) {
 	if !u.textMode {
 		u.resTitle, u.resTop = u.title, u.top
 	}
-	u.title, u.text, u.textMode = title, lines, true
+	u.title, u.text, u.textMode = title, uiLines(lines), true
 	u.top = 0
 }
 
 // SetMessage 는 맨 아래 안내 줄입니다 (다음 키를 누르면 지워진다).
-func (u *TUI) SetMessage(msg string) { u.msg = msg }
+func (u *TUI) SetMessage(msg string) { u.msg = uiText(msg) }
 
 // ---- 루프 ----
 
@@ -558,8 +605,28 @@ func (u *TUI) key(k tuiKey, handle func(tuiKey) bool) bool {
 		u.quit = true
 		return true
 	}
-	if u.help { // 도움말은 아무 키로 닫힘 (그 키는 버린다)
-		u.help = false
+	if u.help { // 도움말: 이동 키는 스크롤, 그 밖의 아무 키로 닫힘 (그 키는 버린다)
+		_, h := u.env.Size()
+		page := tuiMaxInt(h-2, 1)
+		n := u.helpTop
+		switch k.k {
+		case tkUp:
+			n--
+		case tkDown:
+			n++
+		case tkPgUp:
+			n -= page
+		case tkPgDn:
+			n += page
+		case tkHome:
+			n = 0
+		case tkEnd:
+			n = len(tuiHelpLines())
+		default:
+			u.help, u.helpTop = false, 0
+			return false
+		}
+		u.helpTop = tuiMaxInt(tuiMinInt(n, len(tuiHelpLines())-page), 0)
 		return false
 	}
 	if k.isRune(tuiCtrlC, tuiCtrlZ) {
@@ -1131,14 +1198,15 @@ func (u *TUI) table() *tuiTableCache {
 	g := u.group()
 	*c = tuiTableCache{valid: true, gen: u.gen, vi: u.vi, gi: u.gi, filter: u.filter}
 	c.ok, c.diff, c.na = tuiCount(g.Lines)
+	c.http = httpHits(tuiFilterLines(g.Lines, u.filter))
 	c.reboot = rebootSummary(tuiCountReboot(g.Lines...))
 	if u.filter == tuiFilterSum {
-		c.head = tuiSummaryHead
+		c.head = tuiSummaryHead()
 		for _, s := range tuiSummarize(*g) {
 			c.rows = append(c.rows, tuiSummaryRow(s))
 		}
 	} else {
-		c.head = tuiLineHead
+		c.head = tuiLineHead(g.Lines)
 		for _, l := range tuiFilterLines(g.Lines, u.filter) {
 			c.rows = append(c.rows, tuiLineRow(l))
 		}
@@ -1153,7 +1221,7 @@ func (u *TUI) tableWidths(w int) *tuiTableCache {
 		c.cwValid, c.w, c.color = true, w, u.env.Color
 		c.cw = tuiColWidths(w, c.head, c.rows, c.reboot != "")
 		hs := make([]tuiSeg, len(c.head))
-		for i, h := range c.head {
+		for i, h := range fitHead(c.head, c.cw) {
 			hs[i] = tuiSeg{h, tuiStBold}
 		}
 		c.headLine = tuiTableRow(c.color, w, c.cw, hs)
@@ -1193,8 +1261,10 @@ func (u *TUI) frame(w, h int) []string {
 			}
 			out = append(out, tuiSegLine(color, w, tuiSeg{l, st}))
 		}
-		if len(out) > h {
-			out = out[:h]
+		if len(out) > h { // 화면보다 길면 ↑↓ 로 넘겨 본다
+			end := tuiMinInt(u.helpTop+h-1, len(out))
+			at := fmt.Sprintf(" 줄 %d-%d/%d   ↑↓ PgUp/PgDn 이동 · 다른 키 닫기", u.helpTop+1, end, len(out))
+			out = append(append([]string(nil), out[u.helpTop:end]...), tuiSegLine(color, w, tuiSeg{at, tuiStCyan}))
 		}
 		return out
 	}
@@ -1289,13 +1359,18 @@ func (u *TUI) titleLine(w int, g *LineGroup, n, end int) string {
 	if n > 0 {
 		segs = append(segs, tuiSeg{fmt.Sprintf("   줄 %d-%d/%d", u.top+1, end, n), tuiStGray})
 	}
+	if uiKO && !u.textMode && g != nil {
+		if all, bad := u.nHost, u.nBad; all > 0 {
+			segs = append(segs, tuiSeg{fmt.Sprintf("   대상 %d대 · 점검 %d · 실패 %d", all, all-bad, bad), ""})
+		}
+	}
 	return tuiSegLine(u.env.Color, w, segs...)
 }
 
 // footLines 는 진행 줄 · 질문·입력 상자 · 키 안내 · 안내 줄입니다.
 func (u *TUI) footLines(w, h int) []string {
 	color := u.env.Color
-	out := []string{tuiRule(color, w)} // 본문과 꼬리 사이 구분선
+	out := append(u.httpNotes(w, h), tuiRule(color, w)) // HTTP 코드 설명(있을 때만) + 본문과 꼬리 사이 구분선
 	if u.job != nil {
 		out = append(out, tuiSegLine(color, w, tuiSeg{" [진행] ", tuiStCyan}, tuiSeg{u.job.text(), tuiStYellow}))
 	}
@@ -1305,6 +1380,23 @@ func (u *TUI) footLines(w, h int) []string {
 	out = append(out, tuiWrapItems(color, w, u.hintItems())...)
 	out = append(out, u.msgLine(w))
 	return out
+}
+
+// httpNotes 는 지금 화면에 나온 HTTP 오류 코드의 뜻입니다 (오른쪽 아래, 100칸보다 좁으면 왼쪽). 오류가 없으면 빈 목록이라 자리를 차지하지 않습니다.
+func (u *TUI) httpNotes(w, h int) []string {
+	if !uiKO || u.prompt != nil && u.prompt.kind == tpMulti {
+		return nil
+	}
+	var hits []uitext.HTTPHit
+	if u.textMode {
+		hits = uitext.Count(true, u.text...) // 글 보기에서 HTTP 번호가 나오는 것은 값을 바꾼 결과뿐
+	} else if u.group() != nil {
+		hits = u.table().http
+	}
+	if h < 20 && len(hits) > 1 { // 화면이 낮으면 본문이 먼저
+		hits = hits[:1]
+	}
+	return httpNoteLines(u.env.Color, w, hits)
 }
 
 // msgLine 은 맨 아래 안내 줄입니다: " [안내] 글" (노랑 굵게), 오류·실패·없음 안내는 " [!] 글" (앞 표시만 빨강 굵게).
@@ -1376,7 +1468,7 @@ func (u *TUI) hintItems() []string {
 	}
 	out := append(mv, "↑↓ 한 줄", "PgUp/PgDn 페이지")
 	if !u.textMode {
-		out = append(out, "[보기]", "a 전체", "o OK만", "f difference만", "n N/A만", "s 요약")
+		out = append(out, "[보기]", "a 전체", uiPick("o 정상만", "o OK만"), uiPick("f 다름만", "f difference만"), uiPick("n 확인 불가만", "n N/A만"), "s 요약")
 	}
 	if u.job != nil {
 		out = append(out, "[진행]")

@@ -16,7 +16,7 @@ func TestHostsPassedToScripts(t *testing.T) {
 	defer func() { os.Chdir(wd); hosts = hostsTable{} }()
 	hp := filepath.Join(d, "h2")
 	os.WriteFile(hp, []byte("10.7.7.7 a-m\n"), 0o600)
-	for _, f := range []string{"account_verify.sh", "bios.sh", "account_create.sh"} {
+	for _, f := range []string{"account_verify.sh", "account_fix_crontab.sh", "account_create.sh"} {
 		os.WriteFile(f, []byte("echo \"$(basename \"$0\") $*\" >>calls\n"), 0o600)
 	}
 	os.WriteFile("encrypt.sh", nil, 0o600)
@@ -36,7 +36,7 @@ func TestHostsPassedToScripts(t *testing.T) {
 	b, _ := os.ReadFile("calls")
 	abs, _ := filepath.EvalSymlinks(hp)
 	got := strings.ReplaceAll(string(b), abs, hp)
-	for _, want := range []string{"account_verify.sh -user ", "rerun_targets.txt -hosts " + hp, "bios.sh fix -hosts " + hp, "account_create.sh -user F -hosts " + hp + " -y"} {
+	for _, want := range []string{"account_verify.sh -user ", "rerun_targets.txt -hosts " + hp, "account_fix_crontab.sh -hosts " + hp, "account_create.sh -user F -hosts " + hp + " -y"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q 없음:\n%s", want, got)
 		}

@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 // 기존 계정을 잘못 덮어쓰거나 로그인 실패를 쌓지 않게 막는 규칙의 회귀 시험.

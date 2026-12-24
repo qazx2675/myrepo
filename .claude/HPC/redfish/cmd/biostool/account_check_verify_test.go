@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -20,7 +22,7 @@ func verifyCheckRun(t *testing.T, user2Pw string) (*mockbmc.Server, *runContext,
 	rc := checkRCFor(t, 1, "", s.URL())
 	rc.Fallback = fbCreds(t, fbConf("hpe"))
 	withUser2(t, rc)
-	run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	h := run.Hosts[0]
 	if h.Status != "" || h.CredSource != credPrimary || h.user2 != acctPresent {

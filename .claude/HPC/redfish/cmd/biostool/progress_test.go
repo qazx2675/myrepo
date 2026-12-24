@@ -32,12 +32,12 @@ func TestProgressInteractiveRender(t *testing.T) {
 	}
 	*clock = clock.Add(12 * time.Second)
 	p.tick()
-	want := "\r[2/4 접속·조회 123/1000 · OK 100 difference 20 N/A 3 오류 0 · 경과 00:12]\x1b[K"
+	want := "\r[2/4 접속·조회] 123/1000대 · 정상 100 · 다름 20 · 확인 불가 3 · 실패 0 · 경과 00:12\x1b[K"
 	if !strings.HasSuffix(buf.String(), want) {
 		t.Fatalf("마지막 그리기가 다름:\n%q\n끝이 %q 이어야 함", buf.String(), want)
 	}
 	// 1단계는 끝날 때 줄바꿈으로 닫혔다.
-	if !strings.HasPrefix(buf.String(), "\r[1/4 설정 확인]\x1b[K\r[1/4 설정 확인]\x1b[K\n\r[2/4 접속·조회 0/1000") {
+	if !strings.HasPrefix(buf.String(), "\r[1/4 설정 확인]\x1b[K\r[1/4 설정 확인]\x1b[K\n\r[2/4 접속·조회] 0/1000대") {
 		t.Fatalf("단계 전환 출력이 다름: %q", buf.String())
 	}
 	p.Stop()
@@ -57,7 +57,7 @@ func TestProgressHostLine(t *testing.T) {
 	p.Stage(3, "설정", 2)
 	buf.Reset()
 	p.HostLine("h1", "OK")
-	want := "\r\x1b[Kh1: OK\n\r[3/4 설정 0/2 · OK 0 difference 0 N/A 0 오류 0 · 경과 00:00]\x1b[K"
+	want := "\r\x1b[Kh1: OK\n\r[3/4 설정] 0/2대 · 정상 0 · 실패 0 · 경과 00:00\x1b[K"
 	if buf.String() != want {
 		t.Fatalf("got %q want %q", buf.String(), want)
 	}
@@ -90,7 +90,7 @@ func TestProgressPlainCadence(t *testing.T) {
 	if got := strings.Count(buf.String(), "\n"); got != 2 {
 		t.Fatalf("10초에 한 줄이어야 함: %q", buf.String())
 	}
-	if !strings.Contains(buf.String(), "[2/4 접속·조회 1/10 · OK 1 difference 0 N/A 0 오류 0 · 경과 00:10]\n") {
+	if !strings.Contains(buf.String(), "[2/4 접속·조회] 1/10대 · 정상 1 · 실패 0 · 경과 00:10\n") {
 		t.Fatalf("줄 내용이 다름: %q", buf.String())
 	}
 	*clock = clock.Add(10 * time.Second)
@@ -140,7 +140,7 @@ func TestProgressConcurrentAdd(t *testing.T) {
 	if p.done != 800 || p.counts[TagOK] != 800 {
 		t.Fatalf("done=%d ok=%d, want 800", p.done, p.counts[TagOK])
 	}
-	if !strings.Contains(buf.String(), "800/800 · OK 800") {
+	if !strings.Contains(buf.String(), "800/800대 · 정상 800") {
 		t.Fatalf("마지막 줄에 800/800 이 없음: %q", buf.String())
 	}
 	if !strings.HasSuffix(buf.String(), "\n") {

@@ -1,0 +1,8 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh encrypt
+BMC 비밀번호:
+비밀번호 확인:
+암호화 완료: pass.enc (키: key.bin)
+권한 확인: pass.enc, key.bin = 600
+주의: key.bin 와 pass.enc 은 짝입니다. 둘 다 git 에 올리지 마십시오 (.gitignore 에 제외됨).

@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -237,7 +239,7 @@ func newAcctEnv(rc *runContext, dryRun bool) (*acctEnv, error) {
 // 기본 조사는 user1 계정이 있고 로그인되는지뿐입니다. withUser2(-user2)가 아니면 bios.conf 의 user2 설정을 지워
 // user2 로그인·목록 확인·생성·재설정·권한 질문이 모두 빠지고 pass2.enc 도 읽지 않습니다.
 // withRole(-role)이 아니면 권한을 비교하지 않습니다 (user2 권한다름·권한 변경 없음, user1 권한 비교 없음).
-// account create(bash bios.sh account)는 이 함수를 쓰지 않습니다 (예전 그대로).
+// account create(auth_info create)는 이 함수를 쓰지 않습니다 (예전 그대로).
 func acctScope(rc *runContext, withUser2, withRole bool) *runContext {
 	if rc == nil || rc.Conf == nil {
 		return rc
@@ -1139,7 +1141,7 @@ func (e *acctEnv) changeOnHost(h *acctHost) {
 	if err := c.Login(); err != nil {
 		h.setErr(err)
 		if h.Status == StatusAuthFail {
-			h.Detail = "1순위 계정으로 로그인되지 않아 변경하지 않음 (계정이 없거나 비밀번호 불일치 — account create 또는 BMC 에서 확인)"
+			h.Detail = "1순위 계정으로 로그인되지 않아 변경하지 않음 (계정이 없거나 비밀번호 불일치 — auth_info create 또는 BMC 에서 확인)"
 		}
 		return
 	}
@@ -1155,7 +1157,7 @@ func (e *acctEnv) changeOnHost(h *acctHost) {
 	}
 	own := findAccountExact(members, e.conf.User)
 	if own == nil {
-		h.Status, h.Detail = acctNoAccount, "BMC 에 id 가 없음 — account create 로 먼저 만드십시오"
+		h.Status, h.Detail = acctNoAccount, "BMC 에 id 가 없음 — auth_info create 로 먼저 만드십시오"
 		return
 	}
 	h.Method = "PATCH " + own.Path
@@ -1264,9 +1266,9 @@ func runAcctPool(n, workers, warm int, fn func(i int) string, skip func(i int)) 
 
 // ---- 결과 출력 ----
 
-// account·role 열은 맨 끝에 둔다 (result 가 7번째 열인 기존 awk 명령이 그대로 맞게).
+// account·role·tag 열은 맨 끝에 둔다 (result 가 7번째 열인 기존 awk 명령이 그대로 맞게).
 // role 은 create 에서 이 호스트에 적용한(적용할) 권한입니다 (user2 는 벤더별 값, change 는 "-").
-var acctResultHeader = []string{"hostname", "ip", "vendor", "model", "op", "method", "result", "rollback", "detail", "warn", "account", "role"}
+var acctResultHeader = []string{"hostname", "ip", "vendor", "model", "op", "method", "result", "rollback", "detail", "warn", "account", "role", "tag"}
 
 func (h *acctHost) row() []string {
 	f := func(s string) string {
@@ -1284,7 +1286,7 @@ func (h *acctHost) row() []string {
 	if detail == "" && h.Status == StatusNoHostsEntry && h.Target.Tag != "" {
 		detail = noHostsDetail + h.Target.Input // hostname 열은 2번째 칸이라 찾지 못한 이름을 남긴다 (auth_info 가 재실행 목록에 씀)
 	}
-	return []string{h.Target.Hostname, f(h.Target.IP), f(h.Vendor), f(h.Model), h.Op, f(h.Method), f(h.Status), f(h.Rollback), f(detail), f(h.Warn), f(h.User), role}
+	return []string{h.Target.Hostname, f(h.Target.IP), f(h.Vendor), f(h.Model), h.Op, f(h.Method), f(h.Status), f(h.Rollback), f(detail), f(h.Warn), f(h.User), role, f(h.Target.group)}
 }
 
 // label 은 요약에 보일 이름입니다: 두 번째 계정 칸은 "호스트(계정/권한)", 그 밖은 name().
@@ -1418,25 +1420,6 @@ func askYesNo(in io.Reader, w io.Writer, prompt string, defaultYes bool) bool {
 	return false
 }
 
-// readRawLine 은 한 줄만 바이트 단위로 읽습니다 (버퍼링하면 뒤이은 질문의 입력을 삼킬 수 있음, 256바이트까지). 줄 끝 \n 포함.
-func readRawLine(in io.Reader) string {
-	var sb strings.Builder
-	one := make([]byte, 1)
-	for sb.Len() < 256 {
-		n, err := in.Read(one)
-		if n == 1 {
-			sb.WriteByte(one[0])
-			if one[0] == '\n' {
-				break
-			}
-		}
-		if err != nil {
-			break
-		}
-	}
-	return sb.String()
-}
-
 // acctWorkers 는 -j 값을 정합니다 (0 이면 min(conf.Concurrency, 100), 상한 300).
 func acctWorkers(flagVal, confConc int) int {
 	w := flagVal
@@ -1467,7 +1450,7 @@ const accountUsage = `사용법:
   biostool account verify [옵션]   1순위 계정(user1)으로 실제 로그인되는지 확인 (호스트당 1회). 기본은 user1 만 확인하고
                                    -user2 를 주면 두 번째 계정(user2)도 확인한다 (user2·pass2.enc 필요, 계정마다 호스트당 1회)
                                    안 되는 호스트를 보여 준 뒤 [y/N](기본 N)으로 없는 계정 생성(-user2 면 user2 비밀번호 재설정도)
-  biostool account fix [옵션]      cron 이 남긴 mgmt_account_todo.txt·mgmt_account_hold.txt 를 케이스별로 조치 (bash bios.sh fix)
+  biostool account fix [옵션]      cron 이 남긴 mgmt_account_todo.txt·mgmt_account_hold.txt 를 케이스별로 조치 (auth_info fix)
                                    user1 없음→생성 을 한 번 [y/N] (-user2 면 user2 없음·권한→생성/변경, user2 로그인 실패→재설정 도),
                                    user1 로그인 실패(rf.conf 관리자로 user1 비밀번호 재설정)는 따로 [y/N] — N 이면 보류 파일에 남김
 
@@ -1560,44 +1543,44 @@ func cmdAccount(args []string) error {
 		return errors.New("-list-max 는 0 이상이어야 합니다")
 	}
 	if op == "verify" && af.ucsm {
-		return errors.New("account verify 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
+		return errors.New("auth_info verify 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
 	}
 	if op != "verify" && (*cronMode || *cronLine) {
-		return errors.New("-cron, -cron-line 은 account verify 에서만 씁니다")
+		return errors.New("-cron, -cron-line 은 auth_info verify 에서만 씁니다")
 	}
 	if *loginCheck && (op != "create" || af.ucsm) {
-		return errors.New("-verify 는 account create 에서만 씁니다 (-ucsm 제외)")
+		return errors.New("-verify 는 auth_info create 에서만 씁니다 (-ucsm 제외)")
 	}
 	if *from != "" && op != "verify" && op != "create" {
-		return errors.New("-from 은 account verify·create 에서만 씁니다")
+		return errors.New("-from 은 auth_info verify·create 에서만 씁니다")
 	}
 	if *from != "" && af.ucsm {
 		return errors.New("-from 은 -ucsm 과 함께 쓸 수 없습니다")
 	}
 	if op != "fix" && op != "create" && af.yes {
-		return errors.New("-y 는 account fix·create 에서만 씁니다")
+		return errors.New("-y 는 auth_info fix·create 에서만 씁니다")
 	}
 	if af.overwrite && (op != "create" || af.ucsm) {
-		return errors.New("-overwrite 는 account create 에서만 씁니다 (-ucsm 제외)")
+		return errors.New("-overwrite 는 auth_info create 에서만 씁니다 (-ucsm 제외)")
 	}
 	if af.overwrite && !af.yes {
 		return errors.New("-overwrite 는 -y 와 함께만 씁니다 (-y 없이는 덮어쓰기 전에 [y/N] 으로 묻습니다)")
 	}
 	if op != "verify" && op != "fix" && af.user2 {
-		return errors.New("-user2 는 account verify·fix 에서만 씁니다 (account create 는 bios.conf 에 user2 가 있으면 늘 함께 만듭니다)")
+		return errors.New("-user2 는 auth_info verify·fix 에서만 씁니다 (auth_info create 는 bios.conf 에 user2 가 있으면 늘 함께 만듭니다)")
 	}
 	if op != "verify" && op != "fix" && af.role {
-		return errors.New("-role 은 account verify·fix 에서만 씁니다 (account create 는 예전 그대로 user2 권한을 맞춥니다)")
+		return errors.New("-role 은 auth_info verify·fix 에서만 씁니다 (auth_info create 는 예전 그대로 user2 권한을 맞춥니다)")
 	}
 	if op == "fix" {
 		if af.ucsm {
-			return errors.New("account fix 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
+			return errors.New("auth_info fix 는 -ucsm(Cisco UCSM XML API)과 함께 쓸 수 없습니다")
 		}
 		return cmdAccountFix(co, af)
 	}
 	if *cronLine {
-		rfp, _ := rfConfPath(co.rfConf)
-		fmt.Println(cronLineText(toolDir(co.conf), rfp, af.user2, af.role))
+		rfp := orDefault(co.rfConf, os.Getenv(envRFConf)) // 저장한 선택은 bios.conf 에 있어 cron 도 스스로 읽는다
+		fmt.Println(cronLineText(acctHome(co.conf), rfp, af.user2, af.role))
 		return nil
 	}
 	if *cronMode {
@@ -1622,7 +1605,7 @@ func cmdAccount(args []string) error {
 		if op == "create" && !af.ucsm {
 			// user.txt 로 만들 때도 cron 상태 파일(state/account_check.tsv)에 "rf.conf 관리자로도 안 됨" 으로 남은 호스트는
 			// 뒤로 미루고 차단기에 세지 않습니다 (새 랙이 목록 앞에 있어도 멈추지 않게). 파일이 없거나 못 읽으면 쓰지 않습니다.
-			af.adminFail = stateAdminFail(toolDir(co.conf))
+			af.adminFail = stateAdminFail(acctHome(co.conf))
 		}
 	}
 	if err != nil {
@@ -1631,7 +1614,7 @@ func cmdAccount(args []string) error {
 	if co.hosts != "/etc/hosts" {
 		af.hosts = co.hosts
 	}
-	nameTargets(rc.Targets, co.hosts, co.user)
+	nameTargets(rc.Targets, co.hosts, co.user, newColReader(acctHome(co.conf), af.yes || af.noPrompt, os.Stdout))
 	rc.Targets, af.dup = dedupeTargets(os.Stdout, rc.Targets)
 	if op == "verify" {
 		// rf.conf(2순위 계정)가 없어도 오류가 아닙니다: 1순위 계정이 안 되는 호스트는 보고·직접 입력만 합니다.
@@ -1640,9 +1623,9 @@ func cmdAccount(args []string) error {
 			return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 확인하려면 -user2 없이)")
 		}
 		af.defaultNo = true
-		af.toolDir = toolDir(co.conf)
+		af.toolDir = acctHome(co.conf)
 		if *from != "" && !co.dryRun {
-			af.stateDir = toolDir(co.conf)
+			af.stateDir = acctHome(co.conf)
 		}
 	}
 	if op == "create" && (rc.Fallback == nil || (len(rc.Fallback.vendors()) == 0 && rc.Fallback.hostCount() == 0)) {
@@ -1662,7 +1645,7 @@ func cmdAccount(args []string) error {
 	}
 	workers := acctWorkers(af.workers, rc.Conf.Concurrency)
 	p := painter{useColor()}
-	dir, err := newRunDir(rc.Conf.ResultDir, time.Now())
+	dir, err := newRunDir(absPath(rc.Conf.ResultDir), time.Now())
 	if err != nil {
 		return fmt.Errorf("결과 폴더: %w", err)
 	}
@@ -1676,12 +1659,12 @@ func cmdAccount(args []string) error {
 			ids += " — user1 만 확인 (user2 도 확인하려면 -user2)"
 		}
 	}
-	fmt.Printf("설정: %s (id=%s, 동시 %d, dry-run=%t)\n", co.conf, ids, workers, co.dryRun)
-	fmt.Printf("대상: %d개, 결과 폴더: %s\n", len(rc.Targets), dir)
+	fmt.Printf("설정: %s (id=%s, 동시 %d%s)\n", co.conf, ids, workers, dryText(co.dryRun))
+	fmt.Printf("대상: %d대, 결과 폴더: %s\n", len(rc.Targets), dir)
 
 	switch {
 	case op == "verify":
-		return runAccountVerify(rc, env, af, dir, workers, p, os.Stdin, os.Stdout)
+		return runAccountVerify(rc, env, af, dir, workers, p, os.Stdin, uiOut(os.Stdout))
 	case af.ucsm && op == "create":
 		return ucsmAccountCreate(rc, env, af, dir, p)
 	case af.ucsm:
@@ -1711,7 +1694,8 @@ func prepareFrom(co *commonOpts, from string) (*runContext, error) {
 // withUser2(-user2)가 아니면 user1 만 확인하고, 상태 파일에 남은 user2 관련 행은 미확인으로 되돌립니다 (resetUser2States).
 // withRole(-role)이 아니면 권한을 비교하지 않고, 남은 권한다름 행도 미확인으로 되돌립니다 (resetScopeStates).
 func cmdAccountCron(co *commonOpts, window, from string, withUser2, withRole bool) error {
-	dir := toolDir(co.conf)
+	dir := acctHome(co.conf)
+	co.noAsk, co.noHistory = true, true // 실행 로그는 실제로 확인한 서버만 (cronExec.record)
 	fail := func(err error) error {
 		_ = appendCronLog(dir, cronNoteLine(time.Now(), "실행 실패: "+err.Error()))
 		return err
@@ -1739,14 +1723,15 @@ func cmdAccountCron(co *commonOpts, window, from string, withUser2, withRole boo
 	prepareWarnOut = oldWarn
 	var warns []string
 	for _, l := range strings.Split(warnBuf.String(), "\n") {
-		if l = strings.TrimSpace(strings.TrimPrefix(l, "경고:")); l != "" && !strings.HasPrefix(l, "알림:") {
+		if l = strings.TrimSpace(strings.TrimPrefix(l, "경고:")); l != "" && !strings.HasPrefix(l, "알림:") && !cleanDetail(l) {
 			warns = append(warns, l)
 		}
 	}
 	if err != nil {
 		return fail(err)
 	}
-	nameTargets(rc.Targets, co.hosts, co.user)
+	cols := newColReader(dir, true, nil)
+	nameTargets(rc.Targets, co.hosts, co.user, cols)
 	if withUser2 && rc.Conf.User2 == "" {
 		return fail(errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 확인하려면 -user2 없이)"))
 	}
@@ -1754,7 +1739,7 @@ func cmdAccountCron(co *commonOpts, window, from string, withUser2, withRole boo
 	if err != nil {
 		return fail(err)
 	}
-	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != "", Warns: warns, User1Only: !withUser2, NoRole: !withRole})
+	sum, err := runAccountCron(rc, env, cronOpts{Dir: dir, WindowEnd: window, MinJ: 5, MaxJ: 30, FromList: from != "", Warns: warns, Note: cols.noteText(), User1Only: !withUser2, NoRole: !withRole, Hosts: co.hosts})
 	if sum.End.IsZero() && err != nil {
 		return fail(err)
 	}
@@ -1829,11 +1814,11 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		fmt.Println("  이대로 진행하면 모든 서버에 그 비밀번호가 들어갑니다. 확실하지 않으면 멈추고 bash encrypt.sh 로 다시 입력하십시오.")
 	}
 	if len(need) == 0 {
-		defer printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
-		writeAcctReport(os.Stdout, hosts, af.listMax, p)
+		defer printCreateTail(uiOut(os.Stdout), dir, groups, env.loginCheck, af.hosts)
+		writeAcctReport(uiOut(os.Stdout), hosts, af.listMax, p)
 		path, werr := writeAcctResult(dir, hosts)
 		fmt.Printf("\n생성할 호스트가 없습니다. 결과: %s\n", path)
-		printHostAdminHint(os.Stdout, groups, env, af.listMax)
+		printHostAdminHint(uiOut(os.Stdout), groups, env, af.listMax)
 		return werr
 	}
 	if err := env.askUser2Roles(os.Stdin, os.Stdout, need, af); err != nil {
@@ -1851,7 +1836,7 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		if len(need) == 0 {
 			path, werr := writeAcctResult(dir, hosts)
 			fmt.Printf("점검 결과: %s\n", path)
-			printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
+			printCreateTail(uiOut(os.Stdout), dir, groups, env.loginCheck, af.hosts)
 			return werr
 		}
 	}
@@ -1865,10 +1850,10 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			fmt.Println("(실제 실행에서 -y 만 주면 이 계정들은 덮어쓰지 않습니다 — 덮어쓰려면 -y -overwrite)")
 		}
 	}
-	printAcctTargets(os.Stdout, flattenAcct(need), af.listMax)
+	printAcctTargets(uiOut(os.Stdout), flattenAcct(need), af.listMax)
 
 	if !env.dryRun {
-		pr := newTermPrompter(os.Stdin, os.Stdout, af.stdinOK)
+		pr := newTermPrompter(os.Stdin, uiOut(os.Stdout), af.stdinOK)
 		if what != "" {
 			ok, err := confirmCreateYes(pr, what, af)
 			if err == nil && ok && suspect > 0 && !af.yes {
@@ -1899,25 +1884,26 @@ func runAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir string
 				if len(need) == 0 {
 					path, werr := writeAcctResult(dir, hosts)
 					fmt.Printf("점검 결과: %s\n", path)
-					printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
+					printCreateTail(uiOut(os.Stdout), dir, groups, env.loginCheck, af.hosts)
 					return werr
 				}
 			}
 		}
 	}
 	fmt.Printf("\n[2/2] %s\n", map[bool]string{true: "dry-run: 보낼 계획만 확인 (쓰기 없음)", false: "계정 생성 · 로그인 검증 · 실패 서버 롤백"}[env.dryRun])
-	env.prog.start(2, map[bool]string{true: "계획 확인", false: "생성"}[env.dryRun], len(need), "성공", "실패/미확인")
+	env.prog.start(2, map[bool]string{true: "계획 확인", false: "생성"}[env.dryRun], len(need), "성공", "실패")
 	createHosts(env, need, workers)
 	env.prog.stop()
 	fmt.Println()
-	writeAcctReport(os.Stdout, flattenAcct(need), af.listMax, p)
+	writeAcctReport(uiOut(os.Stdout), flattenAcct(need), af.listMax, p)
 	path, werr := writeAcctResult(dir, hosts)
 	fmt.Printf("\n결과 파일: %s\n", path)
-	printHostAdminHint(os.Stdout, groups, env, af.listMax)
+	acctHTTPNotes(os.Stdout, need...)
+	printHostAdminHint(uiOut(os.Stdout), groups, env, af.listMax)
 	if af.from != "" && !env.dryRun {
-		fmt.Printf("확인: bash bios.sh access -from %s  (정상이면 todo·보류 파일에서 빠집니다)\n", af.from)
+		fmt.Printf("확인: auth_info verify -from %s  (정상이면 todo·보류 파일에서 빠집니다)\n", af.from)
 	}
-	printCreateTail(os.Stdout, dir, groups, env.loginCheck, af.hosts)
+	printCreateTail(uiOut(os.Stdout), dir, groups, env.loginCheck, af.hosts)
 	printAcctDisclaimer(os.Stdout, "create", env.dryRun)
 	return werr
 }
@@ -2054,6 +2040,13 @@ func acctSpecsText(specs []acctSpec) string {
 
 // createHosts 는 대상 호스트들에 계정을 만듭니다 (웜업 + 병렬, 호스트마다 admin 로그인 1회).
 func createHosts(env *acctEnv, need [][]*acctHost, workers int) {
+	if env.prog == nil && len(need) > 0 {
+		e := *env
+		env = &e
+		env.prog = newAcctProgress()
+		env.prog.start(2, "생성", len(need), "성공", "실패")
+		defer env.prog.stop()
+	}
 	runAcctPool(len(need), workers, acctWarmup,
 		func(i int) string {
 			env.applyGroup(need[i])
@@ -2090,6 +2083,9 @@ func printAcctTargets(w io.Writer, hs []*acctHost, max int) {
 				plans[k] = sanitizeDetail(c.User) + " " + c.planText()
 			}
 			plan = strings.Join(plans, ", ")
+		}
+		if h.Target.group != "" {
+			name += " [" + sanitizeDetail(h.Target.group) + "]"
 		}
 		fmt.Fprintf(w, "  %-28s %-12s %-20s %s\n", name, orDefault(sanitizeDetail(h.Vendor), "-"), orDefault(sanitizeDetail(h.Model), "-"), plan)
 	}
@@ -2159,17 +2155,31 @@ func runAccountChange(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			return err
 		}
 	}
-	fmt.Printf("\n비밀번호 변경 · 새 비밀번호 로그인 검증 · 실패 서버 롤백%s\n", map[bool]string{true: " (dry-run: 전송 없음)", false: ""}[env.dryRun])
+	fmt.Printf("\n비밀번호 변경 · 새 비밀번호 로그인 검증 · 실패 서버 롤백%s\n", map[bool]string{true: " (미리보기: 보내지 않음)", false: ""}[env.dryRun])
+	pg := newAcctProgressOne()
+	pg.start(1, "비밀번호 변경", n, "성공", "실패")
+	defer pg.stop()
 	runAcctPool(n, workers, acctWarmup,
-		func(i int) string { env.changeOnHost(hosts[i]); return hosts[i].Status },
+		func(i int) string {
+			env.changeOnHost(hosts[i])
+			if st := hosts[i].Status; st == acctChanged || st == acctWouldChange {
+				pg.add(acctTagOK)
+			} else {
+				pg.add(acctTagFail)
+			}
+			return hosts[i].Status
+		},
 		func(i int) {
+			pg.add(acctTagSkip)
 			hosts[i].Status = acctSkippedWarmup
 			hosts[i].Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
 		})
+	pg.stop()
 	fmt.Println()
-	writeAcctReport(os.Stdout, hosts, af.listMax, p)
+	writeAcctReport(uiOut(os.Stdout), hosts, af.listMax, p)
 	path, werr := writeAcctResult(dir, hosts)
 	fmt.Printf("\n결과 파일: %s\n", path)
+	acctHTTPNotes(os.Stdout, hosts)
 	if !env.dryRun {
 		printEncryptGuide(os.Stdout, hosts, rc.Conf)
 	}
@@ -2228,8 +2238,16 @@ func printEncryptGuide(w io.Writer, hosts []*acctHost, conf *Config) {
 // printAcctDisclaimer 는 쓰기 작업 뒤의 확인 안내입니다 (git-upload 문서 표준의 Disclaimer).
 func printAcctDisclaimer(w io.Writer, op string, dry bool) {
 	if dry {
-		fmt.Fprintln(w, "\n※ dry-run 이므로 BMC 에는 아무것도 쓰지 않았습니다.")
+		fmt.Fprintln(w, "\n※ 미리보기(-dry-run)라서 BMC 에는 아무것도 쓰지 않았습니다.")
 		return
 	}
 	fmt.Fprintln(w, "\n※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 "+map[string]string{"create": "만든", "change": "바꾼"}[op]+" 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.")
+}
+
+// dryText 는 설정 줄에 붙이는 미리보기 표시입니다.
+func dryText(dry bool) string {
+	if dry {
+		return ", 미리보기: 보내지 않음"
+	}
+	return ""
 }

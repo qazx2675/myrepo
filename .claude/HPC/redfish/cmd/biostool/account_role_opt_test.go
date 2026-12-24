@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -252,7 +254,7 @@ func TestOfferAccountCreateRoleScope(t *testing.T) {
 	rc.Conf.User2Roles = map[string]string{"hpe": roleAdministrator}
 
 	noRole := acctScope(rc, true, false)
-	run, err := doCheck(noRole, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(noRole, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	var out bytes.Buffer
 	must(t, offerAccountCreate(noRole, run, false, false, false, feedStdin(t, "\n"), &out, reportOpts{}))
@@ -264,7 +266,7 @@ func TestOfferAccountCreateRoleScope(t *testing.T) {
 	}
 
 	withRole := acctScope(rc, true, true)
-	run, err = doCheck(withRole, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err = checkAndProbe(withRole, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	var dry bytes.Buffer
 	must(t, offerAccountCreate(withRole, run, true, false, false, feedStdin(t, ""), &dry, reportOpts{}))

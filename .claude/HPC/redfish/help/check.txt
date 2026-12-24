@@ -1,0 +1,47 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh check --profile VM -no-prompt
+프로파일: VM
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+설정    bios.conf (계정 opsadmin, 동시 100대, 대기 3s, 인증서 확인 안 함, 재시도 0번, 로그인 3대 거부되면 멈춤)
+대상    5대
+프로파일 VM (profiles/VM.tsv)
+방식    서버에 접속해서 읽기
+[접속·조회] 5/5대 · 정상 4 · 실패 1 · 경과 00:03
+
+== BIOS 점검 결과 (profile=VM, 대상 5 / 2026-12-24 23:04) ==
+정상                                             2  → results/20261224_230412/ok.txt (정상인 호스트 이름)
+재부팅하면 기준과 같아짐                         0
+기준과 다름                                      1
+다름, 기준값이 확인 전이라 수정하지 않음         1
+기타 오류                  1  (응답 없음 1)
+
+[정상] 2대
+  svr001  ser007
+
+[기준과 다름 상세] 1건 (호스트 1대)
+  svr002  Dell PowerEdge R660          c_states         ProcCStates  기대=Disabled  현재=Enabled
+
+[설정 불가] 1건 (호스트 1대)
+  ser005  HPE ProLiant DL360 Gen11     c_states         MinProcIdlePower  다름, 기준값이 확인 전이라 수정하지 않음 기대=NoCStates  현재=C6  (프로파일 행이 verified=N (설정하지 않음))
+
+[2순위 계정(rf.conf)으로 접속] 1대  → results/20261224_230412/fallback_login.txt
+  ser005(HPE)
+  공용(1순위) 계정이 거부되어 벤더별 예비 계정으로 접속했습니다. 해당 BMC 에 공용 계정을 등록하십시오.
+
+[접속불가] 1대 (네트워크·포트·TLS·타임아웃 — 계정 문제 아님)
+  응답 없음      1대  svr008
+  * 재시도 대상 1대 → results/20261224_230412/retry.txt (그대로 -user 로 넘겨 다시 실행할 수 있습니다)
+
+* 결과 파일: results/20261224_230412/  (result.tsv 전체, fail.tsv 다름·설정 불가 행, retry.txt 재시도 대상, run_info.txt)
+
+user1 으로 로그인되지 않은 서버 1대
+
+  만들 수 있음       1대   rf.conf 관리자로 로그인됨: ser005
+
+접속하지 못한 서버 1대: svr008 — 만들지 않습니다
+
+계정은 auth_info 가 만듭니다: /opt/auth_info
+계정을 만들지 않습니다. 나중에 만들려면: bash bios.sh account (auth_info 가 실행됩니다)
+
+기준과 다름 1건(호스트 1대) — -no-prompt 이므로 묻지 않고 종료합니다 (아무것도 설정하지 않음).

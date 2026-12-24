@@ -1,7 +1,9 @@
+//go:build acctonly
+
 package main
 
 // account fix: cron 이 남긴 mgmt_account_todo.txt(조치 필요)와 mgmt_account_hold.txt(보류된 user1 비밀번호 조치)를 읽어
-// 케이스별로 조치합니다 (bash bios.sh fix / account_fix_crontab.sh 가 부름).
+// 케이스별로 조치합니다 (auth_info fix / account_fix_crontab.sh 가 부름).
 //
 //   - 대상: 두 파일의 첫 열 (# 줄·빈 줄·읽을 수 없는 줄은 건너뜀, user.txt 에 없는 호스트도 허용).
 //     이름을 해석하지 못하고 둘째 열에 IP 가 있으면 그 IP 로 접속합니다. 상태 파일에서 제안 중지(Muted)한 호스트는 뺍니다.
@@ -42,7 +44,7 @@ import (
 
 const (
 	acctHoldName   = "mgmt_account_hold.txt"
-	acctHoldHeader = "# 보류 — user1 비밀번호 조치 (bash bios.sh fix)"
+	acctHoldHeader = "# 보류 — user1 비밀번호 조치 (auth_info fix)"
 	// fixUser1Question 은 케이스 4 의 별도 질문입니다 (Confirm 이 " [y/N]: " 를 붙임).
 	fixUser1Question = "user1 비밀번호를 rf.conf 벤더 관리자 계정으로 pass.enc 값에 맞춥니다. 진행할까요?"
 )
@@ -145,21 +147,6 @@ func (r fixResult) Count(res string) int {
 type fixEntry struct {
 	Key, Input, IP, Result, Detail string
 	Hold                           bool // 보류 파일에 있음
-}
-
-// fixInputOK 는 첫 열이 호스트 입력으로 쓸 만한지 봅니다 (손으로 고친 파일의 깨진 줄을 건너뛰기 위함).
-func fixInputOK(s string) bool {
-	if s == "" || len(s) > 253 || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		ok := r == '.' || r == '-' || r == '_' || r == ':' || r == '[' || r == ']' || r == '%' ||
-			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
-		if !ok {
-			return false
-		}
-	}
-	return true
 }
 
 // readFixFile 은 todo·보류 파일 하나를 읽습니다. 없으면 (nil, 0, nil). skipped 는 건너뛴 깨진 줄 수입니다.
@@ -453,7 +440,7 @@ func fixMuteStep(pr acctPrompter, env *acctEnv, af *accountFlags, dir string, ro
 	if _, err := writeAcctTodo(dir, m, todoListedKeys(dir)); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
 	}
-	fmt.Fprintf(w, "\n위 %d대는 %s 에 #muted 로 남기고 다음 조치 제안에서 뺍니다. 다음 cron 점검에서 정상이거나, 수동 조치 뒤 bash bios.sh access -from %s 로 정상이 확인되면 자동으로 해제됩니다.\n", len(cand), acctTodoName, acctTodoName)
+	fmt.Fprintf(w, "\n위 %d대는 %s 에 #muted 로 남기고 다음 조치 제안에서 뺍니다. 다음 cron 점검에서 정상이거나, 수동 조치 뒤 auth_info verify -from %s 로 정상이 확인되면 자동으로 해제됩니다.\n", len(cand), acctTodoName, acctTodoName)
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
 	}
@@ -490,7 +477,7 @@ func fixManualText(r fixRow, user1, user2, role2 string) string {
 	default:
 		fmt.Fprintf(&b, "  1. %s → %s·%s 계정 이름·권한·비밀번호(pass.enc/pass2.enc)·잠금 상태 확인\n", web, user1, user2)
 	}
-	chk := "bash bios.sh access -from mgmt_account_todo.txt"
+	chk := "auth_info verify -from mgmt_account_todo.txt"
 	if user2 != "" { // -user2 로 조치 중이면 확인도 user2 까지 (없으면 user1 만 확인해 user2 문제가 정상으로 지워짐)
 		chk += " -user2"
 	}
@@ -807,7 +794,7 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 	printFixTable(w, res.Rows, p, af.listMax, true)
 	fmt.Fprintln(w, fixSummary(res, p))
 	if dry {
-		fmt.Fprintln(w, "\n※ dry-run 이므로 BMC·상태 파일·todo·보류 파일에 아무것도 쓰지 않았습니다.")
+		fmt.Fprintln(w, "\n※ 미리보기(-dry-run)라서 BMC·상태 파일·todo·보류 파일에 아무것도 쓰지 않았습니다.")
 		return res, nil
 	}
 
@@ -854,7 +841,7 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 		fmt.Fprintf(w, "결과 파일: %s\n", filepath.ToSlash(path))
 	}
 	if n := res.Count(fixResHold); n > 0 {
-		fmt.Fprintf(w, "보류 %d대: %s — 다시 조치하려면 bash bios.sh fix\n", n, filepath.ToSlash(filepath.Join(dir, acctHoldName)))
+		fmt.Fprintf(w, "보류 %d대: %s — 다시 조치하려면 auth_info fix\n", n, filepath.ToSlash(filepath.Join(dir, acctHoldName)))
 	}
 	printAcctDisclaimer(w, "create", false)
 	if len(errs) > 0 {
@@ -1011,6 +998,9 @@ func fixProbeAll(env *acctEnv, ts []Target, workers int) [][]*acctHost {
 	if workers < 1 {
 		workers = 1
 	}
+	pg := newAcctProgressOne()
+	pg.start(1, "상태 확인", len(ts), "정상", "조치 필요")
+	defer pg.stop()
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for i := range ts {
@@ -1027,6 +1017,15 @@ func fixProbeAll(env *acctEnv, ts []Target, workers int) [][]*acctHost {
 				wg.Done()
 			}()
 			out[i] = env.probeVerify(ts[i])
+			ok := true
+			for k, h := range out[i] {
+				ok = ok && (k == 0 && h.Status == acctPrimaryOK || k > 0 && verifyUser2Text(h) == "OK")
+			}
+			if ok {
+				pg.add(acctTagOK)
+			} else {
+				pg.add(acctTagFail)
+			}
 		}(i)
 	}
 	wg.Wait()
@@ -1035,15 +1034,27 @@ func fixProbeAll(env *acctEnv, ts []Target, workers int) [][]*acctHost {
 
 // fixPool 은 칸마다 fn 을 부릅니다 (runAcctPool 웜업: 처음 10대 중 절반 이상 실패면 나머지는 건너뜀).
 func fixPool(cells []*acctHost, workers int, fn func(*acctHost)) {
+	if len(cells) == 0 {
+		return
+	}
+	pg := newAcctProgressOne()
+	pg.start(1, "비밀번호 재설정", len(cells), "성공", "실패")
+	defer pg.stop()
 	runAcctPool(len(cells), workers, acctWarmup,
 		func(i int) string {
 			fn(cells[i])
+			if st := cells[i].Status; st == acctPassReset || st == acctWouldReset {
+				pg.add(acctTagOK)
+			} else {
+				pg.add(acctTagFail)
+			}
 			if cells[i].Status == acctResetFail {
 				return acctRejected // 웜업에서 실패로 센다
 			}
 			return cells[i].Status
 		},
 		func(i int) {
+			pg.add(acctTagSkip)
 			cells[i].Rollback = "-"
 			cells[i].Status = acctSkippedWarmup
 			cells[i].Detail = "웜업(처음 10대)에서 실패가 많아 중단 — 원인 확인 후 다시 실행"
@@ -1391,7 +1402,7 @@ func (e *acctEnv) resetUser1Pass(h *acctHost) {
 
 // cmdAccountFix 는 account fix 입니다: 툴 폴더의 todo·보류 파일 → 준비 → runAccountFix. 결과 파일은 툴 폴더에 씁니다.
 func cmdAccountFix(co *commonOpts, af *accountFlags) error {
-	dir := toolDir(co.conf)
+	dir := acctHome(co.conf)
 	// cron 점검과 같은 잠금 — 두 쪽이 상태 파일·todo 를 동시에 다시 쓰지 않게 한다 (실행 중이면 종료코드 1).
 	release, ok, lerr := acctCronLock(dir)
 	if lerr != nil {
@@ -1422,7 +1433,7 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	if err != nil {
 		return err
 	}
-	nameTargets(rc.Targets, co.hosts, co.user)
+	nameTargets(rc.Targets, co.hosts, co.user, newColReader(dir, af.yes || af.noPrompt, os.Stdout))
 	if af.user2 && rc.Conf.User2 == "" {
 		return errors.New("bios.conf 에 user2 가 없습니다 — user2= 를 적고 bash encrypt.sh 2 로 pass2.enc 를 만드십시오 (user1 만 조치하려면 -user2 없이)")
 	}
@@ -1439,11 +1450,11 @@ func cmdAccountFix(co *commonOpts, af *accountFlags) error {
 	if !af.role {
 		ids += ", 권한 비교 없음 (-role)"
 	}
-	fmt.Printf("설정: %s (id=%s, dry-run=%t)\n", co.conf, ids, co.dryRun)
+	fmt.Printf("설정: %s (id=%s%s)\n", co.conf, ids, dryText(co.dryRun))
 	fmt.Printf("툴 폴더: %s\n", filepath.ToSlash(dir))
 	if rc.Fallback == nil || len(rc.Fallback.vendors()) == 0 {
 		fmt.Println("※ rf.conf 에 벤더 관리자 계정이 없습니다 — user1 없음은 관리자 직접 입력으로만, user1 비밀번호 재설정은 할 수 없습니다.")
 	}
-	_, err = runAccountFixLoop(rc, env, af, dir, newTermPrompter(os.Stdin, os.Stdout, af.stdinOK))
+	_, err = runAccountFixLoop(rc, env, af, dir, newTermPrompter(os.Stdin, uiOut(os.Stdout), af.stdinOK))
 	return err
 }

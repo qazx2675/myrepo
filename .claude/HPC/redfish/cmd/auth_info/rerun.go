@@ -166,7 +166,7 @@ func mergeTable(t, nt *table) (*table, error) {
 
 // resultRoot 는 폴더 d 의 결과 폴더입니다: d/bios.conf 의 result_dir (상대 경로는 d 기준), 없으면 d/results.
 func resultRoot(d string) string {
-	conf, _ := confValues(filepath.Join(d, "bios.conf"))
+	conf, _ := confValues(mainConf(d))
 	r := conf["result_dir"]
 	if r == "" {
 		r = "results"
@@ -345,7 +345,7 @@ func (j *rerunJob) loop(targets []string) {
 	j.tries, j.authFail = map[string]int{}, map[string]bool{}
 	for i := 1; ; i++ {
 		if suspect(j.t.rows) {
-			fmt.Fprintln(j.out, "\n반복 중지: 1순위 계정으로 로그인된 서버가 없고 여러 대가 NEED_RESET 입니다. 설정한 비밀번호(pass.enc)가 틀렸을 수 있습니다.\n"+
+			fmt.Fprintln(j.out, "\n반복 중지: 1순위 계정으로 로그인된 서버가 없고 여러 대가 비밀번호 재설정 필요(NEED_RESET) 상태입니다. 설정한 비밀번호(pass.enc)가 틀렸을 수 있습니다.\n"+
 				"비밀번호를 확인한 뒤, 맞다면 c 를 눌러 서버 수를 입력하십시오.")
 			return
 		}
@@ -360,7 +360,7 @@ func (j *rerunJob) loop(targets []string) {
 		case err != nil:
 			fmt.Fprintln(j.out, "\n반복 중지:", err)
 		case j.halted:
-			fmt.Fprintln(j.out, "\n반복 중지: 로그인 거부가 이어져 나머지 서버를 건너뛰었습니다 (SKIPPED_AUTH_STOP/SKIPPED_WARMUP_FAIL).\n"+
+			fmt.Fprintln(j.out, "\n반복 중지: 로그인 거부가 이어져 나머지 서버를 건너뛰었습니다.\n"+
 				"비밀번호를 확인하십시오 (m 키의 1~3, pass.enc·pass2.enc·rf.enc). 확인하지 않고 다시 실행하면 계정이 잠길 수 있습니다.")
 		case n == 0:
 			fmt.Fprintln(j.out, "\n반복 중지: 이번 회차에 시도한 대상이 없습니다")
@@ -423,7 +423,7 @@ func (j *rerunJob) finish(targets []string, now time.Time) {
 		next = "화면의 7(서버 분류)이나 summary.tsv 에서 사유를 확인하십시오"
 		for _, r := range j.t.rows {
 			if r.result == "NEED_RESET" || r.result == "NEED_CREATE" {
-				next += "\n    NEED_RESET/NEED_CREATE 가 비밀번호 의심 때문이면: 비밀번호 확인 후 c 를 눌러 서버 수를 입력하십시오"
+				next += "\n    생성 필요·비밀번호 재설정 필요가 비밀번호 문제로 의심되면: 비밀번호 확인 후 c 를 눌러 서버 수를 입력하십시오"
 				break
 			}
 		}
@@ -678,15 +678,15 @@ func (s *state) rerun(c *console, targets []string) {
 		}
 	}
 	if len(run) == 0 {
-		s.msg = "자동 재실행할 서버가 없습니다: RESET_FAIL·NO_ACCOUNT·ACCT_DISABLED·NAME_CASE_DIFF 는 원인을 고친 뒤 c 로 실행하십시오"
+		s.msg = "자동 재실행할 서버가 없습니다: 재설정 뒤 로그인 안 됨, 계정 없음, 비활성, 대소문자만 다른 계정은 원인을 고친 뒤 c 로 실행하십시오"
 		return
 	}
 	if n := len(targets) - len(run); n > 0 {
-		fmt.Printf("\n%d대는 뺐습니다 (RESET_FAIL·NO_ACCOUNT·ACCT_DISABLED·NAME_CASE_DIFF: 원인을 고친 뒤 c 로 실행)\n", n)
+		fmt.Printf("\n%d대는 뺐습니다 (재설정 뒤 로그인 안 됨, 계정 없음, 비활성, 대소문자만 다른 계정: 원인을 고친 뒤 c 로 실행)\n", n)
 	}
 	targets = run
 	intro("자동 재실행 (account_create.sh 반복)", s.t.rows, targets,
-		fmt.Sprintf("완료되지 않은 서버만 실행합니다. 서버당 %d회(AUTH_FAIL 은 %d회)까지,", rerunLimit, rerunAuthLimit),
+		fmt.Sprintf("완료되지 않은 서버만 실행합니다. 서버당 %d회(로그인 거부는 %d회)까지,", rerunLimit, rerunAuthLimit),
 		"더 할 것이 없으면 멈춥니다.",
 		"끝나면 결과를 화면에 합치고 파일로 저장합니다.")
 	fmt.Println("\n[1/3] y = 시작. 계정이 없는 BMC 에는 계정을 만듭니다.")
@@ -696,7 +696,7 @@ func (s *state) rerun(c *console, targets []string) {
 	}
 	fmt.Println("[2/3] y = 있는 계정도 실제 로그인까지 확인합니다 (더 오래 걸립니다).")
 	verify := c.ask("로그인까지 확인할까요 (-verify)?")
-	fmt.Println("[3/3] y = 있는 계정의 비밀번호를 설정값으로 바꿉니다.\n      n = 바꿔야만 하는 서버(NEED_RESET)는 건너뜁니다.")
+	fmt.Println("[3/3] y = 있는 계정의 비밀번호를 설정값으로 바꿉니다.\n      n = 비밀번호를 바꿔야만 하는 서버는 건너뜁니다.")
 	overwrite := c.ask("있는 계정의 비밀번호를 설정값으로 덮어쓸까요 (되돌릴 수 없음)?")
 	if c.stopped {
 		s.msg = "자동 재실행을 취소했습니다"
@@ -711,7 +711,7 @@ func (s *state) rerun(c *console, targets []string) {
 	}
 	j := s.job(c, script, overwrite, extra...)
 	if len(j.next(targets)) == 0 {
-		fmt.Println("\n실행할 대상이 없습니다 (NEED_RESET 만 남은 서버는 덮어쓰기를 해야 합니다)")
+		fmt.Println("\n실행할 대상이 없습니다 (비밀번호 재설정만 남은 서버는 덮어쓰기를 해야 합니다)")
 	} else {
 		j.loop(targets)
 		j.finish(targets, time.Now())

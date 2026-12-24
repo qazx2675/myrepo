@@ -1,0 +1,30 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh trs-cisco -targets ucsm01
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+[진단] 1/1대 · 정상 1 · 실패 0 · 경과 00:03
+== ucsm01  (192.0.2.31) ==
+계정: opsadmin (bios.conf user) / 시각: 2026-12-24 23:04:12
+
+[0] bios.sh 가 이 대상을 분류하는 방식
+  이름 ucsm01 은 xml_host_prefix(c)로 시작하지 않아 bios.sh 는 Redfish 로 읽습니다.
+  진단 대상 주소: 192.0.2.31:443 (hostname-m 이 가리키는 주소 — XML 과 Redfish 모두 이 주소로 접속)
+
+[1] 네트워크
+  TCP 192.0.2.31:443  연결 성공 (3ms)
+
+  … (가운데 줄임) …
+    lsServer(서비스 프로파일): 2개
+      서버 dn=sys/chassis-1/blade-1 model=UCSB-B200-M5 서비스프로파일=csv001
+      서버 dn=sys/chassis-1/blade-2 model=UCSB-B200-M5 서비스프로파일=csv002
+  ! 서비스 프로파일 이름이 호스트 이름(ucsm01)과 같은 서버가 없어 모든 서버를 '<호스트>/<dn>' 으로 보고하게 됩니다
+    프로파일 클래스 biosVfCPUPerformance: 2개
+    프로파일 클래스 biosVfIntelHyperThreadingTech: 2개
+
+[진단] 요청 20건
+  ● 이 주소(192.0.2.31:443)에는 Redfish 서비스가 없습니다 (/redfish/v1 → 404). UCSM/CIMC XML 전용 주소이거나 Redfish 가 꺼진 BMC 입니다 — 아래 XML 결과를 보십시오.
+  ● XML API 가 정상 동작합니다 (서버 2대). 그런데도 bios.sh 가 "XML 실패" 로 Redfish 에 넘어갔다면 hosts 의 이 이름-m 주소가 지금 진단한 주소와 다른지 확인하십시오.
+    서비스 프로파일 이름이 호스트 이름과 같은 서버가 없어 모든 서버가 '<호스트>/<dn>' 으로 나열됩니다 — 서비스 프로파일 이름을 호스트 이름과 맞추거나 비고의 dn 으로 구분하십시오.
+
+상세 기록: results/20261224_230412_trs_cisco/  (호스트별 .txt, 비밀번호·토큰 없음)
+주의: 이 진단은 원인을 좁히는 참고용입니다. 원인이 남으면 상세 기록의 [진단] 줄부터 보십시오.

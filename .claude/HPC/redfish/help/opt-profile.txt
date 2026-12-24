@@ -1,0 +1,23 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh -profile VM
+ 대상 › 프로파일 › 조회 › [결과] › 수정
+ BIOS 점검 결과 — 프로파일 VM   [보기: 전체]  정상 9  다름 1  확인 불가 0   줄 1-10/10   대상 5대 · 점검 4 · 실패 1
+   화면  >[프로파일 점검] [전체 설정 비교]   Tab: 화면 전환 (관리망 이동은 Enter 후 ←→)
+>> 벤더  >[Dell] [HPE] [Lenovo] [-]
+   관리망  iDRAC9 (mock)   호스트 2대
+결과    호스트  IP          벤더  모델            BIOS   속성            기준값(VM)     현재값         비고
+[정상]  svr001  192.0.2.11  Dell  PowerEdge R660  1.8.2  SysProfile      PerfOptimized  PerfOptimized  정상
+[정상]  svr001  192.0.2.11  Dell  PowerEdge R660  1.8.2  LogicalProc     Enabled        Enabled        정상
+[정상]  svr001  192.0.2.11  Dell  PowerEdge R660  1.8.2  LlcPrefetch     Enabled        Enabled        정상
+[정상]  svr001  192.0.2.11  Dell  PowerEdge R660  1.8.2  SubNumaCluster  Disabled       Disabled       정상
+[정상]  svr001  192.0.2.11  Dell  PowerEdge R660  1.8.2  ProcCStates     Disabled       Disabled       정상
+[정상]  svr002  192.0.2.12  Dell  PowerEdge R660  1.8.2  SysProfile      PerfOptimized  PerfOptimized  정상
+[정상]  svr002  192.0.2.12  Dell  PowerEdge R660  1.8.2  LogicalProc     Enabled        Enabled        정상
+[정상]  svr002  192.0.2.12  Dell  PowerEdge R660  1.8.2  LlcPrefetch     Enabled        Enabled        정상
+[정상]  svr002  192.0.2.12  Dell  PowerEdge R660  1.8.2  SubNumaCluster  Disabled       Disabled       정상
+[다름]  svr002  192.0.2.12  Dell  PowerEdge R660  1.8.2  ProcCStates     Disabled       Enabled        기준과 다름
+
+-----------------------------------------------------------------------------------------------------------------------------------------------------
+ [이동] Tab 화면 전환  ←→ 벤더  ↑↓ 한 줄  PgUp/PgDn 페이지 | [보기] a 전체  o 정상만  f 다름만  n 확인 불가만  s 요약 | [작업] p 프로파일 추가
+ e 수정 메뉴  ? 도움말  q 두 번 종료

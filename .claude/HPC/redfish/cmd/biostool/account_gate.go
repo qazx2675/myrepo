@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -17,23 +19,6 @@ const (
 	acctPassMax = 256 // 비밀번호 최대 글자 수
 )
 
-// 계정 권한 (bios.conf user2_role 값, 1순위 계정은 늘 Administrator).
-const (
-	roleAdministrator = "Administrator"
-	roleOperator      = "Operator"
-	roleReadOnly      = "ReadOnly"
-)
-
-// acctRoleName 은 user2_role 값을 표준 이름으로 바꿉니다 (대소문자 무시). 모르는 값이면 "".
-func acctRoleName(v string) string {
-	for _, r := range []string{roleAdministrator, roleOperator, roleReadOnly} {
-		if strings.EqualFold(v, r) {
-			return r
-		}
-	}
-	return ""
-}
-
 // acctRoleIDs 는 권한별로 BMC 에 보낼 수 있는 RoleId 후보입니다 (Redfish 표준 / Supermicro X10 / Cisco CIMC 순).
 // Cisco CIMC 는 소문자 이름(admin / user / read-only)을 씁니다.
 var acctRoleIDs = map[string][]string{
@@ -41,6 +26,9 @@ var acctRoleIDs = map[string][]string{
 	roleOperator:      {"Operator", "operator", "user"},
 	roleReadOnly:      {"ReadOnly", "readonly", "read-only"},
 }
+
+// accountBuild 는 계정 기능이 들어 있는 빌드(auth_info_core)인지입니다 (noaccount.go 와 짝).
+const accountBuild = true
 
 // allowedRoleIDs 는 계정 생성 본문에 허용하는 RoleId 입니다 (위 후보 전체. 그 밖의 역할·사용자 정의 역할은 보내지 않음).
 var allowedRoleIDs = func() map[string]bool {

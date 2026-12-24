@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -203,7 +205,7 @@ func (e *acctEnv) ucsmChange(h *acctHost) {
 	if err := c.Login(); err != nil {
 		h.setUcsmErr(err)
 		if isUcsmAuthFail(err) {
-			h.Detail = "1순위 계정으로 로그인되지 않아 변경하지 않음 (계정이 없거나 비밀번호 불일치 — account create -ucsm 또는 UCSM 에서 확인)"
+			h.Detail = "1순위 계정으로 로그인되지 않아 변경하지 않음 (계정이 없거나 비밀번호 불일치 — auth_info create -ucsm 또는 UCSM 에서 확인)"
 		}
 		return
 	}
@@ -221,7 +223,7 @@ func (e *acctEnv) ucsmChange(h *acctHost) {
 		}
 	}
 	if !found {
-		h.Status, h.Detail = acctNoAccount, "UCSM 에 사용자가 없음 — account create -ucsm 로 먼저 만드십시오"
+		h.Status, h.Detail = acctNoAccount, "UCSM 에 사용자가 없음 — auth_info create -ucsm 로 먼저 만드십시오"
 		return
 	}
 	h.Method = "configConfMo sys/user-ext/user-" + e.conf.User + " (aaaUser modified, pwd)"
@@ -270,7 +272,7 @@ func ucsmAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir strin
 	need := needCreateGroups(groups)
 	fmt.Println()
 	if len(need) == 0 {
-		writeAcctReport(os.Stdout, hosts, af.listMax, p)
+		writeAcctReport(uiOut(os.Stdout), hosts, af.listMax, p)
 		path, werr := writeAcctResult(dir, hosts)
 		fmt.Printf("\n생성할 UCSM 이 없습니다. 결과: %s\n", path)
 		return werr
@@ -282,9 +284,9 @@ func ucsmAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir strin
 	}
 	what := createWhat(need)
 	fmt.Printf("만들 UCSM 계정: %s\n", what)
-	printAcctTargets(os.Stdout, flattenAcct(need), af.listMax)
+	printAcctTargets(uiOut(os.Stdout), flattenAcct(need), af.listMax)
 	if !env.dryRun {
-		ok, err := confirmCreateYes(newTermPrompter(os.Stdin, os.Stdout, af.stdinOK), what, af)
+		ok, err := confirmCreateYes(newTermPrompter(os.Stdin, uiOut(os.Stdout), af.stdinOK), what, af)
 		if err != nil || !ok {
 			path, _ := writeAcctResult(dir, hosts)
 			fmt.Printf("생성하지 않고 종료합니다. 점검 결과: %s\n", path)
@@ -296,9 +298,10 @@ func ucsmAccountCreate(rc *runContext, env *acctEnv, af *accountFlags, dir strin
 		env.ucsmCreate(g)
 	}
 	fmt.Println()
-	writeAcctReport(os.Stdout, flattenAcct(need), af.listMax, p)
+	writeAcctReport(uiOut(os.Stdout), flattenAcct(need), af.listMax, p)
 	path, werr := writeAcctResult(dir, hosts)
 	fmt.Printf("\n결과 파일: %s\n", path)
+	acctHTTPNotes(os.Stdout, hosts)
 	printAcctDisclaimer(os.Stdout, "create", env.dryRun)
 	return werr
 }
@@ -321,9 +324,10 @@ func ucsmAccountChange(rc *runContext, env *acctEnv, af *accountFlags, dir strin
 		env.ucsmChange(h)
 	}
 	fmt.Println()
-	writeAcctReport(os.Stdout, hosts, af.listMax, p)
+	writeAcctReport(uiOut(os.Stdout), hosts, af.listMax, p)
 	path, werr := writeAcctResult(dir, hosts)
 	fmt.Printf("\n결과 파일: %s\n", path)
+	acctHTTPNotes(os.Stdout, hosts)
 	if !env.dryRun {
 		printEncryptGuide(os.Stdout, hosts, rc.Conf)
 	}

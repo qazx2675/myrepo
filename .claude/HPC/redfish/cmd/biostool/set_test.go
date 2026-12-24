@@ -326,6 +326,11 @@ func TestSetApplyYFlow(t *testing.T) {
 		t.Errorf("현재 Bios 가 바뀜: ProcHyperthreading=%v", v)
 	}
 
+	for _, r := range readTSV(t, filepath.Join(run.Dir, "apply_result.tsv"))[1:] { // 바꾸기 직전 값도 기록
+		if r[0] == hostKey(hpe) && r[5] == "ProcHyperthreading" && (r[7] != StatusApplied || r[9] != "Disabled") {
+			t.Errorf("before 열: %v", r)
+		}
+	}
 	// 결과 파일·콘솔
 	if got := readLines(t, filepath.Join(run.Dir, "applied.txt")); fmt.Sprint(got) != fmt.Sprint([]string{hostKey(dell), hostKey(hpe), hostKey(lnv)}) {
 		t.Errorf("applied.txt = %v", got)

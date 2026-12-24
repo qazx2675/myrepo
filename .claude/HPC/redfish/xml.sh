@@ -13,6 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF'
@@ -30,6 +31,7 @@ for a in "$@"; do
   case "$a" in
     -h | --help)
       usage
+      help_example dump
       exit 0
       ;;
     -compact | --compact)
@@ -49,7 +51,7 @@ done
 select_bin || exit 2
 
 missing=0
-for f in bios.conf "$(conf_val bios.conf pass_file pass.enc)" "$(conf_val bios.conf key_file key.bin)"; do
+for f in bios.conf "$(conf_path bios.conf pass_file pass.enc)" "$(conf_val bios.conf key_file key.bin)"; do
   if [ ! -f "$f" ]; then
     echo "[없음] $f  (bios.conf: cp bios.conf.example bios.conf / pass.enc,key.bin: bash encrypt.sh)" >&2
     missing=1

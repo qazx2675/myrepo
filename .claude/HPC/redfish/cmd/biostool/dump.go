@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"biostool/internal/uitext"
 )
 
 // dump.go 는 사전조사 서브커맨드 `biostool dump` 입니다 (xml.sh 가 실행).
@@ -608,10 +610,13 @@ func appendIndex(outDir string, rs []*dumpResult) error {
 // runDump 는 대상 전체를 Concurrency 개 워커로 덤프하고 index.tsv 를 기록합니다 (결과는 입력 순서).
 func runDump(rc *runContext, opts dumpOpts) ([]*dumpResult, error) {
 	rs := make([]*dumpResult, len(rc.Targets))
+	pg := hostProgress("덤프", len(rc.Targets), "저장")
+	defer pg.Stop()
 	sweepHosts(len(rc.Targets), rc.Conf.Concurrency, rc.Conf.AuthFailStop,
 		func(i int) hostOutcome {
 			r := dumpHost(rc, rc.Targets[i], opts)
 			rs[i] = r
+			pg.Add(okTag(r.Status == StatusOK))
 			return outcomeOf(r.Status, r.Stats, r.Target.Err == "")
 		},
 		func(i int) {
@@ -620,6 +625,7 @@ func runDump(rc *runContext, opts dumpOpts) ([]*dumpResult, error) {
 			if t.Err != "" {
 				r.Status = t.Err // 이름 해석 실패는 원래 상태를 유지한다
 			}
+			pg.Add(progTagSkip)
 			rs[i] = r
 		})
 	return rs, appendIndex(opts.Out, rs)
@@ -648,7 +654,14 @@ func cmdDump(args []string) error {
 		opts.Out = rc.Conf.DumpDir
 	}
 	rs, ierr := runDump(rc, opts)
-	writeDumpSummary(os.Stdout, rs, opts)
+	writeDumpSummary(uiOut(os.Stdout), rs, opts)
+	var hits []uitext.HTTPHit
+	for _, r := range rs {
+		if r.HTTP >= 300 {
+			hits = append(hits, uitext.HTTPHit{Code: r.HTTP, N: 1})
+		}
+	}
+	defer printNotesFor(os.Stdout, hits)
 	if ierr != nil {
 		return fmt.Errorf("index.tsv 기록 실패: %w", ierr)
 	}
@@ -685,7 +698,7 @@ func candText(c attrCand, registryOK bool) string {
 	s := c.Name + " = " + clip(c.Value, 60)
 	switch a := c.Reg; {
 	case a == nil && registryOK:
-		s += " [레지스트리에 없음]"
+		s += uiPick(" [속성 목록에 없음]", " [레지스트리에 없음]")
 	case a == nil:
 	case len(a.Values) > 0:
 		s += " [허용값: " + strings.Join(a.Values, " | ") + "]"
@@ -695,7 +708,7 @@ func candText(c attrCand, registryOK bool) string {
 		s += " [" + a.Type + "]"
 	}
 	if c.Reg != nil && c.Reg.ReadOnly {
-		s += " [ReadOnly]"
+		s += uiPick(" [읽기 전용]", " [ReadOnly]")
 	}
 	return s
 }
@@ -716,7 +729,7 @@ func pendingText(s *hostSummary) string {
 	case !s.SettingsKnown && !s.JobsKnown:
 		verdict = "확인불가"
 	}
-	return fmt.Sprintf("pending=%s (settings_diff=%s jobs=%s)", verdict, diff, jobs)
+	return fmt.Sprintf(uiPick("재부팅 대기 값=%s (다른 값 %s, 대기 작업 %s)", "pending=%s (settings_diff=%s jobs=%s)"), verdict, diff, jobs)
 }
 
 // writeDumpSummary 는 사람이 옮겨 적어 전달하는 요약을 출력합니다.
@@ -740,7 +753,7 @@ func writeDumpSummary(w io.Writer, rs []*dumpResult, opts dumpOpts) {
 			ok++
 		}
 		if r.Sum == nil || r.Info == nil {
-			line := "!! " + hostLabel(r.Target) + " " + r.Status
+			line := "!! " + hostLabel(r.Target) + " " + uiName(r.Status)
 			if r.HTTP != 0 {
 				line += fmt.Sprintf(" (HTTP %d)", r.HTTP)
 			}
@@ -749,7 +762,7 @@ func writeDumpSummary(w io.Writer, rs []*dumpResult, opts dumpOpts) {
 		}
 		writeHostSummary(w, r, opts.Compact)
 	}
-	fmt.Fprintf(w, "-- 합계 %d대: OK %d / PARTIAL %d / 실패 %d | 저장 위치: %s (index.tsv 포함)\n", len(rs), ok, partial, bad, opts.Out)
+	fmt.Fprintf(w, "-- 합계 %d대: %s %d / %s %d / 실패 %d | 저장 위치: %s (index.tsv 포함)\n", len(rs), uiPick("저장", "OK"), ok, uiPick("일부만 저장", "PARTIAL"), partial, bad, opts.Out)
 	if warn := authStopWarning(authFails, skipped, authStopRerunDump); warn != "" {
 		fmt.Fprintln(w, "!! "+warn)
 	}
@@ -757,9 +770,9 @@ func writeDumpSummary(w io.Writer, rs []*dumpResult, opts dumpOpts) {
 
 func writeHostSummary(w io.Writer, r *dumpResult, compact bool) {
 	info, s := r.Info, r.Sum
-	head := fmt.Sprintf("== %s %s %s %s auth=%s", hostLabel(r.Target), info.Vendor, info.Model, info.BiosVersion, r.Stats.AuthMode)
+	head := fmt.Sprintf("== %s %s %s %s %s%s", hostLabel(r.Target), info.Vendor, info.Model, info.BiosVersion, uiPick("로그인 방식=", "auth="), uiPick(map[string]string{"session": "세션", "basic": "Basic"}[r.Stats.AuthMode], r.Stats.AuthMode))
 	if r.Status != "OK" {
-		head += " " + r.Status
+		head += " " + uiName(r.Status)
 	}
 	settings := "없음"
 	if info.SettingsPath != "" {
@@ -787,12 +800,12 @@ func writeHostSummary(w io.Writer, r *dumpResult, compact bool) {
 	if len(info.Systems) > 1 {
 		extra = fmt.Sprintf("  systems=%d(첫 번째 사용)", len(info.Systems))
 	}
-	fmt.Fprintf(w, "  settings=%s  bios_attrs=%d%s\n", settings, s.AttrCount, extra)
+	fmt.Fprintf(w, uiPick("  쓰기 주소=%s  BIOS 속성=%d개%s\n", "  settings=%s  bios_attrs=%d%s\n"), settings, s.AttrCount, extra)
 	registry := info.RegistryID
 	if registry == "" || !s.RegistryOK {
 		registry = "없음"
 	}
-	fmt.Fprintf(w, "  %s  registry=%s\n", pendingText(s), registry)
+	fmt.Fprintf(w, uiPick("  %s  속성 목록=%s\n", "  %s  registry=%s\n"), pendingText(s), registry)
 	for _, m := range s.Std {
 		label := fmt.Sprintf("  %-16s ", m.Std)
 		if len(m.Cands) == 0 {
@@ -822,6 +835,6 @@ func writeHostSummary(w io.Writer, r *dumpResult, compact bool) {
 		if len(shown) > 3 {
 			shown = shown[:3]
 		}
-		fmt.Fprintf(w, "  note(%d): %s\n", len(r.Notes), strings.Join(shown, "; "))
+		fmt.Fprintf(w, uiPick("  참고(%d): %s\n", "  note(%d): %s\n"), len(r.Notes), strings.Join(shown, "; "))
 	}
 }

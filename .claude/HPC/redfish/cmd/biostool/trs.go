@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"biostool/internal/uitext"
 )
 
 // trs.go 는 `biostool trs` — BMC 접속 장애(403 등)를 단계별로 나눠 원인을 좁히는 진단 명령입니다.
@@ -90,6 +92,9 @@ type trsFacts struct {
 	hadAuthedReadError bool
 }
 
+// healthy 는 bios.sh 와 같은 방식의 재현까지 성공했는지입니다 (진행 표시용).
+func (f *trsFacts) healthy() bool { return f.replayRan && f.replayErr == "" }
+
 type trsFail struct {
 	path   string
 	status int
@@ -116,15 +121,15 @@ var (
 )
 
 func cmdTrs(args []string) error {
-	return trsMain("trs", "_trs", args, func(t Target, rc *runContext, paths []string) string {
-		rep, _ := trsRunHost(t, rc.Conf, rc.Password, rc.Fallback, paths)
-		return rep
+	return trsMain("trs", "_trs", args, func(t Target, rc *runContext, paths []string) (string, bool) {
+		rep, f := trsRunHost(t, rc.Conf, rc.Password, rc.Fallback, paths)
+		return rep, f.healthy()
 	})
 }
 
 // trsMain 은 trs 계열 명령(trs, trs-cisco)의 공통 흐름입니다: 대상 준비 → 호스트별 진단(run) → 화면 출력과
 // results/<일시><suffix>/<호스트>.txt 저장.
-func trsMain(name, suffix string, args []string, run func(t Target, rc *runContext, paths []string) string) error {
+func trsMain(name, suffix string, args []string, run func(t Target, rc *runContext, paths []string) (string, bool)) error {
 	fs, o := newFlagSet(name)
 	targets := fs.String("targets", "", "대상(쉼표 또는 공백 구분, ip:포트 가능). 지정하면 -user 파일 대신 사용")
 	extra := fs.String("path", "", "추가로 GET 해 볼 Redfish 경로 (쉼표 구분, 예: /redfish/v1/Systems/1/Bios/Settings)")
@@ -149,6 +154,8 @@ func trsMain(name, suffix string, args []string, run func(t Target, rc *runConte
 	if workers < 1 {
 		workers = 1
 	}
+	pg := hostProgress("진단", n, "정상")
+	defer pg.Stop()
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for i, t := range rc.Targets {
@@ -158,13 +165,17 @@ func trsMain(name, suffix string, args []string, run func(t Target, rc *runConte
 			defer wg.Done()
 			defer func() { <-sem }()
 			if t.Err != "" || t.BaseURL() == "" {
+				pg.Add(progTagErr)
 				reports[i] = fmt.Sprintf("== %s ==\n  대상을 해석하지 못했습니다 (%s)\n", t.Input, t.Err)
 				return
 			}
-			reports[i] = run(t, rc, paths)
+			rep, ok := run(t, rc, paths)
+			reports[i] = rep
+			pg.Add(okTag(ok))
 		}(i, t)
 	}
 	wg.Wait()
+	pg.Stop()
 
 	dir, derr := newRunDir(rc.Conf.ResultDir, time.Now())
 	if derr == nil {
@@ -186,7 +197,7 @@ func trsMain(name, suffix string, args []string, run func(t Target, rc *runConte
 	if derr == nil {
 		fmt.Printf("상세 기록: %s/  (호스트별 .txt, 비밀번호·토큰 없음)\n", dir)
 	}
-	fmt.Println("주의: 이 진단은 원인을 좁히는 참고용입니다. 결과를 이 대화에 붙여 주시면 로직을 보완합니다.")
+	fmt.Println("주의: 이 진단은 원인을 좁히는 참고용입니다. 원인이 남으면 상세 기록의 [진단] 줄부터 보십시오.")
 	return nil
 }
 
@@ -298,7 +309,7 @@ func (h *trsHost) req(label string, r trsReq) trsRes {
 		h.log("  ! %s: 보내지 않음 (%v)", label, pr.Err)
 		return trsRes{err: pr.Err}
 	}
-	authDesc := map[string]string{"": "인증 없음", "basic": "Basic", "token": "세션 토큰"}[r.auth]
+	authDesc := map[string]string{"": "로그인 없이", "basic": "Basic 로그인", "token": "로그인 상태"}[r.auth]
 	h.n++
 	n := h.n
 	if pr.Err != nil {
@@ -306,7 +317,7 @@ func (h *trsHost) req(label string, r trsReq) trsRes {
 		return trsRes{err: pr.Err}
 	}
 	h.tlsInfo(pr.TLS)
-	h.log("  [%d] %s %s  (%s) %s → %d %s  %s %dms", n, r.method, pr.Sent, authDesc, label, pr.Status, http.StatusText(pr.Status), pr.Proto, pr.Elapsed.Milliseconds())
+	h.log("  [%d] %s %s  (%s) %s → %d %s  %s %dms", n, r.method, pr.Sent, authDesc, label, pr.Status, trsStatusText(pr.Status, r.auth), pr.Proto, pr.Elapsed.Milliseconds())
 	for _, k := range trsShowHdr {
 		if v := pr.Header.Get(k); v != "" {
 			h.log("        %s: %s", k, h.clean(v))
@@ -354,6 +365,23 @@ type trsExt struct {
 	Resolution string `json:"Resolution"`
 }
 
+// trsStatusText 는 응답 코드의 뜻입니다. 로그인 없이 보낸 요청의 401 은 오류가 아니라 "로그인이 필요하다" 는 정상 응답입니다.
+func trsStatusText(code int, auth string) string {
+	switch {
+	case code == http.StatusUnauthorized && auth == "":
+		return "로그인 필요"
+	case code >= 200 && code < 300:
+		return "성공"
+	}
+	if v, ok := trs4xx[code]; ok {
+		return v[0]
+	}
+	if n, _ := uitext.HTTPNote(code, false); n != "" {
+		return n
+	}
+	return http.StatusText(code)
+}
+
 // trsMessages 는 Redfish 오류 본문에서 코드·메시지·MessageId·조치를 뽑습니다.
 func trsMessages(b []byte) []string {
 	var v struct {
@@ -385,7 +413,7 @@ func trsMessages(b []byte) []string {
 
 func (h *trsHost) stepRoot() {
 	h.log("")
-	h.log("[2] 비인증 ServiceRoot (Redfish 서비스가 응답하는지)")
+	h.log("[2] 로그인 없이 접속 (Redfish 가 응답하는지)")
 	r := h.req("ServiceRoot", trsReq{method: http.MethodGet, path: "/redfish/v1/"})
 	if r.err != nil {
 		e := h.clean(r.err.Error())
@@ -414,14 +442,14 @@ func (h *trsHost) stepRoot() {
 		return
 	}
 	if r.status == http.StatusUnauthorized {
-		h.log("  (이 BMC 는 비인증 ServiceRoot 조회를 허용하지 않습니다 — 인증 단계에서 계속 확인)")
+		h.log("  (이 BMC 는 로그인해야 첫 화면(ServiceRoot)을 보여 줍니다 — 로그인 단계에서 계속 확인)")
 		return
 	}
 	if r.status < 400 || r.status >= 500 {
 		return
 	}
 	// 비인증 ServiceRoot 가 막히면: 헤더·UA·경로 변형으로 무엇에 반응하는지 본다.
-	h.log("  비인증 ServiceRoot 가 %d — 헤더·경로 변형 비교:", r.status)
+	h.log("  로그인 없이 ServiceRoot 가 %d — 헤더·경로 변형 비교:", r.status)
 	variants := []struct {
 		name string
 		r    trsReq
@@ -447,8 +475,8 @@ func (h *trsHost) stepRoot() {
 
 func (h *trsHost) stepAuth() {
 	h.log("")
-	h.log("[3] 인증 (계정 잠금 방지: Basic 1회 + 세션 생성 1회, 401 이면 즉시 중단)")
-	b := h.req("Basic 인증", trsReq{method: http.MethodGet, path: "/redfish/v1/Systems", auth: "basic", user: h.user, pass: h.pass})
+	h.log("[3] 로그인 (계정 잠금을 막으려고 Basic 1회, 세션 1회만 시도하고 401 이면 멈춤)")
+	b := h.req("Basic 로그인", trsReq{method: http.MethodGet, path: "/redfish/v1/Systems", auth: "basic", user: h.user, pass: h.pass})
 	if b.err == nil {
 		h.f.basicStatus = b.status
 		h.f.basicOK = b.status >= 200 && b.status < 300
@@ -462,7 +490,7 @@ func (h *trsHost) stepAuth() {
 	if !h.f.halted {
 		body, _ := json.Marshal(map[string]string{"UserName": h.user, "Password": h.pass})
 		sess := trsReq{method: http.MethodPost, path: "/redfish/v1/SessionService/Sessions", body: body}
-		l := h.req("세션 생성", sess)
+		l := h.req("세션 로그인", sess)
 		if l.err == nil {
 			h.f.loginStatus = l.status
 			switch {
@@ -521,7 +549,7 @@ func (h *trsHost) sessionVariants(base trsReq, orig int) {
 	} {
 		v := base
 		x.mod(&v)
-		r := h.req("세션 생성 · "+x.name, v)
+		r := h.req("세션 로그인 · "+x.name, v)
 		if r.err != nil {
 			continue
 		}
@@ -605,7 +633,7 @@ func (h *trsHost) stepReads(extra []string) {
 		return
 	}
 	h.log("")
-	h.log("[4] 인증 후 읽기 (%s)", map[bool]string{true: "세션 토큰", false: "Basic"}[h.f.tokenOK])
+	h.log("[4] 로그인한 뒤 읽기 (%s)", map[bool]string{true: "세션", false: "Basic"}[h.f.tokenOK])
 	get := func(label, p string) trsRes {
 		r := h.authed(label, p)
 		h.note403(p, r)
@@ -979,9 +1007,9 @@ func trsDiagnose(f *trsFacts) []string {
 	}
 	if f.rootStatus == 403 {
 		if len(f.uaDiff) > 0 {
-			add("● 비인증 ServiceRoot 가 막히지만 요청 모양을 바꾸면 달라집니다 (" + strings.Join(f.uaDiff, "; ") + ") — 헤더(User-Agent/Accept/OData-Version)·경로 형태에 반응하는 접근 필터입니다. 도구의 요청 헤더를 해당 값에 맞추면 됩니다.")
+			add("● 로그인 없이 읽는 ServiceRoot 가 막히지만 요청 모양을 바꾸면 달라집니다 (" + strings.Join(f.uaDiff, "; ") + ") — 헤더(User-Agent/Accept/OData-Version)·경로 형태에 반응하는 접근 필터입니다. 도구의 요청 헤더를 해당 값에 맞추면 됩니다.")
 		} else {
-			add("● 비인증 ServiceRoot 부터 403 이고 변형에도 같습니다 — 계정 문제가 아니라 접속 자체가 막힌 것입니다: BMC 의 IP 접근 제한(IP Blocking/Allow list), 관리 PC IP 대역 허용 여부, 중간 방화벽·프록시를 확인하십시오 (Lenovo XCC: 네트워크 > IP 차단 / 보안 설정).")
+			add("● 로그인 없이 읽는 ServiceRoot 부터 403 이고 변형에도 같습니다 — 계정 문제가 아니라 접속 자체가 막힌 것입니다: BMC 의 IP 접근 제한(IP Blocking/Allow list), 관리 PC IP 대역 허용 여부, 중간 방화벽·프록시를 확인하십시오 (Lenovo XCC: 네트워크 > IP 차단 / 보안 설정).")
 		}
 	}
 	if f.halted {
@@ -1030,7 +1058,7 @@ func trsDiagnose(f *trsFacts) []string {
 		if f.replayRan && f.replayErr == "" {
 			add(fmt.Sprintf("  (슬래시 없는 /redfish/v1 은 %d 리다이렉트(Location=%s) — 도구가 같은 BMC 안의 리다이렉트를 따라가므로 정상 동작합니다)", f.rootNoSlash, f.rootNoSlashLoc))
 		} else {
-			add(fmt.Sprintf("● 슬래시 없는 /redfish/v1 이 %d 리다이렉트(Location=%s) — 도구가 리다이렉트를 따라가지 못하면 bios.sh 에서 HTTP_ERROR 가 됩니다.", f.rootNoSlash, f.rootNoSlashLoc))
+			add(fmt.Sprintf("● 슬래시 없는 /redfish/v1 이 %d 리다이렉트(Location=%s) — 도구가 리다이렉트를 따라가지 못하면 bios.sh 에서 요청 오류(HTTP_ERROR) 가 됩니다.", f.rootNoSlash, f.rootNoSlashLoc))
 		}
 	} else if f.rootNoSlash >= 400 && f.rootNoSlash != 401 {
 		add(fmt.Sprintf("● 슬래시 없는 /redfish/v1 이 %d — bios.sh 가 쓰는 경로 형태가 이 BMC 에서 거부됩니다. 도구가 /redfish/v1/ 로 요청하도록 수정할 대상입니다.", f.rootNoSlash))
@@ -1069,7 +1097,7 @@ func trsDiagnose(f *trsFacts) []string {
 		}
 	}
 	if f.replayRan && f.replayErr == "" {
-		add("● bios.sh 와 같은 방식(실제 Client)으로 시스템 판별·Bios·Settings·레지스트리 조회까지 정상입니다. 그래도 bios.sh 에서만 HTTP_ERROR 면: ① 동시 접속 수(bios.conf concurrency)를 1~5 로 낮춰 보기 ② user.txt 의 대상 표기(IP/이름/포트)가 같은지 ③ bios.sh 비고의 전체 문구(HTTP 코드·내용)를 알려 주십시오.")
+		add("● bios.sh 와 같은 방식(실제 Client)으로 시스템 판별·Bios·Settings·레지스트리 조회까지 정상입니다. 그래도 bios.sh 에서만 요청 오류(HTTP_ERROR) 면: ① 동시 접속 수(bios.conf concurrency)를 1~5 로 낮춰 보기 ② user.txt 의 대상 표기(IP/이름/포트)가 같은지 ③ bios.sh 비고의 전체 문구(HTTP 코드·내용)를 알려 주십시오.")
 	}
 	return out
 }
@@ -1077,8 +1105,8 @@ func trsDiagnose(f *trsFacts) []string {
 // trs4xx 는 4xx 상태 코드별 일반 설명과 점검 방법입니다 (BMC 가 준 오류 MessageId 가 있으면 그것이 우선).
 var trs4xx = map[int][2]string{
 	400: {"잘못된 요청", "요청 형식·헤더·본문을 BMC 가 해석하지 못함 — Accept/OData-Version/Content-Type/Host 헤더, JSON 본문, 너무 긴 헤더를 의심. 변형 비교에서 통과하는 모양이 있는지 확인"},
-	401: {"인증 실패", "인증 후에도 401 이면 세션 토큰 만료·거부 (SessionTimeout 이 짧거나 세션이 정리됨)"},
-	402: {"결제 필요", "BMC 가 라이선스 기능(Dell iDRAC Enterprise, HPE iLO Advanced, Lenovo XCC Enterprise 등)을 요구하는 것일 수 있음 — 라이선스 확인"},
+	401: {"로그인 거부", "인증 후에도 401 이면 세션 토큰 만료·거부 (SessionTimeout 이 짧거나 세션이 정리됨)"},
+	402: {"라이선스 필요", "BMC 가 라이선스 기능(Dell iDRAC Enterprise, HPE iLO Advanced, Lenovo XCC Enterprise 등)을 요구하는 것일 수 있음 — 라이선스 확인"},
 	404: {"리소스 없음", "해당 모델/펌웨어에 없는 경로이거나 ID(Systems/1 등)가 다름 — 일부 선택 리소스(AccountService 등)의 404 는 정상일 수 있음. /redfish/v1 자체가 404 면 Redfish 미지원·웹서비스 비활성"},
 	405: {"허용되지 않은 메서드", "그 경로가 해당 메서드(GET/POST)를 지원하지 않음 — 응답 Allow 헤더·OPTIONS 결과 확인. 세션 생성이 405 면 세션 미지원이라 Basic 인증으로 폴백해야 함"},
 	406: {"Accept 불일치", "BMC 가 Accept 헤더의 형식을 제공하지 못함 — Accept 를 빼거나 application/json 으로 맞춤(변형 비교 참고)"},

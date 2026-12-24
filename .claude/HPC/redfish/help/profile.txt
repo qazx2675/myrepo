@@ -1,0 +1,12 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh profile add -profile VM -model "Dell/PowerEdge R660" -set "NodeInterleave=Disabled"
+범위: 모델 Dell PowerEdge R660 (접속하지 않음 — 속성 이름은 입력 그대로)
+프로파일 VM — 추가 1행 · 이미 있음 0행 · 충돌 0행 · 건너뜀 0행
+
+[추가할 행] (verified 는 항상 N — 쓰기 허가 Y 는 사람이 파일에서 직접 고칩니다)
+  Dell PowerEdge R660  node_interleave  NodeInterleave = Disabled
+
+※ 이 모델 서버를 읽지 않아 속성 이름이 BMC 에 실제로 있는지는 확인하지 못했습니다
+
+프로파일 profiles/VM.tsv 에 1행 추가 (verified=N, 백업 profiles/VM.tsv.bak.20261224-230412)

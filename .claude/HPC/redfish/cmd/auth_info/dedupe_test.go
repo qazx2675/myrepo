@@ -52,7 +52,7 @@ func TestOneLinePerServer(t *testing.T) {
 	}
 	s.sel, s.right = keyAll, true
 	s.key(tuiKey{k: tkEnter})
-	if out := strings.Join(s.render(120, 30), "\n"); !strings.Contains(out, "PRESENT") || !strings.Contains(out, "NEED_CREATE") {
+	if out := strings.Join(s.render(120, 30), "\n"); !strings.Contains(out, "계정이 이미 있음") || !strings.Contains(out, "생성 필요") {
 		t.Error("상세에 원래 행이 없음", out)
 	}
 	s.key(tuiKey{k: tkEsc})

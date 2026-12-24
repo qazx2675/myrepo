@@ -1,0 +1,16 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh dump 192.0.2.11
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+[덤프] 1/1대 · 저장 1 · 실패 0 · 경과 00:03
+== 192.0.2.11 Dell PowerEdge R660 1.8.2 로그인 방식=세션
+  쓰기 주소=/redfish/v1/Systems/System.Embedded.1/Bios/Settings (SettingsObject)  BIOS 속성=19개
+  재부팅 대기 값=없음 (다른 값 0, 대기 작업 0)  속성 목록=BiosAttributeRegistry.v1_0_0
+  system_profile   SysProfile = PerfOptimized [허용값: PerfPerWattOptimizedDapc | PerfPerWattOptimizedOs | PerfOptimized | Custom]
+  hyper_threading  LogicalProc = Enabled [허용값: Enabled | Disabled]
+  llc_prefetch     LlcPrefetch = Enabled [허용값: Enabled | Disabled]
+  sub_numa_cluster SubNumaCluster = Disabled [허용값: Enabled | Disabled]
+-- 합계 1대: 저장 1 / 일부만 저장 0 / 실패 0 | 저장 위치: dumps (index.tsv 포함)
+
+저장 위치: dumps/<vendor>/<model>/<biosver>/<host>/redfish/v1/...  (목록: dumps/index.tsv)
+위 요약을 복사해 전달해 주십시오 (파일은 반출하지 않습니다).

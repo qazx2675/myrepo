@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 // account_adminfirst.go — account create 점검([1/2])의 순서: rf.conf 관리자 먼저.

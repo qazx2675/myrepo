@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -235,7 +237,7 @@ func readVerifyTSV(t *testing.T, dir string) string {
 func TestRunVerifyRequiresUser2(t *testing.T) {
 	env := newRTEnv(t, 0, "")
 	user := env.writeFile("user.txt", "127.0.0.1:1")
-	err := cmdAccount([]string{"verify", "-user2", "-conf", env.conf, "-hosts", env.hosts, "-user", user, "-rf-conf", filepath.Join(env.dir, "none")})
+	err := cmdAccount([]string{"verify", "-user2", "-conf", env.conf, "-hosts", env.hosts, "-user", user})
 	if err == nil || !strings.Contains(err.Error(), "user2") {
 		t.Fatalf("user2 없는 설정인데 오류가 아님: %v", err)
 	}

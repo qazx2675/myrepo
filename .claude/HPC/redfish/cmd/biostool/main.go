@@ -20,6 +20,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
+
+	"biostool/internal/uitext"
 )
 
 // notImplementedError 는 아직 구현되지 않은 서브커맨드를 나타냅니다 (종료코드 2).
@@ -69,10 +73,11 @@ const usageText = `사용법:
   -diff-max <N>       (allcheck) 호스트당 터미널에 보일 차이 속성 수 (기본 30, 넘으면 all_diff.tsv 안내)
   -list-max <N>       (allcheck) 차이 상세·특이사항·오류에 나열할 호스트 수 (기본 20)
   -hosts <파일>       이름 해석에 쓸 hosts 파일 (기본 /etc/hosts)
-  -rf-conf <파일>     2순위(예비) 계정 파일 (기본: 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf; 파일이 없으면 기능 꺼짐)
+  -rf-conf <파일>     2순위(예비) 계정 파일 (없으면 환경변수 RF_TOOL_CONF, 저장한 선택, /etc/rf_tool/rf.conf, bios.sh 폴더 순서로 찾음)
 `
 
 func main() {
+	initScreen()
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, mainUsage)
 		os.Exit(1)
@@ -95,7 +100,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, ni.Error())
 		os.Exit(2)
 	}
-	fmt.Fprintln(os.Stderr, "오류: "+err.Error())
+	if !errors.Is(err, errSilent) {
+		fmt.Fprintln(os.Stderr, "오류: "+err.Error())
+	}
 	os.Exit(1)
 }
 
@@ -108,7 +115,10 @@ type commonOpts struct {
 	retryFrom string // 이전 결과 폴더 (단계 7 재시도)
 	hosts     string
 	dryRun    bool
-	rfConf    string // 2순위 계정 파일 (비면 RF_TOOL_CONF → /etc/rf_tool/rf.conf)
+	rfConf    string // 2순위 계정 파일 (-rf-conf). 비면 rfselect.go 의 순서로 찾음
+	noAsk     bool   // 물으면 안 되는 실행 (cron, -auto): rf.conf 를 골라야 하면 멈춤
+	noHistory bool   // 실행 로그를 여기서 쓰지 않음 (cron 은 확인한 서버만 따로 씀)
+	rfPicked  *rfChoice
 	// routeXML 이 true 면 prepare 가 classifyTargets 로 XML 대상(xml_host_prefix, -user-xml)을 나눈다 (bios·check·allcheck 가 켬).
 	routeXML bool
 	userXML  string // -user-xml: 모두 XML 로 점검할 대상 목록 파일 (bios 만, 비면 없음)
@@ -117,6 +127,15 @@ type commonOpts struct {
 	// targetsPaste 가 true 면 prepare 의 targetsArg 를 줄 단위(user.txt 형식: "hostname" 또는 "hostname 태그")로 읽는다
 	// (TUI 붙여넣기용 — 태그 유지). false(-targets 플래그)면 공백·쉼표로 쪼갠 hostname 목록이라 태그가 없다.
 	targetsPaste bool
+}
+
+// link 는 계정 단계에 넘길 옵션입니다. rf.conf 는 이번 실행에서 정한 파일(-rf-conf, 환경변수, "이번만")일 때만 넘깁니다 (나머지는 auth_info 도 같은 순서로 찾음).
+func (o *commonOpts) link(user2, role bool) linkOpts {
+	l := linkOpts{Conf: o.conf, Hosts: o.hosts, User2: user2, Role: role, DryRun: o.dryRun}
+	if c := o.rfPicked; c != nil && (c.Why == rfWhyFlag || c.Why == rfWhyEnv || c.Why == rfWhyOnce) {
+		l.RFConf = c.Path
+	}
+	return l
 }
 
 func newFlagSet(name string) (*flag.FlagSet, *commonOpts) {
@@ -129,7 +148,7 @@ func newFlagSet(name string) (*flag.FlagSet, *commonOpts) {
 	fs.StringVar(&o.retryFrom, "retry-from", "", "이전 결과 폴더 경로 또는 retry.txt 경로 (재시도 모드)")
 	fs.StringVar(&o.hosts, "hosts", "/etc/hosts", "이름 해석에 쓸 hosts 파일")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "설정하지 않고 보낼 요청만 출력")
-	fs.StringVar(&o.rfConf, "rf-conf", "", "2순위(예비) 계정 파일 (기본: 환경변수 "+envRFConf+", 없으면 "+defaultRFConf+"; 파일이 없으면 기능 꺼짐)")
+	fs.StringVar(&o.rfConf, "rf-conf", "", "2순위(예비) 계정 파일 (없으면 환경변수 "+envRFConf+", 저장한 선택, "+defaultRFConf+", bios.sh 폴더 순서로 찾음)")
 	return fs, o
 }
 
@@ -193,22 +212,34 @@ func cmdCheck(args []string) error {
 	}
 	printSummary(rc, o, profilePath)
 
-	run, err := doCheck(rc, checkOpts{Profile: prof, FromDump: o.fromDump, ResultDir: rc.Conf.ResultDir, RetryFromDir: o.retryFrom, ProbeUser2: *user2})
+	pg := hostProgress("접속·조회", len(rc.Targets), "정상")
+	run, err := doCheck(rc, checkOpts{Profile: prof, FromDump: o.fromDump, ResultDir: rc.Conf.ResultDir, RetryFromDir: o.retryFrom,
+		OnHost: func(_ int, h *hostCheck) { pg.Add(okTag(h.Status == "")) }})
+	pg.Stop()
 	if run == nil {
 		return err
 	}
 	ropts := reportOpts{ListMax: *listMax, FailMax: *failMax, Color: useColor()}
 	fmt.Println()
-	writeReport(os.Stdout, run, ropts)
+	writeReport(uiOut(os.Stdout), run, ropts)
+	var hits []uitext.HTTPHit
+	for _, h := range run.Hosts {
+		if h.HTTP >= 300 {
+			hits = append(hits, uitext.HTTPHit{Code: h.HTTP, N: 1})
+		}
+	}
+	printNotesFor(os.Stdout, hits)
 	if run.Retry != nil {
 		// 재시도 병합 블록은 dry-run·설정(Y/N) 출력까지 끝난 터미널 맨 끝에 둔다.
-		defer writeRetryMergeSection(os.Stdout, run.Retry, run.Dir, painter{ropts.Color})
+		defer writeRetryMergeSection(uiOut(os.Stdout), run.Retry, run.Dir, painter{ropts.Color})
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "경고: 결과 파일 기록 중 오류: "+err.Error())
 	}
-	// 1순위 계정이 없어 2순위로 접속한 호스트가 있으면 계정 생성을 제안한다 (기본 Y, 터미널일 때만 묻는다).
-	if aerr := offerAccountCreate(acctScope(rc, *user2, *role), run, o.dryRun, *noPrompt, *stdinOK, os.Stdin, os.Stdout, ropts); aerr != nil {
+	// user1 으로 로그인되지 않은 서버가 있으면 만들지 묻고 auth_info 로 넘긴다 (터미널일 때만 묻는다).
+	lo := o.link(*user2, *role)
+	lo.NoAsk, lo.StdinOK = *noPrompt, *stdinOK
+	if aerr := offerAccountLink(rc, run, lo, os.Stdin, uiOut(os.Stdout), ropts.Color); aerr != nil {
 		fmt.Fprintln(os.Stderr, "경고: 계정 생성 단계 오류: "+aerr.Error())
 	}
 	if o.dryRun {
@@ -218,7 +249,7 @@ func cmdCheck(args []string) error {
 		}
 		return err
 	}
-	if aerr := confirmApplyStdin(rc, run, os.Stdin, *stdinOK, os.Stdout, *noPrompt, ropts); aerr != nil {
+	if aerr := confirmApplyStdin(rc, run, os.Stdin, *stdinOK, uiOut(os.Stdout), *noPrompt, ropts); aerr != nil {
 		return aerr
 	}
 	return err
@@ -317,28 +348,68 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 	}
 	rc := &runContext{Conf: conf, Targets: targets, ToolDir: toolDir(o.conf)}
 	if o.fromDump == "" {
-		if rc.Password, err = readPassword(conf.PassFile, conf.KeyFile); err != nil {
+		if err := o.loadCreds(rc); err != nil {
 			return nil, err
 		}
-		path, explicit := rfConfPath(o.rfConf)
-		fb, warns, err := loadRFConfEnc(path, conf.RFEncFile, conf.KeyFile)
-		if err != nil {
-			return nil, err
+		if !o.dryRun || accountBuild { // auth_info 의 미리보기는 로그인까지는 한다
+			holdRun(retryFromPath)
+			startLogs(o.conf, conf)
+			if !o.noHistory {
+				addHistory(runHome(o.conf), o.hosts, targets, time.Now())
+			}
 		}
-		for _, warn := range warns {
-			fmt.Fprintln(prepareWarnOut, "경고: "+warn)
-		}
-		if fb == nil && explicit {
-			fmt.Fprintf(prepareWarnOut, "알림: 2순위 계정 파일 %s 이(가) 없어 2순위 계정 기능을 쓰지 않습니다\n", path)
-		}
-		rc.Fallback = fb
 	}
 	return rc, nil
+}
+
+// loadCreds 는 user1 비밀번호와 관리자 계정(rf.conf)을 rc 에 채웁니다.
+func (o *commonOpts) loadCreds(rc *runContext) (err error) {
+	conf := rc.Conf
+	if rc.Password, err = readPassword(conf.PassFile, conf.KeyFile); err != nil {
+		return err
+	}
+	rf, err := o.pickRF(conf)
+	if err != nil || rf.Path == "" {
+		return err
+	}
+	fb, warns, err := loadRFConfEnc(rf.Path, conf.RFEncFile, conf.KeyFile)
+	if err != nil {
+		return err
+	}
+	for _, warn := range warns {
+		fmt.Fprintln(prepareWarnOut, "경고: "+warn)
+	}
+	rc.Fallback = fb
+	return nil
+}
+
+// pickRF 는 쓸 rf.conf 를 한 번만 정하고(같은 실행에서 다시 묻지 않음) 어느 파일인지 알립니다.
+func (o *commonOpts) pickRF(conf *Config) (rfChoice, error) {
+	if o.rfPicked != nil {
+		return *o.rfPicked, nil
+	}
+	var ask *rfAsk
+	if !o.noAsk {
+		ask = newRFAsk()
+	}
+	c, err := pickRFConf(o.rfConf, conf, o.conf, ask, prepareWarnOut)
+	if err != nil {
+		return c, err
+	}
+	o.rfPicked = &c
+	if c.Path != "" {
+		fmt.Fprintf(prepareWarnOut, "%s%s (%s)\n", rfNotePrefix, c.Path, c.Why)
+	}
+	return c, nil
 }
 
 // printSummary 는 해석된 설정·대상 요약을 출력합니다 (비밀번호는 출력하지 않는다).
 func printSummary(rc *runContext, o *commonOpts, profilePath string) {
 	c := rc.Conf
+	if uiKO {
+		printSummaryKO(rc, o, profilePath)
+		return
+	}
 	fmt.Printf("설정: %s (user=%s, concurrency=%d, timeout=%s, insecure=%t, retries=%d, auth_fail_stop=%d)\n",
 		o.conf, c.User, c.Concurrency, c.Timeout, c.Insecure, c.Retries, c.AuthFailStop)
 
@@ -368,5 +439,49 @@ func printSummary(rc *runContext, o *commonOpts, profilePath string) {
 		fmt.Printf("모드: dry-run (비밀번호 복호화 성공: %s)\n", c.PassFile)
 	default:
 		fmt.Printf("모드: 실제 접속 (비밀번호 복호화 성공: %s)\n", c.PassFile)
+	}
+}
+
+// printSummaryKO 는 터미널 화면에 쓰는 한글 요약입니다 (파이프·파일 출력은 printSummary 의 예전 형식 그대로).
+func printSummaryKO(rc *runContext, o *commonOpts, profilePath string) {
+	c := rc.Conf
+	cert, stop := "인증서 확인", "멈추지 않음"
+	if c.Insecure {
+		cert = "인증서 확인 안 함"
+	}
+	if c.AuthFailStop > 0 {
+		stop = fmt.Sprintf("%d대 거부되면 멈춤", c.AuthFailStop)
+	}
+	fmt.Printf("설정    %s (계정 %s, 동시 %d대, 대기 %s, %s, 재시도 %d번, 로그인 %s)\n",
+		o.conf, c.User, c.Concurrency, c.Timeout, cert, c.Retries, stop)
+	var noEntry []string
+	for _, t := range rc.Targets {
+		if t.Err == StatusNoHostsEntry {
+			noEntry = append(noEntry, t.Input)
+		}
+	}
+	fmt.Printf("대상    %d대", len(rc.Targets))
+	if len(noEntry) > 0 {
+		show := noEntry
+		if len(show) > 10 {
+			show = show[:10]
+		}
+		fmt.Printf("  (hosts 에 없음 %d대: %s", len(noEntry), strings.Join(show, ", "))
+		if n := len(noEntry) - len(show); n > 0 {
+			fmt.Printf(" 외 %d대", n)
+		}
+		fmt.Print(")")
+	}
+	fmt.Println()
+	if profilePath != "" {
+		fmt.Printf("프로파일 %s (%s)\n", o.profile, profilePath)
+	}
+	switch {
+	case o.fromDump != "":
+		fmt.Printf("방식    저장한 덤프 읽기 (%s), 접속 안 함\n", o.fromDump)
+	case o.dryRun:
+		fmt.Println("방식    미리보기 (-dry-run), 접속 안 함")
+	default:
+		fmt.Println("방식    서버에 접속해서 읽기")
 	}
 }

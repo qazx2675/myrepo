@@ -73,7 +73,7 @@ func TestThreeNames(t *testing.T) {
 	// 80칸: hostname·서비스 IP·관리 IP 가 모두 보이고 벤더·상세는 없음. 잘린 상태는 맨 아래 줄에.
 	out := s.render(80, 30)
 	screen := esc.ReplaceAllString(strings.Join(out, "\n"), "")
-	for _, x := range []string{"web1", "10.0.1.1", "10.0.2.1", "user1=TIMEOUT"} {
+	for _, x := range []string{"web1", "10.0.1.1", "10.0.2.1", "user1 시간 초과"} {
 		if !strings.Contains(screen, x) {
 			t.Errorf("80칸에 %q 없음\n%s", x, screen)
 		}
@@ -85,7 +85,7 @@ func TestThreeNames(t *testing.T) {
 		t.Error("넓은 창에 모델 없음")
 	}
 	s.key(tuiKey{k: tkEnter})
-	if out := strings.Join(s.render(100, 30), "\n"); !strings.Contains(out, "서비스 IP: 10.0.1.1") || !strings.Contains(out, "관리 IP  : 10.0.2.1") {
+	if out := strings.Join(s.render(100, 30), "\n"); !strings.Contains(out, "서비스 IP   : 10.0.1.1") || !strings.Contains(out, "관리 IP     : 10.0.2.1") {
 		t.Error(out)
 	}
 	s.key(tuiKey{k: tkEsc})
@@ -107,7 +107,7 @@ func TestNarrowStatusLine(t *testing.T) {
 	s := newState(tb, t.TempDir())
 	s.sel = keyAll
 	out := esc.ReplaceAllString(strings.Join(s.render(80, 24), "\n"), "")
-	if !strings.Contains(out, "→ longhost0001 user1=OK user2=NEED_CREATE") || !strings.Contains(out, "192.168.100.101") || !strings.Contains(out, "192.168.200.101") {
+	if !strings.Contains(out, "→ longhost0001  user1 정상 · user2 생성 필요") || !strings.Contains(out, "192.168.100.101") || !strings.Contains(out, "192.168.200.101") {
 		t.Error(out)
 	}
 }

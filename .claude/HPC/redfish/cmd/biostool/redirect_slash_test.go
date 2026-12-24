@@ -5,27 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"biostool/internal/mockbmc"
 )
-
-// HPE iLO4 처럼 끝 "/" 없는 요청에 모두 308 을 주는 BMC 에서 점검·계정 생성이 끝까지 되어야 한다.
-func TestAccountCreateSlashRedirect(t *testing.T) {
-	s := startMockTree(t, "hpe-dl360gen10", func(o *mockbmc.Options) {
-		o.User, o.Pass, o.OpenServiceRoot, o.Accounts = fbUser, fbPass, true, &mockbmc.AccountOptions{}
-		o.SlashRedirect = true
-		o.BadLogin400 = true
-	})
-	env := acctEnvFor(t, "hpe")
-	hs := env.probeCreateAll(acctTarget(t, s))
-	if hs[0].Status != acctNeedCreate {
-		t.Fatalf("점검 %s (%s)", hs[0].Status, hs[0].Detail)
-	}
-	env.createGroup(hs)
-	if hs[0].Status != acctCreated {
-		t.Fatalf("생성 %s (%s)", hs[0].Status, hs[0].Detail)
-	}
-}
 
 // POST 는 끝 "/" 만 다른 같은 호스트일 때만 따라간다. 다른 호스트·다른 경로로는 본문을 보내지 않는다.
 func TestPostRedirectSlashOnly(t *testing.T) {
@@ -72,9 +52,5 @@ func TestBadLogin400AndMessageID(t *testing.T) {
 	err := c.statusErr(400, "/x", false, body("InvalidPasswordLength"))
 	if rfStatus(t, err) != StatusHTTPError || !strings.Contains(err.Error(), "InvalidPasswordLength | ") {
 		t.Errorf("사유 누락: %v", err)
-	}
-	// REJECTED 행의 detail 을 만드는 함수도 MessageId 를 남겨야 한다.
-	if got := writeBrief(400, err); !strings.HasPrefix(got, "HTTP 400: InvalidPasswordLength | See @Message") {
-		t.Errorf("writeBrief: %q", got)
 	}
 }

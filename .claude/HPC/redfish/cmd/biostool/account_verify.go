@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 // 두 번째 공용 계정(user2) 실제 로그인 확인·재설정.
@@ -255,7 +257,7 @@ func printVerifyHosts(w io.Writer, hs []*acctHost, max int, note func(h *acctHos
 			fmt.Fprintf(w, "  ... 외 %d대 (account_verify.tsv 참고)\n", len(hs)-max)
 			return
 		}
-		fmt.Fprintf(w, "  %-28s %-15s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"), note(h))
+		fmt.Fprintf(w, "  %-28s %-15s %s\n", shownName(h.Target), orDefault(sanitizeDetail(h.Target.IP), "-"), note(h))
 	}
 }
 
@@ -290,10 +292,18 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	} else {
 		fmt.Fprintf(w, "\n[1/2] 접근 확인 중 (읽기 전용, user1 만 호스트당 로그인 1회 — 1순위 계정이 안 되면 2순위 계정 1회, user2 는 -user2 로 확인)\n")
 	}
+	pg := newAcctProgressOne()
+	pg.start(1, "로그인 확인", n, "정상", "실패")
+	defer pg.stop()
 	sweepHosts(n, workers, rc.Conf.AuthFailStop,
 		func(i int) hostOutcome {
 			groups[i] = env.probeVerify(targets[i])
 			h := groups[i][0]
+			if h.Status == acctPrimaryOK && (len(groups[i]) < 2 || verifyUser2Text(groups[i][1]) == "OK") {
+				pg.add(acctTagOK)
+			} else {
+				pg.add(acctTagFail)
+			}
 			switch {
 			case h.Status == StatusAuthFail:
 				return outAuthFail
@@ -309,7 +319,9 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 			for _, h := range groups[i] {
 				h.Status = StatusSkippedAuthStop
 			}
+			pg.add(acctTagSkip)
 		})
+	pg.stop()
 
 	if af.stateDir != "" {
 		ts, gs := targets, groups // 같은 서버를 다른 이름으로 다시 적은 줄(dup)의 상태도 함께 갱신한다
@@ -364,14 +376,14 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		}
 	}
 	fmt.Fprintf(w, "\n접근 확인 결과 (%d대)\n", n)
-	fmt.Fprintf(w, "  user1(%s) 접속 OK %d / 2순위로만 %d / 인증 실패 %d / 그 밖 %d\n", sanitizeDetail(user1), c1.ok, c1.fb, c1.auth, c1.other)
+	fmt.Fprintf(w, "  user1(%s) 정상 %d / 2순위로만 %d / 로그인 거부 %d / 그 밖 %d\n", sanitizeDetail(user1), c1.ok, c1.fb, c1.auth, c1.other)
 	if env.u1Role {
 		fmt.Fprintf(w, "  user1 권한(-role): Administrator 아님 %d / 확인 못 함 %d — 다르면 BMC 에서 직접 바꾸십시오 (자동 변경 없음)\n", c1.role, c1.roleUnk)
 	} else {
 		fmt.Fprintln(w, "  권한은 비교하지 않았습니다 (비교하려면 -role)")
 	}
 	if withU2 {
-		fmt.Fprintf(w, "  user2(%s) 로그인 OK %d / 실패 %d / 없음 %d / 미확인 %d\n", sanitizeDetail(user2), c2.ok, c2.fail, c2.missing, c2.unknown)
+		fmt.Fprintf(w, "  user2(%s) 정상 %d / 로그인 거부 %d / 계정 없음 %d / 확인 못 함 %d\n", sanitizeDetail(user2), c2.ok, c2.fail, c2.missing, c2.unknown)
 	} else {
 		fmt.Fprintln(w, "  user2 는 확인하지 않았습니다 (확인하려면 -user2)")
 	}
@@ -404,6 +416,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	}
 	vpath, werr := writeVerifyResult(dir, groups)
 	fmt.Fprintf(w, "\n확인 결과 파일: %s\n", filepath.ToSlash(vpath))
+	acctHTTPNotes(w, groups...)
 	if len(bad) == 0 {
 		if withU2 {
 			fmt.Fprintln(w, "모든 호스트에서 두 계정이 로그인됩니다. 할 일이 없습니다.")
@@ -507,7 +520,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 				fmt.Fprintf(w, "  ... 외 %d대\n", len(manual)-i)
 				break
 			}
-			fmt.Fprintf(w, "  %-28s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"))
+			fmt.Fprintf(w, "  %-28s %s\n", shownName(h.Target), orDefault(sanitizeDetail(h.Target.IP), "-"))
 		}
 		pr := newTermPrompter(in, w, af.stdinOK)
 		if suspect && !env.dryRun && !af.noPrompt && prInteractive(pr) && !confirmCount(pr, "user1 을 만들", len(manual)) {
@@ -522,7 +535,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 		fmt.Fprintf(w, "\n[3/3] %s 비밀번호 재설정\n", sanitizeDetail(user2))
 	}
 	if len(blocked) > 0 {
-		fmt.Fprintf(w, "%s\n", p.yellow(fmt.Sprintf("※ %s 로그인이 안 되지만 1순위 계정(%s)으로 접속되지 않아(2순위로만 접속) 비밀번호를 재설정할 수 없는 호스트 %d대 — 1순위 계정을 만든 뒤 bash bios.sh access 를 다시 실행하십시오.",
+		fmt.Fprintf(w, "%s\n", p.yellow(fmt.Sprintf("※ %s 로그인이 안 되지만 1순위 계정(%s)으로 접속되지 않아(2순위로만 접속) 비밀번호를 재설정할 수 없는 호스트 %d대 — 1순위 계정을 만든 뒤 auth_info verify 를 다시 실행하십시오.",
 			sanitizeDetail(user2), sanitizeDetail(user1), len(blocked))))
 		printVerifyHosts(w, blocked, af.listMax, func(*acctHost) string { return "" })
 	}
@@ -567,6 +580,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 	writeAcctReport(w, flattenAcct(done), af.listMax, p)
 	path, err := writeAcctResult(dir, flattenAcct(done))
 	fmt.Fprintf(w, "\n계정 작업 결과 파일: %s\n", filepath.ToSlash(path))
+	acctHTTPNotes(w, done...)
 	printAcctDisclaimer(w, "create", env.dryRun)
 	if err == nil {
 		err = werr
@@ -576,7 +590,7 @@ func runAccountVerify(rc *runContext, env *acctEnv, af *accountFlags, dir string
 
 // syncVerifyOK 는 verify -from 으로 다시 확인해 정상(OK)인 호스트를 상태 파일에 반영합니다:
 // 확인 날짜 오늘·결과 OK·실패 횟수 0·제안 중지 해제, todo·보류 파일에서 뺌. 정상이 아닌 결과는 건드리지 않습니다
-// (cron 만 이상 상태를 기록). 수동 조치 안내의 "조치 후 확인: bash bios.sh access -from mgmt_account_todo.txt" 가
+// (cron 만 이상 상태를 기록). 수동 조치 안내의 "조치 후 확인: auth_info verify -from mgmt_account_todo.txt" 가
 // 실제로 제안 중지를 풀어야 cron 의 다음 확인(최대 30일 뒤)까지 기다리지 않습니다. cron 이 실행 중이면 건너뜁니다.
 func syncVerifyOK(dir string, targets []Target, groups [][]*acctHost, w io.Writer) {
 	release, ok, err := acctCronLock(dir)

@@ -91,7 +91,7 @@ func writeAllReport(w io.Writer, r *allRun, o allReportOpts) {
 	fmt.Fprintf(w, "== BIOS 전체 비교 (대상 %s대, %s %d대 / %s) ==\n", commaInt(len(r.Hosts)), o.word(), len(r.Refs), r.Now.Format("2006-01-02 15:04"))
 
 	line := func(label string, n int, color func(string) string, tail string) {
-		s := fmt.Sprintf("%-16s %7s", label, commaInt(n))
+		s := countLine(label, n, 16)
 		if color != nil && n > 0 {
 			s = color(s)
 		}

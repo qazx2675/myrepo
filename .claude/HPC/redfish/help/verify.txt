@@ -1,0 +1,32 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ auth_info verify
+※ 이 도구는 참고용(보조 도구)입니다. 확인·생성·재설정한 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+둘째 칸 5줄 확인
+  태그         svr          3대   숫자 없음
+  태그         ser          2대   숫자 없음
+설정: bios.conf (id=opsadmin(Administrator) — user1 만 확인 (user2 도 확인하려면 -user2), 동시 100)
+대상: 5대, 결과 폴더: /opt/auth_info/results/20261224_230412
+
+[1/2] 접근 확인 중 (읽기 전용, user1 만 호스트당 로그인 1회 — 1순위 계정이 안 되면 2순위 계정 1회, user2 는 -user2 로 확인)
+[로그인 확인] 5/5대 · 정상 3 · 실패 2 · 경과 00:03
+
+접근 확인 결과 (5대)
+  user1(opsadmin) 정상 3 / 2순위로만 1 / 로그인 거부 0 / 그 밖 1
+  권한은 비교하지 않았습니다 (비교하려면 -role)
+  user2 는 확인하지 않았습니다 (확인하려면 -user2)
+
+※ 접근이 안 되는 호스트 2대
+  ser005 [ser]                 192.0.2.15      user1 생성 필요
+  svr008 [svr]                 192.0.2.18      user1 응답 없음  연결 거부 (포트가 닫혀 있음)
+
+확인 결과 파일: /opt/auth_info/results/20261224_230412/account_verify.tsv
+
+[2/2] 없는 계정 생성
+
+만들 계정: opsadmin(Administrator) 1대 (서버 1대)
+  ser005 [ser]                 hpe          ProLiant DL360 Gen11 권한 Administrator
+
+계정을 만들까요? [opsadmin(Administrator) 1대] 재부팅·BIOS 변경은 없습니다. [y/N]: n
+계정을 만들지 않습니다.

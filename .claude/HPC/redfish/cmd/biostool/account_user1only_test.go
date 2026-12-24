@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -108,7 +110,7 @@ func TestCmdVerifyWithoutUser2Conf(t *testing.T) {
 	env := newRTEnv(t, 0, "")
 	user := env.writeFile("user.txt", "127.0.0.1:1")
 	_, err := rtCapture(t, func() error {
-		return cmdAccount([]string{"verify", "-no-prompt", "-conf", env.conf, "-hosts", env.hosts, "-user", user, "-rf-conf", filepath.Join(env.dir, "none")})
+		return cmdAccount([]string{"verify", "-no-prompt", "-conf", env.conf, "-hosts", env.hosts, "-user", user})
 	})
 	if err != nil && strings.Contains(err.Error(), "user2") {
 		t.Fatalf("-user2 없이 user2 를 요구함: %v", err)
@@ -354,9 +356,9 @@ func TestCmdAccountFixDefaultUser1Only(t *testing.T) {
 	must(t, err)
 	must(t, f.Close())
 	host := inputOf(s)
-	env.writeFile(acctTodoName, "# 조치 필요 (bash bios.sh fix)", host+"\t127.0.0.1\tuser2없음\t-")
+	env.writeFile(acctTodoName, "# 조치 필요 (auth_info fix)", host+"\t127.0.0.1\tuser2없음\t-")
 	out, err := rtCapture(t, func() error {
-		return cmdAccount([]string{"fix", "-y", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")})
+		return cmdAccount([]string{"fix", "-y", "-conf", env.conf, "-hosts", env.hosts, "-user", filepath.Join(env.dir, "no-user.txt")})
 	})
 	must(t, err)
 	if _, ok := findMockAcct(s, user2Name); ok {
@@ -376,6 +378,7 @@ func TestCmdAccountFixDefaultUser1Only(t *testing.T) {
 // TUI 기본: 점검 끝 계정 단계에서 user2 는 확인·생성하지 않고 user1 이 없는 호스트에 user1 만 만든다.
 func TestTUIAccountStepDefaultUser1Only(t *testing.T) {
 	a, b, o := acctFlowSetup(t)
+	inProcessLink(t)
 	script := []flowStep{
 		{"profile-result", "qq"},
 		{"profile-result", "qq"},

@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 // 같은 서버(BMC IP)는 어떻게 적어도 한 번만 처리하고 한 대로 센다.
@@ -118,8 +120,13 @@ func TestNameTargets(t *testing.T) {
 	in := []string{"web1-m", "10.0.2.1", "10.0.2.2:8443", "10.0.2.3", "10.0.2.8", "10.0.2.9", "none-m web9", "none2 web9"}
 	ts, err := resolveTargets(in, hosts)
 	must(t, err)
-	nameTargets(ts, hosts, user)
-	for i, want := range []string{"front1 10.0.2.1", "web1 10.0.2.1", "web2.lab:8443 10.0.2.2", "plain3 10.0.2.3", "10.0.2.8 10.0.2.8", "app9 10.0.2.9", "web9 ", "web9 "} {
+	// 저장한 답: front1·web9 는 호스트 이름, app9 는 태그
+	c := &colReader{path: filepath.Join(d, "state", colAnswerName)}
+	must(t, c.save("front1", "host"))
+	must(t, c.save("app9", "tag"))
+	must(t, c.save("WEB9", "host"))
+	nameTargets(ts, hosts, user, c)
+	for i, want := range []string{"front1 10.0.2.1", "web1 10.0.2.1", "web2.lab:8443 10.0.2.2", "plain3 10.0.2.3", "10.0.2.8 10.0.2.8", "10.0.2.9 10.0.2.9", "web9 ", "web9 "} {
 		if got := ts[i].Hostname + " " + ts[i].IP; got != want {
 			t.Errorf("%s: %q, 기대 %q", in[i], got, want)
 		}
@@ -132,7 +139,7 @@ func TestNameTargets(t *testing.T) {
 	// 서버별 관리자(host:bmc1)는 IP·hostname 으로 적은 재실행 목록에서도 찾는다.
 	fb := &fallbackCreds{hosts: func() map[string]fallbackAcct { return map[string]fallbackAcct{"bmc1": {}} }}
 	re := []Target{{Input: "10.0.2.1", Hostname: "10.0.2.1", IP: "10.0.2.1", Tag: "front1"}}
-	nameTargets(re, hosts, "")
+	nameTargets(re, hosts, "", nil)
 	if !fb.forTarget(re[0]).hostSet() {
 		t.Error("서버별 관리자를 찾지 못함", re[0].keys())
 	}

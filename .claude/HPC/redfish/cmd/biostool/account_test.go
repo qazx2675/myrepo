@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -18,13 +20,6 @@ import (
 
 const newPW = `N3w@Pa!ss#1<>&"`
 
-func acctMock(t *testing.T, tree string, ao *mockbmc.AccountOptions) *mockbmc.Server {
-	t.Helper()
-	return startMockTree(t, tree, func(o *mockbmc.Options) {
-		o.User, o.Pass, o.OpenServiceRoot, o.Accounts = fbUser, fbPass, true, ao
-	})
-}
-
 func acctEnvFor(t *testing.T, vendor string) *acctEnv {
 	t.Helper()
 	return &acctEnv{
@@ -33,20 +28,6 @@ func acctEnvFor(t *testing.T, vendor string) *acctEnv {
 		fb:       fbCreds(t, fbConf(vendor)),
 		gap:      -1,
 	}
-}
-
-func acctTarget(t *testing.T, s *mockbmc.Server) Target {
-	t.Helper()
-	return checkRCFor(t, 1, "", s.URL()).Targets[0]
-}
-
-func findMockAcct(s *mockbmc.Server, name string) (mockbmc.Account, bool) {
-	for _, a := range s.Accounts() {
-		if a.UserName == name {
-			return a, true
-		}
-	}
-	return mockbmc.Account{}, false
 }
 
 // ---- 허용목록·본문 검사 ----
@@ -519,7 +500,7 @@ func TestOfferAccountCreateDefaultYes(t *testing.T) {
 	// -no-prompt: 안내만
 	out.Reset()
 	must(t, offerAccountCreate(rc2, run2, false, true, true, pr2, &out, reportOpts{}))
-	if _, ok := findMockAcct(s2, testUser); ok || !strings.Contains(out.String(), "account_create.sh") {
+	if _, ok := findMockAcct(s2, testUser); ok || !strings.Contains(out.String(), "auth_info create") {
 		t.Errorf("-no-prompt: %s", out.String())
 	}
 }

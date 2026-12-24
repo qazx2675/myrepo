@@ -26,7 +26,7 @@ func TestBiosFlowRecheckAfterSetMergesSentHosts(t *testing.T) {
 	swapFlowPlan(t, func(cfg *Config, u *unifiedRun, cmp *compareResult) *setPlan {
 		cmps = append(cmps, cmp)
 		return &setPlan{Items: []setItem{{Host: ub, Attr: "ProcHyperthreading", From: "Disabled", To: "Enabled", Source: SetSrcProfile, hostIdx: 1}}}
-	}, func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}) (*setOutcome, error) {
+	}, func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}, ...*progress) (*setOutcome, error) {
 		setPending(t, b, hpeSettings, map[string]interface{}{"ProcHyperthreading": "Enabled"})
 		return &setOutcome{Lines: []string{ub + ": 설정 확인 OK"}, OK: 1, Tried: []int{1}}, nil
 	})
@@ -124,7 +124,7 @@ func TestBiosFlowRecheckCancelKeepsOldResult(t *testing.T) {
 	swapFlowPlan(t, func(*Config, *unifiedRun, *compareResult) *setPlan {
 		builds++
 		return &setPlan{Items: []setItem{{Host: ub, Attr: "ProcHyperthreading", From: "Disabled", To: "Enabled", Source: SetSrcProfile, hostIdx: 1}}}
-	}, func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}) (*setOutcome, error) {
+	}, func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}, ...*progress) (*setOutcome, error) {
 		return &setOutcome{Lines: []string{"적용 결과 줄"}, Tried: []int{1, 2}}, nil
 	})
 	script := []flowStep{

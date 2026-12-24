@@ -57,7 +57,7 @@ func formatLine(l ResultLine, color bool) string {
 		return c + s + lnReset
 	}
 	c := lineColor(l)
-	note := lineSafe(l.Note)
+	note := lineSafe(lineNote(l))
 	switch {
 	case lineIsError(l):
 		note = paint(lnRed, note)
@@ -67,10 +67,10 @@ func formatLine(l ResultLine, color bool) string {
 		note = paint(lnYellow, note)
 	}
 	cols := []string{
-		paint(c, "["+lineSafe(l.Tag)+"]") + " " + lineSafe(l.Host),
+		paint(c, "["+lineSafe(uiName(l.Tag))+"]") + " " + lineSafe(l.Host),
 		lineSafe(l.IP), lineSafe(l.Vendor), lineSafe(l.Model), lineSafe(l.BiosVersion), lineSafe(l.Attr),
-		paint(lnGreen, lineSafe(showValue(l.Expected))),
-		paint(c, lineSafe(showValue(l.Current))),
+		paint(lnGreen, lineSafe(uiValue(l.Expected))),
+		paint(c, lineSafe(uiValue(l.Current))),
 		note,
 	}
 	return strings.Join(cols, "\t")

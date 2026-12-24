@@ -16,6 +16,7 @@ caller_pwd="$PWD"
 cd "$(dirname "$0")"
 script_dir="$PWD"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF2'
@@ -55,6 +56,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example allcheck
       exit 0
       ;;
     *)
@@ -154,8 +156,8 @@ reftarget="$(opt_val ref "")"
 fromdump="$(opt_val from-dump "")"
 retryfrom="$(opt_val retry-from "")"
 userxml="$(opt_val user-xml "")"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 
 missing=0
 if [ ! -f "$conf" ]; then

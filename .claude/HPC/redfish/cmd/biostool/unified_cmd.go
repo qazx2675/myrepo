@@ -75,6 +75,7 @@ func cmdBios(args []string) error {
 			return fmt.Errorf("사용법: biostool bios -auto-check|-auto <user> <targets.txt> [옵션]")
 		}
 		autoUser, o.user = rest[0], rest[1]
+		o.noAsk = true
 		if err := fs.Parse(rest[2:]); err != nil { // 위치 인자 뒤의 옵션도 받는다
 			return err
 		}
@@ -132,17 +133,32 @@ func cmdBios(args []string) error {
 		return err
 	}
 	if interactive {
-		if _, err := loadConf(o.conf); err != nil { // 대상을 입력받기 전에 conf 오류를 알린다
+		conf, err := loadConf(o.conf) // 대상을 입력받기 전에 conf 오류를 알린다
+		if err != nil {
 			return err
 		}
+		if o.fromDump == "" { // 화면을 열기 전에 rf.conf 를 정한다 (여러 개면 메뉴)
+			if _, err := o.pickRF(conf); err != nil {
+				return err
+			}
+			startLogs(o.conf, conf)
+		}
 		if ui, err := tuiOpenTTY(); err == nil {
-			return runBiosTUI(ui, biosTUIArgs{O: o, UserSet: explicitUser, Ref: cref, Ignore: ign, User2: *user2, Role: *role}, os.Stdout)
+			return runBiosTUI(ui, biosTUIArgs{O: o, UserSet: explicitUser, Ref: cref, Ignore: ign, User2: *user2, Role: *role}, uiOut(os.Stdout))
 		}
 		if err := validProfileName(o.profile); err != nil { // TUI 를 못 열면 아래 평문 흐름 (프로파일 필요)
 			return err
 		}
 	}
 
+	if o.fromDump == "" && !o.dryRun { // 안내가 진행 줄과 섞이지 않게 먼저. 설정 오류는 아래 prepare 가 알린다
+		if conf, err := loadConf(o.conf); err == nil {
+			startLogs(o.conf, conf)
+			if _, err := o.pickRF(conf); err != nil {
+				return err
+			}
+		}
+	}
 	stages := 3 // 설정 확인 · 접속·조회 · CSV 저장
 	if cref.count() > 0 {
 		stages = 4 // + 기준 조회
@@ -189,7 +205,7 @@ func cmdBios(args []string) error {
 	var warns []string
 	u, err := runUnified(rc, unifiedOpts{
 		Profile: prof, FromDump: o.fromDump, ResultDir: rc.Conf.ResultDir, HostsPath: o.hosts, Ignore: ign,
-		Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, ProbeUser2: autoUser == "" && *user2,
+		Collect: progStage{P: p, Idx: 2, Name: "접속·조회"},
 	})
 	if u == nil {
 		return err
@@ -245,7 +261,8 @@ func cmdBios(args []string) error {
 	fmt.Printf("== 프로파일 %s 점검 (대상 %d대) ==\n", profName, len(rc.Targets))
 	writeResultLines(os.Stdout, plines, color)
 	if cmp != nil {
-		fmt.Printf("\n== 전체비교 (기준: %s, 제외 속성: %s) ==\n", cmp.Label, cmp.Ignore.Source)
+		learnRefNames(cmp.Lines, o.hosts)
+		fmt.Printf("\n== 전체비교 (%s, 제외 속성: %s) ==\n", uiPick(refTitle(cmp.Label, cmp.Lines), "기준: "+cmp.Label), cmp.Ignore.Source)
 		writeResultLines(os.Stdout, cmp.Lines, color)
 		for _, h := range cmp.Hosts {
 			var notes []string
@@ -259,13 +276,18 @@ func cmdBios(args []string) error {
 				notes = append(notes, h.Detail)
 			}
 			if len(notes) > 0 {
-				fmt.Printf("특이사항 %s: %s\n", lineSafe(h.Target.Hostname), lineSafe(strings.Join(notes, "; "))) // Detail 은 BMC 응답에서 옴
+				fmt.Printf("특이사항 %s: %s\n", lineSafe(h.Target.Hostname), uiText(lineSafe(strings.Join(notes, "; ")))) // Detail 은 BMC 응답에서 옴
 			}
 		}
 	}
 	fmt.Printf("\n결과 폴더: %s/ (result.tsv, CSV %d개)\n", dir, len(csvs))
-	// 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 계정 생성을 묻는다 (터미널 입력일 때만, 기본 Y).
-	if aerr := offerAccountCreate(acctScope(rc, *user2, *role), u.Check, false, false, false, os.Stdin, os.Stdout, reportOpts{Color: color}); aerr != nil {
+	notes := plines
+	if cmp != nil {
+		notes = append(append([]ResultLine(nil), plines...), cmp.Lines...)
+	}
+	printHTTPNotes(httpHits(notes))
+	// user1 으로 로그인되지 않은 서버가 있으면 만들지 묻고 auth_info 로 넘긴다 (터미널 입력일 때만).
+	if aerr := offerAccountLink(rc, u.Check, o.link(*user2, *role), os.Stdin, uiOut(os.Stdout), color); aerr != nil {
 		fmt.Fprintln(os.Stderr, "경고: 계정 생성 단계 오류: "+aerr.Error())
 	}
 	return cmpErr

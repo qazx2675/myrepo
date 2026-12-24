@@ -1,0 +1,30 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh ucsm -user ucsm.txt
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+설정    bios.conf (계정 opsadmin, 동시 100대, 대기 3s, 인증서 확인 안 함, 재시도 0번, 로그인 3대 거부되면 멈춤)
+대상    1대
+프로파일 VM (profiles/VM.tsv)
+방식    서버에 접속해서 읽기
+UCSM XML 기대값: profiles/VM.tsv # [xml] 구역 (행 2개, 조회 클래스 2개: biosVfCPUPerformance, biosVfIntelHyperThreadingTech)
+대상은 UCSM(Fabric Interconnect VIP) 주소입니다. 호출: aaaLogin → configResolveClass(읽기) → aaaLogout
+[UCSM 조회] 1/1대 · 정상 1 · 실패 0 · 블레이드 2개 · 경과 00:03
+
+== UCSM BIOS 점검 결과 (XML API, 읽기 전용 / 2026-12-24 23:04) ==
+대상 UCSM 1개 (점검 완료 1개, 오류 0개), 서버(블레이드) 2대
+항목 판정:
+  정상                                             3
+  기준과 다름                                      0
+  다름, 기준값이 확인 전이라 수정하지 않음         1
+  이 서버에 맞는 속성 없음                         4
+  Redfish를 지원하지 않음                          0
+
+[다름, 기준값이 확인 전이라 수정하지 않음] 서버 1대 (항목 1건)
+  ucsm01  sys/chassis-1/blade-2  UCSB-B200-M5
+    hyper_threading  biosVfIntelHyperThreadingTech.vpIntelHyperThreadingTech  기대=enabled  현재=disabled  (프로파일 [xml] 행이 verified=N)
+
+[이 서버에 맞는 속성 없음] 항목 4건 (모델·항목별)
+  UCSB-B200-M5  llc_prefetch  (프로파일 [xml] 구역에 UCSB-B200-M5 의 llc_prefetch 행이 없음) — 서버 2대
+  UCSB-B200-M5  sub_numa_cluster  (프로파일 [xml] 구역에 UCSB-B200-M5 의 sub_numa_cluster 행이 없음) — 서버 2대
+
+* 결과 파일: results/20261224_230412/ucsm_result.tsv

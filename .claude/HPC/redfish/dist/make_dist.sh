@@ -3,7 +3,7 @@
 #
 # 사용법: bash dist/make_dist.sh [출력 폴더]     (기본 results/dist_stage, 있으면 지우고 다시 만듦)
 #   환경변수: GO8 (RHEL8 용 go, 기본 /opt/go1.26.5/bin/go), GO6 (RHEL6 용 Go 1.20, 기본 /opt/go1.20/bin/go)
-# biostool 은 -tags acctonly 로 빌드한다 (account·encrypt 만, BIOS 코드 없음).
+# bin/auth_info_core 는 cmd/biostool 을 -tags acctonly 로 빌드한 것 (계정 기능만, BIOS 코드 없음).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out="${1:-results/dist_stage}"
@@ -37,14 +37,19 @@ printf '%s\n' "$syms" | grep ' main\.cmdAccount$' >/dev/null || { echo "오류: 
 
 build() { # <go> <접미사>
   "$1" version
-  "$1" build -trimpath -tags acctonly -ldflags "-s -w" -o "$out/bin/biostool$2" ./cmd/biostool
+  "$1" build -trimpath -tags acctonly -ldflags "-s -w" -o "$out/bin/auth_info_core$2" ./cmd/biostool
   "$1" build -trimpath -ldflags "-s -w" -o "$out/bin/auth_info$2" ./cmd/auth_info
 }
 build "$GO8" ""
 build "$GO6" _os6
 
-for f in account_create.sh account_verify.sh account_fix_crontab.sh encrypt.sh lib.sh; do put "$f" "$f"; done
-for f in install.sh auth_info.sh bios.sh bios.conf.example user.txt.example rf.conf.example README.md 사용법.txt; do put "dist/$f" "$f"; done
+for f in encrypt.sh lib.sh; do put "$f" "$f"; done
+for f in install.sh auth_info.sh account_create.sh account_verify.sh account_fix_crontab.sh LINK_VERSION bios.conf.example user.txt.example rf.conf.example README.md 사용법.txt; do put "dist/$f" "$f"; done
+mkdir -p "$out/help" # 도움말의 실행 결과 예시
+for f in create verify cron fix passwd encrypt; do put "help/$f.txt" "help/$f.txt"; done
+mkdir -p "$out/fonts" # 한글 글꼴이 없는 서버용 (auth_info korean, OFL)
+cp fonts/NanumGothicCoding-Regular.ttf fonts/OFL.txt "$out/fonts/"
+chmod 644 "$out"/fonts/*
 put dist/gitignore .gitignore
 put dist/gitattributes .gitattributes
 chmod 755 "$out"/*.sh "$out"/bin/*

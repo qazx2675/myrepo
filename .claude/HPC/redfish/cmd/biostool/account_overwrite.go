@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 // account_overwrite.go — account create 전용 규칙.
@@ -311,11 +313,11 @@ func printCreateTail(w io.Writer, dir string, groups [][]*acctHost, verified boo
 		if err := os.WriteFile(path, []byte(strings.Join(list, "\n")+"\n"), 0o600); err != nil {
 			fmt.Fprintln(w, "경고: "+acctRetryFile+" 기록 실패: "+err.Error())
 		} else {
-			fmt.Fprintf(w, "\n시도하지 못했거나 접속하지 못한 서버 %d대 — 이 서버만 다시 실행:\n  bash account_create.sh -user %s%s\n", len(list), filepath.ToSlash(path), opt)
+			fmt.Fprintf(w, "\n시도하지 못했거나 접속하지 못한 서버 %d대 — 이 서버만 다시 실행:\n  auth_info create -user %s%s\n", len(list), filepath.ToSlash(path), opt)
 		}
 	}
 	if !verified {
-		fmt.Fprintln(w, "\n지금은 user2 계정이 있으면 완료로 봅니다. 실제 로그인까지 확인하려면: bash account_create.sh -verify")
+		fmt.Fprintln(w, "\n지금은 user2 계정이 있으면 완료로 봅니다. 실제 로그인까지 확인하려면: auth_info create -verify")
 		fmt.Fprintln(w, "  (로그인되지 않는 계정은 물어본 뒤 설정 비밀번호로 덮어씁니다)")
 	}
 }

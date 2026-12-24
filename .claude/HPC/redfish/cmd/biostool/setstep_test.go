@@ -65,7 +65,7 @@ func confirmPlan(pending bool) *setPlan {
 
 func TestSetStepConfirmScreensApply(t *testing.T) {
 	var gotIncl []bool
-	apply := func(_ *runContext, _ *unifiedRun, p *setPlan, incl bool, _ func(string, string), _ <-chan struct{}) (*setOutcome, error) {
+	apply := func(_ *runContext, _ *unifiedRun, p *setPlan, incl bool, _ func(string, string), _ <-chan struct{}, _ ...*progress) (*setOutcome, error) {
 		gotIncl = append(gotIncl, incl)
 		return &setOutcome{Lines: []string{"적용 결과 줄"}, OK: 2}, nil
 	}
@@ -110,7 +110,7 @@ func TestSetStepConfirmCancel(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			called := false
-			apply := func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}) (*setOutcome, error) {
+			apply := func(*runContext, *unifiedRun, *setPlan, bool, func(string, string), <-chan struct{}, ...*progress) (*setOutcome, error) {
 				called = true
 				return &setOutcome{}, nil
 			}

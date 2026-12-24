@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"biostool/internal/uitext"
 )
 
 // viewCache 는 표나 검색어가 바뀔 때만 다시 계산하는 값입니다 (6400행에서 키마다 계산하면 화면이 밀린다).
@@ -32,6 +34,7 @@ type state struct {
 	page           int            // PgUp/PgDn 이동 행 수 (그릴 때 정함)
 	action         func(*console) // 화면을 잠시 닫고 할 일 (r·c·m)
 	help           bool           // ? 도움말 화면
+	helpTop        int            // 도움말의 첫 줄
 	pick           *picker        // o 결과 선택 화면
 	stats          map[string]*resultInfo
 	dirs           []string // 결과 파일을 찾는 폴더
@@ -115,7 +118,11 @@ func (s *state) key(k tuiKey) bool {
 	case s.pick != nil:
 		s.pickKey(k)
 	case s.help:
-		if k.k == tkEsc || k.k == tkEnter || k.isRune('q') || k.isRune('?') {
+		step := map[tuiKeyKind]int{tkUp: -1, tkDown: 1, tkPgUp: -10, tkPgDn: 10}[k.k]
+		switch {
+		case step != 0:
+			s.helpTop = clamp(s.helpTop+step, len(helpAll()))
+		case k.k == tkEsc || k.k == tkEnter || k.isRune('q') || k.isRune('?'):
 			s.help = false
 		}
 	case s.typing:
@@ -218,7 +225,7 @@ func (s *state) key(k tuiKey) bool {
 		case k.isRune('o'):
 			s.openPicker()
 		case k.isRune('?'):
-			s.help = true
+			s.help, s.helpTop = true, 0
 		case k.isRune('q'):
 			return true
 		}
@@ -277,7 +284,7 @@ func (s *state) footer(w int) []string {
 	case s.pick != nil:
 		return wrap("↑↓ PgUp/PgDn 이동   Enter 불러오기   Esc 돌아가기", w)
 	case s.help:
-		return []string{"Esc 돌아가기"}
+		return []string{"↑↓ PgUp/PgDn 이동   Esc 돌아가기"}
 	case s.detail:
 		return []string{"Esc 목록으로"}
 	case s.typing:
@@ -322,6 +329,36 @@ var helpLines = []string{
 	"  q  Ctrl+C      종료",
 }
 
+// helpAt 은 도움말의 top 번째 줄부터 h 줄입니다. 뒤에는 HTTP 코드 표가 이어집니다.
+func helpAt(top, h int) []string {
+	all := helpAll()
+	if top > len(all)-h {
+		top = len(all) - h
+	}
+	if top < 0 {
+		top = 0
+	}
+	return all[top:min2(top+h, len(all))]
+}
+
+func helpAll() []string {
+	all := append([]string(nil), helpLines...)
+	if !asciiScreen {
+		all = append(all, "HTTP 코드의 뜻 (화면 오른쪽 아래에는 지금 목록에 나온 것만 보입니다)")
+		for _, l := range uitext.HTTPTable() {
+			all = append(all, "  "+strings.TrimSpace(l))
+		}
+	}
+	return all
+}
+
+func min2(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 // render 는 width x height 화면의 줄들을 만듭니다. 마지막 칸은 쓰지 않습니다(자동 줄바꿈·스크롤 방지).
 func (s *state) render(width, height int) []string {
 	w := width - 1
@@ -357,11 +394,23 @@ func (s *state) render(width, height int) []string {
 	if len(foot) > height/3 {
 		foot = foot[:height/3]
 	}
-	h := height - len(out) - len(foot) - 1 // 본문 줄 수 (-1: 아래 구분선)
+	// HTTP 코드 설명: 지금 목록(상세 화면이면 고른 서버)에 나온 코드만, 안내 줄 바로 위 오른쪽에
+	var notes []string
+	switch {
+	case s.help || len(cur.rows) == 0:
+	case s.detail:
+		notes = httpNotes(cur.rows[s.ri:s.ri+1], w)
+	default:
+		notes = httpNotes(cur.rows, w)
+	}
+	if len(notes) > height/4 {
+		notes = notes[:height/4]
+	}
+	h := height - len(out) - len(foot) - len(notes) - 1 // 본문 줄 수 (-1: 아래 구분선)
 
 	var body []string
 	if s.help {
-		for _, l := range helpLines[:clamp(h, len(helpLines)+1)] {
+		for _, l := range helpAt(s.helpTop, h) {
 			if !strings.HasPrefix(l, " ") {
 				l = tuiPaint(true, "1;36", tuiTrunc(l, w))
 			} else {
@@ -379,6 +428,7 @@ func (s *state) render(width, height int) []string {
 	}
 	out = append(out, body...)
 	out = append(out, strings.Repeat("─", w))
+	out = append(out, notes...)
 	for _, f := range foot {
 		out = append(out, paintGroups(tuiTrunc(f, w)))
 	}
@@ -386,16 +436,17 @@ func (s *state) render(width, height int) []string {
 }
 
 func (s *state) detailLines(r row, w, h int) []string {
-	out := []string{"hostname : " + r.host, "서비스 IP: " + r.svc, "관리 IP  : " + r.ip}
+	out := []string{"호스트 이름 : " + hostShown(r), "서비스 IP   : " + r.svc, "관리 IP     : " + r.ip}
 	for i := range out {
 		out[i] = tuiPaint(true, "1", tuiTrunc(out[i], w))
 	}
 	for _, x := range r.sub { // 그 서버의 원래 행을 차례로
 		out = append(out, "")
 		for i, name := range s.t.header {
-			label := tuiPadR(name, 8) + " : "
+			name, val := koCell(name, x.cells[i])
+			label := tuiPadR(name, 11) + " : "
 			n := tuiStrWidth(label)
-			for j, part := range wrap(x.cells[i], w-n) {
+			for j, part := range wrap(val, w-n) {
 				if j > 0 {
 					label = strings.Repeat(" ", n)
 				}
@@ -435,7 +486,7 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 		if it.key == keyProblem || it.key == keyAll {
 			indent = " "
 		}
-		text := tuiPadR(indent+it.label, lw-len(count)-1) + " " + count
+		text := tuiPadR(indent+koName(it.label), lw-len(count)-1) + " " + count
 		st := it.color
 		if i == si {
 			selLine, st = len(left), selStyle(!s.right)
@@ -464,13 +515,16 @@ func (s *state) listLines(its []item, si, w, h int) []string {
 }
 
 func (s *state) tableLines(key string, rows []row, server bool, w, h int) []string {
-	heads := []string{"hostname", "서비스 IP", "관리 IP", "계정", "상태", "벤더", "모델", "상세"}
+	heads := []string{"호스트 이름", "서비스 IP", "관리 IP", "계정", "상태", "벤더", "모델", "상세"}
 	if server {
 		heads[3], heads[4] = "user1", "user2"
 	}
 	// 서버 분류가 아니면 계정 상태는 "상태" 칸에 합쳐 있으므로 계정 칸을 쓰지 않는다.
 	cells := func(r row) []string {
-		return []string{r.host, r.svc, r.ip, r.account, r.result, r.vendor, r.model, r.detail}
+		if server {
+			return []string{hostShown(r), r.svc, r.ip, koResult("user1=" + r.account)[6:], koResult("user2=" + r.result)[6:], r.vendor, r.model, koDetail(r.detail)}
+		}
+		return []string{hostShown(r), r.svc, r.ip, r.account, koResult(r.result), r.vendor, r.model, koDetail(r.detail)}
 	}
 	const n = 7 // 상세를 뺀 열 수 (상세는 남는 폭)
 	full := s.view.widths[key]
@@ -491,7 +545,7 @@ func (s *state) tableLines(key string, rows []row, server bool, w, h int) []stri
 	cw := append([]int(nil), full...) // 아래에서 창 폭에 맞춰 줄인다
 	low := 12                         // 상태 칸을 먼저 줄이는 한도
 	if !server {
-		cw[3], low = 0, 26 // "user1=OK user2=NEED_CREATE" 가 보이게
+		cw[3], low = 0, 30 // "user1 정상 · user2 생성 필요" 가 보이게
 	}
 	// 좁으면 모델·벤더·상세 열을 차례로 숨기고(상세 화면에는 모두 나옴), 그래도 넘치면 상태·hostname·IP 순으로 줄인다.
 	// 상태나 hostname 이 잘리면 고른 서버의 것을 맨 아래 줄에 다시 보이므로 IP 를 가장 늦게 줄인다. 상세 칸은 최소 8칸.
@@ -560,7 +614,7 @@ func (s *state) tableLines(key string, rows []row, server bool, w, h int) []stri
 		if server {
 			st = "user1=" + r.account + " user2=" + r.result
 		}
-		out = append(out, tuiPaint(true, "1;33", tuiTrunc(" → "+r.host+" "+st, w)))
+		out = append(out, tuiPaint(true, "1;33", tuiTrunc(" → "+hostShown(r)+"  "+koResult(st), w)))
 	}
 	return out
 }

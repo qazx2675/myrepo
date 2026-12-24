@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -24,32 +26,6 @@ type acctState struct {
 	// IP·Detail 은 todo 작성용 마지막 확인 정보입니다 (6·7번째 열, 옛 5열 파일도 읽음).
 	IP     string
 	Detail string
-}
-
-// normalizeAcctKey 는 상태 키(호스트 입력 정규화)를 돌려줍니다.
-func normalizeAcctKey(s string) string {
-	return strings.ToLower(strings.TrimSpace(s))
-}
-
-func acctClean(s string) string {
-	return strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(s)
-}
-
-// acctDash 는 빈 값을 "-" 로 씁니다 (탭 칸이 비어 줄이 어긋나 보이지 않게). acctUnDash 는 그 반대.
-func acctDash(s string) string {
-	s = strings.TrimSpace(acctClean(s))
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
-func acctUnDash(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "-" {
-		return ""
-	}
-	return s
 }
 
 // loadAcctState 는 상태 파일을 읽습니다. 파일이 없으면 빈 맵. 깨진 줄은 건너뜁니다.

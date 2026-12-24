@@ -12,6 +12,7 @@ set -euo pipefail
 caller_pwd="$PWD"
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF'
@@ -39,6 +40,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example ucsm
       exit 0
       ;;
     *)
@@ -76,8 +78,8 @@ conf="$(opt_val conf bios.conf)"
 userfile="$(opt_val user user.txt)"
 profdir="$(conf_val "$conf" profile_dir profiles)"
 profile="$(opt_val profile VM)"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 
 missing=0
 if [ ! -f "$conf" ]; then

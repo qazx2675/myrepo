@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -420,7 +422,7 @@ func TestCronLogFormatAndLoad(t *testing.T) {
 			lines = append(lines, l)
 		}
 	}
-	if !regexp.MustCompile(`^=== 2026-12-19 00:00:01 ~ \d\d:\d\d:\d\d  예정 7 / 완료 7 / 정상 외 6 / 미완료 0$`).MatchString(lines[0]) {
+	if !regexp.MustCompile(`^=== 2026-12-19 00:00:01 ~ \d\d:\d\d:\d\d  auth_info verify -cron  예정 7대 · 점검 7대 · 정상 1 · 정상 외 6 · 미완료 0$`).MatchString(lines[0]) {
 		t.Errorf("요약줄 %q", lines[0])
 	}
 	if !regexp.MustCompile(`^    부하: CPU 평균 \d+\.\d% 최대 \d+\.\d% · 메모리 평균 \d+MB 최대 \d+MB · 동시 \d+~\d+$`).MatchString(lines[1]) {
@@ -449,7 +451,7 @@ func TestCronLogFormatAndLoad(t *testing.T) {
 	}
 	todop := filepath.Join(dir, acctTodoName)
 	todo := readFileT(t, todop)
-	if !strings.HasPrefix(todo, "# 조치 필요 (bash bios.sh fix)\n") {
+	if !strings.HasPrefix(todo, "# 조치 필요 (auth_info fix)\n") {
 		t.Errorf("todo 머리줄:\n%s", todo)
 	}
 	for _, s := range []string{acctResNoU1, acctResNoU2, acctResRole, acctResLogin} {
@@ -555,17 +557,17 @@ func TestVerifyFromTodo(t *testing.T) {
 	must(t, f.Close())
 	host := strings.TrimPrefix(s.URL(), "https://")
 	from := env.writeFile("todo.txt",
-		"# 조치 필요 (bash bios.sh fix)",
+		"# 조치 필요 (auth_info fix)",
 		"",
 		"#muted\t"+host+"\t127.0.0.1\tuser2없음\t-", // 제안 중지 줄도 대상 (수동 조치 뒤 확인용)
 		strings.ToUpper(host)+"\t127.0.0.1\tuser2없음\t-",
 	)
 	out, err := rtCapture(t, func() error {
 		return cmdAccount([]string{"verify", "-user2", "-from", from, "-no-prompt", "-conf", env.conf, "-hosts", env.hosts,
-			"-user", filepath.Join(env.dir, "no-user.txt"), "-rf-conf", filepath.Join(env.dir, "none")})
+			"-user", filepath.Join(env.dir, "no-user.txt")})
 	})
 	must(t, err)
-	if !strings.Contains(out, "대상: 1개") || !strings.Contains(out, "모든 호스트에서 두 계정이 로그인됩니다") {
+	if !strings.Contains(out, "대상: 1대") || !strings.Contains(out, "모든 호스트에서 두 계정이 로그인됩니다") {
 		t.Errorf("out:\n%s", out)
 	}
 	if _, err := readFromList(env.writeFile("empty.txt", "# only comment", "")); err == nil {

@@ -3,7 +3,11 @@ package main
 // resultconv.go — 프로파일 점검 결과(hostCheck)와 전체비교 결과(allHost)를 화면·CSV 공통 줄(ResultLine)로 바꿉니다.
 // 태그는 tagFor, 값 표시는 showValue("-"·빈 값 → (N/A)), 비고는 원래 상태명입니다 (계획서_v0.2_TUI.md).
 
-import "sort"
+import (
+	"path/filepath"
+	"sort"
+	"strings"
+)
 
 // profileLines 는 프로파일 점검 결과를 호스트 입력 순서·항목 순서대로 줄로 바꿉니다.
 // 호스트 단위 오류는 Attr "-" 인 HostError 줄 1개(태그 N/A, 비고 = 오류 상태)입니다.
@@ -20,6 +24,7 @@ func profileLines(hosts []*hostCheck) []ResultLine {
 		if h.Status != "" {
 			l := base
 			l.Tag, l.Attr, l.Expected, l.Current, l.Note, l.HostError = TagNA, "-", naValue, naValue, withNote(h.Status, h.ProtoNote), true
+			l.HTTP = h.HTTP
 			out = append(out, l)
 			continue
 		}
@@ -78,6 +83,9 @@ func compareLines(h *allHost, ign *ignoreSet) []ResultLine {
 		base.RefHost, base.RefIP = base.Host, base.IP
 	} else if h.compared() && h.Ref != nil {
 		base.RefHost, base.RefIP = h.Ref.Target.Hostname, dash(h.Ref.Target.IP)
+		if strings.HasPrefix(h.Ref.ID, "json|") {
+			base.RefLabel = filepath.Base(h.Ref.Target.Input)
+		}
 	}
 	if h.Status == StatusIsReference && h.Snap != nil && h.Snap.Attrs != nil {
 		return referenceLines(base, h.Snap.Attrs, ign)
@@ -85,6 +93,7 @@ func compareLines(h *allHost, ign *ignoreSet) []ResultLine {
 	if !h.compared() || h.Ref == nil || h.Ref.Snap == nil {
 		l := base
 		l.Tag, l.Attr, l.Expected, l.Current, l.Note, l.HostError = TagNA, "-", naValue, naValue, h.Status, true
+		l.HTTP = h.HTTP
 		if h.Status == StatusXMLReadOnly { // XML 대상은 오류가 아니라 비교 제외 (화면은 회색)
 			l.Note = xmlCompareNote
 		}

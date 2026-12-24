@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -259,7 +261,7 @@ func TestCreateFromTodoAdminFailDeferred(t *testing.T) {
 	in := func(i int) string { return ins[i] } // runAccountCreate 가 rc.Targets 순서를 바꾸므로 미리 복사
 	todo := filepath.Join(t.TempDir(), "mgmt_account_todo.txt")
 	var b strings.Builder
-	b.WriteString("# 조치 필요 (bash bios.sh fix)\n")
+	b.WriteString("# 조치 필요 (auth_info fix)\n")
 	for i := 0; i < 4; i++ {
 		b.WriteString(in(i) + "\t127.0.0.1\t로그인실패\tuser1(mgmt1) 로그인 거부 (2순위 계정도 안 됨/없음): 1순위 계정 인증 실패, 2순위 계정도 실패 (HPE)\n")
 	}

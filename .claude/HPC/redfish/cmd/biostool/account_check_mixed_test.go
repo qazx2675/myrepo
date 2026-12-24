@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -12,16 +14,6 @@ import (
 //   ① 관리자 ID 빈 입력 → 바로 끝내지 않고 user1 없는 호스트를 건너뛸지 묻는다
 //   ② user2 권한 질문이 실패해도 user1 없는 호스트 단계(3)·4단계는 계속한다
 //   ③ 수동 입력으로 만든 호스트의 user2 가 "권한이 정해지지 않아" 거부되지 않는다
-
-// dellPrimarySlots 는 1순위 계정(testUser)만 있고 user2 는 없는 Dell 슬롯 목록입니다.
-func dellPrimarySlots() []mockbmc.Account {
-	return []mockbmc.Account{
-		{}, // 1: 익명
-		{UserName: "root", Password: "calvin", RoleID: "Administrator", Enabled: true},
-		{UserName: testUser, Password: testPass, RoleID: "Administrator", Enabled: true},
-		{}, {}, {},
-	}
-}
 
 // mixedRun 은 A(Dell, 1순위 접속, user2 없음) + B(HPE, 1순위 없음) 두 대를 점검한 결과입니다.
 // bAdmin 이 true 면 B 는 rf.conf 로도 거부되는 관리자 계정(mgrUser) mock, false 면 rf.conf hpe 계정이 유효한 mock 입니다.
@@ -40,7 +32,7 @@ func mixedRun(t *testing.T, bAdmin bool, fb string, role string) (a, b *mockbmc.
 	}
 	withUser2(t, rc)
 	rc.Conf.User2Role = role
-	run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	ha, hb := run.Hosts[0], run.Hosts[1]
 	if ha.Status != "" || ha.CredSource != credPrimary || ha.user2 != acctNeedCreate {
@@ -160,7 +152,7 @@ func TestOfferBlankAdminAsksSkip(t *testing.T) {
 		if n := strings.Count(o, idPrompt); n != 2 {
 			t.Errorf("관리자 ID 질문 %d회 (기대 2):\n%s", n, o)
 		}
-		if !strings.Contains(o, "건너뜀: 1대 (남은 조치: bash bios.sh fix)") {
+		if !strings.Contains(o, "건너뜀: 1대 (남은 조치: auth_info fix)") {
 			t.Errorf("건너뜀 안내 없음:\n%s", o)
 		}
 		if *calls != 0 || len(s.Accounts()) != 0 {

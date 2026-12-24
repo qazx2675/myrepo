@@ -1,9 +1,10 @@
+//go:build acctonly
+
 package main
 
 import (
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -59,19 +60,6 @@ const credManual = "manual"
 // 입력이 틀릴 때마다 호스트마다 실패가 1회씩 늘어 계정 잠금에 가까워집니다.
 const manualMaxRounds = 3
 
-// offerAccountCreate 는 check 결과에서 계정이 빠진 호스트를 모아 계정 생성을 제안합니다 (위 1·2·3).
-// 대상이 없거나 덤프 읽기면 아무것도 하지 않습니다.
-func offerAccountCreate(rc *runContext, run *checkRun, dryRun, noPrompt, stdinOK bool, in *os.File, w io.Writer, o reportOpts) error {
-	changed, err := offerAccountCreateP(rc, run, dryRun, noPrompt, newTermPrompter(in, w, stdinOK), o)
-	// 바뀐 호스트 전부(user2 만 만든 호스트 포함)를 다시 점검해 원래 결과 파일을 갱신한다 (TUI 는 accountStep 이 TUI 안에서 한다).
-	if !dryRun && len(changed) > 0 {
-		if rerr := recheckChanged(rc, run, changed, w, o.Color); rerr != nil {
-			fmt.Fprintln(w, "경고: 재점검 결과 기록 중 오류: "+rerr.Error())
-		}
-	}
-	return err
-}
-
 // offerAccountCreateP 는 offerAccountCreate 와 같은 흐름이며 질문·입력·진행 표시를 pr 로 합니다 (터미널 newTermPrompter, TUI newTUIPrompter).
 // changed 는 계정이 만들어졌거나(CREATED) 비밀번호를 다시 정했거나(PASS_RESET) 권한을 바꾼(ROLE_UPDATED) 호스트 전부입니다
 // (user2 만 만든 호스트 포함, 처리한 순서·중복 없음).
@@ -81,6 +69,10 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	}
 	w := pr.Out()
 	defer prFlushOut(pr)
+	intro := w
+	if o.Asked { // bios.sh 가 이미 목록을 보여 주고 물었다
+		intro = io.Discard
+	}
 	var fb, u2, unfix, chk2 []*hostCheck
 	seen := map[string]bool{} // 같은 서버를 두 이름으로 적었으면 처음 것만 (한 BMC 에 두 번 만들지 않게)
 	for _, h := range run.Hosts {
@@ -113,27 +105,27 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	if len(unfix) > 0 {
 		path, err := writeAcctHostList(run.Dir, acctUnfixableFile, unfix)
 		if err != nil {
-			fmt.Fprintln(w, "경고: "+acctUnfixableFile+" 기록 실패: "+err.Error())
+			fmt.Fprintln(intro, "경고: "+acctUnfixableFile+" 기록 실패: "+err.Error())
 		}
-		fmt.Fprintf(w, "\n%s\n", p.yellow(fmt.Sprintf("※ rf.conf 계정으로는 계정을 만들 수 없는 호스트 %d대 — 1순위 계정(%s) 인증 실패, 2순위(rf.conf) 계정도 없거나 거부됨 → %s", len(unfix), rc.Conf.User, filepath.ToSlash(path))))
+		fmt.Fprintf(intro, "\n%s\n", p.yellow(fmt.Sprintf("※ rf.conf 계정으로는 계정을 만들 수 없는 호스트 %d대 — 1순위 계정(%s) 인증 실패, 2순위(rf.conf) 계정도 없거나 거부됨 → %s", len(unfix), rc.Conf.User, filepath.ToSlash(path))))
 		for i, h := range unfix {
 			if i >= 10 {
-				fmt.Fprintf(w, "  ... 외 %d대\n", len(unfix)-i)
+				fmt.Fprintf(intro, "  ... 외 %d대\n", len(unfix)-i)
 				break
 			}
 			v := "-"
 			if h.authVendor != "" {
 				v = vendorLabel(h.authVendor)
 			}
-			fmt.Fprintf(w, "  %-28s %-15s %-10s %s\n", sanitizeDetail(h.Target.Hostname), orDefault(sanitizeDetail(h.Target.IP), "-"), v, orDefault(sanitizeDetail(h.Detail), "-"))
+			fmt.Fprintf(intro, "  %-28s %-15s %-10s %s\n", shownName(h.Target), orDefault(sanitizeDetail(h.Target.IP), "-"), v, orDefault(sanitizeDetail(h.Detail), "-"))
 		}
 	}
 	if len(fb) > 0 {
-		fmt.Fprintf(w, "\n%s\n", p.cyan(fmt.Sprintf("※ 1순위 계정(%s)으로 로그인되지 않아 2순위(rf.conf) 계정으로 점검한 호스트 %d대 — 1순위 계정을 만들 수 있습니다.", rc.Conf.User, len(fb))))
+		fmt.Fprintf(intro, "\n%s\n", p.cyan(fmt.Sprintf("※ 1순위 계정(%s)으로 로그인되지 않아 2순위(rf.conf) 계정으로 점검한 호스트 %d대 — 1순위 계정을 만들 수 있습니다.", rc.Conf.User, len(fb))))
 		if path, err := writeAcctHostList(run.Dir, acctTargetsFile, fb); err != nil {
-			fmt.Fprintln(w, "경고: "+acctTargetsFile+" 기록 실패: "+err.Error())
+			fmt.Fprintln(intro, "경고: "+acctTargetsFile+" 기록 실패: "+err.Error())
 		} else {
-			fmt.Fprintf(w, "생성 대상 목록: %s\n", filepath.ToSlash(path))
+			fmt.Fprintf(intro, "생성 대상 목록: %s\n", filepath.ToSlash(path))
 		}
 	}
 	if len(u2) > 0 {
@@ -218,18 +210,28 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 		case dryRun:
 			fmt.Fprintln(w, "dry-run: 아래는 만들 계획입니다 (BMC 에 쓰지 않음, 다시 점검하지 않음).")
 		case noPrompt:
-			fmt.Fprintln(w, "-no-prompt 이므로 묻지 않습니다. 만들려면: bash bios.sh account (또는 bash account_create.sh)")
+			fmt.Fprintln(w, "-no-prompt 이므로 묻지 않습니다. 만들려면: auth_info create")
 			return nil, nil
 		default:
-			if len(needFB) > 0 {
+			if len(needFB) > 0 && !o.Asked {
 				fmt.Fprintln(w, "만든 뒤에는 계정을 만들거나 바꾼 호스트를 모두 다시 점검해 결과를 합쳐 보여 줍니다.")
 			}
-			ok, err := confirmVerifyCreate(pr, createWhat(both), len(both), suspect, af)
-			if err != nil {
-				return nil, err
+			ask := both
+			if o.Asked && !suspect { // user1 은 bios.sh 에서 이미 물었다
+				ask = needU2
+			}
+			ok := true
+			if len(ask) > 0 {
+				if ok, err = confirmVerifyCreate(pr, createWhat(ask), len(ask), suspect, af); err != nil {
+					return nil, err
+				}
+			}
+			if !ok && len(ask) < len(both) {
+				fmt.Fprintln(w, "user2 는 만들지 않습니다. user1 만 만듭니다.")
+				needU2, both, ok = nil, needFB, true
 			}
 			if !ok {
-				fmt.Fprintln(w, "계정을 만들지 않습니다. 나중에: bash bios.sh account (또는 bash account_create.sh)")
+				fmt.Fprintln(w, "계정을 만들지 않습니다. 나중에: auth_info create")
 				proceed = false
 			}
 		}
@@ -264,6 +266,7 @@ func offerAccountCreateP(rc *runContext, run *checkRun, dryRun, noPrompt bool, p
 	changed = changedTargets(done)
 	path, err := writeAcctResult(run.Dir, flattenAcct(done))
 	fmt.Fprintf(w, "\n계정 생성 결과 파일: %s\n", path)
+	acctHTTPNotes(w, done...)
 	printAcctDisclaimer(w, "create", dryRun)
 	if dryRun {
 		return nil, err // dry-run 은 BMC 에 쓰지 않았으므로 바뀐 호스트가 없다 (다시 점검하지 않음)
@@ -337,28 +340,6 @@ func (e *acctEnv) countUser1Listed(hs []*hostCheck, workers int) int {
 	return n
 }
 
-// changedTargets 는 실제로 바뀐 호스트입니다: 계정 칸 중 하나라도 CREATED·ROLE_UPDATED·PASS_RESET 이면 포함합니다
-// (user2 만 만든 호스트도 포함). 같은 호스트(Input)는 한 번만, 처리한 순서대로.
-func changedTargets(done [][]*acctHost) []Target {
-	var out []Target
-	seen := map[string]bool{}
-	for _, g := range done {
-		for _, h := range g {
-			if h == nil {
-				continue
-			}
-			if h.Status != acctCreated && h.Status != acctRoleUpdated && h.Status != acctPassReset {
-				continue
-			}
-			if !seen[h.Target.Input] {
-				seen[h.Target.Input] = true
-				out = append(out, h.Target)
-			}
-		}
-	}
-	return out
-}
-
 // verifyUser2Logins 는 점검에서 1순위 계정으로 접속했고 user2 가 목록에 있던 호스트 hs 에 user2 로 로그인을 호스트당 1회만 해 봅니다
 // (읽기 전용, 재시도 없음). 돌려주는 값은 hs 와 같은 순서의 user2 칸이며 Login 에 acctLoginOK/Fail/Unknown 이 들어갑니다.
 // 로그인 거부(AUTH_FAIL)만 LOGIN_FAIL 이고 통신 오류는 LOGIN_UNKNOWN 입니다. 비밀번호는 어떤 필드에도 넣지 않습니다.
@@ -426,7 +407,7 @@ func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*host
 	user2 := sanitizeDetail(rc.Conf.User2)
 	fmt.Fprintf(w, "\n두 번째 계정 %s 로그인 확인 (1순위 계정으로 접속한 호스트 %d대, 호스트당 1회): OK %d / 거부 %d / 미확인 %d\n", user2, len(cells), ok, len(fails), unknown)
 	if unknown > 0 {
-		fmt.Fprintln(w, p.yellow(fmt.Sprintf("※ %s 로그인 여부를 확인하지 못한 호스트 %d대 (통신 오류 등) — 재설정 대상이 아닙니다. bash bios.sh access 로 다시 확인하십시오.", user2, unknown)))
+		fmt.Fprintln(w, p.yellow(fmt.Sprintf("※ %s 로그인 여부를 확인하지 못한 호스트 %d대 (통신 오류 등) — 재설정 대상이 아닙니다. auth_info verify 로 다시 확인하십시오.", user2, unknown)))
 	}
 	if len(fails) == 0 {
 		return nil
@@ -447,7 +428,7 @@ func verifyAndResetUser2(env *acctEnv, rc *runContext, run *checkRun, hs []*host
 			return nil
 		}
 		if !yes {
-			fmt.Fprintln(w, "비밀번호를 재설정하지 않습니다. 나중에: bash bios.sh access")
+			fmt.Fprintln(w, "비밀번호를 재설정하지 않습니다. 나중에: auth_info verify")
 			return nil
 		}
 	}
@@ -483,14 +464,6 @@ func markNeed(g []*acctHost, h *hostCheck, src string) []*acctHost {
 	return g
 }
 
-// hostVendor 는 점검 결과 h 의 벤더입니다 (Info 가 없으면 AUTH_FAIL 때 식별한 벤더 키, 모르면 "").
-func hostVendor(h *hostCheck) string {
-	if h.Info != nil && h.Info.Vendor != "" {
-		return h.Info.Vendor
-	}
-	return h.authVendor
-}
-
 // manualCreate 는 AUTH_FAIL 호스트에 운영자가 직접 입력한 관리자 계정으로 없는 계정을 만듭니다 (위 3).
 // 입력한 계정으로 호스트마다 로그인 1회 (재시도 없음)이고, 처음 10대는 한 대씩 처리해 절반 이상 실패하면 남은 호스트는
 // 시도하지 않습니다 (runAcctPool 웜업 — 틀린 계정으로 전체에 인증 실패를 남기지 않음). 로그인되지 않았거나 시도하지 않은
@@ -499,7 +472,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 	w := pr.Out()
 	switch {
 	case dryRun:
-		fmt.Fprintln(w, "\ndry-run 이므로 관리자 계정 직접 입력은 묻지 않습니다 (로그인 시도 없음).")
+		fmt.Fprintln(w, "\n미리보기(-dry-run)라서 관리자 계정 직접 입력은 묻지 않습니다 (로그인 시도 없음).")
 		return nil
 	case af.noPrompt:
 		fmt.Fprintln(w, "\n-no-prompt 이므로 관리자 계정 직접 입력은 묻지 않습니다.")
@@ -527,7 +500,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 					break
 				}
 				g := last[i][0]
-				fmt.Fprintf(w, "  %-28s %-15s %s %s\n", sanitizeDetail(g.Target.Hostname), orDefault(sanitizeDetail(g.Target.IP), "-"), g.Status, orDefault(sanitizeDetail(g.Detail), ""))
+				fmt.Fprintf(w, "  %-28s %-15s %s %s\n", shownName(g.Target), orDefault(sanitizeDetail(g.Target.IP), "-"), g.Status, orDefault(sanitizeDetail(g.Detail), ""))
 			}
 			if round >= manualMaxRounds {
 				fmt.Fprintf(w, "관리자 계정 입력은 %d번까지입니다 (호스트마다 인증 실패가 늘어 잠길 수 있음). BMC 에서 직접 확인하십시오.\n", manualMaxRounds)
@@ -541,7 +514,7 @@ func manualCreate(env *acctEnv, hs []*hostCheck, af *accountFlags, dryRun bool, 
 		id, skip := readAdminID(pr, len(remain))
 		if skip {
 			fmt.Fprintln(w, "관리자 계정 직접 입력을 건너뜁니다.")
-			fmt.Fprintf(w, "건너뜀: %d대 (남은 조치: bash bios.sh fix)\n", len(remain))
+			fmt.Fprintf(w, "건너뜀: %d대 (남은 조치: auth_info fix)\n", len(remain))
 			break
 		}
 		if err := validAcctText(id, acctNameMax, false); err != nil {
@@ -665,149 +638,24 @@ func probeUser2(c *Client, name string) (state, roleID string) {
 	return acctNeedCreate, ""
 }
 
-// writeAcctHostList 는 대상 목록 파일을 씁니다 (0600). 한 줄에 "입력값<TAB># 호스트이름 IP" — 첫 열은 user.txt
-// 원문이라 그대로 대상 목록(-user)으로 다시 쓸 수 있습니다 (# 뒤는 주석). 비밀번호·계정 정보는 없습니다.
-func writeAcctHostList(dir, name string, hs []*hostCheck) (string, error) {
-	lines := []string{"# 대상(user.txt 원문)\t# 호스트이름 IP"}
-	for _, h := range hs {
-		t := h.Target
-		lines = append(lines, fmt.Sprintf("%s\t# %s %s", sanitizeDetail(t.ListLine()), orDefault(sanitizeDetail(t.Hostname), "-"), orDefault(sanitizeDetail(t.IP), "-")))
-	}
-	p := filepath.Join(dir, name)
-	return p, writeLines(p, lines)
-}
-
-// recheckChanged 는 계정을 만들거나 바꾼 호스트 전부(changed — user2 만 만든 호스트 포함)를 다시 점검하고(1순위 계정, 안 되면 rf.conf 2순위),
-// 원래 결과에서 그 호스트를 재점검 결과로 바꿔 합친 결과를 보여 줍니다. 바뀌지 않은 호스트는 다시 접속하지 않습니다
-// (1순위 인증 실패 기록을 늘리지 않기 위함). 재점검 결과는 결과 폴더/recheck/<일시>/ 에 check 와 같은 파일 +
-// 합친 결과 CSV(profile_merged_*) 로 남기고, 원래 결과 폴더의 result.tsv·ok.txt·fail.tsv·profile CSV 도 합친 결과로 다시 씁니다
-// (이전 파일은 <이름>_before.<확장자> 로 보관, replaceRunResults). 쓰기(PATCH/POST)는 없습니다 (check 와 같은 읽기 전용).
-func recheckChanged(rc *runContext, run *checkRun, changed []Target, w io.Writer, color bool) error {
-	var ts []Target
-	for _, t := range changed {
-		for _, h := range run.Hosts {
-			if h != nil && h.Target.Input == t.Input {
-				ts = append(ts, t)
-				break
+// changedTargets 는 실제로 바뀐 호스트입니다: 계정 칸 중 하나라도 CREATED·ROLE_UPDATED·PASS_RESET 이면 포함합니다
+// (user2 만 만든 호스트도 포함). 같은 호스트(Input)는 한 번만, 처리한 순서대로.
+func changedTargets(done [][]*acctHost) []Target {
+	var out []Target
+	seen := map[string]bool{}
+	for _, g := range done {
+		for _, h := range g {
+			if h == nil {
+				continue
+			}
+			if h.Status != acctCreated && h.Status != acctRoleUpdated && h.Status != acctPassReset {
+				continue
+			}
+			if !seen[h.Target.Input] {
+				seen[h.Target.Input] = true
+				out = append(out, h.Target)
 			}
 		}
 	}
-	if len(ts) == 0 || run.prof == nil {
-		return nil
-	}
-	fmt.Fprintf(w, "\n계정을 만들거나 바꾼 호스트 %d대를 다시 점검합니다 ...\n", len(ts))
-	sub := *rc
-	sub.Targets = ts
-	re, err := doCheck(&sub, checkOpts{Profile: run.prof, ResultDir: filepath.Join(run.Dir, "recheck")})
-	if re == nil {
-		return err
-	}
-	byInput := map[string]*hostCheck{}
-	for _, h := range re.Hosts {
-		if h != nil {
-			byInput[h.Target.Input] = h
-		}
-	}
-	merged := make([]*hostCheck, len(run.Hosts))
-	cnt := map[string]int{}
-	for i, h := range run.Hosts {
-		merged[i] = h
-		if h == nil {
-			continue
-		}
-		if r := byInput[h.Target.Input]; r != nil {
-			merged[i] = r
-		}
-		cnt[hostProgTag(merged[i])]++
-	}
-	fmt.Fprintf(w, "\n== 재점검 (%d대) ==\n", len(ts))
-	writeResultLines(w, profileLines(re.Hosts), color)
-	fmt.Fprintf(w, "\n합친 결과 (전체 %d대, 재점검 %d대 반영): %s %d대 / %s %d대 / %s %d대 / %s %d대\n",
-		len(merged), len(ts), TagOK, cnt[TagOK], TagDiff, cnt[TagDiff], TagNA, cnt[TagNA], progTagErr, cnt[progTagErr])
-	paths, cerr := writeResultCSVs(re.Dir, "profile_merged_", profileLines(merged))
-	fmt.Fprintf(w, "재점검 결과 폴더: %s/ (result.tsv, 합친 결과 CSV %d개)\n", filepath.ToSlash(re.Dir), len(paths))
-	if err == nil {
-		err = cerr
-	}
-	saved, rerr := replaceRunResults(run.Dir, merged)
-	csvN := 0
-	for _, p := range saved {
-		if strings.HasSuffix(p, ".csv") {
-			csvN++
-			continue
-		}
-		fmt.Fprintf(w, "결과 저장: %s\n", filepath.ToSlash(p))
-	}
-	if csvN > 0 {
-		fmt.Fprintf(w, "결과 저장: 프로파일 CSV %d개 (%s/profile_*.csv)\n", csvN, filepath.ToSlash(run.Dir))
-	}
-	if len(saved) > 0 {
-		fmt.Fprintln(w, "원래 결과를 합친 결과로 바꿨습니다 (이전 파일은 *_before.* 로 보관)")
-	}
-	if err == nil {
-		err = rerr
-	}
-	return err
-}
-
-// runResultTables 는 replaceRunResults 가 옮기고 다시 쓰는 결과 파일 이름입니다 (profile_*.csv 는 따로 찾는다).
-var runResultTables = []string{"result.tsv", "ok.txt", "fail.tsv", "retry.txt"}
-
-// beforeName 은 result.tsv → result_before.tsv 입니다.
-func beforeName(name string) string {
-	ext := filepath.Ext(name)
-	return strings.TrimSuffix(name, ext) + "_before" + ext
-}
-
-// replaceRunResults 는 원래 결과 폴더 dir 의 result.tsv·ok.txt·fail.tsv·retry.txt 와 프로파일 CSV(profile_*.csv)를
-// <이름>_before.<확장자> 로 옮기고, merged(합친 호스트 결과, 점검 순서)로 같은 파일을 다시 씁니다 (모두 0600).
-// 이미 *_before 가 있으면(두 번째 재점검) 처음 것을 지키고 그 파일은 새로 덮어씁니다. 돌려주는 값은 새로 쓴 파일 경로입니다.
-// 전체비교 CSV(compare_*)·run_info.txt 는 건드리지 않습니다.
-func replaceRunResults(dir string, merged []*hostCheck) ([]string, error) {
-	profile := ""
-	if b, err := os.ReadFile(filepath.Join(dir, "result.tsv")); err == nil {
-		if lines := strings.Split(string(b), "\n"); len(lines) > 1 {
-			if f := strings.Split(lines[1], "\t"); len(f) > 2 {
-				profile = f[2]
-			}
-		}
-	}
-	names := append([]string(nil), runResultTables...)
-	if ents, err := os.ReadDir(dir); err == nil {
-		for _, e := range ents {
-			n := e.Name()
-			if !e.IsDir() && strings.HasPrefix(n, "profile_") && strings.HasSuffix(n, ".csv") && !strings.HasSuffix(n, "_before.csv") {
-				names = append(names, n)
-			}
-		}
-	}
-	for _, n := range names {
-		src, dst := filepath.Join(dir, n), filepath.Join(dir, beforeName(n))
-		if _, err := os.Stat(src); err != nil {
-			continue
-		}
-		if _, err := os.Stat(dst); err == nil {
-			continue // 처음 것(_before)을 지킨다. src 는 아래에서 덮어쓴다
-		}
-		if err := os.Rename(src, dst); err != nil {
-			return nil, fmt.Errorf("이전 결과 보관 %s: %w", n, err)
-		}
-	}
-	var hosts []*hostCheck
-	for _, h := range merged {
-		if h != nil {
-			hosts = append(hosts, h)
-		}
-	}
-	r := &checkRun{Dir: dir, Profile: profile, Hosts: hosts}
-	if _, err := r.writeResultTables(); err != nil {
-		return nil, err
-	}
-	var saved []string
-	for _, n := range runResultTables {
-		saved = append(saved, filepath.Join(dir, n))
-	}
-	paths, err := writeResultCSVs(dir, "profile_", profileLines(hosts))
-	saved = append(saved, paths...)
-	return saved, err
+	return out
 }

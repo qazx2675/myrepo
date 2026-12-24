@@ -18,6 +18,7 @@ caller_pwd="$PWD"
 cd "$(dirname "$0")"
 script_dir="$PWD"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF'
@@ -37,8 +38,8 @@ usage() {
   그 외 (--profile, -from-dump, -conf, -user, -hosts 만, 또는 터미널에서 인자 없이) 는 bios.sh 로 넘깁니다.
 
 1순위 계정이 없는 BMC (2순위 rf.conf 계정으로만 접속된 호스트):
-  점검 끝에 "1순위 계정을 만들까요? [Y/n]" 을 묻습니다 (빈 입력 = Y). 터미널이 아니거나 -no-prompt 이면 묻지 않고
-  `bash account_create.sh` 안내만 합니다. 비밀번호 변경은 `bin/biostool account change` (사용법.txt 참고).
+  점검 끝에 "계정을 만들까요? [Y/n]" 을 묻습니다 (빈 입력 = Y). 터미널이 아니거나 -no-prompt 이면 묻지 않고
+  `bash account_create.sh` 안내만 합니다. 비밀번호 변경은 `bash bios.sh passwd` (auth_info 가 실행).
 
 설정(Y/N) 입력:
   Y 는 터미널에서 직접 입력할 때만 받습니다. 표준입력이 파이프·파일이면(`yes |`, `< 답.txt` 등) 묻지 않고 N 으로 처리합니다.
@@ -61,6 +62,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example check
       exit 0
       ;;
     --profile)
@@ -132,8 +134,8 @@ userfile="$(opt_val user user.txt)"
 fromdump="$(opt_val from-dump "")"
 retryfrom="$(opt_val retry-from "")"
 userxml="$(opt_val user-xml "")"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 pdir="$(conf_val "$conf" profile_dir profiles)"
 
 missing=0

@@ -13,6 +13,7 @@ set -euo pipefail
 caller_pwd="$PWD"
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF2'
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example export
       exit 0
       ;;
     -conf | -hosts | -ignore | -user | -diff-max | -list-max)
@@ -88,8 +90,8 @@ opt_val() { # <옵션이름> <기본값>
 }
 
 conf="$(opt_val conf bios.conf)"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 resdir="$(conf_val "$conf" result_dir results)"
 
 missing=0

@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 // account verify -cron: crontab 으로 매일 00:00 에 돌려 "점검 예정" 호스트만 읽기 전용으로 확인합니다.
@@ -30,10 +32,12 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"biostool/internal/uitext"
 )
 
 const (
-	acctLogName      = "mgmt_account.log"
+	acctLogName      = cronLogName
 	acctTodoName     = "mgmt_account_todo.txt"
 	acctStateFile    = "account_check.tsv"
 	acctLockFile     = "account_cron.lock"
@@ -68,17 +72,10 @@ const (
 
 func acctStatePath(dir string) string { return filepath.Join(dir, "state", acctStateFile) }
 
-// toolDir 은 툴 폴더(bios.conf 가 있는 폴더)의 절대 경로입니다. 래퍼가 스크립트 폴더로 cd 한 뒤 -conf bios.conf 로 부르므로 스크립트 폴더와 같습니다.
-func toolDir(conf string) string {
-	if a, err := filepath.Abs(conf); err == nil {
-		return filepath.Dir(a)
-	}
-	return filepath.Dir(conf)
-}
-
 // cronOpts 는 runAccountCron 의 설정입니다. Now·Probe 는 시험에서 바꿔 넣습니다.
 type cronOpts struct {
 	Dir        string                   // 툴 폴더 (로그·todo·state 위치)
+	Hosts      string                   // hosts 파일 (실행 로그의 이름 찾기, "" 이면 실행 로그를 쓰지 않음)
 	Now        func() time.Time         // 기본 time.Now
 	WindowEnd  string                   // "08:00"; 새 시작 마감 = WindowEnd-5분, 목표 종료 = WindowEnd-30분
 	MinJ, MaxJ int                      // 5, 30
@@ -87,6 +84,7 @@ type cronOpts struct {
 	FlushGap   time.Duration            // 중간 저장 사이 최소 실제 시간, 기본 30초 (음수면 간격 없음 — 시험용)
 	FromList   bool                     // -from 으로 대상을 받음 (todo 를 user.txt 기준으로 거르지 않음)
 	CycleDays  int                      // 확인 주기(일), 기본 30
+	Note       string                   // 둘째 칸을 태그로 읽은 값의 안내 (로그에만)
 	Warns      []string                 // 준비 단계 경고 (rf.conf 권한·평문·서버별 계정 비밀번호 없음 등) — 로그에 "경고:" 로 남김
 	// User1Only 는 -user2 없이 돌린 cron 입니다 (user1 만 확인). 시작할 때 상태 파일의 user2 관련 행(acctUser2State)을
 	// 미확인으로 되돌려 이번 실행에서 user1 기준으로 다시 확인하고, todo 에도 남기지 않습니다 (resetUser2States).
@@ -387,6 +385,7 @@ type cronExec struct {
 	deadline  time.Time
 	statePath string
 	m         map[string]*acctState
+	seen      []Target // 이번에 확인한 서버 (실행 로그)
 
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -431,6 +430,9 @@ func (x *cronExec) record(t Target, g []*acctHost) {
 		prev = p.Checked
 	}
 	recordAcctResult(x.m, key, st, now)
+	if x.o.Hosts != "" {
+		x.seen = append(x.seen, t)
+	}
 	if t.Err != "" {
 		// 이름 해석 실패(hosts 항목 없음 등)는 BMC 에 접속하지 않은 것이라 날짜를 넣지 않는다 (통신불가와 같음):
 		// 새 서버를 user.txt 에 먼저 넣고 hosts 를 나중에 고쳐도 한 달을 기다리지 않고 다음 실행에서 확인.
@@ -786,6 +788,9 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 
 	x.mu.Lock()
 	sum.Done, sum.Abnormal = x.done, x.abnormal
+	if len(x.seen) > 0 {
+		addHistory(o.Dir, o.Hosts, x.seen, sum.Start)
+	}
 	sum.JMin, sum.JMax = x.jmin, x.jmax
 	lines := x.lines
 	serr := x.saveErr
@@ -813,7 +818,7 @@ func runAccountCron(rc *runContext, env *acctEnv, o cronOpts) (cronSummary, erro
 	if _, err := writeAcctTodo(o.Dir, x.m, listed); err != nil {
 		errs = append(errs, "todo 저장: "+err.Error())
 	}
-	block := cronLogBlock(sum, lines, append(append([]string(nil), o.Warns...), errs...)) // 경고는 로그에만 (종료코드는 오류만)
+	block := cronLogBlock(sum, lines, append(append(append([]string(nil), o.Warns...), noteList(o.Note)...), errs...)) // 경고는 로그에만 (종료코드는 오류만)
 	if err := appendCronLog(o.Dir, block); err != nil {
 		errs = append(errs, "로그 저장: "+err.Error())
 	}
@@ -847,7 +852,14 @@ func cronLogLine(t time.Time, host, ip, st, det string) string {
 		pad = 2
 	}
 	return fmt.Sprintf("%s  %s  %s  %s%s%s\n", t.Format(cronTimeLayout), acctDash(sanitizeDetail(host)), acctDash(ip), st,
-		strings.Repeat(" ", pad), acctDash(sanitizeDetail(det)))
+		strings.Repeat(" ", pad), acctDash(uitext.Net(sanitizeDetail(det))))
+}
+
+func noteList(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
 }
 
 func cronLogBlock(s cronSummary, lines []string, errs []string) string {
@@ -856,8 +868,8 @@ func cronLogBlock(s cronSummary, lines []string, errs []string) string {
 	if s.End.Format("2006-01-02") != s.Start.Format("2006-01-02") {
 		end = s.End.Format(cronTimeLayout)
 	}
-	fmt.Fprintf(&b, "=== %s ~ %s  예정 %d / 완료 %d / 정상 외 %d / 미완료 %d\n",
-		s.Start.Format(cronTimeLayout), end, s.Due, s.Done, s.Abnormal, s.Unfinished)
+	fmt.Fprintf(&b, "=== %s ~ %s  auth_info verify -cron  예정 %d대 · 점검 %d대 · 정상 %d · 정상 외 %d · 미완료 %d\n",
+		s.Start.Format(cronTimeLayout), end, s.Due, s.Done, s.Done-s.Abnormal, s.Abnormal, s.Unfinished)
 	jmin, jmax := s.JMin, s.JMax
 	if jmax == 0 && s.Done > 0 { // 모두 웜업(한 대씩)에서 끝남
 		jmin, jmax = 1, 1
@@ -875,7 +887,7 @@ func cronLogBlock(s cronSummary, lines []string, errs []string) string {
 		} else {
 			fmt.Fprintf(&b, "    중단: 처음 확인한 호스트가 모두 1순위 계정 인증 실패(auth_fail_stop) — bios.conf user / pass.enc 확인, 미완료 %d대\n", s.Unfinished)
 			if len(s.TripHosts) > 0 {
-				fmt.Fprintf(&b, "    차단에 걸린 호스트: %s — 로그인실패로 기록, 다음 실행은 그다음 호스트로 확인 (새 서버라면 bash bios.sh fix, 공통 비밀번호가 틀렸다면 고친 뒤 bash bios.sh fix)\n", sanitizeDetail(strings.Join(s.TripHosts, ", ")))
+				fmt.Fprintf(&b, "    차단에 걸린 호스트: %s — 로그인실패로 기록, 다음 실행은 그다음 호스트로 확인 (새 서버라면 auth_info fix, 공통 비밀번호가 틀렸다면 고친 뒤 auth_info fix)\n", sanitizeDetail(strings.Join(s.TripHosts, ", ")))
 			}
 		}
 	}
@@ -883,6 +895,10 @@ func cronLogBlock(s cronSummary, lines []string, errs []string) string {
 		fmt.Fprintf(&b, "    경고: rf.conf(2순위 계정)를 읽지 못함 — user1 없음과 user1 비밀번호 다름을 가르지 못하고 '로그인실패' 로 기록됩니다 (crontab 줄에 RF_TOOL_CONF 확인)\n")
 	}
 	for _, e := range errs {
+		if strings.HasPrefix(e, rfNotePrefix) || strings.HasPrefix(e, "태그로 읽음: ") || strings.HasPrefix(e, "로그 정리: ") {
+			fmt.Fprintf(&b, "    %s\n", sanitizeDetail(e))
+			continue
+		}
 		fmt.Fprintf(&b, "    경고: %s\n", sanitizeDetail(e))
 	}
 	for _, l := range lines {
@@ -896,6 +912,7 @@ func appendCronLog(dir, text string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	splitCronLog(dir, text)
 	f, err := os.OpenFile(filepath.Join(dir, acctLogName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
@@ -909,7 +926,12 @@ func appendCronLog(dir, text string) error {
 
 // cronNoteLine 은 실행 요약 대신 남기는 한 줄입니다 (잠금으로 건너뜀·설정 오류 등).
 func cronNoteLine(t time.Time, msg string) string {
-	return fmt.Sprintf("=== %s  %s\n", t.Format(cronTimeLayout), sanitizeDetail(msg))
+	ls := strings.Split(msg, "\n") // rf.conf 목록처럼 여러 줄이면 줄마다
+	out := fmt.Sprintf("=== %s  %s\n", t.Format(cronTimeLayout), sanitizeDetail(ls[0]))
+	for _, l := range ls[1:] {
+		out += "    " + sanitizeDetail(strings.TrimSpace(l)) + "\n"
+	}
+	return out
 }
 
 // writeAcctTodo 는 상태 파일 기준으로 mgmt_account_todo.txt 를 다시 씁니다 (0600, 임시파일+rename).
@@ -926,7 +948,7 @@ func writeAcctTodo(dir string, m map[string]*acctState, listed map[string]bool) 
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.WriteString("# 조치 필요 (bash bios.sh fix)\n")
+	b.WriteString("# 조치 필요 (auth_info fix)\n")
 	b.WriteString("# host\tip\t상태\tdetail   (#muted 줄 = 제안 중지, 조치 대상 아님)\n")
 	for _, k := range keys {
 		st := m[k]
@@ -1007,7 +1029,7 @@ func readFromListOpt(path string, withMuted bool) (fl fromList, err error) {
 		}
 		line := strings.TrimSpace(raw)
 		// "#muted<TAB>호스트 …" 줄(제안 중지)도 대상으로 읽는다: 수동 조치 뒤 안내대로
-		// bash bios.sh access -from mgmt_account_todo.txt 로 확인할 수 있어야 한다.
+		// auth_info verify -from mgmt_account_todo.txt 로 확인할 수 있어야 한다.
 		if strings.HasPrefix(line, mutedPrefix+"\t") || strings.HasPrefix(line, mutedPrefix+" ") {
 			if !withMuted {
 				muted++

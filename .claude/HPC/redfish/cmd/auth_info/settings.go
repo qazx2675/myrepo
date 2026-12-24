@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -258,8 +259,41 @@ func orNone(v string) string {
 	return v
 }
 
-// rfConfFile 은 스크립트와 같은 규칙의 rf.conf 위치입니다 (상대 경로는 스크립트가 cd 하는 툴 폴더 기준).
+// mainConf 는 툴 폴더 d 가 쓰는 bios.conf 입니다 (lib.sh main_conf 와 같은 규칙): auth_info.conf 의 bios_dir 이 있으면 그 bios.sh 폴더의 것.
+func mainConf(d string) string {
+	own, _ := confValues(filepath.Join(d, "auth_info.conf"))
+	if b := own["bios_dir"]; b != "" {
+		return filepath.Join(b, "bios.conf")
+	}
+	return filepath.Join(d, "bios.conf")
+}
+
+// rfConfFile 은 계정 명령이 지금 쓰는 rf.conf 입니다. 찾는 순서(환경변수, 저장한 선택, /etc, bios.sh 폴더)는 auth_info_core 한 곳에만 둡니다.
+// 어디에도 없으면 기본 위치를, 바이너리로 확인하지 못하면 환경변수나 기본 위치를 돌려줍니다.
 func rfConfFile(tool string) string {
+	p, _ := rfConfPath(tool)
+	return p
+}
+
+// rfConfPath 의 오류는 여러 개라 고르지 못했거나 저장한 파일을 쓸 수 없는 경우입니다 (auth_info rf-conf 로 먼저 고름).
+func rfConfPath(tool string) (string, error) {
+	core := filepath.Join(tool, "bin", "auth_info_core")
+	if exe, err := os.Executable(); err == nil && strings.HasSuffix(exe, "_os6") {
+		core += "_os6"
+	}
+	cmd := exec.Command(core, "rf-conf", "-path", "-conf", mainConf(tool))
+	cmd.Dir = tool
+	if out, err := cmd.Output(); err == nil {
+		if p := strings.TrimSpace(string(out)); p != "" {
+			return p, nil
+		}
+	} else if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		return defaultRFConf(tool), errors.New(strings.TrimSpace(string(ee.Stderr)))
+	}
+	return defaultRFConf(tool), nil
+}
+
+func defaultRFConf(tool string) string {
 	p := os.Getenv("RF_TOOL_CONF")
 	if p == "" {
 		return "/etc/rf_tool/rf.conf"
@@ -272,9 +306,9 @@ func rfConfFile(tool string) string {
 
 // menuText 는 지금 값을 함께 보이는 설정 메뉴입니다. 비밀번호 줄(_pass)은 보이지 않습니다.
 func menuText(tool string, count int) string {
-	rfPath := rfConfFile(tool)
+	rfPath, pickErr := rfConfPath(tool)
 	rf, rfErr := confValues(rfPath)
-	bios, _ := confValues(filepath.Join(tool, "bios.conf"))
+	bios, _ := confValues(mainConf(tool))
 	var vendors []string
 	perHost := 0
 	for _, v := range rfVendors {
@@ -294,6 +328,9 @@ func menuText(tool string, count int) string {
 			admins, own = "rf.conf 없음", "0대"
 		}
 	}
+	if pickErr != nil {
+		admins, own = "정하지 못함 (auth_info rf-conf)", "-"
+	}
 	todo := "없음"
 	for _, name := range []string{"mgmt_account_todo.txt", "mgmt_account_hold.txt"} {
 		if _, err := os.Stat(filepath.Join(tool, name)); err == nil {
@@ -310,7 +347,7 @@ func menuText(tool string, count int) string {
 		item("3", "user1 / user2 계정", "user1="+orNone(bios["user"])+" user2="+orNone(bios["user2"])+" 권한="+orNone(bios["user2_role"]),
 			"bios.conf 를 고치고 pass.enc / pass2.enc 를 만듭니다") +
 		item("4", "로그인 확인", fmt.Sprintf("목록 %d대", count), "account_verify.sh 로 지금 목록의 서버에 로그인해 봅니다") +
-		item("5", "문제 서버 조치", "cron 조치 목록 "+todo, "bios.sh fix 로 cron 점검에서 남은 서버를 조치합니다") +
+		item("5", "문제 서버 조치", "cron 조치 목록 "+todo, "cron 점검에서 남은 서버를 조치합니다 (auth_info fix)") +
 		item("6", "hosts 파일", hostsPath(), "이름과 IP 를 찾는 파일을 바꿉니다 (DNS 서버에는 묻지 않음)") +
 		" \x1b[1;33m0)\x1b[0m 돌아가기 (Enter, Esc+Enter 도 같음)\n"
 }
@@ -378,6 +415,9 @@ func (s *state) menuItem(c *console, n string, sel row, srvs []string) error {
 
 	switch n {
 	case "1", "2":
+		if _, err := rfConfPath(tool); err != nil {
+			return fmt.Errorf("관리자 계정 파일을 정하지 못했습니다. 먼저 auth_info rf-conf 로 고르십시오\n%w", err)
+		}
 		var key, arg, kind string
 		if n == "1" {
 			v, err := input("벤더 ("+strings.Join(rfVendors, " ")+")", guessVendor(sel.vendor))
@@ -419,7 +459,7 @@ func (s *state) menuItem(c *console, n string, sel row, srvs []string) error {
 		}
 		return undo(saved, encrypt(kind, arg))
 	case "3":
-		conf := filepath.Join(tool, "bios.conf")
+		conf := mainConf(tool)
 		now, _ := confValues(conf)
 		var changes []change
 		for _, key := range []string{"user", "user2", "user2_role"} {
@@ -493,11 +533,11 @@ func (s *state) menuItem(c *console, n string, sel row, srvs []string) error {
 		}
 		return c.sh(append(append(args, "-user", file), hostsArgs()...)...)
 	case "5":
-		bios, err := findScript("bios.sh")
+		fix, err := findScript("account_fix_crontab.sh")
 		if err != nil {
 			return err
 		}
-		dir := filepath.Dir(bios)
+		dir := filepath.Dir(fix)
 		found := false
 		for _, name := range []string{"mgmt_account_todo.txt", "mgmt_account_hold.txt"} {
 			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
@@ -507,7 +547,7 @@ func (s *state) menuItem(c *console, n string, sel row, srvs []string) error {
 		if !found {
 			return errors.New("조치할 목록이 없습니다.\n  " + dir + " 에\n  mgmt_account_todo.txt·mgmt_account_hold.txt 가 없습니다.\n  (cron 점검 account_verify.sh -cron 이 만듭니다)")
 		}
-		args := []string{bios, "fix"}
+		args := []string{fix}
 		if c.ask("user2 도 조치할까요 (-user2)?") {
 			args = append(args, "-user2")
 		}

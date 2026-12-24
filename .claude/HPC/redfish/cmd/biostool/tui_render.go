@@ -6,8 +6,11 @@ package main
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
+
+	"biostool/internal/uitext"
 )
 
 // ---- 표시 폭 (동아시아 너비: 한글/CJK/전각 = 2칸) ----
@@ -184,11 +187,11 @@ const (
 func tuiFilterName(f rune) string {
 	switch f {
 	case tuiFilterOK:
-		return "OK만"
+		return uiPick("정상만", "OK만")
 	case tuiFilterDiff:
-		return "difference만"
+		return uiPick("다름만", "difference만")
 	case tuiFilterNA:
-		return "N/A만"
+		return uiPick("확인 불가만", "N/A만")
 	case tuiFilterSum:
 		return "요약"
 	}
@@ -267,7 +270,13 @@ func tuiDash(s string) string {
 	return s
 }
 
-var tuiLineHead = []string{"태그", "host", "ip", "vendor", "model", "bios", "attr", "기준값", "현재값", "비고"}
+// tuiLineHead 는 결과 줄 표의 머리입니다. 기준값 옆에 무엇을 기준으로 했는지 붙입니다.
+func tuiLineHead(lines []ResultLine) []string {
+	if uiKO {
+		return []string{"결과", "호스트", "IP", "벤더", "모델", "BIOS", "속성", refHead(lines), "현재값", "비고"}
+	}
+	return []string{"태그", "host", "ip", "vendor", "model", "bios", "attr", refHead(lines), "현재값", "비고"}
+}
 
 // tuiLineRow 는 결과 줄 1개를 칸으로 나눕니다. 기준값은 항상 초록(호스트 오류 줄도), 태그·현재값은 태그 색,
 // 호스트 오류 줄은 태그·현재값·비고가 빨강.
@@ -282,12 +291,12 @@ func tuiLineRow(l ResultLine) []tuiSeg {
 		note = tuiStGreen
 	}
 	return []tuiSeg{
-		{"[" + l.Tag + "]", tag},
+		{"[" + uiName(l.Tag) + "]", tag},
 		{tuiDash(l.Host), ""}, {tuiDash(l.IP), ""}, {tuiDash(l.Vendor), ""}, {tuiDash(l.Model), ""},
 		{tuiDash(l.BiosVersion), ""}, {tuiDash(l.Attr), ""},
-		{showValue(l.Expected), tuiStGreen},
-		{showValue(l.Current), tag},
-		{tuiDash(l.Note), note},
+		{uiValue(l.Expected), tuiStGreen},
+		{uiValue(l.Current), tag},
+		{tuiDash(lineNote(l)), note},
 	}
 }
 
@@ -295,6 +304,7 @@ func tuiLineRow(l ResultLine) []tuiSeg {
 type tuiHostSum struct {
 	Host, IP, Model, Mgmt string
 	OK, Diff, NA          int
+	HTTP                  int    // 접속 오류의 HTTP 번호
 	Err                   string // 호스트 오류 비고 (없으면 "")
 	Reboot, NoJob         int    // 지금은 맞지만 재부팅하면 바뀔 값 / 그중 적용 Job 이 없는 Pending (tuiCountReboot)
 }
@@ -328,7 +338,7 @@ func tuiSummarize(g LineGroup) []tuiHostSum {
 			}
 		}
 		if l.HostError {
-			s.Err = tuiDash(l.Note)
+			s.Err, s.HTTP = tuiDash(l.Note), l.HTTP
 		}
 		ch, nj := tuiCountReboot(l)
 		s.Reboot, s.NoJob = s.Reboot+ch, s.NoJob+nj
@@ -344,7 +354,12 @@ func tuiSummarize(g LineGroup) []tuiHostSum {
 	return out
 }
 
-var tuiSummaryHead = []string{"host", "ip", "model", "mgmt", "OK", "difference", "N/A", "비고"}
+func tuiSummaryHead() []string {
+	if uiKO {
+		return []string{"호스트", "IP", "모델", "관리 장치", "정상", "다름", "확인 불가", "비고"}
+	}
+	return []string{"host", "ip", "model", "mgmt", "OK", "difference", "N/A", "비고"}
+}
 
 func tuiSummaryRow(s tuiHostSum) []tuiSeg {
 	num := func(n int, st string) tuiSeg {
@@ -360,7 +375,9 @@ func tuiSummaryRow(s tuiHostSum) []tuiSeg {
 		plain = tuiStRed
 	}
 	note := s.Err
-	if note == "" {
+	if note != "" {
+		note = lineNote(ResultLine{Note: note, HTTP: s.HTTP, HostError: true})
+	} else {
 		note, errSt = rebootSummary(s.Reboot, s.NoJob), tuiStYellow
 	}
 	return []tuiSeg{
@@ -376,12 +393,23 @@ func tuiSummaryRow(s tuiHostSum) []tuiSeg {
 func tuiTable(color bool, width int, head []string, rows [][]tuiSeg, keepLast bool) []string {
 	cw := tuiColWidths(width, head, rows, keepLast)
 	hs := make([]tuiSeg, len(head))
-	for c, h := range head {
+	for c, h := range fitHead(head, cw) {
 		hs[c] = tuiSeg{h, tuiStBold}
 	}
 	out := []string{tuiTableRow(color, width, cw, hs)}
 	for _, r := range rows {
 		out = append(out, tuiTableRow(color, width, cw, r))
+	}
+	return out
+}
+
+// fitHead 는 칸이 좁아 "기준값(svr…" 처럼 잘릴 머리를 "기준값" 으로 줄입니다 (전체 이름은 제목 줄에 있음).
+func fitHead(head []string, cw []int) []string {
+	out := append([]string(nil), head...)
+	for c, h := range out {
+		if i := strings.Index(h, "("); i > 0 && c < len(cw) && tuiStrWidth(h) > cw[c] {
+			out[c] = h[:i]
+		}
 	}
 	return out
 }
@@ -455,7 +483,7 @@ func tuiLineTable(color bool, width int, lines []ResultLine) []string {
 		rows[i] = tuiLineRow(l)
 	}
 	ch, nj := tuiCountReboot(lines...)
-	return tuiTable(color, width, tuiLineHead, rows, ch+nj > 0)
+	return tuiTable(color, width, tuiLineHead(lines), rows, ch+nj > 0)
 }
 
 // tuiSummaryTable 은 호스트별 요약 표(머리 줄 + 호스트들)입니다.
@@ -466,15 +494,15 @@ func tuiSummaryTable(color bool, width int, g LineGroup) []string {
 		rows[i] = tuiSummaryRow(s)
 	}
 	ch, nj := tuiCountReboot(g.Lines...)
-	return tuiTable(color, width, tuiSummaryHead, rows, ch+nj > 0)
+	return tuiTable(color, width, tuiSummaryHead(), rows, ch+nj > 0)
 }
 
 // tuiCountSegs 는 "OK 3  difference 1  N/A 0" 조각입니다.
 func tuiCountSegs(ok, diff, na int) []tuiSeg {
 	return []tuiSeg{
-		{"OK " + strconv.Itoa(ok), tuiStGreen}, {"  ", ""},
-		{"difference " + strconv.Itoa(diff), tuiStYellow}, {"  ", ""},
-		{"N/A " + strconv.Itoa(na), tuiStGray},
+		{uiName(TagOK) + " " + strconv.Itoa(ok), tuiStGreen}, {"  ", ""},
+		{uiName(TagDiff) + " " + strconv.Itoa(diff), tuiStYellow}, {"  ", ""},
+		{uiName(TagNA) + " " + strconv.Itoa(na), tuiStGray},
 	}
 }
 
@@ -611,7 +639,7 @@ func tuiWrapItems(color bool, width int, items []string) []string {
 // ---- 도움말 ----
 
 func tuiHelpLines() []string {
-	return []string{
+	ls := []string{
 		" BIOS 점검 결과 화면 — 도움말",
 		"",
 		"   Tab / Shift+Tab  화면 전환 (프로파일 점검 ↔ 전체 설정 비교, 처음이면 기준 고르고 비교)",
@@ -632,11 +660,38 @@ func tuiHelpLines() []string {
 		"   ?             이 도움말   (Ctrl+C / Ctrl+Z 는 무시됩니다)",
 		"",
 		" 색: [OK] 초록 / [difference] 노랑 / [N/A] 회색 / 접속·조회 실패 빨강. 기준값은 항상 초록. (NO_COLOR 면 색 없음)",
-		" 전체 설정 비교에서 기준 서버 자신은 자기 값을 기준값·현재값으로 [OK] (비고 REFERENCE) 로 보입니다.",
+		" 전체 설정 비교에서 기준 서버 자신은 자기 값을 기준값·현재값으로 [OK] (비고 " + uiName("REFERENCE") + ") 로 보입니다.",
 		" 그룹: 같은 벤더 안에서 관리 컨트롤러 모델별로 나누되 BIOS 속성 이름 목록이 같으면 하나로 합칩니다 (예: iLO 4+iLO 5).",
 		"",
-		" 아무 키나 누르면 닫힙니다",
 	}
+	if uiKO {
+		for i, l := range ls {
+			l = strings.NewReplacer("OK 만 / difference 만 / N/A 만", "정상만 / 다름만 / 확인 불가만", "[OK]", "[정상]", "[difference]", "[다름]", "[N/A]", "[확인 불가]").Replace(l)
+			ls[i] = uitext.Line(l, uiName)
+		}
+		ls = append(ls, " HTTP 코드의 뜻 (화면 오른쪽 아래에는 지금 화면에 나온 것만 보입니다)")
+		for _, l := range uitext.HTTPTable() {
+			ls = append(ls, "   "+l)
+		}
+		ls = append(ls, "", " 결과 파일의 영어 코드와 화면의 한글")
+		ls = append(ls, codeTableLines()...)
+		ls = append(ls, "")
+	}
+	return append(ls, " 닫기: q, Esc, Enter")
+}
+
+// codeTableLines 는 "코드  한글" 표입니다 (이름순).
+func codeTableLines() []string {
+	var ks []string
+	for k := range uitext.Names {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	out := make([]string, len(ks))
+	for i, k := range ks {
+		out[i] = "   " + tuiPadR(k, 26) + uitext.Names[k]
+	}
+	return out
 }
 
 // ---- 체크 목록 (ChooseMulti) ----

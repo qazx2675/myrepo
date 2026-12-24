@@ -1,0 +1,17 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh korean
+Korean display setup
+
+  1)  [정상] 한글이 바르게 보입니다
+  2)  (이 터미널에서는 깨진 글자로 보이는 줄)
+
+Which line shows Korean letters correctly?
+  1 / 2    the readable line
+  3        neither line
+  q        cancel
+Select [1/2/3/q]: 1
+
+저장했습니다. 이 터미널에서는 한글을 그대로 보입니다.
+Saved: /root/home/.config/biostool/screen (xterm=utf8)
+Change later: bash bios.sh korean

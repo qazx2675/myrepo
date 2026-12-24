@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -18,7 +20,7 @@ func TestAcctProgressLine(t *testing.T) {
 		clock := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 		a.p.now = func() time.Time { return clock }
 		a.p.Stage(1, "점검", 3200) // 시계를 고정하려고 갱신 고루틴 없이
-		a.okText, a.badText = "접속", "안 됨"
+		a.p.okText, a.p.badText = "접속", "안 됨"
 		clock = clock.Add(83 * time.Second)
 		var wg sync.WaitGroup
 		for w := 0; w < 100; w++ {
@@ -42,7 +44,7 @@ func TestAcctProgressLine(t *testing.T) {
 		a.p.HostLine("srv01", "안내") // 위에 찍는 줄
 		a.stop()
 		out := buf.String()
-		if width >= 80 && (!strings.Contains(out, "1600/3200 50% | 접속 1584 안 됨 16 | 01:23") || !strings.Contains(out, "#-")) {
+		if width >= 80 && !strings.Contains(out, "[1/2 점검] 1600/3200대 · 접속 1584 · 안 됨 16 · 경과 01:23") {
 			t.Errorf("폭 %d: %q", width, out)
 		}
 		if strings.Count(out, "\n") != 2 || !strings.Contains(out, "\r\x1b[Ksrv01: 안내\n\r") || !strings.HasSuffix(out, "\n") {
@@ -64,7 +66,7 @@ func TestAcctProgressLine(t *testing.T) {
 // 표준출력이 터미널이 아니면 진행 줄이 출력·결과 파일에 없다.
 func TestAcctProgressNotPiped(t *testing.T) {
 	out, res := runCreateHosts(t, 2, false, owServers(t, 3, mockbmc.Account{UserName: "keep", Password: "k", RoleID: "ReadOnly", Enabled: true}))
-	if strings.ContainsAny(out+res, "\r\x1b") || strings.Contains(out+res, "100% |") {
+	if strings.ContainsAny(out+res, "\r\x1b") || strings.Contains(out+res, "경과") {
 		t.Errorf("진행 줄이 섞임:\n%q", out+res)
 	}
 }

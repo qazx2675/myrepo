@@ -79,17 +79,17 @@ type ciscoHost struct {
 // cmdTrsCisco 는 `biostool trs-cisco` 입니다. 공통 옵션(-conf -user -hosts -rf-conf -profile)과 -targets -path 를 받습니다.
 // -profile 이 있으면 그 프로파일의 # [xml] 구역 클래스를 XML 로 읽어 봅니다 (없으면 기본 VM, 없어도 진행).
 func cmdTrsCisco(args []string) error {
-	return trsMain("trs-cisco", "_trs_cisco", args, func(t Target, rc *runContext, paths []string) string {
+	return trsMain("trs-cisco", "_trs_cisco", args, func(t Target, rc *runContext, paths []string) (string, bool) {
 		return ciscoRunHost(t, rc, paths)
 	})
 }
 
-func ciscoRunHost(t Target, rc *runContext, extra []string) string {
+func ciscoRunHost(t Target, rc *runContext, extra []string) (string, bool) {
 	th := newTrsHost(t, rc.Conf, rc.Password, rc.Fallback)
 	defer th.pr.Close()
 	h := &ciscoHost{trsHost: th}
 	h.run(extra)
-	return h.out.String()
+	return h.out.String(), h.f.healthy() || h.x.loginStatus == "" && len(h.x.servers) > 0
 }
 
 // run 은 진단 전체 단계를 순서대로 실행하고 리포트에 [진단] 을 덧붙입니다.

@@ -22,6 +22,7 @@ package main
 // TUI 가 열려 있는 동안 표준출력·표준에러에 쓰지 않습니다 (진행은 TUIJob.Set, prepare 경고는 버퍼에 모았다가 닫은 뒤 찍음).
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -131,23 +132,22 @@ func (f *biosFlow) runAll(out, errOut io.Writer) error {
 	return err
 }
 
-// accountStep 은 점검·수정을 마친 뒤 TUI 를 닫기 전에 부르는 계정 추가 단계입니다 (D14).
-// 질문·목록·진행은 모두 TUI 화면에서 하고(newTUIPrompter), 계정을 만들거나 바꾼 호스트가 있으면 그 호스트 전부를
+// accountStep 은 점검·수정을 마친 뒤 TUI 를 닫기 전에 부르는 계정 단계입니다. user1 으로 로그인되지 않은 서버를 보여 주고 만들지 묻고,
+// 예면 화면을 잠시 닫고 auth_info 를 실행합니다 (authlink.go). 계정을 만들거나 바꾼 서버가 있으면 그 서버 전부를
 // 다시 점검해 결과 탭에 합친 뒤 결과를 다시 보게 하고, 원래 결과 폴더의 파일을 합친 결과로 바꿉니다 (replaceRunResults).
 // 돌려주는 값은 새로 쓴 결과 파일 경로입니다. 덤프 읽기이거나 입력이 끝났으면 아무것도 하지 않습니다.
 func (f *biosFlow) accountStep() (savedPaths []string) {
 	ui := f.ui
-	if f.u == nil || f.u.Check == nil || f.rc == nil || f.a.O.fromDump != "" || ui.Quit() {
+	if f.u == nil || f.u.Check == nil || f.rc == nil || f.a.O.fromDump != "" || ui.Quit() || os.Getenv(envLink) != "" {
 		return nil
 	}
 	run := f.u.Check
-	changed, err := offerAccountCreateP(acctScope(f.rc, f.a.User2, f.a.Role), run, false, false, newTUIPrompter(ui), reportOpts{})
+	r, err := f.accountLink(run)
 	if err != nil {
-		f.warns = append(f.warns, "계정 생성 단계 오류: "+err.Error())
+		f.warns = append(f.warns, "계정 단계 오류: "+err.Error())
 	}
-	if _, serr := os.Stat(filepath.Join(run.Dir, "account_result.tsv")); serr == nil {
-		f.acctResult = filepath.Join(run.Dir, "account_result.tsv")
-	}
+	f.acctResult = r.File
+	changed := r.Changed
 	if len(changed) == 0 || ui.Quit() {
 		return nil
 	}
@@ -162,7 +162,7 @@ func (f *biosFlow) accountStep() (savedPaths []string) {
 		}
 	}
 	before := append([]*hostCheck(nil), run.Hosts...)
-	note := f.setNote // 재점검 안내가 설정 요약 줄에 섞이지 않게
+	note := f.setNote            // 재점검 안내가 설정 요약 줄에 섞이지 않게
 	f.recheckHostsFor(idx, true) // 계정만 바뀌었으므로 BIOS 전체 값·전체 설정 비교는 그대로 둔다
 	f.setNote = note
 	n := 0
@@ -185,6 +185,45 @@ func (f *biosFlow) accountStep() (savedPaths []string) {
 		f.warns = append(f.warns, "결과 파일 갱신 중 오류: "+rerr.Error())
 	}
 	return paths
+}
+
+// accountLink 는 만들지 묻고 auth_info 로 넘깁니다.
+func (f *biosFlow) accountLink(run *checkRun) (r linkResult, err error) {
+	ui, o := f.ui, f.a.O.link(f.a.User2, f.a.Role)
+	s := collectLink(run, f.a.User2 && f.rc.Conf.User2 != "")
+	if len(s.targets()) == 0 {
+		return r, nil
+	}
+	dir, problem := authDirOf(f.rc.Conf, toolDir(o.Conf))
+	shown := dir
+	if problem != "" {
+		shown = ""
+	}
+	if q, _ := s.question(); q != "" {
+		ui.SetText("계정 생성", s.text(shown))
+		if ui.Ask(q) != TUIYes {
+			f.warns = append(f.warns, linkLater)
+			return r, nil
+		}
+	}
+	serr := ui.Suspend(func() {
+		in := os.Stdin
+		if tty, terr := os.OpenFile("/dev/tty", os.O_RDWR, 0); terr == nil { // 표준입력이 파이프여도 키는 터미널에서
+			defer tty.Close()
+			in = tty
+		}
+		if problem != "" {
+			ask := &rfAsk{in: bufio.NewReaderSize(oneByte{in}, 16), out: os.Stderr}
+			if dir, err = askAuthDir(ask, f.rc.Conf, o.Conf, dir, problem); err != nil || dir == "" {
+				return
+			}
+		}
+		r, err = handOff(dir, run, s, o, in)
+	})
+	if err == nil {
+		err = serr
+	}
+	return r, err
 }
 
 func (f *biosFlow) wait(name string) {
@@ -252,7 +291,7 @@ func (f *biosFlow) run() error {
 	})
 	ui.SetTabs(flowTabs)
 	ui.SetProfileKey(true) // p: 프로파일 점검 화면에서 프로파일에 태그·모델별 설정 행 추가 (tui_profadd.go)
-	ui.SetResults("BIOS 점검 결과 — 프로파일 "+f.profName, groupLines(plines))
+	ui.SetResults("BIOS 점검 결과 — 프로파일 "+f.profName, groupLines(withRefLabel(plines, f.profName)))
 	ui.SetStage(4)
 	// -ref/-ref-json/-diff 를 줬으면 기다리지 않고 바로 전체 설정 비교까지 한다 (두 화면 모두 준비, 첫 화면은 프로파일 점검).
 	// 실패·취소면 안내만 남기고 다음 Tab 에 다시 시도한다. 설정은 하지 않는다 (수정 단계의 확인은 그대로).
@@ -579,7 +618,7 @@ func (f *biosFlow) collect(prof *Profile) error {
 		defer p.Stop()
 		f.u, err = runUnified(f.rc, unifiedOpts{
 			Profile: prof, FromDump: f.a.O.fromDump, ResultDir: f.rc.Conf.ResultDir, HostsPath: f.a.O.hosts, Ignore: f.a.Ignore,
-			Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: f.a.User2,
+			Collect: progStage{P: p, Idx: 2, Name: "접속·조회"}, Cancel: j.Canceled(),
 		})
 		return nil
 	})
@@ -655,7 +694,8 @@ func (f *biosFlow) compareWith(ref compareRef) bool {
 	})
 	f.cmp = cmp
 	f.declined = false // 설정 계획이 바뀌었을 수 있어 종료 때 다시 묻는다
-	ui.SetResults("전체비교 — 기준 "+cmp.Label, groupLines(cmp.Lines))
+	learnRefNames(cmp.Lines, f.a.O.hosts)
+	ui.SetResults("전체비교 — "+refTitle(cmp.Label, cmp.Lines), groupLines(cmp.Lines))
 	ui.SetRefKey(true)
 	xmsg := f.xmodelNote(cmp)
 	if cmp.Auto != nil { // 대표서버 자동 지정: 선정 결과를 compare_refs.tsv 에 남기고 대표를 안내 (c 키로 묶음별 재선택)
@@ -1141,13 +1181,13 @@ func (f *biosFlow) applyStep(plan *setPlan) (*setOutcome, bool) {
 	var res *setOutcome
 	err := ui.Progress("설정 적용", func(j *TUIJob) error {
 		var err error
+		p := newSinkProgress(0, j.Set) // [적용] 7/12대 · 성공 7 · 실패 0 · 경과 00:31
+		p.okText = "성공"
 		res, err = flowApplyPlan(f.rc, f.u, plan, include, func(host, msg string) {
 			mu.Lock()
 			progLines = append(progLines, host+": "+msg)
-			n := len(progLines)
 			mu.Unlock()
-			j.Set(fmt.Sprintf("설정 적용 · 진행 %d줄 · %s: %s", n, host, msg))
-		}, j.Canceled())
+		}, j.Canceled(), p)
 		return err
 	})
 	var lines []string
@@ -1322,7 +1362,7 @@ func (f *biosFlow) recheckHostsFor(idx []int, profileOnly bool) {
 		defer p.Stop()
 		re, err = runUnified(&sub, unifiedOpts{
 			Profile: f.u.Check.prof, ResultDir: filepath.Join(f.u.Check.Dir, "recheck"), HostsPath: f.a.O.hosts, Ignore: f.a.Ignore,
-			Collect: progStage{P: p, Idx: 1, Name: "접속·조회"}, Cancel: j.Canceled(), ProbeUser2: f.a.User2, // 종료 때 user2 생성 제안이 새 결과로도 나오게
+			Collect: progStage{P: p, Idx: 1, Name: "접속·조회"}, Cancel: j.Canceled(),
 		})
 		return nil
 	})
@@ -1361,7 +1401,7 @@ func (f *biosFlow) recheckHostsFor(idx []int, profileOnly bool) {
 	}
 	plines := f.u.ProfileLines()
 	ui.SwitchTab(0)
-	ui.SetResults("BIOS 점검 결과 — 프로파일 "+f.profName, groupLines(plines))
+	ui.SetResults("BIOS 점검 결과 — 프로파일 "+f.profName, groupLines(withRefLabel(plines, f.profName)))
 	ui.Progress("CSV 저장 (재점검)", func(j *TUIJob) error {
 		f.writeCSVIn(re.Check.Dir, "profile_merged_", plines, j.Canceled())
 		return nil
@@ -1406,7 +1446,7 @@ func (f *biosFlow) summary(w io.Writer) {
 			cnt[hostProgTag(h)]++
 		}
 	}
-	fmt.Fprintf(w, "프로파일 %s, 대상 %d대 점검 — OK %d · difference %d · N/A %d · 오류 %d\n", f.profName, len(f.u.Check.Hosts),
+	fmt.Fprintf(w, uiPick("프로파일 %s, 대상 %d대 점검 — 정상 %d · 다름 %d · 확인 불가 %d · 실패 %d\n", "프로파일 %s, 대상 %d대 점검 — OK %d · difference %d · N/A %d · 오류 %d\n"), f.profName, len(f.u.Check.Hosts),
 		cnt[TagOK], cnt[TagDiff], cnt[TagNA], cnt[progTagErr])
 	if n := f.countStatus(StatusCanceled); n > 0 {
 		fmt.Fprintf(w, "취소: %d대는 조회하지 않았습니다 (%s, retry.txt 로 다시 실행)\n", n, StatusCanceled)

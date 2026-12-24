@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -111,7 +113,7 @@ func TestCreateGroupUser2VendorRole(t *testing.T) {
 	if a, _ := findMockAcct(s, user2Name); a.RoleID != "Administrator" {
 		t.Errorf("user2 권한 %q (기대 Administrator)", a.RoleID)
 	}
-	if r := hs[1].row(); r[len(r)-1] != roleAdministrator || hs[0].row()[len(r)-1] != roleAdministrator {
+	if r := hs[1].row(); r[len(r)-2] != roleAdministrator || hs[0].row()[len(r)-2] != roleAdministrator {
 		t.Errorf("role 열 %v / %v", hs[0].row(), r)
 	}
 	if !strings.Contains(hs[1].label(), "("+user2Name+"/Administrator)") || env.accounts()[1].Role != roleOperator {
@@ -286,7 +288,7 @@ func TestOfferAccountCreateUser2RoleUpdate(t *testing.T) {
 	rc.Fallback = fbCreds(t, fbConf("hpe"))
 	withUser2(t, rc) // 기본 Operator
 	rc.Conf.User2Roles = map[string]string{"hpe": roleAdministrator}
-	run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	if h := run.Hosts[0]; h.user2 != acctPresent || h.user2Role != "Operator" || h.CredSource != credPrimary {
 		t.Fatalf("점검 user2 %q %q %s", h.user2, h.user2Role, h.CredSource)
@@ -316,8 +318,8 @@ func TestOfferAccountCreateUser2RoleUpdate(t *testing.T) {
 	}
 	tsv, err := os.ReadFile(filepath.Join(run.Dir, "account_result.tsv"))
 	must(t, err)
-	if !strings.Contains(string(tsv), "\taccount\trole\n") || !strings.Contains(string(tsv), acctRoleUpdated) ||
-		!strings.Contains(string(tsv), "\t"+user2Name+"\t"+roleAdministrator+"\n") {
+	if !strings.Contains(string(tsv), "\taccount\trole\ttag\n") || !strings.Contains(string(tsv), acctRoleUpdated) ||
+		!strings.Contains(string(tsv), "\t"+user2Name+"\t"+roleAdministrator+"\t-\n") {
 		t.Errorf("account_result.tsv:\n%s", tsv)
 	}
 	if _, err := os.Stat(filepath.Join(run.Dir, "recheck")); err != nil {

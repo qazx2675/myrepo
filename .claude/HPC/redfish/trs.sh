@@ -15,6 +15,7 @@ set -euo pipefail
 caller_pwd="$PWD"
 cd "$(dirname "$0")"
 . ./lib.sh
+screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
   cat <<'EOF2'
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
       usage
+      help_example trs
       exit 0
       ;;
     *)
@@ -75,8 +77,8 @@ opt_val() { # <옵션이름> <기본값> : args 에서 -name X / --name X / -nam
 conf="$(opt_val conf bios.conf)"
 userfile="$(opt_val user user.txt)"
 targets="$(opt_val targets "")"
-passfile="$(conf_val "$conf" pass_file pass.enc)"
-keyfile="$(conf_val "$conf" key_file key.bin)"
+passfile="$(conf_path "$conf" pass_file pass.enc)"
+keyfile="$(conf_path "$conf" key_file key.bin)"
 
 missing=0
 if [ ! -f "$conf" ]; then

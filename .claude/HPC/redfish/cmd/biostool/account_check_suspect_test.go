@@ -1,8 +1,9 @@
+//go:build acctonly
+
 package main
 
 import (
 	"bytes"
-	"io"
 	"os"
 	"strings"
 	"testing"
@@ -114,37 +115,5 @@ func TestCheckOfferManualSkippedWhenPiped(t *testing.T) {
 	must(t, offerAccountCreate(rc, run, false, false, true, in, &out, reportOpts{}))
 	if rest := readRawLine(in); rest != "Y\n" || strings.Contains(out.String(), "관리자 ID (") {
 		t.Errorf("남은 입력 %q\n%s", rest, out.String())
-	}
-}
-
-// TUI 에서도 같은 확인을 받는다: y 로는 만들지 않고, 서버 수를 넣으면 만든다.
-func TestCheckOfferSuspectTUI(t *testing.T) {
-	fastCheck(t)
-	for _, c := range []struct {
-		keys string
-		made bool
-	}{{"y\r", false}, {"4\r", true}} {
-		ss, urls := fixSuspectFleet(t, 3, 1)
-		rc := checkRCFor(t, 1, "", urls...)
-		rc.Fallback = fbCreds(t, fbConf("hpe"))
-		run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
-		must(t, err)
-		rc.Conf.AuthFailStop = 3
-		pr, pw := io.Pipe()
-		sent := false
-		u, _ := newTUIRigReader(t, pr, func(e *tuiEnv, r *tuiRig) {
-			e.Ready = func() {
-				if !sent && strings.Contains(r.out.String(), "서버 수 4") { // 질문이 화면에 나온 뒤에 누른다
-					sent = true
-					go func() { _, _ = pw.Write([]byte(c.keys)); pw.Close() }()
-				}
-			}
-		})
-		u.SetResults("점검", nil)
-		_, err = offerAccountCreateP(rc, run, false, false, newTUIPrompter(u), reportOpts{})
-		must(t, err)
-		if _, ok := findMockAcct(ss[3], testUser); ok != c.made {
-			t.Errorf("입력 %q: 만들어짐 %v (기대 %v)\n%s", c.keys, ok, c.made, strings.Join(u.text, "\n"))
-		}
 	}
 }

@@ -13,12 +13,15 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"biostool/internal/dirlock"
 )
 
 // row 는 결과 파일의 한 줄입니다 (cells 는 헤더 순서의 전체 열).
 type row struct {
 	cells                                            []string
 	host, ip, vendor, model, account, result, detail string
+	tag                                              string // user.txt 둘째 칸 (태그 열이 없는 예전 파일이면 "-")
 	svc                                              string // 서비스 IP (서버 1대를 합친 줄만, hosts 파일에서)
 	srv, key                                         string // 이 행이 속한 서버의 구분 이름과 key (setServers 가 채움)
 	sub                                              []row  // 서버 1대를 합친 줄일 때 그 서버의 원래 행들
@@ -129,7 +132,7 @@ func parse(r io.Reader) (*table, error) {
 			return "-"
 		}
 		t.rows = append(t.rows, row{cells: c, host: get("hostname"), ip: get("ip"), vendor: get("vendor"), model: get("model"),
-			account: get("account"), result: get("result"), detail: get("detail"), low: strings.ToLower(strings.Join(c, "\t"))})
+			account: get("account"), result: get("result"), detail: get("detail"), tag: get("tag"), low: strings.ToLower(strings.Join(c, "\t") + "\t" + koName(get("result")))})
 	}
 	setServers(t.rows)
 	return t, nil
@@ -149,6 +152,7 @@ func load(path string) (*table, error) {
 		return nil, fmt.Errorf("%s: %v", path, err)
 	}
 	t.path = path
+	dirlock.Hold(filepath.Dir(path)) // 보고 있는 결과를 다른 실행의 로그 정리가 지우지 않게
 	if fi, err := f.Stat(); err == nil {
 		t.mtime = fi.ModTime()
 	}

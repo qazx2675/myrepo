@@ -84,6 +84,19 @@ func acctMemberPath(i int) string {
 	return "/redfish/v1/AccountService/Accounts/" + strconv.Itoa(i+1)
 }
 
+// AddAccount 는 다른 프로그램이 계정을 만든 것처럼 계정을 더합니다 (빈 슬롯이 있으면 거기에).
+func (s *Host) AddAccount(a Account) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.accts {
+		if s.accts[i].UserName == "" && i > 0 {
+			s.accts[i] = a
+			return
+		}
+	}
+	s.accts = append(s.accts, a)
+}
+
 func (s *Host) acctMemberJSON(i int) []byte {
 	a := s.accts[i]
 	return mustJSON(map[string]interface{}{

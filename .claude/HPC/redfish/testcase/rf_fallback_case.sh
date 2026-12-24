@@ -26,6 +26,8 @@ case "$kmajor" in '' | *[!0-9]*) kmajor=99 ;; esac
 SUF=""
 if [ "$kmajor" -lt 3 ] || [ "${RF_FORCE_OS6:-}" = "1" ]; then SUF="_os6"; fi
 BIOS="$ROOT/bin/biostool$SUF"
+# 계정 기능은 auth_info 에 있다 (시나리오 7~11). AUTH_INFO_HOME 이 있으면 그 폴더, 없으면 /opt/auth_info. 못 찾으면 그 시나리오만 건너뛴다
+ACCT="${AUTH_INFO_HOME:-/opt/auth_info}/bin/auth_info_core$SUF"
 MOCK="$ROOT/bin/mockbmc$SUF"
 chmod +x "$BIOS" "$MOCK" 2>/dev/null || true
 for b in "$BIOS" "$MOCK"; do
@@ -272,20 +274,22 @@ chmod 600 "$W/rf_acct.conf"
 ACCT_OK=1
 if ! "$MOCK" -h 2>&1 | grep -q -- "-accounts"; then ACCT_OK=0; fi
 if [ -z "$OPEN_FLAG" ]; then ACCT_OK=0; fi
+NO_ACCT="mockbmc 에 -accounts / -open-serviceroot 플래그가 없음"
+if [ ! -x "$ACCT" ]; then ACCT_OK=0; NO_ACCT="auth_info 가 없음 ($ACCT) — AUTH_INFO_HOME=<폴더> 로 알려 주십시오"; fi
 
 # 한 호스트에 대해 account 명령을 실행하는 도우미: acct_run <파일 접두사> <포트> <추가 인자...> (표준입력은 빈 줄 = 기본 Y)
 acct_run() {
   local tag="$1" port="$2"
   shift 2
   printf '127.0.0.1:%s\n' "$port" >"$W/user_$tag.txt"
-  printf '\n' | "$BIOS" account "$@" -conf "$W/bios.conf" -user "$W/user_$tag.txt" -hosts "$W/hosts" \
+  printf '\n' | "$ACCT" account "$@" -conf "$W/bios.conf" -user "$W/user_$tag.txt" -hosts "$W/hosts" \
     -rf-conf "$W/rf_acct.conf" >"$W/out_$tag.txt" 2>&1
   if [ "$VERBOSE" = "1" ]; then sed 's/^/    | /' "$W/out_$tag.txt"; fi
 }
 
 step 7 "account create: hpe(19107) 에 1순위 계정이 없음 -> 기본 Y 로 생성, 이후 점검은 1순위 계정으로 접속"
 if [ "$ACCT_OK" = "0" ]; then
-  record 7 "계정 생성" SKIP "mockbmc 에 -accounts / -open-serviceroot 플래그가 없음"
+  record 7 "계정 생성" SKIP "$NO_ACCT"
 else
   start_mock "$TREES/hpe-dl360gen11" 19107 "$HPE_FB_USER" "$HPE_FB_PW" $OPEN_FLAG -accounts || exit 2
   acct_run c7 19107 create -stdin-ok
@@ -303,7 +307,7 @@ fi
 
 step 8 "account create: 이미 같은 id 가 있으면 건너뜀 (덮어쓰지 않음)"
 if [ "$ACCT_OK" = "0" ]; then
-  record 8 "중복 건너뜀" SKIP "mockbmc 에 -accounts 플래그가 없음"
+  record 8 "중복 건너뜀" SKIP "$NO_ACCT"
 else
   acct_run c8 19107 create -stdin-ok
   if grep -qE 'PRIMARY_OK|SKIP_EXISTS|생성할 호스트가 없습니다' "$W/out_c8.txt" && ! grep -q '\[CREATED\]' "$W/out_c8.txt"; then
@@ -315,7 +319,7 @@ fi
 
 step 9 "account create: 빈 슬롯 방식(Dell, POST 불가) -> 슬롯 PATCH 로 생성"
 if [ "$ACCT_OK" = "0" ]; then
-  record 9 "슬롯 방식" SKIP "mockbmc 에 -accounts 플래그가 없음"
+  record 9 "슬롯 방식" SKIP "$NO_ACCT"
 else
   start_mock "$TREES/dell-r660" 19108 "$DELL_FB_USER" "$DELL_FB_PW" $OPEN_FLAG -accounts -account-slots 4 -account-slot-style || exit 2
   acct_run c9 19108 create -stdin-ok
@@ -329,7 +333,7 @@ fi
 
 step 10 "account create: 새 계정 로그인 검증 실패 -> 만든 계정만 롤백 (VERIFY_FAIL_ROLLED_BACK)"
 if [ "$ACCT_OK" = "0" ]; then
-  record 10 "검증 실패 롤백" SKIP "mockbmc 에 -accounts 플래그가 없음"
+  record 10 "검증 실패 롤백" SKIP "$NO_ACCT"
 else
   start_mock "$TREES/hpe-dl360gen11" 19109 "$HPE_FB_USER" "$HPE_FB_PW" $OPEN_FLAG -accounts -account-deny-new-login || exit 2
   acct_run c10 19109 create -stdin-ok
@@ -342,7 +346,7 @@ fi
 
 step 11 "account change -dry-run: 새 비밀번호 입력 없이 대상·요청 형태만 확인 (쓰기 없음)"
 if [ "$ACCT_OK" = "0" ]; then
-  record 11 "변경 dry-run" SKIP "mockbmc 에 -accounts 플래그가 없음"
+  record 11 "변경 dry-run" SKIP "$NO_ACCT"
 else
   acct_run c11 19107 change -dry-run
   if grep -q 'WOULD_CHANGE' "$W/out_c11.txt" && ! grep -qF "$PRIMARY_PW" "$W/out_c11.txt"; then

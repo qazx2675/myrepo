@@ -7,6 +7,10 @@ rf.enc
 key.bin
 /results/
 /dumps/
+/state/
+rf.conf
+run_history.txt
+/mgmt_account*
 # bin/ 은 제외하지 않습니다: 회사 환경에는 Go 가 없어 빌드 완료 바이너리를 커밋합니다.
 # mock 서버 바이너리도 폐쇄망 테스트를 위해 커밋
 

@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (

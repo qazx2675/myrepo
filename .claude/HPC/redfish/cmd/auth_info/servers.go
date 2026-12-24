@@ -29,7 +29,7 @@ var confUser1, confUser2 string
 func loadNames() {
 	confUser1, confUser2 = "", ""
 	if script, err := findScript(rerunScript); err == nil {
-		conf, _ := confValues(filepath.Join(filepath.Dir(script), "bios.conf"))
+		conf, _ := confValues(mainConf(filepath.Dir(script)))
 		confUser1, confUser2 = conf["user"], conf["user2"]
 	}
 }

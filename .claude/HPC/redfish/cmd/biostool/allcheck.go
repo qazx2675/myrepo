@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"biostool/internal/dirlock"
+	"biostool/internal/uitext"
 )
 
 // allcheck.go 는 `biostool allcheck` (all_bios_check.sh) 의 본체입니다 (계획서 8장, 읽기 전용 ModeReadOnly).
@@ -446,15 +449,16 @@ type allRun struct {
 }
 
 type allEnv struct {
-	conf     *Config
-	password string
-	fallback *fallbackCreds // rf.conf 2순위 계정 (nil 이면 꺼짐)
-	ign      *ignoreSet
-	offline  bool
-	dumps    map[string]string // 소문자 폴더 이름 → 호스트 덤프 폴더
-	refByID  map[string]*allRef
-	byKey    map[string][]*allRef // 모델 키 → 접속에 성공한 기준 (diff.txt 순서)
-	failed   []*allRef            // 읽지 못한 기준
+	stage, stageOK string // 진행 표시의 단계 이름과 성공 수 앞의 말 (빈 값이면 표시 없음)
+	conf           *Config
+	password       string
+	fallback       *fallbackCreds // rf.conf 2순위 계정 (nil 이면 꺼짐)
+	ign            *ignoreSet
+	offline        bool
+	dumps          map[string]string // 소문자 폴더 이름 → 호스트 덤프 폴더
+	refByID        map[string]*allRef
+	byKey          map[string][]*allRef // 모델 키 → 접속에 성공한 기준 (diff.txt 순서)
+	failed         []*allRef            // 읽지 못한 기준
 	// tagMode 는 이번 실행의 대상 중 태그(Target.Tag)가 있는 것이 하나라도 있으면 true 입니다 (anyTagged).
 	// 켜지면 태그 있는 대상은 같은 태그의 기준만, 태그 없는 대상은 태그 없는 기준만 씁니다. 끄면 기준의 태그는 무시합니다.
 	// refs JSON 은 모두에게 쓰는 단일 기준이라 태그를 따지지 않으므로 JSON 비교에서는 켜지 않습니다.
@@ -525,6 +529,18 @@ func (e *allEnv) fetch(t Target) *biosSnap {
 // AUTH_FAIL 호스트 수를 돌려줍니다.
 func (e *allEnv) sweepSnaps(ts []Target, authStop int, handle func(i int, s *biosSnap)) int {
 	var fails int32
+	if e.stage != "" && len(ts) > 0 { // 옛 전체비교·export: 통합 점검은 자기 진행 표시를 따로 가진다
+		pg, inner := hostProgress(e.stage, len(ts), e.stageOK), handle
+		defer pg.Stop()
+		handle = func(i int, s *biosSnap) {
+			inner(i, s)
+			if s.Status == StatusSkippedAuthStop {
+				pg.Add(progTagSkip)
+			} else {
+				pg.Add(okTag(s.ok()))
+			}
+		}
+	}
 	sweepHosts(len(ts), e.conf.Concurrency, authStop,
 		func(i int) hostOutcome {
 			if chanClosed(e.cancel) {
@@ -559,6 +575,7 @@ func newAllRunDir(base string, now time.Time) (string, error) {
 		}
 		err := os.Mkdir(d, 0o700)
 		if err == nil {
+			dirlock.Hold(d) // 다른 실행의 로그 정리가 지우지 않게
 			return d, nil
 		}
 		if !os.IsExist(err) {
@@ -592,7 +609,10 @@ func doAllCheck(rc *runContext, o allOpts) (*allRun, error) {
 	env := &allEnv{
 		conf: rc.Conf, password: rc.Password, fallback: rc.Fallback, ign: o.Ignore, offline: o.FromDump != "",
 		refByID: map[string]*allRef{}, byKey: map[string][]*allRef{},
-		tagMode: anyTagged(rc.Targets), refLabel: o.RefLabel,
+		tagMode: anyTagged(rc.Targets), refLabel: o.RefLabel, stage: "조회", stageOK: "정상",
+	}
+	if o.ExportAttrs {
+		env.stage, env.stageOK = "추출", "저장"
 	}
 	if env.refLabel == "" {
 		env.refLabel = "diff.txt"
@@ -1141,7 +1161,14 @@ func cmdAllCheck(args []string) error {
 		return err
 	}
 	fmt.Println()
-	writeAllReport(os.Stdout, run, allReportOpts{ListMax: *listMax, DiffMax: *diffMax, Color: useColor(), RefWord: refWord})
+	writeAllReport(uiOut(os.Stdout), run, allReportOpts{ListMax: *listMax, DiffMax: *diffMax, Color: useColor(), RefWord: refWord})
+	var hits []uitext.HTTPHit
+	for _, h := range run.Hosts {
+		if h.HTTP >= 300 {
+			hits = append(hits, uitext.HTTPHit{Code: h.HTTP, N: 1})
+		}
+	}
+	printNotesFor(os.Stdout, hits)
 	// 화면 리포트와 같은 내용을 상한 없이 파일로도 남긴다 (색 없음, 0600).
 	if f, ferr := os.OpenFile(filepath.Join(run.Dir, "report.txt"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); ferr == nil {
 		bw := bufio.NewWriter(f)

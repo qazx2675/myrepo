@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -164,8 +166,8 @@ func TestCreateYesOverwrite(t *testing.T) {
 func TestOverwriteFlagRules(t *testing.T) {
 	for _, tc := range []struct{ args, want string }{
 		{"create -overwrite", "-y 와 함께만"},
-		{"create -y -overwrite -ucsm", "account create 에서만"},
-		{"fix -y -overwrite", "account create 에서만"},
+		{"create -y -overwrite -ucsm", "auth_info create 에서만"},
+		{"fix -y -overwrite", "auth_info create 에서만"},
 		{"change -y", "fix·create 에서만"},
 	} {
 		if err := cmdAccount(strings.Fields(tc.args)); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -185,7 +187,7 @@ func TestCreateTailRetryList(t *testing.T) {
 	if err != nil || string(b) != "a\nc\n" {
 		t.Fatalf("%q %v", b, err)
 	}
-	if s := out.String(); !strings.Contains(s, "-user ") || !strings.Contains(s, "account_create.sh -verify") {
+	if s := out.String(); !strings.Contains(s, "-user ") || !strings.Contains(s, "auth_info create -verify") {
 		t.Errorf("안내: %s", s)
 	}
 }

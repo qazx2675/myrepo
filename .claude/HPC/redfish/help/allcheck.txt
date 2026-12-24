@@ -1,0 +1,36 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ bash bios.sh allcheck -ref svr001
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+설정    bios.conf (계정 opsadmin, 동시 100대, 대기 3s, 인증서 확인 안 함, 재시도 0번, 로그인 3대 거부되면 멈춤)
+대상    5대
+방식    서버에 접속해서 읽기
+비교서버: svr001 (1대), 제외 속성: 내장 기본 목록 (ignore_attrs.txt 없음)
+[조회] 1/1대 · 정상 1 · 실패 0 · 경과 00:03
+[조회] 4/4대 · 정상 3 · 실패 1 · 경과 00:03
+
+== BIOS 전체 비교 (대상 5대, 비교서버 1대 / 2026-12-24 23:04) ==
+완전 일치              0
+차이 있음              1  → results/20261224_230412_all/all_diff.tsv
+기준 자신              1  (같은 모델의 다른 기준이 없어 비교 안 함)
+분류 불가              2  (기준 서버 없음 2)
+기타 오류              1  (응답 없음 1)
+
+[Dell PowerEdge R660] 비교서버: svr001 (BIOS 1.8.2) / 대상 1대 / 완전 일치 0대 / 차이 있음 1대 (기준 자신 1대 제외)
+  svr002  기준과 다름 1, 기준 서버에만 있는 속성 0, 이 서버에만 있는 속성 0
+      ProcCStates  비교서버=Disabled → 대상=Enabled
+
+[속성별 집계] 같은 속성이 몇 대에서 다른가 (모델 그룹별, 많은 순)
+  [Dell PowerEdge R660] 비교 1대 중
+    ProcCStates  1대 (100%)  비교서버 Disabled(1) → 대상 Enabled(1)
+
+[분류 불가·오류]
+  기준 서버 없음   2대
+    [HPE ProLiant DL360 Gen11] 1대: ser005
+    [Lenovo ThinkSystem SR650 V3] 1대: ser007
+    비교서버와 모델이 달라 비교하지 않았습니다. 이 모델과 같은 모델의 비교서버를 지정해 다시 실행하십시오.
+  응답 없음        1대
+    svr008
+  * 재시도 대상 1대 → results/20261224_230412_all/retry.txt (그대로 -user 로 넘겨 다시 실행할 수 있습니다)
+
+* 결과 파일: results/20261224_230412_all/  (all_diff.tsv 차이 전체, summary.tsv 호스트별 요약·특이사항, retry.txt 재시도 대상, run_info.txt)

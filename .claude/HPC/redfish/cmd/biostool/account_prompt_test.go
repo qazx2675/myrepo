@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -99,7 +101,7 @@ func offerScenarios(t *testing.T) []string {
 		rc.Fallback = fbCreds(t, fbConf("hpe"))
 		withUser2(t, rc)
 		rc.Conf.User2Roles = map[string]string{"hpe": roleAdministrator}
-		run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+		run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 		must(t, err)
 		var out bytes.Buffer
 		must(t, offerAccountCreate(rc, run, false, false, false, feedStdin(t, "\n"), &out, reportOpts{}))
@@ -205,23 +207,6 @@ func TestOfferReturnsChangedIncludesUser2Only(t *testing.T) {
 	if len(changed) != 0 {
 		t.Errorf("n 인데 changed %+v", changed)
 	}
-}
-
-// TUI 구현으로도 같은 흐름이 돈다: 확인은 TUI 질문(y)이고, 목록·결과는 글 보기("계정 추가")에 쌓이며, changed 가 같다.
-func TestOfferWithTUIPrompter(t *testing.T) {
-	_, _, rc, run := mixedRun(t, false, fbConf("hpe"), roleOperator)
-	u, _ := newTUIRig(t, "y")
-	u.SetResults("점검", nil)
-	changed, err := offerAccountCreateP(rc, run, false, false, newTUIPrompter(u), reportOpts{})
-	must(t, err)
-	if len(changed) != 2 {
-		t.Fatalf("changed %d대 (기대 2대)", len(changed))
-	}
-	text := strings.Join(u.text, "\n")
-	if !u.textMode || u.title != tuiAcctTitle || !strings.Contains(text, "["+acctCreated+"]") || strings.Contains(text, "\x1b") {
-		t.Errorf("글 보기에 결과가 올라가지 않음 (textMode %v, 제목 %q):\n%s", u.textMode, u.title, text)
-	}
-	noSecretsUnder(t, run.Dir, text)
 }
 
 // 터미널 Choose: 번호 목록을 보여 주고 잘못된 입력은 다시 묻는다.

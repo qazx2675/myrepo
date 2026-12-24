@@ -34,7 +34,7 @@ func loadOrCreateKey(path string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, key, 0o600); err != nil {
+	if err := replaceFile(path, key, 0o600); err != nil {
 		return nil, err
 	}
 	return key, nil
@@ -92,7 +92,7 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 }
 
 // encryptFromReader 는 r 에서 평문 비밀번호를 읽어(끝 개행 제거) 암호화해 outPath 에 저장합니다.
-// 키 파일이 없으면 새로 만듭니다. 결과 파일 권한은 0600 입니다.
+// 키 파일이 없으면 새로 만듭니다 (다른 암호화 파일이 남아 있으면 멈춤, keyForSave). 결과 파일 권한은 0600 입니다.
 func encryptFromReader(r io.Reader, outPath, keyPath string) error {
 	raw, err := io.ReadAll(r)
 	if err != nil {
@@ -102,22 +102,20 @@ func encryptFromReader(r io.Reader, outPath, keyPath string) error {
 	if plain == "" {
 		return fmt.Errorf("비밀번호가 비어 있습니다")
 	}
-	k, err := loadOrCreateKey(keyPath)
-	if err != nil {
-		return fmt.Errorf("키 파일: %w", err)
-	}
-	ct, err := encrypt([]byte(plain), k)
-	if err != nil {
-		return fmt.Errorf("암호화: %w", err)
-	}
-	if err := os.WriteFile(outPath, ct, 0o600); err != nil {
-		return fmt.Errorf("암호문 저장: %w", err)
-	}
-	// 기존 파일을 덮어쓴 경우 WriteFile 은 권한을 바꾸지 않으므로 명시적으로 맞춘다.
-	if err := os.Chmod(outPath, 0o600); err != nil {
-		return fmt.Errorf("암호문 권한 설정: %w", err)
-	}
-	return nil
+	return withSecretLock(keyPath, func() error {
+		k, err := keyForSave(keyPath, outPath)
+		if err != nil {
+			return fmt.Errorf("키 파일: %w", err)
+		}
+		ct, err := encrypt([]byte(plain), k)
+		if err != nil {
+			return fmt.Errorf("암호화: %w", err)
+		}
+		if err := replaceFile(outPath, ct, 0o600); err != nil {
+			return fmt.Errorf("암호문 저장: %w", err)
+		}
+		return nil
+	})
 }
 
 // readPassword 는 pass_file 을 key_file 로 복호화해 평문 비밀번호를 돌려줍니다.

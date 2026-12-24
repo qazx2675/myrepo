@@ -71,6 +71,7 @@ type applyItem struct {
 	Compare             bool // 전체비교 항목 (setplan.go): 프로파일 행 대신 Expected(비교서버 값) 하나만 보낸다
 	Direct              bool // 값 직접 입력 항목 (setdirect.go): 프로파일 행 대신 Expected(입력값) 하나만 보낸다
 	Value               string
+	Before              string // 보내기 직전에 다시 읽은 현재 값 (변경 기록의 before 열, "" = 읽지 못함)
 	Status              string // 비어 있으면 아직 보낼 후보
 	Detail              string
 
@@ -529,6 +530,7 @@ func (e *setEnv) planHost(h *setHost, m *memoGet, c *Client) bool {
 			it.set(StatusChanged, "속성 "+it.Attr+" 이(가) 지금 BMC 에 없음")
 			continue
 		}
+		it.Before = c
 		pv, hasP := pend[it.Attr]
 		switch {
 		case matchAny(it.allowed, c): // 정수는 정규형으로 비교 ("05" 와 5 는 같음) → 같은 값을 다시 보내지 않는다
@@ -1097,6 +1099,9 @@ func writeErrStatus(code int, err error) (string, string) {
 		if code == 0 { // 앞선 요청의 인증 실패를 기억해 보내지 않은 경우
 			return StatusAuthFail, "인증 실패 상태라 보내지 않음 — 계정 잠금 방지를 위해 재시도하지 않음"
 		}
+		if code == http.StatusForbidden { // 로그인은 됐고 이 요청만 거부됨
+			return StatusAuthFail, "권한이 없어 바꾸지 않음 (HTTP 403) — 계정 권한이나 라이선스 확인"
+		}
 		return StatusAuthFail, fmt.Sprintf("인증 실패 (HTTP %d) — 계정 잠금 방지를 위해 재시도하지 않음", code)
 	case code == http.StatusBadRequest:
 		return StatusRejected, "BMC 가 거부 (HTTP 400): " + bmcMessage(err)
@@ -1201,10 +1206,10 @@ func writeDryRun(w io.Writer, hosts []*setHost, fromDump bool) {
 	}
 	fmt.Fprintf(w, "\ndry-run 요약: Y 응답 시 보낼 호스트 %s대(항목 %s건), 미검증 시험 출력 %s대.\n",
 		commaInt(nReal), commaInt(nItems), commaInt(nTrial))
-	fmt.Fprintln(w, "dry-run 이므로 BMC 에 아무것도 쓰지 않았고 설정 여부(Y/N)를 묻지 않습니다.")
+	fmt.Fprintln(w, "미리보기(-dry-run)라서 BMC 에 아무것도 쓰지 않았고 설정 여부(Y/N)를 묻지 않습니다.")
 }
 
-var applyHeader = []string{"host", "ip", "vendor", "model", "std_name", "attribute", "expected", "status", "detail"}
+var applyHeader = []string{"host", "ip", "vendor", "model", "std_name", "attribute", "expected", "status", "detail", "before"}
 
 // applyFailedStatus 는 쓰기가 실패했거나 결과를 모르거나 접속하지 못한 상태입니다 (apply_failed.txt 대상).
 var applyFailedStatus = map[string]bool{
@@ -1226,7 +1231,7 @@ func writeApplyFiles(dir string, hosts []*setHost) error {
 		isApplied, isFailed := false, false
 		for _, it := range h.Items {
 			rows = append(rows, []string{tsvField(h.Target.Hostname), tsvField(h.Target.IP), vendor, model,
-				tsvField(it.Std), tsvField(it.Attr), tsvField(it.Expected), tsvField(it.Status), tsvField(it.Detail)})
+				tsvField(it.Std), tsvField(it.Attr), tsvField(it.Expected), tsvField(it.Status), tsvField(it.Detail), tsvField(it.Before)})
 			isApplied = isApplied || it.Status == StatusApplied
 			isFailed = isFailed || applyFailedStatus[it.Status]
 		}
@@ -1240,7 +1245,7 @@ func writeApplyFiles(dir string, hosts []*setHost) error {
 			fmt.Fprintf(&req, "%s  Sent=%t\n", hostHeader(h), h.Sent)
 			writePlan(&req, h.Plan)
 			for _, it := range h.Plan.Items {
-				fmt.Fprintf(&req, "  결과  %s %s (%s)\n", it.Attr, it.Status, it.Detail)
+				fmt.Fprintf(&req, "  결과  %s %s (%s)\n", it.Attr, setStatusShown(it.Status, it.Detail), it.Detail)
 			}
 			req.WriteByte('\n')
 		}

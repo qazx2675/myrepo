@@ -314,7 +314,7 @@ func TestUnifiedProgressCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Stop()
-	if !strings.Contains(buf.String(), "[2/3 접속·조회 3/3 · OK 1 difference 1 N/A 0 오류 1") {
+	if !strings.Contains(buf.String(), "[2/3 접속·조회] 3/3대 · 정상 1 · 다름 1 · 실패 1") {
 		t.Errorf("진행 표시 = %q", buf.String())
 	}
 	if u.Snaps[2].ok() {

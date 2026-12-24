@@ -13,6 +13,9 @@ import (
 // 같은 흐름을 터미널(termPrompter)과 TUI(tuiPrompter, account_prompt_tui.go)에서 쓰기 위함입니다.
 // 질문 문구는 두 구현이 같고, 터미널 구현은 예전 출력·입력 규칙(-stdin-ok, 터미널 아님이면 묻지 않음, 붙여넣기 거부)을 그대로 지킵니다.
 
+// maxRoleTry 는 번호 질문(권한 등)을 다시 묻는 최대 횟수입니다.
+const maxRoleTry = 5
+
 type acctPrompter interface {
 	Out() io.Writer                                   // 목록·진행 문구 (TUI: 텍스트 화면 버퍼)
 	Confirm(q string, defaultYes bool) (bool, error)  // [Y/n] / [y/N] — q 에는 "[Y/n]" 을 넣지 않는다
@@ -159,3 +162,22 @@ func (p *termPrompter) Secret(prompt string) (string, error) {
 }
 
 func (p *termPrompter) Progress(title string, fn func()) { fn() }
+
+// readRawLine 은 한 줄만 바이트 단위로 읽습니다 (버퍼링하면 뒤이은 질문의 입력을 삼킬 수 있음, 256바이트까지). 줄 끝 \n 포함.
+func readRawLine(in io.Reader) string {
+	var sb strings.Builder
+	one := make([]byte, 1)
+	for sb.Len() < 256 {
+		n, err := in.Read(one)
+		if n == 1 {
+			sb.WriteByte(one[0])
+			if one[0] == '\n' {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return sb.String()
+}

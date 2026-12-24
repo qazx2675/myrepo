@@ -1,0 +1,32 @@
+실행 결과 예시: 모의 서버로 실행한 결과입니다
+
+$ auth_info fix
+※ 이 도구는 참고용(보조 도구)입니다. 조치한 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.
+관리자 계정 파일: /root/redfish/rf.conf (저장한 선택)
+둘째 칸 1줄 확인
+  태그         ser          1대   숫자 없음
+설정: bios.conf (id=opsadmin(Administrator) — user1 만 확인·조치 (user2 도 하려면 -user2), 권한 비교 없음 (-role))
+툴 폴더: /opt/auth_info
+
+조치 대상: 1대 (보류 0대 포함) — mgmt_account_todo.txt, mgmt_account_hold.txt
+[상태 확인] 1/1대 · 정상 0 · 조치 필요 1 · 경과 00:03
+
+== 케이스별 목록 (1대) ==
+
+1. user1 없음 → user1 생성 (1대)
+  호스트  IP          케이스     조치                         사유
+  ser005  192.0.2.15  user1없음  user1 생성 (rf.conf 관리자)  user1(opsadmin) 없음 — 2순위(rf.conf)로만 접속
+
+위 1~3 케이스 1대를 조치할까요? 재부팅·BIOS 변경은 없습니다. [y/N]: n
+1~3 케이스는 조치하지 않습니다.
+
+== 조치 결과 (1대) ==
+
+1. user1 없음 → user1 생성 (1대)
+  호스트  IP          케이스     조치                         결과    사유
+  ser005  192.0.2.15  user1없음  user1 생성 (rf.conf 관리자)  미조치  조치하지 않음 (답: N) — user1(opsadmin) 없음 — 2순위(rf.conf)로만 접속
+
+성공 0 / 실패 0 / 보류 0 / 통신불가 0 / 미조치 1
+결과 파일: /opt/auth_info/account_fix_20261224_230412.tsv
+
+※ 주의: 이 도구는 참고용(보조 도구)입니다. 계정을 만든 뒤에는 랜덤한 서버 몇 대를 직접 골라 실제로 로그인되는지 확인하십시오.

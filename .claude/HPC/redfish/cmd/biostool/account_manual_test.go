@@ -1,3 +1,5 @@
+//go:build acctonly
+
 package main
 
 import (
@@ -33,19 +35,6 @@ func withUser2(t *testing.T, rc *runContext) {
 	rc.Conf.KeyFile, rc.Conf.Pass2File = filepath.Join(dir, "key.bin"), filepath.Join(dir, "pass2.enc")
 	rc.Conf.User2, rc.Conf.User2Role = user2Name, roleOperator
 	must(t, encryptFromReader(strings.NewReader(user2Pass), rc.Conf.Pass2File, rc.Conf.KeyFile))
-}
-
-// feedStdin 은 터미널로 보이는 입력 파이프입니다.
-func feedStdin(t *testing.T, text string) *os.File {
-	t.Helper()
-	old := stdinIsTerminal
-	stdinIsTerminal = func(*os.File) bool { return true }
-	t.Cleanup(func() { stdinIsTerminal = old })
-	pr, pw, err := os.Pipe()
-	must(t, err)
-	_, _ = pw.WriteString(text)
-	pw.Close()
-	return pr
 }
 
 // fakeAdminPassword 는 비밀번호 입력을 pw 로 바꾸고 호출 횟수를 셉니다.
@@ -88,7 +77,7 @@ func TestOfferAccountCreateManualAdmin(t *testing.T) {
 	rc := checkRCFor(t, 1, "", sNew.URL(), sU2.URL(), sWrong.URL())
 	rc.Fallback = fbCreds(t, fbConf("hpe")) // hpe 계정이 있지만 거부됨 → AUTH_FAIL
 	withUser2(t, rc)
-	run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	for i, h := range run.Hosts {
 		if h.Status != StatusAuthFail || h.authVendor != "hpe" {
@@ -179,7 +168,7 @@ func TestOfferAccountCreatePrimaryMissingUser2(t *testing.T) {
 		t.Fatalf("ProbeUser2 없이 계정 목록을 읽음 (%q)", run0.Hosts[0].user2)
 	}
 
-	run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	if h0, h1 := run.Hosts[0], run.Hosts[1]; h0.CredSource != credPrimary || h0.user2 != acctNeedCreate || h1.user2 != acctPresent {
 		t.Fatalf("user2 확인이 틀림: %s %q / %q", h0.CredSource, h0.user2, h1.user2)
@@ -230,7 +219,7 @@ func TestOfferAccountCreateManualDryRunNoPrompt(t *testing.T) {
 	rc := checkRCFor(t, 1, "", sFail.URL(), sMiss.URL())
 	rc.Fallback = fbCreds(t, fbConf("hpe"))
 	withUser2(t, rc)
-	run, err := doCheck(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow, ProbeUser2: true})
+	run, err := checkAndProbe(rc, checkOpts{Profile: testProf(t), ResultDir: t.TempDir(), Now: checkNow})
 	must(t, err)
 	failBefore := sessCount(sFail)
 	calls := fakeAdminPassword(t, mgrPass)

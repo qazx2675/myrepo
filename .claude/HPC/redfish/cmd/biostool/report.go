@@ -15,6 +15,7 @@ import (
 
 // reportOpts 는 리포트 출력 옵션입니다.
 type reportOpts struct {
+	Asked   bool // 계정 단계: bios.sh 가 이미 목록을 보여 주고 만들지 물었음 (account_handoff.go)
 	ListMax int  // [OK] 호스트 이름을 나열할 최대 대수 (넘으면 개수 + ok.txt 경로)
 	FailMax int  // [FAIL 상세]·[설정 불가] 에 보여 줄 최대 줄 수 (넘으면 fail.tsv 안내)
 	Color   bool // ANSI 색 (TTY 이고 NO_COLOR 가 없을 때)
@@ -120,7 +121,7 @@ func writeReport(w io.Writer, run *checkRun, o reportOpts) {
 		if n == 0 && st != StatusOK && st != StatusPendingOK && st != StatusFail {
 			continue
 		}
-		line := fmt.Sprintf("%-16s %7s", st, commaInt(n))
+		line := countLine(st, n, 42)
 		switch {
 		case st == StatusOK && n > 0:
 			line = p.green(line)
@@ -130,7 +131,7 @@ func writeReport(w io.Writer, run *checkRun, o reportOpts) {
 			line = p.yellow(line)
 		}
 		if st == StatusOK {
-			line += "  → " + filepath.ToSlash(filepath.Join(run.Dir, "ok.txt")) + " (OK·PENDING_OK 호스트 이름)"
+			line += "  → " + filepath.ToSlash(filepath.Join(run.Dir, "ok.txt")) + uiPick(" (정상인 호스트 이름)", " (OK·PENDING_OK 호스트 이름)")
 		}
 		fmt.Fprintln(w, line)
 	}
@@ -161,7 +162,7 @@ func writeReport(w io.Writer, run *checkRun, o reportOpts) {
 	writeOtherSection(w, run, p)
 
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "%s 결과 파일: %s/  (result.tsv 전체, fail.tsv FAIL·설정 불가 행, retry.txt 재시도 대상, run_info.txt)\n",
+	fmt.Fprintf(w, "%s 결과 파일: %s/  (result.tsv 전체, fail.tsv "+uiPick("다름", "FAIL")+"·설정 불가 행, retry.txt 재시도 대상, run_info.txt)\n",
 		p.cyan("*"), filepath.ToSlash(run.Dir))
 }
 

@@ -120,17 +120,6 @@ func (f *fallbackCreds) vendors() []string {
 	return out
 }
 
-// rfConfPath 는 사용할 rf.conf 경로와 그것이 명시(플래그·환경변수)된 것인지를 돌려줍니다.
-func rfConfPath(flagVal string) (string, bool) {
-	if flagVal != "" {
-		return flagVal, true
-	}
-	if v := os.Getenv(envRFConf); v != "" {
-		return v, true
-	}
-	return defaultRFConf, false
-}
-
 // rfConfMaxBytes 는 rf.conf 크기 상한입니다 (벤더 5개 계정에는 충분).
 const rfConfMaxBytes = 1024 * 1024 // 서버별 계정(host:<호스트>_user)을 수천 줄 적을 수 있게
 

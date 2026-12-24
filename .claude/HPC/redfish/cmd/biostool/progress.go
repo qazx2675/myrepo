@@ -2,9 +2,9 @@ package main
 
 // progress.go — 진행 표시 (계획서_v0.2_TUI.md "진행 표시").
 //
-//	[1/4 설정 확인] [2/4 접속·조회 123/1000 · OK 100 difference 20 N/A 3 오류 0 · 경과 00:12] [3/4 CSV 저장] [4/4 TUI]
+//	[1/4 설정 확인] → [2/4 접속·조회] 37/120대 · 정상 30 · 실패 7 · 경과 00:41 → [3/4 CSV 저장]
 //
-// 지금 단계 하나만 한 줄로 보여 줍니다.
+// 지금 단계 하나만 한 줄로 보여 줍니다. 대수는 늘 대상 서버 수입니다 (같은 관리 IP 는 한 대).
 //   - 대화형(터미널): 한 줄을 "\r"+지우기로 제자리 갱신 (약 200ms 마다, 단계가 바뀔 때), 단계가 끝나면 줄바꿈.
 //   - 비대화형: "\r" 없이 10초마다 한 줄 (단계 시작·끝에도 한 줄).
 //
@@ -18,8 +18,11 @@ import (
 	"time"
 )
 
-// progTagErr 는 호스트 단위 오류 카운터 이름입니다 (TagOK/TagDiff/TagNA 는 resultline.go).
-const progTagErr = "오류"
+// progTagErr 는 호스트 단위 오류, progTagSkip 은 건너뛴 서버의 카운터 이름입니다 (TagOK/TagDiff/TagNA 는 resultline.go).
+const (
+	progTagErr  = "오류"
+	progTagSkip = "건너뜀"
+)
 
 const (
 	progTickTTY   = 200 * time.Millisecond // 대화형 갱신 주기
@@ -47,8 +50,9 @@ type progress struct {
 
 	// width 가 있으면 대화형 줄을 이 폭(터미널 칸 수) 안으로 자른다 (넘치면 줄이 밀림).
 	width func() int
-	// render 가 있으면 기본 문구 대신 이 글을 쓴다 (account create).
-	render func(p *progress, width int) string
+	// okText·badText 는 성공·실패 수 앞의 말입니다 (빈 값이면 정상·실패). unit 은 대수 단위 (빈 값이면 대), extra 는 실패 뒤에 붙일 글.
+	okText, badText, unit string
+	extra                 func() string
 
 	quit chan struct{}
 	wg   sync.WaitGroup
@@ -116,6 +120,9 @@ func (p *progress) Stage(idx int, name string, total int) {
 
 // Add 는 호스트 1대를 처리했다고 알리고 tag(TagOK/TagDiff/TagNA/progTagErr)를 센다. 화면은 다음 주기에 갱신된다.
 func (p *progress) Add(tag string) {
+	if p == nil {
+		return
+	}
 	p.mu.Lock()
 	p.done++
 	p.counts[tag]++
@@ -138,6 +145,9 @@ func (p *progress) HostLine(host, msg string) {
 
 // Stop 은 지금 단계를 마치고 고루틴을 멈춘다. 터미널은 새 줄에서 끝난다.
 func (p *progress) Stop() {
+	if p == nil {
+		return
+	}
 	p.mu.Lock()
 	p.finishLocked()
 	q := p.quit
@@ -179,15 +189,11 @@ func (p *progress) finishLocked() {
 
 // drawLocked 는 진행 줄을 그린다 (대화형은 제자리, 비대화형은 새 줄).
 func (p *progress) drawLocked() {
-	line, w := "", 0
+	w := 0
 	if p.width != nil {
 		w = p.width() - 1 // 마지막 칸까지 쓰면 다음 줄로 넘어가는 터미널이 있음
 	}
-	if p.render != nil {
-		line = p.render(p, w)
-	} else {
-		line = p.lineLocked()
-	}
+	line := p.lineLocked()
 	if p.width != nil {
 		line = tuiTrunc(line, w)
 	}
@@ -205,13 +211,51 @@ func (p *progress) drawLocked() {
 	p.last = p.now()
 }
 
-// lineLocked 는 진행 줄 문자열입니다.
+// lineLocked 는 진행 줄 문자열입니다: "[2/4 접속·조회] 37/120대 · 정상 30 · 다름 2 · 실패 7 · 경과 00:41". 다름·확인 불가·건너뜀은 있을 때만.
+// 전체 단계 수가 0 이면 번호 없이 "[덤프] 5/12대 ..." 입니다.
 func (p *progress) lineLocked() string {
-	head := fmt.Sprintf("%d/%d %s", p.idx, p.stages, p.name)
+	head := "[" + p.name + "]"
+	if p.stages > 0 {
+		head = fmt.Sprintf("[%d/%d %s]", p.idx, p.stages, p.name)
+	}
 	if p.total == 0 {
-		return "[" + head + "]"
+		return head
 	}
 	el := int(p.now().Sub(p.begin) / time.Second)
-	return fmt.Sprintf("[%s %d/%d · OK %d difference %d N/A %d 오류 %d · 경과 %02d:%02d]", head, p.done, p.total,
-		p.counts[TagOK], p.counts[TagDiff], p.counts[TagNA], p.counts[progTagErr], el/60, el%60)
+	s := fmt.Sprintf("%s %d/%d%s · %s %d", head, p.done, p.total, orDefault(p.unit, "대"), orDefault(p.okText, "정상"), p.counts[TagOK])
+	if n := p.counts[TagDiff]; n > 0 {
+		s += fmt.Sprintf(" · 다름 %d", n)
+	}
+	if n := p.counts[TagNA]; n > 0 {
+		s += fmt.Sprintf(" · 확인 불가 %d", n)
+	}
+	s += fmt.Sprintf(" · %s %d", orDefault(p.badText, "실패"), p.counts[progTagErr])
+	if n := p.counts[progTagSkip]; n > 0 {
+		s += fmt.Sprintf(" · 건너뜀 %d", n)
+	}
+	if p.extra != nil {
+		s += p.extra()
+	}
+	return s + fmt.Sprintf(" · 경과 %02d:%02d", el/60, el%60)
+}
+
+// okTag 는 성공 여부를 카운터 이름으로 바꿉니다.
+func okTag(ok bool) string {
+	if ok {
+		return TagOK
+	}
+	return progTagErr
+}
+
+// hostProgress 는 단계가 하나인 명령(trs·dump·export·ucsm·옛 점검 등)의 진행 표시입니다. 표준에러로만 쓰므로 결과 출력은 그대로입니다.
+// 다 쓰면 Stop 을 부릅니다.
+func hostProgress(name string, total int, okText string) *progress {
+	p := newStderrProgress(0)
+	p.okText = okText
+	if p.interactive {
+		p.width = func() int { w, _ := tuiTermSize(int(os.Stderr.Fd())); return w }
+	}
+	p.Stage(1, name, total)
+	p.Start()
+	return p
 }

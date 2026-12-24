@@ -18,10 +18,14 @@ func dispatch(cmd string, args []string) (known bool, err error) {
 		err = cmdDump(args)
 	case "encrypt":
 		err = cmdEncrypt(args)
+	case "screen":
+		err = cmdScreen(args)
+	case "rf-conf":
+		err = cmdRFConf(args)
 	case "ucsm":
 		err = cmdUcsm(args)
-	case "account":
-		err = cmdAccount(args)
+	case "auth-dir":
+		err = cmdAuthDir(args)
 	case "profile":
 		err = cmdProfile(args)
 	case "trs":
