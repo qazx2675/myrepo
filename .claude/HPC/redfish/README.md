@@ -1640,10 +1640,13 @@ auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바�
 
 ```bash
 bash bios.sh -J jumphost                       # 화면(TUI)
+bash bios.sh -J                                # REDFISH_SSH_JUMP 에 정해 둔 서버를 거침
 bash bios.sh -J jumphost -profile VM -plain    # 다른 옵션·명령과 함께
 bash bios.sh -J jumphost access                # auth_info 로 넘어가도 같은 서버를 거침
 ```
 
+- **이름을 빼고 `-J` 만 적으면** 환경변수 `REDFISH_SSH_JUMP`(`~/.cshrc` 의 `setenv REDFISH_SSH_JUMP jumphost`)의 서버를 거칩니다. 변수만 있고 `-J` 가 없으면 직접 접속합니다. 대상 이름을 함께 적을 때는 `-J` 를 맨 뒤에 둡니다.
+- **변수 정하기**: `auth_info` 나 `hw_info` 의 `install.sh` 가 한 번 묻고 `~/.cshrc` 에 넣어 줍니다. 직접 넣어도 됩니다.
 - **접속**: `root`, 22번 포트, `~/.ssh` 의 비밀번호 없는 키(`id_ed25519`·`id_ecdsa`·`id_rsa`)를 씁니다(`gossh -J` 와 같음). 다른 계정이나 포트는 쓸 수 없고 경유는 1단계만 됩니다.
 - **이름 해석**: BMC 이름은 **이 서버의** hosts 파일로 찾습니다. 경유 서버의 `/etc/hosts` 는 보지 않습니다.
 - **경유 서버에 남는 것이 없습니다**: 설치할 것이 없고, BMC 와의 HTTPS 를 그대로 흘리기만 해서 BMC 비밀번호는 경유 서버가 볼 수 없습니다.
@@ -1675,7 +1678,7 @@ bash bios.sh -J jumphost access                # auth_info 로 넘어가도 같�
 
 | 플래그 | 기본값 | 대상 | 설명 |
 |---|---|---|---|
-| `-J <경유서버>` | (없음) | BMC 에 접속하는 모든 명령 | 이 서버의 SSH 통로로 BMC 에 접속. 2.14절 |
+| `-J [경유서버]` | (없음) | BMC 에 접속하는 모든 명령 | 이 서버의 SSH 통로로 BMC 에 접속. 2.14절 |
 | `-conf <파일>` | `bios.conf` | check allcheck dump | 설정 파일 |
 | `-user <파일>` | `user.txt` | check allcheck dump | 대상 목록 파일(BMC 계정 ID 는 conf 의 `user`) |
 | `-hosts <파일>` | `/etc/hosts` | check allcheck dump | 이름 해석에 쓸 hosts 파일 |

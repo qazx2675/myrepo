@@ -36,6 +36,7 @@ bash install.sh
 hw_info                         # bios.sh 폴더의 user.txt 를 점검
 hw_info -user list.txt          # 목록을 따로 줌
 hw_info -J jumphost             # BMC 에 직접 닿지 않을 때 jumphost 를 거쳐 접속
+hw_info -J                      # REDFISH_SSH_JUMP 에 정해 둔 서버를 거쳐 접속
 hw_info -days 7                 # 최근 7일의 장애 기록만 (기본 30일)
 hw_info -full                   # 부품을 모두 하나씩 읽음 (느림)
 ```
@@ -78,6 +79,8 @@ BMC 가 매긴 상태를 그대로 씁니다. 온도나 회전수로 이 툴이 
 ## 경유 접속 (`-J`)
 
 - 관리 서버에서 경유 서버로 SSH 를 한 번 접속하고, 그 안으로 BMC 의 HTTPS 를 흘립니다. 경유 서버에 설치할 것이 없고 BMC 비밀번호도 그 서버에 남지 않습니다.
+- **이름을 빼고 `-J` 만 적으면** 환경변수 `REDFISH_SSH_JUMP`(`~/.cshrc` 의 `setenv REDFISH_SSH_JUMP jumphost`)의 서버를 거칩니다. 변수만 있고 `-J` 가 없으면 직접 접속합니다. 대상 이름을 함께 적을 때는 `-J` 를 맨 뒤에 둡니다.
+- `install.sh` 가 이 이름을 한 번 묻고 `~/.cshrc`(`~/.tcshrc` 가 있으면 그쪽) 끝에 한 줄을 더합니다. Enter 를 누르면 넣지 않고, 이미 있으면 묻지 않습니다.
 - `root`, 22번 포트, `~/.ssh` 의 비밀번호 없는 키를 씁니다(`gossh -J` 와 같음). BMC 이름은 관리 서버의 hosts 로 찾습니다.
 - 될지 미리 보려면 `ssh -W BMC주소:443 jumphost < /dev/null` 이 오류 없이 끝나는지 봅니다. 경유 서버의 sshd 가 `AllowTcpForwarding no` 이면 되지 않고, 그 까닭을 화면에 알려 줍니다.
 

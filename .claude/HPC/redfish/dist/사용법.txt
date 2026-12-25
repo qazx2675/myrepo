@@ -77,6 +77,9 @@ limit -h descriptors
 auth_info -J jumphost
 auth_info create -J jumphost
 
+# 이름을 빼면 REDFISH_SSH_JUMP 변수의 서버를 거침
+auth_info create -J
+
 # 하드웨어 상태 보기 (hw_info 가 실행)
 auth_info hw
 

@@ -10,7 +10,7 @@
 #   auth_info encrypt [2 | rf [벤더] | rf-host [호스트]]   비밀번호를 암호화해 저장
 #   auth_info rf-conf             관리자 계정 파일(rf.conf) 보기·바꾸기
 #   auth_info hw      [옵션]      하드웨어 상태 (hw_info 가 실행)
-#   -J <경유서버>                 BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령)
+#   -J <경유서버>                 BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령) · 이름을 빼면 REDFISH_SSH_JUMP 의 서버
 #   auth_info korean              한글 화면을 직접 고르기 (보통은 저절로 맞춰짐. 깨질 때만)
 #
 # 하는 일: 설치 폴더로 이동 → OS 에 맞는 바이너리 선택 → auth_info 실행.

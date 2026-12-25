@@ -20,6 +20,7 @@ bash install.sh
 | user1·user2 비밀번호 | `/opt/auth_info/pass.enc`, `pass2.enc` (암호화) |
 | 벤더별 관리자 ID | `/etc/rf_tool/rf.conf` (권한 600) |
 | 벤더별 관리자 비밀번호 | `/opt/auth_info/rf.enc` (암호화) |
+| 경유 서버 이름 | 실행한 계정의 `~/.cshrc` (`setenv REDFISH_SSH_JUMP`) |
 
 `bios.sh` 폴더가 있으면 그 폴더의 `bios.conf` 와 비밀번호 파일을 **함께 쓸지** 묻습니다. 함께 쓰기로 하면 `auth_info` 를 직접 실행할 때와 cron 도 `bios.sh` 와 같은 파일을 봅니다(위치는 `auth_info.conf` 의 `bios_dir`). 두 곳에 이미 파일이 있으면 내용이 같은지 비교해 보여 주고, 고르지 않은 쪽은 이름을 바꿔 보관합니다.
 
@@ -126,7 +127,7 @@ bash install.sh
 | 옵션 | 뜻 |
 |---|---|
 | `-user <파일>` | 대상 목록 (기본 `user.txt`) |
-| `-J <경유서버>` | BMC 에 직접 닿지 않을 때 이 서버를 거쳐 접속. 아래 설명 |
+| `-J [경유서버]` | BMC 에 직접 닿지 않을 때 이 서버를 거쳐 접속. 아래 설명 |
 | `-dry-run` | BMC 에 쓰지 않고 계획만 출력 |
 | `-verify` | (create) 이미 있는 계정도 실제로 로그인해 확인 |
 | `-y` | (create) 묻지 않고 생성. 기존 비밀번호는 그대로. 비밀번호 의심 시 user1 은 만들지 않음 (주의사항 참고) |
@@ -137,6 +138,8 @@ bash install.sh
 
 **다른 서버를 거쳐 접속 (`-J`)** — `auth_info -J jumphost`, `auth_info create -J jumphost` 처럼 어느 명령에나 붙입니다. 적지 않으면 직접 접속합니다.
 
+- **이름을 빼고 `-J` 만 적으면** 환경변수 `REDFISH_SSH_JUMP`(`~/.cshrc` 의 `setenv REDFISH_SSH_JUMP jumphost`)의 서버를 거칩니다. 변수만 있고 `-J` 가 없으면 직접 접속합니다. 대상 이름을 함께 적을 때는 `-J` 를 맨 뒤에 둡니다.
+- `install.sh` 가 이 이름을 한 번 묻고 `~/.cshrc`(`~/.tcshrc` 가 있으면 그쪽) 끝에 한 줄을 더합니다. Enter 를 누르면 넣지 않고, 이미 있으면 묻지 않습니다.
 - `root`, 22번 포트, `~/.ssh` 의 비밀번호 없는 키로 접속합니다. BMC 이름은 이 서버의 hosts 파일로 찾습니다.
 - 경유 서버에 설치할 것이 없고 BMC 비밀번호도 남지 않습니다.
 - `ssh -W BMC주소:443 jumphost < /dev/null` 이 오류 없이 끝나면 쓸 수 있습니다. 경유 서버의 sshd 가 `AllowTcpForwarding no` 이면 되지 않습니다.

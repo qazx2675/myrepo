@@ -36,4 +36,21 @@ for c in "ucsm -conf my.conf -hosts h -user list.txt" "export 127.0.0.1:1 -conf 
 done
 
 out="$(bash "$ROOT/bios.sh" update -h 2>&1 </dev/null)" && printf '%s' "$out" | grep -q '사용법' && ok "update -h 사용법" || ng "update -h 가 사용법을 보이지 않음"
+
+# -J 만 적으면 REDFISH_SSH_JUMP, 이름을 적으면 그 이름, -J 가 없으면 직접 접속
+tj() { # <REDFISH_SSH_JUMP 값> <기대 "BIOS_JUMP|나머지"> <인자...>
+  local v="$1" want="$2" got; shift 2
+  got="$(unset BIOS_JUMP; REDFISH_SSH_JUMP="$v" bash -c '. "$0/lib.sh"; take_jump "$@"; echo "${BIOS_JUMP:-}|${REST[*]-}"' "$ROOT" "$@" 2>/dev/null)" || got=오류
+  [ "$got" = "$want" ] && ok "-J [$v] $*" || ng "-J [$v] $* → $got (기대 $want)"
+}
+tj gw "gw|" -J
+tj gw "gw|-plain -user u" -J -plain -user u
+tj gw "gw|access -user2" -J access -user2
+tj gw "gw|create" create -J
+tj gw "jumphost|access" -J jumphost access
+tj gw "jumphost|-plain" -J=jumphost -plain
+tj gw "|-plain" -plain
+tj "" 오류 -J
+tj off 오류 -J -plain
+tj gw 오류 -J ""
 exit $fail

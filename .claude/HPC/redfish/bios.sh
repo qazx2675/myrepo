@@ -103,7 +103,7 @@ usage() {
   -ignore <파일>                    전체비교에서 제외할 속성 목록 (기본 ignore_attrs.txt)
   -from-dump <디렉터리>              접속 대신 xml.sh 로 저장한 덤프를 읽음
   -conf <파일>, -hosts <파일>         설정 파일 / 이름 해석용 hosts
-  -J <경유서버>                      BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령, 넘겨받는 auth_info·hw_info 도 같음)
+  -J <경유서버>                      BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령, 넘겨받는 auth_info·hw_info 도 같음) · 이름을 빼면 REDFISH_SSH_JUMP 의 서버
                                    root 의 SSH 키로 22번 포트에 접속. 경유 서버에는 설치할 것이 없고 비밀번호도 남지 않음. 안 주면 직접 접속
   (파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준, 없으면 이 스크립트 폴더 기준)
 
