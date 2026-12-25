@@ -178,7 +178,15 @@ check "KERNEL_NAME 표시 이름" "RHEL8.10 OPC/Test" "$(fld "$OUTK" a_intel 7)"
 check "KERNEL_NAME 에 없는 커널은 그대로" 5.14.0-x "$(fld "$OUTK" b_intelng 7)"
 check "설정체크 pass -> O" O "$(fld "$OUT" a_intel 3)"
 check "설정체크 fail -> X" X "$(fld "$OUT" b_intelng 3)"
-check "설정체크 출력 없음 -> 출력없음" 출력없음 "$(fld "$OUT" c_amd 3)"
+check "설정체크 결과 줄 없음 -> 결과없음" 결과없음 "$(fld "$OUT" c_amd 3)"
+# usb0 FAIL 무시와 결과 없음 사유(접속 상태 파일·셸 오류)
+printf 'a_intel\tusb0\nb_intelng\tusb0fail\nc_amd\tnosvr\nd_none\tnopath\n' > "$T/ccs_usb0"
+OUTU=$(cd "$T/work2" && FAKE_CC_SCENARIO=$T/ccs_usb0 FAKE_CC_LOG=$T/cc_u.log "$BIN" -c "$T/v2a.conf" "$T/work2/hosts2" 2> /dev/null)
+check "usb0 FAIL 만 있으면 O" O "$(fld "$OUTU" a_intel 3)"
+check "usb0 FAIL 을 무시하면 비고에 남김" "usb0 무시" "$(fld "$OUTU" a_intel 8)"
+check "usb0 말고 다른 FAIL 도 있으면 X" X "$(fld "$OUTU" b_intelng 3)"
+check "결과 줄 없음 + _nosvrauto -> svrauto없음" svrauto없음 "$(fld "$OUTU" c_amd 3)"
+check "셸 오류(No such file)만 -> 체크경로없음" 체크경로없음 "$(fld "$OUTU" d_none 3)"
 check "시나리오에 없는 호스트는 pass -> O" O "$(fld "$OUT" d_none 3)"
 check "OS_CHECK_EXCLUDE 포함 호스트는 fail 이어도 O" O "$(fld "$OUT" h_skipme_fail 3)"
 check "config_check 목록 = 완료 장비만" "LIST=a_intel b_intelng c_amd d_none h_skipme_fail g_nolog" "$(grep '^LIST=' "$CCLOG")"
@@ -244,6 +252,20 @@ if grep -q "장애 목록: error_list.txt" "$T/er.err"; then ok "사용한 장�
 "$BIN" -c "$T/a.conf" -er "$T/er/없음.txt" "$HF" > /dev/null 2>&1
 check "-er 파일 없음 -> 종료코드 2" 2 "$?"
 rm -rf "$T/er" "${HF}_new_setup.log"
+echo "== -std 정상값 파일 -> 비고 열 (판정만 모드)"
+printf 'x_match\tok\nx_bad\tok\ttpc=2\tkernel=5.14.0-x\n' > "$T/sc_std"
+printf '%s\n' x_match x_bad > "$T/hosts_std"
+printf '# 정상값\nx_match 4.18.0-test ON\nx_bad 4.18.0-test ON\n' > "$T/std_ok.txt"
+OUT=$(FAKE_GOSSH_SCENARIO=$T/sc_std "$BIN" -c "$T/b.conf" -std "$T/std_ok.txt" "$T/hosts_std" 2> /dev/null)
+check "-std 종료코드 0" 0 "$?"
+BAD=$(printf '%s\n' "$OUT" | awk -F'|' 'NF!=8')
+check "-std 모든 줄이 8필드" "" "$BAD"
+case $(fld "$OUT" x_bad 8) in *"정상값 불일치("*) ok "-std 커널 불일치 호스트 비고에 정상값 불일치" ;; *) ng "-std 커널 불일치 호스트 비고에 정상값 불일치" "$OUT" ;; esac
+case $(fld "$OUT" x_match 8) in *"정상값 불일치"*) ng "-std 일치 호스트 비고에 불일치 문구 없음" "$OUT" ;; *) ok "-std 일치 호스트 비고에 불일치 문구 없음" ;; esac
+printf 'x_match 4.18.0-test\n' > "$T/std_bad.txt"
+FAKE_GOSSH_SCENARIO=$T/sc_std "$BIN" -c "$T/b.conf" -std "$T/std_bad.txt" "$T/hosts_std" > /dev/null 2>&1
+check "-std 잘못된 파일 -> 종료코드 2" 2 "$?"
+rm -f "$T/hosts_std_new_setup.log" "$T/hosts_std_os_install"
 echo
 echo "결과: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

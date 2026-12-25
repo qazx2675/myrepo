@@ -417,7 +417,7 @@ func TestKoreanAndCapsKeys(t *testing.T) {
 	}
 }
 
-// B3: 쓸 수 없는 키 알림(Esc·Ctrl-L 은 조용히)
+// B3: 쓸 수 없는 키 알림(Esc 는 조용히. Ctrl-L 은 새로고침이라 알림이 뜬다)
 func TestUnknownKeyFlash(t *testing.T) {
 	var s sent
 	for _, st := range []*runState{sampleState(), askState()} {
@@ -426,7 +426,7 @@ func TestUnknownKeyFlash(t *testing.T) {
 		if v.Flash != flashUnknownKey {
 			t.Errorf("z: %q", v.Flash)
 		}
-		for _, k := range []string{"esc", "ctrl-l"} {
+		for _, k := range []string{"esc"} {
 			press(&v, st, true, s.actions(), k)
 			if v.Flash != "" {
 				t.Errorf("%s 에 알림: %q", k, v.Flash)

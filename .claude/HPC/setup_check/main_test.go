@@ -335,13 +335,13 @@ func TestParseCheckRes(t *testing.T) {
 	text += "f: bash: /user/svrauto/SA/check/os/run.sh: No such file or directory\n"
 	hosts := []string{"a", "b", "c", "d", "e", "f", "ex-1", "ex-2"}
 	text += "ex-1: FAIL zz\n"
-	got := parseCheckRes(text, " ex-1 | |qq", hosts)
-	want := map[string]string{"a": "O", "b": "X", "c": noOutput, "d": "X", "e": noOutput, "f": noOutput, "ex-1": "O", "ex-2": noOutput}
+	got, _ := parseCheckRes(text, " ex-1 | |qq", hosts, nil)
+	want := map[string]string{"a": "O", "b": "X", "c": noOutput, "d": "X", "e": noOutput, "f": ccNoPath, "ex-1": "O", "ex-2": noOutput}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v want %v", got, want)
 	}
 	// 제외 문자열이 비면 아무것도 제외하지 않는다
-	if got := parseCheckRes(text, "|  |", hosts); got["ex-1"] != "X" || got["ex-2"] != noOutput {
+	if got, _ := parseCheckRes(text, "|  |", hosts, nil); got["ex-1"] != "X" || got["ex-2"] != noOutput {
 		t.Errorf("빈 제외 처리 오류: %v", got)
 	}
 }

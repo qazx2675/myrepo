@@ -21,7 +21,7 @@ var repToday = time.Date(2026, 11, 12, 9, 30, 0, 0, time.Local)
 // 계획서 3.5 의 출력 예(글자 하나까지 같아야 한다).
 const sampleReport = `HPE:
     OS설치 558대 중 554대 완료, 1대 OS 설치 중 (전일대비 +5대)
-    부하테스트 554대 중 500대 완료, 전일대비 +20대, 11/14 완료예정
+    부하테스트 554대 중 500대 완료, 54대 대기 (전일대비 +20대), 11/14 완료예정
     접속불가서버 3대 (전일대비 -2대)
         - hpe-0101 조치완료
         - hpe-0230 조치완료
@@ -32,7 +32,7 @@ const sampleReport = `HPE:
 
 DELL:
     OS설치 120대 중 120대 완료, 0대 OS 설치 중 (전일대비 +0대)
-    부하테스트 120대 중 120대 완료, 전일대비 +3대, 완료
+    부하테스트 120대 중 120대 완료 (전일대비 +3대), 완료
 `
 
 func sampleCur() []repHost {
@@ -70,12 +70,40 @@ func hh(v, host, status string, ok bool) repHost {
 	return repHost{Host: host, Vendor: v, Status: status, StressOK: ok}
 }
 
+// legacyText 는 설치현황 글에서 벤더 블록만 남긴다(머리줄·설정체크 줄·전체 줄을 뗀다).
+// 벤더 블록의 OS설치·부하테스트·접속불가 줄을 보는 시험이 머리·합계 줄 때문에 흔들리지 않게 한다.
+func legacyText(s string) string {
+	if s == "" {
+		return s
+	}
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	if len(lines) > 1 && strings.HasPrefix(lines[0], "[설치현황] ") && lines[1] == "" {
+		lines = lines[2:]
+	}
+	if n := len(lines); n > 1 && strings.HasPrefix(lines[n-1], "전체: ") && lines[n-2] == "" {
+		lines = lines[:n-2]
+	}
+	var out []string
+	for _, l := range lines {
+		if !strings.HasPrefix(l, "    설정체크 ") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+// buildLegacy 는 buildReport 의 글에서 legacyText 만 남긴 것.
+func buildLegacy(cur []repHost, order []string, base *repBase, today time.Time, etaDays int) (a, b string) {
+	a, b = buildReport(cur, order, base, today, etaDays)
+	return legacyText(a), legacyText(b)
+}
+
 // ---------------------------------------------------------------------------
 // buildReport
 // ---------------------------------------------------------------------------
 
 func TestBuildReportSample(t *testing.T) {
-	a, b := buildReport(sampleCur(), []string{"HPE", "DELL"}, sampleBase(), repToday, 2)
+	a, b := buildLegacy(sampleCur(), []string{"HPE", "DELL"}, sampleBase(), repToday, 2)
 	if a != sampleReport {
 		t.Errorf("3.5 출력 예와 다릅니다.\n--- got ---\n%s--- want ---\n%s", a, sampleReport)
 	}
@@ -83,7 +111,7 @@ func TestBuildReportSample(t *testing.T) {
 		t.Errorf("본이 하나여야 함: b=%q", b)
 	}
 	// 같은 입력이면 같은 글
-	a2, _ := buildReport(sampleCur(), []string{"HPE", "DELL"}, sampleBase(), repToday, 2)
+	a2, _ := buildLegacy(sampleCur(), []string{"HPE", "DELL"}, sampleBase(), repToday, 2)
 	if a2 != a {
 		t.Error("같은 입력인데 글이 다름")
 	}
@@ -104,17 +132,17 @@ func TestBuildReportLines(t *testing.T) {
 		eta  int
 		want string
 	}{
-		{"기준 없음(nil)·상태 5종", mixed, nil, 2, `A:
-    OS설치 7대 중 2대 완료, 1대 OS 설치 중, 2대 설치정지 (전일 정보 없음)
-    부하테스트 2대 중 1대 완료, 전일 정보 없음, 11/14 완료예정
-    접속불가서버 2대 (전일 정보 없음)
+		{"기준 없음(nil)·상태 5종: 첫 리포트라 전일대비 괄호가 없다", mixed, nil, 2, `A:
+    OS설치 7대 중 2대 완료, 1대 OS 설치 중, 2대 설치정지
+    부하테스트 2대 중 1대 완료, 1대 대기, 11/14 완료예정
+    접속불가서버 2대
         접속불가
           - a4
           - a5 디스크 미인식
 `},
 		{"기준에 벤더 없음도 같다", mixed, &repBase{Vendors: map[string]*repBaseVendor{"zzz": {}}}, 2, `A:
     OS설치 7대 중 2대 완료, 1대 OS 설치 중, 2대 설치정지 (전일 정보 없음)
-    부하테스트 2대 중 1대 완료, 전일 정보 없음, 11/14 완료예정
+    부하테스트 2대 중 1대 완료, 1대 대기 (전일 정보 없음), 11/14 완료예정
     접속불가서버 2대 (전일 정보 없음)
         접속불가
           - a4
@@ -123,7 +151,7 @@ func TestBuildReportLines(t *testing.T) {
 		{"전일대비 +0·음수·양수와 값마다 nil", []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stDone, true), hh("A", "a3", stUnreach, false)},
 			&repBase{Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(5), LoadDone: intp(2), Unreach: nil}}}, 2, `A:
     OS설치 3대 중 2대 완료, 0대 OS 설치 중 (전일대비 -3대)
-    부하테스트 2대 중 2대 완료, 전일대비 +0대, 11/14 완료예정
+    부하테스트 2대 중 2대 완료 (전일대비 +0대), 11/14 완료예정
     접속불가서버 1대 (전일 정보 없음)
         접속불가
           - a3
@@ -131,22 +159,22 @@ func TestBuildReportLines(t *testing.T) {
 		{"OS·부하만 nil", []repHost{hh("A", "a1", stDone, true)},
 			&repBase{Vendors: map[string]*repBaseVendor{"a": {Unreach: intp(0), HasNames: true}}}, 2, `A:
     OS설치 1대 중 1대 완료, 0대 OS 설치 중 (전일 정보 없음)
-    부하테스트 1대 중 1대 완료, 전일 정보 없음, 완료
+    부하테스트 1대 중 1대 완료 (전일 정보 없음), 완료
 `},
 		{"설치정지만", []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stStopped, false)}, nil, 0, `A:
-    OS설치 2대 중 1대 완료, 0대 OS 설치 중, 1대 설치정지 (전일 정보 없음)
-    부하테스트 1대 중 1대 완료, 전일 정보 없음, 11/12 완료예정
+    OS설치 2대 중 1대 완료, 0대 OS 설치 중, 1대 설치정지
+    부하테스트 1대 중 1대 완료, 11/12 완료예정
 `},
 		{"디스크미인식만", []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stNoDisk, false)}, nil, 0, `A:
-    OS설치 2대 중 1대 완료, 0대 OS 설치 중 (전일 정보 없음)
-    부하테스트 1대 중 1대 완료, 전일 정보 없음, 11/12 완료예정
-    접속불가서버 1대 (전일 정보 없음)
+    OS설치 2대 중 1대 완료, 0대 OS 설치 중
+    부하테스트 1대 중 1대 완료, 11/12 완료예정
+    접속불가서버 1대
         접속불가
           - a2 디스크 미인식
 `},
 	}
 	for _, tc := range cases {
-		a, b := buildReport(tc.cur, order, tc.base, repToday, tc.eta)
+		a, b := buildLegacy(tc.cur, order, tc.base, repToday, tc.eta)
 		if a != tc.want || b != "" {
 			t.Errorf("%s:\n--- got ---\n%s--- want ---\n%s(b=%q)", tc.name, a, tc.want, b)
 		}
@@ -167,7 +195,7 @@ func TestBuildReportETA(t *testing.T) {
 		{"한 자리 월·일", time.Date(2026, 1, 3, 1, 0, 0, 0, time.Local), 3, "1/6 완료예정"},
 	}
 	for _, tc := range cases {
-		a, _ := buildReport([]repHost{hh("A", "a1", stDone, false)}, []string{"A"}, nil, tc.today, tc.eta)
+		a, _ := buildLegacy([]repHost{hh("A", "a1", stDone, false)}, []string{"A"}, nil, tc.today, tc.eta)
 		if !strings.Contains(a, ", "+tc.want+"\n") {
 			t.Errorf("%s: %q", tc.name, a)
 		}
@@ -181,15 +209,15 @@ func TestBuildReportDoneWord(t *testing.T) {
 		hosts []repHost
 		want  string
 	}{
-		{"A=N, B=A", []repHost{hh("A", "1", stDone, true), hh("A", "2", stDone, true)}, "부하테스트 2대 중 2대 완료, 전일 정보 없음, 완료"},
-		{"A=N, B<A", []repHost{hh("A", "1", stDone, true), hh("A", "2", stDone, false)}, "부하테스트 2대 중 1대 완료, 전일 정보 없음, 11/14 완료예정"},
-		{"A<N, B=A 면 날짜", []repHost{hh("A", "1", stDone, true), hh("A", "2", stInstall, false)}, "부하테스트 1대 중 1대 완료, 전일 정보 없음, 11/14 완료예정"},
-		{"A<N(접속불가), B=A 면 날짜", []repHost{hh("A", "1", stDone, true), hh("A", "2", stUnreach, false)}, "부하테스트 1대 중 1대 완료, 전일 정보 없음, 11/14 완료예정"},
-		{"A=0, N>0 이면 날짜", []repHost{hh("A", "1", stInstall, false), hh("A", "2", stInstall, false)}, "부하테스트 0대 중 0대 완료, 전일 정보 없음, 11/14 완료예정"},
-		{"A=0, B=0, 호스트 1대", []repHost{hh("A", "1", stUnreach, false)}, "부하테스트 0대 중 0대 완료, 전일 정보 없음, 11/14 완료예정"},
+		{"A=N, B=A", []repHost{hh("A", "1", stDone, true), hh("A", "2", stDone, true)}, "부하테스트 2대 중 2대 완료, 완료"},
+		{"A=N, B<A", []repHost{hh("A", "1", stDone, true), hh("A", "2", stDone, false)}, "부하테스트 2대 중 1대 완료, 1대 대기, 11/14 완료예정"},
+		{"A<N, B=A 면 날짜", []repHost{hh("A", "1", stDone, true), hh("A", "2", stInstall, false)}, "부하테스트 1대 중 1대 완료, 11/14 완료예정"},
+		{"A<N(접속불가), B=A 면 날짜", []repHost{hh("A", "1", stDone, true), hh("A", "2", stUnreach, false)}, "부하테스트 1대 중 1대 완료, 11/14 완료예정"},
+		{"A=0, N>0 이면 날짜", []repHost{hh("A", "1", stInstall, false), hh("A", "2", stInstall, false)}, "부하테스트 0대 중 0대 완료, 11/14 완료예정"},
+		{"A=0, B=0, 호스트 1대", []repHost{hh("A", "1", stUnreach, false)}, "부하테스트 0대 중 0대 완료, 11/14 완료예정"},
 	}
 	for _, tc := range cases {
-		a, _ := buildReport(tc.hosts, []string{"A"}, nil, repToday, 2)
+		a, _ := buildLegacy(tc.hosts, []string{"A"}, nil, repToday, 2)
 		if !strings.Contains(a, "    "+tc.want+"\n") {
 			t.Errorf("%s: %q", tc.name, a)
 		}
@@ -203,7 +231,7 @@ func TestBuildReportVendorOrder(t *testing.T) {
 		hh("A", "a1", stDone, true),
 		hh("Nope", "n1", stInstall, false), // order 에도 기타 에도 없는 벤더 이름은 기타 로 센다
 	}
-	a, _ := buildReport(cur, []string{"A", "B", "C"}, nil, repToday, 2)
+	a, _ := buildLegacy(cur, []string{"A", "B", "C"}, nil, repToday, 2)
 	var heads []string
 	for _, l := range strings.Split(a, "\n") {
 		if strings.HasSuffix(l, ":") {
@@ -222,16 +250,16 @@ func TestBuildReportVendorOrder(t *testing.T) {
 		t.Errorf("빈 줄·끝 개행: %q", a)
 	}
 	// 기타 가 0대이면 적지 않는다
-	a, _ = buildReport([]repHost{hh("A", "a1", stDone, true)}, []string{"A"}, nil, repToday, 2)
+	a, _ = buildLegacy([]repHost{hh("A", "a1", stDone, true)}, []string{"A"}, nil, repToday, 2)
 	if strings.Contains(a, "기타") {
 		t.Errorf("0대 기타 가 적혔다: %s", a)
 	}
 	// 호스트가 없으면 빈 글
-	if a, b := buildReport(nil, []string{"A"}, nil, repToday, 2); a != "" || b != "" {
+	if a, b := buildLegacy(nil, []string{"A"}, nil, repToday, 2); a != "" || b != "" {
 		t.Errorf("빈 목록: %q %q", a, b)
 	}
 	// 벤더 이름 대소문자는 무시하고 묶되 글에는 order 의 이름을 적는다
-	a, _ = buildReport([]repHost{hh("hpe", "h1", stDone, true)}, []string{"HPE"}, &repBase{Vendors: map[string]*repBaseVendor{"hpe": {OSDone: intp(0)}}}, repToday, 2)
+	a, _ = buildLegacy([]repHost{hh("hpe", "h1", stDone, true)}, []string{"HPE"}, &repBase{Vendors: map[string]*repBaseVendor{"hpe": {OSDone: intp(0)}}}, repToday, 2)
 	if !strings.HasPrefix(a, "HPE:\n    OS설치 1대 중 1대 완료, 0대 OS 설치 중 (전일대비 +1대)") {
 		t.Errorf("대소문자: %s", a)
 	}
@@ -241,24 +269,24 @@ func TestBuildReportUnreachBlock(t *testing.T) {
 	order := []string{"A"}
 	cur := []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stUnreach, false), hh("A", "a3", stDone, false)}
 	// 이름 명단을 모름(HasNames 거짓): 대수 전일대비는 적고 조치완료 줄은 적지 않는다
-	a, b := buildReport(cur, order, &repBase{Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(2), LoadDone: intp(1), Unreach: intp(3), Names: []string{"a1"}}}}, repToday, 2)
+	a, b := buildLegacy(cur, order, &repBase{Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(2), LoadDone: intp(1), Unreach: intp(3), Names: []string{"a1"}}}}, repToday, 2)
 	if !strings.Contains(a, "    접속불가서버 1대 (전일대비 -2대)\n        접속불가\n          - a2\n") || strings.Contains(a, "조치완료") || b != "" {
 		t.Errorf("명단 모름: %q b=%q", a, b)
 	}
 	// 현재 0대, 조치완료 없음, 기준에는 있음(이름 모름): 줄 3 이하를 적지 않고 글은 하나
-	a, b = buildReport([]repHost{hh("A", "a1", stDone, true)}, order, &repBase{Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(2)}}}, repToday, 2)
+	a, b = buildLegacy([]repHost{hh("A", "a1", stDone, true)}, order, &repBase{Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(2)}}}, repToday, 2)
 	if strings.Contains(a, "접속불가") || b != "" {
 		t.Errorf("0대·조치 없음: %q b=%q", a, b)
 	}
 	// 둘 다 없음
-	a, b = buildReport([]repHost{hh("A", "a1", stDone, true)}, order, nil, repToday, 2)
+	a, b = buildLegacy([]repHost{hh("A", "a1", stDone, true)}, order, nil, repToday, 2)
 	if strings.Contains(a, "접속불가") || b != "" {
 		t.Errorf("둘 다 없음: %q", a)
 	}
 	// 조치완료: 현재 목록에 있고 접속불가가 아닌 것만, 기준의 이름 순서, 대소문자 무시, 중복 한 번
 	cur = []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stUnreach, false), hh("A", "A3", stInstall, false)}
 	base := &repBase{Vendors: map[string]*repBaseVendor{"a": {Unreach: intp(5), HasNames: true, Names: []string{"a3", "gone", "a2", "a1", "A1"}}}}
-	a, b = buildReport(cur, order, base, repToday, 2)
+	a, b = buildLegacy(cur, order, base, repToday, 2)
 	want := "    접속불가서버 1대 (전일대비 -4대)\n        - a3 조치완료\n        - a1 조치완료\n        접속불가\n          - a2\n"
 	if !strings.Contains(a, want) || b != "" {
 		t.Errorf("조치완료 목록: %q", a)
@@ -268,7 +296,7 @@ func TestBuildReportUnreachBlock(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		big = append(big, hh("A", fmt.Sprintf("n%03d", i), stUnreach, false))
 	}
-	a, _ = buildReport(big, order, nil, repToday, 2)
+	a, _ = buildLegacy(big, order, nil, repToday, 2)
 	if strings.Count(a, "\n          - n") != 200 || !strings.Contains(a, "          - n000\n          - n001\n") || !strings.Contains(a, "접속불가서버 200대") {
 		t.Errorf("200대: 줄 수 %d", strings.Count(a, "\n"))
 	}
@@ -281,10 +309,10 @@ func TestBuildReportNoDiskInUnreach(t *testing.T) {
 		hh("A", "a4", stNoDisk, false), hh("A", "a5", stUnreach, false), hh("A", "a6", stDone, false)}
 	// 기준의 접속불가 이름: a3(지금은 디스크미인식이라 조치완료 아님), a2(그대로), a6(지금 완료라 조치완료), a9(현재 목록에 없음)
 	base := &repBase{Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(2), LoadDone: intp(1), Unreach: intp(4), Names: []string{"a3", "a2", "a6", "a9"}, HasNames: true}}}
-	a, b := buildReport(cur, order, base, repToday, 2)
+	a, b := buildLegacy(cur, order, base, repToday, 2)
 	want := `A:
     OS설치 6대 중 2대 완료, 0대 OS 설치 중 (전일대비 +0대)
-    부하테스트 2대 중 1대 완료, 전일대비 +0대, 11/14 완료예정
+    부하테스트 2대 중 1대 완료, 1대 대기 (전일대비 +0대), 11/14 완료예정
     접속불가서버 4대 (전일대비 +0대)
         - a6 조치완료
         접속불가
@@ -297,19 +325,19 @@ func TestBuildReportNoDiskInUnreach(t *testing.T) {
 		t.Errorf("섞인 명단:\n--- got ---\n%s--- want ---\n%s(b=%q)", a, want, b)
 	}
 	// 설치정지는 그대로 줄 1 에 덧붙는다. 디스크미인식은 줄 1 에 없다
-	a, _ = buildReport([]repHost{hh("A", "a1", stStopped, false), hh("A", "a2", stNoDisk, false)}, order, nil, repToday, 2)
-	if !strings.Contains(a, "    OS설치 2대 중 0대 완료, 0대 OS 설치 중, 1대 설치정지 (전일 정보 없음)\n") || strings.Contains(a, "디스크미인식") ||
-		!strings.Contains(a, "    접속불가서버 1대 (전일 정보 없음)\n        접속불가\n          - a2 디스크 미인식\n") {
+	a, _ = buildLegacy([]repHost{hh("A", "a1", stStopped, false), hh("A", "a2", stNoDisk, false)}, order, nil, repToday, 2)
+	if !strings.Contains(a, "    OS설치 2대 중 0대 완료, 0대 OS 설치 중, 1대 설치정지\n") || strings.Contains(a, "디스크미인식") ||
+		!strings.Contains(a, "    접속불가서버 1대\n        접속불가\n          - a2 디스크 미인식\n") {
 		t.Errorf("설치정지+디스크미인식: %q", a)
 	}
 	// 접속불가 상태는 0대이고 디스크미인식만 있어도 U >= 1 이라 한 본이다(두 본 아님). 조치완료도 함께 나온다
-	a, b = buildReport([]repHost{hh("A", "a1", stDone, true), hh("A", "a2", stNoDisk, false)}, order,
+	a, b = buildLegacy([]repHost{hh("A", "a1", stDone, true), hh("A", "a2", stNoDisk, false)}, order,
 		&repBase{Vendors: map[string]*repBaseVendor{"a": {Unreach: intp(1), Names: []string{"a1"}, HasNames: true}}}, repToday, 2)
 	if b != "" || !strings.Contains(a, "    접속불가서버 1대 (전일대비 +0대)\n        - a1 조치완료\n        접속불가\n          - a2 디스크 미인식\n") {
 		t.Errorf("U>=1: %q b=%q", a, b)
 	}
 	// 접속불가였던 호스트가 디스크미인식이 되어도 조치완료가 아니다
-	a, b = buildReport([]repHost{hh("A", "a1", stNoDisk, false)}, order,
+	a, b = buildLegacy([]repHost{hh("A", "a1", stNoDisk, false)}, order,
 		&repBase{Vendors: map[string]*repBaseVendor{"a": {Unreach: intp(1), Names: []string{"a1"}, HasNames: true}}}, repToday, 2)
 	if b != "" || strings.Contains(a, "조치완료") || !strings.Contains(a, "접속불가서버 1대 (전일대비 +0대)") {
 		t.Errorf("접속불가→디스크미인식: %q b=%q", a, b)
@@ -323,27 +351,27 @@ func TestBuildReportTwoVersions(t *testing.T) {
 		"a": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(2), Names: []string{"a9", "a1"}, HasNames: true},
 		"b": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(0), HasNames: true},
 	}}
-	a, b := buildReport(cur, order, base, repToday, 2)
+	a, b := buildLegacy(cur, order, base, repToday, 2)
 	wantA := `A:
     OS설치 1대 중 1대 완료, 0대 OS 설치 중 (전일대비 +0대)
-    부하테스트 1대 중 1대 완료, 전일대비 +0대, 완료
+    부하테스트 1대 중 1대 완료 (전일대비 +0대), 완료
     접속불가서버 0대 (전일대비 -2대)
         - a1 조치완료
 
 B:
     OS설치 2대 중 1대 완료, 0대 OS 설치 중 (전일대비 +0대)
-    부하테스트 1대 중 1대 완료, 전일대비 +0대, 11/14 완료예정
+    부하테스트 1대 중 1대 완료 (전일대비 +0대), 11/14 완료예정
     접속불가서버 1대 (전일대비 +1대)
         접속불가
           - b2
 `
 	wantB := `A:
     OS설치 1대 중 1대 완료, 0대 OS 설치 중 (전일대비 +0대)
-    부하테스트 1대 중 1대 완료, 전일대비 +0대, 완료
+    부하테스트 1대 중 1대 완료 (전일대비 +0대), 완료
 
 B:
     OS설치 2대 중 1대 완료, 0대 OS 설치 중 (전일대비 +0대)
-    부하테스트 1대 중 1대 완료, 전일대비 +0대, 11/14 완료예정
+    부하테스트 1대 중 1대 완료 (전일대비 +0대), 11/14 완료예정
     접속불가서버 1대 (전일대비 +1대)
         접속불가
           - b2
@@ -356,7 +384,7 @@ B:
 	}
 	// 조치완료가 있어도 현재 접속불가가 1대 이상이면 두 본이 아니다
 	cur2 := []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stUnreach, false)}
-	a, b = buildReport(cur2, []string{"A"}, base, repToday, 2)
+	a, b = buildLegacy(cur2, []string{"A"}, base, repToday, 2)
 	if b != "" || !strings.Contains(a, "        - a1 조치완료\n        접속불가\n          - a2\n") {
 		t.Errorf("U>0 이면 한 본: %q %q", a, b)
 	}
@@ -510,7 +538,7 @@ func TestBaseFromSnapshotAndLoadBaseline(t *testing.T) {
 
 	// 호스트 목록이 다름: 대수 문구
 	_, _, err = loadBaseline(d, append(cur[:4:4], repHost{Host: "new-1"}, repHost{Host: "new-2"}), rules, repToday)
-	want := "호스트 목록이 다릅니다. 저장본 2026-11-09 5대, 현재 6대. 저장본에만 있는 호스트 1대, 현재에만 있는 호스트 2대. 2(코멘트 입력)를 쓰십시오."
+	want := "호스트 목록이 다릅니다. 저장본 2026-11-09 5대, 현재 6대. 저장본에만 있는 호스트 1대, 현재에만 있는 호스트 2대"
 	if err == nil || err.Error() != want {
 		t.Errorf("목록 차이: %v", err)
 	}
@@ -519,7 +547,7 @@ func TestBaseFromSnapshotAndLoadBaseline(t *testing.T) {
 	}
 
 	// 저장본 없음
-	if _, _, err := loadBaseline(t.TempDir(), cur, rules, repToday); err == nil || err.Error() != "전일 저장본이 없습니다. 2(코멘트 입력)를 쓰십시오." {
+	if _, _, err := loadBaseline(t.TempDir(), cur, rules, repToday); err == nil || err.Error() != "전일 저장본이 없습니다" {
 		t.Errorf("없음: %v", err)
 	}
 	// 깨진 파일: 파일 이름과 사유, 더 옛 파일로 넘어가지 않는다
@@ -531,7 +559,7 @@ func TestBaseFromSnapshotAndLoadBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = loadBaseline(d3, cur, rules, repToday)
-	if err == nil || !strings.HasPrefix(err.Error(), "저장본 report_20261111.json 을(를) 읽을 수 없습니다: ") || !strings.HasSuffix(err.Error(), ". 2(코멘트 입력)를 쓰십시오.") {
+	if err == nil || !strings.HasPrefix(err.Error(), "저장본 report_20261111.json 을(를) 읽을 수 없습니다: ") {
 		t.Errorf("깨짐: %v", err)
 	}
 	// version 이 더 높음
@@ -563,7 +591,7 @@ func TestBaseFromSnapshotNoDisk(t *testing.T) {
 	}
 	// 오늘 hpe-3 이 완료가 되면 조치완료, hpe-2 가 디스크미인식이 되면 조치완료가 아니다
 	cur := []repHost{hh("HPE", "hpe-1", stDone, true), hh("HPE", "hpe-2", stNoDisk, false), hh("HPE", "hpe-3", stDone, false), hh("HPE", "hpe-4", stStopped, false)}
-	a, _ := buildReport(cur, []string{"HPE"}, rb, repToday, 2)
+	a, _ := buildLegacy(cur, []string{"HPE"}, rb, repToday, 2)
 	if !strings.Contains(a, "    접속불가서버 1대 (전일대비 -1대)\n        - hpe-3 조치완료\n        접속불가\n          - hpe-2 디스크 미인식\n") {
 		t.Errorf("조치완료: %q", a)
 	}
@@ -583,7 +611,7 @@ func TestSnapshotThenReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := buildReport(today, vendorOrder(rules), rb, repToday, 2)
+	a, b := buildLegacy(today, vendorOrder(rules), rb, repToday, 2)
 	if !strings.Contains(a, "    접속불가서버 0대 (전일대비 -1대)\n        - a1 조치완료\n") || strings.Contains(b, "접속불가") || b == "" {
 		t.Errorf("a=%q\nb=%q", a, b)
 	}
@@ -592,12 +620,16 @@ func TestSnapshotThenReport(t *testing.T) {
 func TestNewRepHosts(t *testing.T) {
 	rules := parseConf("VENDOR_HPE=hpe*\n").Vendors
 	rows := []hostRow{
-		{Host: "hpe-1", Status: stDone, Stress: "O"},
+		{Host: "hpe-1", Status: stDone, Stress: "O", Check: "O"},
 		{Host: "x-1", Status: stUnreach, Stress: "-"},
-		{Host: "hpe-2", Status: stDone, Stress: "NOTRUN", Excluded: true},
+		{Host: "hpe-2", Status: stDone, Stress: "NOTRUN", Excluded: true, Check: "X", Running: "stress-ng 실행중", GaveUp: "CPU"},
 	}
 	got := newRepHosts(rows, rules)
-	want := []repHost{{"hpe-1", "HPE", stDone, true}, {"x-1", "기타", stUnreach, false}, {"hpe-2", "HPE", stDone, false}}
+	want := []repHost{
+		{Host: "hpe-1", Vendor: "HPE", Status: stDone, StressOK: true, Check: "O"},
+		{Host: "x-1", Vendor: "기타", Status: stUnreach},
+		{Host: "hpe-2", Vendor: "HPE", Status: stDone, Check: "X", Running: true, GaveUp: true},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
@@ -694,7 +726,7 @@ func TestParseCommentTable(t *testing.T) {
 		{8, "HPE 접속불가 블록 없음", withoutHPEUnreach, "os=554 load=500 unr=0 names=[] has=true", dell1, "-", nil},
 		{9, "숫자를 고침(전일대비는 읽지 않음)", repl(sampleReport, "554대 완료, 1대", "550대 완료, 1대"), "os=550 load=500 unr=3 names=[hpe-0007 hpe-0312 hpe-0440] has=true", dell1, "-", nil},
 		{10, "사이에 메모 줄", repl(sampleReport, "          - hpe-0440\n", "          - hpe-0440\n※ 내일 랙 3 작업\n담당: 홍길동\n"), hpe1, dell1, "-", nil},
-		{11, "DELL 블록 없음", dropLines(sampleReport, "", "DELL:", "    OS설치 120대 중 120대 완료, 0대 OS 설치 중 (전일대비 +0대)", "    부하테스트 120대 중 120대 완료, 전일대비 +3대, 완료"), hpe1, "-", "-", nil},
+		{11, "DELL 블록 없음", dropLines(sampleReport, "", "DELL:", "    OS설치 120대 중 120대 완료, 0대 OS 설치 중 (전일대비 +0대)", "    부하테스트 120대 중 120대 완료 (전일대비 +3대), 완료"), hpe1, "-", "-", nil},
 		{12, "빈 글", "", "-", "-", "-", nil},
 		{13, "이름 한 줄에 쉼표", repl(repl(repl(sampleReport, "          - hpe-0007\n", "          - hpe-0007, hpe-0312 hpe-0440\n"), "          - hpe-0312\n", ""), "          - hpe-0440\n", ""), hpe1, dell1, "-", nil},
 		{14, "명단 제목 줄 없음", dropLines(sampleReport, "        접속불가"), hpe1, dell1, "-", nil},
@@ -788,7 +820,7 @@ func TestParseCommentMore(t *testing.T) {
 func TestReportRoundTrip(t *testing.T) {
 	cur := sampleCur()
 	order := []string{"HPE", "DELL"}
-	a, _ := buildReport(cur, order, sampleBase(), repToday, 2)
+	a, _ := buildReport(cur, order, sampleBase(), repToday, 2) // 머리·설정체크·전체 줄이 있는 실제 글을 읽는다
 	rb, notes := parseComment(a, append(append([]string{}, order...), vendorOther))
 	if len(notes) != 0 {
 		t.Errorf("notes=%v", notes)
@@ -801,7 +833,7 @@ func TestReportRoundTrip(t *testing.T) {
 	}
 	// 두 본의 본 A 도 같은 값으로 읽힌다(조치완료 줄은 버린다)
 	cur2 := []repHost{hh("A", "a1", stDone, true), hh("A", "a2", stDone, false), hh("기타", "z1", stInstall, false)}
-	a2, b2 := buildReport(cur2, []string{"A"}, &repBase{Vendors: map[string]*repBaseVendor{"a": {Unreach: intp(1), Names: []string{"a1"}, HasNames: true}}}, repToday, 2)
+	a2, b2 := buildLegacy(cur2, []string{"A"}, &repBase{Vendors: map[string]*repBaseVendor{"a": {Unreach: intp(1), Names: []string{"a1"}, HasNames: true}}}, repToday, 2)
 	if b2 == "" {
 		t.Fatal("두 본이어야 함")
 	}
@@ -825,8 +857,8 @@ func TestReportRoundTrip(t *testing.T) {
 func TestReportRoundTripNoDisk(t *testing.T) {
 	cur := []repHost{hh("HPE", "hpe-1", stDone, true), hh("HPE", "hpe-2", stUnreach, false), hh("HPE", "hpe-3", stNoDisk, false), hh("HPE", "hpe-4", stNoDisk, false)}
 	order := []string{"HPE"}
-	a, b := buildReport(cur, order, nil, repToday, 2)
-	if b != "" || !strings.Contains(a, "접속불가서버 3대 (전일 정보 없음)\n        접속불가\n          - hpe-2\n          - hpe-3 디스크 미인식\n          - hpe-4 디스크 미인식\n") {
+	a, b := buildReport(cur, order, nil, repToday, 2) // 머리·설정체크·전체 줄이 있는 실제 글을 읽는다
+	if b != "" || !strings.Contains(a, "접속불가서버 3대\n        접속불가\n          - hpe-2\n          - hpe-3 디스크 미인식\n          - hpe-4 디스크 미인식\n") {
 		t.Fatalf("글: %q b=%q", a, b)
 	}
 	rb, notes := parseComment(a, []string{"HPE", vendorOther})
@@ -837,7 +869,7 @@ func TestReportRoundTripNoDisk(t *testing.T) {
 		t.Errorf("hpe: %s", got)
 	}
 	// 읽은 기준으로 다시 만들면 접속불가 대수의 전일대비는 +0대, 조치완료는 없다
-	a2, _ := buildReport(cur, order, rb, repToday, 2)
+	a2, _ := buildLegacy(cur, order, rb, repToday, 2)
 	if !strings.Contains(a2, "접속불가서버 3대 (전일대비 +0대)\n        접속불가\n") || strings.Contains(a2, "조치완료") {
 		t.Errorf("재작성: %q", a2)
 	}
@@ -867,5 +899,211 @@ func TestParseCommentNoPanic(t *testing.T) {
 	for _, s := range []string{"", "\x00", "\xff\xfe", ":", "-", "- ", "•", "HPE:\n:\n::", "接続不可:", strings.Repeat("HPE:\n", 5000)} {
 		parseComment(s, nil)
 		parseComment(s, commentKnown)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 설치현황 글(범위 3개·머리줄·설정체크·합계)
+// ---------------------------------------------------------------------------
+
+func hc(v, host, status string, ok bool, check string) repHost {
+	return repHost{Host: host, Vendor: v, Status: status, StressOK: ok, Check: check}
+}
+
+// 첫 리포트(기준 없음)는 전일대비 괄호·조치완료 줄이 없고, 머리줄·전체 줄은 있다.
+func TestBuildReportFirstNoDiff(t *testing.T) {
+	cur := []repHost{hc("A", "a1", stDone, true, "O"), hc("A", "a2", stUnreach, false, ""), hc("A", "a3", stInstall, false, "")}
+	ts := buildReportAll(cur, []string{"A"}, nil, repToday, 2, repMeta{File: "mtrn"})
+	want := `[설치현황] 11/12 09:30 기준 · mtrn · 총 3대
+
+A:
+    OS설치 3대 중 1대 완료, 1대 OS 설치 중
+    설정체크 1대 중 1대 정상
+    부하테스트 1대 중 1대 완료, 완료예정은 아래
+    접속불가서버 1대
+        접속불가
+          - a2
+
+전체: OS 1/3 완료 · 부하 1/1 완료 · 접속불가 1대 · 포기 0대
+`
+	want = strings.Replace(want, "완료예정은 아래", "11/14 완료예정", 1)
+	if ts.A != want || ts.B != "" {
+		t.Errorf("--- got ---\n%s--- want ---\n%s(b=%q)", ts.A, want, ts.B)
+	}
+	for _, bad := range []string{"전일대비", "전일 정보 없음", "조치완료"} {
+		for _, s := range []string{ts.A, ts.Avail, ts.Unreach} {
+			if strings.Contains(s, bad) {
+				t.Errorf("첫 리포트에 %q 가 있음: %q", bad, s)
+			}
+		}
+	}
+	// 호스트파일 이름이 없으면 머리줄에서 뺀다
+	if got := strings.SplitN(buildReportAll(cur, []string{"A"}, nil, repToday, 2, repMeta{}).A, "\n", 2)[0]; got != "[설치현황] 11/12 09:30 기준 · 총 3대" {
+		t.Errorf("머리줄=%q", got)
+	}
+}
+
+// 범위 1 모두 / 2 접속가능 / 3 접속불가 (계획서 A.2)
+func TestBuildReportScopes(t *testing.T) {
+	ts := buildReportAll(sampleCur(), []string{"HPE", "DELL"}, sampleBase(), repToday, 2, repMeta{File: "mtrn", CheckOff: true})
+	hdr := "[설치현황] 11/12 09:30 기준 · mtrn · 총 678대"
+	total := "전체: OS 674/678 완료 · 부하 620/674 완료 · 접속불가 3대 · 포기 0대"
+	for name, s := range map[string]string{"모두": ts.A, "접속가능": ts.Avail, "접속불가": ts.Unreach} {
+		if !strings.HasPrefix(s, hdr+"\n\n") {
+			t.Errorf("%s: 머리줄: %q", name, s[:60])
+		}
+	}
+	if legacyText(ts.A) != sampleReport {
+		t.Errorf("모두 가 계획서 예와 다름:\n%s", legacyText(ts.A))
+	}
+	if !strings.HasSuffix(ts.A, "\n\n"+total+"\n") || !strings.HasSuffix(ts.Avail, "\n\n"+total+"\n") {
+		t.Errorf("전체 줄: %q", ts.Avail)
+	}
+	if strings.Contains(ts.Avail, "접속불가서버") || strings.Contains(ts.Avail, "조치완료") || !strings.Contains(ts.Avail, "DELL:") || !strings.Contains(ts.Avail, "부하테스트 554대") {
+		t.Errorf("접속가능: %q", ts.Avail)
+	}
+	wantU := hdr + `
+
+HPE:
+    접속불가서버 3대 (전일대비 -2대)
+        - hpe-0101 조치완료
+        - hpe-0230 조치완료
+        접속불가
+          - hpe-0007
+          - hpe-0312
+          - hpe-0440
+
+전체: 접속불가 3대 (전일대비 -2대)
+`
+	if ts.Unreach != wantU {
+		t.Errorf("--- got ---\n%s--- want ---\n%s", ts.Unreach, wantU)
+	}
+	if strings.Contains(ts.Unreach, "DELL") || strings.Contains(ts.Unreach, "OS설치") || strings.Contains(ts.Unreach, "부하테스트") {
+		t.Errorf("접속불가 범위에 다른 줄이 섞임: %q", ts.Unreach)
+	}
+}
+
+// 접속불가 0대 + 조치완료: 접속불가 범위·모두 본 A 에 0대 줄이 있고 본 B·접속가능에는 없다.
+func TestBuildReportUnreachZeroCleared(t *testing.T) {
+	cur := []repHost{hc("A", "a1", stDone, true, "O"), hc("B", "b1", stDone, true, "O"), hc("B", "b2", stUnreach, false, "")}
+	base := &repBase{Vendors: map[string]*repBaseVendor{
+		"a": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(2), Names: []string{"a9", "a1"}, HasNames: true},
+		"b": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(0), HasNames: true},
+	}}
+	ts := buildReportAll(cur, []string{"A", "B"}, base, repToday, 2, repMeta{})
+	if !strings.Contains(ts.Unreach, "A:\n    접속불가서버 0대 (전일대비 -2대)\n        - a1 조치완료\n\nB:\n    접속불가서버 1대 (전일대비 +1대)\n        접속불가\n          - b2\n") ||
+		!strings.HasSuffix(ts.Unreach, "\n\n전체: 접속불가 1대 (전일대비 -1대)\n") {
+		t.Errorf("접속불가 범위: %q", ts.Unreach)
+	}
+	if !strings.Contains(ts.A, "접속불가서버 0대 (전일대비 -2대)") || ts.B == "" || strings.Contains(strings.SplitN(ts.B, "B:", 2)[0], "접속불가서버") {
+		t.Errorf("두 본: A=%q B=%q", ts.A, ts.B)
+	}
+	// 모든 벤더가 0대이고 조치완료만 있어도 블록은 나온다(전체 0대)
+	ts = buildReportAll(cur[:1], []string{"A"}, base, repToday, 2, repMeta{})
+	if !strings.Contains(ts.Unreach, "    접속불가서버 0대 (전일대비 -2대)\n        - a1 조치완료\n") || !strings.HasSuffix(ts.Unreach, "전체: 접속불가 0대 (전일대비 -2대)\n") {
+		t.Errorf("0대: %q", ts.Unreach)
+	}
+}
+
+// 접속불가가 없고 조치완료도 없으면 접속불가 범위는 한 줄 안내뿐이다.
+func TestBuildReportNoUnreach(t *testing.T) {
+	cur := []repHost{hc("A", "a1", stDone, true, "O")}
+	for _, base := range []*repBase{nil, {Vendors: map[string]*repBaseVendor{"a": {OSDone: intp(1), LoadDone: intp(1), Unreach: intp(0), HasNames: true}}}} {
+		ts := buildReportAll(cur, []string{"A"}, base, repToday, 2, repMeta{File: "f"})
+		if want := "[설치현황] 11/12 09:30 기준 · f · 총 1대\n\n접속불가 서버 없음\n"; ts.Unreach != want {
+			t.Errorf("base=%v: %q", base != nil, ts.Unreach)
+		}
+	}
+}
+
+func TestBuildReportCheckLine(t *testing.T) {
+	line := func(cur []repHost, off bool) string {
+		a := buildReportAll(cur, []string{"A"}, nil, repToday, 2, repMeta{CheckOff: off}).Avail
+		for _, l := range strings.Split(a, "\n") {
+			if strings.HasPrefix(l, "    설정체크 ") {
+				return l
+			}
+		}
+		return ""
+	}
+	cases := []struct {
+		name string
+		cur  []repHost
+		off  bool
+		want string
+	}{
+		{"모두 정상", []repHost{hc("A", "1", stDone, true, "O"), hc("A", "2", stDone, false, "O")}, false, "    설정체크 2대 중 2대 정상"},
+		{"불일치", []repHost{hc("A", "1", stDone, true, "O"), hc("A", "2", stDone, true, "X"), hc("A", "3", stDone, true, "X")}, false, "    설정체크 3대 중 1대 정상, 2대 불일치"},
+		{"확인불가", []repHost{hc("A", "1", stDone, true, "O"), hc("A", "2", stDone, true, "접속안됨"), hc("A", "3", stDone, true, "")}, false, "    설정체크 3대 중 1대 정상, 2대 확인불가"},
+		{"불일치와 확인불가", []repHost{hc("A", "1", stDone, true, "O"), hc("A", "2", stDone, true, "X"), hc("A", "3", stDone, true, "결과없음"), hc("A", "4", stDone, true, "-")}, false, "    설정체크 4대 중 1대 정상, 1대 불일치, 2대 확인불가"},
+		{"OS 완료 아닌 호스트는 세지 않는다", []repHost{hc("A", "1", stDone, true, "O"), hc("A", "2", stInstall, false, "X"), hc("A", "3", stUnreach, false, "X")}, false, "    설정체크 1대 중 1대 정상"},
+		{"설정체크를 끈 작업은 줄이 없다", []repHost{hc("A", "1", stDone, true, "-")}, true, ""},
+		{"OS 완료 0대면 줄이 없다", []repHost{hc("A", "1", stInstall, false, "")}, false, ""},
+	}
+	for _, tc := range cases {
+		if got := line(tc.cur, tc.off); got != tc.want {
+			t.Errorf("%s: %q != %q", tc.name, got, tc.want)
+		}
+	}
+	// 줄 순서: OS설치 → 설정체크 → 부하테스트
+	a, _ := buildReport(cases[0].cur, []string{"A"}, nil, repToday, 2)
+	if i, j, k := strings.Index(a, "OS설치"), strings.Index(a, "설정체크"), strings.Index(a, "부하테스트"); !(i < j && j < k) {
+		t.Errorf("줄 순서: %q", a)
+	}
+}
+
+func TestBuildReportLoadProgress(t *testing.T) {
+	run := func(h repHost, running bool) repHost { h.Running = running; return h }
+	cur := []repHost{
+		hc("A", "1", stDone, true, "O"), hc("A", "2", stDone, true, "O"),
+		run(hc("A", "3", stDone, false, "O"), true), run(hc("A", "4", stDone, false, "O"), true),
+		hc("A", "5", stDone, false, "O"),
+		run(hc("A", "6", stDone, true, "O"), true), // 완료(stress O)면 진행 중에 세지 않는다
+	}
+	loadLine := func(cur []repHost, base *repBase) string {
+		a, _ := buildReport(cur, []string{"A"}, base, repToday, 2)
+		for _, l := range strings.Split(a, "\n") {
+			if strings.HasPrefix(l, "    부하테스트 ") {
+				return l
+			}
+		}
+		return ""
+	}
+	if got, want := loadLine(cur, nil), "    부하테스트 6대 중 3대 완료, 2대 진행 중, 1대 대기, 11/14 완료예정"; got != want {
+		t.Errorf("%q != %q", got, want)
+	}
+	base := &repBase{Vendors: map[string]*repBaseVendor{"a": {LoadDone: intp(1)}}}
+	if got, want := loadLine(cur, base), "    부하테스트 6대 중 3대 완료, 2대 진행 중, 1대 대기 (전일대비 +2대), 11/14 완료예정"; got != want {
+		t.Errorf("%q != %q", got, want)
+	}
+	// 대기만 / 진행 중만 있으면 그 토막만 적는다
+	if got, want := loadLine(cur[:2:2], nil), "    부하테스트 2대 중 2대 완료, 완료"; got != want {
+		t.Errorf("전부 끝: %q != %q", got, want)
+	}
+	if got, want := loadLine(cur[2:4:4], nil), "    부하테스트 2대 중 0대 완료, 2대 진행 중, 11/14 완료예정"; got != want {
+		t.Errorf("진행 중만: %q != %q", got, want)
+	}
+	if got, want := loadLine(cur[4:5:5], base), "    부하테스트 1대 중 0대 완료, 1대 대기 (전일대비 -1대), 11/14 완료예정"; got != want {
+		t.Errorf("대기만: %q != %q", got, want)
+	}
+	// 전부 끝났고 전일대비가 있으면 괄호 뒤에 완료
+	if got, want := loadLine(cur[:2:2], base), "    부하테스트 2대 중 2대 완료 (전일대비 +1대), 완료"; got != want {
+		t.Errorf("끝+전일대비: %q != %q", got, want)
+	}
+}
+
+func TestBuildReportTotalsGaveUp(t *testing.T) {
+	g := func(h repHost) repHost { h.GaveUp = true; return h }
+	cur := []repHost{
+		hc("A", "1", stDone, true, "O"), g(hc("A", "2", stDone, false, "X")), hc("A", "3", stUnreach, false, ""),
+		hc("B", "4", stDone, true, "O"), hc("B", "5", stNoDisk, false, ""), g(hc("B", "6", stInstall, false, "")),
+	}
+	a, _ := buildReport(cur, []string{"A", "B"}, nil, repToday, 2)
+	if want := "\n\n전체: OS 3/6 완료 · 부하 2/3 완료 · 접속불가 2대 · 포기 2대\n"; !strings.HasSuffix(a, want) {
+		t.Errorf("전체 줄: %q", a)
+	}
+	// 전체 줄은 벤더 블록 뒤 빈 줄 하나 다음에 한 번만 나온다
+	if strings.Count(a, "전체:") != 1 {
+		t.Errorf("전체 줄 수: %q", a)
 	}
 }

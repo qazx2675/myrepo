@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runHarness 는 임시 작업 경로(cwd)에서 가짜 의존성으로 runEntry 를 돌린다.
@@ -24,6 +25,8 @@ type runHarness struct {
 	userGot  string
 	errBuf   bytes.Buffer
 	startErr error
+	lines    []string // askLine 이 차례로 돌려줄 입력(다 쓰면 입력 끝)
+	prompts  []string // askLine 이 받은 질문
 }
 
 func newHarness(t *testing.T) *runHarness {
@@ -59,10 +62,19 @@ func (h *runHarness) deps() runDeps {
 			return "tester", nil
 		},
 		confirm: func(string) bool { h.asked++; return h.yes },
-		show:    func(string) { h.shown++ },
-		tty:     true,
-		out:     &bytes.Buffer{},
-		err:     &h.errBuf,
+		askLine: func(p string) (string, bool) {
+			h.prompts = append(h.prompts, p)
+			if len(h.lines) == 0 {
+				return "", false
+			}
+			l := h.lines[0]
+			h.lines = h.lines[1:]
+			return l, true
+		},
+		show: func(string) { h.shown++ },
+		tty:  true,
+		out:  &bytes.Buffer{},
+		err:  &h.errBuf,
 	}
 }
 
@@ -137,7 +149,7 @@ func TestRunCaseAttach(t *testing.T) {
 	if code := runEntry("hosts.txt", "", "", "other", h.deps()); code != 0 {
 		t.Fatal(code)
 	}
-	if h.started != 0 || h.picked != 0 || h.asked != 0 || h.shown != 1 {
+	if h.started != 0 || h.picked != 0 || h.asked != 1 || h.shown != 1 { // tty 이므로 중복 실행 질문 1번(N)
 		t.Errorf("started=%d picked=%d asked=%d shown=%d", h.started, h.picked, h.asked, h.shown)
 	}
 	if !strings.Contains(h.errBuf.String(), "-user 는 무시") || !strings.Contains(h.errBuf.String(), "olduser") {
@@ -291,5 +303,359 @@ func TestLoadConfAndErrList(t *testing.T) {
 	}
 	if _, _, err := loadErrList("nope.txt"); err == nil {
 		t.Error("-er 가 없으면 오류")
+	}
+}
+
+// -std: 새 작업을 -std 없이 시작할 때의 질문과 -std 처리
+func (h *runHarness) writeStdFile(name, body string) string {
+	h.t.Helper()
+	p := filepath.Join(h.dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+	return p
+}
+
+func (h *runHarness) stateStd() string {
+	h.t.Helper()
+	st, err := loadState(stateDirFor("hosts.txt"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return st.StdFile
+}
+
+func TestRunStdAskNo(t *testing.T) {
+	h := newHarness(t)
+	h.lines = []string{"x", "n"} // 알 수 없는 입력은 다시 묻는다
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d started=%d err=%s", code, h.started, h.errBuf.String())
+	}
+	if len(h.prompts) != 2 || !strings.Contains(h.errBuf.String(), "정상값 파일(-std)이 지정되지 않았습니다") {
+		t.Errorf("질문 prompts=%v err=%s", h.prompts, h.errBuf.String())
+	}
+	if got := h.stateStd(); got != "" {
+		t.Errorf("StdFile=%q", got)
+	}
+}
+
+func TestRunStdAskYesRetry(t *testing.T) {
+	h := newHarness(t)
+	bad := h.writeStdFile("bad.txt", "ev01 4.18 MAYBE\n")
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	h.lines = []string{"y", bad, filepath.Join(h.dir, "없음.txt"), good}
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if got := h.stateStd(); got != good || !filepath.IsAbs(got) {
+		t.Errorf("StdFile=%q want %q", got, good)
+	}
+	if strings.Count(h.errBuf.String(), "오류:") != 2 {
+		t.Errorf("오류 안내 2번 기대: %s", h.errBuf.String())
+	}
+}
+
+func TestRunStdAskYesEmpty(t *testing.T) {
+	h := newHarness(t)
+	h.lines = []string{"y", ""}
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if got := h.stateStd(); got != "" {
+		t.Errorf("빈 입력인데 StdFile=%q", got)
+	}
+}
+
+func TestRunStdNoTTYWarns(t *testing.T) {
+	h := newHarness(t)
+	d := h.deps()
+	d.tty = false
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if len(h.prompts) != 0 || !strings.Contains(h.errBuf.String(), "경고: 정상값 파일(-std)이 지정되지 않아") {
+		t.Errorf("tty 아님: prompts=%v err=%s", h.prompts, h.errBuf.String())
+	}
+	// -auto 도 같다
+	d.auto = true
+	d.fresh = true
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || len(h.prompts) != 0 {
+		t.Errorf("auto: code=%d prompts=%v", code, h.prompts)
+	}
+}
+
+func TestRunStdFlag(t *testing.T) {
+	h := newHarness(t)
+	h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	d := h.deps()
+	d.std = "good.txt" // 상대경로 → 절대경로로 저장
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || h.started != 1 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if got, want := h.stateStd(), filepath.Join(h.dir, "good.txt"); got != want {
+		t.Errorf("StdFile=%q want %q", got, want)
+	}
+	if len(h.prompts) != 0 {
+		t.Errorf("-std 를 줬는데 질문함: %v", h.prompts)
+	}
+}
+
+func TestRunStdFlagBadFile(t *testing.T) {
+	h := newHarness(t)
+	h.writeStdFile("bad.txt", "ev01 4.18 MAYBE\n")
+	for _, p := range []string{"bad.txt", "없음.txt"} {
+		d := h.deps()
+		d.std = p
+		if code := runEntry("hosts.txt", "", "", "", d); code != 2 || h.started != 0 || h.picked != 0 {
+			t.Errorf("%s: code=%d started=%d picked=%d", p, code, h.started, h.picked)
+		}
+	}
+	if _, err := os.Stat(stateDirFor("hosts.txt")); err == nil {
+		t.Error("상태 폴더가 만들어짐")
+	}
+	// -new 라도 오류면 이전 상태를 보관(이름 바꿈)하지 않는다
+	dir := h.writeState(stageFix, true)
+	d := h.deps()
+	d.std, d.fresh = "bad.txt", true
+	if code := runEntry("hosts.txt", "", "", "", d); code != 2 {
+		t.Errorf("code=%d", code)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("이전 상태가 사라짐: %v", err)
+	}
+}
+
+func TestRunStdReattachNoAsk(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageFix, false)
+	h.alive = true
+	if code := runEntry("hosts.txt", "", "", "", h.deps()); code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if len(h.prompts) != 0 || strings.Contains(h.errBuf.String(), "정상값") || rejudgeRequested(dir) != true {
+		t.Errorf("다시 붙기에서 질문/안내: prompts=%v err=%s", h.prompts, h.errBuf.String())
+	}
+	if _, ok := takeStdReq(dir); ok {
+		t.Error("std.req 가 생김")
+	}
+}
+
+func TestRunStdExistingAlive(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageFix, false)
+	h.alive = true
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	d := h.deps()
+	d.std = good
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 || h.started != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if p, ok := takeStdReq(dir); !ok || p != good {
+		t.Errorf("std.req=%q ok=%v", p, ok)
+	}
+	if !rejudgeRequested(dir) {
+		t.Error("rejudge.req 없음")
+	}
+	if got := h.stateStd(); got != "" {
+		t.Errorf("살아 있는 워커의 상태를 직접 씀: %q", got)
+	}
+	if len(h.prompts) != 0 {
+		t.Errorf("질문함: %v", h.prompts)
+	}
+}
+
+func TestRunStdExistingDead(t *testing.T) {
+	h := newHarness(t)
+	h.writeState(stageFix, true)
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	d := h.deps()
+	d.std = good
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if got := h.stateStd(); got != good {
+		t.Errorf("StdFile=%q want %q", got, good)
+	}
+	if len(h.prompts) != 0 {
+		t.Errorf("질문함: %v", h.prompts)
+	}
+}
+
+func TestStdReqRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := takeStdReq(dir); ok {
+		t.Fatal("없는데 있음")
+	}
+	if err := writeStdReq(dir, "/x/std.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := takeStdReq(dir); !ok || p != "/x/std.txt" {
+		t.Errorf("p=%q ok=%v", p, ok)
+	}
+	if _, ok := takeStdReq(dir); ok {
+		t.Error("지워지지 않음")
+	}
+}
+
+// 중복 실행 Y/N(워커가 살아 있는 작업을 다시 -run). 시험에서 sleep 이 호출될 때마다 센다.
+func (h *runHarness) dupDeps(sleeps *int, dieAfter int) runDeps {
+	d := h.deps()
+	d.sleep = func(time.Duration) {
+		*sleeps++
+		if dieAfter > 0 && *sleeps >= dieAfter {
+			h.alive = false
+		}
+	}
+	return d
+}
+
+// 이 호스트파일의 .old-* 보관 폴더(없으면 "")
+func oldStateDir(t *testing.T) string {
+	t.Helper()
+	m, err := filepath.Glob("hosts.txt_run.old-*")
+	if err != nil || len(m) == 0 {
+		return ""
+	}
+	return m[0]
+}
+
+// y: stop.req → 워커 종료 대기 → .old 보관 → 새 상태 → 워커 기동 → 화면. 사용자는 다시 묻지 않고 기존 것을 쓴다.
+func TestRunDupYes(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "other", h.dupDeps(&sleeps, 3)); code != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if sleeps != 3 || h.asked != 1 || h.started != 1 || h.shown != 1 || h.picked != 0 {
+		t.Errorf("sleeps=%d asked=%d started=%d shown=%d picked=%d", sleeps, h.asked, h.started, h.shown, h.picked)
+	}
+	old := oldStateDir(t)
+	if old == "" {
+		t.Fatal(".old 보관 폴더가 없음")
+	}
+	if _, err := os.Stat(filepath.Join(old, stopReqFile)); err != nil {
+		t.Errorf("stop.req 가 보관본에 없음(중지 요청을 쓰지 않음): %v", err)
+	}
+	st, err := loadState(dir)
+	if err != nil || st.User != "olduser" || st.Stage != stageJudge || st.Auto != nil {
+		t.Errorf("새 상태: %v %+v", err, st)
+	}
+	if stopRequested(dir) {
+		t.Error("새 상태 폴더에 stop.req 가 남음")
+	}
+	if !strings.Contains(h.errBuf.String(), "-user 는 무시") {
+		t.Errorf("-user 무시 알림이 없음: %s", h.errBuf.String())
+	}
+}
+
+// N: 기존 동작(재판정 요청 후 화면에 붙기). 중지 요청·보관 없음.
+func TestRunDupNo(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive = true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "", h.dupDeps(&sleeps, 0)); code != 0 {
+		t.Fatal(code)
+	}
+	if h.asked != 1 || h.started != 0 || h.shown != 1 || sleeps != 0 || !rejudgeRequested(dir) || stopRequested(dir) || oldStateDir(t) != "" {
+		t.Errorf("asked=%d started=%d shown=%d sleeps=%d rejudge=%v stop=%v old=%q", h.asked, h.started, h.shown, sleeps, rejudgeRequested(dir), stopRequested(dir), oldStateDir(t))
+	}
+}
+
+// tty 가 아니면 묻지 않고 기존 동작
+func TestRunDupNonTTYNoAsk(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	d := h.deps()
+	d.tty = false
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 {
+		t.Fatal(code)
+	}
+	if h.asked != 0 || h.started != 0 || h.shown != 1 || !rejudgeRequested(dir) || oldStateDir(t) != "" {
+		t.Errorf("asked=%d started=%d shown=%d", h.asked, h.started, h.shown)
+	}
+}
+
+// 120초 안에 안 멈추면 코드 2, 상태 폴더는 그대로(.old 없음), 새 작업 없음
+func TestRunDupTimeout(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "", h.dupDeps(&sleeps, 0)); code != 2 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	if sleeps != stopWaitSecs || h.started != 0 || h.shown != 0 || oldStateDir(t) != "" {
+		t.Errorf("sleeps=%d started=%d shown=%d old=%q", sleeps, h.started, h.shown, oldStateDir(t))
+	}
+	if st, err := loadState(dir); err != nil || st.User != "olduser" || st.Stage != stageLoad {
+		t.Errorf("상태가 바뀜: %v %+v", err, st)
+	}
+	e := h.errBuf.String()
+	if !strings.Contains(e, "120초 안에 멈추지 않았습니다") || !strings.Contains(e, "기다리는 중") {
+		t.Errorf("안내: %s", e)
+	}
+}
+
+// -auto 는 기존 작업이 -auto 였으면 유지하고, -std 는 안 주면 기존 것을 이어받는다
+func TestRunDupInheritsAutoStd(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	good := h.writeStdFile("good.txt", "ev01 4.18.0-553.el8 ON\n")
+	st, err := loadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Auto, st.StdFile = &autoState{}, good
+	if err := saveState(dir, st); err != nil {
+		t.Fatal(err)
+	}
+	h.alive, h.yes = true, true
+	sleeps := 0
+	if code := runEntry("hosts.txt", "", "", "", h.dupDeps(&sleeps, 1)); code != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	ns, err := loadState(dir)
+	if err != nil || ns.Auto == nil || ns.StdFile != good || len(h.prompts) != 0 || h.started != 1 {
+		t.Errorf("이어받기: %v %+v prompts=%v started=%d", err, ns, h.prompts, h.started)
+	}
+}
+
+// 이번에 -auto/-std 를 줬으면 그것을 쓴다(기존 작업이 -auto 가 아니어도 -auto 로)
+func TestRunDupFlagsWin(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	old := h.writeStdFile("old.txt", "ev01 4.18.0-553.el8 ON\n")
+	cur := h.writeStdFile("new.txt", "ev02 4.18.0-553.el8 ON\n")
+	st, _ := loadState(dir)
+	st.StdFile = old
+	if err := saveState(dir, st); err != nil {
+		t.Fatal(err)
+	}
+	h.alive, h.yes = true, true
+	sleeps := 0
+	d := h.dupDeps(&sleeps, 1)
+	d.auto, d.std = true, cur
+	if code := runEntry("hosts.txt", "", "", "", d); code != 0 {
+		t.Fatalf("code=%d err=%s", code, h.errBuf.String())
+	}
+	ns, err := loadState(dir)
+	if err != nil || ns.Auto == nil || ns.StdFile != cur {
+		t.Errorf("플래그 우선: %v %+v", err, ns)
+	}
+}
+
+// -new 로 들어오면 질문 없이 기존처럼 거절(종료코드 2)
+func TestRunDupFreshNoAsk(t *testing.T) {
+	h := newHarness(t)
+	dir := h.writeState(stageLoad, false)
+	h.alive, h.yes = true, true
+	d := h.deps()
+	d.fresh = true
+	if code := runEntry("hosts.txt", "", "", "", d); code != 2 || h.asked != 0 || oldStateDir(t) != "" || stopRequested(dir) {
+		t.Errorf("code=%d asked=%d", code, h.asked)
 	}
 }

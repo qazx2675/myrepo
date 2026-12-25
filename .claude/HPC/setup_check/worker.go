@@ -33,6 +33,7 @@ type worker struct {
 	ex    executor
 	conf  config
 	notes map[string]string // 장애 목록(호스트 소문자 → 사유)
+	std   map[string]stdVal // 정상값 파일(-std) 내용(호스트 소문자 → 정상값). nil 이면 비교 안 함
 	log   io.Writer         // 워커 진행 로그
 
 	mu sync.Mutex // st 쓰기·저장 보호(heartbeat 고루틴과 공유)
@@ -42,6 +43,8 @@ type worker struct {
 	logMu sync.Mutex // log 쓰기 보호(인벤토리 질문 고루틴도 로그를 쓴다)
 
 	reload func() // 단계 시작(재시도 포함)마다 설정 파일을 다시 읽는다(실행 중 고친 값 반영). nil 이면 안 함
+
+	stdWarned string // 마지막으로 로그에 남긴 정상값 파일 읽기 오류(같은 오류를 반복해 적지 않으려고)
 
 	info []string // 이번 단계에서 질문 문구에 덧붙일 안내(stress-test 종료코드 1 등)
 
@@ -77,7 +80,8 @@ func (w *worker) stopped() bool {
 }
 
 // watchStop 은 done 이 닫힐 때까지 stopPoll 마다 중지 요청을 확인한다(외부 명령 중에도 취소하려고).
-func (w *worker) watchStop(done <-chan struct{}) {
+// wake 면(-auto) 새로고침(재판정) 요청 파일이 있는 동안 쉬는 워커를 깨운다(받는 쪽은 루프 맨 위에서 요청을 가져간다).
+func (w *worker) watchStop(done <-chan struct{}, wake bool) {
 	t := time.NewTicker(stopPoll)
 	defer t.Stop()
 	for {
@@ -88,6 +92,12 @@ func (w *worker) watchStop(done <-chan struct{}) {
 			if w.stopped() {
 				return
 			}
+			if wake && rejudgeRequested(w.dir) {
+				select {
+				case wakeCh <- struct{}{}:
+				default:
+				}
+			}
 		}
 	}
 }
@@ -97,6 +107,10 @@ func (w *worker) watchStop(done <-chan struct{}) {
 func checkPass(off bool, c string) bool { return c == "O" || (off && c == "-") }
 
 func (w *worker) checkOK(c string) bool { return checkPass(w.conf.OSCheckSh == "", c) }
+
+// loadOK 는 부하(CPU·stress-ng) 대상이 될 수 있는 설정체크 값인지: 통과(checkOK), 또는 X(설정수정 단계를 거친 뒤 남은 X 도 부하로 간다).
+// ★ 결과없음(접속안됨 등)과 OS_CHECK_SH 가 있는데 '-' 는 부하 대상이 아니다. 설정수정 대상·최종 판정(3열 O)은 checkOK 그대로.
+func (w *worker) loadOK(c string) bool { return w.checkOK(c) || c == "X" }
 
 func (w *worker) logf(format string, a ...interface{}) {
 	w.logMu.Lock()
@@ -152,29 +166,29 @@ func (w *worker) pick(f func(r *hostRow) bool) []string {
 	return out
 }
 
-// fixTargets: 설정체크 X, 출력없음, 또는 OS_CHECK_SH 가 있는데 '-'(체크 실행 실패).
+// fixTargets: 설정체크 X, 결과 없음(접속안됨·체크경로없음 등), 또는 OS_CHECK_SH 가 있는데 '-'(체크 실행 실패).
 func (w *worker) fixTargets() []string {
-	return w.pick(func(r *hostRow) bool { return r.Check == "X" || r.Check == noOutput || !w.checkOK(r.Check) })
+	return w.pick(func(r *hostRow) bool { return r.Check == "X" || isNoResult(r.Check) || !w.checkOK(r.Check) })
 }
 
 // cpuRetryMaxLoad 는 CPU X 호스트의 1분 부하가 이 값 미만이어야 "이전 CPU 테스트가 멈춘 것"으로 보고 재실행 후보로 삼는다.
 const cpuRetryMaxLoad = 3.0
 
-// cpuTargets: 설정체크 O(또는 안 함 '-')이고 CPU NOTRUN, 또는 사용자가 재실행을 고른(CPURetry) 호스트.
+// cpuTargets: 설정체크 O·X(또는 안 함 '-')이고 CPU NOTRUN, 또는 사용자가 재실행을 고른(CPURetry) 호스트.
 func (w *worker) cpuTargets() []string {
-	return w.pick(func(r *hostRow) bool { return w.checkOK(r.Check) && (r.CPU == cpuNotRun || r.CPURetry) })
+	return w.pick(func(r *hostRow) bool { return w.loadOK(r.Check) && (r.CPU == cpuNotRun || r.CPURetry) })
 }
 
-// xCandidates: 설정체크 O(또는 안 함)이고 CPU X 인데 아직 재실행으로 고르지 않은 호스트(부하 확인 전 후보).
+// xCandidates: 설정체크 O·X(또는 안 함)이고 CPU X 인데 아직 재실행으로 고르지 않은 호스트(부하 확인 전 후보).
 func (w *worker) xCandidates() []string {
-	return w.pick(func(r *hostRow) bool { return w.checkOK(r.Check) && r.CPU == "X" && !r.CPURetry })
+	return w.pick(func(r *hostRow) bool { return w.loadOK(r.Check) && r.CPU == "X" && !r.CPURetry })
 }
 
-// stressTargets: 설정체크 O, CPU O, stress-ng O 아님, 이번 CPU 대상 아님.
+// stressTargets: 설정체크 O·X(또는 안 함), CPU O, stress-ng O 아님, 이번 CPU 대상 아님.
 func (w *worker) stressTargets(cpu []string) []string {
 	skip := toSet(cpu)
 	return w.pick(func(r *hostRow) bool {
-		return w.checkOK(r.Check) && r.CPU == "O" && r.Stress != "O" && !skip[r.Host]
+		return w.loadOK(r.Check) && r.CPU == "O" && r.Stress != "O" && !skip[r.Host]
 	})
 }
 
@@ -244,10 +258,10 @@ func (w *worker) run() {
 			}
 		}
 	})
-	// 중지 요청은 외부 명령 중에도 보고 취소한다
+	// 중지 요청은 외부 명령 중에도 보고 취소한다(-auto 는 새로고침 요청이 오면 쉬던 것도 깨운다)
 	done := make(chan struct{})
 	defer close(done)
-	go w.watchStop(done)
+	go w.watchStop(done, w.st.Auto != nil)
 	if resume {
 		w.logf("재기동: %s 단계 — 진행 중이던 명령은 다시 실행하지 않고 재체크부터 합니다", stageName(w.st.Stage))
 	}
@@ -460,6 +474,9 @@ func (w *worker) askQ(stage int, text string, inputs []inputField, keys ...strin
 		}
 		a := takeAnswer(w.dir)
 		if a == nil {
+			if takeRejudgeReq(w.dir) {
+				w.refreshJudge(stage)
+			}
 			continue
 		}
 		if a.ID != id || !ok[a.Choice] {
@@ -477,6 +494,30 @@ func (w *worker) askQ(stage int, text string, inputs []inputField, keys ...strin
 		w.logf("답 %s: %s", id, a.Choice)
 		return a.Choice, a.Values
 	}
+}
+
+// refreshJudge 는 질문을 기다리는 동안 화면의 새로고침(재판정) 요청을 받아 표만 다시 판정한다(질문은 그대로 두고, 그사이 온 답은 끝난 뒤 처리).
+func (w *worker) refreshJudge(stage int) {
+	w.logf("화면에서 새로고침(재판정) 요청을 받았습니다")
+	wait := stageName(stage) + " 단계 — 답을 기다리는 중"
+	w.syncStd()
+	w.update(func(s *runState) {
+		s.Busy = true
+		s.Detail = stageName(stage) + " 단계 — 새로고침(재판정) 중, 끝나면 답을 처리합니다"
+	})
+	jr, err := w.ex.Judge()
+	if err != nil {
+		w.logf("새로고침(재판정) 실패: %v", err)
+	}
+	w.update(func(s *runState) {
+		if err == nil {
+			w.apply(s, jr)
+		} else {
+			s.LastError = "새로고침(재판정) 실패: " + errText(err)
+		}
+		s.Busy = false
+		s.Detail = wait
+	})
 }
 
 // askEnd 는 stress-ng 종료 시각(5개 값)을 묻는다. 값을 stress_end 에 기록해 "연,월,일,시,분" 으로 돌려준다.
@@ -721,7 +762,7 @@ func (w *worker) summary(stage int) string {
 		}
 		cnt[r.Check]++
 	}
-	return fmt.Sprintf("완료 %d대(제외 %d): 설정체크 O %d, X %d, 출력없음 %d, - %d", done, excl, cnt["O"], cnt["X"], cnt[noOutput], cnt["-"])
+	return fmt.Sprintf("완료 %d대(제외 %d): 설정체크 O %d, X %d, 결과없음 %d, - %d", done, excl, cnt["O"], cnt["X"], countNoResult(cnt), cnt["-"])
 }
 
 func (w *worker) listSummary(name string, hosts []string, ok func(r *hostRow) bool) string {
@@ -754,6 +795,8 @@ func (w *worker) listSummary(name string, hosts []string, ok func(r *hostRow) bo
 // rejudge 는 판정을 다시 돌려 표를 갱신한다. 실패하면 r/s 를 묻는다(r 이면 다시 판정). 중지했으면 false.
 func (w *worker) rejudge(stage int) bool {
 	for {
+		takeRejudgeReq(w.dir) // 이번 판정이 화면의 새로고침 요청도 처리한다
+		w.syncStd()
 		w.update(func(s *runState) { s.Busy = true; s.Detail = stageName(stage) + " — 판정(재체크) 중" })
 		jr, err := w.ex.Judge()
 		if err == nil {
@@ -784,7 +827,7 @@ func (w *worker) apply(s *runState, jr *judgeResult) {
 	for _, h := range jr.Hosts {
 		r := old[h.Host]
 		r.Host, r.Status, r.Check, r.CPU, r.Stress, r.HT, r.OS = h.Host, h.Status, h.Check, h.CPU, h.Stress, h.HT, h.OS
-		r.Note = w.notes[strings.ToLower(h.Host)]
+		r.Note = joinNote(w.notes[strings.ToLower(h.Host)], h.CheckNote, h.stdNoteFor(w.std))
 		r.VendorX = h.VendorUnknown
 		if r.CPU == "O" {
 			r.CPURetry = false
@@ -795,6 +838,39 @@ func (w *worker) apply(s *runState, jr *judgeResult) {
 		rows = append(rows, r)
 	}
 	s.Hosts = rows
+}
+
+// loadStd 는 state 의 정상값 파일(-std)을 다시 읽어 w.std 에 둔다. 읽기 실패면 worker.log 에 경고하고 비교를 건너뛴다(같은 오류는 한 번만).
+func (w *worker) loadStd() {
+	w.mu.Lock()
+	path := w.st.StdFile
+	w.mu.Unlock()
+	if path == "" {
+		w.std = nil
+		return
+	}
+	m, err := parseStdFile(path)
+	if err != nil {
+		w.std = nil
+		if msg := err.Error(); msg != w.stdWarned {
+			w.stdWarned = msg
+			w.logf("경고: 정상값 파일(-std)을 읽지 못해 비교를 건너뜁니다: %v", err)
+		}
+		return
+	}
+	w.stdWarned = ""
+	w.std = m
+}
+
+// syncStd 는 -std 변경 요청(std.req)이 있으면 state 의 정상값 파일을 바꾸고 다시 읽는다(판정 직전에 부른다).
+func (w *worker) syncStd() {
+	path, ok := takeStdReq(w.dir)
+	if !ok {
+		return
+	}
+	w.update(func(s *runState) { s.StdFile = path })
+	w.logf("정상값 파일(-std) 변경 요청을 받았습니다: %s", path)
+	w.loadStd()
 }
 
 // errText 는 오류를 질문용 문구로 만든다(시간 제한이면 "시간초과").
@@ -1287,7 +1363,9 @@ func runWorker(dir string) int {
 			w.logf("설정 파일 다시 읽음: STRESS_TEST=%s STRESS_TEST_CONF=%s STRESS_REMOTE=%s", c.StressTest, c.StressTestConf, c.StressRemote)
 		}
 		ex.conf, w.conf = c, c
+		w.loadStd()
 	}
+	w.loadStd()
 	cancelCh = w.stopCh
 	if err := os.MkdirAll(filepath.Join(dir, listsDir), 0o755); err != nil {
 		return setupFail(err.Error())

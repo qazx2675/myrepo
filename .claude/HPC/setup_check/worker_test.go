@@ -416,12 +416,12 @@ func TestWorkerRetryAndExclude(t *testing.T) {
 		t.Errorf("CPU 는 b 만: %v", f.events)
 	}
 	b, _ := os.ReadFile(filepath.Join(w.dir, resultFile))
-	if !strings.Contains(string(b), "a|완료|출력없음|NOTRUN|NOTRUN|ON|4.18|팬 소음, 제외\n") {
+	if !strings.Contains(string(b), "a|완료|"+noOutput+"|NOTRUN|NOTRUN|ON|4.18|팬 소음, 제외\n") {
 		t.Errorf("result.txt 제외 표시:\n%s", b)
 	}
 }
 
-// CPU·stress-ng 대상 선정(겹침 제외, 제외·미완료 호스트 빠짐)
+// CPU·stress-ng 대상 선정(겹침 제외, 제외·미완료 호스트 빠짐, 설정체크 X 도 부하 대상)
 func TestWorkerTargets(t *testing.T) {
 	w := newWorker(t.TempDir(), &runState{Hosts: []hostRow{
 		{Host: "n1", Status: stDone, Check: "O", CPU: cpuNotRun, Stress: cpuNotRun},
@@ -435,7 +435,7 @@ func TestWorkerTargets(t *testing.T) {
 		{Host: "n9", Status: stDone, Check: noOutput, CPU: "O", Stress: cpuNotRun},
 	}}, newFake(t, nil, nil), testConf(), nil, &strings.Builder{})
 	cpu := w.cpuTargets()
-	eqList(t, "cpu", cpu, []string{"n1"})
+	eqList(t, "cpu", cpu, []string{"n1", "n4"})
 	eqList(t, "stress", w.stressTargets(cpu), []string{"n2", "n8"})
 	eqList(t, "stress(겹침)", w.stressTargets([]string{"n2"}), []string{"n8"})
 	eqList(t, "fix", w.fixTargets(), []string{"n4", "n9"})
@@ -785,6 +785,31 @@ func TestWorkerCheckDisabled(t *testing.T) {
 	if w.st.Stage != stageFinish || row(t, w, "a").CPU != "O" || row(t, w, "b").Stress != "O" {
 		t.Errorf("stage=%d a=%+v b=%+v", w.st.Stage, *row(t, w, "a"), *row(t, w, "b"))
 	}
+}
+
+// 설정체크 X 도 부하(CPU·stress-ng·CPU X 후보) 대상이다. 결과없음과 OS_CHECK_SH 가 있는데 '-' 는 대상이 아니다.
+// 설정수정 대상·x(제외) 목록은 그대로(checkOK 기준).
+func TestWorkerXLoadTargets(t *testing.T) {
+	conf := testConf()
+	conf.OSCheckSh = "/x/config_check.sh"
+	w := newWorker(t.TempDir(), &runState{Hosts: []hostRow{
+		{Host: "x1", Status: stDone, Check: "X", CPU: cpuNotRun, Stress: cpuNotRun},
+		{Host: "x2", Status: stDone, Check: "X", CPU: "O", Stress: cpuNotRun},
+		{Host: "x3", Status: stDone, Check: "X", CPU: "X", Stress: cpuNotRun},
+		{Host: "n1", Status: stDone, Check: noOutput, CPU: cpuNotRun, Stress: cpuNotRun},
+		{Host: "n2", Status: stDone, Check: noOutput, CPU: "O", Stress: cpuNotRun},
+		{Host: "n3", Status: stDone, Check: noOutput, CPU: "X", Stress: cpuNotRun},
+		{Host: "d1", Status: stDone, Check: "-", CPU: cpuNotRun, Stress: cpuNotRun},
+		{Host: "d2", Status: stDone, Check: "-", CPU: "O", Stress: cpuNotRun},
+		{Host: "d3", Status: stDone, Check: "-", CPU: "X", Stress: cpuNotRun},
+	}}, newFake(t, nil, nil), conf, nil, &strings.Builder{})
+	cpu := w.cpuTargets()
+	eqList(t, "cpu", cpu, []string{"x1"})
+	eqList(t, "stress", w.stressTargets(cpu), []string{"x2"})
+	eqList(t, "후보", w.xCandidates(), []string{"x3"})
+	all := []string{"x1", "x2", "x3", "n1", "n2", "n3", "d1", "d2", "d3"}
+	eqList(t, "fix", w.fixTargets(), all)
+	eqList(t, "notOK", w.notOK(stageFix), all)
 }
 
 // 설정체크를 하는 설정(OS_CHECK_SH 있음)에서 '-' 는 체크 실행 실패이므로 통과가 아니다:
