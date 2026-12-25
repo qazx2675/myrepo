@@ -100,15 +100,16 @@ printf 'pd01\ns2h01\ns2h02\n' > "$S/c1.list"
 e2e_run_oc "$S/c1" "$S/c1.list"
 O="$S/c1/out.log"
 t_eq "c1(p/d 포함) 종료코드" "$RCOC" 0
-t_hasF "c1 OS 체크 자동 y" "$O" "OS 체크를 진행하시겠습니까? (y/n) : y (-auto)"
-t_hasF "c1 환경설정 set" "$O" "OS 환경설정을 수정하시겠습니까? (y/n/set) : set (-auto)"
+t_hasF "c1 OS 체크 자동 y" "$O" "작업을 진행하시겠습니까? (y/n): y (-auto)"
+t_hasF "c1 환경설정 set" "$O" "환경설정을 수정하시겠습니까? (y/n/set): set (-auto)"
 t_no "c1 프롬프트에서 막혀 종료하지 않음" "$O" '진행하지 않고 종료|건너뜁니다'
+# config_check 는 적용 명령을 "bash A; bash B; bash C" 한 번으로 보낸다
 for f in setting_insert rclocal appl_change; do
-	t_hasF "c1 gossh 호출: $f.sh" "$E2E_SCEN/gossh.log" "$f.sh]"
+	t_hasF "c1 gossh 호출: $f.sh" "$E2E_SCEN/gossh.log" "$f.sh;"
 done
 t_hasF "c1 gossh 호출: setting.sh (set 만)" "$E2E_SCEN/gossh.log" "setting.sh]"
-t_hasF "c1 담당자 문구(접두사 호스트 불가)" "$O" "하기서버 1대는 OS 배포이후 올라오지않는 것 같습니다."
-t_hasF "c1 요약 refused=1" "$O" "refused=1"
+t_hasF "c1 담당자 문구(접두사 호스트 불가)" "$O" "하기서버 1대는 OS 배포이후 올라오지 않는 것 같습니다."
+t_hasF "c1 요약 refused=1" "$O" "pingO_sshx=1ea"
 t_eq "c1 postapply 결과 파일에 접속 가능 2대만" "$(grep -c . "$S/c1/check.res_${E2E_USER}_postapply")" 2
 
 : > "$E2E_SCEN/gossh.log"
@@ -116,21 +117,21 @@ printf 's2h01\nc01\ne01\n' > "$S/c2.list"
 e2e_run_oc "$S/c2" "$S/c2.list"
 O="$S/c2/out.log"
 t_eq "c2(p/d 없음) 종료코드" "$RCOC" 0
-t_hasF "c2 환경설정 y" "$O" "OS 환경설정을 수정하시겠습니까? (y/n/set) : y (-auto)"
-for f in setting_insert rclocal appl_change; do
-	t_hasF "c2 gossh 호출: $f.sh" "$E2E_SCEN/gossh.log" "$f.sh]"
-done
+t_hasF "c2 환경설정 y" "$O" "환경설정을 수정하시겠습니까? (y/n/set): y (-auto)"
+t_hasF "c2 gossh 호출: setting_insert.sh" "$E2E_SCEN/gossh.log" "setting_insert.sh;"
+t_hasF "c2 gossh 호출: rclocal.sh" "$E2E_SCEN/gossh.log" "rclocal.sh;"
+t_hasF "c2 gossh 호출: appl_change.sh" "$E2E_SCEN/gossh.log" "appl_change.sh]"
 t_no "c2 setting.sh 미호출 (3종만)" "$E2E_SCEN/gossh.log" 'setting\.sh\]'
 t_hasF "c2 전원 접속 가능 → 설치 완료 문구" "$O" "3대 OS 설치 완료하였습니다."
 
 printf 'P01\n' > "$S/c3.list"
 e2e_run_oc "$S/c3" "$S/c3.list"
-t_hasF "c3 대문자 P 도 p/d 로 판정 → set" "$S/c3/out.log" "(y/n/set) : set (-auto)"
+t_hasF "c3 대문자 P 도 p/d 로 판정 → set" "$S/c3/out.log" "(y/n/set): set (-auto)"
 
-(cd "$S" && env PATH="$BIN:$ORIG_PATH" bash "$OC/os_check_final_annotated.sh" -auto < /dev/null > "$S/c4.log" 2>&1)
+(cd "$S" && env PATH="$BIN:$ORIG_PATH" bash "$OC/config_check.sh" -auto < /dev/null > "$S/c4.log" 2>&1)
 rc=$?
 t_eq "c4 -auto 인자 부족 → exit 1" "$rc" 1
-t_hasF "c4 오류 메시지" "$S/c4.log" "[ERROR] -auto/-auto-check <user> <호스트목록파일>"
+t_hasF "c4 오류 메시지" "$S/c4.log" "-auto <user> <호스트목록파일> : 목록 파일이 없습니다"
 
 # ============================================================
 echo "== a) 01 복사본 실행(스텁 02) → queue 파일 → 데몬 수거"

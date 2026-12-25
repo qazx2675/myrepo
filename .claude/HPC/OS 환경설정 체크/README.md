@@ -1,5 +1,7 @@
 # OS 점검 및 환경설정 자동화 스크립트 (os_check_final_annotated.sh)
 
+> **2026-12-26: `os_check_final_annotated.sh` 는 저장소에서 삭제했습니다.** auto_setup 과 설정 체크에는 [config_check](../config_check/) 를 씁니다. 아래 내용은 삭제 전 스크립트의 기록입니다.
+
 `gossh` 기반으로 OS 배포 후 상태 점검 → 환경설정 적용 → 재점검까지 한 번에 처리하는 자동화 스크립트입니다.
 
 > 작업 흐름은 [WORKFLOW.md](WORKFLOW.md), 폴더·파일별 역할은 [ARCHITECTURE.md](ARCHITECTURE.md)를 참고하세요.

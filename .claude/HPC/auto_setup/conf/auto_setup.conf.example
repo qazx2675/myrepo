@@ -16,7 +16,7 @@ os6_gossh=
 # 이 디렉터리 아래 os6_run/ 이 os6_mgmt 직접 실행(TUI g·c·t)의 공유 기록이다 — autofs 공유 경로여야 os8 데몬이 같은 경로로 읽는다.
 #   os8_mgmt: 비우면 os6 직접 실행 결과·잠금을 보지 않음 / os6_mgmt: 비우면 실행 중인 auto_setup 실행 파일의 디렉터리
 os6_autosetup=
-# 이 서버의 os_check_final_annotated.sh 전체 경로 (autofs 공유 경로면 os8_mgmt·os6_mgmt 동일)
+# 이 서버의 config_check.sh 전체 경로 (autofs 공유 경로면 os8_mgmt·os6_mgmt 동일)
 os_check_sh=
 # awx 스크립트 경로 (awxkit/dhcp.sh 등이 있는 awx_script 디렉터리)
 awx_dir=

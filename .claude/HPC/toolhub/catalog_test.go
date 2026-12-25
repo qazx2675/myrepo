@@ -50,8 +50,8 @@ func TestCatalogOptionsExplained(t *testing.T) {
 // Every tool has keywords and at least two tasks, and every task has a command.
 func TestCatalogShape(t *testing.T) {
 	tools := builtinTools(t)
-	if len(tools) < 19 {
-		t.Fatalf("tools %d, want every HPC/공통 project (19)", len(tools))
+	if len(tools) < 18 {
+		t.Fatalf("tools %d, want every HPC/공통 project (18)", len(tools))
 	}
 	seenQ := map[string]string{}
 	for _, tl := range tools {

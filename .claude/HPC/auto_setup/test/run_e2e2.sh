@@ -258,7 +258,7 @@ sc_b() {
 	# os_check 복사본(auto_done_dir 채움) 이 다른 경로에서 정상 종료 → 기록 생성
 	sleep 2
 	printf '127.0.0.2\n' > "$S/b_l2.list"
-	OC_SCRIPT="$S/ocd/os_check_final_annotated.sh" e2e_run_oc "$S/b_oc2" "$S/b_l2.list"
+	OC_SCRIPT="$S/ocd/config_check.sh" e2e_run_oc "$S/b_oc2" "$S/b_l2.list"
 	t_eq "b3 os_check(auto_done_dir) 종료코드 0" "$RCOC" 0
 	t_has "b3 os_check 출력: 완료기록 INFO" "$S/b_oc2/out.log" "\[INFO\] auto_setup 완료기록 : 1대 → $B/done"
 	if wait_for 30 grep -qF '완료기록 인정: 127.0.0.2' "$B/auto_setup.log"; then ok "b4 데몬이 완료기록 인정 (부팅 이후 기록)"; else bad "b4 완료기록 인정" "$(grep '완료기록' "$B/auto_setup.log" | tail -3 | paste -sd'|')"; fi
@@ -266,7 +266,7 @@ sc_b() {
 	t_has "b4 기록 형식 'epoch user sha256 os_check'" "$B/done/applied/127.0.0.2" "^[0-9]+ $E2E_USER [0-9a-f]{64} os_check$"
 	# auto_done_host 변형 (os8_mgmt 원샷 기록, 스텁 gossh 가 로컬 done/ 에 씀)
 	printf '127.0.0.7\n' > "$S/b_l7.list"
-	AUTO_SETUP_DIR="$B" OC_SCRIPT="$S/och/os_check_final_annotated.sh" e2e_run_oc "$S/b_oc7" "$S/b_l7.list"
+	AUTO_SETUP_DIR="$B" OC_SCRIPT="$S/och/config_check.sh" e2e_run_oc "$S/b_oc7" "$S/b_l7.list"
 	t_has "b5 os_check(auto_done_host) 출력: 완료기록 INFO → os8.mgmt" "$S/b_oc7/out.log" '\[INFO\] auto_setup 완료기록 : 1대 → os8.mgmt'
 	if wait_for 30 grep -qF '완료기록 인정: 127.0.0.7' "$B/auto_setup.log"; then ok "b5 원샷 기록도 데몬이 인정"; else bad "b5 원샷 기록 인정" "$(grep '127.0.0.7' "$B/auto_setup.log" | tail -3 | paste -sd'|')"; fi
 	# 수동 완료
@@ -676,7 +676,7 @@ NO FAIL : 127.0.0.21 127.0.0.22 127.0.0.23 (3대)"
 	if [[ -n $FCODE ]]; then ok "f7 autofs 빌드 흐름 완료 (code $FCODE)"; else bad "f7 흐름" "$(tail -5 "$F3/auto_setup.log" | paste -sd'|')"; return; fi
 	t_has "f7 2차 체크 완료 (os6_os_check_sh 비어도 os_check_sh 로 폴백)" "$F3/auto_setup.log" '2차 체크 완료: job [^ ]+ 3대 중 OK 2대'
 	t_eq "f7 code: 2차 섹션 있음" "$(grep -c '^### 2차 체크 (os6_mgmt)$' "$C3")" 1
-	t_has "f7 ssh 명령에 os_check_sh 경로(autofs 동일 경로)" "$E2E_SCEN/ssh.log" "bash '\\\\''$OC/os_check_final_annotated.sh'\\\\'' -auto"
+	t_has "f7 ssh 명령에 os_check_sh 경로(autofs 동일 경로)" "$E2E_SCEN/ssh.log" "bash '\\\\''$OC/config_check.sh'\\\\'' -auto"
 	t_hasF "f7 ssh 명령에 awx dhcp 후보(awxkit/dhcp.sh)" "$E2E_SCEN/ssh.log" "$S/awx/awxkit/dhcp.sh"
 	t_hasF "f7 ssh 명령에 awx dhcp 후보(awx_dir/dhcp.sh)" "$E2E_SCEN/ssh.log" "$S/awx/dhcp.sh"
 	t_hasF "f7 ssh 명령에 os_check 옆 dhcp.sh 후보" "$E2E_SCEN/ssh.log" "$OC/dhcp.sh"

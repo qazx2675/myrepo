@@ -9,7 +9,7 @@ E2E_MGMT=os6.mgmt
 
 e2e_paths() {
 	SRC01="$ROOT/../awx_script/01.AWX_nodeinfo_V2.sh"
-	SRCOC="$ROOT/../OS 환경설정 체크/os_check_final_annotated.sh"
+	SRCOC="$ROOT/../config_check/config_check.sh"
 	BIN="$S/bin"        # 데몬/os_check 단계 PATH 스텁 (gossh ssh wall)
 	BIN01="$S/bin01"    # 01 단계 PATH 스텁 (ssh scp gossh)
 	OS6="$S/os6"        # os6_autosetup 디렉터리 + os6_gossh(가짜 원격 gossh)
@@ -38,10 +38,11 @@ e2e_make_stubs() {
 SCEN=${E2E_SCEN:?E2E_SCEN 미설정}
 tag=local; [[ $0 == */os6/* ]] && tag=os6
 { printf '%s' "$tag"; printf ' [%s]' "$@"; echo; } >> "$SCEN/gossh.log"
-hf=""; cmd=""
+hf=""; cmd=""; pm=""
 while [[ $# -gt 0 ]]; do
 	case $1 in
-		-pm|-script) shift ;;
+		-pm) pm=1; shift ;;
+		-script) shift ;;
 		-w) hf=$2; shift 2 ;;
 		*) [[ -z $cmd ]] && cmd=$1; shift ;;
 	esac
@@ -74,10 +75,14 @@ ldap_emul() {
 	bash "$SCEN/.ldap_$$.sh" < /dev/null 2> /dev/null | sed "s/^/$host: /"
 	rm -f "$SCEN/.ldap_$$.sh"
 }
-case $cmd in "bash "*run.sh) echo "run hosts=${hs[*]}" >> "$SCEN/order.log" ;; esac
+case $cmd in "bash "*run.sh|"bash "*"run.sh pd; :") echo "run hosts=${hs[*]}" >> "$SCEN/order.log" ;; esac
 for h in "${hs[@]}"; do
 	has "$h" silent_hosts && continue                                  # 데모용: 어떤 경로로도 무응답 (접속불가)
 	[[ $tag == local ]] && has "$h" os8silent_hosts && continue       # 데모용: os8_mgmt 에서만 무응답 (os6_mgmt 경유로는 응답)
+	if [[ -n $pm && $cmd == *"run.sh pd; :" ]]; then
+		if has "$h" "$rf"; then echo "$h" >> "${hf}_res_refsed"; continue; fi
+		if has "$h" pingx_hosts; then echo "$h" >> "${hf}_res_off"; continue; fi
+	fi
 	case $cmd in
 		"cat /proc/uptime")
 			if has "$h" bootold_hosts; then echo "$h: 999999.00 1.00"; else echo "$h: 0.50 0.40"; fi ;;
@@ -88,7 +93,7 @@ for h in "${hs[@]}"; do
 		"uname -r") echo "$h: 5.14.0-1" ;;
 		"bash -c "*AUTO_DONE_OK*) bash -c "$cmd" 2> /dev/null | sed "s/^/$h: /" ;;
 		"echo "*"base64 -d | bash") [[ -n $E2E_LDAP_ROOT ]] && ldap_emul "$h" "$cmd" ;;
-		"bash "*run.sh)
+		"bash "*run.sh|"bash "*"run.sh pd; :")
 			if has "$h" "$ff"; then echo "$h: FAIL selinux enforcing"; else echo "$h: OK"; fi ;;
 		"bash "*info_check.sh) echo "$h: INFO ldap infra1 siteA"; echo "$h: INFO SDS Splunk typeA" ;;
 		"bash "*.sh) echo "$h: applied" ;;
@@ -174,19 +179,17 @@ STUB
 	e2e_make_oc
 }
 
-# e2e_make_oc : os_check 복사본 (경로 placeholder 4곳만 치환) + dhcp.sh 스텁
+# e2e_make_oc : config_check 복사본 (경로 2곳만 치환) + dhcp.sh 스텁
 e2e_make_oc() {
 	local n
-	cp "$SRCOC" "$OC/os_check_final_annotated.sh"
+	cp "$SRCOC" "$OC/config_check.sh"
 	sed -i \
-		-e "s#^RUN_SH_DIR=.*#RUN_SH_DIR=\"$S/check\"#" \
-		-e "s#^SETTING_DIR=.*#SETTING_DIR=\"$S/setting\"#" \
-		-e "s#^RCLOCAL_SH=.*#RCLOCAL_SH=\"$S/setting/rclocal.sh\"#" \
-		-e "s#^INFO_CHECK_SH=.*#INFO_CHECK_SH=\"$S/check/info_check.sh\"#" \
-		"$OC/os_check_final_annotated.sh"
-	n=$(diff "$SRCOC" "$OC/os_check_final_annotated.sh" | grep -c '^>')
-	if [[ $n -ne 4 ]]; then
-		echo "[HARNESS ERROR] os_check 복사본 치환 줄 수 이상: $n (기대 4)" >&2
+		-e "s#^check_script=.*#check_script=\"$S/check/run.sh\"#" \
+		-e "s#^setting_home=.*#setting_home=\"$S/setting\"#" \
+		"$OC/config_check.sh"
+	n=$(diff "$SRCOC" "$OC/config_check.sh" | grep -c '^>')
+	if [[ $n -ne 2 ]]; then
+		echo "[HARNESS ERROR] os_check 복사본 치환 줄 수 이상: $n (기대 2)" >&2
 		return 2
 	fi
 	cat > "$OC/dhcp.sh" <<'STUB'
@@ -203,13 +206,13 @@ e2e_make_oc_var() {
 	[[ -n $dd ]] && want=$((want + 1))
 	[[ -n $dh ]] && want=$((want + 1))
 	mkdir -p "$d"
-	cp "$OC/os_check_final_annotated.sh" "$d/os_check_final_annotated.sh"
+	cp "$OC/config_check.sh" "$d/config_check.sh"
 	cp "$OC/dhcp.sh" "$d/dhcp.sh"
 	sed -i \
 		-e "s#^auto_done_dir=\"\"#auto_done_dir=\"$dd\"#" \
 		-e "s#^auto_done_host=\"\"#auto_done_host=\"$dh\"#" \
-		"$d/os_check_final_annotated.sh"
-	n=$(diff "$OC/os_check_final_annotated.sh" "$d/os_check_final_annotated.sh" | grep -c '^>')
+		"$d/config_check.sh"
+	n=$(diff "$OC/config_check.sh" "$d/config_check.sh" | grep -c '^>')
 	if [[ $n -ne $want ]]; then
 		echo "[HARNESS ERROR] os_check 완료기록 복사본 치환 줄 수 이상: $n (기대 $want)" >&2
 		return 2
@@ -224,7 +227,7 @@ e2e_build() {
 	cp "$ROOT"/*.go "$ROOT/go.mod" "$S/src/"
 	rm -f "$S"/src/*_test.go
 	(cd "$S/src" && GOFLAGS=-buildvcs=false go build \
-		-ldflags "-X main.os_check_sh=$OC/os_check_final_annotated.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6" \
+		-ldflags "-X main.os_check_sh=$OC/config_check.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6" \
 		-o "$S/auto_setup" .) || return 1
 	cp "$S/auto_setup" "$OS6/auto_setup"
 }
@@ -279,7 +282,7 @@ e2e_run_oc() {
 	(
 		cd "$d" || exit 1
 		env PATH="$BIN:$PATH" E2E_SCEN="$E2E_SCEN" NO_COLOR=1 \
-			timeout 120 bash "${OC_SCRIPT:-$OC/os_check_final_annotated.sh}" -auto "$E2E_USER" targets.txt < /dev/null > out.log 2>&1
+			timeout 120 bash "${OC_SCRIPT:-$OC/config_check.sh}" -auto "$E2E_USER" targets.txt < /dev/null > out.log 2>&1
 		echo $? > rc
 	)
 	RCOC=$(cat "$d/rc")
@@ -296,24 +299,24 @@ e2e_run_oc() {
 #   $S/auto_setup_share  : 기본 빌드 + ldap_share_dir=$S/ldapshare (LDAP 복원이 공유경로를 경유하는 시나리오). 기본 빌드($S/auto_setup)는 ldap_share_dir 비움 = 수동 복원 필요
 e2e_build_variants() {
 	e2e_paths
-	cp "$OC/os_check_final_annotated.sh" "$OS6/os_check_final_annotated.sh"
+	cp "$OC/config_check.sh" "$OS6/config_check.sh"
 	cp "$OC/dhcp.sh" "$OS6/dhcp.sh"
 	(cd "$S/src" && GOFLAGS=-buildvcs=false go build \
-		-ldflags "-X main.os_check_sh=$OC/os_check_final_annotated.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6 -X main.os6_os_check_sh=$OS6/os_check_final_annotated.sh" \
+		-ldflags "-X main.os_check_sh=$OC/config_check.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6 -X main.os6_os_check_sh=$OS6/config_check.sh" \
 		-o "$S/auto_setup_2nd" .) || return 1
 	(cd "$S/src" && GOFLAGS=-buildvcs=false go build \
-		-ldflags "-X main.os_check_sh=$OC/os_check_final_annotated.sh -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6" \
+		-ldflags "-X main.os_check_sh=$OC/config_check.sh -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6" \
 		-o "$S/auto_setup_no6" .) || return 1
 	mkdir -p "$S/awx/awxkit" && cp "$OC/dhcp.sh" "$S/awx/awxkit/dhcp.sh" || return 1
 	(cd "$S/src" && GOFLAGS=-buildvcs=false go build \
-		-ldflags "-X main.os_check_sh=$OC/os_check_final_annotated.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6 -X main.awx_dir=$S/awx" \
+		-ldflags "-X main.os_check_sh=$OC/config_check.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6 -X main.awx_dir=$S/awx" \
 		-o "$S/auto_setup_autofs" .) || return 1
 	(cd "$S/src" && GOFLAGS=-buildvcs=false go build \
 		-ldflags "-X main.os8_mgmt=os8.mgmt -X main.os8_autosetup=$S/auto_setup" \
 		-o "$S/auto_setup_client" .) || return 1
 	mkdir -p "$S/ldapshare"
 	(cd "$S/src" && GOFLAGS=-buildvcs=false go build \
-		-ldflags "-X main.os_check_sh=$OC/os_check_final_annotated.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6 -X main.ldap_share_dir=$S/ldapshare" \
+		-ldflags "-X main.os_check_sh=$OC/config_check.sh -X main.os6_mgmt=$E2E_MGMT -X main.os6_gossh=$OS6/gossh -X main.os6_autosetup=$OS6 -X main.ldap_share_dir=$S/ldapshare" \
 		-o "$S/auto_setup_share" .) || return 1
 }
 

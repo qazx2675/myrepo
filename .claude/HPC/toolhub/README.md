@@ -1,6 +1,6 @@
 # toolhub (명령 `mn`, `mnc`) — HPC 도구 모음 TUI
 
-관리 서버에 있는 도구를 한 곳에 모아 보여 주고, 고른 도구의 폴더로 현재 셸을 이동시키는 도구입니다. 도구마다 추천 작업(질문과 명령)도 보여 주고, "1000대 서버의 ldap 설정파일을 그룹별로 확인하려면?" 같은 일반 질문으로 맞는 작업과 옵션 설명을 찾아 줍니다(AI 없이 코드만으로 동작). HPC·공통 도구 19개의 추천 작업 60개가 바이너리에 내장되어 있습니다. 예전 bash 스크립트 `mn` 을 **대체**합니다. 설치하면 `mn` 은 TUI(화면)이고, `mnc` 는 화면 없이 목록만 출력합니다.
+관리 서버에 있는 도구를 한 곳에 모아 보여 주고, 고른 도구의 폴더로 현재 셸을 이동시키는 도구입니다. 도구마다 추천 작업(질문과 명령)도 보여 주고, "1000대 서버의 ldap 설정파일을 그룹별로 확인하려면?" 같은 일반 질문으로 맞는 작업과 옵션 설명을 찾아 줍니다(AI 없이 코드만으로 동작). HPC·공통 도구 18개의 추천 작업 58개가 바이너리에 내장되어 있습니다. 예전 bash 스크립트 `mn` 을 **대체**합니다. 설치하면 `mn` 은 TUI(화면)이고, `mnc` 는 화면 없이 목록만 출력합니다.
 
 Go 표준 라이브러리만 쓰는 바이너리(`toolhub_os8`) + bash 래퍼(`mn.sh`) 한 쌍입니다. 외부 모듈이 없으므로 `vendor/` 가 없습니다. 대상은 RHEL 8.10 관리 서버(csh/tcsh 로그인, GNOME Terminal, 폐쇄망)입니다.
 
@@ -364,7 +364,7 @@ bash /tmp/test.sh clean    # /tmp/toolhub_demo 삭제
 | `install.sh` | 설치(예전 `mn` 백업 포함)와 `--uninstall`(복원 포함) |
 | `build.sh` | 빌드 호스트에서 `toolhub_os8` 빌드 |
 | `profile.d/mn.csh`, `profile.d/mn.sh` | `mn`, `mnc` 별칭/함수. 실행 직후 `~/.mn_cd` 를 source |
-| `recommend.default.conf` | 내장 추천 작업(HPC·공통 도구 19개, 작업 60개). 빌드 때 바이너리에 들어감 |
+| `recommend.default.conf` | 내장 추천 작업(HPC·공통 도구 18개, 작업 58개). 빌드 때 바이너리에 들어감 |
 | `recommend.conf.sample` | 현장 추가용 `recommend.conf` 형식 안내(전부 주석) |
 | `go.mod`, `*.go`, `*_test.go`, `testdata/` | Go 소스와 단위 시험 (파일별 역할은 ARCHITECTURE.md) |
 | `test/parity.sh` | 예전 `mn` 과 출력 비교 |

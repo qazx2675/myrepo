@@ -142,7 +142,7 @@ auto_setup 데몬 + CLI 풀리퀘스트 검증 항목. 모든 항목을 확인�
     결과: 9줄 모두 `= ""`
   - os_check 2개 (auto_done_dir, auto_done_host), 01 1개 (auto_setup_host)
     ```bash
-    grep -nE '^(auto_done_dir|auto_done_host|auto_setup_host)=' "../OS 환경설정 체크/os_check_final_annotated.sh" ../awx_script/01.AWX_nodeinfo_V2.sh
+    grep -nE '^(auto_done_dir|auto_done_host|auto_setup_host)=' "../config_check/config_check.sh" ../awx_script/01.AWX_nodeinfo_V2.sh
     ```
     결과: 3줄 모두 `=""`
   - 테스트 값·IP 없음 (테스트 값은 `-ldflags -X` 또는 복사본 sed 로만 주입)
@@ -213,7 +213,7 @@ auto_setup 데몬 + CLI 풀리퀘스트 검증 항목. 모든 항목을 확인�
   - 종료코드 동일
   - auto_setup 전달은 로그 1줄뿐 (프롬프트·옵션 없음)
   
-- [ ] **os_check_final_annotated.sh 호환성**
+- [ ] **config_check.sh 호환성**
   - 인자 없이 실행: 100% 기존과 동일 (read -rp 두 프롬프트)
   - `-auto` 옵션 추가 시에만 분기 (프롬프트 없음)
   - 기존 테스트 전부 PASS 유지
@@ -248,7 +248,7 @@ bash ../awx_script/test/run_tests.sh   # 108건
 
 # 4. 빈 변수 확인 (main.go 8개 / os_check 2개 + 01 1개, 모두 "")
 grep -nE '^\s+(os6_mgmt|os6_gossh|os6_autosetup|os_check_sh|awx_dir|os8_mgmt|os8_autosetup|os6_os_check_sh|ldap_share_dir)\s+=' main.go
-grep -nE '^(auto_done_dir|auto_done_host|auto_setup_host)=' "../OS 환경설정 체크/os_check_final_annotated.sh" ../awx_script/01.AWX_nodeinfo_V2.sh
+grep -nE '^(auto_done_dir|auto_done_host|auto_setup_host)=' "../config_check/config_check.sh" ../awx_script/01.AWX_nodeinfo_V2.sh
 
 # 5. git 상태 확인
 git status

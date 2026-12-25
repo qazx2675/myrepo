@@ -103,7 +103,7 @@ vi conf/auto_setup.conf        # 예: os8_mgmt=<os8_mgmt 호스트>
 | `os6_mgmt` | 모든 대역에 접근 가능한 서버(RHEL6) | os6 경로·2차 체크 미사용 |
 | `os6_gossh` | os6_mgmt 위 gossh 실행 파일 전체 경로 | — |
 | `os6_autosetup` | os6_mgmt 위 auto_setup(os6 빌드)이 있는 디렉터리 (v0.8.7 부터 실행 파일 경로도 가능, 비우면 os6_mgmt PATH 의 `auto_setup`) | — |
-| `os_check_sh` | 이 서버의 `os_check_final_annotated.sh` 전체 경로 (autofs 공유 경로면 os8_mgmt·os6_mgmt 동일) | — |
+| `os_check_sh` | 이 서버의 `config_check.sh` 전체 경로 (autofs 공유 경로면 os8_mgmt·os6_mgmt 동일) | — |
 | `os8_mgmt` | os8_mgmt 호스트. **비어 있지 않으면 원격 클라이언트 모드** (os6 빌드 때 주입) | 로컬 모드(데몬 서버) |
 | `os8_autosetup` | os8_mgmt 위 auto_setup 경로 | `/usr/local/bin/auto_setup` |
 | `os6_os_check_sh` | os6_mgmt 위 os_check 경로(2차 체크용). `"-"` 면 2차 체크 끄기 | `os6_mgmt` 가 있으면 `os_check_sh` 로 폴백(autofs 동일 경로), `os6_mgmt` 도 비면 2차 체크 생략 |
@@ -126,7 +126,7 @@ vi conf/auto_setup.conf        # 예: os8_mgmt=<os8_mgmt 호스트>
 
 | 파일 | 변수 | 의미 |
 |---|---|---|
-| `OS 환경설정 체크/os_check_final_annotated.sh` | `auto_done_dir` | 완료기록을 쓸 **로컬** 디렉터리(os8_mgmt 에서만 채움) |
+| `config_check/config_check.sh` | `auto_done_dir` | 완료기록을 쓸 **로컬** 디렉터리(os8_mgmt 에서만 채움) |
 | 같은 파일 | `auto_done_host` | os8_mgmt 호스트명(다른 서버에서 채움). gossh 원샷으로 그쪽 `done/` 에 기록 |
 | `awx_script/01.AWX_nodeinfo_V2.sh` | `auto_setup_host` | os8_mgmt 호스트명(os6_mgmt 등에서 채움). 비면 로컬 queue |
 
@@ -153,7 +153,7 @@ var (
 ```bash
 # os8_mgmt 데몬 빌드 (2차 체크 포함)
 go build -ldflags "\
-  -X main.os_check_sh=/절대경로/os_check_final_annotated.sh \
+  -X main.os_check_sh=/절대경로/config_check.sh \
   -X main.os6_mgmt=os6_mgmt_호스트 \
   -X main.os6_gossh=/remote/gossh \
   -X main.os6_autosetup=/remote/auto_setup_dir" \
@@ -668,7 +668,7 @@ chmod 600 /etc/auto_setup/ldap_config.conf
 - `c`/`t` (`h` 메뉴 또는 숨은 단축키)는 확인(y/n) 문구에 어느 모드인지 적혀 있고, 결과 code 본문 첫 줄에도 `작업 : 설정체크 + 설정수정` / `작업 : 설정체크만 (설정 수정 안 함)` 으로 남습니다.
 - **결과 창**: `y` 를 누르면 전체 화면 결과 창이 열려 요청 전달 → 대기 → 실행 중을 보여 주다가, 끝나면 그 창에 결과(결과 리포트·FAIL 줄·NO FAIL·LDAP/SPLUNK/커널 요약)를 그대로 출력합니다. `↑↓` 스크롤, `Space`/`b` 쪽 이동, `r` 새로고침, `q`/`Esc` 닫기(닫아도 데몬은 계속 진행). 호스트표에서 `h`→`v` (또는 `v`) 로 그 그룹의 가장 최근 수동 실행 결과를 다시 봅니다.
 - **`g` 진행 창** (`h`→`g` 또는 `g`): `재확인 시작 → 1/3 os8_mgmt 확인 → 2/3 os6_mgmt 경유 확인 → 3/3 최종 결과` 가 실시간으로 나오고, 끝나면 호스트별 결과표(`os8 응답` / `os6 경유` / `접속불가` 와 어디서 안 됐는지, 응답 호스트는 현재 단계)가 표시됩니다. 창에서 `g` 로 다시 재확인.
-- **`-auto-check` 지원 필요**: `OS 환경설정 체크/os_check_final_annotated.sh`(변경 항목 32)에 `-auto-check <user> <목록>` 옵션을 추가했습니다 (`-auto` 와 같되 환경설정 수정 질문에 n). **현장에서 쓰는 os_check/config_check 사본에도 같은 변경이 필요**하며, 없으면 `t` 는 비정상 종료로 기록됩니다 (`c`·자동 흐름은 영향 없음).
+- **`-auto-check` 지원 필요**: `config_check/config_check.sh`에 `-auto-check <user> <목록>` 옵션을 추가했습니다 (`-auto` 와 같되 환경설정 수정 질문에 n). **현장에서 쓰는 os_check/config_check 사본에도 같은 변경이 필요**하며, 없으면 `t` 는 비정상 종료로 기록됩니다 (`c`·자동 흐름은 영향 없음).
 
 #### 모의 테스트 (운영 데이터·실서버 미사용)
 
@@ -1012,7 +1012,7 @@ bash ../awx_script/test/run_tests.sh
 ### 기존 01·os_check 사용법은 변경되지 않음
 
 - **01.AWX_nodeinfo_V2.sh**: 프롬프트·출력·종료코드 동일, auto_setup 전달은 로그 1줄뿐(`auto_setup_host` 가 비면 1차와 100% 동일)
-- **os_check_final_annotated.sh**: 인자 없이 실행하면 지금과 100% 동일 (`-auto` 일 때만 분기, `auto_done_*` 가 비면 아무 동작 없음)
+- **config_check.sh**: 인자 없이 실행하면 지금과 100% 동일 (`-auto` 일 때만 분기, `auto_done_*` 가 비면 아무 동작 없음)
 
 ## 전역 명령어로 사용하기 (선택)
 
