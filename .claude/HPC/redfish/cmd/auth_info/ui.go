@@ -195,8 +195,14 @@ func (s *state) key(k tuiKey) bool {
 			} else {
 				s.msg = fmt.Sprintf("저장: %s%c 아래에 상태별 파일 %d개, summary.tsv", p, filepath.Separator, c)
 			}
-		case k.isRune('r'):
-			if t := rerunTargets(s.t.rows, its[si].rows); len(t) > 0 {
+		case k.isRune('r'), k.isRune('R'):
+			list := its[si].rows
+			if k.r == 'R' { // R 은 커서·검색과 상관없이 결과 표 전체
+				list = s.t.rows
+			}
+			if confUser2 == "" {
+				s.msg = needUser2
+			} else if t := rerunTargets(s.t.rows, list); len(t) > 0 {
 				s.action = func(c *console) { s.rerun(c, t) }
 			} else {
 				s.msg = "재실행할 대상이 없습니다 (목록의 서버가 모두 완료)"
@@ -269,12 +275,43 @@ func selStyle(focus bool) string {
 	return "100"
 }
 
-// footGroups 는 목적별 키 안내입니다 (첫 단어가 묶음 이름).
-var footGroups = []string{
-	"이동  ↑↓ PgUp/PgDn  ←→/Tab 좌우  Enter 상세    ? 도움말  q 종료",
-	"보기  1~6 분류  7 서버분류  0 전체  / 검색  o 결과 선택",
-	"실행  r 자동 재실행  c 계정 생성(1회)  m 설정",
-	"저장  s 지금 목록  S 상태별+summary.tsv",
+// needUser2 는 r·R 을 user2 설정 없이 눌렀을 때의 안내입니다. r·R 은 user1·user2 를 함께 만듭니다.
+const needUser2 = "r·R 은 user1·user2 를 함께 만듭니다. bios.conf 에 user2 를 정하고 auth_info encrypt 2 로 비밀번호를 저장한 뒤 다시 실행하십시오"
+
+// footGroups 는 목적별 키 안내입니다. 묶음마다 한 줄이고, 키와 설명을 따로 두어 키에 색을 입힙니다.
+var footGroups = []struct {
+	name  string
+	items [][2]string
+}{
+	{"이동", [][2]string{{"↑↓ PgUp/PgDn", "위아래"}, {"←→ Tab", "좌우"}, {"Enter", "상세"}, {"?", "도움말"}, {"q", "종료"}}},
+	{"보기", [][2]string{{"1~6", "분류"}, {"7", "서버분류"}, {"0", "전체"}, {"/", "검색"}, {"o", "결과 선택"}}},
+	{"실행", [][2]string{{"r", "이 분류 재실행"}, {"R", "전체 재실행"}, {"c", "1회 생성"}, {"m", "설정"}}},
+	{"저장", [][2]string{{"s", "지금 목록"}, {"S", "상태별+summary.tsv"}}},
+}
+
+const footGap = "   "
+
+// footLines 는 묶음을 폭 w 의 줄들로 만듭니다. 넘치면 항목 사이에서 끊고 묶음 이름만큼 들여 씁니다.
+func footLines(w int) []string {
+	var out []string
+	for _, g := range footGroups {
+		line, n := g.name, 0
+		for _, it := range g.items {
+			item := it[0] + " " + it[1]
+			if n > 0 && tuiStrWidth(line+footGap+item) > w {
+				out = append(out, line)
+				line, n = strings.Repeat(" ", tuiStrWidth(g.name)), 0
+			}
+			if n == 0 {
+				line += "  " + item
+			} else {
+				line += footGap + item
+			}
+			n++
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 func (s *state) footer(w int) []string {
@@ -290,22 +327,32 @@ func (s *state) footer(w int) []string {
 	case s.typing:
 		return wrap("Enter 확정   Esc 검색 지움", w)
 	}
-	var out []string
-	for _, g := range footGroups {
-		if n := len(out); n > 0 && tuiStrWidth(out[n-1]+"   │ "+g) <= w {
-			out[n-1] += "   │ " + g
-			continue
-		}
-		out = append(out, wrap(g, w)...)
-	}
-	return out
+	return footLines(w)
 }
 
-// paintGroups 는 안내 줄의 묶음 이름에 색을 입힙니다 (폭을 맞춘 뒤에).
+// paintGroups 는 안내 줄의 묶음 이름과 키에 색을 입힙니다 (폭을 맞춘 뒤에).
 func paintGroups(l string) string {
 	for _, g := range footGroups {
-		name, _, _ := strings.Cut(g, " ")
-		l = strings.Replace(l, name+"  ", tuiPaint(true, "1;36", name)+"  ", 1)
+		indent := strings.Repeat(" ", tuiStrWidth(g.name))
+		for _, head := range []string{g.name, indent} {
+			for i, first := range g.items {
+				if !strings.HasPrefix(l, head+"  "+first[0]+" "+first[1]) {
+					continue
+				}
+				out := tuiPaint(true, "1;36", head)
+				rest := l[len(head):]
+				for _, it := range g.items[i:] {
+					item := it[0] + " " + it[1]
+					j := strings.Index(rest, item)
+					if j < 0 {
+						break
+					}
+					out += rest[:j] + tuiPaint(true, "1;33", it[0]) + " " + it[1]
+					rest = rest[j+len(item):]
+				}
+				return out + rest
+			}
+		}
 	}
 	return l
 }
@@ -321,7 +368,8 @@ var helpLines = []string{
 	"  /  Esc         검색 / 검색 지움",
 	"  o              다른 결과 파일 불러오기",
 	"실행 (화면을 잠시 닫고 묻습니다)",
-	"  r              완료 안 된 서버만 계정 생성을 반복",
+	"  r              지금 분류의 완료 안 된 서버만 계정 생성을 반복 (user1·user2)",
+	"  R              분류와 상관없이 전체에서 완료 안 된 서버를 반복 (user1·user2)",
 	"  c              계정 생성 1회 (오른쪽에서는 고른 1대)",
 	"  m              설정: 계정·비밀번호, 로그인 확인, 조치, hosts 파일",
 	"저장",

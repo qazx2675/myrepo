@@ -786,7 +786,7 @@ auth_info
 # [Disclaimer] 참고용 도구입니다. 랜덤한 서버 몇 대는 직접 확인한다.
 
 # auth_info 화면에서 하는 일 (? 를 누르면 전체 키 설명)
-#   r 자동 재실행   c 계정 생성(1회)   m 설정   o 결과 파일 선택   S 상태별+summary.tsv
+#   r 이 분류 재실행   R 전체 재실행   c 계정 생성(1회)   m 설정   o 결과 파일 선택   S 상태별+summary.tsv
 #   r 은 결과 표 전체에서 user1 확인 서버가 없고 user1 이 NEED_RESET 인 서버가 3대 이상이면 실행하지 않는다 (비밀번호 확인 후 c 를 눌러 서버 수 입력).
 # 묻지 않고 계정 생성 (기존 비밀번호는 덮어쓰지 않음)
 bash account_create.sh -y
