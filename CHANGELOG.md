@@ -1,4 +1,9 @@
 # CHANGELOG
+## 2026-12-26 — v1.21.1 (회색 안내 기본값 정리)
+- 사용자 요청: `-check`·`-debug` 같은 옵션은 기본값이 아니고, 옵션 없이 그냥 실행하는 것이 기본
+- `config_check.sh`·`gpu_install.sh`·`ip_change.sh`·`ldap_change.sh`·`run_survey.sh`·`run_ip_change.sh` 는 이름 옆에 `[옵션 없이 실행]` 을 보이고, 옵션은 아래 줄에만 보임
+- `gpu_install.sh`: 대상 목록은 고른 user 의 파일이고 autofs 경로는 스크립트 안에 있어, "꼭 넣을 값" 을 없애고 둘 다 선택 인자로만 보임
+- 저장소에서 삭제한 `os_check_final_annotated.sh` 의 안내를 뺌
 ## 2026-12-26 — v1.21.0 (사내 도구 회색 안내)
 - 사용자 요청: confluence 에 문서가 있는 툴도 gosh 처럼 옵션을 회색으로 보여 주길 원함
 - `hl` 로 지정한 스크립트·실행파일만 안내함. `bash 스크립트`, `sh 스크립트`, `./실행파일`, 지정한 명령 이름을 알아봄. 이름을 다 치면 띄어쓰기 없이 바로 보임

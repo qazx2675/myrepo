@@ -68,7 +68,7 @@ func TestE2EConfHint(t *testing.T) {
 
 		p.send("bash config_check.sh") // 띄어쓰기 없이
 		v := view()
-		for _, want := range []string{"bash config_check.sh [-auto-check]", "옵션 없이 실행하면"} {
+		for _, want := range []string{"bash config_check.sh [옵션 없이 실행]", "옵션 없이 실행하면"} {
 			if !strings.Contains(v, want) {
 				t.Fatalf("rows=%d: %q 없음:\n%s", rows, want, v)
 			}

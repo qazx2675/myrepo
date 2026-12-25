@@ -18,6 +18,9 @@ const confDefault = "옵션 없이 실행하면 기본값으로 실행 · 아래
 // 옵션이 하나도 없는 도구
 const confNoOpt = "옵션 없이 실행하면 기본값으로 실행"
 
+// 그냥 실행이 기본인 도구의 이름 옆 글자. 옵션은 아랫줄에만 보인다.
+const confRun = "[옵션 없이 실행]"
+
 // 여러 이름이 같은 안내를 쓰는 것
 var (
 	confAWX01 = toolHint{usage: confNoOpt, note: "묻는 것: user · nodeinfo 사용 여부", first: "[옵션 없음]", noArgs: true}
@@ -166,25 +169,20 @@ var confHints = map[string]toolHint{
 	}},
 
 	// gpu_install
-	"gpu_install.sh": {usage: "꼭 넣을 값: autofs 경로 (스크립트에 비었을 때) · user 를 묻습니다",
-		first: "[list파일] [autofs경로]", opts: []hintOpt{
+	"gpu_install.sh": {usage: confDefault, note: "묻는 것: user (대상 목록은 고른 user 의 파일)",
+		first: confRun, opts: []hintOpt{
+			{"list파일", "", "다른 목록 지정"},
+			{"autofs경로", "", "내부 경로 대신 지정"},
 			{"-p", "N", "동시 대수 (100)"},
 			{"--skip-dcgm", "", "DCGM 설치 안 함"},
 			{"-h", "", "도움말"},
 		}},
 
 	// config_check
-	"config_check.sh": {usage: confDefault, note: "묻는 것: user · 진행과 수정 여부", first: "[-auto-check]", opts: []hintOpt{
+	"config_check.sh": {usage: confDefault, note: "묻는 것: user · 진행과 수정 여부", first: confRun, opts: []hintOpt{
 		{"-auto-check", "user 파일", "무인 점검만 (읽기)"},
 		{"-auto", "user 파일", "무인 점검+수정"},
 	}},
-
-	// OS 환경설정 체크
-	"os_check_final_annotated.sh": {usage: confDefault, note: "묻는 것: 진행 여부 (select_user 를 채워야 동작)",
-		first: "[-auto-check]", opts: []hintOpt{
-			{"-auto-check", "user 파일", "무인 점검만"},
-			{"-auto", "user 파일", "무인 실행"},
-		}},
 
 	// GPU 체크스크립트
 	"check-gpu-power-limit.sh": {usage: confNoOpt, note: "GPU 전력 제한·서비스 상태 점검 (읽기 전용)", first: "[옵션 없음]", noArgs: true},
@@ -234,18 +232,18 @@ var confHints = map[string]toolHint{
 	}},
 
 	// 조사 (survey)
-	"run_survey.sh": {usage: confDefault, note: "conf/conf.toml 필요", first: "[--debug]", opts: []hintOpt{
+	"run_survey.sh": {usage: confDefault, note: "conf/conf.toml 필요", first: confRun, opts: []hintOpt{
 		{"--debug", "", "상세 로그·폴더 보존"},
 		{"-d", "", "--debug 와 같음"},
 	}},
 	"survey": {usage: "옵션 없음 · 실행하면 바로 전체 조사 (-h 를 붙여도 조사 시작)", first: "[옵션 없음]", noArgs: true},
 
 	// ip_change
-	"ip_change.sh": {usage: confDefault, note: "묻는 것: 계정 선택 · 적용 여부 (y/N)", first: "[-check]",
+	"ip_change.sh": {usage: confDefault, note: "묻는 것: 계정 선택 · 적용 여부 (y/N)", first: confRun,
 		rec: "-check 로 바꿀 내용 먼저 보기", opts: confIPEngine},
 	"ip-change-engine_os8": {usage: "꼭 넣을 값: 목록파일", first: "목록파일",
 		rec: "-check 로 바꿀 내용 먼저 보기", opts: confIPEngine},
-	"run_ip_change.sh": {usage: confDefault, note: "select_user_context 를 채워야 동작", first: "[-check]",
+	"run_ip_change.sh": {usage: confDefault, note: "select_user_context 를 채워야 동작", first: confRun,
 		rec: "-check 로 바꿀 내용 먼저 보기", opts: []hintOpt{
 			{"-check", "", "바꿀 내용만 보기"},
 			{"-p", "", "SSH 비밀번호 입력"},
@@ -257,7 +255,7 @@ var confHints = map[string]toolHint{
 		}},
 
 	// ldap_setting
-	"ldap_change.sh": {usage: confDefault, note: "묻는 것: 대상 확인 · 인프라 · 재시작 여부", first: "[-check]", opts: []hintOpt{
+	"ldap_change.sh": {usage: confDefault, note: "묻는 것: 대상 확인 · 인프라 · 재시작 여부", first: confRun, opts: []hintOpt{
 		{"-check", "", "일치 점검만"},
 		{"-rollback", "", "최근 백업으로 복원"},
 		{"-hosts", "파일", "대상 목록 지정"},

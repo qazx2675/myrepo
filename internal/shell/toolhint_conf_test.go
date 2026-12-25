@@ -19,7 +19,6 @@ var confDocTools = map[string][]string{
 	"setup_check_docs":         {"new_setup.sh", "troubleshoot.sh"},
 	"gpu_install_docs":         {"gpu_install.sh"},
 	"config_check_docs":        {"config_check.sh"},
-	"OS_환경설정_체크_docs":          {"os_check_final_annotated.sh"},
 	"GPU_체크스크립트_docs":          {"check-gpu-power-limit.sh"},
 	"ldap_check_docs":          {"ldap_check.sh"},
 	"rhel_log_check_docs":      {"health_check.sh"},
@@ -45,6 +44,7 @@ var confDocExcluded = map[string]string{
 	"goscp_docs":      "기본 안내(toolHints)가 있음",
 	"toolhub_docs":    "기본 안내(mn·mnc)가 있음",
 	"gosh_docs":       "셸 자체",
+	"OS_환경설정_체크_docs": "문서의 스크립트를 저장소에서 삭제함",
 	"gsearch_docs":    "브라우저 확장",
 	"postitmemo_docs": "윈도우 앱",
 	"tools":           "문서 변환 보조",
@@ -204,10 +204,17 @@ func TestConfHintNeedsHL(t *testing.T) {
 
 func TestConfHintText(t *testing.T) {
 	s, _ := confSession(t, hlEntry{path: "config_check.sh"}, hlEntry{path: "auth_info"},
-		hlEntry{path: "install_mn"}, hlEntry{path: "ip_change.sh"}, hlEntry{path: "survey"})
+		hlEntry{path: "install_mn"}, hlEntry{path: "ip_change.sh"}, hlEntry{path: "survey"},
+		hlEntry{path: "gpu_install.sh"}, hlEntry{path: "ldap_change.sh"}, hlEntry{path: "run_survey.sh"},
+		hlEntry{path: "run_ip_change.sh"})
 	for _, c := range []struct{ line, want string }{
-		{"bash config_check.sh", " [-auto-check]"},
-		{"bash config_check.sh ", "[-auto-check]"},
+		{"bash config_check.sh", " " + confRun},
+		{"bash config_check.sh ", confRun},
+		{"bash gpu_install.sh", " " + confRun},
+		{"bash ip_change.sh", " " + confRun},
+		{"bash ldap_change.sh", " " + confRun},
+		{"bash run_survey.sh", " " + confRun},
+		{"bash run_ip_change.sh", " " + confRun},
 		{"bash config_check.sh -auto", " [user 파일]"},
 		{"./install_mn", " [호스트파일]"},
 		{"./auth_info", " " + hintTUIInline},
@@ -227,6 +234,7 @@ func TestConfHintText(t *testing.T) {
 		{"./auth_info ", []string{"create 계정 생성"}, nil},
 		{"./install_mn", []string{"꼭 넣을 값: 호스트파일"}, []string{"기본값"}},
 		{"bash ip_change.sh", []string{"권장 -check"}, nil},
+		{"bash gpu_install.sh", []string{confDefault, "list파일 다른 목록 지정", "autofs경로 내부 경로 대신 지정"}, []string{"꼭 넣을 값"}},
 		{"bash ip_change.sh -roll", []string{"-rollback"}, []string{"-check ", "권장"}},
 		{"./survey", []string{"바로 전체 조사"}, []string{"기본값"}},
 		{"./survey -h", nil, []string{"조사"}},
