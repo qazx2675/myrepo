@@ -1,5 +1,33 @@
 #!/bin/bash
 # AWX nodeinfo V2 - HPC 서버 등록 전처리 및 인벤토리/DHCP/PXE 등록
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+AWX 서버 등록 1단계: 서버 정보 수집, 인벤토리 생성 후 02(DHCP/PXE)까지 실행
+
+사용법: bash 01.AWX_nodeinfo_V2.sh          (인자 없음, 값은 물어봄)
+        bash 01.AWX_nodeinfo_V2.sh -h       (이 도움말)
+
+준비:
+  <user>.txt     이 스크립트와 같은 폴더에 둠. nodeinfo 를 쓰면 호스트 목록,
+                 안 쓰면 한 줄 12필드(13번째 분류는 선택)
+  상단 변수      repohost, svr_dir, inventory_delete_host, lacp_comment 필수
+
+그냥 실행하면: user 번호, nodeinfo 사용(Y/N), 작업진행(Y/N) 순으로 묻습니다.
+  작업진행 Y 이후 기존 인벤토리 호스트 삭제와 새 등록이 실제로 진행됩니다.
+
+환경변수 (선택, 명령 앞에 붙임):
+  AWX_USER          user 이름. 번호 메뉴를 건너뜀
+  AWX_AUTO=1        작업진행 등 질문에 자동으로 답함
+  AWX_AUTO_NODEINFO y 또는 n. nodeinfo 사용 질문의 답
+  AWX_AUTO_OS       02 의 OS 버전 (2024, 2025, 2026, 2026-OPC_MDP,
+                    2026-ECAD_TCAD, default). AWX_AUTO=1 일 때만
+  AWX_CHECK         y 또는 n. 접속/파티션 확인 (AWX_AUTO=1 이면 기본 n)
+  NO_COLOR=1        색 없이 출력
+HELP_EOF
+exit 0 ;;
+esac
 repohost=""
 svr_dir=""                   # custom_inventory.sh 가 yml 을 쓰는 경로(로컬에서 보이는 공유 경로)
 ai_server_list=""            # 예: "host01|host02"  (호스트명 정확 일치)
