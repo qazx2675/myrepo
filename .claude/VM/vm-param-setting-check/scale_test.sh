@@ -11,8 +11,8 @@ N="${1:-1000}"
 OUTDIR="scale_test_out"
 mkdir -p "$OUTDIR"
 
-echo "1) 빌드 (오프라인, vendor 사용)"
-go build -mod=vendor -o vm-param-check .
+echo "1) 빌드"
+go build -o vm-param-check .
 
 echo
 echo "2) 전체 출력(색상 포함) — 콘솔 그대로: ${N}대"

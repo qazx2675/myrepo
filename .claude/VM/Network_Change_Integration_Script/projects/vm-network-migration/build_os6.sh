@@ -3,13 +3,13 @@
 # build_os6.sh — nm-* 를 OS6(RHEL/CentOS 6) 관리서버용으로 빌드
 #
 #   RHEL 6 는 커널 2.6.32 라 Go 1.21+ 툴체인이 만든 바이너리가 뜨지 않습니다
-#   (Go 1.20 이 2.6.32 를 지원하는 마지막 릴리스). 하지만 이 프로젝트가 vendor 한
+#   (Go 1.20 이 2.6.32 를 지원하는 마지막 릴리스). 하지만 이 프로젝트가 쓰는
 #   govmomi v0.55.1 은 Go 1.21+ 표준 라이브러리(`slices`, 빌트인 `min`,
 #   `reflect.TypeFor`)를 씁니다 — go.mod 를 낮추는 것만으로는(ip_change/ldap_setting
 #   과 달리) 부족합니다.
 #
 #   그래서 이 스크립트는:
-#     1. 전체 모듈을 임시 디렉터리로 복사(원본 vendor/ 는 건드리지 않음 — 일반
+#     1. 전체 모듈을 임시 디렉터리로 복사하고 거기서 go mod vendor (일반
 #        빌드는 계속 최신 govmomi 기능/문법을 그대로 씁니다)
 #     2. 그 사본의 vendor/ 안에서 Go 1.21+ 전용 부분 3곳만 동등한 Go 1.20
 #        호환 코드로 치환 (아래 patch_* 함수, 각각 원본 문구를 grep 로 먼저
@@ -44,6 +44,9 @@ trap 'rm -rf "$T"' EXIT
 echo ">> 임시 사본: $T"
 cp -r . "$T/"
 rm -rf "$T/bin" "$T/.git"
+
+# ── 패치할 의존성 사본을 만든다 (go.mod 를 낮추기 전에, 시스템 go 1.25+ 로) ──
+(cd "$T" && go mod vendor) || { echo "오류: 임시 사본에서 go mod vendor 실패 (go 1.25+ 와 인터넷/모듈 캐시 필요)" >&2; exit 3; }
 
 # ── go.mod / vendor/modules.txt 의 go 버전을 1.20 으로 ──────────────────────
 grep -q '^go 1\.25\.0$' "$T/go.mod" || { echo "오류: go.mod 의 'go 1.25.0' 줄을 못 찾음 — 버전이 바뀌었으면 이 스크립트도 갱신하세요." >&2; exit 3; }

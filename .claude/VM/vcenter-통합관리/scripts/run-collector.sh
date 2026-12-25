@@ -8,6 +8,6 @@ bin="$root/bin/linux/vcportal-collector"
 if [ ! -x "$bin" ]; then
   echo "vcportal-collector 를 빌드합니다..."
   mkdir -p "$root/bin/linux"
-  (cd "$root" && CGO_ENABLED=0 go build -mod=vendor -trimpath -o bin/linux/vcportal-collector ./cmd/vcportal-collector)
+  (cd "$root" && CGO_ENABLED=0 go build -trimpath -o bin/linux/vcportal-collector ./cmd/vcportal-collector)
 fi
 exec "$bin" "$@"
