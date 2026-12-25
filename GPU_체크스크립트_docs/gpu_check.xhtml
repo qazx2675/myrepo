@@ -19,7 +19,7 @@
     <tr><td>도구 이름</td><td>GPU 체크스크립트 (<code>check-gpu-power-limit.sh</code>)</td></tr>
     <tr><td>다른 이름·찾는 말</td><td>GPU 전력 제한 점검, power limit·power cap 확인, nvidia-smi 점검</td></tr>
     <tr><td>하는 일</td><td>GPU 전력 제한(power limit, 최대 전력의 75%)이 서버에 제대로 적용되어 있는지 점검합니다.</td></tr>
-    <tr><td>실행 명령</td><td><code>./check-gpu-power-limit.sh</code> (옵션 없음)</td></tr>
+    <tr><td>실행 명령</td><td><code>./check-gpu-power-limit.sh</code> (점검 옵션 없음. 인자 <code>-h</code> 또는 <code>--help</code> 는 도움말만 출력하고 끝냄)</td></tr>
     <tr><td>여러 서버</td><td><code>gossh -w gpu.txt "bash &lt;스크립트 폴더&gt;/check-gpu-power-limit.sh"</code></td></tr>
     <tr><td>서버 변경</td><td>하지 않습니다. 조회만 합니다. 전력 제한 값을 바꾸지 않습니다.</td></tr>
     <tr><td>출력</td><td>한 줄에 항목 하나. <code>OK</code> 또는 <code>FAIL</code>, 탭, 설명 순서입니다.</td></tr>
@@ -44,8 +44,10 @@
     <tr><td>여러 서버를 한 번에 점검하고 파일로 남긴다</td><td><code>gossh -w gpu.txt "bash &lt;스크립트 폴더&gt;/check-gpu-power-limit.sh" &gt; gpu_check.txt</code></td></tr>
     <tr><td>문제가 있는 서버만 본다</td><td><code>grep FAIL gpu_check.txt</code></td></tr>
     <tr><td>GPU 의 지금 전력 제한을 직접 본다</td><td><code>nvidia-smi --query-gpu=index,power.limit --format=csv</code></td></tr>
+    <tr><td>도움말을 본다</td><td><code>./check-gpu-power-limit.sh -h</code> (<code>--help</code> 도 같음)</td></tr>
   </tbody>
 </table>
+<p>인자 <code>-h</code> 또는 <code>--help</code> 를 붙이면 도움말만 출력하고 끝납니다. 예전에 배포한 파일에는 이 도움말이 없으므로, 새 파일로 바꾼 뒤에 쓰세요.</p>
 
 <h2>2. GPU 체크스크립트: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>

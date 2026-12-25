@@ -58,8 +58,10 @@
     <tr><td>필터링과 A 서버 재조사 없이 조사한다</td><td><code>./survey</code></td></tr>
     <tr><td>표1 의 일부 서버만 조사한다</td><td><code>conf/conf.toml</code> 의 <code>[asset_filter]</code> 에 include/exclude 정규식을 쓰고 <code>./run_survey.sh</code></td></tr>
     <tr><td>내가 정한 명령 여러 개를 조사한다</td><td><code>gossh -sv -w hosts.txt</code> (<code>gossh</code> 문서 참고)</td></tr>
+    <tr><td>도움말을 본다</td><td><code>./run_survey.sh -h</code> (<code>--help</code> 도 같음)</td></tr>
   </tbody>
 </table>
+<p>인자 <code>-h</code> 또는 <code>--help</code> 를 붙이면 <code>run_survey.sh</code> 는 도움말만 출력하고 끝납니다. 조사는 실행되지 않습니다. 예전에 배포한 파일에는 이 도움말이 없으므로, 새 파일로 바꾼 뒤에 쓰세요. <code>survey</code> 바이너리를 직접 실행하면 <code>-h</code> 를 붙여도 전체 조사가 시작됩니다.</p>
 
 <h2>2. survey: 처음 사용하기 전에 무엇을 준비하나?</h2>
 

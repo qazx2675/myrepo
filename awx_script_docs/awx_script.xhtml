@@ -56,8 +56,10 @@
     <tr><td>현재 폴더의 yml 1개로 등록한다 (대화형)</td><td><code>bash 02.source_dhcp_pxe.sh hong</code></td></tr>
     <tr><td>최상단 변수를 질문으로 채운다</td><td><code>bash setup/setup_guide.sh</code></td></tr>
     <tr><td><code>auto_setup</code> 화면에서 등록한다</td><td><code>auto_setup</code> TUI 에서 <code>w</code> (<code>auto_setup</code> 문서 참고)</td></tr>
+    <tr><td>도움말을 본다</td><td><code>bash 01.AWX_nodeinfo_V2.sh -h</code> (<code>--help</code> 도 같음)</td></tr>
   </tbody>
 </table>
+<p><code>01.AWX_nodeinfo_V2.sh</code> 와 <code>02.source_dhcp_pxe.sh</code> 모두 인자 <code>-h</code> 또는 <code>--help</code> 를 붙이면 도움말만 출력하고 끝납니다. 다른 인자일 때는 예전과 같습니다. <strong>예전에 배포한 파일은 <code>-h</code> 를 붙여도 실제 작업이 시작됩니다.</strong> 새 파일로 바꾼 뒤에 쓰세요.</p>
 
 <h2>2. awx_script: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>

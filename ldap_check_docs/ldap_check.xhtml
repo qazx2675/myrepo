@@ -59,7 +59,7 @@
   <li>기준 파일의 권한을 <code>600</code> 으로 바꿉니다: <code>chmod 600 ldap_config.conf</code>. 이 파일에는 <code>bindpw</code> 가 평문으로 들어 있습니다.</li>
   <li><code>ldap_config.conf</code> 는 <code>ldap_setting</code> 의 <code>conf/ldap_config.conf</code> 와 같은 내용이어야 합니다. 두 파일이 다르면 정상 서버도 <code>FAIL</code> 이 나옵니다.</li>
 </ol>
-<p><code>ldap_check.sh</code> 는 빌드가 필요 없습니다. 명령행 인자도 받지 않습니다.</p>
+<p><code>ldap_check.sh</code> 는 빌드가 필요 없습니다. 점검에 쓰는 명령행 인자는 없습니다. 예외로 <code>-h</code> 또는 <code>--help</code> 를 붙이면 도움말만 출력하고 끝납니다. 예전에 배포한 파일에는 이 도움말이 없으므로, 새 파일로 바꾼 뒤에 쓰세요.</p>
 
 <h2>3. ldap_check 는 무엇을 어떻게 점검하나?</h2>
 

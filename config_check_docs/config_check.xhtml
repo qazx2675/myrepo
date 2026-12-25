@@ -46,8 +46,10 @@
     <tr><td>질문 없이 점검·적용·재점검한다</td><td><code>bash config_check.sh -auto &lt;user&gt; ./hosts.txt</code></td><td>있음</td></tr>
     <tr><td>OS 설치 완료 서버에 자동으로 실행되게 한다</td><td><code>auto_setup.conf</code> 의 <code>os_check_sh</code> 에 <code>config_check.sh</code> 경로를 씁니다.</td><td>있음</td></tr>
     <tr><td>신규 설치 점검과 설정 수정을 한 번에 한다</td><td><code>new_setup.conf</code> 의 <code>OS_CHECK_SH</code> 를 지정하고 <code>bash new_setup.sh -run hosts.txt</code> (<code>setup_check</code> 도구)</td><td>있음</td></tr>
+    <tr><td>도움말을 본다</td><td><code>bash config_check.sh -h</code> (<code>--help</code> 도 같음)</td><td>없음</td></tr>
   </tbody>
 </table>
+<p>인자 <code>-h</code> 또는 <code>--help</code> 를 붙이면 도움말만 출력하고 끝납니다. 다른 인자일 때는 예전과 같습니다. 예전에 배포한 파일에는 이 도움말이 없으므로, 새 파일로 바꾼 뒤에 쓰세요.</p>
 
 <h2>2. config_check: 처음 사용하기 전에 무엇을 준비하나?</h2>
 <ol>
