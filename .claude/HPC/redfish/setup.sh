@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# setup.sh — 폐쇄망(오프라인) 빌드. 외부 패키지(SSH 접속용)는 vendor/ 에 있어 인터넷에 접속하지 않음.
+# setup.sh — 빌드. 의존성은 go.mod/go.sum 기준으로 내려받는다 (처음 빌드는 인터넷 필요).
+# 인터넷이 없는 곳에서는 빌드하지 말고 저장소의 bin/biostool, bin/biostool_os6 를 그대로 쓴다.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -9,12 +10,9 @@ if ! command -v go >/dev/null 2>&1; then
   exit 2
 fi
 
-export GOPROXY=off
-export GOFLAGS=-mod=vendor
-
 mkdir -p bin
 echo "빌드: $(go version)"
-CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o bin/biostool ./cmd/biostool
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/biostool ./cmd/biostool
 
 # RHEL6(커널 3 미만)에서는 Go 1.24 이상으로 만든 바이너리가 동작하지 않는다.
 kmajor="$(uname -r | cut -d. -f1)"

@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 out="${1:-results/hw_dist_stage}"
 GO8="${GO8:-/opt/go1.26.5/bin/go}"
 GO6="${GO6:-/opt/go1.20/bin/go}"
-export GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS="-buildvcs=false -mod=vendor"
+export GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS="-buildvcs=false"
 case "$("$GO6" version)" in
   *" go1.20"*) ;;
   *) echo "오류: GO6($GO6) 은 Go 1.20 이어야 합니다 (RHEL6 커널 2.6.32)" >&2; exit 1 ;;
