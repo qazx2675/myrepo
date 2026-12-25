@@ -107,6 +107,34 @@
 #  32) main() : "-auto-check <user> <호스트목록파일>" 추가 (auto_setup 의 설정체크만 수동 실행).
 #      -auto 와 같지만 환경설정 수정 질문에 n 으로 답해 apply_os_setting/run_post_apply_check 를
 #      건너뛴다(점검 결과 check.res_<user> 와 결과 리포트만 출력, 완료기록 없음). -auto 동작은 변경 없음.
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+OS 체크, 환경설정 적용, 재점검, 결과 리포트 (gossh 로 여러 서버에 실행)
+
+사용법: bash os_check_final_annotated.sh
+        bash os_check_final_annotated.sh -auto <user> <호스트목록파일>
+        bash os_check_final_annotated.sh -auto-check <user> <호스트목록파일>
+        bash os_check_final_annotated.sh -h      (이 도움말)
+
+옵션:
+  (없음)        user 선택, OS 체크(y/n), 환경설정 수정(y/n/set)을 물어봄
+                (user 선택은 select_user 함수를 채워야 동작)
+  -auto         질문 없이 체크하고 환경설정까지 적용
+                (목록에 p/d 로 시작하는 호스트가 있으면 set, 없으면 y)
+  -auto-check   질문 없이 체크만 함. 환경설정은 수정하지 않음
+
+환경설정 수정 질문의 답:
+  y    기본 설정 (setting_insert.sh, rclocal.sh, appl_change.sh) 후 재점검
+  set  기본 설정에 setting.sh 까지 적용 후 재점검
+  n    수정하지 않음
+
+대상 목록: 옵션 없이 실행하면 현재 폴더의 <user>.txt (한 줄에 한 대)
+결과 파일: 현재 폴더의 check.res_<user>
+HELP_EOF
+exit 0 ;;
+esac
 
 auto_done_dir=""    # (auto_setup) 완료기록을 쓸 로컬 디렉터리(os8_mgmt 에서 채움). 둘 다 비면 아무 동작 없음
 auto_done_host=""   # (auto_setup) os8_mgmt 호스트명(다른 서버에서 채움) — gossh 로 ${AUTO_SETUP_DIR:-/tmp/auto_setup}/done 에 기록

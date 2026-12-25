@@ -37,6 +37,31 @@
 #   인프라를 추측하지 않고 설정 파일도 읽지 않습니다. 파일을 비교한 뒤 /appl 마운트도 확인합니다(CCC 는 /appl 미사용).
 #   이 파일만 단독으로 실행하면 위의 한 줄 출력 그대로이고 df 는 실행하지 않습니다.
 ###############################################################################
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+이 서버의 LDAP/DNS/NTP/autofs 설정이 기준과 맞는지 검사 (읽기만 함)
+
+사용법: bash ldap_check.sh           (인자 없음, 묻는 것 없이 바로 검사)
+        bash ldap_check.sh -h        (이 도움말)
+
+준비: 이 스크립트와 같은 폴더의 ldap_config.conf
+      CCC 인프라는 같은 폴더의 assets.txt 도 사용
+
+환경변수 (선택, 명령 앞에 붙임):
+  LDAP_CONFIG    ldap_config.conf 대신 쓸 설정 파일 경로
+  LDAP_ASSETS    assets.txt 대신 쓸 자산현황 파일 경로
+
+출력: 한 줄 (탭으로 구분)
+  INFO  LDAP  <infra>  <site>    정상 (CCC 는 뒤에 CCC 번호가 붙음)
+  FAIL  LDAP  UNDEFINED          불일치 또는 판별 불가
+  FAIL  LDAP  <infra>  <사유>    CCC 불일치
+
+종료코드: 0 정상, 1 설정 불일치, 2 판별 불가 또는 파일 없음
+HELP_EOF
+exit 0 ;;
+esac
 
 LDAP_CHECK_EXPECT="${LDAP_CHECK_EXPECT:-0}"
 CONFIG_FILE="${LDAP_CONFIG:-$(dirname "$0")/ldap_config.conf}"

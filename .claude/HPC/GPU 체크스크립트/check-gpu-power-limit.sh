@@ -2,6 +2,29 @@
 # gpu-power-limit.service 설정이 정상적으로 적용되었는지 일회성으로 점검하는 스크립트.
 # gossh 등으로 여러 서버에 배포 후 일괄 실행하는 용도이므로,
 # 결과는 사람이 읽기보다 grep/파싱하기 쉬운 "OK\t설명" / "FAIL\t설명" 형식으로 한 줄씩 출력한다.
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+이 서버의 GPU power limit 설정이 적용됐는지 점검 (읽기만 함)
+
+사용법: bash check-gpu-power-limit.sh       (인자 없음, 바로 점검)
+        bash check-gpu-power-limit.sh -h    (이 도움말)
+
+준비: 실행 전에 스크립트 상단 변수를 환경에 맞게 고침
+  TARGET_POWER_LIMIT_W   목표 전력(W). 기본 825
+  SERVICE_NAME           systemd 서비스 이름. 기본 gpu-power-limit
+  SERVICE_FILE           서비스 유닛 파일 경로
+  SET_SCRIPT_PATH        설정 스크립트 경로. 비우면 이 항목은 점검 안 함
+
+점검 항목: 서비스 파일, active/enabled 상태, nvidia-smi 설치,
+           GPU 별 power limit 이 목표값과 같은지
+
+출력: 한 줄에 하나씩 OK<탭>설명 또는 FAIL<탭>설명
+종료코드: nvidia-smi 나 GPU 가 없으면 1, 그 외에는 FAIL 이 있어도 0
+HELP_EOF
+exit 0 ;;
+esac
 
 set -uo pipefail
 

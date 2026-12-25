@@ -24,6 +24,33 @@
 # crontab (매시 정각):
 #   0 * * * * NCI_DIR=/망변경/경로 /bin/bash /V2루트/result_cleanup.sh >>/V2루트/result_cleanup.log 2>&1
 
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+result_cleanup.sh - 오래된 실행 결과물 삭제 (crontab 매시 실행용)
+
+사용법: DRY_RUN=1 bash result_cleanup.sh   지울 목록만 출력 (먼저 확인)
+        bash result_cleanup.sh             실제 삭제
+        bash result_cleanup.sh -h          이 도움말
+
+그냥 실행하면: 확인 질문 없이 바로 삭제합니다. (기본: 60분 넘게 수정 없는 것)
+다른 인자는 읽지 않습니다. 설정은 환경변수로 합니다.
+
+삭제 대상 (이 스크립트가 있는 폴더 기준)
+  VMsetup/run_<user>/ 안의 결과 파일 (last_vcenter 와 최근 수정된 폴더는 제외)
+  vm-param-check-usability-improvement/vm-param-check/ 의 *.csv, *.log,
+    scale_test_out/, real_test_out/
+  NCI_DIR 의 results, logs, work 결과 파일과 incidents/<이름>/ 폴더
+
+환경변수
+  DRY_RUN=1       삭제하지 않고 목록만 출력 (기본 0)
+  AGE_MIN=분      이 시간 넘게 수정이 없으면 대상 (기본 60)
+  NCI_DIR=/경로   망변경 폴더 (change.sh 가 있는 곳). 비우면 건너뜀
+HELP_EOF
+exit 0 ;;
+esac
+
 set -uo pipefail
 
 V2_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

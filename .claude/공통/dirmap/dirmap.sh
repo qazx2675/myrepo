@@ -1,6 +1,28 @@
 #!/bin/bash
 # 자주 사용하는 폴더 구조를 tree 형태로 출력하는 스크립트
 
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+dirmap.sh - 폴더 구조를 트리로 출력 (보기만 하고 바꾸지 않음)
+
+사용법: ./dirmap.sh [경로] [깊이] [제외패턴]
+        ./dirmap.sh -h       이 도움말
+
+인자 (앞에서부터 차례로. 생략하면 스크립트 위쪽 변수값 사용)
+  경로       탐색할 폴더 (TARGET_PATH)
+  깊이       1 이상의 정수 (MAX_DEPTH)
+  제외패턴   제외할 폴더 이름, 정규식 (EXCLUDE_PATTERN). "" 이면 제외 없음
+
+그냥 실행하면: 스크립트 위쪽 변수값으로 바로 출력합니다.
+  처음 값: 경로 /home/saccae, 깊이 2, .git 과 .cache 제외
+
+예: ./dirmap.sh /home/saccae 3 '\.git|^test_'
+HELP_EOF
+exit 0 ;;
+esac
+
 # ===== 설정 (이곳에서 변수 수정) =====
 TARGET_PATH="/home/saccae"           # 탐색할 기본 경로
 MAX_DEPTH="2"                        # 탐색 깊이 (1 이상)
