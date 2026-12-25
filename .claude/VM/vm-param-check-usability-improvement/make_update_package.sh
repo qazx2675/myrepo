@@ -38,8 +38,8 @@ STAGE="dist/$NAME"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/payload"
 
-echo "[1/3] 빌드 중... (linux/$TARGET_ARCH, 정적, 오프라인)"
-CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" GOPROXY=off bash vm-param-check/setup.sh
+echo "[1/3] 빌드 중... (linux/$TARGET_ARCH, 정적)"
+CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" bash vm-param-check/setup.sh
 cp vm-param-check/vm-param-check "$STAGE/payload/vm-param-check"
 chmod 755 "$STAGE/payload/vm-param-check"
 cp update.sh "$STAGE/update.sh"

@@ -22,9 +22,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: ".claude/VM/vCenter API IP 자동변경/project/go.mod" }
-      - name: 오프라인 빌드 (vendor)
-        run: GOPROXY=off bash setup.sh
-      - run: GOPROXY=off go vet -mod=vendor ./...
-      - run: GOPROXY=off go test -mod=vendor ./...
+      - name: 빌드
+        run: bash setup.sh
+      - run: go vet ./...
+      - run: go test ./...
       - name: 가짜 vCenter 로 끝까지 실행해 결과 검증
-        run: GOPROXY=off bash e2e-test.sh
+        run: bash e2e-test.sh

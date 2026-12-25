@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ./cmd/* 를 windows/amd64, linux/amd64 로 빌드하고, 공유폴더에 그대로 복사할 dist/vc-portal/ 을 만든다.
-# (vendor 사용, 오프라인 가능)
+# 의존성은 go.mod/go.sum 기준으로 내려받는다 (처음 빌드는 인터넷 필요).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -12,9 +12,9 @@ for d in ./cmd/*/; do
   # 런처(vcportal)는 링크 클릭 시 콘솔 창이 뜨지 않도록 GUI 서브시스템으로 빌드한다.
   ldflags=""
   [ "$name" = "vcportal" ] && ldflags="-H windowsgui"
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "$ldflags" -o "bin/windows/${name}.exe" "./cmd/${name}"
+  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "bin/windows/${name}.exe" "./cmd/${name}"
   echo "built bin/windows/${name}.exe"
-  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=vendor -trimpath -o "bin/linux/${name}" "./cmd/${name}"
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "bin/linux/${name}" "./cmd/${name}"
   echo "built bin/linux/${name}"
   built=$((built+1))
 done

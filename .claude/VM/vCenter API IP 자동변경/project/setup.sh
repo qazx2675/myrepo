@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# setup.sh — 폐쇄망(오프라인) 빌드.
-# 인터넷 접속을 시도하지 않고 저장소 안 vendor/ 만으로 빌드합니다.
+# setup.sh — 빌드. 의존성은 go.mod/go.sum 기준으로 내려받는다 (처음 빌드는 인터넷 필요).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -9,8 +8,6 @@ if ! command -v go >/dev/null 2>&1; then
   exit 2
 fi
 
-export GOPROXY=off
-export GOFLAGS=-mod=vendor
 
 mkdir -p bin
 for b in vm-ip-change fake-vcenter; do

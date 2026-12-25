@@ -22,10 +22,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: '1.27.0' }
-      - name: 오프라인 빌드 (govendor 링크)
-        run: ln -sfn ../../govendor/govmomi-0.39.0 vendor && GOPROXY=off go build -mod=vendor -o /dev/null .
-      - run: GOPROXY=off go vet -mod=vendor ./...
-      - run: GOPROXY=off go test -mod=vendor ./...
+      - name: 빌드
+        run: go build -o /dev/null .
+      - run: go vet ./...
+      - run: go test ./...
 
   vmsetup:
     name: VMsetup 도구 (빌드·정적분석·테스트)
@@ -37,17 +37,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: '1.27.0' }
-      - name: 도구별 오프라인 빌드 + vet
+      - name: 도구별 빌드 + vet
         run: |
           set -e
-          export GOPROXY=off
           for d in *-source; do
             echo "== $d"
-            # license_assign 은 자체 vendor/ 를 쓰고, 나머지는 공유 govendor 를 링크한다
-            [ "$d" = license_assign-source ] || ln -sfn ../../govendor/govmomi-0.55.1-standard "$d/vendor"
-            (cd "$d" && go build -mod=vendor -o /dev/null . && go vet -mod=vendor ./...)
+            (cd "$d" && go build -o /dev/null . && go vet ./...)
           done
       - name: nic_assign 단위 테스트
-        run: cd nic_assign-source && GOPROXY=off go test -mod=vendor ./...
+        run: cd nic_assign-source && go test ./...
       - name: bash 문법 검사
         run: bash -n vm_setup.sh
