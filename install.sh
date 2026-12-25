@@ -53,7 +53,7 @@ else
   echo "주의: $cmd 가 이미 있는 다른 파일이라 바꾸지 않았습니다. bash $prefix/hw_info.sh 로 실행하십시오" >&2
 fi
 
-[ -t 0 ] || { echo "터미널이 아니어서 묻지 않습니다. hw_info.conf 에 bios_dir=, health_dir= 를 적을 수 있습니다"; exit 0; }
+[ -t 0 ] || { echo "터미널이 아니어서 묻지 않습니다. hw_info.conf 에 bios_dir=, health_dir= 를 적을 수 있습니다"; setup_jump; exit 0; }
 
 ask_dir() { # <설정 키> <그 폴더에 있어야 할 파일> <이름> <후보 폴더...>
   local key="$1" need="$2" what="$3" now guess="" d ans
@@ -84,3 +84,4 @@ if [ -n "$b" ]; then
 elif [ ! -f bios.conf ]; then
   echo "bios.sh 없이 쓰려면: cp bios.conf.example bios.conf (user= 입력), bash encrypt.sh, 그리고 user.txt 에 서버 적기"
 fi
+setup_jump

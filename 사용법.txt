@@ -10,6 +10,9 @@ hw_info -user list.txt
 # BMC 에 직접 닿지 않아 다른 서버를 거칠 때
 hw_info -J jumphost
 
+# 이름을 빼면 REDFISH_SSH_JUMP 변수의 서버를 거침
+hw_info -J
+
 # 최근 7일 장애 기록만
 hw_info -days 7
 

@@ -38,18 +38,33 @@ select_bin() {
   [ -x "$BIN" ]
 }
 
-# take_jump [인자...]: -J <경유서버> 를 떼어 내 환경변수 BIOS_JUMP 로 넘기고, 나머지 인자를 전역 배열 REST 에 둔다.
+# jump_env: -J 뒤에 이름을 적지 않았을 때 쓸 경유 서버. 환경변수 REDFISH_SSH_JUMP (~/.cshrc 의 setenv) 를 읽고, 없거나 꺼져 있으면(off 등) 멈춘다.
+jump_env() {
+  case "$(printf '%s' "${REDFISH_SSH_JUMP:-}" | tr '[:upper:]' '[:lower:]')" in
+    "" | off | 0 | no | none | false)
+      echo "오류: -J 에 경유 서버 이름이 없고 REDFISH_SSH_JUMP 도 정해져 있지 않습니다. -J <서버> 로 적거나 ~/.cshrc 에 setenv REDFISH_SSH_JUMP <서버> 를 넣으십시오" >&2
+      exit 1
+      ;;
+  esac
+  export BIOS_JUMP="$REDFISH_SSH_JUMP"
+}
+
+# take_jump [인자...]: -J [경유서버] 를 떼어 내 환경변수 BIOS_JUMP 로 넘기고, 나머지 인자를 전역 배열 REST 에 둔다.
 #   바이너리와 이어서 실행하는 툴(auth_info, hw_info)이 BIOS_JUMP 를 읽어 같은 서버를 거친다. -J 가 없으면 아무것도 바꾸지 않는다.
 #   쓰는 법: take_jump "$@"; set -- ${REST[@]+"${REST[@]}"}
 take_jump() {
   REST=()
+  # -J 바로 뒤가 없거나, 옵션이거나, 명령 이름이면 이름을 적지 않은 것이다 (jump_env)
+  local cmds=" profile trs trs-cisco dump export ucsm check allcheck encrypt rf-conf korean update hw bios log account access create verify fix passwd "
   while [ $# -gt 0 ]; do
     case "$1" in
       -J | --J)
-        if [ $# -lt 2 ] || [ -z "$2" ]; then
+        if [ $# -ge 2 ] && [ -z "$2" ]; then
           echo "오류: -J 에는 경유 서버 이름이 필요합니다" >&2
           exit 1
         fi
+        case "${2:--}" in -*) jump_env; shift; continue ;; esac
+        case "$cmds" in *" $2 "*) jump_env; shift; continue ;; esac
         export BIOS_JUMP="$2"
         shift 2
         ;;
@@ -57,6 +72,59 @@ take_jump() {
       *) REST+=("$1"); shift ;;
     esac
   done
+}
+
+# setup_jump: 설치할 때 경유 서버를 한 번 묻고, 실행한 계정의 ~/.cshrc 끝에 setenv REDFISH_SSH_JUMP 한 줄을 더한다 (install.sh 가 부름).
+#   ~/.tcshrc 가 있으면 tcsh 가 그것만 읽으므로 그쪽에 넣는다. 기존 내용은 그대로 두고 백업을 남긴다.
+#   이미 줄이 있거나, 터미널이 아니거나, 쓸 수 없으면 고치지 않고 알려만 준다. 실패해도 설치는 계속한다.
+setup_jump() {
+  local rc f j="" now line bak
+  if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then return 0; fi
+  rc="$HOME/.cshrc"
+  if [ -e "$HOME/.tcshrc" ] || [ -L "$HOME/.tcshrc" ]; then rc="$HOME/.tcshrc"; fi
+  for f in "$HOME/.cshrc" "$HOME/.tcshrc"; do
+    [ -f "$f" ] || continue
+    now="$(sed -n 's/^[[:space:]]*setenv[[:space:]][[:space:]]*REDFISH_SSH_JUMP[[:space:]][[:space:]]*//p' "$f" 2>/dev/null | tail -n 1)" || now=""
+    if [ -n "$now" ]; then
+      echo "경유 서버: 이미 $now (으)로 정해져 있어 그대로 둡니다. 바꾸려면 $f 의 REDFISH_SSH_JUMP 줄을 고치십시오"
+      return 0
+    fi
+  done
+  if [ ! -t 0 ]; then
+    echo "경유 서버(선택): BMC 에 다른 서버를 거쳐 접속하려면 $rc 끝에 한 줄: setenv REDFISH_SSH_JUMP <서버>"
+    return 0
+  fi
+  echo "경유 서버: BMC 에 직접 닿지 않을 때 거쳐 갈 서버입니다. 정해 두면 명령에 -J 만 붙여도 그 서버를 거칩니다 (-J 가 없으면 직접 접속)."
+  while :; do
+    printf '  경유 서버 이름 (Enter=넣지 않음): '
+    IFS= read -r j || { echo; j=""; }
+    j="$(printf '%s' "$j" | tr -d ' \t\r')"
+    case "$j" in
+      "" | n | N | no | NO)
+        echo "  넣지 않았습니다. 나중에 쓰려면 $rc 끝에: setenv REDFISH_SSH_JUMP <서버>"
+        return 0
+        ;;
+      -* | off | none | false | 0 | *[!A-Za-z0-9_.-]*) echo "  서버 이름만 적으십시오 (계정과 포트는 적지 않습니다)." ;;
+      *) break ;;
+    esac
+  done
+  line="setenv REDFISH_SSH_JUMP $j"
+  if [ -L "$rc" ] || { [ -e "$rc" ] && { [ ! -f "$rc" ] || [ ! -w "$rc" ]; }; }; then
+    echo "  주의: $rc 이(가) 링크이거나 쓸 수 없어 고치지 않았습니다. 직접 넣으십시오: $line" >&2
+    return 0
+  fi
+  if [ -s "$rc" ]; then
+    bak="$rc.redfish-bak.$(date +%Y%m%d%H%M%S)"
+    cp -p "$rc" "$bak" 2>/dev/null || { echo "  주의: 백업을 만들지 못해 고치지 않았습니다. 직접 넣으십시오: $line" >&2; return 0; }
+    [ -z "$(tail -c 1 "$rc")" ] || echo >>"$rc" || true # 마지막 줄에 줄바꿈이 없던 파일
+    echo "  백업: $bak"
+  fi
+  if printf '%s\n' "$line" >>"$rc"; then
+    echo "  넣었습니다: $rc 에 $line"
+    echo "  새로 여는 터미널부터 쓰입니다. 지금 이 터미널에서도 쓰려면 csh 에서: $line"
+  else
+    echo "  주의: $rc 에 쓰지 못했습니다. 직접 넣으십시오: $line" >&2
+  fi
 }
 
 # need_jump <폴더> <툴 이름>: -J 를 줬는데 넘겨받을 툴이 -J 를 모르는 예전 판이면 멈춘다 (말없이 직접 접속하지 않게).

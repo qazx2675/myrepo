@@ -3,7 +3,7 @@
 #
 # 사용법:
 #   hw_info [옵션]          BMC 에서 부품 상태와 장애 기록을 읽음 (옵션은 hw_info -h). 읽기만 함
-#   hw_info -J <경유서버>   BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속
+#   hw_info -J <경유서버>   BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (이름을 빼면 REDFISH_SSH_JUMP 의 서버)
 #
 # 맡지 않는 일은 맡은 툴로 넘긴다 (-J 도 함께):
 #   hw_info bios [...]      BIOS 값 점검·수정 = bash bios.sh [...]
