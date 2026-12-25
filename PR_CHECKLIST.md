@@ -1,5 +1,6 @@
 # PR_CHECKLIST.md
 
+- [ ] 새 도구를 추가했다면: `internal/shell/toolhint.go` 에 회색 옵션 안내를 넣고, TUI 빈 칸에는 "무엇을 넣는지"를 회색으로 적었다 (화면이 열리는 명령은 "화면에서 진행"만)
 - [ ] 빌드 성공 (오프라인: `./setup.sh` — vendor 기준)
 - [ ] 테스트 통과 (`go test -mod=vendor ./...`, tcsh 가 있으면 e2e 포함)
 - [ ] 실제 환경 또는 시뮬레이터로 최소 1개 시나리오 검증
@@ -10,7 +11,7 @@
   - [ ] GNOME Terminal 에서 F6 으로 치트시트가 열리고 닫히는지 (F1 은 터미널 도움말이 가져감)
   - [ ] root 가드: `yes <명령>` 그대로 입력해야 실행, 공백·옵션 순서 달라도 실행
   - [ ] hl: 지정한 디렉토리에서만 이름 강조, 다른 경로의 같은 이름은 강조 안 됨, 화면 ls 위에 ★ hl 한 줄(파이프·파일엔 없음)
-  - [ ] F2: 사용법 아래 toolhub 경로 목록, 경로 종류별 색
+  - [ ] F2: 도구 설명과 안내만 · `gosh -h` 에 전체 설명
   - [ ] `./deploy.sh` 안의 위험 명령이 막히지 않고, `>` 파일에 제어 문자가 없는지
   - [ ] lk: `lk -s 이름` 뒤 상태줄 아래 줄 표시, `lk 이름`·빈 줄에서 `Esc` 뒤 번호로 이동, `lk -n 이름 칸` 으로 칸 바꾸기, 10번째부터 Esc+대문자(A~Z), 숫자 아닌 키는 평소 입력
   - [ ] Ctrl+R: `history` 출력이 짧아도 예전 기록(`~/.history` 포함)까지 찾는지
@@ -31,7 +32,13 @@
 - [ ] 멈춘 서버: autofs 가 멈춘 서버에 `ssh 서버` → 10초 뒤 물음, y 로 `[min]` 프롬프트, Ctrl+C 로 바로 취소, `ssh -min 서버`, F4 끄기·켜기, 느린 정상 서버에서 물음이 저절로 지워지는지 (v1.18)
 - [ ] install.sh 경유 줄: 처음 설치 때 "경유 서버 이름" 질문에 실제 경유 서버 이름 입력 → ~/.cshrc 끝에 그 한 줄, 백업 생김, 그냥 Enter 면 넣지 않음, 다시 설치하면 묻지 않음
 - [ ] 자동 실행: 패턴 맞는 서버 ssh 로그인 → gosh, 다른 서버·scp·ssh 명령·NFS 없음 → 평소 셸, 오가도 gosh 누적 없음
+- [ ] vim 가드: `vim 파일 | grep x` → `[y/N]` 물음, n 이면 아무것도 실행 안 됨, `vim 파일` 은 그대로 (v1.20)
+- [ ] kspart: 시험 호스트 한 대로 스캔(제외 사유 확인) → 미리보기 줄 확인 → 적용 → 원복 (v1.20, 실제 PXE 서버에서는 확인 전)
+- [ ] install.sh PXE 줄: 이름 입력 → ~/.cshrc 끝에 한 줄, 그냥 Enter 면 넣지 않음, 다시 설치하면 묻지 않음
+- [ ] 세션 상태(Session 의 항목)를 더했으면 internal/shell/upgrade.go 의 Handoff 에 넣을지, 다시 만들지, 버릴지 정함. 넘겨주기 형식은 항목 추가만 하고, 뜻이 바뀌면 `gosh-handoff` 번호를 올림
+- [ ] `gosh -doctor` U: vim 이 열린 세션은 대기 → 닫으면 바뀜, 작업·stty 그대로. F: `종료` 를 입력해야만 끝남 (시험은 GOSH_DOCTOR_PIDS 로 자기 세션만)
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인
 - [ ] 흐름이 바뀌었으면 WORKFLOW.md / workflow.svg / ARCHITECTURE.md 갱신
+- [ ] dist/gosh/bin/kspart 도 실행 비트로 커밋했는지 (`git update-index --chmod=+x`)
 - [ ] dist/gosh/bin/gosh 를 다시 빌드해 커밋했는지 (`./setup.sh`)

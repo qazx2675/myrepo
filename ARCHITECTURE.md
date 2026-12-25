@@ -10,15 +10,20 @@
 | internal/shell/argcomp.go | Tab 인자 완성: 하위 명령·옵션 표(+ etc/complete.conf), systemd 유닛 폴더, man 페이지 옵션 추출 (명령 실행 없음) |
 | autostart.go | 로그인 자동 실행·-remote: 호스트 패턴(etc/autostart.conf)·터미널·겹침 검사(-autostart-check), 실패 시 평소 셸로 |
 | share/autostart.csh | 로그인 셸에서 source 하는 자동 실행 스크립트 (install.sh 가 설치 경로를 넣어 <GOSH_HOME>/autostart.csh 로) |
-| cmd_tools.go | ipinfo · unzi · hl(필터·제어) · `-doctor` 명령 구현 |
+| cmd_tools.go | ipinfo · unzi · hl(필터·제어) 명령 구현 |
+| cmd_doctor.go | `-doctor` 대시보드 (화면·한 줄 요약) |
+| doctor_act.go | `-doctor` 의 U(교체)·F(강제 종료) 화면과 확인 입력 |
+| internal/sess/ | 세션·표지·설치 점검 수집 (/proc 읽기만). 신호를 보내는 곳은 act.go 하나 |
+| internal/term/ | kspart·doctor 가 같이 쓰는 터미널 raw 모드·입력 |
 | internal/shell/session.go | PTY 세션 본체: 하위 셸 실행, 메인 루프, 출력 처리(프롬프트 표지·에코 거르기·Alt-Screen·스크롤 영역), 종료·시그널 |
+| internal/shell/upgrade.go | 접속을 끊지 않는 교체: 요청 받기, 새 파일 확인, 상태 넘기기(exec), 이어받기 |
 | internal/shell/editor.go | 라인 에디터: 키 처리, 고스트·기록·Ctrl+R·가드 확인·붙여넣기, 화면 그리기 |
 | internal/shell/complete.go | Tab 완성 (명령·파일·호스트), 명령 존재 캐시 |
 | internal/shell/status.go | 하단 상태바 (+ 아래 줄 lk 바로가기 목록) |
 | internal/shell/bars.go | 창 크기 변경(SIGWINCH)·화면 지우기 때 상태창을 맨 아래 한 벌로 유지 |
 | internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기·번호 바꾸기(-n), 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Esc+번호 이동 |
 | internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
-| internal/shell/builtins.go | 내장 명령(help, ghist), F2 경로 및 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(/tmp/gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |
+| internal/shell/builtins.go | 내장 명령(help, ghist), F2 도구 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(/tmp/gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |
 | internal/shell/mnstats.go | lk Esc 이동을 mn(toolhub) mn_stats.log 에 한 줄 더하기 (뒤에서, 파일 안 만듦, GOSH_MN_STATS off) |
 | internal/shell/hlstore.go | hl 지정 목록 저장·불러오기 (var/hl.<사용자> 또는 ~/.gosh/hl, 다른 창·다른 서버 변경을 명령마다 반영, NFS 묵은 시각 피하려 열어서 읽기) |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
@@ -28,9 +33,12 @@
 | internal/shell/linebuf.go | 입력 줄 편집 상태 (커서, 지우기, 붙이기) |
 | internal/hangul/ | 두벌식 한글 오토마타 |
 | internal/guard/ | root 위험 명령 패턴, `yes <명령>` 확인 입력 비교(공백·옵션 순서 무시) |
+| internal/guard/vim.go | vim 출력이 파이프·파일·명령 치환으로 가는 줄 찾기, `grep ARGS FILE` 제안 (`CheckVim`, editor.go 의 `blockVim` 이 씀) |
+| cmd/kspart/ | kspart TUI (화면 흐름, 파티션 표, 입력 위젯, 터미널) — 별도 실행 파일 `bin/kspart` |
+| internal/kspart/ | 호스트 파일·df -h·free -gh 읽기, kickstart/PXE 다시 쓰기, `ssh root@서버` 스캔·적용·원복 (경유는 sshjump.Route) |
 | internal/bridge/ | bash → csh 변환 / bash 위임 판단 |
 | internal/hl/ | 출력 스트림 강조 필터 (ANSI 안전, 이름 경계 검사), 파일 종류 판별과 종류별 색 |
-| internal/guide/ | F2 "경로 및 도움말" 화면: help.txt 렌더링, toolhub 목록 실행, 경로 종류별 색 |
+| internal/guide/ | F2 "도구 도움말"(help.txt 의 `== 도구` + 안내)과 `gosh -h` 전체 설명 |
 | internal/history/ | 격리 기록 (O_APPEND, 잠금 없음), 고스트 제안, 퍼지 검색 (Ctrl+R 은 기록 파일 전체와 tcsh ~/.history 까지) |
 | internal/hosts/ | gossh 형식 호스트 파일, 범위 확장 |
 | internal/dhcp/ | /user/caedhcp/{3옥텟} ISC DHCP 파싱·캐시 |
@@ -50,3 +58,38 @@
 "바로가기"면 internal/shell/lk.go, "위험 명령 추가"면 internal/guard, "bash 문법 추가"면 internal/bridge, "Vim 기능"이면 share/etc/vimrc 만 보면 됩니다.
 
 작업 흐름도는 [WORKFLOW.md](WORKFLOW.md) 참고.
+
+## 접속을 끊지 않는 교체 (v1.20.0)
+
+표지 파일 `$TMPDIR|/tmp/gosh_ver_<uid>_<pid>` (0600, 첫 줄 `gosh-session 1`)
+
+| 항목 | 뜻 |
+|---|---|
+| version, pid, start, home | 버전, PID, 시작 틱, 설치 경로 |
+| caps | `upgrade` 가 있으면 교체를 지원 |
+| seq, state | 받은 요청 수, 마지막 요청의 상태 (`waiting`·`done`·`failed 이유`) |
+
+흐름
+
+1. `-doctor` 가 표지·주인·실행 파일·시작 틱을 다시 확인하고 SIGUSR1 을 보냄 (pidfd, 옛 커널은 kill). 표지에 `upgrade` 가 없으면 보내지 않음.
+2. 세션은 빈 프롬프트가 될 때까지 기다림 (`upIdle`).
+3. `<GOSH_HOME>/bin/gosh` 를 열어 주인·권한·ELF 여부를 보고(스크립트는 exec 뒤 세션이 끊기므로 거절), 그 fd 를 `-handoff-check` 로 시험 실행 (3초).
+4. 읽는 고루틴을 시한으로 세우고, 3 에서 시험한 것과 똑같은 상태를(그새 바뀌었으면 3 부터 다시) 파이프에 담아 같은 fd 로 exec (`-resume-fd N`). PID 가 같으므로 하위 셸은 계속 자식임.
+5. exec 전의 모든 실패는 예전 세션이 그대로 계속함. exec 뒤에는 되돌아갈 수 없으므로 3 에서 같은 상태로 미리 시험함.
+6. exec 뒤에 이어받지 못하면(오류·panic) 원래 stty 로 되돌림. PTY 와 하위 셸이 확인되면 먼저 셸이 끝날 때까지 글자만 옮겨 줌 (`Rescue`).
+
+믿는 주인: root, 세션 사용자, 세션을 처음 시작한 실행 파일의 주인(관리자 계정이 NFS 에 설치한 경우, 교체 뒤에도 이어짐). 아무나 쓸 수 있으면 거절하고, root 세션이거나 다른 사용자의 파일이면 그룹이 쓸 수 있어도 거절.
+
+표지는 10분마다 다시 씀 (systemd-tmpfiles 가 /tmp 의 10일 지난 파일을 지움. 지워지면 1.19.0 이하로 보임).
+
+상태 구분
+
+| 구분 | 항목 |
+|---|---|
+| 넘김 | PTY fd, 하위 셸 PID, 원래 stty, 화면 크기·프롬프트·커서 위치, 별칭, PATH, 완성 설정, 한영 상태, F3·F4 켜기/끄기, csh 기록 경로, vimrc 임시 사본, 요청 번호. 기록 파일이 없으면 기록 일부 |
+| 다시 만듦 | 기록·lk·hl(파일에서), 명령 목록, 사용자·호스트 이름, 입력기 안내 |
+| 버림 | 상태줄 알림, Esc 대기, 검색 캐시, 저장하지 못한 hl 목록 |
+
+넘겨주기 형식: `gosh-handoff 1` 줄 + JSON (60KB 이내). fd 와 파이프는 close-on-exec 이고 환경변수는 쓰지 않으므로 하위 프로세스에 남지 않음.
+
+강제 종료(F)는 SIGTERM 을 보내고 5초 뒤에도 남으면 다시 확인하고 SIGKILL 을 보냄. 1.18.0·1.19.0 은 SIGTERM 에 하위 셸을 끊고 stty 를 되돌린 뒤 끝나며, SIGUSR1 에는 아무 일도 없음 (실측).

@@ -100,6 +100,15 @@ func (p *ipty) wait() string {
 
 const jumpQ = "경유 서버 이름 (Enter=넣지 않음): "
 
+const pxeQ = "PXE 서버 이름 (Enter=넣지 않음): "
+
+// skipPXE 는 경유 질문 뒤에 나오는 PXE 서버 질문을 Enter 로 넘긴다.
+func skipPXE(p *ipty) {
+	p.t.Helper()
+	p.expect(pxeQ)
+	p.send("\r")
+}
+
 func readFile(t *testing.T, p string) string {
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -124,6 +133,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("\r")
+	skipPXE(p)
 	out := p.wait()
 	if _, err := os.Stat(filepath.Join(h0, ".cshrc")); err == nil || !strings.Contains(out, "넣지 않았습니다") || !strings.Contains(out, "setenv GOSH_SSH_JUMP 경유서버이름") {
 		t.Errorf("Enter 인데 .cshrc 를 만듦 또는 안내 없음: %s", out)
@@ -136,6 +146,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("jumphost\r")
+	skipPXE(p)
 	out = p.wait()
 	if got := readFile(t, filepath.Join(h1, ".cshrc")); got != "setenv GOSH_SSH_JUMP jumphost\n" {
 		t.Errorf("새 .cshrc 내용: %q\n%s", got, out)
@@ -151,6 +162,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("admin@jump9\r")
+	skipPXE(p)
 	out = p.wait()
 	if got := readFile(t, rc); got != orig+"\nsetenv GOSH_SSH_JUMP admin@jump9\n" {
 		t.Errorf("더한 .cshrc: %q\n%s", got, out)
@@ -164,6 +176,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	}
 	// 같은 곳에 다시 설치(바꿀 것 없음) → 묻지 않고 그대로, 줄은 하나
 	p = runInstallPty(t, h2, d2)
+	skipPXE(p)
 	out = p.wait()
 	if strings.Contains(out, jumpQ) || !strings.Contains(out, "이미 있어 그대로") {
 		t.Errorf("두 번째 설치에서 또 물음: %s", out)
@@ -180,6 +193,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("n\r")
+	skipPXE(p)
 	out = p.wait()
 	if got := readFile(t, filepath.Join(h3, ".cshrc")); got != "set a=1\n" || !strings.Contains(out, "넣지 않았습니다") {
 		t.Errorf("n 인데 바뀜: %q", got)
@@ -194,6 +208,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p = runInstallPty(t, h4, filepath.Join(t.TempDir(), "g"))
 	p.expect("설치할까요?")
 	p.send("\r")
+	skipPXE(p)
 	out = p.wait()
 	if strings.Contains(out, jumpQ) || readFile(t, filepath.Join(h4, ".cshrc")) != "#setenv GOSH_SSH_JUMP old\n" {
 		t.Errorf("주석 줄이 있는데 물음/바뀜: %s", out)
@@ -209,6 +224,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("jumphost\r")
+	skipPXE(p)
 	out = p.wait()
 	if readFile(t, target) != "set shared=1\n" || !strings.Contains(out, "링크라") {
 		t.Errorf("링크 대상이 바뀜: %s", out)
@@ -222,6 +238,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("jumphost\r")
+	skipPXE(p)
 	p.wait()
 	if readFile(t, filepath.Join(h6, ".tcshrc")) != "set t=1\nsetenv GOSH_SSH_JUMP jumphost\n" {
 		t.Errorf(".tcshrc 에 안 들어감")
@@ -237,6 +254,7 @@ func TestInstallCshrcJump(t *testing.T) {
 	p.send("\r")
 	p.expect(jumpQ)
 	p.send("bad;name\r")
+	skipPXE(p)
 	out = p.wait()
 	if _, err := os.Stat(filepath.Join(h7, ".cshrc")); err == nil || !strings.Contains(out, "설치 완료") {
 		t.Errorf("잘못된 이름이 들어감 또는 설치 중단: %s", out)
@@ -251,6 +269,7 @@ func TestInstallCshrcJump(t *testing.T) {
 		p.send("\r")
 		p.expect(jumpQ)
 		p.send("jumphost\r")
+		skipPXE(p)
 		out = p.wait()
 		if readFile(t, filepath.Join(h8, ".cshrc")) != "set r=1\n" || !strings.Contains(out, "쓸 수 없어") || !strings.Contains(out, "설치 완료") {
 			t.Errorf("쓸 수 없는 .cshrc: %s", out)
@@ -291,6 +310,78 @@ func TestInstallCshrcJump(t *testing.T) {
 	}
 }
 
+// TestInstallCshrcPXE 는 PXE 서버 질문(v1.20.0)이 경유 질문과 같은 약속을 지키는지,
+// 두 줄을 한 번에 더해도 백업은 하나이고 원본 그대로인지 본다.
+func TestInstallCshrcPXE(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("dist", "gosh", "bin", "gosh")); err != nil {
+		t.Skip("dist/gosh 없음")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash 없음")
+	}
+	install := func(home, dest, jump, pxe string) string {
+		p := runInstallPty(t, home, dest)
+		if _, err := os.Stat(filepath.Join(dest, "bin", "gosh")); err != nil {
+			p.expect("설치할까요?")
+			p.send("\r")
+		}
+		if jump != "-" {
+			p.expect(jumpQ)
+			p.send(jump + "\r")
+		}
+		if pxe != "-" {
+			p.expect(pxeQ)
+			p.send(pxe + "\r")
+		}
+		return p.wait()
+	}
+
+	// 두 질문에 모두 답함 → 두 줄, 백업 하나(원본 그대로)
+	h, d := t.TempDir(), filepath.Join(t.TempDir(), "g")
+	rc := filepath.Join(h, ".cshrc")
+	orig := "set a=1\n"
+	os.WriteFile(rc, []byte(orig), 0600)
+	out := install(h, d, "jumphost", "pxe01, pxe02")
+	want := orig + "setenv GOSH_SSH_JUMP jumphost\nsetenv GOSH_PXE_SERVERS pxe01,pxe02\n"
+	if got := readFile(t, rc); got != want {
+		t.Errorf(".cshrc: %q\n%s", got, out)
+	}
+	baks, _ := filepath.Glob(rc + ".gosh-bak.*")
+	if len(baks) != 1 || readFile(t, baks[0]) != orig {
+		t.Errorf("백업이 하나가 아니거나 원본과 다름: %v\n%s", baks, out)
+	}
+	// 다시 설치 → 둘 다 묻지 않음
+	out = install(h, d, "-", "-")
+	if strings.Contains(out, pxeQ) || readFile(t, rc) != want {
+		t.Errorf("두 번째 설치에서 또 물음/바뀜: %s", out)
+	}
+
+	// 쓸 수 없는 이름 → 넣지 않고 설치는 끝까지
+	for _, bad := range []string{"pxe01;reboot", "root@pxe01", "-pxe", "pxe01,,pxe02", "a!b"} {
+		h := t.TempDir()
+		out := install(h, filepath.Join(t.TempDir(), "g"), "", bad)
+		if _, err := os.Stat(filepath.Join(h, ".cshrc")); err == nil || !strings.Contains(out, "설치 완료") {
+			t.Errorf("%q 이(가) 들어감 또는 설치 중단: %s", bad, out)
+		}
+	}
+
+	// 바꿀 것이 없는 업그레이드에서도 묻는다
+	h2, d2 := t.TempDir(), filepath.Join(t.TempDir(), "g")
+	install(h2, d2, "", "")
+	out = install(h2, d2, "", "pxe01")
+	if got := readFile(t, filepath.Join(h2, ".cshrc")); got != "setenv GOSH_PXE_SERVERS pxe01\n" || !strings.Contains(out, "바꿀 것이 없어") {
+		t.Errorf("재설치 때 PXE 줄: %q\n%s", got, out)
+	}
+
+	// -y → 건드리지 않고 줄만 안내
+	h3 := t.TempDir()
+	p := runInstallPty(t, h3, "-y", filepath.Join(t.TempDir(), "g"))
+	out = p.wait()
+	if _, err := os.Stat(filepath.Join(h3, ".cshrc")); err == nil || !strings.Contains(out, "setenv GOSH_PXE_SERVERS pxe01,pxe02") {
+		t.Errorf("-y 인데 고침 또는 안내 없음: %s", out)
+	}
+}
+
 const sysbinQ = "를 번들 판으로 바꿀까요? (예전 파일은 백업) [y/N] "
 
 // TestInstallSysbin 은 /usr/local/bin(시험에선 GOSH_SYSBIN_DIR)에 이미 있는 gossh·goscp 가 번들과 다를 때
@@ -322,7 +413,7 @@ func TestInstallSysbin(t *testing.T) {
 	os.Symlink(filepath.Join(sb, "real-goscp"), filepath.Join(sb, "goscp"))
 	dest := filepath.Join(t.TempDir(), "g")
 	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, ".cshrc"), []byte("#setenv GOSH_SSH_JUMP x\n"), 0644) // 경유 질문은 건너뜀
+	os.WriteFile(filepath.Join(home, ".cshrc"), []byte("#setenv GOSH_SSH_JUMP x\n#setenv GOSH_PXE_SERVERS x\n"), 0644) // 경유·PXE 질문은 건너뜀
 
 	// 0) -y: 바꾸지 않고 명령만 안내
 	p := runInstallPtyEnv(t, home, env, "-y", dest)

@@ -268,6 +268,7 @@ func (s *Session) watchTimer() {
 			return
 		}
 		ch := s.probeCh
+		s.probes++
 		go func() { ch <- probeResult{w, sshmin.Probe(args[1:], watchProbe)} }()
 	}
 }

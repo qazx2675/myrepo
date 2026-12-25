@@ -118,12 +118,12 @@ SECTIONS = [
     },
     {
         "slug": "help",
-        "title": "F2 경로 및 도움말",
+        "title": "F2 도구 도움말",
         "lead": [
-            "프롬프트에서 `F2` 를 누르면 gosh 사용법과 toolhub 경로 목록이 나옵니다. 사용법은 `<설치경로>/etc/help.txt`, 경로 목록은 `dir.conf` 에서 읽으며 두 파일 위치도 화면에 적혀 있습니다. `help` 명령도 같습니다.",
+            "프롬프트에서 `F2` 를 누르면 도구 설명과 안내가 나옵니다(`help` 명령도 같음). 편집 키·ssh·lk·hl·vim·안전 설명은 `gosh -h` 에 전부 나오고, 경로 목록은 `mn`·`mnc` 로 봅니다. 사용법 파일은 `<설치경로>/etc/help.txt` 입니다.",
         ],
         "figs": [
-            ("src/f2_full.png", "f2-help", "F2 화면 (v" + VERSION + "): 키는 노란색, 경유 서버·lk·hl·도구·Vim 키까지 한 화면에 나옵니다."),
+            ("src/f2_full.png", "f2-help", "v1.18.0 의 F2 화면(지금은 이 내용이 `gosh -h` 에 나옵니다)."),
         ],
     },
     {

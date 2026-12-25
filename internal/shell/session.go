@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,7 @@ type Config struct {
 	// InitScript 는 바이너리에 든 gosh.csh 기본본. etc/gosh.csh 가 없거나 비었을 때 쓴다.
 	InitScript []byte
 	VimRC      []byte // vimrc 기본본 (같은 용도)
+	Auto       bool   // 자동 실행으로 뜬 세션 (교체 뒤에도 같은 비상 처리를 하려고 넘겨준다)
 }
 
 type smode int
@@ -65,7 +67,6 @@ type Session struct {
 	ptmFd     int      // ptm 의 원시 fd (Fd() 를 부르면 블로킹 모드가 되므로 한 번만 얻어 둔다)
 	tty       *os.File // /dev/tty 를 새로 연 것 (논블로킹·poller, 부모 셸의 fd 0 설정은 건드리지 않음)
 	ttyFd     int
-	cmd       *exec.Cmd
 	shellPid  int
 	oldTerm   *unix.Termios
 	rows      int
@@ -127,6 +128,7 @@ type Session struct {
 	panelRows   int
 	drawn       bool
 	search      searchState
+	searchReq   *string // ghist 가 연 검색 화면 요청 (검색어)
 	confirm     confirmState
 	pending     string   // 프롬프트를 벗어날 때 남은 입력 (다음 프롬프트에서 복원)
 	pendFront   bool     // pending 을 넣은 뒤 커서를 맨 앞에 (cmdpick 이 붙여넣은 글에서 고른 필터)
@@ -142,6 +144,7 @@ type Session struct {
 	watchOff    bool            // F4 로 멈춤 감지를 끔 (새 창은 켜짐)
 	minNext     string          // 다음 프롬프트에서 최소 셸로 다시 접속할 ssh 줄
 	probeCh     chan probeResult
+	probes      int // 진행 중인 원인 확인 수
 	complMode   string
 	cshHistFile string // tcsh $histfile (없으면 ~/.history)
 	lk          lkState
@@ -160,26 +163,28 @@ type Session struct {
 	typeahead []byte
 	lastOut   time.Time
 
-	keys    keyParser
-	writeCh chan []byte
-	ptyCh   chan []byte
-	ptyAck  chan struct{}
-	inCh    chan []byte
-	exited  bool
-	sigCh   chan os.Signal
+	keys     keyParser
+	writeMu  sync.Mutex
+	writeBuf []byte        // PTY 로 아직 못 쓴 입력 (순서대로)
+	writing  bool          // ptyWriter 가 꺼내 쓰는 중 (writeMu)
+	writeSig chan struct{} // writeBuf 에 새로 담겼다는 알림
+	ptyCh    chan []byte
+	ptyAck   chan struct{}
+	inCh     chan []byte
+	exited   bool
+	sigCh    chan os.Signal
 
 	statusMsg   string
 	statusUntil time.Time
 	exitCode    int
 	user, host  string
+
+	up upgrade // 접속을 끊지 않는 교체 (upgrade.go)
 }
 
-// Run 은 gosh 세션을 시작하고, 하위 셸이 끝나면 종료 코드를 돌려준다.
-func Run(cfg Config) (int, error) {
-	if !isTerminal(0) || !isTerminal(1) {
-		return 1, errors.New("gosh 는 터미널에서만 실행할 수 있습니다 (표준입력/출력이 터미널이 아님)")
-	}
-	s := &Session{cfg: cfg, aliases: map[string]bool{}}
+// newSession 은 세션의 환경에서 다시 만들 수 있는 부분을 채운다 (처음 시작과 교체 뒤 이어 가기가 같이 쓴다).
+func newSession(cfg Config) *Session {
+	s := &Session{cfg: cfg, aliases: map[string]bool{}, writeSig: make(chan struct{}, 1)}
 	if cfg.Debug != "" {
 		s.debug, _ = os.OpenFile(cfg.Debug, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	}
@@ -213,11 +218,23 @@ func Run(cfg Config) (int, error) {
 		s.tty = os.Stdin
 	}
 	s.ttyFd = rawFd(s.tty)
-	defer func() {
-		if s.tty != os.Stdin {
-			s.tty.Close()
-		}
-	}()
+	return s
+}
+
+func (s *Session) closeTTY() {
+	if s.tty != os.Stdin {
+		s.tty.Close()
+	}
+}
+
+// Run 은 gosh 세션을 시작하고, 하위 셸이 끝나면 종료 코드를 돌려준다.
+func Run(cfg Config) (int, error) {
+	if !isTerminal(0) || !isTerminal(1) {
+		return 1, errors.New("gosh 는 터미널에서만 실행할 수 있습니다 (표준입력/출력이 터미널이 아님)")
+	}
+	s := newSession(cfg)
+	s.up.owner = exeOwner()
+	defer s.closeTTY()
 	rows, cols, err := getWinsize(s.ttyFd)
 	if err != nil || rows == 0 {
 		rows, cols = 24, 80
@@ -252,23 +269,23 @@ func Run(cfg Config) (int, error) {
 	s.vimrcPath = vimPath
 	defer vimDone()
 
-	s.cmd = exec.Command(cfg.Shell)
+	cmd := exec.Command(cfg.Shell)
 	if cfg.Login {
-		s.cmd.Args[0] = "-" + filepath.Base(cfg.Shell)
+		cmd.Args[0] = "-" + filepath.Base(cfg.Shell)
 	}
-	s.cmd.Env = s.childEnv()
-	s.cmd.Stdin, s.cmd.Stdout, s.cmd.Stderr = sl, sl, sl
-	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := s.cmd.Start(); err != nil {
+	cmd.Env = s.childEnv()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = sl, sl, sl
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err := cmd.Start(); err != nil {
 		sl.Close()
 		return 1, fmt.Errorf("하위 셸(%s) 실행 실패: %w", cfg.Shell, err)
 	}
 	sl.Close()
-	s.shellPid = s.cmd.Process.Pid
+	s.shellPid = cmd.Process.Pid
 
 	old, err := makeRaw(s.ttyFd)
 	if err != nil {
-		s.cmd.Process.Kill()
+		cmd.Process.Kill()
 		return 1, fmt.Errorf("터미널 raw 모드 전환 실패: %w", err)
 	}
 	s.oldTerm = old
@@ -287,13 +304,18 @@ func Run(cfg Config) (int, error) {
 	}
 	s.flush()
 
-	s.writeCh = make(chan []byte, 64)
-	go s.ptyWriter()
 	s.initCmd = `source $GOSH_INIT` // 짧게: 좁은 터미널에서도 에코가 줄바꿈되지 않도록
 	s.startAt = time.Now()
 	s.mode = mStartup
 	s.writePTY([]byte(s.initCmd + "\n"))
 
+	return s.serve(), nil
+}
+
+// serve 는 읽고 쓰는 고루틴과 신호를 켜고 세션이 끝날 때까지 돈다.
+func (s *Session) serve() int {
+	go s.ptyWriter()
+	s.upInit()
 	s.ptyCh = make(chan []byte)
 	s.ptyAck = make(chan struct{})
 	go s.ptyReader()
@@ -301,10 +323,12 @@ func Run(cfg Config) (int, error) {
 	s.inCh = make(chan []byte)
 	go s.stdinReader()
 	s.sigCh = make(chan os.Signal, 16)
-	signal.Notify(s.sigCh, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGCHLD)
+	signal.Notify(s.sigCh, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGCHLD, upgradeSignal)
 	defer signal.Stop(s.sigCh)
+	// 표지는 신호를 받을 준비가 된 뒤에 남긴다: gosh -doctor 는 표지에 upgrade 가 있는 세션에만 교체를 요청한다 (cleanup 이 지움)
+	s.upMark()
 
-	return s.loop(), nil
+	return s.loop()
 }
 
 func (s *Session) childRows() int {
@@ -361,7 +385,12 @@ func pathHas(path, dir string) bool {
 }
 
 func (s *Session) ptyWriter() {
-	for b := range s.writeCh {
+	for range s.writeSig {
+		s.writeMu.Lock()
+		b := s.writeBuf
+		s.writeBuf = nil
+		s.writing = len(b) > 0
+		s.writeMu.Unlock()
 		for len(b) > 0 {
 			n, err := s.ptm.Write(b)
 			if err != nil {
@@ -369,6 +398,9 @@ func (s *Session) ptyWriter() {
 			}
 			b = b[n:]
 		}
+		s.writeMu.Lock()
+		s.writing = false
+		s.writeMu.Unlock()
 	}
 }
 
@@ -376,11 +408,13 @@ func (s *Session) writePTY(b []byte) {
 	if len(b) == 0 {
 		return
 	}
-	c := append([]byte(nil), b...)
+	// 메인 루프는 멈추지 않고, 쓰는 순서는 부른 순서 그대로여야 한다
+	s.writeMu.Lock()
+	s.writeBuf = append(s.writeBuf, b...)
+	s.writeMu.Unlock()
 	select {
-	case s.writeCh <- c:
+	case s.writeSig <- struct{}{}:
 	default:
-		go func() { defer func() { recover() }(); s.writeCh <- c }()
 	}
 }
 
@@ -392,6 +426,9 @@ func (s *Session) ptyReader() {
 		if n > 0 {
 			s.ptyCh <- buf[:n]
 			<-s.ptyAck
+		}
+		if s.upPark(err) {
+			continue
 		}
 		if err != nil {
 			close(s.ptyCh)
@@ -407,6 +444,9 @@ func (s *Session) stdinReader() {
 		if n > 0 {
 			c := append([]byte(nil), buf[:n]...)
 			s.inCh <- c
+		}
+		if s.upPark(err) {
+			continue
 		}
 		if err != nil {
 			close(s.inCh)
@@ -475,7 +515,12 @@ func (s *Session) loop() int {
 			}
 			s.handleInput(b)
 		case r := <-s.probeCh:
+			s.probes--
 			s.watchProbed(r)
+		case <-s.up.parkCh:
+			s.upParked()
+		case c := <-s.up.res:
+			s.upChecked(c)
 		case sig := <-s.sigCh:
 			switch sig {
 			case syscall.SIGCHLD:
@@ -492,9 +537,11 @@ func (s *Session) loop() int {
 			case syscall.SIGHUP, syscall.SIGTERM:
 				s.hangup()
 				return 129
+			case upgradeSignal:
+				s.upAsk()
 			default:
 				// raw 모드라 터미널에서는 오지 않음. kill -INT 로 온 경우 하위 셸에 전달
-				s.cmd.Process.Signal(sig)
+				syscall.Kill(s.shellPid, sig.(syscall.Signal))
 			}
 		case <-timer.C:
 			if !shellDone && s.reap() {
@@ -509,6 +556,7 @@ func (s *Session) loop() int {
 			s.onTimer()
 		}
 		s.flush()
+		s.upStep()
 	}
 }
 
@@ -544,7 +592,7 @@ func rawFd(f *os.File) int {
 }
 
 func (s *Session) hangup() {
-	if s.cmd == nil || s.cmd.Process == nil || s.exited {
+	if s.shellPid <= 0 || s.exited {
 		return
 	}
 	syscall.Kill(-s.shellPid, syscall.SIGHUP)
@@ -561,10 +609,15 @@ func (s *Session) hangup() {
 	}
 }
 
-func (s *Session) cleanup() {
-	for _, k := range []string{"hlstate", "hl", "cd"} {
+// removeRuntime 은 이 세션의 임시 파일과 표지를 지운다.
+func removeRuntime() {
+	for _, k := range []string{"hlstate", "hl", "cd", "ver"} {
 		os.Remove(RuntimeFile(k))
 	}
+}
+
+func (s *Session) cleanup() {
+	removeRuntime()
 	s.out.WriteString("\x1b[?2004l")
 	if s.statusOn {
 		// 스크롤 영역 해제, 상태바 지우기
@@ -628,6 +681,12 @@ func (s *Session) nextDeadline() time.Time {
 	if t, ok := s.watchNext(); ok {
 		set(t)
 	}
+	if t, ok := s.upNext(); ok {
+		set(t)
+	}
+	if !s.up.markAt.IsZero() {
+		set(s.up.markAt)
+	}
 	if s.statusOn {
 		// 시계: 다음 분
 		t := now.Truncate(time.Minute).Add(time.Minute)
@@ -639,6 +698,9 @@ func (s *Session) nextDeadline() time.Time {
 func (s *Session) onTimer() {
 	now := time.Now()
 	s.watchTimer()
+	if !s.up.markAt.IsZero() && !now.Before(s.up.markAt) {
+		s.upMark()
+	}
 	if len(s.hlHold) > 0 && now.Sub(s.hlTime) >= 15*time.Millisecond {
 		s.hlFlushHold()
 		s.afterOutput()

@@ -1,4 +1,4 @@
-# toolhub(mn) 경로 목록 예시 — F2 "경로 및 도움말" 아래쪽과 mn 화면에 나옵니다.
+# toolhub(mn) 경로 목록 예시 — mn·mnc 화면에 나옵니다.
 # 쓰려면 이 파일을 같은 폴더에 dir.conf 로 복사해 고치십시오:  cp dir.conf.sample dir.conf
 # 형식: 경로 | 설명      ('#' 로 시작하는 줄과 빈 줄은 무시)
 # 서버에 /etc/dir/dir.conf 가 이미 있으면 dir.conf 를 만들지 않아도 그것을 씁니다.

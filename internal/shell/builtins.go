@@ -12,7 +12,7 @@ import (
 
 func isRoot() bool { return os.Geteuid() == 0 }
 
-// help 는 F2 / help 의 "경로 및 도움말" 화면이다 (<GOSH_HOME>/etc/help.txt + toolhub 경로 목록).
+// help 는 F2 / help 의 "도구 도움말" 화면이다 (<GOSH_HOME>/etc/help.txt 의 도구 구역 + 안내).
 func (s *Session) help() string {
 	return strings.ReplaceAll(guide.Text(s.cfg.Home, s.cfg.HistPath, true), "\n", "\r\n")
 }
@@ -51,8 +51,23 @@ func (s *Session) builtin(line string) bool {
 	return false
 }
 
+// ghist 는 지난 명령 검색 화면을 연다(낱말을 주면 미리 넣음). -l 은 화면 없이 목록만 낸다.
+// 화면은 새 프롬프트를 그린 뒤에 열어야 하므로 여기서는 요청만 남긴다 (openRequestedSearch).
 func (s *Session) ghist(args []string) {
+	if len(args) > 0 && args[0] == "-l" {
+		s.ghistList(strings.Join(args[1:], " "))
+		return
+	}
 	pat := strings.Join(args, " ")
+	// 붙여넣은 다음 줄이 남아 있거나(화면에 흘러듦), 프롬프트를 못 잡아 화면을 열 수 없으면 목록만 낸다
+	if len(s.queue) > 0 || s.pending != "" || !s.promptOK {
+		s.ghistList(pat)
+		return
+	}
+	s.searchReq = &pat
+}
+
+func (s *Session) ghistList(pat string) {
 	var list []string
 	for _, e := range s.hist.Entries {
 		if pat == "" || strings.Contains(e, pat) {

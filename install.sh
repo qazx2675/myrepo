@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install.sh — gosh 를 원하는 폴더(<GOSH_HOME>)에 설치한다. 시스템 설정 파일은 건드리지 않는다.
-#   (물어서 답하면 실행한 계정의 ~/.cshrc 끝에 경유 서버 한 줄만 더한다: setenv GOSH_SSH_JUMP 이름)
+#   (물어서 답하면 실행한 계정의 ~/.cshrc 끝에 줄만 더한다: setenv GOSH_SSH_JUMP·GOSH_PXE_SERVERS)
 #   (/usr/local/bin 에 gossh·goscp 가 이미 있고 번들과 다르면 바꿀지 묻는다. 예일 때만 백업 후 바꾼다)
 #
 #   bash install.sh                  설치할 경로를 물어본 뒤 설치 (NFS 공유 경로 권장)
@@ -71,6 +71,7 @@ has_tty() { [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; }
 # 경유 서버 줄: gosh 안에서 직접 닿지 않는 서버는 ssh·scp 가 이 서버를 거친다 (GOSH_SSH_JUMP, gosh 밖 csh 엔 환경변수 하나뿐).
 # 실행한 계정의 ~/.cshrc(~/.tcshrc 가 있으면 tcsh 가 그것만 읽으므로 그쪽) 끝에 한 줄만 더한다. 기존 내용은 그대로, 먼저 백업.
 # 이미 GOSH_SSH_JUMP 줄이 있으면(주석 포함) 묻지 않는다. 물을 수 없거나(-y·터미널 없음) 넣을 수 없으면 넣을 줄만 안내. 실패해도 설치는 계속.
+RC_BAK="" # 이번 설치에서 만든 rc 백업
 add_jump() {
   JLINE_HINT="setenv GOSH_SSH_JUMP 경유서버이름"
   if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
@@ -106,7 +107,13 @@ add_jump() {
     echo "  알림: '$j' 는 서버 이름으로 쓸 수 없어 넣지 않았습니다. 직접 넣으려면 $rc 끝에:  $JLINE_HINT" >&2
     return 0
   fi
-  line="setenv GOSH_SSH_JUMP $j"
+  append_rc "setenv GOSH_SSH_JUMP $j"
+  return 0
+}
+
+# append_rc 줄 — $rc 끝에 한 줄을 더한다 (링크·읽기 전용은 안 고침, 먼저 백업). add_jump·add_pxe 가 함께 쓴다
+append_rc() {
+  line=$1
   if [ -L "$rc" ]; then
     echo "  알림: $rc 가 링크라 (다른 파일·다른 사람과 같이 쓸 수 있어) 고치지 않았습니다. 직접 넣으려면:  $line" >&2
     return 0
@@ -116,12 +123,18 @@ add_jump() {
     return 0
   fi
   if [ -f "$rc" ]; then
-    bak="$rc.gosh-bak.$(date +%Y%m%d%H%M%S)"
-    if ! cp -p "$rc" "$bak" 2>/dev/null; then
-      rm -f "$bak" 2>/dev/null
-      echo "  알림: 백업($bak)을 만들 수 없어 $rc 를 고치지 않았습니다. 직접 넣으려면:  $line" >&2
-      return 0
+    # 백업은 한 번 설치에 하나 (두 줄을 더해도 처음 내용이 남게). 같은 이름이 있으면 덮어쓰지 않는다
+    if [ -z "$RC_BAK" ]; then
+      bak="$rc.gosh-bak.$(date +%Y%m%d%H%M%S)"
+      [ ! -e "$bak" ] || bak="$bak.$$"
+      if ! cp -p "$rc" "$bak" 2>/dev/null; then
+        rm -f "$bak" 2>/dev/null
+        echo "  알림: 백업($bak)을 만들 수 없어 $rc 를 고치지 않았습니다. 직접 넣으려면:  $line" >&2
+        return 0
+      fi
+      RC_BAK=$bak
     fi
+    bak=$RC_BAK
     # 끝에 줄바꿈이 없으면 줄바꿈부터 (마지막 줄과 붙지 않게)
     if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then
       nl='\n'
@@ -129,18 +142,64 @@ add_jump() {
       nl=''
     fi
     if printf "$nl%s\n" "$line" >> "$rc" 2>/dev/null; then
-      echo "  추가: $rc 끝에  $line   (백업: $bak)"
+      if [ "$bak" = - ]; then
+        echo "  추가: $rc 끝에  $line"
+      else
+        echo "  추가: $rc 끝에  $line   (백업: $bak)"
+        echo "  되돌리려면:  cp -p '$bak' '$rc'"
+      fi
       echo "  지금 열린 창에는 새 창부터 적용됩니다 (바로 쓰려면 gosh 안에서  $line )."
     else
-      echo "  알림: $rc 에 쓰지 못했습니다 (백업 $bak 은 그대로). 직접 넣으려면:  $line" >&2
+      echo "  알림: $rc 에 쓰지 못했습니다. 직접 넣으려면:  $line" >&2
     fi
   else
     if ( umask 022; printf '%s\n' "$line" > "$rc" ) 2>/dev/null; then
+      RC_BAK=- # 방금 만든 파일이라 되돌릴 옛 내용이 없다
       echo "  추가: $rc 를 새로 만들어  $line"
     else
       echo "  알림: $rc 를 만들지 못했습니다. 직접 넣으려면:  $line" >&2
     fi
   fi
+  return 0
+}
+
+# PXE 서버 줄: kspart 가 고르는 목록 (GOSH_PXE_SERVERS, 쉼표 구분). 묻는 규칙은 add_jump 와 같다.
+add_pxe() {
+  PLINE_HINT="setenv GOSH_PXE_SERVERS pxe01,pxe02"
+  if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
+    return 0
+  fi
+  rc="$HOME/.cshrc"
+  if [ -e "$HOME/.tcshrc" ] || [ -L "$HOME/.tcshrc" ]; then
+    rc="$HOME/.tcshrc"
+  fi
+  for f in "$HOME/.cshrc" "$HOME/.tcshrc"; do
+    if [ -f "$f" ] && grep -q 'GOSH_PXE_SERVERS' "$f" 2>/dev/null; then
+      echo "PXE 서버: $f 에 GOSH_PXE_SERVERS 줄이 이미 있어 그대로 둡니다."
+      return 0
+    fi
+  done
+  if [ "$YES" = 1 ] || ! has_tty; then
+    echo "PXE 서버(선택): kspart 에서 고를 PXE 서버를 적어 두려면 $rc 끝에 한 줄:  $PLINE_HINT"
+    return 0
+  fi
+  echo
+  echo "PXE 서버: kspart(PXE 설치 파티션 변경)에서 고를 서버 이름입니다. 여러 대는 쉼표로 구분합니다."
+  echo "  이름을 적으면 $rc 끝에 한 줄을 더합니다 (기존 내용은 그대로, 백업을 남김). kspart 를 쓰지 않으면 그냥 Enter."
+  j=$(ask "  PXE 서버 이름 (Enter=넣지 않음): ")
+  j=$(printf '%s' "$j" | tr -d ' \t')
+  case "$j" in
+    ""|n|N|no|NO|-|아니오|아니요|건너뛰기)
+      echo "  넣지 않았습니다. 나중에 쓰려면 $rc 끝에:  $PLINE_HINT"
+      return 0 ;;
+  esac
+  # kspart 의 이름 규칙(internal/kspart hostNameRe)과 같게. 어긋난 값이 들어가면 kspart 가 시작하지 않는다
+  h='[A-Za-z0-9._][A-Za-z0-9._-]*'
+  if ! printf '%s' "$j" | grep -Eq "^$h(,$h)*\$"; then
+    echo "  알림: '$j' 는 서버 이름으로 쓸 수 없어 넣지 않았습니다. 직접 넣으려면 $rc 끝에:  $PLINE_HINT" >&2
+    return 0
+  fi
+  append_rc "setenv GOSH_PXE_SERVERS $j"
   return 0
 }
 
@@ -201,7 +260,7 @@ elif [ "$YES" = 0 ] && has_tty; then
 fi
 
 # ---------------------------------------------------------------- 원본 점검 (Windows 경유로 망가졌는지)
-BINS="gosh gossh goscp toolhub cmdpick"
+BINS="gosh kspart gossh goscp toolhub cmdpick"
 bad=0
 if [ -f "$SRC/SHA256SUMS" ] && command -v sha256sum >/dev/null 2>&1; then
   while read -r sum name; do
@@ -243,7 +302,9 @@ OLD_HELP_SUMS="62e26a3805cd730f266fe34424bbf4a2c5f1867c312c4b13f6d93d67e6c56db7 
 a985b25abaf4fa9cd06747168baf6d49c6f67ecd61ea36169f81af53a1acb088
 f53259b66b0557c4f86ff3b3c64179f5e002b9d47c2401c0cbcc070198049ded
 dda2aa1223926f106af76ad916953400b94a18b152db61dae88b423a49f688ff a218419d847d5e59dc851de1070f6dafbfb8dc10481625d7533714f55b8a3e1c fc1e09eea141ce411252aef871d5f57dda3f7b2920025577bc2bd7fa3e66941a ce6ead42a842a5d0bc6aa410f2a77a71fcd3b701fa550babfcf59cdf17afcf82 0e4ab40e730949c345030e6a8c6ca8e14bfb5d114e82a0a996976f958543171f ad6e959fcf6d218c8dfecc8f910b10422ef2391ab172985cb29dff43dca16f07 8d4daccde4185e79c845992ed0c6acc2f2e89b00f859581e3a458a9b2a532662 c7a8038b95961147b5a30b21f1d2e96ccacf069301af574506d34138ff5725ff ee34a479e797c2bf80247c998c3e8bf93c2f943ef57c623dcb5d34c1e2b60287 b02f8fb878ed65d631b1d984c72179361a1fad4f0117aa60ac84caedb15c1e62 bb8e671466ed2f2e53c52f7de055277914b2cf7f332f0dd92117547edfc3e1c2 390300dda79f989038c5b1791d97a58ef5305b9351ec4a24cbd8b8e1183c7a5f
-556432da8e406d3a642fffe76f0af754b377adab1c87e6f3d00537bf7578772a"
+556432da8e406d3a642fffe76f0af754b377adab1c87e6f3d00537bf7578772a
+32582d09cc2500c87211ba6d89904584d120df4970db8b81f7e7db249fc9b752
+c7c4c57f1a9b307576a6d71caed6ad1c392605c54b9b929fa1274156b8595dd9"
 OLD_VIMRC_SUMS="3520ba1d0a5cf31ba9db87681e032ed9f76dc9f942bce3a43fa552d9cd7f46b1 89a4e79820173b365cae8a847da0b882e48132da0b4f4a19e77f2aca45030120 8e440a2639d736125637ccb401e2b37a60d798695ffe5c6db686cb4314324b15 9dbec64ac452f892d48ebeeb7e2da5b83df7bb887865cf560e9212a687ea72c8 af7a043ed96fb1c6870f800db80786467f38266aeff334627eb9eb9d76f34051 b555097e7ccccbc36df62c66574f4324428087dc4c9ff7de2b055ab047065123 b67296e5785c423af33ceacb247ea7a4e5df5b14584f6b6e23b1e46032b954bb c2dfeec28df307da0be4a5ff46d578ee945c5cc9855d4e129be01d8aa5288c53"
 
 is_keep() { case " $KEEP_FILES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -421,6 +482,7 @@ if [ "$UPGRADE" = 1 ]; then
     echo "바꿀 것이 없어 끝냅니다."
     make_stats
     add_jump || true
+    add_pxe || true
     update_sysbin || true
     exit 0
   fi
@@ -488,6 +550,12 @@ mklink() { # mklink 대상이름 링크이름  (이미 맞게 있으면 건드�
 for n in hl ipinfo unzi; do mklink gosh "$n"; done
 mklink mn mnc
 
+# gosh -doctor 가 설치 때와 같은지 비교하는 기준
+if [ -f "$SRC/SHA256SUMS" ]; then
+  tr -d '\r' < "$SRC/SHA256SUMS" > "$DEST/SHA256SUMS.new.$$"; chmod 644 "$DEST/SHA256SUMS.new.$$"
+  if cmp -s "$DEST/SHA256SUMS.new.$$" "$DEST/SHA256SUMS" 2>/dev/null; then rm -f "$DEST/SHA256SUMS.new.$$"; else mv -f "$DEST/SHA256SUMS.new.$$" "$DEST/SHA256SUMS"; fi
+fi
+
 if [ -f "$SRC/VERSION" ]; then
   tr -d '\r' < "$SRC/VERSION" > "$DEST/VERSION.new.$$"; chmod 644 "$DEST/VERSION.new.$$"
   if cmp -s "$DEST/VERSION.new.$$" "$DEST/VERSION" 2>/dev/null; then rm -f "$DEST/VERSION.new.$$"; else mv -f "$DEST/VERSION.new.$$" "$DEST/VERSION"; fi
@@ -518,12 +586,13 @@ if ! "$DEST/bin/gosh" -version >/dev/null 2>&1; then
 fi
 
 add_jump || true
+add_pxe || true
 update_sysbin || true
 
 echo
 echo "설치 완료: $DEST  ($("$DEST/bin/gosh" -version | head -n 1))"
 if [ ! -f "$DEST/etc/dir.conf" ] && [ ! -f /etc/dir/dir.conf ]; then
-  echo "  참고: F2·mn 경로 목록이 비어 있습니다. 쓰려면:  cp $DEST/etc/dir.conf.sample $DEST/etc/dir.conf  후 고치기"
+  echo "  참고: mn·mnc 경로 목록이 비어 있습니다. 쓰려면:  cp $DEST/etc/dir.conf.sample $DEST/etc/dir.conf  후 고치기"
 fi
 echo
 echo '다음으로 진행하십시오 (각 서버, 각 사용자):'

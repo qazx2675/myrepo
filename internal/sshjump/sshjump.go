@@ -322,19 +322,26 @@ func JumpName(jump string) string {
 	return jump
 }
 
+// Route 는 필요하면 경유를 붙인 인자와, 화면에 보일 안내(없으면 "")를 돌려준다. 아무것도 출력하지 않는다.
+func Route(prog, jump string, args []string) (final []string, notice string) {
+	if jump == "" {
+		return args, ""
+	}
+	p := Parse(prog, args)
+	if use, _ := Decide(jump, p); !use {
+		return args, ""
+	}
+	if v := sshVersion(); v > 0 && v < 703 {
+		return args, "\x1b[2;36m[gosh] 이 서버의 ssh 는 경유 옵션(-J, OpenSSH 7.3 부터)을 몰라 직접 접속합니다\x1b[0m\n"
+	}
+	return Args(prog, jump, args), Notice(jump, hostOf(p.Dests[0]))
+}
+
 // Apply 는 필요하면 경유를 붙인 인자를 돌려주고, 경유할 때는 안내를 한 번 보인다.
 func Apply(prog, jump string, args []string) []string {
-	final := args
-	if jump != "" {
-		p := Parse(prog, args)
-		if use, _ := Decide(jump, p); use {
-			if v := sshVersion(); v > 0 && v < 703 {
-				os.Stderr.WriteString("\x1b[2;36m[gosh] 이 서버의 ssh 는 경유 옵션(-J, OpenSSH 7.3 부터)을 몰라 직접 접속합니다\x1b[0m\n")
-			} else {
-				final = Args(prog, jump, args)
-				os.Stderr.WriteString(Notice(jump, hostOf(p.Dests[0])))
-			}
-		}
+	final, notice := Route(prog, jump, args)
+	if notice != "" {
+		os.Stderr.WriteString(notice)
 	}
 	return final
 }

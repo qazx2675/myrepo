@@ -8,9 +8,9 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 - 한영 전환(Ctrl+Space / F9, 자체 두벌식), 시스템 입력기 한글이 들어오면 자동 `IME:SYS`
 - root 위험 명령(rm -rf /, dd of=/dev/sd*, mkfs …)은 프롬프트에서 직접 입력했을 때만 `yes 명령` 을 그대로 입력해야 실행
 - bash 습관 브리지: `export K=V` → `setenv`, `$(..)`·`2>&1`·`for` 등은 자동으로 bash 실행
-- 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + 번들 `gossh`·`goscp`·`mn`·`mnc`·`cmdpick`
-- F2 "경로 및 도움말": gosh 사용법(`etc/help.txt`, 고쳐 쓸 수 있음) + toolhub 경로 목록
-- 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F6(F1) 치트시트, F2 경로 및 도움말, vimdiff 보호
+- 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + `kspart`(PXE 파티션 변경) + 번들 `gossh`·`goscp`·`mn`·`mnc`·`cmdpick`
+- F2 "도구 도움말": 도구 설명(`etc/help.txt` 의 `== 도구`, 고쳐 쓸 수 있음)과 안내만. 전체 설명은 `gosh -h`, 경로 목록은 `mn`·`mnc`
+- 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F6(F1) 치트시트, F2 도구 도움말, vimdiff 보호
 
 작업 흐름은 [WORKFLOW.md](WORKFLOW.md), 폴더별 역할은 [ARCHITECTURE.md](ARCHITECTURE.md), 원래 설계는 [PLAN.md](PLAN.md) 를 참고하세요.
 
@@ -30,8 +30,10 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 | ![paste](docs/showcase/img/p1_paste_excel.png) | ![tab](docs/showcase/img/t1_tab_list.png) |
 | **hl 경로 기준 강조** | **위험 명령 `yes <명령>` 확인** |
 | ![hl](docs/showcase/img/c03_hl.png) | ![guard](docs/showcase/img/c05_guard.png) |
-| **F2 경로 및 도움말** | **Vim F5 명령 찾기** |
-| ![F2](docs/showcase/img/c07_f2_bottom.png) | ![F5](docs/showcase/img/e1_find.png) |
+
+| **Vim F5 명령 찾기** |
+|---|
+| ![F5](docs/showcase/img/e1_find.png) |
 
 ---
 
@@ -62,7 +64,7 @@ gosh 를 직접 다시 빌드하려면 Go 1.20 이상이 필요합니다 (`vendo
 
 ```bash
 cd gosh
-bash setup.sh         # → dist/gosh/bin/gosh, dist/gosh/SHA256SUMS, dist/gosh-linux-amd64.tar.gz
+bash setup.sh         # → dist/gosh/bin/gosh, bin/kspart, dist/gosh/SHA256SUMS, dist/gosh-linux-amd64.tar.gz
 ```
 
 ### 1-3. 설치
@@ -80,6 +82,7 @@ bash install.sh /NFS/경로/gosh   # 경로를 바로 적어도 됨 (-y 를 붙�
 - 설치 경로를 물어보고, 설치 원본·경로·파일시스템 종류를 보여 준 뒤 확인을 받고 설치합니다. 없는 폴더는 새로 만듭니다.
 - 설치 전에 바이너리가 전송 중 바뀌지 않았는지 `SHA256SUMS` 로 확인합니다. 다르면 설치하지 않습니다.
 - **경유 서버 한 줄 (v1.12.0, v1.13.0 부터 기본값 없음)**: 설치 끝에 한 번 묻습니다. `경유 서버 이름 (Enter=넣지 않음):` 에 이름(예: `jumphost`)을 적으면 실행한 계정의 `~/.cshrc` 끝에 `setenv GOSH_SSH_JUMP 이름` 한 줄만 더합니다. 그냥 Enter 하면 넣지 않고 넣을 줄만 안내합니다. 기존 내용은 그대로 두고 먼저 `~/.cshrc.gosh-bak.날짜` 로 백업합니다. `~/.tcshrc` 가 있으면 tcsh 는 그것만 읽으므로 그쪽에 넣습니다.
+- **PXE 서버 줄 (v1.20.0)**: 이어서 `PXE 서버 이름 (Enter=넣지 않음):` 을 묻습니다. `pxe01,pxe02` 처럼 적으면 `setenv GOSH_PXE_SERVERS pxe01,pxe02` 를 더합니다. `-y`·터미널 없음·이미 있는 줄은 묻지 않습니다. 두 줄을 더해도 백업(`.gosh-bak.*`)은 하나이며, 되돌리려면 `cp -p 백업 ~/.cshrc` 입니다.
   - 묻지 않는 경우: 두 파일 중 하나에 이미 `GOSH_SSH_JUMP` 줄이 있을 때(주석으로 꺼 둔 줄 포함, 다시 설치·업그레이드해도 줄은 하나), `-y` 나 터미널 없이 실행할 때(넣을 줄만 안내).
   - 고치지 않는 경우: 그냥 Enter 나 `n` 일 때, `~/.cshrc` 가 링크이거나 쓸 수 없을 때, 이름에 쓸 수 없는 글자가 있을 때. 이때는 넣을 줄만 안내하고 설치는 계속합니다. 공용 계정이면 그냥 Enter 하십시오.
   - gosh 를 쓰지 않는 csh 에는 환경변수 하나만 생기고 다른 영향은 없습니다. 열려 있는 창에는 새 창부터 적용됩니다.
@@ -102,11 +105,23 @@ bash install.sh /NFS/경로/gosh   # 경로를 바로 적어도 됨 (-y 를 붙�
 ### 1-4. 점검
 
 ```bash
-<설치경로>/bin/gosh -doctor      # 설정 파일·번들 도구·기록 파일·입력기 환경 점검
+<설치경로>/bin/gosh -doctor      # 세션·자원·설치 점검 대시보드 (여러 서버는 gossh 로 gosh -doctor -line)
 bash test/resource_check.sh <설치경로>/bin/gosh   # PLAN.md 5장 리소스 기준 점검 (선택)
 ```
 
 ---
+
+**실행 중인 옛 세션 바꾸기 (v1.20.0)** — `gosh -doctor` 화면에서
+
+| 키 | 하는 일 |
+|---|---|
+| U | 새 버전으로 교체. 접속·하위 셸·실행 중인 작업은 그대로. `[y/N]` 에서 y. 프롬프트가 비어 있을 때 바뀌고, 명령 실행 중(vim 등)이면 끝날 때까지 기다림 |
+| F | 교체할 수 없는 옛 세션(1.19.0 이하) 강제 종료. 접속이 끊기고 저장 안 한 편집 내용이 사라짐. `종료` 라고 입력(영문 자판이면 `whdfy`)해야 실행. 지금 이 세션은 맨 마지막에 끝냄 |
+
+- 같은 설치 경로의 세션만 대상입니다. root 는 모든 사용자, 일반 사용자는 자기 세션만 됩니다.
+- 새 파일(`<설치경로>/bin/gosh`)과 그 폴더의 주인이 root 나 세션 주인이 아니거나 아무나 쓸 수 있으면 바꾸지 않습니다. 바꾸지 못하면 이유를 보이고 예전 버전으로 계속합니다.
+- 교체 뒤 새로 시작하는 것: 상태줄 알림, Ctrl+R 검색 캐시. 기록 파일·lk·hl 은 다시 읽습니다.
+- F 뒤에도 `&` 로 돌린 작업은 남을 수 있습니다 (터미널을 닫을 때와 같음).
 
 ## 2. 사용 방법
 
@@ -228,10 +243,10 @@ v1.12.0 부터는 `install.sh` 가 설치 끝에 경유 서버 이름을 물어 
 | Alt+. | 이전 명령의 마지막 인자 넣기 |
 | Ctrl+L | 화면 지우기 (입력 중인 내용 유지) |
 | Ctrl+C | 입력 취소 / Ctrl+D(빈 줄) gosh 종료 |
-| F2 또는 `help` | 경로 및 도움말 (위: gosh 사용법, 아래: toolhub 경로 목록) |
+| F2 또는 `help` | 도구 도움말 (도구 설명과 안내. 전체 설명은 `gosh -h`) |
 
 - 첫 단어는 명령이 있으면 **초록**, 없으면 **빨강**으로 표시합니다 (PATH·alias·csh 내장 명령 기준).
-- 공백으로 시작한 명령은 기록에 남지 않습니다. `ghist [단어]` 로 gosh 기록을 볼 수 있습니다.
+- 공백으로 시작한 명령은 기록에 남지 않습니다. `ghist [단어]` 는 지난 명령 검색 화면(Ctrl+R 과 같음)을 열고, `ghist -l [단어]` 는 목록만 출력합니다.
 - **붙여넣기 안전장치:** 엑셀·메모장 등에서 여러 줄을 붙여넣으면 바로 실행하지 않고 줄 수와 처음 3줄을 보여 주며 묻습니다. `y` 차례로 실행(줄마다 브리지·위험 명령 가드 그대로) · `e` 탭·줄바꿈을 공백으로 바꿔 한 줄로 입력줄에 넣기 · `Esc`/`n`/Enter 취소(기본). 탭이 있으면 "엑셀·표에서 복사한 내용"이라고 알려 줍니다.
   - 한 줄 + 끝 줄바꿈은 줄바꿈만 떼어 입력줄에 넣고 Enter 를 기다립니다.
   - 터미널이 붙여넣기 표시를 보내지 않아도 한 번에 몰려 들어온 여러 줄은 붙여넣기로 봅니다.
@@ -244,7 +259,7 @@ v1.12.0 부터는 `install.sh` 가 설치 끝에 경유 서버 이름을 물어 
 ### 2-3. 하단 상태바
 
 ```text
-[EN] │ → 회색 제안 완성 · Ctrl+R 기록 검색 · F2 경로·도움말 · Ctrl+Space 한영     root@rhel810 22:50
+[EN] │ F2 도구 · Ctrl+Space 한영     root@rhel810 22:50
 ```
 
 - 터미널 높이 H 중 1..H-1 줄만 하위 셸에 주고(`TIOCSWINSZ`), 마지막 줄에 상태바를 고정합니다(DECSTBM).
@@ -315,19 +330,39 @@ root 로 프롬프트에서 **직접 입력한** 위험 명령은 실행 전에 
 - `./deploy.sh`, `bash run.sh`, `csh job.csh` 같은 **스크립트 내부 명령은 검사하지 않습니다.**
 - `sudo 위험명령` 은 일반 사용자여도 확인합니다. 모든 사용자에게 켜려면 `gosh -guard all`, 끄려면 `-guard off`.
 
-### 2-7a. 경로 및 도움말 (F2)
+### 2-7c. vim 멈춤 막기 (v1.20.0)
 
-프롬프트에서 F2(또는 `help`)를 누르면 위쪽에 gosh 사용법, 아래쪽에 toolhub 경로 목록이 나옵니다. Vim 안에서 F2 를 누르면 같은 내용이 아래 창으로 열립니다.
+`vim 파일 | grep x` 처럼 vim 의 출력이 파이프·파일·명령 치환으로 가면 화면이 보이지 않은 채 터미널이 멈춥니다(Ctrl+C 도 안 먹음). gosh 는 그런 줄을 실행하지 않습니다.
+
+- 대상: `vi` `vim` `view` `vimdiff` (`sudo`·`env X=1`·`/usr/bin/vim` 포함). root 가 아니어도 적용합니다.
+- `vim FILE | grep ARGS` (파일 하나, grep 에 찾을 말이 있고 다른 리다이렉션 없음): `'grep ARGS FILE' 로 할까요? [y/N]` 하고 묻습니다. `y`(한글 자판 `ㅛ`) 와 Enter 만 실행하고, 그 밖은 취소입니다. 친 원래 줄은 ↑ 로 다시 불러옵니다.
+- 그 밖의 꼴: 실행하지 않고 친 줄을 입력줄에 남깁니다. 붙여넣은 나머지 줄도 실행하지 않습니다.
+- 막지 않음: `grep x f | vim -`, `vim --version | grep x`, `vim -es ...`, 따옴표 안의 글자, `\vim`(일부러 우회), csh 스크립트·`csh -c`.
+- 끄기: `setenv GOSH_GUARD off` 뒤에 gosh 를 다시 시작 (위험 명령 가드도 함께 꺼짐).
+
+### 2-7a. 도구 도움말 (F2)
+
+프롬프트에서 F2(또는 `help`)를 누르면 도구 설명과 "나머지는 gosh -h 또는 컨플루언스 gosh 참고" 안내가 나옵니다. Vim 안에서 F2 를 누르면 같은 내용이 아래 창에 열립니다. 편집 키·SSH·lk·한영·hl·vim·안전 설명은 `gosh -h` 에 전부 나오고(`gosh -h | more`), 경로 목록은 `mn`·`mnc` 로 봅니다.
 
 | 부분 | 내용을 정하는 파일 |
 |---|---|
-| 위쪽 사용법 | `<GOSH_HOME>/etc/help.txt` — 고치면 다음 F2 부터 바로 반영 (다시 빌드 불필요). 없으면 내장본. `GOSH_HELP` 로 다른 파일 지정 가능 |
-| 아래쪽 경로 목록 | toolhub 의 `dir.conf` — `$MN_CONF` → `<GOSH_HOME>/etc/dir.conf` → toolhub 옆 `dir.conf` → `/etc/dir/dir.conf` 순서로 찾음 |
+| 사용법 | `<GOSH_HOME>/etc/help.txt` — 고치면 다음 F2 부터 바로 반영 (다시 빌드 불필요). 없으면 내장본. `GOSH_HELP` 로 다른 파일 지정 가능 |
+| mn·mnc 경로 목록 | toolhub 의 `dir.conf` — `$MN_CONF` → `<GOSH_HOME>/etc/dir.conf` → toolhub 옆 `dir.conf` → `/etc/dir/dir.conf` 순서로 찾음 |
 
 - `help.txt` 형식: `== 제목` 은 구역, `키  설명` 처럼 두 칸 이상 띄우면 왼쪽을 키(노란색)로 맞춤, `#` 줄은 숨김.
 - `dir.conf` 형식은 `경로 | 설명`. 예시는 `<GOSH_HOME>/etc/dir.conf.sample`. 목록의 경로는 실제로 확인해 종류별 색(디렉토리 파랑 · 스크립트 초록 · 텍스트 노랑 · 바이너리 하늘색)으로 보여 줍니다.
 - 다시 설치(`install.sh`)해도 고친 `help.txt` 는 덮어쓰지 않고 새 기본본을 `help.txt.new` 로 둡니다.
 - `gosh -paths` 로 같은 내용을 출력할 수 있습니다.
+
+#### kspart 눌러 보기 (demo)
+
+PXE 서버 없이 가짜 파일로 kspart 화면을 시험합니다. 만드는 곳은 `/user/kspart-demo-<uid>` 하나뿐이고, `ssh localhost` 가 암호 없이 되어야 합니다.
+
+```sh
+bash demo/kspart-demo.sh          # 시험 파일을 만들고 kspart 열기
+bash demo/kspart-demo.sh keep     # 파일을 그대로 두고 다시 열기 (원복 메뉴 확인)
+bash demo/kspart-demo.sh clean    # 시험 파일 지우기
+```
 
 ### 2-7b. 바로가기 lk
 
@@ -377,6 +412,44 @@ cmdpick 'df -h'                       # 결과에서 필요한 글자를 끌면 
 cmdpick                               # 명령 칸을 비워 두고 결과 칸에 글을 붙여 넣고 끌기 (필터만, 커서 맨 앞)
 ```
 
+**kspart** (v1.20.0) — PXE 설치 대상의 파티션 바꾸기
+
+```text
+kspart [호스트파일]        # 호스트 파일: 한 줄에 `호스트 [태그]`, # 는 주석, node[01-05] 범위식 가능
+```
+
+- 필요: `ssh root@PXE서버` 가 비밀번호 없이(SSH 키, 호스트 키 등록) 되어야 합니다. PXE 서버에는 아무것도 설치하지 않습니다(bash·coreutils·getent).
+- 환경 변수: `GOSH_PXE_SERVERS`(쉼표 구분, 없으면 화면에서 입력), `GOSH_PXE_TFTP`(기본 `/var/lib/tftpboot`), `GOSH_SSH_JUMP`(경유, gosh 와 같은 규칙).
+- 하는 일: UEFI `TFTP/grub.cfg-HEXIP`, Legacy `TFTP/pxelinux.cfg/HEXIP` 에서 `/user/....cfg` kickstart 경로를 찾아, `part` 줄을 고친 **사본**(`이름_첫호스트.cfg`)을 만들고 PXE 파일을 `파일.bak-YYYYMMDDHHMMSS` 로 백업한 뒤 경로(와 `modprobe.blacklist`)를 바꿉니다. 원본 kickstart 는 쓰지 않습니다.
+- 상태 값은 한글로 보입니다: 바뀜 · 이미 같음 · 바뀌지 않음 · 예상과 다른 내용 · 확인 못 함.
+
+**처음 회사에서 쓸 때는 시험 호스트 한 대만** 호스트 파일에 넣고, 스캔 결과의 제외 사유와 미리보기의 줄 변경을 눈으로 확인한 뒤 적용하십시오. 실제 PXE 서버와 실제 설치는 확인되지 않았습니다.
+
+화면별 키 (공통: `F7`·`ESC` 뒤로, `F12` 진행, `↑↓`·`PgUp`·`PgDn`·`Home`·`End` 이동, `Ctrl+C` 종료)
+
+| 화면 | 키 |
+|---|---|
+| 메뉴 | `1`/`F3` 파티션 변경 · `2`/`F4` 원복 · `3`/`q`/`F7`/`ESC` 종료 · `Enter`/`F12` 선택 |
+| 스캔 결과 | `Enter`/`F12` 대상 선택 |
+| 대상 선택 | `Space` 켜고 끄기 · `F3` 전체 선택 · `F4` 전체 해제 · `Enter`/`F12` 다음 |
+| 파티션 표 | `Enter` 크기 · `F3` 행 추가 · `F4` 행 삭제 · `F5` 루트 통짜 · `F6` df -h 붙여넣기 · `F8` 설정 · `F12` 다음 그룹/미리보기 |
+| 설정(F8) | `F3` 디스크 · `F4` 스왑 · `F5` 블랙리스트 · `F6` 마운트 이름 · `F8` 나머지 전부 |
+| 입력 칸 | `Enter`/`F12` 확인 · `Ctrl+U` 지우기 |
+| 붙여넣기 칸 | 빈 줄 `Enter` 또는 `F12` 로 끝냄 · `Ctrl+U` 모두 지우기 |
+| 미리보기 | `F12` 적용 (`Enter` 는 적용하지 않음) |
+| 적용·덮어쓰기·원복 확인 | `yes` 를 직접 치고 `Enter`/`F12` (그냥 `Enter` 는 아니오) |
+| 원복 목록 | `Space` 고르기(PXE 파일마다 하나) · `F4` 전체 해제 · `Enter`/`F12` 미리보기 |
+| 결과 | `Enter`·`F8`·`ESC` 메뉴로 |
+
+**되돌리기**: 메뉴의 `2) 원복` 에서 백업을 골라 `yes`. 결과 화면과 kspart 를 끝낸 뒤의 터미널에 PXE 서버에서 직접 칠 `cp` 명령도 남습니다. kickstart 사본은 지우지 않습니다.
+
+**제한**
+
+- `%include`·`%ksappend`, 파티션을 건드릴 수 있는 `%pre`, `autopart`·`reqpart`·`volgroup`·`logvol`·`raid`·`btrfs`·`mount`·`dmraid`·`multipath`·`upgrade` 가 있는 kickstart, `/` part 줄이 없는 kickstart 는 바꾸지 않습니다.
+- 심볼릭 링크·여러 하드링크·1 MiB 를 넘는 파일은 바꾸지 않습니다.
+- 한 PXE 파일에 서로 다른 kickstart 경로가 둘이면 그 호스트는 제외합니다. `/user/....cfg` 가 아닌 kickstart 줄은 그대로 둡니다.
+- AWX PXE 작업을 다시 돌리면 PXE 파일이 다시 써져 변경이 사라질 수 있고, AWX 02 파티션 점검은 이 호스트를 비표준으로 봅니다.
+
 **cmdpick** (번들 v0.3.2)
 
 - 결과를 마우스로 끌면(드래그가 안 되면 방향키로 옮기고 Space 로 시작·끝) 그 글자만 출력하는 `awk`·`grep`·`sed` 후보를 실제로 돌려 맞는 것만 보여 줍니다. `↑↓` 로 고르고 오른쪽에서 미리 봅니다.
@@ -405,7 +478,7 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | `:Cheat 자동끔` / `:Cheat 자동켬` | vim 을 열 때 치트시트를 자동으로 열지 않기 / 다시 열기 (`setenv GOSH_CHEAT_AUTO off` 도 됨) |
 | 한글 상태에서 명령 | 시스템 입력기가 한글이어도 일반 모드의 `i` `dd` `yy` `u` `x` 등이 동작합니다 (두벌식 자모를 같은 자리 영문 키로 봄, 입력 모드의 한글은 그대로) |
 | 마우스 휠 | vim 안에서 휠로 스크롤 (그냥 vim 의 기본처럼 `mouse=a`). 터미널 드래그 복사는 Shift+드래그. 끄기: `setenv GOSH_VIM_MOUSE off` |
-| `F2` | 경로 및 도움말 (아래 창, 경로는 종류별 색) |
+| `F2` | 도구 도움말 (아래 창) |
 | `:q` | 치트시트·경로 창이 열려 있어도 한 번에 종료 |
 | `F5` · `:Find 단어` | 명령 찾기: 하고 싶은 일을 한글로 치면 맞는 vim 명령을 보여 줌 (예: `줄 삭제`, `바꾸기`, `줄번호`, `한글 깨짐`) |
 
@@ -426,8 +499,9 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | `-shell 경로` | 부모 csh/tcsh → `$SHELL` → `/bin/tcsh` → `/bin/csh` | 하위 셸 |
 | `-guard root\|all\|off` | `root` | 위험 명령 확인 대상 (root 만 / 모든 사용자 / 끔) |
 | `-no-status` | 꺼짐 | 하단 상태바를 쓰지 않음 |
-| `-doctor` | | 설치·환경 점검 후 종료 |
-| `-paths` | | F2 "경로 및 도움말" 내용을 출력 (Vim F2 도 이것을 씀) |
+| `-doctor` | | 세션·자원·설치 점검 대시보드 (터미널이 아니면 한 번 출력). root 는 모든 사용자, 일반 사용자는 자기 세션. U·F 를 확인까지 하지 않으면 읽기만 함 |
+| `-line` | | `-doctor` 와 함께: 한 줄 요약 |
+| `-paths` | | F2 "도구 도움말" 내용을 출력 (Vim F2 도 이것을 씀) |
 | `-links` | | `<GOSH_HOME>/bin` 에 ipinfo/unzi/hl 링크 생성 |
 | `-nested` | 꺼짐 | gosh 안에서 gosh 를 또 실행 허용 (기본은 거부) |
 | `-autostart-check [-v]` | | 자동 실행 조건을 보고 0(실행)/1(안 함)으로 끝남. `-v` 면 이유 출력 (2-1a) |

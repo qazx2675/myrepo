@@ -255,7 +255,7 @@ let s:main_lines = [
       \ '             :.!ipinfo -mac -w %    :.!date    :r !ls /etc/',
       \ ' 열 편집     Ctrl+V 블록 선택 → I 글자 ESC  /  A 글자 ESC  /  d',
       \ ' 일괄 편집   :g/패턴/d    :%s/구/신/gc    qa ... q 매크로 기록 · @a 실행',
-      \ ' 경로·도움   F2   gosh 경로 및 도움말 (mn 경로 목록)',
+      \ ' 도구 도움말 F2   gosh 도구 도움말',
       \ ' 명령 찾기   F5   하고 싶은 일을 한글로 (예: 줄 삭제, 바꾸기)  · :Find 단어',
       \ ]
 " 오른쪽 옆에 열 때 쓰는 좁은 판 (폭 약 44칸)
@@ -293,7 +293,7 @@ let s:side_lines = [
       \ '   Ctrl+V 블록 → I 글자 ESC',
       \ '   :%s/구/신/gc    :g/패턴/d',
       \ ' 경로·찾기',
-      \ '   F2 경로 및 도움말',
+      \ '   F2 도구 도움말',
       \ '   F5 명령 찾기 · :Find 단어',
       \ ]
 let s:diff_lines = [
@@ -603,7 +603,7 @@ let s:find_items = [
       \ ['do / dp', 'vimdiff: 가져오기 / 보내기', 'diff get put 비교 가져오기 보내기'],
       \ ['F6 (F1)', 'Vim 치트시트', 'help cheat 도움말 단축키 F1'],
       \ [':Cheat 오른쪽  /  :Cheat 아래', '치트시트를 오른쪽 옆 / 아래에 열기 (고른 위치 기억, 창 안에선 m)', 'cheat 치트시트 위치 오른쪽 아래 옆 세로 가로 옮기기'],
-      \ ['F2', 'gosh 경로 및 도움말 (mn 경로 목록)', 'path toolhub mn 경로 도움말 폴더'],
+      \ ['F2', 'gosh 도구 도움말', 'tool help 도구 도움말'],
       \ ]
 
 function! s:FindMatch(q)
@@ -708,8 +708,8 @@ command! -nargs=* Find call GoshFind(<q-args>)
 nnoremap <silent> <F5> :call GoshFind()<CR>
 inoremap <silent> <F5> <C-O>:call GoshFind()<CR>
 
-" ---------------------------------------------------------------- F2 경로 및 도움말
-" gosh -paths 결과(<GOSH_HOME>/etc/help.txt + toolhub 경로 목록)를 아래 창에 연다.
+" ---------------------------------------------------------------- F2 도구 도움말
+" gosh -paths 결과(<GOSH_HOME>/etc/help.txt 의 도구 구역)를 아래 창에 연다.
 " 경로는 실제로 확인해 종류별 색: 디렉토리 파랑 · 스크립트 초록 · 텍스트 노랑 · 바이너리 하늘색
 function! s:PathKind(p)
   if isdirectory(a:p)
@@ -771,10 +771,10 @@ function! GoshPaths()
   endif
   let lines = systemlist('env NO_COLOR=1 ' . shellescape(bin) . ' -paths')
   if v:shell_error || empty(lines)
-    echo '[gosh] 경로 및 도움말을 읽지 못했습니다'
+    echo '[gosh] 도구 도움말을 읽지 못했습니다'
     return
   endif
-  let h = min([len(lines), max([8, &lines / 2])])
+  let h = min([len(lines), max([8, &lines - 5])])
   execute 'botright ' . h . 'new'
   setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber norelativenumber nowrap
   setlocal nodiff noscrollbind nocursorbind winfixheight
@@ -782,8 +782,8 @@ function! GoshPaths()
   call setline(1, lines)
   setlocal nomodifiable
   call GoshPathsSyntax()
-  " 아래쪽 경로 목록(mn)이 바로 보이도록 끝에 맞춘다 (위로 올리면 사용법)
-  normal! Gzb
+  " 처음부터 보이게 (길면 Ctrl+W w 로 들어가 움직이기)
+  normal! gg
   nnoremap <buffer> <silent> q :close<CR>
   nnoremap <buffer> <silent> <F2> :close<CR>
   " 커서는 원래 창으로 돌려보낸다 (긴 목록은 Ctrl+W w 로 들어가 움직이기)

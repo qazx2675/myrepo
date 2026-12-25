@@ -9,8 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +17,6 @@ import (
 
 	"gosh/internal/dhcp"
 	"gosh/internal/hl"
-	"gosh/internal/home"
 	"gosh/internal/hosts"
 	"gosh/internal/shell"
 	"gosh/internal/unzi"
@@ -405,92 +402,5 @@ func hlFilter(words []string) int {
 	b.Reset()
 	f.Flush(&b)
 	out.Write(b.Bytes())
-	return 0
-}
-
-// ---------------- doctor ----------------
-
-func doctorMain(h, sh string) int {
-	tty := isTTY(os.Stdout)
-	ok := func(b bool) string {
-		if b {
-			return color(tty, "\x1b[32m", "정상")
-		}
-		return color(tty, "\x1b[33m", "확인")
-	}
-	fmt.Printf("gosh %s 점검\n", Version)
-	fmt.Printf("  GOSH_HOME   : %s\n", h)
-	for _, n := range []string{"gosh.csh", "vimrc"} {
-		b, err := os.ReadFile(filepath.Join(h, "etc", n))
-		st := ok(err == nil)
-		switch {
-		case err != nil:
-			st += " (없음 — 바이너리에 든 기본 설정으로 동작)"
-		case bytes.ContainsRune(b, '\r'):
-			st = ok(false) + " (Windows 줄바꿈(CR) 포함 — gosh 가 고쳐서 쓰지만, install.sh 를 다시 실행하면 파일도 고쳐집니다)"
-		}
-		fmt.Printf("  %-12s: %s\n", "etc/"+n, st)
-	}
-	shv := ""
-	if sh != "" {
-		if out, err := exec.Command(sh, "-f", "-c", "echo $version").Output(); err == nil {
-			if f := strings.Fields(string(out)); len(f) >= 2 {
-				shv = f[0] + " " + f[1]
-			}
-		}
-	}
-	if sh == "" {
-		fmt.Printf("  하위 셸     : %s (csh/tcsh 가 없습니다 — tcsh 를 설치하거나 -shell 로 지정)\n", ok(false))
-	} else {
-		fmt.Printf("  하위 셸     : %s %s %s\n", sh, shv, ok(true))
-	}
-	if ls := os.Getenv("SHELL"); ls != "" && !isCsh(ls) {
-		fmt.Printf("  로그인 셸   : %s — gosh 는 여기서 실행해도 하위 셸로 %s 를 띄웁니다\n", ls, sh)
-	}
-	hp := home.HistoryPath(h)
-	if hp == "" {
-		hp = "쓸 수 있는 곳이 없음 (기록을 남기지 않음)"
-	}
-	fmt.Printf("  기록 파일   : %s\n", hp)
-	if home.OnNetworkFS(h) {
-		fmt.Printf("  설치 위치   : 네트워크 파일시스템(NFS 등) — 기록은 서버마다 따로, 실행 파일 교체는 다른 서버 실행 중에도 안전\n")
-	}
-	for _, t := range []string{"ipinfo", "unzi", "hl", "gossh", "goscp", "mn", "mnc"} {
-		p := filepath.Join(h, "bin", t)
-		_, e1 := os.Stat(p)
-		sys := ""
-		for _, d := range strings.Split(os.Getenv("PATH"), ":") {
-			if d == filepath.Join(h, "bin") {
-				continue
-			}
-			if fi, err := os.Stat(filepath.Join(d, t)); err == nil && !fi.IsDir() {
-				sys = filepath.Join(d, t)
-				break
-			}
-		}
-		where := "번들 없음"
-		if e1 == nil {
-			where = "번들 있음"
-		}
-		if sys != "" {
-			where += ", 시스템 설치본 우선: " + sys
-		}
-		fmt.Printf("  %-12s: %s\n", t, where)
-	}
-	ime := []string{}
-	for _, k := range []string{"GTK_IM_MODULE", "QT_IM_MODULE", "XMODIFIERS"} {
-		if v := os.Getenv(k); v != "" {
-			ime = append(ime, k+"="+v)
-		}
-	}
-	if len(ime) == 0 {
-		fmt.Println("  입력기      : 환경변수 없음 → gosh 두벌식(Ctrl+Space / F9) 사용")
-	} else {
-		fmt.Println("  입력기      :", strings.Join(ime, " "), "→ Ctrl+Space 가 시스템 입력기와 겹치면 F9 사용")
-	}
-	fmt.Printf("  터미널      : TERM=%s, 표준입력 터미널=%v\n", os.Getenv("TERM"), isTTY(os.Stdin))
-	if os.Getenv("GOSH_ACTIVE") == "1" {
-		fmt.Println("  현재        : gosh 세션 안")
-	}
 	return 0
 }

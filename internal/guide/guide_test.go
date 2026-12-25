@@ -28,26 +28,32 @@ func TestRender(t *testing.T) {
 	}
 }
 
-func TestColorPaths(t *testing.T) {
-	d := t.TempDir()
-	os.WriteFile(filepath.Join(d, "run.sh"), []byte("echo"), 0755)
-	in := "기타\n - [1] " + d + "\n      |_ 설명\n - [2] " + filepath.Join(d, "run.sh") + "\n - [3] /no/such/dir\n"
-	out := ColorPaths(in, true)
-	if !strings.Contains(out, "\x1b[1;34m"+d) || !strings.Contains(out, "\x1b[1;32m"+filepath.Join(d, "run.sh")) || !strings.Contains(out, cDim+"/no/such/dir") {
-		t.Fatalf("paths: %q", out)
-	}
-	if ColorPaths(in, false) != in {
-		t.Fatalf("plain changed")
-	}
-}
-
-func TestTextWithoutToolhub(t *testing.T) {
+func TestTextAndFull(t *testing.T) {
 	d := t.TempDir()
 	os.MkdirAll(filepath.Join(d, "etc"), 0755)
-	os.WriteFile(filepath.Join(d, "etc", "help.txt"), []byte("== 내 도움말\nk  v\n"), 0644)
-	os.Setenv("MN_CONF", "")
+	help := filepath.Join(d, "etc", "help.txt")
+	os.WriteFile(help, []byte("== 입력 편집\na  편집설명\n== 도구\nmn  경로 이동\n== 안전\nb  안전설명\n"), 0644)
+	t.Setenv("GOSH_HELP", "")
 	txt := Text(d, "/tmp/h", false)
-	if !strings.Contains(txt, "== 내 도움말") || !strings.Contains(txt, "== 경로") || !strings.Contains(txt, filepath.Join(d, "etc", "help.txt")) {
-		t.Fatalf("text: %s", txt)
+	if !strings.Contains(txt, "경로 이동") || !strings.Contains(txt, More+"\n== 도구") {
+		t.Fatalf("F2: %s", txt)
+	}
+	for _, no := range []string{"편집설명", "안전설명", "== 경로", "== 설정 파일"} {
+		if strings.Contains(txt, no) {
+			t.Errorf("F2 에 %q 가 남음:\n%s", no, txt)
+		}
+	}
+	full := Full(d, "/tmp/h", false)
+	for _, want := range []string{"편집설명", "경로 이동", "안전설명", "== 설정 파일", help} {
+		if !strings.Contains(full, want) {
+			t.Errorf("전체 설명에 %q 없음:\n%s", want, full)
+		}
+	}
+	os.WriteFile(help, []byte("== 내 도움말\nk  v\n"), 0644)
+	if txt := Text(d, "/tmp/h", false); !strings.Contains(txt, "== 내 도움말") {
+		t.Errorf("도구 구역이 없는 파일: %s", txt)
+	}
+	if got := toolsOnly(DefaultHelp); !strings.HasPrefix(got, "== 도구") || !strings.Contains(got, "kspart") || strings.Contains(got, "== Vim") {
+		t.Errorf("기본본 도구 구역: %s", got)
 	}
 }

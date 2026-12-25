@@ -51,7 +51,7 @@ unzi -l /경로/파일.tar.gz
 unzi -C /tmp/unzi_test /경로/파일.tar.gz
 
 # 11) Vim: 파일을 열고 F3(표 정렬), F4(펴기/합치기, 한 번 더 누르면 되돌아감),
-#     입력 모드(i)에서도 F3·F4, F1 치트시트, F2 경로 및 도움말, 창을 연 채로 :q 한 번에 종료
+#     입력 모드(i)에서도 F3·F4, F1 치트시트, F2 도구 도움말, 창을 연 채로 :q 한 번에 종료
 #     치트시트 위치:  :Cheat 오른쪽  /  :Cheat 아래  (치트시트 창 안에선 m, 고른 위치 기억)
 printf 'a 1 x\nbbb 22 y\n' > /tmp/gosh_v.txt
 vim /tmp/gosh_v.txt
@@ -64,10 +64,10 @@ mkfs.gosh-test /dev/null-x
 #   yes  mkfs.gosh-test   /dev/null-x → 실행 (공백 수는 달라도 됨)
 #   빈 줄 Enter 또는 no              → 취소
 
-# 13) 기록 보기, 경로 및 도움말 (F2 와 같음)
+# 13) 지난 명령 검색(ghist -l 은 목록), 도구 도움말 (F2 와 같음)
 ghist
 help
-#   아래쪽 경로 목록이 비어 있으면: cp <설치경로>/etc/dir.conf.sample <설치경로>/etc/dir.conf
+#   mn·mnc 경로 목록이 비어 있으면: cp <설치경로>/etc/dir.conf.sample <설치경로>/etc/dir.conf
 
 # 14) 나가기
 exit

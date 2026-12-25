@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"gosh/internal/sshjump"
 	"gosh/internal/sshmin"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,6 +46,13 @@ func main() {
 		// "ssh -min 서버": 최소 셸로 접속 (하위 셸에서 실행됨)
 		os.Exit(sshmin.Main(args[1:]))
 	}
+	if len(args) == 1 && args[0] == "-handoff-check" {
+		// 실행 중인 옛 세션이 새 파일로 바꾸기 전에 물어본다 (internal/shell/upgrade.go)
+		os.Exit(shell.CheckHandoff(os.Stdin, os.Stdout, Version))
+	}
+	if len(args) == 2 && args[0] == "-resume-fd" {
+		os.Exit(resumeMain(args[1]))
+	}
 	// "gosh ipinfo ..." 처럼 하위 명령으로도 부를 수 있다
 	if name == "gosh" || strings.HasPrefix(name, "gosh") {
 		if len(args) > 0 {
@@ -65,12 +73,42 @@ func main() {
 	os.Exit(goshMain(args))
 }
 
+// resumeMain 은 옛 버전이 exec 로 넘긴 세션을 이어 간다.
+func resumeMain(fd string) int {
+	ho, err := shell.LoadHandoff(fd)
+	auto := ho != nil && ho.Auto
+	if auto {
+		defer func() {
+			if r := recover(); r != nil {
+				autoFallback(ho.Shell)
+				panic(r)
+			}
+		}()
+	}
+	var code int
+	if err == nil {
+		code, err = shell.Resume(ho, Version)
+	} else {
+		code, err = shell.Rescue(ho, Version, err)
+	}
+	if err != nil {
+		// 터미널은 Rescue 가 되돌려 놓았다
+		fmt.Fprintln(os.Stderr, "gosh: 세션을 이어받지 못했습니다:", err)
+		if auto {
+			autoFallback(ho.Shell)
+		}
+		return 1
+	}
+	return code
+}
+
 func goshMain(args []string) int {
 	fs := flag.NewFlagSet("gosh", flag.ContinueOnError)
 	shellFlag := fs.String("shell", "", "하위 셸 경로 (기본: 부모 csh/tcsh → $SHELL → /bin/tcsh → /bin/csh)")
 	noStatus := fs.Bool("no-status", false, "하단 상태바를 끈다")
 	guardFlag := fs.String("guard", "", "위험 명령 확인: root(기본, root 일 때만) | all(모든 사용자) | off")
-	doctor := fs.Bool("doctor", false, "설치·환경 점검 결과를 출력하고 끝낸다")
+	doctor := fs.Bool("doctor", false, "세션·자원·설치 점검 대시보드 (터미널이 아니면 한 번 출력)")
+	line := fs.Bool("line", false, "-doctor 와 함께: 한 줄 요약만 출력 (gossh 로 여러 서버)")
 	links := fs.Bool("links", false, "<GOSH_HOME>/bin 에 ipinfo/unzi/hl 심볼릭 링크를 만든다")
 	nested := fs.Bool("nested", false, "gosh 안에서 gosh 를 또 실행하는 것을 허용한다")
 	debug := fs.String("debug", "", "디버그 로그 파일")
@@ -79,25 +117,35 @@ func goshMain(args []string) int {
 	auto := fs.Bool("auto", false, "자동 실행으로 시작 (뜨지 못하면 평소 로그인 셸로 이어 감)")
 	remote := fs.Bool("remote", false, "다른 서버의 gosh 가 ssh 로 띄울 때 씀: 하위 셸을 로그인 셸로, 뜨지 못하면 평소 로그인 셸로")
 	verbose := fs.Bool("v", false, "-autostart-check 이유 출력")
-	paths := fs.Bool("paths", false, "F2 '경로 및 도움말' 내용을 출력하고 끝낸다 (Vim F2 도 이것을 씀)")
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
+	paths := fs.Bool("paths", false, "F2 '도구 도움말' 내용을 출력하고 끝낸다 (Vim F2 도 이것을 씀)")
+	usage := func(w io.Writer) {
+		fmt.Fprintf(w, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
 
 사용법: gosh [옵션]
   csh 에서 bash 치듯 gosh 를 입력해 들어가고, exit 로 원래 csh 에 돌아갑니다.
 
 옵션:
 `, Version)
+		fs.SetOutput(w)
 		fs.PrintDefaults()
-		fmt.Fprintf(os.Stderr, `
+		fmt.Fprint(w, `
 멀티콜: ipinfo, unzi, hl 이름의 링크로 실행하면 그 도구로 동작합니다 (gosh ipinfo ... 도 가능).
 환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOSH_PASTE(ask|run), GOSH_GHOST(on|off), GOSH_HL_LS(on|off), GOMAXPROCS
 `)
 	}
+	fs.Usage = func() {} // 아래에서 직접 낸다 (-h 는 표준 출력, 잘못 쓴 옵션은 표준 오류)
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
+			h := home.Detect()
+			usage(os.Stdout)
+			fmt.Print("\n" + guide.Full(h, home.HistoryPath(h), isTTY(os.Stdout) && os.Getenv("NO_COLOR") == ""))
 			return 0
 		}
+		usage(os.Stderr)
+		return 2
+	}
+	if *line && !*doctor {
+		fmt.Fprintln(os.Stderr, "gosh: -line 은 -doctor 와 함께 씁니다")
 		return 2
 	}
 	h := home.Detect()
@@ -134,7 +182,7 @@ func goshMain(args []string) int {
 		}()
 	}
 	if *doctor {
-		return doctorMain(h, sh)
+		return doctorMain(h, sh, *line)
 	}
 	if os.Getenv("GOSH_ACTIVE") == "1" && !*nested {
 		fmt.Fprintln(os.Stderr, "gosh: 이미 gosh 세션 안입니다. (exit 로 나가거나, 정말 겹쳐 실행하려면 gosh -nested)")
@@ -164,6 +212,7 @@ func goshMain(args []string) int {
 		Guard:    g,
 		Debug:    *debug,
 
+		Auto:       *auto,
 		InitScript: builtinInit,
 		VimRC:      builtinVimrc,
 	})

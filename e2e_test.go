@@ -949,8 +949,21 @@ func TestE2EEditorFeatures(t *testing.T) {
 	// F2 도움말
 	m = p.mark()
 	p.send("\x1bOQ")
-	if !p.waitFor2(m, "경로 및 도움말", 2*time.Second) || !p.waitFor2(m, "== 경로", 3*time.Second) {
-		t.Errorf("F2 경로 및 도움말 없음: %s", p.since(m))
+	if !p.waitFor2(m, "도구 도움말", 2*time.Second) || !p.waitFor2(m, "99. 스크립트 페이지", 3*time.Second) ||
+		strings.Contains(p.since(m), "== 입력 편집") || strings.Contains(p.since(m), "== 경로") {
+		t.Errorf("F2 도구 도움말이 다름: %s", p.since(m))
+	}
+}
+
+func TestE2EDashH(t *testing.T) {
+	out, err := exec.Command(filepath.Join(buildHome(t), "bin", "gosh"), "-h").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"사용법: gosh", "-paths", "== 입력 편집", "== 도구", "== 안전", "== 설정 파일"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("gosh -h 에 %q 없음", want)
+		}
 	}
 }
 
@@ -1503,4 +1516,48 @@ exit 0
 		t.Errorf("setenv 뒤 켜져야 함: %q", out)
 	}
 	q.run("stty size", "23 200")
+}
+
+// ghist 는 검색 화면을 열고, Esc 는 빈 줄을 남기며, Enter 는 입력줄에 넣기만 한다. -l 은 목록.
+func TestE2EGhistSearch(t *testing.T) {
+	p := startGosh(t, 24, 80)
+	p.run("echo zz$$.one", "zz") // 기록에 남길 줄
+	p.run("expr 4000 + 321", "4321")
+	// 빈 검색 화면: 회색 안내, 방금 친 ghist 는 결과에 없음
+	m := p.mark()
+	p.send("ghist\r")
+	if !p.waitFor2(m, "찾을 낱말을 입력", 3*time.Second) || !p.waitFor2(m, "ESC 취소", time.Second) {
+		t.Fatalf("검색 화면이 안 열림: %q", p.since(m))
+	}
+	p.pump(200 * time.Millisecond)
+	if strings.Contains(p.since(m), "› ghist") {
+		t.Errorf("방금 친 ghist 가 결과에 있음: %q", p.since(m))
+	}
+	// Esc: 빈 줄, 아무것도 실행하지 않음
+	m = p.mark()
+	p.send("\x1b")
+	p.pump(300 * time.Millisecond)
+	if strings.Contains(p.since(m), "4321") {
+		t.Errorf("Esc 뒤에 명령이 실행됨: %q", p.since(m))
+	}
+	p.run("awk 'BEGIN{print 5000+432}'", "5432") // 남은 글자나 열린 검색 화면이 있으면 실패
+	// 낱말을 미리 넣고, Enter 는 입력줄에 넣기만
+	m = p.mark()
+	p.send("ghist expr\r")
+	if !p.waitFor2(m, "› expr 4000 + 321", 3*time.Second) {
+		t.Fatalf("미리 넣은 낱말로 검색이 안 됨: %q", p.since(m))
+	}
+	m = p.mark()
+	p.send("\r")
+	p.pump(500 * time.Millisecond)
+	if strings.Contains(p.since(m), "4321") {
+		t.Errorf("Enter 가 바로 실행함: %q", p.since(m))
+	}
+	p.run("", "4321") // 한 번 더 Enter 면 실행
+	// -l 은 화면 없이 목록
+	m = p.mark()
+	out := p.run("ghist -l expr", "기록 파일:")
+	if !strings.Contains(out, "expr 4000 + 321") || strings.Contains(p.since(m), "기록 검색›") {
+		t.Errorf("ghist -l 목록이 다름: %q", out)
+	}
 }

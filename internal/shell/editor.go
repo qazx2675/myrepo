@@ -22,6 +22,7 @@ import (
 const hlHint = "실제로 사용하는 툴/스크립트/호스트 텍스트는 색상으로 강조됨"
 
 type searchState struct {
+	skip    string // 이번 검색에서 뺄 줄 (방금 친 ghist)
 	query   lineBuf
 	sel     int
 	results []history.Match
@@ -29,9 +30,10 @@ type searchState struct {
 }
 
 type confirmState struct {
-	line string
-	why  string
-	buf  lineBuf
+	line    string
+	why     string
+	suggest string // 있으면 [y/N] 질문이고, y 일 때 line 대신 이 줄을 실행한다
+	buf     lineBuf
 }
 
 // ---------------- 입력 ----------------
@@ -523,7 +525,15 @@ func (s *Session) runLine(line string) {
 	}
 	if s.builtin(trim) {
 		s.redrawPrompt()
+		s.openRequestedSearch(trim)
 		return
+	}
+	// vim 멈춤은 일반 사용자도 겪으므로 guardOn()(기본 root) 과 상관없이 off 만 아니면 본다
+	if s.cfg.Guard != "off" {
+		if why, suggest := guard.CheckVim(trim); why != "" {
+			s.blockVim(line, why, suggest)
+			return
+		}
 	}
 	if trim != "" && (s.guardOn() || strings.HasPrefix(trim, "sudo ")) && s.cfg.Guard != "off" {
 		if why := guard.Check(trim); why != "" {
@@ -532,6 +542,36 @@ func (s *Session) runLine(line string) {
 		}
 	}
 	s.dispatch(line)
+}
+
+// blockVim 은 줄을 실행하지 않는다. 대신 쓸 줄이 있으면 실행할지 묻고, 없으면 친 줄을 편집기에 남긴다.
+func (s *Session) blockVim(line, why, suggest string) {
+	if suggest == "" {
+		s.out.WriteString("\x1b[33m[GUARD] 실행하지 않았습니다: " + why + "\x1b[0m\r\n")
+		s.out.WriteString("\x1b[33m[GUARD] 그래도 실행하려면 vim 앞에 \\ 를 붙이세요 (\\vim)\x1b[0m\r\n")
+	}
+	// 붙여넣은 나머지 줄이 막은 줄 뒤에 실행되지 않게 버린다
+	n := len(s.queue)
+	if s.pending != "" {
+		n++
+	}
+	if n > 0 {
+		s.out.WriteString("\x1b[33m[GUARD] 붙여넣은 나머지 " + fmt.Sprint(n) + "줄도 실행하지 않았습니다\x1b[0m\r\n")
+		s.queue, s.pending = nil, ""
+	}
+	if suggest != "" {
+		s.confirm = confirmState{line: line, why: why, suggest: suggest}
+		s.out.WriteString("\x1b[33m[GUARD] " + why + " '" + suggest + "' 로 할까요? [y/N]\x1b[0m\r\n")
+		s.confirmRedraw()
+		return
+	}
+	s.redrawPrompt()
+	if s.mode == mPrompt {
+		s.buf.set(line)
+		s.render()
+	} else {
+		s.pending, s.pendFront = line, false // 다음 프롬프트에서 돌려 놓는다
+	}
 }
 
 // dispatch 는 bash 브리지 변환 뒤 하위 셸로 보낸다.
@@ -696,7 +736,14 @@ func (s *Session) confirmKey(k key) {
 		b.backspace()
 	case kEnter:
 		ans := strings.TrimSpace(b.String())
-		ok, cancel, msg := guard.ConfirmAnswer(s.confirm.line, ans)
+		var ok, cancel bool
+		var msg string
+		if s.confirm.suggest != "" {
+			ok = ans == "y" || ans == "Y" || ans == "ㅛ" // 한글 자판의 y
+			cancel = !ok
+		} else {
+			ok, cancel, msg = guard.ConfirmAnswer(s.confirm.line, ans)
+		}
 		s.renderWith(false)
 		s.moveToEnd()
 		s.out.WriteString("\r\n")
@@ -710,7 +757,14 @@ func (s *Session) confirmKey(k key) {
 		if ok {
 			s.mode = mRunning
 			s.out.WriteString("\x1b[?2004l")
-			s.dispatch(s.confirm.line)
+			run := s.confirm.line
+			if sg := s.confirm.suggest; sg != "" {
+				run = sg
+				if err := s.hist.Add(sg); err != nil {
+					s.dbg("history: %v", err)
+				}
+			}
+			s.dispatch(run)
 			return
 		}
 		s.out.WriteString("\x1b[33m[GUARD] 취소했습니다\x1b[0m\r\n")
@@ -777,11 +831,26 @@ func (s *Session) histArchivePaths() []string {
 }
 
 func (s *Session) startSearch() {
+	s.openSearch(s.buf.String(), s.buf.String(), "")
+}
+
+// openRequestedSearch 는 ghist 가 남긴 요청이 있으면 빈 입력줄 위에 검색 화면을 연다.
+// line 은 방금 친 ghist 줄: 기록에는 남지만 이번 검색 결과에서는 뺀다.
+func (s *Session) openRequestedSearch(line string) {
+	q := s.searchReq
+	s.searchReq = nil
+	if q == nil || s.mode != mPrompt {
+		return
+	}
+	s.openSearch("", *q, line)
+}
+
+func (s *Session) openSearch(saved, query, skip string) {
 	s.hist.LoadArchive(s.histArchivePaths())
 	s.ui = uiSearch
 	s.needStatus = true
-	s.search = searchState{saved: s.buf.String()}
-	s.search.query.set(s.buf.String())
+	s.search = searchState{saved: saved, skip: skip}
+	s.search.query.set(query)
 	s.updateSearch()
 	s.render()
 }
@@ -789,6 +858,15 @@ func (s *Session) startSearch() {
 func (s *Session) updateSearch() {
 	q := s.search.query.String()
 	s.search.results = s.hist.Fuzzy(q, 200)
+	if s.search.skip != "" {
+		kept := s.search.results[:0]
+		for _, m := range s.search.results {
+			if strings.TrimSpace(m.Text) != s.search.skip {
+				kept = append(kept, m)
+			}
+		}
+		s.search.results = kept
+	}
 	if s.search.sel >= len(s.search.results) {
 		s.search.sel = 0
 	}
@@ -942,6 +1020,7 @@ func (s *Session) renderWith(extras bool) {
 	var cells []cell
 	cursorIdx := 0
 	var panel []string
+	hinted := false // panel 이 도구 안내인지 (화면이 낮으면 줄인다)
 
 	switch s.ui {
 	case uiPaste:
@@ -1006,6 +1085,20 @@ func (s *Session) renderWith(extras bool) {
 					cells = append(cells, cell{r, "\x1b[2;37m"})
 				}
 			}
+			// 도구 안내·"→ 완성": 그리기만 한다. s.ghost 에 넣지 않는다 (→ 가 그대로 입력하므로)
+			if s.buf.atEnd() && !s.buf.empty() && !s.ham.Composing() {
+				tail, style := hintInline(line), "\x1b[90m"
+				if s.ghost != "" {
+					tail, style = hintAccept, "\x1b[2;90m"
+				}
+				if tail != "" && fitsRow(plast, cells, tail, cols) {
+					for _, r := range tail {
+						cells = append(cells, cell{r, style})
+					}
+				}
+				panel = hintLines(line, cols)
+				hinted = true
+			}
 		}
 		if extras && s.ui == uiSearch {
 			panel = s.searchPanel(cols)
@@ -1037,6 +1130,16 @@ func (s *Session) renderWith(extras bool) {
 	curP := norm(c, cols)
 	endP := norm(e, cols)
 	next.nl = e.col >= cols && cursorIdx == len(cells)
+	if hinted {
+		// 입력과 안내가 화면(상태창 제외)보다 길어지면 커서를 되돌리지 못하므로 안내를 줄인다
+		room := s.childRows() - endP.row - 1
+		if room < 0 {
+			room = 0
+		}
+		if len(panel) > room {
+			panel = panel[:room]
+		}
+	}
 
 	if s.drawn && s.lay.cols != s.cols {
 		s.curRow = s.promptUp() // 폭이 바뀐 뒤 아직 다시 맞추지 않음 (settle 전에 키를 침)
@@ -1093,6 +1196,22 @@ func (s *Session) renderWith(extras bool) {
 	s.endRow = endP.row
 	s.endCol = endP.col
 	s.panelRows = len(panel)
+}
+
+// fitsRow 는 tail 을 붙여도 마지막 줄을 넘기지 않는지 본다.
+func fitsRow(plast string, cells []cell, tail string, cols int) bool {
+	p := pos{}
+	for _, r := range width.StripANSI(plast) {
+		p = advance(p, width.Rune(r), cols)
+	}
+	for _, c := range cells {
+		p = advance(p, width.Rune(c.r), cols)
+	}
+	row := p.row
+	for _, r := range tail {
+		p = advance(p, width.Rune(r), cols)
+	}
+	return p.row == row && p.col < cols
 }
 
 // moveToEnd 는 커서를 입력 끝으로 옮긴다 (패널은 지운다).
@@ -1267,7 +1386,17 @@ func (s *Session) searchPanel(cols int) []string {
 	if s.ham.Composing() {
 		pre = "\x1b[4m" + s.ham.Preedit() + "\x1b[0m"
 	}
-	head := fmt.Sprintf("\x1b[1;36m기록 검색›\x1b[0m %s%s\x1b[7m \x1b[0m  \x1b[2m%d건 · ↑↓ 선택 · Enter 넣기 · ESC 취소\x1b[0m", q, pre, len(s.search.results))
+	n := len(s.search.results)
+	head := fmt.Sprintf("\x1b[1;36m기록 검색›\x1b[0m %s%s\x1b[7m \x1b[0m", q, pre)
+	keys := fmt.Sprintf("%d건 · ↑↓ 선택 · Enter 넣기 · ESC 취소", n)
+	if q == "" && pre == "" {
+		// 빈 칸 안내: 그리기만 하고 검색어에는 들어가지 않는다. 좁으면 키 설명을 줄인다(상태줄에도 있다).
+		head += "\x1b[90m찾을 낱말을 입력 (비워 두면 최근 명령부터)\x1b[0m"
+		if width.String(width.StripANSI(head))+2+width.String(keys) > cols-1 {
+			keys = fmt.Sprintf("%d건 · ESC 취소", n)
+		}
+	}
+	head += "  \x1b[2m" + keys + "\x1b[0m"
 	lines := []string{head}
 	res := s.search.results
 	first := 0

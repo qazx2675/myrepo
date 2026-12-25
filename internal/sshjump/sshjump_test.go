@@ -142,3 +142,27 @@ func TestParseVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestRoute(t *testing.T) {
+	oc, or, oh, ov := sshConfig, reachable, hostname, sshVersion
+	defer func() { sshConfig, reachable, hostname, sshVersion = oc, or, oh, ov }()
+	sshConfig = func(_ []string, d string) (string, bool) { return hostOf(d), false }
+	reachable = func(h string) bool { return h == "near1" }
+	hostname = func() (string, error) { return "mysvr", nil }
+	for _, c := range []struct {
+		jump, host   string
+		ver          int
+		args, notice string
+	}{
+		{"", "far1", 800, "far1", ""},
+		{"jumphost", "near1", 800, "near1", ""},
+		{"jumphost", "far1", 800, "-J jumphost far1", "경유로 접속"},
+		{"jumphost", "far1", 606, "far1", "직접 접속합니다"},
+	} {
+		sshVersion = func() int { return c.ver }
+		got, notice := Route("ssh", c.jump, []string{c.host})
+		if strings.Join(got, " ") != c.args || !strings.Contains(notice, c.notice) || (c.notice == "") != (notice == "") {
+			t.Errorf("%+v: %q, %q", c, got, notice)
+		}
+	}
+}
