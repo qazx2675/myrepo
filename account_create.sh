@@ -46,7 +46,7 @@ usage() {
   -from <파일>     user.txt 대신 점검 결과의 호스트: mgmt_account_todo.txt·mgmt_account_hold.txt(첫 열)
                    또는 mgmt_account.log(날짜·시각 다음 열). 계정이 이미 있는 호스트는 건너뜀
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
-  -J <경유서버>    BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (root, SSH 키)
+  -J <경유서버>    BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (root, SSH 키) · 이름을 빼면 REDFISH_SSH_JUMP 의 서버
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf)
 
 처음 한 번 준비할 것:

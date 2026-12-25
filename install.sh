@@ -49,7 +49,7 @@ mkdir -p "$prefix/bin" "$prefix/fonts" "$prefix/help"
 prefix="$(cd "$prefix" && pwd -P)"
 
 # ---- 1. 프로그램 (업그레이드도 여기만 바뀐다) ----
-echo "[1/6] 프로그램 복사: $prefix"
+echo "[1/7] 프로그램 복사: $prefix"
 if [ "$src" != "$prefix" ]; then
   # 실행 중인 파일이 있어도 되도록 옆에 쓴 뒤 이름을 바꾼다.
   for f in $programs $docs; do
@@ -136,7 +136,7 @@ save_pass() {
 
 # ---- 2. bios.sh 와 함께 쓰기 ----
 echo
-echo "[2/6] bios.sh 와 설정·비밀번호 함께 쓰기"
+echo "[2/7] bios.sh 와 설정·비밀번호 함께 쓰기"
 stamp="$(date +%Y%m%d)"
 is_bios_dir() { [ -f "$1/bios.sh" ] && [ -f "$1/bios_check.sh" ] && [ -f "$1/lib.sh" ]; }
 keep_name() { # <파일> -> 날짜를 붙인, 아직 없는 이름
@@ -314,7 +314,7 @@ fi
 
 # ---- 3. bios.conf (user1 / user2) ----
 echo
-echo "[3/6] 공용 계정 (bios.conf)"
+echo "[3/7] 공용 계정 (bios.conf)"
 if [ -e "$conf" ]; then
   echo "      이미 있어 그대로 둡니다: $(cd "$(dirname "$conf")" && pwd -P)/bios.conf"
 else
@@ -357,7 +357,7 @@ fi
 
 # ---- 4. user1 / user2 비밀번호 ----
 echo
-echo "[4/6] 공용 계정 비밀번호 (encrypt.sh 에 직접 입력)"
+echo "[4/7] 공용 계정 비밀번호 (encrypt.sh 에 직접 입력)"
 if [ ! -e "$conf" ]; then
   echo "      bios.conf 가 없어 건너뜁니다"
 else
@@ -379,7 +379,7 @@ fi
 
 # ---- 5. rf.conf (벤더 관리자) ----
 echo
-echo "[5/6] 벤더 관리자 계정 (rf.conf)"
+echo "[5/7] 벤더 관리자 계정 (rf.conf)"
 rfskip=0
 # RF_TOOL_CONF 로 정한 파일이 아직 없으면 고를 것이 없다: 아래에서 그 위치에 새로 만든다.
 if [ -f "$conf" ] && { [ -z "${RF_TOOL_CONF:-}" ] || [ -e "$rfconf" ]; }; then
@@ -441,13 +441,18 @@ fi
 
 # ---- 6. user.txt ----
 echo
-echo "[6/6] 대상 서버 목록 (user.txt)"
+echo "[6/7] 대상 서버 목록 (user.txt)"
 if [ -e user.txt ]; then
   echo "      이미 있어 그대로 둡니다: $prefix/user.txt"
 else
   cp user.txt.example user.txt
   echo "      빈 양식을 만들었습니다: $prefix/user.txt"
 fi
+
+# ---- 7. 경유 서버 (REDFISH_SSH_JUMP) ----
+echo
+echo "[7/7] 경유 서버 (선택)"
+setup_jump
 
 cat <<DONE
 

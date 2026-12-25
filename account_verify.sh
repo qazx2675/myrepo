@@ -39,7 +39,7 @@ usage() {
   -conf <파일>     설정 파일 (기본 bios.conf)
   -user <파일>     대상 목록 (기본 user.txt)
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
-  -J <경유서버>    BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (root, SSH 키)
+  -J <경유서버>    BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (root, SSH 키) · 이름을 빼면 REDFISH_SSH_JUMP 의 서버
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf, 없어도 됨)
   -from <파일>     user.txt 대신 mgmt_account_todo.txt·mgmt_account_hold.txt 의 첫 열 (# 줄·빈 줄 무시)
   -cron            crontab 모드: 상태 파일(state/account_check.tsv) 기준 30일 주기 점검 예정 호스트만 읽기 전용 확인.
