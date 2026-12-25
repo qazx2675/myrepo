@@ -103,6 +103,7 @@ bash install.sh
 | `auth_info fix` | cron 점검에서 남은 서버 조치 (= `account_fix_crontab.sh`) |
 | `auth_info passwd` | user1 비밀번호 변경 |
 | `auth_info encrypt [2 \| rf <벤더> \| rf-host <호스트>]` | 비밀번호 저장 |
+| `auth_info hw` | 하드웨어 상태 보기. 별도 툴 `hw_info` 가 실행 |
 | `auth_info rf-conf` | 관리자 계정 파일(`rf.conf`) 보기·바꾸기 |
 | `auth_info korean` | 화면 방식은 실행할 때 저절로 정해집니다. 그래도 한글이 깨질 때 직접 고르기 (EUC-KR 변환, 글꼴 설치, 로마자) |
 | `auth_info -h <명령>` | 옵션과 모의 서버로 실행한 결과 예시 |
@@ -125,6 +126,7 @@ bash install.sh
 | 옵션 | 뜻 |
 |---|---|
 | `-user <파일>` | 대상 목록 (기본 `user.txt`) |
+| `-J <경유서버>` | BMC 에 직접 닿지 않을 때 이 서버를 거쳐 접속. 아래 설명 |
 | `-dry-run` | BMC 에 쓰지 않고 계획만 출력 |
 | `-verify` | (create) 이미 있는 계정도 실제로 로그인해 확인 |
 | `-y` | (create) 묻지 않고 생성. 기존 비밀번호는 그대로. 비밀번호 의심 시 user1 은 만들지 않음 (주의사항 참고) |
@@ -132,6 +134,13 @@ bash install.sh
 | `-user2` | (verify) user2 도 확인 |
 | `-role` | (verify) 권한도 비교 |
 | `-j <N>` | 동시에 접속할 서버 수 (기본 100) |
+
+**다른 서버를 거쳐 접속 (`-J`)** — `auth_info -J jumphost`, `auth_info create -J jumphost` 처럼 어느 명령에나 붙입니다. 적지 않으면 직접 접속합니다.
+
+- `root`, 22번 포트, `~/.ssh` 의 비밀번호 없는 키로 접속합니다. BMC 이름은 이 서버의 hosts 파일로 찾습니다.
+- 경유 서버에 설치할 것이 없고 BMC 비밀번호도 남지 않습니다.
+- `ssh -W BMC주소:443 jumphost < /dev/null` 이 오류 없이 끝나면 쓸 수 있습니다. 경유 서버의 sshd 가 `AllowTcpForwarding no` 이면 되지 않습니다.
+- `verify -cron-line` 에 함께 주면 cron 도 그 서버를 거칩니다.
 
 **실행 중에 동시 실행 수 바꾸기** — 터미널에서 실행하면 실행할 때마다 **100 으로 시작**합니다. 진행 줄 끝에 지금 수와 이 서버에서 올릴 수 있는 최대가 함께 나오고(`동시 100/최대 300`), 서버에 접속하는 동안 바로 바꿀 수 있습니다.
 

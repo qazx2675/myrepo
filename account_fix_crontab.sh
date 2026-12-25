@@ -20,6 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./lib.sh
+take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
 screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {
@@ -36,6 +37,7 @@ usage() {
   -list-max <N>    케이스별로 나열할 호스트 수 (기본 20)
   -conf <파일>     설정 파일 (기본 bios.conf) — todo·보류 파일은 이 파일이 있는 폴더에서 찾음
   -hosts <파일>    이름 해석용 hosts (기본 /etc/hosts)
+  -J <경유서버>    BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (root, SSH 키)
   -rf-conf <파일>  2순위(admin) 계정 파일 (기본 환경변수 RF_TOOL_CONF, 없으면 /etc/rf_tool/rf.conf, 없어도 됨)
   -user2           user2 케이스(user2 없음·로그인 실패, -role 과 함께면 권한 다름)도 다시 확인·조치 (없으면 user1 만).
   -role            권한도 비교 (없으면 권한다름 케이스 없음). user1 권한다름은 수동 조치 안내만.
