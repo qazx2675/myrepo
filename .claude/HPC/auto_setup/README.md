@@ -113,6 +113,7 @@ vi conf/auto_setup.conf        # 예: os8_mgmt=<os8_mgmt 호스트>
 | `enable_ip_change` · `enable_ldap_change` | (v0.7.0) TUI 변경 메뉴(`m`)의 IP·LDAP 항목을 켬. `y`·`yes`·`1`·`true` 만 켜짐 (「변경 작업」 참고) | 꺼짐 (`--admin` 이면 conf 와 무관하게 켜짐) |
 | `ip_engine` · `ldap_engine` | (v0.7.0) 변경 엔진 실행 파일 전체 경로. **`ip_engine` 은 새 IP 엔진(ip-change-standalone 의 `bin/ip-change-engine_os8`) 경로를 적어야 함** | auto_setup 과 같은 디렉터리 → PATH 순으로 찾음 |
 | `newhost_template_1` ~ `newhost_template_9` | (v0.8.0, 선택) 신규 설치 양식(`w`→2 / `newhost`)의 공용 템플릿 9개. 형식 `별칭\|infra nic disk 용량 os boot` (예 `A\|sec bond sda 500 8.10 uefi`) — 별칭은 비워도 되고 `\|` 를 생략해도 됨. 「신규 설치 양식」 참고 | 그 번호는 쓰지 않음 (화면에서 `+` 로 만든 user 별 템플릿은 그대로 쓸 수 있음) |
+| `newhost_infra` | (선택) 공용 템플릿(`newhost_templates.txt`)을 고를 때 보여 주는 인프라 목록, 공백 구분. 기본 `SEC SLSI MSOL MDP` |
 | `work_os6_over` | (v0.8.0, 선택) gossh 작업(`s`)을 os8 gossh 로 실행하는 **최대 대수**. 초과하면 전량 os6_mgmt 경유 (「gossh 작업 기록」 참고) | `1000` (숫자가 아니면 1000 으로 처리하고 화면에 경고) |
 | `closed_keep_days` | (선택) **종료된 작업(`jobs/done`)을 화면·`status` 에 보여 주는 기간(일)**. 1 이상의 정수. 지난 작업은 파일이 지워지는 게 아니라 화면에서만 빠지며, 값을 늘리면 그 기간의 작업이 날짜별 보기(`←` `→`)에 다시 나옵니다. 종료 후 수동 run·`g` 재확인도 이 기간 안의 작업만 화면에서 고를 수 있습니다 | `1` (24시간, 비우거나 숫자가 아니면 1) |
 | `max_runs` | (선택) **동시에 돌 수 있는 run(os_check 실행) 수**. 1 이상의 정수. 서로 다른 작업·같은 작업의 늦은 배치·수동 `c`/`t` run 이 같은 풀을 나눠 쓰며, 한 호스트는 두 run 에 동시에 들어가지 않습니다. 1 이면 종전처럼 한 번에 하나. 멈춘 run 은 슬롯 하나만 차지합니다. 데몬 재시작 필요 | `4` (비우거나 숫자가 아니면 4) |
