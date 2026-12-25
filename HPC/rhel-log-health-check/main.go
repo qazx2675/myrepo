@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -30,6 +31,7 @@ func main() {
 	noSar := flag.Bool("no-sar", false, "sar 사용량 점검 생략")
 	noLast := flag.Bool("no-last", false, "last(wtmp) 재부팅 기록과 로그 부팅 마커 대조 생략")
 	noWarn := flag.Bool("no-warn", false, "경고 단계 생략(크리티컬만 표시)")
+	noCompare := flag.Bool("no-compare", false, "지난 점검과 비교하지 않음 (비교 기록도 바꾸지 않음)")
 	flag.Parse()
 
 	cfg, err := LoadConfig(*configPath)
@@ -85,6 +87,17 @@ func main() {
 	outPath := *out
 	if outPath == "" {
 		outPath = fmt.Sprintf("health-report-%s.txt", time.Now().Format("20060102-150405"))
+	}
+	if !*noCompare {
+		lastPath := filepath.Join(filepath.Dir(outPath), lastFileName)
+		last, lerr := loadLastRun(lastPath)
+		if lerr != nil {
+			fmt.Fprintln(os.Stderr, progressLine("지난 점검 기록: %v", lerr))
+		}
+		report += CompareLast(last, reports, opt, time.Now())
+		if err := last.save(lastPath); err != nil {
+			fmt.Fprintln(os.Stderr, progressLine("비교 기록 저장 실패: %v", err))
+		}
 	}
 	saveErr := os.WriteFile(outPath, []byte(stripANSI(report)), 0644)
 

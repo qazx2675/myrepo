@@ -16,6 +16,7 @@ HOSTS_DIR="${HOSTS_DIR:-}"                   # user 선택 시 ${HOSTS_DIR}/${us
 DEFAULT_HOSTS="${DEFAULT_HOSTS:-hosts.txt}"  # USER_ROUTE 미사용 시 기본 호스트 목록 파일
 CONFIG_FILE="${CONFIG_FILE:-}"               # 설정 JSON 경로 (비우면 내장 기본값 사용)
 REPORT_DIR="${REPORT_DIR:-LOG}"              # 리포트 저장 디렉터리
+HW_INFO="${HW_INFO:-}"                       # hw_info(하드웨어 상태) 경로. 비우면 PATH의 hw_info, /opt/hw_info/hw_info.sh 순으로 찾음
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 BIN_PATH="${SCRIPT_DIR}/rhel-health-check"
@@ -36,6 +37,7 @@ err()  { printf '# %s[ERR]%s %s\n' "$RED" "$RST" "$*" >&2; }
 usage() {
 	cat <<'EOF'
 사용법: ./health_check.sh [옵션] [-- <rhel-health-check 추가 플래그>]
+       ./health_check.sh hw [hw_info 옵션]     하드웨어 상태만 보기 (hw_info 가 실행)
 
 옵션:
   -y, --non-interactive   대화형 질문 없이 기본값/환경변수/인자로 즉시 실행
@@ -48,15 +50,39 @@ usage() {
   --no-sar                sar CPU/MEM 사용량 점검 생략
   --color <모드>          색상 출력 모드 (auto|always|never)
   --out <파일>            리포트 저장 경로 지정
+  --no-compare            지난 점검과 비교하지 않음 (비교 기록도 바꾸지 않음)
+  --hw                    로그 점검이 끝나면 같은 서버들의 하드웨어 상태(BMC)를 hw_info 로 이어서 점검
+  -J <경유서버>           (--hw 와 함께) BMC에 직접 닿지 않을 때 이 서버를 거쳐 접속. 로그 점검에는 쓰지 않음
   -h, --help              도움말 출력
 
 환경변수:
   GOSSH_BIN               gossh 실행 파일 경로
+  HW_INFO                 hw_info 실행 파일 경로
   HEALTH_USER             USER_ROUTE 사용 시 사용자 메뉴 생략 후 해당 user 적용
 EOF
 }
 
+# 하드웨어 상태(부품 고장, BMC 장애 기록)는 이 툴이 아니라 hw_info가 맡는다. 찾은 경로를 HW_BIN에 둔다.
+find_hw_info() {
+	HW_BIN="$HW_INFO"
+	[[ -n "$HW_BIN" ]] || HW_BIN="$(command -v hw_info 2>/dev/null || true)"
+	[[ -n "$HW_BIN" ]] || HW_BIN=/opt/hw_info/hw_info.sh
+	if [[ ! -f "$HW_BIN" ]]; then
+		err "hw_info를 찾을 수 없습니다: ${HW_BIN} (hw_info 폴더에서 bash install.sh 로 설치하거나 HW_INFO에 경로를 적으세요)"
+		exit 1
+	fi
+}
+
+if [[ "${1:-}" == "hw" ]]; then
+	shift
+	find_hw_info
+	info "하드웨어 상태는 hw_info가 맡습니다: ${HW_BIN}"
+	exec bash "$HW_BIN" "$@"
+fi
+
 NO_SAR=0
+WITH_HW=0
+CLI_JUMP=""
 NON_INTERACTIVE=0
 CLI_HOSTS=""
 CLI_GOSSH=""
@@ -80,11 +106,20 @@ while [[ $# -gt 0 ]]; do
 		--no-sar)    NO_SAR=1; shift ;;
 		--color)     CLI_COLOR="${2:-}"; shift 2 ;;
 		--out)       CLI_OUT="${2:-}"; shift 2 ;;
+		--no-compare) EXTRA_ARGS+=(-no-compare); shift ;;
+		--hw)        WITH_HW=1; shift ;;
+		-J|--J)      CLI_JUMP="${2:-}"; [[ -n "$CLI_JUMP" ]] || { err "-J 에는 경유 서버 이름이 필요합니다"; exit 1; }; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
 		--) shift; EXTRA_ARGS+=("$@"); break ;;
 		*) EXTRA_ARGS+=("$1"); shift ;;
 	esac
 done
+
+if [[ -n "$CLI_JUMP" && "$WITH_HW" -eq 0 ]]; then
+	err "-J 는 --hw 와 함께만 씁니다 (로그 점검의 경유는 설정 JSON의 gossh_args에 적습니다)"
+	exit 1
+fi
+[[ "$WITH_HW" -eq 0 ]] || find_hw_info # 긴 로그 점검을 하기 전에 있는지 확인
 
 # ==== [1] user 선택 (awx_node_info.sh 방식, USER_ROUTE 지정 시 {user}.txt 자동 연결) ====
 selected_user=""
@@ -231,5 +266,13 @@ if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
 fi
 
 info "실행: ${BIN_PATH} ${CMD_ARGS[*]}"
-exec "$BIN_PATH" "${CMD_ARGS[@]}"
+[[ "$WITH_HW" -eq 1 ]] || exec "$BIN_PATH" "${CMD_ARGS[@]}"
+
+rc=0
+"$BIN_PATH" "${CMD_ARGS[@]}" || rc=$?
+HW_ARGS=(-user "$HOSTS_FILE")
+[[ -n "$CLI_JUMP" ]] && HW_ARGS+=(-J "$CLI_JUMP")
+info "하드웨어 상태 점검으로 넘어갑니다: ${HW_BIN} ${HW_ARGS[*]}"
+bash "$HW_BIN" "${HW_ARGS[@]}" || rc=$?
+exit "$rc"
 )
