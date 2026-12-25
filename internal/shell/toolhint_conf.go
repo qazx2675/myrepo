@@ -348,7 +348,6 @@ var confHints = map[string]toolHint{
 	"encrypt.sh": {usage: confDefault, note: "인자 없으면 user 비밀번호 -> pass.enc", first: "[2 | rf]", opts: []hintOpt{
 		{"2", "", "user2 비밀번호"},
 		{"rf", "벤더", "2순위 계정(rf.conf)"},
-		{"-h", "", "도움말"},
 	}},
 
 	// V2

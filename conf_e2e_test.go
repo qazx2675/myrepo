@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // GOSH_GHOST=off 면 hl 로 지정한 도구 안내도 그리지 않는다.
@@ -102,6 +105,31 @@ func TestE2EConfHint(t *testing.T) {
 			t.Fatalf("안내가 입력됨: %s", p.since(m))
 		}
 		none("Enter 뒤", view())
+
+		// 붙여넣기: 안내는 보이되, 지우면 남지 않는다
+		p.send("\x1b[200~bash config_check.sh\x1b[201~")
+		if v = view(); !strings.Contains(v, "옵션 없이 실행하면") {
+			t.Fatalf("rows=%d 붙여넣기 뒤 안내 없음:\n%s", rows, v)
+		}
+		p.send("\x03")
+		none("붙여넣고 Ctrl+C 뒤", view())
+
+		// 창 크기 변경: 안내는 한 벌만 남고, 지우면 남지 않는다
+		p.send("bash config_check.sh")
+		view()
+		for _, sz := range [][2]int{{rows, 60}, {rows + 6, 100}, {rows, 80}} {
+			sc.resize(sz[0], sz[1])
+			unix.IoctlSetWinsize(int(p.m.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(sz[0]), Col: uint16(sz[1])})
+			p.cmd.Process.Signal(syscall.SIGWINCH)
+			v = view()
+		}
+		p.pump(400 * time.Millisecond)
+		v = view()
+		if n := strings.Count(v, "옵션 없이 실행하면"); n != 1 {
+			t.Fatalf("rows=%d 크기 변경 뒤 안내 %d벌:\n%s", rows, n, v)
+		}
+		p.send("\x15")
+		none("크기 변경 뒤 줄 지움", view())
 
 		p.run("hl -d config_check.sh", "config_check.sh")
 		p.run("clear", "")
