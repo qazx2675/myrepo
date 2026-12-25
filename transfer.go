@@ -415,10 +415,11 @@ type transferOpts struct {
 	authMethods   []ssh.AuthMethod
 	pmMode        bool
 	allowMkdir    bool
-	noBak         bool
+	bakStamp      string // 백업 이름에 넣을 날짜·시간(예: 261225_0920). 비어 있으면 백업하지 않음(-no-bak)
 	multiHost     bool
 	dangerConfirm bool
 	bunchMode     bool
+	jump          *jumpConfig // -J 점프 서버(없으면 nil)
 }
 
 type preflightInfo struct {
@@ -729,8 +730,26 @@ goscp_sha256() {
 }
 `
 
-// transferSingleFile은 단일 파일을 임시파일로 스트리밍 수신 → 검증 → .bak 백업 → 원자적 교체 → 최종 3중 검증한다.
-func transferSingleFile(ctx context.Context, client *ssh.Client, entry *sourceEntry, finalPath string, noBak bool, onBytes func(int64)) (string, error) {
+// bakStampFormat은 백업 이름에 넣는 날짜·시간 모양이다: app.conf.261225_0920.bak
+// 끝을 .bak 으로 두는 이유: RHEL 의 network 스크립트·NetworkManager 는 .bak 으로 끝나는 ifcfg-* 만 무시한다.
+const bakStampFormat = "060102_1504"
+
+// bakShHelper는 $1 을 "$1.<날짜_시간>.bak" 으로 복사하고 그 이름을 BAK_FILE 에 남긴다.
+// 같은 분에 또 보내 이름이 이미 있으면 _2, _3 을 붙여 예전 백업을 덮지 않는다.
+const bakShHelper = `
+goscp_bak() {
+  BAK_FILE="$1.$BAK_STAMP.bak"
+  BAK_N=2
+  while [ -e "$BAK_FILE" ] || [ -L "$BAK_FILE" ]; do
+    BAK_FILE="$1.${BAK_STAMP}_$BAK_N.bak"
+    BAK_N=$((BAK_N + 1))
+  done
+  cp -pf -- "$1" "$BAK_FILE"
+}
+`
+
+// transferSingleFile은 단일 파일을 임시파일로 스트리밍 수신 → 검증 → .날짜_시간.bak 백업 → 원자적 교체 → 최종 3중 검증한다.
+func transferSingleFile(ctx context.Context, client *ssh.Client, entry *sourceEntry, finalPath string, bakStamp string, onBytes func(int64)) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf("전송 세션 생성 실패: %w", err)
@@ -738,10 +757,6 @@ func transferSingleFile(ctx context.Context, client *ssh.Client, entry *sourceEn
 	defer sess.Close()
 
 	modeOct := fmt.Sprintf("%04o", entry.mode&0777)
-	noBakFlag := "0"
-	if noBak {
-		noBakFlag = "1"
-	}
 
 	script := fmt.Sprintf(`set -e
 DST=%s
@@ -761,10 +776,10 @@ if [ "$SHA" != "%s" ]; then
   echo "GOSCP_ERR:HASH_MISMATCH:got=$SHA want=%s"
   exit 3
 fi
-BAK=0
-if [ "%s" = "0" ] && { [ -f "$DST" ] || [ -L "$DST" ]; }; then
-  cp -pf -- "$DST" "$DST.bak"
-  BAK=1
+BAK_STAMP=%s
+BAK_FILE=""
+if [ -n "$BAK_STAMP" ] && { [ -f "$DST" ] || [ -L "$DST" ]; }; then
+  goscp_bak "$DST"
 fi
 chmod %s "$TMP"
 mv -f -- "$TMP" "$DST"
@@ -782,8 +797,8 @@ if [ "$FSHA" != "%s" ]; then
   echo "GOSCP_ERR:HASH_MISMATCH:final=$FSHA want=%s"
   exit 4
 fi
-echo "GOSCP_OK:$DST|$FSZ|$FSHA|$BAK"
-`, shellQuote(finalPath), sha256ShHelper, entry.size, entry.size, entry.sha256Hex, entry.sha256Hex, noBakFlag, modeOct, entry.size, entry.size, entry.sha256Hex, entry.sha256Hex)
+echo "GOSCP_OK:$DST|$FSZ|$FSHA|${BAK_FILE##*/}"
+`, shellQuote(finalPath), sha256ShHelper+bakShHelper, entry.size, entry.size, entry.sha256Hex, entry.sha256Hex, shellQuote(bakStamp), modeOct, entry.size, entry.size, entry.sha256Hex, entry.sha256Hex)
 
 	reader, err := entry.openReader()
 	if err != nil {
@@ -818,24 +833,19 @@ echo "GOSCP_OK:$DST|$FSZ|$FSHA|$BAK"
 		return "", fmt.Errorf("원격 완료 응답 파싱 실패: %s", val)
 	}
 	bakInfo := ""
-	if parts[3] == "1" {
-		bakInfo = " (.bak 백업)"
+	if parts[3] != "" {
+		bakInfo = fmt.Sprintf(" (백업 %s)", parts[3])
 	}
 	return fmt.Sprintf("완료 -> %s (%s, sha256:%s)%s", parts[0], formatBytes(entry.size), shortHex(parts[2]), bakInfo), nil
 }
 
 // transferMultiTar는 다중 파일 또는 -r 디렉토리를 tar 스트림으로 스테이징 후 개별 .bak/원자적 이동/전체 3중 검증한다.
-func transferMultiTar(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool, onBytes func(int64)) (string, error) {
+func transferMultiTar(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, bakStamp string, onBytes func(int64)) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf("전송 세션 생성 실패: %w", err)
 	}
 	defer sess.Close()
-
-	noBakFlag := "0"
-	if noBak {
-		noBakFlag = "1"
-	}
 
 	var verifyLines strings.Builder
 	for _, f := range m.files {
@@ -849,6 +859,7 @@ trap 'rm -rf "$STAGE"' EXIT INT TERM
 mkdir -p -- "$STAGE"
 tar -xf - -C "$STAGE" <&3
 %s
+BAK_STAMP=%s
 BAK_CNT=0
 FILE_CNT=0
 while IFS='|' read -r WANT_SZ WANT_SHA WANT_MODE REL; do
@@ -877,8 +888,8 @@ while IFS='|' read -r WANT_SZ WANT_SHA WANT_MODE REL; do
   DST_F="$DEST_ROOT/$REL"
   DST_DIR=$(dirname -- "$DST_F")
   mkdir -p -- "$DST_DIR"
-  if [ "%s" = "0" ] && { [ -f "$DST_F" ] || [ -L "$DST_F" ]; }; then
-    cp -pf -- "$DST_F" "$DST_F.bak"
+  if [ -n "$BAK_STAMP" ] && { [ -f "$DST_F" ] || [ -L "$DST_F" ]; }; then
+    goscp_bak "$DST_F"
     BAK_CNT=$((BAK_CNT + 1))
   fi
   chmod "$WANT_MODE" "$SRC_F"
@@ -902,7 +913,7 @@ done << 'GOSCP_MANIFEST_EOF'
 %sGOSCP_MANIFEST_EOF
 
 echo "GOSCP_OK:$DEST_ROOT|$FILE_CNT|$BAK_CNT"
-`, shellQuote(destRoot), sha256ShHelper, verifyLines.String(), noBakFlag, verifyLines.String())
+`, shellQuote(destRoot), sha256ShHelper+bakShHelper, shellQuote(bakStamp), verifyLines.String(), verifyLines.String())
 
 	pr, pw := io.Pipe()
 	go func() {
@@ -942,7 +953,7 @@ echo "GOSCP_OK:$DEST_ROOT|$FILE_CNT|$BAK_CNT"
 	}
 	bakMsg := ""
 	if parts[2] != "0" {
-		bakMsg = fmt.Sprintf(", .bak %s개", parts[2])
+		bakMsg = fmt.Sprintf(", 백업 %s개 *.%s.bak", parts[2], bakStamp)
 	}
 	return fmt.Sprintf("완료 -> %s (파일 %s개, %s%s)", parts[0], parts[1], formatBytes(m.totalBytes), bakMsg), nil
 }
@@ -988,7 +999,7 @@ func writeManifestTar(w io.Writer, m *sourceManifest, onBytes func(int64)) error
 	return tw.Close()
 }
 
-func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, noBak bool, onBytes func(int64)) (string, error) {
+func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceManifest, destRoot string, bakStamp string, onBytes func(int64)) (string, error) {
 	// 먼저 필요한 하위 디렉토리 생성
 	var dirs []string
 	seen := map[string]bool{}
@@ -1021,7 +1032,7 @@ func transferMultiFallback(ctx context.Context, client *ssh.Client, m *sourceMan
 
 	for _, f := range m.files {
 		dst := path.Join(destRoot, f.relPath)
-		if _, err := transferSingleFile(ctx, client, f, dst, noBak, onBytes); err != nil {
+		if _, err := transferSingleFile(ctx, client, f, dst, bakStamp, onBytes); err != nil {
 			return "", err
 		}
 	}
@@ -1040,10 +1051,13 @@ func transferToHost(host string, m *sourceManifest, topSingleDirName string, rem
 	ctl := registerHost(host)
 	defer unregisterHost(host, ctl)
 
-	client, err := dialSSH(ctl, dnsSem, host, opts.port, opts.user, opts.authMethods, opts.timeout)
+	client, err := dialSSH(ctl, dnsSem, host, opts.port, opts.user, opts.authMethods, opts.timeout, opts.jump)
 	if err != nil {
 		if ctl.wasCanceled() {
 			return hostResult{host: host, outcome: outcomeCanceled, message: "사용자 취소"}
+		}
+		if isJumpConnErr(err) {
+			return hostResult{host: host, outcome: outcomeNetFail, message: err.Error()}
 		}
 		if isRefusedError(err) {
 			return hostResult{host: host, outcome: outcomeRefused, message: fmt.Sprintf("SSH 접속 실패: %v", err)}
@@ -1092,11 +1106,11 @@ func transferToHost(host string, m *sourceManifest, topSingleDirName string, rem
 
 	var okMsg string
 	if m.isSingleFile {
-		okMsg, err = transferSingleFile(ctl.ctx, client, m.files[0], pre.finalPath, opts.noBak, onBytes)
+		okMsg, err = transferSingleFile(ctl.ctx, client, m.files[0], pre.finalPath, opts.bakStamp, onBytes)
 	} else if pre.hasTar {
-		okMsg, err = transferMultiTar(ctl.ctx, client, m, pre.finalPath, opts.noBak, onBytes)
+		okMsg, err = transferMultiTar(ctl.ctx, client, m, pre.finalPath, opts.bakStamp, onBytes)
 	} else {
-		okMsg, err = transferMultiFallback(ctl.ctx, client, m, pre.finalPath, opts.noBak, onBytes)
+		okMsg, err = transferMultiFallback(ctl.ctx, client, m, pre.finalPath, opts.bakStamp, onBytes)
 	}
 	if err != nil {
 		if ctl.wasCanceled() {

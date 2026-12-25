@@ -36,6 +36,7 @@ func TestUsageOptionTable(t *testing.T) {
 	fs.Int("c", defaultConcurrency, "")
 	fs.Int("cf", 0, "")
 	fs.Int("t", 15, "")
+	fs.String("J", "", "")
 	fs.Bool("mkdir", false, "")
 	fs.Bool("no-bak", false, "")
 	fs.Bool("allow-empty", false, "")
@@ -99,7 +100,7 @@ func TestHelpExampleAllOptions(t *testing.T) {
 func TestHelpExampleBunchAndScript(t *testing.T) {
 	d, _ := findOptionDoc("b")
 	text := helpExampleText("goscp", d, false)
-	for _, want := range []string{"svr[1-5]", "svr[6-10]", "(.bak 백업)", "접속불가 (Timeout/Refused/인증실패)", "작업 요약", exampleHostFile + sufResOff} {
+	for _, want := range []string{"svr[1-5]", "svr[6-10]", "(백업 app.conf.261225_0920.bak)", "접속불가 (Timeout/Refused/인증실패)", "작업 요약", exampleHostFile + sufResOff} {
 		if !strings.Contains(text, want) {
 			t.Errorf("-b 예시에 %q 없음:\n%s", want, text)
 		}

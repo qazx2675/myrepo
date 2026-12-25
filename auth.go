@@ -210,13 +210,42 @@ func isAuthError(err error) bool {
 		strings.Contains(msg, "permission denied")
 }
 
+// sshHandshake는 이미 이어진 conn 위에서 SSH 로그인을 하며, timeout 은 로그인 완료까지만 적용한다.
+// 점프 서버 경유 채널은 SetDeadline 을 지원하지 않아서 시간이 지나면 conn 을 닫는 타이머를 쓴다.
+func sshHandshake(conn net.Conn, target string, config *ssh.ClientConfig, timeout time.Duration) (*ssh.Client, error) {
+	timer := time.AfterFunc(timeout, func() { conn.Close() })
+	c, chans, reqs, err := ssh.NewClientConn(conn, target, config)
+	if !timer.Stop() {
+		err = fmt.Errorf("로그인 시간 초과(%v): i/o timeout", timeout)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
 // dialSSH는 DNS 선행 조회, TCP 연결, 로그인 타임아웃(성공 후 즉시 해제), Ctrl+C 취소를 통합 처리한다.
-func dialSSH(ctl *hostCtl, dnsSem chan struct{}, host, port, user string, auth []ssh.AuthMethod, timeout time.Duration) (*ssh.Client, error) {
+// jump 가 있으면(-J) 직접 접속하지 않고 바로 점프 서버를 거친다.
+func dialSSH(ctl *hostCtl, dnsSem chan struct{}, host, port, user string, auth []ssh.AuthMethod, timeout time.Duration, jump *jumpConfig) (*ssh.Client, error) {
+	target := resolveHostTarget(host, port)
+
+	if jump != nil {
+		conn, err := jump.dialVia(ctl.ctx, target, timeout)
+		if err != nil {
+			return nil, err
+		}
+		ctl.setConn(conn)
+		client, err := sshHandshake(conn, target, newSSHClientConfig(user, auth, timeout), timeout)
+		if err != nil {
+			return nil, jump.viaErr(err)
+		}
+		return client, nil
+	}
+
 	if len(auth) == 0 {
 		return nil, errors.New("ssh: unable to authenticate, attempted methods [none], no supported methods remain")
 	}
-	target := resolveHostTarget(host, port)
-
 	if err := lookupHostWithRetry(ctl.ctx, dnsSem, host); err != nil {
 		return nil, fmt.Errorf("DNS 조회 실패: %w", err)
 	}

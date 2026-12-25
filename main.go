@@ -66,11 +66,21 @@ var optionDocs = []optionDoc{
 	{"t", "<초>", "15", "SSH 접속 제한시간(초, 전송 중엔 미적용)", []string{
 		"TCP 연결 + SSH 핸드셰이크 + 로그인까지만 적용되며, 로그인 후 대용량 전송 중에는 끊기지 않습니다.",
 	}},
+	{"J", "<점프서버>", "(없음)", "점프 서버 경유 전송: 모든 대상에 이 서버를 거쳐 접속 (계정 root, 포트 22)", []string{
+		"gossh -J 와 같습니다. 직접 접속은 해 보지 않고 바로 점프 서버를 거치며, -w 목록(세 칸 목록 포함)·단일 scp·-r 에서 모두 됩니다.",
+		"파일은 점프 서버를 지나가기만 하고 그 서버 디스크에는 남지 않습니다. 점프 서버에 설치할 것도 없습니다(TCP 포워딩).",
+		"점프 서버 계정은 root, 포트는 22 만 씁니다. 대상 서버는 -u(기본 root), -P(기본 22)를 따릅니다. 대상 이름은 점프 서버가 해석합니다.",
+		"점프 서버 인증은 대상과 똑같이 -i / 기본 키 / -p 를 씁니다. 점프 서버에는 한 번만 접속해서 모든 대상이 같이 씁니다.",
+		fmt.Sprintf("동시 전송 수는 자동으로 %d대까지입니다(용량별 상한이 더 낮으면 그 값). -c 로 줄이고 -cf 로 강제 지정합니다.", jumpConcurrencyCap),
+		"점프 서버 접속이 실패하거나 포워딩이 막혀 있으면(AllowTcpForwarding no) [점프] 안내를 한 번 찍고 대상들은 접속불가가 됩니다.",
+	}},
 	{"mkdir", "", "false", "원격 디렉토리 부재 시 묻지 않고 자동 생성", []string{
 		"미지정 시 디렉토리가 없는 호스트를 모아둔 뒤 작업 말미에 생성 후 재전송할지(y/N) 묻습니다.",
 	}},
-	{"no-bak", "", "false", "기존 원격 파일 .bak 백업 생략", []string{
-		"기본값은 원격에 파일이 이미 존재하면 <파일명>.bak 으로 백업한 뒤 원자적으로 교체합니다.",
+	{"no-bak", "", "false", "기존 원격 파일 백업(.날짜_시간.bak) 생략", []string{
+		"기본값은 원격에 파일이 이미 존재하면 <파일명>.261225_0920.bak(년월일_시분) 으로 백업한 뒤 원자적으로 교체합니다.",
+		"보낼 때마다 새 백업이 남고 예전 백업은 덮지 않습니다. 같은 분에 또 보내면 _2, _3 이 붙습니다(app.conf.261225_0920_2.bak).",
+		"날짜·시간은 goscp 를 실행한 서버의 시작 시각이라, 한 번 보낸 백업은 모든 서버에서 이름이 같습니다.",
 	}},
 	{"allow-empty", "", "false", "0바이트(빈 파일) 전송 허용", []string{
 		"실수로 빈 파일로 원격 설정을 덮어쓰는 사고를 막기 위해 기본적으로 0바이트 원본은 차단됩니다.",
@@ -89,7 +99,7 @@ var optionDocs = []optionDoc{
 	}},
 	{"dnlgjawkrdjqghkrdls", "", "false", "공유 스토리지 다중 쓰기 승인", []string{
 		"여러 서버가 NFS/autofs(/user/ 등) 같은 공유 스토리지에 동시에 쓰는 것은 기본 차단되며, 이 옵션을 주면 전송합니다.",
-		"/, /etc/passwd, /boot 같은 시스템 경로는 막지 않습니다. 기존 파일은 .bak 으로 백업한 뒤 교체합니다.",
+		"/, /etc/passwd, /boot 같은 시스템 경로는 막지 않습니다. 기존 파일은 .날짜_시간.bak 으로 백업한 뒤 교체합니다.",
 	}},
 }
 
@@ -106,6 +116,7 @@ func buildUsageText(name string) string {
 	fmt.Fprintf(&b, "사용법 (병렬 모드): %s -w <호스트파일> [옵션] <로컬경로...> <원격경로>\n", name)
 	fmt.Fprintf(&b, "사용법 (서버마다 다른 파일): %s -w <목록파일> [옵션]    (목록 한 줄: 서버  파일  /목적지)\n", name)
 	fmt.Fprintf(&b, "사용법 (단일 모드): %s [옵션] <로컬경로...> [user@]호스트:<원격경로>\n", name)
+	fmt.Fprintf(&b, "점프 서버 경유(-J): %s -J <점프서버> -w <호스트파일> <로컬경로...> <원격경로>    (단일 모드도 같음)\n", name)
 	fmt.Fprintf(&b, "옵션별 실제 사용 예시: %s -h <옵션> [<옵션> ...]   (예: %s -h -b, %s -h r, %s -h scp)\n\n", name, name, name, name)
 
 	b.WriteString("[옵션 표]\n")
@@ -154,6 +165,7 @@ type runSummary struct {
 	offFile                     string
 	refusedFile                 string
 	cancelFile                  string
+	jumpName                    string // -J 를 준 경우에만: 점프 서버 이름
 }
 
 func printSummary(s runSummary) {
@@ -164,6 +176,9 @@ func printSummary(s runSummary) {
 		fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대, 파일 %d 건 (소요시간: %v)\n", s.total, s.jobs, s.elapsed)
 	} else {
 		fmt.Fprintf(os.Stderr, "총 대상 서버 : %d 대 (소요시간: %v)\n", s.total, s.elapsed)
+	}
+	if s.jumpName != "" {
+		fmt.Fprintf(os.Stderr, " 점프 서버 : %s (모든 대상 경유)\n", s.jumpName)
 	}
 	fmt.Fprintf(os.Stderr, " 동시 전송 수 : %d\n", s.concurrency)
 	fmt.Fprintln(os.Stderr, colorize(colorGreen, fmt.Sprintf(" 정상 복사·검증 완료 : %d %s", s.success, unit)))
@@ -234,8 +249,9 @@ func runCLI(argv []string) int {
 	concurrency := fs.Int("c", defaultConcurrency, "동시 전송 수")
 	forceConcurrency := fs.Int("cf", 0, "동시 전송 수 강제 지정 (용량·/user/ 자동 제한 무시)")
 	timeoutSec := fs.Int("t", 15, "접속 타임아웃 초 (기본 15초)")
+	jumpSpec := fs.String("J", "", "점프 서버 호스트명: 모든 대상에 이 서버를 거쳐 접속 (계정 root, 포트 22)")
 	mkdirMode := fs.Bool("mkdir", false, "원격 디렉토리 부재 시 자동 생성")
-	noBak := fs.Bool("no-bak", false, "기존 원격 파일 .bak 백업 생략")
+	noBak := fs.Bool("no-bak", false, "기존 원격 파일 백업(.날짜_시간.bak) 생략")
 	allowEmpty := fs.Bool("allow-empty", false, "0바이트 빈 파일 전송 허용")
 	bMode := fs.Bool("b", false, "clush 스타일 동일 결과 호스트 묶음 출력")
 	mMode := fs.Bool("m", false, "행리스트보기 (60초 이상 진행 중 호스트)")
@@ -268,6 +284,18 @@ func runCLI(argv []string) int {
 	stderrTTY = isCharDevice(os.Stderr)
 	colorEnabled = !*scriptMode && stderrTTY
 	colorOutEnabled = !*scriptMode && stdoutTTY
+
+	jumpHost := ""
+	var jumpErr error
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "J" { // -J "" 처럼 빈 값도 직접 접속으로 넘어가지 않고 오류로 알린다
+			jumpHost, jumpErr = parseJumpHost(*jumpSpec)
+		}
+	})
+	if jumpErr != nil {
+		fmt.Fprintf(os.Stderr, "-J 값이 올바르지 않습니다: %v (형식: -J 호스트명)\n", jumpErr)
+		return 1
+	}
 
 	args := fs.Args()
 	cleanHostFile := strings.TrimPrefix(*hostFile, "^")
@@ -376,6 +404,16 @@ func runCLI(argv []string) int {
 	net.DefaultResolver = &net.Resolver{PreferGo: true}
 	dnsSem := make(chan struct{}, dnsLookupConcurrency)
 	timeout := time.Duration(*timeoutSec) * time.Second
+	bakStamp := ""
+	if !*noBak {
+		bakStamp = time.Now().Format(bakStampFormat)
+	}
+
+	var jump *jumpConfig
+	if jumpHost != "" {
+		jump = newJumpConfig(jumpHost, jumpPort, authMethods, timeout)
+		defer jump.close()
+	}
 
 	startInterruptHandler()
 
@@ -390,9 +428,10 @@ func runCLI(argv []string) int {
 			authMethods:   authMethods,
 			pmMode:        *pmMode,
 			allowMkdir:    *mkdirMode,
-			noBak:         *noBak,
+			bakStamp:      bakStamp,
 			multiHost:     false,
 			dangerConfirm: *dangerConfirm,
+			jump:          jump,
 		}
 
 		res := runSingleTransfer(singleTarget.Host, manifest, topSingleDirName, remoteDest, opts, dnsSem, !*scriptMode)
@@ -468,6 +507,12 @@ func runCLI(argv []string) int {
 		}
 	}
 	effectiveConcurrency, limitNotice := calcEffectiveConcurrency(*concurrency, *forceConcurrency, maxBytes, localSources)
+	if jump != nil && *forceConcurrency <= 0 && effectiveConcurrency > jumpConcurrencyCap {
+		effectiveConcurrency = jumpConcurrencyCap
+		if len(hosts) > jumpConcurrencyCap { // 대상이 상한보다 적으면 달라지는 것이 없어 알리지 않음
+			limitNotice = fmt.Sprintf("[안전장치] 점프 서버 경유 전송이라 동시 전송 수를 %d대로 제한합니다. (강제 지정: -cf <숫자>)", jumpConcurrencyCap)
+		}
+	}
 	if limitNotice != "" && !*scriptMode {
 		fmt.Fprintln(os.Stderr, colorize(colorYellow, limitNotice))
 	}
@@ -492,10 +537,11 @@ func runCLI(argv []string) int {
 		authMethods:   authMethods,
 		pmMode:        *pmMode,
 		allowMkdir:    *mkdirMode,
-		noBak:         *noBak,
+		bakStamp:      bakStamp,
 		multiHost:     len(hosts) > 1,
 		dangerConfirm: *dangerConfirm,
 		bunchMode:     bunchMode,
+		jump:          jump,
 	}
 
 	startTime := time.Now()
@@ -537,6 +583,7 @@ func runCLI(argv []string) int {
 			if !*scriptMode {
 				fmt.Fprintf(os.Stderr, "재검증 중(%d대, 낮은 동시성으로 재시도)...\n", len(jobHosts(jobsAt(retry))))
 			}
+			jump.beginRecheck()
 			retryOpts := opts
 			if retryOpts.timeout > retryConnectTimeout {
 				retryOpts.timeout = retryConnectTimeout
@@ -653,6 +700,7 @@ func runCLI(argv []string) int {
 			offFile:         offFilename,
 			refusedFile:     refusedFilename,
 			cancelFile:      cancelFilename,
+			jumpName:        jumpHost,
 		}
 		if jobMode {
 			sum.jobs = len(jobs)

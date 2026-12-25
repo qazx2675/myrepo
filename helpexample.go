@@ -6,6 +6,7 @@ package main
 // calcEffectiveConcurrency 등)에 넣어 만든다.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,13 +26,14 @@ const colorHelpOpt = "\033[1;35m"
 const (
 	exampleHostFile = "hostnamefile"
 	exampleJobFile  = "joblist"
+	exampleJumpHost = "jumphost"
 )
 
 var exampleElapsed = 2*time.Second + 41372915*time.Nanosecond
 
 const (
 	exampleConfMsg    = "완료 -> /etc/myapp/app.conf (1.2KB, sha256:9f86d081884c)"
-	exampleConfBakMsg = "완료 -> /etc/myapp/app.conf (1.2KB, sha256:9f86d081884c) (.bak 백업)"
+	exampleConfBakMsg = "완료 -> /etc/myapp/app.conf (1.2KB, sha256:9f86d081884c) (백업 app.conf.261225_0920.bak)"
 	exampleTmpMsg     = "완료 -> /tmp/app.conf (1.2KB, sha256:9f86d081884c)"
 )
 
@@ -43,7 +45,7 @@ var scpTopicDoc = optionDoc{
 	summary: "단일 표준 scp 호환 모드 (-w 미지정)",
 	detail: []string{
 		"-w 없이 'goscp [옵션] <로컬경로...> [user@]호스트:<원격경로>' 형태로 단일 서버에 빠르게 전송합니다.",
-		"64MB 이하 파일은 메모리 버퍼에서 스트리밍하며, 완료 후 도착 경로·크기·SHA-256 3중 검증 및 .bak 백업을 동일하게 수행합니다.",
+		"64MB 이하 파일은 메모리 버퍼에서 스트리밍하며, 완료 후 도착 경로·크기·SHA-256 3중 검증 및 .날짜_시간.bak 백업을 동일하게 수행합니다.",
 		"결과 파일(_res_*)은 생성하지 않으며, 키 인증 실패 시 터미널에서 비밀번호를 1회 물어봅니다.",
 	},
 }
@@ -185,6 +187,7 @@ type exampleRun struct {
 	script      bool
 	pm          bool
 	concurrency int
+	jump        string
 	before      func()
 }
 
@@ -266,6 +269,7 @@ func (r exampleRun) run() {
 		offFile:         exampleHostFile + sufResOff,
 		refusedFile:     exampleHostFile + sufResRefused,
 		cancelFile:      exampleHostFile + sufResCancel,
+		jumpName:        r.jump,
 	})
 }
 
@@ -444,6 +448,30 @@ func helpExamples() map[string][]helpExample {
 				exampleRun{hosts: hosts11, msgs: sameMsgs(hosts11, exampleTmpMsg), unreachable: []string{"svr11"}}.run()
 			},
 		}},
+		"J": {
+			{
+				args: []string{"-J", exampleJumpHost, "-w", exampleHostFile, "-c", "50", "./app.conf", "/tmp/app.conf"},
+				note: "모든 서버에 " + exampleJumpHost + " 를 거쳐 보냅니다(직접 접속은 해 보지 않음). 결과 줄은 직접 보낼 때와 같습니다.",
+				run: func() {
+					exampleRun{hosts: hosts10, msgs: sameMsgs(hosts10, exampleTmpMsg), concurrency: 50, jump: exampleJumpHost}.run()
+				},
+			},
+			{
+				args: []string{"-J", exampleJumpHost, "-r", "./pkg_dir", "svr1:/opt/"},
+				note: "단일 scp 모드와 -r 에서도 같습니다. 서버마다 다른 파일을 보내는 목록이면 'goscp -J " + exampleJumpHost + " -w " + exampleJobFile + "' 입니다.",
+				run: func() {
+					fmt.Fprintln(os.Stdout, colorizeOut(colorGreen, "svr1: 완료 -> /opt/pkg_dir (파일 4개, 12.40MB)"))
+				},
+			},
+			{
+				args: []string{"-J", exampleJumpHost, "-w", exampleHostFile, "./app.conf", "/tmp/app.conf"},
+				note: "점프 서버에 접속하지 못하거나 포워딩이 막혀 있을 때 한 번만 나오는 안내입니다. 이때 대상들은 모두 접속불가가 됩니다.",
+				run: func() {
+					fmt.Fprintln(os.Stderr, colorize(colorYellow, jumpConnectFailMsg(errors.New("dial tcp 10.0.0.5:22: i/o timeout"))))
+					fmt.Fprintln(os.Stderr, colorize(colorYellow, jumpNoForwardMsg))
+				},
+			},
+		},
 		"mkdir": {{
 			args: []string{"-w", exampleHostFile, "-mkdir", "./app.conf", "/opt/newdir/app.conf"},
 			note: "원격 상위 디렉토리(/opt/newdir)가 없어도 묻지 않고 즉시 생성한 뒤 복사합니다.",
@@ -453,7 +481,7 @@ func helpExamples() map[string][]helpExample {
 		}},
 		"no-bak": {{
 			args: []string{"-w", exampleHostFile, "-no-bak", "./app.conf", "/etc/myapp/app.conf"},
-			note: "기존 파일이 있어도 .bak 백업 파일을 만들지 않고 바로 원자적 교체합니다.",
+			note: "기존 파일이 있어도 백업 파일(.날짜_시간.bak)을 만들지 않고 바로 원자적 교체합니다.",
 			run:  defaultCopyRun().run,
 		}},
 		"allow-empty": {
@@ -474,7 +502,7 @@ func helpExamples() map[string][]helpExample {
 		},
 		"b": {{
 			args: []string{"-w", exampleHostFile, "-b", "./app.conf", "/etc/myapp/app.conf"},
-			note: "svr1~5 는 기존 파일이 있어 .bak 생성, svr6~10 은 신규 복사, svr11 은 응답 없는 서버 예시입니다.",
+			note: "svr1~5 는 기존 파일이 있어 백업 생성, svr6~10 은 신규 복사, svr11 은 응답 없는 서버 예시입니다.",
 			run: func() {
 				exampleRun{
 					hosts:       hosts11,

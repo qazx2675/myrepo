@@ -349,7 +349,7 @@ func (n *mockNode) execPreflight(script string, ch ssh.Channel) uint32 {
 
 func (n *mockNode) execSingleFile(script string, ch ssh.Channel) uint32 {
 	dst := extractAssign(script, "DST")
-	noBak := strings.Contains(script, `if [ "1" = "0" ]`)
+	bakStamp := extractAssign(script, "BAK_STAMP")
 
 	reExpect := regexp.MustCompile(`if \[ "\$SZ" != "(\d+)" \]; then[\s\S]*?if \[ "\$SHA" != "([0-9a-f]+)" \]; then[\s\S]*?chmod ([0-7]+) "\$TMP"`)
 	m := reExpect.FindStringSubmatch(script)
@@ -379,24 +379,24 @@ func (n *mockNode) execSingleFile(script string, ch ssh.Channel) uint32 {
 	}
 
 	dstLocal := n.mapPath(dst)
-	bak := 0
-	if !noBak {
+	bak := ""
+	if bakStamp != "" {
 		if oldBytes, err := os.ReadFile(dstLocal); err == nil {
-			_ = os.WriteFile(dstLocal+".bak", oldBytes, 0644)
-			bak = 1
+			_ = os.WriteFile(dstLocal+"."+bakStamp+".bak", oldBytes, 0644)
+			bak = path.Base(dst) + "." + bakStamp + ".bak"
 		}
 	}
 	if err := os.WriteFile(dstLocal, data, 0644); err != nil {
 		fmt.Fprintf(ch.Stderr(), "write failed: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(ch, "GOSCP_OK:%s|%d|%s|%d\n", dst, len(data), gotSHA, bak)
+	fmt.Fprintf(ch, "GOSCP_OK:%s|%d|%s|%s\n", dst, len(data), gotSHA, bak)
 	return 0
 }
 
 func (n *mockNode) execMultiTar(script string, ch ssh.Channel) uint32 {
 	destRoot := extractAssign(script, "DEST_ROOT")
-	noBak := strings.Contains(script, `if [ "1" = "0" ]`)
+	bakStamp := extractAssign(script, "BAK_STAMP")
 
 	destLocal := n.mapPath(destRoot)
 	if err := os.MkdirAll(destLocal, 0755); err != nil {
@@ -424,9 +424,9 @@ func (n *mockNode) execMultiTar(script string, ch ssh.Channel) uint32 {
 		if err != nil {
 			return 1
 		}
-		if !noBak {
+		if bakStamp != "" {
 			if oldBytes, err := os.ReadFile(target); err == nil {
-				_ = os.WriteFile(target+".bak", oldBytes, 0644)
+				_ = os.WriteFile(target+"."+bakStamp+".bak", oldBytes, 0644)
 				bakCnt++
 			}
 		}
@@ -496,10 +496,11 @@ func TestParallelSCPAndIntegrity(t *testing.T) {
 		t.Fatalf("재전송 실패: exit=%d", code)
 	}
 	for idx, n := range nodes {
-		bak, err := os.ReadFile(n.mapPath("/opt/app/app.conf.bak"))
-		if err != nil {
-			t.Fatalf("노드 %d .bak 파일 미생성: %v", idx, err)
+		baks, _ := filepath.Glob(n.mapPath("/opt/app/app.conf.*.bak"))
+		if len(baks) != 1 || !regexp.MustCompile(`app\.conf\.\d{6}_\d{4}\.bak$`).MatchString(baks[0]) {
+			t.Fatalf("노드 %d 백업 파일 이름: %v", idx, baks)
 		}
+		bak, _ := os.ReadFile(baks[0])
 		if string(bak) != "hello goscp parallel world\nline2\n" {
 			t.Fatalf("노드 %d .bak 내용 불일치: %q", idx, string(bak))
 		}
@@ -912,6 +913,29 @@ func TestMultiTarKeepsModTime(t *testing.T) {
 		}
 		if !fi.ModTime().Equal(mt) {
 			t.Errorf("%s 수정 시각 = %v, want %v", rel, fi.ModTime().UTC(), mt)
+		}
+	}
+}
+
+// 같은 분에 여러 번 백업해도 이름이 겹치지 않고 예전 백업이 모두 남아야 한다(실제 sh 로 확인).
+func TestBackupNeverOverwrites(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh 없음")
+	}
+	dst := filepath.Join(t.TempDir(), "my app.conf")
+	for _, v := range []string{"v1", "v2", "v3"} {
+		if err := os.WriteFile(dst, []byte(v), 0640); err != nil {
+			t.Fatal(err)
+		}
+		script := "set -e\nBAK_STAMP='261225_0920'\n" + bakShHelper + "goscp_bak " + shellQuote(dst)
+		if out, err := exec.Command(sh, "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	for suffix, want := range map[string]string{"": "v1", "_2": "v2", "_3": "v3"} {
+		if b, _ := os.ReadFile(dst + ".261225_0920" + suffix + ".bak"); string(b) != want {
+			t.Errorf("백업%s 내용 %q, 기대 %q", suffix, b, want)
 		}
 	}
 }
