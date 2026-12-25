@@ -76,6 +76,10 @@ newhost_template_7=
 newhost_template_8=
 newhost_template_9=
 
+# 공용 템플릿(이 파일과 같은 디렉터리의 newhost_templates.txt)을 고를 때 선택하는 인프라 목록. 공백으로 나열.
+# 비워 두면 SEC SLSI MSOL MDP
+newhost_infra=SEC SLSI MSOL MDP
+
 # (v0.8.0) gossh 작업(s 키)의 실행 위치 기준 대수 — 이 대수 이하는 os8 gossh 로 실행(접속불가는 os6_mgmt 경유 재실행), 초과하면 전량 os6_mgmt 경유
 # 숫자 (1 이상). 비우거나 숫자가 아니면 1000
 work_os6_over=

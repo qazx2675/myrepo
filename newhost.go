@@ -480,6 +480,7 @@ type nhOp struct {
 	target string
 	tpl    int // -1 = 템플릿 지정 없음
 	cols   [][2]string
+	ext    *nhVals // 공용 템플릿 지정 (tpl = -1)
 }
 
 var nhHostRangeRe = regexp.MustCompile(`^(.*?)([0-9]+)-(.*?)([0-9]+)$`)
@@ -557,7 +558,7 @@ func nhTargets(rows []nhRow, target string) ([]int, error) {
 }
 
 // nhParseAssign: 지정 한 줄 → 지정 목록 (모두 검사한 뒤에만 적용하도록 먼저 파싱만 한다)
-func nhParseAssign(line string, tpls []nhTpl) ([]nhOp, error) {
+func nhParseAssign(line string, tpls []nhTpl, shared ...func(string) (nhVals, bool)) ([]nhOp, error) {
 	var ops []nhOp
 	cur := -1
 	for _, tok := range strings.Fields(line) {
@@ -582,6 +583,13 @@ func nhParseAssign(line string, tpls []nhTpl) ([]nhOp, error) {
 				continue
 			}
 			idx, ok := nhFindTpl(tpls, right)
+			if !ok && len(shared) > 0 {
+				if v, found := shared[0](right); found {
+					ops = append(ops, nhOp{target: left, tpl: -1, ext: &v})
+					cur = len(ops) - 1
+					continue
+				}
+			}
 			if !ok {
 				return nil, fmt.Errorf("%q: 템플릿 %q 없음 (번호·별칭·이름)", tok, right)
 			}
@@ -590,7 +598,7 @@ func nhParseAssign(line string, tpls []nhTpl) ([]nhOp, error) {
 		}
 	}
 	for _, op := range ops {
-		if op.tpl < 0 && len(op.cols) == 0 {
+		if op.tpl < 0 && op.ext == nil && len(op.cols) == 0 {
 			return nil, fmt.Errorf("%q: 지정할 템플릿(=번호) 또는 열(os=…)이 없음", op.target)
 		}
 	}
@@ -639,7 +647,7 @@ func newhostHistFiles(stateDir, awxDir string) []string {
 	for _, pat := range pats {
 		ms, _ := filepath.Glob(pat)
 		for _, p := range ms {
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && filepath.Base(p) != newhostSharedName { // 공용 템플릿 파일은 이력이 아님
 				all = append(all, fm{p, fi.ModTime()})
 			}
 		}

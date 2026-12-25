@@ -7,6 +7,7 @@
 | 파일/폴더 | 역할 | 비고 |
 |---|---|---|
 | `main.go` | 최상단 빈 변수(9개 + `awx_profile_1~9` + 변경 키 4개 `enable_ip_change`·`enable_ldap_change`·`ip_engine`·`ldap_engine` + 0.8.0 `newhost_template_1~9`·`work_os6_over` = 32개) + CLI 분기(무인자 리포트·--start/--stop/--restart·snapshot·done·request 포함) + 상수(주기/대기/정체 시간) · `--admin`(0.7.0) · `-user`(0.7.3, `splitUser`) · `newhost`·`s`(0.8.0, 해당 CLI 진입) · `work-relay`(내부용, os6_mgmt → os8_mgmt 기록 중계) | 실행 대상 |
+| `newhost_shared.go` · `conf/newhost_templates.txt` | 신규 설치 양식의 공용 템플릿 160개: 파일 읽기, 이름 인식(조각 순서 무관), `? 검색어` 선택 화면, 인프라 선택. 이력 추천에는 쓰지 않음 |
 | `daemon.go` | 데몬 루프: queue 수거·경로 판별·ping 감시·준비확인·스케줄·run 큐. `step` 이 `fenced()`(`ownerCheck`)로 다른 데몬 출현을 감지하면 저장 없이 loop 종료 | 상태기계 중추 |
 | `state.go` | Job/Host 구조체, JSON 원자 저장/복원 (재기동 후 이어하기) | 상태 영속화 |
 | `icmp.go` | raw 소켓 ping (echo id+seq 로 호스트 매핑) | local 경로 |
