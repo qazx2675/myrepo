@@ -5,6 +5,7 @@
 # 흐름
 #   1. 작업 계정(user) 선택      : 메뉴 또는 환경변수 LDAPC_USER
 #   2. 대상 목록 ${user}.txt       : hostname 한 줄에 하나 (없으면 양식을 만들어 주고 종료)
+#                                  "hostname 인프라" 로 쓰면 그 줄은 그 인프라로 설정 (인프라가 여럿이면 인프라별로 차례로 실행)
 #                                  -hosts <파일> 이면 그 파일(hostname 또는 "hostname 새IP")을 씀
 #   3. 저장된 인프라 선택 또는 수동 입력 -> 서비스 재시작 Y/N -> (N 이면) auto.appl 이동 Y/N
 #   4. dry-run -> 요약 -> "적용할까요? (y/N)" -> 적용 -> 적용에 성공한 노드만 체크 -> 안내
@@ -100,10 +101,11 @@ EOF
             Ctrl+C 130, kill(TERM) 143. 사용자가 y/N 에서 N 으로 취소하면 0 입니다.
 
 파일 (모두 이 스크립트가 있는 폴더 기준, 다른 곳에서 실행해도 같음)
-  ./<계정>.txt                   대상 목록(hostname 만). 없으면 양식을 만들고 끝냄
+  ./<계정>.txt                   대상 목록. 한 줄에 "hostname" 또는 "hostname 인프라" (-h run). 없으면 양식을 만들고 끝냄
   conf/ldap_config.conf          인프라 설정 (bindpw 가 있으므로 권한 600, git 제외)
   conf/assets.txt                자산현황 "hostname 사이트" (탭 또는 공백)
   work/<계정>_<시각>.<무작위>/   -hosts 로 실행할 때마다 만드는 폴더 (<계정>.txt, targets.txt)
+                                 <계정>.txt 에 인프라를 적어 적용할 때도 만듦 (인프라별 hostname 목록, gossh -w 용)
   LOG/<계정>.log                 화면에 나온 내용(색 제거, 권한 600). bindpw 와 비밀번호는 남기지 않음
   ../ldap_check/ldap_check.sh    체크에 쓰는 스크립트 (위쪽 ldap_check_dir 로 위치를 바꿀 수 있음)
 EOF
@@ -123,7 +125,9 @@ help_run() {
 
 진행 순서
   1) 계정 선택(메뉴 또는 LDAPC_USER) 과 ./<계정>.txt 확인. 없으면 양식을 만들고 끝냄
+     한 줄에 "hostname 인프라" 로 쓰면 그 줄은 적은 인프라로 설정합니다 (아래 '줄마다 인프라 지정')
   2) 저장된 인프라 중에서 번호로 선택하거나, 수동 입력(설정 추가/일회성 적용/CCC 설정 추가)을 고름 (-h manual)
+     모든 줄에 인프라를 적었으면 이 선택은 건너뜁니다. 인프라를 적지 않은 줄에만 여기서 고른 인프라를 씁니다
      CCC 인프라는 1~3자리 번호를 입력하고, 자산현황에 없는 서버가 있으면 이번 실행용 사이트를 고름(일회성 제외, -h site)
   3) "서비스를 재시작할까요? (Y/N)"   기본값이 없어 Enter 만 누르면 다시 묻습니다
        Y -> 적용 후 autofs, sssd 또는 nslcd, chronyd 또는 ntpd 를 재시작
@@ -174,6 +178,19 @@ help_run() {
   - 엔진은 SSH 비밀번호를 명령행 인자로 받아 gossh 에 넘기므로 실행 중에는 관리 서버의 프로세스 목록에서 보일 수 있습니다.
     키 인증을 쓰고, 믿을 수 있는 관리 서버에서만 실행하십시오.
   - 실제 LDAP 로그인, id 조회는 확인하지 않습니다. 설정 파일과 /appl 마운트만 확인합니다.
+
+줄마다 인프라 지정 (./<계정>.txt)
+  - 한 줄에 "hostname 인프라" 로 쓰면 그 줄은 그 인프라로 설정합니다. 인프라를 적지 않은 줄은 인프라 선택 메뉴에서 고른 인프라를 씁니다.
+      node01             <- 메뉴에서 고른 인프라
+      node02 nv          <- 인프라 nv
+      node03 ccc12       <- CCC 인프라 ccc, 번호 12 (binddn 의 {N} -> 12)
+      node04 7           <- 숫자만: 설정에 CCC 인프라가 하나뿐이면 그 인프라, 번호 7
+      node05 ccc         <- CCC 인프라 ccc, 번호는 실행할 때 물음
+  - 인프라 이름은 설정의 이름과 대소문자까지 같아야 합니다. 같은 이름의 인프라가 있으면 그 인프라가 먼저입니다(예: 인프라 n3 가 있으면 n3 은 n3).
+    없는 이름이면 실행을 멈추고 줄 번호와 쓸 수 있는 인프라를 보여 줍니다. 노드는 바꾸지 않습니다.
+  - 인프라(와 CCC 번호)가 여럿이면 인프라별로 차례로 실행합니다. 인프라마다 사이트 선택, 재시작 질문, dry-run, 요약, "적용할까요?" 를
+    따로 묻고, 마지막에 인프라별 결과를 보여 줍니다. -check 도 인프라별로 체크합니다. -rollback 은 인프라와 상관없이 되돌립니다.
+  - 둘째 칸에 IP 를 쓰면 오류입니다. 새 IP 는 -hosts 파일에만 씁니다 (-hosts 파일에는 인프라를 쓰지 않습니다).
 EOF
 }
 
@@ -1066,6 +1083,11 @@ on_signal() {
 	kill_jobs
 	echo
 	case $STAGE in
+	groups)
+		if [[ -n $(groups_applied) ]]; then
+			printf '%s%s%s\n' "$C_RED" "[!] $1 로 인프라별 실행을 중단했습니다. 적용을 시작한 인프라:$(groups_applied). 그 노드들은 이미 바뀌었을 수 있습니다." "$C_RST"
+			printf '%s%s%s\n' "$C_RED" "    상태 확인: LDAPC_USER=${user} $(q "$self") -check" "$C_RST"
+		fi ;;
 	apply|check)
 		printf '%s%s%s\n' "$C_RED" "[!] $1 로 중단했습니다. 적용 도중이었으므로 일부 노드가 이미 바뀌었을 수 있습니다." "$C_RST"
 		printf '%s%s%s\n' "$C_RED" "    상태 확인: LDAPC_USER=${user} $(q "$self") -check ${TARGETS_SHOW:+-hosts $(q "$TARGETS_SHOW")}" "$C_RST"
@@ -1144,26 +1166,31 @@ make_template() {
 	cat >"$TARGET" <<EOF
 # ${user} 작업 대상 목록  (ldap_change.sh 가 읽는 파일)
 #
-# 형식: 한 줄에 hostname 하나
+# 형식: 한 줄에 "hostname" 또는 "hostname 인프라"
 #   - hostname 은 conf/assets.txt(자산현황)의 hostname 과 같게 씁니다. 사이트는 거기서 찾습니다.
+#   - 인프라를 적으면 그 줄은 그 인프라로 설정합니다. 적지 않은 줄은 실행할 때 메뉴에서 고른 인프라를 씁니다.
+#     CCC 인프라는 이름 뒤에 번호를 붙이거나(ccc12) 숫자만(12) 쓰면 {N} 에 그 번호가 들어갑니다.
 #   - '#' 로 시작하는 줄과 빈 줄은 무시합니다.
 #   - 같은 hostname 을 두 번 쓰면 안 됩니다.
 #   - 새 IP 를 함께 쓰려면(VIP 대역 판단) 이 파일이 아니라 ./ldap_change.sh -hosts <파일> 을 쓰십시오.
 #
 # 예)
 # node01
-# node02
+# node02 n3
+# node03 ccc12
 
 EOF
 }
 
-T_HOST=(); T_IP=()
+T_HOST=(); T_IP=(); T_ISPEC=(); T_LINENO=()
 # parse_targets <파일> <새 IP 허용 0|1> : 0=정상, 1=유효한 줄 없음, 2=형식 오류(오류 줄을 화면에 보임)
+#   새 IP 를 허용하지 않는 파일(${user}.txt)의 둘째 칸은 인프라다. 적은 그대로 T_ISPEC 에 두고(없으면 빈 값),
+#   설정 파일을 읽은 뒤 resolve_line_infras 가 인프라 이름과 CCC 번호로 바꾼다.
 parse_targets() {
 	local file=$1 allow_ip=$2
-	T_HOST=(); T_IP=()
+	T_HOST=(); T_IP=(); T_ISPEC=(); T_LINENO=()
 	local -A seen=()
-	local line lineno=0 nbad=0 n ip ok o h0
+	local line lineno=0 nbad=0 n ip ok o h0 spec
 	local -a flds
 	while IFS= read -r line || [[ -n $line ]]; do
 		lineno=$((lineno + 1))
@@ -1174,10 +1201,23 @@ parse_targets() {
 		read -r -a flds <<<"$line"
 		n=${#flds[@]}
 		h0=${flds[0]}
+		spec=""
 		if [[ $n -ge 2 && $allow_ip -eq 0 ]]; then
-			err "  ${lineno}행: '${line}'  -> 둘째 칸이 있습니다. ${user}.txt 에는 hostname 만 씁니다."
-			err "          새 IP 를 함께 쓰려면 -hosts <파일> 을 쓰십시오 (./ldap_change.sh -h hosts)"
-			nbad=$((nbad + 1)); continue
+			if [[ ${flds[1]} =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+				err "  ${lineno}행: '${line}'  -> 둘째 칸에 IP 가 있습니다. ${user}.txt 의 둘째 칸에는 인프라만 씁니다."
+				err "          새 IP 를 함께 쓰려면 -hosts <파일> 을 쓰십시오 (./ldap_change.sh -h hosts)"
+				nbad=$((nbad + 1)); continue
+			fi
+			if [[ $n -gt 2 ]]; then
+				err "  ${lineno}행: '${line}'  -> \"hostname\" 또는 \"hostname 인프라\" 형식이 아닙니다 (칸 ${n}개)"
+				nbad=$((nbad + 1)); continue
+			fi
+			if [[ ! ${flds[1]} =~ ^[A-Za-z0-9_-]+$ ]]; then
+				err "  ${lineno}행: '${line}'  -> 인프라 이름이 올바르지 않습니다 (영문, 숫자, _ - 만): ${flds[1]}"
+				nbad=$((nbad + 1)); continue
+			fi
+			spec=${flds[1]}
+			n=1   # 둘째 칸은 인프라이므로 아래 IP 검사에서 뺀다
 		fi
 		if [[ $n -gt 2 ]]; then
 			err "  ${lineno}행: '${line}'  -> \"hostname\" 또는 \"hostname 새IP\" 형식이 아닙니다 (칸 ${n}개)"
@@ -1205,7 +1245,7 @@ parse_targets() {
 			nbad=$((nbad + 1)); continue
 		fi
 		seen[$h0]=$lineno
-		T_HOST+=("$h0"); T_IP+=("$ip")
+		T_HOST+=("$h0"); T_IP+=("$ip"); T_ISPEC+=("$spec"); T_LINENO+=("$lineno")
 	done <"$file"
 	[[ $nbad -gt 0 ]] && return 2
 	[[ ${#T_HOST[@]} -eq 0 ]] && return 1
@@ -1282,10 +1322,17 @@ write_hostfile "$HF_RUN" 1 || { err "[X] 임시 대상 파일을 쓸 수 없습�
 
 echo
 log "대상 목록: ${SRC_LABEL}  (${#T_HOST[@]}대)"
-printf '  %-6s %-28s %s\n' "번호" "hostname" "새 IP"
-for i in "${!T_HOST[@]}"; do
-	printf '  %-6s %-28s %s\n' "$((i + 1))" "${T_HOST[$i]}" "${T_IP[$i]}"
-done
+if [[ -n $(printf '%s' "${T_ISPEC[@]}") ]]; then
+	printf '  %-6s %-28s %s\n' "번호" "hostname" "인프라"
+	for i in "${!T_HOST[@]}"; do
+		printf '  %-6s %-28s %s\n' "$((i + 1))" "${T_HOST[$i]}" "${T_ISPEC[$i]:-(인프라 선택에서 고름)}"
+	done
+else
+	printf '  %-6s %-28s %s\n' "번호" "hostname" "새 IP"
+	for i in "${!T_HOST[@]}"; do
+		printf '  %-6s %-28s %s\n' "$((i + 1))" "${T_HOST[$i]}" "${T_IP[$i]}"
+	done
+fi
 echo
 
 ###############################################################################
@@ -1360,6 +1407,81 @@ ask_ccc_num() {
 		warn "[!] 1~3자리 숫자만 입력하십시오 (예: 1, 12, 007)."
 	done
 	CCC_ACCT=$(ccc_binddn_acct "$INFRA" "$CCC_NUM")
+}
+
+# ${user}.txt 둘째 칸(T_ISPEC)을 인프라 이름(T_INFRA)과 CCC 번호(T_CCCN)로 바꾼다. 둘째 칸이 없는 줄은 둘 다 빈 값.
+#   1) 설정에 같은 이름의 인프라가 있으면 그 인프라 (CCC 인프라면 번호는 실행할 때 물음)
+#   2) 1~3자리 숫자만: 설정의 CCC 인프라가 하나뿐이면 그 인프라와 번호
+#   3) CCC 인프라 이름 + 1~3자리 숫자(예: ccc12): 그 인프라와 번호
+# 바꾸지 못한 줄이 있으면 모두 보여 주고 1 을 돌려준다.
+T_INFRA=(); T_CCCN=()
+resolve_line_infras() {
+	local -a names=() cccs=() cand=()
+	local -A isinfra=() isccc=()
+	local name i spec k pre num msg nbad=0 avail=""
+	while IFS= read -r name; do
+		[[ -n $name ]] || continue
+		names+=("$name"); isinfra[$name]=1
+		if is_ccc_infra "$name"; then
+			isccc[$name]=1; cccs+=("$name")
+			avail+=" ${name}(CCC)"
+		else
+			avail+=" ${name}"
+		fi
+	done < <(list_infras)
+	T_INFRA=(); T_CCCN=()
+	for i in "${!T_HOST[@]}"; do
+		T_INFRA+=(""); T_CCCN+=("")
+		spec=${T_ISPEC[$i]:-}
+		[[ -z $spec ]] && continue
+		msg=""
+		if [[ -n ${isinfra[$spec]:-} ]]; then
+			T_INFRA[$i]=$spec
+		elif [[ $spec =~ ^[0-9]+$ ]]; then
+			if [[ ! $spec =~ ^[0-9]{1,3}$ ]]; then
+				msg="CCC 번호는 1~3자리 숫자입니다"
+			elif [[ ${#cccs[@]} -eq 1 ]]; then
+				T_INFRA[$i]=${cccs[0]}; T_CCCN[$i]=$spec
+			elif [[ ${#cccs[@]} -eq 0 ]]; then
+				msg="숫자만 쓰려면 설정에 CCC 인프라(kind = ccc)가 있어야 합니다"
+			else
+				msg="CCC 인프라가 여러 개(${cccs[*]})라 숫자만으로는 고를 수 없습니다. 이름과 번호를 함께 쓰십시오 (예: ${cccs[0]}${spec})"
+			fi
+		else
+			cand=()
+			for k in 1 2 3; do
+				[[ ${#spec} -gt $k ]] || continue
+				num=${spec: -k}; pre=${spec:0:${#spec}-k}
+				[[ $num =~ ^[0-9]+$ && -n ${isccc[$pre]:-} ]] && cand+=("$pre $num")
+			done
+			if [[ ${#cand[@]} -eq 1 ]]; then
+				T_INFRA[$i]=${cand[0]% *}; T_CCCN[$i]=${cand[0]#* }
+			elif [[ ${#cand[@]} -gt 1 ]]; then
+				msg="CCC 인프라와 번호를 하나로 정할 수 없습니다 (가능한 해석: $(printf '%s, ' "${cand[@]}" | sed 's/, $//')). 같은 이름의 인프라를 만들지 마십시오"
+			else
+				# 끝의 숫자를 떼어 보면 설정의 인프라인지 (번호 자리 수 오류, CCC 가 아닌 인프라에 번호)
+				msg="설정에 없는 인프라입니다"
+				for ((k = 1; k < ${#spec}; k++)); do
+					num=${spec: -k}; pre=${spec:0:${#spec}-k}
+					[[ $num =~ ^[0-9]+$ ]] || break
+					if [[ -n ${isccc[$pre]:-} ]]; then
+						msg="CCC 번호는 1~3자리 숫자입니다"; break
+					elif [[ -n ${isinfra[$pre]:-} ]]; then
+						msg="'${pre}' 은 CCC 인프라가 아니라 번호를 붙일 수 없습니다"; break
+					fi
+				done
+			fi
+		fi
+		if [[ -n $msg ]]; then
+			err "  ${T_LINENO[$i]}행: '${T_HOST[$i]} ${spec}'  -> ${msg}"
+			nbad=$((nbad + 1))
+		fi
+	done
+	if [[ $nbad -gt 0 ]]; then
+		err "    설정에 있는 인프라:${avail:- (없음)}"
+		return 1
+	fi
+	return 0
 }
 
 # 자산현황(assets.txt)에 없는 대상 서버가 있으면 실행 초반에 이번 실행용 사이트를 고르게 한다.
@@ -1854,13 +1976,86 @@ if [[ $MODE == rollback ]]; then
 	exit "$FINAL"
 fi
 
-choose_infra
+###############################################################################
+# 줄마다 적은 인프라 확인 -> (인프라를 적지 않은 줄이 있으면) 인프라 선택 -> 인프라별 묶음
+###############################################################################
+HAS_SPEC=0; [[ -n $(printf '%s' "${T_ISPEC[@]}") ]] && HAS_SPEC=1
+if [[ $HAS_SPEC -eq 1 ]] && ! resolve_line_infras; then
+	err "[X] ${user}.txt 의 인프라를 설정에서 찾지 못했습니다. 위 줄을 고친 뒤 다시 실행하십시오. 노드는 바꾸지 않았습니다."
+	exit 1
+fi
+DEF_INFRA=""
+# 인프라 선택에서 "이번만 사용" 을 고르면 CONF_RUN 이 바뀌므로, 다른 인프라 줄에 쓸 원래 설정을 남겨 둔다
+[[ $HAS_SPEC -eq 1 ]] && { cp "$CONF_RUN" "$TMPD/conf_base.conf" && chmod 600 "$TMPD/conf_base.conf" || { err "[X] 임시 설정 파일을 쓸 수 없습니다"; exit 1; }; }
+if [[ $HAS_SPEC -eq 0 || -n $(for i in "${!T_HOST[@]}"; do [[ -z ${T_INFRA[$i]} ]] && echo x; done) ]]; then
+	[[ $HAS_SPEC -eq 1 ]] && echo "인프라를 적지 않은 줄이 있습니다. 그 줄에 쓸 인프라를 고르십시오."
+	choose_infra
+	DEF_INFRA=$INFRA
+else
+	log "모든 줄에 인프라를 적었으므로 인프라 선택을 건너뜁니다."
+fi
+
+# 묶음: (인프라, CCC 번호) 가 같은 줄끼리. 처음 나온 순서대로 실행한다.
+G_INFRA=(); G_NUM=(); G_IDX=()
+declare -A G_KEY=()
+for i in "${!T_HOST[@]}"; do
+	g_inf=${T_INFRA[$i]:-$DEF_INFRA}; g_num=${T_CCCN[$i]:-}
+	if [[ -z ${G_KEY["$g_inf|$g_num"]:-} ]]; then
+		G_KEY["$g_inf|$g_num"]=${#G_INFRA[@]}
+		G_INFRA+=("$g_inf"); G_NUM+=("$g_num"); G_IDX+=("")
+	fi
+	g=${G_KEY["$g_inf|$g_num"]}
+	G_IDX[$g]+="$i "
+done
+
+# 인프라를 적은 ${user}.txt 는 gossh -w 에 그대로 쓸 수 없으므로(둘째 칸), 적용할 때는 묶음별 hostname 목록을 work/ 에 만든다
+if [[ $HAS_SPEC -eq 1 && $MODE == apply ]]; then
+	mkdir -p "$script_dir/work" && chmod 700 "$script_dir/work" || { err "[X] work 폴더를 만들 수 없습니다"; exit 1; }
+	RUN_DIR=$(mktemp -d "$script_dir/work/${user}_$(date +%Y%m%d_%H%M%S).XXXXXX") || { err "[X] 실행 폴더를 만들 수 없습니다"; exit 1; }
+	chmod 700 "$RUN_DIR"
+fi
+
+# 묶음 g 의 대상으로 T_HOST, HF_RUN, SRC_LABEL, HOSTS_NAMES 를 바꾸고 인프라와 CCC 번호를 정한다
+use_group() {
+	local g=$1 i label
+	local -a hs=()
+	for i in ${G_IDX[$g]}; do hs+=("${T_HOST[$i]}"); done
+	INFRA=${G_INFRA[$g]}; CCC_NUM=${G_NUM[$g]}
+	if [[ $INFRA != "$DEF_INFRA" ]]; then
+		[[ $ONCE -eq 1 ]] && CONF_RUN="$TMPD/conf_base.conf"
+		ONCE=0; ONCE_FLAT=0; MANUAL_SAVED=0
+	fi
+	printf '%s\n' "${hs[@]}" >"$TMPD/group.list"
+	HF_RUN_ALL=${HF_RUN_ALL:-$HF_RUN}
+	HF_RUN="$TMPD/group_${g}.txt"
+	awk 'NR == FNR { ok[$1] = 1; next } ($1 in ok)' "$TMPD/group.list" "$HF_RUN_ALL" >"$HF_RUN" && chmod 600 "$HF_RUN" || { err "[X] 묶음 대상 파일을 만들 수 없습니다"; exit 1; }
+	label=$INFRA; [[ -n $CCC_NUM ]] && label+="_${CCC_NUM}"
+	if [[ -n $RUN_DIR ]]; then
+		HOSTS_NAMES="$RUN_DIR/${user}_${label}.txt"
+		printf '%s\n' "${hs[@]}" >"$HOSTS_NAMES" && chmod 600 "$HOSTS_NAMES" || { err "[X] 실행 폴더에 대상 파일을 쓸 수 없습니다"; exit 1; }
+	fi
+	if [[ $HAS_SPEC -eq 1 ]]; then
+		if [[ -n $DEF_INFRA && $INFRA == "$DEF_INFRA" && -z $CCC_NUM ]]; then
+			SRC_LABEL="$TARGET 중 인프라 ${INFRA} 줄과 인프라를 적지 않은 줄"
+		else
+			SRC_LABEL="$TARGET 중 인프라 ${label} 줄"
+		fi
+	fi
+	T_HOST=("${hs[@]}")
+}
+
+run_flow() {
 echo
 log "선택한 인프라: ${INFRA}"
 if is_ccc_infra "$INFRA"; then
 	IS_CCC=1
-	ask_ccc_num
-	log "CCC 번호: ${CCC_NUM} (binddn 계정: ${CCC_ACCT})"
+	if [[ -n $CCC_NUM ]]; then
+		CCC_ACCT=$(ccc_binddn_acct "$INFRA" "$CCC_NUM")
+		log "CCC 번호: ${CCC_NUM} (${user}.txt 에 적은 번호, binddn 계정: ${CCC_ACCT})"
+	else
+		ask_ccc_num
+		log "CCC 번호: ${CCC_NUM} (binddn 계정: ${CCC_ACCT})"
+	fi
 fi
 if [[ ! -f $ASSETS_FILE ]]; then
 	err "[X] 자산현황 파일이 없습니다: $ASSETS_FILE  (\"hostname site\" 형식, 탭 또는 공백 구분, conf/assets.txt.sample 참고). 노드는 바꾸지 않았습니다."
@@ -1982,6 +2177,7 @@ if [[ ${#D_BAD[@]} -gt 0 ]]; then
 	warn "    계속 적용하면 이 노드들은 바뀌지 않거나 다시 실패할 수 있습니다. 진행 여부를 선택하십시오."
 fi
 if ! ask_yn "위 내용으로 실제 적용할까요? (y/N): "; then
+	[[ -n ${GROUP_RES:-} ]] && echo cancelled >"$GROUP_RES"
 	echo "취소"
 	log "취소했으므로 노드에 아무것도 바꾸지 않았습니다."
 	print_once_note
@@ -1989,6 +2185,7 @@ if ! ask_yn "위 내용으로 실제 적용할까요? (y/N): "; then
 fi
 
 STAGE=apply
+[[ -n ${GROUP_RES:-} ]] && echo applied >"$GROUP_RES"
 echo
 log "적용 실행"
 run_engine "$TMPD/apply.out" "${ENGC[@]}" -infra "$INFRA" -host-file "$HF_RUN" -appl-mode "$APPL_MODE" "${ENG_RESTART[@]}" -show-nodes
@@ -2068,5 +2265,102 @@ if [[ $FINAL -ne 0 ]]; then
 	err "[!] 일부 노드가 실패했습니다. 종료 코드 ${FINAL}"
 else
 	log "모두 끝났습니다. 대상 서버 중 몇 대에 직접 접속해 설정이 반영됐는지 눈으로 확인하십시오 (실제 LDAP 로그인은 확인하지 않았습니다)."
+fi
+exit "$FINAL"
+}
+
+###############################################################################
+# 묶음이 하나면 지금까지처럼 한 번 실행하고, 여럿이면 묶음마다 차례로 실행한 뒤 인프라별 결과를 보여 준다
+###############################################################################
+if [[ ${#G_INFRA[@]} -eq 1 ]]; then
+	if [[ $HAS_SPEC -eq 1 ]]; then
+		use_group 0
+	fi
+	run_flow
+fi
+
+# 묶음마다 하위 셸에서 실행한다 (한 묶음의 exit, 취소, 변수는 다음 묶음에 영향 없음). 결과는 종료 코드와 $TMPD/group_<번호>.res 로 받는다.
+G_N=${#G_INFRA[@]}
+groups_applied() {   # 적용을 시작한 묶음의 인프라 이름들
+	local g out=""
+	for ((g = 0; g < G_N; g++)); do
+		[[ -f $TMPD/group_${g}.res ]] && grep -qx applied "$TMPD/group_${g}.res" && out+=" ${G_INFRA[$g]}${G_NUM[$g]:+ (CCC 번호 ${G_NUM[$g]})}"
+	done
+	printf '%s' "$out"
+}
+group_hosts_txt() {
+	local g=$1 i out="" n=0
+	for i in ${G_IDX[$g]}; do
+		n=$((n + 1))
+		if [[ $n -le 5 ]]; then out+="${out:+, }${T_HOST[$i]}"; fi
+	done
+	[[ $n -gt 5 ]] && out+=" 외 $((n - 5))대"
+	printf '%s' "$out"
+}
+echo
+log "${user}.txt 에 인프라가 ${G_N}가지라 인프라별로 차례로 실행합니다."
+for ((g = 0; g < G_N; g++)); do
+	set -- ${G_IDX[$g]}
+	printf '  [%d/%d] 인프라 %-12s %s%3d대  (%s)\n' "$((g + 1))" "$G_N" "${G_INFRA[$g]}" "${G_NUM[$g]:+CCC 번호 ${G_NUM[$g]}  }" "$#" "$(group_hosts_txt "$g")"
+done
+set --
+STAGE=groups
+G_RC=()
+for ((g = 0; g < G_N; g++)); do
+	echo
+	log "===== [$((g + 1))/${G_N}] 인프라 ${G_INFRA[$g]}${G_NUM[$g]:+ (CCC 번호 ${G_NUM[$g]})} : $(group_hosts_txt "$g") ====="
+	(
+		trap 'on_signal INT 130' INT
+		trap 'on_signal TERM 143' TERM
+		trap 'on_signal HUP 129' HUP
+		trap 'on_signal QUIT 131' QUIT
+		STAGE=prepare
+		GROUP_RES="$TMPD/group_${g}.res"
+		use_group "$g"
+		run_flow
+	)
+	G_RC[$g]=$?
+	[[ ${G_RC[$g]} -ge 128 ]] && break
+done
+STAGE=prepare
+
+echo
+echo "============================== 인프라별 결과 =============================="
+FINAL=0
+for ((g = 0; g < G_N; g++)); do
+	rc=${G_RC[$g]:-}
+	res=""; [[ -f $TMPD/group_${g}.res ]] && res=$(cat "$TMPD/group_${g}.res")
+	set -- ${G_IDX[$g]}
+	if [[ -z $rc ]]; then
+		txt="실행하지 않음 (앞에서 중단)"
+	elif [[ $res == cancelled ]]; then
+		txt="취소 (노드는 그대로)"
+	elif [[ $rc -eq 0 ]]; then
+		[[ $MODE == check ]] && txt="체크 끝 (FAIL 없음)" || txt="적용과 체크 끝 (실패 없음)"
+	elif [[ $rc -eq 3 ]]; then
+		txt="${C_RED}일부 실패 (위 결과 확인)${C_RST}"
+	elif [[ $res == applied ]]; then
+		txt="${C_RED}오류로 멈춤 (종료 코드 ${rc}, 적용을 시작했으므로 일부 노드가 바뀌었을 수 있음)${C_RST}"
+	else
+		txt="${C_RED}오류로 멈춤 (종료 코드 ${rc}, 노드는 그대로)${C_RST}"
+	fi
+	printf ' [%d/%d] %-12s %s%3d대  %s\n' "$((g + 1))" "$G_N" "${G_INFRA[$g]}" "${G_NUM[$g]:+CCC 번호 ${G_NUM[$g]}  }" "$#" "$txt"
+	if [[ -z $rc || ( $rc -ne 0 && $rc -ne 3 ) ]]; then
+		FINAL=1
+	elif [[ $rc -eq 3 && $FINAL -eq 0 ]]; then
+		FINAL=3
+	fi
+done
+set --
+echo "========================================================================="
+if [[ -n $(groups_applied) && $FINAL -ne 0 ]]; then
+	echo "되돌리기(-rollback)는 ${user}.txt 의 모든 줄(모든 인프라)을 되돌립니다. 한 인프라만 되돌리려면 그 인프라의 목록 파일을 -hosts 로 주십시오:"
+	for ((g = 0; g < G_N; g++)); do
+		label=${G_INFRA[$g]}; [[ -n ${G_NUM[$g]} ]] && label+="_${G_NUM[$g]}"
+		[[ -f $RUN_DIR/${user}_${label}.txt ]] && echo "  LDAPC_USER=${user} $(q "$self") -rollback -hosts $(q "$RUN_DIR/${user}_${label}.txt")"
+	done
+fi
+if [[ $FINAL -ne 0 ]]; then
+	err "[!] 실패하거나 멈춘 인프라가 있습니다. 종료 코드 ${FINAL}"
 fi
 exit "$FINAL"

@@ -151,7 +151,7 @@ cd /root/ldap_setting
 | `ldap_check_dir=""` | 스크립트 위쪽 변수. `ldap_check.sh` 가 있는 폴더. 비워 두면 `../ldap_check` (두 폴더를 같은 부모 아래에 두면 됩니다) |
 | 엔진 | 관리 서버의 OS 에 맞는 `bin/ldap-config-engine_os6`(OS 6 이하) 또는 `_os8`(OS 7 이상). 없으면 `setup.sh` 가 만든 `bin/ldap-config-engine`. `LDAPC_ENGINE=<경로>` 로 지정할 수도 있습니다 |
 | gossh | PATH 의 `gossh`. 다른 경로는 `GOSSH=/usr/local/bin/gossh` |
-| 대상 목록 | `./{계정}.txt` 에 한 줄에 hostname 하나. 없으면 양식을 만들고 끝냅니다. **둘째 칸(새 IP)을 쓰면 오류**이고 `-hosts` 를 안내합니다 |
+| 대상 목록 | `./{계정}.txt` 에 한 줄에 `hostname` 또는 `hostname 인프라`. 없으면 양식을 만들고 끝냅니다. 둘째 칸에 인프라를 쓰면 그 줄은 그 인프라로 설정합니다(CCC 는 `ccc12` 나 숫자만 `12` 로 쓰면 `{N}` 에 번호를 넣음). 인프라가 여럿이면 인프라별로 차례로 실행합니다(자세히는 사용법.md 4.9절). **둘째 칸에 IP 를 쓰면 오류**이고 `-hosts` 를 안내합니다 |
 | 필요한 파일 | 엔진, gossh, `conf/ldap_config.conf`, `ldap_check.sh` 를 **질문하기 전에** 모두 확인하고 없는 것을 한꺼번에 알려 줍니다. `conf/assets.txt` 는 인프라를 고른 뒤에 확인하므로(되돌리기만 시작 전에), 자산현황에 문제가 있어도 수동 입력의 최종 확인(설정 파일 미리보기, i/I)까지는 갑니다 |
 
 **진행 순서** (적용)
