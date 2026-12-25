@@ -9,6 +9,33 @@
 #   설정 적용 후 재체크 결과를 check.res_<user>_postapply 로 저장한다.
 #   auto_done_dir / auto_done_host 가 채워져 있으면 완료기록을 남긴다 (둘 다 비면 아무 동작 없음).
 # 상세: README.md / 계획서.md
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+OS 체크, 환경설정 적용, 재체크, 결과 리포트 (gossh 로 여러 서버에 실행)
+
+사용법: bash config_check.sh
+        bash config_check.sh -auto <user> <호스트목록파일>
+        bash config_check.sh -auto-check <user> <호스트목록파일>
+        bash config_check.sh -h             (이 도움말)
+
+옵션:
+  (없음)        user 번호, 작업 진행(y/n), 환경설정 수정(y/n/set)을 물어봄
+  -auto         질문 없이 체크하고 환경설정까지 적용
+                (목록에 p/d 로 시작하는 호스트가 있으면 set, 없으면 y)
+  -auto-check   질문 없이 체크만 함. 환경설정은 수정하지 않음
+
+환경설정 수정 질문의 답:
+  y    기본 설정 적용 (setting_insert.sh, appl_change.sh) 후 재체크
+  set  기본 설정에 setting.sh 까지 적용 후 재체크
+  n    수정하지 않음
+
+대상 목록: 옵션 없이 실행하면 현재 폴더의 <user>.txt (공백/줄바꿈 구분)
+결과 파일: 현재 폴더의 check.res_<user>
+HELP_EOF
+exit 0 ;;
+esac
 
 ############################ 설정 ############################
 home="/user/siy/MGMT"
