@@ -1,5 +1,35 @@
 #!/bin/bash
 # AWX 인벤토리 소스 등록 / DHCP / PXE - yml 별 자동 반복 (인자: <yml>=<infra>,<os>,<boot>,<splunk> ...)
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+AWX 서버 등록 2단계: 인벤토리 소스 등록(invsync), DHCP, PXE (보통 01 이 실행)
+
+사용법: bash 02.source_dhcp_pxe.sh [user] [yml 인자 ...]
+        bash 02.source_dhcp_pxe.sh -h       (이 도움말)
+
+인자:
+  user           user 이름 (.txt 제외). 없으면 물어봄
+  yml 인자       <yml>=<infra>,<os>,<boot>,<splunk> 형식, yml 마다 하나씩
+                 끝에 ,<분류> 를 붙일 수 있음
+                 os 는 여기 값 대신 실행 중 고른 OS 버전을 사용
+  --all=<yml>    전체 호스트 yml. yml 이 2개 이상이고 모두 성공하면
+                 마지막에 invsync 만 실행
+
+그냥 실행하면: user 와 yml 파일명을 물은 뒤 invsync, dhcp, pxe 를 차례로
+  실제 실행합니다. yml 인자를 주면 OS 버전과 옵션 확인(Y/N)을 묻습니다.
+
+준비: 이 스크립트와 같은 폴더의 awxkit/ (invsync.sh, dhcp.sh, pxe.sh)
+
+환경변수 (선택, yml 인자를 준 경우에만 적용. NO_COLOR 는 항상):
+  AWX_AUTO=1     AWX_AUTO_OS 값으로 질문 없이 진행
+  AWX_AUTO_OS    2024, 2025, 2026, 2026-OPC_MDP, 2026-ECAD_TCAD, default
+  AWX_CHECK      y 또는 n. 파티션 확인 (AWX_AUTO=1 이면 기본 n)
+  NO_COLOR=1     색 없이 출력
+HELP_EOF
+exit 0 ;;
+esac
 # dhcp / pxe 가 서로 다른 infra 이름을 쓰는 경우의 치환: "표시infra:넘길값" (공백/쉼표 구분, 표시infra 는 대소문자 무시). 비우면 치환 없음
 dhcp_infra_alias=""          # 예: "infra1:asdf"   → dhcp -infra asdf
 pxe_infra_alias=""           # 예: "infra1:asdfl"  → pxe  -infra asdfl
