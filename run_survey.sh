@@ -14,6 +14,35 @@
 #      -> result_YYYYMMDD_HHMM.tsv (+ _sdc_ / _vm_) 를 이 폴더에 생성.
 #      모든 결과 파일에 hostname 중복 없음.
 #
+# -h / --help : 도움말만 출력하고 종료 (아래 작업은 시작하지 않음)
+case "${1:-}" in
+-h|--help)
+cat <<'HELP_EOF'
+run_survey.sh - 자산 조사 실행 (B 서버에서 실행)
+
+사용법: ./run_survey.sh [--debug]
+        ./run_survey.sh -h       이 도움말
+
+옵션
+  --debug, -d   단계별 값과 명령을 출력하고, 임시 작업 폴더를 지우지 않음
+
+그냥 실행하면: 질문 없이 바로 전체 조사를 시작합니다.
+  1) 자산 목록 필터 (conf [asset_filter] source 가 비면 생략)
+  2) B 서버에서 전체 조사
+  3) 타임아웃/접속불가 서버만 A 서버에서 1회 재조사
+     (conf [server_a] enabled = true 일 때)
+  4) 두 결과를 hostname 기준으로 병합
+
+준비 (이 스크립트와 같은 폴더)
+  survey           실행 파일
+  conf/conf.toml   설정 파일 ([input] asset_file 필수)
+
+환경변수: DEBUG=1  (--debug 와 같음)
+출력: 이 폴더의 result_날짜_시각.tsv (있으면 result_sdc_*, result_vm_* 도)
+HELP_EOF
+exit 0 ;;
+esac
+
 # 설정은 conf/conf.toml 하나만 사용한다.
 #
 set -euo pipefail
