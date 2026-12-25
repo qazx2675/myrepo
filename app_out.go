@@ -386,6 +386,31 @@ func (a *app) candTitle() string {
 	return "후보"
 }
 
+// outHint is the guidance of an output without lines. A paste arrives here only from the empty
+// command field and with two lines or more (typeKey), so the text says how to get there.
+func (a *app) outHint() []string {
+	onCmd := a.focus.kind == fCommand
+	switch {
+	case a.run != nil:
+		return []string{" 실행 중입니다. 끝나면 결과가 여기에 나옵니다 (Esc:중지)"}
+	case a.out.cap != nil && onCmd:
+		return []string{" (출력 없음) 위 명령을 고치고 Enter"}
+	case a.out.cap != nil:
+		return []string{" (출력 없음) Shift+Tab 으로 명령 칸에 가서 고친 뒤 Enter"}
+	case strings.TrimSpace(a.command.String()) != "":
+		next := " 다음: Enter 로 실행"
+		if !onCmd {
+			next = " 다음: Shift+Tab 으로 명령 칸에 간 뒤 Enter"
+		}
+		return []string{" 명령의 결과가 여기에 나옵니다", " 예: df -h 를 실행하면 표가 나옵니다", next}
+	}
+	next := " 다음: Ctrl+Shift+V  (명령을 실행하려면 위에 입력하고 Enter)"
+	if !onCmd {
+		next = " 다음: Shift+Tab 으로 명령 칸에 간 뒤 Ctrl+Shift+V"
+	}
+	return []string{" 다른 곳에서 복사한 출력(2줄 이상)을 여기에 붙여 넣으세요", " 예: 다른 서버에서 복사한 df -h 결과", next}
+}
+
 // drawOut draws the output in exactly h rows of w cells. Standard error has its own part below.
 func (a *app) drawOut(x, y, w, h int) []string {
 	o := &a.out
@@ -407,15 +432,14 @@ func (a *app) drawOut(x, y, w, h int) []string {
 
 	var rows []string
 	g := o.gutter()
+	empty := a.outHint()
 	for n := o.top; len(rows) < h; n++ {
 		if n >= len(o.doc.Lines) {
 			text := ""
-			if n == 0 && o.cap == nil {
-				text = " 명령의 결과가 여기에 나옵니다. 명령을 비워 두고 글을 붙여 넣어도 됩니다 (Ctrl+Shift+V)"
-			} else if n == 0 {
-				text = " (출력 없음)"
+			if n < len(empty) {
+				text = empty[n]
 			}
-			rows = append(rows, fit(sgrDim, text, w))
+			rows = append(rows, fit(sgrGrey, text, w))
 			continue
 		}
 		var marks []Area
@@ -447,7 +471,8 @@ func (a *app) drawOut(x, y, w, h int) []string {
 }
 
 var candHelp = []string{
-	" 드래그: 한 줄 안이면 줄의 일부, 여러 줄에 걸치면 열 블록을 선택합니다. 줄 번호를 끌면 줄 전체",
+	" 드래그: 한 줄 안이면 일부, 여러 줄이면 열 블록. 줄 번호를 끌면 줄 전체",
+	" 예: df -h 결과에서 Use% 열을 위에서 아래로 끌기",
 	" Ctrl 누른 채 끌면 떨어진 영역을 더합니다 (안 되면 A 를 누르고 끌기)",
 	" 키보드: Esc 로 입력칸을 나와 방향키로 옮기고 Space 로 시작과 끝을 정합니다",
 	" 후보에서 Enter: 명령이 셸 입력줄에 들어갑니다. 실행은 셸에서 Enter",
@@ -463,7 +488,7 @@ func (a *app) drawCands(x, y, w, h int) []string {
 		}
 		var rows []string
 		for _, s := range help {
-			rows = append(rows, fit(sgrDim, s, w))
+			rows = append(rows, fit(sgrGrey, s, w))
 		}
 		top := 0
 		return window(rows, &top, w, h)

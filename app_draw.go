@@ -13,6 +13,7 @@ const (
 
 	sgrBold   = "\x1b[1m"
 	sgrDim    = "\x1b[2m"
+	sgrGrey   = "\x1b[90m" // guidance inside an empty field or area
 	sgrWarn   = "\x1b[33m"
 	sgrBad    = "\x1b[31m"
 	sgrTarget = "\x1b[36m"
@@ -117,14 +118,17 @@ func cursorText(text string, cx, w int) string {
 	return sb.String() + strings.Repeat(" ", w-used)
 }
 
-// fieldView draws [text] in exactly w cells. hint shows while the field is empty and has no cursor.
+// fieldView draws [text] in exactly w cells. hint shows in grey while the field is empty; with the
+// cursor it starts after the cursor cell. It is never part of the value.
 func fieldView(t *TextField, w int, on bool, hint string) string {
 	text, cx := t.View(w - 2)
 	switch {
+	case on && text == "":
+		return sgrBold + "[" + sgrReset + cursorText("", 0, 1) + fit(sgrGrey, hint, w-3) + sgrBold + "]" + sgrReset
 	case on:
 		return sgrBold + "[" + sgrReset + cursorText(text, cx, w-2) + sgrBold + "]" + sgrReset
 	case text == "":
-		return "[" + fit(sgrDim, hint, w-2) + "]"
+		return "[" + fit(sgrGrey, hint, w-2) + "]"
 	}
 	return "[" + fit("", text, w-2) + "]"
 }

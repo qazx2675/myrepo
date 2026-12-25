@@ -43,7 +43,11 @@ func (a *app) confirmRun(p plan) {
 		d.body = append(d.body, "주의: "+n)
 	}
 	d.body = append(d.body, "위험한 명령입니다. 실행하려면 서버 이름 "+a.host+" 을(를) 그대로 입력하십시오")
-	d.fields = []dlgField{{"서버 이름", &TextField{}}}
+	hint := "서버 이름을 그대로 입력 · 예: " + a.host + " · Enter:실행"
+	if a.host == "" || strWidth(hint) > a.w-18 { // a.w-18 = cells for the hint: never cut inside the name
+		hint = "위 서버 이름을 그대로 입력 · Enter:실행"
+	}
+	d.fields = []dlgField{{"서버 이름", &TextField{}, hint}}
 	d.body = append(d.body, "")
 	d.body = append(d.body, strings.Split(p.text, "\n")...)
 	d.ok = func() string {

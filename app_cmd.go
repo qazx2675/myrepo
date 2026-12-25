@@ -65,7 +65,10 @@ func (a *app) pasteText(text string) {
 func (a *app) drawCmd(y, h int) []string {
 	w := a.w - 2
 	cw := a.w - 8
-	hint := "예: df -h   (비워 두면 아래 결과 칸에 글을 붙여 넣을 수 있습니다)"
+	hint := "실행할 명령 입력 후 Enter · 예: df -h  (여러 줄 붙여 넣으면 아래로)"
+	if a.focus.kind != fCommand {
+		hint = "클릭하고 명령 입력 후 Enter · 예: df -h  (여러 줄 붙여 넣으면 아래로)"
+	}
 	out := []string{" 명령 " + fieldView(&a.command, cw, a.focus.kind == fCommand, hint) + "  "}
 	a.onClick(6, y, cw, 1, func(MouseEvt) { a.focus = focus{fCommand, 0} })
 	inner := h - 4

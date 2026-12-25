@@ -9,6 +9,7 @@ import (
 type dlgField struct {
 	label string
 	tf    *TextField
+	hint  string // shows while the field is empty
 }
 
 // dialog covers the body of the screen.
@@ -118,7 +119,7 @@ func (a *app) drawDialog(y, h int) []string {
 	for i, f := range d.fields {
 		i := i
 		const lw = 12
-		low = append(low, fit("", " "+f.label, lw)+fieldView(f.tf, w-lw-1, i == d.focus, "")+" ")
+		low = append(low, fit("", " "+f.label, lw)+fieldView(f.tf, w-lw-1, i == d.focus, f.hint)+" ")
 		a.onClick(1, lowY+len(d.items)+i, w, 1, func(MouseEvt) { d.focus = i })
 	}
 	low = append(low, fit(sgrWarn, " "+d.note, w))
