@@ -11,6 +11,18 @@
 #
 # 사용법: vswitch_pgname.sh <vswitch_user.txt>
 #   파일을 그 자리에서 바꾸고, 원본은 <파일>.bak 로 남긴다.
+# -h/--help: 도움말만 출력하고 끝낸다 (다른 작업보다 먼저).
+case "${1:-}" in
+    -h|--help)
+        cat <<'EOF'
+사용법: vswitch_pgname.sh <vswitch_user.txt>
+  2번째 칸이 IP 인 줄을 "<폴더명>-cae-a-b-c-0" 형식으로 바꿉니다.
+  파일을 그 자리에서 바꾸고 원본은 <파일>.bak 로 남깁니다.
+  -h, --help  이 도움말만 출력하고 끝냄
+EOF
+        exit 0 ;;
+esac
+
 set -euo pipefail
 
 PG_RE='^(.+)-[cC][aA][eE]-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}$'
