@@ -15,6 +15,19 @@
 #   저장 위치는 bios.conf 의 pass_file / pass2_file / rf_enc_file / key_file (없으면 pass.enc / pass2.enc / rf.enc / key.bin).
 #   auth_info 와 bios.sh 가 비밀번호 파일을 함께 쓰면 어느 쪽에서 실행해도 같은 파일에 저장합니다.
 #   key.bin 이 이미 있으면 그 키를 그대로 씁니다 (pass.enc·pass2.enc·rf.enc 는 같은 key.bin 으로 풉니다).
+# -h/--help: 도움말만 출력하고 끝낸다 (다른 작업보다 먼저).
+case "${1:-}" in
+    -h|--help)
+        cat <<'EOF'
+사용법: bash encrypt.sh [2|rf [벤더]]
+  인자 없음   conf 의 user 계정 비밀번호를 두 번 입력받아 암호화해 저장
+  2           두 번째 계정(user2) 비밀번호 저장
+  rf [벤더]   rf.conf 의 계정 비밀번호 저장
+  -h, --help  이 도움말만 출력하고 끝냄
+EOF
+        exit 0 ;;
+esac
+
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./lib.sh
