@@ -52,7 +52,7 @@ usage() {
   --out <파일>            리포트 저장 경로 지정
   --no-compare            지난 점검과 비교하지 않음 (비교 기록도 바꾸지 않음)
   --hw                    로그 점검이 끝나면 같은 서버들의 하드웨어 상태(BMC)를 hw_info 로 이어서 점검
-  -J <경유서버>           (--hw 와 함께) BMC에 직접 닿지 않을 때 이 서버를 거쳐 접속. 로그 점검에는 쓰지 않음
+  -J [경유서버]           (--hw 와 함께) BMC에 직접 닿지 않을 때 이 서버를 거쳐 접속. 이름을 빼면 REDFISH_SSH_JUMP의 서버. 로그 점검에는 쓰지 않음
   -h, --help              도움말 출력
 
 환경변수:
@@ -108,7 +108,16 @@ while [[ $# -gt 0 ]]; do
 		--out)       CLI_OUT="${2:-}"; shift 2 ;;
 		--no-compare) EXTRA_ARGS+=(-no-compare); shift ;;
 		--hw)        WITH_HW=1; shift ;;
-		-J|--J)      CLI_JUMP="${2:-}"; [[ -n "$CLI_JUMP" ]] || { err "-J 에는 경유 서버 이름이 필요합니다"; exit 1; }; shift 2 ;;
+		-J|--J)
+			if [[ $# -ge 2 && "$2" != -* ]]; then
+				CLI_JUMP="$2"; shift 2
+				[[ -n "$CLI_JUMP" ]] || { err "-J 에는 경유 서버 이름이 필요합니다"; exit 1; }
+			else # 이름을 빼면 환경변수 REDFISH_SSH_JUMP에 정한 서버
+				CLI_JUMP="${REDFISH_SSH_JUMP:-}"; shift
+				case "$(printf '%s' "$CLI_JUMP" | tr '[:upper:]' '[:lower:]')" in
+					""|off|0|no|none|false) err "-J 에 경유 서버 이름이 없고 REDFISH_SSH_JUMP도 정해져 있지 않습니다"; exit 1 ;;
+				esac
+			fi ;;
 		-h|--help) usage; exit 0 ;;
 		--) shift; EXTRA_ARGS+=("$@"); break ;;
 		*) EXTRA_ARGS+=("$1"); shift ;;

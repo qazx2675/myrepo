@@ -166,6 +166,7 @@ HEALTH_USER=prod ./health_check.sh -y
 
 - 호스트 목록의 `svr1`은 관리 서버의 `/etc/hosts`에 있는 `svr1-m`의 BMC로 접속합니다. 없으면 `hosts에 없음`으로 나옵니다.
 - `hw_info`는 `PATH`, `/opt/hw_info` 순으로 찾고, 다른 곳이면 `HW_INFO`에 경로를 적습니다.
+- 이름을 빼고 `-J`만 적으면 환경변수 `REDFISH_SSH_JUMP`의 서버를 거칩니다.
 - `-J`는 하드웨어 상태에만 씁니다. 로그 점검을 경유하려면 설정 JSON의 `gossh_args`에 `"-J", "jumphost"`를 적습니다.
 - 결과는 `hw_info` 폴더의 `results/`에 저장됩니다.
 
