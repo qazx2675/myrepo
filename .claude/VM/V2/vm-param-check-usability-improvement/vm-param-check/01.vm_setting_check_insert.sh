@@ -8,6 +8,18 @@
 #   -out "result_${user}.csv"
 # 단독으로 쓸 때는 VMsetup 의 run_<user>/ 기록을 보지 않는다(이전에 vm_setup.sh 로 만든 서버가 대상이 되지 않게).
 # vm_setup.sh 로 만든 직후 그 결과를 그대로 체크하려면 -fromSetup 을 붙인다(run_<user>/check_specs.txt 의 스펙 폴더·대상 목록 사용).
+# -h/--help: 도움말만 출력하고 끝낸다 (다른 작업보다 먼저).
+case "${1:-}" in
+    -h|--help)
+        cat <<'EOF'
+사용법: ./01.vm_setting_check_insert.sh [-u <user>] [-id <계정>] [-specFolder <스펙 폴더명>]
+  폴더명으로 스펙을 자동으로 골라 VM 설정을 체크합니다.
+  -u 를 생략하면 번호 메뉴에서 고릅니다. 그 밖의 옵션은 README.md 를 보세요.
+  -h, --help  이 도움말만 출력하고 끝냄
+EOF
+        exit 0 ;;
+esac
+
 set -euo pipefail
 cd "$(dirname "$0")"
 
