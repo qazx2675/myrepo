@@ -72,6 +72,7 @@ func confVars() map[string]*string {
 		"newhost_template_7": &newhost_template_7,
 		"newhost_template_8": &newhost_template_8,
 		"newhost_template_9": &newhost_template_9,
+		"newhost_infra":      &newhost_infra,
 		"work_os6_over":      &work_os6_over,
 
 		// 종료 job 표시 기간(일)

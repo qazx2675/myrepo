@@ -101,6 +101,7 @@ install_sample() {
 	install -m "$mode" "$sample" "$dst"
 	echo "    $2 설치 (모드 $mode) — 실제 값으로 수정하세요"
 }
+install_sample conf/newhost_templates.txt newhost_templates.txt 0644
 install_sample "$base/ip_change/conf/ip_change.conf.sample" ip_change.conf 0644
 install_sample "$base/ldap_setting/conf/ldap_config.conf.sample" ldap_config.conf 0600
 install_sample "$base/ldap_setting/conf/assets.txt.sample" assets.txt 0644

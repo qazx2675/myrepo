@@ -113,6 +113,7 @@ vi conf/auto_setup.conf        # 예: os8_mgmt=<os8_mgmt 호스트>
 | `enable_ip_change` · `enable_ldap_change` | (v0.7.0) TUI 변경 메뉴(`m`)의 IP·LDAP 항목을 켬. `y`·`yes`·`1`·`true` 만 켜짐 (「변경 작업」 참고) | 꺼짐 (`--admin` 이면 conf 와 무관하게 켜짐) |
 | `ip_engine` · `ldap_engine` | (v0.7.0) 변경 엔진 실행 파일 전체 경로. **`ip_engine` 은 새 IP 엔진(ip-change-standalone 의 `bin/ip-change-engine_os8`) 경로를 적어야 함** | auto_setup 과 같은 디렉터리 → PATH 순으로 찾음 |
 | `newhost_template_1` ~ `newhost_template_9` | (v0.8.0, 선택) 신규 설치 양식(`w`→2 / `newhost`)의 공용 템플릿 9개. 형식 `별칭\|infra nic disk 용량 os boot` (예 `A\|sec bond sda 500 8.10 uefi`) — 별칭은 비워도 되고 `\|` 를 생략해도 됨. 「신규 설치 양식」 참고 | 그 번호는 쓰지 않음 (화면에서 `+` 로 만든 user 별 템플릿은 그대로 쓸 수 있음) |
+| `newhost_infra` | (선택) 공용 템플릿(`newhost_templates.txt`)을 고를 때 보여 주는 인프라 목록, 공백 구분. 기본 `SEC SLSI MSOL MDP` |
 | `work_os6_over` | (v0.8.0, 선택) gossh 작업(`s`)을 os8 gossh 로 실행하는 **최대 대수**. 초과하면 전량 os6_mgmt 경유 (「gossh 작업 기록」 참고) | `1000` (숫자가 아니면 1000 으로 처리하고 화면에 경고) |
 | `closed_keep_days` | (선택) **종료된 작업(`jobs/done`)을 화면·`status` 에 보여 주는 기간(일)**. 1 이상의 정수. 지난 작업은 파일이 지워지는 게 아니라 화면에서만 빠지며, 값을 늘리면 그 기간의 작업이 날짜별 보기(`←` `→`)에 다시 나옵니다. 종료 후 수동 run·`g` 재확인도 이 기간 안의 작업만 화면에서 고를 수 있습니다 | `1` (24시간, 비우거나 숫자가 아니면 1) |
 | `max_runs` | (선택) **동시에 돌 수 있는 run(os_check 실행) 수**. 1 이상의 정수. 서로 다른 작업·같은 작업의 늦은 배치·수동 `c`/`t` run 이 같은 풀을 나눠 쓰며, 한 호스트는 두 run 에 동시에 들어가지 않습니다. 1 이면 종전처럼 한 번에 하나. 멈춘 run 은 슬롯 하나만 차지합니다. 데몬 재시작 필요 | `4` (비우거나 숫자가 아니면 4) |
@@ -458,6 +459,15 @@ nodeinfo 를 쓸 수 없는 **신규 설치 서버**용입니다. 엔지니어�
 - 저장되는 줄은 `tmp tmp infra hostname ip mac nic disk part 용량 os boot` (01 의 12필드). `1.1T→1200` 변환·MAC 짝수 보정·infra 별칭은 01 이 하므로 여기서는 하지 않습니다.
 - 이름은 값으로 자동 생성됩니다 (`sec-bond-sda-500-8.10-uefi`). 짧은 별칭(`A`, `mec` 등)은 선택입니다. **root 파티션은 disk 로 고정**: `sda` → `sda5`, `nvme0n1` → `nvme0n1p8`.
 - 출처 두 곳: **conf 공용** `newhost_template_1`~`9` + **user 별** `<AUTO_SETUP_DIR>/newhost/<user>/templates` (화면에서 `+ infra nic disk 용량 os boot [별칭]` 으로 추가하면 자동 저장되어 다음에도 보임. 값이 겹치면 거부).
+
+**공용 템플릿 (많은 템플릿을 검색해서 고르기)** — `auto_setup.conf` 와 같은 디렉터리의 `newhost_templates.txt` (보통 `/etc/auto_setup/`, 저장소의 `conf/newhost_templates.txt` 160개). 한 줄 형식 `이름|nic disk 용량 os boot` 이고 인프라는 파일에 두지 않고 고를 때 선택합니다.
+
+- 화면에는 나열하지 않고 개수만 보입니다. 위의 conf·user 템플릿 번호는 그대로입니다.
+- 지정 단계에서 `? 검색어` (대상 지정: `svr001-020 ?sda 9.6`, 대상이 없으면 전체). 띄어 쓴 단어는 순서와 상관없이 모두 포함, `|` 는 그중 하나. `↑↓` 로 고르고 Enter → 인프라 목록에서 번호 + Enter. 검색어에 인프라 이름(`SEC`)을 쓰면 인프라를 묻지 않습니다.
+- 붙여넣기의 네 번째 칸이나 지정 입력에는 이름을 바로 쓸 수 있습니다. `_` 로 나눈 조각의 순서는 상관없고, `SEC_sda_7.9_480_eth0` 처럼 인프라를 붙이면 인프라까지 지정됩니다. 인프라를 빼면 `* infra=SEC` 처럼 따로 지정합니다.
+- 인프라 목록은 conf `newhost_infra` (기본 `SEC SLSI MSOL MDP`).
+- 이력 추천은 저장 이력만 읽으며 이 파일은 읽지 않습니다. 파일을 고친 뒤에는 화면을 다시 열면(`w`→2) 적용됩니다. `setup.sh` 는 이미 있는 파일을 덮어쓰지 않습니다.
+
 - 값 검사: disk 는 `sda`/`nvme0n1` 만(예전 값 `nvme` 도 받아 `nvme0n1` 로 바꿈), 용량은 숫자만, boot 는 `uefi`/`legacy`/`레거시` 만 (01 이 `레거시` 를 legacy 로 바꾸므로 둘 다 허용), infra·nic·os 는 공백만 불가. 틀린 conf 템플릿은 목록에서 빠지고 사유가 표시됩니다.
 
 **지정 (미니 언어)** — 표 아래 한 줄에 적고 Enter
