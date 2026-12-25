@@ -28,6 +28,7 @@ usage()
 
   -config <경로>  설정 파일 (기본 $CONFIG, 파일이 없으면 생략하고 엔진 기본값 사용)
   -check          바꿀 내용만 보여주고 노드에는 아무것도 쓰지 않음
+  -ignore-dns     DNS 사전 조회에서 등록됨/확인 불가 IP 가 있어도 경고만 보이고 묻지 않고 진행
   -fix-gateway    예전 게이트웨이가 남은 파일(/etc/sysconfig/network, route-<장치>)도 묻지 않고 고침
   -bond-mode <m>  새로 만드는 bond 모드 (active-backup 또는 lacp, 기본 active-backup)
   -p              키 인증이 실패한 노드에 쓸 SSH 패스워드를 물어봄 (화면에 보이지 않게 입력)
@@ -42,7 +43,7 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         -config) CONFIG="${2:-}"; shift 2 ;;
-        -check|-fix-gateway|-p) PASS_OPTS+=("$1"); shift ;;
+        -check|-ignore-dns|-fix-gateway|-p) PASS_OPTS+=("$1"); shift ;;
         -bond-mode)
             if [ $# -lt 2 ]; then echo "오류: -bond-mode 에 값(active-backup 또는 lacp)이 필요합니다." >&2; exit 2; fi
             PASS_OPTS+=("$1" "$2"); shift 2 ;;

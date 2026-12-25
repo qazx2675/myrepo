@@ -44,8 +44,10 @@ usage() {
   2. ${user}.txt 읽기 스크립트와 같은 폴더의 대상 목록 ("hostname 새IP", 한 줄에 하나,
                       # 주석·빈 줄 가능). 없으면 양식을 만들고 "작성 후 다시 실행" 안내 후 종료
   3. 점검(-check) 결과를 보여 주고 "적용할까요? (y/N)" 를 물음
+     (엔진이 먼저 새 IP 의 DNS 역방향 조회(PTR)를 수행해 이미 등록되었거나 확인 불가인 IP 를 알림)
   4. y 이면 적용 -> 결과 표 -> 이력 기록 -> 원복 방법 안내,  N 이면 "취소" 후 종료(이력 없음)
-  -rollback 을 주면 점검 없이 대상을 보여 주고 y/N 확인 후 되돌립니다.
+     (적용 단계에서 DNS 경고로 "계속할까요? [y/N]" 가 나오면 N 선택 시 아무것도 바꾸지 않고 중단, 이력 없음)
+  -rollback 을 주면 점검·DNS 조회 없이 대상을 보여 주고 y/N 확인 후 되돌립니다.
 
 파일
   ./${user}.txt                  대상 목록 (스크립트 폴더)
@@ -72,6 +74,7 @@ usage() {
 엔진 옵션 (그대로 엔진에 넘깁니다)
   -p              키 인증이 안 되는 노드의 SSH 패스워드를 물음
                   주의: 점검과 적용을 각각 실행하므로 패스워드를 두 번 물을 수 있습니다.
+  -ignore-dns     DNS 사전 조회에서 등록됨/확인 불가 IP 가 있어도 경고만 보이고 묻지 않고 진행
   -fix-gateway    예전 게이트웨이가 남은 파일도 묻지 않고 고침
   -bond-mode X    새로 만드는 bond 모드 (active-backup 또는 lacp)
   -gossh <경로>   gossh 실행 파일 경로
@@ -429,6 +432,9 @@ rc=$?
 if [[ $rc -ne 0 ]]; then
 	warn "[!] 점검에서 문제가 있었습니다 (종료 코드 ${rc}). 위 표의 FAIL/WARN 을 확인하십시오."
 fi
+if grep -qE '^\[(경고|확인 불가)\] DNS ' "$OUT" 2>/dev/null; then
+	warn "[!] DNS 사전 조회에서 이미 등록되었거나 확인 불가인 새 IP 가 있습니다. 위 DNS 경고를 확인하십시오."
+fi
 echo
 if ! ask_yn "적용할까요? (y/N)"; then
 	echo "취소"
@@ -439,6 +445,11 @@ fi
 log "2/2 적용 실행: engine${ARGSTR} ${TARGET}"
 run_engine "$OUT" "${ARGS[@]}" "$TARGET"
 rc=$?
+if [[ $rc -eq 3 ]]; then
+	log "적용 중단 (종료 코드 ${rc}) — DNS 사전 조회 확인에서 중단되어 노드에 아무것도 변경하지 않았습니다."
+	print_undo cancel
+	exit "$rc"
+fi
 record_history "$OUT" apply
 log "적용 종료 (종료 코드 ${rc})"
 print_undo apply

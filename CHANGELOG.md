@@ -1,5 +1,22 @@
 # CHANGELOG.md — ip_change
 
+## 2026-12-25 — 새 IP DNS(PTR) 사전 조회, `-ignore-dns`, `ip_change_old/` 보관
+
+- 새 패키지 `internal/dnscheck` 추가: IP 변경 전에 대상 목록의 모든 "새 IP" 를 DNS 역방향 조회(PTR)로 병렬 확인(제한된 워커 수 16, IP 당 타임아웃 3초, ping 없음). Go 표준 리졸버(`/etc/hosts` 포함)를 쓰지 않고 `/etc/resolv.conf` 의 `nameserver` 에 직접 UDP(응답이 잘리면 TCP 재시도)로 DNS 질의하므로 `/etc/hosts` 항목은 무시함. 외부 의존성 없음.
+- 조회 결과별 동작:
+  - 미등록: 정상 진행.
+  - 등록됨(대상 호스트 자기 자신의 이름 포함): 노란 경고로 IP 와 할당된 호스트 이름을 출력하고 `nslookup <ip>` 확인 및 네트워크팀 재확인 요청 안내.
+  - 조회 실패(타임아웃·`SERVFAIL`·리졸버 없음 등): "확인 불가"로 따로 보고하며 미등록으로 간주하지 않음.
+- 확인 및 중단 동작:
+  - 등록됨 또는 확인 불가 IP 가 있으면 변경 전에 대화형 터미널에서 `계속할까요? [y/N]` 확인(기본 N, N 이면 아무것도 바꾸지 않고 종료 코드 `3`).
+  - 새 플래그 `-ignore-dns`: 경고만 출력하고 묻지 않고 진행.
+  - 비대화형(터미널 없음)에서 `-ignore-dns` 없이 문제 IP 발견 시 아무것도 바꾸지 않고 종료 코드 `3`.
+  - `-check`: 조회 결과를 보여 주지만 묻지 않고 점검 계속. `-rollback`: DNS 조회 생략.
+- `-machine` 모드: 묻지 않고 문제 IP 마다 `IPC_DNS|<host>|<ip>|<REGISTERED|UNKNOWN>|<names>` 출력(`REGISTERED` 는 쉼표 구분 PTR 이름, `UNKNOWN` 은 빈 칸). `-ignore-dns`(및 `-check`)가 없으면 아무것도 바꾸지 않고 종료 코드 `3` 으로 종료.
+- `ip_change.sh`·`scripts/run_ip_change.sh`·`-h` 도움말·`README.md` 갱신 (`ip_change.sh` 는 적용 단계 종료 코드 `3` 시 이력을 남기지 않고 취소로 처리, 점검 단계 DNS 경고 시 안내 출력).
+- 구버전 엔진(`origin/master:.claude/HPC/ip_change`)을 루트 `ip_change_old/` 에 원형 그대로 보관(자체 `go.mod` 로 루트 `go build`/`go test` 에서 제외).
+- `bin/ip-change-engine_os8` 재빌드(`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`, os6 바이너리는 변경하지 않음).
+
 ## 2026-12-07 — auto_setup 연동: `-machine` 출력, 압축 전송
 
 - `-machine` 추가 (auto_setup `m` 메뉴용): 결과를 `IPC|…`(적용)·`IPC_GW|…`(옛 게이트웨이 고침)·`IPC_RB|…`(롤백) 줄로만 출력. 질문 없음, 결과 파일 없음, 오류는 표준에러. gossh 가 출력을 하나도 내지 않은 노드는 `UNREACHABLE`(사람용 표에서는 종전대로 FAIL). 형식은 README 3장.

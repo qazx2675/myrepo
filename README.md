@@ -209,6 +209,27 @@ GATEWAY=3.3.3.1                              method=manual
 
 > **RHEL 10 keyfile 양식(새 프로필 생성·keyfile 변경)은 잠정안이며, 이후 사용자 요청에 따라 바뀔 수 있습니다.**
 
+### DNS 사전 조회 (PTR)
+
+IP 변경을 시작하기 전에 대상 목록의 모든 "새 IP" 에 대해 **DNS 역방향 조회(PTR)**를
+제한된 동시 작업자 수와 질의별 타임아웃으로 병렬 실행합니다(`ping` 은 하지 않습니다).
+
+- `/etc/hosts` 항목은 **절대 반영하지 않습니다.** Go 표준 리졸버를 쓰지 않고
+  `/etc/resolv.conf` 의 `nameserver` 에 직접 DNS PTR 질의(UDP, 응답이 잘리면 TCP 재시도)를 보냅니다.
+- 조회 결과별 동작:
+  - **미등록**: 정상 진행.
+  - **등록됨**(대상 호스트 자기 자신의 이름으로 등록된 경우 포함): 노란 경고로 IP 와 할당된
+    호스트 이름을 출력하고, `nslookup <ip>` 로 확인한 뒤 문제가 있으면 네트워크팀에
+    재확인을 요청하도록 안내합니다.
+  - **조회 실패**(타임아웃·`SERVFAIL`·리졸버 없음 등): **"확인 불가"**로 등록됨과 별도로 보고하며,
+    미등록으로 간주하지 않습니다(등록됨과 같은 확인 절차 필요).
+- 등록됨 또는 확인 불가 IP 가 하나라도 있으면 아무것도 바꾸기 전에 아래처럼 동작합니다:
+  - 대화형 터미널: `계속할까요? [y/N]` 를 묻습니다(기본 N, N 이면 아무것도 바꾸지 않고 종료 코드 `3`).
+  - `-ignore-dns`: 경고를 출력하고 묻지 않고 진행합니다.
+  - 터미널이 없고 `-ignore-dns` 도 없음: 아무것도 바꾸지 않고 종료 코드 `3` 으로 종료합니다.
+  - `-check`: 조회 결과를 보여 주지만 묻지 않고 점검을 계속합니다.
+  - `-rollback`: DNS 사전 조회를 수행하지 않습니다.
+
 ### 결과 화면
 
 실행 전 작업 대상 목록을, 실행 후 아래 표와 요약(전체·OK·WARN·FAIL)을 출력합니다.
@@ -269,6 +290,7 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 | `<목록파일>` | (필수) | 대상 목록 파일(`hostname 변경될ip`). `-targets <파일>` 도 같은 뜻(별칭) |
 | `-config` | `./ip_change.conf`, 실행 파일 옆 `conf/ip_change.conf` | 설정 파일 경로. 없어도 동작 |
 | `-check` | `false` | 바꿀 내용만 보여주고 노드에는 아무것도 쓰지 않음(CHECK 결과) |
+| `-ignore-dns` | `false` | DNS 사전 조회(PTR)에서 등록됨·확인 불가 IP 가 있어도 경고만 출력하고 묻지 않고 진행 |
 | `-fix-gateway` | `false` | 예전 게이트웨이가 남은 파일을 묻지 않고 함께 고침 |
 | `-bond-mode` | `active-backup` | 새로 만드는 bond 의 모드. `active-backup` 또는 `lacp`(802.3ad) |
 | `-gossh` | (자동 탐색) | gossh 실행 파일 경로. 순서: `-gossh` → 환경변수 `IP_CHANGE_GOSSH` → 바이너리 옆 `gossh_os8`/`gossh` → PATH |
@@ -282,7 +304,7 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 | `-rollback` | `false` | 변경을 되돌립니다. 각 노드의 최근 백업 STAMP 를 복원 |
 | `-rollback-to` | (없음) | 되돌릴 백업 STAMP 지정. 미지정 시 가장 최근 백업 |
 | `-monitor` | `false` | 60초가 지나도 안 끝나면 제어 터미널(`/dev/tty`)에 호스트별 진행 화면(↑/↓·←/→·Enter)을 띄우고, Ctrl+C 는 5초 안에 3번 눌러야 종료(종료코드 130, 되돌리기 없음). 표준출력 형식은 그대로. 통합 스크립트(`change.sh`)가 켭니다 |
-| `-machine` | `false` | 기계용 출력(auto_setup `m` 메뉴용). 결과를 아래 `IPC|` 줄로만 내고, y/N 을 묻지 않으며 결과 파일(`ip_change_result_*.txt`)을 만들지 않습니다. 오류는 표준에러, 종료 코드는 같음 |
+| `-machine` | `false` | 기계용 출력(auto_setup `m` 메뉴용). 결과를 `IPC_DNS|`·`IPC|` 줄로만 내고, y/N 을 묻지 않으며 결과 파일(`ip_change_result_*.txt`)을 만들지 않습니다. 오류는 표준에러. DNS 문제 IP 가 있고 `-ignore-dns` 가 없으면 변경 없이 종료 코드 `3` |
 
 > gossh 를 못 찾으면 `gossh 를 찾지 못했습니다. -gossh <경로> 또는 환경변수 IP_CHANGE_GOSSH=<경로> 를 지정하십시오.` 로 멈춥니다.
 > `-rollback` 시 목록 파일은 `hostname` 한 컬럼만 있어도 됩니다(변경 IP 불필요).
@@ -292,14 +314,21 @@ OK 판정 점검: ① 파일에 새 IP·게이트웨이·고정 방식 ② 넷�
 #### `-machine` 출력 형식 (auto_setup 용)
 
 ```
+IPC_DNS|<host>|<ip>|<REGISTERED|UNKNOWN>|<names>
 IPC|<host>|<OK|WARN|FAIL|CHECK|UNREACHABLE>|<기존IP>|<새IP>|<게이트웨이>|<장치>|<방식>|<OS>|<파일>|<비고>
 IPC_GW|<host>|<OK|FAIL>|<고친 파일(쉼표)>|<STAMP>|<비고>          (-fix-gateway 로 옛 게이트웨이를 고친 노드)
 IPC_RB|<host>|<OK|FAIL|UNREACHABLE>|<STAMP>|<복원 수>|<제거 수>|<비고>   (-rollback)
 ```
 
+- `IPC_DNS|`: DNS PTR 사전 조회에서 문제가 있는 새 IP 마다 한 줄씩 출력합니다(미등록 IP 는 출력하지 않음).
+  - `state` 는 `REGISTERED`(이미 등록됨) 또는 `UNKNOWN`(조회 실패/확인 불가)입니다.
+  - `names` 는 `REGISTERED` 일 때 쉼표(`,`)로 구분한 PTR 호스트 이름 목록이며, `UNKNOWN` 일 때는 빈 칸입니다.
+  - `-ignore-dns` 와 `-check` 가 모두 없으면 노드에 아무것도 바꾸지 않고 종료 코드 **`3`** 으로 즉시 종료합니다(호출측이 사용자에게 확인한 뒤 `-ignore-dns` 를 붙여 다시 실행).
+  - `-ignore-dns` 또는 `-check` 가 있으면 `IPC_DNS|` 줄을 출력한 뒤 정상 진행합니다.
 - `host` 는 목록 파일에 적힌 이름 그대로입니다. 마지막 필드(비고)에는 `|` 가 들어 있을 수 있습니다.
 - `UNREACHABLE` 은 gossh 가 그 노드의 출력을 하나도 내지 않은 경우(접속 실패·DNS 실패 포함)입니다. 키 인증 실패는 `FAIL` 입니다.
 - 게이트웨이는 새 IP 의 `/24` 대역 `.1` 로 고정입니다. auto_setup 은 항상 `-machine -fix-gateway` 로 부릅니다.
+- 종료 코드: `0` 정상(WARN 포함), `1` 사용법·설정 오류/gossh 없음, `2` FAIL·UNREACHABLE 있음, `3` DNS 사전 조회 중단(변경 없음), `130` `-monitor` 에서 Ctrl+C 3회 종료.
 
 ### `conf/ip_change.conf` (선택 사항, 강제 경로)
 
@@ -325,9 +354,10 @@ IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
   값이 잘못되면 경고 후 메뉴로 진행합니다. 저장소의 `user_route` 는 비어 있으니 사용 환경에서 채우십시오(비어 있으면 `IPC_USER` 필요).
 - **대상 목록**: 스크립트 폴더의 `${user}.txt` (엔진 목록 파일과 같은 형식, `hostname 새IP`, `#` 주석·빈 줄 가능).
   없으면 양식을 만들고 "작성 후 다시 실행" 안내와 함께 종료합니다. 형식 오류(칸 수, IPv4, 중복 hostname)는 줄 번호와 함께 보여 주고 종료합니다.
-- **흐름**: 대상 표(번호·hostname·새 IP) → `engine -check` → `적용할까요? (y/N)` → y 이면 적용, N 이면 "취소" 후 종료(이력 없음).
-  `-rollback` 을 주면 점검 없이 대상 표 → `되돌릴까요? (y/N)` → 되돌리기. `-check` 만 주면 점검만 하고 끝납니다.
-- **엔진 옵션 전달**: 스크립트 인자는 모두 엔진으로 넘어갑니다(`-p`, `-fix-gateway`, `-bond-mode X`, `-gossh X`, `-rollback` ...).
+- **흐름**: 대상 표(번호·hostname·새 IP) → `engine -check`(DNS PTR 사전 조회 포함) → `적용할까요? (y/N)` → y 이면 적용, N 이면 "취소" 후 종료(이력 없음).
+  적용 단계에서 DNS 경고로 `계속할까요? [y/N]` 에 N 을 선택하거나 터미널 없이 중단되면(종료 코드 `3`), 노드에 아무것도 변경하지 않고 이력도 남기지 않습니다.
+  `-rollback` 을 주면 점검·DNS 조회 없이 대상 표 → `되돌릴까요? (y/N)` → 되돌리기. `-check` 만 주면 점검만 하고 끝납니다.
+- **엔진 옵션 전달**: 스크립트 인자는 모두 엔진으로 넘어갑니다(`-p`, `-ignore-dns`, `-fix-gateway`, `-bond-mode X`, `-gossh X`, `-rollback` ...).
   `-p` 는 점검 실행과 적용 실행에서 패스워드를 각각 물으므로 **두 번** 물을 수 있습니다.
 - **질문 입력**: y/N 은 `/dev/tty` 에서 읽고, 엔진의 게이트웨이 y/N 질문과 `-p` 패스워드 입력도 그대로 동작합니다.
 - **환경변수**: `IPC_USER`(계정), `IPC_ENGINE`(엔진 경로, 기본 `bin/ip-change-engine_os8` → `./ip-change-engine_os8`).
@@ -351,7 +381,7 @@ IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
 | 옵션 | 설명 |
 |---|---|
 | `-config <경로>` | 설정 파일 지정 (기본 `../conf/ip_change.conf`, 없으면 생략) |
-| `-check`, `-fix-gateway`, `-bond-mode <모드>`, `-p` | 엔진에 그대로 전달 |
+| `-check`, `-ignore-dns`, `-fix-gateway`, `-bond-mode <모드>`, `-p` | 엔진에 그대로 전달 |
 | 환경변수 `GOSSH_ARGS` | 엔진에 그대로 전달할 gossh 관련 플래그 (예: `GOSSH_ARGS="-i ~/.ssh/id_rsa"`) |
 
 ---
@@ -364,6 +394,7 @@ IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
 | `cmd/ip-change-engine/help.go` | `-h` 안내문(`helpText`)과 페이저 출력. 예시 출력은 실제 실행 결과이므로 출력 형식을 바꾸면 이 파일도 다시 확인 |
 | `cmd/ip-change-engine/main.go` | CLI 진입점. 대상 로드 → 스크립트 생성 → gossh 호출 → 결과 표·결과 파일 출력, 예전 게이트웨이 질문 |
 | `internal/target/` | `{user}.txt`(`hostname 변경될ip`) 파싱, 게이트웨이(`.1`) 계산 |
+| `internal/dnscheck/` | IP 변경 전 새 IP 의 DNS 역방향 조회(PTR). `/etc/resolv.conf` 서버에 직접 질의(`/etc/hosts` 제외, 제한된 병렬 워커·타임아웃, ping 없음) |
 | `internal/config/` | `ip_change.conf`(평문 key=value) 파싱 |
 | `internal/render/` | apply 스크립트 조립 (`apply_body.sh` 를 `go:embed`) |
 | `internal/render/apply_body.sh` | **실제 설정을 바꾸는 본체.** 장치 선택, 설정 파일 탐색, 변경·새 프로필 생성, 백업, 검증, OK 점검 |
@@ -374,5 +405,6 @@ IPC_USER=kim ./ip_change.sh         # 메뉴 없이 kim 으로 진행
 | `scripts/run_ip_change.sh` | 관리자용 래퍼. 계정 선택(`select_user_context`, 빈 자리) → 엔진 실행 |
 | `conf/*.sample` | 설정·대상 목록 예시. 실제 값 파일은 `.gitignore` 로 커밋 차단 |
 | `docs/guide/` | 흐름도 안내 페이지(`ip-change-guide.html`)와 그 원본(`ip-change-guide.archify.md`). `ip_change.sh` 전체 흐름, 노드에서 일어나는 일, 결과 상태, 되돌리기를 그림과 표로 설명 |
+| `ip_change_old/` | 구버전 `ip_change` 엔진 보관 폴더(`origin/master:.claude/HPC/ip_change` 사본). 별도 `go.mod` 를 포함하므로 루트의 `go build`/`go test` 대상에서 자동 제외됩니다 |
 
 자세한 파일별 역할과 수정 요청별 참고 위치는 [ARCHITECTURE.md](ARCHITECTURE.md) 를 보십시오.

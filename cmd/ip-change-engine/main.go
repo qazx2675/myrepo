@@ -22,6 +22,7 @@ import (
 
 	"ip-change/internal/color"
 	"ip-change/internal/config"
+	"ip-change/internal/dnscheck"
 	"ip-change/internal/monitor"
 	"ip-change/internal/remote"
 	"ip-change/internal/render"
@@ -32,6 +33,20 @@ const (
 	noteNeedPassword   = "키 인증 실패(패스워드 필요) — -p 옵션으로 다시 실행하십시오"
 	notePasswordFailed = "키 인증과 패스워드 인증 모두 실패했습니다"
 	noteNoResponse     = "gossh 응답 없음"
+
+	// exitDNSConflict 는 DNS PTR 사전 조회에서 이미 등록되었거나 확인 불가인 새 IP 가 있어
+	// 아무것도 변경하지 않고 중단했을 때의 종료 코드입니다 (-machine 포함).
+	exitDNSConflict = 3
+)
+
+// exitError 는 메시지를 이미 출력한 뒤 지정한 종료 코드로 끝내기 위한 내부 오류입니다.
+type exitError int
+
+func (e exitError) Error() string { return fmt.Sprintf("exit %d", int(e)) }
+
+var (
+	dnsCheckFn     = dnscheck.Check
+	defaultDNSOpts = dnscheck.Options{}
 )
 
 // valueFlags 는 값을 받는 옵션입니다 (옵션 순서 정리에 씁니다).
@@ -48,6 +63,7 @@ type runOpts struct {
 	rollback    bool
 	rollbackTo  string
 	check       bool
+	ignoreDNS   bool
 	fixGateway  bool
 	bondMode    string
 	askPassword bool
@@ -88,6 +104,7 @@ func main() {
 		remotePath  = flag.String("remote-path", "/root/ip_change_apply.sh", "원격에 떨어뜨릴 스크립트 경로")
 
 		check      = flag.Bool("check", false, "바꿀 내용만 보여주고 노드에는 아무것도 쓰지 않음")
+		ignoreDNS  = flag.Bool("ignore-dns", false, "DNS 사전 조회에서 등록됨/확인 불가 IP 가 있어도 경고만 출력하고 묻지 않고 진행")
 		fixGateway = flag.Bool("fix-gateway", false, "예전 게이트웨이가 남은 파일을 묻지 않고 함께 고침")
 		bondMode   = flag.String("bond-mode", "", "새로 만드는 bond 의 모드 (active-backup 또는 lacp, 기본 active-backup)")
 
@@ -122,7 +139,7 @@ func main() {
 
 	ro := runOpts{
 		conf: *confPath, list: list, rollback: *rollback, rollbackTo: *rollbackTo,
-		check: *check, fixGateway: *fixGateway, bondMode: *bondMode,
+		check: *check, ignoreDNS: *ignoreDNS, fixGateway: *fixGateway, bondMode: *bondMode,
 		askPassword: *askPassword, withMonitor: *withMonitor, machine: *machine,
 		remote: remote.Options{
 			GosshPath: *gosshPath, User: *user, KeyPath: *keyPath, Port: *port,
@@ -130,6 +147,10 @@ func main() {
 		},
 	}
 	if err := run(ro); err != nil {
+		var ec exitError
+		if errors.As(err, &ec) {
+			os.Exit(int(ec))
+		}
 		fatal(err.Error())
 	}
 }
@@ -454,6 +475,11 @@ func runApply(cfg *config.Config, ro runOpts) error {
 		fmt.Println(strings.Repeat("-", 60))
 	}
 
+	dnsResults := dnsCheckFn(entries, defaultDNSOpts)
+	if !confirmDNS(dnsResults, ro, stdinIsTerminal(), os.Stdin, os.Stdout, os.Stderr) {
+		return exitError(exitDNSConflict)
+	}
+
 	script, err := render.ApplyScriptWithOptions(entries, cfg, render.ApplyOptions{CheckOnly: ro.check, BondMode: ro.bondMode})
 	if err != nil {
 		return err
@@ -495,7 +521,8 @@ func runApply(cfg *config.Config, ro runOpts) error {
 	}
 
 	path := "./" + resultFileName(ro.check, time.Now())
-	if err := os.WriteFile(path, []byte(rep.text(false)+gwTextOrEmpty(gw)), 0o644); err != nil {
+	fileBody := rep.text(false) + gwTextOrEmpty(gw) + dnsWarnFileSection(dnsResults)
+	if err := os.WriteFile(path, []byte(fileBody), 0o644); err != nil {
 		fmt.Println(color.Yellow("결과 파일을 쓰지 못했습니다: " + err.Error()))
 	} else {
 		fmt.Println("결과 파일: " + path)
@@ -663,13 +690,133 @@ func stdinIsTerminal() bool {
 // 표준출력에는 아래 결과 줄만 냅니다 (색 없음, 질문 없음, 결과 파일 없음). 오류는 표준에러.
 // 필드는 '|' 로 나누며 마지막 필드(비고)에는 '|' 가 들어 있을 수 있습니다.
 //
+//	IPC_DNS|<host>|<ip>|<REGISTERED|UNKNOWN>|<names>                       (DNS 사전 조회 문제 IP; names 는 REGISTERED 일 때 쉼표 구분, UNKNOWN 일 때 빈 칸)
 //	IPC|<host>|<OK|WARN|FAIL|CHECK|UNREACHABLE>|<기존IP>|<새IP>|<게이트웨이>|<장치>|<방식>|<OS>|<파일>|<비고>
 //	IPC_GW|<host>|<OK|FAIL>|<고친 파일(쉼표 구분)>|<STAMP>|<비고>      (-fix-gateway 로 옛 게이트웨이를 고친 노드)
 //	IPC_RB|<host>|<OK|FAIL|UNREACHABLE>|<STAMP>|<복원 수>|<제거 수>|<비고>   (-rollback)
 //
 // host 는 목록 파일에 적힌 이름 그대로입니다. UNREACHABLE 은 gossh 가 그 호스트의 출력을
 // 하나도 내지 않은 경우(접속 실패 포함)이고, 키 인증 실패는 FAIL 입니다.
-// 종료 코드는 사람용 출력과 같습니다 (0 정상, 1 사용법·설정 오류, 2 FAIL·UNREACHABLE 있음).
+// 종료 코드: 0 정상, 1 사용법·설정 오류, 2 FAIL·UNREACHABLE 있음,
+// 3 DNS 사전 조회에서 등록됨/확인 불가 IP 가 있어 중단 (-ignore-dns 없이 적용 시, 아무것도 변경하지 않음).
+
+// ---- DNS 사전 조회 출력·확인 ----
+
+// machineDNSText 는 DNS 사전 조회에서 문제가 있는 IP(REGISTERED/UNKNOWN)를 IPC_DNS| 줄로 만듭니다.
+func machineDNSText(results []dnscheck.Result) string {
+	var b strings.Builder
+	for _, r := range results {
+		switch r.State {
+		case dnscheck.StateRegistered:
+			b.WriteString(machineLine("IPC_DNS", r.Host, r.IP, string(dnscheck.StateRegistered), strings.Join(r.Names, ",")))
+		case dnscheck.StateUnknown:
+			b.WriteString(machineLine("IPC_DNS", r.Host, r.IP, string(dnscheck.StateUnknown), ""))
+		}
+	}
+	return b.String()
+}
+
+// formatDNSWarnings 는 DNS 사전 조회에서 등록됨/확인 불가인 IP 경고 문구를 만듭니다.
+// 문제가 하나도 없으면 빈 문자열을 돌려줍니다.
+func formatDNSWarnings(results []dnscheck.Result, colorize bool) string {
+	var registered, unknown []dnscheck.Result
+	for _, r := range results {
+		switch r.State {
+		case dnscheck.StateRegistered:
+			registered = append(registered, r)
+		case dnscheck.StateUnknown:
+			unknown = append(unknown, r)
+		}
+	}
+	if len(registered) == 0 && len(unknown) == 0 {
+		return ""
+	}
+	paint := func(s string) string {
+		if colorize {
+			return color.Yellow(s)
+		}
+		return s
+	}
+	var b strings.Builder
+	if len(registered) > 0 {
+		b.WriteString(paint("[경고] DNS 에 이미 등록된 새 IP 가 있습니다:") + "\n")
+		for _, r := range registered {
+			names := strings.Join(r.Names, ", ")
+			b.WriteString(paint(fmt.Sprintf("  %-20s %s -> %s", r.Host, r.IP, names)) + "\n")
+			b.WriteString(paint(fmt.Sprintf("      nslookup %s 로 확인하고, 문제가 있으면 네트워크팀에 재확인을 요청하십시오.", r.IP)) + "\n")
+		}
+	}
+	if len(unknown) > 0 {
+		if len(registered) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(paint("[확인 불가] DNS 조회에 실패한 새 IP 가 있습니다 (미등록으로 간주하지 않습니다):") + "\n")
+		for _, r := range unknown {
+			reason := r.Err
+			if reason == "" {
+				reason = "조회 실패"
+			}
+			b.WriteString(paint(fmt.Sprintf("  %-20s %s  확인 불가 (%s)", r.Host, r.IP, reason)) + "\n")
+		}
+	}
+	return b.String()
+}
+
+func dnsWarnFileSection(results []dnscheck.Result) string {
+	w := formatDNSWarnings(results, false)
+	if w == "" {
+		return ""
+	}
+	return "\n" + w
+}
+
+// confirmDNS 는 DNS 사전 조회 결과를 출력하고, 변경을 계속 진행할지 결정합니다.
+// false 를 돌려주면 아무것도 변경하지 않고 exitDNSConflict(3) 로 종료해야 합니다.
+func confirmDNS(results []dnscheck.Result, ro runOpts, isTTY bool, in io.Reader, out, errOut io.Writer) bool {
+	problems := dnscheck.Problems(results)
+	if ro.machine {
+		if len(problems) == 0 {
+			return true
+		}
+		fmt.Fprint(out, machineDNSText(results))
+		if ro.check || ro.ignoreDNS {
+			return true
+		}
+		return false
+	}
+
+	if len(problems) == 0 {
+		fmt.Fprintf(out, "DNS 사전 조회(PTR): 대상 %d대 새 IP 모두 미등록 (정상)\n", len(results))
+		fmt.Fprintln(out, strings.Repeat("-", 60))
+		return true
+	}
+
+	fmt.Fprint(out, formatDNSWarnings(results, true))
+	if ro.check {
+		fmt.Fprintln(out, "(-check 모드이므로 묻지 않고 점검을 계속합니다)")
+		fmt.Fprintln(out, strings.Repeat("-", 60))
+		return true
+	}
+	if ro.ignoreDNS {
+		fmt.Fprintln(out, "(-ignore-dns 옵션이 지정되어 묻지 않고 계속 진행합니다)")
+		fmt.Fprintln(out, strings.Repeat("-", 60))
+		return true
+	}
+	if !isTTY {
+		fmt.Fprintln(errOut, color.BoldRed("오류: DNS 사전 조회에서 등록되었거나 확인 불가인 IP 가 있어 중단합니다(대화형 터미널이 아님). 확인 후 진행하려면 -ignore-dns 옵션을 지정하십시오."))
+		return false
+	}
+
+	fmt.Fprint(out, "계속할까요? [y/N] ")
+	ans, _ := bufio.NewReader(in).ReadString('\n')
+	ans = strings.ToLower(strings.TrimSpace(ans))
+	if ans != "y" && ans != "yes" {
+		fmt.Fprintln(out, "중단했습니다. 아무것도 변경하지 않았습니다.")
+		return false
+	}
+	fmt.Fprintln(out, strings.Repeat("-", 60))
+	return true
+}
 
 // machineLine 은 기계용 결과 한 줄을 만듭니다 (줄바꿈 문자는 공백으로 바꿈).
 func machineLine(fields ...string) string {

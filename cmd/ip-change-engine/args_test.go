@@ -19,7 +19,7 @@ func engineFlagSet() *flag.FlagSet {
 	for name := range valueFlags {
 		fs.String(name, "", "")
 	}
-	for _, name := range []string{"check", "rollback", "p", "fix-gateway", "monitor", "machine"} {
+	for _, name := range []string{"check", "ignore-dns", "rollback", "p", "fix-gateway", "monitor", "machine"} {
 		fs.Bool(name, false, "")
 	}
 	return fs
@@ -37,6 +37,7 @@ func TestListFileAsPositionalArgument(t *testing.T) {
 		{"목록파일만", []string{"list.txt"}, "list.txt", false, nil},
 		{"앞 옵션", []string{"-check", "list.txt"}, "list.txt", true, nil},
 		{"뒤 옵션", []string{"list.txt", "-check"}, "list.txt", true, nil},
+		{"ignore-dns 옵션", []string{"list.txt", "-ignore-dns"}, "list.txt", false, nil},
 		{"뒤 옵션 값", []string{"list.txt", "-u", "admin", "-P", "2222", "-i", "/k/id_rsa"}, "list.txt", false,
 			map[string]string{"u": "admin", "P": "2222", "i": "/k/id_rsa"}},
 		{"앞뒤 섞음", []string{"-u", "admin", "list.txt", "-bond-mode", "lacp", "-check"}, "list.txt", true,
@@ -70,7 +71,7 @@ func TestListFileAsPositionalArgument(t *testing.T) {
 
 // 값을 받는 옵션 목록과 참/거짓 옵션 목록이 겹치지 않아야 목록파일이 옵션 값으로 먹히지 않는다.
 func TestValueFlagsDoNotSwallowBoolFlags(t *testing.T) {
-	for _, b := range []string{"check", "rollback", "p", "fix-gateway", "monitor", "machine"} {
+	for _, b := range []string{"check", "ignore-dns", "rollback", "p", "fix-gateway", "monitor", "machine"} {
 		if valueFlags[b] {
 			t.Errorf("-%s 는 값을 받지 않는 옵션인데 valueFlags 에 있습니다", b)
 		}
