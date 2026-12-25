@@ -18,6 +18,7 @@ caller_pwd="$PWD"
 cd "$(dirname "$0")"
 script_dir="$PWD"
 . ./lib.sh
+take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
 screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 
 usage() {

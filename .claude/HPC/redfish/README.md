@@ -1,6 +1,6 @@
 # redfish — BMC BIOS 표준값 점검·설정 도구 (biostool)
 
-관리망 BMC 에 **Redfish** 로 접속해 서버의 BIOS 설정이 표준값(프로파일)과 같은지 **점검**하고, 사람이 승인(Y)한 항목만 BIOS **Pending** 으로 **설정**하는 도구입니다. Go(실제 작업) + bash(실행 편의) 한 쌍으로 만들어져 있고, Go 는 표준 라이브러리만 씁니다.
+관리망 BMC 에 **Redfish** 로 접속해 서버의 BIOS 설정이 표준값(프로파일)과 같은지 **점검**하고, 사람이 승인(Y)한 항목만 BIOS **Pending** 으로 **설정**하는 도구입니다. Go(실제 작업) + bash(실행 편의) 한 쌍으로 만들어져 있고, Go 는 표준 라이브러리와 SSH 접속용 `golang.org/x/crypto`(`vendor/` 에 포함, 인터넷 없이 빌드)만 씁니다.
 
 - 대상: Dell(iDRAC), HPE(iLO), Lenovo(XCC), Cisco(CIMC), Supermicro. 점검은 5개 벤더 모두, **설정(쓰기)은 Dell·HPE·Lenovo·Supermicro 와 표준 수정 경로를 주는 조립 서버이고(2.0절 표) 모델을 지정한 `verified=Y` 행에만** 합니다.
 - **재부팅은 하지 않습니다.** 설정은 BMC 의 Pending(다음 재부팅 때 반영)까지입니다. OS 설치 같은 정상 재부팅에서 반영됩니다.
@@ -53,7 +53,7 @@ bash setup.sh          # (Go 가 있는 랩·PC 에서만) os8 바이너리 bin/
 bash build_os6.sh      # (관리자가 소스를 고쳤을 때만) RHEL6 바이너리 bin/biostool_os6 재생성, Go 1.20.x 필요
 ```
 
-**vendor/ 가 없는 이유.** 이 프로젝트는 외부 의존성이 **하나도 없습니다**(`go.mod` 에 `require` 가 없고 표준 라이브러리만 사용, `module biostool`, `go 1.20`). 그래서 `go mod vendor` 로 모을 것이 없고 `vendor/` 디렉터리가 필요 없습니다. `setup.sh` 는 다른 프로젝트와 같은 틀(`GOFLAGS=-mod=vendor`, `go build -mod=vendor`)을 그대로 쓰는데, 의존성이 없으면 vendor 디렉터리가 없어도 이 옵션이 정상 동작합니다(랩의 Go 1.25.10 과 Go 1.20.14 에서 둘 다 `setup.sh` 성공을 확인했습니다). 나중에 외부 모듈을 쓰게 되면 `go mod vendor` 로 `vendor/` 를 만들어 커밋해야 폐쇄망 빌드가 유지됩니다.
+**외부 패키지는 `vendor/` 에 있습니다.** `-J`(다른 서버를 거쳐 접속)가 쓰는 `golang.org/x/crypto` 와 거기에 딸린 `golang.org/x/sys` 뿐이고, 커밋되어 있어 `setup.sh` 는 인터넷에 접속하지 않습니다. 버전을 바꾸면 `go mod vendor` 로 다시 만들어 함께 커밋합니다. 두 패키지 모두 Go 1.20 에서 빌드됩니다.
 
 **소스를 고쳤다면** 바이너리도 다시 빌드해 **두 파일(`bin/biostool`, `bin/biostool_os6`)을 함께 커밋**해야 합니다(mock 서버를 고쳤다면 `bin/mockbmc`, `bin/mockbmc_os6` 도, UCSM mock 을 고쳤다면 `bin/mockucsm`, `bin/mockucsm_os6` 도). 회사 환경에는 Go 가 없어 저장소의 바이너리가 곧 배포본입니다([PR_CHECKLIST.md](PR_CHECKLIST.md)).
 
@@ -359,8 +359,10 @@ bash bios.sh -auto       <user> targets.txt [-profile VM]
 |---|---|---|
 | `bios.sh` (`bin/biostool`) | BIOS 점검·전체비교·수정·프로파일, 진단(`trs` `trs-cisco` `dump` `export` `ucsm`) | 이 폴더 |
 | `auth_info` (`/opt/auth_info`) | 계정 생성·확인·조치·비밀번호 변경, cron 점검, 결과 화면 | `auth_info-dist` 브랜치 |
+| `hw_info` (`/opt/hw_info`) | 하드웨어 상태(부품 고장)와 BMC 장애 기록 모으기, 읽기 전용 | `hw_info-dist` 브랜치 |
 
 - **예전 계정 명령을 그대로 입력해도 `auth_info` 가 실행됩니다**: `bash bios.sh account|access|fix|passwd`, `account_create.sh`·`account_verify.sh`·`account_fix_crontab.sh`, 이미 넣은 crontab 줄. `bin/biostool` 에는 계정을 만들거나 바꾸는 코드가 없습니다.
+- **`bash bios.sh hw` 는 `hw_info` 로 이어집니다**(2026-12-25). 찾는 순서는 `bios.conf` 의 `hw_info_dir` → `/opt/hw_info`.
 - `auth_info` 를 찾는 순서: `bios.conf` 의 `auth_info_dir` → `/opt/auth_info`. 없으면 터미널에서는 메뉴(폴더 입력·설치 방법·취소), cron 은 `mgmt_account.log` 에 이유를 남기고 멈춥니다. `auth_info` 가 없어도 점검·비교·수정은 됩니다.
 - **점검 끝 계정 생성**: 묻는 조건과 질문은 예전과 같고, 만드는 일만 `auth_info` 가 합니다. 끝나면 바뀐 서버만 다시 점검해 같은 화면에 합칩니다.
 - **비밀번호 파일 공유**: `pass.enc`·`pass2.enc`·`rf.enc`·`key.bin` 은 두 툴이 같은 파일을 봅니다. `auth_info` 를 설치할 때 이 폴더를 함께 쓰기로 하면 직접 실행·cron 도 이 폴더의 파일을 봅니다. `key.bin` 이 없는데 다른 암호화 파일이 남아 있으면 새 열쇠를 만들지 않고 멈춥니다.
@@ -1632,6 +1634,24 @@ auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바�
 
 ---
 
+### 2.14 다른 서버를 거쳐 접속 — `-J`
+
+이 서버에서 BMC 에 직접 닿지 않을 때, BMC 에 닿는 다른 서버를 SSH 통로로 거쳐 접속합니다. 적지 않으면 예전처럼 직접 접속합니다.
+
+```bash
+bash bios.sh -J jumphost                       # 화면(TUI)
+bash bios.sh -J jumphost -profile VM -plain    # 다른 옵션·명령과 함께
+bash bios.sh -J jumphost access                # auth_info 로 넘어가도 같은 서버를 거침
+```
+
+- **접속**: `root`, 22번 포트, `~/.ssh` 의 비밀번호 없는 키(`id_ed25519`·`id_ecdsa`·`id_rsa`)를 씁니다(`gossh -J` 와 같음). 다른 계정이나 포트는 쓸 수 없고 경유는 1단계만 됩니다.
+- **이름 해석**: BMC 이름은 **이 서버의** hosts 파일로 찾습니다. 경유 서버의 `/etc/hosts` 는 보지 않습니다.
+- **경유 서버에 남는 것이 없습니다**: 설치할 것이 없고, BMC 와의 HTTPS 를 그대로 흘리기만 해서 BMC 비밀번호는 경유 서버가 볼 수 없습니다.
+- **속도**: 모의 서버 300대(응답 0.1초, 동시 100)에서 직접 8.6초, 경유 9.0초(두 서버 사이 1ms), 10.3초(20ms)였습니다. 결과 파일은 같았습니다.
+- **될지 미리 보기**: `ssh -W BMC주소:443 jumphost < /dev/null` 이 오류 없이 끝나면 됩니다. 경유 서버 sshd 가 `AllowTcpForwarding no` 이면 되지 않고, 화면에 그 까닭이 나옵니다.
+- **경유 서버에 접속하지 못하면** 서버마다 실패로 적지 않고 시작할 때 멈춥니다. 저장된 호스트 키와 다르면 접속하지 않습니다.
+- cron 줄(`-cron-line`)에도 `-J` 가 함께 들어갑니다. `auth_info` 가 `-J` 를 모르는 예전 판이면 직접 접속하지 않고 멈춘 뒤 업데이트를 안내합니다.
+
 ## 3. 옵션별 상세 설명
 
 ### 3.1 서브커맨드
@@ -1655,6 +1675,7 @@ auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바�
 
 | 플래그 | 기본값 | 대상 | 설명 |
 |---|---|---|---|
+| `-J <경유서버>` | (없음) | BMC 에 접속하는 모든 명령 | 이 서버의 SSH 통로로 BMC 에 접속. 2.14절 |
 | `-conf <파일>` | `bios.conf` | check allcheck dump | 설정 파일 |
 | `-user <파일>` | `user.txt` | check allcheck dump | 대상 목록 파일(BMC 계정 ID 는 conf 의 `user`) |
 | `-hosts <파일>` | `/etc/hosts` | check allcheck dump | 이름 해석에 쓸 hosts 파일 |
@@ -1735,6 +1756,7 @@ auth_info      # -w 생략: results/*/account_result.tsv (현재 폴더 → 바�
 | `refs_dir` | `refs` | | 전체비교 기준 속성 JSON 폴더(`-ref-json` 이름 검색, TUI 기준 목록). `bios_export.sh` 결과 `attrs/<호스트>.json` 을 넣어 둠 |
 | `auto_profile` | (비어 있음) | | 비대화형 `-auto`/`-auto-check` 에서 `-profile` 을 주지 않았을 때 쓸 프로파일 이름. 비우면 `-profile` 필수 |
 | `auth_info_dir` | `/opt/auth_info` | | 계정 기능을 맡는 `auth_info` 설치 폴더. 찾지 못하면 메뉴에서 묻고 저장 |
+| `hw_info_dir` | `/opt/hw_info` | | `bash bios.sh hw` 가 실행할 `hw_info` 설치 폴더 |
 | `rf_conf` | (비어 있음) | | 메뉴에서 "앞으로 이 파일만 사용"으로 고른 관리자 계정 파일. `bash bios.sh rf-conf` 로 바꿈. 파일이 없어지면 다른 파일로 바꾸지 않고 다시 물음 |
 | `xml_host_prefix` | `c` | | `bios`·`check`·`allcheck` 에서 hostname(`-m`·포트를 뗀 이름, 대소문자 무시)이 이 접두어로 시작하면 Redfish 대신 Cisco UCSM/CIMC **XML API** 로 점검(읽기 전용, 전체비교·설정 제외). 쉼표로 여러 개(`c,ucs`). 비우면 이름으로는 XML 로 보내지 않음(`-user-xml` 목록만 XML). IP 대상은 접두어와 관계없이 Redfish. 2.0절 |
 
@@ -1954,7 +1976,7 @@ XML 로 점검한 호스트(Cisco)는 프로파일 점검 줄의 비고에 `XML`
 | `profiles/VM_research.tsv` | 표준값(프로파일, 연구용) — 조사 데이터 기반 Redfish(JSON) 값, 전부 `verified=N`. 3.4절 |
 | `ucsm_check.sh` · `cmd/biostool/ucsm.go` · `internal/ucsmxml/` | Cisco UCSM 읽기 전용 점검 래퍼와 구현(2.9절) |
 | `bios.conf.example`, `user.txt.example`, `diff.txt.example`, `ignore_attrs.txt.example` | 설정·입력 파일 예시(실제 값 없음) |
-| `go.mod` | `module biostool`, `go 1.20`, 외부 의존성 없음 |
+| `go.mod` | `module biostool`, `go 1.20`, 외부 패키지는 `vendor/` 의 `golang.org/x/crypto` 만 |
 | `.gitignore`, `.gitattributes` | 실제 호스트·계정·결과물 커밋 차단 / `.sh` 등은 LF 로 체크아웃 |
 | 저장소 루트 `.github/workflows/redfish-ci.yml` | 이 폴더가 바뀔 때 build/vet/test 자동 실행 |
 

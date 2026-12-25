@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# setup.sh — 폐쇄망(오프라인) 빌드. 외부 의존성이 없어(표준 라이브러리만) vendor/ 가 필요 없고, 인터넷 접속 시도 안 함.
+# setup.sh — 폐쇄망(오프라인) 빌드. 외부 패키지(SSH 접속용)는 vendor/ 에 있어 인터넷에 접속하지 않음.
 set -euo pipefail
 cd "$(dirname "$0")"
 

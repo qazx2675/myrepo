@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"biostool/internal/uitext"
+	"biostool/internal/via"
 )
 
 const (
@@ -1177,6 +1178,9 @@ func cronLineText(dir, rfConf string, withUser2, withRole bool) string {
 	}
 	if withRole {
 		opt += " -role"
+	}
+	if j := via.Name(); j != "" {
+		opt += " -J " + shQuote(j)
 	}
 	return "0 0 * * * cd " + shQuote(dir) + " && " + env + "bash account_verify.sh " + opt + " >/dev/null 2>&1"
 }

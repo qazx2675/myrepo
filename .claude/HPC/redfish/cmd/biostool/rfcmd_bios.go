@@ -1,5 +1,5 @@
-//go:build !acctonly
-// +build !acctonly
+//go:build !acctonly && !hwonly
+// +build !acctonly,!hwonly
 
 package main
 

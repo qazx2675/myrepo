@@ -10,6 +10,8 @@
 #   bash bios.sh -auto       <user> targets.txt   # 위와 같음 + check.res_<user>_postapply (auto_setup 용)
 #   bash bios.sh <명령> [옵션...]                 # 기능별 명령 (profile, trs, trs-cisco, dump, export, ucsm, check, allcheck, encrypt, rf-conf, update)
 #   bash bios.sh account|access|fix|passwd        # 계정 명령: auth_info 가 실행
+#   bash bios.sh hw                               # 하드웨어 상태: hw_info 가 실행
+#   bash bios.sh -J <경유서버> [...]              # BMC 에 직접 닿지 않을 때 그 서버를 거쳐 접속 (모든 명령)
 #
 # 하는 일: 스크립트 위치로 이동 → OS 에 맞는 바이너리 선택(없으면 빌드 시도) → 필요한 파일 확인 →
 #          bin/biostool bios 실행. 재부팅은 하지 않으며, 설정(TUI 에서만)은 BMC 의 Pending 까지만 합니다.
@@ -19,6 +21,7 @@ caller_pwd="$PWD" # 스크립트 위치로 이동하기 전 호출한 쪽 작업
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 . "$script_dir/lib.sh"
+take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
 screen_wrap "$caller_pwd" "$script_dir/bios.sh" "$@" # 한글이 안 되는 터미널이면 화면을 바꿔 다시 실행
 
 # 기능별 명령: 첫 인자가 명령 이름이면 그 기능의 래퍼를 그대로 실행한다 (나머지 인자는 그대로 전달).
@@ -52,6 +55,13 @@ if [ "${1:-}" = "passwd" ]; then
   shift
   args=("$@")
   run_auth_info passwd "$caller_pwd"
+fi
+
+# hw: 하드웨어 상태(부품 고장, BMC 장애 기록)는 hw_info 가 맡는다.
+if [ "${1:-}" = "hw" ]; then
+  shift
+  args=("$@")
+  run_hw_info bios.conf "$caller_pwd"
 fi
 
 # rf-conf: 관리자 계정 파일(rf.conf) 보기·바꾸기.
@@ -93,6 +103,8 @@ usage() {
   -ignore <파일>                    전체비교에서 제외할 속성 목록 (기본 ignore_attrs.txt)
   -from-dump <디렉터리>              접속 대신 xml.sh 로 저장한 덤프를 읽음
   -conf <파일>, -hosts <파일>         설정 파일 / 이름 해석용 hosts
+  -J <경유서버>                      BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령, 넘겨받는 auth_info·hw_info 도 같음)
+                                   root 의 SSH 키로 22번 포트에 접속. 경유 서버에는 설치할 것이 없고 비밀번호도 남지 않음. 안 주면 직접 접속
   (파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준, 없으면 이 스크립트 폴더 기준)
 
 비대화형 (auto_setup 이 호출):
@@ -129,6 +141,9 @@ usage() {
   access    = auth_info verify         공용 계정 로그인 확인 (-cron 포함)
   fix       = auth_info fix            cron 점검에서 남은 서버 조치
   passwd    = auth_info passwd         user1 비밀번호 변경
+
+하드웨어 상태 (hw_info 가 실행합니다. 옵션은 bash bios.sh hw -h):
+  hw                                   CPU·메모리·디스크·팬·온도·전원 상태와 BMC 장애 기록
 
 옛 이름: bios_check.sh (점검), all_bios_check.sh (전체비교) 는 그대로 쓸 수 있습니다 (옛 옵션은 옛 방식으로 동작).
 
@@ -187,6 +202,7 @@ help_topic() {
       echo "$t: auth_info 가 실행하는 계정 명령입니다 (bash bios.sh $t = auth_info $([ "$d" = cron ] && echo "verify -cron" || echo "$d")). 옵션은 auth_info $([ "$d" = cron ] && echo verify || echo "$d") -h"
       help_example "$d"
       ;;
+    hw) echo "hw: 하드웨어 상태와 BMC 장애 기록은 hw_info 가 맡습니다 (bash bios.sh hw = hw_info). 옵션은 bash bios.sh hw -h" ;;
     -*)
       case "$1" in --*) t="-${1#--}" ;; -*) t="$1" ;; esac
       # 위 사용법에서 그 옵션의 설명만 뽑는다

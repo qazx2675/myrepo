@@ -1,4 +1,4 @@
-//go:build !acctonly
+//go:build !acctonly && !hwonly
 
 package main
 

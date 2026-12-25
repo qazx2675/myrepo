@@ -4,6 +4,16 @@
 
 `bash bios.sh` 한 번에 Redfish 장비와 Cisco 장비(UCSM 블레이드·CIMC 랙서버)를 섞어 점검합니다. Cisco 는 XML API(읽기 전용)로 읽습니다. 아래 v0.3.0 항목과 sha256 표는 그대로 두었습니다(이 변경분의 바이너리 sha256 은 이 절 끝 표).
 
+### 추가 (다른 서버를 거쳐 접속 `-J`, 하드웨어 상태 툴 `hw_info`) - 2026-12-25
+
+- **`-J <경유서버>`**: 이 서버에서 BMC 에 직접 닿지 않을 때 SSH 통로로 다른 서버를 거쳐 접속합니다. `bios.sh` 와 `auth_info` 의 BMC 접속 명령 모두에서 씁니다. 적지 않으면 예전과 같습니다. 경유 서버에는 설치할 것도 남는 것도 없습니다. README 2.14절.
+- **속도**: 모의 서버 300대(응답 0.1초, 동시 100)에서 직접 8.6초, 경유 9.0초(서버 사이 1ms), 10.3초(20ms). `result.tsv` 는 직접 접속과 같았습니다.
+- **`hw_info`**(새 툴, `hw_info-dist` 브랜치): 하드웨어 상태와 BMC 장애 기록을 모읍니다. 읽기 전용입니다. 원본은 `hwdist/` 와 `-tags hwonly` 빌드입니다. 장애 기록 조회는 이 빌드에서만 허용되고 `biostool`·`auth_info` 에서는 예전처럼 막힙니다.
+- **넘기기**: `bash bios.sh hw`, `auth_info hw` 는 `hw_info` 로, `hw_info bios|account|log` 는 맡은 툴로 이어집니다. `-J` 도 함께 넘어갑니다. `auth_info` 가 `-J` 를 모르는 예전 판이면 직접 접속하지 않고 멈춥니다.
+- **`vendor/` 추가**: SSH 접속용 `golang.org/x/crypto` v0.31.0 과 `golang.org/x/sys` v0.28.0. 인터넷 없이 빌드됩니다.
+- 시험은 모의 서버와 이 PC 의 sshd 로 했습니다. 실제 BMC, 회사 경유 서버, ETX, RHEL6 에서는 확인하지 않았습니다.
+- `bin/biostool` sha256 `dee7a77bb9b45c1cd28e6a1e69757d3e5a76081ee127b3848fd616196c2ad42d`. `bin/biostool_os6` 는 다시 빌드하지 않아 `-J` 가 없습니다.
+
 ### 추가 (한글 화면 자동 맞춤, 열린 파일 수 한도) - 2026-12-25
 
 - **한글 화면이 기본으로 맞춰짐**: `korean` 을 실행하지 않아도 실행할 때 터미널을 재어 UTF-8, EUC-KR, 로마자 가운데 맞는 것을 씁니다. 영문(Latin-1) PuTTY 는 실행하는 동안만 UTF-8 로 바꿉니다. 이 서버에서 연 xterm·VTE·Konsole 창에 한글 글꼴이 없으면 로마자로 나옵니다. ssh 로 들어온 터미널의 글꼴은 알 수 없어 `korean` 으로 고릅니다. 저장한 선택과 `BIOS_SCREEN` 이 먼저이고, cron·파이프·`-auto` 는 그대로입니다.

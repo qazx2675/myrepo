@@ -55,6 +55,7 @@ import (
 	"time"
 
 	"biostool/internal/uitext"
+	"biostool/internal/via"
 )
 
 const (
@@ -732,6 +733,9 @@ func paceRune(k tuiKey) rune {
 // Ctrl+X 는 취소 요청(j.Canceled 닫힘), q/Esc 는 관리망 그룹 줄에서 벤더 줄로 돌아가기만 하고 끝내지 않습니다
 // (Tab·e·r 도 무시). fn 이 끝날 때까지 기다려 그 오류를 돌려줍니다.
 func (u *TUI) Progress(title string, fn func(j *TUIJob) error) error {
+	if j := via.Name(); j != "" {
+		title += " · 경유 " + j
+	}
 	j := &TUIJob{status: title, wake: make(chan struct{}, 1), cancel: make(chan struct{})}
 	if u.quit {
 		j.doCancel()

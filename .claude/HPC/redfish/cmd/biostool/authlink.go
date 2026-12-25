@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"biostool/internal/via"
 )
 
 const (
@@ -377,6 +379,9 @@ func handOff(dir string, run *checkRun, s linkSet, o linkOpts, in *os.File) (lin
 	if os.Getenv(envLink) != "" {
 		return linkResult{}, errors.New("auth_info 에서 온 실행이라 다시 연결하지 않습니다 (두 툴이 서로를 계속 부르지 않게 멈춤)")
 	}
+	if via.Name() != "" && !hasJump(dir) {
+		return linkResult{}, errors.New("이 auth_info 는 경유 접속(-J)을 모르는 예전 판입니다: " + dir + " (새 판으로 설치하십시오)")
+	}
 	base, err := filepath.Abs(run.Dir)
 	if err != nil {
 		return linkResult{}, err
@@ -410,6 +415,12 @@ func handOff(dir string, run *checkRun, s linkSet, o linkOpts, in *os.File) (lin
 		}
 	}
 	return r, err
+}
+
+// hasJump 는 dir 의 툴이 -J(환경변수 BIOS_JUMP)를 이어받는 판인지입니다. 모르는 판은 말없이 직접 접속하므로 넘기지 않습니다.
+func hasJump(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "lib.sh"))
+	return err == nil && strings.Contains(string(b), "take_jump()")
 }
 
 func absPath(p string) string {

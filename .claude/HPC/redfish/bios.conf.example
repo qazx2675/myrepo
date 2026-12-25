@@ -32,6 +32,9 @@ key_file=key.bin
 # (선택) 계정 기능을 맡는 auth_info 설치 폴더
 #auth_info_dir=/opt/auth_info
 
+# (선택) 하드웨어 상태를 맡는 hw_info 설치 폴더
+#hw_info_dir=/opt/hw_info
+
 # 처음 동시에 접속할 호스트 수. 늘 100 으로 시작하고, 줄여서 시작하려면 100 보다 작게 적습니다 (100 보다 크게 적어도 100 으로 시작).
 # 더 올리려면 실행 중에 + 또는 숫자+Enter 를 누릅니다. 올릴 수 있는 최대가 진행 줄에 나옵니다.
 concurrency=100

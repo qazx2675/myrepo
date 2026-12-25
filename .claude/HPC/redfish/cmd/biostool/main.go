@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"biostool/internal/uitext"
+	"biostool/internal/via"
 )
 
 // notImplementedError 는 아직 구현되지 않은 서브커맨드를 나타냅니다 (종료코드 2).
@@ -73,6 +74,7 @@ const usageText = `사용법:
   -diff-max <N>       (allcheck) 호스트당 터미널에 보일 차이 속성 수 (기본 30, 넘으면 all_diff.tsv 안내)
   -list-max <N>       (allcheck) 차이 상세·특이사항·오류에 나열할 호스트 수 (기본 20)
   -hosts <파일>       이름 해석에 쓸 hosts 파일 (기본 /etc/hosts)
+  -J <경유서버>       BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (root, 포트 22, SSH 키. 없으면 직접 접속)
   -rf-conf <파일>     2순위(예비) 계정 파일 (없으면 환경변수 RF_TOOL_CONF, 저장한 선택, /etc/rf_tool/rf.conf, bios.sh 폴더 순서로 찾음)
 `
 
@@ -87,8 +89,19 @@ func main() {
 		fmt.Print(mainUsage)
 		return
 	}
-	known, err := dispatch(os.Args[1], os.Args[2:])
+	args := os.Args[2:]
+	if os.Args[1] != "screen" { // screen 의 인자는 다시 실행할 명령이라 건드리지 않는다
+		var err error
+		if args, err = takeJump(args); err != nil {
+			fmt.Fprintln(os.Stderr, "오류: "+err.Error())
+			os.Exit(1)
+		}
+	}
+	known, err := dispatch(os.Args[1], args)
 	fmt.Fprint(os.Stderr, takeFileNote(ttyIsTerminal(int(os.Stderr.Fd())))) // 진행 줄이 없던 명령
+	if n := via.Notice(); n != "" {
+		fmt.Fprintln(os.Stderr, n)
+	}
 	if !known {
 		fmt.Fprintf(os.Stderr, "알 수 없는 서브커맨드: %s\n\n%s", os.Args[1], mainUsage)
 		os.Exit(1)
@@ -105,6 +118,34 @@ func main() {
 		fmt.Fprintln(os.Stderr, "오류: "+err.Error())
 	}
 	os.Exit(1)
+}
+
+// takeJump 는 -J <경유서버> 를 떼어 내 BMC 접속 경로를 정합니다. 래퍼나 앞 툴이 정했으면 환경변수로 받습니다.
+// 이어서 실행하는 툴(auth_info 등)도 같은 서버를 거치도록 환경변수에 남깁니다.
+func takeJump(args []string) ([]string, error) {
+	rest, host, err := via.TakeArg(args)
+	if err != nil {
+		return nil, err
+	}
+	if v := os.Getenv(via.Env); host == "" && v != "" {
+		if host, err = via.ParseHost(v); err != nil {
+			return nil, fmt.Errorf("-J: %w", err)
+		}
+	}
+	via.Set(host)
+	if host != "" {
+		err = os.Setenv(via.Env, host)
+	}
+	return rest, err
+}
+
+// checkJump 는 BMC 에 접속하기 전에 경유 서버부터 접속해 봅니다 (-J 가 없으면 아무것도 하지 않음).
+func checkJump() error {
+	if via.Name() == "" {
+		return nil
+	}
+	fmt.Fprintf(prepareWarnOut, "경유 서버: %s (모든 BMC 를 이 서버를 거쳐 접속)\n", via.Name())
+	return via.Check()
 }
 
 // commonOpts 는 check/dump 가 공유하는 플래그입니다.
@@ -365,6 +406,9 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 
 // loadCreds 는 user1 비밀번호와 관리자 계정(rf.conf)을 rc 에 채웁니다.
 func (o *commonOpts) loadCreds(rc *runContext) (err error) {
+	if err := checkJump(); err != nil {
+		return err
+	}
 	conf := rc.Conf
 	if rc.Password, err = readPassword(conf.PassFile, conf.KeyFile); err != nil {
 		return err

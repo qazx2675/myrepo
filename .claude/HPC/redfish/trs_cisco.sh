@@ -25,6 +25,7 @@ root="$here"
 [ -f "$root/lib.sh" ] || { root="$here/.."; me="cisco/$me"; }
 cd "$root"
 . ./lib.sh
+take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
 screen_wrap "$OLDPWD" "$PWD/$me" "$@"
 
 usage() {

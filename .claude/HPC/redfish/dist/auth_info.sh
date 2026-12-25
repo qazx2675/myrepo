@@ -9,6 +9,8 @@
 #   auth_info passwd  [옵션]      user1 비밀번호 변경 (BMC 쪽만. 저장된 비밀번호는 auth_info encrypt)
 #   auth_info encrypt [2 | rf [벤더] | rf-host [호스트]]   비밀번호를 암호화해 저장
 #   auth_info rf-conf             관리자 계정 파일(rf.conf) 보기·바꾸기
+#   auth_info hw      [옵션]      하드웨어 상태 (hw_info 가 실행)
+#   -J <경유서버>                 BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령)
 #   auth_info korean              한글 화면을 직접 고르기 (보통은 저절로 맞춰짐. 깨질 때만)
 #
 # 하는 일: 설치 폴더로 이동 → OS 에 맞는 바이너리 선택 → auth_info 실행.
@@ -23,6 +25,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 # bios.sh 는 어떤 경우에도 부르지 않는다.
 home="$PWD"
 . ./lib.sh
+take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
 screen_wrap "$caller" "$home/auth_info.sh" "$@" # 한글이 안 되는 터미널이면 화면을 바꿔 다시 실행
 core() { # <명령> [인자...]: 스크립트 없이 바이너리를 바로 쓰는 명령 (전역 배열 args 에 인자)
   select_bin || exit 2
@@ -74,6 +77,12 @@ case "${1:-}" in
     args=("$@")
     core "$c"
     ;;
+  hw) # 하드웨어 상태는 hw_info 가 맡는다
+    shift
+    args=("$@")
+    conf="$(main_conf)" || exit 1
+    run_hw_info "$conf" "$caller"
+    ;;
   korean)
     select_bin || exit 2
     exec "$BIN" screen -setup
@@ -84,7 +93,7 @@ case "${1:-}" in
       create | verify | fix | passwd | encrypt) exec bash "$home/auth_info.sh" "$2" -h ;;
       cron) exec bash "$home/auth_info.sh" verify -h ;;
     esac
-    sed -n '4,13p' "$home/auth_info.sh" | sed 's/^# \{0,1\}//'
+    sed -n '4,15p' "$home/auth_info.sh" | sed 's/^# \{0,1\}//'
     echo
     echo "실행 중에 동시 실행 수 바꾸기: + 늘리기, - 줄이기, 숫자+Enter 지정 (1~300, 이번 실행만. 늘 100 으로 시작)"
     echo "  열린 파일 수 한도(ulimit -n)가 낮으면 그만큼만 올라가고 올리는 방법이 나옵니다"

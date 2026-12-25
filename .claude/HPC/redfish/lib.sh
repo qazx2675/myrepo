@@ -9,6 +9,7 @@
 select_bin() {
   local kmajor build name=biostool
   [ -f auth_info.sh ] && name=auth_info_core # auth_info 설치 폴더 (계정 기능만 있는 바이너리)
+  [ -f hw_info.sh ] && name=hw_info_core     # hw_info 설치 폴더 (하드웨어 상태만 읽는 바이너리)
   kmajor="$(uname -r | cut -d. -f1)"
   case "$kmajor" in
     '' | *[!0-9]*) kmajor=99 ;;
@@ -35,6 +36,35 @@ select_bin() {
     fi
   fi
   [ -x "$BIN" ]
+}
+
+# take_jump [인자...]: -J <경유서버> 를 떼어 내 환경변수 BIOS_JUMP 로 넘기고, 나머지 인자를 전역 배열 REST 에 둔다.
+#   바이너리와 이어서 실행하는 툴(auth_info, hw_info)이 BIOS_JUMP 를 읽어 같은 서버를 거친다. -J 가 없으면 아무것도 바꾸지 않는다.
+#   쓰는 법: take_jump "$@"; set -- ${REST[@]+"${REST[@]}"}
+take_jump() {
+  REST=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -J | --J)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          echo "오류: -J 에는 경유 서버 이름이 필요합니다" >&2
+          exit 1
+        fi
+        export BIOS_JUMP="$2"
+        shift 2
+        ;;
+      -J=* | --J=*) export BIOS_JUMP="${1#*=}"; shift ;;
+      *) REST+=("$1"); shift ;;
+    esac
+  done
+}
+
+# need_jump <폴더> <툴 이름>: -J 를 줬는데 넘겨받을 툴이 -J 를 모르는 예전 판이면 멈춘다 (말없이 직접 접속하지 않게).
+need_jump() {
+  if [ -n "${BIOS_JUMP:-}" ] && ! grep -q '^take_jump()' "$1/lib.sh" 2>/dev/null; then
+    echo "오류: 이 $2 은(는) 경유 접속(-J)을 모르는 예전 판입니다: $1 (새 판으로 설치하십시오)" >&2
+    exit 1
+  fi
 }
 
 # screen_saved: 이 터미널의 화면 글자 방식을 사용자가 정해 두었으면 출력한다 (utf8 / euckr / ascii).
@@ -71,6 +101,7 @@ screen_wrap() {
   done
   d="$(dirname "$me")"
   [ -f "$d/auth_info.sh" ] && name=auth_info_core
+  [ -f "$d/hw_info.sh" ] && name=hw_info_core
   b="$d/bin/$name"
   case "$(uname -r)" in 0.* | 1.* | 2.*) b="${b}_os6" ;; esac
   mode="$(screen_saved)"
@@ -81,7 +112,7 @@ screen_wrap() {
     return 0
   fi
   if [ "$mode" = ascii ]; then
-    echo "* Korean cannot be drawn on this terminal: English codes and romanized Korean. To change: $([ "$name" = biostool ] && echo "bash bios.sh" || echo auth_info) korean" >&2
+    echo "* Korean cannot be drawn on this terminal: English codes and romanized Korean. To change: $([ "$name" = auth_info_core ] && echo auth_info || echo "bash bios.sh") korean" >&2
   fi
   cd "$from" 2>/dev/null || true
   a="$mode"
@@ -152,8 +183,9 @@ conf_path() {
 #   auth_info 폴더에 auth_info.conf 의 bios_dir 이 적혀 있으면 그 bios.sh 폴더의 것 (비밀번호 파일도 함께 씀), 아니면 이 폴더의 것.
 #   적힌 폴더에 bios.conf 가 없으면 다른 파일로 대신하지 않고 실패한다.
 main_conf() {
-  local d
-  d="$(conf_val auth_info.conf bios_dir "")"
+  local d f=auth_info.conf
+  [ -f hw_info.sh ] && f=hw_info.conf
+  d="$(conf_val $f bios_dir "")"
   if [ -z "$d" ]; then
     echo bios.conf
     return 0
@@ -187,7 +219,7 @@ abs_path_args() {
   n=${#args[@]}
   for ((i = 0; i < n; i++)); do
     case "${args[$i]}" in
-      -conf | --conf | -user | --user | -hosts | --hosts | -rf-conf | --rf-conf | -from | --from)
+      -conf | --conf | -user | --user | -user-xml | --user-xml | -hosts | --hosts | -rf-conf | --rf-conf | -from | --from)
         if [ $((i + 1)) -lt "$n" ]; then
           v="${args[$((i + 1))]}"
           case "$v" in "" | /* | -*) ;; *) args[$((i + 1))]="$PWD/$v" ;; esac
@@ -229,11 +261,36 @@ run_auth_info() {
     dir="$("$BIN" auth-dir -conf bios.conf)" || exit 1
     [ -n "$dir" ] || exit 1
   fi
+  need_jump "$dir" auth_info
   abs_path_args "$cpwd"
   [ "$has_conf" = 1 ] || args=(-conf "$PWD/bios.conf" ${args[@]+"${args[@]}"})
   if [ "$has_list" = 0 ] && [ "$cmd" != fix ]; then args+=(-user "$PWD/user.txt"); fi
   echo "→ 계정 기능은 auth_info 로 옮겼습니다. auth_info $cmd 를 실행합니다 ($dir)" >&2
   BIOS_AUTH_LINK=1 exec bash "$dir/auth_info.sh" "$cmd" "${args[@]}"
+}
+
+# run_hw_info <conf> <호출한 폴더>: 전역 배열 args 를 넘겨 hw_info(하드웨어 상태)를 실행한다 (돌아오지 않음).
+#   설정과 비밀번호 파일은 부른 툴의 것을 쓴다. -user 를 주지 않으면 이 폴더의 user.txt 를 넘긴다.
+run_hw_info() {
+  local dir a has_conf=0 has_user=0
+  dir="$(conf_val "$1" hw_info_dir /opt/hw_info)"
+  if [ ! -f "$dir/hw_info.sh" ]; then
+    echo "오류: hw_info 가 $dir 에 없습니다. hw_info 폴더에서 root 로 bash install.sh 를 실행하거나, bios.conf 에 hw_info_dir=<폴더> 를 적으십시오" >&2
+    exit 1
+  fi
+  need_jump "$dir" hw_info
+  abs_path_args "$2"
+  for a in ${args[@]+"${args[@]}"}; do
+    case "$a" in
+      -conf | --conf | -conf=* | --conf=*) has_conf=1 ;;
+      -user | --user | -user=* | --user=* | -user-xml | --user-xml | -user-xml=* | --user-xml=* | -h | --help) has_user=1 ;;
+    esac
+  done
+  case "$1" in /*) a="$1" ;; *) a="$PWD/$1" ;; esac
+  [ "$has_conf" = 1 ] || args=(-conf "$a" ${args[@]+"${args[@]}"})
+  if [ "$has_user" = 0 ] && [ -f user.txt ]; then args+=(-user "$PWD/user.txt"); fi
+  echo "→ 하드웨어 상태는 hw_info 가 맡습니다 ($dir)" >&2
+  exec bash "$dir/hw_info.sh" "${args[@]}"
 }
 
 # account_home <conf>: 계정 기록(state·조치 목록·cron 로그) 폴더를 AUTH_INFO_HOME 에 정한다 (auth_info 폴더의 스크립트만 씀).

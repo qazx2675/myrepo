@@ -21,6 +21,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"biostool/internal/via"
 )
 
 // redfish.go 는 BMC 와 통신하는 유일한 HTTP 클라이언트입니다 (계획서 3장 로그 안전장치).
@@ -60,6 +62,7 @@ const (
 	ModeReadOnly Mode = iota // 점검/덤프 (기본): GET + 세션 생성/삭제만
 	ModeSet                  // 설정: + BIOS Settings/Pending PATCH, Dell 설정 Job POST
 	ModeAccount              // 계정: + 계정 컬렉션 POST, 허용 등록된 계정 멤버 PATCH/DELETE (account*.go 만 사용)
+	ModeHW                   // 하드웨어 상태(hw_info 만): ModeReadOnly + 장애 기록 GET (hwgate.go 의 경로만)
 )
 
 // ErrNotAllowed 는 허용목록 밖의 호출이라 전송하지 않았음을 뜻합니다 (errors.Is 로 확인).
@@ -177,6 +180,9 @@ func checkAllowed(method, rawPath string, mode Mode, sessPath string) (string, e
 	}
 	switch method {
 	case http.MethodGet:
+		if hwBuild && mode == ModeHW && reHWLog.MatchString(lc) {
+			return send, nil
+		}
 		for _, s := range strings.Split(lc, "/") {
 			if deniedGetSeg(s) {
 				return "", notAllowed(method, rawPath, "로그/Actions 경로는 조회하지 않음")
@@ -409,6 +415,7 @@ type Client struct {
 	// 이 경로에는 다른 본문·DELETE 를 보내지 않고, 이 본문은 이 경로에만 보냅니다 (user2 권한 변경 전용).
 	acctRole map[string]bool
 	ifMatch  string // PatchIfMatch 가 보내는 동안만 채움 (그 밖의 요청에는 붙지 않음)
+	logQuery string // GetLogEntries 가 보내는 동안만 채움 (hw_info 의 장애 기록 쪽 넘기기)
 }
 
 // NewClient 는 클라이언트를 만듭니다. 접속은 하지 않습니다.
@@ -453,7 +460,7 @@ func NewClient(o ClientOpts) *Client {
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy:                  nil, // 환경변수 프록시를 거치지 않는다 (관리망 직접 접속)
-			DialContext:            (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:            via.Dialer(&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}),
 			TLSHandshakeTimeout:    timeout,
 			TLSClientConfig:        &tls.Config{InsecureSkipVerify: o.Insecure},
 			MaxIdleConnsPerHost:    1,
@@ -532,6 +539,16 @@ func (c *Client) GetWithHeader(p string) (http.Header, []byte, error) {
 	defer c.mu.Unlock()
 	_, hdr, b, err := c.do(http.MethodGet, p, nil)
 	return hdr, b, err
+}
+
+// GetLogEntries 는 장애 기록 목록 한 쪽을 읽습니다 (hw_info 만). query 는 hwgate.go 의 reHWQuery 모양만 나갑니다.
+func (c *Client) GetLogEntries(p, query string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.logQuery = query
+	defer func() { c.logQuery = "" }()
+	_, _, b, err := c.do(http.MethodGet, p, nil)
+	return b, err
 }
 
 // PostJob 은 Dell 설정 Job 을 만듭니다 (Managers/<id>/Jobs, ModeSet 전용, 자동 재시도 없음).
@@ -904,6 +921,10 @@ func (c *Client) roundTrip(method, send string, payload []byte, noAuth bool) (st
 		}
 	}
 	u := url.URL{Scheme: c.base.Scheme, Host: c.base.Host, Path: send}
+	if hwBuild && c.logQuery != "" && method == http.MethodGet && c.rfMode == ModeHW && reHWQuery.MatchString(c.logQuery) &&
+		reHWEntries.MatchString(strings.ToLower(path.Clean(send))) {
+		u.RawQuery = c.logQuery
+	}
 	var rd io.Reader
 	if payload != nil {
 		rd = bytes.NewReader(payload)
@@ -1199,7 +1220,7 @@ func NewProber(hostport string, insecure bool, timeout time.Duration) *Prober {
 			Timeout: timeout,
 			Transport: &http.Transport{
 				Proxy:                  nil,
-				DialContext:            (&net.Dialer{Timeout: timeout}).DialContext,
+				DialContext:            via.Dialer(&net.Dialer{Timeout: timeout}),
 				TLSHandshakeTimeout:    timeout,
 				TLSClientConfig:        &tls.Config{InsecureSkipVerify: insecure},
 				DisableKeepAlives:      true,
@@ -1227,7 +1248,7 @@ func (p *Prober) Dial() (time.Duration, error) {
 		addr = net.JoinHostPort(strings.Trim(addr, "[]"), "443")
 	}
 	start := time.Now()
-	c, err := net.DialTimeout("tcp", addr, p.timeout)
+	c, err := via.Dial(addr, p.timeout)
 	if err != nil {
 		return 0, err
 	}

@@ -31,6 +31,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"biostool/internal/via"
 )
 
 // 호스트(UCSM) 단위 오류 상태. cmd/biostool 의 같은 이름 상태와 같은 문자열입니다.
@@ -48,8 +50,9 @@ const (
 	MethodLogout  = "aaaLogout"
 	MethodConf    = "configConfMo" // 계정 모드(Options.Account)에서만, aaaUser 생성·비밀번호 변경·삭제로 제한
 	BladeClass    = "computeBlade"
-	UserClass     = "aaaUser" // 계정 모드에서만 configResolveClass 로 읽을 수 있음
-	UserRole      = "admin"   // 생성하는 계정에 부여하는 UCSM 역할 기본값 (관리자)
+	UserClass     = "aaaUser"   // 계정 모드에서만 configResolveClass 로 읽을 수 있음
+	UserRole      = "admin"     // 생성하는 계정에 부여하는 UCSM 역할 기본값 (관리자)
+	FaultClass    = "faultInst" // 장애 목록. Options.Faults 를 켜야 읽을 수 있음
 )
 
 // UserRoles 는 계정 생성에 허용하는 UCSM 역할입니다 (admin 관리자 · operations 운영 · read-only 읽기 전용).
@@ -108,6 +111,8 @@ type Options struct {
 	// 나머지는 조용히 버립니다 (버린 클래스는 ResolveClass 에서 ErrNotAllowed). computeBlade·computeRackUnit·lsServer 는
 	// 항상 허용 (고정 상수, 매핑·프로파일로 바꿀 수 없음).
 	Classes []string
+	// Faults 를 켜면 장애 목록(FaultClass) 조회를 허용합니다 (읽기 전용, hw_info 만 켠다).
+	Faults bool
 	// Account 는 계정 모드입니다 (biostool account -ucsm 만 켠다). 켜면 aaaUser 조회와
 	// configConfMo(sys/user-ext/user-<이름> 의 생성·비밀번호 변경·삭제)만 추가로 허용됩니다.
 	Account bool
@@ -152,6 +157,9 @@ func New(o Options) *Client {
 			c.allowed[k] = true
 		}
 	}
+	if o.Faults {
+		c.allowed[FaultClass] = true
+	}
 	if o.Account {
 		c.account = true
 		c.allowed[UserClass] = true
@@ -178,7 +186,7 @@ func New(o Options) *Client {
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy:                  nil, // 환경변수 프록시를 거치지 않는다 (관리망 직접 접속)
-			DialContext:            (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:            via.Dialer(&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}),
 			TLSHandshakeTimeout:    timeout,
 			TLSClientConfig:        &tls.Config{InsecureSkipVerify: o.Insecure},
 			MaxIdleConnsPerHost:    1,

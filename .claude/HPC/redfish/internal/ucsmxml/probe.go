@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"biostool/internal/via"
 )
 
 // probe.go — 진단용 XML API 존재 확인입니다 (biostool trs-cisco). 인증 정보는 쓰지 않습니다.
@@ -72,7 +74,7 @@ func Probe(baseURL string, insecure bool, timeout time.Duration) ProbeResult {
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy:                  nil,
-			DialContext:            (&net.Dialer{Timeout: timeout}).DialContext,
+			DialContext:            via.Dialer(&net.Dialer{Timeout: timeout}),
 			TLSHandshakeTimeout:    timeout,
 			TLSClientConfig:        &tls.Config{InsecureSkipVerify: insecure},
 			DisableKeepAlives:      true,

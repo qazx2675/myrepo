@@ -125,6 +125,7 @@ func parseConf(text, name string) (*Config, error) {
 			c.RFConf = val
 		case "auth_info_dir":
 			c.AuthInfoDir = val
+		case "hw_info_dir": // 래퍼(lib.sh run_hw_info)만 읽는다
 		case "user2_role":
 			if c.User2Role = acctRoleName(val); val != "" && c.User2Role == "" {
 				err = fmt.Errorf("%s:%d: user2_role 은 Administrator, Operator, ReadOnly 중 하나여야 합니다", name, lineNo)

@@ -4,7 +4,7 @@
 
 ## 공통
 
-- [ ] 빌드 성공 (오프라인 빌드 프로젝트라 `bash setup.sh` 로 확인 — 이 프로젝트는 외부 의존성이 없어 `vendor/` 가 없음. 의존성을 추가했다면 `go mod vendor` 후 `vendor/` 를 커밋했는지)
+- [ ] 빌드 성공 (오프라인 빌드 프로젝트라 `bash setup.sh` 로 확인 — 외부 패키지는 `vendor/` 에 있음. 의존성을 바꿨다면 `go mod vendor` 후 `vendor/` 를 커밋했는지)
 - [ ] 테스트 통과 (`go vet ./... && go test ./...`)
 - [ ] 실제 환경 또는 시뮬레이터로 최소 1개 시나리오 검증 (mock BMC: `사용법.txt` 의 “mock 연습” 또는 `mockbmc.sh` + `bios_check.sh -dry-run`)
 - [ ] 테스트케이스 `testcase/rf_fallback_case.sh` 통과 (`bash testcase/rf_fallback_case.sh`, 종합 PASS)

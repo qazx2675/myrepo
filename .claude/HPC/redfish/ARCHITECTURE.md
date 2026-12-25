@@ -4,9 +4,9 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 
 ## 폴더·파일별 역할
 
-### Go 소스 — `cmd/biostool/` (package main, 표준 라이브러리만, Go 1.20 호환)
+### Go 소스 — `cmd/biostool/` (package main, Go 1.20 호환, 외부 패키지는 `vendor/` 의 `golang.org/x/crypto/ssh` 만)
 
-> **두 툴로 나뉩니다 (2026-12-24).** 같은 소스를 빌드 태그로 나눠 빌드합니다. 태그 없음 = `bin/biostool`(BIOS, 계정 쓰기 코드와 허용 경로 없음), `-tags acctonly` = `bin/auth_info_core`(계정, BIOS 화면 없음). 파일 첫 줄의 `//go:build acctonly` 가 있으면 `auth_info` 에만 들어갑니다. 아래 표의 `biostool account …` 는 `auth_info_core account …` 입니다. 점검 끝의 계정 생성은 `authlink.go`(biostool) → `auth_info handoff` → `account_handoff.go` 로 이어지고, 비밀번호는 파일 경로만 넘깁니다. 규격 번호는 `dist/LINK_VERSION` 입니다.
+> **두 툴로 나뉩니다 (2026-12-24).** 같은 소스를 빌드 태그로 나눠 빌드합니다. 태그 없음 = `bin/biostool`(BIOS, 계정 쓰기 코드와 허용 경로 없음), `-tags acctonly` = `bin/auth_info_core`(계정, BIOS 화면 없음), `-tags hwonly` = `hw_info_core`(하드웨어 상태, 읽기만. 쓰기 명령 없음). 파일 첫 줄의 `//go:build acctonly` 가 있으면 `auth_info` 에만 들어갑니다. 아래 표의 `biostool account …` 는 `auth_info_core account …` 입니다. 점검 끝의 계정 생성은 `authlink.go`(biostool) → `auth_info handoff` → `account_handoff.go` 로 이어지고, 비밀번호는 파일 경로만 넘깁니다. 규격 번호는 `dist/LINK_VERSION` 입니다.
 
 | 파일 | 역할 |
 |---|---|
@@ -83,6 +83,10 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `retry.go` | `-retry-from`: 이전 결과 읽기·검증, 재시도 대상만 다시 실행한 결과를 이전 결과와 병합(`merged_*`) |
 | `*_test.go` | 단위·통합 테스트. 보안 규칙은 `redfish_security_test.go`·`set_security_test.go`·`protect_test.go`(보호 패턴이 `profiles/*.tsv` 속성을 막지 않는지 포함), 수정 확인 흐름은 `setstep_test.go`·`setplan_test.go`·`tui_flow_test.go`, 수천 대 시험은 `scale_test.go`, mock 연동은 `mock_integration_test.go` |
 
+**경유 접속 — `internal/via/via.go`** (`-J`). BMC 로 가는 모든 연결(`redfish.go`, `internal/ucsmxml`)이 `via.Dial` 을 거칩니다. 경유 서버로 SSH 를 한 번 맺고 BMC 마다 `direct-tcpip` 채널을 엽니다. 래퍼는 `lib.sh` 의 `take_jump` 가 `-J` 를 떼어 환경변수 `BIOS_JUMP` 로 넘기고, 다른 툴로 넘어갈 때도 이 변수가 따라갑니다.
+
+**하드웨어 상태 — `hwread.go`·`hwcmd.go`·`rfcmd_hw.go`·`hwgate.go`** (`hw_info`, 래퍼·배포 원본은 `hwdist/`). 장애 기록 조회는 `hwonly` 빌드에서만, `hwgate.go` 에 적은 경로에만 허용됩니다. `biostool`·`auth_info` 에서는 예전처럼 막힙니다. `dispatch_hwonly.go` 가 이 빌드의 명령 목록입니다.
+
 **Cisco UCSM(XML API) 점검 — `ucsm.go` + `internal/ucsmxml/`** (`biostool ucsm`, 래퍼 `ucsm_check.sh`, 읽기 전용·설정 기능 없음). 대상은 블레이드 BMC 가 아니라 UCSM(FI VIP) 주소이고, 기대값은 프로파일의 `# [xml]` 구역(`-profile <이름>`, 기본 VM)입니다. `ucsm.go` 는 `# [xml]` 구역 해석(`ucsmMap`·`addProfileRow`, `# UNMAPPED` 줄 포함), 모델 키 `ucsmModelKey`(TSV `UCS B200 M5` ↔ PID `UCSB-B200-M5` 를 맞추는 한곳의 규칙), 서버별 실효값 수집(dn 이 `<서버 dn>/bios/bios-settings/…` 인 인스턴스만, BIOS 정책 `bios-prof-*` 는 무시), 판정(OK·FAIL·UNVERIFIED·MAPPING_MISSING·UNSUPPORTED, 호스트 단위 AUTH_FAIL·UNREACHABLE·TIMEOUT·XML_ERROR)과 터미널 요약을 맡고, 호스트 순회·AUTH_FAIL 차단기는 `sweep.go`, 결과 폴더·0600 쓰기는 `check.go` 의 `newRunDir`·`writeTSV` 를 그대로 씁니다. UCSM 과의 통신은 **`internal/ucsmxml` 패키지만** 하며, 공개된 호출은 `Login`·`ResolveClass`·`Logout` 뿐이고 모든 요청은 전송 직전 단일 관문 `gate` 를 지납니다: 루트가 `aaaLogin`·`configResolveClass`·`aaaLogout` 이 아니거나, 자식 요소·추가 속성·남의 쿠키·`inHierarchical≠false`·허용목록(`computeBlade`·`computeRackUnit`·`lsServer` + 프로파일 `# [xml]` 의 `bios*` 클래스) 밖 classId 면 보내지 않고 `ErrNotAllowed`(`configConfMo`·`configResolveDn` 등 쓰기·임의 조회는 만들 수 없음). 별도 패키지로 둔 이유는 `redfish_test.go` 의 구조 가드(“`cmd/biostool` 에서 HTTP 는 `redfish.go` 만”)를 유지하면서 UCSM 전송 경로를 패키지 경계로 막기 위해서입니다. `biostool bios` 의 XML 대상(`xmlhost.go`)도 같은 `ucsmCheckHost`·`internal/ucsmxml` 을 재사용하므로 읽기 전용 관문이 그대로 적용됩니다. `ucsm` 서브커맨드의 결과는 Redfish 의 `result.tsv` 와 섞지 않고 `results/<일시>/ucsm_result.tsv` 에 씁니다 — 열: `ucsm_host ip protocol(xml) mgmt_version(UCSM) server_dn vendor model std_name xml_class attribute expected current result` (호스트 단위 오류는 `server_dn`·`std_name` 이 `-` 인 1행, serial 등 식별정보 없음). 테스트는 `ucsm_test.go`(가짜 UCSM 판정·AUTH_FAIL 1회·허용목록·비밀값 노출)와 `internal/ucsmxml/ucsmxml_test.go`(관문·마스킹).
 
 ### Go 소스 — `cmd/auth_info/` (계정 결과 보기 TUI, biostool 과 독립, 표준 라이브러리만)
@@ -138,7 +142,8 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | `update.sh` | 설치 폴더(`TARGET`, 고정 `/root/server_vm_python/redhfish/V2`) 갱신: ZIP 풀기 → 백업 → `KEEP` 외 항목 교체 → `profiles/` 파일별 병합(`.update_profiles.sha`) |
 | `bin/biostool` · `bin/biostool_os6` | **빌드 완료 바이너리(커밋 대상).** 회사 환경에 Go 가 없어 이것이 곧 배포본. 소스를 고치면 둘 다 재빌드해 함께 커밋 |
 | `bin/mockbmc` · `bin/mockbmc_os6` · `bin/mockucsm` · `bin/mockucsm_os6` | mock 서버 빌드 완료 바이너리(폐쇄망 시험용으로 커밋). mock 소스를 고치면 해당 둘 다 재빌드 |
-| `go.mod` | `module biostool`, `go 1.20`, 외부 의존성 없음(→ `vendor/` 불필요) |
+| `go.mod` · `go.sum` · `vendor/` | `module biostool`, `go 1.20`. 외부 패키지는 SSH 통로용 `golang.org/x/crypto`(와 딸린 `golang.org/x/sys`)뿐이고 `vendor/` 에 커밋(폐쇄망 빌드) |
+| `hwdist/` | `hw_info` 배포판 원본: `make_dist.sh`(배포 폴더 생성, os8·os6), `install.sh`, `hw_info.sh`, 문서 |
 | `.gitignore` · `.gitattributes` | 실제 호스트·계정·결과물 커밋 차단 / `.sh`·`.tsv`·`.example`·`.json` 은 LF, `bin/*` 는 바이너리 |
 | `README.md` · `WORKFLOW.md` · `workflow*.svg`(`workflow_bios.svg`·`workflow_auto.svg` 포함) · `FIRST_RUN.md` · `PR_CHECKLIST.md` · `CHANGELOG.md` · `사용법.txt` · `계획서.md` · `계획서_v0.2_TUI.md` | 문서(README 4절 참고). `계획서_v0.2_TUI.md` 는 통합 점검(TUI) 확정 사양 |
 | 저장소 루트 `.github/workflows/redfish-ci.yml` | 이 폴더가 바뀔 때 build/vet/test 자동 실행 |
@@ -169,6 +174,8 @@ BMC(Redfish)에 접속해 BIOS 표준값을 점검하고 승인된 항목만 Pen
 | **auto_setup 연동 결과(`check.res_<user>`)** 형식·`-auto` 동작 | `checkres.go`, `unified_cmd.go`(`-auto`·`-auto-check`·`-res-dir`), 래퍼 `bios.sh`(호출 폴더 처리) |
 | 진행 표시 문구·주기 | `progress.go`, TUI 안의 진행 줄 `tui_view.go`(`Progress`·`TUIJob`) |
 | 결과 파일 열·이름 변경 | `check.go`(`resultHeader`·`writeResultFiles`), `set.go`(`applyHeader`·`writeApplyFiles`), `allcheck.go`(`allDiffHeader`·`summaryHeader`), `retry.go`(병합이 헤더를 검증하므로 함께) |
+| **경유 접속(`-J`)** 규칙·오류 문구 | `internal/via/via.go`, 래퍼는 `lib.sh` 의 `take_jump`·`need_jump` |
+| **하드웨어 상태** 항목·판정·벤더별 장애 기록 | `hwread.go`(읽기·판정), `hwcmd.go`(옵션·출력·파일), 허용 경로 `hwgate.go`, 시험 `hw_test.go`·`hwgate_test.go` |
 | 이름 해석(`user.txt` 표기) | `resolve.go` |
 | 덤프 범위·요약 | `dump.go`(순회 범위·상한 `maxDumpResources`·요약), 저장 폴더 규칙 `safeSeg`/`dirPart`(mock·`-from-dump` 와 같은 규칙) |
 | 새 mock 시나리오·벤더 응답 | `testdata/<트리>/…` JSON(`Oem.MockData` 표식·링크 무결성 유지) 또는 테스트 코드의 `Server.SetBiosAttr`/`Modify`/`Fault` |

@@ -7,6 +7,7 @@ set -euo pipefail
 caller_pwd="$PWD"
 cd "$(dirname "$0")"
 . ./lib.sh
+take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
 screen_wrap "$OLDPWD" "$PWD/$(basename "$0")" "$@"
 args=("$@")
 run_auth_info verify "$caller_pwd"

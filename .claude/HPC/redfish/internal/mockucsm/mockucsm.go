@@ -47,6 +47,8 @@ type Entry struct {
 	Model  string                       `json:"model"`
 	SPName string                       `json:"sp_name"`
 	Bios   map[string]map[string]string `json:"bios"`
+	// Faults 는 이 서버의 장애(faultInst) 속성입니다. dn 은 서버 dn 뒤에 붙일 상대 경로입니다.
+	Faults []map[string]string `json:"faults"`
 }
 
 // Load 는 JSON 파일을 읽어 서버를 만듭니다.
@@ -183,6 +185,13 @@ func (s *Server) objects(class string) string {
 		for _, e := range s.Servers {
 			if e.Class == class {
 				fmt.Fprintf(&sb, `<%s dn="%s" model="%s"/>`, class, esc(e.DN), esc(e.Model))
+			}
+		}
+	case "faultInst":
+		for _, e := range s.Servers {
+			for _, f := range e.Faults {
+				fmt.Fprintf(&sb, `<faultInst dn="%s/%s" severity="%s" code="%s" type="%s" created="%s" descr="%s"/>`,
+					esc(e.DN), esc(f["dn"]), esc(f["severity"]), esc(f["code"]), esc(f["type"]), esc(f["created"]), esc(f["descr"]))
 			}
 		}
 	case "lsServer":
