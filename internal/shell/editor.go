@@ -1087,7 +1087,11 @@ func (s *Session) renderWith(extras bool) {
 			}
 			// 도구 안내·"→ 완성": 그리기만 한다. s.ghost 에 넣지 않는다 (→ 가 그대로 입력하므로)
 			if s.buf.atEnd() && !s.buf.empty() && !s.ham.Composing() {
-				tail, style := hintInline(line), "\x1b[90m"
+				th, words, spaced, known := s.anyHint(line)
+				tail, style := "", "\x1b[90m"
+				if known {
+					tail = th.inline(words, spaced)
+				}
 				if s.ghost != "" {
 					tail, style = hintAccept, "\x1b[2;90m"
 				}
@@ -1096,7 +1100,9 @@ func (s *Session) renderWith(extras bool) {
 						cells = append(cells, cell{r, style})
 					}
 				}
-				panel = hintLines(line, cols)
+				if known {
+					panel = th.lines(words, spaced, cols)
+				}
 				hinted = true
 			}
 		}

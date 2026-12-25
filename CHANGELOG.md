@@ -1,4 +1,11 @@
 # CHANGELOG
+## 2026-12-26 — v1.21.0 (사내 도구 회색 안내)
+- 사용자 요청: confluence 에 문서가 있는 툴도 gosh 처럼 옵션을 회색으로 보여 주길 원함
+- `hl` 로 지정한 스크립트·실행파일만 안내함. `bash 스크립트`, `sh 스크립트`, `./실행파일`, 지정한 명령 이름을 알아봄. 이름을 다 치면 띄어쓰기 없이 바로 보임
+- 회색 글자는 그리기만 함 (→·Tab·Enter·기록·실행 명령은 그대로). 판정은 글자 비교만 하고 파일을 읽거나 실행하지 않음
+- gosh 에 원래 있던 안내(gossh·mn 등)는 hl 없이 예전처럼 보임. `setenv GOSH_GHOST off` 면 새 안내도 꺼짐
+- 새 툴 문서를 confluence 에 더하면 `internal/shell/toolhint_conf.go` 의 표와 `toolhint_conf_test.go` 의 목록에도 더해야 함
+- 확인 못 함: 실제 터미널(VTE) 화면, 회사 환경의 툴 옵션
 
 ## 2026-12-26 — v1.20.0 (vim 멈춤 막기, kspart, gosh -doctor·접속을 끊지 않는 교체)
 

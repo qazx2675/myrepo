@@ -24,6 +24,8 @@ type toolHint struct {
 	tui      bool   // 인자 없이 치면 화면(TUI)이 열림
 	noArgs   bool   // 인자가 있으면 안내하지 않음
 	dashOnly bool   // 첫 인자가 옵션이 아니면 안내하지 않음
+	screen   bool   // 인자 없이 치면 화면(TUI)이지만 옵션 안내도 보임 (confHints)
+	rec      string // "권장" 줄, 보여 주기만 함 (confHints)
 	opts     []hintOpt
 }
 
@@ -149,6 +151,10 @@ func hintInline(line string) string {
 	if !ok {
 		return ""
 	}
+	return t.inline(w, spaced)
+}
+
+func (t toolHint) inline(w []string, spaced bool) string {
 	sp := " "
 	if spaced {
 		sp = ""
@@ -160,7 +166,7 @@ func hintInline(line string) string {
 		return sp + "[" + v + "]"
 	}
 	if len(w) == 1 {
-		if t.tui {
+		if t.tui || t.screen {
 			return sp + hintTUIInline
 		}
 		return box(t.first)
@@ -180,6 +186,10 @@ func hintLines(line string, cols int) []string {
 	if !ok {
 		return nil
 	}
+	return t.lines(w, spaced, cols)
+}
+
+func (t toolHint) lines(w []string, spaced bool, cols int) []string {
 	const grey, name = "\x1b[90m", "\x1b[37m"
 	lim := cols - 1
 	var out []string
@@ -221,6 +231,9 @@ func hintLines(line string, cols int) []string {
 	}
 	if len(w) == 1 {
 		add(grey + "  " + t.usage)
+		if t.note != "" {
+			add(grey + "  " + t.note)
+		}
 	}
 
 	row, used, rows := "", 0, 0
@@ -243,6 +256,9 @@ func hintLines(line string, cols int) []string {
 	}
 	if row != "" {
 		add(strings.TrimRight(row, " "))
+	}
+	if len(w) == 1 && t.rec != "" {
+		add(grey + "  권장 " + t.rec)
 	}
 	return out
 }
