@@ -61,6 +61,9 @@ type newhostState struct {
 
 	tpls        []nhTpl
 	tplProblems []string
+	shared      []nhShared // 공용 템플릿 (newhost_templates.txt)
+	infras      []string
+	pick        *nhPickState       // `?` 검색 화면 (nil = 닫힘)
 	assign      map[string]*nhVals // 소문자 hostname → 명시 지정 (템플릿·열 수정)
 	hist        *nhHistIndex
 	rec         map[string]nhVals // 소문자 hostname → 이력 추천 (명시 지정이 없는 행만)
@@ -95,6 +98,9 @@ func newNewhostState(user, stateDir, awxDir string, now func() time.Time) *newho
 		assign: map[string]*nhVals{}, rec: map[string]nhVals{}, dnsChanged: map[string]string{}}
 	n.sc.Follow = true
 	n.tpls, n.tplProblems = loadNewhostTemplates(stateDir, user)
+	shared, problems := loadNewhostShared(newhostSharedPath())
+	n.shared, n.infras = shared, newhostInfraList()
+	n.tplProblems = append(n.tplProblems, problems...)
 	return n
 }
 
@@ -263,7 +269,7 @@ func (n *newhostState) commitLine(line string) {
 	}
 	r := nhParseLine(line)
 	if r.Err == "" && r.Tpl != "" {
-		if _, ok := nhFindTpl(n.tpls, r.Tpl); !ok {
+		if _, _, ok := n.lookupTpl(r.Tpl); !ok {
 			r.Err = fmt.Sprintf("템플릿 %q 없음 (번호·별칭·이름)", r.Tpl)
 		}
 	}
@@ -311,13 +317,11 @@ func (n *newhostState) confirmKey(ev keyEv) {
 	case ev.k == kRune && (ev.r == 'y' || ev.r == 'Y'):
 		cnt := 0
 		for _, r := range n.rows {
-			i, ok := nhFindTpl(n.tpls, r.Tpl)
+			v, _, ok := n.lookupTpl(r.Tpl)
 			if r.Tpl == "" || !ok {
 				continue
 			}
-			t := n.tpls[i].NewhostTpl
-			t.Alias, t.No = "", 0
-			n.assign[strings.ToLower(r.Host)] = &nhVals{T: t, Label: nhTplLabel(i, n.tpls[i]), Src: nhSrcTpl}
+			n.assign[strings.ToLower(r.Host)] = &v
 			cnt++
 		}
 		n.enterAssign()
@@ -356,6 +360,11 @@ func (n *newhostState) recompute() {
 }
 
 func (n *newhostState) assignKey(ev keyEv) {
+	if n.pick != nil {
+		n.pickKey(ev)
+		n.changed()
+		return
+	}
 	if n.sc.key(ev) {
 		return
 	}
@@ -370,6 +379,8 @@ func (n *newhostState) assignKey(ev keyEv) {
 		switch {
 		case line == "":
 			n.toDNS()
+		case nhIsPick(line):
+			n.openPick(line)
 		case strings.HasPrefix(line, "+"):
 			n.addTpl(line)
 		default:
@@ -392,7 +403,10 @@ func (n *newhostState) applyAssign(line string) {
 		n.in = []rune(line)
 		n.setErr("[X] " + err.Error())
 	}
-	ops, err := nhParseAssign(line, n.tpls)
+	ops, err := nhParseAssign(line, n.tpls, func(ref string) (nhVals, bool) {
+		v, _, ok := n.lookupTpl(ref)
+		return v, ok
+	})
 	if err != nil {
 		fail(err)
 		return
@@ -413,6 +427,10 @@ func (n *newhostState) applyAssign(line string) {
 				t.Alias, t.No = "", 0
 				n.assign[k] = &nhVals{T: t, Label: nhTplLabel(op.tpl, n.tpls[op.tpl]), Src: nhSrcTpl}
 			}
+			if op.ext != nil {
+				v := *op.ext
+				n.assign[k] = &v
+			}
 			if len(op.cols) > 0 {
 				cur := n.eff(n.rows[ri])
 				nv := nhVals{T: cur.T, Label: cur.Label, Src: nhSrcEdit}
@@ -431,7 +449,14 @@ func (n *newhostState) applyAssign(line string) {
 		}
 	}
 	n.recompute()
-	n.setMsg(fmt.Sprintf("%d행 지정했습니다", len(touched)))
+	msg := fmt.Sprintf("%d행 지정했습니다", len(touched))
+	for ri := range touched {
+		if v := n.assign[strings.ToLower(n.rows[ri].Host)]; v != nil && v.T.Infra == "" {
+			msg += " — 인프라가 빠진 행은 `* infra=" + n.infras[0] + "` 처럼 지정하거나 `?` 로 고르세요"
+			break
+		}
+	}
+	n.setMsg(msg)
 }
 
 // addTpl: `+ infra nic disk 용량 os boot [별칭]` — user 별 templates 에 저장하고 목록에 추가
@@ -781,6 +806,9 @@ func renderNewhost(n *newhostState, now time.Time, width, height int, color bool
 				names = append(names, nhTplLabel(i, t))
 			}
 			f.Head = append(f.Head, ln(stGray, fmt.Sprintf("템플릿 %d개: %s  (전체 내용은 다음 단계)", len(n.tpls), strings.Join(names, ", ")))...)
+			if len(n.shared) > 0 {
+				f.Head = append(f.Head, ln(stGray, n.sharedSummary())...)
+			}
 		}
 		f.Head = append(f.Head, ln("", "hostname ip mac [템플릿] [13번째] 를 한 줄에 한 대씩 붙여넣으세요 — 앞 3개는 구분자(공백·탭·쉼표)·순서 무관")...)
 		f.Head = append(f.Head, ln(stGray, "템플릿(번호·별칭·이름)을 네 번째에 붙이면 한 번에 지정, 생략하면 다음 단계에서 지정 · 다섯 번째(13번째, AWX 분류용)는 줄 끝에 그대로 붙음   예) svr001 10.0.0.1 aa:bb:cc:dd:ee:01 A rhel810(TEST/SR)")...)
@@ -799,6 +827,10 @@ func renderNewhost(n *newhostState, now time.Time, width, height int, color bool
 		f.Foot = append([]string{""}, inputLines(color, width, prompt+n.paste.text()+"_")...)
 		f.Hint = " Enter 줄 확정  빈 줄/. 입력 끝  ↑↓ PgUp/PgDn 스크롤  Esc 닫기  Ctrl+X 취소"
 	case nhAssign:
+		if n.pick != nil {
+			n.renderPick(&f, width, color)
+			break
+		}
 		tl := n.tplLines(width, color)
 		head := append([]string{}, tl...)
 		head = append(head, "")
@@ -921,8 +953,8 @@ func (n *newhostState) pasteBody(width int, color bool) []string {
 				n.rowLines[i] = wrapSegs(color, width, 2, "      ", seg{num + cleanText(r.Raw) + "  ", ""}, seg{"✗ " + b, stRed})
 			} else {
 				tail := ""
-				if ti, ok := nhFindTpl(n.tpls, r.Tpl); r.Tpl != "" && ok {
-					tail = "  → " + nhTplLabel(ti, n.tpls[ti])
+				if v, _, ok := n.lookupTpl(r.Tpl); r.Tpl != "" && ok {
+					tail = "  → " + v.Label
 				}
 				if r.Extra != "" {
 					tail += " + " + cleanText(r.Extra)
@@ -963,10 +995,18 @@ func (n *newhostState) tplLines(width int, color bool) []string {
 		}
 		out = append(out, wrapSegs(color, width, 2, "       ", segs...)...)
 	}
+	if len(n.shared) > 0 {
+		out = append(out, wrapSegs(color, width, 1, "     ", seg{"   " + n.sharedSummary(), stGray})...)
+	}
 	for _, p := range n.tplProblems {
 		out = append(out, wrapSegs(color, width, 1, "     ", seg{"   ! " + p, stGray})...)
 	}
 	return out
+}
+
+// sharedSummary: 공용 템플릿은 나열하지 않고 개수와 고르는 방법만
+func (n *newhostState) sharedSummary() string {
+	return fmt.Sprintf("공용 템플릿 %d개 — `? 검색어` 로 골라 지정 (인프라: %s)", len(n.shared), strings.Join(n.infras, " "))
 }
 
 // tplRowCount: 네 번째 값(템플릿)이 있는 행 수
@@ -982,38 +1022,41 @@ func (n *newhostState) tplRowCount() int {
 
 // confirmBody: 템플릿별 대수 + 첫 번째 줄의 입력 → 저장될 12필드 줄 예시 (템플릿 없는 줄은 다음 단계에서 지정한다는 안내)
 func (n *newhostState) confirmBody(width int, color bool) []string {
-	type grp struct{ ti, cnt int }
+	type grp struct {
+		title string
+		cnt   int
+	}
 	var groups []*grp
-	byTi := map[int]*grp{}
-	exRow, exTi, none := -1, 0, 0
+	byTitle := map[string]*grp{}
+	exRow, none := -1, 0
+	var exT NewhostTpl
 	for i, r := range n.rows {
-		ti, ok := nhFindTpl(n.tpls, r.Tpl)
+		v, title, ok := n.lookupTpl(r.Tpl)
 		if r.Tpl == "" || !ok {
 			none++
 			continue
 		}
 		if exRow < 0 {
-			exRow, exTi = i, ti
+			exRow, exT = i, v.T
 		}
-		g := byTi[ti]
+		g := byTitle[title]
 		if g == nil {
-			g = &grp{ti: ti}
-			byTi[ti] = g
+			g = &grp{title: title}
+			byTitle[title] = g
 			groups = append(groups, g)
 		}
 		g.cnt++
 	}
 	var out []string
 	for _, g := range groups {
-		t := n.tpls[g.ti]
-		out = append(out, wrapSegs(color, width, 1, "   ", seg{fmt.Sprintf(" ■ %s (%s) — %d대", nhTplLabel(g.ti, t), t.Name(), g.cnt), stBold})...)
+		out = append(out, wrapSegs(color, width, 1, "   ", seg{fmt.Sprintf(" ■ %s — %d대", g.title, g.cnt), stBold})...)
 	}
 	if none > 0 {
 		out = append(out, wrapSegs(color, width, 1, "   ", seg{fmt.Sprintf(" 템플릿 없는 줄 %d대 — 다음 단계에서 지정 (이력 추천이 있으면 노랑)", none), stGray})...)
 	}
 	if exRow >= 0 {
 		r := n.rows[exRow]
-		t := n.tpls[exTi].NewhostTpl
+		t := exT
 		out = append(out, "")
 		out = append(out, wrapSegs(color, width, 1, "   ", seg{" 입력   : " + cleanText(r.Raw), ""})...)
 		out = append(out, wrapSegs(color, width, 1, "   ", seg{" 저장될 줄: " + nhLine(r, t), stGreen})...)

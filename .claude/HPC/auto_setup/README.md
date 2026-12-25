@@ -458,6 +458,15 @@ nodeinfo 를 쓸 수 없는 **신규 설치 서버**용입니다. 엔지니어�
 - 저장되는 줄은 `tmp tmp infra hostname ip mac nic disk part 용량 os boot` (01 의 12필드). `1.1T→1200` 변환·MAC 짝수 보정·infra 별칭은 01 이 하므로 여기서는 하지 않습니다.
 - 이름은 값으로 자동 생성됩니다 (`sec-bond-sda-500-8.10-uefi`). 짧은 별칭(`A`, `mec` 등)은 선택입니다. **root 파티션은 disk 로 고정**: `sda` → `sda5`, `nvme0n1` → `nvme0n1p8`.
 - 출처 두 곳: **conf 공용** `newhost_template_1`~`9` + **user 별** `<AUTO_SETUP_DIR>/newhost/<user>/templates` (화면에서 `+ infra nic disk 용량 os boot [별칭]` 으로 추가하면 자동 저장되어 다음에도 보임. 값이 겹치면 거부).
+
+**공용 템플릿 (많은 템플릿을 검색해서 고르기)** — `auto_setup.conf` 와 같은 디렉터리의 `newhost_templates.txt` (보통 `/etc/auto_setup/`, 저장소의 `conf/newhost_templates.txt` 160개). 한 줄 형식 `이름|nic disk 용량 os boot` 이고 인프라는 파일에 두지 않고 고를 때 선택합니다.
+
+- 화면에는 나열하지 않고 개수만 보입니다. 위의 conf·user 템플릿 번호는 그대로입니다.
+- 지정 단계에서 `? 검색어` (대상 지정: `svr001-020 ?sda 9.6`, 대상이 없으면 전체). 띄어 쓴 단어는 순서와 상관없이 모두 포함, `|` 는 그중 하나. `↑↓` 로 고르고 Enter → 인프라 목록에서 번호 + Enter. 검색어에 인프라 이름(`SEC`)을 쓰면 인프라를 묻지 않습니다.
+- 붙여넣기의 네 번째 칸이나 지정 입력에는 이름을 바로 쓸 수 있습니다. `_` 로 나눈 조각의 순서는 상관없고, `SEC_sda_7.9_480_eth0` 처럼 인프라를 붙이면 인프라까지 지정됩니다. 인프라를 빼면 `* infra=SEC` 처럼 따로 지정합니다.
+- 인프라 목록은 conf `newhost_infra` (기본 `SEC SLSI MSOL MDP`).
+- 이력 추천은 저장 이력만 읽으며 이 파일은 읽지 않습니다. 파일을 고친 뒤에는 화면을 다시 열면(`w`→2) 적용됩니다. `setup.sh` 는 이미 있는 파일을 덮어쓰지 않습니다.
+
 - 값 검사: disk 는 `sda`/`nvme0n1` 만(예전 값 `nvme` 도 받아 `nvme0n1` 로 바꿈), 용량은 숫자만, boot 는 `uefi`/`legacy`/`레거시` 만 (01 이 `레거시` 를 legacy 로 바꾸므로 둘 다 허용), infra·nic·os 는 공백만 불가. 틀린 conf 템플릿은 목록에서 빠지고 사유가 표시됩니다.
 
 **지정 (미니 언어)** — 표 아래 한 줄에 적고 Enter
