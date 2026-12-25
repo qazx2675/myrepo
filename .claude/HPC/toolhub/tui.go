@@ -1111,7 +1111,11 @@ func (t *tui) statusLineB(max int) lineB {
 	case t.searching:
 		l.add(t.pal.Sec, hanLabel(t.korean), -1)
 		l.add("", cleanText(t.box.String())+"▏", -1)
-		l.add(t.pal.Dim, "  ("+t.a.HotKey.Label()+": 한/영)", -1)
+		if t.box.Empty() {
+			l.add(t.pal.Dim, emptyHint("낱말을 입력", t.korean, t.a.HotKey), -1)
+		} else {
+			l.add(t.pal.Dim, "  ("+t.a.HotKey.Label()+": 한/영)", -1)
+		}
 		l.add(t.pal.Dim, "  "+strconv.Itoa(len(t.itemRows))+"건   Enter: 유지  Esc: 해제", -1)
 	case t.num != "":
 		l.add(t.pal.Sec, "번호: ", -1)

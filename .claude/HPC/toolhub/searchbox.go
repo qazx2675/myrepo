@@ -17,6 +17,17 @@ func hanLabel(korean bool) string {
 	return "검색[영]: "
 }
 
+// emptyHint is the grey guidance drawn after the caret of an empty search box. It is
+// only drawn, never part of the text. The key switches to the other mode, so the
+// wording follows the current one.
+func emptyHint(what string, korean bool, k hotKey) string {
+	other := "한글"
+	if korean {
+		other = "영문"
+	}
+	return what + " (" + other + " 검색은 " + k.Label() + ")"
+}
+
 // String returns the committed text plus the syllable being composed.
 func (b *searchBox) String() string {
 	if p := b.han.Preedit(); p != 0 {

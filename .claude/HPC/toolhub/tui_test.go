@@ -908,7 +908,7 @@ func TestSearchHint(t *testing.T) {
 	u = newTUI(a, 80, 24)
 	u.frame()
 	send(u, ru('/'))
-	if !contains(plainFrame(u), "검색[영]: ▏  (F3: 한/영)") {
+	if !contains(plainFrame(u), "검색[영]: ▏낱말을 입력 (한글 검색은 F3)") {
 		t.Errorf("F3 label:\n%s", strings.Join(plainFrame(u), "\n"))
 	}
 
@@ -921,6 +921,62 @@ func TestSearchHint(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(pl, "\n"), "한/영"); n != 1 {
 		t.Errorf("rec screen: 한/영 appears %d times:\n%s", n, strings.Join(pl, "\n"))
+	}
+}
+
+// The empty box shows guidance: gone after the first rune or jamo, never part of the
+// value, and cut to the width of a narrow terminal.
+func TestSearchEmptyHint(t *testing.T) {
+	for _, c := range []struct {
+		open []Event
+		what string
+	}{
+		{[]Event{ru('/')}, "낱말을 입력"},
+		{[]Event{key(evTab), ru('/')}, "질문이나 낱말을 입력"},
+	} {
+		u := testTUI(t, 80, 24)
+		send(u, c.open...)
+		en := "검색[영]: ▏" + c.what + " (한글 검색은 F2)"
+		if !contains(plainFrame(u), en) || u.box.String() != "" || u.qbox.String() != "" {
+			t.Errorf("empty box, want %q:\n%s", en, strings.Join(plainFrame(u), "\n"))
+		}
+		send(u, ru('a'))
+		if contains(plainFrame(u), "검색은 F2") {
+			t.Errorf("hint stays after a rune:\n%s", strings.Join(plainFrame(u), "\n"))
+		}
+		send(u, key(evBackspace), Event{Kind: evFn, N: 2})
+		ko := "검색[한]: ▏" + c.what + " (영문 검색은 F2)"
+		if !contains(plainFrame(u), ko) {
+			t.Errorf("want %q:\n%s", ko, strings.Join(plainFrame(u), "\n"))
+		}
+		send(u, ru('r'))
+		if contains(plainFrame(u), "검색은 F2") {
+			t.Errorf("hint stays while composing:\n%s", strings.Join(plainFrame(u), "\n"))
+		}
+
+		u = testTUI(t, 30, 24)
+		send(u, c.open...)
+		for _, l := range plainFrame(u) {
+			if strWidth(l) > 30 {
+				t.Errorf("line wider than the terminal: %q", l)
+			}
+		}
+	}
+}
+
+// With a two-digit count the list search line still fits 80 columns.
+func TestSearchEmptyHint80(t *testing.T) {
+	conf := "[HPC]\n"
+	for i := 10; i < 40; i++ {
+		conf += fmt.Sprintf("tool%d | d\n", i)
+	}
+	u := newTUI(newTestApp(t, conf, ""), 80, 24)
+	u.frame()
+	send(u, ru('/'))
+	pl := plainFrame(u)
+	i := lineIndex(pl, "검색[영]: ▏낱말을 입력")
+	if i < 0 || !strings.Contains(pl[i], "30건   Enter: 유지  Esc: 해제") {
+		t.Errorf("status line cut:\n%s", strings.Join(pl, "\n"))
 	}
 }
 

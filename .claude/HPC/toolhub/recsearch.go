@@ -98,7 +98,11 @@ func (t *tui) searchRow(uw int) string {
 	case t.searching:
 		l.add(t.pal.Sec, hanLabel(t.korean), -1)
 		l.add("", cleanText(t.qbox.String())+"▏", -1)
-		l.add(t.pal.Dim, "  ("+t.a.HotKey.Label()+": 한/영)", -1)
+		if t.qbox.Empty() {
+			l.add(t.pal.Dim, emptyHint("질문이나 낱말을 입력", t.korean, t.a.HotKey), -1)
+		} else {
+			l.add(t.pal.Dim, "  ("+t.a.HotKey.Label()+": 한/영)", -1)
+		}
 		l.add(t.pal.Dim, n, -1)
 	case !t.qbox.Empty():
 		l.add(t.pal.Sec, "검색: ", -1)
