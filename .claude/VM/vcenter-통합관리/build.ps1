@@ -1,16 +1,11 @@
 ﻿# build.ps1 - Windows(PowerShell 5.1) 용 빌드 스크립트. build.sh 와 같은 결과를 만든다.
 #   ./cmd/* 를 windows/amd64 로 빌드(bin\windows\)하고, 공유폴더에 그대로 복사할 dist\vc-portal\ 을 조립한다.
-#   의존성은 vendor\ 만 사용하므로 폐쇄망(인터넷 없음)에서도 동작한다.
+# 의존성은 go.mod/go.sum 기준으로 내려받는다 (처음 빌드는 인터넷 필요).
 #
 # 실행:  powershell -ExecutionPolicy Bypass -File .\build.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
-# ---- 폐쇄망 설정: 네트워크 접근 차단, vendor 만 사용 ----
-$env:GOFLAGS     = '-mod=vendor'
-$env:GOPROXY     = 'off'
-$env:GOSUMDB     = 'off'
-$env:GOTOOLCHAIN = 'local'   # go.mod 보다 낮은 Go 일 때 툴체인 자동 다운로드를 시도하지 않게 한다
 $env:CGO_ENABLED = '0'
 
 # ---- Go 확인 ----

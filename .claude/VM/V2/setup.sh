@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# setup.sh — V2 전체 바이너리 빌드 (폐쇄망/오프라인 가능).
+# setup.sh — 빌드. 의존성은 go.mod/go.sum 기준으로 내려받는다 (처음 빌드는 인터넷 필요).
 #
-# 인터넷, git, go 모듈 프록시가 필요 없다. 필요한 것은 Go(1.26.5 이상)와 bash 뿐이다.
-# 의존성은 이 폴더의 govendor/ 에 들어 있고, 각 도구의 setup.sh 가 그것을 vendor 로 링크해서
-# `go build -mod=vendor` 로 빌드한다. 이 스크립트는 그 setup.sh 들을 한 번에 돌리고 결과를 요약한다.
+# 필요한 것은 Go(1.26.5 이상)와 bash, 그리고 처음 빌드 때 Go 모듈 프록시 접속이다.
 #
 # 사용법:
 #   bash setup.sh              # 전체 빌드
 #   bash setup.sh vm_create    # 지정한 도구만 (여러 개 가능: bash setup.sh vm_create nic_assign)
 #   bash setup.sh -l           # 빌드 대상 목록 보기
-#   bash setup.sh -c           # 빌드된 실행파일 지우기 (vendor 링크도 함께 정리)
+#   bash setup.sh -c           # 빌드된 실행파일 지우기
 #   bash setup.sh --os6        # OS6 용 실행파일(bin_os6/*.gz)을 제자리에 풀기 (OS6 서버에서는 자동)
 #   OS6_hostname="a|b" bash setup.sh   # 이 목록의 호스트 이름이면 자동 판단과 무관하게 OS6 취급
 #
@@ -66,10 +64,8 @@ case "${1:-}" in
     for t in "${TARGETS[@]}"; do
       IFS=: read -r name dir bin <<< "$t"
       rm -f "$ROOT/$dir/$bin"
-      # vendor 가 심볼릭 링크인 경우만 지운다 (license_assign 처럼 자체 vendor 폴더가 실제 파일이면 그대로 둔다)
-      [ -L "$ROOT/$dir/vendor" ] && rm -f "$ROOT/$dir/vendor"
     done
-    echo "[INFO] 빌드된 실행파일과 vendor 링크를 정리했습니다."
+    echo "[INFO] 빌드된 실행파일을 정리했습니다."
     exit 0 ;;
 esac
 
@@ -114,20 +110,11 @@ GO_VER="$(go env GOVERSION 2>/dev/null | sed 's/^go//; s/[^0-9.].*$//')"
 [ -n "$GO_VER" ] || GO_VER="$(go version | awk '{print $3}' | sed 's/^go//; s/[^0-9.].*$//')"
 # 버전 비교: 정렬해서 MIN_GO 가 앞이거나 같으면 통과
 if [ "$(printf '%s\n%s\n' "$MIN_GO" "$GO_VER" | sort -V | head -1)" != "$MIN_GO" ]; then
-  die "Go 버전이 낮습니다: $GO_VER (필요: ${MIN_GO} 이상). 폐쇄망에서는 새 Go 를 자동으로 내려받지 못하므로 서버의 Go 를 올려야 합니다."
+  die "Go 버전이 낮습니다: $GO_VER (필요: ${MIN_GO} 이상). 서버의 Go 를 올리세요."
 fi
-[ -d "$ROOT/govendor/govmomi-0.55.1-standard" ] && [ -d "$ROOT/govendor/govmomi-0.39.0" ] \
-  || die "govendor/ 폴더가 없거나 불완전합니다. 이 스크립트는 V2 폴더 전체(govendor 포함)와 함께 있어야 합니다."
-
-# 오프라인 강제: 모듈 다운로드/새 툴체인 다운로드/체크섬 DB 조회를 모두 막는다
-export GOFLAGS="-mod=vendor"
-export GOPROXY=off
-export GOTOOLCHAIN=local
-export GOSUMDB=off
-export GO111MODULE=on
 export CGO_ENABLED="${CGO_ENABLED:-0}"
 
-echo "[INFO] Go $GO_VER / 오프라인 빌드 (GOPROXY=off, GOFLAGS=-mod=vendor, GOTOOLCHAIN=local)"
+echo "[INFO] Go $GO_VER / 빌드 (의존성은 go.mod/go.sum 기준)"
 echo "[INFO] 대상 ${#SELECTED[@]}개"
 echo
 

@@ -14,7 +14,7 @@ OUTDIR="real_test_out"
 mkdir -p "$OUTDIR"
 
 echo "1) 빌드"
-go build -mod=vendor -o vm-param-check .
+go build -o vm-param-check .
 
 echo
 echo "2) -f 지정 대상 모드 + affinity-ev01/02/03 전부 지정, full 출력(OK 포함)"

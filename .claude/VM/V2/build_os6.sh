@@ -2,9 +2,9 @@
 # build_os6.sh — V2 도구 전체를 OS6(RHEL/CentOS 6)용으로 빌드해 bin_os6/ 에 넣는다.
 #
 # RHEL 6 는 커널 2.6.32 라 Go 1.21+ 로 만든 실행파일이 뜨지 않는다(Go 1.20 이 2.6.32 를 지원하는
-# 마지막 릴리스). 그런데 vendor 한 govmomi 는 Go 1.21+ 표준 라이브러리(slices, 빌트인 min,
+# 마지막 릴리스). 그런데 govmomi 는 Go 1.21+ 표준 라이브러리(slices, 빌트인 min,
 # reflect.TypeFor)를 쓴다. 그래서 도구마다 임시 사본을 만들어:
-#   1. vendor 를 실제 파일로 복사(원본 govendor/ 는 건드리지 않음 — 일반 빌드는 그대로)
+#   1. 시스템 Go(1.25+)의 go mod vendor 로 의존성을 임시 사본에 받는다 (인터넷 또는 모듈 캐시 필요, GO_SYS 로 지정 가능)
 #   2. go.mod / vendor/modules.txt 의 go 버전을 1.20 으로 낮춤
 #   3. govmomi 의 Go 1.21+ 전용 부분을 같은 동작의 Go 1.20 코드로 치환(패치 대상 문구를 먼저 확인)
 #   4. Go 1.20 으로 정적 빌드(CGO_ENABLED=0) → bin_os6/<이름>.gz (저장소 크기 때문에 gzip)
@@ -78,12 +78,11 @@ for t in "${TARGETS[@]}"; do
   IFS=: read -r name dir bin <<< "$t"
   printf '%-22s ' "$name"
   T="$(mktemp -d)"
-  # 소스만 복사(vendor 링크·빌드 결과 제외) → vendor 는 setup.sh 가 가리키는 곳에서 실제 파일로 복사
+  # 소스만 복사(vendor·빌드 결과 제외) → 의존성은 go.mod 를 낮추기 전에 시스템 Go 로 받는다
   (cd "$ROOT/$dir" && tar cf - --exclude=./vendor --exclude="./$bin" .) | (cd "$T" && tar xf -)
-  vsrc="$(sed -n 's/^.*ln -s "\([^"]*\)" vendor.*$/\1/p' "$ROOT/$dir/setup.sh" | head -1)"
-  mkdir -p "$T/vendor"
-  if [ -n "$vsrc" ]; then cp -r "$ROOT/$dir/$vsrc/." "$T/vendor/"
-  else cp -rL "$ROOT/$dir/vendor/." "$T/vendor/"; fi
+  if ! (cd "$T" && "${GO_SYS:-go}" mod vendor) > "$T/build.log" 2>&1; then
+    echo "실패 (go mod vendor)"; sed 's/^/    | /' "$T/build.log" | head -20; fail=$((fail + 1)); rm -rf "$T"; continue
+  fi
   # 윈도우에서 받은 사본이면 CRLF 라 아래 치환이 안 맞는다 — 임시 사본의 줄끝만 LF 로
   find "$T" -type f \( -name '*.go' -o -name go.mod -o -name modules.txt \) -exec sed -i 's/\r$//' {} +
   sed -i 's/^go 1\.[0-9.]*$/go 1.20/' "$T/go.mod"
