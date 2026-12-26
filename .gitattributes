@@ -10,6 +10,7 @@ dist/gosh/bin/gosh binary
 dist/gosh/bin/gossh binary
 dist/gosh/bin/goscp binary
 dist/gosh/bin/toolhub binary
+dist/gosh/bin/srv_handover binary
 *.tar.gz binary
 *.png binary
 *.svg text eol=lf

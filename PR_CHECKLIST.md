@@ -22,6 +22,7 @@
 - [ ] ssh 이어 가기: gosh 안에서 ssh 공용서버(패턴) → 원격 gosh, 패턴 밖 서버는 상태창만 내려감, exit 로 복귀, 명령 실행·scp 는 그대로, 원격 NFS 없으면 평소 셸
 - [ ] Tab 인자 완성: systemctl st→status, systemctl status 서비스 이름, journalctl -u 유닛, nmcli con / ip addr 하위 명령, `ls --col` 옵션, 표 밖 자리는 파일 이름 그대로
 - [ ] Tab 목록 (v1.8): 후보 옆 설명, `desc off` 로 꺼짐, `ls -la` Tab 확정, 이미 친 옵션 빠짐, 짧은 옵션 한 줄 먼저
+- [ ] srv_handover: 이름을 다 치면 "화면(TUI)에서 진행" 회색 안내, 화면 열기·닫기 후 프롬프트 정상, 재설치 뒤 `bin/srv_handover.conf`·`bin/data` 가 그대로
 - [ ] cmdpick: `cmdpick 'df -h'` 끌기→후보 Enter→gosh 입력줄에 들어오고 실행은 안 됨, 붙여넣기 모드는 커서 맨 앞, ETX·GNOME Terminal 에서 Ctrl+끌기(안 되면 A)
 - [ ] 프롬프트가 맨 위·맨 아래일 때, 긴 입력 중, 명령이 도는 중에 창을 끌어 줄이고 늘리기 → 상태창 두 줄이 맨 아래에 한 벌만 (v1.17)
 - [ ] `clear`·Ctrl+L 뒤 위로 스크롤 → 상태창이 기록에 없는지 (v1.17)

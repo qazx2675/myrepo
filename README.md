@@ -8,7 +8,7 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 - 한영 전환(Ctrl+Space / F9, 자체 두벌식), 시스템 입력기 한글이 들어오면 자동 `IME:SYS`
 - root 위험 명령(rm -rf /, dd of=/dev/sd*, mkfs …)은 프롬프트에서 직접 입력했을 때만 `yes 명령` 을 그대로 입력해야 실행
 - bash 습관 브리지: `export K=V` → `setenv`, `$(..)`·`2>&1`·`for` 등은 자동으로 bash 실행
-- 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + `kspart`(PXE 파티션 변경) + 번들 `gossh`·`goscp`·`mn`·`mnc`·`cmdpick`
+- 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + `kspart`(PXE 파티션 변경) + 번들 `gossh`·`goscp`·`mn`·`mnc`·`cmdpick`·`srv_handover`
 - F2 "도구 도움말": 도구 설명(`etc/help.txt` 의 `== 도구`, 고쳐 쓸 수 있음)과 안내만. 전체 설명은 `gosh -h`, 경로 목록은 `mn`·`mnc`
 - 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F6(F1) 치트시트, F2 도구 도움말, vimdiff 보호
 
@@ -59,7 +59,7 @@ git clone -b gosh https://github.com/qazx2675/myrepo.git gosh
 
 ### 1-2. 빌드 (선택 — 미리 빌드된 dist/gosh 를 그대로 써도 됨)
 
-`dist/gosh/` 와 `dist/gosh-linux-amd64.tar.gz` 에는 gosh 와 번들 도구(gossh·goscp·toolhub·cmdpick)가 모두 빌드되어 들어 있습니다.
+`dist/gosh/` 와 `dist/gosh-linux-amd64.tar.gz` 에는 gosh 와 번들 도구(gossh·goscp·toolhub·cmdpick·srv_handover)가 모두 빌드되어 들어 있습니다.
 gosh 를 직접 다시 빌드하려면 Go 1.20 이상이 필요합니다 (`vendor/` 만 쓰고 인터넷 접속을 시도하지 않음).
 
 ```bash
@@ -450,6 +450,8 @@ kspart [호스트파일]        # 호스트 파일: 한 줄에 `호스트 [태�
 - 한 PXE 파일에 서로 다른 kickstart 경로가 둘이면 그 호스트는 제외합니다. `/user/....cfg` 가 아닌 kickstart 줄은 그대로 둡니다.
 - AWX PXE 작업을 다시 돌리면 PXE 파일이 다시 써져 변경이 사라질 수 있고, AWX 02 파티션 점검은 이 호스트를 비표준으로 봅니다.
 
+**srv_handover** (번들 v1.0.0) — 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리합니다. `srv_handover` 는 화면, `srv_handover check` 는 점검 1회, `srv_handover cron install|remove` 는 08:00·14:00·16:30 자동 점검 등록·해제입니다. 설정과 기록은 `<GOSH_HOME>/bin` 에 생기고 재설치가 덮어쓰지 않습니다. 여러 사람이 함께 쓰려면 같은 계정(root)으로 실행하십시오.
+
 **cmdpick** (번들 v0.3.2)
 
 - 결과를 마우스로 끌면(드래그가 안 되면 방향키로 옮기고 Space 로 시작·끝) 그 글자만 출력하는 `awk`·`grep`·`sed` 후보를 실제로 돌려 맞는 것만 보여 줍니다. `↑↓` 로 고르고 오른쪽에서 미리 봅니다.
@@ -554,7 +556,7 @@ IP 를 넣으면 역방향 조회합니다.
 | [WORKFLOW.md](WORKFLOW.md) / workflow.svg | 명령 한 줄이 처리되는 흐름도 |
 | [CHANGELOG.md](CHANGELOG.md) | 버전별 변경 내역 |
 | [PR_CHECKLIST.md](PR_CHECKLIST.md) | 배포·수정 전 확인 목록 |
-| [BUNDLE.md](BUNDLE.md) | 번들 도구(gossh, goscp, toolhub, cmdpick)의 출처·버전 |
+| [BUNDLE.md](BUNDLE.md) | 번들 도구(gossh, goscp, toolhub, cmdpick, srv_handover)의 출처·버전 |
 | [사용법.txt](사용법.txt) | 직접 시험할 명령만 모은 목록 |
 | my_shell-*.html | 설계 단계 UI 프로토타입·가이드 (Archify) |
 | test/resource_check.sh | 커널·리소스 5단계 기준 점검 스크립트 |

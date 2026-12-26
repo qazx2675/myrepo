@@ -69,6 +69,8 @@ ghist [단어]        지난 명령 검색 화면 (Ctrl+R 과 같음, 단어를 
 kspart [호스트파일]  PXE 설치 대상의 kickstart 파티션 바꾸기 (원본은 그대로, 사본을 만들고 PXE 파일은 백업)
                     서버 목록: setenv GOSH_PXE_SERVERS pxe01,pxe02 · TFTP 폴더: GOSH_PXE_TFTP (기본 /var/lib/tftpboot)
                     키: F12 다음·적용 · F7 뒤로 · F8 설정 · 적용은 yes 를 쳐야 함 · 원복은 메뉴의 2
+srv_handover        서비스 이관 대상 서버 점검·기록 화면 (접속·HT 점검, 이관 기록, 요청 문구, 현황 요약 s)
+                    srv_handover check 점검 1회 · cron install|remove 로 08:00·14:00·16:30 자동 점검
 == Vim (gosh 안에서 연 vim)
 F6 (또는 F1)        Vim 치트시트 닫기/열기 (vim 을 열면 오른쪽에 자동으로 열림 · :Cheat 아래 / 창 안에서 m 으로 위치 바꿈)
 #                   GNOME Terminal 은 F1 을 터미널 도움말로 가져가서 F6 을 같이 씁니다   F2  도구

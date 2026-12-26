@@ -44,6 +44,7 @@ var confDocExcluded = map[string]string{
 	"goscp_docs":      "기본 안내(toolHints)가 있음",
 	"toolhub_docs":    "기본 안내(mn·mnc)가 있음",
 	"gosh_docs":       "셸 자체",
+	"srv_handover_docs": "기본 안내(toolHints)가 있음",
 	"OS_환경설정_체크_docs": "문서의 스크립트를 저장소에서 삭제함",
 	"gsearch_docs":    "브라우저 확장",
 	"postitmemo_docs": "윈도우 앱",

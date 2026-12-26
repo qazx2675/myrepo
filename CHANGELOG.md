@@ -1,4 +1,11 @@
 # CHANGELOG
+## 2026-12-26 — v1.22.0 (srv_handover 번들)
+- 번들 도구 `srv_handover` v1.0.0 추가: 서비스 이관 대상 서버의 접속·HT 점검, 이관 기록, 요청 문구, 현황 요약 화면
+- 회색 안내와 `help`·`gosh -h` 설명 추가, `install.sh`·`setup.sh` 의 번들 목록에 추가
+- 설정·기록(`srv_handover.conf`·`servers.txt`·`data/`·`out/`·`templates/`)은 `<GOSH_HOME>/bin` 에 생기며 재설치가 덮어쓰지 않음. 다른 계정이 만든 파일에는 이어 쓸 수 없으므로 한 계정(root)으로 함께 쓰는 것을 전제함
+- 도구의 `-h` 는 원본 그대로라 `srv_handover.sh` 이름으로 안내함
+- 확인 못 함: 실제 터미널의 마우스, 점프 서버 경유, cron 의 무암호 SSH
+
 ## 2026-12-26 — v1.21.1 (회색 안내 기본값 정리)
 - 사용자 요청: `-check`·`-debug` 같은 옵션은 기본값이 아니고, 옵션 없이 그냥 실행하는 것이 기본
 - `config_check.sh`·`gpu_install.sh`·`ip_change.sh`·`ldap_change.sh`·`run_survey.sh`·`run_ip_change.sh` 는 이름 옆에 `[옵션 없이 실행]` 을 보이고, 옵션은 아래 줄에만 보임

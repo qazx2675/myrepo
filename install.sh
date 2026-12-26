@@ -260,7 +260,7 @@ elif [ "$YES" = 0 ] && has_tty; then
 fi
 
 # ---------------------------------------------------------------- 원본 점검 (Windows 경유로 망가졌는지)
-BINS="gosh kspart gossh goscp toolhub cmdpick"
+BINS="gosh kspart gossh goscp toolhub cmdpick srv_handover"
 bad=0
 if [ -f "$SRC/SHA256SUMS" ] && command -v sha256sum >/dev/null 2>&1; then
   while read -r sum name; do
