@@ -48,9 +48,11 @@
   </thead>
   <tbody>
     <tr><td>이관 현황을 화면으로 본다</td><td><code>./srv_handover.sh</code></td></tr>
-    <tr><td>화면을 바꾼다 (현황·서버 목록·이력)</td><td><code>1</code> <code>2</code> <code>3</code></td></tr>
-    <tr><td>서비스일자를 골라 본다</td><td><code>[</code> <code>]</code> (전체 보기는 <code>Esc</code>)</td></tr>
-    <tr><td>완료 서버를 숨긴다</td><td><code>h</code></td></tr>
+    <tr><td>화면을 바꾼다 (현황·서버 목록·이력)</td><td><code>1</code> <code>2</code> <code>3</code> (탭을 마우스로 눌러도 됩니다)</td></tr>
+    <tr><td>서비스일자를 골라 본다</td><td><code>[</code> 이전일, <code>]</code> 다음일 (전체 보기는 <code>Esc</code>)</td></tr>
+    <tr><td>완료 서버를 숨긴다</td><td><code>h</code> (완료숨김)</td></tr>
+    <tr><td>마우스로 서버를 고르거나 굴린다 (1~3번 화면)</td><td>서버 줄 클릭, 두 번 클릭은 <code>Enter</code>, 휠로 스크롤</td></tr>
+    <tr><td>메신저에 붙일 현황 요약 글을 만든다</td><td><code>s</code> (s 요약)</td></tr>
     <tr><td>지금 점검한다</td><td><code>r</code> 또는 <code>./srv_handover.sh check</code></td></tr>
     <tr><td>엔지니어 확인 요청 문구를 만든다</td><td><code>c</code></td></tr>
     <tr><td>선택 서버의 다음 단계를 진행한다</td><td><code>Enter</code></td></tr>
@@ -140,6 +142,26 @@
   </tbody>
 </table>
 
+<h3>3.2 srv_handover 는 마우스로 어떻게 쓰나?</h3>
+<p>1~3번 화면에서는 마우스를 쓸 수 있습니다. 키로 하던 일을 누르거나 굴려서 할 수 있습니다.</p>
+<ul>
+  <li><strong>탭:</strong> 탭 이름(현황, 서버 목록, 이력)을 누르면 그 화면으로 바뀝니다.</li>
+  <li><strong>서버 줄:</strong> 한 번 누르면 고릅니다. 두 번 누르면 <code>Enter</code> 와 같습니다.</li>
+  <li><strong>휠:</strong> 목록을 위아래로 굴립니다. 서버 목록에서는 선택이 3줄씩 옮겨 갑니다.</li>
+  <li><strong>서비스 일자:</strong> 일자 줄을 누르면 그 일자를 봅니다.</li>
+  <li><strong>벤더 ◀ ▶:</strong> 누르면 벤더가 앞뒤로 바뀝니다.</li>
+  <li><strong>아래 키 안내:</strong> 화면 맨 아래의 키 이름을 누르면 그 키를 누른 것과 같습니다.</li>
+</ul>
+<p>마우스를 켠 화면에서는 글을 끌어서 복사하기 어렵습니다. 대개 <code>Shift</code> 를 누른 채 끌면 고를 수 있습니다. 복사용 화면(<code>c</code>, <code>e</code>, <code>s</code>)에서는 마우스가 꺼져 있어 그냥 끌어서 복사할 수 있습니다.</p>
+
+<h3>3.3 현황 요약 글(s)은 어떻게 복사하나?</h3>
+<ol>
+  <li>화면에서 <code>s</code> 를 누릅니다.</li>
+  <li>화면에 나온 일반 글자를 끌어서 복사합니다. 메신저에 그대로 붙여 넣습니다.</li>
+  <li>복사한 뒤 <code>Enter</code> 를 누르면 화면으로 돌아옵니다. 같은 글은 <code>out/</code> 폴더에도 저장합니다.</li>
+</ol>
+<p>요약에는 상태별 대수와 서비스일자별 대수가 나옵니다. 서버 이름은 들어 있지 않습니다.</p>
+
 <h2>4. srv_handover 점검은 어떻게 하나?</h2>
 <ol>
   <li><code>srv_handover</code> 화면에서 <code>r</code> 을 누릅니다. 화면이 없으면 <code>./srv_handover.sh check</code> 를 실행합니다.</li>
@@ -227,6 +249,7 @@
   <li><strong><code>state.json 이 없습니다</code> 라고 나온다(백업만 있음):</strong> <code>cp -p data/state.json.bak data/state.json</code> 으로 되살리십시오. 처음부터 시작하려면 <code>.bak</code> 을 다른 곳으로 옮기십시오.</li>
   <li><strong>누락 경고가 나온다:</strong> <code>crontab -l</code> 에 <code># srv_handover</code> 3줄이 있는지 확인하십시오.</li>
   <li><strong>다른 사람이 수정 중이라 저장할 수 없다:</strong> 표시된 사용자에게 입력 창을 닫아 달라고 하십시오.</li>
+  <li><strong>마우스로 글을 끌어 고를 수 없다:</strong> 1~3번 화면에서는 <code>Shift</code> 를 누른 채 끄십시오. 복사용 화면(<code>c</code>, <code>e</code>, <code>s</code>)에서는 그냥 끌어도 됩니다.</li>
 </ul>
 
 <ac:structured-macro ac:name="warning">
@@ -257,5 +280,9 @@ A. 없어지지 않습니다. 메모와 이관 기록은 <code>data/</code> 에 
 <p><strong>Q. 잘못 기록한 이관은 어떻게 되돌리나요?</strong><br/>
 A. <code>i</code> 를 누르고 <code>hostname 취소</code> 를 입력한 뒤 <code>Ctrl+S</code> 를 누릅니다.</p>
 
+<p><strong>Q. 메신저에 보낼 현황 요약은 어떻게 만드나요?</strong><br/>
+A. 화면에서 <code>s</code> 를 누릅니다. 상태별과 서비스일자별 대수가 일반 글자로 나옵니다. 서버 이름은 없습니다. 같은 글은 <code>out/</code> 폴더에도 저장합니다.</p>
+<p><strong>Q. 마우스로도 쓸 수 있나요?</strong><br/>
+A. 1~3번 화면에서 탭, 서버 줄, 휠, 서비스일자, 아래 키 안내를 누를 수 있습니다. 복사용 화면에서는 마우스가 꺼져 있습니다.</p>
 <p><strong>Q. 요청 문구를 바꾸려면?</strong><br/>
 A. 설치 폴더의 <code>templates/confirm.txt</code>(확인 요청), <code>templates/ask.txt</code>(가동 요청)를 만듭니다. <code>{count}</code>, <code>{today}</code>, <code>{list}</code> 를 쓸 수 있습니다.</p>
