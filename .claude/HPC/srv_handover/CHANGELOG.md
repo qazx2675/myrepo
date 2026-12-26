@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 1.1.0 (2026-12-26)
+
+- 창이 120×42 보다 크면 모든 화면이 창 크기에 맞춰 넓어집니다.
+- bash 래퍼 `srv_handover.sh` 를 없앴습니다. 바이너리를 바로 실행합니다. `cron install` 도 바이너리를 등록합니다.
+- `-h` 가 실행한 이름으로 안내합니다.
+- 1.0.0 에서 `cron install` 을 했다면 업데이트 뒤 `./srv_handover_os8 cron install` 을 다시 실행하세요. 예전 cron 줄은 없어진 `srv_handover.sh` 를 부릅니다.
+
 ## v1.0.0 (2026-12-26)
 
 첫 버전.

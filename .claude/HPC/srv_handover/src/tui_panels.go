@@ -133,26 +133,50 @@ func (u *ui) drawMain(c *canvas, h int) {
 	u.drawTop(c)
 	switch u.tab {
 	case 1:
+		l := layoutFor(c.w, c.h)
 		u.drawStates(c)
 		u.drawGauge(c)
 		u.drawCalendar(c)
+		c.dy, u.mouse.dy = l.top, l.top
 		u.drawDates(c)
 		u.drawVendors(c)
 		u.drawTrend(c)
-		u.drawList(c, 0, 26, 82, h-27)
-		u.drawDetail(c, 82, 26, 38, h-27)
+		y := 26 + l.mid
+		u.drawList(c, 0, y, l.list, h-y-l.top-1)
+		u.drawDetail(c, l.list, y, c.w-l.list, h-y-l.top-1)
+		c.dy, u.mouse.dy = 0, 0
 	case 2:
-		u.drawList(c, 0, 1, 82, h-2)
-		u.drawDetail(c, 82, 1, 38, h-2)
+		w := layoutFor(c.w, c.h).list
+		u.drawList(c, 0, 1, w, h-2)
+		u.drawDetail(c, w, 1, c.w-w, h-2)
 	default:
 		u.drawHistory(c, h-2)
 	}
 	u.drawKeys(c, h)
 }
 
+// layout 은 창 크기에 따른 패널 크기다. 120×42 에서는 시안 그대로다.
+type layout struct {
+	states, gauge, calendar int // 윗줄 폭
+	dates, vendors, trend   int // 가운데 줄 폭
+	top, mid                int // 윗줄, 가운데 줄에 더하는 높이
+	list                    int // 서버 목록 폭. 나머지는 상세
+}
+
+func layoutFor(w, h int) layout {
+	dw := max(0, w-minW)
+	l := layout{states: 36 + dw*3/10, calendar: 36 + dw*2/10, dates: 48 + dw*4/10, trend: 32 + dw*3/10, list: 82 + dw*6/10}
+	l.gauge = minW + dw - l.states - l.calendar
+	l.vendors = minW + dw - l.dates - l.trend
+	// 반원은 한 줄 높아질 때 4.5칸 넓어지므로 상자 폭이 허락하는 만큼만 높인다
+	l.top = max(0, min(6, (h-minH)/3, (l.gauge-48)*2/9))
+	l.mid = min(8, max(0, (h-minH-l.top)/3))
+	return l
+}
+
 func (u *ui) drawTop(c *canvas) {
 	s := u.snap
-	c.fill(0, 0, minW, cBar)
+	c.fill(0, 0, c.w, cBar)
 	x := c.put(1, 0, "srv_handover v"+Version, cGreen, opt{cBar, true}) + 2
 	for i, t := range []string{" 1 현황 ", " 2 서버 목록 ", " 3 이력 "} {
 		fg, o := cDim, opt{bg: cBar}
@@ -174,20 +198,22 @@ func (u *ui) drawTop(c *canvas) {
 
 func (u *ui) drawStates(c *canvas) {
 	s := u.snap
-	c.box(0, 1, 36, 11, "상태별 대수")
+	l := layoutFor(c.w, c.h)
+	e := l.states - 36
+	c.box(0, 1, l.states, 11+l.top, "상태별 대수")
 	top := 1
 	for _, st := range Statuses {
 		top = max(top, s.Count(st))
 	}
 	for i, st := range Statuses {
-		y, n := 2+i, s.Count(st)
+		y, n := 2+l.top/2+i, s.Count(st)
 		c.put(2, y, pad(st.Full(), 15), statusColor[st])
-		c.hbar(17, y, min(12, 14-len(fmt.Sprint(top))), float64(n)/float64(top), statusColor[st])
+		c.hbar(17, y, min(12, 14-len(fmt.Sprint(top)))+e, float64(n)/float64(top), statusColor[st])
 		num := fmt.Sprint(n)
-		c.put(32-len(num), y, num, cWhite, opt{bold: true})
-		c.put(33, y, "대", cDim)
+		c.put(32+e-len(num), y, num, cWhite, opt{bold: true})
+		c.put(33+e, y, "대", cDim)
 	}
-	c.put(2, 10, fmt.Sprintf("HW장애 %d / 전체 %d", s.Faults(), len(s.Hosts)), cDim)
+	c.put(2, 10+l.top, fmt.Sprintf("HW장애 %d / 전체 %d", s.Faults(), len(s.Hosts)), cDim)
 }
 
 var (
@@ -199,7 +225,10 @@ var (
 // drawGauge 의 반원은 모든 서비스일자의 합계다. 칸 하나를 점 2×4(점자) 또는 조각 2×2(블록)로 나눠 곡선을 그린다.
 func (u *ui) drawGauge(c *canvas) {
 	s := u.snap
-	c.box(36, 1, 48, 11, "서비스 현황 · 전체 서비스일자 합계")
+	l := layoutFor(c.w, c.h)
+	bx, bw := l.states, l.gauge
+	ox := bx + bw/2 - 60
+	c.box(bx, 1, bw, 11+l.top, "서비스 현황 · 전체 서비스일자 합계")
 	total, bad, done := len(s.Hosts), s.Faults(), 0
 	for _, h := range s.Hosts {
 		if h.IsDone() {
@@ -208,7 +237,9 @@ func (u *ui) drawGauge(c *canvas) {
 	}
 	rest := total - done - bad
 	const cw, ch = 8.4, 19.0 // 시안의 글자 칸 크기. 반원의 가로세로 비율을 정한다
-	const cx, cy, R = 60 * cw, 9 * ch, 7 * ch
+	rows := 7 + l.top        // 반원이 쓰는 줄 수
+	cx, cy, R := 60*cw, float64(2+rows)*ch, float64(rows)*ch
+	half := int(R/cw) + 1
 	at := func(px, py float64) tcell.Color {
 		dx, dy := px-cx, cy-py
 		d := math.Hypot(dx, dy)
@@ -231,14 +262,14 @@ func (u *ui) drawGauge(c *canvas) {
 	if u.block {
 		ny = 2
 	}
-	for y := 2; y < 9; y++ {
-		for x := 44; x < 77; x++ {
+	for y := 2; y < 2+rows; y++ {
+		for x := 60 - half + ox; x <= 60+half+ox; x++ {
 			var sub [4][2]tcell.Color
 			var seen []tcell.Color
 			n := map[tcell.Color]int{}
 			for j := range ny {
 				for i := range 2 {
-					v := at((float64(x)+(float64(i)+.5)/2)*cw, (float64(y)+(float64(j)+.5)/float64(ny))*ch)
+					v := at((float64(x-ox)+(float64(i)+.5)/2)*cw, (float64(y)+(float64(j)+.5)/float64(ny))*ch)
 					sub[j][i] = v
 					if n[v]++; n[v] == 1 {
 						seen = append(seen, v)
@@ -285,10 +316,10 @@ func (u *ui) drawGauge(c *canvas) {
 		}
 	}
 	bold := opt{bold: true}
-	c.put(57, 7, "HW장애", cRed)
-	c.put(58, 8, fmt.Sprintf("%d대", bad), cWhite, bold)
-	c.put(38, 2, "전체", cDim)
-	c.put(38, 3, fmt.Sprintf("%d대", total), cWhite, bold)
+	c.put(57+ox, 7+l.top, "HW장애", cRed)
+	c.put(58+ox, 8+l.top, fmt.Sprintf("%d대", bad), cWhite, bold)
+	c.put(bx+2, 2, "전체", cDim)
+	c.put(bx+2, 3, fmt.Sprintf("%d대", total), cWhite, bold)
 	reach, last := "-/-", "점검 기록 없음"
 	if l := s.LastCheck; l != nil {
 		reach, last = fmt.Sprintf("%d/%d", l.OK, l.Target), "점검 "+l.At
@@ -296,8 +327,8 @@ func (u *ui) drawGauge(c *canvas) {
 			last = "점검 " + l.At[6:]
 		}
 	}
-	c.put(77, 2, "접속", cDim)
-	c.put(min(77, 82-width(reach)), 3, reach, cWhite, bold)
+	c.put(bx+bw-7, 2, "접속", cDim)
+	c.put(min(bx+bw-7, bx+bw-2-width(reach)), 3, reach, cWhite, bold)
 	names, gap := []string{"서비스완료", "HW장애", "서비스 전"}, 2
 	nums := []string{fmt.Sprint(done), fmt.Sprint(bad), fmt.Sprint(rest)}
 	digits := len(nums[0]) + len(nums[1]) + len(nums[2])
@@ -307,21 +338,21 @@ func (u *ui) drawGauge(c *canvas) {
 	if digits > 9 {
 		names = []string{"완료", "HW장애", "전"}
 	}
-	x := 37 + gap
+	x := bx + 1 + gap + (bw-48)/2
 	for i, fg := range []tcell.Color{cDone, cRed, cDim} {
-		x = c.put(x, 9, "■", fg)
-		x = c.put(x+1, 9, names[i]+" "+nums[i], cFg) + gap
+		x = c.put(x, 9+l.top, "■", fg)
+		x = c.put(x+1, 9+l.top, names[i]+" "+nums[i], cFg) + gap
 	}
-	x = max(62, c.put(38, 10, last+" · 다음 "+u.slot, cCyan)+1)
+	x = max(bx+26, c.put(bx+2, 10+l.top, last+" · 다음 "+u.slot, cCyan)+1)
 	if n := len(s.Missed); n > 0 {
 		t := "! " + s.Missed[n-1] + " 누락"
 		if n > 1 {
 			t += fmt.Sprintf(" +%d", n-1)
 		}
-		if x+width(t) > 83 {
+		if x+width(t) > bx+bw-1 {
 			t = fmt.Sprintf("! 누락 %d회", n)
 		}
-		c.put(x, 10, t, cYellow)
+		c.put(x, 10+l.top, t, cYellow)
 	}
 }
 
@@ -331,13 +362,16 @@ func (u *ui) drawCalendar(c *canvas) {
 	if err != nil {
 		return
 	}
-	c.box(84, 1, 36, 11, fmt.Sprintf("%d년 %d월", today.Year(), today.Month()))
+	l := layoutFor(c.w, c.h)
+	bx := c.w - l.calendar
+	ox := bx + (l.calendar-36)/2 - 84
+	c.box(bx, 1, l.calendar, 11+l.top, fmt.Sprintf("%d년 %d월", today.Year(), today.Month()))
 	for i, d := range []string{"일", "월", "화", "수", "목", "금", "토"} {
 		fg := cDim
 		if i == 0 {
 			fg = cRed
 		}
-		c.put(88+i*4, 2, d, fg)
+		c.put(88+ox+i*4, 2+l.top/2, d, fg)
 	}
 	from := map[string][]string{} // 이관 일자 -> 서비스일자
 	for _, h := range s.Hosts {   // 일자 순서라서 중복은 바로 앞과만 비교한다
@@ -348,7 +382,7 @@ func (u *ui) drawCalendar(c *canvas) {
 	for d := today.AddDate(0, 0, 1-today.Day()); d.Month() == today.Month(); d = d.AddDate(0, 0, 1) {
 		key := d.Format("2006-01-02")
 		pos := d.Day() - 1 + int(d.AddDate(0, 0, 1-d.Day()).Weekday())
-		x, y := 88+pos%7*4, 3+pos/7
+		x, y := 88+ox+pos%7*4, 3+l.top/2+pos/7
 		fg, o := cFg, opt{}
 		if u.groups[key] != nil {
 			fg, o = cBg, opt{u.dcolor[key], true}
@@ -368,33 +402,36 @@ func (u *ui) drawCalendar(c *canvas) {
 			c.put(x+2+i, y, t, u.dcolor[sd], opt{bold: true})
 		}
 	}
-	c.put(86, 9, "색칸", cDim)
-	c.put(91, 9, "서비스일", cDim)
-	c.put(101, 9, "•", cWhite, opt{bold: true})
-	c.put(103, 9, "이관(일자색)", cDim)
+	c.put(86+ox, 9+l.top, "색칸", cDim)
+	c.put(91+ox, 9+l.top, "서비스일", cDim)
+	c.put(101+ox, 9+l.top, "•", cWhite, opt{bold: true})
+	c.put(103+ox, 9+l.top, "이관(일자색)", cDim)
 }
 
 func (u *ui) drawDates(c *canvas) {
 	s := u.snap
-	c.box(0, 12, 48, 14, "서비스 일자별 진행")
-	c.put(4, 13, "일자       경과  진행         완료/전체", cDim)
+	l := layoutFor(c.w, c.h)
+	e, rows := l.dates-48, 11+l.mid
+	c.box(0, 12, l.dates, 14+l.mid, "서비스 일자별 진행")
+	c.put(4, 13, "일자       경과  진행", cDim)
+	c.put(34+e, 13, "완료/전체", cDim)
 	ds := s.DateStats()
-	more := len(ds) - 11
+	more := len(ds) - rows
 	if more > 0 {
-		ds = ds[:11]
+		ds = ds[:rows]
 	}
 	nw := 4
 	for _, d := range ds {
 		nw = max(nw, len(fmt.Sprintf("%d/%d", d.Done, d.Total)))
 	}
-	barW := 16 - nw // 대수가 길면 막대를 줄인다
+	barW := 16 - nw + e // 대수가 길면 막대를 줄인다
 	for i, d := range ds {
 		y, on := 14+i, u.filter == d.Date
-		u.addHit(1, y, 46, func() { u.setFilter(d.Date) })
+		u.addHit(1, y, 46+e, func() { u.setFilter(d.Date) })
 		var o opt
 		if on {
 			o.bg = cSel
-			c.fill(1, y, 46, cSel)
+			c.fill(1, y, 46+e, cSel)
 		}
 		c.put(2, y, "■", u.dcolor[d.Date], o)
 		fg := cWhite
@@ -407,33 +444,37 @@ func (u *ui) drawDates(c *canvas) {
 		c.put(22+barW, y, fmt.Sprintf("%d/%d", d.Done, d.Total), cFg, o)
 		switch d.Rank {
 		case 0:
-			c.put(39, y, fmt.Sprintf("장애 %d", d.Fault), cRed, o)
+			c.put(39+e, y, fmt.Sprintf("장애 %d", d.Fault), cRed, o)
 		case 1:
-			c.put(39, y, fmt.Sprintf("예정 %d", d.Total-d.Done), cDim, o)
+			c.put(39+e, y, fmt.Sprintf("예정 %d", d.Total-d.Done), cDim, o)
 		default:
-			c.put(39, y, "완료", cDone, o)
+			c.put(39+e, y, "완료", cDone, o)
 		}
 	}
 	if more > 0 {
-		c.put(32, 25, fmt.Sprintf(" 외 %d개 일자 ", more), cDim)
+		c.put(32+e, 25+l.mid, fmt.Sprintf(" 외 %d개 일자 ", more), cDim)
 	}
 }
 
 func (u *ui) drawVendors(c *canvas) {
 	s := u.snap
-	c.box(48, 12, 40, 14, "벤더·모델별")
+	l := layoutFor(c.w, c.h)
+	ox, e := l.dates-48, l.vendors-40
+	mw, lines := e/3, 9+l.mid // mw 는 모델 칸에 더하는 폭
+	c.box(l.dates, 12, l.vendors, 14+l.mid, "벤더·모델별")
 	bold := opt{bold: true}
-	end := c.put(50, 13, "◀ [", cCyan, bold)
-	u.addHit(50, 13, end-50, func() { u.stepDate(-1) })
+	end := c.put(50+ox, 13, "◀ [", cCyan, bold)
+	u.addHit(50+ox, 13, end-50-ox, func() { u.stepDate(-1) })
 	if u.filter == "" {
-		c.put(57, 13, "전체 서비스일자", cWhite, bold)
+		c.put(57+ox+e/2, 13, "전체 서비스일자", cWhite, bold)
 	} else {
-		c.put(55, 13, "■", u.dcolor[u.filter])
-		c.put(57, 13, u.filter+" ("+DPlus(s.Today, u.filter)+")", cWhite, bold)
+		c.put(55+ox+e/2, 13, "■", u.dcolor[u.filter])
+		c.put(57+ox+e/2, 13, u.filter+" ("+DPlus(s.Today, u.filter)+")", cWhite, bold)
 	}
-	end = c.put(77, 13, "] ▶", cCyan, bold)
-	u.addHit(77, 13, end-77, func() { u.stepDate(1) })
-	c.put(50, 14, "벤더    모델                 완/장/전", cDim)
+	end = c.put(77+ox+e, 13, "] ▶", cCyan, bold)
+	u.addHit(77+ox+e, 13, end-77-ox-e, func() { u.stepDate(1) })
+	c.put(50+ox, 14, "벤더    모델", cDim)
+	c.put(79+ox+e, 14, "완/장/전", cDim)
 
 	type row struct {
 		vendor, model string
@@ -468,49 +509,53 @@ func (u *ui) drawVendors(c *canvas) {
 	for _, r := range rows {
 		top = max(top, r.n[0]+r.n[1]+r.n[2]+r.n[3])
 	}
-	more := len(rows) - 9
+	more := len(rows) - lines
 	if more > 0 {
-		rows = rows[:9]
+		rows = rows[:lines]
 	}
 	nums, nw := make([]string, len(rows)), 6
 	for i, r := range rows {
 		nums[i] = fmt.Sprintf("%d/%d/%d", r.n[0], r.n[1], r.n[2]+r.n[3])
 		nw = max(nw, len(nums[i]))
 	}
-	barW := max(4, 20-nw)
+	barW := max(4, 20-nw) + e - mw
 	prev := ""
 	for i, r := range rows {
 		y := 15 + i
 		if r.vendor != prev {
-			c.put(50, y, cut(r.vendor, 7), cWhite, bold)
+			c.put(50+ox, y, cut(r.vendor, 7), cWhite, bold)
 		}
 		prev = r.vendor
-		c.put(58, y, cut(r.model, 7), cFg)
+		c.put(58+ox, y, cut(r.model, 7+mw), cFg)
 		cum, at := 0, 0
 		for j, fg := range []tcell.Color{cDone, cRed, cDim, cGreen} {
 			cum += r.n[j]
 			for end := int(float64(cum)/float64(top)*float64(barW) + .5); at < end; at++ {
-				c.set(66+at, y, cell{r: '▆', fg: fg})
+				c.set(66+ox+mw+at, y, cell{r: '▆', fg: fg})
 			}
 		}
-		c.put(67+barW, y, nums[i], cFg)
+		c.put(67+ox+mw+barW, y, nums[i], cFg)
 	}
 	if more > 0 {
-		c.put(70, 25, fmt.Sprintf(" 외 %d개 모델 ", more), cDim)
+		c.put(70+ox+e, 25+l.mid, fmt.Sprintf(" 외 %d개 모델 ", more), cDim)
 	}
-	for _, l := range []struct {
+	for _, m := range []struct {
 		x  int
 		c  tcell.Color
 		at string
 	}{{50, cDone, "완료"}, {58, cRed, "HW장애"}, {68, cDim, "전 불가"}, {78, cGreen, "전 가능"}} {
-		c.put(l.x, 24, "■", l.c)
-		c.put(l.x+2, 24, l.at, cDim)
+		c.put(m.x+ox, 24+l.mid, "■", m.c)
+		c.put(m.x+ox+2, 24+l.mid, m.at, cDim)
 	}
 }
 
 func (u *ui) drawTrend(c *canvas) {
 	s := u.snap
-	c.box(88, 12, 32, 14, "HW장애 추이 (14일)")
+	l := layoutFor(c.w, c.h)
+	bx := c.w - l.trend
+	step := max(2, (l.trend-4)/14)
+	high, base := 9+l.mid, 22+l.mid
+	c.box(bx, 12, l.trend, 14+l.mid, "HW장애 추이 (14일)")
 	tr := s.Trend()
 	sum := func(m map[string]int) (n int) {
 		for _, v := range m {
@@ -532,7 +577,7 @@ func (u *ui) drawTrend(c *canvas) {
 			dates = append(dates, k)
 		}
 		sort.Strings(dates)
-		rows := max(1, int(float64(n)/float64(top)*9+.5))
+		rows := max(1, int(float64(n)/float64(top)*float64(high)+.5))
 		for r := range rows { // 아래부터 오래된 서비스일자 순으로 쌓는다
 			at, k := (float64(r)+.5)/float64(rows)*float64(n), dates[len(dates)-1]
 			for _, dt := range dates {
@@ -541,17 +586,19 @@ func (u *ui) drawTrend(c *canvas) {
 					break
 				}
 			}
-			c.set(90+i*2, 22-r, cell{r: '█', fg: u.dcolor[k]})
+			for j := range step - 1 {
+				c.set(bx+2+i*step+j, base-r, cell{r: '█', fg: u.dcolor[k]})
+			}
 		}
 	}
-	c.put(90, 13, fmt.Sprintf("오늘 %d대", s.Faults()), cWhite, opt{bold: true})
-	c.put(90, 23, tr[0].Day[5:], cDim)
-	c.put(111, 23, tr[13].Day[5:], cDim)
+	c.put(bx+2, 13, fmt.Sprintf("오늘 %d대", s.Faults()), cWhite, opt{bold: true})
+	c.put(bx+2, base+1, tr[0].Day[5:], cDim)
+	c.put(bx+2+13*step-3, base+1, tr[13].Day[5:], cDim)
 	i := 0
 	for _, d := range s.Dates() {
 		if u.groups[d].fault > 0 && i < 4 {
-			c.put(90+i*7, 24, "■", u.dcolor[d])
-			c.put(91+i*7, 24, d[5:], cDim)
+			c.put(bx+2+i*7, base+2, "■", u.dcolor[d])
+			c.put(bx+3+i*7, base+2, d[5:], cDim)
 			i++
 		}
 	}
@@ -581,7 +628,9 @@ func (u *ui) drawList(c *canvas, x, y, w, h int) {
 		title += " · 완료 숨김"
 	}
 	c.box(x, y, w, h, title)
-	c.put(x+4, y+1, pad("hostname", 16)+pad("투입", 5)+pad("상태", 18)+pad("경과", 7)+pad("job", 9)+pad("사업부", 10)+"HT", cDim)
+	e := max(0, w-82)
+	hw, jw, bw := 16+e/2, 9+e/4, 10+e-e/2-e/4
+	c.put(x+4, y+1, pad("hostname", hw)+pad("투입", 5)+pad("상태", 18)+pad("경과", 7)+pad("job", jw)+pad("사업부", bw)+"HT", cDim)
 
 	type line struct {
 		head string
@@ -610,7 +659,7 @@ func (u *ui) drawList(c *canvas, x, y, w, h int) {
 		rows = append(rows, line{i: i})
 	}
 	room := h - 3
-	u.mouse.wheel = area{x, y, w, h}
+	u.mouse.wheel = area{x, y + u.mouse.dy, w, h}
 	margin := 2
 	if u.mouse.clicked {
 		margin = 1 // 맨 윗줄은 '위에서 이어짐' 이 덮는다
@@ -643,7 +692,7 @@ func (u *ui) drawList(c *canvas, x, y, w, h int) {
 		}
 		name, nameFg, dayFg, day := v.Host, cWhite, cFg, DPlus(s.Today, v.Date)
 		if v.Memo != "" {
-			name = cut(name, 13) + " *"
+			name = cut(name, hw-3) + " *"
 		}
 		if v.IsDone() || v.Status == Plan {
 			nameFg, dayFg = cDim, cDim
@@ -652,7 +701,7 @@ func (u *ui) drawList(c *canvas, x, y, w, h int) {
 			day = "-"
 		}
 		c.put(x+2, yy, "■", u.dcolor[v.Date], o)
-		xx := c.put(x+4, yy, pad(name, 16), nameFg, opt{o.bg, on})
+		xx := c.put(x+4, yy, pad(name, hw), nameFg, opt{o.bg, on})
 		xx = c.put(xx, yy, pad(v.YN, 5), cFg, o)
 		xx = c.put(xx, yy, pad(v.Status.Short(), 18), statusColor[v.Status], o)
 		xx = c.put(xx, yy, pad(day, 7), dayFg, o)
@@ -660,8 +709,8 @@ func (u *ui) drawList(c *canvas, x, y, w, h int) {
 			c.put(xx, yy, by, cYellow, opt{o.bg, true})
 			continue
 		}
-		xx = c.put(xx, yy, pad(v.Job, 9), cDim, o)
-		xx = c.put(xx, yy, pad(v.BU, 10), cDim, o)
+		xx = c.put(xx, yy, pad(v.Job, jw), cDim, o)
+		xx = c.put(xx, yy, pad(v.BU, bw), cDim, o)
 		switch {
 		case v.HTBad():
 			c.put(xx, yy, v.HT+"≠"+v.HTReal, cRed, opt{o.bg, true})
@@ -743,16 +792,18 @@ func (u *ui) drawDetail(c *canvas, x, y, w, h int) {
 // drawHistory 의 h 는 상자 높이다 (시안 40). 늘어난 줄은 위아래로 나눈다.
 func (u *ui) drawHistory(c *canvas, h int) {
 	s := u.snap
-	c.box(0, 1, minW, h, "이력")
+	c.box(0, 1, c.w, h, "이력")
+	e := max(0, c.w-minW)
+	hw, iw := 18+e*2/5, 30+e*2/5
 	nRec := 18 + (h-40)/2
 	nLog := h - 25 - (h-40)/2
 	u.histTop = max(0, min(u.histTop, len(s.History)-nRec))
-	u.mouse.wheel = area{0, 1, minW, 3 + nRec} // 제목 두 줄과 이관 기록 줄
+	u.mouse.wheel = area{0, 1, c.w, 3 + nRec} // 제목 두 줄과 이관 기록 줄
 	c.put(3, 2, "이관 기록 (목록에서 지워진 서버 포함)", cCyan, opt{bold: true})
 	if len(s.History) > nRec {
-		c.put(70, 2, fmt.Sprintf("%d-%d / %d건 (↑↓ PgUp PgDn)", u.histTop+1, u.histTop+nRec, len(s.History)), cDim)
+		c.put(70+e, 2, fmt.Sprintf("%d-%d / %d건 (↑↓ PgUp PgDn)", u.histTop+1, u.histTop+nRec, len(s.History)), cDim)
 	}
-	c.put(3, 3, pad("이관 일자", 18)+pad("hostname", 18)+pad("인시던트명", 30)+pad("서비스일자", 14)+"HT", cDim)
+	c.put(3, 3, pad("이관 일자", 18)+pad("hostname", hw)+pad("인시던트명", iw)+pad("서비스일자", 14)+"HT", cDim)
 	for i, v := range s.History[u.histTop:min(len(s.History), u.histTop+nRec)] {
 		y, inc, idate, fg, htFg := 4+i, v.Inc, v.IDate, cFg, cDim
 		if v.Inc == "" {
@@ -762,15 +813,15 @@ func (u *ui) drawHistory(c *canvas, h int) {
 			htFg = cRed
 		}
 		x := c.put(3, y, pad(idate, 18), fg)
-		x = c.put(x, y, pad(v.Host, 18), cWhite)
-		x = c.put(x, y, pad(inc, 30), fg)
+		x = c.put(x, y, pad(v.Host, hw), cWhite)
+		x = c.put(x, y, pad(inc, iw), fg)
 		x = c.put(x, y, pad(v.Date, 14), u.dcolor[v.Date])
 		c.put(x, y, v.HTText(), htFg)
 	}
 	y := 5 + nRec
 	c.put(3, y, "작업 이력 (최근 것부터)", cCyan, opt{bold: true})
 	for i := 0; i < nLog && i < len(s.Log); i++ {
-		c.put(3, y+1+i, cut(s.Log[len(s.Log)-1-i], 114), cFg)
+		c.put(3, y+1+i, cut(s.Log[len(s.Log)-1-i], c.w-6), cFg)
 	}
 }
 
@@ -798,7 +849,7 @@ func (u *ui) banner() (string, tcell.Color) {
 }
 
 func (u *ui) drawKeys(c *canvas, h int) {
-	c.fill(0, h-1, minW, cBar)
+	c.fill(0, h-1, c.w, cBar)
 	x := 1
 	press := func(k tcell.Key, r rune) func() {
 		return func() { u.key(tcell.NewEventKey(k, r, 0)) }
@@ -820,10 +871,10 @@ func (u *ui) drawKeys(c *canvas, h int) {
 		x++
 	}
 	if t, fg := u.banner(); t != "" {
-		c.put(2, h-2, " "+cut(t, minW-6)+" ", cBg, opt{fg, true})
+		c.put(2, h-2, " "+cut(t, c.w-6)+" ", cBg, opt{fg, true})
 	}
 	if u.msg != "" {
-		m := cut(u.msg, minW-6)
-		c.put(max(1, minW-width(m)-3), h-2, " "+m+" ", cBg, opt{bg: cYellow})
+		m := cut(u.msg, c.w-6)
+		c.put(max(1, c.w-width(m)-3), h-2, " "+m+" ", cBg, opt{bg: cYellow})
 	}
 }
