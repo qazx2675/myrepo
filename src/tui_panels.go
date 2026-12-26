@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -159,7 +160,7 @@ func (u *ui) drawMain(c *canvas, h int) {
 type layout struct {
 	states, gauge, calendar int // 윗줄 폭
 	dates, vendors, trend   int // 가운데 줄 폭
-	top, mid                int // 윗줄, 가운데 줄에 더하는 높이
+	top, mid                int // 윗줄, 가운데 줄에 더하는 높이. 낮은 창에서 mid 는 음수다
 	list                    int // 서버 목록 폭. 나머지는 상세
 }
 
@@ -169,8 +170,11 @@ func layoutFor(w, h int) layout {
 	l.gauge = minW + dw - l.states - l.calendar
 	l.vendors = minW + dw - l.dates - l.trend
 	// 반원은 한 줄 높아질 때 4.5칸 넓어지므로 상자 폭이 허락하는 만큼만 높인다
-	l.top = max(0, min(6, (h-minH)/3, (l.gauge-48)*2/9))
-	l.mid = min(8, max(0, (h-minH-l.top)/3))
+	l.top = max(0, min(6, (h-fullH)/3, (l.gauge-48)*2/9))
+	l.mid = min(8, max(0, (h-fullH-l.top)/3))
+	if h < fullH { // 모자란 줄은 가운데 패널과 목록이 나눠 낸다
+		l.mid = -min(5, (fullH-h)/2)
+	}
 	return l
 }
 
@@ -755,31 +759,45 @@ func (u *ui) drawDetail(c *canvas, x, y, w, h int) {
 	if v.Reach {
 		reach = strings.TrimSpace("가능 " + v.SeenAt)
 	}
-	for i, r := range []item{
+	items := []item{
 		{"hostname", v.Host, cWhite}, {"서비스일자", v.Date + " " + DPlus(u.snap.Today, v.Date), u.dcolor[v.Date]},
 		{"VENDOR/모델", v.Vendor + " / " + v.Model, cFg}, {"job / 사업부", v.Job + " / " + v.BU, cFg},
 		{"HT", v.HTText(), htFg}, {"투입(목록)", v.YN, cFg}, {"상태", v.Status.Full(), statusColor[v.Status]},
 		{"접속 확인", reach, cFg}, {"인시던트명", inc, recFg}, {"이관 일자", idate, recFg}, {"비고(목록)", orDash(v.Note), cFg},
-	} {
+	}
+	// 메모는 두 줄까지. 다른 사용자가 수정 중이면 둘째 줄에 그 표시가 온다
+	memo, by := wrap(v.Memo, w-17), u.editedBy(v.Host, w-4)
+	tailRows := 1
+	if by != "" || v.Memo != "" && len(memo) > 1 {
+		tailRows = 2
+	}
+	for _, k := range []string{"투입(목록)", "job / 사업부", "HT", "VENDOR/모델", "서비스일자", "비고(목록)", "접속 확인", "이관 일자"} {
+		if len(items)+tailRows <= h-2 {
+			break
+		}
+		items = slices.DeleteFunc(items, func(r item) bool { return r.k == k })
+	}
+	for i, r := range items {
 		c.put(x+2, y+1+i, pad(r.k, 13), cDim)
 		c.put(x+15, y+1+i, cut(r.v, w-17), r.fg, opt{bold: i == 0})
 	}
-	// 메모는 두 줄까지. 다른 사용자가 수정 중이면 둘째 줄에 그 표시가 온다
-	c.put(x+2, y+12, "메모", cDim)
-	memo := wrap(v.Memo, w-17)
+	my := y + 1 + len(items)
+	c.put(x+2, my, "메모", cDim)
 	if v.Memo == "" {
-		c.put(x+15, y+12, "(m 키로 입력)", cDim)
+		c.put(x+15, my, "(m 키로 입력)", cDim)
 	} else {
-		c.put(x+15, y+12, memo[0], cWhite)
+		c.put(x+15, my, memo[0], cWhite)
 	}
-	if by := u.editedBy(v.Host, w-4); by != "" {
-		c.put(x+2, y+13, by, cYellow, opt{bold: true})
-	} else if len(memo) > 1 {
-		t := memo[1]
-		if len(memo) > 2 {
-			t = cut(t, w-20) + "..."
+	if tailRows == 2 && my+1 < y+h-1 {
+		if by != "" {
+			c.put(x+2, my+1, by, cYellow, opt{bold: true})
+		} else {
+			t := memo[1]
+			if len(memo) > 2 {
+				t = cut(t, w-20) + "..."
+			}
+			c.put(x+15, my+1, t, cWhite)
 		}
-		c.put(x+15, y+13, t, cWhite)
 	}
 	if h > 18 {
 		c.put(x+2, y+15, "이력", cCyan)
