@@ -222,6 +222,9 @@ func cmdAuthDir(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	conf, err := loadConf(*confPath)
 	if err != nil {
 		return err

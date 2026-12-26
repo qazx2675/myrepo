@@ -18,6 +18,7 @@
 #         user1 로그인 실패 → rf.conf 벤더 관리자로 pass.enc 재설정 (따로 묻고, N 이면 mgmt_account_hold.txt 에 보류).
 # 재부팅·BIOS 변경은 하지 않습니다. cron 점검이 실행 중이면 끝난 뒤 다시 실행하라는 안내와 함께 종료합니다.
 set -euo pipefail
+caller_pwd="$PWD" # -conf -rf-conf 등의 상대경로를 호출한 폴더 기준으로 (lib.sh fix_path_args)
 cd "$(dirname "$0")"
 . ./lib.sh
 take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>
@@ -73,6 +74,7 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+fix_path_args "$caller_pwd"
 
 select_bin || exit 2
 

@@ -639,6 +639,9 @@ func cmdDump(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	if o.fromDump != "" {
 		return fmt.Errorf("-from-dump 는 dump 에 해당하지 않습니다 (dump 는 BMC 에 접속해 저장하는 명령입니다)")
 	}

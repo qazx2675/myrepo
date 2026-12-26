@@ -46,17 +46,29 @@ while [ $# -gt 0 ]; do
       help_example export
       exit 0
       ;;
-    -conf | -hosts | -ignore | -user | -diff-max | -list-max)
-      if [ $# -lt 2 ]; then
-        echo "오류: $1 에는 값이 필요합니다." >&2
-        exit 1
-      fi
-      opts+=("$1" "$2")
-      shift 2
-      ;;
     -*)
-      opts+=("$1")
-      shift
+      o="$1"
+      case "$o" in --*) o="${o#-}" ;; esac
+      case "$o" in
+        -conf=* | -hosts=* | -ignore=* | -user=* | -user-xml=* | -diff-max=* | -list-max=* | -retry-from=* | -from-dump=* | -rf-conf=*)
+          opts+=("${o%%=*}" "${o#*=}")
+          shift
+          ;;
+        -conf | -hosts | -ignore | -user | -user-xml | -diff-max | -list-max | -retry-from | -from-dump | -rf-conf)
+          if [ $# -lt 2 ]; then
+            echo "오류: $1 에는 값이 필요합니다." >&2
+            exit 1
+          fi
+          opts+=("$o" "$2")
+          shift 2
+          ;;
+        -export-attrs) shift ;;
+        *)
+          # 모르는 옵션을 그냥 넘기면 그 값이 비교 대상 서버가 된다
+          echo "오류: 알 수 없는 옵션: $1 (bash bios_export.sh -h)" >&2
+          exit 1
+          ;;
+      esac
       ;;
     *)
       pos+=("$1")
@@ -109,6 +121,10 @@ fi
 tmp_user=""
 cleanup_tmp() { [ -n "$tmp_user" ] && rm -f "$tmp_user"; return 0; }
 trap cleanup_tmp EXIT
+if [ ${#pos[@]} -gt 1 ] && [ -n "$(opt_val user "")" ]; then
+  echo "오류: 대상을 인자로 주면서 -user 를 함께 쓸 수 없습니다 (어느 쪽이 대상인지 정할 수 없음)." >&2
+  exit 1
+fi
 if [ ${#pos[@]} -gt 1 ]; then
   tmp_user="$(mktemp)"
   chmod 600 "$tmp_user"

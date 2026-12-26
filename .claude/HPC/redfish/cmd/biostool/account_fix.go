@@ -221,6 +221,49 @@ func readFixEntries(dir string) ([]fixEntry, int, error) {
 	return out, s1 + s2, nil
 }
 
+// confirmStaleIPs 는 이름을 해석하지 못해 todo·보류 파일의 IP 로 접속하게 되는 대상을 접속 전에 따로 확인합니다.
+// 그 IP 는 예전에 적은 것이라 지금은 다른 서버일 수 있습니다. 상태 확인(읽기 전용)도 로그인하므로 그보다 먼저 묻고,
+// -y·-no-prompt·터미널이 아닌 실행은 승인하지 않습니다. 승인받지 못한 대상은 접속하지 않고 todo 에 남습니다.
+func confirmStaleIPs(pr acctPrompter, env *acctEnv, af *accountFlags, es []fixEntry, targets []Target) {
+	if env.staleOK == nil {
+		env.staleOK = map[string]bool{}
+	}
+	var ask []int
+	for i, t := range targets {
+		if t.staleErr == "" {
+			continue
+		}
+		if _, ok := env.staleOK[es[i].Key]; !ok {
+			ask = append(ask, i)
+		}
+	}
+	if len(ask) > 0 {
+		w := pr.Out()
+		fmt.Fprintf(w, "\n※ 아래 %d대는 이름을 hosts 파일에서 찾지 못했습니다. todo·보류 파일에 적힌 예전 IP 로만 접속할 수 있습니다:\n", len(ask))
+		for _, i := range ask {
+			fmt.Fprintf(w, "  %s  →  %s\n", es[i].Input, targets[i].IP)
+		}
+		ok := false
+		switch {
+		case af.noPrompt || af.yes:
+			fmt.Fprintln(w, "-y·-no-prompt 로는 예전 IP 에 접속하지 않습니다 (맞다면 옵션 없이 실행해 확인하거나 hosts 에 이름을 넣으십시오).")
+		case !prInteractive(pr):
+			fmt.Fprintln(w, "터미널이 아니어서 예전 IP 에 접속하지 않습니다.")
+		default:
+			yes, err := pr.Confirm("\n위 IP 가 지금도 그 서버가 맞습니까? 맞으면 그 IP 로 접속해 조치합니다", false)
+			ok = yes && err == nil
+		}
+		for _, i := range ask {
+			env.staleOK[es[i].Key] = ok
+		}
+	}
+	for i := range targets {
+		if t := &targets[i]; t.staleErr != "" && !env.staleOK[es[i].Key] {
+			t.IP, t.Err = "", t.staleErr
+		}
+	}
+}
+
 // fixTargets 는 항목마다 접속 대상을 정합니다: rc.Targets 에서 같은 키를 찾고, 없거나 이름을 해석하지 못했으면 파일의 IP 열을 씁니다.
 func fixTargets(rc *runContext, es []fixEntry) []Target {
 	byKey := map[string]Target{}
@@ -239,6 +282,7 @@ func fixTargets(rc *runContext, es []fixEntry) []Target {
 			t = Target{Input: e.Input, Hostname: e.Input, Err: StatusNoHostsEntry}
 		}
 		if t.Err != "" && e.IP != "" {
+			t.staleErr = t.Err
 			t.IP, t.Err = e.IP, ""
 		}
 		out[i] = t
@@ -517,6 +561,7 @@ func runAccountFixOn(rc *runContext, env *acctEnv, af *accountFlags, dir string,
 		es = append(es, e)
 	}
 	targets := fixTargets(rc, es)
+	confirmStaleIPs(pr, env, af, es, targets)
 	if keep, dup, first := splitDup(targets); len(dup) > 0 { // 같은 서버를 다른 이름으로 적은 줄: 한 번만 조치하고 파일에서도 뺀다
 		dedupeTargets(w, targets)
 		gone := map[string]bool{}

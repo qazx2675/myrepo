@@ -761,6 +761,9 @@ func cmdUcsm(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	if o.dryRun || o.fromDump != "" || o.retryFrom != "" {
 		return fmt.Errorf("ucsm 은 읽기 전용 UCSM XML 점검이라 -dry-run, -from-dump, -retry-from 을 쓰지 않습니다 (기대값은 -profile 의 # [xml] 구역)")
 	}

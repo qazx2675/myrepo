@@ -136,6 +136,9 @@ func trsMain(name, suffix string, args []string, run func(t Target, rc *runConte
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	rc, err := prepare(o, *targets, "")
 	if err != nil {
 		return err

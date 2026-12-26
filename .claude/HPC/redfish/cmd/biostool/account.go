@@ -205,6 +205,8 @@ type acctEnv struct {
 	// asked 는 설정에 user2 권한이 없는 벤더(키 fallbackVendorKey, 모르는 벤더는 "")에 운영자가 이번 실행에서 답한 권한입니다
 	// (askUser2Roles. 파일에는 쓰지 않음). createHosts 가 env 를 복사해도 같은 map 을 씁니다.
 	asked map[string]string
+	// staleOK 는 fix 가 todo 의 예전 IP 로 접속해도 되는지 물어 받은 답입니다 (키: fixEntry.Key, 다시 조치할 때 또 묻지 않음).
+	staleOK map[string]bool
 	// u1Only 는 user1 만 확인한다는 표시입니다 (access·-cron·fix·점검 끝 계정 단계에서 -user2 를 주지 않음, acctScopeEnv).
 	// 2순위로만 접속한 호스트는 user1 이 없는지 비밀번호가 다른지 가르려고 같은 세션에서 계정 목록을 읽습니다.
 	u1Only bool
@@ -1528,6 +1530,9 @@ func cmdAccount(args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	if af.listMax < 0 {
 		return errors.New("-list-max 는 0 이상이어야 합니다")
 	}
@@ -1569,7 +1574,7 @@ func cmdAccount(args []string) error {
 	}
 	if *cronLine {
 		rfp := orDefault(co.rfConf, os.Getenv(envRFConf)) // 저장한 선택은 bios.conf 에 있어 cron 도 스스로 읽는다
-		fmt.Println(cronLineText(acctHome(co.conf), rfp, af.user2, af.role))
+		fmt.Println(cronLineText(acctHome(co.conf), rfp, af.user2, af.role, cronTargetOpts(fs)...))
 		return nil
 	}
 	if *cronMode {
@@ -2183,6 +2188,7 @@ func acquireNewPassword(rc *runContext, env *acctEnv, af *accountFlags, n int) (
 		fmt.Println("\n-no-prompt 이므로 묻지 않고 종료합니다 (아무것도 바꾸지 않음).")
 		return false, nil
 	}
+	printChangeTargets(os.Stdout, rc.Targets, af)
 	fmt.Printf("\n%d대의 계정 %q 비밀번호를 바꿉니다. 새 비밀번호를 입력하십시오.\n", n, rc.Conf.User)
 	pw, err := readNewPassword(os.Stdin, os.Stdout)
 	if err != nil {
@@ -2194,6 +2200,29 @@ func acquireNewPassword(rc *runContext, env *acctEnv, af *accountFlags, n int) (
 		return false, nil
 	}
 	return true, nil
+}
+
+// changeListMax 는 비밀번호를 바꾸기 전에 이름을 보여 주는 최대 대수입니다.
+const changeListMax = 30
+
+// printChangeTargets 는 비밀번호를 바꾸기 전에 어느 목록의 어느 서버인지 보여 줍니다 (대수만으로는 다른 목록을 알아채지 못함).
+func printChangeTargets(w io.Writer, ts []Target, af *accountFlags) {
+	if af.co != nil && !af.co.targetsPaste {
+		src := af.co.user
+		if af.co.retryFrom != "" {
+			src = af.co.retryFrom
+		}
+		if src != "" {
+			fmt.Fprintf(w, "\n대상 목록: %s\n", absPath(src))
+		}
+	}
+	for i, t := range ts {
+		if i == changeListMax {
+			fmt.Fprintf(w, "  … 외 %d대\n", len(ts)-i)
+			break
+		}
+		fmt.Fprintf(w, "  %s  %s\n", orDefault(t.Hostname, t.Input), orDefault(t.IP, t.Err))
+	}
 }
 
 // printEncryptGuide 는 변경 후 pass.enc 를 새 비밀번호로 바꾸는 명령을 csh 에서 그대로 복사해 쓸 수 있게 출력합니다.

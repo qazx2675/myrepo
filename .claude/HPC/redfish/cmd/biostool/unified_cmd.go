@@ -88,6 +88,12 @@ func cmdBios(args []string) error {
 		if err := removeCheckRes([]string{res, res + "_postapply"}); err != nil {
 			return err
 		}
+		// 뒤의 -user 는 위치 인자 targets 를 말없이 바꾼다: 대상을 두 가지로 지정하면 실행하지 않는다
+		dup := false
+		fs.Visit(func(f *flag.Flag) { dup = dup || f.Name == "user" })
+		if dup {
+			return fmt.Errorf("-auto / -auto-check 의 대상은 <targets.txt> 입니다. -user 를 함께 쓰지 마십시오")
+		}
 		resFiles = []string{res}
 		if *auto {
 			resFiles = append(resFiles, res+"_postapply")

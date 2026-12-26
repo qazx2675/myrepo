@@ -107,10 +107,21 @@ if [ -t 0 ] && [ -z "$(opt_val user "")$(opt_val diff "")$(opt_val ref "")$(opt_
   fi
   printf '대상(user.txt 파일 경로 또는 hostname, 쉼표·공백 구분) [user.txt] : '
   read -r in_user || in_user=""
-  in_user="${in_user:-user.txt}"
-  if [ -f "$in_user" ]; then
-    iuser="$in_user"
+  # 친 상대 경로는 호출한 폴더 기준 (그냥 Enter 는 이 폴더의 user.txt)
+  if [ -z "$in_user" ]; then
+    in_path=user.txt in_user=user.txt
   else
+    case "$in_user" in /*) in_path="$in_user" ;; *) in_path="$caller_pwd/$in_user" ;; esac
+  fi
+  if [ -f "$in_path" ]; then
+    iuser="$in_path"
+  else
+    case "$in_user" in
+      */* | *.txt)
+        echo "오류: 대상 파일이 없습니다: $in_path" >&2
+        exit 1
+        ;;
+    esac
     tmp_user="$(mktemp)"
     chmod 600 "$tmp_user"
     printf '%s\n' "$in_user" | tr ', ' '\n\n' | sed '/^$/d' >"$tmp_user"

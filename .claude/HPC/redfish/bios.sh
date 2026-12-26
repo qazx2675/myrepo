@@ -18,6 +18,7 @@
 #          점검 끝에 1순위 계정이 없어 2순위(rf.conf)로 점검한 호스트가 있으면 계정 생성을 묻고 auth_info 로 만듭니다 (기본 Y).
 set -euo pipefail
 caller_pwd="$PWD" # 스크립트 위치로 이동하기 전 호출한 쪽 작업 폴더 (-auto 의 targets 경로·check.res_<user> 위치 기준)
+export BIOS_CALLER_DIR="$caller_pwd" # TUI 에서 친 상대 경로의 기준
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 . "$script_dir/lib.sh"

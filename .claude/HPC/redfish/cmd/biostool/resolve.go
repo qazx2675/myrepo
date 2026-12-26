@@ -35,17 +35,26 @@ type Target struct {
 	Tag string
 	// group 은 계정 명령에서 둘째 칸을 태그로 읽었을 때의 그 값입니다 (호스트 이름으로 읽었으면 빈 값).
 	group string
+	// staleErr 는 fix 가 이름을 해석하지 못해 todo 파일의 예전 IP 를 쓴 대상의 원래 오류입니다 (확인받지 못하면 되돌림).
+	staleErr string
 	// names 는 계정 명령에서만 채웁니다 (nameTargets): 입력의 기본 이름과 hosts 에서 같은 IP 를 쓰는 이름들 (공백 구분).
 	names string
 }
 
 // ListLine 은 대상 목록 파일(retry.txt 등)에 쓰는 한 줄입니다: 태그가 없으면 Input, 있으면 "Input 태그".
 func (t Target) ListLine() string {
-	if t.Tag == "" {
-		return t.Input
+	line := t.Input
+	if t.Tag != "" {
+		line += " " + t.Tag
 	}
-	return t.Input + " " + t.Tag
+	if t.XML { // -user 로 다시 읽을 때는 주석이고, -retry-from 은 이 표시로 XML(읽기 전용) 대상임을 안다
+		line += " " + retryXMLMark
+	}
+	return line
 }
+
+// retryXMLMark 는 재시도 목록에서 Cisco(XML) 대상 줄 끝에 붙는 표시입니다.
+const retryXMLMark = "#user-xml"
 
 // BaseURL 은 접속 기준 URL(`https://ip[:port]`)을 만듭니다. IPv6 는 대괄호로 감쌉니다.
 // 해석 실패(IP 없음)면 빈 문자열입니다.
@@ -139,15 +148,21 @@ func loadList(path string) ([]string, error) {
 // 목록이 없거나 비어 있으면 errNoRetryTargets 를 감싼 오류("재시도할 대상이 없습니다 ...")를 돌려줍니다 (호출자가 정상 종료로 처리).
 // 폴더/파일 자체가 없는 것은 일반 오류입니다.
 func loadRetryList(pathOrDir string) ([]string, error) {
+	inputs, _, err := loadRetryTargets(pathOrDir)
+	return inputs, err
+}
+
+// loadRetryTargets 는 loadRetryList 와 같고, XML 표시(retryXMLMark)가 붙은 줄도 함께 돌려줍니다.
+func loadRetryTargets(pathOrDir string) ([]string, []string, error) {
 	var retryPath string
 
 	// 경로가 폴더인지 파일인지 판단
 	fi, err := os.Stat(pathOrDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("결과 폴더/파일 %s 이(가) 없습니다", pathOrDir)
+			return nil, nil, fmt.Errorf("결과 폴더/파일 %s 이(가) 없습니다", pathOrDir)
 		}
-		return nil, fmt.Errorf("결과 폴더/파일 %s: %w", pathOrDir, err)
+		return nil, nil, fmt.Errorf("결과 폴더/파일 %s: %w", pathOrDir, err)
 	}
 
 	if fi.IsDir() {
@@ -162,16 +177,33 @@ func loadRetryList(pathOrDir string) ([]string, error) {
 	data, err := os.ReadFile(retryPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w (%s 없음)", errNoRetryTargets, retryPath)
+			return nil, nil, fmt.Errorf("%w (%s 없음)", errNoRetryTargets, retryPath)
 		}
-		return nil, fmt.Errorf("재시도 목록 %s: %w", retryPath, err)
+		return nil, nil, fmt.Errorf("재시도 목록 %s: %w", retryPath, err)
 	}
 
 	inputs := parseList(string(data))
 	if len(inputs) == 0 {
-		return nil, fmt.Errorf("%w (%s 비어 있음)", errNoRetryTargets, retryPath)
+		return nil, nil, fmt.Errorf("%w (%s 비어 있음)", errNoRetryTargets, retryPath)
 	}
-	return inputs, nil
+	var xml []string
+	for _, l := range parseList(string(data)) {
+		if xmlMarked(string(data), listHost(l)) {
+			xml = append(xml, l)
+		}
+	}
+	return inputs, xml, nil
+}
+
+// xmlMarked 는 재시도 목록에서 host 의 첫 줄에 XML 표시가 있는지 봅니다 (parseList 도 첫 줄만 남깁니다).
+func xmlMarked(text, host string) bool {
+	for _, raw := range strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n") {
+		line, comment, _ := strings.Cut(raw, "#")
+		if f := strings.Fields(line); len(f) > 0 && f[0] == host {
+			return strings.HasPrefix("#"+comment, retryXMLMark)
+		}
+	}
+	return false
 }
 
 // splitTargets 는 -targets 인자(쉼표 또는 공백 구분)를 대상 목록으로 바꿉니다.

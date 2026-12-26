@@ -1283,6 +1283,8 @@ bash bios.sh access -cron          # 한 번 실행 (cron 이 부르는 것과 �
 bash account_verify.sh -cron -window 06:00   # 시간창 끝 시각 바꾸기 (기본 08:00)
 ```
 
+`-cron-line` 에 `-user`·`-conf`·`-hosts`·`-from`·`-window` 를 함께 주면 그 값이 crontab 줄에도 들어갑니다(파일은 절대경로). `bios.sh access` 로 뽑으면 `bios.sh` 폴더의 `-conf`·`-user` 가 들어가므로, 예전에 뽑아 넣은 줄은 다시 뽑아 바꾸십시오.
+
 등록 줄(툴 폴더 경로가 들어갑니다):
 
 ```text
@@ -1343,6 +1345,7 @@ bash bios.sh fix -y              # 묻지 않고 조치 (user1 재설정 포함,
 ```
 
 - **준비**: `bios.conf`(user·user2), `pass.enc`·`key.bin`·`pass2.enc`, `rf.conf`(user1 없음·user1 재설정에 쓰는 벤더 admin, 없으면 경고). todo·보류 파일이 둘 다 없거나 비었으면 `조치할 호스트가 없습니다 (mgmt_account.log 확인)` 로 끝나고(종료 코드 0), 보류가 있으면 `보류된 user1 비밀번호 조치 N대가 있습니다` 를 먼저 안내합니다. cron 점검이 실행 중이면(같은 잠금) 끝난 뒤 다시 실행하라는 안내와 함께 종료 코드 1 입니다.
+- **이름을 못 찾는 서버는 예전 IP 를 따로 확인**: `hosts` 에 없는 이름은 todo·보류 파일에 적힌 IP 로만 접속할 수 있는데, 그 IP 가 지금은 다른 서버일 수 있습니다. 접속(읽기 확인 포함) 전에 목록을 보이고 `[y/N]`(기본 N)으로 묻습니다. `-y`·`-no-prompt`·터미널이 아닌 실행은 접속하지 않으며, 그 서버는 todo 에 남습니다.
 - **todo 는 손으로 고쳐도 됩니다**: `#` 줄·빈 줄·읽을 수 없는 줄은 그 줄만 건너뛰고 나머지를 처리합니다. 손으로 넣은 호스트는 `user.txt` 에 없어도 조치합니다(둘째 열 IP 로 접속). cron 은 `user.txt` 에서 뺀 호스트를 todo 에 넣지 않습니다(상태 파일 행은 남김). 먼저 지금 상태를 읽기 전용으로 **다시 확인**한 뒤 케이스를 나누므로, 그 사이 이미 고쳐진 호스트는 조치하지 않습니다.
 - **케이스 1~5**
 
@@ -1718,7 +1721,7 @@ bash bios.sh -J jumphost access                # auth_info 로 넘어가도 같�
 
 | 스크립트 | 사용법 | 설명 |
 |---|---|---|
-| `bios.sh` | `[--profile <이름>] [biostool bios 옵션...]` / `-auto\|-auto-check <user> <targets.txt>` | **통합 진입점**. 파일 확인(`bios.conf`·`pass.enc`·`key.bin`, `-plain`·`-user` 일 때 `user.txt`, `-auto` 일 때 targets.txt) → `biostool bios`. 파일 옵션(`-conf`·`-user`·`-user-xml`·`-hosts`·`-ref-json`·`-diff`·`-ignore`·`-from-dump`·`-rf-conf`)의 상대경로는 호출한 폴더에 그 파일이 있으면 호출한 폴더 기준으로 바꿔 넘김(없으면 스크립트 폴더 기준, `lib.sh` `fix_path_args` — `bios_check.sh`·`all_bios_check.sh` 도 같음, 여기서는 `-retry-from` 폴더도). `-h` 도움말. 2.0절 |
+| `bios.sh` | `[--profile <이름>] [biostool bios 옵션...]` / `-auto\|-auto-check <user> <targets.txt>` | **통합 진입점**. 파일 확인(`bios.conf`·`pass.enc`·`key.bin`, `-plain`·`-user` 일 때 `user.txt`, `-auto` 일 때 targets.txt) → `biostool bios`. 파일 옵션(`-conf`·`-user`·`-user-xml`·`-hosts`·`-ref-json`·`-diff`·`-ignore`·`-from-dump`·`-rf-conf`)의 상대경로는 늘 호출한 폴더 기준으로 바꿔 넘김(호출한 폴더에 없으면 스크립트 폴더의 같은 이름 파일을 쓰지 않고 멈춤. `-ref-json` 에 파일 이름만 준 것은 `refs_dir` 에서 찾음. `lib.sh` `fix_path_args` — `bios_check.sh`·`all_bios_check.sh` 도 같음, 여기서는 `-retry-from` 폴더도). `-h` 도움말. 2.0절 |
 | `bios_export.sh` | `<비교서버> [<대상> ...]` | 속성 JSON 추출(2.4.1절) |
 | `bios_check.sh` | `[--profile <이름>] [biostool check 옵션...]` | 옛 전용 옵션이 없고 프로파일을 줬거나 터미널이면 `bios.sh` 로 넘김(2.0절). 그 밖에는 파일 확인 → 프로파일 메뉴(3회까지 재입력) → `biostool check -profile …`. `-retry-from` 이면 `user.txt` 불필요, `-from-dump` 이면 `pass.enc`·`key.bin` 불필요. `-h` 도움말 |
 | `xml.sh` | `[--compact] [대상...]` | 대상 인자를 쉼표로 묶어 `biostool dump -targets …`. 대상이 없으면 `user.txt`. **설정은 항상 `./bios.conf` 를 쓰며 `-conf` 등 다른 옵션은 받지 않습니다**(알 수 없는 옵션은 오류). 일부 호스트가 실패해도 안내를 보여 준 뒤 종료코드를 전달 |
@@ -2013,7 +2016,7 @@ XML 로 점검한 호스트(Cisco)는 프로파일 점검 줄의 비고에 `XML`
 ```bash
 # 방법 1: 이 폴더를 PATH 에 추가 (래퍼 스크립트와 bin/ 을 그대로 쓰는 방법 — 권장)
 echo 'export PATH="$PATH:/opt/redfish"' >> ~/.bashrc      # /opt/redfish = 이 폴더를 놓은 경로
-bios.sh --profile VM                # 어디서든 실행 (스크립트가 자기 폴더로 이동해 실행합니다. -auto 의 targets.txt·check.res_<user> 는 호출한 폴더 기준, -user·-conf·-hosts 같은 파일 옵션의 상대경로는 호출한 폴더에 있으면 그 기준)
+bios.sh --profile VM                # 어디서든 실행 (스크립트가 자기 폴더로 이동해 실행합니다. -auto 의 targets.txt·check.res_<user> 는 호출한 폴더 기준, -user·-conf·-hosts 같은 파일 옵션의 상대경로도 호출한 폴더 기준)
 
 # 방법 2: 바이너리만 복사 (직접 biostool 을 쓰는 경우)
 sudo cp bin/biostool /usr/local/bin/biostool        # RHEL6 은 bin/biostool_os6 를 biostool 이름으로 복사

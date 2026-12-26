@@ -397,6 +397,28 @@ func (f *biosFlow) browse() TUIAction {
 	}
 }
 
+// envCallerDir 는 bios.sh 를 실행한 폴더입니다 (스크립트는 자기 폴더로 옮겨 가서 실행함).
+const envCallerDir = "BIOS_CALLER_DIR"
+
+// callerPath 는 화면에서 친 상대 경로를 실행한 폴더 기준으로 바꿉니다. 그 폴더에 없으면 다른 폴더의 같은 이름 파일을 쓰지 않습니다.
+func callerPath(p string) string {
+	d := os.Getenv(envCallerDir)
+	if p == "" || d == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(d, p)
+}
+
+// shownPath 는 미리 채워 보여 줄 대상 파일 경로입니다: 실행한 폴더가 다르면 어느 파일인지 알게 절대경로로 보여 줍니다.
+func shownPath(p string) string {
+	d := os.Getenv(envCallerDir)
+	wd, err := os.Getwd()
+	if d == "" || p == "" || err != nil || filepath.Clean(d) == filepath.Clean(wd) {
+		return p
+	}
+	return absPath(p)
+}
+
 // flowIntro 는 시작 화면 글입니다 (대상을 물을 때는 Cisco(XML) 안내 줄을 덧붙임).
 var flowIntro = []string{
 	"대상과 프로파일을 고르면 호스트당 1회 접속해 BIOS 전체 속성을 조회합니다.",
@@ -460,7 +482,7 @@ menu:
 		if i == 0 {
 			initial := f.lastFile
 			if initial == "" {
-				initial = f.a.O.user
+				initial = shownPath(f.a.O.user)
 			}
 			for {
 				f.wait("targets-file")
@@ -472,6 +494,7 @@ menu:
 					continue menu
 				}
 				initial, f.lastFile = p, p
+				p = callerPath(p)
 				if _, err := os.Stat(p); p == "" || err != nil {
 					ui.SetMessage("대상 파일을 찾을 수 없습니다: " + p)
 					continue // 친 경로를 둔 채 다시
@@ -575,6 +598,7 @@ func (f *biosFlow) askXMLFile(title string) (string, bool) {
 		if p == "" {
 			return "", true
 		}
+		p = callerPath(p)
 		if _, err := os.Stat(p); err != nil {
 			f.ui.SetMessage("Cisco(XML) 대상 파일을 찾을 수 없습니다: " + p)
 			continue

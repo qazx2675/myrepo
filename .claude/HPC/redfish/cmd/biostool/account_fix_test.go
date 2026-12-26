@@ -570,7 +570,7 @@ func TestCmdAccountFix(t *testing.T) {
 		t.Fatalf("빈 폴더: %v\n%s", err, out)
 	}
 
-	// user.txt 에 없는 호스트 + hosts 에 없는 이름(IP 열로 접속, 닫힌 443 → 통신불가)
+	// user.txt 에 없는 호스트 + hosts 에 없는 이름(예전 IP 라 -y 로는 접속하지 않고 확인불가, todo 에 남음)
 	host := inputOf(s)
 	env.writeFile(acctTodoName,
 		"# 조치 필요 (auth_info fix)",
@@ -579,7 +579,7 @@ func TestCmdAccountFix(t *testing.T) {
 	)
 	out, err = rtCapture(t, func() error { return cmdAccount(append(args, "-y")) })
 	must(t, err)
-	if !strings.Contains(out, "성공 1 / 실패 0 / 보류 0 / 통신불가 1") {
+	if !strings.Contains(out, "성공 1 / 실패 0 / 보류 0 / 통신불가 0 / 확인불가 1") || !strings.Contains(out, "예전 IP 에 접속하지 않습니다") {
 		t.Errorf("out:\n%s", out)
 	}
 	if a, ok := findMockAcct(s, user2Name); !ok || a.Password != user2Pass {

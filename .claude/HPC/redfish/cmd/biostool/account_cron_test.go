@@ -495,7 +495,7 @@ func TestCronLineOutput(t *testing.T) {
 		return cmdAccount([]string{"verify", "-cron-line", "-conf", filepath.Join(dir, "bios.conf")})
 	})
 	must(t, err)
-	want := "0 0 * * * cd " + dir + " && bash account_verify.sh -cron >/dev/null 2>&1\n"
+	want := "0 0 * * * cd " + dir + " && bash account_verify.sh -cron -conf " + filepath.Join(dir, "bios.conf") + " >/dev/null 2>&1\n"
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
@@ -507,7 +507,7 @@ func TestCronLineOutput(t *testing.T) {
 		return cmdAccount([]string{"verify", "-cron-line", "-user2", "-conf", filepath.Join(dir, "bios.conf")})
 	})
 	must(t, err)
-	if want := "0 0 * * * cd " + dir + " && bash account_verify.sh -cron -user2 >/dev/null 2>&1\n"; out != want {
+	if want := "0 0 * * * cd " + dir + " && bash account_verify.sh -cron -user2 -conf " + filepath.Join(dir, "bios.conf") + " >/dev/null 2>&1\n"; out != want {
 		t.Errorf("-user2: got %q\nwant %q", out, want)
 	}
 	if err := cmdAccount([]string{"create", "-user2"}); err == nil {

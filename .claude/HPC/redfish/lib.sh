@@ -189,9 +189,20 @@ screen_wrap() {
 }
 
 # fix_path_args <호출한 폴더>: 전역 배열 args 의 파일·폴더 옵션(-conf -user -user-xml -hosts -ref-json -diff -ignore
-#   -from-dump -retry-from -rf-conf -from, `-옵션 값` / `-옵션=값`) 상대경로를, 호출한 폴더에 그 파일·폴더가 있으면 호출한 폴더 기준
-#   절대경로로 바꾼다 (래퍼는 스크립트 폴더로 cd 하므로, 다른 폴더에서 `bash /경로/bios.sh -user list.txt` 로 불러도 찾게).
-#   호출한 폴더에 없으면 그대로 둔다 (예전처럼 스크립트 폴더 기준, -ref-json 은 파일 이름만 주면 refs_dir 에서 찾음).
+#   -from-dump -retry-from -rf-conf -from, `-옵션 값` / `-옵션=값`) 상대경로를 호출한 폴더 기준 절대경로로 바꾼다
+#   (래퍼는 스크립트 폴더로 cd 하므로). 호출한 폴더에 없어도 바꾼다: 스크립트 폴더의 같은 이름 파일을 대신 읽으면
+#   지정한 것과 다른 대상이 된다 (바이너리가 그 전체 경로로 "없다" 고 알린다).
+#   예외: -ref-json 은 파일 이름만 주고 호출한 폴더에 없으면 그대로 둔다 (bios.conf refs_dir 에서 찾음).
+caller_path() { # <호출한 폴더> <옵션> <값>: 바꾼 값을 출력
+  case "$3" in "" | /*) printf '%s' "$3"; return 0 ;; esac
+  case "$2" in
+    -ref-json* | --ref-json*)
+      if [ ! -e "$1/$3" ]; then case "$3" in */*) ;; *) printf '%s' "$3"; return 0 ;; esac; fi
+      ;;
+  esac
+  printf '%s' "$1/$3"
+}
+
 fix_path_args() {
   local cpwd="$1" i n v
   [ "$cpwd" = "$PWD" ] && return 0
@@ -203,18 +214,15 @@ fix_path_args() {
         if [ $((i + 1)) -lt "$n" ]; then
           v="${args[$((i + 1))]}"
           case "$v" in
-            "" | /* | -*) ;;
-            *) if [ -e "$cpwd/$v" ]; then args[$((i + 1))]="$cpwd/$v"; fi ;;
+            -*) ;;
+            *) args[$((i + 1))]="$(caller_path "$cpwd" "${args[$i]}" "$v")" ;;
           esac
         fi
         ;;
       -conf=* | --conf=* | -user=* | --user=* | -user-xml=* | --user-xml=* | -hosts=* | --hosts=* | -ref-json=* | --ref-json=* | \
         -diff=* | --diff=* | -ignore=* | --ignore=* | -from-dump=* | --from-dump=* | -retry-from=* | --retry-from=* | -rf-conf=* | --rf-conf=* | -from=* | --from=*)
         v="${args[$i]#*=}"
-        case "$v" in
-          "" | /*) ;;
-          *) if [ -e "$cpwd/$v" ]; then args[$i]="${args[$i]%%=*}=$cpwd/$v"; fi ;;
-        esac
+        args[$i]="${args[$i]%%=*}=$(caller_path "$cpwd" "${args[$i]%%=*}" "$v")"
         ;;
     esac
   done
@@ -279,7 +287,7 @@ set_conf_val() {
   mv -f "$tmp" "$1"
 }
 
-# abs_path_args <호출한 폴더>: fix_path_args 와 같은 옵션의 상대경로를 모두 절대경로로 바꾼다 (호출한 폴더에 있으면 그 기준, 없으면 지금 폴더 기준).
+# abs_path_args <호출한 폴더>: fix_path_args 뒤에 남은 상대경로(호출한 폴더가 지금 폴더일 때)를 절대경로로 바꾼다.
 #   다른 폴더에서 도는 auth_info 로 넘기기 전에 쓴다.
 abs_path_args() {
   local i n v

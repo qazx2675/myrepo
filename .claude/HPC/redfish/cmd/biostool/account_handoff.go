@@ -43,6 +43,9 @@ func cmdHandoff(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	if *list == "" {
 		return errors.New("handoff 는 bios.sh 가 부르는 명령입니다. 직접 만들려면 auth_info create 를 쓰십시오")
 	}

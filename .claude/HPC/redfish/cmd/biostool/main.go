@@ -203,6 +203,43 @@ func addXMLRouting(fs *flag.FlagSet, o *commonOpts) {
 	o.routeXML = true
 }
 
+// retryXMLInputs 는 재시도 때의 XML 대상을 정합니다: 재시도 목록의 XML 표시 줄에, -user-xml 중 재시도 목록에 있는 것만
+// 더합니다. -user-xml 이 재시도 목록 밖의 서버를 더하면 지정한 재시도 대상보다 많은 서버에 접속하게 됩니다.
+func retryXMLInputs(inputs, marked, userXML []string) []string {
+	inRetry := map[string]bool{}
+	for _, in := range inputs {
+		inRetry[listHost(in)] = true
+	}
+	out := append([]string(nil), marked...)
+	have := map[string]bool{}
+	for _, in := range marked {
+		have[listHost(in)] = true
+	}
+	skipped := 0
+	for _, in := range userXML {
+		switch h := listHost(in); {
+		case !inRetry[h]:
+			skipped++
+		case !have[h]:
+			have[h] = true
+			out = append(out, in)
+		}
+	}
+	if skipped > 0 {
+		fmt.Fprintf(prepareWarnOut, "-user-xml 의 %d대는 재시도 목록에 없어 제외합니다\n", skipped)
+	}
+	return out
+}
+
+// noExtraArgs 는 옵션이 아닌 남은 인자를 오류로 알립니다 (Parse 뒤에 부름).
+// flag 는 처음 만난 그런 인자에서 멈춰 뒤의 옵션까지 말없이 버리므로, 그대로 두면 지정한 것과 다른 대상(user.txt)으로 실행됩니다.
+func noExtraArgs(fs *flag.FlagSet) error {
+	if fs.NArg() == 0 {
+		return nil
+	}
+	return fmt.Errorf("알 수 없는 인자: %s — 옵션은 - 로 시작합니다. 이 인자와 그 뒤의 옵션이 적용되지 않아 실행하지 않았습니다", strings.Join(fs.Args(), " "))
+}
+
 // userXMLOnly 는 -user-xml 만 주고 -user·-retry-from 은 주지 않았으면 기본 user.txt 를 읽지 않게 합니다 (Parse 뒤에 부름).
 func userXMLOnly(fs *flag.FlagSet, o *commonOpts) {
 	if o.userXML == "" || o.retryFrom != "" {
@@ -225,6 +262,9 @@ func cmdCheck(args []string) error {
 	role := fs.Bool("role", false, "점검 끝 계정 단계에서 (-user2 와 함께) user2 권한도 비교·변경 (없으면 권한 조사 없음)")
 	addXMLRouting(fs, o) // xml_host_prefix 이름·-user-xml 대상은 XML API 로 점검만 (설정 제외)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := noExtraArgs(fs); err != nil {
 		return err
 	}
 	userXMLOnly(fs, o)
@@ -305,6 +345,9 @@ func cmdEncrypt(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	if *rfVendor != "" {
 		outSet := false
 		fs.Visit(func(f *flag.Flag) { outSet = outSet || f.Name == "out" })
@@ -351,7 +394,7 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 	if err != nil {
 		return nil, err
 	}
-	var inputs []string
+	var inputs, retryXML []string
 	if targetsArg != "" {
 		if o.targetsPaste {
 			inputs = parseList(targetsArg)
@@ -359,7 +402,7 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 			inputs = splitTargets(targetsArg)
 		}
 	} else if retryFromPath != "" {
-		inputs, err = loadRetryList(retryFromPath)
+		inputs, retryXML, err = loadRetryTargets(retryFromPath)
 		if err != nil {
 			return nil, err
 		}
@@ -375,6 +418,9 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 		if xmlInputs, err = loadList(o.userXML); err != nil {
 			return nil, err
 		}
+	}
+	if retryFromPath != "" && o.routeXML {
+		xmlInputs = retryXMLInputs(inputs, retryXML, xmlInputs)
 	}
 	if len(inputs)+len(xmlInputs) == 0 {
 		return nil, fmt.Errorf("대상이 비어 있습니다")

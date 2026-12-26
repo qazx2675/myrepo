@@ -1,0 +1,70 @@
+package main
+
+import (
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// 지정한 대상과 다른 서버에 접속하지 않는지 봅니다.
+
+func TestExtraArgsStopBeforeRun(t *testing.T) {
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	user := fs.String("user", "user.txt", "")
+	if err := fs.Parse([]string{"srv1", "-user", "list.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := noExtraArgs(fs); err == nil || *user != "user.txt" {
+		t.Fatalf("남은 인자를 막지 않음: err=%v user=%s", err, *user)
+	}
+}
+
+func TestRetryListKeepsXML(t *testing.T) {
+	dir := t.TempDir()
+	lines := []string{
+		Target{Input: "10.0.0.1", XML: true}.ListLine(),
+		Target{Input: "10.0.0.2", Tag: "web"}.ListLine(),
+		Target{Input: "10.0.0.3", Tag: "db", XML: true}.ListLine(),
+	}
+	if err := writeLines(filepath.Join(dir, "retry.txt"), lines); err != nil {
+		t.Fatal(err)
+	}
+	in, xml, err := loadRetryTargets(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(in, "|"); got != "10.0.0.1|10.0.0.2 web|10.0.0.3 db" {
+		t.Fatalf("inputs=%q", got)
+	}
+	if got := strings.Join(xml, "|"); got != "10.0.0.1|10.0.0.3 db" {
+		t.Fatalf("xml=%q", got)
+	}
+}
+
+func TestRetryUserXMLNeverAddsTargets(t *testing.T) {
+	got := retryXMLInputs([]string{"10.0.0.1", "10.0.0.2 web"}, []string{"10.0.0.1"},
+		[]string{"10.0.0.1", "10.0.0.2", "10.0.0.9"})
+	if s := strings.Join(got, "|"); s != "10.0.0.1|10.0.0.2" {
+		t.Fatalf("xml=%q", s)
+	}
+}
+
+func TestCallerPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(envCallerDir, dir)
+	if got := callerPath("list.txt"); got != filepath.Join(dir, "list.txt") {
+		t.Fatal(got)
+	}
+	abs := filepath.Join(dir, "a.txt")
+	if callerPath(abs) != abs || callerPath("") != "" {
+		t.Fatal("절대경로·빈 값은 그대로")
+	}
+	os.Unsetenv(envCallerDir)
+	if callerPath("list.txt") != "list.txt" {
+		t.Fatal("환경변수가 없으면 그대로")
+	}
+}

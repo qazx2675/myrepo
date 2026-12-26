@@ -1095,6 +1095,9 @@ func cmdAllCheck(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := noExtraArgs(fs); err != nil {
+		return err
+	}
 	userXMLOnly(fs, o)
 	if o.profile != "" || o.dryRun {
 		return fmt.Errorf("allcheck 는 읽기 전용 전체 비교라 -profile, -dry-run 을 쓰지 않습니다")

@@ -20,6 +20,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -1164,7 +1165,7 @@ func cronLockPID(p string) int {
 // rfConf 가 기본 위치(/etc/rf_tool/rf.conf)가 아니면(-rf-conf·RF_TOOL_CONF 로 바꿨으면) 그 절대 경로를 RF_TOOL_CONF 로 넣습니다:
 // cron 은 로그인 셸 환경변수를 받지 않으므로, 넣지 않으면 cron 실행만 rf.conf 없이 돌아 user1 없음·비밀번호 다름을 가르지 못합니다.
 // withUser2 면 user2 도 확인하도록 -user2 를, withRole 이면 권한도 비교하도록 -role 을 붙입니다 (기본은 user1 계정 유무·로그인만).
-func cronLineText(dir, rfConf string, withUser2, withRole bool) string {
+func cronLineText(dir, rfConf string, withUser2, withRole bool, extra ...string) string {
 	env := ""
 	if rfConf != "" && rfConf != defaultRFConf {
 		if a, err := filepath.Abs(rfConf); err == nil {
@@ -1182,7 +1183,30 @@ func cronLineText(dir, rfConf string, withUser2, withRole bool) string {
 	if j := via.Name(); j != "" {
 		opt += " -J " + shQuote(j)
 	}
+	for _, a := range extra {
+		opt += " " + shQuote(a)
+	}
 	return "0 0 * * * cd " + shQuote(dir) + " && " + env + "bash account_verify.sh " + opt + " >/dev/null 2>&1"
+}
+
+// cronTargetOpts 는 -cron-line 에 직접 준 대상·설정 옵션을 crontab 줄에도 넣을 인자로 돌려줍니다. 빼면 cron 만 기본
+// user.txt·bios.conf·/etc/hosts 로 돌아 확인한 것과 다른 서버를 점검합니다. 파일 경로는 절대경로로 바꿉니다.
+func cronTargetOpts(fs *flag.FlagSet) []string {
+	var out []string
+	fs.Visit(func(f *flag.Flag) {
+		v := f.Value.String()
+		switch f.Name {
+		case "conf", "user", "hosts", "from":
+			if a, err := filepath.Abs(v); err == nil {
+				v = a
+			}
+		case "window":
+		default:
+			return
+		}
+		out = append(out, "-"+f.Name, v)
+	})
+	return out
 }
 
 // shQuote 는 sh 에 그대로 넘길 수 있게 필요할 때만 작은따옴표로 감쌉니다.
