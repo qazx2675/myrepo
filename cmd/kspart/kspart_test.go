@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
@@ -95,31 +96,38 @@ func TestCleanAndWrap(t *testing.T) {
 }
 
 func TestParseSize(t *testing.T) {
-	for in, want := range map[string]int64{"500": 500, "500M": 500, "10G": 10240, "10g": 10240, "1.5Gi": 1536, "1T": 1 << 20, " 20 G ": 20480} {
+	for in, want := range map[string]int64{"500": 512000, "0.5": 512, "1.5": 1536, "500M": 500, "500m": 500, "500Mi": 500, "10G": 10240, "10g": 10240, "1.5Gi": 1536, "1T": 1 << 20, " 20 G ": 20480} {
 		if got, err := parseSize(in); err != nil || got != want {
 			t.Errorf("parseSize(%q) = %d, %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "0", "-1", "abc", "10K", "1e3", "999999999T"} {
+	for _, in := range []string{"", "0", "0M", "0.5M", "-1", "abc", "10K", "1e3", "999999999T"} {
 		if got, err := parseSize(in); err == nil {
 			t.Errorf("parseSize(%q) = %d, 오류여야 한다", in, got)
 		}
 	}
 }
 
-func TestSetRest(t *testing.T) {
-	rows := []kspart.Part{{Mount: "/", SizeMiB: 1, Rest: true}, {Mount: "/var", SizeMiB: 1, Rest: true}, {Mount: "/tmp", SizeMiB: 500}}
-	var asked []string
-	got, ok := setRest(rows, 2, func(p kspart.Part) (int64, bool) {
-		asked = append(asked, p.Mount)
-		return 1000, true
-	})
-	want := []kspart.Part{{Mount: "/", SizeMiB: 1000}, {Mount: "/var", SizeMiB: 1000}, {Mount: "/tmp", SizeMiB: 500, Rest: true}}
-	if !ok || !reflect.DeepEqual(got, want) || strings.Join(asked, ",") != "/,/var" {
-		t.Errorf("setRest = %+v %v, 물은 행 %v", got, ok, asked)
+// 칸에 보이는 글은 단위가 붙고, 다시 읽으면 같은 값이다.
+func TestSizeText(t *testing.T) {
+	for n, want := range map[int64]string{1: "1M", 500: "500M", 1000: "1000M", 1024: "1G", 1536: "1536M", 30720: "30G", 1 << 20: "1024G"} {
+		got := sizeText(n)
+		if back, err := parseSize(got); got != want || err != nil || back != n {
+			t.Errorf("sizeText(%d) = %q, 다시 읽으면 %d %v", n, got, back, err)
+		}
 	}
-	if _, ok := setRest(rows, 2, func(kspart.Part) (int64, bool) { return 0, false }); ok || !rows[0].Rest || rows[2].Rest {
-		t.Errorf("취소하면 그대로여야 한다: %+v", rows)
+}
+
+func TestSizeNote(t *testing.T) {
+	for in, want := range map[string]string{"500": "= 500G ", " 20 ": "= 20G ", "1.5": "= 1536M "} {
+		if got := sizeNote(in); !strings.HasPrefix(got, want) || !strings.Contains(got, "500M") {
+			t.Errorf("sizeNote(%q) = %q", in, got)
+		}
+	}
+	for _, in := range []string{"", "0", "1.", "abc", "500M", "20G", "1T"} {
+		if got := sizeNote(in); got != "" {
+			t.Errorf("sizeNote(%q) = %q, 빈 글이어야 한다", in, got)
+		}
 	}
 }
 
@@ -136,22 +144,6 @@ func TestRootOnly(t *testing.T) {
 	}
 }
 
-func TestCheckRows(t *testing.T) {
-	for _, c := range []struct {
-		rows []kspart.Part
-		want string
-	}{
-		{[]kspart.Part{{Mount: "/", Rest: true}}, ""},
-		{[]kspart.Part{{Mount: "/", SizeMiB: 10}}, "하나"},
-		{[]kspart.Part{{Mount: "/", Rest: true}, {Mount: "/var", Rest: true}}, "하나"},
-		{[]kspart.Part{{Mount: "/var", Rest: true}}, "/ 행"},
-	} {
-		if got := checkRows(c.rows); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
-			t.Errorf("checkRows(%+v) = %q", c.rows, got)
-		}
-	}
-}
-
 func TestKorean(t *testing.T) {
 	for in, want := range map[string]string{
 		"stat /a/b: no such file or directory":             "stat /a/b: 파일이나 폴더가 없음",
@@ -164,5 +156,55 @@ func TestKorean(t *testing.T) {
 		if got := korean(in); got != want {
 			t.Errorf("korean(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// 키 안내는 맨 위에 있고, 낮고 좁은 창에서도 고른 줄과 입력 줄이 남는다.
+func TestKeyBarSmallWindow(t *testing.T) {
+	var out bytes.Buffer
+	u := &ui{out: &out, size: func() (int, int) { return 15, 60 }}
+	keys := []keyTip{tip("Space", "고르기(PXE 파일마다 하나)"), tip("F4", "전체 해제"), goTip("F12 · Enter", "미리보기"), tip("F7 · ESC", "뒤로")}
+	var body []line
+	for i := 0; i < 20; i++ {
+		body = append(body, line{"item" + itoa(i), ""}, line{"    path", dim})
+	}
+	rows := func(s screen) []string {
+		out.Reset()
+		top := 0
+		if page := u.draw(s, &top); page < 1 {
+			t.Fatalf("본문 %d줄", page)
+		}
+		got := strings.Split(strings.TrimPrefix(out.String(), "\x1b[?25l\x1b[H"), "\r\n")
+		for _, l := range got {
+			if w := width.String(width.StripANSI(l)); w > 59 {
+				t.Errorf("폭 %d: %q", w, l)
+			}
+		}
+		if len(got) != 15 {
+			t.Errorf("줄 수 %d", len(got))
+		}
+		return got
+	}
+	got := rows(screen{keys: keys, head: plain("제목"), body: body, sel: 39})
+	if !strings.Contains(got[0], "\x1b["+keyStyle+"m Space \x1b[0m 고르기") {
+		t.Errorf("첫 줄에 키 안내가 없다: %q", got[0])
+	}
+	all := strings.Join(got, "\n")
+	if !strings.Contains(all, "\x1b["+goStyle+"m F12 · Enter ") || !strings.Contains(all, "item19") {
+		t.Errorf("진행 키 또는 고른 줄이 없다: %q", all)
+	}
+	// 머리말이 길면 머리말을 자르고 본문을 남긴다
+	long := plain("h", "h", "h", "h", "h", "h", "h", "h", "h", "h", "h", "h", "h", "h", "h")
+	if all = strings.Join(rows(screen{keys: keys, head: long, body: body, foot: plain("msg"), sel: 39}), "\n"); !strings.Contains(all, "item19") || !strings.Contains(all, "msg") {
+		t.Errorf("긴 머리말: %q", all)
+	}
+	// 본문이 없는 한 줄 입력 화면은 입력 줄이 남는다
+	in := make(chan []byte, 1)
+	in <- []byte("\r")
+	u.in = in
+	out.Reset()
+	u.input(long, "", "msg", hint{what: "경로", more: []string{"예) /data"}})
+	if all = out.String(); !strings.Contains(all, "> _") || !strings.Contains(all, "msg") || !strings.Contains(all, " Enter · F12 ") {
+		t.Errorf("입력 화면: %q", all)
 	}
 }

@@ -416,6 +416,14 @@ func RootOnly(parts []Part) []Part {
 	return out
 }
 
+// Check 는 Preview 가 거부할 입력인지 미리 본다. 화면이 다음으로 넘기기 전에 쓴다.
+func (ks *Kickstart) Check(lay Layout) error {
+	if lay.Disk != "" {
+		return ks.check(lay, lay.Disk)
+	}
+	return ks.check(lay, ks.Disk)
+}
+
 // check 는 새 구성이 원본에 쓸 수 있는지 본다. 오류는 모두 입력 오류다.
 func (ks *Kickstart) check(lay Layout, target string) error {
 	if lay.Disk != "" && !diskNameRe.MatchString(lay.Disk) {

@@ -22,6 +22,9 @@ const (
 	green  = "32"
 	yellow = "33"
 	cyan   = "36"
+
+	keyStyle = "30;47" // 키 이름: 흰 바탕 검은 글자
+	goStyle  = "30;42" // 진행 키(F12·Enter): 초록 바탕
 )
 
 // line 은 화면의 논리 줄 하나다. text 는 서버에서 온 글이어도 된다(그릴 때 거른다).
@@ -182,12 +185,76 @@ func (u *ui) flush() {
 	}
 }
 
-// screen 은 화면 하나다. head 와 foot 은 고정이고 body 만 스크롤한다.
+// keyTip 은 화면 맨 위 키 안내의 한 칸이다. forward 는 진행 키(F12·Enter)라 다른 색으로 칠한다.
+type keyTip struct {
+	key, desc string
+	forward   bool
+}
+
+func tip(key, desc string) keyTip   { return keyTip{key, desc, false} }
+func goTip(key, desc string) keyTip { return keyTip{key, desc, true} }
+
+// keyRows 는 키 안내를 폭 w 안에서 칸 단위로 접는다. 색이 든 완성된 줄이라 clean 을 다시 거치면 안 된다.
+func keyRows(tips []keyTip, w int) []line {
+	var out []line
+	row, n := "", 0
+	for _, t := range tips {
+		k := cut(" "+clean(t.key)+" ", w)
+		d := cut(" "+clean(t.desc), w-width.String(k))
+		size := width.String(k) + width.String(d)
+		if n > 0 && n+2+size > w {
+			out, row, n = append(out, line{text: row}), "", 0
+		}
+		if n > 0 {
+			row, n = row+"  ", n+2
+		}
+		style := keyStyle
+		if t.forward {
+			style = goStyle
+		}
+		row, n = row+"\x1b["+style+"m"+k+"\x1b[0m"+d, n+size
+	}
+	if n > 0 {
+		out = append(out, line{text: row})
+	}
+	return out
+}
+
+// screen 은 화면 하나다. keys(맨 위), head, foot 은 고정이고 body 만 스크롤한다.
 type screen struct {
+	keys             []keyTip
 	head, body, foot []line
 	sel              int // 보여야 하는 body 줄. -1 이면 없음
 	// bodyHint, footHint 는 그 번호의 줄 뒤에 붙는 회색 안내다. 그리기만 하며 입력값이 아니다.
 	bodyHint, footHint map[int]string
+	painted            bool // body 가 이미 색칠한 줄(paint)이다. 접지 않고 clean 도 다시 거치지 않는다
+}
+
+// seg 는 색이 다른 조각을 한 줄에 이어 그릴 때의 한 조각이다. w 가 0 이 아니면 그 폭으로 자르고 빈칸을 채운다.
+type seg struct {
+	text, style string
+	w           int
+}
+
+// paint 는 조각을 이어 폭 w 를 넘지 않는 완성된 줄을 만든다. 돌려주는 n 은 표시 폭이다.
+func paint(w int, segs ...seg) (s string, n int) {
+	for _, g := range segs {
+		t, max := clean(g.text), w-n
+		if g.w > 0 && g.w < max {
+			max = g.w
+		}
+		t = cut(t, max)
+		pad := 0
+		if g.w > 0 {
+			pad = max - width.String(t)
+		}
+		n += width.String(t) + pad
+		if t += strings.Repeat(" ", pad); g.style != "" && t != "" {
+			t = "\x1b[" + g.style + "m" + t + "\x1b[0m"
+		}
+		s += t
+	}
+	return s, n
 }
 
 // hint 는 빈 입력 칸의 회색 안내다. what 은 칸 안(커서 뒤), more 는 그 아래 줄(예시·다음 키)이다.
@@ -228,7 +295,16 @@ func (u *ui) draw(s screen, top *int) (page int) {
 	}
 	head, _ := fold(s.head)
 	foot, ffirst := fold(s.foot)
-	body, first := fold(s.body)
+	var body []line
+	var first []int
+	if s.painted {
+		body = s.body
+		for i := 0; i <= len(body); i++ {
+			first = append(first, i)
+		}
+	} else {
+		body, first = fold(s.body)
+	}
 	// 회색 안내는 접은 줄 중 마지막 줄 뒤에 붙인다
 	place := func(hints map[int]string, first []int) map[int]string {
 		at := map[int]string{}
@@ -241,9 +317,25 @@ func (u *ui) draw(s screen, top *int) (page int) {
 	if len(foot) > rows-1 {
 		foot = foot[:rows-1]
 	}
-	if max := rows - len(foot) - 1; len(head) > max {
-		head = head[:max]
+	// 창이 낮으면 본문 몇 줄을 먼저 남기고 head, 키 안내 순으로 뒤를 자른다
+	keep := len(body)
+	if keep > 3 {
+		keep = 3
+	} else if keep < 1 {
+		keep = 1
 	}
+	room := rows - len(foot) - keep
+	if room < 0 {
+		room = 0
+	}
+	keys := keyRows(s.keys, w)
+	if len(keys) > room {
+		keys = keys[:room]
+	}
+	if len(head) > room-len(keys) {
+		head = head[:room-len(keys)]
+	}
+	head = append(keys, head...)
 	page = rows - len(head) - len(foot)
 	if s.sel >= 0 && s.sel < len(s.body) {
 		if end := first[s.sel+1]; end > *top+page {
@@ -330,10 +422,10 @@ func (u *ui) isPaste(k key) bool {
 const pasteIgnored = "붙여넣기는 이 화면에서 무시합니다"
 
 // page 는 스크롤 화면이다. 스크롤이 아닌 키를 돌려준다.
-func (u *ui) page(head, body, foot []line) key {
+func (u *ui) page(keys []keyTip, head, body []line, foot ...line) key {
 	top, size, msg := 0, 0, ""
 	u.view = func() {
-		size = u.draw(screen{head: head, body: body, foot: append(append([]line(nil), foot...), line{msg, yellow}), sel: -1}, &top)
+		size = u.draw(screen{keys: keys, head: head, body: body, foot: append(append([]line(nil), foot...), line{msg, yellow}), sel: -1}, &top)
 	}
 	for {
 		u.view()
@@ -350,6 +442,7 @@ func (u *ui) page(head, body, foot []line) key {
 
 // list 는 항목(한 개가 여러 줄일 수 있다) 중 하나를 고르는 화면이다. 이동이 아닌 키를 돌려준다.
 type list struct {
+	keys  []keyTip
 	head  []line
 	items func() [][]line
 	foot  func() []line
@@ -387,7 +480,7 @@ func (u *ui) choose(l *list) key {
 		if l.foot != nil {
 			foot = l.foot()
 		}
-		size = u.draw(screen{head: l.head, body: body, foot: append(foot, line{l.msg, yellow}), sel: sel}, &l.top)
+		size = u.draw(screen{keys: l.keys, head: l.head, body: body, foot: append(foot, line{l.msg, yellow}), sel: sel}, &l.top)
 	}
 	for {
 		u.view()
@@ -485,8 +578,9 @@ func (u *ui) input(head []line, initial, msg string, h hint) (string, bool) {
 				foot = append(foot, line{})
 			}
 		}
-		foot = append(foot, line{msg, yellow}, line{"Enter/F12 확인 · ESC/F7 취소 · Ctrl+U 지우기", dim})
-		u.draw(screen{head: head, foot: foot, sel: -1, footHint: grey}, &top)
+		foot = append(foot, line{msg, yellow})
+		keys := []keyTip{goTip("Enter · F12", "확인"), tip("ESC · F7", "취소"), tip("Ctrl+U", "지우기")}
+		u.draw(screen{keys: keys, head: head, foot: foot, sel: -1, footHint: grey}, &top)
 	}
 	for {
 		u.view()
@@ -516,8 +610,7 @@ func (u *ui) input(head []line, initial, msg string, h hint) (string, bool) {
 }
 
 // block 은 여러 줄을 입력받는다. 빈 줄에서 Enter 로 끝낸다.
-// done 이 nil 이 아니고 직접 친 첫 줄에 참이면 바로 끝낸다.
-func (u *ui) block(head []line, msg string, h hint, done func(string) bool) (string, bool) {
+func (u *ui) block(head []line, msg string, h hint) (string, bool) {
 	var lines []string
 	cur, total, top := "", 0, 0
 	u.view = func() {
@@ -534,9 +627,10 @@ func (u *ui) block(head []line, msg string, h hint, done func(string) bool) (str
 				body = append(body, line{"  ", ""})
 			}
 		}
-		u.draw(screen{head: head, body: body, bodyHint: grey, foot: []line{
+		keys := []keyTip{goTip("빈 줄 Enter · F12", "끝내기"), tip("ESC · F7", "취소"), tip("Ctrl+U", "지우기")}
+		u.draw(screen{keys: keys, head: head, body: body, bodyHint: grey, foot: []line{
 			{msg, yellow},
-			{"받은 줄 " + itoa(len(lines)) + " · 빈 줄 Enter 또는 F12 로 끝냄 · ESC/F7 취소", dim},
+			{"받은 줄 " + itoa(len(lines)), ""},
 		}, sel: sel}, &top)
 	}
 	add := func(s string) {
@@ -583,9 +677,6 @@ func (u *ui) block(head []line, msg string, h hint, done func(string) bool) (str
 			}
 			add(cur)
 			cur = ""
-			if !k.more && done != nil && len(lines) == 1 && done(lines[0]) {
-				return lines[0], true
-			}
 		}
 	}
 }
@@ -602,11 +693,11 @@ func (u *ui) confirm(head, body []line, ask string) bool {
 		if len(e.s) == 0 {
 			grey[1] = " " + confirmWord + " 를 직접 입력 (붙여넣기 안 됨)"
 		}
-		size = u.draw(screen{head: head, body: body, footHint: grey, foot: []line{
+		keys := []keyTip{goTip("Enter · F12", "확인"), tip("↑↓ PgUp PgDn", "스크롤"), tip("ESC · F7", "뒤로")}
+		size = u.draw(screen{keys: keys, head: head, body: body, footHint: grey, foot: []line{
 			{ask + " 하려면 " + confirmWord + " 를 치고 Enter/F12 (그냥 Enter 는 아니오)", bold},
 			{e.show(), bold},
 			{msg, yellow},
-			{"↑↓ PgUp PgDn 스크롤 · ESC/F7 뒤로", dim},
 		}, sel: -1}, &top)
 	}
 	for {
@@ -645,11 +736,11 @@ func (u *ui) run(head []line, f func(context.Context)) (canceled bool) {
 	}()
 	top := 0
 	u.view = func() {
-		msg := line{"작업 중입니다… (ESC·F7·Ctrl+C 취소)", bold}
+		msg := line{"작업 중입니다…", bold}
 		if canceled {
 			msg = line{"취소하는 중입니다. 끝날 때까지 기다리세요…", yellow}
 		}
-		u.draw(screen{head: head, body: []line{msg}, sel: -1}, &top)
+		u.draw(screen{keys: []keyTip{tip("ESC · F7 · Ctrl+C", "취소")}, head: head, body: []line{msg}, sel: -1}, &top)
 	}
 	for {
 		u.view()

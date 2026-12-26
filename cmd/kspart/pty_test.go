@@ -389,19 +389,25 @@ func TestPTYFlow(t *testing.T) {
 	p.expect("3번째 줄: %include")
 	p.expect("번째 줄: %pre")
 	p.step(f12, "선택 2대")
-	p.expect("F3 전체 선택")
+	p.expect("전체 선택")
 	p.step(f4, "선택 0대")
 	p.step(f3, "선택 2대")
 	p.step(f7, "대상 2/5")
 	p.step("\r", "선택 2대")
 	p.step(f12, "그룹 1/1")
-	p.expect("F3 행 추가")
+	p.expect("행 추가")
 
 	// 행 추가와 삭제, 루트 통짜
-	p.step(f3, "마운트 위치")
-	p.expect("마운트할 폴더 경로를 입력")
-	p.step("/data\r", "/data 의 크기")
-	p.step("10G\r", "행을 추가했습니다")
+	p.step(f3, "/_")
+	p.expect("마운트: 폴더 경로")
+	p.step("data", "/data_")
+	p.step("\x1b[C", "크기 필요")
+	p.step("30720", "= 30720G") // 단위 없는 숫자의 해석값
+	p.step("\r", "30720G")      // 칸을 벗어나면 단위가 붙는다
+	p.step("\x15", "= 나머지 전부")  // 비우면 /tmp 가 크기를 잃는다
+	p.expect("크기가 필요한 줄이 1개 있습니다: /tmp")
+	p.step(f12, "아직 넘어갈 수 없습니다")
+	p.step("\x1b[F", "나머지 전부")
 	p.step(f4, "/data 행을 지웠습니다")
 	p.step(f5, "루트 통짜:")
 	p.step(f7, "선택 2대") // F7 은 뒤로
@@ -411,34 +417,45 @@ func TestPTYFlow(t *testing.T) {
 	p.step(f12, "선택 2대")
 	p.step(f12, "그룹 1/1")
 
-	// 크기 고치기
-	p.step("\x1b[B", "> /  ")
-	p.step("\r", "/ 의 크기")
-	p.step("\x1540G\r", "40960M (40G)")
-	// 나머지 받는 행 옮기기를 묻는 곳에서 취소
-	p.step(f8, "F8 나머지 전부")
-	p.step(f8, "/tmp 는 더 이상")
-	p.step("\x1b", "그룹 1/1")
-	// 명령 화면의 붙여넣기는 무시한다
+	// 크기 고치기. 처음 치면 덮어쓰고, 단위가 없으면 G
+	p.step("\x1b[B", "✓ F12")
+	p.step("\x1b[C", "크기: 100G")
+	p.step("4", "= 4G")
+	p.step("0", "= 40G")
+	p.step("\x1b[A", " 40G")
+	// 낮고 좁은 창: 설정이 표 아래로 가고, 고른 칸은 늘 보인다
+	p.send("")
+	p.resize(15, 60)
+	p.expect("> ")
+	p.step("\x1b[F", "\x1b[1;7m나머지 전부")
+	p.step("\t", "\x1b[1;7m원본 (sda)")
+	p.step("\x1b[F", "\x1b[1;7m없음")
+	p.step("\t", "\x1b[1;7m나머지 전부")
+	p.send("")
+	p.resize(24, 80)
+	p.expect("설정")
+	// 표의 붙여넣기는 무시한다
 	p.step("\x1b[200~dddd\x1b[201~", "붙여넣기는")
+	p.step("30\r40\r", "붙여넣기는")
 	// df -h: 괄호 붙여넣기
 	p.step(f6, "df -h 출력")
 	p.step("\x1b[200~"+strings.ReplaceAll(testDF, "\n", "\r")+"\x1b[201~", "받은 줄 6")
 	p.step("\r", "df sda 로 표를 채웠습니다")
-	p.expect("51200M (50G)")
-	// free -gh: 괄호 표시 없이 빠르게 들어오는 입력
-	p.step(f8, "F4 스왑")
-	p.step(f4, "swap 을 둘까요")
-	p.step(testFree, "받은 줄 3")
-	p.step("\r", "스왑 200G (줄 2개)")
-	p.step(f8, "F5 블랙리스트")
-	p.step(f5, "블랙리스트 모듈")
-	p.step("nouveau,ast"+f12, "블랙리스트 nouveau,ast")
-	p.step(f8, "F3 디스크")
-	p.step(f3, "설치 디스크")
-	p.step(f7, "그룹 1/1")
+	p.expect("50G ")
+	// free -gh: 괄호 붙여넣기, 그리고 괄호 표시 없이 빠르게 들어오는 입력. 칸은 옮기지 않는다
+	p.step("\t", "블랙리스트: 설치 때") // 설정에서 마지막에 있던 칸으로 간다
+	p.step("\x1b[H", "디스크: 설치할")
+	p.step("\x1b[B", "스왑: 숫자는 G")
+	p.step("\x1b[200~"+testFree+"\x1b[201~", "스왑을 200G (줄 2개) 로 읽었습니다")
+	p.step("0", "= 제거")
+	p.step(testFree, "스왑을 200G (줄 2개) 로 읽었습니다")
+	p.expect("스왑: 숫자는 G")
+	p.step("\r", "블랙리스트: 설치 때")
+	p.expect("\x1b[1;7m없음") // 붙여넣은 글이 넘어오지 않았다
+	p.step("nouveau,ast", "nouveau,ast_")
 
 	p.step(f12, "아직 아무것도 바꾸지 않았습니다")
+	p.expect("넣음  # kspart: source=")
 	p.step("\x1b[F", "cfg/C000020C")
 	unchanged()
 	p.step(f12, "적용 하려면 yes")
@@ -485,11 +502,11 @@ func TestPTYFlow(t *testing.T) {
 
 	p.step(f8, "1) 파티션 변경")
 	p.step(f4, "PXE 서버 선택")
-	p.step("\r", "Space 고르기")
+	p.step("\r", "고르기(PXE")
 	p.step(" ", "[x]")
 	p.step(" ", "[x]")
 	p.step(" ", "[x]")
-	p.step(f4, "Space 고르기")
+	p.step(f4, "고르기(PXE")
 	p.step("\x1b[H", "> [ ]")
 	p.step(" ", "[x]")
 	p.step(" ", "[x]")
@@ -500,7 +517,9 @@ func TestPTYFlow(t *testing.T) {
 	p.step(" ", "[x]")
 	p.step(" ", "[x]")
 	p.step(f12, "원복 확인: PXE 파일 3개")
-	p.step(f7, "Space 고르기")
+	p.expect("[바뀜]")
+	p.expect("지움  ")
+	p.step(f7, "고르기(PXE")
 	p.step("\r", "원복 확인: PXE 파일 3개")
 	p.typeSlow("yes")
 	p.step("\r", "모두 끝났습니다")
@@ -548,7 +567,7 @@ func TestEmptyFieldHint(t *testing.T) {
 	// 붙여넣기 칸
 	out.Reset()
 	time.AfterFunc(100*time.Millisecond, func() { in <- []byte("\r") }) // block 은 입력이 밀려 있으면 그리지 않는다
-	if got, ok = u.block(nil, "", hint{what: "붙여 넣으세요"}, nil); !ok || got != "" {
+	if got, ok = u.block(nil, "", hint{what: "붙여 넣으세요"}); !ok || got != "" {
 		t.Fatalf("값 %q %v", got, ok)
 	}
 	if !strings.Contains(out.String(), "\x1b[90m 붙여 넣으세요") {

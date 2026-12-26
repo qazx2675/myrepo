@@ -84,16 +84,15 @@ func errLines(err error) []line {
 }
 
 func (a *app) fail(title string, err error) {
-	a.page(a.title(title), errLines(err), []line{{"Enter · ESC · F7 로 돌아갑니다", dim}})
+	a.page([]keyTip{goTip("Enter", "돌아가기"), tip("ESC · F7", "뒤로")}, a.title(title), errLines(err))
 }
 
 func (a *app) menu() {
 	items := []string{"1) 파티션 변경   F3", "2) 원복          F4", "3) 종료          F7"}
-	l := &list{head: []line{{"kspart — PXE kickstart 파티션 변경", bold}}, items: func() [][]line {
-		return [][]line{plain(items[0]), plain(items[1]), plain(items[2])}
-	}, foot: func() []line {
-		return []line{{"↑↓ 이동 · Enter 선택 · 숫자 1-3 · F3 F4 · F7/ESC/q 종료", dim}}
-	}}
+	l := &list{keys: []keyTip{tip("↑↓", "이동"), goTip("Enter", "선택"), tip("1-3 · F3 F4", "바로 선택"), tip("F7 · ESC · q", "종료")},
+		head: []line{{"kspart — PXE kickstart 파티션 변경", bold}}, items: func() [][]line {
+			return [][]line{plain(items[0]), plain(items[1]), plain(items[2])}
+		}}
 	for {
 		k := a.choose(l)
 		pick := -1
@@ -278,8 +277,9 @@ func (a *app) afterScan(scan *kspart.Scan) bool {
 	}
 	units := map[string]*unit{}
 	for {
-		foot := []line{{fmt.Sprintf("대상 %d/%d · F12/Enter 대상 선택 · F7/ESC 뒤로", ok, len(scan.Hosts)), dim}}
-		k := a.page(a.title("스캔 결과"), scanLines(scan), foot)
+		keys := []keyTip{goTip("F12 · Enter", "대상 선택"), tip("↑↓ PgUp PgDn", "스크롤"), tip("F7 · ESC", "뒤로")}
+		head := append(a.title("스캔 결과"), line{fmt.Sprintf("대상 %d/%d", ok, len(scan.Hosts)), bold})
+		k := a.page(keys, head, scanLines(scan))
 		if k.kind == kEsc {
 			return false
 		}
@@ -293,8 +293,10 @@ func (a *app) afterScan(scan *kspart.Scan) bool {
 }
 
 func (a *app) selectTargets(scan *kspart.Scan, chosen map[string]bool, units map[string]*unit) bool {
-	l := &list{head: a.title("대상 선택")}
+	l := &list{keys: []keyTip{tip("Space", "켜고 끄기"), tip("F3", "전체 선택"), tip("F4", "전체 해제"), goTip("F12 · Enter", "다음"), tip("F7 · ESC", "뒤로")}}
+	var selected func() []string
 	l.items = func() [][]line {
+		l.head = append(a.title("대상 선택"), line{fmt.Sprintf("선택 %d대", len(selected())), bold})
 		var out [][]line
 		for i := range scan.Hosts {
 			h := &scan.Hosts[i]
@@ -317,7 +319,7 @@ func (a *app) selectTargets(scan *kspart.Scan, chosen map[string]bool, units map
 		}
 		return out
 	}
-	selected := func() []string {
+	selected = func() []string {
 		var out []string
 		for i := range scan.Hosts {
 			if h := &scan.Hosts[i]; h.OK() && chosen[h.Host.Name] {
@@ -325,9 +327,6 @@ func (a *app) selectTargets(scan *kspart.Scan, chosen map[string]bool, units map
 			}
 		}
 		return out
-	}
-	l.foot = func() []line {
-		return []line{{fmt.Sprintf("선택 %d대 · Space 켜고 끄기 · F3 전체 선택 · F4 전체 해제 · F12/Enter 다음 · F7/ESC 뒤로", len(selected())), dim}}
 	}
 	for {
 		k := a.choose(l)
@@ -393,7 +392,7 @@ func (a *app) editGroups(scan *kspart.Scan, sel []string, units map[string]*unit
 		ks := scan.Kickstarts[g.Originals[0]]
 		un := units[g.Tag]
 		if un == nil || un.ks != ks {
-			un = &unit{group: g, ks: ks, rows: append([]kspart.Part(nil), ks.Parts...)}
+			un = &unit{group: g, ks: ks, rows: newRows(ks.Parts)}
 			units[g.Tag] = un
 		}
 		un.group, un.copies = g, notes[g.Tag]
@@ -408,7 +407,7 @@ func (a *app) editGroups(scan *kspart.Scan, sel []string, units map[string]*unit
 		}
 		edits := map[string]kspart.GroupEdit{}
 		for _, un := range list {
-			edits[un.group.Tag] = un.edit()
+			edits[un.group.Tag] = un.ready
 		}
 		var plan *kspart.Plan
 		err, canceled := a.call("미리보기", func(ctx context.Context) (err error) {
@@ -432,17 +431,70 @@ func (a *app) editGroups(scan *kspart.Scan, sel []string, units map[string]*unit
 	}
 }
 
-func diffLines(d []kspart.DiffLine) []line {
+// hunk 는 미리보기의 한 묶음이다. del 만 있으면 삭제, add 만 있으면 추가, 둘 다면 바뀜이다.
+type hunk struct{ del, add []kspart.DiffLine }
+
+// groupDiff 는 바뀐 줄을 번호가 이어지는 묶음으로 나눈다. 모든 줄이 정확히 한 묶음에 들어간다.
+// 지움 묶음과 넣음 묶음은 위치가 맞을 때(새 번호 = 옛 번호 + 앞에서 늘어난 줄 수)만 하나로 묶는다.
+func groupDiff(d []kspart.DiffLine) []hunk {
+	i, grown := 0, 0
+	run := func(op byte) []kspart.DiffLine {
+		start := i
+		for i < len(d) && d[i].Op == op && (i == start || d[i].No == d[i-1].No+1) {
+			i++
+		}
+		return d[start:i]
+	}
+	var out []hunk
+	for i < len(d) {
+		var h hunk
+		if d[i].Op == '-' {
+			h.del = run('-')
+			if i < len(d) && d[i].Op == '+' && d[i].No == h.del[0].No+grown {
+				h.add = run('+')
+			}
+		} else {
+			h.add = run(d[i].Op)
+		}
+		grown += len(h.add) - len(h.del)
+		out = append(out, h)
+	}
+	return out
+}
+
+// lineRange 는 이어지는 줄 묶음의 번호("3번 줄", "10~11번 줄")다.
+func lineRange(l []kspart.DiffLine) string {
+	if len(l) == 1 {
+		return fmt.Sprintf("%d번 줄", l[0].No)
+	}
+	return fmt.Sprintf("%d~%d번 줄", l[0].No, l[len(l)-1].No)
+}
+
+// diffLines 는 바뀐 줄을 한글 문장으로 보인다. before, after 는 옛 줄 번호와 새 줄 번호가 가리키는 쪽의 이름이다.
+func diffLines(d []kspart.DiffLine, before, after string) []line {
 	if len(d) == 0 {
 		return []line{{"    (바뀌는 줄 없음)", dim}}
 	}
-	out := make([]line, len(d))
-	for i, l := range d {
-		style := green
-		if l.Op == '-' {
-			style = red
+	var out []line
+	for _, h := range groupDiff(d) {
+		switch {
+		case len(h.del) == 0:
+			out = append(out, line{"  [추가] " + lineRange(h.add) + "에 새로 넣음", bold + ";" + green})
+		case len(h.add) == 0:
+			out = append(out, line{"  [삭제] " + before + " " + lineRange(h.del) + "을 지움", bold + ";" + red})
+		default:
+			where := lineRange(h.del)
+			if where != lineRange(h.add) {
+				where = before + " " + where + " → " + after + " " + lineRange(h.add)
+			}
+			out = append(out, line{"  [바뀜] " + where, bold + ";" + yellow})
 		}
-		out[i] = line{fmt.Sprintf("  %c%4d %s", l.Op, l.No, l.Text), style}
+		for _, l := range h.del {
+			out = append(out, line{"      지움  " + l.Text, red})
+		}
+		for _, l := range h.add {
+			out = append(out, line{"      넣음  " + l.Text, green})
+		}
 	}
 	return out
 }
@@ -485,16 +537,16 @@ func planLines(p *kspart.Plan) []line {
 			line{"  원본 " + c.Source + " · 태그 " + tagName(c.Tag) + " · " + brief(c.Hosts, 5), dim})
 		out = append(out, affectedLines(c)...)
 		out = append(out, warnLines(c.Warnings)...)
-		out = append(out, diffLines(c.Diff)...)
+		out = append(out, diffLines(c.Diff, "원본", "새")...)
 		if len(c.OldDiff) > 0 {
 			out = append(out, line{"  ↓ 지금 있는 사본과 달라지는 줄 (이전에 적용한 변경이 없어질 수 있습니다)", yellow})
-			out = append(out, diffLines(c.OldDiff)...)
+			out = append(out, diffLines(c.OldDiff, "지금 사본", "새")...)
 		}
 	}
 	for _, f := range p.Files {
 		out = append(out, line{"■ " + f.Host + " " + f.Kind + "  " + f.Path, bold})
 		out = append(out, warnLines(f.Warnings)...)
-		out = append(out, diffLines(f.Diff)...)
+		out = append(out, diffLines(f.Diff, "지금", "새")...)
 	}
 	return out
 }
@@ -502,12 +554,14 @@ func planLines(p *kspart.Plan) []line {
 // preview 는 바뀔 내용을 보이고 확인을 받아 적용한다. 적용했으면 true, 편집으로 돌아가면 false 다.
 func (a *app) preview(p *kspart.Plan) bool {
 	body := planLines(p)
-	foot := []line{{"F12 적용 · ↑↓ PgUp PgDn 스크롤 · F7/ESC 뒤로", dim}}
+	keys := []keyTip{goTip("F12", "적용 (yes 확인)"), tip("↑↓ PgUp PgDn", "스크롤"), tip("F7 · ESC", "뒤로")}
+	var foot []line
 	if len(p.Files) == 0 {
-		foot = []line{{"바꿀 호스트가 없습니다 · F7/ESC 뒤로", yellow}}
+		keys = keys[1:]
+		foot = []line{{"바꿀 호스트가 없습니다", yellow}}
 	}
 	for {
-		k := a.page(a.title("미리보기 (아직 아무것도 바꾸지 않았습니다)"), body, foot)
+		k := a.page(keys, a.title("미리보기 (아직 아무것도 바꾸지 않았습니다)"), body, foot...)
 		switch {
 		case k.kind == kEsc:
 			return false
@@ -589,7 +643,7 @@ func (a *app) result(title string, r *kspart.Result, err error) {
 		a.report = append(a.report, l.text)
 	}
 	for {
-		k := a.page(a.title(title), out, []line{{"↑↓ PgUp PgDn 스크롤 · F8/Enter 메뉴로", dim}})
+		k := a.page([]keyTip{goTip("F8 · Enter", "메뉴로"), tip("↑↓ PgUp PgDn", "스크롤")}, a.title(title), out)
 		if k.kind == kEnter || k.kind == kEsc || k.f(keyMenu) {
 			return
 		}
@@ -616,7 +670,8 @@ func (a *app) restore() {
 		return
 	}
 	on := map[int]bool{}
-	l := &list{head: append(a.title("원복"), plain("백업을 고르면 PXE 파일을 그 백업으로 되돌립니다. kickstart 사본은 남습니다.")...)}
+	l := &list{keys: []keyTip{tip("Space", "고르기(PXE 파일마다 하나)"), tip("F4", "전체 해제"), goTip("F12 · Enter", "미리보기"), tip("F7 · ESC", "뒤로")},
+		head: append(a.title("원복"), plain("백업을 고르면 PXE 파일을 그 백업으로 되돌립니다. kickstart 사본은 남습니다.")...)}
 	l.items = func() [][]line {
 		var out [][]line
 		for i, b := range backups {
@@ -627,9 +682,6 @@ func (a *app) restore() {
 			out = append(out, []line{{fmt.Sprintf("%s %s  %-6s %s", box, b.Time, b.Kind, b.IP), ""}, {"    " + b.Path, dim}})
 		}
 		return out
-	}
-	l.foot = func() []line {
-		return []line{{"Space 고르기(PXE 파일마다 하나) · F4 전체 해제 · F12/Enter 미리보기 · F7/ESC 뒤로", dim}}
 	}
 	toggle := func(i int) {
 		was := on[i]
@@ -688,7 +740,7 @@ func (a *app) restoreSelected(sel []kspart.Backup) bool {
 		if f.Missing {
 			body = append(body, line{"  주의: PXE 파일이 지금 없습니다. 백업으로 새로 만듭니다", yellow})
 		}
-		body = append(body, diffLines(f.Diff)...)
+		body = append(body, diffLines(f.Diff, "지금", "백업")...)
 	}
 	if !a.confirm(a.title(fmt.Sprintf("원복 확인: PXE 파일 %d개", len(plan.Files))), body, "되돌리기") {
 		return false

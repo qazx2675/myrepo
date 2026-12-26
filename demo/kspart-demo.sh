@@ -96,12 +96,13 @@ cat <<EOF
 
 시험 파일: $DIR
   hosts       작업 대상 5대 (.11 .12 는 태그 data, .13 은 %include 라 거절, .15 는 PXE 파일 없음)
-  df.txt      표 화면에서 F6 을 누르고 이 내용을 붙여 넣기
-  free.txt    F8 → F4(스왑)에서 이 내용을 붙여 넣기
+  df.txt      파티션 화면에서 F6 을 누르고 이 내용을 붙여 넣기
+  free.txt    파티션 화면에서 Tab 으로 설정 칸에 가서 ↓ 로 스왑 칸을 고르고 이 내용(free -gh)을 붙여 넣기
   tftp/       가짜 PXE 파일 (적용하면 여기만 바뀜)
 붙여 넣을 내용은 다른 창에서:  cat $DIR/df.txt $DIR/free.txt
 
 눌러 볼 순서: 1 파티션 변경 → PXE 서버 localhost → 화면 안내를 따라 F12(다음) → 적용은 yes
+파티션 화면: 칸에서 바로 입력 (←→ 마운트↔크기, Tab 표↔설정). 크기는 단위 없으면 G, MB 는 M (예: 500M)
 원복: kspart 메뉴의 2.  다시 열기: bash $0 keep   지우기: bash $0 clean
 
 EOF
