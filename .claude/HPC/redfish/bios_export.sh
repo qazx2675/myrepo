@@ -84,7 +84,7 @@ if [ ${#pos[@]} -lt 1 ]; then
 fi
 ref="${pos[0]}"
 
-# 파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준으로 (lib.sh fix_path_args 는 전역 args 를 고친다)
+# 파일·폴더 옵션의 상대경로는 호출한 폴더 기준으로 (lib.sh fix_path_args 는 전역 args 를 고친다)
 args=(${opts[@]+"${opts[@]}"})
 fix_path_args "$caller_pwd"
 opts=(${args[@]+"${args[@]}"})

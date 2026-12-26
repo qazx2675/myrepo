@@ -75,7 +75,7 @@ if [ "${1:-}" = "rf-conf" ]; then
 fi
 
 # profile: 래퍼 없이 바이너리를 바로 쓴다 (bash bios.sh profile add ... → biostool profile add ...).
-# -conf -user -hosts -from-dump 의 상대경로는 호출한 폴더에 있으면 그 기준으로 바꿔 넘긴다 (lib.sh fix_path_args).
+# -conf -user -hosts -from-dump 의 상대경로는 호출한 폴더 기준으로 바꿔 넘긴다 (lib.sh fix_path_args).
 if [ "${1:-}" = "profile" ]; then
   shift
   args=("$@")
@@ -106,7 +106,7 @@ usage() {
   -conf <파일>, -hosts <파일>         설정 파일 / 이름 해석용 hosts
   -J <경유서버>                      BMC 에 직접 닿지 않을 때 이 서버의 SSH 통로로 접속 (모든 명령, 넘겨받는 auth_info·hw_info 도 같음) · 이름을 빼면 REDFISH_SSH_JUMP 의 서버
                                    root 의 SSH 키로 22번 포트에 접속. 경유 서버에는 설치할 것이 없고 비밀번호도 남지 않음. 안 주면 직접 접속
-  (파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준, 없으면 이 스크립트 폴더 기준)
+  (파일·폴더 옵션의 상대경로는 호출한 폴더 기준)
 
 비대화형 (auto_setup 이 호출):
   bash bios.sh -auto-check <user> <targets.txt> [-profile <이름>]
@@ -259,7 +259,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# 파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준으로 (lib.sh fix_path_args)
+# 파일·폴더 옵션의 상대경로는 호출한 폴더 기준으로 (lib.sh fix_path_args)
 fix_path_args "$caller_pwd"
 
 # 비대화형 -auto / -auto-check <user> <targets>: targets 는 호출한 폴더 기준 절대경로로 바꾸고,

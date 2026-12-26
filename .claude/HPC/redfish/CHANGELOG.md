@@ -10,12 +10,13 @@
 - **지정한 상대 경로는 호출한 폴더 기준입니다.** 없으면 도구 폴더의 같은 이름 파일을 대신 읽지 않고 멈춥니다. TUI 에서 친 경로, `all_bios_check.sh` 메뉴, `auth_info` 의 `account_fix_crontab.sh` 도 같습니다.
 - **`fix` 는 이름을 못 찾은 서버의 예전 IP 에 접속하기 전에 따로 묻습니다.** `-y` 로는 접속하지 않습니다.
 - **`-cron-line`** 에 준 `-user`·`-conf`·`-hosts`·`-from`·`-window` 가 crontab 줄에 들어갑니다. 예전 줄은 다시 뽑으십시오.
-- **재시도 목록(`retry.txt`)에 Cisco(XML) 지정이 남습니다**(줄 끝 `#user-xml`). `-retry-from` 에 `-user-xml` 을 함께 주면 재시도 목록에 있는 서버에만 적용되고 서버를 더하지 않습니다.
+- **재시도 목록(`retry.txt`)에 Cisco(XML) 지정이 남습니다**(줄 끝 `#user-xml`, `-retry-from`·`-user` 로 다시 읽어도 적용). `-retry-from` 에 `-user-xml` 을 함께 주면 재시도 목록에 있는 서버에만 적용되고 서버를 더하지 않습니다.
 - **비밀번호 변경 전에 대상 목록 파일과 서버 이름·IP 를 보여 줍니다.**
 - **`bios -auto`·`-auto-check`** 에 `-user` 를 함께 주면 오류입니다.
 - **`bios_export.sh`**: 모르는 옵션은 오류(그 값이 비교 대상이 되지 않게), 대상 인자와 `-user` 를 함께 주면 오류입니다.
+- **`bios_check.sh` 가 `-profile`(대시 하나)도 알아듣습니다.** 전에는 번호 메뉴가 떠서 거기서 고른 프로파일이 지정한 값을 덮었습니다.
 - 시험은 랩(.58)에서 모의 서버로만 했습니다. 실제 BMC 에서는 확인하지 않았습니다.
-- `bin/biostool` sha256 `9b067a6f931b128aad47550d4c8da61e2ecbff6cc3e04338531ef4e4eeadf05e`. `bin/biostool_os6` 는 다시 빌드하지 않아 이 수정이 없습니다.
+- `bin/biostool` sha256 `194c1dd5d32ec37e9bbc95883147ac3a85fa141cb20a05dff045fd144e7365c7`. `bin/biostool_os6` 는 다시 빌드하지 않아 이 수정이 없습니다.
 
 ### 추가 (`-J` 만 적으면 `REDFISH_SSH_JUMP` 의 서버) - 2026-12-25
 

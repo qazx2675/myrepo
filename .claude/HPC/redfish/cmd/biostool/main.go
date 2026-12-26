@@ -231,6 +231,24 @@ func retryXMLInputs(inputs, marked, userXML []string) []string {
 	return out
 }
 
+// addXMLInputs 는 목록의 XML 표시 줄에 -user-xml 대상을 더합니다 (같은 호스트는 한 번).
+func addXMLInputs(marked, userXML []string) []string {
+	if len(marked) == 0 {
+		return userXML
+	}
+	out := append([]string(nil), marked...)
+	have := map[string]bool{}
+	for _, in := range marked {
+		have[listHost(in)] = true
+	}
+	for _, in := range userXML {
+		if !have[listHost(in)] {
+			out = append(out, in)
+		}
+	}
+	return out
+}
+
 // noExtraArgs 는 옵션이 아닌 남은 인자를 오류로 알립니다 (Parse 뒤에 부름).
 // flag 는 처음 만난 그런 인자에서 멈춰 뒤의 옵션까지 말없이 버리므로, 그대로 두면 지정한 것과 다른 대상(user.txt)으로 실행됩니다.
 func noExtraArgs(fs *flag.FlagSet) error {
@@ -394,7 +412,7 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 	if err != nil {
 		return nil, err
 	}
-	var inputs, retryXML []string
+	var inputs, listXML []string // listXML: 읽은 목록에서 XML 표시가 붙은 줄
 	if targetsArg != "" {
 		if o.targetsPaste {
 			inputs = parseList(targetsArg)
@@ -402,12 +420,12 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 			inputs = splitTargets(targetsArg)
 		}
 	} else if retryFromPath != "" {
-		inputs, retryXML, err = loadRetryTargets(retryFromPath)
+		inputs, listXML, err = loadRetryTargets(retryFromPath)
 		if err != nil {
 			return nil, err
 		}
 	} else if o.user != "" || o.userXML == "" {
-		if inputs, err = loadList(o.user); err != nil {
+		if inputs, listXML, err = loadListXML(o.user); err != nil {
 			return nil, err
 		}
 	}
@@ -419,8 +437,12 @@ func prepare(o *commonOpts, targetsArg string, retryFromPath string) (*runContex
 			return nil, err
 		}
 	}
-	if retryFromPath != "" && o.routeXML {
-		xmlInputs = retryXMLInputs(inputs, retryXML, xmlInputs)
+	switch {
+	case !o.routeXML:
+	case retryFromPath != "":
+		xmlInputs = retryXMLInputs(inputs, listXML, xmlInputs)
+	default:
+		xmlInputs = addXMLInputs(listXML, xmlInputs)
 	}
 	if len(inputs)+len(xmlInputs) == 0 {
 		return nil, fmt.Errorf("대상이 비어 있습니다")

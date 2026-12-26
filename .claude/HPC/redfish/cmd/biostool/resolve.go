@@ -47,7 +47,7 @@ func (t Target) ListLine() string {
 	if t.Tag != "" {
 		line += " " + t.Tag
 	}
-	if t.XML { // -user 로 다시 읽을 때는 주석이고, -retry-from 은 이 표시로 XML(읽기 전용) 대상임을 안다
+	if t.XML { // -retry-from·-user 로 다시 읽으면 이 표시로 XML(읽기 전용) 대상임을 안다
 		line += " " + retryXMLMark
 	}
 	return line
@@ -132,14 +132,21 @@ func parseList(text string) []string {
 
 // loadList 는 user.txt 같은 대상 목록 파일을 읽습니다.
 func loadList(path string) ([]string, error) {
+	inputs, _, err := loadListXML(path)
+	return inputs, err
+}
+
+// loadListXML 은 loadList 와 같고, XML 표시(retryXMLMark)가 붙은 줄도 함께 돌려줍니다 (retry.txt 를 -user 로 다시 줄 때).
+func loadListXML(path string) ([]string, []string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("대상 목록 %s 이(가) 없습니다. user.txt.example 을 복사해 만드십시오", path)
+			return nil, nil, fmt.Errorf("대상 목록 %s 이(가) 없습니다. user.txt.example 을 복사해 만드십시오", path)
 		}
-		return nil, fmt.Errorf("대상 목록 %s: %w", path, err)
+		return nil, nil, fmt.Errorf("대상 목록 %s: %w", path, err)
 	}
-	return parseList(string(data)), nil
+	inputs := parseList(string(data))
+	return inputs, xmlMarked(string(data), inputs), nil
 }
 
 // loadRetryList 는 이전 결과 폴더의 재시도 목록을 읽습니다 (-retry-from).
@@ -186,24 +193,27 @@ func loadRetryTargets(pathOrDir string) ([]string, []string, error) {
 	if len(inputs) == 0 {
 		return nil, nil, fmt.Errorf("%w (%s 비어 있음)", errNoRetryTargets, retryPath)
 	}
-	var xml []string
-	for _, l := range parseList(string(data)) {
-		if xmlMarked(string(data), listHost(l)) {
-			xml = append(xml, l)
-		}
-	}
-	return inputs, xml, nil
+	return inputs, xmlMarked(string(data), inputs), nil
 }
 
-// xmlMarked 는 재시도 목록에서 host 의 첫 줄에 XML 표시가 있는지 봅니다 (parseList 도 첫 줄만 남깁니다).
-func xmlMarked(text, host string) bool {
+// xmlMarked 는 inputs 중 목록의 첫 줄에 XML 표시가 있는 것을 돌려줍니다 (parseList 도 첫 줄만 남깁니다).
+func xmlMarked(text string, inputs []string) []string {
+	marked := map[string]bool{}
 	for _, raw := range strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n") {
 		line, comment, _ := strings.Cut(raw, "#")
-		if f := strings.Fields(line); len(f) > 0 && f[0] == host {
-			return strings.HasPrefix("#"+comment, retryXMLMark)
+		if f := strings.Fields(line); len(f) > 0 {
+			if _, ok := marked[f[0]]; !ok {
+				marked[f[0]] = strings.HasPrefix("#"+comment, retryXMLMark)
+			}
 		}
 	}
-	return false
+	var out []string
+	for _, in := range inputs {
+		if marked[listHost(in)] {
+			out = append(out, in)
+		}
+	}
+	return out
 }
 
 // splitTargets 는 -targets 인자(쉼표 또는 공백 구분)를 대상 목록으로 바꿉니다.

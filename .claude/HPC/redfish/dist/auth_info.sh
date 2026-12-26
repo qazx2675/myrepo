@@ -16,7 +16,7 @@
 # 하는 일: 설치 폴더로 이동 → OS 에 맞는 바이너리 선택 → auth_info 실행.
 #   설치 폴더로 이동하므로 지금 폴더에 있는 같은 이름의 스크립트를 잘못 실행하지 않고,
 #   결과(results/, auth_info_out/)는 늘 설치 폴더에 모인다.
-#   -w, -hosts 의 상대경로는 부른 폴더에 그 파일이 있으면 그 기준, 없으면 설치 폴더 기준이다.
+#   -w, -hosts 의 상대경로는 부른 폴더 기준이다.
 set -euo pipefail
 caller="$PWD"
 cd "$(dirname "$(readlink -f "$0")")"
@@ -117,7 +117,7 @@ fi
 from_caller() { # <경로>
   case "$1" in
     "" | /*) printf '%s' "$1" ;;
-    *) if [ -e "$caller/$1" ]; then printf '%s' "$caller/$1"; else printf '%s' "$1"; fi ;;
+    *) printf '%s' "$caller/$1" ;; # 없어도 설치 폴더의 같은 이름 파일로 대신하지 않는다
   esac
 }
 

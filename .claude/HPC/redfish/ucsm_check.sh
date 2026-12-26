@@ -51,7 +51,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# 파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준으로 (lib.sh fix_path_args)
+# 파일·폴더 옵션의 상대경로는 호출한 폴더 기준으로 (lib.sh fix_path_args)
 fix_path_args "$caller_pwd"
 select_bin || exit 2
 

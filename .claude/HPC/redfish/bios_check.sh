@@ -66,7 +66,7 @@ while [ $# -gt 0 ]; do
       help_example check
       exit 0
       ;;
-    --profile)
+    -profile | --profile)
       if [ $# -lt 2 ]; then
         echo "오류: --profile 에는 프로파일 이름이 필요합니다." >&2
         exit 1
@@ -74,8 +74,8 @@ while [ $# -gt 0 ]; do
       profile="$2"
       shift 2
       ;;
-    --profile=*)
-      profile="${1#--profile=}"
+    -profile=* | --profile=*)
+      profile="${1#*=}"
       shift
       ;;
     *)
@@ -85,7 +85,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# 파일·폴더 옵션의 상대경로는 호출한 폴더에 있으면 그 기준으로 (lib.sh fix_path_args)
+# 파일·폴더 옵션의 상대경로는 호출한 폴더 기준으로 (lib.sh fix_path_args)
 fix_path_args "$caller_pwd"
 
 # 새 진입점 bios.sh 로 위임: 옛 방식 전용 옵션(-retry-from, -dry-run, -no-prompt, -stdin-ok, -list-max, -fail-max)이 없고,

@@ -21,7 +21,7 @@
 # bash encrypt.sh rf-host <호스트> 로 비밀번호를 저장하면 그 서버만 그 계정으로 만듭니다.
 # 비밀번호 변경(change)은 바이너리를 직접 쓰십시오: bin/auth_info_core account change (사용법.txt 참고).
 set -euo pipefail
-caller_pwd="$PWD" # -conf -user -from 등의 상대경로를 호출한 폴더 기준으로도 찾게 (lib.sh fix_path_args)
+caller_pwd="$PWD" # -conf -user -from 등의 상대경로를 호출한 폴더 기준으로 (lib.sh fix_path_args)
 cd "$(dirname "$0")"
 . ./lib.sh
 take_jump "$@"; set -- ${REST[@]+"${REST[@]}"} # -J <경유서버>

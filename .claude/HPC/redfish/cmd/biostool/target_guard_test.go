@@ -68,3 +68,26 @@ func TestCallerPath(t *testing.T) {
 		t.Fatal("환경변수가 없으면 그대로")
 	}
 }
+
+// 표시 붙은 retry.txt 를 -retry-from·-user 어느 쪽으로 다시 줘도 XML(읽기 전용) 대상으로 남는다.
+func TestPrepareKeepsXMLMark(t *testing.T) {
+	e := newRTEnv(t, 0, "")
+	p := e.writeFile("retry.txt", "10.0.0.1 #user-xml", "10.0.0.2")
+	for _, retry := range []string{p, ""} {
+		o := &commonOpts{conf: e.conf, hosts: e.hosts, routeXML: true, noHistory: true, fromDump: e.dir}
+		if retry == "" {
+			o.user = p
+		}
+		rc, err := prepare(o, "", retry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, x := range rc.Targets {
+			got[x.Input] = x.XML
+		}
+		if len(got) != 2 || !got["10.0.0.1"] || got["10.0.0.2"] {
+			t.Fatalf("retry=%q: %v", retry, got)
+		}
+	}
+}
