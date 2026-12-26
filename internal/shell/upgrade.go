@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"gosh/internal/rundir"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -106,6 +107,7 @@ type Handoff struct {
 	CshHist, VimRC      string
 	Hist                []string `json:",omitempty"` // 기록 파일이 없을 때만
 	Owner               int      // 세션을 처음 시작한 실행 파일의 주인 (없으면 0 = root)
+	RunDir              string   `json:",omitempty"` // 실행 파일 자리 (비면 /tmp — 1.24.0 까지의 세션)
 }
 
 // ---------------- 요청·상태 ----------------
@@ -382,7 +384,7 @@ func (s *Session) handoff() *Handoff {
 		KR: s.kr, ImeSys: s.imeSys, JumpVal: s.jumpVal, JumpOff: s.jumpOff, WatchOff: s.watchOff,
 		Aliases: keysOf(s.aliases), EnvSet: keysOf(s.envSet),
 		ShellPATH: s.shellPATH, ComplMod: s.complMode, CshHist: s.cshHistFile, VimRC: s.vimrcPath,
-		Owner: s.up.owner,
+		Owner: s.up.owner, RunDir: rundir.Current(),
 	}
 	if s.cfg.HistPath == "" {
 		n, i := 0, len(s.hist.Entries)
@@ -554,6 +556,7 @@ func resumeSetup(h *Handoff, version string) (_ *Session, err error) {
 	}()
 	cfg := Config{Home: h.Home, Shell: h.Shell, Version: version, HistPath: h.HistPath, NoStatus: h.NoStatus,
 		Login: h.Login, Guard: h.Guard, Debug: h.Debug, Auto: h.Auto}
+	rundir.Set(h.RunDir)
 	s := newSession(cfg)
 	unix.SetNonblock(h.PTM, true)
 	s.ptm, s.ptmFd, s.slaveName, s.shellPid = os.NewFile(uintptr(h.PTM), "/dev/ptmx"), h.PTM, h.Slave, h.ShellPID
@@ -662,6 +665,7 @@ func Rescue(h *Handoff, version string, cause error) (int, error) {
 			setWinsize(h.PTM, rows, cols)
 		}
 	}
+	rundir.Set(h.RunDir)
 	mark := func() {
 		sess.WriteMarker(sess.Marker{Version: version, Home: h.Home, Seq: h.Seq, State: sess.StateFailed + " 이어받지 못해 기본 화면으로 계속함"})
 	}

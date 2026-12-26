@@ -2,11 +2,13 @@
 package shell
 
 import (
+	"gosh/internal/rundir"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -491,7 +493,7 @@ func (s *Session) runBlock(lines []string) {
 		refuse(why)
 		return
 	}
-	f, err := os.CreateTemp("", "gosh_paste_*")
+	f, err := os.CreateTemp(rundir.Dir(), "gosh_paste_"+strconv.Itoa(os.Getuid())+"_"+strconv.Itoa(os.Getpid())+"_*")
 	if err == nil {
 		_, err = f.WriteString(strings.Join(s.convertBlock(lines), "\n") + "\n")
 		if cerr := f.Close(); err == nil {

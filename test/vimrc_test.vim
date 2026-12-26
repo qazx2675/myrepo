@@ -48,6 +48,14 @@ call GoshF4(0)
 call Check('F4 합침 되돌림', ['a', '   b', 'c'])
 " :T :V 범위
 enew!
+silent! %delete _
+call setline(1, ['', 'a', '', '', 'b', '  ', ''])
+call GoshDelBlank()
+call Check('F7 빈 줄 삭제', ['a', 'b', '  '])
+call GoshDelBlank()
+call Check('F7 빈 줄 없음', ['a', 'b', '  '])
+silent! %delete _
+
 call setline(1, ['a bb', 'ccc d', 'e f'])
 2,3T
 call Check(':T', ['a bb', 'ccc  d', 'e    f'])

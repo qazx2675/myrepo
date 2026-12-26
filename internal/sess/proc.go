@@ -4,6 +4,7 @@
 package sess
 
 import (
+	"gosh/internal/rundir"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ type proc struct {
 	Env                                map[string]string // 아래 envKeys 만
 }
 
-var envKeys = map[string]bool{"GOSH_PID": true, "GOSH_ACTIVE": true, "GOSH_HOME": true, "TMPDIR": true}
+var envKeys = map[string]bool{"GOSH_PID": true, "GOSH_ACTIVE": true, "GOSH_HOME": true, "TMPDIR": true, rundir.Env: true}
 
 // parseStat 은 /proc/<pid>/stat 한 줄을 읽는다. comm 에는 공백·괄호가 들어갈 수 있어 마지막 ")" 로 나눈다.
 func parseStat(s string) (p proc, ok bool) {

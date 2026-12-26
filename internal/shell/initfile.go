@@ -1,10 +1,12 @@
 package shell
 
 import (
+	"gosh/internal/rundir"
 	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -34,7 +36,7 @@ func prepareEtc(home, name string, builtin []byte) (string, func()) {
 		return path, func() {}
 	}
 	data = bytes.ReplaceAll(data, []byte("\r"), nil)
-	dir, err := os.MkdirTemp("", "gosh-init-")
+	dir, err := os.MkdirTemp(rundir.Dir(), "gosh-init-"+strconv.Itoa(os.Getuid())+"-"+strconv.Itoa(os.Getpid())+"-")
 	if err != nil {
 		return path, func() {}
 	}

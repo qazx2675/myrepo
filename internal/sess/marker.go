@@ -1,6 +1,7 @@
 package sess
 
 import (
+	"gosh/internal/rundir"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 
 // 세션 표지: 실행 중인 gosh 의 버전·능력을 다른 프로세스가 읽기만으로 알 수 있게 하는 작은 파일.
 //
-//	위치: <세션의 TMPDIR 또는 /tmp>/gosh_ver_<uid>_<gosh pid>   (0600, 정상 종료 때 지움)
+//	위치: <GOSH_HOME>/run/<서버이름> (못 쓰면 세션의 TMPDIR 또는 /tmp)/gosh_ver_<uid>_<gosh pid>   (0600, 정상 종료 때 지움)
 //	내용:
 //	  gosh-session 1
 //	  version=<버전>
@@ -63,13 +64,13 @@ func WriteMarker(m Marker) {
 	if m.Seq > 0 {
 		body += "seq=" + strconv.Itoa(m.Seq) + "\nstate=" + one.Replace(m.State) + "\n"
 	}
-	f, err := os.CreateTemp("", ".gosh_ver_*")
+	f, err := os.CreateTemp(rundir.Dir(), ".gosh_ver_"+strconv.Itoa(os.Getuid())+"_"+strconv.Itoa(p.PID)+"_*")
 	if err != nil {
 		return
 	}
 	_, werr := f.WriteString(body)
 	cerr := f.Close()
-	if werr != nil || cerr != nil || os.Rename(f.Name(), markerPath(os.TempDir(), os.Getuid(), p.PID)) != nil {
+	if werr != nil || cerr != nil || os.Rename(f.Name(), markerPath(rundir.Dir(), os.Getuid(), p.PID)) != nil {
 		os.Remove(f.Name()) // 방금 만든 자기 임시 파일
 	}
 }

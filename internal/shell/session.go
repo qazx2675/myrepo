@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"gosh/internal/rundir"
 	"bytes"
 	"errors"
 	"fmt"
@@ -235,6 +236,8 @@ func Run(cfg Config) (int, error) {
 	if !isTerminal(0) || !isTerminal(1) {
 		return 1, errors.New("gosh 는 터미널에서만 실행할 수 있습니다 (표준입력/출력이 터미널이 아님)")
 	}
+	rundir.Set(rundir.Prepare(cfg.Home))
+	go sweepRuntime(rundir.Current())
 	s := newSession(cfg)
 	s.up.owner = exeOwner()
 	defer s.closeTTY()
@@ -347,7 +350,7 @@ func (s *Session) childEnv() []string {
 			k = e[:i]
 		}
 		switch k {
-		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", "PATH", "VIMINIT", "GOMAXPROCS":
+		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, "PATH", "VIMINIT", "GOMAXPROCS":
 			continue
 		}
 		env = append(env, e)
@@ -371,6 +374,9 @@ func (s *Session) childEnv() []string {
 		"VIMINIT=source "+vimEscape(s.vimrc()),
 		"GOSH_VIMRC="+vimEscape(s.vimrc()), // gosh.csh 가 VIMINIT 을 다시 정할 때 쓴다
 	)
+	if d := rundir.Current(); d != "" {
+		env = append(env, rundir.Env+"="+d)
+	}
 	return env
 }
 
@@ -614,7 +620,7 @@ func (s *Session) hangup() {
 
 // removeRuntime 은 이 세션의 임시 파일과 표지를 지운다.
 func removeRuntime() {
-	for _, k := range []string{"hlstate", "hl", "cd", "ver"} {
+	for _, k := range []string{"hlstate", "hl", "cd", "pick", "ver"} {
 		os.Remove(RuntimeFile(k))
 	}
 }

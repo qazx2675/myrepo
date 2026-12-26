@@ -565,6 +565,11 @@ fi
 # 다른 사용자·다른 서버도 읽고 실행할 수 있게 (기록 폴더는 주인만)
 chmod 755 "$DEST" "$DEST/bin" "$DEST/etc" 2>/dev/null || true
 chmod 700 "$DEST/var" 2>/dev/null || true
+# 실행 중 파일 자리: <설치>/run/<서버이름> (1777). 링크는 건드리지 않는다
+for d in "$DEST/run" "$DEST/run/$(uname -n)"; do
+  [ -L "$d" ] && break
+  mkdir -p "$d" 2>/dev/null && chmod 1777 "$d" 2>/dev/null || true
+done
 
 make_stats
 

@@ -23,7 +23,7 @@
 | internal/shell/bars.go | 창 크기 변경(SIGWINCH)·화면 지우기 때 상태창을 맨 아래 한 벌로 유지 |
 | internal/shell/lk.go | lk 바로가기: 등록·이동·목록·지우기·번호 바꾸기(-n), 상태줄 아래 줄 배치(너비에 맞춰 최대 3줄), Esc+번호 이동 |
 | internal/shell/paste.go | 여러 줄 붙여넣기 안전장치 (y 실행 · e 한 줄 · Esc 취소) |
-| internal/shell/builtins.go | 내장 명령(help, ghist), F2 도구 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(/tmp/gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |
+| internal/shell/builtins.go | 내장 명령(help, ghist), F2 도구 도움말, mn cd 파일 처리, cmdpick 입력줄 파일(gosh_pick_<uid>_<pid>, 본인 소유 일반 파일만) |
 | internal/shell/mnstats.go | lk Esc 이동을 mn(toolhub) mn_stats.log 에 한 줄 더하기 (뒤에서, 파일 안 만듦, GOSH_MN_STATS off) |
 | internal/shell/hlstore.go | hl 지정 목록 저장·불러오기 (var/hl.<사용자> 또는 ~/.gosh/hl, 다른 창·다른 서버 변경을 명령마다 반영, NFS 묵은 시각 피하려 열어서 읽기) |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
@@ -48,7 +48,8 @@
 | share/etc/gosh.csh | 하위 셸에 source 되는 세션 초기화 (프롬프트 표지, edit 끄기, PATH, VIMINIT) |
 | share/etc/vimrc | 격리 Vim 설정 (F6·F1 치트시트 오른쪽 자동 열림, F3 표 정렬, F4 펴기/합치기, F5 명령 찾기, 한글 상태 명령 langmap, 마우스 휠, vimdiff 보호) |
 | share/cshrc | NFS 공용 계정용 `.cshrc` 틀 (gosh 별칭만 등록) |
-| share/bin/mn | toolhub 래퍼 (mn/mnc), /tmp cd 파일 |
+| share/bin/mn | toolhub 래퍼 (mn/mnc), cd 파일 |
+| internal/rundir | 실행 중 파일의 자리와 이름 |
 | dist/gosh/ | 그대로 복사해 쓰는 <GOSH_HOME> (빌드된 gosh + 번들 도구) |
 | setup.sh / install.sh | 오프라인 빌드 / 설치 |
 | e2e_test.go | 실제 tcsh 위 PTY 통합 시험 |
@@ -61,7 +62,7 @@
 
 ## 접속을 끊지 않는 교체 (v1.20.0)
 
-표지 파일 `$TMPDIR|/tmp/gosh_ver_<uid>_<pid>` (0600, 첫 줄 `gosh-session 1`)
+표지 파일 `<GOSH_HOME>/run/<서버이름>/gosh_ver_<uid>_<pid>` (못 쓰면 `$TMPDIR|/tmp`) (0600, 첫 줄 `gosh-session 1`)
 
 | 항목 | 뜻 |
 |---|---|
@@ -81,6 +82,14 @@
 믿는 주인: root, 세션 사용자, 세션을 처음 시작한 실행 파일의 주인(관리자 계정이 NFS 에 설치한 경우, 교체 뒤에도 이어짐). 아무나 쓸 수 있으면 거절하고, root 세션이거나 다른 사용자의 파일이면 그룹이 쓸 수 있어도 거절.
 
 표지는 10분마다 다시 씀 (systemd-tmpfiles 가 /tmp 의 10일 지난 파일을 지움. 지워지면 1.19.0 이하로 보임).
+
+## 실행 중 파일 자리 (v1.25.0, internal/rundir)
+
+- 세션 시작 때 `rundir.Prepare` 가 한 번 정하고 하위 셸에 `GOSH_RUN` 으로 알린다. `hl`·`mn`·`cmdpick` 은 그 값을 쓰고, 없으면 `/tmp`.
+- 폴더 주인은 안의 이름을 바꿀 수 있으므로 root·설치 폴더 주인·나 가 주인인 폴더만 쓴다. 새로 만드는 것은 root 와 설치 폴더 주인만.
+- 교체(handoff)는 `RunDir` 를 넘긴다. 1.24.0 에서 올라온 세션은 비어 있어 `/tmp` 를 계속 쓴다.
+- gosh 는 cd·pick·hl 파일을 `/tmp` 에서도 읽는다 (예전 판 도구가 거기에 적음).
+- 시작할 때 `sweepRuntime` 이 끝난 gosh 의 내 파일을 지운다.
 
 상태 구분
 

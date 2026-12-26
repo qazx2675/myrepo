@@ -4,6 +4,7 @@ package main
 // tcsh 가 없거나 -short 이면 건너뛴다.  실행: go test -mod=vendor -run E2E -v .
 
 import (
+	"gosh/internal/rundir"
 	"bytes"
 	"fmt"
 	"os"
@@ -1011,7 +1012,7 @@ func TestE2EVimAndStatus(t *testing.T) {
 func TestE2EMnCdFile(t *testing.T) {
 	p := startGosh(t, 24, 100)
 	d := t.TempDir()
-	cdf := filepath.Join(os.TempDir(), fmt.Sprintf("gosh_cd_%d_%d", os.Getuid(), p.cmd.Process.Pid))
+	cdf := filepath.Join(rundir.Path(buildHome(t)), fmt.Sprintf("gosh_cd_%d_%d", os.Getuid(), p.cmd.Process.Pid))
 	os.WriteFile(cdf, []byte(`cd "`+d+`"`+"\n"), 0600)
 	p.run("", "[mn] → "+d)
 	p.run("pwd", d)
@@ -1090,7 +1091,7 @@ func TestE2ECRLFConfigFromBash(t *testing.T) {
 	if _, ok := p.exitCode(3 * time.Second); !ok {
 		t.Fatal("exit 안 됨")
 	}
-	if m, _ := filepath.Glob(filepath.Join(os.TempDir(), "gosh-init-*")); len(m) > 0 {
+	if m, _ := filepath.Glob(filepath.Join(rundir.Path(home), "gosh-init-*")); len(m) > 0 {
 		t.Fatalf("임시 사본이 남음: %v", m)
 	}
 }

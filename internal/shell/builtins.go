@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"gosh/internal/rundir"
 	"fmt"
 	"gosh/internal/guide"
 	"os"
@@ -85,8 +86,8 @@ func (s *Session) ghistList(pat string) {
 	fmt.Fprintf(&s.out, "\x1b[2m기록 파일: %s\x1b[0m\r\n", s.cfg.HistPath)
 }
 
-// RuntimeFile 은 이 gosh 세션의 호스트 로컬 /tmp 파일 경로이다 (NFS 를 쓰지 않음).
-func RuntimeFile(kind string) string { return RuntimeFileFor(kind, strconv.Itoa(os.Getpid())) }
+// RuntimeFile 은 이 gosh 세션의 파일 경로이다 (<GOSH_HOME>/run/<서버이름>, 못 쓰면 /tmp).
+func RuntimeFile(kind string) string { return runtimeIn(rundir.Dir(), kind, strconv.Itoa(os.Getpid())) }
 
 // ClientRuntimeFile 은 gosh 안에서 실행된 도구(hl 등)가 부모 gosh 의 파일을 가리킬 때 쓴다.
 func ClientRuntimeFile(kind string) string {
@@ -94,18 +95,27 @@ func ClientRuntimeFile(kind string) string {
 	if pid == "" {
 		pid = strconv.Itoa(os.Getppid())
 	}
-	return RuntimeFileFor(kind, pid)
+	return runtimeIn(rundir.ClientDir(), kind, pid)
 }
 
-// RuntimeFileFor 는 /tmp/gosh_<종류>_<uid>_<gosh pid> 경로를 만든다.
-func RuntimeFileFor(kind, pid string) string {
-	return filepath.Join(os.TempDir(), "gosh_"+kind+"_"+strconv.Itoa(os.Getuid())+"_"+pid)
+// runtimeIn 은 <dir>/gosh_<종류>_<uid>_<gosh pid> 경로를 만든다.
+func runtimeIn(dir, kind, pid string) string {
+	return filepath.Join(dir, "gosh_"+kind+"_"+strconv.Itoa(os.Getuid())+"_"+pid)
+}
+
+// readRuntime 은 이 세션 앞으로 온 파일을 읽고 지운다. 예전 판 도구(cmdpick·mn)는 /tmp 에 적으므로 거기도 본다.
+func readRuntime(kind string) ([]byte, bool) {
+	b, ok := readSideFile(RuntimeFile(kind))
+	if !ok && rundir.Current() != "" {
+		b, ok = readSideFile(runtimeIn(os.TempDir(), kind, strconv.Itoa(os.Getpid())))
+	}
+	return b, ok
 }
 
 // checkSideFiles 는 mn(cd 파일)·hl(제어 파일)이 남긴 요청을 처리한다. 숨은 명령을 보냈으면 true.
 func (s *Session) checkSideFiles() bool {
 	s.hlSideFile()
-	b, ok := readSideFile(RuntimeFile("cd"))
+	b, ok := readRuntime("cd")
 	if !ok {
 		return false
 	}
@@ -135,11 +145,11 @@ func (s *Session) checkSideFiles() bool {
 	return true
 }
 
-// pickSideFile 은 cmdpick 이 고른 명령(/tmp/gosh_pick_<uid>_<gosh pid>)을 다음 프롬프트의 입력줄에 넣는다.
+// pickSideFile 은 cmdpick 이 고른 명령(gosh_pick_<uid>_<gosh pid>)을 다음 프롬프트의 입력줄에 넣는다.
 // 실행하지 않는다 (사용자가 Enter). 첫 줄은 커서 위치(front|end), 둘째 줄이 명령이다.
 // 다른 사용자가 만든 파일·링크는 읽지 않는다.
 func (s *Session) pickSideFile() {
-	b, ok := readSideFile(RuntimeFile("pick"))
+	b, ok := readRuntime("pick")
 	if !ok {
 		return
 	}

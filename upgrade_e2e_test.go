@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gosh/internal/rundir"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,6 +26,7 @@ func upHome(t *testing.T) (home, tmp string, install func(src string)) {
 	t.Helper()
 	base := buildHome(t)
 	home, tmp = t.TempDir(), t.TempDir()
+	upRun = rundir.Path(home)
 	os.Chmod(home, 0755)
 	exec.Command("cp", "-a", filepath.Join(base, "etc"), filepath.Join(base, "var"), home).Run()
 	os.Mkdir(filepath.Join(home, "bin"), 0755)
@@ -96,8 +98,11 @@ func sameProc(t *testing.T, what string, p procID) {
 	}
 }
 
+// upRun 은 upHome 이 만든 설치 폴더의 실행 파일 자리이다.
+var upRun string
+
 func markerOf(tmp string, pid int) string {
-	b, _ := os.ReadFile(filepath.Join(tmp, fmt.Sprintf("gosh_ver_%d_%d", os.Getuid(), pid)))
+	b, _ := os.ReadFile(filepath.Join(upRun, fmt.Sprintf("gosh_ver_%d_%d", os.Getuid(), pid)))
 	return string(b)
 }
 
@@ -735,7 +740,7 @@ func TestE2EDoctorStop(t *testing.T) {
 	install("8.0.2") // a·b 는 옛 버전이 된다
 	c, pc := mk()    // 새 버전: 대상이 아님
 	for _, p := range []int{pa, pb} {
-		os.Remove(filepath.Join(tmp, fmt.Sprintf("gosh_ver_%d_%d", os.Getuid(), p)))
+		os.Remove(filepath.Join(upRun, fmt.Sprintf("gosh_ver_%d_%d", os.Getuid(), p)))
 	}
 	aSh, bSh, cSh := childOf(t, pa, "tcsh"), childOf(t, pb, "tcsh"), childOf(t, pc, "tcsh")
 

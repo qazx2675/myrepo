@@ -1,6 +1,7 @@
 package sess
 
 import (
+	"gosh/internal/rundir"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -186,7 +187,10 @@ func Collect(o Opts) Snapshot {
 		if child == nil {
 			continue
 		}
-		tmp := p.Env["TMPDIR"]
+		tmp := child.Env[rundir.Env] // 세션이 하위 셸에 알린 자리
+		if !filepath.IsAbs(tmp) {
+			tmp = p.Env["TMPDIR"]
+		}
 		if tmp == "" {
 			tmp = "/tmp"
 		}
@@ -351,19 +355,6 @@ func isOrphan(all map[int]*proc, p *proc) bool {
 	return o == nil || (o.Exe != "" && !isGoshExe(o.Exe))
 }
 
-// tmpKinds 는 gosh 가 /tmp 에 gosh_<종류>_<uid>_<pid> 로 만드는 파일이다.
-var tmpKinds = map[string]bool{"cd": true, "hl": true, "hlstate": true, "pick": true, "ver": true}
-
-func parseTmpName(name string) (uid, pid int, ok bool) {
-	f := strings.Split(name, "_")
-	if len(f) != 4 || f[0] != "gosh" || !tmpKinds[f[1]] {
-		return 0, 0, false
-	}
-	uid, e1 := strconv.Atoi(f[2])
-	pid, e2 := strconv.Atoi(f[3])
-	return uid, pid, e1 == nil && e2 == nil && uid >= 0 && pid > 0
-}
-
 // staleTmp 는 끝난 gosh 가 남긴 임시 파일을 센다 (Lstat 만, 열지 않음).
 // 그 PID 가 아직 gosh 이거나 무엇인지 알 수 없으면 세지 않는다.
 func staleTmp(all map[int]*proc, dirs []string, viewer int) (n int, size int64) {
@@ -379,7 +370,7 @@ func staleTmp(all map[int]*proc, dirs []string, viewer int) (n int, size int64) 
 			continue
 		}
 		for _, e := range ents {
-			uid, pid, ok := parseTmpName(e.Name())
+			uid, pid, ok := rundir.ParseName(e.Name())
 			if !ok || (viewer != 0 && uid != viewer) {
 				continue
 			}

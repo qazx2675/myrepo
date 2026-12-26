@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gosh/internal/rundir"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,7 @@ func TestE2EDoctor(t *testing.T) {
 	tmp := t.TempDir()
 	s := startGoshAt(t, home, 30, 100, "TMPDIR="+tmp)
 	pid := s.cmd.Process.Pid
-	marker := filepath.Join(tmp, "gosh_ver_"+strconv.Itoa(os.Getuid())+"_"+strconv.Itoa(pid))
+	marker := filepath.Join(rundir.Path(home), "gosh_ver_"+strconv.Itoa(os.Getuid())+"_"+strconv.Itoa(pid))
 	b, err := os.ReadFile(marker)
 	if err != nil || !strings.HasPrefix(string(b), "gosh-session 1\nversion=") || !strings.Contains(string(b), "\nhome="+home+"\n") {
 		t.Fatalf("표지: %v %q", err, b)

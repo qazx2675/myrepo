@@ -10,7 +10,7 @@ RHEL 8.10 GNOME Terminal 에서 기존 `csh/tcsh` 와 시스템 설정을 **전�
 - bash 습관 브리지: `export K=V` → `setenv`, `$(..)`·`2>&1`·`for` 등은 자동으로 bash 실행
 - 내장 도구: `ipinfo`(DNS/DHCP MAC 조회), `unzi`(압축 자동 해제), `hl`(경로 기준 강조) + `kspart`(PXE 파티션 변경) + 번들 `gossh`·`goscp`·`mn`·`mnc`·`cmdpick`·`srv_handover`
 - F2 "도구 도움말": 도구 설명(`etc/help.txt` 의 `== 도구`, 고쳐 쓸 수 있음)과 안내만. 전체 설명은 `gosh -h`, 경로 목록은 `mn`·`mnc`
-- 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F6(F1) 치트시트, F2 도구 도움말, vimdiff 보호
+- 격리 Vim 설정(VIMINIT): F3 표 정렬 · F4 펴기/합치기(선택 없이 바로), F7 빈 줄 삭제, F6(F1) 치트시트, F2 도구 도움말, vimdiff 보호
 
 작업 흐름은 [WORKFLOW.md](WORKFLOW.md), 폴더별 역할은 [ARCHITECTURE.md](ARCHITECTURE.md), 원래 설계는 [PLAN.md](PLAN.md) 를 참고하세요.
 
@@ -67,6 +67,17 @@ cd gosh
 bash setup.sh         # → dist/gosh/bin/gosh, bin/kspart, dist/gosh/SHA256SUMS, dist/gosh-linux-amd64.tar.gz
 ```
 
+### 실행 중 파일 (v1.25.0)
+
+| 항목 | 내용 |
+|---|---|
+| 자리 | `<설치 경로>/run/<서버이름>/` (1777: 누구나 만들고, 남의 파일은 못 지움) |
+| 파일 | `gosh_ver_`·`gosh_cd_`·`gosh_pick_`·`gosh_hl_`·`gosh_hlstate_`·`gosh_paste_`·`gosh-init-` (이름에 계정 번호와 gosh PID) |
+| 지우는 때 | 세션이 끝날 때. 강제 종료로 남은 것은 다음에 gosh 를 시작할 때 내 계정 것만 지움 (`/tmp` 포함) |
+| `/tmp` 를 쓰는 경우 | `run/<서버이름>` 이 없고 만들 수 없을 때(root 와 설치 폴더 주인만 만듦), 쓸 수 없을 때, 1.24.0 이하에서 시작한 세션 |
+
+설치 폴더가 NFS 면 이 파일도 NFS 에 생깁니다. **서버 이름이 같은 장비 두 대가 설치 폴더를 공유하면** 한쪽이 다른 쪽의 살아 있는 세션 파일을 지울 수 있습니다.
+
 ### 1-3. 설치
 
 ```bash
@@ -93,7 +104,7 @@ bash install.sh /NFS/경로/gosh   # 경로를 바로 적어도 됨 (-y 를 붙�
 - **root squash**: NFS 는 보통 root 를 nobody 로 바꾸므로 `sudo` 로는 쓸 수 없는 경우가 많습니다. 그 폴더 주인 계정으로 sudo 없이 실행하십시오 (쓸 수 없으면 install.sh 가 이렇게 안내합니다).
 - **여러 서버가 같은 경로를 쓸 때**: 업그레이드할 때 실행 파일을 지우지 않고 `.gosh.old.날짜` 로 옆에 옮긴 뒤 새 파일을 넣습니다. 다른 서버에서 gosh 를 쓰는 중이어도 멈추지 않고, 7일 지난 예전 파일은 다음 설치 때 지웁니다.
 - **명령 기록**: 설치 폴더가 NFS 위면 서버마다 `var/history.<서버이름>` 에 따로 적습니다 (여러 서버가 한 파일에 동시에 쓰면 줄이 섞일 수 있음). 다른 계정은 설치 폴더에 쓸 수 없으므로 자기 `~/.gosh/history` 를 씁니다.
-- **잠금**: gosh 는 파일 잠금(flock)을 쓰지 않습니다. 세션마다 쓰는 임시 파일은 서버 로컬 `/tmp` 에만 둡니다.
+- **잠금**: gosh 는 파일 잠금(flock)을 쓰지 않습니다. 세션마다 쓰는 파일은 `<설치 경로>/run/<서버이름>/` 에 둡니다(아래 "실행 중 파일").
 - 다른 계정도 쓸 수 있도록 bin·etc 는 읽기·실행 권한(755/644), 기록 폴더 var 는 주인만(700) 으로 맞춥니다.
 - 이미 설치된 경로에 다시 실행하면 **바뀐 파일만** 바꾸는 업그레이드입니다.
 - **서버에 따로 설치된 gossh·goscp (v1.14.2)**: `/usr/local/bin` 이 PATH 에서 gosh 번들보다 앞이라, 그곳에 gossh·goscp 가 있으면 그쪽이 실행됩니다. 설치 끝에 그 파일이 번들과 내용이 다르면 두 파일의 날짜·크기를 보여 주고 `/usr/local/bin/gossh 를 번들 판으로 바꿀까요? (예전 파일은 백업) [y/N]` 을 한 번 묻습니다. `y` 일 때만 예전 파일을 `/usr/local/bin/.gossh.gosh-bak.날짜`(실행 권한 뺌)로 백업하고, 권한·소유자를 그대로 둔 채 바꿉니다(실행 중이어도 됨). 그냥 Enter 하면 바꾸지 않고, 같은 두 파일로는 다음 설치에서 다시 묻지 않습니다. 없는 파일은 만들지 않고 링크는 고치지 않으며, `-y`·터미널 없이 실행하거나 쓸 권한이 없으면 root 로 칠 명령만 보여 줍니다.
@@ -485,12 +496,13 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | 마우스 휠 | vim 안에서 휠로 스크롤 (그냥 vim 의 기본처럼 `mouse=a`). 터미널 드래그 복사는 Shift+드래그. 끄기: `setenv GOSH_VIM_MOUSE off` |
 | `F2` | 도구 도움말 (아래 창) |
 | `:q` | 치트시트·경로 창이 열려 있어도 한 번에 종료 |
+| `F7` | 빈 줄 모두 삭제 (`:g/^$/d`). 입력 모드에서도 됩니다. `u` 로 되돌립니다 |
 | `F5` · `:Find 단어` | 명령 찾기: 하고 싶은 일을 한글로 치면 맞는 vim 명령을 보여 줌 (예: `줄 삭제`, `바꾸기`, `줄번호`, `한글 깨짐`) |
 
 - F3·F4 는 입력 모드·일반 모드·선택 모드 어디서나 같은 키로 동작합니다.
 - `vimdiff` / `vim -d` / `:diffthis` (`&diff`) 에서는 정렬(F3·F4)을 막고, 치트시트는 세로 분할 없이 하단 창으로 열며 내용이 diff 단축키(`]c` `[c` `do` `dp` …)로 바뀝니다. diff 색상과 colorscheme 은 건드리지 않습니다.
 - `~/.vimrc` 도 함께 쓰려면 `setenv GOSH_VIM_USERRC 1`.
-- GNOME Terminal 은 F1(도움말)·F10(메뉴)·F11(전체 화면)을 터미널이 가져갑니다. gosh 는 F1 대신 F6 을 쓰고 F10·F11 은 쓰지 않습니다 (F2~F6·F9 는 GNOME Terminal 기본 단축키와 겹치지 않음).
+- GNOME Terminal 은 F1(도움말)·F10(메뉴)·F11(전체 화면)을 터미널이 가져갑니다. gosh 는 F1 대신 F6 을 쓰고 F10·F11 은 쓰지 않습니다 (F2~F7·F9 는 GNOME Terminal 기본 단축키와 겹치지 않음).
 - F1 도 gosh 에 넘기려면: GNOME Terminal **편집 → 기본 설정 → 바로 가기 키**에서 "도움말 → 목차(F1)" 를 골라 Backspace 로 비우십시오.
 
 ---

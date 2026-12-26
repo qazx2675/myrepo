@@ -232,6 +232,24 @@ xnoremap <silent> <F4> :<C-U>call GoshF4(1)<CR>
 command! -range=0 T if <count> | call GoshTable(<line1>, <line2>) | else | call GoshF3(0) | endif
 command! -range=0 V if <count> | call GoshToggle([<line1>, <line2>]) | else | call GoshF4(0) | endif
 
+" ---------------------------------------------------------------- F7 빈 줄 모두 삭제 (:g/^$/d)
+function! GoshDelBlank()
+  if !&modifiable
+    echo '[gosh] 고칠 수 없는 창입니다'
+    return
+  endif
+  let l:before = line('$')
+  let l:view = winsaveview()
+  " _ 레지스터: 방금 복사해 둔 내용(p)을 덮지 않는다. 빈 줄이 없어도 오류를 내지 않는다
+  silent! keeppatterns g/^$/d _
+  call winrestview(l:view)
+  let l:n = l:before - line('$')
+  redraw
+  echo l:n > 0 ? '[gosh] 빈 줄 ' . l:n . '개 삭제 (u 로 되돌리기)' : '[gosh] 빈 줄이 없습니다'
+endfunction
+nnoremap <silent> <F7> :<C-U>call GoshDelBlank()<CR>
+inoremap <silent> <F7> <C-O>:call GoshDelBlank()<CR>
+
 " ---------------------------------------------------------------- F6(F1) 치트시트
 let s:main_lines = [
       \ ' gosh Vim 치트시트                      위치 바꾸기 :Cheat 오른쪽',
@@ -250,6 +268,7 @@ let s:main_lines = [
       \ '             F4   펴기/합치기 (1줄 1항목 ↔ 한 줄), 바로 다시 F4 = 원래 모양',
       \ '             선택 없이 누르면 커서 문단(빈 줄 사이), 선택했으면 선택 줄만',
       \ '             입력 모드에서도 같은 키 · :T :V 명령도 같음',
+      \ '             F7   빈 줄 모두 삭제 (:g/^$/d)',
       \ '',
       \ ' 외부 필터   :%!sort -u    :%!column -t    :%!grep 키워드',
       \ '             :.!ipinfo -mac -w %    :.!date    :r !ls /etc/',
@@ -286,6 +305,7 @@ let s:side_lines = [
       \ '   F3 표 정렬 (열 맞춤)',
       \ '   F4 펴기/합치기, 다시 F4 = 원래',
       \ '   (선택하면 선택 줄만, 입력 중에도)',
+      \ '   F7 빈 줄 모두 삭제',
       \ ' 외부 필터',
       \ '   :%!sort -u    :%!column -t',
       \ '   :.!ipinfo -mac -w %',

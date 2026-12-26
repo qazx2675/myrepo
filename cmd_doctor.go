@@ -2,6 +2,7 @@
 package main
 
 import (
+	"gosh/internal/rundir"
 	"bytes"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ type doctor struct {
 // doctorOpts: GOSH_DOCTOR_PIDS 는 시험용 — 그 PID 의 세션만 본다.
 func (d *doctor) opts(sample time.Duration) sess.Opts {
 	self, _ := os.Executable()
-	o := sess.Opts{ProcRoot: "/proc", DevRoot: "/dev", TmpDirs: []string{os.TempDir(), "/tmp"},
+	o := sess.Opts{ProcRoot: "/proc", DevRoot: "/dev", TmpDirs: []string{rundir.Path(d.home), os.TempDir(), "/tmp"},
 		Home: d.home, Version: Version, SelfExe: self, Self: os.Getpid(), Viewer: os.Getuid(), Sample: sample}
 	if v := os.Getenv("GOSH_DOCTOR_PIDS"); v != "" {
 		o.Only, o.TmpDirs = map[int]bool{}, []string{os.TempDir()}
