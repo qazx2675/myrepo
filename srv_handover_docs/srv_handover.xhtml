@@ -8,7 +8,7 @@
 
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover_os8</code> 입니다. 이 문서는 v1.1.1 기준입니다.</p>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover_os8</code> 입니다. 이 문서는 v1.1.2 기준입니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
@@ -101,7 +101,7 @@
   <ac:plain-text-body><![CDATA[2026-12-01,R650,DELL,example-web01,웹,A사업부,OFF,N,
 2027-01-15,DL380,HPE,example-db01,DB,B사업부,ON,N,신규 입고]]></ac:plain-text-body>
 </ac:structured-macro>
-<p>목록에 오류가 있으면 <code>srv_handover</code> 는 이전 목록을 계속 씁니다. 화면에 줄 번호와 이유가 나옵니다.</p>
+<p>목록에 오류가 있으면 <code>srv_handover</code> 는 이전 목록을 계속 씁니다. 화면에 줄 번호와 이유가 나옵니다. 오류가 있는 동안 <code>srv_handover</code> 는 점검(<code>r</code>, <code>check</code>)을 중단합니다. 아무 서버에도 접속하지 않고 상태를 유지하며, <code>check</code> 는 종료 코드 1 로 끝납니다. 다음 양식에 맞게 고칩니다: 서비스일자, 모델, 벤더, hostname, 업무, 사업부, HT(ON|OFF), 투입여부(Y|N), 비고(생략 가능).</p>
 
 <h3>2.2 srv_handover.conf 의 설정 키는 무엇이 있나?</h3>
 <table>
@@ -190,7 +190,7 @@
   <li><code>r</code> 로 점검합니다. 접속되는 서버는 <code>확인필요</code> 가 됩니다.</li>
   <li><code>c</code> 를 눌러 확인 요청 문구를 복사합니다. 엔지니어에게 보냅니다.</li>
   <li>확인을 받은 서버를 선택하고 <code>Enter</code> 를 누릅니다. <strong>확인 완료</strong> 를 고릅니다. 상태는 <code>인시대기</code> 가 됩니다.</li>
-  <li><code>인시대기</code> 서버에서 <code>Enter</code> 를 누릅니다. <code>srv_handover</code> 는 <code>인시대기</code> 서버 전체의 HT 를 조사합니다.</li>
+  <li><code>인시대기</code> 서버에서 <code>Enter</code> 를 누릅니다. <code>srv_handover</code> 는 화면 목록에 있는 <code>인시대기</code> 서버의 HT 를 조사합니다. 서비스일자를 골라 두었으면 그 일자의 서버만입니다. 저장 전에 입력 창에 대상 hostname 이 모두 나옵니다.</li>
   <li>HT 가 모두 목록과 같으면 서비스 가동 요청 코멘트가 나옵니다. 코멘트를 복사합니다.</li>
   <li>인시던트를 만듭니다. 인시던트명을 입력하고 <code>Enter</code> 를 누릅니다.</li>
 </ol>
