@@ -91,3 +91,16 @@ func TestPrepareKeepsXMLMark(t *testing.T) {
 		}
 	}
 }
+
+// 이번에 재시도하지 않은 XML 대상도 다음 재시도 목록에 표시가 남는다.
+func TestKeepPrevLines(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeLines(filepath.Join(dir, "retry.txt"), []string{"10.0.0.1 #user-xml", "10.0.0.2 web"}); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{rowHostKey("10.0.0.2"): "10.0.0.2"}
+	keepPrevLines(dir, m)
+	if m[rowHostKey("10.0.0.1")] != "10.0.0.1 #user-xml" || m[rowHostKey("10.0.0.2")] != "10.0.0.2" {
+		t.Fatalf("%v", m)
+	}
+}

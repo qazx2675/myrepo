@@ -274,6 +274,29 @@ type retryMerge struct {
 	Files     []string       // 새 폴더에 쓴 병합 파일 이름
 }
 
+// keepPrevLines 는 이번에 재시도하지 않은 호스트의 원문 줄(XML 표시 포함)을 이전 재시도 목록에서 채웁니다.
+// 호스트 열 값만 남기면 Cisco(XML) 지정이 사라져 다음 재시도에서 Redfish 로 접속합니다.
+func keepPrevLines(prevDir string, inputOf map[string]string) {
+	in, xml, err := loadRetryTargets(prevDir)
+	if err != nil {
+		return
+	}
+	marked := map[string]bool{}
+	for _, l := range xml {
+		marked[listHost(l)] = true
+	}
+	for _, l := range in {
+		k := rowHostKey(tsvField(listHost(l)))
+		if _, ok := inputOf[k]; ok {
+			continue
+		}
+		if marked[listHost(l)] {
+			l += " " + retryXMLMark
+		}
+		inputOf[k] = l
+	}
+}
+
 // tally 는 병합본 호스트 상태의 집계를 채우고, 재시도 대상 호스트의 입력 목록을 돌려줍니다.
 // 이번에 재시도한 호스트는 retry.txt 와 같은 원문(inputOf), 이전 결과에만 있던 호스트는 호스트 열 값을 씁니다.
 func (m *retryMerge) tally(states []hostState, inputOf map[string]string, isRetry func(string) bool) (retry []string) {
@@ -349,6 +372,7 @@ func (r *checkRun) writeMergedResults(cur [][]string) error {
 		}
 	}
 	merged := mergeRowsByHost(r.prevResult.Rows, cur, resColHost, retried)
+	keepPrevLines(r.RetryFromDir, inputOf)
 	states := hostStates(merged, resColHost, resColResult, checkRowsState)
 	retry := m.tally(states, inputOf, isRetryStatus)
 	var ok []string
@@ -407,6 +431,7 @@ func (r *allRun) writeMergedResults() error {
 	}
 	sum := mergeRowsByHost(r.prevSummary.Rows, curSum.Rows, 0, retried)
 	diff := mergeRowsByHost(r.prevAllDiff.Rows, curDiff.Rows, 2, retried)
+	keepPrevLines(r.RetryFromDir, inputOf)
 	states := hostStates(sum, 0, len(summaryHeader)-2, firstResult) // status 는 끝에서 둘째 열 (notes 앞)
 	retry := m.tally(states, inputOf, isAllRetryStatus)
 
