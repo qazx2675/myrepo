@@ -1,0 +1,6 @@
+# servers.txt - 서버 목록. servers.txt 로 복사해서 쓴다. 도구는 읽기만 한다.
+# 열은 탭(또는 쉼표)으로 나눈다. HT 는 ON/OFF, 투입여부는 Y/N. 비고는 비워도 된다.
+# 서비스일자	모델	벤더	hostname	업무	사업부	HT	투입여부	비고
+2026-12-01	R650	DELL	example-web01	웹	A사업부	OFF	N	
+2026-12-01	R650	DELL	example-web02	웹	A사업부	OFF	Y	투입 완료
+2027-01-15	DL380	HPE	example-db01	DB	B사업부	ON	N	신규 입고
