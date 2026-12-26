@@ -16,3 +16,10 @@ func TestParse(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// 탭 뒤의 # 도 주석이다.
+func TestTabComment(t *testing.T) {
+	if got := Tokens("web01\t# db01 db02"); len(got) != 1 || got[0] != "web01" {
+		t.Fatalf("%q", got)
+	}
+}

@@ -32,6 +32,7 @@ type lkItem struct {
 }
 
 type lkState struct {
+	shown []lkItem // 화면에 마지막으로 그린 목록
 	items []lkItem
 	file  string
 	mtime time.Time
@@ -315,6 +316,7 @@ func (s *Session) lkList() {
 
 // lkRows 는 상태줄 아래 바로가기 줄들을 만든다 (화면 너비에 맞춰 나눔, 최대 lkMaxRows 줄).
 func (s *Session) lkRows() []string {
+	s.lk.shown = append(s.lk.shown[:0], s.lk.items...)
 	if len(s.lk.items) == 0 || s.rows < 10 {
 		return nil
 	}
@@ -497,6 +499,15 @@ func (s *Session) lkJumpKey(k key) bool {
 		return false // Esc 뒤 없는 칸: 그냥 글자로 입력
 	}
 	it := s.lk.items[n-1]
+	if len(s.lk.shown) > 0 && (n > len(s.lk.shown) || s.lk.shown[n-1] != it) {
+		// 화면에 그린 뒤 다른 창·서버에서 목록이 바뀌었다: 보이는 것과 다른 폴더로 가지 않는다
+		s.lkRelayout()
+		if !s.statusOn {
+			s.lk.shown = nil // 다시 그릴 자리가 없으면 다음 누름은 새 목록으로
+		}
+		s.setStatusMsg("[lk] 바로가기 목록이 바뀌었습니다. 다시 보고 누르십시오 (이동하지 않음)", 4*time.Second)
+		return true
+	}
 	if fi, err := os.Stat(it.path); err != nil || !fi.IsDir() {
 		s.setStatusMsg("[lk] "+it.name+" 폴더가 이 서버에 없습니다: "+it.path, 4*time.Second)
 		return true

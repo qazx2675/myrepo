@@ -46,6 +46,10 @@ func splitCommands(line string) [][]string {
 	}
 	flushCmd := func() {
 		flushTok()
+		// for …; do rm …; done 이나 :b·:c 뒤의 명령도 검사한다
+		for len(cur) > 0 && keywords[cur[0]] {
+			cur = cur[1:]
+		}
 		if len(cur) > 0 {
 			cmds = append(cmds, cur)
 		}
@@ -96,7 +100,44 @@ func splitCommands(line string) [][]string {
 	return cmds
 }
 
+var keywords = map[string]bool{"do": true, "then": true, "else": true, "{": true, ":b": true, ":c": true}
+
 var prefixes = map[string]bool{"sudo": true, "env": true, "command": true, "nice": true, "nohup": true, "time": true, "exec": true, "doas": true, "builtin": true}
+
+// prefixValOpts 는 접두 명령에서 값을 따로 받는 옵션이다. 값을 명령 이름으로 보면 검사를 놓친다.
+var prefixValOpts = map[string]struct {
+	short string
+	long  []string
+}{
+	"sudo": {"ugpChrtUDRT", []string{"--user", "--group", "--prompt", "--close-from", "--host", "--role", "--type", "--other-user", "--chdir", "--chroot", "--command-timeout"}},
+	"doas": {"uCa", nil},
+	"env":  {"uC", []string{"--unset", "--chdir"}},
+	"nice": {"n", []string{"--adjustment"}},
+	"exec": {"a", nil},
+	"time": {"of", []string{"--output", "--format"}},
+}
+
+// takesValue 는 opt 다음 단어가 그 옵션의 값인지 본다 (-Eu root 처럼 붙여 쓴 것 포함).
+func takesValue(prefix, opt string) bool {
+	o := prefixValOpts[prefix]
+	if strings.HasPrefix(opt, "--") {
+		for _, l := range o.long {
+			if opt == l {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 1; i < len(opt); i++ {
+		if strings.IndexByte(o.short, opt[i]) >= 0 {
+			return i == len(opt)-1 // -uroot 처럼 붙어 있으면 값이 이미 들어 있다
+		}
+	}
+	return false
+}
+
+// TakesValue 는 접두 명령의 옵션이 다음 단어를 값으로 받는지 본다.
+func TakesValue(prefix, opt string) bool { return takesValue(prefix, opt) }
 
 func base(s string) string {
 	if i := strings.LastIndex(s, "/"); i >= 0 {
@@ -122,7 +163,7 @@ func checkSimple(a []string) string {
 			a = a[1:]
 			// sudo -u user 같은 옵션 건너뛰기
 			for len(a) > 0 && strings.HasPrefix(a[0], "-") {
-				if a[0] == "-u" || a[0] == "-g" {
+				if takesValue(b, a[0]) {
 					a = a[1:]
 				}
 				if len(a) > 0 {
@@ -281,9 +322,10 @@ func canon(a []string) string {
 	for i < len(a) && (prefixes[base(a[i])] || (strings.Contains(a[i], "=") && !strings.HasPrefix(a[i], "-") && !strings.HasPrefix(a[i], "/"))) {
 		head = append(head, a[i])
 		i++
+		pre := base(head[len(head)-1])
 		for i < len(a) && strings.HasPrefix(a[i], "-") && len(head) > 0 && prefixes[base(head[len(head)-1])] {
 			head = append(head, a[i])
-			if (a[i] == "-u" || a[i] == "-g") && i+1 < len(a) {
+			if takesValue(pre, a[i]) && i+1 < len(a) {
 				i++
 				head = append(head, a[i])
 			}

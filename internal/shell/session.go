@@ -133,6 +133,8 @@ type Session struct {
 	pending     string   // 프롬프트를 벗어날 때 남은 입력 (다음 프롬프트에서 복원)
 	pendFront   bool     // pending 을 넣은 뒤 커서를 맨 앞에 (cmdpick 이 붙여넣은 글에서 고른 필터)
 	queue       []string // 여러 줄 붙여넣기 대기열
+	pastedTail bool // pending 이 붙여넣기의 마지막 조각이다
+	pasteFiles []string // 붙여넣은 블록을 source 한 임시 파일 (다음 프롬프트에서 지움)
 	pst         pasteState
 	escAt       time.Time       // 직전 Esc (Esc 두 번 = 완성)
 	lkArmAt     time.Time       // Esc 뒤 바로가기 번호를 기다리는 중
@@ -1055,6 +1057,7 @@ func cutInitEcho(b []byte, cmd string) []byte {
 func (s *Session) enterPrompt() {
 	s.mode = mPrompt
 	s.watch = nil
+	s.removePasteFiles()
 	if !s.takeBack() {
 		s.keepAboveBar()
 	}
@@ -1097,6 +1100,7 @@ func (s *Session) enterPrompt() {
 			s.buf.cur = 0
 		}
 		s.pending, s.pendFront = "", false
+		s.pastedTail = false
 	}
 	if len(s.rawTyped) > 0 {
 		// 실행 중에 친 글자가 아직 셸 입력 대기열에 있으면 비우고 편집기로 가져온다
@@ -1124,6 +1128,9 @@ func (s *Session) enterPrompt() {
 
 // sendHidden 은 화면에 보이지 않게 셸에 명령을 보낸다 (다음 프롬프트까지 출력 숨김).
 func (s *Session) sendHidden(cmd string) {
+	if hasCtl(cmd) {
+		return
+	}
 	s.hidden = true
 	s.mode = mRunning
 	s.out.WriteString("\x1b[?2004l")

@@ -69,8 +69,11 @@ func Tokens(line string) []string {
 	if line == "" || strings.HasPrefix(line, "#") {
 		return nil
 	}
-	if i := strings.Index(line, " #"); i >= 0 {
-		line = line[:i]
+	for i := 1; i < len(line); i++ {
+		if line[i] == '#' && (line[i-1] == ' ' || line[i-1] == '\t') {
+			line = line[:i]
+			break
+		}
 	}
 	// 대괄호 안의 쉼표(qwer[2660,2671])는 나누지 않는다
 	depth := 0

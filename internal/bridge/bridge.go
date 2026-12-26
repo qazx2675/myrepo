@@ -61,7 +61,8 @@ func Convert(line string) Result {
 func Wrap(cmd string) string {
 	esc := strings.ReplaceAll(cmd, `'`, `'\''`)
 	esc = strings.ReplaceAll(esc, `!`, `\!`)
-	return BashPath + " -c '" + esc + "'"
+	// -u: csh 셸 변수($d 등)는 bash 에 없다. 빈 값으로 실행하면 $d/* 가 /* 가 되므로 오류로 멈춘다
+	return BashPath + " -u -c '" + esc + "'"
 }
 
 // words 는 bash 식으로 단어를 나눈다. 따옴표 종류를 기록한다.

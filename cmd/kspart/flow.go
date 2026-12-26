@@ -486,6 +486,10 @@ func planLines(p *kspart.Plan) []line {
 		out = append(out, affectedLines(c)...)
 		out = append(out, warnLines(c.Warnings)...)
 		out = append(out, diffLines(c.Diff)...)
+		if len(c.OldDiff) > 0 {
+			out = append(out, line{"  ↓ 지금 있는 사본과 달라지는 줄 (이전에 적용한 변경이 없어질 수 있습니다)", yellow})
+			out = append(out, diffLines(c.OldDiff)...)
+		}
 	}
 	for _, f := range p.Files {
 		out = append(out, line{"■ " + f.Host + " " + f.Kind + "  " + f.Path, bold})

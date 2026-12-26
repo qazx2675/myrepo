@@ -26,6 +26,7 @@ const pastePrompt = "  붙여넣기 (y 실행 · e 한 줄로 넣기 · Esc 취�
 
 // pasteState 는 확인을 기다리는 붙여넣기다.
 type pasteState struct {
+	yAt     time.Time // 확인 창에서 y 를 누른 때
 	text    string    // 줄바꿈을 \n 으로 맞춘 붙여넣은 내용
 	saved   string    // 붙여넣기 전 입력줄
 	cur     int       // 붙여넣기 전 커서
@@ -104,9 +105,16 @@ func (s *Session) pasteRun(clean string) {
 	full := string(s.buf.r[:s.buf.cur]) + clean + string(s.buf.r[s.buf.cur:])
 	i := strings.LastIndex(full, "\n")
 	lines := strings.Split(full[:i], "\n")
+	if all := pasteLines(full); isBlock(all) {
+		s.queue = nil
+		s.buf.reset()
+		s.runBlock(all)
+		return
+	}
 	// 한 줄씩 입력한 것처럼 차례로 실행한다 (브리지·가드도 줄마다 적용)
 	s.queue = append(s.queue[:0], lines...)
 	s.pending = full[i+1:]
+	s.pastedTail = s.pending != ""
 	s.runQueued()
 }
 
@@ -173,6 +181,7 @@ func (s *Session) pasteKey(k key) {
 		s.redrawPrompt()
 		s.buf.set(s.pst.saved)
 		s.buf.cur = s.pst.cur
+		s.pst.yAt = time.Now()
 		s.pasteRun(s.pst.text)
 	case k.kind == kRune && (k.r == 'e' || k.r == 'E' || k.r == 'j' || k.r == 'J'):
 		s.endPaste()
@@ -246,6 +255,10 @@ func (s *Session) runPasteKey(k key) bool {
 		n := len(pasteLines(text))
 		if foreground(s.ptmFd) == s.shellPid {
 			// 셸이 다음 프롬프트를 내기 직전: 프롬프트에서 한 줄씩 실행 (가드 그대로)
+			if isBlock(pasteLines(text)) {
+				s.setStatusMsg("블록(if·foreach)은 프롬프트가 뜬 뒤에 다시 붙여넣으십시오 (실행하지 않음)", 5*time.Second)
+				return true
+			}
 			s.queue = append(s.queue, pasteLines(text)...)
 			s.setStatusMsg(fmt.Sprintf("붙여넣은 %d줄을 프롬프트에서 차례로 실행합니다", n), 3*time.Second)
 			return true

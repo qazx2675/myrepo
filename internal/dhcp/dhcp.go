@@ -120,7 +120,7 @@ func (c *Cache) Table(ip string) (Table, string, error) {
 	return t, path, err
 }
 
-// Lookup 은 호스트 이름과 IP 로 MAC 을 찾는다. 이름이 먼저, 없으면 IP 로 찾는다.
+// Lookup 은 호스트 이름과 IP 로 MAC 을 찾는다. IP 가 먼저, 없으면 이름으로 찾는다.
 func (c *Cache) Lookup(host, ip string) (Record, bool, error) {
 	t, _, err := c.Table(ip)
 	if err != nil {
@@ -130,13 +130,20 @@ func (c *Cache) Lookup(host, ip string) (Record, bool, error) {
 	if i := strings.Index(host, "."); i > 0 {
 		short = host[:i]
 	}
+	// 1) 이름과 IP 가 모두 맞는 항목  2) IP 만 맞는 항목  3) fixed-address 가 없는 이름 항목
+	// (다른 IP 가 적힌 이름 항목은 다른 NIC 나 옛 설정이다)
 	for _, k := range []string{host, short} {
-		if r, ok := t.ByHost[k]; ok && r.MAC != "" {
+		if r, ok := t.ByHost[k]; ok && r.MAC != "" && r.IP == ip {
 			return r, true, nil
 		}
 	}
 	if r, ok := t.ByIP[ip]; ok && r.MAC != "" {
 		return r, true, nil
+	}
+	for _, k := range []string{host, short} {
+		if r, ok := t.ByHost[k]; ok && r.MAC != "" && r.IP == "" {
+			return r, true, nil
+		}
 	}
 	return Record{}, false, nil
 }

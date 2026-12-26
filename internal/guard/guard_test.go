@@ -74,3 +74,28 @@ func TestConfirmMatch(t *testing.T) {
 		ConfirmAnswer("dd of=/dev/sda", w)
 	}
 }
+
+// 접두 명령의 옵션 값을 명령 이름으로 보지 않는다.
+func TestCheckPrefixOptionValues(t *testing.T) {
+	for _, l := range []string{"nice -n 10 rm -rf /", "sudo --user root rm -rf /", "sudo -Eu root rm -rf /", "sudo -uroot rm -rf /", "sudo -n rm -rf /"} {
+		if Check(l) == "" {
+			t.Errorf("놓침: %s", l)
+		}
+	}
+}
+
+func TestCheckAfterShellKeywords(t *testing.T) {
+	for _, l := range []string{":b rm -rf /", ":c rm -rf /", "for x in a; do rm -rf /; done", "if true; then rm -rf /; fi", "{ rm -rf /; }"} {
+		if Check(l) == "" {
+			t.Errorf("놓침: %s", l)
+		}
+	}
+	for _, l := range []string{"echo do rm -rf /", "for x in a; do echo $x; done"} {
+		if r := Check(l); r != "" {
+			t.Errorf("오탐: %s: %s", l, r)
+		}
+	}
+	if !Match("for x in a; do rm -rf /; done", "rm -rf /") {
+		t.Error("확인 입력이 맞지 않음")
+	}
+}

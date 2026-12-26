@@ -101,15 +101,28 @@ func (s *Session) expandTilde(p string) string {
 	return p
 }
 
+// unescapeWord 는 csh 가 읽는 대로 따옴표와 \ 를 푼다.
 func unescapeWord(w string) string {
 	var b strings.Builder
+	q := byte(0)
 	for i := 0; i < len(w); i++ {
-		if w[i] == '\\' && i+1 < len(w) {
+		c := w[i]
+		switch {
+		case q != 0:
+			if c == q {
+				q = 0
+				continue
+			}
+		case c == '\\' && i+1 < len(w):
 			i++
+			c = w[i]
+		case c == '"' || c == '\'':
+			q = c
+			continue
 		}
-		b.WriteByte(w[i])
+		b.WriteByte(c)
 	}
-	return strings.Trim(b.String(), `"'`)
+	return b.String()
 }
 
 func escapeWord(w string) string {
@@ -156,8 +169,21 @@ func (s *Session) hasPre(name, pre string) bool {
 
 // candidates 는 현재 단어의 완성 후보를 돌려준다.
 func (s *Session) candidates(word string, idx int, first string) []cand {
-	var out []cand
 	raw := unescapeWord(word)
+	if strings.HasPrefix(raw, "~") && !strings.HasPrefix(word, "~") {
+		raw = "./" + raw // \~ 나 '~' 는 홈이 아니라 그 이름의 파일·폴더다
+	}
+	var out []cand
+	for _, c := range s.rawCandidates(word, raw, idx, first) {
+		if !hasCtl(c.text) { // 이름에 제어문자가 있으면 넣지 않는다 (보이는 것과 다른 명령이 됨)
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (s *Session) rawCandidates(word, raw string, idx int, first string) []cand {
+	var out []cand
 	if strings.HasPrefix(raw, "$") {
 		pre := raw[1:]
 		seen := map[string]bool{}
@@ -227,14 +253,10 @@ func (s *Session) argOrFileCands(words []string, raw, first string) []cand {
 
 // wordsBeforeCursor 는 현재 명령(; | & 뒤)에서 커서 단어 앞의 단어들 (\ 와 따옴표를 푼 것).
 func (s *Session) wordsBeforeCursor() []string {
-	_, start, _ := s.buf.currentWord()
-	seg := string(s.buf.r[:start])
-	if i := strings.LastIndexAny(seg, ";|&`("); i >= 0 {
-		seg = seg[i+1:]
-	}
-	f := strings.Fields(seg)
-	for i := range f {
-		f[i] = unescapeWord(f[i])
+	words, _ := splitCommand(s.buf.r[:s.buf.cur], s.buf.quoteJoins)
+	f := make([]string, len(words))
+	for i, w := range words {
+		f[i] = unescapeWord(w)
 	}
 	return f
 }
@@ -252,6 +274,27 @@ func hostCommand(c string) bool {
 	switch c {
 	case "ssh", "gossh", "goscp", "scp", "ping", "ipinfo", "telnet", "nslookup", "host", "dig", "traceroute", "sftp", "rsync", "curl", "wget", "nc":
 		return true
+	}
+	return false
+}
+
+// pathPrefixExists 는 p 로 시작하는 파일·폴더가 있는지 본다.
+func (s *Session) pathPrefixExists(p string) bool {
+	dir, base := filepath.Split(p)
+	if dir == "" {
+		dir = "."
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(s.shellCwd(), dir)
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), base) {
+			return true
+		}
 	}
 	return false
 }
@@ -291,7 +334,11 @@ func (s *Session) fileCands(raw string, dirOnly bool) []cand {
 		if isDir {
 			show += "/"
 		}
-		out = append(out, cand{text: dir + n, show: show, isDir: isDir})
+		text := dir + n
+		if dir == "" && strings.HasPrefix(n, "~") {
+			text = "./" + n // 그대로 두면 csh 가 홈으로 풀어 쓴다
+		}
+		out = append(out, cand{text: text, show: show, isDir: isDir})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].show < out[j].show })
 	return out
@@ -412,6 +459,7 @@ func (s *Session) completion() (cs []cand, start int, raw string, quote rune) {
 	if remote && len(rcs) > 0 {
 		return rcs, rstart, rraw, quote
 	}
+	s.buf.quoteJoins = s.pathPrefixExists
 	word, start, idx := s.buf.currentWord()
 	first := firstWord(string(s.buf.r[:start]))
 	if seg := string(s.buf.r[:start]); strings.LastIndexAny(seg, ";|&`(") >= 0 {

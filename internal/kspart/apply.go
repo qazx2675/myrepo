@@ -24,6 +24,7 @@ type CopyPlan struct {
 	Overwrite bool       // 있는 kspart 사본을 덮어쓴다. 사용자에게 먼저 묻는다
 	Affected  []Affected // Overwrite 일 때, 이번에 바꾸지 않지만 이 사본을 쓰는 PXE 파일
 	Diff      []DiffLine // 원본과 비교
+	OldDiff   []DiffLine // Overwrite 일 때, 지금 있는 사본과 비교 (이전 적용에서 바꾼 것이 되돌아가는지 보인다)
 	Warnings  []string
 
 	source, old, data []byte
@@ -76,6 +77,15 @@ func (c *Client) Preview(ctx context.Context, s *Scan, selected []string, edits 
 	}
 	plan := &Plan{}
 	type key struct{ tag, src string }
+	// 화면은 태그마다 첫 원본의 파티션 표를 보이고 고치게 한다. 표가 다른 원본에는 적용하지 않는다
+	groups, err := s.Groups(selected)
+	if err != nil {
+		return nil, err
+	}
+	shown := map[string]string{}
+	for _, g := range groups {
+		shown[g.Tag] = g.Originals[0]
+	}
 	// 호스트가 빠지면 사본 이름(첫 호스트)이 달라지므로, 빠지는 호스트가 없을 때까지 다시 만든다.
 	for {
 		skipped := false
@@ -114,6 +124,10 @@ func (c *Client) Preview(ctx context.Context, s *Scan, selected []string, edits 
 		var paths []string
 		for _, cp := range copies {
 			src := s.source[cp.Source]
+			if base := shown[cp.Tag]; base != cp.Source && !sameTable(s.Kickstarts[base], s.Kickstarts[cp.Source]) {
+				drop(cp.Hosts, fmt.Sprintf("kickstart %s 의 파티션 구성이 화면에 보인 %s 와 다릅니다. 이 호스트만 골라 다시 실행하십시오", cp.Source, base))
+				continue
+			}
 			r, err := RewriteKickstart(src, cp.Source, edits[cp.Tag].Layout)
 			var re *RefuseError
 			if errors.As(err, &re) {
@@ -155,6 +169,9 @@ func (c *Client) Preview(ctx context.Context, s *Scan, selected []string, edits 
 			cp.old = r.data
 			cp.Same = bytes.Equal(r.data, cp.data)
 			cp.Overwrite = !cp.Same
+			if cp.Overwrite {
+				cp.OldDiff = DiffLines(r.data, cp.data)
+			}
 		}
 		if skipped {
 			continue
@@ -185,6 +202,12 @@ func (c *Client) Preview(ctx context.Context, s *Scan, selected []string, edits 
 		}
 		return plan, c.affected(ctx, s, plan)
 	}
+}
+
+// sameTable 은 두 원본의 파티션 표(디스크·swap 포함)가 같은지 본다.
+func sameTable(a, b *Kickstart) bool {
+	return a != nil && b != nil && a.Disk == b.Disk && a.SwapAuto == b.SwapAuto &&
+		fmt.Sprint(a.SwapMiB, a.Parts) == fmt.Sprint(b.SwapMiB, b.Parts)
 }
 
 // affected 는 덮어쓸 사본을 쓰지만 이번에 바꾸지 않는 PXE 파일을 TFTP 폴더 전체에서 찾는다.

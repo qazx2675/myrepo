@@ -7,6 +7,7 @@ import (
 
 // lineBuf 는 프롬프트 입력 줄의 편집 상태이다 (화면 출력과 분리되어 있어 단위 시험이 쉽다).
 type lineBuf struct {
+	quoteJoins func(string) bool // 닫지 않은 따옴표 뒤의 내용이 파일 이름의 앞부분인지
 	r    []rune
 	cur  int
 	kill []rune // Ctrl+K/U/W 로 지운 내용 (Ctrl+Y 로 붙임)
@@ -123,20 +124,91 @@ func (b *lineBuf) yank() {
 	}
 }
 
-// currentWord 는 커서가 있는 (공백으로 나눈) 단어와 그 시작 위치, 단어 번호를 돌려준다.
+// splitCommand 는 r 에서 마지막 명령(; | & ` ( 뒤)의 끝난 단어들과, 아직 치고 있는 단어의
+// 시작 위치(없으면 len(r))를 돌려준다. 닫힌 따옴표 안이나 \ 뒤의 공백·구분자는 단어를 나누지 않는다.
+// 아직 닫지 않은 따옴표는 joins 가 참일 때(그 내용으로 시작하는 파일이 있을 때)만 한 단어로 본다.
+// 그 밖에는 gossh -w … "cat /var/<Tab> 처럼 안의 명령을 나눠서 완성한다.
+func splitCommand(r []rune, joins func(string) bool) (words []string, start int) {
+	begin := -1
+	var q rune
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		if q != 0 {
+			if c == q {
+				q = 0
+			}
+			continue
+		}
+		if isSpaceRune(c) || isCmdSep(c) {
+			if begin >= 0 {
+				words = append(words, string(r[begin:i]))
+				begin = -1
+			}
+			if isCmdSep(c) {
+				words = nil
+			}
+			continue
+		}
+		if begin < 0 {
+			begin = i
+		}
+		switch c {
+		case '\\':
+			i++
+		case '"', '\'':
+			if strings.ContainsRune(string(r[i+1:]), c) || joins != nil && joins(string(r[i+1:])) {
+				q = c
+			}
+		}
+	}
+	if begin < 0 {
+		return words, len(r)
+	}
+	return words, begin
+}
+
+// quotedFields 는 line 을 csh 처럼 (따옴표·\ 를 지키며) 공백으로 나눠 푼다.
+func quotedFields(line string) []string {
+	var out []string
+	r := []rune(line)
+	begin := -1
+	var q rune
+	add := func(end int) {
+		if begin >= 0 {
+			out = append(out, unescapeWord(string(r[begin:end])))
+			begin = -1
+		}
+	}
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		if q != 0 {
+			if c == q {
+				q = 0
+			}
+			continue
+		}
+		if isSpaceRune(c) {
+			add(i)
+			continue
+		}
+		if begin < 0 {
+			begin = i
+		}
+		switch c {
+		case '\\':
+			i++
+		case '"', '\'':
+			q = c
+		}
+	}
+	add(len(r))
+	return out
+}
+
+// currentWord 는 커서가 있는 단어와 그 시작 위치, 단어 번호를 돌려준다.
 func (b *lineBuf) currentWord() (word string, start int, index int) {
-	start = b.cur
-	for start > 0 && !isSpaceRune(b.r[start-1]) && !isCmdSep(b.r[start-1]) {
-		start--
-	}
-	word = string(b.r[start:b.cur])
-	// 명령 구분자(; | && ||) 뒤에서 몇 번째 단어인지
-	seg := string(b.r[:start])
-	if i := strings.LastIndexAny(seg, ";|&`("); i >= 0 {
-		seg = seg[i+1:]
-	}
-	index = len(strings.Fields(seg))
-	return
+	words, start := splitCommand(b.r[:b.cur], b.quoteJoins)
+	return string(b.r[start:b.cur]), start, len(words)
 }
 
 func isCmdSep(r rune) bool { return r == ';' || r == '|' || r == '&' || r == '`' || r == '(' }

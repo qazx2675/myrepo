@@ -355,6 +355,9 @@ func (s *Session) watchKey(k key) bool {
 		s.watchHide()
 		s.out.WriteString("\r\n\x1b[2;36m[gosh] " + w.host + " 접속을 취소했습니다\x1b[0m\r\n")
 		s.queue = nil // 이어서 붙여넣은 줄이 이 서버에서 실행되지 않게
+		if s.pastedTail {
+			s.pending, s.pastedTail = "", false
+		}
 		s.watchKill()
 		return true
 	}

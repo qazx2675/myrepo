@@ -161,7 +161,7 @@ func tagName(tag string) string {
 func (u *ui) editUnit(un *unit, n, total int) int {
 	orig := "원본 " + un.group.Originals[0]
 	if len(un.group.Originals) > 1 {
-		orig += fmt.Sprintf(" 외 %d개 (표는 첫 원본 기준, 모두에 적용)", len(un.group.Originals)-1)
+		orig += fmt.Sprintf(" 외 %d개 (표는 첫 원본 기준 · 구성이 다른 장비는 미리보기에서 건너뜀)", len(un.group.Originals)-1)
 	}
 	head := []line{
 		{fmt.Sprintf("그룹 %d/%d · 태그 %s · 호스트 %d대: %s", n+1, total, tagName(un.group.Tag), len(un.group.Hosts), brief(un.group.Hosts, 5)), bold},

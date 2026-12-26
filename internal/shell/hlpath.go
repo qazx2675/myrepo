@@ -267,11 +267,10 @@ func (s *Session) hlListing(cwd string) string {
 // hlSideFile 은 gosh 안에서 실행된 hl 도구가 남긴 요청을 처리한다.
 // 한 줄에 "add|del <디렉토리>\t<이름>..." 또는 "clear" 이다.
 func (s *Session) hlSideFile() {
-	b, err := os.ReadFile(RuntimeFile("hl"))
-	if err != nil {
+	b, ok := readSideFile(RuntimeFile("hl"))
+	if !ok {
 		return
 	}
-	os.Remove(RuntimeFile("hl"))
 	for _, ln := range strings.Split(string(b), "\n") {
 		ln = strings.TrimSpace(ln)
 		if ln == "" {

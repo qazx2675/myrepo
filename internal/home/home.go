@@ -4,6 +4,7 @@ package home
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -30,7 +31,7 @@ func Detect() string {
 // HistoryPath 는 쓸 수 있는 히스토리 파일 경로를 고른다.
 // <HOME>/var/history 를 먼저 쓰고, 쓸 수 없으면 ~/.gosh/history 로 폴백한다.
 func HistoryPath(home string) string {
-	if p := os.Getenv("GOSH_HISTORY"); p != "" {
+	if p := os.Getenv("GOSH_HISTORY"); p != "" && !(otherOwner(p) && isFile(p)) { // /dev/null 같은 장치는 그대로 // su 로 넘어온 남의 기록 파일은 쓰지 않는다
 		return p
 	}
 	p := filepath.Join(home, "var", "history")
@@ -44,7 +45,11 @@ func HistoryPath(home string) string {
 			p += "." + h
 		}
 	}
-	if writable(p) {
+	// 남의 설치본을 쓰는 계정(root 등)은 그 계정의 기록과 섞지 않는다
+	if otherOwner(filepath.Dir(p)) {
+		p += ".u" + strconv.Itoa(os.Geteuid())
+	}
+	if !otherOwner(p) && writable(p) {
 		return p
 	}
 	if h, err := os.UserHomeDir(); err == nil && h != "" {
@@ -74,6 +79,17 @@ func OnNetworkFS(dir string) bool {
 		return true
 	}
 	return false
+}
+
+func isFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// otherOwner 는 경로가 있고 다른 계정 소유인지 본다.
+func otherOwner(p string) bool {
+	var st unix.Stat_t
+	return unix.Stat(p, &st) == nil && int(st.Uid) != os.Geteuid()
 }
 
 func writable(p string) bool {

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 func isRoot() bool { return os.Geteuid() == 0 }
@@ -42,7 +41,7 @@ func (s *Session) builtin(line string) bool {
 			return true
 		}
 	case "hl":
-		s.hlCommand(f[1:])
+		s.hlCommand(quotedFields(line)[1:]) // a\ b 는 한 이름이다
 		return true
 	case "ghist":
 		s.ghist(f[1:])
@@ -106,12 +105,10 @@ func RuntimeFileFor(kind, pid string) string {
 // checkSideFiles 는 mn(cd 파일)·hl(제어 파일)이 남긴 요청을 처리한다. 숨은 명령을 보냈으면 true.
 func (s *Session) checkSideFiles() bool {
 	s.hlSideFile()
-	cdf := RuntimeFile("cd")
-	b, err := os.ReadFile(cdf)
-	if err != nil {
+	b, ok := readSideFile(RuntimeFile("cd"))
+	if !ok {
 		return false
 	}
-	os.Remove(cdf)
 	dest := strings.TrimSpace(string(b))
 	if i := strings.Index(dest, "\n"); i >= 0 {
 		dest = dest[:i]
@@ -121,6 +118,10 @@ func (s *Session) checkSideFiles() bool {
 		dest = strings.Trim(dest, `"'`)
 	}
 	if dest == "" {
+		return false
+	}
+	if hasCtl(dest) {
+		s.out.WriteString("\x1b[33m[mn] 제어문자가 든 경로라 이동하지 않습니다: " + showCtl(dest) + "\x1b[0m\r\n")
 		return false
 	}
 	if fi, err := os.Stat(dest); err != nil || !fi.IsDir() {
@@ -138,18 +139,8 @@ func (s *Session) checkSideFiles() bool {
 // 실행하지 않는다 (사용자가 Enter). 첫 줄은 커서 위치(front|end), 둘째 줄이 명령이다.
 // 다른 사용자가 만든 파일·링크는 읽지 않는다.
 func (s *Session) pickSideFile() {
-	p := RuntimeFile("pick")
-	fi, err := os.Lstat(p)
-	if err != nil {
-		return
-	}
-	defer os.Remove(p)
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Getuid() || fi.Size() > 64*1024 {
-		return
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
+	b, ok := readSideFile(RuntimeFile("pick"))
+	if !ok {
 		return
 	}
 	lines := strings.SplitN(strings.ReplaceAll(string(b), "\r", ""), "\n", 3)
@@ -157,7 +148,7 @@ func (s *Session) pickSideFile() {
 		return
 	}
 	cmd := strings.TrimRight(lines[1], " \t")
-	if strings.TrimSpace(cmd) == "" || strings.ContainsAny(cmd, "\x00\x1b") {
+	if strings.TrimSpace(cmd) == "" || hasCtl(cmd) {
 		return
 	}
 	if s.pending != "" { // 실행 중에 친 글자가 있으면 그 뒤가 아니라 cmdpick 명령만

@@ -55,6 +55,9 @@ func Match(host string, pats []string) (string, bool) {
 // ssh 옵션 중 값을 하나 더 받는 것
 const sshArgOpts = "BbcDEeFIiJLlmOoPpQRSWw"
 
+// SSHArgOpts 는 값을 받는 ssh 옵션 글자다.
+const SSHArgOpts = sshArgOpts
+
 // SSHTarget 은 "ssh [옵션] 대상" 처럼 원격 명령 없이 대화형으로 들어가는 ssh 줄이면 대상 호스트 이름을 돌려준다.
 // 원격 명령·-T·-N·-f·-W 등 터미널을 쓰지 않는 형태, 따옴표·리다이렉션·파이프가 든 줄이면 ok=false.
 func SSHTarget(line string) (host string, ok bool) {

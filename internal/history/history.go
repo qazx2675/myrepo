@@ -132,7 +132,7 @@ func (h *History) add(l string) {
 
 // Add 는 메모리에 넣고 파일에 한 줄 덧붙인다. 공백으로 시작하는 명령은 기록하지 않는다.
 func (h *History) Add(l string) error {
-	if strings.HasPrefix(l, " ") || strings.TrimSpace(l) == "" || strings.ContainsAny(l, "\n\r") {
+	if strings.HasPrefix(l, " ") || strings.TrimSpace(l) == "" || hasCtl(l) {
 		return nil
 	}
 	h.add(l)
@@ -149,6 +149,16 @@ func (h *History) Add(l string) error {
 		return err
 	}
 	return cerr
+}
+
+// hasCtl 은 탭을 뺀 제어문자가 있는지 본다. 그런 줄은 기록하지 않는다.
+func hasCtl(s string) bool {
+	for _, r := range s {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // Suggest 는 prefix 로 시작하는 가장 최근 항목을 돌려준다 (고스트 자동완성).

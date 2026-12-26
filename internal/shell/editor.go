@@ -57,6 +57,13 @@ func (s *Session) handleInput(b []byte) {
 }
 
 func (s *Session) handleKey(k key) {
+	if !s.pst.yAt.IsZero() { // 붙여넣기 확인에 습관처럼 친 y+Enter 의 Enter 는 삼킨다
+		at := s.pst.yAt
+		s.pst.yAt = time.Time{}
+		if k.kind == kEnter && time.Since(at) < 500*time.Millisecond {
+			return
+		}
+	}
 	if k.kind == kRune && k.r >= 0x80 && hangul.IsHangul(k.r) && !s.imeSys {
 		// 시스템 IME 가 완성형 한글을 보내고 있다 → 자체 오토마타를 끄고 배지만 바꾼다
 		s.imeSys = true
@@ -133,6 +140,7 @@ func (s *Session) runningKey(k key) {
 	if k.kind == kPaste && s.pasteWhileRunning(k.text) {
 		return
 	}
+	s.dropQueueOnKey(k)
 	if s.kr {
 		if k.kind == kRune && k.r < 0x80 {
 			if c, ok := s.ham.Feed(k.r); ok {
@@ -500,13 +508,26 @@ func (s *Session) accept() {
 }
 
 func (s *Session) runLine(line string) {
+	if s.refuseCtl(line) {
+		s.redrawPrompt()
+		return
+	}
 	trim := strings.TrimSpace(line)
 	if trim != "" {
 		if err := s.hist.Add(line); err != nil {
 			s.dbg("history: %v", err)
 		}
 	}
-	if f := strings.Fields(trim); len(f) > 0 && f[0] == "lk" && !strings.ContainsAny(trim, "|><;&`") {
+	if s.pasteLeft() && interactiveSSH(trim) {
+		// ssh 뒤의 줄은 그 서버에서 실행할 내용일 수 있다. 접속이 끝난 뒤 로컬에서 실행하지 않는다
+		s.dropQueue("ssh 접속 줄 뒤의 내용이라")
+	}
+	if f := strings.Fields(trim); len(f) > 0 && !s.aliases["lk"] && lkMixed(trim) {
+		// lk 는 gosh 기능이라 csh 에 보내면 lk 는 실패하고 뒤 명령만 지금 폴더에서 실행된다
+		s.out.WriteString("\x1b[33m[lk] lk 는 다른 명령과 한 줄에 쓸 수 없습니다. 아무것도 실행하지 않았습니다\x1b[0m\r\n")
+		s.redrawPrompt()
+		return
+	} else if len(f) > 0 && f[0] == "lk" && !strings.ContainsAny(trim, "|><;&`") {
 		// lk 바로가기: 이동이면 csh 에 cd 를 보내고, 나머지(등록·목록·삭제)는 gosh 가 처리
 		if cmd := s.lkCommand(f[1:]); cmd != "" {
 			s.dispatch(cmd)
@@ -576,6 +597,14 @@ func (s *Session) blockVim(line, why, suggest string) {
 
 // dispatch 는 bash 브리지 변환 뒤 하위 셸로 보낸다.
 func (s *Session) dispatch(line string) {
+	if s.refuseCtl(line) {
+		s.redrawPrompt()
+		return
+	}
+	if s.pasteLeft() && interactiveSSH(line) {
+		// ssh 뒤의 줄은 그 서버에서 실행할 내용일 수 있다. 접속이 끝난 뒤 로컬에서 실행하지 않는다
+		s.dropQueue("ssh 접속 줄 뒤의 내용이라")
+	}
 	send := line
 	r := bridge.Convert(line)
 	if r.Kind != bridge.Unchanged || (r.Note != "" && r.Line != line) {
@@ -672,6 +701,8 @@ func (s *Session) cancelLine(mark string) {
 
 // redrawPrompt 는 마지막 프롬프트를 새 줄에 다시 찍고 빈 편집기를 연다.
 func (s *Session) redrawPrompt() {
+	// csh 로 보내지 않고 gosh 가 끝낸 줄이다. 남은 붙여넣기가 나중에 다른 폴더에서 실행되지 않게 버린다
+	s.dropQueue("gosh 가 직접 처리한 줄 뒤의 내용이라")
 	if !s.promptOK {
 		s.mode = mRunning
 		s.writePTY([]byte("\n"))
@@ -773,7 +804,10 @@ func (s *Session) confirmKey(k key) {
 			s.queue = nil
 		}
 		pend := s.pending
-		s.pending = ""
+		if s.pastedTail {
+			pend = ""
+		}
+		s.pending, s.pastedTail = "", false
 		s.redrawPrompt()
 		if pend != "" {
 			s.buf.set(pend)
@@ -821,6 +855,14 @@ func (s *Session) histArchivePaths() []string {
 		}
 		ps = append(ps, s.cfg.HistPath)
 	}
+	// 다른 계정이 쓴 기록은 섞지 않는다
+	mine := ps[:0]
+	for _, p := range ps {
+		if ownedByMe(p) {
+			mine = append(mine, p)
+		}
+	}
+	ps = mine
 	hf := s.cshHistFile
 	if hf == "" {
 		if h, err := os.UserHomeDir(); err == nil {
