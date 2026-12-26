@@ -54,7 +54,7 @@ write("delay.txt", "0\n")
 
 
 def check():
-    r = subprocess.run([D + "/srv_handover.sh", "check"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    r = subprocess.run([D + "/srv_handover_os8", "check"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = r.stdout.decode("utf-8", "replace")   # RHEL8 의 Python 3.6 에서도 돌게 한다
     if r.returncode or "점검 실패" in out or "건너뜁니다" in out:
         sys.exit("점검 실패: " + out)
@@ -81,7 +81,7 @@ class Screen:
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-        self.p = subprocess.Popen([D + "/srv_handover.sh"], stdin=s, stdout=s, stderr=s, env=env, preexec_fn=pre)
+        self.p = subprocess.Popen([D + "/srv_handover_os8"], stdin=s, stdout=s, stderr=s, env=env, preexec_fn=pre)
         os.close(s)
         self.pump(1.5)
 

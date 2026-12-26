@@ -24,6 +24,7 @@ func (a area) has(x, y int) bool { return x >= a.x && x < a.x+a.w && y >= a.y &&
 type mouseState struct {
 	hits    []hit
 	wheel   area
+	dy      int  // 윗줄이 높아졌을 때 누르는 자리를 함께 미는 값
 	held    bool // 왼쪽 버튼을 누르고 있다
 	clicked bool // 선택을 마우스로 했다. 눌린 줄이 움직이지 않게 위 여백을 줄인다
 	last    string
@@ -31,7 +32,7 @@ type mouseState struct {
 }
 
 func (u *ui) addHit(x, y, w int, run func()) {
-	u.mouse.hits = append(u.mouse.hits, hit{x, y, w, run})
+	u.mouse.hits = append(u.mouse.hits, hit{x, y + u.mouse.dy, w, run})
 }
 
 func (u *ui) handleMouse(ev *tcell.EventMouse) {

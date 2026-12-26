@@ -8,8 +8,8 @@ srv_handover 변경 시 커밋·푸시 전에 확인하세요. 빌드와 시험�
 - [ ] `cd src && go build ./... && go vet ./... && go test ./...` 통과
 - [ ] `gofmt -l src` 출력 없음
 - [ ] 직접 의존성은 `tcell` 뿐이다
-- [ ] `bash -n srv_handover.sh build.sh` 통과, 텍스트 파일이 LF 줄바꿈이다
-- [ ] 버전을 바꿨다면 `main.go`, `srv_handover.sh`, `build.sh`, `CHANGELOG.md` 를 모두 바꿨다
+- [ ] `bash -n build.sh` 통과, 텍스트 파일이 LF 줄바꿈이다
+- [ ] 버전을 바꿨다면 `main.go`, `build.sh`, `CHANGELOG.md` 를 모두 바꿨다
 
 ## 동작 확인
 

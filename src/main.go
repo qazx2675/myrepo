@@ -10,16 +10,24 @@ import (
 	"syscall"
 )
 
-const Version = "1.0.0"
+const Version = "1.1.0"
 
-const helpText = `srv_handover - 서비스 이관 대상 서버 점검·기록 도구
-  srv_handover.sh                화면(TUI) 실행        예) ./srv_handover.sh
-  srv_handover.sh check          점검 1회 (화면 없음)  예) ./srv_handover.sh check
-  srv_handover.sh cron install   08:00 14:00 16:30 자동 점검 등록  예) ./srv_handover.sh cron install
-  srv_handover.sh cron remove    자동 점검 해제        예) ./srv_handover.sh cron remove
-  srv_handover.sh -v             버전                  예) ./srv_handover.sh -v
-  srv_handover.sh -h             도움말                예) ./srv_handover.sh -h
-`
+// helpText 는 실행한 이름으로 안내한다 (gosh 에서는 srv_handover, 단독 배포는 ./srv_handover_os8).
+func helpText(run string) string {
+	name := filepath.Base(run)
+	s := "srv_handover - 서비스 이관 대상 서버 점검·기록 도구\n"
+	for _, l := range [][2]string{
+		{"", "화면(TUI) 실행"},
+		{" check", "점검 1회 (화면 없음)"},
+		{" cron install", "08:00 14:00 16:30 자동 점검 등록"},
+		{" cron remove", "자동 점검 해제"},
+		{" -v", "버전"},
+		{" -h", "도움말"},
+	} {
+		s += fmt.Sprintf("  %s  %s  예) %s%s\n", pad(name+l[0], len(name)+14), pad(l[1], 34), run, l[0])
+	}
+	return s
+}
 
 func main() { os.Exit(run(os.Args[1:])) }
 
@@ -33,13 +41,13 @@ func run(args []string) int {
 		fmt.Println("srv_handover " + Version)
 		return 0
 	case cmd == "-h" && len(args) == 1:
-		fmt.Print(helpText)
+		fmt.Print(helpText(os.Args[0]))
 		return 0
 	case cmd == "" && len(args) == 0:
 	case cmd == "check" && len(args) == 1:
 	case cmd == "cron" && len(args) == 2 && (args[1] == "install" || args[1] == "remove"):
 	default:
-		fmt.Fprint(os.Stderr, helpText)
+		fmt.Fprint(os.Stderr, helpText(os.Args[0]))
 		return 2
 	}
 

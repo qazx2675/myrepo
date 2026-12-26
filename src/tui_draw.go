@@ -71,6 +71,7 @@ type cell struct {
 // canvas 는 화면 한 장이다. 겹쳐 그린 뒤 한 번에 터미널로 보낸다.
 type canvas struct {
 	w, h  int
+	dy    int // 그리는 줄을 아래로 미는 값
 	cells []cell
 }
 
@@ -88,6 +89,7 @@ func (c *canvas) clear() {
 
 // set 은 한 칸을 쓴다. 2칸 글자를 반만 덮으면 남은 반쪽을 빈칸으로 만든다.
 func (c *canvas) set(x, y int, v cell) {
+	y += c.dy
 	if x < 0 || y < 0 || x >= c.w || y >= c.h {
 		return
 	}
@@ -119,8 +121,8 @@ func (c *canvas) put(x, y int, s string, fg tcell.Color, o ...opt) int {
 		c.set(x, y, cell{r: r, fg: fg, bg: p.bg, bold: p.bold})
 		if w == 2 {
 			c.set(x+1, y, cell{r: ' ', fg: fg, bg: p.bg})
-			if y >= 0 && y < c.h {
-				i := y*c.w + x
+			if at := y + c.dy; at >= 0 && at < c.h {
+				i := at*c.w + x
 				c.cells[i].r, c.cells[i+1].skip = r, true
 			}
 		}

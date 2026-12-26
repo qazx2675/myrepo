@@ -1,11 +1,11 @@
 srv_handover 데모 (/root/srv_handover-demo)
 
 [시작]  터미널 크기 120x42 이상, UTF-8, TERM=xterm-256color 권장
-  /root/srv_handover-demo/srv_handover.sh
+  /root/srv_handover-demo/srv_handover_os8
   키: r 점검, i 이관 기록, c 확인 요청 문구, m 메모, s 현황 요약, Enter 다음 단계,
       1 2 3 탭, [ ] 일자, h 완료 숨김, b 그래프 글자, q 종료
   마우스: 탭·서버 줄·일자 줄·◀▶·아래 키 안내 누르기, 휠
-  점검 1회만:  /root/srv_handover-demo/srv_handover.sh check
+  점검 1회만:  /root/srv_handover-demo/srv_handover_os8 check
 
 [접속되는 서버 바꾸기]  데모는 가짜 gossh 를 쓰며 실제 서버에 접속하지 않는다.
   vi /root/srv_handover-demo/up.txt       접속되는 hostname 을 한 줄에 하나씩
@@ -28,7 +28,7 @@ srv_handover 데모 (/root/srv_handover-demo)
   rm -rf /root/srv_handover-demo
 
 [주의]
-  데모 폴더에서 "srv_handover.sh cron install" 을 실행하지 않는다. root 의 실제 crontab 에 등록된다.
-  (실수로 등록했으면: /root/srv_handover-demo/srv_handover.sh cron remove)
+  데모 폴더에서 "srv_handover_os8 cron install" 을 실행하지 않는다. root 의 실제 crontab 에 등록된다.
+  (실수로 등록했으면: /root/srv_handover-demo/srv_handover_os8 cron remove)
   cron 을 등록하지 않았으므로, 데모를 만든 뒤 08:00 14:00 16:30(한국 시간)이 지나면
   "점검 누락" 경고가 나올 수 있다. 정상 동작이다.

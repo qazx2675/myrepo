@@ -6,7 +6,7 @@ srv_handover 의 구조입니다. 무엇을 바꾸려면 어느 파일을 보면
 
 ```
 사용자 A, B, ... (같은 서버, root)        cron (08:00 14:00 16:30 KST)
-  │ ./srv_handover.sh                       │ srv_handover.sh check
+  │ ./srv_handover_os8                      │ srv_handover_os8 check
   ▼                                         ▼
 srv_handover_os8 (TUI)                    srv_handover_os8 (check)
   │            \                            /

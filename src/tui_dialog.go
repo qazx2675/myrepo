@@ -30,7 +30,7 @@ func dlgTitle(c *canvas, title string) { c.put(2, 1, title, cWhite, opt{bold: tr
 
 func (u *ui) drawDlgMsg(c *canvas) {
 	if u.msg != "" {
-		c.put(2, c.h-1, " "+cut(u.msg, minW-6)+" ", cBg, opt{bg: cYellow})
+		c.put(2, c.h-1, " "+cut(u.msg, c.w-6)+" ", cBg, opt{bg: cYellow})
 	}
 }
 
@@ -224,7 +224,7 @@ func (d *textDlg) release()        { d.locks.Release() }
 
 func (d *textDlg) draw(u *ui, c *canvas) {
 	dlgTitle(c, d.title)
-	lines := wrap(d.body, minW-4)
+	lines := wrap(d.body, c.w-4)
 	d.room = c.h - 9
 	d.top = max(0, min(d.top, len(lines)-d.room))
 	show := lines[d.top:min(len(lines), d.top+d.room)]
@@ -294,7 +294,7 @@ func (d *memoDlg) draw(u *ui, c *canvas) {
 	dlgTitle(c, d.host+" 메모")
 	d.ed.draw(u, c, 2, 3, 100, 1)
 	c.put(2, 5, "Enter 저장 · Esc 닫기 (저장 안 함) · 이 서버는 입력하는 동안 다른 사용자가 수정할 수 없습니다", cDim)
-	c.put(2, 7, cut(d.err, minW-4), cRed)
+	c.put(2, 7, cut(d.err, c.w-4), cRed)
 	u.drawDlgMsg(c)
 }
 
@@ -337,7 +337,7 @@ func (d *askDlg) print(u *ui) {
 
 func (d *askDlg) draw(u *ui, c *canvas) {
 	dlgTitle(c, askTitle(len(d.hosts)))
-	lines := wrap(d.comment, minW-4)
+	lines := wrap(d.comment, c.w-4)
 	if room := c.h - 14; len(lines) > room {
 		lines = append(lines[:room-1:room-1], fmt.Sprintf("... 외 %d줄 (Ctrl+P 로 전체 출력)", len(lines)-room+1))
 	}
@@ -349,7 +349,7 @@ func (d *askDlg) draw(u *ui, c *canvas) {
 	c.put(2, y+2, "인시던트명 또는 메일 제목", cDim)
 	d.ed.draw(u, c, 28, y+2, 74, 1)
 	c.put(2, y+4, fmt.Sprintf("Enter 위 %d대에 저장 · Ctrl+P 코멘트 다시 출력(복사용) · Esc 나중에 진행", len(d.hosts)), cDim)
-	c.put(2, y+6, cut(d.err, minW-4), cYellow)
+	c.put(2, y+6, cut(d.err, c.w-4), cYellow)
 	u.drawDlgMsg(c)
 }
 
@@ -453,7 +453,7 @@ func (d *recordDlg) draw(u *ui, c *canvas) {
 	c.put(2, 3, "한 줄에 \"hostname 인시던트명\". 이관 일자는 오늘("+u.snap.Today+")로 기록합니다. 엑셀에서 두 칸을 복사해 붙여넣어도 됩니다.", cFg)
 	c.put(2, 4, "인시던트명이 없으면 완료(기록필요), \"hostname 취소\" 는 이관 기록(없으면 확인 완료) 취소입니다.", cFg)
 	h := c.h - 19
-	d.ed.draw(u, c, 2, 6, minW-4, h)
+	d.ed.draw(u, c, 2, 6, c.w-4, h)
 	y := 7 + h
 	if len(d.ed.lines) == 1 && len(d.ed.lines[0]) == 0 {
 		c.put(4, 6, "예) app-b01 INC-1234", cDim, opt{bg: cBar})
@@ -464,7 +464,7 @@ func (d *recordDlg) draw(u *ui, c *canvas) {
 	if msg == "" && len(d.busy) > 0 {
 		msg, fg = "다른 사용자가 수정 중이라 지금은 기록할 수 없습니다: "+strings.Join(d.busy, ", "), cYellow
 	}
-	for i, l := range wrap(msg, minW-4) {
+	for i, l := range wrap(msg, c.w-4) {
 		if i < 6 {
 			c.put(2, y+3+i, l, fg)
 		}

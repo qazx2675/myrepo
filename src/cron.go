@@ -92,12 +92,9 @@ func setConf(dir, key, value string) error {
 	return writeAtomic(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 
-// CronInstall 은 exe 옆에 srv_handover.sh 가 있으면 그것을, 없으면 exe 를 등록한다.
+// CronInstall 은 바이너리를 그대로 등록한다.
 func CronInstall(cfg Config, exe string, w io.Writer) error {
 	cmd := shellQuote(exe)
-	if sh := filepath.Join(cfg.Dir, "srv_handover.sh"); fileExists(sh) {
-		cmd = "/bin/bash " + shellQuote(sh)
-	}
 	cmd = strings.ReplaceAll(cmd, "%", `\%`) // cron 에서 % 는 줄바꿈이다
 	var lines []string
 	now := time.Now().In(kst)
@@ -120,7 +117,7 @@ func CronInstall(cfg Config, exe string, w io.Writer) error {
 	for _, l := range lines {
 		fmt.Fprintln(w, "  "+l)
 	}
-	fmt.Fprintf(w, "되돌리기: crontab %s\n해제: srv_handover.sh cron remove\n", shellQuote(bak))
+	fmt.Fprintf(w, "되돌리기: crontab %s\n해제: %s cron remove\n", shellQuote(bak), shellQuote(exe))
 	return nil
 }
 

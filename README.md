@@ -1,8 +1,8 @@
-# srv_handover (v1.0.0) — 서비스 이관 대상 서버 점검·기록 TUI
+# srv_handover (v1.1.0) — 서비스 이관 대상 서버 점검·기록 TUI
 
 서비스일자가 정해진 서버의 접속 여부와 HT(Hyper-Threading) 설정을 점검하고, 서비스 이관(투입) 기록·메모·요청 문구를 관리하는 터미널 화면 도구입니다. 서비스일자가 지났는데 투입하지 못한 서버를 `HW장애` 로 모아 보여 줍니다.
 
-Go 바이너리(`srv_handover_os8`) + bash 래퍼(`srv_handover.sh`) 한 쌍입니다. 대상은 RHEL 8 관리 서버(폐쇄망)입니다. 접속 점검은 `gossh` 로 합니다.
+Go 바이너리 `srv_handover_os8` 하나입니다. 대상은 RHEL 8 관리 서버(폐쇄망)입니다. 접속 점검은 `gossh` 로 합니다.
 
 > 구조: [ARCHITECTURE.md](ARCHITECTURE.md) · 변경 시 점검: [PR_CHECKLIST.md](PR_CHECKLIST.md) · 변경 이력: [CHANGELOG.md](CHANGELOG.md)
 
@@ -18,20 +18,20 @@ Go 바이너리(`srv_handover_os8`) + bash 래퍼(`srv_handover.sh`) 한 쌍입�
 
 ```bash
 cd <설치 폴더>
-chmod +x srv_handover.sh srv_handover_os8     # 실행 권한이 빠졌을 때만
+chmod +x srv_handover_os8     # 실행 권한이 빠졌을 때만
 cp srv_handover.conf.sample srv_handover.conf # GOSSH 경로 등을 맞춥니다
 cp servers.txt.sample servers.txt             # 서버 목록을 넣습니다
-./srv_handover.sh -v
+./srv_handover_os8 -v
 ```
 
 ### 1.2 실행
 
 ```bash
-./srv_handover.sh          # 화면(TUI)
-./srv_handover.sh check    # 점검 1회 (화면 없음)
+./srv_handover_os8          # 화면(TUI)
+./srv_handover_os8 check    # 점검 1회 (화면 없음)
 ```
 
-터미널은 **120칸 × 42줄 이상**, UTF-8 이어야 합니다. 작으면 필요한 크기와 현재 크기를 보여 줍니다. 창이 더 크면 남는 줄은 서버 목록에 씁니다. 그래프가 깨지면 `b` 로 블록 문자를 쓰세요.
+터미널은 **120칸 × 42줄 이상**, UTF-8 이어야 합니다. 작으면 필요한 크기와 현재 크기를 보여 줍니다. 창이 더 크면 모든 패널이 가로로 넓어지고, 남는 줄은 반원·가운데 패널·서버 목록에 씁니다. 그래프가 깨지면 `b` 로 블록 문자를 쓰세요.
 
 ## 2. 명령과 키
 
@@ -39,12 +39,12 @@ cp servers.txt.sample servers.txt             # 서버 목록을 넣습니다
 
 | 명령 | 하는 일 |
 |---|---|
-| `./srv_handover.sh` | 화면(TUI) 실행 |
-| `./srv_handover.sh check` | 점검 1회. 결과를 출력하고 저장합니다 |
-| `./srv_handover.sh cron install` | 08:00·14:00·16:30(한국 시간) 자동 점검 등록 |
-| `./srv_handover.sh cron remove` | 자동 점검 해제 |
-| `./srv_handover.sh -v` | 버전 |
-| `./srv_handover.sh -h` | 도움말 |
+| `./srv_handover_os8` | 화면(TUI) 실행 |
+| `./srv_handover_os8 check` | 점검 1회. 결과를 출력하고 저장합니다 |
+| `./srv_handover_os8 cron install` | 08:00·14:00·16:30(한국 시간) 자동 점검 등록 |
+| `./srv_handover_os8 cron remove` | 자동 점검 해제 |
+| `./srv_handover_os8 -v` | 버전 |
+| `./srv_handover_os8 -h` | 도움말 |
 
 ### 2.2 화면 키
 
@@ -142,7 +142,6 @@ HT 를 조사하는 사이에 이관 기록이 취소된 서버는 결과와 코
 
 | 경로 | 내용 |
 |---|---|
-| `srv_handover.sh` | bash 래퍼. 같은 폴더의 바이너리를 실행 |
 | `srv_handover_os8` | Go 바이너리 |
 | `build.sh` | 바이너리 빌드 |
 | `srv_handover.conf` | 설정 (`KEY=value`). `srv_handover.conf.sample` 참고. 비밀번호·키는 적지 않습니다 |
@@ -180,10 +179,12 @@ HT 를 조사하는 사이에 이관 기록이 취소된 서버는 결과와 코
 ## 6. cron 자동 점검
 
 ```bash
-./srv_handover.sh cron install     # 08:00 14:00 16:30 (한국 시간)
+./srv_handover_os8 cron install     # 08:00 14:00 16:30 (한국 시간)
 crontab -l                         # '# srv_handover' 로 끝나는 3줄
-./srv_handover.sh cron remove      # 그 3줄만 삭제
+./srv_handover_os8 cron remove      # 그 3줄만 삭제
 ```
+
+1.0.0 에서 등록했다면 업데이트 뒤 `./srv_handover_os8 cron install` 을 다시 실행하세요. 예전 cron 줄은 없어진 `srv_handover.sh` 를 부릅니다.
 
 - 등록 전의 crontab 을 `data/crontab-<시각>-*.bak` 에 저장하고 되돌리는 명령을 출력합니다.
 - cron 에는 환경변수가 없습니다. conf 의 `JUMP` 가 비어 있고 `GOSH_SSH_JUMP` 가 있으면 `JUMP=` 를 conf 에 저장합니다. 점프 서버가 바뀌면 이 값을 고치세요.
@@ -193,7 +194,7 @@ crontab -l                         # '# srv_handover' 로 끝나는 3줄
 
 | 상황 | 방법 |
 |---|---|
-| 자동 점검 해제 | `./srv_handover.sh cron remove` |
+| 자동 점검 해제 | `./srv_handover_os8 cron remove` |
 | crontab 을 등록 전으로 | 등록 때 출력한 `crontab '<백업 파일>'` |
 | `state.json` 손상 | 도구는 덮어쓰지 않고 오류를 보여 줍니다. 화면을 모두 닫고 `cp data/state.json.bak data/state.json` |
 | `state.json` 이 없고 `.bak` 만 있음 | 도구가 새로 만들지 않고 거부합니다. 위 `cp` 로 되살립니다. 처음부터 시작하려면 `.bak` 도 다른 곳으로 옮깁니다 |
