@@ -9,7 +9,7 @@
 | bin/goscp | goscp-standalone 소스 | goscp-standalone / 9abeb14 | 병렬 SCP, 3-way SHA-256 검증. `-w 목록` 한 줄에 "서버 파일 /목적지" 세 칸이면 서버마다 다른 파일(보내기 전 표, 틀린 줄이 있으면 아무것도 안 보냄), 가로로 적은 서버 목록은 세로 정렬할지 물음, 치명 경로 차단 없음(공유 스토리지 다중 쓰기 차단은 유지). `-r` 은 디렉토리 링크도 따라가 복사(순환 링크는 오류), 원본 `..` 거부, 호스트 파일의 `qwer[2660,2671]` 을 한 항목으로 읽음, `-r`·여러 파일은 파일 수정 시각을 원본 그대로 |
 | bin/cmdpick | cmdpick 소스 (v0.3.3, `cmdpick_os8`) | cmdpick / 0c8f178 | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌), R 은 gossh·pdsh 로 보낼 따옴표 없는 한 단어, 빈 칸에 회색 안내 |
 | bin/toolhub | master `.claude/HPC/toolhub` 소스 | master 기준 cae77dd (toolhub v0.4.1, toolhub 브랜치 779fe34 와 같은 바이너리 버전) | mn/mnc 디렉터리 점프 TUI. 이동마다 etc/mn_stats.log 에 한 줄(자주 검색됨), 빈 검색창에 회색 안내 |
-| bin/srv_handover | master `.claude/HPC/srv_handover` 소스 (v1.0.0) | master c6dca95 (srv_handover 브랜치 9c7ee83 와 같은 소스) | 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리하는 TUI. 설정·기록은 `<GOSH_HOME>/bin` 에 생기며 묶음에 넣지 않음 |
+| bin/srv_handover | master `.claude/HPC/srv_handover` 소스 (v1.1.0) | master c690240 (srv_handover 브랜치 8ba7b3a 와 같은 소스) | 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리하는 TUI. 설정·기록은 `<GOSH_HOME>/bin` 에 생기며 묶음에 넣지 않음 |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 /tmp/gosh_cd_<uid>_<pid> 에 적고 gosh 가 cd |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / d4b7948 (내용 같음) | toolhub 추천 작업 예시 |
 | etc/dir.conf.sample | share/etc/dir.conf.sample | 이 브랜치 | mn 경로 목록 예시. `dir.conf` 로 복사하면 mn·mnc 에 나옴 |
