@@ -8,7 +8,7 @@
 
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover.sh</code> 입니다. 실행 파일은 <code>srv_handover_os8</code> 입니다. 이 문서는 v1.0.0 기준입니다.</p>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover_os8</code> 입니다. 이 문서는 v1.1.0 기준입니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
@@ -25,12 +25,12 @@
     <tr><td>도구 이름</td><td><code>srv_handover</code> (TUI + 점검 명령)</td></tr>
     <tr><td>다른 이름·찾는 말</td><td>서비스 이관 현황판, 서비스 투입 관리, 이관 대상 서버 점검, HW장애 서버 목록</td></tr>
     <tr><td>하는 일</td><td>서비스일자가 정해진 서버의 접속 여부와 HT 설정을 점검합니다. 이관 기록·메모·요청 문구를 관리합니다. 서비스일자가 지나도 투입하지 못한 서버를 <code>HW장애</code> 로 보여 줍니다.</td></tr>
-    <tr><td>화면 실행</td><td><code>./srv_handover.sh</code></td></tr>
-    <tr><td>점검 1회</td><td><code>./srv_handover.sh check</code></td></tr>
-    <tr><td>자동 점검</td><td><code>./srv_handover.sh cron install</code> (08:00·14:00·16:30, 한국 시간)</td></tr>
+    <tr><td>화면 실행</td><td><code>./srv_handover_os8</code></td></tr>
+    <tr><td>점검 1회</td><td><code>./srv_handover_os8 check</code></td></tr>
+    <tr><td>자동 점검</td><td><code>./srv_handover_os8 cron install</code> (08:00·14:00·16:30, 한국 시간)</td></tr>
     <tr><td>여러 사용자</td><td>같은 서버에 root 로 접속해 함께 씁니다. 저장한 내용은 다른 화면에 2초 안에 반영됩니다. 수정 중인 서버는 잠깁니다.</td></tr>
     <tr><td>서버에 주는 영향</td><td>대상 서버에는 읽기 명령(<code>lscpu</code>)만 실행합니다. 서버 설정을 바꾸지 않습니다.</td></tr>
-    <tr><td>필요 조건</td><td>RHEL 8 관리 서버, <code>gossh</code>, UTF-8 터미널 120×42 이상</td></tr>
+    <tr><td>필요 조건</td><td>RHEL 8 관리 서버, <code>gossh</code>, UTF-8 터미널 120×42 이상 (창이 더 크면 화면이 창에 맞춰 넓어짐)</td></tr>
     <tr><td>저장 위치</td><td>설치 폴더의 <code>data/</code></td></tr>
   </tbody>
 </table>
@@ -47,13 +47,13 @@
     <tr><th>하고 싶은 일</th><th>명령 또는 키</th></tr>
   </thead>
   <tbody>
-    <tr><td>이관 현황을 화면으로 본다</td><td><code>./srv_handover.sh</code></td></tr>
+    <tr><td>이관 현황을 화면으로 본다</td><td><code>./srv_handover_os8</code></td></tr>
     <tr><td>화면을 바꾼다 (현황·서버 목록·이력)</td><td><code>1</code> <code>2</code> <code>3</code> (탭을 마우스로 눌러도 됩니다)</td></tr>
     <tr><td>서비스일자를 골라 본다</td><td><code>[</code> 이전일, <code>]</code> 다음일 (전체 보기는 <code>Esc</code>)</td></tr>
     <tr><td>완료 서버를 숨긴다</td><td><code>h</code> (완료숨김)</td></tr>
     <tr><td>마우스로 서버를 고르거나 굴린다 (1~3번 화면)</td><td>서버 줄 클릭, 두 번 클릭은 <code>Enter</code>, 휠로 스크롤</td></tr>
     <tr><td>메신저에 붙일 현황 요약 글을 만든다</td><td><code>s</code> (s 요약)</td></tr>
-    <tr><td>지금 점검한다</td><td><code>r</code> 또는 <code>./srv_handover.sh check</code></td></tr>
+    <tr><td>지금 점검한다</td><td><code>r</code> 또는 <code>./srv_handover_os8 check</code></td></tr>
     <tr><td>엔지니어 확인 요청 문구를 만든다</td><td><code>c</code></td></tr>
     <tr><td>선택 서버의 다음 단계를 진행한다</td><td><code>Enter</code></td></tr>
     <tr><td>이관 완료를 기록한다 (여러 대)</td><td><code>i</code> → 입력 → <code>Ctrl+S</code></td></tr>
@@ -62,8 +62,8 @@
     <tr><td>서버에 메모를 남긴다</td><td><code>m</code></td></tr>
     <tr><td>그래프 글자를 바꾼다</td><td><code>b</code></td></tr>
     <tr><td>종료한다</td><td><code>q</code> 또는 <code>Ctrl+C</code></td></tr>
-    <tr><td>자동 점검을 등록·해제한다</td><td><code>./srv_handover.sh cron install</code> / <code>./srv_handover.sh cron remove</code></td></tr>
-    <tr><td>버전·도움말을 본다</td><td><code>./srv_handover.sh -v</code> / <code>./srv_handover.sh -h</code></td></tr>
+    <tr><td>자동 점검을 등록·해제한다</td><td><code>./srv_handover_os8 cron install</code> / <code>./srv_handover_os8 cron remove</code></td></tr>
+    <tr><td>버전·도움말을 본다</td><td><code>./srv_handover_os8 -v</code> / <code>./srv_handover_os8 -h</code></td></tr>
   </tbody>
 </table>
 
@@ -75,7 +75,7 @@
   <li><code>servers.txt.sample</code> 을 <code>servers.txt</code> 로 복사합니다.</li>
   <li><code>servers.txt</code> 에 서버 목록을 넣습니다.</li>
   <li>터미널 크기를 120칸 × 42줄 이상으로 합니다.</li>
-  <li><code>./srv_handover.sh</code> 를 실행합니다.</li>
+  <li><code>./srv_handover_os8</code> 를 실행합니다.</li>
 </ol>
 
 <h3>2.1 srv_handover 의 서버 목록 파일(servers.txt)은 어떻게 쓰나?</h3>
@@ -164,7 +164,7 @@
 
 <h2>4. srv_handover 점검은 어떻게 하나?</h2>
 <ol>
-  <li><code>srv_handover</code> 화면에서 <code>r</code> 을 누릅니다. 화면이 없으면 <code>./srv_handover.sh check</code> 를 실행합니다.</li>
+  <li><code>srv_handover</code> 화면에서 <code>r</code> 을 누릅니다. 화면이 없으면 <code>./srv_handover_os8 check</code> 를 실행합니다.</li>
   <li>점검이 끝나면 이전 점검과 달라진 서버를 확인합니다.</li>
 </ol>
 <p><ac:image ac:width="900" ac:alt="그림 3. r 을 누른 뒤의 점검 결과: 대상 대수, 새로 접속됨, 접속 끊김"><ri:attachment ri:filename="term_srvh_check.png"/></ac:image></p>
@@ -179,11 +179,11 @@
 
 <h3>4.1 srv_handover 자동 점검(cron)은 어떻게 등록하나?</h3>
 <ol>
-  <li><code>./srv_handover.sh cron install</code> 을 실행합니다.</li>
+  <li><code>./srv_handover_os8 cron install</code> 을 실행합니다.</li>
   <li>출력된 되돌리기 명령을 적어 둡니다.</li>
   <li><code>crontab -l</code> 로 <code># srv_handover</code> 로 끝나는 3줄을 확인합니다.</li>
 </ol>
-<p>해제는 <code>./srv_handover.sh cron remove</code> 입니다. 다른 cron 줄은 지우지 않습니다. 예정 시각의 점검 기록이 없으면 화면에 <strong>누락</strong> 경고가 나옵니다.</p>
+<p>해제는 <code>./srv_handover_os8 cron remove</code> 입니다. 다른 cron 줄은 지우지 않습니다. 예정 시각의 점검 기록이 없으면 화면에 <strong>누락</strong> 경고가 나옵니다.</p>
 
 <h2>5. srv_handover 로 HW장애 서버를 어떤 순서로 처리하나?</h2>
 <ol>
