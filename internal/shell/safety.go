@@ -410,10 +410,13 @@ var (
 // trackSet 은 set·@ 로 만든 csh 셸 변수 이름을 기억한다. 같은 이름의 환경변수가 있으면
 // bash 는 그 다른 값을 읽는다 (예: set HOST=web01 뒤의 ssh $HOST … 2>&1).
 func (s *Session) trackSet(line string) {
-	for _, seg := range strings.Split(line, ";") {
-		f := strings.Fields(seg)
-		if len(f) < 2 || f[0] != "set" && f[0] != "@" && f[0] != "unset" {
+	for _, g := range segments(line) {
+		f := g.words
+		if len(f) < 2 || f[0] != "set" && f[0] != "@" && f[0] != "unset" && f[0] != "foreach" {
 			continue
+		}
+		if f[0] == "foreach" {
+			f = f[:2] // 반복 변수 이름만
 		}
 		for i := 1; i < len(f); i++ {
 			if f[i] == "=" {

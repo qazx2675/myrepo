@@ -106,6 +106,11 @@ func TestShadowedVar(t *testing.T) {
 			t.Errorf("오탐 %s: %s", n, l)
 		}
 	}
+	s.trackSet("foreach USER (a b)")
+	s.trackSet("if (1) set TERM=x")
+	if !s.setVars["USER"] || !s.setVars["TERM"] || s.setVars["a"] {
+		t.Errorf("foreach·한 줄 if: %v", s.setVars)
+	}
 	s.trackSet("unset d")
 	if s.setVars["d"] || !s.setVars["HOST"] {
 		t.Error("unset")
