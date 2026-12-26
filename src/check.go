@@ -17,7 +17,7 @@ import (
 
 const (
 	marker    = "__SH_OK__"
-	remoteCmd = `echo __SH_OK__; LANG=C lscpu | grep "^Thread(s) per core"`
+	remoteCmd = `echo __SH_OK__; env LANG=C lscpu | grep "^Thread(s) per core"`
 	threadKey = "Thread(s) per core:"
 )
 
@@ -188,7 +188,39 @@ type CheckReport struct {
 	Err              error    // 있으면 상태를 바꾸지 않았다
 }
 
+// listFormat 은 목록 오류 안내에 붙이는 servers.txt 양식이다.
+const listFormat = "서비스일자, 모델, 벤더, hostname, 업무, 사업부, HT(ON|OFF), 투입여부(Y|N), 비고(생략 가능)"
+
+// listError 는 목록 파일에 오류가 있어 점검을 중단한 것이다. 이전 목록은 점검하지 않는다.
+type listError []string
+
+// Error 는 check.log 에 남는 한 줄이다.
+func (l listError) Error() string {
+	s := "servers.txt 오류로 점검 중단: " + l[0]
+	if len(l) > 1 {
+		s += fmt.Sprintf(" 외 %d건", len(l)-1)
+	}
+	return s + " / 양식에 맞게 고치세요: " + listFormat
+}
+
+// text 는 화면과 check 명령에 보이는 안내다.
+func (l listError) text() string {
+	out := []string{"점검 중단: servers.txt 에 오류가 있습니다. 아무 서버에도 접속하지 않았고 상태는 바꾸지 않았습니다."}
+	for _, e := range l {
+		out = append(out, "  "+e)
+	}
+	return strings.Join(append(out, "",
+		"아래 양식에 맞게 고친 뒤 다시 점검하세요.",
+		"  "+listFormat,
+		"  구분은 탭 또는 쉼표, 저장은 UTF-8",
+		"  예) 2026-12-01,R650,DELL,example-web01,웹,A사업부,OFF,N"), "\n")
+}
+
 func (r CheckReport) Text() string {
+	var bad listError
+	if errors.As(r.Err, &bad) {
+		return strings.Join(append([]string{bad.text()}, r.Warn...), "\n")
+	}
 	if r.Err != nil {
 		return strings.Join(append([]string{"점검 실패: " + r.Err.Error() + " (상태는 바꾸지 않았습니다)"}, r.Warn...), "\n")
 	}
@@ -231,8 +263,12 @@ func (e *Engine) RunCheck(ctx context.Context, l *CheckLock, kind string) (rep C
 		rep.Err = errors.New(s.StateErr)
 		return rep
 	}
+	if len(s.ListErrs) > 0 {
+		rep.Err = listError(s.ListErrs)
+		return rep
+	}
 	if len(s.Hosts) == 0 {
-		rep.Err = errors.New("목록에 서버가 없습니다: " + strings.Join(s.ListErrs, ", "))
+		rep.Err = errors.New("목록에 서버가 없습니다")
 		return rep
 	}
 	var names []string

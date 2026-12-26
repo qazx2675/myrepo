@@ -305,7 +305,8 @@ func (u *ui) next() {
 // 두 사람이 같은 요청을 만들지 않도록 처음부터 끝까지 수정 잠금을 가진다.
 func (u *ui) ask() {
 	waiting := func() (names []string) {
-		for _, h := range u.snap.Hosts {
+		// 화면 목록과 같은 조건(서비스일자 선택)으로 고른다. 보이지 않는 서버에는 저장하지 않는다
+		for _, h := range u.snap.Visible(u.filter, u.hideDone) {
 			if h.Status == Incident {
 				names = append(names, h.Host)
 			}

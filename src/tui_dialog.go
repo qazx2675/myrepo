@@ -316,6 +316,7 @@ func (d *memoDlg) key(u *ui, ev *tcell.EventKey) {
 // ---- 서비스 가동 요청 뒤 인시던트명 입력
 
 type askDlg struct {
+	top     int // 저장 대상 목록의 첫 줄
 	hosts   []string
 	comment string
 	ed      *editor
@@ -327,6 +328,26 @@ type askDlg struct {
 func (d *askDlg) editor() *editor { return d.ed }
 func (d *askDlg) release()        { d.locks.Release() }
 
+// hostLines 는 hostname 을 중간에서 끊지 않고 w 칸에 맞춰 줄로 나눈다.
+func hostLines(hosts []string, w int) []string {
+	out := []string{""}
+	for i, h := range hosts {
+		if i < len(hosts)-1 {
+			h += ","
+		}
+		last := &out[len(out)-1]
+		switch {
+		case *last == "":
+			*last = h
+		case width(*last)+1+width(h) <= w:
+			*last += " " + h
+		default:
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 func askTitle(n int) string {
 	return fmt.Sprintf("서비스 가동 요청 코멘트 · 인시던트 대기 %d대", n)
 }
@@ -337,14 +358,27 @@ func (d *askDlg) print(u *ui) {
 
 func (d *askDlg) draw(u *ui, c *canvas) {
 	dlgTitle(c, askTitle(len(d.hosts)))
+	// 저장 대상은 모두 볼 수 있어야 한다. 넘치면 PgUp/PgDn 으로 넘긴다
+	to := hostLines(d.hosts, c.w-4)
+	n := min(len(to), 4)
+	d.top = max(0, min(d.top, len(to)-n))
+	head := fmt.Sprintf("저장 대상 %d대", len(d.hosts))
+	if len(to) > n {
+		head += fmt.Sprintf(" · %d-%d / %d줄 (PgUp PgDn)", d.top+1, d.top+n, len(to))
+	}
+	c.put(2, 2, head, cYellow)
+	for i, l := range to[d.top : d.top+n] {
+		c.put(2, 3+i, l, cWhite)
+	}
+	from := 4 + n
 	lines := wrap(d.comment, c.w-4)
-	if room := c.h - 14; len(lines) > room {
+	if room := c.h - 15 - n; len(lines) > room {
 		lines = append(lines[:room-1:room-1], fmt.Sprintf("... 외 %d줄 (Ctrl+P 로 전체 출력)", len(lines)-room+1))
 	}
 	for i, l := range lines {
-		c.put(2, 3+i, l, cFg)
+		c.put(2, from+i, l, cFg)
 	}
-	y := 4 + len(lines)
+	y := from + 1 + len(lines)
 	c.put(2, y, "인시던트를 만든 뒤 입력하세요. 이관 일자는 오늘입니다.", cFg)
 	c.put(2, y+2, "인시던트명 또는 메일 제목", cDim)
 	d.ed.draw(u, c, 28, y+2, 74, 1)
@@ -357,6 +391,10 @@ func (d *askDlg) key(u *ui, ev *tcell.EventKey) {
 	switch ev.Key() {
 	case tcell.KeyEscape:
 		u.closeDlg()
+	case tcell.KeyPgUp:
+		d.top -= 4
+	case tcell.KeyPgDn:
+		d.top += 4
 	case tcell.KeyCtrlP:
 		d.print(u)
 	case tcell.KeyEnter:
