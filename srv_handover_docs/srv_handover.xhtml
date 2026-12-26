@@ -8,7 +8,7 @@
 
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover_os8</code> 입니다. 이 문서는 v1.1.0 기준입니다.</p>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover_os8</code> 입니다. 이 문서는 v1.1.1 기준입니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
@@ -30,7 +30,7 @@
     <tr><td>자동 점검</td><td><code>./srv_handover_os8 cron install</code> (08:00·14:00·16:30, 한국 시간)</td></tr>
     <tr><td>여러 사용자</td><td>같은 서버에 root 로 접속해 함께 씁니다. 저장한 내용은 다른 화면에 2초 안에 반영됩니다. 수정 중인 서버는 잠깁니다.</td></tr>
     <tr><td>서버에 주는 영향</td><td>대상 서버에는 읽기 명령(<code>lscpu</code>)만 실행합니다. 서버 설정을 바꾸지 않습니다.</td></tr>
-    <tr><td>필요 조건</td><td>RHEL 8 관리 서버, <code>gossh</code>, UTF-8 터미널 120×42 이상 (창이 더 크면 화면이 창에 맞춰 넓어짐)</td></tr>
+    <tr><td>필요 조건</td><td>RHEL 8 관리 서버, <code>gossh</code>, UTF-8 터미널 120×30 이상 (창이 더 크면 화면이 창에 맞춰 넓어짐)</td></tr>
     <tr><td>저장 위치</td><td>설치 폴더의 <code>data/</code></td></tr>
   </tbody>
 </table>
@@ -74,7 +74,7 @@
   <li><code>srv_handover.conf</code> 의 <code>GOSSH</code> 에 <code>gossh</code> 경로를 적습니다.</li>
   <li><code>servers.txt.sample</code> 을 <code>servers.txt</code> 로 복사합니다.</li>
   <li><code>servers.txt</code> 에 서버 목록을 넣습니다.</li>
-  <li>터미널 크기를 120칸 × 42줄 이상으로 합니다.</li>
+  <li>터미널 크기를 120칸 × 30줄 이상으로 합니다.</li>
   <li><code>./srv_handover_os8</code> 를 실행합니다.</li>
 </ol>
 
@@ -241,7 +241,7 @@
 
 <h2>8. srv_handover: 문제가 생기면?</h2>
 <ul>
-  <li><strong>터미널이 작다는 안내가 나온다:</strong> 창을 120칸 × 42줄 이상으로 키우십시오.</li>
+  <li><strong>터미널이 작다는 안내가 나온다:</strong> 창을 120칸 × 30줄 이상으로 키우십시오.</li>
   <li><strong>그래프 글자가 깨진다:</strong> <code>b</code> 를 누르십시오.</li>
   <li><strong>목록 파일 오류가 나온다:</strong> 표시된 줄 번호를 고치십시오. 파일이 UTF-8 인지 확인하십시오. hostname 에 쉼표가 없어야 합니다.</li>
   <li><strong>점검이 실패하거나 확인하지 못한 서버가 나온다:</strong> <code>GOSSH</code> 경로와 <code>JUMP</code> 값을 확인하십시오. <code>tail data/check.log</code> 로 이유를 보십시오. 저장된 <code>JUMP</code> 가 오래됐으면 고치십시오.</li>
