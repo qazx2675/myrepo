@@ -306,7 +306,7 @@ grep ERR app.log | hl ERR # 파이프 필터: 글자 그대로 찾음 (출력이
 | `export D=$(date +%F)` | ``setenv D "`date +%F`"`` |
 | `unset K` | 바꾸지 않음 (csh 그대로 셸 변수만 지움). 같은 이름 환경변수가 있으면 `unsetenv` 하라고 안내 |
 | `K=V` | `set K="V"` |
-| `$(..)`, `2>&1`, `2>/dev/null`, `for/while/if`, `${V:-기본}`, `[[ ]]`, `VAR=x 명령` | `/bin/bash -c '...'` 로 위임 |
+| `$(..)`, `2>&1`, `2>/dev/null`, `for/while/if`, `${V:-기본}`, `[[ ]]`, `VAR=x 명령` | `/bin/bash -u -c '...'` 로 위임 (설정 안 된 변수는 오류. 프롬프트에서 `set` 한 csh 변수를 읽는 줄은 실행하지 않음) |
 | `:b 명령` | 무조건 bash 로 |
 | `:c 명령` | 변환 없이 csh 로 |
 

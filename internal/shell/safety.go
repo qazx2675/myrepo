@@ -362,6 +362,10 @@ func (s *Session) blockRefusal(lines []string) string {
 			return "제어문자가 있습니다"
 		}
 	}
+	vars := map[string]bool{}
+	for n := range s.setVars {
+		vars[n] = true
+	}
 	for _, l := range logicalLines(lines) {
 		t := strings.TrimSpace(noComment(l))
 		if t == "" || strings.HasPrefix(t, "#") {
@@ -378,6 +382,12 @@ func (s *Session) blockRefusal(lines []string) string {
 				return "ssh 접속 뒤의 줄이 접속이 끝난 뒤 로컬에서 실행됩니다: " + t
 			}
 		}
+		if bridge.Convert(t).Kind == bridge.Bash {
+			if n := shadowedVar(t, vars); n != "" {
+				return "$" + n + " 은 set 으로 만든 csh 변수라 bash 로 넘길 수 없습니다: " + t
+			}
+		}
+		s.addSet(vars, t)
 		if s.cfg.Guard == "off" {
 			continue
 		}
@@ -387,6 +397,57 @@ func (s *Session) blockRefusal(lines []string) string {
 		}
 		if why != "" {
 			return why + " (한 줄씩 입력해서 확인하십시오): " + t
+		}
+	}
+	return ""
+}
+
+var (
+	varRefRe  = regexp.MustCompile(`\$\{?[#!]?([A-Za-z_]\w*)`)
+	setNameRe = regexp.MustCompile(`^[A-Za-z_]\w*`)
+)
+
+// trackSet 은 set·@ 로 만든 csh 셸 변수 이름을 기억한다. 같은 이름의 환경변수가 있으면
+// bash 는 그 다른 값을 읽는다 (예: set HOST=web01 뒤의 ssh $HOST … 2>&1).
+func (s *Session) trackSet(line string) {
+	for _, seg := range strings.Split(line, ";") {
+		f := strings.Fields(seg)
+		if len(f) < 2 || f[0] != "set" && f[0] != "@" && f[0] != "unset" {
+			continue
+		}
+		for i := 1; i < len(f); i++ {
+			if f[i] == "=" {
+				i++
+				continue
+			}
+			n := setNameRe.FindString(f[i])
+			switch {
+			case n == "":
+			case f[0] == "unset":
+				delete(s.setVars, n)
+			default:
+				if s.setVars == nil {
+					s.setVars = map[string]bool{}
+				}
+				s.setVars[n] = true
+			}
+		}
+	}
+}
+
+// addSet 은 블록 안의 set 도 같은 방식으로 모은다.
+func (s *Session) addSet(vars map[string]bool, line string) {
+	tmp := &Session{setVars: vars}
+	tmp.trackSet(line)
+}
+
+// shadowedVar 는 bash 로 넘길 줄이 읽는 이름 중 csh 셸 변수인 것을 돌려준다.
+// 그 줄 안에서 직접 정한 이름(for x, read x, x=)은 뺀다.
+func shadowedVar(line string, set map[string]bool) string {
+	for _, m := range varRefRe.FindAllStringSubmatch(line, -1) {
+		n := m[1]
+		if set[n] && !regexp.MustCompile(`(\bfor\s+|\bread\s+(-\w+\s+)*|(^|[;&|(]\s*))`+n+`(\s+in\b|=|\s*(;|$))`).MatchString(line) {
+			return n
 		}
 	}
 	return ""

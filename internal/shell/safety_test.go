@@ -92,3 +92,22 @@ func TestIsBlockForms(t *testing.T) {
 		t.Errorf("이어 쓴 줄: %q", got)
 	}
 }
+
+func TestShadowedVar(t *testing.T) {
+	s := &Session{}
+	s.trackSet("set HOST=web01; @ n = 1; set d = /tmp")
+	for _, l := range []string{"ssh $HOST uptime 2>&1", "echo ${d}/x 2>/dev/null", "echo $(echo $n)"} {
+		if shadowedVar(l, s.setVars) == "" {
+			t.Errorf("막아야 함: %s", l)
+		}
+	}
+	for _, l := range []string{"for d in a b; do echo $d; done", "read HOST; echo $HOST", "echo $PATH 2>&1", "d=/x; echo $d"} {
+		if n := shadowedVar(l, s.setVars); n != "" {
+			t.Errorf("오탐 %s: %s", n, l)
+		}
+	}
+	s.trackSet("unset d")
+	if s.setVars["d"] || !s.setVars["HOST"] {
+		t.Error("unset")
+	}
+}

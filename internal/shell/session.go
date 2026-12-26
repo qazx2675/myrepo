@@ -133,6 +133,7 @@ type Session struct {
 	pending     string   // 프롬프트를 벗어날 때 남은 입력 (다음 프롬프트에서 복원)
 	pendFront   bool     // pending 을 넣은 뒤 커서를 맨 앞에 (cmdpick 이 붙여넣은 글에서 고른 필터)
 	queue       []string // 여러 줄 붙여넣기 대기열
+	setVars    map[string]bool // set·@ 로 만든 csh 셸 변수 이름
 	pastedTail bool // pending 이 붙여넣기의 마지막 조각이다
 	pasteFiles []string // 붙여넣은 블록을 source 한 임시 파일 (다음 프롬프트에서 지움)
 	pst         pasteState

@@ -607,6 +607,14 @@ func (s *Session) dispatch(line string) {
 	}
 	send := line
 	r := bridge.Convert(line)
+	if r.Kind == bridge.Bash {
+		if n := shadowedVar(line, s.setVars); n != "" {
+			s.out.WriteString("\x1b[33m[bridge] 실행하지 않았습니다: $" + n + " 은 set 으로 만든 csh 변수라 bash 에서는 같은 값이 아닙니다. bash 문법을 빼거나 setenv 로 만드십시오\x1b[0m\r\n")
+			s.dropQueue("막은 줄 뒤에 이어진 내용이라")
+			s.redrawPrompt()
+			return
+		}
+	}
 	if r.Kind != bridge.Unchanged || (r.Note != "" && r.Line != line) {
 		s.out.WriteString("\x1b[2;36m[bridge] " + r.Note + ": " + r.Line + "\x1b[0m\r\n")
 		send = r.Line
@@ -678,6 +686,7 @@ func (s *Session) updateKnown(line string) {
 			}
 		}
 	}
+	s.trackSet(line)
 	f := strings.Fields(line)
 	if len(f) >= 2 && f[0] == "alias" {
 		s.aliases[f[1]] = true
