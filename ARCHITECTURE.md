@@ -17,7 +17,7 @@ cmdpick (gosh 번들: <GOSH_HOME>/bin/cmdpick) 또는 $PREFIX/bin/cmdpick → cm
   └─ runner       위험한 명령 확인(서버 이름 입력), 실행·취소
   ▼
 후보에서 Enter → inject: 셸 입력줄에 명령을 넣음 (실행 안 함)
-  ├─ gosh 안 (GOSH_PID): /tmp/gosh_pick_<uid>_<gosh pid> (0600, O_EXCL) → gosh 가 다음 프롬프트 입력줄에
+  ├─ gosh 안 (GOSH_PID): $GOSH_RUN(없으면 /tmp)/gosh_pick_<uid>_<gosh pid> (0600, O_EXCL) → gosh 가 다음 프롬프트 입력줄에
   └─ gosh 밖: TIOCSTI (에코 끄고), 붙여넣은 글이면 Ctrl+A 로 커서 맨 앞 (tcsh·bash)
      막히면 표준 출력에 명령을 출력
 ```

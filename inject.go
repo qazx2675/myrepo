@@ -1,6 +1,6 @@
 // inject.go - puts the picked command on the shell command line. It is not run: the operator presses Enter.
 //
-// Inside gosh (GOSH_PID set): the command goes to /tmp/gosh_pick_<uid>_<gosh pid> and gosh puts it in its
+// Inside gosh (GOSH_PID set): the command goes to $GOSH_RUN (or /tmp)/gosh_pick_<uid>_<gosh pid> and gosh puts it in its
 // line editor at the next prompt (the cursor at the front for pasted text). Outside gosh: TIOCSTI pushes the
 // letters into the terminal input, so csh/tcsh/bash read them as typed. Nothing in the shell changes.
 package main
@@ -37,7 +37,11 @@ func putOnCommandLine(tty *os.File, text string, cursorFront bool) (string, erro
 
 // goshPickPath is where gosh looks for a picked command.
 func goshPickPath(pid string) string {
-	return filepath.Join(os.TempDir(), "gosh_pick_"+strconv.Itoa(os.Getuid())+"_"+pid)
+	dir := os.Getenv("GOSH_RUN") // gosh 1.25 부터 자리를 알려 준다. 없으면(예전 gosh) /tmp
+	if !filepath.IsAbs(dir) || syscall.Access(dir, 2|1) != nil {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "gosh_pick_"+strconv.Itoa(os.Getuid())+"_"+pid)
 }
 
 // writeGoshPick writes "front"|"end" on the first line and the command on the second, with mode 0600.
