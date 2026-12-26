@@ -450,7 +450,7 @@ kspart [호스트파일]        # 호스트 파일: 한 줄에 `호스트 [태�
 - 한 PXE 파일에 서로 다른 kickstart 경로가 둘이면 그 호스트는 제외합니다. `/user/....cfg` 가 아닌 kickstart 줄은 그대로 둡니다.
 - AWX PXE 작업을 다시 돌리면 PXE 파일이 다시 써져 변경이 사라질 수 있고, AWX 02 파티션 점검은 이 호스트를 비표준으로 봅니다.
 
-**srv_handover** (번들 v1.1.0) — 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리합니다. `srv_handover` 는 화면, `srv_handover check` 는 점검 1회, `srv_handover cron install|remove` 는 08:00·14:00·16:30 자동 점검 등록·해제입니다. 설정과 기록은 `<GOSH_HOME>/bin` 에 생기고 재설치가 덮어쓰지 않습니다. 여러 사람이 함께 쓰려면 같은 계정(root)으로 실행하십시오.
+**srv_handover** (번들 v1.1.1) — 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리합니다. `srv_handover` 는 화면, `srv_handover check` 는 점검 1회, `srv_handover cron install|remove` 는 08:00·14:00·16:30 자동 점검 등록·해제입니다. 설정과 기록은 `<GOSH_HOME>/bin` 에 생기고 재설치가 덮어쓰지 않습니다. 여러 사람이 함께 쓰려면 같은 계정(root)으로 실행하십시오.
 
 **cmdpick** (번들 v0.3.2)
 
