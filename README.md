@@ -1,6 +1,6 @@
 # Confluence Storage Format(`.xhtml`) 문서 모음
 
-선택된 **26개 프로젝트**(HPC 16개 · VM 3개 · 공통 7개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
+선택된 **27개 프로젝트**(HPC 17개 · VM 3개 · 공통 7개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
 
 - **제공 형태**: 모든 Go 도구는 사전 빌드 완료된 실행 바이너리 기준(Go 빌드 절차 제외), Bash 스크립트는 배치 후 즉시 실행 기준
 - **폴더 규칙**: `<프로젝트명>_docs/` (`<slug>.xhtml` + `README.md`)
@@ -37,6 +37,13 @@
 
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
+
+## 2026-12-26 새 문서 (서비스 이관 점검 srv_handover)
+
+| 문서 폴더 | 올릴 페이지 | 내용 |
+|---|---|---|
+| [`srv_handover_docs/`](./srv_handover_docs/README.md) | `srv_handover.xhtml` (PNG 5장) | 서비스 이관 대상 서버의 접속·HT 점검, 이관 기록, 여러 사용자 잠금 |
+| 목차 | `99_tools_index.xhtml` | `srv_handover` 행과 FAQ 추가 |
 
 ## 2026-12-25 새 문서 (윈도우메모 업무참고)
 
@@ -90,6 +97,7 @@
 | `redfish_docs/redfish_guide.xhtml` | 관리망 계정 점검 안내 (auth_info verify·cron·fix) |
 | `rhel_log_check_docs/rhel_log_check.xhtml` | 레드햇 log check 사용 안내 (서버 장애 로그 점검) |
 | `setup_check_docs/setup_check.xhtml` | setup_check 사용 안내 (new_setup, 신규 설치 점검) |
+| `srv_handover_docs/srv_handover.xhtml` | srv_handover 사용 안내 (서비스 이관 점검·기록) |
 | `stress-test_docs/stress_test.xhtml` | stress-test 사용 안내 (CPU 부하테스트) |
 | `조사_docs/survey.xhtml` | survey 사용 안내 (자산 조사) |
 | `V2_docs/vm_v2.xhtml` | V2 사용 안내 (VM 생성·설정·체크) |
@@ -176,9 +184,9 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 - 각 폴더의 `*.archify.md` 는 archify 원본이고, `*_archify.html` 은 같은 내용을 archify 로 만든 단독 페이지입니다(브라우저로 열어 봄).
 - PNG 흐름도는 archify 원본의 그림을 그린 것이고, 터미널 화면은 가짜 서버(시험값)로 실제 실행하거나 도구의 내장 예시(`-h <옵션>`)를 그린 것입니다. 회사 hostname·IP 는 들어 있지 않습니다.
 
-## 프로젝트별 문서 목차 (총 26개)
+## 프로젝트별 문서 목차 (총 27개)
 
-### HPC (16개)
+### HPC (17개)
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
@@ -196,6 +204,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
 | `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
 | `H19` | `T3` | [`auth_info_docs/`](./auth_info_docs/README.md) | [`auth_info.xhtml`](./auth_info_docs/auth_info.xhtml) | 여러 서버의 BMC(iLO·iDRAC·XCC 등)에 공용 계정 user1·user2 를 만들고 확인하는 배포판(`auth_info-dist` 브랜치, `install.sh`). `bios.sh` 없이 혼자 작동. 결과 화면 `auth_info` 에서 안 된 서버만 다시 실행하고 관리자 계정을 고침 (PNG 7장) |
+| `H20` | `T4` | [`srv_handover_docs/`](./srv_handover_docs/README.md) | [`srv_handover.xhtml`](./srv_handover_docs/srv_handover.xhtml) | 서비스일자가 정해진 서버의 접속·HT 를 점검하고 이관 기록·메모·요청 문구를 관리하는 TUI. 여러 사용자 동시 사용, 수정 중 잠금 (PNG 5장) |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 8장 포함) |
 | `H18` | `T2` | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | [`gpu_check.xhtml`](./GPU_체크스크립트_docs/gpu_check.xhtml) | GPU 전력 제한(최대 전력의 75%)과 systemd 서비스 상태를 읽기 전용으로 점검하는 Bash 스크립트. gossh 로 일괄 실행 후 `grep FAIL` (PNG 2장) |
 

@@ -1,0 +1,261 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (srv_handover)</th><td><br/></td></tr></tbody></table>
+
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>srv_handover</code> 입니다. 실행 명령은 <code>./srv_handover.sh</code> 입니다. 실행 파일은 <code>srv_handover_os8</code> 입니다. 이 문서는 v1.0.0 기준입니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<p><em>터미널 화면은 가짜 서버(시험값)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+
+<ac:structured-macro ac:name="toc"/>
+
+<h2>0. srv_handover: 도구 요약 (핵심 사실)</h2>
+<table>
+  <thead>
+    <tr><th>항목</th><th>내용</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>도구 이름</td><td><code>srv_handover</code> (TUI + 점검 명령)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>서비스 이관 현황판, 서비스 투입 관리, 이관 대상 서버 점검, HW장애 서버 목록</td></tr>
+    <tr><td>하는 일</td><td>서비스일자가 정해진 서버의 접속 여부와 HT 설정을 점검합니다. 이관 기록·메모·요청 문구를 관리합니다. 서비스일자가 지나도 투입하지 못한 서버를 <code>HW장애</code> 로 보여 줍니다.</td></tr>
+    <tr><td>화면 실행</td><td><code>./srv_handover.sh</code></td></tr>
+    <tr><td>점검 1회</td><td><code>./srv_handover.sh check</code></td></tr>
+    <tr><td>자동 점검</td><td><code>./srv_handover.sh cron install</code> (08:00·14:00·16:30, 한국 시간)</td></tr>
+    <tr><td>여러 사용자</td><td>같은 서버에 root 로 접속해 함께 씁니다. 저장한 내용은 다른 화면에 2초 안에 반영됩니다. 수정 중인 서버는 잠깁니다.</td></tr>
+    <tr><td>서버에 주는 영향</td><td>대상 서버에는 읽기 명령(<code>lscpu</code>)만 실행합니다. 서버 설정을 바꾸지 않습니다.</td></tr>
+    <tr><td>필요 조건</td><td>RHEL 8 관리 서버, <code>gossh</code>, UTF-8 터미널 120×42 이상</td></tr>
+    <tr><td>저장 위치</td><td>설치 폴더의 <code>data/</code></td></tr>
+  </tbody>
+</table>
+
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p><strong>참고용 보조 도구입니다.</strong> <code>srv_handover</code> 의 접속 결과와 HT 값은 점검한 시점의 값입니다. 서비스 투입이나 장애를 판단하기 전에 서버를 직접 확인하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<h2>1. srv_handover: 어떤 일을 하려면 어떤 명령이나 키를 쓰나? (명령 찾기)</h2>
+<table>
+  <thead>
+    <tr><th>하고 싶은 일</th><th>명령 또는 키</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>이관 현황을 화면으로 본다</td><td><code>./srv_handover.sh</code></td></tr>
+    <tr><td>화면을 바꾼다 (현황·서버 목록·이력)</td><td><code>1</code> <code>2</code> <code>3</code></td></tr>
+    <tr><td>서비스일자를 골라 본다</td><td><code>[</code> <code>]</code> (전체 보기는 <code>Esc</code>)</td></tr>
+    <tr><td>완료 서버를 숨긴다</td><td><code>h</code></td></tr>
+    <tr><td>지금 점검한다</td><td><code>r</code> 또는 <code>./srv_handover.sh check</code></td></tr>
+    <tr><td>엔지니어 확인 요청 문구를 만든다</td><td><code>c</code></td></tr>
+    <tr><td>선택 서버의 다음 단계를 진행한다</td><td><code>Enter</code></td></tr>
+    <tr><td>이관 완료를 기록한다 (여러 대)</td><td><code>i</code> → 입력 → <code>Ctrl+S</code></td></tr>
+    <tr><td>이관 기록을 취소한다</td><td><code>i</code> → <code>hostname 취소</code> → <code>Ctrl+S</code></td></tr>
+    <tr><td>EDM 문서에 붙일 값을 복사한다</td><td><code>e</code></td></tr>
+    <tr><td>서버에 메모를 남긴다</td><td><code>m</code></td></tr>
+    <tr><td>그래프 글자를 바꾼다</td><td><code>b</code></td></tr>
+    <tr><td>종료한다</td><td><code>q</code> 또는 <code>Ctrl+C</code></td></tr>
+    <tr><td>자동 점검을 등록·해제한다</td><td><code>./srv_handover.sh cron install</code> / <code>./srv_handover.sh cron remove</code></td></tr>
+    <tr><td>버전·도움말을 본다</td><td><code>./srv_handover.sh -v</code> / <code>./srv_handover.sh -h</code></td></tr>
+  </tbody>
+</table>
+
+<h2>2. srv_handover: 처음 사용하기 전에 무엇을 준비하나?</h2>
+<ol>
+  <li><code>srv_handover</code> 설치 폴더로 이동합니다.</li>
+  <li><code>srv_handover.conf.sample</code> 을 <code>srv_handover.conf</code> 로 복사합니다.</li>
+  <li><code>srv_handover.conf</code> 의 <code>GOSSH</code> 에 <code>gossh</code> 경로를 적습니다.</li>
+  <li><code>servers.txt.sample</code> 을 <code>servers.txt</code> 로 복사합니다.</li>
+  <li><code>servers.txt</code> 에 서버 목록을 넣습니다.</li>
+  <li>터미널 크기를 120칸 × 42줄 이상으로 합니다.</li>
+  <li><code>./srv_handover.sh</code> 를 실행합니다.</li>
+</ol>
+
+<h3>2.1 srv_handover 의 서버 목록 파일(servers.txt)은 어떻게 쓰나?</h3>
+<p>열은 탭으로 나눕니다. 탭이 없는 줄은 쉼표로 나눕니다. 파일은 UTF-8 로 저장합니다. <code>#</code> 으로 시작하는 줄과 <code>서비스</code> 로 시작하는 제목 줄은 건너뜁니다.</p>
+<table>
+  <thead>
+    <tr><th>순서</th><th>열</th><th>값</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1</td><td>서비스일자</td><td><code>2026-12-01</code> 형식</td></tr>
+    <tr><td>2</td><td>모델</td><td>예: <code>R650</code></td></tr>
+    <tr><td>3</td><td>벤더</td><td>예: <code>DELL</code></td></tr>
+    <tr><td>4</td><td>hostname</td><td>중복할 수 없습니다. 빈칸, <code>,</code> <code>[</code> <code>]</code> <code>:</code> <code>/</code> 는 쓸 수 없습니다.</td></tr>
+    <tr><td>5</td><td>업무</td><td>예: <code>웹</code></td></tr>
+    <tr><td>6</td><td>사업부</td><td>예: <code>A사업부</code></td></tr>
+    <tr><td>7</td><td>HT</td><td><code>ON</code> 또는 <code>OFF</code></td></tr>
+    <tr><td>8</td><td>투입여부</td><td><code>Y</code> 또는 <code>N</code></td></tr>
+    <tr><td>9</td><td>비고</td><td>비워도 됩니다.</td></tr>
+  </tbody>
+</table>
+<p>예:</p>
+<ac:structured-macro ac:name="code">
+  <ac:plain-text-body><![CDATA[2026-12-01,R650,DELL,example-web01,웹,A사업부,OFF,N,
+2027-01-15,DL380,HPE,example-db01,DB,B사업부,ON,N,신규 입고]]></ac:plain-text-body>
+</ac:structured-macro>
+<p>목록에 오류가 있으면 <code>srv_handover</code> 는 이전 목록을 계속 씁니다. 화면에 줄 번호와 이유가 나옵니다.</p>
+
+<h3>2.2 srv_handover.conf 의 설정 키는 무엇이 있나?</h3>
+<table>
+  <thead>
+    <tr><th>키</th><th>기본값</th><th>뜻</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>GOSSH</code></td><td><code>/usr/local/bin/gossh</code></td><td><code>gossh</code> 실행 파일</td></tr>
+    <tr><td><code>LIST</code></td><td><code>servers.txt</code></td><td>서버 목록 파일</td></tr>
+    <tr><td><code>DATA</code></td><td><code>data</code></td><td>상태·이력·잠금 저장 폴더</td></tr>
+    <tr><td><code>JUMP</code></td><td>빈 값</td><td>점프 서버. 비어 있고 환경변수 <code>GOSH_SSH_JUMP</code> 가 있으면 화면 시작·점검·<code>cron install</code> 때 그 값을 여기에 저장합니다. 점프 서버가 바뀌면 이 값을 고치십시오.</td></tr>
+    <tr><td><code>CHECK_TIMEOUT</code></td><td><code>5m</code></td><td>점검 한 번의 시간 제한</td></tr>
+    <tr><td><code>USER</code></td><td>빈 값</td><td><code>gossh -u</code> 사용자</td></tr>
+  </tbody>
+</table>
+<p><code>srv_handover.conf</code> 에 비밀번호와 키를 적지 마십시오.</p>
+
+<h2>3. srv_handover 화면은 어떻게 보나?</h2>
+<p><ac:image ac:width="900" ac:alt="그림 1. srv_handover 1번 화면(현황): 상태별 대수, 달력, 일자별 진행, HW장애 추이, 서버 목록"><ri:attachment ri:filename="term_srvh_status.png"/></ac:image></p>
+<p><em>그림 1. srv_handover 1번 화면(현황): 상태별 대수, 달력, 일자별 진행, HW장애 추이, 서버 목록</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 2. srv_handover 2번 화면(서버 목록): 서비스일자·벤더·모델 묶음과 선택 서버 상세"><ri:attachment ri:filename="term_srvh_list.png"/></ac:image></p>
+<p><em>그림 2. srv_handover 2번 화면(서버 목록): 서비스일자·벤더·모델 묶음과 선택 서버 상세</em></p>
+<p>3번 화면(이력)에는 이관 기록과 작업 이력이 나옵니다.</p>
+
+<h3>3.1 srv_handover 의 서버 상태는 무슨 뜻인가?</h3>
+<table>
+  <thead>
+    <tr><th>표시</th><th>뜻</th><th>HW장애</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>X 접속불가</code></td><td>서비스일자가 지났고 접속이 안 됩니다.</td><td>예</td></tr>
+    <tr><td><code>! 확인필요</code></td><td>서비스일자가 지났고 접속이 됩니다. 엔지니어 확인 전입니다.</td><td>예</td></tr>
+    <tr><td><code>&gt; 인시대기</code></td><td>엔지니어 확인이 끝났습니다. 인시던트를 기다립니다.</td><td>예</td></tr>
+    <tr><td><code>- 전 접속불가</code></td><td>서비스일자 당일 또는 그 전이고 접속이 안 됩니다.</td><td>아니요</td></tr>
+    <tr><td><code>+ 전 접속가능</code></td><td>서비스일자 당일 또는 그 전이고 접속이 됩니다.</td><td>아니요</td></tr>
+    <tr><td><code>v 완료(기록필요)</code></td><td>이관 기록은 있고 인시던트명이 없습니다.</td><td>아니요</td></tr>
+    <tr><td><code>v 완료</code></td><td>투입여부가 <code>Y</code> 이거나 이관 기록이 있습니다.</td><td>아니요</td></tr>
+  </tbody>
+</table>
+
+<h2>4. srv_handover 점검은 어떻게 하나?</h2>
+<ol>
+  <li><code>srv_handover</code> 화면에서 <code>r</code> 을 누릅니다. 화면이 없으면 <code>./srv_handover.sh check</code> 를 실행합니다.</li>
+  <li>점검이 끝나면 이전 점검과 달라진 서버를 확인합니다.</li>
+</ol>
+<p><ac:image ac:width="900" ac:alt="그림 3. r 을 누른 뒤의 점검 결과: 대상 대수, 새로 접속됨, 접속 끊김"><ri:attachment ri:filename="term_srvh_check.png"/></ac:image></p>
+<p><em>그림 3. r 을 누른 뒤의 점검 결과: 대상 대수, 새로 접속됨, 접속 끊김</em></p>
+<ul>
+  <li><strong>점검 대상:</strong> 서비스일자가 오늘 이후인 서버 전체와, 지난 일자의 <code>HW장애</code> 서버입니다.</li>
+  <li><strong>HT:</strong> 코어당 스레드가 2 이상이면 <code>ON</code> 입니다. 목록과 다르면 <code>HT 불일치</code> 로 표시합니다.</li>
+  <li><strong>점검 실패:</strong> <code>gossh</code> 를 실행하지 못하면 서버 상태를 바꾸지 않습니다.</li>
+  <li><strong>점프 서버 접속 불가:</strong> 결과가 없는 서버는 확인하지 못한 것으로 보고 이전 상태를 유지합니다. 화면에 이유가 나옵니다.</li>
+  <li><strong>시간 제한:</strong> <code>CHECK_TIMEOUT</code> 을 넘기면 중단합니다. 결과가 없는 서버는 이전 상태를 유지합니다.</li>
+</ul>
+
+<h3>4.1 srv_handover 자동 점검(cron)은 어떻게 등록하나?</h3>
+<ol>
+  <li><code>./srv_handover.sh cron install</code> 을 실행합니다.</li>
+  <li>출력된 되돌리기 명령을 적어 둡니다.</li>
+  <li><code>crontab -l</code> 로 <code># srv_handover</code> 로 끝나는 3줄을 확인합니다.</li>
+</ol>
+<p>해제는 <code>./srv_handover.sh cron remove</code> 입니다. 다른 cron 줄은 지우지 않습니다. 예정 시각의 점검 기록이 없으면 화면에 <strong>누락</strong> 경고가 나옵니다.</p>
+
+<h2>5. srv_handover 로 HW장애 서버를 어떤 순서로 처리하나?</h2>
+<ol>
+  <li><code>r</code> 로 점검합니다. 접속되는 서버는 <code>확인필요</code> 가 됩니다.</li>
+  <li><code>c</code> 를 눌러 확인 요청 문구를 복사합니다. 엔지니어에게 보냅니다.</li>
+  <li>확인을 받은 서버를 선택하고 <code>Enter</code> 를 누릅니다. <strong>확인 완료</strong> 를 고릅니다. 상태는 <code>인시대기</code> 가 됩니다.</li>
+  <li><code>인시대기</code> 서버에서 <code>Enter</code> 를 누릅니다. <code>srv_handover</code> 는 <code>인시대기</code> 서버 전체의 HT 를 조사합니다.</li>
+  <li>HT 가 모두 목록과 같으면 서비스 가동 요청 코멘트가 나옵니다. 코멘트를 복사합니다.</li>
+  <li>인시던트를 만듭니다. 인시던트명을 입력하고 <code>Enter</code> 를 누릅니다.</li>
+</ol>
+<p><ac:image ac:width="900" ac:alt="그림 4. c 를 누른 결과: 확인 요청 문구. 이 글을 마우스로 복사합니다"><ri:attachment ri:filename="term_srvh_confirm.png"/></ac:image></p>
+<p><em>그림 4. c 를 누른 결과: 확인 요청 문구. 이 글을 마우스로 복사합니다</em></p>
+<p>복사용 글은 <code>out/</code> 폴더에도 저장합니다. 복사한 뒤 <code>Enter</code> 를 누르면 화면으로 돌아옵니다.</p>
+
+<h2>6. srv_handover 이관 기록은 어떻게 하나?</h2>
+<ol>
+  <li><code>i</code> 를 누릅니다.</li>
+  <li>한 줄에 <code>hostname 인시던트명</code> 을 입력합니다. 엑셀의 두 칸을 붙여 넣어도 됩니다.</li>
+  <li><code>Ctrl+S</code> 를 누릅니다. 이관 일자는 오늘입니다.</li>
+  <li>결과와 HT 조사 결과를 확인합니다.</li>
+</ol>
+<p><ac:image ac:width="900" ac:alt="그림 5. i 를 눌러 두 서버를 입력한 화면"><ri:attachment ri:filename="term_srvh_record.png"/></ac:image></p>
+<p><em>그림 5. i 를 눌러 두 서버를 입력한 화면</em></p>
+<table>
+  <thead>
+    <tr><th>입력</th><th>결과</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>example-web01 INC-0001</code></td><td>완료</td></tr>
+    <tr><td><code>example-web01</code></td><td>완료(기록필요)</td></tr>
+    <tr><td><code>example-web01 취소</code></td><td>이관 기록을 취소합니다. 기록이 없고 <code>인시대기</code> 이면 확인 완료를 취소합니다.</td></tr>
+  </tbody>
+</table>
+<p>HT 를 조사하는 사이에 이관 기록이 취소된 서버는 결과와 코멘트에서 빼고 알려 줍니다.</p>
+
+<h3>6.1 EDM 문서에 붙일 값은 어떻게 복사하나?</h3>
+<ol>
+  <li>완료 서버를 선택하고 <code>e</code> 를 누릅니다.</li>
+  <li>출력된 줄을 복사합니다. 값은 서비스 투입 여부, 인시던트명, 이관 일자의 3개입니다.</li>
+  <li>EDM 문서 끝의 첫 번째 셀에 붙여 넣습니다.</li>
+</ol>
+<p>여러 줄은 줄 순서 안내를 보고 EDM 행 순서와 같은지 확인하십시오.</p>
+
+<h2>7. srv_handover 를 여러 사람이 같이 쓰면 어떻게 되나?</h2>
+<ul>
+  <li>사용자는 <code>접속 IP (tty, pid)</code> 로 구분합니다.</li>
+  <li>한 사람이 저장하면 다른 화면에 2초 안에 반영됩니다.</li>
+  <li><strong>수정 중:</strong> 누가 메모, 이관 기록, 확인 완료, 가동 요청을 하고 있으면 그 서버는 다른 사람이 수정할 수 없습니다. 화면에 <code>&lt;사용자&gt; 수정 중</code> 이 나옵니다.</li>
+  <li>이관 기록은 대상 서버 중 하나라도 수정 중이면 아무것도 바꾸지 않습니다.</li>
+  <li><strong>점검 중:</strong> 점검, HT 조사, 확인 요청 문구 생성은 한 번에 하나만 합니다. 화면에 <code>&lt;사용자&gt; 점검 중</code> 이 나옵니다.</li>
+  <li>cron 점검은 다른 점검이 있으면 건너뛰고 <code>data/check.log</code> 에 남깁니다.</li>
+  <li>접속이 끊겨 프로세스가 끝나면 잠금은 자동으로 풀립니다. 잠금 파일을 지우지 마십시오.</li>
+  <li><code>Ctrl+Z</code> 는 무시합니다. 화면이 잠금을 가진 채 멈추지 않게 하기 위해서입니다.</li>
+</ul>
+
+<h2>8. srv_handover: 문제가 생기면?</h2>
+<ul>
+  <li><strong>터미널이 작다는 안내가 나온다:</strong> 창을 120칸 × 42줄 이상으로 키우십시오.</li>
+  <li><strong>그래프 글자가 깨진다:</strong> <code>b</code> 를 누르십시오.</li>
+  <li><strong>목록 파일 오류가 나온다:</strong> 표시된 줄 번호를 고치십시오. 파일이 UTF-8 인지 확인하십시오. hostname 에 쉼표가 없어야 합니다.</li>
+  <li><strong>점검이 실패하거나 확인하지 못한 서버가 나온다:</strong> <code>GOSSH</code> 경로와 <code>JUMP</code> 값을 확인하십시오. <code>tail data/check.log</code> 로 이유를 보십시오. 저장된 <code>JUMP</code> 가 오래됐으면 고치십시오.</li>
+  <li><strong><code>state.json</code> 이 손상되었다고 나온다:</strong> 화면을 모두 닫고 <code>cp data/state.json.bak data/state.json</code> 을 실행하십시오.</li>
+  <li><strong><code>state.json 이 없습니다</code> 라고 나온다(백업만 있음):</strong> <code>cp -p data/state.json.bak data/state.json</code> 으로 되살리십시오. 처음부터 시작하려면 <code>.bak</code> 을 다른 곳으로 옮기십시오.</li>
+  <li><strong>누락 경고가 나온다:</strong> <code>crontab -l</code> 에 <code># srv_handover</code> 3줄이 있는지 확인하십시오.</li>
+  <li><strong>다른 사람이 수정 중이라 저장할 수 없다:</strong> 표시된 사용자에게 입력 창을 닫아 달라고 하십시오.</li>
+</ul>
+
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p><strong>주의:</strong></p>
+    <ul>
+      <li><code>data/</code> 폴더를 지우면 메모, 이관 기록, 이력이 없어집니다.</li>
+      <li><code>state.json.bak</code> 은 직전 1개만 있습니다.</li>
+      <li>복사한 문구는 보내기 전에 대상 서버를 확인하십시오.</li>
+    </ul>
+  </ac:rich-text-body>
+</ac:structured-macro>
+
+<h2>9. srv_handover: 자주 묻는 질문 (FAQ)</h2>
+
+<p><strong>Q. srv_handover 는 무엇을 하는 도구인가요?</strong><br/>
+A. 서비스일자가 정해진 서버의 접속과 HT 를 점검하고, 서비스 이관 기록과 요청 문구를 관리하는 TUI 도구입니다.</p>
+
+<p><strong>Q. HW장애는 어떤 서버인가요?</strong><br/>
+A. 서비스일자가 지났는데 이관이 끝나지 않은 서버입니다. 상태는 접속불가, 확인필요, 인시대기 중 하나입니다.</p>
+
+<p><strong>Q. 점검은 서버 설정을 바꾸나요?</strong><br/>
+A. 바꾸지 않습니다. <code>lscpu</code> 를 읽기만 합니다.</p>
+
+<p><strong>Q. 목록에서 서버를 지우면 기록도 없어지나요?</strong><br/>
+A. 없어지지 않습니다. 메모와 이관 기록은 <code>data/</code> 에 남습니다.</p>
+
+<p><strong>Q. 잘못 기록한 이관은 어떻게 되돌리나요?</strong><br/>
+A. <code>i</code> 를 누르고 <code>hostname 취소</code> 를 입력한 뒤 <code>Ctrl+S</code> 를 누릅니다.</p>
+
+<p><strong>Q. 요청 문구를 바꾸려면?</strong><br/>
+A. 설치 폴더의 <code>templates/confirm.txt</code>(확인 요청), <code>templates/ask.txt</code>(가동 요청)를 만듭니다. <code>{count}</code>, <code>{today}</code>, <code>{list}</code> 를 쓸 수 있습니다.</p>

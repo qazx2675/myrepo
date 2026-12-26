@@ -28,6 +28,7 @@
     <tr><td>PM(물리 서버) OS 설치 진행을 화면으로 감시한다</td><td><code>pm_monitor</code></td><td><code>bash install_mn.sh hosts.txt</code></td><td>yum update 뒤 커널 변경 감시, 설정 기준표 비교도 합니다.</td></tr>
     <tr><td>yum update 뒤 커널이 바뀌었는지 확인한다</td><td><code>pm_monitor</code> (yum 모드)</td><td>호스트파일에서 서버 이름 뒤에 <code>yum</code></td><td>-</td></tr>
     <tr><td>새로 설치한 서버의 상태를 한 번에 판정하고 설정수정·부하테스트까지 진행한다</td><td><code>setup_check</code></td><td><code>bash new_setup.sh hosts.txt</code> (설정수정·부하테스트까지: <code>bash new_setup.sh -run hosts.txt</code>)</td><td>config_check 와 stress-test 를 이어서 실행합니다.</td></tr>
+    <tr><td>서비스 이관 대상 서버의 접속·HT 를 점검하고 이관 현황과 HW장애 서버를 본다</td><td><code>srv_handover</code></td><td><code>./srv_handover.sh</code></td><td>점검만 할 때는 <code>./srv_handover.sh check</code></td></tr>
     <tr><td>서버 OS 설정을 체크하고 기준과 다르면 수정한다</td><td><code>config_check</code></td><td><code>bash config_check.sh</code></td><td>auto_setup·setup_check 가 내부에서 사용합니다.</td></tr>
     <tr><td>OS 배포 뒤 상태 점검 → 설정 적용 → 재점검을 단독 스크립트로 한다</td><td><code>OS 환경설정 체크</code></td><td><code>./os_check_final_annotated.sh</code></td><td>config_check 와 연계가 없는 단독 스크립트입니다.</td></tr>
     <tr><td>서버에 CPU 부하테스트를 하고 결과를 판정한다</td><td><code>stress-test</code></td><td><code>bash stress_run.sh user.txt</code></td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
@@ -108,6 +109,7 @@
     <tr><td><code>redfish</code></td><td>HPC</td><td>BMC Redfish API 로 BIOS 점검·비교·수정 (Dell·HPE·Lenovo·Supermicro·조립 서버, Cisco 는 점검만)</td><td>함</td><td>-</td></tr>
     <tr><td>레드햇 log check (<code>rhel-health-check</code>)</td><td>HPC</td><td>RHEL·Rocky 서버의 치명 장애 로그, 재부팅 전후 로그, OS 설치일, CPU·메모리 90% 이상 시점 점검</td><td>안 함</td><td>-</td></tr>
     <tr><td><code>setup_check</code></td><td>HPC</td><td>신규 OS 설치 상태 일괄 판정, <code>-run</code> 으로 config_check·stress-test 연계</td><td><code>-run</code> 일 때 함</td><td>-</td></tr>
+    <tr><td><code>srv_handover</code></td><td>HPC</td><td>서비스 이관 대상 서버의 접속·HT 점검, 이관 기록·메모·요청 문구 관리 TUI</td><td>없음 (대상 서버는 읽기만)</td><td>관리 서버의 <code>data/</code> 에 기록을 저장합니다</td></tr>
     <tr><td><code>stress-test</code></td><td>HPC</td><td>AWX 로 CPU 부하를 실행하고 <code>/proc/loadavg</code> 로 실행 여부를 판정</td><td>부하 발생</td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
     <tr><td><code>survey</code> (조사)</td><td>HPC</td><td>자산 목록을 gossh 로 병렬 조사해 엑셀용 TSV 생성</td><td>안 함</td><td>-</td></tr>
     <tr><td>통합관리툴 (<code>toolhub</code>, <code>mn</code>·<code>mnc</code>)</td><td>공통</td><td>도구 목록 TUI, 고른 폴더로 셸 이동, 도구별 추천 작업과 질문 검색 (v0.4.0)</td><td>안 함</td><td>예전 <code>mn</code> 대체</td></tr>
@@ -125,6 +127,9 @@
 </ac:structured-macro>
 
 <h2>5. 자주 묻는 질문 (FAQ)</h2>
+
+<p><strong>Q. 서비스일자가 지났는데 투입하지 못한 서버를 어떻게 보나요?</strong><br/>
+A. <code>./srv_handover.sh</code> 를 실행합니다. 그런 서버는 <code>HW장애</code> 로 나옵니다. 자세한 사용법은 srv_handover 문서를 보십시오.</p>
 
 <p><strong>Q. 어떤 도구를 써야 할지 모르겠습니다.</strong><br/>
 A. 1절 "하려는 일로 도구 찾기" 표에서 하려는 일을 찾으십시오. 도구 이름의 문서로 이동해 사용 방법을 확인하십시오.</p>
