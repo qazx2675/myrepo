@@ -49,7 +49,7 @@ data/check.log   out/
 | `tui_keys.go` | 키와 작업 흐름 |
 | `tui_mouse.go` | 마우스 (누를 자리는 `tui_panels.go` 가 그릴 때 등록) |
 | `tui_dialog.go` | 입력칸·대화 화면 |
-| `tui_draw.go` | 글자판·색, 최소 크기(120×42) |
+| `tui_draw.go` | 글자판·색, 최소 크기(120×30, 시안 높이 42) |
 | `tui_panels.go` | 화면의 각 칸 |
 
 ## 3. 여러 사용자

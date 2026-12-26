@@ -89,3 +89,60 @@ func TestResizeLive(t *testing.T) {
 		}
 	}
 }
+
+// 낮은 창에서는 줄을 줄여 다 보인다. 상자 밖으로 넘치지 않아야 한다.
+func TestLowScreen(t *testing.T) {
+	x := newTester(t, mockEnv(t).e, 120, 29)
+	x.has("터미널이 작습니다", "필요 120x30")
+	for _, size := range [][2]int{{120, 30}, {120, 41}, {189, 41}, {189, 30}, {189, 36}, {120, 42}, {120, 30}} {
+		w, h := size[0], size[1]
+		x.scr.SetSize(w, h)
+		x.event(tcell.NewEventResize(w, h))
+		for _, tab := range []string{"1", "2", "3"} {
+			x.press(tab)
+			l := strings.Split(x.dump(), "\n")
+			if !strings.Contains(l[h-1], "종료") {
+				t.Fatalf("%v 탭 %s: 맨 아랫줄이 키 안내가 아니다\n%s", size, tab, x.dump())
+			}
+			for _, r := range []string{"┌", "│"} {
+				if strings.HasPrefix(l[h-2], r) {
+					t.Fatalf("%v 탭 %s: 아래 테두리가 없다\n%s", size, tab, x.dump())
+				}
+			}
+			if b := strings.TrimRight(l[h-2], " "); !strings.HasSuffix(b, "┘") && !strings.HasSuffix(b, "╯") {
+				t.Fatalf("%v 탭 %s: 아래 테두리가 덮였다: %q", size, tab, b)
+			}
+		}
+		x.press("1")
+		x.has("서비스 일자별 진행", "벤더·모델별", "HW장애 추이", "서버 목록", "선택 서버 상세", "메모")
+	}
+}
+
+func TestLowMouse(t *testing.T) {
+	x := newTester(t, mockEnv(t).e, 189, 41)
+	row := func(s string, from int) (int, int) {
+		for y, l := range strings.Split(x.dump(), "\n") {
+			if i := strings.Index(l, s); i >= 0 && y >= from {
+				return width(l[:i]), y
+			}
+		}
+		t.Fatalf("%q 없음\n%s", s, x.dump())
+		return 0, 0
+	}
+	px, py := row("2026-12-19", 13)
+	x.clickAt(px, py)
+	if x.u.filter != "2026-12-19" {
+		t.Fatalf("일자 줄 누르기: %q", x.u.filter)
+	}
+	before := x.u.selHost
+	for _, h := range x.u.vis {
+		if h.Host != before {
+			px, py = row(h.Host, 26)
+			x.clickAt(px, py)
+			if x.u.selHost != h.Host {
+				t.Fatalf("목록 줄 누르기: %s, 선택 %s", h.Host, x.u.selHost)
+			}
+			return
+		}
+	}
+}

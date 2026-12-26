@@ -1,6 +1,6 @@
 srv_handover 데모 (/root/srv_handover-demo)
 
-[시작]  터미널 크기 120x42 이상, UTF-8, TERM=xterm-256color 권장
+[시작]  터미널 크기 120x30 이상, UTF-8, TERM=xterm-256color 권장
   /root/srv_handover-demo/srv_handover_os8
   키: r 점검, i 이관 기록, c 확인 요청 문구, m 메모, s 현황 요약, Enter 다음 단계,
       1 2 3 탭, [ ] 일자, h 완료 숨김, b 그래프 글자, q 종료
