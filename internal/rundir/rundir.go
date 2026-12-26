@@ -64,26 +64,34 @@ func Prepare(home string) string {
 		return ""
 	}
 	owner := ownerOf(hfi)
+	var made []string // 이번에 만든 폴더. 못 쓰게 되면 지운다 (NFS root squash 에서 nobody 폴더가 남지 않게)
+	undo := func() string {
+		for i := len(made) - 1; i >= 0; i-- {
+			os.Remove(made[i]) // 빈 폴더만 지워진다
+		}
+		return ""
+	}
 	for _, d := range []string{filepath.Dir(dir), dir} {
 		if me := os.Geteuid(); me == 0 || me == owner {
 			if os.Mkdir(d, 0700) == nil {
+				made = append(made, d)
 				os.Chmod(d, os.ModeSticky|0777) // umask 와 관계없이 1777
 			}
 		}
 		if !trusted(d, owner) {
-			return ""
+			return undo()
 		}
 	}
 	// NFS root squash 처럼 만든 파일의 주인이 달라지는 곳은 쓰지 않는다
 	f, err := os.CreateTemp(dir, ".probe_*")
 	if err != nil {
-		return ""
+		return undo()
 	}
 	fi, err := f.Stat()
 	f.Close()
 	os.Remove(f.Name())
 	if err != nil || ownerOf(fi) != os.Getuid() {
-		return ""
+		return undo()
 	}
 	return dir
 }

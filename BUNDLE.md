@@ -1,6 +1,6 @@
 # BUNDLE.md — 번들 도구
 
-`dist/gosh/bin/` 에 함께 넣은 도구입니다. gossh·goscp 는 2026-12-24, cmdpick·toolhub 은 2026-12-26 에 각 원본 소스에서 새로 빌드했고, srv_handover 도 2026-12-26 에 빌드했습니다 (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`, 정적 linux/amd64, 각자의 테스트 통과).
+`dist/gosh/bin/` 에 함께 넣은 도구입니다. gossh·goscp 는 2026-12-24, cmdpick·toolhub 은 2026-12-27 에 각 원본 소스에서 새로 빌드했고, srv_handover 도 2026-12-26 에 빌드했습니다 (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`, 정적 linux/amd64, 각자의 테스트 통과).
 `PATH="$PATH:<GOSH_HOME>/bin"` 순서라 서버에 같은 이름의 도구가 설치돼 있으면 그쪽을 먼저 씁니다. `/usr/local/bin` 의 gossh·goscp 가 번들과 다르면 install.sh 가 바꿀지 묻습니다(v1.14.2, README 1-3).
 
 | 파일 | 원본 | 원본 브랜치 / 커밋 | 비고 |

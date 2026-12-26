@@ -62,7 +62,7 @@
 
 ## 접속을 끊지 않는 교체 (v1.20.0)
 
-표지 파일 `<GOSH_HOME>/run/<서버이름>/gosh_ver_<uid>_<pid>` (못 쓰면 `$TMPDIR|/tmp`) (0600, 첫 줄 `gosh-session 1`)
+표지 파일 `<GOSH_HOME>/run/<서버이름>/gosh_ver_<uid>_<pid>` (못 쓰면 `$TMPDIR|/tmp`), 0600 (run 폴더에서는 0644), 첫 줄 `gosh-session 1`)
 
 | 항목 | 뜻 |
 |---|---|

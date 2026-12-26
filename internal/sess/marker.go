@@ -69,6 +69,10 @@ func WriteMarker(m Marker) {
 		return
 	}
 	_, werr := f.WriteString(body)
+	if rundir.Current() != "" {
+		// NFS root squash 에서도 root 의 -doctor 가 읽을 수 있게 (버전·PID·설치 경로뿐)
+		f.Chmod(0o644)
+	}
 	cerr := f.Close()
 	if werr != nil || cerr != nil || os.Rename(f.Name(), markerPath(rundir.Dir(), os.Getuid(), p.PID)) != nil {
 		os.Remove(f.Name()) // 방금 만든 자기 임시 파일
