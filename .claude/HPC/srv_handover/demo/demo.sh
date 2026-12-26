@@ -2,7 +2,7 @@
 # demo.sh - srv_handover 데모를 만들거나 처음 상태로 되돌린다.
 # 다시 실행하면 가장 최근에 빌드한 바이너리를 다시 설치하고 자료를 새로 만든다.
 # cron 은 등록하지 않는다. 가짜 gossh 만 쓰므로 실제 서버에 접속하지 않는다.
-VERSION="1.1.1"
+VERSION="1.1.2"
 set -e -u
 
 DEMO=/root/srv_handover-demo

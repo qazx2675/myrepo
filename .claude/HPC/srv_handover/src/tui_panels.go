@@ -852,7 +852,7 @@ func (u *ui) banner() (string, tcell.Color) {
 	var out []string
 	fg := cYellow
 	if n := len(s.ListErrs); n > 0 {
-		t := "목록 오류: 이전 목록 유지 · " + s.ListErrs[0]
+		t := "목록 오류: 이전 목록 유지·점검 중단 · " + s.ListErrs[0]
 		if n > 1 {
 			t += fmt.Sprintf(" 외 %d건", n-1)
 		}

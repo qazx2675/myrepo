@@ -218,7 +218,7 @@ func other(t *testing.T, path string) func() {
 func TestMainScreen(t *testing.T) {
 	x := newTester(t, mockEnv(t).e, 120, 42)
 	t.Log("\n" + x.dump())
-	x.has("srv_handover v1.1.1", " 1 현황   2 서버 목록   3 이력 ", "전체 21 · HW장애 11 · 서비스 전 3  ! 확인 필요 3  HT 불일치 1",
+	x.has("srv_handover v1.1.2", " 1 현황   2 서버 목록   3 이력 ", "전체 21 · HW장애 11 · 서비스 전 3  ! 확인 필요 3  HT 불일치 1",
 		"상태별 대수", "2026년 12월", "점검 08:00 · 다음 14:00", "! 12-25 16:30 누락", "7/14", "■ 2026-12-05  (D+21)  완료 4/6", "app-a01", "■ 서비스완료 7", "오늘 11대")
 	// 모든 줄이 120칸 이하이고 상자 오른쪽 선이 같은 칸에 있다 (한글 줄맞춤)
 	x.aligned([]int{0, 35, 36, 83, 84, 119}, []int{0, 47, 48, 87, 88, 119})
@@ -792,7 +792,7 @@ func TestBannerAndReload(t *testing.T) {
 	v.write("servers.txt", "bad\n")
 	x.tick()
 	x.press(tcell.KeyDown)
-	x.has("목록 오류: 이전 목록 유지 · 1번째 줄: 열이 8개", "전체 22")
+	x.has("목록 오류: 이전 목록 유지·점검 중단 · 1번째 줄: 열이 8개", "전체 22")
 	v.write("data/state.json", "{broken")
 	x.tick()
 	x.has("state.json 이 손상되었습니다")

@@ -73,7 +73,7 @@ func TestCheckArgs(t *testing.T) {
 	t.Setenv("GOSH_SSH_JUMP", "envjump")
 	must(t, runCheck(t, v.e).Err)
 	args := v.read("args")
-	if !strings.Contains(args, "-t\n10\n-J\nenvjump\necho __SH_OK__; LANG=C lscpu | grep \"^Thread(s) per core\"\n") || strings.Contains(args, "-script") {
+	if !strings.Contains(args, "-t\n10\n-J\nenvjump\necho __SH_OK__; env LANG=C lscpu | grep \"^Thread(s) per core\"\n") || strings.Contains(args, "-script") {
 		t.Fatal(args)
 	}
 	v.write("srv_handover.conf", "JUMP=confjump\n")
