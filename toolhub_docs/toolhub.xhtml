@@ -6,11 +6,11 @@
 
 <ul><li>예전 bash 스크립트 <code>mn</code> 을 대체합니다. <code>dir.conf</code> 형식과 경로 번호는 예전과 같습니다.</li><li>도구마다 <strong>추천 작업</strong>(질문 → 명령 → 설명)을 보여 줍니다. HPC·공통 도구 19개의 추천 작업 60개가 바이너리에 들어 있습니다.</li><li>&quot;1000대 서버의 ldap 설정파일을 그룹별로 확인하려면?&quot; 같은 질문으로 맞는 작업과 옵션 설명을 찾습니다. AI 없이 코드만으로 동작합니다.</li><li>toolhub 는 명령을 <strong>실행하지 않고 보여 주기만</strong> 합니다. 복사해 쓰기 전에 호스트 파일과 옵션을 확인합니다.</li></ul>
 
-<p><em>기준: toolhub v0.4.0(2026-12-17, toolhub 브랜치 56246bc8) 기준 · RHEL 8.10 관리 서버, csh/tcsh/bash · 화면은 시험용 dir.conf 로 실제 toolhub_os8 를 실행한 결과(이동 횟수는 시험값)</em></p>
+<p><em>기준: toolhub v0.4.1(2026-12-26, master cae77ddd) 기준 · RHEL 8.10 관리 서버, csh/tcsh/bash · 화면은 시험용 dir.conf 로 실제 toolhub_os8 를 실행한 결과(이동 횟수는 시험값)</em></p>
 
 <h2>0. toolhub: 도구 요약 (핵심 사실)</h2>
 
-<table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>도구 이름</td><td>통합관리툴 <code>toolhub</code> (명령 <code>mn</code>, <code>mnc</code>)</td></tr><tr><td>다른 이름·찾는 말</td><td>통합관리툴, mn, mnc, 도구 목록, 도구 폴더 이동</td></tr><tr><td>버전</td><td>v0.4.0 (2026-12-17)</td></tr><tr><td>배포 파일</td><td><code>toolhub_os8</code>(정적 바이너리), <code>mn.sh</code>(래퍼), <code>install.sh</code>, <code>profile.d/mn.csh</code>, <code>profile.d/mn.sh</code>, <code>recommend.conf.sample</code></td></tr><tr><td>하는 일</td><td><code>dir.conf</code> 의 도구 목록을 보여 주고, 고른 경로로 현재 셸을 이동합니다. 도구별 추천 작업과 질문 검색을 제공합니다.</td></tr><tr><td>화면</td><td>탭 2개: <code>툴 목록</code>, <code>추천작업</code>. 키보드만으로 모든 동작을 합니다. 마우스는 선택입니다.</td></tr><tr><td>명령 실행</td><td>하지 않습니다. 추천 작업의 명령을 터미널에 출력만 합니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">실행 없음</ac:parameter></ac:structured-macro></td></tr><tr><td>설정 파일</td><td><code>dir.conf</code>(도구 목록, 예전 <code>mn</code> 형식), <code>recommend.conf</code>(선택, 현장 추가용)</td></tr><tr><td>설치 방법</td><td>root 설치(<code>sudo ./install.sh</code>) 또는 root 없이 공유 폴더 설치(<code>bash install.sh --dir &lt;폴더&gt;</code>)</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>도구 이름</td><td>통합관리툴 <code>toolhub</code> (명령 <code>mn</code>, <code>mnc</code>)</td></tr><tr><td>다른 이름·찾는 말</td><td>통합관리툴, mn, mnc, 도구 목록, 도구 폴더 이동</td></tr><tr><td>버전</td><td>v0.4.1 (2026-12-26)</td></tr><tr><td>배포 파일</td><td><code>toolhub_os8</code>(정적 바이너리), <code>mn.sh</code>(래퍼), <code>install.sh</code>, <code>profile.d/mn.csh</code>, <code>profile.d/mn.sh</code>, <code>recommend.conf.sample</code></td></tr><tr><td>하는 일</td><td><code>dir.conf</code> 의 도구 목록을 보여 주고, 고른 경로로 현재 셸을 이동합니다. 도구별 추천 작업과 질문 검색을 제공합니다.</td></tr><tr><td>화면</td><td>탭 2개: <code>툴 목록</code>, <code>추천작업</code>. 키보드만으로 모든 동작을 합니다. 마우스는 선택입니다.</td></tr><tr><td>명령 실행</td><td>하지 않습니다. 추천 작업의 명령을 터미널에 출력만 합니다. <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">실행 없음</ac:parameter></ac:structured-macro></td></tr><tr><td>설정 파일</td><td><code>dir.conf</code>(도구 목록, 예전 <code>mn</code> 형식), <code>recommend.conf</code>(선택, 현장 추가용)</td></tr><tr><td>설치 방법</td><td>root 설치(<code>sudo ./install.sh</code>) 또는 root 없이 공유 폴더 설치(<code>bash install.sh --dir &lt;폴더&gt;</code>)</td></tr></tbody></table>
 
 <h2>1. toolhub: 어떤 일을 하려면 어떤 명령을 실행하나? (명령 찾기)</h2>
 
@@ -42,7 +42,7 @@
 
 <p><ac:image ac:width="900" ac:alt="추천작업: gossh 탭. 1번을 고르면 아래에 명령과 옵션 -w 설명이 보입니다."><ri:attachment ri:filename="term_toolhub_rec.png"/></ac:image></p><p><em>추천작업: gossh 탭. 1번을 고르면 아래에 명령과 옵션 -w 설명이 보입니다.</em></p>
 
-<p><code>/</code> 를 누르면 2번째 줄 검색창에 질문이나 낱말을 입력합니다. 입력하는 대로 모든 도구의 작업에서 결과가 바뀝니다. 한글은 F2 로 한/영을 바꿔 입력합니다.</p>
+<p><code>/</code> 를 누르면 2번째 줄 검색창에 질문이나 낱말을 입력합니다. 입력하는 대로 모든 도구의 작업에서 결과가 바뀝니다. 한글은 F2 로 한/영을 바꿔 입력합니다. 빈 검색창에는 회색 안내(툴 목록: <code>검색[영]: ▏낱말을 입력 (한글 검색은 F2)</code>, 추천작업: <code>질문이나 낱말을 입력 (…)</code>, 한글 모드에서는 <code>영문 검색은 F2</code>)가 보이며, 첫 글자(조합 중 자모 포함)를 치면 사라지고 검색어에는 들어가지 않습니다. 키 이름은 <code>MN_HANGUL_KEY</code> 설정을 따르며, 글자를 친 뒤에는 <code>(F2: 한/영)</code> 으로 바뀝니다.</p>
 
 <p><ac:image ac:width="900" ac:alt="질문 검색: ldap 을 입력한 결과. gossh, ldap_check, ldap_setting 의 작업이 함께 나옵니다."><ri:attachment ri:filename="term_toolhub_search.png"/></ac:image></p><p><em>질문 검색: ldap 을 입력한 결과. gossh, ldap_check, ldap_setting 의 작업이 함께 나옵니다.</em></p>
 

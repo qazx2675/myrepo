@@ -8,7 +8,7 @@
 
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>auto_setup</code> 입니다. 실행 파일은 <code>auto_setup</code>(<code>/usr/local/bin/auto_setup</code>, 원본 바이너리 <code>auto_setup_os8</code>) 입니다. 진단 스크립트는 <code>os6_truble.sh</code> 입니다. 이 문서는 v0.8.8 에 2026-12-23 까지의 변경(늦은 READY 보류, LDAP 복원 명령화, 새 IP 변경 엔진)을 더한 판 기준입니다.</p>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>auto_setup</code> 입니다. 실행 파일은 <code>auto_setup</code>(<code>/usr/local/bin/auto_setup</code>, 원본 바이너리 <code>auto_setup_os8</code>) 입니다. 진단 스크립트는 <code>os6_truble.sh</code> 입니다. 이 문서는 v0.8.8 에 2026-12-25 까지의 변경(늦은 READY 보류, LDAP 복원 명령화, 새 IP 변경 엔진, 신규 설치 양식 공용 템플릿 160개)을 더한 판 기준입니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
@@ -234,7 +234,7 @@
 <ol>
   <li>TUI 에서 <code>w</code> → <code>2</code> 를 누르거나 <code>auto_setup newhost</code> 를 실행합니다 (os8_mgmt 에서만).</li>
   <li><code>hostname ip mac [템플릿] [13번째]</code> 형식으로 붙여 넣습니다.</li>
-  <li>템플릿을 고릅니다. 공용 템플릿은 설정 키 <code>newhost_template_1</code> ~ <code>9</code> 입니다.</li>
+  <li>템플릿과 인프라를 고릅니다. 공용 템플릿 160개를 제공하며, <code>?</code> 검색 → 번호 선택과 <code>newhost_infra</code> 를 지원합니다. 설정 키는 <code>newhost_template_1</code> ~ <code>9</code> 입니다.</li>
   <li>내장 DNS 점검 결과를 확인합니다.</li>
   <li>미리보기를 확인하면 <code>awx_dir/&lt;user&gt;.txt</code> 에 저장하고 AWX 실행으로 이어집니다.</li>
 </ol>
