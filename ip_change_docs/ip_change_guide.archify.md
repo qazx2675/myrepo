@@ -7,7 +7,7 @@
 - 결과는 OK, WARN, FAIL 중 하나입니다. OK 는 재부팅 뒤에도 새 IP 가 유지될 조건을 모두 갖췄다는 뜻입니다.[](source:help)
 - RHEL 10 의 keyfile 양식은 **잠정안**입니다. 사용자 요청에 따라 바뀔 수 있습니다.
 
-@answer scope="2026-12-07 코드 기준(b80b9cd2) · 화면은 .58 랩의 podman 가짜 노드에서 실제로 실행한 출력(hostname·IP 는 시험값) · RHEL 10 은 흉내 노드"
+@answer scope="2026-12-25 코드 기준(e57cddef) · 화면은 2026-12-07 판 .58 랩의 podman 가짜 노드에서 실제로 실행한 출력(hostname·IP 는 시험값) · RHEL 10 은 흉내 노드"
 @meta locale=ko
 @source wrapper title="ip_change.sh: 대화형 실행 스크립트" path=ip_change.sh
 @source help title="ip-change-engine_os8 -h: 상황별 안내" path=cmd/ip-change-engine/help.go
@@ -17,7 +17,7 @@
 
 엔진에 `-h` 를 주면 상황별 안내가 나옵니다. 기본 실행, `-check`, DHCP 전환, `-p`, 옛 게이트웨이, `-rollback`, bond, gossh 못 찾을 때를 차례로 설명하고, 각 상황마다 실제 실행 결과를 예시로 싣습니다. 
 
-목록 파일 없이 실행해도 같은 안내가 나옵니다. (`-machine` 옵션은 auto_setup 이 호출할 때만 쓰므로 여기서는 다루지 않습니다.) 안내가 길어서 터미널에서는 자동으로 쪽 단위로 보이고, `IP_CHANGE_NOPAGER=1` 을 주면 그대로 출력합니다.[](source:help)
+목록 파일 없이 실행해도 같은 안내가 나옵니다. (`-machine` 옵션은 auto_setup 이 호출할 때만 쓰며 결과를 `IPC|`, `IPC_GW|`, `IPC_RB|`, `IPC_DNS|` 줄로만 출력합니다.) 안내가 길어서 터미널에서는 자동으로 쪽 단위로 보이고, `IP_CHANGE_NOPAGER=1` 을 주면 그대로 출력합니다.[](source:help)
 
 @image id=shot-help path=term_help.png alt="ip-change-engine_os8 -h 의 앞부분: 사용 안내, 하지 않는 일, 목차" caption="-h 의 앞부분. 아래쪽에 목차의 [1]~[14] 가 이어집니다."
 
@@ -56,11 +56,11 @@
 | w-pick | user 선택 | 메뉴에서 번호를 고르거나 `IPC_USER=<user>` 를 지정합니다. | wrapper-diagram | pick |
 | w-list | {user}.txt 검사 | 스크립트 폴더의 `<user>.txt` 를 읽습니다. 파일이 없으면 양식을 만들고 "작성 후 다시 실행" 안내와 함께 끝냅니다. 칸 수, IPv4, 중복 hostname 오류는 줄 번호와 함께 보여 줍니다. | wrapper-diagram | list |
 | w-table | 대상 표 확인 | 번호, hostname, 새 IP 를 표로 보여 줍니다. | wrapper-diagram | table |
-| w-dry | engine -check 점검 | `-check` 로 바뀔 내용만 보여 줍니다. 노드에는 아무것도 쓰지 않습니다. | wrapper-diagram | dry |
-| w-ask | 적용할까요? (y/N) | `y` 이면 적용합니다. `N` 이면 "취소" 후 끝내며 이력을 남기지 않습니다. | wrapper-diagram | ask |
+| w-dry | engine -check 점검 | `-check` 로 바뀔 내용만 보여 줍니다. 새 IP 의 DNS(PTR) 조회 결과도 함께 표시되며 경고 시 안내를 출력한 뒤 점검을 계속합니다. 노드에는 아무것도 쓰지 않습니다. | wrapper-diagram | dry |
+| w-ask | 적용할까요? (y/N) | `y` 이면 적용합니다. `N` 이면 "취소" 후 끝내며 이력을 남기지 않습니다. 적용 단계에서 DNS(PTR) 등록됨·확인 불가 IP 가 발견되면 변경 전에 `계속할까요? [y/N]` 로 한 번 더 확인하며, `N` 또는 비대화형 중단(종료 코드 `3`) 시에도 이력을 남기지 않고 취소로 처리합니다. | wrapper-diagram | ask |
 | w-run | engine 적용 | 엔진이 노드에 apply 스크립트를 보내 실행합니다. `-p` 는 점검과 적용에서 패스워드를 각각 물으므로 두 번 물을 수 있습니다. | wrapper-diagram | run |
 | w-result | 결과 표 | `hostname | 결과 | 기존IP -> 새IP | 장치 | 방식 | OS | 설정파일 | 비고` 표와 요약을 보여 줍니다. | wrapper-diagram | result |
-| w-hist | 로그와 이력 기록 | 화면 전체를 `LOG/<user>.log` 에, 호스트당 한 줄을 `LOG/ip_change_history.log` 에 남깁니다. | wrapper-diagram | hist |
+| w-hist | 로그와 이력 기록 | 화면 전체를 `LOG/<user>.log` 에, 호스트당 한 줄을 `LOG/ip_change_history.log` 에 남깁니다. `-check` 와 종료 코드 `3`(DNS 조회로 취소)은 이력에 기록하지 않습니다. | wrapper-diagram | hist |
 | w-undo | 원복 방법 안내 | `./ip_change.sh -rollback` 과 호스트별 백업 STAMP 를 화면 끝에 보여 줍니다. | wrapper-diagram | undo |
 
 **실제 화면: 점검과 적용 확인**
@@ -80,6 +80,24 @@
 엔진을 직접 쓸 때도 같은 점검 화면이 나옵니다. 파일은 바뀌지 않고 결과는 `CHECK` 입니다.
 
 @image id=shot-check path=term_check.png alt="ip-change-engine_os8 -check lists/01_static.txt 실행 화면" caption="-check: 결과 CHECK, 바뀔 줄(IPADDR, GATEWAY)만 보여 줍니다."
+
+## 새 IP 의 DNS(PTR) 사전 조회는 어떻게 동작하나요? {#dns-precheck}
+
+변경 전에 대상 목록의 모든 새 IP 를 PTR 역방향 조회로 병렬 확인합니다(워커 수 16, IP 당 타임아웃 3초, ping 없음). Go 표준 리졸버 대신 `/etc/resolv.conf` 의 `nameserver` 에 직접 UDP(응답이 잘리면 TCP 재시도)로 질의하므로 `/etc/hosts` 항목은 무시합니다.
+
+`ip_change` 는 DNS 설정, `/etc/resolv.conf`, `/etc/hosts` 를 바꾸지 않습니다. `/etc/resolv.conf` 는 새 IP 의 PTR 조회를 위해 `nameserver` 만 읽습니다.
+
+- **미등록**: 정상 진행합니다.
+- **등록됨**: 대상 호스트 자기 자신의 이름도 포함합니다. 노란 경고로 IP 와 할당된 호스트 이름을 출력하고, `nslookup <ip>` 확인 및 네트워크팀 재확인 요청을 안내합니다.
+- **확인 불가**: 타임아웃, `SERVFAIL`, 리졸버 없음 등 조회 실패입니다. 따로 보고하며 미등록으로 간주하지 않습니다.
+
+- **기본 실행(대화형 터미널)**: 변경 전에 `계속할까요? [y/N]` 로 확인합니다(기본 `N`). `N` 이면 아무것도 바꾸지 않고 종료 코드 `3` 으로 끝납니다.
+- **기본 실행(비대화형)**: `-ignore-dns` 가 없으면 아무것도 바꾸지 않고 종료 코드 `3` 으로 끝납니다.
+- **`-ignore-dns` 지정**: 경고만 출력하고 묻지 않고 진행합니다. `ip_change.sh` 도 이 옵션을 엔진에 그대로 전달합니다.
+- **`-check`**: 조회 결과를 보여 주고 경고 시 안내를 출력한 뒤 묻지 않고 점검을 계속합니다.
+- **`-rollback`**: DNS 조회를 생략합니다.
+
+`-machine` 모드에서는 묻지 않고 문제 IP 마다 `IPC_DNS|<host>|<ip>|<REGISTERED|UNKNOWN>|<names>` 를 출력합니다(`REGISTERED` 는 쉼표 구분 PTR 이름, `UNKNOWN` 은 빈 칸). 이때 `-ignore-dns`(및 `-check`)가 없으면 아무것도 바꾸지 않고 종료 코드 `3` 으로 끝납니다. (이 문서의 화면 예시는 2026-12-07 출력이라 DNS 경고 화면은 별도로 싣지 않았습니다.)
 
 ## 노드에서는 어떤 일이 일어나나요? {#node-flow}
 
@@ -134,17 +152,24 @@
 
 게이트웨이는 새 IP 의 마지막 옥텟을 `1` 로 바꾼 값입니다. 예를 들어 `3.3.3.3` 은 `3.3.3.1` 입니다.[](source:help)
 
+DHCP 에서 고정 IP 로 전환할 때 DHCP 가 주던 DNS 는 쓰지 않으므로 재부팅 뒤 `/etc/resolv.conf` 에서 사라질 수 있습니다. 변경 후 DNS 설정을 따로 확인하십시오.
+
 ## 결과 상태는 무엇을 뜻하나요? {#states}
 
 | 상태 | 뜻 | 할 일 |
 | --- | --- | --- |
-| OK {good:정상} | 재부팅 뒤에도 새 IP 를 유지할 조건을 모두 만족합니다. | 재부팅 뒤 몇 대는 직접 접속해 확인합니다. |
+| OK | {good:정상} 재부팅 뒤에도 새 IP 를 유지할 조건을 모두 만족합니다. | 재부팅 뒤 몇 대는 직접 접속해 확인합니다. |
 | OK (already) | 이미 새 IP·게이트웨이·고정 방식입니다. 파일과 백업을 건드리지 않았습니다. | 할 일 없음 |
-| WARN {caution:확인 필요} | 파일은 바뀌었지만 점검 하나가 걸렸습니다. 비고에 어느 점검인지 나옵니다. | 비고를 읽고 조치합니다. 옛 게이트웨이는 `y` 로 답하거나 `-fix-gateway` 를 씁니다. |
-| FAIL {bad:실패} | 접속 실패, 키 인증 실패, 쓴 뒤 검증 실패입니다. 검증 실패는 백업을 되돌렸습니다. | 비고를 읽습니다. 키 인증 실패는 `-p` 로 다시 실행합니다. |
+| WARN | {caution:확인 필요} 파일은 바뀌었지만 점검 하나가 걸렸습니다. 비고에 어느 점검인지 나옵니다. | 비고를 읽고 조치합니다. 옛 게이트웨이는 `y` 로 답하거나 `-fix-gateway` 를 씁니다. |
+| FAIL | {bad:실패} 접속 실패, 키 인증 실패, 쓴 뒤 검증 실패입니다. 검증 실패는 백업을 되돌렸습니다. | 비고를 읽습니다. 키 인증 실패는 `-p` 로 다시 실행합니다. |
 | CHECK | `-check` 결과입니다. 파일과 백업은 바뀌지 않았습니다. | 바뀔 줄을 확인하고 적용합니다. |
 
 WARN 이 나오는 경우는 부팅 때 시작하지 않는 설정(`ONBOOT=no`, `autoconnect=false`), 경쟁 프로필, 링크 다운, 옛 게이트웨이, bond 모드 불일치입니다.[](source:help)
+
+- **`0`**: 정상입니다. WARN 이 있어도 `0` 입니다.
+- **`1`**: 사용법·옵션·목록 파일 오류, 또는 `gossh` 를 찾지 못했습니다.
+- **`2`**: FAIL 노드가 하나라도 있습니다. 롤백·게이트웨이 고침 포함입니다.
+- **`3`**: 새 IP DNS(PTR) 사전 조회에서 등록됨 또는 확인 불가 IP 가 있어 중단했습니다(`계속할까요? [y/N]` 에서 `N`, 또는 비대화형·`-machine` 모드에서 `-ignore-dns` 미지정). 아무것도 바꾸지 않았습니다.
 
 **실제 화면: 옛 게이트웨이 WARN**
 
@@ -189,5 +214,7 @@ WARN 이 나오는 경우는 부팅 때 시작하지 않는 설정(`ONBOOT=no`, 
 - [ ] 키 인증이 안 되는 노드가 있으면 `-p` 를 준비합니다.
 - [ ] 노드에 `gzip` 이 있는지 확인합니다. 원격 스크립트를 압축해서 보내므로 없으면 그 노드는 FAIL 입니다.
 - [ ] 점검 표에서 WARN 과 FAIL 을 먼저 확인합니다.
+- [ ] 새 IP 가 DNS(PTR) 에 이미 등록돼 있거나 조회에 실패하면 중단(종료 코드 `3`)될 수 있으므로, 미리 확인하거나 필요할 때만 `-ignore-dns` 를 씁니다.
+- [ ] DHCP 에서 고정 IP 로 바꾸는 노드는 재부팅 뒤 `/etc/resolv.conf` 의 네임서버를 따로 확인합니다.
 - [ ] 1~2대로 먼저 적용하고, 재부팅 뒤 직접 접속해 IP 를 확인합니다.
 - [ ] RHEL 10 노드의 keyfile 은 잠정안이므로 1대로 먼저 시험합니다.

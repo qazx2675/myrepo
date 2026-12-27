@@ -7,7 +7,7 @@
 - BMC 에 쓰기 전에 항상 목록을 보여 주고 묻습니다. 있는 계정의 비밀번호를 바꾸는 질문은 따로 나오고 기본값은 `N` 입니다.
 - 재부팅이나 BIOS 변경은 하지 않습니다. RHEL8 과 RHEL6 관리 서버에서 씁니다.
 
-@answer scope="auth_info-dist 브랜치 c7d46b7(2026-12-25) 기준 · 화면은 모의 BMC 에서 실제로 실행한 결과(서버 이름·IP·계정은 시험값)"
+@answer scope="auth_info-dist 브랜치 15b36944(2026-12-26) 기준 · 화면은 모의 BMC 에서 실제로 실행한 결과(서버 이름·IP·계정은 시험값)"
 @meta locale=ko
 @source readme title="auth_info-dist README.md: 설치와 옵션" path=README.md
 @source usage title="auth_info-dist 사용법.txt: 명령 모음" path=사용법.txt
@@ -29,7 +29,9 @@
 | 비밀번호를 저장한다 | `auth_info encrypt` (user2 는 `2`, 벤더는 `rf dell`, 서버 1대는 `rf-host <호스트>`) |
 | 관리자 계정 파일(`rf.conf`)을 고른다 | `auth_info rf-conf` |
 | 저절로 맞지 않을 때 한글 화면 방식을 고른다 | `auth_info korean` |
-| 옵션과 실행 결과 예시를 본다 | `auth_info -h create` (`verify`, `fix`, `passwd`, `encrypt` 도 같음) |
+| 다른 서버를 거쳐 BMC 에 접속한다 | 모든 명령에 `-J <경유서버>` (`-J` 만 적으면 `REDFISH_SSH_JUMP` 사용, 적지 않으면 직접 접속) |
+| 하드웨어 상태를 본다 | `auth_info hw` (별도 툴 `hw_info` 실행) |
+| 옵션과 실행 결과 예시를 본다 | `auth_info -h create` (`verify`, `fix`, `passwd`, `encrypt` 도 같음), 스크립트 `-h`/`--help` (도움말만 출력하고 종료) |
 
 `bash bios.sh account`·`access`·`fix`·`passwd` 와 `account_create.sh` 같은 이름으로 실행해도 `auth_info` 가 실행됩니다. 이미 넣은 crontab 줄도 그대로 됩니다.
 
@@ -89,6 +91,7 @@ bash install.sh --prefix /data/auth_info   # 다른 폴더에 설치할 때
 | user1·user2 비밀번호 | 만들 계정의 비밀번호 | `pass.enc`, `pass2.enc` (암호문) |
 | 벤더별 관리자 ID | BMC 에 이미 있는 관리자 계정. 쓰는 벤더만 | `/etc/rf_tool/rf.conf` |
 | 벤더별 관리자 비밀번호 | 키보드로 직접 입력 (붙여넣기 불가) | `rf.enc` (암호문) |
+| 경유 서버 이름 | `-J` 만 적을 때 거칠 경유 서버 이름 (Enter 로 건너뜀) | `~/.cshrc` 에 `REDFISH_SSH_JUMP` `setenv` 한 줄 추가 (백업을 남김) |
 
 - **새 판으로 바꿀 때**: 새 폴더에서 `bash install.sh` 를 다시 실행합니다. 설정·비밀번호·결과는 그대로 두고 프로그램만 바꿉니다.
 - **`bios.sh` 폴더가 있으면**: 설치 중에 함께 쓸지 묻습니다. 함께 쓰면 비밀번호를 다시 입력하지 않아도 되고, 직접 실행할 때와 cron 도 `bios.sh` 폴더의 `bios.conf`·`pass.enc`·`pass2.enc`·`rf.enc`·`key.bin` 을 봅니다. 두 곳에 파일이 있으면 내용이 같은지 비교해 보여 주고, 쓰지 않는 쪽은 이름을 바꿔 보관합니다.
@@ -263,6 +266,7 @@ auth_info fix                        # 목록을 보고 y 로 조치
 
 - `-no-prompt` 없이 실행하면 user1 이 없는 서버에 계정을 만들지 묻습니다. Enter 는 만들지 않습니다.
 - cron 점검은 서버마다 한 달에 한 번, 밤(00~08시)에 읽기만 합니다. 문제가 있는 서버는 `/opt/auth_info/mgmt_account_todo.txt` 에 남습니다.
+- 다른 서버를 거쳐 접속할 때는 `-J <경유서버>` 를 붙이며, `-cron-line` 이 만드는 cron 줄에도 들어갑니다. `-J` 만 적으면 `REDFISH_SSH_JUMP` 의 서버를 거치고, 변수가 있어도 `-J` 를 적지 않으면 직접 접속합니다.
 - `verify` 와 `fix` 는 계정을 만들거나 바꾸기 전에, 전에 정상이던 서버 3대까지 user1 로 로그인해 보고 저장한 비밀번호가 맞는지 확인합니다.
 - `비밀번호(pass.enc)가 틀렸을 수 있습니다` 경고가 나오면 Enter 로 멈추고 11장의 순서로 확인합니다. 비밀번호가 맞으면 다시 실행해 화면에 나온 서버 수를 입력합니다. `y` 로는 진행되지 않습니다.
 
