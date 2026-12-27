@@ -67,6 +67,12 @@ func readable(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// mark 는 More 에서 다른 색(자홍 바탕)으로 눈에 띄게 하는 말이다.
+const (
+	mark  = "Intelligence 를 통해 질문"
+	cMark = "\x1b[1;37;45m"
+)
+
 // More 는 F2 화면 위쪽의 안내이다 (작은 Vim 창에서도 보이게 목록보다 먼저) (help.txt 를 고쳐 써도 남도록 코드에 둔다).
 const More = "나머지 항목 설명은 gosh -h 또는 컨플루언스 gosh 를 참고하세요.\n" +
 	"컨플루언스를 참고하는 경우 Intelligence 를 통해 질문식으로 참고하세요.\n" +
@@ -106,6 +112,7 @@ func Text(home, histPath string, color bool) string {
 	sub := "  (F2 · help)"
 	if color {
 		head, sub, more = cHead+head+cOff, cDim+sub+cOff, cKey+strings.ReplaceAll(more, "\n", cOff+"\n"+cKey)+cOff
+		more = strings.Replace(more, mark, cOff+cMark+mark+cOff+cKey, 1)
 	}
 	return head + sub + "\n" + more + "\n" + RenderHelp(toolsOnly(f.body()), color)
 }
