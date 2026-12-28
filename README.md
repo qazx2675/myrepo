@@ -7,7 +7,11 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 ## 포함된 파일
 - `setup_ollama_glimmer.sh`: Ollama·Glimmer 1.5 압축 파일 지정 → 자동 해제 → 설치/업그레이드(`0.40.25+` 검증) → SELinux 컨텍스트 복구 → **물리 6코어 고정** 및 저발열 `systemd` 설정 → `Modelfile` 생성 및 모델 등록.
 - `check_ollama_temp.sh`: 상시 데몬 없이 필요할 때만 `ipmitool sensor` / `sensors`로 온도를 확인하는 점검 스크립트 (주의 `70°C` / 경고 `75°C`).
-- `tests/test_scripts.sh`: 핵심 파싱·설정 생성·`dry-run` 자동 검증 테스트.
+- `script.sh`: **`bash script.sh` 대화형(`read`) 실행 스크립트** (기준표·과거업무량·**인시던트목록 2개 이상**, 날짜/번호 직접 붙여넣기·`targets.txt` 지원).
+- `worklog_ai_tsv.py`: `worklog-autofill` v0.6.3 규칙으로 **기준표·과거 업무량·인시던트 목록(복수 가능)** `.xlsx`를 외부 패키지 없이 파싱해 Ollama(Glimmer 1.5)로 실행하고 결과를 **TSV**로 실시간 저장 (Python 3.6+ 표준 라이브러리만 사용, 대용량 2만+ 셀 최적화 내장).
+- `run_worklog_ai.sh`: `script.sh`로 연결되는 호환 래퍼.
+- `프롬프트.txt`: `worklog-autofill` 규칙이 반영된 시스템/사용자 프롬프트 템플릿 및 수동 입력 예시.
+- `tests/test_scripts.sh`, `tests/test_worklog_ai_tsv.py`: 설치·온도·xlsx 파싱·대용량 20,020셀·대화형 `script.sh`·AI TSV 자동 검증 테스트.
 
 ## 빠른 시작 (RHEL 8.10, `root`)
 
@@ -79,37 +83,39 @@ ollama show muse-glimmer-1.5:local-6c --parameters
 ./check_ollama_temp.sh --watch 5
 ```
 
-## 업무량 3개 `.xlsx` → Glimmer 1.5 → TSV 생성 (`worklog-autofill` 규칙)
+## 업무량 `.xlsx` (인시던트 2개 이상 가능) → Glimmer 1.5 → TSV 생성
 상세 프롬프트 규칙과 수동 입력 예시는 [프롬프트.txt](프롬프트.txt)에 정리되어 있습니다.
 폐쇄망 RHEL 8.10에서 `openpyxl`/`pandas` 설치 없이 Python 3 표준 라이브러리만으로 동작합니다.
 
+### 대화형(`read`) 실행 (권장)
 ```bash
-# 1. 프롬프트 미리보기 (Ollama 호출 없음)
-./run_worklog_ai.sh --dry-run \
-  --ref /data/기준표.xlsx \
-  --history /data/과거업무량.xlsx \
-  --incident /data/인시던트목록.xlsx \
-  --targets /data/targets.txt
+bash script.sh
+```
+실행하면 순서대로 물어봅니다.
+1. `기준표.xlsx` 경로 (따옴표/공백 포함 붙여넣기·`~/` 지원)
+2. `과거업무량.xlsx` 경로
+3. **`인시던트목록.xlsx` 경로** (`#1`, `#2`, `#3` ... 원하는 만큼 추가 후 빈 Enter로 종료; 같은 번호가 여러 파일에 있으면 뒤 파일의 비어 있지 않은 값 우선 병합)
+4. 처리 대상 입력 방식 (`[1]` `targets.txt` 파일 / `[2]` `날짜 인시던트번호` 여러 줄 직접 붙여넣기 / `[Enter]` 전체)
+5. `(선택)` `업무량_설정.json` 경로
+6. 결과 TSV 저장 경로 (Enter 시 `worklog_result_YYYYMMDD_HHMMSS.tsv`)
+7. 실행 모드 (`[1]` Glimmer 1.5 AI 실행 / `[2]` `rule-only` 규칙만 즉시 확인 / `[3]` `dry-run` 프롬프트 미리보기)
 
-# 2. 규칙 기반 즉시 실행 (AI 미사용 확인용)
-./run_worklog_ai.sh --mode rule-only \
-  --ref /data/기준표.xlsx \
-  --history /data/과거업무량.xlsx \
-  --incident /data/인시던트목록.xlsx \
-  --targets /data/targets.txt \
-  --output /data/result.tsv
+### 대량 인시던트 파일(2만+ 셀 / 긴 상세 내용) 최적화
+- 인시던트 `.xlsx`는 XML 파싱 단계에서 **`C`(번호)·`H`(이름/부서)·`K`(상세 내용) 3개 열만 읽고** 나머지 열은 즉시 버려 메모리를 절약합니다.
+- 상세 내용이 매우 길어도 **규칙 채점·슬롯 추출은 전체 원문 기준**으로 하고, AI 프롬프트에는 `num_ctx 8192` 초과를 막기 위해 앞부분 + 후보 키워드 매칭 줄 + 뒷부분만 발췌(`--max-detail-chars`, 기본 `1800자`)해 전달합니다.
+- 처리된 행은 **1건씩 즉시 TSV에 기록·flush**되며 진행률·소요 시간이 표시되므로, 도중에 `Ctrl+C`로 중단해도 그때까지 완료된 결과는 파일에 안전하게 남습니다.
 
-# 3. Glimmer 1.5 AI 실행 (물리 6코어, num_ctx 8192, TSV 출력)
-./run_worklog_ai.sh \
+### CLI 인자 직접 실행 예시
+```bash
+# 인시던트 2개 이상 지정 + rule-only 확인
+bash script.sh --mode rule-only \
   --ref /data/기준표.xlsx \
   --history /data/과거업무량.xlsx \
-  --incident /data/인시던트목록.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
   --targets /data/targets.txt \
-  --settings /data/업무량_설정.json \
   --output /data/result.tsv
 ```
 - 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일합니다(10열 `상태(참고)` 제외 시 `--no-status-col`).
-- `--targets`를 생략하면 `인시던트목록.xlsx`의 모든 건을 처리합니다.
 - DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
 
 ## 제거(롤백)

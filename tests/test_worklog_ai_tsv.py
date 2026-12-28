@@ -392,6 +392,156 @@ class TestWorklogAiTsv(unittest.TestCase):
         # REQ9000003(row index 3 in Excel): XLOOKUP 수식 D3 -> D3
         self.assertIn("=XLOOKUP(D3,기준표!B:B,기준표!D:D)", lines[2])
 
+    def test_compact_detail_for_prompt_keeps_head_keyword_and_tail(self):
+        filler = "\n".join("일반 로그 라인 %d: 정상 동작 확인 완료." % i for i in range(400))
+        detail = (
+            "요청 시작: 가상 서버 점검\n"
+            + filler
+            + "\n핵심 작업: web01 서버 OS 패치 적용 필요합니다.\n"
+            + filler
+            + "\n마감 요청: 오늘 중 처리 바랍니다."
+        )
+        cands = [{"gubun": "서버운영", "detail": "OS 패치"}]
+        compacted = w.compact_detail_for_prompt(detail, max_chars=900, cands=cands)
+        self.assertIn("원문", compacted)
+        self.assertIn("요청 시작", compacted)
+        self.assertIn("OS 패치", compacted)
+        self.assertLessEqual(len(compacted), 1100)
+
+    def test_20020_cell_incident_xlsx_and_multi_file_merge(self):
+        # 1,820 rows x 11 cols = 20,020 cells (실제 대량 파일 시뮬레이션)
+        big_inc = os.path.join(self.tmpdir, "인시던트_대용량_1.xlsx")
+        inc2 = os.path.join(self.tmpdir, "인시던트_날짜2.xlsx")
+        rows = [["대용량 목록"], ["c%d" % i for i in range(11)]]
+        long_note = ("상세 로그 항목입니다. " * 20) + "web01 서버 OS 보안 패치 요청합니다."
+        for i in range(1818):
+            rows.append([
+                "보통", "완료", "REQ%07d" % (1000000 + i), "서버", "2026-12-20",
+                "담당", "접수", "사용자%d/운영팀" % i, "제목%d" % i, "위치", long_note,
+            ])
+        make_test_xlsx(big_inc, [("목록", "visible", rows, {})])
+        make_test_xlsx(
+            inc2,
+            [(
+                "목록",
+                "visible",
+                [
+                    ["추가 목록"],
+                    ["c%d" % i for i in range(11)],
+                    # 중복 번호: 빈 상세 내용은 기존 값 유지, 비어 있지 않은 요청자는 덮어쓰기
+                    ["보통", "완료", "REQ1000000", "", "", "", "", "새요청자/신규팀", "", "", ""],
+                    ["보통", "완료", "REQ2000001", "", "", "", "", "이영희/인프라팀", "", "", "web02 등 3대 OS 재설치 (Rocky 8.10)"],
+                ],
+                {},
+            )],
+        )
+        # only_cols 검증: A열(0), D열(3) 등은 메모리에서 제외되어 빈 문자열이어야 함
+        raw_sheets = w.read_xlsx_sheets(
+            big_inc, visible_only=True, keep_formulas=False,
+            max_col=w.CSV_COL_DETAIL + 1,
+            only_cols=(w.CSV_COL_NO, w.CSV_COL_USER, w.CSV_COL_DETAIL),
+        )
+        sample_row = raw_sheets[0][1][2]
+        self.assertEqual("", sample_row[0])
+        self.assertEqual("REQ1000000", sample_row[w.CSV_COL_NO])
+        self.assertEqual("", sample_row[3])
+        self.assertIn("OS 보안 패치", sample_row[w.CSV_COL_DETAIL])
+
+        pool, order, stats = w.merge_incidents_with_stats([big_inc, inc2])
+        self.assertEqual(2, len(stats))
+        self.assertEqual(1818, stats[0]["count"])
+        self.assertEqual(1, stats[1]["merged"])
+        self.assertEqual(1, stats[1]["added"])
+        self.assertEqual(1819, len(order))
+        merged = pool["req1000000"]
+        self.assertEqual("새요청자", merged["user"])
+        self.assertIn("OS 보안 패치", merged["detail"])
+        self.assertIn("req2000001", pool)
+
+    def test_interactive_script_sh_with_two_incidents_and_pasted_targets(self):
+        inc2 = os.path.join(self.tmpdir, "인시던트목록_2.xlsx")
+        make_test_xlsx(
+            inc2,
+            [(
+                "목록",
+                "visible",
+                [
+                    ["추가 목록"],
+                    ["우선순위", "상태", "번호", "분류", "등록일", "담당", "접수", "요청자/부서", "제목", "위치", "상세 내용"],
+                    ["보통", "완료", "REQ9000010", "서버", "", "", "", "김철수/개발팀", "", "", "web09 등 2대 Rocky 8.10 OS 재설치 요청"],
+                ],
+                {},
+            )],
+        )
+        out_tsv = os.path.join(self.tmpdir, "interactive.tsv")
+        # script.sh 대화형 read 순서:
+        # 1) ref (따옴표 감싼 경로 테스트)
+        # 2) history
+        # 3) incident #1, incident #2, 빈 줄(Enter)
+        # 4) targets 선택: 2 (직접 붙여넣기) -> 2줄 -> 빈 줄(Enter)
+        # 5) settings (Enter = 생략)
+        # 6) output TSV 경로
+        # 7) mode 선택: 2 (rule-only)
+        stdin_data = "\n".join([
+            '"%s"' % self.ref_path,
+            self.hist_path,
+            self.inc_path,
+            inc2,
+            "",
+            "2",
+            "2026-12-28 REQ9000001",
+            "2026-12-29 REQ9000010",
+            "",
+            "",
+            out_tsv,
+            "2",
+            "",
+        ])
+        script_sh = os.path.join(ROOT_DIR, "script.sh")
+        res = subprocess.run(
+            ["bash", script_sh],
+            input=stdin_data,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+        self.assertIn("인시던트=2개", res.stderr)
+        with open(out_tsv, "r", encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+        self.assertEqual(3, len(lines))
+        self.assertIn("REQ9000001", lines[1])
+        self.assertIn("REQ9000010", lines[2])
+        self.assertEqual(10, len(lines[1].split("\t")))
+        self.assertEqual(10, len(lines[2].split("\t")))
+
+    def test_streaming_on_row_and_max_items_cli(self):
+        out_tsv = os.path.join(self.tmpdir, "stream.tsv")
+        res = subprocess.run(
+            [
+                sys.executable, os.path.join(ROOT_DIR, "worklog_ai_tsv.py"),
+                "--mode", "rule-only",
+                "--ref", self.ref_path, "--history", self.hist_path,
+                "--incident", self.inc_path,
+                "--max-items", "1",
+                "--output", out_tsv,
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res.returncode, res.stderr)
+        with open(out_tsv, "r", encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+        self.assertEqual(2, len(lines))  # header + 1 item
+
+        seen = []
+        refs = w.load_reference_xlsx(self.ref_path)
+        hist = w.load_history_xlsx(self.hist_path)
+        pool, _ = w.merge_incidents([self.inc_path])
+        matcher = w.WorklogMatcher(refs, hist)
+        w.process_targets(
+            [{"date": "2026-12-28", "no": "REQ9000001"}, {"date": "2026-12-28", "no": "REQ9000002"}],
+            pool, matcher, mode="rule-only", on_row=lambda r: seen.append(r),
+        )
+        self.assertEqual(2, len(seen))
+
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")
         with open(py_path, "r", encoding="utf-8") as f:

@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# RHEL 8.10용 대화형(read) 실행 스크립트: bash script.sh
+# 3개 이상의 .xlsx (기준표, 과거업무량, 인시던트목록 2개 이상 가능)를 입력받아
+# worklog-autofill 규칙 기반으로 Glimmer 1.5(Ollama)를 실행하고 TSV 결과를 생성합니다.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY_SCRIPT="${SCRIPT_DIR}/worklog_ai_tsv.py"
+TEMP_TARGETS_FILE=""
+
+cleanup_temp() {
+  if [[ -n "${TEMP_TARGETS_FILE:-}" && -f "${TEMP_TARGETS_FILE:-}" ]]; then
+    rm -f "${TEMP_TARGETS_FILE}"
+  fi
+}
+trap cleanup_temp EXIT
+
+# 앞뒤 공백, 감싼 따옴표('...' / "..."), 선두 ~/ 정리
+clean_path() {
+  local p="$1"
+  # 앞뒤 공백/CR 제거
+  p="${p//$'\r'/}"
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  # 양쪽 같은 따옴표 한 쌍 제거
+  if (( ${#p} >= 2 )); then
+    if [[ ( "${p:0:1}" == "'" && "${p: -1}" == "'" ) || ( "${p:0:1}" == '"' && "${p: -1}" == '"' ) ]]; then
+      p="${p:1:${#p}-2}"
+    fi
+  fi
+  # 선두 ~/ 확장
+  if [[ "$p" == "~/"* ]]; then
+    p="${HOME}/${p:2}"
+  elif [[ "$p" == "~" ]]; then
+    p="$HOME"
+  fi
+  printf '%s' "$p"
+}
+
+require_opt_arg() {
+  local opt="$1" count="$2"
+  if (( count < 2 )); then
+    printf '[ERROR] 옵션 %s 에 값이 필요합니다.\n' "$opt" >&2
+    exit 1
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+사용법:
+  bash script.sh                 # 대화형(read)으로 엑셀 파일 경로 입력 (권장)
+  bash script.sh [옵션]          # 인자 지정 실행
+
+옵션:
+  --ref PATH                     기준표.xlsx 경로
+  --history PATH                 과거업무량.xlsx 경로
+  --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (2개 이상 가능, 반복 지정도 가능)
+  --targets PATH                 날짜 인시던트번호 목록 텍스트 파일
+  --settings PATH                worklog-autofill 설정 JSON (업무량_설정.json)
+  --output PATH                  결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
+  --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
+  --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c)
+  --threads N                    num_thread (기본: 6)
+  --num-ctx N                    num_ctx (기본: 8192)
+  --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1800)
+  --max-items N                  처리 건수 상한 (기본: 0=제한없음)
+  --mode ai|rule-only            실행 모드 (기본: ai)
+  --no-status-col                10번째 상태(참고) 열 제외 (A~I 9열만 출력)
+  --no-prompt                    누락값이 있어도 대화형 질문 없이 즉시 실패
+  --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
+  -h, --help                     도움말 출력
+
+※ 추가 옵션(--top-k, --hist-m, --start-row, --default-date 등)은 worklog_ai_tsv.py로 전달됩니다.
+EOF
+}
+
+read_required_file() {
+  local label="$1"
+  local input=""
+  while true; do
+    if ! read -r -p "${label}: " input; then
+      printf '\n[ERROR] 입력이 종료되었습니다(%s).\n' "$label" >&2
+      return 1
+    fi
+    input="$(clean_path "$input")"
+    if [[ -z "$input" ]]; then
+      printf '[WARN] 필수 파일입니다. 경로를 입력하세요.\n' >&2
+      continue
+    fi
+    if [[ ! -f "$input" ]]; then
+      printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$input" >&2
+      continue
+    fi
+    printf '%s' "$input"
+    return 0
+  done
+}
+
+main() {
+  local ref_file=""
+  local hist_file=""
+  local -a inc_files=()
+  local targets_file=""
+  local settings_file=""
+  local output_file=""
+  local host="127.0.0.1:11434"
+  local model="muse-glimmer-1.5:local-6c"
+  local mode="ai"
+  local dry_run=0
+  local no_prompt=0
+  local cli_specified=0
+  local -a extra_args=()
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --ref)
+        require_opt_arg "$1" "$#"; ref_file="$(clean_path "$2")"; cli_specified=1; shift 2 ;;
+      --history)
+        require_opt_arg "$1" "$#"; hist_file="$(clean_path "$2")"; cli_specified=1; shift 2 ;;
+      --incident)
+        require_opt_arg "$1" "$#"; cli_specified=1; shift
+        local got_inc=0
+        while (( $# > 0 )) && [[ "$1" != --* && "$1" != "-h" ]]; do
+          inc_files+=("$(clean_path "$1")")
+          got_inc=1
+          shift
+        done
+        if (( got_inc == 0 )); then
+          printf '[ERROR] --incident 뒤에 파일 경로가 필요합니다.\n' >&2
+          exit 1
+        fi
+        ;;
+      --targets)
+        require_opt_arg "$1" "$#"; targets_file="$(clean_path "$2")"; shift 2 ;;
+      --settings)
+        require_opt_arg "$1" "$#"; settings_file="$(clean_path "$2")"; shift 2 ;;
+      --output)
+        require_opt_arg "$1" "$#"; output_file="$(clean_path "$2")"; shift 2 ;;
+      --host)
+        require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
+      --model)
+        require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
+      --mode)
+        require_opt_arg "$1" "$#"; mode="$2"; shift 2 ;;
+      --dry-run)
+        dry_run=1; shift ;;
+      --no-prompt)
+        no_prompt=1; shift ;;
+      -h|--help)
+        usage; exit 0 ;;
+      *)
+        extra_args+=("$1"); shift ;;
+    esac
+  done
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '[ERROR] python3 명령을 찾을 수 없습니다. (RHEL 8 표준: sudo dnf install -y python3)\n' >&2
+    exit 1
+  fi
+
+  if [[ ! -f "$PY_SCRIPT" ]]; then
+    printf '[ERROR] 실행 스크립트를 찾을 수 없습니다: %s\n' "$PY_SCRIPT" >&2
+    exit 1
+  fi
+
+  # 대화형(read) 입력: 인자가 빠졌고 --no-prompt가 아닌 경우 실행
+  if [[ "$no_prompt" -eq 0 ]]; then
+    if [[ -z "$ref_file" || -z "$hist_file" || ${#inc_files[@]} -eq 0 ]]; then
+      printf '=== worklog-autofill 규칙 기반 Glimmer 1.5 TSV 생성 ===\n'
+      printf '※ 파일 경로에 공백이 있으면 따옴표로 감싸거나 그대로 붙여넣어도 됩니다.\n\n'
+    fi
+
+    if [[ -z "$ref_file" ]]; then
+      ref_file="$(read_required_file "1) 기준표.xlsx 경로")"
+    fi
+    if [[ -z "$hist_file" ]]; then
+      hist_file="$(read_required_file "2) 과거업무량.xlsx 경로")"
+    fi
+
+    if (( ${#inc_files[@]} == 0 )); then
+      printf '3) 인시던트목록.xlsx 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
+      local idx=1 line=""
+      while true; do
+        if (( idx == 1 )); then
+          if ! read -r -p "   인시던트목록 #${idx} (필수): " line; then
+            break
+          fi
+        else
+          if ! read -r -p "   인시던트목록 #${idx} (끝내려면 Enter): " line; then
+            break
+          fi
+        fi
+        line="$(clean_path "$line")"
+        if [[ -z "$line" ]]; then
+          if (( ${#inc_files[@]} == 0 )); then
+            printf '[WARN] 최소 1개 이상의 인시던트목록 파일이 필요합니다.\n' >&2
+            continue
+          fi
+          break
+        fi
+        if [[ ! -f "$line" ]]; then
+          printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$line" >&2
+          continue
+        fi
+        # 중복 입력 방지 안내
+        local dup=0 existing=""
+        for existing in "${inc_files[@]}"; do
+          if [[ "$existing" == "$line" ]]; then
+            dup=1
+            break
+          fi
+        done
+        if [[ "$dup" -eq 1 ]]; then
+          printf '[WARN] 이미 추가된 파일입니다: %s\n' "$line" >&2
+          continue
+        fi
+        inc_files+=("$line")
+        printf '   -> 추가됨 (#%d): %s\n' "${#inc_files[@]}" "$line"
+        idx=$((idx + 1))
+      done
+    fi
+
+    # 대화형 모드로 진입했을 때(CLI 필수 인자를 안 넘긴 경우) 선택 항목도 read로 받는다.
+    if [[ "$cli_specified" -eq 0 ]]; then
+      if [[ -z "$targets_file" ]]; then
+        printf '\n4) 처리 대상(날짜 인시던트번호) 입력 방식 선택\n'
+        printf '   [1] targets.txt 파일 경로 지정\n'
+        printf '   [2] 날짜 인시던트번호 직접 여러 줄 붙여넣기 (빈 줄 입력 시 종료)\n'
+        printf '   [Enter] 인시던트 파일 전체 처리 (대량 파일이면 시간 주의)\n'
+        local t_choice=""
+        if read -r -p "   선택 [Enter/1/2]: " t_choice; then
+          t_choice="$(clean_path "$t_choice")"
+          case "$t_choice" in
+            1)
+              local tp=""
+              while true; do
+                if ! read -r -p "   targets.txt 경로 (건너뛰기 Enter): " tp; then
+                  break
+                fi
+                tp="$(clean_path "$tp")"
+                if [[ -z "$tp" ]]; then
+                  break
+                fi
+                if [[ -f "$tp" ]]; then
+                  targets_file="$tp"
+                  break
+                fi
+                printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$tp" >&2
+              done
+              ;;
+            2)
+              TEMP_TARGETS_FILE="$(mktemp /var/tmp/worklog-targets-XXXXXX.txt)"
+              printf '   예시: 2026-12-28 REQ1112222  (입력 종료: 빈 줄 Enter)\n'
+              local tline="" tcount=0
+              while IFS= read -r -p "   > " tline; do
+                tline="${tline//$'\r'/}"
+                if [[ -z "${tline//[[:space:]]/}" ]]; then
+                  break
+                fi
+                printf '%s\n' "$tline" >> "$TEMP_TARGETS_FILE"
+                tcount=$((tcount + 1))
+              done
+              if (( tcount > 0 )); then
+                targets_file="$TEMP_TARGETS_FILE"
+                printf '   -> 직접 입력 %d줄 저장 완료\n' "$tcount"
+              else
+                rm -f "$TEMP_TARGETS_FILE"
+                TEMP_TARGETS_FILE=""
+              fi
+              ;;
+          esac
+        fi
+      fi
+
+      if [[ -z "$settings_file" ]]; then
+        local sp=""
+        if read -r -p "5) (선택) 업무량_설정.json 경로 (없으면 Enter): " sp; then
+          sp="$(clean_path "$sp")"
+          if [[ -n "$sp" ]]; then
+            if [[ -f "$sp" ]]; then
+              settings_file="$sp"
+            else
+              printf '[WARN] 설정 파일이 없어 건너뜁니다: %s\n' "$sp" >&2
+            fi
+          fi
+        fi
+      fi
+
+      if [[ -z "$output_file" ]]; then
+        local default_out="worklog_result_$(date '+%Y%m%d_%H%M%S').tsv"
+        local op=""
+        if read -r -p "6) 결과 TSV 저장 경로 (Enter = ${default_out}): " op; then
+          op="$(clean_path "$op")"
+          output_file="${op:-$default_out}"
+        else
+          output_file="$default_out"
+        fi
+      fi
+
+      if [[ "$dry_run" -eq 0 ]]; then
+        printf '\n7) 실행 모드 선택\n'
+        printf '   [1] Glimmer 1.5 AI 실행 (기본, 6코어 / num_ctx 8192)\n'
+        printf '   [2] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
+        printf '   [3] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
+        local m_choice=""
+        if read -r -p "   선택 [1/2/3, Enter=1]: " m_choice; then
+          m_choice="$(clean_path "$m_choice")"
+          case "$m_choice" in
+            2) mode="rule-only" ;;
+            3) dry_run=1 ;;
+            *) mode="ai" ;;
+          esac
+        fi
+      fi
+    fi
+  fi
+
+  if [[ -z "$output_file" ]]; then
+    output_file="worklog_result_$(date '+%Y%m%d_%H%M%S').tsv"
+  fi
+
+  if [[ -z "$ref_file" || -z "$hist_file" || ${#inc_files[@]} -eq 0 ]]; then
+    printf '[ERROR] --ref, --history, --incident 3종 파일 경로가 모두 필요합니다.\n' >&2
+    usage >&2
+    exit 1
+  fi
+
+  local f
+  for f in "$ref_file" "$hist_file" "${inc_files[@]}"; do
+    if [[ ! -f "$f" ]]; then
+      printf '[ERROR] 파일을 찾을 수 없습니다: %s\n' "$f" >&2
+      exit 1
+    fi
+  done
+
+  if [[ -n "$targets_file" && ! -f "$targets_file" ]]; then
+    printf '[ERROR] 대상 목록 파일을 찾을 수 없습니다: %s\n' "$targets_file" >&2
+    exit 1
+  fi
+
+  # AI 모드일 때 Ollama 응답 사전 확인 (미기동 시 안내)
+  if [[ "$dry_run" -eq 0 && "$mode" == "ai" ]]; then
+    local ipv6_any='[::]'
+    local api_host="$host"
+    api_host="${api_host/"0.0.0.0"/127.0.0.1}"
+    api_host="${api_host/"$ipv6_any"/127.0.0.1}"
+    if command -v curl >/dev/null 2>&1; then
+      if ! curl -fsS --max-time 3 "http://${api_host}/api/tags" >/dev/null 2>&1; then
+        printf '[WARN] Ollama API(http://%s)에 연결되지 않습니다.\n' "$api_host" >&2
+        printf '[WARN] 서비스 확인: systemctl status ollama  또는  --mode rule-only / --dry-run 사용\n' >&2
+      fi
+    fi
+  fi
+
+  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s\n' \
+    "$(basename "$ref_file")" "$(basename "$hist_file")" "${#inc_files[@]}" \
+    "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" >&2
+
+  local -a cmd=(
+    python3 "$PY_SCRIPT"
+    --ref "$ref_file"
+    --history "$hist_file"
+    --incident "${inc_files[@]}"
+    --output "$output_file"
+    --host "$host"
+    --model "$model"
+    --mode "$mode"
+  )
+  if [[ -n "$targets_file" ]]; then
+    cmd+=(--targets "$targets_file")
+  fi
+  if [[ -n "$settings_file" ]]; then
+    cmd+=(--settings "$settings_file")
+  fi
+  if [[ "$dry_run" -eq 1 ]]; then
+    cmd+=(--dry-run)
+  fi
+  if (( ${#extra_args[@]} > 0 )); then
+    cmd+=("${extra_args[@]}")
+  fi
+
+  # TEMP_TARGETS_FILE 정리가 필요하면 exec 대신 호출 후 반환코드 전달
+  if [[ -n "$TEMP_TARGETS_FILE" ]]; then
+    "${cmd[@]}"
+    return $?
+  fi
+  exec "${cmd[@]}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

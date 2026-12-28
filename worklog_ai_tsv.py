@@ -24,6 +24,7 @@ import os
 import posixpath
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -54,6 +55,7 @@ DEFAULT_THREADS = 6
 DEFAULT_NUM_CTX = 8192
 DEFAULT_TOP_K = 15
 DEFAULT_HIST_M = 5
+DEFAULT_MAX_DETAIL_CHARS = 1800
 DEFAULT_OUTPUT_HEADER_9 = [
     "날짜", "인프라구분", "구분", "세부내용", "작업내용",
     "처리시간", "요청자", "부서", "구분(인시던트)",
@@ -397,12 +399,14 @@ def _read_shared_strings(zf, parts, shared_path, budget):
     return strings
 
 
-def read_xlsx_sheets(path, visible_only=False, keep_formulas=False, max_col=None):
+def read_xlsx_sheets(path, visible_only=False, keep_formulas=False, max_col=None, only_cols=None):
     """
     xlsx의 각 시트를 [(sheet_name, rows, formulas)] 리스트로 반환한다.
     rows: List[List[str]] (1행부터 빈 행 포함해 실제 행 번호에 맞춤, 0-based index)
     formulas: Dict[Tuple[int, int], str] (keep_formulas=True일 때 (row_idx, col_idx) -> "=...")
+    only_cols: 필요한 0-based 열 번호 집합/튜플 (지정하면 그 외 열은 즉시 버려 메모리 절약)
     """
+    only_col_set = set(only_cols) if only_cols is not None else None
     with open(path, "rb") as f:
         data = f.read()
     zf, parts = _open_xlsx_bytes(data)
@@ -450,6 +454,7 @@ def read_xlsx_sheets(path, visible_only=False, keep_formulas=False, max_col=None
             formulas = {}
             max_row_idx = -1
             row_idx = -1
+            col_cursor = -1
 
             for event, elem in ET.iterparse(io.BytesIO(ws_raw), events=("start", "end")):
                 tag = _local_name(elem.tag)
@@ -464,7 +469,9 @@ def read_xlsx_sheets(path, visible_only=False, keep_formulas=False, max_col=None
                     ref = _attr(elem, "r")
                     col_idx = _column_of(ref) if ref else (col_cursor + 1)
                     col_cursor = col_idx
-                    if max_col is not None and col_idx > max_col:
+                    if (max_col is not None and col_idx > max_col) or (
+                        only_col_set is not None and col_idx not in only_col_set
+                    ):
                         elem.clear()
                         continue
                     kind = _attr(elem, "t")
@@ -608,7 +615,7 @@ def render_template(parts, slots, values):
 
 
 def scan_os(work):
-    masked = work
+    masked_chars = list(work)
     vals = []
     ambiguous = False
     for m in RE_OS.finditer(work):
@@ -621,9 +628,11 @@ def scan_os(work):
         for arrow in ("→", "->", "=>", "에서"):
             if tail.startswith(arrow):
                 ambiguous = True
-        masked = blank_span(masked, a, b)
+        for idx in range(a, b):
+            masked_chars[idx] = " "
     if not vals:
         return "", False, work
+    masked = "".join(masked_chars)
     if len(vals) > 1 or ambiguous:
         return "", True, masked
     return vals[0], True, masked
@@ -632,7 +641,8 @@ def scan_os(work):
 def scan_hosts(s):
     hits = []
     rng = False
-    cur = s
+    cur_chars = list(s)
+    changed = False
     for m in RE_IP.finditer(s):
         a, b = m.start(), m.end()
         if a > 0 and (is_ascii_alnum(s[a - 1]) or s[a - 1] == "."):
@@ -642,7 +652,10 @@ def scan_hosts(s):
         parts = s[a:b].split(".")
         if all(int(p) <= 255 for p in parts):
             hits.append((a, s[a:b]))
-            cur = blank_span(cur, a, b)
+            for idx in range(a, b):
+                cur_chars[idx] = " "
+            changed = True
+    cur = "".join(cur_chars) if changed else s
     for m in RE_TOKEN.finditer(cur):
         a, b = m.start(), m.end()
         if a > 0 and is_ascii_alnum(cur[a - 1]):
@@ -1088,11 +1101,16 @@ def _strip_ids(s):
     s = blank_all_re(s, RE_EMAIL)
     s = blank_all_re(s, RE_URL)
     _, has_os, masked = scan_os(s)
+    chars = list(masked)
     for m in RE_INC_ANY.finditer(masked):
-        masked = blank_span(masked, m.start(2), m.end(2))
+        for idx in range(m.start(2), m.end(2)):
+            chars[idx] = " "
+    masked = "".join(chars)
+    chars = list(masked)
     for m in RE_TICKET.finditer(masked):
-        masked = blank_span(masked, m.start(1), m.end(1))
-    masked = blank_all_re(masked, RE_PHONE)
+        for idx in range(m.start(1), m.end(1)):
+            chars[idx] = " "
+    masked = blank_all_re("".join(chars), RE_PHONE)
     # 마커 OO 제거
     chars = list(masked)
     for a, b in marker_spans(masked):
@@ -1185,7 +1203,7 @@ class WorklogMatcher(object):
         for k, cnt in df.items():
             self.ref_idf[k] = min(0.2 + math.log(float(n_ref) / float(cnt)), 3.2)
 
-        # 과거 업무량 색인 + 최빈 처리시간 + 기존 번호 집합
+        # 과거 업무량 색인 + 최빈 처리시간 + 기존 번호 집합 + 사전 가중치 벡터
         self.hist_nos = set()
         self.hist_times = collections.defaultdict(list)  # pair_key -> [(idx, minutes)]
         self.hist_freq = collections.Counter()
@@ -1206,6 +1224,9 @@ class WorklogMatcher(object):
         self.hist_idf = {}
         for k, cnt in hdf.items():
             self.hist_idf[k] = min(0.2 + math.log(float(n_hist) / float(cnt)), 3.2)
+        self.hist_totals = []
+        for hu in self.hist_units:
+            self.hist_totals.append(sum(base * self.hist_idf.get(k, 1.5) for k, base in hu.items()))
 
     def _unit_mul(self, unit_key, raw_detail_low):
         if not self.weights:
@@ -1262,19 +1283,17 @@ class WorklogMatcher(object):
             mul = self._unit_mul(k, q_low)
             q_w[k] = w * mul
             q_total += w * min(mul, 1.0)
+        q_keys = q_w.keys()
         scored = []
         for idx, hu in enumerate(self.hist_units):
             if not hu:
                 continue
             shared = 0.0
-            h_total = 0.0
-            for k, base in hu.items():
-                hw = base * self.hist_idf.get(k, 1.5)
-                h_total += hw
-                if k in q_w:
+            for k in hu:
+                if k in q_keys:
                     shared += q_w[k]
             if shared > 0:
-                sim = 2.0 * shared / (q_total + h_total)
+                sim = 2.0 * shared / (q_total + self.hist_totals[idx])
                 scored.append((sim, idx))
         scored.sort(key=lambda x: x[0], reverse=True)
         return scored
@@ -1538,7 +1557,13 @@ def load_incident_file(path):
             raise WorklogXlsxError("인시던트 파일(%s)의 C열에서 번호를 찾지 못했습니다." % os.path.basename(path))
         return items, sheet_name
 
-    sheets = read_xlsx_sheets(path, visible_only=True, keep_formulas=False, max_col=CSV_COL_DETAIL + 1)
+    sheets = read_xlsx_sheets(
+        path,
+        visible_only=True,
+        keep_formulas=False,
+        max_col=CSV_COL_DETAIL + 1,
+        only_cols=(CSV_COL_NO, CSV_COL_USER, CSV_COL_DETAIL),
+    )
     chosen_items = None
     chosen_sheet = ""
     for sh_name, rows, _ in sheets:
@@ -1565,12 +1590,18 @@ def load_incident_file(path):
     return chosen_items, chosen_sheet
 
 
-def merge_incidents(paths):
+def merge_incidents_with_stats(paths):
+    """복수 인시던트 파일 병합 (뒤 파일 우선, 빈 값은 기존 값 유지) + 파일별 통계 반환."""
     pool = {}
     order = []
+    stats = []
     for p in paths:
-        items, _ = load_incident_file(p)
+        items, sheet_name = load_incident_file(p)
+        added = 0
+        merged = 0
+        max_len = 0
         for it in items:
+            max_len = max(max_len, len(it["detail"]))
             k = inc_key(it["no"])
             if not k:
                 continue
@@ -1582,9 +1613,24 @@ def merge_incidents(paths):
                     "dept": it["dept"] or old["dept"],
                     "detail": it["detail"] or old["detail"],
                 }
+                merged += 1
             else:
                 pool[k] = it
                 order.append(k)
+                added += 1
+        stats.append({
+            "path": p,
+            "sheet": sheet_name,
+            "count": len(items),
+            "added": added,
+            "merged": merged,
+            "max_detail_chars": max_len,
+        })
+    return pool, order, stats
+
+
+def merge_incidents(paths):
+    pool, order, _ = merge_incidents_with_stats(paths)
     return pool, order
 
 
@@ -1658,7 +1704,90 @@ def load_settings(path):
 # ---------------------------------------------------------------------------
 # Prompt builder & Ollama API client
 # ---------------------------------------------------------------------------
-def build_user_prompt(incident, clean_detail_text, cands, examples, infra_list, ignore_list):
+def compact_detail_for_prompt(detail_text, max_chars=DEFAULT_MAX_DETAIL_CHARS, cands=None):
+    """
+    긴 한국어 상세 내용(예: 수천~2만 자)이 num_ctx 8192를 넘지 않도록
+    앞부분 + 후보 키워드 매칭 줄 + 뒷부분(요청 본문 위치)을 보존해 발췌한다.
+    """
+    text = (detail_text or "").strip()
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+
+    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    if len(lines) <= 2:
+        head_len = int(max_chars * 0.6)
+        tail_len = max(max_chars - head_len - 40, 120)
+        omitted = len(text) - head_len - tail_len
+        if omitted <= 0:
+            return text[:max_chars]
+        return text[:head_len] + ("\n[...중간 %d자 생략됨...]\n" % omitted) + text[-tail_len:]
+
+    # 후보 구분/세부내용 키워드 추출
+    keywords = set()
+    for c in (cands or [])[:5]:
+        for fld in (c.get("gubun", ""), c.get("detail", "")):
+            for tok in re.split(r"[\s/,()·\-_]+", fld):
+                tok = tok.strip().lower()
+                if len(tok) >= 2:
+                    keywords.add(tok)
+
+    chosen_idx = set()
+    # 앞 3줄, 뒤 3줄 우선 포함
+    for i in range(min(3, len(lines))):
+        chosen_idx.add(i)
+    for i in range(max(0, len(lines) - 3), len(lines)):
+        chosen_idx.add(i)
+
+    # 키워드가 많이 포함된 줄 추가
+    scored_mid = []
+    for i, ln in enumerate(lines):
+        if i in chosen_idx:
+            continue
+        low = ln.lower()
+        hits = sum(1 for kw in keywords if kw in low)
+        if hits > 0:
+            scored_mid.append((hits, -i, i))
+    scored_mid.sort(reverse=True)
+    for _, _, i in scored_mid:
+        chosen_idx.add(i)
+
+    ordered = sorted(chosen_idx)
+    out = []
+    used = 0
+    prev = -1
+    for i in ordered:
+        ln = lines[i]
+        gap = (prev >= 0 and i > prev + 1)
+        marker = "[...생략...]\n" if gap else ""
+        remain = max_chars - used - len(marker) - 1
+        if remain <= 30:
+            if not out or out[-1] != "[...중간 내용 생략됨...]":
+                out.append("[...중간 내용 생략됨...]")
+            break
+        if len(ln) > remain:
+            ln = ln[:remain] + "..."
+        if marker:
+            out.append("[...생략...]")
+            used += len("[...생략...]") + 1
+        out.append(ln)
+        used += len(ln) + 1
+        prev = i
+    omitted_total = max(len(text) - used, 0)
+    header = "[※ 원문 %d자 중 핵심 발췌(규칙 채점·슬롯 추출은 전체 원문 기준)]\n" % len(text)
+    if omitted_total > 0:
+        return header + "\n".join(out)
+    return "\n".join(out)
+
+
+def build_user_prompt(
+    incident,
+    clean_detail_text,
+    cands,
+    examples,
+    infra_list,
+    ignore_list,
+    max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
+):
     cand_lines = []
     for c in cands:
         why_txt = c["why"] if c["why"] else "-"
@@ -1678,6 +1807,7 @@ def build_user_prompt(incident, clean_detail_text, cands, examples, infra_list, 
 
     infra_txt = ", ".join(infra_list) if infra_list else "(없음 — 항상 OO 유지)"
     ignore_txt = ", ".join(ignore_list) if ignore_list else "(없음)"
+    prompt_detail = compact_detail_for_prompt(clean_detail_text, max_chars=max_detail_chars, cands=cands)
 
     return (
         "아래 인시던트를 worklog-autofill 규칙에 따라 분류하고 작업내용 한 줄을 작성하세요.\n\n"
@@ -1694,7 +1824,7 @@ def build_user_prompt(incident, clean_detail_text, cands, examples, infra_list, 
             incident["no"],
             incident["user"],
             incident["dept"],
-            clean_detail_text or "(빈 내용)",
+            prompt_detail or "(빈 내용)",
             "\n".join(cand_lines),
             "\n".join(ex_lines),
             infra_txt,
@@ -1802,15 +1932,20 @@ def process_targets(
     start_row=2,
     system_prompt=DEFAULT_SYSTEM_PROMPT,
     ai_caller=None,
+    max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
+    on_row=None,
+    progress_stream=None,
 ):
     if ai_caller is None:
         ai_caller = call_ollama_chat
 
     no_counts = collections.Counter(inc_key(t["no"]) for t in targets)
+    total_cnt = len(targets)
     out_rows = []
     prompt_previews = []
 
     for idx, tgt in enumerate(targets):
+        t0 = time.time()
         excel_row = start_row + idx
         k = inc_key(tgt["no"])
         notes = []
@@ -1822,10 +1957,16 @@ def process_targets(
         inc = pool.get(k)
         if inc is None:
             notes.insert(0, "첨부에 없음")
-            out_rows.append([
+            row_out = [
                 tgt["date"], "OO", NEED_CHECK, NEED_CHECK, NEED_CHECK,
                 "", "", "", tgt["no"], " / ".join(notes),
-            ])
+            ]
+            out_rows.append(row_out)
+            if on_row is not None:
+                on_row(row_out)
+            if progress_stream is not None:
+                progress_stream.write("[%d/%d] %s -> 첨부에 없음\n" % (idx + 1, total_cnt, tgt["no"]))
+                progress_stream.flush()
             continue
 
         clean_text, cands, examples, rule_unsure = matcher.rank(inc["detail"], top_k=top_k, hist_m=hist_m)
@@ -1838,7 +1979,10 @@ def process_targets(
         confidence = "unsure"
 
         if mode == "dry-run":
-            user_prompt = build_user_prompt(inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore)
+            user_prompt = build_user_prompt(
+                inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
+                max_detail_chars=max_detail_chars,
+            )
             prompt_previews.append((tgt["no"], system_prompt, user_prompt))
             chosen_ref = top_cand
             if chosen_ref:
@@ -1854,7 +1998,10 @@ def process_targets(
             else:
                 notes.insert(0, NEED_CHECK)
         else:
-            user_prompt = build_user_prompt(inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore)
+            user_prompt = build_user_prompt(
+                inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
+                max_detail_chars=max_detail_chars,
+            )
             try:
                 ai_res = ai_caller(host, model, system_prompt, user_prompt, threads, num_ctx, timeout)
                 cid = ai_res.get("candidate_id", -1)
@@ -1904,7 +2051,7 @@ def process_targets(
         if split_template(work)[1]:
             notes.append("OO남음")
 
-        out_rows.append([
+        row_out = [
             tsv_cell(tgt["date"]),
             tsv_cell(infra or "OO"),
             tsv_cell(gubun),
@@ -1915,7 +2062,17 @@ def process_targets(
             tsv_cell(inc["dept"]),
             tsv_cell(tgt["no"]),
             tsv_cell(" / ".join(notes)),
-        ])
+        ]
+        out_rows.append(row_out)
+        if on_row is not None:
+            on_row(row_out)
+        if progress_stream is not None:
+            elapsed = time.time() - t0
+            progress_stream.write(
+                "[%d/%d] %s -> %s / %s (%.1fs, 원문 %d자)\n"
+                % (idx + 1, total_cnt, tgt["no"], gubun, detail_cat, elapsed, len(inc["detail"]))
+            )
+            progress_stream.flush()
 
     return out_rows, prompt_previews
 
@@ -1973,7 +2130,7 @@ def build_arg_parser():
     )
     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
     p.add_argument("--history", required=True, help="과거업무량.xlsx 경로 (A~I열)")
-    p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 복수 가능)")
+    p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
     p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (생략 시 인시던트 파일 전체 처리)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
     p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
@@ -1990,6 +2147,8 @@ def build_arg_parser():
     p.add_argument("--timeout", type=int, default=300, help="건당 Ollama 응답 대기 초 (기본: 300)")
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 15)")
     p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
+    p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1800, 0=제한없음)")
+    p.add_argument("--max-items", type=int, default=0, help="처리 건수 상한 (테스트/대량 방지용, 기본: 0=제한없음)")
     p.add_argument("--default-date", default="", help="--targets 미지정 시 채울 기본 날짜 (예: 2026-12-28)")
     return p
 
@@ -1999,12 +2158,19 @@ def main(argv=None):
     try:
         refs = load_reference_xlsx(args.ref)
         history = load_history_xlsx(args.history)
-        pool, inc_order = merge_incidents(args.incident)
+        pool, inc_order, inc_stats = merge_incidents_with_stats(args.incident)
         settings = load_settings(args.settings)
         system_prompt = load_system_prompt(args.system_prompt_file)
     except (OSError, WorklogXlsxError, ValueError) as exc:
         sys.stderr.write("[ERROR] %s\n" % exc)
         return 1
+
+    for st in inc_stats:
+        sh_info = (", 시트: %s" % st["sheet"]) if st["sheet"] else ""
+        sys.stderr.write(
+            "[INFO] 인시던트 파일: %s (%d건 읽음, 신규 %d, 병합 %d, 최대 상세길이 %d자%s)\n"
+            % (os.path.basename(st["path"]), st["count"], st["added"], st["merged"], st["max_detail_chars"], sh_info)
+        )
 
     if args.targets:
         try:
@@ -2018,30 +2184,33 @@ def main(argv=None):
     else:
         targets = [{"date": args.default_date, "no": pool[k]["no"]} for k in inc_order]
 
+    if args.max_items and args.max_items > 0:
+        targets = targets[:args.max_items]
+
     sys.stderr.write(
-        "[INFO] 로드 완료: 기준표 %d행 / 과거 업무량 %d행 / 인시던트 %d건 / 처리 대상 %d건\n"
+        "[INFO] 로드 완료: 기준표 %d행 / 과거 업무량 %d행 / 병합 인시던트 %d건 / 처리 대상 %d건\n"
         % (len(refs), len(history), len(pool), len(targets))
     )
 
     matcher = WorklogMatcher(refs, history, settings)
     run_mode = "dry-run" if args.dry_run else args.mode
-    rows, previews = process_targets(
-        targets=targets,
-        pool=pool,
-        matcher=matcher,
-        mode=run_mode,
-        host=args.host,
-        model=args.model,
-        threads=args.threads,
-        num_ctx=args.num_ctx,
-        timeout=args.timeout,
-        top_k=args.top_k,
-        hist_m=args.hist_m,
-        start_row=args.start_row,
-        system_prompt=system_prompt,
-    )
-
     if args.dry_run:
+        _, previews = process_targets(
+            targets=targets[:1],
+            pool=pool,
+            matcher=matcher,
+            mode="dry-run",
+            host=args.host,
+            model=args.model,
+            threads=args.threads,
+            num_ctx=args.num_ctx,
+            timeout=args.timeout,
+            top_k=args.top_k,
+            hist_m=args.hist_m,
+            start_row=args.start_row,
+            system_prompt=system_prompt,
+            max_detail_chars=args.max_detail_chars,
+        )
         sys.stderr.write("=== DRY-RUN 프롬프트 미리보기 (Ollama 미호출) ===\n")
         if previews:
             no, sp, up = previews[0]
@@ -2050,12 +2219,52 @@ def main(argv=None):
             sys.stdout.write("(처리할 대상이 없습니다)\n")
         return 0
 
-    write_tsv(rows, args.output, include_status=(not args.no_status_col), encoding=args.encoding)
-    sys.stderr.write("[INFO] TSV 저장 완료: %s (%d행)\n" % (args.output, len(rows)))
-    daily = summarize_daily_minutes(rows, matcher.target_min)
-    if daily:
-        sys.stderr.write("[INFO] 날짜별 처리시간 요약 (목표 %d분):\n%s\n" % (matcher.target_min, "\n".join(daily)))
-    return 0
+    include_status = not args.no_status_col
+    header = DEFAULT_OUTPUT_HEADER_10 if include_status else DEFAULT_OUTPUT_HEADER_9
+    col_count = 10 if include_status else 9
+    out_fp = sys.stdout if args.output == "-" else open(args.output, "w", encoding=args.encoding, newline="")
+    interrupted = False
+    rows = []
+    try:
+        out_fp.write("\t".join(header) + "\n")
+        out_fp.flush()
+
+        def write_one(row_out):
+            out_fp.write("\t".join(tsv_cell(c) for c in row_out[:col_count]) + "\n")
+            out_fp.flush()
+
+        show_progress = sys.stderr if (run_mode == "ai" or len(targets) >= 50) else None
+        rows, _ = process_targets(
+            targets=targets,
+            pool=pool,
+            matcher=matcher,
+            mode=run_mode,
+            host=args.host,
+            model=args.model,
+            threads=args.threads,
+            num_ctx=args.num_ctx,
+            timeout=args.timeout,
+            top_k=args.top_k,
+            hist_m=args.hist_m,
+            start_row=args.start_row,
+            system_prompt=system_prompt,
+            max_detail_chars=args.max_detail_chars,
+            on_row=write_one,
+            progress_stream=show_progress,
+        )
+    except KeyboardInterrupt:
+        interrupted = True
+        sys.stderr.write("\n[WARN] 사용자 중단(Ctrl+C) 감지 — 지금까지 완료된 결과는 TSV에 저장되었습니다.\n")
+    finally:
+        if out_fp is not sys.stdout:
+            out_fp.close()
+
+    sys.stderr.write("[INFO] TSV 저장 완료: %s\n" % args.output)
+    if rows:
+        daily = summarize_daily_minutes(rows, matcher.target_min)
+        if daily:
+            sys.stderr.write("[INFO] 날짜별 처리시간 요약 (목표 %d분):\n%s\n" % (matcher.target_min, "\n".join(daily)))
+    return 130 if interrupted else 0
 
 
 if __name__ == "__main__":

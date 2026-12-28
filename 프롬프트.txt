@@ -161,29 +161,37 @@ JSON 스키마: {"candidate_id": 정수, "confidence": "sure"|"unsure", "work": 
 --------------------------------------------------------------------------------
 6. 스크립트 실행 예시 (RHEL 8.10)
 --------------------------------------------------------------------------------
-# (1) 프롬프트 미리보기 (Ollama 호출 없음)
-./run_worklog_ai.sh --dry-run \
+# (0) 대화형(read) 실행 — 권장 (기준표·과거업무량·인시던트목록 2개 이상·날짜/번호 붙여넣기 지원)
+bash script.sh
+
+# (1) 프롬프트 미리보기 (Ollama 호출 없음, 인시던트 2개 지정 예시)
+bash script.sh --dry-run \
   --ref /data/기준표.xlsx \
   --history /data/과거업무량.xlsx \
-  --incident /data/인시던트목록.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
   --targets /data/targets.txt
 
 # (2) 규칙 기반 즉시 실행 (AI 미사용, 1초 이내 확인용)
-./run_worklog_ai.sh --mode rule-only \
+bash script.sh --mode rule-only \
   --ref /data/기준표.xlsx \
   --history /data/과거업무량.xlsx \
-  --incident /data/인시던트목록.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
   --targets /data/targets.txt \
   --output /data/result.tsv
 
-# (3) Glimmer 1.5 AI 실행 (물리 6코어, num_ctx 8192, TSV 출력)
-./run_worklog_ai.sh \
+# (3) Glimmer 1.5 AI 실행 (물리 6코어, num_ctx 8192, TSV 실시간 저장)
+bash script.sh \
   --ref /data/기준표.xlsx \
   --history /data/과거업무량.xlsx \
-  --incident /data/인시던트목록.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
   --targets /data/targets.txt \
   --settings /data/업무량_설정.json \
   --output /data/result.tsv
 
-※ --targets 를 생략하면 인시던트목록.xlsx에 있는 모든 건을 처리합니다.
+※ 대용량 인시던트(2만+ 셀 / 매우 긴 상세 내용) 최적화:
+  - 스크립트가 XML에서 C(번호)·H(이름/부서)·K(상세 내용) 3열만 읽어 메모리를 절약합니다.
+  - 규칙 채점·슬롯 추출은 원문 전체를 보고, AI 프롬프트에는 num_ctx 8192 초과 방지를 위해
+    앞부분 + 키워드 매칭 줄 + 뒷부분만 발췌(--max-detail-chars, 기본 1800자)해 넣습니다.
+  - 완료된 행은 1건씩 TSV에 즉시 flush되므로 Ctrl+C로 중단해도 진행분은 파일에 남습니다.
+※ --targets 를 생략하면 인시던트목록의 모든 건을 처리합니다 (건수가 많으면 targets.txt 권장).
 ※ 보안(DRM)이 걸린 .xlsx는 RHEL 8 리눅스에서 열 수 없으므로 암호/DRM 해제 후 반입하세요.
