@@ -1303,6 +1303,197 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertIn("규칙확정(AI생략)=1 / AI호출=0", kb_sum)
         self.assertTrue(os.path.isfile(os.path.join(kb_work, "02_ai_calls", "ai_log.jsonl")))
 
+    def test_laya_parallel_and_script_integration(self):
+        import socketserver
+        import time
+        from unittest import mock
+
+        # 1) Ordered payload + _parse_int_id safety
+        cands = [
+            {"id": 5, "gubun": "G5", "detail": "D5", "template": "T5"},
+            {"id": 1, "gubun": "G1", "detail": "D1", "template": "T1"},
+            {"id": 0, "gubun": "G0", "detail": "D0", "template": "T0"},
+        ]
+        pl = w.build_laya_payload("테스트 상세", cands)
+        self.assertEqual(["5", "1", "0", "-1"], list(pl["questions"]["pick"]["criteria"].keys()))
+        self.assertIsNone(w._parse_int_id(True))
+        self.assertIsNone(w._parse_int_id("--1"))
+        self.assertEqual(-1, w._parse_int_id("-1"))
+        self.assertEqual(5, w._parse_int_id("5"))
+
+        # 2) Threaded mock /v1/systemone server measuring real concurrency
+        state = {"active": 0, "peak": 0, "calls": 0, "keys_seen": []}
+        lock = threading.Lock()
+
+        class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+
+        class LayaHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/health":
+                    body = json.dumps({"status": "ok"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(length).decode("utf-8"))
+                crit_keys = list(req["questions"]["pick"]["criteria"].keys())
+                with lock:
+                    state["active"] += 1
+                    state["calls"] += 1
+                    state["keys_seen"].append(crit_keys)
+                    if state["active"] > state["peak"]:
+                        state["peak"] = state["active"]
+                try:
+                    time.sleep(0.18)
+                    st_txt = req["state"]
+                    if "NOMATCH" in st_txt:
+                        ans = {"choice": "-1", "verdict": "unsure", "answer_confidence": 0.40}
+                    elif "UNSURE" in st_txt:
+                        ans = {"choice": crit_keys[0], "verdict": "unsure", "answer_confidence": 0.51}
+                    else:
+                        ans = {"choice": crit_keys[0], "answer_confidence": 0.88}
+                    body = json.dumps({"model": "laya-multilingual-fp32", "answers": {"pick": ans}}, ensure_ascii=False).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                finally:
+                    with lock:
+                        state["active"] -= 1
+
+            def log_message(self, fmt, *args):
+                return
+
+        inc_laya = os.path.join(self.tmpdir, "inc_laya.xlsx")
+        make_test_xlsx(
+            inc_laya,
+            [
+                (
+                    "목록",
+                    "visible",
+                    [
+                        ["인시던트 목록"],
+                        ["우선순위", "상태", "번호", "분류", "등록일", "담당", "접수", "요청자/부서", "제목", "위치", "상세 내용"],
+                        ["보통", "완료", "REQ9000001", "서버", "", "", "", "가나다/팀", "", "", "가상 서버 web01 등 12대, Rocky 8.10 재설치 부탁드립니다."],
+                        ["보통", "완료", "REQ9100001", "서버", "", "", "", "홍길동/팀", "", "", "간단 요청 A 확인"],
+                        ["보통", "완료", "REQ9100002", "서버", "", "", "", "홍길동/팀", "", "", "NOMATCH 전혀 무관한 문장"],
+                        ["보통", "완료", "REQ9100003", "서버", "", "", "", "홍길동/팀", "", "", "UNSURE 애매한 요청 B"],
+                        ["보통", "완료", "REQ9100004", "서버", "", "", "", "홍길동/팀", "", "", "간단 요청 C 확인"],
+                    ],
+                    {},
+                ),
+            ],
+        )
+        targets_laya = os.path.join(self.tmpdir, "targets_laya.txt")
+        with open(targets_laya, "w", encoding="utf-8") as f:
+            f.write(
+                "2026-12-28 REQ9000001\n"
+                "2026-12-28 REQ9100001\n"
+                "2026-12-28 REQ9100002\n"
+                "2026-12-28 REQ9100003\n"
+                "2026-12-28 REQ9100004\n"
+                "2026-12-29 REQ9100001\n"  # 중복 행 유지
+            )
+
+        server = ThreadedHTTPServer(("127.0.0.1", 0), LayaHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            laya_url = "http://127.0.0.1:%d/v1/systemone" % port
+            out_tsv = os.path.join(self.tmpdir, "laya_out.tsv")
+            script_sh = os.path.join(ROOT_DIR, "script.sh")
+            t0 = time.time()
+            res = subprocess.run(
+                [
+                    "bash", script_sh,
+                    "--laya-url", laya_url,
+                    "--laya-workers", "4",
+                    "--laya-sure-threshold", "0.60",
+                    "--ref", self.ref_path,
+                    "--incident", inc_laya,
+                    "--targets", targets_laya,
+                    "--output", out_tsv,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            elapsed = time.time() - t0
+            self.assertEqual(0, res.returncode, res.stderr)
+            self.assertIn("엔진=Laya-FP32-ONNX / workers=4", res.stderr)
+            self.assertNotIn("Ollama API", res.stderr)
+            # 5 ambiguous rows (including duplicate REQ9100001) called in parallel; REQ9000001 skipped
+            self.assertEqual(5, state["calls"])
+            self.assertGreaterEqual(state["peak"], 2, "expected true concurrent calls to Laya server")
+            # Sequential would be >= 0.90s; with 4 workers expect noticeably less
+            self.assertLess(elapsed, 0.85, "expected parallel speedup, got %.3fs" % elapsed)
+            self.assertTrue(all(ks[-1] == "-1" for ks in state["keys_seen"]))
+
+            with open(out_tsv, "r", encoding="utf-8-sig") as f:
+                lines = f.read().splitlines()
+            self.assertEqual(7, len(lines))  # header + 6 rows in FIFO order
+            # Verify exact FIFO order & duplicate preservation
+            got_nos = [ln.split("\t")[8] for ln in lines[1:]]
+            self.assertEqual(
+                ["REQ9000001", "REQ9100001", "REQ9100002", "REQ9100003", "REQ9100004", "REQ9100001"],
+                got_nos,
+            )
+            self.assertIn("규칙확정(", lines[1].split("\t")[9])
+            self.assertIn("AI판단(ID)", lines[2].split("\t")[9])
+            self.assertIn("중복 2", lines[2].split("\t")[9])
+            self.assertIn("AI매칭없음", lines[3].split("\t")[9])
+            self.assertTrue(lines[4].split("\t")[9].startswith("추정"))
+            self.assertIn("중복 2", lines[6].split("\t")[9])
+
+            work_dir = os.path.join(self.tmpdir, "laya_out_work")
+            with open(os.path.join(work_dir, "02_ai_calls", "ai_log.jsonl"), "r", encoding="utf-8") as f:
+                logs = [json.loads(ln) for ln in f if ln.strip()]
+            self.assertEqual(5, len(logs))
+            self.assertTrue(all(r.get("engine") == "laya-onnx" for r in logs))
+            self.assertTrue(all(r.get("model") == "laya-multilingual-fp32" for r in logs))
+
+            # --dry-run with --laya-url outputs JSON payload preview
+            res_dry = subprocess.run(
+                [
+                    "bash", script_sh, "--dry-run", "--laya-url", laya_url,
+                    "--ref", self.ref_path, "--incident", inc_laya, "--targets", targets_laya,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_dry.returncode, res_dry.stderr)
+            self.assertIn("laya-multilingual-fp32", res_dry.stdout)
+
+            # Invalid Laya flags rejected
+            for bad in (["--laya-workers", "0"], ["--laya-sure-threshold", "1.5"]):
+                res_bad = subprocess.run(
+                    ["bash", script_sh, "--dry-run", "--laya-url", laya_url, "--ref", self.ref_path, "--incident", inc_laya] + bad,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                )
+                self.assertNotEqual(0, res_bad.returncode, bad)
+
+            # KeyboardInterrupt in parallel Laya path returns 130 cleanly
+            kb_out = os.path.join(self.tmpdir, "laya_kb.tsv")
+            kb_work = os.path.join(self.tmpdir, "laya_kb_work")
+            with mock.patch.object(w, "call_laya_systemone", side_effect=KeyboardInterrupt):
+                rc = w.main([
+                    "--mode", "hybrid", "--laya-url", laya_url, "--laya-workers", "4",
+                    "--ref", self.ref_path, "--incident", inc_laya,
+                    "--targets", targets_laya, "--output", kb_out, "--work-dir", kb_work,
+                ])
+            self.assertEqual(130, rc)
+            self.assertTrue(os.path.isfile(os.path.join(kb_work, "03_final_summary", "최종요약.txt")))
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")
         with open(py_path, "r", encoding="utf-8") as f:

@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -45,9 +48,162 @@ type ChoiceDecision struct {
 	ElapsedMs        float64            `json:"elapsed_ms"`
 }
 
+type CriterionEntry struct {
+	Key  string
+	Desc string
+}
+
+type OrderedCriteria []CriterionEntry
+
+func renderCriterionValue(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err == nil {
+		return s
+	}
+	// Match laya.common.render_criterion: compact JSON with ", " and ": " separators
+	var v interface{}
+	if err := json.Unmarshal(trimmed, &v); err == nil {
+		switch tv := v.(type) {
+		case bool:
+			if tv {
+				return "true"
+			}
+			return "false"
+		case float64:
+			return strings.TrimSpace(string(trimmed))
+		default:
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(v); err == nil {
+				return strings.TrimSpace(buf.String())
+			}
+		}
+	}
+	return string(trimmed)
+}
+
+func (oc *OrderedCriteria) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*oc = nil
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var arr []json.RawMessage
+		if err := json.Unmarshal(trimmed, &arr); err != nil {
+			return err
+		}
+		entries := make([]CriterionEntry, 0, len(arr))
+		for _, item := range arr {
+			entries = append(entries, CriterionEntry{Key: renderCriterionValue(item), Desc: ""})
+		}
+		*oc = entries
+		return nil
+	}
+	if trimmed[0] != '{' {
+		return fmt.Errorf("criteria must be a JSON object or array")
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return fmt.Errorf("expected '{' in criteria")
+	}
+	entries := make([]CriterionEntry, 0)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return fmt.Errorf("expected string key in criteria")
+		}
+		var valRaw json.RawMessage
+		if err := dec.Decode(&valRaw); err != nil {
+			return err
+		}
+		entries = append(entries, CriterionEntry{
+			Key:  key,
+			Desc: renderCriterionValue(valRaw),
+		})
+	}
+	if _, err := dec.Token(); err != nil {
+		return err
+	}
+	*oc = entries
+	return nil
+}
+
+type OrderedQuestionEntry struct {
+	Name         string
+	Type         string
+	Instructions string
+	Criteria     OrderedCriteria
+}
+
+type OrderedQuestions []OrderedQuestionEntry
+
+func (oq *OrderedQuestions) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*oq = nil
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return fmt.Errorf("questions must be a JSON object")
+	}
+	entries := make([]OrderedQuestionEntry, 0)
+	for dec.More() {
+		nameTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name, ok := nameTok.(string)
+		if !ok {
+			return fmt.Errorf("expected string key in questions")
+		}
+		var q struct {
+			Type         string          `json:"type"`
+			Instructions json.RawMessage `json:"instructions"`
+			Criteria     OrderedCriteria `json:"criteria"`
+		}
+		if err := dec.Decode(&q); err != nil {
+			return err
+		}
+		entries = append(entries, OrderedQuestionEntry{
+			Name:         name,
+			Type:         q.Type,
+			Instructions: renderCriterionValue(q.Instructions),
+			Criteria:     q.Criteria,
+		})
+	}
+	if _, err := dec.Token(); err != nil {
+		return err
+	}
+	*oq = entries
+	return nil
+}
+
 func defaultBaseDir() string {
 	exe, err := os.Executable()
 	if err == nil {
+		if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil {
+			return filepath.Dir(resolved)
+		}
 		return filepath.Dir(exe)
 	}
 	return "."
@@ -107,21 +263,27 @@ func resolveOrtLib(libPath string) (string, error) {
 		return "", fmt.Errorf("libonnxruntime.so not found at %s", libPath)
 	}
 	base := defaultBaseDir()
-	candidates := []string{
+	direct := []string{
 		filepath.Join(base, "lib", "libonnxruntime.so"),
-		filepath.Join(base, "lib", "libonnxruntime.so.1.32.0"),
-		"/usr/local/lib/libonnxruntime.so",
-		"/usr/lib64/libonnxruntime.so",
 	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
+	for _, p := range direct {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, nil
+		}
+	}
+	if matches, err := filepath.Glob(filepath.Join(base, "lib", "libonnxruntime.so.*")); err == nil && len(matches) > 0 {
+		sort.Strings(matches)
+		return matches[len(matches)-1], nil
+	}
+	for _, p := range []string{"/usr/local/lib/libonnxruntime.so", "/usr/lib64/libonnxruntime.so"} {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
 			return p, nil
 		}
 	}
 	return "", fmt.Errorf("libonnxruntime.so not found next to binary (%s/lib/) or system paths", base)
 }
 
-func NewLayaEngine(modelDir, ortLib string, workers, intraOp, interOp int) (*LayaEngine, error) {
+func NewLayaEngine(modelDir, ortLib string, workers, intraOp, interOp int, quiet bool) (*LayaEngine, error) {
 	if workers < 1 {
 		workers = 1
 	}
@@ -165,8 +327,10 @@ func NewLayaEngine(modelDir, ortLib string, workers, intraOp, interOp int) (*Lay
 	}
 	sessMs := float64(time.Since(t1).Microseconds()) / 1000.0
 
-	fmt.Fprintf(os.Stderr, "[INFO] Laya ORT %s 로드 완료 (tokenizer %.1fms, %d세션×%d스레드 %.1fms, max_len=%d, head=%d)\n",
-		env.Version(), tokMs, workers, intraOp, sessMs, cfg.MaxLen, cfg.HeadMaxLen)
+	if !quiet {
+		fmt.Fprintf(os.Stderr, "[INFO] Laya ORT %s 로드 완료 (tokenizer %.1fms, %d세션×%d스레드 %.1fms, max_len=%d, head=%d)\n",
+			env.Version(), tokMs, workers, intraOp, sessMs, cfg.MaxLen, cfg.HeadMaxLen)
+	}
 
 	return &LayaEngine{
 		env:     env,
@@ -190,7 +354,7 @@ func (le *LayaEngine) Close() {
 
 func (le *LayaEngine) DecideChoice(state, instructions string, keys, descriptions []string, sureThreshold float64) (ChoiceDecision, error) {
 	t0 := time.Now()
-	seq := BuildChoiceSequence(le.tok, state, instructions, descriptions, le.cfg.MaxLen, le.cfg.HeadMaxLen)
+	seq := BuildChoiceSequence(le.tok, state, instructions, keys, descriptions, le.cfg.MaxLen, le.cfg.HeadMaxLen)
 	if seq.NumOptions == 0 {
 		return ChoiceDecision{}, fmt.Errorf("no valid options after sequence encoding")
 	}
@@ -254,21 +418,45 @@ func readProcMemMB() (rssMB, hwmMB float64) {
 	return rssMB, hwmMB
 }
 
+func envIntDefault(name string, def int) int {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return def
+	}
+	return n
+}
+
+func envFloatDefault(name string, def float64) float64 {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f < 0 || f > 1 {
+		return def
+	}
+	return f
+}
+
 func cmdBench(args []string) int {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	base := defaultBaseDir()
 	modelDir := fs.String("model-dir", filepath.Join(base, "models", "multilingual"), "ONNX 모델 폴더 경로")
 	ortLib := fs.String("ort-lib", "", "libonnxruntime.so 경로")
-	workers := fs.Int("workers", 4, "병렬 워커(세션) 수 (Dual Xeon E5-2637 v2 권장: 4)")
-	threads := fs.Int("threads", 2, "워커당 intra_op 스레드 수 (권장: 2)")
-	interOp := fs.Int("inter-op", 1, "워커당 inter_op 스레드 수 (기본: 1)")
+	workers := fs.Int("workers", envIntDefault("WORKERS", 4), "병렬 워커(세션) 수 (Dual Xeon E5-2637 v2 권장: 4)")
+	threads := fs.Int("threads", envIntDefault("INTRA_OP_THREADS", 2), "워커당 intra_op 스레드 수 (권장: 2)")
+	interOp := fs.Int("inter-op", envIntDefault("INTER_OP_THREADS", 1), "워커당 inter_op 스레드 수 (기본: 1)")
 	count := fs.Int("count", 10, "벤치마크 추론 건수 (기본: 10)")
-	sureThresh := fs.Float64("sure-threshold", 0.60, "sure 판정 top 확률 임계값")
+	sureThresh := fs.Float64("sure-threshold", envFloatDefault("SURE_THRESHOLD", 0.60), "sure 판정 top 확률 임계값")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	eng, err := NewLayaEngine(*modelDir, *ortLib, *workers, *threads, *interOp)
+	eng, err := NewLayaEngine(*modelDir, *ortLib, *workers, *threads, *interOp, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[ERROR] %v\n", err)
 		return 1
@@ -401,10 +589,10 @@ func cmdBatch(args []string) int {
 	ortLib := fs.String("ort-lib", "", "libonnxruntime.so 경로")
 	inputPath := fs.String("input", "-", "입력 JSONL 경로 (- = stdin)")
 	outputPath := fs.String("output", "-", "출력 JSONL 경로 (- = stdout)")
-	workers := fs.Int("workers", 4, "병렬 워커(세션) 수")
-	threads := fs.Int("threads", 2, "워커당 intra_op 스레드 수")
-	interOp := fs.Int("inter-op", 1, "워커당 inter_op 스레드 수")
-	sureThresh := fs.Float64("sure-threshold", 0.60, "sure 판정 top 확률 임계값")
+	workers := fs.Int("workers", envIntDefault("WORKERS", 4), "병렬 워커(세션) 수")
+	threads := fs.Int("threads", envIntDefault("INTRA_OP_THREADS", 2), "워커당 intra_op 스레드 수")
+	interOp := fs.Int("inter-op", envIntDefault("INTER_OP_THREADS", 1), "워커당 inter_op 스레드 수")
+	sureThresh := fs.Float64("sure-threshold", envFloatDefault("SURE_THRESHOLD", 0.60), "sure 판정 top 확률 임계값")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -448,7 +636,7 @@ func cmdBatch(args []string) int {
 		return 1
 	}
 
-	eng, err := NewLayaEngine(*modelDir, *ortLib, *workers, *threads, *interOp)
+	eng, err := NewLayaEngine(*modelDir, *ortLib, *workers, *threads, *interOp, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[ERROR] %v\n", err)
 		return 1
@@ -521,9 +709,9 @@ func cmdBatch(args []string) int {
 }
 
 type SystemOneRequest struct {
-	Model     string                 `json:"model"`
-	State     json.RawMessage        `json:"state"`
-	Questions map[string]interface{} `json:"questions"`
+	Model     string           `json:"model"`
+	State     json.RawMessage  `json:"state"`
+	Questions OrderedQuestions `json:"questions"`
 }
 
 func stateToString(raw json.RawMessage) string {
@@ -534,45 +722,37 @@ func stateToString(raw json.RawMessage) string {
 	return strings.TrimSpace(string(raw))
 }
 
-func cmdServe(args []string) int {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	base := defaultBaseDir()
-	modelDir := fs.String("model-dir", filepath.Join(base, "models", "multilingual"), "ONNX 모델 폴더 경로")
-	ortLib := fs.String("ort-lib", "", "libonnxruntime.so 경로")
-	listen := fs.String("listen", "127.0.0.1:11435", "바인딩 주소 (기본: 127.0.0.1:11435)")
-	workers := fs.Int("workers", 4, "병렬 워커(세션) 수")
-	threads := fs.Int("threads", 2, "워커당 intra_op 스레드 수")
-	interOp := fs.Int("inter-op", 1, "워커당 inter_op 스레드 수")
-	sureThresh := fs.Float64("sure-threshold", 0.60, "sure 판정 top 확률 임계값")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-
-	eng, err := NewLayaEngine(*modelDir, *ortLib, *workers, *threads, *interOp)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[ERROR] %v\n", err)
-		return 1
-	}
-	defer eng.Close()
-
+func newSystemOneMux(getEngine func() (*LayaEngine, error, string), workers, intraOp int, sureThresh float64) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		eng, loadErr, status := getEngine()
 		rss, hwm := readProcMemMB()
+		resp := map[string]interface{}{
+			"status":   status,
+			"workers":  workers,
+			"intra_op": intraOp,
+			"rss_mb":   Round4(rss),
+			"hwm_mb":   Round4(hwm),
+		}
+		if eng != nil {
+			resp["ort_version"] = eng.env.Version()
+		}
+		if loadErr != nil {
+			resp["error"] = loadErr.Error()
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":      "ok",
-			"ort_version": eng.env.Version(),
-			"workers":     eng.workers,
-			"intra_op":    eng.intraOp,
-			"rss_mb":      Round4(rss),
-			"hwm_mb":      Round4(hwm),
-		})
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 
-	// TypeSafe Jev / Ollama compatible POST /v1/systemone
+	// TypeSafe Jev / Ollama compatible POST /v1/systemone (preserves exact criteria insertion order)
 	mux.HandleFunc("/v1/systemone", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		eng, loadErr, _ := waitEngineReady(getEngine)
+		if loadErr != nil {
+			http.Error(w, "laya engine load failed: "+loadErr.Error(), http.StatusInternalServerError)
 			return
 		}
 		var req SystemOneRequest
@@ -582,38 +762,23 @@ func cmdServe(args []string) int {
 		}
 		stateStr := stateToString(req.State)
 		answers := make(map[string]interface{}, len(req.Questions))
-		for qName, qRaw := range req.Questions {
-			qm, ok := qRaw.(map[string]interface{})
-			if !ok {
-				http.Error(w, "invalid question schema for "+qName, http.StatusBadRequest)
+		for _, q := range req.Questions {
+			if len(q.Criteria) == 0 {
+				http.Error(w, "choice criteria required for "+q.Name, http.StatusBadRequest)
 				return
 			}
-			ins, _ := qm["instructions"].(string)
-			crit, ok := qm["criteria"].(map[string]interface{})
-			if !ok || len(crit) == 0 {
-				http.Error(w, "choice criteria object required for "+qName, http.StatusBadRequest)
-				return
+			keys := make([]string, len(q.Criteria))
+			descs := make([]string, len(q.Criteria))
+			for i, c := range q.Criteria {
+				keys[i] = c.Key
+				descs[i] = c.Desc
 			}
-			keys := make([]string, 0, len(crit))
-			for k := range crit {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			descs := make([]string, len(keys))
-			for i, k := range keys {
-				v := crit[k]
-				if s, ok := v.(string); ok && s != "" {
-					descs[i] = s
-				} else {
-					descs[i] = k
-				}
-			}
-			dec, err := eng.DecideChoice(stateStr, ins, keys, descs, *sureThresh)
+			dec, err := eng.DecideChoice(stateStr, q.Instructions, keys, descs, sureThresh)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			answers[qName] = map[string]interface{}{
+			answers[q.Name] = map[string]interface{}{
 				"type":              "choice",
 				"choice":            dec.Choice,
 				"probabilities":     dec.Probabilities,
@@ -630,6 +795,43 @@ func cmdServe(args []string) int {
 			"answers": answers,
 		})
 	})
+	return mux
+}
+
+func waitEngineReady(getEngine func() (*LayaEngine, error, string)) (*LayaEngine, error, string) {
+	for {
+		eng, err, status := getEngine()
+		if status != "loading" {
+			return eng, err, status
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func cmdServe(args []string) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	base := defaultBaseDir()
+	modelDir := fs.String("model-dir", filepath.Join(base, "models", "multilingual"), "ONNX 모델 폴더 경로")
+	ortLib := fs.String("ort-lib", "", "libonnxruntime.so 경로")
+	listen := fs.String("listen", "127.0.0.1:11435", "바인딩 주소 (기본: 127.0.0.1:11435)")
+	workers := fs.Int("workers", envIntDefault("WORKERS", 4), "병렬 워커(세션) 수")
+	threads := fs.Int("threads", envIntDefault("INTRA_OP_THREADS", 2), "워커당 intra_op 스레드 수")
+	interOp := fs.Int("inter-op", envIntDefault("INTER_OP_THREADS", 1), "워커당 inter_op 스레드 수")
+	sureThresh := fs.Float64("sure-threshold", envFloatDefault("SURE_THRESHOLD", 0.60), "sure 판정 top 확률 임계값")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	eng, err := NewLayaEngine(*modelDir, *ortLib, *workers, *threads, *interOp, false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[ERROR] %v\n", err)
+		return 1
+	}
+	defer eng.Close()
+
+	mux := newSystemOneMux(func() (*LayaEngine, error, string) {
+		return eng, nil, "ok"
+	}, *workers, *threads, *sureThresh)
 
 	srv := &http.Server{Addr: *listen, Handler: mux}
 	sigCh := make(chan os.Signal, 1)
@@ -649,30 +851,258 @@ func cmdServe(args []string) int {
 	return 0
 }
 
-func usage() {
-	fmt.Fprintf(os.Stderr, `사용법: laya-runner <bench|batch|serve> [옵션]
+// cmdRun is the default entrypoint (./laya-runner [script.sh args...]).
+// It preloads Laya silently in the background while launching script.sh immediately
+// with identical interactive/CLI UX and automatic lifecycle cleanup.
+func cmdRun(args []string) int {
+	base := defaultBaseDir()
+	modelDir := filepath.Join(base, "models", "multilingual")
+	if envDir := strings.TrimSpace(os.Getenv("MODEL_DIR")); envDir != "" {
+		modelDir = envDir
+	}
+	ortLib := strings.TrimSpace(os.Getenv("ORT_LIB"))
+	scriptPath := filepath.Join(base, "script.sh")
+	if envScript := strings.TrimSpace(os.Getenv("WORKLOG_SCRIPT")); envScript != "" {
+		scriptPath = envScript
+	}
+	workers := envIntDefault("WORKERS", 4)
+	threads := envIntDefault("INTRA_OP_THREADS", 2)
+	interOp := envIntDefault("INTER_OP_THREADS", 1)
+	sureThresh := envFloatDefault("SURE_THRESHOLD", 0.60)
 
-서브커맨드:
-  bench   10건 단독 추론 속도·메모리 벤치마크 (기본 workers=4, threads=2)
-  batch   JSONL 입력 병렬 처리 (원본 순서 및 중복 행 유지)
-  serve   로컬 TypeSafe Jev / Ollama 호환 POST /v1/systemone HTTP 서버
+	forwarded := make([]string, 0, len(args))
+	skipEngine := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		needVal := func(name string) (string, bool) {
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "[ERROR] 옵션 %s 에 값이 필요합니다.\n", name)
+				return "", false
+			}
+			i++
+			return args[i], true
+		}
+		switch a {
+		case "--laya-workers":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				fmt.Fprintf(os.Stderr, "[ERROR] --laya-workers 값은 1 이상의 정수여야 합니다: %s\n", v)
+				return 2
+			}
+			workers = n
+		case "--laya-threads":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				fmt.Fprintf(os.Stderr, "[ERROR] --laya-threads 값은 1 이상의 정수여야 합니다: %s\n", v)
+				return 2
+			}
+			threads = n
+		case "--laya-inter-op":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				fmt.Fprintf(os.Stderr, "[ERROR] --laya-inter-op 값은 1 이상의 정수여야 합니다: %s\n", v)
+				return 2
+			}
+			interOp = n
+		case "--laya-sure-threshold":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil || f < 0 || f > 1 {
+				fmt.Fprintf(os.Stderr, "[ERROR] --laya-sure-threshold 값은 0.0~1.0 범위여야 합니다: %s\n", v)
+				return 2
+			}
+			sureThresh = f
+		case "--model-dir":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			modelDir = v
+		case "--ort-lib":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			ortLib = v
+		case "--worklog-script":
+			v, ok := needVal(a)
+			if !ok {
+				return 2
+			}
+			scriptPath = v
+		case "--dry-run":
+			skipEngine = true
+			forwarded = append(forwarded, a)
+		case "--mode":
+			if i+1 < len(args) && args[i+1] == "rule-only" {
+				skipEngine = true
+			}
+			forwarded = append(forwarded, a)
+		default:
+			forwarded = append(forwarded, a)
+		}
+	}
+
+	if _, err := os.Stat(scriptPath); err != nil {
+		fmt.Fprintf(os.Stderr, "[ERROR] script.sh 를 찾을 수 없습니다: %s (--worklog-script 로 지정 가능)\n", scriptPath)
+		return 1
+	}
+
+	var srv *http.Server
+	var mu sync.Mutex
+	var loadedEng *LayaEngine
+	var loadErr error
+	loadStatus := "loading"
+	layaURL := ""
+
+	if !skipEngine {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[ERROR] 로컬 포트 바인딩 실패: %v\n", err)
+			return 1
+		}
+		layaURL = "http://" + ln.Addr().String() + "/v1/systemone"
+
+		getEngine := func() (*LayaEngine, error, string) {
+			mu.Lock()
+			defer mu.Unlock()
+			return loadedEng, loadErr, loadStatus
+		}
+		mux := newSystemOneMux(getEngine, workers, threads, sureThresh)
+		srv = &http.Server{Handler: mux}
+		go func() {
+			_ = srv.Serve(ln)
+		}()
+
+		go func() {
+			eng, err := NewLayaEngine(modelDir, ortLib, workers, threads, interOp, true)
+			mu.Lock()
+			loadedEng = eng
+			loadErr = err
+			if err != nil {
+				loadStatus = "error"
+				fmt.Fprintf(os.Stderr, "\n[ERROR] Laya 엔진 백그라운드 로드 실패: %v\n", err)
+			} else {
+				loadStatus = "ok"
+			}
+			mu.Unlock()
+		}()
+	}
+
+	cmdArgs := []string{scriptPath}
+	if layaURL != "" {
+		cmdArgs = append(cmdArgs,
+			"--laya-url", layaURL,
+			"--laya-workers", strconv.Itoa(workers),
+			"--laya-sure-threshold", strconv.FormatFloat(sureThresh, 'f', -1, 64),
+		)
+	} else {
+		cmdArgs = append(cmdArgs,
+			"--laya-workers", strconv.Itoa(workers),
+			"--laya-sure-threshold", strconv.FormatFloat(sureThresh, 'f', -1, 64),
+		)
+	}
+	cmdArgs = append(cmdArgs, forwarded...)
+
+	child := exec.Command("bash", cmdArgs...)
+	child.Stdin = os.Stdin
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	if err := child.Start(); err != nil {
+		signal.Stop(sigCh)
+		if srv != nil {
+			_ = srv.Close()
+		}
+		mu.Lock()
+		if loadedEng != nil {
+			loadedEng.Close()
+		}
+		mu.Unlock()
+		fmt.Fprintf(os.Stderr, "[ERROR] script.sh 실행 실패: %v\n", err)
+		return 1
+	}
+
+	go func() {
+		for sig := range sigCh {
+			if child.Process != nil {
+				_ = child.Process.Signal(sig)
+			}
+		}
+	}()
+
+	waitErr := child.Wait()
+	signal.Stop(sigCh)
+	close(sigCh)
+
+	if srv != nil {
+		_ = srv.Close()
+	}
+	mu.Lock()
+	if loadedEng != nil {
+		loadedEng.Close()
+	}
+	mu.Unlock()
+
+	if waitErr != nil {
+		if exitErr, ok := waitErr.(*exec.ExitError); ok {
+			return exitErr.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `사용법:
+  ./laya-runner [기존 script.sh 옵션...]     # 기본: 기존 script.sh 와 동일한 대화형/CLI 실행 (내부 Laya 병렬 자동 기동)
+  ./laya-runner run [옵션...]                # 위와 동일
+  ./laya-runner bench [옵션...]              # 단독 추론 속도·메모리 벤치마크 (기본 workers=4, threads=2)
+  ./laya-runner batch [옵션...]              # JSONL 입력 병렬 처리 (원본 순서 및 중복 행 유지)
+  ./laya-runner serve [옵션...]              # 로컬 TypeSafe Jev / Ollama 호환 POST /v1/systemone HTTP 서버
+
+기본 실행 추가 옵션 (script.sh 옵션과 함께 사용 가능):
+  --laya-workers N         병렬 ORT 세션 수 (기본: 4, 환경변수 WORKERS)
+  --laya-threads N         세션당 intra_op 스레드 수 (기본: 2, 환경변수 INTRA_OP_THREADS)
+  --laya-sure-threshold F  sure 판정 top 확률 임계값 (기본: 0.60, 환경변수 SURE_THRESHOLD)
+  --model-dir PATH         ONNX 모델 폴더 경로 (기본: ./models/multilingual)
+  --ort-lib PATH           libonnxruntime.so 경로 (기본: ./lib/libonnxruntime.so*)
+  --worklog-script PATH    script.sh 경로 (기본: ./script.sh)
 
 예시:
+  ./laya-runner
+  ./laya-runner --ref 기준표.xlsx --incident 인시던트1.xlsx 인시던트2.xlsx --targets targets.txt
   ./laya-runner bench --workers 4 --threads 2 --count 10
-  ./laya-runner batch --input jobs.jsonl --output out.jsonl --workers 4 --threads 2
-  ./laya-runner serve --listen 127.0.0.1:11435 --workers 4 --threads 2
 `)
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+		os.Exit(cmdRun(nil))
 	}
 	sub := os.Args[1]
 	rest := os.Args[2:]
 	var rc int
 	switch sub {
+	case "run":
+		rc = cmdRun(rest)
 	case "bench":
 		rc = cmdBench(rest)
 	case "batch":
@@ -683,9 +1113,13 @@ func main() {
 		usage()
 		rc = 0
 	default:
-		fmt.Fprintf(os.Stderr, "[ERROR] 알 수 없는 명령: %s\n", sub)
-		usage()
-		rc = 2
+		if strings.HasPrefix(sub, "-") {
+			rc = cmdRun(os.Args[1:])
+		} else {
+			fmt.Fprintf(os.Stderr, "[ERROR] 알 수 없는 명령: %s\n", sub)
+			usage()
+			rc = 2
+		}
 	}
 	os.Exit(rc)
 }

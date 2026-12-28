@@ -20,26 +20,46 @@ type EncodedSequence struct {
 	NumOptions    int
 }
 
-// BuildChoiceSequence reproduces laya.common.build_sequence for qtype="choice":
-//   [CLS] "choice question: <instructions>" [SEP] [MASK] " <opt0>" [MASK] " <opt1>" ... [SEP] <state_ids> [SEP]
-func BuildChoiceSequence(tok *BPETokenizer, state, instructions string, options []string, maxLen, headMaxLen int) EncodedSequence {
+// BuildChoiceSequence reproduces laya.common.build_sequence + render_options for qtype="choice":
+//   option text: key if desc == "" else key + ": " + desc
+//   sequence: [CLS] "choice question: <ins>" [SEP] [MASK] " <opt0>" [MASK] " <opt1>" ... [SEP] <state_ids> [SEP]
+func BuildChoiceSequence(tok *BPETokenizer, state, instructions string, keys, descriptions []string, maxLen, headMaxLen int) EncodedSequence {
 	if maxLen <= 0 {
 		maxLen = 1024
 	}
 	if headMaxLen <= 0 {
 		headMaxLen = 256
 	}
-	if len(options) == 0 {
+	n := len(keys)
+	if n == 0 {
+		n = len(descriptions)
+	}
+	if n == 0 {
 		return EncodedSequence{}
 	}
 
 	insClean := strings.ReplaceAll(instructions, tok.maskToken, " ")
 	headIDs := tok.Encode("choice question: " + insClean)
 
-	optIDs := make([][]int64, len(options))
+	optIDs := make([][]int64, n)
 	totalOptLen := 0
-	for i, opt := range options {
-		clean := strings.ReplaceAll(opt, tok.maskToken, " ")
+	for i := 0; i < n; i++ {
+		var key, desc string
+		if i < len(keys) {
+			key = keys[i]
+		}
+		if i < len(descriptions) {
+			desc = descriptions[i]
+		}
+		var rendered string
+		if desc == "" {
+			rendered = key
+		} else if key == "" {
+			rendered = desc
+		} else {
+			rendered = key + ": " + desc
+		}
+		clean := strings.ReplaceAll(rendered, tok.maskToken, " ")
 		toks := tok.Encode(" " + clean)
 		if len(toks) > 48 {
 			toks = toks[:48]

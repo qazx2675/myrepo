@@ -90,6 +90,9 @@ usage() {
   --work-dir DIR                 단계별 산출물 폴더 경로 (기본: <output>_work)
   --no-work-dir                  단계별 산출물 폴더를 저장하지 않음
   --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
+  --laya-url URL                 Laya Go 서버 /v1/systemone URL (지정 시 Ollama 대신 Laya FP32 ONNX 병렬 호출)
+  --laya-workers N               Laya 병렬 요청 수 (기본: 4)
+  --laya-sure-threshold F        Laya sure 판정 top 확률 임계값 (기본: 0.60)
   --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
   --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
   --prompt-mode MODE             프롬프트 모드 id-only|compact|full (기본: id-only)
@@ -142,6 +145,9 @@ main() {
   local work_dir=""
   local no_work_dir=0
   local host="127.0.0.1:11434"
+  local laya_url=""
+  local laya_workers="${WORKERS:-4}"
+  local laya_sure_threshold="${SURE_THRESHOLD:-0.60}"
   local model="$DEFAULT_MODEL"
   local think_level="$THINK_LEVEL"
   local prompt_mode="$PROMPT_MODE"
@@ -185,6 +191,12 @@ main() {
         no_work_dir=1; shift ;;
       --host)
         require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
+      --laya-url)
+        require_opt_arg "$1" "$#"; laya_url="$2"; shift 2 ;;
+      --laya-workers)
+        require_opt_arg "$1" "$#"; laya_workers="$2"; shift 2 ;;
+      --laya-sure-threshold)
+        require_opt_arg "$1" "$#"; laya_sure_threshold="$2"; shift 2 ;;
       --model)
         require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
       --think)
@@ -244,6 +256,14 @@ main() {
       printf '[ERROR] --num-ctx(NUM_CTX) 값은 비워두거나 256 이상의 정수여야 합니다: %s\n' "$num_ctx" >&2
       exit 1
     fi
+  fi
+  if ! [[ "$laya_workers" =~ ^[0-9]+$ ]] || (( 10#$laya_workers < 1 )); then
+    printf '[ERROR] --laya-workers(WORKERS) 값은 1 이상의 정수여야 합니다: %s\n' "$laya_workers" >&2
+    exit 1
+  fi
+  if ! [[ "$laya_sure_threshold" =~ ^([0-9]+(\.[0-9]+)?|\.[0-9]+)$ ]]; then
+    printf '[ERROR] --laya-sure-threshold(SURE_THRESHOLD) 값은 0.0~1.0 숫자여야 합니다: %s\n' "$laya_sure_threshold" >&2
+    exit 1
   fi
 
   if ! command -v python3 >/dev/null 2>&1; then
@@ -391,10 +411,15 @@ main() {
 
       if [[ "$dry_run" -eq 0 ]]; then
         printf '\n6) 실행 모드 선택\n'
-        printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, think=%s / prompt=%s)\n' "$think_level" "$prompt_mode"
-        printf '   [2] 전체 AI 실행 (모든 대상 Glimmer 1.5 AI 호출)\n'
+        if [[ -n "$laya_url" ]]; then
+          printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=Laya ONNX 병렬 호출, workers=%s)\n' "$laya_workers"
+          printf '   [2] 전체 Laya 실행 (모든 대상 Laya FP32 ONNX 병렬 호출, workers=%s)\n' "$laya_workers"
+        else
+          printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, think=%s / prompt=%s)\n' "$think_level" "$prompt_mode"
+          printf '   [2] 전체 AI 실행 (모든 대상 Glimmer 1.5 AI 호출)\n'
+        fi
         printf '   [3] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
-        printf '   [4] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
+        printf '   [4] 프롬프트/요청 미리보기만 (dry-run, AI 호출 없음)\n'
         local m_choice=""
         if read -r -p "   선택 [1/2/3/4, Enter=기본(${mode})]: " m_choice; then
           m_choice="$(clean_path "$m_choice")"
@@ -457,26 +482,35 @@ main() {
     exit 1
   fi
 
-  # AI/하이브리드 모드일 때 Ollama 응답 사전 확인 (미기동 시 안내)
+  # AI/하이브리드 모드일 때 엔진 응답 사전 확인 (Laya 모드 시 Ollama 검사 생략)
   if [[ "$dry_run" -eq 0 && ( "$mode" == "ai" || "$mode" == "hybrid" ) ]]; then
-    local ipv6_any='[::]'
-    local api_host="$host"
-    api_host="${api_host/"0.0.0.0"/127.0.0.1}"
-    api_host="${api_host/"$ipv6_any"/127.0.0.1}"
-    if command -v curl >/dev/null 2>&1; then
-      if ! curl -fsS --max-time 3 "http://${api_host}/api/tags" >/dev/null 2>&1; then
-        printf '[WARN] Ollama API(http://%s)에 연결되지 않습니다.\n' "$api_host" >&2
-        printf '[WARN] 서비스 확인: systemctl status ollama  또는  --mode rule-only / --dry-run 사용\n' >&2
+    if [[ -n "$laya_url" ]]; then
+      local laya_health="${laya_url%/v1/systemone}/health"
+      if command -v curl >/dev/null 2>&1; then
+        if ! curl -fsS --max-time 3 "$laya_health" >/dev/null 2>&1; then
+          printf '[WARN] Laya 서버(%s)에 아직 연결되지 않습니다. (백그라운드 로딩 중이면 자동 대기합니다)\n' "$laya_health" >&2
+        fi
       fi
-    fi
-    if command -v ollama >/dev/null 2>&1; then
-      local installed_models=""
-      installed_models="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}' || true)"
-      if [[ -n "$installed_models" ]]; then
-        if ! grep -Fxq "$model" <<< "$installed_models"; then
-          if grep -Fxq "muse-glimmer-1.5:local-6c" <<< "$installed_models"; then
-            printf '[WARN] 모델 %s 이(가) 아직 없습니다 (기존 muse-glimmer-1.5:local-6c 감지).\n' "$model" >&2
-            printf '[WARN] 먼저 bash fix_glimmer_thinking.sh 를 실행하거나 --model muse-glimmer-1.5:local-6c --think default 옵션을 쓰세요.\n' >&2
+    else
+      local ipv6_any='[::]'
+      local api_host="$host"
+      api_host="${api_host/"0.0.0.0"/127.0.0.1}"
+      api_host="${api_host/"$ipv6_any"/127.0.0.1}"
+      if command -v curl >/dev/null 2>&1; then
+        if ! curl -fsS --max-time 3 "http://${api_host}/api/tags" >/dev/null 2>&1; then
+          printf '[WARN] Ollama API(http://%s)에 연결되지 않습니다.\n' "$api_host" >&2
+          printf '[WARN] 서비스 확인: systemctl status ollama  또는  --mode rule-only / --dry-run 사용\n' >&2
+        fi
+      fi
+      if command -v ollama >/dev/null 2>&1; then
+        local installed_models=""
+        installed_models="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}' || true)"
+        if [[ -n "$installed_models" ]]; then
+          if ! grep -Fxq "$model" <<< "$installed_models"; then
+            if grep -Fxq "muse-glimmer-1.5:local-6c" <<< "$installed_models"; then
+              printf '[WARN] 모델 %s 이(가) 아직 없습니다 (기존 muse-glimmer-1.5:local-6c 감지).\n' "$model" >&2
+              printf '[WARN] 먼저 bash fix_glimmer_thinking.sh 를 실행하거나 --model muse-glimmer-1.5:local-6c --think default 옵션을 쓰세요.\n' >&2
+            fi
           fi
         fi
       fi
@@ -491,10 +525,17 @@ main() {
   if [[ -n "$num_ctx" ]]; then
     ctx_label="$num_ctx"
   fi
-  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
-    "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
-    "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
-    "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
+  if [[ -n "$laya_url" ]]; then
+    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 엔진=Laya-FP32-ONNX / workers=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
+      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
+      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
+      "$laya_workers" "$top_k" "$max_detail_chars" "${work_dir:-미저장}" >&2
+  else
+    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
+      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
+      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
+      "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
+  fi
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
@@ -509,6 +550,9 @@ main() {
     --max-detail-chars "$max_detail_chars"
     --mode "$mode"
   )
+  if [[ -n "$laya_url" ]]; then
+    cmd+=(--laya-url "$laya_url" --laya-workers "$laya_workers" --laya-sure-threshold "$laya_sure_threshold")
+  fi
   if [[ -n "$num_ctx" ]]; then
     cmd+=(--num-ctx "$num_ctx")
   fi

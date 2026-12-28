@@ -1,30 +1,207 @@
+diff --git a/script.sh b/script.sh
+index c882abe..d421e92 100755
+--- a/script.sh
++++ b/script.sh
+@@ -90,6 +90,9 @@ usage() {
+   --work-dir DIR                 단계별 산출물 폴더 경로 (기본: <output>_work)
+   --no-work-dir                  단계별 산출물 폴더를 저장하지 않음
+   --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
++  --laya-url URL                 Laya Go 서버 /v1/systemone URL (지정 시 Ollama 대신 Laya FP32 ONNX 병렬 호출)
++  --laya-workers N               Laya 병렬 요청 수 (기본: 4)
++  --laya-sure-threshold F        Laya sure 판정 top 확률 임계값 (기본: 0.60)
+   --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
+   --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
+   --prompt-mode MODE             프롬프트 모드 id-only|compact|full (기본: id-only)
+@@ -142,6 +145,9 @@ main() {
+   local work_dir=""
+   local no_work_dir=0
+   local host="127.0.0.1:11434"
++  local laya_url=""
++  local laya_workers="${WORKERS:-4}"
++  local laya_sure_threshold="${SURE_THRESHOLD:-0.60}"
+   local model="$DEFAULT_MODEL"
+   local think_level="$THINK_LEVEL"
+   local prompt_mode="$PROMPT_MODE"
+@@ -185,6 +191,12 @@ main() {
+         no_work_dir=1; shift ;;
+       --host)
+         require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
++      --laya-url)
++        require_opt_arg "$1" "$#"; laya_url="$2"; shift 2 ;;
++      --laya-workers)
++        require_opt_arg "$1" "$#"; laya_workers="$2"; shift 2 ;;
++      --laya-sure-threshold)
++        require_opt_arg "$1" "$#"; laya_sure_threshold="$2"; shift 2 ;;
+       --model)
+         require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
+       --think)
+@@ -245,6 +257,14 @@ main() {
+       exit 1
+     fi
+   fi
++  if ! [[ "$laya_workers" =~ ^[0-9]+$ ]] || (( 10#$laya_workers < 1 )); then
++    printf '[ERROR] --laya-workers(WORKERS) 값은 1 이상의 정수여야 합니다: %s\n' "$laya_workers" >&2
++    exit 1
++  fi
++  if ! [[ "$laya_sure_threshold" =~ ^([0-9]+(\.[0-9]+)?|\.[0-9]+)$ ]]; then
++    printf '[ERROR] --laya-sure-threshold(SURE_THRESHOLD) 값은 0.0~1.0 숫자여야 합니다: %s\n' "$laya_sure_threshold" >&2
++    exit 1
++  fi
+ 
+   if ! command -v python3 >/dev/null 2>&1; then
+     printf '[ERROR] python3 명령을 찾을 수 없습니다. (RHEL 8 표준: sudo dnf install -y python3)\n' >&2
+@@ -391,10 +411,15 @@ main() {
+ 
+       if [[ "$dry_run" -eq 0 ]]; then
+         printf '\n6) 실행 모드 선택\n'
+-        printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, think=%s / prompt=%s)\n' "$think_level" "$prompt_mode"
+-        printf '   [2] 전체 AI 실행 (모든 대상 Glimmer 1.5 AI 호출)\n'
++        if [[ -n "$laya_url" ]]; then
++          printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=Laya ONNX 병렬 호출, workers=%s)\n' "$laya_workers"
++          printf '   [2] 전체 Laya 실행 (모든 대상 Laya FP32 ONNX 병렬 호출, workers=%s)\n' "$laya_workers"
++        else
++          printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, think=%s / prompt=%s)\n' "$think_level" "$prompt_mode"
++          printf '   [2] 전체 AI 실행 (모든 대상 Glimmer 1.5 AI 호출)\n'
++        fi
+         printf '   [3] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
+-        printf '   [4] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
++        printf '   [4] 프롬프트/요청 미리보기만 (dry-run, AI 호출 없음)\n'
+         local m_choice=""
+         if read -r -p "   선택 [1/2/3/4, Enter=기본(${mode})]: " m_choice; then
+           m_choice="$(clean_path "$m_choice")"
+@@ -457,26 +482,35 @@ main() {
+     exit 1
+   fi
+ 
+-  # AI/하이브리드 모드일 때 Ollama 응답 사전 확인 (미기동 시 안내)
++  # AI/하이브리드 모드일 때 엔진 응답 사전 확인 (Laya 모드 시 Ollama 검사 생략)
+   if [[ "$dry_run" -eq 0 && ( "$mode" == "ai" || "$mode" == "hybrid" ) ]]; then
+-    local ipv6_any='[::]'
+-    local api_host="$host"
+-    api_host="${api_host/"0.0.0.0"/127.0.0.1}"
+-    api_host="${api_host/"$ipv6_any"/127.0.0.1}"
+-    if command -v curl >/dev/null 2>&1; then
+-      if ! curl -fsS --max-time 3 "http://${api_host}/api/tags" >/dev/null 2>&1; then
+-        printf '[WARN] Ollama API(http://%s)에 연결되지 않습니다.\n' "$api_host" >&2
+-        printf '[WARN] 서비스 확인: systemctl status ollama  또는  --mode rule-only / --dry-run 사용\n' >&2
++    if [[ -n "$laya_url" ]]; then
++      local laya_health="${laya_url%/v1/systemone}/health"
++      if command -v curl >/dev/null 2>&1; then
++        if ! curl -fsS --max-time 3 "$laya_health" >/dev/null 2>&1; then
++          printf '[WARN] Laya 서버(%s)에 아직 연결되지 않습니다. (백그라운드 로딩 중이면 자동 대기합니다)\n' "$laya_health" >&2
++        fi
+       fi
+-    fi
+-    if command -v ollama >/dev/null 2>&1; then
+-      local installed_models=""
+-      installed_models="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}' || true)"
+-      if [[ -n "$installed_models" ]]; then
+-        if ! grep -Fxq "$model" <<< "$installed_models"; then
+-          if grep -Fxq "muse-glimmer-1.5:local-6c" <<< "$installed_models"; then
+-            printf '[WARN] 모델 %s 이(가) 아직 없습니다 (기존 muse-glimmer-1.5:local-6c 감지).\n' "$model" >&2
+-            printf '[WARN] 먼저 bash fix_glimmer_thinking.sh 를 실행하거나 --model muse-glimmer-1.5:local-6c --think default 옵션을 쓰세요.\n' >&2
++    else
++      local ipv6_any='[::]'
++      local api_host="$host"
++      api_host="${api_host/"0.0.0.0"/127.0.0.1}"
++      api_host="${api_host/"$ipv6_any"/127.0.0.1}"
++      if command -v curl >/dev/null 2>&1; then
++        if ! curl -fsS --max-time 3 "http://${api_host}/api/tags" >/dev/null 2>&1; then
++          printf '[WARN] Ollama API(http://%s)에 연결되지 않습니다.\n' "$api_host" >&2
++          printf '[WARN] 서비스 확인: systemctl status ollama  또는  --mode rule-only / --dry-run 사용\n' >&2
++        fi
++      fi
++      if command -v ollama >/dev/null 2>&1; then
++        local installed_models=""
++        installed_models="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}' || true)"
++        if [[ -n "$installed_models" ]]; then
++          if ! grep -Fxq "$model" <<< "$installed_models"; then
++            if grep -Fxq "muse-glimmer-1.5:local-6c" <<< "$installed_models"; then
++              printf '[WARN] 모델 %s 이(가) 아직 없습니다 (기존 muse-glimmer-1.5:local-6c 감지).\n' "$model" >&2
++              printf '[WARN] 먼저 bash fix_glimmer_thinking.sh 를 실행하거나 --model muse-glimmer-1.5:local-6c --think default 옵션을 쓰세요.\n' >&2
++            fi
+           fi
+         fi
+       fi
+@@ -491,10 +525,17 @@ main() {
+   if [[ -n "$num_ctx" ]]; then
+     ctx_label="$num_ctx"
+   fi
+-  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
+-    "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
+-    "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
+-    "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
++  if [[ -n "$laya_url" ]]; then
++    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 엔진=Laya-FP32-ONNX / workers=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
++      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
++      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
++      "$laya_workers" "$top_k" "$max_detail_chars" "${work_dir:-미저장}" >&2
++  else
++    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
++      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
++      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
++      "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
++  fi
+ 
+   local -a cmd=(
+     python3 "$PY_SCRIPT"
+@@ -509,6 +550,9 @@ main() {
+     --max-detail-chars "$max_detail_chars"
+     --mode "$mode"
+   )
++  if [[ -n "$laya_url" ]]; then
++    cmd+=(--laya-url "$laya_url" --laya-workers "$laya_workers" --laya-sure-threshold "$laya_sure_threshold")
++  fi
+   if [[ -n "$num_ctx" ]]; then
+     cmd+=(--num-ctx "$num_ctx")
+   fi
+diff --git a/worklog_ai_tsv.py b/worklog_ai_tsv.py
+index c1899b8..1d39c29 100755
 --- a/worklog_ai_tsv.py
 +++ b/worklog_ai_tsv.py
-@@ -1857,6 +1857,7 @@
-     ignore_list,
-     max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
-     prompt_mode=DEFAULT_PROMPT_MODE,
-+    laya_url="",
- ):
-     prompt_detail = compact_detail_for_prompt(clean_detail_text, max_chars=max_detail_chars, cands=cands)
-     if prompt_mode in ("id-only", "compact"):
-@@ -2039,6 +2040,44 @@
-     parsed = json.loads(body)
-     content = parsed.get("message", {}).get("content", "")
+@@ -15,6 +15,7 @@ worklog-autofill(v0.6.3) 규칙 기반 3개 .xlsx 파싱 + Ollama(Glimmer 1.5) 
+ 
+ import argparse
+ import collections
++from concurrent.futures import ThreadPoolExecutor
+ import csv
+ import datetime
+ import io
+@@ -63,6 +64,9 @@ VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
+ DEFAULT_MODE = "hybrid"
+ DEFAULT_PROMPT_MODE = "id-only"
+ DEFAULT_TOP_K = 6
++DEFAULT_LAYA_WORKERS = 4
++DEFAULT_LAYA_SURE_THRESHOLD = 0.60
++LAYA_MODEL_LABEL = "laya-multilingual-fp32"
+ DEFAULT_HIST_M = 5
+ DEFAULT_MAX_DETAIL_CHARS = 1500
+ DEFAULT_OUTPUT_HEADER_9 = [
+@@ -2041,6 +2045,62 @@ def call_ollama_chat(
      return _extract_json_obj(content)
+ 
+ 
++def _parse_int_id(val):
++    if isinstance(val, bool):
++        return None
++    if isinstance(val, int):
++        return val
++    if isinstance(val, str):
++        s = val.strip()
++        if re.match(r"^-?[0-9]+$", s):
++            return int(s)
++    return None
 +
 +
-+def call_laya_systemone(laya_url, state_text, cands, timeout=60, sure_threshold=0.60):
-+    """Laya FP32 ONNX (laya-runner serve) /v1/systemone HTTP 호출 (Python stdlib urllib 전용)."""
-+    if not cands:
-+        return {"candidate_id": -1, "confidence": "unsure"}
-+    criteria = {}
++def build_laya_payload(state_text, cands):
++    """Build ordered /v1/systemone request payload matching laya-runner Go server."""
++    criteria = collections.OrderedDict()
 +    for c in cands:
 +        desc = "%s / %s / %s" % (c.get("gubun", ""), c.get("detail", ""), c.get("template", ""))
 +        criteria[str(c["id"])] = desc
 +    criteria["-1"] = "해당 없음 (후보에 맞는 항목 없음)"
-+    payload = {
-+        "model": "laya-multilingual-fp32",
++    return {
++        "model": LAYA_MODEL_LABEL,
 +        "state": state_text,
 +        "questions": {
 +            "pick": {
@@ -34,6 +211,13 @@
 +            }
 +        },
 +    }
++
++
++def call_laya_systemone(laya_url, state_text, cands, timeout=60, sure_threshold=DEFAULT_LAYA_SURE_THRESHOLD):
++    """Laya FP32 ONNX (laya-runner serve) /v1/systemone HTTP 호출 (Python stdlib urllib 전용)."""
++    if not cands:
++        return {"candidate_id": -1, "confidence": "unsure", "laya_detail": {}}
++    payload = build_laya_payload(state_text, cands)
 +    req = urllib.request.Request(
 +        laya_url,
 +        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -43,41 +227,471 @@
 +    with urllib.request.urlopen(req, timeout=timeout) as resp:
 +        parsed = json.loads(resp.read().decode("utf-8"))
 +    ans = parsed.get("answers", {}).get("pick", {})
-+    choice_str = str(ans.get("choice", "-1"))
-+    cid = int(choice_str) if choice_str.lstrip("-").isdigit() else -1
++    cid = _parse_int_id(ans.get("choice", -1))
++    if cid is None:
++        cid = -1
 +    verdict = ans.get("verdict", "")
 +    if verdict not in ("sure", "unsure"):
 +        top_p = ans.get("answer_confidence", 0.0)
 +        verdict = "sure" if float(top_p) >= sure_threshold else "unsure"
-+    return {"candidate_id": cid, "confidence": verdict}
- 
- 
++    return {"candidate_id": cid, "confidence": verdict, "laya_detail": ans}
++
++
  def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
-@@ -2177,7 +2216,10 @@
-             )
-             sent_prompt = user_prompt
-             try:
+     cand = one_line(ai_infra)
+     if not cand or cand == "OO":
+@@ -2077,9 +2137,16 @@ def process_targets(
+     ai_log_fp=None,
+     stats_out=None,
+     prompt_mode=DEFAULT_PROMPT_MODE,
++    laya_url="",
++    laya_workers=DEFAULT_LAYA_WORKERS,
++    laya_sure_threshold=DEFAULT_LAYA_SURE_THRESHOLD,
+ ):
++    eff_engine = "laya-onnx" if laya_url else "ollama"
++    eff_prompt_mode = "id-only" if laya_url else prompt_mode
++    eff_model = LAYA_MODEL_LABEL if laya_url else model
++    eff_think = "n/a" if laya_url else think
+     if system_prompt is None:
+-        system_prompt = default_system_prompt_for(prompt_mode)
++        system_prompt = default_system_prompt_for(eff_prompt_mode)
+     if ai_caller is None:
+         ai_caller = call_ollama_chat
+ 
+@@ -2098,17 +2165,14 @@ def process_targets(
+     out_rows = []
+     prompt_previews = []
+ 
+-    for idx, tgt in enumerate(targets):
+-        t0 = time.time()
+-        excel_row = start_row + idx
+-        k = inc_key(tgt["no"])
+-        notes = []
+-        if no_counts[k] > 1:
+-            notes.append("중복 %d" % no_counts[k])
+-        if k in matcher.hist_nos:
+-            notes.append("과거에 있음")
++    def _finalize_item(ctx, ai_res=None, ai_exc=None):
++        idx = ctx["idx"]
++        tgt = ctx["tgt"]
++        inc = ctx["inc"]
++        excel_row = ctx["excel_row"]
++        notes = ctx["notes"]
++        t0 = ctx["t0"]
+ 
+-        inc = pool.get(k)
+         if inc is None:
+             notes.insert(0, "첨부에 없음")
+             row_out = consolidate_final_row([
+@@ -2123,76 +2187,39 @@ def process_targets(
+             if progress_stream is not None:
+                 progress_stream.write("[%d/%d] %s -> 첨부에 없음\n" % (idx + 1, total_cnt, tgt["no"]))
+                 progress_stream.flush()
+-            continue
+-
+-        clean_text, cands, examples, rule_unsure = matcher.rank(inc["detail"], top_k=top_k, hist_m=hist_m)
+-        cand_by_id = dict((c["id"], c) for c in cands)
+-        top_cand = cands[0] if cands else None
++            return
+ 
+-        chosen_ref = None
+-        infra = "OO"
+-        work = NEED_CHECK
+-        confidence = "unsure"
++        clean_text = ctx["clean_text"]
++        cands = ctx["cands"]
++        cand_by_id = ctx["cand_by_id"]
++        top_cand = ctx["top_cand"]
++        chosen_ref = ctx["chosen_ref"]
++        infra = ctx["infra"]
++        work = ctx["work"]
++        confidence = ctx["confidence"]
++        row_src = ctx["row_src"]
++        sent_prompt = ctx["sent_prompt"]
+         ai_status = ""
+         ai_raw = None
+         ai_error = ""
+-        sent_prompt = ""
+-        row_src = ""
+ 
+-        if mode == "dry-run":
+-            user_prompt = build_user_prompt(
+-                inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
+-                max_detail_chars=max_detail_chars, prompt_mode=prompt_mode,
+-            )
+-            prompt_previews.append((tgt["no"], system_prompt, user_prompt))
+-            chosen_ref = top_cand
+-            if chosen_ref:
+-                work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+-            notes.append("미리보기(규칙)")
+-            confidence = "unsure" if rule_unsure else "sure"
+-        elif mode == "rule-only":
+-            row_src = "규칙"
+-            if top_cand and top_cand["points"] >= 25:
+-                chosen_ref = top_cand
+-                work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+-                confidence = "unsure" if rule_unsure else "sure"
+-                notes.append("규칙판단(%d점)" % top_cand["points"])
++        if ctx["needs_ai"]:
++            if ai_exc is not None:
++                if top_cand and top_cand["points"] >= 25:
++                    chosen_ref = top_cand
++                    work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
++                ai_error = one_line(str(ai_exc))
++                notes.insert(0, "AI오류(규칙폴백: %s)" % ai_error[:60])
++                ai_status = "error"
++                if stats_out is not None:
++                    stats_out["ai_error"] += 1
+             else:
+-                notes.insert(0, NEED_CHECK)
+-            if stats_out is not None:
+-                stats_out["rule_only"] += 1
+-        elif mode == "hybrid" and top_cand is not None and not rule_unsure:
+-            chosen_ref = top_cand
+-            work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+-            confidence = "sure"
+-            notes.append("규칙확정(%d점)" % top_cand["points"])
+-            row_src = "규칙확정"
+-            if stats_out is not None:
+-                stats_out["hybrid_rule"] += 1
+-        else:
+-            row_src = "AI"
+-            user_prompt = build_user_prompt(
+-                inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
+-                max_detail_chars=max_detail_chars, prompt_mode=prompt_mode,
+-            )
+-            sent_prompt = user_prompt
+-            try:
 -                if ai_caller is call_ollama_chat:
+-                    ai_res = ai_caller(
+-                        host, model, system_prompt, user_prompt, threads, num_ctx, timeout,
+-                        think=think, temperature=temperature,
+-                        sample_top_k=sample_top_k, sample_top_p=sample_top_p,
+-                    )
+-                else:
+-                    ai_res = ai_caller(host, model, system_prompt, user_prompt, threads, num_ctx, timeout)
+                 ai_raw = ai_res
+-                cid = ai_res.get("candidate_id", -1)
+-                if isinstance(cid, str) and cid.strip().lstrip("-").isdigit():
+-                    cid = int(cid.strip())
++                cid = _parse_int_id(ai_res.get("candidate_id", -1)) if isinstance(ai_res, dict) else None
+                 if isinstance(cid, int) and cid in cand_by_id:
+                     chosen_ref = cand_by_id[cid]
+                     confidence = "sure" if ai_res.get("confidence") == "sure" else "unsure"
+-                    if prompt_mode == "id-only":
++                    if eff_prompt_mode == "id-only":
+                         work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                         infra = "OO"
+                         notes.append("AI판단(ID)")
+@@ -2221,15 +2248,6 @@ def process_targets(
+                     ai_status = "invalid_candidate"
+                     if stats_out is not None:
+                         stats_out["ai_invalid_candidate"] += 1
+-            except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
+-                if top_cand and top_cand["points"] >= 25:
+-                    chosen_ref = top_cand
+-                    work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+-                ai_error = one_line(str(exc))
+-                notes.insert(0, "AI오류(규칙폴백: %s)" % ai_error[:60])
+-                ai_status = "error"
+-                if stats_out is not None:
+-                    stats_out["ai_error"] += 1
+ 
+         if chosen_ref is not None:
+             gubun = chosen_ref["gubun"]
+@@ -2272,9 +2290,10 @@ def process_targets(
+                 "excel_row": excel_row,
+                 "date": tgt["date"],
+                 "no": tgt["no"],
+-                "model": model,
+-                "think": think,
+-                "prompt_mode": prompt_mode,
++                "engine": eff_engine,
++                "model": eff_model,
++                "think": eff_think,
++                "prompt_mode": eff_prompt_mode,
+                 "elapsed_sec": round(elapsed, 2),
+                 "status": ai_status,
+                 "error": ai_error,
+@@ -2295,6 +2314,165 @@ def process_targets(
+             )
+             progress_stream.flush()
+ 
++    def _prepare_item(idx, tgt):
++        t0 = time.time()
++        excel_row = start_row + idx
++        k = inc_key(tgt["no"])
++        notes = []
++        if no_counts[k] > 1:
++            notes.append("중복 %d" % no_counts[k])
++        if k in matcher.hist_nos:
++            notes.append("과거에 있음")
++
++        inc = pool.get(k)
++        if inc is None:
++            return {"idx": idx, "tgt": tgt, "inc": None, "excel_row": excel_row, "notes": notes, "t0": t0}
++
++        clean_text, cands, examples, rule_unsure = matcher.rank(inc["detail"], top_k=top_k, hist_m=hist_m)
++        cand_by_id = dict((c["id"], c) for c in cands)
++        top_cand = cands[0] if cands else None
++
++        ctx = {
++            "idx": idx,
++            "tgt": tgt,
++            "inc": inc,
++            "excel_row": excel_row,
++            "notes": notes,
++            "t0": t0,
++            "clean_text": clean_text,
++            "cands": cands,
++            "examples": examples,
++            "cand_by_id": cand_by_id,
++            "top_cand": top_cand,
++            "chosen_ref": None,
++            "infra": "OO",
++            "work": NEED_CHECK,
++            "confidence": "unsure",
++            "row_src": "",
++            "sent_prompt": "",
++            "needs_ai": False,
++            "laya_state": "",
++        }
++
++        if mode == "dry-run":
++            if laya_url:
++                laya_state = compact_detail_for_prompt(clean_text, max_chars=max_detail_chars, cands=cands)
++                payload_txt = json.dumps(build_laya_payload(laya_state, cands), ensure_ascii=False, indent=2)
++                prompt_previews.append((tgt["no"], "(Laya FP32 ONNX /v1/systemone — 시스템 프롬프트 미사용)", payload_txt))
++            else:
++                user_prompt = build_user_prompt(
++                    inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
++                    max_detail_chars=max_detail_chars, prompt_mode=eff_prompt_mode,
++                )
++                prompt_previews.append((tgt["no"], system_prompt, user_prompt))
++            ctx["chosen_ref"] = top_cand
++            if top_cand:
++                ctx["work"] = fill_template_from_detail(top_cand["template"], inc["detail"])
++            notes.append("미리보기(규칙)")
++            ctx["confidence"] = "unsure" if rule_unsure else "sure"
++        elif mode == "rule-only":
++            ctx["row_src"] = "규칙"
++            if top_cand and top_cand["points"] >= 25:
++                ctx["chosen_ref"] = top_cand
++                ctx["work"] = fill_template_from_detail(top_cand["template"], inc["detail"])
++                ctx["confidence"] = "unsure" if rule_unsure else "sure"
++                notes.append("규칙판단(%d점)" % top_cand["points"])
++            else:
++                notes.insert(0, NEED_CHECK)
++            if stats_out is not None:
++                stats_out["rule_only"] += 1
++        elif mode == "hybrid" and top_cand is not None and not rule_unsure:
++            ctx["chosen_ref"] = top_cand
++            ctx["work"] = fill_template_from_detail(top_cand["template"], inc["detail"])
++            ctx["confidence"] = "sure"
++            notes.append("규칙확정(%d점)" % top_cand["points"])
++            ctx["row_src"] = "규칙확정"
++            if stats_out is not None:
++                stats_out["hybrid_rule"] += 1
++        else:
++            ctx["row_src"] = "Laya" if laya_url else "AI"
++            ctx["needs_ai"] = True
++            if laya_url:
++                laya_state = compact_detail_for_prompt(clean_text, max_chars=max_detail_chars, cands=cands)
++                ctx["laya_state"] = laya_state
++                ctx["sent_prompt"] = laya_state
++            else:
++                user_prompt = build_user_prompt(
++                    inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
++                    max_detail_chars=max_detail_chars, prompt_mode=eff_prompt_mode,
++                )
++                ctx["sent_prompt"] = user_prompt
++        return ctx
++
++    use_parallel = bool(laya_url and mode in ("ai", "hybrid") and laya_workers > 1)
++    if use_parallel:
++        pending = collections.deque()
++        max_pending = max(laya_workers * 2, 4)
++        executor = ThreadPoolExecutor(max_workers=laya_workers)
++        try:
++            def _drain_one():
++                p_ctx, fut = pending.popleft()
++                if fut is None:
++                    _finalize_item(p_ctx)
++                    return
++                try:
++                    res = fut.result()
++                    _finalize_item(p_ctx, ai_res=res)
++                except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
++                    _finalize_item(p_ctx, ai_exc=exc)
++
++            for idx, tgt in enumerate(targets):
++                ctx = _prepare_item(idx, tgt)
++                if ctx.get("needs_ai"):
++                    fut = executor.submit(
++                        call_laya_systemone,
++                        laya_url,
++                        ctx["laya_state"],
++                        ctx["cands"],
++                        timeout,
++                        laya_sure_threshold,
++                    )
++                    pending.append((ctx, fut))
++                else:
++                    pending.append((ctx, None))
++                while len(pending) >= max_pending:
++                    _drain_one()
++            while pending:
++                _drain_one()
++        except KeyboardInterrupt:
++            while pending:
++                _, fut = pending.popleft()
++                if fut is not None:
++                    fut.cancel()
++            executor.shutdown(wait=False)
++            raise
++        else:
++            executor.shutdown(wait=True)
++        return out_rows, prompt_previews
++
++    for idx, tgt in enumerate(targets):
++        ctx = _prepare_item(idx, tgt)
++        if ctx.get("needs_ai"):
++            try:
 +                if laya_url:
-+                    laya_state = compact_detail_for_prompt(clean_text, cands, max_detail_chars) if max_detail_chars > 0 else clean_text
-+                    ai_res = call_laya_systemone(laya_url, laya_state, cands, timeout=timeout)
++                    ai_res = call_laya_systemone(
++                        laya_url, ctx["laya_state"], ctx["cands"],
++                        timeout=timeout, sure_threshold=laya_sure_threshold,
++                    )
 +                elif ai_caller is call_ollama_chat:
-                     ai_res = ai_caller(
-                         host, model, system_prompt, user_prompt, threads, num_ctx, timeout,
-                         think=think, temperature=temperature,
-@@ -2635,6 +2677,7 @@
++                    ai_res = ai_caller(
++                        host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout,
++                        think=think, temperature=temperature,
++                        sample_top_k=sample_top_k, sample_top_p=sample_top_p,
++                    )
++                else:
++                    ai_res = ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout)
++                _finalize_item(ctx, ai_res=ai_res)
++            except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
++                _finalize_item(ctx, ai_exc=exc)
++        else:
++            _finalize_item(ctx)
++
+     return out_rows, prompt_previews
+ 
+ 
+@@ -2634,7 +2812,10 @@ def build_arg_parser():
+         default=DEFAULT_MODE,
          help="실행 모드 (기본: hybrid=점수 확실 시 규칙 즉시 확정·애매한 건만 AI 호출, ai=전체 AI, rule-only=규칙만)",
      )
-     p.add_argument("--dry-run", action="store_true", help="Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력")
-+    p.add_argument("--laya-url", default="", help="Laya Go 서버 /v1/systemone URL (지정 시 Ollama 대신 Laya FP32 ONNX 호출)")
+-    p.add_argument("--dry-run", action="store_true", help="Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력")
++    p.add_argument("--dry-run", action="store_true", help="AI를 호출하지 않고 첫 건 프롬프트/요청 미리보기만 출력")
++    p.add_argument("--laya-url", default="", help="Laya Go 서버 /v1/systemone URL (지정 시 Ollama 대신 Laya FP32 ONNX 병렬 호출)")
++    p.add_argument("--laya-workers", type=int, default=DEFAULT_LAYA_WORKERS, help="Laya 병렬 HTTP 요청 워커 수 (기본: 4)")
++    p.add_argument("--laya-sure-threshold", type=float, default=DEFAULT_LAYA_SURE_THRESHOLD, help="Laya sure 판정 top 확률 임계값 (기본: 0.60)")
      p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
      p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)")
      p.add_argument("--think", choices=["low", "medium", "high", "xhigh", "default"], default=DEFAULT_THINK, help="추론 강도 (기본: low, default=think 필드 생략)")
-@@ -2800,6 +2843,7 @@
+@@ -2663,6 +2844,12 @@ def main(argv=None):
+     if args.max_detail_chars < 0:
+         sys.stderr.write("[ERROR] --max-detail-chars 값은 0 이상의 정수여야 합니다: %s\n" % args.max_detail_chars)
+         return 1
++    if args.laya_workers < 1:
++        sys.stderr.write("[ERROR] --laya-workers 값은 1 이상의 정수여야 합니다: %s\n" % args.laya_workers)
++        return 1
++    if args.laya_sure_threshold < 0.0 or args.laya_sure_threshold > 1.0:
++        sys.stderr.write("[ERROR] --laya-sure-threshold 값은 0.0~1.0 범위여야 합니다: %s\n" % args.laya_sure_threshold)
++        return 1
+     work_dir = args.work_dir.strip() if args.work_dir else ""
+     incident_tsv_paths = []
+     conv_dir = os.path.join(work_dir, "01_converted_tsv") if work_dir else ""
+@@ -2779,7 +2966,10 @@ def main(argv=None):
+             "대상만 추린 targets.txt 지정 또는 --mode rule-only 먼저 실행을 권장합니다.\n" % (len(targets), run_mode)
+         )
+     if args.dry_run:
+-        sys.stderr.write("\n[2/3] AI 프롬프트 미리보기 생성 중 (DRY-RUN, Ollama 미호출)...\n")
++        if args.laya_url:
++            sys.stderr.write("\n[2/3] Laya FP32 ONNX 요청 미리보기 생성 중 (DRY-RUN, 서버 미호출)...\n")
++        else:
++            sys.stderr.write("\n[2/3] AI 프롬프트 미리보기 생성 중 (DRY-RUN, Ollama 미호출)...\n")
+         _, previews = process_targets(
+             targets=targets[:1],
+             pool=pool,
+@@ -2800,6 +2990,9 @@ def main(argv=None):
              sample_top_k=args.sample_top_k,
              sample_top_p=args.sample_top_p,
              prompt_mode=args.prompt_mode,
 +            laya_url=args.laya_url,
++            laya_workers=args.laya_workers,
++            laya_sure_threshold=args.laya_sure_threshold,
          )
          if previews:
              no, sp, up = previews[0]
+@@ -2820,16 +3013,30 @@ def main(argv=None):
+         sys.stderr.write("[3/3] DRY-RUN 완료 (실제 AI 호출 및 최종 TSV 생성은 생략됨)\n")
+         return 0
+ 
++    eff_model_label = LAYA_MODEL_LABEL if args.laya_url else args.model
++    eff_think_label = "n/a" if args.laya_url else args.think
+     if run_mode == "hybrid":
+-        sys.stderr.write(
+-            "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
+-            % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
+-        )
++        if args.laya_url:
++            sys.stderr.write(
++                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s 병렬 호출, workers=%d, sure>=%.2f, top_k=%d, detail=%d자, 대상 %d건)...\n"
++                % (LAYA_MODEL_LABEL, args.laya_workers, args.laya_sure_threshold, args.top_k, args.max_detail_chars, len(targets))
++            )
++        else:
++            sys.stderr.write(
++                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
++                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
++            )
+     elif run_mode == "ai":
+-        sys.stderr.write(
+-            "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
+-            % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
+-        )
++        if args.laya_url:
++            sys.stderr.write(
++                "\n[2/3] Laya FP32 ONNX 병렬 호출 중 (%s, workers=%d, sure>=%.2f, top_k=%d, detail=%d자, 대상 %d건)...\n"
++                % (LAYA_MODEL_LABEL, args.laya_workers, args.laya_sure_threshold, args.top_k, args.max_detail_chars, len(targets))
++            )
++        else:
++            sys.stderr.write(
++                "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
++                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
++            )
+     else:
+         sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 대상 %d건)...\n" % len(targets))
+ 
+@@ -2848,7 +3055,7 @@ def main(argv=None):
+         ai_dir = os.path.join(work_dir, "02_ai_calls")
+         os.makedirs(ai_dir, exist_ok=True)
+         with open(os.path.join(ai_dir, "system_prompt.txt"), "w", encoding="utf-8") as f:
+-            f.write(system_prompt + "\n")
++            f.write(("(Laya FP32 ONNX /v1/systemone)\n" if args.laya_url else system_prompt + "\n"))
+         ai_log_path = os.path.join(ai_dir, "ai_log.jsonl")
+         ai_log_fp = open(ai_log_path, "w", encoding="utf-8")
+ 
+@@ -2889,6 +3096,9 @@ def main(argv=None):
+             ai_log_fp=ai_log_fp,
+             stats_out=stage2_stats,
+             prompt_mode=args.prompt_mode,
++            laya_url=args.laya_url,
++            laya_workers=args.laya_workers,
++            laya_sure_threshold=args.laya_sure_threshold,
+         )
+     except KeyboardInterrupt:
+         interrupted = True
+@@ -2907,8 +3117,8 @@ def main(argv=None):
+             start_row=args.start_row,
+             target_min=matcher.target_min,
+             run_mode=run_mode,
+-            model=args.model,
+-            think=args.think,
++            model=eff_model_label,
++            think=eff_think_label,
+             output_path=args.output,
+             stage1_paths=stage1_paths,
+             ai_log_path=ai_log_path,

@@ -12,7 +12,8 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 - `worklog_ai_tsv.py`: `worklog-autofill` v0.6.3 규칙으로 **기준표·과거 업무량·인시던트 목록(복수 가능)** `.xlsx`를 외부 패키지 없이 파싱해 Ollama(Glimmer 1.5)로 실행하고 결과를 **TSV**로 실시간 저장 (Python 3.6+ 표준 라이브러리만 사용, 대용량 2만+ 셀 최적화 내장).
 - `run_worklog_ai.sh`: `script.sh`로 연결되는 호환 래퍼.
 - `프롬프트.txt`: `worklog-autofill` 규칙이 반영된 시스템/사용자 프롬프트 템플릿 및 수동 입력 예시.
-- `tests/test_scripts.sh`, `tests/test_worklog_ai_tsv.py`: 설치·온도·xlsx 파싱·대용량 20,020셀·대화형 `script.sh`·AI TSV 자동 검증 테스트.
+- `laya-go/`: Muse Glimmer 1.5 대신 **Laya (`laya-multilingual`, 322M) FP32 ONNX**로 `id-only` 분류를 수행하는 Go 단일 실행 파일(`laya-runner`), C 브리지, 오프라인 점검 스크립트(`install.sh`), 패치(`worklog_laya_adapter.patch`), 안내(`README.txt`).
+- `tests/test_scripts.sh`, `tests/test_worklog_ai_tsv.py`: 설치·온도·xlsx 파싱·대용량 20,020셀·대화형 `script.sh`·AI TSV·Laya 병렬 연동 자동 검증 테스트.
 
 ## 빠른 시작 (RHEL 8.10, `root`)
 
@@ -148,6 +149,37 @@ bash script.sh --mode ai --prompt-mode compact --think medium \
 - 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일합니다(10열 `상태(참고)` 제외 시 `--no-status-col`).
 - 아직 `muse-glimmer-1.5:local-6c-r` 태그를 만들지 않았다면 먼저 `bash fix_glimmer_thinking.sh`를 실행하세요. (`does not support thinking` 응답 시 스크립트가 경고를 출력하고 해당 요청은 `think` 없이 1회 자동 재시도합니다.)
 - DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
+
+## Laya (`laya-multilingual`, 322M) FP32 ONNX 올인원 오프라인 패키지 (Go)
+외부 Python 패키지(`pip`/`PyTorch`/`numpy`/`tokenizers`) 없이, **Go 단일 실행 파일(`laya-runner`) + 기본 `python3` 표준 라이브러리**만으로 기존 `script.sh`와 동일한 대화형/CLI 흐름을 병렬(`4워커 × 2스레드`, `inter_op=1`)로 실행하는 폐쇄망 반입 패키지입니다. 대용량 모델 가중치(`1.2GB`)와 압축 파일은 Git 저장소가 아닌 **GitHub Releases**에 올라가 있습니다.
+
+- **릴리스 페이지**: https://github.com/qazx2675/myrepo/releases/tag/laya-fp32-v1
+- **단일 압축 파일**: `laya-multilingual-go-rhel8-fp32.tar.gz` (`791M`, `829105034 bytes`, 압축 해제 후 `1.3G`, INT8 제외 **FP32 ONNX 전용**)
+- **무결성 체크섬**: `SHA256SUMS.txt` (`3e2e711e8e1f5bf428b44e1a839964c70c77c08a34d6a23230cb849479c67270`)
+- **포함 구성**: `laya-runner` (Rocky 8 / `GOAMD64=v1`, `GLIBC_2.14`), `lib/libonnxruntime.so.1.32.0`, `models/multilingual/` (FP32 ONNX + 토크나이저), `script.sh`, `worklog_ai_tsv.py`, `install.sh`, `run_laya_parallel.sh`, `worklog_laya_adapter.patch`, `README.txt`, `src/`
+
+### 반입 후 2단계 실행
+```bash
+# 1) (선택) 체크섬 확인 후 압축 해제 및 오프라인 점검·1건 스모크 테스트
+sha256sum -c SHA256SUMS.txt
+tar -xzf laya-multilingual-go-rhel8-fp32.tar.gz
+cd laya-multilingual-go-rhel8-fp32
+bash install.sh
+
+# 2) 기존 script.sh 와 동일한 대화형 실행 (백그라운드 Laya 4워커 × 2스레드 자동 기동)
+./laya-runner
+
+# CLI 직접 실행 예시
+./laya-runner \
+  --ref /data/기준표.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
+  --targets /data/targets.txt \
+  --output /data/result.tsv
+
+# 단독 10건 속도·메모리 벤치마크
+./laya-runner bench --workers 4 --threads 2 --count 10
+```
+- 상세 안내 및 재빌드 소스는 [laya-go/README.txt](laya-go/README.txt)에 있으며, 기존 Ollama 전용 버전에 수동 반영할 경우 [laya-go/worklog_laya_adapter.patch](laya-go/worklog_laya_adapter.patch)를 사용하세요.
 
 ## 제거(롤백)
 ```bash

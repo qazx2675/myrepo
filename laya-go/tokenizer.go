@@ -5,19 +5,40 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
+type addedToken struct {
+	ID         int64  `json:"id"`
+	Content    string `json:"content"`
+	SingleWord bool   `json:"single_word"`
+	LStrip     bool   `json:"lstrip"`
+	RStrip     bool   `json:"rstrip"`
+	Normalized bool   `json:"normalized"`
+	Special    bool   `json:"special"`
+}
+
+type trieNode struct {
+	children map[byte]*trieNode
+	tok      *addedToken
+}
+
 // BPETokenizer is a pure-Go implementation matching mmBERT-base / HuggingFace tokenizer.json:
-//   normalizer: Replace(" " -> "▁")
-//   pre_tokenizer: Metaspace(replacement="▁", prepend_scheme="always", split=true)
-//   model: BPE with byte_fallback=true
+//   - leftmost-longest added_tokens splitting (with lstrip/rstrip support)
+//   - normalizer: Replace(" " -> "▁")
+//   - pre_tokenizer: Metaspace(replacement="▁", prepend_scheme="always", split=true)
+//   - model: BPE with ignore_merges, fuse_unk, byte_fallback
 type BPETokenizer struct {
 	vocab        map[string]int64
 	mergeRanks   map[string]int
 	specialToks  map[string]int64
+	addedTrie    *trieNode
 	byteTokIDs   [256]int64
+	byteTokStrs  [256]string
 	hasByteTok   [256]bool
 	unkID        int64
+	unkToken     string
 	padID        int64
 	bosID        int64
 	eosID        int64
@@ -25,18 +46,19 @@ type BPETokenizer struct {
 	maskToken    string
 	replacement  string
 	prependFirst bool
+	ignoreMerges bool
+	fuseUnk      bool
+	byteFallback bool
 }
 
 type rawTokenizerJSON struct {
-	AddedTokens []struct {
-		ID      int64  `json:"id"`
-		Content string `json:"content"`
-		Special bool   `json:"special"`
-	} `json:"added_tokens"`
-	Model struct {
+	AddedTokens []addedToken `json:"added_tokens"`
+	Model       struct {
 		Type         string           `json:"type"`
 		UnkToken     string           `json:"unk_token"`
+		FuseUnk      bool             `json:"fuse_unk"`
 		ByteFallback bool             `json:"byte_fallback"`
+		IgnoreMerges bool             `json:"ignore_merges"`
 		Vocab        map[string]int64 `json:"vocab"`
 		Merges       json.RawMessage  `json:"merges"`
 	} `json:"model"`
@@ -46,6 +68,46 @@ type rawTokenizerJSON struct {
 		PrependScheme string `json:"prepend_scheme"`
 		Split         bool   `json:"split"`
 	} `json:"pre_tokenizer"`
+}
+
+func (n *trieNode) insert(s string, tok *addedToken) {
+	cur := n
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if cur.children == nil {
+			cur.children = make(map[byte]*trieNode)
+		}
+		nxt, ok := cur.children[b]
+		if !ok {
+			nxt = &trieNode{}
+			cur.children[b] = nxt
+		}
+		cur = nxt
+	}
+	cur.tok = tok
+}
+
+func (n *trieNode) matchLongest(s string, pos int) *addedToken {
+	cur := n
+	var best *addedToken
+	for i := pos; i < len(s); i++ {
+		if cur.children == nil {
+			break
+		}
+		nxt, ok := cur.children[s[i]]
+		if !ok {
+			break
+		}
+		cur = nxt
+		if cur.tok != nil {
+			best = cur.tok
+		}
+	}
+	return best
+}
+
+func isWordByte(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
 func LoadBPETokenizer(path string) (*BPETokenizer, error) {
@@ -62,22 +124,33 @@ func LoadBPETokenizer(path string) (*BPETokenizer, error) {
 	}
 
 	tok := &BPETokenizer{
-		vocab:       raw.Model.Vocab,
-		specialToks: make(map[string]int64),
-		replacement: raw.PreTokenizer.Replacement,
-		maskToken:   "<mask>",
-		padID:       0,
-		eosID:       1,
-		bosID:       2,
-		unkID:       3,
-		maskID:      4,
+		vocab:        raw.Model.Vocab,
+		specialToks:  make(map[string]int64),
+		addedTrie:    &trieNode{},
+		replacement:  raw.PreTokenizer.Replacement,
+		maskToken:    "<mask>",
+		unkToken:     "<unk>",
+		padID:        0,
+		eosID:        1,
+		bosID:        2,
+		unkID:        3,
+		maskID:       4,
+		ignoreMerges: raw.Model.IgnoreMerges,
+		fuseUnk:      raw.Model.FuseUnk,
+		byteFallback: raw.Model.ByteFallback,
 	}
 	if tok.replacement == "" {
 		tok.replacement = "▁"
 	}
 	tok.prependFirst = (raw.PreTokenizer.PrependScheme == "" || raw.PreTokenizer.PrependScheme == "always" || raw.PreTokenizer.PrependScheme == "first")
 
-	for _, at := range raw.AddedTokens {
+	addedList := make([]addedToken, len(raw.AddedTokens))
+	copy(addedList, raw.AddedTokens)
+	for i := range addedList {
+		at := &addedList[i]
+		if at.Content != "" {
+			tok.addedTrie.insert(at.Content, at)
+		}
 		if _, ok := tok.vocab[at.Content]; !ok {
 			tok.vocab[at.Content] = at.ID
 		}
@@ -93,12 +166,14 @@ func LoadBPETokenizer(path string) (*BPETokenizer, error) {
 			tok.bosID = at.ID
 		case "<unk>":
 			tok.unkID = at.ID
+			tok.unkToken = at.Content
 		case "<mask>":
 			tok.maskID = at.ID
 			tok.maskToken = at.Content
 		}
 	}
 	if raw.Model.UnkToken != "" {
+		tok.unkToken = raw.Model.UnkToken
 		if id, ok := tok.vocab[raw.Model.UnkToken]; ok {
 			tok.unkID = id
 		}
@@ -109,6 +184,7 @@ func LoadBPETokenizer(path string) (*BPETokenizer, error) {
 		key := fmt.Sprintf("<0x%02X>", b)
 		if id, ok := tok.vocab[key]; ok {
 			tok.byteTokIDs[b] = id
+			tok.byteTokStrs[b] = key
 			tok.hasByteTok[b] = true
 		}
 	}
@@ -140,17 +216,101 @@ func LoadBPETokenizer(path string) (*BPETokenizer, error) {
 }
 
 // Encode converts text into token IDs without adding special BOS/EOS tokens.
+// Matches HuggingFace tokenizers' AddedVocabulary splitting (leftmost-longest, lstrip/rstrip)
+// followed by Replace(" "->"▁") + Metaspace(prepend_scheme="always", split=true) + BPE.
 func (t *BPETokenizer) Encode(text string) []int64 {
 	if text == "" {
 		return nil
 	}
-	// Replace ASCII space with Metaspace replacement rune ("▁")
-	norm := strings.ReplaceAll(text, " ", t.replacement)
+
+	var out []int64
+	segStart := 0
+	prevRStrip := false
+	pos := 0
+	for pos < len(text) {
+		at := t.addedTrie.matchLongest(text, pos)
+		if at != nil && at.SingleWord {
+			// Ensure word boundaries if single_word is requested
+			if pos > 0 {
+				pr, _ := utf8.DecodeLastRuneInString(text[:pos])
+				if isWordByte(pr) {
+					at = nil
+				}
+			}
+			end := pos
+			if at != nil {
+				end = pos + len(at.Content)
+				if end < len(text) {
+					nr, _ := utf8.DecodeRuneInString(text[end:])
+					if isWordByte(nr) {
+						at = nil
+					}
+				}
+			}
+		}
+		if at != nil {
+			seg := text[segStart:pos]
+			if prevRStrip {
+				seg = strings.TrimLeftFunc(seg, unicode.IsSpace)
+			}
+			if at.LStrip {
+				seg = strings.TrimRightFunc(seg, unicode.IsSpace)
+			}
+			if seg != "" {
+				out = append(out, t.encodePlainSegment(seg)...)
+			}
+			out = append(out, at.ID)
+			pos += len(at.Content)
+			segStart = pos
+			prevRStrip = at.RStrip
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(text[pos:])
+		if size <= 0 {
+			size = 1
+		}
+		pos += size
+	}
+
+	if segStart < len(text) {
+		seg := text[segStart:]
+		if prevRStrip {
+			seg = strings.TrimLeftFunc(seg, unicode.IsSpace)
+		}
+		if seg != "" {
+			out = append(out, t.encodePlainSegment(seg)...)
+		}
+	}
+
+	if t.fuseUnk && len(out) > 1 {
+		fused := out[:0]
+		prevUnk := false
+		for _, id := range out {
+			if id == t.unkID {
+				if prevUnk {
+					continue
+				}
+				prevUnk = true
+			} else {
+				prevUnk = false
+			}
+			fused = append(fused, id)
+		}
+		out = fused
+	}
+	return out
+}
+
+func (t *BPETokenizer) encodePlainSegment(seg string) []int64 {
+	// Normalizer: Replace(" " -> "▁")
+	norm := strings.ReplaceAll(seg, " ", t.replacement)
+	// PreTokenizer: Metaspace(replacement="▁", prepend_scheme="always", split=true)
 	if t.prependFirst && !strings.HasPrefix(norm, t.replacement) {
 		norm = t.replacement + norm
 	}
 
-	// Split on Metaspace boundaries keeping the leading "▁" on each piece (split=true)
+	// Split before every occurrence of replacement, keeping the leading "▁" on each piece.
+	// Note: consecutive "▁▁" splits into ["▁", "▁"], matching tokenizers Metaspace split=true.
 	var out []int64
 	start := 0
 	repLen := len(t.replacement)
@@ -162,7 +322,11 @@ func (t *BPETokenizer) Encode(text string) []int64 {
 			start = i
 			i += repLen
 		} else {
-			i++
+			_, size := utf8.DecodeRuneInString(norm[i:])
+			if size <= 0 {
+				size = 1
+			}
+			i += size
 		}
 	}
 	if start < len(norm) {
@@ -175,15 +339,38 @@ func (t *BPETokenizer) bpePiece(piece string) []int64 {
 	if piece == "" {
 		return nil
 	}
-	if id, ok := t.vocab[piece]; ok {
-		return []int64{id}
+	// Only shortcut direct vocab lookup when ignore_merges=true or single rune
+	if t.ignoreMerges || utf8.RuneCountInString(piece) <= 1 {
+		if id, ok := t.vocab[piece]; ok {
+			return []int64{id}
+		}
 	}
 
-	// Initial symbols: each UTF-8 rune as a string (falling back to byte tokens later if unknown)
-	runes := []rune(piece)
-	syms := make([]string, len(runes))
-	for i, r := range runes {
-		syms[i] = string(r)
+	// Build initial symbol sequence per UTF-8 rune:
+	// rune string if in vocab, else byte_fallback "<0xXX>" tokens if all bytes mapped, else unkToken.
+	syms := make([]string, 0, len(piece))
+	for _, r := range piece {
+		rs := string(r)
+		if _, ok := t.vocab[rs]; ok {
+			syms = append(syms, rs)
+			continue
+		}
+		if t.byteFallback {
+			allMapped := true
+			for i := 0; i < len(rs); i++ {
+				if !t.hasByteTok[rs[i]] {
+					allMapped = false
+					break
+				}
+			}
+			if allMapped {
+				for i := 0; i < len(rs); i++ {
+					syms = append(syms, t.byteTokStrs[rs[i]])
+				}
+				continue
+			}
+		}
+		syms = append(syms, t.unkToken)
 	}
 
 	// Iteratively merge the lowest-rank adjacent pair
@@ -211,21 +398,22 @@ func (t *BPETokenizer) bpePiece(piece string) []int64 {
 			out = append(out, id)
 			continue
 		}
-		// Byte fallback for unknown subword
-		allMapped := true
-		for i := 0; i < len(s); i++ {
-			if !t.hasByteTok[s[i]] {
-				allMapped = false
-				break
-			}
-		}
-		if allMapped && len(s) > 0 {
+		if t.byteFallback && len(s) > 0 {
+			allMapped := true
 			for i := 0; i < len(s); i++ {
-				out = append(out, t.byteTokIDs[s[i]])
+				if !t.hasByteTok[s[i]] {
+					allMapped = false
+					break
+				}
 			}
-		} else {
-			out = append(out, t.unkID)
+			if allMapped {
+				for i := 0; i < len(s); i++ {
+					out = append(out, t.byteTokIDs[s[i]])
+				}
+				continue
+			}
 		}
+		out = append(out, t.unkID)
 	}
 	return out
 }
