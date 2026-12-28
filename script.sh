@@ -11,6 +11,12 @@ set -euo pipefail
 # 추론 강도: low | medium | high | xhigh | default
 # (default 지정 시 API 요청에서 think 필드를 빼고 모델 기본값 사용)
 THINK_LEVEL="${THINK_LEVEL:-low}"
+# 프롬프트 모드: compact (기본, 초단축 + 빈 섹션 생략 + reason 생략) | full (상세 규칙 + reason 포함)
+PROMPT_MODE="${PROMPT_MODE:-compact}"
+# AI 프롬프트에 넣을 기준표 후보 수 (규칙 채점은 기준표 전체 사용)
+TOP_K="${TOP_K:-6}"
+# AI 프롬프트에 넣을 상세 본문 최대 글자 수 (규칙 채점·슬롯 추출은 원문 전체 사용)
+MAX_DETAIL_CHARS="${MAX_DETAIL_CHARS:-900}"
 # 기본 Ollama 모델명 (fix_glimmer_thinking.sh / 신규 setup_ollama_glimmer.sh 생성 태그)
 DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
 # 단계별 산출물 폴더 저장 여부 (1=01_converted_tsv / 02_ai_calls / 03_final_summary 저장, 0=미저장)
@@ -81,10 +87,12 @@ usage() {
   --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
   --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
   --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
+  --prompt-mode MODE             프롬프트 모드 compact|full (기본: compact)
+  --top-k N                      AI 프롬프트 기준표 후보 수 (기본: 6)
+  --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 900)
   --threads N                    num_thread (기본: 6)
   --num-ctx N                    num_ctx (기본: 8192)
   --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
-  --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1800)
   --max-items N                  처리 건수 상한 (기본: 0=제한없음)
   --mode ai|rule-only            실행 모드 (기본: ai)
   --no-status-col                10번째 상태(참고) 열 제외 (A~I 9열만 출력)
@@ -92,7 +100,7 @@ usage() {
   --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
   -h, --help                     도움말 출력
 
-※ 추가 옵션(--temperature, --sample-top-k, --sample-top-p, --top-k, --hist-m, --start-row, --default-date 등)은 worklog_ai_tsv.py로 전달됩니다.
+※ 추가 옵션(--temperature, --sample-top-k, --sample-top-p, --hist-m, --start-row, --default-date 등)은 worklog_ai_tsv.py로 전달됩니다.
 EOF
 }
 
@@ -131,6 +139,9 @@ main() {
   local host="127.0.0.1:11434"
   local model="$DEFAULT_MODEL"
   local think_level="$THINK_LEVEL"
+  local prompt_mode="$PROMPT_MODE"
+  local top_k="$TOP_K"
+  local max_detail_chars="$MAX_DETAIL_CHARS"
   local mode="ai"
   local dry_run=0
   local no_prompt=0
@@ -172,6 +183,12 @@ main() {
         require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
       --think)
         require_opt_arg "$1" "$#"; think_level="$2"; shift 2 ;;
+      --prompt-mode)
+        require_opt_arg "$1" "$#"; prompt_mode="$2"; shift 2 ;;
+      --top-k)
+        require_opt_arg "$1" "$#"; top_k="$2"; shift 2 ;;
+      --max-detail-chars)
+        require_opt_arg "$1" "$#"; max_detail_chars="$2"; shift 2 ;;
       --mode)
         require_opt_arg "$1" "$#"; mode="$2"; shift 2 ;;
       --dry-run)
@@ -192,6 +209,21 @@ main() {
       exit 1
       ;;
   esac
+  case "$prompt_mode" in
+    compact|full) ;;
+    *)
+      printf '[ERROR] --prompt-mode(PROMPT_MODE) 값은 compact 또는 full 이어야 합니다: %s\n' "$prompt_mode" >&2
+      exit 1
+      ;;
+  esac
+  if ! [[ "$top_k" =~ ^[0-9]+$ ]] || (( top_k < 1 )); then
+    printf '[ERROR] --top-k(TOP_K) 값은 1 이상의 정수여야 합니다: %s\n' "$top_k" >&2
+    exit 1
+  fi
+  if ! [[ "$max_detail_chars" =~ ^[0-9]+$ ]]; then
+    printf '[ERROR] --max-detail-chars(MAX_DETAIL_CHARS) 값은 0 이상의 정수여야 합니다: %s\n' "$max_detail_chars" >&2
+    exit 1
+  fi
 
   if ! command -v python3 >/dev/null 2>&1; then
     printf '[ERROR] python3 명령을 찾을 수 없습니다. (RHEL 8 표준: sudo dnf install -y python3)\n' >&2
@@ -430,10 +462,10 @@ main() {
   if [[ -n "$hist_file" ]]; then
     hist_label="$(basename "$hist_file")"
   fi
-  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / 단계폴더=%s\n' \
+  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
     "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
     "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
-    "$model" "$think_level" "${work_dir:-미저장}" >&2
+    "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "${work_dir:-미저장}" >&2
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
@@ -443,6 +475,9 @@ main() {
     --host "$host"
     --model "$model"
     --think "$think_level"
+    --prompt-mode "$prompt_mode"
+    --top-k "$top_k"
+    --max-detail-chars "$max_detail_chars"
     --mode "$mode"
   )
   if [[ -n "$hist_file" ]]; then

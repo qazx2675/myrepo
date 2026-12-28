@@ -60,9 +60,10 @@ DEFAULT_SAMPLE_TEMP = 1.0
 DEFAULT_SAMPLE_TOP_K = 64
 DEFAULT_SAMPLE_TOP_P = 0.95
 VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
-DEFAULT_TOP_K = 15
+DEFAULT_PROMPT_MODE = "compact"
+DEFAULT_TOP_K = 6
 DEFAULT_HIST_M = 5
-DEFAULT_MAX_DETAIL_CHARS = 1800
+DEFAULT_MAX_DETAIL_CHARS = 900
 DEFAULT_OUTPUT_HEADER_9 = [
     "날짜", "인프라구분", "구분", "세부내용", "작업내용",
     "처리시간", "요청자", "부서", "구분(인시던트)",
@@ -158,6 +159,19 @@ DEFAULT_SYSTEM_PROMPT = (
     "4. 날짜/요청자/부서/번호/처리시간은 스크립트가 고정하므로 임의로 생성하지 마세요.\n"
     "5. 오직 JSON 객체 하나만 출력하세요(설명문·코드블록 금지).\n"
     '   스키마: {"candidate_id": <정수 또는 -1>, "confidence": "sure"|"unsure", "work": "<한 줄 작업내용>", "infra": "<허용목록 값 또는 OO>", "reason": "<짧은 근거>"}'
+)
+
+COMPACT_SYSTEM_PROMPT = (
+    "IT업무량 분류기. 추측금지, 틀린값보다 OO 유지.\n"
+    "규칙:\n"
+    "1) 후보 id만 선택(없으면 -1, unsure). 애매/복합작업=unsure.\n"
+    "2) 인사/서명/연락처/제외단어 무시.\n"
+    "3) 양식 문장 유지, 확실한 마커(OO,OOO,O.O,○,ㅇ)만 치환(단독 O 제외).\n"
+    "   - OO인프라: OO유지(허용목록 일치 시 infra만 기입).\n"
+    "   - 대상: 호스트/IP만(raid/nvme/eth/vlan/kb/cve/REQ 제외). 다수/범위+등/외없음=OO.\n"
+    "   - 버전/대수/(OO): 단일 명확값만(A->B, 외/충돌, IP/날짜/단위=OO).\n"
+    "4) 생각 짧게, JSON 객체 1개만 출력(설명·코드블록 금지).\n"
+    '스키마:{"candidate_id":정수|-1,"confidence":"sure"|"unsure","work":"한줄","infra":"OO또는허용값"}'
 )
 
 # ---------------------------------------------------------------------------
@@ -1823,7 +1837,33 @@ def build_user_prompt(
     infra_list,
     ignore_list,
     max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
+    prompt_mode=DEFAULT_PROMPT_MODE,
 ):
+    prompt_detail = compact_detail_for_prompt(clean_detail_text, max_chars=max_detail_chars, cands=cands)
+    if prompt_mode == "compact":
+        parts = [
+            "[번호] %s" % incident["no"],
+            "[상세]\n%s" % (prompt_detail or "(빈 내용)"),
+        ]
+        cand_lines = []
+        for c in cands:
+            line = "%d|%s|%s|%s|%d" % (c["id"], c["gubun"], c["detail"], c["template"], c["points"])
+            if c["why"]:
+                line += "|%s" % c["why"]
+            cand_lines.append(line)
+        parts.append("[후보 id|구분|세부|양식|점수]\n%s" % ("\n".join(cand_lines) if cand_lines else "(없음)"))
+        if examples:
+            ex_lines = [
+                "%s|%s|%s|%s" % (h["gubun"], h["detail"], h["work"], str(h["minutes"]) if h["minutes"] > 0 else "")
+                for h in examples
+            ]
+            parts.append("[과거]\n%s" % "\n".join(ex_lines))
+        if infra_list:
+            parts.append("[인프라] %s" % ", ".join(infra_list))
+        if ignore_list:
+            parts.append("[제외] %s" % ", ".join(ignore_list))
+        return "\n".join(parts)
+
     cand_lines = []
     for c in cands:
         why_txt = c["why"] if c["why"] else "-"
@@ -1843,7 +1883,6 @@ def build_user_prompt(
 
     infra_txt = ", ".join(infra_list) if infra_list else "(없음 — 항상 OO 유지)"
     ignore_txt = ", ".join(ignore_list) if ignore_list else "(없음)"
-    prompt_detail = compact_detail_for_prompt(clean_detail_text, max_chars=max_detail_chars, cands=cands)
 
     return (
         "아래 인시던트를 worklog-autofill 규칙에 따라 분류하고 작업내용 한 줄을 작성하세요.\n\n"
@@ -2018,6 +2057,7 @@ def process_targets(
     sample_top_p=DEFAULT_SAMPLE_TOP_P,
     ai_log_fp=None,
     stats_out=None,
+    prompt_mode=DEFAULT_PROMPT_MODE,
 ):
     if ai_caller is None:
         ai_caller = call_ollama_chat
@@ -2079,7 +2119,7 @@ def process_targets(
         if mode == "dry-run":
             user_prompt = build_user_prompt(
                 inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
-                max_detail_chars=max_detail_chars,
+                max_detail_chars=max_detail_chars, prompt_mode=prompt_mode,
             )
             prompt_previews.append((tgt["no"], system_prompt, user_prompt))
             chosen_ref = top_cand
@@ -2100,7 +2140,7 @@ def process_targets(
         else:
             user_prompt = build_user_prompt(
                 inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
-                max_detail_chars=max_detail_chars,
+                max_detail_chars=max_detail_chars, prompt_mode=prompt_mode,
             )
             sent_prompt = user_prompt
             try:
@@ -2499,9 +2539,9 @@ def write_stage3_outputs(
     return summary_text, len(review_rows), review_path, summary_path
 
 
-def load_system_prompt(path):
+def load_system_prompt(path, prompt_mode=DEFAULT_PROMPT_MODE):
     if not path:
-        return DEFAULT_SYSTEM_PROMPT
+        return COMPACT_SYSTEM_PROMPT if prompt_mode == "compact" else DEFAULT_SYSTEM_PROMPT
     with open(path, "r", encoding="utf-8-sig") as f:
         return f.read().strip()
 
@@ -2516,6 +2556,7 @@ def build_arg_parser():
     p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (지정 시 C열 정확 일치 행만 유지, 무관 행 즉시 제외)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
     p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
+    p.add_argument("--prompt-mode", choices=["compact", "full"], default=DEFAULT_PROMPT_MODE, help="프롬프트 모드 (기본: compact, reason/빈 섹션 생략)")
     p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
     p.add_argument("--work-dir", default="", help="단계별 산출물 저장 폴더 (01_converted_tsv / 02_ai_calls / 03_final_summary)")
     p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
@@ -2532,9 +2573,9 @@ def build_arg_parser():
     p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: 6)")
     p.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="num_ctx (기본: 8192)")
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
-    p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 15)")
+    p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 6)")
     p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
-    p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1800, 0=제한없음)")
+    p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 900, 0=제한없음)")
     p.add_argument("--max-items", type=int, default=0, help="처리 건수 상한 (테스트/대량 방지용, 기본: 0=제한없음)")
     p.add_argument("--default-date", default="", help="--targets 미지정 시 채울 기본 날짜 (예: 2026-12-28)")
     return p
@@ -2587,7 +2628,7 @@ def main(argv=None):
             args.incident, on_file=_export_one_inc, filter_keys=target_keys,
         )
         settings = load_settings(args.settings)
-        system_prompt = load_system_prompt(args.system_prompt_file)
+        system_prompt = load_system_prompt(args.system_prompt_file, prompt_mode=args.prompt_mode)
     except (OSError, WorklogXlsxError, ValueError) as exc:
         sys.stderr.write("[ERROR] %s\n" % exc)
         return 1
@@ -2678,6 +2719,7 @@ def main(argv=None):
             temperature=args.temperature,
             sample_top_k=args.sample_top_k,
             sample_top_p=args.sample_top_p,
+            prompt_mode=args.prompt_mode,
         )
         if previews:
             no, sp, up = previews[0]
@@ -2699,7 +2741,10 @@ def main(argv=None):
         return 0
 
     if run_mode == "ai":
-        sys.stderr.write("\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, 대상 %d건)...\n" % (args.model, args.think, len(targets)))
+        sys.stderr.write(
+            "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, 대상 %d건)...\n"
+            % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, len(targets))
+        )
     else:
         sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 대상 %d건)...\n" % len(targets))
 
@@ -2758,6 +2803,7 @@ def main(argv=None):
             sample_top_p=args.sample_top_p,
             ai_log_fp=ai_log_fp,
             stats_out=stage2_stats,
+            prompt_mode=args.prompt_mode,
         )
     except KeyboardInterrupt:
         interrupted = True

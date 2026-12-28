@@ -799,6 +799,51 @@ class TestWorklogAiTsv(unittest.TestCase):
         )
         self.assertEqual(2, len(seen))
 
+    def test_compact_prompt_reduction_and_script_knobs(self):
+        self.assertLess(len(w.COMPACT_SYSTEM_PROMPT), len(w.DEFAULT_SYSTEM_PROMPT) * 0.45)
+        self.assertNotIn('"reason"', w.COMPACT_SYSTEM_PROMPT)
+        self.assertIn('"reason"', w.DEFAULT_SYSTEM_PROMPT)
+        self.assertEqual(6, w.DEFAULT_TOP_K)
+        self.assertEqual(900, w.DEFAULT_MAX_DETAIL_CHARS)
+
+        inc = {"no": "REQ9000001", "user": "홍길동", "dept": "운영팀", "detail": "web01 OS 패치"}
+        cands = [{"id": 0, "gubun": "서버운영", "detail": "OS 패치", "template": "OO 서버 OS 패치", "points": 80, "why": ""}]
+        up_compact = w.build_user_prompt(inc, "web01 OS 패치", cands, [], [], [], prompt_mode="compact")
+        up_full = w.build_user_prompt(inc, "web01 OS 패치", cands, [], [], [], prompt_mode="full")
+        self.assertLess(len(up_compact), len(up_full) * 0.5)
+        self.assertNotIn("[과거]", up_compact)
+        self.assertNotIn("[인프라]", up_compact)
+        self.assertNotIn("[제외]", up_compact)
+        self.assertNotIn("홍길동", up_compact)
+        self.assertIn("(유사 과거 업무량 없음)", up_full)
+        self.assertIn("홍길동", up_full)
+
+        script_sh = os.path.join(ROOT_DIR, "script.sh")
+        res_def = subprocess.run(
+            ["bash", script_sh, "--dry-run", "--ref", self.ref_path, "--incident", self.inc_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res_def.returncode, res_def.stderr)
+        self.assertIn("prompt=compact / top_k=6 / detail=900자", res_def.stderr)
+
+        res_cli = subprocess.run(
+            [
+                "bash", script_sh, "--dry-run",
+                "--prompt-mode", "full", "--top-k", "4", "--max-detail-chars", "600",
+                "--ref", self.ref_path, "--incident", self.inc_path,
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res_cli.returncode, res_cli.stderr)
+        self.assertIn("prompt=full / top_k=4 / detail=600자", res_cli.stderr)
+        self.assertIn('"reason"', res_cli.stdout)
+
+        res_bad = subprocess.run(
+            ["bash", script_sh, "--dry-run", "--prompt-mode", "bad", "--ref", self.ref_path, "--incident", self.inc_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertNotEqual(0, res_bad.returncode)
+
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")
         with open(py_path, "r", encoding="utf-8") as f:

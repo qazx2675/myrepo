@@ -12,7 +12,8 @@
         아래 프롬프트로 Ollama를 호출·기록(02_ai_calls/ai_log.jsonl)한 뒤,
   [3/3] 검증·중복정리·요약(03_final_summary/확인필요_목록.tsv, 최종요약.txt)과
         최종 결과 TSV를 함께 생성합니다.
-  (기본값: think=low, temperature=1.0, top_k=64, top_p=0.95, 타임아웃 600초)
+  (기본값: think=low, prompt=compact, top_k=6, max_detail_chars=900, temperature=1.0, sample_top_k=64, top_p=0.95, 타임아웃 600초)
+  ※ 아래 2~3절은 상세형(--prompt-mode full) 기준 템플릿입니다. 기본값(compact)은 핵심 규칙만 압축하고 빈 섹션·요청자/부서·reason 필드를 생략해 속도를 높입니다.
 
 
 --------------------------------------------------------------------------------
