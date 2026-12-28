@@ -152,8 +152,17 @@ assert_not_contains "override omits CPUAffinity when empty" 'CPUAffinity=' "$OVE
 # --- render_modelfile ---
 MODELFILE_OUT="$(render_modelfile "${MODEL_SUBDIR}/Muse-Glimmer-1.5-30B-Q4_K_S.gguf" 6 8192)"
 assert_contains "modelfile quotes path" "FROM \"${MODEL_SUBDIR}/Muse-Glimmer-1.5-30B-Q4_K_S.gguf\"" "$MODELFILE_OUT"
+assert_contains "modelfile RENDERER glimmer-1.5" "RENDERER glimmer-1.5" "$MODELFILE_OUT"
+assert_contains "modelfile PARSER glimmer" "PARSER glimmer" "$MODELFILE_OUT"
 assert_contains "modelfile num_thread 6" "PARAMETER num_thread 6" "$MODELFILE_OUT"
 assert_contains "modelfile num_ctx 8192" "PARAMETER num_ctx 8192" "$MODELFILE_OUT"
+assert_contains "modelfile temperature 1" "PARAMETER temperature 1" "$MODELFILE_OUT"
+assert_contains "modelfile top_k 64" "PARAMETER top_k 64" "$MODELFILE_OUT"
+assert_contains "modelfile top_p 0.95" "PARAMETER top_p 0.95" "$MODELFILE_OUT"
+assert_not_contains "modelfile omits CAPABILITY by default" "CAPABILITY thinking" "$MODELFILE_OUT"
+
+MODELFILE_CAP_OUT="$(render_modelfile "${MODEL_SUBDIR}/Muse-Glimmer-1.5-30B-Q4_K_S.gguf" 6 8192 1)"
+assert_contains "modelfile includes CAPABILITY when enabled" "CAPABILITY thinking" "$MODELFILE_CAP_OUT"
 
 # --- --dry-run end-to-end ---
 DUMMY_OLLAMA="${TMP_TEST_DIR}/ollama-linux-amd64.tar.zst"
@@ -164,6 +173,9 @@ DRY_OUT="$(bash "$SETUP_SCRIPT" --dry-run --skip-dnf --ollama-file "$DUMMY_OLLAM
 DRY_RC=$?
 set -e
 assert_eq "dry-run exits 0" "0" "$DRY_RC"
+assert_contains "dry-run mentions RENDERER glimmer-1.5" "RENDERER glimmer-1.5" "$DRY_OUT"
+assert_contains "dry-run mentions PARSER glimmer" "PARSER glimmer" "$DRY_OUT"
+assert_contains "dry-run mentions muse-glimmer-1.5:local-6c-r" "muse-glimmer-1.5:local-6c-r" "$DRY_OUT"
 assert_contains "dry-run mentions PARAMETER num_thread 6" "PARAMETER num_thread 6" "$DRY_OUT"
 assert_contains "dry-run mentions OLLAMA_NO_CLOUD=1" "OLLAMA_NO_CLOUD=1" "$DRY_OUT"
 

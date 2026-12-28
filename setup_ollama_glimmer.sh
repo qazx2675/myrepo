@@ -8,7 +8,12 @@ DEFAULT_THREADS=6
 DEFAULT_NUM_CTX=8192
 DEFAULT_HOST="127.0.0.1:11434"
 DEFAULT_KEEP_ALIVE="5m"
-DEFAULT_MODEL_NAME="muse-glimmer-1.5:local-6c"
+DEFAULT_MODEL_NAME="muse-glimmer-1.5:local-6c-r"
+# 신규 설치 시 Modelfile에 기본 적용되는 Glimmer 1.5 권장 샘플링 및 안내용 추론 강도
+DEFAULT_THINK_LEVEL="low"
+DEFAULT_SAMPLE_TEMP="1"
+DEFAULT_SAMPLE_TOP_K="64"
+DEFAULT_SAMPLE_TOP_P="0.95"
 DEFAULT_WORK_DIR="/var/tmp"
 OLLAMA_BIN="/usr/bin/ollama"
 OLLAMA_LIB="/usr/lib/ollama"
@@ -242,11 +247,20 @@ render_modelfile() {
   local gguf_path="$1"
   local threads="$2"
   local num_ctx="$3"
+  local add_cap_thinking="${4:-0}"
   cat <<EOF
 FROM "${gguf_path}"
+RENDERER glimmer-1.5
+PARSER glimmer
 PARAMETER num_thread ${threads}
 PARAMETER num_ctx ${num_ctx}
+PARAMETER temperature ${DEFAULT_SAMPLE_TEMP}
+PARAMETER top_k ${DEFAULT_SAMPLE_TOP_K}
+PARAMETER top_p ${DEFAULT_SAMPLE_TOP_P}
 EOF
+  if [[ "$add_cap_thinking" -eq 1 ]]; then
+    printf 'CAPABILITY thinking\n'
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -260,23 +274,24 @@ RHEL 8.10(root) 환경에서 압축된 Ollama와 Muse Glimmer 1.5(.gguf 또는 �
 해제·설치·물리 6코어 고정·저발열 튜닝·모델 등록합니다.
 
 옵션:
-  --ollama-file PATH     Ollama 압축 파일 경로 (예: ollama-linux-amd64.tar.zst)
-  --model-file PATH      Glimmer 1.5 압축 파일 또는 .gguf 파일 경로
-  --model-name NAME      Ollama에 등록할 모델 이름 (기본: muse-glimmer-1.5:local-6c)
-  --threads N            물리 코어 및 num_thread 수 (기본: 6)
-  --num-ctx N            컨텍스트 길이 (기본: 8192)
-  --host ADDR            OLLAMA_HOST 바인드 주소 (기본: 127.0.0.1:11434)
-  --keep-alive DUR       모델 메모리 유지 시간 (기본: 5m)
-  --work-dir DIR         압축 해제용 임시 디렉터리 상위 경로 (기본: /var/tmp)
-  --cpu-quota PCT        선택 사항: systemd CPUQuota 추가 (예: 600%, 기본: 비활성)
-  --no-affinity          systemd CPUAffinity 고정 비활성화 (num_thread만 적용)
-  --keep-extracted       등록 후에도 압축 해제 임시 폴더를 삭제하지 않음
-  --skip-dnf             누락 패키지 자동 dnf install 비활성화
-  --yes                  확인 프롬프트 자동 승인
-  --skip-ollama          Ollama 설치/업그레이드를 건너뛰고 튜닝·모델 등록만 수행
-  --force-ollama         기존 버전이 0.40.25 이상이어도 Ollama 강제 재설치
-  --dry-run              실제 변경 없이 설정 내용과 실행 계획만 출력
-  -h, --help             도움말 출력
+  --ollama-file PATH          Ollama 압축 파일 경로 (예: ollama-linux-amd64.tar.zst)
+  --model-file PATH           Glimmer 1.5 압축 파일 또는 .gguf 파일 경로
+  --model-name NAME           Ollama에 등록할 모델 이름 (기본: muse-glimmer-1.5:local-6c-r)
+  --threads N                 물리 코어 및 num_thread 수 (기본: 6)
+  --num-ctx N                 컨텍스트 길이 (기본: 8192)
+  --host ADDR                 OLLAMA_HOST 바인드 주소 (기본: 127.0.0.1:11434)
+  --keep-alive DUR            모델 메모리 유지 시간 (기본: 5m)
+  --work-dir DIR              압축 해제용 임시 디렉터리 상위 경로 (기본: /var/tmp)
+  --cpu-quota PCT             선택 사항: systemd CPUQuota 추가 (예: 600%, 기본: 비활성)
+  --add-capability-thinking   Modelfile에 CAPABILITY thinking 줄도 명시적으로 추가
+  --no-affinity               systemd CPUAffinity 고정 비활성화 (num_thread만 적용)
+  --keep-extracted            등록 후에도 압축 해제 임시 폴더를 삭제하지 않음
+  --skip-dnf                  누락 패키지 자동 dnf install 비활성화
+  --yes                       확인 프롬프트 자동 승인
+  --skip-ollama               Ollama 설치/업그레이드를 건너뛰고 튜닝·모델 등록만 수행
+  --force-ollama              기존 버전이 0.40.25 이상이어도 Ollama 강제 재설치
+  --dry-run                   실제 변경 없이 설정 내용과 실행 계획만 출력
+  -h, --help                  도움말 출력
 
 예시:
   sudo ./setup_ollama_glimmer.sh \
@@ -617,6 +632,7 @@ main() {
   local keep_alive="$DEFAULT_KEEP_ALIVE"
   local work_dir="$DEFAULT_WORK_DIR"
   local cpu_quota=""
+  local add_cap_thinking=0
   local no_affinity=0
   local skip_dnf=0
   local auto_yes=0
@@ -629,16 +645,17 @@ main() {
 
   while (( $# > 0 )); do
     case "$1" in
-      --ollama-file)    require_opt_arg "$1" "$#"; ollama_file="$2"; shift 2 ;;
-      --model-file)     require_opt_arg "$1" "$#"; model_file="$2"; shift 2 ;;
-      --model-name)     require_opt_arg "$1" "$#"; model_name="$2"; shift 2 ;;
-      --threads)        require_opt_arg "$1" "$#"; threads="$2"; shift 2 ;;
-      --num-ctx)        require_opt_arg "$1" "$#"; num_ctx="$2"; shift 2 ;;
-      --host)           require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
-      --keep-alive)     require_opt_arg "$1" "$#"; keep_alive="$2"; shift 2 ;;
-      --work-dir)       require_opt_arg "$1" "$#"; work_dir="$2"; shift 2 ;;
-      --cpu-quota)      require_opt_arg "$1" "$#"; cpu_quota="$2"; shift 2 ;;
-      --no-affinity)    no_affinity=1; shift ;;
+      --ollama-file)              require_opt_arg "$1" "$#"; ollama_file="$2"; shift 2 ;;
+      --model-file)               require_opt_arg "$1" "$#"; model_file="$2"; shift 2 ;;
+      --model-name)               require_opt_arg "$1" "$#"; model_name="$2"; shift 2 ;;
+      --threads)                  require_opt_arg "$1" "$#"; threads="$2"; shift 2 ;;
+      --num-ctx)                  require_opt_arg "$1" "$#"; num_ctx="$2"; shift 2 ;;
+      --host)                     require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
+      --keep-alive)               require_opt_arg "$1" "$#"; keep_alive="$2"; shift 2 ;;
+      --work-dir)                 require_opt_arg "$1" "$#"; work_dir="$2"; shift 2 ;;
+      --cpu-quota)                require_opt_arg "$1" "$#"; cpu_quota="$2"; shift 2 ;;
+      --add-capability-thinking)  add_cap_thinking=1; shift ;;
+      --no-affinity)              no_affinity=1; shift ;;
       --keep-extracted) KEEP_EXTRACTED=1; shift ;;
       --skip-dnf)       skip_dnf=1; shift ;;
       --yes)            auto_yes=1; shift ;;
@@ -713,7 +730,7 @@ main() {
     printf '\n--- %s ---\n' "$SYSTEMD_OVERRIDE"
     render_systemd_override "$threads" "$cpu_affinity" "$num_ctx" "$host" "$keep_alive" "$cpu_quota"
     printf '\n--- Modelfile 예시 ---\n'
-    render_modelfile "${model_file:-/var/tmp/extracted/Muse-Glimmer-1.5-30B-Q4_K_M.gguf}" "$threads" "$num_ctx"
+    render_modelfile "${model_file:-/var/tmp/extracted/Muse-Glimmer-1.5-30B-Q4_K_M.gguf}" "$threads" "$num_ctx" "$add_cap_thinking"
     exit 0
   fi
 
@@ -831,13 +848,20 @@ main() {
     fi
 
     local modelfile_path="${STAGING_ROOT}/Modelfile"
-    render_modelfile "$gguf_path" "$threads" "$num_ctx" > "$modelfile_path"
+    render_modelfile "$gguf_path" "$threads" "$num_ctx" "$add_cap_thinking" > "$modelfile_path"
     chmod a+r "$modelfile_path"
 
-    log_info "Ollama 모델 등록 중: ${model_name} (num_thread=${threads}, num_ctx=${num_ctx})"
+    log_info "Ollama 모델 등록 중: ${model_name} (RENDERER glimmer-1.5, PARSER glimmer, num_thread=${threads}, num_ctx=${num_ctx}, temp=${DEFAULT_SAMPLE_TEMP}, top_k=${DEFAULT_SAMPLE_TOP_K}, top_p=${DEFAULT_SAMPLE_TOP_P})"
     local api_host
     api_host="$(normalize_api_host "$host")"
     OLLAMA_HOST="$api_host" "$OLLAMA_BIN" create "$model_name" -f "$modelfile_path"
+
+    local show_out=""
+    show_out="$(OLLAMA_HOST="$api_host" "$OLLAMA_BIN" show "$model_name" 2>&1 || true)"
+    if [[ -n "$show_out" ]] && ! printf '%s\n' "$show_out" | grep -qi 'thinking'; then
+      log_warn "Capabilities에 thinking이 아직 보이지 않습니다."
+      log_warn "필요 시 --add-capability-thinking 옵션으로 다시 등록하거나 bash fix_glimmer_thinking.sh --add-capability-thinking 을 실행하세요."
+    fi
   fi
 
   # 8. 온도 점검 도구 설치 안내 (선택)
@@ -851,8 +875,10 @@ main() {
   printf '컨텍스트 길이  : %s\n' "$num_ctx"
   printf '폐쇄망 설정    : OLLAMA_NO_CLOUD=1, OLLAMA_KV_CACHE_TYPE=q8_0, Nice=10\n'
   if [[ -n "$model_file" ]]; then
-    printf '등록된 모델    : %s\n' "$model_name"
-    printf '실행 예시      : ollama run %s\n' "$model_name"
+    printf '등록된 모델    : %s (RENDERER glimmer-1.5, PARSER glimmer, temp=%s, top_k=%s, top_p=%s)\n' \
+      "$model_name" "$DEFAULT_SAMPLE_TEMP" "$DEFAULT_SAMPLE_TOP_K" "$DEFAULT_SAMPLE_TOP_P"
+    printf '실행 예시      : ollama run %s --think=%s --verbose "테스트입니다. 정상동작 만 출력해줘."\n' \
+      "$model_name" "$DEFAULT_THINK_LEVEL"
   fi
   printf '온도 확인      : ./check_ollama_temp.sh --watch 5\n'
   printf '코어 확인      : systemctl show ollama -p CPUAffinity -p Nice\n'

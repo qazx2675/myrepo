@@ -5,8 +5,8 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 폐쇄망이지만 **Red Hat 표준 리포지토리 `dnf install`이 가능한 RHEL 8.10(`root`)** 환경을 기준으로 작성되었습니다.
 
 ## 포함된 파일
-- `setup_ollama_glimmer.sh`: Ollama·Glimmer 1.5 압축 파일 지정 → 자동 해제 → 설치/업그레이드(`0.40.25+` 검증) → SELinux 컨텍스트 복구 → **물리 6코어 고정** 및 저발열 `systemd` 설정 → `Modelfile` 생성 및 모델 등록.
-- `fix_glimmer_thinking.sh`: 직접 GGUF 등록 시 `does not support thinking` 오류를 해결하기 위해 기존 모델에 `RENDERER glimmer-1.5` / `PARSER glimmer` + Meta 권장 샘플링(`temperature=1`, `top_k=64`, `top_p=0.95`)을 새 태그(`:local-6c-r`)로 붙여 `--think=low --verbose` 테스트까지 수행.
+- `setup_ollama_glimmer.sh`: Ollama·Glimmer 1.5 압축 파일 지정 → 자동 해제 → 설치/업그레이드(`0.40.25+` 검증) → SELinux 컨텍스트 복구 → **물리 6코어 고정** 및 저발열 `systemd` 설정 → `RENDERER glimmer-1.5` / `PARSER glimmer` + Meta 권장 샘플링(`temperature=1`, `top_k=64`, `top_p=0.95`) 포함 `Modelfile` 생성 및 `:local-6c-r` 모델 등록.
+- `fix_glimmer_thinking.sh`: 이전 방식으로 직접 GGUF 등록한 모델(`:local-6c`)에서 `does not support thinking` 오류가 날 때, 원본은 유지한 채 `RENDERER glimmer-1.5` / `PARSER glimmer` + Meta 권장 샘플링(`temperature=1`, `top_k=64`, `top_p=0.95`)을 새 태그(`:local-6c-r`)로 붙여 `--think=low --verbose` 테스트까지 수행.
 - `check_ollama_temp.sh`: 상시 데몬 없이 필요할 때만 `ipmitool sensor` / `sensors`로 온도를 확인하는 점검 스크립트 (주의 `70°C` / 경고 `75°C`).
 - `script.sh`: **`bash script.sh` 대화형(`read`) 실행 스크립트** (기준표·과거업무량·**인시던트목록 2개 이상**, 날짜/번호 직접 붙여넣기·`targets.txt` 지원).
 - `worklog_ai_tsv.py`: `worklog-autofill` v0.6.3 규칙으로 **기준표·과거 업무량·인시던트 목록(복수 가능)** `.xlsx`를 외부 패키지 없이 파싱해 Ollama(Glimmer 1.5)로 실행하고 결과를 **TSV**로 실시간 저장 (Python 3.6+ 표준 라이브러리만 사용, 대용량 2만+ 셀 최적화 내장).
@@ -40,7 +40,7 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 ## 적용되는 6코어 / 저발열 핵심 설정
 최신 Ollama 서버는 과거 가이드에 자주 나오는 `OLLAMA_NUM_THREAD` 환경변수를 실제로 읽지 않습니다. 따라서 아래 두 가지로 **물리 6코어**를 확실하게 제한합니다.
 
-1. **`Modelfile`**: `PARAMETER num_thread 6`, `PARAMETER num_ctx 8192`
+1. **`Modelfile`**: `RENDERER glimmer-1.5`, `PARSER glimmer`, `PARAMETER num_thread 6`, `PARAMETER num_ctx 8192`, `PARAMETER temperature 1`, `PARAMETER top_k 64`, `PARAMETER top_p 0.95`
 2. **`systemd` `CPUAffinity=`**: `lscpu -p=CPU,CORE,SOCKET`에서 HT 형제 스레드를 제외하고 **소켓 0에서 3코어 + 소켓 1에서 3코어**로 균형 배치(두 히트싱크 발열 분산 + 양쪽 DDR3 채널 활용)
 
 함께 적용되는 `systemd` `override.conf` (`/etc/systemd/system/ollama.service.d/override.conf`):
@@ -55,10 +55,11 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 - `CPUQuota=`는 기본 꺼짐 (추론 속도 출렁임 방지, 필요 시 `--cpu-quota 600%`로 선택 가능)
 
 ## 주요 옵션
-- `--model-name NAME`: 등록 모델명 (기본: `muse-glimmer-1.5:local-6c`)
+- `--model-name NAME`: 등록 모델명 (기본: `muse-glimmer-1.5:local-6c-r`)
 - `--threads N`: 물리 코어 및 `num_thread` 수 (기본: `6`)
 - `--num-ctx N`: 컨텍스트 길이 (기본: `8192`)
 - `--work-dir DIR`: 압축 해제용 임시 경로 (기본: `/var/tmp`, 작은 `/tmp` tmpfs 회피)
+- `--add-capability-thinking`: `Modelfile`에 `CAPABILITY thinking` 줄도 명시적으로 추가
 - `--keep-extracted`: 모델 등록 후에도 임시 해제 폴더 유지
 - `--skip-dnf`: `dnf install` 자동 제안 건너뛰기
 - `--yes`: 확인 프롬프트 자동 승인
@@ -76,14 +77,14 @@ systemctl show ollama -p CPUAffinity -p Nice -p Environment
 # 실행 중인 ollama 프로세스의 실제 CPU 마스크 확인
 taskset -cp "$(pgrep -x ollama | head -n1)"
 
-# 등록된 모델의 num_thread / num_ctx 확인
-ollama show muse-glimmer-1.5:local-6c --parameters
+# 등록된 모델의 num_thread / num_ctx / 샘플링 파라미터 확인
+ollama show muse-glimmer-1.5:local-6c-r --parameters
 
 # 온도 점검 (1회 / 5초 간격)
 ./check_ollama_temp.sh
 ./check_ollama_temp.sh --watch 5
 
-# 직접 GGUF 등록 모델에서 --think=low 가 "does not support thinking" 일 때
+# 기존에 구버전 setup으로 등록한 :local-6c 모델에서 --think=low 가 "does not support thinking" 일 때만 실행
 bash fix_glimmer_thinking.sh
 ```
 
