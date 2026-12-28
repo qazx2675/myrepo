@@ -49,10 +49,17 @@ MAX_UNPACKED_BYTES = 256 * 1024 * 1024
 NEED_CHECK = "확인 필요"
 
 DEFAULT_TARGET_MIN = 450
-DEFAULT_MODEL = "muse-glimmer-1.5:local-6c"
+DEFAULT_MODEL = "muse-glimmer-1.5:local-6c-r"
 DEFAULT_HOST = "127.0.0.1:11434"
 DEFAULT_THREADS = 6
 DEFAULT_NUM_CTX = 8192
+DEFAULT_TIMEOUT = 600
+# 추론 강도: "low" | "medium" | "high" | "xhigh" | "default" (default=요청에서 think 필드 생략)
+DEFAULT_THINK = "low"
+DEFAULT_SAMPLE_TEMP = 1.0
+DEFAULT_SAMPLE_TOP_K = 64
+DEFAULT_SAMPLE_TOP_P = 0.95
+VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
 DEFAULT_TOP_K = 15
 DEFAULT_HIST_M = 5
 DEFAULT_MAX_DETAIL_CHARS = 1800
@@ -1875,9 +1882,28 @@ def _extract_json_obj(raw_text):
     raise ValueError("unterminated json object")
 
 
-def call_ollama_chat(host, model, system_prompt, user_prompt, threads, num_ctx, timeout):
+def call_ollama_chat(
+    host,
+    model,
+    system_prompt,
+    user_prompt,
+    threads,
+    num_ctx,
+    timeout,
+    think=DEFAULT_THINK,
+    temperature=DEFAULT_SAMPLE_TEMP,
+    sample_top_k=DEFAULT_SAMPLE_TOP_K,
+    sample_top_p=DEFAULT_SAMPLE_TOP_P,
+):
     norm_host = normalize_api_host(host)
     url = "http://%s/api/chat" % norm_host
+    options = {
+        "num_thread": int(threads),
+        "num_ctx": int(num_ctx),
+        "temperature": float(temperature),
+        "top_k": int(sample_top_k),
+        "top_p": float(sample_top_p),
+    }
     payload = {
         "model": model,
         "stream": False,
@@ -1886,21 +1912,43 @@ def call_ollama_chat(host, model, system_prompt, user_prompt, threads, num_ctx, 
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "options": {
-            "num_thread": int(threads),
-            "num_ctx": int(num_ctx),
-            "temperature": 0,
-        },
+        "options": options,
     }
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        body = resp.read().decode("utf-8")
+    think_norm = str(think).strip().lower() if think is not None else ""
+    if think_norm in VALID_THINK_LEVELS:
+        payload["think"] = think_norm
+
+    def _post(obj):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8")
+
+    try:
+        body = _post(payload)
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            err_body = ""
+        if exc.code == 400 and "think" in payload and "does not support thinking" in err_body.lower():
+            sys.stderr.write(
+                "\n[WARN] 모델(%s)이 think=%s 옵션을 지원하지 않습니다. "
+                "bash fix_glimmer_thinking.sh 로 :local-6c-r 태그를 먼저 생성하거나 --think default 를 지정하세요. "
+                "(이번 요청은 think 없이 1회 재시도합니다)\n" % (model, payload["think"])
+            )
+            sys.stderr.flush()
+            payload.pop("think", None)
+            body = _post(payload)
+        else:
+            raise
+
     parsed = json.loads(body)
     content = parsed.get("message", {}).get("content", "")
     return _extract_json_obj(content)
@@ -1926,7 +1974,7 @@ def process_targets(
     model=DEFAULT_MODEL,
     threads=DEFAULT_THREADS,
     num_ctx=DEFAULT_NUM_CTX,
-    timeout=300,
+    timeout=DEFAULT_TIMEOUT,
     top_k=DEFAULT_TOP_K,
     hist_m=DEFAULT_HIST_M,
     start_row=2,
@@ -1935,6 +1983,10 @@ def process_targets(
     max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
     on_row=None,
     progress_stream=None,
+    think=DEFAULT_THINK,
+    temperature=DEFAULT_SAMPLE_TEMP,
+    sample_top_k=DEFAULT_SAMPLE_TOP_K,
+    sample_top_p=DEFAULT_SAMPLE_TOP_P,
 ):
     if ai_caller is None:
         ai_caller = call_ollama_chat
@@ -2003,7 +2055,14 @@ def process_targets(
                 max_detail_chars=max_detail_chars,
             )
             try:
-                ai_res = ai_caller(host, model, system_prompt, user_prompt, threads, num_ctx, timeout)
+                if ai_caller is call_ollama_chat:
+                    ai_res = ai_caller(
+                        host, model, system_prompt, user_prompt, threads, num_ctx, timeout,
+                        think=think, temperature=temperature,
+                        sample_top_k=sample_top_k, sample_top_p=sample_top_p,
+                    )
+                else:
+                    ai_res = ai_caller(host, model, system_prompt, user_prompt, threads, num_ctx, timeout)
                 cid = ai_res.get("candidate_id", -1)
                 if isinstance(cid, str) and cid.strip().lstrip("-").isdigit():
                     cid = int(cid.strip())
@@ -2141,10 +2200,14 @@ def build_arg_parser():
     p.add_argument("--mode", choices=["ai", "rule-only"], default="ai", help="실행 모드 (기본: ai)")
     p.add_argument("--dry-run", action="store_true", help="Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력")
     p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
-    p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c)")
+    p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)")
+    p.add_argument("--think", choices=["low", "medium", "high", "xhigh", "default"], default=DEFAULT_THINK, help="추론 강도 (기본: low, default=think 필드 생략)")
+    p.add_argument("--temperature", type=float, default=DEFAULT_SAMPLE_TEMP, help="샘플링 temperature (기본: 1.0, Muse Glimmer 1.5에서 0은 무한루프 위험)")
+    p.add_argument("--sample-top-k", type=int, default=DEFAULT_SAMPLE_TOP_K, help="샘플링 top_k (기본: 64, 후보 개수 --top-k와 별개)")
+    p.add_argument("--sample-top-p", type=float, default=DEFAULT_SAMPLE_TOP_P, help="샘플링 top_p (기본: 0.95)")
     p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: 6)")
     p.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="num_ctx (기본: 8192)")
-    p.add_argument("--timeout", type=int, default=300, help="건당 Ollama 응답 대기 초 (기본: 300)")
+    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 15)")
     p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
     p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1800, 0=제한없음)")
@@ -2210,6 +2273,10 @@ def main(argv=None):
             start_row=args.start_row,
             system_prompt=system_prompt,
             max_detail_chars=args.max_detail_chars,
+            think=args.think,
+            temperature=args.temperature,
+            sample_top_k=args.sample_top_k,
+            sample_top_p=args.sample_top_p,
         )
         sys.stderr.write("=== DRY-RUN 프롬프트 미리보기 (Ollama 미호출) ===\n")
         if previews:
@@ -2251,6 +2318,10 @@ def main(argv=None):
             max_detail_chars=args.max_detail_chars,
             on_row=write_one,
             progress_stream=show_progress,
+            think=args.think,
+            temperature=args.temperature,
+            sample_top_k=args.sample_top_k,
+            sample_top_p=args.sample_top_p,
         )
     except KeyboardInterrupt:
         interrupted = True

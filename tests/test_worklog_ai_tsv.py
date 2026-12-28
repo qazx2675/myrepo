@@ -320,14 +320,20 @@ class TestWorklogAiTsv(unittest.TestCase):
             ]
             rows, _ = w.process_targets(
                 targets, pool, matcher, mode="ai",
-                host="127.0.0.1:%d" % port, model="muse-glimmer-1.5:local-6c",
+                host="127.0.0.1:%d" % port,
                 threads=6, num_ctx=8192, start_row=2,
             )
             self.assertEqual(3, len(rows))
             # 요청 옵션 확인
-            self.assertEqual(6, MockOllamaHandler.requests[0]["options"]["num_thread"])
-            self.assertEqual(8192, MockOllamaHandler.requests[0]["options"]["num_ctx"])
-            self.assertEqual("json", MockOllamaHandler.requests[0]["format"])
+            req0 = MockOllamaHandler.requests[0]
+            self.assertEqual("muse-glimmer-1.5:local-6c-r", req0["model"])
+            self.assertEqual("low", req0["think"])
+            self.assertEqual(6, req0["options"]["num_thread"])
+            self.assertEqual(8192, req0["options"]["num_ctx"])
+            self.assertEqual(1.0, req0["options"]["temperature"])
+            self.assertEqual(64, req0["options"]["top_k"])
+            self.assertEqual(0.95, req0["options"]["top_p"])
+            self.assertEqual("json", req0["format"])
             # 1행: AI 정상 선택 + 과거에 있음 표시 (Mock AI가 공백 없는 "가상서버" 반환 -> 정확히 일치하지 않으므로 안전하게 OO 유지)
             self.assertEqual("OO", rows[0][1])
             self.assertEqual("서버운영", rows[0][2])
@@ -505,6 +511,7 @@ class TestWorklogAiTsv(unittest.TestCase):
         )
         self.assertEqual(0, res.returncode, res.stderr + res.stdout)
         self.assertIn("인시던트=2개", res.stderr)
+        self.assertIn("think=low", res.stderr)
         with open(out_tsv, "r", encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
         self.assertEqual(3, len(lines))
@@ -512,6 +519,93 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertIn("REQ9000010", lines[2])
         self.assertEqual(10, len(lines[1].split("\t")))
         self.assertEqual(10, len(lines[2].split("\t")))
+
+    def test_think_default_and_http400_fallback(self):
+        import contextlib
+        import io
+
+        recorded = []
+
+        class FallbackHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                recorded.append(body)
+                if "think" in body:
+                    err = json.dumps({"error": "model does not support thinking"}).encode("utf-8")
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+                ok_obj = {"candidate_id": 0, "confidence": "sure", "work": "ok", "infra": "OO", "reason": "ok"}
+                resp = json.dumps({"message": {"content": json.dumps(ok_obj)}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def log_message(self, fmt, *args):
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), FallbackHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1) think="default" -> 요청 JSON에 think 키가 아예 없어야 함 (1회 호출로 성공)
+            res_def = w.call_ollama_chat(
+                "127.0.0.1:%d" % port, "muse-glimmer-1.5:local-6c",
+                "sys", "usr", 6, 8192, 10, think="default",
+            )
+            self.assertEqual(0, res_def["candidate_id"])
+            self.assertEqual(1, len(recorded))
+            self.assertNotIn("think", recorded[0])
+            self.assertEqual(1.0, recorded[0]["options"]["temperature"])
+
+            # 2) think="low" + HTTP 400 "does not support thinking" -> 경고 출력 후 think 없이 1회 재시도
+            recorded.clear()
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                res_fb = w.call_ollama_chat(
+                    "127.0.0.1:%d" % port, "muse-glimmer-1.5:local-6c",
+                    "sys", "usr", 6, 8192, 10, think="low",
+                )
+            self.assertEqual(0, res_fb["candidate_id"])
+            self.assertEqual(2, len(recorded))
+            self.assertEqual("low", recorded[0]["think"])
+            self.assertNotIn("think", recorded[1])
+            self.assertIn("fix_glimmer_thinking.sh", err_buf.getvalue())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_script_sh_think_level_overrides(self):
+        script_sh = os.path.join(ROOT_DIR, "script.sh")
+        env = os.environ.copy()
+        env["THINK_LEVEL"] = "medium"
+        res_env = subprocess.run(
+            ["bash", script_sh, "--dry-run", "--ref", self.ref_path, "--history", self.hist_path, "--incident", self.inc_path],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res_env.returncode, res_env.stderr)
+        self.assertIn("think=medium", res_env.stderr)
+        self.assertIn("모델=muse-glimmer-1.5:local-6c-r", res_env.stderr)
+
+        res_cli = subprocess.run(
+            ["bash", script_sh, "--dry-run", "--think", "high", "--ref", self.ref_path, "--history", self.hist_path, "--incident", self.inc_path],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res_cli.returncode, res_cli.stderr)
+        self.assertIn("think=high", res_cli.stderr)
+
+        res_bad = subprocess.run(
+            ["bash", script_sh, "--dry-run", "--think", "none", "--ref", self.ref_path, "--history", self.hist_path, "--incident", self.inc_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertNotEqual(0, res_bad.returncode)
 
     def test_streaming_on_row_and_max_items_cli(self):
         out_tsv = os.path.join(self.tmpdir, "stream.tsv")

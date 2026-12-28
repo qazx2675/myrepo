@@ -4,6 +4,16 @@
 # worklog-autofill 규칙 기반으로 Glimmer 1.5(Ollama)를 실행하고 TSV 결과를 생성합니다.
 set -euo pipefail
 
+# ============================================================================
+# 사용자 기본 설정 (이곳에서 직접 수정 가능)
+# ============================================================================
+# 추론 강도: low | medium | high | xhigh | default
+# (default 지정 시 API 요청에서 think 필드를 빼고 모델 기본값 사용)
+THINK_LEVEL="${THINK_LEVEL:-low}"
+# 기본 Ollama 모델명 (fix_glimmer_thinking.sh 로 생성한 thinking 지원 태그)
+DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
+# ============================================================================
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY_SCRIPT="${SCRIPT_DIR}/worklog_ai_tsv.py"
 TEMP_TARGETS_FILE=""
@@ -59,9 +69,11 @@ usage() {
   --settings PATH                worklog-autofill 설정 JSON (업무량_설정.json)
   --output PATH                  결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
   --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
-  --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c)
+  --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
+  --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
   --threads N                    num_thread (기본: 6)
   --num-ctx N                    num_ctx (기본: 8192)
+  --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
   --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1800)
   --max-items N                  처리 건수 상한 (기본: 0=제한없음)
   --mode ai|rule-only            실행 모드 (기본: ai)
@@ -70,7 +82,7 @@ usage() {
   --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
   -h, --help                     도움말 출력
 
-※ 추가 옵션(--top-k, --hist-m, --start-row, --default-date 등)은 worklog_ai_tsv.py로 전달됩니다.
+※ 추가 옵션(--temperature, --sample-top-k, --sample-top-p, --top-k, --hist-m, --start-row, --default-date 등)은 worklog_ai_tsv.py로 전달됩니다.
 EOF
 }
 
@@ -104,7 +116,8 @@ main() {
   local settings_file=""
   local output_file=""
   local host="127.0.0.1:11434"
-  local model="muse-glimmer-1.5:local-6c"
+  local model="$DEFAULT_MODEL"
+  local think_level="$THINK_LEVEL"
   local mode="ai"
   local dry_run=0
   local no_prompt=0
@@ -140,6 +153,8 @@ main() {
         require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
       --model)
         require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
+      --think)
+        require_opt_arg "$1" "$#"; think_level="$2"; shift 2 ;;
       --mode)
         require_opt_arg "$1" "$#"; mode="$2"; shift 2 ;;
       --dry-run)
@@ -152,6 +167,14 @@ main() {
         extra_args+=("$1"); shift ;;
     esac
   done
+
+  case "$think_level" in
+    low|medium|high|xhigh|default) ;;
+    *)
+      printf '[ERROR] --think(THINK_LEVEL) 값은 low, medium, high, xhigh, default 중 하나여야 합니다: %s\n' "$think_level" >&2
+      exit 1
+      ;;
+  esac
 
   if ! command -v python3 >/dev/null 2>&1; then
     printf '[ERROR] python3 명령을 찾을 수 없습니다. (RHEL 8 표준: sudo dnf install -y python3)\n' >&2
@@ -299,7 +322,7 @@ main() {
 
       if [[ "$dry_run" -eq 0 ]]; then
         printf '\n7) 실행 모드 선택\n'
-        printf '   [1] Glimmer 1.5 AI 실행 (기본, 6코어 / num_ctx 8192)\n'
+        printf '   [1] Glimmer 1.5 AI 실행 (기본, think=%s / 6코어 / num_ctx 8192)\n' "$think_level"
         printf '   [2] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
         printf '   [3] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
         local m_choice=""
@@ -350,11 +373,24 @@ main() {
         printf '[WARN] 서비스 확인: systemctl status ollama  또는  --mode rule-only / --dry-run 사용\n' >&2
       fi
     fi
+    if command -v ollama >/dev/null 2>&1; then
+      local installed_models=""
+      installed_models="$(ollama list 2>/dev/null | awk 'NR>1 {print $1}' || true)"
+      if [[ -n "$installed_models" ]]; then
+        if ! grep -Fxq "$model" <<< "$installed_models"; then
+          if grep -Fxq "muse-glimmer-1.5:local-6c" <<< "$installed_models"; then
+            printf '[WARN] 모델 %s 이(가) 아직 없습니다 (기존 muse-glimmer-1.5:local-6c 감지).\n' "$model" >&2
+            printf '[WARN] 먼저 bash fix_glimmer_thinking.sh 를 실행하거나 --model muse-glimmer-1.5:local-6c --think default 옵션을 쓰세요.\n' >&2
+          fi
+        fi
+      fi
+    fi
   fi
 
-  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s\n' \
+  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s\n' \
     "$(basename "$ref_file")" "$(basename "$hist_file")" "${#inc_files[@]}" \
-    "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" >&2
+    "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
+    "$model" "$think_level" >&2
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
@@ -364,6 +400,7 @@ main() {
     --output "$output_file"
     --host "$host"
     --model "$model"
+    --think "$think_level"
     --mode "$mode"
   )
   if [[ -n "$targets_file" ]]; then
