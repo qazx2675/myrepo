@@ -7,7 +7,7 @@
 - Glimmer 1.5(Ollama)는 바이너리(ZIP)인 .xlsx 파일을 직접 읽지 못합니다.
 - 특히 과거 업무량 엑셀이 수천~수만 행이면 8192 컨텍스트를 초과해 잘리거나 매우 느려집니다.
 - 따라서 함께 제공되는 스크립트(bash script.sh 또는 ./worklog_ai_tsv.py)가
-  [1/3] 3개+ .xlsx 파일을 표준 라이브러리로 파싱해 TSV로 변환(01_converted_tsv/)하고,
+  [1/3] 3개+ .xlsx 파일을 표준 라이브러리로 파싱하되, targets.txt 지정 시 C열 인시던트번호 정확 일치 행만 남기고 무관한 행은 모두 버린 뒤 TSV로 변환(01_converted_tsv/)하고,
   [2/3] 인시던트 1건마다 "기준표 후보 상위 N건 + 유사 과거 업무량 M건"만 뽑아
         아래 프롬프트로 Ollama를 호출·기록(02_ai_calls/ai_log.jsonl)한 뒤,
   [3/3] 검증·중복정리·요약(03_final_summary/확인필요_목록.tsv, 최종요약.txt)과

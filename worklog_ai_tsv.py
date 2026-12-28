@@ -1537,31 +1537,41 @@ def _decode_csv_bytes(data):
         return data.decode("cp949")
 
 
-def _load_incident_csv_bytes(data):
+def _load_incident_csv_bytes(data, filter_keys=None, stats_out=None):
     text = _decode_csv_bytes(data)
     reader = csv.reader(io.StringIO(text))
     rows = list(reader)
     if len(rows) > CSV_FIRST_ROW and len(rows[CSV_FIRST_ROW]) == 1 and "\t" in rows[CSV_FIRST_ROW][0]:
         rows = list(csv.reader(io.StringIO(text), delimiter="\t"))
     items = []
+    scanned = 0
     for line in rows[CSV_FIRST_ROW:]:
         no = clean_no(cell_at(line, CSV_COL_NO))
         if not no:
             continue
+        scanned += 1
+        if filter_keys is not None and inc_key(no) not in filter_keys:
+            continue
         user, dept = split_user_dept(cell_at(line, CSV_COL_USER))
         detail = clean_detail(cell_at(line, CSV_COL_DETAIL))
         items.append({"no": no, "user": user, "dept": dept, "detail": detail})
+    if stats_out is not None:
+        stats_out["scanned"] = scanned
+        stats_out["dropped"] = scanned - len(items)
     return items, ""
 
 
-def load_incident_file(path):
+def load_incident_file(path, filter_keys=None, stats_out=None):
     with open(path, "rb") as f:
         data = f.read()
     is_zip = data.startswith(b"PK\x03\x04") or data.startswith(b"PK\x05\x06")
     if not is_zip and not data.startswith(OLE_MAGIC):
-        items, sheet_name = _load_incident_csv_bytes(data)
-        if not items:
+        local_stats = {}
+        items, sheet_name = _load_incident_csv_bytes(data, filter_keys=filter_keys, stats_out=local_stats)
+        if local_stats.get("scanned", 0) == 0:
             raise WorklogXlsxError("인시던트 파일(%s)의 C열에서 번호를 찾지 못했습니다." % os.path.basename(path))
+        if stats_out is not None:
+            stats_out.update(local_stats)
         return items, sheet_name
 
     sheets = read_xlsx_sheets(
@@ -1573,37 +1583,50 @@ def load_incident_file(path):
     )
     chosen_items = None
     chosen_sheet = ""
+    chosen_scanned = 0
     for sh_name, rows, _ in sheets:
         items = []
+        scanned = 0
         has_real = False
         for line in rows[CSV_FIRST_ROW:]:
             no = clean_no(cell_at(line, CSV_COL_NO))
             if not no:
                 continue
-            user, dept = split_user_dept(cell_at(line, CSV_COL_USER))
-            detail = clean_detail(cell_at(line, CSV_COL_DETAIL))
+            scanned += 1
             if RE_INC_NO.match(no):
                 has_real = True
+            if filter_keys is not None and inc_key(no) not in filter_keys:
+                continue
+            user, dept = split_user_dept(cell_at(line, CSV_COL_USER))
+            detail = clean_detail(cell_at(line, CSV_COL_DETAIL))
             items.append({"no": no, "user": user, "dept": dept, "detail": detail})
-        if items and (has_real or chosen_items is None):
+        if scanned > 0 and (has_real or chosen_items is None):
             chosen_items = items
+            chosen_scanned = scanned
             chosen_sheet = sh_name if len(sheets) >= 2 else ""
         if has_real:
             break
-    if not chosen_items:
+    if chosen_items is None or chosen_scanned == 0:
         raise WorklogXlsxError(
             "인시던트 파일(%s)의 3번째 줄 이후 C열에서 번호를 찾지 못했습니다." % os.path.basename(path)
         )
+    if stats_out is not None:
+        stats_out["scanned"] = chosen_scanned
+        stats_out["dropped"] = chosen_scanned - len(chosen_items)
     return chosen_items, chosen_sheet
 
 
-def merge_incidents_with_stats(paths, on_file=None):
+def merge_incidents_with_stats(paths, on_file=None, filter_keys=None):
     """복수 인시던트 파일 병합 (뒤 파일 우선, 빈 값은 기존 값 유지) + 파일별 통계 반환."""
+    active_keys = None
+    if filter_keys is not None:
+        active_keys = set(inc_key(k) for k in filter_keys if inc_key(k))
     pool = {}
     order = []
     stats = []
     for idx, p in enumerate(paths, 1):
-        items, sheet_name = load_incident_file(p)
+        f_meta = {}
+        items, sheet_name = load_incident_file(p, filter_keys=active_keys, stats_out=f_meta)
         if on_file is not None:
             on_file(idx, p, items, sheet_name)
         added = 0
@@ -1627,9 +1650,13 @@ def merge_incidents_with_stats(paths, on_file=None):
                 pool[k] = it
                 order.append(k)
                 added += 1
+        scanned = f_meta.get("scanned", len(items))
+        dropped = f_meta.get("dropped", scanned - len(items))
         stats.append({
             "path": p,
             "sheet": sheet_name,
+            "scanned": scanned,
+            "dropped": dropped,
             "count": len(items),
             "added": added,
             "merged": merged,
@@ -1638,8 +1665,8 @@ def merge_incidents_with_stats(paths, on_file=None):
     return pool, order, stats
 
 
-def merge_incidents(paths):
-    pool, order, _ = merge_incidents_with_stats(paths)
+def merge_incidents(paths, filter_keys=None):
+    pool, order, _ = merge_incidents_with_stats(paths, filter_keys=filter_keys)
     return pool, order
 
 
@@ -2388,6 +2415,7 @@ def write_stage3_outputs(
     ref_cnt=0,
     hist_cnt=0,
     inc_cnt=0,
+    filter_stats=None,
 ):
     """3단계: 확인필요_목록.tsv 및 최종요약.txt 생성."""
     sum_dir = os.path.join(work_dir, "03_final_summary")
@@ -2426,6 +2454,11 @@ def write_stage3_outputs(
     ]
     for p in stage1_paths.get("incidents", []):
         lines.append("  - 인시던트   : %s" % p)
+    if filter_stats and filter_stats.get("filtered"):
+        lines.append(
+            "  - targets필터: 전체 %d건 -> 일치 %d건 유지, %d건 제외 (무관 행 폐기)"
+            % (filter_stats.get("scanned", 0), filter_stats.get("kept", 0), filter_stats.get("dropped", 0))
+        )
     lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
     lines.append("")
     lines.append("[2/3] AI 프롬프트 호출")
@@ -2475,12 +2508,12 @@ def load_system_prompt(path):
 
 def build_arg_parser():
     p = argparse.ArgumentParser(
-        description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->.tsv 변환 -> Glimmer 1.5 AI 호출 -> 정리/최종 결과)"
+        description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->targets 필터링 .tsv 변환 -> Glimmer 1.5 AI 호출 -> 정리/최종 결과)"
     )
     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
     p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
     p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
-    p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (생략 시 인시던트 파일 전체 처리)")
+    p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (지정 시 C열 정확 일치 행만 유지, 무관 행 즉시 제외)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
     p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
     p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
@@ -2515,6 +2548,25 @@ def main(argv=None):
 
     sys.stderr.write("\n[1/3] .xlsx -> .tsv 변환 및 규칙 데이터 로드 중...\n")
 
+    targets = None
+    target_keys = None
+    if args.targets:
+        try:
+            with open(args.targets, "r", encoding="utf-8-sig") as f:
+                targets, warns = parse_targets_text(f.read())
+        except OSError as exc:
+            sys.stderr.write("[ERROR] 대상 파일 읽기 실패: %s\n" % exc)
+            return 1
+        for w in warns:
+            sys.stderr.write("[WARN] %s\n" % w)
+        if args.max_items and args.max_items > 0:
+            targets = targets[:args.max_items]
+        target_keys = set(inc_key(t["no"]) for t in targets if inc_key(t["no"]))
+        sys.stderr.write(
+            "[INFO] targets 필터 준비: 대상 %d건 (고유 번호 %d개) — C열 정확 일치 행만 유지하고 나머지 무관 행은 모두 제외합니다.\n"
+            % (len(targets), len(target_keys))
+        )
+
     def _export_one_inc(idx, src_path, items, _sheet_name):
         if not conv_dir:
             return
@@ -2531,18 +2583,48 @@ def main(argv=None):
     try:
         refs = load_reference_xlsx(args.ref)
         history = load_history_xlsx(args.history) if args.history else []
-        pool, inc_order, inc_stats = merge_incidents_with_stats(args.incident, on_file=_export_one_inc)
+        pool, inc_order, inc_stats = merge_incidents_with_stats(
+            args.incident, on_file=_export_one_inc, filter_keys=target_keys,
+        )
         settings = load_settings(args.settings)
         system_prompt = load_system_prompt(args.system_prompt_file)
     except (OSError, WorklogXlsxError, ValueError) as exc:
         sys.stderr.write("[ERROR] %s\n" % exc)
         return 1
 
+    total_scanned = 0
+    total_kept = 0
+    total_dropped = 0
     for st in inc_stats:
+        total_scanned += st.get("scanned", st["count"])
+        total_kept += st["count"]
+        total_dropped += st.get("dropped", 0)
         sh_info = (", 시트: %s" % st["sheet"]) if st["sheet"] else ""
+        if target_keys is not None:
+            sys.stderr.write(
+                "[INFO] 인시던트 필터링: %s (전체 %d건 -> 일치 %d건, 제외 %d건 / 신규 %d, 병합 %d, 최대 상세길이 %d자%s)\n"
+                % (
+                    os.path.basename(st["path"]),
+                    st.get("scanned", st["count"]), st["count"], st.get("dropped", 0),
+                    st["added"], st["merged"], st["max_detail_chars"], sh_info,
+                )
+            )
+        else:
+            sys.stderr.write(
+                "[INFO] 인시던트 파일: %s (%d건 읽음, 신규 %d, 병합 %d, 최대 상세길이 %d자%s)\n"
+                % (os.path.basename(st["path"]), st["count"], st["added"], st["merged"], st["max_detail_chars"], sh_info)
+            )
+
+    filter_stats = {
+        "filtered": target_keys is not None,
+        "scanned": total_scanned,
+        "kept": total_kept,
+        "dropped": total_dropped,
+    }
+    if target_keys is not None:
         sys.stderr.write(
-            "[INFO] 인시던트 파일: %s (%d건 읽음, 신규 %d, 병합 %d, 최대 상세길이 %d자%s)\n"
-            % (os.path.basename(st["path"]), st["count"], st["added"], st["merged"], st["max_detail_chars"], sh_info)
+            "[INFO] [1/3] 필터링 합계: 전체 %d건 -> 유지 %d건 (%d건 제외)\n"
+            % (total_scanned, total_kept, total_dropped)
         )
 
     stage1_paths = {}
@@ -2557,20 +2639,10 @@ def main(argv=None):
             sys.stderr.write("[ERROR] 변환 TSV 저장 실패: %s\n" % exc)
             return 1
 
-    if args.targets:
-        try:
-            with open(args.targets, "r", encoding="utf-8-sig") as f:
-                targets, warns = parse_targets_text(f.read())
-        except OSError as exc:
-            sys.stderr.write("[ERROR] 대상 파일 읽기 실패: %s\n" % exc)
-            return 1
-        for w in warns:
-            sys.stderr.write("[WARN] %s\n" % w)
-    else:
+    if targets is None:
         targets = [{"date": args.default_date, "no": pool[k]["no"]} for k in inc_order]
-
-    if args.max_items and args.max_items > 0:
-        targets = targets[:args.max_items]
+        if args.max_items and args.max_items > 0:
+            targets = targets[:args.max_items]
 
     hist_summary = ("%d행" % len(history)) if args.history else "제외"
     sys.stderr.write(
@@ -2580,6 +2652,11 @@ def main(argv=None):
 
     matcher = WorklogMatcher(refs, history, settings)
     run_mode = "dry-run" if args.dry_run else args.mode
+    if not args.targets and run_mode == "ai" and len(targets) >= 100:
+        sys.stderr.write(
+            "[WARN] --targets 미지정으로 전체 %d건을 AI 처리합니다. "
+            "대상만 추린 targets.txt 지정 또는 --mode rule-only 먼저 실행을 권장합니다.\n" % len(targets)
+        )
     if args.dry_run:
         sys.stderr.write("\n[2/3] AI 프롬프트 미리보기 생성 중 (DRY-RUN, Ollama 미호출)...\n")
         _, previews = process_targets(
@@ -2710,6 +2787,7 @@ def main(argv=None):
             ref_cnt=len(refs),
             hist_cnt=len(history),
             inc_cnt=len(pool),
+            filter_stats=filter_stats,
         )
         sys.stderr.write(summary_text)
     else:

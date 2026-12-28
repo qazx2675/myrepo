@@ -529,9 +529,80 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(conv_dir, "인시던트_병합.tsv")))
         inc_tsvs = [n for n in os.listdir(conv_dir) if n.startswith("인시던트_0")]
         self.assertEqual(2, len(inc_tsvs))
+        self.assertIn("필터링 합계: 전체 4건 -> 유지 2건 (2건 제외)", res.stderr)
+        with open(os.path.join(conv_dir, "인시던트_병합.tsv"), "r", encoding="utf-8-sig") as f:
+            merged_txt = f.read()
+        self.assertIn("REQ9000001", merged_txt)
+        self.assertIn("REQ9000010", merged_txt)
+        self.assertNotIn("REQ9000002", merged_txt)
+        self.assertNotIn("REQ9000003", merged_txt)
         self.assertTrue(os.path.isfile(os.path.join(sum_dir, "확인필요_목록.tsv")))
         with open(os.path.join(sum_dir, "최종요약.txt"), "r", encoding="utf-8-sig") as f:
-            self.assertIn("과거업무량 : (제외됨)", f.read())
+            sum_txt = f.read()
+            self.assertIn("과거업무량 : (제외됨)", sum_txt)
+            self.assertIn("targets필터: 전체 4건 -> 일치 2건 유지, 2건 제외", sum_txt)
+
+    def test_targets_exact_filtering_and_zero_match_file(self):
+        inc_a = os.path.join(self.tmpdir, "inc_a.xlsx")
+        inc_b = os.path.join(self.tmpdir, "inc_b.xlsx")
+        make_test_xlsx(
+            inc_a,
+            [(
+                "목록",
+                "visible",
+                [
+                    ["제목"],
+                    ["c%d" % i for i in range(11)],
+                    ["보통", "완료", "REQ123", "", "", "", "", "가/팀", "", "", "부분일치 오탐 테스트"],
+                    ["보통", "완료", "REQ1234", "", "", "", "", "나/팀", "", "", "web01 서버 OS 보안 패치 요청"],
+                    ["보통", "완료", "REQ9999", "", "", "", "", "다/팀", "", "", "본문에 REQ1234 언급만 있는 무관 행"],
+                ],
+                {},
+            )],
+        )
+        make_test_xlsx(
+            inc_b,
+            [(
+                "목록",
+                "visible",
+                [
+                    ["제목"],
+                    ["c%d" % i for i in range(11)],
+                    ["보통", "완료", "REQ5555", "", "", "", "", "라/팀", "", "", "일치 0건 파일 테스트"],
+                ],
+                {},
+            )],
+        )
+        targets_path = os.path.join(self.tmpdir, "targets_filter.txt")
+        with open(targets_path, "w", encoding="utf-8") as f:
+            f.write("2026-12-28 req1234\n")
+        out_tsv = os.path.join(self.tmpdir, "filtered.tsv")
+        res = subprocess.run(
+            [
+                sys.executable, os.path.join(ROOT_DIR, "worklog_ai_tsv.py"),
+                "--mode", "rule-only",
+                "--ref", self.ref_path,
+                "--incident", inc_a, inc_b,
+                "--targets", targets_path,
+                "--output", out_tsv,
+                "--work-dir", os.path.join(self.tmpdir, "filtered_work"),
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res.returncode, res.stderr)
+        self.assertIn("필터링 합계: 전체 4건 -> 유지 1건 (3건 제외)", res.stderr)
+        conv_dir = os.path.join(self.tmpdir, "filtered_work", "01_converted_tsv")
+        with open(os.path.join(conv_dir, "인시던트_01_inc_a.tsv"), "r", encoding="utf-8-sig") as f:
+            inc1_txt = f.read()
+        self.assertIn("REQ1234", inc1_txt)
+        self.assertNotIn("REQ123\t", inc1_txt)
+        self.assertNotIn("REQ9999", inc1_txt)
+        with open(os.path.join(conv_dir, "인시던트_02_inc_b.tsv"), "r", encoding="utf-8-sig") as f:
+            inc2_lines = f.read().splitlines()
+        self.assertEqual(1, len(inc2_lines))  # header only (0 matched)
+        with open(os.path.join(conv_dir, "인시던트_병합.tsv"), "r", encoding="utf-8-sig") as f:
+            merged_lines = f.read().splitlines()
+        self.assertEqual(2, len(merged_lines))  # header + REQ1234 only
 
     def test_full_3stage_ai_pipeline_and_consolidation(self):
         # consolidate_final_row & needs_review_row 단위 검증

@@ -65,7 +65,7 @@ usage() {
   bash script.sh [옵션]          # 인자 지정 3단계 실행
 
 파이프라인 단계:
-  [1/3] 입력 .xlsx -> .tsv 변환  (<work_dir>/01_converted_tsv/)
+  [1/3] 입력 .xlsx -> .tsv 변환  (targets 지정 시 일치 행만 유지, 무관 행 즉시 제외)
   [2/3] AI 프롬프트 호출·로그    (<work_dir>/02_ai_calls/ai_log.jsonl)
   [3/3] 정리·최종 결과 생성      (최종 TSV + <work_dir>/03_final_summary/)
 
@@ -73,7 +73,7 @@ usage() {
   --ref PATH                     기준표.xlsx 경로 (필수)
   --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
   --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
-  --targets PATH                 날짜 인시던트번호 목록 텍스트 파일
+  --targets PATH                 날짜 인시던트번호 목록 (지정 시 C열 정확 일치 행만 유지)
   --settings PATH                worklog-autofill 설정 JSON (업무량_설정.json)
   --output PATH                  최종 결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
   --work-dir DIR                 단계별 산출물 폴더 경로 (기본: <output>_work)
@@ -212,6 +212,7 @@ main() {
 
     if [[ -z "$ref_file" ]]; then
       ref_file="$(read_required_file "1) 기준표.xlsx 경로")"
+      printf '   -> 선택됨: %s\n' "$ref_file"
     fi
 
     if (( ${#inc_files[@]} == 0 )); then
@@ -261,9 +262,9 @@ main() {
     if [[ "$cli_specified" -eq 0 ]]; then
       if [[ -z "$targets_file" ]]; then
         printf '\n3) 처리 대상(날짜 인시던트번호) 입력 방식 선택\n'
-        printf '   [1] targets.txt 파일 경로 지정\n'
-        printf '   [2] 날짜 인시던트번호 직접 여러 줄 붙여넣기 (빈 줄 입력 시 종료)\n'
-        printf '   [Enter] 인시던트 파일 전체 처리 (대량 파일이면 시간 주의)\n'
+        printf '   [1] targets.txt 파일 경로 지정 (권장 — 일치하는 인시던트만 남기고 무관 행 전부 제외)\n'
+        printf '   [2] 날짜 인시던트번호 직접 여러 줄 붙여넣기 (일치 행만 유지, 빈 줄 입력 시 종료)\n'
+        printf '   [Enter] 인시던트 파일 전체 처리 (대량 파일이면 AI 시간 매우 오래 걸림 주의)\n'
         local t_choice=""
         if read -r -p "   선택 [Enter/1/2]: " t_choice; then
           t_choice="$(clean_path "$t_choice")"

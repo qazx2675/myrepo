@@ -93,7 +93,7 @@ bash fix_glimmer_thinking.sh
 폐쇄망 RHEL 8.10에서 `openpyxl`/`pandas` 설치 없이 Python 3 표준 라이브러리만으로 동작합니다.
 
 `bash script.sh`를 실행하면 최종 결과 TSV(`<output>.tsv`)와 함께 같은 위치의 `<output>_work/` 폴더에 단계별 산출물이 자동 저장됩니다(`--work-dir`로 변경, `--no-work-dir`로 비활성화).
-1. **`[1/3]` `.xlsx` → `.tsv` 변환 (`01_converted_tsv/`)**: `기준표.tsv`(수식 보존), `인시던트_01_*.tsv`…, `인시던트_병합.tsv` (`과거업무량`은 기본 제외, CLI `--history` 지정 시에만 `과거업무량.tsv` 추가 생성)
+1. **`[1/3]` `.xlsx` → `.tsv` 변환 (`01_converted_tsv/`)**: `targets.txt`(또는 직접 입력) 지정 시 **인시던트 C열 정확 일치 행만 남기고 무관한 행은 모두 폐기**한 뒤 `기준표.tsv`(수식 보존), `인시던트_01_*.tsv`…, `인시던트_병합.tsv` 저장 (`과거업무량`은 기본 제외, CLI `--history` 지정 시에만 `과거업무량.tsv` 추가 생성)
 2. **`[2/3]` AI 프롬프트 호출 (`02_ai_calls/`)**: `system_prompt.txt`, 건별 요청·원본 응답·소요 시간·폴백 여부가 담긴 `ai_log.jsonl` (`--dry-run` 시 `prompt_preview.txt`)
 3. **`[3/3]` 정리 및 최종 결과 생성**:
    - 최종 결과 TSV(`<output>.tsv`): 셀 개행·탭 정제, 기본 `OO` 보장, 상태 태그 중복 제거, 원본 날짜/요청자/부서/인시던트번호 유지, 수식 행 번호 보정
