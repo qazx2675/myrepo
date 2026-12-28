@@ -151,23 +151,32 @@ bash script.sh --mode ai --prompt-mode compact --think medium \
 - DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
 
 ## Laya (`laya-multilingual`, 322M) FP32 ONNX 올인원 오프라인 패키지 (Go)
-외부 Python 패키지(`pip`/`PyTorch`/`numpy`/`tokenizers`) 없이, **Go 단일 실행 파일(`laya-runner`) + 기본 `python3` 표준 라이브러리**만으로 기존 `script.sh`와 동일한 대화형/CLI 흐름을 병렬(`4워커 × 2스레드`, `inter_op=1`)로 실행하는 폐쇄망 반입 패키지입니다. 대용량 모델 가중치(`1.2GB`)와 압축 파일은 Git 저장소가 아닌 **GitHub Releases**에 올라가 있습니다.
+외부 Python 패키지(`pip`/`PyTorch`/`numpy`/`tokenizers`) 없이, **Go 단일 실행 파일(`laya-runner`) + 기본 `python3` 표준 라이브러리**만으로 기존 `script.sh`와 동일한 대화형/CLI 흐름을 병렬(`4워커 × 2스레드`, `inter_op=1`)로 실행하는 폐쇄망 반입 패키지입니다. **빌드된 바이너리와 분할 압축된 올인원 패키지 모두 이 브랜치(`ollama-glimmer-rhel8`)에 바로 포함되어 있습니다.**
 
-- **릴리스 페이지**: https://github.com/qazx2675/myrepo/releases/tag/laya-fp32-v1
-- **단일 압축 파일**: `laya-multilingual-go-rhel8-fp32.tar.gz` (`791M`, `829105034 bytes`, 압축 해제 후 `1.3G`, INT8 제외 **FP32 ONNX 전용**)
-- **무결성 체크섬**: `SHA256SUMS.txt` (`3e2e711e8e1f5bf428b44e1a839964c70c77c08a34d6a23230cb849479c67270`)
-- **포함 구성**: `laya-runner` (Rocky 8 / `GOAMD64=v1`, `GLIBC_2.14`), `lib/libonnxruntime.so.1.32.0`, `models/multilingual/` (FP32 ONNX + 토크나이저), `script.sh`, `worklog_ai_tsv.py`, `install.sh`, `run_laya_parallel.sh`, `worklog_laya_adapter.patch`, `README.txt`, `src/`
+- **사전 빌드 바이너리·라이브러리**:
+  - `laya-go/laya-runner` (`5.9M`, Rocky Linux 8.10 빌드 / `GOAMD64=v1`, 최대 `GLIBC_2.14`)
+  - `laya-go/lib/libonnxruntime.so.1.32.0` (`34M`, `libonnxruntime.so` 심볼릭 링크 포함)
+- **분할 압축된 올인원 패키지 (GitHub 100MB 단일 파일 제한 대응)**:
+  - `dist/laya-multilingual-go-rhel8-fp32.tar.gz.part.00` ~ `.08` (9개 × 90MB 이하, 합계 `791M` / `829105034 bytes`, 압축 해제 후 `1.3G`, INT8 제외 **FP32 ONNX 전용**)
+  - `dist/SHA256SUMS.txt` (`3e2e711e8e1f5bf428b44e1a839964c70c77c08a34d6a23230cb849479c67270`)
+  - `dist/unpack.sh` (분할 파일 병합·SHA-256 무결성 검증·압축 해제 자동화)
+- **압축 파일 내부 구성**: `laya-runner`, `lib/libonnxruntime.so.1.32.0`, `models/multilingual/` (FP32 ONNX + 토크나이저), `script.sh`, `worklog_ai_tsv.py`, `install.sh`, `run_laya_parallel.sh`, `worklog_laya_adapter.patch`, `README.txt`, `src/`
 
-### 반입 후 2단계 실행
+### 다운로드 및 반입 후 실행 (2단계)
 ```bash
-# 1) (선택) 체크섬 확인 후 압축 해제 및 오프라인 점검·1건 스모크 테스트
-sha256sum -c SHA256SUMS.txt
+# [외부 PC] 한 번에 내려받아 단일 .tar.gz 로 병합·검증 (ZIP 다운로드 후 실행해도 동일)
+git clone -b ollama-glimmer-rhel8 --depth 1 --single-branch https://github.com/qazx2675/myrepo.git
+cd myrepo
+bash dist/unpack.sh --assemble-only
+
+# [폐쇄망 RHEL 8.10 서버] 단일 .tar.gz 반입 후 2단계 실행
 tar -xzf laya-multilingual-go-rhel8-fp32.tar.gz
 cd laya-multilingual-go-rhel8-fp32
 bash install.sh
-
-# 2) 기존 script.sh 와 동일한 대화형 실행 (백그라운드 Laya 4워커 × 2스레드 자동 기동)
 ./laya-runner
+
+# (또는 클론한 폴더째 반입한 경우)
+bash dist/unpack.sh && cd laya-multilingual-go-rhel8-fp32 && bash install.sh && ./laya-runner
 
 # CLI 직접 실행 예시
 ./laya-runner \
