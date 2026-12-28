@@ -8,15 +8,20 @@ set -euo pipefail
 # ============================================================================
 # 사용자 기본 설정 (이곳에서 직접 수정 가능)
 # ============================================================================
+# 실행 모드: hybrid (기본, 점수 확실=규칙 즉시 확정 / 애매=AI 호출) | ai (전체 AI) | rule-only (규칙만)
+RUN_MODE="${RUN_MODE:-hybrid}"
 # 추론 강도: low | medium | high | xhigh | default
 # (default 지정 시 API 요청에서 think 필드를 빼고 모델 기본값 사용)
 THINK_LEVEL="${THINK_LEVEL:-low}"
-# 프롬프트 모드: compact (기본, 초단축 + 빈 섹션 생략 + reason 생략) | full (상세 규칙 + reason 포함)
-PROMPT_MODE="${PROMPT_MODE:-compact}"
+# 프롬프트 모드: id-only (기본, AI는 ID+confidence만 출력·문장은 파이썬 치환)
+#               | compact (초단축+work 출력) | full (상세 규칙+reason 출력)
+PROMPT_MODE="${PROMPT_MODE:-id-only}"
 # AI 프롬프트에 넣을 기준표 후보 수 (규칙 채점은 기준표 전체 사용)
 TOP_K="${TOP_K:-6}"
 # AI 프롬프트에 넣을 상세 본문 최대 글자 수 (규칙 채점·슬롯 추출은 원문 전체 사용)
-MAX_DETAIL_CHARS="${MAX_DETAIL_CHARS:-900}"
+MAX_DETAIL_CHARS="${MAX_DETAIL_CHARS:-1500}"
+# 컨텍스트 길이 (비워두면 기본값 8192 유지 — 속도 효과가 없으므로 필요할 때만 숫자 입력, 예: 4096)
+NUM_CTX="${NUM_CTX:-}"
 # 기본 Ollama 모델명 (fix_glimmer_thinking.sh / 신규 setup_ollama_glimmer.sh 생성 태그)
 DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
 # 단계별 산출물 폴더 저장 여부 (1=01_converted_tsv / 02_ai_calls / 03_final_summary 저장, 0=미저장)
@@ -67,12 +72,12 @@ require_opt_arg() {
 usage() {
   cat <<'EOF'
 사용법:
-  bash script.sh                 # 대화형(read) 3단계 실행 (권장)
+  bash script.sh                 # 대화형(read) 3단계 실행 (권장, 기본 hybrid + id-only)
   bash script.sh [옵션]          # 인자 지정 3단계 실행
 
 파이프라인 단계:
   [1/3] 입력 .xlsx -> .tsv 변환  (targets 지정 시 일치 행만 유지, 무관 행 즉시 제외)
-  [2/3] AI 프롬프트 호출·로그    (<work_dir>/02_ai_calls/ai_log.jsonl)
+  [2/3] 하이브리드/AI 호출·로그  (<work_dir>/02_ai_calls/ai_log.jsonl)
   [3/3] 정리·최종 결과 생성      (최종 TSV + <work_dir>/03_final_summary/)
 
 옵션:
@@ -87,14 +92,14 @@ usage() {
   --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
   --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
   --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
-  --prompt-mode MODE             프롬프트 모드 compact|full (기본: compact)
+  --prompt-mode MODE             프롬프트 모드 id-only|compact|full (기본: id-only)
   --top-k N                      AI 프롬프트 기준표 후보 수 (기본: 6)
-  --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 900)
+  --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1500)
   --threads N                    num_thread (기본: 6)
-  --num-ctx N                    num_ctx (기본: 8192)
+  --num-ctx N                    num_ctx (비워두면 기본 8192 유지)
   --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
   --max-items N                  처리 건수 상한 (기본: 0=제한없음)
-  --mode ai|rule-only            실행 모드 (기본: ai)
+  --mode hybrid|ai|rule-only     실행 모드 (기본: hybrid)
   --no-status-col                10번째 상태(참고) 열 제외 (A~I 9열만 출력)
   --no-prompt                    누락값이 있어도 대화형 질문 없이 즉시 실패
   --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
@@ -142,7 +147,8 @@ main() {
   local prompt_mode="$PROMPT_MODE"
   local top_k="$TOP_K"
   local max_detail_chars="$MAX_DETAIL_CHARS"
-  local mode="ai"
+  local num_ctx="$NUM_CTX"
+  local mode="$RUN_MODE"
   local dry_run=0
   local no_prompt=0
   local cli_specified=0
@@ -189,6 +195,8 @@ main() {
         require_opt_arg "$1" "$#"; top_k="$2"; shift 2 ;;
       --max-detail-chars)
         require_opt_arg "$1" "$#"; max_detail_chars="$2"; shift 2 ;;
+      --num-ctx)
+        require_opt_arg "$1" "$#"; num_ctx="$2"; shift 2 ;;
       --mode)
         require_opt_arg "$1" "$#"; mode="$2"; shift 2 ;;
       --dry-run)
@@ -202,6 +210,13 @@ main() {
     esac
   done
 
+  case "$mode" in
+    hybrid|ai|rule-only) ;;
+    *)
+      printf '[ERROR] --mode(RUN_MODE) 값은 hybrid, ai, rule-only 중 하나여야 합니다: %s\n' "$mode" >&2
+      exit 1
+      ;;
+  esac
   case "$think_level" in
     low|medium|high|xhigh|default) ;;
     *)
@@ -210,9 +225,9 @@ main() {
       ;;
   esac
   case "$prompt_mode" in
-    compact|full) ;;
+    id-only|compact|full) ;;
     *)
-      printf '[ERROR] --prompt-mode(PROMPT_MODE) 값은 compact 또는 full 이어야 합니다: %s\n' "$prompt_mode" >&2
+      printf '[ERROR] --prompt-mode(PROMPT_MODE) 값은 id-only, compact, full 중 하나여야 합니다: %s\n' "$prompt_mode" >&2
       exit 1
       ;;
   esac
@@ -223,6 +238,12 @@ main() {
   if ! [[ "$max_detail_chars" =~ ^[0-9]+$ ]]; then
     printf '[ERROR] --max-detail-chars(MAX_DETAIL_CHARS) 값은 0 이상의 정수여야 합니다: %s\n' "$max_detail_chars" >&2
     exit 1
+  fi
+  if [[ -n "$num_ctx" ]]; then
+    if ! [[ "$num_ctx" =~ ^[0-9]+$ ]] || (( num_ctx < 256 )); then
+      printf '[ERROR] --num-ctx(NUM_CTX) 값은 비워두거나 256 이상의 정수여야 합니다: %s\n' "$num_ctx" >&2
+      exit 1
+    fi
   fi
 
   if ! command -v python3 >/dev/null 2>&1; then
@@ -370,16 +391,19 @@ main() {
 
       if [[ "$dry_run" -eq 0 ]]; then
         printf '\n6) 실행 모드 선택\n'
-        printf '   [1] Glimmer 1.5 AI 실행 (기본, think=%s / 6코어 / num_ctx 8192)\n' "$think_level"
-        printf '   [2] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
-        printf '   [3] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
+        printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, think=%s / prompt=%s)\n' "$think_level" "$prompt_mode"
+        printf '   [2] 전체 AI 실행 (모든 대상 Glimmer 1.5 AI 호출)\n'
+        printf '   [3] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
+        printf '   [4] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
         local m_choice=""
-        if read -r -p "   선택 [1/2/3, Enter=1]: " m_choice; then
+        if read -r -p "   선택 [1/2/3/4, Enter=기본(${mode})]: " m_choice; then
           m_choice="$(clean_path "$m_choice")"
           case "$m_choice" in
-            2) mode="rule-only" ;;
-            3) dry_run=1 ;;
-            *) mode="ai" ;;
+            1) mode="hybrid" ;;
+            2) mode="ai" ;;
+            3) mode="rule-only" ;;
+            4) dry_run=1 ;;
+            *) ;;
           esac
         fi
       fi
@@ -432,8 +456,8 @@ main() {
     exit 1
   fi
 
-  # AI 모드일 때 Ollama 응답 사전 확인 (미기동 시 안내)
-  if [[ "$dry_run" -eq 0 && "$mode" == "ai" ]]; then
+  # AI/하이브리드 모드일 때 Ollama 응답 사전 확인 (미기동 시 안내)
+  if [[ "$dry_run" -eq 0 && ( "$mode" == "ai" || "$mode" == "hybrid" ) ]]; then
     local ipv6_any='[::]'
     local api_host="$host"
     api_host="${api_host/"0.0.0.0"/127.0.0.1}"
@@ -462,10 +486,14 @@ main() {
   if [[ -n "$hist_file" ]]; then
     hist_label="$(basename "$hist_file")"
   fi
-  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
+  local ctx_label="8192(기본)"
+  if [[ -n "$num_ctx" ]]; then
+    ctx_label="$num_ctx"
+  fi
+  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
     "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
     "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
-    "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "${work_dir:-미저장}" >&2
+    "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
@@ -480,6 +508,9 @@ main() {
     --max-detail-chars "$max_detail_chars"
     --mode "$mode"
   )
+  if [[ -n "$num_ctx" ]]; then
+    cmd+=(--num-ctx "$num_ctx")
+  fi
   if [[ -n "$hist_file" ]]; then
     cmd+=(--history "$hist_file")
   fi

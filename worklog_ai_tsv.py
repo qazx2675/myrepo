@@ -60,10 +60,11 @@ DEFAULT_SAMPLE_TEMP = 1.0
 DEFAULT_SAMPLE_TOP_K = 64
 DEFAULT_SAMPLE_TOP_P = 0.95
 VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
-DEFAULT_PROMPT_MODE = "compact"
+DEFAULT_MODE = "hybrid"
+DEFAULT_PROMPT_MODE = "id-only"
 DEFAULT_TOP_K = 6
 DEFAULT_HIST_M = 5
-DEFAULT_MAX_DETAIL_CHARS = 900
+DEFAULT_MAX_DETAIL_CHARS = 1500
 DEFAULT_OUTPUT_HEADER_9 = [
     "날짜", "인프라구분", "구분", "세부내용", "작업내용",
     "처리시간", "요청자", "부서", "구분(인시던트)",
@@ -173,6 +174,24 @@ COMPACT_SYSTEM_PROMPT = (
     "4) 생각 짧게, JSON 객체 1개만 출력(설명·코드블록 금지).\n"
     '스키마:{"candidate_id":정수|-1,"confidence":"sure"|"unsure","work":"한줄","infra":"OO또는허용값"}'
 )
+
+ID_ONLY_SYSTEM_PROMPT = (
+    "IT업무량 분류기. 추측금지.\n"
+    "규칙:\n"
+    "1) [후보]의 id 중 가장 맞는 1개만 선택. 적합한 후보가 없으면 -1, confidence=\"unsure\".\n"
+    "2) 1위가 애매하거나 서로 다른 작업이 섞였으면 confidence=\"unsure\".\n"
+    "3) 인사말·서명·연락처·제외단어는 무시.\n"
+    "4) 생각 짧게, JSON 객체 1개만 출력(설명·코드블록 금지).\n"
+    '스키마:{"candidate_id":정수|-1,"confidence":"sure"|"unsure"}'
+)
+
+
+def default_system_prompt_for(prompt_mode):
+    if prompt_mode == "id-only":
+        return ID_ONLY_SYSTEM_PROMPT
+    if prompt_mode == "compact":
+        return COMPACT_SYSTEM_PROMPT
+    return DEFAULT_SYSTEM_PROMPT
 
 # ---------------------------------------------------------------------------
 # Basic helpers
@@ -1840,7 +1859,7 @@ def build_user_prompt(
     prompt_mode=DEFAULT_PROMPT_MODE,
 ):
     prompt_detail = compact_detail_for_prompt(clean_detail_text, max_chars=max_detail_chars, cands=cands)
-    if prompt_mode == "compact":
+    if prompt_mode in ("id-only", "compact"):
         parts = [
             "[번호] %s" % incident["no"],
             "[상세]\n%s" % (prompt_detail or "(빈 내용)"),
@@ -1858,7 +1877,7 @@ def build_user_prompt(
                 for h in examples
             ]
             parts.append("[과거]\n%s" % "\n".join(ex_lines))
-        if infra_list:
+        if prompt_mode == "compact" and infra_list:
             parts.append("[인프라] %s" % ", ".join(infra_list))
         if ignore_list:
             parts.append("[제외] %s" % ", ".join(ignore_list))
@@ -2037,7 +2056,7 @@ def process_targets(
     targets,
     pool,
     matcher,
-    mode="ai",
+    mode=DEFAULT_MODE,
     host=DEFAULT_HOST,
     model=DEFAULT_MODEL,
     threads=DEFAULT_THREADS,
@@ -2046,7 +2065,7 @@ def process_targets(
     top_k=DEFAULT_TOP_K,
     hist_m=DEFAULT_HIST_M,
     start_row=2,
-    system_prompt=DEFAULT_SYSTEM_PROMPT,
+    system_prompt=None,
     ai_caller=None,
     max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
     on_row=None,
@@ -2059,10 +2078,13 @@ def process_targets(
     stats_out=None,
     prompt_mode=DEFAULT_PROMPT_MODE,
 ):
+    if system_prompt is None:
+        system_prompt = default_system_prompt_for(prompt_mode)
     if ai_caller is None:
         ai_caller = call_ollama_chat
 
     if stats_out is not None:
+        stats_out.setdefault("hybrid_rule", 0)
         stats_out.setdefault("ai_ok", 0)
         stats_out.setdefault("ai_no_match", 0)
         stats_out.setdefault("ai_invalid_candidate", 0)
@@ -2115,6 +2137,7 @@ def process_targets(
         ai_raw = None
         ai_error = ""
         sent_prompt = ""
+        row_src = ""
 
         if mode == "dry-run":
             user_prompt = build_user_prompt(
@@ -2128,6 +2151,7 @@ def process_targets(
             notes.append("미리보기(규칙)")
             confidence = "unsure" if rule_unsure else "sure"
         elif mode == "rule-only":
+            row_src = "규칙"
             if top_cand and top_cand["points"] >= 25:
                 chosen_ref = top_cand
                 work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
@@ -2137,7 +2161,16 @@ def process_targets(
                 notes.insert(0, NEED_CHECK)
             if stats_out is not None:
                 stats_out["rule_only"] += 1
+        elif mode == "hybrid" and top_cand is not None and not rule_unsure:
+            chosen_ref = top_cand
+            work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+            confidence = "sure"
+            notes.append("규칙확정(%d점)" % top_cand["points"])
+            row_src = "규칙확정"
+            if stats_out is not None:
+                stats_out["hybrid_rule"] += 1
         else:
+            row_src = "AI"
             user_prompt = build_user_prompt(
                 inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
                 max_detail_chars=max_detail_chars, prompt_mode=prompt_mode,
@@ -2158,12 +2191,17 @@ def process_targets(
                     cid = int(cid.strip())
                 if isinstance(cid, int) and cid in cand_by_id:
                     chosen_ref = cand_by_id[cid]
-                    ai_work = one_line(ai_res.get("work", ""))
-                    work = ai_work if ai_work else fill_template_from_detail(chosen_ref["template"], inc["detail"])
-                    infra = _validate_infra(ai_res.get("infra", "OO"), clean_text, matcher.infra_list)
                     confidence = "sure" if ai_res.get("confidence") == "sure" else "unsure"
                     reason = one_line(ai_res.get("reason", ""))
-                    notes.append("AI판단" + ("(" + reason + ")" if reason else ""))
+                    if prompt_mode == "id-only":
+                        work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                        infra = _validate_infra(ai_res.get("infra", "OO"), clean_text, matcher.infra_list)
+                        notes.append("AI판단(ID)" if not reason else "AI판단(ID: %s)" % reason)
+                    else:
+                        ai_work = one_line(ai_res.get("work", ""))
+                        work = ai_work if ai_work else fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                        infra = _validate_infra(ai_res.get("infra", "OO"), clean_text, matcher.infra_list)
+                        notes.append("AI판단" + ("(" + reason + ")" if reason else ""))
                     ai_status = "ok"
                     if stats_out is not None:
                         stats_out["ai_ok"] += 1
@@ -2249,9 +2287,10 @@ def process_targets(
         if on_row is not None:
             on_row(row_out)
         if progress_stream is not None:
+            src_tag = (", %s" % row_src) if row_src else ""
             progress_stream.write(
-                "[%d/%d] %s -> %s / %s (%.1fs, 원문 %d자)\n"
-                % (idx + 1, total_cnt, tgt["no"], gubun, detail_cat, elapsed, len(inc["detail"]))
+                "[%d/%d] %s -> %s / %s (%.1fs%s, 원문 %d자)\n"
+                % (idx + 1, total_cnt, tgt["no"], gubun, detail_cat, elapsed, src_tag, len(inc["detail"]))
             )
             progress_stream.flush()
 
@@ -2502,7 +2541,28 @@ def write_stage3_outputs(
     lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
     lines.append("")
     lines.append("[2/3] AI 프롬프트 호출")
-    if run_mode == "ai":
+    if run_mode == "hybrid":
+        ai_calls = (
+            stage2_stats.get("ai_ok", 0)
+            + stage2_stats.get("ai_no_match", 0)
+            + stage2_stats.get("ai_invalid_candidate", 0)
+            + stage2_stats.get("ai_error", 0)
+        )
+        lines.append(
+            "  - 규칙확정(AI생략)=%d / AI호출=%d (정상=%d, 매칭없음=%d, 잘못된후보=%d, 오류=%d) / 첨부없음=%d / 소요=%.1fs"
+            % (
+                stage2_stats.get("hybrid_rule", 0),
+                ai_calls,
+                stage2_stats.get("ai_ok", 0),
+                stage2_stats.get("ai_no_match", 0),
+                stage2_stats.get("ai_invalid_candidate", 0),
+                stage2_stats.get("ai_error", 0),
+                stage2_stats.get("missing", 0),
+                stage2_stats.get("elapsed_sec", 0.0),
+            )
+        )
+        lines.append("  - 호출 로그  : %s" % (ai_log_path or "(미저장)"))
+    elif run_mode == "ai":
         lines.append(
             "  - 정상=%d / 매칭없음=%d / 잘못된후보(폴백)=%d / 오류(폴백)=%d / 첨부없음=%d / 소요=%.1fs"
             % (
@@ -2541,14 +2601,14 @@ def write_stage3_outputs(
 
 def load_system_prompt(path, prompt_mode=DEFAULT_PROMPT_MODE):
     if not path:
-        return COMPACT_SYSTEM_PROMPT if prompt_mode == "compact" else DEFAULT_SYSTEM_PROMPT
+        return default_system_prompt_for(prompt_mode)
     with open(path, "r", encoding="utf-8-sig") as f:
         return f.read().strip()
 
 
 def build_arg_parser():
     p = argparse.ArgumentParser(
-        description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->targets 필터링 .tsv 변환 -> Glimmer 1.5 AI 호출 -> 정리/최종 결과)"
+        description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->targets 필터링 .tsv 변환 -> 하이브리드/AI 호출 -> 정리/최종 결과)"
     )
     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
     p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
@@ -2556,13 +2616,23 @@ def build_arg_parser():
     p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (지정 시 C열 정확 일치 행만 유지, 무관 행 즉시 제외)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
     p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
-    p.add_argument("--prompt-mode", choices=["compact", "full"], default=DEFAULT_PROMPT_MODE, help="프롬프트 모드 (기본: compact, reason/빈 섹션 생략)")
+    p.add_argument(
+        "--prompt-mode",
+        choices=["id-only", "compact", "full"],
+        default=DEFAULT_PROMPT_MODE,
+        help="프롬프트 모드 (기본: id-only=ID+confidence만 AI 출력·문장은 파이썬 치환, compact=초단축+work출력, full=상세+reason)",
+    )
     p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
     p.add_argument("--work-dir", default="", help="단계별 산출물 저장 폴더 (01_converted_tsv / 02_ai_calls / 03_final_summary)")
     p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
     p.add_argument("--no-status-col", action="store_true", help="10번째 상태(참고) 열을 빼고 A~I 9열만 출력")
     p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
-    p.add_argument("--mode", choices=["ai", "rule-only"], default="ai", help="실행 모드 (기본: ai)")
+    p.add_argument(
+        "--mode",
+        choices=["hybrid", "ai", "rule-only"],
+        default=DEFAULT_MODE,
+        help="실행 모드 (기본: hybrid=점수 확실 시 규칙 즉시 확정·애매한 건만 AI 호출, ai=전체 AI, rule-only=규칙만)",
+    )
     p.add_argument("--dry-run", action="store_true", help="Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력")
     p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
     p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)")
@@ -2575,7 +2645,7 @@ def build_arg_parser():
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 6)")
     p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
-    p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 900, 0=제한없음)")
+    p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1500, 0=제한없음)")
     p.add_argument("--max-items", type=int, default=0, help="처리 건수 상한 (테스트/대량 방지용, 기본: 0=제한없음)")
     p.add_argument("--default-date", default="", help="--targets 미지정 시 채울 기본 날짜 (예: 2026-12-28)")
     return p
@@ -2583,6 +2653,15 @@ def build_arg_parser():
 
 def main(argv=None):
     args = build_arg_parser().parse_args(argv)
+    if args.num_ctx < 256:
+        sys.stderr.write("[ERROR] --num-ctx 값은 256 이상의 정수여야 합니다: %s\n" % args.num_ctx)
+        return 1
+    if args.top_k < 1:
+        sys.stderr.write("[ERROR] --top-k 값은 1 이상의 정수여야 합니다: %s\n" % args.top_k)
+        return 1
+    if args.max_detail_chars < 0:
+        sys.stderr.write("[ERROR] --max-detail-chars 값은 0 이상의 정수여야 합니다: %s\n" % args.max_detail_chars)
+        return 1
     work_dir = args.work_dir.strip() if args.work_dir else ""
     incident_tsv_paths = []
     conv_dir = os.path.join(work_dir, "01_converted_tsv") if work_dir else ""
@@ -2693,10 +2772,10 @@ def main(argv=None):
 
     matcher = WorklogMatcher(refs, history, settings)
     run_mode = "dry-run" if args.dry_run else args.mode
-    if not args.targets and run_mode == "ai" and len(targets) >= 100:
+    if not args.targets and run_mode in ("ai", "hybrid") and len(targets) >= 100:
         sys.stderr.write(
-            "[WARN] --targets 미지정으로 전체 %d건을 AI 처리합니다. "
-            "대상만 추린 targets.txt 지정 또는 --mode rule-only 먼저 실행을 권장합니다.\n" % len(targets)
+            "[WARN] --targets 미지정으로 전체 %d건을 %s 처리합니다. "
+            "대상만 추린 targets.txt 지정 또는 --mode rule-only 먼저 실행을 권장합니다.\n" % (len(targets), run_mode)
         )
     if args.dry_run:
         sys.stderr.write("\n[2/3] AI 프롬프트 미리보기 생성 중 (DRY-RUN, Ollama 미호출)...\n")
@@ -2740,10 +2819,15 @@ def main(argv=None):
         sys.stderr.write("[3/3] DRY-RUN 완료 (실제 AI 호출 및 최종 TSV 생성은 생략됨)\n")
         return 0
 
-    if run_mode == "ai":
+    if run_mode == "hybrid":
         sys.stderr.write(
-            "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, 대상 %d건)...\n"
-            % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, len(targets))
+            "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
+            % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
+        )
+    elif run_mode == "ai":
+        sys.stderr.write(
+            "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
+            % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
         )
     else:
         sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 대상 %d건)...\n" % len(targets))
@@ -2759,7 +2843,7 @@ def main(argv=None):
 
     ai_log_fp = None
     ai_log_path = ""
-    if work_dir and run_mode == "ai":
+    if work_dir and run_mode in ("ai", "hybrid"):
         ai_dir = os.path.join(work_dir, "02_ai_calls")
         os.makedirs(ai_dir, exist_ok=True)
         with open(os.path.join(ai_dir, "system_prompt.txt"), "w", encoding="utf-8") as f:
@@ -2779,7 +2863,7 @@ def main(argv=None):
             out_fp.write("\t".join(tsv_cell(c) for c in row_out[:col_count]) + "\n")
             out_fp.flush()
 
-        show_progress = sys.stderr if (run_mode == "ai" or len(targets) >= 50) else None
+        show_progress = sys.stderr if (run_mode in ("ai", "hybrid") or len(targets) >= 50) else None
         process_targets(
             targets=targets,
             pool=pool,

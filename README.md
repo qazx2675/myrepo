@@ -94,17 +94,17 @@ bash fix_glimmer_thinking.sh
 
 `bash script.sh`를 실행하면 최종 결과 TSV(`<output>.tsv`)와 함께 같은 위치의 `<output>_work/` 폴더에 단계별 산출물이 자동 저장됩니다(`--work-dir`로 변경, `--no-work-dir`로 비활성화).
 1. **`[1/3]` `.xlsx` → `.tsv` 변환 (`01_converted_tsv/`)**: `targets.txt`(또는 직접 입력) 지정 시 **인시던트 C열 정확 일치 행만 남기고 무관한 행은 모두 폐기**한 뒤 `기준표.tsv`(수식 보존), `인시던트_01_*.tsv`…, `인시던트_병합.tsv` 저장 (`과거업무량`은 기본 제외, CLI `--history` 지정 시에만 `과거업무량.tsv` 추가 생성)
-2. **`[2/3]` AI 프롬프트 호출 (`02_ai_calls/`)**: `system_prompt.txt`, 건별 요청·원본 응답·소요 시간·폴백 여부가 담긴 `ai_log.jsonl` (`--dry-run` 시 `prompt_preview.txt`)
+2. **`[2/3]` 하이브리드/AI 프롬프트 호출 (`02_ai_calls/`)**: 기본 `hybrid` 모드는 규칙 점수가 확실한 건(`60점 이상` & 1·2위 격차 `10% 초과`)은 AI를 건너뛰고 즉시 확정하며, 애매한 건만 Ollama를 호출합니다. AI 호출 건은 `system_prompt.txt`, 건별 요청·원본 응답·소요 시간·폴백 여부가 담긴 `ai_log.jsonl`에 기록됩니다(`--dry-run` 시 `prompt_preview.txt`).
 3. **`[3/3]` 정리 및 최종 결과 생성**:
-   - 최종 결과 TSV(`<output>.tsv`): 셀 개행·탭 정제, 기본 `OO` 보장, 상태 태그 중복 제거, 원본 날짜/요청자/부서/인시던트번호 유지, 수식 행 번호 보정
+   - 최종 결과 TSV(`<output>.tsv`): 셀 개행·탭 정제, 기본 `OO` 보장, 상태 태그 중복 제거, 원본 날짜/요청자/부서/인시던트번호 유지, 수식 행 번호 보정 (중복 `targets` 행도 누락 없이 유지)
    - `03_final_summary/확인필요_목록.tsv`: 검토가 필요한 행만 `원본행` 번호와 함께 별도 추출 (`과거추정시간` 단독 행은 오탐 제외)
-   - `03_final_summary/최종요약.txt`: 1/2/3단계 건수, AI 성공·폴백·오류 집계, 날짜별 처리시간 목표 대비 요약
+   - `03_final_summary/최종요약.txt`: 1/2/3단계 건수, 규칙확정(AI생략)·AI 호출 성공·폴백·오류 집계, 날짜별 처리시간 목표 대비 요약
 
 ### 대화형(`read`) 실행 (권장)
 ```bash
 bash script.sh
 ```
-> 추론 강도(`THINK_LEVEL="low"`), 프롬프트 모드(`PROMPT_MODE="compact"`), 후보 수(`TOP_K="6"`), 상세 발췌 길이(`MAX_DETAIL_CHARS="900"`), 기본 모델(`DEFAULT_MODEL="muse-glimmer-1.5:local-6c-r"`), 단계별 폴더 저장 여부(`SAVE_STAGE_FILES="1"`)는 [script.sh](script.sh) 상단 변수에서 직접 수정하거나 CLI 옵션(`--think`, `--prompt-mode`, `--top-k`, `--max-detail-chars`)으로 바꿀 수 있습니다. (Glimmer 1.5 권장 샘플링 `temperature=1`, `top_k=64`, `top_p=0.95`, 건당 타임아웃 `600초` 기본 적용)
+> 실행 모드(`RUN_MODE="hybrid"`), 추론 강도(`THINK_LEVEL="low"`), 프롬프트 모드(`PROMPT_MODE="id-only"`), 후보 수(`TOP_K="6"`), 상세 발췌 길이(`MAX_DETAIL_CHARS="1500"`), 컨텍스트(`NUM_CTX=""` — 비워두면 기본 `8192` 유지), 기본 모델(`DEFAULT_MODEL="muse-glimmer-1.5:local-6c-r"`), 단계별 폴더 저장 여부(`SAVE_STAGE_FILES="1"`)는 [script.sh](script.sh) 상단 변수에서 직접 수정하거나 CLI 옵션(`--mode`, `--think`, `--prompt-mode`, `--top-k`, `--max-detail-chars`, `--num-ctx`)으로 바꿀 수 있습니다. (Glimmer 1.5 권장 샘플링 `temperature=1`, `top_k=64`, `top_p=0.95`, 건당 타임아웃 `600초` 기본 적용)
 
 실행하면 순서대로 물어봅니다. (`과거업무량.xlsx`는 기본 제외)
 1. `기준표.xlsx` 경로 (따옴표/공백 포함 붙여넣기·`~/` 지원)
@@ -112,25 +112,35 @@ bash script.sh
 3. 처리 대상 입력 방식 (`[1]` `targets.txt` 파일 / `[2]` `날짜 인시던트번호` 여러 줄 직접 붙여넣기 / `[Enter]` 전체)
 4. `(선택)` `업무량_설정.json` 경로
 5. 최종 결과 TSV 저장 경로 (Enter 시 `worklog_result_YYYYMMDD_HHMMSS.tsv`, 단계별 파일은 `*_work/` 자동 저장)
-6. 실행 모드 (`[1]` Glimmer 1.5 AI 실행, 기본 `think=low` / `[2]` `rule-only` 규칙만 즉시 확인 / `[3]` `dry-run` 프롬프트 미리보기)
+6. 실행 모드 (`[1]` 하이브리드 기본 / `[2]` 전체 AI 실행 / `[3]` `rule-only` 규칙만 즉시 확인 / `[4]` `dry-run` 프롬프트 미리보기)
 
 ### 대량 인시던트 파일(2만+ 셀 / 긴 상세 내용) 최적화
 - 인시던트 `.xlsx`는 XML 파싱 단계에서 **`C`(번호)·`H`(이름/부서)·`K`(상세 내용) 3개 열만 읽고** 나머지 열은 즉시 버리며, 1단계 개별 TSV 변환도 **1회 파싱 중 스트리밍 저장**합니다.
-- 기본 `compact` 프롬프트 모드는 초단축 시스템 프롬프트, 빈 섹션 생략, `요청자/부서` 고정 필드 제외, 출력 `"reason"` 생략으로 입력·출력 토큰을 함께 줄입니다. (`--prompt-mode full`로 기존 상세 프롬프트 + `reason` 복원 가능)
-- 상세 내용이 매우 길어도 **규칙 채점·슬롯 추출은 전체 원문 기준**으로 하고, AI 프롬프트에는 앞부분 + 후보 키워드 매칭 줄 + 뒷부분만 발췌(`--max-detail-chars`, 기본 `900자`)해 전달합니다.
+- 프롬프트 모드 3종:
+  - **`id-only` (기본)**: AI는 `{"candidate_id":정수|-1,"confidence":"sure"|"unsure"}`만 출력하고, 작업내용 문장은 파이썬(`fill_template_from_detail`)이 양식에 맞춰 즉시 치환합니다. (`[인프라]`·`요청자/부서`·빈 섹션·`work`·`reason` 생략)
+  - **`compact`**: 초단축 시스템 프롬프트로 AI가 `work`와 `infra`까지 작성합니다. (`reason`·빈 섹션·`요청자/부서` 생략)
+  - **`full`**: 기존 상세 규칙 프롬프트 + `work` + `infra` + `reason` 출력.
+- 상세 내용이 매우 길어도 **규칙 채점·슬롯 추출은 전체 원문 기준**으로 하고, AI 프롬프트에는 앞부분 + 후보 키워드 매칭 줄 + 뒷부분만 발췌(`--max-detail-chars`, 기본 `1500자`)해 전달합니다.
 - 완료된 행과 AI 호출 로그는 **1건씩 즉시 TSV/`ai_log.jsonl`에 기록·flush**되며 진행률·소요 시간이 표시되므로, 도중에 `Ctrl+C`로 중단해도 완료된 결과·`확인필요_목록.tsv`·`최종요약.txt`가 안전하게 남습니다.
 
 ### CLI 인자 직접 실행 예시
 ```bash
-# 인시던트 2개 이상 지정 + rule-only 확인 (과거업무량 제외 기본)
+# 인시던트 2개 이상 지정 + 기본 hybrid / id-only 실행
+bash script.sh \
+  --ref /data/기준표.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
+  --targets /data/targets.txt \
+  --output /data/result.tsv
+
+# 규칙만 빠르게 확인 (AI 미호출)
 bash script.sh --mode rule-only \
   --ref /data/기준표.xlsx \
   --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
   --targets /data/targets.txt \
   --output /data/result.tsv
 
-# AI 추론 강도 변경 예시 (low | medium | high | xhigh | default)
-bash script.sh --think medium \
+# 전체 AI + compact(AI가 work까지 작성) + 추론 강도 변경 예시
+bash script.sh --mode ai --prompt-mode compact --think medium \
   --ref /data/기준표.xlsx \
   --incident /data/인시던트_1.xlsx \
   --targets /data/targets.txt

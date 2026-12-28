@@ -8,12 +8,14 @@
 - 특히 과거 업무량 엑셀이 수천~수만 행이면 8192 컨텍스트를 초과해 잘리거나 매우 느려집니다.
 - 따라서 함께 제공되는 스크립트(bash script.sh 또는 ./worklog_ai_tsv.py)가
   [1/3] 3개+ .xlsx 파일을 표준 라이브러리로 파싱하되, targets.txt 지정 시 C열 인시던트번호 정확 일치 행만 남기고 무관한 행은 모두 버린 뒤 TSV로 변환(01_converted_tsv/)하고,
-  [2/3] 인시던트 1건마다 "기준표 후보 상위 N건 + 유사 과거 업무량 M건"만 뽑아
-        아래 프롬프트로 Ollama를 호출·기록(02_ai_calls/ai_log.jsonl)한 뒤,
+  [2/3] 기본 hybrid 모드에서는 규칙 점수가 확실한 건(60점 이상 & 1·2위 격차 10% 초과)은 AI 호출 없이 확정하고,
+        애매한 건만 "기준표 후보 상위 N건 + 유사 과거 업무량 M건"으로 Ollama를 호출·기록(02_ai_calls/ai_log.jsonl)한 뒤,
   [3/3] 검증·중복정리·요약(03_final_summary/확인필요_목록.tsv, 최종요약.txt)과
         최종 결과 TSV를 함께 생성합니다.
-  (기본값: think=low, prompt=compact, top_k=6, max_detail_chars=900, temperature=1.0, sample_top_k=64, top_p=0.95, 타임아웃 600초)
-  ※ 아래 2~3절은 상세형(--prompt-mode full) 기준 템플릿입니다. 기본값(compact)은 핵심 규칙만 압축하고 빈 섹션·요청자/부서·reason 필드를 생략해 속도를 높입니다.
+  (기본값: mode=hybrid, think=low, prompt=id-only, top_k=6, max_detail_chars=1500, num_ctx=8192, temperature=1.0, sample_top_k=64, top_p=0.95, 타임아웃 600초)
+  ※ 아래 2~3절은 상세형(--prompt-mode full) 기준 템플릿입니다.
+     - id-only(기본): AI는 {"candidate_id":정수|-1,"confidence":"sure"|"unsure"}만 출력하고, 작업내용 문장은 파이썬이 양식으로 즉시 치환합니다.
+     - compact: 초단축 프롬프트로 AI가 work와 infra까지 작성합니다(reason·빈 섹션·요청자/부서 생략).
 
 
 --------------------------------------------------------------------------------
