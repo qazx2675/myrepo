@@ -960,10 +960,12 @@ class TestWorklogAiTsv(unittest.TestCase):
                 log_recs = [json.loads(line) for line in f if line.strip()]
             self.assertEqual(2, len(log_recs))
             self.assertTrue(all(r["no"] == "REQ9000020" for r in log_recs))
+            self.assertTrue(all(r.get("prompt_mode") == "id-only" for r in log_recs))
 
             with open(os.path.join(work_dir, "03_final_summary", "최종요약.txt"), "r", encoding="utf-8-sig") as f:
                 sum_txt = f.read()
             self.assertIn("규칙확정(AI생략)=1 / AI호출=2", sum_txt)
+            self.assertIn("첨부없음=1", sum_txt)
         finally:
             server.shutdown()
             server.server_close()
@@ -976,7 +978,15 @@ class TestWorklogAiTsv(unittest.TestCase):
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 recorded.append(body)
-                ai_obj = {"candidate_id": 0, "confidence": "sure", "work": "HALLUCINATED", "infra": "임의인프라"}
+                # "가상 서버"는 matcher.infra_list 및 REQ9000001 원문에 모두 존재하므로
+                # id-only 가 infra/reason 을 진짜로 무시하는지 검증할 수 있다.
+                ai_obj = {
+                    "candidate_id": 0,
+                    "confidence": "sure",
+                    "work": "HALLUCINATED",
+                    "infra": "가상 서버",
+                    "reason": "HALLUCINATED_REASON",
+                }
                 resp = json.dumps({"message": {"content": json.dumps(ai_obj)}}, ensure_ascii=False).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -1004,6 +1014,8 @@ class TestWorklogAiTsv(unittest.TestCase):
             self.assertEqual("web01 등 12대 OS 재설치 (Rocky 8.10)", rows[0][4])
             self.assertNotIn("HALLUCINATED", rows[0][4])
             self.assertEqual("OO", rows[0][1])
+            self.assertIn("AI판단(ID)", rows[0][9])
+            self.assertNotIn("HALLUCINATED", rows[0][9])
             self.assertEqual(4096, recorded[0]["options"]["num_ctx"])
         finally:
             server.shutdown()
@@ -1038,18 +1050,258 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertEqual(0, res_cli.returncode, res_cli.stderr)
         self.assertIn("ctx=6144", res_cli.stderr)
 
-        # 잘못된 --num-ctx / --mode 차단
-        res_bad_ctx = subprocess.run(
-            ["bash", script_sh, "--dry-run", "--num-ctx", "100", "--ref", self.ref_path, "--incident", self.inc_path],
+        # 앞자리 0(0800, 08) 입력 시 Bash 8진수 오류 없이 통과
+        res_leading_zero = subprocess.run(
+            ["bash", script_sh, "--dry-run", "--num-ctx", "0800", "--top-k", "08",
+             "--ref", self.ref_path, "--incident", self.inc_path],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
-        self.assertNotEqual(0, res_bad_ctx.returncode)
+        self.assertEqual(0, res_leading_zero.returncode, res_leading_zero.stderr)
 
-        res_bad_mode = subprocess.run(
-            ["bash", script_sh, "--dry-run", "--mode", "bad", "--ref", self.ref_path, "--incident", self.inc_path],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        # 잘못된 --num-ctx / NUM_CTX / 누락 값 / --mode 차단
+        for bad_args, extra_env in [
+            (["--num-ctx", "100"], None),
+            (["--num-ctx", "abc"], None),
+            (["--num-ctx"], None),
+            ([], {"NUM_CTX": "abc"}),
+            (["--mode", "bad"], None),
+        ]:
+            env_use = os.environ.copy()
+            if extra_env:
+                env_use.update(extra_env)
+            res_bad = subprocess.run(
+                ["bash", script_sh, "--dry-run", "--ref", self.ref_path, "--incident", self.inc_path] + bad_args,
+                env=env_use, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertNotEqual(0, res_bad.returncode, "expected failure for %r %r" % (bad_args, extra_env))
+
+    def test_id_only_and_hybrid_edge_cases(self):
+        from unittest import mock
+
+        refs = w.load_reference_xlsx(self.ref_path)
+        pool, _ = w.merge_incidents([self.inc_path])
+        matcher = w.WorklogMatcher(refs, [], {"infra": ["가상 서버"]})
+
+        # 1) id-only: -1(no_match), 999(invalid_candidate 폴백), unsure
+        responses = [
+            {"candidate_id": -1, "confidence": "sure"},
+            {"candidate_id": 999, "confidence": "sure"},
+            {"candidate_id": 0, "confidence": "unsure"},
+        ]
+        call_idx = [0]
+
+        def fake_caller(*args, **kwargs):
+            res = responses[call_idx[0]]
+            call_idx[0] += 1
+            return res
+
+        stats = {"ai_ok": 0, "ai_no_match": 0, "ai_invalid_candidate": 0, "ai_error": 0,
+                 "rule_only": 0, "hybrid_rule": 0, "missing": 0, "elapsed_sec": 0.0}
+        rows, _ = w.process_targets(
+            [
+                {"date": "2026-12-28", "no": "REQ9000001"},
+                {"date": "2026-12-28", "no": "REQ9000001"},
+                {"date": "2026-12-28", "no": "REQ9000001"},
+            ],
+            pool, matcher, mode="ai", prompt_mode="id-only", ai_caller=fake_caller, stats_out=stats,
         )
-        self.assertNotEqual(0, res_bad_mode.returncode)
+        self.assertEqual(3, call_idx[0])
+        self.assertIn("확인 필요", rows[0][9])
+        self.assertIn("AI매칭없음", rows[0][9])
+        self.assertIn("확인 필요", rows[1][9])
+        self.assertIn("AI잘못된후보(규칙폴백)", rows[1][9])
+        self.assertEqual("OS 재설치", rows[1][3])
+        self.assertTrue(rows[2][9].startswith("추정"))
+        self.assertIn("AI판단(ID)", rows[2][9])
+        self.assertEqual(1, stats["ai_no_match"])
+        self.assertEqual(1, stats["ai_invalid_candidate"])
+        self.assertEqual(1, stats["ai_ok"])
+
+        # 2) hybrid 경계: 60 vs 54 -> 규칙확정(AI 미호출), 60 vs 55 -> 애매(AI 호출)
+        cand_a = {
+            "id": 0,
+            "gubun": refs[0]["gubun"],
+            "detail": refs[0]["detail"],
+            "template": refs[0]["template"],
+            "time": refs[0].get("time", ""),
+            "points": 60,
+            "base_points": 60,
+            "why": "",
+            "freq": 0,
+        }
+        cand_b_54 = dict(cand_a, id=1, points=54, base_points=54)
+        cand_b_55 = dict(cand_a, id=1, points=55, base_points=55)
+
+        def rank_for_54(clean_text, top_k=6, hist_m=3):
+            unsure = cand_b_54["points"] > cand_a["points"] * 0.9
+            return clean_text, [cand_a, cand_b_54], [], unsure
+
+        def rank_for_55(clean_text, top_k=6, hist_m=3):
+            unsure = cand_b_55["points"] > cand_a["points"] * 0.9
+            return clean_text, [cand_a, cand_b_55], [], unsure
+
+        boundary_calls = [0]
+
+        def count_caller(*args, **kwargs):
+            boundary_calls[0] += 1
+            return {"candidate_id": 0, "confidence": "sure"}
+
+        orig_rank = matcher.rank
+        try:
+            matcher.rank = rank_for_54
+            r54, _ = w.process_targets(
+                [{"date": "2026-12-28", "no": "REQ9000001"}],
+                pool, matcher, mode="hybrid", prompt_mode="id-only", ai_caller=count_caller,
+            )
+            self.assertEqual(0, boundary_calls[0])
+            self.assertIn("규칙확정(60점)", r54[0][9])
+
+            matcher.rank = rank_for_55
+            r55, _ = w.process_targets(
+                [{"date": "2026-12-28", "no": "REQ9000001"}],
+                pool, matcher, mode="hybrid", prompt_mode="id-only", ai_caller=count_caller,
+            )
+            self.assertEqual(1, boundary_calls[0])
+            self.assertIn("AI판단(ID)", r55[0][9])
+        finally:
+            matcher.rank = orig_rank
+
+        # 3) hybrid 0 AI 호출 + 중복 규칙확정 행 유지 + ai_log.jsonl 빈 파일 생성/종료
+        targets_zero = os.path.join(self.tmpdir, "targets_zero.txt")
+        with open(targets_zero, "w", encoding="utf-8") as f:
+            f.write("2026-12-28 REQ9000001\n2026-12-29 REQ9000001\n")
+        out_zero = os.path.join(self.tmpdir, "hybrid_zero.tsv")
+        zero_reqs = []
+
+        class RecordingHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                zero_reqs.append(json.loads(self.rfile.read(length).decode("utf-8")))
+                resp = json.dumps({"message": {"content": '{"candidate_id": 0, "confidence": "sure"}'}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def log_message(self, fmt, *args):
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), RecordingHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            script_sh = os.path.join(ROOT_DIR, "script.sh")
+            res_zero = subprocess.run(
+                ["bash", script_sh, "--host", "127.0.0.1:%d" % port,
+                 "--ref", self.ref_path, "--incident", self.inc_path,
+                 "--targets", targets_zero, "--output", out_zero],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_zero.returncode, res_zero.stderr)
+            self.assertEqual(0, len(zero_reqs))
+            zero_work = os.path.join(self.tmpdir, "hybrid_zero_work")
+            with open(os.path.join(zero_work, "02_ai_calls", "ai_log.jsonl"), "r", encoding="utf-8") as f:
+                self.assertEqual("", f.read())
+            with open(os.path.join(zero_work, "03_final_summary", "최종요약.txt"), "r", encoding="utf-8-sig") as f:
+                self.assertIn("규칙확정(AI생략)=2 / AI호출=0", f.read())
+            with open(out_zero, "r", encoding="utf-8-sig") as f:
+                zero_lines = f.read().splitlines()
+            self.assertEqual(3, len(zero_lines))
+            self.assertIn("중복 2", zero_lines[1])
+            self.assertIn("중복 2", zero_lines[2])
+
+            # 4) script.sh --num-ctx 6144 가 실제 Ollama 요청 options.num_ctx 로 전달됨
+            out_ctx = os.path.join(self.tmpdir, "ai_ctx.tsv")
+            res_ctx = subprocess.run(
+                ["bash", script_sh, "--mode", "ai", "--num-ctx", "6144",
+                 "--host", "127.0.0.1:%d" % port,
+                 "--ref", self.ref_path, "--incident", self.inc_path,
+                 "--targets", targets_zero, "--output", out_ctx],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_ctx.returncode, res_ctx.stderr)
+            self.assertEqual(2, len(zero_reqs))
+            self.assertTrue(all(r["options"]["num_ctx"] == 6144 for r in zero_reqs))
+
+            # 5) 대화형 모드: step 6 빈 Enter -> RUN_MODE 유지, 잘못된 입력(9) -> WARN 출력 후 유지
+            out_inter = os.path.join(self.tmpdir, "inter_keep.tsv")
+            env_ai = os.environ.copy()
+            env_ai["RUN_MODE"] = "ai"
+            user_input = "\n".join([
+                self.ref_path,
+                self.inc_path,
+                "",
+                "1", targets_zero,
+                "",
+                out_inter,
+                "9",
+            ]) + "\n"
+            res_inter = subprocess.run(
+                ["bash", script_sh, "--host", "127.0.0.1:%d" % port],
+                input=user_input, env=env_ai,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_inter.returncode, res_inter.stderr)
+            self.assertIn("[WARN] 알 수 없는 선택(9)", res_inter.stderr)
+            self.assertIn("모드=ai", res_inter.stderr)
+
+            out_enter = os.path.join(self.tmpdir, "inter_enter.tsv")
+            user_enter = "\n".join([
+                self.ref_path,
+                self.inc_path,
+                "",
+                "1", targets_zero,
+                "",
+                out_enter,
+                "",
+            ]) + "\n"
+            res_enter = subprocess.run(
+                ["bash", script_sh, "--host", "127.0.0.1:%d" % port],
+                input=user_enter,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_enter.returncode, res_enter.stderr)
+            self.assertIn("모드=hybrid", res_enter.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # 6) KeyboardInterrupt 시 ai_log.jsonl 종료 및 부분 Stage 3 요약 저장
+        inc_kb = os.path.join(self.tmpdir, "inc_kb.xlsx")
+        make_test_xlsx(
+            inc_kb,
+            [
+                (
+                    "목록",
+                    "visible",
+                    [
+                        ["인시던트 목록"],
+                        ["우선순위", "상태", "번호", "분류", "등록일", "담당", "접수", "요청자/부서", "제목", "위치", "상세 내용"],
+                        ["보통", "완료", "REQ9000001", "서버", "", "", "", "가나다/팀", "", "", "가상 서버 web01 등 12대, Rocky 8.10 재설치 부탁드립니다."],
+                        ["보통", "완료", "REQ9000020", "서버", "", "", "", "홍길동/팀", "", "", "간단 요청 확인 부탁드립니다."],
+                    ],
+                    {},
+                ),
+            ],
+        )
+        targets_kb = os.path.join(self.tmpdir, "targets_kb.txt")
+        with open(targets_kb, "w", encoding="utf-8") as f:
+            f.write("2026-12-28 REQ9000001\n2026-12-28 REQ9000020\n")
+        out_kb = os.path.join(self.tmpdir, "kb_out.tsv")
+        kb_work = os.path.join(self.tmpdir, "kb_work")
+        with mock.patch.object(w, "call_ollama_chat", side_effect=KeyboardInterrupt):
+            rc = w.main([
+                "--mode", "hybrid", "--prompt-mode", "id-only",
+                "--ref", self.ref_path, "--incident", inc_kb,
+                "--targets", targets_kb, "--output", out_kb, "--work-dir", kb_work,
+            ])
+        self.assertEqual(130, rc)
+        with open(os.path.join(kb_work, "03_final_summary", "최종요약.txt"), "r", encoding="utf-8-sig") as f:
+            kb_sum = f.read()
+        self.assertIn("규칙확정(AI생략)=1 / AI호출=0", kb_sum)
+        self.assertTrue(os.path.isfile(os.path.join(kb_work, "02_ai_calls", "ai_log.jsonl")))
 
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")

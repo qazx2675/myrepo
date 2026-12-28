@@ -231,7 +231,7 @@ main() {
       exit 1
       ;;
   esac
-  if ! [[ "$top_k" =~ ^[0-9]+$ ]] || (( top_k < 1 )); then
+  if ! [[ "$top_k" =~ ^[0-9]+$ ]] || (( 10#$top_k < 1 )); then
     printf '[ERROR] --top-k(TOP_K) 값은 1 이상의 정수여야 합니다: %s\n' "$top_k" >&2
     exit 1
   fi
@@ -240,7 +240,7 @@ main() {
     exit 1
   fi
   if [[ -n "$num_ctx" ]]; then
-    if ! [[ "$num_ctx" =~ ^[0-9]+$ ]] || (( num_ctx < 256 )); then
+    if ! [[ "$num_ctx" =~ ^[0-9]+$ ]] || (( 10#$num_ctx < 256 )); then
       printf '[ERROR] --num-ctx(NUM_CTX) 값은 비워두거나 256 이상의 정수여야 합니다: %s\n' "$num_ctx" >&2
       exit 1
     fi
@@ -259,7 +259,7 @@ main() {
   # 대화형(read) 입력: 인자가 빠졌고 --no-prompt가 아닌 경우 실행 (과거업무량은 제외)
   if [[ "$no_prompt" -eq 0 ]]; then
     if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
-      printf '=== [1/3] .xlsx->.tsv 변환 -> [2/3] AI 프롬프트 호출 -> [3/3] 정리·최종 결과 ===\n'
+      printf '=== [1/3] .xlsx->.tsv 변환 -> [2/3] 하이브리드/AI 프롬프트 호출 -> [3/3] 정리·최종 결과 ===\n'
       printf '※ 파일 경로에 공백이 있으면 따옴표로 감싸거나 그대로 붙여넣어도 됩니다. (과거업무량 제외)\n\n'
     fi
 
@@ -403,7 +403,8 @@ main() {
             2) mode="ai" ;;
             3) mode="rule-only" ;;
             4) dry_run=1 ;;
-            *) ;;
+            "") ;;
+            *) printf '   [WARN] 알 수 없는 선택(%s) — 기존 모드(%s) 유지\n' "$m_choice" "$mode" >&2 ;;
           esac
         fi
       fi

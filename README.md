@@ -94,7 +94,7 @@ bash fix_glimmer_thinking.sh
 
 `bash script.sh`를 실행하면 최종 결과 TSV(`<output>.tsv`)와 함께 같은 위치의 `<output>_work/` 폴더에 단계별 산출물이 자동 저장됩니다(`--work-dir`로 변경, `--no-work-dir`로 비활성화).
 1. **`[1/3]` `.xlsx` → `.tsv` 변환 (`01_converted_tsv/`)**: `targets.txt`(또는 직접 입력) 지정 시 **인시던트 C열 정확 일치 행만 남기고 무관한 행은 모두 폐기**한 뒤 `기준표.tsv`(수식 보존), `인시던트_01_*.tsv`…, `인시던트_병합.tsv` 저장 (`과거업무량`은 기본 제외, CLI `--history` 지정 시에만 `과거업무량.tsv` 추가 생성)
-2. **`[2/3]` 하이브리드/AI 프롬프트 호출 (`02_ai_calls/`)**: 기본 `hybrid` 모드는 규칙 점수가 확실한 건(`60점 이상` & 1·2위 격차 `10% 초과`)은 AI를 건너뛰고 즉시 확정하며, 애매한 건만 Ollama를 호출합니다. AI 호출 건은 `system_prompt.txt`, 건별 요청·원본 응답·소요 시간·폴백 여부가 담긴 `ai_log.jsonl`에 기록됩니다(`--dry-run` 시 `prompt_preview.txt`).
+2. **`[2/3]` 하이브리드/AI 프롬프트 호출 (`02_ai_calls/`)**: 기본 `hybrid` 모드는 규칙 점수가 확실한 건(`60점 이상` & 1·2위 격차 `10% 이상`)은 AI를 건너뛰고 즉시 확정하며, 애매한 건만 Ollama를 호출합니다. AI 호출 건은 `system_prompt.txt`, 건별 요청·원본 응답·소요 시간·폴백 여부가 담긴 `ai_log.jsonl`에 기록됩니다(`--dry-run` 시 `prompt_preview.txt`).
 3. **`[3/3]` 정리 및 최종 결과 생성**:
    - 최종 결과 TSV(`<output>.tsv`): 셀 개행·탭 정제, 기본 `OO` 보장, 상태 태그 중복 제거, 원본 날짜/요청자/부서/인시던트번호 유지, 수식 행 번호 보정 (중복 `targets` 행도 누락 없이 유지)
    - `03_final_summary/확인필요_목록.tsv`: 검토가 필요한 행만 `원본행` 번호와 함께 별도 추출 (`과거추정시간` 단독 행은 오탐 제외)
@@ -117,7 +117,7 @@ bash script.sh
 ### 대량 인시던트 파일(2만+ 셀 / 긴 상세 내용) 최적화
 - 인시던트 `.xlsx`는 XML 파싱 단계에서 **`C`(번호)·`H`(이름/부서)·`K`(상세 내용) 3개 열만 읽고** 나머지 열은 즉시 버리며, 1단계 개별 TSV 변환도 **1회 파싱 중 스트리밍 저장**합니다.
 - 프롬프트 모드 3종:
-  - **`id-only` (기본)**: AI는 `{"candidate_id":정수|-1,"confidence":"sure"|"unsure"}`만 출력하고, 작업내용 문장은 파이썬(`fill_template_from_detail`)이 양식에 맞춰 즉시 치환합니다. (`[인프라]`·`요청자/부서`·빈 섹션·`work`·`reason` 생략)
+  - **`id-only` (기본)**: AI는 `{"candidate_id":정수|-1,"confidence":"sure"|"unsure"}`만 출력하고, 작업내용 문장은 파이썬(`fill_template_from_detail`)이 양식에 맞춰 즉시 치환합니다. (`[인프라]`·`요청자/부서`·빈 섹션·`work`·`infra`·`reason` 생략 및 무시 — 기본 `hybrid`+`id-only`에서는 B열 `인프라구분`이 항상 `OO`로 채워집니다. `업무량_설정.json`의 AI 인프라 자동 판별이 필요하면 `--mode ai --prompt-mode compact` 또는 `full`을 사용하세요.)
   - **`compact`**: 초단축 시스템 프롬프트로 AI가 `work`와 `infra`까지 작성합니다. (`reason`·빈 섹션·`요청자/부서` 생략)
   - **`full`**: 기존 상세 규칙 프롬프트 + `work` + `infra` + `reason` 출력.
 - 상세 내용이 매우 길어도 **규칙 채점·슬롯 추출은 전체 원문 기준**으로 하고, AI 프롬프트에는 앞부분 + 후보 키워드 매칭 줄 + 뒷부분만 발췌(`--max-detail-chars`, 기본 `1500자`)해 전달합니다.

@@ -2192,12 +2192,12 @@ def process_targets(
                 if isinstance(cid, int) and cid in cand_by_id:
                     chosen_ref = cand_by_id[cid]
                     confidence = "sure" if ai_res.get("confidence") == "sure" else "unsure"
-                    reason = one_line(ai_res.get("reason", ""))
                     if prompt_mode == "id-only":
                         work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
-                        infra = _validate_infra(ai_res.get("infra", "OO"), clean_text, matcher.infra_list)
-                        notes.append("AI판단(ID)" if not reason else "AI판단(ID: %s)" % reason)
+                        infra = "OO"
+                        notes.append("AI판단(ID)")
                     else:
+                        reason = one_line(ai_res.get("reason", ""))
                         ai_work = one_line(ai_res.get("work", ""))
                         work = ai_work if ai_work else fill_template_from_detail(chosen_ref["template"], inc["detail"])
                         infra = _validate_infra(ai_res.get("infra", "OO"), clean_text, matcher.infra_list)
@@ -2274,6 +2274,7 @@ def process_targets(
                 "no": tgt["no"],
                 "model": model,
                 "think": think,
+                "prompt_mode": prompt_mode,
                 "elapsed_sec": round(elapsed, 2),
                 "status": ai_status,
                 "error": ai_error,
@@ -2540,7 +2541,7 @@ def write_stage3_outputs(
         )
     lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
     lines.append("")
-    lines.append("[2/3] AI 프롬프트 호출")
+    lines.append("[2/3] 하이브리드/AI 프롬프트 호출")
     if run_mode == "hybrid":
         ai_calls = (
             stage2_stats.get("ai_ok", 0)
