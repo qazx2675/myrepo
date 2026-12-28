@@ -181,21 +181,26 @@ if ! command -v 7z >/dev/null 2>&1 && ! command -v 7za >/dev/null 2>&1; then
   assert_contains "7z error mentions EPEL/p7zip" "p7zip" "$SEVENZ_OUT"
 fi
 
-# --- check_ollama_temp.sh tests (when file exists) ---
-if [[ -f "$TEMP_SCRIPT" ]]; then
-  # shellcheck disable=SC1090
-  source "$TEMP_SCRIPT"
-  assert_eq "temp 65 OK" "OK" "$(evaluate_temp_status 65 70 75)"
-  assert_eq "temp 70 WARN" "WARN" "$(evaluate_temp_status 70 70 75)"
-  assert_eq "temp 74.5 WARN" "WARN" "$(evaluate_temp_status 74.5 70 75)"
-  assert_eq "temp 75 CRIT" "CRIT" "$(evaluate_temp_status 75 70 75)"
-  assert_eq "temp 78 CRIT" "CRIT" "$(evaluate_temp_status 78 70 75)"
-
-  SAMPLE_IPMI="CPU1 Temp        | 62.000     | degrees C  | ok"
-  SAMPLE_SENSORS="Core 0:        +68.0°C  (high = +80.0°C, crit = +90.0°C)"
-  assert_eq "parse ipmitool temp" "62.000" "$(parse_sensor_temps "$SAMPLE_IPMI" | head -n1)"
-  assert_eq "parse lm_sensors temp" "68.0" "$(parse_sensor_temps "$SAMPLE_SENSORS" | head -n1)"
+# --- check_ollama_temp.sh tests ---
+if [[ ! -f "$TEMP_SCRIPT" ]]; then
+  echo "FAIL: missing ${TEMP_SCRIPT}" >&2
+  exit 1
 fi
+# shellcheck disable=SC1090
+source "$TEMP_SCRIPT"
+assert_eq "temp 65 OK" "OK" "$(evaluate_temp_status 65 70 75)"
+assert_eq "temp 70 WARN" "WARN" "$(evaluate_temp_status 70 70 75)"
+assert_eq "temp 74.5 WARN" "WARN" "$(evaluate_temp_status 74.5 70 75)"
+assert_eq "temp 75 CRIT" "CRIT" "$(evaluate_temp_status 75 70 75)"
+assert_eq "temp 78 CRIT" "CRIT" "$(evaluate_temp_status 78 70 75)"
+
+SAMPLE_IPMI="CPU1 Temp        | 62.000     | degrees C  | ok
+FAN1             | 4800.000   | RPM        | ok
+Inlet Temp       | na         | degrees C  | na"
+SAMPLE_SENSORS="Core 0:        +68.0°C  (high = +80.0°C, crit = +90.0°C)"
+assert_eq "parse ipmitool temp" "62.000" "$(parse_sensor_temps "$SAMPLE_IPMI" | head -n1)"
+assert_eq "parse ipmitool skips RPM and na" "1" "$(parse_sensor_temps "$SAMPLE_IPMI" | wc -l | tr -d ' ')"
+assert_eq "parse lm_sensors temp" "68.0" "$(parse_sensor_temps "$SAMPLE_SENSORS" | head -n1)"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]
