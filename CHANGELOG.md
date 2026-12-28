@@ -1,6 +1,7 @@
 # CHANGELOG
-## 2026-12-28 — kspart: kickstart 경로의 계정 폴더 (gosh 버전 1.25.4 그대로, kspart 바이너리만)
-- `GOSH_PXE_ACCOUNT` 를 정하면 `/user/....cfg` 대신 `/계정/....cfg` kickstart 만 다룬다. 정하지 않으면 전과 같다. 틀린 값이면 시작하지 않는다
+## 2026-12-28 — kspart: 부팅 방식 선택, 계정 경로 (gosh 버전 1.25.4 그대로, kspart 바이너리만)
+- 스캔 전에 UEFI / Legacy / 둘 다를 고른다. 고르지 않은 PXE 파일은 읽지도 바꾸지도 않는다
+- `GOSH_PXE_ACCOUNT=계정`: PXE 파일의 `/계정/계정/....cfg` 를 다루고, 사본은 `/user/계정/....cfg` 에 만든다. 앞서 올린 `/계정/....cfg` 방식은 없앴다
 
 ## 2026-12-27 — v1.25.4 (F2 도구 도움말)
 - `Intelligence 를 통해 질문` 부분을 다른 색(자홍 바탕, 흰 글자)으로 강조

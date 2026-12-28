@@ -192,8 +192,12 @@ func (c *Client) Scan(ctx context.Context, hs []Host) (*Scan, error) {
 		if err != nil {
 			return nil, err
 		}
-		h.Files = []PXEFile{{Kind: "UEFI", Path: uefi}, {Kind: "Legacy", Path: legacy}}
-		paths = append(paths, uefi, legacy)
+		for _, f := range []PXEFile{{Kind: "UEFI", Path: uefi}, {Kind: "Legacy", Path: legacy}} {
+			if c.Boot == "" || c.Boot == f.Kind {
+				h.Files = append(h.Files, f)
+				paths = append(paths, f.Path)
+			}
+		}
 	}
 	files, err := c.read(ctx, paths)
 	if err != nil {
@@ -230,7 +234,7 @@ func (c *Client) Scan(ctx context.Context, hs []Host) (*Scan, error) {
 			ksPaths = append(ksPaths, p.Path)
 		}
 		if !found && h.IP != "" {
-			h.block("PXE 파일이 없습니다")
+			h.block("%s", strings.TrimPrefix(c.Boot+" PXE 파일이 없습니다", " "))
 		}
 	}
 	ks, err := c.read(ctx, ksPaths)

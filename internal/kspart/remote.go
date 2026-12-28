@@ -165,6 +165,9 @@ func printable(s string) string {
 type Client struct {
 	run  Runner
 	tftp string
+
+	// Boot 가 "UEFI" 나 "Legacy" 면 그 PXE 파일만 본다. 비면 둘 다 본다.
+	Boot string
 }
 
 // NewClient 는 Runner 와 TFTP 경로(빈 값은 기본값)로 Client 를 만든다.
@@ -423,7 +426,7 @@ func (c *Client) read(ctx context.Context, paths []string) (map[string]remoteFil
 		if !c.safePath(p) {
 			return nil, fmt.Errorf("쓸 수 없는 경로입니다: %q", p)
 		}
-		fmt.Fprintf(&body, "rd %d %s\n", len(uniq), q(p))
+		fmt.Fprintf(&body, "rd %d %s\n", len(uniq), q(RealPath(p)))
 		uniq = append(uniq, p)
 	}
 	if len(uniq) == 0 {

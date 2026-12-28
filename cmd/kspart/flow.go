@@ -174,6 +174,19 @@ func readHosts(p string) ([]kspart.Host, error) {
 	return hs, err
 }
 
+// pickBoot 는 이번에 볼 PXE 파일을 고른다. 앞에 고른 것에 커서를 두지는 않는다.
+func (a *app) pickBoot() (string, bool) {
+	const uefi, legacy, both = "UEFI    (grub.cfg-HEX 만)", "Legacy  (pxelinux.cfg/HEX 만)", "둘 다   (있는 파일 모두)"
+	v, ok := a.pickString(a.title("부팅 방식: 바꿀 PXE 파일"), []string{legacy, uefi, both})
+	switch v {
+	case uefi:
+		return "UEFI", ok
+	case legacy:
+		return "Legacy", ok
+	}
+	return "", ok
+}
+
 // change 는 파티션 변경 흐름이다. 각 단계에서 ESC 는 앞 단계로 간다.
 func (a *app) change() {
 	for a.selectServer() {
@@ -193,6 +206,12 @@ func (a *app) change() {
 				msg = korean(err.Error())
 				continue
 			}
+			boot, ok := a.pickBoot()
+			if !ok {
+				msg = ""
+				continue
+			}
+			a.client.Boot = boot
 			var scan *kspart.Scan
 			err, canceled := a.call("스캔", func(ctx context.Context) (err error) {
 				scan, err = a.client.Scan(ctx, hs)
@@ -224,6 +243,13 @@ func pad(s string, w int) string {
 	return s
 }
 
+func bootName(b string) string {
+	if b == "" {
+		return "둘 다"
+	}
+	return b
+}
+
 func scanLines(s *kspart.Scan) []line {
 	var out []line
 	has := func(h *kspart.HostScan, kind string) string {
@@ -232,7 +258,12 @@ func scanLines(s *kspart.Scan) []line {
 				return "있음"
 			}
 		}
-		return "-"
+		for _, f := range h.Files {
+			if f.Kind == kind {
+				return "-"
+			}
+		}
+		return "안 봄"
 	}
 	for i := range s.Hosts {
 		h := &s.Hosts[i]
@@ -278,7 +309,10 @@ func (a *app) afterScan(scan *kspart.Scan) bool {
 	units := map[string]*unit{}
 	for {
 		keys := []keyTip{goTip("F12 · Enter", "대상 선택"), tip("↑↓ PgUp PgDn", "스크롤"), tip("F7 · ESC", "뒤로")}
-		head := append(a.title("스캔 결과"), line{fmt.Sprintf("대상 %d/%d", ok, len(scan.Hosts)), bold})
+		head := append(a.title("스캔 결과"), line{fmt.Sprintf("대상 %d/%d · 부팅 %s", ok, len(scan.Hosts), bootName(a.client.Boot)), bold})
+		if n := kspart.PathNote(); n != "" {
+			head = append(head, line{n, yellow})
+		}
 		k := a.page(keys, head, scanLines(scan))
 		if k.kind == kEsc {
 			return false
@@ -583,6 +617,9 @@ func (a *app) preview(p *kspart.Plan) bool {
 			overwrite = true
 		}
 		head := a.title(fmt.Sprintf("적용 확인: 사본 %d개, PXE 파일 %d개", len(p.Copies), len(p.Files)))
+		if n := kspart.PathNote(); n != "" {
+			head = append(head, line{n, yellow})
+		}
 		if !a.confirm(head, body, "적용") {
 			continue
 		}
@@ -617,12 +654,12 @@ func (a *app) result(title string, r *kspart.Result, err error) {
 			if f.Status != kspart.Changed && f.Status != kspart.Same {
 				style = red
 			}
-			out = append(out, line{fmt.Sprintf("[%s] %s %s", f.Status, kind, f.Path), style})
+			out = append(out, line{fmt.Sprintf("[%s] %s %s", f.Status, kind, kspart.RealPath(f.Path)), style})
 			if f.Host != "" {
 				out = append(out, line{"    호스트 " + f.Host, dim})
 			}
 			if f.Backup != "" {
-				out = append(out, line{"    백업 " + f.Backup, dim})
+				out = append(out, line{"    백업 " + kspart.RealPath(f.Backup), dim})
 			}
 		}
 	}

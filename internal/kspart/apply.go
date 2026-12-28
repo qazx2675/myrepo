@@ -297,7 +297,7 @@ func (r *Result) RestoreCommands() []string {
 	for _, l := range [][]FileResult{r.Files, r.Copies} {
 		for _, f := range l {
 			if f.Status == Changed && f.Backup != "" {
-				out = append(out, "cp -p "+q(f.Backup)+" "+q(f.Path))
+				out = append(out, "cp -p "+q(RealPath(f.Backup))+" "+q(RealPath(f.Path)))
 			}
 		}
 	}
@@ -330,7 +330,7 @@ func (c *Client) write(ctx context.Context, guard, list []change) (stamp string,
 		if !c.safePath(guard[i].path) {
 			return "", fmt.Errorf("쓸 수 없는 경로입니다: %q", guard[i].path)
 		}
-		fmt.Fprintf(&check, "chk %s %s\n", q(guard[i].path), guard[i].oldHash())
+		fmt.Fprintf(&check, "chk %s %s\n", q(RealPath(guard[i].path)), guard[i].oldHash())
 	}
 	n := 0
 	for i := range list {
@@ -338,16 +338,16 @@ func (c *Client) write(ctx context.Context, guard, list []change) (stamp string,
 		if !c.safePath(ch.path) || !c.safePath(ch.from) {
 			return "", fmt.Errorf("쓸 수 없는 경로입니다: %q", ch.path)
 		}
-		fmt.Fprintf(&check, "chk %s %s\n", q(ch.path), ch.oldHash())
+		fmt.Fprintf(&check, "chk %s %s\n", q(RealPath(ch.path)), ch.oldHash())
 		if ch.same() {
 			continue
 		}
 		n++
 		if ch.exists {
-			fmt.Fprintf(&names, " %s", q(ch.path))
-			fmt.Fprintf(&backup, "bk %s %s\n", q(ch.path), hash(ch.old))
+			fmt.Fprintf(&names, " %s", q(RealPath(ch.path)))
+			fmt.Fprintf(&backup, "bk %s %s\n", q(RealPath(ch.path)), hash(ch.old))
 		}
-		fmt.Fprintf(&puts, "put %s %s %s %s %s", q(ch.from), hash(ch.fromData), q(ch.path), ch.oldHash(), hash(ch.data))
+		fmt.Fprintf(&puts, "put %s %s %s %s %s", q(RealPath(ch.from)), hash(ch.fromData), q(RealPath(ch.path)), ch.oldHash(), hash(ch.data))
 		if !bytes.Equal(ch.fromData, ch.data) {
 			fmt.Fprintf(&puts, " '%s'", base64.StdEncoding.EncodeToString(ch.data))
 		}

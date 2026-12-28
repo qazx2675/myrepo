@@ -432,7 +432,8 @@ kspart [호스트파일]        # 호스트 파일: 한 줄에 `호스트 [태�
 ```
 
 - 필요: `ssh root@PXE서버` 가 비밀번호 없이(SSH 키, 호스트 키 등록) 되어야 합니다. PXE 서버에는 아무것도 설치하지 않습니다(bash·coreutils·getent).
-- 환경 변수: `GOSH_PXE_SERVERS`(쉼표 구분, 없으면 화면에서 입력), `GOSH_PXE_TFTP`(기본 `/var/lib/tftpboot`), `GOSH_PXE_ACCOUNT`(kickstart 경로가 `/계정/....cfg` 인 곳, 기본 `/user/`), `GOSH_SSH_JUMP`(경유, gosh 와 같은 규칙).
+- 환경 변수: `GOSH_PXE_SERVERS`(쉼표 구분, 없으면 화면에서 입력), `GOSH_PXE_TFTP`(기본 `/var/lib/tftpboot`), `GOSH_PXE_ACCOUNT`(계정 이름. PXE 파일에 `/계정/계정/....cfg` 로 적고 실제 파일이 `/user/계정/....cfg` 인 곳), `GOSH_SSH_JUMP`(경유, gosh 와 같은 규칙).
+- 호스트 파일을 고른 뒤 부팅 방식(UEFI / Legacy / 둘 다)을 고릅니다. 고르지 않은 쪽 PXE 파일은 읽지도 바꾸지도 않습니다.
 - 하는 일: UEFI `TFTP/grub.cfg-HEXIP`, Legacy `TFTP/pxelinux.cfg/HEXIP` 에서 `/user/....cfg` kickstart 경로를 찾아, `part` 줄을 고친 **사본**(`이름_첫호스트.cfg`)을 만들고 PXE 파일을 `파일.bak-YYYYMMDDHHMMSS` 로 백업한 뒤 경로(와 `modprobe.blacklist`)를 바꿉니다. 원본 kickstart 는 쓰지 않습니다.
 - 상태 값은 한글로 보입니다: 바뀜 · 이미 같음 · 바뀌지 않음 · 예상과 다른 내용 · 확인 못 함.
 

@@ -6,36 +6,55 @@ import (
 	"strings"
 )
 
-// EnvAccount 는 kickstart 경로의 첫 폴더(마운트 지점 이름)를 정하는 환경 변수다.
-// 정하면 /user/ 대신 /<값>/ 으로 시작하는 경로만 다룬다.
+// EnvAccount 는 계정 이름을 정하는 환경 변수다. 정하면 PXE 파일의 kickstart 경로는
+// /계정/계정/....cfg(스토리지의 마운트 지점)이고, PXE 서버에서 읽고 쓰는 파일은
+// /user/계정/....cfg(automount NFS 경로)다.
 const EnvAccount = "GOSH_PXE_ACCOUNT"
 
-// ksRoot 는 다루는 kickstart 경로의 앞부분이다. 시작할 때 SetAccount 로만 바꾼다.
-var ksRoot = "/user/"
+// ksRoot 는 PXE 파일에 적힌 경로의 앞부분, ksReal 은 PXE 서버에서 실제로 읽고 쓰는 앞부분이다.
+// 시작할 때 SetAccount 로만 바꾼다. 코드 안의 kickstart 경로는 모두 PXE 파일에 적는 모양이고,
+// PXE 서버의 셸에 줄 때만 RealPath 로 바꾼다.
+var ksRoot, ksReal = "/user/", "/user/"
 
 var (
 	ksRestRe  = regexp.MustCompile(`^(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+\.cfg$`)
-	accountRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$`)
+	accountRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 )
 
 // SetAccount 는 환경 변수 값을 적용한다. 빈 값이면 기본 /user/ 다.
-// "계정", "/계정", "/계정/" 는 모두 /계정/ 이다. 틀린 값은 기본값으로 넘어가지 않고 오류다.
+// 틀린 값은 기본값으로 넘어가지 않고 오류다.
 func SetAccount(v string) error {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		ksRoot = "/user/"
+	a := strings.TrimSpace(v)
+	if a == "" {
+		ksRoot, ksReal = "/user/", "/user/"
 		return nil
 	}
-	a := strings.Trim(v, "/")
-	if !accountRe.MatchString(a) || strings.Contains("/"+a+"/", "/./") || strings.Contains("/"+a+"/", "/../") {
-		return fmt.Errorf("%s 값을 쓸 수 없습니다: %q (예: setenv %s 계정)", EnvAccount, v, EnvAccount)
+	if !accountRe.MatchString(a) || a == "." || a == ".." {
+		return fmt.Errorf("%s 값을 쓸 수 없습니다: %q (계정 이름 하나만. 예: setenv %s abc)", EnvAccount, v, EnvAccount)
 	}
-	ksRoot = "/" + a + "/"
+	ksRoot, ksReal = "/"+a+"/"+a+"/", "/user/"+a+"/"
 	return nil
 }
 
-// KSPattern 은 안내에 쓰는 경로 모양이다.
+// KSPattern 은 안내에 쓰는 PXE 파일 안의 경로 모양이다.
 func KSPattern() string { return ksRoot + "....cfg" }
+
+// RealPath 는 PXE 파일에 적힌 kickstart 경로(와 그 백업)를 PXE 서버의 실제 파일 경로로 바꾼다.
+// 그 밖의 경로(TFTP 파일)는 그대로다.
+func RealPath(p string) string {
+	if ksRoot != ksReal && strings.HasPrefix(p, ksRoot) {
+		return ksReal + p[len(ksRoot):]
+	}
+	return p
+}
+
+// PathNote 는 PXE 파일의 경로와 실제 파일이 다를 때 화면에 보일 안내다. 같으면 "" 다.
+func PathNote() string {
+	if ksRoot == ksReal {
+		return ""
+	}
+	return "PXE 파일의 " + ksRoot + " 는 실제 파일 " + ksReal + " 입니다"
+}
 
 // SafeKSPath 는 바꿀 수 있는 kickstart 경로인지 본다: ksRoot 로 시작, .cfg 로 끝, 안전한 글자만.
 func SafeKSPath(p string) bool {

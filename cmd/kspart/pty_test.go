@@ -268,11 +268,14 @@ func TestResizeAndCancel(t *testing.T) {
 	p.expect("1) 파티션 변경") // 크기가 바뀌면 다시 그린다
 	p.step("\r", "PXE 서버 선택")
 	p.step("\r", "호스트 파일")
-	p.step("\r", "작업 중입니다")
+	p.step("\r", "부팅 방식")
+	p.step("\x1b[B\x1b[B\r", "작업 중입니다")
 	p.step("\x1b[18~", "스캔을 취소했습니다")
-	p.step("\r", "작업 중입니다")
+	p.step("\r", "부팅 방식")
+	p.step("\x1b[B\x1b[B\r", "작업 중입니다")
 	p.step("\x03", "스캔을 취소했습니다") // 작업 중 Ctrl+C 는 취소만 한다
-	p.step("\r", "작업 중입니다")
+	p.step("\r", "부팅 방식")
+	p.step("\x1b[B\x1b[B\r", "작업 중입니다")
 	p.cmd.Process.Signal(syscall.SIGTERM)
 	p.exit(143)
 }
@@ -385,7 +388,8 @@ func TestPTYFlow(t *testing.T) {
 	p.step("\r", "호스트 파일")
 	// 없는 파일은 한글로 알린다
 	p.step("\x15/nonexistent-kspart\r", "파일이나 폴더가 없음")
-	p.step("\x15"+hosts+"\r", "대상 2/5")
+	p.step("\x15"+hosts+"\r", "부팅 방식")
+	p.step("\x1b[B\x1b[B\r", "대상 2/5")
 	p.expect("3번째 줄: %include")
 	p.expect("번째 줄: %pre")
 	p.step(f12, "선택 2대")
@@ -413,7 +417,8 @@ func TestPTYFlow(t *testing.T) {
 	p.step(f7, "선택 2대") // F7 은 뒤로
 	p.step(f7, "대상 2/5")
 	p.step(f7, "호스트 파일")
-	p.step(f12, "대상 2/5") // 다시 스캔하면 표도 원본으로
+	p.step(f12, "부팅 방식")
+	p.step("\x1b[B\x1b[B\r", "대상 2/5") // 다시 스캔하면 표도 원본으로
 	p.step(f12, "선택 2대")
 	p.step(f12, "그룹 1/1")
 
