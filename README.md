@@ -93,7 +93,7 @@ bash fix_glimmer_thinking.sh
 폐쇄망 RHEL 8.10에서 `openpyxl`/`pandas` 설치 없이 Python 3 표준 라이브러리만으로 동작합니다.
 
 `bash script.sh`를 실행하면 최종 결과 TSV(`<output>.tsv`)와 함께 같은 위치의 `<output>_work/` 폴더에 단계별 산출물이 자동 저장됩니다(`--work-dir`로 변경, `--no-work-dir`로 비활성화).
-1. **`[1/3]` `.xlsx` → `.tsv` 변환 (`01_converted_tsv/`)**: `기준표.tsv`(수식 보존), `과거업무량.tsv`, `인시던트_01_*.tsv`…, `인시던트_병합.tsv`
+1. **`[1/3]` `.xlsx` → `.tsv` 변환 (`01_converted_tsv/`)**: `기준표.tsv`(수식 보존), `인시던트_01_*.tsv`…, `인시던트_병합.tsv` (`과거업무량`은 기본 제외, CLI `--history` 지정 시에만 `과거업무량.tsv` 추가 생성)
 2. **`[2/3]` AI 프롬프트 호출 (`02_ai_calls/`)**: `system_prompt.txt`, 건별 요청·원본 응답·소요 시간·폴백 여부가 담긴 `ai_log.jsonl` (`--dry-run` 시 `prompt_preview.txt`)
 3. **`[3/3]` 정리 및 최종 결과 생성**:
    - 최종 결과 TSV(`<output>.tsv`): 셀 개행·탭 정제, 기본 `OO` 보장, 상태 태그 중복 제거, 원본 날짜/요청자/부서/인시던트번호 유지, 수식 행 번호 보정
@@ -106,14 +106,13 @@ bash script.sh
 ```
 > 추론 강도(`THINK_LEVEL="low"`), 기본 모델(`DEFAULT_MODEL="muse-glimmer-1.5:local-6c-r"`), 단계별 폴더 저장 여부(`SAVE_STAGE_FILES="1"`)는 [script.sh](script.sh) 상단 변수에서 직접 수정하거나, 실행 시 `THINK_LEVEL=medium bash script.sh` 또는 `--think medium`으로 바꿀 수 있습니다. (Glimmer 1.5 권장 샘플링 `temperature=1`, `top_k=64`, `top_p=0.95`, 건당 타임아웃 `600초` 기본 적용)
 
-실행하면 순서대로 물어봅니다.
+실행하면 순서대로 물어봅니다. (`과거업무량.xlsx`는 기본 제외)
 1. `기준표.xlsx` 경로 (따옴표/공백 포함 붙여넣기·`~/` 지원)
-2. `과거업무량.xlsx` 경로
-3. **`인시던트목록.xlsx` 경로** (`#1`, `#2`, `#3` ... 원하는 만큼 추가 후 빈 Enter로 종료; 같은 번호가 여러 파일에 있으면 뒤 파일의 비어 있지 않은 값 우선 병합)
-4. 처리 대상 입력 방식 (`[1]` `targets.txt` 파일 / `[2]` `날짜 인시던트번호` 여러 줄 직접 붙여넣기 / `[Enter]` 전체)
-5. `(선택)` `업무량_설정.json` 경로
-6. 최종 결과 TSV 저장 경로 (Enter 시 `worklog_result_YYYYMMDD_HHMMSS.tsv`, 단계별 파일은 `*_work/` 자동 저장)
-7. 실행 모드 (`[1]` Glimmer 1.5 AI 실행, 기본 `think=low` / `[2]` `rule-only` 규칙만 즉시 확인 / `[3]` `dry-run` 프롬프트 미리보기)
+2. **`인시던트목록.xlsx` 경로** (`#1`, `#2`, `#3` ... 원하는 만큼 추가 후 빈 Enter로 종료; 같은 번호가 여러 파일에 있으면 뒤 파일의 비어 있지 않은 값 우선 병합)
+3. 처리 대상 입력 방식 (`[1]` `targets.txt` 파일 / `[2]` `날짜 인시던트번호` 여러 줄 직접 붙여넣기 / `[Enter]` 전체)
+4. `(선택)` `업무량_설정.json` 경로
+5. 최종 결과 TSV 저장 경로 (Enter 시 `worklog_result_YYYYMMDD_HHMMSS.tsv`, 단계별 파일은 `*_work/` 자동 저장)
+6. 실행 모드 (`[1]` Glimmer 1.5 AI 실행, 기본 `think=low` / `[2]` `rule-only` 규칙만 즉시 확인 / `[3]` `dry-run` 프롬프트 미리보기)
 
 ### 대량 인시던트 파일(2만+ 셀 / 긴 상세 내용) 최적화
 - 인시던트 `.xlsx`는 XML 파싱 단계에서 **`C`(번호)·`H`(이름/부서)·`K`(상세 내용) 3개 열만 읽고** 나머지 열은 즉시 버리며, 1단계 개별 TSV 변환도 **1회 파싱 중 스트리밍 저장**합니다.
@@ -122,10 +121,9 @@ bash script.sh
 
 ### CLI 인자 직접 실행 예시
 ```bash
-# 인시던트 2개 이상 지정 + rule-only 확인 (단계별 폴더 포함)
+# 인시던트 2개 이상 지정 + rule-only 확인 (과거업무량 제외 기본)
 bash script.sh --mode rule-only \
   --ref /data/기준표.xlsx \
-  --history /data/과거업무량.xlsx \
   --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
   --targets /data/targets.txt \
   --output /data/result.tsv
@@ -133,7 +131,6 @@ bash script.sh --mode rule-only \
 # AI 추론 강도 변경 예시 (low | medium | high | xhigh | default)
 bash script.sh --think medium \
   --ref /data/기준표.xlsx \
-  --history /data/과거업무량.xlsx \
   --incident /data/인시던트_1.xlsx \
   --targets /data/targets.txt
 ```

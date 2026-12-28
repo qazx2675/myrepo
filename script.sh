@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # RHEL 8.10용 3단계 파이프라인 실행 스크립트: bash script.sh
-# [1/3] .xlsx (기준표, 과거업무량, 인시던트목록 2개 이상 가능) -> .tsv 변환
+# [1/3] .xlsx (기준표, 인시던트목록 2개 이상 가능 / 과거업무량 제외 기본) -> .tsv 변환
 # [2/3] worklog-autofill 규칙 기반 Glimmer 1.5(Ollama) 프롬프트 호출
 # [3/3] 검증·중복정리·요약 후 최종 결과 TSV / 확인필요 TSV / 요약 리포트 생성
 set -euo pipefail
@@ -70,9 +70,9 @@ usage() {
   [3/3] 정리·최종 결과 생성      (최종 TSV + <work_dir>/03_final_summary/)
 
 옵션:
-  --ref PATH                     기준표.xlsx 경로
-  --history PATH                 과거업무량.xlsx 경로
-  --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (2개 이상 가능, 반복 지정도 가능)
+  --ref PATH                     기준표.xlsx 경로 (필수)
+  --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
+  --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
   --targets PATH                 날짜 인시던트번호 목록 텍스트 파일
   --settings PATH                worklog-autofill 설정 JSON (업무량_설정.json)
   --output PATH                  최종 결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
@@ -203,22 +203,19 @@ main() {
     exit 1
   fi
 
-  # 대화형(read) 입력: 인자가 빠졌고 --no-prompt가 아닌 경우 실행
+  # 대화형(read) 입력: 인자가 빠졌고 --no-prompt가 아닌 경우 실행 (과거업무량은 제외)
   if [[ "$no_prompt" -eq 0 ]]; then
-    if [[ -z "$ref_file" || -z "$hist_file" || ${#inc_files[@]} -eq 0 ]]; then
+    if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
       printf '=== [1/3] .xlsx->.tsv 변환 -> [2/3] AI 프롬프트 호출 -> [3/3] 정리·최종 결과 ===\n'
-      printf '※ 파일 경로에 공백이 있으면 따옴표로 감싸거나 그대로 붙여넣어도 됩니다.\n\n'
+      printf '※ 파일 경로에 공백이 있으면 따옴표로 감싸거나 그대로 붙여넣어도 됩니다. (과거업무량 제외)\n\n'
     fi
 
     if [[ -z "$ref_file" ]]; then
       ref_file="$(read_required_file "1) 기준표.xlsx 경로")"
     fi
-    if [[ -z "$hist_file" ]]; then
-      hist_file="$(read_required_file "2) 과거업무량.xlsx 경로")"
-    fi
 
     if (( ${#inc_files[@]} == 0 )); then
-      printf '3) 인시던트목록.xlsx 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
+      printf '2) 인시던트목록.xlsx 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
       local idx=1 line=""
       while true; do
         if (( idx == 1 )); then
@@ -263,7 +260,7 @@ main() {
     # 대화형 모드로 진입했을 때(CLI 필수 인자를 안 넘긴 경우) 선택 항목도 read로 받는다.
     if [[ "$cli_specified" -eq 0 ]]; then
       if [[ -z "$targets_file" ]]; then
-        printf '\n4) 처리 대상(날짜 인시던트번호) 입력 방식 선택\n'
+        printf '\n3) 처리 대상(날짜 인시던트번호) 입력 방식 선택\n'
         printf '   [1] targets.txt 파일 경로 지정\n'
         printf '   [2] 날짜 인시던트번호 직접 여러 줄 붙여넣기 (빈 줄 입력 시 종료)\n'
         printf '   [Enter] 인시던트 파일 전체 처리 (대량 파일이면 시간 주의)\n'
@@ -314,7 +311,7 @@ main() {
 
       if [[ -z "$settings_file" ]]; then
         local sp=""
-        if read -r -p "5) (선택) 업무량_설정.json 경로 (없으면 Enter): " sp; then
+        if read -r -p "4) (선택) 업무량_설정.json 경로 (없으면 Enter): " sp; then
           sp="$(clean_path "$sp")"
           if [[ -n "$sp" ]]; then
             if [[ -f "$sp" ]]; then
@@ -329,7 +326,7 @@ main() {
       if [[ -z "$output_file" ]]; then
         local default_out="worklog_result_$(date '+%Y%m%d_%H%M%S').tsv"
         local op=""
-        if read -r -p "6) 최종 결과 TSV 저장 경로 (Enter = ${default_out}, 단계별 파일은 *_work/ 자동 저장): " op; then
+        if read -r -p "5) 최종 결과 TSV 저장 경로 (Enter = ${default_out}, 단계별 파일은 *_work/ 자동 저장): " op; then
           op="$(clean_path "$op")"
           output_file="${op:-$default_out}"
         else
@@ -339,7 +336,7 @@ main() {
       fi
 
       if [[ "$dry_run" -eq 0 ]]; then
-        printf '\n7) 실행 모드 선택\n'
+        printf '\n6) 실행 모드 선택\n'
         printf '   [1] Glimmer 1.5 AI 실행 (기본, think=%s / 6코어 / num_ctx 8192)\n' "$think_level"
         printf '   [2] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
         printf '   [3] 프롬프트 미리보기만 (dry-run, Ollama 호출 없음)\n'
@@ -378,19 +375,24 @@ main() {
     fi
   fi
 
-  if [[ -z "$ref_file" || -z "$hist_file" || ${#inc_files[@]} -eq 0 ]]; then
-    printf '[ERROR] --ref, --history, --incident 3종 파일 경로가 모두 필요합니다.\n' >&2
+  if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
+    printf '[ERROR] --ref 와 --incident 파일 경로가 필요합니다.\n' >&2
     usage >&2
     exit 1
   fi
 
   local f
-  for f in "$ref_file" "$hist_file" "${inc_files[@]}"; do
+  for f in "$ref_file" "${inc_files[@]}"; do
     if [[ ! -f "$f" ]]; then
       printf '[ERROR] 파일을 찾을 수 없습니다: %s\n' "$f" >&2
       exit 1
     fi
   done
+
+  if [[ -n "$hist_file" && ! -f "$hist_file" ]]; then
+    printf '[ERROR] 과거업무량 파일을 찾을 수 없습니다: %s\n' "$hist_file" >&2
+    exit 1
+  fi
 
   if [[ -n "$targets_file" && ! -f "$targets_file" ]]; then
     printf '[ERROR] 대상 목록 파일을 찾을 수 없습니다: %s\n' "$targets_file" >&2
@@ -423,15 +425,18 @@ main() {
     fi
   fi
 
+  local hist_label="제외"
+  if [[ -n "$hist_file" ]]; then
+    hist_label="$(basename "$hist_file")"
+  fi
   printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / 단계폴더=%s\n' \
-    "$(basename "$ref_file")" "$(basename "$hist_file")" "${#inc_files[@]}" \
+    "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
     "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
     "$model" "$think_level" "${work_dir:-미저장}" >&2
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
     --ref "$ref_file"
-    --history "$hist_file"
     --incident "${inc_files[@]}"
     --output "$output_file"
     --host "$host"
@@ -439,6 +444,9 @@ main() {
     --think "$think_level"
     --mode "$mode"
   )
+  if [[ -n "$hist_file" ]]; then
+    cmd+=(--history "$hist_file")
+  fi
   if [[ -n "$work_dir" ]]; then
     cmd+=(--work-dir "$work_dir")
   fi

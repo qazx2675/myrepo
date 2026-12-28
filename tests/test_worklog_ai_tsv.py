@@ -480,17 +480,15 @@ class TestWorklogAiTsv(unittest.TestCase):
             )],
         )
         out_tsv = os.path.join(self.tmpdir, "interactive.tsv")
-        # script.sh 대화형 read 순서:
+        # script.sh 대화형 read 순서 (과거업무량 제외):
         # 1) ref (따옴표 감싼 경로 테스트)
-        # 2) history
-        # 3) incident #1, incident #2, 빈 줄(Enter)
-        # 4) targets 선택: 2 (직접 붙여넣기) -> 2줄 -> 빈 줄(Enter)
-        # 5) settings (Enter = 생략)
-        # 6) output TSV 경로
-        # 7) mode 선택: 2 (rule-only)
+        # 2) incident #1, incident #2, 빈 줄(Enter)
+        # 3) targets 선택: 2 (직접 붙여넣기) -> 2줄 -> 빈 줄(Enter)
+        # 4) settings (Enter = 생략)
+        # 5) output TSV 경로
+        # 6) mode 선택: 2 (rule-only)
         stdin_data = "\n".join([
             '"%s"' % self.ref_path,
-            self.hist_path,
             self.inc_path,
             inc2,
             "",
@@ -510,6 +508,7 @@ class TestWorklogAiTsv(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
         self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+        self.assertIn("과거=제외", res.stderr)
         self.assertIn("인시던트=2개", res.stderr)
         self.assertIn("think=low", res.stderr)
         self.assertIn("[1/3]", res.stderr)
@@ -526,12 +525,13 @@ class TestWorklogAiTsv(unittest.TestCase):
         conv_dir = os.path.join(work_dir, "01_converted_tsv")
         sum_dir = os.path.join(work_dir, "03_final_summary")
         self.assertTrue(os.path.isfile(os.path.join(conv_dir, "기준표.tsv")))
-        self.assertTrue(os.path.isfile(os.path.join(conv_dir, "과거업무량.tsv")))
+        self.assertFalse(os.path.exists(os.path.join(conv_dir, "과거업무량.tsv")))
         self.assertTrue(os.path.isfile(os.path.join(conv_dir, "인시던트_병합.tsv")))
         inc_tsvs = [n for n in os.listdir(conv_dir) if n.startswith("인시던트_0")]
         self.assertEqual(2, len(inc_tsvs))
         self.assertTrue(os.path.isfile(os.path.join(sum_dir, "확인필요_목록.tsv")))
-        self.assertTrue(os.path.isfile(os.path.join(sum_dir, "최종요약.txt")))
+        with open(os.path.join(sum_dir, "최종요약.txt"), "r", encoding="utf-8-sig") as f:
+            self.assertIn("과거업무량 : (제외됨)", f.read())
 
     def test_full_3stage_ai_pipeline_and_consolidation(self):
         # consolidate_final_row & needs_review_row 단위 검증

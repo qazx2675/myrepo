@@ -2289,11 +2289,11 @@ def _write_generic_tsv(path, header, rows_iter, encoding="utf-8-sig"):
 
 
 def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_paths=None, encoding="utf-8-sig"):
-    """1단계: 파싱된 기준표·과거업무량·병합 인시던트를 TSV 파일로 저장."""
+    """1단계: 파싱된 기준표·(선택)과거업무량·병합 인시던트를 TSV 파일로 저장."""
     conv_dir = os.path.join(work_dir, "01_converted_tsv")
     os.makedirs(conv_dir, exist_ok=True)
     ref_tsv = os.path.join(conv_dir, "기준표.tsv")
-    hist_tsv = os.path.join(conv_dir, "과거업무량.tsv")
+    hist_tsv = ""
     merged_inc_tsv = os.path.join(conv_dir, "인시던트_병합.tsv")
 
     _write_generic_tsv(
@@ -2302,19 +2302,21 @@ def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_pa
         ((r["gubun"], r["detail"], r["template"], r["time"]) for r in refs),
         encoding=encoding,
     )
-    _write_generic_tsv(
-        hist_tsv,
-        DEFAULT_OUTPUT_HEADER_9,
-        (
+    if history:
+        hist_tsv = os.path.join(conv_dir, "과거업무량.tsv")
+        _write_generic_tsv(
+            hist_tsv,
+            DEFAULT_OUTPUT_HEADER_9,
             (
-                h["date"], h["infra"], h["gubun"], h["detail"], h["work"],
-                ("" if not h["minutes"] else str(h["minutes"])),
-                h["user"], h["dept"], h["no"],
-            )
-            for h in history
-        ),
-        encoding=encoding,
-    )
+                (
+                    h["date"], h["infra"], h["gubun"], h["detail"], h["work"],
+                    ("" if not h["minutes"] else str(h["minutes"])),
+                    h["user"], h["dept"], h["no"],
+                )
+                for h in history
+            ),
+            encoding=encoding,
+        )
     _write_generic_tsv(
         merged_inc_tsv,
         ["인시던트번호", "요청자", "부서", "상세 내용"],
@@ -2407,6 +2409,11 @@ def write_stage3_outputs(
     m = _count_status_metrics(rows)
     daily = summarize_daily_minutes(rows, target_min)
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    hist_line = (
+        "  - 과거업무량 : %d행 (%s)" % (hist_cnt, stage1_paths.get("history", ""))
+        if hist_cnt > 0 or stage1_paths.get("history")
+        else "  - 과거업무량 : (제외됨)"
+    )
     lines = [
         "=== 업무량 정리 파이프라인 최종 요약 ===",
         "실행 시각 : %s" % ts,
@@ -2415,7 +2422,7 @@ def write_stage3_outputs(
         "",
         "[1/3] .xlsx -> .tsv 변환",
         "  - 기준표     : %d행 (%s)" % (ref_cnt, stage1_paths.get("ref", "")),
-        "  - 과거업무량 : %d행 (%s)" % (hist_cnt, stage1_paths.get("history", "")),
+        hist_line,
     ]
     for p in stage1_paths.get("incidents", []):
         lines.append("  - 인시던트   : %s" % p)
@@ -2471,7 +2478,7 @@ def build_arg_parser():
         description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->.tsv 변환 -> Glimmer 1.5 AI 호출 -> 정리/최종 결과)"
     )
     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
-    p.add_argument("--history", required=True, help="과거업무량.xlsx 경로 (A~I열)")
+    p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
     p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
     p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (생략 시 인시던트 파일 전체 처리)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
@@ -2523,7 +2530,7 @@ def main(argv=None):
 
     try:
         refs = load_reference_xlsx(args.ref)
-        history = load_history_xlsx(args.history)
+        history = load_history_xlsx(args.history) if args.history else []
         pool, inc_order, inc_stats = merge_incidents_with_stats(args.incident, on_file=_export_one_inc)
         settings = load_settings(args.settings)
         system_prompt = load_system_prompt(args.system_prompt_file)
@@ -2565,9 +2572,10 @@ def main(argv=None):
     if args.max_items and args.max_items > 0:
         targets = targets[:args.max_items]
 
+    hist_summary = ("%d행" % len(history)) if args.history else "제외"
     sys.stderr.write(
-        "[INFO] [1/3] 완료: 기준표 %d행 / 과거 업무량 %d행 / 병합 인시던트 %d건 / 처리 대상 %d건\n"
-        % (len(refs), len(history), len(pool), len(targets))
+        "[INFO] [1/3] 완료: 기준표 %d행 / 과거 업무량 %s / 병합 인시던트 %d건 / 처리 대상 %d건\n"
+        % (len(refs), hist_summary, len(pool), len(targets))
     )
 
     matcher = WorklogMatcher(refs, history, settings)
