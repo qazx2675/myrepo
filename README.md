@@ -6,6 +6,7 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 
 ## 포함된 파일
 - `setup_ollama_glimmer.sh`: Ollama·Glimmer 1.5 압축 파일 지정 → 자동 해제 → 설치/업그레이드(`0.40.25+` 검증) → SELinux 컨텍스트 복구 → **물리 6코어 고정** 및 저발열 `systemd` 설정 → `Modelfile` 생성 및 모델 등록.
+- `fix_glimmer_thinking.sh`: 직접 GGUF 등록 시 `does not support thinking` 오류를 해결하기 위해 기존 모델에 `RENDERER glimmer-1.5` / `PARSER glimmer` + Meta 권장 샘플링(`temperature=1`, `top_k=64`, `top_p=0.95`)을 새 태그(`:local-6c-r`)로 붙여 `--think=low --verbose` 테스트까지 수행.
 - `check_ollama_temp.sh`: 상시 데몬 없이 필요할 때만 `ipmitool sensor` / `sensors`로 온도를 확인하는 점검 스크립트 (주의 `70°C` / 경고 `75°C`).
 - `script.sh`: **`bash script.sh` 대화형(`read`) 실행 스크립트** (기준표·과거업무량·**인시던트목록 2개 이상**, 날짜/번호 직접 붙여넣기·`targets.txt` 지원).
 - `worklog_ai_tsv.py`: `worklog-autofill` v0.6.3 규칙으로 **기준표·과거 업무량·인시던트 목록(복수 가능)** `.xlsx`를 외부 패키지 없이 파싱해 Ollama(Glimmer 1.5)로 실행하고 결과를 **TSV**로 실시간 저장 (Python 3.6+ 표준 라이브러리만 사용, 대용량 2만+ 셀 최적화 내장).
@@ -81,6 +82,9 @@ ollama show muse-glimmer-1.5:local-6c --parameters
 # 온도 점검 (1회 / 5초 간격)
 ./check_ollama_temp.sh
 ./check_ollama_temp.sh --watch 5
+
+# 직접 GGUF 등록 모델에서 --think=low 가 "does not support thinking" 일 때
+bash fix_glimmer_thinking.sh
 ```
 
 ## 업무량 `.xlsx` (인시던트 2개 이상 가능) → Glimmer 1.5 → TSV 생성

@@ -301,5 +301,43 @@ assert_not_contains "temp missing --warn no unbound variable" "unbound variable"
 if [[ "$TEMP_BAD_WARN_RC" -ne 0 ]]; then pass "temp non-numeric --warn fails"; else fail "temp non-numeric --warn should fail"; fi
 if [[ "$TEMP_BAD_CRIT_RC" -ne 0 ]]; then pass "temp non-numeric --crit fails"; else fail "temp non-numeric --crit should fail"; fi
 
+# --- fix_glimmer_thinking.sh tests ---
+FIX_SCRIPT="${ROOT_DIR}/fix_glimmer_thinking.sh"
+if [[ ! -f "$FIX_SCRIPT" ]]; then
+  echo "FAIL: missing ${FIX_SCRIPT}" >&2
+  exit 1
+fi
+# shellcheck disable=SC1090
+source "$FIX_SCRIPT"
+GLIMMER_MF="$(render_glimmer_modelfile "muse-glimmer-1.5:local-6c" 6 8192 0)"
+assert_contains "glimmer mf FROM source" "FROM muse-glimmer-1.5:local-6c" "$GLIMMER_MF"
+assert_contains "glimmer mf RENDERER glimmer-1.5" "RENDERER glimmer-1.5" "$GLIMMER_MF"
+assert_contains "glimmer mf PARSER glimmer" "PARSER glimmer" "$GLIMMER_MF"
+assert_contains "glimmer mf num_thread 6" "PARAMETER num_thread 6" "$GLIMMER_MF"
+assert_contains "glimmer mf num_ctx 8192" "PARAMETER num_ctx 8192" "$GLIMMER_MF"
+assert_contains "glimmer mf temperature 1" "PARAMETER temperature 1" "$GLIMMER_MF"
+assert_contains "glimmer mf top_k 64" "PARAMETER top_k 64" "$GLIMMER_MF"
+assert_contains "glimmer mf top_p 0.95" "PARAMETER top_p 0.95" "$GLIMMER_MF"
+assert_not_contains "glimmer mf omits CAPABILITY by default" "CAPABILITY thinking" "$GLIMMER_MF"
+
+GLIMMER_MF_CAP="$(render_glimmer_modelfile "muse-glimmer-1.5:local-6c" 6 8192 1)"
+assert_contains "glimmer mf includes CAPABILITY when enabled" "CAPABILITY thinking" "$GLIMMER_MF_CAP"
+
+set +e
+FIX_DRY_OUT="$(bash "$FIX_SCRIPT" --dry-run 2>&1)"
+FIX_DRY_RC=$?
+FIX_BAD_THINK_OUT="$(bash "$FIX_SCRIPT" --dry-run --think none 2>&1)"
+FIX_BAD_THINK_RC=$?
+FIX_MISS_OUT="$(bash "$FIX_SCRIPT" --source-model 2>&1)"
+FIX_MISS_RC=$?
+set -e
+assert_eq "fix_glimmer_thinking dry-run exits 0" "0" "$FIX_DRY_RC"
+assert_contains "fix_glimmer_thinking dry-run target tag" "muse-glimmer-1.5:local-6c-r" "$FIX_DRY_OUT"
+assert_contains "fix_glimmer_thinking dry-run --think=low" "--think=low --verbose" "$FIX_DRY_OUT"
+assert_contains "fix_glimmer_thinking dry-run default prompt" "테스트입니다. 정상동작 만 출력해줘." "$FIX_DRY_OUT"
+if [[ "$FIX_BAD_THINK_RC" -ne 0 ]]; then pass "fix_glimmer_thinking rejects --think none"; else fail "fix_glimmer_thinking should reject --think none"; fi
+if [[ "$FIX_MISS_RC" -ne 0 ]]; then pass "fix_glimmer_thinking missing arg fails"; else fail "fix_glimmer_thinking missing arg should fail"; fi
+assert_not_contains "fix_glimmer_thinking missing arg no unbound variable" "unbound variable" "$FIX_MISS_OUT"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]
