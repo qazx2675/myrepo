@@ -418,6 +418,12 @@ func TestPTYFlow(t *testing.T) {
 	p.step(f7, "대상 2/5")
 	p.step(f7, "호스트 파일")
 	p.step(f12, "부팅 방식")
+	p.step("\r", "부팅 Legacy") // 첫 항목
+	p.step(f7, "호스트 파일")
+	p.step(f12, "부팅 방식")
+	p.step("\x1b[B\r", "부팅 UEFI")
+	p.step(f7, "호스트 파일")
+	p.step(f12, "부팅 방식")
 	p.step("\x1b[B\x1b[B\r", "대상 2/5") // 다시 스캔하면 표도 원본으로
 	p.step(f12, "선택 2대")
 	p.step(f12, "그룹 1/1")

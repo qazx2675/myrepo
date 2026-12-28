@@ -101,7 +101,7 @@ cat <<EOF
   tftp/       가짜 PXE 파일 (적용하면 여기만 바뀜)
 붙여 넣을 내용은 다른 창에서:  cat $DIR/df.txt $DIR/free.txt
 
-눌러 볼 순서: 1 파티션 변경 → PXE 서버 localhost → 화면 안내를 따라 F12(다음) → 적용은 yes
+눌러 볼 순서: 1 파티션 변경 → PXE 서버 localhost → 호스트 파일 Enter → 부팅 방식 "둘 다" → 화면 안내를 따라 F12(다음) → 적용은 yes
 파티션 화면: 칸에서 바로 입력 (←→ 마운트↔크기, Tab 표↔설정). 크기는 단위 없으면 G, MB 는 M (예: 500M)
 원복: kspart 메뉴의 2.  다시 열기: bash $0 keep   지우기: bash $0 clean
 
@@ -109,7 +109,7 @@ EOF
 printf '준비됐으면 Enter: '
 read -r _ || true
 
-GOSH_PXE_SERVERS=localhost GOSH_PXE_TFTP="$DIR/tftp" GOSH_SSH_JUMP= "$KSPART" "$DIR/hosts" || true
+GOSH_PXE_SERVERS=localhost GOSH_PXE_TFTP="$DIR/tftp" GOSH_SSH_JUMP= GOSH_PXE_ACCOUNT= "$KSPART" "$DIR/hosts" || true
 
 echo
 echo "바뀐 PXE 파일 확인:  grep -r 'ks=' $DIR/tftp"
