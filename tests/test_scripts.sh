@@ -159,8 +159,10 @@ assert_contains "modelfile num_ctx 8192" "PARAMETER num_ctx 8192" "$MODELFILE_OU
 DUMMY_OLLAMA="${TMP_TEST_DIR}/ollama-linux-amd64.tar.zst"
 DUMMY_MODEL="${TMP_TEST_DIR}/Muse Glimmer 1.5.gguf"
 touch "$DUMMY_OLLAMA" "$DUMMY_MODEL"
+set +e
 DRY_OUT="$(bash "$SETUP_SCRIPT" --dry-run --skip-dnf --ollama-file "$DUMMY_OLLAMA" --model-file "$DUMMY_MODEL" --work-dir "$TMP_TEST_DIR" 2>&1)"
 DRY_RC=$?
+set -e
 assert_eq "dry-run exits 0" "0" "$DRY_RC"
 assert_contains "dry-run mentions PARAMETER num_thread 6" "PARAMETER num_thread 6" "$DRY_OUT"
 assert_contains "dry-run mentions OLLAMA_NO_CLOUD=1" "OLLAMA_NO_CLOUD=1" "$DRY_OUT"
@@ -180,6 +182,78 @@ if ! command -v 7z >/dev/null 2>&1 && ! command -v 7za >/dev/null 2>&1; then
   fi
   assert_contains "7z error mentions EPEL/p7zip" "p7zip" "$SEVENZ_OUT"
 fi
+
+# --- Regression: normalize_api_host (Critical #1: [::] glob bug) ---
+assert_eq "normalize_api_host default loopback" "127.0.0.1:11434" "$(normalize_api_host "127.0.0.1:11434")"
+assert_eq "normalize_api_host 0.0.0.0" "127.0.0.1:11434" "$(normalize_api_host "0.0.0.0:11434")"
+assert_eq "normalize_api_host [::]" "127.0.0.1:11434" "$(normalize_api_host "[::]:11434")"
+assert_eq "normalize_api_host LAN IP" "192.168.1.10:11434" "$(normalize_api_host "192.168.1.10:11434")"
+
+# --- Regression: global cleanup_staging under set -u (Critical #2) ---
+STAGE_RM="${TMP_TEST_DIR}/stage_rm"
+mkdir -p "$STAGE_RM"
+STAGING_ROOT="$STAGE_RM"
+KEEP_EXTRACTED=0
+cleanup_staging
+if [[ ! -d "$STAGE_RM" ]]; then
+  pass "cleanup_staging removes staging dir when KEEP_EXTRACTED=0"
+else
+  fail "cleanup_staging should remove staging dir when KEEP_EXTRACTED=0"
+fi
+STAGE_KEEP="${TMP_TEST_DIR}/stage_keep"
+mkdir -p "$STAGE_KEEP"
+STAGING_ROOT="$STAGE_KEEP"
+KEEP_EXTRACTED=1
+cleanup_staging >/dev/null
+if [[ -d "$STAGE_KEEP" ]]; then
+  pass "cleanup_staging preserves staging dir when KEEP_EXTRACTED=1"
+else
+  fail "cleanup_staging should preserve staging dir when KEEP_EXTRACTED=1"
+fi
+STAGING_ROOT=""
+KEEP_EXTRACTED=0
+
+# --- Regression: shadowing ollama detection (Important #3) ---
+FAKE_LOCAL_BIN="${TMP_TEST_DIR}/usr_local_bin_ollama"
+touch "$FAKE_LOCAL_BIN"
+SHADOW_WARN="$(detect_shadowing_ollama "$FAKE_LOCAL_BIN" "/usr/bin/ollama" 2>&1 || true)"
+assert_contains "detect_shadowing_ollama warns on /usr/local/bin/ollama" "$FAKE_LOCAL_BIN" "$SHADOW_WARN"
+
+# --- Regression: lib directory permissions a+rX (Important #4) ---
+FAKE_LIB="${TMP_TEST_DIR}/fake_ollama_lib"
+mkdir -p "${FAKE_LIB}/sub"
+touch "${FAKE_LIB}/sub/libggml.so"
+chmod 0700 "${FAKE_LIB}/sub"
+chmod 0600 "${FAKE_LIB}/sub/libggml.so"
+fix_lib_permissions "$FAKE_LIB" 1
+SUB_MODE="$(stat -c%a "${FAKE_LIB}/sub")"
+SO_MODE="$(stat -c%a "${FAKE_LIB}/sub/libggml.so")"
+assert_eq "fix_lib_permissions makes subdir traversable" "755" "$SUB_MODE"
+assert_eq "fix_lib_permissions makes lib readable" "644" "$SO_MODE"
+
+# --- Regression: required bytes disk space check (Important #5) ---
+if check_dir_space_bytes "$TMP_TEST_DIR" 1024; then
+  pass "check_dir_space_bytes passes for 1 KiB"
+else
+  fail "check_dir_space_bytes should pass for 1 KiB"
+fi
+if ! check_dir_space_bytes "$TMP_TEST_DIR" 999999999999999 2>/dev/null; then
+  pass "check_dir_space_bytes fails for impossibly large size"
+else
+  fail "check_dir_space_bytes should fail for impossibly large size"
+fi
+
+# --- Regression: option bounds (Important #7) ---
+set +e
+MISS_ARG_OUT="$(bash "$SETUP_SCRIPT" --ollama-file 2>&1)"
+MISS_ARG_RC=$?
+set -e
+if [[ "$MISS_ARG_RC" -ne 0 ]]; then pass "setup missing arg fails non-zero"; else fail "setup missing arg should fail"; fi
+assert_not_contains "setup missing arg no unbound variable" "unbound variable" "$MISS_ARG_OUT"
+
+# --- Regression: missing policycoreutils detection (Important #8) ---
+MISSING_SELINUX="$(missing_selinux_pkg "/nonexistent/restorecon")"
+assert_eq "missing_selinux_pkg returns policycoreutils" "policycoreutils" "$MISSING_SELINUX"
 
 # --- check_ollama_temp.sh tests ---
 if [[ ! -f "$TEMP_SCRIPT" ]]; then
@@ -201,6 +275,31 @@ SAMPLE_SENSORS="Core 0:        +68.0°C  (high = +80.0°C, crit = +90.0°C)"
 assert_eq "parse ipmitool temp" "62.000" "$(parse_sensor_temps "$SAMPLE_IPMI" | head -n1)"
 assert_eq "parse ipmitool skips RPM and na" "1" "$(parse_sensor_temps "$SAMPLE_IPMI" | wc -l | tr -d ' ')"
 assert_eq "parse lm_sensors temp" "68.0" "$(parse_sensor_temps "$SAMPLE_SENSORS" | head -n1)"
+
+# --- Regression: parse_sensor_temps false positives & formats (Important #6) ---
+SAMPLE_BAD_POWER="power1: +130.00 W (cap = +150.00 W) CAP"
+SAMPLE_BAD_VOLT="in0: +1.05 V (crit = +1.50 V) CRIT"
+SAMPLE_NO_SIGN="Core 0: 68.0 C"
+SAMPLE_MULTI_COLON="ACPI:1: +68.0 C"
+assert_eq "parse ignores power line with CAP" "" "$(parse_sensor_temps "$SAMPLE_BAD_POWER")"
+assert_eq "parse ignores voltage line with CRIT" "" "$(parse_sensor_temps "$SAMPLE_BAD_VOLT")"
+assert_eq "parse accepts signless Core temp" "68.0" "$(parse_sensor_temps "$SAMPLE_NO_SIGN")"
+assert_eq "parse handles multiple colons" "68.0" "$(parse_sensor_temps "$SAMPLE_MULTI_COLON")"
+assert_eq "parse works under LC_ALL=C" "68.0" "$(LC_ALL=C parse_sensor_temps "$SAMPLE_SENSORS")"
+
+# --- Regression: check_ollama_temp.sh arg bounds & numeric validation (Important #7) ---
+set +e
+TEMP_MISS_OUT="$(bash "$TEMP_SCRIPT" --warn 2>&1)"
+TEMP_MISS_RC=$?
+TEMP_BAD_WARN_OUT="$(bash "$TEMP_SCRIPT" --warn abc 2>&1)"
+TEMP_BAD_WARN_RC=$?
+TEMP_BAD_CRIT_OUT="$(bash "$TEMP_SCRIPT" --crit xyz 2>&1)"
+TEMP_BAD_CRIT_RC=$?
+set -e
+if [[ "$TEMP_MISS_RC" -ne 0 ]]; then pass "temp missing --warn arg fails"; else fail "temp missing --warn arg should fail"; fi
+assert_not_contains "temp missing --warn no unbound variable" "unbound variable" "$TEMP_MISS_OUT"
+if [[ "$TEMP_BAD_WARN_RC" -ne 0 ]]; then pass "temp non-numeric --warn fails"; else fail "temp non-numeric --warn should fail"; fi
+if [[ "$TEMP_BAD_CRIT_RC" -ne 0 ]]; then pass "temp non-numeric --crit fails"; else fail "temp non-numeric --crit should fail"; fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]

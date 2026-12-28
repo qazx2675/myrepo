@@ -16,6 +16,8 @@ OLLAMA_HOME="/usr/share/ollama"
 SYSTEMD_UNIT="/etc/systemd/system/ollama.service"
 SYSTEMD_OVERRIDE_DIR="/etc/systemd/system/ollama.service.d"
 SYSTEMD_OVERRIDE="${SYSTEMD_OVERRIDE_DIR}/override.conf"
+STAGING_ROOT=""
+KEEP_EXTRACTED=0
 
 # ---------------------------------------------------------------------------
 # Logging helpers
@@ -407,30 +409,101 @@ extract_archive() {
   esac
 }
 
-check_disk_space() {
-  local file_path="$1"
-  local work_dir="$2"
-  local multiplier_tenths="${3:-22}" # 기본 2.2배
-
-  local file_bytes avail_bytes req_bytes
-  file_bytes="$(stat -c%s "$file_path" 2>/dev/null || echo 0)"
-  avail_bytes="$(df -PB1 "$work_dir" | awk 'NR==2 {print $4}')"
-  req_bytes=$(( file_bytes * multiplier_tenths / 10 ))
-
+check_dir_space_bytes() {
+  local target_dir="$1"
+  local req_bytes="$2"
+  local probe_dir="$target_dir"
+  while [[ ! -d "$probe_dir" && "$probe_dir" != "/" ]]; do
+    probe_dir="$(dirname "$probe_dir")"
+  done
+  local avail_bytes
+  avail_bytes="$(df -PB1 "$probe_dir" | awk 'NR==2 {print $4}')"
   if (( avail_bytes < req_bytes )); then
-    log_warn "작업 경로($work_dir)의 여유 공간이 부족할 수 있습니다."
+    log_warn "경로($probe_dir)의 여유 공간이 부족할 수 있습니다."
     log_warn "  여유: $((avail_bytes / 1024 / 1024 / 1024)) GiB / 권장 최소: $((req_bytes / 1024 / 1024 / 1024)) GiB"
     return 1
   fi
   return 0
 }
 
+check_disk_space() {
+  local file_path="$1"
+  local work_dir="$2"
+  local multiplier_tenths="${3:-22}" # 기본 2.2배
+
+  local file_bytes req_bytes
+  file_bytes="$(stat -c%s "$file_path" 2>/dev/null || echo 0)"
+  req_bytes=$(( file_bytes * multiplier_tenths / 10 ))
+  check_dir_space_bytes "$work_dir" "$req_bytes"
+}
+
+# 0.0.0.0 또는 [::] 바인드 주소를 로컬 헬스체크/CLI 접속용 127.0.0.1로 변환한다.
+# 주의: bash에서 ${var/[::]/...}는 glob 문자 클래스로 해석되므로 패턴을 반드시 따옴표로 감싼다.
+normalize_api_host() {
+  local host="$1"
+  local ipv6_any='[::]'
+  host="${host/"0.0.0.0"/127.0.0.1}"
+  host="${host/"$ipv6_any"/127.0.0.1}"
+  printf '%s' "$host"
+}
+
+cleanup_staging() {
+  if [[ -n "${STAGING_ROOT:-}" && -d "${STAGING_ROOT:-}" ]]; then
+    if [[ "${KEEP_EXTRACTED:-0}" -eq 1 ]]; then
+      log_info "--keep-extracted 지정으로 임시 폴더를 유지합니다: ${STAGING_ROOT}"
+    else
+      rm -rf "${STAGING_ROOT}"
+    fi
+  fi
+}
+
+detect_shadowing_ollama() {
+  local local_bin="${1:-/usr/local/bin/ollama}"
+  local target_bin="${2:-$OLLAMA_BIN}"
+  if [[ -f "$local_bin" && "$local_bin" != "$target_bin" ]]; then
+    log_warn "기존 ${local_bin} 파일이 감지되었습니다. PATH 우선순위상 ${target_bin} 대신 구버전이 실행될 수 있습니다."
+    log_warn "  확인: which -a ollama && ollama -v"
+    log_warn "  정리 예시: rm -rf ${local_bin} /usr/local/lib/ollama"
+    return 0
+  fi
+  return 1
+}
+
+fix_lib_permissions() {
+  local lib_dir="$1"
+  local skip_chown="${2:-0}"
+  if [[ "$skip_chown" -eq 0 && "$EUID" -eq 0 ]]; then
+    chown -R root:root "$lib_dir"
+  fi
+  chmod -R a+rX "$lib_dir"
+}
+
+missing_selinux_pkg() {
+  local restorecon_path="${1:-}"
+  if [[ -n "$restorecon_path" ]]; then
+    if [[ -x "$restorecon_path" ]]; then
+      return 0
+    fi
+    printf 'policycoreutils'
+    return 0
+  fi
+  if ! command -v restorecon >/dev/null 2>&1; then
+    printf 'policycoreutils'
+  fi
+}
+
+require_opt_arg() {
+  local opt="$1" count="$2"
+  if (( count < 2 )); then
+    log_err "옵션 ${opt} 에 값이 필요합니다."
+    exit 1
+  fi
+}
+
 wait_for_ollama_api() {
   local host="$1"
-  local check_host="$host"
-  # 0.0.0.0 또는 [::] 바인드 시 로컬 루프백으로 헬스체크
-  check_host="${check_host/0.0.0.0/127.0.0.1}"
-  check_host="${check_host/[::]/127.0.0.1}"
+  local check_host
+  check_host="$(normalize_api_host "$host")"
   local url="http://${check_host}/api/tags"
 
   local i
@@ -482,8 +555,9 @@ install_ollama_from_staging() {
   if [[ -n "$found_lib" ]]; then
     mkdir -p /usr/lib
     cp -a "$found_lib" "$OLLAMA_LIB"
-    find "$OLLAMA_LIB" -type f -exec chmod a+rX {} +
+    fix_lib_permissions "$OLLAMA_LIB"
   fi
+  detect_shadowing_ollama "/usr/local/bin/ollama" "$OLLAMA_BIN" || true
   log_info "Ollama 바이너리 설치 완료: $OLLAMA_BIN"
 }
 
@@ -500,6 +574,25 @@ apply_selinux_restorecon() {
   if command -v restorecon >/dev/null 2>&1; then
     log_info "SELinux 컨텍스트 복구(restorecon) 중..."
     restorecon -RF "$OLLAMA_BIN" "$OLLAMA_LIB" "$SYSTEMD_UNIT" "$SYSTEMD_OVERRIDE_DIR" "$OLLAMA_HOME" 2>/dev/null || true
+  else
+    log_warn "restorecon 명령이 없어 SELinux 컨텍스트 복구를 건너뛰었습니다. (표준 패키지: policycoreutils)"
+  fi
+}
+
+offer_standard_pkg() {
+  local pkg_list="$1"
+  local label="$2"
+  local skip_dnf="$3"
+  local auto_yes="$4"
+  if [[ -z "$pkg_list" || "$skip_dnf" -eq 1 ]]; then
+    return 0
+  fi
+  if command -v dnf >/dev/null 2>&1; then
+    local -a pkgs=()
+    read -r -a pkgs <<< "$pkg_list"
+    if confirm_prompt "${label}(${pkgs[*]})를 dnf install -y 로 설치할까요?" "$auto_yes"; then
+      dnf install -y "${pkgs[@]}"
+    fi
   fi
 }
 
@@ -509,13 +602,8 @@ offer_sensor_packages() {
   local -a missing_sensors=()
   command -v sensors  >/dev/null 2>&1 || missing_sensors+=("lm_sensors")
   command -v ipmitool >/dev/null 2>&1 || missing_sensors+=("ipmitool")
-  if (( ${#missing_sensors[@]} == 0 )) || [[ "$skip_dnf" -eq 1 ]]; then
-    return 0
-  fi
-  if command -v dnf >/dev/null 2>&1; then
-    if confirm_prompt "온도 점검용 표준 패키지(${missing_sensors[*]})도 지금 설치할까요?" "$auto_yes"; then
-      dnf install -y "${missing_sensors[@]}"
-    fi
+  if (( ${#missing_sensors[@]} > 0 )); then
+    offer_standard_pkg "${missing_sensors[*]}" "온도 점검용 표준 패키지" "$skip_dnf" "$auto_yes"
   fi
 }
 
@@ -530,26 +618,28 @@ main() {
   local work_dir="$DEFAULT_WORK_DIR"
   local cpu_quota=""
   local no_affinity=0
-  local keep_extracted=0
   local skip_dnf=0
   local auto_yes=0
   local skip_ollama=0
   local force_ollama=0
   local dry_run=0
 
+  KEEP_EXTRACTED=0
+  STAGING_ROOT=""
+
   while (( $# > 0 )); do
     case "$1" in
-      --ollama-file)    ollama_file="$2"; shift 2 ;;
-      --model-file)     model_file="$2"; shift 2 ;;
-      --model-name)     model_name="$2"; shift 2 ;;
-      --threads)        threads="$2"; shift 2 ;;
-      --num-ctx)        num_ctx="$2"; shift 2 ;;
-      --host)           host="$2"; shift 2 ;;
-      --keep-alive)     keep_alive="$2"; shift 2 ;;
-      --work-dir)       work_dir="$2"; shift 2 ;;
-      --cpu-quota)      cpu_quota="$2"; shift 2 ;;
+      --ollama-file)    require_opt_arg "$1" "$#"; ollama_file="$2"; shift 2 ;;
+      --model-file)     require_opt_arg "$1" "$#"; model_file="$2"; shift 2 ;;
+      --model-name)     require_opt_arg "$1" "$#"; model_name="$2"; shift 2 ;;
+      --threads)        require_opt_arg "$1" "$#"; threads="$2"; shift 2 ;;
+      --num-ctx)        require_opt_arg "$1" "$#"; num_ctx="$2"; shift 2 ;;
+      --host)           require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
+      --keep-alive)     require_opt_arg "$1" "$#"; keep_alive="$2"; shift 2 ;;
+      --work-dir)       require_opt_arg "$1" "$#"; work_dir="$2"; shift 2 ;;
+      --cpu-quota)      require_opt_arg "$1" "$#"; cpu_quota="$2"; shift 2 ;;
       --no-affinity)    no_affinity=1; shift ;;
-      --keep-extracted) keep_extracted=1; shift ;;
+      --keep-extracted) KEEP_EXTRACTED=1; shift ;;
       --skip-dnf)       skip_dnf=1; shift ;;
       --yes)            auto_yes=1; shift ;;
       --skip-ollama)    skip_ollama=1; shift ;;
@@ -572,10 +662,10 @@ main() {
   # 대화형 입력 (미지정 + 비-dry-run + TTY일 때)
   if [[ "$dry_run" -eq 0 && -t 0 ]]; then
     if [[ "$skip_ollama" -eq 0 && -z "$ollama_file" ]]; then
-      read -r -p "Ollama 압축 파일 경로 (기존 설치 유지 시 Enter): " ollama_file
+      read -r -p "Ollama 압축 파일 경로 (기존 설치 유지 시 Enter): " ollama_file || ollama_file=""
     fi
     if [[ -z "$model_file" ]]; then
-      read -r -p "Glimmer 1.5 압축 파일 또는 .gguf 경로 (건너뛰기 시 Enter): " model_file
+      read -r -p "Glimmer 1.5 압축 파일 또는 .gguf 경로 (건너뛰기 시 Enter): " model_file || model_file=""
     fi
   fi
 
@@ -638,19 +728,9 @@ main() {
     exit 1
   fi
 
-  local staging_root=""
-  cleanup() {
-    if [[ -n "$staging_root" && -d "$staging_root" ]]; then
-      if [[ "$keep_extracted" -eq 1 ]]; then
-        log_info "--keep-extracted 지정으로 임시 폴더를 유지합니다: $staging_root"
-      else
-        rm -rf "$staging_root"
-      fi
-    fi
-  }
-  trap cleanup EXIT
-  staging_root="$(mktemp -d "${work_dir%/}/ollama-glimmer-XXXXXX")"
-  chmod a+rx "$staging_root"
+  trap cleanup_staging EXIT
+  STAGING_ROOT="$(mktemp -d "${work_dir%/}/ollama-glimmer-XXXXXX")"
+  chmod a+rx "$STAGING_ROOT"
 
   # 5. 기존 Ollama 버전 확인 및 설치/업그레이드
   local existing_ver=""
@@ -679,7 +759,7 @@ main() {
     if ! check_disk_space "$ollama_file" "$work_dir" 25; then
       confirm_prompt "공간 경고를 무시하고 Ollama 압축 해제를 계속할까요?" "$auto_yes" || exit 1
     fi
-    local ollama_stage="${staging_root}/ollama"
+    local ollama_stage="${STAGING_ROOT}/ollama"
     extract_archive "$ollama_file" "$ollama_type" "$ollama_stage"
     install_ollama_from_staging "$ollama_stage"
   fi
@@ -700,7 +780,13 @@ main() {
     log_warn "모델 로드에 실패하면 0.40.25 이상 압축 파일로 --force-ollama 재실행하세요."
   fi
 
-  # 6. systemd 서비스 + 저발열/6코어 override + SELinux 적용
+  # 6. SELinux 도구 확인 + systemd 서비스 + 저발열/6코어 override 적용
+  local selinux_pkg
+  selinux_pkg="$(missing_selinux_pkg)"
+  if [[ -n "$selinux_pkg" ]]; then
+    offer_standard_pkg "$selinux_pkg" "SELinux restorecon 표준 패키지" "$skip_dnf" "$auto_yes"
+  fi
+
   ensure_ollama_user
   log_info "systemd 유닛 및 override 설정 적용 중..."
   render_systemd_unit "$OLLAMA_BIN" > "$SYSTEMD_UNIT"
@@ -730,20 +816,27 @@ main() {
       if ! check_disk_space "$model_file" "$work_dir" 22; then
         confirm_prompt "공간 경고를 무시하고 모델 압축 해제를 계속할까요?" "$auto_yes" || exit 1
       fi
-      local model_stage="${staging_root}/model"
+      local model_stage="${STAGING_ROOT}/model"
       extract_archive "$model_file" "$model_type" "$model_stage"
       chmod -R a+rX "$model_stage"
       gguf_path="$(select_main_gguf "$model_stage")"
     fi
 
-    local modelfile_path="${staging_root}/Modelfile"
+    # ollama create는 전체 모델 본체를 $OLLAMA_HOME/.ollama/models/blobs에 복사하므로 저장 공간 확인
+    local gguf_bytes model_req_bytes
+    gguf_bytes="$(stat -c%s "$gguf_path" 2>/dev/null || echo 0)"
+    model_req_bytes=$(( gguf_bytes * 11 / 10 ))
+    if ! check_dir_space_bytes "$OLLAMA_HOME" "$model_req_bytes"; then
+      confirm_prompt "Ollama 모델 저장소(${OLLAMA_HOME}) 공간 경고를 무시하고 등록을 계속할까요?" "$auto_yes" || exit 1
+    fi
+
+    local modelfile_path="${STAGING_ROOT}/Modelfile"
     render_modelfile "$gguf_path" "$threads" "$num_ctx" > "$modelfile_path"
     chmod a+r "$modelfile_path"
 
     log_info "Ollama 모델 등록 중: ${model_name} (num_thread=${threads}, num_ctx=${num_ctx})"
-    local api_host="$host"
-    api_host="${api_host/0.0.0.0/127.0.0.1}"
-    api_host="${api_host/[::]/127.0.0.1}"
+    local api_host
+    api_host="$(normalize_api_host "$host")"
     OLLAMA_HOST="$api_host" "$OLLAMA_BIN" create "$model_name" -f "$modelfile_path"
   fi
 

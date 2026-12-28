@@ -18,10 +18,10 @@ evaluate_temp_status() {
 }
 
 # ipmitool sensor / lm_sensors 출력에서 실제 측정 섭씨 온도 숫자만 추출한다.
-# (RPM, na, (high = ... / crit = ...) 상한 값은 제외)
+# (RPM, na, power W, voltage V, (high = ... / crit = ...) 상한 값은 제외)
 parse_sensor_temps() {
   local text="$1"
-  printf '%s\n' "$text" | awk '
+  LC_ALL=C printf '%s\n' "$text" | LC_ALL=C awk '
     # ipmitool sensor: NAME | 62.000 | degrees C | ok
     /\|/ && tolower($0) ~ /degrees[[:space:]]+c/ {
       n = split($0, parts, "|")
@@ -36,14 +36,17 @@ parse_sensor_temps() {
       next
     }
     # lm_sensors: Core 0:  +68.0°C  (high = +80.0°C, crit = +90.0°C)
-    # 괄호 이전 영역의 : +NN.N 패턴만 추출하여 high/crit 값과 섞이지 않게 한다.
-    /:/ && $0 ~ /[+-][0-9]+(\.[0-9]+)?.*C/ {
+    # 1) 괄호 이후를 먼저 제거해 (high/crit/cap) 값과 부가 문구를 제외한다.
+    # 2) 숫자 바로 뒤에 온도 단위(°C / deg C / C)가 오는 경우만 추출한다.
+    /:/ {
       line = $0
       sub(/\(.*/, "", line)
-      if (match(line, /:[[:space:]]*[+-]?[0-9]+(\.[0-9]+)?/)) {
+      if (match(line, /:[[:space:]]*[+-]?[0-9]+(\.[0-9]+)?[[:space:]]*([^0-9[:space:]a-zA-Z]+|deg[[:space:]]+)?C([[:space:]]|$)/)) {
         seg = substr(line, RSTART, RLENGTH)
         sub(/^:[[:space:]]*\+?/, "", seg)
-        print seg
+        if (match(seg, /^-?[0-9]+(\.[0-9]+)?/)) {
+          print substr(seg, RSTART, RLENGTH)
+        }
       }
     }
   '
@@ -67,6 +70,18 @@ ipmitool sensor 및 sensors(lm_sensors)로 CPU 온도를 점검합니다.
 EOF
 }
 
+is_number() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+}
+
+require_opt_arg() {
+  local opt="$1" count="$2"
+  if (( count < 2 )); then
+    printf '[ERROR] 옵션 %s 에 값이 필요합니다.\n' "$opt" >&2
+    exit 1
+  fi
+}
+
 run_once() {
   local warn_c="$1"
   local crit_c="$2"
@@ -78,7 +93,7 @@ run_once() {
   if command -v ipmitool >/dev/null 2>&1; then
     has_tool=1
     local ipmi_out
-    ipmi_out="$(ipmitool sensor 2>/dev/null | grep -iE 'temp|degrees c' || true)"
+    ipmi_out="$(LC_ALL=C ipmitool sensor 2>/dev/null | grep -iE 'temp|degrees[[:space:]]+c|deg[[:space:]]+c' || true)"
     if [[ -n "$ipmi_out" ]]; then
       printf '\n[ipmitool sensor]\n%s\n' "$ipmi_out"
       combined+="${ipmi_out}"$'\n'
@@ -88,7 +103,7 @@ run_once() {
   if command -v sensors >/dev/null 2>&1; then
     has_tool=1
     local lm_out
-    lm_out="$(sensors 2>/dev/null || true)"
+    lm_out="$(LC_ALL=C sensors 2>/dev/null || true)"
     if [[ -n "$lm_out" ]]; then
       printf '\n[sensors]\n%s\n' "$lm_out"
       combined+="${lm_out}"$'\n'
@@ -109,7 +124,7 @@ run_once() {
   fi
 
   local max_temp
-  max_temp="$(printf '%s\n' "$temps" | awk 'NR==1 || ($1+0 > m+0) { m=$1 } END { print m }')"
+  max_temp="$(printf '%s\n' "$temps" | LC_ALL=C awk 'NR==1 || ($1+0 > m+0) { m=$1 } END { print m }')"
   local status
   status="$(evaluate_temp_status "$max_temp" "$warn_c" "$crit_c")"
 
@@ -131,13 +146,22 @@ main() {
 
   while (( $# > 0 )); do
     case "$1" in
-      --warn)  warn_c="$2"; shift 2 ;;
-      --crit)  crit_c="$2"; shift 2 ;;
-      --watch) watch_sec="$2"; shift 2 ;;
+      --warn)  require_opt_arg "$1" "$#"; warn_c="$2"; shift 2 ;;
+      --crit)  require_opt_arg "$1" "$#"; crit_c="$2"; shift 2 ;;
+      --watch) require_opt_arg "$1" "$#"; watch_sec="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) printf '[ERROR] 알 수 없는 옵션: %s\n' "$1" >&2; usage >&2; exit 1 ;;
     esac
   done
+
+  if ! is_number "$warn_c"; then
+    printf '[ERROR] --warn 값은 숫자여야 합니다: %s\n' "$warn_c" >&2
+    exit 1
+  fi
+  if ! is_number "$crit_c"; then
+    printf '[ERROR] --crit 값은 숫자여야 합니다: %s\n' "$crit_c" >&2
+    exit 1
+  fi
 
   if [[ -n "$watch_sec" ]]; then
     if ! [[ "$watch_sec" =~ ^[0-9]+$ ]] || (( watch_sec < 1 )); then
