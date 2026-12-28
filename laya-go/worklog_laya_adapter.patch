@@ -1,0 +1,83 @@
+--- a/worklog_ai_tsv.py
++++ b/worklog_ai_tsv.py
+@@ -1857,6 +1857,7 @@
+     ignore_list,
+     max_detail_chars=DEFAULT_MAX_DETAIL_CHARS,
+     prompt_mode=DEFAULT_PROMPT_MODE,
++    laya_url="",
+ ):
+     prompt_detail = compact_detail_for_prompt(clean_detail_text, max_chars=max_detail_chars, cands=cands)
+     if prompt_mode in ("id-only", "compact"):
+@@ -2039,6 +2040,44 @@
+     parsed = json.loads(body)
+     content = parsed.get("message", {}).get("content", "")
+     return _extract_json_obj(content)
++
++
++def call_laya_systemone(laya_url, state_text, cands, timeout=60, sure_threshold=0.60):
++    """Laya FP32 ONNX (laya-runner serve) /v1/systemone HTTP 호출 (Python stdlib urllib 전용)."""
++    if not cands:
++        return {"candidate_id": -1, "confidence": "unsure"}
++    criteria = {}
++    for c in cands:
++        desc = "%s / %s / %s" % (c.get("gubun", ""), c.get("detail", ""), c.get("template", ""))
++        criteria[str(c["id"])] = desc
++    criteria["-1"] = "해당 없음 (후보에 맞는 항목 없음)"
++    payload = {
++        "model": "laya-multilingual-fp32",
++        "state": state_text,
++        "questions": {
++            "pick": {
++                "type": "choice",
++                "instructions": "인시던트 상세 내용을 읽고 가장 알맞은 기준표 후보 번호 하나를 선택하세요.",
++                "criteria": criteria,
++            }
++        },
++    }
++    req = urllib.request.Request(
++        laya_url,
++        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
++        headers={"Content-Type": "application/json"},
++        method="POST",
++    )
++    with urllib.request.urlopen(req, timeout=timeout) as resp:
++        parsed = json.loads(resp.read().decode("utf-8"))
++    ans = parsed.get("answers", {}).get("pick", {})
++    choice_str = str(ans.get("choice", "-1"))
++    cid = int(choice_str) if choice_str.lstrip("-").isdigit() else -1
++    verdict = ans.get("verdict", "")
++    if verdict not in ("sure", "unsure"):
++        top_p = ans.get("answer_confidence", 0.0)
++        verdict = "sure" if float(top_p) >= sure_threshold else "unsure"
++    return {"candidate_id": cid, "confidence": verdict}
+ 
+ 
+ def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
+@@ -2177,7 +2216,10 @@
+             )
+             sent_prompt = user_prompt
+             try:
+-                if ai_caller is call_ollama_chat:
++                if laya_url:
++                    laya_state = compact_detail_for_prompt(clean_text, cands, max_detail_chars) if max_detail_chars > 0 else clean_text
++                    ai_res = call_laya_systemone(laya_url, laya_state, cands, timeout=timeout)
++                elif ai_caller is call_ollama_chat:
+                     ai_res = ai_caller(
+                         host, model, system_prompt, user_prompt, threads, num_ctx, timeout,
+                         think=think, temperature=temperature,
+@@ -2635,6 +2677,7 @@
+         help="실행 모드 (기본: hybrid=점수 확실 시 규칙 즉시 확정·애매한 건만 AI 호출, ai=전체 AI, rule-only=규칙만)",
+     )
+     p.add_argument("--dry-run", action="store_true", help="Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력")
++    p.add_argument("--laya-url", default="", help="Laya Go 서버 /v1/systemone URL (지정 시 Ollama 대신 Laya FP32 ONNX 호출)")
+     p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
+     p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)")
+     p.add_argument("--think", choices=["low", "medium", "high", "xhigh", "default"], default=DEFAULT_THINK, help="추론 강도 (기본: low, default=think 필드 생략)")
+@@ -2800,6 +2843,7 @@
+             sample_top_k=args.sample_top_k,
+             sample_top_p=args.sample_top_p,
+             prompt_mode=args.prompt_mode,
++            laya_url=args.laya_url,
+         )
+         if previews:
+             no, sp, up = previews[0]
