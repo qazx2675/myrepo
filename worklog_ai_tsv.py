@@ -1,0 +1,2062 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+worklog-autofill(v0.6.3) 규칙 기반 3개 .xlsx 파싱 + Ollama(Glimmer 1.5) 실행 + TSV 출력 스크립트.
+
+특징:
+- Python 3.6+ 표준 라이브러리만 사용 (폐쇄망 RHEL 8.10에서 openpyxl/pandas 설치 불필요).
+- 입력 .xlsx 3개:
+    1) 기준표.xlsx      : A 구분, B 세부내용, C 작업내용 템플릿(OO 등), D 처리시간(선택)
+    2) 과거업무량.xlsx  : A~I (날짜, 인프라구분, 구분, 세부내용, 작업내용, 처리시간, 요청자, 부서, 구분(인시던트))
+    3) 인시던트목록.xlsx: 3번째 줄부터 C(번호), H(이름/부서), K(상세 내용)
+- 6코어 CPU / num_ctx 8192 환경에 맞춰 인시던트 1건마다 상위 후보만 추려 AI 호출.
+- AI 오류나 모호한 결과는 "틀린 값보다 OO/확인 필요" 원칙에 따라 안전하게 검증·폴백.
+"""
+
+import argparse
+import collections
+import csv
+import datetime
+import io
+import json
+import math
+import os
+import posixpath
+import re
+import sys
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+
+# ---------------------------------------------------------------------------
+# Constants (worklog-autofill v0.6.3와 동일)
+# ---------------------------------------------------------------------------
+CSV_COL_NO = 2      # C열 인시던트번호 (0-based)
+CSV_COL_USER = 7    # H열 이름/부서
+CSV_COL_DETAIL = 10 # K열 상세 내용
+CSV_FIRST_ROW = 2   # 3번째 줄부터 데이터 (0-based)
+
+HEADER_SCAN_ROWS = 20
+MIN_HEADER_CELLS = 7
+BELOW_SCAN_ROWS = 200
+MAX_MINUTES = 1440
+MAX_FORMULA_LEN = 1000
+MAX_DETAIL_RUNES = 20000
+MAX_SEGMENTS = 200
+MAX_UNPACKED_BYTES = 256 * 1024 * 1024
+NEED_CHECK = "확인 필요"
+
+DEFAULT_TARGET_MIN = 450
+DEFAULT_MODEL = "muse-glimmer-1.5:local-6c"
+DEFAULT_HOST = "127.0.0.1:11434"
+DEFAULT_THREADS = 6
+DEFAULT_NUM_CTX = 8192
+DEFAULT_TOP_K = 15
+DEFAULT_HIST_M = 5
+DEFAULT_OUTPUT_HEADER_9 = [
+    "날짜", "인프라구분", "구분", "세부내용", "작업내용",
+    "처리시간", "요청자", "부서", "구분(인시던트)",
+]
+DEFAULT_OUTPUT_HEADER_10 = DEFAULT_OUTPUT_HEADER_9 + ["상태(참고)"]
+
+OLE_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
+DENY_FUNCS = set([
+    "WEBSERVICE", "HYPERLINK", "RTD", "CALL", "REGISTER",
+    "IMAGE", "FILTERXML", "EXEC", "EVALUATE",
+])
+
+OS_NAMES = set([
+    "rocky", "rhel", "centos", "ubuntu", "almalinux", "alma",
+    "debian", "sles", "suse", "redhat",
+])
+
+RE_XLSX_ESC = re.compile(r"_x([0-9A-Fa-f]{4})_")
+RE_DATE_YMD = re.compile(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})\.?$")
+RE_DATE_8 = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
+RE_DATE_MD = re.compile(r"^(\d{1,2})[-./](\d{1,2})\.?$")
+RE_TIME_ONLY = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?$")
+RE_INC_NO = re.compile(r"^REQ-?\d{3,}$", re.IGNORECASE)
+RE_INC_ANY = re.compile(r"(^|[^A-Za-z0-9])(REQ-?\d{3,})", re.IGNORECASE)
+RE_DATE_NUM = re.compile(
+    r"^(?:\d{2,4}\s*[-./]\s*)?\d{1,2}\s*[-./]\s*\d{1,2}\.?(?:$|[\sT(（]|[월화수목금토일])"
+)
+RE_DATE_KOR = re.compile(r"^(?:\d{2,4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일")
+
+RE_OS = re.compile(
+    r"(?:^|[^A-Za-z0-9])((?:rocky|rhel|centos|ubuntu|almalinux|alma|debian|sles|suse|redhat|oracle|esxi|windows(?:\s*server)?)(?:\s*linux)?\s*v?\d+(?:\.\d+)*)",
+    re.IGNORECASE,
+)
+RE_IP = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+RE_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
+RE_COUNT = re.compile(r"(?:^|[^0-9A-Za-z.])(\d+)\s*대")
+RE_ETC = re.compile(r"(?:^|[^가-힣])(등|외)(?:[^가-힣]|$|[을를의])")
+RE_PAREN = re.compile(r"\(([^()]*)\)")
+RE_DIGIT_RUN = re.compile(r"\d{2,}|^[A-Za-z]{2,}\d$|-[A-Za-z]*\d$")
+RE_INC_STRICT = re.compile(r"^(?:[A-Z]+-\d+|(?:req)-?\d{3,})$", re.IGNORECASE)
+RE_NOT_HOST = re.compile(
+    r"^(?:raid|nvme|sata|sas|ddr|vlan|eth|ens|eno|enp|bond|lun|vmnic|vmk|vmhba|ssd|hdd|mlx|ext|xfs|kb|cve|ipv|x|v|ver|el|port|disk|slot|bay|cpu|gpu|dimm|psu|fan|nic|hba|bios|usb|pci|pcie|sd|md|rev|step|http|tls|ipmi|idrac|ilo|python|java|php|mysql|cuda|gen)-?\d",
+    re.IGNORECASE,
+)
+RE_HOST_PART = re.compile(r"^[A-Za-z]*\d{2,}$")
+RE_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")
+RE_URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
+RE_VER = re.compile(r"\d+(?:\.\d+)+")
+RE_DATE_WORD = re.compile(
+    r"일시|날짜|일자|기간|일정|예정|작업일|요청일|납기|마감|까지|부터|오전|오후|[월화수목금토일]요일|\([월화수목금토일]\)"
+)
+RE_UNIT_AFTER = re.compile(
+    r"^(?:[일월년시분초배개건명원]|\s*(?:%|[KMGTP]i?B|[KMGT]?bps|[GMK]Hz|℃))"
+)
+RE_TICKET = re.compile(r"(?:^|[^A-Za-z0-9])([A-Z]{2,}-\d{3,})")
+RE_UNDER = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_[A-Za-z]*\d[\w.-]*")
+RE_PHONE = re.compile(r"(?:\+82[-\s]?)?\d{2,4}[-.)\s]\s?\d{3,4}[-.\s]\d{4}")
+
+SURNAMES = (
+    "김이박최정강조윤임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염추도소석선설마길연위표명기반왕금옥육인맹제모탁국여어은편용"
+)
+RE_GREET = re.compile(
+    r"안녕하(?:세요|십니까)|(?:감사합|감사드립|고맙습)니다|감사(?:드려요|해요|하겠습니다)|"
+    r"수고(?:하세요|하십시오|하십니다|하셨습니다|가? ?많으십니다)|좋은 하루 (?:되세요|보내세요|되십시오)|"
+    r"(?:best|kind) regards|thank you|thanks",
+    re.IGNORECASE,
+)
+RE_THANK = re.compile(r"^(?:감사|고맙|수고|best|kind|thank)", re.IGNORECASE)
+RE_ASK = re.compile(r"요청|부탁|바랍|바라|주세요|주십시오|니다|필요|예정|문의|해 ?주")
+RE_BOW = re.compile(r"(?:드림|올림|배상)[\s.,]*$")
+RE_ORG = re.compile(r"팀|파트|그룹|부서|센터|본부|담당|책임|선임|수석|대리|과장|차장|부장|사원|매니저")
+RE_NAME = re.compile(
+    r"(?:팀|파트|그룹|부서|센터|본부|담당)(?:의|장|자)?[\s/,]*["
+    + SURNAMES
+    + r"][가-힣]{2}\s*(?:사원|대리|과장|차장|부장|책임|선임|수석|매니저|프로|팀장|파트장|님)?\s*(?:입니다)?[\s/,]*$"
+)
+
+DEFAULT_SYSTEM_PROMPT = (
+    "당신은 IT 인프라 운영팀의 업무량 엑셀 자동 분류·문장 작성 도우미입니다.\n"
+    "반드시 worklog-autofill 규칙을 엄격히 지키고, 추측하지 마세요. 틀린 값보다 OO(빈 자리)를 남기는 것이 낫습니다.\n\n"
+    "[핵심 규칙]\n"
+    "1. 항목 선택: 반드시 제공된 [기준표 후보]의 id 중 하나만 선택하세요. 목록에 없는 구분/세부내용을 새로 지어내지 마세요.\n"
+    "   적합한 후보가 없으면 candidate_id=-1, confidence=\"unsure\" 로 답하세요.\n"
+    "   1위가 애매하거나 서로 다른 작업(예: OS 패치 + LDAP 변경)이 섞여 있으면 confidence=\"unsure\" 로 답하세요.\n"
+    "2. 인사말/서명/이메일/전화번호/제외 단어는 근거에서 제외하세요.\n"
+    "3. 선택한 후보의 작업내용 양식 문장을 그대로 유지하고, 확실한 채울 자리(OO, OOO, O.O, O.O.O, ○, ㅇ)만 치환하세요.\n"
+    "   - 알파벳 O 하나는 일반 글자입니다.\n"
+    "   - [인프라 자리] (OO 인프라 등): 항상 OO로 두세요. [허용 인프라 목록] 중 하나가 상세 내용에 명확할 때만 infra 필드에 적으세요.\n"
+    "   - [대상 자리] (문장 앞 OO, OO 서버, OO 등/외): 호스트명/IP만 넣고 raid/nvme/eth/vlan/kb/cve/REQ 등은 제외. 호스트 2대 이상 또는 범위인데 양식에 등/외가 없으면 OO 유지.\n"
+    "   - [버전 자리] (O.O, OO.OO, vO.O): 버전 숫자가 딱 하나일 때만 채우고 IP/날짜/시각/단위 숫자는 제외.\n"
+    "   - [대수 자리] (OO대, 대상/대비 제외): 대수가 하나로 명확할 때만 채움(외/충돌 시 OO 유지).\n"
+    "   - [괄호 안 자리] ((OO)): Rocky 8.10 등 단일 OS명+버전만 채움(버전 변경 A->B면 OO 유지).\n"
+    "4. 날짜/요청자/부서/번호/처리시간은 스크립트가 고정하므로 임의로 생성하지 마세요.\n"
+    "5. 오직 JSON 객체 하나만 출력하세요(설명문·코드블록 금지).\n"
+    '   스키마: {"candidate_id": <정수 또는 -1>, "confidence": "sure"|"unsure", "work": "<한 줄 작업내용>", "infra": "<허용목록 값 또는 OO>", "reason": "<짧은 근거>"}'
+)
+
+# ---------------------------------------------------------------------------
+# Basic helpers
+# ---------------------------------------------------------------------------
+def is_marker_rune(ch):
+    return ch in ("O", "○", "ㅇ")
+
+
+def is_ascii_alnum(ch):
+    return ("0" <= ch <= "9") or ("a" <= ch <= "z") or ("A" <= ch <= "Z")
+
+
+def is_hangul(ch):
+    return "가" <= ch <= "힣"
+
+
+def after_count_ok(rest):
+    if not rest or not is_hangul(rest[0]):
+        return True
+    return rest[0] in "를을는은이가의도에와과만"
+
+
+def after_etc_ok(rest):
+    if not rest or not is_hangul(rest[0]):
+        return True
+    return rest[0] in "을를의"
+
+
+def etc_after(rest):
+    t = rest.lstrip(" ")
+    return bool(t) and t[0] in ("등", "외") and after_etc_ok(t[1:])
+
+
+def server_after(rest):
+    t = rest.lstrip(" ")
+    if not t.startswith("서버"):
+        return False
+    return after_count_ok(t[2:])
+
+
+def blank_span(s, a, b):
+    return s[:a] + (" " * (b - a)) + s[b:]
+
+
+def blank_all_re(s, pattern):
+    return pattern.sub(lambda m: " " * len(m.group(0)), s)
+
+
+def norm_header(s):
+    s = (s or "").replace("（", "(").replace("）", ")")
+    return "".join(s.split())
+
+
+def one_line(s):
+    return " ".join((s or "").split())
+
+
+def tsv_cell(s):
+    if s is None:
+        return ""
+    text = str(s).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    return text.strip()
+
+
+def cell_at(row, idx):
+    if 0 <= idx < len(row):
+        return row[idx]
+    return ""
+
+
+def pair_key(gubun, detail):
+    return one_line(gubun).lower() + "\x00" + one_line(detail).lower()
+
+
+def inc_key(no):
+    return (no or "").strip().lower()
+
+
+def clean_no(s):
+    s = (s or "").strip()
+    if s.startswith('="') and s.endswith('"') and len(s) >= 3:
+        s = s[2:-1]
+    return s.strip()
+
+
+def split_user_dept(h):
+    h = (h or "").replace("／", "/")
+    if "/" in h:
+        idx = h.index("/")
+        return h[:idx].strip(), h[idx + 1:].strip()
+    return h.strip(), ""
+
+
+def clean_detail(s):
+    s = (s or "").replace("\r\n", "\n").replace("\r", "\n")
+    return s.strip()
+
+
+def unescape_xlsx(s):
+    if "_x" not in s:
+        return s
+
+    def repl(m):
+        code = int(m.group(1), 16)
+        if code == 0 or (0xD800 <= code <= 0xDFFF):
+            return m.group(0)
+        return chr(code)
+
+    return RE_XLSX_ESC.sub(repl, s)
+
+
+# ---------------------------------------------------------------------------
+# Pure-stdlib XLSX / CSV reader (Python 3.6+)
+# ---------------------------------------------------------------------------
+def _local_name(tag):
+    if "}" in tag:
+        return tag.rsplit("}", 1)[1]
+    return tag
+
+
+def _attr(elem, name):
+    for k, v in elem.attrib.items():
+        if _local_name(k) == name:
+            return v
+    return ""
+
+
+def _part_key(name):
+    cleaned = posixpath.normpath("/" + name.replace("\\", "/")).lstrip("/")
+    return cleaned.lower()
+
+
+def _column_of(ref):
+    n = 0
+    for ch in ref[:4]:
+        low = ch.lower()
+        if not ("a" <= low <= "z"):
+            break
+        n = n * 26 + (ord(low) - ord("a") + 1)
+    return n - 1
+
+
+def _format_number_str(raw):
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    try:
+        val = float(text)
+    except ValueError:
+        return text
+    if math.isnan(val) or math.isinf(val):
+        return text
+    if val.is_integer() and abs(val) < 1e15:
+        return str(int(val))
+    return format(val, ".12g")
+
+
+def _extract_text_from_xml_elem(elem):
+    """<si> 또는 <is> 요소에서 발음 표시(<rPh>)를 제외하고 <t> 텍스트를 모은다."""
+    out = []
+
+    def walk(node, in_rph):
+        tag = _local_name(node.tag)
+        if tag == "rPh":
+            return
+        if tag == "t" and not in_rph:
+            if node.text:
+                out.append(node.text)
+        for child in node:
+            walk(child, in_rph)
+            if tag == "t" and not in_rph and child.tail:
+                out.append(child.tail)
+
+    walk(elem, False)
+    return unescape_xlsx("".join(out))
+
+
+class WorklogXlsxError(Exception):
+    pass
+
+
+def _open_xlsx_bytes(data):
+    if data.startswith(OLE_MAGIC):
+        low = data
+        if "EncryptedPackage".encode("utf-16le") in low:
+            raise WorklogXlsxError("암호나 보안(DRM)이 걸린 엑셀 파일입니다. 해제한 뒤 다시 실행하세요.")
+        if ("Workbook".encode("utf-16le") in low) or ("Book".encode("utf-16le") in low):
+            raise WorklogXlsxError("구형 엑셀(.xls) 형식입니다. .xlsx 로 다시 저장한 뒤 실행하세요.")
+        raise WorklogXlsxError("파일 내용을 읽을 수 없습니다. 보안(DRM)이 걸려 있는지 확인하세요.")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data), "r")
+    except zipfile.BadZipFile:
+        raise WorklogXlsxError("엑셀(.xlsx) 파일이 손상되었거나 ZIP 형식이 아닙니다.")
+    parts = {}
+    for info in zf.infolist():
+        if info.flag_bits & 1:
+            zf.close()
+            raise WorklogXlsxError("암호가 걸린 엑셀(.xlsx) 파일입니다. 암호를 해제하세요.")
+        parts[_part_key(info.filename)] = info
+    return zf, parts
+
+
+def _read_part(zf, parts, name, budget):
+    info = parts.get(_part_key(name))
+    if info is None:
+        return None
+    if info.file_size > budget[0]:
+        raise WorklogXlsxError("압축을 푼 엑셀 내용이 너무 큽니다(256MB 초과).")
+    raw = zf.read(info)
+    budget[0] -= len(raw)
+    if budget[0] < 0:
+        raise WorklogXlsxError("압축을 푼 엑셀 내용이 너무 큽니다(256MB 초과).")
+    return raw
+
+
+def _parse_rels(zf, parts, part_name, budget):
+    d, base = posixpath.split(part_name)
+    rels_path = ((d + "/") if d else "") + "_rels/" + base + ".rels"
+    raw = _read_part(zf, parts, rels_path, budget)
+    if raw is None:
+        return []
+    root = ET.fromstring(raw)
+    out = []
+    for elem in root:
+        if _local_name(elem.tag) == "Relationship":
+            target = _attr(elem, "Target").replace("\\", "/")
+            if not target.startswith("/"):
+                target = ((d + "/") if d else "") + target
+            kind = posixpath.basename(_attr(elem, "Type"))
+            out.append((_attr(elem, "Id"), kind, _part_key(target)))
+    return out
+
+
+def _read_shared_strings(zf, parts, shared_path, budget):
+    if not shared_path:
+        return []
+    raw = _read_part(zf, parts, shared_path, budget)
+    if raw is None:
+        return []
+    strings = []
+    for _, elem in ET.iterparse(io.BytesIO(raw), events=("end",)):
+        if _local_name(elem.tag) == "si":
+            strings.append(_extract_text_from_xml_elem(elem))
+            elem.clear()
+    return strings
+
+
+def read_xlsx_sheets(path, visible_only=False, keep_formulas=False, max_col=None):
+    """
+    xlsx의 각 시트를 [(sheet_name, rows, formulas)] 리스트로 반환한다.
+    rows: List[List[str]] (1행부터 빈 행 포함해 실제 행 번호에 맞춤, 0-based index)
+    formulas: Dict[Tuple[int, int], str] (keep_formulas=True일 때 (row_idx, col_idx) -> "=...")
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    zf, parts = _open_xlsx_bytes(data)
+    budget = [MAX_UNPACKED_BYTES]
+    try:
+        top_rels = _parse_rels(zf, parts, "", budget)
+        book_path = ""
+        for _, kind, target in top_rels:
+            if kind == "officeDocument":
+                book_path = target
+                break
+        if book_path.endswith(".bin"):
+            raise WorklogXlsxError("바이너리 엑셀(.xlsb) 형식은 지원하지 않습니다. .xlsx로 저장하세요.")
+        if not book_path or book_path not in parts:
+            raise WorklogXlsxError("유효한 엑셀(.xlsx) 구조가 아닙니다.")
+
+        book_raw = _read_part(zf, parts, book_path, budget)
+        book_root = ET.fromstring(book_raw)
+        entries = []
+        for elem in book_root.iter():
+            if _local_name(elem.tag) == "sheet":
+                state = _attr(elem, "state")
+                if visible_only and state not in ("", "visible"):
+                    continue
+                entries.append((_attr(elem, "name"), _attr(elem, "id")))
+
+        rels = _parse_rels(zf, parts, book_path, budget)
+        by_id = {}
+        shared_path = ""
+        for rid, kind, target in rels:
+            by_id[rid] = (kind, target)
+            if kind == "sharedStrings":
+                shared_path = target
+        shared = _read_shared_strings(zf, parts, shared_path, budget)
+
+        result = []
+        for sh_name, rid in entries:
+            info = by_id.get(rid)
+            if not info or info[0] != "worksheet":
+                continue
+            ws_raw = _read_part(zf, parts, info[1], budget)
+            if ws_raw is None:
+                continue
+            rows_map = {}
+            formulas = {}
+            max_row_idx = -1
+            row_idx = -1
+
+            for event, elem in ET.iterparse(io.BytesIO(ws_raw), events=("start", "end")):
+                tag = _local_name(elem.tag)
+                if event == "start" and tag == "row":
+                    r_attr = _attr(elem, "r")
+                    if r_attr.isdigit():
+                        row_idx = int(r_attr) - 1
+                    else:
+                        row_idx += 1
+                    col_cursor = -1
+                elif event == "end" and tag == "c":
+                    ref = _attr(elem, "r")
+                    col_idx = _column_of(ref) if ref else (col_cursor + 1)
+                    col_cursor = col_idx
+                    if max_col is not None and col_idx > max_col:
+                        elem.clear()
+                        continue
+                    kind = _attr(elem, "t")
+                    f_text = ""
+                    v_text = ""
+                    is_text = ""
+                    for child in elem:
+                        ctag = _local_name(child.tag)
+                        if ctag == "f" and child.text:
+                            f_text = child.text.strip()
+                        elif ctag == "v" and child.text:
+                            v_text = child.text
+                        elif ctag == "is":
+                            is_text = _extract_text_from_xml_elem(child)
+                    if kind == "s":
+                        try:
+                            s_idx = int(v_text.strip())
+                            val = shared[s_idx] if 0 <= s_idx < len(shared) else ""
+                        except ValueError:
+                            val = ""
+                    elif kind == "inlineStr":
+                        val = is_text
+                    elif kind == "b":
+                        val = "TRUE" if v_text.strip() == "1" else ("FALSE" if v_text.strip() == "0" else "")
+                    elif kind == "e":
+                        val = ""
+                    elif kind in ("", "n"):
+                        val = _format_number_str(v_text)
+                    else:
+                        val = unescape_xlsx(v_text)
+
+                    if val or (keep_formulas and f_text):
+                        row_dict = rows_map.setdefault(row_idx, {})
+                        row_dict[col_idx] = val
+                        if row_idx > max_row_idx:
+                            max_row_idx = row_idx
+                        if keep_formulas and f_text:
+                            formulas[(row_idx, col_idx)] = "=" + f_text if not f_text.startswith("=") else f_text
+                    elem.clear()
+
+            rows = []
+            if max_row_idx >= 0:
+                for r in range(max_row_idx + 1):
+                    rdict = rows_map.get(r)
+                    if not rdict:
+                        rows.append([])
+                    else:
+                        width = max(rdict.keys()) + 1
+                        rows.append([rdict.get(c, "") for c in range(width)])
+            result.append((sh_name, rows, formulas))
+        return result
+    finally:
+        zf.close()
+
+
+# ---------------------------------------------------------------------------
+# Template & Marker Rules (template.go 포트)
+# ---------------------------------------------------------------------------
+def marker_spans(text):
+    spans = []
+    n = len(text)
+    i = 0
+    while i < n:
+        if not is_marker_rune(text[i]):
+            i += 1
+            continue
+        j = i
+        while j < n and is_marker_rune(text[j]):
+            j += 1
+        dotted = False
+        while j + 1 < n and text[j] == "." and is_marker_rune(text[j + 1]):
+            j += 1
+            while j < n and is_marker_rune(text[j]):
+                j += 1
+            dotted = True
+        before_ok = (i == 0) or (not is_ascii_alnum(text[i - 1]))
+        if dotted and not before_ok and text[i - 1] in ("v", "V") and (i == 1 or not is_ascii_alnum(text[i - 2])):
+            before_ok = True
+        after_ok = (j == n) or (not is_ascii_alnum(text[j]))
+        if (dotted or (j - i) >= 2) and before_ok and after_ok:
+            spans.append((i, j))
+        i = j
+    return spans
+
+
+def _slot_kind(text, start, end):
+    marker = text[start:end]
+    rest = text[end:]
+    if "." in marker:
+        return "version"
+    if rest.lstrip(" ").startswith("인프라"):
+        return "infra"
+    if rest and rest[0] == "대":
+        return "count" if after_count_ok(rest[1:]) else "other"
+    open_cnt = 0
+    for ch in text[:start]:
+        if ch in ("(", "（"):
+            open_cnt += 1
+        elif ch in (")", "）"):
+            open_cnt -= 1
+    if open_cnt > 0:
+        return "paren"
+    if etc_after(rest):
+        return "target"
+    if text[:start].strip() == "":
+        return "target"
+    return "other"
+
+
+def split_template(tpl):
+    parts = []
+    slots = []
+    prev = 0
+    has_target = False
+    for start, end in marker_spans(tpl):
+        parts.append(tpl[prev:start])
+        kind = _slot_kind(tpl, start, end)
+        if kind == "other" and not has_target and server_after(tpl[end:]):
+            kind = "target"
+        has_target = has_target or (kind == "target")
+        slots.append({
+            "kind": kind,
+            "marker": tpl[start:end],
+            "etc": etc_after(tpl[end:]),
+        })
+        prev = end
+    parts.append(tpl[prev:])
+    return parts, slots
+
+
+def render_template(parts, slots, values):
+    out = []
+    for i, p in enumerate(parts):
+        out.append(p)
+        if i < len(slots):
+            v = values[i] if i < len(values) else ""
+            if not v or slots[i]["kind"] == "infra":
+                v = slots[i]["marker"]
+            out.append(v)
+    return "".join(out)
+
+
+def scan_os(work):
+    masked = work
+    vals = []
+    ambiguous = False
+    for m in RE_OS.finditer(work):
+        a, b = m.start(1), m.end(1)
+        v = work[a:b]
+        norm_v = v.replace(" ", "").lower()
+        if not any(o.replace(" ", "").lower() == norm_v for o in vals):
+            vals.append(v)
+        tail = work[b:].strip()
+        for arrow in ("→", "->", "=>", "에서"):
+            if tail.startswith(arrow):
+                ambiguous = True
+        masked = blank_span(masked, a, b)
+    if not vals:
+        return "", False, work
+    if len(vals) > 1 or ambiguous:
+        return "", True, masked
+    return vals[0], True, masked
+
+
+def scan_hosts(s):
+    hits = []
+    rng = False
+    cur = s
+    for m in RE_IP.finditer(s):
+        a, b = m.start(), m.end()
+        if a > 0 and (is_ascii_alnum(s[a - 1]) or s[a - 1] == "."):
+            continue
+        if b < len(s) and (("0" <= s[b] <= "9") or (s[b] == "." and b + 1 < len(s) and "0" <= s[b + 1] <= "9")):
+            continue
+        parts = s[a:b].split(".")
+        if all(int(p) <= 255 for p in parts):
+            hits.append((a, s[a:b]))
+            cur = blank_span(cur, a, b)
+    for m in RE_TOKEN.finditer(cur):
+        a, b = m.start(), m.end()
+        if a > 0 and is_ascii_alnum(cur[a - 1]):
+            continue
+        if b + 1 < len(cur) and cur[b] == "." and "0" <= cur[b + 1] <= "9":
+            continue
+        tok = cur[a:b]
+        if (not RE_DIGIT_RUN.search(tok)) or RE_INC_STRICT.match(tok) or RE_NOT_HOST.match(tok):
+            continue
+        subparts = tok.split("-")
+        if len(subparts) > 1:
+            first = -1
+            cnt = 0
+            for idx, p in enumerate(subparts):
+                if RE_HOST_PART.match(p):
+                    if first < 0:
+                        first = idx
+                    cnt += 1
+            if cnt >= 2:
+                rng = True
+                tok = "-".join(subparts[:first + 1])
+        hits.append((a, tok))
+    hits.sort(key=lambda x: x[0])
+    return [h[1] for h in hits], rng
+
+
+def _distinct(seq):
+    out = []
+    seen = set()
+    for item in seq:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def only_version(s):
+    found = []
+    for m in RE_VER.finditer(s):
+        a, b = m.start(), m.end()
+        v = s[a:b]
+        comps = v.split(".")
+        if len(comps) > 3:
+            continue
+        if a > 0:
+            p = s[a - 1]
+            if p in (".", ",", "/", "_") or (p == "-" and a > 1 and is_ascii_alnum(s[a - 2])):
+                continue
+            if is_ascii_alnum(p):
+                if not (p in ("v", "V") and (a == 1 or not is_ascii_alnum(s[a - 2]))):
+                    continue
+        if b < len(s) and (is_ascii_alnum(s[b]) or s[b] == "_"):
+            continue
+        if RE_UNIT_AFTER.match(s[b:]):
+            continue
+        nums = [int(c) for c in comps]
+        year = (len(comps[0]) == 4) and (1900 <= nums[0] <= 2100)
+        if year:
+            continue
+        shaped = (
+            (len(comps) == 2 and 1 <= nums[0] <= 12 and 1 <= nums[1] <= 31)
+            or (len(comps) == 3 and len(comps[0]) == 2 and 1 <= nums[1] <= 12 and 1 <= nums[2] <= 31)
+        )
+        if shaped:
+            ctx = s[max(0, a - 6):a] + " " + s[b:min(len(s), b + 5)]
+            if RE_DATE_WORD.search(ctx):
+                continue
+        found.append(v)
+    uniq = _distinct(found)
+    return uniq[0] if len(uniq) == 1 else ""
+
+
+def extract_detail_values(detail, slots):
+    d = detail.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    d = blank_all_re(blank_all_re(d, RE_URL), RE_EMAIL)
+    vals = [""] * len(slots)
+    os_paren, _, masked = scan_os(d)
+    names_raw, host_rng = scan_hosts(masked)
+    names = _distinct(names_raw)
+    rng = host_rng or (len(names) >= 2 and "부터" in masked) or any(ch in masked for ch in "~∼〜")
+    target = names_raw[0] if names_raw else ""
+
+    etc = False
+    oe = False
+    for m in RE_ETC.finditer(masked):
+        if m.group(1) == "등":
+            etc = True
+        else:
+            oe = True
+
+    counts = []
+    for m in RE_COUNT.finditer(masked):
+        if not after_count_ok(masked[m.end():]):
+            continue
+        val = int(m.group(1))
+        if val > 0:
+            counts.append(str(val))
+    counts = _distinct(counts)
+    count = ""
+    n = len(names)
+    if oe or len(counts) > 1:
+        count = ""
+    elif len(counts) == 1:
+        if etc or rng or n == 0 or str(n) == counts[0]:
+            count = counts[0]
+    elif n > 0 and not etc and not rng:
+        count = str(n)
+
+    for i, sl in enumerate(slots):
+        kind = sl["kind"]
+        if kind == "target":
+            if not sl["etc"] and (len(names) >= 2 or host_rng):
+                vals[i] = ""
+            else:
+                vals[i] = target
+        elif kind == "version":
+            vals[i] = only_version(d)
+        elif kind == "count":
+            vals[i] = count
+        elif kind == "paren":
+            vals[i] = os_paren
+    return vals
+
+
+def fill_template_from_detail(tpl, detail):
+    parts, slots = split_template(tpl)
+    if not slots:
+        return tpl
+    vals = extract_detail_values(detail, slots)
+    return render_template(parts, slots, vals)
+
+
+# ---------------------------------------------------------------------------
+# Time / Formula Rules (timefn.go 포트)
+# ---------------------------------------------------------------------------
+def _read_word(s, i):
+    n = len(s)
+    while i < n and (s[i].isalnum() or s[i] in ("_", ".", "$")):
+        i += 1
+    return i
+
+
+def _skip_quoted(s, i, q):
+    n = len(s)
+    i += 1
+    while i < n:
+        if s[i] == q:
+            if i + 1 < n and s[i + 1] == q:
+                i += 2
+                continue
+            return i + 1, True
+        i += 1
+    return n, False
+
+
+def _split_cell(w):
+    i = 0
+    if i < len(w) and w[i] == "$":
+        i += 1
+    c0 = i
+    while i < len(w) and (("A" <= w[i] <= "Z") or ("a" <= w[i] <= "z")):
+        i += 1
+    if i == c0 or i - c0 > 3:
+        return None
+    col_num = 0
+    for ch in w[c0:i].upper():
+        col_num = col_num * 26 + (ord(ch) - ord("A") + 1)
+    if col_num > 16384:
+        return None
+    col = w[:i]
+    row_abs = False
+    if i < len(w) and w[i] == "$":
+        row_abs = True
+        i += 1
+    r0 = i
+    while i < len(w) and ("0" <= w[i] <= "9"):
+        i += 1
+    if i != len(w) or i == r0 or i - r0 > 7:
+        return None
+    rnum = int(w[r0:])
+    if rnum < 1 or rnum > 1048576:
+        return None
+    return col, row_abs, w[r0:]
+
+
+def shift_formula(formula, row):
+    n = len(formula)
+    out = []
+    row_text = str(row)
+
+    def keep_ref(idx):
+        j = _read_word(formula, idx)
+        if j < n and formula[j] == ":":
+            j = _read_word(formula, j + 1)
+        out.append(formula[idx:j])
+        return j
+
+    i = 0
+    while i < n:
+        ch = formula[i]
+        if ch == '"':
+            end, _ = _skip_quoted(formula, i, '"')
+            out.append(formula[i:end])
+            i = end
+        elif ch == "'":
+            end, _ = _skip_quoted(formula, i, "'")
+            out.append(formula[i:end])
+            i = end
+            if i < n and formula[i] == "!":
+                out.append("!")
+                i = keep_ref(i + 1)
+        elif ch == "[":
+            j = i
+            while j < n and formula[j] != "]":
+                j += 1
+            if j < n:
+                j += 1
+            out.append(formula[i:j])
+            i = j
+        elif ch.isalnum() or ch in ("_", ".", "$"):
+            j = _read_word(formula, i)
+            w = formula[i:j]
+            nxt = formula[j] if j < n else ""
+            if nxt == "!":
+                out.append(w)
+                out.append("!")
+                i = keep_ref(j + 1)
+            elif nxt in ("(", "["):
+                out.append(w)
+                i = j
+            else:
+                parsed = _split_cell(w)
+                if parsed and not parsed[1]:
+                    out.append(parsed[0] + row_text)
+                else:
+                    out.append(w)
+                i = j
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def parse_minutes(s):
+    text = (s or "").strip()
+    if text.endswith("분"):
+        text = text[:-1].strip()
+    # 전각 숫자 변환
+    chars = []
+    for ch in text:
+        if "０" <= ch <= "９":
+            chars.append(chr(ord(ch) - ord("０") + ord("0")))
+        else:
+            chars.append(ch)
+    text = "".join(chars)
+    if "." in text:
+        head, tail = text.split(".", 1)
+        if not tail or tail.strip("0") != "":
+            return None
+        text = head
+    if not text or len(text) > 6 or not text.isdigit():
+        return None
+    val = int(text)
+    if 0 <= val <= MAX_MINUTES:
+        return val
+    return None
+
+
+def formula_sheets(formula):
+    out = []
+    n = len(formula)
+    i = 0
+    while i < n:
+        ch = formula[i]
+        if ch == '"':
+            i, _ = _skip_quoted(formula, i, '"')
+        elif ch == "'":
+            end, ok = _skip_quoted(formula, i, "'")
+            if ok and end < n and formula[end] == "!":
+                name = formula[i + 1:end - 1].replace("''", "'")
+                if name and name not in out:
+                    out.append(name)
+            i = end
+        elif ch.isalnum() or ch in ("_", ".", "$"):
+            j = _read_word(formula, i)
+            if j < n and formula[j] == "!":
+                name = formula[i:j]
+                if name and name not in out:
+                    out.append(name)
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def check_formula(formula):
+    f = (formula or "").strip()
+    if not f:
+        return True
+    if not f.startswith("=") or len(f) > MAX_FORMULA_LEN:
+        return False
+    depth = 0
+    n = len(f)
+    i = 0
+    while i < n:
+        ch = f[i]
+        if ch == '"':
+            end, ok = _skip_quoted(f, i, '"')
+            if not ok:
+                return False
+            i = end
+        elif ch == "'":
+            end, ok = _skip_quoted(f, i, "'")
+            if not ok:
+                return False
+            if "[" in f[i:end] or "]" in f[i:end]:
+                return False
+            i = end
+        elif ch in ("[", "]", "|"):
+            return False
+        elif ch == "(":
+            depth += 1
+            i += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+            i += 1
+        elif ch.isalnum() or ch in ("_", ".", "$"):
+            j = _read_word(f, i)
+            k = j
+            while k < n and f[k] == " ":
+                k += 1
+            if k < n and f[k] == "(":
+                name = f[i:j].upper()
+                if name.startswith("_XLFN."):
+                    name = name[6:]
+                if name.startswith("_XLWS."):
+                    name = name[6:]
+                if name in DENY_FUNCS:
+                    return False
+            i = j
+        else:
+            i += 1
+    return depth == 0
+
+
+def ref_time_cell(formula, value):
+    f = (formula or "").strip()
+    if not f.startswith("=") or not check_formula(f):
+        m = parse_minutes(value)
+        return str(m) if m is not None else ""
+    if formula_sheets(f):
+        return f
+    m = parse_minutes(value)
+    if m is not None:
+        return str(m)
+    try:
+        float((value or "").strip())
+        return ""
+    except ValueError:
+        return f
+
+
+def choose_time(ref_row, common_formula, past_minutes_fn, excel_row):
+    """우선순위: 기준표 D열 -> 공통 함수 -> 과거 최빈(최신) 시간 -> 빈 칸."""
+    raw = ""
+    src = ""
+    if ref_row and ref_row.get("time"):
+        raw = ref_row["time"]
+        src = "ref"
+    elif common_formula:
+        raw = common_formula
+        src = "common"
+    elif ref_row and past_minutes_fn:
+        pm = past_minutes_fn(ref_row["gubun"], ref_row["detail"])
+        if pm is not None and pm > 0:
+            raw = str(pm)
+            src = "past"
+    if raw.startswith("="):
+        raw = shift_formula(raw, excel_row)
+    return raw, src
+
+
+# ---------------------------------------------------------------------------
+# Evidence / Noise filtering & Matching (text.go + rules.go + match.go)
+# ---------------------------------------------------------------------------
+def split_segments(s):
+    segs = []
+    cur = []
+
+    def flush():
+        t = "".join(cur).strip()
+        if t and len(segs) < MAX_SEGMENTS:
+            segs.append(t)
+        del cur[:]
+
+    n = len(s)
+    for i, ch in enumerate(s):
+        if ch in ("\n", "\r", "!", "?", "。", "！", "？"):
+            flush()
+        elif ch == "." and (i + 1 == n or not is_ascii_alnum(s[i + 1])):
+            flush()
+        elif ch == " " and i >= 2 and s[i - 2:i] in ("니다", "세요", "시오"):
+            flush()
+        else:
+            cur.append(ch)
+    flush()
+    return segs
+
+
+def is_signature(s, closed):
+    if len(s) > 80:
+        return False
+    if RE_BOW.search(s) or RE_NAME.search(s):
+        return True
+    contact = ("@" in s) or bool(RE_PHONE.search(s))
+    return (closed or (contact and bool(RE_ORG.search(s)))) and (not RE_ASK.search(s))
+
+
+def clean_evidence_text(detail, ignore_words=None):
+    if len(detail) > MAX_DETAIL_RUNES:
+        detail = detail[:MAX_DETAIL_RUNES]
+    work = detail
+    for w in sorted([x for x in (ignore_words or []) if x], key=len, reverse=True):
+        pattern = re.compile(re.escape(w), re.IGNORECASE)
+        work = pattern.sub(" ", work)
+    kept = []
+    closed = False
+    for line in split_segments(work):
+        text = RE_GREET.sub(" ", line).strip()
+        if not text.strip(" ,.~^-"):
+            closed = closed or (len(kept) > 0 and bool(RE_THANK.search(line)))
+            continue
+        if is_signature(text, closed):
+            continue
+        closed = False
+        kept.append(text)
+    return "\n".join(kept) if kept else work.strip()
+
+
+def _strip_ids(s):
+    s = blank_all_re(s, RE_EMAIL)
+    s = blank_all_re(s, RE_URL)
+    _, has_os, masked = scan_os(s)
+    for m in RE_INC_ANY.finditer(masked):
+        masked = blank_span(masked, m.start(2), m.end(2))
+    for m in RE_TICKET.finditer(masked):
+        masked = blank_span(masked, m.start(1), m.end(1))
+    masked = blank_all_re(masked, RE_PHONE)
+    # 마커 OO 제거
+    chars = list(masked)
+    for a, b in marker_spans(masked):
+        for idx in range(a, b):
+            chars[idx] = " "
+    return "".join(chars), has_os
+
+
+def extract_units(text):
+    """한글 2음절(가중치 1) + 영문 낱말(가중치 2) 단위 딕셔너리 {token: base_weight} 반환."""
+    cleaned, has_os = _strip_ids(text)
+    units = {}
+    hangul_run = []
+    latin_run = []
+    seen_os = False
+
+    def flush_hangul():
+        if len(hangul_run) >= 2:
+            for i in range(len(hangul_run) - 1):
+                units["h:" + hangul_run[i] + hangul_run[i + 1]] = 1.0
+        del hangul_run[:]
+
+    def flush_latin():
+        nonlocal seen_os, has_os
+        if not latin_run:
+            return
+        tok = "".join(latin_run).lower()
+        del latin_run[:]
+        letters = "".join(c for c in tok if not ("0" <= c <= "9"))
+        if len(letters) < 2:
+            if not letters or len(tok) < 2 or len(tok) > 4 or tok[0] == "v" or tok[0] <= "9":
+                return
+            key = tok
+        else:
+            key = letters
+        units["l:" + key] = 2.0
+        if key == "os":
+            seen_os = True
+        if tok.rstrip("0123456789") in OS_NAMES:
+            has_os = True
+
+    for ch in cleaned:
+        if is_ascii_alnum(ch):
+            flush_hangul()
+            latin_run.append(ch)
+        elif is_hangul(ch):
+            flush_latin()
+            hangul_run.append(ch)
+        else:
+            flush_hangul()
+            flush_latin()
+    flush_hangul()
+    flush_latin()
+    if has_os and not seen_os:
+        units["l:os"] = 2.0
+    return units
+
+
+class WorklogMatcher(object):
+    def __init__(self, refs, history, settings=None):
+        self.refs = refs
+        self.history = history
+        self.settings = settings or {}
+        self.ignore = [w for w in self.settings.get("ignore", []) if w]
+        self.weights = {}
+        for item in self.settings.get("weights", []):
+            w = one_line(item.get("word", "")).lower()
+            if w:
+                self.weights[w] = float(item.get("value", 1.0))
+        self.rules = [r for r in self.settings.get("rules", []) if r.get("on", True)]
+        self.infra_list = [one_line(x) for x in self.settings.get("infra", []) if one_line(x)]
+        self.time_formula = (self.settings.get("timeFormula") or "").strip()
+        self.target_min = int(self.settings.get("target") or DEFAULT_TARGET_MIN)
+
+        # IDF 계산 (기준표)
+        self.ref_units = []
+        df = collections.Counter()
+        for r in refs:
+            u = {}
+            u.update(extract_units(r["detail"]))
+            u.update(extract_units(r["template"]))
+            gu = extract_units(r["gubun"])
+            for k, v in gu.items():
+                u.setdefault(k, v * 0.25)
+            self.ref_units.append((u, extract_units(r["detail"]), extract_units(r["template"]), gu))
+            for k in u:
+                df[k] += 1
+        n_ref = max(len(refs), 1)
+        self.ref_idf = {}
+        for k, cnt in df.items():
+            self.ref_idf[k] = min(0.2 + math.log(float(n_ref) / float(cnt)), 3.2)
+
+        # 과거 업무량 색인 + 최빈 처리시간 + 기존 번호 집합
+        self.hist_nos = set()
+        self.hist_times = collections.defaultdict(list)  # pair_key -> [(idx, minutes)]
+        self.hist_freq = collections.Counter()
+        self.hist_units = []
+        hdf = collections.Counter()
+        for idx, h in enumerate(history):
+            if h["no"]:
+                self.hist_nos.add(inc_key(h["no"]))
+            pk = pair_key(h["gubun"], h["detail"])
+            self.hist_freq[pk] += 1
+            if h["minutes"] > 0:
+                self.hist_times[pk].append((idx, h["minutes"]))
+            hu = extract_units(h["work"])
+            self.hist_units.append(hu)
+            for k in hu:
+                hdf[k] += 1
+        n_hist = max(len(history), 1)
+        self.hist_idf = {}
+        for k, cnt in hdf.items():
+            self.hist_idf[k] = min(0.2 + math.log(float(n_hist) / float(cnt)), 3.2)
+
+    def _unit_mul(self, unit_key, raw_detail_low):
+        if not self.weights:
+            return 1.0
+        token = unit_key[2:]
+        best_mul = 1.0
+        matched_len = -1
+        for w, val in self.weights.items():
+            if token in w or (len(w) >= 2 and w in token):
+                if w in raw_detail_low and len(w) > matched_len:
+                    matched_len = len(w)
+                    best_mul = val
+        return best_mul
+
+    def past_minutes(self, gubun, detail):
+        pk = pair_key(gubun, detail)
+        entries = self.hist_times.get(pk)
+        if not entries:
+            return None
+        counts = collections.Counter()
+        last_idx = {}
+        for idx, mins in entries:
+            counts[mins] += 1
+            last_idx[mins] = idx
+        best = max(counts.keys(), key=lambda m: (counts[m], last_idx[m]))
+        return best
+
+    def _rule_hits(self, ref_row, text_low):
+        hits = []
+        for r in self.rules:
+            g = one_line(r.get("gubun", "")).lower()
+            d = one_line(r.get("detail", "")).lower()
+            if g != one_line(ref_row["gubun"]).lower():
+                continue
+            if d and d != one_line(ref_row["detail"]).lower():
+                continue
+            words = [w for w in r.get("words", []) if w]
+            if not words:
+                continue
+            found = [w for w in words if w.lower() in text_low]
+            mode = r.get("mode", "any")
+            if (mode == "all" and len(found) < len(words)) or (not found):
+                continue
+            hits.append((found, int(r.get("points", 0))))
+        return hits
+
+    def _hist_similarity(self, q_units, q_low):
+        if not q_units or not self.hist_units:
+            return []
+        q_w = {}
+        q_total = 0.0
+        for k, base in q_units.items():
+            w = base * self.hist_idf.get(k, 1.5)
+            mul = self._unit_mul(k, q_low)
+            q_w[k] = w * mul
+            q_total += w * min(mul, 1.0)
+        scored = []
+        for idx, hu in enumerate(self.hist_units):
+            if not hu:
+                continue
+            shared = 0.0
+            h_total = 0.0
+            for k, base in hu.items():
+                hw = base * self.hist_idf.get(k, 1.5)
+                h_total += hw
+                if k in q_w:
+                    shared += q_w[k]
+            if shared > 0:
+                sim = 2.0 * shared / (q_total + h_total)
+                scored.append((sim, idx))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return scored
+
+    def rank(self, detail, top_k=DEFAULT_TOP_K, hist_m=DEFAULT_HIST_M):
+        clean_detail_text = clean_evidence_text(detail, self.ignore)
+        text_low = clean_detail_text.lower()
+        q_units = extract_units(clean_detail_text)
+        hist_scored = self._hist_similarity(q_units, text_low)
+
+        # (구분, 세부내용)별 가장 비슷한 과거 유사도
+        best_hist_by_pair = {}
+        for sim, idx in hist_scored:
+            if sim < 0.4:
+                continue
+            h = self.history[idx]
+            pk = pair_key(h["gubun"], h["detail"])
+            if sim > best_hist_by_pair.get(pk, 0.0):
+                best_hist_by_pair[pk] = sim
+
+        candidates = []
+        for r_idx, r in enumerate(self.refs):
+            _, det_u, tpl_u, gub_u = self.ref_units[r_idx]
+
+            def part_ratio(ref_u):
+                if not ref_u:
+                    return 0.0
+                all_w = 0.0
+                have_w = 0.0
+                for k, base in ref_u.items():
+                    w = base * self.ref_idf.get(k, 1.0)
+                    all_w += w
+                    if k in q_units:
+                        have_w += w * self._unit_mul(k, text_low)
+                return have_w / all_w if all_w > 0 else 0.0
+
+            s_ref = 0.85 * max(part_ratio(det_u), part_ratio(tpl_u)) + 0.08 * part_ratio(gub_u)
+            pk = pair_key(r["gubun"], r["detail"])
+            s_hist = best_hist_by_pair.get(pk, 0.0)
+            strength = max(s_ref, s_hist)
+            base_pts = 100.0 * (1.0 - math.exp(-1.53 * min(strength, 5.0)))
+            hits = self._rule_hits(r, text_low)
+            rule_pts = sum(p for _, p in hits)
+            total_pts = max(0.0, min(100.0, base_pts + rule_pts))
+            why = []
+            for words, pts in hits:
+                sign = "+" if pts > 0 else ""
+                why.append("%s %s%d" % ("/".join(words), sign, pts))
+            candidates.append({
+                "id": r_idx,
+                "gubun": r["gubun"],
+                "detail": r["detail"],
+                "template": r["template"],
+                "time": r.get("time", ""),
+                "points": int(round(total_pts)),
+                "base_points": int(round(base_pts)),
+                "why": ", ".join(why),
+                "freq": self.hist_freq.get(pk, 0),
+            })
+
+        candidates.sort(key=lambda c: (c["points"], c["base_points"], c["freq"]), reverse=True)
+        limit = len(candidates) if len(candidates) <= 25 else top_k
+        top_cands = candidates[:limit]
+
+        # 추정 여부 판단 (match.go 기준: 60점 미만 or 1~2위 격차 10% 이내)
+        unsure = True
+        if top_cands and top_cands[0]["points"] >= 60:
+            unsure = False
+            if len(top_cands) > 1 and top_cands[1]["points"] > top_cands[0]["points"] * 0.9:
+                unsure = True
+
+        # 유사 과거 예시 M건
+        examples = []
+        seen_ex = set()
+        for sim, idx in hist_scored:
+            if sim < 0.25 or len(examples) >= hist_m:
+                break
+            h = self.history[idx]
+            sig = (h["gubun"], h["detail"], h["work"])
+            if sig in seen_ex:
+                continue
+            seen_ex.add(sig)
+            examples.append(h)
+
+        return clean_detail_text, top_cands, examples, unsure
+
+
+# ---------------------------------------------------------------------------
+# File loaders for the 3 xlsx files + targets + settings
+# ---------------------------------------------------------------------------
+def is_date_like(s):
+    text = (s or "").strip()
+    if not text:
+        return False
+    try:
+        val = float(text)
+        return 30000.0 <= val < 80000.0
+    except ValueError:
+        pass
+    return bool(RE_DATE_NUM.match(text) or RE_DATE_KOR.match(text))
+
+
+def _same_header(row, head):
+    for i, h in enumerate(head):
+        if norm_header(cell_at(row, i)) != h:
+            return False
+    return True
+
+
+def load_reference_xlsx(path):
+    sheets = read_xlsx_sheets(path, visible_only=False, keep_formulas=True, max_col=4)
+    first_rows = None
+    chosen = None
+    for _, rows, formulas in sheets:
+        # D열 수식 병합
+        merged = []
+        for r_idx, row in enumerate(rows):
+            a = cell_at(row, 0).strip()
+            b = cell_at(row, 1).strip()
+            c = cell_at(row, 2).strip()
+            d_val = cell_at(row, 3).strip()
+            d_form = formulas.get((r_idx, 3), "")
+            d = ref_time_cell(d_form, d_val)
+            merged.append([a, b, c, d])
+        # 처음 20행 중 A, B, C가 모두 찬 첫 줄 탐색
+        start = len(merged)
+        head = None
+        for r_idx, line in enumerate(merged[:HEADER_SCAN_ROWS]):
+            if line[0] and line[1] and line[2]:
+                _, slots = split_template(line[2])
+                if slots:
+                    start = r_idx
+                else:
+                    start = r_idx + 1
+                    head = [norm_header(line[0]), norm_header(line[1]), norm_header(line[2])]
+                break
+        parsed = []
+        seen = {}
+        gubun = ""
+        detail = ""
+        for line in merged[start:]:
+            a, b, c, d = line[0], line[1], line[2], line[3]
+            if head is not None and _same_header(line[:3], head):
+                continue
+            if a:
+                gubun = a
+                detail = ""
+            if not b and not c:
+                continue
+            if b:
+                detail = b
+            key = (gubun, detail, c)
+            if key not in seen:
+                seen[key] = len(parsed)
+                parsed.append({"gubun": gubun, "detail": detail, "template": c, "time": d})
+            elif not parsed[seen[key]]["time"] and d:
+                parsed[seen[key]]["time"] = d
+        if first_rows is None:
+            first_rows = parsed
+        if any(split_template(r["template"])[1] for r in parsed):
+            chosen = parsed
+            break
+    out = chosen if chosen is not None else (first_rows or [])
+    if not out:
+        raise WorklogXlsxError("기준표(%s)에서 A(구분)/B(세부내용)/C(작업내용) 행을 찾지 못했습니다." % os.path.basename(path))
+    return out
+
+
+def _find_history_header(rows):
+    for r_idx, line in enumerate(rows[:HEADER_SCAN_ROWS]):
+        filled = sum(1 for i in range(9) if cell_at(line, i).strip() != "")
+        a = cell_at(line, 0).strip()
+        if filled >= MIN_HEADER_CELLS and a and not is_date_like(a):
+            return r_idx
+    return -1
+
+
+def load_history_xlsx(path):
+    sheets = read_xlsx_sheets(path, visible_only=False, keep_formulas=False, max_col=9)
+    out = []
+    found_sheet = False
+    for _, rows, _ in sheets:
+        h_idx = _find_history_header(rows)
+        if h_idx < 0:
+            continue
+        below = rows[h_idx + 1:h_idx + 1 + BELOW_SCAN_ROWS]
+        has_data = False
+        has_date = False
+        for line in below:
+            if any(cell_at(line, i).strip() != "" for i in range(9)):
+                has_data = True
+            if is_date_like(cell_at(line, 0)):
+                has_date = True
+        if has_data and not has_date:
+            continue
+        found_sheet = True
+        head = [norm_header(cell_at(rows[h_idx], i)) for i in range(9)]
+        for line in rows[h_idx + 1:]:
+            if _same_header(line, head):
+                continue
+            date_s = cell_at(line, 0).strip()
+            infra = cell_at(line, 1).strip()
+            gubun = cell_at(line, 2).strip()
+            detail = cell_at(line, 3).strip()
+            work = cell_at(line, 4).strip()
+            time_s = cell_at(line, 5).strip()
+            user = cell_at(line, 6).strip()
+            dept = cell_at(line, 7).strip()
+            no = cell_at(line, 8).strip()
+            if not (gubun or detail or work or no):
+                continue
+            mins = parse_minutes(time_s) or 0
+            out.append({
+                "date": date_s, "infra": infra, "gubun": gubun, "detail": detail,
+                "work": work, "minutes": mins, "user": user, "dept": dept, "no": no,
+            })
+    if not found_sheet:
+        raise WorklogXlsxError(
+            "과거 업무량(%s)에서 A~I열 업무량 표를 찾지 못했습니다." % os.path.basename(path)
+        )
+    return out
+
+
+def _decode_csv_bytes(data):
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8")
+    if data.startswith(b"\xff\xfe"):
+        return data[2:].decode("utf-16le")
+    if data.startswith(b"\xfe\xff"):
+        return data[2:].decode("utf-16be")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp949")
+
+
+def _load_incident_csv_bytes(data):
+    text = _decode_csv_bytes(data)
+    reader = csv.reader(io.StringIO(text))
+    rows = list(reader)
+    if len(rows) > CSV_FIRST_ROW and len(rows[CSV_FIRST_ROW]) == 1 and "\t" in rows[CSV_FIRST_ROW][0]:
+        rows = list(csv.reader(io.StringIO(text), delimiter="\t"))
+    items = []
+    for line in rows[CSV_FIRST_ROW:]:
+        no = clean_no(cell_at(line, CSV_COL_NO))
+        if not no:
+            continue
+        user, dept = split_user_dept(cell_at(line, CSV_COL_USER))
+        detail = clean_detail(cell_at(line, CSV_COL_DETAIL))
+        items.append({"no": no, "user": user, "dept": dept, "detail": detail})
+    return items, ""
+
+
+def load_incident_file(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    is_zip = data.startswith(b"PK\x03\x04") or data.startswith(b"PK\x05\x06")
+    if not is_zip and not data.startswith(OLE_MAGIC):
+        items, sheet_name = _load_incident_csv_bytes(data)
+        if not items:
+            raise WorklogXlsxError("인시던트 파일(%s)의 C열에서 번호를 찾지 못했습니다." % os.path.basename(path))
+        return items, sheet_name
+
+    sheets = read_xlsx_sheets(path, visible_only=True, keep_formulas=False, max_col=CSV_COL_DETAIL + 1)
+    chosen_items = None
+    chosen_sheet = ""
+    for sh_name, rows, _ in sheets:
+        items = []
+        has_real = False
+        for line in rows[CSV_FIRST_ROW:]:
+            no = clean_no(cell_at(line, CSV_COL_NO))
+            if not no:
+                continue
+            user, dept = split_user_dept(cell_at(line, CSV_COL_USER))
+            detail = clean_detail(cell_at(line, CSV_COL_DETAIL))
+            if RE_INC_NO.match(no):
+                has_real = True
+            items.append({"no": no, "user": user, "dept": dept, "detail": detail})
+        if items and (has_real or chosen_items is None):
+            chosen_items = items
+            chosen_sheet = sh_name if len(sheets) >= 2 else ""
+        if has_real:
+            break
+    if not chosen_items:
+        raise WorklogXlsxError(
+            "인시던트 파일(%s)의 3번째 줄 이후 C열에서 번호를 찾지 못했습니다." % os.path.basename(path)
+        )
+    return chosen_items, chosen_sheet
+
+
+def merge_incidents(paths):
+    pool = {}
+    order = []
+    for p in paths:
+        items, _ = load_incident_file(p)
+        for it in items:
+            k = inc_key(it["no"])
+            if not k:
+                continue
+            if k in pool:
+                old = pool[k]
+                pool[k] = {
+                    "no": it["no"],
+                    "user": it["user"] or old["user"],
+                    "dept": it["dept"] or old["dept"],
+                    "detail": it["detail"] or old["detail"],
+                }
+            else:
+                pool[k] = it
+                order.append(k)
+    return pool, order
+
+
+def _valid_date(y, m, d):
+    try:
+        dt = datetime.date(y, m, d)
+        return dt.strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+def parse_targets_text(text, year=None):
+    if year is None:
+        year = datetime.date.today().year
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    items = []
+    warnings = []
+    for line_no, raw in enumerate(text.split("\n"), 1):
+        toks = raw.split()
+        if not toks:
+            continue
+        no = ""
+        date_s = ""
+        bad_date = False
+        for tok in toks:
+            if RE_TIME_ONLY.match(tok):
+                continue
+            m = RE_DATE_YMD.match(tok)
+            if m:
+                d = _valid_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                if d and not date_s:
+                    date_s = d
+                elif not d:
+                    bad_date = True
+                continue
+            m = RE_DATE_8.match(tok)
+            if m:
+                y = int(m.group(1))
+                if 1905 <= y <= 2100:
+                    d = _valid_date(y, int(m.group(2)), int(m.group(3)))
+                    if d:
+                        if not date_s:
+                            date_s = d
+                        continue
+            m = RE_DATE_MD.match(tok)
+            if m:
+                d = _valid_date(year, int(m.group(1)), int(m.group(2)))
+                if d and not date_s:
+                    date_s = d
+                elif not d:
+                    bad_date = True
+                continue
+            if (not no) or (RE_INC_NO.match(tok) and not RE_INC_NO.match(no)):
+                no = tok
+        if not no or not any("0" <= c <= "9" for c in no):
+            warnings.append("%d번째 줄: 인시던트번호가 없어 건너뜁니다." % line_no)
+            continue
+        if not date_s and bad_date:
+            warnings.append("%d번째 줄: 날짜 형식이 올바르지 않아 비워 둡니다." % line_no)
+        items.append({"date": date_s, "no": no})
+    return items, warnings
+
+
+def load_settings(path):
+    if not path:
+        return {}
+    with open(path, "r", encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------------------
+# Prompt builder & Ollama API client
+# ---------------------------------------------------------------------------
+def build_user_prompt(incident, clean_detail_text, cands, examples, infra_list, ignore_list):
+    cand_lines = []
+    for c in cands:
+        why_txt = c["why"] if c["why"] else "-"
+        cand_lines.append(
+            "- id=%d | %s | %s | %s | 점수=%d | 규칙=%s"
+            % (c["id"], c["gubun"], c["detail"], c["template"], c["points"], why_txt)
+        )
+    if not cand_lines:
+        cand_lines.append("(후보 없음)")
+
+    ex_lines = []
+    for h in examples:
+        mins = str(h["minutes"]) if h["minutes"] > 0 else ""
+        ex_lines.append("- %s | %s | %s | %s" % (h["gubun"], h["detail"], h["work"], mins))
+    if not ex_lines:
+        ex_lines.append("(유사 과거 업무량 없음)")
+
+    infra_txt = ", ".join(infra_list) if infra_list else "(없음 — 항상 OO 유지)"
+    ignore_txt = ", ".join(ignore_list) if ignore_list else "(없음)"
+
+    return (
+        "아래 인시던트를 worklog-autofill 규칙에 따라 분류하고 작업내용 한 줄을 작성하세요.\n\n"
+        "[인시던트 정보]\n"
+        "- 번호: %s\n"
+        "- 요청자/부서: %s / %s\n"
+        "- 상세 내용(인사말·서명 제거):\n%s\n\n"
+        "[기준표 후보 (id | 구분 | 세부내용 | 작업내용 양식 | 점수 | 규칙)]\n%s\n\n"
+        "[유사 과거 업무량 참고 (구분 | 세부내용 | 작업내용 | 처리시간)]\n%s\n\n"
+        "[허용 인프라 목록]\n%s\n\n"
+        "[제외 단어]\n%s\n\n"
+        "JSON 객체 하나만 응답하세요."
+        % (
+            incident["no"],
+            incident["user"],
+            incident["dept"],
+            clean_detail_text or "(빈 내용)",
+            "\n".join(cand_lines),
+            "\n".join(ex_lines),
+            infra_txt,
+            ignore_txt,
+        )
+    )
+
+
+def normalize_api_host(host):
+    return host.replace("0.0.0.0", "127.0.0.1").replace("[::]", "127.0.0.1")
+
+
+def _extract_json_obj(raw_text):
+    text = (raw_text or "").strip()
+    if not text:
+        raise ValueError("empty response")
+    try:
+        obj = json.loads(text)
+        if isinstance(obj, dict):
+            return obj
+    except ValueError:
+        pass
+    # 코드블록/부가설명 섞여 있을 때 첫 균형 잡힌 JSON 객체 추출
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("no json object found")
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return json.loads(text[start:i + 1])
+    raise ValueError("unterminated json object")
+
+
+def call_ollama_chat(host, model, system_prompt, user_prompt, threads, num_ctx, timeout):
+    norm_host = normalize_api_host(host)
+    url = "http://%s/api/chat" % norm_host
+    payload = {
+        "model": model,
+        "stream": False,
+        "format": "json",
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "options": {
+            "num_thread": int(threads),
+            "num_ctx": int(num_ctx),
+            "temperature": 0,
+        },
+    }
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read().decode("utf-8")
+    parsed = json.loads(body)
+    content = parsed.get("message", {}).get("content", "")
+    return _extract_json_obj(content)
+
+
+def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
+    cand = one_line(ai_infra)
+    if not cand or cand == "OO":
+        return "OO"
+    low_detail = (clean_detail_text or "").lower()
+    for item in allowed_infra:
+        if cand == item and item.lower() in low_detail:
+            return item
+    return "OO"
+
+
+def process_targets(
+    targets,
+    pool,
+    matcher,
+    mode="ai",
+    host=DEFAULT_HOST,
+    model=DEFAULT_MODEL,
+    threads=DEFAULT_THREADS,
+    num_ctx=DEFAULT_NUM_CTX,
+    timeout=300,
+    top_k=DEFAULT_TOP_K,
+    hist_m=DEFAULT_HIST_M,
+    start_row=2,
+    system_prompt=DEFAULT_SYSTEM_PROMPT,
+    ai_caller=None,
+):
+    if ai_caller is None:
+        ai_caller = call_ollama_chat
+
+    no_counts = collections.Counter(inc_key(t["no"]) for t in targets)
+    out_rows = []
+    prompt_previews = []
+
+    for idx, tgt in enumerate(targets):
+        excel_row = start_row + idx
+        k = inc_key(tgt["no"])
+        notes = []
+        if no_counts[k] > 1:
+            notes.append("중복 %d" % no_counts[k])
+        if k in matcher.hist_nos:
+            notes.append("과거에 있음")
+
+        inc = pool.get(k)
+        if inc is None:
+            notes.insert(0, "첨부에 없음")
+            out_rows.append([
+                tgt["date"], "OO", NEED_CHECK, NEED_CHECK, NEED_CHECK,
+                "", "", "", tgt["no"], " / ".join(notes),
+            ])
+            continue
+
+        clean_text, cands, examples, rule_unsure = matcher.rank(inc["detail"], top_k=top_k, hist_m=hist_m)
+        cand_by_id = dict((c["id"], c) for c in cands)
+        top_cand = cands[0] if cands else None
+
+        chosen_ref = None
+        infra = "OO"
+        work = NEED_CHECK
+        confidence = "unsure"
+
+        if mode == "dry-run":
+            user_prompt = build_user_prompt(inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore)
+            prompt_previews.append((tgt["no"], system_prompt, user_prompt))
+            chosen_ref = top_cand
+            if chosen_ref:
+                work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+            notes.append("미리보기(규칙)")
+            confidence = "unsure" if rule_unsure else "sure"
+        elif mode == "rule-only":
+            if top_cand and top_cand["points"] >= 25:
+                chosen_ref = top_cand
+                work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                confidence = "unsure" if rule_unsure else "sure"
+                notes.append("규칙판단(%d점)" % top_cand["points"])
+            else:
+                notes.insert(0, NEED_CHECK)
+        else:
+            user_prompt = build_user_prompt(inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore)
+            try:
+                ai_res = ai_caller(host, model, system_prompt, user_prompt, threads, num_ctx, timeout)
+                cid = ai_res.get("candidate_id", -1)
+                if isinstance(cid, str) and cid.strip().lstrip("-").isdigit():
+                    cid = int(cid.strip())
+                if isinstance(cid, int) and cid in cand_by_id:
+                    chosen_ref = cand_by_id[cid]
+                    ai_work = one_line(ai_res.get("work", ""))
+                    work = ai_work if ai_work else fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                    infra = _validate_infra(ai_res.get("infra", "OO"), clean_text, matcher.infra_list)
+                    confidence = "sure" if ai_res.get("confidence") == "sure" else "unsure"
+                    reason = one_line(ai_res.get("reason", ""))
+                    notes.append("AI판단" + ("(" + reason + ")" if reason else ""))
+                elif cid == -1:
+                    notes.insert(0, NEED_CHECK)
+                    notes.append("AI매칭없음")
+                else:
+                    # 유효하지 않은 id -> 규칙 1위 안전 폴백
+                    if top_cand and top_cand["points"] >= 25:
+                        chosen_ref = top_cand
+                        work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                    notes.insert(0, NEED_CHECK)
+                    notes.append("AI잘못된후보(규칙폴백)")
+            except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
+                if top_cand and top_cand["points"] >= 25:
+                    chosen_ref = top_cand
+                    work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
+                notes.insert(0, "AI오류(규칙폴백: %s)" % one_line(str(exc))[:60])
+
+        if chosen_ref is not None:
+            gubun = chosen_ref["gubun"]
+            detail_cat = chosen_ref["detail"]
+            time_val, time_src = choose_time(chosen_ref, matcher.time_formula, matcher.past_minutes, excel_row)
+            if confidence == "unsure" and "추정" not in notes:
+                notes.insert(0, "추정")
+            if not time_val:
+                notes.append("시간 없음")
+            elif time_src == "past":
+                notes.append("과거추정시간")
+        else:
+            gubun = NEED_CHECK
+            detail_cat = NEED_CHECK
+            time_val, _ = choose_time(None, matcher.time_formula, None, excel_row)
+            if NEED_CHECK not in notes:
+                notes.insert(0, NEED_CHECK)
+
+        if split_template(work)[1]:
+            notes.append("OO남음")
+
+        out_rows.append([
+            tsv_cell(tgt["date"]),
+            tsv_cell(infra or "OO"),
+            tsv_cell(gubun),
+            tsv_cell(detail_cat),
+            tsv_cell(work),
+            tsv_cell(time_val),
+            tsv_cell(inc["user"]),
+            tsv_cell(inc["dept"]),
+            tsv_cell(tgt["no"]),
+            tsv_cell(" / ".join(notes)),
+        ])
+
+    return out_rows, prompt_previews
+
+
+def write_tsv(rows, output_path, include_status=True, encoding="utf-8-sig"):
+    header = DEFAULT_OUTPUT_HEADER_10 if include_status else DEFAULT_OUTPUT_HEADER_9
+    col_count = 10 if include_status else 9
+    buf = io.StringIO()
+    buf.write("\t".join(header) + "\n")
+    for r in rows:
+        buf.write("\t".join(tsv_cell(c) for c in r[:col_count]) + "\n")
+    content = buf.getvalue()
+    if output_path == "-":
+        sys.stdout.write(content)
+    else:
+        with open(output_path, "w", encoding=encoding, newline="") as f:
+            f.write(content)
+
+
+def summarize_daily_minutes(rows, target_min):
+    totals = collections.defaultdict(int)
+    formula_cnt = collections.Counter()
+    for r in rows:
+        d = r[0] or "(날짜없음)"
+        t = r[5]
+        if t.startswith("="):
+            formula_cnt[d] += 1
+        else:
+            m = parse_minutes(t)
+            if m is not None:
+                totals[d] += m
+    all_dates = sorted(set(list(totals.keys()) + list(formula_cnt.keys())))
+    lines = []
+    for d in all_dates:
+        mins = totals[d]
+        gap = target_min - mins
+        extra = (" · 함수 %d건 별도" % formula_cnt[d]) if formula_cnt[d] else ""
+        if gap > 0:
+            lines.append("  %s: %d분 (%d분 부족)%s" % (d, mins, gap, extra))
+        else:
+            lines.append("  %s: %d분 (목표 %d분 달성)%s" % (d, mins, target_min, extra))
+    return lines
+
+
+def load_system_prompt(path):
+    if not path:
+        return DEFAULT_SYSTEM_PROMPT
+    with open(path, "r", encoding="utf-8-sig") as f:
+        return f.read().strip()
+
+
+def build_arg_parser():
+    p = argparse.ArgumentParser(
+        description="worklog-autofill 규칙 기반 3개 .xlsx -> Glimmer 1.5(Ollama) -> TSV 생성기"
+    )
+    p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
+    p.add_argument("--history", required=True, help="과거업무량.xlsx 경로 (A~I열)")
+    p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 복수 가능)")
+    p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (생략 시 인시던트 파일 전체 처리)")
+    p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
+    p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
+    p.add_argument("--output", default="worklog_result.tsv", help="결과 TSV 경로 (- 지정 시 표준출력)")
+    p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
+    p.add_argument("--no-status-col", action="store_true", help="10번째 상태(참고) 열을 빼고 A~I 9열만 출력")
+    p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
+    p.add_argument("--mode", choices=["ai", "rule-only"], default="ai", help="실행 모드 (기본: ai)")
+    p.add_argument("--dry-run", action="store_true", help="Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력")
+    p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
+    p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c)")
+    p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: 6)")
+    p.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="num_ctx (기본: 8192)")
+    p.add_argument("--timeout", type=int, default=300, help="건당 Ollama 응답 대기 초 (기본: 300)")
+    p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 15)")
+    p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
+    p.add_argument("--default-date", default="", help="--targets 미지정 시 채울 기본 날짜 (예: 2026-12-28)")
+    return p
+
+
+def main(argv=None):
+    args = build_arg_parser().parse_args(argv)
+    try:
+        refs = load_reference_xlsx(args.ref)
+        history = load_history_xlsx(args.history)
+        pool, inc_order = merge_incidents(args.incident)
+        settings = load_settings(args.settings)
+        system_prompt = load_system_prompt(args.system_prompt_file)
+    except (OSError, WorklogXlsxError, ValueError) as exc:
+        sys.stderr.write("[ERROR] %s\n" % exc)
+        return 1
+
+    if args.targets:
+        try:
+            with open(args.targets, "r", encoding="utf-8-sig") as f:
+                targets, warns = parse_targets_text(f.read())
+        except OSError as exc:
+            sys.stderr.write("[ERROR] 대상 파일 읽기 실패: %s\n" % exc)
+            return 1
+        for w in warns:
+            sys.stderr.write("[WARN] %s\n" % w)
+    else:
+        targets = [{"date": args.default_date, "no": pool[k]["no"]} for k in inc_order]
+
+    sys.stderr.write(
+        "[INFO] 로드 완료: 기준표 %d행 / 과거 업무량 %d행 / 인시던트 %d건 / 처리 대상 %d건\n"
+        % (len(refs), len(history), len(pool), len(targets))
+    )
+
+    matcher = WorklogMatcher(refs, history, settings)
+    run_mode = "dry-run" if args.dry_run else args.mode
+    rows, previews = process_targets(
+        targets=targets,
+        pool=pool,
+        matcher=matcher,
+        mode=run_mode,
+        host=args.host,
+        model=args.model,
+        threads=args.threads,
+        num_ctx=args.num_ctx,
+        timeout=args.timeout,
+        top_k=args.top_k,
+        hist_m=args.hist_m,
+        start_row=args.start_row,
+        system_prompt=system_prompt,
+    )
+
+    if args.dry_run:
+        sys.stderr.write("=== DRY-RUN 프롬프트 미리보기 (Ollama 미호출) ===\n")
+        if previews:
+            no, sp, up = previews[0]
+            sys.stdout.write("[대상 번호: %s]\n\n--- SYSTEM PROMPT ---\n%s\n\n--- USER PROMPT ---\n%s\n" % (no, sp, up))
+        else:
+            sys.stdout.write("(처리할 대상이 없습니다)\n")
+        return 0
+
+    write_tsv(rows, args.output, include_status=(not args.no_status_col), encoding=args.encoding)
+    sys.stderr.write("[INFO] TSV 저장 완료: %s (%d행)\n" % (args.output, len(rows)))
+    daily = summarize_daily_minutes(rows, matcher.target_min)
+    if daily:
+        sys.stderr.write("[INFO] 날짜별 처리시간 요약 (목표 %d분):\n%s\n" % (matcher.target_min, "\n".join(daily)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

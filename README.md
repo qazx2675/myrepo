@@ -79,6 +79,39 @@ ollama show muse-glimmer-1.5:local-6c --parameters
 ./check_ollama_temp.sh --watch 5
 ```
 
+## 업무량 3개 `.xlsx` → Glimmer 1.5 → TSV 생성 (`worklog-autofill` 규칙)
+상세 프롬프트 규칙과 수동 입력 예시는 [프롬프트.txt](프롬프트.txt)에 정리되어 있습니다.
+폐쇄망 RHEL 8.10에서 `openpyxl`/`pandas` 설치 없이 Python 3 표준 라이브러리만으로 동작합니다.
+
+```bash
+# 1. 프롬프트 미리보기 (Ollama 호출 없음)
+./run_worklog_ai.sh --dry-run \
+  --ref /data/기준표.xlsx \
+  --history /data/과거업무량.xlsx \
+  --incident /data/인시던트목록.xlsx \
+  --targets /data/targets.txt
+
+# 2. 규칙 기반 즉시 실행 (AI 미사용 확인용)
+./run_worklog_ai.sh --mode rule-only \
+  --ref /data/기준표.xlsx \
+  --history /data/과거업무량.xlsx \
+  --incident /data/인시던트목록.xlsx \
+  --targets /data/targets.txt \
+  --output /data/result.tsv
+
+# 3. Glimmer 1.5 AI 실행 (물리 6코어, num_ctx 8192, TSV 출력)
+./run_worklog_ai.sh \
+  --ref /data/기준표.xlsx \
+  --history /data/과거업무량.xlsx \
+  --incident /data/인시던트목록.xlsx \
+  --targets /data/targets.txt \
+  --settings /data/업무량_설정.json \
+  --output /data/result.tsv
+```
+- 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일합니다(10열 `상태(참고)` 제외 시 `--no-status-col`).
+- `--targets`를 생략하면 `인시던트목록.xlsx`의 모든 건을 처리합니다.
+- DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
+
 ## 제거(롤백)
 ```bash
 sudo systemctl stop ollama
