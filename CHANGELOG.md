@@ -1,4 +1,7 @@
 # CHANGELOG
+## 2026-12-28 — kspart: kickstart 경로의 계정 폴더 (gosh 버전 1.25.4 그대로, kspart 바이너리만)
+- `GOSH_PXE_ACCOUNT` 를 정하면 `/user/....cfg` 대신 `/계정/....cfg` kickstart 만 다룬다. 정하지 않으면 전과 같다. 틀린 값이면 시작하지 않는다
+
 ## 2026-12-27 — v1.25.4 (F2 도구 도움말)
 - `Intelligence 를 통해 질문` 부분을 다른 색(자홍 바탕, 흰 글자)으로 강조
 

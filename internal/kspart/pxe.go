@@ -41,11 +41,11 @@ type pxeLine struct {
 	toks   []token // kernel 일 때만
 }
 
-// findPaths 는 주석이 아닌 한 줄에서 /user/....cfg 의 위치를 찾는다.
+// findPaths 는 주석이 아닌 한 줄에서 ksRoot....cfg 의 위치를 찾는다.
 // 비슷하지만 확실하지 않은 것(URL 의 일부, .cfg.bak, 특수 문자)은 오류다.
 func findPaths(s string) (path string, at []int, err error) {
 	for from := 0; ; {
-		i := strings.Index(s[from:], "/user/")
+		i := strings.Index(s[from:], ksRoot)
 		if i < 0 {
 			return path, at, nil
 		}
@@ -94,7 +94,7 @@ func parsePXE(s string) (*PXE, []physLine, []pxeLine, error) {
 		isKernel := inFold(kernelCmds, word)
 		if path == "" {
 			if isKernel && ksArgRe.MatchString(l.text) {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%d번째 줄의 kickstart 는 /user/....cfg 가 아니라서 바꾸지 않습니다", n+1))
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%d번째 줄의 kickstart 는 %s 가 아니라서 바꾸지 않습니다 (%s)", n+1, KSPattern(), EnvAccount))
 			}
 			continue
 		}
@@ -136,7 +136,7 @@ func parsePXE(s string) (*PXE, []physLine, []pxeLine, error) {
 		hits = append(hits, hit)
 	}
 	if res.Path == "" {
-		return nil, nil, nil, refuse(0, "/user/....cfg kickstart 경로가 없습니다")
+		return nil, nil, nil, refuse(0, "%s kickstart 경로가 없습니다 (경로가 다르면 %s)", KSPattern(), EnvAccount)
 	}
 	if !kernel {
 		return nil, nil, nil, refuse(0, "커널 줄(linux, append)에 kickstart 경로가 없습니다")

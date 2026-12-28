@@ -6,11 +6,41 @@ import (
 	"strings"
 )
 
-var ksPathRe = regexp.MustCompile(`^/user/(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+\.cfg$`)
+// EnvAccount 는 kickstart 경로의 첫 폴더(마운트 지점 이름)를 정하는 환경 변수다.
+// 정하면 /user/ 대신 /<값>/ 으로 시작하는 경로만 다룬다.
+const EnvAccount = "GOSH_PXE_ACCOUNT"
 
-// SafeKSPath 는 바꿀 수 있는 kickstart 경로인지 본다: /user/ 로 시작, .cfg 로 끝, 안전한 글자만.
+// ksRoot 는 다루는 kickstart 경로의 앞부분이다. 시작할 때 SetAccount 로만 바꾼다.
+var ksRoot = "/user/"
+
+var (
+	ksRestRe  = regexp.MustCompile(`^(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+\.cfg$`)
+	accountRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$`)
+)
+
+// SetAccount 는 환경 변수 값을 적용한다. 빈 값이면 기본 /user/ 다.
+// "계정", "/계정", "/계정/" 는 모두 /계정/ 이다. 틀린 값은 기본값으로 넘어가지 않고 오류다.
+func SetAccount(v string) error {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		ksRoot = "/user/"
+		return nil
+	}
+	a := strings.Trim(v, "/")
+	if !accountRe.MatchString(a) || strings.Contains("/"+a+"/", "/./") || strings.Contains("/"+a+"/", "/../") {
+		return fmt.Errorf("%s 값을 쓸 수 없습니다: %q (예: setenv %s 계정)", EnvAccount, v, EnvAccount)
+	}
+	ksRoot = "/" + a + "/"
+	return nil
+}
+
+// KSPattern 은 안내에 쓰는 경로 모양이다.
+func KSPattern() string { return ksRoot + "....cfg" }
+
+// SafeKSPath 는 바꿀 수 있는 kickstart 경로인지 본다: ksRoot 로 시작, .cfg 로 끝, 안전한 글자만.
 func SafeKSPath(p string) bool {
-	return ksPathRe.MatchString(p) && !strings.Contains(p, "/./") && !strings.Contains(p, "/../")
+	return strings.HasPrefix(p, ksRoot) && ksRestRe.MatchString(p[len(ksRoot):]) &&
+		!strings.Contains(p, "/./") && !strings.Contains(p, "/../")
 }
 
 const headerPrefix = "# kspart:"
