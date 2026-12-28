@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# RHEL 8.10용 대화형(read) 실행 스크립트: bash script.sh
-# 3개 이상의 .xlsx (기준표, 과거업무량, 인시던트목록 2개 이상 가능)를 입력받아
-# worklog-autofill 규칙 기반으로 Glimmer 1.5(Ollama)를 실행하고 TSV 결과를 생성합니다.
+# RHEL 8.10용 3단계 파이프라인 실행 스크립트: bash script.sh
+# [1/3] .xlsx (기준표, 과거업무량, 인시던트목록 2개 이상 가능) -> .tsv 변환
+# [2/3] worklog-autofill 규칙 기반 Glimmer 1.5(Ollama) 프롬프트 호출
+# [3/3] 검증·중복정리·요약 후 최종 결과 TSV / 확인필요 TSV / 요약 리포트 생성
 set -euo pipefail
 
 # ============================================================================
@@ -10,8 +11,10 @@ set -euo pipefail
 # 추론 강도: low | medium | high | xhigh | default
 # (default 지정 시 API 요청에서 think 필드를 빼고 모델 기본값 사용)
 THINK_LEVEL="${THINK_LEVEL:-low}"
-# 기본 Ollama 모델명 (fix_glimmer_thinking.sh 로 생성한 thinking 지원 태그)
+# 기본 Ollama 모델명 (fix_glimmer_thinking.sh / 신규 setup_ollama_glimmer.sh 생성 태그)
 DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
+# 단계별 산출물 폴더 저장 여부 (1=01_converted_tsv / 02_ai_calls / 03_final_summary 저장, 0=미저장)
+SAVE_STAGE_FILES="${SAVE_STAGE_FILES:-1}"
 # ============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,8 +61,13 @@ require_opt_arg() {
 usage() {
   cat <<'EOF'
 사용법:
-  bash script.sh                 # 대화형(read)으로 엑셀 파일 경로 입력 (권장)
-  bash script.sh [옵션]          # 인자 지정 실행
+  bash script.sh                 # 대화형(read) 3단계 실행 (권장)
+  bash script.sh [옵션]          # 인자 지정 3단계 실행
+
+파이프라인 단계:
+  [1/3] 입력 .xlsx -> .tsv 변환  (<work_dir>/01_converted_tsv/)
+  [2/3] AI 프롬프트 호출·로그    (<work_dir>/02_ai_calls/ai_log.jsonl)
+  [3/3] 정리·최종 결과 생성      (최종 TSV + <work_dir>/03_final_summary/)
 
 옵션:
   --ref PATH                     기준표.xlsx 경로
@@ -67,7 +75,9 @@ usage() {
   --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (2개 이상 가능, 반복 지정도 가능)
   --targets PATH                 날짜 인시던트번호 목록 텍스트 파일
   --settings PATH                worklog-autofill 설정 JSON (업무량_설정.json)
-  --output PATH                  결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
+  --output PATH                  최종 결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
+  --work-dir DIR                 단계별 산출물 폴더 경로 (기본: <output>_work)
+  --no-work-dir                  단계별 산출물 폴더를 저장하지 않음
   --host ADDR                    Ollama 주소 (기본: 127.0.0.1:11434)
   --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
   --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
@@ -115,6 +125,9 @@ main() {
   local targets_file=""
   local settings_file=""
   local output_file=""
+  local output_explicit=0
+  local work_dir=""
+  local no_work_dir=0
   local host="127.0.0.1:11434"
   local model="$DEFAULT_MODEL"
   local think_level="$THINK_LEVEL"
@@ -148,7 +161,11 @@ main() {
       --settings)
         require_opt_arg "$1" "$#"; settings_file="$(clean_path "$2")"; shift 2 ;;
       --output)
-        require_opt_arg "$1" "$#"; output_file="$(clean_path "$2")"; shift 2 ;;
+        require_opt_arg "$1" "$#"; output_file="$(clean_path "$2")"; output_explicit=1; shift 2 ;;
+      --work-dir)
+        require_opt_arg "$1" "$#"; work_dir="$(clean_path "$2")"; shift 2 ;;
+      --no-work-dir)
+        no_work_dir=1; shift ;;
       --host)
         require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
       --model)
@@ -189,7 +206,7 @@ main() {
   # 대화형(read) 입력: 인자가 빠졌고 --no-prompt가 아닌 경우 실행
   if [[ "$no_prompt" -eq 0 ]]; then
     if [[ -z "$ref_file" || -z "$hist_file" || ${#inc_files[@]} -eq 0 ]]; then
-      printf '=== worklog-autofill 규칙 기반 Glimmer 1.5 TSV 생성 ===\n'
+      printf '=== [1/3] .xlsx->.tsv 변환 -> [2/3] AI 프롬프트 호출 -> [3/3] 정리·최종 결과 ===\n'
       printf '※ 파일 경로에 공백이 있으면 따옴표로 감싸거나 그대로 붙여넣어도 됩니다.\n\n'
     fi
 
@@ -312,12 +329,13 @@ main() {
       if [[ -z "$output_file" ]]; then
         local default_out="worklog_result_$(date '+%Y%m%d_%H%M%S').tsv"
         local op=""
-        if read -r -p "6) 결과 TSV 저장 경로 (Enter = ${default_out}): " op; then
+        if read -r -p "6) 최종 결과 TSV 저장 경로 (Enter = ${default_out}, 단계별 파일은 *_work/ 자동 저장): " op; then
           op="$(clean_path "$op")"
           output_file="${op:-$default_out}"
         else
           output_file="$default_out"
         fi
+        output_explicit=1
       fi
 
       if [[ "$dry_run" -eq 0 ]]; then
@@ -340,6 +358,24 @@ main() {
 
   if [[ -z "$output_file" ]]; then
     output_file="worklog_result_$(date '+%Y%m%d_%H%M%S').tsv"
+  fi
+
+  if [[ "$SAVE_STAGE_FILES" -eq 1 && "$no_work_dir" -eq 0 && -z "$work_dir" && "$output_file" != "-" ]]; then
+    if [[ "$dry_run" -eq 0 || "$output_explicit" -eq 1 ]]; then
+      local out_dir out_name out_stem
+      out_dir="$(dirname "$output_file")"
+      out_name="$(basename "$output_file")"
+      if [[ "$out_name" == *.* ]]; then
+        out_stem="${out_name%.*}"
+      else
+        out_stem="$out_name"
+      fi
+      if [[ "$out_dir" == "." ]]; then
+        work_dir="${out_stem}_work"
+      else
+        work_dir="${out_dir%/}/${out_stem}_work"
+      fi
+    fi
   fi
 
   if [[ -z "$ref_file" || -z "$hist_file" || ${#inc_files[@]} -eq 0 ]]; then
@@ -387,10 +423,10 @@ main() {
     fi
   fi
 
-  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s\n' \
+  printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / 단계폴더=%s\n' \
     "$(basename "$ref_file")" "$(basename "$hist_file")" "${#inc_files[@]}" \
     "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
-    "$model" "$think_level" >&2
+    "$model" "$think_level" "${work_dir:-미저장}" >&2
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
@@ -403,6 +439,9 @@ main() {
     --think "$think_level"
     --mode "$mode"
   )
+  if [[ -n "$work_dir" ]]; then
+    cmd+=(--work-dir "$work_dir")
+  fi
   if [[ -n "$targets_file" ]]; then
     cmd+=(--targets "$targets_file")
   fi

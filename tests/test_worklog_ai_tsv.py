@@ -512,6 +512,9 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertEqual(0, res.returncode, res.stderr + res.stdout)
         self.assertIn("인시던트=2개", res.stderr)
         self.assertIn("think=low", res.stderr)
+        self.assertIn("[1/3]", res.stderr)
+        self.assertIn("[2/3]", res.stderr)
+        self.assertIn("[3/3]", res.stderr)
         with open(out_tsv, "r", encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
         self.assertEqual(3, len(lines))
@@ -519,6 +522,95 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertIn("REQ9000010", lines[2])
         self.assertEqual(10, len(lines[1].split("\t")))
         self.assertEqual(10, len(lines[2].split("\t")))
+        work_dir = os.path.join(self.tmpdir, "interactive_work")
+        conv_dir = os.path.join(work_dir, "01_converted_tsv")
+        sum_dir = os.path.join(work_dir, "03_final_summary")
+        self.assertTrue(os.path.isfile(os.path.join(conv_dir, "기준표.tsv")))
+        self.assertTrue(os.path.isfile(os.path.join(conv_dir, "과거업무량.tsv")))
+        self.assertTrue(os.path.isfile(os.path.join(conv_dir, "인시던트_병합.tsv")))
+        inc_tsvs = [n for n in os.listdir(conv_dir) if n.startswith("인시던트_0")]
+        self.assertEqual(2, len(inc_tsvs))
+        self.assertTrue(os.path.isfile(os.path.join(sum_dir, "확인필요_목록.tsv")))
+        self.assertTrue(os.path.isfile(os.path.join(sum_dir, "최종요약.txt")))
+
+    def test_full_3stage_ai_pipeline_and_consolidation(self):
+        # consolidate_final_row & needs_review_row 단위 검증
+        cleaned = w.consolidate_final_row([
+            "2026-12-28", "", "서버운영", "OS 패치", "web01\t패치\n완료",
+            "30", "홍길동", "운영팀", "REQ1", "추정 / AI판단(OS/패치 일치) / 추정 / 과거추정시간",
+        ])
+        self.assertEqual("OO", cleaned[1])
+        self.assertEqual("web01 패치 완료", cleaned[4])
+        self.assertEqual("추정 / AI판단(OS/패치 일치) / 과거추정시간", cleaned[9])
+        self.assertTrue(w.needs_review_row(cleaned))
+        # 과거추정시간 단독이면 확인 필요로 오탐하지 않아야 함
+        clean_ok = cleaned[:9] + ["AI판단(OS/패치 일치) / 과거추정시간"]
+        self.assertFalse(w.needs_review_row(clean_ok))
+
+        MockOllamaHandler.requests = []
+        server = http.server.HTTPServer(("127.0.0.1", 0), MockOllamaHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            targets_path = os.path.join(self.tmpdir, "targets_3stage.txt")
+            with open(targets_path, "w", encoding="utf-8") as f:
+                f.write("2026-12-28 REQ9000001\n2026-12-28 REQ9000002\n2026-12-28 REQ9999999\n")
+            out_dir = os.path.join(self.tmpdir, "dir.with.dot")
+            out_tsv = os.path.join(out_dir, "final.tsv")
+            script_sh = os.path.join(ROOT_DIR, "script.sh")
+            res = subprocess.run(
+                [
+                    "bash", script_sh, "--mode", "ai",
+                    "--host", "127.0.0.1:%d" % port,
+                    "--ref", self.ref_path, "--history", self.hist_path,
+                    "--incident", self.inc_path, "--targets", targets_path,
+                    "--output", out_tsv,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res.returncode, res.stderr)
+            work_dir = os.path.join(out_dir, "final_work")
+            # Stage 1: 기준표 수식 보존 확인
+            with open(os.path.join(work_dir, "01_converted_tsv", "기준표.tsv"), "r", encoding="utf-8-sig") as f:
+                ref_tsv_txt = f.read()
+            self.assertIn("=XLOOKUP(D3,기준표!B:B,기준표!D:D)", ref_tsv_txt)
+            # Stage 2: AI 로그 JSONL 검증 (첨부없음 1건은 AI 호출 안 함 -> 2줄)
+            self.assertTrue(os.path.isfile(os.path.join(work_dir, "02_ai_calls", "system_prompt.txt")))
+            with open(os.path.join(work_dir, "02_ai_calls", "ai_log.jsonl"), "r", encoding="utf-8") as f:
+                log_recs = [json.loads(line) for line in f if line.strip()]
+            self.assertEqual(2, len(log_recs))
+            self.assertEqual("ok", log_recs[0]["status"])
+            self.assertEqual("REQ9000001", log_recs[0]["no"])
+            self.assertEqual("invalid_candidate", log_recs[1]["status"])
+            self.assertEqual("REQ9000002", log_recs[1]["no"])
+            # Stage 3: 확인필요 목록 및 최종요약 검증
+            with open(os.path.join(work_dir, "03_final_summary", "확인필요_목록.tsv"), "r", encoding="utf-8-sig") as f:
+                rev_lines = f.read().splitlines()
+            self.assertEqual(3, len(rev_lines))  # header + REQ9000002 + REQ9999999
+            self.assertIn("REQ9000002", rev_lines[1])
+            self.assertIn("REQ9999999", rev_lines[2])
+            with open(os.path.join(work_dir, "03_final_summary", "최종요약.txt"), "r", encoding="utf-8-sig") as f:
+                sum_txt = f.read()
+            self.assertIn("정상=1 / 매칭없음=0 / 잘못된후보(폴백)=1 / 오류(폴백)=0 / 첨부없음=1", sum_txt)
+            self.assertIn("전체 3건 | 확정 1건", sum_txt)
+
+            # --no-work-dir 검증
+            out_nowork = os.path.join(self.tmpdir, "nowork.tsv")
+            res_nw = subprocess.run(
+                [
+                    "bash", script_sh, "--mode", "rule-only", "--no-work-dir",
+                    "--ref", self.ref_path, "--history", self.hist_path,
+                    "--incident", self.inc_path, "--targets", targets_path,
+                    "--output", out_nowork,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_nw.returncode, res_nw.stderr)
+            self.assertFalse(os.path.exists(os.path.join(self.tmpdir, "nowork_work")))
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_think_default_and_http400_fallback(self):
         import contextlib

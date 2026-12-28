@@ -1597,13 +1597,15 @@ def load_incident_file(path):
     return chosen_items, chosen_sheet
 
 
-def merge_incidents_with_stats(paths):
+def merge_incidents_with_stats(paths, on_file=None):
     """복수 인시던트 파일 병합 (뒤 파일 우선, 빈 값은 기존 값 유지) + 파일별 통계 반환."""
     pool = {}
     order = []
     stats = []
-    for p in paths:
+    for idx, p in enumerate(paths, 1):
         items, sheet_name = load_incident_file(p)
+        if on_file is not None:
+            on_file(idx, p, items, sheet_name)
         added = 0
         merged = 0
         max_len = 0
@@ -1987,9 +1989,20 @@ def process_targets(
     temperature=DEFAULT_SAMPLE_TEMP,
     sample_top_k=DEFAULT_SAMPLE_TOP_K,
     sample_top_p=DEFAULT_SAMPLE_TOP_P,
+    ai_log_fp=None,
+    stats_out=None,
 ):
     if ai_caller is None:
         ai_caller = call_ollama_chat
+
+    if stats_out is not None:
+        stats_out.setdefault("ai_ok", 0)
+        stats_out.setdefault("ai_no_match", 0)
+        stats_out.setdefault("ai_invalid_candidate", 0)
+        stats_out.setdefault("ai_error", 0)
+        stats_out.setdefault("rule_only", 0)
+        stats_out.setdefault("missing", 0)
+        stats_out.setdefault("elapsed_sec", 0.0)
 
     no_counts = collections.Counter(inc_key(t["no"]) for t in targets)
     total_cnt = len(targets)
@@ -2009,11 +2022,13 @@ def process_targets(
         inc = pool.get(k)
         if inc is None:
             notes.insert(0, "첨부에 없음")
-            row_out = [
+            row_out = consolidate_final_row([
                 tgt["date"], "OO", NEED_CHECK, NEED_CHECK, NEED_CHECK,
                 "", "", "", tgt["no"], " / ".join(notes),
-            ]
+            ])
             out_rows.append(row_out)
+            if stats_out is not None:
+                stats_out["missing"] += 1
             if on_row is not None:
                 on_row(row_out)
             if progress_stream is not None:
@@ -2029,6 +2044,10 @@ def process_targets(
         infra = "OO"
         work = NEED_CHECK
         confidence = "unsure"
+        ai_status = ""
+        ai_raw = None
+        ai_error = ""
+        sent_prompt = ""
 
         if mode == "dry-run":
             user_prompt = build_user_prompt(
@@ -2049,11 +2068,14 @@ def process_targets(
                 notes.append("규칙판단(%d점)" % top_cand["points"])
             else:
                 notes.insert(0, NEED_CHECK)
+            if stats_out is not None:
+                stats_out["rule_only"] += 1
         else:
             user_prompt = build_user_prompt(
                 inc, clean_text, cands, examples, matcher.infra_list, matcher.ignore,
                 max_detail_chars=max_detail_chars,
             )
+            sent_prompt = user_prompt
             try:
                 if ai_caller is call_ollama_chat:
                     ai_res = ai_caller(
@@ -2063,6 +2085,7 @@ def process_targets(
                     )
                 else:
                     ai_res = ai_caller(host, model, system_prompt, user_prompt, threads, num_ctx, timeout)
+                ai_raw = ai_res
                 cid = ai_res.get("candidate_id", -1)
                 if isinstance(cid, str) and cid.strip().lstrip("-").isdigit():
                     cid = int(cid.strip())
@@ -2074,9 +2097,15 @@ def process_targets(
                     confidence = "sure" if ai_res.get("confidence") == "sure" else "unsure"
                     reason = one_line(ai_res.get("reason", ""))
                     notes.append("AI판단" + ("(" + reason + ")" if reason else ""))
+                    ai_status = "ok"
+                    if stats_out is not None:
+                        stats_out["ai_ok"] += 1
                 elif cid == -1:
                     notes.insert(0, NEED_CHECK)
                     notes.append("AI매칭없음")
+                    ai_status = "no_match"
+                    if stats_out is not None:
+                        stats_out["ai_no_match"] += 1
                 else:
                     # 유효하지 않은 id -> 규칙 1위 안전 폴백
                     if top_cand and top_cand["points"] >= 25:
@@ -2084,11 +2113,18 @@ def process_targets(
                         work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
                     notes.insert(0, NEED_CHECK)
                     notes.append("AI잘못된후보(규칙폴백)")
+                    ai_status = "invalid_candidate"
+                    if stats_out is not None:
+                        stats_out["ai_invalid_candidate"] += 1
             except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
                 if top_cand and top_cand["points"] >= 25:
                     chosen_ref = top_cand
                     work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
-                notes.insert(0, "AI오류(규칙폴백: %s)" % one_line(str(exc))[:60])
+                ai_error = one_line(str(exc))
+                notes.insert(0, "AI오류(규칙폴백: %s)" % ai_error[:60])
+                ai_status = "error"
+                if stats_out is not None:
+                    stats_out["ai_error"] += 1
 
         if chosen_ref is not None:
             gubun = chosen_ref["gubun"]
@@ -2110,23 +2146,42 @@ def process_targets(
         if split_template(work)[1]:
             notes.append("OO남음")
 
-        row_out = [
-            tsv_cell(tgt["date"]),
-            tsv_cell(infra or "OO"),
-            tsv_cell(gubun),
-            tsv_cell(detail_cat),
-            tsv_cell(work),
-            tsv_cell(time_val),
-            tsv_cell(inc["user"]),
-            tsv_cell(inc["dept"]),
-            tsv_cell(tgt["no"]),
-            tsv_cell(" / ".join(notes)),
-        ]
+        row_out = consolidate_final_row([
+            tgt["date"],
+            infra or "OO",
+            gubun,
+            detail_cat,
+            work,
+            time_val,
+            inc["user"],
+            inc["dept"],
+            tgt["no"],
+            " / ".join(notes),
+        ])
+        elapsed = time.time() - t0
+        if stats_out is not None:
+            stats_out["elapsed_sec"] += elapsed
+        if ai_log_fp is not None and ai_status:
+            log_rec = {
+                "idx": idx + 1,
+                "excel_row": excel_row,
+                "date": tgt["date"],
+                "no": tgt["no"],
+                "model": model,
+                "think": think,
+                "elapsed_sec": round(elapsed, 2),
+                "status": ai_status,
+                "error": ai_error,
+                "user_prompt": sent_prompt,
+                "ai_raw": ai_raw,
+            }
+            ai_log_fp.write(json.dumps(log_rec, ensure_ascii=False) + "\n")
+            ai_log_fp.flush()
+
         out_rows.append(row_out)
         if on_row is not None:
             on_row(row_out)
         if progress_stream is not None:
-            elapsed = time.time() - t0
             progress_stream.write(
                 "[%d/%d] %s -> %s / %s (%.1fs, 원문 %d자)\n"
                 % (idx + 1, total_cnt, tgt["no"], gubun, detail_cat, elapsed, len(inc["detail"]))
@@ -2176,6 +2231,234 @@ def summarize_daily_minutes(rows, target_min):
     return lines
 
 
+def _safe_filename_stem(path):
+    base = os.path.splitext(os.path.basename(path))[0]
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", base).strip("._")
+    return cleaned or "file"
+
+
+def _dedupe_notes(notes):
+    out = []
+    seen = set()
+    for item in notes:
+        tok = tsv_cell(item)
+        if not tok or tok in seen:
+            continue
+        seen.add(tok)
+        out.append(tok)
+    return out
+
+
+def consolidate_final_row(row_out):
+    """3단계 최종 정리: 셀 정제, 기본 인프라(OO) 보장, 상태(참고) 태그 중복 제거."""
+    cols = [tsv_cell(c) for c in row_out[:10]]
+    while len(cols) < 10:
+        cols.append("")
+    if not cols[1]:
+        cols[1] = "OO"
+    if cols[9]:
+        cols[9] = " / ".join(_dedupe_notes(cols[9].split(" / ")))
+    return cols
+
+
+def needs_review_row(row_out):
+    """확인필요_목록.tsv 추출 대상 여부 (과거추정시간 오탐 방지를 위해 토큰 단위 비교)."""
+    status = row_out[9] if len(row_out) > 9 else ""
+    if not status:
+        return False
+    tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
+    for tok in tokens:
+        if tok in (
+            NEED_CHECK, "추정", "첨부에 없음", "OO남음",
+            "AI매칭없음", "AI잘못된후보(규칙폴백)", "시간 없음",
+        ):
+            return True
+        if tok.startswith("AI오류(") or tok.startswith("중복 "):
+            return True
+    return False
+
+
+def _write_generic_tsv(path, header, rows_iter, encoding="utf-8-sig"):
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding=encoding, newline="") as f:
+        f.write("\t".join(header) + "\n")
+        for r in rows_iter:
+            f.write("\t".join(tsv_cell(c) for c in r) + "\n")
+
+
+def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_paths=None, encoding="utf-8-sig"):
+    """1단계: 파싱된 기준표·과거업무량·병합 인시던트를 TSV 파일로 저장."""
+    conv_dir = os.path.join(work_dir, "01_converted_tsv")
+    os.makedirs(conv_dir, exist_ok=True)
+    ref_tsv = os.path.join(conv_dir, "기준표.tsv")
+    hist_tsv = os.path.join(conv_dir, "과거업무량.tsv")
+    merged_inc_tsv = os.path.join(conv_dir, "인시던트_병합.tsv")
+
+    _write_generic_tsv(
+        ref_tsv,
+        ["구분", "세부내용", "작업내용", "처리시간"],
+        ((r["gubun"], r["detail"], r["template"], r["time"]) for r in refs),
+        encoding=encoding,
+    )
+    _write_generic_tsv(
+        hist_tsv,
+        DEFAULT_OUTPUT_HEADER_9,
+        (
+            (
+                h["date"], h["infra"], h["gubun"], h["detail"], h["work"],
+                ("" if not h["minutes"] else str(h["minutes"])),
+                h["user"], h["dept"], h["no"],
+            )
+            for h in history
+        ),
+        encoding=encoding,
+    )
+    _write_generic_tsv(
+        merged_inc_tsv,
+        ["인시던트번호", "요청자", "부서", "상세 내용"],
+        ((pool[k]["no"], pool[k]["user"], pool[k]["dept"], pool[k]["detail"]) for k in inc_order),
+        encoding=encoding,
+    )
+    return {
+        "dir": conv_dir,
+        "ref": ref_tsv,
+        "history": hist_tsv,
+        "incidents": list(incident_tsv_paths or []),
+        "incident_merged": merged_inc_tsv,
+    }
+
+
+def _count_status_metrics(rows):
+    metrics = {
+        "total": len(rows),
+        "confirmed": 0,
+        "estimated": 0,
+        "need_check": 0,
+        "missing": 0,
+        "duplicate": 0,
+        "in_history": 0,
+        "oo_left": 0,
+        "no_time": 0,
+        "review_rows": 0,
+    }
+    for r in rows:
+        status = r[9] if len(r) > 9 else ""
+        tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
+        is_need = (NEED_CHECK in tokens or r[2] == NEED_CHECK)
+        is_est = ("추정" in tokens)
+        if is_need:
+            metrics["need_check"] += 1
+        elif is_est:
+            metrics["estimated"] += 1
+        else:
+            metrics["confirmed"] += 1
+        if "첨부에 없음" in tokens:
+            metrics["missing"] += 1
+        if any(tok.startswith("중복 ") for tok in tokens):
+            metrics["duplicate"] += 1
+        if "과거에 있음" in tokens:
+            metrics["in_history"] += 1
+        if "OO남음" in tokens:
+            metrics["oo_left"] += 1
+        if "시간 없음" in tokens:
+            metrics["no_time"] += 1
+        if needs_review_row(r):
+            metrics["review_rows"] += 1
+    return metrics
+
+
+def write_stage3_outputs(
+    work_dir,
+    rows,
+    start_row,
+    target_min,
+    run_mode,
+    model,
+    think,
+    output_path,
+    stage1_paths,
+    ai_log_path,
+    stage2_stats,
+    interrupted=False,
+    encoding="utf-8-sig",
+    ref_cnt=0,
+    hist_cnt=0,
+    inc_cnt=0,
+):
+    """3단계: 확인필요_목록.tsv 및 최종요약.txt 생성."""
+    sum_dir = os.path.join(work_dir, "03_final_summary")
+    os.makedirs(sum_dir, exist_ok=True)
+    review_path = os.path.join(sum_dir, "확인필요_목록.tsv")
+    summary_path = os.path.join(sum_dir, "최종요약.txt")
+
+    review_rows = []
+    for idx, r in enumerate(rows):
+        if needs_review_row(r):
+            review_rows.append([str(start_row + idx)] + r[:10])
+    _write_generic_tsv(
+        review_path,
+        ["원본행"] + DEFAULT_OUTPUT_HEADER_10,
+        review_rows,
+        encoding=encoding,
+    )
+
+    m = _count_status_metrics(rows)
+    daily = summarize_daily_minutes(rows, target_min)
+    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines = [
+        "=== 업무량 정리 파이프라인 최종 요약 ===",
+        "실행 시각 : %s" % ts,
+        "실행 모드 : %s%s" % (run_mode, " (중단됨 - 완료분 저장)" if interrupted else ""),
+        "모델/추론 : %s / think=%s" % (model, think),
+        "",
+        "[1/3] .xlsx -> .tsv 변환",
+        "  - 기준표     : %d행 (%s)" % (ref_cnt, stage1_paths.get("ref", "")),
+        "  - 과거업무량 : %d행 (%s)" % (hist_cnt, stage1_paths.get("history", "")),
+    ]
+    for p in stage1_paths.get("incidents", []):
+        lines.append("  - 인시던트   : %s" % p)
+    lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
+    lines.append("")
+    lines.append("[2/3] AI 프롬프트 호출")
+    if run_mode == "ai":
+        lines.append(
+            "  - 정상=%d / 매칭없음=%d / 잘못된후보(폴백)=%d / 오류(폴백)=%d / 첨부없음=%d / 소요=%.1fs"
+            % (
+                stage2_stats.get("ai_ok", 0),
+                stage2_stats.get("ai_no_match", 0),
+                stage2_stats.get("ai_invalid_candidate", 0),
+                stage2_stats.get("ai_error", 0),
+                stage2_stats.get("missing", 0),
+                stage2_stats.get("elapsed_sec", 0.0),
+            )
+        )
+        lines.append("  - 호출 로그  : %s" % (ai_log_path or "(미저장)"))
+    else:
+        lines.append("  - rule-only 모드 (AI 미호출, 규칙 처리 %d건 / 첨부없음 %d건)" % (stage2_stats.get("rule_only", 0), stage2_stats.get("missing", 0)))
+
+    lines.extend([
+        "",
+        "[3/3] 최종 정리 통계",
+        "  - 전체 %d건 | 확정 %d건 | 추정 %d건 | 확인 필요 %d건" % (m["total"], m["confirmed"], m["estimated"], m["need_check"]),
+        "  - 첨부에 없음 %d | 중복 %d | 과거에 있음 %d | OO남음 %d | 시간 없음 %d"
+        % (m["missing"], m["duplicate"], m["in_history"], m["oo_left"], m["no_time"]),
+        "  - 최종 결과 TSV : %s" % output_path,
+        "  - 확인 필요 TSV : %s (%d건)" % (review_path, len(review_rows)),
+        "  - 최종 요약 TXT : %s" % summary_path,
+    ])
+    if daily:
+        lines.append("")
+        lines.append("날짜별 처리시간 요약 (목표 %d분):" % target_min)
+        lines.extend(daily)
+
+    summary_text = "\n".join(lines) + "\n"
+    with open(summary_path, "w", encoding="utf-8-sig") as f:
+        f.write(summary_text)
+    return summary_text, len(review_rows), review_path, summary_path
+
+
 def load_system_prompt(path):
     if not path:
         return DEFAULT_SYSTEM_PROMPT
@@ -2185,7 +2468,7 @@ def load_system_prompt(path):
 
 def build_arg_parser():
     p = argparse.ArgumentParser(
-        description="worklog-autofill 규칙 기반 3개 .xlsx -> Glimmer 1.5(Ollama) -> TSV 생성기"
+        description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->.tsv 변환 -> Glimmer 1.5 AI 호출 -> 정리/최종 결과)"
     )
     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
     p.add_argument("--history", required=True, help="과거업무량.xlsx 경로 (A~I열)")
@@ -2193,7 +2476,8 @@ def build_arg_parser():
     p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (생략 시 인시던트 파일 전체 처리)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
     p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
-    p.add_argument("--output", default="worklog_result.tsv", help="결과 TSV 경로 (- 지정 시 표준출력)")
+    p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
+    p.add_argument("--work-dir", default="", help="단계별 산출물 저장 폴더 (01_converted_tsv / 02_ai_calls / 03_final_summary)")
     p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
     p.add_argument("--no-status-col", action="store_true", help="10번째 상태(참고) 열을 빼고 A~I 9열만 출력")
     p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
@@ -2218,10 +2502,29 @@ def build_arg_parser():
 
 def main(argv=None):
     args = build_arg_parser().parse_args(argv)
+    work_dir = args.work_dir.strip() if args.work_dir else ""
+    incident_tsv_paths = []
+    conv_dir = os.path.join(work_dir, "01_converted_tsv") if work_dir else ""
+
+    sys.stderr.write("\n[1/3] .xlsx -> .tsv 변환 및 규칙 데이터 로드 중...\n")
+
+    def _export_one_inc(idx, src_path, items, _sheet_name):
+        if not conv_dir:
+            return
+        stem = _safe_filename_stem(src_path)
+        dst = os.path.join(conv_dir, "인시던트_%02d_%s.tsv" % (idx, stem))
+        _write_generic_tsv(
+            dst,
+            ["인시던트번호", "요청자", "부서", "상세 내용"],
+            ((it["no"], it["user"], it["dept"], it["detail"]) for it in items),
+            encoding=args.encoding,
+        )
+        incident_tsv_paths.append(dst)
+
     try:
         refs = load_reference_xlsx(args.ref)
         history = load_history_xlsx(args.history)
-        pool, inc_order, inc_stats = merge_incidents_with_stats(args.incident)
+        pool, inc_order, inc_stats = merge_incidents_with_stats(args.incident, on_file=_export_one_inc)
         settings = load_settings(args.settings)
         system_prompt = load_system_prompt(args.system_prompt_file)
     except (OSError, WorklogXlsxError, ValueError) as exc:
@@ -2234,6 +2537,18 @@ def main(argv=None):
             "[INFO] 인시던트 파일: %s (%d건 읽음, 신규 %d, 병합 %d, 최대 상세길이 %d자%s)\n"
             % (os.path.basename(st["path"]), st["count"], st["added"], st["merged"], st["max_detail_chars"], sh_info)
         )
+
+    stage1_paths = {}
+    if work_dir:
+        try:
+            stage1_paths = export_stage1_tsvs(
+                work_dir, refs, history, pool, inc_order,
+                incident_tsv_paths=incident_tsv_paths, encoding=args.encoding,
+            )
+            sys.stderr.write("[INFO] 변환 TSV 저장 폴더: %s\n" % stage1_paths["dir"])
+        except OSError as exc:
+            sys.stderr.write("[ERROR] 변환 TSV 저장 실패: %s\n" % exc)
+            return 1
 
     if args.targets:
         try:
@@ -2251,13 +2566,14 @@ def main(argv=None):
         targets = targets[:args.max_items]
 
     sys.stderr.write(
-        "[INFO] 로드 완료: 기준표 %d행 / 과거 업무량 %d행 / 병합 인시던트 %d건 / 처리 대상 %d건\n"
+        "[INFO] [1/3] 완료: 기준표 %d행 / 과거 업무량 %d행 / 병합 인시던트 %d건 / 처리 대상 %d건\n"
         % (len(refs), len(history), len(pool), len(targets))
     )
 
     matcher = WorklogMatcher(refs, history, settings)
     run_mode = "dry-run" if args.dry_run else args.mode
     if args.dry_run:
+        sys.stderr.write("\n[2/3] AI 프롬프트 미리보기 생성 중 (DRY-RUN, Ollama 미호출)...\n")
         _, previews = process_targets(
             targets=targets[:1],
             pool=pool,
@@ -2278,30 +2594,63 @@ def main(argv=None):
             sample_top_k=args.sample_top_k,
             sample_top_p=args.sample_top_p,
         )
-        sys.stderr.write("=== DRY-RUN 프롬프트 미리보기 (Ollama 미호출) ===\n")
         if previews:
             no, sp, up = previews[0]
-            sys.stdout.write("[대상 번호: %s]\n\n--- SYSTEM PROMPT ---\n%s\n\n--- USER PROMPT ---\n%s\n" % (no, sp, up))
+            preview_txt = "[대상 번호: %s]\n\n--- SYSTEM PROMPT ---\n%s\n\n--- USER PROMPT ---\n%s\n" % (no, sp, up)
         else:
-            sys.stdout.write("(처리할 대상이 없습니다)\n")
+            preview_txt = "(처리할 대상이 없습니다)\n"
+        if work_dir:
+            ai_dir = os.path.join(work_dir, "02_ai_calls")
+            os.makedirs(ai_dir, exist_ok=True)
+            sys_path = os.path.join(ai_dir, "system_prompt.txt")
+            prev_path = os.path.join(ai_dir, "prompt_preview.txt")
+            with open(sys_path, "w", encoding="utf-8") as f:
+                f.write(system_prompt + "\n")
+            with open(prev_path, "w", encoding="utf-8") as f:
+                f.write(preview_txt)
+            sys.stderr.write("[INFO] 프롬프트 미리보기 저장: %s\n" % prev_path)
+        sys.stdout.write(preview_txt)
+        sys.stderr.write("[3/3] DRY-RUN 완료 (실제 AI 호출 및 최종 TSV 생성은 생략됨)\n")
         return 0
+
+    if run_mode == "ai":
+        sys.stderr.write("\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, 대상 %d건)...\n" % (args.model, args.think, len(targets)))
+    else:
+        sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 대상 %d건)...\n" % len(targets))
 
     include_status = not args.no_status_col
     header = DEFAULT_OUTPUT_HEADER_10 if include_status else DEFAULT_OUTPUT_HEADER_9
     col_count = 10 if include_status else 9
+    if args.output != "-":
+        out_parent = os.path.dirname(os.path.abspath(args.output))
+        if out_parent:
+            os.makedirs(out_parent, exist_ok=True)
     out_fp = sys.stdout if args.output == "-" else open(args.output, "w", encoding=args.encoding, newline="")
+
+    ai_log_fp = None
+    ai_log_path = ""
+    if work_dir and run_mode == "ai":
+        ai_dir = os.path.join(work_dir, "02_ai_calls")
+        os.makedirs(ai_dir, exist_ok=True)
+        with open(os.path.join(ai_dir, "system_prompt.txt"), "w", encoding="utf-8") as f:
+            f.write(system_prompt + "\n")
+        ai_log_path = os.path.join(ai_dir, "ai_log.jsonl")
+        ai_log_fp = open(ai_log_path, "w", encoding="utf-8")
+
+    stage2_stats = {}
+    rows_acc = []
     interrupted = False
-    rows = []
     try:
         out_fp.write("\t".join(header) + "\n")
         out_fp.flush()
 
         def write_one(row_out):
+            rows_acc.append(row_out)
             out_fp.write("\t".join(tsv_cell(c) for c in row_out[:col_count]) + "\n")
             out_fp.flush()
 
         show_progress = sys.stderr if (run_mode == "ai" or len(targets) >= 50) else None
-        rows, _ = process_targets(
+        process_targets(
             targets=targets,
             pool=pool,
             matcher=matcher,
@@ -2322,19 +2671,49 @@ def main(argv=None):
             temperature=args.temperature,
             sample_top_k=args.sample_top_k,
             sample_top_p=args.sample_top_p,
+            ai_log_fp=ai_log_fp,
+            stats_out=stage2_stats,
         )
     except KeyboardInterrupt:
         interrupted = True
         sys.stderr.write("\n[WARN] 사용자 중단(Ctrl+C) 감지 — 지금까지 완료된 결과는 TSV에 저장되었습니다.\n")
     finally:
+        if ai_log_fp is not None:
+            ai_log_fp.close()
         if out_fp is not sys.stdout:
             out_fp.close()
 
-    sys.stderr.write("[INFO] TSV 저장 완료: %s\n" % args.output)
-    if rows:
-        daily = summarize_daily_minutes(rows, matcher.target_min)
-        if daily:
-            sys.stderr.write("[INFO] 날짜별 처리시간 요약 (목표 %d분):\n%s\n" % (matcher.target_min, "\n".join(daily)))
+    sys.stderr.write("\n[3/3] 결과 정리 및 최종 결과 생성 완료\n")
+    if work_dir:
+        summary_text, review_cnt, review_path, summary_path = write_stage3_outputs(
+            work_dir=work_dir,
+            rows=rows_acc,
+            start_row=args.start_row,
+            target_min=matcher.target_min,
+            run_mode=run_mode,
+            model=args.model,
+            think=args.think,
+            output_path=args.output,
+            stage1_paths=stage1_paths,
+            ai_log_path=ai_log_path,
+            stage2_stats=stage2_stats,
+            interrupted=interrupted,
+            encoding=args.encoding,
+            ref_cnt=len(refs),
+            hist_cnt=len(history),
+            inc_cnt=len(pool),
+        )
+        sys.stderr.write(summary_text)
+    else:
+        m = _count_status_metrics(rows_acc)
+        sys.stderr.write(
+            "[INFO] 최종 결과 TSV: %s (전체 %d건 | 확정 %d | 추정 %d | 확인 필요 %d | 첨부없음 %d | OO남음 %d)\n"
+            % (args.output, m["total"], m["confirmed"], m["estimated"], m["need_check"], m["missing"], m["oo_left"])
+        )
+        if rows_acc:
+            daily = summarize_daily_minutes(rows_acc, matcher.target_min)
+            if daily:
+                sys.stderr.write("[INFO] 날짜별 처리시간 요약 (목표 %d분):\n%s\n" % (matcher.target_min, "\n".join(daily)))
     return 130 if interrupted else 0
 
 
