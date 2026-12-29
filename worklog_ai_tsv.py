@@ -54,7 +54,7 @@ DEFAULT_MODEL = "muse-glimmer-1.5:local-6c-r"
 DEFAULT_HOST = "127.0.0.1:11434"
 DEFAULT_THREADS = 6
 DEFAULT_NUM_CTX = 8192
-DEFAULT_TIMEOUT = 600
+DEFAULT_TIMEOUT = 3600
 # 추론 강도: "low" | "medium" | "high" | "xhigh" | "default" (default=요청에서 think 필드 생략)
 DEFAULT_THINK = "low"
 DEFAULT_SAMPLE_TEMP = 1.0
@@ -3034,7 +3034,7 @@ def build_arg_parser():
     p.add_argument("--sample-top-p", type=float, default=DEFAULT_SAMPLE_TOP_P, help="샘플링 top_p (기본: 0.95)")
     p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: 6)")
     p.add_argument("--num-ctx", type=int, default=0, help="num_ctx (기본: 0=글 길이에 따라 2048/4096/8192 자동 조정, 고정 시 256 이상 지정)")
-    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
+    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 3600, 60분)")
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 6)")
     p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
     p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1500, 0=제한없음)")

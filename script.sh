@@ -106,7 +106,7 @@ usage() {
   --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1500)
   --threads N                    num_thread (기본: 6)
   --num-ctx N                    num_ctx (비워두면 기본 8192 유지)
-  --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
+  --timeout N                    건당 Ollama 응답 대기 초 (기본: 3600, 60분)
   --max-items N                  처리 건수 상한 (기본: 0=제한없음)
   --mode hybrid|ai|rule-only     실행 모드 (기본: hybrid)
   --no-status-col                10~11번째 상태·참고 열 제외 (A~I 9열만 출력)

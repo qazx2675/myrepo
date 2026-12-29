@@ -1,5 +1,5 @@
 diff --git a/script.sh b/script.sh
-index c882abe..50f1401 100755
+index c882abe..5867e23 100755
 --- a/script.sh
 +++ b/script.sh
 @@ -13,6 +13,10 @@ RUN_MODE="${RUN_MODE:-hybrid}"
@@ -22,7 +22,7 @@ index c882abe..50f1401 100755
  NUM_CTX="${NUM_CTX:-}"
  # 기본 Ollama 모델명 (fix_glimmer_thinking.sh / 신규 setup_ollama_glimmer.sh 생성 태그)
  DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
-@@ -84,14 +88,19 @@ usage() {
+@@ -84,23 +88,28 @@ usage() {
    --ref PATH                     기준표.xlsx 경로 (필수)
    --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
    --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
@@ -43,8 +43,10 @@ index c882abe..50f1401 100755
    --prompt-mode MODE             프롬프트 모드 id-only|compact|full (기본: id-only)
    --top-k N                      AI 프롬프트 기준표 후보 수 (기본: 6)
    --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1500)
-@@ -100,7 +109,7 @@ usage() {
-   --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
+   --threads N                    num_thread (기본: 6)
+   --num-ctx N                    num_ctx (비워두면 기본 8192 유지)
+-  --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
++  --timeout N                    건당 Ollama 응답 대기 초 (기본: 3600, 60분)
    --max-items N                  처리 건수 상한 (기본: 0=제한없음)
    --mode hybrid|ai|rule-only     실행 모드 (기본: hybrid)
 -  --no-status-col                10번째 상태(참고) 열 제외 (A~I 9열만 출력)
@@ -593,7 +595,7 @@ index c882abe..50f1401 100755
      cmd+=(--num-ctx "$num_ctx")
    fi
 diff --git a/worklog_ai_tsv.py b/worklog_ai_tsv.py
-index c1899b8..03a6b1e 100755
+index c1899b8..fa91923 100755
 --- a/worklog_ai_tsv.py
 +++ b/worklog_ai_tsv.py
 @@ -15,6 +15,7 @@ worklog-autofill(v0.6.3) 규칙 기반 3개 .xlsx 파싱 + Ollama(Glimmer 1.5) 
@@ -604,7 +606,15 @@ index c1899b8..03a6b1e 100755
  import csv
  import datetime
  import io
-@@ -60,16 +61,21 @@ DEFAULT_SAMPLE_TEMP = 1.0
+@@ -53,23 +54,28 @@ DEFAULT_MODEL = "muse-glimmer-1.5:local-6c-r"
+ DEFAULT_HOST = "127.0.0.1:11434"
+ DEFAULT_THREADS = 6
+ DEFAULT_NUM_CTX = 8192
+-DEFAULT_TIMEOUT = 600
++DEFAULT_TIMEOUT = 3600
+ # 추론 강도: "low" | "medium" | "high" | "xhigh" | "default" (default=요청에서 think 필드 생략)
+ DEFAULT_THINK = "low"
+ DEFAULT_SAMPLE_TEMP = 1.0
  DEFAULT_SAMPLE_TOP_K = 64
  DEFAULT_SAMPLE_TOP_P = 0.95
  VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
@@ -1483,7 +1493,7 @@ index c1899b8..03a6b1e 100755
      p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
      p.add_argument(
          "--mode",
-@@ -2634,15 +3020,20 @@ def build_arg_parser():
+@@ -2634,16 +3020,21 @@ def build_arg_parser():
          default=DEFAULT_MODE,
          help="실행 모드 (기본: hybrid=점수 확실 시 규칙 즉시 확정·애매한 건만 AI 호출, ai=전체 AI, rule-only=규칙만)",
      )
@@ -1502,10 +1512,12 @@ index c1899b8..03a6b1e 100755
      p.add_argument("--sample-top-p", type=float, default=DEFAULT_SAMPLE_TOP_P, help="샘플링 top_p (기본: 0.95)")
      p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: 6)")
 -    p.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="num_ctx (기본: 8192)")
+-    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
 +    p.add_argument("--num-ctx", type=int, default=0, help="num_ctx (기본: 0=글 길이에 따라 2048/4096/8192 자동 조정, 고정 시 256 이상 지정)")
-     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
++    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 3600, 60분)")
      p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 6)")
      p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
+     p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1500, 0=제한없음)")
 @@ -2654,8 +3045,8 @@ def build_arg_parser():
  
  def main(argv=None):
