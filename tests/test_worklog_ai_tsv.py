@@ -1574,6 +1574,8 @@ class TestWorklogAiTsv(unittest.TestCase):
         prog_txt = prog.getvalue()
         self.assertIn("[1/2] REQ9000001 처리 중...", prog_txt)
         self.assertIn("[1/2] REQ9000001 -> ", prog_txt)
+        self.assertIn("완성: 2026-12-28 |", prog_txt)
+        self.assertIn("| 참고: 추정 / AI판단(ID)", prog_txt)
         self.assertIn("[2/2] REQ9000002 처리 중...", prog_txt)
         self.assertIn("[2/2] REQ9000002 -> ", prog_txt)
         self.assertNotIn("/4]", prog_txt)

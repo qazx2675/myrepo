@@ -2261,7 +2261,11 @@ def process_targets(
             if on_row is not None:
                 on_row(row_out)
             if progress_stream is not None:
-                progress_stream.write("[%d/%d] %s -> 첨부에 없음\n" % (inc_idx, inc_total, tgt["no"]))
+                progress_stream.write(
+                    "[%d/%d] %s -> 첨부에 없음\n"
+                    "       완성: %s | %s | %s | %s | - | - | 참고: %s\n"
+                    % (inc_idx, inc_total, tgt["no"], row_out[0] or "-", row_out[2], row_out[3], row_out[4], row_out[10] or "-")
+                )
                 progress_stream.flush()
             return
 
@@ -2393,9 +2397,16 @@ def process_targets(
             on_row(row_out)
         if progress_stream is not None:
             src_tag = (", %s" % row_src) if row_src else ""
+            time_disp = row_out[5] if row_out[5] else "-"
+            who_disp = "/".join(x for x in (row_out[6], row_out[7]) if x) or "-"
+            note_disp = row_out[10] if row_out[10] else "-"
             progress_stream.write(
                 "[%d/%d] %s -> %s / %s (%.1fs%s, 원문 %d자)\n"
-                % (inc_idx, inc_total, tgt["no"], gubun, detail_cat, elapsed, src_tag, len(inc["detail"]))
+                "       완성: %s | %s | %s | %s | %s | %s | 참고: %s\n"
+                % (
+                    inc_idx, inc_total, tgt["no"], gubun, detail_cat, elapsed, src_tag, len(inc["detail"]),
+                    row_out[0] or "-", row_out[2], row_out[3], row_out[4], time_disp, who_disp, note_disp,
+                )
             )
             progress_stream.flush()
 
