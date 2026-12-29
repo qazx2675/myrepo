@@ -1762,6 +1762,11 @@ class TestWorklogAiTsv(unittest.TestCase):
         )
         self.assertEqual(0, res1.returncode, res1.stderr)
         self.assertIn("기본 대상 파일 선택됨", res1.stdout)
+        self.assertIn("완료 시각:", res1.stderr)
+        self.assertIn("총 소요", res1.stderr)
+        self.assertEqual("12.3s", w._fmt_elapsed(12.3))
+        self.assertEqual("2m 05.0s", w._fmt_elapsed(125.0))
+        self.assertEqual("1h 02m 03.4s", w._fmt_elapsed(3723.4))
         with open(out_enter, "r", encoding="utf-8-sig") as f:
             lines1 = f.read().splitlines()
         self.assertEqual(2, len(lines1))  # header + REQ9000001 only (targets.txt 필터 적용됨)

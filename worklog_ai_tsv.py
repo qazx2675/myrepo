@@ -2805,6 +2805,17 @@ def _count_status_metrics(rows):
     return metrics
 
 
+def _fmt_elapsed(sec):
+    sec = max(0.0, float(sec))
+    if sec < 60.0:
+        return "%.1fs" % sec
+    mins, rem = divmod(sec, 60.0)
+    if mins < 60.0:
+        return "%dm %04.1fs" % (int(mins), rem)
+    hrs, mins = divmod(mins, 60.0)
+    return "%dh %02dm %04.1fs" % (int(hrs), int(mins), rem)
+
+
 def write_stage3_outputs(
     work_dir,
     rows,
@@ -2823,6 +2834,9 @@ def write_stage3_outputs(
     hist_cnt=0,
     inc_cnt=0,
     filter_stats=None,
+    started_at="",
+    finished_at="",
+    total_elapsed_sec=None,
 ):
     """3단계: 확인필요_목록.tsv 및 최종요약.txt 생성."""
     sum_dir = os.path.join(work_dir, "03_final_summary")
@@ -2843,22 +2857,25 @@ def write_stage3_outputs(
 
     m = _count_status_metrics(rows)
     daily = summarize_daily_minutes(rows, target_min)
-    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    end_ts = finished_at or datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    elapsed_suffix = (" (총 소요 %s)" % _fmt_elapsed(total_elapsed_sec)) if total_elapsed_sec is not None else ""
     hist_line = (
         "  - 과거업무량 : %d행 (%s)" % (hist_cnt, stage1_paths.get("history", ""))
         if hist_cnt > 0 or stage1_paths.get("history")
         else "  - 과거업무량 : (제외됨)"
     )
-    lines = [
-        "=== 업무량 정리 파이프라인 최종 요약 ===",
-        "실행 시각 : %s" % ts,
+    lines = ["=== 업무량 정리 파이프라인 최종 요약 ==="]
+    if started_at:
+        lines.append("시작 시각 : %s" % started_at)
+    lines.extend([
+        "완료 시각 : %s%s" % (end_ts, elapsed_suffix),
         "실행 모드 : %s%s" % (run_mode, " (중단됨 - 완료분 저장)" if interrupted else ""),
         "모델/추론 : %s / think=%s" % (model, think),
         "",
         "[1/3] .xlsx -> .tsv 변환",
         "  - 기준표     : %d행 (%s)" % (ref_cnt, stage1_paths.get("ref", "")),
         hist_line,
-    ]
+    ])
     for p in stage1_paths.get("incidents", []):
         lines.append("  - 인시던트   : %s" % p)
     if filter_stats and filter_stats.get("filtered"):
@@ -3010,6 +3027,8 @@ def main(argv=None):
     incident_tsv_paths = []
     conv_dir = os.path.join(work_dir, "01_converted_tsv") if work_dir else ""
 
+    run_start_t = time.time()
+    run_start_ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sys.stderr.write("\n[1/3] .xlsx -> .tsv 변환 및 규칙 데이터 로드 중...\n")
 
     targets = None
@@ -3276,7 +3295,12 @@ def main(argv=None):
         if out_fp is not sys.stdout:
             out_fp.close()
 
-    sys.stderr.write("\n[3/3] 결과 정리 및 최종 결과 생성 완료\n")
+    run_end_ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    total_elapsed = time.time() - run_start_t
+    sys.stderr.write(
+        "\n[3/3] 결과 정리 및 최종 결과 생성 완료 (완료 시각: %s, 총 소요 %s)\n"
+        % (run_end_ts, _fmt_elapsed(total_elapsed))
+    )
     if work_dir:
         summary_text, review_cnt, review_path, summary_path = write_stage3_outputs(
             work_dir=work_dir,
@@ -3296,6 +3320,9 @@ def main(argv=None):
             hist_cnt=len(history),
             inc_cnt=len(pool),
             filter_stats=filter_stats,
+            started_at=run_start_ts,
+            finished_at=run_end_ts,
+            total_elapsed_sec=total_elapsed,
         )
         sys.stderr.write(summary_text)
     else:
@@ -3303,6 +3330,10 @@ def main(argv=None):
         sys.stderr.write(
             "[INFO] 최종 결과 TSV: %s (전체 %d건 | 확정 %d | 추정 %d | 확인 필요 %d | 첨부없음 %d | OO남음 %d)\n"
             % (args.output, m["total"], m["confirmed"], m["estimated"], m["need_check"], m["missing"], m["oo_left"])
+        )
+        sys.stderr.write(
+            "[INFO] 실행 완료 시각: %s (시작 %s, 총 소요 %s)\n"
+            % (run_end_ts, run_start_ts, _fmt_elapsed(total_elapsed))
         )
         if rows_acc:
             daily = summarize_daily_minutes(rows_acc, matcher.target_min)
