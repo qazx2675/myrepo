@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # 오프라인 설치 및 CPU 호환성 검증 스크립트 (RHEL 8.10 x86_64, 폐쇄망, pip/PyTorch/외부 Python 패키지 불필요)
+# - 브랜치 통째로 반입한 경우: dist/ 분할 압축 자동 검증·모델 해제 + 최신 script.sh/worklog_ai_tsv.py 동기화 + 루트 ./laya-runner 연결
+# - 압축 해제된 단독 번들 폴더인 경우: 기존 파일 그대로 점검·스모크 테스트
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PARENT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BIN="${SCRIPT_DIR}/laya-runner"
 LIB_DIR="${SCRIPT_DIR}/lib"
 LIB_SO="${LIB_DIR}/libonnxruntime.so.1.32.0"
@@ -11,9 +14,60 @@ MODEL_FILE="${MODEL_DIR}/laya_multilingual_fp32.onnx"
 DATA_FILE="${MODEL_DIR}/laya_multilingual_fp32.onnx.data"
 TOK_FILE="${MODEL_DIR}/tokenizer/tokenizer.json"
 
-printf '=== Laya FP32 ONNX (Go 단일 실행 파일) 오프라인 점검 ===\n'
-printf '※ 외부 Python 패키지(pip/venv/torch/numpy/tokenizers)는 필요하지 않습니다.\n'
-printf '※ 이 폴더에 script.sh / worklog_ai_tsv.py 가 함께 포함되어 즉시 실행 가능합니다.\n\n'
+printf '=== Laya FP32 ONNX (Go 단일 실행 파일) 오프라인 자동 설치·점검 ===\n'
+printf '※ 외부 Python 패키지(pip/venv/torch/numpy/tokenizers)는 필요하지 않습니다.\n\n'
+
+# 0) 브랜치 통째 반입 시 자동 준비 (분할 압축 모델 해제 + 최신 스크립트 동기화 + 루트 심볼릭 링크)
+DIST_DIR=""
+if [[ -d "${SCRIPT_DIR}/dist" && -f "${SCRIPT_DIR}/dist/SHA256SUMS.txt" ]]; then
+  DIST_DIR="${SCRIPT_DIR}/dist"
+elif [[ -d "${PARENT_DIR}/dist" && -f "${PARENT_DIR}/dist/SHA256SUMS.txt" ]]; then
+  DIST_DIR="${PARENT_DIR}/dist"
+fi
+
+# 상위(브랜치 루트)에 최신 script.sh / worklog_ai_tsv.py 가 있으면 자동 동기화
+REPO_ROOT=""
+if [[ -f "${PARENT_DIR}/script.sh" && -f "${PARENT_DIR}/worklog_ai_tsv.py" && "${PARENT_DIR}" != "${SCRIPT_DIR}" ]]; then
+  REPO_ROOT="${PARENT_DIR}"
+  printf '[0/4] 브랜치 루트 최신 스크립트 동기화 (%s -> %s)\n' "$REPO_ROOT" "$SCRIPT_DIR"
+  cp -f "${REPO_ROOT}/script.sh" "${SCRIPT_DIR}/script.sh"
+  cp -f "${REPO_ROOT}/worklog_ai_tsv.py" "${SCRIPT_DIR}/worklog_ai_tsv.py"
+fi
+
+# 모델 파일이 아직 없으면 dist/ 분할 압축에서 SHA-256 검증 후 모델 폴더만 자동 추출 (임시 .tar.gz 미생성)
+if [[ ! -f "$MODEL_FILE" || ! -f "$DATA_FILE" || ! -f "$TOK_FILE" ]]; then
+  if [[ -z "$DIST_DIR" ]]; then
+    printf '[ERROR] 모델 파일(%s)이 없고 dist/ 분할 압축 폴더도 찾을 수 없습니다.\n' "$MODEL_DIR" >&2
+    exit 1
+  fi
+  PARTS=(00 01 02 03 04 05 06 07 08)
+  PART_FILES=()
+  for idx in "${PARTS[@]}"; do
+    pf="${DIST_DIR}/laya-multilingual-go-rhel8-fp32.tar.gz.part.${idx}"
+    if [[ ! -f "$pf" ]]; then
+      printf '[ERROR] 분할 압축 파일 누락: %s\n' "$pf" >&2
+      exit 1
+    fi
+    PART_FILES+=("$pf")
+  done
+  EXPECTED_SHA="$(awk '{print $1; exit}' "${DIST_DIR}/SHA256SUMS.txt")"
+  printf '[0/4] dist/ 분할 파일(%d개) 무결성 검증 및 FP32 모델 자동 해제 중...\n' "${#PART_FILES[@]}"
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_SHA="$(LC_ALL=C cat "${PART_FILES[@]}" | sha256sum | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL_SHA="$(LC_ALL=C cat "${PART_FILES[@]}" | shasum -a 256 | awk '{print $1}')"
+  else
+    printf '[ERROR] sha256sum 또는 shasum 명령을 찾을 수 없습니다.\n' >&2
+    exit 1
+  fi
+  if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+    printf '[ERROR] SHA-256 불일치! expected=%s actual=%s\n' "$EXPECTED_SHA" "$ACTUAL_SHA" >&2
+    exit 1
+  fi
+  printf '  - SHA-256 검증 OK (%s)\n' "$ACTUAL_SHA"
+  LC_ALL=C cat "${PART_FILES[@]}" | tar -xzf - --strip-components=1 -C "$SCRIPT_DIR" laya-multilingual-go-rhel8-fp32/models
+  printf '  - FP32 모델 해제 완료 -> %s\n' "$MODEL_DIR"
+fi
 
 # 1) 필수 파일 확인 (실행에 필요한 파일 모두 검사)
 for f in "$BIN" "$LIB_SO" "$MODEL_FILE" "$DATA_FILE" "$TOK_FILE" \
@@ -29,8 +83,13 @@ done
 [[ -x "${SCRIPT_DIR}/worklog_ai_tsv.py" ]] || chmod +x "${SCRIPT_DIR}/worklog_ai_tsv.py"
 ln -sf "$(basename "$LIB_SO")" "${LIB_DIR}/libonnxruntime.so"
 
+# 브랜치 루트에서도 바로 ./laya-runner 실행할 수 있도록 심볼릭 링크 생성
+if [[ -n "$REPO_ROOT" ]]; then
+  ln -sfn "laya-go/laya-runner" "${REPO_ROOT}/laya-runner"
+fi
+
 # 2) OS / GLIBC / Python3 / CPU 플래그 출력
-printf '[1/4] 시스템 환경 점검\n'
+printf '\n[1/4] 시스템 환경 점검\n'
 if command -v ldd >/dev/null 2>&1; then
   GLIBC_VER="$(ldd --version 2>&1 | head -n 1 || true)"
   printf '  - GLIBC    : %s\n' "$GLIBC_VER"

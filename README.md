@@ -162,21 +162,15 @@ bash script.sh --mode ai --prompt-mode compact --think medium \
   - `dist/unpack.sh` (분할 파일 병합·SHA-256 무결성 검증·압축 해제 자동화)
 - **압축 파일 내부 구성**: `laya-runner`, `lib/libonnxruntime.so.1.32.0`, `models/multilingual/` (FP32 ONNX + 토크나이저), `script.sh`, `worklog_ai_tsv.py`, `install.sh`, `run_laya_parallel.sh`, `worklog_laya_adapter.patch`, `README.txt`, `src/`
 
-### 다운로드 및 반입 후 실행 (2단계)
+### 다운로드 및 반입 후 실행 (딱 2단계)
 ```bash
-# [외부 PC] 한 번에 내려받아 단일 .tar.gz 로 병합·검증 (ZIP 다운로드 후 실행해도 동일)
+# [외부 PC] 브랜치 통째로 다운로드 (또는 GitHub에서 Download ZIP)
 git clone -b ollama-glimmer-rhel8 --depth 1 --single-branch https://github.com/qazx2675/myrepo.git
+
+# [폐쇄망 RHEL 8.10 서버] 폴더 그대로 반입 후 2단계 실행 (폴더 구조 변경 불필요)
 cd myrepo
-bash dist/unpack.sh --assemble-only
-
-# [폐쇄망 RHEL 8.10 서버] 단일 .tar.gz 반입 후 2단계 실행
-tar -xzf laya-multilingual-go-rhel8-fp32.tar.gz
-cd laya-multilingual-go-rhel8-fp32
-bash install.sh
-./laya-runner
-
-# (또는 클론한 폴더째 반입한 경우)
-bash dist/unpack.sh && cd laya-multilingual-go-rhel8-fp32 && bash install.sh && ./laya-runner
+bash install.sh    # dist/ SHA-256 검증·모델 자동 해제 + 최신 스크립트 동기화 + 스모크 테스트 + ./laya-runner 연결
+./laya-runner      # 기존 script.sh 와 동일한 대화형 실행 (Laya 4워커 × 2스레드 자동 기동)
 
 # CLI 직접 실행 예시
 ./laya-runner \
@@ -187,6 +181,9 @@ bash dist/unpack.sh && cd laya-multilingual-go-rhel8-fp32 && bash install.sh && 
 
 # 단독 10건 속도·메모리 벤치마크
 ./laya-runner bench --workers 4 --threads 2 --count 10
+
+# (참고) 외부 PC에서 단일 .tar.gz 파일 1개로만 묶어 반입하고 싶을 때:
+bash dist/unpack.sh --assemble-only
 ```
 - 상세 안내 및 재빌드 소스는 [laya-go/README.txt](laya-go/README.txt)에 있으며, 기존 Ollama 전용 버전에 수동 반영할 경우 [laya-go/worklog_laya_adapter.patch](laya-go/worklog_laya_adapter.patch)를 사용하세요.
 
