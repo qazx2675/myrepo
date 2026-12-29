@@ -146,7 +146,7 @@ bash script.sh --mode ai --prompt-mode compact --think medium \
   --incident /data/인시던트_1.xlsx \
   --targets /data/targets.txt
 ```
-- 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일합니다(10열 `상태(참고)` 제외 시 `--no-status-col`).
+- 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일하고 10열 `상태`(빈 칸)·11열 `참고`(추정/AI판단/규칙확정 등)가 붙습니다(10~11열 제외 시 `--no-status-col`). `targets.txt`에 날짜만 적힌 줄은 해당 행 전체를 비워 원본 줄 번호를 유지합니다.
 - 아직 `muse-glimmer-1.5:local-6c-r` 태그를 만들지 않았다면 먼저 `bash fix_glimmer_thinking.sh`를 실행하세요. (`does not support thinking` 응답 시 스크립트가 경고를 출력하고 해당 요청은 `think` 없이 1회 자동 재시도합니다.)
 - DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
 

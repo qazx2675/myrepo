@@ -84,7 +84,7 @@ usage() {
   --ref PATH                     기준표.xlsx 경로 (필수)
   --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
   --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
-  --targets PATH                 날짜 인시던트번호 목록 (지정 시 C열 정확 일치 행만 유지)
+  --targets PATH                 날짜 인시던트번호 목록 (날짜 한 줄=빈 행 유지, C열 정확 일치 행만 유지)
   --settings PATH                worklog-autofill 설정 JSON (업무량_설정.json)
   --output PATH                  최종 결과 TSV 경로 (기본: worklog_result_YYYYMMDD_HHMMSS.tsv)
   --work-dir DIR                 단계별 산출물 폴더 경로 (기본: <output>_work)
@@ -103,7 +103,7 @@ usage() {
   --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
   --max-items N                  처리 건수 상한 (기본: 0=제한없음)
   --mode hybrid|ai|rule-only     실행 모드 (기본: hybrid)
-  --no-status-col                10번째 상태(참고) 열 제외 (A~I 9열만 출력)
+  --no-status-col                10~11번째 상태·참고 열 제외 (A~I 9열만 출력)
   --no-prompt                    누락값이 있어도 대화형 질문 없이 즉시 실패
   --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
   -h, --help                     도움말 출력

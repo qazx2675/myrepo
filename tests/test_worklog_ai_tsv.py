@@ -338,16 +338,19 @@ class TestWorklogAiTsv(unittest.TestCase):
             self.assertEqual("OO", rows[0][1])
             self.assertEqual("서버운영", rows[0][2])
             self.assertEqual("120", rows[0][5])
-            self.assertIn("과거에 있음", rows[0][9])
+            self.assertEqual("", rows[0][9])
+            self.assertIn("과거에 있음", rows[0][10])
             # 2행: 잘못된 candidate_id -> 규칙 폴백 + 과거 최빈 처리시간 30분 + OO 유지 + 임의 인프라 차단
             self.assertEqual("OO", rows[1][1])
             self.assertEqual("서버운영", rows[1][2])
             self.assertEqual("OS 패치", rows[1][3])
             self.assertEqual("30", rows[1][5])
-            self.assertIn("AI잘못된후보(규칙폴백)", rows[1][9])
+            self.assertEqual("", rows[1][9])
+            self.assertIn("AI잘못된후보(규칙폴백)", rows[1][10])
             # 3행: 첨부에 없음
             self.assertEqual("확인 필요", rows[2][2])
-            self.assertIn("첨부에 없음", rows[2][9])
+            self.assertEqual("", rows[2][9])
+            self.assertIn("첨부에 없음", rows[2][10])
 
             out_tsv = os.path.join(self.tmpdir, "out.tsv")
             w.write_tsv(rows, out_tsv, include_status=True, encoding="utf-8-sig")
@@ -356,7 +359,8 @@ class TestWorklogAiTsv(unittest.TestCase):
             self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))
             lines = raw_bytes.decode("utf-8-sig").splitlines()
             self.assertEqual(4, len(lines))
-            self.assertEqual(10, len(lines[0].split("\t")))
+            self.assertEqual(11, len(lines[0].split("\t")))
+            self.assertEqual(["상태", "참고"], lines[0].split("\t")[9:11])
 
             out_9 = os.path.join(self.tmpdir, "out9.tsv")
             w.write_tsv(rows, out_9, include_status=False, encoding="utf-8-sig")
@@ -394,7 +398,7 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertEqual(3, len(lines))
         # 탭과 줄바꿈이 sanitization되어 정확히 10열 유지
         for line in lines:
-            self.assertEqual(10, len(line.split("\t")))
+            self.assertEqual(11, len(line.split("\t")))
         # REQ9000003(row index 3 in Excel): XLOOKUP 수식 D3 -> D3
         self.assertIn("=XLOOKUP(D3,기준표!B:B,기준표!D:D)", lines[2])
 
@@ -519,8 +523,8 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertEqual(3, len(lines))
         self.assertIn("REQ9000001", lines[1])
         self.assertIn("REQ9000010", lines[2])
-        self.assertEqual(10, len(lines[1].split("\t")))
-        self.assertEqual(10, len(lines[2].split("\t")))
+        self.assertEqual(11, len(lines[1].split("\t")))
+        self.assertEqual(11, len(lines[2].split("\t")))
         work_dir = os.path.join(self.tmpdir, "interactive_work")
         conv_dir = os.path.join(work_dir, "01_converted_tsv")
         sum_dir = os.path.join(work_dir, "03_final_summary")
@@ -608,14 +612,15 @@ class TestWorklogAiTsv(unittest.TestCase):
         # consolidate_final_row & needs_review_row 단위 검증
         cleaned = w.consolidate_final_row([
             "2026-12-28", "", "서버운영", "OS 패치", "web01\t패치\n완료",
-            "30", "홍길동", "운영팀", "REQ1", "추정 / AI판단(OS/패치 일치) / 추정 / 과거추정시간",
+            "30", "홍길동", "운영팀", "REQ1", "", "추정 / AI판단(OS/패치 일치) / 추정 / 과거추정시간",
         ])
         self.assertEqual("OO", cleaned[1])
         self.assertEqual("web01 패치 완료", cleaned[4])
-        self.assertEqual("추정 / AI판단(OS/패치 일치) / 과거추정시간", cleaned[9])
+        self.assertEqual("", cleaned[9])
+        self.assertEqual("추정 / AI판단(OS/패치 일치) / 과거추정시간", cleaned[10])
         self.assertTrue(w.needs_review_row(cleaned))
         # 과거추정시간 단독이면 확인 필요로 오탐하지 않아야 함
-        clean_ok = cleaned[:9] + ["AI판단(OS/패치 일치) / 과거추정시간"]
+        clean_ok = cleaned[:9] + ["", "AI판단(OS/패치 일치) / 과거추정시간"]
         self.assertFalse(w.needs_review_row(clean_ok))
 
         MockOllamaHandler.requests = []
@@ -942,18 +947,21 @@ class TestWorklogAiTsv(unittest.TestCase):
             self.assertEqual("서버운영", row1[2])
             self.assertEqual("OS 재설치", row1[3])
             self.assertEqual("web01 등 12대 OS 재설치 (Rocky 8.10)", row1[4])
-            self.assertIn("규칙확정(", row1[9])
-            self.assertNotIn("추정", row1[9])
+            self.assertEqual("", row1[9])
+            self.assertIn("규칙확정(", row1[10])
+            self.assertNotIn("추정", row1[10])
 
             row2 = lines[2].split("\t")
             row3 = lines[3].split("\t")
             self.assertEqual("OS 패치", row2[3])
             self.assertEqual("OO 서버 OS 보안 패치", row2[4])
-            self.assertIn("AI판단(ID)", row2[9])
-            self.assertIn("중복 2", row2[9])
+            self.assertEqual("", row2[9])
+            self.assertIn("AI판단(ID)", row2[10])
+            self.assertIn("중복 2", row2[10])
             self.assertEqual("2026-12-29", row3[0])
-            self.assertIn("AI판단(ID)", row3[9])
-            self.assertIn("중복 2", row3[9])
+            self.assertEqual("", row3[9])
+            self.assertIn("AI판단(ID)", row3[10])
+            self.assertIn("중복 2", row3[10])
 
             work_dir = os.path.join(self.tmpdir, "hybrid_out_work")
             with open(os.path.join(work_dir, "02_ai_calls", "ai_log.jsonl"), "r", encoding="utf-8") as f:
@@ -1014,8 +1022,9 @@ class TestWorklogAiTsv(unittest.TestCase):
             self.assertEqual("web01 등 12대 OS 재설치 (Rocky 8.10)", rows[0][4])
             self.assertNotIn("HALLUCINATED", rows[0][4])
             self.assertEqual("OO", rows[0][1])
-            self.assertIn("AI판단(ID)", rows[0][9])
-            self.assertNotIn("HALLUCINATED", rows[0][9])
+            self.assertEqual("", rows[0][9])
+            self.assertIn("AI판단(ID)", rows[0][10])
+            self.assertNotIn("HALLUCINATED", rows[0][10])
             self.assertEqual(4096, recorded[0]["options"]["num_ctx"])
         finally:
             server.shutdown()
@@ -1106,13 +1115,16 @@ class TestWorklogAiTsv(unittest.TestCase):
             pool, matcher, mode="ai", prompt_mode="id-only", ai_caller=fake_caller, stats_out=stats,
         )
         self.assertEqual(3, call_idx[0])
-        self.assertIn("확인 필요", rows[0][9])
-        self.assertIn("AI매칭없음", rows[0][9])
-        self.assertIn("확인 필요", rows[1][9])
-        self.assertIn("AI잘못된후보(규칙폴백)", rows[1][9])
+        self.assertEqual("", rows[0][9])
+        self.assertIn("확인 필요", rows[0][10])
+        self.assertIn("AI매칭없음", rows[0][10])
+        self.assertEqual("", rows[1][9])
+        self.assertIn("확인 필요", rows[1][10])
+        self.assertIn("AI잘못된후보(규칙폴백)", rows[1][10])
         self.assertEqual("OS 재설치", rows[1][3])
-        self.assertTrue(rows[2][9].startswith("추정"))
-        self.assertIn("AI판단(ID)", rows[2][9])
+        self.assertEqual("", rows[2][9])
+        self.assertTrue(rows[2][10].startswith("추정"))
+        self.assertIn("AI판단(ID)", rows[2][10])
         self.assertEqual(1, stats["ai_no_match"])
         self.assertEqual(1, stats["ai_invalid_candidate"])
         self.assertEqual(1, stats["ai_ok"])
@@ -1154,7 +1166,8 @@ class TestWorklogAiTsv(unittest.TestCase):
                 pool, matcher, mode="hybrid", prompt_mode="id-only", ai_caller=count_caller,
             )
             self.assertEqual(0, boundary_calls[0])
-            self.assertIn("규칙확정(60점)", r54[0][9])
+            self.assertEqual("", r54[0][9])
+            self.assertIn("규칙확정(60점)", r54[0][10])
 
             matcher.rank = rank_for_55
             r55, _ = w.process_targets(
@@ -1162,7 +1175,8 @@ class TestWorklogAiTsv(unittest.TestCase):
                 pool, matcher, mode="hybrid", prompt_mode="id-only", ai_caller=count_caller,
             )
             self.assertEqual(1, boundary_calls[0])
-            self.assertIn("AI판단(ID)", r55[0][9])
+            self.assertEqual("", r55[0][9])
+            self.assertIn("AI판단(ID)", r55[0][10])
         finally:
             matcher.rank = orig_rank
 
@@ -1446,12 +1460,18 @@ class TestWorklogAiTsv(unittest.TestCase):
                 ["REQ9000001", "REQ9100001", "REQ9100002", "REQ9100003", "REQ9100004", "REQ9100001"],
                 got_nos,
             )
-            self.assertIn("규칙확정(", lines[1].split("\t")[9])
-            self.assertIn("AI판단(ID)", lines[2].split("\t")[9])
-            self.assertIn("중복 2", lines[2].split("\t")[9])
-            self.assertIn("AI매칭없음", lines[3].split("\t")[9])
-            self.assertTrue(lines[4].split("\t")[9].startswith("추정"))
-            self.assertIn("중복 2", lines[6].split("\t")[9])
+            self.assertEqual(["상태", "참고"], lines[0].split("\t")[9:11])
+            self.assertEqual("", lines[1].split("\t")[9])
+            self.assertIn("규칙확정(", lines[1].split("\t")[10])
+            self.assertEqual("", lines[2].split("\t")[9])
+            self.assertIn("AI판단(ID)", lines[2].split("\t")[10])
+            self.assertIn("중복 2", lines[2].split("\t")[10])
+            self.assertEqual("", lines[3].split("\t")[9])
+            self.assertIn("AI매칭없음", lines[3].split("\t")[10])
+            self.assertEqual("", lines[4].split("\t")[9])
+            self.assertTrue(lines[4].split("\t")[10].startswith("추정"))
+            self.assertEqual("", lines[6].split("\t")[9])
+            self.assertIn("중복 2", lines[6].split("\t")[10])
 
             work_dir = os.path.join(self.tmpdir, "laya_out_work")
             with open(os.path.join(work_dir, "02_ai_calls", "ai_log.jsonl"), "r", encoding="utf-8") as f:
@@ -1493,6 +1513,98 @@ class TestWorklogAiTsv(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_date_only_blank_row_status_note_cols_and_incident_progress(self):
+        import io as _io
+
+        # 1) parse_targets_text: 날짜만 있는 줄 허용(경고 없음), 잘못된 줄은 여전히 경고 후 스킵
+        targets, warns = w.parse_targets_text(
+            "2026-12-28\n"
+            "2026-12-28 REQ9000001\n"
+            "12/29\n"
+            "20261230 REQ9000002\n"
+            "2026-99-99\n"
+            "날짜이상줄\n",
+            year=2026,
+        )
+        self.assertEqual(4, len(targets))
+        self.assertEqual(2, len(warns))
+        self.assertTrue(targets[0].get("blank"))
+        self.assertEqual("", targets[0]["no"])
+        self.assertEqual("REQ9000001", targets[1]["no"])
+        self.assertTrue(targets[2].get("blank"))
+        self.assertEqual("REQ9000002", targets[3]["no"])
+
+        # 2) process_targets: 날짜 한 줄은 11열 모두 완전 빈 줄(\t*10),
+        #    상태(10열)=비움, 참고(11열)=추정/AI판단 등, 순차 진행상황은 인시던트 기준 [1/2], [2/2] + "처리 중..." 출력
+        refs = w.load_reference_xlsx(self.ref_path)
+        pool, _ = w.merge_incidents([self.inc_path])
+        matcher = w.WorklogMatcher(refs, [], {})
+        prog = _io.StringIO()
+        ai_calls = []
+
+        def fake_ai(*args, **kwargs):
+            ai_calls.append(1)
+            return {"candidate_id": 1, "confidence": "unsure"}
+
+        stats = {}
+        rows, _ = w.process_targets(
+            targets=targets,
+            pool=pool,
+            matcher=matcher,
+            mode="ai",
+            prompt_mode="id-only",
+            ai_caller=fake_ai,
+            progress_stream=prog,
+            stats_out=stats,
+        )
+        # AI는 실제 인시던트 2건만 호출 (빈 줄 2건 미호출)
+        self.assertEqual(2, len(ai_calls))
+        self.assertEqual(2, stats["blank"])
+        self.assertEqual(4, len(rows))
+        # 빈 줄 0, 2번은 11열 모두 완전 공백
+        self.assertEqual([""] * 11, rows[0])
+        self.assertEqual([""] * 11, rows[2])
+        self.assertFalse(w.needs_review_row(rows[0]))
+        self.assertFalse(w.needs_review_row(rows[2]))
+        # 실제 인시던트 1, 3번은 10열(상태)="" / 11열(참고)="추정 / AI판단(ID)..."
+        for r_idx in (1, 3):
+            self.assertEqual(11, len(rows[r_idx]))
+            self.assertEqual("", rows[r_idx][9])
+            self.assertIn("추정", rows[r_idx][10])
+            self.assertIn("AI판단(ID)", rows[r_idx][10])
+
+        # 진행 출력은 인시던트 기준 (총 2건: [1/2], [2/2]) 및 순차 시작 "처리 중..." 포함
+        prog_txt = prog.getvalue()
+        self.assertIn("[1/2] REQ9000001 처리 중...", prog_txt)
+        self.assertIn("[1/2] REQ9000001 -> ", prog_txt)
+        self.assertIn("[2/2] REQ9000002 처리 중...", prog_txt)
+        self.assertIn("[2/2] REQ9000002 -> ", prog_txt)
+        self.assertNotIn("/4]", prog_txt)
+
+        # 3) TSV 출력 확인: 헤더 11열(상태, 참고), 빈 줄은 탭 10개뿐인 완전 공백 행
+        out_tsv = os.path.join(self.tmpdir, "blank_rows.tsv")
+        w.write_tsv(rows, out_tsv, include_status=True, encoding="utf-8-sig")
+        with open(out_tsv, "r", encoding="utf-8-sig") as f:
+            tsv_lines = f.read().splitlines()
+        self.assertEqual(5, len(tsv_lines))
+        self.assertEqual(w.DEFAULT_OUTPUT_HEADER_11, tsv_lines[0].split("\t"))
+        self.assertEqual("\t" * 10, tsv_lines[1])
+        self.assertEqual("\t" * 10, tsv_lines[3])
+
+        # 4) --dry-run 은 맨 앞 날짜 빈 줄을 건너뛰고 첫 실제 인시던트로 미리보기 생성
+        t_path = os.path.join(self.tmpdir, "targets_leading_blank.txt")
+        with open(t_path, "w", encoding="utf-8") as f:
+            f.write("2026-12-28\n2026-12-28 REQ9000001\n")
+        res_dry = subprocess.run(
+            [
+                sys.executable, os.path.join(ROOT_DIR, "worklog_ai_tsv.py"),
+                "--dry-run", "--ref", self.ref_path, "--incident", self.inc_path, "--targets", t_path,
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res_dry.returncode, res_dry.stderr)
+        self.assertIn("[대상 번호: REQ9000001]", res_dry.stdout)
 
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")

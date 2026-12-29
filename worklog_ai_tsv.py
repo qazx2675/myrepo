@@ -73,7 +73,8 @@ DEFAULT_OUTPUT_HEADER_9 = [
     "날짜", "인프라구분", "구분", "세부내용", "작업내용",
     "처리시간", "요청자", "부서", "구분(인시던트)",
 ]
-DEFAULT_OUTPUT_HEADER_10 = DEFAULT_OUTPUT_HEADER_9 + ["상태(참고)"]
+DEFAULT_OUTPUT_HEADER_11 = DEFAULT_OUTPUT_HEADER_9 + ["상태", "참고"]
+DEFAULT_OUTPUT_HEADER_10 = DEFAULT_OUTPUT_HEADER_11
 
 OLE_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
 DENY_FUNCS = set([
@@ -1758,6 +1759,9 @@ def parse_targets_text(text, year=None):
                 continue
             if (not no) or (RE_INC_NO.match(tok) and not RE_INC_NO.match(no)):
                 no = tok
+        if not no and date_s:
+            items.append({"date": date_s, "no": "", "blank": True})
+            continue
         if not no or not any("0" <= c <= "9" for c in no):
             warnings.append("%d번째 줄: 인시던트번호가 없어 건너뜁니다." % line_no)
             continue
@@ -2158,26 +2162,48 @@ def process_targets(
         stats_out.setdefault("ai_error", 0)
         stats_out.setdefault("rule_only", 0)
         stats_out.setdefault("missing", 0)
+        stats_out.setdefault("blank", 0)
         stats_out.setdefault("elapsed_sec", 0.0)
 
-    no_counts = collections.Counter(inc_key(t["no"]) for t in targets)
-    total_cnt = len(targets)
+    def _is_blank_target(tgt):
+        return bool(tgt.get("blank") or not tgt.get("no"))
+
+    no_counts = collections.Counter(inc_key(t["no"]) for t in targets if not _is_blank_target(t))
+    inc_indices = []
+    inc_seq = 0
+    for t in targets:
+        if _is_blank_target(t):
+            inc_indices.append(0)
+        else:
+            inc_seq += 1
+            inc_indices.append(inc_seq)
+    inc_total = inc_seq
     out_rows = []
     prompt_previews = []
 
     def _finalize_item(ctx, ai_res=None, ai_exc=None):
         idx = ctx["idx"]
+        inc_idx = ctx["inc_idx"]
         tgt = ctx["tgt"]
         inc = ctx["inc"]
         excel_row = ctx["excel_row"]
         notes = ctx["notes"]
         t0 = ctx["t0"]
 
+        if ctx.get("blank"):
+            row_out = [""] * 11
+            out_rows.append(row_out)
+            if stats_out is not None:
+                stats_out["blank"] += 1
+            if on_row is not None:
+                on_row(row_out)
+            return
+
         if inc is None:
             notes.insert(0, "첨부에 없음")
             row_out = consolidate_final_row([
                 tgt["date"], "OO", NEED_CHECK, NEED_CHECK, NEED_CHECK,
-                "", "", "", tgt["no"], " / ".join(notes),
+                "", "", "", tgt["no"], "", " / ".join(notes),
             ])
             out_rows.append(row_out)
             if stats_out is not None:
@@ -2185,7 +2211,7 @@ def process_targets(
             if on_row is not None:
                 on_row(row_out)
             if progress_stream is not None:
-                progress_stream.write("[%d/%d] %s -> 첨부에 없음\n" % (idx + 1, total_cnt, tgt["no"]))
+                progress_stream.write("[%d/%d] %s -> 첨부에 없음\n" % (inc_idx, inc_total, tgt["no"]))
                 progress_stream.flush()
             return
 
@@ -2279,6 +2305,7 @@ def process_targets(
             inc["user"],
             inc["dept"],
             tgt["no"],
+            "",
             " / ".join(notes),
         ])
         elapsed = time.time() - t0
@@ -2287,6 +2314,7 @@ def process_targets(
         if ai_log_fp is not None and ai_status:
             log_rec = {
                 "idx": idx + 1,
+                "inc_idx": inc_idx,
                 "excel_row": excel_row,
                 "date": tgt["date"],
                 "no": tgt["no"],
@@ -2310,13 +2338,27 @@ def process_targets(
             src_tag = (", %s" % row_src) if row_src else ""
             progress_stream.write(
                 "[%d/%d] %s -> %s / %s (%.1fs%s, 원문 %d자)\n"
-                % (idx + 1, total_cnt, tgt["no"], gubun, detail_cat, elapsed, src_tag, len(inc["detail"]))
+                % (inc_idx, inc_total, tgt["no"], gubun, detail_cat, elapsed, src_tag, len(inc["detail"]))
             )
             progress_stream.flush()
 
     def _prepare_item(idx, tgt):
         t0 = time.time()
         excel_row = start_row + idx
+        inc_idx = inc_indices[idx]
+        if _is_blank_target(tgt):
+            return {
+                "idx": idx,
+                "inc_idx": 0,
+                "tgt": tgt,
+                "blank": True,
+                "inc": None,
+                "excel_row": excel_row,
+                "notes": [],
+                "t0": t0,
+                "needs_ai": False,
+            }
+
         k = inc_key(tgt["no"])
         notes = []
         if no_counts[k] > 1:
@@ -2326,7 +2368,17 @@ def process_targets(
 
         inc = pool.get(k)
         if inc is None:
-            return {"idx": idx, "tgt": tgt, "inc": None, "excel_row": excel_row, "notes": notes, "t0": t0}
+            return {
+                "idx": idx,
+                "inc_idx": inc_idx,
+                "tgt": tgt,
+                "blank": False,
+                "inc": None,
+                "excel_row": excel_row,
+                "notes": notes,
+                "t0": t0,
+                "needs_ai": False,
+            }
 
         clean_text, cands, examples, rule_unsure = matcher.rank(inc["detail"], top_k=top_k, hist_m=hist_m)
         cand_by_id = dict((c["id"], c) for c in cands)
@@ -2334,7 +2386,9 @@ def process_targets(
 
         ctx = {
             "idx": idx,
+            "inc_idx": inc_idx,
             "tgt": tgt,
+            "blank": False,
             "inc": inc,
             "excel_row": excel_row,
             "notes": notes,
@@ -2453,6 +2507,12 @@ def process_targets(
     for idx, tgt in enumerate(targets):
         ctx = _prepare_item(idx, tgt)
         if ctx.get("needs_ai"):
+            if progress_stream is not None:
+                progress_stream.write(
+                    "[%d/%d] %s 처리 중... (%s, 원문 %d자)\n"
+                    % (ctx["inc_idx"], inc_total, tgt["no"], ctx["row_src"], len(ctx["inc"]["detail"]))
+                )
+                progress_stream.flush()
             try:
                 if laya_url:
                     ai_res = call_laya_systemone(
@@ -2477,8 +2537,8 @@ def process_targets(
 
 
 def write_tsv(rows, output_path, include_status=True, encoding="utf-8-sig"):
-    header = DEFAULT_OUTPUT_HEADER_10 if include_status else DEFAULT_OUTPUT_HEADER_9
-    col_count = 10 if include_status else 9
+    header = DEFAULT_OUTPUT_HEADER_11 if include_status else DEFAULT_OUTPUT_HEADER_9
+    col_count = 11 if include_status else 9
     buf = io.StringIO()
     buf.write("\t".join(header) + "\n")
     for r in rows:
@@ -2495,6 +2555,8 @@ def summarize_daily_minutes(rows, target_min):
     totals = collections.defaultdict(int)
     formula_cnt = collections.Counter()
     for r in rows:
+        if not any(r):
+            continue
         d = r[0] or "(날짜없음)"
         t = r[5]
         if t.startswith("="):
@@ -2534,21 +2596,36 @@ def _dedupe_notes(notes):
     return out
 
 
+def _row_note_text(row_out):
+    if len(row_out) > 10:
+        return row_out[10]
+    if len(row_out) == 10:
+        return row_out[9]
+    return ""
+
+
 def consolidate_final_row(row_out):
-    """3단계 최종 정리: 셀 정제, 기본 인프라(OO) 보장, 상태(참고) 태그 중복 제거."""
-    cols = [tsv_cell(c) for c in row_out[:10]]
-    while len(cols) < 10:
+    """3단계 최종 정리: 셀 정제, 기본 인프라(OO) 보장, 참고(11열) 태그 중복 제거."""
+    cols = [tsv_cell(c) for c in row_out[:11]]
+    if len(row_out) == 10 and cols[9]:
+        # 구 10열 형식 입력 호환: 10열(상태)은 비우고 11열(참고)로 이동
+        cols = cols[:9] + ["", cols[9]]
+    while len(cols) < 11:
         cols.append("")
+    if not any(cols):
+        return cols
     if not cols[1]:
         cols[1] = "OO"
-    if cols[9]:
-        cols[9] = " / ".join(_dedupe_notes(cols[9].split(" / ")))
+    if cols[10]:
+        cols[10] = " / ".join(_dedupe_notes(cols[10].split(" / ")))
     return cols
 
 
 def needs_review_row(row_out):
     """확인필요_목록.tsv 추출 대상 여부 (과거추정시간 오탐 방지를 위해 토큰 단위 비교)."""
-    status = row_out[9] if len(row_out) > 9 else ""
+    if not any(row_out):
+        return False
+    status = _row_note_text(row_out)
     if not status:
         return False
     tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
@@ -2619,7 +2696,8 @@ def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_pa
 
 def _count_status_metrics(rows):
     metrics = {
-        "total": len(rows),
+        "total": 0,
+        "blank": 0,
         "confirmed": 0,
         "estimated": 0,
         "need_check": 0,
@@ -2631,7 +2709,11 @@ def _count_status_metrics(rows):
         "review_rows": 0,
     }
     for r in rows:
-        status = r[9] if len(r) > 9 else ""
+        if not any(r):
+            metrics["blank"] += 1
+            continue
+        metrics["total"] += 1
+        status = _row_note_text(r)
         tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
         is_need = (NEED_CHECK in tokens or r[2] == NEED_CHECK)
         is_est = ("추정" in tokens)
@@ -2684,10 +2766,10 @@ def write_stage3_outputs(
     review_rows = []
     for idx, r in enumerate(rows):
         if needs_review_row(r):
-            review_rows.append([str(start_row + idx)] + r[:10])
+            review_rows.append([str(start_row + idx)] + r[:11])
     _write_generic_tsv(
         review_path,
-        ["원본행"] + DEFAULT_OUTPUT_HEADER_10,
+        ["원본행"] + DEFAULT_OUTPUT_HEADER_11,
         review_rows,
         encoding=encoding,
     )
@@ -2757,10 +2839,11 @@ def write_stage3_outputs(
     else:
         lines.append("  - rule-only 모드 (AI 미호출, 규칙 처리 %d건 / 첨부없음 %d건)" % (stage2_stats.get("rule_only", 0), stage2_stats.get("missing", 0)))
 
+    blank_suffix = (" | 빈줄 %d건" % m["blank"]) if m.get("blank", 0) > 0 else ""
     lines.extend([
         "",
         "[3/3] 최종 정리 통계",
-        "  - 전체 %d건 | 확정 %d건 | 추정 %d건 | 확인 필요 %d건" % (m["total"], m["confirmed"], m["estimated"], m["need_check"]),
+        "  - 전체 %d건 | 확정 %d건 | 추정 %d건 | 확인 필요 %d건%s" % (m["total"], m["confirmed"], m["estimated"], m["need_check"], blank_suffix),
         "  - 첨부에 없음 %d | 중복 %d | 과거에 있음 %d | OO남음 %d | 시간 없음 %d"
         % (m["missing"], m["duplicate"], m["in_history"], m["oo_left"], m["no_time"]),
         "  - 최종 결과 TSV : %s" % output_path,
@@ -2792,7 +2875,7 @@ def build_arg_parser():
     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
     p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
     p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
-    p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (지정 시 C열 정확 일치 행만 유지, 무관 행 즉시 제외)")
+    p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (날짜 한 줄은 빈 행 유지, 지정 시 C열 정확 일치 행만 유지)")
     p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
     p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
     p.add_argument(
@@ -2804,7 +2887,7 @@ def build_arg_parser():
     p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
     p.add_argument("--work-dir", default="", help="단계별 산출물 저장 폴더 (01_converted_tsv / 02_ai_calls / 03_final_summary)")
     p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
-    p.add_argument("--no-status-col", action="store_true", help="10번째 상태(참고) 열을 빼고 A~I 9열만 출력")
+    p.add_argument("--no-status-col", action="store_true", help="10~11번째 상태·참고 열을 빼고 A~I 9열만 출력")
     p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
     p.add_argument(
         "--mode",
@@ -2870,9 +2953,12 @@ def main(argv=None):
         if args.max_items and args.max_items > 0:
             targets = targets[:args.max_items]
         target_keys = set(inc_key(t["no"]) for t in targets if inc_key(t["no"]))
+        inc_target_cnt = sum(1 for t in targets if t.get("no"))
+        blank_cnt = len(targets) - inc_target_cnt
+        blank_note = (" / 날짜 빈줄 %d건" % blank_cnt) if blank_cnt > 0 else ""
         sys.stderr.write(
-            "[INFO] targets 필터 준비: 대상 %d건 (고유 번호 %d개) — C열 정확 일치 행만 유지하고 나머지 무관 행은 모두 제외합니다.\n"
-            % (len(targets), len(target_keys))
+            "[INFO] targets 필터 준비: 대상 %d건 (고유 번호 %d개%s) — C열 정확 일치 행만 유지하고 나머지 무관 행은 모두 제외합니다.\n"
+            % (inc_target_cnt, len(target_keys), blank_note)
         )
 
     def _export_one_inc(idx, src_path, items, _sheet_name):
@@ -2952,26 +3038,30 @@ def main(argv=None):
         if args.max_items and args.max_items > 0:
             targets = targets[:args.max_items]
 
+    inc_target_cnt = sum(1 for t in targets if t.get("no"))
+    blank_cnt = len(targets) - inc_target_cnt
+    blank_info = (" (+빈줄 %d건)" % blank_cnt) if blank_cnt > 0 else ""
     hist_summary = ("%d행" % len(history)) if args.history else "제외"
     sys.stderr.write(
-        "[INFO] [1/3] 완료: 기준표 %d행 / 과거 업무량 %s / 병합 인시던트 %d건 / 처리 대상 %d건\n"
-        % (len(refs), hist_summary, len(pool), len(targets))
+        "[INFO] [1/3] 완료: 기준표 %d행 / 과거 업무량 %s / 병합 인시던트 %d건 / 처리 대상 %d건%s\n"
+        % (len(refs), hist_summary, len(pool), inc_target_cnt, blank_info)
     )
 
     matcher = WorklogMatcher(refs, history, settings)
     run_mode = "dry-run" if args.dry_run else args.mode
-    if not args.targets and run_mode in ("ai", "hybrid") and len(targets) >= 100:
+    if not args.targets and run_mode in ("ai", "hybrid") and inc_target_cnt >= 100:
         sys.stderr.write(
             "[WARN] --targets 미지정으로 전체 %d건을 %s 처리합니다. "
-            "대상만 추린 targets.txt 지정 또는 --mode rule-only 먼저 실행을 권장합니다.\n" % (len(targets), run_mode)
+            "대상만 추린 targets.txt 지정 또는 --mode rule-only 먼저 실행을 권장합니다.\n" % (inc_target_cnt, run_mode)
         )
     if args.dry_run:
         if args.laya_url:
             sys.stderr.write("\n[2/3] Laya FP32 ONNX 요청 미리보기 생성 중 (DRY-RUN, 서버 미호출)...\n")
         else:
             sys.stderr.write("\n[2/3] AI 프롬프트 미리보기 생성 중 (DRY-RUN, Ollama 미호출)...\n")
+        dry_targets = [t for t in targets if t.get("no")][:1]
         _, previews = process_targets(
-            targets=targets[:1],
+            targets=dry_targets,
             pool=pool,
             matcher=matcher,
             mode="dry-run",
@@ -3018,31 +3108,31 @@ def main(argv=None):
     if run_mode == "hybrid":
         if args.laya_url:
             sys.stderr.write(
-                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s 병렬 호출, workers=%d, sure>=%.2f, top_k=%d, detail=%d자, 대상 %d건)...\n"
-                % (LAYA_MODEL_LABEL, args.laya_workers, args.laya_sure_threshold, args.top_k, args.max_detail_chars, len(targets))
+                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s 병렬 호출, workers=%d, sure>=%.2f, top_k=%d, detail=%d자, 인시던트 %d건%s)...\n"
+                % (LAYA_MODEL_LABEL, args.laya_workers, args.laya_sure_threshold, args.top_k, args.max_detail_chars, inc_target_cnt, blank_info)
             )
         else:
             sys.stderr.write(
-                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
-                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
+                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
+                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
             )
     elif run_mode == "ai":
         if args.laya_url:
             sys.stderr.write(
-                "\n[2/3] Laya FP32 ONNX 병렬 호출 중 (%s, workers=%d, sure>=%.2f, top_k=%d, detail=%d자, 대상 %d건)...\n"
-                % (LAYA_MODEL_LABEL, args.laya_workers, args.laya_sure_threshold, args.top_k, args.max_detail_chars, len(targets))
+                "\n[2/3] Laya FP32 ONNX 병렬 호출 중 (%s, workers=%d, sure>=%.2f, top_k=%d, detail=%d자, 인시던트 %d건%s)...\n"
+                % (LAYA_MODEL_LABEL, args.laya_workers, args.laya_sure_threshold, args.top_k, args.max_detail_chars, inc_target_cnt, blank_info)
             )
         else:
             sys.stderr.write(
-                "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
-                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, len(targets))
+                "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
+                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
             )
     else:
-        sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 대상 %d건)...\n" % len(targets))
+        sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 인시던트 %d건%s)...\n" % (inc_target_cnt, blank_info))
 
     include_status = not args.no_status_col
-    header = DEFAULT_OUTPUT_HEADER_10 if include_status else DEFAULT_OUTPUT_HEADER_9
-    col_count = 10 if include_status else 9
+    header = DEFAULT_OUTPUT_HEADER_11 if include_status else DEFAULT_OUTPUT_HEADER_9
+    col_count = 11 if include_status else 9
     if args.output != "-":
         out_parent = os.path.dirname(os.path.abspath(args.output))
         if out_parent:
@@ -3071,7 +3161,7 @@ def main(argv=None):
             out_fp.write("\t".join(tsv_cell(c) for c in row_out[:col_count]) + "\n")
             out_fp.flush()
 
-        show_progress = sys.stderr if (run_mode in ("ai", "hybrid") or len(targets) >= 50) else None
+        show_progress = sys.stderr
         process_targets(
             targets=targets,
             pool=pool,
