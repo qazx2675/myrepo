@@ -140,52 +140,25 @@ bash script.sh --mode rule-only \
   --targets /data/targets.txt \
   --output /data/result.tsv
 
+# 어드바이저 모드: 1차 전체 low 실행 -> 애매한 건만 설정 깊이(기본 medium, --think high 지정 시 high)로 재판단 (hybrid·ai 모두 지원)
+bash script.sh --adv \
+  --ref /data/기준표.xlsx \
+  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
+  --targets /data/targets.txt \
+  --output /data/result.tsv
+
 # 전체 AI + compact(AI가 work까지 작성) + 추론 강도 변경 예시
 bash script.sh --mode ai --prompt-mode compact --think medium \
   --ref /data/기준표.xlsx \
   --incident /data/인시던트_1.xlsx \
   --targets /data/targets.txt
 ```
-- 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일하고 10열 `상태`(빈 칸)·11열 `참고`(추정/AI판단/규칙확정 등)가 붙습니다(10~11열 제외 시 `--no-status-col`). `targets.txt`에 날짜만 적힌 줄은 해당 행 전체를 비워 원본 줄 번호를 유지합니다.
+- 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일하고 10열 `상태`(빈 칸)·11열 `참고`(추정/AI판단/규칙확정/어드바이저 등)가 붙습니다(10~11열 제외 시 `--no-status-col`). `targets.txt`에 날짜만 적힌 줄은 해당 행 전체를 비워 원본 줄 번호를 유지합니다.
 - 아직 `muse-glimmer-1.5:local-6c-r` 태그를 만들지 않았다면 먼저 `bash fix_glimmer_thinking.sh`를 실행하세요. (`does not support thinking` 응답 시 스크립트가 경고를 출력하고 해당 요청은 `think` 없이 1회 자동 재시도합니다.)
 - DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
 
-## Laya (`laya-multilingual`, 322M) FP32 ONNX 올인원 오프라인 패키지 (Go)
-외부 Python 패키지(`pip`/`PyTorch`/`numpy`/`tokenizers`) 없이, **Go 단일 실행 파일(`laya-runner`) + 기본 `python3` 표준 라이브러리**만으로 기존 `script.sh`와 동일한 대화형/CLI 흐름을 병렬(`4워커 × 2스레드`, `inter_op=1`)로 실행하는 폐쇄망 반입 패키지입니다. **빌드된 바이너리와 분할 압축된 올인원 패키지 모두 이 브랜치(`ollama-glimmer-rhel8`)에 바로 포함되어 있습니다.**
-
-- **사전 빌드 바이너리·라이브러리**:
-  - `laya-go/laya-runner` (`5.9M`, Rocky Linux 8.10 빌드 / `GOAMD64=v1`, 최대 `GLIBC_2.14`)
-  - `laya-go/lib/libonnxruntime.so.1.32.0` (`34M`, `libonnxruntime.so` 심볼릭 링크 포함)
-- **분할 압축된 올인원 패키지 (GitHub 100MB 단일 파일 제한 대응)**:
-  - `dist/laya-multilingual-go-rhel8-fp32.tar.gz.part.00` ~ `.08` (9개 × 90MB 이하, 합계 `791M` / `829105034 bytes`, 압축 해제 후 `1.3G`, INT8 제외 **FP32 ONNX 전용**)
-  - `dist/SHA256SUMS.txt` (`3e2e711e8e1f5bf428b44e1a839964c70c77c08a34d6a23230cb849479c67270`)
-  - `dist/unpack.sh` (분할 파일 병합·SHA-256 무결성 검증·압축 해제 자동화)
-- **압축 파일 내부 구성**: `laya-runner`, `lib/libonnxruntime.so.1.32.0`, `models/multilingual/` (FP32 ONNX + 토크나이저), `script.sh`, `worklog_ai_tsv.py`, `install.sh`, `run_laya_parallel.sh`, `worklog_laya_adapter.patch`, `README.txt`, `src/`
-
-### 다운로드 및 반입 후 실행 (딱 2단계)
-```bash
-# [외부 PC] 브랜치 통째로 다운로드 (또는 GitHub에서 Download ZIP)
-git clone -b ollama-glimmer-rhel8 --depth 1 --single-branch https://github.com/qazx2675/myrepo.git
-
-# [폐쇄망 RHEL 8.10 서버] 폴더 그대로 반입 후 2단계 실행 (폴더 구조 변경 불필요)
-cd myrepo
-bash install.sh    # dist/ SHA-256 검증·모델 자동 해제 + 최신 스크립트 동기화 + 스모크 테스트 + ./laya-runner 연결
-./laya-runner      # 기존 script.sh 와 동일한 대화형 실행 (Laya 4워커 × 2스레드 자동 기동)
-
-# CLI 직접 실행 예시
-./laya-runner \
-  --ref /data/기준표.xlsx \
-  --incident /data/인시던트_1.xlsx /data/인시던트_2.xlsx \
-  --targets /data/targets.txt \
-  --output /data/result.tsv
-
-# 단독 10건 속도·메모리 벤치마크
-./laya-runner bench --workers 4 --threads 2 --count 10
-
-# (참고) 외부 PC에서 단일 .tar.gz 파일 1개로만 묶어 반입하고 싶을 때:
-bash dist/unpack.sh --assemble-only
-```
-- 상세 안내 및 재빌드 소스는 [laya-go/README.txt](laya-go/README.txt)에 있으며, 기존 Ollama 전용 버전에 수동 반영할 경우 [laya-go/worklog_laya_adapter.patch](laya-go/worklog_laya_adapter.patch)를 사용하세요.
+## Laya (`laya-multilingual`, 322M) FP32 ONNX (Go, 선택 사항)
+`laya-go/`에는 Go 단일 실행 파일(`laya-runner`), `lib/libonnxruntime.so.1.32.0`, 소스 코드, 패치(`worklog_laya_adapter.patch`)가 포함되어 있습니다. (대용량 `dist/` 분할 모델 압축 파일은 브랜치 용량 관리를 위해 제거되었습니다. 모델이 준비된 경우 `laya-go/models/multilingual/`에 배치 후 `bash install.sh && ./laya-runner`로 실행할 수 있습니다.)
 
 ## 제거(롤백)
 ```bash

@@ -13,6 +13,10 @@ RUN_MODE="${RUN_MODE:-hybrid}"
 # 추론 강도: low | medium | high | xhigh | default
 # (default 지정 시 API 요청에서 think 필드를 빼고 모델 기본값 사용)
 THINK_LEVEL="${THINK_LEVEL:-low}"
+# 어드바이저 모드: 1이면 1차 전체 low 실행 후 애매한 건만 설정 깊이(ADV_THINK 또는 THINK_LEVEL, 기본 medium)로 재판단
+ADV_MODE="${ADV_MODE:-0}"
+# 어드바이저 재판단 강도: 비워두면 THINK_LEVEL(medium/high/xhigh) 사용, 아니면 medium
+ADV_THINK="${ADV_THINK:-}"
 # 프롬프트 모드: id-only (기본, AI는 ID+confidence만 출력·문장은 파이썬 치환)
 #               | compact (초단축+work 출력) | full (상세 규칙+reason 출력)
 PROMPT_MODE="${PROMPT_MODE:-id-only}"
@@ -95,6 +99,8 @@ usage() {
   --laya-sure-threshold F        Laya sure 판정 top 확률 임계값 (기본: 0.60)
   --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
   --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
+  --adv                          어드바이저 모드 (1차 전체 low -> 애매한 건만 설정 깊이로 재판단, ai·hybrid 모두 지원)
+  --adv-think LEVEL              --adv 재판단 깊이 medium|high|xhigh|default (기본: --think가 medium 이상이면 해당 값, 아니면 medium)
   --prompt-mode MODE             프롬프트 모드 id-only|compact|full (기본: id-only)
   --top-k N                      AI 프롬프트 기준표 후보 수 (기본: 6)
   --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1500)
@@ -150,6 +156,8 @@ main() {
   local laya_sure_threshold="${SURE_THRESHOLD:-0.60}"
   local model="$DEFAULT_MODEL"
   local think_level="$THINK_LEVEL"
+  local adv_mode="$ADV_MODE"
+  local adv_think="$ADV_THINK"
   local prompt_mode="$PROMPT_MODE"
   local top_k="$TOP_K"
   local max_detail_chars="$MAX_DETAIL_CHARS"
@@ -201,6 +209,10 @@ main() {
         require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
       --think)
         require_opt_arg "$1" "$#"; think_level="$2"; shift 2 ;;
+      --adv)
+        adv_mode=1; shift ;;
+      --adv-think)
+        require_opt_arg "$1" "$#"; adv_think="$2"; shift 2 ;;
       --prompt-mode)
         require_opt_arg "$1" "$#"; prompt_mode="$2"; shift 2 ;;
       --top-k)
@@ -233,6 +245,13 @@ main() {
     low|medium|high|xhigh|default) ;;
     *)
       printf '[ERROR] --think(THINK_LEVEL) 값은 low, medium, high, xhigh, default 중 하나여야 합니다: %s\n' "$think_level" >&2
+      exit 1
+      ;;
+  esac
+  case "$adv_think" in
+    ""|medium|high|xhigh|default) ;;
+    *)
+      printf '[ERROR] --adv-think(ADV_THINK) 값은 비워두거나 medium, high, xhigh, default 중 하나여야 합니다: %s\n' "$adv_think" >&2
       exit 1
       ;;
   esac
@@ -525,6 +544,17 @@ main() {
   if [[ -n "$num_ctx" ]]; then
     ctx_label="$num_ctx"
   fi
+  local think_label="$think_level"
+  if [[ "$adv_mode" == "1" ]]; then
+    local eff_adv="$adv_think"
+    if [[ -z "$eff_adv" ]]; then
+      case "$think_level" in
+        medium|high|xhigh) eff_adv="$think_level" ;;
+        *) eff_adv="medium" ;;
+      esac
+    fi
+    think_label="low->${eff_adv}(ADV)"
+  fi
   if [[ -n "$laya_url" ]]; then
     printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 엔진=Laya-FP32-ONNX / workers=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
       "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
@@ -534,7 +564,7 @@ main() {
     printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
       "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
       "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
-      "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
+      "$model" "$think_label" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
   fi
 
   local -a cmd=(
@@ -550,6 +580,12 @@ main() {
     --max-detail-chars "$max_detail_chars"
     --mode "$mode"
   )
+  if [[ "$adv_mode" == "1" ]]; then
+    cmd+=(--adv)
+  fi
+  if [[ -n "$adv_think" ]]; then
+    cmd+=(--adv-think "$adv_think")
+  fi
   if [[ -n "$laya_url" ]]; then
     cmd+=(--laya-url "$laya_url" --laya-workers "$laya_workers" --laya-sure-threshold "$laya_sure_threshold")
   fi

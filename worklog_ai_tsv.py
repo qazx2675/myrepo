@@ -61,6 +61,7 @@ DEFAULT_SAMPLE_TEMP = 1.0
 DEFAULT_SAMPLE_TOP_K = 64
 DEFAULT_SAMPLE_TOP_P = 0.95
 VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
+DEFAULT_ADV_THINK = "medium"
 DEFAULT_MODE = "hybrid"
 DEFAULT_PROMPT_MODE = "id-only"
 DEFAULT_TOP_K = 6
@@ -2116,6 +2117,29 @@ def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
     return "OO"
 
 
+def resolve_adv_think(think, adv_think=""):
+    """--adv 어드바이저 재판단 추론 강도 결정: --adv-think 우선, 없으면 --think(medium/high/xhigh), 기본 medium."""
+    if adv_think:
+        return adv_think
+    if think in ("medium", "high", "xhigh"):
+        return think
+    return DEFAULT_ADV_THINK
+
+
+def _adv_trigger_reason(ai_res, cand_by_id):
+    """1차 low 응답이 어드바이저 재판단 대상(애매)인지 판정. 확정이면 빈 문자열 반환."""
+    if not isinstance(ai_res, dict):
+        return "invalid_candidate"
+    cid = _parse_int_id(ai_res.get("candidate_id", -1))
+    if cid == -1:
+        return "no_match"
+    if not (isinstance(cid, int) and cid in cand_by_id):
+        return "invalid_candidate"
+    if ai_res.get("confidence") != "sure":
+        return "unsure"
+    return ""
+
+
 def process_targets(
     targets,
     pool,
@@ -2144,11 +2168,15 @@ def process_targets(
     laya_url="",
     laya_workers=DEFAULT_LAYA_WORKERS,
     laya_sure_threshold=DEFAULT_LAYA_SURE_THRESHOLD,
+    adv=False,
+    adv_think="",
 ):
     eff_engine = "laya-onnx" if laya_url else "ollama"
     eff_prompt_mode = "id-only" if laya_url else prompt_mode
     eff_model = LAYA_MODEL_LABEL if laya_url else model
-    eff_think = "n/a" if laya_url else think
+    use_adv = bool(adv and not laya_url and mode in ("ai", "hybrid"))
+    eff_adv_think = resolve_adv_think(think, adv_think) if use_adv else ""
+    eff_think = ("low->%s" % eff_adv_think) if use_adv else ("n/a" if laya_url else think)
     if system_prompt is None:
         system_prompt = default_system_prompt_for(eff_prompt_mode)
     if ai_caller is None:
@@ -2160,6 +2188,7 @@ def process_targets(
         stats_out.setdefault("ai_no_match", 0)
         stats_out.setdefault("ai_invalid_candidate", 0)
         stats_out.setdefault("ai_error", 0)
+        stats_out.setdefault("adv_calls", 0)
         stats_out.setdefault("rule_only", 0)
         stats_out.setdefault("missing", 0)
         stats_out.setdefault("blank", 0)
@@ -2328,6 +2357,12 @@ def process_targets(
                 "user_prompt": sent_prompt,
                 "ai_raw": ai_raw,
             }
+            if use_adv:
+                log_rec["adv_used"] = bool(ctx.get("adv_used"))
+                log_rec["adv_think"] = eff_adv_think
+                log_rec["adv_trigger"] = ctx.get("adv_trigger", "")
+                if ctx.get("adv_used"):
+                    log_rec["low_raw"] = ctx.get("low_raw")
             ai_log_fp.write(json.dumps(log_rec, ensure_ascii=False) + "\n")
             ai_log_fp.flush()
 
@@ -2504,29 +2539,61 @@ def process_targets(
             executor.shutdown(wait=True)
         return out_rows, prompt_previews
 
+    def _call_one_ai(ctx, use_think):
+        if laya_url:
+            return call_laya_systemone(
+                laya_url, ctx["laya_state"], ctx["cands"],
+                timeout=timeout, sure_threshold=laya_sure_threshold,
+            )
+        if ai_caller is call_ollama_chat:
+            return ai_caller(
+                host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout,
+                think=use_think, temperature=temperature,
+                sample_top_k=sample_top_k, sample_top_p=sample_top_p,
+            )
+        return ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout)
+
     for idx, tgt in enumerate(targets):
         ctx = _prepare_item(idx, tgt)
         if ctx.get("needs_ai"):
+            pass1_think = "low" if use_adv else think
+            pass1_label = "AI-low" if use_adv else ctx["row_src"]
             if progress_stream is not None:
                 progress_stream.write(
                     "[%d/%d] %s 처리 중... (%s, 원문 %d자)\n"
-                    % (ctx["inc_idx"], inc_total, tgt["no"], ctx["row_src"], len(ctx["inc"]["detail"]))
+                    % (ctx["inc_idx"], inc_total, tgt["no"], pass1_label, len(ctx["inc"]["detail"]))
                 )
                 progress_stream.flush()
             try:
-                if laya_url:
-                    ai_res = call_laya_systemone(
-                        laya_url, ctx["laya_state"], ctx["cands"],
-                        timeout=timeout, sure_threshold=laya_sure_threshold,
-                    )
-                elif ai_caller is call_ollama_chat:
-                    ai_res = ai_caller(
-                        host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout,
-                        think=think, temperature=temperature,
-                        sample_top_k=sample_top_k, sample_top_p=sample_top_p,
-                    )
-                else:
-                    ai_res = ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout)
+                ai_res = _call_one_ai(ctx, pass1_think)
+                if use_adv:
+                    trigger = _adv_trigger_reason(ai_res, ctx["cand_by_id"])
+                    if trigger:
+                        ctx["adv_used"] = True
+                        ctx["adv_trigger"] = trigger
+                        ctx["adv_think"] = eff_adv_think
+                        ctx["low_raw"] = ai_res
+                        if stats_out is not None:
+                            stats_out["adv_calls"] += 1
+                        if progress_stream is not None:
+                            trig_kor = {
+                                "unsure": "추정",
+                                "no_match": "매칭없음",
+                                "invalid_candidate": "잘못된후보",
+                            }.get(trigger, trigger)
+                            progress_stream.write(
+                                "[%d/%d] %s 애매(%s) -> 어드바이저 재판단 중... (think=%s)\n"
+                                % (ctx["inc_idx"], inc_total, tgt["no"], trig_kor, eff_adv_think)
+                            )
+                            progress_stream.flush()
+                        try:
+                            adv_res = _call_one_ai(ctx, eff_adv_think)
+                            ai_res = adv_res
+                            ctx["row_src"] = "AI->ADV(%s)" % eff_adv_think
+                            ctx["notes"].append("어드바이저(%s)" % eff_adv_think)
+                        except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as adv_exc:
+                            ctx["row_src"] = "AI-low(ADV오류)"
+                            ctx["notes"].append("어드바이저오류(low유지: %s)" % one_line(str(adv_exc))[:40])
                 _finalize_item(ctx, ai_res=ai_res)
             except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
                 _finalize_item(ctx, ai_exc=exc)
@@ -2802,6 +2869,8 @@ def write_stage3_outputs(
     lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
     lines.append("")
     lines.append("[2/3] 하이브리드/AI 프롬프트 호출")
+    adv_calls = stage2_stats.get("adv_calls", 0)
+    adv_suffix = (" / 어드바이저=%d" % adv_calls) if (adv_calls > 0 or "->" in str(think)) else ""
     if run_mode == "hybrid":
         ai_calls = (
             stage2_stats.get("ai_ok", 0)
@@ -2810,7 +2879,7 @@ def write_stage3_outputs(
             + stage2_stats.get("ai_error", 0)
         )
         lines.append(
-            "  - 규칙확정(AI생략)=%d / AI호출=%d (정상=%d, 매칭없음=%d, 잘못된후보=%d, 오류=%d) / 첨부없음=%d / 소요=%.1fs"
+            "  - 규칙확정(AI생략)=%d / AI호출=%d (정상=%d, 매칭없음=%d, 잘못된후보=%d, 오류=%d)%s / 첨부없음=%d / 소요=%.1fs"
             % (
                 stage2_stats.get("hybrid_rule", 0),
                 ai_calls,
@@ -2818,6 +2887,7 @@ def write_stage3_outputs(
                 stage2_stats.get("ai_no_match", 0),
                 stage2_stats.get("ai_invalid_candidate", 0),
                 stage2_stats.get("ai_error", 0),
+                adv_suffix,
                 stage2_stats.get("missing", 0),
                 stage2_stats.get("elapsed_sec", 0.0),
             )
@@ -2825,12 +2895,13 @@ def write_stage3_outputs(
         lines.append("  - 호출 로그  : %s" % (ai_log_path or "(미저장)"))
     elif run_mode == "ai":
         lines.append(
-            "  - 정상=%d / 매칭없음=%d / 잘못된후보(폴백)=%d / 오류(폴백)=%d / 첨부없음=%d / 소요=%.1fs"
+            "  - 정상=%d / 매칭없음=%d / 잘못된후보(폴백)=%d / 오류(폴백)=%d%s / 첨부없음=%d / 소요=%.1fs"
             % (
                 stage2_stats.get("ai_ok", 0),
                 stage2_stats.get("ai_no_match", 0),
                 stage2_stats.get("ai_invalid_candidate", 0),
                 stage2_stats.get("ai_error", 0),
+                adv_suffix,
                 stage2_stats.get("missing", 0),
                 stage2_stats.get("elapsed_sec", 0.0),
             )
@@ -2902,6 +2973,8 @@ def build_arg_parser():
     p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
     p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)")
     p.add_argument("--think", choices=["low", "medium", "high", "xhigh", "default"], default=DEFAULT_THINK, help="추론 강도 (기본: low, default=think 필드 생략)")
+    p.add_argument("--adv", action="store_true", help="어드바이저 모드: 1차 전체 low 실행 후 애매한 건(unsure/매칭없음/잘못된후보)만 설정 깊이(--adv-think 또는 --think, 기본 medium)로 재판단 (ai·hybrid 모두 지원)")
+    p.add_argument("--adv-think", choices=["", "medium", "high", "xhigh", "default"], default="", help="--adv 재판단 추론 강도 (기본: --think가 medium/high/xhigh면 해당 값, 아니면 medium)")
     p.add_argument("--temperature", type=float, default=DEFAULT_SAMPLE_TEMP, help="샘플링 temperature (기본: 1.0, Muse Glimmer 1.5에서 0은 무한루프 위험)")
     p.add_argument("--sample-top-k", type=int, default=DEFAULT_SAMPLE_TOP_K, help="샘플링 top_k (기본: 64, 후보 개수 --top-k와 별개)")
     p.add_argument("--sample-top-p", type=float, default=DEFAULT_SAMPLE_TOP_P, help="샘플링 top_p (기본: 0.95)")
@@ -3104,7 +3177,9 @@ def main(argv=None):
         return 0
 
     eff_model_label = LAYA_MODEL_LABEL if args.laya_url else args.model
-    eff_think_label = "n/a" if args.laya_url else args.think
+    eff_adv_active = bool(args.adv and not args.laya_url and run_mode in ("ai", "hybrid"))
+    eff_adv_think = resolve_adv_think(args.think, args.adv_think) if eff_adv_active else ""
+    eff_think_label = ("low->%s(ADV)" % eff_adv_think) if eff_adv_active else ("n/a" if args.laya_url else args.think)
     if run_mode == "hybrid":
         if args.laya_url:
             sys.stderr.write(
@@ -3114,7 +3189,7 @@ def main(argv=None):
         else:
             sys.stderr.write(
                 "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
-                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
+                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
             )
     elif run_mode == "ai":
         if args.laya_url:
@@ -3125,7 +3200,7 @@ def main(argv=None):
         else:
             sys.stderr.write(
                 "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
-                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
+                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
             )
     else:
         sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 인시던트 %d건%s)...\n" % (inc_target_cnt, blank_info))
@@ -3189,6 +3264,8 @@ def main(argv=None):
             laya_url=args.laya_url,
             laya_workers=args.laya_workers,
             laya_sure_threshold=args.laya_sure_threshold,
+            adv=args.adv,
+            adv_think=args.adv_think,
         )
     except KeyboardInterrupt:
         interrupted = True

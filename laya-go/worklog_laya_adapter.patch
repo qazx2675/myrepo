@@ -1,8 +1,19 @@
 diff --git a/script.sh b/script.sh
-index c882abe..633d73d 100755
+index c882abe..b67e63d 100755
 --- a/script.sh
 +++ b/script.sh
-@@ -84,12 +84,15 @@ usage() {
+@@ -13,6 +13,10 @@ RUN_MODE="${RUN_MODE:-hybrid}"
+ # 추론 강도: low | medium | high | xhigh | default
+ # (default 지정 시 API 요청에서 think 필드를 빼고 모델 기본값 사용)
+ THINK_LEVEL="${THINK_LEVEL:-low}"
++# 어드바이저 모드: 1이면 1차 전체 low 실행 후 애매한 건만 설정 깊이(ADV_THINK 또는 THINK_LEVEL, 기본 medium)로 재판단
++ADV_MODE="${ADV_MODE:-0}"
++# 어드바이저 재판단 강도: 비워두면 THINK_LEVEL(medium/high/xhigh) 사용, 아니면 medium
++ADV_THINK="${ADV_THINK:-}"
+ # 프롬프트 모드: id-only (기본, AI는 ID+confidence만 출력·문장은 파이썬 치환)
+ #               | compact (초단축+work 출력) | full (상세 규칙+reason 출력)
+ PROMPT_MODE="${PROMPT_MODE:-id-only}"
+@@ -84,14 +88,19 @@ usage() {
    --ref PATH                     기준표.xlsx 경로 (필수)
    --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
    --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
@@ -18,8 +29,12 @@ index c882abe..633d73d 100755
 +  --laya-sure-threshold F        Laya sure 판정 top 확률 임계값 (기본: 0.60)
    --model NAME                   Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)
    --think LEVEL                  추론 강도 low|medium|high|xhigh|default (기본: low)
++  --adv                          어드바이저 모드 (1차 전체 low -> 애매한 건만 설정 깊이로 재판단, ai·hybrid 모두 지원)
++  --adv-think LEVEL              --adv 재판단 깊이 medium|high|xhigh|default (기본: --think가 medium 이상이면 해당 값, 아니면 medium)
    --prompt-mode MODE             프롬프트 모드 id-only|compact|full (기본: id-only)
-@@ -100,7 +103,7 @@ usage() {
+   --top-k N                      AI 프롬프트 기준표 후보 수 (기본: 6)
+   --max-detail-chars N           AI 프롬프트용 상세 내용 최대 글자 수 (기본: 1500)
+@@ -100,7 +109,7 @@ usage() {
    --timeout N                    건당 Ollama 응답 대기 초 (기본: 600)
    --max-items N                  처리 건수 상한 (기본: 0=제한없음)
    --mode hybrid|ai|rule-only     실행 모드 (기본: hybrid)
@@ -28,7 +43,7 @@ index c882abe..633d73d 100755
    --no-prompt                    누락값이 있어도 대화형 질문 없이 즉시 실패
    --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
    -h, --help                     도움말 출력
-@@ -142,6 +145,9 @@ main() {
+@@ -142,8 +151,13 @@ main() {
    local work_dir=""
    local no_work_dir=0
    local host="127.0.0.1:11434"
@@ -37,8 +52,12 @@ index c882abe..633d73d 100755
 +  local laya_sure_threshold="${SURE_THRESHOLD:-0.60}"
    local model="$DEFAULT_MODEL"
    local think_level="$THINK_LEVEL"
++  local adv_mode="$ADV_MODE"
++  local adv_think="$ADV_THINK"
    local prompt_mode="$PROMPT_MODE"
-@@ -185,6 +191,12 @@ main() {
+   local top_k="$TOP_K"
+   local max_detail_chars="$MAX_DETAIL_CHARS"
+@@ -185,10 +199,20 @@ main() {
          no_work_dir=1; shift ;;
        --host)
          require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
@@ -51,7 +70,29 @@ index c882abe..633d73d 100755
        --model)
          require_opt_arg "$1" "$#"; model="$2"; shift 2 ;;
        --think)
-@@ -245,6 +257,14 @@ main() {
+         require_opt_arg "$1" "$#"; think_level="$2"; shift 2 ;;
++      --adv)
++        adv_mode=1; shift ;;
++      --adv-think)
++        require_opt_arg "$1" "$#"; adv_think="$2"; shift 2 ;;
+       --prompt-mode)
+         require_opt_arg "$1" "$#"; prompt_mode="$2"; shift 2 ;;
+       --top-k)
+@@ -224,6 +248,13 @@ main() {
+       exit 1
+       ;;
+   esac
++  case "$adv_think" in
++    ""|medium|high|xhigh|default) ;;
++    *)
++      printf '[ERROR] --adv-think(ADV_THINK) 값은 비워두거나 medium, high, xhigh, default 중 하나여야 합니다: %s\n' "$adv_think" >&2
++      exit 1
++      ;;
++  esac
+   case "$prompt_mode" in
+     id-only|compact|full) ;;
+     *)
+@@ -245,6 +276,14 @@ main() {
        exit 1
      fi
    fi
@@ -66,7 +107,7 @@ index c882abe..633d73d 100755
  
    if ! command -v python3 >/dev/null 2>&1; then
      printf '[ERROR] python3 명령을 찾을 수 없습니다. (RHEL 8 표준: sudo dnf install -y python3)\n' >&2
-@@ -391,10 +411,15 @@ main() {
+@@ -391,10 +430,15 @@ main() {
  
        if [[ "$dry_run" -eq 0 ]]; then
          printf '\n6) 실행 모드 선택\n'
@@ -85,7 +126,7 @@ index c882abe..633d73d 100755
          local m_choice=""
          if read -r -p "   선택 [1/2/3/4, Enter=기본(${mode})]: " m_choice; then
            m_choice="$(clean_path "$m_choice")"
-@@ -457,26 +482,35 @@ main() {
+@@ -457,26 +501,35 @@ main() {
      exit 1
    fi
  
@@ -139,7 +180,7 @@ index c882abe..633d73d 100755
            fi
          fi
        fi
-@@ -491,10 +525,17 @@ main() {
+@@ -491,10 +544,28 @@ main() {
    if [[ -n "$num_ctx" ]]; then
      ctx_label="$num_ctx"
    fi
@@ -147,6 +188,17 @@ index c882abe..633d73d 100755
 -    "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
 -    "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
 -    "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
++  local think_label="$think_level"
++  if [[ "$adv_mode" == "1" ]]; then
++    local eff_adv="$adv_think"
++    if [[ -z "$eff_adv" ]]; then
++      case "$think_level" in
++        medium|high|xhigh) eff_adv="$think_level" ;;
++        *) eff_adv="medium" ;;
++      esac
++    fi
++    think_label="low->${eff_adv}(ADV)"
++  fi
 +  if [[ -n "$laya_url" ]]; then
 +    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 엔진=Laya-FP32-ONNX / workers=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
 +      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
@@ -156,15 +208,21 @@ index c882abe..633d73d 100755
 +    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
 +      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
 +      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
-+      "$model" "$think_level" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
++      "$model" "$think_label" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
 +  fi
  
    local -a cmd=(
      python3 "$PY_SCRIPT"
-@@ -509,6 +550,9 @@ main() {
+@@ -509,6 +580,15 @@ main() {
      --max-detail-chars "$max_detail_chars"
      --mode "$mode"
    )
++  if [[ "$adv_mode" == "1" ]]; then
++    cmd+=(--adv)
++  fi
++  if [[ -n "$adv_think" ]]; then
++    cmd+=(--adv-think "$adv_think")
++  fi
 +  if [[ -n "$laya_url" ]]; then
 +    cmd+=(--laya-url "$laya_url" --laya-workers "$laya_workers" --laya-sure-threshold "$laya_sure_threshold")
 +  fi
@@ -172,7 +230,7 @@ index c882abe..633d73d 100755
      cmd+=(--num-ctx "$num_ctx")
    fi
 diff --git a/worklog_ai_tsv.py b/worklog_ai_tsv.py
-index c1899b8..e222673 100755
+index c1899b8..11a98db 100755
 --- a/worklog_ai_tsv.py
 +++ b/worklog_ai_tsv.py
 @@ -15,6 +15,7 @@ worklog-autofill(v0.6.3) 규칙 기반 3개 .xlsx 파싱 + Ollama(Glimmer 1.5) 
@@ -183,7 +241,11 @@ index c1899b8..e222673 100755
  import csv
  import datetime
  import io
-@@ -63,13 +64,17 @@ VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
+@@ -60,16 +61,21 @@ DEFAULT_SAMPLE_TEMP = 1.0
+ DEFAULT_SAMPLE_TOP_K = 64
+ DEFAULT_SAMPLE_TOP_P = 0.95
+ VALID_THINK_LEVELS = ("low", "medium", "high", "xhigh")
++DEFAULT_ADV_THINK = "medium"
  DEFAULT_MODE = "hybrid"
  DEFAULT_PROMPT_MODE = "id-only"
  DEFAULT_TOP_K = 6
@@ -202,7 +264,7 @@ index c1899b8..e222673 100755
  
  OLE_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
  DENY_FUNCS = set([
-@@ -1754,6 +1759,9 @@ def parse_targets_text(text, year=None):
+@@ -1754,6 +1760,9 @@ def parse_targets_text(text, year=None):
                  continue
              if (not no) or (RE_INC_NO.match(tok) and not RE_INC_NO.match(no)):
                  no = tok
@@ -212,7 +274,7 @@ index c1899b8..e222673 100755
          if not no or not any("0" <= c <= "9" for c in no):
              warnings.append("%d번째 줄: 인시던트번호가 없어 건너뜁니다." % line_no)
              continue
-@@ -2041,6 +2049,62 @@ def call_ollama_chat(
+@@ -2041,6 +2050,62 @@ def call_ollama_chat(
      return _extract_json_obj(content)
  
  
@@ -275,26 +337,63 @@ index c1899b8..e222673 100755
  def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
      cand = one_line(ai_infra)
      if not cand or cand == "OO":
-@@ -2077,9 +2141,16 @@ def process_targets(
+@@ -2052,6 +2117,29 @@ def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
+     return "OO"
+ 
+ 
++def resolve_adv_think(think, adv_think=""):
++    """--adv 어드바이저 재판단 추론 강도 결정: --adv-think 우선, 없으면 --think(medium/high/xhigh), 기본 medium."""
++    if adv_think:
++        return adv_think
++    if think in ("medium", "high", "xhigh"):
++        return think
++    return DEFAULT_ADV_THINK
++
++
++def _adv_trigger_reason(ai_res, cand_by_id):
++    """1차 low 응답이 어드바이저 재판단 대상(애매)인지 판정. 확정이면 빈 문자열 반환."""
++    if not isinstance(ai_res, dict):
++        return "invalid_candidate"
++    cid = _parse_int_id(ai_res.get("candidate_id", -1))
++    if cid == -1:
++        return "no_match"
++    if not (isinstance(cid, int) and cid in cand_by_id):
++        return "invalid_candidate"
++    if ai_res.get("confidence") != "sure":
++        return "unsure"
++    return ""
++
++
+ def process_targets(
+     targets,
+     pool,
+@@ -2077,9 +2165,20 @@ def process_targets(
      ai_log_fp=None,
      stats_out=None,
      prompt_mode=DEFAULT_PROMPT_MODE,
 +    laya_url="",
 +    laya_workers=DEFAULT_LAYA_WORKERS,
 +    laya_sure_threshold=DEFAULT_LAYA_SURE_THRESHOLD,
++    adv=False,
++    adv_think="",
  ):
 +    eff_engine = "laya-onnx" if laya_url else "ollama"
 +    eff_prompt_mode = "id-only" if laya_url else prompt_mode
 +    eff_model = LAYA_MODEL_LABEL if laya_url else model
-+    eff_think = "n/a" if laya_url else think
++    use_adv = bool(adv and not laya_url and mode in ("ai", "hybrid"))
++    eff_adv_think = resolve_adv_think(think, adv_think) if use_adv else ""
++    eff_think = ("low->%s" % eff_adv_think) if use_adv else ("n/a" if laya_url else think)
      if system_prompt is None:
 -        system_prompt = default_system_prompt_for(prompt_mode)
 +        system_prompt = default_system_prompt_for(eff_prompt_mode)
      if ai_caller is None:
          ai_caller = call_ollama_chat
  
-@@ -2091,29 +2162,48 @@ def process_targets(
+@@ -2089,31 +2188,51 @@ def process_targets(
+         stats_out.setdefault("ai_no_match", 0)
+         stats_out.setdefault("ai_invalid_candidate", 0)
          stats_out.setdefault("ai_error", 0)
++        stats_out.setdefault("adv_calls", 0)
          stats_out.setdefault("rule_only", 0)
          stats_out.setdefault("missing", 0)
 +        stats_out.setdefault("blank", 0)
@@ -355,7 +454,7 @@ index c1899b8..e222673 100755
              ])
              out_rows.append(row_out)
              if stats_out is not None:
-@@ -2121,78 +2211,41 @@ def process_targets(
+@@ -2121,78 +2240,41 @@ def process_targets(
              if on_row is not None:
                  on_row(row_out)
              if progress_stream is not None:
@@ -458,7 +557,7 @@ index c1899b8..e222673 100755
                          work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
                          infra = "OO"
                          notes.append("AI판단(ID)")
-@@ -2221,15 +2274,6 @@ def process_targets(
+@@ -2221,15 +2303,6 @@ def process_targets(
                      ai_status = "invalid_candidate"
                      if stats_out is not None:
                          stats_out["ai_invalid_candidate"] += 1
@@ -474,7 +573,7 @@ index c1899b8..e222673 100755
  
          if chosen_ref is not None:
              gubun = chosen_ref["gubun"]
-@@ -2261,6 +2305,7 @@ def process_targets(
+@@ -2261,6 +2334,7 @@ def process_targets(
              inc["user"],
              inc["dept"],
              tgt["no"],
@@ -482,7 +581,7 @@ index c1899b8..e222673 100755
              " / ".join(notes),
          ])
          elapsed = time.time() - t0
-@@ -2269,12 +2314,14 @@ def process_targets(
+@@ -2269,18 +2343,26 @@ def process_targets(
          if ai_log_fp is not None and ai_status:
              log_rec = {
                  "idx": idx + 1,
@@ -500,7 +599,19 @@ index c1899b8..e222673 100755
                  "elapsed_sec": round(elapsed, 2),
                  "status": ai_status,
                  "error": ai_error,
-@@ -2291,16 +2338,207 @@ def process_targets(
+                 "user_prompt": sent_prompt,
+                 "ai_raw": ai_raw,
+             }
++            if use_adv:
++                log_rec["adv_used"] = bool(ctx.get("adv_used"))
++                log_rec["adv_think"] = eff_adv_think
++                log_rec["adv_trigger"] = ctx.get("adv_trigger", "")
++                if ctx.get("adv_used"):
++                    log_rec["low_raw"] = ctx.get("low_raw")
+             ai_log_fp.write(json.dumps(log_rec, ensure_ascii=False) + "\n")
+             ai_log_fp.flush()
+ 
+@@ -2291,16 +2373,239 @@ def process_targets(
              src_tag = (", %s" % row_src) if row_src else ""
              progress_stream.write(
                  "[%d/%d] %s -> %s / %s (%.1fs%s, 원문 %d자)\n"
@@ -671,29 +782,61 @@ index c1899b8..e222673 100755
 +            executor.shutdown(wait=True)
 +        return out_rows, prompt_previews
 +
++    def _call_one_ai(ctx, use_think):
++        if laya_url:
++            return call_laya_systemone(
++                laya_url, ctx["laya_state"], ctx["cands"],
++                timeout=timeout, sure_threshold=laya_sure_threshold,
++            )
++        if ai_caller is call_ollama_chat:
++            return ai_caller(
++                host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout,
++                think=use_think, temperature=temperature,
++                sample_top_k=sample_top_k, sample_top_p=sample_top_p,
++            )
++        return ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout)
++
 +    for idx, tgt in enumerate(targets):
 +        ctx = _prepare_item(idx, tgt)
 +        if ctx.get("needs_ai"):
++            pass1_think = "low" if use_adv else think
++            pass1_label = "AI-low" if use_adv else ctx["row_src"]
 +            if progress_stream is not None:
 +                progress_stream.write(
 +                    "[%d/%d] %s 처리 중... (%s, 원문 %d자)\n"
-+                    % (ctx["inc_idx"], inc_total, tgt["no"], ctx["row_src"], len(ctx["inc"]["detail"]))
++                    % (ctx["inc_idx"], inc_total, tgt["no"], pass1_label, len(ctx["inc"]["detail"]))
 +                )
 +                progress_stream.flush()
 +            try:
-+                if laya_url:
-+                    ai_res = call_laya_systemone(
-+                        laya_url, ctx["laya_state"], ctx["cands"],
-+                        timeout=timeout, sure_threshold=laya_sure_threshold,
-+                    )
-+                elif ai_caller is call_ollama_chat:
-+                    ai_res = ai_caller(
-+                        host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout,
-+                        think=think, temperature=temperature,
-+                        sample_top_k=sample_top_k, sample_top_p=sample_top_p,
-+                    )
-+                else:
-+                    ai_res = ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout)
++                ai_res = _call_one_ai(ctx, pass1_think)
++                if use_adv:
++                    trigger = _adv_trigger_reason(ai_res, ctx["cand_by_id"])
++                    if trigger:
++                        ctx["adv_used"] = True
++                        ctx["adv_trigger"] = trigger
++                        ctx["adv_think"] = eff_adv_think
++                        ctx["low_raw"] = ai_res
++                        if stats_out is not None:
++                            stats_out["adv_calls"] += 1
++                        if progress_stream is not None:
++                            trig_kor = {
++                                "unsure": "추정",
++                                "no_match": "매칭없음",
++                                "invalid_candidate": "잘못된후보",
++                            }.get(trigger, trigger)
++                            progress_stream.write(
++                                "[%d/%d] %s 애매(%s) -> 어드바이저 재판단 중... (think=%s)\n"
++                                % (ctx["inc_idx"], inc_total, tgt["no"], trig_kor, eff_adv_think)
++                            )
++                            progress_stream.flush()
++                        try:
++                            adv_res = _call_one_ai(ctx, eff_adv_think)
++                            ai_res = adv_res
++                            ctx["row_src"] = "AI->ADV(%s)" % eff_adv_think
++                            ctx["notes"].append("어드바이저(%s)" % eff_adv_think)
++                        except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as adv_exc:
++                            ctx["row_src"] = "AI-low(ADV오류)"
++                            ctx["notes"].append("어드바이저오류(low유지: %s)" % one_line(str(adv_exc))[:40])
 +                _finalize_item(ctx, ai_res=ai_res)
 +            except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError) as exc:
 +                _finalize_item(ctx, ai_exc=exc)
@@ -711,7 +854,7 @@ index c1899b8..e222673 100755
      buf = io.StringIO()
      buf.write("\t".join(header) + "\n")
      for r in rows:
-@@ -2317,6 +2555,8 @@ def summarize_daily_minutes(rows, target_min):
+@@ -2317,6 +2622,8 @@ def summarize_daily_minutes(rows, target_min):
      totals = collections.defaultdict(int)
      formula_cnt = collections.Counter()
      for r in rows:
@@ -720,7 +863,7 @@ index c1899b8..e222673 100755
          d = r[0] or "(날짜없음)"
          t = r[5]
          if t.startswith("="):
-@@ -2356,21 +2596,36 @@ def _dedupe_notes(notes):
+@@ -2356,21 +2663,36 @@ def _dedupe_notes(notes):
      return out
  
  
@@ -763,7 +906,7 @@ index c1899b8..e222673 100755
      if not status:
          return False
      tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
-@@ -2441,7 +2696,8 @@ def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_pa
+@@ -2441,7 +2763,8 @@ def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_pa
  
  def _count_status_metrics(rows):
      metrics = {
@@ -773,7 +916,7 @@ index c1899b8..e222673 100755
          "confirmed": 0,
          "estimated": 0,
          "need_check": 0,
-@@ -2453,7 +2709,11 @@ def _count_status_metrics(rows):
+@@ -2453,7 +2776,11 @@ def _count_status_metrics(rows):
          "review_rows": 0,
      }
      for r in rows:
@@ -786,7 +929,7 @@ index c1899b8..e222673 100755
          tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
          is_need = (NEED_CHECK in tokens or r[2] == NEED_CHECK)
          is_est = ("추정" in tokens)
-@@ -2506,10 +2766,10 @@ def write_stage3_outputs(
+@@ -2506,10 +2833,10 @@ def write_stage3_outputs(
      review_rows = []
      for idx, r in enumerate(rows):
          if needs_review_row(r):
@@ -799,7 +942,48 @@ index c1899b8..e222673 100755
          review_rows,
          encoding=encoding,
      )
-@@ -2579,10 +2839,11 @@ def write_stage3_outputs(
+@@ -2542,6 +2869,8 @@ def write_stage3_outputs(
+     lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
+     lines.append("")
+     lines.append("[2/3] 하이브리드/AI 프롬프트 호출")
++    adv_calls = stage2_stats.get("adv_calls", 0)
++    adv_suffix = (" / 어드바이저=%d" % adv_calls) if (adv_calls > 0 or "->" in str(think)) else ""
+     if run_mode == "hybrid":
+         ai_calls = (
+             stage2_stats.get("ai_ok", 0)
+@@ -2550,7 +2879,7 @@ def write_stage3_outputs(
+             + stage2_stats.get("ai_error", 0)
+         )
+         lines.append(
+-            "  - 규칙확정(AI생략)=%d / AI호출=%d (정상=%d, 매칭없음=%d, 잘못된후보=%d, 오류=%d) / 첨부없음=%d / 소요=%.1fs"
++            "  - 규칙확정(AI생략)=%d / AI호출=%d (정상=%d, 매칭없음=%d, 잘못된후보=%d, 오류=%d)%s / 첨부없음=%d / 소요=%.1fs"
+             % (
+                 stage2_stats.get("hybrid_rule", 0),
+                 ai_calls,
+@@ -2558,6 +2887,7 @@ def write_stage3_outputs(
+                 stage2_stats.get("ai_no_match", 0),
+                 stage2_stats.get("ai_invalid_candidate", 0),
+                 stage2_stats.get("ai_error", 0),
++                adv_suffix,
+                 stage2_stats.get("missing", 0),
+                 stage2_stats.get("elapsed_sec", 0.0),
+             )
+@@ -2565,12 +2895,13 @@ def write_stage3_outputs(
+         lines.append("  - 호출 로그  : %s" % (ai_log_path or "(미저장)"))
+     elif run_mode == "ai":
+         lines.append(
+-            "  - 정상=%d / 매칭없음=%d / 잘못된후보(폴백)=%d / 오류(폴백)=%d / 첨부없음=%d / 소요=%.1fs"
++            "  - 정상=%d / 매칭없음=%d / 잘못된후보(폴백)=%d / 오류(폴백)=%d%s / 첨부없음=%d / 소요=%.1fs"
+             % (
+                 stage2_stats.get("ai_ok", 0),
+                 stage2_stats.get("ai_no_match", 0),
+                 stage2_stats.get("ai_invalid_candidate", 0),
+                 stage2_stats.get("ai_error", 0),
++                adv_suffix,
+                 stage2_stats.get("missing", 0),
+                 stage2_stats.get("elapsed_sec", 0.0),
+             )
+@@ -2579,10 +2910,11 @@ def write_stage3_outputs(
      else:
          lines.append("  - rule-only 모드 (AI 미호출, 규칙 처리 %d건 / 첨부없음 %d건)" % (stage2_stats.get("rule_only", 0), stage2_stats.get("missing", 0)))
  
@@ -812,7 +996,7 @@ index c1899b8..e222673 100755
          "  - 첨부에 없음 %d | 중복 %d | 과거에 있음 %d | OO남음 %d | 시간 없음 %d"
          % (m["missing"], m["duplicate"], m["in_history"], m["oo_left"], m["no_time"]),
          "  - 최종 결과 TSV : %s" % output_path,
-@@ -2614,7 +2875,7 @@ def build_arg_parser():
+@@ -2614,7 +2946,7 @@ def build_arg_parser():
      p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
      p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
      p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
@@ -821,7 +1005,7 @@ index c1899b8..e222673 100755
      p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
      p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
      p.add_argument(
-@@ -2626,7 +2887,7 @@ def build_arg_parser():
+@@ -2626,7 +2958,7 @@ def build_arg_parser():
      p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
      p.add_argument("--work-dir", default="", help="단계별 산출물 저장 폴더 (01_converted_tsv / 02_ai_calls / 03_final_summary)")
      p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
@@ -830,7 +1014,7 @@ index c1899b8..e222673 100755
      p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
      p.add_argument(
          "--mode",
-@@ -2634,7 +2895,10 @@ def build_arg_parser():
+@@ -2634,10 +2966,15 @@ def build_arg_parser():
          default=DEFAULT_MODE,
          help="실행 모드 (기본: hybrid=점수 확실 시 규칙 즉시 확정·애매한 건만 AI 호출, ai=전체 AI, rule-only=규칙만)",
      )
@@ -842,7 +1026,12 @@ index c1899b8..e222673 100755
      p.add_argument("--host", default=DEFAULT_HOST, help="Ollama 주소 (기본: 127.0.0.1:11434)")
      p.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 모델명 (기본: muse-glimmer-1.5:local-6c-r)")
      p.add_argument("--think", choices=["low", "medium", "high", "xhigh", "default"], default=DEFAULT_THINK, help="추론 강도 (기본: low, default=think 필드 생략)")
-@@ -2663,6 +2927,12 @@ def main(argv=None):
++    p.add_argument("--adv", action="store_true", help="어드바이저 모드: 1차 전체 low 실행 후 애매한 건(unsure/매칭없음/잘못된후보)만 설정 깊이(--adv-think 또는 --think, 기본 medium)로 재판단 (ai·hybrid 모두 지원)")
++    p.add_argument("--adv-think", choices=["", "medium", "high", "xhigh", "default"], default="", help="--adv 재판단 추론 강도 (기본: --think가 medium/high/xhigh면 해당 값, 아니면 medium)")
+     p.add_argument("--temperature", type=float, default=DEFAULT_SAMPLE_TEMP, help="샘플링 temperature (기본: 1.0, Muse Glimmer 1.5에서 0은 무한루프 위험)")
+     p.add_argument("--sample-top-k", type=int, default=DEFAULT_SAMPLE_TOP_K, help="샘플링 top_k (기본: 64, 후보 개수 --top-k와 별개)")
+     p.add_argument("--sample-top-p", type=float, default=DEFAULT_SAMPLE_TOP_P, help="샘플링 top_p (기본: 0.95)")
+@@ -2663,6 +3000,12 @@ def main(argv=None):
      if args.max_detail_chars < 0:
          sys.stderr.write("[ERROR] --max-detail-chars 값은 0 이상의 정수여야 합니다: %s\n" % args.max_detail_chars)
          return 1
@@ -855,7 +1044,7 @@ index c1899b8..e222673 100755
      work_dir = args.work_dir.strip() if args.work_dir else ""
      incident_tsv_paths = []
      conv_dir = os.path.join(work_dir, "01_converted_tsv") if work_dir else ""
-@@ -2683,9 +2953,12 @@ def main(argv=None):
+@@ -2683,9 +3026,12 @@ def main(argv=None):
          if args.max_items and args.max_items > 0:
              targets = targets[:args.max_items]
          target_keys = set(inc_key(t["no"]) for t in targets if inc_key(t["no"]))
@@ -870,7 +1059,7 @@ index c1899b8..e222673 100755
          )
  
      def _export_one_inc(idx, src_path, items, _sheet_name):
-@@ -2765,23 +3038,30 @@ def main(argv=None):
+@@ -2765,23 +3111,30 @@ def main(argv=None):
          if args.max_items and args.max_items > 0:
              targets = targets[:args.max_items]
  
@@ -907,7 +1096,7 @@ index c1899b8..e222673 100755
              pool=pool,
              matcher=matcher,
              mode="dry-run",
-@@ -2800,6 +3080,9 @@ def main(argv=None):
+@@ -2800,6 +3153,9 @@ def main(argv=None):
              sample_top_k=args.sample_top_k,
              sample_top_p=args.sample_top_p,
              prompt_mode=args.prompt_mode,
@@ -917,12 +1106,14 @@ index c1899b8..e222673 100755
          )
          if previews:
              no, sp, up = previews[0]
-@@ -2820,22 +3103,36 @@ def main(argv=None):
+@@ -2820,22 +3176,38 @@ def main(argv=None):
          sys.stderr.write("[3/3] DRY-RUN 완료 (실제 AI 호출 및 최종 TSV 생성은 생략됨)\n")
          return 0
  
 +    eff_model_label = LAYA_MODEL_LABEL if args.laya_url else args.model
-+    eff_think_label = "n/a" if args.laya_url else args.think
++    eff_adv_active = bool(args.adv and not args.laya_url and run_mode in ("ai", "hybrid"))
++    eff_adv_think = resolve_adv_think(args.think, args.adv_think) if eff_adv_active else ""
++    eff_think_label = ("low->%s(ADV)" % eff_adv_think) if eff_adv_active else ("n/a" if args.laya_url else args.think)
      if run_mode == "hybrid":
 -        sys.stderr.write(
 -            "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 대상 %d건)...\n"
@@ -936,7 +1127,7 @@ index c1899b8..e222673 100755
 +        else:
 +            sys.stderr.write(
 +                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
-+                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
++                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
 +            )
      elif run_mode == "ai":
 -        sys.stderr.write(
@@ -951,7 +1142,7 @@ index c1899b8..e222673 100755
 +        else:
 +            sys.stderr.write(
 +                "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
-+                % (args.model, args.think, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
++                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
 +            )
      else:
 -        sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 대상 %d건)...\n" % len(targets))
@@ -965,7 +1156,7 @@ index c1899b8..e222673 100755
      if args.output != "-":
          out_parent = os.path.dirname(os.path.abspath(args.output))
          if out_parent:
-@@ -2848,7 +3145,7 @@ def main(argv=None):
+@@ -2848,7 +3220,7 @@ def main(argv=None):
          ai_dir = os.path.join(work_dir, "02_ai_calls")
          os.makedirs(ai_dir, exist_ok=True)
          with open(os.path.join(ai_dir, "system_prompt.txt"), "w", encoding="utf-8") as f:
@@ -974,7 +1165,7 @@ index c1899b8..e222673 100755
          ai_log_path = os.path.join(ai_dir, "ai_log.jsonl")
          ai_log_fp = open(ai_log_path, "w", encoding="utf-8")
  
-@@ -2864,7 +3161,7 @@ def main(argv=None):
+@@ -2864,7 +3236,7 @@ def main(argv=None):
              out_fp.write("\t".join(tsv_cell(c) for c in row_out[:col_count]) + "\n")
              out_fp.flush()
  
@@ -983,17 +1174,19 @@ index c1899b8..e222673 100755
          process_targets(
              targets=targets,
              pool=pool,
-@@ -2889,6 +3186,9 @@ def main(argv=None):
+@@ -2889,6 +3261,11 @@ def main(argv=None):
              ai_log_fp=ai_log_fp,
              stats_out=stage2_stats,
              prompt_mode=args.prompt_mode,
 +            laya_url=args.laya_url,
 +            laya_workers=args.laya_workers,
 +            laya_sure_threshold=args.laya_sure_threshold,
++            adv=args.adv,
++            adv_think=args.adv_think,
          )
      except KeyboardInterrupt:
          interrupted = True
-@@ -2907,8 +3207,8 @@ def main(argv=None):
+@@ -2907,8 +3284,8 @@ def main(argv=None):
              start_row=args.start_row,
              target_min=matcher.target_min,
              run_mode=run_mode,

@@ -1606,6 +1606,129 @@ class TestWorklogAiTsv(unittest.TestCase):
         self.assertEqual(0, res_dry.returncode, res_dry.stderr)
         self.assertIn("[대상 번호: REQ9000001]", res_dry.stdout)
 
+    def test_adv_advisor_mode_in_ai_and_hybrid(self):
+        self.assertEqual("medium", w.resolve_adv_think("low", ""))
+        self.assertEqual("medium", w.resolve_adv_think("default", ""))
+        self.assertEqual("high", w.resolve_adv_think("high", ""))
+        self.assertEqual("xhigh", w.resolve_adv_think("low", "xhigh"))
+
+        recorded = []
+
+        class AdvMockHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                recorded.append(body)
+                msg = body["messages"][1]["content"]
+                th = body.get("think", "")
+                if "REQ9000001" in msg:
+                    # 1차 low에서 바로 sure -> 어드바이저 재호출 없어야 함
+                    ai_obj = {"candidate_id": 0, "confidence": "sure"}
+                elif "REQ9200001" in msg:
+                    # 1차 low에서는 unsure -> 어드바이저(medium/high)에서 sure 확정
+                    ai_obj = {"candidate_id": 1, "confidence": "unsure" if th == "low" else "sure"}
+                else:
+                    # 1차 low에서는 -1(매칭없음) -> 어드바이저에서 1 확정
+                    ai_obj = {"candidate_id": -1, "confidence": "unsure"} if th == "low" else {"candidate_id": 1, "confidence": "sure"}
+                resp = json.dumps({"message": {"content": json.dumps(ai_obj)}}, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def log_message(self, fmt, *args):
+                return
+
+        inc_adv = os.path.join(self.tmpdir, "inc_adv.xlsx")
+        make_test_xlsx(
+            inc_adv,
+            [
+                (
+                    "목록",
+                    "visible",
+                    [
+                        ["인시던트 목록"],
+                        ["우선순위", "상태", "번호", "분류", "등록일", "담당", "접수", "요청자/부서", "제목", "위치", "상세 내용"],
+                        ["보통", "완료", "REQ9000001", "서버", "", "", "", "가나다/팀", "", "", "가상 서버 web01 등 12대, Rocky 8.10 재설치 부탁드립니다."],
+                        ["보통", "완료", "REQ9200001", "서버", "", "", "", "홍길동/팀", "", "", "간단 요청 애매1 확인"],
+                        ["보통", "완료", "REQ9200002", "서버", "", "", "", "김철수/팀", "", "", "간단 요청 애매2 확인"],
+                    ],
+                    {},
+                ),
+            ],
+        )
+        t_adv = os.path.join(self.tmpdir, "targets_adv.txt")
+        with open(t_adv, "w", encoding="utf-8") as f:
+            f.write("2026-12-28 REQ9000001\n2026-12-28 REQ9200001\n2026-12-28 REQ9200002\n")
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), AdvMockHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            script_sh = os.path.join(ROOT_DIR, "script.sh")
+            # 1) 일반(ai) 모드 + --adv (기본 medium)
+            out_ai = os.path.join(self.tmpdir, "adv_ai.tsv")
+            res_ai = subprocess.run(
+                [
+                    "bash", script_sh, "--mode", "ai", "--adv",
+                    "--host", "127.0.0.1:%d" % port,
+                    "--ref", self.ref_path, "--incident", inc_adv,
+                    "--targets", t_adv, "--output", out_ai,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_ai.returncode, res_ai.stderr)
+            self.assertIn("think=low->medium(ADV)", res_ai.stderr)
+            self.assertIn("어드바이저 재판단 중... (think=medium)", res_ai.stderr)
+            # REQ9000001: low 1회 / REQ9200001: low+medium 2회 / REQ9200002: low+medium 2회 => 총 5회
+            self.assertEqual(["low", "low", "medium", "low", "medium"], [r.get("think") for r in recorded])
+            with open(out_ai, "r", encoding="utf-8-sig") as f:
+                ai_lines = f.read().splitlines()
+            self.assertNotIn("어드바이저", ai_lines[1].split("\t")[10])
+            self.assertIn("어드바이저(medium)", ai_lines[2].split("\t")[10])
+            self.assertIn("어드바이저(medium)", ai_lines[3].split("\t")[10])
+            with open(os.path.join(self.tmpdir, "adv_ai_work", "02_ai_calls", "ai_log.jsonl"), "r", encoding="utf-8") as f:
+                ai_logs = [json.loads(ln) for ln in f if ln.strip()]
+            self.assertEqual([False, True, True], [r.get("adv_used") for r in ai_logs])
+            self.assertEqual(["", "unsure", "no_match"], [r.get("adv_trigger") for r in ai_logs])
+            with open(os.path.join(self.tmpdir, "adv_ai_work", "03_final_summary", "최종요약.txt"), "r", encoding="utf-8-sig") as f:
+                ai_sum = f.read()
+            self.assertIn("어드바이저=2", ai_sum)
+
+            # 2) 하이브리드(hybrid) 모드 + --adv --think high (규칙확정 1건 생략, 애매 2건만 low->high)
+            recorded[:] = []
+            out_hyb = os.path.join(self.tmpdir, "adv_hyb.tsv")
+            res_hyb = subprocess.run(
+                [
+                    "bash", script_sh, "--mode", "hybrid", "--adv", "--think", "high",
+                    "--host", "127.0.0.1:%d" % port,
+                    "--ref", self.ref_path, "--incident", inc_adv,
+                    "--targets", t_adv, "--output", out_hyb,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res_hyb.returncode, res_hyb.stderr)
+            self.assertIn("think=low->high(ADV)", res_hyb.stderr)
+            # REQ9000001 규칙확정(AI생략), 애매 2건 각각 low->high => 총 4회
+            self.assertEqual(["low", "high", "low", "high"], [r.get("think") for r in recorded])
+            with open(out_hyb, "r", encoding="utf-8-sig") as f:
+                hyb_lines = f.read().splitlines()
+            self.assertIn("규칙확정(", hyb_lines[1].split("\t")[10])
+            self.assertIn("어드바이저(high)", hyb_lines[2].split("\t")[10])
+            self.assertIn("어드바이저(high)", hyb_lines[3].split("\t")[10])
+
+            # 3) 잘못된 --adv-think 차단
+            res_bad = subprocess.run(
+                ["bash", script_sh, "--dry-run", "--adv", "--adv-think", "bad", "--ref", self.ref_path, "--incident", inc_adv],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertNotEqual(0, res_bad.returncode)
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")
         with open(py_path, "r", encoding="utf-8") as f:
