@@ -1729,6 +1729,67 @@ class TestWorklogAiTsv(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_script_sh_bare_filename_and_default_targets_txt(self):
+        import shutil
+
+        # 스크립트 폴더에 xlsx + targets.txt를 두고, 다른 cwd에서 실행해도 파일명만 입력 + Enter=targets.txt 동작 검증
+        bundle_dir = os.path.join(self.tmpdir, "script_dir_case")
+        other_cwd = os.path.join(self.tmpdir, "other_cwd")
+        os.makedirs(bundle_dir, exist_ok=True)
+        os.makedirs(other_cwd, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT_DIR, "script.sh"), os.path.join(bundle_dir, "script.sh"))
+        shutil.copy2(os.path.join(ROOT_DIR, "worklog_ai_tsv.py"), os.path.join(bundle_dir, "worklog_ai_tsv.py"))
+        shutil.copy2(self.ref_path, os.path.join(bundle_dir, "기준표.xlsx"))
+        shutil.copy2(self.inc_path, os.path.join(bundle_dir, "인시던트목록.xlsx"))
+        with open(os.path.join(bundle_dir, "targets.txt"), "w", encoding="utf-8") as f:
+            f.write("2026-12-28 REQ9000001\n")
+
+        # 1) 3번 메뉴에서 Enter만 입력 -> 기본 targets.txt 자동 선택
+        out_enter = os.path.join(other_cwd, "bare_enter.tsv")
+        inp_enter = "\n".join([
+            "기준표.xlsx",
+            "인시던트목록.xlsx",
+            "",
+            "",         # 3) Enter = targets.txt
+            "",         # 4) settings skip
+            out_enter,  # 5) output
+            "3",        # 6) rule-only
+        ]) + "\n"
+        res1 = subprocess.run(
+            ["bash", os.path.join(bundle_dir, "script.sh")],
+            input=inp_enter, cwd=other_cwd,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res1.returncode, res1.stderr)
+        self.assertIn("기본 대상 파일 선택됨", res1.stdout)
+        with open(out_enter, "r", encoding="utf-8-sig") as f:
+            lines1 = f.read().splitlines()
+        self.assertEqual(2, len(lines1))  # header + REQ9000001 only (targets.txt 필터 적용됨)
+        self.assertEqual("REQ9000001", lines1[1].split("\t")[8])
+
+        # 2) 3번 메뉴에서 1 선택 후 Enter -> 기본 targets.txt 자동 선택
+        out_opt1 = os.path.join(other_cwd, "bare_opt1.tsv")
+        inp_opt1 = "\n".join([
+            "기준표.xlsx",
+            "인시던트목록.xlsx",
+            "",
+            "1",
+            "",         # Enter = targets.txt
+            "",
+            out_opt1,
+            "3",
+        ]) + "\n"
+        res2 = subprocess.run(
+            ["bash", os.path.join(bundle_dir, "script.sh")],
+            input=inp_opt1, cwd=other_cwd,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res2.returncode, res2.stderr)
+        with open(out_opt1, "r", encoding="utf-8-sig") as f:
+            lines2 = f.read().splitlines()
+        self.assertEqual(2, len(lines2))
+        self.assertEqual("REQ9000001", lines2[1].split("\t")[8])
+
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")
         with open(py_path, "r", encoding="utf-8") as f:

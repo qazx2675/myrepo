@@ -118,6 +118,25 @@ usage() {
 EOF
 }
 
+# 현재 폴더 또는 스크립트 폴더(SCRIPT_DIR) 기준으로 파일명만 입력해도 자동 탐색
+resolve_input_file() {
+  local p
+  p="$(clean_path "$1")"
+  if [[ -z "$p" ]]; then
+    printf ''
+    return 0
+  fi
+  if [[ -f "$p" ]]; then
+    printf '%s' "$p"
+    return 0
+  fi
+  if [[ "$p" != */* && -f "${SCRIPT_DIR}/${p}" ]]; then
+    printf '%s' "${SCRIPT_DIR}/${p}"
+    return 0
+  fi
+  printf '%s' "$p"
+}
+
 read_required_file() {
   local label="$1"
   local input=""
@@ -126,9 +145,9 @@ read_required_file() {
       printf '\n[ERROR] 입력이 종료되었습니다(%s).\n' "$label" >&2
       return 1
     fi
-    input="$(clean_path "$input")"
+    input="$(resolve_input_file "$input")"
     if [[ -z "$input" ]]; then
-      printf '[WARN] 필수 파일입니다. 경로를 입력하세요.\n' >&2
+      printf '[WARN] 필수 파일입니다. 파일명 또는 경로를 입력하세요.\n' >&2
       continue
     fi
     if [[ ! -f "$input" ]]; then
@@ -171,14 +190,14 @@ main() {
   while (( $# > 0 )); do
     case "$1" in
       --ref)
-        require_opt_arg "$1" "$#"; ref_file="$(clean_path "$2")"; cli_specified=1; shift 2 ;;
+        require_opt_arg "$1" "$#"; ref_file="$(resolve_input_file "$2")"; cli_specified=1; shift 2 ;;
       --history)
-        require_opt_arg "$1" "$#"; hist_file="$(clean_path "$2")"; cli_specified=1; shift 2 ;;
+        require_opt_arg "$1" "$#"; hist_file="$(resolve_input_file "$2")"; cli_specified=1; shift 2 ;;
       --incident)
         require_opt_arg "$1" "$#"; cli_specified=1; shift
         local got_inc=0
         while (( $# > 0 )) && [[ "$1" != --* && "$1" != "-h" ]]; do
-          inc_files+=("$(clean_path "$1")")
+          inc_files+=("$(resolve_input_file "$1")")
           got_inc=1
           shift
         done
@@ -188,9 +207,9 @@ main() {
         fi
         ;;
       --targets)
-        require_opt_arg "$1" "$#"; targets_file="$(clean_path "$2")"; shift 2 ;;
+        require_opt_arg "$1" "$#"; targets_file="$(resolve_input_file "$2")"; shift 2 ;;
       --settings)
-        require_opt_arg "$1" "$#"; settings_file="$(clean_path "$2")"; shift 2 ;;
+        require_opt_arg "$1" "$#"; settings_file="$(resolve_input_file "$2")"; shift 2 ;;
       --output)
         require_opt_arg "$1" "$#"; output_file="$(clean_path "$2")"; output_explicit=1; shift 2 ;;
       --work-dir)
@@ -299,16 +318,16 @@ main() {
   if [[ "$no_prompt" -eq 0 ]]; then
     if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
       printf '=== [1/3] .xlsx->.tsv 변환 -> [2/3] 하이브리드/AI 프롬프트 호출 -> [3/3] 정리·최종 결과 ===\n'
-      printf '※ 파일 경로에 공백이 있으면 따옴표로 감싸거나 그대로 붙여넣어도 됩니다. (과거업무량 제외)\n\n'
+      printf '※ 같은 폴더(현재/스크립트 경로)의 파일은 경로 없이 파일명만 입력해도 됩니다. (과거업무량 제외)\n\n'
     fi
 
     if [[ -z "$ref_file" ]]; then
-      ref_file="$(read_required_file "1) 기준표.xlsx 경로")"
+      ref_file="$(read_required_file "1) 기준표.xlsx 파일명 또는 경로")"
       printf '   -> 선택됨: %s\n' "$ref_file"
     fi
 
     if (( ${#inc_files[@]} == 0 )); then
-      printf '2) 인시던트목록.xlsx 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
+      printf '2) 인시던트목록.xlsx 파일명 또는 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
       local idx=1 line=""
       while true; do
         if (( idx == 1 )); then
@@ -320,7 +339,7 @@ main() {
             break
           fi
         fi
-        line="$(clean_path "$line")"
+        line="$(resolve_input_file "$line")"
         if [[ -z "$line" ]]; then
           if (( ${#inc_files[@]} == 0 )); then
             printf '[WARN] 최소 1개 이상의 인시던트목록 파일이 필요합니다.\n' >&2
@@ -354,25 +373,62 @@ main() {
     if [[ "$cli_specified" -eq 0 ]]; then
       if [[ -z "$targets_file" ]]; then
         printf '\n3) 처리 대상(날짜 인시던트번호) 입력 방식 선택\n'
-        printf '   [1] targets.txt 파일 경로 지정 (권장 — 일치하는 인시던트만 남기고 무관 행 전부 제외)\n'
+        printf '   [Enter / 1] targets.txt 파일 사용 (기본값=targets.txt — 일치 행만 유지, 무관 행 전부 제외)\n'
         printf '   [2] 날짜 인시던트번호 직접 여러 줄 붙여넣기 (일치 행만 유지, 빈 줄 입력 시 종료)\n'
-        printf '   [Enter] 인시던트 파일 전체 처리 (대량 파일이면 AI 시간 매우 오래 걸림 주의)\n'
+        printf '   [3] 인시던트 파일 전체 처리 (대상 필터 없음, 대량 파일 주의)\n'
         local t_choice=""
-        if read -r -p "   선택 [Enter/1/2]: " t_choice; then
+        if read -r -p "   선택 [Enter=targets.txt / 1 / 2 / 3]: " t_choice; then
           t_choice="$(clean_path "$t_choice")"
           case "$t_choice" in
+            "")
+              local default_tp=""
+              default_tp="$(resolve_input_file "targets.txt")"
+              if [[ -f "$default_tp" ]]; then
+                targets_file="$default_tp"
+                printf '   -> 기본 대상 파일 선택됨: %s\n' "$targets_file"
+              else
+                printf '[WARN] 기본 파일 targets.txt 를 찾을 수 없습니다. (다른 파일명 입력 또는 Enter=전체 처리)\n' >&2
+                local tp=""
+                while true; do
+                  if ! read -r -p "   대상 파일명 또는 경로 (전체 처리 Enter): " tp; then
+                    break
+                  fi
+                  tp="$(resolve_input_file "$tp")"
+                  if [[ -z "$tp" ]]; then
+                    break
+                  fi
+                  if [[ -f "$tp" ]]; then
+                    targets_file="$tp"
+                    printf '   -> 선택됨: %s\n' "$targets_file"
+                    break
+                  fi
+                  printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$tp" >&2
+                done
+              fi
+              ;;
             1)
               local tp=""
               while true; do
-                if ! read -r -p "   targets.txt 경로 (건너뛰기 Enter): " tp; then
+                if ! read -r -p "   대상 파일명 또는 경로 (Enter = targets.txt): " tp; then
                   break
                 fi
-                tp="$(clean_path "$tp")"
-                if [[ -z "$tp" ]]; then
+                if [[ -z "$(clean_path "$tp")" ]]; then
+                  tp="$(resolve_input_file "targets.txt")"
+                  if [[ -f "$tp" ]]; then
+                    targets_file="$tp"
+                    printf '   -> 기본 대상 파일 선택됨: %s\n' "$targets_file"
+                    break
+                  fi
+                  printf '[WARN] 기본 파일 targets.txt 를 찾을 수 없습니다. 파일명을 입력하거나 건너뛰려면 - 입력\n' >&2
+                  continue
+                fi
+                if [[ "$(clean_path "$tp")" == "-" ]]; then
                   break
                 fi
+                tp="$(resolve_input_file "$tp")"
                 if [[ -f "$tp" ]]; then
                   targets_file="$tp"
+                  printf '   -> 선택됨: %s\n' "$targets_file"
                   break
                 fi
                 printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$tp" >&2
@@ -398,14 +454,19 @@ main() {
                 TEMP_TARGETS_FILE=""
               fi
               ;;
+            3)
+              ;;
+            *)
+              printf '   [WARN] 알 수 없는 선택(%s) — 대상 필터 없이 전체 처리합니다.\n' "$t_choice" >&2
+              ;;
           esac
         fi
       fi
 
       if [[ -z "$settings_file" ]]; then
         local sp=""
-        if read -r -p "4) (선택) 업무량_설정.json 경로 (없으면 Enter): " sp; then
-          sp="$(clean_path "$sp")"
+        if read -r -p "4) (선택) 업무량_설정.json 파일명 또는 경로 (없으면 Enter): " sp; then
+          sp="$(resolve_input_file "$sp")"
           if [[ -n "$sp" ]]; then
             if [[ -f "$sp" ]]; then
               settings_file="$sp"
