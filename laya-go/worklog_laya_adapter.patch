@@ -1,5 +1,5 @@
 diff --git a/script.sh b/script.sh
-index c882abe..5867e23 100755
+index c882abe..9cc0da5 100755
 --- a/script.sh
 +++ b/script.sh
 @@ -13,6 +13,10 @@ RUN_MODE="${RUN_MODE:-hybrid}"
@@ -13,7 +13,7 @@ index c882abe..5867e23 100755
  # 프롬프트 모드: id-only (기본, AI는 ID+confidence만 출력·문장은 파이썬 치환)
  #               | compact (초단축+work 출력) | full (상세 규칙+reason 출력)
  PROMPT_MODE="${PROMPT_MODE:-id-only}"
-@@ -20,7 +24,7 @@ PROMPT_MODE="${PROMPT_MODE:-id-only}"
+@@ -20,15 +24,20 @@ PROMPT_MODE="${PROMPT_MODE:-id-only}"
  TOP_K="${TOP_K:-6}"
  # AI 프롬프트에 넣을 상세 본문 최대 글자 수 (규칙 채점·슬롯 추출은 원문 전체 사용)
  MAX_DETAIL_CHARS="${MAX_DETAIL_CHARS:-1500}"
@@ -22,8 +22,28 @@ index c882abe..5867e23 100755
  NUM_CTX="${NUM_CTX:-}"
  # 기본 Ollama 모델명 (fix_glimmer_thinking.sh / 신규 setup_ollama_glimmer.sh 생성 태그)
  DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
-@@ -84,23 +88,28 @@ usage() {
-   --ref PATH                     기준표.xlsx 경로 (필수)
+ # 단계별 산출물 폴더 저장 여부 (1=01_converted_tsv / 02_ai_calls / 03_final_summary 저장, 0=미저장)
+ SAVE_STAGE_FILES="${SAVE_STAGE_FILES:-1}"
++# 기준표 캐시 JSON 경로 (최초 1회 로드 후 자동 저장·재사용, 비워두면 캐시 미사용)
++REF_CACHE="${REF_CACHE-__DEFAULT__}"
+ # ============================================================================
+ 
+ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++if [[ "$REF_CACHE" == "__DEFAULT__" ]]; then
++  REF_CACHE="${SCRIPT_DIR}/.worklog_ref_cache.json"
++fi
+ PY_SCRIPT="${SCRIPT_DIR}/worklog_ai_tsv.py"
+ TEMP_TARGETS_FILE=""
+ 
+@@ -81,26 +90,34 @@ usage() {
+   [3/3] 정리·최종 결과 생성      (최종 TSV + <work_dir>/03_final_summary/)
+ 
+ 옵션:
+-  --ref PATH                     기준표.xlsx 경로 (필수)
++  --ref PATH                     기준표 파일 경로 (sabu1.txt 탭구분 텍스트 또는 .xlsx, 최초 1회 로드 후 캐시 재사용)
++  --ref-cache PATH               기준표 캐시 JSON 경로 (기본: <스크립트폴더>/.worklog_ref_cache.json)
++  --refresh-ref                  저장된 기준표 캐시를 무시하고 --ref 파일을 다시 읽어 캐시 갱신
++  --no-ref-cache                 기준표 캐시를 읽거나 저장하지 않음
    --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
    --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
 -  --targets PATH                 날짜 인시던트번호 목록 (지정 시 C열 정확 일치 행만 유지)
@@ -54,7 +74,7 @@ index c882abe..5867e23 100755
    --no-prompt                    누락값이 있어도 대화형 질문 없이 즉시 실패
    --dry-run                      Ollama를 호출하지 않고 첫 건 프롬프트 미리보기만 출력
    -h, --help                     도움말 출력
-@@ -109,6 +118,25 @@ usage() {
+@@ -109,6 +126,25 @@ usage() {
  EOF
  }
  
@@ -80,7 +100,7 @@ index c882abe..5867e23 100755
  read_required_file() {
    local label="$1"
    local input=""
-@@ -117,9 +145,9 @@ read_required_file() {
+@@ -117,9 +153,9 @@ read_required_file() {
        printf '\n[ERROR] 입력이 종료되었습니다(%s).\n' "$label" >&2
        return 1
      fi
@@ -92,7 +112,16 @@ index c882abe..5867e23 100755
        continue
      fi
      if [[ ! -f "$input" ]]; then
-@@ -142,8 +170,13 @@ main() {
+@@ -133,6 +169,8 @@ read_required_file() {
+ 
+ main() {
+   local ref_file=""
++  local ref_cache="$REF_CACHE"
++  local refresh_ref=0
+   local hist_file=""
+   local -a inc_files=()
+   local targets_file=""
+@@ -142,8 +180,13 @@ main() {
    local work_dir=""
    local no_work_dir=0
    local host="127.0.0.1:11434"
@@ -106,12 +135,18 @@ index c882abe..5867e23 100755
    local prompt_mode="$PROMPT_MODE"
    local top_k="$TOP_K"
    local max_detail_chars="$MAX_DETAIL_CHARS"
-@@ -157,14 +190,14 @@ main() {
+@@ -157,14 +200,20 @@ main() {
    while (( $# > 0 )); do
      case "$1" in
        --ref)
 -        require_opt_arg "$1" "$#"; ref_file="$(clean_path "$2")"; cli_specified=1; shift 2 ;;
 +        require_opt_arg "$1" "$#"; ref_file="$(resolve_input_file "$2")"; cli_specified=1; shift 2 ;;
++      --ref-cache)
++        require_opt_arg "$1" "$#"; ref_cache="$(clean_path "$2")"; shift 2 ;;
++      --refresh-ref)
++        refresh_ref=1; shift ;;
++      --no-ref-cache)
++        ref_cache=""; shift ;;
        --history)
 -        require_opt_arg "$1" "$#"; hist_file="$(clean_path "$2")"; cli_specified=1; shift 2 ;;
 +        require_opt_arg "$1" "$#"; hist_file="$(resolve_input_file "$2")"; cli_specified=1; shift 2 ;;
@@ -124,7 +159,7 @@ index c882abe..5867e23 100755
            got_inc=1
            shift
          done
-@@ -174,9 +207,9 @@ main() {
+@@ -174,9 +223,9 @@ main() {
          fi
          ;;
        --targets)
@@ -136,7 +171,7 @@ index c882abe..5867e23 100755
        --output)
          require_opt_arg "$1" "$#"; output_file="$(clean_path "$2")"; output_explicit=1; shift 2 ;;
        --work-dir)
-@@ -185,10 +218,20 @@ main() {
+@@ -185,10 +234,20 @@ main() {
          no_work_dir=1; shift ;;
        --host)
          require_opt_arg "$1" "$#"; host="$2"; shift 2 ;;
@@ -157,7 +192,7 @@ index c882abe..5867e23 100755
        --prompt-mode)
          require_opt_arg "$1" "$#"; prompt_mode="$2"; shift 2 ;;
        --top-k)
-@@ -224,6 +267,13 @@ main() {
+@@ -224,6 +283,13 @@ main() {
        exit 1
        ;;
    esac
@@ -171,7 +206,7 @@ index c882abe..5867e23 100755
    case "$prompt_mode" in
      id-only|compact|full) ;;
      *)
-@@ -245,6 +295,14 @@ main() {
+@@ -245,6 +311,14 @@ main() {
        exit 1
      fi
    fi
@@ -186,7 +221,7 @@ index c882abe..5867e23 100755
  
    if ! command -v python3 >/dev/null 2>&1; then
      printf '[ERROR] python3 명령을 찾을 수 없습니다. (RHEL 8 표준: sudo dnf install -y python3)\n' >&2
-@@ -260,80 +318,166 @@ main() {
+@@ -260,80 +334,176 @@ main() {
    if [[ "$no_prompt" -eq 0 ]]; then
      if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
        printf '=== [1/3] .xlsx->.tsv 변환 -> [2/3] 하이브리드/AI 프롬프트 호출 -> [3/3] 정리·최종 결과 ===\n'
@@ -194,19 +229,29 @@ index c882abe..5867e23 100755
 +      printf '※ 같은 폴더(현재/스크립트 경로)의 파일은 경로 없이 파일명만 입력해도 됩니다. (과거업무량 제외)\n\n'
      fi
  
-+    # 1) 기준표: 현재/스크립트 경로에 sabu1.xlsx 가 있으면 자동 선택, 없으면 직접 입력 (서브셸 없이 read)
++    # 1) 기준표: sabu1.txt(우선) / sabu1.xlsx 또는 저장된 캐시 자동 선택, 없으면 직접 입력 (서브셸 없이 read)
      if [[ -z "$ref_file" ]]; then
 -      ref_file="$(read_required_file "1) 기준표.xlsx 경로")"
 -      printf '   -> 선택됨: %s\n' "$ref_file"
 +      local auto_ref=""
-+      auto_ref="$(resolve_input_file "sabu1.xlsx")"
-+      if [[ -f "$auto_ref" ]]; then
++      auto_ref="$(resolve_input_file "sabu1.txt")"
++      if [[ ! -f "$auto_ref" ]]; then
++        auto_ref="$(resolve_input_file "sabu1.xlsx")"
++      fi
++      if [[ "$refresh_ref" -eq 0 && -n "$ref_cache" && -f "$ref_cache" ]]; then
++        if [[ -f "$auto_ref" ]]; then
++          ref_file="$auto_ref"
++          printf '1) 기준표 자동 선택됨: %s (변경 없으면 저장된 캐시 재사용)\n' "$ref_file"
++        else
++          printf '1) 저장된 기준표 캐시 재사용: %s (교체 시 --refresh-ref 또는 --ref sabu1.txt)\n' "$ref_cache"
++        fi
++      elif [[ "$refresh_ref" -eq 0 && -f "$auto_ref" ]]; then
 +        ref_file="$auto_ref"
-+        printf '1) 기준표 자동 선택됨: %s\n' "$ref_file"
++        printf '1) 기준표 자동 선택됨: %s (최초 1회 로드 후 캐시 저장)\n' "$ref_file"
 +      else
 +        local ref_in=""
 +        while true; do
-+          if ! read -r -p "1) 기준표.xlsx 파일명 또는 경로: " ref_in; then
++          if ! read -r -p "1) 기준표(sabu1.txt 또는 .xlsx) 파일명 또는 경로: " ref_in; then
 +            printf '\n[ERROR] 입력이 종료되었습니다(기준표).\n' >&2
 +            exit 1
 +          fi
@@ -395,7 +440,7 @@ index c882abe..5867e23 100755
                    break
                  fi
                  printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$tp" >&2
-@@ -359,42 +503,26 @@ main() {
+@@ -359,42 +529,26 @@ main() {
                  TEMP_TARGETS_FILE=""
                fi
                ;;
@@ -451,7 +496,7 @@ index c882abe..5867e23 100755
          local m_choice=""
          if read -r -p "   선택 [1/2/3/4, Enter=기본(${mode})]: " m_choice; then
            m_choice="$(clean_path "$m_choice")"
-@@ -408,6 +536,34 @@ main() {
+@@ -408,6 +562,34 @@ main() {
            esac
          fi
        fi
@@ -486,7 +531,35 @@ index c882abe..5867e23 100755
      fi
    fi
  
-@@ -457,26 +613,35 @@ main() {
+@@ -433,14 +615,24 @@ main() {
+     fi
+   fi
+ 
+-  if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
+-    printf '[ERROR] --ref 와 --incident 파일 경로가 필요합니다.\n' >&2
++  if [[ "$refresh_ref" -eq 1 && -z "$ref_file" ]]; then
++    printf '[ERROR] --refresh-ref 사용 시 --ref 기준표.xlsx 경로가 필요합니다.\n' >&2
++    usage >&2
++    exit 1
++  fi
++
++  if [[ ( -z "$ref_file" && ( -z "$ref_cache" || ! -f "$ref_cache" ) ) || ${#inc_files[@]} -eq 0 ]]; then
++    printf '[ERROR] --ref(또는 저장된 기준표 캐시) 와 --incident 파일 경로가 필요합니다.\n' >&2
+     usage >&2
+     exit 1
+   fi
+ 
+   local f
+-  for f in "$ref_file" "${inc_files[@]}"; do
++  if [[ -n "$ref_file" && ! -f "$ref_file" ]]; then
++    printf '[ERROR] 파일을 찾을 수 없습니다: %s\n' "$ref_file" >&2
++    exit 1
++  fi
++  for f in "${inc_files[@]}"; do
+     if [[ ! -f "$f" ]]; then
+       printf '[ERROR] 파일을 찾을 수 없습니다: %s\n' "$f" >&2
+       exit 1
+@@ -457,48 +649,80 @@ main() {
      exit 1
    fi
  
@@ -540,7 +613,16 @@ index c882abe..5867e23 100755
            fi
          fi
        fi
-@@ -487,14 +652,32 @@ main() {
+     fi
+   fi
+ 
++  local ref_label=""
++  if [[ -n "$ref_file" ]]; then
++    ref_label="$(basename "$ref_file")"
++  else
++    ref_label="캐시($(basename "$ref_cache"))"
++  fi
+   local hist_label="제외"
    if [[ -n "$hist_file" ]]; then
      hist_label="$(basename "$hist_file")"
    fi
@@ -566,22 +648,35 @@ index c882abe..5867e23 100755
 +  fi
 +  if [[ -n "$laya_url" ]]; then
 +    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 엔진=Laya-FP32-ONNX / workers=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
-+      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
++      "$ref_label" "$hist_label" "${#inc_files[@]}" \
 +      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
 +      "$laya_workers" "$top_k" "$max_detail_chars" "${work_dir:-미저장}" >&2
 +  else
 +    printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
-+      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
++      "$ref_label" "$hist_label" "${#inc_files[@]}" \
 +      "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
 +      "$model" "$think_label" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
 +  fi
  
    local -a cmd=(
      python3 "$PY_SCRIPT"
-@@ -509,6 +692,15 @@ main() {
+-    --ref "$ref_file"
+     --incident "${inc_files[@]}"
+     --output "$output_file"
+     --host "$host"
+@@ -509,6 +733,24 @@ main() {
      --max-detail-chars "$max_detail_chars"
      --mode "$mode"
    )
++  if [[ -n "$ref_file" ]]; then
++    cmd+=(--ref "$ref_file")
++  fi
++  if [[ -n "$ref_cache" ]]; then
++    cmd+=(--ref-cache "$ref_cache")
++  fi
++  if [[ "$refresh_ref" -eq 1 ]]; then
++    cmd+=(--refresh-ref)
++  fi
 +  if [[ "$adv_mode" == "1" ]]; then
 +    cmd+=(--adv)
 +  fi
@@ -595,7 +690,7 @@ index c882abe..5867e23 100755
      cmd+=(--num-ctx "$num_ctx")
    fi
 diff --git a/worklog_ai_tsv.py b/worklog_ai_tsv.py
-index c1899b8..fa91923 100755
+index c1899b8..1ad031d 100755
 --- a/worklog_ai_tsv.py
 +++ b/worklog_ai_tsv.py
 @@ -15,6 +15,7 @@ worklog-autofill(v0.6.3) 규칙 기반 3개 .xlsx 파싱 + Ollama(Glimmer 1.5) 
@@ -637,7 +732,233 @@ index c1899b8..fa91923 100755
  
  OLE_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
  DENY_FUNCS = set([
-@@ -1754,6 +1760,9 @@ def parse_targets_text(text, year=None):
+@@ -1459,38 +1465,7 @@ def load_reference_xlsx(path):
+             d = ref_time_cell(d_form, d_val)
+             merged.append([a, b, c, d])
+         # 처음 20행 중 A, B, C가 모두 찬 첫 줄 탐색
+-        start = len(merged)
+-        head = None
+-        for r_idx, line in enumerate(merged[:HEADER_SCAN_ROWS]):
+-            if line[0] and line[1] and line[2]:
+-                _, slots = split_template(line[2])
+-                if slots:
+-                    start = r_idx
+-                else:
+-                    start = r_idx + 1
+-                    head = [norm_header(line[0]), norm_header(line[1]), norm_header(line[2])]
+-                break
+-        parsed = []
+-        seen = {}
+-        gubun = ""
+-        detail = ""
+-        for line in merged[start:]:
+-            a, b, c, d = line[0], line[1], line[2], line[3]
+-            if head is not None and _same_header(line[:3], head):
+-                continue
+-            if a:
+-                gubun = a
+-                detail = ""
+-            if not b and not c:
+-                continue
+-            if b:
+-                detail = b
+-            key = (gubun, detail, c)
+-            if key not in seen:
+-                seen[key] = len(parsed)
+-                parsed.append({"gubun": gubun, "detail": detail, "template": c, "time": d})
+-            elif not parsed[seen[key]]["time"] and d:
+-                parsed[seen[key]]["time"] = d
++        parsed = _parse_reference_rows(merged, allow_no_header_by_time=False)
+         if first_rows is None:
+             first_rows = parsed
+         if any(split_template(r["template"])[1] for r in parsed):
+@@ -1502,6 +1477,185 @@ def load_reference_xlsx(path):
+     return out
+ 
+ 
++def _parse_reference_rows(merged, allow_no_header_by_time=False):
++    start = len(merged)
++    head = None
++    for r_idx, line in enumerate(merged[:HEADER_SCAN_ROWS]):
++        if line[0] and line[1] and line[2]:
++            _, slots = split_template(line[2])
++            is_time_data = bool(allow_no_header_by_time and re.match(r"^\d+(?:\.\d+)?$", line[3]))
++            if slots or is_time_data:
++                start = r_idx
++            else:
++                start = r_idx + 1
++                head = [norm_header(line[0]), norm_header(line[1]), norm_header(line[2])]
++            break
++    parsed = []
++    seen = {}
++    gubun = ""
++    detail = ""
++    for line in merged[start:]:
++        a, b, c, d = line[0], line[1], line[2], line[3]
++        if head is not None and _same_header(line[:3], head):
++            continue
++        if a:
++            gubun = a
++            detail = ""
++        if not b and not c:
++            continue
++        if b:
++            detail = b
++        key = (gubun, detail, c)
++        if key not in seen:
++            seen[key] = len(parsed)
++            parsed.append({"gubun": gubun, "detail": detail, "template": c, "time": d})
++        elif not parsed[seen[key]]["time"] and d:
++            parsed[seen[key]]["time"] = d
++    return parsed
++
++
++def load_reference_tsv(path):
++    """탭 구분 텍스트 기준표(sabu1.txt / .tsv)를 읽어 refs 리스트 반환."""
++    raw = None
++    for enc in ("utf-8-sig", "cp949", "euc-kr"):
++        try:
++            with open(path, "r", encoding=enc) as f:
++                raw = f.read()
++            break
++        except UnicodeDecodeError:
++            continue
++    if raw is None:
++        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
++            raw = f.read()
++
++    merged = []
++    for raw_line in raw.splitlines():
++        if not raw_line.strip():
++            continue
++        cols = raw_line.split("\t")
++        a = cols[0].strip() if len(cols) > 0 else ""
++        b = cols[1].strip() if len(cols) > 1 else ""
++        c = cols[2].strip() if len(cols) > 2 else ""
++        d_val = cols[3].strip() if len(cols) > 3 else ""
++        if d_val.startswith("="):
++            d = ref_time_cell(d_val, "")
++        else:
++            d = ref_time_cell("", d_val)
++        merged.append([a, b, c, d])
++    out = _parse_reference_rows(merged, allow_no_header_by_time=True)
++    if not out:
++        raise WorklogXlsxError("기준표(%s)에서 탭 구분 A(구분)/B(세부내용)/C(작업내용) 행을 찾지 못했습니다." % os.path.basename(path))
++    return out
++
++
++def load_reference_file(path):
++    """확장자에 따라 기준표(.txt/.tsv 또는 .xlsx)를 자동 로드."""
++    low = (path or "").lower()
++    if low.endswith(".txt") or low.endswith(".tsv"):
++        return load_reference_tsv(path)
++    return load_reference_xlsx(path)
++
++
++def load_reference_cache(cache_path):
++    """저장된 기준표 캐시 JSON(.worklog_ref_cache.json)을 읽어 (refs, meta) 반환."""
++    if not cache_path or not os.path.isfile(cache_path):
++        return None, {}
++    try:
++        with open(cache_path, "r", encoding="utf-8-sig") as f:
++            data = json.load(f)
++    except (OSError, ValueError):
++        return None, {}
++    if not isinstance(data, dict) or not isinstance(data.get("refs"), list) or not data["refs"]:
++        return None, {}
++    refs = []
++    for item in data["refs"]:
++        if not isinstance(item, dict):
++            continue
++        refs.append({
++            "gubun": str(item.get("gubun", "")),
++            "detail": str(item.get("detail", "")),
++            "template": str(item.get("template", "")),
++            "time": str(item.get("time", "")),
++        })
++    if not refs:
++        return None, {}
++    return refs, data
++
++
++def save_reference_cache(cache_path, refs, source_path=""):
++    """파싱된 기준표(refs)를 재사용 가능한 JSON 캐시로 저장."""
++    if not cache_path or not refs:
++        return
++    src_abs = os.path.abspath(source_path) if source_path else ""
++    src_name = os.path.basename(source_path) if source_path else ""
++    src_mtime = 0.0
++    src_size = 0
++    if source_path and os.path.isfile(source_path):
++        try:
++            st = os.stat(source_path)
++            src_mtime = float(st.st_mtime)
++            src_size = int(st.st_size)
++        except OSError:
++            pass
++    payload = {
++        "version": 1,
++        "source_name": src_name,
++        "source_path": src_abs,
++        "source_mtime": src_mtime,
++        "source_size": src_size,
++        "saved_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
++        "refs": refs,
++    }
++    parent = os.path.dirname(os.path.abspath(cache_path))
++    if parent:
++        os.makedirs(parent, exist_ok=True)
++    tmp_path = cache_path + ".tmp.%d" % os.getpid()
++    with open(tmp_path, "w", encoding="utf-8") as f:
++        json.dump(payload, f, ensure_ascii=False, indent=2)
++    os.replace(tmp_path, cache_path)
++
++
++def load_reference_with_cache(ref_path="", cache_path="", force_refresh=False):
++    """
++    기준표(.txt/.tsv/.xlsx)를 캐시와 함께 로드한다. 반환: (refs, info_msg)
++    - ref_path가 있고 cache_path가 동일(이름/크기/mtime)이면 캐시 즉시 재사용.
++    - ref_path가 바뀌었거나 캐시가 없으면 파싱 후 cache_path에 영구 저장.
++    - ref_path가 비어 있으면 저장된 cache_path를 그대로 재사용.
++    """
++    cached_refs, meta = load_reference_cache(cache_path) if cache_path else (None, {})
++    if ref_path:
++        if ref_path.lower().endswith(".json"):
++            j_refs, j_meta = load_reference_cache(ref_path)
++            if not j_refs:
++                raise WorklogXlsxError("기준표 캐시 JSON을 읽을 수 없습니다: %s" % ref_path)
++            return j_refs, "캐시 재사용(%s, %d행)" % (os.path.basename(ref_path), len(j_refs))
++        if cached_refs and not force_refresh and os.path.isfile(ref_path):
++            try:
++                st = os.stat(ref_path)
++                if (
++                    meta.get("source_name") == os.path.basename(ref_path)
++                    and int(meta.get("source_size", -1)) == int(st.st_size)
++                    and abs(float(meta.get("source_mtime", -1.0)) - float(st.st_mtime)) < 1e-3
++                ):
++                    return cached_refs, "캐시 재사용(%s, %d행)" % (meta.get("source_name") or os.path.basename(cache_path), len(cached_refs))
++            except OSError:
++                pass
++        refs = load_reference_file(ref_path)
++        if cache_path:
++            try:
++                save_reference_cache(cache_path, refs, source_path=ref_path)
++                return refs, "기준표 로드 및 캐시 저장(%s -> %s, %d행)" % (
++                    os.path.basename(ref_path), os.path.basename(cache_path), len(refs)
++                )
++            except OSError:
++                return refs, "기준표 로드(%s, %d행)" % (os.path.basename(ref_path), len(refs))
++        return refs, "기준표 로드(%s, %d행)" % (os.path.basename(ref_path), len(refs))
++    if cached_refs:
++        src_lbl = meta.get("source_name") or os.path.basename(cache_path)
++        return cached_refs, "저장된 기준표 캐시 재사용(원본 %s, %d행)" % (src_lbl, len(cached_refs))
++    raise WorklogXlsxError("기준표(--ref) 또는 저장된 기준표 캐시(--ref-cache)가 필요합니다.")
++
++
+ def _find_history_header(rows):
+     for r_idx, line in enumerate(rows[:HEADER_SCAN_ROWS]):
+         filled = sum(1 for i in range(9) if cell_at(line, i).strip() != "")
+@@ -1754,6 +1908,9 @@ def parse_targets_text(text, year=None):
                  continue
              if (not no) or (RE_INC_NO.match(tok) and not RE_INC_NO.match(no)):
                  no = tok
@@ -647,7 +968,7 @@ index c1899b8..fa91923 100755
          if not no or not any("0" <= c <= "9" for c in no):
              warnings.append("%d번째 줄: 인시던트번호가 없어 건너뜁니다." % line_no)
              continue
-@@ -2041,6 +2050,62 @@ def call_ollama_chat(
+@@ -2041,6 +2198,62 @@ def call_ollama_chat(
      return _extract_json_obj(content)
  
  
@@ -710,7 +1031,7 @@ index c1899b8..fa91923 100755
  def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
      cand = one_line(ai_infra)
      if not cand or cand == "OO":
-@@ -2052,6 +2117,50 @@ def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
+@@ -2052,6 +2265,50 @@ def _validate_infra(ai_infra, clean_detail_text, allowed_infra):
      return "OO"
  
  
@@ -761,7 +1082,7 @@ index c1899b8..fa91923 100755
  def process_targets(
      targets,
      pool,
-@@ -2060,7 +2169,7 @@ def process_targets(
+@@ -2060,7 +2317,7 @@ def process_targets(
      host=DEFAULT_HOST,
      model=DEFAULT_MODEL,
      threads=DEFAULT_THREADS,
@@ -770,7 +1091,7 @@ index c1899b8..fa91923 100755
      timeout=DEFAULT_TIMEOUT,
      top_k=DEFAULT_TOP_K,
      hist_m=DEFAULT_HIST_M,
-@@ -2077,9 +2186,20 @@ def process_targets(
+@@ -2077,9 +2334,20 @@ def process_targets(
      ai_log_fp=None,
      stats_out=None,
      prompt_mode=DEFAULT_PROMPT_MODE,
@@ -792,7 +1113,7 @@ index c1899b8..fa91923 100755
      if ai_caller is None:
          ai_caller = call_ollama_chat
  
-@@ -2089,31 +2209,51 @@ def process_targets(
+@@ -2089,31 +2357,51 @@ def process_targets(
          stats_out.setdefault("ai_no_match", 0)
          stats_out.setdefault("ai_invalid_candidate", 0)
          stats_out.setdefault("ai_error", 0)
@@ -857,7 +1178,7 @@ index c1899b8..fa91923 100755
              ])
              out_rows.append(row_out)
              if stats_out is not None:
-@@ -2121,78 +2261,45 @@ def process_targets(
+@@ -2121,78 +2409,45 @@ def process_targets(
              if on_row is not None:
                  on_row(row_out)
              if progress_stream is not None:
@@ -964,7 +1285,7 @@ index c1899b8..fa91923 100755
                          work = fill_template_from_detail(chosen_ref["template"], inc["detail"])
                          infra = "OO"
                          notes.append("AI판단(ID)")
-@@ -2221,15 +2328,6 @@ def process_targets(
+@@ -2221,15 +2476,6 @@ def process_targets(
                      ai_status = "invalid_candidate"
                      if stats_out is not None:
                          stats_out["ai_invalid_candidate"] += 1
@@ -980,7 +1301,7 @@ index c1899b8..fa91923 100755
  
          if chosen_ref is not None:
              gubun = chosen_ref["gubun"]
-@@ -2261,6 +2359,7 @@ def process_targets(
+@@ -2261,6 +2507,7 @@ def process_targets(
              inc["user"],
              inc["dept"],
              tgt["no"],
@@ -988,7 +1309,7 @@ index c1899b8..fa91923 100755
              " / ".join(notes),
          ])
          elapsed = time.time() - t0
-@@ -2269,18 +2368,27 @@ def process_targets(
+@@ -2269,18 +2516,27 @@ def process_targets(
          if ai_log_fp is not None and ai_status:
              log_rec = {
                  "idx": idx + 1,
@@ -1019,7 +1340,7 @@ index c1899b8..fa91923 100755
              ai_log_fp.write(json.dumps(log_rec, ensure_ascii=False) + "\n")
              ai_log_fp.flush()
  
-@@ -2289,18 +2397,252 @@ def process_targets(
+@@ -2289,18 +2545,252 @@ def process_targets(
              on_row(row_out)
          if progress_stream is not None:
              src_tag = (", %s" % row_src) if row_src else ""
@@ -1275,7 +1596,7 @@ index c1899b8..fa91923 100755
      buf = io.StringIO()
      buf.write("\t".join(header) + "\n")
      for r in rows:
-@@ -2317,6 +2659,8 @@ def summarize_daily_minutes(rows, target_min):
+@@ -2317,6 +2807,8 @@ def summarize_daily_minutes(rows, target_min):
      totals = collections.defaultdict(int)
      formula_cnt = collections.Counter()
      for r in rows:
@@ -1284,7 +1605,7 @@ index c1899b8..fa91923 100755
          d = r[0] or "(날짜없음)"
          t = r[5]
          if t.startswith("="):
-@@ -2356,21 +2700,36 @@ def _dedupe_notes(notes):
+@@ -2356,21 +2848,36 @@ def _dedupe_notes(notes):
      return out
  
  
@@ -1327,7 +1648,7 @@ index c1899b8..fa91923 100755
      if not status:
          return False
      tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
-@@ -2441,7 +2800,8 @@ def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_pa
+@@ -2441,7 +2948,8 @@ def export_stage1_tsvs(work_dir, refs, history, pool, inc_order, incident_tsv_pa
  
  def _count_status_metrics(rows):
      metrics = {
@@ -1337,7 +1658,7 @@ index c1899b8..fa91923 100755
          "confirmed": 0,
          "estimated": 0,
          "need_check": 0,
-@@ -2453,7 +2813,11 @@ def _count_status_metrics(rows):
+@@ -2453,7 +2961,11 @@ def _count_status_metrics(rows):
          "review_rows": 0,
      }
      for r in rows:
@@ -1350,7 +1671,7 @@ index c1899b8..fa91923 100755
          tokens = [tok.strip() for tok in status.split(" / ") if tok.strip()]
          is_need = (NEED_CHECK in tokens or r[2] == NEED_CHECK)
          is_est = ("추정" in tokens)
-@@ -2478,6 +2842,17 @@ def _count_status_metrics(rows):
+@@ -2478,6 +2990,17 @@ def _count_status_metrics(rows):
      return metrics
  
  
@@ -1368,7 +1689,7 @@ index c1899b8..fa91923 100755
  def write_stage3_outputs(
      work_dir,
      rows,
-@@ -2496,6 +2871,9 @@ def write_stage3_outputs(
+@@ -2496,6 +3019,9 @@ def write_stage3_outputs(
      hist_cnt=0,
      inc_cnt=0,
      filter_stats=None,
@@ -1378,7 +1699,7 @@ index c1899b8..fa91923 100755
  ):
      """3단계: 확인필요_목록.tsv 및 최종요약.txt 생성."""
      sum_dir = os.path.join(work_dir, "03_final_summary")
-@@ -2506,32 +2884,35 @@ def write_stage3_outputs(
+@@ -2506,32 +3032,35 @@ def write_stage3_outputs(
      review_rows = []
      for idx, r in enumerate(rows):
          if needs_review_row(r):
@@ -1421,7 +1742,7 @@ index c1899b8..fa91923 100755
      for p in stage1_paths.get("incidents", []):
          lines.append("  - 인시던트   : %s" % p)
      if filter_stats and filter_stats.get("filtered"):
-@@ -2542,6 +2923,8 @@ def write_stage3_outputs(
+@@ -2542,6 +3071,8 @@ def write_stage3_outputs(
      lines.append("  - 병합결과   : %d건 (%s)" % (inc_cnt, stage1_paths.get("incident_merged", "")))
      lines.append("")
      lines.append("[2/3] 하이브리드/AI 프롬프트 호출")
@@ -1430,7 +1751,7 @@ index c1899b8..fa91923 100755
      if run_mode == "hybrid":
          ai_calls = (
              stage2_stats.get("ai_ok", 0)
-@@ -2550,7 +2933,7 @@ def write_stage3_outputs(
+@@ -2550,7 +3081,7 @@ def write_stage3_outputs(
              + stage2_stats.get("ai_error", 0)
          )
          lines.append(
@@ -1439,7 +1760,7 @@ index c1899b8..fa91923 100755
              % (
                  stage2_stats.get("hybrid_rule", 0),
                  ai_calls,
-@@ -2558,6 +2941,7 @@ def write_stage3_outputs(
+@@ -2558,6 +3089,7 @@ def write_stage3_outputs(
                  stage2_stats.get("ai_no_match", 0),
                  stage2_stats.get("ai_invalid_candidate", 0),
                  stage2_stats.get("ai_error", 0),
@@ -1447,7 +1768,7 @@ index c1899b8..fa91923 100755
                  stage2_stats.get("missing", 0),
                  stage2_stats.get("elapsed_sec", 0.0),
              )
-@@ -2565,12 +2949,13 @@ def write_stage3_outputs(
+@@ -2565,12 +3097,13 @@ def write_stage3_outputs(
          lines.append("  - 호출 로그  : %s" % (ai_log_path or "(미저장)"))
      elif run_mode == "ai":
          lines.append(
@@ -1462,7 +1783,7 @@ index c1899b8..fa91923 100755
                  stage2_stats.get("missing", 0),
                  stage2_stats.get("elapsed_sec", 0.0),
              )
-@@ -2579,10 +2964,11 @@ def write_stage3_outputs(
+@@ -2579,10 +3112,11 @@ def write_stage3_outputs(
      else:
          lines.append("  - rule-only 모드 (AI 미호출, 규칙 처리 %d건 / 첨부없음 %d건)" % (stage2_stats.get("rule_only", 0), stage2_stats.get("missing", 0)))
  
@@ -1475,8 +1796,14 @@ index c1899b8..fa91923 100755
          "  - 첨부에 없음 %d | 중복 %d | 과거에 있음 %d | OO남음 %d | 시간 없음 %d"
          % (m["missing"], m["duplicate"], m["in_history"], m["oo_left"], m["no_time"]),
          "  - 최종 결과 TSV : %s" % output_path,
-@@ -2614,7 +3000,7 @@ def build_arg_parser():
-     p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
+@@ -2611,10 +3145,12 @@ def build_arg_parser():
+     p = argparse.ArgumentParser(
+         description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->targets 필터링 .tsv 변환 -> 하이브리드/AI 호출 -> 정리/최종 결과)"
+     )
+-    p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
++    p.add_argument("--ref", default="", help="기준표.xlsx 또는 캐시 JSON 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간; --ref-cache가 있으면 생략 가능)")
++    p.add_argument("--ref-cache", default="", help="기준표 영구 캐시 JSON 경로 (최초 1회 로드 시 자동 저장 후 이후 재사용)")
++    p.add_argument("--refresh-ref", action="store_true", help="저장된 기준표 캐시를 무시하고 --ref .xlsx를 다시 읽어 캐시 갱신")
      p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
      p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
 -    p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (지정 시 C열 정확 일치 행만 유지, 무관 행 즉시 제외)")
@@ -1484,7 +1811,7 @@ index c1899b8..fa91923 100755
      p.add_argument("--settings", default="", help="worklog-autofill 설정 내보내기 JSON (업무량_설정.json)")
      p.add_argument("--system-prompt-file", default="", help="커스텀 시스템 프롬프트 텍스트 파일")
      p.add_argument(
-@@ -2626,7 +3012,7 @@ def build_arg_parser():
+@@ -2626,7 +3162,7 @@ def build_arg_parser():
      p.add_argument("--output", default="worklog_result.tsv", help="최종 결과 TSV 경로 (- 지정 시 표준출력)")
      p.add_argument("--work-dir", default="", help="단계별 산출물 저장 폴더 (01_converted_tsv / 02_ai_calls / 03_final_summary)")
      p.add_argument("--encoding", default="utf-8-sig", help="출력 인코딩 (기본: utf-8-sig, 엑셀 한글 호환)")
@@ -1493,7 +1820,7 @@ index c1899b8..fa91923 100755
      p.add_argument("--start-row", type=int, default=2, help="TSV를 붙여넣을 엑셀 시작 행 번호 (수식 행 보정용, 기본: 2)")
      p.add_argument(
          "--mode",
-@@ -2634,16 +3020,21 @@ def build_arg_parser():
+@@ -2634,16 +3170,21 @@ def build_arg_parser():
          default=DEFAULT_MODE,
          help="실행 모드 (기본: hybrid=점수 확실 시 규칙 즉시 확정·애매한 건만 AI 호출, ai=전체 AI, rule-only=규칙만)",
      )
@@ -1518,7 +1845,7 @@ index c1899b8..fa91923 100755
      p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 6)")
      p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
      p.add_argument("--max-detail-chars", type=int, default=DEFAULT_MAX_DETAIL_CHARS, help="AI 프롬프트에 넣을 상세 내용 최대 글자 수 (기본: 1500, 0=제한없음)")
-@@ -2654,8 +3045,8 @@ def build_arg_parser():
+@@ -2654,8 +3195,8 @@ def build_arg_parser():
  
  def main(argv=None):
      args = build_arg_parser().parse_args(argv)
@@ -1529,7 +1856,7 @@ index c1899b8..fa91923 100755
          return 1
      if args.top_k < 1:
          sys.stderr.write("[ERROR] --top-k 값은 1 이상의 정수여야 합니다: %s\n" % args.top_k)
-@@ -2663,10 +3054,18 @@ def main(argv=None):
+@@ -2663,10 +3204,18 @@ def main(argv=None):
      if args.max_detail_chars < 0:
          sys.stderr.write("[ERROR] --max-detail-chars 값은 0 이상의 정수여야 합니다: %s\n" % args.max_detail_chars)
          return 1
@@ -1548,7 +1875,7 @@ index c1899b8..fa91923 100755
      sys.stderr.write("\n[1/3] .xlsx -> .tsv 변환 및 규칙 데이터 로드 중...\n")
  
      targets = None
-@@ -2683,9 +3082,12 @@ def main(argv=None):
+@@ -2683,9 +3232,12 @@ def main(argv=None):
          if args.max_items and args.max_items > 0:
              targets = targets[:args.max_items]
          target_keys = set(inc_key(t["no"]) for t in targets if inc_key(t["no"]))
@@ -1563,7 +1890,22 @@ index c1899b8..fa91923 100755
          )
  
      def _export_one_inc(idx, src_path, items, _sheet_name):
-@@ -2765,23 +3167,30 @@ def main(argv=None):
+@@ -2702,7 +3254,13 @@ def main(argv=None):
+         incident_tsv_paths.append(dst)
+ 
+     try:
+-        refs = load_reference_xlsx(args.ref)
++        refs, ref_info = load_reference_with_cache(
++            ref_path=args.ref,
++            cache_path=args.ref_cache,
++            force_refresh=args.refresh_ref,
++        )
++        if args.ref_cache or not args.ref:
++            sys.stderr.write("[INFO] 기준표: %s\n" % ref_info)
+         history = load_history_xlsx(args.history) if args.history else []
+         pool, inc_order, inc_stats = merge_incidents_with_stats(
+             args.incident, on_file=_export_one_inc, filter_keys=target_keys,
+@@ -2765,23 +3323,30 @@ def main(argv=None):
          if args.max_items and args.max_items > 0:
              targets = targets[:args.max_items]
  
@@ -1600,7 +1942,7 @@ index c1899b8..fa91923 100755
              pool=pool,
              matcher=matcher,
              mode="dry-run",
-@@ -2800,6 +3209,9 @@ def main(argv=None):
+@@ -2800,6 +3365,9 @@ def main(argv=None):
              sample_top_k=args.sample_top_k,
              sample_top_p=args.sample_top_p,
              prompt_mode=args.prompt_mode,
@@ -1610,7 +1952,7 @@ index c1899b8..fa91923 100755
          )
          if previews:
              no, sp, up = previews[0]
-@@ -2820,22 +3232,39 @@ def main(argv=None):
+@@ -2820,22 +3388,39 @@ def main(argv=None):
          sys.stderr.write("[3/3] DRY-RUN 완료 (실제 AI 호출 및 최종 TSV 생성은 생략됨)\n")
          return 0
  
@@ -1661,7 +2003,7 @@ index c1899b8..fa91923 100755
      if args.output != "-":
          out_parent = os.path.dirname(os.path.abspath(args.output))
          if out_parent:
-@@ -2848,7 +3277,7 @@ def main(argv=None):
+@@ -2848,7 +3433,7 @@ def main(argv=None):
          ai_dir = os.path.join(work_dir, "02_ai_calls")
          os.makedirs(ai_dir, exist_ok=True)
          with open(os.path.join(ai_dir, "system_prompt.txt"), "w", encoding="utf-8") as f:
@@ -1670,7 +2012,7 @@ index c1899b8..fa91923 100755
          ai_log_path = os.path.join(ai_dir, "ai_log.jsonl")
          ai_log_fp = open(ai_log_path, "w", encoding="utf-8")
  
-@@ -2864,7 +3293,7 @@ def main(argv=None):
+@@ -2864,7 +3449,7 @@ def main(argv=None):
              out_fp.write("\t".join(tsv_cell(c) for c in row_out[:col_count]) + "\n")
              out_fp.flush()
  
@@ -1679,7 +2021,7 @@ index c1899b8..fa91923 100755
          process_targets(
              targets=targets,
              pool=pool,
-@@ -2889,6 +3318,11 @@ def main(argv=None):
+@@ -2889,6 +3474,11 @@ def main(argv=None):
              ai_log_fp=ai_log_fp,
              stats_out=stage2_stats,
              prompt_mode=args.prompt_mode,
@@ -1691,7 +2033,7 @@ index c1899b8..fa91923 100755
          )
      except KeyboardInterrupt:
          interrupted = True
-@@ -2899,7 +3333,12 @@ def main(argv=None):
+@@ -2899,7 +3489,12 @@ def main(argv=None):
          if out_fp is not sys.stdout:
              out_fp.close()
  
@@ -1705,7 +2047,7 @@ index c1899b8..fa91923 100755
      if work_dir:
          summary_text, review_cnt, review_path, summary_path = write_stage3_outputs(
              work_dir=work_dir,
-@@ -2907,8 +3346,8 @@ def main(argv=None):
+@@ -2907,8 +3502,8 @@ def main(argv=None):
              start_row=args.start_row,
              target_min=matcher.target_min,
              run_mode=run_mode,
@@ -1716,7 +2058,7 @@ index c1899b8..fa91923 100755
              output_path=args.output,
              stage1_paths=stage1_paths,
              ai_log_path=ai_log_path,
-@@ -2919,6 +3358,9 @@ def main(argv=None):
+@@ -2919,6 +3514,9 @@ def main(argv=None):
              hist_cnt=len(history),
              inc_cnt=len(pool),
              filter_stats=filter_stats,
@@ -1726,7 +2068,7 @@ index c1899b8..fa91923 100755
          )
          sys.stderr.write(summary_text)
      else:
-@@ -2927,6 +3369,10 @@ def main(argv=None):
+@@ -2927,6 +3525,10 @@ def main(argv=None):
              "[INFO] 최종 결과 TSV: %s (전체 %d건 | 확정 %d | 추정 %d | 확인 필요 %d | 첨부없음 %d | OO남음 %d)\n"
              % (args.output, m["total"], m["confirmed"], m["estimated"], m["need_check"], m["missing"], m["oo_left"])
          )

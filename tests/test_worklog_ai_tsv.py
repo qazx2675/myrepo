@@ -155,6 +155,8 @@ class MockOllamaHandler(http.server.BaseHTTPRequestHandler):
 
 class TestWorklogAiTsv(unittest.TestCase):
     def setUp(self):
+        self._orig_ref_cache = os.environ.get("REF_CACHE")
+        os.environ["REF_CACHE"] = ""
         self.tmpdir = tempfile.mkdtemp()
         self.ref_path = os.path.join(self.tmpdir, "기준표.xlsx")
         self.hist_path = os.path.join(self.tmpdir, "과거업무량.xlsx")
@@ -217,6 +219,10 @@ class TestWorklogAiTsv(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+        if self._orig_ref_cache is None:
+            os.environ.pop("REF_CACHE", None)
+        else:
+            os.environ["REF_CACHE"] = self._orig_ref_cache
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_load_real_worklog_autofill_fixtures(self):
@@ -1870,6 +1876,127 @@ class TestWorklogAiTsv(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_reference_txt_and_persistent_cache_reuse_and_refresh(self):
+        import shutil
+        # 1) 헤더 포함 + 빈 A열 상속 탭 구분 sabu1.txt 파싱
+        txt_with_hdr = os.path.join(self.tmpdir, "ref_hdr.txt")
+        with open(txt_with_hdr, "w", encoding="utf-8") as f:
+            f.write(
+                "구분\t세부내용\t작업내용\t소요시간\n"
+                "서버운영\tOS 재설치\tOO 등 OO대 OS 재설치 (OO)\t120\n"
+                "\tOS 패치\tOO 서버 OS 보안 패치\t30\n"
+                "계정관리\tLDAP 변경\tOO 인프라 LDAP 계정 변경\t=XLOOKUP(D3,기준표!B:B,기준표!D:D)\n"
+            )
+        refs_hdr = w.load_reference_tsv(txt_with_hdr)
+        self.assertEqual(3, len(refs_hdr))
+        self.assertEqual("서버운영", refs_hdr[1]["gubun"])
+        self.assertEqual("120", refs_hdr[0]["time"])
+        self.assertEqual("=XLOOKUP(D3,기준표!B:B,기준표!D:D)", refs_hdr[2]["time"])
+
+        # 2) 헤더 없이 첫 행부터 데이터(숫자 소요시간)인 탭 구분 텍스트 파싱
+        txt_no_hdr = os.path.join(self.tmpdir, "ref_nohdr.txt")
+        with open(txt_no_hdr, "w", encoding="utf-8") as f:
+            f.write(
+                "서버운영\t단순점검\t서버 상태 점검\t15\n"
+                "\t백업확인\t백업 로그 확인\t20\n"
+            )
+        refs_nohdr = w.load_reference_tsv(txt_no_hdr)
+        self.assertEqual(2, len(refs_nohdr))
+        self.assertEqual("단순점검", refs_nohdr[0]["detail"])
+        self.assertEqual("서버운영", refs_nohdr[1]["gubun"])
+
+        # 3) script.sh 통합: sabu1.txt 우선 자동선택 -> 캐시 저장 -> 원본 삭제 후 캐시 자동재사용 -> 수정 시 자동갱신
+        bundle = os.path.join(self.tmpdir, "ref_cache_bundle")
+        os.makedirs(bundle, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT_DIR, "script.sh"), os.path.join(bundle, "script.sh"))
+        shutil.copy2(os.path.join(ROOT_DIR, "worklog_ai_tsv.py"), os.path.join(bundle, "worklog_ai_tsv.py"))
+        sabu_txt = os.path.join(bundle, "sabu1.txt")
+        shutil.copy2(txt_with_hdr, sabu_txt)
+        # sabu1.xlsx도 같이 있을 때 sabu1.txt가 우선 선택되는지 확인
+        shutil.copy2(self.ref_path, os.path.join(bundle, "sabu1.xlsx"))
+        shutil.copy2(self.inc_path, os.path.join(bundle, "ICDT_01.xlsx"))
+        with open(os.path.join(bundle, "targets.txt"), "w", encoding="utf-8") as f:
+            f.write("2026-12-28 REQ9000001\n")
+
+        env = dict(os.environ)
+        env.pop("REF_CACHE", None)
+        cache_file = os.path.join(bundle, ".worklog_ref_cache.json")
+
+        # Run 1: sabu1.txt 자동 선택 + 캐시 생성
+        out1 = os.path.join(bundle, "out1.tsv")
+        res1 = subprocess.run(
+            ["bash", "script.sh", "--mode", "rule-only", "--output", out1],
+            input="\n3\n", cwd=bundle, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res1.returncode, res1.stderr + res1.stdout)
+        self.assertIn("기준표 자동 선택됨: sabu1.txt", res1.stdout)
+        self.assertIn("캐시 저장", res1.stderr)
+        self.assertTrue(os.path.isfile(cache_file))
+        with open(out1, "r", encoding="utf-8-sig") as f:
+            row1 = f.read().splitlines()[1]
+        self.assertIn("OS 재설치", row1)
+
+        # 원본 sabu1.txt 및 sabu1.xlsx 모두 제거
+        os.remove(sabu_txt)
+        os.remove(os.path.join(bundle, "sabu1.xlsx"))
+
+        # Run 2: 원본 없이도 캐시 자동 재사용 (기준표 입력 질문 없음)
+        out2 = os.path.join(bundle, "out2.tsv")
+        res2 = subprocess.run(
+            ["bash", "script.sh", "--mode", "rule-only", "--output", out2],
+            input="\n3\n", cwd=bundle, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res2.returncode, res2.stderr + res2.stdout)
+        self.assertIn("저장된 기준표 캐시 재사용", res2.stdout)
+        self.assertIn("저장된 기준표 캐시 재사용", res2.stderr)
+        with open(out2, "r", encoding="utf-8-sig") as f:
+            row2 = f.read().splitlines()[1]
+        self.assertEqual(row1, row2)
+
+        # Run 3: 수정된 sabu1.txt 배치 -> mtime/size 변경 감지 후 캐시 자동 갱신
+        with open(sabu_txt, "w", encoding="utf-8") as f:
+            f.write(
+                "구분\t세부내용\t작업내용\t소요시간\n"
+                "서버운영\tOS 재설치\tOO 등 OO대 OS 재설치 (OO)\t180\n"
+            )
+        st_now = os.stat(sabu_txt)
+        os.utime(sabu_txt, (st_now.st_atime + 5, st_now.st_mtime + 5))
+        out3 = os.path.join(bundle, "out3.tsv")
+        res3 = subprocess.run(
+            ["bash", "script.sh", "--mode", "rule-only", "--output", out3],
+            input="\n3\n", cwd=bundle, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res3.returncode, res3.stderr + res3.stdout)
+        self.assertIn("캐시 저장", res3.stderr)
+        with open(out3, "r", encoding="utf-8-sig") as f:
+            cols3 = f.read().splitlines()[1].split("\t")
+        self.assertEqual("180", cols3[5])
+
+        # Run 4: --refresh-ref --ref new_ref.txt 로 강제 갱신
+        new_ref = os.path.join(bundle, "new_ref.txt")
+        with open(new_ref, "w", encoding="utf-8") as f:
+            f.write("서버운영\tOS 재설치\tOO 등 OO대 OS 재설치 (OO)\t240\n")
+        out4 = os.path.join(bundle, "out4.tsv")
+        res4 = subprocess.run(
+            [
+                "bash", "script.sh", "--no-prompt", "--mode", "rule-only",
+                "--refresh-ref", "--ref", new_ref,
+                "--incident", os.path.join(bundle, "ICDT_01.xlsx"),
+                "--targets", os.path.join(bundle, "targets.txt"),
+                "--output", out4,
+            ],
+            cwd=bundle, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(0, res4.returncode, res4.stderr + res4.stdout)
+        self.assertIn("캐시 저장", res4.stderr)
+        with open(out4, "r", encoding="utf-8-sig") as f:
+            cols4 = f.read().splitlines()[1].split("\t")
+        self.assertEqual("240", cols4[5])
 
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")

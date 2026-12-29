@@ -30,9 +30,14 @@ NUM_CTX="${NUM_CTX:-}"
 DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
 # 단계별 산출물 폴더 저장 여부 (1=01_converted_tsv / 02_ai_calls / 03_final_summary 저장, 0=미저장)
 SAVE_STAGE_FILES="${SAVE_STAGE_FILES:-1}"
+# 기준표 캐시 JSON 경로 (최초 1회 로드 후 자동 저장·재사용, 비워두면 캐시 미사용)
+REF_CACHE="${REF_CACHE-__DEFAULT__}"
 # ============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "$REF_CACHE" == "__DEFAULT__" ]]; then
+  REF_CACHE="${SCRIPT_DIR}/.worklog_ref_cache.json"
+fi
 PY_SCRIPT="${SCRIPT_DIR}/worklog_ai_tsv.py"
 TEMP_TARGETS_FILE=""
 
@@ -85,7 +90,10 @@ usage() {
   [3/3] 정리·최종 결과 생성      (최종 TSV + <work_dir>/03_final_summary/)
 
 옵션:
-  --ref PATH                     기준표.xlsx 경로 (필수)
+  --ref PATH                     기준표 파일 경로 (sabu1.txt 탭구분 텍스트 또는 .xlsx, 최초 1회 로드 후 캐시 재사용)
+  --ref-cache PATH               기준표 캐시 JSON 경로 (기본: <스크립트폴더>/.worklog_ref_cache.json)
+  --refresh-ref                  저장된 기준표 캐시를 무시하고 --ref 파일을 다시 읽어 캐시 갱신
+  --no-ref-cache                 기준표 캐시를 읽거나 저장하지 않음
   --incident PATH [PATH ...]     인시던트목록.xlsx 경로 (필수, 2개 이상 가능)
   --history PATH                 (선택) 과거업무량.xlsx 경로 (기본 제외)
   --targets PATH                 날짜 인시던트번호 목록 (날짜 한 줄=빈 행 유지, C열 정확 일치 행만 유지)
@@ -161,6 +169,8 @@ read_required_file() {
 
 main() {
   local ref_file=""
+  local ref_cache="$REF_CACHE"
+  local refresh_ref=0
   local hist_file=""
   local -a inc_files=()
   local targets_file=""
@@ -191,6 +201,12 @@ main() {
     case "$1" in
       --ref)
         require_opt_arg "$1" "$#"; ref_file="$(resolve_input_file "$2")"; cli_specified=1; shift 2 ;;
+      --ref-cache)
+        require_opt_arg "$1" "$#"; ref_cache="$(clean_path "$2")"; shift 2 ;;
+      --refresh-ref)
+        refresh_ref=1; shift ;;
+      --no-ref-cache)
+        ref_cache=""; shift ;;
       --history)
         require_opt_arg "$1" "$#"; hist_file="$(resolve_input_file "$2")"; cli_specified=1; shift 2 ;;
       --incident)
@@ -321,17 +337,27 @@ main() {
       printf '※ 같은 폴더(현재/스크립트 경로)의 파일은 경로 없이 파일명만 입력해도 됩니다. (과거업무량 제외)\n\n'
     fi
 
-    # 1) 기준표: 현재/스크립트 경로에 sabu1.xlsx 가 있으면 자동 선택, 없으면 직접 입력 (서브셸 없이 read)
+    # 1) 기준표: sabu1.txt(우선) / sabu1.xlsx 또는 저장된 캐시 자동 선택, 없으면 직접 입력 (서브셸 없이 read)
     if [[ -z "$ref_file" ]]; then
       local auto_ref=""
-      auto_ref="$(resolve_input_file "sabu1.xlsx")"
-      if [[ -f "$auto_ref" ]]; then
+      auto_ref="$(resolve_input_file "sabu1.txt")"
+      if [[ ! -f "$auto_ref" ]]; then
+        auto_ref="$(resolve_input_file "sabu1.xlsx")"
+      fi
+      if [[ "$refresh_ref" -eq 0 && -n "$ref_cache" && -f "$ref_cache" ]]; then
+        if [[ -f "$auto_ref" ]]; then
+          ref_file="$auto_ref"
+          printf '1) 기준표 자동 선택됨: %s (변경 없으면 저장된 캐시 재사용)\n' "$ref_file"
+        else
+          printf '1) 저장된 기준표 캐시 재사용: %s (교체 시 --refresh-ref 또는 --ref sabu1.txt)\n' "$ref_cache"
+        fi
+      elif [[ "$refresh_ref" -eq 0 && -f "$auto_ref" ]]; then
         ref_file="$auto_ref"
-        printf '1) 기준표 자동 선택됨: %s\n' "$ref_file"
+        printf '1) 기준표 자동 선택됨: %s (최초 1회 로드 후 캐시 저장)\n' "$ref_file"
       else
         local ref_in=""
         while true; do
-          if ! read -r -p "1) 기준표.xlsx 파일명 또는 경로: " ref_in; then
+          if ! read -r -p "1) 기준표(sabu1.txt 또는 .xlsx) 파일명 또는 경로: " ref_in; then
             printf '\n[ERROR] 입력이 종료되었습니다(기준표).\n' >&2
             exit 1
           fi
@@ -589,14 +615,24 @@ main() {
     fi
   fi
 
-  if [[ -z "$ref_file" || ${#inc_files[@]} -eq 0 ]]; then
-    printf '[ERROR] --ref 와 --incident 파일 경로가 필요합니다.\n' >&2
+  if [[ "$refresh_ref" -eq 1 && -z "$ref_file" ]]; then
+    printf '[ERROR] --refresh-ref 사용 시 --ref 기준표.xlsx 경로가 필요합니다.\n' >&2
+    usage >&2
+    exit 1
+  fi
+
+  if [[ ( -z "$ref_file" && ( -z "$ref_cache" || ! -f "$ref_cache" ) ) || ${#inc_files[@]} -eq 0 ]]; then
+    printf '[ERROR] --ref(또는 저장된 기준표 캐시) 와 --incident 파일 경로가 필요합니다.\n' >&2
     usage >&2
     exit 1
   fi
 
   local f
-  for f in "$ref_file" "${inc_files[@]}"; do
+  if [[ -n "$ref_file" && ! -f "$ref_file" ]]; then
+    printf '[ERROR] 파일을 찾을 수 없습니다: %s\n' "$ref_file" >&2
+    exit 1
+  fi
+  for f in "${inc_files[@]}"; do
     if [[ ! -f "$f" ]]; then
       printf '[ERROR] 파일을 찾을 수 없습니다: %s\n' "$f" >&2
       exit 1
@@ -648,6 +684,12 @@ main() {
     fi
   fi
 
+  local ref_label=""
+  if [[ -n "$ref_file" ]]; then
+    ref_label="$(basename "$ref_file")"
+  else
+    ref_label="캐시($(basename "$ref_cache"))"
+  fi
   local hist_label="제외"
   if [[ -n "$hist_file" ]]; then
     hist_label="$(basename "$hist_file")"
@@ -669,19 +711,18 @@ main() {
   fi
   if [[ -n "$laya_url" ]]; then
     printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 엔진=Laya-FP32-ONNX / workers=%s / top_k=%s / detail=%s자 / 단계폴더=%s\n' \
-      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
+      "$ref_label" "$hist_label" "${#inc_files[@]}" \
       "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
       "$laya_workers" "$top_k" "$max_detail_chars" "${work_dir:-미저장}" >&2
   else
     printf '\n[INFO] 실행 요약: 기준표=%s / 과거=%s / 인시던트=%d개 / 모드=%s / 모델=%s / think=%s / prompt=%s / top_k=%s / detail=%s자 / ctx=%s / 단계폴더=%s\n' \
-      "$(basename "$ref_file")" "$hist_label" "${#inc_files[@]}" \
+      "$ref_label" "$hist_label" "${#inc_files[@]}" \
       "$( [[ "$dry_run" -eq 1 ]] && echo "dry-run" || echo "$mode" )" \
       "$model" "$think_label" "$prompt_mode" "$top_k" "$max_detail_chars" "$ctx_label" "${work_dir:-미저장}" >&2
   fi
 
   local -a cmd=(
     python3 "$PY_SCRIPT"
-    --ref "$ref_file"
     --incident "${inc_files[@]}"
     --output "$output_file"
     --host "$host"
@@ -692,6 +733,15 @@ main() {
     --max-detail-chars "$max_detail_chars"
     --mode "$mode"
   )
+  if [[ -n "$ref_file" ]]; then
+    cmd+=(--ref "$ref_file")
+  fi
+  if [[ -n "$ref_cache" ]]; then
+    cmd+=(--ref-cache "$ref_cache")
+  fi
+  if [[ "$refresh_ref" -eq 1 ]]; then
+    cmd+=(--refresh-ref)
+  fi
   if [[ "$adv_mode" == "1" ]]; then
     cmd+=(--adv)
   fi

@@ -1465,38 +1465,7 @@ def load_reference_xlsx(path):
             d = ref_time_cell(d_form, d_val)
             merged.append([a, b, c, d])
         # 처음 20행 중 A, B, C가 모두 찬 첫 줄 탐색
-        start = len(merged)
-        head = None
-        for r_idx, line in enumerate(merged[:HEADER_SCAN_ROWS]):
-            if line[0] and line[1] and line[2]:
-                _, slots = split_template(line[2])
-                if slots:
-                    start = r_idx
-                else:
-                    start = r_idx + 1
-                    head = [norm_header(line[0]), norm_header(line[1]), norm_header(line[2])]
-                break
-        parsed = []
-        seen = {}
-        gubun = ""
-        detail = ""
-        for line in merged[start:]:
-            a, b, c, d = line[0], line[1], line[2], line[3]
-            if head is not None and _same_header(line[:3], head):
-                continue
-            if a:
-                gubun = a
-                detail = ""
-            if not b and not c:
-                continue
-            if b:
-                detail = b
-            key = (gubun, detail, c)
-            if key not in seen:
-                seen[key] = len(parsed)
-                parsed.append({"gubun": gubun, "detail": detail, "template": c, "time": d})
-            elif not parsed[seen[key]]["time"] and d:
-                parsed[seen[key]]["time"] = d
+        parsed = _parse_reference_rows(merged, allow_no_header_by_time=False)
         if first_rows is None:
             first_rows = parsed
         if any(split_template(r["template"])[1] for r in parsed):
@@ -1506,6 +1475,185 @@ def load_reference_xlsx(path):
     if not out:
         raise WorklogXlsxError("기준표(%s)에서 A(구분)/B(세부내용)/C(작업내용) 행을 찾지 못했습니다." % os.path.basename(path))
     return out
+
+
+def _parse_reference_rows(merged, allow_no_header_by_time=False):
+    start = len(merged)
+    head = None
+    for r_idx, line in enumerate(merged[:HEADER_SCAN_ROWS]):
+        if line[0] and line[1] and line[2]:
+            _, slots = split_template(line[2])
+            is_time_data = bool(allow_no_header_by_time and re.match(r"^\d+(?:\.\d+)?$", line[3]))
+            if slots or is_time_data:
+                start = r_idx
+            else:
+                start = r_idx + 1
+                head = [norm_header(line[0]), norm_header(line[1]), norm_header(line[2])]
+            break
+    parsed = []
+    seen = {}
+    gubun = ""
+    detail = ""
+    for line in merged[start:]:
+        a, b, c, d = line[0], line[1], line[2], line[3]
+        if head is not None and _same_header(line[:3], head):
+            continue
+        if a:
+            gubun = a
+            detail = ""
+        if not b and not c:
+            continue
+        if b:
+            detail = b
+        key = (gubun, detail, c)
+        if key not in seen:
+            seen[key] = len(parsed)
+            parsed.append({"gubun": gubun, "detail": detail, "template": c, "time": d})
+        elif not parsed[seen[key]]["time"] and d:
+            parsed[seen[key]]["time"] = d
+    return parsed
+
+
+def load_reference_tsv(path):
+    """탭 구분 텍스트 기준표(sabu1.txt / .tsv)를 읽어 refs 리스트 반환."""
+    raw = None
+    for enc in ("utf-8-sig", "cp949", "euc-kr"):
+        try:
+            with open(path, "r", encoding=enc) as f:
+                raw = f.read()
+            break
+        except UnicodeDecodeError:
+            continue
+    if raw is None:
+        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+            raw = f.read()
+
+    merged = []
+    for raw_line in raw.splitlines():
+        if not raw_line.strip():
+            continue
+        cols = raw_line.split("\t")
+        a = cols[0].strip() if len(cols) > 0 else ""
+        b = cols[1].strip() if len(cols) > 1 else ""
+        c = cols[2].strip() if len(cols) > 2 else ""
+        d_val = cols[3].strip() if len(cols) > 3 else ""
+        if d_val.startswith("="):
+            d = ref_time_cell(d_val, "")
+        else:
+            d = ref_time_cell("", d_val)
+        merged.append([a, b, c, d])
+    out = _parse_reference_rows(merged, allow_no_header_by_time=True)
+    if not out:
+        raise WorklogXlsxError("기준표(%s)에서 탭 구분 A(구분)/B(세부내용)/C(작업내용) 행을 찾지 못했습니다." % os.path.basename(path))
+    return out
+
+
+def load_reference_file(path):
+    """확장자에 따라 기준표(.txt/.tsv 또는 .xlsx)를 자동 로드."""
+    low = (path or "").lower()
+    if low.endswith(".txt") or low.endswith(".tsv"):
+        return load_reference_tsv(path)
+    return load_reference_xlsx(path)
+
+
+def load_reference_cache(cache_path):
+    """저장된 기준표 캐시 JSON(.worklog_ref_cache.json)을 읽어 (refs, meta) 반환."""
+    if not cache_path or not os.path.isfile(cache_path):
+        return None, {}
+    try:
+        with open(cache_path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None, {}
+    if not isinstance(data, dict) or not isinstance(data.get("refs"), list) or not data["refs"]:
+        return None, {}
+    refs = []
+    for item in data["refs"]:
+        if not isinstance(item, dict):
+            continue
+        refs.append({
+            "gubun": str(item.get("gubun", "")),
+            "detail": str(item.get("detail", "")),
+            "template": str(item.get("template", "")),
+            "time": str(item.get("time", "")),
+        })
+    if not refs:
+        return None, {}
+    return refs, data
+
+
+def save_reference_cache(cache_path, refs, source_path=""):
+    """파싱된 기준표(refs)를 재사용 가능한 JSON 캐시로 저장."""
+    if not cache_path or not refs:
+        return
+    src_abs = os.path.abspath(source_path) if source_path else ""
+    src_name = os.path.basename(source_path) if source_path else ""
+    src_mtime = 0.0
+    src_size = 0
+    if source_path and os.path.isfile(source_path):
+        try:
+            st = os.stat(source_path)
+            src_mtime = float(st.st_mtime)
+            src_size = int(st.st_size)
+        except OSError:
+            pass
+    payload = {
+        "version": 1,
+        "source_name": src_name,
+        "source_path": src_abs,
+        "source_mtime": src_mtime,
+        "source_size": src_size,
+        "saved_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "refs": refs,
+    }
+    parent = os.path.dirname(os.path.abspath(cache_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = cache_path + ".tmp.%d" % os.getpid()
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, cache_path)
+
+
+def load_reference_with_cache(ref_path="", cache_path="", force_refresh=False):
+    """
+    기준표(.txt/.tsv/.xlsx)를 캐시와 함께 로드한다. 반환: (refs, info_msg)
+    - ref_path가 있고 cache_path가 동일(이름/크기/mtime)이면 캐시 즉시 재사용.
+    - ref_path가 바뀌었거나 캐시가 없으면 파싱 후 cache_path에 영구 저장.
+    - ref_path가 비어 있으면 저장된 cache_path를 그대로 재사용.
+    """
+    cached_refs, meta = load_reference_cache(cache_path) if cache_path else (None, {})
+    if ref_path:
+        if ref_path.lower().endswith(".json"):
+            j_refs, j_meta = load_reference_cache(ref_path)
+            if not j_refs:
+                raise WorklogXlsxError("기준표 캐시 JSON을 읽을 수 없습니다: %s" % ref_path)
+            return j_refs, "캐시 재사용(%s, %d행)" % (os.path.basename(ref_path), len(j_refs))
+        if cached_refs and not force_refresh and os.path.isfile(ref_path):
+            try:
+                st = os.stat(ref_path)
+                if (
+                    meta.get("source_name") == os.path.basename(ref_path)
+                    and int(meta.get("source_size", -1)) == int(st.st_size)
+                    and abs(float(meta.get("source_mtime", -1.0)) - float(st.st_mtime)) < 1e-3
+                ):
+                    return cached_refs, "캐시 재사용(%s, %d행)" % (meta.get("source_name") or os.path.basename(cache_path), len(cached_refs))
+            except OSError:
+                pass
+        refs = load_reference_file(ref_path)
+        if cache_path:
+            try:
+                save_reference_cache(cache_path, refs, source_path=ref_path)
+                return refs, "기준표 로드 및 캐시 저장(%s -> %s, %d행)" % (
+                    os.path.basename(ref_path), os.path.basename(cache_path), len(refs)
+                )
+            except OSError:
+                return refs, "기준표 로드(%s, %d행)" % (os.path.basename(ref_path), len(refs))
+        return refs, "기준표 로드(%s, %d행)" % (os.path.basename(ref_path), len(refs))
+    if cached_refs:
+        src_lbl = meta.get("source_name") or os.path.basename(cache_path)
+        return cached_refs, "저장된 기준표 캐시 재사용(원본 %s, %d행)" % (src_lbl, len(cached_refs))
+    raise WorklogXlsxError("기준표(--ref) 또는 저장된 기준표 캐시(--ref-cache)가 필요합니다.")
 
 
 def _find_history_header(rows):
@@ -2997,7 +3145,9 @@ def build_arg_parser():
     p = argparse.ArgumentParser(
         description="worklog-autofill 규칙 기반 3단계 파이프라인 (.xlsx->targets 필터링 .tsv 변환 -> 하이브리드/AI 호출 -> 정리/최종 결과)"
     )
-    p.add_argument("--ref", required=True, help="기준표.xlsx 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간)")
+    p.add_argument("--ref", default="", help="기준표.xlsx 또는 캐시 JSON 경로 (A 구분, B 세부내용, C 작업내용, D 처리시간; --ref-cache가 있으면 생략 가능)")
+    p.add_argument("--ref-cache", default="", help="기준표 영구 캐시 JSON 경로 (최초 1회 로드 시 자동 저장 후 이후 재사용)")
+    p.add_argument("--refresh-ref", action="store_true", help="저장된 기준표 캐시를 무시하고 --ref .xlsx를 다시 읽어 캐시 갱신")
     p.add_argument("--history", default="", help="(선택) 과거업무량.xlsx 경로 (생략 시 제외)")
     p.add_argument("--incident", required=True, nargs="+", help="인시던트목록.xlsx 경로 (3행부터 C/H/K열, 2개 이상 가능)")
     p.add_argument("--targets", default="", help="날짜 인시던트번호 목록 텍스트 파일 (날짜 한 줄은 빈 행 유지, 지정 시 C열 정확 일치 행만 유지)")
@@ -3104,7 +3254,13 @@ def main(argv=None):
         incident_tsv_paths.append(dst)
 
     try:
-        refs = load_reference_xlsx(args.ref)
+        refs, ref_info = load_reference_with_cache(
+            ref_path=args.ref,
+            cache_path=args.ref_cache,
+            force_refresh=args.refresh_ref,
+        )
+        if args.ref_cache or not args.ref:
+            sys.stderr.write("[INFO] 기준표: %s\n" % ref_info)
         history = load_history_xlsx(args.history) if args.history else []
         pool, inc_order, inc_stats = merge_incidents_with_stats(
             args.incident, on_file=_export_one_inc, filter_keys=target_keys,

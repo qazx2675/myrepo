@@ -108,7 +108,7 @@ bash script.sh
 > 실행 모드(`RUN_MODE="hybrid"`), 추론 강도(`THINK_LEVEL="low"`), 프롬프트 모드(`PROMPT_MODE="id-only"`), 후보 수(`TOP_K="6"`), 상세 발췌 길이(`MAX_DETAIL_CHARS="1500"`), 컨텍스트(`NUM_CTX=""` — 비워두면 글 길이에 따라 `2048`/`4096`/`8192` 자동 조정), 기본 모델(`DEFAULT_MODEL="muse-glimmer-1.5:local-6c-r"`), 단계별 폴더 저장 여부(`SAVE_STAGE_FILES="1"`)는 [script.sh](script.sh) 상단 변수에서 직접 수정하거나 CLI 옵션(`--mode`, `--think`, `--adv`, `--prompt-mode`, `--top-k`, `--max-detail-chars`, `--num-ctx`)으로 바꿀 수 있습니다. (Glimmer 1.5 권장 샘플링 `temperature=1`, `top_k=64`, `top_p=0.95`, 건당 타임아웃 `3600초(60분)` 기본 적용)
 
 실행하면 순서대로 자동 감지·질문합니다. (`과거업무량.xlsx` 제외, `업무량_설정.json`은 `--settings` 옵션으로만 지정, 결과 TSV는 `worklog_result_YYYYMMDD_HHMMSS.tsv`로 자동 저장)
-1. **기준표**: 현재/스크립트 폴더에 `sabu1.xlsx`가 있으면 **자동 선택** (없으면 파일명/경로 입력)
+1. **기준표**: 현재/스크립트 폴더에 `sabu1.txt`(탭 구분 텍스트, 우선) 또는 `sabu1.xlsx`가 있으면 **자동 선택** 후 `.worklog_ref_cache.json`에 저장합니다. 이후에는 원본 파일이 없어도 저장된 캐시를 자동 재사용하며, 파일이 수정되거나 `--refresh-ref` 지정 시 자동 갱신합니다. (둘 다 없으면 파일명/경로 입력)
 2. **인시던트목록**: 현재/스크립트 폴더에 `ICDT_*.xlsx` 파일이 있으면 **전부 자동 선택** (없으면 파일명/경로 입력)
 3. **처리 대상**: `[Enter / 1]` `targets.txt` 기본 선택 / `[2]` 직접 붙여넣기 / `[3]` 전체 처리
 4. **실행 모드**: `[1]` 하이브리드 기본 / `[2]` 전체 AI / `[3]` `rule-only` / `[4]` `dry-run`
