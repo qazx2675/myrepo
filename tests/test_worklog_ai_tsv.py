@@ -500,14 +500,12 @@ class TestWorklogAiTsv(unittest.TestCase):
             "2026-12-28 REQ9000001",
             "2026-12-29 REQ9000010",
             "",
-            "",
-            out_tsv,
             "3",
             "",
         ])
         script_sh = os.path.join(ROOT_DIR, "script.sh")
         res = subprocess.run(
-            ["bash", script_sh],
+            ["bash", script_sh, "--output", out_tsv],
             input=stdin_data,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
@@ -844,7 +842,7 @@ class TestWorklogAiTsv(unittest.TestCase):
         )
         self.assertEqual(0, res_def.returncode, res_def.stderr)
         self.assertIn("모드=dry-run", res_def.stderr)
-        self.assertIn("prompt=id-only / top_k=6 / detail=1500자 / ctx=8192(기본)", res_def.stderr)
+        self.assertIn("prompt=id-only / top_k=6 / detail=1500자 / ctx=자동(2048~8192)", res_def.stderr)
         self.assertNotIn('"work"', res_def.stdout.split("--- USER PROMPT ---")[0])
 
         res_cli = subprocess.run(
@@ -856,7 +854,7 @@ class TestWorklogAiTsv(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
         self.assertEqual(0, res_cli.returncode, res_cli.stderr)
-        self.assertIn("prompt=full / top_k=4 / detail=600자 / ctx=8192(기본)", res_cli.stderr)
+        self.assertIn("prompt=full / top_k=4 / detail=600자 / ctx=자동(2048~8192)", res_cli.stderr)
         self.assertIn('"reason"', res_cli.stdout)
 
         res_bad = subprocess.run(
@@ -938,7 +936,7 @@ class TestWorklogAiTsv(unittest.TestCase):
                 self.assertEqual(w.ID_ONLY_SYSTEM_PROMPT, req["messages"][0]["content"])
                 self.assertIn("REQ9000020", req["messages"][1]["content"])
                 self.assertNotIn("REQ9000001", req["messages"][1]["content"])
-                self.assertEqual(8192, req["options"]["num_ctx"])
+                self.assertIn(req["options"]["num_ctx"], (2048, 4096, 8192))
 
             with open(out_tsv, "r", encoding="utf-8-sig") as f:
                 lines = f.read().splitlines()
@@ -1039,7 +1037,7 @@ class TestWorklogAiTsv(unittest.TestCase):
             env=env_empty, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
         self.assertEqual(0, res_empty.returncode, res_empty.stderr)
-        self.assertIn("ctx=8192(기본)", res_empty.stderr)
+        self.assertIn("ctx=자동(2048~8192)", res_empty.stderr)
 
         # NUM_CTX=4096 환경변수
         env_ctx = os.environ.copy()
@@ -1239,7 +1237,7 @@ class TestWorklogAiTsv(unittest.TestCase):
             self.assertEqual(2, len(zero_reqs))
             self.assertTrue(all(r["options"]["num_ctx"] == 6144 for r in zero_reqs))
 
-            # 5) 대화형 모드: step 6 빈 Enter -> RUN_MODE 유지, 잘못된 입력(9) -> WARN 출력 후 유지
+            # 5) 대화형 모드: step 4 빈 Enter -> RUN_MODE 유지, 잘못된 입력(9) -> WARN 출력 후 유지
             out_inter = os.path.join(self.tmpdir, "inter_keep.tsv")
             env_ai = os.environ.copy()
             env_ai["RUN_MODE"] = "ai"
@@ -1248,12 +1246,11 @@ class TestWorklogAiTsv(unittest.TestCase):
                 self.inc_path,
                 "",
                 "1", targets_zero,
-                "",
-                out_inter,
-                "9",
+                "9",  # 4) 실행 모드 잘못된 입력 -> WARN 후 ai 유지
+                "",   # 5) 추론 강도 Enter -> low
             ]) + "\n"
             res_inter = subprocess.run(
-                ["bash", script_sh, "--host", "127.0.0.1:%d" % port],
+                ["bash", script_sh, "--host", "127.0.0.1:%d" % port, "--output", out_inter],
                 input=user_input, env=env_ai,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
             )
@@ -1267,12 +1264,11 @@ class TestWorklogAiTsv(unittest.TestCase):
                 self.inc_path,
                 "",
                 "1", targets_zero,
-                "",
-                out_enter,
-                "",
+                "",  # 4) 실행 모드 Enter -> hybrid
+                "",  # 5) 추론 강도 Enter -> low
             ]) + "\n"
             res_enter = subprocess.run(
-                ["bash", script_sh, "--host", "127.0.0.1:%d" % port],
+                ["bash", script_sh, "--host", "127.0.0.1:%d" % port, "--output", out_enter],
                 input=user_enter,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
             )
@@ -1751,12 +1747,10 @@ class TestWorklogAiTsv(unittest.TestCase):
             "인시던트목록.xlsx",
             "",
             "",         # 3) Enter = targets.txt
-            "",         # 4) settings skip
-            out_enter,  # 5) output
-            "3",        # 6) rule-only
+            "3",        # 4) rule-only
         ]) + "\n"
         res1 = subprocess.run(
-            ["bash", os.path.join(bundle_dir, "script.sh")],
+            ["bash", os.path.join(bundle_dir, "script.sh"), "--output", out_enter],
             input=inp_enter, cwd=other_cwd,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
@@ -1780,12 +1774,10 @@ class TestWorklogAiTsv(unittest.TestCase):
             "",
             "1",
             "",         # Enter = targets.txt
-            "",
-            out_opt1,
-            "3",
+            "3",        # 4) rule-only
         ]) + "\n"
         res2 = subprocess.run(
-            ["bash", os.path.join(bundle_dir, "script.sh")],
+            ["bash", os.path.join(bundle_dir, "script.sh"), "--output", out_opt1],
             input=inp_opt1, cwd=other_cwd,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
@@ -1794,6 +1786,88 @@ class TestWorklogAiTsv(unittest.TestCase):
             lines2 = f.read().splitlines()
         self.assertEqual(2, len(lines2))
         self.assertEqual("REQ9000001", lines2[1].split("\t")[8])
+
+    def test_auto_sabu1_icdt_interactive_adv_and_auto_num_ctx(self):
+        import shutil
+
+        # 1) compute_auto_num_ctx 글 길이/강도별 버킷 검증
+        self.assertEqual(2048, w.compute_auto_num_ctx("짧은 시스템", "짧은 요청", think="low"))
+        self.assertEqual(4096, w.compute_auto_num_ctx("시스템", "가" * 1600, think="low"))
+        self.assertEqual(8192, w.compute_auto_num_ctx("시스템", "가" * 3500, think="high"))
+
+        # 2) 현재 경로에 sabu1.xlsx + ICDT_01.xlsx + ICDT_02.xlsx + targets.txt 배치 ->
+        #    대화형에서 자동 선택 + 3번 Enter=targets.txt + 4번 Enter=hybrid + 5번 4=adv-medium + 자동 파일명 저장 검증
+        work = os.path.join(self.tmpdir, "auto_work")
+        os.makedirs(work, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT_DIR, "script.sh"), os.path.join(work, "script.sh"))
+        shutil.copy2(os.path.join(ROOT_DIR, "worklog_ai_tsv.py"), os.path.join(work, "worklog_ai_tsv.py"))
+        shutil.copy2(self.ref_path, os.path.join(work, "sabu1.xlsx"))
+        make_test_xlsx(
+            os.path.join(work, "ICDT_01.xlsx"),
+            [("목록", "visible", [
+                ["인시던트 목록"],
+                ["우선순위", "상태", "번호", "분류", "등록일", "담당", "접수", "요청자/부서", "제목", "위치", "상세 내용"],
+                ["보통", "완료", "REQ9000001", "서버", "", "", "", "홍길동/팀", "", "", "가상 서버 web01 등 12대, Rocky 8.10 재설치 부탁드립니다."],
+            ], {})],
+        )
+        make_test_xlsx(
+            os.path.join(work, "ICDT_02.xlsx"),
+            [("목록", "visible", [
+                ["인시던트 목록"],
+                ["우선순위", "상태", "번호", "분류", "등록일", "담당", "접수", "요청자/부서", "제목", "위치", "상세 내용"],
+                ["보통", "완료", "REQ9300002", "서버", "", "", "", "김철수/팀", "", "", "긴급 애매 요청 확인"],
+            ], {})],
+        )
+        with open(os.path.join(work, "targets.txt"), "w", encoding="utf-8") as f:
+            f.write("2026-12-28 REQ9000001\n2026-12-28 REQ9300002\n")
+
+        recorded = []
+
+        class AutoAdvHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                recorded.append(body)
+                th = body.get("think", "")
+                ai_obj = {"candidate_id": 1, "confidence": "unsure" if th == "low" else "sure"}
+                resp = json.dumps({"message": {"content": json.dumps(ai_obj)}}, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def log_message(self, fmt, *args):
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), AutoAdvHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1) 기준표(sabu1.xlsx) 자동, 2) ICDT_*.xlsx(2개) 자동, 3) Enter=targets.txt, 4) Enter=hybrid, 5) 4=adv-medium
+            inp = "\n".join(["", "", "4"]) + "\n"
+            res = subprocess.run(
+                ["bash", "script.sh", "--host", "127.0.0.1:%d" % port],
+                input=inp, cwd=work,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(0, res.returncode, res.stderr + res.stdout)
+            self.assertIn("기준표 자동 선택됨: sabu1.xlsx", res.stdout)
+            self.assertIn("인시던트목록 자동 선택됨 (2개)", res.stdout)
+            self.assertIn("기본 대상 파일 선택됨: targets.txt", res.stdout)
+            self.assertIn("think=low->medium(ADV)", res.stderr)
+            self.assertIn("ctx=자동(2048~8192)", res.stderr)
+            # REQ9000001 규칙확정 생략, REQ9300002 low->medium 2회 호출 + 자동 num_ctx 적용
+            self.assertEqual(["low", "medium"], [r.get("think") for r in recorded])
+            self.assertEqual(2048, recorded[0]["options"]["num_ctx"])
+            self.assertIn(recorded[1]["options"]["num_ctx"], (2048, 4096))
+            # 자동 저장된 worklog_result_*.tsv 존재 확인
+            tsvs = [n for n in os.listdir(work) if n.startswith("worklog_result_") and n.endswith(".tsv")]
+            self.assertEqual(1, len(tsvs))
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_python36_syntax_compatibility(self):
         py_path = os.path.join(ROOT_DIR, "worklog_ai_tsv.py")

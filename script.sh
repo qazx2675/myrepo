@@ -24,7 +24,7 @@ PROMPT_MODE="${PROMPT_MODE:-id-only}"
 TOP_K="${TOP_K:-6}"
 # AI 프롬프트에 넣을 상세 본문 최대 글자 수 (규칙 채점·슬롯 추출은 원문 전체 사용)
 MAX_DETAIL_CHARS="${MAX_DETAIL_CHARS:-1500}"
-# 컨텍스트 길이 (비워두면 기본값 8192 유지 — 속도 효과가 없으므로 필요할 때만 숫자 입력, 예: 4096)
+# 컨텍스트 길이 (비워두면 글 길이에 따라 2048/4096/8192 자동 조정, 고정 시 숫자 입력 예: 4096)
 NUM_CTX="${NUM_CTX:-}"
 # 기본 Ollama 모델명 (fix_glimmer_thinking.sh / 신규 setup_ollama_glimmer.sh 생성 태그)
 DEFAULT_MODEL="${DEFAULT_MODEL:-muse-glimmer-1.5:local-6c-r}"
@@ -321,52 +321,101 @@ main() {
       printf '※ 같은 폴더(현재/스크립트 경로)의 파일은 경로 없이 파일명만 입력해도 됩니다. (과거업무량 제외)\n\n'
     fi
 
+    # 1) 기준표: 현재/스크립트 경로에 sabu1.xlsx 가 있으면 자동 선택, 없으면 직접 입력 (서브셸 없이 read)
     if [[ -z "$ref_file" ]]; then
-      ref_file="$(read_required_file "1) 기준표.xlsx 파일명 또는 경로")"
-      printf '   -> 선택됨: %s\n' "$ref_file"
-    fi
-
-    if (( ${#inc_files[@]} == 0 )); then
-      printf '2) 인시던트목록.xlsx 파일명 또는 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
-      local idx=1 line=""
-      while true; do
-        if (( idx == 1 )); then
-          if ! read -r -p "   인시던트목록 #${idx} (필수): " line; then
-            break
+      local auto_ref=""
+      auto_ref="$(resolve_input_file "sabu1.xlsx")"
+      if [[ -f "$auto_ref" ]]; then
+        ref_file="$auto_ref"
+        printf '1) 기준표 자동 선택됨: %s\n' "$ref_file"
+      else
+        local ref_in=""
+        while true; do
+          if ! read -r -p "1) 기준표.xlsx 파일명 또는 경로: " ref_in; then
+            printf '\n[ERROR] 입력이 종료되었습니다(기준표).\n' >&2
+            exit 1
           fi
-        else
-          if ! read -r -p "   인시던트목록 #${idx} (끝내려면 Enter): " line; then
-            break
-          fi
-        fi
-        line="$(resolve_input_file "$line")"
-        if [[ -z "$line" ]]; then
-          if (( ${#inc_files[@]} == 0 )); then
-            printf '[WARN] 최소 1개 이상의 인시던트목록 파일이 필요합니다.\n' >&2
+          ref_in="$(resolve_input_file "$ref_in")"
+          if [[ -z "$ref_in" ]]; then
+            printf '[WARN] 필수 파일입니다. 파일명 또는 경로를 입력하세요.\n' >&2
             continue
           fi
+          if [[ ! -f "$ref_in" ]]; then
+            printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$ref_in" >&2
+            continue
+          fi
+          ref_file="$ref_in"
           break
-        fi
-        if [[ ! -f "$line" ]]; then
-          printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$line" >&2
-          continue
-        fi
-        # 중복 입력 방지 안내
-        local dup=0 existing=""
-        for existing in "${inc_files[@]}"; do
-          if [[ "$existing" == "$line" ]]; then
-            dup=1
+        done
+        printf '   -> 선택됨: %s\n' "$ref_file"
+      fi
+    fi
+
+    # 2) 인시던트목록: 현재(또는 스크립트) 경로의 ICDT_*.xlsx 전부 자동 선택, 없으면 직접 입력
+    if (( ${#inc_files[@]} == 0 )); then
+      local -a auto_incs=()
+      local icdt_f=""
+      shopt -s nullglob
+      for icdt_f in ICDT_*.xlsx; do
+        [[ -f "$icdt_f" ]] && auto_incs+=("$icdt_f")
+      done
+      if (( ${#auto_incs[@]} == 0 )) && [[ "$SCRIPT_DIR" != "$PWD" ]]; then
+        for icdt_f in "${SCRIPT_DIR}"/ICDT_*.xlsx; do
+          [[ -f "$icdt_f" ]] && auto_incs+=("$icdt_f")
+        done
+      fi
+      shopt -u nullglob
+
+      if (( ${#auto_incs[@]} > 0 )); then
+        inc_files=("${auto_incs[@]}")
+        printf '2) 인시던트목록 자동 선택됨 (%d개):\n' "${#inc_files[@]}"
+        local aidx=1
+        for icdt_f in "${inc_files[@]}"; do
+          printf '   -> #%d: %s\n' "$aidx" "$icdt_f"
+          aidx=$((aidx + 1))
+        done
+      else
+        printf '2) 인시던트목록.xlsx 파일명 또는 경로 입력 (2개 이상 가능, 추가할 파일이 없으면 빈 Enter)\n'
+        local idx=1 line=""
+        while true; do
+          if (( idx == 1 )); then
+            if ! read -r -p "   인시던트목록 #${idx} (필수): " line; then
+              break
+            fi
+          else
+            if ! read -r -p "   인시던트목록 #${idx} (끝내려면 Enter): " line; then
+              break
+            fi
+          fi
+          line="$(resolve_input_file "$line")"
+          if [[ -z "$line" ]]; then
+            if (( ${#inc_files[@]} == 0 )); then
+              printf '[WARN] 최소 1개 이상의 인시던트목록 파일이 필요합니다.\n' >&2
+              continue
+            fi
             break
           fi
+          if [[ ! -f "$line" ]]; then
+            printf '[WARN] 파일을 찾을 수 없습니다: %s\n' "$line" >&2
+            continue
+          fi
+          # 중복 입력 방지 안내
+          local dup=0 existing=""
+          for existing in "${inc_files[@]}"; do
+            if [[ "$existing" == "$line" ]]; then
+              dup=1
+              break
+            fi
+          done
+          if [[ "$dup" -eq 1 ]]; then
+            printf '[WARN] 이미 추가된 파일입니다: %s\n' "$line" >&2
+            continue
+          fi
+          inc_files+=("$line")
+          printf '   -> 추가됨 (#%d): %s\n' "${#inc_files[@]}" "$line"
+          idx=$((idx + 1))
         done
-        if [[ "$dup" -eq 1 ]]; then
-          printf '[WARN] 이미 추가된 파일입니다: %s\n' "$line" >&2
-          continue
-        fi
-        inc_files+=("$line")
-        printf '   -> 추가됨 (#%d): %s\n' "${#inc_files[@]}" "$line"
-        idx=$((idx + 1))
-      done
+      fi
     fi
 
     # 대화형 모드로 진입했을 때(CLI 필수 인자를 안 넘긴 경우) 선택 항목도 read로 받는다.
@@ -463,39 +512,13 @@ main() {
         fi
       fi
 
-      if [[ -z "$settings_file" ]]; then
-        local sp=""
-        if read -r -p "4) (선택) 업무량_설정.json 파일명 또는 경로 (없으면 Enter): " sp; then
-          sp="$(resolve_input_file "$sp")"
-          if [[ -n "$sp" ]]; then
-            if [[ -f "$sp" ]]; then
-              settings_file="$sp"
-            else
-              printf '[WARN] 설정 파일이 없어 건너뜁니다: %s\n' "$sp" >&2
-            fi
-          fi
-        fi
-      fi
-
-      if [[ -z "$output_file" ]]; then
-        local default_out="worklog_result_$(date '+%Y%m%d_%H%M%S').tsv"
-        local op=""
-        if read -r -p "5) 최종 결과 TSV 저장 경로 (Enter = ${default_out}, 단계별 파일은 *_work/ 자동 저장): " op; then
-          op="$(clean_path "$op")"
-          output_file="${op:-$default_out}"
-        else
-          output_file="$default_out"
-        fi
-        output_explicit=1
-      fi
-
       if [[ "$dry_run" -eq 0 ]]; then
-        printf '\n6) 실행 모드 선택\n'
+        printf '\n4) 실행 모드 선택\n'
         if [[ -n "$laya_url" ]]; then
           printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=Laya ONNX 병렬 호출, workers=%s)\n' "$laya_workers"
           printf '   [2] 전체 Laya 실행 (모든 대상 Laya FP32 ONNX 병렬 호출, workers=%s)\n' "$laya_workers"
         else
-          printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, think=%s / prompt=%s)\n' "$think_level" "$prompt_mode"
+          printf '   [1] 하이브리드 (확실=규칙 즉시 확정 / 애매=AI 호출, prompt=%s)\n' "$prompt_mode"
           printf '   [2] 전체 AI 실행 (모든 대상 Glimmer 1.5 AI 호출)\n'
         fi
         printf '   [3] 규칙 기반만 즉시 실행 (rule-only, 대량 파일 빠른 확인용)\n'
@@ -510,6 +533,34 @@ main() {
             4) dry_run=1 ;;
             "") ;;
             *) printf '   [WARN] 알 수 없는 선택(%s) — 기존 모드(%s) 유지\n' "$m_choice" "$mode" >&2 ;;
+          esac
+        fi
+      fi
+
+      if [[ "$dry_run" -eq 0 && -z "$laya_url" && ( "$mode" == "hybrid" || "$mode" == "ai" ) ]]; then
+        printf '\n5) 추론 강도 선택 (Enter = low)\n'
+        printf '   [1 / Enter] low        (기본, 가장 빠름)\n'
+        printf '   [2]         medium     (전체 중간 깊이)\n'
+        printf '   [3]         high       (전체 높은 깊이)\n'
+        printf '   [4]         adv-medium (어드바이저: 전체 low -> 애매한 건만 medium 재판단)\n'
+        printf '   [5]         adv-high   (어드바이저: 전체 low -> 애매한 건만 high 재판단)\n'
+        local th_choice=""
+        if read -r -p "   선택 [Enter=low / 1 / 2 / 3 / 4 / 5]: " th_choice; then
+          th_choice="$(clean_path "$th_choice")"
+          case "$th_choice" in
+            ""|1|low)
+              think_level="low"; adv_mode=0; adv_think="" ;;
+            2|medium)
+              think_level="medium"; adv_mode=0; adv_think="" ;;
+            3|high)
+              think_level="high"; adv_mode=0; adv_think="" ;;
+            4|adv-medium|adv)
+              think_level="low"; adv_mode=1; adv_think="medium" ;;
+            5|adv-high)
+              think_level="low"; adv_mode=1; adv_think="high" ;;
+            *)
+              printf '   [WARN] 알 수 없는 선택(%s) — 기본값(low)으로 진행합니다.\n' "$th_choice" >&2
+              think_level="low"; adv_mode=0; adv_think="" ;;
           esac
         fi
       fi
@@ -601,7 +652,7 @@ main() {
   if [[ -n "$hist_file" ]]; then
     hist_label="$(basename "$hist_file")"
   fi
-  local ctx_label="8192(기본)"
+  local ctx_label="자동(2048~8192)"
   if [[ -n "$num_ctx" ]]; then
     ctx_label="$num_ctx"
   fi

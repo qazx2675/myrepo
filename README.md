@@ -105,15 +105,14 @@ bash fix_glimmer_thinking.sh
 ```bash
 bash script.sh
 ```
-> 실행 모드(`RUN_MODE="hybrid"`), 추론 강도(`THINK_LEVEL="low"`), 프롬프트 모드(`PROMPT_MODE="id-only"`), 후보 수(`TOP_K="6"`), 상세 발췌 길이(`MAX_DETAIL_CHARS="1500"`), 컨텍스트(`NUM_CTX=""` — 비워두면 기본 `8192` 유지), 기본 모델(`DEFAULT_MODEL="muse-glimmer-1.5:local-6c-r"`), 단계별 폴더 저장 여부(`SAVE_STAGE_FILES="1"`)는 [script.sh](script.sh) 상단 변수에서 직접 수정하거나 CLI 옵션(`--mode`, `--think`, `--prompt-mode`, `--top-k`, `--max-detail-chars`, `--num-ctx`)으로 바꿀 수 있습니다. (Glimmer 1.5 권장 샘플링 `temperature=1`, `top_k=64`, `top_p=0.95`, 건당 타임아웃 `600초` 기본 적용)
+> 실행 모드(`RUN_MODE="hybrid"`), 추론 강도(`THINK_LEVEL="low"`), 프롬프트 모드(`PROMPT_MODE="id-only"`), 후보 수(`TOP_K="6"`), 상세 발췌 길이(`MAX_DETAIL_CHARS="1500"`), 컨텍스트(`NUM_CTX=""` — 비워두면 글 길이에 따라 `2048`/`4096`/`8192` 자동 조정), 기본 모델(`DEFAULT_MODEL="muse-glimmer-1.5:local-6c-r"`), 단계별 폴더 저장 여부(`SAVE_STAGE_FILES="1"`)는 [script.sh](script.sh) 상단 변수에서 직접 수정하거나 CLI 옵션(`--mode`, `--think`, `--adv`, `--prompt-mode`, `--top-k`, `--max-detail-chars`, `--num-ctx`)으로 바꿀 수 있습니다. (Glimmer 1.5 권장 샘플링 `temperature=1`, `top_k=64`, `top_p=0.95`, 건당 타임아웃 `600초` 기본 적용)
 
-실행하면 순서대로 물어봅니다. (`과거업무량.xlsx`는 기본 제외, 같은 폴더 파일은 경로 없이 **파일명만 입력** 가능)
-1. `기준표.xlsx` 파일명 또는 경로 (따옴표/공백 포함 붙여넣기·`~/` 지원)
-2. **`인시던트목록.xlsx` 파일명 또는 경로** (`#1`, `#2`, `#3` ... 원하는 만큼 추가 후 빈 Enter로 종료; 같은 번호가 여러 파일에 있으면 뒤 파일의 비어 있지 않은 값 우선 병합)
-3. 처리 대상 입력 방식 (`[Enter / 1]` `targets.txt` 기본 선택 / `[2]` `날짜 인시던트번호` 여러 줄 직접 붙여넣기 / `[3]` 인시던트 전체 처리)
-4. `(선택)` `업무량_설정.json` 경로
-5. 최종 결과 TSV 저장 경로 (Enter 시 `worklog_result_YYYYMMDD_HHMMSS.tsv`, 단계별 파일은 `*_work/` 자동 저장)
-6. 실행 모드 (`[1]` 하이브리드 기본 / `[2]` 전체 AI 실행 / `[3]` `rule-only` 규칙만 즉시 확인 / `[4]` `dry-run` 프롬프트 미리보기)
+실행하면 순서대로 자동 감지·질문합니다. (`과거업무량.xlsx` 제외, `업무량_설정.json`은 `--settings` 옵션으로만 지정, 결과 TSV는 `worklog_result_YYYYMMDD_HHMMSS.tsv`로 자동 저장)
+1. **기준표**: 현재/스크립트 폴더에 `sabu1.xlsx`가 있으면 **자동 선택** (없으면 파일명/경로 입력)
+2. **인시던트목록**: 현재/스크립트 폴더에 `ICDT_*.xlsx` 파일이 있으면 **전부 자동 선택** (없으면 파일명/경로 입력)
+3. **처리 대상**: `[Enter / 1]` `targets.txt` 기본 선택 / `[2]` 직접 붙여넣기 / `[3]` 전체 처리
+4. **실행 모드**: `[1]` 하이브리드 기본 / `[2]` 전체 AI / `[3]` `rule-only` / `[4]` `dry-run`
+5. **추론 강도**: `[1 / Enter]` `low` 기본 / `[2]` `medium` / `[3]` `high` / `[4]` `adv-medium` (어드바이저) / `[5]` `adv-high` (어드바이저)
 
 ### 대량 인시던트 파일(2만+ 셀 / 긴 상세 내용) 최적화
 - 인시던트 `.xlsx`는 XML 파싱 단계에서 **`C`(번호)·`H`(이름/부서)·`K`(상세 내용) 3개 열만 읽고** 나머지 열은 즉시 버리며, 1단계 개별 TSV 변환도 **1회 파싱 중 스트리밍 저장**합니다.

@@ -2140,6 +2140,27 @@ def _adv_trigger_reason(ai_res, cand_by_id):
     return ""
 
 
+def compute_auto_num_ctx(system_prompt, user_prompt, think="low", max_ctx=DEFAULT_NUM_CTX):
+    """프롬프트 글자 길이(한글/영문 비율)와 추론 강도에 따라 2048/4096/8192 버킷으로 num_ctx 자동 산출."""
+    combined = (system_prompt or "") + "\n" + (user_prompt or "")
+    non_ascii = sum(1 for ch in combined if ord(ch) > 127)
+    ascii_cnt = len(combined) - non_ascii
+    est_in = int(non_ascii * 1.3 + ascii_cnt * 0.4) + 128
+    if think == "low":
+        headroom = 768
+    elif think == "medium":
+        headroom = 1536
+    else:
+        headroom = 2560
+    need = est_in + headroom
+    for bucket in (2048, 4096, 8192):
+        if bucket >= max_ctx:
+            return max_ctx
+        if need <= bucket:
+            return bucket
+    return max_ctx
+
+
 def process_targets(
     targets,
     pool,
@@ -2148,7 +2169,7 @@ def process_targets(
     host=DEFAULT_HOST,
     model=DEFAULT_MODEL,
     threads=DEFAULT_THREADS,
-    num_ctx=DEFAULT_NUM_CTX,
+    num_ctx=0,
     timeout=DEFAULT_TIMEOUT,
     top_k=DEFAULT_TOP_K,
     hist_m=DEFAULT_HIST_M,
@@ -2351,6 +2372,7 @@ def process_targets(
                 "model": eff_model,
                 "think": eff_think,
                 "prompt_mode": eff_prompt_mode,
+                "num_ctx": ctx.get("used_num_ctx", num_ctx),
                 "elapsed_sec": round(elapsed, 2),
                 "status": ai_status,
                 "error": ai_error,
@@ -2545,13 +2567,17 @@ def process_targets(
                 laya_url, ctx["laya_state"], ctx["cands"],
                 timeout=timeout, sure_threshold=laya_sure_threshold,
             )
+        req_ctx = num_ctx if (num_ctx and num_ctx > 0) else compute_auto_num_ctx(
+            system_prompt, ctx["sent_prompt"], think=use_think
+        )
+        ctx["used_num_ctx"] = req_ctx
         if ai_caller is call_ollama_chat:
             return ai_caller(
-                host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout,
+                host, model, system_prompt, ctx["sent_prompt"], threads, req_ctx, timeout,
                 think=use_think, temperature=temperature,
                 sample_top_k=sample_top_k, sample_top_p=sample_top_p,
             )
-        return ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, num_ctx, timeout)
+        return ai_caller(host, model, system_prompt, ctx["sent_prompt"], threads, req_ctx, timeout)
 
     for idx, tgt in enumerate(targets):
         ctx = _prepare_item(idx, tgt)
@@ -2996,7 +3022,7 @@ def build_arg_parser():
     p.add_argument("--sample-top-k", type=int, default=DEFAULT_SAMPLE_TOP_K, help="샘플링 top_k (기본: 64, 후보 개수 --top-k와 별개)")
     p.add_argument("--sample-top-p", type=float, default=DEFAULT_SAMPLE_TOP_P, help="샘플링 top_p (기본: 0.95)")
     p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: 6)")
-    p.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="num_ctx (기본: 8192)")
+    p.add_argument("--num-ctx", type=int, default=0, help="num_ctx (기본: 0=글 길이에 따라 2048/4096/8192 자동 조정, 고정 시 256 이상 지정)")
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="건당 Ollama 응답 대기 초 (기본: 600)")
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="프롬프트에 포함할 기준표 후보 수 (기본: 6)")
     p.add_argument("--hist-m", type=int, default=DEFAULT_HIST_M, help="프롬프트에 포함할 유사 과거 예시 수 (기본: 5)")
@@ -3008,8 +3034,8 @@ def build_arg_parser():
 
 def main(argv=None):
     args = build_arg_parser().parse_args(argv)
-    if args.num_ctx < 256:
-        sys.stderr.write("[ERROR] --num-ctx 값은 256 이상의 정수여야 합니다: %s\n" % args.num_ctx)
+    if args.num_ctx != 0 and args.num_ctx < 256:
+        sys.stderr.write("[ERROR] --num-ctx 값은 0(자동) 또는 256 이상의 정수여야 합니다: %s\n" % args.num_ctx)
         return 1
     if args.top_k < 1:
         sys.stderr.write("[ERROR] --top-k 값은 1 이상의 정수여야 합니다: %s\n" % args.top_k)
@@ -3199,6 +3225,7 @@ def main(argv=None):
     eff_adv_active = bool(args.adv and not args.laya_url and run_mode in ("ai", "hybrid"))
     eff_adv_think = resolve_adv_think(args.think, args.adv_think) if eff_adv_active else ""
     eff_think_label = ("low->%s(ADV)" % eff_adv_think) if eff_adv_active else ("n/a" if args.laya_url else args.think)
+    eff_ctx_label = str(args.num_ctx) if args.num_ctx > 0 else "자동(2048~8192)"
     if run_mode == "hybrid":
         if args.laya_url:
             sys.stderr.write(
@@ -3207,8 +3234,8 @@ def main(argv=None):
             )
         else:
             sys.stderr.write(
-                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
-                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
+                "\n[2/3] 하이브리드 실행 중 (확실=규칙 즉시 확정 / 애매=%s AI 호출, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%s, 인시던트 %d건%s)...\n"
+                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, eff_ctx_label, inc_target_cnt, blank_info)
             )
     elif run_mode == "ai":
         if args.laya_url:
@@ -3218,8 +3245,8 @@ def main(argv=None):
             )
         else:
             sys.stderr.write(
-                "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%d, 인시던트 %d건%s)...\n"
-                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, args.num_ctx, inc_target_cnt, blank_info)
+                "\n[2/3] AI 프롬프트 호출 중 (%s, think=%s, prompt=%s, top_k=%d, detail=%d자, ctx=%s, 인시던트 %d건%s)...\n"
+                % (args.model, eff_think_label, args.prompt_mode, args.top_k, args.max_detail_chars, eff_ctx_label, inc_target_cnt, blank_info)
             )
     else:
         sys.stderr.write("\n[2/3] AI 호출 생략 (rule-only 규칙 기반 매칭 실행, 인시던트 %d건%s)...\n" % (inc_target_cnt, blank_info))
