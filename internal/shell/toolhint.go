@@ -117,7 +117,10 @@ var toolHints = map[string]toolHint{
 		note: "화면 없이 목록만 보려면: ghist -l [낱말]", opts: []hintOpt{
 			{"-l", "[낱말]", "화면 없이 목록만 출력"},
 		}},
-	"kspart": {usage: "kspart [호스트파일] (비우면 화면에서 입력)", first: "호스트파일", tui: true, noArgs: true},
+	"kspart": {usage: "kspart [호스트파일] (비우면 화면에서 입력)", first: "호스트파일", tui: true, noArgs: true, opts: []hintOpt{
+		{"-h", "", "도움말"},
+		{"-version", "", "버전"},
+	}},
 	"srv_handover": {usage: "srv_handover (서비스 이관 점검·기록 화면)", first: "check 또는 cron", tui: true,
 		note: "화면 없이: srv_handover check (점검 1회) · cron install|remove (자동 점검)", opts: []hintOpt{
 			{"check", "", "점검 1회 (화면 없음)"},

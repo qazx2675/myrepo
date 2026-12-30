@@ -138,6 +138,7 @@ fastfind index -out : @file
 fastfind -sock|-idx : @file
 fastfind search -color : auto always never
 fastfind -color : auto always never
+kspart : -h -version
 srv_handover : check cron --auto --reset -v -h
 srv_handover cron : install remove
 `

@@ -329,3 +329,11 @@ func TestArgCandsBundledFastfind(t *testing.T) {
 		}
 	}
 }
+
+func TestArgKspart(t *testing.T) {
+	var a argSpecs
+	n := a.specs(t.TempDir())["kspart"]
+	if n == nil || len(n.opts) != 2 {
+		t.Fatalf("kspart 옵션 표가 없음: %+v", n)
+	}
+}

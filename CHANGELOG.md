@@ -1,4 +1,8 @@
 # CHANGELOG
+
+## 2026-12-30 — v1.26.1 (kspart Tab, srv_handover 설정 예시)
+- `kspart -` 에서 Tab 완성(`-h`, `-version`)과 회색 옵션 안내
+- `etc/srv_handover.conf.sample`, `etc/servers.txt.sample` 을 묶음에 넣음. `<GOSH_HOME>/bin/` 에 `srv_handover.conf`, `servers.txt` 로 복사해 쓴다
 ## 2026-12-30 — v1.26.0 (fastfind 번들, srv_handover 1.5.0)
 - 번들 도구 `fastfind` 추가: 색인 검색. 회색 안내(하위 명령마다 옵션이 다름), Tab 완성과 한글 설명, `help`·`gosh -h` 설명. 색인은 `fastfind daemon`·`index` 로 따로 만든다 (`install.sh` 는 데몬을 등록하지 않음)
 - 번들 `srv_handover` 1.1.2 → 1.5.0: 상태 7개, `VM여부` 열, `-J` 2단계 조사, 주간 메일 화면 `w`, `--auto`·`--reset`, 최소 화면 96×26

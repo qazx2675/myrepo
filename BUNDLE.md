@@ -12,6 +12,7 @@
 | bin/srv_handover | myrepo_agy `srv_handover` 브랜치 (v1.5.0) | 82f24f5 (저장소에 커밋된 `srv_handover_os8` 를 그대로 넣음, go1.24.3 — gosh 에서 다시 빌드·시험하지 않음. myrepo 의 srv_handover 브랜치·master 는 1.1.2) | 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구·주간 메일을 관리하는 TUI. 설정·기록은 `<GOSH_HOME>/bin` 에 생기며 묶음에 넣지 않음 |
 | bin/fastfind | fastfind 소스 (`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"`, 테스트 통과) | fastfind / a8ed741 | `grep -r` 대신 쓰는 색인 검색. 색인(`/var/lib/fastfind`)은 `fastfind daemon`·`index` 로 따로 만듦. 데몬 등록 스크립트는 묶음에 없음 (fastfind 브랜치 `install.sh`) |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 `<GOSH_HOME>/run/<서버이름>/gosh_cd_<uid>_<pid>` 에 적고 gosh 가 cd |
+| etc/srv_handover.conf.sample, etc/servers.txt.sample | myrepo_agy `srv_handover` | 82f24f5 | srv_handover 설정·서버 목록 예시. `<GOSH_HOME>/bin/` 에 `.sample` 을 뺀 이름으로 복사 |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / d4b7948 (내용 같음) | toolhub 추천 작업 예시 |
 | etc/dir.conf.sample | share/etc/dir.conf.sample | 이 브랜치 | mn 경로 목록 예시. `dir.conf` 로 복사하면 mn·mnc 에 나옴 |
 

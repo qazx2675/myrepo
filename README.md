@@ -466,7 +466,7 @@ kspart [호스트파일]        # 호스트 파일: 한 줄에 `호스트 [태�
 - 한 PXE 파일에 서로 다른 kickstart 경로가 둘이면 그 호스트는 제외합니다. `/user/....cfg` 가 아닌 kickstart 줄은 그대로 둡니다.
 - AWX PXE 작업을 다시 돌리면 PXE 파일이 다시 써져 변경이 사라질 수 있고, AWX 02 파티션 점검은 이 호스트를 비표준으로 봅니다.
 
-**srv_handover** (번들 v1.5.0) — 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리합니다. `srv_handover` 는 화면, `srv_handover check` 는 점검 1회, `srv_handover cron install|remove` 는 08:00·14:00·16:30 자동 점검 등록·해제, `--auto` 는 화면에서 2시간마다 HW장애 서버 재조사, `--reset` 은 점검 상태 초기화입니다. 설정과 기록은 `<GOSH_HOME>/bin` 에 생기고 재설치가 덮어쓰지 않습니다. 여러 사람이 함께 쓰려면 같은 계정(root)으로 실행하십시오.
+**srv_handover** (번들 v1.5.0) — 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리합니다. `srv_handover` 는 화면, `srv_handover check` 는 점검 1회, `srv_handover cron install|remove` 는 08:00·14:00·16:30 자동 점검 등록·해제, `--auto` 는 화면에서 2시간마다 HW장애 서버 재조사, `--reset` 은 점검 상태 초기화입니다. 처음에는 `etc/srv_handover.conf.sample`·`etc/servers.txt.sample` 을 `<GOSH_HOME>/bin/srv_handover.conf`·`servers.txt` 로 복사해 고칩니다. 설정과 기록은 `<GOSH_HOME>/bin` 에 생기고 재설치가 덮어쓰지 않습니다. 여러 사람이 함께 쓰려면 같은 계정(root)으로 실행하십시오.
 
 **fastfind** — `grep -r` 대신 미리 만든 색인에서 찾습니다. `fastfind '검색어'` 는 현재 폴더 기준, `-a` 는 색인 전체입니다(`-i` `-E` `-l` `-c` `-n '*.conf'` `-C N`). 색인이 없으면 검색되지 않으므로 먼저 `fastfind daemon &`(상주, 기본 `/` 전체·NFS 포함, 10분마다 갱신) 또는 `fastfind index -roots /etc,/opt`(1회)를 root 로 실행합니다. `install.sh` 는 데몬을 등록하지 않습니다(시스템 설정은 건드리지 않음). 부팅 때 자동 실행은 fastfind 브랜치의 `install.sh` 를 씁니다.
 

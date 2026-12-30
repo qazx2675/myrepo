@@ -357,6 +357,8 @@ desc fastfind -exclude-exts 제외 확장자
 desc fastfind -v 데몬 동작 로그
 desc fastfind -out 만들 색인 파일
 desc fastfind -wait 끝날 때까지 기다림
+desc kspart -h 도움말
+desc kspart -version 버전
 desc srv_handover check 점검 1회 (화면 없음)
 desc srv_handover cron 자동 점검 등록·해제
 desc srv_handover --auto 화면 + 2시간마다 재조사
