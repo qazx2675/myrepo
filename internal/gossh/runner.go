@@ -67,7 +67,16 @@ func FindBinary(explicit string) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("gossh binary not found in PATH or beside executable (use -gossh)")
+	if cwd, err := os.Getwd(); err == nil {
+		for _, name := range []string{"gossh_os8", "gossh"} {
+			cand := filepath.Join(cwd, name)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				return cand, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("gossh binary not found in PATH, beside executable, or in current directory (use -gossh)")
 }
 
 // RunAll executes VM deletion concurrently across all target ESXi hosts,
