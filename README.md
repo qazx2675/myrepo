@@ -517,6 +517,31 @@ gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"
 
 ---
 
+### 3.19 `-spec` 옵션: 서버 사양 조사 (필요한 항목만 골라 표로)
+
+```bash
+gossh -w hosts.txt -spec        # 항목 목록을 보여주고 글자를 물어봄
+gossh -w hosts.txt -spec AGK    # 묻지 않고 바로 실행
+```
+
+| 글자 | 항목 | 글자 | 항목 |
+|---|---|---|---|
+| A | OS 버전 | I | 디스크 용량·종류 |
+| B | 커널 | J | 물리 NIC·MAC·속도 |
+| C | 서버 모델·BIOS | K | NVIDIA GPU 모델·장착 수 |
+| D | CPU 모델·소켓x코어·스레드 | L | GPU 드라이버·VBIOS·Fabric Manager |
+| E | 하이퍼스레드 | M | 인피니밴드 상태·속도·FW |
+| F | NUMA 노드 | N | 접속자·가동 시간 |
+| G | 메인보드에 인식된 메모리(DIMM 합계·슬롯)와 OS 용량 | O | 디스크 여유 공간 |
+| H | 메모리 속도(DIMM 정격 / 실제 동작) | P | GPU 사용 프로세스 |
+
+- 입력은 `AC`, `a,c`, `a c`, `A-C`, `all`. 엔터는 지난 선택(처음엔 전부)이고 `~/.gossh_spec_last` 에 저장합니다.
+- 결과는 `hostname|항목...` 표이며 표준출력과 `<hostfile>_spec.txt` 에 같이 남습니다. 질문·진행·경고는 표준에러입니다.
+- 접속불가 호스트는 모든 칸이 `-`. 없는 장치·명령은 `없음` 처럼 적고, `G`·`H` 는 `dmidecode` 를 쓰므로 root 가 필요합니다.
+- 서버에서는 읽기만 합니다. `-u -p -i -P -c -t -J`, Ctrl+C 동작은 `-sv` 와 같습니다.
+
+---
+
 ## 4. 옵션 전체 목록
 
 `gossh`를 옵션 없이 실행하거나 `gossh -h`를 실행하면, 맨 위에 옵션별 한 줄 요약(`[옵션 요약]`)이 나오고
