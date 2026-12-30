@@ -74,7 +74,7 @@ srv_handover        서비스 이관 대상 서버 점검·기록 화면 (접속
                     srv_handover check 점검 1회 · cron install|remove 로 08:00·14:00·16:30 자동 점검
                     --auto 2시간마다 HW장애만 재조사 · --reset 점검 상태 초기화
 fastfind '검색어'    grep -r 대신 색인 검색 (기본: 현재 폴더, -a 전체) · -i -E -l -c -n '*.conf' -C N
-                    색인이 먼저 필요: fastfind daemon (상주) 또는 fastfind index -roots 폴더 (1회) · fastfind status
+                    색인이 먼저 필요: fastfind daemon -roots 계정폴더 (상주) 또는 fastfind index -roots 폴더 (1회) · status
 == Vim (gosh 안에서 연 vim)
 F6 (또는 F1)        Vim 치트시트 닫기/열기 (vim 을 열면 오른쪽에 자동으로 열림 · :Cheat 아래 / 창 안에서 m 으로 위치 바꿈)
 #                   GNOME Terminal 은 F1 을 터미널 도움말로 가져가서 F6 을 같이 씁니다   F2  도구

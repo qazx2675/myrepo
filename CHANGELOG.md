@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.30.0 (번들 fastfind: 지정한 계정 폴더만, 하루 한 번 색인)
+- `fastfind daemon`·`index` 는 `-roots` 가 꼭 필요하고 `/`, autofs 상위 폴더는 거부
+- 데몬은 10분마다 대신 매일 00:00(`-at`)에 색인. 20MB 이하 바이너리는 앞 8KB 만 읽고 판정
+- 데몬 등록·이전 설정 정리는 fastfind 브랜치의 `install.sh`·`update.sh`
+- 업그레이드로 바뀌는 설치 파일: bin/fastfind, bin/gosh, bin/kspart, etc/help.txt(고친 적 없으면), VERSION
+
 ## 2026-12-31 — v1.29.0 (번들 fastfind 색인 위치 /tmp, 삭제 방지)
 - 번들 fastfind 의 색인 기본 위치가 `/tmp/fastfind/fastfind.idx` 로 바뀜. root 로 저장하면 `chattr +i` (lsattr 에 `i`) 가 걸려 지워지지 않는다. 직접 지우려면 `chattr -i` 먼저
 - 다른 사용자가 미리 만든 `/tmp/fastfind` 폴더나 링크는 쓰지 않는다

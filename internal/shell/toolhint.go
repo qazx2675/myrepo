@@ -133,7 +133,7 @@ var toolHints = map[string]toolHint{
 			{"-h", "", "도움말"},
 		}},
 	// 옵션 두 줄까지 보이므로 색인 안내는 usage 한 줄에 같이 적는다 (안내는 모두 3줄)
-	"fastfind": {usage: "fastfind '검색어' [경로] · 색인 먼저: fastfind daemon|index", first: "'검색어'", opts: []hintOpt{
+	"fastfind": {usage: "fastfind '검색어' [경로] · 색인 먼저: fastfind daemon|index -roots", first: "'검색어'", opts: []hintOpt{
 			{"-i", "", "대소문자 무시"},
 			{"-E", "", "정규식"},
 			{"-l", "", "파일 경로만"},
@@ -150,9 +150,10 @@ var toolHints = map[string]toolHint{
 			{"index", "", "1회 색인"},
 		}},
 	// 두 낱말 안내: 하위 명령은 옵션이 검색과 다르다 (hintLookup)
-	"fastfind daemon": {usage: "fastfind daemon [옵션] (기본: / 전체, 10분마다 갱신)", first: "옵션", opts: []hintOpt{
-		{"-roots", "폴더,폴더", "색인할 곳 (/)"},
-		{"-interval", "10m", "갱신 주기"},
+	"fastfind daemon": {usage: "fastfind daemon -roots 계정폴더 (매일 00:00 색인)", first: "옵션", opts: []hintOpt{
+		{"-roots", "폴더,폴더", "색인할 곳 (필수)"},
+		{"-at", "00:00", "매일 색인 시각"},
+		{"-interval", "0", "추가 반복 (끔)"},
 		{"-no-nfs", "", "NFS 제외"},
 		{"-xdev", "", "한 파일시스템만"},
 		{"-exclude-dirs", "목록", "제외 폴더"},
@@ -169,7 +170,7 @@ var toolHints = map[string]toolHint{
 		{"-wait", "", "끝날 때까지 기다림"},
 		{"-sock", "파일", "소켓"},
 	}},
-	"fastfind index": {usage: "fastfind index -roots 폴더 (데몬 없이 1회 색인)", first: "-roots 폴더", opts: []hintOpt{
+	"fastfind index": {usage: "fastfind index -roots 폴더 (데몬 없이 1회 색인)", first: "옵션", opts: []hintOpt{
 		{"-roots", "폴더,폴더", "색인할 곳 (.)"},
 		{"-out", "파일", "색인 파일"},
 		{"-no-nfs", "", "NFS 제외"},

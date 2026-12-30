@@ -126,7 +126,7 @@ ssh -o : StrictHostKeyChecking=no UserKnownHostsFile=/dev/null ConnectTimeout= S
 ssh -l : @user
 scp : -r -p -P -i -o -v -q -C -3 -4 -6 -l
 fastfind : daemon search status reindex index -i -E -F -r -a -n -l -c -A -B -C -color -max -sock -idx -h --help
-fastfind daemon : -roots -idx -sock -interval -no-nfs -xdev -max-size-mb -local-workers -nfs-workers -nfs-timeout -nfs-delay -exclude-dirs -exclude-exts -v
+fastfind daemon : -roots -at -idx -sock -interval -no-nfs -xdev -max-size-mb -local-workers -nfs-workers -nfs-timeout -nfs-delay -exclude-dirs -exclude-exts -v
 fastfind search : -i -E -F -r -a -n -name -text -regex -A -B -C -l -c -color -max -sock -idx
 fastfind status : -sock
 fastfind reindex : -sock -wait
