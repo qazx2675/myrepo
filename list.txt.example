@@ -1,0 +1,3 @@
+# 형식: <esxi_hostname> <vm_name_1> [vm_name_2 ...]
+# 리스트에 명시된 ESXi와 VM만 정확히 일치하는 대상으로 삭제됩니다.
+svr01 svr01ev01 svr01ev02
