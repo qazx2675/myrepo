@@ -406,9 +406,19 @@ func restoreTerminal() {
 // "-w^file", "-wfile" 처럼 공백/등호 없이 붙어 있는 경우를 Go flag 패키지가 이해하는
 // "-w" "값" 두 토큰으로 분리한다. "-w=value"(Go 관용 표기)와 "-w" 단독, "-w ^file"
 // (이미 공백으로 분리되어 있는 경우)은 그대로 둔다.
+// specArgRegex 는 -spec 뒤에 오는 항목 글자(AC, a,c, A-C, all)다.
+var specArgRegex = regexp.MustCompile(`^(?i:all|[a-z]([,-]?[a-z])*)$`)
+
 func preprocessArgs(args []string) []string {
 	var out []string
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		// "-spec AC" 의 AC 는 flag 패키지가 명령어 인자로 보고 그 뒤 옵션을 버리므로 -specsel=AC 로 바꾼다.
+		if (a == "-spec" || a == "--spec") && i+1 < len(args) && specArgRegex.MatchString(args[i+1]) {
+			out = append(out, "-spec", "-specsel="+args[i+1])
+			i++
+			continue
+		}
 		if strings.HasPrefix(a, "-w") && len(a) > 2 && a[2] != '=' {
 			out = append(out, "-w", a[2:])
 			continue
@@ -1383,6 +1393,14 @@ var optionDocs = []optionDoc{
 		"표: 머리줄 hostname|명령1|명령2... 아래 호스트마다 한 줄(호스트 파일 순서). 접속불가는 모든 칸이 -, 결과가 빈 칸은 빈 칸. 진행·경고는 표준에러라 표준출력은 표만 나옵니다.",
 		"<호스트파일>_survey.tsv(탭 구분, 엑셀 붙여넣기용)와 <호스트파일>_survey.txt(| 구분)에도 같은 표를 저장합니다.",
 	}},
+	{"spec", "[글자]", "서버 사양 조사: 항목(A~)을 골라 호스트|항목 표로 저장", []string{
+		"\"gossh -w <호스트파일> -spec\" 은 항목 목록을 보여주고 글자를 물어봅니다. AC, a,c, A-C, all 모두 되고, 엔터는 지난 선택(처음엔 전부)입니다.",
+		"\"-spec AC\" 처럼 주면 묻지 않고 바로 실행합니다. 지난 선택은 ~/.gossh_spec_last 에 저장합니다.",
+		"항목: A OS, B 커널, C 모델/BIOS, D CPU, E HT, F NUMA, G 메모리용량, H 메모리속도, I 디스크, J NIC,",
+		"      K GPU, L GPU드라이버, M 인피니밴드, N 접속/가동, O 디스크여유, P GPU프로세스",
+		"G·H 는 dmidecode 를 쓰므로 root 가 필요합니다. 서버에서는 읽기만 합니다.",
+		"표: 머리줄 hostname|항목... 아래 호스트마다 한 줄(호스트 파일 순서). 접속불가는 모든 칸이 -. 표준출력은 표만 나오고 <호스트파일>_spec.txt 에도 저장합니다.",
+	}},
 	{"lu", "", "접속 user 조회: 시간 범위 안에 SSH 로그인한 user 를 서버별로 표로 저장", []string{
 		"\"gossh -lu -w <호스트파일>\" 로 실행하며 명령어 인자는 쓰지 않습니다. 시작 시간과 끝 시간(YYYYMMDDHH, 예 2026111900)을 차례로 물어봅니다.",
 		"서버의 /var/log/secure 와 백업(secure-YYYYMMDD, .gz 포함)을 모두 읽어 성공한 SSH 로그인(Accepted password/publickey ...)만 셉니다. root·su·sudo·실패는 제외합니다.",
@@ -1399,7 +1417,7 @@ var optionDocs = []optionDoc{
 		"점프 서버에는 한 번만 접속해서 모든 대상이 같이 씁니다. 실패하면 [점프] 안내를 한 줄 찍고 대상들은 접속불가가 됩니다.",
 		"점프 서버 접속이 시간초과·끊김 같은 일시적 이유로 실패했으면 재검증 때 한 번 더 접속해 봅니다(인증 실패는 다시 하지 않음).",
 		"점프 서버가 포워딩을 막았으면(AllowTcpForwarding no) 그 안내를 한 줄 찍고 대상들은 접속불가입니다.",
-		"-sv, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다.",
+		"-sv, -spec, -lu, -tmp, -limit, -tl, -rpm, -i <호스트>(대화형) 에서도 같이 씁니다.",
 	}},
 	{"Jc", "<N>", fmt.Sprintf("점프 서버 경유 동시 접속 수 (기본 %d, -J 와 함께)", defaultJumpConcurrency), []string{
 		"점프 서버를 거치는 접속이 동시에 이 수를 넘지 않습니다(그 호스트 작업이 끝날 때까지 셉니다).",
@@ -1424,6 +1442,7 @@ func printUsage() {
 	fmt.Fprintf(&b, "  예) %s -w hosts.txt \"cat /etc/os-release\"\n", name)
 	fmt.Fprintf(&b, "대화형 접속: %s -i <호스트>   (ssh <호스트> 와 같음)\n", name)
 	fmt.Fprintf(&b, "조사(-sv): %s -sv -w <호스트파일>   (명령어 여러 개를 물어본 뒤 호스트|결과 표로 저장)\n", name)
+	fmt.Fprintf(&b, "서버 사양(-spec): %s -w <호스트파일> -spec [AC]   (항목을 골라 호스트|항목 표로 저장)\n", name)
 	fmt.Fprintf(&b, "접속 user 조회(-lu): %s -lu -w <호스트파일>   (시작·끝 시간을 물어본 뒤 서버별 로그인 user 를 호스트|접속성공시간|계정 표로 저장)\n", name)
 	fmt.Fprintf(&b, "점프 서버 경유(-J): %s -w <호스트파일> -J <점프호스트> \"명령어\"   (모든 대상에 점프 서버를 거쳐 접속, 계정 root·포트 22)\n", name)
 	fmt.Fprintf(&b, "옵션별 사용법·출력 예시:%s -h <옵션> [<옵션> ...]   (예: %s -h -b)\n\n", name, name)
@@ -1455,7 +1474,7 @@ func printUsage() {
 		documented[d.flag] = true
 	}
 	flag.VisitAll(func(f *flag.Flag) {
-		if !documented[f.Name] {
+		if !documented[f.Name] && f.Name != "specsel" {
 			fmt.Fprintf(&b, "  -%s\n      %s\n", f.Name, f.Usage)
 		}
 	})
@@ -1730,6 +1749,8 @@ func main() {
 	tlMode := flag.Bool("tl", false, "-tmp 와 -limit 을 질문 한 번에 받아 함께 진행")
 	rpmMode := flag.Bool("rpm", false, "비교서버와 설치된 rpm 패키지(이름.아키텍처, 버전 무시) 비교 후 보고서 저장")
 	svMode := flag.Bool("sv", false, "조사: 명령어 여러 개를 대화형으로 입력받아 모든 서버에서 실행하고 호스트|결과 표로 저장")
+	specMode := flag.Bool("spec", false, "서버 사양 조사: 항목(A~)을 골라 호스트|항목 표로 저장 (-spec AC 처럼 바로 지정 가능)")
+	specSel := flag.String("specsel", "", "-spec 의 항목 글자(내부용, \"-spec AC\" 가 이 값이 됩니다)")
 	luMode := flag.Bool("lu", false, "접속 user 조회: 시간 범위 안에 SSH 로그인한 user 를 /var/log/secure* 에서 찾아 호스트|접속성공시간|계정 표로 저장")
 	jumpSpec := flag.String("J", "", "점프 서버 호스트명: 모든 대상 호스트에 점프 서버를 거쳐 접속(계정 root, 포트 22)")
 	jumpConc := flag.Int("Jc", defaultJumpConcurrency, "점프 서버 경유 동시 접속 수")
@@ -1802,7 +1823,7 @@ func main() {
 	doTmp := *tmpMode || *tlMode
 	doLimit := *limitMode || *tlMode
 	special := doTmp || doLimit
-	if *hostFile == "" || (!special && !*rpmMode && !*svMode && !*luMode && len(args) == 0) {
+	if *hostFile == "" || (!special && !*rpmMode && !*svMode && !*luMode && !*specMode && len(args) == 0) {
 		printUsage()
 		os.Exit(1)
 	}
@@ -1820,6 +1841,11 @@ func main() {
 	}
 	if *svMode && (special || *rpmMode) {
 		fmt.Fprintln(os.Stderr, "-sv 옵션은 -tmp/-limit/-tl/-rpm 과 함께 쓸 수 없습니다.")
+		os.Exit(1)
+	}
+
+	if *specMode && (special || *rpmMode || *svMode || *luMode || len(args) > 0) {
+		fmt.Fprintln(os.Stderr, "-spec 옵션은 명령어나 -tmp/-limit/-tl/-rpm/-sv/-lu 와 함께 쓸 수 없습니다.")
 		os.Exit(1)
 	}
 
@@ -1936,6 +1962,17 @@ func main() {
 			user: *user, auth: authMethods, port: *port, timeout: time.Duration(*timeoutSec) * time.Second,
 			concurrency: *concurrency, forceConc: *forceConcurrency,
 		})
+		activeJump.close()
+		os.Exit(code)
+	}
+
+	// ★ -spec: 고른 항목만 읽어 서버 사양 표를 만든다(spec.go).
+	if *specMode {
+		o := surveyOpts{
+			user: *user, auth: authMethods, port: *port, timeout: time.Duration(*timeoutSec) * time.Second,
+			concurrency: *concurrency, forceConc: *forceConcurrency,
+		}
+		code := runSpec(hosts, cleanHostFile, *specSel, specLastPath(), o.run)
 		activeJump.close()
 		os.Exit(code)
 	}

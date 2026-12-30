@@ -8,8 +8,8 @@ import (
 
 // 21개 옵션 모두 설명·사용법·출력결과가 비어 있지 않고, 색상 없이 만들면 이스케이프 코드가 없어야 한다.
 func TestHelpExampleAllOptions(t *testing.T) {
-	if len(optionDocs) != 21 {
-		t.Errorf("옵션 수 = %d, 21 이어야 함(-J·-Jc 포함)", len(optionDocs))
+	if len(optionDocs) != 22 {
+		t.Errorf("옵션 수 = %d, 22 이어야 함(-J·-Jc·-spec 포함)", len(optionDocs))
 	}
 	cwd, _ := os.Getwd()
 	before, _ := os.ReadDir(".")
