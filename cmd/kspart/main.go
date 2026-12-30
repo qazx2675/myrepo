@@ -28,7 +28,8 @@ PXE 파일은 백업한 뒤 바꿉니다. 호스트 파일은 한 줄에 '호스
 환경 변수:
   GOSH_PXE_SERVERS  PXE 서버 이름(쉼표로 구분). 없으면 화면에서 입력
   GOSH_PXE_TFTP     PXE 서버의 TFTP 폴더 (기본 /var/lib/tftpboot)
-  GOSH_PXE_ACCOUNT  계정 이름. PXE 파일에는 /계정/계정/....cfg, 실제 파일은 /user/계정/....cfg
+  GOSH_PXE_ACCOUNT  보통 필요 없음. PXE 파일의 /계정/계정/....cfg 는 알아서 /user/계정/....cfg 를
+                    읽습니다. 계정 이름을 정하면 그 계정 경로만 다룹니다
   GOSH_SSH_JUMP     직접 닿지 않는 서버의 경유 호스트
 `
 

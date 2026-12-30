@@ -310,7 +310,13 @@ func (a *app) afterScan(scan *kspart.Scan) bool {
 	for {
 		keys := []keyTip{goTip("F12 · Enter", "대상 선택"), tip("↑↓ PgUp PgDn", "스크롤"), tip("F7 · ESC", "뒤로")}
 		head := append(a.title("스캔 결과"), line{fmt.Sprintf("대상 %d/%d · 부팅 %s", ok, len(scan.Hosts), bootName(a.client.Boot)), bold})
-		if n := kspart.PathNote(); n != "" {
+		var paths []string
+		for _, h := range scan.Hosts {
+			for _, f := range h.Files {
+				paths = append(paths, f.Kickstart, f.Original)
+			}
+		}
+		if n := kspart.PathNote(paths...); n != "" {
 			head = append(head, line{n, yellow})
 		}
 		k := a.page(keys, head, scanLines(scan))
@@ -617,7 +623,11 @@ func (a *app) preview(p *kspart.Plan) bool {
 			overwrite = true
 		}
 		head := a.title(fmt.Sprintf("적용 확인: 사본 %d개, PXE 파일 %d개", len(p.Copies), len(p.Files)))
-		if n := kspart.PathNote(); n != "" {
+		var paths []string
+		for _, c := range p.Copies {
+			paths = append(paths, c.Dest)
+		}
+		if n := kspart.PathNote(paths...); n != "" {
 			head = append(head, line{n, yellow})
 		}
 		if !a.confirm(head, body, "적용") {

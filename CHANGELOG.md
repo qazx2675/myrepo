@@ -1,4 +1,9 @@
 # CHANGELOG
+## 2026-12-30 — kspart: `/계정/계정` 경로를 설정 없이 읽기 (gosh 버전 1.25.4 그대로, kspart 바이너리만)
+- PXE 파일(Legacy `append`, UEFI `linuxefi`)의 `/계정/계정/....cfg` 를 `GOSH_PXE_ACCOUNT` 없이도 알아서 `/user/계정/....cfg` 로 읽는다. 전에는 `/user/....cfg kickstart 경로가 없습니다` 로 제외됐다
+- 다루지 않는 모양의 경로면 제외 사유에 PXE 파일에 적힌 값을 보인다
+- 같은 kickstart 를 UEFI 와 Legacy 가 두 가지 모양으로 가리키면 적용하지 않고 한쪽만 고르라고 알린다
+
 ## 2026-12-28 — kspart: 부팅 방식 선택, 계정 경로 (gosh 버전 1.25.4 그대로, kspart 바이너리만)
 - 스캔 전에 UEFI / Legacy / 둘 다를 고른다. 고르지 않은 PXE 파일은 읽지도 바꾸지도 않는다
 - `GOSH_PXE_ACCOUNT=계정`: PXE 파일의 `/계정/계정/....cfg` 를 다루고, 사본은 `/user/계정/....cfg` 에 만든다. 앞서 올린 `/계정/....cfg` 방식은 없앴다

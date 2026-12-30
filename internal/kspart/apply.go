@@ -216,6 +216,9 @@ func (c *Client) affected(ctx context.Context, s *Scan, p *Plan) error {
 	for i, cp := range p.Copies {
 		if cp.Overwrite {
 			fmt.Fprintf(&body, "used %s %d %s\n", q(cp.Dest), i, q(c.tftp))
+			if o := otherForm(cp.Dest); o != "" { // 같은 사본을 다른 모양으로 적은 PXE 파일
+				fmt.Fprintf(&body, "used %s %d %s\n", q(o), i, q(c.tftp))
+			}
 		}
 	}
 	if body.Len() == 0 {
@@ -244,6 +247,7 @@ func (c *Client) affected(ctx context.Context, s *Scan, p *Plan) error {
 			return errors.New("PXE 서버의 답을 읽지 못했습니다")
 		}
 		if f := string(name); !mine[f] {
+			mine[f] = true // 두 모양으로 모두 걸려도 한 번만
 			p.Copies[i].Affected = append(p.Copies[i].Affected, Affected{printable(f), owner[f]})
 		}
 	}

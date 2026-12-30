@@ -16,6 +16,7 @@ type PXE struct {
 
 var (
 	ksArgRe    = regexp.MustCompile(`(?:^|[\s"'])(?:inst\.)?ks=`)
+	ksValueRe  = regexp.MustCompile(`(?:^|[\s"'])(?:inst\.)?ks=([^\s"']+)`)
 	localKSRe  = regexp.MustCompile(`=(?:hd|cdrom|bd|file|https?|ftp):[^\s]*$`)
 	pathRunRe  = regexp.MustCompile(`^[A-Za-z0-9._+/-]+`)
 	kernelCmds = []string{"linux", "linuxefi", "linux16", "kernel", "append"}
@@ -41,15 +42,19 @@ type pxeLine struct {
 	toks   []token // kernel 일 때만
 }
 
-// findPaths 는 주석이 아닌 한 줄에서 ksRoot....cfg 의 위치를 찾는다.
+// findPaths 는 주석이 아닌 한 줄에서 kickstart(ksPrefix 로 시작하는 ....cfg)의 위치를 찾는다.
 // 비슷하지만 확실하지 않은 것(URL 의 일부, .cfg.bak, 특수 문자)은 오류다.
 func findPaths(s string) (path string, at []int, err error) {
 	for from := 0; ; {
-		i := strings.Index(s[from:], ksRoot)
+		i := strings.IndexByte(s[from:], '/')
 		if i < 0 {
 			return path, at, nil
 		}
 		i += from
+		if _, _, ok := ksPrefix(s[i:]); !ok {
+			from = i + 1
+			continue
+		}
 		run := pathRunRe.FindString(s[i:])
 		end := i + len(run)
 		from = end
@@ -82,6 +87,7 @@ func parsePXE(s string) (*PXE, []physLine, []pxeLine, error) {
 	res := &PXE{}
 	var hits []pxeLine
 	kernel := false
+	var others []string // 다루지 않는 모양의 kickstart 값. 못 찾았을 때 화면에 보인다
 	for n, l := range lines {
 		if isBlankOrComment(l.text) {
 			continue
@@ -94,7 +100,10 @@ func parsePXE(s string) (*PXE, []physLine, []pxeLine, error) {
 		isKernel := inFold(kernelCmds, word)
 		if path == "" {
 			if isKernel && ksArgRe.MatchString(l.text) {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%d번째 줄의 kickstart 는 %s 가 아니라서 바꾸지 않습니다 (%s)", n+1, KSPattern(), EnvAccount))
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%d번째 줄의 kickstart 는 %s 가 아니라서 바꾸지 않습니다", n+1, KSPattern()))
+				if m := ksValueRe.FindStringSubmatch(l.text); m != nil {
+					others = append(others, m[1])
+				}
 			}
 			continue
 		}
@@ -136,7 +145,14 @@ func parsePXE(s string) (*PXE, []physLine, []pxeLine, error) {
 		hits = append(hits, hit)
 	}
 	if res.Path == "" {
-		return nil, nil, nil, refuse(0, "%s kickstart 경로가 없습니다 (경로가 다르면 %s)", KSPattern(), EnvAccount)
+		why := KSPattern() + " kickstart 경로가 없습니다"
+		if ksRoot != "/user/" {
+			why += " (" + EnvAccount + " 를 확인하세요)"
+		}
+		if len(others) > 0 {
+			why += ". PXE 파일에 적힌 값: " + others[0]
+		}
+		return nil, nil, nil, refuse(0, "%s", why)
 	}
 	if !kernel {
 		return nil, nil, nil, refuse(0, "커널 줄(linux, append)에 kickstart 경로가 없습니다")
