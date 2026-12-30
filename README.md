@@ -1,7 +1,7 @@
 # esxi-vm-delete
 
-`gossh`를 통해 `list.txt`에 명시된 ESXi 호스트와 VM만 빠르게 병렬 삭제하는 Go 도구입니다.
-삭제 직후 동일한 이름의 VM을 즉시 생성해도 `_1` 디렉터리 충돌, 인벤토리 잔존, 프로세스/락 잔존이 발생하지 않도록 정리와 사후 검증까지 수행합니다.
+`list.txt`에 명시된 ESXi 호스트와 VM만 빠르게 병렬 삭제하는 Go 도구입니다.
+기본 권장 모드인 **vCenter API(`govmomi`) 모드**로 실행하면 삭제 직후 `V2` 브랜치의 `vm_setup.sh` / `vm_create`를 **대기 없이 즉시 실행**해도 `(orphaned)`, 이름 충돌 스킵, 데이터스토어 여유 공간 지연이 발생하지 않습니다.
 
 ## 1. `list.txt` 작성 형식
 
@@ -16,54 +16,69 @@ svr02 svr02ev01
 - 빈 줄과 `#` 주석 줄은 무시됩니다.
 - 동일 호스트가 여러 줄에 나오면 VM 목록이 병합되며 중복 VM 이름은 제거됩니다.
 - 와일드카드(`*`, `?`, `[`, `]`), 경로 문자(`/`, `\`, `..`), 셸 메타문자는 모두 거부됩니다.
-- 호스트별로 **자기에게 지정된 VM 이름만** 전달되므로 리스트 외 장비/VM은 절대 건드리지 않습니다.
+- 리스트에 있는 호스트·VM만 **정확히 일치**하는 대상으로 처리되며, 다른 호스트에 속한 동명 VM은 `host_mismatch`로 안전 차단합니다.
 
-## 2. 실행 방법
+## 2. 실행 방법 (vCenter 연결 환경 — 권장)
 
-`bin/esxi-vm-delete`는 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` 정적 바이너리로 빌드되어 Go가 없는 폐쇄망 환경에서도 바로 실행할 수 있습니다.
+`bin/esxi-vm-delete`는 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` 정적 바이너리로 빌드되어 Go가 없는 폐쇄망 RHEL 환경에서도 바로 실행됩니다.
 
 ```bash
-# 1) 예시 파일 복사 후 실제 대상 입력
+# 1) 리스트 작성
 cp list.txt.example list.txt
 vi list.txt
 
-# 2) 사전 확인 (삭제하지 않고 존재 여부·전원상태·경로만 조회)
-./bin/esxi-vm-delete -dry-run
+# 2) vCenter 비밀번호 설정 (V2 vm_create와 동일한 환경변수 사용)
+export VC_PASSWORD='<비밀번호>'
 
-# 3) 실제 삭제 실행 (진행 전 y/N 확인)
-./bin/esxi-vm-delete
+# 3) 사전 확인 (삭제 없이 상태/경로만 조회)
+./bin/esxi-vm-delete -vc <vcenter_ip> -dry-run
 
-# 4) 확인 프롬프트 생략 실행
-./bin/esxi-vm-delete -y
+# 4) 실제 삭제 실행 (y/N 확인)
+./bin/esxi-vm-delete -vc <vcenter_ip>
+
+# 5) 확인 프롬프트 생략 실행
+./bin/esxi-vm-delete -vc <vcenter_ip> -y
 ```
 
-## 3. 주요 옵션
+### vCenter 모드에서 `V2` 즉시 재생성을 보장하는 과정
+1. 전체 데이터센터(또는 `-datacenter` 지정)를 `ContainerView`로 병렬 1회 조회 (`V2` `vm_create`와 동일한 호스트 매칭 규칙: 정확한 이름 → 짧은 이름)
+2. 호스트 소유권 검증 (`host_mismatch` / `duplicate_vm_in_vcenter` 차단; `orphaned`/`inaccessible` 고스트 VM은 정리 허용)
+3. 전원 ON/Suspended 시 `PowerOff` → `Destroy` (실패 시 `Unregister` 폴백 + 잔여 폴더 제거)
+4. 인벤토리에 없는 VM이라도 대상 호스트 데이터스토어에 `<vm>` 잔여 폴더가 있고 다른 VM이 참조하지 않으면 삭제(`CLEANED_DIR`)하여 `_1` 충돌 방지
+5. 삭제가 일어난 데이터스토어에 `RefreshDatastore` 호출 → `V2`의 `FreeSpace` 캐시 즉시 갱신
+6. `V2`와 동일한 `ContainerView` 재조회로 인벤토리 완전 삭제 검증 (`verified_clean`)
+
+## 3. 독립(standalone) ESXi 직접 삭제 모드 (`-mode esxi`)
+
+vCenter에 연결되지 않은 독립 ESXi 호스트에서만 `gossh`로 직접 삭제할 수 있습니다.
+(`vCenter` 연결 호스트에 직접 사용하면 동기화 지연/`(orphaned)`가 발생할 수 있어 `-vc` 없이 실행하면 기본 차단됩니다.)
+
+```bash
+./bin/esxi-vm-delete -mode esxi -dry-run
+./bin/esxi-vm-delete -mode esxi
+```
+
+## 4. 주요 옵션
 
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
 | `-list` | `list.txt` | 대상 ESXi/VM 리스트 파일 경로 |
 | `-dry-run` | `false` | 삭제 없이 상태 및 디렉터리 경로만 조회 |
 | `-y` | `false` | 삭제 전 확인 프롬프트 생략 |
-| `-gossh` | 자동 탐색 | `gossh` 실행 파일 경로 (`PATH` 및 바이너리 옆 `gossh_os8`, `gossh` 탐색) |
-| `-u` | - | `gossh` SSH 접속 계정 |
-| `-p` | - | `gossh` SSH 비밀번호 |
-| `-i` | - | `gossh` SSH 개인키 경로 |
-| `-P` | - | `gossh` SSH 포트 |
-| `-c` | `50` | 동시 실행 ESXi 호스트 수 |
-| `-t` | `15` | `gossh` SSH 접속 타임아웃(초) |
-| `-poweroff-timeout` | `15` | VM 전원 종료 대기 시간(초) |
+| `-vc` | - | vCenter IP/호스트명 (지정 시 vCenter API 모드 실행) |
+| `-vc-id` | `lscsystems@vsphere.local` | vCenter 로그인 계정 |
+| `-vc-pass` | `VC_PASSWORD` 환경변수 | vCenter 비밀번호 |
+| `-datacenter` | 전체 자동 탐색 | vCenter 데이터센터 이름 |
+| `-mode` | 자동(`-vc` 시 `vcenter`) | `vcenter` 또는 `esxi` |
+| `-c` | `vcenter=24`, `esxi=50` | 동시 작업 수 |
+| `-gossh` | 자동 탐색 | (`-mode esxi`) `gossh` 실행 파일 경로 |
+| `-u` / `-p` / `-i` / `-P` | - | (`-mode esxi`) SSH 접속 옵션 |
+| `-t` | `15` | (`-mode esxi`) `gossh` SSH 타임아웃(초) |
+| `-poweroff-timeout` | `15` | (`-mode esxi`) 전원 종료 대기 시간(초) |
 
-## 4. 즉시 재생성 보장 동작
+## 5. 오프라인 재빌드
 
-각 ESXi 호스트 내에서 대상 VM을 병렬 처리하며 다음 순서를 수행합니다.
-
-1. `vim-cmd vmsvc/getallvms`를 1회 조회하여 정확한 VM 이름(`$2 == vm`)만 매칭
-2. 전원 ON/Suspended 상태이면 `vim-cmd vmsvc/power.off` 실행 후 대기, 미종료 시 `esxcli vm process kill --type=hard` (실패 시 `--type=force`)
-3. `vim-cmd vmsvc/destroy` 실행 (실패 시 `unregister` 폴백)
-4. 다른 등록 VM이 참조하지 않는 해당 VM 디렉터리(또는 인벤토리에 없는 `/vmfs/volumes/*/<vm>` 잔여 디렉터리) 제거
-5. 인벤토리, 데이터스토어 디렉터리, 실행 프로세스 3가지를 재조회하여 모두 비어 있으면 `verified_clean` 출력
-
-## 5. 소스 수정 후 재빌드
+`V2`와 동일한 `govmomi v0.55.1` 오프라인 의존성이 `vendor/`에 내장되어 있습니다.
 
 ```bash
 ./setup.sh

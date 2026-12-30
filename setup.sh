@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup.sh — 폐쇄망(오프라인) 정적 빌드 스크립트.
-# 외부 네트워크 접속 없이 Go 표준 라이브러리만으로 정적 바이너리를 빌드합니다.
+# 내장 vendor/ (govmomi v0.55.1)를 사용해 외부 네트워크 없이 빌드합니다.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,6 +16,9 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 
 export GOPROXY=off
+if [ -d vendor ]; then
+  export GOFLAGS=-mod=vendor
+fi
 
 mkdir -p bin
 printf '  빌드: esxi-vm-delete ... '
