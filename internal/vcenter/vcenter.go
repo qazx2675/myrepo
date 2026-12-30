@@ -1,10 +1,13 @@
 package vcenter
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -22,22 +25,39 @@ import (
 	"esxi-vm-delete/internal/list"
 )
 
-// Options configures vCenter API execution.
+const bomPrefix = "\uFEFF"
+
+// Options configures vCenter API execution across one or more vCenters.
 type Options struct {
-	VCenterIP   string
-	User        string
-	Password    string
-	Datacenter  string
-	Concurrency int
-	DryRun      bool
+	VCenterIPs     []string
+	User           string
+	Password       string
+	Datacenter     string
+	Concurrency    int
+	ConnectTimeout time.Duration
+	DryRun         bool
+}
+
+// SkippedVCenter records a vCenter that could not be connected or queried.
+type SkippedVCenter struct {
+	IP     string
+	Reason string
 }
 
 // HostResult holds the outcome for a single ESXi host.
 type HostResult struct {
+	VCenter   string
 	Host      string
 	VMs       []esxi.VMResult
 	HostError string // "", "HOST_NOT_FOUND", "HOST_AMBIGUOUS", or "VC_ERROR"
 	ErrorText string
+}
+
+// RunReport summarizes multi-vCenter connection outcomes and per-host VM results.
+type RunReport struct {
+	Results   []HostResult
+	Connected []string
+	Skipped   []SkippedVCenter
 }
 
 type dsInfo struct {
@@ -45,84 +65,191 @@ type dsInfo struct {
 	name string
 }
 
-type vmJob struct {
-	hostIdx     int
-	vmIdx       int
-	host        string
-	vmName      string
-	targetHost  mo.HostSystem
-	dc          *object.Datacenter
-	hostDS      []dsInfo
-	matchedVM   *mo.VirtualMachine
-	shouldClean bool
-	dsDir       string
-	dsName      string
+type vcHosts struct {
+	IP    string
+	Hosts []mo.HostSystem
 }
 
-// RunAll deletes or inspects target VMs directly via the vCenter API so that
-// inventory, tags, datastore files, and FreeSpace cache are immediately ready
-// for V2 vm_setup.sh / vm_create.
-func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]HostResult, error) {
-	if opts.VCenterIP == "" {
-		return nil, fmt.Errorf("vCenter IP/host is required")
+type vcSession struct {
+	ip            string
+	client        *govmomi.Client
+	dcs           []*object.Datacenter
+	allHosts      []mo.HostSystem
+	allVMs        []mo.VirtualMachine
+	hostDC        map[types.ManagedObjectReference]*object.Datacenter
+	dsByRef       map[types.ManagedObjectReference]mo.Datastore
+	hostNameByRef map[types.ManagedObjectReference]string
+	vmsByName     map[string][]mo.VirtualMachine
+	fm            *object.FileManager
+	refreshDS     map[types.ManagedObjectReference]struct{}
+	refreshMu     sync.Mutex
+	needVerify    bool
+}
+
+func (s *vcSession) markRefresh(list []dsInfo) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	for _, d := range list {
+		s.refreshDS[d.ref] = struct{}{}
+	}
+}
+
+type vmJob struct {
+	hostIdx    int
+	vmIdx      int
+	vc         *vcSession
+	host       string
+	vmName     string
+	targetHost mo.HostSystem
+	dc         *object.Datacenter
+	hostDS     []dsInfo
+	matchedVM  *mo.VirtualMachine
+}
+
+// ParseVCenterFile reads and validates vCenter IP/host entries from path.
+func ParseVCenterFile(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open vCenter list file %q: %w", path, err)
+	}
+	defer f.Close()
+
+	ips, err := ParseVCenterList(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return ips, nil
+}
+
+// ParseVCenterList parses one vCenter IP/host per line, skipping blanks and '#' comments.
+func ParseVCenterList(r io.Reader) ([]string, error) {
+	scanner := bufio.NewScanner(r)
+	var out []string
+	seen := make(map[string]struct{})
+	lineNo := 0
+
+	for scanner.Scan() {
+		lineNo++
+		line := scanner.Text()
+		if lineNo == 1 {
+			line = strings.TrimPrefix(line, bomPrefix)
+		}
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 1 {
+			return nil, fmt.Errorf("line %d: expected single vCenter IP/host, got %q", lineNo, line)
+		}
+		ip := fields[0]
+		if err := list.ValidateHost(ip); err != nil {
+			return nil, fmt.Errorf("line %d: invalid vCenter address %q: %w", lineNo, ip, err)
+		}
+		if _, dup := seen[ip]; dup {
+			continue
+		}
+		seen[ip] = struct{}{}
+		out = append(out, ip)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read vCenter list: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no valid vCenter addresses found")
+	}
+	return out, nil
+}
+
+// RunAll connects to all configured vCenters concurrently (skipping unreachable ones),
+// locates each target ESXi host automatically, deletes or inspects the exact target VMs,
+// refreshes modified datastores, and verifies removal via ContainerView.
+func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) (RunReport, error) {
+	var report RunReport
+	if len(opts.VCenterIPs) == 0 {
+		return report, fmt.Errorf("at least one vCenter IP/host is required")
 	}
 	if opts.User == "" {
 		opts.User = "lscsystems@vsphere.local"
 	}
 	if opts.Password == "" {
-		return nil, fmt.Errorf("vCenter password is required (set VC_PASSWORD or -vc-pass)")
+		return report, fmt.Errorf("vCenter password is required (set VC_PASSWORD or -vc-pass)")
 	}
 	conc := opts.Concurrency
 	if conc <= 0 {
 		conc = 24
 	}
+	connTimeout := opts.ConnectTimeout
+	if connTimeout <= 0 {
+		connTimeout = 10 * time.Second
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 
-	u := &url.URL{Scheme: "https", Host: opts.VCenterIP, Path: "/sdk"}
-	u.User = url.UserPassword(opts.User, opts.Password)
-
-	client, err := govmomi.NewClient(ctx, u, true)
-	if err != nil {
-		return nil, fmt.Errorf("vCenter connect failed (%s): %w", opts.VCenterIP, err)
+	// Connect and load inventory for all vCenters in parallel; skip unreachable ones.
+	type connResult struct {
+		sess *vcSession
+		skip *SkippedVCenter
 	}
-	defer client.Logout(ctx)
+	connResults := make([]connResult, len(opts.VCenterIPs))
+	var cwg sync.WaitGroup
+	for i, ip := range opts.VCenterIPs {
+		cwg.Add(1)
+		go func(idx int, vcIP string) {
+			defer cwg.Done()
+			sess, err := connectAndLoad(ctx, vcIP, opts, connTimeout)
+			if err != nil {
+				connResults[idx].skip = &SkippedVCenter{IP: vcIP, Reason: oneLine(err.Error())}
+				return
+			}
+			connResults[idx].sess = sess
+		}(i, ip)
+	}
+	cwg.Wait()
 
-	dcs, err := listDatacenters(ctx, client, opts.Datacenter)
-	if err != nil {
-		return nil, err
+	var sessions []*vcSession
+	for _, cr := range connResults {
+		if cr.skip != nil {
+			report.Skipped = append(report.Skipped, *cr.skip)
+			continue
+		}
+		if cr.sess != nil {
+			sessions = append(sessions, cr.sess)
+			report.Connected = append(report.Connected, cr.sess.ip)
+		}
+	}
+	defer func() {
+		logoutCtx, logoutCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer logoutCancel()
+		for _, s := range sessions {
+			_ = s.client.Logout(logoutCtx)
+		}
+	}()
+
+	if len(sessions) == 0 {
+		return report, fmt.Errorf("no reachable vCenter servers (skipped %d)", len(report.Skipped))
 	}
 
-	allHosts, allVMs, hostDC, err := loadInventory(ctx, client, dcs)
-	if err != nil {
-		return nil, err
-	}
-
-	dsByRef, err := loadDatastores(ctx, client, allHosts)
-	if err != nil {
-		return nil, err
-	}
-
-	hostNameByRef := make(map[types.ManagedObjectReference]string, len(allHosts))
-	for _, h := range allHosts {
-		hostNameByRef[h.Self] = h.Name
-	}
-
-	vmsByName := make(map[string][]mo.VirtualMachine)
-	for _, vm := range allVMs {
-		vmsByName[vm.Name] = append(vmsByName[vm.Name], vm)
+	vcHostSlices := make([]vcHosts, len(sessions))
+	for i, s := range sessions {
+		vcHostSlices[i] = vcHosts{IP: s.ip, Hosts: s.allHosts}
 	}
 
 	results := make([]HostResult, len(targets))
+	jobVC := make([]*vcSession, 0)
 	var jobs []vmJob
 
 	for hi, target := range targets {
 		res := HostResult{Host: target.Host}
-		host, matchCount := matchHost(allHosts, target.Host)
+		vcIdx, host, matchCount := matchHostAcrossVCs(vcHostSlices, target.Host)
 		if matchCount == 0 {
 			res.HostError = "HOST_NOT_FOUND"
-			res.ErrorText = "host_not_found_in_vcenter"
+			if len(report.Skipped) > 0 {
+				res.ErrorText = fmt.Sprintf("host_not_found_in_connected_vcenters (skipped_vc=%d)", len(report.Skipped))
+			} else {
+				res.ErrorText = "host_not_found_in_vcenter"
+			}
 			results[hi] = res
 			continue
 		}
@@ -133,17 +260,20 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 			continue
 		}
 
+		sess := sessions[vcIdx]
+		res.VCenter = sess.ip
 		res.VMs = make([]esxi.VMResult, len(target.VMs))
+
 		var hostDS []dsInfo
 		for _, dsRef := range host.Datastore {
-			if d, ok := dsByRef[dsRef]; ok {
+			if d, ok := sess.dsByRef[dsRef]; ok {
 				hostDS = append(hostDS, dsInfo{ref: d.Self, name: d.Summary.Name})
 			}
 		}
 
 		for vi, vmName := range target.VMs {
 			res.VMs[vi] = esxi.VMResult{VM: vmName}
-			cands := vmsByName[vmName]
+			cands := sess.vmsByName[vmName]
 
 			if len(cands) > 1 {
 				res.VMs[vi].Status = "FAIL"
@@ -153,7 +283,7 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 
 			if len(cands) == 1 {
 				vm := cands[0]
-				if err := checkVMOwnership(vm, host.Self, hostNameByRef); err != nil {
+				if err := checkVMOwnership(vm, host.Self, sess.hostNameByRef); err != nil {
 					res.VMs[vi].Status = "FAIL"
 					res.VMs[vi].Detail = err.Error()
 					continue
@@ -162,44 +292,37 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 				jobs = append(jobs, vmJob{
 					hostIdx:    hi,
 					vmIdx:      vi,
+					vc:         sess,
 					host:       target.Host,
 					vmName:     vmName,
 					targetHost: host,
-					dc:         hostDC[host.Self],
+					dc:         sess.hostDC[host.Self],
 					hostDS:     hostDS,
 					matchedVM:  &vmCopy,
 				})
+				jobVC = append(jobVC, sess)
 				continue
 			}
 
 			jobs = append(jobs, vmJob{
-				hostIdx:     hi,
-				vmIdx:       vi,
-				host:        target.Host,
-				vmName:      vmName,
-				targetHost:  host,
-				dc:          hostDC[host.Self],
-				hostDS:      hostDS,
-				shouldClean: true,
+				hostIdx:    hi,
+				vmIdx:      vi,
+				vc:         sess,
+				host:       target.Host,
+				vmName:     vmName,
+				targetHost: host,
+				dc:         sess.hostDC[host.Self],
+				hostDS:     hostDS,
 			})
+			jobVC = append(jobVC, sess)
 		}
 
 		results[hi] = res
 	}
 
+	report.Results = results
 	if len(jobs) == 0 {
-		return results, nil
-	}
-
-	fm := object.NewFileManager(client.Client)
-	refreshDS := make(map[types.ManagedObjectReference]struct{})
-	var refreshMu sync.Mutex
-	markRefresh := func(list []dsInfo) {
-		refreshMu.Lock()
-		defer refreshMu.Unlock()
-		for _, d := range list {
-			refreshDS[d.ref] = struct{}{}
-		}
+		return report, nil
 	}
 
 	var wg sync.WaitGroup
@@ -223,30 +346,39 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 			}
 
 			if opts.DryRun {
-				results[j.hostIdx].VMs[j.vmIdx] = inspectJob(ctx, client, j)
+				results[j.hostIdx].VMs[j.vmIdx] = inspectJob(ctx, j.vc.client, j)
 				return
 			}
 
-			vmRes, touched := executeJob(ctx, client, fm, j, allVMs)
+			vmRes, touched := executeJob(ctx, j.vc.client, j.vc.fm, j, j.vc.allVMs)
 			results[j.hostIdx].VMs[j.vmIdx] = vmRes
 			if touched {
-				markRefresh(j.hostDS)
+				j.vc.markRefresh(j.hostDS)
 			}
 		}(job)
 	}
 	wg.Wait()
 
 	if opts.DryRun {
-		return results, nil
+		return report, nil
+	}
+
+	// Mark vCenter sessions that need post-delete verification.
+	for ji, sess := range jobVC {
+		j := jobs[ji]
+		st := results[j.hostIdx].VMs[j.vmIdx].Status
+		if st == "DELETED" || st == "CLEANED_DIR" {
+			sess.needVerify = true
+		}
 	}
 
 	// Refresh modified datastores so V2 vm_create sees up-to-date FreeSpace immediately.
-	if len(refreshDS) > 0 {
-		var rwg sync.WaitGroup
-		rsem := make(chan struct{}, conc)
-		for ref := range refreshDS {
+	var rwg sync.WaitGroup
+	rsem := make(chan struct{}, conc)
+	for _, s := range sessions {
+		for ref := range s.refreshDS {
 			rwg.Add(1)
-			go func(dsRef types.ManagedObjectReference) {
+			go func(sess *vcSession, dsRef types.ManagedObjectReference) {
 				defer rwg.Done()
 				select {
 				case rsem <- struct{}{}:
@@ -254,35 +386,54 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 				case <-ctx.Done():
 					return
 				}
-				_, _ = methods.RefreshDatastore(ctx, client.Client, &types.RefreshDatastore{This: dsRef})
-			}(ref)
+				_, _ = methods.RefreshDatastore(ctx, sess.client.Client, &types.RefreshDatastore{This: dsRef})
+			}(s, ref)
 		}
-		rwg.Wait()
 	}
+	rwg.Wait()
 
-	// Post-delete verification using the same ContainerView query V2 vm_create runs.
-	remaining, err := loadVMNames(ctx, client, dcs)
-	if err != nil {
-		for hi := range results {
-			for vi := range results[hi].VMs {
-				st := results[hi].VMs[vi].Status
-				if st == "DELETED" || st == "CLEANED_DIR" {
-					results[hi].VMs[vi].Status = "FAIL"
-					results[hi].VMs[vi].Detail = "verify_failed:" + oneLine(err.Error())
-				}
-			}
+	// Post-delete verification per vCenter using the same ContainerView query V2 vm_create runs.
+	remainingByVC := make(map[string]map[string]bool)
+	verifyErrByVC := make(map[string]error)
+	var vmu sync.Mutex
+	var vwg sync.WaitGroup
+	for _, s := range sessions {
+		if !s.needVerify {
+			continue
 		}
-		return results, nil
+		vwg.Add(1)
+		go func(sess *vcSession) {
+			defer vwg.Done()
+			names, err := loadVMNames(ctx, sess.client, sess.dcs)
+			vmu.Lock()
+			defer vmu.Unlock()
+			if err != nil {
+				verifyErrByVC[sess.ip] = err
+				return
+			}
+			remainingByVC[sess.ip] = names
+		}(s)
 	}
+	vwg.Wait()
 
 	for hi := range results {
+		vcIP := results[hi].VCenter
+		if vcIP == "" {
+			continue
+		}
+		verr := verifyErrByVC[vcIP]
+		remaining := remainingByVC[vcIP]
 		for vi := range results[hi].VMs {
 			st := results[hi].VMs[vi].Status
 			if st != "DELETED" && st != "CLEANED_DIR" {
 				continue
 			}
-			vmName := results[hi].VMs[vi].VM
-			if remaining[vmName] {
+			if verr != nil {
+				results[hi].VMs[vi].Status = "FAIL"
+				results[hi].VMs[vi].Detail = "verify_failed:" + oneLine(verr.Error())
+				continue
+			}
+			if remaining[results[hi].VMs[vi].VM] {
 				results[hi].VMs[vi].Status = "FAIL"
 				results[hi].VMs[vi].Detail = "still_in_vcenter"
 			} else {
@@ -291,7 +442,62 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 		}
 	}
 
-	return results, nil
+	return report, nil
+}
+
+func connectAndLoad(ctx context.Context, vcIP string, opts Options, connTimeout time.Duration) (*vcSession, error) {
+	u := &url.URL{Scheme: "https", Host: vcIP, Path: "/sdk"}
+	u.User = url.UserPassword(opts.User, opts.Password)
+
+	connectCtx, connectCancel := context.WithTimeout(ctx, connTimeout)
+	defer connectCancel()
+
+	client, err := govmomi.NewClient(connectCtx, u, true)
+	if err != nil {
+		return nil, fmt.Errorf("connect failed: %w", err)
+	}
+
+	dcs, err := listDatacenters(ctx, client, opts.Datacenter)
+	if err != nil {
+		_ = client.Logout(context.Background())
+		return nil, err
+	}
+
+	allHosts, allVMs, hostDC, err := loadInventory(ctx, client, dcs)
+	if err != nil {
+		_ = client.Logout(context.Background())
+		return nil, err
+	}
+
+	dsByRef, err := loadDatastores(ctx, client, allHosts)
+	if err != nil {
+		_ = client.Logout(context.Background())
+		return nil, err
+	}
+
+	hostNameByRef := make(map[types.ManagedObjectReference]string, len(allHosts))
+	for _, h := range allHosts {
+		hostNameByRef[h.Self] = h.Name
+	}
+
+	vmsByName := make(map[string][]mo.VirtualMachine)
+	for _, vm := range allVMs {
+		vmsByName[vm.Name] = append(vmsByName[vm.Name], vm)
+	}
+
+	return &vcSession{
+		ip:            vcIP,
+		client:        client,
+		dcs:           dcs,
+		allHosts:      allHosts,
+		allVMs:        allVMs,
+		hostDC:        hostDC,
+		dsByRef:       dsByRef,
+		hostNameByRef: hostNameByRef,
+		vmsByName:     vmsByName,
+		fm:            object.NewFileManager(client.Client),
+		refreshDS:     make(map[types.ManagedObjectReference]struct{}),
+	}, nil
 }
 
 func inspectJob(ctx context.Context, client *govmomi.Client, j vmJob) esxi.VMResult {
@@ -622,6 +828,42 @@ func matchHost(hosts []mo.HostSystem, bm string) (mo.HostSystem, int) {
 		return byShort[0], 1
 	}
 	return mo.HostSystem{}, len(byShort)
+}
+
+// matchHostAcrossVCs searches all connected vCenters using exact-then-short rules.
+func matchHostAcrossVCs(vcs []vcHosts, bm string) (int, mo.HostSystem, int) {
+	type hit struct {
+		vcIdx int
+		host  mo.HostSystem
+	}
+	var exact []hit
+	for i, vc := range vcs {
+		for _, h := range vc.Hosts {
+			if h.Name == bm {
+				exact = append(exact, hit{vcIdx: i, host: h})
+			}
+		}
+	}
+	if len(exact) == 1 {
+		return exact[0].vcIdx, exact[0].host, 1
+	}
+	if len(exact) > 1 {
+		return -1, mo.HostSystem{}, len(exact)
+	}
+
+	targetShort := shortName(bm)
+	var byShort []hit
+	for i, vc := range vcs {
+		for _, h := range vc.Hosts {
+			if shortName(h.Name) == targetShort {
+				byShort = append(byShort, hit{vcIdx: i, host: h})
+			}
+		}
+	}
+	if len(byShort) == 1 {
+		return byShort[0].vcIdx, byShort[0].host, 1
+	}
+	return -1, mo.HostSystem{}, len(byShort)
 }
 
 func checkVMOwnership(vm mo.VirtualMachine, targetHostRef types.ManagedObjectReference, hostNameByRef map[types.ManagedObjectReference]string) error {

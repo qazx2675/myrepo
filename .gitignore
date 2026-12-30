@@ -1,5 +1,6 @@
 # 실제 작업 대상 리스트 파일은 커밋하지 않습니다.
 list.txt
+vcenter.txt
 !*.example
 !*.sample
 # 폐쇄망 배포용 정적 바이너리(bin/esxi-vm-delete)는 커밋에 포함합니다.

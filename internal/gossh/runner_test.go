@@ -54,6 +54,8 @@ func runMockGossh() {
 		_ = os.WriteFile(hostFile+"_res_off", []byte(host+"\n"), 0600)
 	case "svr03":
 		_ = os.WriteFile(hostFile+"_res_refsed", []byte(host+"\n"), 0600)
+	case "svr04":
+		fmt.Printf("\x1b[32m%s: raw error without marker\x1b[0m\n", host)
 	default:
 		fmt.Printf("%s: VMRES|unknown|FAIL|unexpected_host\n", host)
 	}
@@ -71,11 +73,12 @@ func TestRunAllWithMockGossh(t *testing.T) {
 		{Host: "svr01", VMs: []string{"svr01ev01", "svr01ev02"}},
 		{Host: "svr02", VMs: []string{"svr02ev01"}},
 		{Host: "svr03", VMs: []string{"svr03ev01"}},
+		{Host: "svr04", VMs: []string{"svr04ev01"}},
 	}
 
 	got, err := RunAll(context.Background(), targets, Options{
 		GosshPath:       exe,
-		Concurrency:     3,
+		Concurrency:     4,
 		TimeoutSec:      5,
 		PoweroffTimeout: 5,
 		DryRun:          false,
@@ -101,6 +104,11 @@ func TestRunAllWithMockGossh(t *testing.T) {
 			Host:      "svr03",
 			SSHError:  "SSH_REFUSED",
 			ErrorText: "connection_refused",
+		},
+		{
+			Host:      "svr04",
+			SSHError:  "NO_RESULT",
+			ErrorText: "svr04: raw error without marker",
 		},
 	}
 

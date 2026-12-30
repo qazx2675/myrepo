@@ -1,12 +1,35 @@
 package vcenter
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
 )
+
+func TestParseVCenterList(t *testing.T) {
+	input := "\uFEFF# header\r\n\r\n192.168.0.50\r\n  # comment\r\n192.168.0.51\r\n192.168.0.50\r\nvc01.local\r\n"
+	got, err := ParseVCenterList(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("ParseVCenterList() unexpected error: %v", err)
+	}
+	want := []string{"192.168.0.50", "192.168.0.51", "vc01.local"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ParseVCenterList() = %v, want %v", got, want)
+	}
+
+	if _, err := ParseVCenterList(strings.NewReader("# only comment\n\n")); err == nil {
+		t.Fatalf("expected error on empty vCenter list")
+	}
+	if _, err := ParseVCenterList(strings.NewReader("192.168.0.50 extra\n")); err == nil {
+		t.Fatalf("expected error on multi-token line")
+	}
+	if _, err := ParseVCenterList(strings.NewReader("192.168.0.50;id\n")); err == nil {
+		t.Fatalf("expected error on invalid characters")
+	}
+}
 
 func TestShortName(t *testing.T) {
 	if got := shortName("svr01.example.local"); got != "svr01" {
@@ -56,6 +79,38 @@ func TestMatchHost(t *testing.T) {
 	}
 	if _, n := matchHost(hosts, "svr99"); n != 0 {
 		t.Fatalf("missing match expected count=0, got %d", n)
+	}
+}
+
+func TestMatchHostAcrossVCs(t *testing.T) {
+	vcs := []vcHosts{
+		{
+			IP: "192.168.0.50",
+			Hosts: []mo.HostSystem{
+				{ManagedEntity: mo.ManagedEntity{Name: "svr01.dc1.local"}},
+				{ManagedEntity: mo.ManagedEntity{Name: "dup01.dc1.local"}},
+			},
+		},
+		{
+			IP: "192.168.0.51",
+			Hosts: []mo.HostSystem{
+				{ManagedEntity: mo.ManagedEntity{Name: "svr02.dc2.local"}},
+				{ManagedEntity: mo.ManagedEntity{Name: "dup01.dc2.local"}},
+			},
+		},
+	}
+
+	if idx, h, n := matchHostAcrossVCs(vcs, "svr02"); n != 1 || idx != 1 || h.Name != "svr02.dc2.local" {
+		t.Fatalf("expected svr02 on vc[1], got idx=%d host=%q count=%d", idx, h.Name, n)
+	}
+	if idx, h, n := matchHostAcrossVCs(vcs, "dup01.dc1.local"); n != 1 || idx != 0 || h.Name != "dup01.dc1.local" {
+		t.Fatalf("expected exact dup01.dc1.local on vc[0], got idx=%d host=%q count=%d", idx, h.Name, n)
+	}
+	if _, _, n := matchHostAcrossVCs(vcs, "dup01"); n != 2 {
+		t.Fatalf("expected ambiguous dup01 count=2, got %d", n)
+	}
+	if _, _, n := matchHostAcrossVCs(vcs, "missing01"); n != 0 {
+		t.Fatalf("expected missing01 count=0, got %d", n)
 	}
 }
 

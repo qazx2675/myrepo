@@ -28,15 +28,18 @@ func TestBuildCommandNoBlockedKeywordsAndRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Extract spaced base64 payload between "echo " and " | tr -d".
-	const prefix = "echo "
-	const marker = " | tr -d ' '"
+	// Extract spaced base64 payload between "printf '%s\n' '" and "' | tr -d".
+	const prefix = "printf '%s\\n' '"
+	const marker = "' | tr -d ' '"
 	if !strings.HasPrefix(cmd, prefix) {
 		t.Fatalf("unexpected command prefix: %q", cmd)
 	}
 	idx := strings.Index(cmd, marker)
 	if idx < 0 {
 		t.Fatalf("missing tr marker in command: %q", cmd)
+	}
+	if strings.Contains(cmd, " -A") {
+		t.Fatalf("command must not use openssl -A flag: %q", cmd)
 	}
 	spaced := cmd[len(prefix):idx]
 	compact := strings.ReplaceAll(spaced, " ", "")

@@ -19,13 +19,15 @@ func main() {
 	listPath := flag.String("list", "list.txt", "대상 ESXi/VM 리스트 파일 경로")
 	dryRun := flag.Bool("dry-run", false, "삭제하지 않고 대상 VM 상태와 경로만 조회")
 	yes := flag.Bool("y", false, "삭제 전 확인 프롬프트 생략")
-	modeFlag := flag.String("mode", "", "실행 모드: vcenter 또는 esxi (-vc 지정 시 자동으로 vcenter)")
+	modeFlag := flag.String("mode", "vcenter", "실행 모드: vcenter(기본) 또는 esxi")
 	concurrency := flag.Int("c", 0, "동시 작업 수 (기본: vcenter=24, esxi=50)")
 
-	// vCenter API options (권장: vCenter 연결 환경)
-	vcIP := flag.String("vc", "", "vCenter IP 또는 호스트명 (지정 시 vCenter API 모드로 실행)")
+	// vCenter API options (기본 모드: vCenter 연결 ESXi 권장)
+	vcFile := flag.String("vc-file", "vcenter.txt", "vCenter IP 목록 파일 경로 (-vc 미지정 시 사용)")
+	vcIP := flag.String("vc", "", "단일 vCenter IP 또는 호스트명 (지정 시 -vc-file 대신 사용)")
 	vcID := flag.String("vc-id", "lscsystems@vsphere.local", "vCenter 로그인 계정 ID")
 	vcPass := flag.String("vc-pass", "", "vCenter 비밀번호 (미지정 시 VC_PASSWORD 환경변수 사용)")
+	vcTimeout := flag.Int("vc-timeout", 10, "vCenter 연결 타임아웃(초, 초과/실패 시 스킵)")
 	datacenter := flag.String("datacenter", "", "vCenter 데이터센터 이름 (미지정 시 전체 자동 탐색)")
 
 	// ESXi direct gossh options (-mode esxi 전용)
@@ -39,16 +41,6 @@ func main() {
 	flag.Parse()
 
 	mode := strings.ToLower(strings.TrimSpace(*modeFlag))
-	if mode == "" {
-		if *vcIP != "" {
-			mode = "vcenter"
-		} else {
-			fmt.Fprintln(os.Stderr, "오류: vCenter 연결 ESXi 환경에서는 -vc <vcenter_ip> 를 지정해야 합니다.")
-			fmt.Fprintln(os.Stderr, "      (예: export VC_PASSWORD=... && ./bin/esxi-vm-delete -vc 192.168.0.50 -dry-run)")
-			fmt.Fprintln(os.Stderr, "      독립(standalone) ESXi에서 gossh로 직접 삭제하려면 -mode esxi 를 명시하십시오.")
-			os.Exit(1)
-		}
-	}
 	if mode != "vcenter" && mode != "esxi" {
 		fmt.Fprintf(os.Stderr, "오류: -mode 값은 vcenter 또는 esxi 여야 합니다: %q\n", *modeFlag)
 		os.Exit(1)
@@ -71,10 +63,21 @@ func main() {
 	}
 
 	if mode == "vcenter" {
-		if *vcIP == "" {
-			fmt.Fprintln(os.Stderr, "오류: vcenter 모드에서는 -vc <vcenter_ip> 가 필수입니다.")
-			os.Exit(1)
+		var vcIPs []string
+		vcSource := ""
+		if *vcIP != "" {
+			vcIPs = []string{strings.TrimSpace(*vcIP)}
+			vcSource = *vcIP
+		} else {
+			vcIPs, err = vcenter.ParseVCenterFile(*vcFile)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "오류: %v\n", err)
+				fmt.Fprintln(os.Stderr, "      vcenter.txt 에 vCenter IP를 한 줄에 하나씩 입력하거나 -vc <vcenter_ip> 를 지정하십시오.")
+				os.Exit(1)
+			}
+			vcSource = fmt.Sprintf("%s (%d대)", *vcFile, len(vcIPs))
 		}
+
 		pw := *vcPass
 		if pw == "" {
 			pw = os.Getenv("VC_PASSWORD")
@@ -87,9 +90,13 @@ func main() {
 		if conc <= 0 {
 			conc = 24
 		}
+		connTimeout := time.Duration(*vcTimeout) * time.Second
+		if connTimeout <= 0 {
+			connTimeout = 10 * time.Second
+		}
 
 		fmt.Printf("모드: VCENTER-%s | vCenter: %s | 계정: %s | 대상 ESXi: %d대 | 대상 VM: %d개\n",
-			actionLabel, *vcIP, *vcID, len(targets), totalVMs)
+			actionLabel, vcSource, *vcID, len(targets), totalVMs)
 		printTargets(targets)
 
 		if !confirmProceed(*dryRun, *yes) {
@@ -97,21 +104,26 @@ func main() {
 		}
 
 		start := time.Now()
-		results, err := vcenter.RunAll(context.Background(), targets, vcenter.Options{
-			VCenterIP:   *vcIP,
-			User:        *vcID,
-			Password:    pw,
-			Datacenter:  *datacenter,
-			Concurrency: conc,
-			DryRun:      *dryRun,
+		report, err := vcenter.RunAll(context.Background(), targets, vcenter.Options{
+			VCenterIPs:     vcIPs,
+			User:           *vcID,
+			Password:       pw,
+			Datacenter:     *datacenter,
+			Concurrency:    conc,
+			ConnectTimeout: connTimeout,
+			DryRun:         *dryRun,
 		})
 		elapsed := time.Since(start)
+
+		for _, sk := range report.Skipped {
+			fmt.Fprintf(os.Stderr, "[경고] 미연결 vCenter 스킵: %s (%s)\n", sk.IP, sk.Reason)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "오류: %v\n", err)
 			os.Exit(1)
 		}
 
-		if printVCResults(results, elapsed) > 0 {
+		if printVCResults(report, elapsed) > 0 {
 			os.Exit(1)
 		}
 		return
@@ -195,20 +207,24 @@ func countStatus(st string, nDeleted, nCleaned, nNotFound, nDryRun, nFail *int) 
 	}
 }
 
-func printVCResults(results []vcenter.HostResult, elapsed time.Duration) int {
-	fmt.Println()
+func printVCResults(report vcenter.RunReport, elapsed time.Duration) int {
+	fmt.Printf("\n연결된 vCenter: %d대 | 스킵된 vCenter: %d대\n", len(report.Connected), len(report.Skipped))
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "HOST\tVM\tSTATUS\tDETAIL")
+	fmt.Fprintln(tw, "VCENTER\tHOST\tVM\tSTATUS\tDETAIL")
 
 	var nDeleted, nCleaned, nNotFound, nDryRun, nFail int
-	for _, hr := range results {
+	for _, hr := range report.Results {
+		vc := hr.VCenter
+		if vc == "" {
+			vc = "-"
+		}
 		if hr.HostError != "" {
-			fmt.Fprintf(tw, "%s\t-\t%s\t%s\n", hr.Host, hr.HostError, hr.ErrorText)
+			fmt.Fprintf(tw, "%s\t%s\t-\t%s\t%s\n", vc, hr.Host, hr.HostError, hr.ErrorText)
 			nFail++
 			continue
 		}
 		for _, vr := range hr.VMs {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", hr.Host, vr.VM, vr.Status, vr.Detail)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", vc, hr.Host, vr.VM, vr.Status, vr.Detail)
 			countStatus(vr.Status, &nDeleted, &nCleaned, &nNotFound, &nDryRun, &nFail)
 		}
 	}

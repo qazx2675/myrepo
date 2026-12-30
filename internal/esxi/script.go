@@ -35,11 +35,13 @@ func BuildScript(vms []string, dryRun bool, poweroffTimeout int) string {
 
 // BuildCommand wraps the script in base64 + spaceOut so gossh keyword checks
 // never false-positive and ESXi BusyBox (with or without base64) executes it cleanly.
+// Uses single-quoted printf (single argv element), 64-col line wrapping via awk,
+// and standard `openssl base64 -d` without -A so trailing newlines never break decode.
 func BuildCommand(vms []string, dryRun bool, poweroffTimeout int) string {
 	script := BuildScript(vms, dryRun, poweroffTimeout)
 	b64 := base64.StdEncoding.EncodeToString([]byte(script))
 	return fmt.Sprintf(
-		"echo %s | tr -d ' ' | sh -c 'if command -v base64 >/dev/null 2>&1; then base64 -d; else openssl enc -base64 -d -A; fi' | /bin/sh",
+		"printf '%%s\\n' '%s' | tr -d ' ' | awk '{for(i=1;i<=length($0);i+=64)print substr($0,i,64)}' | sh -c 'if command -v base64 >/dev/null 2>&1; then base64 -d; else openssl base64 -d; fi' | /bin/sh",
 		spaceOut(b64),
 	)
 }

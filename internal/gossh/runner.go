@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -132,6 +133,8 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 	return results, nil
 }
 
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+
 func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTarget, opts Options) HostResult {
 	res := HostResult{Host: target.Host}
 
@@ -203,17 +206,28 @@ func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTa
 	lines := extractHostLines(stdout.String(), target.Host)
 	parsed := esxi.ParseOutput(lines, target.VMs)
 
-	if runErr != nil && allMissing(parsed) {
-		res.SSHError = "SSH_ERROR"
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
+	if allMissing(parsed) {
+		combined := strings.TrimSpace(stripANSI(stderr.String()))
+		outClean := strings.TrimSpace(stripANSI(stdout.String()))
+		if combined == "" {
+			combined = outClean
+		} else if outClean != "" {
+			combined = outClean + " | " + combined
 		}
-		if msg == "" {
-			msg = runErr.Error()
+
+		if runErr != nil {
+			res.SSHError = "SSH_ERROR"
+			if combined == "" {
+				combined = runErr.Error()
+			}
+			res.ErrorText = truncate(oneLine(combined), 500)
+			return res
 		}
-		res.ErrorText = oneLine(msg)
-		return res
+		if combined != "" {
+			res.SSHError = "NO_RESULT"
+			res.ErrorText = truncate(oneLine(combined), 500)
+			return res
+		}
 	}
 
 	res.VMs = parsed
@@ -223,15 +237,40 @@ func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTa
 func extractHostLines(raw, host string) []string {
 	var out []string
 	prefix := host + ": "
+	shortHost := strings.Split(host, ".")[0]
+	shortPrefix := ""
+	if shortHost != "" && shortHost != host {
+		shortPrefix = shortHost + ": "
+	}
 	sc := bufio.NewScanner(strings.NewReader(raw))
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
-		line := strings.TrimSuffix(sc.Text(), "\r")
+		line := strings.TrimSuffix(stripANSI(sc.Text()), "\r")
 		if strings.HasPrefix(line, prefix) {
 			out = append(out, strings.TrimPrefix(line, prefix))
+			continue
+		}
+		if shortPrefix != "" && strings.HasPrefix(line, shortPrefix) {
+			out = append(out, strings.TrimPrefix(line, shortPrefix))
+			continue
+		}
+		if idx := strings.Index(line, "VMRES|"); idx >= 0 {
+			out = append(out, line[idx:])
 		}
 	}
 	return out
+}
+
+func stripANSI(s string) string {
+	return ansiRe.ReplaceAllString(s, "")
+}
+
+func truncate(s string, maxLen int) string {
+	r := []rune(s)
+	if len(r) <= maxLen {
+		return s
+	}
+	return string(r[:maxLen]) + "..."
 }
 
 func allMissing(vms []esxi.VMResult) bool {
