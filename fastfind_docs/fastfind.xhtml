@@ -7,7 +7,7 @@
 </ac:structured-macro>
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>fastfind</code> 입니다. 실행 명령은 <code>fastfind '검색어' [경로]</code> 입니다. 이 문서는 gosh 1.29.0 에 들어 있는 fastfind 기준입니다.</p>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>fastfind</code> 입니다. 실행 명령은 <code>fastfind '검색어' [경로]</code> 입니다. 이 문서는 gosh 1.30.0 에 들어 있는 fastfind 기준입니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 <p><em>터미널 화면은 시험 자료(가짜 서버·가짜 파일)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
@@ -37,26 +37,28 @@
     <tr><td>정규식</td><td><code>fastfind -E 'ERROR (timeout|refused)' /var/log</code></td></tr>
     <tr><td><code>*.conf</code> 안에서만</td><td><code>fastfind -n '*.conf' 'PermitRoot'</code></td></tr>
     <tr><td>색인 전체에서</td><td><code>fastfind -a 'timeout'</code></td></tr>
-    <tr><td>데몬 시작</td><td><code>fastfind daemon -roots /etc,/opt &amp;</code></td></tr>
+    <tr><td>데몬 시작</td><td><code>fastfind daemon -roots /user/계정 &amp;</code></td></tr>
+    <tr><td>서버에 등록(cron·systemd)</td><td><code>bash install.sh --roots /user/계정</code></td></tr>
+    <tr><td>이전 판에서 업데이트</td><td><code>bash update.sh --roots /user/계정</code></td></tr>
     <tr><td>데몬 상태</td><td><code>fastfind status</code></td></tr>
     <tr><td>지금 다시 색인</td><td><code>fastfind reindex -wait</code></td></tr>
-    <tr><td>데몬 없이 1회 색인</td><td><code>fastfind index -roots /etc,/opt</code></td></tr>
+    <tr><td>데몬 없이 1회 색인</td><td><code>fastfind index -roots /user/계정</code></td></tr>
   </tbody>
 </table>
 <h2>2. fastfind: 처음 사용하기 전에 무엇을 하나? (색인 만들기)</h2>
 <ol>
-  <li>색인할 폴더를 정합니다.</li>
-  <li><code>fastfind daemon -roots 폴더,폴더 &amp;</code> 를 실행합니다.</li>
+  <li>색인할 계정 폴더를 정합니다. <code>/</code> 전체와 <code>/user</code> 같은 autofs 상위 폴더는 거부됩니다.</li>
+  <li>fastfind 저장소의 <code>fastfind</code> 브랜치 파일이 있는 폴더에서 <code>bash install.sh --roots /user/계정</code> 을 실행합니다. 이전 판을 쓰던 서버는 <code>bash update.sh --roots /user/계정</code> 을 실행합니다. 잠깐만 쓰려면 <code>fastfind daemon -roots /user/계정 &amp;</code> 를 실행합니다.</li>
   <li><code>fastfind status</code> 로 파일 수와 마지막 색인 시각을 확인합니다.</li>
 </ol>
 <ac:structured-macro ac:name="warning">
   <ac:rich-text-body>
-    <p><code>-roots</code> 를 주지 않은 데몬은 <code>/</code> 전체와 NFS 마운트를 색인합니다. 운영 서버에서는 <code>-roots</code> 로 범위를 좁히거나 <code>-no-nfs</code> 를 쓰십시오.</p>
+    <p><code>fastfind</code> 는 <code>-roots</code> 로 지정한 폴더만 색인합니다. 색인 파일이 없으면 설치 직후 한 번 바로 읽고, 그 뒤에는 매일 00:00(서버 시간)에 색인합니다. <code>update.sh</code> 는 이전 판의 cron·systemd·데몬·색인·로그를 지우고 새로 설치합니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 <p><ac:image ac:width="900" ac:alt="그림 1. 데몬 시작과 fastfind status"><ri:attachment ri:filename="term_ff_daemon.png"/></ac:image></p>
 <p><em>그림 1. 데몬 시작과 fastfind status</em></p>
-<p>데몬은 기본 10분마다 바뀐 파일만 다시 읽습니다. gosh 설치는 데몬을 등록하지 않습니다. 서버를 다시 켜면 다시 시작해야 합니다. 계속 띄워 두려면 저장소 <code>fastfind</code> 브랜치의 <code>install.sh</code>(systemd 또는 cron)를 씁니다.</p>
+<p>데몬은 매일 00:00 에 바뀐 파일만 다시 읽습니다. <code>install.sh</code> 로 등록하면 crontab 이 매일 02:00 에 데몬이 살아 있는지 확인하고 꺼져 있으면 다시 시작합니다. gosh 설치는 데몬을 등록하지 않습니다.</p>
 <h2>3. fastfind 로 어떻게 찾나?</h2>
 <p><ac:image ac:width="900" ac:alt="그림 2. 내용 검색과 대소문자 무시·앞뒤 줄"><ri:attachment ri:filename="term_ff_search.png"/></ac:image></p>
 <p><em>그림 2. 내용 검색과 대소문자 무시·앞뒤 줄</em></p>
@@ -68,7 +70,7 @@
   <thead><tr><th>대상</th><th>옵션</th></tr></thead>
   <tbody>
     <tr><td>검색</td><td><code>-i</code> <code>-E</code> <code>-F</code> <code>-r</code> <code>-a</code> <code>-n 글롭</code> <code>-A N</code> <code>-B N</code> <code>-C N</code> <code>-l</code> <code>-c</code> <code>-max N</code> <code>-color auto|always|never</code> <code>-sock</code> <code>-idx</code></td></tr>
-    <tr><td><code>daemon</code></td><td><code>-roots</code> <code>-interval</code>(10m) <code>-no-nfs</code> <code>-xdev</code> <code>-max-size-mb</code>(20) <code>-exclude-dirs</code> <code>-exclude-exts</code> <code>-idx</code> <code>-sock</code> <code>-local-workers</code>(4) <code>-nfs-workers</code>(2) <code>-nfs-timeout</code>(5s) <code>-nfs-delay</code> <code>-v</code></td></tr>
+    <tr><td><code>daemon</code></td><td><code>-roots</code> <code>-at</code>(00:00) <code>-interval</code>(기본 끔) <code>-no-nfs</code> <code>-xdev</code> <code>-max-size-mb</code>(20) <code>-exclude-dirs</code> <code>-exclude-exts</code> <code>-idx</code> <code>-sock</code> <code>-local-workers</code>(4) <code>-nfs-workers</code>(2) <code>-nfs-timeout</code>(5s) <code>-nfs-delay</code> <code>-v</code></td></tr>
     <tr><td><code>status</code></td><td><code>-sock</code></td></tr>
     <tr><td><code>reindex</code></td><td><code>-sock</code> <code>-wait</code></td></tr>
     <tr><td><code>index</code></td><td><code>-roots</code> <code>-out</code> <code>-no-nfs</code> <code>-xdev</code> <code>-max-size-mb</code></td></tr>
