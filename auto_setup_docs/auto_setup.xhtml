@@ -8,7 +8,7 @@
 
 <ac:structured-macro ac:name="info">
   <ac:rich-text-body>
-    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>auto_setup</code> 입니다. 실행 파일은 <code>auto_setup</code>(<code>/usr/local/bin/auto_setup</code>, 원본 바이너리 <code>auto_setup_os8</code>) 입니다. 진단 스크립트는 <code>os6_truble.sh</code> 입니다. 이 문서는 v0.8.8 에 2026-12-25 까지의 변경(늦은 READY 보류, LDAP 복원 명령화, 새 IP 변경 엔진, 신규 설치 양식 공용 템플릿 160개)을 더한 판 기준입니다.</p>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>auto_setup</code> 입니다. 실행 파일은 <code>auto_setup</code>(<code>/usr/local/bin/auto_setup</code>, 원본 바이너리 <code>auto_setup_os8</code>) 입니다. 진단 스크립트는 <code>os6_truble.sh</code> 입니다. 이 문서는 v0.8.8 에 2026-12-25 까지의 변경(늦은 READY 보류, LDAP 복원 명령화, 새 IP 변경 엔진, 신규 설치 양식 공용 템플릿 160개)과 2026-12-30 의 변경(신규 설치 양식에 hostname 만 붙여넣기)을 더한 판 기준입니다.</p>
   </ac:rich-text-body>
 </ac:structured-macro>
 
@@ -66,7 +66,7 @@
     <tr><td>즉시 ping·준비확인을 요청한다</td><td>화면에서 <code>r</code>, 또는 <code>auto_setup request refresh</code></td></tr>
     <tr><td>임의의 서버에 config_check.sh 를 한 번 실행한다</td><td>화면에서 <code>x</code></td></tr>
     <tr><td>AWX(01.AWX_nodeinfo_V2.sh)를 실행한다</td><td>화면에서 <code>w</code> → <code>1</code> (또는 <code>ww</code>)</td></tr>
-    <tr><td>신규 설치 양식(hostname ip mac)을 작성한다</td><td>화면에서 <code>w</code> → <code>2</code>, 또는 <code>auto_setup newhost</code> (os8_mgmt 에서만)</td></tr>
+    <tr><td>신규 설치 양식(hostname ip mac, 또는 hostname 만)을 작성한다</td><td>화면에서 <code>w</code> → <code>2</code>, 또는 <code>auto_setup newhost</code> (os8_mgmt 에서만)</td></tr>
     <tr><td>여러 서버에 gossh 명령을 실행하고 기록을 남긴다</td><td>화면에서 <code>s</code>, 또는 <code>auto_setup s</code></td></tr>
     <tr><td>재설치한 서버에 설치 전 LDAP 설정을 복원한다</td><td>화면 2 에서 <code>l</code>, 또는 <code>auto_setup request ldap-restore &lt;jobid&gt; &lt;호스트 또는 yml 또는 *&gt;</code></td></tr>
     <tr><td>LDAP 백업과 RHEL 7↔8 변환 결과를 미리 확인한다</td><td><code>auto_setup ldap-test &lt;list파일&gt;</code> (서버마다 <code>./out/&lt;호스트&gt;/</code> 에 저장)</td></tr>
@@ -233,11 +233,22 @@
 <h3>6.3 신규 설치 양식을 작성하려면? (w → 2, auto_setup newhost)</h3>
 <ol>
   <li>TUI 에서 <code>w</code> → <code>2</code> 를 누르거나 <code>auto_setup newhost</code> 를 실행합니다 (os8_mgmt 에서만).</li>
-  <li><code>hostname ip mac [템플릿] [13번째]</code> 형식으로 붙여 넣습니다.</li>
+  <li><code>hostname ip mac [템플릿] [13번째]</code> 형식으로 붙여 넣습니다. <code>hostname</code> 만(또는 <code>hostname 템플릿</code>) 적어도 됩니다(아래 6.3.1).</li>
   <li>템플릿과 인프라를 고릅니다. 공용 템플릿 160개를 제공하며, <code>?</code> 검색 → 번호 선택과 <code>newhost_infra</code> 를 지원합니다. 설정 키는 <code>newhost_template_1</code> ~ <code>9</code> 입니다.</li>
   <li>내장 DNS 점검 결과를 확인합니다.</li>
   <li>미리보기를 확인하면 <code>awx_dir/&lt;user&gt;.txt</code> 에 저장하고 AWX 실행으로 이어집니다.</li>
 </ol>
+
+<h3>6.3.1 auto_setup 신규 설치 양식에 hostname 만 넣으면 IP 와 MAC 은 어떻게 채워집니까?</h3>
+<p><code>auto_setup</code> 신규 설치 양식에 <code>hostname</code> 만 붙여 넣고 빈 줄로 끝내면 <code>ipinfo -mac -w &lt;목록&gt;</code> 으로 IP(DNS)와 DHCP(<code>/user/caedhcp/{IP 앞 3자리}</code>)에 등록된 MAC 을 조사합니다.</p>
+<ol>
+  <li>예: <code>svr001</code>, <code>svr002</code> 를 한 줄에 하나씩 붙여 넣고 빈 줄을 입력합니다.</li>
+  <li>DHCP 에 등록된 서버는 <code>hostname IP MAC</code> 이 바로 채워집니다.</li>
+  <li>DHCP 에 없는 서버는 <code>DHCP 에 등록되지 않았습니다</code> 로 표시됩니다. <code>auto_setup</code> 이 그 서버에 접속해(응답이 없으면 <code>os6_mgmt</code> 경유) 그 IP 를 쓰는 NIC 의 MAC 을 읽어 <code>hostname IP MAC</code> 을 완성합니다. bond 는 현재 사용 중(active) NIC 의 고유 MAC 을 씁니다. 서버 설정은 바꾸지 않고, DHCP 에 등록하지도 않습니다.</li>
+  <li>결과 화면에서 <code>Enter</code> 를 누르면 템플릿 지정으로 넘어갑니다. 과거 양식으로 추천할 수 있는 서버는 <code>추천</code> 템플릿이 채워져 있어, 빈 <code>Enter</code> 로 다음 단계(DNS 점검, 미리보기, 저장, AWX 실행)로 갑니다. 추천이 없는 행은 템플릿을 지정합니다.</li>
+  <li>IP 를 못 찾았거나 MAC 을 못 읽은 줄은 빨갛게 남습니다. <code>e 번호</code> 로 다시 조사하거나 <code>d 번호</code> 로 지웁니다.</li>
+</ol>
+<p>필요한 것: <code>ipinfo</code>(gosh 도구)가 <code>PATH</code>, <code>auto_setup</code> 과 같은 폴더, <code>/usr/local/bin</code> 중 한 곳에 있어야 하고 <code>/user/caedhcp</code> 를 읽을 수 있어야 합니다.</p>
 
 <h3>6.4 여러 서버에 gossh 명령을 실행하고 기록을 남기려면? (s)</h3>
 <ol>
