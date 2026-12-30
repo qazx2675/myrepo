@@ -1,0 +1,73 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gosh 작업 도구)</th><td><br/></td></tr></tbody></table>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서입니다. 옵션마다 "풀려는 문제 → 손으로 하면 → 주의" 순서로 적었습니다. 손으로 하는 명령은 <code>bash</code> 기준입니다. 로그인 셸이 csh 면 먼저 <code>bash</code> 를 치고 실행하십시오. 서버 이름(<code>svr01</code> 등)은 모두 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.28.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="toc"/>
+<h2>1. kspart (PXE 설치 파티션 변경)</h2>
+<p>PXE 설치 대상의 kickstart 파티션을 바꿉니다. 손으로 할 때의 순서가 곧 도구가 하는 일입니다. <code>kspart -h</code>, <code>-version</code> 외의 옵션은 없고 화면 키로 씁니다.</p>
+<h3>PXE 파일에서 kickstart 찾기</h3>
+<p>풀려는 문제: 어느 서버가 어떤 kickstart 를 읽는지 하나씩 확인해야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[getent hosts svr01                      # IP
+printf '%02X%02X%02X%02X\n' 10 10 10 15      # IP 를 16진수로
+# PXE 서버에서
+grep -o '[^ =]*\.cfg' /var/lib/tftpboot/grub.cfg-0A0A0A0F          # UEFI
+grep -o '[^ =]*\.cfg' /var/lib/tftpboot/pxelinux.cfg/0A0A0A0F     # Legacy]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 부팅 방식(UEFI/Legacy)에 맞는 파일만 고칩니다.</p>
+<h3>사본을 만들어 part 줄 고치기</h3>
+<p>풀려는 문제: 원본을 고치면 같은 파일을 쓰는 다른 서버까지 바뀝니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[grep -nE '^(part|%include|%pre|autopart|volgroup|raid)' 원본.cfg
+cp 원본.cfg 원본_svr01.cfg
+vi 원본_svr01.cfg
+diff 원본.cfg 원본_svr01.cfg]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>%include</code>, <code>autopart</code>, LVM, RAID 등이 있으면 도구도 바꾸지 않습니다.</p>
+<h3>PXE 파일 백업 후 경로 바꾸기 (화면 키 F12 적용, yes)</h3>
+<p>풀려는 문제: 바꾼 뒤 되돌릴 수 있어야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[F=/var/lib/tftpboot/grub.cfg-0A0A0A0F
+cp -p $F $F.bak-$(date +%Y%m%d%H%M%S)
+sed -i 's|/원본.cfg|/원본_svr01.cfg|' $F
+grep cfg $F]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: AWX PXE 작업을 다시 돌리면 PXE 파일이 다시 써져 변경이 사라질 수 있습니다.</p>
+<h3>원복 (메뉴 2)</h3>
+<p>풀려는 문제: 설치 전에 원래대로 돌려야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ls -t $F.bak-*
+cp -p $F.bak-YYYYMMDDHHMMSS $F]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 처음에는 시험 서버 1대만으로 해 보고 미리보기의 바뀐 줄을 눈으로 확인하십시오.</p>
+<h3>F6 df -h 붙여 넣기, 크기 칸</h3>
+<p>풀려는 문제: 운영 중 서버와 같은 파티션 크기를 옮겨 적다가 틀립니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh svr01 'df -h; free -g']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 단위를 빼면 G, 크기를 비운 줄 하나가 나머지 전부를 받습니다.</p>
+<h2>2. srv_handover (서비스 이관 점검·기록)</h2>
+<p>서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록과 요청 문구를 관리합니다. 대상 서버에는 읽기 명령만 실행합니다.</p>
+<h3>srv_handover check (점검 1회)</h3>
+<p>풀려는 문제: 이관 대상 서버의 접속과 HT 상태를 하나씩 확인해야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[gossh -w servers_only.txt 'lscpu | grep "^Thread(s) per core"'
+# 1대씩
+ssh -n root@svr01 'LANG=C lscpu | grep "^Thread(s) per core"'
+ssh -n root@esxi01 esxcli hardware cpu global get      # VM 호스트(ESXi)]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>Thread(s) per core</code> 가 2 이상이면 HT 켜짐입니다.</p>
+<h3>cron install / remove</h3>
+<p>풀려는 문제: 하루 세 번(08:00·14:00·16:30) 점검을 잊습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[crontab -l
+crontab -e
+# 0 8 * * *    /설치경로/gosh/bin/srv_handover check
+# 0 14 * * *   /설치경로/gosh/bin/srv_handover check
+# 30 16 * * *  /설치경로/gosh/bin/srv_handover check]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 손으로 넣은 줄과 <code>cron install</code> 을 함께 쓰지 마십시오.</p>
+<h3>--auto, --reset</h3>
+<p>풀려는 문제: HW 장애 서버만 2시간마다 다시 봐야 하고, 점검 상태를 처음부터 다시 잡아야 할 때가 있습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[watch -n 7200 'gossh -w hw_fail.txt uptime'
+# --reset 은 점검 상태만 지움. 손으로 할 때는 점검 결과 파일을 따로 보관해 두고 새로 시작]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>--reset</code> 은 비고·메모·이관 기록을 남깁니다.</p>
+<h3>이관 기록, 요청 문구, 현황 요약(s), 주간 메일(w)</h3>
+<p>풀려는 문제: 누가 무엇을 확인했는지 흩어지면 같은 확인을 반복합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[echo "$(date +%F\ %R) svr01 접속확인 HT=on 담당=나" >> handover.log
+grep svr01 handover.log]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 도구는 여러 사용자가 함께 쓸 때 저장 내용을 2초 안에 반영하고 수정 중인 서버를 잠급니다. 손 기록에는 이 잠금이 없습니다.</p>

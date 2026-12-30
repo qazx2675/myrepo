@@ -1,0 +1,121 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gosh)</th><td><br/></td></tr></tbody></table>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서입니다. 옵션마다 "풀려는 문제 → 손으로 하면 → 주의" 순서로 적었습니다. 손으로 하는 명령은 <code>bash</code> 기준입니다. 로그인 셸이 csh 면 먼저 <code>bash</code> 를 치고 실행하십시오. 서버 이름(<code>svr01</code> 등)은 모두 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.28.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="toc"/>
+<h2>1. 입력 편집과 기록</h2>
+<h3>회색 제안 (→)</h3>
+<p>풀려는 문제: 긴 명령을 매번 다시 칩니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[history | grep 'gossh -w'     # 지난 명령을 찾아
+!gossh                         # 가장 최근의 gossh 로 시작한 명령 다시 실행]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>!</code> 다시 실행은 확인 없이 바로 돕니다. csh 는 <code>!gossh:p</code> 로 먼저 출력해 보십시오. 끄기: <code>setenv GOSH_GHOST off</code></p>
+<h3>기록 검색 (Ctrl+R, ghist)</h3>
+<p>풀려는 문제: 명령의 앞부분이 기억나지 않고 중간 글자만 기억납니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[history | grep -i secure
+grep -i secure ~/.history]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>ghist -l 단어</code> 는 화면 없이 목록만 출력합니다.</p>
+<h3>Tab 완성 (명령·옵션·서비스 이름)</h3>
+<p>풀려는 문제: 옵션과 서비스 이름을 외워서 치면 틀립니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[systemctl list-unit-files --type=service | grep -i ssh
+man systemctl
+ls /usr/lib/systemd/system | grep -i ssh]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: gosh 의 후보는 지금 서버 기준입니다. 원격 서버에만 있는 것은 나오지 않습니다.</p>
+<h3>여러 줄 붙여넣기 확인</h3>
+<p>풀려는 문제: 엑셀에서 복사한 여러 줄이 붙는 즉시 실행됩니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[vi run.sh          # 붙여 넣고 눈으로 확인
+bash -n run.sh     # 문법만 검사
+bash run.sh]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>bash -n</code> 은 문법만 봅니다. 명령이 안전한지는 사람이 읽어야 합니다.</p>
+<h3>bash 습관 브리지</h3>
+<p>풀려는 문제: csh 에서 <code>export</code>, <code>$(..)</code>, <code>2&gt;&amp;1</code>, <code>for</code> 가 안 됩니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[bash -c 'for h in svr01 svr02; do echo "$h $(date +%F)"; done 2>&1'
+setenv K V        # csh 에서 export K=V 에 해당
+set K = V         # csh 셸 변수]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: bash 로 넘긴 명령 안의 <code>cd</code> 는 원래 셸에 남지 않습니다.</p>
+<h3>한영 전환 (Ctrl+Space, F9)</h3>
+<p>풀려는 문제: 터미널에서 시스템 입력기가 안 되거나 상태를 알기 어렵습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ibus engine            # 지금 입력기 확인 (ibus 를 쓰는 화면에서)
+locale                 # 글자 설정 확인]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 입력기 설정은 환경마다 다릅니다.</p>
+<h2>2. 다른 서버로 이어 가기</h2>
+<h3>ssh 로 gosh 이어 가기 (etc/autostart.conf)</h3>
+<p>풀려는 문제: 서버마다 셸 설정을 넣을 수 없는데 같은 환경을 쓰고 싶습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -t svr01 /설치경로/gosh/bin/gosh     # 공유 폴더가 그 서버에도 보일 때]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 설치 경로가 원격에서도 같은 경로로 마운트되어 있어야 합니다. 끄기: <code>setenv GOSH_SSH_AUTO off</code></p>
+<h3>경유 서버 (GOSH_SSH_JUMP, F3)</h3>
+<p>풀려는 문제: 직접 닿지 않는 대역은 경유 서버에 들어가 다시 ssh 해야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ping -c 1 -W 1 svr01 || echo 직접 안 닿음
+ssh -J jumphost svr01
+scp -o ProxyJump=jumphost a.txt svr01:/tmp/]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-J</code> 는 OpenSSH 7.3 이상입니다. F3 은 그 창에서만 경유를 끄고 켭니다.</p>
+<h3>최소 셸 <code>ssh -min</code></h3>
+<p>풀려는 문제: autofs·NFS 가 멈춰 로그인은 되는데 셸이 안 뜹니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -t svr01 /bin/sh
+# 들어간 뒤에는 멈춘 폴더로 cd, ls 하지 말고 df 도 치지 않습니다
+/usr/bin/uptime
+ps -eo pid,stat,wchan:30,cmd | awk '$2 ~ /D/'     # 응답을 기다리며 멈춘 프로세스
+grep autofs /proc/mounts]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>/etc/csh.cshrc</code> 나 <code>~/.cshrc</code> 앞부분에서 멈추면 이 방법도 안 됩니다. 멈춘 ssh 는 Enter 다음 <code>~.</code> 으로 끊습니다.</p>
+<h3>셸이 안 뜨면 묻기 (F4)</h3>
+<p>풀려는 문제: 멈춘 접속을 모르고 계속 기다립니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -o ConnectTimeout=10 svr01 true      # 접속만 되는지
+timeout 10 ssh svr01 'echo ok'          # 10초 안에 셸 명령이 도는지]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>timeout</code> 은 bash/coreutils 명령입니다.</p>
+<h2>3. 바로가기, 강조, 안내</h2>
+<h3>바로가기 <code>lk</code></h3>
+<p>풀려는 문제: 깊은 폴더 경로를 반복해서 칩니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[alias as 'cd /data/auto_setup/scripts'     # csh: ~/.cshrc 에 넣으면 계속 남음
+pushd /data/logs ; popd]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>lk -s 이름</code>, <code>lk 이름</code>, <code>lk -d 이름</code>, <code>lk -n 이름 칸</code>, <code>Esc</code> 다음 칸 번호.</p>
+<h3>강조 <code>hl</code></h3>
+<p>풀려는 문제: 긴 출력과 <code>ls</code> 에서 실제로 쓰는 스크립트·호스트를 눈으로 찾습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[grep --color=always -E 'ERR|$' app.log | less -R
+ls | grep --color=always -E 'config_check|$']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>|$</code> 를 붙이면 안 맞는 줄도 그대로 보입니다.</p>
+<h3>회색 옵션 안내 (hl 지정 스크립트)</h3>
+<p>풀려는 문제: 스크립트 옵션을 기억하지 못합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[bash config_check.sh -h     # 도움말이 있는 스크립트만
+less config_check.sh        # 없으면 코드를 읽어 확인]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 예전에 배포한 일부 스크립트는 <code>-h</code> 를 모르고 실제 작업을 시작할 수 있습니다. 모르면 먼저 코드를 읽으십시오.</p>
+<h3>도구 도움말 (F2, gosh -h)</h3>
+<p>풀려는 문제: 도구와 키를 다 외울 수 없습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[less /설치경로/gosh/etc/help.txt]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: help.txt 를 고치면 다음 F2 부터 바뀝니다.</p>
+<h2>4. 안전장치와 점검</h2>
+<h3>위험 명령 확인 (-guard root|all|off)</h3>
+<p>풀려는 문제: root 에서 <code>rm -rf /</code>, <code>mkfs</code>, <code>dd of=/dev/sdX</code> 를 실수로 칩니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[hostname; id -un          # 어느 서버, 어느 계정인지 먼저
+lsblk -f /dev/sdb         # 지우려는 디스크에 파일시스템이 있는지
+findmnt /dev/sdb1         # 마운트 중인지
+ls -d /지울/경로           # rm 전에 대상 확인]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 스크립트 안의 명령은 gosh 도 검사하지 않습니다.</p>
+<h3>vim 멈춤 막기</h3>
+<p>풀려는 문제: <code>vim 파일 | grep x</code> 는 화면이 안 보인 채 터미널이 멈춥니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[grep x 파일
+vim 파일        # 안에서 /x 로 검색]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 멈췄다면 다른 창에서 <code>ps -ef | grep vim</code> 으로 찾아 종료합니다.</p>
+<h3>세션 점검 <code>gosh -doctor</code> (-line)</h3>
+<p>풀려는 문제: 서버에 gosh 세션이 남아 있는지, 설치가 정상인지 모릅니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ps -eo pid,user,etime,rss,cmd | grep '[g]osh'
+who]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 여러 서버는 <code>gossh -w hosts.txt "/설치경로/gosh/bin/gosh -doctor -line"</code></p>
+<h2>5. gosh 실행 옵션</h2>
+<table><thead><tr><th>옵션</th><th>하는 일</th><th>손으로 하면</th></tr></thead><tbody><tr><td>-version</td><td>버전 출력</td><td><code>cat /설치경로/gosh/VERSION</code></td></tr><tr><td>-shell 경로</td><td>하위 셸 지정</td><td><code>/bin/tcsh</code> 를 직접 실행</td></tr><tr><td>-no-status</td><td>하단 상태바 끄기</td><td>평소 셸에는 상태바가 없음</td></tr><tr><td>-nested</td><td>gosh 안에서 gosh 허용</td><td>보통 <code>exit</code> 후 다시 실행</td></tr><tr><td>-paths</td><td>도구 도움말 출력</td><td><code>less etc/help.txt</code></td></tr><tr><td>-debug 파일</td><td>디버그 기록</td><td><code>script 파일</code> 로 화면 기록</td></tr><tr><td>-autostart-check -v</td><td>자동 실행 조건과 이유 확인</td><td><code>hostname</code>, <code>tty</code>, <code>echo $?</code></td></tr><tr><td>-links</td><td>ipinfo·unzi·hl 링크 만들기</td><td><code>ln -s gosh ipinfo</code></td></tr><tr><td>-auto, -remote</td><td>자동 실행과 원격 gosh 가 내부에서 씀</td><td>직접 칠 일 없음</td></tr></tbody></table>
+<h2>6. Vim 키</h2>
+<table><thead><tr><th>키</th><th>하는 일</th><th>Vim 에서 손으로</th></tr></thead><tbody><tr><td>F3</td><td>표 정렬</td><td><code>:%!column -t</code></td></tr><tr><td>F4</td><td>한 줄씩 펴기/합치기</td><td>펴기 <code>:s/ \+/\r/g</code> , 합치기 <code>J</code> 또는 <code>:%j</code></td></tr><tr><td>F7</td><td>빈 줄 삭제</td><td><code>:g/^$/d</code></td></tr><tr><td>F5 · :Find</td><td>하고 싶은 일로 명령 찾기</td><td><code>:helpgrep 단어</code></td></tr><tr><td>F6 (F1)</td><td>치트시트</td><td><code>:help quickref</code></td></tr><tr><td>F2</td><td>도구 도움말</td><td><code>less etc/help.txt</code></td></tr></tbody></table>

@@ -1,0 +1,137 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gossh)</th><td><br/></td></tr></tbody></table>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서입니다. 옵션마다 "풀려는 문제 → 손으로 하면 → 주의" 순서로 적었습니다. 손으로 하는 명령은 <code>bash</code> 기준입니다. 로그인 셸이 csh 면 먼저 <code>bash</code> 를 치고 실행하십시오. 서버 이름(<code>svr01</code> 등)은 모두 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.28.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="toc"/>
+<p><code>gossh -w 호스트파일 [옵션] "명령"</code> 은 여러 서버에 동시에 SSH 명령을 실행합니다. 손으로 할 때의 기본 형태는 아래 반복문입니다. 뒤의 옵션 설명은 이 반복문에 무엇을 더하는지로 읽으면 됩니다.</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[# hosts.txt : 한 줄에 한 대
+for h in $(grep -v '^#' hosts.txt); do
+  ssh -n -o BatchMode=yes -o ConnectTimeout=15 root@$h 'uname -r' 2>&1 | sed "s/^/$h: /" &
+done; wait]]></ac:plain-text-body></ac:structured-macro>
+<p>csh 에서 차례로 실행:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[foreach h (`cat hosts.txt`)
+  echo "== $h"; ssh -o ConnectTimeout=15 root@$h uname -r
+end]]></ac:plain-text-body></ac:structured-macro>
+<h2>1. 대상과 접속 옵션</h2>
+<h3>-w 호스트파일</h3>
+<p>풀려는 문제: 대상이 많고 이름이 연속 번호입니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[for i in $(seq -w 1 20); do echo esxi00$i; done > hosts.txt
+sort -u hosts.txt -o hosts.txt]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-w</code> 는 <code>svr[01-10]</code> 범위와 쉼표, <code>#</code> 주석을 처리하고 중복을 뺍니다. 손으로 만든 목록은 앞뒤 대수를 <code>wc -l</code> 로 확인하십시오.</p>
+<h3>-u 계정, -P 포트, -i 키</h3>
+<p>풀려는 문제: 서버마다 계정·포트·키가 다릅니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -p 2222 -i ~/.ssh/id_ed25519 admin@svr01 hostname]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 키는 <code>-i</code> 가 없으면 id_ed25519 → id_ecdsa → id_rsa 순서로 찾습니다.</p>
+<h3>-p 비밀번호</h3>
+<p>풀려는 문제: 키가 등록되지 않은 서버가 섞여 있습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh-copy-id root@svr01      # 키를 등록하면 다음부터 비밀번호가 필요 없음]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 명령줄의 <code>-p</code> 비밀번호는 셸 기록과 <code>ps</code> 에 남을 수 있습니다. 키 등록을 먼저 검토하십시오.</p>
+<h3>-i 호스트 (대화형 접속)</h3>
+<p>풀려는 문제: 구형 서버는 일반 ssh 로 접속이 안 될 때가 있습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -o Ciphers=+aes128-cbc -o KexAlgorithms=+diffie-hellman-group14-sha1 root@oldsvr]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 필요한 알고리즘은 접속 오류 메시지의 "Their offer" 를 보고 고릅니다.</p>
+<h3>-t 초 (접속 제한시간)</h3>
+<p>풀려는 문제: 꺼진 서버에서 오래 기다립니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -o ConnectTimeout=15 root@svr01 true]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-t</code> 는 로그인까지만 적용되고 명령 실행 시간에는 제한이 없습니다. 접속불가는 낮은 동시성으로 한 번 더 확인합니다.</p>
+<h3>-J 점프서버, -Jc N</h3>
+<p>풀려는 문제: 직접 닿지 않는 대역의 서버가 대상입니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -J root@jumphost root@svr01 uname -r]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 점프 서버 계정은 root, 포트는 22 만 씁니다. 점프 서버가 <code>AllowTcpForwarding no</code> 면 안 됩니다. 한 번에 몰리지 않게 <code>-Jc</code>(기본 50)로 제한합니다.</p>
+<h2>2. 동시 실행과 출력 옵션</h2>
+<h3>-c N, -cf N (동시 접속 수)</h3>
+<p>풀려는 문제: 수천 대를 한꺼번에 띄우면 관리 서버와 공유 저장소(autofs)가 힘들어집니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[cat hosts.txt | xargs -P 50 -I{} sh -c 'ssh -n root@{} uname -r 2>&1 | sed "s/^/{}: /"']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-c</code> 기본 1000. 명령에 <code>/user/</code> 경로가 있으면 450 으로 줄이며, <code>-cf</code> 는 그 제한을 무시합니다.</p>
+<h3>-b (같은 결과 묶기)</h3>
+<p>풀려는 문제: 1만 줄 중에서 다른 서버 몇 대를 찾아야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[sort -t: -k2 result.txt | awk -F': ' '{g[$2]=g[$2] " " $1; n[$2]++} END{for(r in g) print n[r] "대 | " r " |" g[r]}' | sort -rn]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 여러 줄 출력은 서버별로 먼저 한 줄로 합쳐야 합니다.</p>
+<h3>-m (행 리스트)</h3>
+<p>풀려는 문제: 몇 대가 안 끝나는데 어느 서버인지 모릅니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ps -eo etimes,args | awk '$1>=60 && $2=="ssh"']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 60초 이상 도는 ssh 를 보여 줍니다. <code>-m</code> 은 실행 중 Enter 로 봅니다.</p>
+<h3>-script</h3>
+<p>풀려는 문제: 결과를 다른 스크립트에서 읽어야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[for h in $(cat hosts.txt); do ssh -n root@$h uname -r 2>/dev/null | sed "s/^/$h: /"; done > result.txt]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 실행 파일 이름이 <code>pdsh</code> 면 기본으로 켜집니다.</p>
+<h3>-pm</h3>
+<p>풀려는 문제: OS 설치 중인 서버에 명령을 보내거나, 공유 계정 폴더가 안 보이는 서버를 놓칩니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -n root@svr01 'grep -q anaconda ~/.profile && echo OS설치중'
+ssh -n root@svr01 'timeout 10 test -d /user/계정 && echo 접근됨 || echo 미접근']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 설치 중 서버는 <code>_os_install</code>, 미접근 서버는 별도 목록 파일에 기록합니다.</p>
+<h3>-dnlgjawkrdjqghkrdls (위험 명령 허용)</h3>
+<p>풀려는 문제: 재부팅·디스크 파괴 명령이 잘못된 목록에 나가면 되돌릴 수 없습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[cat hosts.txt; wc -l hosts.txt      # 대상 이름과 대수를 눈으로 확인
+ssh root@svr01 reboot               # 1대 먼저, 올라온 것을 확인한 뒤 나머지]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 이 옵션 없이는 거부합니다. 주면 대상 목록을 다시 입력받아 완전히 같은지 대조하고 y/N 을 묻습니다.</p>
+<h2>3. 작업 옵션 (명령 없이 씀)</h2>
+<h3>-tmp</h3>
+<p>풀려는 문제: <code>/tmp</code> 자동 정리 시간을 서버마다 고쳐야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[F=/etc/tmpfiles.d/custom-tmp.conf
+grep '^q */tmp' $F
+sed -r -i 's|^q[[:space:]]+/tmp[[:space:]]+.*$|q /tmp 1777 root root 24h|' $F
+grep '^q */tmp' $F]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 도구는 <code>q /tmp 1777 root root 값h</code> 줄이 없으면 1행에 추가하고, <code>d</code> 를 넣으면 그 줄을 지웁니다. 위 sed 는 줄이 이미 있을 때만 바꿉니다.</p>
+<h3>-limit</h3>
+<p>풀려는 문제: 비교 서버의 <code>limits.conf</code> 를 여러 서버에 똑같이 맞춰야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[scp root@ref01:/etc/security/limits.conf ./limits.conf
+test -s limits.conf || echo 비어있음-중단
+sha256sum limits.conf
+ssh root@svr01 'cp -p /etc/security/limits.conf /etc/security/limits.conf.bak'
+scp limits.conf root@svr01:/etc/security/limits.conf
+ssh root@svr01 sha256sum /etc/security/limits.conf]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 이미 있는 <code>.bak</code> 은 덮어씁니다.</p>
+<h3>-tl</h3>
+<p>풀려는 문제: <code>-tmp</code> 와 <code>-limit</code> 을 같이 해야 하는데 두 번 실행하기 번거롭습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[# 위 -tmp 와 -limit 순서를 서버마다 이어서 실행]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 질문을 먼저 다 받고 서버마다 이어서 진행합니다.</p>
+<h3>-rpm</h3>
+<p>풀려는 문제: 정상 서버와 문제 서버의 설치 패키지 차이를 찾습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -n root@ref01 "rpm -qa --qf '%{NAME}.%{ARCH}\n' | grep -v '^gpg-pubkey\.' | sort -u" > ref.txt
+ssh -n root@svr01 "rpm -qa --qf '%{NAME}.%{ARCH}\n' | grep -v '^gpg-pubkey\.' | sort -u" > svr01.txt
+comm -23 ref.txt svr01.txt     # 비교 서버에만 있음 (부족)
+comm -13 ref.txt svr01.txt     # 대상에만 있음 (추가)]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 버전은 비교하지 않습니다.</p>
+<h3>-sv (조사)</h3>
+<p>풀려는 문제: 명령 여러 개의 결과를 서버별 한 줄 표로 만들어야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[for h in $(cat hosts.txt); do
+  printf '%s|%s|%s\n' $h "$(ssh -n root@$h uname -r)" "$(ssh -n root@$h cat /etc/redhat-release)"
+done > survey.txt]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 전체 실행 전에 1대로 결과를 확인합니다. 도구도 미리보기를 거칩니다.</p>
+<h3>-spec [글자]</h3>
+<p>풀려는 문제: 서버 사양(OS, CPU, 메모리, 디스크, NIC, GPU)을 모아야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[cat /etc/redhat-release; uname -r
+cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name /sys/class/dmi/id/bios_version
+lscpu | egrep 'Model name|Socket|Core|^CPU\(s\)|Thread|NUMA'
+dmidecode -t 17 | egrep 'Size|Speed'        # root 필요
+lsblk -d -o NAME,SIZE,TYPE,ROTA
+ip -br link; lspci -nn -d 10de:
+nvidia-smi --query-gpu=name,driver_version,vbios_version --format=csv,noheader
+rpm -qa | grep -i fabric; systemctl is-active nvidia-fabricmanager
+cat /sys/class/infiniband/*/ports/*/state
+who; uptime; df -hPl
+nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 항목: A OS, B 커널, C 모델/BIOS, D CPU, E HT, F NUMA, G 메모리용량, H 메모리속도, I 디스크, J NIC, K GPU, L GPU드라이버, M 인피니밴드, N 접속/가동, O 디스크여유, P GPU프로세스. 읽기만 합니다.</p>
+<h3>-lu (접속 user 조회)</h3>
+<p>풀려는 문제: 어느 시간대에 누가 SSH 로 들어왔는지 확인해야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[zcat -f /var/log/secure* | grep 'sshd.*Accepted' | grep 'Nov 19' | awk '{for(i=1;i<NF;i++) if($i=="for") print $1,$2,$3,$(i+1)}' | grep -v ' root$']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 로그에 연도가 없어 월·일·시로만 비교합니다.</p>

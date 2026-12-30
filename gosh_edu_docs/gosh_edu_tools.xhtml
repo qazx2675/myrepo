@@ -1,0 +1,88 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gosh 보조 도구)</th><td><br/></td></tr></tbody></table>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서입니다. 옵션마다 "풀려는 문제 → 손으로 하면 → 주의" 순서로 적었습니다. 손으로 하는 명령은 <code>bash</code> 기준입니다. 로그인 셸이 csh 면 먼저 <code>bash</code> 를 치고 실행하십시오. 서버 이름(<code>svr01</code> 등)은 모두 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.28.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="toc"/>
+<h2>1. mn · mnc (통합관리툴 toolhub)</h2>
+<h3>mn, mn 번호, mn 키워드, mnc</h3>
+<p>풀려는 문제: 도구와 폴더가 흩어져 있어 경로를 찾는 데 시간이 걸립니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[cat /etc/dir/dir.conf            # "경로 | 설명" 형식
+grep -i ldap /etc/dir/dir.conf
+cd /그/경로]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>mnc</code> 는 화면 없이 목록만 냅니다. <code>dir.conf</code> 는 <code>$MN_CONF</code>, 실행 파일 옆, <code>/etc/dir/dir.conf</code> 순서로 찾습니다.</p>
+<h3>mn -r, mn -r 도구 번호, mn -q "질문"</h3>
+<p>풀려는 문제: 어떤 도구의 어떤 옵션을 써야 하는지 기억나지 않습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[gossh -h | grep -i ldap
+grep -ri ldap /도구/폴더/*.md]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 추천 작업은 명령을 실행하지 않고 보여 주기만 합니다. 복사 전에 호스트 파일과 옵션을 확인하십시오.</p>
+<h2>2. cmdpick</h2>
+<h3>cmdpick '명령'</h3>
+<p>풀려는 문제: 출력에서 필요한 칸만 뽑는 <code>awk</code>·<code>grep</code>·<code>sed</code> 식을 만들기 번거롭습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[df -h | awk 'NR>1 {print $5}'
+df -h | grep -oE '[0-9]+%'
+df -h | sed -n '2,$p' | awk '{print $NF}']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 먼저 원본 출력과 결과를 비교하십시오.</p>
+<h3>R (gossh·pdsh 로 보낼 모양)</h3>
+<p>풀려는 문제: 따옴표 안에 따옴표와 <code>$</code> 가 겹치면 gossh 로 보낼 때 깨집니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[gossh -w hosts.txt 'df -h | awk "{print \$5}"'
+# 1대에서 먼저: ssh svr01 'df -h | awk "{print \$5}"']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 복잡하면 스크립트 파일로 만들어 <code>goscp</code> 로 보낸 뒤 실행하는 편이 안전합니다.</p>
+<h3>cmdpick (붙여 넣은 글)</h3>
+<p>풀려는 문제: 메일이나 문서에서 받은 글에서 호스트 이름만 뽑아야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[awk '{print $1}' pasted.txt | sort -u > hosts.txt
+grep -oE 'svr[0-9]+' pasted.txt | sort -u]]></ac:plain-text-body></ac:structured-macro>
+<h2>3. fastfind</h2>
+<h3>fastfind '검색어' [경로] (-i -E -F -l -c -C -n -a)</h3>
+<p>풀려는 문제: <code>grep -r</code> 이 큰 폴더와 NFS 에서 느립니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[grep -r 'timeout' .
+grep -ri 'permitroot' /etc
+grep -rl 'error' /var/log
+grep -rc 'error' . | grep -v ':0$'
+grep -rC 2 'connection' .
+grep -rE 'ERROR (timeout|refused)' /var/log
+grep -rF 'a[0]' .
+grep -r --include='*.conf' 'PermitRoot' /etc]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 색인 결과는 마지막 색인 시점 기준입니다. 방금 바뀐 파일은 <code>grep</code> 으로 확인하십시오. <code>-a</code> 는 색인 전체입니다.</p>
+<h3>fastfind daemon · index · reindex · status (-roots -idx -interval -no-nfs)</h3>
+<p>풀려는 문제: 검색 때마다 모든 파일을 열지 않으려면 색인이 필요합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[find /etc /opt -xdev -type f > filelist.txt      # 파일 목록만 미리 만드는 방법
+updatedb; locate app.conf                        # 파일 이름 검색 (mlocate)]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-roots</code> 없이 데몬을 띄우면 <code>/</code> 전체와 NFS 를 색인합니다. 운영 서버에서는 폴더를 지정하십시오.</p>
+<h2>4. ipinfo</h2>
+<h3>ipinfo 호스트..., -w 파일</h3>
+<p>풀려는 문제: 서버 목록의 IP 를 한 번에 알아야 합니다. IP 사용 여부도 DNS 로 확인합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[getent hosts svr01
+for h in $(cat hosts.txt); do getent hosts $h || echo "$h 조회실패"; done]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-w</code> 는 빈 줄·<code>#</code> 을 빼고 <code>node[01-05]</code> 를 확장하며 입력 순서를 유지합니다.</p>
+<h3>ipinfo -mac</h3>
+<p>풀려는 문제: DHCP 등록에 쓰는 MAC 을 IP 와 함께 확인해야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ip=$(getent hosts svr01 | awk '{print $1}')
+grep -B3 -A3 "fixed-address *$ip;" /DHCP설정폴더/${ip%.*}]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: DHCP 파일 이름은 IP 앞 3자리 묶음입니다.</p>
+<h2>5. unzi</h2>
+<h3>unzi 파일..., -C 폴더, -l, -o</h3>
+<p>풀려는 문제: 압축 형식마다 명령이 다르고, 폐쇄망 서버에 <code>7z</code>·<code>unrar</code> 가 없습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[file a.bin                      # 실제 형식 확인
+tar tf a.tar.gz                 # 목록만
+mkdir -p /tmp/out && tar xf a.tar.gz -C /tmp/out
+unzip -l b.zip && unzip b.zip -d /tmp/out
+gunzip -k c.log.gz
+7z x c.7z -o/tmp/out            # 7z 가 있을 때
+unrar x d.rar /tmp/out/         # unrar 가 있을 때]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 풀기 전에 목록을 먼저 보십시오. 같은 이름의 파일을 덮어쓸 수 있습니다.</p>
+<h2>6. ghist</h2>
+<h3>ghist [단어], ghist -l</h3>
+<p>풀려는 문제: 지난 명령을 찾아 다시 쓰고 싶습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[history | grep 단어
+grep 단어 ~/.history]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: Enter 는 입력줄에 넣기만 하고 실행하지 않습니다.</p>

@@ -1,0 +1,30 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gosh 교육)</th><td><br/></td></tr></tbody></table>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서 묶음의 첫 페이지입니다. 도구 사용법보다 "왜 만드는가"와 "어떻게 만드는가"를 적었습니다. 1인칭 "나"는 도구를 만든 사람입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="toc"/>
+<h2>1. 나는 왜 이런 도구를 계속 만드는가</h2>
+<p>서버 운영은 몇만 대 단위로 작업합니다. 그래서 요청이 몇만 대 기준으로 들어오더라도 바로 해결할 수 있는 수준의 해결 능력이 있어야 합니다. 그 능력을 갖추려고 도구를 만듭니다.</p>
+<p>한 대에서 손으로 할 수 있는 일도 대수가 늘면 다른 문제가 됩니다. 예를 들어 한 대에 1분 걸리는 확인을 1만 대에 차례로 하면 약 7일(10,000분)입니다. 이 숫자는 이해를 돕는 단순 계산입니다.</p>
+<h2>2. 손으로 할 줄 아는 것이 먼저인 이유</h2>
+<p>이 교육 문서는 옵션마다 손으로 조치하는 방법을 같이 적었습니다. 도구가 무슨 일을 하는지 알아야 결과를 의심할 수 있고, 도구를 못 쓰는 서버에서도 조치할 수 있기 때문입니다. 도구 결과는 참고용입니다. 바꾸는 작업 뒤에는 몇 대를 골라 직접 확인하십시오.</p>
+<h2>3. 어떻게 만들었는가</h2>
+<table><thead><tr><th>묶음</th><th>만든 방식</th></tr></thead><tbody><tr><td>gosh 셸</td><td>Go 단일 바이너리입니다. 기존 csh/tcsh 와 시스템 설정은 고치지 않고 그 위를 감쌉니다.</td></tr><tr><td>gossh · goscp · cmdpick · fastfind · srv_handover 등</td><td>Go 로 만든 단독 도구입니다. 빌드한 실행 파일을 gosh 설치본 <code>bin/</code> 에 함께 담습니다.</td></tr><tr><td>폐쇄망 배포</td><td>의존 모듈을 <code>vendor/</code> 에 담고, 빌드된 묶음 하나(<code>tar.gz</code>)를 옮겨 <code>install.sh</code> 로 설치합니다.</td></tr><tr><td>검증과 배포</td><td>Go 도구에는 시험 코드(<code>go test</code>)를 두고, gosh 업그레이드는 바뀐 파일만 바꿉니다.</td></tr></tbody></table>
+<h2>4. AI 로 만드는 방법 (간단히)</h2>
+<p>AI 에게는 "알아서 만들어 줘"가 아니라 아래 세 가지를 먼저 정해 줍니다.</p>
+<ol><li>무엇을 만들지: 어떤 일을 대신해야 하는지, 대상이 몇 대인지</li><li>사용법: 어떤 명령과 옵션으로 쓰고 어떤 결과가 나와야 하는지</li><li>예외 상황: 접속 안 되는 서버, 멈추는 서버, 잘못된 입력, 이미 있는 파일, 위험한 작업일 때 어떻게 할지</li></ol>
+<p>화면(UI)이 필요하면 순서를 하나 더 둡니다.</p>
+<ol><li>HTML 로 화면 시안을 먼저 만들게 합니다.</li><li>시안을 보고 고칠 곳을 말합니다.</li><li>시안이 마음에 들면 실제 도구의 화면을 교체합니다.</li></ol>
+<p>요청 예시(값은 예시입니다):</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[[만들 것]   여러 서버의 커널 버전을 모아 표로 보여 주는 도구
+[사용법]    kver -w hosts.txt   -> "호스트|커널" 표와 결과 파일
+[예외]      접속 안 되는 서버는 "-" 로 표시하고 목록을 따로 저장
+            결과가 2줄 이상이면 알려 주기
+            서버에서는 읽기만 할 것
+[화면]      필요하면 HTML 시안부터 보여 줄 것]]></ac:plain-text-body></ac:structured-macro>
+<p>AI 가 만든 결과는 시험 서버에서 직접 확인합니다. 실행해 보지 않은 것은 "확인 안 됨"으로 남깁니다.</p>
+<h2>5. 만들었다고 끝이 아니다: 사용성 개선</h2>
+<p>시안을 보고 노력해도 화면만 보고는 실제 사용이 부드러운지 알 수 없습니다. 그래서 만든 뒤에도 써 보면서 고치는 작업이 필요합니다.</p>
+<ul><li>실제 일에 써 보고 손이 멈추는 곳을 적습니다.</li><li>자주 치는 것은 더 짧게 만듭니다. 예: 바로가기 <code>lk</code>, Tab 완성, 회색 옵션 안내.</li><li>실수하기 쉬운 곳에는 확인 질문을 넣습니다. 예: 위험 명령, 여러 줄 붙여넣기.</li><li>기존에 되던 것이 깨지지 않았는지 확인하고 바꿉니다.</li></ul>
+<h2>6. 누구에게나 편할 수는 없다</h2>
+<p>도구에는 만든 사람이 가장 편한 방식이 들어갑니다. 그래서 모두에게 편할 수는 없습니다. 그래도 적어도 나에게는 편하게 만드는 것이 좋습니다.</p>
+<h2>7. 교육 문서 목록</h2>
+<table><thead><tr><th>페이지</th><th>내용</th></tr></thead><tbody><tr><td>gosh 셸 기능</td><td>입력 편집, 접속, 바로가기, 안전장치</td></tr><tr><td>gossh 옵션</td><td>병렬 SSH</td></tr><tr><td>goscp 옵션</td><td>병렬 복사</td></tr><tr><td>보조 도구</td><td>mn, cmdpick, fastfind, ipinfo, unzi, ghist</td></tr><tr><td>작업 도구</td><td>kspart, srv_handover</td></tr></tbody></table>

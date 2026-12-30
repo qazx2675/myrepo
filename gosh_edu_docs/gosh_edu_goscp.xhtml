@@ -1,0 +1,91 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (goscp)</th><td><br/></td></tr></tbody></table>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서입니다. 옵션마다 "풀려는 문제 → 손으로 하면 → 주의" 순서로 적었습니다. 손으로 하는 명령은 <code>bash</code> 기준입니다. 로그인 셸이 csh 면 먼저 <code>bash</code> 를 치고 실행하십시오. 서버 이름(<code>svr01</code> 등)은 모두 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.28.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="toc"/>
+<p><code>goscp -w 호스트파일 [옵션] 로컬경로 원격경로</code> 는 여러 서버에 동시에 복사하고 SHA-256 으로 확인합니다. 손으로 할 때의 기본 순서는 "백업 → 복사 → 해시 비교"입니다.</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[sha256sum app.conf
+for h in $(cat hosts.txt); do
+  ssh -n root@$h 'test -e /etc/myapp/app.conf && cp -p /etc/myapp/app.conf /etc/myapp/app.conf.bak'
+  scp -p app.conf root@$h:/etc/myapp/app.conf
+  ssh -n root@$h sha256sum /etc/myapp/app.conf | sed "s/^/$h: /"
+done]]></ac:plain-text-body></ac:structured-macro>
+<h2>1. 대상과 접속</h2>
+<h3>-w 목록 (서버만)</h3>
+<p>풀려는 문제: 같은 파일을 여러 서버에 보냅니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[for h in $(cat hosts.txt); do scp app.conf root@$h:/tmp/; done]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 범위 표기 <code>svr[01-10]</code> 을 씁니다.</p>
+<h3>-w 목록 (서버 파일 /목적지)</h3>
+<p>풀려는 문제: 서버마다 다른 파일을 보내야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[cat joblist      # svr01  A.txt  /root
+while read h f d; do scp -p "$f" "root@$h:$d/" < /dev/null; done < joblist]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 도구는 보내기 전에 표로 보여 주고, 틀린 줄이 하나라도 있으면 아무것도 보내지 않습니다.</p>
+<h3>-w 없이 (단일 모드)</h3>
+<p>풀려는 문제: 한 대에 보낼 때도 해시 확인과 백업이 필요합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[scp -p app.conf svr01:/root/
+sha256sum app.conf; ssh svr01 sha256sum /root/app.conf]]></ac:plain-text-body></ac:structured-macro>
+<h3>-u, -P, -i, -t</h3>
+<p>풀려는 문제: 계정·포트·키·접속 제한시간이 다릅니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[scp -P 2222 -i ~/.ssh/id_ed25519 -o ConnectTimeout=15 app.conf admin@svr01:/tmp/]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>scp</code> 의 포트는 대문자 <code>-P</code> 입니다.</p>
+<h3>-p 비밀번호, -askpass</h3>
+<p>풀려는 문제: 키가 없는 서버에 비밀번호가 필요합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh-copy-id root@svr01]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>-askpass</code> 는 화면에 보이지 않게 입력받아 셸 기록에 남지 않습니다.</p>
+<h2>2. 복사 방식</h2>
+<h3>-r (디렉터리)</h3>
+<p>풀려는 문제: 폴더째 권한을 유지해 보내야 합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[tar czhf - pkg_dir | ssh root@svr01 'mkdir -p /opt/pkg && tar xzf - -C /opt/pkg'
+cd pkg_dir && find . -type f -exec sha256sum {} + | sort -k2
+ssh root@svr01 'cd /opt/pkg/pkg_dir && find . -type f -exec sha256sum {} + | sort -k2']]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 디렉터리 링크도 따라가 내용째 복사합니다.</p>
+<h3>-mkdir</h3>
+<p>풀려는 문제: 원격 상위 폴더가 없어 실패합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh root@svr01 mkdir -p /opt/newdir]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 옵션이 없으면 실패한 서버를 모아 끝에 만들지 묻습니다.</p>
+<h3>-no-bak</h3>
+<p>풀려는 문제: 백업 파일이 있으면 안 되는 위치가 있습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[scp app.conf root@svr01:/etc/myapp/app.conf      # 백업 없이 덮어씀]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 기본은 <code>.bak</code> 백업 후 교체입니다. 되돌릴 방법이 없어지므로 꼭 필요할 때만 쓰십시오.</p>
+<h3>-allow-empty</h3>
+<p>풀려는 문제: 빈 파일이 설정을 덮어쓰는 사고를 막습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[test -s app.conf || echo "빈 파일: 보내지 않음"]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 빈 파일은 기본 차단합니다.</p>
+<h2>3. 동시 전송과 출력</h2>
+<h3>-c N, -cf N</h3>
+<p>풀려는 문제: 큰 파일을 많은 서버에 한꺼번에 보내면 네트워크가 꽉 찹니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[cat hosts.txt | xargs -P 10 -I{} scp -o BatchMode=yes big.tar root@{}:/tmp/]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 자동 상한: 1MB 미만 200, 1~50MB 50, 50~500MB 10, 500MB 이상 3. <code>-cf</code> 는 강제 지정입니다.</p>
+<h3>-b</h3>
+<p>풀려는 문제: 결과가 같은 서버를 묶어 다른 서버를 찾습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[# 서버별 해시를 sums.txt(서버: 해시)로 모은 뒤
+awk '{print $2}' sums.txt | sort | uniq -c]]></ac:plain-text-body></ac:structured-macro>
+<h3>-m</h3>
+<p>풀려는 문제: 전송이 안 끝나는 서버를 찾습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ps -eo etimes,args | awk '$1>=60 && /scp/']]></ac:plain-text-body></ac:structured-macro>
+<h3>-pm</h3>
+<p>풀려는 문제: OS 설치 중 서버와 공유 폴더가 안 보이는 서버를 거릅니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ssh -n root@svr01 'grep -q anaconda ~/.profile && echo OS설치중'
+ssh -n root@svr01 'timeout 10 test -d /user/계정 || echo 미접근']]></ac:plain-text-body></ac:structured-macro>
+<h3>-script</h3>
+<p>풀려는 문제: 자동화에서 질문과 색 없이 결과만 필요합니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[scp -q -o BatchMode=yes app.conf root@svr01:/tmp/ && echo svr01 ok || echo svr01 fail]]></ac:plain-text-body></ac:structured-macro>
+<h3>-dnlgjawkrdjqghkrdls (공유 저장소 다중 쓰기 승인)</h3>
+<p>풀려는 문제: 여러 서버가 같은 NFS·autofs 파일에 동시에 쓰면 파일이 깨질 수 있습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[df -P /user/shared      # 공유 저장소인지 확인
+scp app.conf root@svr01:/user/shared/app.conf      # 한 대만 쓰면 됨]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 공유 저장소라면 여러 대에 보낼 필요가 없는지 먼저 확인하십시오.</p>
