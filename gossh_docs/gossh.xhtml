@@ -52,6 +52,7 @@
     <tr><td>범위 표기로 서버를 지정한다</td><td><code>gossh -w esxi[0001-0020] "uptime"</code></td><td>명령에 따라 다름</td></tr>
     <tr><td>결과가 같은 서버를 묶어서 이상 서버만 찾는다</td><td><code>gossh -w hosts.txt -b "cat /etc/redhat-release"</code></td><td>명령에 따라 다름</td></tr>
     <tr><td>여러 명령의 결과를 엑셀용 표로 만든다</td><td><code>gossh -sv -w hosts.txt</code></td><td>없음 (조회 명령만 입력)</td></tr>
+    <tr><td>서버 사양을 필요한 항목만 골라 표로 만든다</td><td><code>gossh -w hosts.txt -spec</code></td><td>없음 (읽기만)</td></tr>
     <tr><td>시간 범위 안에 SSH 로 로그인한 계정을 서버별로 본다</td><td><code>gossh -lu -w hosts.txt</code></td><td>없음 (로그 조회만)</td></tr>
     <tr><td>기준 서버와 설치 RPM 을 비교한다</td><td><code>gossh -w hosts.txt -rpm</code></td><td>없음</td></tr>
     <tr><td><code>/tmp</code> 정리 시간 설정을 바꾸거나 지운다</td><td><code>gossh -w hosts.txt -tmp</code></td><td>있음 (<code>/etc/tmpfiles.d/custom-tmp.conf</code>)</td></tr>
@@ -197,6 +198,41 @@ hostname5|!|!]]></ac:plain-text-body>
 </table>
 <p><code>gossh -h -lu</code> 를 실행하면 예시 화면을 볼 수 있습니다. 시험할 때는 환경변수 <code>GOSSH_LU_LOGDIR</code> 에 폴더를 주면 <code>/var/log</code> 대신 그 폴더의 <code>secure*</code> 를 읽습니다.</p>
 
+<h2>5-2. 서버 사양 조사(<code>-spec</code>)는 어떻게 하나? (2026-12-30)</h2>
+<p><code>-spec</code> 은 조사 항목을 보여주고 고른 항목만 모든 서버에서 읽어 <code>hostname|항목...</code> 표로 만듭니다. 서버를 변경하지 않습니다.</p>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[gossh -w hosts.txt -spec        # 항목 목록을 보고 글자를 입력
+gossh -w hosts.txt -spec AGK    # 묻지 않고 바로 실행]]></ac:plain-text-body>
+</ac:structured-macro>
+<table>
+  <thead>
+    <tr><th>글자</th><th>항목</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>A</code></td><td>OS 버전</td></tr>
+    <tr><td><code>B</code></td><td>커널</td></tr>
+    <tr><td><code>C</code></td><td>서버 모델·BIOS</td></tr>
+    <tr><td><code>D</code></td><td>CPU 모델·소켓 x 코어·스레드</td></tr>
+    <tr><td><code>E</code></td><td>하이퍼스레드</td></tr>
+    <tr><td><code>F</code></td><td>NUMA 노드</td></tr>
+    <tr><td><code>G</code></td><td>메인보드에 인식된 메모리(DIMM 합계·슬롯)와 OS 용량 (root 필요)</td></tr>
+    <tr><td><code>H</code></td><td>메모리 속도: DIMM 정격 / 실제 동작 (root 필요)</td></tr>
+    <tr><td><code>I</code></td><td>디스크 용량·종류</td></tr>
+    <tr><td><code>J</code></td><td>물리 NIC·MAC·속도</td></tr>
+    <tr><td><code>K</code></td><td>NVIDIA GPU 모델·장착 수</td></tr>
+    <tr><td><code>L</code></td><td>GPU 드라이버·VBIOS·Fabric Manager</td></tr>
+    <tr><td><code>M</code></td><td>인피니밴드 상태·속도·FW</td></tr>
+    <tr><td><code>N</code></td><td>접속자·가동 시간</td></tr>
+    <tr><td><code>O</code></td><td>디스크 여유 공간</td></tr>
+    <tr><td><code>P</code></td><td>GPU 사용 프로세스</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>입력:</strong> <code>AC</code>, <code>a,c</code>, <code>A-C</code>, <code>all</code>. Enter 는 지난 선택(처음엔 전부)이며 <code>~/.gossh_spec_last</code> 에 저장합니다.</li>
+  <li><strong>결과:</strong> 화면과 <code>&lt;hostfile&gt;_spec.txt</code>(<code>|</code> 구분). 접속하지 못한 서버는 모든 칸이 <code>-</code> 입니다.</li>
+</ul>
+
 <h2>6. 기준 서버와 비교·설정 복사(<code>-rpm</code>, <code>-tmp</code>, <code>-limit</code>, <code>-tl</code>)는 어떻게 하나?</h2>
 <p>이 네 옵션은 명령 인자 없이 씁니다. 실행하면 화면 질문에 답합니다(예: 기준 서버 이름).</p>
 <table>
@@ -313,6 +349,7 @@ gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"   # 동시 접속을 20대로 �
     <tr><td><code>-tmp</code> / <code>-limit</code> / <code>-tl</code></td><td>꺼짐</td><td>6절 참고. 명령 인자 없이 씁니다.</td></tr>
     <tr><td><code>-rpm</code></td><td>꺼짐</td><td>6절 참고. 명령 인자 없이 씁니다.</td></tr>
     <tr><td><code>-sv</code></td><td>꺼짐</td><td>5절 참고. 명령 인자 없이 씁니다.</td></tr>
+    <tr><td><code>-spec [글자]</code></td><td>꺼짐</td><td>5-2절 참고. 명령 인자 없이 씁니다.</td></tr>
     <tr><td><code>-lu</code></td><td>꺼짐</td><td>5-1절 참고. 명령 인자 없이 씁니다. 시작·끝 시간(<code>YYYYMMDDHH</code>)을 묻습니다.</td></tr>
     <tr><td><code>-h [옵션...]</code></td><td>—</td><td>옵션 설명. 옵션 이름을 주면 상세 설명과 출력 예시를 보여 줍니다. 모르는 옵션이면 종료 코드 1</td></tr>
   </tbody>
@@ -334,6 +371,7 @@ gossh -w hosts.txt -J jumphost -Jc 20 "uname -r"   # 동시 접속을 20대로 �
     <tr><td><code>&lt;hostfile&gt;_rpm_tab.txt</code></td><td><code>-rpm</code> 탭 구분 표 (UTF-8 BOM, 엑셀용)</td></tr>
     <tr><td><code>&lt;hostfile&gt;_rpm_diff</code></td><td><code>-rpm</code> 에서 차이가 있는 서버. 차이가 없으면 만들지 않습니다.</td></tr>
     <tr><td><code>&lt;hostfile&gt;_survey.tsv</code> / <code>_survey.txt</code></td><td><code>-sv</code> 결과 표 (탭 구분 / <code>|</code> 구분)</td></tr>
+    <tr><td><code>&lt;hostfile&gt;_spec.txt</code></td><td><code>-spec</code> 결과 표 (<code>|</code> 구분)</td></tr>
     <tr><td><code>&lt;hostfile&gt;_loginuser.txt</code></td><td><code>-lu</code> 결과 표 (<code>호스트|접속성공시간|계정</code>, <code>|</code> 구분)</td></tr>
   </tbody>
 </table>

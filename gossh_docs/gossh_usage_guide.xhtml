@@ -61,6 +61,7 @@
     <tr><td><code>-P &lt;포트&gt;</code></td><td>SSH 포트를 바꿀 때</td><td>기본값 <code>22</code></td></tr>
     <tr><td><code>-b</code></td><td><strong>같은 결과의 서버를 묶어서 이상 서버만 찾을 때</strong></td><td>—</td></tr>
     <tr><td><code>-sv</code></td><td><strong>여러 명령의 결과를 <code>호스트|결과</code> 표로 저장할 때</strong></td><td>명령 인자 없이 실행</td></tr>
+    <tr><td><code>-spec</code></td><td><strong>서버 사양(OS·CPU·메모리·GPU·인피니밴드 등)을 골라서 표로 볼 때</strong></td><td>명령 인자 없이 실행</td></tr>
     <tr><td><code>-lu</code></td><td><strong>시간 범위 안에 SSH 로 로그인한 계정을 서버별로 볼 때</strong></td><td>명령 인자 없이 실행</td></tr>
     <tr><td><code>-rpm</code></td><td>기준 서버와 설치 패키지(RPM)를 비교할 때</td><td>명령 인자 없이 실행</td></tr>
     <tr><td><code>-tmp</code>, <code>-limit</code>, <code>-tl</code></td><td><code>/tmp</code> 정리 설정과 <code>limits.conf</code> 표준을 적용할 때</td><td>명령 인자 없이 실행</td></tr>
@@ -96,6 +97,13 @@
   <ac:plain-text-body><![CDATA[gossh -w hosts.txt -sv]]></ac:plain-text-body>
 </ac:structured-macro>
 <p>화면 안내에 따라 명령을 여러 개 입력합니다. 서버 1대로 미리 시험한 뒤 <code>next</code> 를 입력하면 모든 서버에서 실행합니다. 결과는 <code>&lt;hostfile&gt;_survey.tsv</code>(엑셀용)와 <code>&lt;hostfile&gt;_survey.txt</code> 에 저장합니다.</p>
+
+<h3>Q3-0. 서버 사양만 빠르게 모으려면?</h3>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">bash</ac:parameter>
+  <ac:plain-text-body><![CDATA[gossh -w hosts.txt -spec]]></ac:plain-text-body>
+</ac:structured-macro>
+<p>항목 글자를 입력하면 그 항목만 <code>hostname|항목...</code> 표로 나오고 <code>&lt;hostfile&gt;_spec.txt</code> 에 저장합니다. 명령을 직접 적을 필요가 없습니다.</p>
 
 <h3>Q3-1. 어떤 계정이 서버에 SSH 로 로그인했는지 확인하려면?</h3>
 <ac:structured-macro ac:name="code">

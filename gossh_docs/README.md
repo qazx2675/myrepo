@@ -6,6 +6,8 @@
 - **본문 파일**: [`gossh.xhtml`](./gossh.xhtml), [`gossh_usage_guide.xhtml`](./gossh_usage_guide.xhtml), [`gossh_guide.xhtml`](./gossh_guide.xhtml)
 - **작성 방식**: archify 원본(`*.archify.md`)을 질문-답변 형식으로 쓰고, `tools/archify2xhtml` 과 같은 규칙으로 XHTML 과 PNG 를 만들었습니다. 같은 내용의 archify 페이지(`*_archify.html`)도 함께 있습니다.
 
+**2026-12-30 갱신 내용**: `gossh.xhtml`(5-2절)과 `gossh_usage_guide.xhtml` 에 서버 사양 조사 `-spec` 을 더했습니다. 새 그림은 없습니다.
+
 **2026-12-24 갱신 내용**: `gossh.xhtml` 에 그림을 넣고, 2026-12-23 에 바뀐 도구 동작(`-J`·`-Jc` 점프 서버 경유, `-b` 이름 줄을 `-w` 목록에 다시 쓰기, 접속불가 한 줄에 한 대, `svr1`·`svr01` 구분)을 더했습니다. 새 화면 `term_gossh_b.png`·`term_gossh_b_reuse.png` 는 가짜 서버로 실제 실행한 것이고, `term_gossh_jump.png` 는 `gossh -h -J` 의 내장 예시입니다. 사용 가이드의 `workflow.svg` 는 PNG(`guide_gossh_workflow.png`)로 바꿨습니다.
 
 **2026-12-19 갱신 내용**: `-p` 비밀번호의 keyboard-interactive 전송(12-10), `gossh_os6` 다시 제공(12-10), `-sv`·`-lu` 실행 중 Ctrl+C 처리(12-11), 위험 명령 확인 재입력 붙여넣기 수정(11-27)을 `gossh.xhtml`·`gossh_usage_guide.xhtml` 에 반영하고, 변경 안내 `gossh_guide.xhtml`(+ archify 원본 `gossh_guide.archify.md`, 페이지 `gossh_guide_archify.html`)을 추가했습니다.
