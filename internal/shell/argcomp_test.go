@@ -302,3 +302,30 @@ func TestListLayouts(t *testing.T) {
 		t.Fatalf("desc lines %q", l)
 	}
 }
+
+func TestArgCandsBundledFastfind(t *testing.T) {
+	s := testSession(t)
+	for _, c := range []struct {
+		words []string
+		raw   string
+		want  []string
+	}{
+		{[]string{"fastfind"}, "da", []string{"daemon"}},
+		{[]string{"fastfind", "daemon"}, "-ro", []string{"-roots"}},
+		{[]string{"fastfind", "reindex"}, "-w", []string{"-wait"}},
+		{[]string{"fastfind", "-color"}, "al", []string{"always"}},
+		{[]string{"srv_handover"}, "--au", []string{"--auto"}},
+		{[]string{"srv_handover", "cron"}, "in", []string{"install"}},
+	} {
+		cs, ok := s.argCands(c.words, c.raw)
+		if !ok || !has(cs, c.want...) {
+			t.Errorf("%v %q: %v %v, want %v", c.words, c.raw, ok, names(cs), c.want)
+		}
+		for _, w := range c.want {
+			// 색상 값(always)은 설명 대상이 아니다
+			if w != "always" && argSpecCache.descFor(c.words[0], w) == "" {
+				t.Errorf("%v: %s 에 설명 없음", c.words, w)
+			}
+		}
+	}
+}

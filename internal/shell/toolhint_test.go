@@ -44,6 +44,10 @@ func TestHintInline(t *testing.T) {
 		{"mn -r", " [도구]"},
 		{"mn", " " + hintTUIInline},
 		{"cmdpick ", hintTUIInline},
+		{"fastfind", " ['검색어']"},
+		{"fastfind -C ", "[N]"},
+		{"fastfind daemon", " [옵션]"},
+		{"fastfind daemon -roots ", "[폴더,폴더]"},
 		{"kspart", " " + hintTUIInline},
 		{"kspart hosts", ""},
 		{"ipinf", ""},
@@ -76,6 +80,9 @@ func TestHintLines(t *testing.T) {
 		{"ghist abc", nil, []string{"-l"}},
 		{"cmdpick 'df -h'", nil, []string{"cmdpick"}},
 		{"ls", nil, []string{" "}},
+		{"fastfind", []string{"색인 먼저: fastfind daemon|index", "-i 대소문자 무시"}, []string{"-roots 폴더,폴더"}},
+		{"fastfind daemon ", []string{"-roots 폴더,폴더"}, []string{"-i 대소문자"}},
+		{"fastfind reindex ", []string{"-wait"}, []string{"-i 대소문자"}},
 		{`gossh -w h "ls -l`, nil, []string{"-lu", "-limit"}},
 	} {
 		got := plain(c.line, 80)

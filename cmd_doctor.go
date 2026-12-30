@@ -353,7 +353,7 @@ func (d *doctor) details() []docLine {
 	if home.OnNetworkFS(h) {
 		add(false, "  설치 위치   : 네트워크 파일시스템(NFS 등) — 기록은 서버마다 따로, 실행 파일 교체는 다른 서버 실행 중에도 안전")
 	}
-	for _, t := range []string{"ipinfo", "unzi", "hl", "gossh", "goscp", "mn", "mnc"} {
+	for _, t := range []string{"ipinfo", "unzi", "hl", "gossh", "goscp", "mn", "mnc", "fastfind"} {
 		_, e1 := os.Stat(filepath.Join(h, "bin", t))
 		sys := ""
 		for _, dir := range strings.Split(os.Getenv("PATH"), ":") {

@@ -1,4 +1,10 @@
 # CHANGELOG
+## 2026-12-30 — v1.26.0 (fastfind 번들, srv_handover 1.5.0)
+- 번들 도구 `fastfind` 추가: 색인 검색. 회색 안내(하위 명령마다 옵션이 다름), Tab 완성과 한글 설명, `help`·`gosh -h` 설명. 색인은 `fastfind daemon`·`index` 로 따로 만든다 (`install.sh` 는 데몬을 등록하지 않음)
+- 번들 `srv_handover` 1.1.2 → 1.5.0: 상태 7개, `VM여부` 열, `-J` 2단계 조사, 주간 메일 화면 `w`, `--auto`·`--reset`, 최소 화면 96×26
+- `srv_handover` 회색 안내에 `--auto`·`--reset` 추가, Tab 완성 추가
+- `gosh -doctor` 도구 목록에 `fastfind`
+
 ## 2026-12-30 — kspart: `/계정/계정` 경로를 설정 없이 읽기 (gosh 버전 1.25.4 그대로, kspart 바이너리만)
 - PXE 파일(Legacy `append`, UEFI `linuxefi`)의 `/계정/계정/....cfg` 를 `GOSH_PXE_ACCOUNT` 없이도 알아서 `/user/계정/....cfg` 로 읽는다. 전에는 `/user/....cfg kickstart 경로가 없습니다` 로 제외됐다
 - 다루지 않는 모양의 경로면 제외 사유에 PXE 파일에 적힌 값을 보인다

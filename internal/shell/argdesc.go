@@ -320,4 +320,49 @@ desc useradd|usermod -m|--create-home 홈 폴더 만들기
 desc useradd|usermod -a|--append 기존 그룹에 더하기 (-G 와 함께)
 desc useradd|usermod -L|--lock 잠그기
 desc useradd|usermod -U|--unlock 잠금 풀기
+desc fastfind daemon 상주 데몬 실행
+desc fastfind search 색인 검색 (생략 가능)
+desc fastfind status 데몬 상태 보기
+desc fastfind reindex 지금 다시 색인
+desc fastfind index 1회 색인 파일 만들기
+desc fastfind -i 대소문자 무시
+desc fastfind -E 정규식(RE2) 검색
+desc fastfind -F 글자 그대로 검색
+desc fastfind -r grep -r 호환 (항상 하위까지)
+desc fastfind -a 색인 전체에서 검색
+desc fastfind -n 파일명/경로 필터
+desc fastfind -name 파일명/경로 필터
+desc fastfind -text 글자 그대로 검색
+desc fastfind -regex 정규식(RE2) 검색
+desc fastfind -A 이후 N줄
+desc fastfind -B 이전 N줄
+desc fastfind -C 전후 N줄
+desc fastfind -l 파일 경로만
+desc fastfind -c 파일별 건수만
+desc fastfind -color 색 표시 방식
+desc fastfind -max 최대 출력 건수
+desc fastfind -roots 색인할 폴더 (콤마 구분)
+desc fastfind -idx 색인 파일
+desc fastfind -sock Unix 소켓
+desc fastfind -interval 갱신 주기 (예: 10m)
+desc fastfind -no-nfs NFS 마운트 제외
+desc fastfind -xdev 한 파일시스템만
+desc fastfind -max-size-mb 내용 색인 파일 크기 한도
+desc fastfind -local-workers 로컬 읽기 작업 수
+desc fastfind -nfs-workers NFS 읽기 작업 수
+desc fastfind -nfs-timeout NFS 파일당 제한 시간
+desc fastfind -nfs-delay NFS 읽기 사이 쉬는 시간
+desc fastfind -exclude-dirs 제외 폴더
+desc fastfind -exclude-exts 제외 확장자
+desc fastfind -v 데몬 동작 로그
+desc fastfind -out 만들 색인 파일
+desc fastfind -wait 끝날 때까지 기다림
+desc srv_handover check 점검 1회 (화면 없음)
+desc srv_handover cron 자동 점검 등록·해제
+desc srv_handover --auto 화면 + 2시간마다 재조사
+desc srv_handover --reset 점검 상태만 초기화
+desc srv_handover -v 버전
+desc srv_handover -h 도움말
+desc srv_handover install 08:00·14:00·16:30 자동 점검 등록
+desc srv_handover remove 자동 점검 해제
 `

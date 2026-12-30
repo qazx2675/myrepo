@@ -121,11 +121,57 @@ var toolHints = map[string]toolHint{
 	"srv_handover": {usage: "srv_handover (서비스 이관 점검·기록 화면)", first: "check 또는 cron", tui: true,
 		note: "화면 없이: srv_handover check (점검 1회) · cron install|remove (자동 점검)", opts: []hintOpt{
 			{"check", "", "점검 1회 (화면 없음)"},
+			{"--auto", "", "화면 + 2시간마다 HW장애 재조사"},
+			{"--reset", "", "점검 상태만 초기화"},
 			{"cron install", "", "자동 점검 등록 (crontab 백업)"},
 			{"cron remove", "", "자동 점검 해제"},
 			{"-v", "", "버전"},
 			{"-h", "", "도움말"},
 		}},
+	// 옵션 두 줄까지 보이므로 색인 안내는 usage 한 줄에 같이 적는다 (안내는 모두 3줄)
+	"fastfind": {usage: "fastfind '검색어' [경로] · 색인 먼저: fastfind daemon|index", first: "'검색어'", opts: []hintOpt{
+			{"-i", "", "대소문자 무시"},
+			{"-E", "", "정규식"},
+			{"-l", "", "파일 경로만"},
+			{"-c", "", "건수만"},
+			{"-n", "'*.conf'", "파일명 필터"},
+			{"-C", "N", "전후 N줄"},
+			{"-a", "", "색인 전체에서"},
+			{"-F", "", "글자 그대로"},
+			{"-A", "N", "이후 N줄"},
+			{"-B", "N", "이전 N줄"},
+			{"daemon", "", "상주 데몬"},
+			{"status", "", "데몬 상태"},
+			{"reindex", "", "지금 다시 색인"},
+			{"index", "", "1회 색인"},
+		}},
+	// 두 낱말 안내: 하위 명령은 옵션이 검색과 다르다 (hintLookup)
+	"fastfind daemon": {usage: "fastfind daemon [옵션] (기본: / 전체, 10분마다 갱신)", first: "옵션", opts: []hintOpt{
+		{"-roots", "폴더,폴더", "색인할 곳 (/)"},
+		{"-interval", "10m", "갱신 주기"},
+		{"-no-nfs", "", "NFS 제외"},
+		{"-xdev", "", "한 파일시스템만"},
+		{"-exclude-dirs", "목록", "제외 폴더"},
+		{"-exclude-exts", "목록", "제외 확장자"},
+		{"-max-size-mb", "N", "파일 크기 한도 (20)"},
+		{"-idx", "파일", "색인 파일"},
+		{"-sock", "파일", "소켓"},
+		{"-v", "", "동작 로그"},
+	}},
+	"fastfind status": {usage: "fastfind status (데몬 상태)", first: "-sock", opts: []hintOpt{
+		{"-sock", "파일", "소켓"},
+	}},
+	"fastfind reindex": {usage: "fastfind reindex (지금 다시 색인)", first: "-wait", opts: []hintOpt{
+		{"-wait", "", "끝날 때까지 기다림"},
+		{"-sock", "파일", "소켓"},
+	}},
+	"fastfind index": {usage: "fastfind index -roots 폴더 (데몬 없이 1회 색인)", first: "-roots 폴더", opts: []hintOpt{
+		{"-roots", "폴더,폴더", "색인할 곳 (.)"},
+		{"-out", "파일", "색인 파일"},
+		{"-no-nfs", "", "NFS 제외"},
+		{"-xdev", "", "한 파일시스템만"},
+		{"-max-size-mb", "N", "파일 크기 한도 (20)"},
+	}},
 }
 
 // hintLookup 은 첫 낱말이 도구 이름과 똑같을 때 그 안내를 찾는다.
@@ -140,6 +186,12 @@ func hintLookup(line string) (t toolHint, words []string, spaced, ok bool) {
 		return
 	}
 	t, ok = toolHints[words[0]]
+	if ok && len(words) > 1 {
+		two := words[0] + " " + words[1]
+		if sub, found := toolHints[two]; found {
+			t, words = sub, append([]string{two}, words[2:]...)
+		}
+	}
 	spaced = strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t")
 	return
 }
