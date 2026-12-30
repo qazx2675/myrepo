@@ -17,13 +17,19 @@ if has('syntax') && !exists('g:syntax_on')
 endif
 filetype on
 
-" 마우스 휠 스크롤: ~/.vimrc 가 없을 때 그냥 vim 이 쓰는 기본(defaults.vim 의 mouse=a)과 같게 한다.
-" (VIMINIT 을 쓰면 defaults.vim 을 건너뛰어 휠이 안 먹는 문제가 있었다)
-" 끄기: setenv GOSH_VIM_MOUSE off — 그러면 터미널 기본(드래그 복사)만 쓴다
-if has('mouse') && $GOSH_VIM_MOUSE !~? '^\%(off\|0\|no\)$'
+" 마우스: vim 이 마우스를 잡지 않는다 → 끌면 터미널이 글을 고른다 (평소처럼 복사, visual 모드가 되지 않음).
+" 휠은 터미널의 '대체 스크롤(?1007)'로 방향키가 되어 들어온다. 켜기 전 값을 저장(?1007s)했다가 나갈 때 되돌린다(?1007r).
+" 예전처럼 vim 이 마우스를 받게 하려면(클릭 이동·휠 화면 스크롤): setenv GOSH_VIM_MOUSE on
+if has('mouse') && $GOSH_VIM_MOUSE =~? '^\%(on\|1\|yes\)$'
   set mouse=a
   if has('mouse_sgr')
     set ttymouse=sgr
+  endif
+else
+  set mouse=
+  if $GOSH_VIM_MOUSE !~? '^\%(off\|0\|no\)$' && &term =~? 'xterm\|screen\|tmux\|vte\|gnome'
+    let &t_ti = &t_ti . "\<Esc>[?1007s\<Esc>[?1007h"
+    let &t_te = "\<Esc>[?1007r" . &t_te
   endif
 endif
 

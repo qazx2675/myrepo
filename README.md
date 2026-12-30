@@ -497,7 +497,7 @@ gosh 는 `VIMINIT="source <GOSH_HOME>/etc/vimrc"` 만 주입합니다 (`/etc/vim
 | `:Cheat 오른쪽` / `:Cheat 아래` | 치트시트를 오른쪽 옆(기본) / 아래에 열기. 치트시트 창 안에서는 `m` 으로 바꿈. 고른 위치는 다음에도 그대로(`~/.cache/gosh/vim_cheat_pos`). vimdiff 에서는 늘 아래 |
 | `:Cheat 자동끔` / `:Cheat 자동켬` | vim 을 열 때 치트시트를 자동으로 열지 않기 / 다시 열기 (`setenv GOSH_CHEAT_AUTO off` 도 됨) |
 | 한글 상태에서 명령 | 시스템 입력기가 한글이어도 일반 모드의 `i` `dd` `yy` `u` `x` 등이 동작합니다 (두벌식 자모를 같은 자리 영문 키로 봄, 입력 모드의 한글은 그대로) |
-| 마우스 휠 | vim 안에서 휠로 스크롤 (그냥 vim 의 기본처럼 `mouse=a`). 터미널 드래그 복사는 Shift+드래그. 끄기: `setenv GOSH_VIM_MOUSE off` |
+| 마우스 | 끌면 터미널이 글을 골라 평소처럼 복사 (vim 은 visual 모드가 되지 않음). 휠은 방향키처럼 커서를 옮기고 화면 끝에서 스크롤. 예전처럼 클릭 이동·휠 화면 스크롤(`mouse=a`): `setenv GOSH_VIM_MOUSE on` · 휠 처리도 끄기: `off` |
 | `F2` | 도구 도움말 (아래 창) |
 | `:q` | 치트시트·경로 창이 열려 있어도 한 번에 종료 |
 | `F7` | 빈 줄 모두 삭제 (`:g/^$/d`). 입력 모드에서도 됩니다. `u` 로 되돌립니다 |

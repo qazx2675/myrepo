@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2026-12-30 — v1.27.0 (vim 마우스 복사)
+- gosh 안의 vim 이 마우스를 잡지 않는다. 끌면 터미널 선택(복사)이 되고 visual 모드가 되지 않는다
+- 휠은 터미널의 대체 스크롤(`?1007`)로 방향키가 되어 커서를 옮긴다. 마우스 클릭으로 커서를 옮기는 것은 되지 않는다
+- 예전 동작: `setenv GOSH_VIM_MOUSE on`
+
 ## 2026-12-30 — v1.26.1 (kspart Tab, srv_handover 설정 예시)
 - `kspart -` 에서 Tab 완성(`-h`, `-version`)과 회색 옵션 안내
 - `etc/srv_handover.conf.sample`, `etc/servers.txt.sample` 을 묶음에 넣음. `<GOSH_HOME>/bin/` 에 `srv_handover.conf`, `servers.txt` 로 복사해 쓴다
