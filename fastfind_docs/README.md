@@ -2,7 +2,7 @@
 
 - **도구 이름**: fastfind
 - **하는 일**: 색인으로 파일 내용을 빠르게 찾습니다.
-- **기준**: gosh 1.27.0 에 든 fastfind (fastfind 브랜치 a8ed741). 화면은 시험 폴더 `/data/demo-app` 로 실행한 것입니다.
+- **기준**: gosh 1.29.0 에 든 fastfind (fastfind 브랜치 ddd24aa). 화면은 시험 폴더 `/data/demo-app` 로 실행한 것입니다.
 - **권하는 페이지 제목**: fastfind 사용 안내 (색인 검색)
 
 ## Confluence 에 올리는 순서
