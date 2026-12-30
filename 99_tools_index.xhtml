@@ -28,8 +28,8 @@
     <tr><td>PM(물리 서버) OS 설치 진행을 화면으로 감시한다</td><td><code>pm_monitor</code></td><td><code>bash install_mn.sh hosts.txt</code></td><td>yum update 뒤 커널 변경 감시, 설정 기준표 비교도 합니다.</td></tr>
     <tr><td>yum update 뒤 커널이 바뀌었는지 확인한다</td><td><code>pm_monitor</code> (yum 모드)</td><td>호스트파일에서 서버 이름 뒤에 <code>yum</code></td><td>-</td></tr>
     <tr><td>새로 설치한 서버의 상태를 한 번에 판정하고 설정수정·부하테스트까지 진행한다</td><td><code>setup_check</code></td><td><code>bash new_setup.sh hosts.txt</code> (설정수정·부하테스트까지: <code>bash new_setup.sh -run hosts.txt</code>)</td><td>config_check 와 stress-test 를 이어서 실행합니다.</td></tr>
-    <tr><td>서비스 이관 대상 서버의 접속·HT 를 점검하고 이관 현황과 HW장애 서버를 본다</td><td><code>srv_handover</code></td><td><code>./srv_handover_os8</code></td><td>점검만 할 때는 <code>./srv_handover_os8 check</code></td></tr>
-    <tr><td>서비스 이관 현황을 메신저에 붙일 글로 요약한다</td><td><code>srv_handover</code></td><td><code>./srv_handover_os8</code> 실행 후 <code>s</code></td><td>서버 이름 없이 상태별·서비스일자별 대수만 나옵니다.</td></tr>
+    <tr><td>서비스 이관 대상 서버의 접속·HT 를 점검하고 이관 현황과 HW장애 서버를 본다</td><td><code>srv_handover</code></td><td><code>srv_handover</code></td><td>점검만 할 때는 <code>srv_handover check</code></td></tr>
+    <tr><td>서비스 이관 현황을 메신저에 붙일 글로 요약한다</td><td><code>srv_handover</code></td><td><code>srv_handover</code> 실행 후 <code>s</code></td><td>서버 이름 없이 상태별·서비스일자별 대수만 나옵니다.</td></tr>
     <tr><td>서버 OS 설정을 체크하고 기준과 다르면 수정한다</td><td><code>config_check</code></td><td><code>bash config_check.sh</code></td><td>auto_setup·setup_check 가 내부에서 사용합니다.</td></tr>
     <tr><td>OS 배포 뒤 상태 점검 → 설정 적용 → 재점검을 단독 스크립트로 한다</td><td><code>OS 환경설정 체크</code></td><td><code>./os_check_final_annotated.sh</code></td><td>config_check 와 연계가 없는 단독 스크립트입니다.</td></tr>
     <tr><td>서버에 CPU 부하테스트를 하고 결과를 판정한다</td><td><code>stress-test</code></td><td><code>bash stress_run.sh user.txt</code></td><td>운영 중인 서버에서는 실행하지 마십시오.</td></tr>
@@ -53,6 +53,8 @@
     <tr><td>ESXi 에 VM 을 만들고 CPU·HugePage·affinity·PCI 를 설정한다</td><td><code>V2</code> (VM 자동화 V2)</td><td><code>cd VMsetup &amp;&amp; ./vm_setup.sh</code></td><td>BM 당 ev01 ~ ev99. 새 작업에는 V2 를 씁니다.</td></tr>
     <tr><td>VM 설정이 스펙과 같은지 체크하고 교정한다</td><td><code>V2</code> 의 <code>vm-param-check</code></td><td><code>vm-param-check ... -fix</code></td><td>V2 문서에 있습니다.</td></tr>
     <tr><td>예전 V1 VM 도구(ev01 ~ ev03, vm-param-fix)를 쓴다</td><td><code>VM_setup</code> (V1, 레거시)</td><td>하위 도구를 하나씩 실행</td><td>새 작업에는 V2 를 쓰십시오.</td></tr>
+    <tr><td>PXE 로 설치할 서버의 kickstart 파티션을 바꾼다</td><td><code>kspart</code></td><td><code>kspart</code></td><td>gosh 에 들어 있습니다. 원본 kickstart 는 바꾸지 않습니다.</td></tr>
+    <tr><td>많은 파일 속에서 내용을 빠르게 찾는다</td><td><code>fastfind</code></td><td><code>fastfind '검색어'</code></td><td>gosh 에 들어 있습니다. 색인을 먼저 만듭니다.</td></tr>
   </tbody>
 </table>
 
@@ -96,6 +98,7 @@
     <tr><td><code>awx_script</code></td><td>HPC</td><td>노드정보 수집·가공 후 AWX 인벤토리·DHCP·PXE 를 등록하는 스크립트 묶음</td><td>함</td><td>-</td></tr>
     <tr><td><code>config_check</code></td><td>HPC</td><td>OS 설정 체크 → 설정 적용 → 재체크 → 벤더 코멘트 생성</td><td>함</td><td>-</td></tr>
     <tr><td><code>dirmap</code></td><td>공통</td><td>자주 쓰는 디렉터리 트리를 한글 설명과 함께 출력</td><td>안 함</td><td>-</td></tr>
+    <tr><td><code>fastfind</code></td><td>공통</td><td>색인으로 파일 내용을 찾음 (<code>grep -r</code> 대신)</td><td>없음 (색인 파일만 만듦)</td><td>데몬 기본 범위는 <code>/</code> 전체</td></tr>
     <tr><td><code>gossh</code></td><td>공통</td><td>여러 서버에 SSH 명령을 병렬 실행하고 결과를 묶어 보여 줌 (<code>pdsh</code> 이름으로도 실행)</td><td>명령에 따라 다름</td><td>위험 명령은 기본으로 막습니다. 파일을 보내려면 <code>goscp</code> 를 쓰십시오.</td></tr>
     <tr><td><code>goscp</code></td><td>공통</td><td>여러 서버에 파일·디렉토리를 병렬 복사하고 도착 경로·크기·SHA-256 을 확인 (단일 서버는 scp 문법)</td><td>함 (파일 복사)</td><td>기존 파일은 <code>.bak</code> 백업</td></tr>
     <tr><td><code>gosh</code></td><td>공통</td><td>csh 위에서 도는 셸 도우미. 회색 제안, 기록 검색, Tab 완성, 붙여넣기·위험 명령 확인 (v1.17.0)</td><td>안 함</td><td>-</td></tr>
@@ -103,6 +106,7 @@
     <tr><td><code>gpu_install</code></td><td>HPC</td><td>GPU 서버에 NVIDIA 드라이버(.run), CUDA 버전에 맞는 DCGM 4, Fabric Manager 를 일괄 설치 (<code>bash gpu_install.sh</code>)</td><td>함</td><td>설치하는 서버의 GPU 프로세스를 종료합니다. 작업을 비운 서버에만 쓰십시오.</td></tr>
     <tr><td>GSearch (<code>gsearch</code>)</td><td>공통</td><td>구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램</td><td>안 함</td><td>이메일·전화번호는 자동으로 가리지 않습니다.</td></tr>
     <tr><td><code>ip_change</code></td><td>HPC</td><td>RHEL 6~10 노드의 IP·게이트웨이를 설정 파일에서만 바꾸는 일괄 IP 변경(<code>ip_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
+    <tr><td><code>kspart</code></td><td>HPC</td><td>PXE 설치 대상의 kickstart 파티션 변경 (사본 생성, PXE 파일 백업)</td><td>함 (PXE 파일)</td><td>시험 호스트 1대로 먼저 확인하십시오.</td></tr>
     <tr><td><code>ldap_check</code></td><td>HPC</td><td>LDAP·DNS·NTP·autofs 설정 7종을 읽기 전용으로 확인</td><td>안 함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>ldap_setting</code></td><td>HPC</td><td>사이트별 LDAP·DNS·NTP·autofs 설정을 적용하고 필요한 서비스만 재시작 (실행: <code>./ldap_change.sh</code>)</td><td>함</td><td>AWX 표준 절차를 먼저 쓰십시오.</td></tr>
     <tr><td><code>OS 환경설정 체크</code></td><td>HPC</td><td>OS 배포 뒤 점검 → 설정 적용 → 재점검을 하는 단독 스크립트</td><td>함</td><td>-</td></tr>
@@ -129,8 +133,14 @@
 
 <h2>5. 자주 묻는 질문 (FAQ)</h2>
 
+<p><strong>Q. PXE 설치 파티션은 어떤 도구로 바꾸나요?</strong><br/>
+A. <code>kspart</code> 입니다. 자세한 사용법은 kspart 문서를 보십시오.</p>
+
+<p><strong>Q. grep -r 가 느립니다.</strong><br/>
+A. <code>fastfind</code> 를 쓰십시오. 자세한 사용법은 fastfind 문서를 보십시오.</p>
+
 <p><strong>Q. 서비스일자가 지났는데 투입하지 못한 서버를 어떻게 보나요?</strong><br/>
-A. <code>./srv_handover_os8</code> 를 실행합니다. 그런 서버는 <code>HW장애</code> 로 나옵니다. 자세한 사용법은 srv_handover 문서를 보십시오.</p>
+A. <code>srv_handover</code> 를 실행합니다. 그런 서버는 <code>HW장애</code> 로 나옵니다. 자세한 사용법은 srv_handover 문서를 보십시오.</p>
 
 <p><strong>Q. 어떤 도구를 써야 할지 모르겠습니다.</strong><br/>
 A. 1절 "하려는 일로 도구 찾기" 표에서 하려는 일을 찾으십시오. 도구 이름의 문서로 이동해 사용 방법을 확인하십시오.</p>

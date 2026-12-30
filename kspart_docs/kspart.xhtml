@@ -1,0 +1,144 @@
+<table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (kspart)</th><td><br/></td></tr></tbody></table>
+
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+<ac:structured-macro ac:name="info">
+  <ac:rich-text-body>
+    <p><strong>이 문서는 질문-답변(Q&amp;A) 형식입니다.</strong> 각 절은 다른 절을 읽지 않아도 이해되도록 도구 이름·명령·파일 이름을 반복해서 적었습니다. 도구 이름은 <code>kspart</code> 입니다. 실행 명령은 <code>kspart [호스트파일]</code> 입니다. 이 문서는 gosh 1.27.0 에 들어 있는 kspart 기준입니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+<p><em>터미널 화면은 시험 자료(가짜 서버·가짜 파일)로 도구를 실제로 실행한 결과입니다. 그림은 이 페이지의 첨부파일(PNG)입니다. 첨부파일 이름을 바꾸지 마십시오.</em></p>
+<ac:structured-macro ac:name="toc"/>
+<h2>0. kspart: 도구 요약 (핵심 사실)</h2>
+<table>
+  <thead><tr><th>항목</th><th>내용</th></tr></thead>
+  <tbody>
+    <tr><td>도구 이름</td><td><code>kspart</code> (화면에서 쓰는 TUI)</td></tr>
+    <tr><td>다른 이름·찾는 말</td><td>KS 파트, kickstart 파티션 변경, PXE 설치 파티션 바꾸기</td></tr>
+    <tr><td>하는 일</td><td>PXE 로 설치할 서버의 kickstart <code>part</code> 줄을 고친 <strong>사본</strong>을 만들고, PXE 파일이 그 사본을 가리키게 바꿉니다.</td></tr>
+    <tr><td>원본 kickstart</td><td>쓰지 않습니다 (읽기만).</td></tr>
+    <tr><td>PXE 파일</td><td>백업(<code>파일.bak-YYYYMMDDHHMMSS</code>)한 뒤 바꿉니다.</td></tr>
+    <tr><td>필요 조건</td><td><code>ssh root@PXE서버</code> 가 비밀번호 없이 됨. PXE 서버에는 아무것도 설치하지 않습니다(bash·coreutils·getent).</td></tr>
+  </tbody>
+</table>
+<ac:structured-macro ac:name="warning">
+  <ac:rich-text-body>
+    <p>처음 회사에서 쓸 때는 <strong>시험 호스트 한 대만</strong> 호스트 파일에 넣고 스캔 결과와 미리보기를 눈으로 확인한 뒤 적용하십시오. 실제 PXE 서버와 실제 설치에서는 확인하지 않았습니다.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+<h2>1. kspart: 어떤 일을 하려면 어떤 명령이나 키를 쓰나? (명령 찾기)</h2>
+<table>
+  <thead><tr><th>하고 싶은 일</th><th>명령 또는 키</th></tr></thead>
+  <tbody>
+    <tr><td>화면을 연다</td><td><code>kspart</code> 또는 <code>kspart 호스트파일</code></td></tr>
+    <tr><td>도움말·버전</td><td><code>kspart -h</code> / <code>kspart -version</code></td></tr>
+    <tr><td>파티션을 바꾼다</td><td>메뉴에서 <code>1</code> 또는 <code>F3</code></td></tr>
+    <tr><td>바꾼 것을 되돌린다</td><td>메뉴에서 <code>2</code> 또는 <code>F4</code></td></tr>
+    <tr><td>다음 / 뒤로 / 끝</td><td><code>F12</code> / <code>F7</code>·<code>ESC</code> / <code>Ctrl+C</code></td></tr>
+    <tr><td>적용한다</td><td>미리보기에서 <code>F12</code>, 그다음 <code>yes</code> 를 직접 치고 <code>Enter</code></td></tr>
+  </tbody>
+</table>
+<h2>2. kspart: 처음 사용하기 전에 무엇을 준비하나?</h2>
+<ol>
+  <li>PXE 서버에 SSH 키로 접속되는지 확인합니다: <code>ssh root@PXE서버 true</code></li>
+  <li>PXE 서버 이름을 <code>~/.cshrc</code> 에 적습니다(선택). <code>install.sh</code> 가 한 번 묻습니다.</li>
+  <li>호스트 파일을 만듭니다.</li>
+</ol>
+<ac:structured-macro ac:name="code">
+  <ac:plain-text-body><![CDATA[setenv GOSH_PXE_SERVERS pxe01,pxe02
+
+# 호스트 파일: 한 줄에 "호스트 [태그]", node[01-05] 범위식 가능
+192.0.2.11 data
+192.0.2.12 data
+192.0.2.13]]></ac:plain-text-body>
+</ac:structured-macro>
+<table>
+  <thead><tr><th>환경 변수</th><th>뜻</th></tr></thead>
+  <tbody>
+    <tr><td><code>GOSH_PXE_SERVERS</code></td><td>PXE 서버 이름(쉼표 구분). 없으면 화면에서 입력</td></tr>
+    <tr><td><code>GOSH_PXE_TFTP</code></td><td>TFTP 폴더 (기본 <code>/var/lib/tftpboot</code>)</td></tr>
+    <tr><td><code>GOSH_PXE_ACCOUNT</code></td><td>보통 필요 없음. 정하면 그 계정 경로만 다룸</td></tr>
+    <tr><td><code>GOSH_SSH_JUMP</code></td><td>직접 닿지 않는 PXE 서버의 경유 서버</td></tr>
+  </tbody>
+</table>
+<h2>3. kspart 로 파티션을 어떤 순서로 바꾸나?</h2>
+<h3>3.1 kspart 메뉴, PXE 서버, 호스트 파일</h3>
+<p><ac:image ac:width="900" ac:alt="그림 1. kspart 메뉴"><ri:attachment ri:filename="term_kspart_menu.png"/></ac:image></p>
+<p><em>그림 1. kspart 메뉴</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 2. PXE 서버 선택"><ri:attachment ri:filename="term_kspart_pxe.png"/></ac:image></p>
+<p><em>그림 2. PXE 서버 선택</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 3. 호스트 파일 경로 입력"><ri:attachment ri:filename="term_kspart_hosts.png"/></ac:image></p>
+<p><em>그림 3. 호스트 파일 경로 입력</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 4. 부팅 방식: Legacy, UEFI, 둘 다"><ri:attachment ri:filename="term_kspart_boot.png"/></ac:image></p>
+<p><em>그림 4. 부팅 방식: Legacy, UEFI, 둘 다</em></p>
+<p>고르지 않은 부팅 방식의 PXE 파일은 읽지도 바꾸지도 않습니다.</p>
+<h3>3.2 kspart 스캔과 대상 선택</h3>
+<p><ac:image ac:width="900" ac:alt="그림 5. 스캔 결과: 대상과 제외 이유"><ri:attachment ri:filename="term_kspart_scan.png"/></ac:image></p>
+<p><em>그림 5. 스캔 결과: 대상과 제외 이유</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 6. 대상 선택: Space 로 켜고 끕니다"><ri:attachment ri:filename="term_kspart_select.png"/></ac:image></p>
+<p><em>그림 6. 대상 선택: Space 로 켜고 끕니다</em></p>
+<h3>3.3 kspart 파티션 화면은 어떻게 쓰나?</h3>
+<p><ac:image ac:width="900" ac:alt="그림 7. 파티션 화면: 왼쪽 표, 오른쪽 설정"><ri:attachment ri:filename="term_kspart_parts.png"/></ac:image></p>
+<p><em>그림 7. 파티션 화면: 왼쪽 표, 오른쪽 설정</em></p>
+<table>
+  <thead><tr><th>키</th><th>동작</th></tr></thead>
+  <tbody>
+    <tr><td><code>↑↓</code> / <code>←→</code></td><td>줄 이동 / 마운트↔크기 칸</td></tr>
+    <tr><td><code>Tab</code></td><td>표 ↔ 설정</td></tr>
+    <tr><td><code>F3</code> / <code>F4</code></td><td>행 추가 / 행 삭제</td></tr>
+    <tr><td><code>F5</code></td><td>루트 통짜</td></tr>
+    <tr><td><code>F6</code></td><td><code>df -h</code> 결과 붙여넣기</td></tr>
+    <tr><td><code>F12</code></td><td>다음 그룹 / 미리보기</td></tr>
+  </tbody>
+</table>
+<p>크기는 <code>100G</code>, <code>500M</code> 처럼 적습니다. 단위를 빼면 G 입니다. 크기를 비운 줄 하나가 나머지 전부를 받습니다. 스왑 칸에 <code>0</code> 을 적으면 제거하고, 비우면 원본 그대로입니다. 태그가 다르면 그룹마다 따로 정합니다.</p>
+<h3>3.4 kspart 미리보기, 적용, 결과</h3>
+<p><ac:image ac:width="900" ac:alt="그림 8. 미리보기: 아직 아무것도 바꾸지 않은 상태"><ri:attachment ri:filename="term_kspart_preview.png"/></ac:image></p>
+<p><em>그림 8. 미리보기: 아직 아무것도 바꾸지 않은 상태</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 9. 적용 확인: yes 를 직접 입력합니다 (붙여넣기 안 됨)"><ri:attachment ri:filename="term_kspart_confirm.png"/></ac:image></p>
+<p><em>그림 9. 적용 확인: yes 를 직접 입력합니다 (붙여넣기 안 됨)</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 10. 적용 결과: 바뀐 파일, 백업, 되돌리는 cp 명령"><ri:attachment ri:filename="term_kspart_result.png"/></ac:image></p>
+<p><em>그림 10. 적용 결과: 바뀐 파일, 백업, 되돌리는 cp 명령</em></p>
+<h2>4. kspart 로 바꾼 것을 어떻게 되돌리나?</h2>
+<ol>
+  <li>메뉴에서 <code>2</code> (원복)를 고릅니다.</li>
+  <li>PXE 파일마다 백업 하나를 <code>Space</code> 로 고릅니다.</li>
+  <li><code>F12</code> 로 미리보고 <code>yes</code> 를 칩니다.</li>
+</ol>
+<p><ac:image ac:width="900" ac:alt="그림 11. 원복 목록"><ri:attachment ri:filename="term_kspart_restore.png"/></ac:image></p>
+<p><em>그림 11. 원복 목록</em></p>
+<p>kickstart 사본은 지우지 않습니다. 결과 화면에 나온 <code>cp</code> 명령을 PXE 서버에서 직접 쳐도 됩니다.</p>
+<h2>5. gosh 안에서 kspart 는 어떻게 안내되나?</h2>
+<ul>
+  <li><code>kspart</code> 는 gosh 설치 폴더의 <code>bin/</code> 에 들어 있습니다. gosh 안에서는 이름만 치면 실행됩니다.</li>
+  <li>회색 글자는 안내입니다. 입력되지 않습니다. 안내를 모두 끄려면 <code>setenv GOSH_GHOST off</code> 를 씁니다.</li>
+  <li><code>F2</code> 를 누르면 gosh 도움말의 도구 구역이 나옵니다.</li>
+  <li><code>kspart </code> 를 치면 화면(TUI)에서 진행한다는 회색 안내가 나옵니다.</li>
+  <li><code>kspart -</code> 뒤에 <code>Tab</code> 을 누르면 <code>-h</code>, <code>-version</code> 이 나옵니다.</li>
+</ul>
+<p><ac:image ac:width="900" ac:alt="그림 12. gosh 의 kspart 회색 안내"><ri:attachment ri:filename="term_gosh_kspart_hint.png"/></ac:image></p>
+<p><em>그림 12. gosh 의 kspart 회색 안내</em></p>
+<p><ac:image ac:width="900" ac:alt="그림 13. gosh 의 kspart Tab 완성"><ri:attachment ri:filename="term_gosh_kspart_tab.png"/></ac:image></p>
+<p><em>그림 13. gosh 의 kspart Tab 완성</em></p>
+<h2>6. kspart: 바꾸지 않는 경우는?</h2>
+<ul>
+  <li><code>%include</code>·<code>%ksappend</code>, 파티션을 건드릴 수 있는 <code>%pre</code> 가 있는 kickstart</li>
+  <li><code>autopart</code>·<code>reqpart</code>·<code>volgroup</code>·<code>logvol</code>·<code>raid</code>·<code>btrfs</code>·<code>mount</code>·<code>dmraid</code>·<code>multipath</code>·<code>upgrade</code> 가 있는 kickstart</li>
+  <li><code>/</code> part 줄이 없는 kickstart</li>
+  <li>심볼릭 링크, 여러 하드링크, 1 MiB 를 넘는 파일</li>
+  <li>한 PXE 파일에 서로 다른 kickstart 경로가 둘인 호스트</li>
+</ul>
+<h2>7. kspart: 문제가 생기면?</h2>
+<ul>
+  <li><strong><code>PXE 파일이 없습니다</code>:</strong> 호스트 이름이 올바른 IP 로 풀리는지, 고른 부팅 방식의 파일이 있는지 확인하십시오.</li>
+  <li><strong>접속 실패:</strong> <code>ssh root@PXE서버</code> 가 비밀번호 없이 되는지, <code>GOSH_SSH_JUMP</code> 값을 확인하십시오.</li>
+  <li><strong>AWX PXE 작업을 다시 돌렸다:</strong> PXE 파일이 다시 써져 변경이 사라질 수 있습니다. AWX 02 파티션 점검은 이 호스트를 비표준으로 봅니다.</li>
+  <li><strong>상태 값:</strong> 바뀜 · 이미 같음 · 바뀌지 않음 · 예상과 다른 내용 · 확인 못 함</li>
+</ul>
+<h2>8. kspart: 자주 묻는 질문 (FAQ)</h2>
+<p><strong>Q. 원본 kickstart 가 바뀌나요?</strong> A. 바뀌지 않습니다. <code>이름_첫호스트.cfg</code> 사본을 만듭니다.</p>
+<p><strong>Q. PXE 서버에 설치할 것이 있나요?</strong> A. 없습니다. SSH 접속만 되면 됩니다.</p>
+<p><strong>Q. 연습은 어떻게 하나요?</strong> A. gosh 저장소의 <code>demo/kspart-demo.sh</code> 는 가짜 PXE 파일로 화면을 눌러 보게 합니다. <code>ssh localhost</code> 가 비밀번호 없이 되어야 합니다.</p>

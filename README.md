@@ -38,6 +38,16 @@
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
 
+## 2026-12-30 gosh 1.27.0 (kspart, fastfind 새 문서, srv_handover 1.5.0)
+
+| 문서 폴더 | 올릴 페이지 | 내용 |
+|---|---|---|
+| [`kspart_docs/`](./kspart_docs/README.md) | `kspart.xhtml` (새 문서) | PXE 설치 파티션 변경 |
+| [`fastfind_docs/`](./fastfind_docs/README.md) | `fastfind.xhtml` (새 문서) | 색인 검색 |
+| [`srv_handover_docs/`](./srv_handover_docs/README.md) | `srv_handover.xhtml` (PNG 전부 교체) | 1.5.0 상태·키·주간 메일, gosh 에서 쓰기 |
+| [`gosh_docs/`](./gosh_docs/README.md) | 본문 다시 붙여 넣기 (그림 그대로) | vim 마우스 끌기 = 터미널 복사 |
+| 목차 | `99_tools_index.xhtml` | `kspart`·`fastfind` 행, `srv_handover` 실행 명령 |
+
 ## 2026-12-26 새 문서 (서비스 이관 점검 srv_handover)
 
 | 문서 폴더 | 올릴 페이지 | 내용 |
@@ -98,6 +108,8 @@
 | `rhel_log_check_docs/rhel_log_check.xhtml` | 레드햇 log check 사용 안내 (서버 장애 로그 점검) |
 | `setup_check_docs/setup_check.xhtml` | setup_check 사용 안내 (new_setup, 신규 설치 점검) |
 | `srv_handover_docs/srv_handover.xhtml` | srv_handover 사용 안내 (서비스 이관 점검·기록) |
+| `kspart_docs/kspart.xhtml` | kspart 사용 안내 (PXE 설치 파티션 변경) |
+| `fastfind_docs/fastfind.xhtml` | fastfind 사용 안내 (색인 검색) |
 | `stress-test_docs/stress_test.xhtml` | stress-test 사용 안내 (CPU 부하테스트) |
 | `조사_docs/survey.xhtml` | survey 사용 안내 (자산 조사) |
 | `V2_docs/vm_v2.xhtml` | V2 사용 안내 (VM 생성·설정·체크) |
@@ -204,7 +216,9 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `H15` | `T2` | [`조사_docs/`](./조사_docs/README.md) | [`survey.xhtml`](./조사_docs/survey.xhtml) | 표1 자산 목록을 `gossh`로 병렬 수집해 엑셀 붙여넣기용 TSV로 생성하는 자산 조사 도구 |
 | `H17` | `T2` | [`rhel_log_check_docs/`](./rhel_log_check_docs/README.md) | [`rhel_log_check.xhtml`](./rhel_log_check_docs/rhel_log_check.xhtml) | 레드햇 log check: RHEL·Rocky 서버의 치명 장애 로그·경고 로그·재부팅 전후 로그·OS 설치일·CPU/메모리 90% 이상 시점을 gossh 로 읽기 전용 점검 (PNG 4장) |
 | `H19` | `T3` | [`auth_info_docs/`](./auth_info_docs/README.md) | [`auth_info.xhtml`](./auth_info_docs/auth_info.xhtml) | 여러 서버의 BMC(iLO·iDRAC·XCC 등)에 공용 계정 user1·user2 를 만들고 확인하는 배포판(`auth_info-dist` 브랜치, `install.sh`). `bios.sh` 없이 혼자 작동. 결과 화면 `auth_info` 에서 안 된 서버만 다시 실행하고 관리자 계정을 고침 (PNG 7장) |
-| `H20` | `T4` | [`srv_handover_docs/`](./srv_handover_docs/README.md) | [`srv_handover.xhtml`](./srv_handover_docs/srv_handover.xhtml) | 서비스일자가 정해진 서버의 접속·HT 를 점검하고 이관 기록·메모·요청 문구를 관리하는 TUI. 여러 사용자 동시 사용, 수정 중 잠금 (PNG 5장) |
+| `H20` | `T4` | [`srv_handover_docs/`](./srv_handover_docs/README.md) | [`srv_handover.xhtml`](./srv_handover_docs/srv_handover.xhtml) | 서비스일자가 정해진 서버의 접속·HT 를 점검하고 이관 기록·메모·요청 문구를 관리하는 TUI. 여러 사용자 동시 사용, 수정 중 잠금 (1.5.0) |
+| `H21` | `T4` | [`kspart_docs/`](./kspart_docs/README.md) | [`kspart.xhtml`](./kspart_docs/kspart.xhtml) | PXE 설치 대상의 kickstart 파티션 변경 TUI |
+| `H22` | `T1` | [`fastfind_docs/`](./fastfind_docs/README.md) | [`fastfind.xhtml`](./fastfind_docs/fastfind.xhtml) | 색인으로 파일 내용을 찾는 검색 도구 |
 | `H16` | `T1` | [`gpu_install_docs/`](./gpu_install_docs/README.md) | [`gpu_install_confluence.xhtml`](./gpu_install_docs/gpu_install_confluence.xhtml) | 폐쇄망 GPU 서버 NVIDIA 드라이버(`.run`) + CUDA 12/13 맞춤 DCGM 4 일괄 설치 바이너리+래퍼 (번호 표시 PNG 8장 포함) |
 | `H18` | `T2` | [`GPU_체크스크립트_docs/`](./GPU_체크스크립트_docs/README.md) | [`gpu_check.xhtml`](./GPU_체크스크립트_docs/gpu_check.xhtml) | GPU 전력 제한(최대 전력의 75%)과 systemd 서비스 상태를 읽기 전용으로 점검하는 Bash 스크립트. gossh 로 일괄 실행 후 `grep FAIL` (PNG 2장) |
 
