@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.29.0 (번들 fastfind 색인 위치 /tmp, 삭제 방지)
+- 번들 fastfind 의 색인 기본 위치가 `/tmp/fastfind/fastfind.idx` 로 바뀜. root 로 저장하면 `chattr +i` (lsattr 에 `i`) 가 걸려 지워지지 않는다. 직접 지우려면 `chattr -i` 먼저
+- 다른 사용자가 미리 만든 `/tmp/fastfind` 폴더나 링크는 쓰지 않는다
+- 업그레이드로 바뀌는 설치 파일: bin/fastfind, bin/gosh, bin/kspart, VERSION
+
 ## 2026-12-30 — v1.28.0 (번들 gossh -spec 서버 사양 조사)
 - 번들 gossh 를 `-spec` 이 있는 판으로: `gossh -w 호스트파일 -spec` → 항목(A~P)을 글자로 골라 `hostname|항목...` 표. `-spec AGK` 처럼 바로 지정, 결과는 `<호스트파일>_spec.txt`
 - 회색 안내에 `-spec`, help 에 한 줄

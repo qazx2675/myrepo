@@ -10,7 +10,7 @@
 | bin/cmdpick | cmdpick 소스 (v0.3.4, `cmdpick_os8`) | cmdpick / 380a8ef | 명령 결과·붙여넣은 글을 드래그해 awk/grep/sed 명령을 만들고 Enter 로 셸 입력줄에 넣음 (gosh 안에서는 gosh 가 입력줄에 넣어 줌), R 은 gossh·pdsh 로 보낼 따옴표 없는 한 단어, 빈 칸에 회색 안내 |
 | bin/toolhub | master `.claude/HPC/toolhub` 소스 | master 기준 cae77dd (toolhub v0.4.1, toolhub 브랜치 779fe34 와 같은 바이너리 버전) | mn/mnc 디렉터리 점프 TUI. 이동마다 etc/mn_stats.log 에 한 줄(자주 검색됨), 빈 검색창에 회색 안내 |
 | bin/srv_handover | myrepo_agy `srv_handover` 브랜치 (v1.5.0) | 82f24f5 (저장소에 커밋된 `srv_handover_os8` 를 그대로 넣음, go1.24.3 — gosh 에서 다시 빌드·시험하지 않음. myrepo 의 srv_handover 브랜치·master 는 1.1.2) | 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구·주간 메일을 관리하는 TUI. 설정·기록은 `<GOSH_HOME>/bin` 에 생기며 묶음에 넣지 않음 |
-| bin/fastfind | fastfind 소스 (`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"`, 테스트 통과) | fastfind / a8ed741 | `grep -r` 대신 쓰는 색인 검색. 색인(`/var/lib/fastfind`)은 `fastfind daemon`·`index` 로 따로 만듦. 데몬 등록 스크립트는 묶음에 없음 (fastfind 브랜치 `install.sh`) |
+| bin/fastfind | fastfind 소스 (`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"`, 테스트 통과) | fastfind / ddd24aa | `grep -r` 대신 쓰는 색인 검색. 색인(`/tmp/fastfind`, root 면 `chattr +i`)은 `fastfind daemon`·`index` 로 따로 만듦. 데몬 등록 스크립트는 묶음에 없음 (fastfind 브랜치 `install.sh`) |
 | bin/mn (mnc 는 설치 때 만드는 링크) | share/bin/mn | 이 브랜치 | toolhub 래퍼. 고른 폴더를 `<GOSH_HOME>/run/<서버이름>/gosh_cd_<uid>_<pid>` 에 적고 gosh 가 cd |
 | etc/srv_handover.conf.sample, etc/servers.txt.sample | myrepo_agy `srv_handover` | 82f24f5 | srv_handover 설정·서버 목록 예시. `<GOSH_HOME>/bin/` 에 `.sample` 을 뺀 이름으로 복사 |
 | etc/recommend.conf.sample | `recommend.conf.sample` | toolhub / d4b7948 (내용 같음) | toolhub 추천 작업 예시 |
