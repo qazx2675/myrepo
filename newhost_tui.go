@@ -17,14 +17,16 @@ import (
 
 // 단계
 const (
-	nhPaste   = iota // 1 붙여넣기
-	nhAssign         // 2 템플릿 지정
-	nhDNS            // 3 DNS 조회 중 (백그라운드)
-	nhDNSAsk         // 3 불일치 처리 a/n/s/q
-	nhDNSEach        // 3 하나씩 y/n
-	nhPreview        // 4 미리보기
-	nhSaved          // 5 저장 확인 + AWX 실행?
-	nhConfirm        // 1 붙여넣은 줄에 템플릿(네 번째 값)이 있을 때: 바뀔 양식 예시 + y/n
+	nhPaste    = iota // 1 붙여넣기
+	nhAssign          // 2 템플릿 지정
+	nhDNS             // 3 DNS 조회 중 (백그라운드)
+	nhDNSAsk          // 3 불일치 처리 a/n/s/q
+	nhDNSEach         // 3 하나씩 y/n
+	nhPreview         // 4 미리보기
+	nhSaved           // 5 저장 확인 + AWX 실행?
+	nhConfirm         // 1 붙여넣은 줄에 템플릿(네 번째 값)이 있을 때: 바뀔 양식 예시 + y/n
+	nhLookup          // 1 hostname 만 적은 줄의 IP·MAC 조사 중 (백그라운드)
+	nhFoundAsk        // 1 조사 결과 확인
 )
 
 // 확인 질문
@@ -67,6 +69,11 @@ type newhostState struct {
 	assign      map[string]*nhVals // 소문자 hostname → 명시 지정 (템플릿·열 수정)
 	hist        *nhHistIndex
 	rec         map[string]nhVals // 소문자 hostname → 이력 추천 (명시 지정이 없는 행만)
+
+	look     *bgTask[nhLookResult] // hostname 만 적은 줄 조사
+	found    []nhFound             // 마지막 조사 결과
+	lookRows []int                 // 조사 중인 행
+	lookN    int                   // 조사 중인 대수
 
 	dns        *bgTask[DNSReport]
 	rep        DNSReport
@@ -175,6 +182,13 @@ func (n *newhostState) handleKey(ev keyEv) {
 		n.assignKey(ev)
 	case nhConfirm:
 		n.confirmKey(ev)
+	case nhLookup:
+		if ev.k == kEsc {
+			n.look, n.step, n.sc = nil, nhPaste, flowScroll{Follow: true}
+			n.setMsg("조사를 멈추고 붙여넣기로 돌아왔습니다")
+		}
+	case nhFoundAsk:
+		n.foundKey(ev)
 	case nhDNS:
 		if ev.k == kEsc { // 결과는 버린다 (goroutine 은 끝나면 버퍼에 넣고 사라짐)
 			n.dns, n.step = nil, nhAssign
@@ -290,7 +304,10 @@ func (n *newhostState) commitLine(line string) {
 // finishPaste: 빈 줄·. — 오류가 없으면 템플릿 지정으로
 func (n *newhostState) finishPaste() {
 	if len(n.rows) == 0 {
-		n.setErr("hostname ip mac 을 1줄 이상 붙여넣으세요")
+		n.setErr("hostname 또는 hostname ip mac 을 1줄 이상 붙여넣으세요")
+		return
+	}
+	if n.startLookup() {
 		return
 	}
 	if bad := n.badRows(); len(bad) > 0 {
@@ -306,6 +323,155 @@ func (n *newhostState) finishPaste() {
 		}
 	}
 	n.enterAssign()
+}
+
+// ---- 1 hostname 만 적은 줄 조사 ----
+
+type nhLookResult struct {
+	found []nhFound
+	err   error
+}
+
+// startLookup: hostname 만 적은 (오류·중복 없는) 줄이 있으면 조사를 시작한다
+func (n *newhostState) startLookup() bool {
+	var idx []int
+	var hosts []string
+	for i, r := range n.rows {
+		if r.Lookup && r.bad() == "" {
+			idx, hosts = append(idx, i), append(hosts, r.Host)
+		}
+	}
+	if len(idx) == 0 {
+		return false
+	}
+	n.lookRows, n.lookN = idx, len(idx)
+	n.look = startBG(n.now(), func() nhLookResult {
+		f, err := newhostLookup(hosts)
+		return nhLookResult{f, err}
+	})
+	n.step, n.sc = nhLookup, flowScroll{}
+	n.setMsg("")
+	return true
+}
+
+// pollLookup: 조사가 끝났으면 행에 IP·MAC 을 채우고 결과 화면으로
+func (n *newhostState) pollLookup() {
+	if n.step != nhLookup || n.look == nil {
+		return
+	}
+	res, ok := n.look.poll()
+	if !ok {
+		return
+	}
+	n.look = nil
+	n.changed()
+	if res.err != nil || len(res.found) != len(n.lookRows) {
+		n.step, n.sc = nhPaste, flowScroll{Follow: true}
+		msg := "조사 결과가 올바르지 않음"
+		if res.err != nil {
+			msg = res.err.Error()
+		}
+		n.setErr("[X] 조사 실패: " + msg)
+		return
+	}
+	n.found = res.found
+	for i, x := range res.found {
+		r := &n.rows[n.lookRows[i]]
+		if x.Unreg {
+			logf("newhost user=%s DHCP 미등록 %s %s %s %s", n.user, x.Host, x.IP, x.MAC, x.NIC)
+		}
+		if x.Kind == nhFailed {
+			why := x.Note
+			if x.Unreg {
+				why = "DHCP 에 등록되지 않았고 NIC MAC 도 못 가져옴 — " + why
+			}
+			r.Err = why
+			continue
+		}
+		r.IP, r.MAC, r.Lookup = x.IP, x.MAC, false
+		raw := x.Host + " " + x.IP + " " + x.MAC
+		if r.Tpl != "" {
+			raw += " " + r.Tpl
+		}
+		r.Raw = raw
+	}
+	nhCheckDups(n.rows)
+	n.step, n.sc = nhFoundAsk, flowScroll{}
+}
+
+// foundKey: Enter·y 다음 단계, Esc·n 붙여넣기로
+func (n *newhostState) foundKey(ev keyEv) {
+	if n.sc.key(ev) {
+		return
+	}
+	switch {
+	case ev.k == kEnter || (ev.k == kRune && (ev.r == 'y' || ev.r == 'Y')):
+		n.step, n.sc = nhPaste, flowScroll{Follow: true}
+		n.finishPaste()
+	case ev.k == kEsc || (ev.k == kRune && (ev.r == 'n' || ev.r == 'N')):
+		n.step, n.sc = nhPaste, flowScroll{Follow: true}
+		n.setMsg("붙여넣기로 돌아왔습니다 — d·e 로 고친 뒤 빈 줄로 다시 끝내세요")
+		n.changed()
+	}
+}
+
+// foundBody: 조사 결과 (등록 → 미등록 → 실패)
+func (n *newhostState) foundBody(width int, color bool) []string {
+	var out []string
+	add := func(st, s string) { out = append(out, wrapSegs(color, width, 1, "     ", seg{" " + s, st})...) }
+	var reg, unreg, fail []nhFound
+	for _, x := range n.found {
+		if x.Unreg {
+			unreg = append(unreg, x)
+		}
+		switch {
+		case x.Kind == nhFailed:
+			fail = append(fail, x)
+		case x.Kind == nhFromDHCP:
+			reg = append(reg, x)
+		}
+	}
+	if len(unreg) > 0 {
+		add(stYellow, fmt.Sprintf("DHCP 에 등록되지 않았습니다 — %d대", len(unreg)))
+		for _, x := range unreg {
+			s := "  " + x.Host
+			if x.Note != "" {
+				s += " (" + x.Note + ")"
+			}
+			if x.Kind == nhFromNIC {
+				s += "  ← 사용 중 NIC " + x.NIC + " 의 MAC"
+			}
+			add(stYellow, s)
+		}
+		add("", "")
+		var done []nhFound
+		for _, x := range unreg {
+			if x.Kind == nhFromNIC {
+				done = append(done, x)
+			}
+		}
+		if len(done) > 0 {
+			add(stBold, "DHCP 미등록 서버 (hostname IP MAC)")
+			for _, x := range done {
+				add("", x.Host+" "+x.IP+" "+x.MAC)
+			}
+			add("", "")
+		}
+	}
+	if len(reg) > 0 {
+		add(stGreen, fmt.Sprintf("DHCP 에 등록된 서버 %d대 (hostname IP MAC)", len(reg)))
+		for _, x := range reg {
+			add("", x.Host+" "+x.IP+" "+x.MAC)
+		}
+		add("", "")
+	}
+	if len(fail) > 0 {
+		add(stRed, fmt.Sprintf("조사 실패 %d대", len(fail)))
+		for _, x := range fail {
+			add(stRed, "  "+x.Host+"  "+x.Note)
+		}
+	}
+	return out
 }
 
 // confirmKey: 붙여넣은 줄의 템플릿을 적용할지 — y 지정 후 템플릿 지정 단계로, n·Esc 는 붙여넣기로 돌아가 고치게 함
@@ -692,9 +858,10 @@ func (st *tuiState) pollNewhost() {
 	if n == nil {
 		return
 	}
+	n.pollLookup()
 	n.pollDNS()
 	if !n.closed {
-		st.fastTickWhile(n.step == nhDNS)
+		st.fastTickWhile(n.step == nhDNS || n.step == nhLookup)
 		return
 	}
 	st.nh = nil
@@ -780,6 +947,7 @@ func cmdNewhost() int {
 var nhStepNames = map[int]string{
 	nhPaste: "1/5 붙여넣기", nhAssign: "2/5 템플릿 지정", nhDNS: "3/5 DNS 점검", nhDNSAsk: "3/5 DNS 점검",
 	nhDNSEach: "3/5 DNS 점검 (하나씩)", nhPreview: "4/5 미리보기", nhSaved: "5/5 저장 완료", nhConfirm: "1/5 양식 확인",
+	nhLookup: "1/5 IP·MAC 조사", nhFoundAsk: "1/5 조사 결과",
 }
 
 // nhPad: 폭이 모자랄 때만 오른쪽에 공백 (자르지 않음)
@@ -811,6 +979,7 @@ func renderNewhost(n *newhostState, now time.Time, width, height int, color bool
 			}
 		}
 		f.Head = append(f.Head, ln("", "hostname ip mac [템플릿] [13번째] 를 한 줄에 한 대씩 붙여넣으세요 — 앞 3개는 구분자(공백·탭·쉼표)·순서 무관")...)
+		f.Head = append(f.Head, ln(stGray, "hostname 만(또는 hostname 템플릿) 적으면 IP·MAC 을 조사합니다")...)
 		f.Head = append(f.Head, ln(stGray, "템플릿(번호·별칭·이름)을 네 번째에 붙이면 한 번에 지정, 생략하면 다음 단계에서 지정 · 다섯 번째(13번째, AWX 분류용)는 줄 끝에 그대로 붙음   예) svr001 10.0.0.1 aa:bb:cc:dd:ee:01 A rhel810(TEST/SR)")...)
 		f.Head = append(f.Head, ln(stGray, "MAC: aa:bb:cc:dd:ee:ff · aa-bb-… · aabb.ccdd.eeff · aabbccddeeff → 소문자 aa:bb:… 로 저장")...)
 		f.Head = append(f.Head, ln(stGray, "끝내기: 빈 줄 또는 . (Ctrl+D)   고치기: d 번호 삭제(d 3-5,8) · e 번호 다시 입력 · 빈 줄에서 Backspace = 앞 줄")...)
@@ -850,6 +1019,15 @@ func renderNewhost(n *newhostState, now time.Time, width, height int, color bool
 		f.Body = n.confirmBody(width, color)
 		f.Foot = append(f.Foot, ln(stBold, fmt.Sprintf("이렇게 %d대의 템플릿을 지정할까요? [y/n]", n.tplRowCount()))...)
 		f.Hint = " y 지정  n·Esc 붙여넣기로 돌아가 고치기  ↑↓ PgUp/PgDn 스크롤  Ctrl+X 취소"
+	case nhLookup:
+		el := int(now.Sub(n.look.Started).Seconds())
+		f.Head = append(f.Head, ln("", fmt.Sprintf("IP·MAC 조사 중… %d대 (ipinfo -mac, DHCP 에 없으면 서버 접속)", n.lookN))...)
+		f.Head = append(f.Head, ln(stGray, fmt.Sprintf("경과 %d초", el))...)
+		f.Hint = " 조사 중 — Esc 이전 단계  Ctrl+X 취소"
+	case nhFoundAsk:
+		f.Body = n.foundBody(width, color)
+		f.Foot = append(f.Foot, ln(stBold, "이어서 템플릿 지정으로 갈까요? [Enter/n]")...)
+		f.Hint = " Enter 다음(이력 추천 템플릿이 채워집니다)  n·Esc 붙여넣기로  ↑↓ PgUp/PgDn 스크롤  Ctrl+X 취소"
 	case nhDNS:
 		el := 0
 		if n.dns != nil {
@@ -959,7 +1137,11 @@ func (n *newhostState) pasteBody(width int, color bool) []string {
 				if r.Extra != "" {
 					tail += " + " + cleanText(r.Extra)
 				}
-				n.rowLines[i] = wrapSegs(color, width, 2, "      ", seg{num + nhPad(r.Host, 16) + "  " + nhPad(r.IP, 15) + "  " + r.MAC + tail, ""})
+				ip := r.IP
+				if r.Lookup {
+					ip = "(IP·MAC 조사 예정)"
+				}
+				n.rowLines[i] = wrapSegs(color, width, 2, "      ", seg{num + nhPad(r.Host, 16) + "  " + nhPad(ip, 15) + "  " + r.MAC + tail, ""})
 			}
 		}
 		n.cache = append(n.cache, n.rowLines[i]...)

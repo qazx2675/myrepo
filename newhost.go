@@ -61,6 +61,7 @@ type nhRow struct {
 	Tpl           string // 네 번째 값(번호·별칭·이름), 없으면 "" — 템플릿 지정 단계에서 따로 지정
 	Extra         string // 다섯 번째 값(13번째 레코드, AWX 분류용) — 해석하지 않고 12필드 줄 뒤에 그대로 붙임, 없으면 ""
 	Err, Dup      string
+	Lookup        bool // hostname 만 적은 줄 — IP·MAC 을 ipinfo(·NIC)로 조사해야 함
 }
 
 // bad: 진행을 막는 사유 (없으면 "")
@@ -98,6 +99,14 @@ func nhNormMAC(s string) (mac string, bare, ok bool) {
 	return strings.Join(parts, ":"), bare, true
 }
 
+// nhBareHost: IP·MAC 이 아닌 이름 (hostname 또는 템플릿 참조로 쓸 수 있는 값)
+func nhBareHost(s string) bool {
+	if _, _, ok := nhNormMAC(s); ok {
+		return false
+	}
+	return nhHostRe.MatchString(s) && !nhIPishRe.MatchString(s)
+}
+
 // nhParseLine: 한 줄 → hostname·ip·mac (구분자 공백·탭·쉼표, 앞 3개는 순서 무관) + 선택적 네 번째 템플릿 값
 // + 선택적 다섯 번째 값(13번째 레코드 — 네 번째 값 뒤 전체, 쉼표·괄호·슬래시 포함, 공백 없는 한 단어). 실패하면 Err 에 사유.
 func nhParseLine(line string) nhRow {
@@ -116,6 +125,14 @@ func nhParseLine(line string) nhRow {
 			return r
 		}
 		tok = tok[:4]
+	}
+	// hostname 만 (또는 hostname 템플릿): IP·MAC 은 나중에 조사
+	if (len(tok) == 1 || len(tok) == 2) && nhBareHost(tok[0]) && (len(tok) == 1 || nhBareHost(tok[1])) {
+		r.Host, r.Lookup = tok[0], true
+		if len(tok) == 2 {
+			r.Tpl = tok[1]
+		}
+		return r
 	}
 	if len(tok) != 3 && len(tok) != 4 {
 		r.Err = fmt.Sprintf("값이 %d개 (hostname ip mac [템플릿] [13번째] 필요)", len(tok))
@@ -190,7 +207,7 @@ func nhCheckDups(rows []nhRow) {
 	for _, k := range kinds {
 		at := map[string][]int{}
 		for i, r := range rows {
-			if r.Err == "" {
+			if r.Err == "" && k.key(r) != "" {
 				at[k.key(r)] = append(at[k.key(r)], i)
 			}
 		}
