@@ -412,7 +412,7 @@ const Grid = (() => {
   function infraEntries(r, filter) {
     const f = filter.trim().toLowerCase();
     // 설정의 목록이 먼저고, 과거 업무량과 지금 표에 나온 값을 더한다
-    const all = [...new Set([...infraList, ...pastInfra, ...rows.map(x => x.infra)].map(v => String(v).trim()).filter(v => v && v !== 'OO'))];
+    const all = [...new Set([...infraList, ...Pure.INFRA, ...pastInfra, ...rows.map(x => x.infra)].map(v => Pure.canonInfra(v).trim()).filter(v => v && v !== 'OO'))];
     return all.filter(v => !f || v.toLowerCase().includes(f)).sort((a, b) => used('i\t' + b) - used('i\t' + a)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
   }
 

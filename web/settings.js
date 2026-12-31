@@ -447,7 +447,7 @@ const Settings = (() => {
     renderLocal();
     chips('weights', cur.weights, v => v.word + ' ×' + v.value, v => mutate(n => { n.weights = n.weights.filter(w => w.word !== v.word); }, 'weights', v.word));
     chips('hostRule', cur.hostRules || [], v => v, v => mutate(n => { n.hostRules = n.hostRules.filter(w => w !== v); }, 'hostRules'));
-    chips('infraRule', cur.infraRules || [], v => v.replace('\t', ' → '), v => mutate(n => { n.infraRules = n.infraRules.filter(w => w !== v); }, 'infraRules'));
+    for (const id of ['infraRule', 'infraRule4']) chips(id, cur.infraRules || [], v => v.replace('\t', ' → '), v => mutate(n => { n.infraRules = n.infraRules.filter(w => w !== v); }, 'infraRules'));
     chips('hostWork', cur.hostWorks || [], v => v, v => mutate(n => { n.hostWorks = n.hostWorks.filter(w => w !== v); }, 'hostWorks'));
     $('hWorks').replaceChildren(...[...new Set(baseRefs.map(x => x.template).filter(Boolean))].map(t => { const o = h('option'); o.value = t; return o; }));
     chips('ignore', cur.ignore, v => v, v => mutate(n => { n.ignore = n.ignore.filter(w => w !== v); }, 'ignore'));
@@ -823,13 +823,21 @@ const Settings = (() => {
       if (ok) { words = []; render(); toast('규칙을 추가했습니다'); }
     };
     listAdder('addI', 'iWord', 'ignore', (n, v) => { if (!dup(n.ignore, v)) n.ignore.push(v); });
-    listAdder('addF', 'fWord', 'infra', (n, v) => { if (!dup(n.infra, v)) n.infra.push(v); });
     listAdder('addH', 'hWord', 'hostRules', (n, v) => { if (!dup(n.hostRules, v)) n.hostRules.push(v); });
     listAdder('addHW', 'hwWord', 'hostWorks', (n, v) => { if (!dup(n.hostWorks, v)) n.hostWorks.push(v); });
+    const putRule = (n, pat, val) => { n.infraRules = [...(n.infraRules || []).filter(x => lower(x.split('\t')[0]) !== lower(pat)), pat + '\t' + val]; };
+    const addInfra = async () => { // 값만 적으면 목록에, 호스트 모양도 적으면 규칙까지 더한다
+      const val = $('fWord').value.trim(), pat = $('fPat').value.trim();
+      if (!val) { $('fWord').focus(); return; }
+      if (await mutate(n => { if (!dup(n.infra, val)) n.infra.push(val); if (pat) putRule(n, pat, val); }, pat ? 'infraRules' : 'infra')) { $('fWord').value = $('fPat').value = ''; $('fWord').focus(); }
+    };
+    $('addF').onclick = addInfra;
+    enterClicks($('fWord'), $('addF'));
+    enterClicks($('fPat'), $('addF'));
     const addInfraRule = async () => {
       const pat = $('irPat').value.trim(), val = $('irVal').value.trim();
       if (!pat || !val) { ($(pat ? 'irVal' : 'irPat')).focus(); return; }
-      if (await mutate(n => { const line = pat + '\t' + val; n.infraRules = [...(n.infraRules || []).filter(x => lower(x.split('\t')[0]) !== lower(pat)), line]; }, 'infraRules')) { $('irPat').value = $('irVal').value = ''; $('irPat').focus(); }
+      if (await mutate(n => putRule(n, pat, val), 'infraRules')) { $('irPat').value = $('irVal').value = ''; $('irPat').focus(); }
     };
     $('addIR').onclick = addInfraRule;
     enterClicks($('irPat'), $('addIR'));

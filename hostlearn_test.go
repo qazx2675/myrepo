@@ -14,9 +14,9 @@ func TestInfraRules(t *testing.T) {
 		names []string
 		want  string
 	}{
-		{[]string{"S2SBR0001"}, "클라우드"},
+		{[]string{"S2SBR0001"}, "Cloud"},
 		{[]string{"SVR0001ev01", "SVR0001ev02"}, "Private Cloud"},
-		{[]string{"H1ABC0001"}, "온프레미스"},
+		{[]string{"H1ABC0001"}, "On-Premises"},
 		{[]string{"H1ABC0001", "S2SBR0001"}, "OO"},
 		{[]string{"SVR0001ev01", "SVR0001"}, "OO"},
 		{[]string{"web01", "10.0.0.1"}, ""},
@@ -114,5 +114,19 @@ func TestCleanHostLearning(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(st.path), strings.TrimSuffix(filepath.Base(st.path), ".json")+".before-host-clean.json")); err != nil {
 		t.Error("복사본이 없다")
+	}
+}
+
+func TestInfraList(t *testing.T) {
+	cfg, err := NormalizeSettings(Settings{Target: 450, Infra: []string{"클라우드", "Cloud", "개발"}, InfraRules: []string{"H1*####\t온프레미스"}})
+	if err != nil || !slices.Equal(cfg.Infra, []string{"Cloud", "개발"}) || cfg.InfraRules[0] != "H1*####\tOn-Premises" {
+		t.Fatalf("%v %v %v", cfg.Infra, cfg.InfraRules, err)
+	}
+	if got := infraValues(cfg); !slices.Equal(got, []string{"Cloud", "개발", "On-Premises", "Private Cloud"}) {
+		t.Errorf("목록: %v", got)
+	}
+	c := NewCompleter(defaultSettings(), []HistRow{{Infra: "온프레미스"}}, nil)
+	if c.Complete("infra", "Clo") != "ud" || c.Complete("infra", "온") != "" {
+		t.Errorf("회색 완성: %q %q", c.Complete("infra", "Clo"), c.Complete("infra", "온"))
 	}
 }

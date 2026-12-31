@@ -229,6 +229,11 @@ const Pure = (() => {
     }
   }
 
-  return {selectedIn, paintMarks, countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
+  // 인프라구분의 기본 값과, 예전 한글 값을 영어 값으로 바꾸는 함수
+  const INFRA = ['Cloud', 'On-Premises', 'Private Cloud'];
+  const INFRA_ALIAS = {'클라우드': 'Cloud', '온프레미스': 'On-Premises', '온프레미즈': 'On-Premises', '프라이빗클라우드': 'Private Cloud', '프리바이트클라우드': 'Private Cloud'};
+  const canonInfra = v => Object.hasOwn(INFRA_ALIAS, String(v).replace(/ /g, '')) ? INFRA_ALIAS[String(v).replace(/ /g, '')] : String(v);
+
+  return {INFRA, canonInfra, selectedIn, paintMarks, countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
 })();
 if (typeof module !== 'undefined') module.exports = Pure;

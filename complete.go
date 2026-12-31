@@ -161,7 +161,7 @@ func newPastWords(hist []HistRow, frags [][]string) pastWords {
 		}
 	}
 	for i, h := range hist {
-		value(&infra, h.Infra, i)
+		value(&infra, canonInfra(h.Infra), i)
 		value(&user, h.User, i)
 		value(&dept, h.Dept, i)
 		longest := 0
@@ -206,7 +206,7 @@ func newCompleter(cfg Settings, past pastWords, learned []Learned) *Completer {
 		}
 		return e.sorted()
 	}
-	c := &Completer{infra: list(cfg.Infra)}
+	c := &Completer{infra: list(infraValues(cfg))}
 	if cfg.UsePhrases {
 		c.phrases = list(cfg.Phrases)
 	}

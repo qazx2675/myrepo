@@ -45,7 +45,7 @@ func TestLikeAndJudgeAPI(t *testing.T) {
 	})
 	out := post(t, s, "/api/like", map[string]any{"detail": "S0007 디스크 교체 요청", "table": []likeRow{{Gubun: "장애", Detail: "디스크 장애", Work: "S0003 서버 디스크 교체", Infra: "개발", Minutes: 90}}}, 200)
 	like, _ := out["like"].(map[string]any)
-	if like == nil || like["work"] != "S0007 서버 디스크 교체" || like["infra"] != "클라우드" { // 호스트 이름 규칙이 지난 값보다 먼저다
+	if like == nil || like["work"] != "S0007 서버 디스크 교체" || like["infra"] != "Cloud" { // 호스트 이름 규칙이 지난 값보다 먼저다
 		t.Fatalf("지난번처럼: %v", out)
 	}
 	out = post(t, s, "/api/judge", map[string]any{"mode": "host", "selection": "SBR0001\nSBR0002", "work": "OO 서버 디스크 교체"}, 200)

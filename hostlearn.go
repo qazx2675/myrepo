@@ -17,10 +17,46 @@ import (
 // 기본 인프라구분 값. 사용자가 더한 규칙이 이보다 먼저다.
 const (
 	infraPrivate = "Private Cloud" // 물리 서버 이름 뒤에 ev01 이 붙은 VM
-	infraCloud   = "클라우드"          // S 로 시작하는 호스트
-	infraOnprem  = "온프레미스"         // 그 밖의 호스트
+	infraCloud   = "Cloud"         // S 로 시작하는 호스트
+	infraOnprem  = "On-Premises"   // 그 밖의 호스트
 	infraMixed   = "OO"            // 한 행에 종류가 섞이면 사람이 정한다
 )
+
+// builtinInfra 는 인프라구분 목록에 늘 있는 값이다.
+var builtinInfra = []string{infraCloud, infraOnprem, infraPrivate}
+
+// 예전 판과 손으로 적은 한글 값은 영어 값 하나로 본다.
+var infraAlias = map[string]string{"클라우드": infraCloud, "온프레미스": infraOnprem, "온프레미즈": infraOnprem, "프라이빗클라우드": infraPrivate, "프리바이트클라우드": infraPrivate}
+
+func canonInfra(v string) string {
+	if c, ok := infraAlias[strings.ReplaceAll(v, " ", "")]; ok {
+		return c
+	}
+	return v
+}
+
+// canonInfraRules 는 "모양 탭 값" 줄의 값을 영어 값으로 맞춘다.
+func canonInfraRules(lines []string) []string {
+	for i, line := range lines {
+		if c := strings.Split(line, "\t"); len(c) >= 2 {
+			c[1] = canonInfra(strings.TrimSpace(c[1]))
+			lines[i] = strings.Join(c, "\t")
+		}
+	}
+	return lines
+}
+
+// infraValues 는 설정과 기본 규칙에서 고를 수 있는 값이다. 설정의 목록이 먼저다.
+func infraValues(cfg Settings) []string {
+	var out []string
+	for _, v := range cfg.Infra {
+		out = append(out, canonInfra(v))
+	}
+	for _, r := range compileInfraRules(cfg.InfraRules) {
+		out = append(out, r.value)
+	}
+	return distinct(append(out, builtinInfra...))
+}
 
 // vmRe 는 "물리 서버 이름 + 소문자 ev + 번호" 모양의 VM 이름이다.
 var vmRe = regexp.MustCompile(`^(.*\d)ev\d{1,3}$`)
@@ -35,7 +71,7 @@ func compileInfraRules(lines []string) []infraRule {
 	for _, line := range lines {
 		c := strings.Split(line, "\t")
 		if len(c) >= 2 && strings.TrimSpace(c[0]) != "" && strings.TrimSpace(c[1]) != "" {
-			out = append(out, infraRule{compileHostRule(strings.TrimSpace(c[0])).re, strings.TrimSpace(c[1])})
+			out = append(out, infraRule{compileHostRule(strings.TrimSpace(c[0])).re, canonInfra(strings.TrimSpace(c[1]))})
 		}
 	}
 	return out

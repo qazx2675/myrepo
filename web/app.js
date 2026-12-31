@@ -377,6 +377,7 @@ function mergeRow(r, o) {
 function recToOld(rec) {
   const o = {key: String(rec.key), edited: {}, ref: null, gubun: null, text: '', auto: []};
   for (const f of ['date', 'infra', 'user', 'dept']) if (f in rec) { o[f] = String(rec[f]); o.edited[f] = true; }
+  if (o.edited.infra) o.infra = Pure.canonInfra(o.infra); // 예전 판에 저장한 한글 값
   if ('time' in rec) { o.time = String(rec.time); o.edited.time = true; }
   if ('text' in rec) {
     o.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
@@ -414,6 +415,7 @@ function manualFromRec(rec) {
   const r = newManual(String(rec.date || ''));
   r.key = String(rec.key);
   for (const f of ['no', 'infra', 'user', 'dept', 'text']) if (typeof rec[f] === 'string') r[f] = rec[f];
+  if (!r.raw) r.infra = Pure.canonInfra(r.infra); // 붙여넣은 값은 그대로 둔다
   r.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
   r.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
   if (typeof rec.time === 'string') r.time = rec.time;
@@ -899,7 +901,7 @@ function applyConfig(c) {
   loadUses(); // 설정 파일을 가져오면 횟수도 바뀔 수 있다
   if (!c) return;
   if (Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
-  Grid.setInfra(c.infra);
+  Grid.setInfra([...(c.infra || []), ...(c.infraRules || []).map(line => line.split('\t')[1] || '')]);
   Grid.setBundles(c.bundles);
   Grid.setSkills(c.skills);
   setAutoRules(c.follow, c.repeat);

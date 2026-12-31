@@ -201,7 +201,7 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]likeRow, 0, len(history)+len(req.Table))
 	for _, h := range history {
-		rows = append(rows, likeRow{h.Gubun, h.Detail, h.Work, h.Infra, h.Minutes})
+		rows = append(rows, likeRow{h.Gubun, h.Detail, h.Work, canonInfra(h.Infra), h.Minutes})
 	}
 	rows = append(rows, req.Table[:min(len(req.Table), maxLikeTable)]...) // 지금 표가 뒤에 와서 같은 값이면 먼저다
 	best, found := bestLike(rows, req.Detail, req.Typed, req.Gubun, req.Sub)

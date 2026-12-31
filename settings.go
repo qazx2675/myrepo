@@ -265,6 +265,10 @@ func NormalizeSettings(in Settings) (Settings, error) {
 	if err != nil {
 		return Settings{}, inField("infra", err)
 	}
+	for i := range infra {
+		infra[i] = canonInfra(infra[i])
+	}
+	infra = append([]string{}, distinct(infra)...)
 	phrases, err := cleanList("자동완성 문구", in.Phrases, maxPhrases, maxPhraseRune)
 	if err != nil {
 		return Settings{}, inField("phrases", err)
@@ -334,6 +338,7 @@ func NormalizeSettings(in Settings) (Settings, error) {
 			return Settings{}, inField("infraRules", fmt.Errorf("호스트 모양과 인프라구분 두 칸이 필요합니다: %s", line))
 		}
 	}
+	infraRules = canonInfraRules(infraRules)
 	skills, err := cleanList("/명령", in.Skills, maxBundles, maxBundleRunes)
 	if err != nil {
 		return Settings{}, inField("skills", err)

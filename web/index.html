@@ -173,8 +173,11 @@ LDAP 설정 변경 부탁드립니다.
   <section class="card">
     <div class="head"><h2>4. 인프라구분과 자동완성</h2><span class="badge">회색 제안</span></div>
     <div class="label first">인프라구분 목록</div><div class="chips" id="st-infra"></div>
-    <div class="row"><input type="text" id="st-fWord" placeholder="예: 개발"><button type="button" class="add" id="st-addF">+ 추가</button></div>
+    <p class="note">Cloud, On-Premises, Private Cloud 는 늘 목록에 있습니다. 더 쓸 값이 있으면 여기에 더합니다.</p>
+    <div class="row"><input type="text" id="st-fWord" placeholder="인프라구분 예: 개발" maxlength="50"><input type="text" id="st-fPat" placeholder="호스트 모양(선택) 예: H1*####" autocomplete="off"><button type="button" class="add" id="st-addF">+ 추가</button></div>
     <p class="err" data-err="infra" role="alert"></p>
+    <div class="label">호스트 이름 규칙 <span class="note">(이 모양의 호스트는 그 값으로 채웁니다. 8번 카드의 규칙과 같은 것입니다. 기본: ev01 이 붙은 VM → Private Cloud, S 로 시작 → Cloud, 그 밖의 호스트 → On-Premises)</span></div><div class="chips" id="st-infraRule4"></div>
+    <p class="err" data-err="infraRules" role="alert"></p>
     <div class="label">직접 지정 문구</div><div class="chips" id="st-phrase"></div>
     <div class="row"><input type="text" id="st-pWord" placeholder="예: OS 패치 진행"><button type="button" class="add" id="st-addP">+ 추가</button></div>
     <p class="err" data-err="phrases" role="alert"></p>
@@ -227,7 +230,7 @@ LDAP 설정 변경 부탁드립니다.
     <div class="row"><input type="text" id="st-hwWord" list="st-hWorks" placeholder="작업내용을 골라 넣기" autocomplete="off"><button type="button" class="add" id="st-addHW">+ 추가</button></div>
     <datalist id="st-hWorks"></datalist>
     <p class="err" data-err="hostWorks" role="alert"></p>
-    <div class="label">인프라구분 규칙 <span class="note">(기본: 이름 뒤에 ev01 이 붙은 VM → Private Cloud, S 로 시작 → 클라우드, 그 밖의 호스트 → 온프레미스, 섞이면 OO. 여기에 더한 규칙이 기본보다 먼저입니다)</span></div><div class="chips" id="st-infraRule"></div>
+    <div class="label">인프라구분 규칙 <span class="note">(기본: 이름 뒤에 ev01 이 붙은 VM → Private Cloud, S 로 시작 → Cloud, 그 밖의 호스트 → On-Premises, 섞이면 OO. 여기에 더한 규칙이 기본보다 먼저입니다)</span></div><div class="chips" id="st-infraRule"></div>
     <div class="row"><input type="text" id="st-irPat" placeholder="호스트 모양 예: H1*####" autocomplete="off"><input type="text" id="st-irVal" placeholder="인프라구분 예: 개발" autocomplete="off" maxlength="50"><button type="button" class="add" id="st-addIR">+ 추가</button></div>
     <p class="err" data-err="infraRules" role="alert"></p>
   </section>
