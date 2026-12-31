@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무정리툴 인시던트</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/detail.css">
+<script src="/pure.js" defer></script>
+<script src="/detail.js" defer></script>
+</head>
+<body>
+<header>
+<label><input type="checkbox" id="top"> 맨 위 고정</label>
+<label title="마우스가 창 밖에 있을 때의 진하기">밖에서 투명도 <input type="range" id="alpha" min="30" max="100" step="5"> <span id="alphaText"></span></label>
+<button type="button" id="small" aria-label="글자 작게">A−</button><button type="button" id="big" aria-label="글자 크게">A+</button>
+</header>
+<h1 id="title">상세 내용</h1>
+<p id="meta"></p>
+<p id="count" role="status" hidden></p>
+<pre id="text">본 창에서 행을 누르면 여기에 나옵니다.</pre>
+<p id="note"></p>
+</body>
+</html>

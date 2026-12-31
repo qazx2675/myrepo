@@ -537,7 +537,7 @@ async function fillTimes() {
 
 // ---------- 상세 내용 칸의 너비와 글자 크기 ----------
 
-const prefs = {panel: 0, font: 0, lock: false};
+const prefs = {panel: 0, font: 0, lock: false, detailTop: false, detailAlpha: 0};
 function applyPrefs() {
   const work = $('.work');
   if (prefs.panel) work.style.setProperty('--aside', prefs.panel + 'px'); else work.style.removeProperty('--aside');
@@ -548,7 +548,7 @@ function applyPrefs() {
   $('#lock3').setAttribute('aria-pressed', String(prefs.lock));
 }
 function applyUI(ui) {
-  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0, lock: !!ui.lock});
+  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0, lock: !!ui.lock, detailTop: !!ui.detailTop, detailAlpha: ui.detailAlpha || 0});
   applyPrefs();
 }
 const savePrefs = () => api('ui', prefs).catch(() => { /* 모양만 기억한다 */ });
@@ -975,6 +975,110 @@ function removeManual(r) {
   touchDraft();
 }
 $('#addManual').onclick = () => addManual(Grid.current());
+
+// ---------- Ctrl + 행 추가, Ctrl - 행 삭제 (엑셀처럼) ----------
+const focusCell = (r, c) => {
+  const box = r && r.ui && (r.ui.tr.querySelector(`[data-c="${c}"]`) || r.ui.i);
+  if (box) { Grid.activate(r); box.focus(); } else $('#addManual').focus();
+};
+function insertAbove(col) {
+  const cur = Grid.current();
+  if (!cur || rows.indexOf(cur) < 0) { addManual(); return; }
+  if (rows.length >= MAX_ROWS) return;
+  const r = newManual(cur.date);
+  rows.splice(rows.indexOf(cur), 0, r);
+  Grid.inserted(r);
+  focusCell(r, col);
+  updateDay(r.date);
+  summarize();
+  lockButtons();
+  touchDraft();
+}
+let restoreDeleted = null;
+function afterRows() {
+  $('#empty').hidden = rows.length > 0;
+  renderDays();
+  summarize();
+  lockButtons();
+  touchDraft();
+}
+function deleteRows(col) {
+  const picked = Grid.selectedRows(), list = picked.filter(r => r.manual && rows.includes(r));
+  if (!list.length) {
+    if (picked.length) say($('#genMsg'), '인시던트 목록에서 만든 행은 2번의 목록에서 지워야 합니다.', true);
+    return;
+  }
+  const saved = list.map(r => ({r, at: rows.indexOf(r)})).sort((a, b) => a.at - b.at);
+  for (const {r} of saved.slice().reverse()) {
+    rows.splice(rows.indexOf(r), 1);
+    Grid.removed(r);
+  }
+  restoreDeleted = () => {
+    restoreDeleted = null;
+    for (const {r, at} of saved) rows.splice(Math.min(at, rows.length), 0, r);
+    Grid.insertedMany(saved.map(x => x.r));
+    focusCell(saved[0].r, col);
+    afterRows();
+  };
+  focusCell(rows[Math.min(saved[0].at, rows.length - 1)], col);
+  Grid.setUndo(restoreDeleted);
+  afterRows();
+}
+$('#b').addEventListener('keydown', e => {
+  if (!e.ctrlKey || e.altKey || e.metaKey) return;
+  const plus = e.code === 'NumpadAdd' || e.code === 'Equal', minus = e.code === 'NumpadSubtract' || e.code === 'Minus';
+  if (!plus && !minus) return;
+  e.preventDefault(); // 화면 확대·축소 대신 행을 다룬다
+  e.stopPropagation();
+  if (e.repeat || e.isComposing) return;
+  const col = (e.target.dataset && e.target.dataset.c) || 'i';
+  if (plus) insertAbove(col); else deleteRows(col);
+}, true);
+$('#addManual').addEventListener('keydown', e => { // 행을 모두 지운 뒤의 되돌리기
+  if (e.ctrlKey && e.code === 'KeyZ' && !rows.length && restoreDeleted) { e.preventDefault(); restoreDeleted(); }
+});
+
+// ---------- 상세 내용: 드래그한 대수 세기, 창 분리 ----------
+document.addEventListener('selectionchange', () => {
+  const s = getSelection(), n = s && s.rangeCount && $('#pd').contains(s.anchorNode) ? Pure.countNames(s.toString()) : 0;
+  $('#pcount').hidden = n < 2;
+  put($('#pcount'), `선택 ${n}대`);
+});
+const detailChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('wl-detail') : null;
+let detailWindow = null, detailPoll = 0;
+const publishDetail = () => {
+  if (detailChannel) detailChannel.postMessage({type: 'show', title: $('#pn').textContent, meta: $('#pm').textContent,
+    text: $('#pd').textContent, note: $('#pnote').textContent, top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
+};
+const applyDetailWindow = () => api('window', {top: prefs.detailTop, alpha: prefs.detailAlpha || 100}).catch(() => { /* 창 모양만 바꾼다 */ });
+function setDetached(on) {
+  document.body.classList.toggle('detached', on);
+  if (on) return;
+  clearInterval(detailPoll);
+  detailWindow = null;
+}
+if (detailChannel) {
+  detailChannel.onmessage = e => {
+    const m = e.data || {};
+    if (m.type === 'hello') { setDetached(true); publishDetail(); applyDetailWindow(); }
+    else if (m.type === 'win') {
+      prefs.detailTop = !!m.top;
+      prefs.detailAlpha = Number(m.alpha) || 100;
+      savePrefs();
+      applyDetailWindow();
+    } else if (m.type === 'bye') setDetached(false);
+  };
+  const watch = new MutationObserver(publishDetail);
+  for (const id of ['#pn', '#pm', '#pd', '#pnote']) watch.observe($(id), {childList: true, characterData: true, subtree: true});
+}
+$('#pdPop').hidden = !detailChannel;
+$('#pdPop').onclick = () => {
+  detailWindow = window.open('/detail.html', 'wl-detail', 'popup,width=520,height=760');
+  if (!detailWindow) return;
+  setDetached(true);
+  clearInterval(detailPoll);
+  detailPoll = setInterval(() => { if (detailWindow && detailWindow.closed) setDetached(false); }, 1000);
+};
 
 // ---------- 결과 9열 붙여넣기와 첨부 ----------
 

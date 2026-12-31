@@ -23,6 +23,9 @@ const (
 	maxRules       = 300
 	maxRuleWords   = 10
 	maxRuleRunes   = 100
+	maxHostRules   = 200
+	maxHostRunes   = 100
+	maxHostWorks   = 500
 	maxRulePoints  = 100
 	maxIgnore      = 200
 	maxIgnoreRunes = 100
@@ -48,6 +51,9 @@ type Settings struct {
 	Follow []string `json:"follow"`
 	// Repeat 는 "주기 탭 구분 탭 세부내용 [탭 작업내용]" 줄이다. 주기는 매일, 매월, 매월 15일 이다.
 	Repeat []string `json:"repeat"`
+	// HostRules 는 더한 호스트 이름 모양(hosts.go), HostWorks 는 호스트 이름을 넣을 작업내용이다.
+	HostRules []string `json:"hostRules"`
+	HostWorks []string `json:"hostWorks"`
 	// Local 은 상세 내용 하나에만 쓰는 가중치다. 내보내는 설정 파일에는 넣지 않는다.
 	Local []LocalWeights `json:"local"`
 }
@@ -55,7 +61,7 @@ type Settings struct {
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
 	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
-		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}, Follow: []string{}, Repeat: []string{}}
+		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}, Follow: []string{}, Repeat: []string{}, HostRules: []string{}, HostWorks: []string{}}
 }
 
 // Cfg 는 저장된 설정을 준다. 저장한 적이 없으면 기본값이다. 목록은 nil 이 아니다.
@@ -68,6 +74,8 @@ func (d Data) Cfg() Settings {
 	c.Bundles = append([]string{}, c.Bundles...)
 	c.Follow = append([]string{}, c.Follow...)
 	c.Repeat = append([]string{}, c.Repeat...)
+	c.HostRules = append([]string{}, c.HostRules...)
+	c.HostWorks = append([]string{}, c.HostWorks...)
 	c.Phrases = append([]string{}, c.Phrases...)
 	c.Weights = append([]Weight{}, c.Weights...)
 	c.Ignore = append([]string{}, c.Ignore...)
@@ -298,6 +306,19 @@ func NormalizeSettings(in Settings) (Settings, error) {
 			return Settings{}, inField("repeat", fmt.Errorf("주기(매일, 매월, 매월 15일), 구분, 세부내용 세 칸이 필요합니다: %s", line))
 		}
 	}
-	return Settings{Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
+	hostRules, err := cleanList("호스트 이름 규칙", in.HostRules, maxHostRules, maxHostRunes)
+	if err != nil {
+		return Settings{}, inField("hostRules", err)
+	}
+	for _, p := range hostRules {
+		if strings.Trim(p, "*") == "" || !strings.ContainsAny(p, "#") {
+			return Settings{}, inField("hostRules", fmt.Errorf("호스트 규칙에는 숫자 자리(#)가 하나 이상 있어야 합니다: %s", p))
+		}
+	}
+	hostWorks, err := cleanList("호스트를 넣을 작업내용", in.HostWorks, maxHostWorks, maxBundleRunes)
+	if err != nil {
+		return Settings{}, inField("hostWorks", err)
+	}
+	return Settings{HostRules: hostRules, HostWorks: hostWorks, Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory, Local: local}, nil
 }

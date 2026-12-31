@@ -109,6 +109,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/use", s.handleUse)
 	api.HandleFunc("POST /api/times/clear", s.handleTimesClear)
 	api.HandleFunc("POST /api/ui", s.handleUI)
+	api.HandleFunc("POST /api/window", s.handleWindow)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
 	api.HandleFunc("POST /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/draft", s.handleDraftLoad)
@@ -627,16 +628,34 @@ type gridRow struct {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-func fillSlots(detail, template string) slotReply {
+func fillSlots(detail, template string, hr ...*hostCfg) slotReply {
 	parts, slots := SplitTemplate(template)
-	values := ExtractDetail(detail, slots)
+	if len(hr) > 0 && hr[0] != nil && hr[0].works[squash(template)] {
+		markHostSlot(slots)
+	}
+	values := ExtractDetail(detail, slots, hr...)
 	return slotReply{Parts: parts, Slots: append([]Slot{}, slots...), Values: values, Text: Render(parts, slots, values)}
+}
+
+// markHostSlot 은 설정에서 고른 작업내용의 첫 빈자리를 호스트 이름 자리로 본다.
+func markHostSlot(slots []Slot) {
+	for i := range slots {
+		if slots[i].Kind == KindTarget {
+			return
+		}
+	}
+	for i := range slots {
+		if slots[i].Kind == KindOther || slots[i].Kind == KindParen {
+			slots[i].Kind = KindTarget
+			return
+		}
+	}
 }
 
 func incKey(no string) string { return strings.ToUpper(strings.TrimSpace(no)) }
 
 // buildRow 는 번호 하나의 내용과 제안을 만든다. 날짜와 중복 표시는 부르는 쪽이 채운다.
-func (s *Server) buildRow(m *Matcher, refs []RefRow, no, common string) gridRow {
+func (s *Server) buildRow(m *Matcher, refs []RefRow, no, common string, hr *hostCfg) gridRow {
 	row := gridRow{Suggestion: Suggestion{Row: -1}, Candidates: []Candidate{}, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
 	it, ok := s.pool.Get(no)
 	if !ok {
@@ -648,7 +667,7 @@ func (s *Server) buildRow(m *Matcher, refs []RefRow, no, common string) gridRow 
 	row.Suggestion, row.Candidates = a.Suggestion, append(row.Candidates, a.Candidates...)
 	if n := row.Suggestion.Row; n >= 0 {
 		row.Ref = &refs[n]
-		row.slotReply = fillSlots(it.Detail, refs[n].Template)
+		row.slotReply = fillSlots(it.Detail, refs[n].Template, hr)
 	}
 	row.Time, row.TimeFrom = m.timeFor(row.Ref, common)
 	return row
@@ -678,7 +697,8 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 		return // 기다리는 동안 화면이 요청을 거두었다
 	}
 	built := make([]gridRow, len(numbers))
-	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i], ix.common) }) {
+	hr := newHostCfg(s.st.Snapshot().Cfg())
+	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i], ix.common, hr) }) {
 		fail(w, http.StatusInternalServerError, internalError)
 		return
 	}
@@ -727,7 +747,7 @@ func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
 		slotReply
 		Time     string `json:"time"`
 		TimeFrom string `json:"timeFrom"`
-	}{slotReply: fillSlots(req.Detail, req.Template)}
+	}{slotReply: fillSlots(req.Detail, req.Template, newHostCfg(s.st.Snapshot().Cfg()))}
 	if req.Ref == nil {
 		out.Time, out.TimeFrom = chooseTime(nil, s.st.Snapshot().Cfg().TimeFormula, nil)
 		reply(w, http.StatusOK, out)

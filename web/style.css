@@ -164,3 +164,8 @@ body.lock3 #step3 aside{position:static;overflow:auto;min-height:0}
 .grid tbody input:focus[data-mode]{outline:3px solid #1d4ed8}
 .grid tbody td.sel{background:#a9c4ff;box-shadow:inset 0 0 0 2px #1d4ed8}
 :focus-visible{outline:3px solid #1d4ed8}
+
+.pcount{display:inline-block;margin:4px 0 0;background:#1d4ed8;color:#fff;border-radius:4px;padding:1px 8px;font-weight:700}
+/* 분리 창을 띄우면 본 창은 표를 넓게 쓴다 */
+body.detached .work{grid-template-columns:minmax(0,1fr)}
+body.detached #split,body.detached .work>aside{display:none}

@@ -9,7 +9,7 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', uses: '묶음·인프라 사용 횟수'};
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', uses: '묶음·인프라 사용 횟수'};
   const MAX_FILE = 1 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
@@ -27,7 +27,7 @@ const Settings = (() => {
   let pendingFile = null, pendingInfo = null;
 
   const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, phrases: c.phrases, weights: c.weights,
-    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || [], follow: c.follow || [], repeat: c.repeat || []});
+    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || [], follow: c.follow || [], repeat: c.repeat || [], hostRules: c.hostRules || [], hostWorks: c.hostWorks || []});
   // 목록·점수에 영향이 있는 값. 이 값이 바뀌었으면 돌아갈 때 행을 다시 제안한다.
   const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local]);
   // 모든 상세 내용의 점수에 영향이 있는 값. 바꾸기 전에 다른 글의 변화를 본다.
@@ -436,6 +436,9 @@ const Settings = (() => {
     chips('newWords', words, v => v, v => { words = words.filter(w => w !== v); render(); });
     renderLocal();
     chips('weights', cur.weights, v => v.word + ' ×' + v.value, v => mutate(n => { n.weights = n.weights.filter(w => w.word !== v.word); }, 'weights', v.word));
+    chips('hostRule', cur.hostRules || [], v => v, v => mutate(n => { n.hostRules = n.hostRules.filter(w => w !== v); }, 'hostRules'));
+    chips('hostWork', cur.hostWorks || [], v => v, v => mutate(n => { n.hostWorks = n.hostWorks.filter(w => w !== v); }, 'hostWorks'));
+    $('hWorks').replaceChildren(...[...new Set(baseRefs.map(x => x.template).filter(Boolean))].map(t => { const o = h('option'); o.value = t; return o; }));
     chips('ignore', cur.ignore, v => v, v => mutate(n => { n.ignore = n.ignore.filter(w => w !== v); }, 'ignore'));
     chips('infra', cur.infra, v => v, v => mutate(n => { n.infra = n.infra.filter(w => w !== v); }, 'infra'));
     chips('phrase', cur.phrases, v => v, v => mutate(n => { n.phrases = n.phrases.filter(w => w !== v); }, 'phrases'));
@@ -746,6 +749,8 @@ const Settings = (() => {
     };
     listAdder('addI', 'iWord', 'ignore', (n, v) => { if (!dup(n.ignore, v)) n.ignore.push(v); });
     listAdder('addF', 'fWord', 'infra', (n, v) => { if (!dup(n.infra, v)) n.infra.push(v); });
+    listAdder('addH', 'hWord', 'hostRules', (n, v) => { if (!dup(n.hostRules, v)) n.hostRules.push(v); });
+    listAdder('addHW', 'hwWord', 'hostWorks', (n, v) => { if (!dup(n.hostWorks, v)) n.hostWorks.push(v); });
     listAdder('addP', 'pWord', 'phrases', (n, v) => { if (!dup(n.phrases, v)) n.phrases.push(v); });
     const withWeight = (list, v, value) => [...list.filter(x => lower(x.word) !== lower(v)), {word: v, value}];
     const addWeight = async () => {
@@ -877,7 +882,7 @@ const Settings = (() => {
   }
 
   async function doImport() {
-    const before = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat]);
+    const before = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat, cur.hostRules, cur.hostWorks]);
     $('doImp').disabled = true;
     const p = queue.then(async () => {
       if (conflict) return null;
@@ -896,7 +901,7 @@ const Settings = (() => {
     render();
     scheduleTest();
     $('dImp').close();
-    const after = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat]);
+    const after = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat, cur.hostRules, cur.hostWorks]);
     toast(before === after && !pendingInfo.parts.some(p => p.key === 'uses') ? '새로 추가된 것이 없습니다' : '설정을 가져왔습니다. 되돌리려면 [가져오기 전으로 되돌리기]를 누르세요');
   }
 

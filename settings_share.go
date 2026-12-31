@@ -30,6 +30,7 @@ var shareParts = []struct{ Key, Name string }{
 	{"rules", "조건별 점수 규칙"}, {"weights", "단어 가중치"}, {"ignore", "제외 단어"},
 	{"infra", "인프라구분"}, {"phrases", "직접 지정 문구"}, {"time", "처리시간 함수와 목표 시간"},
 	{"bundles", "묶음"}, {"follow", "아래 행 자동 추가"}, {"repeat", "반복 추가"},
+	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"},
 	{"uses", "묶음·인프라 사용 횟수"},
 }
 
@@ -254,18 +255,20 @@ type shareTime struct {
 
 // shareFile 은 설정 파일의 내용이다. 고른 부분만 nil 이 아니다.
 type shareFile struct {
-	Kind    string          `json:"kind"`
-	Version int             `json:"version"`
-	Rules   *[]Rule         `json:"rules,omitempty"`
-	Weights *[]Weight       `json:"weights,omitempty"`
-	Ignore  *[]string       `json:"ignore,omitempty"`
-	Infra   *[]string       `json:"infra,omitempty"`
-	Phrases *sharePhrases   `json:"phrases,omitempty"`
-	Time    *shareTime      `json:"time,omitempty"`
-	Bundles *[]string       `json:"bundles,omitempty"`
-	Follow  *[]string       `json:"follow,omitempty"`
-	Repeat  *[]string       `json:"repeat,omitempty"`
-	Uses    *map[string]int `json:"uses,omitempty"`
+	Kind      string          `json:"kind"`
+	Version   int             `json:"version"`
+	Rules     *[]Rule         `json:"rules,omitempty"`
+	Weights   *[]Weight       `json:"weights,omitempty"`
+	Ignore    *[]string       `json:"ignore,omitempty"`
+	Infra     *[]string       `json:"infra,omitempty"`
+	Phrases   *sharePhrases   `json:"phrases,omitempty"`
+	Time      *shareTime      `json:"time,omitempty"`
+	Bundles   *[]string       `json:"bundles,omitempty"`
+	Follow    *[]string       `json:"follow,omitempty"`
+	Repeat    *[]string       `json:"repeat,omitempty"`
+	HostRules *[]string       `json:"hostRules,omitempty"`
+	HostWorks *[]string       `json:"hostWorks,omitempty"`
+	Uses      *map[string]int `json:"uses,omitempty"`
 }
 
 // handleSettingsExport 는 저장된 설정에서 고른 부분만 파일 내용으로 만든다.
@@ -301,6 +304,10 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 			out.Follow = &cfg.Follow
 		case "repeat":
 			out.Repeat = &cfg.Repeat
+		case "hostRules":
+			out.HostRules = &cfg.HostRules
+		case "hostWorks":
+			out.HostWorks = &cfg.HostWorks
 		case "uses":
 			u := s.uses()
 			out.Uses = &u
@@ -415,7 +422,7 @@ func parseShare(b []byte) (*shareFile, error) {
 	for _, l := range []struct {
 		key string
 		dst **[]string
-	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}} {
+	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}, {"hostRules", &f.HostRules}, {"hostWorks", &f.HostWorks}} {
 		if !present(l.key) {
 			continue
 		}
@@ -461,7 +468,7 @@ func parseShare(b []byte) (*shareFile, error) {
 		f.Uses = &v
 	}
 	if f.Rules == nil && f.Weights == nil && f.Ignore == nil && f.Infra == nil && f.Phrases == nil && f.Time == nil &&
-		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.Uses == nil {
+		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.Uses == nil {
 		return nil, badFile("가져올 항목이 없는 파일입니다")
 	}
 	return f, nil
@@ -535,7 +542,7 @@ func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings,
 		in  *[]string
 		cur []string
 		out *[]string
-	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}} {
+	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}, {f.HostRules, cur.HostRules, &out.HostRules}, {f.HostWorks, cur.HostWorks, &out.HostWorks}} {
 		if l.in == nil {
 			continue
 		}
@@ -620,6 +627,12 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.Repeat != nil {
 		add("repeat", len(*f.Repeat), countNew(cur.Repeat, *f.Repeat, strKey), len(cur.Repeat))
+	}
+	if f.HostRules != nil {
+		add("hostRules", len(*f.HostRules), countNew(cur.HostRules, *f.HostRules, strKey), len(cur.HostRules))
+	}
+	if f.HostWorks != nil {
+		add("hostWorks", len(*f.HostWorks), countNew(cur.HostWorks, *f.HostWorks, strKey), len(cur.HostWorks))
 	}
 	if f.Phrases != nil {
 		add("phrases", len(f.Phrases.Items), countNew(cur.Phrases, f.Phrases.Items, strKey), len(cur.Phrases))

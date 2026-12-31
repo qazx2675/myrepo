@@ -197,6 +197,14 @@ const Pure = (() => {
     return m ? m[0] : '';
   }
 
-  return {parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
+  // 드래그한 글의 대수. 줄마다 하나이고, 한 줄이면 빈칸·콤마로 나눈 번호 있는 낱말을 센다.
+  function countNames(text) {
+    const lines = String(text).split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length !== 1) return lines.length;
+    const toks = lines[0].split(/[\s,\/]+/).filter(t => /[A-Za-z].*\d|\d.*[A-Za-z]/.test(t));
+    return toks.length > 1 ? toks.length : 1;
+  }
+
+  return {countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
 })();
 if (typeof module !== 'undefined') module.exports = Pure;

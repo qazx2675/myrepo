@@ -26,9 +26,11 @@ type TimeRow struct {
 
 // UIPrefs 는 화면 모양이다. 프로그램을 다시 켜면 주소(포트)가 바뀌어 브라우저에는 남지 않아 여기에 둔다.
 type UIPrefs struct {
-	Panel int  `json:"panel"` // 상세 내용 칸의 너비(px). 0 이면 기본
-	Font  int  `json:"font"`  // 상세 내용 글자 크기(px). 0 이면 기본
-	Lock  bool `json:"lock"`  // 3번 화면 고정
+	Panel       int  `json:"panel"`       // 상세 내용 칸의 너비(px). 0 이면 기본
+	Font        int  `json:"font"`        // 상세 내용 글자 크기(px). 0 이면 기본
+	Lock        bool `json:"lock"`        // 3번 화면 고정
+	DetailTop   bool `json:"detailTop"`   // 인시던트 분리 창을 맨 위에
+	DetailAlpha int  `json:"detailAlpha"` // 분리 창 밖에 있을 때 불투명도(%). 0 이면 그대로
 }
 
 // parseTimeRows 는 A, B열 값을 시간 데이터로 바꾼다. 분으로 읽을 수 없는 줄은 세어서 알린다(첫 줄은 제목으로 보고 세지 않는다).
@@ -174,6 +176,9 @@ func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Font < 12 || req.Font > 26 {
 		req.Font = 0
+	}
+	if req.DetailAlpha < 30 || req.DetailAlpha > 100 {
+		req.DetailAlpha = 0
 	}
 	if err := s.st.Update(func(d *Data) { d.UI = req }); err != nil {
 		fail(w, http.StatusInternalServerError, saveFailed)

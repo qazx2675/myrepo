@@ -1,0 +1,113 @@
+package main
+
+// 호스트 이름 규칙. 규칙에 맞는 이름이 글에 있으면 그것만 호스트로 보고, 없으면 예전처럼 추측한다.
+// 설정에서 더하는 모양: # 숫자 한 자, @ 영문 한 자, * 영문·숫자 아무 만큼, 나머지는 글자 그대로. 대소문자는 가리지 않는다.
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type hostRule struct {
+	re    *regexp.Regexp
+	strip int // 이름 앞부분을 만들 때 뒤에서 떼는 숫자 자릿수. 0 이면 뒤의 숫자를 모두 뗀다
+}
+
+var builtinHostRules = []hostRule{
+	{regexp.MustCompile(`(?i)^PM[A-Za-z-]*\d{5}$`), 5},          // PM 노드 + 숫자 5자리
+	{regexp.MustCompile(`(?i)^[SPLDHCM][A-Za-z0-9]*\d{4}$`), 4}, // S2SBR0001, S3ABC0001 등
+}
+
+// hostCfg 는 설정에서 온 호스트 규칙과, 호스트 이름을 넣을 작업내용이다.
+type hostCfg struct {
+	rules []hostRule
+	works map[string]bool
+}
+
+func compileHostRule(p string) hostRule {
+	var b strings.Builder
+	b.WriteString("(?i)^")
+	for _, r := range p {
+		switch r {
+		case '#':
+			b.WriteString(`\d`)
+		case '@':
+			b.WriteString(`[A-Za-z]`)
+		case '*':
+			b.WriteString(`[A-Za-z0-9]*`)
+		default:
+			b.WriteString(regexp.QuoteMeta(string(r)))
+		}
+	}
+	b.WriteString("$")
+	return hostRule{regexp.MustCompile(b.String()), len(p) - len(strings.TrimRight(p, "#"))}
+}
+
+func newHostCfg(c Settings) *hostCfg {
+	h := &hostCfg{works: map[string]bool{}}
+	for _, p := range c.HostRules {
+		h.rules = append(h.rules, compileHostRule(p))
+	}
+	for _, w := range c.HostWorks {
+		h.works[squash(w)] = true
+	}
+	return h
+}
+
+// prefix 는 name 이 규칙에 맞으면 번호를 뗀 앞부분을 준다.
+func (h *hostCfg) prefix(name string) (string, bool) {
+	var all []hostRule
+	if h != nil {
+		all = append(all, h.rules...)
+	}
+	for _, r := range append(all, builtinHostRules...) {
+		if r.re.MatchString(name) && !incNoRe.MatchString(name) {
+			p := name
+			if r.strip > 0 && len(p) >= r.strip {
+				p = p[:len(p)-r.strip]
+			} else {
+				p = strings.TrimRight(p, "0123456789")
+			}
+			return strings.TrimRight(p, "-_"), true
+		}
+	}
+	return "", false
+}
+
+// find 는 글에서 규칙에 맞는 이름을 나온 차례로 준다. a-b 처럼 이어 적은 것이 있으면 rng 가 참이다.
+func (h *hostCfg) find(s string) (names []string, rng bool) {
+	for _, tok := range tokenRe.FindAllString(s, -1) {
+		if _, ok := h.prefix(tok); ok {
+			names = append(names, tok)
+			continue
+		}
+		n := 0
+		for _, part := range strings.Split(tok, "-") {
+			if _, ok := h.prefix(part); ok {
+				names = append(names, part)
+				n++
+			}
+		}
+		rng = rng || n >= 2
+	}
+	return distinct(names), rng
+}
+
+// joinPrefixes 는 여러 대를 "SBR,SPR" 처럼 이름 앞부분만 빈칸 없이 콤마로 잇는다. IP 가 섞였으면 빈 글이다.
+func (h *hostCfg) joinPrefixes(names []string) string {
+	var out []string
+	for _, n := range names {
+		if ipRe.MatchString(n) {
+			return ""
+		}
+		p, ok := h.prefix(n)
+		if !ok {
+			p = strings.TrimRight(strings.TrimRight(n, "0123456789"), "-_")
+		}
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ",")
+}

@@ -135,8 +135,12 @@ func slotKind(rs []rune, sp [2]int) SlotKind {
 
 // serverAfter 는 마커 뒤에 "서버" 가 이어지는지 본다. "서버실" 같은 단어는 거른다.
 func serverAfter(rest []rune) bool {
-	t, ok := strings.CutPrefix(strings.TrimLeft(string(rest), " "), "서버")
-	return ok && afterCountOK([]rune(t))
+	for _, word := range []string{"서버", "호스트", "장비", "노드", "VM", "ESXi"} {
+		if t, ok := strings.CutPrefix(strings.TrimLeft(string(rest), " "), word); ok && afterCountOK([]rune(t)) {
+			return true
+		}
+	}
+	return false
 }
 
 // etcAfter 는 마커 뒤에 등/외가 이어지는지 본다.
@@ -305,7 +309,7 @@ func distinct(in []string) []string {
 
 // ExtractValues 는 작업내용 한 줄에서 슬롯별 값을 뽑는다. 애매하면 빈 문자열이다.
 func ExtractValues(work string, slots []Slot) []string {
-	return extractCore(work, slots, false)
+	return extractCore(work, slots, false, nil)
 }
 
 var (
@@ -322,10 +326,14 @@ func blankAll(s string, re *regexp.Regexp) string {
 
 // ExtractDetail 은 인시던트 상세 내용(여러 줄)에서 슬롯별 값을 뽑는다.
 // 틀린 값보다 빈 값이 낫다. 확실한 것만 채운다.
-func ExtractDetail(detail string, slots []Slot) []string {
+func ExtractDetail(detail string, slots []Slot, hr ...*hostCfg) []string {
 	d := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(detail)
 	d = blankAll(blankAll(d, urlRe), emailRe)
-	return extractCore(d, slots, true)
+	var h *hostCfg
+	if len(hr) > 0 {
+		h = hr[0]
+	}
+	return extractCore(d, slots, true, h)
 }
 
 // onlyVersion 은 글에서 버전이 딱 하나일 때만 돌려준다. IP, 날짜, 시각, 단위 숫자는 버전이 아니다.
@@ -385,7 +393,7 @@ func onlyVersion(s string) string {
 	return ""
 }
 
-func extractCore(work string, slots []Slot, detail bool) []string {
+func extractCore(work string, slots []Slot, detail bool, hr *hostCfg) []string {
 	vals := make([]string, len(slots))
 	osParen, osFound, masked := scanOS(work)
 	hits, rng := scanHosts(masked)
@@ -395,6 +403,12 @@ func extractCore(work string, slots []Slot, detail bool) []string {
 		names = append(names, h.val)
 	}
 	names = distinct(names)
+	known, knownRng := hr.find(masked)
+	if len(known) > 0 { // 규칙에 맞는 이름이 있으면 그것만 호스트다
+		names = known
+		hostRng = hostRng || knownRng
+		rng = rng || knownRng
+	}
 	if len(names) >= 2 && strings.Contains(masked, "부터") {
 		rng = true
 	}
@@ -402,7 +416,9 @@ func extractCore(work string, slots []Slot, detail bool) []string {
 		rng = true
 	}
 	target := ""
-	if len(hits) > 0 {
+	if len(known) > 0 {
+		target = known[0]
+	} else if len(hits) > 0 {
 		target = hits[0].val
 	}
 
@@ -451,7 +467,10 @@ func extractCore(work string, slots []Slot, detail bool) []string {
 		switch s.Kind {
 		case KindTarget:
 			vals[i] = target
-			if detail && !s.Etc && (len(names) >= 2 || hostRng) {
+			switch multi := len(names) >= 2 || hostRng; {
+			case detail && multi && len(known) > 0:
+				vals[i] = hr.joinPrefixes(known) // 규칙에 맞는 호스트가 여러 대면 이름 앞부분만 잇는다
+			case detail && multi && !s.Etc:
 				vals[i] = "" // 여러 대를 하나로 말할 수 없다
 			}
 		case KindVersion:

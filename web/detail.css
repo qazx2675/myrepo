@@ -1,0 +1,8 @@
+/* 분리 창: 반투명해져도 읽히게 흰 바탕에 검고 굵은 글씨 */
+body{margin:0;padding:8px 12px;background:#fff;color:#000;font:700 16px/1.7 "Malgun Gothic","Segoe UI",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:13px;border-bottom:2px solid #000;padding-bottom:6px}
+header label{display:flex;gap:4px;align-items:center}
+h1{font-size:17px;margin:8px 0 2px}
+p{margin:2px 0}
+#count{display:inline-block;background:#1d4ed8;color:#fff;border-radius:4px;padding:1px 8px}
+pre{white-space:pre-wrap;font:700 var(--size,16px)/1.8 "Malgun Gothic",sans-serif;margin:8px 0;word-break:keep-all;overflow-wrap:anywhere}

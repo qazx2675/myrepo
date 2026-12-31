@@ -444,7 +444,7 @@ const Grid = (() => {
     const frag = document.createDocumentFragment();
     const scored = items.filter(e => e.points !== undefined).length;
     let sepA = false, sepB = false;
-    const hasWork = items.some(e => e.work !== undefined);
+    const hasWork = kind !== 'sug' && items.some(e => e.work !== undefined);
     items.forEach((e, k) => {
       if (hasWork && (k === 0 || e.work === undefined && items[k - 1].work !== undefined)) {
         frag.append(el('div', {className: 'sep', textContent: e.work !== undefined ? '작업내용 묶음' : '기준표'}));
@@ -479,6 +479,25 @@ const Grid = (() => {
     else if (P && P.input === r.ui.t) closePop(false);
   }
 
+  // 치는 중에, 지금 표·기준표·작업내용 묶음에서 낱말이 모두 든 글을 아래에 보인다. 고르지 않으면 그냥 지나간다.
+  function suggestWork(r) {
+    const typed = r.ui.t.value.trim(), toks = typed.toLowerCase().split(/\s+/).filter(w => w && w !== 'oo');
+    const seen = new Set([typed]), out = [];
+    const add = (text, why) => {
+      const v = String(text || '').trim();
+      if (!v || seen.has(v) || out.length >= 8) return;
+      seen.add(v);
+      if (toks.every(w => v.toLowerCase().includes(w))) out.push({i: -2, work: v, label: v, why});
+    };
+    if (toks.length && toks.join('').length >= 2) {
+      rows.forEach(x => { if (x !== r) add(x.text, '지금 표'); });
+      workBundles.forEach(b => add(b.work, '묶음 ' + b.name));
+      refs.forEach(x => add(x.template, '기준표'));
+    }
+    if (out.length) showPop(r, 'sug', r.ui.t, out, typed, r.ui.t);
+    else if (P && P.input === r.ui.t) closePop(false);
+  }
+
   // 고른 줄을 적용한다.
   function pickEntry(k) {
     if (!P) return;
@@ -499,7 +518,7 @@ const Grid = (() => {
       hooks.changed(r);
     } else if (e.work !== undefined) { // 작업내용 묶음: 글만 바꾼다
       if (e.work === r.text) return;
-      count(e.use);
+      if (e.use) count(e.use);
       r.undo = r.text ? {text: r.text, auto: r.auto, inf: r.inf} : null;
       r.text = e.work;
       r.auto = [];
@@ -1007,7 +1026,7 @@ const Grid = (() => {
     if (c === 'user') suggestPeople(r, t, 200);
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
-    if (c === 't') openEmpty(r);
+    if (c === 't') { if (r.ui.t.value.trim()) suggestWork(r); else openEmpty(r); }
   }
 
   // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
@@ -1129,6 +1148,8 @@ const Grid = (() => {
     // 한글 조합이 끝날 때까지 기다린다. 조합 중에 칸을 다시 만들면 입력이 깨진다.
     idle() { return composing ? new Promise(f => idleWaiters.push(f)) : Promise.resolve(); },
     setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
+    selectedRows() { const s = selection(); return s && s.rows.length > 1 ? s.rows : active ? [active] : []; },
+    setUndo(fn) { undoFill = fn; },
     setUses(m) { uses = m && typeof m === 'object' ? m : {}; },
     setPastInfra(list) { pastInfra = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {
