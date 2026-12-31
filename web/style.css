@@ -115,6 +115,9 @@ aside pre{white-space:pre-wrap;font:var(--detail,15px)/1.8 "Malgun Gothic",sans-
 .grid [data-c=no]{width:92px;font-weight:700}
 .days{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .days:empty{display:none}
+.balbar{margin:0 0 8px}
+.balbox{display:block}
+.balbox ul{margin:6px 0;padding-left:20px;font-size:13px;max-height:200px;overflow:auto}
 .dchip{display:inline-block;padding:1px 9px;border:1px solid var(--line);border-radius:12px;background:#f1f5ee;font-size:13px}
 .dchip.short{background:var(--warn);border-color:#e1cf6a;color:var(--warnink)}
 .genwarn{margin:10px 0 0;padding:8px 12px 8px 28px;border:1px solid #e1cf6a;border-left:4px solid #c9a800;border-radius:6px;background:var(--warn);color:var(--warnink);font-size:14px}

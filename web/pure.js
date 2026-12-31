@@ -71,6 +71,83 @@ const Pure = (() => {
     return parts.join(' · ');
   }
 
+  // ---------- 하루 목표 맞추기 ----------
+  // 내줄 날들(days: [{rows, cap, dist}])에서 행을 통째로 고른다. 날마다 cap 을 넘지 않게 고르고,
+  // 합은 need 이상이면서 가장 작게, 그럴 수 없으면 가장 크게 한다. 합이 같으면 행이 적고 가까운 날인 묶음이다.
+  function pickRows(days, need) {
+    const top = need + Math.max(0, ...days.flatMap(d => d.rows.map(m => m.min)));
+    const better = (n, far, b) => !b || n < b.n || (n === b.n && far < b.far);
+    let all = [{sum: 0, n: 0, far: 0, tail: null}];
+    for (const {rows, cap, dist} of days) {
+      // 이 날 안에서 만들 수 있는 합
+      let own = [{sum: 0, n: 0, far: 0, tail: null}];
+      for (const m of rows) {
+        const next = own.slice();
+        for (const o of own) {
+          if (!o) continue;
+          const v = o.sum + m.min;
+          if (v <= Math.min(cap, top) && better(o.n + 1, o.far + dist, next[v])) next[v] = {sum: v, n: o.n + 1, far: o.far + dist, tail: {m, prev: o.tail}};
+        }
+        own = next;
+      }
+      const merged = all.slice();
+      for (const x of all) {
+        for (const o of own) {
+          if (!x || !o || !o.sum || x.sum + o.sum > top) continue;
+          const v = x.sum + o.sum;
+          if (better(x.n + o.n, x.far + o.far, merged[v])) {
+            let tail = x.tail;
+            for (let t = o.tail; t; t = t.prev) tail = {m: t.m, prev: tail};
+            merged[v] = {sum: v, n: x.n + o.n, far: x.far + o.far, tail};
+          }
+        }
+      }
+      all = merged;
+    }
+    const list = o => { const out = []; for (let t = o.tail; t; t = t.prev) out.unshift(t.m); return out; };
+    for (let v = need; v <= top; v++) if (all[v]) return list(all[v]);
+    for (let v = need - 1; v > 0; v--) if (all[v]) return list(all[v]);
+    return [];
+  }
+
+  // 목표보다 많은 날의 행을 통째로 모자란 날로 옮긴다. 시간은 바꾸지 않고, 내준 날은 목표 아래로 내려가지 않는다.
+  // 분이 숫자인 행만 옮긴다. 넘치는 날은 그대로 둔다.
+  // 돌려주는 값: {moves: [{row, from, to, min}], short: [{date, min}], sum}. rows 는 바꾸지 않는다.
+  function balance(rows, target) {
+    const sum = new Map();
+    let movable = [];
+    for (const row of rows) {
+      if (!validDate(row.date)) continue;
+      const p = parseTime(row.time), min = p.ok && p.kind === 'num' ? parseInt(p.value, 10) : 0;
+      sum.set(row.date, (sum.get(row.date) || 0) + min);
+      if (min > 0) movable.push({row, date: row.date, min});
+    }
+    const day = d => Date.parse(d + 'T00:00:00Z') / 86400000;
+    const moves = [], short = [];
+    for (const to of [...sum.keys()].sort()) {
+      const need = target - sum.get(to);
+      if (need <= 0) continue;
+      const days = [...sum.keys()].sort().filter(d => sum.get(d) > target)
+        .map(d => ({rows: movable.filter(m => m.date === d), cap: sum.get(d) - target, dist: Math.abs(day(d) - day(to))}));
+      const picked = pickRows(days, need);
+      for (const m of picked) {
+        moves.push({row: m.row, from: m.date, to, min: m.min});
+        sum.set(m.date, sum.get(m.date) - m.min);
+        sum.set(to, sum.get(to) + m.min);
+      }
+      movable = movable.filter(m => !picked.includes(m));
+      if (sum.get(to) < target) short.push({date: to, min: target - sum.get(to)});
+    }
+    return {moves, short, sum};
+  }
+
+  // 날짜순으로 늘어놓는다. 같은 날짜 안의 순서는 그대로고, 날짜가 없는 줄(빈 줄 등)은 앞 줄을 따라간다.
+  function sortByDate(rows) {
+    let last = '';
+    return rows.map((row, i) => ({row, i, key: validDate(row.date) ? (last = row.date) : last}))
+      .sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : a.i - b.i).map(x => x.row);
+  }
+
   // ---------- 직접 더한 행의 자리 ----------
   // above(list, i): list[i] 위의 행 키들. after 는 바로 위, before 는 그 위로 가까운 차례(최대 limit 개).
   function anchorOf(keys, i, limit) {
@@ -120,6 +197,6 @@ const Pure = (() => {
     return m ? m[0] : '';
   }
 
-  return {parseTime, dayOf, dayTotals, dayText, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
+  return {parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
 })();
 if (typeof module !== 'undefined') module.exports = Pure;

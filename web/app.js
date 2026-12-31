@@ -305,6 +305,7 @@ function mergeRow(r, o) {
   if (!o) return r;
   const oe = o.edited;
   for (const f of ['date', 'infra', 'user', 'dept']) if (oe[f]) { r[f] = o[f]; r.edited[f] = true; }
+  r.moved = !!o.moved;
   const mine = o.ref ? refs.find(x => Grid.sameRef(x, o.ref)) : null;
   if (oe.ref && (o.ref ? mine : o.gubun === null || refs.some(x => x.gubun === o.gubun))) {
     r.edited.ref = true;
@@ -347,6 +348,7 @@ function recToOld(rec) {
     o.edited.text = true;
   }
   if ('ref' in rec) { o.ref = rec.ref || null; o.gubun = typeof rec.gubun === 'string' ? rec.gubun : null; o.edited.ref = true; }
+  o.moved = rec.moved === true;
   if (rec.ok) { o.ok = true; if (!o.edited.ref) o.ref = rec.ok; }
   return o;
 }
@@ -359,13 +361,14 @@ function rowRec(r) {
   if (r.edited.ref) { rec.ref = r.ref; rec.gubun = r.gubun; }
   if (r.edited.time) rec.time = r.time;
   if (r.ok && r.ref) rec.ok = r.ref;
+  if (r.moved) rec.moved = true;
   return Object.keys(rec).length > 1 ? rec : null;
 }
 
 // 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
 function manualRec(r, i) {
   return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
-    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok,
+    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok, moved: !!r.moved,
     ...(r.raw ? {raw: true, sub: r.sub, status: r.status, note: r.note, unsure: r.unsure} : {})};
 }
 
@@ -379,6 +382,7 @@ function manualFromRec(rec) {
   if (typeof rec.time === 'string') r.time = rec.time;
   if (['ref', 'common', 'past', 'times'].includes(rec.timeFrom)) r.timeFrom = rec.timeFrom;
   r.edited.time = rec.timeEdited === true;
+  r.moved = rec.moved === true;
   r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || null : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
   if (rec.raw === true) {
@@ -420,6 +424,7 @@ async function rebuild(oldRows, manualRecs) {
     if (!manualRecs) { const keys = rows.map(r => r.key); rows.forEach((r, i) => { if (r.manual) Object.assign(r, Pure.anchorOf(keys, i)); }); }
     const byKey = new Map([...made, ...manuals].map(r => [r.key, r]));
     rows = Pure.placeManual(made.map(r => r.key), manuals).map(k => byKey.get(k));
+    if (rows.some(r => r.moved)) rows = Pure.sortByDate(rows); // 날짜를 옮겨 맞춘 표는 날짜순을 지킨다
     Grid.render(rows);
     renderDays();
     $('#empty').hidden = rows.length > 0;
@@ -659,6 +664,68 @@ async function loadTarget() {
 }
 // 설정 화면에서 돌아오면 목표가 바뀌었을 수 있다.
 new MutationObserver(() => { if (!$('#settingsView').hidden) return; loadTarget(); }).observe($('#settingsView'), {attributes: true, attributeFilter: ['hidden']});
+
+// ---------- 하루 목표 맞추기 ----------
+
+let balPlan = null, balDone = null;
+const shortDate = d => d.slice(5);
+function closeBalance() { balPlan = null; $('#balBox').hidden = true; }
+
+$('#balance').onclick = () => {
+  const plan = Pure.balance(rows, target);
+  const lack = plan.short.map(s => `${shortDate(s.date)} ${s.min}분`).join(', ');
+  if (!plan.moves.length) {
+    closeBalance();
+    say($('#balMsg'), lack ? `옮길 수 있는 행이 없습니다. 모자람: ${lack}` : `모자란 날이 없습니다(하루 ${target}분).`);
+    return;
+  }
+  say($('#balMsg'), '');
+  balPlan = {...plan, rows: plan.moves.map(m => ({m, time: m.row.time}))};
+  const days = [...new Set(plan.moves.flatMap(m => [m.from, m.to]))].sort();
+  put($('#balTitle'), `${plan.moves.length}건을 옮깁니다. ` + days.map(d => `${shortDate(d)} → ${plan.sum.get(d)}분`).join(', ') + (lack ? ` · 그래도 모자람: ${lack}` : ''));
+  $('#balList').replaceChildren(...plan.moves.map(m => el('li', {textContent:
+    `${rows.indexOf(m.row) + 1}번째 행 ${m.row.no || '(번호 없음)'} ${m.min}분: ${shortDate(m.from)} → ${shortDate(m.to)} · ${oneLine(m.row.text).slice(0, 40)}`})));
+  $('#balBox').hidden = false;
+};
+$('#balCancel').onclick = closeBalance;
+
+// 날짜를 바꾸고 order(rows 를 받아 새 순서를 준다)대로 다시 그린다.
+function moveDates(list, order) {
+  for (const {row, date, edited, moved} of list) {
+    row.date = date;
+    if (edited) row.edited.date = true; else delete row.edited.date;
+    row.moved = moved;
+  }
+  rows = order(rows);
+  Grid.render(rows);
+  renderDays();
+  summarize();
+  $('#result').hidden = true;
+  touchDraft();
+}
+$('#balApply').onclick = () => {
+  if (!balPlan) return;
+  // 미리보기 뒤에 표를 고쳤으면 다시 계산한다
+  if (balPlan.rows.some(({m, time}) => !rows.includes(m.row) || m.row.date !== m.from || m.row.time !== time)) { $('#balance').click(); return; }
+  const moves = balPlan.moves;
+  balDone = {moves: moves.map(m => ({row: m.row, date: m.from, to: m.to, edited: !!m.row.edited.date, moved: !!m.row.moved})), order: rows.slice()};
+  moveDates(moves.map(m => ({row: m.row, date: m.to, edited: true, moved: true})), Pure.sortByDate);
+  closeBalance();
+  $('#balUndo').hidden = false;
+  say($('#balMsg'), `${moves.length}건의 날짜를 바꿨습니다.`);
+};
+$('#balUndo').onclick = () => {
+  if (!balDone) return;
+  // 그 뒤에 날짜를 직접 바꾼 행과 지운 행은 두고 되돌린다
+  const back = balDone.moves.filter(x => rows.includes(x.row) && x.row.date === x.to);
+  const order = balDone.order;
+  // 적용 전의 순서로. 그 뒤에 더한 행은 끝에 둔다
+  moveDates(back, now => [...order.filter(r => now.includes(r)), ...now.filter(r => !order.includes(r))]);
+  balDone = null;
+  $('#balUndo').hidden = true;
+  closeBalance();
+  say($('#balMsg'), `${back.length}건의 날짜를 되돌렸습니다.`);
+};
 
 // ---------- 직접 더한 행 ----------
 
