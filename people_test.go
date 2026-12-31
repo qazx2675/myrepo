@@ -21,7 +21,11 @@ func TestBundleSettings(t *testing.T) {
 	if err != nil || len(out.Bundles) != 1 {
 		t.Fatalf("%v %v", out.Bundles, err)
 	}
-	for _, bad := range []string{"계정 생성", "[계정]", "계정 [ ]"} {
+	c.Bundles = []string{"보안 관리\tSSI 취약점 조치\t보안/점검 (월)", "a\tb"}
+	if out, err := NormalizeSettings(c); err != nil || len(out.Bundles) != 2 || out.Bundles[0] != c.Bundles[0] {
+		t.Fatal(out.Bundles, err)
+	}
+	for _, bad := range []string{"계정 생성", "[계정]", "계정 [ ]", "계정\t "} {
 		c.Bundles = []string{bad}
 		if _, err := NormalizeSettings(c); fieldOf(err) != "bundles" {
 			t.Errorf("%q: %v", bad, err)

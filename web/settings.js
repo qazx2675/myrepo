@@ -442,15 +442,57 @@ const Settings = (() => {
     if (document.activeElement !== $('fn')) $('fn').value = cur.timeFormula;
     $('undo').hidden = !cur.hasBackup;
     renderItems();
-    const b = $('bundles');
-    if (document.activeElement !== b && !b.dataset.dirty) b.value = (cur.bundles || []).join('\n');
-    const bad = Grid.bundleMisses(cur.bundles || [], items);
-    $('bundleNote').textContent = bad.length && items.length ? `기준표에서 찾지 못한 줄 ${bad.length}개: ${bad.slice(0, 3).join(' / ')}` : '';
+    renderBundles();
+  }
+
+  // 저장된 묶음 목록. 기준표와 다른 칸은 빨갛게 보이고, 칸을 고치면 바로 저장한다.
+  function renderBundles() {
+    const lines = cur.bundles || [], box = $('bundleList');
+    const known = items.filter(x => x.detail);
+    const options = (id, values) => $(id).replaceChildren(...[...new Set(values)].map(v => Object.assign(h('option'), {value: v})));
+    options('gubuns', known.map(x => x.gubun));
+    options('details', known.map(x => x.detail));
+    let bad = 0;
+    const rowsOf = lines.map(line => {
+      const p = Grid.parseBundle(line) || {name: '', key: '', gubun: line, detail: ''};
+      const hit = known.find(x => Grid.tight(x.gubun + x.detail) === p.key);
+      const gubun = hit ? hit.gubun : p.gubun, detail = hit ? hit.detail : p.detail;
+      const gubunOk = known.some(x => Grid.tight(x.gubun) === Grid.tight(gubun));
+      const why = !known.length || hit ? '' : !gubunOk ? '기준표에 없는 구분' : detail ? '이 구분에 없는 세부내용' : '기준표에 없음';
+      if (why) bad++;
+      const tr = h('tr', why ? 'miss' : '');
+      const cells = [['구분', gubun, 'st-gubuns', why && !gubunOk], ['세부내용', detail, 'st-details', why && gubunOk], ['묶음이름', p.name, '', false]].map(([label, value, list, red]) => {
+        const i = Object.assign(h('input', red ? 'red' : ''), {type: 'text', value, spellcheck: false});
+        i.setAttribute('aria-label', label);
+        if (list) i.setAttribute('list', list);
+        return i;
+      });
+      for (const i of cells) {
+        i.onchange = () => {
+          const next = cells.map(c => c.value.trim()).join('\t');
+          mutate(n => { const at = n.bundles.indexOf(line); if (at >= 0) n.bundles[at] = next; }, 'bundles');
+        };
+        const td = h('td');
+        td.append(i);
+        tr.append(td);
+      }
+      const state = h('td', why ? 'bad' : 'ok', why || (known.length ? '같음' : ''));
+      const del = h('td');
+      del.append(button('삭제', '', () => mutate(n => { n.bundles = n.bundles.filter(x => x !== line); }, 'bundles')));
+      tr.append(state, del);
+      return tr;
+    });
+    box.tBodies[0].replaceChildren(...rowsOf);
+    box.hidden = $('clearB').hidden = !lines.length;
+    $('bundleNote').textContent = !lines.length ? '' : !known.length ? '기준표를 선택하면 다른 줄을 표시합니다.'
+      : bad ? `${lines.length}줄 중 ${bad}줄이 기준표와 다릅니다. 빨간 줄의 칸을 고치세요.` : `${lines.length}줄 모두 기준표와 같습니다.`;
   }
 
   async function saveBundles() {
     const b = $('bundles');
-    if (await mutate(n => { n.bundles = b.value.split('\n').map(v => v.trim()).filter(Boolean); }, 'bundles')) { delete b.dataset.dirty; render(); }
+    const add = b.value.split('\n').map(v => v.replace(/\r$/, '')).filter(v => v.trim());
+    if (!add.length) return;
+    if (await mutate(n => { n.bundles = [...(n.bundles || []), ...add]; }, 'bundles')) b.value = ''; // 같은 줄은 서버가 하나로 줄인다
   }
 
   // ---------- 점수 시험 ----------
@@ -523,7 +565,7 @@ const Settings = (() => {
 
   function wire() {
     $('saveB').onclick = saveBundles;
-    $('bundles').oninput = () => { $('bundles').dataset.dirty = '1'; };
+    $('clearB').onclick = () => { if (confirm(`묶음 ${(cur.bundles || []).length}줄을 모두 지울까요?`)) mutate(n => { n.bundles = []; }, 'bundles'); };
     $('addWord').onclick = () => { takeWord(); render(); $('word').focus(); };
     enterClicks($('word'), $('addWord'));
     $('addRule').onclick = async () => {

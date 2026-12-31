@@ -23,13 +23,20 @@ const Grid = (() => {
     return e;
   }
 
-  // ---------- 묶음 ("구분 세부내용 [묶음이름]") ----------
+  // ---------- 묶음 ("구분 탭 세부내용 탭 묶음이름", 또는 "구분 세부내용 [묶음이름]") ----------
   let bundleLines = [], bundles = []; // bundles: {name, row}
 
   const tight = s => String(s).replace(/[\s·|]+/g, '').toLowerCase();
   const BUNDLE_RE = /^(.*)\[([^\[\]]*)\]\s*$/;
   // 줄마다 {name, key}. 모양이 다른 줄은 뺀다.
-  const parseBundle = line => { const m = BUNDLE_RE.exec(line); return m && m[2].trim() ? {name: m[2].trim(), key: tight(m[1])} : null; };
+  const parseBundle = line => {
+    if (line.includes('\t')) { // 엑셀에서 복사한 칸. 마지막이 묶음이름이라 이름에는 어떤 글자도 된다
+      const c = line.split('\t').map(v => v.trim()).filter(Boolean);
+      return c.length < 2 ? null : {name: c[c.length - 1], key: tight(c.slice(0, -1).join('')), gubun: c[0], detail: c.slice(1, -1).join(' ')};
+    }
+    const m = BUNDLE_RE.exec(line);
+    return m && m[2].trim() ? {name: m[2].trim(), key: tight(m[1]), gubun: m[1].trim(), detail: ''} : null;
+  };
   const bundleMisses = (lines, list) => {
     const known = new Set(list.map(x => tight(x.gubun + x.detail)));
     return lines.filter(l => { const b = parseBundle(l); return !b || !known.has(b.key); });
@@ -876,6 +883,8 @@ const Grid = (() => {
     activate,
     setBundles(lines) { bundleLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; buildBundles(); },
     bundleMisses,
+    parseBundle,
+    tight,
     showDetail: showPanel,
     current: () => active,
     // app.js 가 rows 에 넣은 행 r 의 줄을 만들어 끼운다. 번호를 다시 매긴다.

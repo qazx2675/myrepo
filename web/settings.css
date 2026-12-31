@@ -23,6 +23,13 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st input[type=text],.st input[type=number],.st select,.st textarea{display:inline-block;font:inherit;border:1px solid #aab4c2;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink);min-width:0;max-width:100%}
 .st :is(button,input,select,textarea):focus-visible{outline:2px solid var(--tool);outline-offset:1px}
 .st textarea{display:block;width:100%;margin:0;resize:vertical}
+.st table.bundles{width:100%;border-collapse:collapse;margin-top:6px}
+.st table.bundles th,.st table.bundles td{border-bottom:1px solid var(--line);padding:3px 4px;text-align:left;font-size:13px}
+.st table.bundles input[type=text]{width:100%;box-sizing:border-box}
+.st table.bundles tr.miss{background:var(--badbg)}
+.st table.bundles input.red{border-color:var(--bad);color:var(--bad)}
+.st table.bundles td.bad{color:var(--bad);font-weight:700}
+.st table.bundles td.ok{color:var(--good)}
 .st .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .st .row.end{justify-content:flex-end;margin-top:12px}
 .st .row>input[type=text]{flex:1 1 140px}

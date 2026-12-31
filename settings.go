@@ -28,7 +28,7 @@ const (
 	maxIgnoreRunes = 100
 )
 
-// reBundle 은 묶음 줄의 모양이다. 웹 화면(grid.js)도 같은 모양으로 읽는다.
+// 묶음 줄은 "구분 탭 세부내용 탭 묶음이름"(엑셀에서 복사한 모양)이나 reBundle 모양이다. 웹 화면(grid.js)도 같은 모양으로 읽는다.
 var reBundle = regexp.MustCompile(`^.*[^\s\[\]].*\[[^\[\]]*[^\s\[\]][^\[\]]*\]$`)
 
 // Settings 는 화면의 설정이다. 한 번 저장하면 목록이 비어 있거나 false 여도 그대로 남는다.
@@ -78,6 +78,19 @@ func (d Data) Cfg() Settings {
 
 // cleanList 는 줄마다 공백을 다듬고, 줄바꿈은 공백 하나로 합치고, 빈 줄과 같은 줄(대소문자 구분)을 없앤다.
 // 순서는 그대로다. 글자 수가 maxRunes 를 넘는 줄이 있으면 오류다.
+func validBundle(line string) bool {
+	if !strings.Contains(line, "\t") {
+		return reBundle.MatchString(line)
+	}
+	cells := 0
+	for _, c := range strings.Split(line, "\t") {
+		if strings.TrimSpace(c) != "" {
+			cells++
+		}
+	}
+	return cells >= 2
+}
+
 func cleanList(name string, in []string, maxItems, maxRunes int) ([]string, error) {
 	out := []string{}
 	seen := map[string]bool{}
@@ -241,8 +254,8 @@ func NormalizeSettings(in Settings) (Settings, error) {
 		return Settings{}, inField("bundles", err)
 	}
 	for _, line := range bundles {
-		if !reBundle.MatchString(line) {
-			return Settings{}, inField("bundles", fmt.Errorf("묶음 줄은 '구분 세부내용 [묶음이름]' 모양이어야 합니다: %s", line))
+		if !validBundle(line) {
+			return Settings{}, inField("bundles", fmt.Errorf("묶음 줄은 구분, 세부내용, 묶음이름을 탭으로 나눠 적어야 합니다(엑셀에서 세 칸을 복사): %s", line))
 		}
 	}
 	return Settings{Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
