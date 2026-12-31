@@ -1,6 +1,6 @@
 # Confluence Storage Format(`.xhtml`) 문서 모음
 
-선택된 **27개 프로젝트**(HPC 17개 · VM 3개 · 공통 7개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
+선택된 **28개 프로젝트**(HPC 17개 · VM 3개 · 공통 8개)에 대해 각 도구가 **무엇을 하는 도구인지**와 **사전 빌드된 바이너리·스크립트를 어떻게 실행하는지**를 **한국어 Confluence Storage Format(`.xhtml`)**으로 정리한 문서 모음입니다.
 
 - **제공 형태**: 모든 Go 도구는 사전 빌드 완료된 실행 바이너리 기준(Go 빌드 절차 제외), Bash 스크립트는 배치 후 즉시 실행 기준
 - **폴더 규칙**: `<프로젝트명>_docs/` (`<slug>.xhtml` + `README.md`)
@@ -37,6 +37,13 @@
 
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
+
+## 2026-12-31 새 문서 (업무정리툴)
+
+| 문서 폴더 | 올릴 페이지 | 내용 |
+|---|---|---|
+| [`업무정리툴_docs/`](./업무정리툴_docs/README.md) | `worklog.xhtml` (PNG 10장) | 업무량 엑셀을 만드는 윈도우 프로그램, v0.27.0 실제 화면(시험값) |
+| 목차 | `99_tools_index.xhtml` | 업무정리툴 행과 FAQ 추가 |
 
 ## 2026-12-30 gosh 교육용 문서 (새 문서)
 
@@ -130,6 +137,7 @@
 | `postitmemo_docs/workref.xhtml` | 윈도우메모 업무참고 사용 안내 (Word 업무 문서 찾기) |
 | `toolhub_docs/toolhub.xhtml` | toolhub 사용 안내 (통합관리툴 mn·mnc) |
 | `dirmap_docs/dirmap.xhtml` | dirmap 사용 안내 (폴더 구조 보기) |
+| `업무정리툴_docs/worklog.xhtml` | 업무정리툴 사용 안내 (업무량 엑셀 작성) |
 
 ---
 
@@ -236,7 +244,7 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `V7` | `T3` | [`vCenter_API_IP_자동변경_docs/`](./vCenter_API_IP_자동변경_docs/README.md) | [`vm_ip_change.xhtml`](./vCenter_API_IP_자동변경_docs/vm_ip_change.xhtml) | 네트워크 불통 RHEL 8.10 VM IP를 vCenter Guest Operations API(`nmcli`)로 재설정하는 바이너리 TUI |
 | `V11` | `T5` | [`VM_setup_docs/`](./VM_setup_docs/README.md) | [`vm_setup.xhtml`](./VM_setup_docs/vm_setup.xhtml) | V1 기준 ESXi/VM 개별 설정 9종 + `vm-param-fix`/`power_setting` 레거시 통합 가이드 |
 
-### 공통 (7개)
+### 공통 (8개)
 
 | ID | 양식 | 문서 폴더 | `.xhtml` 문서 | 한 줄 요약 |
 |---|---|---|---|---|
@@ -246,4 +254,5 @@ node tools/archify2xhtml/archify2xhtml.mjs <원본.archify.md> <출력폴더> --
 | `C5` | `T4` | [`gosh_docs/`](./gosh_docs/README.md) | [`gosh-confluence.xhtml`](./gosh_docs/gosh-confluence.xhtml) | csh 위에서 도는 셸 도우미 gosh(v1.18.0): 회색 제안, 기록 검색, Tab 완성, 붙여넣기 안전장치, 경유 서버, 멈춘 서버에 최소 셸로 접속 (PNG 37장) |
 | `C6` | `T1` | [`gsearch_docs/`](./gsearch_docs/README.md) | [`gsearch.xhtml`](./gsearch_docs/gsearch.xhtml) | 구글 검색 AI 개요를 채팅 창처럼 쓰는 Chrome 확장 프로그램. 보내기 전에 민감정보를 `***` 로 가림 (PNG 4장) |
 | `C7` | `T1` | [`postitmemo_docs/`](./postitmemo_docs/README.md) | [`workref.xhtml`](./postitmemo_docs/workref.xhtml) | 윈도우메모(PostitMemo)의 업무참고 기능: 등록한 Word 문서에서 고른 글과 관련 있는 곳을 5곳까지 찾아 그 쪽을 보여 줌, `Alt+2` (PNG 6장) |
+| `C8` | `T4` | [`업무정리툴_docs/`](./업무정리툴_docs/README.md) | [`worklog.xhtml`](./업무정리툴_docs/worklog.xhtml) | 업무정리툴(v0.27.0): 인시던트 목록·기준표로 업무량 엑셀의 새 행을 만드는 윈도우 프로그램 (PNG 10장) |
 | `C2` | `T1` | [`dirmap_docs/`](./dirmap_docs/README.md) | [`dirmap.xhtml`](./dirmap_docs/dirmap.xhtml) | 자주 쓰는 디렉터리 트리 및 `FOLDER_DESC` 한글 주석을 함께 출력하는 Bash 스크립트 |
