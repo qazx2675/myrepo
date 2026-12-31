@@ -103,6 +103,7 @@ func (s *Store) LoadHistory() (rows []HistRow, notice string) {
 // Past 는 과거 기록으로 만든 색인이다. 과거 파일이 바뀔 때만 다시 만들고, 만든 뒤에는 읽기만 한다.
 type Past struct {
 	total int              // 줄이기 전의 줄 수
+	raw   []HistRow        // 읽은 줄 그대로("지난번처럼 채우기"에 쓴다)
 	pairs map[string]int32 // pairKey → 번호
 	freq  []int32          // 번호별 줄 수
 	times [][]timeCount    // 번호별 처리시간
@@ -129,7 +130,7 @@ func pastWorkers(cpus int) int { return max(1, cpus-1) }
 
 // NewPast 는 색인을 만든다. 글을 다듬는 일이 대부분이라 여러 코어로 나누어 한다.
 func NewPast(hist []HistRow) *Past {
-	p := &Past{people: map[string]map[string]int{}, total: len(hist), pairs: map[string]int32{}, nums: map[string]struct{}{}}
+	p := &Past{raw: hist, people: map[string]map[string]int{}, total: len(hist), pairs: map[string]int32{}, nums: map[string]struct{}{}}
 	norm, units, frags := make([]string, len(hist)), make([][]uint64, len(hist)), make([][]string, len(hist))
 	const chunk = 500
 	ok := eachLimited(pastWorkers(runtime.NumCPU()), (len(hist)+chunk-1)/chunk, func(c int) {

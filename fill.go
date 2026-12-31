@@ -1,0 +1,252 @@
+package main
+
+// "지난번처럼 채우기"(회색 제안)와 상세 내용에서 드래그한 글의 판단.
+
+import (
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+var (
+	beforeServerRe = regexp.MustCompile(`([A-Z][A-Za-z0-9]*(?:,[A-Z][A-Za-z0-9]*)*)(\s*(?:서버|호스트|노드|장비))`)
+	daeRe          = regexp.MustCompile(`\d+(\s*대)`)
+	hostGapRe      = regexp.MustCompile(`^[\s,~\-∼〜]*$`)
+)
+
+// hostsIn 은 글의 호스트 이름이다. 규칙에 맞는 것이 있으면 그것만, 없으면 추측한 것이다(IP 제외).
+func (h *hostCfg) hostsIn(s string) (names []string, known bool) {
+	if names, _ = h.find(s); len(names) > 0 {
+		return names, true
+	}
+	hits, _ := scanHosts(s)
+	for _, x := range hits {
+		if !ipRe.MatchString(x.val) {
+			names = append(names, x.val)
+		}
+	}
+	return distinct(names), false
+}
+
+// hostValue 는 작업내용에 적을 이름이다. 한 대면 전체 이름, 여러 대면 앞부분만 콤마로 잇는다.
+func (h *hostCfg) hostValue(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return h.joinPrefixes(names)
+}
+
+// replaceHosts 는 작업내용의 호스트 자리를 names 로 바꾼다. names 가 비면 옛 이름을 OO 로 비운다.
+func (h *hostCfg) replaceHosts(work string, names []string) string {
+	v, n := h.hostValue(names), len(names)
+	parts, slots := SplitTemplate(work)
+	if h != nil && h.works[squash(work)] {
+		markHostSlot(slots)
+	}
+	values := make([]string, len(slots))
+	filled := false
+	for i, s := range slots {
+		switch s.Kind {
+		case KindTarget:
+			values[i], filled = v, filled || v != ""
+		case KindCount:
+			if n > 0 {
+				values[i] = strconv.Itoa(n)
+			}
+		}
+	}
+	work = Render(parts, slots, values)
+	if !filled {
+		old, _ := h.hostsIn(work)
+		to := v
+		if to == "" {
+			to = "OO"
+		}
+		if a, b := hostRegion(work, old); b > a {
+			work = work[:a] + to + work[b:]
+		} else if v != "" {
+			if m := beforeServerRe.FindStringSubmatchIndex(work); m != nil {
+				work = work[:m[2]] + v + work[m[3]:]
+			}
+		}
+	}
+	if n > 0 {
+		work = daeRe.ReplaceAllString(work, strconv.Itoa(n)+"${1}")
+	}
+	return work
+}
+
+// hostRegion 은 이어 적은 호스트 이름들의 [시작,끝)이다. 첫 덩어리만 본다.
+func hostRegion(s string, names []string) (a, b int) {
+	for _, name := range names {
+		i := strings.Index(s[b:], name)
+		switch {
+		case i < 0:
+		case b == 0:
+			a = strings.Index(s, name)
+			b = a + len(name)
+		case hostGapRe.MatchString(s[b : b+i]):
+			b += i + len(name)
+		}
+	}
+	return a, b
+}
+
+// bigrams 는 글자(한글·영문)만 남긴 두 글자 묶음이다. 숫자와 이름의 번호는 비슷함을 보는 데 쓰지 않는다.
+func bigrams(s string) map[[2]rune]bool {
+	out := map[[2]rune]bool{}
+	var prev rune
+	for _, r := range strings.ToLower(s) {
+		if !unicode.IsLetter(r) || r == 'ㅇ' {
+			prev = 0
+			continue
+		}
+		if prev != 0 {
+			out[[2]rune{prev, r}] = true
+		}
+		prev = r
+	}
+	return out
+}
+
+type likeRow struct {
+	Gubun   string `json:"gubun"`
+	Detail  string `json:"detail"`
+	Work    string `json:"work"`
+	Infra   string `json:"infra"`
+	Minutes int    `json:"minutes"`
+}
+
+const (
+	minLike      = 0.3 // 치지 않고 상세 내용만으로 고를 때 작업내용의 글자 묶음 가운데 이만큼은 상세 내용에 있어야 한다
+	maxLikeTable = 500
+)
+
+// bestLike 는 지난 것 가운데 가장 비슷한 하나다. typed 가 있으면 그 낱말이 모두 든 것 중에서 고른다.
+func bestLike(rows []likeRow, detail, typed, gubun, sub string) (best likeRow, ok bool) {
+	toks := slices.DeleteFunc(strings.Fields(strings.ToLower(typed)), func(t string) bool { return t == "oo" })
+	in := bigrams(detail)
+	same := pairKey(gubun, sub)
+	bestScore, count, seen := 0.0, map[string]int{}, map[string]float64{}
+	for _, r := range rows {
+		work := strings.TrimSpace(r.Work)
+		if work == "" || work == strings.TrimSpace(typed) {
+			continue
+		}
+		low := strings.ToLower(work)
+		if slices.ContainsFunc(toks, func(t string) bool { return !strings.Contains(low, t) }) {
+			continue
+		}
+		key := pairKey(r.Gubun, r.Detail) + "\x00" + squash(work)
+		count[key]++
+		score, done := seen[key]
+		if !done {
+			grams, hit := bigrams(work), 0
+			for g := range grams {
+				if in[g] {
+					hit++
+				}
+			}
+			if len(grams) > 0 {
+				score = float64(hit) / float64(len(grams))
+			}
+			seen[key] = score
+		}
+		isSame := sub != "" && pairKey(r.Gubun, r.Detail) == same
+		if len(toks) == 0 && !isSame && score < minLike {
+			continue
+		}
+		total := score + min(float64(count[key]), 20)/200 // 자주 적은 것이 조금 앞선다
+		if isSame {
+			total += 1
+		}
+		if len(toks) > 0 && strings.HasPrefix(low, strings.ToLower(strings.TrimSpace(typed))) {
+			total += 2
+		}
+		if total >= bestScore { // 같으면 나중(최근) 것
+			best, bestScore, ok = r, total, true
+		}
+	}
+	return best, ok
+}
+
+func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Detail, Typed, Gubun, Sub string
+		Table                     []likeRow
+	}
+	if !readBody(w, r, &req) {
+		return
+	}
+	past, ok := s.waitPast(r.Context())
+	if !ok {
+		return
+	}
+	rows := make([]likeRow, 0, len(past.raw)+len(req.Table))
+	for _, h := range past.raw {
+		rows = append(rows, likeRow{h.Gubun, h.Detail, h.Work, h.Infra, h.Minutes})
+	}
+	rows = append(rows, req.Table[:min(len(req.Table), maxLikeTable)]...) // 지금 표가 뒤에 와서 같은 값이면 먼저다
+	best, found := bestLike(rows, req.Detail, req.Typed, req.Gubun, req.Sub)
+	if !found {
+		reply(w, http.StatusOK, map[string]any{"like": nil})
+		return
+	}
+	// 옛 호스트 이름과 대수는 이번 인시던트의 것으로 바꾼다
+	hr := newHostCfg(s.st.Snapshot().Cfg())
+	names, _ := hr.hostsIn(req.Detail)
+	best.Work = hr.replaceHosts(best.Work, names)
+	reply(w, http.StatusOK, map[string]any{"like": best})
+}
+
+// handleJudge 는 드래그한 글만 보고 판단한다. mode: all(항목과 호스트), host(호스트만), item(항목만).
+func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Mode, Selection, Detail, Work string }
+	if !readBody(w, r, &req) {
+		return
+	}
+	if !slices.Contains([]string{"all", "host", "item"}, req.Mode) || strings.TrimSpace(req.Selection) == "" {
+		fail(w, http.StatusBadRequest, "판단할 글이 없습니다")
+		return
+	}
+	hr := newHostCfg(s.st.Snapshot().Cfg())
+	out := struct {
+		Ref   *RefRow  `json:"ref"`
+		Work  string   `json:"work"`
+		Hosts []string `json:"hosts"`
+	}{Work: req.Work, Hosts: []string{}}
+	names, known := hr.hostsIn(req.Selection)
+	if req.Mode == "host" && !known && len(names) == 0 { // 번호 없는 이름을 줄마다 하나씩 고른 경우
+		for _, line := range strings.Split(req.Selection, "\n") {
+			if f := strings.Fields(line); len(f) == 1 && tokenRe.FindString(f[0]) == f[0] {
+				names = append(names, f[0])
+			}
+		}
+		names = distinct(names)
+	}
+	if req.Mode != "host" {
+		ix, ok := s.index(r.Context())
+		if !ok {
+			return
+		}
+		if a := ix.m.Analyze(req.Selection); a.Suggestion.Row >= 0 {
+			ref := ix.m.refs[a.Suggestion.Row]
+			out.Ref = &ref
+			out.Work = fillSlots(req.Selection, ref.Template, hr).Text
+			if len(names) == 0 { // 드래그한 곳에 이름이 없으면 상세 내용 전체에서 찾는다
+				names, _ = hr.hostsIn(req.Detail)
+			}
+		}
+	}
+	if req.Mode != "item" && len(names) > 0 {
+		out.Hosts = names
+		out.Work = hr.replaceHosts(out.Work, names)
+	}
+	reply(w, http.StatusOK, out)
+}

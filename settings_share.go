@@ -30,7 +30,7 @@ var shareParts = []struct{ Key, Name string }{
 	{"rules", "조건별 점수 규칙"}, {"weights", "단어 가중치"}, {"ignore", "제외 단어"},
 	{"infra", "인프라구분"}, {"phrases", "직접 지정 문구"}, {"time", "처리시간 함수와 목표 시간"},
 	{"bundles", "묶음"}, {"follow", "아래 행 자동 추가"}, {"repeat", "반복 추가"},
-	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"},
+	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"}, {"skills", "/명령"},
 	{"uses", "묶음·인프라 사용 횟수"},
 }
 
@@ -268,6 +268,7 @@ type shareFile struct {
 	Repeat    *[]string       `json:"repeat,omitempty"`
 	HostRules *[]string       `json:"hostRules,omitempty"`
 	HostWorks *[]string       `json:"hostWorks,omitempty"`
+	Skills    *[]string       `json:"skills,omitempty"`
 	Uses      *map[string]int `json:"uses,omitempty"`
 }
 
@@ -308,6 +309,8 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 			out.HostRules = &cfg.HostRules
 		case "hostWorks":
 			out.HostWorks = &cfg.HostWorks
+		case "skills":
+			out.Skills = &cfg.Skills
 		case "uses":
 			u := s.uses()
 			out.Uses = &u
@@ -422,7 +425,7 @@ func parseShare(b []byte) (*shareFile, error) {
 	for _, l := range []struct {
 		key string
 		dst **[]string
-	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}, {"hostRules", &f.HostRules}, {"hostWorks", &f.HostWorks}} {
+	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}, {"hostRules", &f.HostRules}, {"hostWorks", &f.HostWorks}, {"skills", &f.Skills}} {
 		if !present(l.key) {
 			continue
 		}
@@ -468,7 +471,7 @@ func parseShare(b []byte) (*shareFile, error) {
 		f.Uses = &v
 	}
 	if f.Rules == nil && f.Weights == nil && f.Ignore == nil && f.Infra == nil && f.Phrases == nil && f.Time == nil &&
-		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.Uses == nil {
+		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.Skills == nil && f.Uses == nil {
 		return nil, badFile("가져올 항목이 없는 파일입니다")
 	}
 	return f, nil
@@ -542,7 +545,7 @@ func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings,
 		in  *[]string
 		cur []string
 		out *[]string
-	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}, {f.HostRules, cur.HostRules, &out.HostRules}, {f.HostWorks, cur.HostWorks, &out.HostWorks}} {
+	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}, {f.HostRules, cur.HostRules, &out.HostRules}, {f.HostWorks, cur.HostWorks, &out.HostWorks}, {f.Skills, cur.Skills, &out.Skills}} {
 		if l.in == nil {
 			continue
 		}
@@ -633,6 +636,9 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.HostWorks != nil {
 		add("hostWorks", len(*f.HostWorks), countNew(cur.HostWorks, *f.HostWorks, strKey), len(cur.HostWorks))
+	}
+	if f.Skills != nil {
+		add("skills", len(*f.Skills), countNew(cur.Skills, *f.Skills, strKey), len(cur.Skills))
 	}
 	if f.Phrases != nil {
 		add("phrases", len(f.Phrases.Items), countNew(cur.Phrases, f.Phrases.Items, strKey), len(cur.Phrases))

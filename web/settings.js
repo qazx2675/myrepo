@@ -9,7 +9,7 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', uses: '묶음·인프라 사용 횟수'};
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', skills: '/명령', uses: '묶음·인프라 사용 횟수'};
   const MAX_FILE = 1 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
@@ -27,7 +27,7 @@ const Settings = (() => {
   let pendingFile = null, pendingInfo = null;
 
   const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, phrases: c.phrases, weights: c.weights,
-    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || [], follow: c.follow || [], repeat: c.repeat || [], hostRules: c.hostRules || [], hostWorks: c.hostWorks || []});
+    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || [], follow: c.follow || [], repeat: c.repeat || [], hostRules: c.hostRules || [], hostWorks: c.hostWorks || [], skills: c.skills || []});
   // 목록·점수에 영향이 있는 값. 이 값이 바뀌었으면 돌아갈 때 행을 다시 제안한다.
   const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local]);
   // 모든 상세 내용의 점수에 영향이 있는 값. 바꾸기 전에 다른 글의 변화를 본다.
@@ -553,6 +553,7 @@ const Settings = (() => {
       note.hidden = !note.textContent;
     };
     table('follow', c => ({cells: [pairLabel(c[0], c[1]), pairLabel(c[2], c[3]), c[4] || ''], ok: !items.length || hasItem(c[0], c[1]) && hasItem(c[2], c[3])}));
+    table('skills', c => ({cells: ['/' + c[0], pairLabel(c[1], c[2]), c[3] || ''], ok: !items.length || hasItem(c[1], c[2])}));
     table('repeat', c => ({cells: [c[0], pairLabel(c[1], c[2]), c[3] || ''], ok: !items.length || hasItem(c[1], c[2])}));
   }
 
@@ -570,6 +571,12 @@ const Settings = (() => {
       $('toPick').picked = null; $('toPick').value = ''; fillWorks($('toWork'), $('toPick'));
     }
   }
+  async function addSkill() {
+    const p = $('skillPick').picked, name = $('skillName').value.trim().replace(/^\/+/, '').replace(/\s+/g, ' ');
+    if (!name || !p) { showAutoErr('skills', '명령 이름을 적고 항목을 목록에서 고르세요.'); return; }
+    const work = $('skillWork').value;
+    if (await addLine('skills', [name, p.gubun, p.detail, ...(work ? [work] : [])].join('\t'))) $('skillName').value = '';
+  }
   async function addRepeat() {
     const p = $('repPick').picked, day = $('day').value.trim();
     if (!p) { showAutoErr('repeat', '항목을 목록에서 고르세요.'); return; }
@@ -581,7 +588,10 @@ const Settings = (() => {
     }
   }
   function wireAuto() {
-    for (const id of ['fromPick', 'toPick', 'repPick']) wireCombo($(id));
+    for (const id of ['fromPick', 'toPick', 'repPick', 'skillPick']) wireCombo($(id));
+    $('skillPick').onpicked = () => fillWorks($('skillWork'), $('skillPick'));
+    fillWorks($('skillWork'), $('skillPick'));
+    $('skillAdd').onclick = addSkill;
     $('toPick').onpicked = () => fillWorks($('toWork'), $('toPick'));
     $('repPick').onpicked = () => fillWorks($('repWork'), $('repPick'));
     fillWorks($('toWork'), $('toPick'));
@@ -882,7 +892,7 @@ const Settings = (() => {
   }
 
   async function doImport() {
-    const before = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat, cur.hostRules, cur.hostWorks]);
+    const before = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat, cur.hostRules, cur.hostWorks, cur.skills]);
     $('doImp').disabled = true;
     const p = queue.then(async () => {
       if (conflict) return null;
@@ -901,7 +911,7 @@ const Settings = (() => {
     render();
     scheduleTest();
     $('dImp').close();
-    const after = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat, cur.hostRules, cur.hostWorks]);
+    const after = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat, cur.hostRules, cur.hostWorks, cur.skills]);
     toast(before === after && !pendingInfo.parts.some(p => p.key === 'uses') ? '새로 추가된 것이 없습니다' : '설정을 가져왔습니다. 되돌리려면 [가져오기 전으로 되돌리기]를 누르세요');
   }
 

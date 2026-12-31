@@ -444,7 +444,7 @@ const Grid = (() => {
     const frag = document.createDocumentFragment();
     const scored = items.filter(e => e.points !== undefined).length;
     let sepA = false, sepB = false;
-    const hasWork = kind !== 'sug' && items.some(e => e.work !== undefined);
+    const hasWork = kind !== 'sug' && kind !== 'skill' && items.some(e => e.work !== undefined);
     items.forEach((e, k) => {
       if (hasWork && (k === 0 || e.work === undefined && items[k - 1].work !== undefined)) {
         frag.append(el('div', {className: 'sep', textContent: e.work !== undefined ? '작업내용 묶음' : '기준표'}));
@@ -498,13 +498,42 @@ const Grid = (() => {
     else if (P && P.input === r.ui.t) closePop(false);
   }
 
+  // 작업내용 칸의 /이름. 설정에 등록한 것이 먼저고, 묶음 이름도 쓸 수 있다.
+  let skillLines = [];
+  function skills() {
+    const out = [];
+    const rowOf = (gubun, detail, work) => {
+      const same = x => tight(x.gubun + x.detail) === tight(gubun + detail);
+      return refs.find(x => same(x) && x.template === work) || refs.find(same);
+    };
+    for (const line of skillLines) {
+      const [name, gubun, detail, work = ''] = line.split('\t'), ref = rowOf(gubun || '', detail || '', work);
+      if (ref) out.push({name, ref, work: work || ref.template});
+    }
+    bundles.forEach(b => out.push({name: b.name, ref: refs[b.row], work: refs[b.row].template}));
+    workBundles.forEach(b => out.push({name: b.name, ref: null, work: b.work}));
+    return out;
+  }
+  function suggestSkill(r) {
+    const q = tight(r.ui.t.value.trim().slice(1));
+    const found = skills().filter(k => tight(k.name).includes(q))
+      .sort((a, b) => Number(!tight(a.name).startsWith(q)) - Number(!tight(b.name).startsWith(q)));
+    const items = found.slice(0, 30).map(k => ({i: -3, skill: k, label: '/' + k.name, why: (k.ref ? k.ref.gubun + ' · ' + k.ref.detail + ' | ' : '') + k.work}));
+    if (!items.length) { if (P && P.input === r.ui.t) closePop(false); return; }
+    showPop(r, 'skill', r.ui.t, items, q || '/', r.ui.t);
+    P.kb = true;
+    setHi(0); // 바로 Tab 이나 Enter 로 받는다
+  }
+
   // 고른 줄을 적용한다.
   function pickEntry(k) {
     if (!P) return;
     const {row: r, kind, input} = P, e = P.items[k];
     closePop(true);
     if (!e) return;
-    if (kind === 'bundle') {
+    if (kind === 'skill') {
+      hooks.skill(r, e.skill);
+    } else if (kind === 'bundle') {
       count(bundleKey(bundles[e.i]));
       hooks.bundle(r, refs[bundles[e.i].row]);
       showBundle(r);
@@ -1026,7 +1055,7 @@ const Grid = (() => {
     if (c === 'user') suggestPeople(r, t, 200);
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
-    if (c === 't') { if (r.ui.t.value.trim()) suggestWork(r); else openEmpty(r); }
+    if (c === 't') { const v = r.ui.t.value.trim(); if (v.startsWith('/')) suggestSkill(r); else if (v) suggestWork(r); else openEmpty(r); }
   }
 
   // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
@@ -1150,6 +1179,10 @@ const Grid = (() => {
     setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     selectedRows() { const s = selection(); return s && s.rows.length > 1 ? s.rows : active ? [active] : []; },
     setUndo(fn) { undoFill = fn; },
+    undo() { if (!undoFill) return false; undoFill(); undoFill = null; return true; },
+    undoable,
+    ready(t) { setMode(t, ''); },
+    setSkills(lines) { skillLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; },
     setUses(m) { uses = m && typeof m === 'object' ? m : {}; },
     setPastInfra(list) { pastInfra = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {

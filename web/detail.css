@@ -6,3 +6,12 @@ h1{font-size:17px;margin:8px 0 2px}
 p{margin:2px 0}
 #count{display:inline-block;background:#1d4ed8;color:#fff;border-radius:4px;padding:1px 8px}
 pre{white-space:pre-wrap;font:700 var(--size,16px)/1.8 "Malgun Gothic",sans-serif;margin:8px 0;word-break:keep-all;overflow-wrap:anywhere}
+
+/* 드래그 판단 모드: 통합(파랑 회색), 호스트(초록), 작업(파랑) */
+body.drag-all #pd::selection,body.drag-all #text::selection{background:#7c3aed;color:#fff}
+body.drag-host #pd::selection,body.drag-host #text::selection{background:#15803d;color:#fff}
+body.drag-item #pd::selection,body.drag-item #text::selection{background:#1d4ed8;color:#fff}
+body.drag-all #pdMode,body.drag-all #mode{background:#7c3aed;color:#fff}
+body.drag-host #pdMode,body.drag-host #mode{background:#15803d;color:#fff}
+body.drag-item #pdMode,body.drag-item #mode{background:#1d4ed8;color:#fff}
+.like{position:fixed;z-index:14;pointer-events:none;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f1f3f7;color:#6b7280;border:1px solid #c5ccd8;border-radius:4px;padding:1px 8px;font-size:13px}

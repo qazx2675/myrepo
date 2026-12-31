@@ -90,7 +90,7 @@
 <div class="bar balbar"><button type="button" id="balance" class="small">하루 목표 맞추기</button><button type="button" id="balUndo" class="small" hidden>맞추기 되돌리기</button><span id="balMsg" class="msg" role="status"></span></div>
 <div id="balBox" class="notice balbox" hidden><b id="balTitle"></b><ul id="balList"></ul>
 <div class="bar"><button type="button" id="balApply" class="small primary">적용</button><button type="button" id="balCancel" class="small">취소</button></div></div>
-<p class="sub keys">엑셀처럼: 누르면 셀 선택, <kbd>F2</kbd>·두 번 누르면 수정, 글자를 치면 덮어쓰기 · <kbd>↑↓←→</kbd> 이동 <kbd>Tab</kbd> 오른쪽 <kbd>Enter</kbd> 아래 <kbd>Shift+방향키</kbd>·끌기 범위 <kbd>Ctrl+C/X/V</kbd> <kbd>Delete</kbd> <kbd>Ctrl+D</kbd> 아래로 채우기 <kbd>Ctrl+Z</kbd> 되돌리기 <kbd>Alt+↓</kbd> 목록 <kbd>Alt+Enter</kbd>·<kbd>Ctrl +</kbd> 행 추가 <kbd>Ctrl -</kbd> 행 삭제 · 수정 중 작업내용의 <kbd>Tab</kbd> 은 다음 OO</p>
+<p class="sub keys">엑셀처럼: 누르면 셀 선택, <kbd>F2</kbd>·두 번 누르면 수정, 글자를 치면 덮어쓰기 · <kbd>↑↓←→</kbd> 이동 <kbd>Tab</kbd> 오른쪽 <kbd>Enter</kbd> 아래 <kbd>Shift+방향키</kbd>·끌기 범위 <kbd>Ctrl+C/X/V</kbd> <kbd>Delete</kbd> <kbd>Ctrl+D</kbd> 아래로 채우기 <kbd>Ctrl+Z</kbd> 되돌리기 <kbd>Alt+↓</kbd> 목록 <kbd>/이름</kbd>+<kbd>Tab</kbd> 명령 <kbd>→</kbd> 회색 제안 받기 <kbd>Alt+Enter</kbd>·<kbd>Ctrl +</kbd> 행 추가 <kbd>Ctrl -</kbd> 행 삭제 · 수정 중 작업내용의 <kbd>Tab</kbd> 은 다음 OO</p>
 <p class="sub"><mark class="lg">노랑</mark> 채울 자리 <mark class="lg auto">파랑</mark> K열에서 자동으로 채운 값 <mark class="lg inf">회색</mark> 인프라 자리(Tab은 건너뛰고, 클릭하면 수정)</p>
 <div class="work">
 <div class="scroll"><table class="grid nobd"><thead><tr>
@@ -98,7 +98,7 @@
 </tr></thead><tbody id="b"></tbody></table>
 <p id="empty" class="sub pad">아직 만든 행이 없습니다. 인시던트 목록 파일을 첨부하고 날짜와 번호를 적으세요.</p></div>
 <div id="split" role="separator" aria-orientation="vertical" aria-label="상세 내용 칸 너비 조절" tabindex="0" title="끌어서 너비 조절, 두 번 누르면 기본"></div>
-<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
+<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><button type="button" id="pdMode" class="small" title="이 창에서 0 끔, 1 통합, 2 호스트, 3 작업">드래그 판단: 끔</button><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd" tabindex="0">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
 </div>
 <p id="summary" class="summary" role="status"></p>
 <div class="bar"><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button><span id="genMsg" class="msg" role="status"></span></div>
@@ -216,6 +216,14 @@ LDAP 설정 변경 부탁드립니다.
     <div class="row"><input type="text" id="st-hwWord" list="st-hWorks" placeholder="작업내용을 골라 넣기" autocomplete="off"><button type="button" class="add" id="st-addHW">+ 추가</button></div>
     <datalist id="st-hWorks"></datalist>
     <p class="err" data-err="hostWorks" role="alert"></p>
+  </section>
+  <section class="card">
+    <div class="head"><h2>9. /명령</h2></div>
+    <p class="note">작업내용 칸에 <b>/이름</b> 을 치고 Tab 을 누르면 항목과 작업내용이 채워집니다. 묶음 이름도 / 로 쓸 수 있습니다.</p>
+    <div class="row pickrow"><input type="text" id="st-skillName" placeholder="이름 (예: OS 재설치)" aria-label="명령 이름" autocomplete="off"><input type="text" id="st-skillPick" placeholder="항목 ▾" aria-label="명령의 항목" autocomplete="off"><select id="st-skillWork" aria-label="명령의 작업내용"></select><button type="button" class="add" id="st-skillAdd">추가</button></div>
+    <p id="st-skillsNote" class="note warnnote" role="status" hidden></p>
+    <p class="err" data-err="skills" role="alert"></p>
+    <table id="st-skillsList" class="bundles" hidden><thead><tr><th>명령</th><th>항목</th><th>작업내용</th><th></th></tr></thead><tbody></tbody></table>
   </section>
 </div>
 </div>

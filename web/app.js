@@ -855,6 +855,7 @@ function applyConfig(c) {
   if (Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
   Grid.setInfra(c.infra);
   Grid.setBundles(c.bundles);
+  Grid.setSkills(c.skills);
   setAutoRules(c.follow, c.repeat);
 }
 
@@ -1038,6 +1039,154 @@ $('#addManual').addEventListener('keydown', e => { // 행을 모두 지운 뒤�
   if (e.ctrlKey && e.code === 'KeyZ' && !rows.length && restoreDeleted) { e.preventDefault(); restoreDeleted(); }
 });
 
+// ---------- /명령, 지난번처럼 채우기, 드래그 판단 ----------
+function setItem(r, ref) {
+  r.ref = ref;
+  r.gubun = ref.gubun;
+  if (r.raw) r.sub = ref.detail;
+  r.edited.ref = true;
+  r.unsure = r.ok = r.needSlots = r.needTime = false;
+}
+function setWork(r, text, auto, inf) {
+  r.text = text;
+  r.auto = auto || [];
+  r.inf = inf || null;
+  r.tv++;
+  r.seq++;
+  r.edited.text = true;
+  r.undo = null;
+}
+function filled(r) {
+  Grid.refresh(r);
+  updateDay(r.date);
+  summarize();
+  touchDraft();
+}
+
+// /이름: 항목과 작업내용을 넣고, 상세 내용이 있으면 호스트 같은 빈자리도 채운다. Ctrl+Z 로 되돌린다.
+function applySkill(r, k) {
+  const ref = k.ref;
+  if (r.text.startsWith('/')) r.text = r.before || ''; // Ctrl+Z 는 /를 치기 전 글로
+  Grid.undoable([r], () => {
+    if (ref) setItem(r, k.ref);
+    setWork(r, k.work);
+    Grid.applyInfra(r);
+    return true;
+  });
+  filled(r);
+  fillTimes();
+  if (!ref || !r.detail) return;
+  const tv = r.tv;
+  api('slots', {detail: r.detail, template: k.work, ref: refOf(k.ref)}).then(out => {
+    if (r.tv !== tv) return; // 그 사이 고쳤으면 두고 본다
+    const info = slotInfo(out);
+    Object.assign(r, {text: out.text, auto: info.auto, inf: info.inf});
+    Grid.applyInfra(r);
+    filled(r);
+  }).catch(() => { /* 빈자리는 손으로 채운다 */ });
+}
+
+// 작업내용에 비슷한 지난 것을 회색으로 보이고 → 키로 항목·작업내용·인프라를 한 번에 넣는다.
+function initLike() {
+  const box = Object.assign(document.createElement('div'), {className: 'like', hidden: true});
+  document.body.append(box);
+  let now = null, seq = 0, timer = 0;
+  const hide = () => { seq++; clearTimeout(timer); box.hidden = true; now = null; };
+  const rowOf = t => t.dataset && t.dataset.c === 't' && t.closest('tr') && t.closest('tr')._r;
+  const unfilled = v => !v.trim() || /OO|ㅇㅇ|○○/.test(v);
+  function ask(t) {
+    hide();
+    const r = rowOf(t);
+    if (!r) return;
+    const typed = t.dataset.mode === 'enter' ? t.value : '';
+    if (t.value.trim().startsWith('/') || !unfilled(t.value) && !typed) return;
+    const my = seq;
+    timer = setTimeout(() => {
+      const table = rows.filter(x => x !== r && x.ref && x.text && !unfilled(x.text)).slice(-500)
+        .map(x => ({gubun: x.ref.gubun, detail: x.ref.detail, work: x.text, infra: x.infra === 'OO' ? '' : x.infra, minutes: parseInt(x.time, 10) || 0}));
+      api('like', {detail: r.detail || '', typed, gubun: r.ref ? r.ref.gubun : r.gubun || '', sub: r.ref ? r.ref.detail : r.sub || '', table}).then(out => {
+        const like = out && out.like;
+        if (my !== seq || !like || document.activeElement !== t || like.work === t.value) return;
+        now = {r, t, like};
+        box.textContent = `→ 키로 받기: ${like.gubun} · ${like.detail} | ${like.work}` +
+          (like.infra && like.infra !== 'OO' ? ` · 인프라 ${like.infra}` : '') + (like.minutes ? ` · ${like.minutes}분` : '');
+        box.hidden = false;
+        const rc = t.getBoundingClientRect();
+        box.style.left = Math.max(4, Math.min(rc.left, innerWidth - box.offsetWidth - 8)) + 'px';
+        box.style.top = Math.max(2, rc.top - box.offsetHeight - 2) + 'px'; // 아래는 추천 목록이 쓴다
+      }).catch(() => { /* 제안은 없어도 된다 */ });
+    }, 200);
+  }
+  function accept({r, t, like}) {
+    const ref = namedRef(like.gubun, like.detail, like.work);
+    hide();
+    Grid.undoable([r], () => {
+      if (ref) setItem(r, ref);
+      setWork(r, like.work);
+      if (like.infra && like.infra !== 'OO') { r.infra = like.infra; r.edited.infra = true; }
+      if (!String(r.time).trim() && like.minutes > 0) { r.time = String(like.minutes); r.timeFrom = 'past'; }
+      Grid.applyInfra(r);
+      return true;
+    });
+    Grid.ready(t);
+    filled(r);
+    fillTimes();
+  }
+  const b = $('#b');
+  b.addEventListener('keydown', e => {
+    if (!now || e.target !== now.t || e.isComposing) return;
+    if (e.key === 'Escape') { hide(); return; }
+    if (e.key !== 'ArrowRight' || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || Complete.shown) return;
+    const t = e.target;
+    if (t.dataset.mode && !(t.selectionStart === t.value.length && t.selectionEnd === t.value.length)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    accept(now);
+  }, true);
+  b.addEventListener('focusin', e => { const r = rowOf(e.target); if (r && !r.text.startsWith('/')) r.before = r.text; ask(e.target); });
+  b.addEventListener('input', e => { if (rowOf(e.target) && !e.isComposing) ask(e.target); });
+  b.addEventListener('focusout', hide);
+  document.addEventListener('scroll', hide, true);
+  addEventListener('resize', hide);
+}
+
+// 드래그 판단: 0 끔, 1 통합, 2 호스트(초록), 3 작업(파랑)
+const DRAG = ['', 'all', 'host', 'item'];
+const DRAG_NAME = {'': '드래그 판단: 끔', all: '드래그 판단: 1 통합', host: '드래그 판단: 2 호스트', item: '드래그 판단: 3 작업'};
+let dragMode = '';
+function setDragMode(mode) {
+  dragMode = mode;
+  for (const m of DRAG.slice(1)) document.body.classList.toggle('drag-' + m, m === mode);
+  put($('#pdMode'), DRAG_NAME[mode]);
+  publishDetail();
+}
+const digitOf = e => e.ctrlKey || e.altKey || e.metaKey ? '' : (/^(?:Digit|Numpad)([0-3])$/.exec(e.code) || [])[1] || '';
+async function judge(selection) {
+  const r = Grid.current(), mode = dragMode;
+  if (!mode || !r || !rows.includes(r) || !selection.trim()) return;
+  const tv = r.tv;
+  let out;
+  try { out = await api('judge', {mode, selection, detail: r.detail || '', work: r.text}); } catch (e) { say($('#genMsg'), e.message, true); return; }
+  if (r.tv !== tv || !rows.includes(r)) return;
+  const ref = out.ref && (refs.find(x => Grid.sameRef(x, out.ref)) || namedRef(out.ref.gubun, out.ref.detail, out.work));
+  if (!ref && out.work === r.text) { $('#pcount').hidden = false; put($('#pcount'), '고른 글에서 찾은 것이 없습니다'); return; }
+  Grid.undoable([r], () => {
+    if (ref) setItem(r, ref);
+    if (out.work !== r.text) setWork(r, out.work);
+    Grid.applyInfra(r);
+    return true;
+  });
+  filled(r);
+  fillTimes();
+}
+$('#pdMode').onclick = () => setDragMode(DRAG[(DRAG.indexOf(dragMode) + 1) % DRAG.length]);
+$('.work > aside').addEventListener('keydown', e => {
+  const d = digitOf(e);
+  if (d) { e.preventDefault(); setDragMode(DRAG[+d]); return; }
+  if (e.ctrlKey && e.code === 'KeyZ' && Grid.undo()) e.preventDefault();
+});
+$('#pd').addEventListener('mouseup', () => { const s = getSelection(); if (s && !s.isCollapsed) judge(s.toString()); });
+
 // ---------- 상세 내용: 드래그한 대수 세기, 창 분리 ----------
 document.addEventListener('selectionchange', () => {
   const s = getSelection(), n = s && s.rangeCount && $('#pd').contains(s.anchorNode) ? Pure.countNames(s.toString()) : 0;
@@ -1048,7 +1197,7 @@ const detailChannel = typeof BroadcastChannel === 'function' ? new BroadcastChan
 let detailWindow = null, detailPoll = 0;
 const publishDetail = () => {
   if (detailChannel) detailChannel.postMessage({type: 'show', title: $('#pn').textContent, meta: $('#pm').textContent,
-    text: $('#pd').textContent, note: $('#pnote').textContent, top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
+    text: $('#pd').textContent, note: $('#pnote').textContent, mode: dragMode, top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
 };
 const applyDetailWindow = () => api('window', {top: prefs.detailTop, alpha: prefs.detailAlpha || 100}).catch(() => { /* 창 모양만 바꾼다 */ });
 function setDetached(on) {
@@ -1061,6 +1210,9 @@ if (detailChannel) {
   detailChannel.onmessage = e => {
     const m = e.data || {};
     if (m.type === 'hello') { setDetached(true); publishDetail(); applyDetailWindow(); }
+    else if (m.type === 'mode') setDragMode(DRAG.includes(m.mode) ? m.mode : '');
+    else if (m.type === 'judge') judge(String(m.selection || ''));
+    else if (m.type === 'undo') Grid.undo();
     else if (m.type === 'win') {
       prefs.detailTop = !!m.top;
       prefs.detailAlpha = Number(m.alpha) || 100;
@@ -1194,9 +1346,10 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, bundle: applyBundle, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
+  choose, bundle: applyBundle, skill: applySkill, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
+initLike(); // → 키를 회색 자동완성보다 먼저 받아야 한다
 Complete.init($('#b'), (field, text) => api('complete', {field, text}).then(r => (r && r.rest) || ''));
 $('#only').onchange = e => Grid.setFilter(e.target.checked);
 
