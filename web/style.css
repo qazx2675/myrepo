@@ -56,7 +56,7 @@ table.nobd .bd{display:none}
 .work{display:grid;grid-template-columns:minmax(0,1fr) 8px var(--aside,380px);gap:6px;align-items:start}
 #split{align-self:stretch;cursor:col-resize;border-radius:4px;background:var(--line);touch-action:none}
 #split:hover,#split.drag{background:var(--tool)}
-.scroll{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:6px}
+.scroll{overscroll-behavior:contain;overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:6px}
 .pad{padding:8px}
 table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid th{position:sticky;top:0;background:#e9edf5;z-index:2;text-align:left;padding:6px 4px;white-space:nowrap}
@@ -143,3 +143,13 @@ aside pre{white-space:pre-wrap;font:var(--detail,15px)/1.8 "Malgun Gothic",sans-
 
 /* 회색 자동완성 층. 표 전체에 하나뿐이다 */
 .ghost{position:fixed;z-index:15;pointer-events:none;overflow:hidden;white-space:pre;color:#8a94a3}
+
+/* 3번 화면 고정: 창을 꽉 채우고 페이지는 움직이지 않는다. 표 안에서만 스크롤한다. */
+body.lock3{overflow:hidden}
+body.lock3 #step3{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;margin:0;border-radius:0;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+body.lock3 #step3>*{flex:none}
+body.lock3 #step3>.sub{display:none}
+body.lock3 #step3>.work{flex:1 1 0;min-height:260px;align-items:stretch;grid-template-rows:minmax(0,1fr)}
+body.lock3 #step3 .scroll{max-height:none;min-height:0}
+body.lock3 #step3 aside{position:static;overflow:auto;min-height:0}
+@media(max-width:1400px){body.lock3 #step3>.work{grid-template-rows:auto minmax(0,1fr)}}

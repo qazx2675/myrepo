@@ -536,17 +536,24 @@ async function fillTimes() {
 
 // ---------- 상세 내용 칸의 너비와 글자 크기 ----------
 
-const prefs = {panel: 0, font: 0};
+const prefs = {panel: 0, font: 0, lock: false};
 function applyPrefs() {
   const work = $('.work');
   if (prefs.panel) work.style.setProperty('--aside', prefs.panel + 'px'); else work.style.removeProperty('--aside');
   if (prefs.font) work.style.setProperty('--detail', prefs.font + 'px'); else work.style.removeProperty('--detail');
+  // 설정 화면에 가 있는 동안에는 고정을 걸지 않는다
+  document.body.classList.toggle('lock3', prefs.lock && !$('#mainView').hidden);
+  $('#lock3').textContent = prefs.lock ? '고정 풀기' : '화면 고정';
+  $('#lock3').setAttribute('aria-pressed', String(prefs.lock));
 }
 function applyUI(ui) {
-  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0});
+  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0, lock: !!ui.lock});
   applyPrefs();
 }
 const savePrefs = () => api('ui', prefs).catch(() => { /* 모양만 기억한다 */ });
+$('#lock3').onclick = () => { prefs.lock = !prefs.lock; applyPrefs(); savePrefs(); };
+// 설정을 열고 닫을 때 고정을 맞춘다
+new MutationObserver(applyPrefs).observe($('#mainView'), {attributes: true, attributeFilter: ['hidden']});
 // 표가 너무 좁아지지 않게 한다.
 const clampPanel = w => Math.round(Math.max(220, Math.min(w, $('.work').getBoundingClientRect().width - 320, 4000)));
 
