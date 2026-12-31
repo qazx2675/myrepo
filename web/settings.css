@@ -33,6 +33,9 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .st .row.end{justify-content:flex-end;margin-top:12px}
 .st .row>input[type=text]{flex:1 1 140px}
+.st .pickrow{margin:6px 0}
+.st .pickrow>select{max-width:220px}
+.st table.bundles tr.miss td{color:var(--bad)}
 .st input.num{width:76px}
 .st input.wide{width:90px}
 .st input.full{display:block;width:100%}

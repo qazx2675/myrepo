@@ -426,7 +426,7 @@ const Grid = (() => {
   // anchor 옆에 목록을 연다. 키는 input 에서 받는다.
   function showPop(r, kind, input, items, filter, anchor) {
     if (!items.length) { if (P) closePop(false); return; }
-    P = {row: r, kind, input, items, hi: -1};
+    P = {row: r, kind, input, items, hi: -1, typed: !!filter.trim()};
     const frag = document.createDocumentFragment();
     const scored = items.filter(e => e.points !== undefined).length;
     let sepA = false, sepB = false;
@@ -508,21 +508,30 @@ const Grid = (() => {
     }
   }
 
+  // 키로 고른 뒤에는 칸이 다시 선택 상태가 된다.
+  function pickAt(t) {
+    pickEntry(P.hi);
+    if (cellAt_(t)) { setMode(t, ''); t.select(); }
+  }
+
   // 목록이 열려 있을 때의 키. 처리했으면 true.
   function popKey(e) {
     if (!P || P.input !== e.target) return false;
     const n = pop.querySelectorAll('.opt').length;
     switch (e.key) {
-      case 'ArrowDown': setHi(P.hi + 1); break;
-      case 'ArrowUp': setHi(P.hi < 0 ? n - 1 : P.hi - 1); break;
-      case 'PageDown': setHi(P.hi + 8); break;
-      case 'PageUp': setHi(P.hi - 8); break;
+      case 'ArrowDown': P.moved = true; setHi(P.hi + 1); break;
+      case 'ArrowUp': P.moved = true; setHi(P.hi < 0 ? n - 1 : P.hi - 1); break;
+      case 'PageDown': P.moved = true; setHi(P.hi + 8); break;
+      case 'PageUp': P.moved = true; setHi(P.hi - 8); break;
       case 'Enter':
         if (P.hi < 0) { closePop(true); return false; } // 고르지 않았으면 닫고 원래 Enter 대로 아래 행으로
-        pickEntry(P.hi);
+        pickAt(e.target);
         break;
       case 'Escape': peopleSeq++; closePop(true); break;
-      case 'Tab': closePop(true); return false;
+      case 'Tab':
+        if (e.shiftKey || P.hi < 0 || !(P.kb || P.moved || P.typed)) { closePop(true); return false; }
+        pickAt(e.target); // Enter 와 같이 고른다
+        break;
       default: return false;
     }
     e.preventDefault();

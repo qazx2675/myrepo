@@ -14,6 +14,7 @@ const Settings = (() => {
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
   let items = [];          // 기준표의 {gubun, detail}. detail 이 빈 글이면 구분 전체
+  let baseRefs = [];       // 기준표 행. 자동 추가에서 작업내용을 고를 때 쓴다
   let queue = Promise.resolve();
   let conflict = false;
   let openFp = '';         // 설정을 열었을 때 점수에 영향이 있는 값
@@ -70,6 +71,7 @@ const Settings = (() => {
   function accept(out) {
     cur = out;
     cur.unknown = cur.unknown || [];
+    if (typeof applyConfig === 'function') applyConfig(cur);
   }
 
   // 순서대로 하나씩 보낸다. fn 은 서버가 확인해 준 마지막 설정의 복사본을 바꾼다.
@@ -312,6 +314,7 @@ const Settings = (() => {
     if (!c.ok) { status('불러오지 못했습니다', 'bad'); $('saveErr').textContent = c.data.error; return false; }
     accept(c.data);
     const refs = st.ok ? st.data.refs : [];
+    baseRefs = refs;
     const seen = new Set();
     items = [];
     for (const r of refs) {
@@ -446,22 +449,143 @@ const Settings = (() => {
     renderAuto();
   }
 
-  // 자동 추가 목록은 글 상자에 전체를 두고 고친다. 기준표에 없는 항목이 든 줄은 알려 준다.
-  function renderAuto() {
-    const known = new Set(items.filter(x => x.detail).map(x => Grid.tight(x.gubun + x.detail)));
-    for (const [field, pairs] of [['follow', [[0, 1], [2, 3]]], ['repeat', [[1, 2]]]]) {
-      const lines = cur[field] || [], box = $(field);
-      if (document.activeElement !== box && !box.dataset.dirty) box.value = lines.join('\n');
-      const bad = known.size ? lines.filter(l => { const c = l.split('\t').map(v => v.trim()); return pairs.some(([g, d]) => !known.has(Grid.tight(c[g] + c[d]))); }) : [];
-      const note = $(field + 'Note');
-      note.textContent = bad.length ? `기준표에 없는 항목이 든 줄 ${bad.length}개는 더하지 않습니다: ${bad.slice(0, 3).map(l => l.replace(/\t/g, ' / ')).join(' | ')}` : '';
-      note.hidden = !bad.length;
+  // ---------- 자동 추가 ----------
+  // 항목은 Alt+↓ 나 누르면 열리는 목록에서 고른다. 저장 모양은 탭으로 나눈 한 줄이다.
+  const pairLabel = (g, d) => g + ' · ' + d;
+  const hasItem = (g, d) => items.some(x => x.detail && Grid.tight(x.gubun + x.detail) === Grid.tight(g + d));
+  let comboPop = null, combo = null; // 열린 목록 {input, list, hi}
+
+  function closeCombo() {
+    if (!combo) return;
+    const {input} = combo;
+    combo = null;
+    comboPop.hidden = true;
+    input.value = input.picked ? pairLabel(input.picked.gubun, input.picked.detail) : '';
+  }
+  function paintCombo() {
+    comboPop.querySelectorAll('.opt').forEach((o, i) => o.classList.toggle('hi', i === combo.hi));
+    const on = comboPop.querySelector('.opt.hi');
+    if (on) on.scrollIntoView({block: 'nearest'});
+  }
+  function openCombo(input, filter) {
+    const toks = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = items.filter(x => x.detail && toks.every(w => pairLabel(x.gubun, x.detail).toLowerCase().includes(w)));
+    if (!comboPop) {
+      comboPop = h('div', 'pop');
+      comboPop.setAttribute('role', 'listbox');
+      comboPop.addEventListener('mousedown', e => {
+        e.preventDefault();
+        const o = e.target.closest('.opt');
+        if (o && combo) pickCombo(+o.dataset.k);
+      });
+      document.body.append(comboPop);
     }
+    const cur = input.picked ? list.findIndex(x => x.gubun === input.picked.gubun && x.detail === input.picked.detail) : -1;
+    combo = {input, list, hi: toks.length || cur < 0 ? 0 : cur};
+    comboPop.replaceChildren(...(list.length ? list.map((x, i) => {
+      const o = h('div', 'opt', pairLabel(x.gubun, x.detail));
+      o.dataset.k = i;
+      return o;
+    }) : [h('div', 'sep', items.length ? '맞는 항목이 없습니다' : '기준표를 먼저 선택하세요')]));
+    comboPop.hidden = false;
+    const rc = input.getBoundingClientRect(), room = innerHeight - rc.bottom, down = room >= 220 || room >= rc.top;
+    comboPop.style.left = rc.left + 'px';
+    comboPop.style.minWidth = Math.max(260, rc.width) + 'px';
+    comboPop.style.maxHeight = Math.max(140, Math.min(320, (down ? room : rc.top) - 12)) + 'px';
+    comboPop.style.top = down ? rc.bottom + 2 + 'px' : 'auto';
+    comboPop.style.bottom = down ? 'auto' : innerHeight - rc.top + 2 + 'px';
+    paintCombo();
+  }
+  function pickCombo(i) {
+    const {input, list} = combo, x = list[i];
+    if (x) input.picked = {gubun: x.gubun, detail: x.detail};
+    closeCombo();
+    if (x && input.onpicked) input.onpicked();
+  }
+  function wireCombo(input) {
+    input.onclick = () => { if (combo && combo.input === input) closeCombo(); else openCombo(input, ''); };
+    input.oninput = () => openCombo(input, input.value);
+    input.onblur = closeCombo;
+    input.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const open = combo && combo.input === input;
+      if (!open) {
+        if (e.key === 'F4' || e.key === 'ArrowDown') { e.preventDefault(); openCombo(input, ''); }
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        combo.hi = Math.max(0, Math.min(combo.list.length - 1, combo.hi + (e.key === 'ArrowDown' ? 1 : -1)));
+        paintCombo();
+      } else if (e.key === 'Enter') { e.preventDefault(); pickCombo(combo.hi); }
+      else if (e.key === 'Tab') pickCombo(combo.hi); // 고르고 다음 칸으로
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCombo(); }
+    });
+  }
+  // 고른 항목의 작업내용 선택지
+  function fillWorks(select, input) {
+    const p = input.picked;
+    const texts = p ? baseRefs.filter(x => x.gubun === p.gubun && x.detail === p.detail && x.template.trim()).map(x => x.template) : [];
+    select.replaceChildren(Object.assign(h('option', '', '(기준표의 작업내용)'), {value: ''}),
+      ...[...new Set(texts)].map(t => Object.assign(h('option', '', t), {value: t})));
   }
 
-  async function saveAuto(field) {
-    const box = $(field), lines = box.value.split('\n').map(v => v.replace(/\r$/, '')).filter(v => v.trim());
-    if (await mutate(n => { n[field] = lines; }, field)) { delete box.dataset.dirty; render(); }
+  function renderAuto() {
+    const cellsOfLine = l => l.split('\t').map(v => v.trim());
+    const table = (field, columns) => {
+      const lines = cur[field] || [], box = $(field + 'List');
+      let bad = 0;
+      box.tBodies[0].replaceChildren(...lines.map(line => {
+        const c = cellsOfLine(line), {cells, ok} = columns(c);
+        if (!ok) bad++;
+        const tr = h('tr', ok ? '' : 'miss'), del = h('td');
+        for (const v of cells) tr.append(h('td', '', v));
+        del.append(button('삭제', '', () => mutate(n => { n[field] = n[field].filter(x => x !== line); }, field)));
+        tr.append(del);
+        return tr;
+      }));
+      box.hidden = !lines.length;
+      const note = $(field + 'Note');
+      note.textContent = bad && items.length ? `기준표에 없는 항목이 든 ${bad}줄(빨간 줄)은 더하지 않습니다.` : '';
+      note.hidden = !note.textContent;
+    };
+    table('follow', c => ({cells: [pairLabel(c[0], c[1]), pairLabel(c[2], c[3]), c[4] || ''], ok: !items.length || hasItem(c[0], c[1]) && hasItem(c[2], c[3])}));
+    table('repeat', c => ({cells: [c[0], pairLabel(c[1], c[2]), c[3] || ''], ok: !items.length || hasItem(c[1], c[2])}));
+  }
+
+  const addLine = async (field, line) => {
+    if (!await mutate(n => { n[field] = [...(n[field] || []), line]; }, field)) return false;
+    return true;
+  };
+  const showAutoErr = (field, msg) => { document.querySelector(`#settingsView [data-err="${field}"]`).textContent = msg; };
+
+  async function addFollow() {
+    const a = $('fromPick').picked, b = $('toPick').picked;
+    if (!a || !b) { showAutoErr('follow', '기준 항목과 추가할 항목을 목록에서 고르세요.'); return; }
+    const work = $('toWork').value;
+    if (await addLine('follow', [a.gubun, a.detail, b.gubun, b.detail, ...(work ? [work] : [])].join('\t'))) {
+      $('toPick').picked = null; $('toPick').value = ''; fillWorks($('toWork'), $('toPick'));
+    }
+  }
+  async function addRepeat() {
+    const p = $('repPick').picked, day = $('day').value.trim();
+    if (!p) { showAutoErr('repeat', '항목을 목록에서 고르세요.'); return; }
+    const monthly = $('cycle').value === '매월';
+    if (monthly && day && !(+day >= 1 && +day <= 31)) { showAutoErr('repeat', '날짜는 1부터 31까지입니다.'); return; }
+    const cycle = monthly && day ? `매월 ${+day}일` : $('cycle').value, work = $('repWork').value;
+    if (await addLine('repeat', [cycle, p.gubun, p.detail, ...(work ? [work] : [])].join('\t'))) {
+      $('repPick').picked = null; $('repPick').value = ''; fillWorks($('repWork'), $('repPick'));
+    }
+  }
+  function wireAuto() {
+    for (const id of ['fromPick', 'toPick', 'repPick']) wireCombo($(id));
+    $('toPick').onpicked = () => fillWorks($('toWork'), $('toPick'));
+    $('repPick').onpicked = () => fillWorks($('repWork'), $('repPick'));
+    fillWorks($('toWork'), $('toPick'));
+    fillWorks($('repWork'), $('repPick'));
+    $('cycle').onchange = () => { $('day').hidden = $('cycle').value !== '매월'; };
+    $('followAdd').onclick = addFollow;
+    $('repeatAdd').onclick = addRepeat;
   }
 
   // 저장된 묶음 목록. 기준표와 다른 칸은 빨갛게 보이고, 칸을 고치면 바로 저장한다.
@@ -606,11 +730,7 @@ const Settings = (() => {
 
   function wire() {
     $('saveB').onclick = saveBundles;
-    for (const field of ['follow', 'repeat']) {
-      $(field).oninput = () => { $(field).dataset.dirty = '1'; };
-      $(field).addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); $(field).setRangeText('\t', $(field).selectionStart, $(field).selectionEnd, 'end'); $(field).dataset.dirty = '1'; } });
-      $(field + 'Save').onclick = () => saveAuto(field);
-    }
+    wireAuto();
     $('clearB').onclick = () => { if (confirm(`묶음 ${(cur.bundles || []).length}줄을 모두 지울까요?`)) mutate(n => { n.bundles = []; }, 'bundles'); };
     $('addWord').onclick = () => { takeWord(); render(); $('word').focus(); };
     enterClicks($('word'), $('addWord'));

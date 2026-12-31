@@ -402,7 +402,7 @@ function rowRec(r) {
 // 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
 function manualRec(r, i) {
   return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
-    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok, moved: !!r.moved, ...(r.gen ? {gen: r.gen} : {}),
+    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok, moved: !!r.moved, ...(r.gen ? {gen: r.gen, genText: r.genText} : {}),
     ...(r.raw ? {raw: true, sub: r.sub, status: r.status, note: r.note, unsure: r.unsure} : {})};
 }
 
@@ -418,6 +418,7 @@ function manualFromRec(rec) {
   r.edited.time = rec.timeEdited === true;
   r.moved = rec.moved === true;
   if (typeof rec.gen === 'string') r.gen = rec.gen;
+  if (typeof rec.genText === 'string') r.genText = rec.genText;
   r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || namedRef(rec.ref.gubun, rec.ref.detail, r.text) : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
   if (rec.raw === true) {
@@ -728,9 +729,7 @@ function updateDay(date) {
 // 설정의 하루 목표를 읽는다. 읽지 못하면 지금 값을 쓴다.
 async function loadTarget() {
   try {
-    const c = await Settings.fetchConfig();
-    if (c && Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
-    if (c) { Grid.setInfra(c.infra); Grid.setBundles(c.bundles); setAutoRules(c.follow, c.repeat); }
+    applyConfig(await Settings.fetchConfig());
   } catch { /* 합계는 보여 주기만 한다 */ }
 }
 // 설정 화면에서 돌아오면 목표가 바뀌었을 수 있다.
@@ -810,8 +809,40 @@ function setAutoRules(follow, repeat) {
       return {line, daily: cycle === '매일', monthly: !!m, day: m && m[1] ? +m[1] : 0, gubun, detail, work};
     }),
   };
+  pruneAuto(new Set([...(follow || []), ...(repeat || [])]));
   scheduleAuto();
 }
+
+// 지우거나 바꾼 규칙이 더한 행은, 손대지 않았으면 걷어낸다. 그 규칙의 기록도 지워 다시 등록하면 새로 더한다.
+function pruneAuto(lines) {
+  const alive = key => {
+    const kind = key.slice(0, 2);
+    if (kind === 'f|') return [...lines].some(l => key.endsWith('|' + l));
+    return [...lines].some(l => key.startsWith(kind + l + '|'));
+  };
+  for (const key of autoDone) if (!alive(key)) autoDone.delete(key);
+  const stale = rows.filter(r => r.gen && !alive(r.gen) && !r.edited.time && !r.ok && r.genText !== undefined && r.text === r.genText);
+  if (!stale.length) return;
+  for (const r of stale) {
+    rows.splice(rows.indexOf(r), 1);
+    Grid.removed(r);
+  }
+  $('#empty').hidden = rows.length > 0;
+  renderDays();
+  summarize();
+  lockButtons();
+  touchDraft();
+}
+
+// 설정을 저장하면 표에 바로 반영한다.
+function applyConfig(c) {
+  if (!c) return;
+  if (Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
+  Grid.setInfra(c.infra);
+  Grid.setBundles(c.bundles);
+  setAutoRules(c.follow, c.repeat);
+}
+
 function scheduleAuto() {
   if (!autoRules.follow.length && !autoRules.repeat.length) return;
   clearTimeout(autoTimer);
@@ -824,6 +855,7 @@ function makeAuto(ref, work, date, from, key) {
   Object.assign(r, {ref, gubun: ref.gubun, text: work || ref.template, gen: key});
   if (from) for (const f of ['infra', 'user', 'dept', 'no']) r[f] = from[f];
   r.edited.ref = r.edited.text = true;
+  r.genText = r.text;
   return r;
 }
 
