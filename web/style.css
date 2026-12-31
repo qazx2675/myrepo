@@ -63,6 +63,7 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid td{border-bottom:1px solid var(--line);padding:2px 3px;white-space:nowrap}
 .grid tr{scroll-margin-top:34px}
 .grid tr.on td{background:#eef3ff}
+.grid tbody td.sel{background:#cfe0ff;box-shadow:inset 0 0 0 1px var(--tool)}
 .grid td.idx{color:var(--sub);text-align:right}
 .grid td.no{font-weight:700}
 .grid td.mark{white-space:nowrap;min-width:112px}
