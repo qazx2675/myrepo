@@ -443,6 +443,13 @@ func ReadReference(path string) ([]RefRow, RefSheet, error) {
 				firstAt, outAt := 0, 0
 				for i, n := 1, int(getNum(sheets, "Count")); i <= n && out == nil; i++ {
 					err := with(sheets, "Item", func(ws *ole.IDispatch) error {
+						block, ok, err := readBlockSheet(ws)
+						if err != nil || ok {
+							if err == nil {
+								out, outAt = block, i
+							}
+							return err
+						}
 						got, err := readRefSheetRows(ws)
 						if err != nil {
 							return err
@@ -479,6 +486,19 @@ func ReadReference(path string) ([]RefRow, RefSheet, error) {
 		return nil, RefSheet{}, refError(abs)
 	}
 	return out, sheet, nil
+}
+
+// readBlockSheet 는 블록 모양 기준표 시트를 읽는다. 그 모양이 아니면 ok 가 거짓이다.
+func readBlockSheet(ws *ole.IDispatch) (out []RefRow, ok bool, err error) {
+	rows, cols, err := usedEnd(ws)
+	if err != nil || rows < 3 {
+		return nil, false, err
+	}
+	grid, err := readBlock(ws, "Value2", addr(1, 1, min(rows, maxBlockRows), min(max(cols, 1), maxBlockCols)))
+	if err != nil {
+		return nil, false, err
+	}
+	return blockRefs(grid)
 }
 
 // readRefSheetRows 는 시트 한 장의 기준표 행을 읽는다. D 열에 수식이 있을 때만 수식 글을 따로 읽는다.

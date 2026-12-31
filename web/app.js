@@ -607,6 +607,21 @@ async function choose(r, ref) {
 
 const refOf = x => ({gubun: x.gubun, detail: x.detail, template: x.template});
 
+// 묶음을 고르면 구분과 세부내용만 바꾼다. 작업내용, 처리시간 같은 나머지 값은 지금 그대로 둔다.
+function applyBundle(r, ref) {
+  r.seq++; // 늦게 오는 항목 채우기가 글을 바꾸지 않게 한다
+  r.ref = ref;
+  r.gubun = ref.gubun;
+  if (r.raw) r.sub = ref.detail;
+  r.edited.ref = r.edited.text = r.edited.time = true; // 다시 만들어도 지금 값을 지킨다
+  r.unsure = r.ok = r.needSlots = r.needTime = false;
+  r.undo = null;
+  Grid.refresh(r);
+  updateDay(r.date);
+  summarize();
+  touchDraft();
+}
+
 // ---------- 날짜별 처리시간 합계 (보여 주기만 한다. 시간을 바꾸지 않는다) ----------
 
 let target = 450;   // 하루 목표(분). 설정의 값이다
@@ -791,7 +806,7 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
+  choose, bundle: applyBundle, add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
 Complete.init($('#b'), (field, text) => api('complete', {field, text}).then(r => (r && r.rest) || ''));

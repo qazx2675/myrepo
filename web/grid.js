@@ -564,7 +564,7 @@ const Grid = (() => {
     const r = tr._r;
     let prev;
     if (c === 'i') { openPop(r, 'item', t, t.value); return; } // 글자를 치면 목록을 거른다
-    if (c === 'bundle') { const b = bundles[+t.value]; if (t.value !== '' && b) hooks.choose(r, refs[b.row]); return; }
+    if (c === 'bundle') { const b = bundles[+t.value]; if (t.value !== '' && b) hooks.bundle(r, refs[b.row]); else showBundle(r); return; }
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, t.value);
       if (r.inf) r.inf = shiftAuto([r.inf], r.text, t.value)[0] || null; // 고친 부분에 걸치면 인프라 자리를 잃는다
