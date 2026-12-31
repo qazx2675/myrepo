@@ -9,7 +9,7 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음'};
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가'};
   const MAX_FILE = 1 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
@@ -26,7 +26,7 @@ const Settings = (() => {
   let pendingFile = null, pendingInfo = null;
 
   const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, phrases: c.phrases, weights: c.weights,
-    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || []});
+    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || [], follow: c.follow || [], repeat: c.repeat || []});
   // 목록·점수에 영향이 있는 값. 이 값이 바뀌었으면 돌아갈 때 행을 다시 제안한다.
   const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local]);
   // 모든 상세 내용의 점수에 영향이 있는 값. 바꾸기 전에 다른 글의 변화를 본다.
@@ -443,6 +443,25 @@ const Settings = (() => {
     $('undo').hidden = !cur.hasBackup;
     renderItems();
     renderBundles();
+    renderAuto();
+  }
+
+  // 자동 추가 목록은 글 상자에 전체를 두고 고친다. 기준표에 없는 항목이 든 줄은 알려 준다.
+  function renderAuto() {
+    const known = new Set(items.filter(x => x.detail).map(x => Grid.tight(x.gubun + x.detail)));
+    for (const [field, pairs] of [['follow', [[0, 1], [2, 3]]], ['repeat', [[1, 2]]]]) {
+      const lines = cur[field] || [], box = $(field);
+      if (document.activeElement !== box && !box.dataset.dirty) box.value = lines.join('\n');
+      const bad = known.size ? lines.filter(l => { const c = l.split('\t').map(v => v.trim()); return pairs.some(([g, d]) => !known.has(Grid.tight(c[g] + c[d]))); }) : [];
+      const note = $(field + 'Note');
+      note.textContent = bad.length ? `기준표에 없는 항목이 든 줄 ${bad.length}개는 더하지 않습니다: ${bad.slice(0, 3).map(l => l.replace(/\t/g, ' / ')).join(' | ')}` : '';
+      note.hidden = !bad.length;
+    }
+  }
+
+  async function saveAuto(field) {
+    const box = $(field), lines = box.value.split('\n').map(v => v.replace(/\r$/, '')).filter(v => v.trim());
+    if (await mutate(n => { n[field] = lines; }, field)) { delete box.dataset.dirty; render(); }
   }
 
   // 저장된 묶음 목록. 기준표와 다른 칸은 빨갛게 보이고, 칸을 고치면 바로 저장한다.
@@ -587,6 +606,11 @@ const Settings = (() => {
 
   function wire() {
     $('saveB').onclick = saveBundles;
+    for (const field of ['follow', 'repeat']) {
+      $(field).oninput = () => { $(field).dataset.dirty = '1'; };
+      $(field).addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); $(field).setRangeText('\t', $(field).selectionStart, $(field).selectionEnd, 'end'); $(field).dataset.dirty = '1'; } });
+      $(field + 'Save').onclick = () => saveAuto(field);
+    }
     $('clearB').onclick = () => { if (confirm(`묶음 ${(cur.bundles || []).length}줄을 모두 지울까요?`)) mutate(n => { n.bundles = []; }, 'bundles'); };
     $('addWord').onclick = () => { takeWord(); render(); $('word').focus(); };
     enterClicks($('word'), $('addWord'));

@@ -44,6 +44,10 @@ type Settings struct {
 	UseHistory  bool     `json:"useHistory"`
 	// Bundles 는 "구분 세부내용 [묶음이름]" 줄이다. 표에서 묶음이름을 고르면 그 항목이 된다.
 	Bundles []string `json:"bundles"`
+	// Follow 는 "구분 탭 세부내용 탭 추가구분 탭 추가세부내용 [탭 작업내용]" 줄이다. 그 항목의 행 아래에 행을 더한다.
+	Follow []string `json:"follow"`
+	// Repeat 는 "주기 탭 구분 탭 세부내용 [탭 작업내용]" 줄이다. 주기는 매일, 매월, 매월 15일 이다.
+	Repeat []string `json:"repeat"`
 	// Local 은 상세 내용 하나에만 쓰는 가중치다. 내보내는 설정 파일에는 넣지 않는다.
 	Local []LocalWeights `json:"local"`
 }
@@ -51,7 +55,7 @@ type Settings struct {
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
 	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
-		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}}
+		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}, Follow: []string{}, Repeat: []string{}}
 }
 
 // Cfg 는 저장된 설정을 준다. 저장한 적이 없으면 기본값이다. 목록은 nil 이 아니다.
@@ -62,6 +66,8 @@ func (d Data) Cfg() Settings {
 	c := *d.Settings
 	c.Infra = append([]string{}, c.Infra...)
 	c.Bundles = append([]string{}, c.Bundles...)
+	c.Follow = append([]string{}, c.Follow...)
+	c.Repeat = append([]string{}, c.Repeat...)
 	c.Phrases = append([]string{}, c.Phrases...)
 	c.Weights = append([]Weight{}, c.Weights...)
 	c.Ignore = append([]string{}, c.Ignore...)
@@ -78,6 +84,22 @@ func (d Data) Cfg() Settings {
 
 // cleanList 는 줄마다 공백을 다듬고, 줄바꿈은 공백 하나로 합치고, 빈 줄과 같은 줄(대소문자 구분)을 없앤다.
 // 순서는 그대로다. 글자 수가 maxRunes 를 넘는 줄이 있으면 오류다.
+var reCycle = regexp.MustCompile(`^(매일|매월(\s*([1-9]|[12][0-9]|3[01])\s*일?)?)$`)
+
+// filledCells 는 탭으로 나눈 처음 n 칸이 모두 찼는지 본다.
+func filledCells(line string, n int) bool {
+	cells := strings.Split(line, "\t")
+	if len(cells) < n {
+		return false
+	}
+	for _, c := range cells[:n] {
+		if strings.TrimSpace(c) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func validBundle(line string) bool {
 	if !strings.Contains(line, "\t") {
 		return reBundle.MatchString(line)
@@ -258,6 +280,24 @@ func NormalizeSettings(in Settings) (Settings, error) {
 			return Settings{}, inField("bundles", fmt.Errorf("묶음 줄은 구분, 세부내용, 묶음이름을 탭으로 나눠 적어야 합니다(엑셀에서 세 칸을 복사): %s", line))
 		}
 	}
-	return Settings{Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
+	follow, err := cleanList("아래 행 자동 추가", in.Follow, maxBundles, maxBundleRunes)
+	if err != nil {
+		return Settings{}, inField("follow", err)
+	}
+	for _, line := range follow {
+		if !filledCells(line, 4) {
+			return Settings{}, inField("follow", fmt.Errorf("구분, 세부내용, 추가할 구분, 추가할 세부내용 네 칸이 필요합니다: %s", line))
+		}
+	}
+	repeat, err := cleanList("반복 추가", in.Repeat, maxBundles, maxBundleRunes)
+	if err != nil {
+		return Settings{}, inField("repeat", err)
+	}
+	for _, line := range repeat {
+		if !filledCells(line, 3) || !reCycle.MatchString(strings.TrimSpace(strings.Split(line, "\t")[0])) {
+			return Settings{}, inField("repeat", fmt.Errorf("주기(매일, 매월, 매월 15일), 구분, 세부내용 세 칸이 필요합니다: %s", line))
+		}
+	}
+	return Settings{Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory, Local: local}, nil
 }

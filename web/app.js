@@ -402,7 +402,7 @@ function rowRec(r) {
 // 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
 function manualRec(r, i) {
   return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
-    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok, moved: !!r.moved,
+    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok, moved: !!r.moved, ...(r.gen ? {gen: r.gen} : {}),
     ...(r.raw ? {raw: true, sub: r.sub, status: r.status, note: r.note, unsure: r.unsure} : {})};
 }
 
@@ -417,6 +417,7 @@ function manualFromRec(rec) {
   if (['ref', 'common', 'past', 'times'].includes(rec.timeFrom)) r.timeFrom = rec.timeFrom;
   r.edited.time = rec.timeEdited === true;
   r.moved = rec.moved === true;
+  if (typeof rec.gen === 'string') r.gen = rec.gen;
   r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || namedRef(rec.ref.gubun, rec.ref.detail, r.text) : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
   if (rec.raw === true) {
@@ -729,7 +730,7 @@ async function loadTarget() {
   try {
     const c = await Settings.fetchConfig();
     if (c && Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
-    if (c) Grid.setInfra(c.infra); Grid.setBundles(c.bundles);
+    if (c) { Grid.setInfra(c.infra); Grid.setBundles(c.bundles); setAutoRules(c.follow, c.repeat); }
   } catch { /* 합계는 보여 주기만 한다 */ }
 }
 // 설정 화면에서 돌아오면 목표가 바뀌었을 수 있다.
@@ -796,6 +797,85 @@ $('#balUndo').onclick = () => {
   closeBalance();
   say($('#balMsg'), `${back.length}건의 날짜를 되돌렸습니다.`);
 };
+
+// ---------- 자동 추가 행 ----------
+// 설정의 "아래 행 자동 추가"와 "반복 추가"를 표에 적용한다. 한 번 더한 것은 done 에 남겨 지워도 다시 더하지 않는다.
+let autoRules = {follow: [], repeat: []}, autoDone = new Set(), autoTimer = 0;
+const cellsOf = line => line.split('\t').map(v => v.trim());
+function setAutoRules(follow, repeat) {
+  autoRules = {
+    follow: (follow || []).map(line => { const [g, d, g2, d2, work = ''] = cellsOf(line); return {line, key: Grid.tight(g + d), gubun: g2, detail: d2, work}; }),
+    repeat: (repeat || []).map(line => {
+      const [cycle, gubun, detail, work = ''] = cellsOf(line), m = /^매월\s*(\d*)\s*일?$/.exec(cycle);
+      return {line, daily: cycle === '매일', monthly: !!m, day: m && m[1] ? +m[1] : 0, gubun, detail, work};
+    }),
+  };
+  scheduleAuto();
+}
+function scheduleAuto() {
+  if (!autoRules.follow.length && !autoRules.repeat.length) return;
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(runAuto, 300);
+}
+const itemKey = r => r.ref ? Grid.tight(r.ref.gubun + r.ref.detail) : r.raw && r.sub ? Grid.tight((r.gubun || '') + r.sub) : '';
+
+function makeAuto(ref, work, date, from, key) {
+  const r = newManual(date);
+  Object.assign(r, {ref, gubun: ref.gubun, text: work || ref.template, gen: key});
+  if (from) for (const f of ['infra', 'user', 'dept', 'no']) r[f] = from[f];
+  r.edited.ref = r.edited.text = true;
+  return r;
+}
+
+async function runAuto() {
+  await Grid.idle(); // 한글 조합 중에는 표를 바꾸지 않는다
+  const added = [];
+  const add = (r, at) => { rows.splice(at, 0, r); added.push(r); };
+  for (const src of rows.filter(r => !r.gen)) {
+    const key = itemKey(src);
+    if (!key) continue;
+    for (const rule of autoRules.follow.filter(x => x.key === key)) {
+      const id = `f|${src.key}|${rule.line}`, ref = namedRef(rule.gubun, rule.detail, rule.work);
+      if (autoDone.has(id) || !ref || rows.length >= MAX_ROWS) continue;
+      autoDone.add(id);
+      let at = rows.indexOf(src) + 1;
+      while (at < rows.length && rows[at].gen && rows[at].gen.startsWith(`f|${src.key}|`)) at++;
+      add(makeAuto(ref, rule.work, src.date, src, id), at);
+    }
+  }
+  const dates = [...new Set(rows.filter(r => !r.gen && Pure.validDate(r.date)).map(r => r.date))].sort();
+  for (const rule of autoRules.repeat) {
+    const ref = namedRef(rule.gubun, rule.detail, rule.work);
+    if (!ref || !(rule.daily || rule.monthly)) continue;
+    const spans = rule.daily ? dates : [...new Set(dates.map(d => d.slice(0, 7)))];
+    for (const span of spans) {
+      const id = `${rule.daily ? 'd' : 'm'}|${rule.line}|${span}`;
+      if (autoDone.has(id) || rows.length >= MAX_ROWS) continue;
+      autoDone.add(id);
+      let date = span;
+      if (rule.monthly) {
+        const [y, m] = span.split('-').map(Number), last = new Date(y, m, 0).getDate();
+        date = rule.day ? `${span}-${String(Math.min(rule.day, last)).padStart(2, '0')}` : dates.find(d => d.startsWith(span));
+      }
+      const same = r => r.date.startsWith(span) && itemKey(r) === Grid.tight(ref.gubun + ref.detail) && (!rule.work || squashName(r.text) === squashName(rule.work));
+      if (rows.some(same)) continue; // 이미 적은 것이 있다
+      const from = rows.find(r => r.date === date) || rows.find(r => r.date.startsWith(span.slice(0, 7)));
+      let at = rows.length;
+      for (let i = rows.length - 1; i >= 0; i--) if (rows[i].date === date) { at = i + 1; break; }
+      const r = makeAuto(ref, rule.work, date, null, id);
+      if (from) { r.user = from.user; r.dept = from.dept; }
+      add(r, at);
+    }
+  }
+  if (!added.length) return;
+  Grid.insertedMany(added);
+  $('#empty').hidden = true;
+  renderDays();
+  summarize();
+  lockButtons();
+  touchDraft();
+  fillTimes();
+}
 
 // ---------- 직접 더한 행 ----------
 
@@ -937,6 +1017,7 @@ $('#guideCopy').onclick = async () => {
 };
 
 function summarize() {
+  scheduleAuto();
   const c = Grid.counts();
   put($('#sum'), c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '');
   put($('#summary'), c.total ? '이대로 만들어도 되며, 비어 있거나 OO가 남은 칸은 엑셀에서 노란색으로 표시합니다.' : '');
@@ -1009,7 +1090,7 @@ let genBusy = false;
 let revStale = false;  // 창을 떠나며 보낸 저장의 새 번호를 모름
 
 function setSave(text, isError) { say($('#saveMsg'), text, isError); }
-const snapshot = () => ({text: $('#targets').value, rows: rows.map((r, i) => r.manual ? manualRec(r, i) : rowRec(r)).filter(Boolean)});
+const snapshot = () => ({text: $('#targets').value, rows: [...rows.map((r, i) => r.manual ? manualRec(r, i) : rowRec(r)).filter(Boolean), ...(autoDone.size && rows.length ? [{key: '#auto', done: [...autoDone]}] : [])]});
 
 // 수정이 생겼음을 알린다. 500ms 뒤에 저장한다. 저장이 실패한 동안은 5초마다 다시 하는 쪽에 맡긴다.
 function touchDraft() {
@@ -1108,6 +1189,7 @@ $('#restartYes').onclick = async () => {
   dirty = saveFailed = stopped = false;
   $('#targets').value = '';
   rows = [];
+  autoDone = new Set();
   Grid.render(rows);
   renderDays();
   $('#empty').hidden = false;
@@ -1160,6 +1242,8 @@ async function start() {
   $('#targets').value = draft.text;
   $('#resume').hidden = false;
   const recs = Array.isArray(draft.rows) ? draft.rows.filter(x => x && typeof x === 'object' && typeof x.key === 'string') : [];
-  await rebuild(recs.filter(x => !x.manual).map(recToOld), recs.filter(x => x.manual));
+  const auto = recs.find(x => x.key === '#auto');
+  autoDone = new Set(auto && Array.isArray(auto.done) ? auto.done : []);
+  await rebuild(recs.filter(x => !x.manual && x !== auto).map(recToOld), recs.filter(x => x.manual));
 }
 start();

@@ -275,7 +275,7 @@ const Grid = (() => {
     else setText(u.numCell, r.no);
     refreshTime(r);
     u.tagManual.hidden = !r.manual;
-    setText(u.tagManual, !r.raw ? '직접 추가' : r.blank ? '빈 줄' : '붙여넣음');
+    setText(u.tagManual, r.gen ? '자동 추가' : !r.raw ? '직접 추가' : r.blank ? '빈 줄' : '붙여넣음');
     const note = r.raw ? [r.status, r.note].filter(Boolean).join(' / ') : '';
     u.tagNote.hidden = !note;
     setText(u.tagNote, note.length > 20 ? note.slice(0, 20) + '…' : note);
@@ -413,7 +413,7 @@ const Grid = (() => {
   function setHi(n) {
     const rows_ = pop.querySelectorAll('.opt');
     if (!rows_.length) return;
-    P.hi = Math.max(-1, Math.min(rows_.length - 1, n));
+    P.hi = Math.max(P.kb ? 0 : -1, Math.min(rows_.length - 1, n));
     rows_.forEach((e, k) => e.classList.toggle('hi', k === P.hi));
     if (P.hi >= 0) rows_[P.hi].scrollIntoView({block: 'nearest'});
   }
@@ -911,9 +911,11 @@ const Grid = (() => {
       return;
     }
     if (popKey(e)) return;
+    if ((c === 'user' || c === 'dept') && e.altKey && e.key === 'ArrowDown') { e.preventDefault(); suggestPeople(tr._r, t, 0); return; }
     if ((c === 'i' || c === 'infra' || c === 't' || c === 'bundle') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
       e.preventDefault();
       openPop(tr._r, c === 'infra' || c === 'bundle' ? c : 'item', t, '');
+      if (P && P.input === t) { P.kb = true; if (P.hi < 0) setHi(0); }
       return;
     }
     tabbing = e.key === 'Tab';
@@ -1141,6 +1143,15 @@ const Grid = (() => {
       renumber();
       applyFilter(true);
       return tr;
+    },
+    // 여러 행을 한 번에 끼운다. 아래 줄부터 만들면 바로 아래 줄은 이미 화면에 있다.
+    insertedMany(list) {
+      for (const r of [...list].sort((x, y) => rows.indexOf(y) - rows.indexOf(x))) {
+        const at = rows.indexOf(r), tr = makeRow(r, at + 1), next = rows[at + 1];
+        tbody.insertBefore(tr, next ? next.ui.tr : null);
+      }
+      renumber();
+      applyFilter(true);
     },
     removed(r) {
       if (r.ui) r.ui.tr.remove();

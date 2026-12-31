@@ -191,6 +191,19 @@ LDAP 설정 변경 부탁드립니다.
     <datalist id="st-gubuns"></datalist><datalist id="st-details"></datalist>
     <p class="err" data-err="bundles" role="alert"></p>
   </section>
+  <section class="card">
+    <div class="head"><h2>7. 자동 추가</h2><span class="badge">한 줄에 하나, 칸은 탭</span></div>
+    <p class="note"><b>아래 행 자동 추가</b>: 구분, 세부내용, 추가할 구분, 추가할 세부내용, (작업내용). 그 항목의 행이 생기면 바로 아래에 더합니다.</p>
+    <textarea id="st-follow" rows="4" spellcheck="false" aria-label="아래 행 자동 추가" placeholder="구분&#9;세부내용&#9;추가구분&#9;추가세부내용&#9;작업내용"></textarea>
+    <div class="row"><button type="button" class="add" id="st-followSave">저장</button></div>
+    <p id="st-followNote" class="note warnnote" role="status" hidden></p>
+    <p class="err" data-err="follow" role="alert"></p>
+    <p class="note"><b>반복 추가</b>: 주기(매일, 매월, 매월 15일), 구분, 세부내용, (작업내용). 표에 있는 날짜에 더합니다.</p>
+    <textarea id="st-repeat" rows="4" spellcheck="false" aria-label="반복 추가" placeholder="매일&#9;구분&#9;세부내용&#9;작업내용&#10;매월 1일&#9;구분&#9;세부내용"></textarea>
+    <div class="row"><button type="button" class="add" id="st-repeatSave">저장</button></div>
+    <p id="st-repeatNote" class="note warnnote" role="status" hidden></p>
+    <p class="err" data-err="repeat" role="alert"></p>
+  </section>
 </div>
 </div>
 <dialog id="st-dExp"><h2>설정 파일로 내보내기</h2><p class="note">받은 사람이 [설정 파일 가져오기]로 그대로 쓸 수 있습니다. 넣을 항목을 고르세요.</p>
