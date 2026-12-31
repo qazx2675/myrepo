@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -121,12 +122,15 @@ func numbersIn(no string) []string {
 	return append([]string{incKey(no)}, strings.FieldsFunc(incKey(no), func(r rune) bool { return strings.ContainsRune(" ,;/\t\r\n", r) })...)
 }
 
-// NewPast 는 색인을 만든다. 글을 다듬는 일이 대부분이라 CPU 수만큼 나누어 한다.
+// pastWorkers 는 과거 색인에 쓰는 작업 수다. 켜자마자 창이 뜨는 동안 만들므로 코어 하나는 남겨 둔다.
+func pastWorkers(cpus int) int { return max(1, cpus-1) }
+
+// NewPast 는 색인을 만든다. 글을 다듬는 일이 대부분이라 여러 코어로 나누어 한다.
 func NewPast(hist []HistRow) *Past {
 	p := &Past{total: len(hist), pairs: map[string]int32{}, nums: map[string]struct{}{}}
 	norm, units, frags := make([]string, len(hist)), make([][]uint64, len(hist)), make([][]string, len(hist))
 	const chunk = 500
-	ok := eachParallel((len(hist)+chunk-1)/chunk, func(c int) {
+	ok := eachLimited(pastWorkers(runtime.NumCPU()), (len(hist)+chunk-1)/chunk, func(c int) {
 		for i := c * chunk; i < min((c+1)*chunk, len(hist)); i++ {
 			norm[i], units[i] = normalize(hist[i].Work), unitKeys(textItems(hist[i].Work))
 			frags[i] = fragments(hist[i].Work, hist[i].No)

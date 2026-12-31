@@ -213,9 +213,12 @@ func (s *Server) begin(w http.ResponseWriter) bool {
 
 // eachParallel 은 fn(0)~fn(n-1) 을 CPU 수만큼 나누어 부른다. 과거 자료가 많으면 제안이 느리기 때문이다.
 // 하나라도 패닉이 나면 false 를 주고, 프로그램은 계속된다.
-func eachParallel(n int, fn func(i int)) bool {
+func eachParallel(n int, fn func(i int)) bool { return eachLimited(runtime.NumCPU(), n, fn) }
+
+// eachLimited 는 eachParallel 과 같고 한 번에 limit 개까지만 돌린다.
+func eachLimited(limit, n int, fn func(i int)) bool {
 	var failed atomic.Bool
-	workers := make(chan struct{}, runtime.NumCPU())
+	workers := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for i := range n {
 		workers <- struct{}{}
