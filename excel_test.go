@@ -245,7 +245,7 @@ func checkSample(t *testing.T, wb, ws *ole.IDispatch, first int) {
 			}
 		}
 	}
-	if rows, _, _ := usedEnd(ws); rows != first+3 {
+	if rows := tableEnd(t, ws); rows != first+3 {
 		t.Errorf("끝 행 %d, want %d", rows, first+3)
 	}
 	with(wb, "Sheets", func(s *ole.IDispatch) error {
@@ -254,6 +254,21 @@ func checkSample(t *testing.T, wb, ws *ole.IDispatch, first int) {
 		}
 		return nil
 	})
+}
+
+// tableEnd 는 표(A~I열)에 값이 있는 끝 행이다. 오른쪽 날짜별 통계는 표보다 아래까지 이어지므로 시트의 끝 행을 쓰지 않는다.
+func tableEnd(t *testing.T, ws *ole.IDispatch) (end int) {
+	t.Helper()
+	rows, _, err := usedEnd(ws)
+	must(t, err)
+	grid, err := readBlock(ws, "Value2", addr(1, 1, rows, 9))
+	must(t, err)
+	for r, line := range grid {
+		if strings.Join(line, "") != "" {
+			end = r + 1
+		}
+	}
+	return end
 }
 
 // checkNoLeak 은 결과 파일에 외부 연결과 과거 내용이 없는지 zip 안까지 본다.
@@ -558,7 +573,7 @@ func TestExcelWriteResult(t *testing.T) {
 				t.Error(again)
 			}
 			inspect(t, again, func(_, ws *ole.IDispatch) {
-				if rows, _, _ := usedEnd(ws); rows != 5 {
+				if rows := tableEnd(t, ws); rows != 5 {
 					t.Errorf("한 행 결과의 끝 행 %d", rows)
 				}
 			})

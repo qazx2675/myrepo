@@ -515,6 +515,7 @@ function setTime(r, time, from) {
 }
 
 async function fillTimes() {
+  if (later) { later.add(fillTimes); return; }
   let changed = false;
   const ask = new Map(); // 기준표 행마다 한 번만 묻는다
   for (const r of rows) {
@@ -777,6 +778,7 @@ function renderDays() {
 
 // 한 줄을 고치면 그 날짜의 글만 바꾼다. 날짜가 새로 생기거나 없어지면 순서 때문에 다시 그린다.
 function updateDay(date) {
+  if (later) { later.add(renderDays); return; }
   if (!Pure.validDate(date)) return;
   const d = Pure.dayOf(rows, date), has = dayEls.has(date);
   if (!d.count === has) { renderDays(); return; }
@@ -885,10 +887,7 @@ const untouched = r => !r.ok && !['time', 'date', 'infra', 'user', 'dept'].some(
 
 function dropAuto(stale) {
   if (!stale.length) return;
-  for (const r of stale) {
-    rows.splice(rows.indexOf(r), 1);
-    Grid.removed(r);
-  }
+  takeOut(stale);
   $('#empty').hidden = rows.length > 0;
   renderDays();
   summarize();
@@ -1005,60 +1004,57 @@ function addManual(after) {
   Grid.activate(r);
   r.ui.i.focus();
   r.ui.tr.scrollIntoView({block: 'nearest'});
-  undoAdd(r, last, 'i');
+  undoAdd([r], last, 'i');
   updateDay(r.date);
   summarize();
   lockButtons();
   touchDraft();
 }
 
-function removeManual(r) {
-  const at = rows.indexOf(r);
-  if (at < 0) return;
-  rows.splice(at, 1);
-  Grid.removed(r);
-  const near = rows[Math.min(at, rows.length - 1)];
-  if (near) near.ui.t.focus();
-  $('#empty').hidden = rows.length > 0;
-  updateDay(r.date);
-  summarize();
-  lockButtons();
-  touchDraft();
-}
 $('#addManual').onclick = () => addManual(Grid.current());
 
 // ---------- Ctrl + 행 추가, Ctrl - 행 삭제 (엑셀처럼) ----------
 const focusCell = (r, c) => {
-  const box = r && r.ui && (r.ui.tr.querySelector(`[data-c="${c}"]`) || r.ui.i);
+  const box = r && r.ui && (r.ui[c] || r.ui.i);
   if (box) { Grid.activate(r); box.focus(); } else $('#addManual').focus();
 };
-// 2-3: 방금 더한 행은 Ctrl+Z 로 없앤다. 그 뒤에 고치면 되돌리기는 사라진다.
-function undoAdd(r, back, col) {
+function takeOut(list) {
+  const gone = new Set(list), rest = rows.filter(r => !gone.has(r));
+  rows.length = 0;
+  for (const r of rest) rows.push(r);
+  Grid.removed(list);
+}
+// 2-3: 더한 행은 Ctrl+Z 로 없애고 Ctrl+Y 로 다시 넣는다.
+function undoAdd(added, back, col) {
   if (!isOn('k23')) return;
-  Grid.setUndo(() => {
-    const at = rows.indexOf(r);
-    if (at < 0) return;
-    rows.splice(at, 1);
-    Grid.removed(r);
+  const at = rows.indexOf(added[0]);
+  Grid.pushUndo(() => {
+    takeOut(added);
     focusCell(rows.includes(back) ? back : rows[Math.min(at, rows.length - 1)], col);
+    afterRows();
+  }, () => {
+    rows.splice(at, 0, ...added);
+    Grid.insertedMany(added);
+    focusCell(added[0], col);
     afterRows();
   });
 }
+// 고른 행 위에 고른 만큼 빈 행을 넣는다.
 function insertAbove(col) {
-  const cur = Grid.current();
-  if (!cur || rows.indexOf(cur) < 0) { addManual(); return; }
-  if (rows.length >= MAX_ROWS) return;
-  const r = newManual(cur.date);
-  rows.splice(rows.indexOf(cur), 0, r);
-  Grid.inserted(r);
-  focusCell(r, col);
-  undoAdd(r, cur, col);
-  updateDay(r.date);
-  summarize();
-  lockButtons();
-  touchDraft();
+  if (Grid.wholeColumn()) { say($('#genMsg'), NO_COLUMN); return; }
+  const list = Grid.selectedRows().filter(r => rows.includes(r)), cur = list[0];
+  if (!cur) { addManual(); return; }
+  const n = Math.min(list.length, MAX_ROWS - rows.length);
+  if (n < 1) { say($('#genMsg'), `표는 ${MAX_ROWS}행까지입니다.`); return; }
+  const added = Array.from({length: n}, () => newManual(cur.date));
+  rows.splice(rows.indexOf(cur), 0, ...added);
+  Grid.insertedMany(added);
+  focusCell(added[0], col);
+  if (n > 1) Grid.selectRows(added);
+  undoAdd(added, cur, col);
+  afterRows();
 }
-let restoreDeleted = null;
+const NO_COLUMN = '열은 더하거나 지울 수 없습니다. 행은 Shift+Space 로 고른 뒤 Ctrl +, Ctrl - 를 누르세요.';
 function afterRows() {
   $('#empty').hidden = rows.length > 0;
   renderDays();
@@ -1093,29 +1089,35 @@ function dropLines(gone) {
   };
 }
 function deleteRows(col) {
-  const list = Grid.selectedRows().filter(r => rows.includes(r));
+  if (Grid.wholeColumn()) { say($('#genMsg'), NO_COLUMN); return; }
+  removeRows(Grid.selectedRows(), col);
+}
+const removeManual = r => removeRows([r], 't');
+function removeRows(want, col) {
+  const pos = new Map(rows.map((r, i) => [r, i])), list = want.filter(r => pos.has(r));
   if (!list.length) return;
   const incidents = list.filter(r => !r.manual && r.line);
-  const saved = list.map(r => ({r, at: rows.indexOf(r)})).sort((a, b) => a.at - b.at);
-  for (const {r} of saved.slice().reverse()) {
-    rows.splice(rows.indexOf(r), 1);
-    Grid.removed(r);
-  }
-  const undoLines = incidents.length ? dropLines(incidents) : null;
-  if (undoLines) for (const r of rows) Grid.refresh(r);
-  restoreDeleted = () => {
-    restoreDeleted = null;
-    for (const {r, at} of saved) rows.splice(Math.min(at, rows.length), 0, r);
-    if (undoLines) undoLines();
-    Grid.insertedMany(saved.map(x => x.r));
+  const saved = list.map(r => ({r, at: pos.get(r)})).sort((a, b) => a.at - b.at);
+  let undoLines = null;
+  const remove = () => {
+    takeOut(list);
+    undoLines = incidents.length ? dropLines(incidents) : null;
     if (undoLines) for (const r of rows) Grid.refresh(r);
-    focusCell(saved[0].r, col);
+    focusCell(rows[Math.min(saved[0].at, rows.length - 1)], col);
     afterRows();
   };
-  if (rows.length) focusCell(rows[Math.min(saved[0].at, rows.length - 1)], col);
-  Grid.setUndo(restoreDeleted);
+  const restore = () => {
+    for (const {r, at} of saved) rows.splice(Math.min(at, rows.length), 0, r);
+    if (undoLines) undoLines();
+    Grid.insertedMany(list);
+    if (undoLines) for (const r of rows) Grid.refresh(r);
+    focusCell(saved[0].r, col);
+    if (list.length > 1) Grid.selectRows(saved.map(x => x.r));
+    afterRows();
+  };
+  remove();
+  Grid.pushUndo(restore, remove);
   say($('#genMsg'), incidents.length ? `${list.length}행을 지웠습니다. 2번 목록의 그 줄도 뺐습니다. Ctrl+Z 로 되살립니다.` : `${list.length}행을 지웠습니다. Ctrl+Z 로 되살립니다.`);
-  afterRows();
 }
 $('#b').addEventListener('keydown', e => {
   if (!e.ctrlKey || e.altKey || e.metaKey) return;
@@ -1128,7 +1130,7 @@ $('#b').addEventListener('keydown', e => {
   if (plus) insertAbove(col); else deleteRows(col);
 }, true);
 $('#addManual').addEventListener('keydown', e => { // 행을 모두 지운 뒤의 되돌리기
-  if (e.ctrlKey && e.code === 'KeyZ' && !rows.length && restoreDeleted) { e.preventDefault(); restoreDeleted(); }
+  if (e.ctrlKey && e.code === 'KeyZ' && !rows.length && Grid.undo()) e.preventDefault();
 });
 
 // ---------- /명령, 지난번처럼 채우기, 드래그 판단 ----------
@@ -1302,7 +1304,7 @@ for (const b of document.querySelectorAll('#pdModes button')) b.onclick = () => 
 $('.work > aside').addEventListener('keydown', e => {
   const d = digitOf(e);
   if (d) { e.preventDefault(); chooseMode(DRAG[+d]); return; }
-  if (e.ctrlKey && e.code === 'KeyZ' && Grid.undo()) e.preventDefault();
+  if (e.ctrlKey && (e.code === 'KeyZ' && Grid.undo() || e.code === 'KeyY' && Grid.redo())) e.preventDefault();
 });
 $('#pd').addEventListener('mouseup', () => {
   const sel = Pure.selectedIn($('#pd'));
@@ -1595,7 +1597,16 @@ $('#guideCopy').onclick = async () => {
   }
 };
 
+// 여러 칸을 한 번에 바꿀 때(붙여넣기, 표 전체 지우기, 되돌리기) 합계와 저장을 행마다 하지 않고 끝에 한 번만 한다.
+let later = null;
+function bulk(fn) {
+  if (later) return fn();
+  const todo = later = new Set();
+  try { return fn(); } finally { later = null; for (const f of todo) f(); }
+}
+
 function summarize() {
+  if (later) { later.add(summarize); return; }
   scheduleAuto();
   const c = Grid.counts();
   put($('#sum'), c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '');
@@ -1604,7 +1615,7 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, bundle: applyBundle, skill: applySkill,
+  choose, bundle: applyBundle, skill: applySkill, bulk, notice: text => say($('#genMsg'), text),
   panel: () => { if (teaching && teaching.row !== Grid.current()) teaching = null; paintTeach(); paintMarks(); },
   teach: teachOpen,
   activated: r => { if (dragMode && isOn('k31') && dragRow && r !== dragRow) setDragMode(''); else dragRow = r; paintMarks(); }, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
@@ -1681,6 +1692,7 @@ const snapshot = () => ({text: $('#targets').value, rows: [...rows.map((r, i) =>
 
 // 수정이 생겼음을 알린다. 500ms 뒤에 저장한다. 저장이 실패한 동안은 5초마다 다시 하는 쪽에 맡긴다.
 function touchDraft() {
+  if (later) { later.add(touchDraft); return; }
   if (stopped) return;
   dirty = true;
   if (saveFailed || genBusy) return;

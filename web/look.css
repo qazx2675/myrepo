@@ -290,3 +290,49 @@ body.lock3 #step3 aside{top:0}
 :root .st dialog>h2{margin:0 -16px 12px;padding:0 16px;font-size:14px;line-height:40px;background:var(--act);color:#fff}
 :root .st :is(.im,.imopt,.imhelp){border-radius:3px}
 :root #st-toast{border-radius:3px;background:var(--ink)}
+
+/* 엑셀처럼 고른 칸, 행 전체, 열 전체, 표 전체. 고른 행 번호와 열 제목은 진하게 한다 */
+:root .grid tbody td.sel,
+:root .grid tbody tr.rsel>td:not(.idx),
+:root .grid.cs0 tbody tr>td:nth-child(2),
+:root .grid.cs1 tbody tr>td:nth-child(3),
+:root .grid.cs2 tbody tr>td:nth-child(4),
+:root .grid.cs3 tbody tr>td:nth-child(5),
+:root .grid.cs4 tbody tr>td:nth-child(6),
+:root .grid.cs5 tbody tr>td:nth-child(7),
+:root .grid.cs6 tbody tr>td:nth-child(8),
+:root .grid.cs7 tbody tr>td:nth-child(9),
+:root .grid.cs8 tbody tr>td:nth-child(10){background:#b9cff8;box-shadow:inset 0 0 0 1px #7d9fdf}
+:root .grid thead th{cursor:pointer;user-select:none}
+:root .grid tbody td.idx{cursor:pointer;user-select:none}
+:root .grid thead th.hsel,
+:root .grid tbody td.idx.hsel,
+:root .grid.csall tbody td.idx{background:#c5d6f7;color:#12337f;font-weight:700}
+:root .grid tbody tr.rsel>td.idx,
+:root .grid.csfull tbody td.idx,
+:root .grid.csfull thead th:first-child,
+:root .grid.cs0 thead th:nth-child(2),
+:root .grid.cs1 thead th:nth-child(3),
+:root .grid.cs2 thead th:nth-child(4),
+:root .grid.cs3 thead th:nth-child(5),
+:root .grid.cs4 thead th:nth-child(6),
+:root .grid.cs5 thead th:nth-child(7),
+:root .grid.cs6 thead th:nth-child(8),
+:root .grid.cs7 thead th:nth-child(9),
+:root .grid.cs8 thead th:nth-child(10){background:#2f5fc4;color:#fff;font-weight:700}
+:root .grid tbody tr{scroll-margin-bottom:62px}
+:root .grid [data-c=no]{font-weight:400}
+/* 노란 칸을 골라도 다른 칸처럼 파란 바탕에 흰 글씨로 보인다 */
+:root .grid tbody td input.need:focus:not([data-mode]){background:#1d4ed8!important;color:#fff}
+/* 고른 범위 안의 노란 칸은 고른 동안 고른 색으로 보인다 */
+:root .grid tbody td.sel input.need:not(:focus),
+:root .grid tbody tr.rsel input.need:not(:focus),
+:root .grid.cs0 tbody tr>td:nth-child(2) input.need:not(:focus),
+:root .grid.cs1 tbody tr>td:nth-child(3) input.need:not(:focus),
+:root .grid.cs2 tbody tr>td:nth-child(4) input.need:not(:focus),
+:root .grid.cs3 tbody tr>td:nth-child(5) input.need:not(:focus),
+:root .grid.cs4 tbody tr>td:nth-child(6) input.need:not(:focus),
+:root .grid.cs5 tbody tr>td:nth-child(7) input.need:not(:focus),
+:root .grid.cs6 tbody tr>td:nth-child(8) input.need:not(:focus),
+:root .grid.cs7 tbody tr>td:nth-child(9) input.need:not(:focus),
+:root .grid.cs8 tbody tr>td:nth-child(10) input.need:not(:focus){background:transparent!important}

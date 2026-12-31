@@ -11,7 +11,7 @@ const Grid = (() => {
   let suggestOn = true, mismatchOn = true, reviewOn = false, undoPick = true, reasonOn = true; // 3번 화면에서 켜고 끄는 것과 최종 점검
   let uses = {};                // 묶음·인프라를 고른 횟수. 많이 쓴 것이 위에 온다
   const used = k => uses[k] || 0;
-  const count = k => { uses[k] = used(k) + 1; if (hooks.used) hooks.used(k); };
+  const count = k => { if (counted) { if (counted.has(k)) return; counted.add(k); } uses[k] = used(k) + 1; if (hooks.used) hooks.used(k); };
   const bundleKey = b => 'b\t' + b.name + '\t' + tight(refs[b.row].gubun + refs[b.row].detail);
   const workKey = b => 'w\t' + b.name + '\t' + b.work;
   // 인프라 칸의 값이 바뀌었을 때만 한 번 센다. 비교하는 값은 칸에 적어 둔다
@@ -223,12 +223,15 @@ const Grid = (() => {
     ui.user.maxLength = ui.dept.maxLength = 200;
     time.maxLength = 1000;
     ui.numCell.className = 'no';
-    if (r.manual) { // 번호는 글 상자다. 비우면 엑셀에 - 로 쓴다
-      ui.no = input('no', '인시던트번호(없으면 비움)');
+    ui.no = input('no', r.manual ? '인시던트번호(없으면 비움)' : '인시던트번호(목록에서 온 값이라 고칠 수 없음)');
+    if (r.manual) { // 비우면 엑셀에 - 로 쓴다
       ui.no.maxLength = 40;
       ui.no.placeholder = r.raw ? '' : '-';
-      ui.numCell.append(ui.no);
+    } else { // 고르고 복사할 수만 있다
+      ui.no.readOnly = true;
+      ui.no.size = Math.max(10, String(r.no).length);
     }
+    ui.numCell.append(ui.no);
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
       el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, mmok), el('td', {className: 'act'}, add, r.manual ? del : ''));
@@ -287,8 +290,8 @@ const Grid = (() => {
     u.i.title = u.i.value;
     u.wrap.classList.toggle('need', !r.text.trim() && !r.blank);
     u.tr.classList.toggle('bad', r.bad);
-    if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; u.no.classList.toggle('need', filled && !r.no.trim()); }
-    else setText(u.numCell, r.no);
+    if (u.no.value !== r.no) u.no.value = r.no;
+    if (r.manual) u.no.classList.toggle('need', filled && !r.no.trim());
     refreshTime(r);
     u.tagManual.hidden = !r.manual;
     setText(u.tagManual, r.gen ? '자동 추가' : !r.raw ? '직접 추가' : r.blank ? '빈 줄' : '붙여넣음');
@@ -605,17 +608,16 @@ const Grid = (() => {
     const {row: r, kind, input} = P, e = P.items[k];
     closePop(true);
     if (!e) return;
-    if (undoPick && kind !== 'skill') { // /명령은 자기 되돌리기가 있다
-      const before = [[r, snapshotRow(r)]];
-      undoFill = () => restoreRows(before);
-    }
+    const note = () => { if (undoPick) undoable([r], () => true); }; // /명령은 자기 되돌리기가 있다
     if (kind === 'skill') {
       hooks.skill(r, e.skill);
     } else if (kind === 'bundle') {
       count(bundleKey(bundles[e.i]));
+      note();
       hooks.bundle(r, refs[bundles[e.i].row]);
       showBundle(r);
     } else if (kind === 'dept') {
+      note();
       r.user = e.i.user;
       r.dept = e.i.dept;
       r.edited.user = r.edited.dept = true;
@@ -626,6 +628,7 @@ const Grid = (() => {
     } else if (e.work !== undefined) { // 작업내용 묶음: 글만 바꾼다
       if (e.work === r.text) return;
       if (e.use) count(e.use);
+      note();
       r.undo = r.text ? {text: r.text, auto: r.auto, inf: r.inf} : null;
       r.text = e.work;
       r.auto = [];
@@ -636,12 +639,14 @@ const Grid = (() => {
       hooks.changed(r);
     } else if (kind === 'item') {
       if (e.i >= 0 && r.ref && sameRef(refs[e.i], r.ref) && input !== r.ui.t) { // 지금 것을 다시 고르면 추정을 확인한 것으로 본다
-        if (r.unsure) { r.unsure = false; r.ok = true; refresh(r); hooks.changed(r); }
+        if (r.unsure) { note(); r.unsure = false; r.ok = true; refresh(r); hooks.changed(r); }
         return;
       }
       if (e.i < 0 && !r.ref) return;
+      note();
       hooks.choose(r, e.i < 0 ? null : refs[e.i], true);
     } else {
+      note();
       input.value = r.infra = e.i;
       countInfra(input);
       r.edited.infra = true;
@@ -657,6 +662,22 @@ const Grid = (() => {
     if (cellAt_(t)) { setMode(t, ''); t.select(); }
   }
 
+  // Ctrl+Enter: 고른 줄의 값을 고른 칸 모두에 넣는다. 칸 하나만 골랐으면 false.
+  function pickAll(t) {
+    const at = cellAt_(t), {kind, items, hi} = P, e = items[hi];
+    if (!at || !e || size(targets(at)) < 2) return false;
+    let v;
+    if (kind === 'infra') v = e.i;
+    else if (kind === 'bundle') v = bundles[e.i].label;
+    else if (kind === 'item' && at.c === 'i') v = e.i < 0 ? '' : labels[e.i];
+    else return false;
+    closePop(true);
+    fillAll(at, v);
+    setMode(t, '');
+    t.select();
+    return true;
+  }
+
   // 목록이 열려 있을 때의 키. 처리했으면 true.
   function popKey(e) {
     if (!P || P.input !== e.target) return false;
@@ -668,7 +689,7 @@ const Grid = (() => {
       case 'PageUp': P.moved = true; setHi(P.hi - 8); break;
       case 'Enter':
         if (P.hi < 0) { closePop(true); return false; } // 고르지 않았으면 닫고 원래 Enter 대로 아래 행으로
-        pickAt(e.target);
+        if (!(e.ctrlKey && pickAll(e.target))) pickAt(e.target);
         break;
       case 'Escape': peopleSeq++; closePop(true); break;
       case 'Tab':
@@ -681,39 +702,177 @@ const Grid = (() => {
     return true;
   }
 
-  // ---------- 셀 범위 선택과 Ctrl+D (아래로 채우기) ----------
+  // ---------- 셀 범위 선택 (엑셀처럼) ----------
   const COLS = ['bundle', 'date', 'no', 'infra', 'i', 't', 'time', 'user', 'dept'];
-  let sel = null;      // {a: {r, c}, b: {r, c}} 고른 범위의 두 모서리
-  let dragFrom = null; // 마우스를 누른 칸
-  let undoFill = null; // 마지막 채우기를 되돌리는 함수
+  // 고른 범위 {a, b, rowsAll, colsAll}. a 는 시작 칸, b 는 끝 칸이다. rowsAll 은 열 전체(Ctrl+Space), colsAll 은 행 전체(Shift+Space),
+  // 둘 다면 표 전체(Ctrl+A)다. 초점이 있는 지금 칸은 늘 범위 안에 있다.
+  let sel = null;
+  let drag = null;    // 마우스를 누른 곳 {at, rowsAll, colsAll}
+  let tabFrom = null; // Tab 으로 옮기기 시작한 열. 이어서 Enter 를 누르면 그 열의 아래 행으로 간다
 
   const cellAt_ = t => {
     const c = t && t.dataset && t.dataset.c, tr = c && t.closest('tr');
     return tr && tr._r && COLS.includes(c) ? {r: tr._r, c} : null;
   };
+  const sameCell = (x, y) => !!x && !!y && x.r === y.r && x.c === y.c;
+  const shownCols = () => tbody.closest('table').classList.contains('nobd') ? COLS.slice(1) : COLS; // 묶음이 없으면 묶음 열은 가려져 있다
+  const shownRows = () => rows.filter(r => r.ui && !r.ui.tr.hidden);
   // 고른 범위의 보이는 행(위에서 아래)과 열
   function selection() {
     if (!sel) return null;
-    let i = rows.indexOf(sel.a.r), j = rows.indexOf(sel.b.r);
+    const i = rows.indexOf(sel.a.r), j = rows.indexOf(sel.b.r);
     if (i < 0 || j < 0) return null;
-    let x = COLS.indexOf(sel.a.c), y = COLS.indexOf(sel.b.c);
-    return {rows: rows.slice(Math.min(i, j), Math.max(i, j) + 1).filter(r => r.ui && !r.ui.tr.hidden), cols: COLS.slice(Math.min(x, y), Math.max(x, y) + 1)};
+    const x = COLS.indexOf(sel.a.c), y = COLS.indexOf(sel.b.c), cols = shownCols();
+    return {rows: sel.rowsAll ? shownRows() : rows.slice(Math.min(i, j), Math.max(i, j) + 1).filter(r => r.ui && !r.ui.tr.hidden),
+      cols: sel.colsAll ? cols : cols.filter(c => COLS.indexOf(c) >= Math.min(x, y) && COLS.indexOf(c) <= Math.max(x, y))};
   }
-  const boxOf = (r, c) => r.ui.tr.querySelector(`[data-c="${c}"]`);
+  const size = s => s ? s.rows.length * s.cols.length : 0;
+  const inSel = at => { const s = selection(); return !!s && s.cols.includes(at.c) && s.rows.includes(at.r); };
+  const boxOf = (r, c) => r.ui[c];
+  // 행·열 전체는 줄이나 표에 표시 하나만 붙인다. 2000행을 고를 때 칸마다 붙이면 느리다.
   function paintSel() {
-    for (const td of tbody.querySelectorAll('td.sel')) td.classList.remove('sel');
-    const s = selection();
-    if (!s) return;
-    for (const r of s.rows) for (const c of s.cols) { const b = boxOf(r, c); if (b) b.closest('td').classList.add('sel'); }
+    const table = tbody.closest('table'), s = selection();
+    for (const x of tbody.querySelectorAll('.sel, .rsel, .hsel')) x.classList.remove('sel', 'rsel', 'hsel');
+    COLS.forEach((c, i) => {
+      table.classList.toggle('cs' + i, !!s && sel.rowsAll && s.cols.includes(c));
+      table.tHead.rows[0].cells[i + 1].classList.toggle('hsel', !!s && s.cols.includes(c));
+    });
+    table.classList.toggle('csall', !!s && sel.rowsAll);
+    table.classList.toggle('csfull', !!s && sel.rowsAll && sel.colsAll);
+    if (!s || sel.rowsAll) return;
+    for (const r of s.rows) {
+      const td = r.ui.tr.cells;
+      if (sel.colsAll) { r.ui.tr.classList.add('rsel'); continue; }
+      td[0].classList.add('hsel');
+      for (const c of s.cols) td[COLS.indexOf(c) + 1].classList.add('sel');
+    }
   }
-  function select(a, b) {
-    sel = a.r === b.r && a.c === b.c ? null : {a, b};
+  function select(a, b, {rowsAll = false, colsAll = false} = {}) {
+    sel = sameCell(a, b) && !rowsAll && !colsAll ? null : {a, b, rowsAll, colsAll};
     paintSel();
+  }
+  function select_none() { if (sel) { sel = null; paintSel(); } }
+  // 행·열·표 전체를 고른다. 지금 칸이 그 안에 있으면 그대로 두고, 아니면 a 로 옮긴다.
+  function selectWhole(a, b, flags) {
+    const box = document.activeElement, now = cellAt_(box);
+    closePop(true);
+    select(a, b, flags);
+    if (now && inSel(now)) {
+      sel.a = {r: flags.rowsAll ? now.r : a.r, c: flags.colsAll ? now.c : a.c};
+      setMode(box, '');
+      box.select();
+    } else boxOf(a.r, a.c).focus({preventScroll: true});
+  }
+
+  function onSelectStart(e) {
+    if (e.button !== 0) return;
+    tabFrom = null;
+    const at = cellAt_(e.target), now = cellAt_(document.activeElement);
+    const idx = e.target.closest('td.idx');
+    if (idx) { // 행 번호: 행 전체. 끌거나 Shift 를 누르면 여러 행
+      e.preventDefault();
+      const c = shownCols()[0], b = {r: idx.parentNode._r, c}, a = e.shiftKey && now ? {r: sel ? sel.a.r : now.r, c} : b;
+      selectWhole(a, b, {colsAll: true});
+      drag = {at: a, colsAll: true};
+      return;
+    }
+    if (!at) { select_none(); return; }
+    if (e.shiftKey) { // 지금 칸에서 누른 칸까지
+      const from = now || sel && sel.a;
+      if (from) { e.preventDefault(); select(from, at); }
+      return;
+    }
+    select_none();
+    drag = {at};
+  }
+  // 열 제목: 열 전체. 끌거나 Shift 를 누르면 여러 열. 맨 왼쪽 위(#)는 표 전체.
+  function onHeadStart(e) {
+    const th = e.target.closest('th'), list = shownRows();
+    if (!th || e.button !== 0 || !list.length) return;
+    const corner = th.cellIndex === 0, c = corner ? shownCols()[0] : COLS[th.cellIndex - 1];
+    if (!c) return;
+    e.preventDefault();
+    tabFrom = null;
+    const now = cellAt_(document.activeElement), r = now ? now.r : list.includes(active) ? active : list[0];
+    const b = {r, c}, a = e.shiftKey && now && !corner ? {r, c: sel ? sel.a.c : now.c} : b;
+    selectWhole(a, b, {rowsAll: true, colsAll: corner});
+    if (!corner) drag = {at: a, rowsAll: true};
+  }
+  function onSelectDrag(e) {
+    if (!drag || !(e.buttons & 1)) { drag = null; return; }
+    const cell = e.target.closest && e.target.closest('td, th');
+    if (!cell) return;
+    const c = COLS[cell.cellIndex - 1], r = cell.parentNode._r;
+    if (drag.rowsAll) { if (c) select(drag.at, {r: drag.at.r, c}, drag); }
+    else if (drag.colsAll) { if (r) select(drag.at, {r, c: drag.at.c}, drag); }
+    else if (r && c) select(drag.at, {r, c});
+  }
+
+  // ---------- 되돌리기(Ctrl+Z)와 다시 하기(Ctrl+Y) ----------
+  // 한 일마다 하나씩 쌓는다. 값을 바꾼 일은 {list: [[행, 값]], at, sel}, 행을 더하거나 지운 일은 {undo, redo} 다.
+  const undos = [], redos = [];
+  let typing = null;  // 치고 있는 칸. 한 칸에 이어 친 글은 되돌리기 한 번이다
+  let counted = null; // 여러 칸을 한 번에 바꾸는 동안 이미 센 항목
+  function pushUndo(e) {
+    undos.push(e);
+    if (undos.length > 100) undos.shift();
+    redos.length = 0;
+    typing = null;
+  }
+  const rowsEntry = list => ({list: list.map(r => [r, snapshotRow(r)]), at: cellAt_(document.activeElement), sel});
+  // list 의 행을 바꾸는 일 change 를 하고, 바꿨으면 되돌릴 값을 쌓는다. 바로 앞에 친 글은 이 일에 합친다.
+  function undoable(list, change) {
+    const e = rowsEntry(list), typed = typing && list.includes(typing.r) ? undos.at(-1) : null;
+    if (typed) e.list = e.list.map(x => x[0] === typed.list[0][0] ? typed.list[0] : x);
+    if (!change()) return false;
+    if (typed) undos.pop();
+    pushUndo(e);
+    return true;
+  }
+  function noteTyping(r, c) {
+    if (typing && typing.r === r && typing.c === c) return;
+    pushUndo(rowsEntry([r]));
+    typing = {r, c};
+  }
+  function restoreRows(before) {
+    const here = new Set(rows);
+    bulk(() => {
+      for (const [r, old] of before) {
+        const now = r.date;
+        Object.assign(r, old);
+        r.tv++;
+        r.seq++;
+        if (here.has(r)) { refresh(r); hooks.changed(r, now); }
+      }
+    });
+  }
+  function stepBack(from, to) {
+    const e = from.pop();
+    if (!e) return false;
+    typing = null;
+    closePop(false);
+    to.push(e);
+    if (!e.list) { if (from === undos) e.undo(); else e.redo(); return true; }
+    const now = e.list.map(([r]) => [r, snapshotRow(r)]); // 지금 값과 맞바꾸면 되돌리기와 다시 하기가 같은 일이 된다
+    restoreRows(e.list);
+    e.list = now;
+    if (e.at && rows.includes(e.at.r) && !e.at.r.ui.tr.hidden && tbody.contains(document.activeElement)) { // 바뀐 칸을 보여 준다
+      sel = e.sel;
+      goCell(e.at.r, e.at.c);
+      paintSel();
+    }
+    return true;
+  }
+  // 여러 칸을 바꾼다. 합계·저장·시간 채우기는 끝에 한 번만 한다.
+  function bulk(fn) {
+    if (counted) return fn();
+    counted = new Set();
+    try { return hooks.bulk(fn); } finally { counted = null; }
   }
 
   const copySpan = v => v ? [...v] : v;
   const snapshotRow = r => ({date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept, text: r.text, auto: (r.auto || []).map(copySpan), inf: copySpan(r.inf),
-    time: r.time, timeFrom: r.timeFrom, ref: r.ref, gubun: r.gubun, sub: r.sub, unsure: r.unsure, ok: r.ok, edited: {...r.edited}});
+    time: r.time, timeFrom: r.timeFrom, ref: r.ref, gubun: r.gubun, sub: r.sub, unsure: r.unsure, ok: r.ok, undo: r.undo, edited: {...r.edited}});
 
   // 위 행 from 의 c 칸 값을 r 에 넣는다. 바꿨으면 true.
   function copyCell(from, r, c) {
@@ -750,47 +909,51 @@ const Grid = (() => {
     return true;
   }
 
-  // 고른 범위의 맨 윗줄을 아래로 채운다. 범위가 없으면 바로 윗줄의 같은 칸을 가져온다(엑셀의 Ctrl+D).
+  // 고른 칸. 범위가 없으면 지금 칸 하나다.
+  const targets = at => selection() || {rows: [at.r], cols: [at.c]};
+  // 범위의 맨 윗줄을 아래로 채운다. 한 줄이면 바로 윗줄의 같은 칸을 가져온다(엑셀의 Ctrl+D).
   function fillDown(here) {
-    let s = selection();
-    if (!s || s.rows.length < 2) {
-      const above = neighbor(here.r.ui.tr, -1);
+    let {rows: list, cols} = targets(here);
+    if (list.length < 2) {
+      const above = neighbor(list[0].ui.tr, -1);
       if (!above) return;
-      s = {rows: [above._r, here.r], cols: s ? s.cols : [here.c]};
+      list = [above._r, list[0]];
     }
-    const [top, ...rest] = s.rows, before = rest.map(r => [r, snapshotRow(r)]);
-    const done = [];
-    for (const r of rest) {
-      const prev = r.date;
-      let changed = false;
-      for (const c of s.cols) changed = copyCell(top, r, c) || changed;
-      if (!changed) continue;
-      refresh(r);
-      hooks.changed(r, prev);
-      done.push(r);
-    }
-    if (!done.length) return;
-    undoFill = () => restoreRows(before);
+    const [top, ...rest] = list;
+    undoable(rest, () => bulk(() => {
+      let any = false;
+      for (const r of rest) {
+        const prev = r.date;
+        let changed = false;
+        for (const c of cols) changed = copyCell(top, r, c) || changed;
+        if (!changed) continue;
+        refresh(r);
+        hooks.changed(r, prev);
+        any = true;
+      }
+      return any;
+    }));
   }
-
-  function onSelectStart(e) {
-    const at = cellAt_(e.target);
-    if (!at || e.button !== 0) { if (!at) select_none(); return; }
-    if (e.shiftKey) { // 지금 칸에서 누른 칸까지
-      const from = sel ? sel.a : cellAt_(document.activeElement);
-      if (from) { e.preventDefault(); select(from, at); }
-      return;
+  // 범위의 맨 왼쪽 칸을 오른쪽으로 채운다. 한 열이면 바로 왼쪽 칸을 가져온다(엑셀의 Ctrl+R).
+  function fillRight(here) {
+    const s = targets(here);
+    let [from, ...to] = s.cols;
+    if (!to.length) {
+      const all = shownCols(), i = all.indexOf(from);
+      if (!i) return;
+      to = [from];
+      from = all[i - 1];
     }
-    select_none();
-    dragFrom = at;
+    setCells(s.rows, to, r => cellText(r, from));
   }
-  function select_none() { if (sel) { sel = null; paintSel(); } }
-  function onSelectDrag(e) {
-    if (!dragFrom || !(e.buttons & 1)) { dragFrom = null; return; }
-    const td = e.target.closest && e.target.closest('td'), box = td && td.querySelector('[data-c]');
-    const at = cellAt_(box);
-    if (!at) return;
-    select(dragFrom, at);
+  const fillAll = (at, v) => { const s = targets(at); setCells(s.rows, s.cols, () => v); };
+  // list 행의 cols 칸에 valueOf(행, 행 차례, 열 차례)를 넣는다.
+  function setCells(list, cols, valueOf) {
+    return undoable(list, () => bulk(() => {
+      let any = false;
+      list.forEach((r, i) => cols.forEach((c, j) => { any = setCell(r, c, valueOf(r, i, j)) || any; }));
+      return any;
+    }));
   }
 
   // ---------- 셀 커서 (엑셀처럼) ----------
@@ -798,49 +961,77 @@ const Grid = (() => {
   // 'edit' 는 F2 나 두 번 눌러 고치는 중이다. 선택·덮어쓰기에서는 방향키가 칸을 옮기고, 고치는 중에는 커서를 옮긴다.
   const isCell = t => !!cellAt_(t);
   function setMode(t, mode) {
-    if (mode) t.dataset.mode = mode; else delete t.dataset.mode;
+    if (mode) t.dataset.mode = mode; else { delete t.dataset.mode; typing = null; }
   }
   const atEnd = t => t.setSelectionRange(t.value.length, t.value.length);
   const allSelected = t => t.selectionStart === 0 && t.selectionEnd === t.value.length;
   function beginEdit(t) {
-    if (t.dataset.mode === 'edit') return;
+    if (t.dataset.mode === 'edit' || t.readOnly) return;
     if (!t.dataset.mode) t.dataset.was = t.value; // Esc 로 되돌릴 값
     setMode(t, 'edit');
     atEnd(t);
   }
   function beginEnter(t) {
-    if (t.dataset.mode) return;
+    if (t.dataset.mode || t.readOnly) return;
     t.dataset.was = t.value;
     if (!allSelected(t)) t.select(); // 치는 글이 지금 값을 덮어쓴다
     setMode(t, 'enter');
   }
   function goCell(r, c) {
     const box = boxOf(r, c);
-    if (!box) return false;
+    setMode(box, '');
     box.focus();
     box.select();
     r.ui.tr.scrollIntoView({block: 'nearest'});
-    return true;
   }
-  // at 에서 (dr, dc) 쪽의 다음 칸. 가려진 행, 없는 칸(직접 더하지 않은 행의 번호), 가려진 묶음 열은 건너뛴다.
+  // at 에서 (dr, dc) 쪽의 다음 칸. 가려진 행과 가려진 묶음 열은 건너뛴다. 없으면 null
   function nextCell(at, dr, dc) {
-    let {r, c} = at;
-    if (dr) {
-      let tr = r.ui.tr;
-      while ((tr = neighbor(tr, dr))) if (boxOf(tr._r, c)) return {r: tr._r, c};
-      return null;
-    }
-    const nobd = tbody.closest('table').classList.contains('nobd');
-    for (let i = COLS.indexOf(c) + dc; i >= 0 && i < COLS.length; i += dc) {
-      if (!(nobd && COLS[i] === 'bundle') && boxOf(r, COLS[i])) return {r, c: COLS[i]};
-    }
-    return null;
+    if (dr) { const tr = neighbor(at.r.ui.tr, dr); return tr && {r: tr._r, c: at.c}; }
+    const cols = shownCols(), c = cols[cols.indexOf(at.c) + dc];
+    return c ? {r: at.r, c} : null;
   }
   // (dr, dc) 쪽 끝 칸
   function edgeCell(at, dr, dc) {
     let cur = at, n;
     while ((n = nextCell(cur, dr, dc))) cur = n;
     return cur;
+  }
+  // Ctrl+방향키: 채운 칸이 이어지는 끝까지. 빈 칸에서 떠나거나 옆이 비었으면 다음 채운 칸까지, 없으면 표 끝까지 간다.
+  function jumpCell(at, dr, dc) {
+    const full = x => !!cellText(x.r, x.c).trim();
+    let cur = at, n = nextCell(at, dr, dc);
+    if (!n) return at;
+    if (full(at) && full(n)) {
+      while (n && full(n)) { cur = n; n = nextCell(cur, dr, dc); }
+      return cur;
+    }
+    while (n) { cur = n; if (full(n)) break; n = nextCell(cur, dr, dc); }
+    return cur;
+  }
+  // PageUp, PageDown: 보이는 만큼
+  function pageCell(at, dr) {
+    const high = Math.min(tbody.closest('.scroll').clientHeight, innerHeight) - tbody.closest('table').tHead.offsetHeight;
+    let cur = at;
+    for (let k = Math.max(1, Math.floor(high / at.r.ui.tr.offsetHeight) - 1), n; k > 0 && (n = nextCell(cur, dr, 0)); k--) cur = n;
+    return cur;
+  }
+  const ARROWS = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]};
+  // 칸을 옮기는 키면 from 에서 갈 칸, 아니면 null
+  function moveOf(e, from) {
+    const d = ARROWS[e.key];
+    if (d) return e.ctrlKey ? jumpCell(from, ...d) : nextCell(from, ...d) || from;
+    if (e.key === 'Home' || e.key === 'End') {
+      const way = e.key === 'Home' ? -1 : 1, n = edgeCell(from, 0, way);
+      return e.ctrlKey ? edgeCell(n, way, 0) : n;
+    }
+    if (!e.ctrlKey && (e.key === 'PageUp' || e.key === 'PageDown')) return pageCell(from, e.key === 'PageUp' ? -1 : 1);
+    return null;
+  }
+  // 범위 안의 다음 칸. down 이면 아래로 먼저, 아니면 오른쪽으로 먼저 간다. 끝이면 처음으로 돈다.
+  function cycleCell(at, s, step, down) {
+    const nr = s.rows.length, nc = s.cols.length, n = nr * nc, i = s.rows.indexOf(at.r), j = s.cols.indexOf(at.c);
+    const k = ((down ? j * nr + i : i * nc + j) + step + n) % n;
+    return down ? {r: s.rows[k % nr], c: s.cols[Math.floor(k / nr)]} : {r: s.rows[Math.floor(k / nc)], c: s.cols[k % nc]};
   }
 
   // 선택 상태의 키. 처리했으면 true.
@@ -853,7 +1044,8 @@ const Grid = (() => {
       if (t.dataset.mode) { // 고치던 것을 버린다
         e.preventDefault();
         const was = t.dataset.was;
-        if (was !== undefined && t.value !== was) { t.value = was; t.dispatchEvent(new Event('input', {bubbles: true})); }
+        if (typing) { typing = null; restoreRows(undos.pop().list); }
+        else if (was !== undefined && t.value !== was) { t.value = was; t.dispatchEvent(new Event('input', {bubbles: true})); }
         closePop(true);
         setMode(t, '');
         t.select();
@@ -863,64 +1055,115 @@ const Grid = (() => {
       return false;
     }
     if (e.altKey || e.metaKey) return false;
-    const arrows = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]};
-    const d = arrows[e.key];
-    if (d && !editing) {
-      e.preventDefault();
-      if (e.shiftKey) { // 범위 넓히기
-        const a = sel ? sel.a : at, b = sel ? sel.b : at;
-        const n = e.ctrlKey ? edgeCell(b, ...d) : nextCell(b, ...d);
-        if (n) { select(a, n); n.r.ui.tr.scrollIntoView({block: 'nearest'}); }
+    if (!editing) {
+      const held = !!sel && sameCell(sel.a, at); // 범위의 시작이 지금 칸이면 이어서 넓힌다
+      const n = moveOf(e, e.shiftKey && held ? sel.b : at);
+      if (n) {
+        e.preventDefault();
+        tabFrom = null;
+        if (e.shiftKey) { // 범위 넓히기
+          setMode(t, '');
+          t.select();
+          select(at, n, held ? sel : {});
+          if (!(sel && sel.rowsAll)) n.r.ui.tr.scrollIntoView({block: 'nearest'});
+        } else {
+          select_none();
+          goCell(n.r, n.c);
+        }
         return true;
       }
-      const n = e.ctrlKey ? edgeCell(at, ...d) : nextCell(at, ...d);
-      select_none();
-      if (n) goCell(n.r, n.c); else { setMode(t, ''); t.select(); }
-      return true;
     }
-    if ((e.key === 'Home' || e.key === 'End') && !editing && !e.shiftKey) {
+    if (e.key === 'Enter' && e.ctrlKey) { // 친 값을 고른 칸 모두에
       e.preventDefault();
-      const n = edgeCell(at, 0, e.key === 'Home' ? -1 : 1);
-      select_none();
-      goCell(n.r, n.c);
+      if (t.dataset.mode && at.c !== 'i' && at.c !== 'bundle') fillAll(at, cellText(at.r, at.c));
+      closePop(true);
+      setMode(t, '');
+      t.select();
       return true;
     }
     if (e.ctrlKey) return false;
+    const s = selection(), step = e.shiftKey ? -1 : 1;
     if (e.key === 'Tab' && !(editing && at.c === 't' && leftover(t.value).length)) {
-      const step = e.shiftKey ? -1 : 1;
+      if (size(s) > 1) { e.preventDefault(); const n = cycleCell(at, s, step, false); goCell(n.r, n.c); return true; }
+      const from = tabFrom || at.c;
       let n = nextCell(at, 0, step);
-      if (!n) { const tr = neighbor(at.r.ui.tr, step); if (tr) n = edgeCell({r: tr._r, c: at.c}, 0, -step); }
-      select_none();
+      if (n) tabFrom = from;
+      else { const tr = neighbor(at.r.ui.tr, step); if (tr) { n = edgeCell({r: tr._r, c: at.c}, 0, -step); tabFrom = n.c; } }
       if (n) { e.preventDefault(); goCell(n.r, n.c); return true; }
       return false; // 표의 끝이면 브라우저가 밖으로 옮긴다
     }
     if (e.key === 'Enter') {
       e.preventDefault();
-      const n = nextCell(at, e.shiftKey ? -1 : 1, 0);
-      select_none();
-      if (n) goCell(n.r, n.c); else { setMode(t, ''); t.select(); }
+      if (size(s) > 1) { const n = cycleCell(at, s, step, true); goCell(n.r, n.c); return true; }
+      const n = nextCell(at, step, 0), c = tabFrom && !e.shiftKey ? tabFrom : at.c;
+      tabFrom = null;
+      if (n) goCell(n.r, c); else goCell(at.r, at.c);
       return true;
     }
-    if (!editing && !t.dataset.mode && (e.key === 'Delete' || e.key === 'Backspace')) {
+    if (!t.dataset.mode && (e.key === 'Delete' || e.key === 'Backspace')) {
       e.preventDefault();
-      clearCells(at);
+      if (e.key === 'Delete' || at.c === 'i' || at.c === 'bundle') clearCells(at);
+      else if (!t.readOnly) { // 엑셀의 Backspace: 지금 칸만 비우고 바로 친다
+        beginEnter(t);
+        t.value = '';
+        t.dispatchEvent(new Event('input', {bubbles: true}));
+      }
       return true;
     }
     if (e.key.length === 1) beginEnter(t); // 글자를 치면 덮어쓴다
     return false;
   }
 
+  // 표 전체에 걸친 Ctrl 키. 한글 자판에서도 되게 code 로 본다. 처리했으면 true.
+  function ctrlKey_(e, t, at) {
+    const typingNow = !!t.dataset.mode, shift = e.shiftKey;
+    const done = () => { closePop(true); setMode(t, ''); t.select(); };
+    switch (e.code) {
+      case 'KeyD': // 브라우저의 즐겨찾기
+        e.preventDefault();
+        if (at) { closePop(true); fillDown(at); done(); }
+        return true;
+      case 'KeyR': // 브라우저의 새로 고침
+        e.preventDefault();
+        if (at && !typingNow && !shift) { closePop(true); fillRight(at); done(); }
+        return true;
+      case 'KeyZ':
+      case 'KeyY':
+        if (typingNow) return false; // 치는 중에는 그 칸의 글만 되돌린다
+        e.preventDefault();
+        if (e.code === 'KeyY' || shift) stepBack(redos, undos); else stepBack(undos, redos);
+        return true;
+      case 'KeyA':
+      case 'Digit8':
+      case 'NumpadMultiply':
+        if (typingNow || !at || e.code === 'KeyA' === shift && e.code !== 'NumpadMultiply') return false; // Ctrl+A, Ctrl+Shift+8(*)
+        e.preventDefault();
+        selectWhole(at, at, {rowsAll: true, colsAll: true});
+        return true;
+      case 'Semicolon': { // 오늘 날짜
+        if (shift || !at) return false;
+        e.preventDefault();
+        const today = new Date().toLocaleDateString('sv');
+        if (typingNow) document.execCommand('insertText', false, today);
+        else { undoable([at.r], () => setCell(at.r, at.c, today)); t.select(); }
+        return true;
+      }
+      case 'Backspace':
+        if (typingNow || !at) return false;
+        e.preventDefault();
+        at.r.ui.tr.scrollIntoView({block: 'nearest'});
+        return true;
+      default: return false;
+    }
+  }
+
   // ---------- 지우기, 복사, 붙여넣기 ----------
-  const targets = at => {
-    const s = selection();
-    return s && (s.rows.length > 1 || s.cols.length > 1) ? s : {rows: [at.r], cols: [at.c]};
-  };
   const cellText = (r, c) => c === 'time' ? r.time : (boxOf(r, c) || {value: ''}).value;
 
   // r 의 c 칸을 v 로 바꾼다. 바꿨으면 true. 항목과 묶음은 이름이 같은 것이 있을 때만 바꾸고 다른 칸은 그대로 둔다.
   function setCell(r, c, v) {
     const box = boxOf(r, c);
-    if (!box) return false;
+    if (c === 'no' && !r.manual) return false; // 목록에서 온 번호는 바꾸지 않는다
     v = String(v);
     if (c === 'bundle') {
       const b = bundles.find(x => x.label === v.trim());
@@ -960,31 +1203,31 @@ const Grid = (() => {
     return true;
   }
 
-  function undoable(list, change) {
-    const before = list.map(r => [r, snapshotRow(r)]);
-    if (!change()) return;
-    undoFill = () => restoreRows(before);
-  }
-  function restoreRows(before) {
-    for (const [r, old] of before) {
-      const now = r.date;
-      Object.assign(r, old);
-      r.tv++;
-      r.seq++;
-      if (rows.includes(r)) { refresh(r); hooks.changed(r, now); }
-    }
-  }
-
   function clearCells(at) {
     const s = targets(at);
     closePop(false);
-    undoable(s.rows, () => {
-      let any = false;
-      for (const r of s.rows) for (const c of s.cols) if (c !== 'bundle' || s.cols.length === 1) any = setCell(r, c, '') || any;
-      return any;
-    });
-    const box = boxOf(at.r, at.c);
-    if (box) box.select();
+    setCells(s.rows, s.cols.filter(c => c !== 'bundle' || s.cols.length === 1), () => '');
+    boxOf(at.r, at.c).select();
+  }
+
+  // 엑셀이 클립보드에 넣은 글을 칸으로 나눈다. 줄바꿈이나 탭이 든 칸은 엑셀이 따옴표로 감싸므로 한 칸으로 읽는다.
+  function readCells(text) {
+    const s = text.replace(/\r\n?/g, '\n').replace(/\n$/, ''), out = [[]];
+    for (let i = 0; ;) {
+      let v;
+      const quoted = s[i] === '"' && /^"((?:[^"]|"")*)"(?=[\t\n]|$)/.exec(s.slice(i, i + 40000));
+      if (quoted && /[\t\n]/.test(quoted[1])) {
+        v = quoted[1].replace(/""/g, '"').replace(/[\t\n]+/g, ' ');
+        i += quoted[0].length;
+      } else {
+        const from = i;
+        while (i < s.length && s[i] !== '\t' && s[i] !== '\n') i++;
+        v = s.slice(from, i);
+      }
+      out.at(-1).push(v);
+      if (i >= s.length) return out;
+      if (s[i++] === '\n') out.push([]);
+    }
   }
 
   // 선택 상태에서만 칸 단위로 복사하고 붙여넣는다. 고치는 중에는 브라우저 그대로다.
@@ -1001,23 +1244,15 @@ const Grid = (() => {
     if (!at || t.dataset.mode) return;
     e.preventDefault();
     closePop(false);
-    const data = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n$/, '').split('\n').map(l => l.split('\t'));
-    const s = targets(at), one = data.length === 1 && data[0].length === 1;
-    let list, cols;
-    if (one) { list = s.rows; cols = s.cols; } // 값 하나는 고른 칸 모두에
-    else {
-      const start = rows.indexOf(s.rows[0]);
-      list = rows.slice(start).filter(r => r.ui && !r.ui.tr.hidden).slice(0, data.length);
-      cols = COLS.slice(COLS.indexOf(s.cols[0]));
-    }
-    undoable(list, () => {
-      let any = false;
-      list.forEach((r, i) => {
-        (one ? cols : cols.slice(0, data[i].length)).forEach((c, j) => { any = setCell(r, c, one ? data[0][0] : data[i][j]) || any; });
-      });
-      return any;
-    });
-    if (!one && (list.length > 1 || data[0].length > 1)) select(at, {r: list.at(-1), c: cols[Math.min(data[0].length, cols.length) - 1]});
+    const data = readCells(e.clipboardData.getData('text/plain')), s = targets(at);
+    const high = data.length, wide = Math.max(...data.map(l => l.length));
+    // 고른 칸이 복사한 칸의 배수면 되풀이해 채우고, 아니면 왼쪽 위 칸부터 복사한 크기만큼 넣는다
+    const list = s.rows.length % high === 0 ? s.rows : (all => all.slice(all.indexOf(s.rows[0])))(shownRows()).slice(0, high);
+    const cols = s.cols.length % wide === 0 ? s.cols : shownCols().slice(shownCols().indexOf(s.cols[0])).slice(0, wide);
+    setCells(list, cols, (r, i, j) => data[i % high][j % wide] ?? '');
+    if (list.length * cols.length > 1) select({r: list[0], c: cols[0]}, {r: list.at(-1), c: cols.at(-1)}, sel || {});
+    const lost = [high > list.length ? `아래로 ${high - list.length}행` : '', wide > cols.length ? `오른쪽으로 ${wide - cols.length}열` : ''].filter(Boolean);
+    hooks.notice(lost.length ? `표를 넘는 ${lost.join(', ')}은 넣지 않았습니다. 행을 더하려면 Ctrl + 를 누르세요.` : '');
     const box = boxOf(at.r, at.c);
     if (box) box.select();
   }
@@ -1046,23 +1281,19 @@ const Grid = (() => {
   function onKeydown(e) {
     const t = e.target, c = t.dataset && t.dataset.c;
     if (!c) return;
+    const at = cellAt_(t);
+    // Ctrl+Space 열 전체, Shift+Space 행 전체. 한글 입력 상태에서는 키 이름이 다르게 오므로 조합을 보기 전에 받는다.
+    if (at && !e.isComposing && !t.dataset.mode && e.code === 'Space' && (e.ctrlKey || e.shiftKey) && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      selectWhole(sel ? sel.a : at, sel ? sel.b : at, {rowsAll: e.ctrlKey || !!sel && sel.rowsAll, colsAll: e.shiftKey || !!sel && sel.colsAll});
+      return;
+    }
     if (e.isComposing || e.keyCode === 229) { // 한글 조합 중에는 움직이지 않는다
       if (isCell(t)) beginEnter(t);
       return;
     }
     const tr = t.closest('tr');
-    if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyD') { // 한글 자판에서도 되게 code 로 본다
-      e.preventDefault(); // 브라우저의 즐겨찾기
-      const at = cellAt_(t);
-      if (at) { closePop(true); fillDown(at); }
-      return;
-    }
-    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.code === 'KeyZ' && undoFill && t.dataset.mode !== 'edit') {
-      e.preventDefault();
-      undoFill();
-      undoFill = null;
-      return;
-    }
+    if (e.ctrlKey && !e.altKey && !e.metaKey && ctrlKey_(e, t, at)) return;
     if (popKey(e)) return;
     if ((c === 'user' || c === 'dept') && e.altKey && e.key === 'ArrowDown') { e.preventDefault(); suggestPeople(tr._r, t, 0); return; }
     if ((c === 'i' || c === 'infra' || c === 't' || c === 'bundle') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
@@ -1094,8 +1325,8 @@ const Grid = (() => {
     activate(tr._r);
     const at = cellAt_(t);
     if (at) setMode(t, '');
-    if (at && sel && (sel.a.r !== at.r || sel.a.c !== at.c)) select_none(); // 다른 칸으로 가면 범위를 버린다
-    if (t.dataset.c === 'dept') suggestPeople(tr._r, t, 0);
+    if (at && sel && !inSel(at)) select_none(); // 범위 밖으로 가면 범위를 버린다
+    if (t.dataset.c === 'dept' && !sel) suggestPeople(tr._r, t, 0);
     if (t.dataset.c === 'time') t.value = tr._r.time; // 함수는 식이 보이게 한다
     if (at) t.dataset.was = t.value;
     if (at) t.select(); // 셀 커서: 글 전체를 골라 두어 치면 덮어쓴다
@@ -1105,12 +1336,11 @@ const Grid = (() => {
     const t = e.target, c = t.dataset && t.dataset.c, tr = c && t.closest('tr');
     if (!tr) return;
     if (!t.dataset.mode && isCell(t)) setMode(t, 'enter');
-    undoFill = null; // 그 뒤에 고쳤으면 채우기 되돌리기는 하지 않는다
-    select_none();
     const r = tr._r;
     let prev;
     if (c === 'i') { openPop(r, 'item', t, t.value); return; } // 글자를 치면 목록을 거른다
     if (c === 'bundle') { openPop(r, 'bundle', t, t.value); return; } // 글자를 치면 묶음을 거른다
+    noteTyping(r, c);
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, t.value);
       if (r.inf) r.inf = shiftAuto([r.inf], r.text, t.value)[0] || null; // 고친 부분에 걸치면 인프라 자리를 잃는다
@@ -1143,7 +1373,7 @@ const Grid = (() => {
     const emptied = !!e.target.dataset && e.target.dataset.c === 'bundle' && !e.target.value.trim(); // 목록을 닫으면 글이 되살아난다
     if (P && P.input === e.target) closePop(true);
     const bt = e.target.dataset && e.target.dataset.c === 'bundle' && e.target.closest('tr');
-    if (bt && emptied && bundleAt(bt._r) >= 0) setCell(bt._r, 'bundle', ''); // 글을 모두 지우고 떠나면 묶음을 지운다
+    if (bt && emptied && bundleAt(bt._r) >= 0) undoable([bt._r], () => setCell(bt._r, 'bundle', '')); // 글을 모두 지우고 떠나면 묶음을 지운다
     else if (bt) showBundle(bt._r); // 맞는 묶음이 없는 글은 지운다
     const t = e.target, tr = t.dataset && t.dataset.c === 'time' && t.closest('tr');
     if (!tr) return;
@@ -1174,12 +1404,12 @@ const Grid = (() => {
       return;
     }
     if (b.dataset.act === 'ok') {
-      r.unsure = false;
-      r.ok = true;
+      undoable([r], () => { r.unsure = false; r.ok = true; return true; });
       refresh(r);
       hooks.changed(r);
       r.ui.i.focus();
     } else if (r.undo) {
+      undoable([r], () => true);
       r.text = r.undo.text;
       r.auto = r.undo.auto;
       r.inf = r.undo.inf || null;
@@ -1233,8 +1463,13 @@ const Grid = (() => {
       panelTest.onclick = () => { if (active) hooks.teach(active); };
       tbody.addEventListener('keydown', onKeydown);
       tbody.addEventListener('mousedown', onSelectStart);
+      const head = tbody.closest('table').tHead;
+      head.addEventListener('mousedown', onHeadStart);
+      head.addEventListener('mouseover', onSelectDrag);
       tbody.addEventListener('mouseover', onSelectDrag);
-      document.addEventListener('mouseup', () => { dragFrom = null; });
+      // 고른 칸의 글은 모두 골라져 있어 그대로 끌면 글자 끌어다 놓기가 된다. 그러면 범위를 고를 수 없으므로 막는다.
+      tbody.addEventListener('dragstart', e => { if (!(e.target.dataset && e.target.dataset.mode)) e.preventDefault(); });
+      document.addEventListener('mouseup', () => { drag = null; });
       tbody.addEventListener('mousedown', () => { tabbing = false; });
       tbody.addEventListener('focusin', onFocusin);
       tbody.addEventListener('input', onInput);
@@ -1257,8 +1492,12 @@ const Grid = (() => {
     idle() { return composing ? new Promise(f => idleWaiters.push(f)) : Promise.resolve(); },
     setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     selectedRows() { const s = selection(); return s && s.rows.length > 1 ? s.rows : active ? [active] : []; },
-    setUndo(fn) { undoFill = fn; },
-    undo() { if (!undoFill) return false; undoFill(); undoFill = null; return true; },
+    // 열 전체를 골랐는지. 행을 지우거나 더하는 키가 표 전체에 걸리지 않게 한다
+    wholeColumn: () => !!sel && sel.rowsAll && !sel.colsAll,
+    selectRows(list) { const c = shownCols()[0]; selectWhole({r: list[0], c}, {r: list.at(-1), c}, {colsAll: true}); },
+    pushUndo(undo, redo) { pushUndo({undo, redo}); },
+    undo: () => stepBack(undos, redos),
+    redo: () => stepBack(redos, undos),
     undoable,
     ready(t) { setMode(t, ''); },
     setSkills(lines) { skillLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; },
@@ -1289,7 +1528,9 @@ const Grid = (() => {
       const activeKey = active ? active.key : '';
       rows = list;
       active = null;
-      sel = undoFill = dragFrom = null;
+      sel = drag = typing = tabFrom = null;
+      undos.length = redos.length = 0;
+      paintSel();
       tbody.replaceChildren(...rows.map((r, i) => makeRow(r, i + 1)));
       tbody.closest('table').classList.toggle('nobd', !bundles.length);
       const keep = rows.find(r => r.key === activeKey);
@@ -1320,16 +1561,20 @@ const Grid = (() => {
     },
     // 여러 행을 한 번에 끼운다. 아래 줄부터 만들면 바로 아래 줄은 이미 화면에 있다.
     insertedMany(list) {
-      for (const r of [...list].sort((x, y) => rows.indexOf(y) - rows.indexOf(x))) {
-        const at = rows.indexOf(r), tr = makeRow(r, at + 1), next = rows[at + 1];
+      const pos = new Map(rows.map((r, i) => [r, i]));
+      for (const r of [...list].sort((x, y) => pos.get(y) - pos.get(x))) {
+        const at = pos.get(r), tr = makeRow(r, at + 1), next = rows[at + 1];
         tbody.insertBefore(tr, next ? next.ui.tr : null);
       }
       renumber();
       applyFilter(true);
     },
-    removed(r) {
-      if (r.ui) r.ui.tr.remove();
-      if (active === r) { active = null; showPanel(); }
+    // app.js 가 rows 에서 뺀 행들의 줄을 지운다.
+    removed(list) {
+      closePop(false);
+      for (const r of list) if (r.ui) r.ui.tr.remove();
+      if (list.includes(active)) { active = null; showPanel(); }
+      if (!selection()) select_none();
       renumber();
     },
     setFilter(on) { only = on; applyFilter(false); },
