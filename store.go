@@ -56,6 +56,7 @@ type Store struct {
 	mu     sync.Mutex
 	data   Data
 	histMu sync.Mutex // 과거 기록 파일은 한 번에 하나씩 읽고 쓴다
+	usesMu sync.Mutex // 사용 횟수 파일
 }
 
 // OpenStore 는 파일을 읽는다. 파일이 없으면 빈 상태로 시작하고, 깨졌으면 옮겨 두고 빈 상태로 시작한다.

@@ -8,6 +8,18 @@ const Grid = (() => {
   let tbody, panelTitle, panelMeta, panelText, panelNote, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
   let infraList = [], pastInfra = []; // 설정의 인프라구분 목록, 과거 업무량에 나온 인프라구분
+  let uses = {};                // 묶음·인프라를 고른 횟수. 많이 쓴 것이 위에 온다
+  const used = k => uses[k] || 0;
+  const count = k => { uses[k] = used(k) + 1; if (hooks.used) hooks.used(k); };
+  const bundleKey = b => 'b\t' + b.name + '\t' + tight(refs[b.row].gubun + refs[b.row].detail);
+  const workKey = b => 'w\t' + b.name + '\t' + b.work;
+  // 인프라 칸의 값이 바뀌었을 때만 한 번 센다. 비교하는 값은 칸에 적어 둔다
+  const countInfra = box => {
+    const v = box.value.trim();
+    if (v === (box._was || '').trim()) return;
+    box._was = box.value;
+    if (v && v !== 'OO') count('i\t' + v);
+  };
   let P = null;                 // 열려 있는 목록 상자: {row, kind: 'item'|'infra', input, items, hi}
   let pop = null;               // 목록 상자 하나를 모든 칸이 나눠 쓴다. 열 때만 내용을 만든다
   let rows = [];
@@ -376,7 +388,8 @@ const Grid = (() => {
   // 작업내용 칸의 목록: 그 행의 구분·세부내용에 있는 작업내용만. 항목을 아직 안 골랐으면 항목 목록이다.
   function workEntries(r) {
     const key = r.ref ? tight(r.ref.gubun + r.ref.detail) : r.raw && r.sub ? tight((r.gubun || '') + r.sub) : '';
-    const out = workBundles.map(b => ({i: -2, work: b.work, label: `${b.name} : ${b.work}`, cur: b.work === r.text}));
+    const out = workBundles.map(b => ({i: -2, work: b.work, use: workKey(b), label: `${b.name} : ${b.work}`, cur: b.work === r.text}))
+      .sort((a, b) => used(b.use) - used(a.use));
     if (!key) return [...out, ...itemEntries(r, '')];
     refs.forEach((x, i) => {
       if (tight(x.gubun + x.detail) === key && x.template.trim()) out.push({i, label: x.template, cur: !!r.ref && sameRef(x, r.ref)});
@@ -388,15 +401,16 @@ const Grid = (() => {
     const f = filter.trim().toLowerCase();
     // 설정의 목록이 먼저고, 과거 업무량과 지금 표에 나온 값을 더한다
     const all = [...new Set([...infraList, ...pastInfra, ...rows.map(x => x.infra)].map(v => String(v).trim()).filter(v => v && v !== 'OO'))];
-    return all.filter(v => !f || v.toLowerCase().includes(f)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
+    return all.filter(v => !f || v.toLowerCase().includes(f)).sort((a, b) => used('i\t' + b) - used('i\t' + a)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
   }
 
   // 묶음 목록. filter 의 낱말이 묶음이름이나 구분·세부내용에 모두 든 것만.
   function bundleEntries(r, filter) {
     const toks = filter.toLowerCase().split(/\s+/).filter(Boolean);
     const cur = bundleAt(r);
-    return bundles.map((b, i) => ({i, label: b.label, why: labels[b.row], cur: i === cur}))
-      .filter(e => toks.every(w => (e.label + ' ' + e.why).toLowerCase().includes(w)));
+    return bundles.map((b, i) => ({i, label: b.label, why: labels[b.row], cur: i === cur, n: used(bundleKey(b))}))
+      .filter(e => toks.every(w => (e.label + ' ' + e.why).toLowerCase().includes(w)))
+      .sort((a, b) => b.n - a.n);
   }
 
   function closePop(restore) {
@@ -472,6 +486,7 @@ const Grid = (() => {
     closePop(true);
     if (!e) return;
     if (kind === 'bundle') {
+      count(bundleKey(bundles[e.i]));
       hooks.bundle(r, refs[bundles[e.i].row]);
       showBundle(r);
     } else if (kind === 'dept') {
@@ -484,6 +499,7 @@ const Grid = (() => {
       hooks.changed(r);
     } else if (e.work !== undefined) { // 작업내용 묶음: 글만 바꾼다
       if (e.work === r.text) return;
+      count(e.use);
       r.undo = r.text ? {text: r.text, auto: r.auto, inf: r.inf} : null;
       r.text = e.work;
       r.auto = [];
@@ -501,6 +517,7 @@ const Grid = (() => {
       hooks.choose(r, e.i < 0 ? null : refs[e.i]);
     } else {
       input.value = r.infra = e.i;
+      countInfra(input);
       r.edited.infra = true;
       applyInfra(r);
       refresh(r);
@@ -781,7 +798,7 @@ const Grid = (() => {
     v = String(v);
     if (c === 'bundle') {
       const b = bundles.find(x => x.label === v.trim());
-      if (b) hooks.bundle(r, refs[b.row]);
+      if (b) { count(bundleKey(b)); hooks.bundle(r, refs[b.row]); }
       return !!b;
     }
     if (c === 'i') {
@@ -809,7 +826,7 @@ const Grid = (() => {
     } else {
       r[c] = v;
       r.edited[c] = true;
-      if (c === 'infra') applyInfra(r);
+      if (c === 'infra') { box.value = v; countInfra(box); applyInfra(r); }
     }
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
@@ -1063,6 +1080,9 @@ const Grid = (() => {
     init(h) {
       Object.assign(hooks, h);
       tbody = document.querySelector('#b');
+      // 인프라를 직접 쳐서 넣은 것도 칸을 떠날 때 센다
+      tbody.addEventListener('focusin', e => { if (e.target.dataset.c === 'infra') e.target._was = e.target.value; });
+      tbody.addEventListener('focusout', e => { if (e.target.dataset.c === 'infra') countInfra(e.target); });
       pop = el('div', {className: 'pop', hidden: true});
       pop.setAttribute('role', 'listbox');
       pop.addEventListener('mousedown', e => { // 입력 칸이 초점을 잃지 않게 한다
@@ -1106,6 +1126,7 @@ const Grid = (() => {
     // 한글 조합이 끝날 때까지 기다린다. 조합 중에 칸을 다시 만들면 입력이 깨진다.
     idle() { return composing ? new Promise(f => idleWaiters.push(f)) : Promise.resolve(); },
     setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
+    setUses(m) { uses = m && typeof m === 'object' ? m : {}; },
     setPastInfra(list) { pastInfra = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {
       refs = list;

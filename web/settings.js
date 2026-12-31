@@ -9,7 +9,7 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가'};
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', uses: '묶음·인프라 사용 횟수'};
   const MAX_FILE = 1 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
@@ -812,7 +812,7 @@ const Settings = (() => {
       c.type = 'checkbox';
       c.checked = true;
       c.value = k;
-      const n = k === 'time' ? null : (k === 'phrases' ? cur.phrases : cur[k]).length;
+      const n = k === 'time' || k === 'uses' ? null : (k === 'phrases' ? cur.phrases : cur[k]).length;
       label.append(c, name + (n == null ? '' : ` (${n}개)`) + (k === 'phrases' ? ' · 자동완성 스위치 포함' : ''));
       box.append(label);
     }
@@ -877,7 +877,7 @@ const Settings = (() => {
   }
 
   async function doImport() {
-    const before = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory]);
+    const before = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat]);
     $('doImp').disabled = true;
     const p = queue.then(async () => {
       if (conflict) return null;
@@ -896,8 +896,8 @@ const Settings = (() => {
     render();
     scheduleTest();
     $('dImp').close();
-    const after = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory]);
-    toast(before === after ? '새로 추가된 것이 없습니다' : '설정을 가져왔습니다. 되돌리려면 [가져오기 전으로 되돌리기]를 누르세요');
+    const after = fingerprint(cur) + JSON.stringify([cur.infra, cur.phrases, cur.usePhrases, cur.useHistory, cur.bundles, cur.follow, cur.repeat]);
+    toast(before === after && !pendingInfo.parts.some(p => p.key === 'uses') ? '새로 추가된 것이 없습니다' : '설정을 가져왔습니다. 되돌리려면 [가져오기 전으로 되돌리기]를 누르세요');
   }
 
   async function doUndo() {

@@ -29,6 +29,8 @@ const (
 var shareParts = []struct{ Key, Name string }{
 	{"rules", "조건별 점수 규칙"}, {"weights", "단어 가중치"}, {"ignore", "제외 단어"},
 	{"infra", "인프라구분"}, {"phrases", "직접 지정 문구"}, {"time", "처리시간 함수와 목표 시간"},
+	{"bundles", "묶음"}, {"follow", "아래 행 자동 추가"}, {"repeat", "반복 추가"},
+	{"uses", "묶음·인프라 사용 횟수"},
 }
 
 var (
@@ -252,14 +254,18 @@ type shareTime struct {
 
 // shareFile 은 설정 파일의 내용이다. 고른 부분만 nil 이 아니다.
 type shareFile struct {
-	Kind    string        `json:"kind"`
-	Version int           `json:"version"`
-	Rules   *[]Rule       `json:"rules,omitempty"`
-	Weights *[]Weight     `json:"weights,omitempty"`
-	Ignore  *[]string     `json:"ignore,omitempty"`
-	Infra   *[]string     `json:"infra,omitempty"`
-	Phrases *sharePhrases `json:"phrases,omitempty"`
-	Time    *shareTime    `json:"time,omitempty"`
+	Kind    string          `json:"kind"`
+	Version int             `json:"version"`
+	Rules   *[]Rule         `json:"rules,omitempty"`
+	Weights *[]Weight       `json:"weights,omitempty"`
+	Ignore  *[]string       `json:"ignore,omitempty"`
+	Infra   *[]string       `json:"infra,omitempty"`
+	Phrases *sharePhrases   `json:"phrases,omitempty"`
+	Time    *shareTime      `json:"time,omitempty"`
+	Bundles *[]string       `json:"bundles,omitempty"`
+	Follow  *[]string       `json:"follow,omitempty"`
+	Repeat  *[]string       `json:"repeat,omitempty"`
+	Uses    *map[string]int `json:"uses,omitempty"`
 }
 
 // handleSettingsExport 는 저장된 설정에서 고른 부분만 파일 내용으로 만든다.
@@ -289,6 +295,15 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 			out.Phrases = &sharePhrases{cfg.Phrases, cfg.UsePhrases, cfg.UseHistory}
 		case "time":
 			out.Time = &shareTime{cfg.Target, cfg.TimeFormula}
+		case "bundles":
+			out.Bundles = &cfg.Bundles
+		case "follow":
+			out.Follow = &cfg.Follow
+		case "repeat":
+			out.Repeat = &cfg.Repeat
+		case "uses":
+			u := s.uses()
+			out.Uses = &u
 		default:
 			fail(w, http.StatusBadRequest, "내보낼 수 없는 항목입니다")
 			return
@@ -397,6 +412,22 @@ func parseShare(b []byte) (*shareFile, error) {
 			f.Infra = &v
 		}
 	}
+	for _, l := range []struct {
+		key string
+		dst **[]string
+	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}} {
+		if !present(l.key) {
+			continue
+		}
+		var v []string
+		if err = typed(l.key, &v); err != nil {
+			return nil, err
+		}
+		if v, err = cleanList(name(l.key), v, maxBundles, maxBundleRunes); err != nil {
+			return nil, wrap(l.key, err)
+		}
+		*l.dst = &v
+	}
 	if present("phrases") {
 		var v sharePhrases
 		if err = typed("phrases", &v); err != nil {
@@ -421,7 +452,16 @@ func parseShare(b []byte) (*shareFile, error) {
 		}
 		f.Time = &v
 	}
-	if f.Rules == nil && f.Weights == nil && f.Ignore == nil && f.Infra == nil && f.Phrases == nil && f.Time == nil {
+	if present("uses") {
+		var v map[string]int
+		if err = typed("uses", &v); err != nil {
+			return nil, err
+		}
+		v = cleanUses(v)
+		f.Uses = &v
+	}
+	if f.Rules == nil && f.Weights == nil && f.Ignore == nil && f.Infra == nil && f.Phrases == nil && f.Time == nil &&
+		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.Uses == nil {
 		return nil, badFile("가져올 항목이 없는 파일입니다")
 	}
 	return f, nil
@@ -489,6 +529,19 @@ func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings,
 		out.Infra = *f.Infra
 		if merge {
 			out.Infra = mergeBy(cur.Infra, *f.Infra, strKey)
+		}
+	}
+	for _, l := range []struct {
+		in  *[]string
+		cur []string
+		out *[]string
+	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}} {
+		if l.in == nil {
+			continue
+		}
+		*l.out = *l.in
+		if merge {
+			*l.out = mergeBy(l.cur, *l.in, strKey)
 		}
 	}
 	if f.Phrases != nil {
@@ -559,8 +612,21 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	if f.Infra != nil {
 		add("infra", len(*f.Infra), countNew(cur.Infra, *f.Infra, strKey), len(cur.Infra))
 	}
+	if f.Bundles != nil {
+		add("bundles", len(*f.Bundles), countNew(cur.Bundles, *f.Bundles, strKey), len(cur.Bundles))
+	}
+	if f.Follow != nil {
+		add("follow", len(*f.Follow), countNew(cur.Follow, *f.Follow, strKey), len(cur.Follow))
+	}
+	if f.Repeat != nil {
+		add("repeat", len(*f.Repeat), countNew(cur.Repeat, *f.Repeat, strKey), len(cur.Repeat))
+	}
 	if f.Phrases != nil {
 		add("phrases", len(f.Phrases.Items), countNew(cur.Phrases, f.Phrases.Items, strKey), len(cur.Phrases))
+	}
+	if f.Uses != nil {
+		have := s.uses()
+		add("uses", len(*f.Uses), len(mergeUses(have, *f.Uses))-len(have), len(have))
 	}
 	out := map[string]any{"parts": parts, "mergeError": "", "replaceError": ""}
 	if parts == nil {
@@ -579,10 +645,11 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 type settingsBackup struct {
-	Kind     string   `json:"kind"`
-	Version  int      `json:"version"`
-	SavedAt  string   `json:"savedAt"`
-	Settings Settings `json:"settings"`
+	Kind     string          `json:"kind"`
+	Version  int             `json:"version"`
+	SavedAt  string          `json:"savedAt"`
+	Settings Settings        `json:"settings"`
+	Uses     *map[string]int `json:"uses,omitempty"` // 사용 횟수도 가져올 때만
 }
 
 // handleImportApply 는 파일을 합치거나 바꿔 저장한다. 그 전에 지금 설정을 백업 파일에 쓴다.
@@ -616,7 +683,12 @@ func (s *Server) handleImportApply(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		bk, _ := json.MarshalIndent(settingsBackup{"worklog-settings-backup", 1, time.Now().Format(time.RFC3339), cur}, "", "  ")
+		old := settingsBackup{Kind: "worklog-settings-backup", Version: 1, SavedAt: time.Now().Format(time.RFC3339), Settings: cur}
+		if f.Uses != nil {
+			u := s.uses()
+			old.Uses = &u
+		}
+		bk, _ := json.MarshalIndent(old, "", "  ")
 		if err := writeFileAtomic(s.backupPath(), bk); err != nil {
 			return &importError{"되돌릴 수 있게 지금 설정을 저장하지 못해 가져오지 않았습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요", http.StatusInternalServerError}
 		}
@@ -627,6 +699,19 @@ func (s *Server) handleImportApply(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		replyStoreError(w, err)
 		return
+	}
+	if f.Uses != nil {
+		s.st.usesMu.Lock()
+		next := *f.Uses
+		if how == "merge" {
+			next = mergeUses(s.readUses(), next)
+		}
+		err = s.writeUses(next)
+		s.st.usesMu.Unlock()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, saveFailed)
+			return
+		}
 	}
 	reply(w, http.StatusOK, s.replyOf(cfg, newRev, refs))
 }
@@ -640,6 +725,7 @@ func (s *Server) handleImportUndo(w http.ResponseWriter, r *http.Request) {
 	var cfg Settings
 	var newRev int64
 	var refs []RefRow
+	var uses *map[string]int
 	err := s.st.UpdateIf(func(d *Data) error {
 		if d.SettingsRev != req.Rev {
 			return errSettingsTaken
@@ -656,13 +742,22 @@ func (s *Server) handleImportUndo(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return &importError{"백업 파일의 설정이 맞지 않습니다. 설정은 바꾸지 않았습니다", http.StatusInternalServerError}
 		}
-		cfg, newRev, refs = next, newSettingsRev(d.SettingsRev), d.Refs
+		cfg, newRev, refs, uses = next, newSettingsRev(d.SettingsRev), d.Refs, bk.Uses
 		d.Settings, d.SettingsRev = &next, newRev
 		return nil
 	})
 	if err != nil {
 		replyStoreError(w, err)
 		return
+	}
+	if uses != nil {
+		s.st.usesMu.Lock()
+		err = s.writeUses(*uses)
+		s.st.usesMu.Unlock()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, saveFailed)
+			return
+		}
 	}
 	os.Remove(s.backupPath())
 	reply(w, http.StatusOK, s.replyOf(cfg, newRev, refs))

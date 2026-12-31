@@ -121,6 +121,7 @@ function showState(st) {
   refs = st.refs;
   times = st.times || {};
   api('infra').then(o => Grid.setPastInfra(o.infra)).catch(() => { /* 목록에만 쓴다 */ });
+  loadUses();
   applyUI(st.ui);
   $('#timeClear').hidden = !st.time.path;
   Grid.setRefs(refs);
@@ -687,6 +688,7 @@ async function choose(r, ref) {
   touchDraft();
 }
 
+const loadUses = () => api('uses').then(o => Grid.setUses(o.uses)).catch(() => { /* 목록 순서에만 쓴다 */ });
 const refOf = x => ({gubun: x.gubun, detail: x.detail, template: x.template});
 
 // 묶음을 고르면 구분과 세부내용만 바꾼다. 작업내용, 처리시간 같은 나머지 값은 지금 그대로 둔다.
@@ -843,6 +845,7 @@ function pruneAuto(lines) {
 
 // 설정을 저장하면 표에 바로 반영한다.
 function applyConfig(c) {
+  loadUses(); // 설정 파일을 가져오면 횟수도 바뀔 수 있다
   if (!c) return;
   if (Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
   Grid.setInfra(c.infra);
@@ -1064,7 +1067,7 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, bundle: applyBundle, add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
+  choose, bundle: applyBundle, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
 Complete.init($('#b'), (field, text) => api('complete', {field, text}).then(r => (r && r.rest) || ''));
