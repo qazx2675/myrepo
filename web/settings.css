@@ -120,3 +120,5 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st ul{margin:4px 0;padding-left:20px}
 #st-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1d2530;color:#fff;border-radius:8px;padding:8px 16px;opacity:0;transition:.2s;pointer-events:none;max-width:90vw}
 #st-toast.on{opacity:1}
+
+.st :is(button,input,select,textarea):focus-visible{outline:3px solid #1d4ed8}

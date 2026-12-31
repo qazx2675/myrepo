@@ -830,7 +830,12 @@ function pruneAuto(lines) {
     return [...lines].some(l => key.startsWith(kind + l + '|'));
   };
   for (const key of autoDone) if (!alive(key)) autoDone.delete(key);
-  const stale = rows.filter(r => r.gen && !alive(r.gen) && !r.edited.time && !r.ok && r.genText !== undefined && r.text === r.genText);
+  dropAuto(rows.filter(r => r.gen && !alive(r.gen) && untouched(r)));
+}
+
+const untouched = r => !r.ok && !['time', 'date', 'infra', 'user', 'dept'].some(f => r.edited[f]) && r.genText !== undefined && r.text === r.genText;
+
+function dropAuto(stale) {
   if (!stale.length) return;
   for (const r of stale) {
     rows.splice(rows.indexOf(r), 1);
@@ -869,8 +874,26 @@ function makeAuto(ref, work, date, from, key) {
   return r;
 }
 
+// 기준이 된 행을 지웠거나 그 행의 묶음(항목)을 지우거나 바꿨으면, 따라 더한 행도 걷어낸다. 고친 행은 남긴다.
+function dropOrphans() {
+  const sources = new Map(rows.filter(r => !r.gen).map(r => [r.key, r]));
+  const orphan = id => {
+    const rule = id.startsWith('f|') && autoRules.follow.find(x => id.endsWith('|' + x.line));
+    if (!rule) return false;
+    const src = sources.get(id.slice(2, -rule.line.length - 1));
+    if (!src) return true;
+    const key = itemKey(src);
+    return key !== rule.key && (!!key || !!src.edited.ref); // 아직 채우는 중인 행은 그대로 둔다
+  };
+  const gone = rows.filter(r => r.gen && orphan(r.gen) && untouched(r));
+  const kept = new Set(rows.filter(r => r.gen && !gone.includes(r)).map(r => r.gen));
+  for (const id of autoDone) if (!kept.has(id) && orphan(id)) autoDone.delete(id); // 다시 고르면 새로 더한다
+  dropAuto(gone);
+}
+
 async function runAuto() {
   await Grid.idle(); // 한글 조합 중에는 표를 바꾸지 않는다
+  dropOrphans();
   const added = [];
   const add = (r, at) => { rows.splice(at, 0, r); added.push(r); };
   for (const src of rows.filter(r => !r.gen)) {

@@ -798,6 +798,7 @@ const Grid = (() => {
     v = String(v);
     if (c === 'bundle') {
       const b = bundles.find(x => x.label === v.trim());
+      if (!v.trim() && bundleAt(r) >= 0) { hooks.choose(r, null); showBundle(r); return true; } // 묶음을 지우면 항목을 비운다
       if (b) { count(bundleKey(b)); hooks.bundle(r, refs[b.row]); }
       return !!b;
     }
@@ -853,7 +854,7 @@ const Grid = (() => {
     closePop(false);
     undoable(s.rows, () => {
       let any = false;
-      for (const r of s.rows) for (const c of s.cols) if (c !== 'bundle') any = setCell(r, c, '') || any;
+      for (const r of s.rows) for (const c of s.cols) if (c !== 'bundle' || s.cols.length === 1) any = setCell(r, c, '') || any;
       return any;
     });
     const box = boxOf(at.r, at.c);
@@ -1013,9 +1014,11 @@ const Grid = (() => {
   function onFocusout(e) {
     if (e.target.dataset && e.target.dataset.mode) setMode(e.target, '');
     peopleSeq++;
+    const emptied = !!e.target.dataset && e.target.dataset.c === 'bundle' && !e.target.value.trim(); // 목록을 닫으면 글이 되살아난다
     if (P && P.input === e.target) closePop(true);
     const bt = e.target.dataset && e.target.dataset.c === 'bundle' && e.target.closest('tr');
-    if (bt) showBundle(bt._r); // 맞는 묶음이 없는 글은 지운다
+    if (bt && emptied && bundleAt(bt._r) >= 0) setCell(bt._r, 'bundle', ''); // 글을 모두 지우고 떠나면 묶음을 지운다
+    else if (bt) showBundle(bt._r); // 맞는 묶음이 없는 글은 지운다
     const t = e.target, tr = t.dataset && t.dataset.c === 'time' && t.closest('tr');
     if (!tr) return;
     const r = tr._r, p = Pure.parseTime(r.time);

@@ -135,7 +135,7 @@ aside pre{white-space:pre-wrap;font:var(--detail,15px)/1.8 "Malgun Gothic",sans-
 .pop .sep{position:sticky;top:0;background:#eef1f5;color:var(--sub);font-size:12px;padding:2px 8px;border-bottom:1px solid var(--line)}
 .pop .opt{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 8px;cursor:pointer;border-bottom:1px solid #f0f2f5}
 .pop .opt .lab{flex:1 1 auto}
-.pop .opt.hi{background:#dfe8ff}
+.pop .opt.hi{background:#1d4ed8;color:#fff;font-weight:700}
 .pop .opt.cur .lab{font-weight:700}
 .pop .opt .pts{color:var(--tool);min-width:36px;text-align:right}
 .pop .opt .now{font-size:11px;color:var(--sub)}
@@ -153,3 +153,14 @@ body.lock3 #step3>.work{flex:1 1 0;min-height:260px;align-items:stretch;grid-tem
 body.lock3 #step3 .scroll{max-height:none;min-height:0}
 body.lock3 #step3 aside{position:static;overflow:auto;min-height:0}
 @media(max-width:1400px){body.lock3 #step3>.work{grid-template-rows:auto minmax(0,1fr)}}
+
+/* 지금 고른 줄은 안쪽 글자까지 흰색으로 또렷하게 */
+.pop .opt.hi .pts,.pop .opt.hi .now,.pop .opt.hi .why,.pop .opt.hi .tag{color:#fff;background:transparent}
+
+/* 지금 커서는 어디서나 진하게: 선택한 칸은 진한 바탕에 흰 글자, 고치는 중에는 굵은 테두리 */
+.grid tbody input:focus:not([data-mode]),.grid tbody select:focus,.grid .sent input:focus:not([data-mode]){background:#1d4ed8;color:#fff;outline:3px solid #0b2a6f;outline-offset:-1px}
+.grid tbody input:focus:not([data-mode])::placeholder{color:#fff}
+.grid tbody input:focus:not([data-mode])::selection{color:#fff}
+.grid tbody input:focus[data-mode]{outline:3px solid #1d4ed8}
+.grid tbody td.sel{background:#a9c4ff;box-shadow:inset 0 0 0 2px #1d4ed8}
+:focus-visible{outline:3px solid #1d4ed8}
