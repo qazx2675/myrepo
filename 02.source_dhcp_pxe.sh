@@ -35,6 +35,8 @@ dhcp_infra_alias=""          # 예: "infra1:asdf"   → dhcp -infra asdf
 pxe_infra_alias=""           # 예: "infra1:asdfl"  → pxe  -infra asdfl
 # (os6 재조사) 01 이 export 한 값을 쓴다. 02 단독 실행 때만 직접 채움. 하나라도 비면 재조사 생략 (파티션 확인에서 os8_mgmt 접속 불가 호스트를 os6_mgmt 에서 다시 확인)
 os6_host=${os6_host:-}; os6_user=${os6_user:-}; os6_dir=${os6_dir:-}; os6_gossh=${os6_gossh:-}
+# 파티션 확인에서 응답 없는 서버를 기다리는 시간(초): 새 결과가 이 시간 동안 없으면 남은 서버를 넘어간다. 남은 서버 50대마다 15초씩 더 기다림(접속 재시도 시간). 0 = 끝날 때까지 기다림
+part_wait=30
 # 치환 목록에서 infra 에 해당하는 값을 찾는다 (없으면 infra 그대로): map_infra "<목록>" "<infra>"
 map_infra() {
 	local p k v=${2,,}
@@ -187,8 +189,10 @@ if [[ -z $TMPDIR ]]; then
 	unset _t
 fi
 outdir=$(mktemp -d)
+part_pid=""                  # 파티션 확인에서 뒤로 돌린 gossh(또는 os6 재조사)
+part_kill() { [[ -z $part_pid ]] || { pkill "-$1" -P "$part_pid"; kill "-$1" "$part_pid"; } 2>/dev/null; }   # <시그널> : 자식(ssh) 먼저, 그다음 본체
 os6_tmp=()                   # os6 재조사용으로 공유 디렉터리에 만든 임시 파일 (종료 시 삭제)
-trap 'rm -rf "$outdir"; for p in "${os6_tmp[@]}"; do [[ -n $p ]] && rm -f "$p" "$p"_*; done' EXIT
+trap 'part_kill TERM; rm -rf "$outdir"; for p in "${os6_tmp[@]}"; do [[ -n $p ]] && rm -f "$p" "$p"_*; done' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 for ((i=0; i<total; i++)); do
@@ -287,6 +291,42 @@ os6_failed() {   # <호스트목록파일> <stdout파일> <stderr파일> : stder
 		<(sed -n 's/^\([^ :]*\): .*/\1/p' "$2" | LC_ALL=C sort -u)
 }
 
+part_left() {   # <호스트목록파일> <stdout파일> : 아직 결과가 한 줄도 없는 호스트
+	LC_ALL=C comm -23 <(LC_ALL=C sort -u "$1") <(sed -n 's/^\([^ :]*\): .*/\1/p' "$2" | LC_ALL=C sort -u)
+}
+# part_watch <호스트목록파일> <stdout파일> <INT|TERM> : part_pid 가 끝날 때까지 기다리고 그 종료코드를 돌려준다. 넘어간 서버가 있으면 124
+#  5초가 넘으면 진행 상황을 10초마다 한 줄씩 보여 준다. 넘어갈 때 INT = gossh 에 SIGINT 2번(걸린 서버만 취소, 접속불가 재검증은 마침), TERM = 바로 종료
+part_watch() {
+	local hf=$1 so=$2 sig=$3 total left n last=0 t0=$SECONDS tnew=$SECONDS show=5 limit names stage=0 rc
+	total=$(grep -c . "$hf")
+	while kill -0 "$part_pid" 2>/dev/null; do
+		if (( SECONDS - t0 < 5 )); then sleep 0.2; continue; fi
+		part_left "$hf" "$so" > "$outdir/left"
+		left=$(grep -c . "$outdir/left"); n=$((total - left))
+		(( n == last )) || { last=$n; tnew=$SECONDS; }
+		if (( SECONDS - t0 >= show )); then
+			names=""; (( left >= 1 && left <= 5 )) && names=", 남은 서버: $(paste -sd' ' "$outdir/left")"
+			echo "파티션 확인 중 : ${n}/${total}대 완료, $((SECONDS - t0))초 지남${names}"
+			show=$((SECONDS - t0 + 10))
+		fi
+		limit=$((part_wait + (left + 49) / 50 * 15))
+		if (( part_wait > 0 && SECONDS - tnew >= limit )); then
+			if (( stage == 0 )); then
+				warn "[!] ${limit}초 동안 새 결과가 없어 남은 ${left}대는 더 기다리지 않습니다"
+				part_kill "$sig"; [[ $sig != INT ]] || { sleep 0.3; part_kill INT; }
+			else
+				part_kill KILL
+			fi
+			stage=1; tnew=$SECONDS
+		fi
+		sleep 1
+	done
+	wait "$part_pid" 2>/dev/null; rc=$?
+	part_pid=""
+	(( stage == 0 )) || return 124
+	return "$rc"
+}
+
 check_partitions() {
 	echo "${BOLD}===== 파티션 표준 확인 =====${RST}"
 	if [[ ! -f ${user}.txt ]]; then warn "[!] ${user}.txt 가 없어 파티션 확인을 건너뜁니다"; return 0; fi
@@ -304,15 +344,31 @@ check_partitions() {
 	fi
 	if [[ $chk == [Nn] ]]; then echo "${YELLOW}파티션 확인 건너뜀${RST}"; return 0; fi
 	awk '{print $4}' "${user}.txt" | grep . | LC_ALL=C sort -u > "$outdir/hosts"
-	local cmd="lsblk -nl -o NAME,TYPE,SIZE,MOUNTPOINT" retry n6 noresp_label="lsblk 응답 없음(확인 불가)"
-	gossh -script -w "$outdir/hosts" "$cmd" < /dev/null > "$outdir/lsblk" 2> "$outdir/lsblk.err"
+	local cmd="lsblk -nl -o NAME,TYPE,SIZE,MOUNTPOINT" retry n6 rc noresp_label="lsblk 응답 없음(확인 불가)"
+	: > "$outdir/skipped"        # 응답을 기다리다 넘어간 호스트
+	gossh -script -w "$outdir/hosts" "$cmd" < /dev/null > "$outdir/lsblk" 2> "$outdir/lsblk.err" &
+	part_pid=$!
+	part_watch "$outdir/hosts" "$outdir/lsblk" INT
+	if [[ $? -eq 124 ]]; then
+		# gossh 의 취소 안내 줄은 빼고 접속 오류 줄만 남긴다. 넘어간 서버 = 결과도 접속 오류도 없는 서버
+		grep -vE '\[Ctrl\+C|^ +1초 내 한 번 더|: 사용자 취소|^$' "$outdir/lsblk.err" > "$outdir/err.new"; mv "$outdir/err.new" "$outdir/lsblk.err"
+		part_left "$outdir/hosts" "$outdir/lsblk" | LC_ALL=C comm -23 - <(os6_failed "$outdir/hosts" "$outdir/lsblk" "$outdir/lsblk.err") > "$outdir/skipped"
+	fi
 	cat "$outdir/lsblk.err" >&2
 	# os8_mgmt 에서 접속 불가인 호스트는 os6_mgmt 에서 다시 확인하고 그 호스트의 결과를 os6 값으로 교체
 	retry=$(os6_failed "$outdir/hosts" "$outdir/lsblk" "$outdir/lsblk.err")
 	if [[ -n $retry ]] && os6_enabled; then
 		echo "os8_mgmt 접속 불가 $(printf '%s\n' "$retry" | grep -c .)대 → os6_mgmt(${os6_host}) 재조사"
 		printf '%s\n' "$retry" > "$outdir/retry"
-		if os6_run "$outdir/retry" "$cmd" "$outdir/lsblk6" "$outdir/lsblk6.err"; then
+		: > "$outdir/lsblk6"; : > "$outdir/lsblk6.err"
+		(	# 뒤에서 돌리므로 공유 디렉터리의 임시 파일은 여기서 지운다
+			trap 'for p in "${os6_tmp[@]}"; do rm -f "$p" "$p"_*; done' EXIT; trap 'exit 143' TERM
+			os6_run "$outdir/retry" "$cmd" "$outdir/lsblk6" "$outdir/lsblk6.err"
+		) &
+		part_pid=$!
+		part_watch "$outdir/retry" "$outdir/lsblk6" TERM; rc=$?
+		(( rc != 124 )) || part_left "$outdir/retry" "$outdir/lsblk6" >> "$outdir/skipped"
+		if (( rc == 0 || rc == 124 )); then
 			cat "$outdir/lsblk6.err" >&2
 			awk 'NR == FNR { h[$1] = 1; next } { i = index($0, ": "); if (i < 2 || !(substr($0, 1, i-1) in h)) print }' "$outdir/retry" "$outdir/lsblk" > "$outdir/lsblk.new" \
 				&& cat "$outdir/lsblk6" >> "$outdir/lsblk.new" && mv "$outdir/lsblk.new" "$outdir/lsblk"
@@ -369,7 +425,8 @@ check_partitions() {
 		}
 	}' "$outdir/lsblk"
 	local noresp
-	noresp=$(LC_ALL=C comm -23 "$outdir/hosts" <(sed -n 's/^\([^ :]*\): .*/\1/p' "$outdir/lsblk" | LC_ALL=C sort -u))
+	noresp=$(part_left "$outdir/hosts" "$outdir/lsblk" | LC_ALL=C comm -23 - <(LC_ALL=C sort -u "$outdir/skipped"))
+	[[ ! -s $outdir/skipped ]] || warn "[!] 응답이 없어 넘어간 서버(직접 확인 필요) : $(paste -sd' ' "$outdir/skipped")"
 	[[ -z $noresp ]] || warn "[!] ${noresp_label} : $(printf '%s\n' "$noresp" | paste -sd' ' -)"
 }
 check_partitions
