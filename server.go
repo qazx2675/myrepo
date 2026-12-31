@@ -101,6 +101,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/csv/clear", s.handleCSVClear)
 	api.HandleFunc("POST /api/rows", s.handleRows)
 	api.HandleFunc("POST /api/import", s.handleImport)
+	api.HandleFunc("POST /api/incident", s.handleIncident)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
 	api.HandleFunc("POST /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/draft", s.handleDraftLoad)
@@ -672,6 +673,21 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"rows": rows, "warnings": append([]string{}, warnings...), "missing": missing})
 }
 
+// handleIncident 는 번호에 해당하는 첨부 인시던트의 상세 내용을 준다. 붙여넣은 행의 오른쪽 상세 칸에 쓴다.
+func (s *Server) handleIncident(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Nos []string }
+	if !readBody(w, r, &req) {
+		return
+	}
+	details := map[string]string{}
+	for _, no := range req.Nos[:min(len(req.Nos), maxRows)] {
+		if it, ok := s.pool.Get(no); ok {
+			details[incKey(no)] = it.Detail
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{"details": details})
+}
+
 // handleSlots 는 양식의 자리를 채운다. ref 를 함께 보내면 그 기준표 행의 처리시간도 준다.
 // 사용자가 다른 기준표 행을 고르면 화면이 이 길로 처리시간을 다시 얻는다. ref 의 time 은 믿지 않고 저장된 기준표에서 찾는다.
 func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
@@ -742,6 +758,17 @@ func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
 	data := DraftData{Text: req.Text, Items: []CSVItem{}, Rows: req.Rows}
 	targets, _ := ParseTargets(req.Text, time.Now())
 	seen := map[string]bool{}
+	var raw []struct {
+		Raw bool
+		No  string
+	}
+	if json.Unmarshal(req.Rows, &raw) == nil { // 붙여넣은 행의 번호도 다시 켰을 때 상세 내용이 나오게 담는다
+		for _, x := range raw {
+			if x.Raw {
+				targets = append(targets, Target{No: x.No})
+			}
+		}
+	}
 	for _, t := range targets {
 		if it, ok := s.pool.Get(t.No); ok && !seen[incKey(t.No)] {
 			seen[incKey(t.No)] = true

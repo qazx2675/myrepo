@@ -142,3 +142,17 @@ func TestServerImportAndGenerate(t *testing.T) {
 		t.Errorf("Known %v", known)
 	}
 }
+
+func TestServerIncidentDetailForRawRows(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	s.pool.Add("a.csv", []CSVItem{{No: "REQ7", Detail: "K열 내용"}})
+	got := post(t, s, "/api/incident", map[string]any{"nos": []string{" req7 ", "REQ8"}}, 200)
+	if d := got["details"].(map[string]any); len(d) != 1 || d["REQ7"] != "K열 내용" {
+		t.Fatalf("%v", got)
+	}
+	post(t, s, "/api/draft", map[string]any{"rev": 0, "text": "", "rows": []any{map[string]any{"key": "m1", "manual": true, "raw": true, "no": "REQ7"}}}, 200)
+	d, err := s.draft.Load()
+	if err != nil || len(d.Items) != 1 || d.Items[0].Detail != "K열 내용" {
+		t.Fatalf("%+v %v", d, err)
+	}
+}

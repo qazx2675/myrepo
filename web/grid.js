@@ -255,10 +255,17 @@ const Grid = (() => {
     showPanel();
   }
   function showPanel() {
-    panelTest.hidden = !(active && !active.manual && active.found && active.detail);
+    panelTest.hidden = !(active && (!active.manual || active.raw) && active.found && active.detail);
     panelTitle.textContent = active ? (active.raw ? '붙여넣은 행' : active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
-    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.raw ? [active.status, active.note].filter(Boolean).join(' / ') || '붙여넣은 행입니다. 상세 내용이 없습니다.' : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
+    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.raw ? rawDetail(active) : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
       active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 파일에 이 번호가 없습니다.';
+  }
+
+  // 붙여넣은 행: 첨부한 인시던트의 내용이 먼저이고, 상태·참고는 그 아래에 붙인다.
+  function rawDetail(r) {
+    const note = [r.status, r.note].filter(Boolean).join(' / ');
+    const body = r.detail || (!r.no.trim() ? '번호가 없는 행입니다.' : '첨부한 파일에서 이 번호의 상세 내용을 찾지 못했습니다. 인시던트 목록을 첨부하면 여기에 나옵니다.');
+    return note ? body + '\n\n[상태·참고] ' + note : body;
   }
 
   function renumber() {
@@ -642,6 +649,7 @@ const Grid = (() => {
     },
     refresh,
     activate,
+    showDetail: showPanel,
     current: () => active,
     // app.js 가 rows 에 넣은 행 r 의 줄을 만들어 끼운다. 번호를 다시 매긴다.
     inserted(r) {

@@ -428,11 +428,32 @@ async function rebuild(oldRows, manualRecs) {
     summarize();
     lockButtons();
     for (const r of rows) if (r.needSlots || r.needTime) fillSlots(r); // 열기만 한 창은 초안을 저장하지 않는다
+    fillDetails(); // 첨부가 바뀌면 붙여넣은 행의 상세 내용도 바뀐다
   } catch (e) {
     if (seq === buildSeq) say(msg, e.message, true);
   }
 }
 $('#targets').addEventListener('input', schedule);
+
+// 붙여넣은 행의 번호가 첨부한 인시던트에 있으면 그 상세 내용을 행에 단다.
+let detailSeq = 0, detailTimer = 0;
+async function fillDetails() {
+  clearTimeout(detailTimer);
+  const seq = ++detailSeq;
+  const raw = rows.filter(r => r.raw);
+  if (!raw.length) return;
+  try {
+    const {details} = await api('incident', {nos: raw.map(r => r.no).filter(n => n.trim())});
+    if (seq !== detailSeq) return;
+    for (const r of raw) {
+      const k = keyOf(r.no);
+      r.detail = r.no.trim() && Object.hasOwn(details, k) ? details[k] : '';
+    }
+    Grid.showDetail();
+  } catch (e) {
+    say($('#buildMsg'), e.message, true);
+  }
+}
 
 // 고른 양식으로 글을 다시 채운다. 그 사이 사용자가 글을 쳤거나 다른 양식을 골랐으면 버린다.
 async function fillSlots(r) {
@@ -610,6 +631,7 @@ async function importResult(body, paste) {
     lockButtons();
     showImportClear();
     touchDraft();
+    await fillDetails();
     const unknown = added.filter(r => !r.ref && (r.gubun.trim() || r.sub.trim())).length;
     say(msg, `${added.length}행을 표 끝에 넣었습니다.` + (unknown ? ` 기준표에 없는 항목 ${unknown}행.` : '') +
       (refs.length ? '' : ' 기준표를 선택하지 않아 항목을 맞춰 보지 못했습니다.') + (data.warning ? ' ' + data.warning : ''), !!data.warning);
@@ -687,7 +709,7 @@ function summarize() {
 }
 
 Grid.init({
-  changed: (r, prevDate) => { summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
+  changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
   choose, add: addManual, remove: removeManual,
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
