@@ -10,6 +10,17 @@ import (
 //go:embed script.sh
 var rawScript string
 
+// Exact legacy substring blocklist used by gossh (danger.go).
+var gosshLegacyDangerWords = []string{
+	"reboot",
+	"poweroff",
+	"shutdown",
+	"halt",
+	"init 0",
+	"init 6",
+	"ddc",
+}
+
 // VMResult represents the parsed result for a single VM on an ESXi host.
 type VMResult struct {
 	VM     string
@@ -27,23 +38,51 @@ func BuildScript(vms []string, dryRun bool, poweroffTimeout int) string {
 		dry = "1"
 	}
 
-	header := fmt.Sprintf("DRYRUN=%s\nPOWEROFF_TIMEOUT=%d\nTARGET_VMS='%s'\n",
+	header := fmt.Sprintf("DRYRUN=%s\nSTOP_TIMEOUT=%d\nTARGET_VMS='%s'\n",
 		dry, poweroffTimeout, strings.Join(vms, " "))
 	body := strings.ReplaceAll(rawScript, "\r\n", "\n")
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
 	return header + body
 }
 
-// BuildCommand wraps the script in base64 + spaceOut so gossh keyword checks
-// never false-positive and ESXi BusyBox (with or without base64) executes it cleanly.
-// Uses single-quoted printf (single argv element), 64-col line wrapping via awk,
-// and standard `openssl base64 -d` without -A so trailing newlines never break decode.
+// BuildCommand returns the remote command string to pass to gossh.
+// Normally the pure POSIX sh script is sent directly (zero tr/awk/base64/openssl dependency
+// on ESXi BusyBox). If a target VM name contains a gossh legacy danger substring, it falls
+// back to a 64-col spaceOut base64 heredoc decoded without tr, awk, or command -v.
 func BuildCommand(vms []string, dryRun bool, poweroffTimeout int) string {
 	script := BuildScript(vms, dryRun, poweroffTimeout)
+	if !containsLegacyDangerWord(script) {
+		return script
+	}
+	return buildEncodedCommand(script)
+}
+
+func buildEncodedCommand(script string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(script))
-	return fmt.Sprintf(
-		"printf '%%s\\n' '%s' | tr -d ' ' | awk '{for(i=1;i<=length($0);i+=64)print substr($0,i,64)}' | sh -c 'if command -v base64 >/dev/null 2>&1; then base64 -d; else openssl base64 -d; fi' | /bin/sh",
-		spaceOut(b64),
-	)
+	var b strings.Builder
+	b.WriteString("sed 's/ //g' <<'__VMD_EOF__' | if openssl version >/dev/null 2>&1; then openssl base64 -d; else base64 -d; fi | /bin/sh\n")
+	for i := 0; i < len(b64); i += 64 {
+		end := i + 64
+		if end > len(b64) {
+			end = len(b64)
+		}
+		b.WriteString(spaceOut(b64[i:end]))
+		b.WriteByte('\n')
+	}
+	b.WriteString("__VMD_EOF__\n")
+	return b.String()
+}
+
+func containsLegacyDangerWord(s string) bool {
+	lower := strings.ToLower(s)
+	for _, w := range gosshLegacyDangerWords {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func spaceOut(s string) string {

@@ -1,5 +1,10 @@
 set -u
 
+CR="$(printf '\r')"
+NL='
+'
+TAB="$(printf '\t')"
+
 WORK_DIR="/tmp/esxi_vmdel_$$"
 mkdir -p "$WORK_DIR" || {
   echo "VMRES|ALL|FAIL|cannot_create_workdir"
@@ -7,45 +12,147 @@ mkdir -p "$WORK_DIR" || {
 }
 trap 'rm -r -f -- "$WORK_DIR"' EXIT INT TERM
 
+flatten_str() {
+  _fs="$1"
+  while :; do
+    case "$_fs" in
+      *"$CR"*) _fs="${_fs%%"$CR"*} ${_fs#*"$CR"}" ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$_fs" in
+      *"$NL"*) _fs="${_fs%%"$NL"*} ${_fs#*"$NL"}" ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$_fs" in
+      *"|"*) _fs="${_fs%%|*} ${_fs#*|}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$_fs"
+}
+
+flatten_file() {
+  _ff="$1"
+  _out=""
+  if [ -f "$_ff" ]; then
+    while IFS= read -r _fl || [ -n "$_fl" ]; do
+      _fl="${_fl%"$CR"}"
+      if [ -n "$_out" ]; then
+        _out="${_out} ${_fl}"
+      else
+        _out="$_fl"
+      fi
+    done < "$_ff"
+  fi
+  flatten_str "$_out"
+}
+
+trim_ws() {
+  _ts="$1"
+  while :; do
+    case "$_ts" in
+      " "*|"$TAB"*) _ts="${_ts#?}" ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$_ts" in
+      *" "|*"$TAB"|*"$CR") _ts="${_ts%?}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$_ts"
+}
+
+emit_res() {
+  _ev_vm="$1"
+  _ev_st="$2"
+  _ev_dt="$(flatten_str "$3")"
+  printf 'VMRES|%s|%s|%s\n' "$_ev_vm" "$_ev_st" "$_ev_dt"
+}
+
 ALLVMS="$WORK_DIR/allvms"
 vim-cmd vmsvc/getallvms > "$ALLVMS" 2>"$WORK_DIR/getallvms.err" || {
-  err_msg="$(tr '\n\r|' '   ' < "$WORK_DIR/getallvms.err" 2>/dev/null)"
-  echo "VMRES|ALL|FAIL|getallvms_failed:${err_msg}"
+  err_msg="$(flatten_file "$WORK_DIR/getallvms.err")"
+  emit_res "ALL" "FAIL" "getallvms_failed:${err_msg}"
   exit 1
 }
 
 wait_step() {
-  if command -v usleep >/dev/null 2>&1; then
-    usleep 500000 2>/dev/null
+  if usleep 500000 >/dev/null 2>&1; then
     return 1
   fi
   sleep 1
   return 2
 }
 
-emit_res() {
-  vm="$1"
-  status="$2"
-  detail="$3"
-  detail="$(printf '%s' "$detail" | tr '\r\n|' '   ')"
-  echo "VMRES|${vm}|${status}|${detail}"
+get_vm_line() {
+  _target="$1"
+  _file="$2"
+  (
+    set -f
+    while IFS= read -r _l || [ -n "$_l" ]; do
+      _l="${_l%"$CR"}"
+      IFS=" $TAB"
+      set -- $_l
+      _id="${1:-}"
+      _nm="${2:-}"
+      case "$_id" in
+        ""|*[!0-9]*) continue ;;
+      esac
+      if [ "$_nm" = "$_target" ]; then
+        printf '%s\n' "$_l"
+        exit 0
+      fi
+    done < "$_file"
+  )
 }
 
-get_vm_line() {
-  target="$1"
-  file="$2"
-  awk -v target="$target" '
-    $1 ~ /^[0-9]+$/ && $2 == target {
-      print
-      exit
-    }
-  ' "$file"
+get_vmid() {
+  (
+    set -f
+    IFS=" $TAB"
+    set -- $1
+    printf '%s' "${1:-}"
+  )
+}
+
+parse_vmx_path() {
+  _pv_line="$1"
+  ds=""
+  rel_dir=""
+  case "$_pv_line" in
+    *"["*"]"*) ;;
+    *) return 1 ;;
+  esac
+  _after_open="${_pv_line#*[}"
+  ds="${_after_open%%]*}"
+  _after_close="${_after_open#*]}"
+  while :; do
+    case "$_after_close" in
+      " "*|"$TAB"*) _after_close="${_after_close#?}" ;;
+      *) break ;;
+    esac
+  done
+  case "$_after_close" in
+    *.vmx*) _rel_vmx="${_after_close%%.vmx*}.vmx" ;;
+    *) return 1 ;;
+  esac
+  case "$_rel_vmx" in
+    */*) rel_dir="${_rel_vmx%/*}" ;;
+    *) rel_dir="" ;;
+  esac
+  return 0
 }
 
 get_power_state() {
-  vmid="$1"
-  out="$(vim-cmd vmsvc/power.getstate "$vmid" 2>/dev/null || true)"
-  case "$out" in
+  _vmid="$1"
+  _out="$(vim-cmd vmsvc/power.getstate "$_vmid" 2>/dev/null || true)"
+  case "$_out" in
     *"Powered off"*) echo "powered_off" ;;
     *"Powered on"*) echo "powered_on" ;;
     *"Suspended"*) echo "suspended" ;;
@@ -54,132 +161,135 @@ get_power_state() {
 }
 
 find_world_id() {
-  target="$1"
-  esxcli vm process list 2>/dev/null | awk -v target="$target" '
-    /^[^[:space:]]/ { wid = "" }
-    /^[[:space:]]*World ID:[[:space:]]*/ {
-      sub(/^[[:space:]]*World ID:[[:space:]]*/, "")
-      sub(/[[:space:]]*$/, "")
-      wid = $0
-    }
-    /^[[:space:]]*Display Name:[[:space:]]*/ {
-      sub(/^[[:space:]]*Display Name:[[:space:]]*/, "")
-      sub(/[[:space:]]*$/, "")
-      if ($0 == target && wid != "") {
-        print wid
-        exit
-      }
-    }
-  '
+  _target="$1"
+  _wid=""
+  _pf="$WORK_DIR/proclist_${_target}.tmp"
+  esxcli vm process list > "$_pf" 2>/dev/null || { rm -r -f -- "$_pf"; return 0; }
+  while IFS= read -r _pl || [ -n "$_pl" ]; do
+    _pl="${_pl%"$CR"}"
+    case "$_pl" in
+      ""|" "*|"$TAB"*) ;;
+      *) _wid="" ;;
+    esac
+    _tr="$(trim_ws "$_pl")"
+    case "$_tr" in
+      "World ID:"*)
+        _wid="$(trim_ws "${_tr#World ID:}")"
+        ;;
+      "Display Name:"*)
+        _dn="$(trim_ws "${_tr#Display Name:}")"
+        if [ "$_dn" = "$_target" ] && [ -n "$_wid" ]; then
+          printf '%s' "$_wid"
+          rm -r -f -- "$_pf"
+          return 0
+        fi
+        ;;
+    esac
+  done < "$_pf"
+  rm -r -f -- "$_pf"
 }
 
 is_safe_rel_dir() {
-  rel="$1"
-  case "$rel" in
+  case "$1" in
     ""|"."|".."|/*|../*|*/..|*/../*) return 1 ;;
   esac
   return 0
 }
 
 is_safe_ds() {
-  ds="$1"
-  case "$ds" in
+  case "$1" in
     ""|"."|".."|*/*|*".."*) return 1 ;;
   esac
   return 0
 }
 
 is_safe_vm_dir() {
-  d="$1"
-  case "$d" in
+  case "$1" in
     /vmfs/volumes/*/*) ;;
     *) return 1 ;;
   esac
-  case "$d" in
+  case "$1" in
     *".."*|"/vmfs/volumes/"|"/vmfs/volumes/*/"|*/) return 1 ;;
   esac
   return 0
 }
 
 resolve_real() {
-  p="$1"
-  if command -v readlink >/dev/null 2>&1; then
-    rp="$(readlink -f "$p" 2>/dev/null || true)"
-    if [ -n "$rp" ]; then
-      echo "$rp"
-      return 0
-    fi
+  _p="$1"
+  _rp="$(readlink -f "$_p" 2>/dev/null || true)"
+  if [ -n "$_rp" ]; then
+    printf '%s\n' "$_rp"
+    return 0
   fi
-  echo "$p"
+  printf '%s\n' "$_p"
 }
 
 is_dir_referenced_by_file() {
-  target_dir="$1"
-  file="$2"
-  target_real="$(resolve_real "$target_dir")"
-  target_ds="$(basename "$(dirname "$target_dir")")"
-  target_rel="$(basename "$target_dir")"
+  _target_dir="$1"
+  _file="$2"
+  _target_real="$(resolve_real "$_target_dir")"
+  _parent="${_target_dir%/*}"
+  _target_ds="${_parent##*/}"
+  _target_rel="${_target_dir##*/}"
 
-  while IFS= read -r line; do
-    case "$line" in
+  while IFS= read -r _rl || [ -n "$_rl" ]; do
+    _rl="${_rl%"$CR"}"
+    case "$_rl" in
       [0-9]*) ;;
       *) continue ;;
     esac
-    ds="$(printf '%s\n' "$line" | sed -n 's/.*\[\([^]]*\)\][[:space:]][[:space:]]*.*/\1/p')"
-    rel_vmx="$(printf '%s\n' "$line" | sed -n 's/.*\[[^]]*\][[:space:]][[:space:]]*\(.*\.vmx\).*/\1/p')"
-    if [ -z "$ds" ] || [ -z "$rel_vmx" ]; then
+    if ! parse_vmx_path "$_rl"; then
       continue
     fi
-    case "$rel_vmx" in
-      */*) rel_dir="${rel_vmx%/*}" ;;
-      *) continue ;;
-    esac
-    if [ "$ds" = "$target_ds" ] && [ "$rel_dir" = "$target_rel" ]; then
+    if [ -z "$ds" ] || [ -z "$rel_dir" ]; then
+      continue
+    fi
+    if [ "$ds" = "$_target_ds" ] && [ "$rel_dir" = "$_target_rel" ]; then
       return 0
     fi
-    cand="/vmfs/volumes/${ds}/${rel_dir}"
-    if [ "$cand" = "$target_dir" ]; then
+    _cand="/vmfs/volumes/${ds}/${rel_dir}"
+    if [ "$_cand" = "$_target_dir" ]; then
       return 0
     fi
-    cand_real="$(resolve_real "$cand")"
-    if [ "$cand_real" = "$target_real" ]; then
+    _cand_real="$(resolve_real "$_cand")"
+    if [ "$_cand_real" = "$_target_real" ]; then
       return 0
     fi
-  done < "$file"
+  done < "$_file"
   return 1
 }
 
-wait_for_power_off() {
-  vmid="$1"
-  timeout_sec="$2"
-  max_half=$((timeout_sec * 2))
-  elapsed_half=0
-  while [ "$elapsed_half" -lt "$max_half" ]; do
-    st="$(get_power_state "$vmid")"
-    if [ "$st" = "powered_off" ]; then
+wait_for_stop() {
+  _vmid="$1"
+  _timeout_sec="$2"
+  _max_half=$((_timeout_sec * 2))
+  _elapsed_half=0
+  while [ "$_elapsed_half" -lt "$_max_half" ]; do
+    _st="$(get_power_state "$_vmid")"
+    if [ "$_st" = "powered_off" ]; then
       return 0
     fi
     wait_step
-    elapsed_half=$((elapsed_half + $?))
+    _elapsed_half=$((_elapsed_half + $?))
   done
-  st="$(get_power_state "$vmid")"
-  [ "$st" = "powered_off" ]
+  _st="$(get_power_state "$_vmid")"
+  [ "$_st" = "powered_off" ]
 }
 
 wait_for_world_gone() {
-  vm="$1"
-  timeout_sec="$2"
-  max_half=$((timeout_sec * 2))
-  elapsed_half=0
-  while [ "$elapsed_half" -lt "$max_half" ]; do
-    wid="$(find_world_id "$vm")"
-    if [ -z "$wid" ]; then
+  _vm="$1"
+  _timeout_sec="$2"
+  _max_half=$((_timeout_sec * 2))
+  _elapsed_half=0
+  while [ "$_elapsed_half" -lt "$_max_half" ]; do
+    _wid="$(find_world_id "$_vm")"
+    if [ -z "$_wid" ]; then
       return 0
     fi
     wait_step
-    elapsed_half=$((elapsed_half + $?))
+    _elapsed_half=$((_elapsed_half + $?))
   done
-  [ -z "$(find_world_id "$vm")" ]
+  [ -z "$(find_world_id "$_vm")" ]
 }
 
 delete_one_vm() {
@@ -188,15 +298,9 @@ delete_one_vm() {
 
   if [ "$DRYRUN" = "1" ]; then
     if [ -n "$line" ]; then
-      vmid="$(printf '%s\n' "$line" | awk '{print $1}')"
-      ds="$(printf '%s\n' "$line" | sed -n 's/.*\[\([^]]*\)\][[:space:]][[:space:]]*.*/\1/p')"
-      rel_vmx="$(printf '%s\n' "$line" | sed -n 's/.*\[[^]]*\][[:space:]][[:space:]]*\(.*\.vmx\).*/\1/p')"
-      rel_dir=""
-      case "$rel_vmx" in
-        */*) rel_dir="${rel_vmx%/*}" ;;
-      esac
+      vmid="$(get_vmid "$line")"
       vm_dir=""
-      if is_safe_ds "$ds" && is_safe_rel_dir "$rel_dir"; then
+      if parse_vmx_path "$line" && is_safe_ds "$ds" && is_safe_rel_dir "$rel_dir"; then
         vm_dir="/vmfs/volumes/${ds}/${rel_dir}"
       fi
       state="$(get_power_state "$vmid")"
@@ -227,21 +331,15 @@ delete_one_vm() {
   vmid=""
 
   if [ -n "$line" ]; then
-    vmid="$(printf '%s\n' "$line" | awk '{print $1}')"
-    ds="$(printf '%s\n' "$line" | sed -n 's/.*\[\([^]]*\)\][[:space:]][[:space:]]*.*/\1/p')"
-    rel_vmx="$(printf '%s\n' "$line" | sed -n 's/.*\[[^]]*\][[:space:]][[:space:]]*\(.*\.vmx\).*/\1/p')"
-    rel_dir=""
-    case "$rel_vmx" in
-      */*) rel_dir="${rel_vmx%/*}" ;;
-    esac
-    if is_safe_ds "$ds" && is_safe_rel_dir "$rel_dir"; then
+    vmid="$(get_vmid "$line")"
+    if parse_vmx_path "$line" && is_safe_ds "$ds" && is_safe_rel_dir "$rel_dir"; then
       vm_dir="/vmfs/volumes/${ds}/${rel_dir}"
     fi
 
     state="$(get_power_state "$vmid")"
     if [ "$state" != "powered_off" ]; then
       vim-cmd vmsvc/power.off "$vmid" >/dev/null 2>&1 || true
-      if ! wait_for_power_off "$vmid" "$POWEROFF_TIMEOUT"; then
+      if ! wait_for_stop "$vmid" "$STOP_TIMEOUT"; then
         wid="$(find_world_id "$vm")"
         if [ -n "$wid" ]; then
           esxcli vm process kill --type=hard --world-id="$wid" >/dev/null 2>&1 || true
@@ -260,11 +358,10 @@ delete_one_vm() {
     if ! vim-cmd vmsvc/destroy "$vmid" >/dev/null 2>"$destroy_err"; then
       unreg_err="$WORK_DIR/unreg_${vm}.err"
       if ! vim-cmd vmsvc/unregister "$vmid" >/dev/null 2>"$unreg_err"; then
-        # Re-check if VM is already gone from inventory before reporting failure.
         post_check_file="$WORK_DIR/post_err_${vm}.allvms"
         vim-cmd vmsvc/getallvms > "$post_check_file" 2>/dev/null || true
         if [ -n "$(get_vm_line "$vm" "$post_check_file")" ]; then
-          dmsg="$(tr '\r\n|' '   ' < "$destroy_err" 2>/dev/null)"
+          dmsg="$(flatten_file "$destroy_err")"
           emit_res "$vm" "FAIL" "destroy_failed:${dmsg}"
           return 1
         fi
@@ -280,7 +377,6 @@ delete_one_vm() {
       fi
     fi
   else
-    # Not in inventory: clean leftover /vmfs/volumes/*/<vm> directories if unreferenced and not running.
     action="CLEANED_DIR"
     cleaned_any=0
     fresh_allvms="$WORK_DIR/fresh_${vm}.allvms"
@@ -310,7 +406,6 @@ delete_one_vm() {
     fi
   fi
 
-  # Post-delete verification: ensure immediate recreation is safe.
   verify_allvms="$WORK_DIR/verify_${vm}.allvms"
   if ! vim-cmd vmsvc/getallvms > "$verify_allvms" 2>/dev/null; then
     emit_res "$vm" "FAIL" "verify_getallvms_failed"

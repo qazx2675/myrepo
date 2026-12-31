@@ -207,12 +207,13 @@ func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTa
 	parsed := esxi.ParseOutput(lines, target.VMs)
 
 	if allMissing(parsed) {
-		combined := strings.TrimSpace(stripANSI(stderr.String()))
-		outClean := strings.TrimSpace(stripANSI(stdout.String()))
+		stderrClean := strings.TrimSpace(stripANSI(stderr.String()))
+		stdoutClean := strings.TrimSpace(stripANSI(stdout.String()))
+		combined := stderrClean
 		if combined == "" {
-			combined = outClean
-		} else if outClean != "" {
-			combined = outClean + " | " + combined
+			combined = stdoutClean
+		} else if stdoutClean != "" {
+			combined = stderrClean + " | stdout: " + stdoutClean
 		}
 
 		if runErr != nil {
