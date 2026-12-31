@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.30.3 (번들 goscp: ESXi `got=NO_SHA256`)
+- ESXi 의 sh 에는 `command` 가 없어 `sha256sum` 을 못 찾던 것을 고침. 찾지 않고 바로 실행한다 (goscp-standalone 7876d69)
+- 업그레이드로 바뀌는 설치 파일: bin/goscp, bin/gosh, bin/kspart, VERSION
+
 ## 2026-12-31 — v1.30.2 (번들 goscp: ESXi 8.0.3 `tr: not found`)
 - ESXi 8.0.3 에는 `tr` 명령이 없어 전송이 실패하던 것을 고침 (goscp-standalone 8a8a589)
 - 업그레이드로 바뀌는 설치 파일: bin/goscp, bin/gosh, bin/kspart, VERSION
