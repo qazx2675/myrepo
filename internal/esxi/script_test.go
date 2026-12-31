@@ -1,104 +1,150 @@
 package esxi
 
 import (
-	"encoding/base64"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 )
 
-func TestBuildCommandDirectHasNoBlockedKeywordsAndNoDecodeDeps(t *testing.T) {
-	vms := []string{"svr01ev01", "svr01ev02"}
-	for _, dryRun := range []bool{true, false} {
-		cmd := BuildCommand(vms, dryRun, 20)
-		if containsLegacyDangerWord(cmd) {
-			t.Fatalf("BuildCommand(dryRun=%v) contains legacy danger word", dryRun)
-		}
-		if strings.Contains(cmd, "rm -rf /") {
-			t.Fatalf("BuildCommand(dryRun=%v) contains 'rm -rf /'", dryRun)
-		}
-		if strings.Contains(cmd, "\r\n") {
-			t.Fatalf("BuildCommand(dryRun=%v) must use LF line endings only", dryRun)
-		}
-		extCmdRe := regexp.MustCompile(`(?m)(^|[\s|;(&])(tr|awk|sed|base64|openssl)(\s|$)|command\s+-v`)
-		if m := extCmdRe.FindString(cmd); m != "" {
-			t.Fatalf("direct BuildCommand(dryRun=%v) must not invoke external utility %q", dryRun, m)
-		}
-		want := BuildScript(vms, dryRun, 20)
-		if cmd != want {
-			t.Fatalf("direct BuildCommand(dryRun=%v) mismatch with BuildScript()", dryRun)
-		}
-	}
-}
-
-func TestBuildCommandFallbackEncodesDangerWordVM(t *testing.T) {
-	vms := []string{"svr01ddc01", "svr01ev02"}
-	cmd := BuildCommand(vms, true, 15)
-
-	if containsLegacyDangerWord(cmd) {
-		t.Fatalf("fallback BuildCommand() contains legacy danger word")
-	}
-	if strings.Contains(cmd, "tr -d") || strings.Contains(cmd, "awk ") || strings.Contains(cmd, "command -v") || strings.Contains(cmd, " -A") {
-		t.Fatalf("fallback BuildCommand() contains unsupported BusyBox construct: %q", cmd)
-	}
-
-	lines := strings.Split(strings.TrimSuffix(cmd, "\n"), "\n")
-	if len(lines) < 3 {
-		t.Fatalf("unexpected fallback line count: %d", len(lines))
-	}
-	if !strings.HasPrefix(lines[0], "sed 's/ //g' <<'__VMD_EOF__'") {
-		t.Fatalf("unexpected fallback header: %q", lines[0])
-	}
-	if lines[len(lines)-1] != "__VMD_EOF__" {
-		t.Fatalf("unexpected fallback footer: %q", lines[len(lines)-1])
-	}
-
-	var compact strings.Builder
-	for _, line := range lines[1 : len(lines)-1] {
-		stripped := strings.ReplaceAll(line, " ", "")
-		if len(stripped) > 64 {
-			t.Fatalf("encoded line exceeds 64 chars: %d", len(stripped))
-		}
-		compact.WriteString(stripped)
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(compact.String())
-	if err != nil {
-		t.Fatalf("base64 decode failed: %v", err)
-	}
-	want := BuildScript(vms, true, 15)
-	if string(decoded) != want {
-		t.Fatalf("round-trip script mismatch: decoded len=%d, want len=%d", len(decoded), len(want))
-	}
-}
-
-func TestParseOutput(t *testing.T) {
+func TestParseGetAllVMs(t *testing.T) {
 	lines := []string{
-		"some noise line",
-		"VMRES|svr01ev01|DELETED|verified_clean",
-		"VMRES|svr01ev02|FAIL|dir_still_exists:/vmfs/volumes/ds1/svr01ev02",
+		"Vmid   Name        File                                        Guest OS       Version   Annotation",
+		"12     svr01ev01   [datastore 1] svr01ev01/svr01ev01.vmx       rhel8_64Guest  vmx-19    [note]",
+		"15     svr01ev02   [ds2] folder/svr01ev02/svr01ev02.vmx        rhel8_64Guest  vmx-19",
+		"Skipping invalid VM '18'",
 	}
-	got := ParseOutput(lines, []string{"svr01ev01", "svr01ev02", "svr01ev03"})
-	want := []VMResult{
-		{VM: "svr01ev01", Status: "DELETED", Detail: "verified_clean"},
-		{VM: "svr01ev02", Status: "FAIL", Detail: "dir_still_exists:/vmfs/volumes/ds1/svr01ev02"},
-		{VM: "svr01ev03", Status: "MISSING", Detail: "no_response_from_host"},
+
+	got := ParseGetAllVMs(lines)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 entries, got %d: %+v", len(got), got)
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseOutput() mismatch:\ngot:  %+v\nwant: %+v", got, want)
+	if got[0].VMID != "12" || got[0].Name != "svr01ev01" || got[0].DSName != "datastore 1" || got[0].RelDir != "svr01ev01" || got[0].VMDir != "/vmfs/volumes/datastore 1/svr01ev01" {
+		t.Fatalf("unexpected entry[0]: %+v", got[0])
+	}
+	if got[1].VMID != "15" || got[1].Name != "svr01ev02" || got[1].DSName != "ds2" || got[1].RelDir != "folder/svr01ev02" || got[1].VMDir != "/vmfs/volumes/ds2/folder/svr01ev02" {
+		t.Fatalf("unexpected entry[1]: %+v", got[1])
+	}
+
+	if _, ok := FindVMByName(got, "svr01ev0"); ok {
+		t.Fatalf("FindVMByName must require exact match")
+	}
+	if e, ok := FindVMByName(got, "svr01ev01"); !ok || e.VMID != "12" {
+		t.Fatalf("FindVMByName exact match failed: %+v %v", e, ok)
 	}
 }
 
-func TestParseOutputGlobalError(t *testing.T) {
+func TestFindWorldID(t *testing.T) {
 	lines := []string{
-		"VMRES|ALL|FAIL|getallvms_failed:connection_lost",
+		"svr01ev01",
+		"   World ID: 111111",
+		"   Process ID: 0",
+		"   Display Name: svr01ev01",
+		"svr01ev02",
+		"   World ID: 222222",
+		"   Display Name: svr01ev02",
 	}
-	got := ParseOutput(lines, []string{"svr01ev01"})
-	want := []VMResult{
-		{VM: "svr01ev01", Status: "MISSING", Detail: "getallvms_failed:connection_lost"},
+	if got := FindWorldID(lines, "svr01ev02"); got != "222222" {
+		t.Fatalf("FindWorldID(svr01ev02) = %q, want 222222", got)
 	}
+	if got := FindWorldID(lines, "svr01ev0"); got != "" {
+		t.Fatalf("FindWorldID prefix should not match, got %q", got)
+	}
+}
+
+func TestParsePowerState(t *testing.T) {
+	if got := ParsePowerState([]string{"Retrieved runtime info", "Powered on"}); got != "powered_on" {
+		t.Fatalf("got %q", got)
+	}
+	if got := ParsePowerState([]string{"Retrieved runtime info", "Powered off"}); got != "powered_off" {
+		t.Fatalf("got %q", got)
+	}
+	if got := ParsePowerState([]string{"Suspended"}); got != "suspended" {
+		t.Fatalf("got %q", got)
+	}
+	if got := ParsePowerState([]string{"err"}); got != "unknown" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseRCAndMessage(t *testing.T) {
+	rc, found, msg := ParseRCAndMessage([]string{"err|line1", "line2", "RC|1"})
+	if !found || rc != 1 || msg != "err line1 line2" {
+		t.Fatalf("got rc=%d found=%v msg=%q", rc, found, msg)
+	}
+	rc, found, msg = ParseRCAndMessage([]string{"RC|0"})
+	if !found || rc != 0 || msg != "" {
+		t.Fatalf("got rc=%d found=%v msg=%q", rc, found, msg)
+	}
+}
+
+func TestParseDirEntries(t *testing.T) {
+	got := ParseDirEntries([]string{
+		"noise",
+		"DIR|/vmfs/volumes/ds1/svr01ev01|/vmfs/volumes/63aa-bb/svr01ev01",
+	})
+	want := []DirEntry{{
+		Path: "/vmfs/volumes/ds1/svr01ev01",
+		Real: "/vmfs/volumes/63aa-bb/svr01ev01",
+	}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseOutput() mismatch:\ngot:  %+v\nwant: %+v", got, want)
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestSafetyAndSymlinkReference(t *testing.T) {
+	if !IsSafeVMDir("/vmfs/volumes/datastore 1/svr01ev01") {
+		t.Fatalf("expected valid VM dir")
+	}
+	for _, bad := range []string{
+		"/vmfs/volumes/ds1",
+		"/vmfs/volumes/ds1/",
+		"/vmfs/volumes/ds1/../other",
+		"/tmp/svr01ev01",
+		"/",
+	} {
+		if IsSafeVMDir(bad) {
+			t.Fatalf("IsSafeVMDir(%q) should be false", bad)
+		}
+	}
+
+	entries := []VMEntry{{
+		Name:   "other_vm",
+		DSName: "datastore1",
+		RelDir: "svr01ev01",
+		VMDir:  "/vmfs/volumes/datastore1/svr01ev01",
+	}}
+	realByDS := map[string]string{"datastore1": "/vmfs/volumes/63aa-bb"}
+	if !IsDirReferenced("/vmfs/volumes/63aa-bb/svr01ev01", "/vmfs/volumes/63aa-bb/svr01ev01", entries, realByDS) {
+		t.Fatalf("expected symlinked datastore dir to be detected as referenced")
+	}
+	if IsDirReferenced("/vmfs/volumes/ds2/svr01ev02", "/vmfs/volumes/99cc-dd/svr01ev02", entries, realByDS) {
+		t.Fatalf("expected unrelated dir not to be referenced")
+	}
+}
+
+func TestTinyCommandsAreShort(t *testing.T) {
+	cmds := []string{
+		CmdGetAllVMs(),
+		CmdPowerGetState("12"),
+		CmdPowerOff("12"),
+		CmdDestroy("12"),
+		CmdUnregister("12"),
+		CmdProcessList(),
+		CmdProcessKill("998877", "hard"),
+		CmdListVMDirs("svr01ev01"),
+		CmdStatPath("/vmfs/volumes/datastore 1/svr01ev01"),
+		CmdRemoveDir("/vmfs/volumes/datastore 1/svr01ev01"),
+		CmdReadlinkDS("datastore 1"),
+	}
+	for _, c := range cmds {
+		if len(c) > 256 {
+			t.Fatalf("command too long (%d bytes): %q", len(c), c)
+		}
+		if strings.Contains(c, "\n") {
+			t.Fatalf("command must be single-line: %q", c)
+		}
+	}
+	if got := ShellQuote("a'b"); got != `'a'\''b'` {
+		t.Fatalf("ShellQuote = %q", got)
 	}
 }

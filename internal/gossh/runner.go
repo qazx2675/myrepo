@@ -12,12 +12,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"esxi-vm-delete/internal/esxi"
 	"esxi-vm-delete/internal/list"
 )
 
-// Options configures gossh execution and remote script behavior.
+// Options configures gossh execution and remote ESXi behavior.
 type Options struct {
 	GosshPath       string
 	User            string
@@ -34,9 +35,18 @@ type Options struct {
 type HostResult struct {
 	Host      string
 	VMs       []esxi.VMResult
-	SSHError  string // "", "SSH_OFF", "SSH_REFUSED", or "SSH_ERROR"
+	SSHError  string // "", "SSH_OFF", "SSH_REFUSED", "SSH_ERROR", or "NO_RESULT"
 	ErrorText string
 }
+
+type cmdOutput struct {
+	lines     []string
+	stderr    string
+	sshErr    string
+	errorText string
+}
+
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
 // FindBinary resolves the gossh executable path.
 func FindBinary(explicit string) (string, error) {
@@ -80,8 +90,9 @@ func FindBinary(explicit string) (string, error) {
 	return "", fmt.Errorf("gossh binary not found in PATH, beside executable, or in current directory (use -gossh)")
 }
 
-// RunAll executes VM deletion concurrently across all target ESXi hosts,
-// preserving the original target order in the returned slice.
+// RunAll executes VM inspection/deletion concurrently across all target ESXi hosts
+// using short single-line commands (<256 bytes each) so ESXi's BusyBox /bin/sh never
+// hits "File too large". All parsing, safety checks, and verification run in Go.
 func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]HostResult, error) {
 	bin := opts.GosshPath
 	if bin == "" {
@@ -125,7 +136,7 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 				}
 				return
 			}
-			results[idx] = runOne(ctx, bin, tmpDir, idx, t, opts)
+			results[idx] = runHost(ctx, bin, tmpDir, idx, t, opts)
 		}(i, target)
 	}
 
@@ -133,11 +144,8 @@ func RunAll(ctx context.Context, targets []list.HostTarget, opts Options) ([]Hos
 	return results, nil
 }
 
-var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-
-func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTarget, opts Options) HostResult {
+func runHost(ctx context.Context, bin, tmpDir string, idx int, target list.HostTarget, opts Options) HostResult {
 	res := HostResult{Host: target.Host}
-
 	hostFile := filepath.Join(tmpDir, fmt.Sprintf("%d_%s.host", idx, safeFileName(target.Host)))
 	if err := os.WriteFile(hostFile, []byte(target.Host+"\n"), 0600); err != nil {
 		res.SSHError = "SSH_ERROR"
@@ -145,8 +153,294 @@ func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTa
 		return res
 	}
 
-	command := esxi.BuildCommand(target.VMs, opts.DryRun, opts.PoweroffTimeout)
+	// Step 1: fetch inventory once per host.
+	invOut := execGossh(ctx, bin, hostFile, target.Host, opts, esxi.CmdGetAllVMs())
+	if invOut.sshErr != "" {
+		res.SSHError = invOut.sshErr
+		res.ErrorText = invOut.errorText
+		return res
+	}
+	rc, foundRC, msg := esxi.ParseRCAndMessage(invOut.lines)
+	if foundRC && rc != 0 {
+		res.SSHError = "NO_RESULT"
+		res.ErrorText = truncate("getallvms_failed:"+msg, 500)
+		return res
+	}
+	if !foundRC && len(invOut.lines) == 0 {
+		res.SSHError = "NO_RESULT"
+		if invOut.stderr != "" {
+			res.ErrorText = truncate(invOut.stderr, 500)
+		} else {
+			res.ErrorText = "empty_response_from_host"
+		}
+		return res
+	}
 
+	entries := esxi.ParseGetAllVMs(invOut.lines)
+	vmResults := make([]esxi.VMResult, len(target.VMs))
+
+	// Step 2: process each target VM concurrently on this host.
+	var wg sync.WaitGroup
+	for vi, vmName := range target.VMs {
+		wg.Add(1)
+		go func(vIdx int, vm string) {
+			defer wg.Done()
+			if opts.DryRun {
+				vmResults[vIdx] = inspectOneVM(ctx, bin, hostFile, target.Host, opts, vm, entries)
+			} else {
+				vmResults[vIdx] = deleteOneVM(ctx, bin, hostFile, target.Host, opts, vm, entries)
+			}
+		}(vi, vmName)
+	}
+	wg.Wait()
+
+	res.VMs = vmResults
+	return res
+}
+
+func inspectOneVM(ctx context.Context, bin, hostFile, host string, opts Options, vm string, entries []esxi.VMEntry) esxi.VMResult {
+	if entry, ok := esxi.FindVMByName(entries, vm); ok {
+		pwOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdPowerGetState(entry.VMID))
+		if pwOut.sshErr != "" {
+			return esxi.VMResult{VM: vm, Status: "FAIL", Detail: pwOut.errorText}
+		}
+		state := esxi.ParsePowerState(pwOut.lines)
+		return esxi.VMResult{
+			VM:     vm,
+			Status: "DRYRUN",
+			Detail: fmt.Sprintf("vmid=%s state=%s dir=%s", entry.VMID, state, entry.VMDir),
+		}
+	}
+
+	dirOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdListVMDirs(vm))
+	if dirOut.sshErr != "" {
+		return esxi.VMResult{VM: vm, Status: "FAIL", Detail: dirOut.errorText}
+	}
+	dirs := esxi.ParseDirEntries(dirOut.lines)
+	if len(dirs) > 0 {
+		var paths []string
+		for _, d := range dirs {
+			paths = append(paths, d.Path)
+		}
+		return esxi.VMResult{
+			VM:     vm,
+			Status: "DRYRUN",
+			Detail: "unregistered leftover_dir=" + strings.Join(paths, ","),
+		}
+	}
+	return esxi.VMResult{VM: vm, Status: "NOT_FOUND", Detail: "ready_to_create"}
+}
+
+func deleteOneVM(ctx context.Context, bin, hostFile, host string, opts Options, vm string, entries []esxi.VMEntry) esxi.VMResult {
+	powerTimeout := opts.PoweroffTimeout
+	if powerTimeout <= 0 {
+		powerTimeout = 15
+	}
+
+	action := "DELETED"
+	vmDir := ""
+
+	if entry, ok := esxi.FindVMByName(entries, vm); ok {
+		vmDir = entry.VMDir
+
+		pwOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdPowerGetState(entry.VMID))
+		if pwOut.sshErr != "" {
+			return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "power_getstate_failed:" + pwOut.errorText}
+		}
+		if esxi.ParsePowerState(pwOut.lines) != "powered_off" {
+			_ = execGossh(ctx, bin, hostFile, host, opts, esxi.CmdPowerOff(entry.VMID))
+			if !waitForPowerOff(ctx, bin, hostFile, host, opts, entry.VMID, time.Duration(powerTimeout)*time.Second) {
+				if wid := findRemoteWorldID(ctx, bin, hostFile, host, opts, vm); wid != "" {
+					_ = execGossh(ctx, bin, hostFile, host, opts, esxi.CmdProcessKill(wid, "hard"))
+					if !waitForWorldGone(ctx, bin, hostFile, host, opts, vm, 5*time.Second) {
+						if wid2 := findRemoteWorldID(ctx, bin, hostFile, host, opts, vm); wid2 != "" {
+							_ = execGossh(ctx, bin, hostFile, host, opts, esxi.CmdProcessKill(wid2, "force"))
+							waitForWorldGone(ctx, bin, hostFile, host, opts, vm, 5*time.Second)
+						}
+					}
+				}
+			}
+		}
+
+		destOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdDestroy(entry.VMID))
+		drc, dFound, dmsg := esxi.ParseRCAndMessage(destOut.lines)
+		if destOut.sshErr != "" || !dFound || drc != 0 {
+			unregOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdUnregister(entry.VMID))
+			urc, uFound, _ := esxi.ParseRCAndMessage(unregOut.lines)
+			if unregOut.sshErr != "" || !uFound || urc != 0 {
+				fresh, err := fetchEntries(ctx, bin, hostFile, host, opts)
+				if err != nil {
+					return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "destroy_failed:" + dmsg}
+				}
+				if _, stillThere := esxi.FindVMByName(fresh, vm); stillThere {
+					if dmsg == "" {
+						dmsg = destOut.errorText
+					}
+					if dmsg == "" {
+						dmsg = destOut.stderr
+					}
+					return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "destroy_failed:" + dmsg}
+				}
+			}
+		}
+
+		if vmDir != "" && esxi.IsSafeVMDir(vmDir) {
+			stOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdStatPath(vmDir))
+			if stOut.sshErr == "" && strings.Contains(strings.Join(stOut.lines, "\n"), "EXISTS") {
+				fresh, err := fetchEntries(ctx, bin, hostFile, host, opts)
+				if err == nil {
+					realByDS := resolveDSReals(ctx, bin, hostFile, host, opts, fresh)
+					dirReal := readlinkPath(ctx, bin, hostFile, host, opts, vmDir)
+					if !esxi.IsDirReferenced(vmDir, dirReal, fresh, realByDS) {
+						_ = execGossh(ctx, bin, hostFile, host, opts, esxi.CmdRemoveDir(vmDir))
+					}
+				}
+			}
+		}
+	} else {
+		action = "CLEANED_DIR"
+		dirOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdListVMDirs(vm))
+		if dirOut.sshErr != "" {
+			return esxi.VMResult{VM: vm, Status: "FAIL", Detail: dirOut.errorText}
+		}
+		dirs := esxi.ParseDirEntries(dirOut.lines)
+		if len(dirs) == 0 {
+			return esxi.VMResult{VM: vm, Status: "NOT_FOUND", Detail: "already_clean"}
+		}
+
+		if wid := findRemoteWorldID(ctx, bin, hostFile, host, opts, vm); wid != "" {
+			return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "process_still_running:wid=" + wid}
+		}
+
+		realByDS := resolveDSReals(ctx, bin, hostFile, host, opts, entries)
+		for _, d := range dirs {
+			if !esxi.IsSafeVMDir(d.Path) {
+				continue
+			}
+			if esxi.IsDirReferenced(d.Path, d.Real, entries, realByDS) {
+				return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "dir_referenced_by_other_vm:" + d.Path}
+			}
+			_ = execGossh(ctx, bin, hostFile, host, opts, esxi.CmdRemoveDir(d.Path))
+		}
+	}
+
+	// Post-delete verification: ensure immediate recreation is safe.
+	verifyEntries, err := fetchEntries(ctx, bin, hostFile, host, opts)
+	if err != nil {
+		return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "verify_getallvms_failed:" + err.Error()}
+	}
+	if _, stillThere := esxi.FindVMByName(verifyEntries, vm); stillThere {
+		return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "still_in_inventory"}
+	}
+
+	if vmDir != "" {
+		stOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdStatPath(vmDir))
+		if stOut.sshErr == "" && strings.Contains(strings.Join(stOut.lines, "\n"), "EXISTS") {
+			return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "dir_still_exists:" + vmDir}
+		}
+	}
+
+	remDirOut := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdListVMDirs(vm))
+	if remDirOut.sshErr == "" {
+		remDirs := esxi.ParseDirEntries(remDirOut.lines)
+		if len(remDirs) > 0 {
+			realByDS := resolveDSReals(ctx, bin, hostFile, host, opts, verifyEntries)
+			for _, d := range remDirs {
+				if !esxi.IsDirReferenced(d.Path, d.Real, verifyEntries, realByDS) {
+					return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "dir_still_exists:" + d.Path}
+				}
+			}
+		}
+	}
+
+	if remWid := findRemoteWorldID(ctx, bin, hostFile, host, opts, vm); remWid != "" {
+		return esxi.VMResult{VM: vm, Status: "FAIL", Detail: "process_still_running:wid=" + remWid}
+	}
+
+	return esxi.VMResult{VM: vm, Status: action, Detail: "verified_clean"}
+}
+
+func fetchEntries(ctx context.Context, bin, hostFile, host string, opts Options) ([]esxi.VMEntry, error) {
+	out := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdGetAllVMs())
+	if out.sshErr != "" {
+		return nil, fmt.Errorf("%s", out.errorText)
+	}
+	rc, found, msg := esxi.ParseRCAndMessage(out.lines)
+	if !found || rc != 0 {
+		return nil, fmt.Errorf("%s", msg)
+	}
+	return esxi.ParseGetAllVMs(out.lines), nil
+}
+
+func findRemoteWorldID(ctx context.Context, bin, hostFile, host string, opts Options, vm string) string {
+	out := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdProcessList())
+	if out.sshErr != "" {
+		return ""
+	}
+	return esxi.FindWorldID(out.lines, vm)
+}
+
+func waitForPowerOff(ctx context.Context, bin, hostFile, host string, opts Options, vmid string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		out := execGossh(ctx, bin, hostFile, host, opts, esxi.CmdPowerGetState(vmid))
+		if out.sshErr == "" && esxi.ParsePowerState(out.lines) == "powered_off" {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func waitForWorldGone(ctx context.Context, bin, hostFile, host string, opts Options, vm string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if findRemoteWorldID(ctx, bin, hostFile, host, opts, vm) == "" {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func resolveDSReals(ctx context.Context, bin, hostFile, host string, opts Options, entries []esxi.VMEntry) map[string]string {
+	out := make(map[string]string)
+	for _, e := range entries {
+		if e.DSName == "" {
+			continue
+		}
+		if _, seen := out[e.DSName]; seen {
+			continue
+		}
+		out[e.DSName] = readlinkPath(ctx, bin, hostFile, host, opts, "/vmfs/volumes/"+e.DSName)
+	}
+	return out
+}
+
+func readlinkPath(ctx context.Context, bin, hostFile, host string, opts Options, p string) string {
+	if !strings.HasPrefix(p, "/vmfs/volumes/") {
+		return ""
+	}
+	res := execGossh(ctx, bin, hostFile, host, opts, "readlink -f "+esxi.ShellQuote(p)+" 2>/dev/null")
+	if res.sshErr != "" || len(res.lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(res.lines[0])
+}
+
+func execGossh(ctx context.Context, bin, hostFile, host string, opts Options, command string) cmdOutput {
 	args := []string{"-script", "-w", hostFile}
 	if opts.User != "" {
 		args = append(args, "-u", opts.User)
@@ -168,20 +462,14 @@ func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTa
 	cmd := exec.CommandContext(ctx, bin, args...)
 	outPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		res.SSHError = "SSH_ERROR"
-		res.ErrorText = err.Error()
-		return res
+		return cmdOutput{sshErr: "SSH_ERROR", errorText: err.Error()}
 	}
 	errPipe, err := cmd.StderrPipe()
 	if err != nil {
-		res.SSHError = "SSH_ERROR"
-		res.ErrorText = err.Error()
-		return res
+		return cmdOutput{sshErr: "SSH_ERROR", errorText: err.Error()}
 	}
 	if err := cmd.Start(); err != nil {
-		res.SSHError = "SSH_ERROR"
-		res.ErrorText = err.Error()
-		return res
+		return cmdOutput{sshErr: "SSH_ERROR", errorText: err.Error()}
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -193,46 +481,28 @@ func runOne(ctx context.Context, bin, tmpDir string, idx int, target list.HostTa
 	runErr := cmd.Wait()
 
 	if isNonEmptyFile(hostFile + "_res_refsed") {
-		res.SSHError = "SSH_REFUSED"
-		res.ErrorText = "connection_refused"
-		return res
+		return cmdOutput{sshErr: "SSH_REFUSED", errorText: "connection_refused"}
 	}
 	if isNonEmptyFile(hostFile + "_res_off") {
-		res.SSHError = "SSH_OFF"
-		res.ErrorText = "host_unreachable"
-		return res
+		return cmdOutput{sshErr: "SSH_OFF", errorText: "host_unreachable"}
 	}
 
-	lines := extractHostLines(stdout.String(), target.Host)
-	parsed := esxi.ParseOutput(lines, target.VMs)
-
-	if allMissing(parsed) {
-		stderrClean := strings.TrimSpace(stripANSI(stderr.String()))
-		stdoutClean := strings.TrimSpace(stripANSI(stdout.String()))
-		combined := stderrClean
-		if combined == "" {
-			combined = stdoutClean
-		} else if stdoutClean != "" {
-			combined = stderrClean + " | stdout: " + stdoutClean
+	stderrClean := truncate(oneLine(stripANSI(stderr.String())), 500)
+	if runErr != nil {
+		msg := stderrClean
+		if msg == "" {
+			msg = truncate(oneLine(stripANSI(stdout.String())), 500)
 		}
-
-		if runErr != nil {
-			res.SSHError = "SSH_ERROR"
-			if combined == "" {
-				combined = runErr.Error()
-			}
-			res.ErrorText = truncate(oneLine(combined), 500)
-			return res
+		if msg == "" {
+			msg = runErr.Error()
 		}
-		if combined != "" {
-			res.SSHError = "NO_RESULT"
-			res.ErrorText = truncate(oneLine(combined), 500)
-			return res
-		}
+		return cmdOutput{sshErr: "SSH_ERROR", errorText: msg, stderr: stderrClean}
 	}
 
-	res.VMs = parsed
-	return res
+	return cmdOutput{
+		lines:  extractHostLines(stdout.String(), host),
+		stderr: stderrClean,
+	}
 }
 
 func extractHostLines(raw, host string) []string {
@@ -253,10 +523,6 @@ func extractHostLines(raw, host string) []string {
 		}
 		if shortPrefix != "" && strings.HasPrefix(line, shortPrefix) {
 			out = append(out, strings.TrimPrefix(line, shortPrefix))
-			continue
-		}
-		if idx := strings.Index(line, "VMRES|"); idx >= 0 {
-			out = append(out, line[idx:])
 		}
 	}
 	return out
@@ -272,18 +538,6 @@ func truncate(s string, maxLen int) string {
 		return s
 	}
 	return string(r[:maxLen]) + "..."
-}
-
-func allMissing(vms []esxi.VMResult) bool {
-	if len(vms) == 0 {
-		return true
-	}
-	for _, v := range vms {
-		if v.Status != "MISSING" {
-			return false
-		}
-	}
-	return true
 }
 
 func isNonEmptyFile(path string) bool {
