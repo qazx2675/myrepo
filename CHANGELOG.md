@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.30.2 (번들 goscp: ESXi 8.0.3 `tr: not found`)
+- ESXi 8.0.3 에는 `tr` 명령이 없어 전송이 실패하던 것을 고침 (goscp-standalone 8a8a589)
+- 업그레이드로 바뀌는 설치 파일: bin/goscp, bin/gosh, bin/kspart, VERSION
+
 ## 2026-12-31 — v1.30.1 (번들 goscp: ESXi 로도 전송)
 - ESXi 에는 `base64` 명령이 없어 `base64: not found` 로 실패하던 것을 고침. 없을 때만 `openssl` 로 대신 푼다 (goscp-standalone 76e0c6a). 리눅스 대상 동작은 그대로
 - 업그레이드로 바뀌는 설치 파일: bin/goscp, bin/gosh, bin/kspart, VERSION
