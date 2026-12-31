@@ -372,6 +372,17 @@ const Grid = (() => {
     return out;
   }
 
+  // 작업내용 칸의 목록: 그 행의 구분·세부내용에 있는 작업내용만. 항목을 아직 안 골랐으면 항목 목록이다.
+  function workEntries(r) {
+    const key = r.ref ? tight(r.ref.gubun + r.ref.detail) : r.raw && r.sub ? tight((r.gubun || '') + r.sub) : '';
+    if (!key) return itemEntries(r, '');
+    const out = [];
+    refs.forEach((x, i) => {
+      if (tight(x.gubun + x.detail) === key && x.template.trim()) out.push({i, label: x.template, cur: !!r.ref && sameRef(x, r.ref)});
+    });
+    return out;
+  }
+
   function infraEntries(r, filter) {
     const f = filter.trim().toLowerCase();
     return infraList.filter(v => !f || v.toLowerCase().includes(f)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
@@ -396,7 +407,8 @@ const Grid = (() => {
   }
 
   function openPop(r, kind, input, filter) {
-    showPop(r, kind, input, kind === 'item' ? itemEntries(r, filter) : infraEntries(r, filter), filter, input);
+    const items = kind !== 'item' ? infraEntries(r, filter) : input === r.ui.t ? workEntries(r) : itemEntries(r, filter);
+    showPop(r, kind, input, items, filter, input);
   }
 
   // anchor 옆에 목록을 연다. 키는 input 에서 받는다.
@@ -431,7 +443,7 @@ const Grid = (() => {
     setHi(input === r.ui.i ? (filter.trim() || cur < 0 ? 0 : cur) : -1);
   }
 
-  // 작업내용 칸이 비어 있으면 항목 목록을 연다. 저절로 열리므로 고른 줄 없이 시작한다.
+  // 작업내용 칸이 비어 있으면 작업내용(항목이 없으면 항목) 목록을 연다. 저절로 열리므로 고른 줄 없이 시작한다.
   function openEmpty(r) {
     if (!r.ui.t.value.trim()) openPop(r, 'item', r.ui.t, '');
     else if (P && P.input === r.ui.t) closePop(false);
@@ -653,7 +665,7 @@ const Grid = (() => {
       return;
     }
     if (e.key === 'Escape' && sel) { select_none(); return; }
-    if ((c === 'i' || c === 'infra' || c === 't' && !t.value.trim()) && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
+    if ((c === 'i' || c === 'infra' || c === 't') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
       e.preventDefault();
       openPop(tr._r, c === 'infra' ? 'infra' : 'item', t, '');
       return;
