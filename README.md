@@ -12,8 +12,9 @@ Dual Intel Xeon E5-2637 v2 (소켓당 물리 4코어 / 총 물리 8코어·16스
 - `worklog_ai_tsv.py`: `worklog-autofill` v0.6.3 규칙으로 **기준표·과거 업무량·인시던트 목록(복수 가능)** `.xlsx`를 외부 패키지 없이 파싱해 Ollama(Glimmer 1.5)로 실행하고 결과를 **TSV**로 실시간 저장 (Python 3.6+ 표준 라이브러리만 사용, 대용량 2만+ 셀 최적화 내장).
 - `run_worklog_ai.sh`: `script.sh`로 연결되는 호환 래퍼.
 - `프롬프트.txt`: `worklog-autofill` 규칙이 반영된 시스템/사용자 프롬프트 템플릿 및 수동 입력 예시.
+- `docs_organize`: **텍스트 문서를 Muse Glimmer 1.5(Ollama)로 깔끔한 Markdown(`.md`)으로 정리**하는 단일 실행 스크립트 (`./docs_organize 파일.txt`).
 - `laya-go/`: Muse Glimmer 1.5 대신 **Laya (`laya-multilingual`, 322M) FP32 ONNX**로 `id-only` 분류를 수행하는 Go 단일 실행 파일(`laya-runner`), C 브리지, 오프라인 점검 스크립트(`install.sh`), 패치(`worklog_laya_adapter.patch`), 안내(`README.txt`).
-- `tests/test_scripts.sh`, `tests/test_worklog_ai_tsv.py`: 설치·온도·xlsx 파싱·대용량 20,020셀·대화형 `script.sh`·AI TSV·Laya 병렬 연동 자동 검증 테스트.
+- `tests/test_scripts.sh`, `tests/test_worklog_ai_tsv.py`, `tests/test_docs_organize.py`: 설치·온도·xlsx 파싱·대용량 20,020셀·대화형 `script.sh`·AI TSV·Laya 병렬 연동·문서 `.md` 정리 자동 검증 테스트.
 
 ## 빠른 시작 (RHEL 8.10, `root`)
 
@@ -155,6 +156,20 @@ bash script.sh --mode ai --prompt-mode compact --think medium \
 - 결과는 UTF-8 BOM 탭 구분(TSV) 파일로 저장되며, 1~9열(A~I)은 `과거업무량.xlsx` 열 순서와 동일하고 10열 `상태`(빈 칸)·11열 `참고`(추정/AI판단/규칙확정/어드바이저 등)가 붙습니다(10~11열 제외 시 `--no-status-col`). `targets.txt`에 날짜만 적힌 줄은 해당 행 전체를 비워 원본 줄 번호를 유지합니다.
 - 아직 `muse-glimmer-1.5:local-6c-r` 태그를 만들지 않았다면 먼저 `bash fix_glimmer_thinking.sh`를 실행하세요. (`does not support thinking` 응답 시 스크립트가 경고를 출력하고 해당 요청은 `think` 없이 1회 자동 재시도합니다.)
 - DRM(보안)이 걸린 `.xlsx`는 리눅스에서 열 수 없으므로 해제 후 반입하세요.
+
+## 텍스트 문서 Markdown 정리 (`./docs_organize`)
+텍스트 파일(`.txt`, `.log`, `.md` 등, UTF-8/CP949 자동 감지)을 Muse Glimmer 1.5(Ollama)로 구조화된 `.md`로 정리합니다.
+```bash
+# 기본 실행 -> 같은 폴더에 <파일명>.md 생성 (원본이 .md면 <파일명>_organized.md)
+./docs_organize memo.txt
+
+# 출력 경로·추론 강도·추가 지시 지정
+./docs_organize memo.txt -o manual.md --think medium --prompt "운영 매뉴얼 형식으로 정리"
+
+# 호출 없이 분할·컨텍스트·프롬프트 미리보기
+./docs_organize memo.txt --dry-run
+```
+- 기본 모델 `muse-glimmer-1.5:local-6c-r`, `think=low`, `num_thread=6`, `num_ctx` 자동(`4096`~`32768`), 긴 문서(`12,000자` 초과) 자동 분할 처리, `Ctrl+C` 중단 시 `.partial.md` 임시 저장.
 
 ## Laya (`laya-multilingual`, 322M) FP32 ONNX (Go, 선택 사항)
 `laya-go/`에는 Go 단일 실행 파일(`laya-runner`), `lib/libonnxruntime.so.1.32.0`, 소스 코드, 패치(`worklog_laya_adapter.patch`)가 포함되어 있습니다. (대용량 `dist/` 분할 모델 압축 파일은 브랜치 용량 관리를 위해 제거되었습니다. 모델이 준비된 경우 `laya-go/models/multilingual/`에 배치 후 `bash install.sh && ./laya-runner`로 실행할 수 있습니다.)
