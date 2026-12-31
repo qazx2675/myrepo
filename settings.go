@@ -3,16 +3,19 @@ package main
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	defaultTarget = 450
-	maxInfra      = 200
-	maxPhrases    = 1000
-	maxInfraRunes = 100
-	maxPhraseRune = 500
+	defaultTarget  = 450
+	maxBundles     = 1000
+	maxBundleRunes = 300
+	maxInfra       = 200
+	maxPhrases     = 1000
+	maxInfraRunes  = 100
+	maxPhraseRune  = 500
 
 	maxWeights     = 200
 	maxWeightRunes = 50
@@ -25,6 +28,9 @@ const (
 	maxIgnoreRunes = 100
 )
 
+// reBundle 은 묶음 줄의 모양이다. 웹 화면(grid.js)도 같은 모양으로 읽는다.
+var reBundle = regexp.MustCompile(`^.*[^\s\[\]].*\[[^\[\]]*[^\s\[\]][^\[\]]*\]$`)
+
 // Settings 는 화면의 설정이다. 한 번 저장하면 목록이 비어 있거나 false 여도 그대로 남는다.
 type Settings struct {
 	Target      int      `json:"target"`      // 하루 목표 시간(분)
@@ -36,6 +42,8 @@ type Settings struct {
 	Ignore      []string `json:"ignore"`      // 점수를 매길 때 상세 내용에서 지울 문자열
 	UsePhrases  bool     `json:"usePhrases"`
 	UseHistory  bool     `json:"useHistory"`
+	// Bundles 는 "구분 세부내용 [묶음이름]" 줄이다. 표에서 묶음이름을 고르면 그 항목이 된다.
+	Bundles []string `json:"bundles"`
 	// Local 은 상세 내용 하나에만 쓰는 가중치다. 내보내는 설정 파일에는 넣지 않는다.
 	Local []LocalWeights `json:"local"`
 }
@@ -43,7 +51,7 @@ type Settings struct {
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
 	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
-		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}}
+		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}}
 }
 
 // Cfg 는 저장된 설정을 준다. 저장한 적이 없으면 기본값이다. 목록은 nil 이 아니다.
@@ -53,6 +61,7 @@ func (d Data) Cfg() Settings {
 	}
 	c := *d.Settings
 	c.Infra = append([]string{}, c.Infra...)
+	c.Bundles = append([]string{}, c.Bundles...)
 	c.Phrases = append([]string{}, c.Phrases...)
 	c.Weights = append([]Weight{}, c.Weights...)
 	c.Ignore = append([]string{}, c.Ignore...)
@@ -227,6 +236,15 @@ func NormalizeSettings(in Settings) (Settings, error) {
 	if err != nil {
 		return Settings{}, inField("ignore", err)
 	}
-	return Settings{Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
+	bundles, err := cleanList("묶음", in.Bundles, maxBundles, maxBundleRunes)
+	if err != nil {
+		return Settings{}, inField("bundles", err)
+	}
+	for _, line := range bundles {
+		if !reBundle.MatchString(line) {
+			return Settings{}, inField("bundles", fmt.Errorf("묶음 줄은 '구분 세부내용 [묶음이름]' 모양이어야 합니다: %s", line))
+		}
+	}
+	return Settings{Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory, Local: local}, nil
 }

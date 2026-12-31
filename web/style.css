@@ -47,6 +47,9 @@ mark.lg{background:#ffd84d;color:inherit;padding:0 4px}
 mark.lg.auto{background:#bfe0ff}
 mark.lg.inf{background:#e3e6eb}
 #imp{margin-top:16px}
+table.nobd .bd{display:none}
+.grid td.bd select{min-width:90px;max-width:160px;padding:3px}
+#st-bundles{width:100%}
 #guide{margin-top:10px}
 #guideTable td,#guideTable th{border:1px solid var(--line);padding:3px 6px}
 .work{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:14px;align-items:start}

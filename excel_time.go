@@ -17,9 +17,10 @@ import (
 // 함수나 통계를 쓰지 못해도 내보내기는 끝나야 하므로, 여기서는 오류 대신 경고(한글)를 모아 돌려준다.
 
 const (
-	statsFirstCol = 11   // K. 통계는 J 를 비우고 K 부터 쓴다
-	statsGrowRows = 2000 // 쓴 행 아래로 더 늘 수 있는 행 수
-	maxWarnings   = 12
+	statsFirstCol   = 11   // K. 통계는 J 를 비우고 K 부터 쓴다
+	statsGrowRows   = 2000 // 쓴 행 아래로 더 늘 수 있는 행 수
+	statsSpareDates = 31   // 쓴 날짜 뒤에 함수를 미리 두는 줄 수
+	maxWarnings     = 12
 
 	xlExpression = 2
 	statsDateFmt = "yyyy-mm-dd"
@@ -33,14 +34,42 @@ const (
 // statsStart 는 통계가 시작할 열이다. 쓰인 마지막 열 다음에 빈 열을 하나 둔다. 표(A~I) 오른쪽이 비어 있으면 K 다.
 func statsStart(usedCols int) int { return max(statsFirstCol, usedCols+2) }
 
-// statsFormula 는 날짜별 통계를 한 번에 채우는 동적 배열 함수다. 열은 날짜, 건수, 합계(분), 부족(분), 시간 없음 순이다.
-// 날짜가 숫자가 아닌 행(글 날짜, 빈 행)은 세지 않고, 시간이 숫자가 아닌 행(#N/A, 글, 빈 칸)은 합계에 0 으로 넣고 시간 없음으로 센다.
-// 날짜가 하나도 없으면 오류 대신 빈 칸이다. 엑셀 2021 에 있는 함수만 쓴다.
-func statsFormula(dateCol, timeCol string, first, last int, target string) string {
-	d := fmt.Sprintf("$%s$%d:$%s$%d", dateCol, first, dateCol, last)
-	t := fmt.Sprintf("$%s$%d:$%s$%d", timeCol, first, timeCol, last)
-	return "=IFERROR(LET(d," + d + ",t," + t + ",ok,ISNUMBER(d),u,SORT(UNIQUE(FILTER(d,ok))),k,--(u=TRANSPOSE(IF(ok,d,0)))," +
-		"s,MMULT(k,IF(ISNUMBER(t),t,0)),CHOOSE({1,2,3,4,5},u,COUNTIFS(d,u),s,IF(s<" + target + "," + target + "-s,0),MMULT(k,IF(ISNUMBER(t),0,1)))),\"\")"
+// statsFormulas 는 날짜별 통계 rows 줄의 함수다. 열은 날짜, 건수, 합계(분), 부족(분), 시간 없음 순이다.
+// 엑셀 2019 에도 있는 함수(MINIFS, COUNTIFS, SUMIFS)만 쓰고 배열 함수는 쓰지 않는다.
+// 날짜 칸은 위 칸보다 큰 가장 이른 날짜라서, 표에 날짜를 더해도 순서대로 나온다. 날짜가 없는 줄은 빈 칸이다.
+func statsFormulas(dateCol, timeCol, statsCol int, first, last, rows int, target string) [][]any {
+	d := fmt.Sprintf("$%s$%d:$%s$%d", colName(dateCol), first, colName(dateCol), last)
+	t := fmt.Sprintf("$%s$%d:$%s$%d", colName(timeCol), first, colName(timeCol), last)
+	out := make([][]any, rows)
+	for i := range out {
+		cell := func(k int) string { return colName(statsCol+k) + strconv.Itoa(first+i) }
+		date, sum := cell(0), cell(2)
+		next := "=IFERROR(1/(1/MIN(" + d + ")),\"\")"
+		if i > 0 {
+			prev := colName(statsCol) + strconv.Itoa(first+i-1)
+			next = "=IF(" + prev + "=\"\",\"\",IFERROR(1/(1/MINIFS(" + d + "," + d + ",\">\"&" + prev + ")),\"\"))"
+		}
+		guard := func(f string) string { return "=IF(" + date + "=\"\",\"\"," + f + ")" }
+		out[i] = []any{
+			next,
+			guard("COUNTIFS(" + d + "," + date + ")"),
+			guard("SUMIFS(" + t + "," + d + "," + date + ")"),
+			guard("IF(" + sum + "<" + target + "," + target + "-" + sum + ",0)"),
+			guard(cell(1) + "-COUNTIFS(" + d + "," + date + "," + t + ",\">=0\")"),
+		}
+	}
+	return out
+}
+
+// statsRows 는 통계에 함수를 둘 줄 수다. 쓴 날짜 수에, 나중에 표에 날짜를 더할 자리를 둔다.
+func statsRows(rows []OutRow) int {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if _, ok := dateSerial(r.Date, false); ok {
+			seen[strings.TrimSpace(r.Date)] = true
+		}
+	}
+	return len(seen) + statsSpareDates
 }
 
 // rowLabel 은 경고에 쓸 행 이름이다. 번호는 목록의 행 순서다.
@@ -361,7 +390,8 @@ func addRefSheet(wb, ws *ole.IDispatch, ref *RefSheet) error {
 
 // writeStats 는 표 오른쪽에 날짜별 건수, 합계, 부족 시간을 쓴다. 제목 줄(h.bottom)에 제목과 목표 칸을, 그 아래에 함수 하나를 둔다.
 // 부족한 날은 보여 주기만 하고 시간은 바꾸지 않는다. 함수는 쓴 행 아래로 statsGrowRows 행까지 보므로 행을 더하면 늘어난다.
-func writeStats(ws *ole.IDispatch, h *header, n, target int) (warns []string) {
+func writeStats(ws *ole.IDispatch, h *header, rows []OutRow, target int) (warns []string) {
+	n := len(rows)
 	first, head := h.bottom+1, h.bottom
 	_, used, err := usedEnd(ws)
 	if err != nil {
@@ -403,8 +433,9 @@ func writeStats(ws *ole.IDispatch, h *header, n, target int) (warns []string) {
 			return rangePut(ws, colName(c)+":"+colName(c), "NumberFormat", statsDateFmt)
 		}},
 		{"함수", func() error {
-			f := statsFormula(colName(h.cols[colDate]), colName(h.cols[colTime]), first, last, targetCell)
-			return putFormula(ws, addr(first, c, first, c), [][]any{{f}})
+			count := statsRows(rows)
+			grid := statsFormulas(h.cols[colDate], h.cols[colTime], c, first, last, count, targetCell)
+			return putFormula(ws, addr(first, c, first+count-1, c+4), grid)
 		}},
 		{"부족 표시", func() error { // 부족한 날은 빨간 글자로만 보여 준다. 열 전체의 첫 칸(1행) 기준으로 쓴 식이다
 			col := colName(c + 3)
@@ -422,7 +453,7 @@ func writeStats(ws *ole.IDispatch, h *header, n, target int) (warns []string) {
 	}
 	for _, s := range steps {
 		if err := s.do(); err != nil {
-			warns = append(warns, fmt.Sprintf("날짜별 통계의 %s을(를) 쓰지 못했습니다%s. 엑셀 2021 이상이 필요합니다. 결과 파일에서 직접 만드세요", s.name, comCode(err)))
+			warns = append(warns, fmt.Sprintf("날짜별 통계의 %s을(를) 쓰지 못했습니다%s. 엑셀 2019 이상이 필요합니다. 결과 파일에서 직접 만드세요", s.name, comCode(err)))
 			if s.name == "함수" {
 				break
 			}

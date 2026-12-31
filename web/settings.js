@@ -9,7 +9,7 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간'};
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음'};
   const MAX_FILE = 1 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
@@ -26,7 +26,7 @@ const Settings = (() => {
   let pendingFile = null, pendingInfo = null;
 
   const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, phrases: c.phrases, weights: c.weights,
-    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local});
+    rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || []});
   // 목록·점수에 영향이 있는 값. 이 값이 바뀌었으면 돌아갈 때 행을 다시 제안한다.
   const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local]);
   // 모든 상세 내용의 점수에 영향이 있는 값. 바꾸기 전에 다른 글의 변화를 본다.
@@ -442,6 +442,15 @@ const Settings = (() => {
     if (document.activeElement !== $('fn')) $('fn').value = cur.timeFormula;
     $('undo').hidden = !cur.hasBackup;
     renderItems();
+    const b = $('bundles');
+    if (document.activeElement !== b && !b.dataset.dirty) b.value = (cur.bundles || []).join('\n');
+    const bad = Grid.bundleMisses(cur.bundles || [], items);
+    $('bundleNote').textContent = bad.length && items.length ? `기준표에서 찾지 못한 줄 ${bad.length}개: ${bad.slice(0, 3).join(' / ')}` : '';
+  }
+
+  async function saveBundles() {
+    const b = $('bundles');
+    if (await mutate(n => { n.bundles = b.value.split('\n').map(v => v.trim()).filter(Boolean); }, 'bundles')) { delete b.dataset.dirty; render(); }
   }
 
   // ---------- 점수 시험 ----------
@@ -513,6 +522,8 @@ const Settings = (() => {
   const dup = (list, v) => list.some(x => lower(x) === lower(v));
 
   function wire() {
+    $('saveB').onclick = saveBundles;
+    $('bundles').oninput = () => { $('bundles').dataset.dirty = '1'; };
     $('addWord').onclick = () => { takeWord(); render(); $('word').focus(); };
     enterClicks($('word'), $('addWord'));
     $('addRule').onclick = async () => {

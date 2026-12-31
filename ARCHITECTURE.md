@@ -21,6 +21,7 @@
 | `incident_excel.go` | 직접 읽지 못한 목록 파일을 설치된 엑셀로 열어 읽기, 임시 사본 만들기·지우기, 엑셀이 준 이유 |
 | `csvlist.go` | CSV 글자 판별(UTF-8, UTF-8 BOM, UTF-16, CP949), 따옴표·줄바꿈 읽기, 열 위치로 번호·이름/부서·상세 읽기, 파일 합치기 |
 | `import.go` | 결과 9열 붙여넣기·첨부(`/api/import`) 읽기. 빈 칸과 빈 줄을 그대로 둔다 |
+| `people.go` | 요청자 이름으로 부서 추천(`/api/people`) |
 | `targets.go` | `날짜 번호` 목록 읽기. 순서와 중복을 그대로 둔다. |
 | `draft.go` | 작업 중인 내용 저장. 저장 번호(rev)로 두 창 충돌을 막는다. |
 | `template.go` | `OO`, `O.O` 같은 자리 찾기, 값 뽑기, 문장 만들기 |
@@ -85,7 +86,7 @@
 - 기준표 D열의 해석(`RefTimeCell`): 상수는 분일 때만 쓴다. 시트 이름이 든 함수는 그대로 둔다. 시트 이름이 없는 수식은 업무량 행에서 다른 칸을 가리키게 되므로 계산된 값을 쓴다.
 - 함수는 `ShiftFormula` 가 결과 파일의 행 번호로 바꾼다. 시트 이름이 있는 참조(범위의 뒤쪽 포함), `$` 가 붙은 행, 문자열, 함수 이름, 열 전체(`B:B`)는 그대로 둔다.
 - `CheckFormula` 는 `WEBSERVICE`, `HYPERLINK`, `RTD`, `CALL`, `REGISTER`, `IMAGE`, `FILTERXML`, DDE(`|`), 대괄호, 1000자 초과를 막는다. 설정 파일에서 들어온 함수도 같은 검사를 지난다.
-- 엑셀 2021 에 없는 `LAMBDA`, `BYROW`, `VSTACK`, `HSTACK`, `TOCOL`, `TAKE`, `DROP`, `GROUPBY` 는 쓰지 않는다.
+- 날짜별 통계는 엑셀 2019 에 있는 `MINIFS`, `COUNTIFS`, `SUMIFS` 만 쓴다. 동적 배열 함수(`LET`, `FILTER`, `UNIQUE`, `SORT`)는 쓰지 않는다.
 
 ## 결과 파일
 

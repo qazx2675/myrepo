@@ -23,6 +23,54 @@ const Grid = (() => {
     return e;
   }
 
+  // ---------- 묶음 ("구분 세부내용 [묶음이름]") ----------
+  let bundleLines = [], bundles = []; // bundles: {name, row}
+
+  const tight = s => String(s).replace(/[\s·|]+/g, '').toLowerCase();
+  const BUNDLE_RE = /^(.*)\[([^\[\]]*)\]\s*$/;
+  // 줄마다 {name, key}. 모양이 다른 줄은 뺀다.
+  const parseBundle = line => { const m = BUNDLE_RE.exec(line); return m && m[2].trim() ? {name: m[2].trim(), key: tight(m[1])} : null; };
+  const bundleMisses = (lines, list) => {
+    const known = new Set(list.map(x => tight(x.gubun + x.detail)));
+    return lines.filter(l => { const b = parseBundle(l); return !b || !known.has(b.key); });
+  };
+  function buildBundles() {
+    const found = [];
+    for (const line of bundleLines) {
+      const b = parseBundle(line), row = b ? refs.findIndex(x => tight(x.gubun + x.detail) === b.key) : -1;
+      if (row >= 0 && !found.some(f => f.name === b.name && f.row === row)) found.push({name: b.name, row});
+    }
+    const many = name => found.filter(f => f.name === name).length > 1;
+    bundles = found.map(f => ({...f, label: many(f.name) ? `${f.name} (${refs[f.row].detail})` : f.name}));
+    const table = tbody && tbody.closest('table');
+    if (table) table.classList.toggle('nobd', !bundles.length);
+    for (const r of rows) if (r.ui) { fillBundles(r.ui.bundle); showBundle(r); }
+  }
+  function fillBundles(select) {
+    select.replaceChildren(el('option', {value: '', textContent: ''}), ...bundles.map((b, i) => el('option', {value: String(i), textContent: b.label})));
+  }
+  function showBundle(r) {
+    const i = r.ref ? bundles.findIndex(b => refs[b.row].gubun === r.ref.gubun && refs[b.row].detail === r.ref.detail) : -1;
+    r.ui.bundle.value = i < 0 ? '' : String(i);
+  }
+
+  // ---------- 요청자 이름으로 부서 권하기 ----------
+  let peopleSeq = 0, peopleTimer = 0;
+  // input(요청자 또는 부서 칸)에 초점이 있을 때 부서 칸 옆에 목록을 연다.
+  function suggestPeople(r, input, wait) {
+    clearTimeout(peopleTimer);
+    const seq = ++peopleSeq, name = r.user.trim();
+    if (!name || !hooks.people) { if (P && P.kind === 'dept') closePop(false); return; }
+    peopleTimer = setTimeout(async () => {
+      let list;
+      try { list = await hooks.people(name); } catch { return; }
+      if (seq !== peopleSeq || document.activeElement !== input || composing && input.value !== r.user) return;
+      const items = list.map(p => ({i: p, label: p.dept + ' (' + p.user + ')', cur: p.user === r.user && p.dept === r.dept}));
+      if (!items.length || items.length === 1 && items[0].cur) { if (P && P.kind === 'dept') closePop(false); return; }
+      showPop(r, 'dept', input, items, '', r.ui.dept);
+    }, wait);
+  }
+
   // ---------- 글 안의 OO 자리 (서버 template.go 의 markerSpans 와 같은 규칙) ----------
   const isM = c => c === 'O' || c === '○' || c === 'ㅇ';
   const isAN = c => c !== undefined && /[0-9A-Za-z]/.test(c);
@@ -136,11 +184,15 @@ const Grid = (() => {
     const del = el('button', {type: 'button', className: 'small', textContent: '삭제'});
     del.dataset.act = 'del';
     del.setAttribute('aria-label', '직접 더한 행 삭제');
+    const bundle = el('select');
+    bundle.dataset.c = 'bundle';
+    bundle.setAttribute('aria-label', '묶음');
+    fillBundles(bundle);
     const item = input('i', '항목(구분 · 세부내용)');
     item.placeholder = '항목 고르기';
     item.setAttribute('role', 'combobox');
     item.setAttribute('aria-haspopup', 'listbox');
-    const ui = r.ui = {tr, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, noCell: el('td'), numCell: el('td'),
+    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, noCell: el('td'), numCell: el('td'),
       date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
       time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
@@ -154,7 +206,7 @@ const Grid = (() => {
       ui.no.placeholder = r.raw ? '' : '-';
       ui.numCell.append(ui.no);
     }
-    tr.append(el('td', {className: 'idx', textContent: index}), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
+    tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
       el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
@@ -200,6 +252,7 @@ const Grid = (() => {
     for (const f of FIELDS) if (u[f].value !== r[f]) u[f].value = r[f];
     if (u.t.value !== r.text) u.t.value = r.text;
     if (!(P && P.input === u.i)) u.i.value = itemLabel(r); // 거르는 글을 치는 중이면 그대로 둔다
+    showBundle(r);
     const filled = r.raw && !r.blank; // 붙여넣은 행의 빈 칸은 노랗게 보인다
     u.date.classList.toggle('need', !validDate(r.date) && !r.blank);
     u.date.title = r.raw && !validDate(r.date) ? r.date : '';
@@ -331,7 +384,11 @@ const Grid = (() => {
   }
 
   function openPop(r, kind, input, filter) {
-    const items = kind === 'item' ? itemEntries(r, filter) : infraEntries(r, filter);
+    showPop(r, kind, input, kind === 'item' ? itemEntries(r, filter) : infraEntries(r, filter), filter, input);
+  }
+
+  // anchor 옆에 목록을 연다. 키는 input 에서 받는다.
+  function showPop(r, kind, input, items, filter, anchor) {
     if (!items.length) { if (P) closePop(false); return; }
     P = {row: r, kind, input, items, hi: -1};
     const frag = document.createDocumentFragment();
@@ -352,7 +409,7 @@ const Grid = (() => {
     pop.replaceChildren(frag);
     pop.hidden = false;
     input.setAttribute('aria-expanded', 'true');
-    const rc = input.getBoundingClientRect(), room = innerHeight - rc.bottom, down = room >= 220 || room >= rc.top;
+    const rc = anchor.getBoundingClientRect(), room = innerHeight - rc.bottom, down = room >= 220 || room >= rc.top;
     pop.style.left = Math.max(4, Math.min(rc.left, innerWidth - 440)) + 'px';
     pop.style.minWidth = Math.max(300, rc.width) + 'px';
     pop.style.maxHeight = Math.max(140, Math.min(380, (down ? room : rc.top) - 12)) + 'px';
@@ -374,7 +431,15 @@ const Grid = (() => {
     const {row: r, kind, input} = P, e = P.items[k];
     closePop(true);
     if (!e) return;
-    if (kind === 'item') {
+    if (kind === 'dept') {
+      r.user = e.i.user;
+      r.dept = e.i.dept;
+      r.edited.user = r.edited.dept = true;
+      r.ui.user.value = r.user;
+      r.ui.dept.value = r.dept;
+      refresh(r);
+      hooks.changed(r);
+    } else if (kind === 'item') {
       if (e.i >= 0 && r.ref && sameRef(refs[e.i], r.ref) && input !== r.ui.t) { // 지금 것을 다시 고르면 추정을 확인한 것으로 본다
         if (r.unsure) { r.unsure = false; r.ok = true; refresh(r); hooks.changed(r); }
         return;
@@ -403,7 +468,7 @@ const Grid = (() => {
         if (P.hi < 0) { closePop(true); return false; } // 고르지 않았으면 닫고 원래 Enter 대로 아래 행으로
         pickEntry(P.hi);
         break;
-      case 'Escape': closePop(true); break;
+      case 'Escape': peopleSeq++; closePop(true); break;
       case 'Tab': closePop(true); return false;
       default: return false;
     }
@@ -476,6 +541,7 @@ const Grid = (() => {
     if (!tr || !tr._r) return;
     activate(tr._r);
     if (t.dataset.c === 'i' && !tabbing) t.select();
+    if (t.dataset.c === 'dept') suggestPeople(tr._r, t, 0);
     if (t.dataset.c === 'time') { // 함수는 식이 보이게 하고 글을 모두 골라 바로 바꿀 수 있게 한다
       t.value = tr._r.time;
       t.select();
@@ -493,6 +559,7 @@ const Grid = (() => {
     const r = tr._r;
     let prev;
     if (c === 'i') { openPop(r, 'item', t, t.value); return; } // 글자를 치면 목록을 거른다
+    if (c === 'bundle') { const b = bundles[+t.value]; if (t.value !== '' && b) hooks.choose(r, refs[b.row]); return; }
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, t.value);
       if (r.inf) r.inf = shiftAuto([r.inf], r.text, t.value)[0] || null; // 고친 부분에 걸치면 인프라 자리를 잃는다
@@ -512,6 +579,7 @@ const Grid = (() => {
       if (c === 'infra' && !e.isComposing) applyInfra(r); // 조합 중에는 끝난 뒤에 넣는다
       if (c === 'infra' && P && P.input === t) openPop(r, 'infra', t, t.value); // 열려 있으면 거른다
     } else return;
+    if (c === 'user') suggestPeople(r, t, 200);
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
     if (c === 't') openEmpty(r);
@@ -519,6 +587,7 @@ const Grid = (() => {
 
   // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
   function onFocusout(e) {
+    peopleSeq++;
     if (P && P.input === e.target) closePop(true);
     const t = e.target, tr = t.dataset && t.dataset.c === 'time' && t.closest('tr');
     if (!tr) return;
@@ -622,6 +691,7 @@ const Grid = (() => {
     setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {
       refs = list;
+      setTimeout(buildBundles);
       labels = refs.map(x => {
         const many = refs.filter(y => y.gubun === x.gubun && y.detail === x.detail).length > 1; // 같은 이름이면 작업내용으로 구분
         return (x.gubun || '(빈 구분)') + ' · ' + (x.detail || '(빈 세부내용)') + (many ? ' | ' + (x.template || '(빈 작업내용)') : '');
@@ -637,6 +707,7 @@ const Grid = (() => {
       rows = list;
       active = null;
       tbody.replaceChildren(...rows.map((r, i) => makeRow(r, i + 1)));
+      tbody.closest('table').classList.toggle('nobd', !bundles.length);
       const keep = rows.find(r => r.key === activeKey);
       if (keep) { active = keep; keep.ui.tr.classList.add('on'); }
       showPanel();
@@ -649,6 +720,8 @@ const Grid = (() => {
     },
     refresh,
     activate,
+    setBundles(lines) { bundleLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; buildBundles(); },
+    bundleMisses,
     showDetail: showPanel,
     current: () => active,
     // app.js 가 rows 에 넣은 행 r 의 줄을 만들어 끼운다. 번호를 다시 매긴다.

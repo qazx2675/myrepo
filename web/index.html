@@ -84,8 +84,8 @@
 <p class="sub keys"><kbd>Tab</kbd> 다음 OO <kbd>Shift+Tab</kbd> 이전 OO <kbd>Enter</kbd> 아래 행 <kbd>Shift+Enter</kbd> 위 행 <kbd>↑</kbd><kbd>↓</kbd> 위아래 <kbd>Alt+Enter</kbd> 아래에 직접 행 추가 · 항목·인프라 칸: <kbd>Alt+↓</kbd> 또는 누르면 목록, 글자를 치면 항목을 거릅니다</p>
 <p class="sub"><mark class="lg">노랑</mark> 채울 자리 <mark class="lg auto">파랑</mark> K열에서 자동으로 채운 값 <mark class="lg inf">회색</mark> 인프라 자리(Tab은 건너뛰고, 클릭하면 수정)</p>
 <div class="work">
-<div class="scroll"><table class="grid"><thead><tr>
-<th>#</th><th>날짜</th><th>번호</th><th>인프라</th><th>항목(구분 · 세부내용)</th><th>작업내용(바로 수정)</th><th>처리시간(분)</th><th>요청자</th><th>부서</th><th>표시</th><th>행</th>
+<div class="scroll"><table class="grid nobd"><thead><tr>
+<th>#</th><th class="bd">묶음</th><th>날짜</th><th>번호</th><th>인프라</th><th>항목(구분 · 세부내용)</th><th>작업내용(바로 수정)</th><th>처리시간(분)</th><th>요청자</th><th>부서</th><th>표시</th><th>행</th>
 </tr></thead><tbody id="b"></tbody></table>
 <p id="empty" class="sub pad">아직 만든 행이 없습니다. 인시던트 목록 파일을 첨부하고 날짜와 번호를 적으세요.</p></div>
 <aside><div class="bar"><b id="pn">상세 내용</b><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><pre id="pd">행을 누르면 K열 상세 내용이 나옵니다.</pre></aside>
@@ -168,6 +168,14 @@ LDAP 설정 변경 부탁드립니다.
     <input type="text" id="st-fn" class="full" spellcheck="false" placeholder="=XLOOKUP(D3,기준표!B:B,기준표!D:D)" aria-label="공통 함수">
     <p class="note">D3처럼 적으면 각 행 번호로 바뀝니다. 기준표에 시간이 있는 항목은 그 시간을 먼저 씁니다.</p>
     <p class="err" data-err="time" role="alert"></p>
+  </section>
+  <section class="card">
+    <div class="head"><h2>6. 묶음</h2><span class="badge">한 줄에 하나</span></div>
+    <p class="note">'구분 세부내용 [묶음이름]' 모양으로 적습니다. 구분과 세부내용은 기준표와 같아야 합니다. 표의 '묶음' 칸에서 묶음이름을 고르면 그 항목이 됩니다.</p>
+    <textarea id="st-bundles" rows="8" spellcheck="false" aria-label="묶음 목록" placeholder="서비스 요청관리 계정 생성 [계정]"></textarea>
+    <div class="row"><button type="button" class="add" id="st-saveB">묶음 저장</button></div>
+    <p id="st-bundleNote" class="note warnnote" role="status"></p>
+    <p class="err" data-err="bundles" role="alert"></p>
   </section>
 </div>
 </div>

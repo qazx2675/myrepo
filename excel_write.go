@@ -49,7 +49,7 @@ func WriteResult(histPath, outDir string, rows []OutRow, opt WriteOptions, now t
 			return err
 		}
 		warns = append(warns, writeTimes(wb, ws, h, rows, opt.Ref)...)
-		warns = append(warns, writeStats(ws, h, len(rows), opt.Target)...)
+		warns = append(warns, writeStats(ws, h, rows, opt.Target)...)
 		showTop(wb, ws)
 		if out = outputPath(dir, now); out == "" {
 			return errors.New("결과 파일 이름을 정하지 못했습니다. 결과 폴더에 쓸 수 있는지 확인하세요")

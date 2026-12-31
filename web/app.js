@@ -559,7 +559,7 @@ async function loadTarget() {
   try {
     const c = await Settings.fetchConfig();
     if (c && Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
-    if (c) Grid.setInfra(c.infra);
+    if (c) Grid.setInfra(c.infra); Grid.setBundles(c.bundles);
   } catch { /* 합계는 보여 주기만 한다 */ }
 }
 // 설정 화면에서 돌아오면 목표가 바뀌었을 수 있다.
@@ -710,7 +710,7 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, add: addManual, remove: removeManual,
+  choose, add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
 Complete.init($('#b'), (field, text) => api('complete', {field, text}).then(r => (r && r.rest) || ''));

@@ -110,6 +110,8 @@ type Past struct {
 	nums  map[string]struct{}
 	comp  pastWords
 	texts []string // rows 와 같은 순서의 작업내용. 설정을 바꿀 때 전후를 비교하는 데 쓴다
+	// people 은 요청자 이름마다 부서가 나온 횟수다. 부서 추천에 쓴다.
+	people map[string]map[string]int
 }
 
 // squash 는 띄어쓰기와 대소문자가 다른 이름을 같게 만든다.
@@ -127,7 +129,7 @@ func pastWorkers(cpus int) int { return max(1, cpus-1) }
 
 // NewPast 는 색인을 만든다. 글을 다듬는 일이 대부분이라 여러 코어로 나누어 한다.
 func NewPast(hist []HistRow) *Past {
-	p := &Past{total: len(hist), pairs: map[string]int32{}, nums: map[string]struct{}{}}
+	p := &Past{people: map[string]map[string]int{}, total: len(hist), pairs: map[string]int32{}, nums: map[string]struct{}{}}
 	norm, units, frags := make([]string, len(hist)), make([][]uint64, len(hist)), make([][]string, len(hist))
 	const chunk = 500
 	ok := eachLimited(pastWorkers(runtime.NumCPU()), (len(hist)+chunk-1)/chunk, func(c int) {
@@ -147,6 +149,7 @@ func NewPast(hist []HistRow) *Past {
 	at := map[rowKey]int32{}
 	var rows [][]uint64
 	for i, h := range hist {
+		addPerson(p.people, h.User, h.Dept)
 		for _, no := range numbersIn(h.No) {
 			if no != "" {
 				p.nums[no] = struct{}{}
