@@ -27,6 +27,12 @@ type OutRow struct {
 	Unsure bool   `json:"unsure"`
 	Time   string `json:"time"`   // 처리시간. 빈 글, 분(숫자 글), 또는 = 로 시작하는 함수(첫 행 기준, 행마다 번호를 바꿔 쓴다)
 	Manual bool   `json:"manual"` // 인시던트가 아닌 업무로 직접 더한 행
+	Raw    bool   `json:"raw"`    // 붙여넣거나 첨부한 행. 빈 칸을 채우지 않는다
+}
+
+// blank 는 붙여넣은 빈 줄인지 본다. 빈 줄은 노랗게 칠하지도 않는다.
+func (o OutRow) blank() bool {
+	return o.Raw && strings.TrimSpace(o.Date+o.Infra+o.Gubun+o.Detail+o.Work+o.Time+o.User+o.Dept+o.No) == ""
 }
 
 // RefSheet 는 기준표가 든 시트의 값이다. 시간 함수가 기준표를 참조할 때 결과 파일에 같은 이름·같은 위치로 넣는다.

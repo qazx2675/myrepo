@@ -309,7 +309,7 @@ func writeRows(wb, ws *ole.IDispatch, h *header, dataRow int, rows []OutRow) err
 	}
 	for i, row := range rows {
 		infra := row.Infra
-		if strings.TrimSpace(infra) == "" {
+		if strings.TrimSpace(infra) == "" && !row.Raw {
 			infra = "OO"
 		}
 		values := map[string]string{
@@ -322,10 +322,24 @@ func writeRows(wb, ws *ole.IDispatch, h *header, dataRow int, rows []OutRow) err
 					grids[name][i] = []any{serial}
 					continue
 				}
-				values[name] = "" // 날짜를 읽지 못하면 확인 필요
+				if !row.Raw {
+					values[name] = "" // 날짜를 읽지 못하면 확인 필요
+				} else {
+					values[name] = row.Date // 붙여넣은 글은 그대로 둔다
+				}
 			}
 			s := values[name]
 			mark := row.Unsure && (name == colGubun || name == colDetail || name == colWork)
+			if row.Raw && strings.TrimSpace(s) == "" { // 빈 칸은 빈 채로 둔다. 빈 줄이 아니면 노랗게 한다
+				if !row.blank() {
+					marks[name] = append(marks[name], i)
+				}
+				grids[name][i] = []any{nil}
+				if s != "" {
+					grids[name][i] = []any{"'" + s}
+				}
+				continue
+			}
 			if strings.TrimSpace(s) == "" {
 				s = needCheck
 			}

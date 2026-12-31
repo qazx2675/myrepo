@@ -85,10 +85,17 @@ const Grid = (() => {
 
   const sameRef = (a, b) => !!a && !!b && a.gubun === b.gubun && a.detail === b.detail && a.template === b.template;
 
+  const isBlank = r => !!r.raw && ![r.date, r.no, r.infra, r.gubun, r.sub, r.text, r.time, r.user, r.dept].join('').trim();
+
   // 확인이 필요한 행인지 계산해 행에 적어 둔다.
   function evalRow(r) {
     r.left = leftover(r.text).length;
     r.timeBad = !Pure.parseTime(r.time).ok;
+    r.blank = isBlank(r);
+    if (r.raw) { // 붙여넣은 행은 빈 줄을 그대로 둔다
+      r.bad = !r.blank && (!validDate(r.date) || !r.text.trim() || r.left > 0 || r.timeBad || !!(r.ref && r.unsure));
+      return;
+    }
     // 직접 더한 행은 인시던트가 아니라서 목록 파일, 기준표 행, 요청자, 부서를 꼭 요구하지 않는다.
     r.bad = r.manual ? !validDate(r.date) || !r.text.trim() || r.left > 0 || r.timeBad
       : !r.found || !r.ref || !validDate(r.date) || !r.user.trim() || !r.dept.trim() || !r.text.trim() || r.left > 0 || r.unsure || r.timeBad;
@@ -121,6 +128,7 @@ const Grid = (() => {
     const undo = el('button', {type: 'button', className: 'small', textContent: '되돌리기'});
     undo.dataset.act = 'undo';
     const tagManual = el('span', {className: 'tag g', textContent: '직접 추가'});
+    const tagNote = el('span', {className: 'tag g'}), tagNoRef = el('span', {className: 'tag', textContent: '기준표에 없음'});
     const time = input('time', '처리시간(분)'), tsrc = el('span', {className: 'src'});
     const add = el('button', {type: 'button', className: 'small ico', textContent: '＋', title: '아래에 행 추가 (Alt+Enter)'});
     add.dataset.act = 'add';
@@ -132,7 +140,7 @@ const Grid = (() => {
     item.placeholder = '항목 고르기';
     item.setAttribute('role', 'combobox');
     item.setAttribute('aria-haspopup', 'listbox');
-    const ui = r.ui = {tr, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, undo, noCell: el('td'), numCell: el('td'),
+    const ui = r.ui = {tr, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, noCell: el('td'), numCell: el('td'),
       date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
       time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
@@ -143,12 +151,12 @@ const Grid = (() => {
     if (r.manual) { // 번호는 글 상자다. 비우면 엑셀에 - 로 쓴다
       ui.no = input('no', '인시던트번호(없으면 비움)');
       ui.no.maxLength = 40;
-      ui.no.placeholder = '-';
+      ui.no.placeholder = r.raw ? '' : '-';
       ui.numCell.append(ui.no);
     }
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
-      el('td', {className: 'mark'}, tagManual, tagMiss, tagGuess, ok, tagDup, tagPast, undo), el('td', {className: 'act'}, add, r.manual ? del : ''));
+      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
     refresh(r);
     return tr;
@@ -192,16 +200,26 @@ const Grid = (() => {
     for (const f of FIELDS) if (u[f].value !== r[f]) u[f].value = r[f];
     if (u.t.value !== r.text) u.t.value = r.text;
     if (!(P && P.input === u.i)) u.i.value = itemLabel(r); // 거르는 글을 치는 중이면 그대로 둔다
-    u.date.classList.toggle('need', !validDate(r.date));
-    u.user.classList.toggle('need', !r.user.trim() && !r.manual);
-    u.dept.classList.toggle('need', !r.dept.trim() && !r.manual);
-    u.i.classList.toggle('need', !r.ref && !r.manual);
+    const filled = r.raw && !r.blank; // 붙여넣은 행의 빈 칸은 노랗게 보인다
+    u.date.classList.toggle('need', !validDate(r.date) && !r.blank);
+    u.date.title = r.raw && !validDate(r.date) ? r.date : '';
+    u.user.classList.toggle('need', !r.user.trim() && (!r.manual || filled));
+    u.dept.classList.toggle('need', !r.dept.trim() && (!r.manual || filled));
+    u.infra.classList.toggle('need', filled && !r.infra.trim());
+    u.i.classList.toggle('need', r.raw ? filled && !u.i.value.trim() : !r.ref && !r.manual);
     u.i.title = u.i.value;
-    u.wrap.classList.toggle('need', !r.text.trim());
+    u.wrap.classList.toggle('need', !r.text.trim() && !r.blank);
     u.tr.classList.toggle('bad', r.bad);
-    if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; } else setText(u.numCell, r.no);
+    if (r.manual) { if (u.no.value !== r.no) u.no.value = r.no; u.no.classList.toggle('need', filled && !r.no.trim()); }
+    else setText(u.numCell, r.no);
     refreshTime(r);
     u.tagManual.hidden = !r.manual;
+    setText(u.tagManual, !r.raw ? '직접 추가' : r.blank ? '빈 줄' : '붙여넣음');
+    const note = r.raw ? [r.status, r.note].filter(Boolean).join(' / ') : '';
+    u.tagNote.hidden = !note;
+    setText(u.tagNote, note.length > 20 ? note.slice(0, 20) + '…' : note);
+    u.tagNote.title = note;
+    u.tagNoRef.hidden = !(r.raw && !r.ref && ((r.gubun || '').trim() || r.sub.trim()));
     u.tagMiss.hidden = r.found;
     u.tagGuess.hidden = u.ok.hidden = !(r.ref && r.unsure);
     u.ok.setAttribute('aria-label', r.no + ' 추정이 맞음');
@@ -218,12 +236,12 @@ const Grid = (() => {
     const shown = typing ? r.time : timeShown(r);
     if (u.time.value !== shown) u.time.value = shown;
     const none = p.ok && p.kind === 'none';
-    u.time.classList.toggle('need', none || !p.ok);
+    u.time.classList.toggle('need', none && !r.blank || !p.ok);
     u.time.classList.toggle('bad', !p.ok);
     u.time.classList.toggle('fn', p.ok && p.kind === 'fn');
     u.time.title = !p.ok ? p.msg : p.kind === 'fn' ? r.time : '';
     const from = r.edited.time ? '' : FROM[r.timeFrom] || '';
-    setText(u.tsrc, !p.ok ? '숫자나 =함수만' : none ? '없음' : from);
+    setText(u.tsrc, !p.ok ? '숫자나 =함수만' : none ? (r.blank ? '' : '없음') : from);
     const cls = 'src' + (!p.ok ? ' err' : none ? ' none' : r.timeFrom === 'past' && !r.edited.time ? ' est' : '');
     if (u.tsrc.className !== cls) u.tsrc.className = cls;
   }
@@ -238,8 +256,8 @@ const Grid = (() => {
   }
   function showPanel() {
     panelTest.hidden = !(active && !active.manual && active.found && active.detail);
-    panelTitle.textContent = active ? (active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
-    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
+    panelTitle.textContent = active ? (active.raw ? '붙여넣은 행' : active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
+    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.raw ? [active.status, active.note].filter(Boolean).join(' / ') || '붙여넣은 행입니다. 상세 내용이 없습니다.' : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
       active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 파일에 이 번호가 없습니다.';
   }
 
@@ -260,6 +278,7 @@ const Grid = (() => {
       const i = refs.findIndex(x => sameRef(x, r.ref));
       return i >= 0 ? labels[i] : (r.ref.gubun || '') + ' · ' + (r.ref.detail || '');
     }
+    if (r.raw) return [r.gubun, r.sub].filter(v => v && v.trim()).join(' · ');
     return r.gubun ? r.gubun + ' · (세부내용을 고르세요)' : '';
   }
 

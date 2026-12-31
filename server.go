@@ -100,6 +100,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/csv/pick", s.handleCSVPick)
 	api.HandleFunc("POST /api/csv/clear", s.handleCSVClear)
 	api.HandleFunc("POST /api/rows", s.handleRows)
+	api.HandleFunc("POST /api/import", s.handleImport)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
 	api.HandleFunc("POST /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/draft", s.handleDraftLoad)
@@ -152,7 +153,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.touch()
 	limit := int64(maxBody)
-	if slices.Contains([]string{"/api/csv", "/api/draft", "/api/generate", "/api/settings", "/api/settings/test"}, r.URL.Path) {
+	if slices.Contains([]string{"/api/csv", "/api/import", "/api/draft", "/api/generate", "/api/settings", "/api/settings/test"}, r.URL.Path) {
 		limit = maxBigBody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -797,6 +798,9 @@ type genRow struct {
 	TimeFrom string `json:"timeFrom"`
 	// Manual 은 인시던트가 아닌 업무로 직접 더한 행이다. 번호가 비면 - 로 쓴다.
 	Manual bool `json:"manual"`
+	// Raw 는 결과 9열을 붙여넣거나 첨부해 만든 행이다. 빈 칸을 채우지 않고 받은 글을 그대로 쓴다. Sub 는 그 행의 세부내용이다.
+	Raw bool   `json:"raw"`
+	Sub string `json:"sub"`
 
 	minutes int // 사용자가 확인한 분. 0 이면 없음
 }
@@ -805,6 +809,14 @@ type genRow struct {
 func (g genRow) outRow() OutRow {
 	o := OutRow{Date: oneLine(g.Date), Infra: oneLine(g.Infra), Gubun: oneLine(g.Gubun), Work: oneLine(g.Text),
 		User: oneLine(g.User), Dept: oneLine(g.Dept), No: oneLine(g.No), Manual: g.Manual}
+	if g.Raw {
+		o = OutRow{Date: g.Date, Infra: g.Infra, Gubun: g.Gubun, Detail: g.Sub, Work: g.Text, User: g.User, Dept: g.Dept, No: g.No,
+			Manual: true, Raw: true, Unsure: g.Unsure && g.Ref != nil}
+		if g.Time != nil {
+			o.Time = strings.TrimSpace(*g.Time)
+		}
+		return o
+	}
 	if g.Manual && o.No == "" {
 		o.No = "-" // 인시던트 번호가 없는 업무. 확인 필요로 칠하지 않는다
 	}
@@ -818,7 +830,7 @@ func (g genRow) outRow() OutRow {
 }
 
 func (o OutRow) tooLong() bool {
-	for _, v := range []string{o.Date, o.Infra, o.Gubun, o.Work, o.User, o.Dept, o.No} {
+	for _, v := range []string{o.Date, o.Infra, o.Gubun, o.Detail, o.Work, o.User, o.Dept, o.No} {
 		if utf8.RuneCountInString(v) > maxCellRunes {
 			return true
 		}
@@ -831,6 +843,11 @@ func (o OutRow) tooLong() bool {
 func (s *Server) learn(ctx context.Context, rows []genRow) (out []Learned, ok bool) {
 	var sure []genRow
 	for _, g := range rows {
+		if g.Raw { // 목록 파일이 붙어 있으면 인시던트 원문으로 배운다
+			if it, found := s.pool.Get(g.No); found && strings.TrimSpace(it.Detail) != "" {
+				g.Detail = it.Detail
+			}
+		}
 		if g.Manual && strings.TrimSpace(g.Detail) == "" {
 			g.Detail = g.Text // 직접 더한 업무는 쓴 작업내용으로 배운다
 		}
@@ -947,9 +964,9 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			known[incKey(no)] = true
 		}
 		for _, o := range out {
-			if k := incKey(o.No); k != "" && !o.Manual && !known[k] { // 직접 더한 업무의 번호는 인시던트가 아니다
+			if k := incKey(o.No); k != "" && k != "-" && (!o.Manual || o.Raw) && !known[k] { // 직접 더한 업무의 번호는 인시던트가 아니다
 				known[k] = true
-				d.Known = append(d.Known, o.No)
+				d.Known = append(d.Known, strings.TrimSpace(o.No))
 			}
 		}
 	})

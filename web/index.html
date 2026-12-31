@@ -61,6 +61,19 @@
 </div>
 </div>
 
+<div class="card" id="imp">
+<p><b>결과 9열 붙여넣기</b> <span class="sub">날짜, 인프라구분, 구분, 세부내용, 작업내용, 처리시간, 요청자, 부서, 번호 순서. 빈 칸과 빈 줄은 그대로 넣습니다.</span></p>
+<textarea id="paste" rows="3" spellcheck="false" placeholder="엑셀에서 A열부터 셀을 복사한 뒤 여기를 누르고 Ctrl+V"></textarea>
+<div class="bar"><button type="button" id="impPick">결과 파일 첨부(xlsx, TSV)</button><button type="button" id="impGuide" aria-expanded="false">추천 양식</button><button type="button" id="impClear" hidden>붙여넣은 행 지우기</button>
+<input type="file" id="impInput" accept=".xlsx,.tsv,.txt,.csv" hidden></div>
+<p id="impMsg" class="msg" role="status"></p>
+<div id="guide" hidden>
+<p class="sub">A~I열이 이 순서면 됩니다. J 상태, K 참고 열은 없어도 됩니다. 제목 줄은 있어도 없어도 됩니다. 빈 칸은 빈 채로 두고, 빈 줄은 빈 행이 됩니다.</p>
+<div class="scroll"><table class="grid" id="guideTable"></table></div>
+<div class="bar"><button type="button" id="guideCopy">양식 복사(제목과 예시)</button><span id="guideMsg" class="msg" role="status"></span></div>
+</div>
+</div>
+
 <h2>3 확인하고 수정</h2>
 <div class="card">
 <div class="bar"><b id="sum"></b>

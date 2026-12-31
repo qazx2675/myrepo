@@ -218,7 +218,7 @@ func writeTimes(wb, ws *ole.IDispatch, h *header, rows []OutRow, ref *RefSheet) 
 	first, n, col := h.bottom+1, len(rows), h.cols[colTime]
 	var formulas, bad []int // bad: 노랗게 칠할 행
 	for i, r := range rows {
-		if strings.TrimSpace(r.Time) == "" {
+		if strings.TrimSpace(r.Time) == "" && !r.blank() {
 			bad = append(bad, i)
 		}
 	}

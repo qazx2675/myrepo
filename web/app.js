@@ -281,7 +281,18 @@ function newManual(date) {
   return {key: 'm\n' + Date.now().toString(36) + '.' + (manualSeq++), date, no: '', user: '', dept: '', detail: '', found: true,
     ref: null, gubun: null, unsure: false, text: '', auto: [], inf: null, infra: 'OO', dupPast: false, dupList: false, dupCount: 1,
     time: '', timeFrom: '', cands: [], manual: true, after: '', before: [],
-    ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
+    ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false,
+    raw: false, sub: '', status: '', note: ''};
+}
+
+// 붙여넣은 행. 직접 더한 행처럼 모든 값을 행이 가지고, 받은 값을 고치거나 채우지 않는다.
+function rawRow(x) {
+  const r = newManual(x.date);
+  const ref = x.ref ? refs.find(y => Grid.sameRef(y, x.ref)) || null : null;
+  Object.assign(r, {raw: true, no: x.no, infra: x.infra, user: x.user, dept: x.dept, text: x.work, time: x.time,
+    ref, gubun: x.gubun, sub: x.sub, unsure: !!(ref && x.unsure), status: x.status, note: x.note});
+  r.edited.time = r.edited.text = true;
+  return r;
 }
 
 // 같은 번호·같은 차례의 옛 행에서 사용자가 고친 값만 이어받는다. 나머지는 새로 받은 값을 쓴다.
@@ -349,7 +360,8 @@ function rowRec(r) {
 // 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
 function manualRec(r, i) {
   return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
-    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok};
+    text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok,
+    ...(r.raw ? {raw: true, sub: r.sub, status: r.status, note: r.note, unsure: r.unsure} : {})};
 }
 
 // 초안에서 읽은 직접 더한 행. 모르는 모양의 값은 버린다.
@@ -364,6 +376,13 @@ function manualFromRec(rec) {
   r.edited.time = rec.timeEdited === true;
   r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || null : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
+  if (rec.raw === true) {
+    r.raw = r.edited.text = true;
+    for (const f of ['sub', 'status', 'note']) if (typeof rec[f] === 'string') r[f] = rec[f];
+    if (typeof rec.gubun === 'string') r.gubun = rec.gubun;
+    r.unsure = rec.unsure === true && !!r.ref;
+    r.ok = !!rec.ok;
+  }
   r.after = rec.after === null || typeof rec.after === 'string' ? rec.after : null;
   r.before = (Array.isArray(rec.before) ? rec.before : []).filter(k => typeof k === 'string');
   return r;
@@ -448,6 +467,7 @@ async function choose(r, ref) {
   r.unsure = r.ok = false;
   if (!ref) {
     r.ref = null;
+    if (r.raw) r.gubun = r.sub = '';
     Grid.refresh(r);
     summarize();
     touchDraft();
@@ -460,6 +480,7 @@ async function choose(r, ref) {
     if (seq !== r.seq) return; // 그 사이 또 골랐다
     r.ref = ref;
     r.gubun = ref.gubun;
+    if (r.raw) r.sub = ref.detail;
     if (r.tv === tv) { // 그 사이 친 글이 없을 때만 글을 바꾼다
       const info = slotInfo(out);
       r.undo = r.edited.text ? {text: r.text, auto: r.auto, inf: r.inf} : null;
@@ -557,6 +578,108 @@ function removeManual(r) {
 }
 $('#addManual').onclick = () => addManual(Grid.current());
 
+// ---------- 결과 9열 붙여넣기와 첨부 ----------
+
+const MAX_ROWS = 2000;
+let importing = false;
+
+async function importResult(body, paste) {
+  if (importing || working) return;
+  importing = true;
+  const msg = $('#impMsg');
+  say(msg, '읽는 중입니다');
+  try {
+    let res;
+    try {
+      res = await fetch('/api/import' + (paste ? '?paste=1' : ''), {method: 'POST', headers: {'X-Token': TOKEN, 'Content-Type': 'application/octet-stream'}, body});
+    } catch {
+      throw fail('프로그램과 연결이 끊겼습니다. 프로그램을 다시 실행하세요.', 0);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw fail((data && data.error) || '내용을 처리하지 못했습니다.', res.status);
+    await Grid.idle();
+    if (rows.length + data.rows.length > MAX_ROWS) throw fail(`표는 ${MAX_ROWS}행까지입니다. 지금 ${rows.length}행, 넣을 것 ${data.rows.length}행입니다.`, 0);
+    const added = data.rows.map(rawRow);
+    rows = rows.concat(added);
+    Grid.render(rows);
+    renderDays();
+    $('#empty').hidden = rows.length > 0;
+    $('#result').hidden = true;
+    say($('#genMsg'), '');
+    summarize();
+    lockButtons();
+    showImportClear();
+    touchDraft();
+    const unknown = added.filter(r => !r.ref && (r.gubun.trim() || r.sub.trim())).length;
+    say(msg, `${added.length}행을 표 끝에 넣었습니다.` + (unknown ? ` 기준표에 없는 항목 ${unknown}행.` : '') +
+      (refs.length ? '' : ' 기준표를 선택하지 않아 항목을 맞춰 보지 못했습니다.') + (data.warning ? ' ' + data.warning : ''), !!data.warning);
+    if (added.length) added[0].ui.tr.scrollIntoView({block: 'nearest'});
+  } catch (e) {
+    say(msg, e.message, true);
+  } finally {
+    importing = false;
+  }
+}
+
+$('#paste').addEventListener('paste', e => {
+  e.preventDefault();
+  const text = e.clipboardData.getData('text/plain');
+  if (text) importResult(new Blob([text]), true);
+  else say($('#impMsg'), '복사한 글이 없습니다. 엑셀에서 셀을 복사하세요.', true);
+});
+// 직접 친 글은 받지 않는다. 붙여넣기만 쓴다.
+$('#paste').addEventListener('beforeinput', e => e.preventDefault());
+$('#impPick').onclick = () => $('#impInput').click();
+$('#impInput').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importResult(f, false); };
+
+function showImportClear() {
+  const b = $('#impClear');
+  clearTimeout(+b.dataset.ask);
+  delete b.dataset.ask;
+  b.textContent = '붙여넣은 행 지우기';
+  b.hidden = !rows.some(r => r.raw);
+}
+$('#impClear').onclick = () => {
+  const b = $('#impClear');
+  if (!b.dataset.ask) { // 두 번 눌러야 지운다
+    b.textContent = `${rows.filter(r => r.raw).length}행을 지울까요?`;
+    b.dataset.ask = setTimeout(showImportClear, 3000);
+    return;
+  }
+  rows = rows.filter(r => !r.raw);
+  Grid.render(rows);
+  renderDays();
+  $('#empty').hidden = rows.length > 0;
+  summarize();
+  lockButtons();
+  showImportClear();
+  say($('#impMsg'), '붙여넣은 행을 지웠습니다.');
+  touchDraft();
+};
+
+// ---------- 추천 양식 ----------
+
+const GUIDE = [
+  ['날짜', '인프라구분', '구분', '세부내용', '작업내용', '처리시간', '요청자', '부서', '구분(인시던트)', '상태', '참고'],
+  ['2026-12-18', '서버', '서비스 요청관리', '계정 생성', '개발 등 2대 서버인프라 계정 생성 (web01)', '30', '홍길동', '인프라팀', 'REQ1112222', '', ''],
+  ['', '', '', '', '', '', '', '', '', '', ''],
+  ['2026-12-19', '', '인시던트관리', '장애 점검', '장애 점검', '', '', '', 'REQ1112223', '', '추정'],
+];
+$('#guideTable').replaceChildren(...GUIDE.map((line, i) => el('tr', {}, ...line.map(v => el(i ? 'td' : 'th', {textContent: v || (i ? '\u00a0' : '')})))));
+$('#impGuide').onclick = () => {
+  const g = $('#guide');
+  g.hidden = !g.hidden;
+  $('#impGuide').setAttribute('aria-expanded', String(!g.hidden));
+};
+$('#guideCopy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(GUIDE.map(l => l.join('\t')).join('\r\n') + '\r\n');
+    say($('#guideMsg'), '복사했습니다. 엑셀의 A1 에 붙여넣으세요.');
+  } catch {
+    say($('#guideMsg'), '복사하지 못했습니다. 표를 마우스로 선택해 복사하세요.', true);
+  }
+};
+
 function summarize() {
   const c = Grid.counts();
   put($('#sum'), c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '');
@@ -585,7 +708,7 @@ $('#generate').onclick = async () => {
       rows[badTime[0] - 1].ui.time.focus();
       return;
     }
-    const body = {rev, rows: rows.map(r => ({date: goodDate(r.date) ? r.date : '', no: r.no, infra: r.infra, user: r.user, dept: r.dept,
+    const body = {rev, rows: rows.map(r => ({date: r.raw || goodDate(r.date) ? r.date : '', raw: r.raw, sub: r.sub, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
       detail: r.detail, gubun: r.gubun || '', ref: r.ref, text: r.text, unsure: r.unsure,
       time: Pure.parseTime(r.time).value, timeFrom: r.edited.time ? '' : r.timeFrom || '', manual: r.manual}))};
     const c = Grid.counts();
