@@ -244,6 +244,7 @@ if [[ $cmd == *lsblk* ]]; then
 	for ((i = 0; i < n; i++)); do
 		h=${hs[i]}
 		if [[ ${LSBLK_SCENARIO:-std} == down ]] && (( i == n - 1 )); then echo "$h: 접속불가 (Timeout)" >&2; continue; fi
+		if [[ ${LSBLK_SCENARIO:-std} == hang ]] && (( i == 1 )); then hang=$h; continue; fi
 		case ${LSBLK_SCENARIO:-std}.$i in
 			bad.1) row "sda disk 500G"; row "sda1 part 500M /boot"; row "sda2 part 100G"
 			       row "rhel-root lvm 30G /"; row "rhel-var lvm 20G /var" ;;
@@ -254,6 +255,12 @@ if [[ $cmd == *lsblk* ]]; then
 			*) std sda "" /boot ;;
 		esac
 	done
+	# hang: 접속은 되지만 명령에 답이 없는 호스트 — 실제 gossh 처럼 SIGINT 2번이면 그 호스트만 취소하고 마무리한다
+	if [[ -n $hang ]]; then
+		ints=0; trap 'ints=$((ints+1))' INT
+		while (( ints < 2 )); do sleep 0.1; done
+		printf '\n[Ctrl+C x2] 현재 진행 중인 1대를 취소하고 다음 호스트를 계속 진행합니다.\n%s: 사용자 취소\n' "$hang" >&2
+	fi
 	exit 0
 fi
 cp "$hf" "$STUBLOG/gossh_hosts.txt"
@@ -1196,6 +1203,23 @@ ext_cases() {
 		unset LSBLK_SCENARIO
 		case_end
 	done
+
+	case_begin "15-hang" "02: 접속은 되는데 lsblk 응답이 없는 host02 → 진행 줄 표시 후 넘어가고, 나머지는 그대로 판정 (rc 0)"
+	setup_case
+	seed_raw D6
+	sed -i 's/^part_wait=30$/part_wait=1/' "$W/$F02"   # 시험용: 기다리는 시간 16초(1+15)
+	t_eq "복사본 주입 1건" "$(grep -c '^part_wait=1$' "$W/$F02")" 1
+	export LSBLK_SCENARIO=hang
+	run02 '1\nY\n' "$TU" A_inv-1_1ea.yml=I1,O1,B1,S1
+	t_rc "02 종료코드" "$RC" 0
+	t_has "진행 줄(남은 서버 이름)" "$S/out.txt" '^파티션 확인 중 : 2/3대 완료, .*남은 서버: host02$'
+	t_has "넘어간다는 안내" "$S/out.txt" '새 결과가 없어 남은 1대는 더 기다리지 않습니다$'
+	t_has "나머지 2대 판정" "$S/out.txt" '^모든 호스트\(2대\)가 표준 파티션입니다$'
+	t_has "넘어간 서버 이름" "$S/out.txt" '^\[!\] 응답이 없어 넘어간 서버\(직접 확인 필요\) : host02$'
+	t_no "gossh 취소 안내는 화면에 안 나옴" "$S/out.txt" 'Ctrl\+C|사용자 취소'
+	t_notmp
+	unset LSBLK_SCENARIO
+	case_end
 }
 
 # ===================== 케이스 16/17: os6_mgmt 재조사 =====================
