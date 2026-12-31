@@ -11,6 +11,7 @@ import (
 // Target 은 목록 한 줄이다. Date 는 YYYY-MM-DD 이고 읽지 못하면 비어 있다.
 type Target struct {
 	Date, No string
+	Line     int // 목록의 몇 번째 줄인지(1부터). Ctrl − 로 행을 지울 때 그 줄을 뺀다
 }
 
 var (
@@ -95,7 +96,7 @@ func ParseTargets(text string, now time.Time) (items []Target, warnings []string
 				warnings = append(warnings, fmt.Sprintf("%d번째 줄: 날짜가 없어 비워 둡니다", n))
 			}
 		}
-		items = append(items, Target{Date: date, No: no})
+		items = append(items, Target{Date: date, No: no, Line: n})
 	}
 	return items, warnings
 }

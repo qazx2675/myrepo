@@ -290,7 +290,7 @@ const autoRanges = x => slotInfo(x).auto;
 function fromServer(n, key, count) {
   const ref = n.ref ? refs.find(x => Grid.sameRef(x, n.ref)) || n.ref : null;
   return {key, date: n.date, no: n.no, user: n.user, dept: n.dept, detail: n.detail, found: n.found,
-    ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, ...slotInfo(n), infra: 'OO',
+    line: n.line, ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, ...slotInfo(n), infra: 'OO',
     dupPast: n.dupPast, dupList: n.dupList, dupCount: count,
     time: n.time || '', timeFrom: n.timeFrom || '', cands: n.candidates || [], manual: false,
     ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
@@ -538,7 +538,7 @@ async function fillTimes() {
 // ---------- 상세 내용 칸의 너비와 글자 크기 ----------
 
 const prefs = {panel: 0, font: 0, lock: false, detailTop: false, detailAlpha: 0, off: []};
-const FEATURES = [['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검'],
+const FEATURES = [['learn', '항목을 바꾸면 바로 학습'], ['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검'],
   ['k12', '1-2 분리 창 문구를 "밖에서 진하기"로'], ['k13', '1-3 PORT8080 같은 말은 호스트에서 빼고, 과거 기록을 끄면 회색 제안에서도 빼기'],
   ['k21', '2-1 → 는 칸 이동, 회색 제안은 입력 중(F2)에만 받기'], ['k22', '2-2 첫 Esc 는 제안만 닫기'], ['k23', '2-3 더한 행·목록에서 고른 값도 Ctrl+Z'],
   ['k31', '3-1 다른 행으로 가면 드래그 판단 끄기'], ['k32', '3-2 불일치 이유 표시와 [맞음]'], ['k33', '3-3 키 안내·설정 접기']];
@@ -688,9 +688,9 @@ async function fillSlots(r) {
 // ---------- 3 확인 ----------
 
 // 세부내용을 고르면 글을 그 양식으로 바꾼다. 고친 글이 있었으면 [되돌리기]로 돌아올 수 있다.
-async function choose(r, ref) {
+async function choose(r, ref, byUser) {
   const seq = ++r.seq, tv = r.tv;
-  if (ref && r.detail && (!r.ref || r.ref.gubun !== ref.gubun || r.ref.detail !== ref.detail)) r.teach = true; // 사용자가 항목을 바꿨다
+  if (byUser && ref && r.detail && (!r.ref || r.ref.gubun !== ref.gubun || r.ref.detail !== ref.detail)) learn(r, ref); // 목록에서 직접 바꾼 항목만 배운다
   r.edited.ref = true;
   r.unsure = r.ok = false;
   if (!ref) {
@@ -1062,26 +1062,55 @@ function afterRows() {
   lockButtons();
   touchDraft();
 }
-function deleteRows(col) {
-  const picked = Grid.selectedRows(), list = picked.filter(r => r.manual && rows.includes(r));
-  if (!list.length) {
-    if (picked.length) say($('#genMsg'), '인시던트 목록에서 만든 행은 2번의 목록에서 지워야 합니다.', true);
-    return;
+// 인시던트 행을 지우면 2번 목록의 그 줄도 뺀다. 같은 번호의 열쇠(번호+몇 번째)와 줄 번호를 다시 매긴다.
+function dropLines(gone) {
+  const area = $('#targets'), text = area.value;
+  const before = rows.map(r => ({r, key: r.key, line: r.line, gen: r.gen, dupCount: r.dupCount, dupList: r.dupList})), done = [...autoDone];
+  const cut = new Set(gone.map(r => r.line).filter(Boolean));
+  area.value = text.split('\n').filter((_, i) => !cut.has(i + 1)).join('\n');
+  const rest = rows.filter(r => !r.manual).sort((a, b) => a.line - b.line), seen = {}, total = {}, renamed = [];
+  for (const r of rest) total[keyOf(r.no)] = (total[keyOf(r.no)] || 0) + 1;
+  for (const r of rest) {
+    const k = keyOf(r.no), key = k + '\n' + (seen[k] = (seen[k] || 0) + 1);
+    if (key !== r.key) { renamed.push([r.key, key]); r.key = key; }
+    r.line -= [...cut].filter(n => n < r.line).length;
+    r.dupCount = total[k];
+    r.dupList = total[k] > 1;
   }
+  const move = id => renamed.reduce((v, [from, to]) => v.split('|' + from + '|').join('|' + to + '|'), id);
+  if (renamed.length) {
+    for (const r of rows) if (r.gen) r.gen = move(r.gen);
+    autoDone = new Set([...autoDone].map(move));
+  }
+  return () => {
+    area.value = text;
+    for (const {r, ...v} of before) Object.assign(r, v);
+    autoDone = new Set(done);
+  };
+}
+function deleteRows(col) {
+  const list = Grid.selectedRows().filter(r => rows.includes(r));
+  if (!list.length) return;
+  const incidents = list.filter(r => !r.manual && r.line);
   const saved = list.map(r => ({r, at: rows.indexOf(r)})).sort((a, b) => a.at - b.at);
   for (const {r} of saved.slice().reverse()) {
     rows.splice(rows.indexOf(r), 1);
     Grid.removed(r);
   }
+  const undoLines = incidents.length ? dropLines(incidents) : null;
+  if (undoLines) for (const r of rows) Grid.refresh(r);
   restoreDeleted = () => {
     restoreDeleted = null;
     for (const {r, at} of saved) rows.splice(Math.min(at, rows.length), 0, r);
+    if (undoLines) undoLines();
     Grid.insertedMany(saved.map(x => x.r));
+    if (undoLines) for (const r of rows) Grid.refresh(r);
     focusCell(saved[0].r, col);
     afterRows();
   };
-  focusCell(rows[Math.min(saved[0].at, rows.length - 1)], col);
+  if (rows.length) focusCell(rows[Math.min(saved[0].at, rows.length - 1)], col);
   Grid.setUndo(restoreDeleted);
+  say($('#genMsg'), incidents.length ? `${list.length}행을 지웠습니다. 2번 목록의 그 줄도 뺐습니다. Ctrl+Z 로 되살립니다.` : `${list.length}행을 지웠습니다. Ctrl+Z 로 되살립니다.`);
   afterRows();
 }
 $('#b').addEventListener('keydown', e => {
@@ -1214,63 +1243,100 @@ function initLike() {
   addEventListener('resize', hide);
 }
 
-// 드래그 판단: 0 끔, 1 통합, 2 호스트(초록), 3 작업(파랑)
-const DRAG = ['', 'all', 'host', 'item'];
-const DRAG_NAME = {'': '드래그 판단: 끔', all: '드래그 판단: 1 통합', host: '드래그 판단: 2 호스트', item: '드래그 판단: 3 작업'};
+// 드래그 판단: 0 끔, 1 통합, 2 호스트(초록), 3 대수(주황), 4 작업(파랑). 모드마다 끈 자리가 행에 남는다.
+const DRAG = ['', 'all', 'host', 'count', 'item'];
 let dragMode = '';
 let dragRow = null; // 드래그 판단을 켠 행
+function paintModes() {
+  for (const m of DRAG.slice(1)) document.body.classList.toggle('drag-' + m, m === dragMode);
+  for (const b of document.querySelectorAll('#pdModes button')) b.setAttribute('aria-pressed', String(b.dataset.m === dragMode));
+}
+function paintMarks() {
+  const r = Grid.current();
+  Pure.paintMarks($('#pd'), r && r.marks);
+}
 function setDragMode(mode) {
   dragMode = mode;
   dragRow = Grid.current();
-  for (const m of DRAG.slice(1)) document.body.classList.toggle('drag-' + m, m === mode);
-  put($('#pdMode'), DRAG_NAME[mode]);
+  paintModes();
   publishDetail();
 }
-const digitOf = e => e.ctrlKey || e.altKey || e.metaKey ? '' : (/^(?:Digit|Numpad)([0-3])$/.exec(e.code) || [])[1] || '';
-async function judge(selection) {
+function chooseMode(mode) {
+  const r = Grid.current();
+  if (!mode && r && r.marks) r.marks = null; // [끔]은 이 행의 표시도 지운다
+  setDragMode(mode);
+  paintMarks();
+}
+const digitOf = e => e.ctrlKey || e.altKey || e.metaKey ? '' : (/^(?:Digit|Numpad)([0-4])$/.exec(e.code) || [])[1] || '';
+async function judge(sel) {
   const r = Grid.current(), mode = dragMode;
-  if (!mode || !r || !rows.includes(r) || !selection.trim()) return;
-  const tv = r.tv;
+  if (!mode || !r || !rows.includes(r) || !sel.text.trim()) return;
+  r.marks = {...r.marks, [mode]: [sel.start, sel.start + sel.text.length, sel.text]};
+  paintMarks();
+  publishDetail();
+  const tv = r.tv, m = r.marks;
   let out;
-  try { out = await api('judge', {mode, selection, detail: r.detail || '', work: r.text}); } catch (e) { say($('#genMsg'), e.message, true); return; }
+  try {
+    out = await api('judge', {mode, selection: sel.text, detail: r.detail || '', work: r.text,
+      host: m.host ? m.host[2] : '', count: m.count ? Pure.countNames(m.count[2]) : 0});
+  } catch (e) { say($('#genMsg'), e.message, true); return; }
   if (r.tv !== tv || !rows.includes(r)) return;
   const ref = out.ref && (refs.find(x => Grid.sameRef(x, out.ref)) || namedRef(out.ref.gubun, out.ref.detail, out.work));
-  if (!ref && out.work === r.text) { $('#pcount').hidden = false; put($('#pcount'), '고른 글에서 찾은 것이 없습니다'); return; }
+  if (!ref && out.work === r.text) { say($('#genMsg'), '고른 글에서 바꿀 것을 찾지 못했습니다'); return; }
   Grid.undoable([r], () => {
     if (ref) setItem(r, ref);
     if (out.work !== r.text) setWork(r, out.work);
     Grid.applyInfra(r);
     return true;
   });
+  say($('#genMsg'), '');
   filled(r);
   fillTimes();
 }
-$('#pdMode').onclick = () => setDragMode(DRAG[(DRAG.indexOf(dragMode) + 1) % DRAG.length]);
+for (const b of document.querySelectorAll('#pdModes button')) b.onclick = () => chooseMode(b.dataset.m);
 $('.work > aside').addEventListener('keydown', e => {
   const d = digitOf(e);
-  if (d) { e.preventDefault(); setDragMode(DRAG[+d]); return; }
+  if (d) { e.preventDefault(); chooseMode(DRAG[+d]); return; }
   if (e.ctrlKey && e.code === 'KeyZ' && Grid.undo()) e.preventDefault();
 });
-$('#pd').addEventListener('mouseup', () => { const s = getSelection(); if (s && !s.isCollapsed) judge(s.toString()); });
+$('#pd').addEventListener('mouseup', () => {
+  const sel = Pure.selectedIn($('#pd'));
+  if (!sel || !dragMode) return;
+  getSelection().removeAllRanges(); // 남긴 색 표시가 보이게
+  judge(sel);
+});
 
-// ---------- 다음부터 이렇게 ----------
-async function teach(r) {
-  const ref = r.ref;
-  if (!ref || !r.detail) return;
+// ---------- 항목을 바꾸면 바로 학습 ----------
+let learned = null; // 방금 배운 조건
+const unteach = x => api('unteach', {words: x.words, gubun: x.gubun, item: x.item});
+function learnSay(text, canCancel) {
+  put($('#learnText'), text);
+  $('#learnCancel').hidden = !canCancel;
+  $('#learnBar').hidden = false;
+}
+async function learn(r, ref) {
+  if (!isOn('learn') || !r.detail) return;
+  const source = r.marks && r.marks.item ? r.marks.item[2] : r.detail;
   try {
-    const {words} = await api('teachWords', {detail: r.detail, gubun: ref.gubun, item: ref.detail});
-    const typed = window.prompt(`상세 내용에 이 낱말이 모두 있으면 앞으로 "${ref.gubun} · ${ref.detail}" 로 추천합니다.\n낱말을 확인하세요(콤마로 나눔).`, words.slice(0, 2).join(', '));
-    if (typed === null) return;
-    const list = typed.split(',').map(w => w.trim()).filter(Boolean);
-    if (!list.length) return;
-    await api('teach', {words: list, gubun: ref.gubun, item: ref.detail});
-    r.teach = false;
-    Grid.refresh(r);
-    say($('#genMsg'), `기억했습니다: ${list.join(' + ')} → ${ref.detail}. 설정의 조건별 점수 규칙에서 지울 수 있습니다.`);
+    const {words} = await api('teachWords', {detail: source, gubun: ref.gubun, item: ref.detail});
+    if (r.learned) { await unteach(r.learned); r.learned = null; } // 같은 행을 다시 고치면 앞의 것은 지운다
+    const list = words.slice(0, 2);
+    if (!list.length) { learnSay('상세 내용에서 배울 낱말을 찾지 못해 학습하지 않았습니다.', false); return; }
+    const {added} = await api('teach', {words: list, gubun: ref.gubun, item: ref.detail});
+    r.learned = learned = added ? {words: list, gubun: ref.gubun, item: ref.detail, r} : null;
+    learnSay(added ? `학습했습니다: "${list.join('", "')}" 이(가) 있으면 "${ref.gubun} · ${ref.detail}" 로 추천합니다.` : `이미 배운 내용입니다: ${ref.gubun} · ${ref.detail}`, added);
   } catch (e) {
     say($('#genMsg'), e.message, true);
   }
 }
+$('#learnCancel').onclick = async () => {
+  const x = learned;
+  if (!x) return;
+  learned = x.r.learned = null;
+  try { await unteach(x); learnSay('방금 학습을 취소했습니다. 이 행에서 고른 항목은 그대로입니다.', false); }
+  catch (e) { say($('#genMsg'), e.message, true); }
+};
+$('#learnClose').onclick = () => { $('#learnBar').hidden = true; };
 
 // ---------- 만들기 전 최종 점검 ----------
 let reviewing = false, reviewed = false;
@@ -1311,7 +1377,7 @@ $('#b').addEventListener('keydown', e => {
 
 // ---------- 상세 내용: 드래그한 대수 세기, 창 분리 ----------
 document.addEventListener('selectionchange', () => {
-  const s = getSelection(), n = s && s.rangeCount && $('#pd').contains(s.anchorNode) ? Pure.countNames(s.toString()) : 0;
+  const s = getSelection(), n = s && s.rangeCount && $('#pd').contains(s.anchorNode) && !s.isCollapsed ? Pure.countNames(s.toString()) : 0;
   $('#pcount').hidden = n < 2;
   put($('#pcount'), `선택 ${n}대`);
 });
@@ -1319,7 +1385,7 @@ const detailChannel = typeof BroadcastChannel === 'function' ? new BroadcastChan
 let detailWindow = null, detailPoll = 0;
 const publishDetail = () => {
   if (detailChannel) detailChannel.postMessage({type: 'show', title: $('#pn').textContent, meta: $('#pm').textContent,
-    text: $('#pd').textContent, note: $('#pnote').textContent, mode: dragMode, plain: isOn('k12'), top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
+    text: $('#pd').textContent, note: $('#pnote').textContent, mode: dragMode, marks: Grid.current() && Grid.current().marks || null, plain: isOn('k12'), top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
 };
 const applyDetailWindow = () => api('window', {top: prefs.detailTop, alpha: prefs.detailAlpha || 100}).catch(() => { /* 창 모양만 바꾼다 */ });
 function setDetached(on) {
@@ -1332,8 +1398,8 @@ if (detailChannel) {
   detailChannel.onmessage = e => {
     const m = e.data || {};
     if (m.type === 'hello') { setDetached(true); publishDetail(); applyDetailWindow(); }
-    else if (m.type === 'mode') setDragMode(DRAG.includes(m.mode) ? m.mode : '');
-    else if (m.type === 'judge') judge(String(m.selection || ''));
+    else if (m.type === 'mode') chooseMode(DRAG.includes(m.mode) ? m.mode : '');
+    else if (m.type === 'judge') judge({start: Number(m.sel && m.sel.start) || 0, text: String(m.sel && m.sel.text || '')});
     else if (m.type === 'undo') Grid.undo();
     else if (m.type === 'win') {
       prefs.detailTop = !!m.top;
@@ -1468,8 +1534,9 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, bundle: applyBundle, skill: applySkill, teach,
-  activated: r => { if (dragMode && isOn('k31') && dragRow && r !== dragRow) setDragMode(''); else dragRow = r; }, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
+  choose, bundle: applyBundle, skill: applySkill,
+  panel: () => { paintMarks(); publishDetail(); },
+  activated: r => { if (dragMode && isOn('k31') && dragRow && r !== dragRow) setDragMode(''); else dragRow = r; paintMarks(); }, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
 initLike(); // → 키를 회색 자동완성보다 먼저 받아야 한다

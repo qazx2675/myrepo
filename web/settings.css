@@ -122,3 +122,8 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 #st-toast.on{opacity:1}
 
 .st :is(button,input,select,textarea):focus-visible{outline:3px solid #1d4ed8}
+.st .flow{margin:12px 0 4px;font-weight:700}
+.st .flow b{display:inline-block;width:22px;height:22px;line-height:22px;border-radius:50%;background:var(--tool);color:#fff;text-align:center;margin-right:6px}
+.st .sres{grid-template-columns:minmax(0,150px) minmax(0,1fr) 54px auto}
+.st .sres .yes{font-size:13px;padding:3px 8px;cursor:pointer}
+.st .taught{margin-top:10px;border-radius:7px;padding:8px 11px;background:#ecfdf3;border-left:4px solid #15803d;font-weight:700}

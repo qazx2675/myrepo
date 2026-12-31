@@ -292,7 +292,7 @@ func TestSettingsExport(t *testing.T) {
 	}
 	// 고르지 않았거나 모르는 항목은 거절
 	post(t, s, "/api/settings/export", map[string]any{"parts": []string{}}, 400)
-	post(t, s, "/api/settings/export", map[string]any{"parts": []string{"learned"}}, 400)
+	post(t, s, "/api/settings/export", map[string]any{"parts": []string{"known"}}, 400)
 }
 
 // ---------- 가져오기 검사 ----------
@@ -316,7 +316,7 @@ func TestSettingsImportRejectsBadFiles(t *testing.T) {
 		"새 버전":       {[]byte(`{"kind":"worklog-settings","version":2,"infra":["a"]}`), 400},
 		"버전 없음":      {[]byte(`{"kind":"worklog-settings","infra":["a"]}`), 400},
 		"UTF-8 아님":   {append([]byte(`{"kind":"worklog-settings","version":1,"infra":["`), 0xff, 0xfe, '"', ']', '}'), 400},
-		"1MB 넘음":     {append(bytes.Repeat([]byte(" "), 1<<20), file(map[string]any{"infra": []string{"a"}})...), 413},
+		"4MB 넘음":     {append(bytes.Repeat([]byte(" "), 4<<20), file(map[string]any{"infra": []string{"a"}})...), 413},
 		"항목 없음":      {file(nil), 400},
 		"형식 틀림":      {file(map[string]any{"rules": "x"}), 400},
 		"가중치 값 글자":   {file(map[string]any{"weights": []any{map[string]any{"word": "a1", "value": "많이"}}}), 400},

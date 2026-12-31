@@ -22,7 +22,7 @@ const (
 	shareKind     = "worklog-settings"
 	shareVersion  = 1
 	shareName     = "업무량_설정.json"
-	maxShareBytes = 1 << 20
+	maxShareBytes = 4 << 20
 )
 
 // shareParts 는 설정 파일에 넣을 수 있는 부분이다. 화면의 이름과 같다.
@@ -32,6 +32,7 @@ var shareParts = []struct{ Key, Name string }{
 	{"bundles", "묶음"}, {"follow", "아래 행 자동 추가"}, {"repeat", "반복 추가"},
 	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"}, {"skills", "/명령"},
 	{"uses", "묶음·인프라 사용 횟수"},
+	{"local", "한 글에만 쓰는 가중치·예외"}, {"learned", "확인해서 학습한 작업"}, {"features", "켜고 끈 자동 기능"},
 }
 
 var (
@@ -270,6 +271,9 @@ type shareFile struct {
 	HostWorks *[]string       `json:"hostWorks,omitempty"`
 	Skills    *[]string       `json:"skills,omitempty"`
 	Uses      *map[string]int `json:"uses,omitempty"`
+	Local     *[]LocalWeights `json:"local,omitempty"`
+	Learned   *[]Learned      `json:"learned,omitempty"`  // 설정이 아니라 자료 파일의 학습 기록이다
+	Features  *[]string       `json:"features,omitempty"` // 화면에서 끈 자동 기능
 }
 
 // handleSettingsExport 는 저장된 설정에서 고른 부분만 파일 내용으로 만든다.
@@ -283,7 +287,8 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "내보낼 항목을 하나 이상 고르세요")
 		return
 	}
-	cfg := s.st.Snapshot().Cfg()
+	snap := s.st.Snapshot()
+	cfg := snap.Cfg()
 	out := shareFile{Kind: shareKind, Version: shareVersion}
 	for _, p := range req.Parts {
 		switch p {
@@ -314,6 +319,14 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 		case "uses":
 			u := s.uses()
 			out.Uses = &u
+		case "local":
+			out.Local = &cfg.Local
+		case "learned":
+			v := append([]Learned{}, snap.Learned...)
+			out.Learned = &v
+		case "features":
+			v := append([]string{}, snap.UI.Off...)
+			out.Features = &v
 		default:
 			fail(w, http.StatusBadRequest, "내보낼 수 없는 항목입니다")
 			return
@@ -333,7 +346,7 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 func readShare(r *http.Request) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r.Body, maxShareBytes+1))
 	if err != nil || len(b) > maxShareBytes {
-		return nil, &importError{"파일이 1MB보다 큽니다. 설정 파일이 맞는지 확인하세요", http.StatusRequestEntityTooLarge}
+		return nil, &importError{"파일이 4MB보다 큽니다. 설정 파일이 맞는지 확인하세요", http.StatusRequestEntityTooLarge}
 	}
 	return b, nil
 }
@@ -342,7 +355,7 @@ func readShare(r *http.Request) ([]byte, error) {
 // 모르는 항목은 무시한다.
 func parseShare(b []byte) (*shareFile, error) {
 	if len(b) > maxShareBytes {
-		return nil, &importError{"파일이 1MB보다 큽니다. 설정 파일이 맞는지 확인하세요", http.StatusRequestEntityTooLarge}
+		return nil, &importError{"파일이 4MB보다 큽니다. 설정 파일이 맞는지 확인하세요", http.StatusRequestEntityTooLarge}
 	}
 	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	if !utf8.Valid(b) {
@@ -470,8 +483,39 @@ func parseShare(b []byte) (*shareFile, error) {
 		v = cleanUses(v)
 		f.Uses = &v
 	}
+	if present("local") {
+		var v []LocalWeights
+		if err = typed("local", &v); err != nil {
+			return nil, err
+		}
+		if v, err = cleanLocal(v); err != nil {
+			return nil, wrap("local", err)
+		}
+		f.Local = &v
+	}
+	if present("learned") {
+		var v []Learned
+		if err = typed("learned", &v); err != nil {
+			return nil, err
+		}
+		v = slices.DeleteFunc(v, func(l Learned) bool { return l.Work == "" || l.Gubun == "" || l.Detail == "" })
+		if len(v) > maxLearned {
+			v = v[len(v)-maxLearned:]
+		}
+		f.Learned = &v
+	}
+	if present("features") {
+		var v []string
+		if err = typed("features", &v); err != nil {
+			return nil, err
+		}
+		if v, err = cleanList("자동 기능", v, 100, 20); err != nil {
+			return nil, wrap("features", err)
+		}
+		f.Features = &v
+	}
 	if f.Rules == nil && f.Weights == nil && f.Ignore == nil && f.Infra == nil && f.Phrases == nil && f.Time == nil &&
-		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.Skills == nil && f.Uses == nil {
+		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.Skills == nil && f.Uses == nil && f.Local == nil && f.Learned == nil && f.Features == nil {
 		return nil, badFile("가져올 항목이 없는 파일입니다")
 	}
 	return f, nil
@@ -508,7 +552,11 @@ func countNew[T any](mine, other []T, key func(T) string) int {
 	return len(mergeBy(mine, other, key)) - len(mergeBy(mine, nil, key))
 }
 
-func strKey(s string) string    { return foldText(s) }
+func strKey(s string) string         { return foldText(s) }
+func localKey(l LocalWeights) string { return l.Key }
+func learnedKey(l Learned) string {
+	return foldText(l.Work) + "\x00" + pairKey(l.Gubun, l.Detail)
+}
 func weightKey(w Weight) string { return foldText(w.Word) }
 
 // applyShare 는 설정 파일을 지금 설정에 합치거나(merge) 파일에 든 부분만 바꾼 결과를 준다. 저장하지 않는다.
@@ -517,6 +565,12 @@ func weightKey(w Weight) string { return foldText(w.Word) }
 func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings, error) {
 	out := cur
 	merge := how == "merge"
+	if f.Local != nil {
+		out.Local = *f.Local
+		if merge {
+			out.Local = mergeBy(cur.Local, *f.Local, localKey)
+		}
+	}
 	if f.Rules != nil {
 		out.Rules = *f.Rules
 		if merge {
@@ -647,6 +701,17 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 		have := s.uses()
 		add("uses", len(*f.Uses), len(mergeUses(have, *f.Uses))-len(have), len(have))
 	}
+	if f.Local != nil {
+		add("local", len(*f.Local), countNew(cur.Local, *f.Local, localKey), len(cur.Local))
+	}
+	if f.Learned != nil {
+		have := s.st.Snapshot().Learned
+		add("learned", len(*f.Learned), countNew(have, *f.Learned, learnedKey), len(have))
+	}
+	if f.Features != nil {
+		have := s.st.Snapshot().UI.Off
+		add("features", len(*f.Features), countNew(have, *f.Features, strKey), len(have))
+	}
 	out := map[string]any{"parts": parts, "mergeError": "", "replaceError": ""}
 	if parts == nil {
 		out["parts"] = []previewPart{}
@@ -669,6 +734,8 @@ type settingsBackup struct {
 	SavedAt  string          `json:"savedAt"`
 	Settings Settings        `json:"settings"`
 	Uses     *map[string]int `json:"uses,omitempty"` // 사용 횟수도 가져올 때만
+	Learned  *[]Learned      `json:"learned,omitempty"`
+	Features *[]string       `json:"features,omitempty"`
 }
 
 // handleImportApply 는 파일을 합치거나 바꿔 저장한다. 그 전에 지금 설정을 백업 파일에 쓴다.
@@ -707,12 +774,37 @@ func (s *Server) handleImportApply(w http.ResponseWriter, r *http.Request) {
 			u := s.uses()
 			old.Uses = &u
 		}
+		if f.Learned != nil {
+			v := append([]Learned{}, d.Learned...)
+			old.Learned = &v
+		}
+		if f.Features != nil {
+			v := append([]string{}, d.UI.Off...)
+			old.Features = &v
+		}
 		bk, _ := json.MarshalIndent(old, "", "  ")
 		if err := writeFileAtomic(s.backupPath(), bk); err != nil {
 			return &importError{"되돌릴 수 있게 지금 설정을 저장하지 못해 가져오지 않았습니다. 프로그램 폴더에 쓸 수 있는지 확인하세요", http.StatusInternalServerError}
 		}
 		cfg, newRev, refs = next, newSettingsRev(d.SettingsRev), d.Refs
 		d.Settings, d.SettingsRev = &next, newRev
+		if f.Learned != nil {
+			v := *f.Learned
+			if how == "merge" {
+				v = mergeBy(d.Learned, v, learnedKey)
+			}
+			if len(v) > maxLearned {
+				v = v[len(v)-maxLearned:]
+			}
+			d.Learned = v
+		}
+		if f.Features != nil {
+			v := *f.Features
+			if how == "merge" {
+				v = mergeBy(d.UI.Off, v, strKey)
+			}
+			d.UI.Off = v
+		}
 		return nil
 	})
 	if err != nil {
@@ -763,6 +855,12 @@ func (s *Server) handleImportUndo(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg, newRev, refs, uses = next, newSettingsRev(d.SettingsRev), d.Refs, bk.Uses
 		d.Settings, d.SettingsRev = &next, newRev
+		if bk.Learned != nil {
+			d.Learned = *bk.Learned
+		}
+		if bk.Features != nil {
+			d.UI.Off = *bk.Features
+		}
 		return nil
 	})
 	if err != nil {

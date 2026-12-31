@@ -24,20 +24,24 @@ func TestParseTargets(t *testing.T) {
 	}, "\n")
 	items, warns := ParseTargets(text, now)
 	want := []Target{
-		{"2026-12-18", "INC-1"},
-		{"2026-12-18", "INC-2"},
-		{"2026-12-18", "INC-1"},
-		{"2026-12-18", "INC-3"},
-		{"2026-12-18", "INC-4"},
-		{"2026-12-18", "INC-5"},
-		{"", "INC-6"},
-		{"", "INC-7"},
-		{"", "20269999"},
+		{Date: "2026-12-18", No: "INC-1"},
+		{Date: "2026-12-18", No: "INC-2"},
+		{Date: "2026-12-18", No: "INC-1"},
+		{Date: "2026-12-18", No: "INC-3"},
+		{Date: "2026-12-18", No: "INC-4"},
+		{Date: "2026-12-18", No: "INC-5"},
+		{Date: "", No: "INC-6"},
+		{Date: "", No: "INC-7"},
+		{Date: "", No: "20269999"},
 	}
 	if len(items) != len(want) {
 		t.Fatalf("items %d: %+v", len(items), items)
 	}
 	for i, w := range want {
+		if items[i].Line == 0 {
+			t.Errorf("%d: 줄 번호 없음", i)
+		}
+		items[i].Line = 0
 		if items[i] != w {
 			t.Errorf("%d: %+v want %+v", i, items[i], w)
 		}
@@ -57,7 +61,7 @@ func TestParseTargetsShortDate(t *testing.T) {
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	for _, d := range []string{"12-18", "12.18", "12/18", "2026.12.18."} {
 		items, warnings := ParseTargets(d+" REQ-1002", now)
-		if len(items) != 1 || items[0] != (Target{"2026-12-18", "REQ-1002"}) || len(warnings) != 0 {
+		if len(items) != 1 || items[0] != (Target{Date: "2026-12-18", No: "REQ-1002", Line: 1}) || len(warnings) != 0 {
 			t.Errorf("%s: %v %v", d, items, warnings)
 		}
 	}
@@ -67,7 +71,7 @@ func TestParseTargetsFindsReqNumber(t *testing.T) {
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	for _, line := range []string{"2026-12-18 REQ1112222", "REQ1112222\t2026-12-18", "2026-12-18 web01 REQ1112222 재기동", "1 2026-12-18 REQ1112222"} {
 		items, _ := ParseTargets(line, now)
-		if len(items) != 1 || items[0] != (Target{"2026-12-18", "REQ1112222"}) {
+		if len(items) != 1 || items[0] != (Target{Date: "2026-12-18", No: "REQ1112222", Line: 1}) {
 			t.Errorf("%q: %v", line, items)
 		}
 	}

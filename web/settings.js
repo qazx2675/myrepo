@@ -9,8 +9,8 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', skills: '/명령', uses: '묶음·인프라 사용 횟수'};
-  const MAX_FILE = 1 << 20;
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', skills: '/명령', uses: '묶음·인프라 사용 횟수', local: '한 글에만 쓰는 가중치·예외', learned: '확인해서 학습한 작업', features: '켜고 끈 자동 기능'};
+  const MAX_FILE = 4 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
   let items = [];          // 기준표의 {gubun, detail}. detail 이 빈 글이면 구분 전체
@@ -391,7 +391,17 @@ const Settings = (() => {
     box.replaceChildren(frag);
   }
 
+  function renderOther() {
+    const sel = $('otherItem'), keep = sel.value;
+    sel.replaceChildren(new Option('항목을 고르세요', ''));
+    items.forEach((it, i) => sel.append(new Option(it.gubun + ' · ' + it.detail, String(i))));
+    sel.value = keep;
+    if (sel.selectedIndex < 0) sel.value = '';
+    $('teach').disabled = !items.length;
+  }
+
   function renderItems() {
+    renderOther();
     const sel = $('item'), keep = sel.value;
     sel.replaceChildren();
     const none = cur.refCount === 0 && items.length === 0;
@@ -723,7 +733,10 @@ const Settings = (() => {
       const row = h('div', 'sres' + (i === 0 && o.points ? ' top' : '')), bar = h('div', 'sbar'), fill = h('i');
       fill.style.width = o.points + '%';
       bar.append(fill);
-      row.append(h('span', '', o.gubun + ' · ' + o.detail), bar, h('b', '', o.points + '점'));
+      const yes = h('button', 'yes', '이 항목이 맞음');
+      yes.type = 'button';
+      yes.onclick = () => teachTest(o.gubun, o.detail);
+      row.append(h('span', '', o.gubun + ' · ' + o.detail), bar, h('b', '', o.points + '점'), yes);
       if (o.why.length) row.append(h('div', 'why', '원래 ' + o.base + '점 · ' + o.why.map(w => w.words.join('/') + ' 규칙 ' + (w.points > 0 ? '+' : '') + w.points).join(' · ')));
       box.append(row);
     });
@@ -731,6 +744,37 @@ const Settings = (() => {
     p.className = 'pick' + (s.row < 0 || s.unsure ? ' unsure' : '');
     p.textContent = s.row < 0 || !top ? '맞는 항목이 없어 직접 골라야 합니다.'
       : s.unsure ? `${top.gubun} · ${top.detail} 선택 · 점수가 비슷해 '추정'으로 표시` : `${top.gubun} · ${top.detail} 자동 선택`;
+  }
+
+  // ---------- 틀린 추천을 바로 가르치기 ----------
+
+  let taught = null; // 방금 더한 조건
+  const sameRule = (a, b) => a.gubun === b.gubun && a.detail === b.detail && a.words.join('\n').toLowerCase() === b.words.join('\n').toLowerCase();
+
+  function taughtSay(text, canCancel) {
+    $('taughtText').textContent = text;
+    $('untaught').hidden = !canCancel;
+    $('taught').hidden = false;
+  }
+
+  async function teachTest(gubun, detail) {
+    const r = await call('teachWords', {detail: $('text').value, gubun, item: detail});
+    if (!r.ok) { taughtSay(r.data.error, false); return; }
+    const words = r.data.words.slice(0, 2);
+    if (!words.length) { taughtSay('이 글에서 배울 낱말을 찾지 못했습니다. 1번 카드에서 직접 규칙을 추가하세요.', false); return; }
+    const rule = {on: true, words, mode: 'all', gubun, detail, points: 100};
+    if ((cur.rules || []).some(x => sameRule(x, rule))) { taughtSay('이미 배운 내용입니다.', false); return; }
+    if (!await mutate(n => n.rules.push(rule), 'rules')) return;
+    taught = rule;
+    taughtSay(`학습했습니다: "${words.join('", "')}" 이(가) 있으면 "${gubun} · ${detail}" 로 추천합니다.`, true);
+  }
+
+  async function untaughtTest() {
+    const rule = taught;
+    if (!rule) return;
+    if (!await mutate(n => { n.rules = n.rules.filter(x => !sameRule(x, rule)); }, 'rules')) return;
+    taught = null;
+    taughtSay('방금 학습을 취소했습니다.', false);
   }
 
   // ---------- 입력 ----------
@@ -814,7 +858,9 @@ const Settings = (() => {
     };
     field('target', n => { n.target = Math.round(Number($('target').value)); });
     field('fn', n => { n.timeFormula = $('fn').value; });
-    $('text').addEventListener('input', scheduleTest);
+    $('text').addEventListener('input', () => { $('taught').hidden = true; scheduleTest(); });
+    $('untaught').onclick = untaughtTest;
+    $('teach').onclick = () => { const v = $('otherItem').value; if (!v) return; const it = items[Number(v)]; teachTest(it.gubun, it.detail); };
 
     $('reload').onclick = async () => {
       if (await load()) { render(); scheduleTest(); status('불러왔습니다 ' + clock()); }
@@ -845,9 +891,9 @@ const Settings = (() => {
     for (const [k, name] of Object.entries(NAMES)) {
       const label = h('label', 'ck'), c = h('input');
       c.type = 'checkbox';
-      c.checked = true;
+      c.checked = k !== 'learned'; // 학습한 작업에는 작업내용 글이 들어 있어 골라야 넣는다
       c.value = k;
-      const n = k === 'time' || k === 'uses' ? null : (k === 'phrases' ? cur.phrases : cur[k]).length;
+      const n = ['time', 'uses', 'learned', 'features'].includes(k) ? null : (k === 'phrases' ? cur.phrases : cur[k] || []).length;
       label.append(c, name + (n == null ? '' : ` (${n}개)`) + (k === 'phrases' ? ' · 자동완성 스위치 포함' : ''));
       box.append(label);
     }
@@ -878,7 +924,7 @@ const Settings = (() => {
     e.target.value = '';
     if (!f) return;
     opener = $('imp');
-    if (f.size > MAX_FILE) { toast('파일이 1MB보다 큽니다. 업무정리툴 설정 파일이 아닙니다'); return; }
+    if (f.size > MAX_FILE) { toast('파일이 4MB보다 큽니다. 업무정리툴 설정 파일이 아닙니다'); return; }
     await settle();
     const r = await call('settings/import/preview', f, true); // 파일 그대로 보낸다. 글자 부호는 서버가 확인한다
     if (!r.ok) { toast(r.data.error); return; }

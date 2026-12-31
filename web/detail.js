@@ -8,24 +8,25 @@
   const showAlpha = () => { $('alphaText').textContent = $('alpha').value + '%'; };
   const sendWin = () => ch.postMessage({type: 'win', top: $('top').checked, alpha: Number($('alpha').value)});
 
-  const DRAG = ['', 'all', 'host', 'item'];
-  const DRAG_NAME = {'': '드래그 판단: 끔', all: '드래그 판단: 1 통합', host: '드래그 판단: 2 호스트', item: '드래그 판단: 3 작업'};
+  const DRAG = ['', 'all', 'host', 'count', 'item'];
   let mode = '';
   const paintMode = m => {
     mode = DRAG.includes(m) ? m : '';
     for (const x of DRAG.slice(1)) document.body.classList.toggle('drag-' + x, x === mode);
-    $('mode').textContent = DRAG_NAME[mode];
+    for (const b of $('modes').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.m === mode));
   };
   const chooseMode = m => { paintMode(m); ch.postMessage({type: 'mode', mode}); };
-  $('mode').onclick = () => chooseMode(DRAG[(DRAG.indexOf(mode) + 1) % DRAG.length]);
+  for (const b of $('modes').querySelectorAll('button')) b.onclick = () => chooseMode(b.dataset.m);
   addEventListener('keydown', e => {
     if (e.ctrlKey && e.code === 'KeyZ') { e.preventDefault(); ch.postMessage({type: 'undo'}); return; }
-    const d = !e.ctrlKey && !e.altKey && !e.metaKey && (/^(?:Digit|Numpad)([0-3])$/.exec(e.code) || [])[1];
+    const d = !e.ctrlKey && !e.altKey && !e.metaKey && (/^(?:Digit|Numpad)([0-4])$/.exec(e.code) || [])[1];
     if (d) { e.preventDefault(); chooseMode(DRAG[+d]); }
   });
   $('text').addEventListener('mouseup', () => {
-    const s = getSelection();
-    if (mode && s && !s.isCollapsed) ch.postMessage({type: 'judge', selection: s.toString()});
+    const sel = Pure.selectedIn($('text'));
+    if (!mode || !sel) return;
+    getSelection().removeAllRanges();
+    ch.postMessage({type: 'judge', sel});
   });
 
   ch.onmessage = e => {
@@ -37,6 +38,7 @@
     $('meta').textContent = m.meta;
     $('note').textContent = m.note;
     if ($('text').textContent !== m.text) { $('text').textContent = m.text; scrollTo(0, 0); }
+    Pure.paintMarks($('text'), m.marks);
     $('top').checked = !!m.top;
     $('alpha').value = m.alpha || 100;
     showAlpha();
@@ -49,7 +51,7 @@
   $('small').onclick = () => resize(-1);
   $('big').onclick = () => resize(1);
   document.addEventListener('selectionchange', () => {
-    const s = getSelection(), n = s.rangeCount && $('text').contains(s.anchorNode) ? Pure.countNames(s.toString()) : 0;
+    const s = getSelection(), n = s.rangeCount && !s.isCollapsed && $('text').contains(s.anchorNode) ? Pure.countNames(s.toString()) : 0;
     $('count').hidden = n < 2;
     $('count').textContent = `선택 ${n}대`;
   });

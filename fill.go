@@ -210,13 +210,18 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"like": best})
 }
 
-// handleJudge 는 드래그한 글만 보고 판단한다. mode: all(항목과 호스트), host(호스트만), item(항목만).
+// handleJudge 는 드래그한 글만 보고 판단한다.
+// mode: all(항목·호스트·대수), host(호스트와 대수), count(대수), item(항목·작업).
+// Host, Count 는 이 행에 남아 있는 호스트 드래그의 글과 대수 드래그가 센 수다. 항목이 바뀌어도 그대로 다시 넣는다.
 func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Mode, Selection, Detail, Work string }
+	var req struct {
+		Mode, Selection, Detail, Work, Host string
+		Count                               int
+	}
 	if !readBody(w, r, &req) {
 		return
 	}
-	if !slices.Contains([]string{"all", "host", "item"}, req.Mode) || strings.TrimSpace(req.Selection) == "" {
+	if !slices.Contains([]string{"all", "host", "count", "item"}, req.Mode) || strings.TrimSpace(req.Selection) == "" || req.Count < 0 || req.Count > 100000 {
 		fail(w, http.StatusBadRequest, "판단할 글이 없습니다")
 		return
 	}
@@ -225,16 +230,21 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 		Ref   *RefRow  `json:"ref"`
 		Work  string   `json:"work"`
 		Hosts []string `json:"hosts"`
+		Count int      `json:"count"`
 	}{Work: req.Work, Hosts: []string{}}
-	names, known := hr.hostsIn(req.Selection)
-	if req.Mode == "host" && !known && len(names) == 0 { // 번호 없는 이름을 줄마다 하나씩 고른 경우
-		for _, line := range strings.Split(req.Selection, "\n") {
-			if f := strings.Fields(line); len(f) == 1 && tokenRe.FindString(f[0]) == f[0] {
-				names = append(names, f[0])
-			}
+	if req.Mode == "count" {
+		if req.Count > 0 {
+			out.Count = req.Count
+			out.Work = withCount(out.Work, req.Count)
 		}
-		names = distinct(names)
+		reply(w, http.StatusOK, out)
+		return
 	}
+	hostText := req.Selection
+	if req.Mode == "item" {
+		hostText = req.Host
+	}
+	names := selectionHosts(hr, hostText)
 	if req.Mode != "host" {
 		ix, ok := s.index(r.Context())
 		if !ok {
@@ -249,9 +259,57 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if req.Mode != "item" && len(names) > 0 {
+	if len(names) > 0 {
 		out.Hosts = names
 		out.Work = hr.replaceHosts(out.Work, names)
 	}
+	// 대수 드래그가 있으면 그 수가 먼저고, 없으면 호스트가 여러 대일 때 그 수다
+	switch {
+	case req.Count > 0:
+		out.Count = req.Count
+	case len(names) > 1:
+		out.Count = len(names)
+	}
+	if out.Count > 0 {
+		out.Work = withCount(out.Work, out.Count)
+	}
 	reply(w, http.StatusOK, out)
+}
+
+// selectionHosts 는 드래그한 글의 호스트 이름이다. 모양에 맞는 것이 없으면 줄마다 하나씩 적은 이름을 쓴다.
+func selectionHosts(hr *hostCfg, text string) []string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	names, known := hr.hostsIn(text)
+	if !known && len(names) == 0 {
+		for _, line := range strings.Split(text, "\n") {
+			if f := strings.Fields(line); len(f) == 1 && tokenRe.FindString(f[0]) == f[0] {
+				names = append(names, f[0])
+			}
+		}
+		names = distinct(names)
+	}
+	return names
+}
+
+var (
+	ooDaeRe      = regexp.MustCompile(`(?:OO|ㅇㅇ|○○)(\s*대)`)
+	serverWordRe = regexp.MustCompile(`서버|호스트|노드|장비|VM`)
+)
+
+// withCount 는 작업내용에 대수를 적는다. 이미 "N대"나 "OO대"가 있으면 그 수를 바꾸고,
+// 없으면 첫 "서버" 같은 낱말 뒤에("SBR,SPR 서버 3대"), 그런 낱말도 없으면 끝에 붙인다.
+func withCount(work string, n int) string {
+	num := strconv.Itoa(n)
+	if daeRe.MatchString(work) {
+		return daeRe.ReplaceAllString(work, num+"${1}")
+	}
+	if ooDaeRe.MatchString(work) {
+		return ooDaeRe.ReplaceAllString(work, num+"${1}")
+	}
+	if loc := serverWordRe.FindStringIndex(work); loc != nil {
+		return work[:loc[1]] + " " + num + "대" + work[loc[1]:]
+	}
+	return strings.TrimRight(work, " ") + " " + num + "대"
 }

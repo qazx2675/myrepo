@@ -197,8 +197,6 @@ const Grid = (() => {
     const tagPast = el('span', {className: 'tag g', textContent: '과거에 있음'});
     const mmok = el('button', {type: 'button', className: 'small mmok', textContent: '맞음', title: '이 행의 노란 테두리를 끕니다', hidden: true});
     mmok.dataset.act = 'mmok';
-    const teach = el('button', {type: 'button', className: 'small teach', textContent: '다음부터 이렇게', title: '이런 인시던트는 앞으로 이 항목으로 추천합니다'});
-    teach.dataset.act = 'teach';
     const undo = el('button', {type: 'button', className: 'small', textContent: '되돌리기'});
     undo.dataset.act = 'undo';
     const tagManual = el('span', {className: 'tag g', textContent: '직접 추가'});
@@ -217,7 +215,7 @@ const Grid = (() => {
     item.placeholder = '항목 고르기';
     item.setAttribute('role', 'combobox');
     item.setAttribute('aria-haspopup', 'listbox');
-    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, teach, mmok, noCell: el('td'), numCell: el('td'),
+    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, mmok, noCell: el('td'), numCell: el('td'),
       date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
       time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
@@ -233,7 +231,7 @@ const Grid = (() => {
     }
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
-      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, teach, mmok), el('td', {className: 'act'}, add, r.manual ? del : ''));
+      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, mmok), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
     refresh(r);
     return tr;
@@ -312,7 +310,6 @@ const Grid = (() => {
     if (u.wrap.title !== why) u.wrap.title = why;
     if (reasonOn && why) u.i.title = why;
     u.mmok.hidden = !(reasonOn && other);
-    u.teach.hidden = !(r.teach && r.ref && r.detail);
     paint(r);
   }
 
@@ -358,6 +355,7 @@ const Grid = (() => {
       : r.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.'
       : r.found ? (readable(r.detail) || '(상세 내용이 비어 있습니다)') : '첨부한 파일에 이 번호가 없습니다.';
     panelText.scrollTop = 0;
+    if (hooks.panel) hooks.panel(r);
   }
 
   function renumber() {
@@ -586,6 +584,15 @@ const Grid = (() => {
     const found = skills().filter(k => tight(k.name).includes(q))
       .sort((a, b) => Number(!tight(a.name).startsWith(q)) - Number(!tight(b.name).startsWith(q)));
     const items = found.slice(0, 30).map(k => ({i: -3, skill: k, label: '/' + k.name, why: (k.ref ? k.ref.gubun + ' · ' + k.ref.detail + ' | ' : '') + k.work}));
+    // 띄어 친 낱말이 모두 구분·세부내용·작업내용에 든 기준표 줄
+    const words = r.ui.t.value.trim().slice(1).split(/\s+/).map(tight).filter(Boolean), seen = new Set();
+    for (const ref of refs) {
+      if (items.length >= 60) break;
+      const work = ref.template || ref.detail, id = tight(ref.gubun + ref.detail + work), all = tight(ref.gubun + ' ' + ref.detail + ' ' + work);
+      if (seen.has(id) || !words.every(w => all.includes(w))) continue;
+      seen.add(id);
+      items.push({i: -3, skill: {name: work, ref, work}, label: work, why: ref.gubun + ' · ' + ref.detail});
+    }
     if (!items.length) { if (P && P.input === r.ui.t) closePop(false); return; }
     showPop(r, 'skill', r.ui.t, items, q || '/', r.ui.t);
     P.kb = true;
@@ -633,7 +640,7 @@ const Grid = (() => {
         return;
       }
       if (e.i < 0 && !r.ref) return;
-      hooks.choose(r, e.i < 0 ? null : refs[e.i]);
+      hooks.choose(r, e.i < 0 ? null : refs[e.i], true);
     } else {
       input.value = r.infra = e.i;
       countInfra(input);
@@ -1159,7 +1166,6 @@ const Grid = (() => {
     if (!b) return;
     const r = b.closest('tr')._r;
     if (b.dataset.act === 'add') { hooks.add(r); return; }
-    if (b.dataset.act === 'teach') { hooks.teach(r); return; }
     if (b.dataset.act === 'mmok') { r.mmOk = r.ref.gubun + '\u0001' + r.ref.detail + '\u0001' + r.text; refresh(r); return; }
     if (b.dataset.act === 'del') {
       if (b.dataset.ask) { clearTimeout(+b.dataset.ask); hooks.remove(r); return; }

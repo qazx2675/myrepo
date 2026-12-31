@@ -205,6 +205,30 @@ const Pure = (() => {
     return toks.length > 1 ? toks.length : 1;
   }
 
-  return {countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
+  // 드래그한 글과 그 글이 el 안에서 시작하는 자리. el 밖이면 null.
+  function selectedIn(el) {
+    const s = getSelection();
+    if (!s || s.isCollapsed || !s.rangeCount) return null;
+    const range = s.getRangeAt(0);
+    if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return null;
+    const head = document.createRange();
+    head.selectNodeContents(el);
+    head.setEnd(range.startContainer, range.startOffset);
+    return {start: head.toString().length, text: range.toString()};
+  }
+  // 모드마다 끈 자리를 색으로 남긴다. marks 는 {모드: [시작, 끝, 글]}. 글이 달라진 자리는 칠하지 않는다.
+  function paintMarks(el, marks) {
+    if (typeof Highlight !== 'function' || !CSS.highlights) return;
+    for (const m of ['all', 'host', 'count', 'item']) {
+      const v = marks && marks[m], node = el.firstChild;
+      if (!v || !node || el.textContent.slice(v[0], v[1]) !== v[2]) { CSS.highlights.delete('wl-' + m); continue; }
+      const range = document.createRange();
+      range.setStart(node, v[0]);
+      range.setEnd(node, v[1]);
+      CSS.highlights.set('wl-' + m, new Highlight(range));
+    }
+  }
+
+  return {selectedIn, paintMarks, countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
 })();
 if (typeof module !== 'undefined') module.exports = Pure;

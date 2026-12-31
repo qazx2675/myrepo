@@ -1,4 +1,4 @@
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2530;--sub:#5a6675;--line:#d5dbe3;--tool:#2f4fa8;--warn:#fff1a8;--warnink:#6b5200;--bad:#a4262c}
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2530;--sub:#3f4a59;--line:#d5dbe3;--tool:#2f4fa8;--warn:#fff1a8;--warnink:#6b5200;--bad:#a4262c}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 "Malgun Gothic","Segoe UI",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
@@ -18,7 +18,7 @@ button:hover:not(:disabled){background:#eef1f5}
 button.primary{background:var(--tool);border-color:var(--tool);color:#fff;font-weight:700}
 button.primary:hover:not(:disabled){background:#26418c}
 button:disabled{opacity:.55;cursor:default}
-button.small{padding:2px 10px;font-size:13px}
+button.small{padding:4px 12px;font-size:14px}
 details{margin-top:8px;font-size:14px}
 summary{cursor:pointer;color:var(--sub)}
 .msg{font-size:14px;color:var(--sub)}
@@ -165,7 +165,7 @@ body.lock3 #step3 aside{position:static;overflow:auto;min-height:0}
 .grid tbody td.sel{background:#a9c4ff;box-shadow:inset 0 0 0 2px #1d4ed8}
 :focus-visible{outline:3px solid #1d4ed8}
 
-.pcount{display:inline-block;margin:4px 0 0;background:#1d4ed8;color:#fff;border-radius:4px;padding:1px 8px;font-weight:700}
+.pcount{position:absolute;right:14px;bottom:10px;z-index:2;pointer-events:none;margin:0;background:#1d4ed8;color:#fff;border-radius:4px;padding:1px 8px;font-weight:700}
 /* 분리 창을 띄우면 본 창은 표를 넓게 쓴다 */
 body.detached .work{grid-template-columns:minmax(0,1fr)}
 body.detached #split,body.detached .work>aside{display:none}
@@ -174,9 +174,8 @@ body.detached #split,body.detached .work>aside{display:none}
 body.drag-all #pd::selection,body.drag-all #text::selection{background:#7c3aed;color:#fff}
 body.drag-host #pd::selection,body.drag-host #text::selection{background:#15803d;color:#fff}
 body.drag-item #pd::selection,body.drag-item #text::selection{background:#1d4ed8;color:#fff}
-body.drag-all #pdMode,body.drag-all #mode{background:#7c3aed;color:#fff}
-body.drag-host #pdMode,body.drag-host #mode{background:#15803d;color:#fff}
-body.drag-item #pdMode,body.drag-item #mode{background:#1d4ed8;color:#fff}
+body.drag-count #pd::selection,body.drag-count #text::selection{background:#c2410c;color:#fff}
+
 .like{position:fixed;z-index:14;pointer-events:none;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f1f3f7;color:#6b7280;border:1px solid #c5ccd8;border-radius:4px;padding:1px 8px;font-size:13px}
 
 /* 최종 점검, 불일치, 기능 켜고 끄기 */
@@ -193,3 +192,33 @@ body.drag-item #pdMode,body.drag-item #mode{background:#1d4ed8;color:#fff}
 .morecards>summary{cursor:pointer;padding:8px 2px;font-weight:700}
 .morecards>section{margin-bottom:14px}
 .morecards.plain>summary{display:none}
+
+/* 드래그 판단: 단추 5개와 모드별로 남는 색 */
+.modes{display:inline-flex;align-items:center;gap:0;flex-wrap:wrap}
+.modes .lbl{font-size:14px;font-weight:700;margin-right:8px}
+.modes button{font-size:14px;font-weight:700;padding:4px 12px;border:1px solid #5b6b80;border-radius:0;margin-left:-1px;background:#fff;color:var(--ink)}
+.modes button:first-of-type{border-radius:6px 0 0 6px}
+.modes button:last-of-type{border-radius:0 6px 6px 0}
+.modes button[data-m=""][aria-pressed=true]{background:#475569;color:#fff}
+.modes button[data-m=all][aria-pressed=true]{background:#7c3aed;color:#fff}
+.modes button[data-m=host][aria-pressed=true]{background:#15803d;color:#fff}
+.modes button[data-m=count][aria-pressed=true]{background:#c2410c;color:#fff}
+.modes button[data-m=item][aria-pressed=true]{background:#1d4ed8;color:#fff}
+.modes button[data-m=all]{box-shadow:inset 0 -3px #7c3aed}
+.modes button[data-m=host]{box-shadow:inset 0 -3px #15803d}
+.modes button[data-m=count]{box-shadow:inset 0 -3px #c2410c}
+.modes button[data-m=item]{box-shadow:inset 0 -3px #1d4ed8}
+::highlight(wl-all){background-color:#ddd0ff;color:#111}
+::highlight(wl-host){background-color:#b7efc5;color:#111}
+::highlight(wl-count){background-color:#ffd29c;color:#111}
+::highlight(wl-item){background-color:#bfdbfe;color:#111}
+aside{position:sticky}
+body.lock3 #step3 aside{position:relative}
+@media(max-width:1400px){.work aside{position:relative}}
+.notice.learn{border-left-color:#15803d;background:#ecfdf3;font-size:15px}
+/* 읽기 쉽게: 작은 글씨와 흐린 테두리를 키운다 */
+button{border-color:#5b6b80}
+.sub,.msg,.pmeta,.pnote,.note{font-size:14px}
+.grid th{font-size:14px}
+.grid td .tag{font-size:13px}
+.keys,.legend{font-size:14px}

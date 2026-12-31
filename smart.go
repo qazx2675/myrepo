@@ -93,6 +93,9 @@ func (s *Server) handleTeachWords(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	words := teachWords(line, s.hostCfg())
+	if len(words) == 0 { // 첫 문장에 쓸 낱말이 없으면 글 전체에서 찾는다
+		words = teachWords(req.Detail, s.hostCfg())
+	}
 	reply(w, http.StatusOK, map[string]any{"words": append([]string{}, words...)})
 }
 
@@ -116,11 +119,13 @@ func (s *Server) handleTeach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var bad error
+	added := false
 	err := s.st.UpdateIf(func(d *Data) error {
 		cfg := d.Cfg()
 		rule := Rule{On: true, Words: words, Mode: "all", Gubun: req.Gubun, Detail: req.Item, Points: maxRulePoints}
 		if !slices.ContainsFunc(cfg.Rules, func(x Rule) bool { return ruleKey(x) == ruleKey(rule) }) {
 			cfg.Rules = append(cfg.Rules, rule)
+			added = true
 		}
 		next, err := NormalizeSettings(cfg)
 		if err != nil {
@@ -136,8 +141,31 @@ func (s *Server) handleTeach(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		fail(w, http.StatusInternalServerError, saveFailed)
 	default:
-		reply(w, http.StatusOK, struct{}{})
+		reply(w, http.StatusOK, map[string]any{"added": added})
 	}
+}
+
+// handleUnteach 는 방금 배운 조건을 지운다. 바로 학습한 것을 [취소]할 때 쓴다.
+func (s *Server) handleUnteach(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Words       []string
+		Gubun, Item string
+	}
+	if !readBody(w, r, &req) {
+		return
+	}
+	want := ruleKey(Rule{On: true, Words: req.Words, Mode: "all", Gubun: req.Gubun, Detail: req.Item, Points: maxRulePoints})
+	err := s.st.UpdateIf(func(d *Data) error {
+		cfg := d.Cfg()
+		cfg.Rules = slices.DeleteFunc(slices.Clone(cfg.Rules), func(x Rule) bool { return ruleKey(x) == want })
+		d.Settings, d.SettingsRev = &cfg, newSettingsRev(d.SettingsRev)
+		return nil
+	})
+	if err != nil {
+		fail(w, http.StatusInternalServerError, saveFailed)
+		return
+	}
+	reply(w, http.StatusOK, struct{}{})
 }
 
 // ---------- 추천 정확도 ----------

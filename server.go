@@ -114,6 +114,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/judge", s.handleJudge)
 	api.HandleFunc("POST /api/teachWords", s.handleTeachWords)
 	api.HandleFunc("POST /api/teach", s.handleTeach)
+	api.HandleFunc("POST /api/unteach", s.handleUnteach)
 	api.HandleFunc("POST /api/accuracy", s.handleAccuracy)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
 	api.HandleFunc("POST /api/complete", s.handleComplete)
@@ -614,7 +615,8 @@ type slotReply struct {
 // gridRow 는 목록 한 줄로 만든 화면의 한 행이다.
 type gridRow struct {
 	Date       string      `json:"date"`
-	No         string      `json:"no"` // 목록에 적은 그대로
+	No         string      `json:"no"`   // 목록에 적은 그대로
+	Line       int         `json:"line"` // 목록의 줄 번호
 	User       string      `json:"user"`
 	Dept       string      `json:"dept"`
 	Detail     string      `json:"detail"`     // K열 상세 내용
@@ -718,7 +720,7 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 	for i, t := range targets {
 		k := incKey(t.No)
 		rows[i] = byNo[k]
-		rows[i].Date, rows[i].No, rows[i].DupPast, rows[i].DupList = t.Date, t.No, ix.used(t.No), count[k] > 1
+		rows[i].Date, rows[i].No, rows[i].Line, rows[i].DupPast, rows[i].DupList = t.Date, t.No, t.Line, ix.used(t.No), count[k] > 1
 	}
 	reply(w, http.StatusOK, map[string]any{"rows": rows, "warnings": append([]string{}, warnings...), "missing": missing})
 }

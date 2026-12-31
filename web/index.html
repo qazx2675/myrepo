@@ -87,6 +87,7 @@
 <button type="button" id="lock3" class="small" aria-pressed="false">화면 고정</button>
 <details class="features"><summary>자동 기능 켜고 끄기</summary><div id="features"></div></details>
 <span id="saveMsg" class="msg" role="status"></span></div>
+<div id="learnBar" class="notice learn" role="status" hidden><b id="learnText"></b> <button type="button" id="learnCancel" class="primary">취소</button> <button type="button" id="learnClose">닫기</button></div>
 <div id="reviewBar" class="notice review" role="status" hidden><b id="reviewText"></b> <button type="button" id="reviewGo" class="small primary">이대로 만들기</button> <button type="button" id="reviewClose" class="small">닫기</button></div>
 <div id="days" class="days" role="status" aria-label="날짜별 처리시간 합계"></div>
 <div class="bar balbar"><button type="button" id="balance" class="small">하루 목표 맞추기</button><button type="button" id="balUndo" class="small" hidden>맞추기 되돌리기</button><span id="balMsg" class="msg" role="status"></span></div>
@@ -101,7 +102,7 @@
 </tr></thead><tbody id="b"></tbody></table>
 <p id="empty" class="sub pad">아직 만든 행이 없습니다. 인시던트 목록 파일을 첨부하고 날짜와 번호를 적으세요.</p></div>
 <div id="split" role="separator" aria-orientation="vertical" aria-label="상세 내용 칸 너비 조절" tabindex="0" title="끌어서 너비 조절, 두 번 누르면 기본"></div>
-<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><button type="button" id="pdMode" class="small" title="이 창에서 0 끔, 1 통합, 2 호스트, 3 작업">드래그 판단: 끔</button><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd" tabindex="0">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
+<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><span id="pdModes" class="modes" role="group" aria-label="드래그 판단" title="이 창에서 숫자 0~4 로도 바꿉니다"><span class="lbl">드래그</span><button type="button" data-m="" aria-pressed="true">끔</button><button type="button" data-m="all" aria-pressed="false">통합</button><button type="button" data-m="host" aria-pressed="false">호스트</button><button type="button" data-m="count" aria-pressed="false">대수</button><button type="button" data-m="item" aria-pressed="false">작업</button></span><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd" tabindex="0">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
 </div>
 <p id="summary" class="summary" role="status"></p>
 <div class="bar"><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button><span id="genMsg" class="msg" role="status"></span></div>
@@ -155,13 +156,18 @@
 </div>
 <div class="col">
   <section class="card">
-    <div class="head"><h2>3. 실시간 점수 테스트</h2><span class="badge">규칙을 바꾸면 바로 반영</span></div>
+    <div class="head"><h2>3. 추천 확인하고 바로 가르치기</h2><span class="badge">3단계</span></div>
+    <p class="flow"><b>1</b> 인시던트 상세 내용을 아래 칸에 붙여넣습니다.</p>
     <textarea id="st-text" rows="5" aria-label="시험할 상세 내용">안녕하세요.
 web01 서버 OS 패치 후 LDAP 로그인이 안 됩니다.
 LDAP 설정 변경 부탁드립니다.
 담당: user01@corp.local</textarea>
     <p id="st-testNote" class="note" role="status"></p>
+    <p class="flow"><b>2</b> 추천 결과를 확인합니다. 맨 위 굵은 줄이 지금 추천입니다.</p>
     <div id="st-res"></div><div id="st-pick" class="pick"></div>
+    <p class="flow"><b>3</b> 틀렸으면 맞는 줄의 [이 항목이 맞음]을 누릅니다. 목록에 없으면 아래에서 고릅니다.</p>
+    <div class="row"><select id="st-otherItem" aria-label="맞는 항목"></select><button type="button" class="add" id="st-teach">이 항목이 맞음</button></div>
+    <p id="st-taught" class="taught" role="status" hidden><span id="st-taughtText"></span> <button type="button" id="st-untaught">취소</button></p>
   </section>
   <section class="card">
     <div class="head"><h2>4. 인프라구분과 자동완성</h2><span class="badge">회색 제안</span></div>
@@ -240,7 +246,7 @@ LDAP 설정 변경 부탁드립니다.
 </div>
 <dialog id="st-dExp"><h2>설정 파일로 내보내기</h2><p class="note">받은 사람이 [설정 파일 가져오기]로 그대로 쓸 수 있습니다. 넣을 항목을 고르세요.</p>
   <div id="st-parts"></div>
-  <p class="note"><b>파일에 들어가지 않는 것:</b> 과거 기록, 요청자 이름과 부서, 인시던트 내용, 엑셀 파일 경로</p>
+  <p class="note"><b>파일에 들어가지 않는 것:</b> 과거 기록, 요청자 이름과 부서, 인시던트 내용, 엑셀 파일 경로. "확인해서 학습한 작업"에는 작업내용 글(서버 이름 포함)이 들어갑니다.</p>
   <p class="err" id="st-expErr" role="alert"></p>
   <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doExp">파일 저장</button></div></dialog>
 <dialog id="st-dImp"><h2>설정 파일 가져오기</h2><div id="st-impInfo"></div>
