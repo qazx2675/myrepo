@@ -286,12 +286,12 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 // With 는 가중치, 조건, 무시할 문자열만 바꾼 제안기다. 색인은 함께 쓴다.
 func (m *Matcher) With(cfg Settings) *Matcher {
 	n := *m
-	n.weights, n.ignore, n.rules = userWords(cfg.Weights), foldedByLength(cfg.Ignore), bindRules(cfg.Rules, m.keys)
+	n.weights, n.ignore, n.rules = userWords(cfg.Weights), foldedByLength(cfg.Ignore), append(bindRules(cfg.Rules, m.keys), builtinRules(m.refs)...)
 	n.local = make(map[string]localView, len(cfg.Local))
 	for _, l := range cfg.Local {
 		v := localView{words: userWords(l.Weights)}
 		if b := l.Base; b != nil {
-			v.base = &view{userWords(b.Weights), foldedByLength(b.Ignore), bindRules(b.Rules, m.keys)}
+			v.base = &view{userWords(b.Weights), foldedByLength(b.Ignore), append(bindRules(b.Rules, m.keys), builtinRules(m.refs)...)}
 		}
 		n.local[l.Key] = v
 	}

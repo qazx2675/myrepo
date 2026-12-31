@@ -31,6 +31,8 @@ type UIPrefs struct {
 	Lock        bool `json:"lock"`        // 3번 화면 고정
 	DetailTop   bool `json:"detailTop"`   // 인시던트 분리 창을 맨 위에
 	DetailAlpha int  `json:"detailAlpha"` // 분리 창 밖에 있을 때 불투명도(%). 0 이면 그대로
+
+	Off []string `json:"off"` // 3번 화면에서 끈 자동 기능
 }
 
 // parseTimeRows 는 A, B열 값을 시간 데이터로 바꾼다. 분으로 읽을 수 없는 줄은 세어서 알린다(첫 줄은 제목으로 보고 세지 않는다).
@@ -179,6 +181,9 @@ func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DetailAlpha < 30 || req.DetailAlpha > 100 {
 		req.DetailAlpha = 0
+	}
+	if len(req.Off) > 20 {
+		req.Off = nil
 	}
 	if err := s.st.Update(func(d *Data) { d.UI = req }); err != nil {
 		fail(w, http.StatusInternalServerError, saveFailed)

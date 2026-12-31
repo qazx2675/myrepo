@@ -8,6 +8,7 @@ const Grid = (() => {
   let tbody, panelTitle, panelMeta, panelText, panelNote, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
   let infraList = [], pastInfra = []; // 설정의 인프라구분 목록, 과거 업무량에 나온 인프라구분
+  let suggestOn = true, mismatchOn = true, reviewOn = false; // 3번 화면에서 켜고 끄는 것과 최종 점검
   let uses = {};                // 묶음·인프라를 고른 횟수. 많이 쓴 것이 위에 온다
   const used = k => uses[k] || 0;
   const count = k => { uses[k] = used(k) + 1; if (hooks.used) hooks.used(k); };
@@ -194,6 +195,8 @@ const Grid = (() => {
     const tagMiss = el('span', {className: 'tag', textContent: '첨부에 없음'});
     const tagDup = el('span', {className: 'tag g'});
     const tagPast = el('span', {className: 'tag g', textContent: '과거에 있음'});
+    const teach = el('button', {type: 'button', className: 'small teach', textContent: '다음부터 이렇게', title: '이런 인시던트는 앞으로 이 항목으로 추천합니다'});
+    teach.dataset.act = 'teach';
     const undo = el('button', {type: 'button', className: 'small', textContent: '되돌리기'});
     undo.dataset.act = 'undo';
     const tagManual = el('span', {className: 'tag g', textContent: '직접 추가'});
@@ -212,7 +215,7 @@ const Grid = (() => {
     item.placeholder = '항목 고르기';
     item.setAttribute('role', 'combobox');
     item.setAttribute('aria-haspopup', 'listbox');
-    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, noCell: el('td'), numCell: el('td'),
+    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, teach, noCell: el('td'), numCell: el('td'),
       date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
       time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
@@ -228,7 +231,7 @@ const Grid = (() => {
     }
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
-      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo), el('td', {className: 'act'}, add, r.manual ? del : ''));
+      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, teach), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
     refresh(r);
     return tr;
@@ -237,6 +240,7 @@ const Grid = (() => {
   function paint(r) {
     const u = r.ui, s = r.text;
     const hits = markerSpans(s).map(([a, b, inf]) => [a, b, inf ? 'inf' : '']);
+    if (reviewOn) for (const [a, l] of filledSpans(r)) if (a + l <= s.length) hits.push([a, a + l, 'review']); // 채운 자리를 다시 노랗게
     for (const [a, l] of r.auto) if (a + l <= s.length) hits.push([a, a + l, 'auto']);
     hits.sort((x, y) => x[0] - y[0]);
     // 칠할 곳이 없으면 뒤 층은 비워 둔다. 같은 내용이면 다시 만들지 않는다(표가 길 때 줄 하나의 DOM 변경도 비싸다).
@@ -300,6 +304,11 @@ const Grid = (() => {
     setText(u.tagDup, '같은 번호 ' + r.dupCount);
     u.tagPast.hidden = !r.dupPast;
     u.undo.hidden = !r.undo;
+    const other = mismatchOf(r), why = other ? `작업내용이 "${other}" 항목과 더 비슷합니다. 항목을 확인하세요` : '';
+    u.i.classList.toggle('mm', !!other);
+    u.wrap.classList.toggle('mm', !!other);
+    if (u.wrap.title !== why) u.wrap.title = why;
+    u.teach.hidden = !(r.teach && r.ref && r.detail);
     paint(r);
   }
 
@@ -489,13 +498,65 @@ const Grid = (() => {
       seen.add(v);
       if (toks.every(w => v.toLowerCase().includes(w))) out.push({i: -2, work: v, label: v, why});
     };
-    if (toks.length && toks.join('').length >= 2) {
+    if (suggestOn && toks.length && toks.join('').length >= 2) {
       rows.forEach(x => { if (x !== r) add(x.text, '지금 표'); });
       workBundles.forEach(b => add(b.work, '묶음 ' + b.name));
       refs.forEach(x => add(x.template, '기준표'));
     }
     if (out.length) showPop(r, 'sug', r.ui.t, out, typed, r.ui.t);
     else if (P && P.input === r.ui.t) closePop(false);
+  }
+
+  // ---------- 작업내용과 항목이 어긋나 보이는지 ----------
+  const gramCache = new Map();
+  function grams(text) {
+    let g = gramCache.get(text);
+    if (g) return g;
+    g = new Set();
+    for (const word of String(text).replace(/O{2,}|ㅇ{2,}|○{2,}/g, ' ').toLowerCase().match(/[a-z가-힣]+/g) || []) {
+      for (let i = 0; i + 1 < word.length; i++) g.add(word.slice(i, i + 2));
+    }
+    if (gramCache.size > 5000) gramCache.clear();
+    gramCache.set(text, g);
+    return g;
+  }
+  const dice = (a, b) => {
+    if (!a.size || !b.size) return 0;
+    let n = 0;
+    for (const x of a) if (b.has(x)) n++;
+    return 2 * n / (a.size + b.size);
+  };
+  // 작업내용이 지금 항목보다 다른 항목의 글과 훨씬 비슷하면 그 항목 이름, 아니면 빈 글.
+  function mismatchOf(r) {
+    if (!mismatchOn || !r.ref || !r.text.trim()) return '';
+    const key = r.ref.gubun + '\u0001' + r.ref.detail + '\u0001' + r.text;
+    if (r.mmKey === key && r.mmRefs === refs) return r.mm;
+    const w = grams(r.text);
+    let own = 0, best = 0, name = '';
+    for (const x of refs) {
+      const s = dice(w, grams(x.template));
+      if (x.gubun === r.ref.gubun && x.detail === r.ref.detail) own = Math.max(own, s);
+      else if (s > best) { best = s; name = x.gubun + ' · ' + x.detail; }
+    }
+    r.mmKey = key;
+    r.mmRefs = refs;
+    return r.mm = best >= 0.6 && best - own >= 0.3 ? name : '';
+  }
+
+  // OO 였던 자리에 지금 든 값의 [시작, 길이]. 양식 글과 맞춰 본다.
+  function filledSpans(r) {
+    for (const tpl of [r.ref && r.ref.template, r.orig]) {
+      const marks = tpl ? markerSpans(tpl) : [];
+      if (!marks.length) continue;
+      const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let re = '', p = 0;
+      for (const [a, b] of marks) { re += esc(tpl.slice(p, a)) + '(.*?)'; p = b; }
+      const m = new RegExp('^' + re + esc(tpl.slice(p)) + '$', 'd').exec(r.text);
+      if (!m) continue;
+      return marks.map((mk, i) => [m.indices[i + 1][0], m.indices[i + 1][1] - m.indices[i + 1][0], m[i + 1] !== tpl.slice(mk[0], mk[1])])
+        .filter(x => x[2] && x[1] > 0).map(x => [x[0], x[1]]);
+    }
+    return (r.auto || []).map(x => [x[0], x[1]]);
   }
 
   // 작업내용 칸의 /이름. 설정에 등록한 것이 먼저고, 묶음 이름도 쓸 수 있다.
@@ -1088,6 +1149,7 @@ const Grid = (() => {
     if (!b) return;
     const r = b.closest('tr')._r;
     if (b.dataset.act === 'add') { hooks.add(r); return; }
+    if (b.dataset.act === 'teach') { hooks.teach(r); return; }
     if (b.dataset.act === 'del') {
       if (b.dataset.ask) { clearTimeout(+b.dataset.ask); hooks.remove(r); return; }
       b.textContent = '삭제할까요?'; // 두 번 눌러야 지운다
@@ -1183,6 +1245,12 @@ const Grid = (() => {
     undoable,
     ready(t) { setMode(t, ''); },
     setSkills(lines) { skillLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; },
+    setSuggest(on) { suggestOn = on; if (!on && P && P.kind === 'sug') closePop(false); },
+    setMismatch(on) { mismatchOn = on; for (const r of rows) if (r.ui) refresh(r); },
+    setReview(on) { reviewOn = on; for (const r of rows) if (r.ui) { r.ui.paintKey = null; refresh(r); } },
+    // 최종 점검에서 볼 행: 채운 OO 자리, 남은 OO, 어긋나 보이는 항목
+    reviewRows: () => rows.filter(r => r.ui && !r.ui.tr.hidden && (filledSpans(r).length || leftover(r.text).length || mismatchOf(r))),
+    popOpen: () => !!P,
     setUses(m) { uses = m && typeof m === 'object' ? m : {}; },
     setPastInfra(list) { pastInfra = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {

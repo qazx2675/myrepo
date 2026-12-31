@@ -85,7 +85,9 @@
 <label class="inline"><input type="checkbox" id="only"> 확인 필요한 행만 보기</label>
 <button type="button" id="addManual" class="small">+ 직접 행 추가</button>
 <button type="button" id="lock3" class="small" aria-pressed="false">화면 고정</button>
+<details class="features"><summary>자동 기능 켜고 끄기</summary><div id="features"></div></details>
 <span id="saveMsg" class="msg" role="status"></span></div>
+<div id="reviewBar" class="notice review" role="status" hidden><b id="reviewText"></b> <button type="button" id="reviewGo" class="small primary">이대로 만들기</button> <button type="button" id="reviewClose" class="small">닫기</button></div>
 <div id="days" class="days" role="status" aria-label="날짜별 처리시간 합계"></div>
 <div class="bar balbar"><button type="button" id="balance" class="small">하루 목표 맞추기</button><button type="button" id="balUndo" class="small" hidden>맞추기 되돌리기</button><span id="balMsg" class="msg" role="status"></span></div>
 <div id="balBox" class="notice balbox" hidden><b id="balTitle"></b><ul id="balList"></ul>
@@ -224,6 +226,12 @@ LDAP 설정 변경 부탁드립니다.
     <p id="st-skillsNote" class="note warnnote" role="status" hidden></p>
     <p class="err" data-err="skills" role="alert"></p>
     <table id="st-skillsList" class="bundles" hidden><thead><tr><th>명령</th><th>항목</th><th>작업내용</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+  <section class="card">
+    <div class="head"><h2>10. 추천 정확도 확인</h2></div>
+    <p class="note">읽어 둔 과거 업무량에서 일부를 떼어 놓고, 나머지로 그 작업내용을 맞혀 봅니다. 인시던트 본문이 아니라 작업내용으로 재므로 대략의 값입니다. 자료는 PC 밖으로 나가지 않습니다.</p>
+    <div class="row"><button type="button" class="add" id="st-accRun">정확도 재기</button><span id="st-accMsg" class="note" role="status"></span></div>
+    <table id="st-accList" class="bundles" hidden><thead><tr><th>맞는 항목</th><th>추천한 항목</th><th>건수</th><th>예</th></tr></thead><tbody></tbody></table>
   </section>
 </div>
 </div>

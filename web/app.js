@@ -537,7 +537,27 @@ async function fillTimes() {
 
 // ---------- 상세 내용 칸의 너비와 글자 크기 ----------
 
-const prefs = {panel: 0, font: 0, lock: false, detailTop: false, detailAlpha: 0};
+const prefs = {panel: 0, font: 0, lock: false, detailTop: false, detailAlpha: 0, off: []};
+const FEATURES = [['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검']];
+const isOn = k => !prefs.off.includes(k);
+function applyFeatures() {
+  Grid.setSuggest(isOn('suggest'));
+  Grid.setMismatch(isOn('mismatch'));
+  for (const box of document.querySelectorAll('#features input')) box.checked = isOn(box.value);
+}
+function initFeatures() {
+  $('#features').append(...FEATURES.map(([key, name]) => {
+    const box = el('input', {type: 'checkbox', value: key, checked: true});
+    box.onchange = () => {
+      prefs.off = prefs.off.filter(k => k !== key).concat(box.checked ? [] : [key]);
+      applyFeatures();
+      savePrefs();
+      if (key === 'auto' && box.checked) scheduleAuto();
+      if (key === 'review' && !box.checked) endReview();
+    };
+    return el('label', {className: 'inline'}, box, ' ' + name);
+  }));
+}
 function applyPrefs() {
   const work = $('.work');
   if (prefs.panel) work.style.setProperty('--aside', prefs.panel + 'px'); else work.style.removeProperty('--aside');
@@ -548,7 +568,8 @@ function applyPrefs() {
   $('#lock3').setAttribute('aria-pressed', String(prefs.lock));
 }
 function applyUI(ui) {
-  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0, lock: !!ui.lock, detailTop: !!ui.detailTop, detailAlpha: ui.detailAlpha || 0});
+  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0, lock: !!ui.lock, detailTop: !!ui.detailTop, detailAlpha: ui.detailAlpha || 0, off: Array.isArray(ui.off) ? ui.off : []});
+  applyFeatures();
   applyPrefs();
 }
 const savePrefs = () => api('ui', prefs).catch(() => { /* 모양만 기억한다 */ });
@@ -647,6 +668,7 @@ async function fillSlots(r) {
 // 세부내용을 고르면 글을 그 양식으로 바꾼다. 고친 글이 있었으면 [되돌리기]로 돌아올 수 있다.
 async function choose(r, ref) {
   const seq = ++r.seq, tv = r.tv;
+  if (ref && r.detail && (!r.ref || r.ref.gubun !== ref.gubun || r.ref.detail !== ref.detail)) r.teach = true; // 사용자가 항목을 바꿨다
   r.edited.ref = true;
   r.unsure = r.ok = false;
   if (!ref) {
@@ -860,6 +882,7 @@ function applyConfig(c) {
 }
 
 function scheduleAuto() {
+  if (!isOn('auto')) return;
   if (!autoRules.follow.length && !autoRules.repeat.length) return;
   clearTimeout(autoTimer);
   autoTimer = setTimeout(runAuto, 300);
@@ -1097,7 +1120,7 @@ function initLike() {
   function ask(t) {
     hide();
     const r = rowOf(t);
-    if (!r) return;
+    if (!r || !isOn('like')) return;
     const typed = t.dataset.mode === 'enter' ? t.value : '';
     if (t.value.trim().startsWith('/') || !unfilled(t.value) && !typed) return;
     const my = seq;
@@ -1186,6 +1209,62 @@ $('.work > aside').addEventListener('keydown', e => {
   if (e.ctrlKey && e.code === 'KeyZ' && Grid.undo()) e.preventDefault();
 });
 $('#pd').addEventListener('mouseup', () => { const s = getSelection(); if (s && !s.isCollapsed) judge(s.toString()); });
+
+// ---------- 다음부터 이렇게 ----------
+async function teach(r) {
+  const ref = r.ref;
+  if (!ref || !r.detail) return;
+  try {
+    const {words} = await api('teachWords', {detail: r.detail, gubun: ref.gubun, item: ref.detail});
+    const typed = window.prompt(`상세 내용에 이 낱말이 모두 있으면 앞으로 "${ref.gubun} · ${ref.detail}" 로 추천합니다.\n낱말을 확인하세요(콤마로 나눔).`, words.slice(0, 2).join(', '));
+    if (typed === null) return;
+    const list = typed.split(',').map(w => w.trim()).filter(Boolean);
+    if (!list.length) return;
+    await api('teach', {words: list, gubun: ref.gubun, item: ref.detail});
+    r.teach = false;
+    Grid.refresh(r);
+    say($('#genMsg'), `기억했습니다: ${list.join(' + ')} → ${ref.detail}. 설정의 조건별 점수 규칙에서 지울 수 있습니다.`);
+  } catch (e) {
+    say($('#genMsg'), e.message, true);
+  }
+}
+
+// ---------- 만들기 전 최종 점검 ----------
+let reviewing = false, reviewed = false;
+function endReview() {
+  if (!reviewing) return;
+  reviewing = false;
+  $('#reviewBar').hidden = true;
+  Grid.setReview(false);
+}
+// 점검할 것이 있으면 켜고 true.
+function startReview() {
+  if (!isOn('review') || reviewing || reviewed) return false;
+  Grid.setReview(true);
+  const list = Grid.reviewRows();
+  if (!list.length) { Grid.setReview(false); return false; }
+  reviewing = true;
+  $('#reviewText').textContent = `최종 점검: 확인할 행 ${list.length}건. 채운 자리는 노란색입니다. Enter 다음, Esc 닫기.`;
+  $('#reviewBar').hidden = false;
+  focusCell(list[0], 't');
+  return true;
+}
+function nextReview() {
+  const list = Grid.reviewRows(), at = rows.indexOf(Grid.current());
+  const next = list.find(r => rows.indexOf(r) > at);
+  if (next) focusCell(next, 't'); else $('#reviewGo').focus();
+}
+$('#reviewGo').onclick = () => { reviewed = true; endReview(); $('#generate').click(); };
+$('#reviewClose').onclick = endReview;
+$('#b').addEventListener('keydown', e => {
+  if (!reviewing || e.isComposing || Grid.popOpen() || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  if (e.key === 'Escape' && !e.target.dataset.mode) { e.preventDefault(); e.stopPropagation(); endReview(); return; }
+  if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.target.dataset.mode) Grid.ready(e.target);
+  nextReview();
+}, true);
 
 // ---------- 상세 내용: 드래그한 대수 세기, 창 분리 ----------
 document.addEventListener('selectionchange', () => {
@@ -1346,15 +1425,19 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, bundle: applyBundle, skill: applySkill, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
+  choose, bundle: applyBundle, skill: applySkill, teach, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
 initLike(); // → 키를 회색 자동완성보다 먼저 받아야 한다
-Complete.init($('#b'), (field, text) => api('complete', {field, text}).then(r => (r && r.rest) || ''));
+initFeatures();
+Complete.init($('#b'), (field, text) => !isOn('ghost') ? Promise.resolve('') : api('complete', {field, text}).then(r => (r && r.rest) || ''));
 $('#only').onchange = e => Grid.setFilter(e.target.checked);
 
 $('#generate').onclick = async () => {
   if (working) return;
+  if (startReview()) return;
+  endReview();
+  reviewed = false;
   $('#result').hidden = true;
   $('#genWarn').replaceChildren();
   await idleSave();

@@ -178,3 +178,13 @@ body.drag-all #pdMode,body.drag-all #mode{background:#7c3aed;color:#fff}
 body.drag-host #pdMode,body.drag-host #mode{background:#15803d;color:#fff}
 body.drag-item #pdMode,body.drag-item #mode{background:#1d4ed8;color:#fff}
 .like{position:fixed;z-index:14;pointer-events:none;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f1f3f7;color:#6b7280;border:1px solid #c5ccd8;border-radius:4px;padding:1px 8px;font-size:13px}
+
+/* 최종 점검, 불일치, 기능 켜고 끄기 */
+.back mark.review{background:#ffd84d}
+.grid input.mm,.grid .sent.mm{box-shadow:0 0 0 2px #eab308;border-radius:3px}
+.notice.review{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff7d6;border:1px solid #eab308;border-radius:6px;padding:6px 10px;margin:4px 0}
+.notice.review[hidden]{display:none}
+.features{display:inline-block}
+.features summary{cursor:pointer;font-size:13px}
+.features #features{display:flex;flex-wrap:wrap;gap:4px 14px;padding:4px 0;font-size:13px}
+.teach{background:#e8f0ff}

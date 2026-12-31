@@ -587,7 +587,27 @@ const Settings = (() => {
       $('repPick').picked = null; $('repPick').value = ''; fillWorks($('repWork'), $('repPick'));
     }
   }
+  async function runAccuracy() {
+    const msg = $('accMsg'), box = $('accList');
+    $('accRun').disabled = true;
+    msg.textContent = '재는 중입니다. 기록이 많으면 1분쯤 걸립니다.';
+    box.hidden = true;
+    const r = await call('accuracy', {});
+    $('accRun').disabled = false;
+    if (!r.ok) { msg.textContent = r.data.error; return; }
+    const a = r.data, pct = n => a.tested ? Math.round(n * 100 / a.tested) : 0;
+    msg.textContent = !a.total ? '과거 업무량을 먼저 읽으세요.' : !a.tested ? '맞혀 볼 줄이 없습니다(기준표에 있는 항목의 기록이 필요합니다).' :
+      `${a.total}줄 중 ${a.tested}줄을 시험: 첫 추천 ${pct(a.top1)}%, 후보 안 ${pct(a.top5)}%, 추천 없음 ${pct(a.none)}%` + (a.unknown ? `, 기준표에 없는 항목 ${a.unknown}줄 제외` : '');
+    box.tBodies[0].replaceChildren(...a.confusions.map(c => {
+      const tr = h('tr');
+      for (const v of [c.want, c.got, String(c.count), c.example]) tr.append(h('td', '', v));
+      return tr;
+    }));
+    box.hidden = !a.confusions.length;
+  }
+
   function wireAuto() {
+    $('accRun').onclick = runAccuracy;
     for (const id of ['fromPick', 'toPick', 'repPick', 'skillPick']) wireCombo($(id));
     $('skillPick').onpicked = () => fillWorks($('skillWork'), $('skillPick'));
     fillWorks($('skillWork'), $('skillPick'));
