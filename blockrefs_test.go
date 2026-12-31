@@ -6,7 +6,7 @@ import (
 )
 
 func blockGrid(work ...string) [][]string {
-	text := "구분\t\t\ntest1\ntest2\ntest3\n\n세부내용\ntest1\ttest2\n세부1-1\t세부2-1\n세부1-2\t\n\t\n작업내용\n" + strings.Join(work, "\n")
+	text := "구분\t\t\ntest1\ntest2\n\n세부내용\ntest1\ttest2\n세부1-1\t세부2-1\n세부1-2\t\n\t\n작업내용\n" + strings.Join(work, "\n")
 	return parsePaste(text)
 }
 
@@ -19,19 +19,20 @@ func refText(rows []RefRow) string {
 }
 
 func TestBlockRefs(t *testing.T) {
-	// 열 순서로 짝짓기: 세부1-1, 세부1-2, 세부2-1. 빈 줄 뒤도 작업내용이다
-	got, ok, err := blockRefs(blockGrid("w11\tw12\tw21", "x11", "", "y11\t\ty21"))
-	want := "test1/세부1-1=w11,test1/세부1-1=x11,test1/세부1-1=y11,test1/세부1-2=w12,test2/세부2-1=w21,test2/세부2-1=y21"
+	// 열은 구분, 줄은 세부내용 순번. 빈 줄 뒤 덩어리도 같은 배치다
+	got, ok, err := blockRefs(blockGrid("w11\tw21", "w12", "", "x11\tx21", "", "", "\ty21"))
+	want := "test1/세부1-1=w11,test1/세부1-1=x11,test1/세부1-2=w12,test2/세부2-1=w21,test2/세부2-1=x21,test2/세부2-1=y21"
 	if !ok || err != nil || refText(got) != want {
 		t.Fatalf("%v %v %s", ok, err, refText(got))
 	}
-	// 첫 줄이 세부내용 이름이면 제목으로 쓴다. 작업내용이 없는 세부내용도 남는다
-	got, _, err = blockRefs(blockGrid("세부2-1\t세부1-1", "a\tb"))
-	want = "test1/세부1-1=b,test1/세부1-2=,test2/세부2-1=a"
+	// 작업내용이 없는 세부내용도 남는다
+	got, _, err = blockRefs(blockGrid("a"))
+	want = "test1/세부1-1=a,test1/세부1-2=,test2/세부2-1="
 	if err != nil || refText(got) != want {
 		t.Fatalf("%v %s", err, refText(got))
 	}
-	if _, ok, err := blockRefs(blockGrid("a\tb\tc\td")); !ok || err == nil || !strings.Contains(err.Error(), "D열") {
+	// 맞는 세부내용이 없는 칸은 어느 칸인지 알려 준다
+	if _, ok, err := blockRefs(blockGrid("a\tb", "c\td")); !ok || err == nil || !strings.Contains(err.Error(), "B12") {
 		t.Fatal(err)
 	}
 	// 제목 줄이 덜 갖춰지면 알려 준다

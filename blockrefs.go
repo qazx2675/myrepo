@@ -4,10 +4,9 @@ package main
 //
 //	구분        아래로 구분 이름
 //	세부내용    다음 줄에 구분 이름이 옆으로, 그 아래 열마다 그 구분의 세부내용
-//	작업내용    열마다 세부내용 하나의 작업내용. 아래 모든 줄(빈 줄 뒤 포함)이 작업내용이다
+//	작업내용    세부내용과 같은 배치. 같은 열, 같은 순번의 칸이 그 세부내용의 작업내용이다
 //
-// 작업내용의 첫 줄이 모두 세부내용 이름이면 그 줄을 열 제목으로 쓰고, 아니면 왼쪽 열부터
-// 세부내용 차례(첫 구분의 세부내용 위에서 아래로, 다음 구분)와 짝짓는다.
+// 작업내용은 빈 줄로 덩어리를 나눈다. 덩어리마다 첫 줄이 첫 번째 세부내용이라 한 세부내용에 작업내용이 여럿 생긴다.
 
 import (
 	"fmt"
@@ -72,15 +71,21 @@ func blockRefs(grid [][]string) (out []RefRow, ok bool, err error) {
 	if head == workAt {
 		return nil, true, fmt.Errorf("'세부내용' 아래에 구분 이름 줄이 없습니다")
 	}
+	first := head + 1
+	for first < workAt && blank(first) {
+		first++
+	}
 	type pair struct{ gubun, detail string }
 	var subs []pair
+	at := map[[2]int]int{} // [열, 세부내용 줄의 순번] → subs 의 자리
 	for c := range grid[head] {
 		gubun := cell(head, c)
 		if gubun == "" {
 			continue
 		}
-		for r := head + 1; r < workAt; r++ {
+		for r := first; r < workAt; r++ {
 			if d := cell(r, c); d != "" {
+				at[[2]int{c, r - first}] = len(subs)
 				subs = append(subs, pair{gubun, d})
 			}
 		}
@@ -89,55 +94,25 @@ func blockRefs(grid [][]string) (out []RefRow, ok bool, err error) {
 		return nil, true, fmt.Errorf("'세부내용' 아래에 세부내용이 없습니다")
 	}
 
-	start := workAt + 1
-	for start < len(grid) && blank(start) {
-		start++
-	}
-	// 열마다 어느 세부내용인지 정한다
-	byName := map[string][]int{}
-	for i, s := range subs {
-		byName[squash(s.detail)] = append(byName[squash(s.detail)], i)
-	}
-	column := map[int]int{}
-	titled := start < len(grid)
-	used := map[string]int{}
-	if titled {
-		for c := range grid[start] {
-			name := squash(cell(start, c))
-			if name == "" {
-				continue
-			}
-			list := byName[name]
-			if used[name] >= len(list) {
-				titled = false
-				break
-			}
-			column[c] = list[used[name]]
-			used[name]++
-		}
-	}
-	if titled {
-		start++
-	} else {
-		column = map[int]int{}
-		for i := range subs {
-			column[i] = i
-		}
-	}
-
 	works := make([][]string, len(subs))
-	for r := start; r < len(grid); r++ {
+	n := 0 // 덩어리 안에서의 줄 순번. 빈 줄이 덩어리를 나눈다
+	for r := workAt + 1; r < len(grid); r++ {
+		if blank(r) {
+			n = 0
+			continue
+		}
 		for c := range grid[r] {
 			v := cell(r, c)
 			if v == "" {
 				continue
 			}
-			i, has := column[c]
+			i, has := at[[2]int{c, n}]
 			if !has {
-				return nil, true, fmt.Errorf("작업내용 %s열(%d행)에 맞는 세부내용이 없습니다. 작업내용의 열 수를 세부내용 수(%d개)에 맞추세요", colName(c+1), r+1, len(subs))
+				return nil, true, fmt.Errorf("작업내용 %s%d 칸에 맞는 세부내용이 없습니다. 세부내용과 같은 열, 같은 순번(덩어리의 %d번째 줄)에 세부내용이 있어야 합니다", colName(c+1), r+1, n+1)
 			}
 			works[i] = append(works[i], v)
 		}
+		n++
 	}
 	seen := map[refKey]bool{}
 	for i, s := range subs {
