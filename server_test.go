@@ -36,12 +36,14 @@ type fakeExcel struct {
 	started chan struct{}
 
 	incident func(path string) ([]CSVItem, int, string, error) // 없으면 열지 못한 것으로 답한다
+	times    []TimeRow
 }
 
 func (f *fakeExcel) api() ExcelAPI {
 	return ExcelAPI{
 		ReadReference: func(string) ([]RefRow, RefSheet, error) { return f.refs, f.sheet, f.err },
 		ReadHistory:   func(string) ([]HistRow, error) { return f.hist, f.err },
+		ReadTimes:     func(string) ([]TimeRow, error) { return f.times, f.err },
 		ReadIncident: func(path string) ([]CSVItem, int, string, error) {
 			if f.incident == nil {
 				return nil, 0, "", errors.New("엑셀이 파일을 열지 못했습니다")
@@ -434,7 +436,7 @@ func TestServerGenerate(t *testing.T) {
 	}
 
 	post(t, s, "/api/generate", map[string]any{"rows": []genRow{}}, 400)
-	post(t, s, "/api/generate", map[string]any{"rows": []genRow{row("REQ1110007", "작업", &RefRow{"없는", "행", "OO", ""}, false)}}, 400)
+	post(t, s, "/api/generate", map[string]any{"rows": []genRow{row("REQ1110007", "작업", &RefRow{"없는", "행", "OO", "", false}, false)}}, 400)
 	long := row("REQ1110008", "", nil, false)
 	long.Text = strings.Repeat("가", maxCellRunes+1)
 	f.written = nil

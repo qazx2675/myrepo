@@ -4,6 +4,7 @@ const TOKEN = location.hash.slice(1);
 const $ = s => document.querySelector(s);
 
 let refs = [];      // 기준표
+let times = {};     // 시간 데이터: 다듬은 세부내용 → 분
 let rows = [];      // 화면의 행. 목록에 적은 순서와 같다
 let working = false; // 엑셀 작업 중
 let choosing = 0;    // 고른 행의 자리를 받아오는 중
@@ -118,6 +119,9 @@ let csvFiles = 0; // 첨부한 파일 수
 
 function showState(st) {
   refs = st.refs;
+  times = st.times || {};
+  applyUI(st.ui);
+  $('#timeClear').hidden = !st.time.path;
   Grid.setRefs(refs);
   $('#ver').textContent = 'v' + st.version;
   showCSV(st);
@@ -291,7 +295,8 @@ function rawRow(x) {
   const ref = x.ref ? refs.find(y => Grid.sameRef(y, x.ref)) || null : null;
   Object.assign(r, {raw: true, no: x.no, infra: x.infra, user: x.user, dept: x.dept, text: x.work, time: x.time,
     ref, gubun: x.gubun, sub: x.sub, unsure: !!(ref && x.unsure), status: x.status, note: x.note});
-  r.edited.time = r.edited.text = true;
+  r.edited.text = true;
+  r.edited.time = !!String(x.time).trim(); // 빈 시간은 시간 데이터로 채울 수 있다
   return r;
 }
 
@@ -372,7 +377,7 @@ function manualFromRec(rec) {
   r.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
   r.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
   if (typeof rec.time === 'string') r.time = rec.time;
-  if (['ref', 'common', 'past'].includes(rec.timeFrom)) r.timeFrom = rec.timeFrom;
+  if (['ref', 'common', 'past', 'times'].includes(rec.timeFrom)) r.timeFrom = rec.timeFrom;
   r.edited.time = rec.timeEdited === true;
   r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || null : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
@@ -428,12 +433,87 @@ async function rebuild(oldRows, manualRecs) {
     summarize();
     lockButtons();
     for (const r of rows) if (r.needSlots || r.needTime) fillSlots(r); // 열기만 한 창은 초안을 저장하지 않는다
+    fillTimes();
     fillDetails(); // 첨부가 바뀌면 붙여넣은 행의 상세 내용도 바뀐다
   } catch (e) {
     if (seq === buildSeq) say(msg, e.message, true);
   }
 }
 $('#targets').addEventListener('input', schedule);
+
+// 붙여넣은 행의 빈 시간을 시간 데이터로 채운다. 사용자가 친 시간과 지운 칸은 건드리지 않는다.
+function fillTimes() {
+  let changed = false;
+  for (const r of rows) {
+    if (!r.raw || r.edited.time || r.time && r.timeFrom !== 'times') continue;
+    const detail = r.ref ? r.ref.detail : r.sub;
+    const k = detail.replace(/\s+/g, '').toLowerCase();
+    const t = k && Object.hasOwn(times, k) ? times[k] : '';
+    if (t === r.time) continue;
+    r.time = t;
+    r.timeFrom = t ? 'times' : '';
+    Grid.refresh(r);
+    updateDay(r.date);
+    changed = true;
+  }
+  if (changed) { summarize(); touchDraft(); }
+}
+
+// ---------- 상세 내용 칸의 너비와 글자 크기 ----------
+
+const prefs = {panel: 0, font: 0};
+function applyPrefs() {
+  const work = $('.work');
+  if (prefs.panel) work.style.setProperty('--aside', prefs.panel + 'px'); else work.style.removeProperty('--aside');
+  if (prefs.font) work.style.setProperty('--detail', prefs.font + 'px'); else work.style.removeProperty('--detail');
+}
+function applyUI(ui) {
+  if (ui) Object.assign(prefs, {panel: ui.panel || 0, font: ui.font || 0});
+  applyPrefs();
+}
+const savePrefs = () => api('ui', prefs).catch(() => { /* 모양만 기억한다 */ });
+// 표가 너무 좁아지지 않게 한다.
+const clampPanel = w => Math.round(Math.max(220, Math.min(w, $('.work').getBoundingClientRect().width - 320, 4000)));
+
+(() => {
+  const split = $('#split');
+  split.onpointerdown = e => {
+    e.preventDefault();
+    split.classList.add('drag');
+    split.setPointerCapture(e.pointerId);
+    const move = ev => { prefs.panel = clampPanel($('.work').getBoundingClientRect().right - ev.clientX); applyPrefs(); };
+    const up = () => {
+      split.classList.remove('drag');
+      split.removeEventListener('pointermove', move);
+      split.removeEventListener('pointerup', up);
+      split.removeEventListener('pointercancel', up);
+      savePrefs();
+    };
+    split.addEventListener('pointermove', move);
+    split.addEventListener('pointerup', up);
+    split.addEventListener('pointercancel', up);
+  };
+  split.ondblclick = () => { prefs.panel = 0; applyPrefs(); savePrefs(); };
+  split.onkeydown = e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    prefs.panel = clampPanel($('aside').getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 40 : -40));
+    applyPrefs();
+    savePrefs();
+  };
+  const font = d => { prefs.font = Math.max(12, Math.min(26, (prefs.font || 15) + d)); applyPrefs(); savePrefs(); };
+  $('#pdSmall').onclick = () => font(-1);
+  $('#pdBig').onclick = () => font(1);
+})();
+
+$('#timeClear').onclick = async () => {
+  try {
+    showState(await api('times/clear', {}));
+    if (rows.length) await rebuild();
+  } catch (e) {
+    say($('#buildMsg'), e.message, true);
+  }
+};
 
 // 붙여넣은 행의 번호가 첨부한 인시던트에 있으면 그 상세 내용을 행에 단다.
 let detailSeq = 0, detailTimer = 0;
@@ -631,6 +711,7 @@ async function importResult(body, paste) {
     lockButtons();
     showImportClear();
     touchDraft();
+    fillTimes();
     await fillDetails();
     const unknown = added.filter(r => !r.ref && (r.gubun.trim() || r.sub.trim())).length;
     say(msg, `${added.length}행을 표 끝에 넣었습니다.` + (unknown ? ` 기준표에 없는 항목 ${unknown}행.` : '') +

@@ -301,10 +301,10 @@ func TestExcelReadReference(t *testing.T) {
 	got, err := readRefRows(path)
 	must(t, err)
 	want := []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 교체", ""},
-		{"인시던트관리", "장애 점검", "OO 점검", ""},
-		{"서비스 요청관리", "OS 재설치", "OO 재설치", ""},
-		{"서비스 요청관리", "계정 생성", "OO 계정", ""},
+		{"인시던트관리", "하드웨어 교체", "OO 교체", "", false},
+		{"인시던트관리", "장애 점검", "OO 점검", "", false},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치", "", false},
+		{"서비스 요청관리", "계정 생성", "OO 계정", "", false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -337,7 +337,7 @@ func TestExcelReadReferenceRenamed(t *testing.T) {
 	})
 	got, err := readRefRows(path)
 	must(t, err)
-	want := []RefRow{{"인시던트관리", "하드웨어 교체", "OO 교체", ""}, {"서비스 요청관리", "OS 재설치", "OO 등 OO대 재설치", ""}}
+	want := []RefRow{{"인시던트관리", "하드웨어 교체", "OO 교체", "", false}, {"서비스 요청관리", "OS 재설치", "OO 등 OO대 재설치", "", false}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
@@ -348,7 +348,7 @@ func TestExcelReadReferenceRenamed(t *testing.T) {
 	})
 	got, err = readRefRows(plain)
 	must(t, err)
-	if want := []RefRow{{"인시던트관리", "장애 점검", "점검", ""}}; !reflect.DeepEqual(got, want) {
+	if want := []RefRow{{"인시던트관리", "장애 점검", "점검", "", false}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
 }

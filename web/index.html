@@ -37,6 +37,11 @@
 <h3>과거 업무량 엑셀</h3>
 <p class="sub">A~I열 순서로 읽습니다. 제목 이름은 달라도 됩니다. 제목줄과 서식을 가져오고, 제안과 중복 확인에 씁니다. 없으면 기본 제목줄로 만듭니다.</p>
 </section>
+<section class="file" data-kind="time">
+<h3>시간 데이터 엑셀</h3>
+<p class="sub">A열 세부내용, B열 시간(분). 세부내용이 같으면 기준표 D열보다 이 시간을 씁니다. 없어도 됩니다.</p>
+<div class="bar"><button type="button" id="timeClear" class="small" hidden>시간 데이터 사용 안 함</button></div>
+</section>
 </div>
 
 <h2>2 인시던트 목록과 대상</h2>
@@ -88,7 +93,8 @@
 <th>#</th><th class="bd">묶음</th><th>날짜</th><th>번호</th><th>인프라</th><th>항목(구분 · 세부내용)</th><th>작업내용(바로 수정)</th><th>처리시간(분)</th><th>요청자</th><th>부서</th><th>표시</th><th>행</th>
 </tr></thead><tbody id="b"></tbody></table>
 <p id="empty" class="sub pad">아직 만든 행이 없습니다. 인시던트 목록 파일을 첨부하고 날짜와 번호를 적으세요.</p></div>
-<aside><div class="bar"><b id="pn">상세 내용</b><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><pre id="pd">행을 누르면 K열 상세 내용이 나옵니다.</pre></aside>
+<div id="split" role="separator" aria-orientation="vertical" aria-label="상세 내용 칸 너비 조절" tabindex="0" title="끌어서 너비 조절, 두 번 누르면 기본"></div>
+<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><p id="pm" class="pmeta" hidden></p><pre id="pd">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
 </div>
 <p id="summary" class="summary" role="status"></p>
 <div class="bar"><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button><span id="genMsg" class="msg" role="status"></span></div>

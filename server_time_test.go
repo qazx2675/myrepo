@@ -103,7 +103,7 @@ func TestServerSlotsTime(t *testing.T) {
 		return post(t, s, "/api/slots", map[string]any{"detail": osDetail, "template": f.refs[2].Template, "ref": ref}, 200)
 	}
 	// 화면이 보낸 time 은 믿지 않고 저장된 기준표에서 찾는다
-	out := slot(RefRow{f.refs[2].Gubun, f.refs[2].Detail, f.refs[2].Template, "99"})
+	out := slot(RefRow{f.refs[2].Gubun, f.refs[2].Detail, f.refs[2].Template, "99", false})
 	if out["time"] != "30" || out["timeFrom"] != "ref" || out["text"] == "" {
 		t.Errorf("기준표 = %v", out)
 	}
@@ -118,7 +118,7 @@ func TestServerSlotsTime(t *testing.T) {
 	if out = slot(nil); out["time"] != "=F3" || out["timeFrom"] != "common" {
 		t.Errorf("행 없음 = %v", out)
 	}
-	if out = slot(RefRow{"없는", "행", "OO", ""}); out["time"] != "=F3" || out["timeFrom"] != "common" {
+	if out = slot(RefRow{"없는", "행", "OO", "", false}); out["time"] != "=F3" || out["timeFrom"] != "common" {
 		t.Errorf("없는 행 = %v", out)
 	}
 }

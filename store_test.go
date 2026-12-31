@@ -20,7 +20,7 @@ func TestStoreReopen(t *testing.T) {
 	}
 	err = s.Update(func(d *Data) {
 		d.RefPath = `C:\x\ref.xlsx`
-		d.Refs = []RefRow{{"가", "나", "OO 다", ""}}
+		d.Refs = []RefRow{{"가", "나", "OO 다", "", false}}
 		d.OldHist = []HistRow{{Gubun: "가", Detail: "나", Work: "작업", No: "REQ-1"}}
 		d.Known = []string{"REQ-1"}
 		d.Learned = []Learned{{Work: "작업", Gubun: "가", Detail: "나", Template: "OO 다"}}

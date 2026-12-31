@@ -15,6 +15,7 @@ type RefRow struct {
 	Detail   string `json:"detail"`
 	Template string `json:"template"`
 	Time     string `json:"time,omitempty"`
+	Timed    bool   `json:"timed,omitempty"` // Time 이 시간 데이터 엑셀의 값
 }
 
 // refKey 는 처리시간을 뺀 기준표 행이다.

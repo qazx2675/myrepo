@@ -29,7 +29,8 @@ textarea{display:block;width:100%;margin-top:6px;padding:8px;font:14px/1.6 Conso
 select,input{display:block;font:14px "Malgun Gothic",sans-serif;padding:6px 8px;border:1px solid #9aa6b5;border-radius:5px;background:#fff;color:var(--ink);min-width:110px;max-width:100%}
 .bar input{flex:1 1 220px}
 .empty{background:var(--warn)}
-main{max-width:1800px}
+main{max-width:none;margin:0}
+#settingsView.st{margin:0}
 .ver{font-size:13px;font-weight:400;color:var(--sub)}
 .need{background:var(--warn)!important}
 .notice{margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--tool);border-radius:6px;background:#f4f6fc;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -52,7 +53,9 @@ table.nobd .bd{display:none}
 #st-bundles{width:100%}
 #guide{margin-top:10px}
 #guideTable td,#guideTable th{border:1px solid var(--line);padding:3px 6px}
-.work{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:14px;align-items:start}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 8px var(--aside,380px);gap:6px;align-items:start}
+#split{align-self:stretch;cursor:col-resize;border-radius:4px;background:var(--line);touch-action:none}
+#split:hover,#split.drag{background:var(--tool)}
 .scroll{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:6px}
 .pad{padding:8px}
 table.grid{border-collapse:collapse;width:100%;font-size:13px}
@@ -84,12 +87,17 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .tag{display:inline-block;padding:0 6px;border-radius:4px;font-size:12px;font-weight:700;background:var(--warn);color:var(--warnink)}
 .tag.g{background:#e3e6eb;color:var(--ink)}
 aside{position:sticky;top:10px;border:1px solid var(--line);border-radius:6px;padding:12px;background:#fbfcfe}
-aside pre{white-space:pre-wrap;font:14px/1.7 "Malgun Gothic",sans-serif;margin:6px 0 0;max-height:60vh;overflow:auto;word-break:break-all}
+aside{min-width:0}
+aside .head{margin:0;gap:6px}
+aside .head b{margin-right:auto;font-size:15px}
+aside pre{white-space:pre-wrap;font:var(--detail,15px)/1.8 "Malgun Gothic",sans-serif;margin:8px 0 0;padding:10px 12px;max-height:calc(100vh - 170px);overflow:auto;word-break:keep-all;overflow-wrap:anywhere;background:#fff;border:1px solid var(--line);border-radius:6px}
+.pmeta{margin:6px 0 0;font-size:13px;color:var(--sub)}
+.pnote{margin:8px 0 0;padding:6px 10px;font-size:13px;background:var(--warn);color:var(--warnink);border-radius:6px}
 .summary{margin:14px 0 0;font-weight:700}
 .result{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 :focus-visible{outline:3px solid #7fa2ff;outline-offset:1px}
 /* 좁은 창에서는 상세 내용을 표 위에 고정 높이로 두어 작업내용 칸을 넓힌다 */
-@media(max-width:1400px){.work{grid-template-columns:minmax(0,1fr)}.work aside{order:-1;position:static}.work aside pre{height:72px;max-height:none}}
+@media(max-width:1400px){.work{grid-template-columns:minmax(0,1fr)}#split{display:none}.work aside{order:-1;position:static}.work aside pre{height:120px;max-height:none;resize:vertical}}
 
 /* 처리시간 칸, 날짜별 합계, 직접 더한 행 */
 .grid td.tm{white-space:nowrap;min-width:106px}

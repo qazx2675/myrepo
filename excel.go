@@ -160,6 +160,10 @@ func headerError(path string) error {
 		filepath.Base(path), headerScanRows)
 }
 
+func timesError(path string) error {
+	return fmt.Errorf("%q 파일에서 시간 데이터를 찾지 못했습니다. A열에 세부내용, B열에 시간(분)이 있는지 확인하세요", filepath.Base(path))
+}
+
 func refError(path string) error {
 	return fmt.Errorf("%q 파일에서 기준표를 찾지 못했습니다. A열 구분, B열 세부내용, C열 작업내용 순서인지 확인하세요. 제목 이름은 달라도 됩니다", filepath.Base(path))
 }

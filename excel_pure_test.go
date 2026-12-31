@@ -128,10 +128,10 @@ func TestRefRows(t *testing.T) {
 		{"서비스 요청관리", "OS 재설치 ", "OO 재설치"},
 	})
 	want := []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 교체", ""},
-		{"인시던트관리", "장애 점검", "OO 점검", ""},
-		{"인시던트관리", "장애 점검", "OO 재점검", ""},
-		{"서비스 요청관리", "OS 재설치", "OO 재설치", ""},
+		{"인시던트관리", "하드웨어 교체", "OO 교체", "", false},
+		{"인시던트관리", "장애 점검", "OO 점검", "", false},
+		{"인시던트관리", "장애 점검", "OO 재점검", "", false},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치", "", false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -141,7 +141,7 @@ func TestRefRows(t *testing.T) {
 		{"인시던트관리", "하드웨어 교체", "OO 등 OO대 교체"},
 		{"", "장애 점검", "OO 점검"},
 	})
-	want = []RefRow{{"인시던트관리", "하드웨어 교체", "OO 등 OO대 교체", ""}, {"인시던트관리", "장애 점검", "OO 점검", ""}}
+	want = []RefRow{{"인시던트관리", "하드웨어 교체", "OO 등 OO대 교체", "", false}, {"인시던트관리", "장애 점검", "OO 점검", "", false}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("제목 없음: got %v", got)
 	}
@@ -240,28 +240,28 @@ func TestRefRowsTime(t *testing.T) {
 		{"인시던트관리", "하드웨어 교체", "OO 교체", "45"}, // 같은 행이 또 나오면 처음 값을 둔다
 	})
 	want := []RefRow{
-		{"인시던트관리", "하드웨어 교체", "OO 교체", "30"},
-		{"인시던트관리", "장애 점검", "OO 점검", "=XLOOKUP(F3,기준표!B:B,기준표!D:D)"},
-		{"인시던트관리", "장애 점검", "OO 재점검", ""},
-		{"서비스 요청관리", "OS 재설치", "OO 재설치", ""},
+		{"인시던트관리", "하드웨어 교체", "OO 교체", "30", false},
+		{"인시던트관리", "장애 점검", "OO 점검", "=XLOOKUP(F3,기준표!B:B,기준표!D:D)", false},
+		{"인시던트관리", "장애 점검", "OO 재점검", "", false},
+		{"서비스 요청관리", "OS 재설치", "OO 재설치", "", false},
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q", got)
+		t.Fatalf("got %+v", got)
 	}
 	// 같은 행이 앞에는 시간이 없고 뒤에는 있으면 있는 쪽을 쓴다
 	got = refRows([][]string{{"가", "나", "OO 다", ""}, {"가", "나", "OO 다", "20"}})
 	if len(got) != 1 || got[0].Time != "20" {
-		t.Fatalf("got %q", got)
+		t.Fatalf("got %+v", got)
 	}
 	// 3열 표 (v0.2.0 형식)
 	got = refRows([][]string{{"가", "나", "OO 다"}})
 	if len(got) != 1 || got[0].Time != "" {
-		t.Fatalf("got %q", got)
+		t.Fatalf("got %+v", got)
 	}
 }
 
 func TestRefKeyIgnoresTime(t *testing.T) {
-	a, b := RefRow{"가", "나", "OO", "30"}, RefRow{"가", "나", "OO", ""}
+	a, b := RefRow{"가", "나", "OO", "30", false}, RefRow{"가", "나", "OO", "", false}
 	if a.Key() != b.Key() {
 		t.Fatal("시간이 다르면 다른 행으로 봄")
 	}

@@ -30,6 +30,12 @@ type Data struct {
 	// RefSheet 는 기준표가 든 시트의 값이다. 시간 함수가 기준표를 참조할 때 결과 파일에 넣는다. v0.2.0 자료에는 없다.
 	RefSheet *RefSheet `json:"refSheet,omitempty"`
 
+	// Times 는 시간 데이터 엑셀(세부내용, 분)이다.
+	TimePath string    `json:"timePath,omitempty"`
+	TimeRead string    `json:"timeRead,omitempty"`
+	Times    []TimeRow `json:"times,omitempty"`
+	UI       UIPrefs   `json:"ui"`
+
 	rev int64 // 저장할 때마다 늘어난다. 색인을 다시 만들지 정하는 데 쓴다
 }
 
@@ -114,7 +120,9 @@ func cloneData(d Data) Data {
 func (s *Store) Snapshot() Data {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return cloneData(s.data)
+	d := cloneData(s.data)
+	applyTimes(d.Refs, d.Times) // 복사본만 바꾼다. 파일의 기준표는 그대로다
+	return d
 }
 
 // Rev 는 지금까지 저장한 횟수다.

@@ -5,7 +5,7 @@ const Grid = (() => {
   const NEED = '확인 필요';
   const FIELDS = ['date', 'infra', 'user', 'dept']; // 글자 칸. 칸 이름은 행의 값 이름과 같다
   const hooks = {};   // changed(r): 값이 바뀜, choose(r, ref): 세부내용을 고름
-  let tbody, panelTitle, panelText, panelTest;
+  let tbody, panelTitle, panelMeta, panelText, panelNote, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
   let infraList = [];           // 설정의 인프라구분 목록
   let P = null;                 // 열려 있는 목록 상자: {row, kind: 'item'|'infra', input, items, hi}
@@ -150,7 +150,7 @@ const Grid = (() => {
   }
 
   // ---------- 처리시간 칸 ----------
-  const FROM = {ref: '기준표', common: '공통 함수', past: '과거 추정'};
+  const FROM = {times: '시간표', ref: '기준표', common: '공통 함수', past: '과거 추정'};
   // 칸에 보일 글. 함수는 함수 두 글자만 보이고 식은 설명(title)과 고칠 때 보인다.
   function timeShown(r) {
     const p = Pure.parseTime(r.time);
@@ -307,18 +307,23 @@ const Grid = (() => {
     r.ui.tr.classList.add('on');
     showPanel();
   }
+  // 상세 내용은 줄 끝 공백을 지우고 빈 줄이 여러 개면 하나로 줄여 보여 준다. 저장된 글은 그대로다.
+  const readable = s => String(s).replace(/[ \t\u00a0]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
   function showPanel() {
-    panelTest.hidden = !(active && (!active.manual || active.raw) && active.found && active.detail);
-    panelTitle.textContent = active ? (active.raw ? '붙여넣은 행' : active.manual ? '직접 더한 행' : active.no + ' 상세 내용') : '상세 내용';
-    panelText.textContent = !active ? '행을 누르면 K열 상세 내용이 나옵니다.' : active.raw ? rawDetail(active) : active.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.' :
-      active.found ? (active.detail || '(상세 내용이 비어 있습니다)') : '첨부한 파일에 이 번호가 없습니다.';
-  }
-
-  // 붙여넣은 행: 첨부한 인시던트의 내용이 먼저이고, 상태·참고는 그 아래에 붙인다.
-  function rawDetail(r) {
-    const note = [r.status, r.note].filter(Boolean).join(' / ');
-    const body = r.detail || (!r.no.trim() ? '번호가 없는 행입니다.' : '첨부한 파일에서 이 번호의 상세 내용을 찾지 못했습니다. 인시던트 목록을 첨부하면 여기에 나옵니다.');
-    return note ? body + '\n\n[상태·참고] ' + note : body;
+    const r = active;
+    panelTest.hidden = !(r && (!r.manual || r.raw) && r.found && r.detail);
+    panelTitle.textContent = r ? (r.manual && !r.raw ? '직접 더한 행' : (r.no || '번호 없음') + ' 상세 내용') : '상세 내용';
+    const meta = r ? [r.raw ? '붙여넣은 행' : '', [r.user, r.dept].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') : '';
+    panelMeta.textContent = meta;
+    panelMeta.hidden = !meta;
+    const note = r && r.raw ? [r.status, r.note].filter(Boolean).join(' / ') : '';
+    panelNote.textContent = note ? '상태·참고: ' + note : '';
+    panelNote.hidden = !note;
+    panelText.textContent = !r ? '행을 누르면 K열 상세 내용이 나옵니다.'
+      : r.raw ? (r.detail ? readable(r.detail) : !r.no.trim() ? '번호가 없는 행입니다.' : '첨부한 파일에서 이 번호의 상세 내용을 찾지 못했습니다. 인시던트 목록을 첨부하면 여기에 나옵니다.')
+      : r.manual ? '인시던트가 아닌 업무로 직접 더한 행입니다. 상세 내용이 없습니다.'
+      : r.found ? (readable(r.detail) || '(상세 내용이 비어 있습니다)') : '첨부한 파일에 이 번호가 없습니다.';
+    panelText.scrollTop = 0;
   }
 
   function renumber() {
@@ -670,6 +675,8 @@ const Grid = (() => {
       addEventListener('resize', () => closePop(true));
       panelTitle = document.querySelector('#pn');
       panelText = document.querySelector('#pd');
+      panelMeta = document.querySelector('#pm');
+      panelNote = document.querySelector('#pnote');
       panelTest = document.querySelector('#pdTest');
       panelTest.onclick = () => { if (active) Settings.openWith(active.detail); };
       tbody.addEventListener('keydown', onKeydown);

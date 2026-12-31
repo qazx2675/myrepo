@@ -75,6 +75,9 @@ func pickExcelFile(kind, dir string) (path string, err error) {
 	if kind == "hist" {
 		title = "과거 업무량 엑셀 선택"
 	}
+	if kind == "time" {
+		title = "시간 데이터 엑셀 선택"
+	}
 	filter := "엑셀 파일\x00*.xlsx;*.xlsm;*.xlsb;*.xls\x00"
 	if kind == "inc" {
 		title, filter = "인시던트 목록 파일 선택", "엑셀, CSV 파일\x00*.xlsx;*.csv;*.xls;*.xlsm;*.xlsb\x00"

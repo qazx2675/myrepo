@@ -52,6 +52,7 @@ type ExcelAPI struct {
 	ReadHistory   func(path string) ([]HistRow, error)
 	ReadIncident  func(path string) (items []CSVItem, skipped int, sheet string, err error)
 	WriteResult   func(histPath, outDir string, rows []OutRow, opt WriteOptions, now time.Time) (WriteReport, error)
+	ReadTimes     func(path string) ([]TimeRow, error)
 }
 
 // Server 는 화면과 API 를 제공한다.
@@ -103,6 +104,8 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/import", s.handleImport)
 	api.HandleFunc("POST /api/incident", s.handleIncident)
 	api.HandleFunc("POST /api/people", s.handlePeople)
+	api.HandleFunc("POST /api/times/clear", s.handleTimesClear)
+	api.HandleFunc("POST /api/ui", s.handleUI)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
 	api.HandleFunc("POST /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/draft", s.handleDraftLoad)
@@ -250,13 +253,17 @@ type fileState struct {
 type stateReply struct {
 	Version string `json:"version"`
 	csvReply
-	Refs      []RefRow  `json:"refs"` // 각 행의 time 은 기준표 4번째 칸(분이나 함수)이다
-	Ref       fileState `json:"ref"`
-	RefSheet  string    `json:"refSheet"` // 결과 파일에 넣을 기준표 시트 이름. 없으면 빈 글(기준표를 다시 읽어야 함수가 기준표를 쓸 수 있다)
-	Hist      fileState `json:"hist"`
-	Ready     bool      `json:"ready"`     // 과거 기록을 쓸 준비가 됨
-	HistError string    `json:"histError"` // 과거 기록을 쓰지 못하는 이유. 없으면 빈 글
-	Cancelled bool      `json:"cancelled"`
+	Refs     []RefRow  `json:"refs"` // 각 행의 time 은 기준표 4번째 칸(분이나 함수)이다
+	Ref      fileState `json:"ref"`
+	RefSheet string    `json:"refSheet"` // 결과 파일에 넣을 기준표 시트 이름. 없으면 빈 글(기준표를 다시 읽어야 함수가 기준표를 쓸 수 있다)
+	Hist     fileState `json:"hist"`
+	TimeFile fileState `json:"time"` // 시간 데이터 엑셀
+	// Times 는 다듬은 세부내용마다의 분이다. 붙여넣은 행의 빈 시간을 채우는 데 쓴다.
+	Times     map[string]string `json:"times"`
+	UI        UIPrefs           `json:"ui"`
+	Ready     bool              `json:"ready"`     // 과거 기록을 쓸 준비가 됨
+	HistError string            `json:"histError"` // 과거 기록을 쓰지 못하는 이유. 없으면 빈 글
+	Cancelled bool              `json:"cancelled"`
 }
 
 func (s *Server) state() stateReply {
@@ -265,6 +272,8 @@ func (s *Server) state() stateReply {
 	return stateReply{
 		Version: version, csvReply: s.csvState(), Ready: ready, HistError: msg,
 		Refs: append([]RefRow{}, d.Refs...), RefSheet: d.refSheetName(),
+		TimeFile: fileState{Path: d.TimePath, Count: len(d.Times), Time: d.TimeRead, Missing: isMissing(d.TimePath)},
+		Times:    timeMap(d.Times), UI: d.UI,
 		Ref:  fileState{Path: d.RefPath, Count: len(d.Refs), Time: d.RefTime, Missing: isMissing(d.RefPath)},
 		Hist: fileState{Path: d.HistPath, Count: d.histCount(), Time: d.HistTime, Missing: isMissing(d.HistPath)},
 	}
@@ -307,6 +316,8 @@ func (s *Server) storedPath(kind string) (path string, ok bool) {
 		return d.RefPath, true
 	case "hist":
 		return d.HistPath, true
+	case "time":
+		return d.TimePath, true
 	}
 	return "", false
 }
@@ -385,6 +396,12 @@ func (s *Server) load(w http.ResponseWriter, kind, path string) {
 					d.RefSheet = &sheet
 				}
 			})
+		}
+	} else if kind == "time" {
+		var rows []TimeRow
+		rows, err = s.xl.ReadTimes(path)
+		save = func() error {
+			return s.st.Update(func(d *Data) { d.TimePath, d.TimeRead, d.Times = path, now, rows })
 		}
 	} else {
 		var rows []HistRow
@@ -938,7 +955,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			}
 			g.Ref = &d.Refs[at]
 		}
-		if !slices.Contains([]string{"", "ref", "common", "past"}, g.TimeFrom) {
+		if !slices.Contains([]string{"", "ref", "common", "past", "times"}, g.TimeFrom) {
 			fail(w, http.StatusBadRequest, fmt.Sprintf("%d번째 행의 처리시간 출처가 올바르지 않습니다. 화면을 새로 고친 뒤 다시 만드세요", i+1))
 			return
 		}

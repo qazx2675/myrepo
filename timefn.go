@@ -349,6 +349,9 @@ func NormalizeTime(s string) (string, error) {
 // 두 번째 값은 출처로 ref, common, past 중 하나이고, 시간이 없으면 빈 글이다. past 는 행이 있을 때만 부른다.
 func chooseTime(ref *RefRow, common string, past func() (int, bool)) (text, from string) {
 	if ref != nil && ref.Time != "" {
+		if ref.Timed {
+			return ref.Time, "times"
+		}
 		return ref.Time, "ref"
 	}
 	if common != "" {
