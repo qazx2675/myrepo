@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.31.0 (fastfind 번들 임시 제외)
+- 번들에서 `fastfind` 를 잠시 뺐다. 회색 안내·Tab·help·doctor 에서도 빠진다. 도구 자체는 `fastfind` 브랜치에 그대로 있다
+- 이미 설치한 곳의 `<GOSH_HOME>/bin/fastfind` 는 install.sh 가 지우지 않으므로 직접 지운다. 따로 등록한 fastfind 데몬·cron 은 그대로다
+- 업그레이드로 바뀌는 설치 파일: bin/gosh, bin/kspart, etc/help.txt(고친 적 없으면), VERSION
+
 ## 2026-12-31 — v1.30.3 (번들 goscp: ESXi `got=NO_SHA256`)
 - ESXi 의 sh 에는 `command` 가 없어 `sha256sum` 을 못 찾던 것을 고침. 찾지 않고 바로 실행한다 (goscp-standalone 7876d69)
 - 업그레이드로 바뀌는 설치 파일: bin/goscp, bin/gosh, bin/kspart, VERSION

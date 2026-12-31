@@ -303,17 +303,13 @@ func TestListLayouts(t *testing.T) {
 	}
 }
 
-func TestArgCandsBundledFastfind(t *testing.T) {
+func TestArgCandsBundledSrvHandover(t *testing.T) {
 	s := testSession(t)
 	for _, c := range []struct {
 		words []string
 		raw   string
 		want  []string
 	}{
-		{[]string{"fastfind"}, "da", []string{"daemon"}},
-		{[]string{"fastfind", "daemon"}, "-ro", []string{"-roots"}},
-		{[]string{"fastfind", "reindex"}, "-w", []string{"-wait"}},
-		{[]string{"fastfind", "-color"}, "al", []string{"always"}},
 		{[]string{"srv_handover"}, "--au", []string{"--auto"}},
 		{[]string{"srv_handover", "cron"}, "in", []string{"install"}},
 	} {

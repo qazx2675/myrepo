@@ -125,19 +125,6 @@ ssh : -min -l -p -i -o -t -T -v -X -Y -A -L -R -D -N -f -C -q -J -F -4 -6
 ssh -o : StrictHostKeyChecking=no UserKnownHostsFile=/dev/null ConnectTimeout= ServerAliveInterval= BatchMode=yes PasswordAuthentication=no
 ssh -l : @user
 scp : -r -p -P -i -o -v -q -C -3 -4 -6 -l
-fastfind : daemon search status reindex index -i -E -F -r -a -n -l -c -A -B -C -color -max -sock -idx -h --help
-fastfind daemon : -roots -at -idx -sock -interval -no-nfs -xdev -max-size-mb -local-workers -nfs-workers -nfs-timeout -nfs-delay -exclude-dirs -exclude-exts -v
-fastfind search : -i -E -F -r -a -n -name -text -regex -A -B -C -l -c -color -max -sock -idx
-fastfind status : -sock
-fastfind reindex : -sock -wait
-fastfind index : -roots -out -no-nfs -xdev -max-size-mb
-fastfind daemon|index -roots : @dir
-fastfind daemon|search|status|reindex -sock : @file
-fastfind daemon|search -idx : @file
-fastfind index -out : @file
-fastfind -sock|-idx : @file
-fastfind search -color : auto always never
-fastfind -color : auto always never
 kspart : -h -version
 srv_handover : check cron --auto --reset -v -h
 srv_handover cron : install remove
