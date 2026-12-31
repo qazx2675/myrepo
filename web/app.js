@@ -446,20 +446,49 @@ async function rebuild(oldRows, manualRecs) {
 }
 $('#targets').addEventListener('input', schedule);
 
-// 붙여넣은 행의 빈 시간을 시간 데이터로 채운다. 사용자가 친 시간과 지운 칸은 건드리지 않는다.
-function fillTimes() {
+// 붙여넣은 행의 빈 시간을 채운다. 시간 데이터가 먼저고, 없으면 그 행의 기준표 행에서 새 행과 같은 순서(기준표, 공통 함수, 과거)로 얻는다.
+// 받은 시간, 사용자가 친 시간, 지운 칸은 건드리지 않는다.
+const squashName = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+
+// 붙여넣은 행에 맞는 기준표 행. 연결된 행이 없으면 세부내용 이름이 같은 행 가운데 구분, 작업내용이 같은 것을 먼저 고른다.
+function rawRef(r) {
+  if (r.ref) return r.ref;
+  const k = squashName(r.sub);
+  if (!k) return null;
+  const same = refs.filter(x => squashName(x.detail) === k);
+  const gubun = same.filter(x => squashName(x.gubun) === squashName(r.gubun));
+  const list = gubun.length ? gubun : new Set(same.map(x => x.gubun)).size === 1 ? same : [];
+  return list.find(x => squashName(x.template) === squashName(r.text)) || list[0] || null;
+}
+
+function setRawTime(r, time, from) {
+  if (time === r.time) return false;
+  r.time = time;
+  r.timeFrom = time ? from : '';
+  Grid.refresh(r);
+  updateDay(r.date);
+  return true;
+}
+
+async function fillTimes() {
   let changed = false;
+  const ask = new Map(); // 기준표 행마다 한 번만 묻는다
   for (const r of rows) {
-    if (!r.raw || r.edited.time || r.time && r.timeFrom !== 'times') continue;
-    const detail = r.ref ? r.ref.detail : r.sub;
-    const k = detail.replace(/\s+/g, '').toLowerCase();
-    const t = k && Object.hasOwn(times, k) ? times[k] : '';
-    if (t === r.time) continue;
-    r.time = t;
-    r.timeFrom = t ? 'times' : '';
-    Grid.refresh(r);
-    updateDay(r.date);
-    changed = true;
+    if (!r.raw || r.edited.time || r.time && !r.timeFrom) continue;
+    const t = squashName(r.ref ? r.ref.detail : r.sub);
+    if (t && Object.hasOwn(times, t)) { changed = setRawTime(r, times[t], 'times') || changed; continue; }
+    const ref = rawRef(r);
+    if (!ref) { changed = setRawTime(r, '', '') || changed; continue; }
+    const key = JSON.stringify([ref.gubun, ref.detail, ref.template]);
+    if (!ask.has(key)) ask.set(key, {ref, list: []});
+    ask.get(key).list.push(r);
+  }
+  for (const {ref, list} of ask.values()) {
+    let out;
+    try { out = await api('slots', {detail: '', template: ref.template, ref}); } catch { continue; }
+    for (const r of list) {
+      if (rows.includes(r) && !r.edited.time && !(r.time && !r.timeFrom)) changed = setRawTime(r, out.time || '', out.timeFrom || '') || changed;
+    }
   }
   if (changed) { summarize(); touchDraft(); }
 }

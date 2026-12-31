@@ -441,15 +441,22 @@ func ReadReference(path string) ([]RefRow, RefSheet, error) {
 			return with(wb, "Worksheets", func(sheets *ole.IDispatch) error {
 				var first []RefRow
 				firstAt, outAt := 0, 0
-				for i, n := 1, int(getNum(sheets, "Count")); i <= n && out == nil; i++ {
+				n := int(getNum(sheets, "Count"))
+				// 블록 모양 시트가 있으면 앞에 다른 시트가 있어도 그 시트를 쓴다
+				for i := 1; i <= n && out == nil; i++ {
 					err := with(sheets, "Item", func(ws *ole.IDispatch) error {
 						block, ok, err := readBlockSheet(ws)
-						if err != nil || ok {
-							if err == nil {
-								out, outAt = block, i
-							}
-							return err
+						if ok && err == nil {
+							out, outAt = block, i
 						}
+						return err
+					}, i)
+					if err != nil {
+						return err
+					}
+				}
+				for i := 1; i <= n && out == nil; i++ {
+					err := with(sheets, "Item", func(ws *ole.IDispatch) error {
 						got, err := readRefSheetRows(ws)
 						if err != nil {
 							return err

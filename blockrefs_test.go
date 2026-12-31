@@ -34,6 +34,10 @@ func TestBlockRefs(t *testing.T) {
 	if _, ok, err := blockRefs(blockGrid("a\tb\tc\td")); !ok || err == nil || !strings.Contains(err.Error(), "D열") {
 		t.Fatal(err)
 	}
+	// 제목 줄이 덜 갖춰지면 알려 준다
+	if _, ok, err := blockRefs(parsePaste("구분\na\n세부내용\tx\n작업내용\nw")); !ok || err == nil || !strings.Contains(err.Error(), "세부내용") {
+		t.Fatal(ok, err)
+	}
 	// 기존 양식(제목 한 줄에 구분, 세부내용, 작업내용)은 블록이 아니다
 	if _, ok, _ := blockRefs([][]string{{"구분", "세부내용", "작업내용"}, {"a", "b", "c"}}); ok {
 		t.Fatal("기존 양식을 블록으로 읽음")

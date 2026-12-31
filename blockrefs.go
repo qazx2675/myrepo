@@ -11,6 +11,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -44,7 +45,22 @@ func findBlocks(grid [][]string) (sub, work int, ok bool) {
 func blockRefs(grid [][]string) (out []RefRow, ok bool, err error) {
 	subAt, workAt, ok := findBlocks(grid)
 	if !ok {
-		return nil, false, nil
+		// 제목 줄이 둘 이상 있는데 블록이 다 갖춰지지 않았으면, 다른 모양으로 잘못 읽지 말고 알려 준다
+		var has, missing []string
+		for _, name := range []string{colGubun, colDetail, colWork} {
+			if slices.ContainsFunc(grid, func(line []string) bool { return blockMarker(line, name) }) {
+				has = append(has, name)
+			} else {
+				missing = append(missing, name)
+			}
+		}
+		if len(has) < 2 {
+			return nil, false, nil
+		}
+		if len(missing) > 0 {
+			return nil, true, fmt.Errorf("A열에 '%s' 만 적힌 줄이 없습니다. 그 줄의 다른 칸은 비워 두세요", strings.Join(missing, "', '"))
+		}
+		return nil, true, fmt.Errorf("A열의 제목 줄이 구분, 세부내용, 작업내용 차례가 아닙니다")
 	}
 	cell := func(r, c int) string { return strings.TrimSpace(cellAt(grid[r], c)) }
 	blank := func(r int) bool { return strings.TrimSpace(strings.Join(grid[r], "")) == "" }
