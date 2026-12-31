@@ -1851,3 +1851,11 @@ async function start() {
   await rebuild(recs.filter(x => !x.manual && x !== auto).map(recToOld), recs.filter(x => x.manual));
 }
 start();
+
+// ---------- ? 설명과 펼침 목록: 밖을 누르거나 Esc 로 닫는다 ----------
+const openTips = () => document.querySelectorAll('details.tip[open], details.features[open]');
+document.addEventListener('pointerdown', e => { for (const d of openTips()) if (!d.contains(e.target)) d.open = false; });
+document.addEventListener('keydown', e => {
+  const d = e.key === 'Escape' && e.target.closest && e.target.closest('details.tip[open], details.features[open]');
+  if (d) { d.open = false; d.querySelector('summary').focus(); }
+});

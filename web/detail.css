@@ -41,3 +41,23 @@ header button{font:700 14px "Malgun Gothic",sans-serif;padding:4px 10px;cursor:p
 ::highlight(wl-item){background-color:#bfdbfe;color:#111}
 
 .like{position:fixed;z-index:14;pointer-events:none;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f1f3f7;color:#6b7280;border:1px solid #c5ccd8;border-radius:4px;padding:1px 8px;font-size:13px}
+
+/* ===== 본 화면과 같은 부품 모양. 글씨는 반투명에서도 읽히게 검고 굵게 둔다 ===== */
+body{padding:0 0 12px}
+body>:is(h1,p,pre){margin-inline:14px}
+header{gap:6px 14px;padding:8px 14px;background:#f3f4f6;border-bottom:1px solid #8d959f}
+header button,.modes button,.teach button,.teach select{height:30px;padding:0 12px;font-size:13px;line-height:1;border:1px solid #8d959f;border-radius:3px;background:#fff;color:var(--ink)}
+header button:hover,.teach button:hover{background:#e3e6ea}
+header input{accent-color:#1f6b45}
+header input[type=checkbox]{width:16px;height:16px;margin:0}
+.modes button,.modes button:first-of-type,.modes button:last-of-type{border-radius:0;box-shadow:none}
+.modes button:first-of-type{border-radius:3px 0 0 3px}
+.modes button:last-of-type{border-radius:0 3px 3px 0}
+.modes button[data-m]:not([data-m=""])::before{content:"";display:inline-block;width:8px;height:8px;margin-right:5px;vertical-align:1px;background:var(--dot)}
+.modes button[data-m=all]{--dot:#7c3aed;box-shadow:none}.modes button[data-m=host]{--dot:#15803d;box-shadow:none}.modes button[data-m=count]{--dot:#c2410c;box-shadow:none}.modes button[data-m=item]{--dot:#1d4ed8;box-shadow:none}
+.modes button[aria-pressed=true]::before{background:#fff!important}
+.teach{margin:0;border:0;border-bottom:2px solid #1d4ed8;border-radius:0;padding:10px 14px}
+#teachGo{background:#1f6b45;border-color:#1f6b45;color:#fff}
+#teachGo:hover{background:#17553a}
+#count{border-radius:3px}
+:focus-visible{outline:2px solid #1d4ed8;outline-offset:1px}

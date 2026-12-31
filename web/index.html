@@ -7,6 +7,7 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/look.css">
 <script src="/pure.js" defer></script>
 <script src="/grid.js" defer></script>
 <script src="/complete.js" defer></script>
@@ -15,8 +16,9 @@
 </head>
 <body>
 <main id="mainView">
-<div class="topbar"><h1>업무정리툴 <span id="ver" class="ver"></span></h1><button type="button" id="openSettings">설정</button></div>
-<p class="sub">인시던트 목록 파일(엑셀 xlsx, CSV)과 날짜·번호 목록으로 새 업무량 엑셀의 행을 만듭니다. 기존 엑셀과 목록 파일은 읽기만 합니다.</p>
+<header class="topbar"><h1>업무정리툴 <span id="ver" class="ver"></span></h1>
+<details class="tip"><summary aria-label="업무정리툴 설명">?</summary><p class="sub">인시던트 목록 파일(엑셀 xlsx, CSV)과 날짜·번호 목록으로 새 업무량 엑셀의 행을 만듭니다. 기존 엑셀과 목록 파일은 읽기만 합니다.</p></details>
+<button type="button" id="openSettings">설정</button></header>
 <p id="fatal" class="msg error" role="alert" hidden></p>
 <div id="resume" class="notice" hidden>
 <span>이어서 수정합니다.</span>
@@ -27,30 +29,35 @@
 <span id="restartMsg" class="msg" role="status"></span>
 </div>
 
+<div class="shell">
+<div class="inputs">
+<section class="sec sec-files">
 <h2>1 파일</h2>
 <div class="card" id="files">
 <section class="file" data-kind="ref">
 <h3>기준표 엑셀</h3>
-<p class="sub">A열 구분, B열 세부내용, C열 작업내용 순서나, 구분·세부내용·작업내용 블록 모양이면 됩니다.</p>
+<details class="tip"><summary aria-label="기준표 엑셀 설명">?</summary><p class="sub">A열 구분, B열 세부내용, C열 작업내용 순서나, 구분·세부내용·작업내용 블록 모양이면 됩니다.</p></details>
 </section>
 <section class="file" data-kind="hist">
 <h3>과거 업무량 엑셀</h3>
-<p class="sub">A~I열 순서로 읽습니다. 제목 이름은 달라도 됩니다. 제목줄과 서식을 가져오고, 제안과 중복 확인에 씁니다. 없으면 기본 제목줄로 만듭니다.</p>
+<details class="tip"><summary aria-label="과거 업무량 엑셀 설명">?</summary><p class="sub">A~I열 순서로 읽습니다. 제목 이름은 달라도 됩니다. 제목줄과 서식을 가져오고, 제안과 중복 확인에 씁니다. 없으면 기본 제목줄로 만듭니다.</p></details>
 </section>
 <section class="file" data-kind="time">
 <h3>시간 데이터 엑셀</h3>
-<p class="sub">A열 세부내용, B열 시간(분). 세부내용이 같으면 기준표 D열보다 이 시간을 씁니다. 없어도 됩니다.</p>
-<div class="bar"><button type="button" id="timeClear" class="small" hidden>시간 데이터 사용 안 함</button></div>
+<details class="tip"><summary aria-label="시간 데이터 엑셀 설명">?</summary><p class="sub">A열 세부내용, B열 시간(분). 세부내용이 같으면 기준표 D열보다 이 시간을 씁니다. 없어도 됩니다.</p></details>
+<div class="bar timeoff"><button type="button" id="timeClear" class="small" hidden>시간 데이터 사용 안 함</button></div>
 </section>
 </div>
+</section>
 
+<section class="sec sec-list">
 <h2>2 인시던트 목록과 대상</h2>
 <div class="two">
 <div class="card" id="drop">
-<p><b>인시던트 목록 파일 (xlsx, CSV)</b></p>
+<div class="lab"><b>인시던트 목록 파일</b> <span class="sub">xlsx, CSV</span>
+<details class="tip"><summary aria-label="목록 파일 설명">?</summary><p class="sub">여러 개를 한꺼번에 고를 수 있습니다. 보안(DRM) 파일은 엑셀로 열어 읽습니다. 첨부로 안 되면 [원본 위치에서 읽기]로 고르세요.</p></details></div>
 <div class="drop">
-<p>내려받은 엑셀(xlsx)이나 CSV 파일을 여기에 끌어다 놓거나 [파일 첨부]를 누르세요. 여러 개를 한꺼번에 고를 수 있습니다.</p>
-<p class="sub">보안(DRM) 파일은 엑셀로 열어 읽습니다. 첨부로 안 되면 [원본 위치에서 읽기]로 고르세요.</p>
+<p>파일을 여기에 끌어다 놓거나 [파일 첨부]를 누르세요.</p>
 <div class="bar center"><button type="button" id="csvPick">파일 첨부</button><button type="button" id="csvOrig">원본 위치에서 읽기</button><button type="button" id="csvClear" disabled>첨부 비우기</button></div>
 <input type="file" id="csvInput" accept=".xlsx,.csv" multiple hidden>
 </div>
@@ -58,17 +65,19 @@
 <p id="csvTotal" class="sub" role="status"></p>
 <p id="csvMsg" class="msg" role="status"></p>
 </div>
-<div class="card">
-<label for="targets"><b>날짜 인시던트번호</b> <span class="sub">한 줄에 하나. 적은 순서와 같은 번호 중복을 그대로 씁니다.</span></label>
-<textarea id="targets" rows="8" spellcheck="false" placeholder="2026-12-18 REQ1112222"></textarea>
+<div class="card tg">
+<div class="lab"><label for="targets"><b>날짜 인시던트번호</b> <span class="sub">한 줄에 하나</span></label>
+<details class="tip"><summary aria-label="날짜 번호 목록 설명">?</summary><p class="sub">적은 순서와 같은 번호 중복을 그대로 씁니다.</p></details></div>
+<textarea id="targets" rows="6" spellcheck="false" placeholder="2026-12-18 REQ1112222"></textarea>
 <p id="buildMsg" class="msg" role="status"></p>
 <ul id="warnings" class="warnings"></ul>
 </div>
 </div>
 
 <div class="card" id="imp">
-<p><b>결과 9열 붙여넣기</b> <span class="sub">날짜, 인프라구분, 구분, 세부내용, 작업내용, 처리시간, 요청자, 부서, 번호 순서. 빈 칸과 빈 줄은 그대로 넣습니다.</span></p>
-<textarea id="paste" rows="3" spellcheck="false" placeholder="엑셀에서 A열부터 셀을 복사한 뒤 여기를 누르고 Ctrl+V"></textarea>
+<div class="lab"><b>결과 9열 붙여넣기</b>
+<details class="tip"><summary aria-label="결과 붙여넣기 설명">?</summary><p class="sub">날짜, 인프라구분, 구분, 세부내용, 작업내용, 처리시간, 요청자, 부서, 번호 순서. 빈 칸과 빈 줄은 그대로 넣습니다.</p></details></div>
+<textarea id="paste" rows="2" spellcheck="false" placeholder="엑셀에서 A열부터 셀을 복사한 뒤 여기를 누르고 Ctrl+V"></textarea>
 <div class="bar"><button type="button" id="impPick">결과 파일 첨부(xlsx, TSV)</button><button type="button" id="impGuide" aria-expanded="false">추천 양식</button><button type="button" id="impClear" hidden>붙여넣은 행 지우기</button>
 <input type="file" id="impInput" accept=".xlsx,.tsv,.txt,.csv" hidden></div>
 <p id="impMsg" class="msg" role="status"></p>
@@ -78,25 +87,27 @@
 <div class="bar"><button type="button" id="guideCopy">양식 복사(제목과 예시)</button><span id="guideMsg" class="msg" role="status"></span></div>
 </div>
 </div>
+</section>
+</div>
 
+<section class="sec sec-edit">
 <h2>3 확인하고 수정</h2>
 <div class="card" id="step3">
-<div class="bar"><b id="sum"></b>
-<label class="inline"><input type="checkbox" id="only"> 확인 필요한 행만 보기</label>
-<button type="button" id="addManual" class="small">+ 직접 행 추가</button>
-<button type="button" id="lock3" class="small" aria-pressed="false">화면 고정</button>
-<details class="features"><summary>자동 기능 켜고 끄기</summary><div id="features"></div></details>
-<span id="saveMsg" class="msg" role="status"></span></div>
+<div class="cmd">
+<div class="grp g-sum"><b id="sum"></b><span id="saveMsg" class="msg" role="status"></span></div>
+<div class="grp g-row"><span class="tool"><button type="button" id="addManual" class="small">+ 직접 행 추가</button><details class="tip"><summary aria-label="직접 행 추가 설명">?</summary><p class="sub">인시던트 목록에 없는 업무를 표에 한 줄 더합니다. 지금 누른 행 바로 아래에 생기고 날짜는 그 행과 같습니다. 잘못 더했으면 Ctrl+Z 로 없앱니다.</p></details></span><span class="tool"><button type="button" id="balance" class="small">하루 목표 맞추기</button><details class="tip"><summary aria-label="하루 목표 맞추기 설명">?</summary><p class="sub">시간이 남는 날의 행을 모자란 날로 옮겨 하루 목표(설정 5번, 처음 값 450분)를 채웁니다. 무엇을 옮길지 먼저 보여 주고, [적용]을 눌러야 바뀝니다. 바꾼 뒤에는 [맞추기 되돌리기]로 되돌립니다.</p></details></span><button type="button" id="balUndo" class="small" hidden>맞추기 되돌리기</button></div>
+<div class="grp g-view">
+<span class="tool"><button type="button" id="lock3" class="small" aria-pressed="false">화면 고정</button><details class="tip"><summary aria-label="화면 고정 설명">?</summary><p class="sub">3번 표를 화면에 가득 채우고 1번과 2번은 가립니다. 긴 표를 볼 때 씁니다. [고정 풀기]를 누르면 원래대로 돌아옵니다.</p></details></span>
+<span class="tool"><details class="features"><summary>자동 기능 켜고 끄기</summary><div id="features"></div></details><details class="tip"><summary aria-label="자동 기능 켜고 끄기 설명">?</summary><p class="sub">항목 학습, 회색 제안, 자동 행 추가 같은 기능을 하나씩 켜고 끕니다. 체크를 빼면 꺼집니다. 다음에 프로그램을 켜도 그대로입니다.</p></details></span>
+<span class="tool"><label class="inline"><input type="checkbox" id="only"> 확인 필요한 행만 보기</label><details class="tip"><summary aria-label="확인 필요한 행만 보기 설명">?</summary><p class="sub">빈 칸이나 OO 가 남은 행, 확실하지 않은 행만 보이고 나머지는 숨깁니다. 지우는 것이 아닙니다. 체크를 빼면 모두 보이고, 엑셀은 숨긴 행까지 모두 만듭니다.</p></details></span></div>
+</div>
 <div id="autoBar" class="notice learn" role="status" hidden><b id="autoText"></b> <button type="button" id="autoClose">닫기</button></div>
 <div id="learnBar" class="notice learn" role="status" hidden><b id="learnText"></b> <button type="button" id="learnCancel" class="primary">취소</button> <button type="button" id="learnClose">닫기</button></div>
 <div id="reviewBar" class="notice review" role="status" hidden><b id="reviewText"></b> <button type="button" id="reviewGo" class="small primary">이대로 만들기</button> <button type="button" id="reviewClose" class="small">닫기</button></div>
-<div id="days" class="days" role="status" aria-label="날짜별 처리시간 합계"></div>
-<div class="bar balbar"><button type="button" id="balance" class="small">하루 목표 맞추기</button><button type="button" id="balUndo" class="small" hidden>맞추기 되돌리기</button><span id="balMsg" class="msg" role="status"></span></div>
 <div id="balBox" class="notice balbox" hidden><b id="balTitle"></b><ul id="balList"></ul>
 <div class="bar"><button type="button" id="balApply" class="small primary">적용</button><button type="button" id="balCancel" class="small">취소</button></div></div>
-<p class="sub keys" id="keysShort" hidden><kbd>F2</kbd> 수정 · <kbd>↑↓←→</kbd> <kbd>Enter</kbd> <kbd>Tab</kbd> 이동 · 수정 중 <kbd>Tab</kbd> 다음 OO · <kbd>Alt+↓</kbd> 목록 · <kbd>Ctrl+Z</kbd> 되돌리기 <button type="button" id="keysMore" class="small">단축키 더 보기</button></p>
-<p class="sub keys" id="keysFull">엑셀처럼: 누르면 셀 선택, <kbd>F2</kbd>·두 번 누르면 수정, 글자를 치면 덮어쓰기 · <kbd>↑↓←→</kbd> 이동 <kbd>Tab</kbd> 오른쪽 <kbd>Enter</kbd> 아래 <kbd>Shift+방향키</kbd>·끌기 범위 <kbd>Ctrl+C/X/V</kbd> <kbd>Delete</kbd> <kbd>Ctrl+D</kbd> 아래로 채우기 <kbd>Ctrl+Z</kbd> 되돌리기 <kbd>Alt+↓</kbd> 목록 <kbd>/이름</kbd>+<kbd>Tab</kbd> 명령 <kbd>→</kbd> 회색 제안 받기 <kbd>Alt+Enter</kbd>·<kbd>Ctrl +</kbd> 행 추가 <kbd>Ctrl -</kbd> 행 삭제 · 수정 중 작업내용의 <kbd>Tab</kbd> 은 다음 OO <button type="button" id="keysLess" class="small" hidden>단축키 접기</button></p>
-<p class="sub"><mark class="lg">노랑</mark> 채울 자리 <mark class="lg auto">파랑</mark> K열에서 자동으로 채운 값 <mark class="lg inf">회색</mark> 인프라 자리(Tab은 건너뛰고, 클릭하면 수정)</p>
+<div class="dayline"><div id="days" class="days" role="status" aria-label="날짜별 처리시간 합계"></div><span id="balMsg" class="msg" role="status"></span>
+<p class="sub colors"><mark class="lg">노랑</mark> 채울 자리 <mark class="lg auto">파랑</mark> K열에서 자동으로 채운 값 <mark class="lg inf">회색</mark> 인프라 자리(Tab은 건너뛰고, 클릭하면 수정)</p></div>
 <div class="work">
 <div class="scroll"><table class="grid nobd"><thead><tr>
 <th>#</th><th class="bd">묶음</th><th>날짜</th><th>번호</th><th>인프라</th><th>항목(구분 · 세부내용)</th><th>작업내용(바로 수정)</th><th>처리시간(분)</th><th>요청자</th><th>부서</th><th>표시</th><th>행</th>
@@ -105,14 +116,17 @@
 <div id="split" role="separator" aria-orientation="vertical" aria-label="상세 내용 칸 너비 조절" tabindex="0" title="끌어서 너비 조절, 두 번 누르면 기본"></div>
 <aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><span id="pdModes" class="modes" role="group" aria-label="드래그 판단" title="이 창에서 숫자 0~4 로도 바꿉니다"><span class="lbl">드래그</span><button type="button" data-m="" aria-pressed="true">끔</button><button type="button" data-m="all" aria-pressed="false">통합</button><button type="button" data-m="host" aria-pressed="false">호스트</button><button type="button" data-m="count" aria-pressed="false">대수</button><button type="button" data-m="item" aria-pressed="false">작업</button></span><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>낱말 끌어 가르치기</button></div><div id="teachBox" class="teach" hidden><p><b>① 아래 글에서 낱말을 끌어 고르세요</b></p><div id="teachChips" class="chips" aria-live="polite"></div><div class="bar"><label for="teachItem">②</label><select id="teachItem"></select><button type="button" id="teachGo" class="primary">③ 학습</button><button type="button" id="teachClose">닫기</button></div><p id="teachMsg" class="msg" role="status"></p></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd" tabindex="0">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
 </div>
-<p id="summary" class="summary" role="status"></p>
-<div class="bar"><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button><span id="genMsg" class="msg" role="status"></span></div>
+<div class="keyline"><p class="sub keys" id="keysShort" hidden><kbd>F2</kbd> 수정 · <kbd>↑↓←→</kbd> <kbd>Enter</kbd> <kbd>Tab</kbd> 이동 · 수정 중 <kbd>Tab</kbd> 다음 OO · <kbd>Alt+↓</kbd> 목록 · <kbd>Ctrl+Z</kbd> 되돌리기 <button type="button" id="keysMore" class="small">단축키 더 보기</button></p>
+<p class="sub keys" id="keysFull">엑셀처럼: 누르면 셀 선택, <kbd>F2</kbd>·두 번 누르면 수정, 글자를 치면 덮어쓰기 · <kbd>↑↓←→</kbd> 이동 <kbd>Tab</kbd> 오른쪽 <kbd>Enter</kbd> 아래 <kbd>Shift+방향키</kbd>·끌기 범위 <kbd>Ctrl+C/X/V</kbd> <kbd>Delete</kbd> <kbd>Ctrl+D</kbd> 아래로 채우기 <kbd>Ctrl+Z</kbd> 되돌리기 <kbd>Alt+↓</kbd> 목록 <kbd>/이름</kbd>+<kbd>Tab</kbd> 명령 <kbd>→</kbd> 회색 제안 받기 <kbd>Alt+Enter</kbd>·<kbd>Ctrl +</kbd> 행 추가 <kbd>Ctrl -</kbd> 행 삭제 · 수정 중 작업내용의 <kbd>Tab</kbd> 은 다음 OO <button type="button" id="keysLess" class="small" hidden>단축키 접기</button></p></div>
+<div class="foot"><p id="summary" class="summary" role="status"></p><span id="genMsg" class="msg" role="status"></span><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button></div>
 <ul id="genWarn" class="genwarn" role="alert"></ul>
 <div id="result" class="result" hidden>
 <p><strong id="outName"></strong> 파일을 만들었습니다. <span id="outNote"></span></p>
 <div class="bar"><button type="button" data-open="file">파일 열기</button><button type="button" data-open="folder">폴더 열기</button><span id="openMsg" class="msg" role="status"></span></div>
 <p class="sub">기존 엑셀은 바꾸지 않았습니다. 되돌리려면 만든 파일을 지우면 됩니다.</p>
 </div>
+</div>
+</section>
 </div>
 </main>
 
