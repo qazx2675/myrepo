@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.31.1 (번들 toolhub v0.4.2: 삭제한 스크립트 추천 제거)
+- 저장소에서 삭제한 `os_check_final_annotated.sh` 가 mn·mnc 추천작업에 계속 나오던 것을 뺌 (master 4f0f91a). 설정 체크는 `config_check` 를 쓴다. 고친 dir.conf·recommend.conf 는 그대로
+- 업그레이드로 바뀌는 설치 파일: bin/toolhub, bin/gosh, bin/kspart, VERSION
+
 ## 2026-12-31 — v1.31.0 (fastfind 번들 임시 제외)
 - 번들에서 `fastfind` 를 잠시 뺐다. 회색 안내·Tab·help·doctor 에서도 빠진다. 도구 자체는 `fastfind` 브랜치에 그대로 있다
 - 이미 설치한 곳의 `<GOSH_HOME>/bin/fastfind` 는 install.sh 가 지우지 않으므로 직접 지운다. 따로 등록한 fastfind 데몬·cron 은 그대로다
