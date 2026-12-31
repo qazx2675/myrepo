@@ -660,6 +660,7 @@ else
   CANON_FINAL="$CANON_DIR"
 fi
 
+# ESXi 의 sh 에는 command 가 없어 0 이 되고, 여러 파일은 하나씩 보낸다
 HAS_TAR=0
 if command -v tar >/dev/null 2>&1; then
   HAS_TAR=1
@@ -717,17 +718,23 @@ func runPreflight(ctx context.Context, client *ssh.Client, m *sourceManifest, to
 	}, nil
 }
 
+// ESXi 의 sh 에는 command 내장 명령이 없어 `command -v` 로 찾으면 있는 도구도 못 찾는다.
+// 그래서 찾지 않고 바로 실행해 64자리 해시가 나온 것을 쓴다.
 const sha256ShHelper = `
 goscp_sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
-  elif command -v sha256 >/dev/null 2>&1; then
-    sha256 -q "$1"
-  elif command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 "$1" | awk '{print $NF}'
-  else
-    echo "NO_SHA256"
+  H=$(sha256sum "$1" 2>/dev/null) || H=""
+  H=${H%% *}
+  if [ "${#H}" != "64" ]; then
+    H=$(sha256 -q "$1" 2>/dev/null) || H=""
   fi
+  if [ "${#H}" != "64" ]; then
+    H=$(openssl dgst -sha256 "$1" 2>/dev/null) || H=""
+    H=${H##* }
+  fi
+  if [ "${#H}" != "64" ]; then
+    H="NO_SHA256"
+  fi
+  echo "$H"
 }
 `
 
