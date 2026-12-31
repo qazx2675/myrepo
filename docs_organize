@@ -30,8 +30,8 @@ DEFAULT_THINK = "low"
 DEFAULT_THREADS = 6
 # 컨텍스트 길이: 0이면 문서 길이에 따라 4096/8192/16384/32768 자동 조정
 DEFAULT_NUM_CTX = 0
-# 건당(청크당) Ollama 응답 대기 초 (기본 3600초 = 60분)
-DEFAULT_TIMEOUT = 3600
+# 건당(청크당) Ollama 응답 대기 초 (기본 10800초 = 180분 = 3시간)
+DEFAULT_TIMEOUT = 10800
 # 긴 문서 자동 분할 기준 글자 수 (0이면 분할하지 않고 1회 호출)
 DEFAULT_CHUNK_CHARS = 12000
 # Glimmer 1.5 권장 샘플링 파라미터
@@ -213,7 +213,7 @@ def call_ollama_chat(
     think="low",
     threads=6,
     num_ctx=4096,
-    timeout=3600,
+    timeout=DEFAULT_TIMEOUT,
     temperature=DEFAULT_TEMPERATURE,
     top_k=DEFAULT_TOP_K,
     top_p=DEFAULT_TOP_P,
@@ -328,7 +328,7 @@ def build_arg_parser():
     p.add_argument("--think", choices=THINK_LEVELS, default=os.environ.get("THINK_LEVEL", DEFAULT_THINK), help="추론 강도 (기본: %s)" % DEFAULT_THINK)
     p.add_argument("--threads", type=int, default=DEFAULT_THREADS, help="num_thread (기본: %d)" % DEFAULT_THREADS)
     p.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="num_ctx (기본: 0=자동 4096~32768)")
-    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="청크당 응답 대기 초 (기본: %d, 60분)" % DEFAULT_TIMEOUT)
+    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="청크당 응답 대기 초 (기본: %d, 3시간)" % DEFAULT_TIMEOUT)
     p.add_argument("--chunk-chars", type=int, default=DEFAULT_CHUNK_CHARS, help="긴 문서 자동 분할 기준 글자 수 (기본: %d, 0=분할안함)" % DEFAULT_CHUNK_CHARS)
     p.add_argument("--prompt", default="", help="추가 정리 지시사항 (예: '운영 매뉴얼 형식으로 정리')")
     p.add_argument("--no-stream", action="store_true", help="스트리밍 출력 비활성화")

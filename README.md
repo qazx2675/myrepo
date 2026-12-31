@@ -169,7 +169,7 @@ bash script.sh --mode ai --prompt-mode compact --think medium \
 # 호출 없이 분할·컨텍스트·프롬프트 미리보기
 ./docs_organize memo.txt --dry-run
 ```
-- 기본 모델 `muse-glimmer-1.5:local-6c-r`, `think=low`, `num_thread=6`, `num_ctx` 자동(`4096`~`32768`), 긴 문서(`12,000자` 초과) 자동 분할 처리, `Ctrl+C` 중단 시 `.partial.md` 임시 저장.
+- 기본 모델 `muse-glimmer-1.5:local-6c-r`, `think=low`, `num_thread=6`, `num_ctx` 자동(`4096`~`32768`), 타임아웃 `10800초(3시간)`, 긴 문서(`12,000자` 초과) 자동 분할 처리, `Ctrl+C` 중단 시 `.partial.md` 임시 저장.
 
 ## Laya (`laya-multilingual`, 322M) FP32 ONNX (Go, 선택 사항)
 `laya-go/`에는 Go 단일 실행 파일(`laya-runner`), `lib/libonnxruntime.so.1.32.0`, 소스 코드, 패치(`worklog_laya_adapter.patch`)가 포함되어 있습니다. (대용량 `dist/` 분할 모델 압축 파일은 브랜치 용량 관리를 위해 제거되었습니다. 모델이 준비된 경우 `laya-go/models/multilingual/`에 배치 후 `bash install.sh && ./laya-runner`로 실행할 수 있습니다.)
