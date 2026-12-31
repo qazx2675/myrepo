@@ -1,8 +1,8 @@
-// 업무량 자동완성: 인시던트 목록 파일(xlsx, CSV)과 날짜·번호 목록으로 팀 업무량 엑셀의 새 행을 만든다.
+// 업무정리툴: 인시던트 목록 파일(xlsx, CSV)과 날짜·번호 목록으로 팀 업무량 엑셀의 새 행을 만든다.
 //
 // 점검용 실행(창을 열지 않고 고정 포트와 자료 폴더 사용. 여전히 127.0.0.1 과 토큰만 허용):
 //
-//	worklog-autofill.exe -no-window -port 18080 -data C:\임시\worklog
+//	업무정리툴.exe -no-window -port 18080 -data C:\임시\worklog
 //
 // 토큰이 든 주소를 표준 출력에 한 줄로 쓴다. 창이 없어도 10분 동안 요청이 없으면 끝난다.
 package main
@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.14.0"
+const version = "0.14.1"
 
 func main() {
 	noWindow := flag.Bool("no-window", false, "창을 열지 않고 주소만 출력 (점검용)")

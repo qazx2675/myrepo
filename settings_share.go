@@ -325,11 +325,11 @@ func parseShare(b []byte) (*shareFile, error) {
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(b, &raw) != nil {
-		return nil, badFile("업무량 자동완성 설정 파일이 아닙니다 (JSON 형식이 아님)")
+		return nil, badFile("업무정리툴 설정 파일이 아닙니다 (JSON 형식이 아님)")
 	}
 	var kind string
 	if json.Unmarshal(raw["kind"], &kind) != nil || kind != shareKind {
-		return nil, badFile("업무량 자동완성 설정 파일이 아닙니다")
+		return nil, badFile("업무정리툴 설정 파일이 아닙니다")
 	}
 	var ver float64
 	if json.Unmarshal(raw["version"], &ver) != nil || ver < 1 || ver != float64(int(ver)) {

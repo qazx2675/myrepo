@@ -677,7 +677,7 @@ const Settings = (() => {
     e.target.value = '';
     if (!f) return;
     opener = $('imp');
-    if (f.size > MAX_FILE) { toast('파일이 1MB보다 큽니다. 업무량 자동완성 설정 파일이 아닙니다'); return; }
+    if (f.size > MAX_FILE) { toast('파일이 1MB보다 큽니다. 업무정리툴 설정 파일이 아닙니다'); return; }
     await settle();
     const r = await call('settings/import/preview', f, true); // 파일 그대로 보낸다. 글자 부호는 서버가 확인한다
     if (!r.ok) { toast(r.data.error); return; }

@@ -143,5 +143,5 @@ func shellOpen(path string, inFolder bool) error {
 // alert 는 화면을 띄울 수 없을 때 오류를 알린다.
 func alert(msg string) {
 	m, _ := syscall.UTF16PtrFromString(msg)
-	procMessageBox.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(utf16z("업무량 자동완성"))), 0x10|0x10000)
+	procMessageBox.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(utf16z("업무정리툴"))), 0x10|0x10000)
 }
