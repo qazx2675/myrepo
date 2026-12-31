@@ -408,6 +408,17 @@ func importUnsure(note string) bool {
 	return false
 }
 
+// uniqueGubun 은 이 세부내용이 한 구분에만 있는지 본다.
+func uniqueGubun(refs []RefRow, detail string) bool {
+	gubun := map[string]bool{}
+	for _, x := range refs {
+		if squash(x.Detail) == squash(detail) {
+			gubun[squash(x.Gubun)] = true
+		}
+	}
+	return len(gubun) == 1
+}
+
 // handleImport 는 붙여넣은 글(?paste=1)이나 파일 바이트를 행으로 바꾼다. 아무것도 저장하지 않는다.
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	b, err := io.ReadAll(r.Body)
@@ -431,7 +442,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		if g == "" && d == "" {
 			continue
 		}
-		if at := slices.IndexFunc(refs, func(x RefRow) bool { return x.Gubun == g && x.Detail == d }); at >= 0 {
+		if at := slices.IndexFunc(refs, func(x RefRow) bool { return squash(x.Detail) == squash(d) && (g == "" || squash(x.Gubun) == squash(g)) }); at >= 0 && (g != "" || uniqueGubun(refs, d)) {
 			rows[i].Ref = &refs[at]
 		}
 	}

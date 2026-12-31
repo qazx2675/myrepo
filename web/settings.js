@@ -452,8 +452,32 @@ const Settings = (() => {
     const options = (id, values) => $(id).replaceChildren(...[...new Set(values)].map(v => Object.assign(h('option'), {value: v})));
     options('gubuns', known.map(x => x.gubun));
     options('details', known.map(x => x.detail));
+    const items2 = lines.filter(l => { const p = Grid.parseBundle(l); return !p || p.work === undefined; });
+    const works = lines.filter(l => !items2.includes(l));
+    const save = (line, cells) => mutate(n => { const at = n.bundles.indexOf(line); if (at >= 0) n.bundles[at] = cells.map(c => c.value.trim()).join('\t'); }, 'bundles');
+    const delCell = line => {
+      const td = h('td');
+      td.append(button('삭제', '', () => mutate(n => { n.bundles = n.bundles.filter(x => x !== line); }, 'bundles')));
+      return td;
+    };
+    $('workList').tBodies[0].replaceChildren(...works.map(line => {
+      const p = Grid.parseBundle(line), tr = h('tr');
+      const cells = [['묶음이름', p.name], ['작업내용', p.work]].map(([label, value]) => {
+        const i = Object.assign(h('input'), {type: 'text', value, spellcheck: false});
+        i.setAttribute('aria-label', label);
+        return i;
+      });
+      for (const i of cells) {
+        i.onchange = () => save(line, cells);
+        const td = h('td');
+        td.append(i);
+        tr.append(td);
+      }
+      tr.append(delCell(line));
+      return tr;
+    }));
     let bad = 0;
-    const rowsOf = lines.map(line => {
+    const rowsOf = items2.map(line => {
       const p = Grid.parseBundle(line) || {name: '', key: '', gubun: line, detail: ''};
       const hit = known.find(x => Grid.tight(x.gubun + x.detail) === p.key);
       const gubun = hit ? hit.gubun : p.gubun, detail = hit ? hit.detail : p.detail;
@@ -468,24 +492,22 @@ const Settings = (() => {
         return i;
       });
       for (const i of cells) {
-        i.onchange = () => {
-          const next = cells.map(c => c.value.trim()).join('\t');
-          mutate(n => { const at = n.bundles.indexOf(line); if (at >= 0) n.bundles[at] = next; }, 'bundles');
-        };
+        i.onchange = () => save(line, cells);
         const td = h('td');
         td.append(i);
         tr.append(td);
       }
       const state = h('td', why ? 'bad' : 'ok', why || (known.length ? '같음' : ''));
-      const del = h('td');
-      del.append(button('삭제', '', () => mutate(n => { n.bundles = n.bundles.filter(x => x !== line); }, 'bundles')));
-      tr.append(state, del);
+      tr.append(state, delCell(line));
       return tr;
     });
     box.tBodies[0].replaceChildren(...rowsOf);
-    box.hidden = $('clearB').hidden = !lines.length;
-    $('bundleNote').textContent = !lines.length ? '' : !known.length ? '기준표를 선택하면 다른 줄을 표시합니다.'
-      : bad ? `${lines.length}줄 중 ${bad}줄이 기준표와 다릅니다. 빨간 줄의 칸을 고치세요.` : `${lines.length}줄 모두 기준표와 같습니다.`;
+    box.hidden = !items2.length;
+    $('workList').hidden = !works.length;
+    $('clearB').hidden = !lines.length;
+    $('bundleNote').textContent = !items2.length ? '' : !known.length ? '기준표를 선택하면 다른 줄을 표시합니다.'
+      : bad ? `항목 묶음 ${items2.length}줄 중 ${bad}줄이 기준표와 다릅니다. 빨간 줄의 칸을 고치세요.` : `항목 묶음 ${items2.length}줄 모두 기준표와 같습니다.`;
+    $('bundleNote').hidden = !$('bundleNote').textContent;
   }
 
   async function saveBundles() {

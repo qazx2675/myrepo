@@ -305,13 +305,31 @@ function rawRow(x) {
   return r;
 }
 
+// 기준표의 같은 항목인지는 구분과 세부내용으로만 본다. 작업내용은 고칠 수 있는 글이라 판정에 쓰지 않는다.
+// 구분이 비어 있으면 그 세부내용이 한 구분에만 있을 때 찾는다. 작업내용이 같은 줄이 있으면 그 줄을 고른다.
+function namedRef(gubun, detail, text) {
+  const d = squashName(detail), g = squashName(gubun);
+  if (!d) return null;
+  const list = refs.filter(x => squashName(x.detail) === d && (!g || squashName(x.gubun) === g));
+  if (!g && new Set(list.map(x => x.gubun)).size > 1) return null;
+  return list.find(x => squashName(x.template) === squashName(text)) || list[0] || null;
+}
+
+// 기준표를 다시 읽어 작업내용이 바뀌어도 행의 항목이 이어지게 한다.
+function relink(r) {
+  const same = r.ref && refs.find(x => Grid.sameRef(x, r.ref));
+  if (same) r.ref = same;
+  else if (r.ref) r.ref = namedRef(r.ref.gubun, r.ref.detail, r.text);
+  else if (r.raw) r.ref = namedRef(r.gubun, r.sub, r.text);
+}
+
 // 같은 번호·같은 차례의 옛 행에서 사용자가 고친 값만 이어받는다. 나머지는 새로 받은 값을 쓴다.
 function mergeRow(r, o) {
   if (!o) return r;
   const oe = o.edited;
   for (const f of ['date', 'infra', 'user', 'dept']) if (oe[f]) { r[f] = o[f]; r.edited[f] = true; }
   r.moved = !!o.moved;
-  const mine = o.ref ? refs.find(x => Grid.sameRef(x, o.ref)) : null;
+  const mine = o.ref ? refs.find(x => Grid.sameRef(x, o.ref)) || namedRef(o.ref.gubun, o.ref.detail, o.text) : null;
   if (oe.ref && (o.ref ? mine : o.gubun === null || refs.some(x => x.gubun === o.gubun))) {
     r.edited.ref = true;
     r.unsure = false;
@@ -388,7 +406,7 @@ function manualFromRec(rec) {
   if (['ref', 'common', 'past', 'times'].includes(rec.timeFrom)) r.timeFrom = rec.timeFrom;
   r.edited.time = rec.timeEdited === true;
   r.moved = rec.moved === true;
-  r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || null : null;
+  r.ref = rec.ref ? refs.find(x => Grid.sameRef(x, rec.ref)) || namedRef(rec.ref.gubun, rec.ref.detail, r.text) : null;
   r.gubun = r.ref ? r.ref.gubun : typeof rec.gubun === 'string' ? rec.gubun : null;
   if (rec.raw === true) {
     r.raw = r.edited.text = true;
@@ -430,6 +448,7 @@ async function rebuild(oldRows, manualRecs) {
     const byKey = new Map([...made, ...manuals].map(r => [r.key, r]));
     rows = Pure.placeManual(made.map(r => r.key), manuals).map(k => byKey.get(k));
     if (rows.some(r => r.moved)) rows = Pure.sortByDate(rows); // 날짜를 옮겨 맞춘 표는 날짜순을 지킨다
+    rows.forEach(relink);
     Grid.render(rows);
     renderDays();
     $('#empty').hidden = rows.length > 0;
@@ -821,6 +840,7 @@ async function importResult(body, paste) {
     await Grid.idle();
     if (rows.length + data.rows.length > MAX_ROWS) throw fail(`표는 ${MAX_ROWS}행까지입니다. 지금 ${rows.length}행, 넣을 것 ${data.rows.length}행입니다.`, 0);
     const added = data.rows.map(rawRow);
+    added.forEach(relink);
     rows = rows.concat(added);
     Grid.render(rows);
     renderDays();

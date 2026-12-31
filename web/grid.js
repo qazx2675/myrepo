@@ -23,8 +23,10 @@ const Grid = (() => {
     return e;
   }
 
-  // ---------- 묶음 ("구분 탭 세부내용 탭 묶음이름", 또는 "구분 세부내용 [묶음이름]") ----------
-  let bundleLines = [], bundles = []; // bundles: {name, row}
+  // ---------- 묶음 ----------
+  // 항목 묶음: "구분 탭 세부내용 탭 묶음이름" 또는 "구분 세부내용 [묶음이름]". 맨 왼쪽 묶음 칸에서 고른다.
+  // 작업내용 묶음: "묶음이름 탭 작업내용" 두 칸. 작업내용 칸의 목록에서 고른다.
+  let bundleLines = [], bundles = [], workBundles = []; // bundles: {name, row}, workBundles: {name, work}
 
   const tight = s => String(s).replace(/[\s·|]+/g, '').toLowerCase();
   const BUNDLE_RE = /^(.*)\[([^\[\]]*)\]\s*$/;
@@ -32,6 +34,7 @@ const Grid = (() => {
   const parseBundle = line => {
     if (line.includes('\t')) { // 엑셀에서 복사한 칸. 마지막이 묶음이름이라 이름에는 어떤 글자도 된다
       const c = line.split('\t').map(v => v.trim()).filter(Boolean);
+      if (c.length === 2) return {name: c[0], work: c[1]};
       return c.length < 2 ? null : {name: c[c.length - 1], key: tight(c.slice(0, -1).join('')), gubun: c[0], detail: c.slice(1, -1).join(' ')};
     }
     const m = BUNDLE_RE.exec(line);
@@ -39,12 +42,13 @@ const Grid = (() => {
   };
   const bundleMisses = (lines, list) => {
     const known = new Set(list.map(x => tight(x.gubun + x.detail)));
-    return lines.filter(l => { const b = parseBundle(l); return !b || !known.has(b.key); });
+    return lines.filter(l => { const b = parseBundle(l); return !b || b.work === undefined && !known.has(b.key); });
   };
   function buildBundles() {
     const found = [];
+    workBundles = bundleLines.map(parseBundle).filter(b => b && b.work !== undefined);
     for (const line of bundleLines) {
-      const b = parseBundle(line), row = b ? refs.findIndex(x => tight(x.gubun + x.detail) === b.key) : -1;
+      const b = parseBundle(line), row = b && b.work === undefined ? refs.findIndex(x => tight(x.gubun + x.detail) === b.key) : -1;
       if (row >= 0 && !found.some(f => f.name === b.name && f.row === row)) found.push({name: b.name, row});
     }
     const many = name => found.filter(f => f.name === name).length > 1;
@@ -375,8 +379,8 @@ const Grid = (() => {
   // 작업내용 칸의 목록: 그 행의 구분·세부내용에 있는 작업내용만. 항목을 아직 안 골랐으면 항목 목록이다.
   function workEntries(r) {
     const key = r.ref ? tight(r.ref.gubun + r.ref.detail) : r.raw && r.sub ? tight((r.gubun || '') + r.sub) : '';
-    if (!key) return itemEntries(r, '');
-    const out = [];
+    const out = workBundles.map(b => ({i: -2, work: b.work, label: `${b.name} : ${b.work}`, cur: b.work === r.text}));
+    if (!key) return [...out, ...itemEntries(r, '')];
     refs.forEach((x, i) => {
       if (tight(x.gubun + x.detail) === key && x.template.trim()) out.push({i, label: x.template, cur: !!r.ref && sameRef(x, r.ref)});
     });
@@ -418,7 +422,11 @@ const Grid = (() => {
     const frag = document.createDocumentFragment();
     const scored = items.filter(e => e.points !== undefined).length;
     let sepA = false, sepB = false;
+    const hasWork = items.some(e => e.work !== undefined);
     items.forEach((e, k) => {
+      if (hasWork && (k === 0 || e.work === undefined && items[k - 1].work !== undefined)) {
+        frag.append(el('div', {className: 'sep', textContent: e.work !== undefined ? '작업내용 묶음' : '기준표'}));
+      }
       if (scored && e.points !== undefined && !sepA) { sepA = true; frag.append(el('div', {className: 'sep', textContent: '점수가 높은 순'})); }
       if (scored && e.points === undefined && e.i !== -1 && !sepB) { sepB = true; frag.append(el('div', {className: 'sep', textContent: '그 밖의 항목(기준표 순서)'})); }
       const o = el('div', {className: 'opt' + (e.cur ? ' cur' : '')}, el('span', {className: 'lab', textContent: e.label}));
@@ -461,6 +469,16 @@ const Grid = (() => {
       r.edited.user = r.edited.dept = true;
       r.ui.user.value = r.user;
       r.ui.dept.value = r.dept;
+      refresh(r);
+      hooks.changed(r);
+    } else if (e.work !== undefined) { // 작업내용 묶음: 글만 바꾼다
+      if (e.work === r.text) return;
+      r.undo = r.text ? {text: r.text, auto: r.auto, inf: r.inf} : null;
+      r.text = e.work;
+      r.auto = [];
+      r.inf = null;
+      r.tv++;
+      r.edited.text = true;
       refresh(r);
       hooks.changed(r);
     } else if (kind === 'item') {

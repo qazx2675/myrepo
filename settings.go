@@ -11,7 +11,7 @@ import (
 const (
 	defaultTarget  = 450
 	maxBundles     = 1000
-	maxBundleRunes = 300
+	maxBundleRunes = 1000
 	maxInfra       = 200
 	maxPhrases     = 1000
 	maxInfraRunes  = 100
