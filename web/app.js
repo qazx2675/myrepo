@@ -129,6 +129,11 @@ function showState(st) {
     const s = f.state = st[f.kind];
     f.path.textContent = s.path || '선택한 파일이 없습니다.';
     f.info.textContent = s.path ? `${s.count.toLocaleString()}행, ${s.time}에 읽음` : '';
+    if (f.kind === 'time' && s.path) { // 이름이 다르면 채워지지 않으므로 몇 개가 맞는지 보여 준다
+      const names = new Set(refs.map(x => squashName(x.detail)));
+      const hit = Object.keys(times).filter(k => names.has(k)).length;
+      f.info.append(el('br'), el('span', {className: hit ? '' : 'need', textContent: `기준표 세부내용과 이름이 같은 것: ${hit.toLocaleString()}개`}));
+    }
     if (f.kind === 'hist' && st.histError) f.info.append(el('br'), el('span', {className: 'need', textContent: st.histError}));
     if (s.missing) {
       f.info.append(el('br'), el('span', {className: 'need',
@@ -446,7 +451,7 @@ async function rebuild(oldRows, manualRecs) {
 }
 $('#targets').addEventListener('input', schedule);
 
-// 붙여넣은 행의 빈 시간을 채운다. 시간 데이터가 먼저고, 없으면 그 행의 기준표 행에서 새 행과 같은 순서(기준표, 공통 함수, 과거)로 얻는다.
+// 빈 시간을 채운다. 시간 데이터가 먼저고, 없으면 그 행의 기준표 행에서 새 행과 같은 순서(기준표, 공통 함수, 과거)로 얻는다.
 // 받은 시간, 사용자가 친 시간, 지운 칸은 건드리지 않는다.
 const squashName = s => String(s || '').replace(/\s+/g, '').toLowerCase();
 
@@ -461,7 +466,7 @@ function rawRef(r) {
   return list.find(x => squashName(x.template) === squashName(r.text)) || list[0] || null;
 }
 
-function setRawTime(r, time, from) {
+function setTime(r, time, from) {
   if (time === r.time) return false;
   r.time = time;
   r.timeFrom = time ? from : '';
@@ -474,11 +479,13 @@ async function fillTimes() {
   let changed = false;
   const ask = new Map(); // 기준표 행마다 한 번만 묻는다
   for (const r of rows) {
-    if (!r.raw || r.edited.time || r.time && !r.timeFrom) continue;
+    if (r.edited.time || r.time && !r.timeFrom) continue;
     const t = squashName(r.ref ? r.ref.detail : r.sub);
-    if (t && Object.hasOwn(times, t)) { changed = setRawTime(r, times[t], 'times') || changed; continue; }
+    if (t && Object.hasOwn(times, t)) { changed = setTime(r, times[t], 'times') || changed; continue; }
+    // 인시던트 행은 받은 시간이 있으면 두고, 빈 칸은 기준표 행이 있을 때만 채운다
+    if (!r.raw && (r.time || !r.ref)) continue;
     const ref = rawRef(r);
-    if (!ref) { changed = setRawTime(r, '', '') || changed; continue; }
+    if (!ref) { changed = setTime(r, '', '') || changed; continue; }
     const key = JSON.stringify([ref.gubun, ref.detail, ref.template]);
     if (!ask.has(key)) ask.set(key, {ref, list: []});
     ask.get(key).list.push(r);
@@ -487,7 +494,7 @@ async function fillTimes() {
     let out;
     try { out = await api('slots', {detail: '', template: ref.template, ref}); } catch { continue; }
     for (const r of list) {
-      if (rows.includes(r) && !r.edited.time && !(r.time && !r.timeFrom)) changed = setRawTime(r, out.time || '', out.timeFrom || '') || changed;
+      if (rows.includes(r) && !r.edited.time && !(r.time && !r.timeFrom)) changed = setTime(r, out.time || '', out.timeFrom || '') || changed;
     }
   }
   if (changed) { summarize(); touchDraft(); }
@@ -625,7 +632,7 @@ async function choose(r, ref) {
       r.edited.text = false;
       Grid.applyInfra(r); // 고른 인프라 값은 새 글에도 넣는다
     }
-    if (!r.edited.time) { r.time = out.time || ''; r.timeFrom = out.timeFrom || ''; } // 사용자가 넣은 시간은 그대로 둔다
+    if (!r.edited.time || !r.time) { r.edited.time = false; r.time = out.time || ''; r.timeFrom = out.timeFrom || ''; } // 사용자가 넣은 시간은 그대로 두고 빈 칸은 채운다
   } catch (e) {
     if (seq !== r.seq) return;
     say($('#genMsg'), e.message, true);
@@ -647,13 +654,15 @@ function applyBundle(r, ref) {
   r.ref = ref;
   r.gubun = ref.gubun;
   if (r.raw) r.sub = ref.detail;
-  r.edited.ref = r.edited.text = r.edited.time = true; // 다시 만들어도 지금 값을 지킨다
+  r.edited.ref = r.edited.text = true; // 다시 만들어도 지금 값을 지킨다
+  r.edited.time = !!r.time; // 시간은 있으면 두고, 빈 칸이면 아래에서 채운다
   r.unsure = r.ok = r.needSlots = r.needTime = false;
   r.undo = null;
   Grid.refresh(r);
   updateDay(r.date);
   summarize();
   touchDraft();
+  fillTimes();
 }
 
 // ---------- 날짜별 처리시간 합계 (보여 주기만 한다. 시간을 바꾸지 않는다) ----------
