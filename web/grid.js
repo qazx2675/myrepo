@@ -618,15 +618,7 @@ const Grid = (() => {
       done.push(r);
     }
     if (!done.length) return;
-    undoFill = () => {
-      for (const [r, old] of before) {
-        const now = r.date;
-        Object.assign(r, old);
-        r.tv++;
-        r.seq++;
-        if (rows.includes(r)) { refresh(r); hooks.changed(r, now); }
-      }
-    };
+    undoFill = () => restoreRows(before);
   }
 
   function onSelectStart(e) {
@@ -649,6 +641,234 @@ const Grid = (() => {
     select(dragFrom, at);
   }
 
+  // ---------- 셀 커서 (엑셀처럼) ----------
+  // 칸의 상태는 input.dataset.mode 다. 없으면 선택(글 전체를 골라 둠), 'enter' 는 치기 시작해 덮어쓰는 중,
+  // 'edit' 는 F2 나 두 번 눌러 고치는 중이다. 선택·덮어쓰기에서는 방향키가 칸을 옮기고, 고치는 중에는 커서를 옮긴다.
+  const isCell = t => !!cellAt_(t);
+  function setMode(t, mode) {
+    if (mode) t.dataset.mode = mode; else delete t.dataset.mode;
+  }
+  const atEnd = t => t.setSelectionRange(t.value.length, t.value.length);
+  const allSelected = t => t.selectionStart === 0 && t.selectionEnd === t.value.length;
+  function beginEdit(t) {
+    if (t.dataset.mode === 'edit') return;
+    if (!t.dataset.mode) t.dataset.was = t.value; // Esc 로 되돌릴 값
+    setMode(t, 'edit');
+    atEnd(t);
+  }
+  function beginEnter(t) {
+    if (t.dataset.mode) return;
+    t.dataset.was = t.value;
+    if (!allSelected(t)) t.select(); // 치는 글이 지금 값을 덮어쓴다
+    setMode(t, 'enter');
+  }
+  function goCell(r, c) {
+    const box = boxOf(r, c);
+    if (!box) return false;
+    box.focus();
+    box.select();
+    r.ui.tr.scrollIntoView({block: 'nearest'});
+    return true;
+  }
+  // at 에서 (dr, dc) 쪽의 다음 칸. 가려진 행, 없는 칸(직접 더하지 않은 행의 번호), 가려진 묶음 열은 건너뛴다.
+  function nextCell(at, dr, dc) {
+    let {r, c} = at;
+    if (dr) {
+      let tr = r.ui.tr;
+      while ((tr = neighbor(tr, dr))) if (boxOf(tr._r, c)) return {r: tr._r, c};
+      return null;
+    }
+    const nobd = tbody.closest('table').classList.contains('nobd');
+    for (let i = COLS.indexOf(c) + dc; i >= 0 && i < COLS.length; i += dc) {
+      if (!(nobd && COLS[i] === 'bundle') && boxOf(r, COLS[i])) return {r, c: COLS[i]};
+    }
+    return null;
+  }
+  // (dr, dc) 쪽 끝 칸
+  function edgeCell(at, dr, dc) {
+    let cur = at, n;
+    while ((n = nextCell(cur, dr, dc))) cur = n;
+    return cur;
+  }
+
+  // 선택 상태의 키. 처리했으면 true.
+  function cellKey(e, t) {
+    const at = cellAt_(t);
+    if (!at) return false;
+    const editing = t.dataset.mode === 'edit';
+    if (e.key === 'F2') { e.preventDefault(); closePop(false); if (editing) { setMode(t, ''); t.select(); } else beginEdit(t); return true; }
+    if (e.key === 'Escape') {
+      if (t.dataset.mode) { // 고치던 것을 버린다
+        e.preventDefault();
+        const was = t.dataset.was;
+        if (was !== undefined && t.value !== was) { t.value = was; t.dispatchEvent(new Event('input', {bubbles: true})); }
+        closePop(true);
+        setMode(t, '');
+        t.select();
+        return true;
+      }
+      if (sel) { select_none(); return true; }
+      return false;
+    }
+    if (e.altKey || e.metaKey) return false;
+    const arrows = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]};
+    const d = arrows[e.key];
+    if (d && !editing) {
+      e.preventDefault();
+      if (e.shiftKey) { // 범위 넓히기
+        const a = sel ? sel.a : at, b = sel ? sel.b : at;
+        const n = e.ctrlKey ? edgeCell(b, ...d) : nextCell(b, ...d);
+        if (n) { select(a, n); n.r.ui.tr.scrollIntoView({block: 'nearest'}); }
+        return true;
+      }
+      const n = e.ctrlKey ? edgeCell(at, ...d) : nextCell(at, ...d);
+      select_none();
+      if (n) goCell(n.r, n.c); else { setMode(t, ''); t.select(); }
+      return true;
+    }
+    if ((e.key === 'Home' || e.key === 'End') && !editing && !e.shiftKey) {
+      e.preventDefault();
+      const n = edgeCell(at, 0, e.key === 'Home' ? -1 : 1);
+      select_none();
+      goCell(n.r, n.c);
+      return true;
+    }
+    if (e.ctrlKey) return false;
+    if (e.key === 'Tab' && !(editing && at.c === 't' && leftover(t.value).length)) {
+      const step = e.shiftKey ? -1 : 1;
+      let n = nextCell(at, 0, step);
+      if (!n) { const tr = neighbor(at.r.ui.tr, step); if (tr) n = edgeCell({r: tr._r, c: at.c}, 0, -step); }
+      select_none();
+      if (n) { e.preventDefault(); goCell(n.r, n.c); return true; }
+      return false; // 표의 끝이면 브라우저가 밖으로 옮긴다
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const n = nextCell(at, e.shiftKey ? -1 : 1, 0);
+      select_none();
+      if (n) goCell(n.r, n.c); else { setMode(t, ''); t.select(); }
+      return true;
+    }
+    if (!editing && !t.dataset.mode && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault();
+      clearCells(at);
+      return true;
+    }
+    if (e.key.length === 1) beginEnter(t); // 글자를 치면 덮어쓴다
+    return false;
+  }
+
+  // ---------- 지우기, 복사, 붙여넣기 ----------
+  const targets = at => {
+    const s = selection();
+    return s && (s.rows.length > 1 || s.cols.length > 1) ? s : {rows: [at.r], cols: [at.c]};
+  };
+  const cellText = (r, c) => c === 'time' ? r.time : (boxOf(r, c) || {value: ''}).value;
+
+  // r 의 c 칸을 v 로 바꾼다. 바꿨으면 true. 항목과 묶음은 이름이 같은 것이 있을 때만 바꾸고 다른 칸은 그대로 둔다.
+  function setCell(r, c, v) {
+    const box = boxOf(r, c);
+    if (!box) return false;
+    v = String(v);
+    if (c === 'bundle') {
+      const b = bundles.find(x => x.label === v.trim());
+      if (b) hooks.bundle(r, refs[b.row]);
+      return !!b;
+    }
+    if (c === 'i') {
+      if (!v.trim()) { if (!r.ref && !r.gubun) return false; hooks.choose(r, null); return true; }
+      const i = labels.findIndex(x => x === v.trim());
+      if (i < 0) return false;
+      hooks.bundle(r, refs[i]);
+      return true;
+    }
+    if (cellText(r, c) === v) return false;
+    const prev = r.date;
+    if (c === 't') {
+      r.auto = shiftAuto(r.auto, r.text, v);
+      if (r.inf) r.inf = shiftAuto([r.inf], r.text, v)[0] || null;
+      r.text = v;
+      r.tv++;
+      r.edited.text = true;
+      r.needSlots = false;
+    } else if (c === 'time') {
+      r.time = v;
+      r.timeFrom = '';
+      r.edited.time = true;
+    } else if (c === 'no') {
+      r.no = v;
+    } else {
+      r[c] = v;
+      r.edited[c] = true;
+      if (c === 'infra') applyInfra(r);
+    }
+    refresh(r);
+    hooks.changed(r, c === 'date' ? prev : undefined);
+    return true;
+  }
+
+  function undoable(list, change) {
+    const before = list.map(r => [r, snapshotRow(r)]);
+    if (!change()) return;
+    undoFill = () => restoreRows(before);
+  }
+  function restoreRows(before) {
+    for (const [r, old] of before) {
+      const now = r.date;
+      Object.assign(r, old);
+      r.tv++;
+      r.seq++;
+      if (rows.includes(r)) { refresh(r); hooks.changed(r, now); }
+    }
+  }
+
+  function clearCells(at) {
+    const s = targets(at);
+    closePop(false);
+    undoable(s.rows, () => {
+      let any = false;
+      for (const r of s.rows) for (const c of s.cols) if (c !== 'bundle') any = setCell(r, c, '') || any;
+      return any;
+    });
+    const box = boxOf(at.r, at.c);
+    if (box) box.select();
+  }
+
+  // 선택 상태에서만 칸 단위로 복사하고 붙여넣는다. 고치는 중에는 브라우저 그대로다.
+  function onCopy(e) {
+    const t = e.target, at = cellAt_(t);
+    if (!at || t.dataset.mode) return;
+    const s = targets(at);
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', s.rows.map(r => s.cols.map(c => cellText(r, c).replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n'));
+    if (e.type === 'cut') clearCells(at);
+  }
+  function onPaste(e) {
+    const t = e.target, at = cellAt_(t);
+    if (!at || t.dataset.mode) return;
+    e.preventDefault();
+    closePop(false);
+    const data = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n$/, '').split('\n').map(l => l.split('\t'));
+    const s = targets(at), one = data.length === 1 && data[0].length === 1;
+    let list, cols;
+    if (one) { list = s.rows; cols = s.cols; } // 값 하나는 고른 칸 모두에
+    else {
+      const start = rows.indexOf(s.rows[0]);
+      list = rows.slice(start).filter(r => r.ui && !r.ui.tr.hidden).slice(0, data.length);
+      cols = COLS.slice(COLS.indexOf(s.cols[0]));
+    }
+    undoable(list, () => {
+      let any = false;
+      list.forEach((r, i) => {
+        (one ? cols : cols.slice(0, data[i].length)).forEach((c, j) => { any = setCell(r, c, one ? data[0][0] : data[i][j]) || any; });
+      });
+      return any;
+    });
+    if (!one && (list.length > 1 || data[0].length > 1)) select(at, {r: list.at(-1), c: cols[Math.min(data[0].length, cols.length) - 1]});
+    const box = boxOf(at.r, at.c);
+    if (box) box.select();
+  }
+
   // ---------- 키보드 ----------
   const visible = tr => !tr.hidden;
   function neighbor(tr, dir, test) {
@@ -662,6 +882,8 @@ const Grid = (() => {
   function pick(tr, back) {
     const t = tr._r.ui.t, m = leftover(t.value);
     t.focus();
+    t.dataset.was = t.value;
+    setMode(t, 'edit');
     const h = back ? m.at(-1) : m[0];
     if (h) t.setSelectionRange(h[0], h[1]);
     else t.setSelectionRange(t.value.length, t.value.length);
@@ -671,7 +893,10 @@ const Grid = (() => {
   function onKeydown(e) {
     const t = e.target, c = t.dataset && t.dataset.c;
     if (!c) return;
-    if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중에는 움직이지 않는다
+    if (e.isComposing || e.keyCode === 229) { // 한글 조합 중에는 움직이지 않는다
+      if (isCell(t)) beginEnter(t);
+      return;
+    }
     const tr = t.closest('tr');
     if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyD') { // 한글 자판에서도 되게 code 로 본다
       e.preventDefault(); // 브라우저의 즐겨찾기
@@ -679,28 +904,20 @@ const Grid = (() => {
       if (at) { closePop(true); fillDown(at); }
       return;
     }
-    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.code === 'KeyZ' && undoFill) {
+    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.code === 'KeyZ' && undoFill && t.dataset.mode !== 'edit') {
       e.preventDefault();
       undoFill();
       undoFill = null;
       return;
     }
     if (popKey(e)) return;
-    if (e.shiftKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && cellAt_(t)) { // 범위 넓히기
-      e.preventDefault();
-      const a = sel ? sel.a : cellAt_(t), b = sel ? sel.b : a;
-      const next = neighbor(b.r.ui.tr, e.key === 'ArrowDown' ? 1 : -1);
-      if (next) { select(a, {r: next._r, c: b.c}); next.scrollIntoView({block: 'nearest'}); }
-      return;
-    }
-    if (e.key === 'Escape' && sel) { select_none(); return; }
     if ((c === 'i' || c === 'infra' || c === 't' || c === 'bundle') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
       e.preventDefault();
       openPop(tr._r, c === 'infra' || c === 'bundle' ? c : 'item', t, '');
       return;
     }
     tabbing = e.key === 'Tab';
-    if (e.key === 'Tab' && c === 't' && !e.ctrlKey && !e.altKey) {
+    if (e.key === 'Tab' && c === 't' && !e.ctrlKey && !e.altKey && t.dataset.mode === 'edit' && leftover(t.value).length) { // 고치는 중의 Tab 은 OO 를 옮겨 다닌다
       const m = leftover(t.value);
       const h = e.shiftKey ? m.filter(x => x[1] <= t.selectionStart).at(-1) : m.find(x => x[0] >= t.selectionEnd);
       if (h) { e.preventDefault(); t.setSelectionRange(h[0], h[1]); return; }
@@ -713,42 +930,26 @@ const Grid = (() => {
       hooks.add(tr._r);
       return;
     }
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    let dir = 0;
-    if (e.key === 'Enter') dir = e.shiftKey ? -1 : 1;
-    else if (t.tagName !== 'SELECT' && !e.shiftKey) dir = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-    if (!dir) return;
-    e.preventDefault();
-    const n = neighbor(tr, dir);
-    if (!n) return;
-    if (c === 't') { pick(n); return; }
-    const x = n.querySelector(`[data-c="${c}"]`);
-    if (!x) return; // 번호 글 상자는 직접 더한 행에만 있다
-    x.focus();
-    if (x.select) x.select();
-    n.scrollIntoView({block: 'nearest'});
+    cellKey(e, t);
   }
 
   function onFocusin(e) {
     const t = e.target, tr = t.closest && t.closest('tr');
     if (!tr || !tr._r) return;
     activate(tr._r);
-    if ((t.dataset.c === 'i' || t.dataset.c === 'bundle') && !tabbing) t.select();
+    const at = cellAt_(t);
+    if (at) setMode(t, '');
+    if (at && sel && (sel.a.r !== at.r || sel.a.c !== at.c)) select_none(); // 다른 칸으로 가면 범위를 버린다
     if (t.dataset.c === 'dept') suggestPeople(tr._r, t, 0);
-    if (t.dataset.c === 'time') { // 함수는 식이 보이게 하고 글을 모두 골라 바로 바꿀 수 있게 한다
-      t.value = tr._r.time;
-      t.select();
-    }
-    // Tab 으로 작업내용에 들어오면 글 전체가 아니라 첫 OO 자리만 고른다.
-    if (t.dataset.c === 't' && tabbing) {
-      const m = leftover(t.value), h = m.length ? m[0] : null;
-      if (h) t.setSelectionRange(h[0], h[1]);
-    }
+    if (t.dataset.c === 'time') t.value = tr._r.time; // 함수는 식이 보이게 한다
+    if (at) t.dataset.was = t.value;
+    if (at) t.select(); // 셀 커서: 글 전체를 골라 두어 치면 덮어쓴다
   }
 
   function onInput(e) {
     const t = e.target, c = t.dataset && t.dataset.c, tr = c && t.closest('tr');
     if (!tr) return;
+    if (!t.dataset.mode && isCell(t)) setMode(t, 'enter');
     undoFill = null; // 그 뒤에 고쳤으면 채우기 되돌리기는 하지 않는다
     select_none();
     const r = tr._r;
@@ -782,6 +983,7 @@ const Grid = (() => {
 
   // 칸을 떠날 때 "30분" 같은 글을 30 으로 바로잡는다. 틀린 글은 그대로 둔다.
   function onFocusout(e) {
+    if (e.target.dataset && e.target.dataset.mode) setMode(e.target, '');
     peopleSeq++;
     if (P && P.input === e.target) closePop(true);
     const bt = e.target.dataset && e.target.dataset.c === 'bundle' && e.target.closest('tr');
@@ -797,14 +999,10 @@ const Grid = (() => {
   function onClick(e) {
     if (e.shiftKey || sel) return; // 범위를 고르는 중에는 목록을 열지 않는다
     const cc = e.target.dataset && e.target.dataset.c;
+    if (isCell(e.target) && !e.target.dataset.mode) e.target.select(); // 누르면 커서가 아니라 칸이 골라진다
     if (cc === 'i' || cc === 'infra' || cc === 'bundle') { // 누르면 목록을 연다. 이미 열려 있으면 닫는다
       if (P && P.input === e.target) closePop(true);
       else openPop(e.target.closest('tr')._r, cc === 'i' ? 'item' : cc, e.target, '');
-      return;
-    }
-    if (cc === 't') {
-      if (P && P.input === e.target) closePop(true);
-      else openEmpty(e.target.closest('tr')._r);
       return;
     }
     const b = e.target.closest && e.target.closest('button[data-act]');
@@ -881,6 +1079,11 @@ const Grid = (() => {
       tbody.addEventListener('input', onInput);
       tbody.addEventListener('focusout', onFocusout);
       tbody.addEventListener('click', onClick);
+      tbody.addEventListener('dblclick', e => { if (isCell(e.target)) { closePop(true); beginEdit(e.target); } });
+      tbody.addEventListener('compositionstart', e => { if (isCell(e.target)) beginEnter(e.target); });
+      tbody.addEventListener('copy', onCopy);
+      tbody.addEventListener('cut', onCopy);
+      tbody.addEventListener('paste', onPaste);
       tbody.addEventListener('compositionstart', onComposition);
       tbody.addEventListener('compositionend', onComposition);
       // scroll 은 위로 올라가지 않으므로 잡아서 듣는다. 글 칸과 뒤의 색칠 층의 가로 위치를 맞춘다.

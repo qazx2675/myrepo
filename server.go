@@ -261,6 +261,7 @@ type stateReply struct {
 	TimeFile fileState `json:"time"` // 시간 데이터 엑셀
 	// Times 는 다듬은 세부내용마다의 분이다. 붙여넣은 행의 빈 시간을 채우는 데 쓴다.
 	Times     map[string]string `json:"times"`
+	TimeNames []string          `json:"timeNames"`
 	UI        UIPrefs           `json:"ui"`
 	Ready     bool              `json:"ready"`     // 과거 기록을 쓸 준비가 됨
 	HistError string            `json:"histError"` // 과거 기록을 쓰지 못하는 이유. 없으면 빈 글
@@ -274,7 +275,7 @@ func (s *Server) state() stateReply {
 		Version: version, csvReply: s.csvState(), Ready: ready, HistError: msg,
 		Refs: append([]RefRow{}, d.Refs...), RefSheet: d.refSheetName(),
 		TimeFile: fileState{Path: d.TimePath, Count: len(d.Times), Time: d.TimeRead, Missing: isMissing(d.TimePath)},
-		Times:    timeMap(d.Times), UI: d.UI,
+		Times:    timeMap(d.Times), TimeNames: timeNames(d.Times), UI: d.UI,
 		Ref:  fileState{Path: d.RefPath, Count: len(d.Refs), Time: d.RefTime, Missing: isMissing(d.RefPath)},
 		Hist: fileState{Path: d.HistPath, Count: d.histCount(), Time: d.HistTime, Missing: isMissing(d.HistPath)},
 	}

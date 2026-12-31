@@ -131,9 +131,19 @@ function showState(st) {
     f.path.textContent = s.path || '선택한 파일이 없습니다.';
     f.info.textContent = s.path ? `${s.count.toLocaleString()}행, ${s.time}에 읽음` : '';
     if (f.kind === 'time' && s.path) { // 이름이 다르면 채워지지 않으므로 몇 개가 맞는지 보여 준다
-      const names = new Set(refs.map(x => squashName(x.detail)));
+      const names = new Set(refs.map(x => timeName(x.detail)));
       const hit = Object.keys(times).filter(k => names.has(k)).length;
       f.info.append(el('br'), el('span', {className: hit ? '' : 'need', textContent: `기준표 세부내용과 이름이 같은 것: ${hit.toLocaleString()}개`}));
+      // 어디가 다른지 보이도록 두 쪽 이름을 나란히 둔다
+      const list = (title, all) => el('div', {}, el('b', {textContent: `${title} (${all.length})`}),
+        el('ul', {}, ...all.slice(0, 40).map(v => el('li', {textContent: v}))));
+      const lost = (st.timeNames || []).filter(v => !names.has(timeName(v)));
+      const bases = [...new Set(refs.map(x => x.detail).filter(v => v && !Object.hasOwn(times, timeName(v))))];
+      if (lost.length || bases.length) {
+        f.info.append(el('details', {className: 'names', open: !hit},
+          el('summary', {textContent: '맞지 않는 이름 보기'}),
+          list('시간표에만 있는 이름', lost), list('시간이 없는 기준표 세부내용', bases)));
+      }
     }
     if (f.kind === 'hist' && st.histError) f.info.append(el('br'), el('span', {className: 'need', textContent: st.histError}));
     if (s.missing) {
@@ -474,6 +484,8 @@ $('#targets').addEventListener('input', schedule);
 // 빈 시간을 채운다. 시간 데이터가 먼저고, 없으면 그 행의 기준표 행에서 새 행과 같은 순서(기준표, 공통 함수, 과거)로 얻는다.
 // 받은 시간, 사용자가 친 시간, 지운 칸은 건드리지 않는다.
 const squashName = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+// 시간표와 맞출 때는 기호도 보지 않는다(서버의 timeKey 와 같다).
+const timeName = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, '');
 
 // 붙여넣은 행에 맞는 기준표 행. 연결된 행이 없으면 세부내용 이름이 같은 행 가운데 구분, 작업내용이 같은 것을 먼저 고른다.
 function rawRef(r) {
@@ -500,7 +512,7 @@ async function fillTimes() {
   const ask = new Map(); // 기준표 행마다 한 번만 묻는다
   for (const r of rows) {
     if (r.edited.time || r.time && !r.timeFrom) continue;
-    const t = squashName(r.ref ? r.ref.detail : r.sub);
+    const t = timeName(r.ref ? r.ref.detail : r.sub);
     if (t && Object.hasOwn(times, t)) { changed = setTime(r, times[t], 'times') || changed; continue; }
     // 인시던트 행은 받은 시간이 있으면 두고, 빈 칸은 기준표 행이 있을 때만 채운다
     if (!r.raw && (r.time || !r.ref)) continue;

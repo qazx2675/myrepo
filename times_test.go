@@ -45,3 +45,15 @@ func TestServerTimesOverrideRef(t *testing.T) {
 		t.Fatal("비워지지 않음")
 	}
 }
+
+func TestTimeColumnsAndKey(t *testing.T) {
+	rows, _ := parseTimeRows([][]string{{"", "", "", "세부내용", "비고", "처리시간"}, {"", "", "", "SSI 취약점(월) 조치", "x", "40분"}})
+	if len(rows) != 1 || rows[0].Time != "40" {
+		t.Fatal(rows)
+	}
+	refs := []RefRow{{Detail: "ssi취약점-월-조치"}}
+	applyTimes(refs, rows)
+	if refs[0].Time != "40" || !refs[0].Timed {
+		t.Fatal(refs)
+	}
+}

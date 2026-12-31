@@ -8,11 +8,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	ole "github.com/go-ole/go-ole"
 )
 
-const maxTimeRows = 5000
+const (
+	maxTimeRows = 5000
+	maxTimeCols = 30
+)
 
 // TimeRow 는 시간 데이터 한 줄이다. Time 은 분이다.
 type TimeRow struct {
@@ -30,8 +34,9 @@ type UIPrefs struct {
 // 엑셀의 시간 서식(0:30)은 하루의 비율이라 분으로 바꾼다. 같은 세부내용이 또 나오면 처음 것을 쓴다.
 func parseTimeRows(grid [][]string) (rows []TimeRow, skipped int) {
 	seen := map[string]bool{}
+	dc, tc := timeColumns(grid)
 	for i, line := range grid {
-		detail, v := strings.TrimSpace(cellAt(line, 0)), strings.TrimSpace(cellAt(line, 1))
+		detail, v := strings.TrimSpace(cellAt(line, dc)), strings.TrimSpace(cellAt(line, tc))
 		if detail == "" && v == "" {
 			continue
 		}
@@ -45,7 +50,7 @@ func parseTimeRows(grid [][]string) (rows []TimeRow, skipped int) {
 			}
 			continue
 		}
-		if k := squash(detail); !seen[k] {
+		if k := timeKey(detail); k != "" && !seen[k] {
 			seen[k] = true
 			rows = append(rows, TimeRow{detail, strconv.Itoa(n)})
 		}
@@ -53,11 +58,47 @@ func parseTimeRows(grid [][]string) (rows []TimeRow, skipped int) {
 	return rows, skipped
 }
 
+// timeColumns 는 세부내용과 시간 열의 자리다. 처음 20줄에서 "세부내용" 칸과 그 오른쪽의 "시간"이 든 칸을 찾고, 없으면 A, B 열이다.
+func timeColumns(grid [][]string) (detail, minutes int) {
+	for _, line := range grid[:min(len(grid), 20)] {
+		for c := range line {
+			if normHeader(line[c]) != colDetail {
+				continue
+			}
+			for d := c + 1; d < len(line); d++ {
+				if strings.Contains(normHeader(line[d]), "시간") {
+					return c, d
+				}
+			}
+		}
+	}
+	return 0, 1
+}
+
+// timeKey 는 시간표와 기준표의 세부내용을 맞출 때 쓴다. 띄어쓰기, 기호, 대소문자는 보지 않는다.
+func timeKey(s string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, s))
+}
+
+// timeNames 는 시간표의 세부내용 이름이다. 화면에서 기준표와 비교해 보여 준다.
+func timeNames(rows []TimeRow) []string {
+	out := []string{}
+	for _, r := range rows {
+		out = append(out, r.Detail)
+	}
+	return out
+}
+
 // timeMap 은 다듬은 세부내용마다의 분이다.
 func timeMap(rows []TimeRow) map[string]string {
 	m := map[string]string{}
 	for _, r := range rows {
-		m[squash(r.Detail)] = r.Time
+		m[timeKey(r.Detail)] = r.Time
 	}
 	return m
 }
@@ -66,7 +107,7 @@ func timeMap(rows []TimeRow) map[string]string {
 func applyTimes(refs []RefRow, rows []TimeRow) {
 	m := timeMap(rows)
 	for i := range refs {
-		if t, ok := m[squash(refs[i].Detail)]; ok {
+		if t, ok := m[timeKey(refs[i].Detail)]; ok {
 			refs[i].Time, refs[i].Timed = t, true
 		}
 	}
@@ -88,7 +129,7 @@ func ReadTimes(path string) ([]TimeRow, error) {
 						if err != nil || last < 1 {
 							return err
 						}
-						grid, err := readBlock(ws, "Value2", addr(1, 1, min(last, maxTimeRows), 2))
+						grid, err := readBlock(ws, "Value2", addr(1, 1, min(last, maxTimeRows), maxTimeCols))
 						if err != nil {
 							return err
 						}

@@ -71,6 +71,10 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid input,.grid select{display:block;font:13px "Malgun Gothic",sans-serif;height:28px;border:1px solid transparent;background:transparent;width:100%;min-width:0;padding:2px 4px;border-radius:3px}
 .grid input:hover,.grid select:hover{border-color:#b8c2cf}
 .grid input:focus,.grid select:focus{outline:2px solid var(--tool);background:#fff}
+.file details.names div{display:inline-block;vertical-align:top;margin:4px 16px 0 0}
+.file details.names ul{margin:4px 0;padding-left:18px;max-height:220px;overflow:auto}
+.grid tbody input:not([data-mode]){cursor:cell;caret-color:transparent}
+.grid tbody input:not([data-mode])::selection{background:transparent;color:inherit}
 .grid [data-c=date]{width:80px}
 .grid [data-c=infra]{width:38px}
 .grid [data-c=i]{width:166px;text-overflow:ellipsis}
