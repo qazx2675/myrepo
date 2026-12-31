@@ -24,3 +24,15 @@ func TestHostRules(t *testing.T) {
 		t.Error("숫자 자리 없는 규칙은 거절해야 한다")
 	}
 }
+
+// 1-3: 장치명은 기본 규칙의 호스트가 아니다. 끄면 예전처럼 본다.
+func TestHostRulesSkipDevices(t *testing.T) {
+	h := newHostCfg(Settings{})
+	if got, _ := h.find("PORT8080 DISK0001 SBR0001"); len(got) != 1 || got[0] != "SBR0001" {
+		t.Errorf("장치명 제외: %v", got)
+	}
+	h.loose = true
+	if got, _ := h.find("PORT8080"); len(got) != 1 {
+		t.Errorf("끄면 예전처럼: %v", got)
+	}
+}

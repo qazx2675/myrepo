@@ -702,7 +702,7 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 		return // 기다리는 동안 화면이 요청을 거두었다
 	}
 	built := make([]gridRow, len(numbers))
-	hr := newHostCfg(s.st.Snapshot().Cfg())
+	hr := s.hostCfg()
 	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i], ix.common, hr) }) {
 		fail(w, http.StatusInternalServerError, internalError)
 		return
@@ -752,7 +752,7 @@ func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
 		slotReply
 		Time     string `json:"time"`
 		TimeFrom string `json:"timeFrom"`
-	}{slotReply: fillSlots(req.Detail, req.Template, newHostCfg(s.st.Snapshot().Cfg()))}
+	}{slotReply: fillSlots(req.Detail, req.Template, s.hostCfg())}
 	if req.Ref == nil {
 		out.Time, out.TimeFrom = chooseTime(nil, s.st.Snapshot().Cfg().TimeFormula, nil)
 		reply(w, http.StatusOK, out)

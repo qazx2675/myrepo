@@ -538,13 +538,35 @@ async function fillTimes() {
 // ---------- 상세 내용 칸의 너비와 글자 크기 ----------
 
 const prefs = {panel: 0, font: 0, lock: false, detailTop: false, detailAlpha: 0, off: []};
-const FEATURES = [['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검']];
+const FEATURES = [['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검'],
+  ['k12', '1-2 분리 창 문구를 "밖에서 진하기"로'], ['k13', '1-3 PORT8080 같은 말은 호스트에서 빼고, 과거 기록을 끄면 회색 제안에서도 빼기'],
+  ['k21', '2-1 → 는 칸 이동, 회색 제안은 입력 중(F2)에만 받기'], ['k22', '2-2 첫 Esc 는 제안만 닫기'], ['k23', '2-3 더한 행·목록에서 고른 값도 Ctrl+Z'],
+  ['k31', '3-1 다른 행으로 가면 드래그 판단 끄기'], ['k32', '3-2 불일치 이유 표시와 [맞음]'], ['k33', '3-3 키 안내·설정 접기']];
 const isOn = k => !prefs.off.includes(k);
 function applyFeatures() {
   Grid.setSuggest(isOn('suggest'));
+  Grid.setUndoPick(isOn('k23'));
+  Grid.setReason(isOn('k32'));
+  applyFold();
+  publishDetail();
   Grid.setMismatch(isOn('mismatch'));
   for (const box of document.querySelectorAll('#features input')) box.checked = isOn(box.value);
 }
+// 3-3: 키 안내는 필수만, 설정 8~10은 접어 둔다. 끄면 모두 펼친다.
+let allKeys = false;
+function applyFold() {
+  const fold = isOn('k33');
+  $('#keysShort').hidden = !fold || allKeys;
+  $('#keysFull').hidden = fold && !allKeys;
+  $('#keysLess').hidden = !(fold && allKeys);
+  const more = $('#st-more');
+  more.classList.toggle('plain', !fold);
+  if (!fold) more.open = true;
+  else if (more.dataset.fold !== 'on') more.open = false;
+  more.dataset.fold = fold ? 'on' : '';
+}
+$('#keysMore').onclick = () => { allKeys = true; applyFold(); };
+$('#keysLess').onclick = () => { allKeys = false; applyFold(); };
 function initFeatures() {
   $('#features').append(...FEATURES.map(([key, name]) => {
     const box = el('input', {type: 'checkbox', value: key, checked: true});
@@ -979,6 +1001,7 @@ function addManual(after) {
   Grid.activate(r);
   r.ui.i.focus();
   r.ui.tr.scrollIntoView({block: 'nearest'});
+  undoAdd(r, last, 'i');
   updateDay(r.date);
   summarize();
   lockButtons();
@@ -1005,6 +1028,18 @@ const focusCell = (r, c) => {
   const box = r && r.ui && (r.ui.tr.querySelector(`[data-c="${c}"]`) || r.ui.i);
   if (box) { Grid.activate(r); box.focus(); } else $('#addManual').focus();
 };
+// 2-3: 방금 더한 행은 Ctrl+Z 로 없앤다. 그 뒤에 고치면 되돌리기는 사라진다.
+function undoAdd(r, back, col) {
+  if (!isOn('k23')) return;
+  Grid.setUndo(() => {
+    const at = rows.indexOf(r);
+    if (at < 0) return;
+    rows.splice(at, 1);
+    Grid.removed(r);
+    focusCell(rows.includes(back) ? back : rows[Math.min(at, rows.length - 1)], col);
+    afterRows();
+  });
+}
 function insertAbove(col) {
   const cur = Grid.current();
   if (!cur || rows.indexOf(cur) < 0) { addManual(); return; }
@@ -1013,6 +1048,7 @@ function insertAbove(col) {
   rows.splice(rows.indexOf(cur), 0, r);
   Grid.inserted(r);
   focusCell(r, col);
+  undoAdd(r, cur, col);
   updateDay(r.date);
   summarize();
   lockButtons();
@@ -1131,7 +1167,7 @@ function initLike() {
         const like = out && out.like;
         if (my !== seq || !like || document.activeElement !== t || like.work === t.value) return;
         now = {r, t, like};
-        box.textContent = `→ 키로 받기: ${like.gubun} · ${like.detail} | ${like.work}` +
+        box.textContent = `${isOn('k21') && !t.dataset.mode ? 'F2 다음 ' : ''}→ 키로 받기: ${like.gubun} · ${like.detail} | ${like.work}` +
           (like.infra && like.infra !== 'OO' ? ` · 인프라 ${like.infra}` : '') + (like.minutes ? ` · ${like.minutes}분` : '');
         box.hidden = false;
         const rc = t.getBoundingClientRect();
@@ -1158,9 +1194,14 @@ function initLike() {
   const b = $('#b');
   b.addEventListener('keydown', e => {
     if (!now || e.target !== now.t || e.isComposing) return;
-    if (e.key === 'Escape') { hide(); return; }
+    if (e.key === 'Escape') {
+      if (isOn('k22') && !box.hidden) { e.preventDefault(); e.stopImmediatePropagation(); } // 첫 Esc 는 제안만 닫는다
+      hide();
+      return;
+    }
     if (e.key !== 'ArrowRight' || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || Complete.shown) return;
     const t = e.target;
+    if (isOn('k21') && !t.dataset.mode) return; // 선택 상태의 → 는 칸 이동
     if (t.dataset.mode && !(t.selectionStart === t.value.length && t.selectionEnd === t.value.length)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -1177,8 +1218,10 @@ function initLike() {
 const DRAG = ['', 'all', 'host', 'item'];
 const DRAG_NAME = {'': '드래그 판단: 끔', all: '드래그 판단: 1 통합', host: '드래그 판단: 2 호스트', item: '드래그 판단: 3 작업'};
 let dragMode = '';
+let dragRow = null; // 드래그 판단을 켠 행
 function setDragMode(mode) {
   dragMode = mode;
+  dragRow = Grid.current();
   for (const m of DRAG.slice(1)) document.body.classList.toggle('drag-' + m, m === mode);
   put($('#pdMode'), DRAG_NAME[mode]);
   publishDetail();
@@ -1276,7 +1319,7 @@ const detailChannel = typeof BroadcastChannel === 'function' ? new BroadcastChan
 let detailWindow = null, detailPoll = 0;
 const publishDetail = () => {
   if (detailChannel) detailChannel.postMessage({type: 'show', title: $('#pn').textContent, meta: $('#pm').textContent,
-    text: $('#pd').textContent, note: $('#pnote').textContent, mode: dragMode, top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
+    text: $('#pd').textContent, note: $('#pnote').textContent, mode: dragMode, plain: isOn('k12'), top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
 };
 const applyDetailWindow = () => api('window', {top: prefs.detailTop, alpha: prefs.detailAlpha || 100}).catch(() => { /* 창 모양만 바꾼다 */ });
 function setDetached(on) {
@@ -1425,7 +1468,8 @@ function summarize() {
 
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
-  choose, bundle: applyBundle, skill: applySkill, teach, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
+  choose, bundle: applyBundle, skill: applySkill, teach,
+  activated: r => { if (dragMode && isOn('k31') && dragRow && r !== dragRow) setDragMode(''); else dragRow = r; }, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
 initLike(); // → 키를 회색 자동완성보다 먼저 받아야 한다

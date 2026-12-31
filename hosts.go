@@ -23,6 +23,7 @@ var builtinHostRules = []hostRule{
 type hostCfg struct {
 	rules []hostRule
 	works map[string]bool
+	loose bool // 1-3 을 끄면 PORT8080 같은 말도 호스트로 본다
 }
 
 func compileHostRule(p string) hostRule {
@@ -55,14 +56,26 @@ func newHostCfg(c Settings) *hostCfg {
 	return h
 }
 
+// featureOn 은 3번 화면에서 끄지 않은 자동 기능인지 본다.
+func featureOn(d Data, key string) bool { return !slices.Contains(d.UI.Off, key) }
+
+func (s *Server) hostCfg() *hostCfg {
+	d := s.st.Snapshot()
+	h := newHostCfg(d.Cfg())
+	h.loose = !featureOn(d, "k13")
+	return h
+}
+
 // prefix 는 name 이 규칙에 맞으면 번호를 뗀 앞부분을 준다.
 func (h *hostCfg) prefix(name string) (string, bool) {
 	var all []hostRule
 	if h != nil {
 		all = append(all, h.rules...)
 	}
-	for _, r := range append(all, builtinHostRules...) {
-		if r.re.MatchString(name) && !incNoRe.MatchString(name) {
+	for i, r := range append(all[:len(all):len(all)], builtinHostRules...) {
+		// 사용자가 더한 규칙은 그대로 믿고, 기본 규칙은 PORT8080·DISK0001 같은 장치명을 거른다
+		builtin := i >= len(all)
+		if r.re.MatchString(name) && !incNoRe.MatchString(name) && !(builtin && (h == nil || !h.loose) && notHostRe.MatchString(name)) {
 			p := name
 			if r.strip > 0 && len(p) >= r.strip {
 				p = p[:len(p)-r.strip]

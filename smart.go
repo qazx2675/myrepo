@@ -92,7 +92,7 @@ func (s *Server) handleTeachWords(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	words := teachWords(line, newHostCfg(s.st.Snapshot().Cfg()))
+	words := teachWords(line, s.hostCfg())
 	reply(w, http.StatusOK, map[string]any{"words": append([]string{}, words...)})
 }
 

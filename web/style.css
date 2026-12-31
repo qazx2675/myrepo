@@ -188,3 +188,8 @@ body.drag-item #pdMode,body.drag-item #mode{background:#1d4ed8;color:#fff}
 .features summary{cursor:pointer;font-size:13px}
 .features #features{display:flex;flex-wrap:wrap;gap:4px 14px;padding:4px 0;font-size:13px}
 .teach{background:#e8f0ff}
+
+.mmok{background:#fff7d6;border-color:#eab308}
+.morecards>summary{cursor:pointer;padding:8px 2px;font-weight:700}
+.morecards>section{margin-bottom:14px}
+.morecards.plain>summary{display:none}

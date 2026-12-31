@@ -32,6 +32,7 @@
     const m = e.data || {};
     if (m.type !== 'show') return;
     paintMode(m.mode || '');
+    $('alphaName').textContent = m.plain === false ? '밖에서 투명도' : '밖에서 진하기';
     $('title').textContent = m.title;
     $('meta').textContent = m.meta;
     $('note').textContent = m.note;

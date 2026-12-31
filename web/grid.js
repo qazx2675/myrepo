@@ -8,7 +8,7 @@ const Grid = (() => {
   let tbody, panelTitle, panelMeta, panelText, panelNote, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
   let infraList = [], pastInfra = []; // 설정의 인프라구분 목록, 과거 업무량에 나온 인프라구분
-  let suggestOn = true, mismatchOn = true, reviewOn = false; // 3번 화면에서 켜고 끄는 것과 최종 점검
+  let suggestOn = true, mismatchOn = true, reviewOn = false, undoPick = true, reasonOn = true; // 3번 화면에서 켜고 끄는 것과 최종 점검
   let uses = {};                // 묶음·인프라를 고른 횟수. 많이 쓴 것이 위에 온다
   const used = k => uses[k] || 0;
   const count = k => { uses[k] = used(k) + 1; if (hooks.used) hooks.used(k); };
@@ -195,6 +195,8 @@ const Grid = (() => {
     const tagMiss = el('span', {className: 'tag', textContent: '첨부에 없음'});
     const tagDup = el('span', {className: 'tag g'});
     const tagPast = el('span', {className: 'tag g', textContent: '과거에 있음'});
+    const mmok = el('button', {type: 'button', className: 'small mmok', textContent: '맞음', title: '이 행의 노란 테두리를 끕니다', hidden: true});
+    mmok.dataset.act = 'mmok';
     const teach = el('button', {type: 'button', className: 'small teach', textContent: '다음부터 이렇게', title: '이런 인시던트는 앞으로 이 항목으로 추천합니다'});
     teach.dataset.act = 'teach';
     const undo = el('button', {type: 'button', className: 'small', textContent: '되돌리기'});
@@ -215,7 +217,7 @@ const Grid = (() => {
     item.placeholder = '항목 고르기';
     item.setAttribute('role', 'combobox');
     item.setAttribute('aria-haspopup', 'listbox');
-    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, teach, noCell: el('td'), numCell: el('td'),
+    const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, teach, mmok, noCell: el('td'), numCell: el('td'),
       date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
       time, tsrc, add, del, no: null};
     ui.date.maxLength = 10;
@@ -231,7 +233,7 @@ const Grid = (() => {
     }
     tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
-      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, teach), el('td', {className: 'act'}, add, r.manual ? del : ''));
+      el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, teach, mmok), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
     refresh(r);
     return tr;
@@ -308,6 +310,8 @@ const Grid = (() => {
     u.i.classList.toggle('mm', !!other);
     u.wrap.classList.toggle('mm', !!other);
     if (u.wrap.title !== why) u.wrap.title = why;
+    if (reasonOn && why) u.i.title = why;
+    u.mmok.hidden = !(reasonOn && other);
     u.teach.hidden = !(r.teach && r.ref && r.detail);
     paint(r);
   }
@@ -335,6 +339,7 @@ const Grid = (() => {
     active = r;
     r.ui.tr.classList.add('on');
     showPanel();
+    if (hooks.activated) hooks.activated(r);
   }
   // 상세 내용은 줄 끝 공백을 지우고 빈 줄이 여러 개면 하나로 줄여 보여 준다. 저장된 글은 그대로다.
   const readable = s => String(s).replace(/[ \t\u00a0]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
@@ -530,6 +535,7 @@ const Grid = (() => {
   function mismatchOf(r) {
     if (!mismatchOn || !r.ref || !r.text.trim()) return '';
     const key = r.ref.gubun + '\u0001' + r.ref.detail + '\u0001' + r.text;
+    if (reasonOn && r.mmOk === key) return ''; // 사용자가 [맞음]을 눌렀다
     if (r.mmKey === key && r.mmRefs === refs) return r.mm;
     const w = grams(r.text);
     let own = 0, best = 0, name = '';
@@ -592,6 +598,10 @@ const Grid = (() => {
     const {row: r, kind, input} = P, e = P.items[k];
     closePop(true);
     if (!e) return;
+    if (undoPick && kind !== 'skill') { // /명령은 자기 되돌리기가 있다
+      const before = [[r, snapshotRow(r)]];
+      undoFill = () => restoreRows(before);
+    }
     if (kind === 'skill') {
       hooks.skill(r, e.skill);
     } else if (kind === 'bundle') {
@@ -1150,6 +1160,7 @@ const Grid = (() => {
     const r = b.closest('tr')._r;
     if (b.dataset.act === 'add') { hooks.add(r); return; }
     if (b.dataset.act === 'teach') { hooks.teach(r); return; }
+    if (b.dataset.act === 'mmok') { r.mmOk = r.ref.gubun + '\u0001' + r.ref.detail + '\u0001' + r.text; refresh(r); return; }
     if (b.dataset.act === 'del') {
       if (b.dataset.ask) { clearTimeout(+b.dataset.ask); hooks.remove(r); return; }
       b.textContent = '삭제할까요?'; // 두 번 눌러야 지운다
@@ -1245,6 +1256,8 @@ const Grid = (() => {
     undoable,
     ready(t) { setMode(t, ''); },
     setSkills(lines) { skillLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; },
+    setUndoPick(on) { undoPick = on; },
+    setReason(on) { reasonOn = on; for (const r of rows) if (r.ui) refresh(r); },
     setSuggest(on) { suggestOn = on; if (!on && P && P.kind === 'sug') closePop(false); },
     setMismatch(on) { mismatchOn = on; for (const r of rows) if (r.ui) refresh(r); },
     setReview(on) { reviewOn = on; for (const r of rows) if (r.ui) { r.ui.paintKey = null; refresh(r); } },

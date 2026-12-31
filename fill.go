@@ -188,8 +188,13 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows := make([]likeRow, 0, len(past.raw)+len(req.Table))
-	for _, h := range past.raw {
+	// 1-3: 과거 기록 자동완성을 껐으면 회색 제안에도 과거 기록을 쓰지 않는다(지금 표는 쓴다)
+	history := past.raw
+	if d := s.st.Snapshot(); !d.Cfg().UseHistory && featureOn(d, "k13") {
+		history = nil
+	}
+	rows := make([]likeRow, 0, len(history)+len(req.Table))
+	for _, h := range history {
 		rows = append(rows, likeRow{h.Gubun, h.Detail, h.Work, h.Infra, h.Minutes})
 	}
 	rows = append(rows, req.Table[:min(len(req.Table), maxLikeTable)]...) // 지금 표가 뒤에 와서 같은 값이면 먼저다
@@ -199,7 +204,7 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 옛 호스트 이름과 대수는 이번 인시던트의 것으로 바꾼다
-	hr := newHostCfg(s.st.Snapshot().Cfg())
+	hr := s.hostCfg()
 	names, _ := hr.hostsIn(req.Detail)
 	best.Work = hr.replaceHosts(best.Work, names)
 	reply(w, http.StatusOK, map[string]any{"like": best})
@@ -215,7 +220,7 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "판단할 글이 없습니다")
 		return
 	}
-	hr := newHostCfg(s.st.Snapshot().Cfg())
+	hr := s.hostCfg()
 	out := struct {
 		Ref   *RefRow  `json:"ref"`
 		Work  string   `json:"work"`
