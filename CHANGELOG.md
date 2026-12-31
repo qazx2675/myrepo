@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-12-31 — v1.30.1 (번들 goscp: ESXi 로도 전송)
+- ESXi 에는 `base64` 명령이 없어 `base64: not found` 로 실패하던 것을 고침. 없을 때만 `openssl` 로 대신 푼다 (goscp-standalone 76e0c6a). 리눅스 대상 동작은 그대로
+- 업그레이드로 바뀌는 설치 파일: bin/goscp, bin/gosh, bin/kspart, VERSION
+
 ## 2026-12-31 — v1.30.0 (번들 fastfind: 지정한 계정 폴더만, 하루 한 번 색인)
 - `fastfind daemon`·`index` 는 `-roots` 가 꼭 필요하고 `/`, autofs 상위 폴더는 거부
 - 데몬은 10분마다 대신 매일 00:00(`-at`)에 색인. 20MB 이하 바이너리는 앞 8KB 만 읽고 판정
