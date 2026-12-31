@@ -767,7 +767,7 @@ TMP="$DIR/.goscp.$BASE.$$.tmp"
 trap 'rm -f "$TMP"' EXIT INT TERM
 cat <&3 > "$TMP"
 %s
-SZ=$(wc -c < "$TMP" | tr -d ' ')
+SZ=$(( $(wc -c < "$TMP") ))
 if [ "$SZ" != "%d" ]; then
   echo "GOSCP_ERR:SIZE_MISMATCH:got=$SZ want=%d"
   exit 3
@@ -788,7 +788,7 @@ if [ ! -f "$DST" ]; then
   echo "GOSCP_ERR:VERIFY_FAIL:missing $DST"
   exit 4
 fi
-FSZ=$(wc -c < "$DST" | tr -d ' ')
+FSZ=$(( $(wc -c < "$DST") ))
 if [ "$FSZ" != "%d" ]; then
   echo "GOSCP_ERR:SIZE_MISMATCH:final=$FSZ want=%d"
   exit 4
@@ -870,7 +870,7 @@ while IFS='|' read -r WANT_SZ WANT_SHA WANT_MODE REL; do
     echo "GOSCP_ERR:VERIFY_FAIL:staged missing $REL"
     exit 3
   fi
-  SZ=$(wc -c < "$SRC_F" | tr -d ' ')
+  SZ=$(( $(wc -c < "$SRC_F") ))
   if [ "$SZ" != "$WANT_SZ" ]; then
     echo "GOSCP_ERR:SIZE_MISMATCH:$REL got=$SZ want=$WANT_SZ"
     exit 3
@@ -899,7 +899,7 @@ while IFS='|' read -r WANT_SZ WANT_SHA WANT_MODE REL; do
     echo "GOSCP_ERR:VERIFY_FAIL:final missing $DST_F"
     exit 4
   fi
-  FSZ=$(wc -c < "$DST_F" | tr -d ' ')
+  FSZ=$(( $(wc -c < "$DST_F") ))
   if [ "$FSZ" != "$WANT_SZ" ]; then
     echo "GOSCP_ERR:SIZE_MISMATCH:$DST_F final=$FSZ want=$WANT_SZ"
     exit 4
