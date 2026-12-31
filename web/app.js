@@ -261,6 +261,8 @@ $('#csvClear').onclick = async () => {
 };
 // 창 밖에 놓친 파일을 브라우저가 열지 않게 한다.
 for (const ev of ['dragover', 'drop']) addEventListener(ev, e => e.preventDefault());
+// Ctrl+R, Ctrl+D 는 표에서 채우기다. 표 밖에서 눌렀을 때 브라우저가 새로고침하거나 즐겨찾기를 열지 않게 한다. 새로고침은 F5 로 한다.
+addEventListener('keydown', e => { if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyR' || e.code === 'KeyD')) e.preventDefault(); });
 const drop = $('#drop');
 drop.addEventListener('dragover', () => $('.drop').classList.add('over'));
 drop.addEventListener('dragleave', () => $('.drop').classList.remove('over'));
