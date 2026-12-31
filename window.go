@@ -119,7 +119,7 @@ func (s *Server) handleWindow(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &req) {
 		return
 	}
-	if req.Alpha < 30 || req.Alpha > 100 {
+	if req.Alpha < 10 || req.Alpha > 100 {
 		req.Alpha = 100
 	}
 	detailWin.mu.Lock()

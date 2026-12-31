@@ -317,6 +317,17 @@ func (p *Pool) Len() int {
 	return len(p.items)
 }
 
+// Details 는 첨부한 인시던트의 상세 내용이다.
+func (p *Pool) Details() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, 0, len(p.items))
+	for _, it := range p.items {
+		out = append(out, it.Detail)
+	}
+	return out
+}
+
 // Files 는 첨부한 파일 목록의 복사본이다.
 func (p *Pool) Files() []PoolFile {
 	p.mu.Lock()

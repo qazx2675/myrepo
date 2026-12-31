@@ -57,6 +57,8 @@ type ExcelAPI struct {
 
 // Server 는 화면과 API 를 제공한다.
 type Server struct {
+	autoDone atomic.Bool // 폴더 자동 읽기를 이미 했다
+
 	st                  *Store
 	xl                  ExcelAPI
 	token, host, outDir string
@@ -96,6 +98,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/settings/import/apply", s.handleImportApply)
 	api.HandleFunc("POST /api/settings/import/undo", s.handleImportUndo)
 	api.HandleFunc("POST /api/pick", s.handlePick)
+	api.HandleFunc("POST /api/autoload", s.handleAutoload)
 	api.HandleFunc("POST /api/reload", s.handleReload)
 	api.HandleFunc("POST /api/csv", s.handleCSV)
 	api.HandleFunc("POST /api/csv/pick", s.handleCSVPick)
@@ -114,6 +117,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/judge", s.handleJudge)
 	api.HandleFunc("POST /api/teachWords", s.handleTeachWords)
 	api.HandleFunc("POST /api/teach", s.handleTeach)
+	api.HandleFunc("POST /api/teachCheck", s.handleTeachCheck)
 	api.HandleFunc("POST /api/unteach", s.handleUnteach)
 	api.HandleFunc("POST /api/accuracy", s.handleAccuracy)
 	api.HandleFunc("POST /api/slots", s.handleSlots)
@@ -393,6 +397,15 @@ func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 
 // load 는 파일을 읽어 저장한다. 읽지 못하면 이전 자료를 그대로 둔다.
 func (s *Server) load(w http.ResponseWriter, kind, path string) {
+	if code, err := s.readKind(kind, path); err != nil {
+		fail(w, code, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, s.state())
+}
+
+// readKind 는 load 의 읽고 저장하는 부분이다. 실패하면 답할 상태 번호를 함께 준다.
+func (s *Server) readKind(kind, path string) (int, error) {
 	var save func() error
 	var err error
 	now := time.Now().Format(histTimeFormat)
@@ -426,14 +439,12 @@ func (s *Server) load(w http.ResponseWriter, kind, path string) {
 		}
 	}
 	if err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
-		return
+		return http.StatusBadGateway, err
 	}
 	if err := save(); err != nil {
-		fail(w, http.StatusInternalServerError, saveFailed)
-		return
+		return http.StatusInternalServerError, errors.New(saveFailed)
 	}
-	reply(w, http.StatusOK, s.state())
+	return http.StatusOK, nil
 }
 
 // 저장 오류의 원문에는 폴더 경로가 있어 보여주지 않는다.
@@ -614,6 +625,7 @@ type slotReply struct {
 
 // gridRow 는 목록 한 줄로 만든 화면의 한 행이다.
 type gridRow struct {
+	Infra      string      `json:"infra,omitempty"` // 호스트 이름으로 정한 인프라구분
 	Date       string      `json:"date"`
 	No         string      `json:"no"`   // 목록에 적은 그대로
 	Line       int         `json:"line"` // 목록의 줄 번호
@@ -670,6 +682,7 @@ func (s *Server) buildRow(m *Matcher, refs []RefRow, no, common string, hr *host
 		return row
 	}
 	row.Found, row.User, row.Dept, row.Detail = true, it.User, it.Dept, it.Detail
+	row.Infra = hr.infraFor(hr.knownHosts(it.Detail))
 	a := s.analyze(m, it.Detail)
 	row.Suggestion, row.Candidates = a.Suggestion, append(row.Candidates, a.Candidates...)
 	if n := row.Suggestion.Row; n >= 0 {
@@ -943,6 +956,10 @@ func (s *Server) learn(ctx context.Context, rows []genRow) (out []Learned, ok bo
 	}
 	segs := make([]string, len(sure))
 	ok = eachParallel(len(sure), func(i int) { segs[i] = ix.m.workFor(s.analyze(ix.m, sure[i].Detail), *sure[i].Ref) })
+	hr := s.hostCfg()
+	for i := range segs {
+		segs[i] = strings.Join(strings.Fields(hr.blankHosts(segs[i])), " ")
+	}
 	for i, g := range sure {
 		if segs[i] == "" {
 			continue

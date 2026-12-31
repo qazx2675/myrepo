@@ -150,7 +150,7 @@ const Grid = (() => {
     r.text = out.text;
     r.inf = out.span;
     r.tv++;
-    r.edited.text = true;
+    if (r.edited.infra) r.edited.text = true; // 호스트 이름으로 채운 값은 사용자가 고친 것이 아니다
   }
 
   const sameRef = (a, b) => !!a && !!b && a.gubun === b.gubun && a.detail === b.detail && a.template === b.template;
@@ -1230,7 +1230,7 @@ const Grid = (() => {
       panelMeta = document.querySelector('#pm');
       panelNote = document.querySelector('#pnote');
       panelTest = document.querySelector('#pdTest');
-      panelTest.onclick = () => { if (active) Settings.openWith(active.detail); };
+      panelTest.onclick = () => { if (active) hooks.teach(active); };
       tbody.addEventListener('keydown', onKeydown);
       tbody.addEventListener('mousedown', onSelectStart);
       tbody.addEventListener('mouseover', onSelectDrag);

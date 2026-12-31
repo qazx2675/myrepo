@@ -30,7 +30,7 @@ var shareParts = []struct{ Key, Name string }{
 	{"rules", "조건별 점수 규칙"}, {"weights", "단어 가중치"}, {"ignore", "제외 단어"},
 	{"infra", "인프라구분"}, {"phrases", "직접 지정 문구"}, {"time", "처리시간 함수와 목표 시간"},
 	{"bundles", "묶음"}, {"follow", "아래 행 자동 추가"}, {"repeat", "반복 추가"},
-	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"}, {"skills", "/명령"},
+	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"}, {"infraRules", "인프라구분 규칙"}, {"skills", "/명령"},
 	{"uses", "묶음·인프라 사용 횟수"},
 	{"local", "한 글에만 쓰는 가중치·예외"}, {"learned", "확인해서 학습한 작업"}, {"features", "켜고 끈 자동 기능"},
 }
@@ -256,24 +256,25 @@ type shareTime struct {
 
 // shareFile 은 설정 파일의 내용이다. 고른 부분만 nil 이 아니다.
 type shareFile struct {
-	Kind      string          `json:"kind"`
-	Version   int             `json:"version"`
-	Rules     *[]Rule         `json:"rules,omitempty"`
-	Weights   *[]Weight       `json:"weights,omitempty"`
-	Ignore    *[]string       `json:"ignore,omitempty"`
-	Infra     *[]string       `json:"infra,omitempty"`
-	Phrases   *sharePhrases   `json:"phrases,omitempty"`
-	Time      *shareTime      `json:"time,omitempty"`
-	Bundles   *[]string       `json:"bundles,omitempty"`
-	Follow    *[]string       `json:"follow,omitempty"`
-	Repeat    *[]string       `json:"repeat,omitempty"`
-	HostRules *[]string       `json:"hostRules,omitempty"`
-	HostWorks *[]string       `json:"hostWorks,omitempty"`
-	Skills    *[]string       `json:"skills,omitempty"`
-	Uses      *map[string]int `json:"uses,omitempty"`
-	Local     *[]LocalWeights `json:"local,omitempty"`
-	Learned   *[]Learned      `json:"learned,omitempty"`  // 설정이 아니라 자료 파일의 학습 기록이다
-	Features  *[]string       `json:"features,omitempty"` // 화면에서 끈 자동 기능
+	Kind       string          `json:"kind"`
+	Version    int             `json:"version"`
+	Rules      *[]Rule         `json:"rules,omitempty"`
+	Weights    *[]Weight       `json:"weights,omitempty"`
+	Ignore     *[]string       `json:"ignore,omitempty"`
+	Infra      *[]string       `json:"infra,omitempty"`
+	Phrases    *sharePhrases   `json:"phrases,omitempty"`
+	Time       *shareTime      `json:"time,omitempty"`
+	Bundles    *[]string       `json:"bundles,omitempty"`
+	Follow     *[]string       `json:"follow,omitempty"`
+	Repeat     *[]string       `json:"repeat,omitempty"`
+	HostRules  *[]string       `json:"hostRules,omitempty"`
+	HostWorks  *[]string       `json:"hostWorks,omitempty"`
+	InfraRules *[]string       `json:"infraRules,omitempty"`
+	Skills     *[]string       `json:"skills,omitempty"`
+	Uses       *map[string]int `json:"uses,omitempty"`
+	Local      *[]LocalWeights `json:"local,omitempty"`
+	Learned    *[]Learned      `json:"learned,omitempty"`  // 설정이 아니라 자료 파일의 학습 기록이다
+	Features   *[]string       `json:"features,omitempty"` // 화면에서 끈 자동 기능
 }
 
 // handleSettingsExport 는 저장된 설정에서 고른 부분만 파일 내용으로 만든다.
@@ -314,6 +315,8 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 			out.HostRules = &cfg.HostRules
 		case "hostWorks":
 			out.HostWorks = &cfg.HostWorks
+		case "infraRules":
+			out.InfraRules = &cfg.InfraRules
 		case "skills":
 			out.Skills = &cfg.Skills
 		case "uses":
@@ -438,7 +441,7 @@ func parseShare(b []byte) (*shareFile, error) {
 	for _, l := range []struct {
 		key string
 		dst **[]string
-	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}, {"hostRules", &f.HostRules}, {"hostWorks", &f.HostWorks}, {"skills", &f.Skills}} {
+	}{{"bundles", &f.Bundles}, {"follow", &f.Follow}, {"repeat", &f.Repeat}, {"hostRules", &f.HostRules}, {"hostWorks", &f.HostWorks}, {"infraRules", &f.InfraRules}, {"skills", &f.Skills}} {
 		if !present(l.key) {
 			continue
 		}
@@ -515,7 +518,7 @@ func parseShare(b []byte) (*shareFile, error) {
 		f.Features = &v
 	}
 	if f.Rules == nil && f.Weights == nil && f.Ignore == nil && f.Infra == nil && f.Phrases == nil && f.Time == nil &&
-		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.Skills == nil && f.Uses == nil && f.Local == nil && f.Learned == nil && f.Features == nil {
+		f.Bundles == nil && f.Follow == nil && f.Repeat == nil && f.HostRules == nil && f.HostWorks == nil && f.InfraRules == nil && f.Skills == nil && f.Uses == nil && f.Local == nil && f.Learned == nil && f.Features == nil {
 		return nil, badFile("가져올 항목이 없는 파일입니다")
 	}
 	return f, nil
@@ -599,7 +602,7 @@ func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings,
 		in  *[]string
 		cur []string
 		out *[]string
-	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}, {f.HostRules, cur.HostRules, &out.HostRules}, {f.HostWorks, cur.HostWorks, &out.HostWorks}, {f.Skills, cur.Skills, &out.Skills}} {
+	}{{f.Bundles, cur.Bundles, &out.Bundles}, {f.Follow, cur.Follow, &out.Follow}, {f.Repeat, cur.Repeat, &out.Repeat}, {f.HostRules, cur.HostRules, &out.HostRules}, {f.HostWorks, cur.HostWorks, &out.HostWorks}, {f.InfraRules, cur.InfraRules, &out.InfraRules}, {f.Skills, cur.Skills, &out.Skills}} {
 		if l.in == nil {
 			continue
 		}
@@ -690,6 +693,9 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.HostWorks != nil {
 		add("hostWorks", len(*f.HostWorks), countNew(cur.HostWorks, *f.HostWorks, strKey), len(cur.HostWorks))
+	}
+	if f.InfraRules != nil {
+		add("infraRules", len(*f.InfraRules), countNew(cur.InfraRules, *f.InfraRules, strKey), len(cur.InfraRules))
 	}
 	if f.Skills != nil {
 		add("skills", len(*f.Skills), countNew(cur.Skills, *f.Skills, strKey), len(cur.Skills))

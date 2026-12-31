@@ -76,7 +76,7 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px}
 .grid tbody input:not([data-mode]){cursor:cell;caret-color:transparent}
 .grid tbody input:not([data-mode])::selection{background:transparent;color:inherit}
 .grid [data-c=date]{width:80px}
-.grid [data-c=infra]{width:38px}
+.grid [data-c=infra]{width:96px}
 .grid [data-c=i]{width:166px;text-overflow:ellipsis}
 .grid [data-c=user]{width:70px}
 .grid [data-c=dept]{width:82px}
@@ -195,6 +195,13 @@ body.drag-count #pd::selection,body.drag-count #text::selection{background:#c241
 
 /* 드래그 판단: 단추 5개와 모드별로 남는 색 */
 .modes{display:inline-flex;align-items:center;gap:0;flex-wrap:wrap}
+.teach{border:2px solid #1d4ed8;border-radius:8px;padding:8px 10px;margin:6px 0}
+.teach p{margin:4px 0}
+.teach .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.teach select{max-width:100%}
+.teach .chips{display:flex;flex-wrap:wrap;gap:6px}
+.teach .err{color:#b91c1c}
+body.teaching #pd::selection{background:#1d4ed8;color:#fff}
 .modes .lbl{font-size:14px;font-weight:700;margin-right:8px}
 .modes button{font-size:14px;font-weight:700;padding:4px 12px;border:1px solid #5b6b80;border-radius:0;margin-left:-1px;background:#fff;color:var(--ink)}
 .modes button:first-of-type{border-radius:6px 0 0 6px}
@@ -222,3 +229,4 @@ button{border-color:#5b6b80}
 .grid th{font-size:14px}
 .grid td .tag{font-size:13px}
 .keys,.legend{font-size:14px}
+.teach .bar select{flex:1 1 140px;min-width:0}

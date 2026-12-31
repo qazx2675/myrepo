@@ -289,11 +289,13 @@ const autoRanges = x => slotInfo(x).auto;
 
 function fromServer(n, key, count) {
   const ref = n.ref ? refs.find(x => Grid.sameRef(x, n.ref)) || n.ref : null;
-  return {key, date: n.date, no: n.no, user: n.user, dept: n.dept, detail: n.detail, found: n.found,
+  const r = {key, date: n.date, no: n.no, user: n.user, dept: n.dept, detail: n.detail, found: n.found,
     line: n.line, ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, ...slotInfo(n), infra: 'OO',
     dupPast: n.dupPast, dupList: n.dupList, dupCount: count,
     time: n.time || '', timeFrom: n.timeFrom || '', cands: n.candidates || [], manual: false,
     ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
+  if (n.infra && isOn('infra')) { r.infra = n.infra; Grid.applyInfra(r); }
+  return r;
 }
 
 // 직접 더한 행. 인시던트가 아니라서 목록 파일에서 오는 값이 없고, 모든 칸을 사용자가 정한다.
@@ -538,7 +540,7 @@ async function fillTimes() {
 // ---------- 상세 내용 칸의 너비와 글자 크기 ----------
 
 const prefs = {panel: 0, font: 0, lock: false, detailTop: false, detailAlpha: 0, off: []};
-const FEATURES = [['learn', '항목을 바꾸면 바로 학습'], ['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검'],
+const FEATURES = [['learn', '항목을 바꾸면 바로 학습'], ['infra', '호스트 이름으로 인프라구분 채우기'], ['like', '회색 제안(→ 로 받기)'], ['suggest', '치는 중 입력 추천'], ['ghost', '회색 글자 완성'], ['mismatch', '항목 불일치 노란 테두리'], ['auto', '자동 행 추가'], ['review', '만들기 전 최종 점검'],
   ['k12', '1-2 분리 창 문구를 "밖에서 진하기"로'], ['k13', '1-3 PORT8080 같은 말은 호스트에서 빼고, 과거 기록을 끄면 회색 제안에서도 빼기'],
   ['k21', '2-1 → 는 칸 이동, 회색 제안은 입력 중(F2)에만 받기'], ['k22', '2-2 첫 Esc 는 제안만 닫기'], ['k23', '2-3 더한 행·목록에서 고른 값도 Ctrl+Z'],
   ['k31', '3-1 다른 행으로 가면 드래그 판단 끄기'], ['k32', '3-2 불일치 이유 표시와 [맞음]'], ['k33', '3-3 키 안내·설정 접기']];
@@ -1286,6 +1288,7 @@ async function judge(sel) {
   Grid.undoable([r], () => {
     if (ref) setItem(r, ref);
     if (out.work !== r.text) setWork(r, out.work);
+    if (out.infra && (!r.edited.infra || r.infraAuto)) { r.infra = out.infra; r.edited.infra = r.infraAuto = true; } // 드래그로 정한 값은 남긴다
     Grid.applyInfra(r);
     return true;
   });
@@ -1301,6 +1304,7 @@ $('.work > aside').addEventListener('keydown', e => {
 });
 $('#pd').addEventListener('mouseup', () => {
   const sel = Pure.selectedIn($('#pd'));
+  if (sel && teaching) { getSelection().removeAllRanges(); teachAdd(sel.text); return; }
   if (!sel || !dragMode) return;
   getSelection().removeAllRanges(); // 남긴 색 표시가 보이게
   judge(sel);
@@ -1337,6 +1341,63 @@ $('#learnCancel').onclick = async () => {
   catch (e) { say($('#genMsg'), e.message, true); }
 };
 $('#learnClose').onclick = () => { $('#learnBar').hidden = true; };
+
+// ---------- 상세 내용에서 낱말을 끌어 가르치기 ----------
+// 본 창과 분리 창이 같은 상태를 보여 준다.
+let teaching = null; // {words, items, item, msg, bad, row}
+const teachItems = () => [...new Map(refs.map(x => [x.gubun + '\t' + x.detail, x])).values()];
+function paintTeach() {
+  $('#teachBox').hidden = !teaching;
+  document.body.classList.toggle('teaching', !!teaching);
+  publishDetail();
+  if (!teaching) return;
+  $('#teachChips').replaceChildren(...teaching.words.map(w => el('button', {type: 'button', className: 'chip', textContent: w + ' ×', title: '빼기',
+    onclick: () => teachDrop(w)})), ...(teaching.words.length ? [] : [el('span', {className: 'sub', textContent: '아직 고른 낱말이 없습니다'})]));
+  $('#teachItem').replaceChildren(el('option', {value: '-1', textContent: '항목을 고르세요'}), ...teaching.items.map((x, i) => el('option', {value: String(i), textContent: x.gubun + ' · ' + x.detail})));
+  $('#teachItem').value = String(teaching.item);
+  put($('#teachMsg'), teaching.msg);
+  $('#teachMsg').classList.toggle('err', teaching.bad);
+}
+function teachOpen(row) {
+  if (!row || !row.detail) return;
+  const items = teachItems();
+  teaching = {words: [], items, item: row.ref ? items.findIndex(x => x.gubun === row.ref.gubun && x.detail === row.ref.detail) : -1, msg: '', bad: false, row};
+  paintTeach();
+}
+const teachClose = () => { teaching = null; paintTeach(); };
+function teachSay(msg, bad) { if (teaching) { teaching.msg = msg; teaching.bad = !!bad; paintTeach(); } }
+function teachDrop(w) { if (teaching) { teaching.words = teaching.words.filter(x => x !== w); paintTeach(); } }
+async function teachAdd(text) {
+  const t = teaching;
+  const got = String(text).split(/[\s,;·\/()\[\]{}<>"'“”‘’]+/).map(w => w.replace(/^[.:!?~\-]+|[.:!?~\-]+$/g, '')).filter(w => w.length >= 2 && w.length <= 40);
+  if (!t || !got.length) return;
+  let out;
+  try { out = await api('teachCheck', {words: got}); } catch (e) { teachSay(e.message, true); return; }
+  if (teaching !== t) return;
+  t.words = [...new Set([...t.words, ...out.words])].slice(0, 6);
+  teachSay(out.words.length < got.length ? '호스트 이름은 학습하지 않아 뺐습니다.' : '', out.words.length < got.length);
+}
+async function teachGo() {
+  const t = teaching;
+  if (!t) return;
+  const ref = t.items[t.item];
+  if (!t.words.length) { teachSay('낱말을 먼저 끌어 고르세요.', true); return; }
+  if (!ref) { teachSay('항목을 고르세요.', true); return; }
+  try {
+    const {added, words} = await api('teach', {words: t.words, gubun: ref.gubun, item: ref.detail});
+    const r = t.row;
+    learned = r.learned = added ? {words, gubun: ref.gubun, item: ref.detail, r} : null;
+    const said = added ? `학습했습니다: "${words.join('", "')}" 이(가) 있으면 "${ref.gubun} · ${ref.detail}" 로 추천합니다.` : `이미 배운 내용입니다: ${ref.gubun} · ${ref.detail}`;
+    learnSay(said, added);
+    if (rows.includes(r) && !r.raw && (!r.ref || r.ref.gubun !== ref.gubun || r.ref.detail !== ref.detail)) { await choose(r, ref, false); filled(r); fillTimes(); }
+    if (teaching !== t) return;
+    t.words = [];
+    teachSay(said, false);
+  } catch (e) { teachSay(e.message, true); }
+}
+$('#teachGo').onclick = teachGo;
+$('#teachClose').onclick = teachClose;
+$('#teachItem').onchange = () => { if (teaching) teaching.item = Number($('#teachItem').value); publishDetail(); };
 
 // ---------- 만들기 전 최종 점검 ----------
 let reviewing = false, reviewed = false;
@@ -1385,6 +1446,7 @@ const detailChannel = typeof BroadcastChannel === 'function' ? new BroadcastChan
 let detailWindow = null, detailPoll = 0;
 const publishDetail = () => {
   if (detailChannel) detailChannel.postMessage({type: 'show', title: $('#pn').textContent, meta: $('#pm').textContent,
+    teach: teaching && {words: teaching.words, item: teaching.item, msg: teaching.msg, bad: teaching.bad, items: teaching.items.map(x => x.gubun + ' · ' + x.detail)}, canTeach: !$('#pdTest').hidden,
     text: $('#pd').textContent, note: $('#pnote').textContent, mode: dragMode, marks: Grid.current() && Grid.current().marks || null, plain: isOn('k12'), top: prefs.detailTop, alpha: prefs.detailAlpha || 100, font: prefs.font || 16});
 };
 const applyDetailWindow = () => api('window', {top: prefs.detailTop, alpha: prefs.detailAlpha || 100}).catch(() => { /* 창 모양만 바꾼다 */ });
@@ -1401,6 +1463,12 @@ if (detailChannel) {
     else if (m.type === 'mode') chooseMode(DRAG.includes(m.mode) ? m.mode : '');
     else if (m.type === 'judge') judge({start: Number(m.sel && m.sel.start) || 0, text: String(m.sel && m.sel.text || '')});
     else if (m.type === 'undo') Grid.undo();
+    else if (m.type === 'teach-open') teachOpen(Grid.current());
+    else if (m.type === 'teach-add') teachAdd(String(m.text || ''));
+    else if (m.type === 'teach-drop') teachDrop(String(m.word || ''));
+    else if (m.type === 'teach-item') { if (teaching) { teaching.item = Number(m.item); paintTeach(); } }
+    else if (m.type === 'teach-go') teachGo();
+    else if (m.type === 'teach-close') teachClose();
     else if (m.type === 'win') {
       prefs.detailTop = !!m.top;
       prefs.detailAlpha = Number(m.alpha) || 100;
@@ -1535,7 +1603,8 @@ function summarize() {
 Grid.init({
   changed: (r, prevDate) => { if (r.raw) { clearTimeout(detailTimer); detailTimer = setTimeout(fillDetails, 400); } summarize(); touchDraft(); updateDay(r.date); if (prevDate !== undefined && prevDate !== r.date) updateDay(prevDate); },
   choose, bundle: applyBundle, skill: applySkill,
-  panel: () => { paintMarks(); publishDetail(); },
+  panel: () => { if (teaching && teaching.row !== Grid.current()) teaching = null; paintTeach(); paintMarks(); },
+  teach: teachOpen,
   activated: r => { if (dragMode && isOn('k31') && dragRow && r !== dragRow) setDragMode(''); else dragRow = r; paintMarks(); }, used: key => api('use', {key}).catch(() => { /* 순서만 기억한다 */ }), add: addManual, remove: removeManual, people: name => api('people', {name}).then(o => o.people || []),
 });
 // 회색 자동완성: 한 칸에 한 번에 하나만 묻고, 늦게 온 답은 complete.js 가 버린다.
@@ -1738,6 +1807,22 @@ addEventListener('pagehide', () => {
 if (navigator.locks) navigator.locks.request('worklog-open', {mode: 'shared'}, () => new Promise(() => {}));
 
 // 초안을 먼저 읽는다(첨부에 없는 인시던트가 되살아난다). 그 다음 상태와 행을 읽는다.
+// 프로그램 폴더에 있는 기준표·과거·시간·인시던트 파일을 읽는다. 처음 한 번만 서버가 읽는다.
+const AUTO_KIND = {ref: '기준표', hist: '과거 업무량', time: '시간 데이터', inc: '인시던트 목록'};
+async function autoload() {
+  const wait = setTimeout(() => { put($('#autoText'), '프로그램 폴더의 파일을 읽는 중입니다'); $('#autoBar').hidden = false; }, 400);
+  let o;
+  try { o = await api('autoload', {}); } catch (e) { o = {loaded: [], failed: [{name: '폴더 읽기', error: e.message}]}; }
+  clearTimeout(wait);
+  $('#autoBar').hidden = !o.loaded.length && !o.failed.length;
+  if (o.state) showState(o.state);
+  const got = o.loaded.map(x => `${AUTO_KIND[x.kind]} "${x.name}"`);
+  const bad = o.failed.map(x => `"${x.name}": ${x.error}`);
+  put($('#autoText'), [got.length ? '폴더에서 읽었습니다: ' + got.join(', ') : '', bad.length ? '읽지 못한 파일: ' + bad.join(' / ') : ''].filter(Boolean).join(' · '));
+  if (o.loaded.length && rows.length) await rebuild();
+}
+$('#autoClose').onclick = () => { $('#autoBar').hidden = true; };
+
 async function start() {
   let draft = null;
   try {
@@ -1753,6 +1838,7 @@ async function start() {
     return;
   }
   loadTarget();
+  await autoload();
   if (!draft) return;
   rev = draft.rev;
   $('#targets').value = draft.text;

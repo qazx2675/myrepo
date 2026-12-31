@@ -44,6 +44,7 @@ var (
 
 // teachWords 는 "이 낱말이 있으면 이 항목" 규칙에 넣을 만한 낱말을 앞에서부터 셋까지 준다.
 func teachWords(line string, hr *hostCfg) []string {
+	line = hr.blankNames(line)
 	var latin, other []string
 	for _, loc := range teachTokenRe.FindAllStringIndex(line, -1) {
 		w := line[loc[0]:loc[1]]
@@ -92,10 +93,23 @@ func (s *Server) handleTeachWords(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	words := teachWords(line, s.hostCfg())
+	hr := s.hostCfg()
+	known := s.hostContext(hr, req.Detail)
+	words := hr.learnable(teachWords(line, hr), known)
 	if len(words) == 0 { // 첫 문장에 쓸 낱말이 없으면 글 전체에서 찾는다
-		words = teachWords(req.Detail, s.hostCfg())
+		words = hr.learnable(teachWords(req.Detail, hr), known)
 	}
+	reply(w, http.StatusOK, map[string]any{"words": append([]string{}, words...)})
+}
+
+// handleTeachCheck 는 끌어 고른 낱말에서 호스트 이름을 뺀다.
+func (s *Server) handleTeachCheck(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Words []string }
+	if !readBody(w, r, &req) {
+		return
+	}
+	hr := s.hostCfg()
+	words := hr.learnable(req.Words[:min(len(req.Words), 50)], s.hostContext(hr, strings.Join(req.Words, " ")))
 	reply(w, http.StatusOK, map[string]any{"words": append([]string{}, words...)})
 }
 
@@ -113,6 +127,13 @@ func (s *Server) handleTeach(w http.ResponseWriter, r *http.Request) {
 		if v = strings.TrimSpace(v); v != "" {
 			words = append(words, v)
 		}
+	}
+	hr := s.hostCfg()
+	kept := hr.learnable(words, s.hostContext(hr, strings.Join(words, " ")))
+	skipped := len(words) - len(kept)
+	if words = kept; len(words) == 0 && skipped > 0 {
+		fail(w, http.StatusBadRequest, "호스트 이름은 학습하지 않습니다. 다른 낱말을 고르세요")
+		return
 	}
 	if len(words) == 0 || req.Item == "" {
 		fail(w, http.StatusBadRequest, "낱말을 하나 이상 적어야 합니다")
@@ -141,7 +162,7 @@ func (s *Server) handleTeach(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		fail(w, http.StatusInternalServerError, saveFailed)
 	default:
-		reply(w, http.StatusOK, map[string]any{"added": added})
+		reply(w, http.StatusOK, map[string]any{"added": added, "words": words, "skipped": skipped})
 	}
 }
 

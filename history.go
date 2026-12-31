@@ -135,7 +135,7 @@ func NewPast(hist []HistRow) *Past {
 	const chunk = 500
 	ok := eachLimited(pastWorkers(runtime.NumCPU()), (len(hist)+chunk-1)/chunk, func(c int) {
 		for i := c * chunk; i < min((c+1)*chunk, len(hist)); i++ {
-			norm[i], units[i] = normalize(hist[i].Work), unitKeys(textItems(hist[i].Work))
+			norm[i], units[i] = normalize(blankBuiltin(hist[i].Work)), unitKeys(textItems(blankBuiltin(hist[i].Work)))
 			frags[i] = fragments(hist[i].Work, hist[i].No)
 		}
 	})

@@ -24,6 +24,9 @@ type hostCfg struct {
 	rules []hostRule
 	works map[string]bool
 	loose bool // 1-3 을 끄면 PORT8080 같은 말도 호스트로 본다
+
+	infra   []infraRule // 더한 인프라구분 규칙
+	noInfra bool        // 인프라구분 자동 채우기를 껐다
 }
 
 func compileHostRule(p string) hostRule {
@@ -53,6 +56,7 @@ func newHostCfg(c Settings) *hostCfg {
 	for _, w := range c.HostWorks {
 		h.works[squash(w)] = true
 	}
+	h.infra = compileInfraRules(c.InfraRules)
 	return h
 }
 
@@ -63,11 +67,17 @@ func (s *Server) hostCfg() *hostCfg {
 	d := s.st.Snapshot()
 	h := newHostCfg(d.Cfg())
 	h.loose = !featureOn(d, "k13")
+	h.noInfra = !featureOn(d, "infra")
 	return h
 }
 
 // prefix 는 name 이 규칙에 맞으면 번호를 뗀 앞부분을 준다.
 func (h *hostCfg) prefix(name string) (string, bool) {
+	if m := vmRe.FindStringSubmatch(name); m != nil { // VM 이름은 물리 서버 이름의 앞부분을 쓴다
+		if p, ok := h.prefix(m[1]); ok {
+			return p, true
+		}
+	}
 	var all []hostRule
 	if h != nil {
 		all = append(all, h.rules...)

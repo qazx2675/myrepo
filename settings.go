@@ -54,6 +54,8 @@ type Settings struct {
 	// HostRules 는 더한 호스트 이름 모양(hosts.go), HostWorks 는 호스트 이름을 넣을 작업내용이다.
 	HostRules []string `json:"hostRules"`
 	HostWorks []string `json:"hostWorks"`
+	// InfraRules 는 "호스트 모양 탭 인프라구분" 줄이다. 기본 규칙(ev VM, S, 그 밖)보다 먼저다.
+	InfraRules []string `json:"infraRules"`
 	// Skills 는 "이름 탭 구분 탭 세부내용 [탭 작업내용]" 줄이다. 작업내용 칸에서 /이름 으로 채운다.
 	Skills []string `json:"skills"`
 	// Local 은 상세 내용 하나에만 쓰는 가중치다. 내보내는 설정 파일에는 넣지 않는다.
@@ -63,7 +65,7 @@ type Settings struct {
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
 	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
-		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}, Follow: []string{}, Repeat: []string{}, HostRules: []string{}, HostWorks: []string{}, Skills: []string{}}
+		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}, Follow: []string{}, Repeat: []string{}, HostRules: []string{}, HostWorks: []string{}, InfraRules: []string{}, Skills: []string{}}
 }
 
 // Cfg 는 저장된 설정을 준다. 저장한 적이 없으면 기본값이다. 목록은 nil 이 아니다.
@@ -78,6 +80,7 @@ func (d Data) Cfg() Settings {
 	c.Repeat = append([]string{}, c.Repeat...)
 	c.HostRules = append([]string{}, c.HostRules...)
 	c.HostWorks = append([]string{}, c.HostWorks...)
+	c.InfraRules = append([]string{}, c.InfraRules...)
 	c.Skills = append([]string{}, c.Skills...)
 	c.Phrases = append([]string{}, c.Phrases...)
 	c.Weights = append([]Weight{}, c.Weights...)
@@ -322,6 +325,15 @@ func NormalizeSettings(in Settings) (Settings, error) {
 	if err != nil {
 		return Settings{}, inField("hostWorks", err)
 	}
+	infraRules, err := cleanList("인프라구분 규칙", in.InfraRules, maxHostRules, maxBundleRunes)
+	if err != nil {
+		return Settings{}, inField("infraRules", err)
+	}
+	for _, line := range infraRules {
+		if !filledCells(line, 2) || strings.Trim(strings.Split(line, "\t")[0], "* ") == "" {
+			return Settings{}, inField("infraRules", fmt.Errorf("호스트 모양과 인프라구분 두 칸이 필요합니다: %s", line))
+		}
+	}
 	skills, err := cleanList("/명령", in.Skills, maxBundles, maxBundleRunes)
 	if err != nil {
 		return Settings{}, inField("skills", err)
@@ -331,6 +343,6 @@ func NormalizeSettings(in Settings) (Settings, error) {
 			return Settings{}, inField("skills", fmt.Errorf("이름, 구분, 세부내용 세 칸이 필요합니다: %s", line))
 		}
 	}
-	return Settings{Skills: skills, HostRules: hostRules, HostWorks: hostWorks, Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
+	return Settings{InfraRules: infraRules, Skills: skills, HostRules: hostRules, HostWorks: hostWorks, Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory, Local: local}, nil
 }

@@ -36,6 +36,8 @@ type Data struct {
 	Times    []TimeRow `json:"times,omitempty"`
 	UI       UIPrefs   `json:"ui"`
 
+	HostClean int `json:"hostClean,omitempty"` // 저장된 학습에서 호스트 이름을 지운 판
+
 	rev int64 // 저장할 때마다 늘어난다. 색인을 다시 만들지 정하는 데 쓴다
 }
 

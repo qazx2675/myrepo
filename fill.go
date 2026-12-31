@@ -14,11 +14,13 @@ import (
 var (
 	beforeServerRe = regexp.MustCompile(`([A-Z][A-Za-z0-9]*(?:,[A-Z][A-Za-z0-9]*)*)(\s*(?:서버|호스트|노드|장비))`)
 	daeRe          = regexp.MustCompile(`\d+(\s*대)`)
+	rangeTailRe    = regexp.MustCompile(`^\s*[~∼〜]\s*[A-Za-z0-9-]*\d`)
 	hostGapRe      = regexp.MustCompile(`^[\s,~\-∼〜]*$`)
 )
 
 // hostsIn 은 글의 호스트 이름이다. 규칙에 맞는 것이 있으면 그것만, 없으면 추측한 것이다(IP 제외).
 func (h *hostCfg) hostsIn(s string) (names []string, known bool) {
+	s = h.expandRanges(s)
 	if names, _ = h.find(s); len(names) > 0 {
 		return names, true
 	}
@@ -63,12 +65,16 @@ func (h *hostCfg) replaceHosts(work string, names []string) string {
 	}
 	work = Render(parts, slots, values)
 	if !filled {
-		old, _ := h.hostsIn(work)
+		old, _ := h.find(work) // 지울 자리를 찾을 때는 범위를 풀지 않는다
+		if len(old) == 0 {
+			old, _ = h.hostsIn(work)
+		}
 		to := v
 		if to == "" {
 			to = "OO"
 		}
 		if a, b := hostRegion(work, old); b > a {
+			b += len(rangeTailRe.FindString(work[b:]))
 			work = work[:a] + to + work[b:]
 		} else if v != "" {
 			if m := beforeServerRe.FindStringSubmatchIndex(work); m != nil {
@@ -207,6 +213,9 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 	hr := s.hostCfg()
 	names, _ := hr.hostsIn(req.Detail)
 	best.Work = hr.replaceHosts(best.Work, names)
+	if v := hr.infraFor(names); v != "" {
+		best.Infra = v
+	}
 	reply(w, http.StatusOK, map[string]any{"like": best})
 }
 
@@ -231,6 +240,7 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 		Work  string   `json:"work"`
 		Hosts []string `json:"hosts"`
 		Count int      `json:"count"`
+		Infra string   `json:"infra"` // 호스트 이름으로 정한 인프라구분. 없으면 빈 글
 	}{Work: req.Work, Hosts: []string{}}
 	if req.Mode == "count" {
 		if req.Count > 0 {
@@ -262,6 +272,7 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 	if len(names) > 0 {
 		out.Hosts = names
 		out.Work = hr.replaceHosts(out.Work, names)
+		out.Infra = hr.infraFor(names)
 	}
 	// 대수 드래그가 있으면 그 수가 먼저고, 없으면 호스트가 여러 대일 때 그 수다
 	switch {

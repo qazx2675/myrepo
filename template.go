@@ -403,6 +403,12 @@ func extractCore(work string, slots []Slot, detail bool, hr *hostCfg) []string {
 		names = append(names, h.val)
 	}
 	names = distinct(names)
+	if full := hr.expandRanges(masked); full != masked { // 0001~0003 은 세 대다
+		if got, r := hr.find(full); len(got) > 0 {
+			masked, rng, hostRng = full, r, r
+			names = got
+		}
+	}
 	known, knownRng := hr.find(masked)
 	if len(known) > 0 { // 규칙에 맞는 이름이 있으면 그것만 호스트다
 		names = known

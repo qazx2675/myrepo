@@ -179,7 +179,7 @@ func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
 	if req.Font < 12 || req.Font > 26 {
 		req.Font = 0
 	}
-	if req.DetailAlpha < 30 || req.DetailAlpha > 100 {
+	if req.DetailAlpha < 10 || req.DetailAlpha > 100 {
 		req.DetailAlpha = 0
 	}
 	if len(req.Off) > 20 {

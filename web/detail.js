@@ -6,6 +6,8 @@
   let size = 0;
 
   const showAlpha = () => { $('alphaText').textContent = $('alpha').value + '%'; };
+  // 30% 보다 옅게 하면 글자를 더 진하게 그린다
+  const faint = () => document.body.classList.toggle('faint', Number($('alpha').value) < 30);
   const sendWin = () => ch.postMessage({type: 'win', top: $('top').checked, alpha: Number($('alpha').value)});
 
   const DRAG = ['', 'all', 'host', 'count', 'item'];
@@ -22,8 +24,30 @@
     const d = !e.ctrlKey && !e.altKey && !e.metaKey && (/^(?:Digit|Numpad)([0-4])$/.exec(e.code) || [])[1];
     if (d) { e.preventDefault(); chooseMode(DRAG[+d]); }
   });
+  let teaching = false;
+  $('teachOpen').onclick = () => ch.postMessage({type: 'teach-open'});
+  $('teachGo').onclick = () => ch.postMessage({type: 'teach-go'});
+  $('teachClose').onclick = () => ch.postMessage({type: 'teach-close'});
+  $('teachItem').onchange = () => ch.postMessage({type: 'teach-item', item: Number($('teachItem').value)});
+  const paintTeach = t => {
+    teaching = !!t;
+    $('teachBox').hidden = !t;
+    if (!t) return;
+    const chips = t.words.map(w => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = w + ' ×'; b.title = '빼기';
+      b.onclick = () => ch.postMessage({type: 'teach-drop', word: w});
+      return b;
+    });
+    $('teachChips').replaceChildren(...(chips.length ? chips : ['아직 고른 낱말이 없습니다']));
+    $('teachItem').replaceChildren(...['항목을 고르세요', ...t.items].map((label, i) => new Option(label, i - 1)));
+    $('teachItem').value = String(t.item);
+    $('teachMsg').textContent = t.msg;
+    $('teachMsg').classList.toggle('bad', !!t.bad);
+  };
   $('text').addEventListener('mouseup', () => {
     const sel = Pure.selectedIn($('text'));
+    if (sel && teaching) { getSelection().removeAllRanges(); ch.postMessage({type: 'teach-add', text: sel.text}); return; }
     if (!mode || !sel) return;
     getSelection().removeAllRanges();
     ch.postMessage({type: 'judge', sel});
@@ -33,6 +57,8 @@
     const m = e.data || {};
     if (m.type !== 'show') return;
     paintMode(m.mode || '');
+    paintTeach(m.teach);
+    $('teachOpen').hidden = !m.canTeach;
     $('alphaName').textContent = m.plain === false ? '밖에서 투명도' : '밖에서 진하기';
     $('title').textContent = m.title;
     $('meta').textContent = m.meta;
@@ -42,10 +68,11 @@
     $('top').checked = !!m.top;
     $('alpha').value = m.alpha || 100;
     showAlpha();
+    faint();
     if (!size) { size = m.font || 16; document.body.style.setProperty('--size', size + 'px'); }
   };
   $('top').onchange = sendWin;
-  $('alpha').oninput = showAlpha;
+  $('alpha').oninput = () => { showAlpha(); faint(); };
   $('alpha').onchange = sendWin;
   const resize = d => { size = Math.max(12, Math.min(28, (size || 16) + d)); document.body.style.setProperty('--size', size + 'px'); };
   $('small').onclick = () => resize(-1);

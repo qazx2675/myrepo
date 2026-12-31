@@ -13,6 +13,12 @@ body.drag-host #pd::selection,body.drag-host #text::selection{background:#15803d
 body.drag-item #pd::selection,body.drag-item #text::selection{background:#1d4ed8;color:#fff}
 body.drag-count #pd::selection,body.drag-count #text::selection{background:#c2410c;color:#fff}
 :root{--ink:#000}
+body.faint,body.faint button,body.faint select,body.faint pre{font-weight:900;-webkit-text-stroke:.35px currentColor}
+.teach{border:3px solid #1d4ed8;border-radius:8px;padding:6px 10px;margin:8px 0}
+.teach .bar{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}
+.teach select{font:700 14px "Malgun Gothic",sans-serif;max-width:100%;padding:3px}
+#teachChips{display:flex;flex-wrap:wrap;gap:6px}
+#teachMsg.bad{color:#b91c1c}
 [hidden]{display:none!important}
 .modes{display:inline-flex;align-items:center;gap:0;flex-wrap:wrap}
 .modes .lbl{font-size:14px;font-weight:700;margin-right:8px}

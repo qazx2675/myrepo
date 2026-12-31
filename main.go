@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.28.0"
+const version = "0.29.0"
 
 func main() {
 	noWindow := flag.Bool("no-window", false, "창을 열지 않고 주소만 출력 (점검용)")
@@ -58,6 +58,10 @@ func main() {
 	rand.Read(key)
 	token, host := hex.EncodeToString(key), ln.Addr().String()
 	s := NewServer(st, ExcelAPI{ReadReference, ReadHistory, ReadIncidentExcel, WriteResult, ReadTimes}, token, host, dir)
+	if st.Snapshot().HostClean < hostCleanVersion { // 창을 열기 전에 한 번만
+		rows, _ := st.LoadHistory()
+		s.cleanHostLearning(rows)
+	}
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
 

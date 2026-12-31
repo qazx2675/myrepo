@@ -87,6 +87,7 @@
 <button type="button" id="lock3" class="small" aria-pressed="false">화면 고정</button>
 <details class="features"><summary>자동 기능 켜고 끄기</summary><div id="features"></div></details>
 <span id="saveMsg" class="msg" role="status"></span></div>
+<div id="autoBar" class="notice learn" role="status" hidden><b id="autoText"></b> <button type="button" id="autoClose">닫기</button></div>
 <div id="learnBar" class="notice learn" role="status" hidden><b id="learnText"></b> <button type="button" id="learnCancel" class="primary">취소</button> <button type="button" id="learnClose">닫기</button></div>
 <div id="reviewBar" class="notice review" role="status" hidden><b id="reviewText"></b> <button type="button" id="reviewGo" class="small primary">이대로 만들기</button> <button type="button" id="reviewClose" class="small">닫기</button></div>
 <div id="days" class="days" role="status" aria-label="날짜별 처리시간 합계"></div>
@@ -102,7 +103,7 @@
 </tr></thead><tbody id="b"></tbody></table>
 <p id="empty" class="sub pad">아직 만든 행이 없습니다. 인시던트 목록 파일을 첨부하고 날짜와 번호를 적으세요.</p></div>
 <div id="split" role="separator" aria-orientation="vertical" aria-label="상세 내용 칸 너비 조절" tabindex="0" title="끌어서 너비 조절, 두 번 누르면 기본"></div>
-<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><span id="pdModes" class="modes" role="group" aria-label="드래그 판단" title="이 창에서 숫자 0~4 로도 바꿉니다"><span class="lbl">드래그</span><button type="button" data-m="" aria-pressed="true">끔</button><button type="button" data-m="all" aria-pressed="false">통합</button><button type="button" data-m="host" aria-pressed="false">호스트</button><button type="button" data-m="count" aria-pressed="false">대수</button><button type="button" data-m="item" aria-pressed="false">작업</button></span><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>이 글로 점수 테스트</button></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd" tabindex="0">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
+<aside><div class="bar head"><b id="pn">상세 내용</b><button type="button" id="pdSmall" class="small" aria-label="글자 작게">A−</button><button type="button" id="pdBig" class="small" aria-label="글자 크게">A+</button><span id="pdModes" class="modes" role="group" aria-label="드래그 판단" title="이 창에서 숫자 0~4 로도 바꿉니다"><span class="lbl">드래그</span><button type="button" data-m="" aria-pressed="true">끔</button><button type="button" data-m="all" aria-pressed="false">통합</button><button type="button" data-m="host" aria-pressed="false">호스트</button><button type="button" data-m="count" aria-pressed="false">대수</button><button type="button" data-m="item" aria-pressed="false">작업</button></span><button type="button" id="pdPop" class="small" title="상세 내용을 따로 창으로">창 분리</button><button type="button" id="pdTest" class="small" hidden>낱말 끌어 가르치기</button></div><div id="teachBox" class="teach" hidden><p><b>① 아래 글에서 낱말을 끌어 고르세요</b></p><div id="teachChips" class="chips" aria-live="polite"></div><div class="bar"><label for="teachItem">②</label><select id="teachItem"></select><button type="button" id="teachGo" class="primary">③ 학습</button><button type="button" id="teachClose">닫기</button></div><p id="teachMsg" class="msg" role="status"></p></div><p id="pcount" class="pcount" role="status" hidden></p><p id="pm" class="pmeta" hidden></p><pre id="pd" tabindex="0">행을 누르면 K열 상세 내용이 나옵니다.</pre><p id="pnote" class="pnote" hidden></p></aside>
 </div>
 <p id="summary" class="summary" role="status"></p>
 <div class="bar"><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button><span id="genMsg" class="msg" role="status"></span></div>
@@ -226,6 +227,9 @@ LDAP 설정 변경 부탁드립니다.
     <div class="row"><input type="text" id="st-hwWord" list="st-hWorks" placeholder="작업내용을 골라 넣기" autocomplete="off"><button type="button" class="add" id="st-addHW">+ 추가</button></div>
     <datalist id="st-hWorks"></datalist>
     <p class="err" data-err="hostWorks" role="alert"></p>
+    <div class="label">인프라구분 규칙 <span class="note">(기본: 이름 뒤에 ev01 이 붙은 VM → Private Cloud, S 로 시작 → 클라우드, 그 밖의 호스트 → 온프레미스, 섞이면 OO. 여기에 더한 규칙이 기본보다 먼저입니다)</span></div><div class="chips" id="st-infraRule"></div>
+    <div class="row"><input type="text" id="st-irPat" placeholder="호스트 모양 예: H1*####" autocomplete="off"><input type="text" id="st-irVal" placeholder="인프라구분 예: 개발" autocomplete="off" maxlength="50"><button type="button" class="add" id="st-addIR">+ 추가</button></div>
+    <p class="err" data-err="infraRules" role="alert"></p>
   </section>
   <section class="card">
     <div class="head"><h2>9. /명령</h2></div>

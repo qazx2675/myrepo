@@ -235,6 +235,7 @@ type Matcher struct {
 	local   map[string]localView // detailKey → 그 글에만 쓰는 값
 	ignore  []string
 	rules   []boundRule
+	hosts   *hostCfg // 점수에서 지울 호스트 이름의 모양
 }
 
 // NewMatcher 는 처음부터 모두 계산한다.
@@ -274,7 +275,7 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 			m.learnt[k] = addTime(m.learnt[k], l.Minutes, int32(i))
 		}
 		if r, ok := byFull[refKey{l.Gubun, l.Detail, l.Template}]; ok {
-			rows = append(rows, unitKeys(textItems(l.Work)))
+			rows = append(rows, unitKeys(textItems(blankBuiltin(l.Work))))
 			m.learned.label = append(m.learned.label, int32(r))
 			m.learned.count = append(m.learned.count, 1)
 		}
@@ -286,6 +287,7 @@ func newMatcher(refs []RefRow, past *Past, learned []Learned, cfg Settings) *Mat
 // With 는 가중치, 조건, 무시할 문자열만 바꾼 제안기다. 색인은 함께 쓴다.
 func (m *Matcher) With(cfg Settings) *Matcher {
 	n := *m
+	n.hosts = newHostCfg(cfg)
 	n.weights, n.ignore, n.rules = userWords(cfg.Weights), foldedByLength(cfg.Ignore), append(bindRules(cfg.Rules, m.keys), builtinRules(m.refs)...)
 	n.local = make(map[string]localView, len(cfg.Local))
 	for _, l := range cfg.Local {
@@ -472,6 +474,16 @@ func prepDetail(detail string, ignore []string) string {
 	return removeWords(detail, ignore)
 }
 
+// specific 은 학습한 조건(점수 100)이 낱말 몇 개로 맞았는지다. 조건이 겹치면 낱말이 많이 맞은 것이 앞선다.
+func specific(hits []RuleHit) (n int) {
+	for _, h := range hits {
+		if h.Points >= maxRulePoints {
+			n = max(n, len(h.Words))
+		}
+	}
+	return n
+}
+
 // Analyze 는 상세 내용 전체로 기준표 행의 점수를 매긴다. 화면의 상세 내용과 채운 값은 바꾸지 않는다.
 func (m *Matcher) Analyze(detail string) Analysis {
 	a := Analysis{Suggestion: Suggestion{Row: -1}, Candidates: []Candidate{}}
@@ -480,7 +492,7 @@ func (m *Matcher) Analyze(detail string) Analysis {
 	}
 	v := m.viewOf(detail)
 	detail = prepDetail(detail, v.ignore)
-	a.segs = evidence(detail, v.weights)
+	a.segs = evidence(m.hosts.blankHosts(detail), v.weights) // 호스트 이름은 점수와 학습에 쓰지 않는다. 조건은 원문을 본다
 	a.scores = m.score(a.segs)
 	hits := ruleHits(v.rules, detail)
 	var top []rowScore
@@ -502,6 +514,9 @@ func (m *Matcher) Analyze(detail string) Analysis {
 	}
 	sort.SliceStable(top, func(i, j int) bool {
 		a, b := top[i], top[j]
+		if x, y := specific(hits[a.row]), specific(hits[b.row]); x != y {
+			return x > y
+		}
 		if a.x != b.x {
 			return a.x > b.x
 		}
@@ -519,7 +534,7 @@ func (m *Matcher) Analyze(detail string) Analysis {
 		if s.seg != win.seg && s.x >= sureScore {
 			lead = mixLead
 		}
-		if i > 0 && s.x > win.x*(1-lead) {
+		if i > 0 && specific(hits[s.row]) == specific(hits[win.row]) && s.x > win.x*(1-lead) {
 			unsure = true
 		}
 	}
