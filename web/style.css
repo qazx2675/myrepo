@@ -49,7 +49,7 @@ mark.lg.auto{background:#bfe0ff}
 mark.lg.inf{background:#e3e6eb}
 #imp{margin-top:16px}
 table.nobd .bd{display:none}
-.grid td.bd select{min-width:90px;max-width:160px;padding:3px}
+.grid td.bd input{min-width:90px;max-width:160px;cursor:pointer}
 #st-bundles{width:100%}
 #guide{margin-top:10px}
 #guideTable td,#guideTable th{border:1px solid var(--line);padding:3px 6px}

@@ -84,3 +84,18 @@ func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, http.StatusOK, map[string]any{"people": findPeople(req.Name, past.people, s.pool.people())})
 }
+
+// handleInfra 는 과거 업무량에 나온 인프라구분을 많이 쓴 순서로 준다. 인프라 칸의 목록에 쓴다.
+func (s *Server) handleInfra(w http.ResponseWriter, r *http.Request) {
+	past, ok := s.waitPast(r.Context())
+	if !ok {
+		return // 기다리는 동안 화면이 요청을 거두었다
+	}
+	list := slices.Clone(past.comp.infra)
+	slices.SortStableFunc(list, func(a, b entry) int { return int(b.n) - int(a.n) })
+	out := []string{}
+	for _, e := range list[:min(len(list), maxInfra)] {
+		out = append(out, e.text)
+	}
+	reply(w, http.StatusOK, map[string]any{"infra": out})
+}

@@ -104,6 +104,7 @@ func NewServer(st *Store, xl ExcelAPI, token, host, outDir string) *Server {
 	api.HandleFunc("POST /api/import", s.handleImport)
 	api.HandleFunc("POST /api/incident", s.handleIncident)
 	api.HandleFunc("POST /api/people", s.handlePeople)
+	api.HandleFunc("GET /api/infra", s.handleInfra)
 	api.HandleFunc("POST /api/times/clear", s.handleTimesClear)
 	api.HandleFunc("POST /api/ui", s.handleUI)
 	api.HandleFunc("POST /api/slots", s.handleSlots)

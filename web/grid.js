@@ -7,7 +7,7 @@ const Grid = (() => {
   const hooks = {};   // changed(r): 값이 바뀜, choose(r, ref): 세부내용을 고름
   let tbody, panelTitle, panelMeta, panelText, panelNote, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
-  let infraList = [];           // 설정의 인프라구분 목록
+  let infraList = [], pastInfra = []; // 설정의 인프라구분 목록, 과거 업무량에 나온 인프라구분
   let P = null;                 // 열려 있는 목록 상자: {row, kind: 'item'|'infra', input, items, hi}
   let pop = null;               // 목록 상자 하나를 모든 칸이 나눠 쓴다. 열 때만 내용을 만든다
   let rows = [];
@@ -55,14 +55,12 @@ const Grid = (() => {
     bundles = found.map(f => ({...f, label: many(f.name) ? `${f.name} (${refs[f.row].detail})` : f.name}));
     const table = tbody && tbody.closest('table');
     if (table) table.classList.toggle('nobd', !bundles.length);
-    for (const r of rows) if (r.ui) { fillBundles(r.ui.bundle); showBundle(r); }
+    for (const r of rows) if (r.ui) showBundle(r);
   }
-  function fillBundles(select) {
-    select.replaceChildren(el('option', {value: '', textContent: ''}), ...bundles.map((b, i) => el('option', {value: String(i), textContent: b.label})));
-  }
+  const bundleAt = r => r.ref ? bundles.findIndex(b => refs[b.row].gubun === r.ref.gubun && refs[b.row].detail === r.ref.detail) : -1;
   function showBundle(r) {
-    const i = r.ref ? bundles.findIndex(b => refs[b.row].gubun === r.ref.gubun && refs[b.row].detail === r.ref.detail) : -1;
-    r.ui.bundle.value = i < 0 ? '' : String(i);
+    const i = bundleAt(r);
+    r.ui.bundle.value = i < 0 ? '' : bundles[i].label;
   }
 
   // ---------- 요청자 이름으로 부서 권하기 ----------
@@ -195,10 +193,9 @@ const Grid = (() => {
     const del = el('button', {type: 'button', className: 'small', textContent: '삭제'});
     del.dataset.act = 'del';
     del.setAttribute('aria-label', '직접 더한 행 삭제');
-    const bundle = el('select');
-    bundle.dataset.c = 'bundle';
-    bundle.setAttribute('aria-label', '묶음');
-    fillBundles(bundle);
+    const bundle = input('bundle', '묶음');
+    bundle.className = 'combo';
+    bundle.placeholder = '▾';
     const item = input('i', '항목(구분 · 세부내용)');
     item.placeholder = '항목 고르기';
     item.setAttribute('role', 'combobox');
@@ -389,7 +386,17 @@ const Grid = (() => {
 
   function infraEntries(r, filter) {
     const f = filter.trim().toLowerCase();
-    return infraList.filter(v => !f || v.toLowerCase().includes(f)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
+    // 설정의 목록이 먼저고, 과거 업무량과 지금 표에 나온 값을 더한다
+    const all = [...new Set([...infraList, ...pastInfra, ...rows.map(x => x.infra)].map(v => String(v).trim()).filter(v => v && v !== 'OO'))];
+    return all.filter(v => !f || v.toLowerCase().includes(f)).slice(0, 200).map(v => ({i: v, label: v, cur: v === r.infra}));
+  }
+
+  // 묶음 목록. filter 의 낱말이 묶음이름이나 구분·세부내용에 모두 든 것만.
+  function bundleEntries(r, filter) {
+    const toks = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const cur = bundleAt(r);
+    return bundles.map((b, i) => ({i, label: b.label, why: labels[b.row], cur: i === cur}))
+      .filter(e => toks.every(w => (e.label + ' ' + e.why).toLowerCase().includes(w)));
   }
 
   function closePop(restore) {
@@ -399,6 +406,7 @@ const Grid = (() => {
     pop.hidden = true;
     pop.replaceChildren();
     if (restore && input === row.ui.i) input.value = itemLabel(row);
+    if (restore && input === row.ui.bundle) showBundle(row);
     input.removeAttribute('aria-expanded');
   }
 
@@ -411,7 +419,7 @@ const Grid = (() => {
   }
 
   function openPop(r, kind, input, filter) {
-    const items = kind !== 'item' ? infraEntries(r, filter) : input === r.ui.t ? workEntries(r) : itemEntries(r, filter);
+    const items = kind === 'bundle' ? bundleEntries(r, filter) : kind !== 'item' ? infraEntries(r, filter) : input === r.ui.t ? workEntries(r) : itemEntries(r, filter);
     showPop(r, kind, input, items, filter, input);
   }
 
@@ -448,7 +456,7 @@ const Grid = (() => {
     pop.style.top = down ? rc.bottom + 2 + 'px' : 'auto';
     pop.style.bottom = down ? 'auto' : innerHeight - rc.top + 2 + 'px';
     const cur = items.findIndex(e => e.cur);
-    setHi(input === r.ui.i ? (filter.trim() || cur < 0 ? 0 : cur) : -1);
+    setHi(input === r.ui.i ? (filter.trim() || cur < 0 ? 0 : cur) : input === r.ui.bundle ? (filter.trim() ? 0 : cur) : -1);
   }
 
   // 작업내용 칸이 비어 있으면 작업내용(항목이 없으면 항목) 목록을 연다. 저절로 열리므로 고른 줄 없이 시작한다.
@@ -463,7 +471,10 @@ const Grid = (() => {
     const {row: r, kind, input} = P, e = P.items[k];
     closePop(true);
     if (!e) return;
-    if (kind === 'dept') {
+    if (kind === 'bundle') {
+      hooks.bundle(r, refs[bundles[e.i].row]);
+      showBundle(r);
+    } else if (kind === 'dept') {
       r.user = e.i.user;
       r.dept = e.i.dept;
       r.edited.user = r.edited.dept = true;
@@ -683,9 +694,9 @@ const Grid = (() => {
       return;
     }
     if (e.key === 'Escape' && sel) { select_none(); return; }
-    if ((c === 'i' || c === 'infra' || c === 't') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
+    if ((c === 'i' || c === 'infra' || c === 't' || c === 'bundle') && (e.key === 'F4' || e.key === 'ArrowDown' && e.altKey)) { // 목록 열기
       e.preventDefault();
-      openPop(tr._r, c === 'infra' ? 'infra' : 'item', t, '');
+      openPop(tr._r, c === 'infra' || c === 'bundle' ? c : 'item', t, '');
       return;
     }
     tabbing = e.key === 'Tab';
@@ -722,7 +733,7 @@ const Grid = (() => {
     const t = e.target, tr = t.closest && t.closest('tr');
     if (!tr || !tr._r) return;
     activate(tr._r);
-    if (t.dataset.c === 'i' && !tabbing) t.select();
+    if ((t.dataset.c === 'i' || t.dataset.c === 'bundle') && !tabbing) t.select();
     if (t.dataset.c === 'dept') suggestPeople(tr._r, t, 0);
     if (t.dataset.c === 'time') { // 함수는 식이 보이게 하고 글을 모두 골라 바로 바꿀 수 있게 한다
       t.value = tr._r.time;
@@ -743,7 +754,7 @@ const Grid = (() => {
     const r = tr._r;
     let prev;
     if (c === 'i') { openPop(r, 'item', t, t.value); return; } // 글자를 치면 목록을 거른다
-    if (c === 'bundle') { const b = bundles[+t.value]; if (t.value !== '' && b) hooks.bundle(r, refs[b.row]); else showBundle(r); return; }
+    if (c === 'bundle') { openPop(r, 'bundle', t, t.value); return; } // 글자를 치면 묶음을 거른다
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, t.value);
       if (r.inf) r.inf = shiftAuto([r.inf], r.text, t.value)[0] || null; // 고친 부분에 걸치면 인프라 자리를 잃는다
@@ -773,6 +784,8 @@ const Grid = (() => {
   function onFocusout(e) {
     peopleSeq++;
     if (P && P.input === e.target) closePop(true);
+    const bt = e.target.dataset && e.target.dataset.c === 'bundle' && e.target.closest('tr');
+    if (bt) showBundle(bt._r); // 맞는 묶음이 없는 글은 지운다
     const t = e.target, tr = t.dataset && t.dataset.c === 'time' && t.closest('tr');
     if (!tr) return;
     const r = tr._r, p = Pure.parseTime(r.time);
@@ -784,9 +797,9 @@ const Grid = (() => {
   function onClick(e) {
     if (e.shiftKey || sel) return; // 범위를 고르는 중에는 목록을 열지 않는다
     const cc = e.target.dataset && e.target.dataset.c;
-    if (cc === 'i' || cc === 'infra') { // 누르면 목록을 연다. 이미 열려 있으면 닫는다
+    if (cc === 'i' || cc === 'infra' || cc === 'bundle') { // 누르면 목록을 연다. 이미 열려 있으면 닫는다
       if (P && P.input === e.target) closePop(true);
-      else openPop(e.target.closest('tr')._r, cc === 'i' ? 'item' : 'infra', e.target, '');
+      else openPop(e.target.closest('tr')._r, cc === 'i' ? 'item' : cc, e.target, '');
       return;
     }
     if (cc === 't') {
@@ -879,6 +892,7 @@ const Grid = (() => {
     // 한글 조합이 끝날 때까지 기다린다. 조합 중에 칸을 다시 만들면 입력이 깨진다.
     idle() { return composing ? new Promise(f => idleWaiters.push(f)) : Promise.resolve(); },
     setInfra(list) { infraList = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
+    setPastInfra(list) { pastInfra = Array.isArray(list) ? list.filter(v => typeof v === 'string') : []; },
     setRefs(list) {
       refs = list;
       setTimeout(buildBundles);

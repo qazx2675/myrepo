@@ -120,6 +120,7 @@ let csvFiles = 0; // 첨부한 파일 수
 function showState(st) {
   refs = st.refs;
   times = st.times || {};
+  api('infra').then(o => Grid.setPastInfra(o.infra)).catch(() => { /* 목록에만 쓴다 */ });
   applyUI(st.ui);
   $('#timeClear').hidden = !st.time.path;
   Grid.setRefs(refs);
