@@ -671,9 +671,10 @@ echo "GOSCP_PRE:$CANON_DIR|$CANON_FINAL|$HAS_TAR"
 
 // wrapRemoteSh는 원격 로그인 셸이 csh/tcsh/bash 무엇이든 따옴표·개행 깨짐 없이
 // 원래 SSH 표준입력(FD 0 -> FD 3 복제)을 보존한 채 POSIX sh 스크립트를 실행하는 명령 문자열을 만든다.
+// ESXi 에는 base64 명령이 없으므로, 없을 때만 openssl 로 대신 푼다.
 func wrapRemoteSh(script string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(script))
-	return "sh -c 'exec 3<&0; printf %s " + b64 + " | base64 -d | sh'"
+	return "sh -c 'exec 3<&0; command -v base64 >/dev/null 2>&1 || base64() { openssl base64 -d -A; }; printf %s " + b64 + " | base64 -d | sh'"
 }
 
 func runPreflight(ctx context.Context, client *ssh.Client, m *sourceManifest, topSingleDirName, remoteDest string, opts transferOpts) (*preflightInfo, error) {

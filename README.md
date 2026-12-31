@@ -100,6 +100,13 @@ svr[01-10]  app.conf  /etc/myapp/
 - 동시 전송 수는 자동으로 50대까지입니다(용량별 상한이 더 낮으면 그 값). `-cf <N>` 으로 강제 지정합니다.
 - 점프 서버 접속이 실패하거나 포워딩이 막혀 있으면(`AllowTcpForwarding no`) `[점프]` 안내를 한 번 찍고 대상들은 `_res_off` 에 남습니다.
 
+### ESXi 호스트로 보내기
+
+대상이 ESXi 여도 명령은 같다(`goscp ./file root@esxi01:/vmfs/volumes/datastore1/`). ESXi 에는 `base64` 명령이 없어 goscp 가 `openssl` 로 대신 푼다.
+
+* NFS·vSAN 데이터스토어는 ESXi 에서 공유 스토리지로 감지하지 못한다. 여러 대에 같은 공유 경로를 지정하지 않는다.
+* `/etc` 아래 파일은 바꿔도 재부팅 후 남지 않을 수 있다.
+
 ### 2.5 옵션표 및 옵션별 실제 사용 예시 (`-h`)
 ```bash
 # 전체 옵션표 확인

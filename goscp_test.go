@@ -210,7 +210,7 @@ func (n *mockNode) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 
 func unwrapShC(cmd string) string {
 	cmd = strings.TrimSpace(cmd)
-	const b64Prefix = "sh -c 'exec 3<&0; printf %s "
+	const b64Prefix = "sh -c 'exec 3<&0; command -v base64 >/dev/null 2>&1 || base64() { openssl base64 -d -A; }; printf %s "
 	const b64Suffix = " | base64 -d | sh'"
 	if strings.HasPrefix(cmd, b64Prefix) && strings.HasSuffix(cmd, b64Suffix) {
 		b64 := strings.TrimSuffix(strings.TrimPrefix(cmd, b64Prefix), b64Suffix)
