@@ -22,6 +22,18 @@
 #      TODO 주석과 함께 자리만 만들어 둡니다.
 ###############################################################################
 
+# -h/--help: 도움말만 출력하고 끝낸다 (다른 작업보다 먼저).
+case "${1:-}" in
+    -h|--help)
+        cat <<'EOF'
+사용법: ./add_infra_from_ldapconf.sh <인프라이름> <ldap.conf 경로> [conf 경로]
+  ldap.conf 의 URI/BINDDN/BINDPW 를 읽어 conf 파일에 infra.<이름>.* 블록을 이어붙입니다.
+  conf 경로를 생략하면 ../conf/ldap_config.conf 입니다.
+  -h, --help  이 도움말만 출력하고 끝냄
+EOF
+        exit 0 ;;
+esac
+
 set -u
 cd "$(dirname "$0")" || exit 2
 
