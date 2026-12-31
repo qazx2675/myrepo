@@ -133,7 +133,7 @@ flowchart TD
     M1 --> J
     J -->|모든 yml 완료| N["요약 출력<br/>전체/성공/실패"]
     N --> PT{"파티션 확인 실행할까요? Y/n<br/>AWX_CHECK 우선"}
-    PT -->|"Y · Enter · EOF"| PT1["lsblk 점검 (gossh)<br/>정보 출력만"]
+    PT -->|"Y · Enter · EOF"| PT1["lsblk 점검 (gossh)<br/>정보 출력만, 응답 없는 서버는 넘어감"]
     PT -->|"n · auto 모드 기본"| PT2["파티션 확인 건너뜀<br/>gossh 호출 없음"]
     PT1 --> O{"실패<br/>여부"}
     PT2 --> O

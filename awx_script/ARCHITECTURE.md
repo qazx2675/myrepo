@@ -57,7 +57,7 @@
 | (수정) | N → 값 재입력 | 프롬프트 Enter/입력 | 배열 갱신 (Enter = 유지) |
 | (실행) | yml별 invsync → (dhcp ∥ pxe 동시) | 배열 순회, 임시 디렉터리에 출력 보관 | dhcp·pxe 가 모두 끝나야 다음 yml, 실패 여부 누적 |
 | (요약) | 성공/실패 카운트 | 배열 | "요약 : 전체 X / 성공 Y / 실패 Z" + exit 코드 |
-| (파티션) | `check_partitions()` | 프롬프트 Y/n (`AWX_CHECK`), `${user}.txt` | 마지막 단계. `파티션 확인 실행할까요? [Y/n]` — n 또는 auto 모드 기본 건너뜀(gossh 호출 없음), 실행 시 전 호스트 `lsblk` 점검(정보 출력만, 종료코드 무관). 01 [12] 와 같은 `AWX_CHECK` 규칙 |
+| (파티션) | `check_partitions()` | 프롬프트 Y/n (`AWX_CHECK`), `${user}.txt` | 마지막 단계. `파티션 확인 실행할까요? [Y/n]` — n 또는 auto 모드 기본 건너뜀(gossh 호출 없음), 실행 시 전 호스트 `lsblk` 점검(정보 출력만, 종료코드 무관). gossh 는 뒤로 돌리고 `part_watch()` 가 진행 표시와 응답 없는 서버 넘기기(`part_wait`)를 맡음. 01 [12] 와 같은 `AWX_CHECK` 규칙 |
 
 ## 흐름도
 
