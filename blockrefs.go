@@ -1,12 +1,12 @@
 package main
 
-// 블록 모양 기준표를 읽는다. A열에 "구분", "세부내용", "작업내용" 만 적힌 줄이 차례로 있는 시트다.
+// 블록 모양 기준표를 읽는다. "구분", "세부내용", "작업내용" 만 적힌 줄이 차례로 있는 시트다. 그 칸은 어느 열이어도 된다.
 //
 //	구분        아래로 구분 이름
 //	세부내용    다음 줄에 구분 이름이 옆으로, 그 아래 열마다 그 구분의 세부내용
-//	작업내용    세부내용과 같은 배치. 같은 열, 같은 순번의 칸이 그 세부내용의 작업내용이다
+//	작업내용    다음 줄에 세부내용 이름이 옆으로, 그 아래 열마다 그 세부내용의 작업내용 선택지
 //
-// 작업내용은 빈 줄로 덩어리를 나눈다. 덩어리마다 첫 줄이 첫 번째 세부내용이라 한 세부내용에 작업내용이 여럿 생긴다.
+// 작업내용 아래의 모든 줄(빈 줄 뒤 포함)이 선택지다.
 
 import (
 	"fmt"
@@ -19,12 +19,9 @@ const (
 	maxBlockCols = 500
 )
 
-// blockMarker 는 A열만 차 있고 그 글이 name 인 줄인지 본다.
+// blockMarker 는 줄에 찬 칸이 하나뿐이고 그 글이 name 인지 본다.
 func blockMarker(line []string, name string) bool {
-	if normHeader(cellAt(line, 0)) != name {
-		return false
-	}
-	return strings.TrimSpace(strings.Join(line[min(1, len(line)):], "")) == ""
+	return normHeader(strings.Join(line, "")) == name
 }
 
 // findBlocks 는 세 제목 줄의 자리다. 블록 모양이 아니면 ok 가 거짓이다.
@@ -57,9 +54,9 @@ func blockRefs(grid [][]string) (out []RefRow, ok bool, err error) {
 			return nil, false, nil
 		}
 		if len(missing) > 0 {
-			return nil, true, fmt.Errorf("A열에 '%s' 만 적힌 줄이 없습니다. 그 줄의 다른 칸은 비워 두세요", strings.Join(missing, "', '"))
+			return nil, true, fmt.Errorf("'%s' 만 적힌 줄이 없습니다. 그 줄의 다른 칸은 비워 두세요", strings.Join(missing, "', '"))
 		}
-		return nil, true, fmt.Errorf("A열의 제목 줄이 구분, 세부내용, 작업내용 차례가 아닙니다")
+		return nil, true, fmt.Errorf("제목 줄이 구분, 세부내용, 작업내용 차례가 아닙니다")
 	}
 	cell := func(r, c int) string { return strings.TrimSpace(cellAt(grid[r], c)) }
 	blank := func(r int) bool { return strings.TrimSpace(strings.Join(grid[r], "")) == "" }
@@ -71,21 +68,17 @@ func blockRefs(grid [][]string) (out []RefRow, ok bool, err error) {
 	if head == workAt {
 		return nil, true, fmt.Errorf("'세부내용' 아래에 구분 이름 줄이 없습니다")
 	}
-	first := head + 1
-	for first < workAt && blank(first) {
-		first++
-	}
 	type pair struct{ gubun, detail string }
 	var subs []pair
-	at := map[[2]int]int{} // [열, 세부내용 줄의 순번] → subs 의 자리
+	byName := map[string][]int{}
 	for c := range grid[head] {
 		gubun := cell(head, c)
 		if gubun == "" {
 			continue
 		}
-		for r := first; r < workAt; r++ {
+		for r := head + 1; r < workAt; r++ {
 			if d := cell(r, c); d != "" {
-				at[[2]int{c, r - first}] = len(subs)
+				byName[squash(d)] = append(byName[squash(d)], len(subs))
 				subs = append(subs, pair{gubun, d})
 			}
 		}
@@ -94,25 +87,56 @@ func blockRefs(grid [][]string) (out []RefRow, ok bool, err error) {
 		return nil, true, fmt.Errorf("'세부내용' 아래에 세부내용이 없습니다")
 	}
 
-	works := make([][]string, len(subs))
-	n := 0 // 덩어리 안에서의 줄 순번. 빈 줄이 덩어리를 나눈다
-	for r := workAt + 1; r < len(grid); r++ {
-		if blank(r) {
-			n = 0
+	names := workAt + 1
+	for names < len(grid) && blank(names) {
+		names++
+	}
+	if names == len(grid) {
+		return nil, true, fmt.Errorf("'작업내용' 아래에 세부내용 이름 줄이 없습니다")
+	}
+	// 열마다 어느 세부내용인지 정한다. 이름이 같은 열이 여럿이면 구분 차례로, 하나면 그 이름 모두에 준다
+	column := map[int][]int{}
+	count, used := map[string]int{}, map[string]int{}
+	for c := range grid[names] {
+		if name := squash(cell(names, c)); name != "" {
+			count[name]++
+		}
+	}
+	for c := range grid[names] {
+		name := squash(cell(names, c))
+		if name == "" {
 			continue
 		}
+		list := byName[name]
+		if len(list) == 0 {
+			return nil, true, fmt.Errorf("작업내용의 %s%d 칸 '%s' 는 세부내용에 없는 이름입니다. '작업내용' 바로 아래 줄에는 세부내용 이름을 적습니다", colName(c+1), names+1, cell(names, c))
+		}
+		switch i := used[name]; {
+		case count[name] == 1:
+			column[c] = list
+		case i < len(list):
+			column[c] = list[i : i+1]
+		default:
+			return nil, true, fmt.Errorf("작업내용의 %s%d 칸 '%s' 열이 그 이름의 세부내용보다 많습니다", colName(c+1), names+1, cell(names, c))
+		}
+		used[name]++
+	}
+
+	works := make([][]string, len(subs))
+	for r := names + 1; r < len(grid); r++ {
 		for c := range grid[r] {
 			v := cell(r, c)
 			if v == "" {
 				continue
 			}
-			i, has := at[[2]int{c, n}]
+			list, has := column[c]
 			if !has {
-				return nil, true, fmt.Errorf("작업내용 %s%d 칸에 맞는 세부내용이 없습니다. 세부내용과 같은 열, 같은 순번(덩어리의 %d번째 줄)에 세부내용이 있어야 합니다", colName(c+1), r+1, n+1)
+				return nil, true, fmt.Errorf("작업내용의 %s%d 칸 위에 세부내용 이름이 없습니다", colName(c+1), r+1)
 			}
-			works[i] = append(works[i], v)
+			for _, i := range list {
+				works[i] = append(works[i], v)
+			}
 		}
-		n++
 	}
 	seen := map[refKey]bool{}
 	for i, s := range subs {
