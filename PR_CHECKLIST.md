@@ -38,6 +38,7 @@
 - [ ] install.sh PXE 줄: 이름 입력 → ~/.cshrc 끝에 한 줄, 그냥 Enter 면 넣지 않음, 다시 설치하면 묻지 않음
 - [ ] 세션 상태(Session 의 항목)를 더했으면 internal/shell/upgrade.go 의 Handoff 에 넣을지, 다시 만들지, 버릴지 정함. 넘겨주기 형식은 항목 추가만 하고, 뜻이 바뀌면 `gosh-handoff` 번호를 올림
 - [ ] `gosh -doctor` U: vim 이 열린 세션은 대기 → 닫으면 바뀜, 작업·stty 그대로. F: `종료` 를 입력해야만 끝남 (시험은 GOSH_DOCTOR_PIDS 로 자기 세션만)
+- [ ] share/etc/help.txt·vimrc 를 고쳤으면 직전 판의 sha256 을 install.sh 의 OLD_HELP_SUMS·OLD_VIMRC_SUMS 에 더했는지 (빠지면 고친 적 없는 설치본에도 새 도움말이 안 들어감)
 - [ ] save: `save 이름` → ssh·vim·창 크기 변경 → 창을 그냥 닫기 → 새 터미널 `gosh -r 이름` 에 지난 화면과 색, 이름 없는 창은 `sessions.<uid>/` 에 파일 없음 (v1.33)
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인
