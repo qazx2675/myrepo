@@ -66,6 +66,11 @@ printf 'f1\n' | "$EG" alpha -f - d/a.txt >/dev/null 2>&1
 cmp1 -n alpha d/m*.txt; cmp1 -C1 alpha d/m*.txt $F nofile d/bin.dat; cmp1 -L alpha d/m*.txt $N; cmp1 -h z d/m*.txt
 for x in 'al' 'zz'; do a1=$("$EG" -f <(echo $x) $F); c1=$?; a2=$("$RG" -f <(echo $x) $F); c2=$?
   [ "$a1" = "$a2" ] && [ $c1 = $c2 ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL -f pipe $x"; }; done
+# read errors still get their -c count and -L line
+for o in -c -L -l -n; do cmp1 $o alpha /proc/self/mem $F; done
+# many operands with an output per file keep their order
+mkdir many; for i in $(seq 1000 3000); do echo "alpha $i" > many/f$i; done
+cmp1 -H -e alpha many/f*; for o in -c -n -L; do a1=$("$EG" $o alpha many/f*); a2=$("$RG" $o alpha many/f*); [ "$a1" = "$a2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL many $o"; }; done
 # stdin
 for a in 'al' '-n al' '-c al' '-l al' '-H al' '-v al' '-o a.' '-q al'; do
   o1=$("$EG" $a < d/a.txt); c1=$?; o2=$("$RG" $a < d/a.txt); c2=$?

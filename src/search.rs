@@ -86,7 +86,12 @@ impl Ctx {
 
     fn io_error(&self, path: &[u8], e: &io::Error) {
         let text = e.to_string();
-        let text = text.split(" (os error").next().unwrap_or(&text);
+        // the static (musl) build words a few errors differently from grep on RHEL
+        let text = match e.raw_os_error() {
+            Some(libc::EIO) => "Input/output error",
+            Some(libc::ETIMEDOUT) => "Connection timed out",
+            _ => text.split(" (os error").next().unwrap_or(&text),
+        };
         self.error(path, text);
     }
 
@@ -97,34 +102,87 @@ impl Ctx {
     }
 }
 
-/// Keeps the output of operand files in command line order.
+/// Keeps the output of operand files in command line order. A worker hands over
+/// its finished output and goes on; whoever completes the next file writes all
+/// that became ready. Only very large outputs (and a large backlog) make one wait.
 #[derive(Default)]
 struct Order {
-    /// next ticket to print, and later tickets that finished with nothing to print
-    state: Mutex<(usize, std::collections::BTreeSet<usize>)>,
+    state: Mutex<Pending>,
     changed: Condvar,
 }
 
+#[derive(Default)]
+struct Pending {
+    next: usize,
+    ready: std::collections::BTreeMap<usize, Vec<u8>>,
+    bytes: usize,
+    waiting: usize,
+}
+
+/// Finished but not yet printable output that may pile up behind a slow file.
+const BACKLOG: usize = 64 << 20;
+
 impl Order {
+    fn lock(&self) -> MutexGuard<'_, Pending> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn sleep<'a>(&self, mut s: MutexGuard<'a, Pending>) -> MutexGuard<'a, Pending> {
+        s.waiting += 1;
+        let mut s = self.changed.wait(s).unwrap_or_else(|p| p.into_inner());
+        s.waiting -= 1;
+        s
+    }
+
+    /// Blocks until `ticket` is the file being printed.
     fn wait(&self, ticket: usize) {
-        let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        while s.0 < ticket {
-            s = self.changed.wait(s).unwrap_or_else(|p| p.into_inner());
+        let mut s = self.lock();
+        while s.next < ticket {
+            s = self.sleep(s);
         }
     }
 
-    fn done(&self, ticket: usize) {
-        let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        s.1.insert(ticket);
-        loop {
-            let next = s.0;
-            if !s.1.remove(&next) {
-                break;
-            }
-            s.0 += 1;
+    /// File `ticket` is done; `rest` is its output that is not written yet.
+    fn finish(&self, ctx: &Ctx, ticket: usize, rest: Vec<u8>) {
+        let mut s = self.lock();
+        while s.bytes > BACKLOG && s.next < ticket {
+            s = self.sleep(s);
         }
-        self.changed.notify_all();
+        s.bytes += rest.len();
+        s.ready.insert(ticket, rest);
+        let mut moved = false;
+        while let Some(buf) = {
+            let next = s.next;
+            s.ready.remove(&next)
+        } {
+            s.next += 1;
+            s.bytes -= buf.len();
+            moved = true;
+            if !buf.is_empty() {
+                let mut printed = ctx.out.lock().unwrap_or_else(|p| p.into_inner());
+                write_block(ctx, &mut printed, true, &buf);
+            }
+        }
+        if moved && s.waiting > 0 {
+            self.changed.notify_all();
+        }
     }
+}
+
+/// Writes output of one file; `first` marks the start of that file's output.
+fn write_block(ctx: &Ctx, printed: &mut bool, first: bool, buf: &[u8]) {
+    let mut w = io::stdout().lock();
+    let a = &ctx.args;
+    let lines = !(a.count || a.files_with || a.files_without);
+    let mut res = Ok(());
+    if first && *printed && a.context && lines && !a.only {
+        res = w.write_all(if ctx.color { b"\x1b[36m\x1b[K--\x1b[m\x1b[K\n" } else { b"--\n" });
+    }
+    res = res.and_then(|_| w.write_all(buf)).and_then(|_| w.flush());
+    if res.is_err() {
+        exit_quietly();
+    }
+    *printed = true;
 }
 
 /// Output of one file, written as one block; very large output keeps the lock.
@@ -152,18 +210,7 @@ impl<'a> Out<'a> {
         }
         let first = self.held.is_none();
         let held = self.held.get_or_insert_with(|| ctx.out.lock().unwrap_or_else(|p| p.into_inner()));
-        let mut w = io::stdout().lock();
-        let a = &ctx.args;
-        let lines = !(a.count || a.files_with || a.files_without);
-        let mut res = Ok(());
-        if first && **held && a.context && lines && !a.only {
-            res = w.write_all(if ctx.color { b"\x1b[36m\x1b[K--\x1b[m\x1b[K\n" } else { b"--\n" });
-        }
-        res = res.and_then(|_| w.write_all(&self.buf)).and_then(|_| w.flush());
-        if res.is_err() {
-            exit_quietly();
-        }
-        **held = true;
+        write_block(ctx, held, first, &self.buf);
         self.buf.clear();
     }
 
@@ -363,7 +410,7 @@ impl Worker {
         Worker { searcher, cache: None }
     }
 
-    fn search(&mut self, ctx: &Ctx, name: &[u8], source: Source, ticket: Option<usize>) {
+    fn search(&mut self, ctx: &Ctx, name: &[u8], source: Source, ticket: Option<usize>) -> Vec<u8> {
         let a = &ctx.args;
         let mut sink = FileSink {
             ctx, name, out: Out::new(ctx), count: 0, binary: false, cache: &mut self.cache,
@@ -389,13 +436,13 @@ impl Worker {
         };
         let found = sink.count > 0;
         // -I: a file that turns out to be binary counts as having no match
+        // like grep, a read error still gets its -c count and -L listing
         if let Err(e) = res {
             sink.out.flush();
             ctx.io_error(name, &e);
-            return;
         }
         if a.quiet {
-            return;
+            return Vec::new();
         }
         if a.files_with || a.files_without {
             if found == a.files_with {
@@ -412,30 +459,43 @@ impl Worker {
         if found {
             ctx.matched.store(true, Ordering::Relaxed);
         }
+        // a file in a command line list that has not written yet is printed in turn
+        if sink.out.ticket.is_some() && sink.out.held.is_none() {
+            return std::mem::take(&mut sink.out.buf);
+        }
         sink.out.flush();
+        Vec::new()
     }
 
     /// Opens and searches one file. `listed` is true for command line operands.
-    fn path(&mut self, ctx: &Ctx, path: &Path, display: &[u8], listed: bool, ticket: Option<usize>) {
+    fn path(&mut self, ctx: &Ctx, path: &Path, display: &[u8], listed: bool, ticket: Option<usize>) -> Vec<u8> {
         let file = match File::open(path) {
             Ok(f) => f,
-            Err(e) => return ctx.io_error(display, &e),
+            Err(e) => {
+                ctx.io_error(display, &e);
+                return Vec::new();
+            }
         };
         match file.metadata() {
             Ok(m) => {
                 if m.is_dir() {
-                    return ctx.error(display, "Is a directory");
+                    ctx.error(display, "Is a directory");
+                    return Vec::new();
                 }
                 if !listed && !m.is_file() {
-                    return;
+                    return Vec::new();
                 }
                 if ctx.stdout_id == Some((m.dev(), m.ino())) && !ctx.args.quiet && !ctx.args.count {
-                    return ctx.error(display, "input file is also the output");
+                    ctx.error(display, "input file is also the output");
+                    return Vec::new();
                 }
             }
-            Err(e) => return ctx.io_error(display, &e),
+            Err(e) => {
+                ctx.io_error(display, &e);
+                return Vec::new();
+            }
         }
-        self.search(ctx, display, Source::File(file), ticket);
+        self.search(ctx, display, Source::File(file), ticket)
     }
 }
 
@@ -698,7 +758,7 @@ pub fn run(mut args: Args) -> Result<i32, String> {
         if end - start > 1 && n > 1 {
             let (ctx, paths, next) = (&ctx, &paths, &next);
             next.store(start, Ordering::Relaxed);
-            let base = ctx.order.state.lock().unwrap_or_else(|p| p.into_inner()).0;
+            let base = ctx.order.lock().next;
             std::thread::scope(|scope| {
                 for _ in 0..n.min(end - start) {
                     scope.spawn(move || {
@@ -709,10 +769,11 @@ pub fn run(mut args: Args) -> Result<i32, String> {
                                 break;
                             }
                             let (path, ticket) = (Path::new(&paths[i]), base + i - start);
+                            let mut rest = Vec::new();
                             if !(ctx.args.quiet && ctx.matched.load(Ordering::Relaxed)) && ctx.name_allowed(path) {
-                                worker.path(ctx, path, paths[i].as_bytes(), true, Some(ticket));
+                                rest = worker.path(ctx, path, paths[i].as_bytes(), true, Some(ticket));
                             }
-                            ctx.order.done(ticket);
+                            ctx.order.finish(ctx, ticket, rest);
                         }
                     });
                 }
