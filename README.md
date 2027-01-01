@@ -17,7 +17,10 @@ rgrep -h                         도움말
 
 ## grep·egrep 대신 쓰기 (관리 서버)
 
+gosh 설치 폴더가 NFS 라면 먼저 서버 로컬에 복사하고 링크를 거세요. 링크가 NFS 를 가리키면 NFS 가 멈출 때 `grep` 도 멈춥니다.
+
 ```
+cp rgrep /usr/local/bin/rgrep && chmod 755 /usr/local/bin/rgrep
 rgrep --link           # /usr/local/bin/grep, /usr/local/bin/egrep 링크 생성
 rgrep --unlink         # 되돌리기
 rehash                 # csh

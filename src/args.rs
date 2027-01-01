@@ -71,19 +71,46 @@ pub struct Args {
     pub label: String,
 }
 
-pub const USAGE: &str = "사용법: rgrep [옵션] 패턴 [파일...]   (egrep 과 같은 옵션, 색인 없이 병렬 검색)
-  -r -R 하위 폴더  -i 대소문자 무시  -v 반대  -n 줄 번호  -w 낱말  -x 줄 전체  -F 글자 그대로
-  -o 맞은 부분만  -l -L 파일 이름만  -c 건수  -h -H 파일 이름 표시  -q 조용히  -s 오류 숨김
-  -A N -B N -C N 앞뒤 줄  -m N 파일당 최대  -e 패턴  -f 패턴파일  -b 위치  -a -I 바이너리
-  --include=GLOB --exclude=GLOB --exclude-dir=GLOB --color[=auto|always|never]
-  -E  확장 정규식(기본)   -G  기본 정규식(grep 문법)
-  -j N  동시에 읽는 파일 수 (기본: NFS 8, 그 외 CPU 수). 환경변수 RGREP_JOBS 로도 지정
-  --sort  파일 이름 순서로 출력 (한 개씩 읽어 느림)
-  --link [폴더]    grep·egrep 이름으로 링크 (기본 /usr/local/bin)
-  --unlink [폴더]  그 링크 지우기
-  -V, --version   -h 또는 --help
+pub const USAGE: &str = "rgrep - 색인 없이 여러 파일을 동시에 읽는 grep·egrep 대체 도구
 
-grep·egrep 이름으로 실행하면 그 문법과 동작을 따릅니다.
+사용법: rgrep [옵션] <패턴> [파일...]          (옵션은 egrep 과 같음)
+폴더 전체:  rgrep -r [옵션] <패턴> [폴더...]   (폴더를 안 쓰면 현재 폴더)
+표준 입력:  명령 | rgrep [옵션] <패턴>
+링크 걸기:  rgrep --link [폴더]                (grep·egrep 이름으로, 기본 /usr/local/bin)
+
+  예) rgrep -rn 'error|fail' /var/log
+      rgrep -ri --include='*.conf' timeout /etc
+      rgrep -j 16 -r 'Xid' /user/계정/log
+
+[옵션 표]
+  옵션                   기본값        설명
+  ---------------------  ------------  ------------------------------------------
+  -r, -R                 false         하위 폴더까지 (-R 은 링크도 따라감)
+  -i                     false         대소문자 무시
+  -v                     false         맞지 않는 줄
+  -n / -b                false         줄 번호 / 바이트 위치
+  -w / -x                false         낱말 단위 / 줄 전체
+  -F / -E / -G           -E            글자 그대로 / 확장 / 기본 정규식
+  -o                     false         맞은 부분만
+  -l / -L                false         맞은 / 안 맞은 파일 이름만
+  -c                     false         파일별 건수
+  -h / -H                (자동)        파일 이름 숨김 / 표시
+  -q / -s                false         출력 없음 / 오류 메시지 숨김
+  -A N, -B N, -C N       0             뒤 / 앞 / 앞뒤 N 줄
+  -m N                   (없음)        파일당 최대 N 줄
+  -e <패턴> / -f <파일>  (없음)        패턴 여러 개 / 파일에서 읽기
+  -a / -I                (알림)        바이너리를 글자로 / 건너뜀
+  --include=GLOB         (없음)        이 이름의 파일만
+  --exclude=GLOB         (없음)        이 이름의 파일 제외
+  --exclude-dir=GLOB     (없음)        이 이름의 폴더 제외
+  --color[=WHEN]         never         auto|always|never
+  -j N                   NFS 8, 그 외  동시에 읽는 파일 수 (환경변수 RGREP_JOBS 도 가능)
+                         CPU 수
+  --sort                 false         파일 이름 순서로 출력 (한 개씩 읽어 느림)
+  --link / --unlink      -             grep·egrep 링크 만들기 / 지우기
+  -V, --version          -             버전
+
+grep·egrep 이름으로 실행하면 그 문법과 동작을 따릅니다 (-h 도 원래 뜻).
 지원하지 않는 옵션(-P -z -Z 등)과 역참조(\\1)는 원래 grep 을 대신 실행합니다.";
 
 fn s(v: &OsString) -> Result<String, String> {
