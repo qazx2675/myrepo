@@ -544,7 +544,11 @@ func (s *Session) runLine(line string) {
 		s.runMin(cmd, host)
 		return
 	}
+	s.asked = false
 	if s.builtin(trim) {
+		if s.asked {
+			return
+		}
 		s.redrawPrompt()
 		s.openRequestedSearch(trim)
 		return
@@ -803,6 +807,12 @@ func (s *Session) confirmKey(k key) {
 				if err := s.hist.Add(sg); err != nil {
 					s.dbg("history: %v", err)
 				}
+			}
+			if strings.HasPrefix(s.confirm.suggest, "save -f ") && strings.HasPrefix(s.confirm.line, "save ") {
+				if s.asked = false; s.builtin(run) && !s.asked {
+					s.redrawPrompt()
+				}
+				return
 			}
 			s.dispatch(run)
 			return

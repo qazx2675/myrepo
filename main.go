@@ -18,6 +18,7 @@ import (
 
 	"gosh/internal/guide"
 	"gosh/internal/home"
+	"gosh/internal/sess"
 	"gosh/internal/shell"
 )
 
@@ -118,6 +119,8 @@ func goshMain(args []string) int {
 	remote := fs.Bool("remote", false, "다른 서버의 gosh 가 ssh 로 띄울 때 씀: 하위 셸을 로그인 셸로, 뜨지 못하면 평소 로그인 셸로")
 	verbose := fs.Bool("v", false, "-autostart-check 이유 출력")
 	paths := fs.Bool("paths", false, "F2 '도구 도움말' 내용을 출력하고 끝낸다 (Vim F2 도 이것을 씀)")
+	resume := fs.Bool("r", false, "save 로 저장한 화면을 다시 보며 시작한다: gosh -r 이름 (이름이 없으면 목록에서 고르기)")
+	saveAs := fs.String("save", "", "gosh 안에서: 이 창의 화면을 이 이름으로 저장 (서버에 다른 save 명령이 있을 때)")
 	usage := func(w io.Writer) {
 		fmt.Fprintf(w, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
 
@@ -130,7 +133,7 @@ func goshMain(args []string) int {
 		fs.PrintDefaults()
 		fmt.Fprint(w, `
 멀티콜: ipinfo, unzi, hl 이름의 링크로 실행하면 그 도구로 동작합니다 (gosh ipinfo ... 도 가능).
-환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOSH_PASTE(ask|run), GOSH_GHOST(on|off), GOSH_HL_LS(on|off), GOMAXPROCS
+환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOSH_PASTE(ask|run), GOSH_GHOST(on|off), GOSH_HL_LS(on|off), GOSH_SAVE(on|off), GOMAXPROCS
 `)
 	}
 	fs.Usage = func() {} // 아래에서 직접 낸다 (-h 는 표준 출력, 잘못 쓴 옵션은 표준 오류)
@@ -184,7 +187,47 @@ func goshMain(args []string) int {
 	if *doctor {
 		return doctorMain(h, sh, *line)
 	}
-	if os.Getenv("GOSH_ACTIVE") == "1" && !*nested {
+	inside := os.Getenv("GOSH_ACTIVE") == "1" && !*nested
+	var saved *shell.Saved
+	var savedDir string
+	if *saveAs != "" && !*resume {
+		if !inside {
+			fmt.Fprintln(os.Stderr, "gosh: -save 는 gosh 안에서 씁니다.", shell.SaveHelp())
+			return 1
+		}
+		return toParent("save " + *saveAs)
+	}
+	if *resume {
+		savedDir = shell.SavedDirFor(h)
+		name := fs.Arg(0)
+		if name == "" {
+			if !isTTY(os.Stdin) || !isTTY(os.Stdout) {
+				fmt.Print(shell.SavedList(savedDir))
+				return 0
+			}
+			if savedDir == "" || len(shell.ListSaved(savedDir)) == 0 {
+				fmt.Fprintln(os.Stderr, "저장한 것이 없습니다. gosh 안에서 save 이름 으로 저장합니다.")
+				return 1
+			}
+			var err error
+			if name, err = shell.PickSaved(savedDir); err != nil {
+				fmt.Fprintln(os.Stderr, "gosh:", err)
+				return 1
+			}
+			if name == "" {
+				return 0
+			}
+		}
+		var why string
+		if saved, why = shell.OpenSaved(savedDir, name); saved == nil {
+			fmt.Fprintln(os.Stderr, "gosh:", why)
+			return 1
+		}
+		if inside {
+			return toParent("resume " + name)
+		}
+	}
+	if inside {
 		fmt.Fprintln(os.Stderr, "gosh: 이미 gosh 세션 안입니다. (exit 로 나가거나, 정말 겹쳐 실행하려면 gosh -nested)")
 		return 1
 	}
@@ -213,6 +256,8 @@ func goshMain(args []string) int {
 		Debug:    *debug,
 
 		Auto:       *auto,
+		Resume:     saved,
+		ResumeDir:  savedDir,
 		InitScript: builtinInit,
 		VimRC:      builtinVimrc,
 	})
@@ -226,6 +271,24 @@ func goshMain(args []string) int {
 		}
 	}
 	return code
+}
+
+// toParent 는 이 창의 gosh 에 저장·다시 보기를 부탁한다. 다음 프롬프트에서 처리된다.
+func toParent(req string) int {
+	pid, _ := strconv.Atoi(os.Getenv("GOSH_PID"))
+	if !sess.ParentHasCap(pid, sess.CapSave) {
+		fmt.Fprintln(os.Stderr, "gosh: 이 창의 gosh 는 저장 기능이 없는 예전 버전입니다. gosh -doctor 의 U 로 바꾸거나 새 터미널에서 쓰십시오.")
+		return 1
+	}
+	if f := strings.Fields(req); len(f) != 2 {
+		fmt.Fprintln(os.Stderr, "gosh:", shell.SaveHelp())
+		return 2
+	}
+	if err := shell.SendToParent(req); err != nil {
+		fmt.Fprintln(os.Stderr, "gosh:", err)
+		return 1
+	}
+	return 0
 }
 
 func isCsh(p string) bool {

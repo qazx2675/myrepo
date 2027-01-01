@@ -376,7 +376,7 @@ func (s *Session) blockRefusal(lines []string) string {
 		for _, g := range segments(t) {
 			name, args := commandName(g.words)
 			switch {
-			case name == "lk" && !s.aliases["lk"], name == "hl", name == "ghist":
+			case name == "lk" && !s.aliases["lk"], name == "hl", name == "ghist", s.ownCmd(name):
 				return name + " 은 gosh 기능이라 블록 안에서는 실행되지 않습니다: " + t
 			case name == "su" && !g.piped && !strings.Contains(t, " -c"):
 				return "su 뒤의 줄이 어느 계정에서 실행될지 알 수 없습니다: " + t

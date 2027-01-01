@@ -16,7 +16,7 @@ flowchart TD
     F --> G["Enter"]
     F -- "빈 줄에서 Esc+번호" --> LK["lk 바로가기로 cd"]
     LK --> E
-    G --> H{"gosh 내장?<br/>lk · hl · help(F2) · ghist"}
+    G --> H{"gosh 내장?<br/>lk · hl · help(F2) · ghist · save · resume"}
     H -- "예" --> F
     H -- "아니오" --> I{"root 위험 명령?"}
     I -- "예" --> J["[GUARD] yes &lt;명령&gt; 그대로 입력"]

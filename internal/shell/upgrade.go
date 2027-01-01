@@ -107,6 +107,10 @@ type Handoff struct {
 	CshHist, VimRC      string
 	Hist                []string `json:",omitempty"` // 기록 파일이 없을 때만
 	Owner               int      // 세션을 처음 시작한 실행 파일의 주인 (없으면 0 = root)
+	SaveDir, SaveName   string   `json:",omitempty"` // save 로 저장하는 중인 이름
+	SaveTok             string   `json:",omitempty"`
+	Outer               bool     `json:",omitempty"` // save 를 바깥 gosh 에 맡기는 원격 gosh
+	RecFD               int      `json:",omitempty"` // 지금까지의 화면 (save.go 의 savePass). 없으면 빈 화면부터
 	RunDir              string   `json:",omitempty"` // 실행 파일 자리 (비면 /tmp — 1.24.0 까지의 세션)
 }
 
@@ -125,6 +129,7 @@ func (s *Session) upMark() {
 	if s.up.can {
 		m.Caps = []string{sess.CapUpgrade}
 	}
+	m.Caps = append(m.Caps, sess.CapSave)
 	sess.WriteMarker(m)
 	s.up.markAt = time.Now().Add(markEvery)
 }
@@ -146,6 +151,7 @@ func (s *Session) upEnd(why string) {
 	s.upUnpark()
 	s.upDropBin()
 	s.up.pending, s.up.res = false, nil
+	s.saveFDClose()
 	s.up.state = sess.StateDone
 	if why != "" {
 		s.dbg("upgrade failed: %s", why)
@@ -170,7 +176,7 @@ func (s *Session) upIdle() bool {
 		!s.buf.empty() || s.ham.Composing() || len(s.keys.pend) > 0 || s.keys.pasting ||
 		s.pending != "" || len(s.queue) > 0 || s.minNext != "" || s.searchReq != nil || s.pst.text != "" || s.pst.running ||
 		len(s.typeahead) > 0 || len(s.rawTyped) > 0 || len(s.echo) > 0 || len(s.hlHold) > 0 ||
-		s.capturing || s.hidden || s.alt || s.exiting || s.startWait || s.handedOff || !s.vt.inGround() ||
+		s.sv.busy || s.capturing || s.hidden || s.alt || s.exiting || s.startWait || s.handedOff || !s.vt.inGround() ||
 		!s.settleAt.IsZero() || !s.interrupt.IsZero() || s.watch != nil || s.probes > 0 || mnStatBusy.Load() ||
 		time.Since(s.escAt) < time.Second || time.Since(s.lkArmAt) < lkArmWindow {
 		return false
@@ -385,6 +391,7 @@ func (s *Session) handoff() *Handoff {
 		Aliases: keysOf(s.aliases), EnvSet: keysOf(s.envSet),
 		ShellPATH: s.shellPATH, ComplMod: s.complMode, CshHist: s.cshHistFile, VimRC: s.vimrcPath,
 		Owner: s.up.owner, RunDir: rundir.Current(),
+		SaveDir: s.sv.dir, SaveName: s.sv.name, SaveTok: s.sv.tok, Outer: s.sv.outer, RecFD: s.saveFD(),
 	}
 	if s.cfg.HistPath == "" {
 		n, i := 0, len(s.hist.Entries)
@@ -476,6 +483,7 @@ func (s *Session) upExec() {
 		return
 	}
 	s.flush()
+	s.savePass()
 	rfd := rawFd(r)
 	argv := []string{filepath.Join(s.cfg.Home, "bin", "gosh"), "-resume-fd", strconv.Itoa(rfd)}
 
@@ -485,9 +493,15 @@ func (s *Session) upExec() {
 	syscall.ForkLock.Lock()
 	setCloexec(s.ptmFd, false)
 	setCloexec(rfd, false)
+	if s.sv.memfd > 0 {
+		setCloexec(s.sv.memfd, false)
+	}
 	err = syscall.Exec("/proc/self/fd/"+strconv.Itoa(rawFd(s.up.bin)), argv, os.Environ())
 	setCloexec(s.ptmFd, true)
 	setCloexec(rfd, true)
+	if s.sv.memfd > 0 {
+		setCloexec(s.sv.memfd, true)
+	}
 	syscall.ForkLock.Unlock()
 	signal.Notify(s.sigCh, upgradeSignal)
 	s.upEnd("실행 실패: " + err.Error())
@@ -511,6 +525,9 @@ func LoadHandoff(arg string) (*Handoff, error) {
 	h, err := decodeHandoff(r, os.Getpid())
 	if h != nil && h.PTM > 2 {
 		setCloexec(h.PTM, true)
+	}
+	if h != nil && h.RecFD > 2 {
+		setCloexec(h.RecFD, true)
 	}
 	// /proc/self/fd/N 으로 실행하면 프로세스 이름이 숫자가 된다. gosh 를 이름으로 찾는 곳(겹침 확인, ps)을 위해 되돌린다
 	os.WriteFile("/proc/self/comm", []byte("gosh"), 0)
@@ -567,6 +584,7 @@ func resumeSetup(h *Handoff, version string) (_ *Session, err error) {
 	s.cleanInit = func() {}
 
 	s.rows, s.cols = h.Rows, h.Cols
+	s.saveTake(h)
 	s.statusOn = !cfg.NoStatus && h.Rows >= 4
 	s.prompt, s.promptOK, s.mode, s.drawn = h.Prompt, true, mPrompt, true
 	s.lay = layout{w: h.LayW, cur: h.LayCur, cols: h.Cols, nl: h.LayNL}

@@ -47,6 +47,16 @@ func (s *Session) builtin(line string) bool {
 	case "ghist":
 		s.ghist(f[1:])
 		return true
+	case "save", "resume":
+		if !s.ownCmd(f[0]) {
+			return false
+		}
+		if f[0] == "save" {
+			s.asked = s.saveCommand(f[1:], len(s.queue) == 0 && s.pending == "" && s.promptOK)
+		} else {
+			s.asked = s.resumeCommand(f[1:])
+		}
+		return true
 	}
 	return false
 }
@@ -115,6 +125,9 @@ func readRuntime(kind string) ([]byte, bool) {
 // checkSideFiles 는 mn(cd 파일)·hl(제어 파일)이 남긴 요청을 처리한다. 숨은 명령을 보냈으면 true.
 func (s *Session) checkSideFiles() bool {
 	s.hlSideFile()
+	if s.saveSideFile() {
+		return true
+	}
 	b, ok := readRuntime("cd")
 	if !ok {
 		return false

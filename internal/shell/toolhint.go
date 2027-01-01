@@ -118,6 +118,11 @@ var toolHints = map[string]toolHint{
 		note: "화면 없이 목록만 보려면: ghist -l [낱말]", opts: []hintOpt{
 			{"-l", "[낱말]", "화면 없이 목록만 출력"},
 		}},
+	"save": {usage: "save 이름 (이 창의 화면을 계속 저장)", first: "이름",
+		note: "다시 보기: resume · 새 터미널에서는 gosh -r", opts: []hintOpt{
+			{"-off", "", "저장 그만두기"},
+		}},
+	"resume": {usage: "resume 이름 (저장한 화면 다시 보기) · resume 만 치면 목록", first: "이름"},
 	"kspart": {usage: "kspart [호스트파일] (비우면 화면에서 입력)", first: "호스트파일", tui: true, noArgs: true, opts: []hintOpt{
 		{"-h", "", "도움말"},
 		{"-version", "", "버전"},

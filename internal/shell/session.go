@@ -40,6 +40,8 @@ type Config struct {
 	// InitScript 는 바이너리에 든 gosh.csh 기본본. etc/gosh.csh 가 없거나 비었을 때 쓴다.
 	InitScript []byte
 	VimRC      []byte // vimrc 기본본 (같은 용도)
+	Resume     *Saved // gosh -r: 저장한 화면을 먼저 보여 주고 이어서 저장한다
+	ResumeDir  string // 그 저장 폴더
 	Auto       bool   // 자동 실행으로 뜬 세션 (교체 뒤에도 같은 비상 처리를 하려고 넘겨준다)
 }
 
@@ -184,6 +186,8 @@ type Session struct {
 	user, host  string
 
 	up upgrade // 접속을 끊지 않는 교체 (upgrade.go)
+	asked bool // 내장 명령이 셸에 무언가를 보냈거나 물음을 열어, 프롬프트를 다시 그리지 않는다
+	sv saveState // 화면 저장·다시 보기 (save.go)
 }
 
 // newSession 은 세션의 환경에서 다시 만들 수 있는 부분을 채운다 (처음 시작과 교체 뒤 이어 가기가 같이 쓴다).
@@ -222,6 +226,7 @@ func newSession(cfg Config) *Session {
 		s.tty = os.Stdin
 	}
 	s.ttyFd = rawFd(s.tty)
+	s.saveInit()
 	return s
 }
 
@@ -247,6 +252,7 @@ func Run(cfg Config) (int, error) {
 	}
 	s.rows, s.cols = rows, cols
 	s.statusOn = !cfg.NoStatus && rows >= 4
+	s.recordSize()
 	s.lkLoad()
 	s.hlLoadSaved()
 	s.lkCwd, _ = os.Getwd()
@@ -280,6 +286,12 @@ func Run(cfg Config) (int, error) {
 		cmd.Args[0] = "-" + filepath.Base(cfg.Shell)
 	}
 	cmd.Env = s.childEnv()
+	resumeDir := s.resumeDir()
+	if resumeDir != "" {
+		cmd.Dir = resumeDir
+		cmd.Env = append(cmd.Env, "PWD="+resumeDir)
+		s.lkCwd = resumeDir
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = sl, sl, sl
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := cmd.Start(); err != nil {
@@ -308,6 +320,15 @@ func Run(cfg Config) (int, error) {
 			s.drawStatus()
 		}
 	}
+	if r := cfg.Resume; r != nil {
+		s.replay(r)
+		if s.sv.rec != nil {
+			s.saveUse(cfg.ResumeDir, r.Name)
+		}
+		if resumeDir == "" && r.Host == s.host && r.Dir != "" {
+			s.saveWarn("마지막 폴더 " + r.Dir + " 이(가) 없거나 응답하지 않아 옮기지 않았습니다")
+		}
+	}
 	s.flush()
 
 	s.initCmd = `source $GOSH_INIT` // 짧게: 좁은 터미널에서도 에코가 줄바꿈되지 않도록
@@ -334,7 +355,9 @@ func (s *Session) serve() int {
 	// 표지는 신호를 받을 준비가 된 뒤에 남긴다: gosh -doctor 는 표지에 upgrade 가 있는 세션에만 교체를 요청한다 (cleanup 이 지움)
 	s.upMark()
 
-	return s.loop()
+	code := s.loop()
+	s.saveLast()
+	return code
 }
 
 func (s *Session) childRows() int {
@@ -350,7 +373,7 @@ func (s *Session) childEnv() []string {
 			k = e[:i]
 		}
 		switch k {
-		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, "PATH", "VIMINIT", "GOMAXPROCS":
+		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, outerEnv, "PATH", "VIMINIT", "GOMAXPROCS":
 			continue
 		}
 		env = append(env, e)
@@ -523,6 +546,7 @@ func (s *Session) loop() int {
 		case b, ok := <-inCh:
 			if !ok {
 				inCh = nil
+				s.saveLast()
 				s.hangup()
 				continue
 			}
@@ -532,6 +556,8 @@ func (s *Session) loop() int {
 			s.watchProbed(r)
 		case <-s.up.parkCh:
 			s.upParked()
+		case r := <-s.sv.ch:
+			s.saveDone(r)
 		case c := <-s.up.res:
 			s.upChecked(c)
 		case sig := <-s.sigCh:
@@ -548,6 +574,7 @@ func (s *Session) loop() int {
 			case syscall.SIGWINCH:
 				s.resize()
 			case syscall.SIGHUP, syscall.SIGTERM:
+				s.saveLast() // 창이 닫혔다: 셸을 끝내느라 기다리기 전에 먼저
 				s.hangup()
 				return 129
 			case upgradeSignal:
@@ -569,6 +596,7 @@ func (s *Session) loop() int {
 			s.onTimer()
 		}
 		s.flush()
+		s.saveStep()
 		s.upStep()
 	}
 }
@@ -624,7 +652,7 @@ func (s *Session) hangup() {
 
 // removeRuntime 은 이 세션의 임시 파일과 표지를 지운다.
 func removeRuntime() {
-	for _, k := range []string{"hlstate", "hl", "cd", "pick", "ver"} {
+	for _, k := range []string{"hlstate", "hl", "cd", "pick", "ver", "sess"} {
 		os.Remove(RuntimeFile(k))
 	}
 }
@@ -652,6 +680,7 @@ func (s *Session) flush() {
 		return
 	}
 	b := s.out.Bytes()
+	s.record(b)
 	for len(b) > 0 {
 		n, err := s.tty.Write(b)
 		if err != nil {
@@ -700,6 +729,9 @@ func (s *Session) nextDeadline() time.Time {
 	if !s.up.markAt.IsZero() {
 		set(s.up.markAt)
 	}
+	if !s.sv.due.IsZero() {
+		set(s.sv.due)
+	}
 	if s.statusOn {
 		// 시계: 다음 분
 		t := now.Truncate(time.Minute).Add(time.Minute)
@@ -711,6 +743,7 @@ func (s *Session) nextDeadline() time.Time {
 func (s *Session) onTimer() {
 	now := time.Now()
 	s.watchTimer()
+	s.saveTimer()
 	if !s.up.markAt.IsZero() && !now.Before(s.up.markAt) {
 		s.upMark()
 	}
@@ -936,6 +969,12 @@ func (s *Session) onMarker(p string) {
 		s.complMode = strings.TrimSpace(p[2:])
 	case strings.HasPrefix(p, "J;"):
 		s.jumpVal = strings.TrimSpace(p[2:]) // 하위 셸의 GOSH_SSH_JUMP (.cshrc·setenv)
+	case strings.HasPrefix(p, "S;"):
+		// ssh 로 이어 간 원격 gosh 에서 친 save. 대화형 ssh 중이 아니면 프로그램이 흉내 낸 것이므로 무시한다
+		if s.handedOff && s.mode == mRunning && !s.alt {
+			s.hlFlushHold()
+			s.saveCommand(strings.Fields(oneLine(p[2:])), false)
+		}
 	case strings.HasPrefix(p, "P;"):
 		if v := p[2:]; v != s.shellPATH {
 			s.shellPATH = v

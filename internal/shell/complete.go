@@ -16,12 +16,13 @@ else end endif endsw eval exec exit fg filetest foreach glob goto hashstat histo
 ls-F newgrp nice nohup notify onintr popd printenv pushd rehash repeat sched set setenv settc setty shift source stop
 suspend switch telltc time umask unalias uncomplete unhash unlimit unset unsetenv wait where which while @`)
 
-var goshBuiltins = []string{"hl", "help", ":b", ":c", "ghist", "lk"}
+var goshBuiltins = []string{"hl", "help", ":b", ":c", "ghist", "lk", "save", "resume"}
 
 // cmdCache 는 PATH 안의 실행 파일 이름을 기억한다 (키 입력마다 디스크를 읽지 않도록).
 type cmdCache struct {
 	path  string
 	names map[string]bool
+	real  map[string]bool // gosh 기능과 이름이 같은 진짜 명령
 	list  []string
 }
 
@@ -53,7 +54,9 @@ func (c *cmdCache) load(path string) {
 	for _, b := range cshBuiltins {
 		c.names[b] = true
 	}
+	c.real = map[string]bool{}
 	for _, b := range goshBuiltins {
+		c.real[b] = c.names[b]
 		c.names[b] = true
 	}
 	c.list = c.list[:0]
@@ -205,6 +208,15 @@ func (s *Session) rawCandidates(word, raw string, idx int, first string) []cand 
 		for _, it := range s.lk.items {
 			if s.hasPre(it.name, raw) {
 				out = append(out, cand{text: it.name, show: it.name})
+			}
+		}
+		return out
+	}
+	if idx == 1 && (first == "save" || first == "resume") && s.ownCmd(first) && !strings.HasPrefix(raw, "-") {
+		// 저장한 세션 이름 완성
+		for _, m := range ListSaved(SavedDir(s.cfg.HistPath, false)) {
+			if s.hasPre(m.Name, raw) {
+				out = append(out, cand{text: m.Name, show: m.Name})
 			}
 		}
 		return out

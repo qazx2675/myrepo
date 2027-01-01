@@ -74,6 +74,7 @@ func (s *Session) resize() {
 	}
 	oldRows, oldBar, wasOn := s.rows, s.bar(), s.statusOn
 	s.rows, s.cols = rows, cols
+	s.recordSize()
 	s.statusOn = !s.cfg.NoStatus && rows >= 4 && !s.handedOff
 	s.lkLines = s.lkRows()
 	s.lkN = 0

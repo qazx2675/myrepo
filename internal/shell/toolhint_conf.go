@@ -562,6 +562,9 @@ func (s *Session) confLookup(line string) (t toolHint, words []string, spaced, o
 // anyHint 는 기본 도구 안내를 먼저 보고, 없으면 hl 로 지정한 사내 도구를 본다.
 func (s *Session) anyHint(line string) (t toolHint, words []string, spaced, ok bool) {
 	if t, words, spaced, ok = hintLookup(line); ok {
+		if n := words[0]; (n == "save" || n == "resume") && !s.ownCmd(n) {
+			return toolHint{}, nil, false, false // 서버의 진짜 save 명령
+		}
 		return
 	}
 	return s.confLookup(line)

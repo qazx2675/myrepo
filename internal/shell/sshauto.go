@@ -33,8 +33,12 @@ func (s *Session) sshRewrite(line string) (string, string) {
 	if strings.ContainsAny(bin, " '\"$`\\!") {
 		return line, "" // 따옴표로 안전하게 넘길 수 없는 경로
 	}
+	outer := ""
+	if s.sv.rec != nil || s.sv.outer {
+		outer = "/usr/bin/env " + outerEnv + "=" + outerSave + " " // 원격에서 친 save 를 이 창이 받을 수 있음
+	}
 	// 원격 로그인 셸(csh·bash 모두)에서 해석된다: gosh 에 5초 안에 닿으면 gosh, 아니면 평소 로그인 셸
-	remote := "/usr/bin/timeout 5 /usr/bin/test -x " + bin + " && exec " + bin + " -remote || exec $SHELL -l"
+	remote := "/usr/bin/timeout 5 /usr/bin/test -x " + bin + " && exec " + outer + bin + " -remote || exec $SHELL -l"
 	f := strings.Fields(strings.TrimSpace(line))
 	out := "ssh -t " + strings.Join(f[1:], " ") + " '" + remote + "'"
 	return out, host

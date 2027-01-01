@@ -80,6 +80,11 @@ func startGosh(t *testing.T, rows, cols int, extraEnv ...string) *pterm {
 
 func startGoshAt(t *testing.T, home string, rows, cols int, extraEnv ...string) *pterm {
 	t.Helper()
+	return startGoshArgs(t, home, rows, cols, nil, extraEnv...)
+}
+
+func startGoshArgs(t *testing.T, home string, rows, cols int, args []string, extraEnv ...string) *pterm {
+	t.Helper()
 	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +97,7 @@ func startGoshAt(t *testing.T, home string, rows, cols int, extraEnv ...string) 
 	}
 	unix.IoctlSetWinsize(int(sl.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)})
 	hdir := t.TempDir()
-	cmd := exec.Command(filepath.Join(home, "bin", "gosh"))
+	cmd := exec.Command(filepath.Join(home, "bin", "gosh"), args...)
 	cmd.Dir = hdir
 	cmd.Env = append([]string{"HOME=" + hdir, "SHELL=/bin/tcsh", "TERM=xterm-256color", "PATH=" + os.Getenv("PATH"),
 		"GOSH_SHELL=" + mustLook("tcsh"), "GOSH_HISTORY=" + filepath.Join(hdir, "hist"), "LANG=C.UTF-8", "USER=tester"}, extraEnv...)

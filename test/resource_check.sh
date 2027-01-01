@@ -74,7 +74,8 @@ sleep 1
 r1=$(field "$GPID" VmRSS)
 grow=$((r1 - r0))
 info "RSS ${r0}kB → ${r1}kB"
-if [ "$grow" -lt 2048 ]; then ok "스트림 후 RSS 증가 ${grow}kB (기준 2MB 미만)"; else bad "스트림 후 RSS 증가 ${grow}kB"; fi
+# save 용 화면 기록(최근 2MB 까지)이 차면 5MB 쯤 늘고 더 늘지 않는다 (v1.33)
+if [ "$grow" -lt 8192 ]; then ok "스트림 후 RSS 증가 ${grow}kB (기준 8MB 미만)"; else bad "스트림 후 RSS 증가 ${grow}kB"; fi
 th=$(field "$GPID" Threads)
 if [ "$th" -le 8 ]; then ok "스트림 후 NLWP $th"; else bad "스트림 후 NLWP $th"; fi
 

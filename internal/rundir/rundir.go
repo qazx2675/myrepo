@@ -115,11 +115,11 @@ func ownerOf(fi os.FileInfo) int {
 	return -1
 }
 
-var kinds = map[string]bool{"cd": true, "hl": true, "hlstate": true, "pick": true, "ver": true}
+var kinds = map[string]bool{"cd": true, "hl": true, "hlstate": true, "pick": true, "sess": true, "ver": true}
 
 // ParseName 은 gosh 가 만든 파일 이름에서 주인 uid 와 gosh pid 를 읽는다.
 //
-//	gosh_<cd|hl|hlstate|pick|ver>_<uid>_<pid>
+//	gosh_<cd|hl|hlstate|pick|sess|ver>_<uid>_<pid>
 //	gosh_paste_<uid>_<pid>_<임의>   .gosh_ver_<uid>_<pid>_<임의>   gosh-init-<uid>-<pid>-<임의> (폴더)
 func ParseName(name string) (uid, pid int, ok bool) {
 	var f []string

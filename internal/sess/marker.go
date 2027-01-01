@@ -31,6 +31,8 @@ const (
 	markerMax  = 8192
 	// CapUpgrade 는 접속을 끊지 않고 새 버전으로 바꿀 수 있는 세션의 표시다.
 	CapUpgrade = "upgrade"
+	// CapSave 는 안에서 실행한 gosh -r·gosh -save 의 요청을 받는 세션의 표시다.
+	CapSave = "save"
 
 	StateWaiting = "waiting" // 프롬프트가 비기를 기다림
 	StateDone    = "done"    // 새 버전으로 바뀜
@@ -77,6 +79,20 @@ func WriteMarker(m Marker) {
 	if werr != nil || cerr != nil || os.Rename(f.Name(), markerPath(rundir.Dir(), os.Getuid(), p.PID)) != nil {
 		os.Remove(f.Name()) // 방금 만든 자기 임시 파일
 	}
+}
+
+// ParentHasCap 은 이 프로세스를 띄운 gosh(pid)의 표지에 능력이 있는지 본다.
+func ParentHasCap(pid int, c string) bool {
+	p, ok := readStat("/proc", pid)
+	if !ok {
+		return false
+	}
+	for _, d := range []string{rundir.ClientDir(), os.TempDir()} {
+		if m, ok := readMarker(d, os.Getuid(), pid, p.Start); ok {
+			return (Session{Caps: m.Caps}).HasCap(c)
+		}
+	}
+	return false
 }
 
 // readMarker 는 pid 의 표지를 읽는다. 믿을 수 없으면 ok=false.

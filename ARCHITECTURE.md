@@ -27,6 +27,10 @@
 | internal/shell/mnstats.go | lk Esc 이동을 mn(toolhub) mn_stats.log 에 한 줄 더하기 (뒤에서, 파일 안 만듦, GOSH_MN_STATS off) |
 | internal/shell/hlstore.go | hl 지정 목록 저장·불러오기 (var/hl.<사용자> 또는 ~/.gosh/hl, 다른 창·다른 서버 변경을 명령마다 반영, NFS 묵은 시각 피하려 열어서 읽기) |
 | internal/shell/hlpath.go | hl 경로 기준 강조: 대상 해석, 디렉토리별 강조 글자열, 실행 중 디렉토리 변화 추적, hl 제어 파일 |
+| internal/screen/ | 터미널로 나가는 글자를 한 벌 더 읽어 화면·지난 줄을 기억하는 작은 화면 (커서·스크롤 영역·줄 접힘을 따라감, Alt-Screen·상태창 제외). tmux 와 견주는 시험 있음 |
+| internal/shell/save.go | `save`·`resume`: 언제 저장할지, 이어받기, 원격 gosh 의 save 를 바깥 gosh 로 넘기기(표지 `7766;S;`, 환경변수 GOSH_OUTER), 교체 때 화면 넘기기(memfd) |
+| internal/shell/savestore.go | 저장 파일 `sessions.<uid>/<이름>.screen` 쓰기·읽기·목록 (머리 2줄 + gzip, 새 파일에 쓰고 이름 바꾸기, 읽을 때 글자와 색만 남김) |
+| internal/shell/savepick.go | `gosh -r` 목록 화면 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
 | internal/shell/input.go | 키 입력 파서 (ESC 시퀀스, 붙여넣기) |
 | internal/shell/pty.go | PTY 열기, 창 크기, raw 모드 |
@@ -96,6 +100,7 @@
 | 구분 | 항목 |
 |---|---|
 | 넘김 | PTY fd, 하위 셸 PID, 원래 stty, 화면 크기·프롬프트·커서 위치, 별칭, PATH, 완성 설정, 한영 상태, F3·F4 켜기/끄기, csh 기록 경로, vimrc 임시 사본, 요청 번호. 기록 파일이 없으면 기록 일부 |
+| 메모리 파일로 넘김 | 지금까지의 화면 (`RecFD`, 못 넘기면 빈 화면부터). 저장 이름·이어받기 표시는 JSON 에 |
 | 다시 만듦 | 기록·lk·hl(파일에서), 명령 목록, 사용자·호스트 이름, 입력기 안내 |
 | 버림 | 상태줄 알림, Esc 대기, 검색 캐시, 저장하지 못한 hl 목록 |
 
