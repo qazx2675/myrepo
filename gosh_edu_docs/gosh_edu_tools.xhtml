@@ -1,6 +1,6 @@
 <table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gosh 보조 도구)</th><td><br/></td></tr></tbody></table>
 <ac:structured-macro ac:name="info"><ac:rich-text-body><p>교육용 문서입니다. 옵션마다 "풀려는 문제 → 손으로 하면 → 주의" 순서로 적었습니다. 손으로 하는 명령은 <code>bash</code> 기준입니다. 로그인 셸이 csh 면 먼저 <code>bash</code> 를 치고 실행하십시오. 서버 이름(<code>svr01</code> 등)은 모두 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
-<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.28.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="warning"><ac:rich-text-body><p>손으로 하는 명령은 도구와 똑같은 안전장치(동시 수 제한, 위험 명령 차단, 해시 검증, 백업)가 없습니다. 원리를 배우는 용도이며, 시험 서버 1~2대에서 먼저 해 보십시오. gosh 1.32.0 기준입니다.</p></ac:rich-text-body></ac:structured-macro>
 <ac:structured-macro ac:name="toc"/>
 <h2>1. mn · mnc (통합관리툴 toolhub)</h2>
 <h3>mn, mn 번호, mn 키워드, mnc</h3>
@@ -35,25 +35,27 @@ df -h | sed -n '2,$p' | awk '{print $NF}']]></ac:plain-text-body></ac:structured
 <p>손으로 하면:</p>
 <ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[awk '{print $1}' pasted.txt | sort -u > hosts.txt
 grep -oE 'svr[0-9]+' pasted.txt | sort -u]]></ac:plain-text-body></ac:structured-macro>
-<h2>3. fastfind</h2>
-<h3>fastfind '검색어' [경로] (-i -E -F -l -c -C -n -a)</h3>
-<p>풀려는 문제: <code>grep -r</code> 이 큰 폴더와 NFS 에서 느립니다.</p>
+<h2>3. rgrep</h2>
+<h3>rgrep [옵션] 패턴 [경로] (-r -i -l -c -C -E -F --include)</h3>
+<p>풀려는 문제: <code>grep -r</code> 은 파일을 한 개씩 읽어서 큰 폴더와 NFS 에서 느립니다.</p>
 <p>손으로 하면:</p>
-<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[grep -r 'timeout' .
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[find . -type f -print0 | xargs -0 -P 8 -n 200 grep -H 'timeout'   # 여러 개를 동시에 읽기
 grep -ri 'permitroot' /etc
-grep -rl 'error' /var/log
-grep -rc 'error' . | grep -v ':0$'
-grep -rC 2 'connection' .
-grep -rE 'ERROR (timeout|refused)' /var/log
-grep -rF 'a[0]' .
 grep -r --include='*.conf' 'PermitRoot' /etc]]></ac:plain-text-body></ac:structured-macro>
-<p>주의: 색인 결과는 마지막 색인 시점 기준입니다. 방금 바뀐 파일은 <code>grep</code> 으로 확인하십시오. <code>-a</code> 는 색인 전체입니다.</p>
-<h3>fastfind daemon · index · reindex · status (-roots -idx -interval -no-nfs)</h3>
-<p>풀려는 문제: 검색 때마다 모든 파일을 열지 않으려면 색인이 필요합니다.</p>
+<p>주의: 손으로 동시에 돌리면 출력 줄이 섞일 수 있습니다. <code>rgrep</code> 은 파일 단위로 묶어 출력합니다.</p>
+<h3>rgrep -j N, RGREP_JOBS</h3>
+<p>풀려는 문제: NFS 에서 한꺼번에 너무 많이 읽으면 서버에 부하를 줍니다. 기본은 NFS 8개입니다.</p>
 <p>손으로 하면:</p>
-<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[find /etc /opt -xdev -type f > filelist.txt      # 파일 목록만 미리 만드는 방법
-updatedb; locate app.conf                        # 파일 이름 검색 (mlocate)]]></ac:plain-text-body></ac:structured-macro>
-<p>주의: <code>-roots</code> 없이 데몬을 띄우면 <code>/</code> 전체와 NFS 를 색인합니다. 운영 서버에서는 폴더를 지정하십시오.</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[df -T .                     # NFS 인지 확인
+nproc                       # CPU 수]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: 부하가 걱정되면 <code>-j 2</code> 처럼 낮추십시오.</p>
+<h3>rgrep --link · --unlink</h3>
+<p>풀려는 문제: <code>grep</code> 이라고 쳐도 <code>rgrep</code> 이 실행되게 하고 싶습니다.</p>
+<p>손으로 하면:</p>
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[ln -s /usr/local/bin/rgrep /usr/local/bin/grep
+ln -s /usr/local/bin/rgrep /usr/local/bin/egrep
+rehash]]></ac:plain-text-body></ac:structured-macro>
+<p>주의: <code>/usr/bin/grep</code> 은 덮어쓰지 마십시오.</p>
 <h2>4. ipinfo</h2>
 <h3>ipinfo 호스트..., -w 파일</h3>
 <p>풀려는 문제: 서버 목록의 IP 를 한 번에 알아야 합니다. IP 사용 여부도 DNS 로 확인합니다.</p>

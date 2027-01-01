@@ -7,7 +7,7 @@
 <h2>2. 손으로 할 줄 아는 것이 먼저인 이유</h2>
 <p>이 교육 문서는 옵션마다 손으로 조치하는 방법을 같이 적었습니다. 도구가 무슨 일을 하는지 알아야 결과를 의심할 수 있고, 도구를 못 쓰는 서버에서도 조치할 수 있기 때문입니다. 도구 결과는 참고용입니다. 바꾸는 작업 뒤에는 몇 대를 골라 직접 확인하십시오.</p>
 <h2>3. 어떻게 만들었는가</h2>
-<table><thead><tr><th>묶음</th><th>만든 방식</th></tr></thead><tbody><tr><td>gosh 셸</td><td>Go 단일 바이너리입니다. 기존 csh/tcsh 와 시스템 설정은 고치지 않고 그 위를 감쌉니다.</td></tr><tr><td>gossh · goscp · cmdpick · fastfind · srv_handover 등</td><td>Go 로 만든 단독 도구입니다. 빌드한 실행 파일을 gosh 설치본 <code>bin/</code> 에 함께 담습니다.</td></tr><tr><td>폐쇄망 배포</td><td>의존 모듈을 <code>vendor/</code> 에 담고, 빌드된 묶음 하나(<code>tar.gz</code>)를 옮겨 <code>install.sh</code> 로 설치합니다.</td></tr><tr><td>검증과 배포</td><td>Go 도구에는 시험 코드(<code>go test</code>)를 두고, gosh 업그레이드는 바뀐 파일만 바꿉니다.</td></tr></tbody></table>
+<table><thead><tr><th>묶음</th><th>만든 방식</th></tr></thead><tbody><tr><td>gosh 셸</td><td>Go 단일 바이너리입니다. 기존 csh/tcsh 와 시스템 설정은 고치지 않고 그 위를 감쌉니다.</td></tr><tr><td>gossh · goscp · cmdpick · rgrep · srv_handover 등</td><td>Go 로 만든 단독 도구입니다. 빌드한 실행 파일을 gosh 설치본 <code>bin/</code> 에 함께 담습니다.</td></tr><tr><td>폐쇄망 배포</td><td>의존 모듈을 <code>vendor/</code> 에 담고, 빌드된 묶음 하나(<code>tar.gz</code>)를 옮겨 <code>install.sh</code> 로 설치합니다.</td></tr><tr><td>검증과 배포</td><td>Go 도구에는 시험 코드(<code>go test</code>)를 두고, gosh 업그레이드는 바뀐 파일만 바꿉니다.</td></tr></tbody></table>
 <h2>4. AI 로 만드는 방법 (간단히)</h2>
 <p>AI 에게는 "알아서 만들어 줘"가 아니라 아래 세 가지를 먼저 정해 줍니다.</p>
 <ol><li>무엇을 만들지: 어떤 일을 대신해야 하는지, 대상이 몇 대인지</li><li>사용법: 어떤 명령과 옵션으로 쓰고 어떤 결과가 나와야 하는지</li><li>예외 상황: 접속 안 되는 서버, 멈추는 서버, 잘못된 입력, 이미 있는 파일, 위험한 작업일 때 어떻게 할지</li></ol>
@@ -27,4 +27,4 @@
 <h2>6. 누구에게나 편할 수는 없다</h2>
 <p>도구에는 만든 사람이 가장 편한 방식이 들어갑니다. 그래서 모두에게 편할 수는 없습니다. 그래도 적어도 나에게는 편하게 만드는 것이 좋습니다.</p>
 <h2>7. 교육 문서 목록</h2>
-<table><thead><tr><th>페이지</th><th>내용</th></tr></thead><tbody><tr><td>gosh 셸 기능</td><td>입력 편집, 접속, 바로가기, 안전장치</td></tr><tr><td>gossh 옵션</td><td>병렬 SSH</td></tr><tr><td>goscp 옵션</td><td>병렬 복사</td></tr><tr><td>보조 도구</td><td>mn, cmdpick, fastfind, ipinfo, unzi, ghist</td></tr><tr><td>작업 도구</td><td>kspart, srv_handover</td></tr></tbody></table>
+<table><thead><tr><th>페이지</th><th>내용</th></tr></thead><tbody><tr><td>gosh 셸 기능</td><td>입력 편집, 접속, 바로가기, 안전장치</td></tr><tr><td>gossh 옵션</td><td>병렬 SSH</td></tr><tr><td>goscp 옵션</td><td>병렬 복사</td></tr><tr><td>보조 도구</td><td>mn, cmdpick, rgrep, ipinfo, unzi, ghist</td></tr><tr><td>작업 도구</td><td>kspart, srv_handover</td></tr></tbody></table>

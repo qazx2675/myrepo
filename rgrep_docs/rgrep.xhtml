@@ -1,0 +1,79 @@
+<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">결론</ac:parameter><ac:rich-text-body><p><code>rgrep</code>(R그랩)은 색인 없이 여러 파일을 동시에 읽어 찾는 <code>grep</code>·<code>egrep</code> 대체 도구입니다. 옵션은 <code>egrep</code> 과 같고, <code>grep</code> 이나 <code>egrep</code> 이름으로 실행하면 그 문법으로 동작합니다.</p></ac:rich-text-body></ac:structured-macro>
+
+<ul><li>색인, 데몬, cron 이 없습니다. 실행한 순간의 파일을 그대로 읽습니다.</li><li>NFS 경로는 파일 8개를 동시에 읽습니다. <code>-j</code> 나 <code>RGREP_JOBS</code> 로 바꿉니다.</li><li><code>rgrep</code> 이 하지 못하는 옵션(<code>-P</code>, <code>-z</code> 등)은 원래 <code>grep</code> 을 대신 실행합니다.</li></ul>
+
+<p><em>기준: rgrep 0.1.0 · gosh 1.32.0 · RHEL x86_64 정적 바이너리 · 속도는 4코어 시험 서버의 로컬 디스크 값이며 NFS 는 아직 재지 않았음</em></p>
+
+<ac:structured-macro ac:name="toc"><ac:parameter ac:name="maxLevel">2</ac:parameter></ac:structured-macro>
+
+<h2>1. 0. 도구 요약 (핵심 사실)</h2>
+
+<table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>도구 이름</td><td><code>rgrep</code> (R그랩)</td></tr><tr><td>실행 파일</td><td><code>rgrep</code> 하나. x86_64 정적 바이너리입니다. gosh 설치 폴더의 <code>bin/</code> 에도 들어 있습니다.</td></tr><tr><td>하는 일</td><td>파일과 폴더에서 정규식이나 글자를 찾습니다. 파일을 고치지 않습니다.</td></tr><tr><td>문법</td><td><code>rgrep</code>·<code>egrep</code> 이름은 확장 정규식, <code>grep</code> 이름은 기본 정규식</td></tr><tr><td>동시에 읽는 파일 수</td><td>NFS 는 8, 그 외는 CPU 수. <code>-j N</code> 이 <code>RGREP_JOBS</code> 보다 먼저입니다.</td></tr><tr><td>종료 코드</td><td>찾음 0, 못 찾음 1, 오류 2 (<code>grep</code> 과 같음)</td></tr><tr><td>소스</td><td><code>rgrep</code> 브랜치 (Rust, <code>bash build.sh</code> 로 오프라인 빌드)</td></tr></tbody></table>
+
+<h2>2. 1. 어떤 일을 하려면 어떤 명령을 쓰나?</h2>
+
+<table class="wrapped"><tbody><tr><th>하려는 일</th><th>명령</th></tr><tr><td>폴더 전체에서 찾는다</td><td><code>rgrep -rn 'error' /var/log</code></td></tr><tr><td>두 낱말 중 하나를 찾는다</td><td><code>rgrep -r 'ERROR (timeout|connection)' .</code></td></tr><tr><td>대소문자를 무시한다</td><td><code>rgrep -ri 'permitroot' /etc</code></td></tr><tr><td>파일 이름만 본다</td><td><code>rgrep -rl 'error' .</code></td></tr><tr><td>파일별 건수</td><td><code>rgrep -rc 'ERROR' .</code></td></tr><tr><td>특정 파일만</td><td><code>rgrep -r --include='*.conf' 'timeout' /etc</code></td></tr><tr><td>앞뒤 2줄</td><td><code>rgrep -C 2 'connection' app.log</code></td></tr><tr><td>글자 그대로</td><td><code>rgrep -F 'a[0]' code.c</code></td></tr><tr><td>동시에 읽는 수를 바꾼다</td><td><code>rgrep -j 16 -r 'word' /user/계정</code></td></tr><tr><td>도움말</td><td><code>rgrep -h</code></td></tr></tbody></table>
+
+<h2>3. 2. 실행하면 어떻게 나오나?</h2>
+
+<p>시험 폴더(<code>conf/app.conf</code>, <code>log/app.log</code>, 가짜 값)에서 실행한 실제 출력입니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">rgrep -rn 'ERROR (timeout|connection)' .</ac:parameter><ac:plain-text-body><![CDATA[./log/app.log:2:ERROR timeout while connecting db01
+./log/app.log:4:ERROR connection refused db02]]></ac:plain-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">rgrep -rc ERROR .</ac:parameter><ac:plain-text-body><![CDATA[./conf/app.conf:0
+./log/app.log:2]]></ac:plain-text-body></ac:structured-macro>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">rgrep -ril error .</ac:parameter><ac:plain-text-body><![CDATA[./log/app.log]]></ac:plain-text-body></ac:structured-macro>
+
+<h2>4. 3. 관리 서버에서 grep·egrep 대신 쓰려면?</h2>
+
+<p>관리 서버(처음 접속하는 서버)에만 링크를 겁니다. gosh 설치 폴더가 NFS 이면 먼저 서버 로컬에 복사합니다. 링크가 NFS 를 가리키면 NFS 가 멈출 때 <code>grep</code> 도 멈춥니다.</p>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">관리 서버에서 root 로</ac:parameter><ac:plain-text-body><![CDATA[cp /gosh설치폴더/bin/rgrep /usr/local/bin/rgrep
+chmod 755 /usr/local/bin/rgrep
+/usr/local/bin/rgrep --link
+rehash]]></ac:plain-text-body></ac:structured-macro>
+
+<ul><li><code>/usr/local/bin/grep</code> 과 <code>/usr/local/bin/egrep</code> 링크가 생깁니다. 이미 같은 이름의 파일이 있으면 아무것도 바꾸지 않습니다.</li><li><code>/usr/bin/grep</code> 은 덮어쓰지 마십시오. <code>rgrep</code> 이 하지 못하는 경우에 원래 <code>grep</code> 을 대신 실행합니다.</li><li>cron 의 기본 <code>PATH</code> 에는 <code>/usr/local/bin</code> 이 없어서 cron 작업은 원래 <code>grep</code> 을 씁니다.</li></ul>
+
+<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">text</ac:parameter><ac:parameter ac:name="title">되돌리기</ac:parameter><ac:plain-text-body><![CDATA[/usr/local/bin/rgrep --unlink
+rehash]]></ac:plain-text-body></ac:structured-macro>
+
+<h2>5. 4. 경유해서 들어간 서버에서는 어떻게 되나?</h2>
+
+<p>경유해 들어간 서버에서 gosh 가 자동으로 뜨면(<code>etc/autostart.conf</code> 의 호스트 이름 패턴), 그 안에서 <code>grep</code>·<code>egrep</code> 이 gosh 폴더의 <code>rgrep</code> 이 됩니다. 그 서버의 <code>/usr/local/bin</code> 에는 아무것도 넣지 않습니다.</p>
+
+<table class="wrapped"><tbody><tr><th>상황</th><th>grep·egrep</th></tr><tr><td>자동으로 뜬 gosh 에서 직접 친 명령</td><td>rgrep <ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">rgrep</ac:parameter></ac:structured-macro></td></tr><tr><td>그 안에서 실행한 스크립트</td><td>원래 grep</td></tr><tr><td>직접 <code>gosh</code> 를 쳐서 연 세션</td><td>원래 grep</td></tr><tr><td><code>setenv GOSH_NO_RGREP 1</code> 후 새로 연 gosh</td><td>원래 grep</td></tr></tbody></table>
+
+<ul><li>csh alias 로 바꿉니다. 원래 alias 의 <code>--color=auto</code> 같은 옵션은 그대로 둡니다.</li><li>원래 grep 을 한 번만 쓰려면 <code>\grep</code> 을 칩니다.</li><li><code>bash install.sh</code> 로 설치해야 <code>&lt;GOSH_HOME&gt;/lnk/</code> 링크가 생깁니다.</li></ul>
+
+<h2>6. 5. 내부에서 어떤 순서로 동작하나?</h2>
+
+<p><ac:image ac:width="900" ac:alt="rgrep 실행 흐름"><ri:attachment ri:filename="guide_rgrep_flow.png"/></ac:image></p><p><em>rgrep 실행 흐름</em></p>
+
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>실행 이름 확인</strong></td><td><code>grep</code>, <code>egrep</code>, <code>rgrep</code> 중 어느 이름인지 보고 정규식 문법을 정합니다.</td></tr><tr><td>2</td><td><strong>옵션·패턴 해석</strong></td><td><code>egrep</code> 과 같은 옵션을 읽습니다.</td></tr><tr><td>3</td><td><strong>할 수 있나?</strong></td><td>지원하지 않는 옵션, 역참조(<code>\1</code>), 해석 못 하는 정규식이면 원래 <code>grep</code> 에 같은 명령을 넘깁니다.</td></tr><tr><td>4</td><td><strong>여러 파일 동시에 읽기</strong></td><td>NFS 는 8개, 그 외는 CPU 수만큼 읽습니다. 파일을 직접 여러 개 적으면 적은 순서대로 출력합니다.</td></tr><tr><td>5</td><td><strong>출력·종료 코드</strong></td><td>한 파일의 줄이 섞이지 않게 출력하고 0, 1, 2 를 돌려줍니다.</td></tr></tbody></table>
+
+<h2>7. 6. 원래 grep 과 무엇이 다른가?</h2>
+
+<table class="wrapped"><tbody><tr><th>항목</th><th>다른 점</th></tr><tr><td><code>-r</code> 검색의 순서</td><td>파일이 출력되는 순서가 다를 수 있습니다. 줄 내용은 같습니다. 순서가 필요하면 <code>--sort</code> 를 씁니다.</td></tr><tr><td><code>GREP_COLORS</code></td><td>반영하지 않습니다.</td></tr><tr><td>바이너리 판단</td><td>NUL 바이트로만 판단합니다. 글자가 깨진 파일은 결과가 다를 수 있습니다.</td></tr><tr><td>응답 없는 NFS 파일</td><td><code>grep</code> 과 같이 기다립니다. 시간 제한이 없습니다.</td></tr><tr><td><code>rgrep</code> 이름의 <code>-r</code></td><td>아래에 있는 <code>/proc</code>, <code>/sys</code>, <code>/dev</code> 를 건너뜁니다. <code>grep</code> 이름은 건너뛰지 않습니다.</td></tr><tr><td><code>-f</code> 가 파이프일 때</td><td>원래 <code>grep</code> 이 실행됩니다.</td></tr></tbody></table>
+
+<h2>8. 7. 얼마나 빠른가?</h2>
+
+<p>4코어 시험 서버의 로컬 디스크에서 파일 2만4천 개(459MB)를 검색한 값입니다(캐시된 상태, 3번 중 가장 빠른 값).</p>
+
+<table class="wrapped"><tbody><tr><th>검색</th><th>egrep → rgrep</th></tr><tr><td>없는 낱말</td><td>0.33초 → 0.10초</td></tr><tr><td><code>include</code></td><td>0.36초 → 0.11초</td></tr><tr><td>정규식</td><td>0.36초 → 0.10초</td></tr></tbody></table>
+
+<ul><li>CPU 가 적거나 파일이 하나이면 차이가 작습니다.</li><li>NFS 의 속도는 아직 재지 않았습니다. <code>time egrep -r …</code> 과 <code>time rgrep -r …</code> 을 같은 폴더에서 비교해 보십시오.</li></ul>
+
+<h2>9. 8. 문제가 생기면?</h2>
+
+<table class="wrapped"><tbody><tr><th>증상</th><th>할 일</th></tr><tr><td><code>grep</code> 이 이상하게 동작한다</td><td><code>\grep</code> 이나 <code>/usr/bin/grep</code> 으로 같은 명령을 실행해 비교합니다.</td></tr><tr><td>링크를 되돌리고 싶다</td><td><code>rgrep --unlink</code> 후 <code>rehash</code></td></tr><tr><td>NFS 서버 부하가 걱정된다</td><td><code>rgrep -j 2 …</code> 또는 <code>setenv RGREP_JOBS 2</code></td></tr><tr><td>링크를 걸었는데 원래 grep 이 나온다</td><td><code>which grep</code> 으로 경로를 보고 <code>rehash</code> 를 실행합니다.</td></tr></tbody></table>
+
+<h2>10. 9. 자주 묻는 질문 (FAQ)</h2>
+
+<ul><li><strong>Q. 색인을 먼저 만들어야 하나?</strong> 아니요. 설치하면 바로 씁니다.</li><li><strong>Q. fastfind 는 어떻게 되었나?</strong> 색인 방식의 <code>fastfind</code> 는 문서 목록에서 빼고 <code>rgrep</code> 을 씁니다. 이미 등록한 fastfind 데몬과 cron 은 직접 지워야 합니다.</li><li><strong>Q. 스크립트의 grep 도 바뀌나?</strong> 관리 서버의 링크는 그 서버의 <code>PATH</code> 를 쓰는 스크립트에도 적용됩니다. 경유 서버의 alias 는 적용되지 않습니다.</li></ul>
+
+<h2>11. 실행 전후 체크리스트</h2>
+
+<ac:task-list><ac:task><ac:task-id>1</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>링크를 걸기 전에 <code>which grep</code> 결과를 적어 둔다.</ac:task-body></ac:task><ac:task><ac:task-id>2</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>링크 후 <code>rehash</code> 하고 <code>grep --version</code> 과 <code>rgrep -h</code> 를 확인한다.</ac:task-body></ac:task><ac:task><ac:task-id>3</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>자주 쓰는 스크립트 하나를 실행해 결과가 같은지 확인한다.</ac:task-body></ac:task><ac:task><ac:task-id>4</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>NFS 폴더에서 <code>time</code> 으로 속도를 비교한다.</ac:task-body></ac:task></ac:task-list>
