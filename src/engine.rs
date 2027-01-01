@@ -185,6 +185,8 @@ fn needed_text(a: &Args, full: &str) -> Option<Vec<u8>> {
 pub struct Engine {
     /// lines without this text cannot match
     needle: Option<memchr::memmem::Finder<'static>>,
+    /// the pattern is that text and nothing else
+    exact: bool,
     /// PCRE2 compiles a Unicode class in microseconds; for a small non-ASCII input
     quick: OnceLock<Option<Box<Engine>>>,
     kind: Kind,
@@ -233,8 +235,10 @@ impl Engine {
         } else {
             None
         };
-        let needle = needed_text(a, &full).map(|t| memchr::memmem::Finder::new(&t).into_owned());
-        Ok(Engine { needle, quick: OnceLock::new(), kind: Kind::Rust { matcher, spans }, unicode, flags })
+        let needle = needed_text(a, &full);
+        let exact = !a.whole_line && needle.as_deref().is_some_and(|t| full.as_bytes() == t);
+        let needle = needle.map(|t| memchr::memmem::Finder::new(&t).into_owned());
+        Ok(Engine { needle, exact, quick: OnceLock::new(), kind: Kind::Rust { matcher, spans }, unicode, flags })
     }
 
     fn pcre(a: &Args, unicode: bool, flags: Flags, warn: bool) -> Result<Engine, String> {
@@ -256,7 +260,7 @@ impl Engine {
                 })
         };
         let utf = if unicode { Some(build(true)?) } else { None };
-        Ok(Engine { needle: None, quick: OnceLock::new(), kind: Kind::Pcre { utf, bytes: build(false)? }, unicode, flags })
+        Ok(Engine { needle: None, exact: false, quick: OnceLock::new(), kind: Kind::Pcre { utf, bytes: build(false)? }, unicode, flags })
     }
 
     /// The matcher that starts fastest on non-ASCII input. It finds lines, not
@@ -364,7 +368,7 @@ impl View<'_> {
             let found = at + i;
             let start = memchr::memrchr(b'\n', &haystack[..found]).map_or(0, |p| p + 1);
             let end = memchr::memchr(b'\n', &haystack[found..]).map_or(haystack.len(), |p| found + p);
-            if matches!(matcher.is_match(&haystack[start..end]), Ok(true)) {
+            if self.engine.exact || matches!(matcher.is_match(&haystack[start..end]), Ok(true)) {
                 return Some(found);
             }
             at = end + 1;

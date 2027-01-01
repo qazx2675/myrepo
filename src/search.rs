@@ -560,8 +560,9 @@ struct Part {
 /// plus `around.0` whole lines before and `around.1` after them.
 fn read_part(file: &File, data: &mut Vec<u8>, from: u64, to: u64, around: (usize, usize)) -> io::Result<Part> {
     const STEP: u64 = 64 << 10;
-    // start one byte early to know whether a line begins at `from`
-    let mut at = from.saturating_sub(1);
+    // start one byte early to know whether a line begins at `from`; with lines
+    // wanted before it, read those at once instead of going back for them
+    let mut at = from.saturating_sub(if around.0 > 0 { STEP + 1 } else { 1 });
     data.clear();
     let want = if to == u64::MAX { u64::MAX } else { to - at };
     let mut eof = !read_more(file, data, at, want)?;
@@ -581,7 +582,7 @@ fn read_part(file: &File, data: &mut Vec<u8>, from: u64, to: u64, around: (usize
     // lines before the part: look back until there are enough of them
     let mut start = 0;
     if from > 0 {
-        start = line_end(data, at, 0, &mut eof)?;
+        start = line_end(data, at, (from - 1 - at) as usize, &mut eof)?;
     }
     if to != u64::MAX && start as u64 + at >= to {
         data.clear();
