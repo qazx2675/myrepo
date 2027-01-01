@@ -1,0 +1,20 @@
+[package]
+name = "rgrep"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+ignore = "0.4"
+globset = "0.4"
+regex-automata = { version = "0.4", features = ["hybrid"] }
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
