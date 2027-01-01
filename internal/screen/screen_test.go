@@ -26,6 +26,7 @@ func TestLines(t *testing.T) {
 		{"한글 접힘", "가나다라마바사아자a카타\r\n", "가나다라마바사아자a카타"},
 		{"alt 화면은 안 남음", "one\r\n\x1b[?1049h\x1b[2J\x1b[Hvim body\x1b[?1049ltwo", "one\ntwo"},
 		{"OSC 제목은 안 남음", "\x1b]0;title\x07a\x1b]2;t\x1b\\b", "ab"},
+		{"탭", "a\tb\r\n\tc", "a       b\n        c"},
 		{"지우기", "abcdef\x1b[3D\x1b[K\r\n", "abc"},
 		{"두 칸 글자 반쪽 덮기", "가나\r\x1b[Cx", " x나"},
 		{"선 그리기", "\x1b(0lqk\x1b(B", "┌─┐"},
@@ -180,8 +181,9 @@ func TestAgainstTmux(t *testing.T) {
 	defer exec.Command("tmux", "-S", sock, "kill-server").Run()
 	tm("new-session", "-d", "-s", "keep", "sleep 300") // 마지막 세션이 끝나면 tmux 서버도 끝난다
 	r := rand.New(rand.NewSource(7))
-	// 줄 넣기·지우기(L·M), 줄 끝의 \b, 두 칸 글자를 반으로 가르는 지우기는 tmux 가 xterm·GNOME Terminal 과 달라 뺀다
-	ops := []string{"abc", "x", "0123456789012345", "-long-", "\r\n", "\r\n", "\n", "\r", "\t",
+	// 줄 넣기·지우기(L·M), 줄 끝의 \b, 두 칸 글자를 반으로 가르는 지우기는 tmux 가 xterm·GNOME Terminal 과 달라 뺀다.
+	// 탭은 새 tmux(3.6)가 빈칸 대신 탭 글자로 돌려주므로 TestLines 에서 따로 본다
+	ops := []string{"abc", "x", "0123456789012345", "-long-", "\r\n", "\r\n", "\n", "\r",
 		"\x1b[K", "\x1b[2K", "\x1b[J", "\x1b[A", "\x1b[2A", "\x1b[B", "\x1b[3C", "\x1b[2D", "\x1b[3;5H", "\x1b[H", "\x1b[9999;1H",
 		"\x1b[2;6r", "\x1b[1;7r", "\x1b[r", "\x1b7", "\x1b8", "\x1b[2P", "\x1b[2@", "\x1b[3X", "\x1bM", "\x1bD", "\x1b[S",
 		"\x1b[31m", "\x1b[0m", "\x1b[4G", "\x1b[5d", "\x1b[?7l", "\x1b[?7h"}
@@ -213,7 +215,7 @@ func TestAgainstTmux(t *testing.T) {
 		}
 		return strings.TrimRight(strings.Join(got, "|"), "|"), strings.TrimRight(strings.Join(want, "|"), "|")
 	}
-	for n := 0; n < 20; n++ { // 줄 넣기·지우기(L·M)는 tmux 가 xterm·GNOME Terminal 과 다르고, 줄 끝의 \b·글자 반쪽 지우기도 달라 뺀다
+	for n := 0; n < 20; n++ {
 		words := ops
 		if n%2 == 1 {
 			words = wide

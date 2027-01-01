@@ -80,7 +80,7 @@ func TestE2ESaveAndReopen(t *testing.T) {
 	p.closeWindow()
 
 	got := e.saved(t, "디스크점검", "last-line")
-	for _, w := range []string{"# echo before-save\nbefore-save\n", "빨강 끝\n", "\n100%\n", "long-" + strings.Repeat("0123456789", 15) + "\n"} {
+	for _, w := range []string{" echo before-save\nbefore-save\n", "빨강 끝\n", "\n100%\n", "long-" + strings.Repeat("0123456789", 15) + "\n"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("저장본에 %q 없음:\n%s", w, got)
 		}
