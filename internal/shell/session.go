@@ -374,6 +374,10 @@ func (s *Session) childEnv() []string {
 		"VIMINIT=source "+vimEscape(s.vimrc()),
 		"GOSH_VIMRC="+vimEscape(s.vimrc()), // gosh.csh 가 VIMINIT 을 다시 정할 때 쓴다
 	)
+	// 자동으로 뜬 세션(경유 접속·autostart)에서만 gosh.csh 가 grep·egrep 을 rgrep 으로 바꾼다
+	if s.cfg.Auto {
+		env = append(env, "GOSH_RGREP=1")
+	}
 	if d := rundir.Current(); d != "" {
 		env = append(env, rundir.Env+"="+d)
 	}

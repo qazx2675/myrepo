@@ -47,6 +47,8 @@ cp -a "$OUT" "$TMPD/gosh"
 rm -rf "$TMPD/gosh/var/history"* 2>/dev/null || true
 ln -sfn mn "$TMPD/gosh/bin/mnc"
 for n in ipinfo unzi hl; do ln -sfn gosh "$TMPD/gosh/bin/$n"; done
+mkdir -p "$TMPD/gosh/lnk"
+for n in grep egrep; do ln -sfn ../bin/rgrep "$TMPD/gosh/lnk/$n"; done
 EPOCH=$(git log -1 --format=%ct 2>/dev/null || date +%s)
 tar -C "$TMPD" --owner=0 --group=0 --numeric-owner --sort=name --mtime="@$EPOCH" -cf - gosh | gzip -n -9 > dist/gosh-linux-amd64.tar.gz
 

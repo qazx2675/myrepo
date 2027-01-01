@@ -31,6 +31,23 @@ if ( $?GOSH_HOME ) then
         setenv VIMINIT "source $GOSH_HOME/etc/vimrc"
     endif
 endif
+# 자동으로 뜬 gosh(경유해 들어간 서버·autostart)에서만: grep·egrep 을 번들 rgrep 으로 바꾼다.
+# alias 라서 직접 친 명령에만 적용되고 스크립트는 원래 grep 을 쓴다. 끄기: setenv GOSH_NO_RGREP 1
+if ( $?GOSH_RGREP && $?GOSH_HOME && $?prompt && ! $?GOSH_NO_RGREP ) then
+    foreach _gn ( grep egrep )
+        if ( ! -x "$GOSH_HOME/lnk/$_gn" ) continue
+        set noglob
+        set _gw=(`alias $_gn | tr -d '()'`)
+        if ( $#_gw == 0 ) then
+            alias $_gn "$GOSH_HOME/lnk/$_gn"
+        else if ( "$_gw[1]" == "grep" || "$_gw[1]" == "egrep" ) then
+            # 원래 alias 의 옵션(--color=auto 등)은 그대로 둔다
+            alias $_gn "$GOSH_HOME/lnk/$_gw[1] $_gw[2-]"
+        endif
+        unset noglob
+    end
+    if ( $?_gw ) unset _gw
+endif
 # 지금 PATH 와 alias 이름을 gosh 에 알린다 (명령 색 표시·Tab 완성용, 화면에는 보이지 않음)
 set _ga=`alias | awk '{print $1}'`
 # tcsh 의 complete 설정(enhance·igncase = 대소문자 무시 완성)도 알려 gosh 완성이 따라간다

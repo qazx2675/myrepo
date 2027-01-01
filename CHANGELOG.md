@@ -4,6 +4,7 @@
 - `rgrep` 0.1.0: 색인 없이 여러 파일을 동시에 읽는 grep·egrep 대체 도구 (Rust, `rgrep` 브랜치). 옵션은 egrep 과 같다
 - 동시에 읽는 파일 수: NFS 기본 8, 그 외 CPU 수. `-j N` 또는 `RGREP_JOBS` 로 바꾼다
 - `rgrep --link` 로 `/usr/local/bin/grep`·`egrep` 링크를 만들면 그 이름의 문법으로 동작한다. 설치가 링크를 만들지는 않는다
+- 자동으로 뜬 gosh(경유해 들어간 서버, autostart)에서는 `grep`·`egrep` 이 alias 로 `<GOSH_HOME>/lnk/` 의 rgrep 이 된다. 스크립트는 원래 grep 을 쓴다. 끄기: `setenv GOSH_NO_RGREP 1`
 - 회색 안내·Tab 설명·help·doctor 에 추가
 - 업그레이드로 바뀌는 설치 파일: bin/rgrep(새로), bin/gosh, bin/kspart, etc/help.txt(고친 적 없으면), VERSION
 
