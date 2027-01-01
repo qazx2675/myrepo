@@ -1,6 +1,6 @@
 [package]
 name = "rgrep"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 publish = false
 
@@ -12,6 +12,7 @@ ignore = "0.4"
 globset = "0.4"
 regex-automata = { version = "0.4", features = ["hybrid"] }
 libc = "0.2"
+memchr = "2"
 
 [profile.release]
 lto = true

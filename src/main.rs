@@ -56,6 +56,19 @@ fn main() {
         }
         Err(e) => give_up(name, &argv, &e),
     };
+    // where rgrep cannot be faster, the original grep does the job
+    let closed = search::stdout_was_closed();
+    let args = if closed || search::leave_to_grep(&args) {
+        if closed {
+            // hand the closed descriptor on, so that grep reports the write error
+            unsafe { libc::close(1) };
+        }
+        // returns only if there is no grep to run
+        let _ = fallback::exec(name, &argv);
+        args
+    } else {
+        args
+    };
     match search::run(args) {
         Ok(code) => exit(code),
         Err(e) => give_up(name, &argv, &e),

@@ -218,7 +218,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rgrep"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "globset",
  "grep-matcher",
@@ -226,6 +226,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "libc",
+ "memchr",
  "regex-automata",
 ]
 

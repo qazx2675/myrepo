@@ -68,6 +68,8 @@ pub struct Args {
     pub sort: bool,
     pub line_buffered: bool,
     pub threads: usize,
+    /// -j was on the command line
+    pub jobs_given: bool,
     pub label: String,
 }
 
@@ -164,7 +166,7 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
         count: false, line_buffered: false, with_name: None, quiet: false, no_messages: false, before: 0, after: 0,
         context: false, max_count: None, binary: Binary::Report, include: Vec::new(),
         exclude: Vec::new(), exclude_dir: Vec::new(), color: Color::Never, sort: false,
-        threads: 0, label: "(standard input)".into(),
+        threads: 0, jobs_given: false, label: "(standard input)".into(),
     };
     let mut have_pattern = false;
     let mut rest = Vec::new();
@@ -318,6 +320,7 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
         }
     }
 
+    a.jobs_given = a.threads != 0;
     if a.threads == 0 {
         if let Some(v) = std::env::var_os("RGREP_JOBS").filter(|v| !v.is_empty()) {
             a.threads = num(&v.to_string_lossy(), "RGREP_JOBS value")?;
