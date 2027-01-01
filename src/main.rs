@@ -1,5 +1,6 @@
 //! rgrep: grep/egrep-compatible parallel search without an index.
 
+mod alloc;
 mod args;
 mod engine;
 mod ere;
@@ -32,6 +33,10 @@ fn fail(name: Name, why: &str) -> ! {
     }
     exit(2);
 }
+
+/// musl's allocator takes one lock for all threads; see `alloc`.
+#[global_allocator]
+static ALLOCATOR: alloc::Cached = alloc::Cached;
 
 fn main() {
     let mut argv: Vec<_> = std::env::args_os().collect();

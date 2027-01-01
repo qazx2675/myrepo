@@ -154,12 +154,14 @@ enum Kind {
 
 /// `ERROR`, `.*ERROR.*`, `^.*ERROR.*$`: the text every selected line contains.
 fn needed_text(a: &Args, full: &str) -> Option<Vec<u8>> {
-    if a.ignore_case || a.word || a.null_data {
+    if a.ignore_case || a.null_data {
         return None;
     }
     let mut p = full;
     if a.whole_line {
         p = p.strip_prefix("^(?:")?.strip_suffix(")$")?;
+    } else if a.word {
+        p = p.strip_prefix(r"\b{start-half}(?:")?.strip_suffix(r")\b{end-half}")?;
     }
     p = p.strip_prefix('^').unwrap_or(p);
     let head = p.strip_prefix(".*");
@@ -236,7 +238,7 @@ impl Engine {
             None
         };
         let needle = needed_text(a, &full);
-        let exact = !a.whole_line && needle.as_deref().is_some_and(|t| full.as_bytes() == t);
+        let exact = !a.whole_line && !a.word && needle.as_deref().is_some_and(|t| full.as_bytes() == t);
         let needle = needle.map(|t| memchr::memmem::Finder::new(&t).into_owned());
         Ok(Engine { needle, exact, quick: OnceLock::new(), kind: Kind::Rust { matcher, spans }, unicode, flags })
     }
@@ -274,6 +276,11 @@ impl Engine {
             }
         });
         quick.as_deref().unwrap_or(self)
+    }
+
+    /// The text every matching line contains, when there is one.
+    pub fn needle(&self) -> Option<&memchr::memmem::Finder<'static>> {
+        self.needle.as_ref()
     }
 
     pub fn line_at_once(&self) -> bool {

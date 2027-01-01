@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::{DirEntryExt, FileExt, MetadataExt};
@@ -502,6 +502,178 @@ fn matches_every_line(p: &str, syntax: Syntax) -> bool {
     }
 }
 
+/// Whether this command line only needs whole lines picked and printed, which
+/// `scan` does much faster than the general searcher.
+fn simple(ctx: &Ctx) -> bool {
+    let a = &ctx.args;
+    !(a.context && a.max_count.is_some())
+        && !(a.only || ctx.color || a.quiet || a.files_with || a.files_without || a.null_data || a.align_tabs || a.line_buffered || ctx.tty || ctx.null_out)
+        && ctx.engine.line_at_once()
+}
+
+/// Whether the searcher would treat these bytes as plain text.
+fn plain_text(ctx: &Ctx, data: &[u8]) -> bool {
+    (ctx.args.binary == Binary::Text || memchr::memchr(0, data).is_none())
+        && (!ctx.utf8 || data.is_ascii() || std::str::from_utf8(data).is_ok())
+}
+
+/// Picks the selected lines of `data` (whole lines) and writes them out.
+fn scan(matcher: View, sink: &mut FileSink, data: &[u8]) {
+    let ctx = sink.ctx;
+    let a = &ctx.args;
+    if a.context && !a.count {
+        print_context(matcher, sink, data, 0..data.len(), sink.base_line);
+        return;
+    }
+    let max = a.max_count.unwrap_or(u64::MAX);
+    let everything = !a.word && !a.whole_line && a.patterns.iter().any(|p| matches_every_line(p, a.syntax));
+    if max == u64::MAX && everything {
+        if !a.invert {
+            Lines_out { sink, data, number: 0, counted: 0 }.emit(0, data.len(), true);
+        }
+        return;
+    }
+    let mut out = Lines_out { sink, data, number: 0, counted: 0 };
+    // adjacent selected lines are written in one go
+    let (mut run_start, mut run_end) = (0, 0);
+    // where the part not yet looked at begins
+    let mut pos = 0;
+    let mut found = 0u64;
+    while pos < data.len() && found < max {
+        let Ok(at) = matcher.shortest_match_at(data, pos) else { break };
+        let (start, end) = match at {
+            Some(at) if !(at >= data.len() && data.ends_with(b"\n") && data[at - 1] == b'\n') => (
+                memchr::memrchr(b'\n', &data[pos..at]).map_or(pos, |i| pos + i + 1),
+                memchr::memchr(b'\n', &data[at..]).map_or(data.len(), |i| at + i + 1),
+            ),
+            _ => (data.len(), data.len()),
+        };
+        if a.invert {
+            // every line between the matches
+            let mut to = start;
+            if max != u64::MAX {
+                let mut line = pos;
+                while line < start && found < max {
+                    line = memchr::memchr(b'\n', &data[line..start]).map_or(start, |i| line + i + 1);
+                    found += 1;
+                }
+                to = line;
+            }
+            if to > pos {
+                out.emit(pos, to, true);
+            }
+        } else if start < end {
+            found += 1;
+            if start != run_end {
+                if run_end > run_start {
+                    out.emit(run_start, run_end, false);
+                }
+                run_start = start;
+            }
+            run_end = end;
+        }
+        if end == pos {
+            break;
+        }
+        pos = end;
+    }
+    if run_end > run_start {
+        out.emit(run_start, run_end, false);
+    }
+}
+
+/// Writes runs of lines of one buffer, with their file name and numbers.
+#[allow(non_camel_case_types)]
+struct Lines_out<'s, 'a, 'b, 'd> {
+    sink: &'s mut FileSink<'a, 'b>,
+    data: &'d [u8],
+    /// newlines before `counted`
+    number: u64,
+    counted: usize,
+}
+
+impl Lines_out<'_, '_, '_, '_> {
+    fn emit(&mut self, from: usize, to: usize, several: bool) {
+        let (sink, data) = (&mut *self.sink, self.data);
+        let ctx = sink.ctx;
+        let a = &ctx.args;
+        let block = &data[from..to];
+        let open = block.last() != Some(&b'\n');
+        if block.is_empty() {
+            return;
+        }
+        if !(ctx.names || a.line_number || a.byte_offset) {
+            // nothing goes in front of a line: copy them as one
+            if a.max_count.is_some() || a.count || !several {
+                sink.count += newlines(block) + u64::from(open);
+            } else {
+                sink.count += 1;
+            }
+            if !a.count {
+                let mut rest = block;
+                while rest.len() > SPILL {
+                    sink.out.buf.extend_from_slice(&rest[..SPILL]);
+                    rest = &rest[SPILL..];
+                    if sink.out.buf.len() >= sink.out.spill {
+                        sink.out.flush();
+                    }
+                }
+                sink.out.buf.extend_from_slice(rest);
+                if open {
+                    sink.out.buf.push(b'\n');
+                }
+            }
+        } else if a.count {
+            sink.count += newlines(block) + u64::from(open);
+        } else {
+            if a.line_number {
+                self.number += newlines(&data[self.counted..from]);
+                self.counted = from;
+            }
+            let mut start = 0;
+            let mut number = sink.base_line + self.number;
+            let ends = memchr::memchr_iter(b'\n', block).map(|i| i + 1).chain(open.then_some(block.len()));
+            // with only the file name in front, it is the same for every line
+            if !a.line_number && !a.byte_offset {
+                let mark = sink.out.buf.len();
+                sink.out.prefix(sink.name, None, 0, b':');
+                let front = sink.out.buf.split_off(mark);
+                for end in ends {
+                    sink.count += 1;
+                    sink.out.buf.extend_from_slice(&front);
+                    sink.out.buf.extend_from_slice(&block[start..end]);
+                    if end == block.len() && open {
+                        sink.out.buf.push(b'\n');
+                    }
+                    start = end;
+                    if sink.out.buf.len() >= sink.out.spill {
+                        sink.out.flush();
+                    }
+                }
+                return;
+            }
+            for end in ends {
+                number += 1;
+                let line = &block[start..end];
+                sink.count += 1;
+                sink.out.prefix(sink.name, a.line_number.then_some(number), sink.base_byte + (from + start) as u64, b':');
+                sink.out.buf.extend_from_slice(line);
+                if line.last() != Some(&b'\n') {
+                    sink.out.buf.push(b'\n');
+                }
+                start = end;
+                if sink.out.buf.len() >= sink.out.spill {
+                    sink.out.flush();
+                }
+            }
+            return;
+        }
+        if sink.out.buf.len() >= sink.out.spill {
+            sink.out.flush();
+        }
+    }
+}
+
 /// `-c` on a piece of whole lines: jump from match to match without reporting lines.
 fn count_lines(matcher: View, data: &[u8], invert: bool) -> u64 {
     let (mut pos, mut found) = (0, 0u64);
@@ -914,6 +1086,8 @@ struct Worker {
     wide: AtomicBool,
     /// the first block of a file, looked at before searching
     head: Vec<u8>,
+    /// a whole small file
+    data: Vec<u8>,
     /// size of the files searched by this thread
     bytes: u64,
     /// output of earlier files that goes out with the next one
@@ -939,7 +1113,7 @@ impl Worker {
             .binary_detection(binary)
             .bom_sniffing(false)
             .build();
-        Worker { searcher, cache: Cache::default(), wide: AtomicBool::new(false), pending: Vec::new(), head: Vec::new(), bytes: 0 }
+        Worker { searcher, cache: Cache::default(), wide: AtomicBool::new(false), pending: Vec::new(), head: Vec::new(), data: Vec::new(), bytes: 0 }
     }
 
     fn search(&mut self, ctx: &Ctx, name: &[u8], source: Source, ticket: Option<usize>) -> Vec<u8> {
@@ -953,13 +1127,40 @@ impl Worker {
         sink.out.start = sink.out.buf.len();
         if a.align_tabs {
             sink.out.width = match &source {
-                Source::File(f) => f.metadata().ok().filter(|m| m.is_file()).map(|m| m.len()),
+                Source::File(_, m) => Some(m).filter(|m| m.is_file()).map(|m| m.len()),
                 Source::Stdin => stdin_len(),
             }
             .map_or(19, |len| len.to_string().len());
         }
         self.wide.store(false, Ordering::Relaxed);
         let watch = ctx.engine.watches_ascii();
+        // a small file is read whole: it may be ruled out or scanned at once
+        if let Source::File(f, m) = &source {
+            let fits = m.is_file() && a.max_count != Some(0);
+            let scanned = fits && simple(ctx) && m.len() < 256 << 10;
+            // without the text every match has, a file has no selected line
+            let needle = ctx.engine.needle().filter(|_| fits && !a.invert && m.len() < 256 << 10);
+            if scanned || needle.is_some() {
+                self.data.clear();
+                let read = (&mut &*f).read_to_end(&mut self.data);
+                if read.is_ok() && needle.is_some_and(|n| n.find(&self.data).is_none()) {
+                    return Self::summary(ctx, name, &mut sink, 0);
+                }
+                let view = View { engine: &ctx.engine, wide: &self.wide };
+                let ascii_only = !watch || self.data.is_ascii();
+                if scanned && read.is_ok() && ascii_only && plain_text(ctx, &self.data) && view.line_terminator().is_some() {
+                    sink.out.spill = SPILL;
+                    scan(view, &mut sink, &self.data);
+                    let count = sink.count;
+                    return Self::summary(ctx, name, &mut sink, count);
+                }
+                // anything else is left to the searcher, from the start
+                if let Err(e) = (&mut &*f).seek(io::SeekFrom::Start(0)) {
+                    turn(ctx, ticket);
+                    ctx.io_error(name, &e);
+                }
+            }
+        }
         // look at the first block to choose the matcher before compiling anything costly
         let mut read_head = 0;
         let mut engine = &ctx.engine;
@@ -967,7 +1168,7 @@ impl Worker {
         if watch && a.max_count != Some(0) {
             self.head.resize(64 << 10, 0);
             let read = match &source {
-                Source::File(f) => (&mut (&*f)).read(&mut self.head),
+                Source::File(f, _) => (&mut (&*f)).read(&mut self.head),
                 Source::Stdin => io::stdin().lock().read(&mut self.head),
             };
             match read {
@@ -975,7 +1176,7 @@ impl Worker {
                 Err(e) => head_error = Some(e),
             }
             if !self.head[..read_head].is_ascii() {
-                let large = matches!(&source, Source::File(f) if f.metadata().is_ok_and(|m| m.len() > 4 << 20));
+                let large = matches!(&source, Source::File(_, m) if m.len() > 4 << 20);
                 if large {
                     self.wide.store(true, Ordering::Relaxed);
                 } else {
@@ -990,7 +1191,7 @@ impl Worker {
         // `tail -f log | grep x` must show lines as they come
         let stream = match &source {
             Source::Stdin => true,
-            Source::File(f) => f.metadata().is_ok_and(|m| !m.is_file()),
+            Source::File(_, m) => !m.is_file(),
         };
         if a.line_buffered || ctx.tty {
             sink.out.spill = 1;
@@ -1001,8 +1202,8 @@ impl Worker {
             Ok(())
         } else {
             match source {
-                Source::File(f) if watch => self.searcher.search_reader(view, Watch { inner: io::Cursor::new(head).chain(Rest { inner: &f, ended }), wide: &self.wide }, &mut sink),
-                Source::File(f) => self.searcher.search_file(view, &f, &mut sink),
+                Source::File(f, _) if watch => self.searcher.search_reader(view, Watch { inner: io::Cursor::new(head).chain(Rest { inner: &f, ended }), wide: &self.wide }, &mut sink),
+                Source::File(f, _) => self.searcher.search_file(view, &f, &mut sink),
                 Source::Stdin if watch => self.searcher.search_reader(view, Watch { inner: io::Cursor::new(head).chain(Rest { inner: io::stdin().lock(), ended }), wide: &self.wide }, &mut sink),
                 Source::Stdin => self.searcher.search_reader(view, io::stdin().lock(), &mut sink),
             }
@@ -1145,6 +1346,8 @@ impl Worker {
                 sink.count = count_lines(view, lines, a.invert);
             } else if context && view.line_terminator().is_some() {
                 joined = print_context(view, &mut sink, data, own, line);
+            } else if view.line_terminator().is_some() && simple(ctx) && !sink.binary && a.max_count.is_none() && plain_text(ctx, lines) {
+                scan(view, &mut sink, lines);
             } else {
                 // the sink never fails and the data is in memory
                 let _ = self.searcher.search_slice(view, lines, &mut sink);
@@ -1256,7 +1459,7 @@ impl Worker {
         if listed && ctx.args.skip_devices && std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
             return Vec::new();
         }
-        let file = match File::open(path) {
+        let file = match open_file(path) {
             Ok(f) => f,
             Err(e) => {
                 self.turn_and_flush(ctx, ticket);
@@ -1264,7 +1467,7 @@ impl Worker {
                 return Vec::new();
             }
         };
-        match file.metadata() {
+        let meta = match file.metadata() {
             Ok(m) => {
                 if m.is_dir() {
                     self.turn_and_flush(ctx, ticket);
@@ -1288,20 +1491,40 @@ impl Worker {
                         return Vec::new();
                     }
                 }
+                m
             }
             Err(e) => {
                 self.turn_and_flush(ctx, ticket);
                 ctx.io_error(display, &e);
                 return Vec::new();
             }
-        }
-        self.search(ctx, display, Source::File(file), ticket)
+        };
+        self.search(ctx, display, Source::File(file, meta), ticket)
     }
 }
 
 enum Source {
-    File(File),
+    /// an open file and its size and kind, looked up once
+    File(File, std::fs::Metadata),
     Stdin,
+}
+
+/// `File::open` without the extra call musl makes to set close-on-exec.
+fn open_file(path: &Path) -> io::Result<File> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE | libc::O_NOCTTY;
+    loop {
+        let fd = unsafe { libc::syscall(libc::SYS_openat, libc::AT_FDCWD, name.as_ptr(), flags) };
+        if fd >= 0 {
+            return Ok(unsafe { File::from_raw_fd(fd as i32) });
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
 }
 
 fn globs(list: &[String]) -> Result<Vec<GlobMatcher>, String> {
