@@ -2460,6 +2460,190 @@ case25() {
 	case_end
 }
 
+# ===================== 케이스 26: dhcp 데몬 재시작 실패 → 실제 상태 확인 =====================
+# DHCP 서버 흉내: ssh 스텁이 원격 명령(bash -s)을 실제로 실행하고, systemctl 만 $S/dh/state 내용으로 답한다. 설정 파일·프로세스·시각은 진짜를 쓴다
+case26() {
+	local a1=("$TU" A_inv-1_2ea.yml=I1,O1,B1,S1) dp=""
+	dh_setup() {   # 데몬 정상 + host01~03 등록 상태로 준비
+		setup_case "$@"; seed_raw D6
+		export DH=$S/dh; mkdir -p "$DH/bin"
+		cp "$S/bin/ssh" "$S/bin/ssh.base"
+		cat > "$S/bin/ssh" <<'STUB'
+#!/bin/bash
+if [[ $* == *"bash -s" ]]; then
+	echo "dhcp-ssh $*" >> "$STUBLOG/calls.log"
+	[[ -f $DH/noconn ]] && { echo "ssh: connect to host x port 22: Connection timed out" >&2; exit 255; }
+	[[ -f $DH/plan ]] && { sed -n 1p "$DH/plan" > "$DH/state"; sed -i 1d "$DH/plan"; [[ -s $DH/plan ]] || rm -f "$DH/plan"; }
+	PATH=$DH/bin:$PATH exec bash -s
+fi
+exec "$(dirname "$0")/ssh.base" "$@"
+STUB
+		cat > "$DH/bin/systemctl" <<'STUB'
+#!/bin/bash
+read -r st sub < "$DH/state"   # show -p <속성> <서비스>
+case $3 in
+	LoadState) [[ $st == none ]] && v=not-found || v=loaded ;;
+	ActiveState) v=$st ;;
+	SubState) v=$sub ;;
+	MainPID) [[ $st == active ]] && v=$(cat "$DH/pid") || v=0 ;;
+	ExecMainStartTimestampMonotonic) v=$(cat "$DH/mono") ;;
+esac
+echo "$3=$v"
+STUB
+		chmod +x "$S/bin/ssh" "$DH/bin/systemctl"
+		printf 'include "%s/net1.conf";\n' "$DH" > "$DH/dhcpd.conf"
+		# 대문자·앞자리 0 생략 표기도 같은 MAC 으로 봐야 한다
+		awk 'NR == 1 { $6 = toupper($6) } { print "host " $4 " { hardware ethernet " $6 "; }" }' <<< "$(D6_FIXED)" > "$DH/net1.conf"
+		[[ -z $dp ]] || kill "$dp" 2>/dev/null
+		bash -c 'exec -a dhcpd python3 -c "import time; time.sleep(300)" -cf "$0"' "$DH/dhcpd.conf" > /dev/null 2>&1 & dp=$!
+		disown "$dp"; echo "$dp" > "$DH/pid"
+		echo "active running" > "$DH/state"
+		touch -d '-60 seconds' "$DH"/*.conf; dh_started 0
+		sed -i 's/^dhcp_wait=30/dhcp_wait=0/' "$W/$F02"
+		export DHCP_OUT=$DH/out; dh_out restart
+		cat > "$W/awxkit/dhcp.sh" <<'STUB'
+#!/bin/bash
+echo "dhcp $*" >> "$STUBLOG/calls.log"
+[[ -n $DHCP_OK_INFRA && $* == *"-infra $DHCP_OK_INFRA" ]] && exit 0
+sed 's/^/    /' "$DHCP_OUT"; exit 1
+STUB
+	}
+	dh_started() { awk -v a="$1" '{ printf "%d\n", ($1 - a) * 1000000 }' /proc/uptime > "$DH/mono"; }   # <초 전에 시작>
+	dh_out() {   # restart | canceled | deleg | other | mixed | hidden
+		local r='{"changed": false, "msg": "Unable to restart service dhcpd: Job for dhcpd.service failed because the control process exited with error code.\nSee \"systemctl status dhcpd.service\" and \"journalctl -xe\" for details.\n"}'
+		{
+			echo "TASK [register hosts] ****"; echo "changed: [dhcp01]"; echo
+			case $1 in
+				restart|hidden) echo "RUNNING HANDLER [restart dhcpd] ****"; echo "fatal: [dhcp01]: FAILED! => $r" ;;
+				canceled) printf 'TASK [restart] ****\n\033[0;31mfatal: [dhcp01]: FAILED! => \033[0m\n  msg: |-\n    Unable to restart service dhcpd: Job for dhcpd.service canceled.\n' ;;
+				deleg) echo "fatal: [host01 -> dhcp09(10.0.0.9)]: FAILED! => $r" ;;
+				other) echo 'changed: [dhcp01] => {"cmd": "systemctl restart dhcpd"}'; echo; echo 'fatal: [dhcp01]: FAILED! => {"changed": false, "msg": "Destination /etc/dhcp not writable"}' ;;
+				mixed) echo 'fatal: [host02]: UNREACHABLE! => {"msg": "Failed to connect", "unreachable": true}'; echo "fatal: [dhcp01]: FAILED! => $r" ;;
+			esac
+			echo; echo "PLAY RECAP ****"
+			case $1 in
+				mixed|hidden) echo "host02 : ok=0 changed=0 unreachable=1 failed=0 skipped=0 rescued=0 ignored=0" ;;
+			esac
+			echo "dhcp01 : ok=3 changed=1 unreachable=0 failed=1 skipped=0 rescued=0 ignored=0"
+		} > "$DHCP_OUT"
+	}
+	local ask='DHCP 서버 조치가 끝났습니까'
+
+	case_begin "26a" "02: 재시작만 실패 + 데몬 정상 → 묻지 않고 성공 처리 (AWX 출력의 서버로 접속, pxe 1회)"
+	dh_setup
+	run02 '1\nY\n' "${a1[@]}"
+	t_rc "종료코드" "$RC" 0
+	t_has "확인한 서버" "$CALLS" '^dhcp-ssh .* dhcp01 bash -s$'
+	t_has "정상" "$S/out.txt" '^dhcp01 : 데몬 실행 중, 등록 확인됨, 등록 뒤에 시작됨$'
+	t_has "요약" "$S/out.txt" '^성공 : A_inv-1_2ea\.yml \(dhcp 재시작 실패 → 확인 후 진행\)$'
+	t_no "질문 없음" "$S/out.txt" "$ask"
+	t_eq "pxe 1회" "$(grep -c '^pxe ' "$CALLS")" 1
+	t_notmp
+	dh_out canceled; : > "$CALLS"; run02 '1\nY\n' "${a1[@]}"
+	t_rc "canceled·여러 줄·색 코드 출력도 같음" "$RC" 0
+	dh_out deleg; : > "$CALLS"; run02 '1\nY\n' "${a1[@]}"
+	t_rc "위임 표기" "$RC" 0
+	t_has "위임서버로 접속" "$CALLS" '^dhcp-ssh .* dhcp09 bash -s$'
+	case_end
+
+	case_begin "26b" "02: 잠깐 꺼져 있다가 다른 작업의 재시작으로 살아남 → 다시 확인해서 묻지 않고 진행"
+	dh_setup; sed -i 's/^dhcp_wait=0/dhcp_wait=30/' "$W/$F02"
+	printf 'deactivating stop-sigterm\nactive running\n' > "$DH/plan"
+	run02 '1\nY\n' "${a1[@]}"
+	t_rc "종료코드" "$RC" 0
+	t_eq "확인 2회" "$(grep -c '^dhcp-ssh ' "$CALLS")" 2
+	t_no "질문 없음" "$S/out.txt" "$ask"
+	case_end
+
+	case_begin "26c" "02: 데몬이 계속 꺼짐 → 기다림. 꺼진 채 Y 는 다시 묻고, 살린 뒤 Y 면 진행"
+	dh_setup
+	printf 'failed failed\nfailed failed\nactive running\n' > "$DH/plan"
+	run02 '1\nY\n\nx\nY\nY\n' "${a1[@]}"
+	t_rc "종료코드" "$RC" 0
+	t_has "상태 표시" "$S/out.txt" '^dhcp01 : 데몬이 실행 중이 아님 \(failed/failed\)$'
+	t_eq "질문 4회(빈 줄·x·Y·Y)" "$(grep -o "$ask" "$S/out.txt" | wc -l)" 4
+	t_eq "dhcp 재실행 없음" "$(grep -c '^dhcp ' "$CALLS")" 1
+	case_end
+
+	case_begin "26d" "02: 데몬 꺼짐 → N 또는 입력 없음 → 실패로 남음, pxe 는 실행됨"
+	dh_setup; echo "failed failed" > "$DH/state"
+	run02 '1\nY\nN\n' "${a1[@]}"
+	t_rc "N 종료코드" "$RC" 1
+	t_has "요약" "$S/out.txt" '^실패 \(dhcp\) : A_inv-1_2ea\.yml$'
+	t_eq "pxe 1회" "$(grep -c '^pxe ' "$CALLS")" 1
+	export AWX_TTY=$S/no_such_tty; run02 '1\nY\n' "${a1[@]}"
+	t_rc "입력 없음 종료코드" "$RC" 1
+	printf 'Y\n' > "$S/tty_in"; export AWX_TTY=$S/tty_in; printf 'failed failed\nactive running\n' > "$DH/plan"; run02 '1\nY\n' "${a1[@]}"
+	t_rc "stdin 이 없으면 터미널의 Y" "$RC" 0
+	case_end
+
+	case_begin "26e" "02: 재시작이 아닌 실패·섞인 실패·안 보이는 실패 → 서버 확인·질문 없이 종전처럼 실패"
+	dh_setup
+	local k
+	for k in other mixed hidden; do
+		dh_out $k; : > "$CALLS"; run02 '1\nY\n' "${a1[@]}"
+		t_rc "$k 종료코드" "$RC" 1
+		t_eq "$k 접속 0회·pxe 1회" "$(grep -c '^dhcp-ssh ' "$CALLS")|$(grep -c '^pxe ' "$CALLS")" "0|1"
+		t_no "$k 질문 없음" "$S/out.txt" "$ask"
+	done
+	case_end
+
+	case_begin "26f" "02: 데몬은 정상인데 등록이 모자람 / 등록 뒤 재시작 안 됨 / 접속 불가 → 이유를 보이고 물음 (Y 진행, N 실패)"
+	dh_setup; : > "$DH/net1.conf"; echo '# hardware ethernet' "$(D6_FIXED | awk 'NR==1{print $6}');" > "$DH/net1.conf"; touch -d '-60 seconds' "$DH/net1.conf"
+	run02 '1\nY\nN\n' "${a1[@]}"
+	t_rc "등록 없음 N" "$RC" 1
+	t_has "등록 없음 안내(주석은 안 셈)" "$S/out.txt" '대상 MAC 이 0개뿐 \(2개 이상이어야 함\)$'
+	run02 '1\nY\nY\n' "${a1[@]}"
+	t_rc "등록 없음 Y" "$RC" 0
+	dh_setup; touch "$DH/net1.conf"; dh_started 30
+	run02 '1\nY\nN\n' "${a1[@]}"
+	t_rc "재시작 안 됨 N" "$RC" 1
+	t_has "재시작 안 됨 안내" "$S/out.txt" '등록된 뒤에 재시작되지 않음 \(.*net1\.conf\)$'
+	dh_setup; : > "$DH/noconn"
+	run02 '1\nY\nN\n' "${a1[@]}"
+	t_rc "접속 불가 N" "$RC" 1
+	t_has "접속 불가 안내" "$S/out.txt" '접속해 확인하지 못함 \(ssh: connect .*timed out\)$'
+	run02 '1\nY\nY\n' "${a1[@]}"
+	t_rc "접속 불가 Y" "$RC" 0
+	dh_setup; echo "none dead" > "$DH/state"
+	run02 '1\nY\nN\n' "${a1[@]}"
+	t_rc "서비스 없음 N" "$RC" 1
+	t_has "서비스 없음 안내" "$S/out.txt" 'dhcpd 서비스가 없음'
+	case_end
+
+	case_begin "26g" "02: dhcp_server 를 infra 별로 지정 → 그 서버로, 없는 infra 는 AWX 출력의 서버로. 대수는 yml 마다 누적"
+	dh_setup; sed -i 's/^dhcp_server=""/dhcp_server="I1:dhA, i9:dhZ"/' "$W/$F02"
+	run02 '1\nY\n' "$TU" A_inv-1_2ea.yml=I1,O1,B1,S1 B_inv-2_1ea.yml=I2,O1,B1,S1
+	t_rc "종료코드" "$RC" 0
+	t_eq "접속한 서버" "$(grep '^dhcp-ssh ' "$CALLS" | sed 's/ bash -s$//; s/.* //' | paste -sd' ')" "dhA dhcp01"
+	sed -i 3d "$DH/net1.conf"; touch -d '-60 seconds' "$DH/net1.conf"
+	run02 '1\nY\nN\n' "$TU" A_inv-1_2ea.yml=I1,O1,B1,S1 B_inv-2_1ea.yml=I2,O1,B1,S1
+	t_rc "3번째 서버 미등록" "$RC" 1
+	t_has "둘째 yml 에서 걸림" "$S/out.txt" 'MAC 이 2개뿐 \(3개 이상이어야 함\)$'
+	case_end
+
+	case_begin "26h" "02 단독 실행: dhcp 가 실패해도 pxe 실행, 재시작만 실패면 확인 후 rc 0"
+	dh_setup
+	run02 'x_1ea.yml\n' "$TU"
+	t_rc "재시작만 실패" "$RC" 0
+	dh_out other; : > "$CALLS"; run02 'x_1ea.yml\n' "$TU"
+	t_rc "진짜 실패" "$RC" 1
+	t_eq "pxe 1회" "$(grep -c '^pxe ' "$CALLS")" 1
+	t_notmp
+	case_end
+
+	case_begin "26i" "01→02: 재시작만 실패 + 정상 → 02 재시도 질문 없이 끝까지 (auto_setup 전달 포함)"
+	dh_setup
+	run01 'N\nY\nsu\n1\nY\n'
+	t_rc "01 종료코드" "$RC" 0
+	t_no "재시도 질문 없음" "$OUT" '02 실패'
+	t_eq "auto_setup 전달 1건" "$(find "$S/as/queue" -name '*.job' | wc -l)" 1
+	case_end
+
+	kill "$dp" 2>/dev/null
+	unset DH DHCP_OUT AWX_TTY
+}
+
 # ===================== 실행 =====================
 echo "===== 01/02 실제 실행 기반 테스트 ($(date '+%F %T')) ====="
 echo "SRC=$SRC  bash=${BASH_VERSION}  host=$(hostname)"
@@ -2483,6 +2667,7 @@ dns_cases
 real_dns_cases
 tag_cases
 case25
+case26
 
 echo
 echo "===== 케이스별 결과 (근거: 실제 실행 출력) ====="

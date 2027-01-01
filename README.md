@@ -253,6 +253,20 @@ bash 02.source_dhcp_pxe.sh testuser \
 
 - **infra 는 소문자로 변환해 전달**합니다(`INFRA-A` → `infra-a`). awxkit 은 conf 의 `*_choices` 와 **대소문자까지 정확히 일치**해야 하고(번호 또는 값 그대로 사용 가능), os/boot/splunk 는 변환하지 않습니다. 확인표에서 `N` 으로 직접 입력한 infra 도 소문자로 변환됩니다.
 - **실행 순서**: yml 마다 `invsync` 를 먼저 실행한 뒤 `dhcp` 와 `pxe` 를 **동시에** 실행하고, 둘 다 끝나야 다음 yml 로 넘어갑니다. 동시 실행이라 프롬프트를 받을 수 없어 stdin 을 닫으며(옵션 값이 비면 대화형 대신 오류), 출력은 둘 다 끝난 뒤 `--- dhcp ---`, `--- pxe ---` 순으로 보여 줍니다. 한쪽만 실패해도 다른 쪽은 끝까지 실행됩니다.
+
+#### dhcp 데몬 재시작만 실패한 경우 (02)
+
+dhcp 출력의 실패가 데몬 재시작 하나뿐이면(`Job for dhcpd.service failed`, `systemctl status dhcpd`, `journalctl -xeu dhcpd` 안내) 02 가 DHCP 서버에 ssh 로 접속해 확인합니다. 읽기만 하고 데몬이나 설정은 바꾸지 않습니다.
+
+| 확인 결과 | 동작 |
+|---|---|
+| 데몬 실행 중 + 대상 MAC 이 설정에 있음 + 등록 뒤에 시작됨 | 묻지 않고 다음 단계로 진행. 요약에 `(dhcp 재시작 실패 → 확인 후 진행)` 표시 |
+| 데몬이 꺼져 있음 | `dhcp_wait`(30초) 동안 다시 확인한 뒤 조치를 기다림. `Y` = 다시 확인하고 진행, 여전히 꺼져 있으면 다시 물음. `N` = 실패 |
+| 등록이 모자람 / 등록 뒤 재시작 안 됨 / 접속·확인 불가 | 이유를 보여 주고 물음. 다시 확인해도 같으면 `Y` 를 사용자의 확인으로 보고 진행. `N` = 실패 |
+| 재시작 말고 다른 실패도 있음 | 확인하지 않고 종전처럼 실패 |
+
+접속할 서버는 AWX 출력의 `fatal: [서버]` 이름입니다. 그 이름으로 ssh 가 안 되면 02 맨 위 `dhcp_server="dhcp01"` 또는 `dhcp_server="infra1:dhcp01 infra2:dhcp02"` 로 지정합니다. MAC 은 `dhcpd.conf` 와 그 안의 `include` 파일에서 찾습니다.
+
 #### 색상 출력터미널에서 실행할 때만 색을 입힙니다(리다이렉트·파이프·`NO_COLOR=1` 이면 꺼짐, `AWX_COLOR=1` 로 강제 가능). 로그(`LOG/${user}.log`)에는 색 코드가 들어가지 않습니다.| 대상 | 색 ||---|---|| 오류 `[X]`, 응답 없음, 메뉴 `exit`, 02 실패 항목 | 빨강 || LDAP 동일 요약의 LDAP 값, 메뉴 `su`, 완료·옵션 확정·02 성공 항목 | 초록 || 경고 `[!]`, 작업진행·재시도·옵션 확인 프롬프트, AI power limit·LACP 안내, LDAP 상이 값 | 노랑 || 타임스탬프, 메뉴 `ls`·yml 파일명, 02 단계 구분선 | 청록 || 등록 대상 총 대수, 작업 리스트, 02 확인표 헤더·요약 | 굵게 |
 #### infra 이름 치환 (`infra_alias`)nodeinfo 결과에 등록되지 않은 infra 이름(예: `adjfg`)이 나오면 `infra_alias="adjfg:infra1 foo:infra2"` 처럼 `이름:바꿀infra` 쌍으로 지정합니다(공백/쉼표 구분). 3번째 필드를 msg 파싱 직후, 분할·yml 생성 전에 치환하므로 이후 모든 단계(yml 이름, dhcp/pxe)에 치환된 값이 쓰이며 `[infra 치환] adjfg -> infra1 : N건` 으로 알려 줍니다. 비워 두면 치환하지 않습니다.
 #### dhcp / pxe 별 infra 치환 (`02` 상단 변수)dhcp 와 pxe 가 같은 infra 를 다른 이름으로 요구하면(예: dhcp 는 `asdf`, pxe 는 `asdfl`) 02 최상단의 두 변수에 `표시infra:넘길값` 을 적습니다(공백/쉼표 구분, 표시infra 는 확인표에 보이는 소문자 값이며 대소문자 무시).```bashdhcp_infra_alias="infra1:asdf"pxe_infra_alias="infra1:asdfl,infra2:xyz"```적용된 건은 `[infra 치환] pxe -infra infra1 -> asdfl` 로 알려 줍니다. 비워 두면 치환하지 않습니다. 01 의 `infra_alias`(nodeinfo 이름 → 등록 infra, yml 이름까지 반영)와 별개로, 이 값은 dhcp/pxe 호출 인자에만 적용됩니다.
