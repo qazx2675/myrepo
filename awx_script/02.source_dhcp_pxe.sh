@@ -19,6 +19,10 @@ AWX 서버 등록 2단계: 인벤토리 소스 등록(invsync), DHCP, PXE (보�
 
 그냥 실행하면: user 와 yml 파일명을 물은 뒤 invsync, dhcp, pxe 를 차례로
   실제 실행합니다. yml 인자를 주면 OS 버전과 옵션 확인(Y/N)을 묻습니다.
+  dhcp 와 pxe 는 한쪽이 실패해도 다른 쪽은 끝까지 실행합니다.
+
+dhcp 데몬 재시작만 실패한 경우: DHCP 서버에 접속해 데몬과 등록을 확인하고,
+  정상이면 그대로 진행, 아니면 조치를 기다렸다가 Y 를 입력하면 진행합니다.
 
 준비: 이 스크립트와 같은 폴더의 awxkit/ (invsync.sh, dhcp.sh, pxe.sh)
 
@@ -33,6 +37,10 @@ esac
 # dhcp / pxe 가 서로 다른 infra 이름을 쓰는 경우의 치환: "표시infra:넘길값" (공백/쉼표 구분, 표시infra 는 대소문자 무시). 비우면 치환 없음
 dhcp_infra_alias=""          # 예: "infra1:asdf"   → dhcp -infra asdf
 pxe_infra_alias=""           # 예: "infra1:asdfl"  → pxe  -infra asdfl
+# dhcp 가 "데몬 재시작" 에서만 실패했을 때 상태를 직접 확인할 DHCP 서버. 비우면 AWX 출력의 실패 줄(fatal: [서버])에 나온 이름으로 접속 (ssh 키)
+dhcp_server=""               # 예: "dhcp01"  또는 infra 별로 "infra1:dhcp01 infra2:dhcp02"
+dhcp_service="dhcpd"         # DHCP 서버의 systemd 서비스 이름
+dhcp_wait=30                 # 데몬이 정상이 되기를 기다리며 다시 확인하는 시간(초). 동시에 쓰던 다른 작업의 재시작이 끝나기를 기다림
 # (os6 재조사) 01 이 export 한 값을 쓴다. 02 단독 실행 때만 직접 채움. 하나라도 비면 재조사 생략 (파티션 확인에서 os8_mgmt 접속 불가 호스트를 os6_mgmt 에서 다시 확인)
 os6_host=${os6_host:-}; os6_user=${os6_user:-}; os6_dir=${os6_dir:-}; os6_gossh=${os6_gossh:-}
 # 파티션 확인에서 응답 없는 서버를 기다리는 시간(초): 새 결과가 이 시간 동안 없으면 남은 서버를 넘어간다. 남은 서버 50대마다 15초씩 더 기다림(접속 재시도 시간). 0 = 끝날 때까지 기다림
@@ -89,14 +97,173 @@ for a in "$@"; do
 done
 set -- "${specs[@]}"
 
+# ---- dhcp 데몬 재시작 실패 확인 ----
+# 여러 명이 동시에 등록하면 등록은 끝났는데 데몬 재시작만 실패로 나올 때가 있다. 그 경우에만 DHCP 서버의 실제 상태를 읽어(아무것도 바꾸지 않음)
+# 정상이면 다음 단계로 넘어가고, 아니면 조치가 끝날 때까지 기다린다. 그 밖의 dhcp 실패는 종전처럼 실패로 둔다
+
+# dhcp_fail_scan <dhcp 출력> : 재시작 실패면 첫 줄 "only"(실패가 그것뿐) 또는 "mixed"(다른 실패도 있음), 다음 줄부터 실패한 서버 이름. 아니면 출력 없음
+dhcp_fail_scan() {
+	sed $'s/\033\\[[0-9;]*m//g; s/\r$//' "$1" | awk -v svc="${dhcp_service%.service}" '
+	function flush() { if (inb && !ign) { if (hit) { nhit++; if (host != "") hosts[host] = 1 } else other++ } inb = hit = ign = 0; host = "" }
+	BEGIN {
+		gsub(/[^A-Za-z0-9_-]/, ".", svc); e = "([^A-Za-z0-9_-]|$)"
+		re = "Job for " svc "(.service)? (failed|cancell?ed)|Unable to (re)?start service " svc e "|systemctl status " svc e "|journalctl .*-[a-z]*u " svc e
+	}
+	{ line = $0; sub(/^[ \t]+/, "", line) }
+	line ~ /^\.\.\.ignoring/ { ign = 1; flush(); next }
+	line == "" || line ~ /^(TASK|PLAY|RUNNING HANDLER|NO MORE HOSTS|ok:|changed:|skipping:|included:|---)/ { flush() }
+	line ~ /^(fatal|failed): \[/ {
+		flush(); inb = 1; host = line
+		sub(/^[a-z]+: \[/, "", host); sub(/\].*/, "", host); sub(/^.* -> /, "", host); sub(/\(.*/, "", host)   # [대상 -> 위임서버(IP)] 이면 위임서버
+	}
+	line ~ re { if (inb) hit = 1; else loose = 1 }
+	line ~ /ok=[0-9]+.*unreachable=[0-9]+.*failed=[0-9]+/ {
+		v = line; sub(/.*unreachable=/, "", v); sum += v + 0
+		v = line; sub(/.*failed=/, "", v); sum += v + 0
+	}
+	END {
+		flush()
+		if (!nhit && !loose) exit
+		# 출력은 마지막 30줄뿐이라, 요약(PLAY RECAP)의 실패 수가 더 많으면 화면에 안 보이는 다른 실패가 있는 것
+		print ((other || sum > (nhit ? nhit : 1)) ? "mixed" : "only")
+		for (h in hosts) print h
+	}'
+}
+
+# dhcp_probe <서버> <등록돼 있어야 할 대수> : "<상태> <설명>" 한 줄
+#  ok = 데몬 실행 중 + 이번 대상의 MAC 이 설정에 있음 + 데몬이 그 설정이 바뀐 뒤에 시작됨(새 등록을 읽음)
+#  dead = 데몬이 실행 중이 아님 / noreg = 등록이 모자람 / stale = 등록 뒤 재시작이 안 됨 / unknown = 확인하지 못함
+dhcp_probe() {
+	local host=$1 need=$2 macs nmac out rc k v load="" state="" sub="" conf=0 found=0 late="" end=""
+	[[ $host =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]*$ ]] || { echo "unknown 접속할 DHCP 서버 이름을 알 수 없음 (02 맨 위 dhcp_server 에 지정)"; return; }
+	macs=$(awk '{ m = tolower($6); gsub(/-/, ":", m); if (m ~ /^[0-9a-f:]+$/ && split(m, x, ":") == 6) print m }' "${user}.txt" 2>/dev/null | LC_ALL=C sort -u | paste -sd' ' -)
+	nmac=$(wc -w <<< "$macs"); (( need <= nmac )) || need=$nmac
+	out=$({ printf 'svc=%q\nmacs=%q\n' "$dhcp_service" "$macs"; cat <<'REMOTE'
+p() { echo "DHCPCHK|$1|$2"; }
+v() { systemctl show -p "$1" "$svc" 2>/dev/null | sed 's/^[^=]*=//'; }
+p load "$(v LoadState)"; p state "$(v ActiveState)"; p sub "$(v SubState)"
+t0=$(awk -v up="$(cut -d' ' -f1 /proc/uptime)" -v now="$(date +%s.%N)" -v m="$(v ExecMainStartTimestampMonotonic)" 'BEGIN { printf "%.2f", now - up + m / 1000000 }')
+pid=$(v MainPID); main=""
+[ "${pid:-0}" = 0 ] || main=$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | awk 'f { print; exit } $0 == "-cf" { f = 1 }')
+todo=("${main:-/etc/dhcp/dhcpd.conf}"); files=(); declare -A seen      # dhcpd.conf 와 그 안의 include 파일들
+while [ "${#todo[@]}" -gt 0 ]; do
+	f=${todo[0]}; todo=("${todo[@]:1}")
+	[ -z "${seen[$f]}" ] || continue
+	seen[$f]=1; [ -f "$f" ] && [ -r "$f" ] || continue
+	files+=("$f")
+	while IFS= read -r i; do todo+=("$i"); done < <(sed -n 's/^[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f")
+done
+p conf "${#files[@]}"
+if [ "${#files[@]}" -gt 0 ]; then
+	hits=$(awk -v macs="$macs" '
+		function norm(m,   a, n, i, o) { n = split(m, a, ":"); o = ""; for (i = 1; i <= n; i++) o = o ":" (length(a[i]) < 2 ? "0" a[i] : a[i]); return o }
+		BEGIN { n = split(macs, a, " "); for (i = 1; i <= n; i++) want[norm(a[i])] = 1 }
+		{ sub(/#.*/, ""); l = tolower($0)
+			while (match(l, /hardware[ \t]+ethernet[ \t]+[0-9a-f:]+/)) {
+				m = substr(l, RSTART, RLENGTH); l = substr(l, RSTART + RLENGTH); sub(/.*[ \t]/, "", m); m = norm(m)
+				if (!(m in want)) continue
+				if (!(m in got)) { got[m] = 1; c++ }
+				if (!(FILENAME in hf)) { hf[FILENAME] = 1; print "F" FILENAME }
+			} }
+		END { print "N" c + 0 }' "${files[@]}")
+	p found "$(sed -n 's/^N//p' <<< "$hits")"
+	while IFS= read -r f; do
+		[ "$(stat -c %.2Y "$f" | awk -v t="$t0" '{ print ($1 > t + 0.5) }')" = 1 ] && p late "$f"
+	done < <(sed -n 's/^F//p' <<< "$hits")
+fi
+p end 1
+REMOTE
+	} | timeout --foreground 40 ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" bash -s 2>&1); rc=$?
+	while IFS='|' read -r _ k v; do
+		case $k in load) load=$v ;; state) state=$v ;; sub) sub=$v ;; conf) conf=$v ;; found) found=$v ;; late) late=$v ;; end) end=1 ;; esac
+	done < <(grep '^DHCPCHK|' <<< "$out")
+	if [[ -z $end ]]; then
+		out=$(grep -v '^DHCPCHK|' <<< "$out" | grep . | tail -1)
+		[[ $rc -eq 124 ]] && out="40초 안에 응답 없음"
+		echo "unknown 서버에 접속해 확인하지 못함 (${out:-ssh rc=$rc})"
+	elif [[ $load != loaded ]]; then echo "unknown 이 서버에 ${dhcp_service} 서비스가 없음 (02 맨 위 dhcp_server, dhcp_service 확인)"
+	elif [[ $state != active || $sub != running ]]; then echo "dead 데몬이 실행 중이 아님 (${state}/${sub})"
+	elif (( conf == 0 )); then echo "unknown 데몬은 실행 중이지만 설정 파일을 읽지 못해 등록은 확인 못 함"
+	elif (( need == 0 )); then echo "unknown 데몬은 실행 중이지만 ${user}.txt 에 MAC 이 없어 등록은 확인 못 함"
+	elif (( found < need )); then echo "noreg 데몬은 실행 중이지만 설정에 있는 대상 MAC 이 ${found}개뿐 (${need}개 이상이어야 함)"
+	elif [[ -n $late ]]; then echo "stale 데몬은 실행 중이지만 등록된 뒤에 재시작되지 않음 (${late})"
+	else echo "ok 데몬 실행 중, 등록 확인됨, 등록 뒤에 시작됨"
+	fi
+}
+
+# dhcp_state <대수> <서버...> : 모든 서버를 확인해 dhcp_st(가장 나쁜 상태)와 dhcp_msg(서버별 설명)를 채운다
+dhcp_state() {
+	local need=$1 h r s; shift
+	dhcp_st=ok; dhcp_msg=""
+	for h in "$@"; do
+		r=$(dhcp_probe "$h" "$need"); s=${r%% *}
+		dhcp_msg+="${dhcp_msg:+$'\n'}${h:-DHCP 서버} : ${r#* }"
+		case $s in
+			dead) dhcp_st=dead ;;
+			ok) ;;
+			*) [[ $dhcp_st == dead ]] || dhcp_st=$s ;;
+		esac
+	done
+}
+
+# dhcp_recheck <dhcp 출력> <infra> <대수> : 0 = 다음 단계로 진행해도 됨, 1 = 실패로 둠
+dhcp_recheck() {
+	local scan kind p k a t0 shown tty=${AWX_TTY:-/dev/tty}; local -a hosts=()
+	scan=$(dhcp_fail_scan "$1"); [[ -n $scan ]] || return 1
+	kind=${scan%%$'\n'*}
+	if [[ $kind == mixed ]]; then
+		warn "[!] dhcp: ${dhcp_service} 재시작 실패 말고 다른 실패도 있어 실패로 둡니다 (위 출력 확인)"; return 1
+	fi
+	for p in ${dhcp_server//,/ }; do
+		if [[ $p == *:* ]]; then k=${p%%:*}; [[ ${k,,} == "${2,,}" ]] && hosts+=("${p#*:}"); else hosts+=("$p"); fi
+	done
+	(( ${#hosts[@]} )) || mapfile -t hosts < <(tail -n +2 <<< "$scan" | LC_ALL=C sort)
+	(( ${#hosts[@]} )) || hosts=("")
+	warn "[!] dhcp: 실패한 것은 ${dhcp_service} 재시작뿐입니다. DHCP 서버의 실제 상태를 확인합니다 : ${hosts[*]:-이름 모름}"
+	t0=$SECONDS
+	while true; do
+		dhcp_state "$3" "${hosts[@]}"
+		[[ $dhcp_st == dead || $dhcp_st == stale ]] && (( SECONDS - t0 < dhcp_wait )) || break
+		echo "  아직 정상이 아니라 5초 뒤 다시 확인합니다 ($((SECONDS - t0))/${dhcp_wait}초)"
+		sleep 5
+	done
+	while true; do
+		if [[ $dhcp_st == ok ]]; then echo "${GREEN}${dhcp_msg}${RST}"; echo "${GREEN}DHCP 가 정상이라 다음 단계로 진행합니다${RST}"; return 0; fi
+		err "$dhcp_msg"; shown=$dhcp_st
+		while true; do
+			printf '%s' "${YELLOW}DHCP 서버 조치가 끝났습니까? (Y = 다시 확인하고 진행 | N = 실패로 두기) : ${RST}"
+			# 입력이 없는 실행(stdin 이 닫힘)이면 터미널에서 직접 받는다
+			if ! IFS= read -r a && ! { IFS= read -r a < "$tty"; } 2>/dev/null; then echo; err "[X] 답을 받을 수 없어 실패로 둡니다"; return 1; fi
+			[[ $a == [YyNn] ]] && break
+		done
+		[[ $a == [Yy] ]] || return 1
+		dhcp_state "$3" "${hosts[@]}"
+		# 데몬이 꺼져 있으면 계속 기다린다. 그 밖에는 같은 내용을 보고도 Y 라고 했으면 사용자의 확인을 따른다
+		if [[ $dhcp_st != ok && $dhcp_st != dead && $dhcp_st == "$shown" ]]; then
+			warn "$dhcp_msg"; warn "[!] 직접 확인하셨으므로 다음 단계로 진행합니다"; return 0
+		fi
+	done
+}
+# yml 이름의 <N>ea 에서 대수 (없으면 1)
+yml_cnt() { if [[ $1 =~ _([0-9]+)ea(\.|$) ]]; then echo "$((10#${BASH_REMATCH[1]}))"; else echo 1; fi; }
+
 # 인자가 없으면 기존 방식(대화형 1개)으로 단독 실행
 if [[ $# -eq 0 ]]; then
 	ls -1 *.yml 2>/dev/null
 	read -r -p "인벤토리 등록할 source yaml 파일 등록 : " yaml
 	bash "$awxdir/invsync.sh" -user "${user}" -file "$yaml" || exit 1
-	bash "$awxdir/dhcp.sh" -user "${user}" || exit 1
-	bash "$awxdir/pxe.sh" -user "${user}" || exit 1
-	exit 0
+	# dhcp 가 실패해도 pxe 는 실행하고, 종료코드만 1 로 남긴다
+	dhcp_out=$(mktemp) || exit 1
+	trap 'rm -f "$dhcp_out"' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	rc=0
+	bash "$awxdir/dhcp.sh" -user "${user}" 2>&1 | tee "$dhcp_out"
+	if [[ ${PIPESTATUS[0]} -ne 0 ]] && ! dhcp_recheck "$dhcp_out" "" "$(yml_cnt "$yaml")"; then
+		rc=1; err "[X] dhcp 실패 — pxe 는 그대로 실행합니다"
+	fi
+	bash "$awxdir/pxe.sh" -user "${user}" || rc=1
+	exit "$rc"
 fi
 
 # 인자 파싱: <yml>=<infra>,<os>,<boot>,<splunk>
@@ -181,6 +348,7 @@ fi
 # yml 별 순차 실행: invsync 후 dhcp 와 pxe 는 동시 실행하고, 둘 다 끝나야 다음 yml 로 진행
 # (한 단계 실패 시 해당 yml 의 나머지는 건너뛰고 다음 yml 진행)
 results=(); fail_cnt=0; ok=()
+dhcp_done=0                  # 앞 yml 까지 dhcp 에 등록된 대수 (등록 확인에 사용)
 # 임시 파일은 /tmp 바로 아래가 아니라 auto_setup 데이터 디렉터리의 tmp 에 (01 과 같음). 못 쓰면 /tmp
 if [[ -z $TMPDIR ]]; then
 	_t=${AUTO_SETUP_DIR:-/tmp/auto_setup}/tmp
@@ -216,6 +384,12 @@ for ((i=0; i<total; i++)); do
 	wait "$pxe_pid" || pxe_rc=$?
 	echo "${CYAN}--- dhcp ---${RST}"; cat "$outdir/dhcp.out"
 	echo "${CYAN}--- pxe ---${RST}"; cat "$outdir/pxe.out"
+	# 데몬 재시작만 실패한 것이면 실제 상태를 확인하고, 정상이면(또는 조치가 끝나면) 성공으로 본다
+	dhcp_note=""
+	if [[ $dhcp_rc -ne 0 ]] && dhcp_recheck "$outdir/dhcp.out" "$infra" $((dhcp_done + $(yml_cnt "$yml"))); then
+		dhcp_rc=0; dhcp_note=" (dhcp 재시작 실패 → 확인 후 진행)"
+	fi
+	[[ $dhcp_rc -ne 0 ]] || dhcp_done=$((dhcp_done + $(yml_cnt "$yml")))
 	if [[ $dhcp_rc -ne 0 && $pxe_rc -ne 0 ]]; then
 		results+=("실패 (dhcp, pxe) : $yml"); ((fail_cnt++)); continue
 	elif [[ $dhcp_rc -ne 0 ]]; then
@@ -223,7 +397,7 @@ for ((i=0; i<total; i++)); do
 	elif [[ $pxe_rc -ne 0 ]]; then
 		results+=("실패 (pxe) : $yml"); ((fail_cnt++)); continue
 	fi
-	results+=("성공 : $yml"); ok[i]=1
+	results+=("성공 : $yml$dhcp_note"); ok[i]=1
 done
 
 # 그룹 yml 이 여러 개면, 모두 등록된 뒤 전체 yml 을 AWX 인벤토리 소스(1단계, invsync)까지만 적용해

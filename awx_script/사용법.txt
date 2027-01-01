@@ -164,3 +164,9 @@ AWX_AUTO=1 AWX_AUTO_NODEINFO=n AWX_AUTO_OS=2025 AWX_CHECK=y bash 01.AWX_nodeinfo
 # 입력 파이프·stdin EOF 는 실행으로 간주 (질문에 답하지 않으면 확인을 돈다)
 # DNS 점검 테스트 (케이스 21~23, 전체 108건) — 가짜 DNS 서버 test/fake_dns.py 는 랩·CI 전용 (python3 필요)
 bash test/run_tests.sh
+
+# ===== Step 9. dhcp 데몬 재시작만 실패한 경우 (Unreleased, 2027-01-01) =====
+# 02 가 DHCP 서버에 접속해 데몬과 등록을 확인하고, 정상이면 묻지 않고 진행한다. 정상이 아니면 조치를 기다린다 (Y = 다시 확인하고 진행, N = 실패)
+# 접속할 서버는 AWX 출력의 fatal: [서버] 이름. 그 이름으로 접속이 안 되면 02 맨 위 dhcp_server 에 지정
+# 미리 확인 (02 를 실행하는 서버에서, DHCP 서버 이름을 넣어서)
+ssh -o BatchMode=yes <dhcp서버> systemctl show -p ActiveState -p SubState dhcpd

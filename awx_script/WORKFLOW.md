@@ -128,7 +128,14 @@ flowchart TD
     K -->|실패| K1["skip 나머지<br/>fail_cnt++"]
     K1 --> J
     K -->|성공| L["dhcp -user -infra<br/>∥ pxe -user -infra -os -boot -splunk<br/>(동시 실행, 둘 다 끝날 때까지 대기)"]
-    L -->|dhcp 또는 pxe 실패| K1
+    L -->|dhcp 재시작만 실패| R1{"DHCP 서버 확인<br/>데몬·등록 정상?"}
+    R1 -->|정상| R2["dhcp 성공으로 봄"]
+    R1 -->|"비정상 · 확인 불가"| R3{"조치가 끝났습니까? Y/N"}
+    R3 -->|Y| R1
+    R3 -->|N| K1
+    R2 -->|pxe 실패| K1
+    R2 -->|pxe 성공| M1
+    L -->|그 밖의 dhcp 실패 또는 pxe 실패| K1
     L -->|둘 다 성공| M1["성공 기록"]
     M1 --> J
     J -->|모든 yml 완료| N["요약 출력<br/>전체/성공/실패"]
