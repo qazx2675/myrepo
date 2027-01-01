@@ -126,6 +126,8 @@ ssh -o : StrictHostKeyChecking=no UserKnownHostsFile=/dev/null ConnectTimeout= S
 ssh -l : @user
 scp : -r -p -P -i -o -v -q -C -3 -4 -6 -l
 kspart : -h -version
+rgrep : -r -R -i -v -n -w -x -o -l -L -c -h -H -q -s -e -f -F -E -G -A -B -C -m -b -a -I --include= --exclude= --exclude-dir= --color=auto --color=always --color=never -j --sort --link --unlink -V --help
+rgrep -f : @file
 srv_handover : check cron --auto --reset -v -h
 srv_handover cron : install remove
 `

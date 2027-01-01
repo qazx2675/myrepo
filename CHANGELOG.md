@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 2027-01-01 — v1.32.0 (번들 rgrep 추가)
+- `rgrep` 0.1.0: 색인 없이 여러 파일을 동시에 읽는 grep·egrep 대체 도구 (Rust, `rgrep` 브랜치). 옵션은 egrep 과 같다
+- 동시에 읽는 파일 수: NFS 기본 8, 그 외 CPU 수. `-j N` 또는 `RGREP_JOBS` 로 바꾼다
+- `rgrep --link` 로 `/usr/local/bin/grep`·`egrep` 링크를 만들면 그 이름의 문법으로 동작한다. 설치가 링크를 만들지는 않는다
+- 회색 안내·Tab 설명·help·doctor 에 추가
+- 업그레이드로 바뀌는 설치 파일: bin/rgrep(새로), bin/gosh, bin/kspart, etc/help.txt(고친 적 없으면), VERSION
+
 ## 2026-12-31 — v1.31.1 (번들 toolhub v0.4.2: 삭제한 스크립트 추천 제거)
 - 저장소에서 삭제한 `os_check_final_annotated.sh` 가 mn·mnc 추천작업에 계속 나오던 것을 뺌 (master 4f0f91a). 설정 체크는 `config_check` 를 쓴다. 고친 dir.conf·recommend.conf 는 그대로
 - 업그레이드로 바뀌는 설치 파일: bin/toolhub, bin/gosh, bin/kspart, VERSION

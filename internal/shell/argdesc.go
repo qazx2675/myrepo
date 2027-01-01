@@ -322,6 +322,42 @@ desc useradd|usermod -L|--lock 잠그기
 desc useradd|usermod -U|--unlock 잠금 풀기
 desc kspart -h 도움말
 desc kspart -version 버전
+desc rgrep -r 하위 폴더까지
+desc rgrep -R 하위 폴더, 링크도 따라감
+desc rgrep -i 대소문자 무시
+desc rgrep -v 맞지 않는 줄
+desc rgrep -n 줄 번호
+desc rgrep -w 낱말 단위
+desc rgrep -x 줄 전체
+desc rgrep -o 맞은 부분만
+desc rgrep -l 맞은 파일 이름만
+desc rgrep -L 안 맞은 파일 이름만
+desc rgrep -c 파일별 건수
+desc rgrep -h 파일 이름 숨김 (혼자면 도움말)
+desc rgrep -H 파일 이름 표시
+desc rgrep -q 출력 없음
+desc rgrep -s 오류 메시지 숨김
+desc rgrep -e 패턴 지정
+desc rgrep -f 패턴을 파일에서
+desc rgrep -F 글자 그대로
+desc rgrep -E 확장 정규식 (기본)
+desc rgrep -G 기본 정규식 (grep)
+desc rgrep -A 뒤 N줄
+desc rgrep -B 앞 N줄
+desc rgrep -C 앞뒤 N줄
+desc rgrep -m 파일당 최대 N줄
+desc rgrep -b 바이트 위치
+desc rgrep -a 바이너리를 글자로
+desc rgrep -I 바이너리 건너뜀
+desc rgrep --include= 이 이름의 파일만
+desc rgrep --exclude= 이 파일 제외
+desc rgrep --exclude-dir= 이 폴더 제외
+desc rgrep -j 동시에 읽는 파일 수
+desc rgrep --sort 파일 이름 순서로
+desc rgrep --link grep·egrep 링크 만들기
+desc rgrep --unlink 그 링크 지우기
+desc rgrep -V 버전
+desc rgrep --help 도움말
 desc srv_handover check 점검 1회 (화면 없음)
 desc srv_handover cron 자동 점검 등록·해제
 desc srv_handover --auto 화면 + 2시간마다 재조사

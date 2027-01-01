@@ -70,6 +70,9 @@ ghist [단어]        지난 명령 검색 화면 (Ctrl+R 과 같음, 단어를 
 kspart [호스트파일]  PXE 설치 대상의 kickstart 파티션 바꾸기 (원본은 그대로, 사본을 만들고 PXE 파일은 백업)
                     서버 목록: setenv GOSH_PXE_SERVERS pxe01,pxe02 · TFTP 폴더: GOSH_PXE_TFTP (기본 /var/lib/tftpboot)
                     키: F12 다음·적용 · F7 뒤로 · Tab 표↔설정 · 적용은 yes 를 쳐야 함 · 원복은 메뉴의 2
+rgrep [옵션] 패턴    egrep 과 같은 옵션, 색인 없이 여러 파일을 동시에 검색 (-r 폴더 전체)
+                    동시에 읽는 수: -j N 또는 RGREP_JOBS (NFS 기본 8) · rgrep -h 도움말
+                    grep·egrep 대신 쓰기: rgrep --link (되돌리기 --unlink)
 srv_handover        서비스 이관 대상 서버 점검·기록 화면 (접속·HT 점검, 이관 기록, 요청 문구, 현황 요약 s, 주간 메일 w)
                     srv_handover check 점검 1회 · cron install|remove 로 08:00·14:00·16:30 자동 점검
                     --auto 2시간마다 HW장애만 재조사 · --reset 점검 상태 초기화

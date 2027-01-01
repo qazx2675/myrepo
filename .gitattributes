@@ -11,7 +11,7 @@ dist/gosh/bin/gossh binary
 dist/gosh/bin/goscp binary
 dist/gosh/bin/toolhub binary
 dist/gosh/bin/srv_handover binary
-dist/gosh/bin/fastfind binary
+dist/gosh/bin/rgrep binary
 *.tar.gz binary
 *.png binary
 *.svg text eol=lf
