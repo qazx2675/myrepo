@@ -340,22 +340,19 @@ func NormalizeTime(s string) (string, error) {
 	}
 	n, ok := ParseMinutes(s)
 	if !ok {
-		return "", errors.New("처리시간은 0~1440 사이의 분(정수)이나 =로 시작하는 함수만 쓸 수 있습니다")
+		return "", errors.New("처리시간은 0~1440 사이의 분(정수)만 쓸 수 있습니다")
 	}
 	return strconv.Itoa(n), nil
 }
 
-// chooseTime 은 사용자가 직접 넣은 시간이 없을 때의 순서로 처리시간을 정한다. 기준표, 설정의 공통 함수, 가장 많이 쓴 과거 시간이다.
-// 두 번째 값은 출처로 ref, common, past 중 하나이고, 시간이 없으면 빈 글이다. past 는 행이 있을 때만 부른다.
-func chooseTime(ref *RefRow, common string, past func() (int, bool)) (text, from string) {
+// chooseTime 은 사용자가 직접 넣은 시간이 없을 때의 순서로 처리시간을 정한다. 기준표, 가장 많이 쓴 과거 시간이다.
+// 두 번째 값은 출처로 times, ref, past 중 하나이고, 시간이 없으면 빈 글이다. past 는 행이 있을 때만 부른다.
+func chooseTime(ref *RefRow, past func() (int, bool)) (text, from string) {
 	if ref != nil && ref.Time != "" {
 		if ref.Timed {
 			return ref.Time, "times"
 		}
 		return ref.Time, "ref"
-	}
-	if common != "" {
-		return common, "common"
 	}
 	if ref != nil && past != nil {
 		if n, ok := past(); ok && n > 0 {

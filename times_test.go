@@ -26,7 +26,7 @@ func TestServerTimesOverrideRef(t *testing.T) {
 	for _, r := range st.Snapshot().Refs {
 		if r.Detail == "계정 생성" {
 			hit = r.Time == "25" && r.Timed
-			if text, from := chooseTime(&r, "=1", nil); text != "25" || from != "times" {
+			if text, from := chooseTime(&r, nil); text != "25" || from != "times" {
 				t.Fatal(text, from)
 			}
 		} else if r.Timed {

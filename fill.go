@@ -201,7 +201,7 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]likeRow, 0, len(history)+len(req.Table))
 	for _, h := range history {
-		rows = append(rows, likeRow{h.Gubun, h.Detail, h.Work, canonInfra(h.Infra), h.Minutes})
+		rows = append(rows, likeRow{h.Gubun, h.Detail, h.Work, canonInfra(h.Infra, ""), h.Minutes})
 	}
 	rows = append(rows, req.Table[:min(len(req.Table), maxLikeTable)]...) // 지금 표가 뒤에 와서 같은 값이면 먼저다
 	best, found := bestLike(rows, req.Detail, req.Typed, req.Gubun, req.Sub)
@@ -213,9 +213,11 @@ func (s *Server) handleLike(w http.ResponseWriter, r *http.Request) {
 	hr := s.hostCfg()
 	names, _ := hr.hostsIn(req.Detail)
 	best.Work = hr.replaceHosts(best.Work, names)
-	if v := hr.infraFor(names); v != "" {
+	// 섞였으면(OO) 추측으로 덮지 않고 닮은 행의 값을 둔다
+	if v := hr.infraFor(names); v != "" && v != infraMixed {
 		best.Infra = v
 	}
+	best.Infra = hr.show(best.Infra)
 	reply(w, http.StatusOK, map[string]any{"like": best})
 }
 
@@ -241,6 +243,8 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 		Hosts []string `json:"hosts"`
 		Count int      `json:"count"`
 		Infra string   `json:"infra"` // 호스트 이름으로 정한 인프라구분. 없으면 빈 글
+		// InfraWhy 는 Infra 가 추측일 때 이유(mixed)다. 확실하면 빈 글이다
+		InfraWhy string `json:"infraWhy,omitempty"`
 	}{Work: req.Work, Hosts: []string{}}
 	if req.Mode == "count" {
 		if req.Count > 0 {
@@ -272,7 +276,10 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 	if len(names) > 0 {
 		out.Hosts = names
 		out.Work = hr.replaceHosts(out.Work, names)
-		out.Infra = hr.infraFor(names)
+		// 섞인 때만 기본값을 넣는다. 규칙에 맞는 이름이 없으면 빈 글로 두어 화면의 값을 지킨다
+		if out.Infra = hr.infraFor(names); out.Infra == infraMixed {
+			out.Infra, out.InfraWhy = hr.guess(), "mixed"
+		}
 	}
 	// 대수 드래그가 있으면 그 수가 먼저고, 없으면 호스트가 여러 대일 때 그 수다
 	switch {

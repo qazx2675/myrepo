@@ -625,7 +625,8 @@ type slotReply struct {
 
 // gridRow 는 목록 한 줄로 만든 화면의 한 행이다.
 type gridRow struct {
-	Infra      string      `json:"infra,omitempty"` // 호스트 이름으로 정한 인프라구분
+	Infra      string      `json:"infra,omitempty"`    // 호스트 이름으로 정한 인프라구분
+	InfraWhy   string      `json:"infraWhy,omitempty"` // Infra 가 추측일 때 이유(none, mixed). 확실하면 빈 글
 	Date       string      `json:"date"`
 	No         string      `json:"no"`   // 목록에 적은 그대로
 	Line       int         `json:"line"` // 목록의 줄 번호
@@ -640,7 +641,7 @@ type gridRow struct {
 	DupPast bool `json:"dupPast"` // 과거 업무량이나 이미 만든 파일에 있음
 	DupList bool `json:"dupList"` // 목록에 두 번 이상 있음
 	// Time 은 화면에 보일 처리시간이다. 분(숫자 글)이나 = 로 시작하는 함수(고르지 않은 첫 행 기준 그대로)이고 없으면 빈 글이다.
-	// TimeFrom 은 출처로 ref(기준표), common(설정의 공통 함수), past(가장 많이 쓴 과거 시간, 추정), 없으면 빈 글이다.
+	// TimeFrom 은 출처로 ref(기준표), times(시간표), past(가장 많이 쓴 과거 시간, 추정), 없으면 빈 글이다.
 	Time     string `json:"time"`
 	TimeFrom string `json:"timeFrom"`
 }
@@ -674,22 +675,22 @@ func markHostSlot(slots []Slot) {
 func incKey(no string) string { return strings.ToUpper(strings.TrimSpace(no)) }
 
 // buildRow 는 번호 하나의 내용과 제안을 만든다. 날짜와 중복 표시는 부르는 쪽이 채운다.
-func (s *Server) buildRow(m *Matcher, refs []RefRow, no, common string, hr *hostCfg) gridRow {
+func (s *Server) buildRow(m *Matcher, refs []RefRow, no string, hr *hostCfg) gridRow {
 	row := gridRow{Suggestion: Suggestion{Row: -1}, Candidates: []Candidate{}, slotReply: slotReply{Parts: []string{}, Slots: []Slot{}, Values: []string{}}}
 	it, ok := s.pool.Get(no)
 	if !ok {
-		row.Time, row.TimeFrom = chooseTime(nil, common, nil)
+		row.Time, row.TimeFrom = chooseTime(nil, nil)
 		return row
 	}
 	row.Found, row.User, row.Dept, row.Detail = true, it.User, it.Dept, it.Detail
-	row.Infra = hr.infraFor(hr.knownHosts(it.Detail))
+	row.Infra, row.InfraWhy = hr.infraGuess(hr.knownHosts(it.Detail))
 	a := s.analyze(m, it.Detail)
 	row.Suggestion, row.Candidates = a.Suggestion, append(row.Candidates, a.Candidates...)
 	if n := row.Suggestion.Row; n >= 0 {
 		row.Ref = &refs[n]
 		row.slotReply = fillSlots(it.Detail, refs[n].Template, hr)
 	}
-	row.Time, row.TimeFrom = m.timeFor(row.Ref, common)
+	row.Time, row.TimeFrom = m.timeFor(row.Ref)
 	return row
 }
 
@@ -718,7 +719,7 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 	}
 	built := make([]gridRow, len(numbers))
 	hr := s.hostCfg()
-	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i], ix.common, hr) }) {
+	if !eachParallel(len(numbers), func(i int) { built[i] = s.buildRow(ix.m, ix.m.refs, numbers[i], hr) }) {
 		fail(w, http.StatusInternalServerError, internalError)
 		return
 	}
@@ -769,7 +770,7 @@ func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
 		TimeFrom string `json:"timeFrom"`
 	}{slotReply: fillSlots(req.Detail, req.Template, s.hostCfg())}
 	if req.Ref == nil {
-		out.Time, out.TimeFrom = chooseTime(nil, s.st.Snapshot().Cfg().TimeFormula, nil)
+		out.Time, out.TimeFrom = chooseTime(nil, nil)
 		reply(w, http.StatusOK, out)
 		return
 	}
@@ -781,7 +782,7 @@ func (s *Server) handleSlots(w http.ResponseWriter, r *http.Request) {
 	if i := slices.IndexFunc(ix.m.refs, func(x RefRow) bool { return x.Key() == req.Ref.Key() }); i >= 0 {
 		ref = &ix.m.refs[i]
 	}
-	out.Time, out.TimeFrom = ix.m.timeFor(ref, ix.common)
+	out.Time, out.TimeFrom = ix.m.timeFor(ref)
 	reply(w, http.StatusOK, out)
 }
 
@@ -886,7 +887,7 @@ type genRow struct {
 	Unsure bool    `json:"unsure"`
 	// Time 은 화면이 보인 처리시간이다. "" 는 비움, "30" 은 분, "=" 로 시작하면 함수다. 필드가 없으면(옛 화면) 서버가 정한다.
 	Time *string `json:"time"`
-	// TimeFrom 은 그 시간의 출처다. ref, common, past 는 기준표·공통 함수·과거 추정이고, 빈 글은 사용자가 직접 넣은 것이다.
+	// TimeFrom 은 그 시간의 출처다. ref, common, past 는 기준표·공통 함수(예전 초안에만 남음)·과거 추정이고, 빈 글은 사용자가 직접 넣은 것이다.
 	TimeFrom string `json:"timeFrom"`
 	// Manual 은 인시던트가 아닌 업무로 직접 더한 행이다. 번호가 비면 - 로 쓴다.
 	Manual bool `json:"manual"`
@@ -1024,7 +1025,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			t, _ := ix.m.timeFor(g.Ref, cfg.TimeFormula)
+			t, _ := ix.m.timeFor(g.Ref)
 			g.Time = &t
 		}
 		o := g.outRow()

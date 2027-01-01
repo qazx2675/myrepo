@@ -45,13 +45,12 @@ func TestServerRowsTime(t *testing.T) {
 		t.Errorf("시간 없음 = %q %q", none.Time, none.TimeFrom)
 	}
 
-	// 공통 함수는 기준표 시간 다음, 과거 시간 앞이다. 행을 고르지 못한 행에도 들어간다.
+	// 저장돼 남은 공통 함수는 어디에도 적용하지 않는다
 	st.Update(func(d *Data) { d.Settings.TimeFormula = "=INDEX(기준표!D:D,MATCH(D3,기준표!B:B,0))" })
 	out = rowsOf(t, s, "2026-12-18 REQ1112222\n2026-12-18 REQ1112223\n2026-12-18 REQ1112299")
-	common := "=INDEX(기준표!D:D,MATCH(D3,기준표!B:B,0))"
 	if a, b, none := out.Rows[0], out.Rows[1], out.Rows[2]; a.Time != "30" || a.TimeFrom != "ref" ||
-		b.Time != common || b.TimeFrom != "common" || none.Time != common || none.TimeFrom != "common" {
-		t.Errorf("공통 함수 = %q/%q %q/%q %q/%q", a.Time, a.TimeFrom, b.Time, b.TimeFrom, none.Time, none.TimeFrom)
+		b.Time != "45" || b.TimeFrom != "past" || none.Time != "" || none.TimeFrom != "" {
+		t.Errorf("저장된 함수 = %q/%q %q/%q %q/%q", a.Time, a.TimeFrom, b.Time, b.TimeFrom, none.Time, none.TimeFrom)
 	}
 
 	// 기준표 칸이 함수면 고치지 않은 함수 글 그대로 준다
@@ -112,14 +111,13 @@ func TestServerSlotsTime(t *testing.T) {
 		t.Errorf("과거 = %v", out)
 	}
 	st.Update(func(d *Data) { d.Settings.TimeFormula = "=F3" })
-	if out = slot(f.refs[1]); out["time"] != "=F3" || out["timeFrom"] != "common" {
-		t.Errorf("공통 = %v", out)
+	if out = slot(f.refs[1]); out["time"] != "45" || out["timeFrom"] != "past" {
+		t.Errorf("저장된 함수 = %v", out)
 	}
-	if out = slot(nil); out["time"] != "=F3" || out["timeFrom"] != "common" {
-		t.Errorf("행 없음 = %v", out)
-	}
-	if out = slot(RefRow{"없는", "행", "OO", "", false}); out["time"] != "=F3" || out["timeFrom"] != "common" {
-		t.Errorf("없는 행 = %v", out)
+	for _, ref := range []any{nil, RefRow{"없는", "행", "OO", "", false}} {
+		if out = slot(ref); out["time"] != "" || out["timeFrom"] != "" {
+			t.Errorf("행 없음 = %v", out)
+		}
 	}
 }
 
@@ -152,7 +150,7 @@ func TestServerGenerateTime(t *testing.T) {
 	for _, o := range f.written {
 		got = append(got, o.Time)
 	}
-	if want := []string{"45", "30", "=F3", "", "30", "=F3", "20"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"45", "30", "=F3", "", "30", "45", "20"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("쓴 시간 = %q, want %q", got, want)
 	}
 

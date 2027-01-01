@@ -161,7 +161,7 @@ func newPastWords(hist []HistRow, frags [][]string) pastWords {
 		}
 	}
 	for i, h := range hist {
-		value(&infra, canonInfra(h.Infra), i)
+		value(&infra, canonInfra(h.Infra, ""), i)
 		value(&user, h.User, i)
 		value(&dept, h.Dept, i)
 		longest := 0
@@ -212,6 +212,7 @@ func newCompleter(cfg Settings, past pastWords, learned []Learned) *Completer {
 	}
 	if cfg.UseHistory {
 		c.past = past
+		c.past.infra = showEntries(past.infra, cfg.InfraOnpremName) // 색인과 나눠 쓰는 목록이라 새로 만든다
 		var words entrySet
 		seen := map[refKey]bool{}
 		for i, l := range learned {
@@ -224,6 +225,24 @@ func newCompleter(cfg Settings, past pastWords, learned []Learned) *Completer {
 		c.learned = words.sorted()
 	}
 	return c
+}
+
+// showEntries 는 인프라구분 목록을 설정의 표기로 바꾼 새 목록을 준다. 바꾼 뒤 같아진 값은 하나로 합친다.
+// rest 가 이분 탐색하므로 entrySet 과 같은 키 순서로 다시 정렬한다.
+func showEntries(in []entry, name string) []entry {
+	out, at := []entry{}, map[string]int{}
+	for _, e := range in {
+		e.text = showInfra(e.text, name)
+		e.key = foldText(e.text)
+		if i, ok := at[e.key]; ok {
+			out[i].n, out[i].last = out[i].n+e.n, max(out[i].last, e.last)
+			continue
+		}
+		at[e.key] = len(out)
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b entry) int { return cmp.Compare(a.key, b.key) })
+	return out
 }
 
 // first 는 앞의 목록부터 찾는다. 이미 완성된 글이면 더 찾지 않는다.

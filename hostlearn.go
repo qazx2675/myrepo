@@ -18,28 +18,55 @@ import (
 const (
 	infraPrivate = "Private Cloud" // 물리 서버 이름 뒤에 ev01 이 붙은 VM
 	infraCloud   = "Cloud"         // S 로 시작하는 호스트
-	infraOnprem  = "On-Premises"   // 그 밖의 호스트
+	infraOnprem  = "On-Prem"       // 그 밖의 호스트. 저장값은 늘 이 글이고, 보이거나 쓸 때만 설정의 표기로 바꾼다
 	infraMixed   = "OO"            // 한 행에 종류가 섞이면 사람이 정한다
 )
 
 // builtinInfra 는 인프라구분 목록에 늘 있는 값이다.
 var builtinInfra = []string{infraCloud, infraOnprem, infraPrivate}
 
-// 예전 판과 손으로 적은 한글 값은 영어 값 하나로 본다.
-var infraAlias = map[string]string{"클라우드": infraCloud, "온프레미스": infraOnprem, "온프레미즈": infraOnprem, "프라이빗클라우드": infraPrivate, "프리바이트클라우드": infraPrivate}
+// 예전 판과 손으로 적은 한글 값은 영어 값 하나로 본다. 키는 infraKey 모양이다.
+var infraAlias = map[string]string{"클라우드": infraCloud, "프라이빗클라우드": infraPrivate, "프리바이트클라우드": infraPrivate,
+	"온프레미스": infraOnprem, "온프레미즈": infraOnprem, "on-premises": infraOnprem, "on-premise": infraOnprem, "on-prem": infraOnprem}
 
-func canonInfra(v string) string {
-	if c, ok := infraAlias[strings.ReplaceAll(v, " ", "")]; ok {
+// infraKey 는 띄어쓰기와 대소문자를 무시하고 비교하는 키다.
+func infraKey(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), "")) }
+
+// canonInfra 는 v 를 저장값으로 맞춘다. name 은 설정의 온프레미스 표기다. 비었으면 별칭만 본다.
+func canonInfra(v, name string) string {
+	k := infraKey(v)
+	if c, ok := infraAlias[k]; ok {
 		return c
+	}
+	if k != "" && k == infraKey(name) {
+		return infraOnprem
 	}
 	return v
 }
 
-// canonInfraRules 는 "모양 탭 값" 줄의 값을 영어 값으로 맞춘다.
-func canonInfraRules(lines []string) []string {
+// showInfra 는 화면과 파일에 보일 글이다. 온프레미스 값만 설정의 표기로 바꾼다.
+func showInfra(v, name string) string {
+	if canonInfra(v, name) != infraOnprem {
+		return v
+	}
+	if name == "" {
+		return infraOnprem
+	}
+	return name
+}
+
+func (h *hostCfg) show(v string) string {
+	if h == nil {
+		return showInfra(v, "")
+	}
+	return showInfra(v, h.onprem)
+}
+
+// canonInfraRules 는 "모양 탭 값" 줄의 값을 저장값으로 맞춘다. lines 를 그 자리에서 바꾼다.
+func canonInfraRules(lines []string, name string) []string {
 	for i, line := range lines {
 		if c := strings.Split(line, "\t"); len(c) >= 2 {
-			c[1] = canonInfra(strings.TrimSpace(c[1]))
+			c[1] = canonInfra(strings.TrimSpace(c[1]), name)
 			lines[i] = strings.Join(c, "\t")
 		}
 	}
@@ -50,12 +77,15 @@ func canonInfraRules(lines []string) []string {
 func infraValues(cfg Settings) []string {
 	var out []string
 	for _, v := range cfg.Infra {
-		out = append(out, canonInfra(v))
+		out = append(out, showInfra(v, cfg.InfraOnpremName))
 	}
 	for _, r := range compileInfraRules(cfg.InfraRules) {
-		out = append(out, r.value)
+		out = append(out, showInfra(r.value, cfg.InfraOnpremName))
 	}
-	return distinct(append(out, builtinInfra...))
+	for _, v := range builtinInfra {
+		out = append(out, showInfra(v, cfg.InfraOnpremName))
+	}
+	return distinct(out)
 }
 
 // vmRe 는 "물리 서버 이름 + 소문자 ev + 번호" 모양의 VM 이름이다.
@@ -71,7 +101,7 @@ func compileInfraRules(lines []string) []infraRule {
 	for _, line := range lines {
 		c := strings.Split(line, "\t")
 		if len(c) >= 2 && strings.TrimSpace(c[0]) != "" && strings.TrimSpace(c[1]) != "" {
-			out = append(out, infraRule{compileHostRule(strings.TrimSpace(c[0])).re, canonInfra(strings.TrimSpace(c[1]))})
+			out = append(out, infraRule{compileHostRule(strings.TrimSpace(c[0])).re, canonInfra(strings.TrimSpace(c[1]), "")})
 		}
 	}
 	return out
@@ -81,7 +111,7 @@ func (h *hostCfg) infraOf(name string) string {
 	if h != nil {
 		for _, r := range h.infra {
 			if r.re.MatchString(name) {
-				return r.value
+				return h.show(r.value)
 			}
 		}
 	}
@@ -91,7 +121,7 @@ func (h *hostCfg) infraOf(name string) string {
 	case strings.HasPrefix(strings.ToUpper(name), "S"):
 		return infraCloud
 	}
-	return infraOnprem
+	return h.show(infraOnprem)
 }
 
 // infraFor 는 호스트 이름들의 인프라구분이다. 규칙에 맞는 이름이 없거나 기능을 껐으면 빈 글, 섞였으면 OO 다.
@@ -112,6 +142,30 @@ func (h *hostCfg) infraFor(names []string) string {
 		}
 	}
 	return out
+}
+
+// infraGuess 는 표의 칸에 넣을 값이다. 확실하지 않으면 설정의 기본값을 주고 why 에 이유를 준다.
+// why 는 빈 글(확실), none(규칙에 맞는 이름이 없음), mixed(종류가 섞임)다. 기능을 껐으면 둘 다 빈 글이다.
+func (h *hostCfg) infraGuess(names []string) (value, why string) {
+	if h != nil && h.noInfra {
+		return "", ""
+	}
+	switch v := h.infraFor(names); v {
+	case "":
+		return h.guess(), "none"
+	case infraMixed:
+		return h.guess(), "mixed"
+	default:
+		return v, ""
+	}
+}
+
+// guess 는 판단이 어려울 때 넣을 값이다.
+func (h *hostCfg) guess() string {
+	if h == nil || h.def == "" {
+		return h.show(infraOnprem)
+	}
+	return h.show(h.def)
 }
 
 // knownHosts 는 글에서 호스트 이름 규칙에 맞는 이름만 준다. 범위 표기는 풀어서 준다.

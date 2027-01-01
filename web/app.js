@@ -289,14 +289,22 @@ function slotInfo(x) {
 }
 const autoRanges = x => slotInfo(x).auto;
 
+// 인프라구분을 추측으로 넣은 이유. 모르는 값은 버린다
+const whyOf = v => v === 'none' || v === 'mixed' ? v : '';
+// 작업내용의 인프라 자리에 예전 표기(On-Premises 등)가 남았으면 칸의 값으로 바꾼다
+function respellSlot(r) {
+  const s = r.inf ? r.text.slice(r.inf[0], r.inf[0] + r.inf[1]) : '';
+  if (s && s !== r.infra && Pure.canonInfra(s) === r.infra) Grid.applyInfra(r);
+}
+
 function fromServer(n, key, count) {
   const ref = n.ref ? refs.find(x => Grid.sameRef(x, n.ref)) || n.ref : null;
   const r = {key, date: n.date, no: n.no, user: n.user, dept: n.dept, detail: n.detail, found: n.found,
-    line: n.line, ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, ...slotInfo(n), infra: 'OO',
+    line: n.line, ref, gubun: ref ? ref.gubun : null, unsure: !!(ref && n.suggestion.unsure), text: n.text, ...slotInfo(n), infra: 'OO', infraWhy: '',
     dupPast: n.dupPast, dupList: n.dupList, dupCount: count,
     time: n.time || '', timeFrom: n.timeFrom || '', cands: n.candidates || [], manual: false,
     ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false};
-  if (n.infra && isOn('infra')) { r.infra = n.infra; Grid.applyInfra(r); }
+  if (n.infra && isOn('infra')) { r.infra = n.infra; r.infraWhy = whyOf(n.infraWhy); Grid.applyInfra(r); }
   return r;
 }
 
@@ -304,7 +312,7 @@ function fromServer(n, key, count) {
 let manualSeq = 0;
 function newManual(date) {
   return {key: 'm\n' + Date.now().toString(36) + '.' + (manualSeq++), date, no: '', user: '', dept: '', detail: '', found: true,
-    ref: null, gubun: null, unsure: false, text: '', auto: [], inf: null, infra: 'OO', dupPast: false, dupList: false, dupCount: 1,
+    ref: null, gubun: null, unsure: false, text: '', auto: [], inf: null, infra: 'OO', infraWhy: '', dupPast: false, dupList: false, dupCount: 1,
     time: '', timeFrom: '', cands: [], manual: true, after: '', before: [],
     ok: false, edited: {}, undo: null, tv: 0, seq: 0, left: 0, bad: false, ui: null, needSlots: false, needTime: false,
     raw: false, sub: '', status: '', note: ''};
@@ -344,6 +352,8 @@ function mergeRow(r, o) {
   if (!o) return r;
   const oe = o.edited;
   for (const f of ['date', 'infra', 'user', 'dept']) if (oe[f]) { r[f] = o[f]; r.edited[f] = true; }
+  // 직접 정한 값의 표시는 옛 행을 따른다. 확인한 값에 다시 표시가 붙지 않게 한다
+  if (oe.infra) { r.infra = Pure.canonInfra(r.infra); r.infraWhy = o.infraWhy || ''; }
   r.moved = !!o.moved;
   const mine = o.ref ? refs.find(x => Grid.sameRef(x, o.ref)) || namedRef(o.ref.gubun, o.ref.detail, o.text) : null;
   if (oe.ref && (o.ref ? mine : o.gubun === null || refs.some(x => x.gubun === o.gubun))) {
@@ -365,6 +375,7 @@ function mergeRow(r, o) {
     r.inf = o.inf || null;
     r.edited.text = true;
     r.needSlots = false;
+    respellSlot(r);
   } else if (r.edited.infra) Grid.applyInfra(r); // 고른 인프라 값을 새로 만든 글에도 넣는다
   if (oe.time) { // 사용자가 넣은 시간은 어떤 경우에도 그대로 둔다
     r.time = o.time;
@@ -379,7 +390,7 @@ function mergeRow(r, o) {
 function recToOld(rec) {
   const o = {key: String(rec.key), edited: {}, ref: null, gubun: null, text: '', auto: []};
   for (const f of ['date', 'infra', 'user', 'dept']) if (f in rec) { o[f] = String(rec[f]); o.edited[f] = true; }
-  if (o.edited.infra) o.infra = Pure.canonInfra(o.infra); // 예전 판에 저장한 한글 값
+  if (o.edited.infra) { o.infra = Pure.canonInfra(o.infra); o.infraWhy = whyOf(rec.infraWhy); } // 예전 판에 저장한 값
   if ('time' in rec) { o.time = String(rec.time); o.edited.time = true; }
   if ('text' in rec) {
     o.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
@@ -397,6 +408,7 @@ function recToOld(rec) {
 function rowRec(r) {
   const rec = {key: r.key};
   for (const f of ['date', 'infra', 'user', 'dept']) if (r.edited[f]) rec[f] = r[f];
+  if (r.edited.infra && r.infraWhy) rec.infraWhy = r.infraWhy; // 끌어 판단한 애매한 값은 확인 전까지 표시가 남는다
   if (r.edited.text) { rec.text = r.text; rec.auto = r.auto; rec.inf = r.inf; }
   if (r.edited.ref) { rec.ref = r.ref; rec.gubun = r.gubun; }
   if (r.edited.time) rec.time = r.time;
@@ -407,7 +419,7 @@ function rowRec(r) {
 
 // 직접 더한 행은 모든 값과 자리(바로 위 행과 그 위 행들)를 담는다.
 function manualRec(r, i) {
-  return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept,
+  return {key: r.key, manual: true, ...Pure.anchorOf(rows.map(x => x.key), i), date: r.date, no: r.no, infra: r.infra, ...(r.infraWhy ? {infraWhy: r.infraWhy} : {}), user: r.user, dept: r.dept,
     text: r.text, auto: r.auto, inf: r.inf, ref: r.ref, gubun: r.gubun, time: r.time, timeFrom: r.timeFrom, timeEdited: !!r.edited.time, ok: !!r.ok, moved: !!r.moved, ...(r.gen ? {gen: r.gen, genText: r.genText} : {}),
     ...(r.raw ? {raw: true, sub: r.sub, status: r.status, note: r.note, unsure: r.unsure} : {})};
 }
@@ -417,7 +429,7 @@ function manualFromRec(rec) {
   const r = newManual(String(rec.date || ''));
   r.key = String(rec.key);
   for (const f of ['no', 'infra', 'user', 'dept', 'text']) if (typeof rec[f] === 'string') r[f] = rec[f];
-  if (!r.raw) r.infra = Pure.canonInfra(r.infra); // 붙여넣은 값은 그대로 둔다
+  if (rec.raw !== true) { r.infra = Pure.canonInfra(r.infra); r.infraWhy = whyOf(rec.infraWhy); } // 붙여넣은 값은 그대로 둔다
   r.auto = (Array.isArray(rec.auto) ? rec.auto : []).filter(a => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1]));
   r.inf = Array.isArray(rec.inf) && rec.inf.length === 2 && rec.inf.every(Number.isInteger) ? rec.inf : null;
   if (typeof rec.time === 'string') r.time = rec.time;
@@ -437,6 +449,7 @@ function manualFromRec(rec) {
   }
   r.after = rec.after === null || typeof rec.after === 'string' ? rec.after : null;
   r.before = (Array.isArray(rec.before) ? rec.before : []).filter(k => typeof k === 'string');
+  respellSlot(r);
   return r;
 }
 
@@ -490,7 +503,7 @@ async function rebuild(oldRows, manualRecs) {
 }
 $('#targets').addEventListener('input', schedule);
 
-// 빈 시간을 채운다. 시간 데이터가 먼저고, 없으면 그 행의 기준표 행에서 새 행과 같은 순서(기준표, 공통 함수, 과거)로 얻는다.
+// 빈 시간을 채운다. 시간 데이터가 먼저고, 없으면 그 행의 기준표 행에서 새 행과 같은 순서(기준표, 과거)로 얻는다.
 // 받은 시간, 사용자가 친 시간, 지운 칸은 건드리지 않는다.
 const squashName = s => String(s || '').replace(/\s+/g, '').toLowerCase();
 // 시간표와 맞출 때는 기호도 보지 않는다(서버의 timeKey 와 같다).
@@ -551,6 +564,7 @@ const FEATURES = [['learn', '항목을 바꾸면 바로 학습'], ['infra', '호
   ['k31', '3-1 다른 행으로 가면 드래그 판단 끄기'], ['k32', '3-2 불일치 이유 표시와 [맞음]'], ['k33', '3-3 키 안내·설정 접기']];
 const isOn = k => !prefs.off.includes(k);
 function applyFeatures() {
+  Grid.setInfraMark(isOn('infra'));
   Grid.setSuggest(isOn('suggest'));
   Grid.setUndoPick(isOn('k23'));
   Grid.setReason(isOn('k32'));
@@ -558,6 +572,7 @@ function applyFeatures() {
   publishDetail();
   Grid.setMismatch(isOn('mismatch'));
   for (const box of document.querySelectorAll('#features input')) box.checked = isOn(box.value);
+  summarize(); // 인프라 표시를 켜고 끄면 건수도 바뀐다
 }
 // 3-3: 키 안내는 필수만, 설정 8~10은 접어 둔다. 끄면 모두 펼친다.
 let allKeys = false;
@@ -897,11 +912,26 @@ function dropAuto(stale) {
   touchDraft();
 }
 
+// 온프레미스 표기가 바뀌면 열린 행도 새 표기로 바꾼다. 붙여넣은 행은 그대로 둔다.
+function respell() {
+  let any = false;
+  for (const r of rows) {
+    const v = r.raw ? r.infra : Pure.canonInfra(r.infra);
+    if (v === r.infra) continue;
+    r.infra = v;
+    Grid.applyInfra(r);
+    Grid.refresh(r);
+    any = true;
+  }
+  if (any) { summarize(); touchDraft(); }
+}
+
 // 설정을 저장하면 표에 바로 반영한다.
 function applyConfig(c) {
   loadUses(); // 설정 파일을 가져오면 횟수도 바뀔 수 있다
   if (!c) return;
   if (Number.isInteger(c.target) && c.target > 0 && c.target !== target) { target = c.target; renderDays(); }
+  if (c.infraOnpremName && Pure.setOnprem(c.infraOnpremName)) respell();
   Grid.setInfra([...(c.infra || []), ...(c.infraRules || []).map(line => line.split('\t')[1] || '')]);
   Grid.setBundles(c.bundles);
   Grid.setSkills(c.skills);
@@ -919,7 +949,7 @@ const itemKey = r => r.ref ? Grid.tight(r.ref.gubun + r.ref.detail) : r.raw && r
 function makeAuto(ref, work, date, from, key) {
   const r = newManual(date);
   Object.assign(r, {ref, gubun: ref.gubun, text: work || ref.template, gen: key});
-  if (from) for (const f of ['infra', 'user', 'dept', 'no']) r[f] = from[f];
+  if (from) for (const f of ['infra', 'infraWhy', 'user', 'dept', 'no']) r[f] = from[f];
   r.edited.ref = r.edited.text = true;
   r.genText = r.text;
   return r;
@@ -1199,7 +1229,7 @@ function initLike() {
     const my = seq;
     timer = setTimeout(() => {
       const table = rows.filter(x => x !== r && x.ref && x.text && !unfilled(x.text)).slice(-500)
-        .map(x => ({gubun: x.ref.gubun, detail: x.ref.detail, work: x.text, infra: x.infra === 'OO' ? '' : x.infra, minutes: parseInt(x.time, 10) || 0}));
+        .map(x => ({gubun: x.ref.gubun, detail: x.ref.detail, work: x.text, infra: x.infra === 'OO' || Grid.marked(x) ? '' : x.infra, minutes: parseInt(x.time, 10) || 0}));
       api('like', {detail: r.detail || '', typed, gubun: r.ref ? r.ref.gubun : r.gubun || '', sub: r.ref ? r.ref.detail : r.sub || '', table}).then(out => {
         const like = out && out.like;
         if (my !== seq || !like || document.activeElement !== t || like.work === t.value) return;
@@ -1219,7 +1249,7 @@ function initLike() {
     Grid.undoable([r], () => {
       if (ref) setItem(r, ref);
       setWork(r, like.work);
-      if (like.infra && like.infra !== 'OO') { r.infra = like.infra; r.edited.infra = true; }
+      if (like.infra && like.infra !== 'OO') { r.infra = like.infra; r.edited.infra = true; r.infraWhy = ''; r.infraAuto = false; }
       if (!String(r.time).trim() && like.minutes > 0) { r.time = String(like.minutes); r.timeFrom = 'past'; }
       Grid.applyInfra(r);
       return true;
@@ -1294,7 +1324,10 @@ async function judge(sel) {
   Grid.undoable([r], () => {
     if (ref) setItem(r, ref);
     if (out.work !== r.text) setWork(r, out.work);
-    if (out.infra && (!r.edited.infra || r.infraAuto)) { r.infra = out.infra; r.edited.infra = r.infraAuto = true; } // 드래그로 정한 값은 남긴다
+    // 드래그로 정한 값은 남긴다. 애매한 값은 빈 칸·OO·아직 확인하지 않은 칸에만 넣는다
+    const why = isOn('infra') && !r.raw ? whyOf(out.infraWhy) : '';
+    const may = out.infraWhy ? why && (r.infraWhy || ['', 'OO'].includes(r.infra.trim())) : !r.edited.infra || r.infraAuto || r.infraWhy;
+    if (out.infra && may) { r.infra = out.infra; r.infraWhy = why; r.edited.infra = r.infraAuto = true; }
     Grid.applyInfra(r);
     return true;
   });
@@ -1612,6 +1645,8 @@ function summarize() {
   scheduleAuto();
   const c = Grid.counts();
   put($('#sum'), c.total ? `전체 ${c.total}건 · 확인 필요 ${c.bad}건 · OO가 남은 행 ${c.left}건 · 추정 ${c.unsure}건` : '');
+  $('#infraNeed').hidden = !c.infra;
+  put($('#infraNeed'), c.infra ? `인프라 확인 필요 ${c.infra}건` : '');
   put($('#summary'), c.total ? '이대로 만들어도 되며, 비어 있거나 OO가 남은 칸은 엑셀에서 노란색으로 표시합니다.' : '');
 }
 
@@ -1641,7 +1676,7 @@ $('#generate').onclick = async () => {
     // 틀린 처리시간은 보내지 않는다(서버도 막는다). 어느 행인지 알려 주고 그 칸에 둔다.
     const badTime = rows.map((r, i) => Pure.parseTime(r.time).ok ? 0 : i + 1).filter(Boolean);
     if (badTime.length) {
-      say($('#genMsg'), `${badTime.slice(0, 8).join(', ')}번째 행의 처리시간을 확인하세요. 분(숫자)이나 =로 시작하는 함수만 쓸 수 있습니다.`, true);
+      say($('#genMsg'), `${badTime.slice(0, 8).join(', ')}번째 행의 처리시간을 확인하세요. 분(숫자)만 쓸 수 있습니다.`, true);
       rows[badTime[0] - 1].ui.time.focus();
       return;
     }

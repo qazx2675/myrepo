@@ -623,6 +623,6 @@ func (m *Matcher) Minutes(gubun, detail string) (int, bool) {
 }
 
 // timeFor 는 고른 기준표 행의 처리시간을 정한다. 기준표, 공통 함수, 가장 많이 쓴 과거 시간의 순서다. 행이 없으면 공통 함수만 본다.
-func (m *Matcher) timeFor(ref *RefRow, common string) (text, from string) {
-	return chooseTime(ref, common, func() (int, bool) { return m.Minutes(ref.Gubun, ref.Detail) })
+func (m *Matcher) timeFor(ref *RefRow) (text, from string) {
+	return chooseTime(ref, func() (int, bool) { return m.Minutes(ref.Gubun, ref.Detail) })
 }

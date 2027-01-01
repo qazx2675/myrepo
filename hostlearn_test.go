@@ -16,7 +16,7 @@ func TestInfraRules(t *testing.T) {
 	}{
 		{[]string{"S2SBR0001"}, "Cloud"},
 		{[]string{"SVR0001ev01", "SVR0001ev02"}, "Private Cloud"},
-		{[]string{"H1ABC0001"}, "On-Premises"},
+		{[]string{"H1ABC0001"}, "On-Prem"},
 		{[]string{"H1ABC0001", "S2SBR0001"}, "OO"},
 		{[]string{"SVR0001ev01", "SVR0001"}, "OO"},
 		{[]string{"web01", "10.0.0.1"}, ""},
@@ -119,10 +119,10 @@ func TestCleanHostLearning(t *testing.T) {
 
 func TestInfraList(t *testing.T) {
 	cfg, err := NormalizeSettings(Settings{Target: 450, Infra: []string{"클라우드", "Cloud", "개발"}, InfraRules: []string{"H1*####\t온프레미스"}})
-	if err != nil || !slices.Equal(cfg.Infra, []string{"Cloud", "개발"}) || cfg.InfraRules[0] != "H1*####\tOn-Premises" {
+	if err != nil || !slices.Equal(cfg.Infra, []string{"Cloud", "개발"}) || cfg.InfraRules[0] != "H1*####\tOn-Prem" {
 		t.Fatalf("%v %v %v", cfg.Infra, cfg.InfraRules, err)
 	}
-	if got := infraValues(cfg); !slices.Equal(got, []string{"Cloud", "개발", "On-Premises", "Private Cloud"}) {
+	if got := infraValues(cfg); !slices.Equal(got, []string{"Cloud", "개발", "On-Prem", "Private Cloud"}) {
 		t.Errorf("목록: %v", got)
 	}
 	c := NewCompleter(defaultSettings(), []HistRow{{Infra: "온프레미스"}}, nil)

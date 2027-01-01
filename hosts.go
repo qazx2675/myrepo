@@ -27,6 +27,8 @@ type hostCfg struct {
 
 	infra   []infraRule // 더한 인프라구분 규칙
 	noInfra bool        // 인프라구분 자동 채우기를 껐다
+	onprem  string      // 설정의 온프레미스 표기
+	def     string      // 판단이 어려울 때 넣을 값(저장값)
 }
 
 func compileHostRule(p string) hostRule {
@@ -57,6 +59,7 @@ func newHostCfg(c Settings) *hostCfg {
 		h.works[squash(w)] = true
 	}
 	h.infra = compileInfraRules(c.InfraRules)
+	h.onprem, h.def = c.InfraOnpremName, c.InfraDefault
 	return h
 }
 

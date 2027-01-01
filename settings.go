@@ -36,15 +36,17 @@ var reBundle = regexp.MustCompile(`^.*[^\s\[\]].*\[[^\[\]]*[^\s\[\]][^\[\]]*\]$`
 
 // Settings 는 화면의 설정이다. 한 번 저장하면 목록이 비어 있거나 false 여도 그대로 남는다.
 type Settings struct {
-	Target      int      `json:"target"`      // 하루 목표 시간(분)
-	TimeFormula string   `json:"timeFormula"` // 처리시간 칸에 넣을 공통 함수
-	Infra       []string `json:"infra"`       // 인프라구분 목록
-	Phrases     []string `json:"phrases"`     // 직접 등록한 자동완성 문구
-	Weights     []Weight `json:"weights"`     // 낱말의 가중치. 모든 상세 내용에 쓴다
-	Rules       []Rule   `json:"rules"`       // 문자열이 있으면 항목의 점수를 올리거나 내리는 조건
-	Ignore      []string `json:"ignore"`      // 점수를 매길 때 상세 내용에서 지울 문자열
-	UsePhrases  bool     `json:"usePhrases"`
-	UseHistory  bool     `json:"useHistory"`
+	Target          int      `json:"target"`          // 하루 목표 시간(분)
+	InfraOnpremName string   `json:"infraOnpremName"` // 온프레미스 값을 보이고 쓸 때의 글
+	InfraDefault    string   `json:"infraDefault"`    // 인프라구분 판단이 어려울 때 넣을 값(저장값)
+	TimeFormula     string   `json:"timeFormula"`     // 예전 판의 공통 처리시간 함수. 저장만 하고 어디에도 쓰지 않는다
+	Infra           []string `json:"infra"`           // 인프라구분 목록
+	Phrases         []string `json:"phrases"`         // 직접 등록한 자동완성 문구
+	Weights         []Weight `json:"weights"`         // 낱말의 가중치. 모든 상세 내용에 쓴다
+	Rules           []Rule   `json:"rules"`           // 문자열이 있으면 항목의 점수를 올리거나 내리는 조건
+	Ignore          []string `json:"ignore"`          // 점수를 매길 때 상세 내용에서 지울 문자열
+	UsePhrases      bool     `json:"usePhrases"`
+	UseHistory      bool     `json:"useHistory"`
 	// Bundles 는 "구분 세부내용 [묶음이름]" 줄이다. 표에서 묶음이름을 고르면 그 항목이 된다.
 	Bundles []string `json:"bundles"`
 	// Follow 는 "구분 탭 세부내용 탭 추가구분 탭 추가세부내용 [탭 작업내용]" 줄이다. 그 항목의 행 아래에 행을 더한다.
@@ -64,7 +66,7 @@ type Settings struct {
 
 // defaultSettings 는 설정을 저장한 적이 없을 때의 값이다.
 func defaultSettings() Settings {
-	return Settings{Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
+	return Settings{InfraOnpremName: infraOnprem, InfraDefault: infraOnprem, Target: defaultTarget, Infra: []string{}, Phrases: []string{}, Weights: []Weight{}, Rules: []Rule{}, Ignore: []string{},
 		UsePhrases: true, UseHistory: true, Local: []LocalWeights{}, Bundles: []string{}, Follow: []string{}, Repeat: []string{}, HostRules: []string{}, HostWorks: []string{}, InfraRules: []string{}, Skills: []string{}}
 }
 
@@ -81,6 +83,18 @@ func (d Data) Cfg() Settings {
 	c.HostRules = append([]string{}, c.HostRules...)
 	c.HostWorks = append([]string{}, c.HostWorks...)
 	c.InfraRules = append([]string{}, c.InfraRules...)
+	// 예전 설정 파일에는 두 값이 없고, 온프레미스 값이 On-Premises 로 저장돼 있다
+	if c.InfraOnpremName == "" {
+		c.InfraOnpremName = infraOnprem
+	}
+	if c.InfraDefault == "" {
+		c.InfraDefault = infraOnprem
+	}
+	for i, v := range c.Infra {
+		c.Infra[i] = canonInfra(v, c.InfraOnpremName)
+	}
+	c.Infra = append([]string{}, distinct(c.Infra)...)
+	canonInfraRules(c.InfraRules, c.InfraOnpremName)
 	c.Skills = append([]string{}, c.Skills...)
 	c.Phrases = append([]string{}, c.Phrases...)
 	c.Weights = append([]Weight{}, c.Weights...)
@@ -252,21 +266,57 @@ func fieldOf(err error) string {
 	return ""
 }
 
+// cleanInfraNames 는 온프레미스 표기와 판단이 어려울 때 넣을 값을 검사하고 정리한다. 빈 값은 On-Prem 이다.
+func cleanInfraNames(name, def string) (string, string, error) {
+	name, def = strings.TrimSpace(name), strings.TrimSpace(def)
+	for _, c := range []struct{ label, v string }{{"온프레미스 표기", name}, {"판단이 어려울 때 넣을 값", def}} {
+		if strings.ContainsAny(c.v, "\r\n\t") {
+			return "", "", fmt.Errorf("%s에는 줄바꿈과 탭을 넣을 수 없습니다", c.label)
+		}
+		if utf8.RuneCountInString(c.v) > maxInfraRunes {
+			return "", "", fmt.Errorf("%s는 %d자까지 넣을 수 있습니다", c.label, maxInfraRunes)
+		}
+	}
+	// 표의 [확인 필요] 표시와 구별할 수 없다
+	if infraKey(name) == infraKey(needCheck) || infraKey(def) == infraKey(needCheck) {
+		return "", "", fmt.Errorf("'%s'는 표의 표시에 쓰는 글이라 넣을 수 없습니다", needCheck)
+	}
+	if name == "" {
+		name = infraOnprem
+	}
+	// 다른 종류의 이름을 표기로 쓰면 그 종류가 온프레미스로 바뀌어 버린다
+	switch k := infraKey(name); {
+	case infraAlias[k] == infraCloud, infraAlias[k] == infraPrivate, k == infraKey(infraCloud), k == infraKey(infraPrivate), k == infraKey(infraMixed):
+		return "", "", fmt.Errorf("온프레미스 표기로 '%s'는 쓸 수 없습니다. 다른 종류를 뜻하는 글입니다", name)
+	}
+	if def == "" {
+		return name, infraOnprem, nil
+	}
+	if def = canonInfra(def, name); infraKey(def) == infraKey(infraMixed) {
+		return "", "", errors.New("판단이 어려울 때 넣을 값으로 OO 는 쓸 수 없습니다")
+	}
+	return name, def, nil
+}
+
 // NormalizeSettings 는 받은 설정을 검사하고 정리한다. 고칠 수 없는 값은 오류로 알린다. 오류는 fieldOf 로 카드를 알 수 있다.
 func NormalizeSettings(in Settings) (Settings, error) {
 	if in.Target < 1 || in.Target > maxMinutes {
 		return Settings{}, inField("time", fmt.Errorf("하루 목표 시간은 1~%d분 사이여야 합니다", maxMinutes))
 	}
 	f := strings.TrimSpace(in.TimeFormula)
-	if err := CheckFormula(f); err != nil {
-		return Settings{}, inField("time", fmt.Errorf("처리시간 함수: %w", err))
+	if CheckFormula(f) != nil {
+		f = "" // 쓰지 않는 값이라, 못 쓰는 글이 남아 있어도 저장을 막지 않는다
+	}
+	onprem, def, err := cleanInfraNames(in.InfraOnpremName, in.InfraDefault)
+	if err != nil {
+		return Settings{}, inField("infra", err)
 	}
 	infra, err := cleanList("인프라구분", in.Infra, maxInfra, maxInfraRunes)
 	if err != nil {
 		return Settings{}, inField("infra", err)
 	}
 	for i := range infra {
-		infra[i] = canonInfra(infra[i])
+		infra[i] = canonInfra(infra[i], onprem)
 	}
 	infra = append([]string{}, distinct(infra)...)
 	phrases, err := cleanList("자동완성 문구", in.Phrases, maxPhrases, maxPhraseRune)
@@ -338,7 +388,7 @@ func NormalizeSettings(in Settings) (Settings, error) {
 			return Settings{}, inField("infraRules", fmt.Errorf("호스트 모양과 인프라구분 두 칸이 필요합니다: %s", line))
 		}
 	}
-	infraRules = canonInfraRules(infraRules)
+	infraRules = canonInfraRules(infraRules, onprem)
 	skills, err := cleanList("/명령", in.Skills, maxBundles, maxBundleRunes)
 	if err != nil {
 		return Settings{}, inField("skills", err)
@@ -348,6 +398,6 @@ func NormalizeSettings(in Settings) (Settings, error) {
 			return Settings{}, inField("skills", fmt.Errorf("이름, 구분, 세부내용 세 칸이 필요합니다: %s", line))
 		}
 	}
-	return Settings{InfraRules: infraRules, Skills: skills, HostRules: hostRules, HostWorks: hostWorks, Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
+	return Settings{InfraOnpremName: onprem, InfraDefault: def, InfraRules: infraRules, Skills: skills, HostRules: hostRules, HostWorks: hostWorks, Follow: follow, Repeat: repeat, Bundles: bundles, Target: in.Target, TimeFormula: f, Infra: infra, Phrases: phrases, Weights: weights, Rules: rules, Ignore: ignore,
 		UsePhrases: in.UsePhrases, UseHistory: in.UseHistory, Local: local}, nil
 }

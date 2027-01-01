@@ -78,6 +78,14 @@ kbd{font-family:inherit}
 .src{color:#767e88}
 .back mark,mark.lg{border-radius:2px}
 .grid td.mark{min-width:0;padding:0 6px}
+/* 인프라구분을 추측으로 넣은 칸. 값을 가리지 않고 행 높이를 바꾸지 않게 값 옆에 둔다 */
+.grid td:has(>.why:not([hidden])){white-space:nowrap}
+.grid td:has(>.why:not([hidden]))>input{display:inline-block;vertical-align:middle}
+@supports (field-sizing:content){.grid td:has(>.why:not([hidden]))>input{width:auto;field-sizing:content}} /* 모르는 브라우저에서는 정해 둔 너비 그대로 */
+.grid:has(button.why:not([hidden])) .sent{min-width:156px} /* 표시 때문에 넓어진 만큼 작업내용에서 덜어 가로 스크롤을 막는다 */
+.grid td>button.why{height:20px;margin:0 2px;padding:0 2px;font-size:11px;font-weight:400;line-height:18px;vertical-align:middle;background:var(--warn);color:var(--warnink);border:1px solid #d9c46a;border-radius:2px}
+.grid td>button.why[hidden]{display:none}
+.foot .infra-need{font-size:13px;color:var(--warnink)}
 .tag,.grid td .tag{font-size:12px;font-weight:400;border-radius:2px;padding:1px 5px}
 /* 줄마다 반복되는 단추는 글자만 보이고, 올리면 단추가 된다 */
 .grid td.mark button,.grid td.act button{height:24px;padding:0 6px;font-size:12px;line-height:22px;border-color:transparent;background:transparent;color:#1746b8}
@@ -265,7 +273,7 @@ body.lock3 #step3 aside{top:0}
 :root .st .build{border:0;border-radius:0;margin:12px -14px 0;padding:12px 14px;background:#f7f8f9;border-top:1px solid var(--rule)}
 :root .st .build .step>b{color:var(--ink)}
 :root .st .card:has(>.build){padding-bottom:0}
-:root .st :is(.warnnote,.pick,.taught,.conflict,.fnbox){border-radius:0}
+:root .st :is(.warnnote,.pick,.taught,.conflict){border-radius:0}
 :root .st .conflict{margin:0;border-width:0 0 0 3px}
 :root .st #st-saveErr:empty{display:none}
 :root .st .pick{border-left:3px solid var(--good)}
@@ -336,3 +344,19 @@ body.lock3 #step3 aside{top:0}
 :root .grid.cs6 tbody tr>td:nth-child(8) input.need:not(:focus),
 :root .grid.cs7 tbody tr>td:nth-child(9) input.need:not(:focus),
 :root .grid.cs8 tbody tr>td:nth-child(10) input.need:not(:focus){background:transparent!important}
+
+/* 설정: 가르치기와 저장된 규칙. 카드 테두리까지 닿던 모양을 두 칸 안쪽에 맞춘다 */
+:root .st .teachcard{padding-bottom:14px}
+:root .st .teachcard h3{font-size:13px;margin:0 0 2px}
+:root .st .tright h4{margin-top:14px;padding-top:8px;border-top:1px solid var(--rule)}
+:root .st .slist{border:1px solid var(--rule2);margin-top:4px;padding:0 10px}
+:root .st .slist h4{margin:0 -10px;padding:3px 10px;border:0;border-bottom:1px solid var(--rule);background:var(--head);font-size:12px;position:sticky;top:0;z-index:2}
+:root .st .slist .note.nil{margin:6px 0}
+:root .st .slist .rule{padding:6px 0}
+:root .st .slist .rule.hit{box-shadow:-10px 0 #eaf4ee,10px 0 #eaf4ee}
+:root .st .slist .rule.new{background:#fff1b8;box-shadow:-10px 0 #fff1b8,10px 0 #fff1b8}
+:root .st .slist .rule{transition:background .6s,box-shadow .6s}
+@media(prefers-reduced-motion:reduce){:root .st .slist .rule{transition:none}}
+:root .st .tright .build{margin:8px 0 0;padding:8px 10px;border:1px solid var(--rule)}
+:root .st .filters button{border-radius:0;padding:0 9px}
+:root .st .filters button[aria-pressed=true]{background:var(--act);border-color:var(--act);color:#fff}

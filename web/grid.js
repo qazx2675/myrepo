@@ -8,6 +8,11 @@ const Grid = (() => {
   let tbody, panelTitle, panelMeta, panelText, panelNote, panelTest;
   let refs = [], labels = [];   // 기준표와 목록에 보일 이름("구분 · 세부내용")
   let infraList = [], pastInfra = []; // 설정의 인프라구분 목록, 과거 업무량에 나온 인프라구분
+  let infraMark = true;         // 호스트 이름으로 인프라구분 채우기가 켜져 있을 때만 [확인 필요]를 보인다
+  // 인프라구분을 추측으로 넣고 아직 확인하지 않은 행
+  const marked = r => infraMark && !r.raw && !!r.infraWhy;
+  // 사용자가 값을 정하면 추측 표시를 떼고, 끌어 판단이 다시 덮지 못하게 한다
+  const chosen = r => { r.infraWhy = ''; r.infraAuto = false; };
   let suggestOn = true, mismatchOn = true, reviewOn = false, undoPick = true, reasonOn = true; // 3번 화면에서 켜고 끄는 것과 최종 점검
   let uses = {};                // 묶음·인프라를 고른 횟수. 많이 쓴 것이 위에 온다
   const used = k => uses[k] || 0;
@@ -172,7 +177,7 @@ const Grid = (() => {
   }
 
   // ---------- 처리시간 칸 ----------
-  const FROM = {times: '시간표', ref: '기준표', common: '공통 함수', past: '과거 추정'};
+  const FROM = {times: '시간표', ref: '기준표', past: '과거 추정'};
   // 칸에 보일 글. 함수는 함수 두 글자만 보이고 식은 설명(title)과 고칠 때 보인다.
   function timeShown(r) {
     const p = Pure.parseTime(r.time);
@@ -201,6 +206,8 @@ const Grid = (() => {
     undo.dataset.act = 'undo';
     const tagManual = el('span', {className: 'tag g', textContent: '직접 추가'});
     const tagNote = el('span', {className: 'tag g'}), tagNoRef = el('span', {className: 'tag', textContent: '기준표에 없음'});
+    const why = el('button', {type: 'button', className: 'why', textContent: NEED, tabIndex: -1, hidden: true});
+    why.dataset.act = 'why';
     const time = input('time', '처리시간(분)'), tsrc = el('span', {className: 'src'});
     const add = el('button', {type: 'button', className: 'small ico', textContent: '＋', title: '아래에 행 추가 (Alt+Enter)'});
     add.dataset.act = 'add';
@@ -217,7 +224,7 @@ const Grid = (() => {
     item.setAttribute('aria-haspopup', 'listbox');
     const ui = r.ui = {tr, bundle, i: item, t, back, wrap, ok, tagGuess, tagMiss, tagDup, tagPast, tagManual, tagNote, tagNoRef, undo, mmok, noCell: el('td'), numCell: el('td'),
       date: input('date', '날짜'), infra: input('infra', '인프라구분'), user: input('user', '요청자'), dept: input('dept', '부서'),
-      time, tsrc, add, del, no: null};
+      time, tsrc, add, del, why, no: null};
     ui.date.maxLength = 10;
     ui.infra.maxLength = 50;
     ui.user.maxLength = ui.dept.maxLength = 200;
@@ -232,7 +239,7 @@ const Grid = (() => {
       ui.no.size = Math.max(10, String(r.no).length);
     }
     ui.numCell.append(ui.no);
-    tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra),
+    tr.append(el('td', {className: 'idx', textContent: index}), el('td', {className: 'bd'}, bundle), el('td', {}, ui.date), ui.numCell, el('td', {}, ui.infra, why),
       el('td', {}, item), el('td', {}, wrap), el('td', {className: 'tm'}, time, tsrc), el('td', {}, ui.user), el('td', {}, ui.dept),
       el('td', {className: 'mark'}, tagManual, tagMiss, tagNoRef, tagGuess, ok, tagDup, tagPast, tagNote, undo, mmok), el('td', {className: 'act'}, add, r.manual ? del : ''));
     tr._r = r;
@@ -280,7 +287,7 @@ const Grid = (() => {
     if (u.t.value !== r.text) u.t.value = r.text;
     if (!(P && P.input === u.i)) u.i.value = itemLabel(r); // 거르는 글을 치는 중이면 그대로 둔다
     showBundle(r);
-    const filled = r.raw && !r.blank; // 붙여넣은 행의 빈 칸은 노랗게 보인다
+    const filled = !!r.raw && !r.blank; // 붙여넣은 행의 빈 칸은 노랗게 보인다. !! 가 없으면 toggle 이 undefined 를 받아 뒤집는다
     u.date.classList.toggle('need', !validDate(r.date) && !r.blank);
     u.date.title = r.raw && !validDate(r.date) ? r.date : '';
     u.user.classList.toggle('need', !r.user.trim() && (!r.manual || filled));
@@ -293,6 +300,8 @@ const Grid = (() => {
     if (u.no.value !== r.no) u.no.value = r.no;
     if (r.manual) u.no.classList.toggle('need', filled && !r.no.trim());
     refreshTime(r);
+    u.why.hidden = !marked(r);
+    u.why.title = marked(r) ? `호스트 ${r.infraWhy === 'mixed' ? '종류가 섞여' : '규칙이 없어'} ${r.infra}(으)로 넣었습니다. 맞으면 누르세요.` : '';
     u.tagManual.hidden = !r.manual;
     setText(u.tagManual, r.gen ? '자동 추가' : !r.raw ? '직접 추가' : r.blank ? '빈 줄' : '붙여넣음');
     const note = r.raw ? [r.status, r.note].filter(Boolean).join(' / ') : '';
@@ -327,7 +336,7 @@ const Grid = (() => {
     u.time.classList.toggle('fn', p.ok && p.kind === 'fn');
     u.time.title = !p.ok ? p.msg : p.kind === 'fn' ? r.time : '';
     const from = r.edited.time ? '' : FROM[r.timeFrom] || '';
-    setText(u.tsrc, !p.ok ? '숫자나 =함수만' : none ? (r.blank ? '' : '없음') : from);
+    setText(u.tsrc, !p.ok ? '숫자만' : none ? (r.blank ? '' : '없음') : from);
     const cls = 'src' + (!p.ok ? ' err' : none ? ' none' : r.timeFrom === 'past' && !r.edited.time ? ' est' : '');
     if (u.tsrc.className !== cls) u.tsrc.className = cls;
   }
@@ -650,6 +659,7 @@ const Grid = (() => {
       input.value = r.infra = e.i;
       countInfra(input);
       r.edited.infra = true;
+      chosen(r);
       applyInfra(r);
       refresh(r);
       hooks.changed(r);
@@ -871,7 +881,7 @@ const Grid = (() => {
   }
 
   const copySpan = v => v ? [...v] : v;
-  const snapshotRow = r => ({date: r.date, no: r.no, infra: r.infra, user: r.user, dept: r.dept, text: r.text, auto: (r.auto || []).map(copySpan), inf: copySpan(r.inf),
+  const snapshotRow = r => ({date: r.date, no: r.no, infra: r.infra, infraWhy: r.infraWhy || '', user: r.user, dept: r.dept, text: r.text, auto: (r.auto || []).map(copySpan), inf: copySpan(r.inf),
     time: r.time, timeFrom: r.timeFrom, ref: r.ref, gubun: r.gubun, sub: r.sub, unsure: r.unsure, ok: r.ok, undo: r.undo, edited: {...r.edited}});
 
   // 위 행 from 의 c 칸 값을 r 에 넣는다. 바꿨으면 true.
@@ -904,7 +914,7 @@ const Grid = (() => {
     } else {
       r[c] = from[c];
       r.edited[c] = true;
-      if (c === 'infra') applyInfra(r);
+      if (c === 'infra') { chosen(r); applyInfra(r); }
     }
     return true;
   }
@@ -1178,7 +1188,7 @@ const Grid = (() => {
       hooks.bundle(r, refs[i]);
       return true;
     }
-    if (cellText(r, c) === v) return false;
+    if (cellText(r, c) === v && !(c === 'infra' && r.infraWhy)) return false; // 같은 값을 다시 넣어도 확인한 것이다
     const prev = r.date;
     if (c === 't') {
       r.auto = shiftAuto(r.auto, r.text, v);
@@ -1196,7 +1206,7 @@ const Grid = (() => {
     } else {
       r[c] = v;
       r.edited[c] = true;
-      if (c === 'infra') { box.value = v; countInfra(box); applyInfra(r); }
+      if (c === 'infra') { box.value = v; countInfra(box); chosen(r); applyInfra(r); }
     }
     refresh(r);
     hooks.changed(r, c === 'date' ? prev : undefined);
@@ -1357,6 +1367,7 @@ const Grid = (() => {
       prev = r[c];
       r[c] = t.value;
       r.edited[c] = true;
+      if (c === 'infra') chosen(r);
       if (c === 'infra' && !e.isComposing) applyInfra(r); // 조합 중에는 끝난 뒤에 넣는다
       if (c === 'infra' && P && P.input === t) openPop(r, 'infra', t, t.value); // 열려 있으면 거른다
     } else return;
@@ -1396,6 +1407,13 @@ const Grid = (() => {
     if (!b) return;
     const r = b.closest('tr')._r;
     if (b.dataset.act === 'add') { hooks.add(r); return; }
+    if (b.dataset.act === 'why') { // 넣은 값이 맞다
+      undoable([r], () => { chosen(r); r.edited.infra = true; return true; });
+      refresh(r);
+      hooks.changed(r);
+      r.ui.infra.focus();
+      return;
+    }
     if (b.dataset.act === 'mmok') { r.mmOk = r.ref.gubun + '\u0001' + r.ref.detail + '\u0001' + r.text; refresh(r); return; }
     if (b.dataset.act === 'del') {
       if (b.dataset.ask) { clearTimeout(+b.dataset.ask); hooks.remove(r); return; }
@@ -1429,6 +1447,7 @@ const Grid = (() => {
     if (e.type === 'compositionend' && e.target.dataset.c === 'infra') { // 조합이 끝난 인프라 값을 글에 넣는다
       const r = e.target.closest('tr')._r;
       r.infra = e.target.value;
+      chosen(r);
       applyInfra(r);
       refresh(r);
       hooks.changed(r);
@@ -1503,6 +1522,7 @@ const Grid = (() => {
     setSkills(lines) { skillLines = Array.isArray(lines) ? lines.filter(v => typeof v === 'string') : []; },
     setUndoPick(on) { undoPick = on; },
     setReason(on) { reasonOn = on; for (const r of rows) if (r.ui) refresh(r); },
+    setInfraMark(on) { infraMark = on; for (const r of rows) if (r.ui) refresh(r); },
     setSuggest(on) { suggestOn = on; if (!on && P && P.kind === 'sug') closePop(false); },
     setMismatch(on) { mismatchOn = on; for (const r of rows) if (r.ui) refresh(r); },
     setReview(on) { reviewOn = on; for (const r of rows) if (r.ui) { r.ui.paintKey = null; refresh(r); } },
@@ -1579,14 +1599,15 @@ const Grid = (() => {
     },
     setFilter(on) { only = on; applyFilter(false); },
     counts() {
-      let bad = 0, left = 0, markers = 0, unsure = 0;
+      let bad = 0, left = 0, markers = 0, unsure = 0, infra = 0;
       for (const r of rows) {
         if (r.bad) bad++;
         if (r.left) { left++; markers += r.left; }
         if (r.unsure && r.ref) unsure++;
+        if (marked(r)) infra++;
       }
-      return {total: rows.length, bad, left, markers, unsure};
+      return {total: rows.length, bad, left, markers, unsure, infra};
     },
-    applyInfra, validDate, sameRef, leftover, markerSpans, evalRow, NEED,
+    marked, applyInfra, validDate, sameRef, leftover, markerSpans, evalRow, NEED,
   };
 })();

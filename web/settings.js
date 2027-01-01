@@ -9,7 +9,7 @@ const Settings = (() => {
     if (text != null) e.textContent = text;
     return e;
   };
-  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '처리시간 함수와 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', infraRules: '인프라구분 규칙', skills: '/명령', uses: '묶음·인프라 사용 횟수', local: '한 글에만 쓰는 가중치·예외', learned: '확인해서 학습한 작업', features: '켜고 끈 자동 기능'};
+  const NAMES = {rules: '조건별 점수 규칙', weights: '단어 가중치', ignore: '제외 단어', infra: '인프라구분', phrases: '직접 지정 문구', time: '날짜별 목표 시간', bundles: '묶음', follow: '아래 행 자동 추가', repeat: '반복 추가', hostRules: '호스트 이름 규칙', hostWorks: '호스트를 넣을 작업내용', infraRules: '인프라구분 규칙', skills: '/명령', uses: '묶음·인프라 사용 횟수', local: '한 글에만 쓰는 가중치·예외', learned: '확인해서 학습한 작업', features: '켜고 끈 자동 기능'};
   const MAX_FILE = 4 << 20;
 
   let cur = null;          // 서버가 확인해 준 설정과 번호(rev), 백업 여부, 기준표 수, 없는 항목
@@ -26,10 +26,10 @@ const Settings = (() => {
   let testSeq = 0, testTimer = 0, inputTimer = {};
   let pendingFile = null, pendingInfo = null;
 
-  const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, phrases: c.phrases, weights: c.weights,
+  const plain = c => structuredClone({target: c.target, timeFormula: c.timeFormula, infra: c.infra, infraOnpremName: c.infraOnpremName, infraDefault: c.infraDefault, phrases: c.phrases, weights: c.weights,
     rules: c.rules, ignore: c.ignore, usePhrases: c.usePhrases, useHistory: c.useHistory, local: c.local, bundles: c.bundles || [], follow: c.follow || [], repeat: c.repeat || [], hostRules: c.hostRules || [], hostWorks: c.hostWorks || [], infraRules: c.infraRules || [], skills: c.skills || []});
   // 목록·점수에 영향이 있는 값. 이 값이 바뀌었으면 돌아갈 때 행을 다시 제안한다.
-  const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local]);
+  const fingerprint = c => JSON.stringify([c.rules, c.weights, c.ignore, c.target, c.timeFormula, c.local, c.infraOnpremName, c.infraDefault]);
   // 모든 상세 내용의 점수에 영향이 있는 값. 바꾸기 전에 다른 글의 변화를 본다.
   const shared = c => JSON.stringify([c.rules, c.weights, c.ignore]);
 
@@ -56,7 +56,13 @@ const Settings = (() => {
     s.className = 'savestate' + (kind ? ' ' + kind : '');
   }
   function showErr(field, msg) {
-    for (const p of document.querySelectorAll('#settingsView [data-err]')) p.textContent = p.dataset.err === field ? msg : p.textContent;
+    for (const p of document.querySelectorAll('#settingsView [data-err]')) {
+      if (p.dataset.err !== field) continue;
+      p.textContent = msg;
+      // 골라 보기로 가려진 묶음의 오류는 그 묶음을 보이게 한다
+      const g = msg && p.closest('[data-group][hidden]');
+      if (g) setFilter(g.dataset.group === 'rules' ? 'score' : g.dataset.group);
+    }
   }
   function clearErr(field) { showErr(field, ''); }
   function clearAllErr() { for (const p of document.querySelectorAll('#settingsView [data-err]')) p.textContent = ''; $('saveErr').textContent = ''; }
@@ -365,11 +371,23 @@ const Settings = (() => {
     return s;
   }
 
+  // '가르치기' 버튼이 만드는 모양이면 가르친 글로 본다. 따로 저장하는 값은 없다
+  const isTaught = r => r.mode === 'all' && r.points === 100 && !!r.detail && r.words.length >= 1 && r.words.length <= 2;
+
   function renderRules() {
-    const box = $('rules');
+    const box = $('rules'), top = box.scrollTop;
     ruleEls = [];
-    const frag = document.createDocumentFragment();
-    if (!cur.rules.length) frag.append(h('p', 'note', '규칙이 없습니다. 아래에서 추가하세요.'));
+    const part = (kind, title, empty) => {
+      const d = h('div', 'sub');
+      d.dataset.kind = kind;
+      d.hidden = filter !== 'all' && filter !== kind; // 스크롤 자리를 되돌리기 전에 가려 둔다
+      const none = h('p', 'note nil', empty);
+      none.hidden = true; // applyFilter 가 비었을 때만 보인다. 늦게 숨기면 목록의 스크롤 자리가 밀린다
+      d.append(h('h4', '', title), none);
+      return d;
+    };
+    const taughtBox = part('taught', '가르친 글', '가르친 글이 없습니다. \'가르치기\'에 글을 붙여넣고 [이 항목이 맞음]을 누르면 여기에 쌓입니다.');
+    const scoreBox = part('score', '점수 규칙', '점수 규칙이 없습니다. 아래에서 추가합니다.');
     cur.rules.forEach((r, i) => {
       const d = h('div', 'rule' + (r.on ? '' : ' off')), sw = h('span', 'sw'), c = h('input'), x = h('button', '', '삭제');
       c.type = 'checkbox';
@@ -384,11 +402,61 @@ const Settings = (() => {
       x.onclick = () => mutate(n => { const k = n.rules.findIndex(y => same(y, r)); if (k >= 0) n.rules.splice(k, 1); }, 'rules');
       const say = sentence(r);
       if (cur.refCount > 0 && cur.unknown.includes(i)) say.append(h('span', 'unk', '기준표에 없는 항목'));
+      if (isTaught(r)) say.append(h('span', 'tagx', '가르친 글'));
+      if (mark && same(r, mark)) d.classList.add('new'); // 다시 그려도 칠이 남는다
       d.append(sw, say, x);
-      frag.append(d);
+      (isTaught(r) ? taughtBox : scoreBox).append(d);
       ruleEls.push(d);
     });
-    box.replaceChildren(frag);
+    box.replaceChildren(taughtBox, scoreBox);
+    box.scrollTop = top; // 켜고 끄거나 지워도 보던 자리를 지킨다
+  }
+
+  // ---------- 저장된 규칙 골라 보기 ----------
+
+  let filter = 'all', mark = null, markTimer = null; // mark: 방금 더한 규칙
+
+  function setFilter(f) {
+    filter = f;
+    $('rules').scrollTop = 0;
+    applyFilter();
+  }
+
+  // 그리기는 늘 모두 하고 여기서는 가리기만 한다. 그래야 시험 결과의 표시 순서가 어긋나지 않는다
+  function applyFilter() {
+    const taught = cur.rules.filter(isTaught).length;
+    const n = {taught, score: cur.rules.length - taught,
+      weight: cur.weights.length + cur.local.reduce((a, l) => a + (l.weights.length || 1), 0), ignore: cur.ignore.length};
+    n.all = n.taught + n.score + n.weight + n.ignore;
+    for (const b of $('filters').children) {
+      b.setAttribute('aria-pressed', String(b.dataset.f === filter));
+      b.querySelector('b').textContent = n[b.dataset.f];
+    }
+    for (const g of document.querySelectorAll('#settingsView [data-group]')) {
+      g.hidden = filter !== 'all' && (g.dataset.group === 'rules' ? filter !== 'taught' && filter !== 'score' : filter !== g.dataset.group);
+    }
+    for (const d of $('rules').children) {
+      d.hidden = filter !== 'all' && filter !== d.dataset.kind;
+      d.querySelector('.nil').hidden = !!n[d.dataset.kind];
+    }
+    for (const p of document.querySelectorAll('#settingsView [data-empty]')) p.hidden = filter !== p.dataset.empty || !!n[p.dataset.empty];
+    $('build').hidden = filter === 'taught';
+    $('taughtHint').hidden = filter !== 'taught' || !taught;
+  }
+
+  // 방금 더했거나 이미 있던 규칙을 목록 안에서 보이게 하고 잠깐 칠한다. 화면 전체는 움직이지 않는다
+  function showRule(rule) {
+    const at = cur.rules.reduce((a, x, i) => sameRule(x, rule) && (a < 0 || x.points === rule.points) ? i : a, -1);
+    if (at < 0) return;
+    const kind = isTaught(cur.rules[at]) ? 'taught' : 'score';
+    if (filter !== 'all' && filter !== kind) setFilter(kind);
+    for (const e of ruleEls) e.classList.remove('new');
+    mark = cur.rules[at];
+    clearTimeout(markTimer);
+    markTimer = setTimeout(() => { mark = null; for (const e of ruleEls) e.classList.remove('new'); }, 4000);
+    const el = ruleEls[at], list = $('rules');
+    el.classList.add('new');
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - el.offsetHeight) / 2;
   }
 
   function renderOther() {
@@ -441,22 +509,32 @@ const Settings = (() => {
     }));
   }
 
+  // 고르는 값은 저장값(온프레미스는 On-Prem) 그대로 두고, 보이는 글만 설정의 표기로 바꾼다
+  function renderDefault() {
+    const vals = [...Pure.INFRA, ...cur.infra, ...(cur.infraRules || []).map(line => line.split('\t')[1] || ''), cur.infraDefault];
+    const list = new Map(vals.filter(Boolean).map(v => [Pure.canonInfra(v), v]));
+    $('fDef').replaceChildren(...[...list].map(([shown, v]) => { const o = h('option', '', shown); o.value = v; return o; }));
+    $('fDef').value = list.get(Pure.canonInfra(cur.infraDefault));
+  }
+
   function render() {
     renderRules();
     chips('newWords', words, v => v, v => { words = words.filter(w => w !== v); render(); });
     renderLocal();
     chips('weights', cur.weights, v => v.word + ' ×' + v.value, v => mutate(n => { n.weights = n.weights.filter(w => w.word !== v.word); }, 'weights', v.word));
     chips('hostRule', cur.hostRules || [], v => v, v => mutate(n => { n.hostRules = n.hostRules.filter(w => w !== v); }, 'hostRules'));
-    for (const id of ['infraRule', 'infraRule4']) chips(id, cur.infraRules || [], v => v.replace('\t', ' → '), v => mutate(n => { n.infraRules = n.infraRules.filter(w => w !== v); }, 'infraRules'));
+    for (const id of ['infraRule', 'infraRule4']) chips(id, cur.infraRules || [], v => v.replace(/\t(.*)/, (_, val) => ' → ' + Pure.canonInfra(val)), v => mutate(n => { n.infraRules = n.infraRules.filter(w => w !== v); }, 'infraRules'));
     chips('hostWork', cur.hostWorks || [], v => v, v => mutate(n => { n.hostWorks = n.hostWorks.filter(w => w !== v); }, 'hostWorks'));
     $('hWorks').replaceChildren(...[...new Set(baseRefs.map(x => x.template).filter(Boolean))].map(t => { const o = h('option'); o.value = t; return o; }));
     chips('ignore', cur.ignore, v => v, v => mutate(n => { n.ignore = n.ignore.filter(w => w !== v); }, 'ignore'));
-    chips('infra', cur.infra, v => v, v => mutate(n => { n.infra = n.infra.filter(w => w !== v); }, 'infra'));
+    chips('infra', cur.infra, v => Pure.canonInfra(v), v => mutate(n => { n.infra = n.infra.filter(w => w !== v); }, 'infra'));
     chips('phrase', cur.phrases, v => v, v => mutate(n => { n.phrases = n.phrases.filter(w => w !== v); }, 'phrases'));
     $('usePhrases').checked = cur.usePhrases;
     $('useHistory').checked = cur.useHistory;
     if (document.activeElement !== $('target')) $('target').value = cur.target;
-    if (document.activeElement !== $('fn')) $('fn').value = cur.timeFormula;
+    if (document.activeElement !== $('fName')) $('fName').value = cur.infraOnpremName;
+    renderDefault();
+    applyFilter();
     $('undo').hidden = !cur.hasBackup;
     renderItems();
     renderBundles();
@@ -762,11 +840,12 @@ const Settings = (() => {
     const r = await call('teachWords', {detail: $('text').value, gubun, item: detail});
     if (!r.ok) { taughtSay(r.data.error, false); return; }
     const words = r.data.words.slice(0, 2);
-    if (!words.length) { taughtSay('이 글에서 배울 낱말을 찾지 못했습니다. 1번 카드에서 직접 규칙을 추가하세요.', false); return; }
+    if (!words.length) { taughtSay('이 글에서 배울 낱말을 찾지 못했습니다. \'저장된 규칙\'의 점수 규칙에서 직접 추가하세요.', false); return; }
     const rule = {on: true, words, mode: 'all', gubun, detail, points: 100};
-    if ((cur.rules || []).some(x => sameRule(x, rule))) { taughtSay('이미 배운 내용입니다.', false); return; }
+    if ((cur.rules || []).some(x => sameRule(x, rule))) { taughtSay('이미 배운 내용입니다.', false); showRule(rule); return; }
     if (!await mutate(n => n.rules.push(rule), 'rules')) return;
     taught = rule;
+    showRule(rule);
     taughtSay(`학습했습니다: "${words.join('", "')}" 이(가) 있으면 "${gubun} · ${detail}" 로 추천합니다.`, true);
   }
 
@@ -807,6 +886,7 @@ const Settings = (() => {
   const dup = (list, v) => list.some(x => lower(x) === lower(v));
 
   function wire() {
+    for (const b of $('filters').children) b.onclick = () => setFilter(b.dataset.f);
     $('saveB').onclick = saveBundles;
     wireAuto();
     $('clearB').onclick = () => { if (confirm(`묶음 ${(cur.bundles || []).length}줄을 모두 지울까요?`)) mutate(n => { n.bundles = []; }, 'bundles'); };
@@ -818,9 +898,9 @@ const Settings = (() => {
       err.textContent = !words.length ? '찾을 문자열을 하나 이상 넣으세요.' : !(n >= 1 && n <= 100) ? '점수는 1부터 100까지 넣으세요.' : !sel ? '항목을 고르세요.' : '';
       if (err.textContent) { render(); return; }
       const it = items[Number(sel.slice(1))], whole = sel[0] === 'g', list = words.slice();
-      const ok = await mutate(nx => nx.rules.push({on: true, words: list, mode: $('mode').value, gubun: it.gubun, detail: whole ? '' : it.detail,
-        points: n * Number($('sign').value)}), 'rules');
-      if (ok) { words = []; render(); toast('규칙을 추가했습니다'); }
+      const rule = {on: true, words: list, mode: $('mode').value, gubun: it.gubun, detail: whole ? '' : it.detail, points: n * Number($('sign').value)};
+      const ok = await mutate(nx => nx.rules.push(rule), 'rules');
+      if (ok) { words = []; render(); showRule(rule); toast('규칙을 추가했습니다'); }
     };
     listAdder('addI', 'iWord', 'ignore', (n, v) => { if (!dup(n.ignore, v)) n.ignore.push(v); });
     listAdder('addH', 'hWord', 'hostRules', (n, v) => { if (!dup(n.hostRules, v)) n.hostRules.push(v); });
@@ -849,7 +929,7 @@ const Settings = (() => {
       if (!v) return;
       let word = v, change = n => { n.weights = withWeight(n.weights, v, value); };
       if ($('wScope').value === 'one') {
-        if (!text.trim()) { showErr('weights', '3번 칸에 테스트할 상세 내용을 먼저 넣으세요.'); return; }
+        if (!text.trim()) { showErr('weights', '\'가르치기\'에 테스트할 상세 내용을 먼저 넣으세요.'); return; }
         const r = await call('settings/test', {settings: plain(cur), text}); // 화면의 지문은 늦게 바뀔 수 있어 지금 글로 다시 묻는다
         if (!r.ok) { showErr('weights', r.data.error); return; }
         word = '';
@@ -867,14 +947,21 @@ const Settings = (() => {
         if (!await mutate(n => { n[key] = v; }, 'phrases')) $(id).checked = cur[key];
       };
     }
-    // 숫자와 함수는 입력을 멈추면(또는 칸을 벗어나면) 저장한다. 거절되어도 친 글은 그대로 남는다.
+    // 숫자는 입력을 멈추면(또는 칸을 벗어나면) 저장한다. 거절되어도 친 글은 그대로 남는다.
     const field = (id, apply) => {
       const send = () => { clearTimeout(inputTimer[id]); mutate(apply, 'time'); };
       $(id).addEventListener('input', () => { clearTimeout(inputTimer[id]); inputTimer[id] = setTimeout(send, 700); });
       $(id).addEventListener('change', send);
     };
     field('target', n => { n.target = Math.round(Number($('target').value)); });
-    field('fn', n => { n.timeFormula = $('fn').value; });
+    // 표기는 칸을 벗어날 때만 저장한다. 치다 만 글이 저장되면 그 글도 온프레미스로 읽히게 된다. 저장 뒤(거절 포함)에는 저장된 값을 다시 보인다: Enter 는 칸에 남아 render 가 건너뛴다
+    for (const [id, key] of [['fName', 'infraOnpremName'], ['fDef', 'infraDefault']]) {
+      $(id).addEventListener('change', async () => {
+        const v = $(id).value;
+        await mutate(n => { n[key] = v; }, 'infra');
+        if (cur) { $('fName').value = cur.infraOnpremName; renderDefault(); }
+      });
+    }
     $('text').addEventListener('input', () => { $('taught').hidden = true; scheduleTest(); });
     $('untaught').onclick = untaughtTest;
     $('teach').onclick = () => { const v = $('otherItem').value; if (!v) return; const it = items[Number(v)]; teachTest(it.gubun, it.detail); };
@@ -952,12 +1039,9 @@ const Settings = (() => {
     const ul = h('ul');
     for (const p of r.data.parts) ul.append(h('li', '', `${p.name} ${p.count}개 (새로 ${p.add}개, 지금 ${p.have}개)`));
     const t = r.data.time;
-    if (t) ul.append(h('li', '', `${NAMES.time}: 목표 ${t.target}분 (지금 ${t.curTarget}분)` + (t.formula ? ', 공통 함수 있음' : '')));
+    if (t) ul.append(h('li', '', `${NAMES.time}: 목표 ${t.target}분 (지금 ${t.curTarget}분)`));
+    for (const n of r.data.infraNames) ul.append(h('li', '', `${n.label}: ${n.value} (지금 ${n.cur})`));
     box.append(ul);
-    const hasFn = !!(t && t.formula);
-    $('impFormula').hidden = !hasFn;
-    $('impUseFn').checked = false;
-    if (hasFn) $('impFn').textContent = t.formula;
     document.querySelector('input[name=st-how][value=merge]').checked = true;
     $('impErr').textContent = '';
     showImpState();
@@ -971,7 +1055,6 @@ const Settings = (() => {
     const msg = replace ? info.replaceError : info.mergeError;
     $('impErr').textContent = msg;
     $('doImp').disabled = !!msg;
-    $('impFnNote').textContent = replace ? '선택하면 지금 공통 함수가 이 함수로 바뀝니다.' : '선택해도 지금 공통 함수가 비어 있을 때만 채웁니다. 목표 시간은 합치기에서는 바뀌지 않습니다.';
   }
 
   async function doImport() {
@@ -979,7 +1062,7 @@ const Settings = (() => {
     $('doImp').disabled = true;
     const p = queue.then(async () => {
       if (conflict) return null;
-      const q = `how=${how()}&formula=${$('impUseFn').checked && !$('impFormula').hidden ? 1 : 0}&rev=${cur.rev}`;
+      const q = `how=${how()}&rev=${cur.rev}`;
       return call('settings/import/apply?' + q, pendingFile, true);
     });
     queue = p.catch(() => {});
@@ -1037,7 +1120,6 @@ const Settings = (() => {
   // 돌아가면서 점수에 영향이 있는 설정이 바뀌었으면 행을 한 번만 다시 제안한다. 고친 행은 그대로 남는다.
   async function close() {
     clearTimeout(inputTimer.target);
-    clearTimeout(inputTimer.fn);
     await settle();
     document.getElementById('settingsView').hidden = true;
     document.getElementById('mainView').hidden = false;

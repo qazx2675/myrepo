@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ const (
 // shareParts 는 설정 파일에 넣을 수 있는 부분이다. 화면의 이름과 같다.
 var shareParts = []struct{ Key, Name string }{
 	{"rules", "조건별 점수 규칙"}, {"weights", "단어 가중치"}, {"ignore", "제외 단어"},
-	{"infra", "인프라구분"}, {"phrases", "직접 지정 문구"}, {"time", "처리시간 함수와 목표 시간"},
+	{"infra", "인프라구분"}, {"phrases", "직접 지정 문구"}, {"time", "날짜별 목표 시간"},
 	{"bundles", "묶음"}, {"follow", "아래 행 자동 추가"}, {"repeat", "반복 추가"},
 	{"hostRules", "호스트 이름 규칙"}, {"hostWorks", "호스트를 넣을 작업내용"}, {"infraRules", "인프라구분 규칙"}, {"skills", "/명령"},
 	{"uses", "묶음·인프라 사용 횟수"},
@@ -250,31 +251,33 @@ type sharePhrases struct {
 }
 
 type shareTime struct {
-	Target  int    `json:"target"`
-	Formula string `json:"formula"`
+	Target int `json:"target"` // 예전 파일의 formula 는 읽지 않는다
 }
 
 // shareFile 은 설정 파일의 내용이다. 고른 부분만 nil 이 아니다.
 type shareFile struct {
-	Kind       string          `json:"kind"`
-	Version    int             `json:"version"`
-	Rules      *[]Rule         `json:"rules,omitempty"`
-	Weights    *[]Weight       `json:"weights,omitempty"`
-	Ignore     *[]string       `json:"ignore,omitempty"`
-	Infra      *[]string       `json:"infra,omitempty"`
-	Phrases    *sharePhrases   `json:"phrases,omitempty"`
-	Time       *shareTime      `json:"time,omitempty"`
-	Bundles    *[]string       `json:"bundles,omitempty"`
-	Follow     *[]string       `json:"follow,omitempty"`
-	Repeat     *[]string       `json:"repeat,omitempty"`
-	HostRules  *[]string       `json:"hostRules,omitempty"`
-	HostWorks  *[]string       `json:"hostWorks,omitempty"`
-	InfraRules *[]string       `json:"infraRules,omitempty"`
-	Skills     *[]string       `json:"skills,omitempty"`
-	Uses       *map[string]int `json:"uses,omitempty"`
-	Local      *[]LocalWeights `json:"local,omitempty"`
-	Learned    *[]Learned      `json:"learned,omitempty"`  // 설정이 아니라 자료 파일의 학습 기록이다
-	Features   *[]string       `json:"features,omitempty"` // 화면에서 끈 자동 기능
+	Kind    string    `json:"kind"`
+	Version int       `json:"version"`
+	Rules   *[]Rule   `json:"rules,omitempty"`
+	Weights *[]Weight `json:"weights,omitempty"`
+	Ignore  *[]string `json:"ignore,omitempty"`
+	Infra   *[]string `json:"infra,omitempty"`
+	// 인프라 항목과 함께 다닌다. 예전 판이 infra 목록을 읽을 수 있게 따로 둔다
+	InfraOnpremName *string         `json:"infraOnpremName,omitempty"`
+	InfraDefault    *string         `json:"infraDefault,omitempty"`
+	Phrases         *sharePhrases   `json:"phrases,omitempty"`
+	Time            *shareTime      `json:"time,omitempty"`
+	Bundles         *[]string       `json:"bundles,omitempty"`
+	Follow          *[]string       `json:"follow,omitempty"`
+	Repeat          *[]string       `json:"repeat,omitempty"`
+	HostRules       *[]string       `json:"hostRules,omitempty"`
+	HostWorks       *[]string       `json:"hostWorks,omitempty"`
+	InfraRules      *[]string       `json:"infraRules,omitempty"`
+	Skills          *[]string       `json:"skills,omitempty"`
+	Uses            *map[string]int `json:"uses,omitempty"`
+	Local           *[]LocalWeights `json:"local,omitempty"`
+	Learned         *[]Learned      `json:"learned,omitempty"`  // 설정이 아니라 자료 파일의 학습 기록이다
+	Features        *[]string       `json:"features,omitempty"` // 화면에서 끈 자동 기능
 }
 
 // handleSettingsExport 는 저장된 설정에서 고른 부분만 파일 내용으로 만든다.
@@ -300,11 +303,11 @@ func (s *Server) handleSettingsExport(w http.ResponseWriter, r *http.Request) {
 		case "ignore":
 			out.Ignore = &cfg.Ignore
 		case "infra":
-			out.Infra = &cfg.Infra
+			out.Infra, out.InfraOnpremName, out.InfraDefault = &cfg.Infra, &cfg.InfraOnpremName, &cfg.InfraDefault
 		case "phrases":
 			out.Phrases = &sharePhrases{cfg.Phrases, cfg.UsePhrases, cfg.UseHistory}
 		case "time":
-			out.Time = &shareTime{cfg.Target, cfg.TimeFormula}
+			out.Time = &shareTime{cfg.Target}
 		case "bundles":
 			out.Bundles = &cfg.Bundles
 		case "follow":
@@ -454,6 +457,49 @@ func parseShare(b []byte) (*shareFile, error) {
 		}
 		*l.dst = &v
 	}
+	// 파일의 값을 저장값으로 맞춘다. 예전 파일의 On-Premises 가 새 값으로 겹쳐 세어지지 않게 한다
+	opName := ""
+	for _, l := range []struct {
+		key string
+		dst **string
+	}{{"infraOnpremName", &f.InfraOnpremName}, {"infraDefault", &f.InfraDefault}} {
+		if !present(l.key) {
+			continue
+		}
+		var v string
+		if json.Unmarshal(raw[l.key], &v) != nil {
+			return nil, badFile("파일의 '인프라구분' 항목 형식이 맞지 않습니다")
+		}
+		*l.dst = &v
+	}
+	if f.InfraOnpremName != nil || f.InfraDefault != nil {
+		var in, def string
+		if f.InfraOnpremName != nil {
+			in = *f.InfraOnpremName
+		}
+		if f.InfraDefault != nil {
+			def = *f.InfraDefault
+		}
+		n, d, err := cleanInfraNames(in, def)
+		if err != nil {
+			return nil, wrap("infra", err)
+		}
+		if f.InfraOnpremName != nil {
+			f.InfraOnpremName, opName = &n, n
+		}
+		if f.InfraDefault != nil {
+			f.InfraDefault = &d
+		}
+	}
+	if f.Infra != nil {
+		for i, v := range *f.Infra {
+			(*f.Infra)[i] = canonInfra(v, opName)
+		}
+		*f.Infra = distinct(*f.Infra)
+	}
+	if f.InfraRules != nil {
+		canonInfraRules(*f.InfraRules, opName)
+	}
 	if present("phrases") {
 		var v sharePhrases
 		if err = typed("phrases", &v); err != nil {
@@ -469,12 +515,8 @@ func parseShare(b []byte) (*shareFile, error) {
 		if err = typed("time", &v); err != nil {
 			return nil, err
 		}
-		v.Formula = strings.TrimSpace(v.Formula)
 		if v.Target < 1 || v.Target > maxMinutes {
 			return nil, wrap("time", fmt.Errorf("하루 목표 시간은 1~%d분 사이여야 합니다", maxMinutes))
-		}
-		if err = CheckFormula(v.Formula); err != nil {
-			return nil, wrap("time", fmt.Errorf("처리시간 함수: %w", err))
 		}
 		f.Time = &v
 	}
@@ -563,9 +605,9 @@ func learnedKey(l Learned) string {
 func weightKey(w Weight) string { return foldText(w.Word) }
 
 // applyShare 는 설정 파일을 지금 설정에 합치거나(merge) 파일에 든 부분만 바꾼 결과를 준다. 저장하지 않는다.
-// 합치기는 내 값이 이긴다. 처리시간은 내 목표 시간을 두고, 공통 함수는 formula 를 골랐고 내 함수가 비어 있을 때만 채운다.
-// 바꾸기는 파일에 든 부분을 그대로 쓰되, 공통 함수는 formula 를 골랐을 때만 바꾼다.
-func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings, error) {
+// 합치기는 내 값이 이긴다. 목표 시간, 온프레미스 표기, 판단이 어려울 때 넣을 값은 내 것을 둔다.
+// 바꾸기는 파일에 든 부분을 그대로 쓴다.
+func applyShare(cur Settings, f *shareFile, how string) (Settings, error) {
 	out := cur
 	merge := how == "merge"
 	if f.Local != nil {
@@ -618,16 +660,15 @@ func applyShare(cur Settings, f *shareFile, how string, formula bool) (Settings,
 			out.Phrases, out.UsePhrases, out.UseHistory = f.Phrases.Items, f.Phrases.UsePhrases, f.Phrases.UseHistory
 		}
 	}
-	if f.Time != nil {
-		if merge {
-			if formula && cur.TimeFormula == "" {
-				out.TimeFormula = f.Time.Formula
-			}
-		} else {
+	if !merge {
+		if f.Time != nil {
 			out.Target = f.Time.Target
-			if formula {
-				out.TimeFormula = f.Time.Formula
-			}
+		}
+		if f.InfraOnpremName != nil {
+			out.InfraOnpremName = *f.InfraOnpremName
+		}
+		if f.InfraDefault != nil {
+			out.InfraDefault = *f.InfraDefault
 		}
 	}
 	res, err := NormalizeSettings(out)
@@ -723,12 +764,24 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 		out["parts"] = []previewPart{}
 	}
 	if f.Time != nil {
-		out["time"] = map[string]any{"target": f.Time.Target, "formula": f.Time.Formula, "curTarget": cur.Target, "curFormula": cur.TimeFormula}
+		out["time"] = map[string]any{"target": f.Time.Target, "curTarget": cur.Target}
 	}
-	if _, err := applyShare(cur, f, "merge", false); err != nil {
+	// 바꾸기를 고르면 이 두 값도 바뀌므로 미리 보여 준다
+	names := []map[string]string{}
+	for _, n := range []struct {
+		label string
+		v     *string
+		cur   string
+	}{{"온프레미스 표기", f.InfraOnpremName, cur.InfraOnpremName}, {"판단이 어려울 때 넣을 값", f.InfraDefault, cur.InfraDefault}} {
+		if n.v != nil {
+			names = append(names, map[string]string{"label": n.label, "value": *n.v, "cur": cmp.Or(n.cur, infraOnprem)})
+		}
+	}
+	out["infraNames"] = names
+	if _, err := applyShare(cur, f, "merge"); err != nil {
 		out["mergeError"] = err.Error()
 	}
-	if _, err := applyShare(cur, f, "replace", false); err != nil {
+	if _, err := applyShare(cur, f, "replace"); err != nil {
 		out["replaceError"] = err.Error()
 	}
 	reply(w, http.StatusOK, out)
@@ -771,7 +824,7 @@ func (s *Server) handleImportApply(w http.ResponseWriter, r *http.Request) {
 			return errSettingsTaken
 		}
 		cur := d.Cfg()
-		next, err := applyShare(cur, f, how, q.Get("formula") == "1")
+		next, err := applyShare(cur, f, how)
 		if err != nil {
 			return err
 		}

@@ -91,7 +91,7 @@ func (s *Server) handleInfra(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return // 기다리는 동안 화면이 요청을 거두었다
 	}
-	list := slices.Clone(past.comp.infra)
+	list := showEntries(past.comp.infra, s.st.Snapshot().Cfg().InfraOnpremName)
 	slices.SortStableFunc(list, func(a, b entry) int { return int(b.n) - int(a.n) })
 	out := []string{}
 	for _, e := range list[:min(len(list), maxInfra)] {

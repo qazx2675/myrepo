@@ -99,7 +99,6 @@ func TestNormalizeSettingsLimits(t *testing.T) {
 		"목표 0":       {Target: 0},
 		"목표 1441":    {Target: 1441},
 		"목표 음수":      {Target: -1},
-		"함수":         {Target: 450, TimeFormula: "=HYPERLINK(A1)"},
 		"infra 201":  {Target: 450, Infra: many(201)},
 		"문구 1001":    {Target: 450, Phrases: many(1001)},
 		"문구 501자":    {Target: 450, Phrases: []string{strings.Repeat("가", 501)}},
@@ -165,7 +164,6 @@ func TestSettingsRoutes(t *testing.T) {
 	}
 	for name, body := range map[string]map[string]any{
 		"목표":    {"target": 5000},
-		"함수":    {"target": 450, "timeFormula": "=RTD(1)"},
 		"너무 많음": {"target": 450, "infra": tooMany},
 	} {
 		body["rev"] = settingsRev(t, s)

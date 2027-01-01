@@ -118,7 +118,7 @@
 </div>
 <div class="keyline"><p class="sub keys" id="keysShort" hidden><kbd>F2</kbd> 수정 · <kbd>↑↓←→</kbd> <kbd>Enter</kbd> <kbd>Tab</kbd> 이동 · <kbd>Shift+Space</kbd> 행 <kbd>Ctrl+Space</kbd> 열 <kbd>Ctrl+A</kbd> 전체 · <kbd>Alt+↓</kbd> 목록 · <kbd>Ctrl+Z</kbd> 되돌리기 <kbd>Ctrl+Y</kbd> 다시 · 수정 중 <kbd>Tab</kbd> 다음 OO <button type="button" id="keysMore" class="small">단축키 더 보기</button></p>
 <p class="sub keys" id="keysFull">엑셀처럼: 누르면 칸 선택, 글자를 치면 덮어쓰기, <kbd>F2</kbd>·두 번 누르면 수정 · 고르기 <kbd>Shift+방향키</kbd> <kbd>Ctrl+Shift+방향키</kbd> <kbd>Shift+Space</kbd> 행 <kbd>Ctrl+Space</kbd> 열 <kbd>Ctrl+A</kbd> 전체, 행 번호·열 제목 누르기 · 이동 <kbd>Ctrl+방향키</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Ctrl+Home</kbd> <kbd>Ctrl+End</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> · 넣기 <kbd>Ctrl+Enter</kbd> 고른 칸 모두 <kbd>Ctrl+D</kbd> 아래로 <kbd>Ctrl+R</kbd> 오른쪽으로 <kbd>Ctrl+;</kbd> 오늘 날짜 <kbd>Ctrl+C/X/V</kbd> · <kbd>Delete</kbd> 지우기 <kbd>Backspace</kbd> 비우고 치기 · <kbd>Ctrl+Z</kbd> 되돌리기 <kbd>Ctrl+Y</kbd> 다시 · 행 <kbd>Ctrl +</kbd> 추가 <kbd>Ctrl -</kbd> 삭제 <kbd>Alt+Enter</kbd> 아래에 추가 · 이 표만의 키 <kbd>Alt+↓</kbd>·<kbd>F4</kbd> 목록 <kbd>/이름</kbd>+<kbd>Tab</kbd> 명령, 수정 중 <kbd>→</kbd> 회색 제안 받기 <kbd>Tab</kbd> 다음 OO <button type="button" id="keysLess" class="small" hidden>단축키 접기</button></p></div>
-<div class="foot"><p id="summary" class="summary" role="status"></p><span id="genMsg" class="msg" role="status"></span><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button></div>
+<div class="foot"><p id="summary" class="summary" role="status"></p><span id="genMsg" class="msg" role="status"></span><span id="infraNeed" class="infra-need" role="status" hidden></span><button type="button" id="generate" class="primary" disabled>엑셀 만들기</button></div>
 <ul id="genWarn" class="genwarn" role="alert"></ul>
 <div id="result" class="result" hidden>
 <p><strong id="outName"></strong> 파일을 만들었습니다. <span id="outNote"></span></p>
@@ -137,41 +137,11 @@
 </header>
 <p id="st-conflict" class="conflict" role="alert" hidden><span id="st-conflictMsg"></span> <button type="button" id="st-reload" class="main">새로 불러오기</button></p>
 <p id="st-saveErr" class="err" role="alert"></p>
-<div class="cols">
-<div class="col">
-  <section class="card">
-    <div class="head"><h2>1. 조건별 점수 규칙</h2><span class="badge">위에서부터 모두 적용</span></div>
-    <p class="note">상세 내용(K열)에 특정 문자열이 있으면 고른 항목의 점수를 내리거나 올립니다. 대소문자는 구분하지 않습니다.</p>
-    <p id="st-noRef" class="note warnnote" hidden>기준표 엑셀을 아직 읽지 않았습니다. 설정을 닫고 맨 위 '1 파일'에서 기준표를 읽은 뒤 이 화면을 다시 열면 항목을 고를 수 있습니다. 이미 있는 규칙은 그대로 둡니다.</p>
-    <div id="st-rules"></div>
-    <div class="build">
-      <div class="step"><b>만약</b><div>
-        <div class="chips" id="st-newWords"></div>
-        <div class="row"><input type="text" id="st-word" placeholder="예: LDAP" aria-label="찾을 문자열"><button type="button" id="st-addWord">+ 문자열</button>
-        <select id="st-mode" aria-label="조건"><option value="any">하나라도 있으면</option><option value="all">모두 있으면</option></select></div></div></div>
-      <div class="step"><b>항목</b><div class="row"><select id="st-item" aria-label="점수를 바꿀 항목"></select><span>의 점수를</span></div></div>
-      <div class="step"><b>점수</b><div class="row"><input type="number" id="st-pts" min="1" max="100" value="30" aria-label="점수"><span>점</span><select id="st-sign" aria-label="감소 또는 증가"><option value="-1">감소</option><option value="1">증가</option></select><button type="button" class="add" id="st-addRule">+ 규칙 추가</button></div></div>
-      <p class="err" id="st-ruleErr" data-err="rules" role="alert"></p>
-    </div>
-  </section>
-  <section class="card">
-    <div class="head"><h2>2. 단어 가중치와 제외 단어</h2><span class="badge">가중치는 기본으로 한 글에만</span></div>
-    <div class="label">가중치 (숫자가 클수록 그 단어를 중요하게 봄, 보통은 1)</div>
-    <div class="scope"><b>테스트 중인 상세 내용에만</b><div class="chips" id="st-lweights"></div></div>
-    <div class="scope"><b>모든 상세 내용에</b><div class="chips" id="st-weights"></div></div>
-    <div class="row"><input type="text" id="st-wWord" placeholder="단어 (예: LDAP)"><input type="number" id="st-wVal" class="num" min="0.1" max="10" step="0.5" value="3" aria-label="가중치"><select id="st-wScope" aria-label="적용할 범위"><option value="one">테스트 중인 상세 내용에만</option><option value="all">모든 상세 내용에</option></select><button type="button" class="add" id="st-addW">+ 가중치 추가</button></div>
-    <p class="note">'테스트 중인 상세 내용에만'은 3번 칸의 글에만 쓰므로 다른 상세 내용의 점수는 바뀌지 않습니다. '모든 상세 내용에'는 다른 글의 선택이 바뀌면 저장하기 전에 먼저 보여 줍니다.</p>
-    <details id="st-others" hidden><summary></summary><div id="st-otherList"></div></details>
-    <p class="err" data-err="weights" role="alert"></p>
-    <div class="label">제외 단어 (도메인, 서명처럼 점수에서 빼고 볼 글자)</div>
-    <div class="chips" id="st-ignore"></div>
-    <div class="row"><input type="text" id="st-iWord" placeholder="예: corp.local"><button type="button" class="add" id="st-addI">+ 제외 추가</button></div>
-    <p class="err" data-err="ignore" role="alert"></p>
-  </section>
-</div>
-<div class="col">
-  <section class="card">
-    <div class="head"><h2>3. 추천 확인하고 바로 가르치기</h2><span class="badge">3단계</span></div>
+<section class="card teachcard">
+  <div class="head"><h2>1. 가르치기와 저장된 규칙</h2><span class="badge">가르친 내용은 저장된 규칙에 쌓입니다</span></div>
+  <div class="tgrid">
+  <div class="tleft">
+    <h3>가르치기</h3>
     <p class="flow"><b>1</b> 인시던트 상세 내용을 아래 칸에 붙여넣습니다.</p>
     <textarea id="st-text" rows="5" aria-label="시험할 상세 내용">안녕하세요.
 web01 서버 OS 패치 후 LDAP 로그인이 안 됩니다.
@@ -183,14 +153,58 @@ LDAP 설정 변경 부탁드립니다.
     <p class="flow"><b>3</b> 틀렸으면 맞는 줄의 [이 항목이 맞음]을 누릅니다. 목록에 없으면 아래에서 고릅니다.</p>
     <div class="row"><select id="st-otherItem" aria-label="맞는 항목"></select><button type="button" class="add" id="st-teach">이 항목이 맞음</button></div>
     <p id="st-taught" class="taught" role="status" hidden><span id="st-taughtText"></span> <button type="button" id="st-untaught">취소</button></p>
-  </section>
+  </div>
+  <div class="tright">
+    <h3>저장된 규칙</h3>
+    <div class="filters" id="st-filters" role="group" aria-label="저장된 규칙 골라 보기"><button type="button" data-f="all" aria-pressed="true">전체 <b></b></button><button type="button" data-f="taught" aria-pressed="false">가르친 글 <b></b></button><button type="button" data-f="score" aria-pressed="false">점수 규칙 <b></b></button><button type="button" data-f="weight" aria-pressed="false">가중치 <b></b></button><button type="button" data-f="ignore" aria-pressed="false">제외 단어 <b></b></button></div>
+    <div class="group" data-group="rules">
+      <p id="st-noRef" class="note warnnote" hidden>기준표 엑셀을 아직 읽지 않았습니다. 설정을 닫고 맨 위 '1 파일'에서 기준표를 읽은 뒤 이 화면을 다시 열면 항목을 고를 수 있습니다. 이미 있는 규칙은 그대로 둡니다.</p>
+      <div id="st-rules" class="slist"></div>
+      <p class="err" id="st-ruleErr" data-err="rules" role="alert"></p>
+      <p class="note" id="st-taughtHint" hidden>더 가르치려면 '가르치기'를 씁니다.</p>
+      <div class="build" id="st-build">
+        <p class="note">점수 규칙 직접 추가: 상세 내용(K열)에 문자열이 있으면 고른 항목의 점수를 올리거나 내립니다. 대소문자는 구분하지 않고, 규칙은 모두 적용합니다.</p>
+        <div class="step"><b>만약</b><div>
+          <div class="chips" id="st-newWords"></div>
+          <div class="row"><input type="text" id="st-word" placeholder="예: LDAP" aria-label="찾을 문자열"><button type="button" id="st-addWord">+ 문자열</button>
+          <select id="st-mode" aria-label="조건"><option value="any">하나라도 있으면</option><option value="all">모두 있으면</option></select></div></div></div>
+        <div class="step"><b>항목</b><div class="row"><select id="st-item" aria-label="점수를 바꿀 항목"></select><span>의 점수를</span></div></div>
+        <div class="step"><b>점수</b><div class="row"><input type="number" id="st-pts" min="1" max="100" value="30" aria-label="점수"><span>점</span><select id="st-sign" aria-label="감소 또는 증가"><option value="-1">감소</option><option value="1">증가</option></select><button type="button" class="add" id="st-addRule">+ 규칙 추가</button></div></div>
+      </div>
+    </div>
+    <div class="group" data-group="weight">
+      <h4>가중치 <span class="note">숫자가 클수록 그 단어를 중요하게 봅니다. 보통은 1</span></h4>
+      <p class="note nil" data-empty="weight" hidden>저장된 가중치가 없습니다. 아래 칸에 단어를 넣고 [+ 가중치 추가]를 누릅니다.</p>
+      <div class="scope"><b>테스트 중인 상세 내용에만</b><div class="chips" id="st-lweights"></div></div>
+      <div class="scope"><b>모든 상세 내용에</b><div class="chips" id="st-weights"></div></div>
+      <details id="st-others" hidden><summary></summary><div id="st-otherList"></div></details>
+      <div class="row"><input type="text" id="st-wWord" placeholder="단어 (예: LDAP)" aria-label="가중치를 줄 단어"><input type="number" id="st-wVal" class="num" min="0.1" max="10" step="0.5" value="3" aria-label="가중치"><select id="st-wScope" aria-label="적용할 범위"><option value="one">테스트 중인 상세 내용에만</option><option value="all">모든 상세 내용에</option></select><button type="button" class="add" id="st-addW">+ 가중치 추가</button></div>
+      <p class="note">'테스트 중인 상세 내용에만'은 '가르치기'에 넣은 글에만 씁니다. '모든 상세 내용에'로 다른 글의 선택이 바뀌면 저장하기 전에 보여 줍니다.</p>
+      <p class="err" data-err="weights" role="alert"></p>
+    </div>
+    <div class="group" data-group="ignore">
+      <h4>제외 단어 <span class="note">도메인, 서명처럼 점수에서 빼고 볼 글자</span></h4>
+      <p class="note nil" data-empty="ignore" hidden>제외 단어가 없습니다. 아래 칸에 넣고 [+ 제외 추가]를 누릅니다.</p>
+      <div class="chips" id="st-ignore"></div>
+      <div class="row"><input type="text" id="st-iWord" placeholder="예: corp.local" aria-label="제외할 단어"><button type="button" class="add" id="st-addI">+ 제외 추가</button></div>
+      <p class="err" data-err="ignore" role="alert"></p>
+    </div>
+  </div>
+  </div>
+</section>
+<div class="cols">
+<div class="col">
   <section class="card">
-    <div class="head"><h2>4. 인프라구분과 자동완성</h2><span class="badge">회색 제안</span></div>
+    <div class="head"><h2>2. 인프라구분과 자동완성</h2><span class="badge">회색 제안</span></div>
     <div class="label first">인프라구분 목록</div><div class="chips" id="st-infra"></div>
-    <p class="note">Cloud, On-Premises, Private Cloud 는 늘 목록에 있습니다. 더 쓸 값이 있으면 여기에 더합니다.</p>
+    <p class="note">Cloud, On-Prem, Private Cloud 는 늘 목록에 있습니다. 더 쓸 값이 있으면 여기에 더합니다.</p>
     <div class="row"><input type="text" id="st-fWord" placeholder="인프라구분 예: 개발" maxlength="50"><input type="text" id="st-fPat" placeholder="호스트 모양(선택) 예: H1*####" autocomplete="off"><button type="button" class="add" id="st-addF">+ 추가</button></div>
+    <div class="line"><span>온프레미스 표기</span><input type="text" id="st-fName" maxlength="50" autocomplete="off" aria-label="온프레미스 표기"></div>
+    <p class="note">표와 결과 엑셀에 이 글로 넣습니다.</p>
+    <div class="line"><span>판단이 어려울 때 넣을 값</span><select id="st-fDef" aria-label="판단이 어려울 때 넣을 값"></select></div>
+    <p class="note">호스트 규칙이 없거나 종류가 섞이면 이 값을 넣고 표에 [확인 필요]를 붙입니다.</p>
     <p class="err" data-err="infra" role="alert"></p>
-    <div class="label">호스트 이름 규칙 <span class="note">(이 모양의 호스트는 그 값으로 채웁니다. 8번 카드의 규칙과 같은 것입니다. 기본: ev01 이 붙은 VM → Private Cloud, S 로 시작 → Cloud, 그 밖의 호스트 → On-Premises)</span></div><div class="chips" id="st-infraRule4"></div>
+    <div class="label">호스트 이름 규칙 <span class="note">(이 모양의 호스트는 그 값으로 채웁니다. 아래 '호스트 이름' 카드의 규칙과 같은 것입니다. 기본: ev01 이 붙은 VM → Private Cloud, S 로 시작 → Cloud, 그 밖의 호스트 → On-Prem. 규칙이 없는 이름은 '판단이 어려울 때 넣을 값')</span></div><div class="chips" id="st-infraRule4"></div>
     <p class="err" data-err="infraRules" role="alert"></p>
     <div class="label">직접 지정 문구</div><div class="chips" id="st-phrase"></div>
     <div class="row"><input type="text" id="st-pWord" placeholder="예: OS 패치 진행"><button type="button" class="add" id="st-addP">+ 추가</button></div>
@@ -198,16 +212,15 @@ LDAP 설정 변경 부탁드립니다.
     <div class="switches"><div class="line"><span>직접 지정 문구로 자동완성</span><span class="sw"><input type="checkbox" id="st-usePhrases" aria-label="직접 지정 문구로 자동완성"><i></i></span></div>
     <div class="line"><span>과거 기록으로 자동완성</span><span class="sw"><input type="checkbox" id="st-useHistory" aria-label="과거 기록으로 자동완성"><i></i></span></div></div>
   </section>
+</div>
+<div class="col">
   <section class="card">
-    <div class="head"><h2>5. 처리시간</h2><span class="badge">단위: 분</span></div>
+    <div class="head"><h2>3. 처리시간</h2><span class="badge">단위: 분</span></div>
     <div class="line"><span>날짜별 목표 시간</span><input type="number" id="st-target" class="num wide" min="1" aria-label="날짜별 목표 시간"></div>
-    <div class="label">공통 함수</div>
-    <input type="text" id="st-fn" class="full" spellcheck="false" placeholder="=XLOOKUP(D3,기준표!B:B,기준표!D:D)" aria-label="공통 함수">
-    <p class="note">D3처럼 적으면 각 행 번호로 바뀝니다. 기준표에 시간이 있는 항목은 그 시간을 먼저 씁니다.</p>
     <p class="err" data-err="time" role="alert"></p>
   </section>
   <section class="card">
-    <div class="head"><h2>6. 묶음</h2><span class="badge">한 줄에 하나</span></div>
+    <div class="head"><h2>4. 묶음</h2><span class="badge">한 줄에 하나</span></div>
     <p class="note">엑셀에서 칸을 복사해 붙여넣고 [묶음 추가]를 누릅니다.</p>
     <p class="note"><b>항목 묶음</b>: 구분, 세부내용, 묶음이름 세 칸. 표의 '묶음' 칸에서 고릅니다.</p>
     <p class="note"><b>작업내용 묶음</b>: 묶음이름, 작업내용 두 칸. 작업내용 칸에서 Alt+↓ 로 고릅니다.</p>
@@ -220,7 +233,7 @@ LDAP 설정 변경 부탁드립니다.
     <p class="err" data-err="bundles" role="alert"></p>
   </section>
   <section class="card">
-    <div class="head"><h2>7. 자동 추가</h2></div>
+    <div class="head"><h2>5. 자동 추가</h2></div>
     <p class="note">항목 칸을 누르거나 Alt+↓ 로 목록을 열고, ↑↓ 로 옮겨 Enter 나 Tab 으로 고릅니다. 글을 치면 거릅니다.</p>
     <p class="note"><b>아래 행 자동 추가</b>: 기준 항목의 행이 생기면 바로 아래에 더합니다.</p>
     <div class="row pickrow"><input type="text" id="st-fromPick" placeholder="기준 항목 ▾" aria-label="기준 항목" autocomplete="off"><span>→</span><input type="text" id="st-toPick" placeholder="추가할 항목 ▾" aria-label="추가할 항목" autocomplete="off"><select id="st-toWork" aria-label="추가할 작업내용"></select><button type="button" class="add" id="st-followAdd">추가</button></div>
@@ -233,9 +246,13 @@ LDAP 설정 변경 부탁드립니다.
     <p class="err" data-err="repeat" role="alert"></p>
     <table id="st-repeatList" class="bundles" hidden><thead><tr><th>주기</th><th>항목</th><th>작업내용</th><th></th></tr></thead><tbody></tbody></table>
   </section>
-  <details id="st-more" class="morecards" open><summary>더 많은 설정: 8 호스트 이름 · 9 /명령 · 10 추천 정확도 확인</summary>
+</div>
+</div>
+<details id="st-more" class="morecards" open><summary>더 많은 설정: 6 호스트 이름 · 7 /명령 · 8 추천 정확도 확인</summary>
+<div class="cols">
+<div class="col">
   <section class="card">
-    <div class="head"><h2>8. 호스트 이름</h2></div>
+    <div class="head"><h2>6. 호스트 이름</h2></div>
     <p class="note">기본 규칙: <b>S P L D H C M</b> 으로 시작해 숫자 4자리로 끝나는 이름(S2SBR0001 등), <b>PM…</b> + 숫자 5자리. 여러 대면 작업내용에 <b>SBR,SPR</b> 처럼 앞부분만 적습니다.</p>
     <div class="label first">더할 규칙 (# 숫자 한 자, @ 영문 한 자, * 영문·숫자 아무 만큼)</div><div class="chips" id="st-hostRule"></div>
     <div class="row"><input type="text" id="st-hWord" placeholder="예: GPU-###, KR@@####"><button type="button" class="add" id="st-addH">+ 추가</button></div>
@@ -244,12 +261,14 @@ LDAP 설정 변경 부탁드립니다.
     <div class="row"><input type="text" id="st-hwWord" list="st-hWorks" placeholder="작업내용을 골라 넣기" autocomplete="off"><button type="button" class="add" id="st-addHW">+ 추가</button></div>
     <datalist id="st-hWorks"></datalist>
     <p class="err" data-err="hostWorks" role="alert"></p>
-    <div class="label">인프라구분 규칙 <span class="note">(기본: 이름 뒤에 ev01 이 붙은 VM → Private Cloud, S 로 시작 → Cloud, 그 밖의 호스트 → On-Premises, 섞이면 OO. 여기에 더한 규칙이 기본보다 먼저입니다)</span></div><div class="chips" id="st-infraRule"></div>
+    <div class="label">인프라구분 규칙 <span class="note">(기본: 이름 뒤에 ev01 이 붙은 VM → Private Cloud, S 로 시작 → Cloud, 그 밖의 호스트 → On-Prem. 규칙이 없는 이름이나 종류가 섞인 행은 '판단이 어려울 때 넣을 값'. 여기에 더한 규칙이 기본보다 먼저입니다)</span></div><div class="chips" id="st-infraRule"></div>
     <div class="row"><input type="text" id="st-irPat" placeholder="호스트 모양 예: H1*####" autocomplete="off"><input type="text" id="st-irVal" placeholder="인프라구분 예: 개발" autocomplete="off" maxlength="50"><button type="button" class="add" id="st-addIR">+ 추가</button></div>
     <p class="err" data-err="infraRules" role="alert"></p>
   </section>
+</div>
+<div class="col">
   <section class="card">
-    <div class="head"><h2>9. /명령</h2></div>
+    <div class="head"><h2>7. /명령</h2></div>
     <p class="note">작업내용 칸에 <b>/이름</b> 을 치고 Tab 을 누르면 항목과 작업내용이 채워집니다. 묶음 이름도 / 로 쓸 수 있습니다.</p>
     <div class="row pickrow"><input type="text" id="st-skillName" placeholder="이름 (예: OS 재설치)" aria-label="명령 이름" autocomplete="off"><input type="text" id="st-skillPick" placeholder="항목 ▾" aria-label="명령의 항목" autocomplete="off"><select id="st-skillWork" aria-label="명령의 작업내용"></select><button type="button" class="add" id="st-skillAdd">추가</button></div>
     <p id="st-skillsNote" class="note warnnote" role="status" hidden></p>
@@ -257,21 +276,20 @@ LDAP 설정 변경 부탁드립니다.
     <table id="st-skillsList" class="bundles" hidden><thead><tr><th>명령</th><th>항목</th><th>작업내용</th><th></th></tr></thead><tbody></tbody></table>
   </section>
   <section class="card">
-    <div class="head"><h2>10. 추천 정확도 확인</h2></div>
+    <div class="head"><h2>8. 추천 정확도 확인</h2></div>
     <p class="note">읽어 둔 과거 업무량에서 일부를 떼어 놓고, 나머지로 그 작업내용을 맞혀 봅니다. 인시던트 본문이 아니라 작업내용으로 재므로 대략의 값입니다. 자료는 PC 밖으로 나가지 않습니다.</p>
     <div class="row"><button type="button" class="add" id="st-accRun">정확도 재기</button><span id="st-accMsg" class="note" role="status"></span></div>
     <table id="st-accList" class="bundles" hidden><thead><tr><th>맞는 항목</th><th>추천한 항목</th><th>건수</th><th>예</th></tr></thead><tbody></tbody></table>
   </section>
+</div>
+</div>
   </details>
-</div>
-</div>
 <dialog id="st-dExp"><h2>설정 파일로 내보내기</h2><p class="note">받은 사람이 [설정 파일 가져오기]로 그대로 쓸 수 있습니다. 넣을 항목을 고르세요.</p>
   <div id="st-parts"></div>
   <p class="note"><b>파일에 들어가지 않는 것:</b> 과거 기록, 요청자 이름과 부서, 인시던트 내용, 엑셀 파일 경로. "확인해서 학습한 작업"에는 작업내용 글(서버 이름 포함)이 들어갑니다.</p>
   <p class="err" id="st-expErr" role="alert"></p>
   <div class="row end"><button type="button" data-close>취소</button><button type="button" class="main" id="st-doExp">파일 저장</button></div></dialog>
 <dialog id="st-dImp"><h2>설정 파일 가져오기</h2><div id="st-impInfo"></div>
-  <div id="st-impFormula" hidden><label class="ck"><input type="checkbox" id="st-impUseFn"> 이 파일의 공통 함수도 적용하기 (기본은 적용 안 함)</label><pre id="st-impFn" class="fnbox"></pre><p class="note" id="st-impFnNote"></p></div>
   <label class="ck"><input type="radio" name="st-how" value="merge" checked> 내 설정에 합치기 (겹치는 것은 하나만, 내 값 유지)</label>
   <label class="ck"><input type="radio" name="st-how" value="replace"> 파일 내용으로 바꾸기 (파일에 든 항목만)</label>
   <p class="note">적용하기 전에 지금 설정을 자동으로 백업해 되돌릴 수 있게 합니다.</p>

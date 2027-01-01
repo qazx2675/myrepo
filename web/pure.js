@@ -17,7 +17,7 @@ const Pure = (() => {
       return {ok: true, value: s, kind: 'fn'};
     }
     const m = /^(\d{1,6})\s*분?$/.exec(s);
-    if (!m) return {ok: false, msg: '분(숫자)이나 =로 시작하는 함수만 쓸 수 있습니다'};
+    if (!m) return {ok: false, msg: '분(숫자)만 쓸 수 있습니다'};
     const n = parseInt(m[1], 10);
     if (n > MAX_MIN) return {ok: false, msg: `${MAX_MIN}분을 넘을 수 없습니다`};
     return {ok: true, value: String(n), kind: 'num'};
@@ -229,11 +229,25 @@ const Pure = (() => {
     }
   }
 
-  // 인프라구분의 기본 값과, 예전 한글 값을 영어 값으로 바꾸는 함수
-  const INFRA = ['Cloud', 'On-Premises', 'Private Cloud'];
-  const INFRA_ALIAS = {'클라우드': 'Cloud', '온프레미스': 'On-Premises', '온프레미즈': 'On-Premises', '프라이빗클라우드': 'Private Cloud', '프리바이트클라우드': 'Private Cloud'};
-  const canonInfra = v => Object.hasOwn(INFRA_ALIAS, String(v).replace(/ /g, '')) ? INFRA_ALIAS[String(v).replace(/ /g, '')] : String(v);
+  // 인프라구분의 기본 값. 온프레미스는 설정의 표기(setOnprem)로 바꿔 읽고, 예전 한글 값은 영어 값으로 바꾼다
+  const INFRA = ['Cloud', 'On-Prem', 'Private Cloud'];
+  const INFRA_ALIAS = {'클라우드': 'Cloud', '프라이빗클라우드': 'Private Cloud', '프리바이트클라우드': 'Private Cloud'};
+  const flat = v => String(v).replace(/ /g, '').toLowerCase();
+  const ONPREM = new Set(['on-premises', 'on-premise', 'on-prem', '온프레미스', '온프레미즈']);
+  let onprem = 'On-Prem';
+  // 표기가 바뀌면 true. 예전 표기도 같은 값으로 읽어야 열린 행과 목록에 두 표기가 섞이지 않는다
+  function setOnprem(name) {
+    const v = String(name || '').trim() || 'On-Prem';
+    if (v === onprem) return false;
+    if (!['cloud', 'privatecloud'].includes(flat(onprem))) ONPREM.add(flat(onprem));
+    onprem = v;
+    return true;
+  }
+  const canonInfra = v => {
+    const k = flat(v), old = String(v).replace(/ /g, '');
+    return k === flat(onprem) || ONPREM.has(k) ? onprem : Object.hasOwn(INFRA_ALIAS, old) ? INFRA_ALIAS[old] : String(v);
+  };
 
-  return {INFRA, canonInfra, selectedIn, paintMarks, countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
+  return {INFRA, canonInfra, setOnprem, selectedIn, paintMarks, countNames, parseTime, dayOf, dayTotals, dayText, balance, sortByDate, anchorOf, placeManual, replaceSpan, firstWord, validDate, MAX_MIN};
 })();
 if (typeof module !== 'undefined') module.exports = Pure;

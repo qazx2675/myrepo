@@ -275,12 +275,12 @@ func TestSettingsExport(t *testing.T) {
 	if !slices.Equal(got, []string{"kind", "rules", "time", "version"}) || m["kind"] != "worklog-settings" || m["version"] != float64(1) {
 		t.Errorf("고른 것만 들어야 함: %v", m)
 	}
-	if tm := m["time"].(map[string]any); tm["target"] != float64(480) || tm["formula"] != "=XLOOKUP(D3,기준표!B:B,기준표!D:D)" || len(tm) != 2 {
+	if tm := m["time"].(map[string]any); tm["target"] != float64(480) || len(tm) != 1 {
 		t.Errorf("처리시간: %v", tm)
 	}
 	all, text := keys("rules", "weights", "ignore", "infra", "phrases", "time")
-	if len(all) != 8 {
-		t.Errorf("모두 고르면 8개 키: %v", all)
+	if len(all) != 10 {
+		t.Errorf("모두 고르면 10개 키: %v", all)
 	}
 	if ph := all["phrases"].(map[string]any); ph["usePhrases"] != false || ph["useHistory"] != true || len(ph["items"].([]any)) != 1 {
 		t.Errorf("문구와 스위치: %v", ph)
@@ -322,7 +322,6 @@ func TestSettingsImportRejectsBadFiles(t *testing.T) {
 		"가중치 값 글자":   {file(map[string]any{"weights": []any{map[string]any{"word": "a1", "value": "많이"}}}), 400},
 		"한도 넘음":      {file(map[string]any{"infra": over}), 400},
 		"조건에 문자열 없음": {file(map[string]any{"rules": []any{ruleJSON([]string{}, "any", "인시던트관리", "", 10)}}), 400},
-		"함수 틀림":      {file(map[string]any{"time": map[string]any{"target": 450, "formula": "=RTD(1)"}}), 400},
 		"목표 0":       {file(map[string]any{"time": map[string]any{"target": 0, "formula": ""}}), 400},
 		"문구 객체 아님":   {file(map[string]any{"phrases": []string{"a"}}), 400},
 	}
@@ -409,7 +408,7 @@ func TestSettingsImportPreview(t *testing.T) {
 		}
 	}
 	tm := out["time"].(map[string]any)
-	if tm["target"] != float64(300) || tm["formula"] != "=XLOOKUP(D3,기준표!B:B,기준표!D:D)" {
+	if tm["target"] != float64(300) || tm["formula"] != nil || tm["curFormula"] != nil {
 		t.Errorf("처리시간 미리보기: %v", tm)
 	}
 	if out["mergeError"] != "" || out["replaceError"] != "" {
@@ -441,17 +440,17 @@ func TestSettingsImportMerge(t *testing.T) {
 		t.Errorf("합치기는 내 스위치를 유지: %+v", c)
 	}
 	if c.Target != 480 || c.TimeFormula != "" {
-		t.Errorf("합치기는 내 시간 설정을 유지하고 함수는 고르지 않으면 쓰지 않음: %d %q", c.Target, c.TimeFormula)
+		t.Errorf("합치기는 내 시간 설정을 유지하고 파일의 함수는 무시함: %d %q", c.Target, c.TimeFormula)
 	}
 	if out["hasBackup"] != true {
 		t.Errorf("응답에 백업 표시가 없음: %v", out)
 	}
-	// 함수 칸을 고르면, 내 함수가 비어 있을 때만 파일의 함수를 쓴다
+	// 예전 화면이 함수를 고르라고 보내도 파일의 함수는 읽지 않는다
 	s2, st2, _ := shareServer(t)
 	saveSettings(t, s2, baseSettings())
 	decode(t, apply(s2, "merge", true, settingsRev(t, s2), fullFile()), 200)
-	if c := st2.Snapshot().Cfg(); c.TimeFormula == "" || c.Target != 480 {
-		t.Errorf("빈 함수는 채움: %+v", c)
+	if c := st2.Snapshot().Cfg(); c.TimeFormula != "" || c.Target != 480 {
+		t.Errorf("파일의 함수를 씀: %+v", c)
 	}
 	own := baseSettings()
 	own["timeFormula"] = "=VLOOKUP(D3,기준표!B:D,3,0)"
@@ -459,7 +458,7 @@ func TestSettingsImportMerge(t *testing.T) {
 	saveSettings(t, s3, own)
 	decode(t, apply(s3, "merge", true, settingsRev(t, s3), fullFile()), 200)
 	if c := st3.Snapshot().Cfg(); c.TimeFormula != "=VLOOKUP(D3,기준표!B:D,3,0)" {
-		t.Errorf("내 함수가 이겨야 함: %q", c.TimeFormula)
+		t.Errorf("저장된 함수는 그대로 둠: %q", c.TimeFormula)
 	}
 }
 
@@ -477,11 +476,11 @@ func TestSettingsImportReplace(t *testing.T) {
 		t.Errorf("파일에 없는 항목은 그대로여야 함: %+v", c)
 	}
 	if c.Target != 300 || c.TimeFormula != "" {
-		t.Errorf("목표는 바뀌고 함수는 고르지 않으면 그대로: %d %q", c.Target, c.TimeFormula)
+		t.Errorf("목표만 바뀜: %d %q", c.Target, c.TimeFormula)
 	}
 	decode(t, apply(s, "replace", true, settingsRev(t, s), only), 200)
-	if c := st.Snapshot().Cfg(); c.TimeFormula == "" {
-		t.Error("함수를 고르면 바뀌어야 함")
+	if c := st.Snapshot().Cfg(); c.TimeFormula != "" {
+		t.Error("파일의 함수를 씀")
 	}
 	// 문구 항목은 스위치까지 바뀐다
 	decode(t, apply(s, "replace", false, settingsRev(t, s), fullFile()), 200)

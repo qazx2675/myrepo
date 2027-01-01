@@ -171,21 +171,18 @@ func TestChooseTime(t *testing.T) {
 	cases := []struct {
 		name         string
 		ref          *RefRow
-		common       string
 		past         func() (int, bool)
 		want, wantBy string
 	}{
-		{"기준표 숫자", ref("30"), "=F3", past(45, true), "30", "ref"},
-		{"기준표 함수", ref("=A1"), "", past(45, true), "=A1", "ref"},
-		{"기준표에 없으면 공통 함수", ref(""), "=F3", past(45, true), "=F3", "common"},
-		{"공통 함수도 없으면 과거", ref(""), "", past(45, true), "45", "past"},
-		{"모두 없음", ref(""), "", past(0, false), "", ""},
-		{"행을 고르지 않아도 공통 함수", nil, "=F3", nil, "=F3", "common"},
-		{"행이 없고 공통 함수도 없음", nil, "", nil, "", ""},
-		{"과거 0분은 쓰지 않음", ref(""), "", past(0, true), "", ""},
+		{"기준표 숫자", ref("30"), past(45, true), "30", "ref"},
+		{"기준표 함수", ref("=A1"), past(45, true), "=A1", "ref"},
+		{"기준표에 없으면 과거", ref(""), past(45, true), "45", "past"},
+		{"모두 없음", ref(""), past(0, false), "", ""},
+		{"행을 고르지 않음", nil, nil, "", ""},
+		{"과거 0분은 쓰지 않음", ref(""), past(0, true), "", ""},
 	}
 	for _, c := range cases {
-		got, by := chooseTime(c.ref, c.common, c.past)
+		got, by := chooseTime(c.ref, c.past)
 		if got != c.want || by != c.wantBy {
 			t.Errorf("%s: got %q %q, want %q %q", c.name, got, by, c.want, c.wantBy)
 		}

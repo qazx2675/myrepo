@@ -89,7 +89,7 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st details summary{cursor:pointer;color:var(--sub);font-size:13px;margin-top:6px}
 .st #st-dImpact[open]{display:flex;flex-direction:column;max-height:94vh;box-sizing:border-box}
 .st #st-dImpact>*{flex:none}
-.st #st-dImpact>.imlist{flex:0 1 auto;min-height:180px;overflow:auto;margin-top:8px;display:grid;gap:14px;align-content:start}
+.st #st-dImpact>.imlist{flex:0 1 auto;min-height:0;overflow:auto;margin-top:8px;display:grid;gap:14px;align-content:start}
 .st #st-imHelp{max-height:42vh;overflow:auto;margin-top:8px}
 .st .imopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px;width:100%}
 .st .imsec{display:grid;gap:8px}
@@ -116,7 +116,6 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st dialog::backdrop{background:#0006}
 .st label.ck{display:flex;gap:8px;align-items:center;padding:3px 0}
 .st input[type=checkbox],.st input[type=radio]{display:inline-block;min-width:0;width:auto;margin:0}
-.st .fnbox{margin:4px 0;padding:6px 8px;background:#f4f6f9;border-radius:6px;font:13px Consolas,"Malgun Gothic",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .st ul{margin:4px 0;padding-left:20px}
 #st-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1d2530;color:#fff;border-radius:8px;padding:8px 16px;opacity:0;transition:.2s;pointer-events:none;max-width:90vw}
 #st-toast.on{opacity:1}
@@ -127,3 +126,24 @@ main.st{--ink:#1d2530;--sub:#5b6675;--line:#d9dfe7;--tool:#2f4ea8;--soft:#eaf0ff
 .st .sres{grid-template-columns:minmax(0,150px) minmax(0,1fr) 54px auto}
 .st .sres .yes{font-size:13px;padding:3px 8px;cursor:pointer}
 .st .taught{margin-top:10px;border-radius:7px;padding:8px 11px;background:#ecfdf3;border-left:4px solid #15803d;font-weight:700}
+
+/* 가르치기(왼쪽)와 저장된 규칙(오른쪽)을 한 카드에 둔다. 좁으면 가르치기를 위에 둔다 */
+.st [hidden]{display:none!important} /* display 를 정한 요소도 골라 보기에서 가려지게 */
+.st .tgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+.st .tleft,.st .tright{min-width:0}
+.st .tleft{padding-right:14px}
+.st .tright{padding-left:14px;border-left:1px solid var(--line)}
+@media(max-width:999px){.st .tgrid{grid-template-columns:minmax(0,1fr)}.st .tleft{padding-right:0}.st .tright{padding:0;margin-top:14px;border:0;border-top:1px solid var(--line)}}
+.st .teachcard h3{font-size:14px;margin:0}
+.st .teachcard h4{font-size:13px;margin:12px 0 2px}
+.st .teachcard h4 .note{font-weight:400;margin-left:6px}
+.st .filters{display:flex;flex-wrap:wrap;margin:8px 0 4px}
+.st .filters button{margin:0 -1px -1px 0}
+.st .filters button b{font-weight:400;margin-left:2px}
+.st .filters button[aria-pressed=true]{position:relative;font-weight:700}
+.st .slist{position:relative;max-height:300px;overflow:auto;overscroll-behavior:contain}
+.st .slist h4{margin-top:8px}
+.st .slist .tagx{margin:0 0 0 6px;white-space:nowrap}
+.st #st-weights,.st #st-lweights,.st #st-ignore,.st #st-otherList{max-height:96px;overflow:auto}
+.st #st-otherList{max-height:180px}
+.st .tright .err{min-height:0}
