@@ -135,7 +135,11 @@ fn span_set(pattern: &str, unicode: bool, f: Flags) -> Result<SpanSet, String> {
 
 /// Per thread scratch space for finding match positions.
 #[derive(Default)]
-pub struct Cache([Option<dfa::Cache>; 2]);
+pub struct Cache {
+    dfa: [Option<dfa::Cache>; 2],
+    /// match positions of the line being printed, kept to save allocations
+    pub found: Vec<(usize, usize)>,
+}
 
 enum Kind {
     Rust {
@@ -148,7 +152,39 @@ enum Kind {
     },
 }
 
+/// `ERROR`, `.*ERROR.*`, `^.*ERROR.*$`: the text every selected line contains.
+fn needed_text(a: &Args, full: &str) -> Option<Vec<u8>> {
+    if a.ignore_case || a.word || a.null_data {
+        return None;
+    }
+    let mut p = full;
+    if a.whole_line {
+        p = p.strip_prefix("^(?:")?.strip_suffix(")$")?;
+    }
+    p = p.strip_prefix('^').unwrap_or(p);
+    let head = p.strip_prefix(".*");
+    p = head.unwrap_or(p);
+    if !p.ends_with("\\.*") {
+        p = p.strip_suffix(".*").unwrap_or(p);
+    }
+    let mut text = String::new();
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(n) if n.is_ascii_punctuation() && n != '<' && n != '>' && n != '`' && n != '\'' => text.push(n),
+                _ => return None,
+            },
+            '.' | '*' | '+' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$' => return None,
+            _ => text.push(c),
+        }
+    }
+    (!text.is_empty() && !text.contains('\n')).then(|| text.into_bytes())
+}
+
 pub struct Engine {
+    /// lines without this text cannot match
+    needle: Option<memchr::memmem::Finder<'static>>,
     /// PCRE2 compiles a Unicode class in microseconds; for a small non-ASCII input
     quick: OnceLock<Option<Box<Engine>>>,
     kind: Kind,
@@ -197,7 +233,8 @@ impl Engine {
         } else {
             None
         };
-        Ok(Engine { quick: OnceLock::new(), kind: Kind::Rust { matcher, spans }, unicode, flags })
+        let needle = needed_text(a, &full).map(|t| memchr::memmem::Finder::new(&t).into_owned());
+        Ok(Engine { needle, quick: OnceLock::new(), kind: Kind::Rust { matcher, spans }, unicode, flags })
     }
 
     fn pcre(a: &Args, unicode: bool, flags: Flags, warn: bool) -> Result<Engine, String> {
@@ -219,7 +256,7 @@ impl Engine {
                 })
         };
         let utf = if unicode { Some(build(true)?) } else { None };
-        Ok(Engine { quick: OnceLock::new(), kind: Kind::Pcre { utf, bytes: build(false)? }, unicode, flags })
+        Ok(Engine { needle: None, quick: OnceLock::new(), kind: Kind::Pcre { utf, bytes: build(false)? }, unicode, flags })
     }
 
     /// The matcher that starts fastest on non-ASCII input. It finds lines, not
@@ -233,6 +270,10 @@ impl Engine {
             }
         });
         quick.as_deref().unwrap_or(self)
+    }
+
+    pub fn line_at_once(&self) -> bool {
+        matches!(&self.kind, Kind::Rust { .. }) && !self.flags.null_data
     }
 
     /// True when input with non-ASCII bytes needs the other matcher.
@@ -252,7 +293,7 @@ impl Engine {
                     let Some(m) = set.first.find(Input::new(line).range(at..)) else { break };
                     let (start, mut end) = (m.start(), m.end());
                     if let Some(d) = &set.longest {
-                        let cache = cache.0[slot].get_or_insert_with(|| d.create_cache());
+                        let cache = cache.dfa[slot].get_or_insert_with(|| d.create_cache());
                         let input = Input::new(line).range(start..).anchored(Anchored::Yes);
                         if let Ok(Some(h)) = d.try_search_fwd(cache, &input) {
                             end = end.max(h.offset());
@@ -315,6 +356,23 @@ impl View<'_> {
     }
 }
 
+impl View<'_> {
+    /// The next line at or after `at` that has the needed text and matches:
+    /// returns a position inside it.
+    fn by_needle(&self, needle: &memchr::memmem::Finder, matcher: &RegexMatcher, haystack: &[u8], mut at: usize) -> Option<usize> {
+        while let Some(i) = haystack.get(at..).and_then(|h| needle.find(h)) {
+            let found = at + i;
+            let start = memchr::memrchr(b'\n', &haystack[..found]).map_or(0, |p| p + 1);
+            let end = memchr::memchr(b'\n', &haystack[found..]).map_or(haystack.len(), |p| found + p);
+            if matches!(matcher.is_match(&haystack[start..end]), Ok(true)) {
+                return Some(found);
+            }
+            at = end + 1;
+        }
+        None
+    }
+}
+
 impl Matcher for View<'_> {
     type Captures = NoCaptures;
     type Error = NoError;
@@ -334,6 +392,10 @@ impl Matcher for View<'_> {
 
     fn shortest_match_at(&self, haystack: &[u8], at: usize) -> Result<Option<usize>, NoError> {
         match &self.engine.kind {
+            Kind::Rust { matcher, .. } if self.engine.needle.is_some() => {
+                let needle = self.engine.needle.as_ref().map(|n| self.by_needle(n, self.rust(matcher), haystack, at));
+                Ok(needle.flatten())
+            }
             Kind::Rust { matcher, .. } => self.rust(matcher).shortest_match_at(haystack, at),
             Kind::Pcre { utf, bytes } => {
                 Ok(self.engine.with_pcre(haystack, utf, bytes, |m| m.shortest_match_at(haystack, at)))
@@ -343,6 +405,7 @@ impl Matcher for View<'_> {
 
     fn find_candidate_line(&self, haystack: &[u8]) -> Result<Option<LineMatchKind>, NoError> {
         match &self.engine.kind {
+            Kind::Rust { .. } if self.engine.needle.is_some() => Ok(self.shortest_match(haystack)?.map(LineMatchKind::Confirmed)),
             Kind::Rust { matcher, .. } => self.rust(matcher).find_candidate_line(haystack),
             Kind::Pcre { .. } => Ok(self.shortest_match(haystack)?.map(LineMatchKind::Confirmed)),
         }
