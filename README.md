@@ -469,7 +469,7 @@ kspart [호스트파일]        # 호스트 파일: 한 줄에 `호스트 [태�
 - 한 PXE 파일에 서로 다른 kickstart 경로가 둘이면 그 호스트는 제외합니다. `/user/....cfg` 가 아닌 kickstart 줄은 그대로 둡니다.
 - AWX PXE 작업을 다시 돌리면 PXE 파일이 다시 써져 변경이 사라질 수 있고, AWX 02 파티션 점검은 이 호스트를 비표준으로 봅니다.
 
-**rgrep** (번들 0.1.1) — 색인 없이 여러 파일을 동시에 읽는 grep·egrep 대체 도구. 옵션은 egrep 과 같고 `rgrep -h` 로 도움말, `-j N` 으로 동시에 읽는 수(NFS 기본 8), `rgrep --link` 로 grep·egrep 이름 링크를 만듭니다. 경유해 들어간 서버처럼 gosh 가 자동으로 뜬 곳에서는 `grep`·`egrep` 이 자동으로 rgrep 이 됩니다(alias 라 스크립트에는 영향 없음, 끄기 `setenv GOSH_NO_RGREP 1`).
+**rgrep** (번들 0.3.0) — 색인 없이 여러 파일을 동시에 읽는 grep·egrep 대체 도구. 옵션은 egrep 과 같고 `rgrep -h` 로 도움말, `-j N` 으로 동시에 읽는 수(NFS 기본 8), `rgrep --link` 로 grep·egrep 이름 링크를 만듭니다. 원래 grep 은 실행하지 않고 모두 직접 처리하며, grep·egrep 이름일 때는 `-r` 출력 순서와 종료 코드까지 grep 과 같습니다. 경유해 들어간 서버처럼 gosh 가 자동으로 뜬 곳에서는 `grep`·`egrep` 이 자동으로 rgrep 이 됩니다(alias 라 스크립트에는 영향 없음, 끄기 `setenv GOSH_NO_RGREP 1`).
 
 **srv_handover** (번들 v1.5.0) — 서비스일자에 못 넘긴 서버의 접속·HT 를 점검하고 이관 기록·요청 문구를 관리합니다. `srv_handover` 는 화면, `srv_handover check` 는 점검 1회, `srv_handover cron install|remove` 는 08:00·14:00·16:30 자동 점검 등록·해제, `--auto` 는 화면에서 2시간마다 HW장애 서버 재조사, `--reset` 은 점검 상태 초기화입니다. 처음에는 `etc/srv_handover.conf.sample`·`etc/servers.txt.sample` 을 `<GOSH_HOME>/bin/srv_handover.conf`·`servers.txt` 로 복사해 고칩니다. 설정과 기록은 `<GOSH_HOME>/bin` 에 생기고 재설치가 덮어쓰지 않습니다. 여러 사람이 함께 쓰려면 같은 계정(root)으로 실행하십시오.
 
