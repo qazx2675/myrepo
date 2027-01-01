@@ -1,7 +1,27 @@
 //! POSIX BRE (GNU grep) and ERE (GNU egrep) -> Rust regex syntax.
 
-/// `unicode` is false in the C/POSIX locale, where classes are ASCII only.
-pub fn translate(pat: &str, unicode: bool, bre: bool) -> Result<String, String> {
+/// Returned when only the backtracking (PCRE2) engine can run the pattern.
+pub const BACKREF: &str = "back-reference";
+
+#[derive(Clone, Copy)]
+pub struct Mode {
+    /// false in the C/POSIX locale, where classes are ASCII only
+    pub unicode: bool,
+    pub bre: bool,
+    /// every pattern char stands for one byte
+    pub bytes: bool,
+    /// write PCRE2 syntax instead of Rust regex syntax
+    pub pcre: bool,
+    /// -o
+    pub only: bool,
+    /// GNU grep 3.8 and later warn about a repeat operator with nothing to repeat
+    pub warn: bool,
+}
+
+/// `group` counts the capture groups of the patterns before this one.
+pub fn translate(pat: &str, mode: Mode, group: &mut usize) -> Result<String, String> {
+    let Mode { bre, bytes, pcre, only, warn, .. } = mode;
+    let first_group = *group;
     let c: Vec<char> = pat.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -23,7 +43,7 @@ pub fn translate(pat: &str, unicode: bool, bre: bool) -> Result<String, String> 
                 || (ch == '$' && !(i + 1 == c.len() || bre_branch_end(&c, i)))
             {
                 atom = Some(out.len());
-                push_literal(&mut out, ch);
+                push_literal(&mut out, ch, bytes);
                 quantified = false;
                 i += 1;
                 continue;
@@ -32,23 +52,30 @@ pub fn translate(pat: &str, unicode: bool, bre: bool) -> Result<String, String> 
         match ch {
             '\\' => {
                 let Some(&n) = c.get(i + 1) else {
-                    return Err("trailing backslash (\\)".into());
+                    return Err("Trailing backslash".into());
                 };
                 i += 2;
                 let start = out.len();
                 let mut is_atom = true;
                 match n {
-                    '<' => { out.push_str(r"\b{start}"); is_atom = false; }
-                    '>' => { out.push_str(r"\b{end}"); is_atom = false; }
+                    '<' => { out.push_str(if pcre { r"\b(?=\w)" } else { r"\b{start}" }); is_atom = false; }
+                    '>' => { out.push_str(if pcre { r"\b(?<=\w)" } else { r"\b{end}" }); is_atom = false; }
                     'b' => { out.push_str(r"\b"); is_atom = false; }
                     'B' => { out.push_str(r"\B"); is_atom = false; }
                     '`' => { out.push('^'); is_atom = false; }
                     '\'' => { out.push('$'); is_atom = false; }
                     'w' | 'W' | 's' | 'S' => { out.push('\\'); out.push(n); }
                     '1'..='9' => {
-                        return Err("back-references (\\1 ...) are not supported; use egrep for this pattern".into())
+                        if !pcre {
+                            return Err(BACKREF.into());
+                        }
+                        let n = n as usize - '0' as usize;
+                        if n > *group - first_group {
+                            return Err("Invalid back reference".into());
+                        }
+                        out.push_str(&format!(r"\g{{{}}}", first_group + n));
                     }
-                    _ => push_literal(&mut out, n),
+                    _ => push_literal(&mut out, n, bytes),
                 }
                 atom = if is_atom { Some(start) } else { None };
                 quantified = false;
@@ -56,14 +83,19 @@ pub fn translate(pat: &str, unicode: bool, bre: bool) -> Result<String, String> 
             }
             '[' => {
                 let start = out.len();
-                i = bracket(&c, i, unicode, &mut out)?;
+                i = bracket(&c, i, mode, &mut out)?;
                 atom = Some(start);
                 quantified = false;
                 continue;
             }
             '(' => {
                 groups.push(out.len());
-                out.push_str("(?:");
+                if pcre {
+                    *group += 1;
+                    out.push('(');
+                } else {
+                    out.push_str("(?:");
+                }
                 atom = None;
                 quantified = false;
             }
@@ -85,27 +117,41 @@ pub fn translate(pat: &str, unicode: bool, bre: bool) -> Result<String, String> 
                 quantified = false;
             }
             '*' | '+' | '?' | '{' => {
-                let (quant, next) = if ch == '{' {
-                    match interval(&c, i, bre) {
-                        Some(x) => x,
-                        None if bre => return Err("Unmatched \\{".into()),
-                        None => {
-                            if atom.is_none() {
-                                return Err("{ at start of expression".into());
-                            }
-                            atom = Some(out.len());
-                            out.push_str(r"\{");
-                            quantified = false;
-                            i += 1;
-                            continue;
-                        }
-                    }
+                let quant = if ch != '{' {
+                    Some((ch.to_string(), i + 1))
                 } else {
-                    (ch.to_string(), i + 1)
+                    interval(&c, i, bre)
+                };
+                let Some((quant, next)) = quant else {
+                    if bre && atom.is_some() {
+                        return Err("Unmatched \\{".into());
+                    }
+                    // a brace that is not an interval is itself; GNU's -o skips it at the start
+                    if only && !bre && atom.is_none() {
+                        i += 1;
+                        continue;
+                    }
+                    atom = Some(out.len());
+                    out.push_str(r"\{");
+                    quantified = false;
+                    i += 1;
+                    continue;
                 };
                 match atom {
-                    // nothing to repeat: grep versions differ, so let it decide
-                    None => return Err(format!("{ch} at start of expression")),
+                    // nothing to repeat: in BRE it is an ordinary character, ERE ignores it
+                    None if bre => {
+                        atom = Some(out.len());
+                        push_literal(&mut out, ch, bytes);
+                        quantified = false;
+                        i += 1;
+                        continue;
+                    }
+                    None => {
+                        if warn {
+                            let what = if ch == '{' { "{...}".to_string() } else { ch.to_string() };
+                            eprintln!("grep: warning: {what} at start of expression");
+                        }
+                    }
                     Some(start) => {
                         if quantified {
                             out.insert_str(start, "(?:");
@@ -125,7 +171,7 @@ pub fn translate(pat: &str, unicode: bool, bre: bool) -> Result<String, String> 
             }
             _ => {
                 atom = Some(out.len());
-                push_literal(&mut out, ch);
+                push_literal(&mut out, ch, bytes);
                 quantified = false;
             }
         }
@@ -172,14 +218,22 @@ fn bre_branch_end(c: &[char], i: usize) -> bool {
     c.get(i + 1) == Some(&'\\') && matches!(c.get(i + 2), Some(')' | '|'))
 }
 
-pub fn push_literal(out: &mut String, ch: char) {
+pub fn push_literal(out: &mut String, ch: char, bytes: bool) {
+    if bytes && !ch.is_ascii() {
+        out.push_str(&format!("\\x{:02x}", ch as u32));
+        return;
+    }
     if "\\.+*?()|[]{}^$#&-~".contains(ch) {
         out.push('\\');
     }
     out.push(ch);
 }
 
-fn class(name: &str, unicode: bool) -> Option<&'static str> {
+fn class(name: &str, unicode: bool, pcre: bool) -> Option<&'static str> {
+    if pcre {
+        const NAMES: [&str; 12] = ["[:alpha:]", "[:alnum:]", "[:digit:]", "[:xdigit:]", "[:upper:]", "[:lower:]", "[:space:]", "[:blank:]", "[:punct:]", "[:cntrl:]", "[:print:]", "[:graph:]"];
+        return NAMES.iter().find(|n| &n[2..n.len() - 2] == name).copied();
+    }
     Some(match (name, unicode) {
         ("alpha", true) => r"\p{Alphabetic}",
         ("alpha", false) => "A-Za-z",
@@ -206,9 +260,12 @@ fn class(name: &str, unicode: bool) -> Option<&'static str> {
 }
 
 /// Copies a bracket expression starting at `c[at] == '['`; returns the next index.
-fn bracket(c: &[char], at: usize, unicode: bool, out: &mut String) -> Result<usize, String> {
+fn bracket(c: &[char], at: usize, mode: Mode, out: &mut String) -> Result<usize, String> {
     let bad = || "Unmatched [, [^, [:, [., or [=".to_string();
     let mut i = at + 1;
+    if i == c.len() {
+        return Err("Invalid regular expression".into());
+    }
     out.push('[');
     if c.get(i) == Some(&'^') {
         out.push('^');
@@ -216,6 +273,10 @@ fn bracket(c: &[char], at: usize, unicode: bool, out: &mut String) -> Result<usi
     }
     let first = i;
     let lit = |out: &mut String, ch: char| {
+        if mode.bytes && !ch.is_ascii() {
+            out.push_str(&format!("\\x{:02x}", ch as u32));
+            return;
+        }
         if "\\[]&~-^".contains(ch) {
             out.push('\\');
         }
@@ -238,7 +299,7 @@ fn bracket(c: &[char], at: usize, unicode: bool, out: &mut String) -> Result<usi
             }
             let name: String = c[i + 2..j].iter().collect();
             if kind == ':' {
-                out.push_str(class(&name, unicode).ok_or_else(|| format!("invalid character class: {name}"))?);
+                out.push_str(class(&name, mode.unicode, mode.pcre).ok_or_else(|| "Invalid character class name".to_string())?);
             } else {
                 name.chars().for_each(|x| lit(out, x));
             }

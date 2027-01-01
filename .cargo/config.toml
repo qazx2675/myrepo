@@ -3,3 +3,6 @@ replace-with = "vendored-sources"
 
 [source.vendored-sources]
 directory = "vendor"
+
+[env]
+PCRE2_SYS_STATIC = "1"

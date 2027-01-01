@@ -1,6 +1,7 @@
 //! Command line in the shape of GNU egrep.
 
 use std::ffi::OsString;
+use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -8,7 +9,7 @@ pub enum Binary { Report, Skip, Text }
 
 /// Regex dialect.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Syntax { Basic, Extended, Fixed }
+pub enum Syntax { Basic, Extended, Fixed, Perl }
 
 /// Which command we were started as: `grep` and `egrep` behave like the original.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -68,9 +69,19 @@ pub struct Args {
     pub sort: bool,
     pub line_buffered: bool,
     pub threads: usize,
-    /// -j was on the command line
-    pub jobs_given: bool,
     pub label: String,
+    /// patterns and input are plain bytes (C locale, or a pattern that is not UTF-8);
+    /// every pattern char then stands for one byte
+    pub bytes: bool,
+    /// -z: records end with NUL
+    pub null_data: bool,
+    /// -Z: a NUL follows file names
+    pub null_name: bool,
+    /// -T
+    pub align_tabs: bool,
+    pub group_separator: Option<Vec<u8>>,
+    pub skip_dirs: bool,
+    pub skip_devices: bool,
 }
 
 pub const USAGE: &str = "rgrep - 색인 없이 여러 파일을 동시에 읽는 grep·egrep 대체 도구
@@ -113,31 +124,92 @@ pub const USAGE: &str = "rgrep - 색인 없이 여러 파일을 동시에 읽는
   -V, --version          -             버전
 
 grep·egrep 이름으로 실행하면 그 문법과 동작을 따릅니다 (-h 도 원래 뜻).
-지원하지 않는 옵션(-P -z -Z 등)과 역참조(\\1)는 원래 grep 을 대신 실행합니다.";
+원래 grep 은 실행하지 않습니다. -P 와 역참조도 직접 처리합니다.";
 
 fn s(v: &OsString) -> Result<String, String> {
     v.to_str().map(str::to_owned).ok_or_else(|| "pattern is not valid UTF-8".to_string())
+}
+
+/// The word of -d / -D: "skip" or one of `other`.
+fn action(v: &OsString, option: &str, other: &[&'static str]) -> Result<&'static str, String> {
+    if v == "skip" {
+        return Ok("skip");
+    }
+    other
+        .iter()
+        .find(|o| v == **o)
+        .copied()
+        .ok_or_else(|| format!("invalid argument '{}' for '{option}'", v.to_string_lossy()))
 }
 
 fn num(v: &str, what: &str) -> Result<usize, String> {
     v.parse().map_err(|_| format!("{v}: invalid {what}"))
 }
 
-fn add_patterns(out: &mut Vec<String>, text: &str) {
-    out.extend(text.split('\n').map(str::to_owned));
+fn add_patterns(out: &mut Vec<Vec<u8>>, text: &[u8]) {
+    out.extend(text.split(|&b| b == b'\n').map(<[u8]>::to_vec));
 }
 
-fn read_pattern_file(out: &mut Vec<String>, name: &OsString) -> Result<(), String> {
-    // A pipe can be read only once; leave it to the real grep so nothing is lost.
-    if name == "-" || !std::fs::metadata(name).is_ok_and(|m| m.is_file()) {
-        return Err(format!("{}: pattern file is not a regular file", name.to_string_lossy()));
+fn locale_is_utf8() -> bool {
+    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if let Some(v) = std::env::var_os(key) {
+            if !v.is_empty() {
+                let v = v.to_string_lossy().to_ascii_lowercase();
+                return v.contains("utf-8") || v.contains("utf8");
+            }
+        }
     }
-    let data = std::fs::read_to_string(name)
-    .map_err(|e| format!("{}: {e}", name.to_string_lossy()))?;
+    false
+}
+
+fn read_input(name: &OsString) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    let res = if name == "-" {
+        std::io::stdin().lock().read_to_end(&mut data)
+    } else {
+        std::fs::File::open(name).and_then(|mut f| f.read_to_end(&mut data))
+    };
+    res.map_err(|e| {
+        let text = e.to_string();
+        format!("{}: {}", name.to_string_lossy(), text.split(" (os error").next().unwrap_or(&text))
+    })?;
+    Ok(data)
+}
+
+fn read_pattern_file(out: &mut Vec<Vec<u8>>, name: &OsString) -> Result<(), String> {
+    let data = read_input(name)?;
     if !data.is_empty() {
-        add_patterns(out, data.strip_suffix('\n').unwrap_or(&data));
+        add_patterns(out, data.strip_suffix(b"\n").unwrap_or(&data));
     }
     Ok(())
+}
+
+const LONG: &[&str] = &[
+    "after-context", "basic-regexp", "before-context", "binary", "binary-files", "byte-offset", "color",
+    "colour", "context", "count", "dereference-recursive", "devices", "directories", "exclude",
+    "exclude-dir", "exclude-from", "extended-regexp", "file", "files-with-matches",
+    "files-without-match", "fixed-strings", "group-separator", "help", "ignore-case", "include",
+    "initial-tab", "invert-match", "label", "line-buffered", "line-number", "line-regexp", "max-count",
+    "no-filename", "no-group-separator", "no-ignore-case", "no-messages", "null", "null-data",
+    "only-matching", "perl-regexp", "quiet", "recursive", "regexp", "silent", "sort", "text", "threads",
+    "unix-byte-offsets", "version", "with-filename", "word-regexp",
+];
+
+/// Like getopt_long: any unambiguous beginning of a long option is that option.
+fn long_name(given: String) -> Result<String, String> {
+    if LONG.contains(&given.as_str()) {
+        return Ok(given);
+    }
+    let found: Vec<&&str> = LONG.iter().filter(|n| n.starts_with(&given)).collect();
+    match found[..] {
+        [one] => Ok((*one).to_string()),
+        _ if found.iter().all(|n| **n == "color" || **n == "colour") && !found.is_empty() => Ok("color".to_string()),
+        [] => Err(format!("unrecognized option '--{given}'")),
+        _ => {
+            let all: String = found.iter().map(|n| format!(" '--{n}'")).collect();
+            Err(format!("option '--{given}' is ambiguous; possibilities:{all}"))
+        }
+    }
 }
 
 pub enum Parsed { Run(Box<Args>), Help, Version }
@@ -166,9 +238,11 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
         count: false, line_buffered: false, with_name: None, quiet: false, no_messages: false, before: 0, after: 0,
         context: false, max_count: None, binary: Binary::Report, include: Vec::new(),
         exclude: Vec::new(), exclude_dir: Vec::new(), color: Color::Never, sort: false,
-        threads: 0, jobs_given: false, label: "(standard input)".into(),
+        threads: 0, label: "(standard input)".into(), bytes: false, null_data: false, null_name: false,
+        align_tabs: false, group_separator: Some(b"--".to_vec()), skip_dirs: false, skip_devices: false,
     };
     let mut have_pattern = false;
+    let mut patterns = Vec::new();
     let mut rest = Vec::new();
     let mut it = argv.into_iter();
     let (mut before, mut after, mut both) = (None, None, None);
@@ -191,6 +265,7 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                 ),
                 None => (String::from_utf8_lossy(&b[2..]).into_owned(), None),
             };
+            let name = long_name(name)?;
             let mut val = || -> Result<OsString, String> {
                 match attached.clone() {
                     Some(v) => Ok(v),
@@ -221,8 +296,20 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                 "text" => a.binary = Binary::Text,
                 "line-buffered" => a.line_buffered = true,
                 "sort" => a.sort = true,
-                "help" if who == Name::Rgrep => return Ok(Parsed::Help),
-                "version" if who == Name::Rgrep => return Ok(Parsed::Version),
+                "help" => return Ok(Parsed::Help),
+                "version" => return Ok(Parsed::Version),
+                "perl-regexp" => choose(Syntax::Perl)?,
+                "null-data" => a.null_data = true,
+                "null" => a.null_name = true,
+                "initial-tab" => a.align_tabs = true,
+                "binary" | "unix-byte-offsets" => {}
+                "no-group-separator" => a.group_separator = None,
+                "group-separator" => a.group_separator = Some(val()?.into_vec()),
+                "devices" => a.skip_devices = action(&val()?, "--devices", &["read"])? == "skip",
+                "exclude-from" => {
+                    let data = read_input(&val()?)?;
+                    a.exclude.extend(data.split(|&b| b == b'\n').filter(|l| !l.is_empty()).map(|l| String::from_utf8_lossy(l).into_owned()));
+                }
                 "color" | "colour" => {
                     a.color = match attached.as_ref().map(|v| v.to_string_lossy().into_owned()).as_deref() {
                         None | Some("auto") => Color::Auto,
@@ -231,8 +318,8 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                         Some(v) => return Err(format!("invalid --color value: {v}")),
                     }
                 }
-                "regexp" => { add_patterns(&mut a.patterns, &s(&val()?)?); have_pattern = true; }
-                "file" => { read_pattern_file(&mut a.patterns, &val()?)?; have_pattern = true; }
+                "regexp" => { add_patterns(&mut patterns, val()?.as_bytes()); have_pattern = true; }
+                "file" => { read_pattern_file(&mut patterns, &val()?)?; have_pattern = true; }
                 "after-context" => after = Some(num(&s(&val()?)?, "context length argument")?),
                 "before-context" => before = Some(num(&s(&val()?)?, "context length argument")?),
                 "context" => both = Some(num(&s(&val()?)?, "context length argument")?),
@@ -250,9 +337,9 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                         v => return Err(format!("unknown binary-files type: {v}")),
                     }
                 }
-                "directories" => match s(&val()?)?.as_str() {
+                "directories" => match action(&val()?, "--directories", &["read", "recurse"])? {
                     "recurse" => a.recursive = true,
-                    v => return Err(format!("--directories={v} is not supported")),
+                    v => a.skip_dirs = v == "skip",
                 },
                 _ => return Err(format!("unrecognized option '--{name}'")),
             }
@@ -272,7 +359,7 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                 both = Some(n);
                 continue;
             }
-            if b"efABCmdj".contains(&c) {
+            if b"efABCmdDj".contains(&c) {
                 let v = if k < b.len() {
                     OsString::from_vec(b[k..].to_vec())
                 } else {
@@ -280,14 +367,17 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                 };
                 k = b.len();
                 match c {
-                    b'e' => { add_patterns(&mut a.patterns, &s(&v)?); have_pattern = true; }
-                    b'f' => { read_pattern_file(&mut a.patterns, &v)?; have_pattern = true; }
+                    b'e' => { add_patterns(&mut patterns, v.as_bytes()); have_pattern = true; }
+                    b'f' => { read_pattern_file(&mut patterns, &v)?; have_pattern = true; }
                     b'A' => after = Some(num(&s(&v)?, "context length argument")?),
                     b'B' => before = Some(num(&s(&v)?, "context length argument")?),
                     b'C' => both = Some(num(&s(&v)?, "context length argument")?),
                     b'm' => a.max_count = Some(num(&s(&v)?, "max count")? as u64),
-                    b'd' if v == "recurse" => a.recursive = true,
-                    b'd' => return Err("-d is only supported as -d recurse".into()),
+                    b'd' => match action(&v, "--directories", &["read", "recurse"])? {
+                        "recurse" => a.recursive = true,
+                        x => a.skip_dirs = x == "skip",
+                    },
+                    b'D' => a.skip_devices = action(&v, "--devices", &["read"])? == "skip",
                     _ => a.threads = num(&s(&v)?, "thread count")?,
                 }
                 continue;
@@ -314,13 +404,17 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
                 b's' => a.no_messages = true,
                 b'a' => a.binary = Binary::Text,
                 b'I' => a.binary = Binary::Skip,
-                b'V' if who == Name::Rgrep => return Ok(Parsed::Version),
+                b'P' => choose(Syntax::Perl)?,
+                b'z' => a.null_data = true,
+                b'Z' => a.null_name = true,
+                b'T' => a.align_tabs = true,
+                b'U' | b'u' => {}
+                b'V' => return Ok(Parsed::Version),
                 _ => return Err(format!("invalid option -- '{}'", c as char)),
             }
         }
     }
 
-    a.jobs_given = a.threads != 0;
     if a.threads == 0 {
         if let Some(v) = std::env::var_os("RGREP_JOBS").filter(|v| !v.is_empty()) {
             a.threads = num(&v.to_string_lossy(), "RGREP_JOBS value")?;
@@ -330,9 +424,18 @@ pub fn parse(who: Name, argv: Vec<OsString>) -> Result<Parsed, String> {
     a.syntax = chosen.unwrap_or(who.syntax());
     if !have_pattern {
         let p = rest.next().ok_or_else(|| "Usage".to_string())?;
-        add_patterns(&mut a.patterns, &s(&p)?);
+        add_patterns(&mut patterns, p.as_bytes());
     }
     a.paths = rest.collect();
+    a.bytes = !locale_is_utf8() || patterns.iter().any(|p| std::str::from_utf8(p).is_err());
+    a.patterns = patterns
+        .into_iter()
+        .map(|p| match (a.bytes, String::from_utf8(p)) {
+            (false, Ok(p)) => p,
+            (_, Ok(p)) => p.into_bytes().into_iter().map(char::from).collect(),
+            (_, Err(e)) => e.into_bytes().into_iter().map(char::from).collect(),
+        })
+        .collect();
     a.context = before.or(after).or(both).is_some();
     a.before = before.or(both).unwrap_or(0);
     a.after = after.or(both).unwrap_or(0);

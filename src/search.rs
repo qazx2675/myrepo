@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::fd::FromRawFd;
 use std::os::unix::fs::{DirEntryExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -11,50 +12,18 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
 use globset::{GlobBuilder, GlobMatcher};
-use grep_matcher::Matcher as _;
-use grep_regex::{RegexMatcher, RegexMatcherBuilder};
+use grep_matcher::{LineTerminator, Matcher as _};
 use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkFinish, SinkMatch,
 };
 use ignore::{WalkBuilder, WalkState};
-use regex_automata::{hybrid::dfa::DFA, meta, util::syntax, Anchored, Input, MatchKind};
 
 use crate::args::{Args, Binary, Color, Name, Syntax};
-use crate::{ere, fallback};
+use crate::engine::{Cache, Engine, View, Watch};
 
 const NFS_MAGIC: i64 = 0x6969;
 const NFS_THREADS: usize = 8;
 const SPILL: usize = 1 << 20;
-
-/// Finds match positions inside one line, leftmost-longest like grep.
-/// Built only when match positions are printed; compiling it costs startup time.
-struct Spans {
-    first: meta::Regex,
-    longest: Option<DFA>,
-}
-
-impl Spans {
-    fn each(&self, line: &[u8], cache: &mut Option<regex_automata::hybrid::dfa::Cache>, mut f: impl FnMut(usize, usize)) {
-        let mut at = 0;
-        while at <= line.len() {
-            let Some(m) = self.first.find(Input::new(line).range(at..)) else { break };
-            let (start, mut end) = (m.start(), m.end());
-            if let Some(dfa) = &self.longest {
-                let cache = cache.get_or_insert_with(|| dfa.create_cache());
-                let input = Input::new(line).range(start..).anchored(Anchored::Yes);
-                if let Ok(Some(h)) = dfa.try_search_fwd(cache, &input) {
-                    end = end.max(h.offset());
-                }
-            }
-            if end > start {
-                f(start, end);
-                at = end;
-            } else {
-                at = start + 1;
-            }
-        }
-    }
-}
 
 /// The system's error text as grep on RHEL prints it.
 fn plain_error(e: &io::Error) -> String {
@@ -70,8 +39,11 @@ fn plain_error(e: &io::Error) -> String {
 
 struct Ctx {
     args: Args,
-    matcher: RegexMatcher,
-    spans: Option<Spans>,
+    engine: Engine,
+    /// lines are checked to be UTF-8 (UTF-8 locale, without -a and -z)
+    utf8: bool,
+    /// output goes to /dev/null: like grep, one match per file is enough
+    null_out: bool,
     include: Vec<GlobMatcher>,
     exclude: Vec<GlobMatcher>,
     exclude_dir: Vec<GlobMatcher>,
@@ -81,8 +53,8 @@ struct Ctx {
     /// true once any output block was written (for "--" between context groups)
     out: Mutex<bool>,
     order: Order,
-    /// grep 3.5+ reports binary matches on stderr
-    binary_on_stderr: OnceLock<bool>,
+    /// the system grep is older than 3.5: binary matches are reported on stdout
+    old_grep: OnceLock<bool>,
     /// split large files and search the pieces in parallel: thread count, piece size
     chunks: Option<(usize, usize)>,
     matched: AtomicBool,
@@ -179,16 +151,38 @@ impl Order {
     }
 }
 
+/// stdout was closed when we started (`>&-`).
+static CLOSED: AtomicBool = AtomicBool::new(false);
+
+fn separator(color: bool, text: &[u8]) -> Vec<u8> {
+    let mut line = Vec::new();
+    if color {
+        line.extend_from_slice(b"\x1b[36m\x1b[K");
+        line.extend_from_slice(text);
+        line.extend_from_slice(b"\x1b[m\x1b[K\n");
+    } else {
+        line.extend_from_slice(text);
+        line.push(b'\n');
+    }
+    line
+}
+
 /// Writes output of one file; `first` marks the start of that file's output.
 fn write_block(ctx: &Ctx, printed: &mut bool, first: bool, buf: &[u8]) {
-    let mut w = io::stdout().lock();
     let a = &ctx.args;
+    // the descriptor itself: Rust's stdout hides "bad file descriptor"
+    let mut w = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(1) });
     let lines = !(a.count || a.files_with || a.files_without);
     let mut res = Ok(());
     if first && *printed && a.context && lines && !a.only {
-        res = w.write_all(if ctx.color { b"\x1b[36m\x1b[K--\x1b[m\x1b[K\n" } else { b"--\n" });
+        if let Some(text) = &a.group_separator {
+            res = w.write_all(&separator(ctx.color, text));
+        }
     }
-    res = res.and_then(|_| w.write_all(buf)).and_then(|_| w.flush());
+    if CLOSED.load(Ordering::Relaxed) {
+        res = Err(io::Error::from_raw_os_error(libc::EBADF));
+    }
+    res = res.and_then(|_| w.write_all(buf));
     if let Err(e) = res {
         let text = e.to_string();
         let _ = writeln!(io::stderr(), "grep: write error: {}", text.split(" (os error").next().unwrap_or(&text));
@@ -207,11 +201,13 @@ struct Out<'a> {
     spill: usize,
     /// earlier files of the same batch end here in `buf`
     start: usize,
+    /// -T: digits that numbers are padded to
+    width: usize,
 }
 
 impl<'a> Out<'a> {
     fn new(ctx: &'a Ctx) -> Self {
-        Out { ctx, buf: Vec::new(), held: None, ticket: None, spill: SPILL, start: 0 }
+        Out { ctx, buf: Vec::new(), held: None, ticket: None, spill: SPILL, start: 0, width: 0 }
     }
 
     fn flush(&mut self) {
@@ -240,16 +236,17 @@ impl<'a> Out<'a> {
     }
 
     fn prefix(&mut self, name: &[u8], line: Option<u64>, byte: u64, sep: u8) {
+        let width = self.width;
         if self.ctx.names {
             self.colored("35", name);
-            self.colored("36", &[sep]);
+            self.colored("36", &[if self.ctx.args.null_name { 0 } else { sep }]);
         }
         if let (true, Some(n)) = (self.ctx.args.line_number, line) {
-            self.colored("32", n.to_string().as_bytes());
+            self.colored("32", format!("{n:width$}").as_bytes());
             self.colored("36", &[sep]);
         }
         if self.ctx.args.byte_offset {
-            self.colored("32", byte.to_string().as_bytes());
+            self.colored("32", format!("{byte:width$}").as_bytes());
             self.colored("36", &[sep]);
         }
     }
@@ -265,38 +262,42 @@ struct FileSink<'a, 'b> {
     piece: bool,
     base_line: u64,
     base_byte: u64,
-    cache: &'b mut Option<regex_automata::hybrid::dfa::Cache>,
+    cache: &'b mut Cache,
 }
 
 impl FileSink<'_, '_> {
     fn line(&mut self, mut line: &[u8], number: Option<u64>, byte: u64, sep: u8) {
-        let newline = line.last() == Some(&b'\n');
-        if newline {
+        let ctx = self.ctx;
+        let a = &ctx.args;
+        let end = if a.null_data { 0 } else { b'\n' };
+        if line.last() == Some(&end) {
             line = &line[..line.len() - 1];
         }
-        let a = &self.ctx.args;
         // matches are highlighted on selected lines, and on context lines under -v
         let highlight = (sep == b':') != a.invert;
+        let tab = a.align_tabs && (ctx.names || a.line_number || a.byte_offset);
         if a.only {
             if a.invert || sep != b':' {
                 return;
             }
             let mut found = Vec::new();
-            if let Some(spans) = &self.ctx.spans {
-                spans.each(line, self.cache, |s, e| found.push((s, e)));
-            }
+            ctx.engine.each(line, self.cache, |s, e| found.push((s, e)));
             for (s, e) in found {
                 self.out.prefix(self.name, number, byte + s as u64, sep);
+                if tab {
+                    self.out.buf.push(b'\t');
+                }
                 self.out.colored("01;31", &line[s..e]);
-                self.out.buf.push(b'\n');
+                self.out.buf.push(end);
             }
         } else {
             self.out.prefix(self.name, number, byte, sep);
-            if self.ctx.color && highlight {
+            if tab && !line.is_empty() {
+                self.out.buf.push(b'\t');
+            }
+            if ctx.color && highlight {
                 let mut found = Vec::new();
-                if let Some(spans) = &self.ctx.spans {
-                    spans.each(line, self.cache, |s, e| found.push((s, e)));
-                }
+                ctx.engine.each(line, self.cache, |s, e| found.push((s, e)));
                 let mut last = 0;
                 for (s, e) in found {
                     self.out.buf.extend_from_slice(&line[last..s]);
@@ -307,7 +308,7 @@ impl FileSink<'_, '_> {
             } else {
                 self.out.buf.extend_from_slice(line);
             }
-            self.out.buf.push(b'\n');
+            self.out.buf.push(end);
         }
         if self.out.buf.len() >= self.out.spill {
             self.out.flush();
@@ -321,7 +322,7 @@ impl FileSink<'_, '_> {
     }
 
     fn binary_message(&mut self) {
-        if *self.ctx.binary_on_stderr.get_or_init(fallback::real_grep_uses_stderr) {
+        if !*self.ctx.old_grep.get_or_init(|| system_grep().0) {
             turn(self.ctx, self.out.ticket);
             self.out.flush();
             let who = match self.ctx.args.name {
@@ -352,6 +353,9 @@ impl Sink for FileSink<'_, '_> {
             }
             self.count += 1;
             let a = &self.ctx.args;
+            if self.ctx.null_out && !a.quiet {
+                return Ok(false);
+            }
             if a.quiet {
                 self.ctx.matched.store(true, Ordering::Relaxed);
                 return Ok(false);
@@ -360,6 +364,10 @@ impl Sink for FileSink<'_, '_> {
                 return Ok(false);
             }
             if !a.count {
+                // like grep, a line that is not valid UTF-8 makes the file binary
+                if !self.binary && self.ctx.utf8 && !line.is_ascii() && std::str::from_utf8(line).is_err() {
+                    self.binary = true;
+                }
                 if self.binary {
                     // pieces of one file: the message is printed once, at the end
                     if !self.piece {
@@ -376,16 +384,17 @@ impl Sink for FileSink<'_, '_> {
     }
 
     fn context(&mut self, _: &Searcher, c: &SinkContext<'_>) -> Result<bool, io::Error> {
-        if !self.quiet_mode() && !self.binary {
+        if !self.quiet_mode() && !self.binary && !self.ctx.null_out {
             self.line(c.bytes(), c.line_number(), c.absolute_byte_offset(), b'-');
         }
         Ok(true)
     }
 
     fn context_break(&mut self, _: &Searcher) -> Result<bool, io::Error> {
-        if !self.quiet_mode() && !self.binary && !self.ctx.args.only {
-            self.out.colored("36", b"--");
-            self.out.buf.push(b'\n');
+        if !self.quiet_mode() && !self.binary && !self.ctx.args.only && !self.ctx.null_out {
+            if let Some(text) = &self.ctx.args.group_separator {
+                self.out.buf.extend_from_slice(&separator(self.ctx.color, text));
+            }
         }
         Ok(true)
     }
@@ -409,8 +418,18 @@ fn newlines(data: &[u8]) -> u64 {
     memchr::memchr_iter(b'\n', data).count() as u64
 }
 
+/// `''`, `.*`, `x*`: nothing to search for, every line is selected.
+fn matches_every_line(p: &str, syntax: Syntax) -> bool {
+    let mut c = p.chars();
+    match (c.next(), c.next(), c.next()) {
+        (None, ..) => true,
+        (Some(x), Some('*'), None) => syntax != Syntax::Fixed && (x.is_ascii_alphanumeric() || x == '.'),
+        _ => false,
+    }
+}
+
 /// `-c` on a piece of whole lines: jump from match to match without reporting lines.
-fn count_lines(matcher: &RegexMatcher, data: &[u8], invert: bool) -> u64 {
+fn count_lines(matcher: View, data: &[u8], invert: bool) -> u64 {
     let (mut pos, mut found) = (0, 0u64);
     while pos < data.len() {
         let Ok(Some(at)) = matcher.shortest_match_at(data, pos) else { break };
@@ -436,6 +455,21 @@ fn count_lines(matcher: &RegexMatcher, data: &[u8], invert: bool) -> u64 {
 fn turn(ctx: &Ctx, ticket: Option<usize>) {
     if let Some(t) = ticket {
         ctx.order.wait(t);
+    }
+}
+
+/// What follows the first block; nothing when that block was already the end.
+struct Rest<R> {
+    inner: R,
+    ended: bool,
+}
+
+impl<R: Read> Read for Rest<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.ended {
+            return Ok(0);
+        }
+        self.inner.read(buf)
     }
 }
 
@@ -467,51 +501,19 @@ fn test_chunk() -> Option<usize> {
     std::env::var("RGREP_CHUNK").ok()?.parse().ok().filter(|&n| n > 0)
 }
 
-/// Whether the original grep is at least as fast for this command line; then it
-/// runs instead. Splitting and parallel reading pay only for folders, large
-/// files and slow (NFS) storage.
-pub fn leave_to_grep(a: &Args) -> bool {
-    // `grep -v ''` selects nothing and prints nothing, not even a -c count
-    if a.invert && a.patterns.iter().any(|p| p.is_empty()) {
-        return true;
-    }
-    if std::env::var_os("RGREP_NO_DELEGATE").is_some() || a.sort || a.jobs_given {
-        return false;
-    }
-    // grep stops at the first match when its output goes to /dev/null
-    if stdout_is_null() {
-        return true;
-    }
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    if a.recursive {
-        // one thread cannot beat grep
-        return threads(a, &a.paths) == 1;
-    }
-    if a.paths.iter().all(|p| p == "-") {
-        return true;
-    }
-    let big = a.paths.iter().take(64).any(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() >= BIG));
-    let nfs = a.paths.first().is_some_and(|p| on_nfs(p));
-    if big {
-        let splittable = !(a.context || a.quiet || a.files_with || a.files_without || a.line_buffered)
-            && a.max_count.is_none();
-        a.paths.len() == 1 && (!splittable || (cpus == 1 && !nfs))
-    } else {
-        a.paths.len() == 1 || !nfs
-    }
-}
-
 /// Per-thread state.
 struct Worker {
     searcher: Searcher,
-    cache: Option<regex_automata::hybrid::dfa::Cache>,
+    cache: Cache,
+    /// the input being searched has bytes outside ASCII
+    wide: AtomicBool,
     /// output of earlier files that goes out with the next one
     pending: Vec<u8>,
 }
 
 impl Worker {
     fn new(a: &Args) -> Self {
-        Self::with(a, match a.binary {
+        Self::with(a, match if a.null_data { Binary::Text } else { a.binary } {
             Binary::Report => BinaryDetection::convert(b'\x00'),
             Binary::Skip => BinaryDetection::quit(b'\x00'),
             Binary::Text => BinaryDetection::none(),
@@ -521,13 +523,14 @@ impl Worker {
     fn with(a: &Args, binary: BinaryDetection) -> Self {
         let searcher = SearcherBuilder::new()
             .line_number(a.line_number)
+            .line_terminator(LineTerminator::byte(if a.null_data { 0 } else { b'\n' }))
             .invert_match(a.invert)
             .before_context(if a.only { 0 } else { a.before })
             .after_context(if a.only { 0 } else { a.after })
             .binary_detection(binary)
             .bom_sniffing(false)
             .build();
-        Worker { searcher, cache: None, pending: Vec::new() }
+        Worker { searcher, cache: Cache::default(), wide: AtomicBool::new(false), pending: Vec::new() }
     }
 
     fn search(&mut self, ctx: &Ctx, name: &[u8], source: Source, ticket: Option<usize>) -> Vec<u8> {
@@ -539,6 +542,44 @@ impl Worker {
         sink.out.ticket = ticket;
         sink.out.buf = std::mem::take(&mut self.pending);
         sink.out.start = sink.out.buf.len();
+        if a.align_tabs {
+            sink.out.width = match &source {
+                Source::File(f) => f.metadata().ok().filter(|m| m.is_file()).map(|m| m.len()),
+                Source::Stdin => stdin_len(),
+            }
+            .map_or(19, |len| len.to_string().len());
+        }
+        self.wide.store(false, Ordering::Relaxed);
+        let watch = ctx.engine.watches_ascii();
+        // look at the first block to choose the matcher before compiling anything costly
+        let mut head = Vec::new();
+        let mut engine = &ctx.engine;
+        let mut head_error = None;
+        if watch && a.max_count != Some(0) {
+            head.resize(64 << 10, 0);
+            let read = match &source {
+                Source::File(f) => (&mut (&*f)).read(&mut head),
+                Source::Stdin => io::stdin().lock().read(&mut head),
+            };
+            match read {
+                Ok(n) => head.truncate(n),
+                Err(e) => {
+                    head.clear();
+                    head_error = Some(e);
+                }
+            }
+            if !head.is_ascii() {
+                let large = matches!(&source, Source::File(f) if f.metadata().is_ok_and(|m| m.len() > 4 << 20));
+                if large {
+                    self.wide.store(true, Ordering::Relaxed);
+                } else {
+                    engine = ctx.engine.quick(a);
+                }
+            }
+        }
+        let view = View { engine, wide: &self.wide };
+        // a pipe that has ended must not be read again (a terminal would wait)
+        let ended = watch && head.is_empty() && head_error.is_none();
         // `tail -f log | grep x` must show lines as they come
         let stream = match &source {
             Source::Stdin => true,
@@ -553,9 +594,15 @@ impl Worker {
             Ok(())
         } else {
             match source {
-                Source::File(f) => self.searcher.search_file(&ctx.matcher, &f, &mut sink),
-                Source::Stdin => self.searcher.search_reader(&ctx.matcher, io::stdin().lock(), &mut sink),
+                Source::File(f) if watch => self.searcher.search_reader(view, Watch { inner: io::Cursor::new(head).chain(Rest { inner: &f, ended }), wide: &self.wide }, &mut sink),
+                Source::File(f) => self.searcher.search_file(view, &f, &mut sink),
+                Source::Stdin if watch => self.searcher.search_reader(view, Watch { inner: io::Cursor::new(head).chain(Rest { inner: io::stdin().lock(), ended }), wide: &self.wide }, &mut sink),
+                Source::Stdin => self.searcher.search_reader(view, io::stdin().lock(), &mut sink),
             }
+        };
+        let res = match head_error {
+            Some(e) => Err(e),
+            None => res,
         };
         let count = sink.count;
         // -I: a file that turns out to be binary counts as having no match
@@ -574,18 +621,21 @@ impl Worker {
     fn summary(ctx: &Ctx, name: &[u8], sink: &mut FileSink, count: u64) -> Vec<u8> {
         let a = &ctx.args;
         let found = count > 0;
-        if a.quiet {
-            return Vec::new();
+        if a.quiet || ctx.null_out {
+            if found {
+                ctx.matched.store(true, Ordering::Relaxed);
+            }
+            return std::mem::take(&mut sink.out.buf);
         }
         if a.files_with || a.files_without {
             if found == a.files_with {
                 sink.out.colored("35", name);
-                sink.out.buf.push(b'\n');
+                sink.out.buf.push(if a.null_name { 0 } else { b'\n' });
             }
         } else if a.count {
             if ctx.names {
                 sink.out.colored("35", name);
-                sink.out.colored("36", b":");
+                sink.out.colored("36", if a.null_name { b"\0" } else { b":" });
             }
             let _ = writeln!(sink.out.buf, "{count}");
         }
@@ -604,6 +654,7 @@ impl Worker {
     fn chunked(ctx: &Ctx, name: &[u8], mut file: File, threads: usize, size: usize) {
         let a = &ctx.args;
         let base = ctx.order.lock().next;
+        let width = if a.align_tabs { file.metadata().map_or(19, |m| m.len().to_string().len()) } else { 0 };
         let total = AtomicU64::new(0);
         let binary_match = AtomicBool::new(false);
         let (send, recv) = sync_channel::<Piece>(threads);
@@ -626,12 +677,20 @@ impl Worker {
                             base_line: p.line, base_byte: p.byte, cache: &mut worker.cache,
                         };
                         sink.out.spill = usize::MAX;
+                        sink.out.width = width;
                         if p.binary && a.binary == Binary::Skip {
-                        } else if a.count {
-                            sink.count = count_lines(&ctx.matcher, &p.data, a.invert);
                         } else {
-                            // the sink never fails and the data is in memory
-                            let _ = worker.searcher.search_slice(&ctx.matcher, &p.data, &mut sink);
+                            worker.wide.store(ctx.engine.watches_ascii() && !p.data.is_ascii(), Ordering::Relaxed);
+                            let view = View { engine: &ctx.engine, wide: &worker.wide };
+                            if a.count && !a.word && !a.whole_line && a.patterns.iter().any(|p| matches_every_line(p, a.syntax)) {
+                                let lines = newlines(&p.data) + u64::from(p.data.last() != Some(&b'\n'));
+                                sink.count = if a.invert { 0 } else { lines };
+                            } else if a.count && view.line_terminator().is_some() {
+                                sink.count = count_lines(view, &p.data, a.invert);
+                            } else {
+                                // the sink never fails and the data is in memory
+                                let _ = worker.searcher.search_slice(view, &p.data, &mut sink);
+                            }
                         }
                         total.fetch_add(sink.count, Ordering::Relaxed);
                         if sink.binary && sink.count > 0 {
@@ -692,7 +751,7 @@ impl Worker {
         if let Some(e) = failed {
             ctx.io_error(name, &e);
         }
-        let mut cache = None;
+        let mut cache = Cache::default();
         let mut sink = FileSink {
             ctx, name, out: Out::new(ctx), count: 0, binary: false, piece: false,
             base_line: 0, base_byte: 0, cache: &mut cache,
@@ -715,6 +774,10 @@ impl Worker {
 
     /// Opens and searches one file. `listed` is true for command line operands.
     fn path(&mut self, ctx: &Ctx, path: &Path, display: &[u8], listed: bool, ticket: Option<usize>) -> Vec<u8> {
+        // opening a pipe would block, so look before opening
+        if listed && ctx.args.skip_devices && std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
+            return Vec::new();
+        }
         let file = match File::open(path) {
             Ok(f) => f,
             Err(e) => {
@@ -760,83 +823,6 @@ impl Worker {
 enum Source {
     File(File),
     Stdin,
-}
-
-fn locale_is_unicode() -> bool {
-    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
-        if let Some(v) = std::env::var_os(key) {
-            if !v.is_empty() {
-                return v.to_string_lossy().to_ascii_lowercase().contains("utf");
-            }
-        }
-    }
-    false
-}
-
-/// One regex for all patterns, in Rust syntax.
-fn build_pattern(a: &Args, unicode: bool) -> Result<String, String> {
-    let mut parts = Vec::new();
-    for p in &a.patterns {
-        let t = if a.syntax == Syntax::Fixed {
-            let mut t = String::new();
-            p.chars().for_each(|c| ere::push_literal(&mut t, c));
-            t
-        } else {
-            ere::translate(p, unicode, a.syntax == Syntax::Basic)?
-        };
-        parts.push(t);
-    }
-    // an empty pattern list (empty -f file) matches nothing
-    if parts.is_empty() {
-        return Ok(r"[^\s\S]".into());
-    }
-    let mut all = if parts.len() == 1 {
-        parts.pop().unwrap()
-    } else {
-        parts.iter().map(|p| format!("(?:{p})")).collect::<Vec<_>>().join("|")
-    };
-    if a.whole_line {
-        all = format!("^(?:{all})$");
-    } else if a.word {
-        all = format!(r"\b{{start-half}}(?:{all})\b{{end-half}}");
-    }
-    Ok(all)
-}
-
-fn build_matchers(a: &Args, color: bool) -> Result<(RegexMatcher, Option<Spans>), String> {
-    let unicode = locale_is_unicode();
-    let pattern = build_pattern(a, unicode)?;
-    let matcher = RegexMatcherBuilder::new()
-        .multi_line(true)
-        .unicode(unicode)
-        .case_insensitive(a.ignore_case)
-        .octal(false)
-        .size_limit(1 << 30)
-        .dfa_size_limit(1 << 26)
-        .line_terminator(Some(b'\n'))
-        .build(&pattern)
-        .map_err(|e| e.to_string())?;
-
-    if !(a.only || color) {
-        return Ok((matcher, None));
-    }
-    let syn = syntax::Config::new()
-        .unicode(unicode)
-        .utf8(false)
-        .multi_line(true)
-        .case_insensitive(a.ignore_case);
-    let first = meta::Regex::builder()
-        .syntax(syn)
-        .configure(meta::Regex::config().utf8_empty(false))
-        .build(&pattern)
-        .map_err(|e| e.to_string())?;
-    // Patterns the DFA cannot handle fall back to the leftmost-first end.
-    let longest = DFA::builder()
-        .syntax(syn)
-        .configure(DFA::config().match_kind(MatchKind::All).unicode_word_boundary(true))
-        .build(&pattern)
-        .ok();
-    Ok((matcher, Some(Spans { first, longest })))
 }
 
 fn globs(list: &[String]) -> Result<Vec<GlobMatcher>, String> {
@@ -963,23 +949,43 @@ fn walk_in_order(ctx: &Ctx, root: &Path, implicit: bool, threads: usize) {
     struct Lister<'a> {
         ctx: &'a Ctx,
         send: std::sync::mpsc::SyncSender<Job>,
+        /// jobs kept back until there is enough work to start the threads
+        held: Vec<Job>,
+        started: bool,
+        start: &'a mut dyn FnMut(),
         ticket: usize,
         batch: Vec<PathBuf>,
         size: usize,
         above: Vec<(u64, u64)>,
     }
     impl Lister<'_> {
+        fn queue(&mut self, job: Job) {
+            if self.started {
+                let _ = self.send.send(job);
+                return;
+            }
+            let full = self.size > 1 && matches!(&job, Job::Files(_, f) if f.len() >= self.size);
+            self.held.push(job);
+            if full || self.held.len() >= 8 {
+                self.started = true;
+                (self.start)();
+                for job in std::mem::take(&mut self.held) {
+                    let _ = self.send.send(job);
+                }
+            }
+        }
+
         fn hand_out(&mut self) {
             if !self.batch.is_empty() {
                 let files = std::mem::take(&mut self.batch);
-                let _ = self.send.send(Job::Files(self.ticket, files));
+                self.queue(Job::Files(self.ticket, files));
                 self.ticket += 1;
             }
         }
 
         fn fail(&mut self, path: &Path, text: String) {
             self.hand_out();
-            let _ = self.send.send(Job::Fail(self.ticket, path.to_path_buf(), text));
+            self.queue(Job::Fail(self.ticket, path.to_path_buf(), text));
             self.ticket += 1;
         }
 
@@ -1048,43 +1054,53 @@ fn walk_in_order(ctx: &Ctx, root: &Path, implicit: bool, threads: usize) {
         }
     }
 
-    let (send, recv) = sync_channel::<Job>(threads * 4);
+    let (send, recv) = sync_channel::<Job>((threads * 4).max(8));
     let recv = Mutex::new(recv);
     let base = ctx.order.lock().next;
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            let recv = &recv;
-            scope.spawn(move || {
-                let mut worker = Worker::new(&ctx.args);
-                loop {
-                    let job = recv.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                    match job {
-                        Ok(Job::Files(t, paths)) => {
-                            for path in paths {
-                                if ctx.args.quiet && ctx.matched.load(Ordering::Relaxed) {
-                                    break;
-                                }
-                                let rest = worker.path(ctx, &path, display_of(&path, implicit), false, Some(t));
-                                // a skipped file leaves the pending output where it is
-                                worker.pending.extend(rest);
-                            }
-                            ctx.order.finish(ctx, t, std::mem::take(&mut worker.pending));
-                        }
-                        Ok(Job::Fail(t, path, text)) => {
-                            ctx.order.wait(t);
-                            ctx.error(display_of(&path, implicit), &text);
-                            ctx.order.finish(ctx, t, Vec::new());
-                        }
-                        Err(_) => break,
-                    }
+    let run = move |worker: &mut Worker, job: Job| match job {
+        Job::Files(t, paths) => {
+            for path in paths {
+                if ctx.args.quiet && ctx.matched.load(Ordering::Relaxed) {
+                    break;
                 }
-            });
+                let rest = worker.path(ctx, &path, display_of(&path, implicit), false, Some(t));
+                // a skipped file leaves the pending output where it is
+                worker.pending.extend(rest);
+            }
+            ctx.order.finish(ctx, t, std::mem::take(&mut worker.pending));
         }
+        Job::Fail(t, path, text) => {
+            ctx.order.wait(t);
+            ctx.error(display_of(&path, implicit), &text);
+            ctx.order.finish(ctx, t, Vec::new());
+        }
+    };
+    std::thread::scope(|scope| {
+        let recv = &recv;
+        let mut start = || {
+            for _ in 0..threads {
+                scope.spawn(move || {
+                    let mut worker = Worker::new(&ctx.args);
+                    loop {
+                        let job = recv.lock().unwrap_or_else(|p| p.into_inner()).recv();
+                        let Ok(job) = job else { break };
+                        run(&mut worker, job);
+                    }
+                });
+            }
+        };
         // "--" between files needs one block per file
         let size = if ctx.args.context { 1 } else { 64 };
-        let mut lister = Lister { ctx, send, ticket: base, batch: Vec::new(), size, above: Vec::new() };
+        let mut lister = Lister {
+            ctx, send, held: Vec::new(), started: false, start: &mut start,
+            ticket: base, batch: Vec::new(), size, above: Vec::new(),
+        };
         lister.dir(root);
         lister.hand_out();
+        let mut worker = Worker::new(&ctx.args);
+        for job in std::mem::take(&mut lister.held) {
+            run(&mut worker, job);
+        }
     });
 }
 
@@ -1119,22 +1135,48 @@ fn stdout_is_null() -> bool {
 }
 
 /// `>&-`: the Rust runtime puts /dev/null (read-write) in place of a closed stdout.
-pub fn stdout_was_closed() -> bool {
+fn stdout_was_closed() -> bool {
     stdout_is_null() && unsafe { libc::fcntl(1, libc::F_GETFL) } & libc::O_ACCMODE == libc::O_RDWR
 }
 
-/// An `Err` means nothing was read or printed yet, so the real grep can take over.
+fn stdin_len() -> Option<u64> {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    (unsafe { libc::fstat(0, &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG).then(|| st.st_size as u64)
+}
+
+/// How the grep of this system behaves, without running it:
+/// (binary matches go to stdout, warns about `*` at the start).
+fn system_grep() -> (bool, bool) {
+    let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .map(|v| v.trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let redhat = format!("{} {}", value("ID"), value("ID_LIKE")).contains("rhel")
+        || (text.is_empty() && Path::new("/etc/redhat-release").exists());
+    let major: u32 = value("VERSION_ID").split('.').next().and_then(|v| v.parse().ok()).unwrap_or(6);
+    (redhat && major < 9, !redhat || major >= 10)
+}
+
 pub fn run(mut args: Args) -> Result<i32, String> {
+    // `grep -v ''` selects nothing and reads nothing
+    if args.invert && !args.word && !args.whole_line && args.syntax != Syntax::Perl && args.patterns.iter().any(|p| p.is_empty()) {
+        return Ok(1);
+    }
+    let closed = stdout_was_closed();
+    CLOSED.store(closed, Ordering::Relaxed);
+    let null_out = !closed && stdout_is_null();
     let color = match args.color {
         Color::Always => true,
         Color::Never => false,
         Color::Auto => io::stdout().is_terminal() && std::env::var_os("TERM").is_some_and(|t| t != "dumb"),
     };
-    let (matcher, spans) = build_matchers(&args, color)?;
-    // -o/-w/-x with a pattern that can match nothing has corner cases only grep knows
-    if (args.only || args.word || args.whole_line) && matches!(matcher.is_match(b""), Ok(true)) {
-        return Err("지원하지 않는 패턴입니다.".into());
-    }
+    let positions = args.only || color;
+    // only the ERE warning needs to know the system, and only for such patterns
+    let odd = args.patterns.iter().any(|p| p.contains(['*', '+', '?', '{']));
+    let engine = Engine::build(&args, positions, odd && system_grep().1)?;
 
     let mut paths = std::mem::take(&mut args.paths);
     let implicit = paths.is_empty() && args.recursive;
@@ -1150,25 +1192,33 @@ pub fn run(mut args: Args) -> Result<i32, String> {
         (unsafe { libc::fstat(1, &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG)
             .then(|| (st.st_dev as u64, st.st_ino as u64))
     };
-    let n = threads(&args, &paths);
     let splittable = !(args.context || args.quiet || args.files_with || args.files_without || args.line_buffered)
         && args.max_count.is_none()
+        && !args.null_data
+        && !null_out
         && !io::stdout().is_terminal();
+    // asking how many CPUs there are costs time, so only when it matters
+    let big = test_chunk().map_or(BIG, |n| n as u64);
+    let need = args.recursive
+        || paths.len() > 1
+        || (splittable && std::fs::metadata(&paths[0]).is_ok_and(|m| m.is_file() && m.len() >= big));
+    let n = if need { threads(&args, &paths) } else { 1 };
     let chunks = (n > 1 && splittable).then(|| (n, test_chunk().unwrap_or(PIECE)));
     let ctx = Ctx {
         chunks,
         include: globs(&args.include)?,
         exclude: globs(&args.exclude)?,
         exclude_dir: globs(&args.exclude_dir)?,
+        utf8: crate::engine::locale_is_unicode() && args.binary == Binary::Report && !args.null_data,
         args,
-        matcher,
-        spans,
+        engine,
+        null_out,
         color,
         names,
         stdout_id,
         out: Mutex::new(false),
         order: Order::default(),
-        binary_on_stderr: OnceLock::new(),
+        old_grep: OnceLock::new(),
         matched: AtomicBool::new(false),
         errored: AtomicBool::new(false),
     };
@@ -1179,7 +1229,12 @@ pub fn run(mut args: Args) -> Result<i32, String> {
     let mut start = 0;
     while start < paths.len() && !stop() {
         let end = start + paths[start..].iter().take_while(|p| plain(p)).count();
-        if end - start > 1 && n > 1 {
+        // a few small files are done before threads could be started
+        let small = || {
+            end - start <= 64
+                && paths[start..end].iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).sum::<u64>() < 1 << 20
+        };
+        if end - start > 1 && n > 1 && !small() {
             let (ctx, paths, next) = (&ctx, &paths, &next);
             next.store(start, Ordering::Relaxed);
             let base = ctx.order.lock().next;
@@ -1224,7 +1279,9 @@ pub fn run(mut args: Args) -> Result<i32, String> {
                 }
             }
         } else if path.is_dir() {
-            ctx.error(p.as_bytes(), "Is a directory");
+            if !ctx.args.skip_dirs {
+                ctx.error(p.as_bytes(), "Is a directory");
+            }
         } else if ctx.name_allowed(path) {
             worker.path(&ctx, path, p.as_bytes(), true, None);
         }

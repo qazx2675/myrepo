@@ -3,9 +3,6 @@
 # usage: tests/diff_egrep.sh [rgrep binary] [egrep|grep]
 BIN=$(readlink -f "${1:-target/release/rgrep}")
 MODE=${2:-egrep}
-# compare rgrep's own search; RGREP_NO_DELEGATE= to include handing over to grep
-export RGREP_NO_DELEGATE=${RGREP_NO_DELEGATE-1}
-[ -n "$RGREP_NO_DELEGATE" ] || unset RGREP_NO_DELEGATE
 EG=/usr/bin/$MODE
 T=$(mktemp -d) && mkdir "$T/w" "$T/o" "$T/l" && cd "$T/w" || exit 1
 trap 'rm -rf "$T"' EXIT

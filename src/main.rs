@@ -1,26 +1,34 @@
 //! rgrep: grep/egrep-compatible parallel search without an index.
 
 mod args;
+mod engine;
 mod ere;
-mod fallback;
+mod link;
 mod search;
 
-use std::ffi::OsString;
 use std::path::Path;
 use std::process::exit;
 
 use args::Name;
 
-/// Something rgrep does not do: let the real grep handle the same command line.
-fn give_up(name: Name, argv: &[OsString], why: &str) -> ! {
-    let failed = fallback::exec(name, argv);
-    if why == "Usage" {
-        eprintln!("{}", args::USAGE);
-    } else {
-        eprintln!("rgrep: {why}");
-    }
-    if let Some(e) = failed {
-        eprintln!("rgrep: 원래 grep 실행 실패: {e}");
+fn fail(name: Name, why: &str) -> ! {
+    match (why, name) {
+        ("Usage", Name::Rgrep) => eprintln!("{}", args::USAGE),
+        ("Usage", _) => {
+            let who = match name {
+                Name::Egrep => "egrep",
+                Name::Fgrep => "fgrep",
+                _ => "grep",
+            };
+            eprintln!("Usage: {who} [OPTION]... PATTERNS [FILE]...\nTry '{who} --help' for more information.");
+        }
+        (_, Name::Rgrep) => eprintln!("rgrep: {why}"),
+        _ => {
+            eprintln!("grep: {why}");
+            if why.starts_with("unrecognized option") || why.starts_with("option") || why.starts_with("invalid option") {
+                eprintln!("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.");
+            }
+        }
     }
     exit(2);
 }
@@ -34,7 +42,7 @@ fn main() {
 
     if name == Name::Rgrep && argv.first().is_some_and(|a| a == "--link" || a == "--unlink") {
         let dir = argv.get(1).cloned().unwrap_or_else(|| "/usr/local/bin".into());
-        if let Err(e) = fallback::link(Path::new(&dir), argv[0] == "--unlink") {
+        if let Err(e) = link::link(Path::new(&dir), argv[0] == "--unlink") {
             eprintln!("rgrep: {e}");
             exit(2);
         }
@@ -44,33 +52,23 @@ fn main() {
     // `rgrep ... | head` must end quietly, like grep.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
 
-    let args = match args::parse(name, argv.clone()) {
+    let args = match args::parse(name, argv) {
         Ok(args::Parsed::Run(a)) => *a,
         Ok(args::Parsed::Help) => {
             println!("{}", args::USAGE);
             return;
         }
         Ok(args::Parsed::Version) => {
-            println!("rgrep {}", env!("CARGO_PKG_VERSION"));
+            match name {
+                Name::Rgrep => println!("rgrep {}", env!("CARGO_PKG_VERSION")),
+                _ => println!("grep (rgrep {}, GNU grep compatible)", env!("CARGO_PKG_VERSION")),
+            }
             return;
         }
-        Err(e) => give_up(name, &argv, &e),
-    };
-    // where rgrep cannot be faster, the original grep does the job
-    let closed = search::stdout_was_closed();
-    let args = if closed || search::leave_to_grep(&args) {
-        if closed {
-            // hand the closed descriptor on, so that grep reports the write error
-            unsafe { libc::close(1) };
-        }
-        // returns only if there is no grep to run
-        let _ = fallback::exec(name, &argv);
-        args
-    } else {
-        args
+        Err(e) => fail(name, &e),
     };
     match search::run(args) {
         Ok(code) => exit(code),
-        Err(e) => give_up(name, &argv, &e),
+        Err(e) => fail(name, &e),
     }
 }
