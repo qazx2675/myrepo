@@ -31,6 +31,10 @@
 | internal/shell/save.go | `save`·`resume`: 언제 저장할지, 이어받기, 원격 gosh 의 save 를 바깥 gosh 로 넘기기(표지 `7766;S;`, 환경변수 GOSH_OUTER), 교체 때 화면 넘기기(memfd) |
 | internal/shell/savestore.go | 저장 파일 `sessions.<uid>/<이름>.screen` 쓰기·읽기·목록 (머리 2줄 + gzip, 새 파일에 쓰고 이름 바꾸기, 읽을 때 글자와 색만 남김) |
 | internal/shell/savepick.go | `gosh -r` 목록 화면 |
+| internal/split/ | 나눈 화면의 바깥 프로그램 (`gosh -split`). app.go 는 메인 루프, pane.go 는 칸 하나(PTY·상태), layout.go 는 배치 나무, draw.go 는 그리기, menu.go 는 F8 메뉴와 상자, find.go 는 작업 찾기, input.go 는 키와 마우스, store.go 는 기록·배치 저장 |
+| internal/vt/ | 칸 하나의 터미널 화면(Alt-Screen 포함)과, 바뀐 칸만 내보내는 `Frame`. internal/screen 에서 갈라짐. tmux 와 견주는 시험 있음 |
+| internal/recent/ | 작업 기록 쓰기·읽기 (`recent.<uid>/<이름>/<서버>.<연월>.jsonl`), 사용자 이름 |
+| internal/shell/split.go | 칸 안의 gosh 가 바깥에 알리는 신호(OSC 7717)와 평소 gosh 의 작업 기록 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
 | internal/shell/input.go | 키 입력 파서 (ESC 시퀀스, 붙여넣기) |
 | internal/shell/pty.go | PTY 열기, 창 크기, raw 모드 |
@@ -63,6 +67,17 @@
 "바로가기"면 internal/shell/lk.go, "위험 명령 추가"면 internal/guard, "bash 문법 추가"면 internal/bridge, "Vim 기능"이면 share/etc/vimrc 만 보면 됩니다.
 
 작업 흐름도는 [WORKFLOW.md](WORKFLOW.md) 참고.
+
+## 화면 나누기 (v1.35.0, internal/split)
+
+바깥 `gosh -split` 이 칸마다 PTY 를 열고 같은 실행 파일을 `-nested` 로 띄웁니다. 칸의 gosh 는 평소 코드입니다.
+
+1. 칸의 출력은 `vt.Screen` 이 받아 화면으로 기억합니다.
+2. 칸의 gosh 는 상태줄을 그리지 않고 신호로 보냅니다: `S` 상태줄, `L` lk 줄, `R` 명령 시작, `P` 프롬프트(끝 코드), `U`·`D` 지난 출력. ssh 너머 gosh 는 소문자 `s`·`l` 을 씁니다.
+3. 바깥은 모든 칸을 `vt.Frame` 에 모아, 지난번과 다른 칸만 터미널에 씁니다. 쓰기는 따로 도는 고루틴이 하고, 앞 장을 다 쓴 뒤에만 다음 장을 그립니다. 느린 접속에서도 입력이 밀리지 않습니다.
+4. 키는 지금 칸에 그대로 넘깁니다. 바깥은 나누기 키(F8)만 골라냅니다.
+
+`GOSH_SPLIT_PANE`(칸의 터미널 이름)이 자기 터미널과 같을 때만 신호를 보냅니다. 그래서 칸에서 띄운 xterm·tmux 안의 gosh 는 평소대로 돕니다.
 
 ## 접속을 끊지 않는 교체 (v1.20.0)
 

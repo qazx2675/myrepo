@@ -21,7 +21,10 @@ else
     set _gp="%n@%m:%~%# "
 endif
 if ( "$_gp:q" == "" ) set _gp="%n@%m:%~%# "
-set prompt="%{${_ge}]7766;A${_gb}%}${_gp}%{${_ge}]7766;B${_gb}%}"
+# 나눈 화면(gosh -split)의 칸에서만 마지막 명령의 끝 코드를 함께 알린다
+set _gx=""
+if ( $?GOSH_SPLIT_PANE ) set _gx=";%?"
+set prompt="%{${_ge}]7766;A${_gx}${_gb}%}${_gp}%{${_ge}]7766;B${_gb}%}"
 unset _gp
 if ( $?GOSH_HOME ) then
     if ( "$path" !~ *"$GOSH_HOME/bin"* ) set path=( $path:q "$GOSH_HOME/bin" )
@@ -66,4 +69,4 @@ unset _ga
 # 사용자가 precmd 를 쓰지 않을 때만: 프롬프트마다
 #  - PATH 를 gosh 에 알려 명령 색·Tab 완성에 쓴다
 #  - 사용자가 set prompt 로 프롬프트를 바꿔 표지가 사라졌으면 다시 붙인다
-if ( "`alias precmd`" == "" ) alias precmd 'set _gc=""; if ( $?complete ) eval '"'"'set _gc="$complete"'"'"'; set _gj=""; if ( $?GOSH_SSH_JUMP ) eval '"'"'set _gj="$GOSH_SSH_JUMP:q"'"'"'; echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;J;${_gj}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'
+if ( "`alias precmd`" == "" ) alias precmd 'set _gc=""; if ( $?complete ) eval '"'"'set _gc="$complete"'"'"'; set _gj=""; if ( $?GOSH_SSH_JUMP ) eval '"'"'set _gj="$GOSH_SSH_JUMP:q"'"'"'; echo -n "${_ge}]7766;P;${PATH}${_gb}${_ge}]7766;C;${_gc}${_gb}${_ge}]7766;J;${_gj}${_gb}"; set _gok=0; if ( "$prompt:q" =~ *7766* ) set _gok=1; if ( $_gok == 0 ) set prompt="%{${_ge}]7766;A${_gx}${_gb}%}${prompt:q}%{${_ge}]7766;B${_gb}%}"'

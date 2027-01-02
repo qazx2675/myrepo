@@ -40,6 +40,7 @@
 - [ ] `gosh -doctor` U: vim 이 열린 세션은 대기 → 닫으면 바뀜, 작업·stty 그대로. F: `종료` 를 입력해야만 끝남 (시험은 GOSH_DOCTOR_PIDS 로 자기 세션만)
 - [ ] share/etc/help.txt·vimrc 를 고쳤으면 직전 판의 sha256 을 install.sh 의 OLD_HELP_SUMS·OLD_VIMRC_SUMS 에 더했는지 (빠지면 고친 적 없는 설치본에도 새 도움말이 안 들어감)
 - [ ] save: `save 이름` → ssh·vim·창 크기 변경 → 창을 그냥 닫기 → 새 터미널 `gosh -r 이름` 에 지난 화면과 색, 이름 없는 창은 `sessions.<uid>/` 에 파일 없음 (v1.33)
+- [ ] split (v1.35): `gosh -split` → 네 칸, F8 이 터미널에 먹히지 않고 전달되는지, 경계 끌기, F8 두 번, vim·top·srv_handover 가 커졌다 돌아오는지, 끌어서 복사, 휠, `exit` 로 칸 닫기, 창을 닫은 뒤 남은 프로세스 없음, `gosh -split -r`
 - [ ] CHANGELOG.md 항목 추가
 - [ ] README.md 관련 표/설명 갱신 필요 여부 확인
 - [ ] 흐름이 바뀌었으면 WORKFLOW.md / workflow.svg / ARCHITECTURE.md 갱신
