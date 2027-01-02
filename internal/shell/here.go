@@ -18,9 +18,11 @@ const (
 	hereStep  = 400 * time.Millisecond
 	hereFlash = 6  // 켜고 끄기 세 번
 	hereSteps = 25 // 제목은 10초
-	HereWord  = "여기예요"
-	HereMsg   = "★ 다른 창에서 찾은 창이 여기입니다 ★"
+	HereMsg   = "다른 창에서 찾은 창입니다"
 )
+
+// HereTitles 는 표시하는 동안 번갈아 보이는 제목이다. 창 목록에서 찾을 때도 쓰므로 여느 제목에 없을 기호를 넣는다.
+var HereTitles = []string{"● 이 창", "○ 이 창"}
 
 // Here 는 표시 하나의 진행이다.
 type Here struct {
@@ -66,7 +68,7 @@ func (h *Here) Step(now time.Time, title string) string {
 	if i < hereFlash {
 		b += [2]string{"\x1b[?5h", "\x1b[?5l"}[i%2]
 	}
-	return b + "\x1b]2;" + [2]string{"★ " + HereWord + " ★", "☆ " + HereWord + " ☆"}[i%2] + "\x07"
+	return b + "\x1b]2;" + HereTitles[i%2] + "\x07"
 }
 
 // Stop 은 화면 색과 제목을 되돌린다.

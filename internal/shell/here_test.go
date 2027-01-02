@@ -30,7 +30,7 @@ func TestHere(t *testing.T) {
 	s.handleOutput([]byte("\xb0\x80"))
 	s.out.Reset()
 	s.hereTick()
-	if g := s.out.String(); !strings.Contains(g, "\x1b[?5h") || !strings.Contains(g, "여기예요") {
+	if g := s.out.String(); !strings.Contains(g, "\x1b[?5h") || !strings.Contains(g, "● 이 창") {
 		t.Errorf("시작: %q", g)
 	}
 	now := time.Now()

@@ -50,20 +50,20 @@ func seek(pid int, disp string, auth []string) string {
 	}
 	m, known := sess.Look(pid)
 	if known && !(sess.Session{Caps: m.Caps}).HasCap(sess.CapFind) {
-		return spot(pid, disp, auth, "") + "그 창의 gosh " + m.Version + " 은 표시를 못 합니다. 그 창을 새로 열면 됩니다" + tty(pid)
+		return spot(pid, disp, auth, nil) + "그 창의 gosh " + m.Version + " 은 표시를 못 합니다. 그 창을 새로 열면 됩니다" + tty(pid)
 	}
 	if !sess.Ask(pid, true) {
-		return spot(pid, disp, auth, "") + "그 창이 답하지 않습니다. 예전 gosh 이거나 멈춰 있습니다" + tty(pid)
+		return spot(pid, disp, auth, nil) + "그 창이 답하지 않습니다. 예전 gosh 이거나 멈춰 있습니다" + tty(pid)
 	}
-	return spot(pid, disp, auth, shell.HereWord) + "그 창이 깜빡이고, 제목과 탭 이름이 10초 동안 ★ " + shell.HereWord + " ★ 로 바뀝니다"
+	return spot(pid, disp, auth, shell.HereTitles) + "그 창이 깜빡이고, 제목과 탭 이름이 10초 동안 " + shell.HereTitles[0] + " 으로 바뀝니다"
 }
 
 // spot 은 X 화면에서 그 창이 있는 자리를 알아내 글로 적는다. Wayland 화면의 터미널은 X 에 보이지 않는다.
-func spot(pid int, disp string, auth []string, title string) string {
+func spot(pid int, disp string, auth []string, titles []string) string {
 	if disp == "" {
 		return ""
 	}
-	s, err := xclip.Where(disp, auth, title, windowID(pid), parents(pid), parents(os.Getpid()))
+	s, err := xclip.Where(disp, auth, titles, windowID(pid), parents(pid), parents(os.Getpid()))
 	if err != nil {
 		return ""
 	}

@@ -14,10 +14,10 @@ type Spot struct {
 }
 
 // Where 는 다른 창이 있는 작업 공간을 읽고, 창 목록에서 눈에 띄게 해 달라고 창 관리자에 알린다.
-// 창은 제목에 든 글 title 로 찾는다. 없으면 다른 탭에 가려진 것이므로, 그 터미널 프로그램(its 가운데 하나)의 창이
+// 창은 제목에 든 글(titles 가운데 하나)로 찾는다. 없으면 다른 탭에 가려진 것이므로, 그 터미널 프로그램(its 가운데 하나)의 창이
 // 하나뿐일 때 그 창으로 본다. 터미널이 WINDOWID(win)를 알려 주었으면 그것을 쓴다 (새 GNOME Terminal 은 주지 않는다).
 // my 는 지금 창을 띄운 프로세스들이다. 창을 앞으로 꺼내거나 작업 공간을 바꾸지는 않는다.
-func Where(display string, auth []string, title string, win uint32, its, my map[int]bool) (s Spot, err error) {
+func Where(display string, auth []string, titles []string, win uint32, its, my map[int]bool) (s Spot, err error) {
 	s = Spot{Desk: -1, Now: -1}
 	x := &Clip{Display: display, Auth: auth}
 	if err = x.open(); err != nil {
@@ -38,13 +38,18 @@ func Where(display string, auth []string, title string, win uint32, its, my map[
 		return l
 	}
 	top := uint32(0)
-	for i := 0; i < 8 && title != "" && top == 0; i++ { // 제목이 바뀌기를 잠깐 기다린다
+	for i := 0; i < 8 && len(titles) > 0 && top == 0; i++ { // 제목이 바뀌기를 잠깐 기다린다
 		if i > 0 {
 			time.Sleep(50 * time.Millisecond)
 		}
 		for _, w := range list() {
-			if strings.Contains(string(x.read(w, at["_NET_WM_NAME"], 256)), title) {
-				top = w
+			name := string(x.read(w, at["_NET_WM_NAME"], 256))
+			for _, t := range titles {
+				if strings.Contains(name, t) {
+					top = w
+				}
+			}
+			if top != 0 {
 				break
 			}
 		}
@@ -52,7 +57,7 @@ func Where(display string, auth []string, title string, win uint32, its, my map[
 	if top == 0 {
 		if win != 0 {
 			top, _ = x.top(win, at["_NET_WM_DESKTOP"])
-			s.Hidden = title != "" && top != 0
+			s.Hidden = len(titles) > 0 && top != 0
 		}
 		n := 0
 		var one, pid uint32
@@ -63,7 +68,7 @@ func Where(display string, auth []string, title string, win uint32, its, my map[
 			}
 		}
 		if n > 0 && top == 0 {
-			s.Hidden = title != ""
+			s.Hidden = len(titles) > 0
 			if n > 1 {
 				return s, nil // 어느 창의 탭인지는 모른다
 			}

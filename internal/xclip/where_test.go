@@ -24,25 +24,30 @@ func TestWhere(t *testing.T) {
 	set(root, "_NET_CURRENT_DESKTOP", 6, 32, words(0))
 	set(x.win, "_NET_WM_DESKTOP", 6, 32, words(2))
 	set(x.win, "_NET_WM_PID", 6, 32, words(777))
-	set(x.win, "_NET_WM_NAME", aString, 8, []byte("★ 여기 ★"))
+	set(x.win, "_NET_WM_NAME", aString, 8, []byte("○ 이 창"))
+	both := []string{"● 이 창", "○ 이 창"}
 	its, no := map[int]bool{777: true}, map[int]bool{5: true}
 	for _, c := range []struct {
-		title   string
+		title   []string
 		win     uint32
 		its, my map[int]bool
 		want    Spot
 		bad     bool
 	}{
-		{"여기", 0, no, no, Spot{Desk: 2}, false},
-		{"없는 제목", 0, its, no, Spot{Desk: 2, Hidden: true}, false},
-		{"없는 제목", 0, its, its, Spot{Desk: 2, Hidden: true, Same: true}, false},
-		{"", x.win, no, no, Spot{Desk: 2}, false},
-		{"없는 제목", 0, no, no, Spot{}, true},
-		{"없는 제목", 0x3ffffff, no, no, Spot{}, true},
+		{both, 0, no, no, Spot{Desk: 2}, false},
+		{both[:1], 0, its, no, Spot{Desk: 2, Hidden: true}, false},
+		{both[:1], 0, its, its, Spot{Desk: 2, Hidden: true, Same: true}, false},
+		{nil, x.win, no, no, Spot{Desk: 2}, false},
+		{both[:1], 0, no, no, Spot{}, true},
+		{both[:1], 0x3ffffff, no, no, Spot{}, true},
 	} {
 		s, err := Where(d, nil, c.title, c.win, c.its, c.my)
 		if (err != nil) != c.bad || err == nil && s != c.want {
 			t.Errorf("%+v: %+v %v", c, s, err)
 		}
+	}
+	set(x.win, "_NET_WM_NAME", aString, 8, []byte("이 창 메모")) // 말만 같은 다른 창은 고르지 않는다
+	if s, err := Where(d, nil, both, 0, no, no); err == nil {
+		t.Errorf("다른 창을 골랐다: %+v", s)
 	}
 }
