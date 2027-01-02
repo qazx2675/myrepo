@@ -55,7 +55,7 @@ func (s *Session) sshRewrite(line string) (string, string) {
 // 접속한 동안 우리 상태창을 내리고 돌아오면 다시 띄운다 (v1.8.1부터 패턴과 상관없이).
 // 원격 명령이 붙은 ssh(ssh 호스트 uptime), -T·-N 등은 그대로 둔다.
 func (s *Session) sshHandoff(line string) bool {
-	if !s.statusOn {
+	if !s.statusOn && !s.sp.on {
 		return false
 	}
 	if splitLine(line) {
@@ -68,6 +68,7 @@ func (s *Session) sshHandoff(line string) bool {
 // handOff 는 화면 아래 상태줄·lk 줄을 지우고 스크롤 영역을 풀어, 하위 셸(ssh)에 화면 전체를 준다.
 func (s *Session) handOff() {
 	if !s.statusOn || s.handedOff {
+		s.handedOff = s.handedOff || s.sp.on // 나눈 칸에는 지울 상태줄이 없다
 		return
 	}
 	s.out.WriteString(s.barsErase())

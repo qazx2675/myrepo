@@ -581,7 +581,10 @@ func (a *App) userKey(k string) {
 	case "down":
 		a.sel = min(a.sel+1, len(ns))
 	case "enter":
-		if t := a.f1.done(); t != "" {
+		if t := a.f1.done(); strings.ContainsAny(t, " \t") {
+			a.say("이름에는 빈칸을 쓸 수 없습니다 (명령을 치려면 Esc 로 닫으세요)", 4*time.Second)
+			a.f1.set("", 20)
+		} else if t != "" {
 			a.setUser(t)
 		} else if a.sel < len(ns) {
 			a.setUser(ns[a.sel])

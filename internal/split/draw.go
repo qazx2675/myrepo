@@ -177,7 +177,7 @@ func (a *App) title(p *pane, r Rect) {
 	d, c := a.dot(p)
 	ds := st
 	ds.FG = c
-	x := a.fr.Text(r.X+1, r.Y, 2, d, ds) + 1
+	x := a.fr.Text(r.X+1, r.Y, 2, d, ds) + 2
 	end := r.X + r.W
 	if a.editing() && r.W >= 34 {
 		n := p.n
@@ -438,6 +438,7 @@ func (a *App) drawBars(now time.Time) {
 		return
 	}
 	p := a.cur()
+	status, lk := p.bar()
 	st := y
 	if two && a.big() {
 		f.Fill(0, y, a.cols, sWhere)
@@ -474,6 +475,9 @@ func (a *App) drawBars(now time.Time) {
 	}
 	f.Fill(0, st, a.cols, sBar)
 	right := " " + a.who + "@" + a.host + " " + now.Format("15:04") + " "
+	if h := p.at(); h != a.host {
+		right = " " + h + " " + now.Format("15:04") + " " // ssh 로 들어가 있으면 그 서버
+	}
 	if a.user != "" && a.user != "-" {
 		right = " " + a.user + right
 	}
@@ -484,11 +488,11 @@ func (a *App) drawBars(now time.Time) {
 	if a.msg != "" {
 		f.Text(1, st, a.cols-rw-2, cutMid(a.msg, a.cols-rw-2), sMsg)
 	} else {
-		f.Styled(0, st, a.cols-rw, p.status)
+		f.Styled(0, st, a.cols-rw, status)
 	}
 	f.Text(a.cols-rw, st, rw, right, vt.Style{FG: cGray, BG: sBar.BG})
-	if two && !a.big() && p.lk != "" {
-		f.Styled(0, st+1, a.cols, p.lk)
+	if two && !a.big() && lk != "" {
+		f.Styled(0, st+1, a.cols, lk)
 	} else if two && !a.big() && !a.listOn() {
 		// 목록을 숨겼을 때는 점으로 다른 칸을 본다
 		x := 1

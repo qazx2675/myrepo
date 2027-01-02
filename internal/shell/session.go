@@ -376,7 +376,7 @@ func (s *Session) childEnv() []string {
 			k = e[:i]
 		}
 		switch k {
-		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, outerEnv, "PATH", "VIMINIT", "GOMAXPROCS":
+		case SplitVia, "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, outerEnv, "PATH", "VIMINIT", "GOMAXPROCS":
 			continue
 		}
 		env = append(env, e)
@@ -388,6 +388,9 @@ func (s *Session) childEnv() []string {
 		} else {
 			path = path + ":" + bin
 		}
+	}
+	if s.sp.via {
+		env = append(env, SplitEnv+"=ssh") // gosh.csh 가 끝 코드를 함께 알리게
 	}
 	env = append(env,
 		"PATH="+path,

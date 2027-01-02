@@ -46,6 +46,8 @@ type pane struct {
 	id, rid    string
 
 	status, lk string
+	// ssh 너머 gosh 의 것 (있으면 이것을 보인다)
+	rstatus, rlk string
 
 	full      bool // 전체 화면을 쓰는 프로그램이 떴다
 	small     bool // 그래도 작게 둔다 (끝날 때까지)
@@ -238,19 +240,20 @@ func (a *App) signal(p *pane, s string) {
 	}
 	kind, body := s[:i], s[i+1:]
 	switch kind {
-	case "S", "L":
+	case "S", "L", "s", "l":
 		var v string
 		if json.Unmarshal([]byte(body), &v) != nil {
 			return
 		}
-		if kind == "S" {
+		switch kind {
+		case "S":
 			p.status = v
-		} else if p.lk != v {
-			had := a.lkRow()
+		case "L":
 			p.lk = v
-			if had != a.lkRow() {
-				a.relayout()
-			}
+		case "s":
+			p.rstatus = v
+		case "l":
+			p.rlk = v
 		}
 	case "U":
 		a.scrollPage(p, 1)
@@ -299,6 +302,7 @@ func (a *App) prompt(p *pane, g shell.Signal) {
 		p.remoteRun, p.rcmd, p.rhost, p.rdir = false, "", g.Host, g.Dir
 	} else {
 		p.running, p.cmd, p.to, p.host, p.dir = false, "", "", g.Host, g.Dir
+		p.rstatus, p.rlk = "", ""
 		p.remoteRun, p.rhost, p.rdir, p.rcmd = false, "", "", ""
 	}
 	if was {
@@ -335,6 +339,17 @@ func (p *pane) label() string {
 	return p.where()
 }
 
+// at 은 지금 있는 서버다.
+func (p *pane) at() string {
+	switch {
+	case p.rhost != "":
+		return p.rhost
+	case p.to != "":
+		return p.to
+	}
+	return p.host
+}
+
 // where 는 지금 있는 서버와 폴더다.
 func (p *pane) where() string {
 	switch {
@@ -357,6 +372,14 @@ func (p *pane) app() string {
 		return ""
 	}
 	return f[0][strings.LastIndexByte(f[0], '/')+1:]
+}
+
+// bar 는 지금 이 터미널의 상태줄과 lk 줄이다.
+func (p *pane) bar() (status, lk string) {
+	if p.rstatus != "" {
+		return p.rstatus, p.rlk
+	}
+	return p.status, p.lk
 }
 
 func (p *pane) busy() bool { return p.running }

@@ -23,7 +23,7 @@ endif
 if ( "$_gp:q" == "" ) set _gp="%n@%m:%~%# "
 # 나눈 화면(gosh -split)의 칸에서만 마지막 명령의 끝 코드를 함께 알린다
 set _gx=""
-if ( $?GOSH_SPLIT_PANE || $?GOSH_SPLIT_VIA ) set _gx=";%?"
+if ( $?GOSH_SPLIT_PANE ) set _gx=";%?"
 set prompt="%{${_ge}]7766;A${_gx}${_gb}%}${_gp}%{${_ge}]7766;B${_gb}%}"
 unset _gp
 if ( $?GOSH_HOME ) then

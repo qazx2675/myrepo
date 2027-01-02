@@ -303,15 +303,6 @@ func (a *App) big() bool {
 
 func (a *App) listOn() bool { return a.list && a.cols >= listMin && !a.big() }
 
-func (a *App) lkRow() bool {
-	for _, p := range a.panes {
-		if p.lk != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // bars 는 맨 아래 줄 수다. 크게 보든 작게 보든 같게 두어 칸 크기가 흔들리지 않게 한다.
 func (a *App) bars() int {
 	if a.rows < 12 {

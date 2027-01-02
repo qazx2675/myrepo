@@ -60,9 +60,7 @@ func (s *Session) splitInit() {
 	s.sp.via = os.Getenv(SplitVia) != ""
 	s.sp.on = s.sp.via || paneTTY() != ""
 	if s.sp.on {
-		if !s.sp.via {
-			s.cfg.NoStatus = true
-		}
+		s.cfg.NoStatus = true
 		return // 작업 기록은 바깥이 신호를 받아 쓴다
 	}
 	s.sp.rec = recent.NewWriter(recent.Dir(s.cfg.HistPath), "", s.host)
@@ -86,6 +84,14 @@ func InPane() bool {
 	return paneTTY() != "" || os.Getenv(SplitEnv) != "" && os.Getenv("GOSH_ACTIVE") == "1"
 }
 
+// kind 는 신호 이름이다. ssh 너머 gosh 의 것은 소문자로 보내 이 서버의 것과 섞이지 않게 한다.
+func (p *splitState) kind(k string) string {
+	if p.via {
+		return strings.ToLower(k)
+	}
+	return k
+}
+
 func (s *Session) splitSend(kind string, v interface{}) {
 	if !s.sp.on {
 		return
@@ -99,7 +105,7 @@ func (s *Session) splitSend(kind string, v interface{}) {
 
 // splitSync 는 상태줄 내용이 바뀌었으면 바깥에 보낸다. 제어열 중간에는 보내지 않는다.
 func (s *Session) splitSync() {
-	if !s.sp.on || s.sp.via || !s.vt.inGround() || len(s.hlHold) > 0 || s.mode == mStartup {
+	if !s.sp.on || !s.vt.inGround() || len(s.hlHold) > 0 || s.mode == mStartup {
 		return
 	}
 	var b strings.Builder
@@ -109,13 +115,13 @@ func (s *Session) splitSync() {
 	}
 	if v := b.String(); v != s.sp.status {
 		s.sp.status = v
-		s.splitSend("S", v)
+		s.splitSend(s.sp.kind("S"), v)
 	}
 }
 
 // splitLK 는 lk 바로가기 줄을 보낸다 (프롬프트마다, 바뀌었을 때만).
 func (s *Session) splitLK() {
-	if !s.sp.on || s.sp.via {
+	if !s.sp.on {
 		return
 	}
 	rows, cols := s.rows, s.cols
@@ -128,7 +134,7 @@ func (s *Session) splitLK() {
 	}
 	if v != s.sp.lk {
 		s.sp.lk = v
-		s.splitSend("L", v)
+		s.splitSend(s.sp.kind("L"), v)
 	}
 }
 
@@ -211,7 +217,7 @@ func splitLine(line string) bool {
 }
 
 func (s *Session) splitHint() string {
-	if !s.sp.on || s.sp.via {
+	if !s.sp.on {
 		return ""
 	}
 	return "F8 배치와 메뉴 · F8 두 번 크게 · "
