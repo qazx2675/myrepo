@@ -5,6 +5,24 @@
 - **2026-12-30 추가**: 14절의 마우스 설명만 v1.27.0 에 맞게 고쳤습니다(vim 마우스 끌기 = 터미널 복사). 그림은 그대로입니다.
 - **원본**: `gosh` 브랜치의 `docs/confluence`. 그림은 `images/` 없이 본문과 같은 폴더에 두었습니다. **2026-12-24 부터 두 `.xhtml` 은 원본과 다릅니다.** 맨 위 경로 칸, 0절(도구 요약·명령 찾기), 16절(문제), 17절(FAQ)을 여기서 더했습니다. 원본을 `build.py` 로 다시 만들어 가져오면 이 부분이 없어지므로 다시 넣어야 합니다.
 
+## 화면 나누기 페이지 (2027-01-02, v1.35.0)
+
+- **권하는 페이지 제목**: gosh 화면 나누기 사용 안내 (gosh -split)
+- **본문 파일**: [`gosh-split.xhtml`](./gosh-split.xhtml)
+- **먼저 첨부할 파일**: `gosh-split-flow.png`, `gosh-split-01-four.png` ~ `gosh-split-08-user.png` (9장)
+- **archify 원본**: [`gosh-split.archify.md`](./gosh-split.archify.md)
+- **단독 HTML**: [`gosh-split_archify.html`](./gosh-split_archify.html) (브라우저로 열어 봄)
+- **기준**: `gosh-split` 브랜치 v1.35.0. 화면은 시험 환경(VTE 0.76)에서 실제로 실행해 찍었습니다. 서버 이름과 폴더는 지어낸 예시입니다. 실제 ETX 에서 확인하지 않은 동작은 17절에 적었습니다.
+
+원본을 고친 뒤 다시 만드는 방법입니다. 맨 위 경로 칸과 0절(도구 요약)은 변환 뒤에 더한 것이므로 다시 넣습니다.
+
+```bash
+node tools/archify2xhtml/archify2xhtml.mjs gosh_docs/gosh-split.archify.md ./out --name gosh-split --prefix gosh-split- --no-number --toc --no-png
+node <archify 폴더>/bin/archify.mjs finalize explainer gosh_docs/gosh-split.archify.md gosh_docs/gosh-split_archify.html
+```
+
+`gosh-confluence.xhtml` 에는 명령 찾기 행과 19절만 더했습니다. 그림은 그대로입니다.
+
 ## 어느 것을 올리나
 
 | 판 | 본문 | 먼저 첨부할 파일 | 언제 쓰나 |
@@ -48,3 +66,5 @@
 - 15. 멈춘 서버: 최소 셸(ssh -min)과 접속 취소
 - 16. gosh 에 문제가 생기면?
 - 17. gosh 자주 묻는 질문 (FAQ)
+- 18. 회사 도구 옵션 회색 안내
+- 19. 화면 나누기 (gosh -split)
