@@ -62,6 +62,7 @@ func (a *App) draw(now time.Time) {
 	f := a.fr
 	f.Clear()
 	a.hits = a.hits[:0]
+	a.pickCheck()
 	cx, cy, hide := 0, 0, true
 	p := a.cur()
 	if p == nil {
@@ -107,7 +108,7 @@ func (a *App) draw(now time.Time) {
 		a.modes.hide = true
 	}
 	n := len(b)
-	was, ask := a.modes, a.hov.need && a.hov.ok
+	was := a.modes
 	b = a.mirror(b, cx, cy, hide)
 	if was.hide != hide {
 		if hide {
@@ -116,9 +117,11 @@ func (a *App) draw(now time.Time) {
 			b = append(b, "\x1b[?25h"...)
 		}
 	}
-	if n == 0 && a.modes == was && !ask {
+	if n == 0 && a.modes == was && len(a.osc) == 0 {
 		return // 바뀐 것이 없다
 	}
+	b = append(b, a.osc...)
+	a.osc = nil
 	a.writing = true
 	a.outc <- b
 }
@@ -127,6 +130,26 @@ func (a *App) editing() bool { return a.ui == "menu" || a.ui == "size" }
 
 // body 는 칸 하나의 화면을 놓고 커서 자리를 돌려준다.
 func (a *App) body(p *pane, r Rect, now time.Time) (cx, cy int, hide bool) {
+	s := a.mk
+	if s != nil && s.p != p {
+		s = nil
+	}
+	if s != nil && s.hold { // 끄는 동안은 누른 순간의 모습을 보여 준다
+		for i := 0; i < r.H && s.top+i < len(s.lines); i++ {
+			f, t := s.row(s.top + i)
+			a.fr.Cells(r.X, r.Y+i, r.W, vt.Mark(s.lines[s.top+i], f, t), p.scr)
+		}
+		return 0, 0, true
+	}
+	mark := func(i int, c []vt.Cell) []vt.Cell {
+		if s == nil || i < 0 || i >= len(s.lines) {
+			return c
+		}
+		if f, t := s.row(i); f < t {
+			return vt.Mark(c, f, t)
+		}
+		return c
+	}
 	rows, cols := p.scr.Size()
 	x, y := p.scr.Cursor()
 	var back [][]vt.Cell
@@ -141,14 +164,14 @@ func (a *App) body(p *pane, r Rect, now time.Time) (cx, cy int, hide bool) {
 	for i := 0; i < r.H; i++ {
 		j := i + skip
 		if j < len(back) {
-			a.fr.Cells(r.X, r.Y+i, r.W, back[j], p.scr)
+			a.fr.Cells(r.X, r.Y+i, r.W, mark(j-p.scroll+s.lenUp(), back[j]), p.scr)
 			continue
 		}
 		if j -= len(back); j >= rows {
 			break
 		}
 		c, wrap := p.scr.Row(j)
-		a.fr.Cells(r.X, r.Y+i, r.W, c, p.scr)
+		a.fr.Cells(r.X, r.Y+i, r.W, mark(j+s.lenUp(), c), p.scr)
 		if wrap && r.X == 0 && r.W == a.cols && cols == a.cols && i+1 < r.H {
 			a.fr.Wrap(r.Y + i)
 		}
@@ -481,7 +504,7 @@ func (a *App) drawBars(now time.Time) {
 	if a.user != "" && a.user != "-" {
 		right = " " + a.user + right
 	}
-	if a.wide() && a.cols >= copyHint {
+	if a.split2() && a.inner() && a.cols >= copyHint {
 		right = " 복사 Shift+끌기 ·" + right // 마우스를 받는 동안은 그냥 끌면 복사되지 않는다
 	}
 	rw := width.String(right)

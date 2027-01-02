@@ -16,6 +16,7 @@ import (
 	"gosh/internal/recent"
 	"gosh/internal/shell"
 	"gosh/internal/vt"
+	"gosh/internal/xclip"
 )
 
 // Config 는 gosh -split 의 설정이다.
@@ -30,7 +31,7 @@ type Config struct {
 const (
 	listW     = 28
 	listMin   = 110 // 창이 이보다 좁으면 목록을 저절로 숨긴다
-	copyHint  = 130 // 창이 이보다 좁으면 복사 안내를 처음 몇 초만 띄운다
+	copyHint  = 130 // 창이 이보다 좁으면 복사 안내를 띄우지 않는다
 	frameGap  = 33 * time.Millisecond
 	typingGap = 8 * time.Millisecond
 )
@@ -62,14 +63,25 @@ type App struct {
 	area       Rect // 칸들이 놓이는 자리
 	single     bool // 창이 작아 지금 칸만 보인다
 
-	ui        string // "" · menu · size · ask · quit · name · lay · savelay · user · find · view · help
+	ui        string // "" · menu · size · ask · quit · name · lay · savelay · user · find · view · help · pop
 	askN      int
 	sel       int
 	f1, f2    field
 	fsel      int
 	lays      []Layout
-	mouseMode string // "" 눌러서 칸 옮기기 · on F8 을 누르지 않아도 모두 받음 · off 받지 않음 (F8 m)
-	hov       hover
+	mouseMode string  // "" gosh 가 쓴다 · pass 안의 프로그램에도 넘긴다 · none 터미널에 맡긴다 (F8 m)
+	mk        *picked // 칸 안에서 고른 글
+	clicks    int     // 같은 자리를 잇달아 누른 수
+	clickAt   time.Time
+	clickX    int
+	clickY    int
+	passed    bool        // 누른 것을 안의 프로그램에 넘겼다 (놓는 것도 넘긴다)
+	clip      *xclip.Clip // X 의 복사 자리. DISPLAY 가 없으면 nil
+	kept      string      // 마지막으로 복사한 글
+	osc       []byte      // 다음 그리기에 함께 보낼 제어열
+	popX      int
+	popY      int
+	popHit    int
 	drag      *Edge
 	find      finder
 	top       int // 스크롤되는 상자의 첫 줄
@@ -135,6 +147,9 @@ func Run(cfg Config) (code int, err error) {
 		}
 	}
 	a.disp = recent.Screen()
+	if d := os.Getenv("DISPLAY"); d != "" {
+		a.clip = &xclip.Clip{Display: d}
+	}
 	a.split, a.keyName = splitKey(os.Getenv("GOSH_SPLIT_KEY"))
 	if a.tty, err = os.OpenFile("/dev/tty", os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0); err != nil {
 		return 1, err
@@ -168,11 +183,18 @@ func Run(cfg Config) (code int, err error) {
 	a.modes = modes{x: -1}
 	go a.painter()
 	go a.reader()
-	a.hoverStart()
 	if ask {
 		a.open("user")
 	}
 	a.loop()
+	if a.kept != "" && a.clip != nil { // 끝낸 뒤에도 복사한 글이 남게 데스크톱에 맡긴다
+		end := make(chan struct{})
+		go func() { a.clip.Save(); close(end) }()
+		select {
+		case <-end:
+		case <-time.After(time.Second):
+		}
+	}
 	return a.code, nil
 }
 
@@ -182,9 +204,7 @@ func (a *App) openLogs() {
 		a.out = newOutLog(a.userDir(), a.host)
 	}
 	a.loadLayouts()
-	if a.mouseMode = a.loadMouse(); a.mouseMode == "on" && a.cols < copyHint {
-		a.say(mouseOn+a.keyName+" m", 6*time.Second) // 좁으면 맨 아래에 늘 띄울 자리가 없다
-	}
+	a.mouseMode = a.loadMouse()
 }
 
 // orNone 은 이름이 없을 때 기록 폴더 이름이다.
@@ -453,7 +473,6 @@ func (a *App) loop() {
 				if r, c, err := shell.Winsize(a.ttyFd); err == nil && r > 0 && c > 0 && (r != a.rows || c != a.cols) {
 					a.rows, a.cols = r, c
 					a.fr = vt.NewFrame(r, c)
-					a.cellPx()
 					a.relayout()
 					a.sizesSoon(60 * time.Millisecond)
 				}
@@ -528,7 +547,9 @@ func (a *App) next(now time.Time) time.Duration {
 	}
 	at(now.Truncate(time.Minute).Add(time.Minute)) // 시계
 	at(a.find.at)
-	at(a.hoverNext())
+	if a.mk != nil && a.mk.hold && a.mk.out != 0 {
+		at(a.mk.at)
+	}
 	if d < 0 {
 		d = 0
 	}
@@ -589,7 +610,7 @@ func (a *App) tick(now time.Time) {
 	}
 	a.look(now)
 	a.findTick(now)
-	a.hoverTick(now)
+	a.pickTick(now)
 	if a.dirty && !a.writing && now.Sub(a.drawAt) >= a.gap(now) {
 		a.draw(now)
 	}

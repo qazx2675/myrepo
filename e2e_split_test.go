@@ -3,15 +3,11 @@ package main
 // e2e_split_test.go — gosh -split 을 PTY 로 띄우고, 바깥 터미널 자리에 internal/vt 를 놓아 보이는 화면을 확인한다.
 
 import (
-	"encoding/binary"
-	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gosh/internal/vt"
+	"gosh/internal/xclip"
 )
 
 const f8 = "\x1b[19~"
@@ -373,8 +370,9 @@ func TestE2ESplitMouse(t *testing.T) {
 	t.Parallel()
 	p := startSplit(t, 42, 189, "")
 	p.ready(4)
+	p.send(f8, "m", f8, "m") // 마우스를 터미널에 맡기면 F8 을 누른 동안만 받는다
 	if p.scr.Mouse != 0 {
-		t.Fatal("평소에 마우스를 받고 있음") // DISPLAY 가 없으면 마우스 자리를 알 수 없어 F8 을 누른 동안만 받는다
+		t.Fatal("맡긴 뒤에도 마우스를 받고 있음")
 	}
 	p.send(f8)
 	if p.scr.Mouse != 1002 || !p.scr.MouseSGR {
@@ -403,286 +401,263 @@ func TestE2ESplitMouse(t *testing.T) {
 	})
 }
 
-// fakeX 는 마우스 자리만 알려 주는 X 서버다 (접속 인사와 QueryPointer 만 안다).
-type fakeX struct {
-	l    net.Listener
-	mu   sync.Mutex
-	x, y int
-	mask int
-	n    int      // 물어본 횟수
-	xi   bool     // XInput2 를 안다: 움직이면 알려 준다
-	mute bool     // 알려 주겠다고 하고는 알리지 않는다 (가상 마우스 등)
-	sel  net.Conn // 알려 달라고 한 접속
+// press·release·to 는 마우스다. 자리는 화면 왼쪽 위를 0,0 으로 센다.
+func (p *sterm) mouse(b, x, y int, up string) {
+	p.send("\x1b[<" + strconv.Itoa(b) + ";" + strconv.Itoa(x+1) + ";" + strconv.Itoa(y+1) + up)
 }
 
-func startX(t *testing.T, xi bool) (*fakeX, string) {
-	t.Helper()
-	for n := 400 + os.Getpid()%5000; n < 50000; n += 7 {
-		l, err := net.Listen("tcp", "localhost:"+strconv.Itoa(6000+n))
-		if err != nil {
-			continue
-		}
-		f := &fakeX{l: l, xi: xi}
-		go func() {
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					return
-				}
-				go f.serve(c)
-			}
-		}()
-		t.Cleanup(func() { l.Close() })
-		return f, "localhost:" + strconv.Itoa(n) + ".0"
-	}
-	t.Fatal("빈 포트가 없음")
-	return nil, ""
+func (p *sterm) click(x, y int) { p.mouse(0, x, y, "M"); p.mouse(0, x, y, "m") }
+func (p *sterm) dragTo(x, y, x2, y2 int) {
+	p.mouse(0, x, y, "M")
+	p.mouse(32, (x+x2)/2, (y+y2)/2, "M")
+	p.mouse(32, x2, y2, "M")
+	p.mouse(0, x2, y2, "m")
 }
 
-func (f *fakeX) serve(c net.Conn) {
-	defer c.Close()
-	h := make([]byte, 12)
-	if _, err := io.ReadFull(c, h); err != nil {
-		return
-	}
-	le := binary.LittleEndian
-	pad := func(n int) int { return (n + 3) &^ 3 }
-	io.CopyN(io.Discard, c, int64(pad(int(le.Uint16(h[6:])))+pad(int(le.Uint16(h[8:])))))
-	r := make([]byte, 8+32+4+8+40)
-	r[0] = 1
-	le.PutUint16(r[2:], 11)
-	le.PutUint16(r[6:], uint16((len(r)-8)/4))
-	le.PutUint16(r[24:], 3) // 만든 곳 이름 길이
-	r[28], r[29] = 1, 1     // 화면 하나, 형식 하나
-	le.PutUint32(r[52:], 0x1d7)
-	c.Write(r)
-	seq := 0
-	for {
-		q := make([]byte, 4)
-		if _, err := io.ReadFull(c, q); err != nil {
-			return
-		}
-		q = append(q, make([]byte, 4*int(le.Uint16(q[2:]))-4)...)
-		if _, err := io.ReadFull(c, q[4:]); err != nil {
-			return
-		}
-		seq++
-		a := make([]byte, 32)
-		a[0] = 1
-		le.PutUint16(a[2:], uint16(seq))
-		f.mu.Lock()
-		switch {
-		case q[0] == 38 && le.Uint32(q[4:]) == 0x1d7:
-			a[1] = 1
-			f.n++
-			le.PutUint16(a[16:], uint16(f.x))
-			le.PutUint16(a[18:], uint16(f.y))
-			le.PutUint16(a[24:], uint16(f.mask))
-		case q[0] == 98 && strings.HasPrefix(string(q[8:]), "XInputExtension"):
-			if f.xi {
-				a[8], a[9] = 1, 131
-			}
-		case q[0] == 131 && q[1] == 47:
-			le.PutUint16(a[8:], 2)
-		case q[0] == 131 && q[1] == 46: // 답이 없는 요청
-			f.sel = nil
-			if le.Uint32(q[16:]) == 1<<17 {
-				f.sel = c
-			}
-			a = nil
-		default:
-			a[0] = 0
-		}
-		c.Write(a)
-		f.mu.Unlock()
-	}
-}
-
-// hand 는 마우스를 글자 자리(0부터)로 옮긴다. 터미널처럼 모드가 켜져 있을 때만 프로그램에 알린다.
-type hand struct {
-	p *sterm
-	f *fakeX
-}
-
-func (h hand) to(x, y int) {
-	h.f.mu.Lock()
-	h.f.x, h.f.y = 300+x*8+3, 100+y*16+7 // 창은 화면의 (300,100) 에 있고 글자 하나는 8×16 이다
-	if h.f.sel != nil && !h.f.mute {
-		e := make([]byte, 36)
-		e[0], e[1], e[4], e[8] = 35, 131, 1, 17
-		h.f.sel.Write(e)
-	}
-	h.f.mu.Unlock()
-	h.p.pump(30 * time.Millisecond)
-	if h.p.scr.Mouse == 1003 {
-		h.p.send("\x1b[<35;" + strconv.Itoa(x+1) + ";" + strconv.Itoa(y+1) + "M")
-	}
-	h.p.pump(120 * time.Millisecond)
-}
-
-func (h hand) click(x, y int) {
-	if h.p.scr.Mouse != 0 {
-		at := strconv.Itoa(x+1) + ";" + strconv.Itoa(y+1)
-		h.p.send("\x1b[<0;" + at + "M")
-		if h.p.scr.Mouse != 0 {
-			h.p.send("\x1b[<0;" + at + "m")
-		}
-	}
-	h.p.pump(100 * time.Millisecond)
-}
-
-func (h hand) native(what string, want bool) {
-	h.p.t.Helper()
-	h.p.pump(150 * time.Millisecond)
-	if (h.p.scr.Mouse == 0) != want {
-		h.p.t.Errorf("%s: 마우스 모드 %d", what, h.p.scr.Mouse)
-	}
-}
-
-// 옆 칸을 처음 누르면 칸만 옮긴다. 마우스가 지금 칸 위에 있으면 터미널에 맡겨, 누르고 끄는 것이 평소와 같다.
-func TestE2ESplitClick(t *testing.T) {
-	buildHome(t)
-	t.Parallel()
-	f, disp := startX(t, true)
-	home := t.TempDir()
-	p := startSplit(t, 42, 189, home, "DISPLAY="+disp)
-	p.ready(4)
-	h := hand{p, f}
-	p.until("마우스 기다림", func(string) bool { return p.scr.Mouse == 1003 })
-	h.to(60, 5)
-	h.native("1번 칸 위", true)
-	h.to(70, 9)
-	h.native("1번 칸 안에서 움직임", true)
-	p.pump(1300 * time.Millisecond)
-	h.to(72, 9) // 움직임 알림이 실제로 오는 것을 본 뒤부터는 거의 묻지 않는다
-	p.pump(1500 * time.Millisecond)
-	f.mu.Lock()
-	n := f.n
-	f.mu.Unlock()
-	p.pump(time.Second)
-	if f.mu.Lock(); f.n > n+2 {
-		t.Errorf("마우스가 쉬는데 1초에 %d번 물음", f.n-n)
-	}
-	f.mu.Unlock()
-	h.to(150, 30)
-	h.native("4번 칸 위", false)
-	h.click(150, 30)
-	h.native("4번 칸을 누른 뒤", true)
-	p.send("echo in''4\r")
-	p.until("4번 칸에 씀", func(s string) bool {
-		for i, l := range strings.Split(s, "\n") {
-			if strings.Contains(l, "in4") {
-				return i > 20 && strings.Index(l, "in4") > strings.LastIndex(l, "│")-1
+// inPane 은 글이 그 칸(1 왼쪽 위 · 2 오른쪽 위 · 3 왼쪽 아래 · 4 오른쪽 아래)에 나오기를 기다린다.
+func (p *sterm) inPane(n int, want string) {
+	p.t.Helper()
+	p.until(strconv.Itoa(n)+"번 칸의 "+want, func(s string) bool {
+		for y, l := range strings.Split(s, "\n") {
+			c := strings.Split(l, "│")
+			if k := 1 + (n-1)%2; len(c) == 3 && strings.Contains(c[k], want) && (y > 20) == (n > 2) {
+				return true
 			}
 		}
 		return false
 	})
-	if s := p.text(); strings.Contains(s, "<0;") || strings.Contains(s, "<35;") {
-		t.Errorf("마우스가 글자로 들어감\n%s", s)
+}
+
+// 아무 키도 누르지 않고 옆 칸을 누르면 그 칸에 바로 친다. 누른 것은 안의 프로그램에 가지 않는다.
+func TestE2ESplitClick(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
+	p.ready(4)
+	if p.scr.Mouse != 1002 || strings.Contains(p.text(), "□") {
+		t.Errorf("처음 마우스 %d. 제목 단추는 F8 을 눌러야 보인다\n%s", p.scr.Mouse, p.text())
 	}
-	// 지금 칸에서 누른 채 밖으로 끄는 동안에는 건드리지 않는다
-	f.mu.Lock()
-	f.mask = 0x100
-	f.mu.Unlock()
-	h.to(60, 5)
-	h.native("끌고 있는 동안", true)
-	f.mu.Lock()
-	f.mask = 0
-	f.mu.Unlock()
-	h.native("놓은 뒤 1번 칸 위", false)
-	// 키로 칸을 옮겨도 마우스 자리를 따라간다
-	p.send("\x1b[1;3A", "\x1b[1;3D")
-	h.native("Alt+방향키로 1번 칸에 온 뒤", true)
+	p.click(150, 10)
+	p.send("echo on''e\r")
+	p.inPane(2, "one")
+	p.click(60, 30)
+	p.click(60, 30) // 지금 칸을 눌러도 아무 일이 없다
+	p.send("echo tw''o\r")
+	p.inPane(3, "two")
+	p.click(150, 21) // 제목 줄
+	p.send("echo fo''ur\r")
+	p.inPane(4, "four")
 	// 경계는 F8 없이 끌리지 않는다
-	h.to(108, 4)
-	p.send("\x1b[<0;109;5M", "\x1b[<32;130;5M", "\x1b[<0;130;5m", "stty size\r")
+	p.dragTo(108, 4, 130, 4)
+	p.click(60, 5)
+	p.send("stty size\r")
 	p.has("19 80")
+	if s := p.text(); strings.Contains(s, "<0;") || strings.Contains(s, "0;15") {
+		t.Errorf("누른 것이 글자로 들어감\n%s", s)
+	}
+	// 마우스를 바라는 프로그램에도 F8 m 으로 켜기 전에는 넘기지 않는다
+	p.click(150, 30)
+	p.send("sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; dd bs=1 count=9 2>/dev/null | od -An -c; stty sane; printf \"\\033[?1000l\"'\r")
+	p.pump(300 * time.Millisecond)
+	p.click(150, 30)
+	p.pump(200 * time.Millisecond)
+	if strings.Contains(p.text(), "033   [   <") {
+		t.Errorf("누른 것이 프로그램에 감\n%s", p.text())
+	}
+	p.send(f8, "m")
+	p.has("마우스를 안의 프로그램에 넘깁니다")
+	p.click(150, 30)
+	p.has("033   [   <   0")
 	// 크게 보면 터미널에 맡긴다
-	h.to(150, 30)
 	p.send(f8, f8)
 	p.has("F8 두 번: 나눈 화면으로")
-	h.native("크게", true)
-	p.send(f8, f8)
-	p.has("이 창의 터미널")
-	h.native("다시 나눈 뒤", false)
-	// 창 크기를 바꾼 뒤에도 지금 칸에 들어갔다가 나온 것을 바로 안다
-	h.to(150, 30)
-	h.click(150, 30)
-	for _, c := range []int{180, 189} {
-		unix.IoctlSetWinsize(int(p.m.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 42, Col: uint16(c), Xpixel: uint16(c * 8), Ypixel: 42 * 16})
-		p.scr.Resize(42, c, false)
-		p.pump(300 * time.Millisecond)
-		h.to(150, 31)
-		h.native("크기를 바꾼 뒤 4번 칸 위", true)
-		h.to(60, 5)
-		h.native("크기를 바꾼 뒤 1번 칸 위", false)
+	if p.scr.Mouse != 0 {
+		t.Errorf("크게 본 셸에서 마우스 %d", p.scr.Mouse)
 	}
-	h.click(60, 5)
-	// 왼쪽 목록을 눌러도 옮긴다
-	h.to(5, 3)
-	h.click(5, 3)
-	h.native("목록 위", false)
-	// F8 m: 늘 켜기 → 끄기. 고른 것은 다음에도 그대로다
-	p.send(f8, "m")
-	p.has("마우스를 늘 켰습니다")
-	p.has("복사 Shift+끌기")
-	if p.scr.Mouse != 1002 {
-		t.Errorf("늘 켠 뒤 %d", p.scr.Mouse)
+}
+
+// 끌면 누른 칸 안에서만 고른다. X 가 없어도 이 창 안에서는 가운데 단추로 붙인다.
+func TestE2ESplitSelect(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	home := t.TempDir()
+	p := startSplit(t, 42, 189, home)
+	p.ready(4)
+	p.send("echo on''e two-three.txt\r")
+	p.inPane(1, "one two")
+	p.click(150, 5)
+	p.send("echo NEXT\r")
+	p.inPane(2, "NEXT")
+	// 1번 칸은 28열부터, 출력은 3번째 줄이다. 2번 칸까지 끌고 나가도 1번 칸에서 멈춘다
+	p.dragTo(28, 2, 160, 2)
+	p.has("복사했습니다")
+	p.click(60, 30)
+	p.send("echo '<")
+	p.mouse(1, 60, 30, "M")
+	p.send(">'\r")
+	p.inPane(3, "<one two-three.txt>")
+	// 두 번 누르면 단어
+	p.click(150, 30)
+	for i := 0; i < 2; i++ {
+		p.click(36, 2)
 	}
-	p.send("\x1b[<0;109;5M", "\x1b[<32;130;5M", "\x1b[<0;130;5m", "\x1b[<0;60;5M", "\x1b[<0;60;5m")
-	p.pump(200 * time.Millisecond)
-	p.send("stty size\r")
-	p.has("19 101")
-	p.send(f8, "m")
-	p.has("마우스를 껐습니다")
-	h.native("끈 뒤", true)
+	p.click(150, 30)
+	p.send("echo '[")
+	p.mouse(1, 150, 30, "M")
+	p.send("]'\r")
+	p.inPane(4, "[two-three.txt]")
+	// F8 m 두 번: 끄기. 다음에 켤 때도 그대로다
+	p.send(f8, "m", f8, "m")
+	p.has("마우스를 터미널에 맡깁니다")
+	if p.scr.Mouse != 0 {
+		t.Errorf("끈 뒤 마우스 %d", p.scr.Mouse)
+	}
 	p.send(f8, "q", "y")
 	<-p.done
-	p = startSplit(t, 42, 189, home, "DISPLAY="+disp)
+	p = startSplit(t, 42, 189, home)
 	p.ready(4)
-	hand{p, f}.native("끈 채로 다시 시작", true)
-}
-
-// XInput2 가 없거나, 있어도 움직임을 알려 주지 않는 X 서버에서는 때맞춰 묻는다.
-func TestE2ESplitClickOldX(t *testing.T) {
-	buildHome(t)
-	t.Parallel()
-	for _, xi := range []bool{false, true} {
-		t.Run(strconv.FormatBool(xi), func(t *testing.T) { testOldX(t, xi) })
+	if p.scr.Mouse != 0 {
+		t.Errorf("끈 채로 다시 켰을 때 마우스 %d", p.scr.Mouse)
 	}
 }
 
-func testOldX(t *testing.T, xi bool) {
-	f, disp := startX(t, xi)
-	f.mute = true
-	p := startSplit(t, 42, 189, "", "DISPLAY="+disp)
-	p.ready(4)
-	h := hand{p, f}
-	p.until("마우스 기다림", func(string) bool { return p.scr.Mouse == 1003 })
-	h.to(60, 5)
-	p.pump(2 * time.Second)
-	h.native("1번 칸 위", true)
-	h.to(150, 30)
-	h.native("4번 칸 위", false)
-}
-
-// X 가 마우스 자리를 모르면 (Wayland 창 등) 마우스를 받지 않고 평소대로 둔다.
-func TestE2ESplitClickNoPointer(t *testing.T) {
+// 고른 글은 X 의 두 자리(가운데 단추, Ctrl+Shift+V)에 모두 들어가고, 다른 창에서 복사한 글도 붙는다.
+func TestE2ESplitClipboard(t *testing.T) {
 	buildHome(t)
+	x, err := exec.LookPath("Xvfb")
+	if err != nil {
+		t.Skip("Xvfb 없음")
+	}
 	t.Parallel()
-	_, disp := startX(t, false)
+	const disp = ":95"
+	xs := exec.Command(x, disp, "-screen", "0", "200x200x24", "-nolisten", "tcp")
+	if err := xs.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { xs.Process.Kill(); xs.Wait() }()
+	other := &xclip.Clip{Display: disp}
+	defer other.Close()
+	for i := 0; i < 60 && other.Set("처음") != nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
 	p := startSplit(t, 42, 189, "", "DISPLAY="+disp)
 	p.ready(4)
-	p.until("마우스 기다림", func(string) bool { return p.scr.Mouse == 1003 })
-	for x := 112; x < 186; x += 4 {
-		if p.scr.Mouse == 1003 {
-			p.send("\x1b[<35;" + strconv.Itoa(x) + ";30M")
+	long := strings.Repeat("0123456789", 20) // 칸(80)보다 길어 접힌다
+	p.send("printf '%s\\n' a''1 '한글 둘' " + long + " end\r")
+	p.inPane(1, "end")
+	p.click(150, 10)
+	p.send("seq 901 909\r")
+	p.inPane(2, "909")
+	var y0, y1 int
+	for y, l := range strings.Split(p.text(), "\n") {
+		c := strings.Split(l, "│")
+		if len(c) == 3 && strings.TrimRight(c[1], " ") == "a1" {
+			y0 = y
+		}
+		if len(c) == 3 && strings.TrimRight(c[1], " ") == "end" {
+			y1 = y
 		}
 	}
-	p.until("그만둠", func(string) bool { return p.scr.Mouse == 0 })
-	p = startSplit(t, 42, 189, "", "DISPLAY=localhost:1")
+	check := func(what, want string) {
+		t.Helper()
+		p.pump(300 * time.Millisecond)
+		for _, pr := range []bool{true, false} {
+			if s, err := other.Get(pr); s != want || err != nil {
+				t.Errorf("%s (primary=%v): %q, 바란 것 %q (%v)", what, pr, s, want, err)
+			}
+		}
+	}
+	p.dragTo(28, y0, 31, y1)
+	check("여러 줄", "a1\n한글 둘\n"+long+"\nend")
+	p.dragTo(31, y1, 28, y0) // 아래에서 위로
+	check("거꾸로", "a1\n한글 둘\n"+long+"\nend")
+	p.dragTo(29, y0+1, 32, y0+1) // 두 칸 글자의 가운데에서 시작해도 글자째 고른다
+	check("한글", "한글 ")
+	for i := 0; i < 3; i++ {
+		p.click(40, y0+3)
+	}
+	check("세 번 눌러 접힌 줄", long)
+	// 다른 창에서 복사한 것
+	other.Set("from-other")
+	p.click(60, 30)
+	p.send("echo '(")
+	p.mouse(1, 60, 30, "M")
+	p.pump(200 * time.Millisecond)
+	p.send(")'\r")
+	p.inPane(3, "(from-other)")
+	// 오른쪽 단추 메뉴
+	p.click(150, 30)
+	p.send("echo '{")
+	p.mouse(2, 150, 30, "M")
+	p.mouse(2, 150, 30, "m")
+	p.has("붙여넣기")
+	p.send("p")
+	p.pump(200 * time.Millisecond)
+	p.send("}'\r")
+	p.inPane(4, "{from-other}")
+}
+
+// 끈 채로 칸 위로 나가면 지난 출력까지 이어 고르고, 휠은 마우스가 있는 칸을 올린다.
+func TestE2ESplitSelectScroll(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
 	p.ready(4)
-	hand{p, nil}.native("X 가 없음", true)
+	p.send("seq 1 60\r")
+	p.inPane(1, "60")
+	p.click(150, 10)
+	p.mouse(64, 60, 10, "M")
+	p.inPane(1, "3줄 위")
+	p.send("echo he''re\r")
+	p.inPane(2, "here")
+	p.mouse(65, 60, 10, "M")
+	p.mouse(0, 29, 10, "M")
+	p.mouse(32, 28, 0, "M")
+	p.pump(700 * time.Millisecond)
+	p.mouse(0, 28, 0, "m")
+	p.has("복사했습니다")
+	p.hasNot("복사했습니다")
+}
+
+// 출력이 쏟아지는 동안 끌어도 누른 순간에 보이던 글을 그대로 고른다.
+func TestE2ESplitSelectLive(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
+	p.ready(4)
+	p.send("sh -c 'i=1000; while :; do i=$((i+1)); echo line$i; sleep .01; done'\r")
+	p.inPane(1, "line1040")
+	p.click(150, 10) // 2번 칸에 있다가 바로 1번 칸을 끈다
+	p.mouse(0, 28, 5, "M")
+	p.pump(150 * time.Millisecond)
+	p.mouse(32, 33, 7, "M")
+	p.pump(300 * time.Millisecond)
+	var want []string
+	for _, l := range strings.Split(p.text(), "\n")[5:8] {
+		want = append(want, strings.TrimSpace(strings.Split(l, "│")[1]))
+	}
+	p.mouse(0, 35, 7, "m")
+	p.pump(200 * time.Millisecond)
+	p.click(60, 30)
+	p.mouse(1, 60, 30, "M") // 여러 줄은 gosh 가 물어보며 보여 준다
+	want[2] = want[2][:6]   // 여섯째 글자까지 끌었다
+	for i, l := range want {
+		p.inPane(3, strconv.Itoa(i+1)+" "+l+" ")
+	}
+}
+
+// 전체 화면 프로그램 위의 휠은 방향키로 바뀌고, F8 m 으로 넘기면 프로그램이 그대로 받는다.
+func TestE2ESplitWheelAlt(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
+	p.ready(4)
+	p.send("sh -c 'printf \"\\033[?1049h\"; stty raw -echo; dd bs=1 count=9 2>/dev/null | od -An -c; sleep 1; printf \"\\033[?1049l\"; stty sane'\r")
+	p.pump(500 * time.Millisecond)
+	p.send(f8, f8)
+	p.until("나눈 화면", func(s string) bool { return strings.Count(s, "│") > 30 })
+	p.mouse(64, 60, 10, "M")
+	p.has("033   [   A 033   [   A 033   [   A")
 }
 
 func TestE2ESplitFind(t *testing.T) {

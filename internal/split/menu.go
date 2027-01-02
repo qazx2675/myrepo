@@ -29,6 +29,7 @@ func (a *App) focus(n int) {
 		})
 	}
 	if n != a.cn {
+		a.pickClear()
 		a.zoom = false
 	}
 	a.cn = n
@@ -36,7 +37,6 @@ func (a *App) focus(n int) {
 	a.panes[n].last = time.Now()
 	sortOrder(a)
 	a.applySizes()
-	a.hov.again = true // 마우스가 새 칸 위에 있는지 다시 본다
 }
 
 func sortOrder(a *App) {
@@ -420,6 +420,8 @@ func (a *App) uiKey(b []byte) int {
 		a.findKey(k)
 	case "view":
 		a.viewKey(k)
+	case "pop":
+		a.popKey(k)
 	}
 	return n
 }
@@ -440,8 +442,6 @@ func (a *App) yes(k string, f func()) {
 		a.ui = ""
 	}
 }
-
-const mouseOn = "마우스를 늘 켰습니다. 경계를 끌면 크기가 바뀝니다. 복사는 Shift 를 누른 채 끕니다. 끄기: "
 
 func (a *App) menuKey(k string) {
 	a.ui = ""
@@ -484,16 +484,16 @@ func (a *App) menuKey(k string) {
 		}
 		a.applySizes()
 	case "m":
-		switch {
-		case a.mouseMode == "":
-			a.mouseMode = "on"
-			a.say(mouseOn+a.keyName+" m", 6*time.Second)
-		case a.mouseMode == "on" || !a.hov.ok:
-			a.mouseMode = map[bool]string{true: "off", false: ""}[a.hov.ok]
-			a.say("마우스를 껐습니다. 칸은 Alt+방향키로 옮깁니다. 바꾸기: "+a.keyName+" m", 5*time.Second)
+		switch a.mouseMode {
+		case "":
+			a.mouseMode = "pass"
+			a.say("마우스를 안의 프로그램에 넘깁니다. 경계도 끌립니다. 바꾸기: "+a.keyName+" m", 6*time.Second)
+		case "pass":
+			a.mouseMode = "none"
+			a.say("마우스를 터미널에 맡깁니다. 칸은 Alt+방향키로 옮깁니다. 바꾸기: "+a.keyName+" m", 6*time.Second)
 		default:
 			a.mouseMode = ""
-			a.say("다른 칸을 누르면 옮겨 갑니다. 칸 안에서는 평소처럼 끌어서 복사합니다", 5*time.Second)
+			a.say("칸을 누르면 옮겨 가고, 끌면 그 칸 안에서 복사합니다", 5*time.Second)
 		}
 		a.saveMouse()
 	case "f":
@@ -675,6 +675,10 @@ func (a *App) hint(x, y, w int, ks ...string) {
 }
 
 func (a *App) drawBox(now time.Time) (cx, cy int, hide bool) {
+	if a.ui == "pop" {
+		a.drawPop()
+		return 0, 0, true
+	}
 	hide = true
 	f := a.fr
 	switch a.ui {

@@ -33,7 +33,7 @@ func (a *App) input(b []byte) {
 	// 나누기 키나 마우스가 두 조각으로 왔으면 잠깐 기다린다
 	if i := bytes.LastIndexByte(b, 0x1b); i >= 0 && len(b)-i < 32 {
 		t := b[i:]
-		if len(t) > 2 && (len(t) < len(a.split) && strings.HasPrefix(a.split, string(t)) || strings.HasPrefix(altArrow, string(t)) || a.hov.asked && strings.HasPrefix(string(t), "\x1b[4;") && t[len(t)-1] != 't') ||
+		if len(t) > 2 && (len(t) < len(a.split) && strings.HasPrefix(a.split, string(t)) || strings.HasPrefix(altArrow, string(t))) ||
 			a.grab() && len(t) > 2 && t[1] == '[' && t[2] == '<' && bytes.IndexAny(t, "Mm") < 0 {
 			a.hold, a.holdAt = append([]byte(nil), t...), time.Now().Add(30*time.Millisecond)
 			b = b[:i]
@@ -48,7 +48,6 @@ func (a *App) input(b []byte) {
 func (a *App) grab() bool { return a.modes.mouse != 0 }
 
 func (a *App) feed(b []byte) {
-	b = a.pxReply(b)
 	for len(b) > 0 && !a.quit {
 		if a.ui != "" {
 			n := a.uiKey(b)
@@ -120,6 +119,7 @@ func (a *App) toPane(b []byte) {
 	if len(b) == 0 || p == nil {
 		return
 	}
+	a.pickClear()
 	if len(b) >= 6 && arrowOnly(b) && !p.full && !p.scr.Alt() && !p.scr.AppCursor {
 		// 휠: 방향키가 여러 개 한꺼번에 왔다 → 명령 기록이 아니라 지난 출력을 올려 본다
 		d := len(b) / 3
@@ -186,13 +186,13 @@ func parseMouse(b []byte) (m mouseEv, n int) {
 	return m, i + 1
 }
 
-// wide 는 F8 m 으로 마우스를 늘 켜 두었는지이다. 크게 본 동안에는 누를 칸이 없어 받지 않는다.
-func (a *App) wide() bool { return a.mouseMode == "on" && a.split2() }
-
 func (a *App) mouse(m mouseEv) {
 	wheel := m.b&64 != 0
 	move := m.b&32 != 0
 	btn := m.b & 3
+	if m.b >= 128 {
+		return // 앞으로·뒤로 단추
+	}
 	if a.drag != nil {
 		if m.up || !move {
 			a.drag = nil
@@ -202,79 +202,121 @@ func (a *App) mouse(m mouseEv) {
 		a.dragTo(m.x, m.y)
 		return
 	}
-	click := a.hoverOn()
-	if click {
-		a.hoverAt(m.x, m.y)
-	}
-	live := a.ui != "" || a.wide() || click
-	p := a.cur()
-	if !live {
-		a.forward(p, m)
-		return
-	}
-	if wheel {
-		if a.ui != "" && a.ui != "menu" {
-			a.uiScroll(map[int]int{0: -3, 1: 3}[btn])
+	if s := a.mk; s != nil && s.hold && !wheel {
+		switch {
+		case move:
+			a.pickMove(m.x, m.y)
+			return
+		case m.up:
+			a.pickEnd()
 			return
 		}
-		for n, r := range a.rects {
-			if q := a.panes[n]; q != nil && r.has(m.x, m.y) && !a.big() {
-				if q.scr.Mouse != 0 && a.ui == "" {
-					a.cn = n
-					a.forward(q, m)
-				} else {
-					a.scrollBy(q, map[int]int{0: 3, 1: -3}[btn])
-				}
+		a.pickClear() // 놓은 것을 놓쳤다
+	}
+	p := a.cur()
+	if wheel {
+		a.wheel(m, btn)
+		return
+	}
+	if move || m.up {
+		if a.ui == "" && (a.passed || move && btn == 3 && a.inner()) {
+			a.forward(p, m)
+		}
+		a.passed = a.passed && !m.up
+		return
+	}
+	a.passed = false
+	hits := a.hits
+	if a.ui == "pop" {
+		for _, h := range hits[a.popHit:] {
+			if h.r.has(m.x, m.y) {
+				h.do()
+				a.dirty = true
 				return
 			}
 		}
-		if p != nil && a.big() {
-			if p.scr.Mouse != 0 {
-				a.forward(p, m)
-			} else {
-				a.scrollBy(p, map[int]int{0: 3, 1: -3}[btn])
+		a.ui, hits = "", hits[:a.popHit]
+	}
+	a.dirty = true
+	if btn == 0 {
+		for i := len(hits) - 1; i >= 0; i-- {
+			if hits[i].r.has(m.x, m.y) {
+				hits[i].do()
+				return
 			}
-		}
-		return
-	}
-	if move || m.up || btn != 0 {
-		if a.ui == "" {
-			a.forward(p, m)
-		}
-		return
-	}
-	for i := len(a.hits) - 1; i >= 0; i-- {
-		if a.hits[i].r.has(m.x, m.y) {
-			a.hits[i].do()
-			a.dirty = true
-			return
 		}
 	}
 	if a.ui != "" && a.ui != "menu" && a.ui != "size" {
 		return // 상자 밖을 눌러도 쓰던 글을 잃지 않게 그대로 둔다
 	}
-	if !a.big() {
-		for i := 0; i < len(a.edges) && !click; i++ {
-			e := &a.edges[i]
-			if e.Line.has(m.x, m.y) {
+	if a.big() {
+		if a.ui == "" && a.inner() {
+			a.passed = true
+			a.forward(p, m)
+		}
+		return
+	}
+	if btn == 0 && (a.ui != "" || a.mouseMode == "pass") {
+		for i := range a.edges {
+			if e := &a.edges[i]; e.Line.has(m.x, m.y) {
 				a.drag = e
 				return
 			}
 		}
-		for n, r := range a.rects {
-			if r.has(m.x, m.y) {
-				if n == a.cn && a.ui == "" {
-					a.forward(p, m)
-				} else {
-					a.ui = ""
-					a.focus(n)
-					a.hov.inside = true // 이 누르기까지만 받고, 다음부터는 터미널의 것이다
-				}
-				return
-			}
-		}
-	} else if a.ui == "" {
+	}
+	n := a.paneAt(m.x, m.y)
+	if n == 0 {
+		return
+	}
+	if n == a.cn && a.ui == "" && a.inner() {
+		a.passed = true
 		a.forward(p, m)
+		return
+	}
+	a.ui = ""
+	if n != a.cn {
+		a.focus(n) // 칸을 옮기는 누르기는 안의 프로그램에 넘기지 않는다
+	}
+	if !a.live() {
+		return
+	}
+	switch btn {
+	case 0:
+		a.pickStart(m.x, m.y)
+	case 1:
+		a.pasteFrom(true)
+	case 2:
+		a.ui, a.popX, a.popY = "pop", m.x, m.y
+	}
+}
+
+// wheel 은 마우스가 있는 칸을 굴린다. 칸을 옮기지는 않는다.
+func (a *App) wheel(m mouseEv, btn int) {
+	d := map[int]int{0: 3, 1: -3}[btn]
+	if a.ui != "" && a.ui != "menu" && a.ui != "size" {
+		a.uiScroll(-d)
+		return
+	}
+	p := a.cur()
+	if !a.big() {
+		if p = a.panes[a.paneAt(m.x, m.y)]; p == nil {
+			return
+		}
+	}
+	switch {
+	case d == 0:
+	case p == a.cur() && a.ui == "" && a.inner():
+		a.forward(p, m)
+	case p.scr.Alt(): // less·vim: 터미널이 그러듯 방향키로 바꿔 준다
+		k := map[bool]string{true: "A", false: "B"}[d > 0]
+		if p.scr.AppCursor {
+			k = "\x1bO" + k
+		} else {
+			k = "\x1b[" + k
+		}
+		p.write([]byte(strings.Repeat(k, 3)))
+	default:
+		a.scrollBy(p, d)
 	}
 }
 
@@ -473,19 +515,15 @@ func (a *App) mirror(b []byte, x, y int, hide bool) []byte {
 	w := modes{hide: hide, x: x, y: y}
 	if p != nil && a.ui == "" {
 		w.app, w.pad, w.paste, w.shape = p.scr.AppCursor, p.scr.AppKeypad, p.scr.Bracket, p.scr.Shape
-		w.mouse = p.scr.Mouse
+		if a.inner() {
+			w.mouse = p.scr.Mouse
+		}
 	}
 	if a.ui != "" {
 		w.paste = true
 	}
-	if a.ui != "" || a.wide() {
+	if a.ui != "" || a.live() {
 		w.mouse = max(w.mouse, 1002)
-	} else if a.hoverOn() && (w.mouse != 0 || !a.hov.inside) {
-		w.mouse = 1003
-	}
-	if a.hov.need && a.hov.ok {
-		b = append(b, "\x1b[14t"...)
-		a.hov.need, a.hov.asked = false, true
 	}
 	set := func(was, is bool, n string) {
 		if was != is {

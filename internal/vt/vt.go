@@ -1162,7 +1162,13 @@ func (s *Screen) Preload(lines []string) {
 
 // Back 은 화면 위로 밀려난 줄을 지금 폭으로 접어 아래에서부터 n 줄까지 돌려준다 (위가 오래된 줄).
 func (s *Screen) Back(n int) [][]Cell {
+	l, _ := s.back(n)
+	return l
+}
+
+func (s *Screen) back(n int) ([][]Cell, []bool) {
 	var rev [][]Cell
+	var wrap []bool
 	for i := len(s.hist) - 1; i >= 0 && len(rev) < n; i-- {
 		l := s.hist[i]
 		t := New(len(l)/s.cols+2, s.cols)
@@ -1171,12 +1177,14 @@ func (s *Screen) Back(n int) [][]Cell {
 		s.ext = t.ext
 		for y := t.y; y >= 0 && len(rev) < n; y-- {
 			rev = append(rev, t.g[y].c)
+			wrap = append(wrap, t.g[y].wrap || y == t.y && s.join && i == len(s.hist)-1)
 		}
 	}
 	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
 		rev[i], rev[j] = rev[j], rev[i]
+		wrap[i], wrap[j] = wrap[j], wrap[i]
 	}
-	return rev
+	return rev, wrap
 }
 
 // Row 는 화면 y 번째 줄의 칸과, 다음 줄로 이어지는지이다.
@@ -1371,4 +1379,61 @@ func (s *Screen) RowText(y int) string {
 		}
 	}
 	return strings.TrimRight(b.String(), " ")
+}
+
+// ---------------- 골라서 복사 ----------------
+
+// View 는 지난 출력의 아래쪽 up 줄과 지금 화면을 복사해 돌려준다. wrap 은 그 줄이 다음 줄로 이어지는지이다.
+func (s *Screen) View(up int) (lines [][]Cell, wrap []bool) {
+	if up > 0 && !s.alt {
+		back, w := s.back(up)
+		lines, wrap = back, w
+	}
+	for i := range s.g {
+		lines = append(lines, append([]Cell(nil), s.g[i].c...))
+		wrap = append(wrap, s.g[i].wrap)
+	}
+	return lines, wrap
+}
+
+// Same 은 화면 y 번째 줄이 c 와 같은지이다.
+func (s *Screen) Same(y int, c []Cell) bool {
+	if y < 0 || y >= len(s.g) || len(s.g[y].c) != len(c) {
+		return false
+	}
+	for i, v := range s.g[y].c {
+		if v != c[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Text 는 칸들의 글자다. 뒤쪽 빈칸도 그대로 둔다.
+func (s *Screen) Text(c []Cell) string {
+	var b strings.Builder
+	for _, v := range c {
+		switch {
+		case v.r == wideR:
+		case v.r == 0:
+			b.WriteByte(' ')
+		case v.r >= extBase:
+			b.WriteString(s.ext[v.r-extBase])
+		default:
+			b.WriteRune(v.r)
+		}
+	}
+	return b.String()
+}
+
+// Wide 는 x 가 두 칸 글자의 오른쪽 칸인지이다.
+func Wide(c []Cell, x int) bool { return x >= 0 && x < len(c) && c[x].r == wideR }
+
+// Mark 는 [a, b) 를 뒤집어 보이게 한 줄이다.
+func Mark(c []Cell, a, b int) []Cell {
+	m := append([]Cell(nil), c...)
+	for i := max(a, 0); i < b && i < len(m); i++ {
+		m[i].st.At ^= Reverse
+	}
+	return m
 }

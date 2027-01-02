@@ -314,11 +314,11 @@ func (a *App) saveLayouts() error {
 	return recent.WriteFile(filepath.Join(d, "layouts.json"), b)
 }
 
-// 마우스를 어떻게 쓸지(F8 m)는 사용자 이름마다 기억한다.
+// 마우스를 어떻게 쓸지(F8 m)는 사용자 이름마다 기억한다. 1.35.1 의 on·off 는 뜻이 달라 쓰지 않는다.
 func (a *App) loadMouse() string {
 	if d := a.userDir(); d != "" {
 		b, _ := os.ReadFile(filepath.Join(d, "mouse"))
-		if v := strings.TrimSpace(string(b)); v == "on" || v == "off" {
+		if v := strings.TrimSpace(string(b)); v == "pass" || v == "none" {
 			return v
 		}
 	}
