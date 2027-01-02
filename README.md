@@ -38,11 +38,11 @@
 - 한 폴더에 페이지가 여러 개면 페이지마다 PNG 를 따로 첨부합니다. 폴더의 PNG 를 모두 첨부해도 됩니다. 페이지별 그림 목록은 각 폴더 README 에 있습니다.
 - 그림이 안 나오면 첨부파일 이름이 본문의 이름과 같은지 확인합니다.
 
-## 2027-01-02 gosh 1.35.4 (화면 나누기 gosh -split)
+## 2027-01-02 gosh 1.35.5 (화면 나누기 gosh -split)
 
 | 문서 폴더 | 올릴 페이지 | 내용 |
 |---|---|---|
-| [`gosh_docs/`](./gosh_docs/README.md) | `gosh-split.xhtml` (새 페이지, PNG 9장 `gosh-split-*.png`) | 창 하나에 터미널 여러 개, 상태와 작업 찾기, 레이아웃, 키 모음, 클릭과 `Alt`+방향키로 칸 옮기기, 칸 안에서만 복사(1.35.4). archify 원본·HTML 포함 |
+| [`gosh_docs/`](./gosh_docs/README.md) | `gosh-split.xhtml` (새 페이지, PNG 9장 `gosh-split-*.png`) | 창 하나에 터미널 여러 개, 상태와 작업 찾기, 레이아웃, 키 모음, 클릭과 `Alt`+방향키로 칸 옮기기, 칸 안에서만 복사(1.35.5). archify 원본·HTML 포함 |
 | [`gosh_docs/`](./gosh_docs/README.md) | `gosh-confluence.xhtml` 다시 붙여 넣기 (그림 그대로) | 명령 찾기에 `gosh -split` 행, 19절 추가 |
 | 목차 | `99_tools_index.xhtml` | `gosh -split` 행 추가 |
 
