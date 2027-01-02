@@ -16,7 +16,7 @@ import (
 
 const (
 	hereStep  = 400 * time.Millisecond
-	hereFlash = 6  // 켜고 끄기 세 번
+	hereFlash = 6  // 켜고 끄기 세 번 (안 보이는 데 있는 창은 제목과 같은 동안)
 	hereSteps = 25 // 제목은 10초
 	HereMsg   = "다른 창에서 찾은 창입니다"
 )
@@ -26,15 +26,19 @@ var HereTitles = []string{"● 이 창", "○ 이 창"}
 
 // Here 는 표시 하나의 진행이다.
 type Here struct {
-	n  int // 남은 걸음
-	at time.Time
+	n    int // 남은 걸음
+	at   time.Time
+	long bool // 끝까지 깜빡인다
 }
 
 // On 은 표시하는 중인지이다.
 func (h *Here) On() bool { return h.n > 0 }
 
 // Start 는 표시를 처음부터 시작한다.
-func (h *Here) Start() { h.n, h.at = hereSteps+1, time.Now() }
+func (h *Here) Start() { h.n, h.at, h.long = hereSteps+1, time.Now(), false }
+
+// Long 은 하고 있는 표시를 끝까지 깜빡이게 한다. 그새 끝났으면 다시 시작하지 않는다.
+func (h *Here) Long() { h.long = h.On() }
 
 // End 는 다음 걸음에서 끝나게 한다 (그 창에서 키를 쳤다).
 func (h *Here) End() {
@@ -65,7 +69,7 @@ func (h *Here) Step(now time.Time, title string) string {
 	if i == 0 {
 		b = "\x1b[22;2t" // 제목을 쌓아 둔다 (xterm, 새 VTE)
 	}
-	if i < hereFlash {
+	if h.long || i < hereFlash {
 		b += [2]string{"\x1b[?5h", "\x1b[?5l"}[i%2]
 	}
 	return b + "\x1b]2;" + HereTitles[i%2] + "\x07"
@@ -105,13 +109,45 @@ func IsTitle(b []byte) bool {
 	return len(b) > 4 && b[1] == ']' && (b[2] == '0' || b[2] == '2') && b[3] == ';'
 }
 
+// Touched 는 b 에 사람이 이 창에서 키를 치거나 누른 것이 들어 있는지이다. 창으로 옮겨 오기만 해도 오는 것(초점 알림,
+// 마우스가 지나간 것)과 터미널이 프로그램에 한 대답은 아니다: 찾아온 사람이 보기 전에 표시가 끝나면 안 된다.
+func Touched(b []byte) bool {
+	for len(b) > 0 {
+		if len(b) < 3 || b[0] != 0x1b || b[1] != '[' {
+			return true
+		}
+		i := 2
+		for i < len(b) && (b[i] < 0x40 || b[i] > 0x7e) {
+			i++
+		}
+		if i == len(b) {
+			return true
+		}
+		switch arg := string(b[2:i]); {
+		case arg == "" && (b[i] == 'I' || b[i] == 'O'):
+		case b[i] == 'c' && (strings.HasPrefix(arg, "?") || strings.HasPrefix(arg, ">")):
+		case b[i] == 'M' && strings.HasPrefix(arg, "<"):
+			if n, err := strconv.Atoi(strings.SplitN(arg[1:], ";", 2)[0]); err != nil || n&(64|32|3) != 32|3 {
+				return true
+			}
+		default:
+			return true
+		}
+		b = b[i+1:]
+	}
+	return false
+}
+
 // winch 는 크기가 바뀌었거나 다른 창이 이 창을 찾을 때 온다.
 func (s *Session) winch() {
-	if on, ok := sess.Asked(); ok {
-		if on {
+	if req, ok := sess.Asked(); ok {
+		switch req {
+		case sess.FindOn:
 			s.here.Start()
 			s.setStatusMsg(HereMsg, hereSteps*hereStep)
-		} else {
+		case sess.FindLong:
+			s.here.Long()
+		default:
 			s.hereEnd()
 		}
 		s.hereTick()

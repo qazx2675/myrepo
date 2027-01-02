@@ -46,6 +46,12 @@ func TestWhere(t *testing.T) {
 			t.Errorf("%+v: %+v %v", c, s, err)
 		}
 	}
+	hid, _ := x.intern("_NET_WM_STATE_HIDDEN")
+	set(x.win, "_NET_WM_STATE", 4, 32, words(hid))
+	set(x.win, "_NET_WM_DESKTOP", 6, 32, words(0xffffffff)) // 모든 작업 공간에 보이는 창
+	if s, err := Where(d, nil, both, 0, no, no); err != nil || s != (Spot{Min: true}) {
+		t.Errorf("최소화: %+v %v", s, err)
+	}
 	set(x.win, "_NET_WM_NAME", aString, 8, []byte("이 창 메모")) // 말만 같은 다른 창은 고르지 않는다
 	if s, err := Where(d, nil, both, 0, no, no); err == nil {
 		t.Errorf("다른 창을 골랐다: %+v", s)

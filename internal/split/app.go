@@ -460,7 +460,9 @@ func (a *App) loop() {
 				return
 			}
 			a.keyAt = time.Now()
-			a.hereEnd()
+			if shell.Touched(b) {
+				a.hereEnd()
+			}
 			a.input(b)
 		case e := <-a.ev:
 			if e.b == nil {

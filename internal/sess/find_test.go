@@ -15,7 +15,7 @@ func TestAsk(t *testing.T) {
 	signal.Notify(c, syscall.SIGWINCH)
 	defer signal.Stop(c)
 	ok := make(chan bool, 1)
-	for _, on := range []bool{true, false} {
+	for _, on := range []Find{FindOn, FindEnd, FindLong} {
 		go func() { <-c; g, o := Asked(); ok <- o && g == on }()
 		if !Ask(os.Getpid(), on) || !<-ok {
 			t.Error("부탁을 못 받음", on)
@@ -32,17 +32,17 @@ func TestAsk(t *testing.T) {
 	if Mine(p.Process.Pid) {
 		t.Error("gosh 가 아닌 것을 gosh 로 봄")
 	}
-	if Ask(p.Process.Pid, true) {
+	if Ask(p.Process.Pid, FindOn) {
 		t.Error("모르는 프로그램이 대답함")
 	}
 	if p.Process.Signal(syscall.Signal(0)) != nil {
 		t.Error("모르는 프로그램이 죽음")
 	}
-	if _, err := os.Lstat(findPath(p.Process.Pid)); err == nil {
+	if _, err := os.Lstat(findPath(p.Process.Pid, FindOn)); err == nil {
 		t.Error("부탁 파일이 남음")
 	}
 	// 오래된 부탁은 버린다
-	f := findPath(os.Getpid())
+	f := findPath(os.Getpid(), FindOn)
 	os.WriteFile(f, nil, 0600)
 	old := time.Now().Add(-time.Minute)
 	os.Chtimes(f, old, old)

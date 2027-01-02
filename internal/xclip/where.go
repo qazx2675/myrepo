@@ -11,6 +11,7 @@ type Spot struct {
 	Desk, Now int  // 그 창의 작업 공간과 지금 보이는 작업 공간 (0부터). 모르면 -1
 	Same      bool // 지금 창과 같은 창이다 (같은 창의 다른 탭)
 	Hidden    bool // 창 제목에 보이지 않는다 (다른 탭에 가려져 있다)
+	Min       bool // 최소화되어 있다
 }
 
 // Where 는 다른 창이 있는 작업 공간을 읽고, 창 목록에서 눈에 띄게 해 달라고 창 관리자에 알린다.
@@ -25,7 +26,7 @@ func Where(display string, auth []string, titles []string, win uint32, its, my m
 	}
 	defer x.Close()
 	at := map[string]uint32{}
-	for _, n := range []string{"_NET_WM_DESKTOP", "_NET_CURRENT_DESKTOP", "_NET_WM_STATE", "_NET_WM_STATE_DEMANDS_ATTENTION", "_NET_CLIENT_LIST", "_NET_WM_NAME", "_NET_WM_PID"} {
+	for _, n := range []string{"_NET_WM_DESKTOP", "_NET_CURRENT_DESKTOP", "_NET_WM_STATE", "_NET_WM_STATE_DEMANDS_ATTENTION", "_NET_WM_STATE_HIDDEN", "_NET_CLIENT_LIST", "_NET_WM_NAME", "_NET_WM_PID"} {
 		if at[n], err = x.intern(n); err != nil {
 			return s, err
 		}
@@ -78,11 +79,16 @@ func Where(display string, auth []string, titles []string, win uint32, its, my m
 	if top == 0 {
 		return s, errors.New("창이 없음")
 	}
-	if v, ok := x.num(top, at["_NET_WM_DESKTOP"]); ok && v != 0xffffffff {
-		s.Desk = int(v)
-	}
 	if v, ok := x.num(root, at["_NET_CURRENT_DESKTOP"]); ok {
 		s.Now = int(v)
+	}
+	if v, ok := x.num(top, at["_NET_WM_DESKTOP"]); ok {
+		if s.Desk = int(v); v == 0xffffffff { // 모든 작업 공간에 보인다
+			s.Desk = s.Now
+		}
+	}
+	for b := x.read(top, at["_NET_WM_STATE"], 32); len(b) >= 4; b = b[4:] {
+		s.Min = s.Min || le.Uint32(b) == at["_NET_WM_STATE_HIDDEN"]
 	}
 	if !s.Same {
 		q := make([]byte, 44)

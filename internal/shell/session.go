@@ -562,7 +562,9 @@ func (s *Session) loop() int {
 				s.hangup()
 				continue
 			}
-			s.hereEnd()
+			if Touched(b) {
+				s.hereEnd()
+			}
 			s.handleInput(b)
 		case r := <-s.probeCh:
 			s.probes--
