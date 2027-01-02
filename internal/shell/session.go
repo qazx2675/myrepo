@@ -188,6 +188,7 @@ type Session struct {
 	up upgrade // 접속을 끊지 않는 교체 (upgrade.go)
 	asked bool // 내장 명령이 셸에 무언가를 보냈거나 물음을 열어, 프롬프트를 다시 그리지 않는다
 	sv saveState // 화면 저장·다시 보기 (save.go)
+	sp splitState // 나눈 화면의 칸·작업 기록 (split.go)
 }
 
 // newSession 은 세션의 환경에서 다시 만들 수 있는 부분을 채운다 (처음 시작과 교체 뒤 이어 가기가 같이 쓴다).
@@ -227,6 +228,7 @@ func newSession(cfg Config) *Session {
 	}
 	s.ttyFd = rawFd(s.tty)
 	s.saveInit()
+	s.splitInit()
 	return s
 }
 
@@ -251,7 +253,7 @@ func Run(cfg Config) (int, error) {
 		rows, cols = 24, 80
 	}
 	s.rows, s.cols = rows, cols
-	s.statusOn = !cfg.NoStatus && rows >= 4
+	s.statusOn = !s.cfg.NoStatus && rows >= 4
 	s.recordSize()
 	s.lkLoad()
 	s.hlLoadSaved()
@@ -357,6 +359,7 @@ func (s *Session) serve() int {
 
 	code := s.loop()
 	s.saveLast()
+	s.sp.rec.Close()
 	return code
 }
 
@@ -595,6 +598,7 @@ func (s *Session) loop() int {
 			}
 			s.onTimer()
 		}
+		s.splitSync()
 		s.flush()
 		s.saveStep()
 		s.upStep()
@@ -933,7 +937,11 @@ func (s *Session) filterEcho(b []byte) []byte {
 
 func (s *Session) onMarker(p string) {
 	switch {
-	case p == "A":
+	case p == "A" || strings.HasPrefix(p, "A;"):
+		if len(p) > 2 { // 나눈 칸에서만: 마지막 명령의 끝 코드 (gosh.csh 의 _gx)
+			n, err := strconv.Atoi(p[2:])
+			s.sp.code, s.sp.codeOK = n, err == nil
+		}
 		if s.mode == mStartup {
 			s.finishStartup()
 		}
@@ -1106,6 +1114,8 @@ func cutInitEcho(b []byte, cmd string) []byte {
 // enterPrompt 는 프롬프트가 완성되면 편집기를 연다.
 func (s *Session) enterPrompt() {
 	s.mode = mPrompt
+	s.sp.bypass = false
+	s.workEnd()
 	s.watch = nil
 	s.removePasteFiles()
 	if !s.takeBack() {

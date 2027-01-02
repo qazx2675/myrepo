@@ -1,0 +1,470 @@
+package split
+
+import (
+	"bytes"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"gosh/internal/hangul"
+	"gosh/internal/vt"
+)
+
+// arrowOnly 는 같은 방향키만 이어진 조각인지이다.
+func arrowOnly(b []byte) bool {
+	if len(b) < 3 || len(b)%3 != 0 || b[2] != 'A' && b[2] != 'B' {
+		return false
+	}
+	for i := 0; i < len(b); i += 3 {
+		if b[i] != 0x1b || b[i+1] != '[' && b[i+1] != 'O' || b[i+2] != b[2] {
+			return false
+		}
+	}
+	return true
+}
+
+// input 은 바깥 터미널에서 온 키다. 나누기 키와 마우스만 골라내고 나머지는 지금 칸에 그대로 넘긴다.
+func (a *App) input(b []byte) {
+	if len(a.hold) > 0 {
+		b = append(a.hold, b...)
+		a.hold = nil
+	}
+	// 나누기 키나 마우스가 두 조각으로 왔으면 잠깐 기다린다
+	if i := bytes.LastIndexByte(b, 0x1b); i >= 0 && len(b)-i < 32 {
+		t := b[i:]
+		if len(t) > 2 && len(t) < len(a.split) && strings.HasPrefix(a.split, string(t)) ||
+			a.grab() && len(t) > 2 && t[1] == '[' && t[2] == '<' && bytes.IndexAny(t, "Mm") < 0 {
+			a.hold, a.holdAt = append([]byte(nil), t...), time.Now().Add(30*time.Millisecond)
+			b = b[:i]
+		}
+	}
+	if len(b) > 0 {
+		a.feed(b)
+	}
+}
+
+// grab 은 지금 마우스를 받고 있는지이다.
+func (a *App) grab() bool { return a.modes.mouse != 0 }
+
+func (a *App) feed(b []byte) {
+	for len(b) > 0 && !a.quit {
+		if a.ui != "" {
+			n := a.uiKey(b)
+			b = b[n:]
+			continue
+		}
+		i := strings.Index(string(b), a.split)
+		if a.grab() {
+			if j := bytes.Index(b, []byte("\x1b[<")); j >= 0 && (i < 0 || j < i) {
+				a.toPane(b[:j])
+				m, n := parseMouse(b[j:])
+				if n == 0 {
+					return
+				}
+				b = b[j+n:]
+				a.mouse(m)
+				continue
+			}
+		}
+		if i < 0 {
+			a.toPane(b)
+			return
+		}
+		a.toPane(b[:i])
+		b = b[i+len(a.split):]
+		a.open("menu")
+	}
+}
+
+const pgUp, pgDn = "\x1b[5~", "\x1b[6~"
+
+// toPane 은 키를 지금 칸에 넘긴다.
+func (a *App) toPane(b []byte) {
+	p := a.cur()
+	if len(b) == 0 || p == nil {
+		return
+	}
+	if len(b) >= 6 && arrowOnly(b) && !p.full && !p.scr.Alt() && !p.scr.AppCursor {
+		// 휠: 방향키가 여러 개 한꺼번에 왔다 → 명령 기록이 아니라 지난 출력을 올려 본다
+		d := len(b) / 3
+		if b[2] == 'B' {
+			d = -d
+		}
+		a.scrollBy(p, d)
+		return
+	}
+	if p.scroll > 0 {
+		switch string(b) {
+		case pgUp:
+			a.scrollPage(p, 1)
+			return
+		case pgDn:
+			a.scrollPage(p, -1)
+			return
+		case "\x1b":
+			a.scrollBy(p, -p.scroll)
+			return
+		}
+		p.scroll = 0
+		a.dirty = true
+	}
+	p.last = time.Now()
+	p.write(b)
+}
+
+func (a *App) scrollPage(p *pane, dir int) { a.scrollBy(p, dir*max(p.rows-2, 1)) }
+
+func (a *App) scrollBy(p *pane, d int) {
+	if p.scr.Alt() {
+		return
+	}
+	n := max(p.scroll+d, 0)
+	if n > 0 {
+		n = len(p.scr.Back(n))
+	}
+	p.scroll, p.pushed, a.dirty = n, p.scr.Pushed(), true
+}
+
+// ---------------- 마우스 ----------------
+
+type mouseEv struct {
+	b, x, y int
+	up      bool
+}
+
+func parseMouse(b []byte) (m mouseEv, n int) {
+	i := bytes.IndexAny(b, "Mm")
+	if i < 0 {
+		return m, 0
+	}
+	f := strings.Split(string(b[3:i]), ";")
+	if len(f) != 3 {
+		return m, i + 1
+	}
+	m.b, _ = strconv.Atoi(f[0])
+	m.x, _ = strconv.Atoi(f[1])
+	m.y, _ = strconv.Atoi(f[2])
+	m.x--
+	m.y--
+	m.up = b[i] == 'm'
+	return m, i + 1
+}
+
+func (a *App) mouse(m mouseEv) {
+	wheel := m.b&64 != 0
+	move := m.b&32 != 0
+	btn := m.b & 3
+	if a.drag != nil {
+		if m.up || !move {
+			a.drag = nil
+			a.applySizes()
+			return
+		}
+		a.dragTo(m.x, m.y)
+		return
+	}
+	live := a.ui != "" || a.mouseAll
+	p := a.cur()
+	if !live {
+		a.forward(p, m)
+		return
+	}
+	if wheel {
+		if a.ui != "" && a.ui != "menu" {
+			a.uiScroll(map[int]int{0: -3, 1: 3}[btn])
+			return
+		}
+		for n, r := range a.rects {
+			if q := a.panes[n]; q != nil && r.has(m.x, m.y) && !a.big() {
+				if q.scr.Mouse != 0 && a.ui == "" {
+					a.cn = n
+					a.forward(q, m)
+				} else {
+					a.scrollBy(q, map[int]int{0: 3, 1: -3}[btn])
+				}
+				return
+			}
+		}
+		if p != nil && a.big() {
+			if p.scr.Mouse != 0 {
+				a.forward(p, m)
+			} else {
+				a.scrollBy(p, map[int]int{0: 3, 1: -3}[btn])
+			}
+		}
+		return
+	}
+	if move || m.up || btn != 0 {
+		if a.ui == "" {
+			a.forward(p, m)
+		}
+		return
+	}
+	for i := len(a.hits) - 1; i >= 0; i-- {
+		if a.hits[i].r.has(m.x, m.y) {
+			a.hits[i].do()
+			a.dirty = true
+			return
+		}
+	}
+	if a.ui != "" && a.ui != "menu" && a.ui != "size" {
+		return // 상자 밖을 눌러도 쓰던 글을 잃지 않게 그대로 둔다
+	}
+	if !a.big() {
+		for i := range a.edges {
+			e := &a.edges[i]
+			if e.Line.has(m.x, m.y) {
+				a.drag = e
+				return
+			}
+		}
+		for n, r := range a.rects {
+			if r.has(m.x, m.y) {
+				if n == a.cn && a.ui == "" {
+					a.forward(p, m)
+				} else {
+					a.ui = ""
+					a.focus(n)
+				}
+				return
+			}
+		}
+	} else if a.ui == "" {
+		a.forward(p, m)
+	}
+}
+
+func (a *App) dragTo(x, y int) {
+	e := a.drag
+	var v float64
+	if e.N.D == "h" {
+		v = float64(clamp(x-e.In.X, minSide(e.In.W, tinyW), e.In.W-1-minSide(e.In.W, tinyW))) / float64(max(e.In.W-1, 1))
+	} else {
+		v = float64(clamp(y-e.In.Y, minSide(e.In.H, tinyH+1), e.In.H-minSide(e.In.H, tinyH+1))) / float64(max(e.In.H, 1))
+	}
+	old := e.N.R
+	n := *e.N
+	e.N.R = v
+	m := map[int]Rect{}
+	a.tree.place(a.area, m, nil)
+	if !fits(m) {
+		e.N.R = old
+		return
+	}
+	in := e.In
+	a.relayout()
+	a.drag = &Edge{N: e.N, In: in}
+	_ = n
+	a.sizesSoon(80 * time.Millisecond)
+}
+
+func minSide(total, want int) int { return min(want, max(total/2-1, 1)) }
+
+// forward 는 마우스를 쓰는 프로그램(srv_handover 등)에 칸 안의 자리로 바꿔 넘긴다.
+func (a *App) forward(p *pane, m mouseEv) {
+	if p == nil || p.scr.Mouse == 0 {
+		return
+	}
+	r, y0 := a.rects[a.cn], 1
+	if a.big() {
+		r, y0 = Rect{0, 0, a.cols, a.rows - a.bars()}, 0
+	}
+	x, y := m.x-r.X, m.y-r.Y-y0
+	if x < 0 || y < 0 || x >= p.col || y >= p.rows {
+		return
+	}
+	if m.b&32 != 0 && p.scr.Mouse < 1002 || m.up && p.scr.Mouse == 9 {
+		return
+	}
+	p.last = time.Now()
+	if p.scr.MouseSGR {
+		f := "M"
+		if m.up {
+			f = "m"
+		}
+		p.write([]byte("\x1b[<" + itoa(m.b) + ";" + itoa(x+1) + ";" + itoa(y+1) + f))
+		return
+	}
+	b := m.b
+	if m.up {
+		b = b&^3 | 3
+	}
+	if x < 222 && y < 222 {
+		p.write([]byte{0x1b, '[', 'M', byte(32 + b), byte(33 + x), byte(33 + y)})
+	}
+}
+
+// ---------------- 키 풀기와 글상자 ----------------
+
+// readKey 는 상자·메뉴에서 쓸 키 하나를 읽는다.
+func readKey(b []byte) (k string, n int) {
+	if b[0] == 0x1b {
+		if len(b) == 1 {
+			return "esc", 1
+		}
+		if b[1] == '[' || b[1] == 'O' {
+			i := 2
+			for i < len(b) && (b[i] < 0x40 || b[i] > 0x7e) {
+				i++
+			}
+			if i >= len(b) {
+				return "", len(b)
+			}
+			s := string(b[2 : i+1])
+			switch s {
+			case "A":
+				return "up", i + 1
+			case "B":
+				return "down", i + 1
+			case "C":
+				return "right", i + 1
+			case "D":
+				return "left", i + 1
+			case "5~":
+				return "pgup", i + 1
+			case "6~":
+				return "pgdn", i + 1
+			case "Z":
+				return "btab", i + 1
+			case "20~":
+				return "han", i + 1
+			case "200~":
+				e := bytes.Index(b, []byte("\x1b[201~"))
+				if e < 0 {
+					return "paste:" + string(b[i+1:]), len(b)
+				}
+				return "paste:" + string(b[i+1:e]), e + 6
+			}
+			return "", i + 1
+		}
+		return "esc", 1
+	}
+	switch b[0] {
+	case '\r', '\n':
+		return "enter", 1
+	case '\t':
+		return "tab", 1
+	case 0x7f, 8:
+		return "back", 1
+	case 0:
+		return "han", 1
+	case 0x15:
+		return "clear", 1
+	case 3:
+		return "esc", 1
+	}
+	if b[0] < 0x20 {
+		return "", 1
+	}
+	_, n = utf8.DecodeRune(b)
+	return string(b[:n]), n
+}
+
+// field 는 이름·메모·찾을 글자를 적는 한 줄이다. 한글 입력은 평소 gosh 와 같은 Ctrl+Space 를 쓴다.
+type field struct {
+	v   []rune
+	ham hangul.Automaton
+	kr  bool
+	max int
+}
+
+func (f *field) set(s string, max int) {
+	f.v, f.max = []rune(s), max
+	f.ham.Flush()
+}
+
+func (f *field) done() string {
+	f.put(f.ham.Flush())
+	return strings.TrimSpace(string(f.v))
+}
+
+func (f *field) text() string { return string(f.v) + f.ham.Preedit() }
+
+func (f *field) put(s string) {
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f && len(f.v) < f.max {
+			f.v = append(f.v, r)
+		}
+	}
+}
+
+// key 는 글자 키를 처리하고, 글이 바뀌었으면 true.
+func (f *field) key(k string) bool {
+	switch {
+	case k == "han":
+		f.put(f.ham.Flush())
+		f.kr = !f.kr
+	case k == "back":
+		if !f.ham.Backspace() && len(f.v) > 0 {
+			f.v = f.v[:len(f.v)-1]
+		}
+	case k == "clear":
+		f.ham.Flush()
+		f.v = f.v[:0]
+	case strings.HasPrefix(k, "paste:"):
+		f.put(f.ham.Flush())
+		f.put(strings.TrimSpace(strings.Join(strings.Fields(k[6:]), " ")))
+	case utf8.RuneCountInString(k) == 1:
+		r, _ := utf8.DecodeRuneInString(k)
+		if f.kr {
+			if c, ok := f.ham.Feed(r); ok {
+				f.put(c)
+				return true
+			}
+			f.put(f.ham.Flush())
+		}
+		f.put(k)
+	default:
+		return false
+	}
+	return true
+}
+
+// jamo 는 시스템 한글 입력기가 켜져 있어도 메뉴 글쇠가 듣게 한다.
+var jamo = map[string]string{"ㅋ": "z", "ㅠ": "b", "ㅜ": "n", "ㅣ": "l", "ㅊ": "c", "ㅕ": "u", "ㄱ": "r", "ㅗ": "h", "ㅌ": "x", "ㅡ": "m", "ㄹ": "f", "ㅂ": "q", "ㄴ": "s", "ㅛ": "y", "ㅁ": "a"}
+
+// mirror 는 바깥 터미널의 모드를 지금 칸에 맞추는 제어열이다. 바뀐 것만 보낸다.
+func (a *App) mirror(b []byte, x, y int, hide bool) []byte {
+	p := a.cur()
+	w := modes{hide: hide, x: x, y: y}
+	if p != nil && a.ui == "" {
+		w.app, w.pad, w.paste, w.shape = p.scr.AppCursor, p.scr.AppKeypad, p.scr.Bracket, p.scr.Shape
+		w.mouse = p.scr.Mouse
+	}
+	if a.ui != "" {
+		w.paste = true
+	}
+	if a.ui != "" || a.mouseAll {
+		w.mouse = max(w.mouse, 1002)
+	}
+	set := func(was, is bool, n string) {
+		if was != is {
+			b = append(b, "\x1b[?"+n+map[bool]string{true: "h", false: "l"}[is]...)
+		}
+	}
+	o := a.modes
+	set(o.app, w.app, "1")
+	set(o.paste, w.paste, "2004")
+	if o.pad != w.pad {
+		b = append(b, map[bool]string{true: "\x1b=", false: "\x1b>"}[w.pad]...)
+	}
+	if o.mouse != w.mouse {
+		if o.mouse != 0 {
+			b = append(b, "\x1b[?"+itoa(o.mouse)+"l"...)
+		}
+		if w.mouse != 0 {
+			b = append(b, "\x1b[?"+itoa(w.mouse)+"h\x1b[?1006h"...)
+		} else {
+			b = append(b, "\x1b[?1006l"...)
+		}
+	}
+	if o.shape != w.shape {
+		b = append(b, "\x1b["+itoa(w.shape)+" q"...)
+	}
+	a.modes = w
+	if !hide {
+		b = vt.MoveTo(b, x, y)
+	}
+	return b
+}

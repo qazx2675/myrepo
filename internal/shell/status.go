@@ -42,11 +42,11 @@ func (s *Session) statusParts() []part {
 	case s.mode == mPrompt && s.ui == uiConfirm:
 		hint = "위험 명령 확인: yes 와 명령을 그대로 입력 · Enter(빈 줄) 취소"
 	case s.mode == mPrompt:
-		hint = s.saveHint() + "F2 도구 · " + s.krKeyHint() + " 한영" + s.jumpHint() + s.watchHint()
+		hint = s.saveHint() + s.splitHint() + "F2 도구 · " + s.krKeyHint() + " 한영" + s.jumpHint() + s.watchHint()
 	case s.mode == mStartup:
 		hint = "gosh 시작 중…"
 	default:
-		hint = s.saveHint() + "실행 중 · Ctrl+C 중단 · " + s.krKeyHint() + " 한영"
+		hint = s.saveHint() + s.splitHint() + "실행 중 · Ctrl+C 중단 · " + s.krKeyHint() + " 한영"
 	}
 	if hint != "" {
 		ps = append(ps, part{hint, statusBG + "\x00hint"})

@@ -35,7 +35,13 @@ func (s *Session) sshRewrite(line string) (string, string) {
 	}
 	outer := ""
 	if s.sv.rec != nil || s.sv.outer {
-		outer = "/usr/bin/env " + outerEnv + "=" + outerSave + " " // 원격에서 친 save 를 이 창이 받을 수 있음
+		outer = outerEnv + "=" + outerSave + " " // 원격에서 친 save 를 이 창이 받을 수 있음
+	}
+	if s.sp.on {
+		outer += SplitVia + "=1 " // 원격 gosh 도 나눈 화면에 상태를 알린다
+	}
+	if outer != "" {
+		outer = "/usr/bin/env " + outer
 	}
 	// 원격 로그인 셸(csh·bash 모두)에서 해석된다: gosh 에 5초 안에 닿으면 gosh, 아니면 평소 로그인 셸
 	remote := "/usr/bin/timeout 5 /usr/bin/test -x " + bin + " && exec " + outer + bin + " -remote || exec $SHELL -l"
@@ -51,6 +57,9 @@ func (s *Session) sshRewrite(line string) (string, string) {
 func (s *Session) sshHandoff(line string) bool {
 	if !s.statusOn {
 		return false
+	}
+	if splitLine(line) {
+		return true // gosh -split 에도 창 전체를 내준다
 	}
 	_, ok := autostart.SSHTarget(line)
 	return ok
