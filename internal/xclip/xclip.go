@@ -135,17 +135,13 @@ func (x *Clip) open() error {
 		return err
 	}
 	for _, n := range names {
-		q := make([]byte, 8+pad(len(n)))
-		q[0] = 16
-		le.PutUint16(q[4:], uint16(len(n)))
-		copy(q[8:], n)
-		b, err := x.ask(q)
+		v, err := x.intern(n)
 		if err != nil {
 			x.drop()
 			return err
 		}
 		x.mu.Lock()
-		x.atom[n] = le.Uint32(b[8:])
+		x.atom[n] = v
 		x.mu.Unlock()
 	}
 	return nil

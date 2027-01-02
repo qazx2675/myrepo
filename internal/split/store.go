@@ -434,7 +434,7 @@ func (a *App) looked(evs []recent.Event, alive map[int]bool) {
 	a.looking = false
 	ch := false
 	for _, e := range evs {
-		if e.PID == a.pid || !alive[e.PID] {
+		if e.PID == a.pid || a.above[e.PID] || !alive[e.PID] {
 			continue
 		}
 		w := a.wins[e.PID]

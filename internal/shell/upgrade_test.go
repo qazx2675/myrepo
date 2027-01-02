@@ -100,7 +100,7 @@ func TestMarkerRefresh(t *testing.T) {
 		if err != nil || fi.Mode() != 0600 || time.Since(fi.ModTime()) > time.Minute {
 			t.Fatalf("%s: %v %v", name, fi, err)
 		}
-		if b, _ := os.ReadFile(mk); !strings.Contains(string(b), "version=9.9.9\n") || !strings.Contains(string(b), "caps=upgrade,save\n") {
+		if b, _ := os.ReadFile(mk); !strings.Contains(string(b), "version=9.9.9\n") || !strings.Contains(string(b), "caps=upgrade,save,find\n") {
 			t.Errorf("%s: %q", name, b)
 		}
 		if !s.up.markAt.After(time.Now()) {

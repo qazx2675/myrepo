@@ -103,6 +103,58 @@ func (n *Node) place(r Rect, out map[int]Rect, edges *[]Edge) {
 	n.B.place(b, out, edges)
 }
 
+// frame 은 나누기 k 가 차지하는 네모다.
+func (n *Node) frame(k *Node, r Rect) (Rect, bool) {
+	if n == k {
+		return r, true
+	}
+	if n.D == "" {
+		return r, false
+	}
+	a, b := n.cut(r)
+	if f, ok := n.A.frame(k, a); ok {
+		return f, true
+	}
+	return n.B.frame(k, b)
+}
+
+// meet 은 세로 경계 v 와 가로 경계 h 가 만나는 자리다 (십자와 T 자).
+func meet(v, h *Edge) (x, y int, ok bool) {
+	if v.N.D != "h" || h.N.D != "v" {
+		return 0, 0, false
+	}
+	x, y = v.Line.X, h.Line.Y
+	return x, y, x >= h.Line.X-1 && x <= h.Line.X+h.Line.W && y >= v.Line.Y && y <= v.Line.Y+v.Line.H
+}
+
+// grab 은 (x, y) 를 눌렀을 때 잡히는 경계들이다. 만나는 곳에서 near 칸 안이면 거기서 만나는 것을 모두 잡는다.
+// 차례는 바깥 경계가 먼저다.
+func grab(es []Edge, x, y, near int) []*Node {
+	in := map[*Node]bool{}
+	for i := range es {
+		for j := range es {
+			if cx, cy, ok := meet(&es[i], &es[j]); ok && abs(x-cx) <= near && abs(y-cy) <= near {
+				in[es[i].N], in[es[j].N] = true, true
+			}
+		}
+	}
+	var out []*Node
+	for i := range es {
+		if in[es[i].N] {
+			out = append(out, es[i].N)
+		}
+	}
+	if out != nil {
+		return out
+	}
+	for i := range es {
+		if es[i].Line.has(x, y) {
+			return []*Node{es[i].N}
+		}
+	}
+	return nil
+}
+
 // fits 는 모든 칸이 쓸 만한 크기인지이다.
 func fits(m map[int]Rect) bool {
 	for _, r := range m {

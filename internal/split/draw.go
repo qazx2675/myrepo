@@ -98,6 +98,9 @@ func (a *App) draw(now time.Time) {
 			}
 		}
 	}
+	if !a.big() {
+		a.crosses()
+	}
 	a.drawBars(now)
 	if a.ui != "" && a.ui != "menu" && a.ui != "size" {
 		cx, cy, hide = a.drawBox(now)
@@ -122,6 +125,22 @@ func (a *App) draw(now time.Time) {
 	}
 	a.writing = true
 	a.outc <- b
+}
+
+// crosses 는 나누기 중에 두 방향을 함께 끌 수 있는 곳을 표시한다.
+func (a *App) crosses() {
+	if !a.editing() {
+		return
+	}
+	st := sEdit
+	st.At |= vt.Bold
+	for i := range a.edges {
+		for j := range a.edges {
+			if x, y, ok := meet(&a.edges[i], &a.edges[j]); ok {
+				a.fr.Text(x, y, 1, "┼", st)
+			}
+		}
+	}
 }
 
 func (a *App) editing() bool { return a.ui == "menu" || a.ui == "size" }
@@ -370,6 +389,7 @@ func (a *App) drawList(now time.Time) {
 		}
 		a.hit(Rect{0, top, w, y - top}, func() { a.ui = ""; a.focus(k) })
 		if a.editing() {
+			a.hit(Rect{0, top, w, y - top}, func() { a.ui = ""; a.focus(k); a.open("name") }) // 이름과 메모 바꾸기
 			a.hit(Rect{w - 3, top, 3, 1}, func() { a.askClose(k) })
 		}
 	}
@@ -382,7 +402,7 @@ func (a *App) drawList(now time.Time) {
 	}
 	sort.Slice(ws, func(i, j int) bool { return ws[i].last.After(ws[j].last) })
 	y++
-	f.Text(1, y, w-1, "다른 창 (보기만)", sHead)
+	f.Text(1, y, w-1, "다른 창 (누르면 표시)", sHead)
 	y++
 	for _, v := range ws {
 		if y+1 >= h {
@@ -407,6 +427,8 @@ func (a *App) drawList(now time.Time) {
 		f.Text(1, y, 2, "●", vt.Style{FG: c})
 		f.Text(3, y, w-3, cutPath(n, w-3), sText)
 		f.Text(3, y+1, w-3, cutMid(t, w-3), sDim)
+		q := v
+		a.hit(Rect{0, y, w, 2}, func() { a.point(q) })
 		y += 2
 	}
 }
@@ -424,7 +446,7 @@ func (a *App) drawBars(now time.Time) {
 			f.Fill(0, i, a.cols, sEdit)
 		}
 		if a.ui == "size" {
-			f.Text(1, y, a.cols-2, "칸 크기: 방향키로 경계를 옮기고 Enter 로 끝냅니다 (마우스로 경계를 끌어도 됩니다)", sEdit)
+			f.Text(1, y, a.cols-2, "칸 크기: 방향키로 경계를 옮기고 Enter 로 끝냅니다 (마우스로 경계나 ┼ 를 끌어도 됩니다)", sEdit)
 			return
 		}
 		x := 1

@@ -263,11 +263,12 @@ func (a *App) mouse(m mouseEv) {
 		return
 	}
 	if btn == 0 && (a.ui != "" || a.mouseMode == "pass") {
-		for i := range a.edges {
-			if e := &a.edges[i]; e.Line.has(m.x, m.y) {
-				a.drag = e
-				return
-			}
+		near := 0
+		if a.ui != "" {
+			near = 1
+		}
+		if a.drag = grab(a.edges, m.x, m.y, near); a.drag != nil {
+			return
 		}
 	}
 	n := a.paneAt(m.x, m.y)
@@ -330,27 +331,43 @@ func (a *App) wheel(m mouseEv, btn int) {
 }
 
 func (a *App) dragTo(x, y int) {
-	e := a.drag
-	var v float64
-	if e.N.D == "h" {
-		v = float64(clamp(x-e.In.X, minSide(e.In.W, tinyW), e.In.W-1-minSide(e.In.W, tinyW))) / float64(max(e.In.W-1, 1))
-	} else {
-		v = float64(clamp(y-e.In.Y, minSide(e.In.H, tinyH+1), e.In.H-minSide(e.In.H, tinyH+1))) / float64(max(e.In.H, 1))
-	}
-	old := e.N.R
-	n := *e.N
-	e.N.R = v
-	m := map[int]Rect{}
-	a.tree.place(a.area, m, nil)
-	if !fits(m) {
-		e.N.R = old
+	// 두 방향을 함께 끌다가 한쪽이 막히면 다른 쪽만이라도 따라간다
+	if !a.pull(x, y, "hv") && !a.pull(x, y, "h") && !a.pull(x, y, "v") {
 		return
 	}
-	in := e.In
 	a.relayout()
-	a.drag = &Edge{N: e.N, In: in}
-	_ = n
 	a.sizesSoon(80 * time.Millisecond)
+}
+
+// pull 은 끄는 경계 가운데 방향이 dirs 인 것을 (x, y) 로 옮긴다. 칸이 너무 작아지면 그대로 둔다.
+func (a *App) pull(x, y int, dirs string) bool {
+	old := make([]float64, len(a.drag))
+	n := 0
+	for i, k := range a.drag {
+		old[i] = k.R
+		if !strings.Contains(dirs, k.D) {
+			continue
+		}
+		in, ok := a.tree.frame(k, a.area) // 바깥 경계가 먼저 움직였으면 안쪽 네모도 달라졌다
+		if !ok {
+			continue
+		}
+		n++
+		if k.D == "h" {
+			k.R = float64(clamp(x-in.X, minSide(in.W, tinyW), in.W-1-minSide(in.W, tinyW))) / float64(max(in.W-1, 1))
+		} else {
+			k.R = float64(clamp(y-in.Y, minSide(in.H, tinyH+1), in.H-minSide(in.H, tinyH+1))) / float64(max(in.H, 1))
+		}
+	}
+	m := map[int]Rect{}
+	a.tree.place(a.area, m, nil)
+	if n > 0 && fits(m) {
+		return true
+	}
+	for i, k := range a.drag {
+		k.R = old[i]
+	}
+	return false
 }
 
 func minSide(total, want int) int { return min(want, max(total/2-1, 1)) }

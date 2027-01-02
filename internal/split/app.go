@@ -87,7 +87,7 @@ type App struct {
 	popX      int
 	popY      int
 	popHit    int
-	drag      *Edge
+	drag      []*Node // 끄는 경계들 (만나는 곳을 잡으면 둘 이상)
 	find      finder
 	top       int // 스크롤되는 상자의 첫 줄
 
@@ -120,6 +120,11 @@ type App struct {
 	wins      map[int]*win
 	looking   bool
 	lookAt    time.Time
+	above     map[int]bool // 이 프로그램을 띄운 프로세스들. 같은 창이므로 "다른 창" 에서 뺀다
+	seeking   bool         // 다른 창에 표시를 부탁하고 기다리는 중
+	pointed   int          // 마지막으로 누른 다른 창
+	pointAt   time.Time
+	here      shell.Here // 다른 창이 이 창을 찾는 중
 }
 
 // modes 는 바깥 터미널에 켜 둔 모드다. 지금 칸의 것을 따라간다.
@@ -151,7 +156,7 @@ func Run(cfg Config) (code int, err error) {
 			a.who = u.Username
 		}
 	}
-	a.disp = recent.Screen()
+	a.disp, a.above = recent.Screen(), parents(os.Getpid())
 	if d, auth := display(); d != "" {
 		a.clip = &xclip.Clip{Display: d, Auth: auth}
 	}
@@ -455,6 +460,7 @@ func (a *App) loop() {
 				return
 			}
 			a.keyAt = time.Now()
+			a.hereEnd()
 			a.input(b)
 		case e := <-a.ev:
 			if e.b == nil {
@@ -475,6 +481,7 @@ func (a *App) loop() {
 		case s := <-sig:
 			switch s {
 			case syscall.SIGWINCH:
+				a.asked()
 				if r, c, err := shell.Winsize(a.ttyFd); err == nil && r > 0 && c > 0 && (r != a.rows || c != a.cols) {
 					a.rows, a.cols = r, c
 					a.fr = vt.NewFrame(r, c)
@@ -528,6 +535,9 @@ func (a *App) next(now time.Time) time.Duration {
 		at(a.drawAt.Add(a.gap(now)))
 	}
 	at(a.sizeAt)
+	if !a.writing {
+		at(a.here.At())
+	}
 	if a.msg != "" {
 		at(a.msgAt)
 	}
@@ -616,6 +626,7 @@ func (a *App) tick(now time.Time) {
 	if now.Minute() != a.drawAt.Minute() && now.Sub(a.drawAt) > time.Second {
 		a.dirty = true
 	}
+	a.hereTick(now)
 	a.look(now)
 	a.findTick(now)
 	a.pickTick(now)
@@ -738,6 +749,9 @@ func (a *App) leave() {
 		case <-a.drawn:
 		case <-time.After(300 * time.Millisecond):
 		}
+	}
+	if a.here.On() {
+		a.raw(a.here.Stop(""))
 	}
 	a.raw("\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b[0 q\x1b[?25h\x1b[?1007r\x1b[?1049l")
 	shell.RestoreTerm(a.ttyFd, a.old)

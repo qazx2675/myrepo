@@ -168,6 +168,8 @@ type Session struct {
 
 	typeahead []byte
 	lastOut   time.Time
+	here      Here
+	title     string // 안의 프로그램이 마지막으로 정한 창 제목 (제어열 그대로)
 	sizeHeld  bool // 글자 중간에 온 크기 변경: 글자가 끝나면 맞춘다
 
 	keys     keyParser
@@ -560,6 +562,7 @@ func (s *Session) loop() int {
 				s.hangup()
 				continue
 			}
+			s.hereEnd()
 			s.handleInput(b)
 		case r := <-s.probeCh:
 			s.probes--
@@ -582,7 +585,7 @@ func (s *Session) loop() int {
 					}
 				}
 			case syscall.SIGWINCH:
-				s.resize()
+				s.winch()
 			case syscall.SIGHUP, syscall.SIGTERM:
 				s.saveLast() // 창이 닫혔다: 셸을 끝내느라 기다리기 전에 먼저
 				s.hangup()
@@ -670,6 +673,9 @@ func removeRuntime() {
 
 func (s *Session) cleanup() {
 	removeRuntime()
+	if s.here.On() {
+		s.out.WriteString(s.here.Stop(s.title))
+	}
 	s.out.WriteString("\x1b[?2004l")
 	if s.statusOn {
 		// 스크롤 영역 해제, 상태바 지우기
@@ -728,6 +734,13 @@ func (s *Session) nextDeadline() time.Time {
 	if !s.settleAt.IsZero() {
 		set(s.settleAt)
 	}
+	if s.here.On() {
+		if t := s.here.At(); s.between() {
+			set(t)
+		} else {
+			set(now.Add(10 * time.Millisecond))
+		}
+	}
 	if s.needStatus && s.vt.need > 0 {
 		set(s.lastOut.Add(midWait))
 	}
@@ -758,6 +771,7 @@ func (s *Session) onTimer() {
 	now := time.Now()
 	s.watchTimer()
 	s.saveTimer()
+	s.hereTick()
 	if !s.up.markAt.IsZero() && !now.Before(s.up.markAt) {
 		s.upMark()
 	}
@@ -914,6 +928,9 @@ func (s *Session) onSeg(b []byte, k segKind) {
 		return
 	}
 	s.hlFlushHold()
+	if k == segCtrl && IsTitle(b) {
+		s.title = string(b)
+	}
 	if k == segCtrl && len(b) > 0 && b[0] != 0x1b {
 		// 탭·줄바꿈 뒤는 이름의 시작이 될 수 있다 (색 제어열은 경계를 바꾸지 않음)
 		s.hlf.Sep()
