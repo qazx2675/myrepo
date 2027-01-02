@@ -220,7 +220,7 @@ func (s *Session) splitHint() string {
 	if !s.sp.on {
 		return ""
 	}
-	return "F8 배치와 메뉴 · F8 두 번 크게 · "
+	return "F8 배치와 메뉴 · Alt+방향키 칸 옮기기 · F8 두 번 크게 · "
 }
 
 // 나눈 화면의 바깥(internal/split)이 함께 쓰는 터미널 다루기.
@@ -233,6 +233,15 @@ func RawFd(f *os.File) int { return rawFd(f) }
 
 // Winsize 는 터미널 크기다.
 func Winsize(fd int) (rows, cols int, err error) { return getWinsize(fd) }
+
+// WinPixels 는 터미널의 글자 자리 전체의 픽셀 크기다. 알려 주지 않는 터미널이면 0 이다.
+func WinPixels(fd int) (w, h int) {
+	ws, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ)
+	if err != nil {
+		return 0, 0
+	}
+	return int(ws.Xpixel), int(ws.Ypixel)
+}
 
 // SetWinsize 는 터미널 크기를 바꾼다.
 func SetWinsize(fd, rows, cols int) error { return setWinsize(fd, rows, cols) }

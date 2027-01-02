@@ -354,6 +354,9 @@ func (s *Session) serve() int {
 	s.sigCh = make(chan os.Signal, 16)
 	signal.Notify(s.sigCh, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGCHLD, upgradeSignal)
 	defer signal.Stop(s.sigCh)
+	if r, c, err := getWinsize(s.ttyFd); err == nil && r > 0 && (r != s.rows || c != s.cols) {
+		s.sigCh <- syscall.SIGWINCH // 신호를 받을 준비를 하기 전에 크기가 바뀌었다
+	}
 	// 표지는 신호를 받을 준비가 된 뒤에 남긴다: gosh -doctor 는 표지에 upgrade 가 있는 세션에만 교체를 요청한다 (cleanup 이 지움)
 	s.upMark()
 

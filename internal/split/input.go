@@ -33,7 +33,7 @@ func (a *App) input(b []byte) {
 	// 나누기 키나 마우스가 두 조각으로 왔으면 잠깐 기다린다
 	if i := bytes.LastIndexByte(b, 0x1b); i >= 0 && len(b)-i < 32 {
 		t := b[i:]
-		if len(t) > 2 && len(t) < len(a.split) && strings.HasPrefix(a.split, string(t)) ||
+		if len(t) > 2 && (len(t) < len(a.split) && strings.HasPrefix(a.split, string(t)) || strings.HasPrefix(altArrow, string(t)) || a.hov.asked && strings.HasPrefix(string(t), "\x1b[4;") && t[len(t)-1] != 't') ||
 			a.grab() && len(t) > 2 && t[1] == '[' && t[2] == '<' && bytes.IndexAny(t, "Mm") < 0 {
 			a.hold, a.holdAt = append([]byte(nil), t...), time.Now().Add(30*time.Millisecond)
 			b = b[:i]
@@ -48,6 +48,7 @@ func (a *App) input(b []byte) {
 func (a *App) grab() bool { return a.modes.mouse != 0 }
 
 func (a *App) feed(b []byte) {
+	b = a.pxReply(b)
 	for len(b) > 0 && !a.quit {
 		if a.ui != "" {
 			n := a.uiKey(b)
@@ -55,6 +56,12 @@ func (a *App) feed(b []byte) {
 			continue
 		}
 		i := strings.Index(string(b), a.split)
+		if j, n, dir := a.moveKey(b); j >= 0 && (i < 0 || j < i) {
+			a.toPane(b[:j])
+			b = b[j+n:]
+			a.focus(near(a.rects, a.cn, dir))
+			continue
+		}
 		if a.grab() {
 			if j := bytes.Index(b, []byte("\x1b[<")); j >= 0 && (i < 0 || j < i) {
 				a.toPane(b[:j])
@@ -75,6 +82,34 @@ func (a *App) feed(b []byte) {
 		b = b[i+len(a.split):]
 		a.open("menu")
 	}
+}
+
+const altArrow = "\x1b[1;3" // 뒤에 A·B·C·D. Alt 를 ESC 로 보내는 터미널은 ESC ESC [ A
+
+// moveKey 는 F8 없이 옆 칸으로 가는 Alt+방향키를 찾는다 (자리, 길이, 방향).
+// 전체 화면 프로그램이 쓸 수 있는 키라, 크게 보고 있거나 옮길 칸이 없으면 그대로 넘긴다.
+func (a *App) moveKey(b []byte) (i, n int, dir byte) {
+	p := a.cur()
+	if p == nil || p.full && a.big() || len(a.rects) < 2 {
+		return -1, 0, 0
+	}
+	for i = range b {
+		t := b[i:]
+		switch {
+		case t[0] != 0x1b:
+			continue
+		case len(t) > len(altArrow) && string(t[:len(altArrow)]) == altArrow:
+			n = len(altArrow) + 1
+		case len(t) > 3 && t[1] == 0x1b && (t[2] == '[' || t[2] == 'O') && !p.scr.Alt(): // vim 에서 Esc 다음 방향키를 빨리 친 것과 같은 모양
+			n = 4
+		default:
+			continue
+		}
+		if c := t[n-1]; c >= 'A' && c <= 'D' {
+			return i, n, "udrl"[c-'A']
+		}
+	}
+	return -1, 0, 0
 }
 
 const pgUp, pgDn = "\x1b[5~", "\x1b[6~"
@@ -151,6 +186,9 @@ func parseMouse(b []byte) (m mouseEv, n int) {
 	return m, i + 1
 }
 
+// wide 는 F8 m 으로 마우스를 늘 켜 두었는지이다. 크게 본 동안에는 누를 칸이 없어 받지 않는다.
+func (a *App) wide() bool { return a.mouseMode == "on" && a.split2() }
+
 func (a *App) mouse(m mouseEv) {
 	wheel := m.b&64 != 0
 	move := m.b&32 != 0
@@ -164,7 +202,11 @@ func (a *App) mouse(m mouseEv) {
 		a.dragTo(m.x, m.y)
 		return
 	}
-	live := a.ui != "" || a.mouseAll
+	click := a.hoverOn()
+	if click {
+		a.hoverAt(m.x, m.y)
+	}
+	live := a.ui != "" || a.wide() || click
 	p := a.cur()
 	if !live {
 		a.forward(p, m)
@@ -212,7 +254,7 @@ func (a *App) mouse(m mouseEv) {
 		return // 상자 밖을 눌러도 쓰던 글을 잃지 않게 그대로 둔다
 	}
 	if !a.big() {
-		for i := range a.edges {
+		for i := 0; i < len(a.edges) && !click; i++ {
 			e := &a.edges[i]
 			if e.Line.has(m.x, m.y) {
 				a.drag = e
@@ -226,6 +268,7 @@ func (a *App) mouse(m mouseEv) {
 				} else {
 					a.ui = ""
 					a.focus(n)
+					a.hov.inside = true // 이 누르기까지만 받고, 다음부터는 터미널의 것이다
 				}
 				return
 			}
@@ -274,7 +317,7 @@ func (a *App) forward(p *pane, m mouseEv) {
 	if x < 0 || y < 0 || x >= p.col || y >= p.rows {
 		return
 	}
-	if m.b&32 != 0 && p.scr.Mouse < 1002 || m.up && p.scr.Mouse == 9 {
+	if m.b&32 != 0 && (p.scr.Mouse < 1002 || p.scr.Mouse == 1002 && m.b&3 == 3) || m.up && p.scr.Mouse == 9 {
 		return
 	}
 	p.last = time.Now()
@@ -435,8 +478,14 @@ func (a *App) mirror(b []byte, x, y int, hide bool) []byte {
 	if a.ui != "" {
 		w.paste = true
 	}
-	if a.ui != "" || a.mouseAll {
+	if a.ui != "" || a.wide() {
 		w.mouse = max(w.mouse, 1002)
+	} else if a.hoverOn() && (w.mouse != 0 || !a.hov.inside) {
+		w.mouse = 1003
+	}
+	if a.hov.need && a.hov.ok {
+		b = append(b, "\x1b[14t"...)
+		a.hov.need, a.hov.asked = false, true
 	}
 	set := func(was, is bool, n string) {
 		if was != is {

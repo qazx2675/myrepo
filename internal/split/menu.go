@@ -36,6 +36,7 @@ func (a *App) focus(n int) {
 	a.panes[n].last = time.Now()
 	sortOrder(a)
 	a.applySizes()
+	a.hov.again = true // 마우스가 새 칸 위에 있는지 다시 본다
 }
 
 func sortOrder(a *App) {
@@ -440,6 +441,8 @@ func (a *App) yes(k string, f func()) {
 	}
 }
 
+const mouseOn = "마우스를 늘 켰습니다. 경계를 끌면 크기가 바뀝니다. 복사는 Shift 를 누른 채 끕니다. 끄기: "
+
 func (a *App) menuKey(k string) {
 	a.ui = ""
 	switch k {
@@ -481,12 +484,18 @@ func (a *App) menuKey(k string) {
 		}
 		a.applySizes()
 	case "m":
-		a.mouseAll = !a.mouseAll
-		if a.mouseAll {
-			a.say("마우스를 늘 켭니다. 복사는 Shift 를 누른 채 끌어야 합니다. 되돌리기: "+a.keyName+" m", 6*time.Second)
-		} else {
-			a.say("마우스를 평소대로 돌렸습니다. 끌어서 복사가 그대로 됩니다", 4*time.Second)
+		switch {
+		case a.mouseMode == "":
+			a.mouseMode = "on"
+			a.say(mouseOn+a.keyName+" m", 6*time.Second)
+		case a.mouseMode == "on" || !a.hov.ok:
+			a.mouseMode = map[bool]string{true: "off", false: ""}[a.hov.ok]
+			a.say("마우스를 껐습니다. 칸은 Alt+방향키로 옮깁니다. 바꾸기: "+a.keyName+" m", 5*time.Second)
+		default:
+			a.mouseMode = ""
+			a.say("다른 칸을 누르면 옮겨 갑니다. 칸 안에서는 평소처럼 끌어서 복사합니다", 5*time.Second)
 		}
+		a.saveMouse()
 	case "f":
 		a.cur().write([]byte(a.split))
 	case "pgup":

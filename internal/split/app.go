@@ -30,6 +30,7 @@ type Config struct {
 const (
 	listW     = 28
 	listMin   = 110 // 창이 이보다 좁으면 목록을 저절로 숨긴다
+	copyHint  = 130 // 창이 이보다 좁으면 복사 안내를 처음 몇 초만 띄운다
 	frameGap  = 33 * time.Millisecond
 	typingGap = 8 * time.Millisecond
 )
@@ -61,16 +62,17 @@ type App struct {
 	area       Rect // 칸들이 놓이는 자리
 	single     bool // 창이 작아 지금 칸만 보인다
 
-	ui       string // "" · menu · size · ask · quit · name · lay · savelay · user · find · view · help
-	askN     int
-	sel      int
-	f1, f2   field
-	fsel     int
-	lays     []Layout
-	mouseAll bool
-	drag     *Edge
-	find     finder
-	top      int // 스크롤되는 상자의 첫 줄
+	ui        string // "" · menu · size · ask · quit · name · lay · savelay · user · find · view · help
+	askN      int
+	sel       int
+	f1, f2    field
+	fsel      int
+	lays      []Layout
+	mouseMode string // "" 눌러서 칸 옮기기 · on F8 을 누르지 않아도 모두 받음 · off 받지 않음 (F8 m)
+	hov       hover
+	drag      *Edge
+	find      finder
+	top       int // 스크롤되는 상자의 첫 줄
 
 	ev      chan event
 	in      chan []byte
@@ -166,6 +168,7 @@ func Run(cfg Config) (code int, err error) {
 	a.modes = modes{x: -1}
 	go a.painter()
 	go a.reader()
+	a.hoverStart()
 	if ask {
 		a.open("user")
 	}
@@ -179,6 +182,9 @@ func (a *App) openLogs() {
 		a.out = newOutLog(a.userDir(), a.host)
 	}
 	a.loadLayouts()
+	if a.mouseMode = a.loadMouse(); a.mouseMode == "on" && a.cols < copyHint {
+		a.say(mouseOn+a.keyName+" m", 6*time.Second) // 좁으면 맨 아래에 늘 띄울 자리가 없다
+	}
 }
 
 // orNone 은 이름이 없을 때 기록 폴더 이름이다.
@@ -447,6 +453,7 @@ func (a *App) loop() {
 				if r, c, err := shell.Winsize(a.ttyFd); err == nil && r > 0 && c > 0 && (r != a.rows || c != a.cols) {
 					a.rows, a.cols = r, c
 					a.fr = vt.NewFrame(r, c)
+					a.cellPx()
 					a.relayout()
 					a.sizesSoon(60 * time.Millisecond)
 				}
@@ -521,6 +528,7 @@ func (a *App) next(now time.Time) time.Duration {
 	}
 	at(now.Truncate(time.Minute).Add(time.Minute)) // 시계
 	at(a.find.at)
+	at(a.hoverNext())
 	if d < 0 {
 		d = 0
 	}
@@ -581,6 +589,7 @@ func (a *App) tick(now time.Time) {
 	}
 	a.look(now)
 	a.findTick(now)
+	a.hoverTick(now)
 	if a.dirty && !a.writing && now.Sub(a.drawAt) >= a.gap(now) {
 		a.draw(now)
 	}

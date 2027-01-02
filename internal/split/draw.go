@@ -107,7 +107,7 @@ func (a *App) draw(now time.Time) {
 		a.modes.hide = true
 	}
 	n := len(b)
-	was := a.modes
+	was, ask := a.modes, a.hov.need && a.hov.ok
 	b = a.mirror(b, cx, cy, hide)
 	if was.hide != hide {
 		if hide {
@@ -116,14 +116,14 @@ func (a *App) draw(now time.Time) {
 			b = append(b, "\x1b[?25h"...)
 		}
 	}
-	if n == 0 && a.modes == was {
+	if n == 0 && a.modes == was && !ask {
 		return // 바뀐 것이 없다
 	}
 	a.writing = true
 	a.outc <- b
 }
 
-func (a *App) editing() bool { return a.ui == "menu" || a.ui == "size" || a.mouseAll }
+func (a *App) editing() bool { return a.ui == "menu" || a.ui == "size" }
 
 // body 는 칸 하나의 화면을 놓고 커서 자리를 돌려준다.
 func (a *App) body(p *pane, r Rect, now time.Time) (cx, cy int, hide bool) {
@@ -399,7 +399,7 @@ var keys = [][2]string{{"", "크게, 원래대로"}, {"Enter", "새 터미널"},
 func (a *App) drawBars(now time.Time) {
 	f, y := a.fr, a.rows-a.bars()
 	two := a.bars() == 2
-	if a.editing() && (a.ui == "menu" || a.ui == "size") {
+	if a.editing() {
 		for i := y; i < a.rows; i++ {
 			f.Fill(0, i, a.cols, sEdit)
 		}
@@ -480,6 +480,9 @@ func (a *App) drawBars(now time.Time) {
 	}
 	if a.user != "" && a.user != "-" {
 		right = " " + a.user + right
+	}
+	if a.wide() && a.cols >= copyHint {
+		right = " 복사 Shift+끌기 ·" + right // 마우스를 받는 동안은 그냥 끌면 복사되지 않는다
 	}
 	rw := width.String(right)
 	if rw > a.cols/2 {

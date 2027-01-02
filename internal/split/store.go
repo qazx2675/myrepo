@@ -314,6 +314,23 @@ func (a *App) saveLayouts() error {
 	return recent.WriteFile(filepath.Join(d, "layouts.json"), b)
 }
 
+// 마우스를 어떻게 쓸지(F8 m)는 사용자 이름마다 기억한다.
+func (a *App) loadMouse() string {
+	if d := a.userDir(); d != "" {
+		b, _ := os.ReadFile(filepath.Join(d, "mouse"))
+		if v := strings.TrimSpace(string(b)); v == "on" || v == "off" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (a *App) saveMouse() {
+	if d := a.userDir(); d != "" {
+		recent.WriteFile(filepath.Join(d, "mouse"), []byte(a.mouseMode+"\n"))
+	}
+}
+
 // saved 는 끝낼 때 남기는 모습이다 (gosh -split -r).
 type savedState struct {
 	T     int64      `json:"t"`

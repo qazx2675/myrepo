@@ -31,7 +31,7 @@
 | internal/shell/save.go | `save`·`resume`: 언제 저장할지, 이어받기, 원격 gosh 의 save 를 바깥 gosh 로 넘기기(표지 `7766;S;`, 환경변수 GOSH_OUTER), 교체 때 화면 넘기기(memfd) |
 | internal/shell/savestore.go | 저장 파일 `sessions.<uid>/<이름>.screen` 쓰기·읽기·목록 (머리 2줄 + gzip, 새 파일에 쓰고 이름 바꾸기, 읽을 때 글자와 색만 남김) |
 | internal/shell/savepick.go | `gosh -r` 목록 화면 |
-| internal/split/ | 나눈 화면의 바깥 프로그램 (`gosh -split`). app.go 는 메인 루프, pane.go 는 칸 하나(PTY·상태), layout.go 는 배치 나무, draw.go 는 그리기, menu.go 는 F8 메뉴와 상자, find.go 는 작업 찾기, input.go 는 키와 마우스, store.go 는 기록·배치 저장 |
+| internal/split/ | 나눈 화면의 바깥 프로그램 (`gosh -split`). app.go 는 메인 루프, pane.go 는 칸 하나(PTY·상태), layout.go 는 배치 나무, draw.go 는 그리기, menu.go 는 F8 메뉴와 상자, find.go 는 작업 찾기, input.go 는 키와 마우스, hover.go 는 눌러서 칸 옮기기, store.go 는 기록·배치 저장 |
 | internal/vt/ | 칸 하나의 터미널 화면(Alt-Screen 포함)과, 바뀐 칸만 내보내는 `Frame`. internal/screen 에서 갈라짐. tmux 와 견주는 시험 있음 |
 | internal/recent/ | 작업 기록 쓰기·읽기 (`recent.<uid>/<이름>/<서버>.<연월>.jsonl`), 사용자 이름 |
 | internal/shell/split.go | 칸 안의 gosh 가 바깥에 알리는 신호(OSC 7717)와 평소 gosh 의 작업 기록 |
@@ -75,7 +75,8 @@
 1. 칸의 출력은 `vt.Screen` 이 받아 화면으로 기억합니다.
 2. 칸의 gosh 는 상태줄을 그리지 않고 신호로 보냅니다: `S` 상태줄, `L` lk 줄, `R` 명령 시작, `P` 프롬프트(끝 코드), `U`·`D` 지난 출력. ssh 너머 gosh 는 소문자 `s`·`l` 을 씁니다.
 3. 바깥은 모든 칸을 `vt.Frame` 에 모아, 지난번과 다른 칸만 터미널에 씁니다. 쓰기는 따로 도는 고루틴이 하고, 앞 장을 다 쓴 뒤에만 다음 장을 그립니다. 느린 접속에서도 입력이 밀리지 않습니다.
-4. 키는 지금 칸에 그대로 넘깁니다. 바깥은 나누기 키(F8)만 골라냅니다.
+4. 키는 지금 칸에 그대로 넘깁니다. 바깥은 나누기 키(F8)와 Alt+방향키(옆 칸으로)만 골라냅니다. 크게 커진 전체 화면 프로그램에는 Alt+방향키도 그대로 넘깁니다.
+5. 클릭(hover.go): 터미널이 마우스를 알려 주는 동안에는 끌어서 복사가 안 되므로, 마우스가 지금 칸 밖에 있을 때만 받습니다(1003). 지금 칸에 들어오면 끕니다. 칸을 벗어났는지는 X 서버에 마우스 자리만 물어 압니다(internal/xptr: QueryPointer, XInput2 움직임 알림). 터미널이 말한 자리와 X 의 자리가 함께 움직이지 않으면(Wayland 창 등) 그만둡니다.
 
 `GOSH_SPLIT_PANE`(칸의 터미널 이름)이 자기 터미널과 같을 때만 신호를 보냅니다. 그래서 칸에서 띄운 xterm·tmux 안의 gosh 는 평소대로 돕니다.
 
