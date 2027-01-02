@@ -105,7 +105,7 @@ func (s *Session) splitSend(kind string, v interface{}) {
 
 // splitSync 는 상태줄 내용이 바뀌었으면 바깥에 보낸다. 제어열 중간에는 보내지 않는다.
 func (s *Session) splitSync() {
-	if !s.sp.on || !s.vt.inGround() || len(s.hlHold) > 0 || s.mode == mStartup {
+	if !s.sp.on || !s.between() || len(s.hlHold) > 0 || s.mode == mStartup {
 		return
 	}
 	var b strings.Builder

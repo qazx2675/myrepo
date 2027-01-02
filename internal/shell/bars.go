@@ -72,6 +72,11 @@ func (s *Session) resize() {
 	if err != nil || rows == 0 {
 		return
 	}
+	if s.alt && s.vt.need > 0 && time.Since(s.lastOut) < midWait {
+		s.sizeHeld, s.settleAt = true, s.lastOut.Add(midWait)
+		return
+	}
+	s.sizeHeld = false
 	oldRows, oldBar, wasOn := s.rows, s.bar(), s.statusOn
 	s.rows, s.cols = rows, cols
 	s.recordSize()

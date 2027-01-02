@@ -168,6 +168,7 @@ type Session struct {
 
 	typeahead []byte
 	lastOut   time.Time
+	sizeHeld  bool // 글자 중간에 온 크기 변경: 글자가 끝나면 맞춘다
 
 	keys     keyParser
 	writeMu  sync.Mutex
@@ -727,6 +728,9 @@ func (s *Session) nextDeadline() time.Time {
 	if !s.settleAt.IsZero() {
 		set(s.settleAt)
 	}
+	if s.needStatus && s.vt.need > 0 {
+		set(s.lastOut.Add(midWait))
+	}
 	if s.exiting && !s.exitAt.IsZero() {
 		set(s.exitAt.Add(300 * time.Millisecond))
 	}
@@ -814,7 +818,7 @@ func (s *Session) onTimer() {
 			s.render()
 		}
 	}
-	if s.statusOn && (s.mode == mPrompt || s.mode == mRunning && s.vt.inGround() && !s.alt) {
+	if s.statusOn && (s.mode == mPrompt || s.mode == mRunning && s.between() && !s.alt) {
 		s.needStatus = true
 	}
 	s.afterOutput()
@@ -840,12 +844,23 @@ func (s *Session) handleOutput(b []byte) {
 			s.tail = s.tail[len(s.tail)-2:]
 		}
 	}
+	if s.sizeHeld && s.between() {
+		s.resize()
+	}
 	s.afterOutput()
+}
+
+// midWait 는 글자가 끝나지 않은 채 출력이 멈췄을 때(다른 글자 체계 등) 나머지를 기다리는 시간이다.
+const midWait = 200 * time.Millisecond
+
+// between 은 지금 화면에 끼어들어도 되는지이다. 출력은 아무 데서나 잘려 오므로 글자 중간에 쓰면 그 글자가 사라진다.
+func (s *Session) between() bool {
+	return s.vt.inGround() && (s.vt.need == 0 || time.Since(s.lastOut) >= midWait)
 }
 
 // afterOutput 은 제어열 중간이 아닐 때 상태바·스크롤 영역을 다시 그린다.
 func (s *Session) afterOutput() {
-	if !s.vt.inGround() || len(s.hlHold) > 0 || s.mode == mStartup {
+	if !s.between() || len(s.hlHold) > 0 || s.mode == mStartup {
 		return
 	}
 	if s.barsHeld() {

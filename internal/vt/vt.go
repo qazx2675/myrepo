@@ -71,6 +71,7 @@ type Screen struct {
 	top, bot   int  // 스크롤 영역 [top, bot)
 	st         Style
 	noWrap     bool
+	ins        bool // 끼워 넣기 모드 (IRM)
 	origin     bool
 	line       bool // G0 이 선 그리기 문자
 	sv         saved
@@ -103,6 +104,7 @@ type Screen struct {
 	Bell       bool
 	Printed    int  // 원래 화면에 쓴 글자가 있을 때마다 늘어난다
 	Cleared    bool // 화면을 통째로 지웠다 (top 알아보기)
+	was        int  // 크기를 바꾸기 전의 줄 수. 프로그램이 화면을 새로 지우면 0
 	Gone       int  // 위로 밀려난 화면 줄의 수. 화면 y 번째 줄의 번호는 Gone+y 다
 	Wiped      int  // 이 번호보다 앞의 줄은 clear 로 지워졌다
 
@@ -254,7 +256,7 @@ func (s *Screen) step(c byte) {
 			s.leaveAlt()
 			s.HideCursor, s.AppCursor, s.AppKeypad, s.Bracket, s.Mouse, s.MouseSGR, s.Shape = false, false, false, false, 0, false, 0
 			s.keepScreen()
-			s.top, s.bot, s.st, s.noWrap, s.origin, s.line = 0, s.rows, Style{}, false, false, false
+			s.top, s.bot, s.st, s.noWrap, s.origin, s.line, s.ins = 0, s.rows, Style{}, false, false, false, false
 			s.x, s.y, s.pend = 0, 0, false
 		}
 	case sSet:
@@ -327,11 +329,14 @@ func (s *Screen) ctl(c byte) {
 	case '\r':
 		s.x, s.pend = 0, false
 	case '\b':
-		if s.x > 0 {
+		if s.x > 0 && !s.pend {
 			s.x--
 		}
 		s.pend = false
 	case '\t':
+		if s.pend {
+			return
+		}
 		s.x = (s.x/8 + 1) * 8
 		if s.x >= s.cols {
 			s.x = s.cols - 1
@@ -471,12 +476,25 @@ func (s *Screen) split(y, x int) {
 	}
 }
 
+// open 은 커서 자리에 빈 칸 n 개를 끼워 넣는다. 밀려난 글자는 줄 끝에서 사라진다.
+func (s *Screen) open(n int) {
+	c := s.g[s.y].c
+	s.split(s.y, s.x)
+	s.split(s.y, s.cols-n)
+	copy(c[s.x+n:], c[s.x:s.cols-n])
+	for i := s.x; i < s.x+n; i++ {
+		c[i] = Cell{st: Style{BG: s.st.BG}}
+	}
+	s.g[s.y].wrap, s.g[s.y].n = false, s.cols
+	s.touch(s.y)
+}
+
 // ---------------- 글자 ----------------
 
 func (s *Screen) ascii(b []byte) {
 	s.last = rune(b[len(b)-1])
 	s.Printed++
-	if s.line {
+	if s.line || s.ins {
 		for _, c := range b {
 			s.put(rune(c))
 		}
@@ -556,6 +574,9 @@ func (s *Screen) put(r rune) {
 		}
 	}
 	c := s.g[s.y].c
+	if s.ins {
+		s.open(w)
+	}
 	s.split(s.y, s.x)
 	s.split(s.y, s.x+w)
 	c[s.x] = Cell{r, s.st}
@@ -620,7 +641,7 @@ func (s *Screen) csi(f byte) {
 			s.dirty = true
 		}
 		if f == 'p' && b[i:] == "!" { // DECSTR
-			s.top, s.bot, s.st, s.noWrap, s.origin, s.line = 0, s.rows, Style{}, false, false, false
+			s.top, s.bot, s.st, s.noWrap, s.origin, s.line, s.ins = 0, s.rows, Style{}, false, false, false, false
 		}
 		return
 	}
@@ -690,7 +711,7 @@ func (s *Screen) csi(f byte) {
 	case 'C', 'a':
 		s.moveTo(s.x+n, s.y)
 	case 'D':
-		s.moveTo(s.x-n, s.y)
+		s.moveTo(ex-n, s.y)
 	case 'G', '`':
 		s.moveTo(n-1, s.y)
 	case 'd':
@@ -713,22 +734,18 @@ func (s *Screen) csi(f byte) {
 	case '@', 'P':
 		c := s.g[s.y].c
 		n = clamp(n, 0, s.cols-s.x)
-		s.split(s.y, s.x)
 		if f == '@' {
-			s.split(s.y, s.cols-n)
-			copy(c[s.x+n:], c[s.x:s.cols-n])
-			for i := s.x; i < s.x+n; i++ {
-				c[i] = Cell{st: Style{BG: s.st.BG}}
-			}
+			s.open(n)
 		} else {
+			s.split(s.y, s.x)
 			s.split(s.y, s.x+n)
 			copy(c[s.x:], c[s.x+n:])
 			for i := s.cols - n; i < s.cols; i++ {
 				c[i] = Cell{st: Style{BG: s.st.BG}}
 			}
+			s.g[s.y].wrap, s.g[s.y].n = false, s.cols
+			s.touch(s.y)
 		}
-		s.g[s.y].wrap, s.g[s.y].n = false, s.cols
-		s.touch(s.y)
 	case 'L', 'M':
 		if s.y < s.top || s.y >= s.bot {
 			return
@@ -759,11 +776,20 @@ func (s *Screen) csi(f byte) {
 		}
 	case 'r':
 		t, b := p(0, 1)-1, clamp(p(1, s.rows), 1, s.rows)
+		if t == 0 && b == s.was { // 커지기 전의 화면 전체: 크기가 바뀐 것을 프로그램이 아직 모른다
+			b = s.rows
+		}
 		if t >= b-1 {
 			t, b = 0, s.rows
 		}
 		s.top, s.bot = t, b
 		s.goRow(0, 0)
+	case 'h', 'l':
+		for _, n := range ps {
+			if n == 4 { // IRM: 글자를 끼워 넣는다
+				s.ins = f == 'h'
+			}
+		}
 	case 's':
 		s.sv = s.cur()
 	case 'u':
@@ -817,7 +843,7 @@ func (s *Screen) ed(n, x int) {
 	switch n {
 	case 0:
 		if s.y == 0 && x == 0 {
-			s.Cleared = true
+			s.Cleared, s.was = true, 0
 		}
 		s.erase(s.y, x, s.cols)
 		for y := s.y + 1; y < s.rows; y++ {
@@ -829,7 +855,7 @@ func (s *Screen) ed(n, x int) {
 		}
 		s.erase(s.y, 0, s.x+1)
 	case 2:
-		s.Cleared = true
+		s.Cleared, s.was = true, 0
 		if s.alt {
 			for y := range s.g {
 				s.blank(y)
@@ -879,6 +905,7 @@ func (s *Screen) mode(n int, on bool) {
 	switch n {
 	case 6:
 		s.origin = on
+		s.goRow(0, 0) // 커서는 처음 자리로 간다
 	case 7:
 		s.noWrap = !on
 		if s.noWrap {
@@ -1215,6 +1242,7 @@ func (s *Screen) Resize(rows, cols int, reflow bool) {
 	if rows < 1 || cols < 2 || rows == s.rows && cols == s.cols {
 		return
 	}
+	defer func(n int) { s.was = n }(s.rows)
 	if s.alt {
 		// 원래 화면은 접어 다시 맞추고, 전체 화면 프로그램의 화면은 자르거나 늘리기만 한다 (프로그램이 다시 그린다)
 		ag, ax, ay, asv := s.g, s.x, s.y, s.sv
@@ -1303,10 +1331,10 @@ func (s *Screen) Resize(rows, cols int, reflow bool) {
 	}
 	bar := s.rows - s.shown()
 	hist, join, bytes, ext := s.hist, s.join, s.bytes, s.ext
-	st, sv, noWrap, line := s.st, s.sv, s.noWrap, s.line
+	st, sv, noWrap, line, ins := s.st, s.sv, s.noWrap, s.line, s.ins
 	s.alloc(rows, cols)
 	s.hist, s.join, s.bytes, s.ext = hist, join, bytes, ext
-	s.st, s.sv, s.noWrap, s.line = st, sv, noWrap, line
+	s.st, s.sv, s.noWrap, s.line, s.ins = st, sv, noWrap, line, ins
 	// 커서 아래의 빈 줄은 버리고, 안 들어가는 만큼 위로 밀어낸다
 	room := rows - bar
 	if room < 1 {

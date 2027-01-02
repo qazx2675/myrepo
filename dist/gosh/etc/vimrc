@@ -469,6 +469,18 @@ function! s:AutoCheat()
   endif
   call GoshCheat()
 endfunction
+" gosh -split 은 vim 이 켜지는 순간 칸을 크게 바꾼다. vim 은 작은 칸 크기로 이미 창을 나눴으므로 한 번 고르게 맞춘다.
+" 켠 지 2초가 지난 뒤의 크기 변화는 그대로 둔다 (손으로 맞춘 창 크기를 지킨다).
+if !empty($GOSH_SPLIT_PANE) && has('reltime')
+  let s:started = reltime()
+  let s:start_size = [&columns, &lines]
+  augroup gosh_split_even
+    autocmd!
+    autocmd VimEnter * if s:start_size != [&columns, &lines] | wincmd = | endif
+    autocmd VimResized * if reltimefloat(reltime(s:started)) < 2 | wincmd = | endif
+  augroup END
+endif
+
 augroup gosh_cheat_auto
   autocmd!
   autocmd VimEnter * nested call s:AutoCheat()
