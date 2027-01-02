@@ -129,7 +129,7 @@ func (s *Session) upMark() {
 	if s.up.can {
 		m.Caps = []string{sess.CapUpgrade}
 	}
-	m.Caps = append(m.Caps, sess.CapSave)
+	m.Caps = append(m.Caps, sess.CapSave, sess.CapFind)
 	sess.WriteMarker(m)
 	s.up.markAt = time.Now().Add(markEvery)
 }
@@ -176,7 +176,7 @@ func (s *Session) upIdle() bool {
 		!s.buf.empty() || s.ham.Composing() || len(s.keys.pend) > 0 || s.keys.pasting ||
 		s.pending != "" || len(s.queue) > 0 || s.minNext != "" || s.searchReq != nil || s.pst.text != "" || s.pst.running ||
 		len(s.typeahead) > 0 || len(s.rawTyped) > 0 || len(s.echo) > 0 || len(s.hlHold) > 0 ||
-		s.sv.busy || s.capturing || s.hidden || s.alt || s.exiting || s.startWait || s.handedOff || !s.vt.inGround() ||
+		s.sv.busy || s.capturing || s.hidden || s.alt || s.exiting || s.startWait || s.handedOff || s.here.On() || !s.vt.inGround() ||
 		!s.settleAt.IsZero() || !s.interrupt.IsZero() || s.watch != nil || s.probes > 0 || mnStatBusy.Load() ||
 		time.Since(s.escAt) < time.Second || time.Since(s.lkArmAt) < lkArmWindow {
 		return false

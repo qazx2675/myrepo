@@ -204,7 +204,7 @@ func TestE2EUpgradeInPlace(t *testing.T) {
 	s := startGoshAt(t, home, 24, 90, "TMPDIR="+tmp)
 	pid := s.cmd.Process.Pid
 	sh := childOf(t, pid, "tcsh")
-	if m := markerOf(tmp, pid); !strings.Contains(m, "version=8.0.1\n") || !strings.Contains(m, "caps=upgrade,save\n") {
+	if m := markerOf(tmp, pid); !strings.Contains(m, "version=8.0.1\n") || !strings.Contains(m, "caps=upgrade,save,find\n") {
 		t.Fatalf("표지: %q", m)
 	}
 	work := t.TempDir()
@@ -245,7 +245,7 @@ func TestE2EUpgradeInPlace(t *testing.T) {
 		t.Errorf("vim 내용: %q", b)
 	}
 
-	if m := markerOf(tmp, pid); !strings.Contains(m, "version=8.0.2\n") || !strings.Contains(m, "caps=upgrade,save\n") {
+	if m := markerOf(tmp, pid); !strings.Contains(m, "version=8.0.2\n") || !strings.Contains(m, "caps=upgrade,save,find\n") {
 		t.Errorf("표지: %q", m)
 	}
 	if e, _ := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe"); e != filepath.Join(home, "bin", "gosh") {

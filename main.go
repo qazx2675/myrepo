@@ -20,6 +20,7 @@ import (
 	"gosh/internal/home"
 	"gosh/internal/sess"
 	"gosh/internal/shell"
+	"gosh/internal/split"
 )
 
 // Version 은 빌드 때 -ldflags "-X main.Version=..." 로 바꿀 수 있다.
@@ -120,6 +121,7 @@ func goshMain(args []string) int {
 	verbose := fs.Bool("v", false, "-autostart-check 이유 출력")
 	paths := fs.Bool("paths", false, "F2 '도구 도움말' 내용을 출력하고 끝낸다 (Vim F2 도 이것을 씀)")
 	resume := fs.Bool("r", false, "save 로 저장한 화면을 다시 보며 시작한다: gosh -r 이름 (이름이 없으면 목록에서 고르기)")
+	splitFlag := fs.Bool("split", false, "창 하나에 터미널을 여러 개 나눠 띄운다: gosh -split [칸 수]  (지난번 배치로: gosh -split -r)")
 	saveAs := fs.String("save", "", "gosh 안에서: 이 창의 화면을 이 이름으로 저장 (서버에 다른 save 명령이 있을 때)")
 	usage := func(w io.Writer) {
 		fmt.Fprintf(w, `gosh %s — csh/tcsh 를 무수정으로 감싸는 PTY 래퍼 셸
@@ -133,7 +135,7 @@ func goshMain(args []string) int {
 		fs.PrintDefaults()
 		fmt.Fprint(w, `
 멀티콜: ipinfo, unzi, hl 이름의 링크로 실행하면 그 도구로 동작합니다 (gosh ipinfo ... 도 가능).
-환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOSH_PASTE(ask|run), GOSH_GHOST(on|off), GOSH_HL_LS(on|off), GOSH_SAVE(on|off), GOMAXPROCS
+환경변수: GOSH_SHELL(하위 셸), GOSH_HISTORY(기록 파일), GOSH_GUARD(root|all|off), GOSH_PASTE(ask|run), GOSH_GHOST(on|off), GOSH_HL_LS(on|off), GOSH_SAVE(on|off), GOSH_RECENT(on|off, 작업 기록), GOSH_SPLIT_KEY(나눈 화면의 글쇠, 기본 f8), GOMAXPROCS
 `)
 	}
 	fs.Usage = func() {} // 아래에서 직접 낸다 (-h 는 표준 출력, 잘못 쓴 옵션은 표준 오류)
@@ -186,6 +188,9 @@ func goshMain(args []string) int {
 	}
 	if *doctor {
 		return doctorMain(h, sh, *line)
+	}
+	if *splitFlag {
+		return splitMain(h, sh, *guardFlag, *resume, fs.Args())
 	}
 	inside := os.Getenv("GOSH_ACTIVE") == "1" && !*nested
 	var saved *shell.Saved
@@ -266,6 +271,44 @@ func goshMain(args []string) int {
 		if *auto {
 			autoFallback(sh) // 시작 단계 실패: 로그인이 막히지 않게 평소 셸로
 		}
+		if code == 0 {
+			code = 1
+		}
+	}
+	return code
+}
+
+// splitMain 은 나눈 화면을 띄운다. 칸마다 이 실행 파일을 평소대로 다시 띄운다 (internal/split).
+func splitMain(h, sh, guard string, resume bool, args []string) int {
+	if shell.InPane() {
+		fmt.Fprintln(os.Stderr, "gosh: 이미 나눈 화면 안입니다. 칸을 더 만들려면 F8 을 누른 뒤 Enter 를 누르십시오.")
+		return 1
+	}
+	if sh == "" {
+		fmt.Fprintln(os.Stderr, "gosh: csh/tcsh 를 찾을 수 없습니다. -shell 로 지정하세요.")
+		return 1
+	}
+	n := 0
+	if len(args) > 0 {
+		v, err := strconv.Atoi(args[0])
+		if err != nil || v < 1 || v > 9 || len(args) > 1 {
+			fmt.Fprintln(os.Stderr, "gosh: 사용법: gosh -split [칸 수 1~9]   지난번 배치로: gosh -split -r")
+			return 2
+		}
+		n = v
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		exe = filepath.Join(h, "bin", "gosh")
+	}
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	sub := []string{"-nested", "-shell", sh}
+	if guard != "" {
+		sub = append(sub, "-guard", guard)
+	}
+	code, err := split.Run(split.Config{Exe: exe, Args: sub, Hist: home.HistoryPath(h), Resume: resume, Panes: n})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gosh:", err)
 		if code == 0 {
 			code = 1
 		}

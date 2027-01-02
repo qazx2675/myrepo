@@ -4,6 +4,8 @@ csh 에서 `gosh` 를 실행하고 명령 한 줄을 입력했을 때의 흐름�
 
 ![workflow](workflow.svg)
 
+`gosh -split` 은 바깥 프로그램이 아래 흐름을 칸마다 하나씩 띄웁니다 ([ARCHITECTURE.md](ARCHITECTURE.md) 의 "화면 나누기").
+
 ```mermaid
 flowchart TD
     A["csh 에서 gosh 실행"] --> B["GOSH_HOME 자동 탐지<br/>기록 읽기 · 창 크기 확인"]

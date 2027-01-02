@@ -39,6 +39,10 @@ type confirmState struct {
 // ---------------- 입력 ----------------
 
 func (s *Session) handleInput(b []byte) {
+	if s.sp.bypass {
+		s.writePTY(b) // 나눈 화면이 한영·붙여넣기를 직접 다룬다
+		return
+	}
 	// 붙여넣기 표시 없이 한 번에 몰려 들어온 여러 줄은 붙여넣기로 본다 (안전장치)
 	if !s.keys.pasting && len(s.keys.pend) == 0 && s.mode != mStartup {
 		if s.mode == mPrompt && s.ui == uiPaste && time.Since(s.pst.at) < 300*time.Millisecond &&
@@ -75,6 +79,9 @@ func (s *Session) handleKey(k key) {
 	}
 	if k.kind == kCtrlSpace || (k.kind == kFn && k.n == 9) {
 		s.toggleKR()
+		return
+	}
+	if s.splitScroll(k) {
 		return
 	}
 	switch s.mode {
@@ -131,6 +138,9 @@ func (s *Session) flushPreeditPTY() {
 
 // runningKey 는 명령 실행 중 키 입력을 처리한다 (기본은 그대로 PTY 로).
 func (s *Session) runningKey(k key) {
+	if k.kind == kCtrl && k.r == 'c' {
+		s.sp.intr = true
+	}
 	if s.watchKey(k) {
 		return
 	}
@@ -660,6 +670,8 @@ func (s *Session) dispatch(line string) {
 	}
 	s.updateKnown(send)
 	s.hlBeforeRun(send)
+	s.sp.bypass = splitLine(line)
+	s.workStart(line)
 	if watch && !s.aliases["ssh"] {
 		s.watchStart(typed, watchHost, false)
 	}

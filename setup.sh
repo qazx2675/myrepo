@@ -44,7 +44,7 @@ touch "$OUT/var/.keep"
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 cp -a "$OUT" "$TMPD/gosh"
-rm -rf "$TMPD/gosh/var/history"* 2>/dev/null || true
+rm -rf "$TMPD/gosh/var/history"* "$TMPD/gosh/var/recent."* "$TMPD/gosh/var/hl."* "$TMPD/gosh/bin/data" 2>/dev/null || true
 ln -sfn mn "$TMPD/gosh/bin/mnc"
 for n in ipinfo unzi hl; do ln -sfn gosh "$TMPD/gosh/bin/$n"; done
 mkdir -p "$TMPD/gosh/lnk"

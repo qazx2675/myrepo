@@ -6,13 +6,24 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
+
+// TestMain 은 아래 시험이 "gosh" 라는 이름으로 복사해 띄운 시험 파일이면 잠만 잔다.
+// 시스템의 sleep 을 복사하면 여러 명령을 한 파일에 담은 배포판에서 이름이 달라 바로 끝난다.
+func TestMain(m *testing.M) {
+	if os.Getenv("GOSH_TEST_SLEEP") != "" {
+		time.Sleep(time.Minute)
+		return
+	}
+	os.Exit(m.Run())
+}
 
 // 시작 틱·주인·실행 파일·능력 중 하나라도 다르면 신호를 보내지 않는다.
 func TestSignalOnlyVerified(t *testing.T) {
-	src, err := exec.LookPath("sleep")
+	src, err := os.Executable()
 	if err != nil {
-		t.Skip("sleep 없음")
+		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	run := func(name string) (Session, *exec.Cmd) {
@@ -21,7 +32,8 @@ func TestSignalOnlyVerified(t *testing.T) {
 		if err := os.WriteFile(exe, b, 0755); err != nil {
 			t.Fatal(err)
 		}
-		c := exec.Command(exe, "60")
+		c := exec.Command(exe)
+		c.Env = append(os.Environ(), "GOSH_TEST_SLEEP=1")
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}

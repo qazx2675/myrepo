@@ -39,6 +39,25 @@ const (
 type vtParser struct {
 	state int
 	seq   []byte // 진행 중인 제어열(ESC 포함)
+	need  int    // UTF-8 한 글자가 끝나기까지 더 와야 하는 바이트 수
+}
+
+// char 는 글자 바이트를 세어 한 글자가 끝났는지 안다.
+func (v *vtParser) char(c byte) {
+	switch {
+	case c < 0x80:
+		v.need = 0
+	case c < 0xc0:
+		if v.need > 0 {
+			v.need--
+		}
+	case c < 0xe0:
+		v.need = 1
+	case c < 0xf0:
+		v.need = 2
+	default:
+		v.need = 3
+	}
 }
 
 // inGround 는 제어열 중간이 아닌지 알려준다.
@@ -56,6 +75,7 @@ func (v *vtParser) feed(p []byte, h vtHandler) {
 		c := p[i]
 		switch v.state {
 		case vGround:
+			v.char(c)
 			if c == 0x1b {
 				flushText(i)
 				v.state = vEsc

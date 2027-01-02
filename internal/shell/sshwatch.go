@@ -237,7 +237,7 @@ func (s *Session) watchTimer() {
 		w.started = time.Since(w.quiet) > 300*time.Millisecond
 		return
 	}
-	if s.watchOff || s.alt || s.mode != mRunning || !s.vt.inGround() || w.shown > 0 || time.Since(w.quiet) < watchIdle {
+	if s.watchOff || s.alt || s.mode != mRunning || !s.between() || w.shown > 0 || time.Since(w.quiet) < watchIdle {
 		return
 	}
 	sec := int(watchIdle / time.Second)
@@ -282,7 +282,7 @@ type probeResult struct {
 func (s *Session) watchProbed(r probeResult) {
 	w := r.w
 	if s.watch != w || w.started || w.asked || !w.killAt.IsZero() || s.watchOff || s.alt || s.mode != mRunning ||
-		!s.vt.inGround() || s.watchSSH() == 0 {
+		!s.between() || s.watchSSH() == 0 {
 		return
 	}
 	if time.Since(w.quiet) < watchIdle {

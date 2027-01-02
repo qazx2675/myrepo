@@ -10,3 +10,4 @@ dist/gosh/bin/mnc
 dist/gosh/bin/.*.old.*
 .swp
 dist/gosh/var/hl.*
+dist/gosh/var/recent.*

@@ -31,6 +31,11 @@
 | internal/shell/save.go | `save`·`resume`: 언제 저장할지, 이어받기, 원격 gosh 의 save 를 바깥 gosh 로 넘기기(표지 `7766;S;`, 환경변수 GOSH_OUTER), 교체 때 화면 넘기기(memfd) |
 | internal/shell/savestore.go | 저장 파일 `sessions.<uid>/<이름>.screen` 쓰기·읽기·목록 (머리 2줄 + gzip, 새 파일에 쓰고 이름 바꾸기, 읽을 때 글자와 색만 남김) |
 | internal/shell/savepick.go | `gosh -r` 목록 화면 |
+| internal/split/ | 나눈 화면의 바깥 프로그램 (`gosh -split`). app.go 는 메인 루프, pane.go 는 칸 하나(PTY·상태), layout.go 는 배치 나무, draw.go 는 그리기, menu.go 는 F8 메뉴와 상자, find.go 는 작업 찾기, input.go 는 키와 마우스, select.go 는 칸 안에서 골라 복사하기와 붙여넣기, point.go 는 다른 창 찾기, store.go 는 기록·배치 저장 |
+| internal/xclip/ | X11 의 복사 자리(PRIMARY, CLIPBOARD)에 글을 넣고 읽는 작은 클라이언트. 밖의 프로그램이나 라이브러리를 쓰지 않습니다 |
+| internal/vt/ | 칸 하나의 터미널 화면(Alt-Screen 포함)과, 바뀐 칸만 내보내는 `Frame`. 칸이 커진 직후 옛 줄 수로 온 스크롤 영역은 화면 전체로 본다 (vim 8.0). internal/screen 에서 갈라짐. tmux 와 견주는 시험 있음 |
+| internal/recent/ | 작업 기록 쓰기·읽기 (`recent.<uid>/<이름>/<서버>.<연월>.jsonl`), 사용자 이름 |
+| internal/shell/split.go | 칸 안의 gosh 가 바깥에 알리는 신호(OSC 7717)와 평소 gosh 의 작업 기록 |
 | internal/shell/vt.go | 하위 셸 출력 파서 (OSC 7766 표지, CSI) |
 | internal/shell/input.go | 키 입력 파서 (ESC 시퀀스, 붙여넣기) |
 | internal/shell/pty.go | PTY 열기, 창 크기, raw 모드 |
@@ -63,6 +68,21 @@
 "바로가기"면 internal/shell/lk.go, "위험 명령 추가"면 internal/guard, "bash 문법 추가"면 internal/bridge, "Vim 기능"이면 share/etc/vimrc 만 보면 됩니다.
 
 작업 흐름도는 [WORKFLOW.md](WORKFLOW.md) 참고.
+
+## 화면 나누기 (v1.35.0, internal/split)
+
+바깥 `gosh -split` 이 칸마다 PTY 를 열고 같은 실행 파일을 `-nested` 로 띄웁니다. 칸의 gosh 는 평소 코드입니다.
+
+1. 칸의 출력은 `vt.Screen` 이 받아 화면으로 기억합니다.
+2. 칸의 gosh 는 상태줄을 그리지 않고 신호로 보냅니다: `S` 상태줄, `L` lk 줄, `R` 명령 시작, `P` 프롬프트(끝 코드), `U`·`D` 지난 출력. ssh 너머 gosh 는 소문자 `s`·`l` 을 씁니다.
+3. 바깥은 모든 칸을 `vt.Frame` 에 모아, 지난번과 다른 칸만 터미널에 씁니다. 쓰기는 따로 도는 고루틴이 하고, 앞 장을 다 쓴 뒤에만 다음 장을 그립니다. 느린 접속에서도 입력이 밀리지 않습니다.
+4. 키는 지금 칸에 그대로 넘깁니다. 바깥은 나누기 키(F8)와 Alt+방향키(옆 칸으로)만 골라냅니다. 크게 커진 전체 화면 프로그램에는 Alt+방향키도 그대로 넘깁니다.
+5. 마우스(input.go, select.go): 터미널은 칸을 몰라 끌면 옆 칸까지 고릅니다. 그래서 나눈 동안에는 바깥이 마우스를 받아(1002, 1006) 칸 옮기기와 고르기를 직접 합니다. 고르는 동안은 누른 순간의 모습(`vt.Screen.View`)을 보여 주므로 새 출력이 와도 흔들리지 않습니다. 안의 프로그램에는 F8 m 으로 켰을 때와 크게 본 때(vim 은 빼고)만 넘깁니다. 칸 하나만 창 전체로 보이면 마우스를 받지 않고 터미널에 맡깁니다.
+6. 복사(internal/xclip): GNOME Terminal 은 OSC 52 를 모르므로 X 의 PRIMARY 와 CLIPBOARD 에 직접 넣습니다. Wayland 의 GNOME 은 XWayland 의 두 자리를 Wayland 와 이어 줍니다. X 접속은 처음 복사하거나 붙일 때 엽니다. 셸에 `DISPLAY` 가 없으면 부모 프로세스를 따라 올라가며 찾고(display.go), sshd 를 만나면 그만둡니다. 제어열(OSC 52)은 쓰지 않습니다: VTE 0.52 는 글자로 찍습니다.
+7. 더 고르기(select.go 의 chosen): 고른 자리는 밀려난 줄 수를 더한 번호(`vt.Screen.Gone`)로 기억해, 출력이 이어져도 남습니다. VTE 는 Shift 를 누른 누르기를 안에 알려 주지 않습니다(0.52, 0.76 에서 확인). 그래서 고른 것이 있는 동안만 움직임을 모두 받아(1003), Shift 를 누른 채 0.15초 멈춘 자리를 누른 자리로 봅니다.
+8. 다른 창 찾기(point.go, internal/sess/find.go, internal/shell/here.go): `/tmp/gosh_find_<uid>_<pid>` 를 만들고 그 gosh 에 SIGWINCH 를 보냅니다. 받은 gosh 가 파일을 지우는 것이 대답입니다. SIGWINCH 는 모르는 프로그램도 죽이지 않아 예전 판에 보내도 됩니다. 표시는 DECSCNM(`\e[?5h`)과 창 제목만 쓰고 글자를 쓰지 않습니다. 글자나 제어열 중간에는 끼어들지 않습니다. 작업 공간은 누른 쪽이 X 에서 제목으로 창을 찾아 읽습니다(internal/xclip/where.go). 바로 보이지 않거나 자리를 모르면 `/tmp/gosh_long_<uid>_<pid>` 로 한 번 더 부탁해 10초 내내 깜빡이게 합니다. 1.35.6 까지의 gosh 는 이 이름을 몰라 세 번만 깜빡입니다.
+
+`GOSH_SPLIT_PANE`(칸의 터미널 이름)이 자기 터미널과 같을 때만 신호를 보냅니다. 그래서 칸에서 띄운 xterm·tmux 안의 gosh 는 평소대로 돕니다.
 
 ## 접속을 끊지 않는 교체 (v1.20.0)
 

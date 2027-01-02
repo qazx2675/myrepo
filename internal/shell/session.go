@@ -168,6 +168,11 @@ type Session struct {
 
 	typeahead []byte
 	lastOut   time.Time
+	here      Here
+	title     string // 안의 프로그램이 마지막으로 정한 창 제목 (제어열 그대로)
+	altAt     time.Time // 전체 화면 프로그램이 켜진 때
+	nudgeAt   time.Time // 크기 변경을 한 번 더 알릴 시각 (나눈 화면)
+	sizeHeld  bool // 글자 중간에 온 크기 변경: 글자가 끝나면 맞춘다
 
 	keys     keyParser
 	writeMu  sync.Mutex
@@ -188,6 +193,7 @@ type Session struct {
 	up upgrade // 접속을 끊지 않는 교체 (upgrade.go)
 	asked bool // 내장 명령이 셸에 무언가를 보냈거나 물음을 열어, 프롬프트를 다시 그리지 않는다
 	sv saveState // 화면 저장·다시 보기 (save.go)
+	sp splitState // 나눈 화면의 칸·작업 기록 (split.go)
 }
 
 // newSession 은 세션의 환경에서 다시 만들 수 있는 부분을 채운다 (처음 시작과 교체 뒤 이어 가기가 같이 쓴다).
@@ -227,6 +233,7 @@ func newSession(cfg Config) *Session {
 	}
 	s.ttyFd = rawFd(s.tty)
 	s.saveInit()
+	s.splitInit()
 	return s
 }
 
@@ -251,7 +258,7 @@ func Run(cfg Config) (int, error) {
 		rows, cols = 24, 80
 	}
 	s.rows, s.cols = rows, cols
-	s.statusOn = !cfg.NoStatus && rows >= 4
+	s.statusOn = !s.cfg.NoStatus && rows >= 4
 	s.recordSize()
 	s.lkLoad()
 	s.hlLoadSaved()
@@ -352,11 +359,15 @@ func (s *Session) serve() int {
 	s.sigCh = make(chan os.Signal, 16)
 	signal.Notify(s.sigCh, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGCHLD, upgradeSignal)
 	defer signal.Stop(s.sigCh)
+	if r, c, err := getWinsize(s.ttyFd); err == nil && r > 0 && (r != s.rows || c != s.cols) {
+		s.sigCh <- syscall.SIGWINCH // 신호를 받을 준비를 하기 전에 크기가 바뀌었다
+	}
 	// 표지는 신호를 받을 준비가 된 뒤에 남긴다: gosh -doctor 는 표지에 upgrade 가 있는 세션에만 교체를 요청한다 (cleanup 이 지움)
 	s.upMark()
 
 	code := s.loop()
 	s.saveLast()
+	s.sp.rec.Close()
 	return code
 }
 
@@ -373,7 +384,7 @@ func (s *Session) childEnv() []string {
 			k = e[:i]
 		}
 		switch k {
-		case "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, outerEnv, "PATH", "VIMINIT", "GOMAXPROCS":
+		case SplitVia, "LINES", "COLUMNS", "GOSH_HOME", "GOSH_PID", "GOSH_ACTIVE", "GOSH_INIT", "GOSH_E", "GOSH_B", "GOSH_VIMRC", rundir.Env, outerEnv, "PATH", "VIMINIT", "GOMAXPROCS":
 			continue
 		}
 		env = append(env, e)
@@ -385,6 +396,9 @@ func (s *Session) childEnv() []string {
 		} else {
 			path = path + ":" + bin
 		}
+	}
+	if s.sp.via {
+		env = append(env, SplitEnv+"=ssh") // gosh.csh 가 끝 코드를 함께 알리게
 	}
 	env = append(env,
 		"PATH="+path,
@@ -550,6 +564,9 @@ func (s *Session) loop() int {
 				s.hangup()
 				continue
 			}
+			if Touched(b) {
+				s.hereEnd()
+			}
 			s.handleInput(b)
 		case r := <-s.probeCh:
 			s.probes--
@@ -572,7 +589,7 @@ func (s *Session) loop() int {
 					}
 				}
 			case syscall.SIGWINCH:
-				s.resize()
+				s.winch()
 			case syscall.SIGHUP, syscall.SIGTERM:
 				s.saveLast() // 창이 닫혔다: 셸을 끝내느라 기다리기 전에 먼저
 				s.hangup()
@@ -595,6 +612,7 @@ func (s *Session) loop() int {
 			}
 			s.onTimer()
 		}
+		s.splitSync()
 		s.flush()
 		s.saveStep()
 		s.upStep()
@@ -659,6 +677,9 @@ func removeRuntime() {
 
 func (s *Session) cleanup() {
 	removeRuntime()
+	if s.here.On() {
+		s.out.WriteString(s.here.Stop(s.title))
+	}
 	s.out.WriteString("\x1b[?2004l")
 	if s.statusOn {
 		// 스크롤 영역 해제, 상태바 지우기
@@ -717,6 +738,19 @@ func (s *Session) nextDeadline() time.Time {
 	if !s.settleAt.IsZero() {
 		set(s.settleAt)
 	}
+	if !s.nudgeAt.IsZero() {
+		set(s.nudgeAt)
+	}
+	if s.here.On() {
+		if t := s.here.At(); s.between() {
+			set(t)
+		} else {
+			set(now.Add(10 * time.Millisecond))
+		}
+	}
+	if s.needStatus && s.vt.need > 0 {
+		set(s.lastOut.Add(midWait))
+	}
 	if s.exiting && !s.exitAt.IsZero() {
 		set(s.exitAt.Add(300 * time.Millisecond))
 	}
@@ -744,6 +778,8 @@ func (s *Session) onTimer() {
 	now := time.Now()
 	s.watchTimer()
 	s.saveTimer()
+	s.hereTick()
+	s.nudge(now)
 	if !s.up.markAt.IsZero() && !now.Before(s.up.markAt) {
 		s.upMark()
 	}
@@ -804,7 +840,7 @@ func (s *Session) onTimer() {
 			s.render()
 		}
 	}
-	if s.statusOn && (s.mode == mPrompt || s.mode == mRunning && s.vt.inGround() && !s.alt) {
+	if s.statusOn && (s.mode == mPrompt || s.mode == mRunning && s.between() && !s.alt) {
 		s.needStatus = true
 	}
 	s.afterOutput()
@@ -830,12 +866,23 @@ func (s *Session) handleOutput(b []byte) {
 			s.tail = s.tail[len(s.tail)-2:]
 		}
 	}
+	if s.sizeHeld && s.between() {
+		s.resize()
+	}
 	s.afterOutput()
+}
+
+// midWait 는 글자가 끝나지 않은 채 출력이 멈췄을 때(다른 글자 체계 등) 나머지를 기다리는 시간이다.
+const midWait = 200 * time.Millisecond
+
+// between 은 지금 화면에 끼어들어도 되는지이다. 출력은 아무 데서나 잘려 오므로 글자 중간에 쓰면 그 글자가 사라진다.
+func (s *Session) between() bool {
+	return s.vt.inGround() && (s.vt.need == 0 || time.Since(s.lastOut) >= midWait)
 }
 
 // afterOutput 은 제어열 중간이 아닐 때 상태바·스크롤 영역을 다시 그린다.
 func (s *Session) afterOutput() {
-	if !s.vt.inGround() || len(s.hlHold) > 0 || s.mode == mStartup {
+	if !s.between() || len(s.hlHold) > 0 || s.mode == mStartup {
 		return
 	}
 	if s.barsHeld() {
@@ -889,6 +936,9 @@ func (s *Session) onSeg(b []byte, k segKind) {
 		return
 	}
 	s.hlFlushHold()
+	if k == segCtrl && IsTitle(b) {
+		s.title = string(b)
+	}
 	if k == segCtrl && len(b) > 0 && b[0] != 0x1b {
 		// 탭·줄바꿈 뒤는 이름의 시작이 될 수 있다 (색 제어열은 경계를 바꾸지 않음)
 		s.hlf.Sep()
@@ -933,7 +983,11 @@ func (s *Session) filterEcho(b []byte) []byte {
 
 func (s *Session) onMarker(p string) {
 	switch {
-	case p == "A":
+	case p == "A" || strings.HasPrefix(p, "A;"):
+		if len(p) > 2 { // 나눈 칸에서만: 마지막 명령의 끝 코드 (gosh.csh 의 _gx)
+			n, err := strconv.Atoi(p[2:])
+			s.sp.code, s.sp.codeOK = n, err == nil
+		}
 		if s.mode == mStartup {
 			s.finishStartup()
 		}
@@ -1025,6 +1079,9 @@ func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte
 			}
 			if n == 1049 || n == 1047 || n == 47 {
 				was := s.alt
+				if final == 'h' && !s.alt {
+					s.altAt = time.Now()
+				}
 				s.alt = final == 'h'
 				if s.alt != was {
 					s.hlFlushHold()
@@ -1106,6 +1163,8 @@ func cutInitEcho(b []byte, cmd string) []byte {
 // enterPrompt 는 프롬프트가 완성되면 편집기를 연다.
 func (s *Session) enterPrompt() {
 	s.mode = mPrompt
+	s.sp.bypass = false
+	s.workEnd()
 	s.watch = nil
 	s.removePasteFiles()
 	if !s.takeBack() {
