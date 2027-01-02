@@ -508,7 +508,7 @@ func (a *App) drawBars(now time.Time) {
 	if rw > a.cols/2 {
 		right, rw = "", 0
 	}
-	if a.msg != "" {
+	if a.msg != "" && !asking(status) {
 		f.Text(1, st, a.cols-rw-2, cutMid(a.msg, a.cols-rw-2), sMsg)
 	} else {
 		f.Styled(0, st, a.cols-rw, status)
@@ -529,4 +529,10 @@ func (a *App) drawBars(now time.Time) {
 			}
 		}
 	}
+}
+
+// asking 은 안쪽 gosh 가 상태줄로 알리거나 묻는 중인지이다 (붙여넣기 확인, 위험 명령 확인 등).
+// 가리면 아무 키나 쳤다가 붙여넣은 글이 버려지므로, 바깥의 안내보다 먼저 보인다.
+func asking(status string) bool {
+	return strings.Contains(status, "\x1b[1;33;48;5;236m") || strings.Contains(status, "확인: ")
 }

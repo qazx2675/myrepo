@@ -719,6 +719,35 @@ func TestE2ESplitExtend(t *testing.T) {
 	}
 }
 
+// 안쪽 gosh 가 아래 줄에서 묻는 동안에는 바깥의 "복사했습니다" 가 그 물음을 가리지 않는다.
+func TestE2ESplitAskOverMsg(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
+	p.ready(4)
+	p.send("seq 1 9\r")
+	p.inPane(1, "9")
+	p.click(150, 10)
+	p.send("cat\r")
+	p.has("실행 중")
+	p.click(60, 10)
+	p.dragTo(28, 3, 40, 6)
+	p.has("복사했습니다")
+	p.click(150, 10)
+	p.mouse(1, 150, 10, "M")
+	p.pump(500 * time.Millisecond)
+	if !strings.Contains(p.text(), "y 보내기") {
+		t.Errorf("묻는 줄이 가려짐\n%s", p.text())
+	}
+	p.dragTo(110, 1, 114, 1) // 묻는 동안 다시 복사해도
+	p.pump(200 * time.Millisecond)
+	if !strings.Contains(p.text(), "y 보내기") {
+		t.Errorf("다시 복사한 뒤 묻는 줄이 가려짐\n%s", p.text())
+	}
+	p.send("y")
+	p.inPane(2, "5")
+}
+
 // 화면에는 터미널이 모르는 제어열을 쓰지 않는다 (RHEL 8 의 GNOME Terminal 은 OSC 52 를 글자로 찍는다).
 func TestE2ESplitNoOSC52(t *testing.T) {
 	buildHome(t)
