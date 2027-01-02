@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "2aeaf1f2-c929-4980-a89f-b65dea17dbef",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/tmp/w/conf/gosh_docs/gosh-split.archify.md",
+  "output": "/tmp/w/conf/gosh_docs/gosh-split_archify.html",
+  "specification": {
+    "sha256": "e7029ed72dd40e13f3ed5d13066e0ad3a5ca9ab994e26e1d3ed3434c2d3aae43",
+    "bytes": 14537
+  },
+  "artifact": {
+    "sha256": "eaf0f4e687814a24e0d9bfac243848299deb9eead8a4acb5e9503729095dd806",
+    "bytes": 3485446
+  },
+  "explainer": {
+    "preparedSha256": "8d5d2149244e582ebdff9b232dd95980efdb2c843e757dd9f56f1fe2ec6d2bd3",
+    "dependencies": [
+      {
+        "kind": "image",
+        "id": "four",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-01-four.png",
+        "sha256": "29b82b05e9e8b453cb8eef6233477b1e27c6b2841064ec7a7e7ba16a7aa844ce",
+        "bytes": 73022
+      },
+      {
+        "kind": "image",
+        "id": "f8",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-02-f8.png",
+        "sha256": "8b90d85924cd62a6159ae3d8f9e451680c392cc1dcde88fc6f1fc498579d743d",
+        "bytes": 79345
+      },
+      {
+        "kind": "image",
+        "id": "big-image",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-03-big.png",
+        "sha256": "6f03ec70849216710da3816a486eb7346f890d9b9887241103fcc0fc4e7f3d8e",
+        "bytes": 97343
+      },
+      {
+        "kind": "image",
+        "id": "name-image",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-04-name.png",
+        "sha256": "1383aea6249c2f033bc844ab7f2f35efa0244b280c4f3f8d7ea79188b9cb2188",
+        "bytes": 48334
+      },
+      {
+        "kind": "image",
+        "id": "layout-image",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-05-layout.png",
+        "sha256": "580db72c69c8ba0fcce0f3ece0880db90e6bd88911549bd099de04f4b6ab06d3",
+        "bytes": 79487
+      },
+      {
+        "kind": "image",
+        "id": "find-image",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-06-find.png",
+        "sha256": "d5d004e4a5a29eb11d021688a8ea2410e03a69a8f23490c89f1823c6f43057e5",
+        "bytes": 56806
+      },
+      {
+        "kind": "image",
+        "id": "output",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-07-output.png",
+        "sha256": "9c6e6ff5c12a6240f1696ffb79fa215aa1f07162164417b3edcb80fbee668c26",
+        "bytes": 34070
+      },
+      {
+        "kind": "image",
+        "id": "user-image",
+        "path": "/tmp/w/conf/gosh_docs/gosh-split-08-user.png",
+        "sha256": "ba2852450dd5cd696a0036f6e83cf6f82cbc6a18f3e398e679e57029b1928fc3",
+        "bytes": 50220
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "flow",
+        "inline": true,
+        "sha256": "a1a10947a268de13115b813f1313da80c3566bf63361841b0789e7cf1c12aaec",
+        "bytes": 1207
+      }
+    ]
+  }
+}

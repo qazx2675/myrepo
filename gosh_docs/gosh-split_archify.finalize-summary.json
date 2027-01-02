@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "specification": {
+    "path": "/tmp/w/conf/gosh_docs/gosh-split.archify.md",
+    "sha256": "e7029ed72dd40e13f3ed5d13066e0ad3a5ca9ab994e26e1d3ed3434c2d3aae43",
+    "bytes": 14537
+  },
+  "artifact": {
+    "path": "/tmp/w/conf/gosh_docs/gosh-split_archify.html",
+    "sha256": "eaf0f4e687814a24e0d9bfac243848299deb9eead8a4acb5e9503729095dd806",
+    "bytes": 3485446
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "not-run"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/tmp/w/conf/gosh_docs/gosh-split_archify.finalize.json",
+    "summaryReceipt": "/tmp/w/conf/gosh_docs/gosh-split_archify.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 1719,
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  }
+}

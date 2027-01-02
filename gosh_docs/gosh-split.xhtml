@@ -1,25 +1,25 @@
 <table class="wrapped"><colgroup><col style="width: 280px;"/><col style="width: 560px;"/></colgroup><tbody><tr><th>툴/스크립트 경로 (gosh -split)</th><td><br/></td></tr></tbody></table>
 
 <ac:structured-macro ac:name="info"><ac:rich-text-body><p><strong>Confluence Intelligence 사용 권장:</strong> 이 문서는 Confluence Intelligence(질문형 AI)가 정확하게 답하도록 작성했습니다. 궁금한 점은 Confluence Intelligence 에게 질문하십시오.</p></ac:rich-text-body></ac:structured-macro>
-<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh 1.35.0 의 화면 나누기 사용 안내입니다. 그림은 이 페이지에 첨부한 <code>gosh-split-*.png</code> 파일입니다. 서버 이름과 폴더는 지어낸 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
-<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">결론</ac:parameter><ac:rich-text-body><p><strong>gosh -split</strong> 은 창 하나에 터미널을 여러 개 띄우는 gosh 의 기능입니다. 왼쪽 목록에 터미널마다 상태와 마지막으로 쓴 시각이 보입니다. 배치와 메뉴는 모두 <strong>F8</strong> 키로 엽니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:rich-text-body><p>gosh 1.35.1 의 화면 나누기 사용 안내입니다. 그림은 이 페이지에 첨부한 <code>gosh-split-*.png</code> 파일입니다. 서버 이름과 폴더는 지어낸 예시입니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">결론</ac:parameter><ac:rich-text-body><p><strong>gosh -split</strong> 은 창 하나에 터미널을 여러 개 띄우는 gosh 의 기능입니다. 왼쪽 목록에 터미널마다 상태와 마지막으로 쓴 시각이 보입니다. 다른 칸을 누르면 그 칸으로 옮깁니다. 배치와 메뉴는 <strong>F8</strong> 키로 엽니다.</p></ac:rich-text-body></ac:structured-macro>
 
 <ul><li>gosh 1.35.0 에서 추가했습니다. 평소 <code>gosh</code> 는 달라지지 않습니다.</li><li>vim, top, srv_handover 는 저절로 커졌다가, 끝나면 나눈 화면으로 돌아옵니다.</li><li>창을 닫으면 안에서 돌던 작업도 끝납니다. 배치와 화면은 남습니다.</li></ul>
 
-<p><em>기준: gosh 1.35.0 · 화면은 시험값</em></p>
+<p><em>기준: gosh 1.35.1 · 화면은 시험값</em></p>
 
 <ac:structured-macro ac:name="toc"><ac:parameter ac:name="maxLevel">2</ac:parameter></ac:structured-macro>
 
 <h2>0. gosh -split 도구 요약 (핵심 사실)</h2>
 <table class="wrapped"><tbody><tr><th>항목</th><th>내용</th></tr><tr><td>도구 이름</td><td><code>gosh -split</code> (gosh 1.35.0 부터)</td></tr><tr><td>다른 이름·찾는 말</td><td>gosh 화면 나누기, 터미널 나누기, 창 분할, 멀티 터미널, 칸, 최근 작업 찾기, 레이아웃, tmux 처럼 나누기</td></tr><tr><td>하는 일</td><td>창 하나에 터미널을 1~9개 띄웁니다. 왼쪽에 상태, 마지막으로 쓴 시각, 이름, 메모를 보여 줍니다. 예전에 작업한 서버와 폴더를 찾습니다.</td></tr><tr><td>실행 명령</td><td><code>gosh -split</code>. 지난번 배치로 켜기는 <code>gosh -split -r</code>. 모두 끝내기는 <code>F8</code> 다음 <code>q</code></td></tr><tr><td>설치</td><td>gosh 에 들어 있습니다. 따로 설치하지 않습니다.</td></tr><tr><td>바꾸지 않는 것</td><td>평소 <code>gosh</code> 의 화면과 키, csh 설정, 서버 설정</td></tr></tbody></table>
 <h3>gosh -split 에서 하고 싶은 일로 키 찾기 (명령 찾기)</h3>
-<table class="wrapped"><tbody><tr><th>하고 싶은 일</th><th>키 또는 명령</th></tr><tr><td>터미널 네 개를 한 창에 띄운다</td><td><code>gosh -split</code></td></tr><tr><td>지금 칸을 크게 보고, 다시 돌아온다</td><td><code>F8</code> 두 번</td></tr><tr><td>새 터미널을 연다</td><td><code>F8</code> 다음 <code>Enter</code></td></tr><tr><td>필요 없는 터미널을 닫는다</td><td><code>exit</code>, 또는 <code>F8</code> 다음 <code>x</code></td></tr><tr><td>칸 크기를 바꾼다</td><td><code>F8</code> 을 누르고 경계를 마우스로 끌기</td></tr><tr><td>예전에 어디서 작업했는지 찾는다</td><td><code>F8</code> 다음 <code>/</code></td></tr><tr><td>이름과 메모를 남긴다</td><td><code>F8</code> 다음 <code>n</code></td></tr><tr><td>레이아웃을 고르거나 저장한다</td><td><code>F8</code> 다음 <code>l</code></td></tr><tr><td>닫은 배치를 다시 연다</td><td><code>gosh -split -r</code></td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>하고 싶은 일</th><th>키 또는 명령</th></tr><tr><td>터미널 네 개를 한 창에 띄운다</td><td><code>gosh -split</code></td></tr><tr><td>다른 칸으로 옮긴다</td><td>그 칸을 마우스로 누르기, 또는 <code>Alt</code>+방향키</td></tr><tr><td>지금 칸을 크게 보고, 다시 돌아온다</td><td><code>F8</code> 두 번</td></tr><tr><td>새 터미널을 연다</td><td><code>F8</code> 다음 <code>Enter</code></td></tr><tr><td>필요 없는 터미널을 닫는다</td><td><code>exit</code>, 또는 <code>F8</code> 다음 <code>x</code></td></tr><tr><td>칸 크기를 바꾼다</td><td><code>F8</code> 을 누르고 경계를 마우스로 끌기</td></tr><tr><td>예전에 어디서 작업했는지 찾는다</td><td><code>F8</code> 다음 <code>/</code></td></tr><tr><td>이름과 메모를 남긴다</td><td><code>F8</code> 다음 <code>n</code></td></tr><tr><td>레이아웃을 고르거나 저장한다</td><td><code>F8</code> 다음 <code>l</code></td></tr><tr><td>닫은 배치를 다시 연다</td><td><code>gosh -split -r</code></td></tr></tbody></table>
 
 <h2>1. gosh -split 은 어떤 순서로 쓰나요? (빠른 시작)</h2>
 
 <p><ac:image ac:width="900" ac:alt="그림 1. gosh -split 작업 흐름"><ri:attachment ri:filename="gosh-split-flow.png"/></ac:image></p><p><em>그림 1. gosh -split 작업 흐름</em></p>
 
-<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>켜기</strong></td><td>csh 에서 <code>gosh -split</code> 을 칩니다. gosh 안에서 쳐도 됩니다.</td></tr><tr><td>2</td><td><strong>터미널 네 개</strong></td><td>칸 네 개가 뜹니다. 칸마다 평소 gosh 가 돕니다.</td></tr><tr><td>3</td><td><strong>칸 옮기기</strong></td><td><code>F8</code> 을 누릅니다. 그다음 칸 번호를 누릅니다.</td></tr><tr><td>4</td><td><strong>크게 보기</strong></td><td><code>F8</code> 을 두 번 누릅니다. 다시 두 번 누르면 돌아옵니다. vim 과 top 은 저절로 커집니다.</td></tr><tr><td>5</td><td><strong>작업 찾기</strong></td><td><code>F8</code> 을 누릅니다. 그다음 <code>/</code> 를 누릅니다.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>번호</th><th>단계</th><th>설명</th></tr><tr><td>1</td><td><strong>켜기</strong></td><td>csh 에서 <code>gosh -split</code> 을 칩니다. gosh 안에서 쳐도 됩니다.</td></tr><tr><td>2</td><td><strong>터미널 네 개</strong></td><td>칸 네 개가 뜹니다. 칸마다 평소 gosh 가 돕니다.</td></tr><tr><td>3</td><td><strong>칸 옮기기</strong></td><td>다른 칸을 마우스로 누릅니다. 또는 <code>Alt</code>+방향키를 누릅니다.</td></tr><tr><td>4</td><td><strong>크게 보기</strong></td><td><code>F8</code> 을 두 번 누릅니다. 다시 두 번 누르면 돌아옵니다. vim 과 top 은 저절로 커집니다.</td></tr><tr><td>5</td><td><strong>작업 찾기</strong></td><td><code>F8</code> 을 누릅니다. 그다음 <code>/</code> 를 누릅니다.</td></tr></tbody></table>
 
 <p><ac:image ac:width="900" ac:alt="그림 2. 터미널 네 개를 나눠 띄운 화면"><ri:attachment ri:filename="gosh-split-01-four.png"/></ac:image></p><p><em>그림 2. 터미널 네 개를 나눠 띄운 화면</em></p>
 
@@ -31,17 +31,23 @@
 
 <p><ac:image ac:width="900" ac:alt="그림 3. F8 을 누르면 경계와 단추가 노랗게 보입니다"><ri:attachment ri:filename="gosh-split-02-f8.png"/></ac:image></p><p><em>그림 3. F8 을 누르면 경계와 단추가 노랗게 보입니다</em></p>
 
-<table class="wrapped"><tbody><tr><th>F8 다음 키</th><th>하는 일</th></tr><tr><td><code>F8</code></td><td>지금 칸을 크게 봅니다. 다시 하면 돌아옵니다.</td></tr><tr><td><code>Enter</code></td><td>가장 넓은 칸을 나눠 새 터미널을 엽니다.</td></tr><tr><td><code>x</code></td><td>지금 터미널을 닫습니다. 명령이 돌고 있으면 먼저 묻습니다.</td></tr><tr><td><code>1</code> ~ <code>9</code></td><td>그 번호의 칸으로 옮깁니다.</td></tr><tr><td>화살표</td><td>옆 칸으로 옮깁니다.</td></tr><tr><td>세로줄 키</td><td>지금 칸을 좌우로 나눕니다.</td></tr><tr><td><code>-</code></td><td>지금 칸을 위아래로 나눕니다.</td></tr><tr><td><code>r</code></td><td>칸 크기를 화살표로 바꿉니다. <code>Enter</code> 로 끝냅니다.</td></tr><tr><td><code>h</code></td><td>칸만 뺍니다. 터미널은 목록에 남아 계속 돕니다.</td></tr><tr><td><code>l</code></td><td>레이아웃을 고르거나 저장합니다.</td></tr><tr><td><code>n</code></td><td>이름과 메모를 적습니다.</td></tr><tr><td><code>/</code></td><td>예전 작업을 찾습니다.</td></tr><tr><td><code>b</code></td><td>왼쪽 목록을 숨기거나 다시 띄웁니다.</td></tr><tr><td><code>u</code></td><td>사용자 이름을 고릅니다.</td></tr><tr><td><code>m</code></td><td>마우스를 늘 켜거나 끕니다.</td></tr><tr><td><code>f</code></td><td>프로그램에 진짜 F8 키를 보냅니다.</td></tr><tr><td><code>q</code></td><td>터미널을 모두 닫고 끝냅니다.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>F8 다음 키</th><th>하는 일</th></tr><tr><td><code>F8</code></td><td>지금 칸을 크게 봅니다. 다시 하면 돌아옵니다.</td></tr><tr><td><code>Enter</code></td><td>가장 넓은 칸을 나눠 새 터미널을 엽니다.</td></tr><tr><td><code>x</code></td><td>지금 터미널을 닫습니다. 명령이 돌고 있으면 먼저 묻습니다.</td></tr><tr><td><code>1</code> ~ <code>9</code></td><td>그 번호의 칸으로 옮깁니다.</td></tr><tr><td>화살표</td><td>옆 칸으로 옮깁니다.</td></tr><tr><td>세로줄 키</td><td>지금 칸을 좌우로 나눕니다.</td></tr><tr><td><code>-</code></td><td>지금 칸을 위아래로 나눕니다.</td></tr><tr><td><code>r</code></td><td>칸 크기를 화살표로 바꿉니다. <code>Enter</code> 로 끝냅니다.</td></tr><tr><td><code>h</code></td><td>칸만 뺍니다. 터미널은 목록에 남아 계속 돕니다.</td></tr><tr><td><code>l</code></td><td>레이아웃을 고르거나 저장합니다.</td></tr><tr><td><code>n</code></td><td>이름과 메모를 적습니다.</td></tr><tr><td><code>/</code></td><td>예전 작업을 찾습니다.</td></tr><tr><td><code>b</code></td><td>왼쪽 목록을 숨기거나 다시 띄웁니다.</td></tr><tr><td><code>u</code></td><td>사용자 이름을 고릅니다.</td></tr><tr><td><code>m</code></td><td>마우스 방식을 바꿉니다. 평소, 늘 켜기, 끄기 순서입니다.</td></tr><tr><td><code>f</code></td><td>프로그램에 진짜 F8 키를 보냅니다.</td></tr><tr><td><code>q</code></td><td>터미널을 모두 닫고 끝냅니다.</td></tr></tbody></table>
 
-<h2>3. gosh -split 에서 마우스로 칸 크기를 어떻게 바꾸나요?</h2>
+<h2>3. gosh -split 에서 마우스로 칸을 어떻게 옮기고 크기를 바꾸나요?</h2>
+
+<p><strong>칸 옮기기</strong>: 다른 칸을 한 번 누릅니다. 바로 그 칸에 칠 수 있습니다. 키로 옮기려면 <code>Alt</code>+방향키를 누릅니다.</p>
+
+<ul><li>첫 클릭은 칸만 옮깁니다. vim 같은 안의 프로그램에는 가지 않습니다.</li><li>지금 칸 안에서는 클릭, 끌어서 복사, 오른쪽 메뉴가 평소 터미널과 같습니다.</li><li>저절로 커진 프로그램에서는 <code>Alt</code>+방향키가 그 프로그램으로 갑니다. 그때는 <code>F8</code> 을 누르고 칸 번호를 누릅니다.</li></ul>
+
+<p><strong>칸 크기 바꾸기</strong>:</p>
 
 <ol><li><code>F8</code> 을 누릅니다. 경계가 노랗게 바뀝니다.</li><li>노란 경계를 마우스로 끕니다.</li><li><code>Esc</code> 를 누릅니다.</li></ol>
 
 <p><code>F8</code> 을 누른 동안에는 아래도 됩니다.</p>
 
-<ul><li>칸을 누르면 그 칸으로 옮깁니다.</li><li>제목 줄의 단추로 나누기, 크게 보기, 닫기를 합니다.</li><li>왼쪽의 <strong>+ 새 터미널</strong> 을 누르면 터미널을 더 엽니다.</li></ul>
+<ul><li>제목 줄의 단추로 나누기, 크게 보기, 닫기를 합니다.</li><li>왼쪽의 <strong>+ 새 터미널</strong> 을 누르면 터미널을 더 엽니다.</li></ul>
 
-<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">평소에는 마우스를 받지 않습니다</ac:parameter><ac:rich-text-body><p>F8 을 누르지 않았을 때는 마우스를 눌러도 아무 일이 없습니다. 그래서 끌어서 복사하기가 평소와 같습니다.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="note"><ac:parameter ac:name="title">클릭으로 옮기기가 안 되는 곳</ac:parameter><ac:rich-text-body><p>gosh 는 X 화면(DISPLAY)에 마우스 자리를 물어 이 기능을 씁니다. DISPLAY 가 없거나 Wayland 창이면 클릭으로 옮기지 않습니다. 그때는 Alt+방향키로 옮깁니다. 끌어서 복사는 어디서나 평소와 같습니다.</p></ac:rich-text-body></ac:structured-macro>
 
 <h2>4. 터미널을 더 열거나 닫으려면 어떻게 하나요?</h2>
 
@@ -132,7 +138,7 @@ gosh -split]]></ac:plain-text-body></ac:structured-macro>
 
 <h2>15. gosh -split 에 문제가 생기면 무엇을 확인하나요?</h2>
 
-<table class="wrapped"><tbody><tr><th>증상</th><th>할 일</th></tr><tr><td><code>F8</code> 을 눌러도 아무 일이 없다</td><td>터미널 프로그램이 F8 을 먼저 쓰는지 봅니다. <code>setenv GOSH_SPLIT_KEY f12</code> 로 다른 키를 정합니다.</td></tr><tr><td>칸이 하나만 보인다</td><td>창이 작습니다. 창을 키우면 다시 나뉩니다.</td></tr><tr><td>왼쪽 목록이 없다</td><td>창의 가로가 110칸보다 좁습니다. 창을 키우거나 <code>F8</code> 다음 <code>b</code> 를 누릅니다.</td></tr><tr><td>&quot;더 나눌 수 없습니다&quot; 가 나온다</td><td>칸 하나는 가로 30칸, 세로 6줄 이상이어야 합니다. 다른 칸을 나눕니다.</td></tr><tr><td>끌어도 복사가 안 된다</td><td>마우스를 늘 켠 상태입니다. <code>F8</code> 다음 <code>m</code> 을 눌러 끕니다. 또는 <code>Shift</code> 를 누른 채 끕니다.</td></tr><tr><td>&quot;이미 나눈 화면 안입니다&quot; 가 나온다</td><td>칸 안에서 <code>gosh -split</code> 을 또 쳤습니다. <code>F8</code> 다음 <code>Enter</code> 로 터미널을 더 엽니다.</td></tr><tr><td>&quot;찾은 작업이 없습니다&quot; 가 나온다</td><td><code>Shift+Tab</code> 을 눌러 다른 사람 것도 찾습니다. <code>GOSH_RECENT</code> 가 <code>off</code> 인지 봅니다.</td></tr></tbody></table>
+<table class="wrapped"><tbody><tr><th>증상</th><th>할 일</th></tr><tr><td><code>F8</code> 을 눌러도 아무 일이 없다</td><td>터미널 프로그램이 F8 을 먼저 쓰는지 봅니다. <code>setenv GOSH_SPLIT_KEY f12</code> 로 다른 키를 정합니다.</td></tr><tr><td>다른 칸을 눌러도 옮겨지지 않는다</td><td><code>echo $DISPLAY</code> 가 비었는지 봅니다. 비었거나 Wayland 창이면 <code>Alt</code>+방향키를 씁니다.</td></tr><tr><td>칸이 하나만 보인다</td><td>창이 작습니다. 창을 키우면 다시 나뉩니다.</td></tr><tr><td>왼쪽 목록이 없다</td><td>창의 가로가 110칸보다 좁습니다. 창을 키우거나 <code>F8</code> 다음 <code>b</code> 를 누릅니다.</td></tr><tr><td>&quot;더 나눌 수 없습니다&quot; 가 나온다</td><td>칸 하나는 가로 30칸, 세로 6줄 이상이어야 합니다. 다른 칸을 나눕니다.</td></tr><tr><td>끌어도 복사가 안 된다</td><td>마우스를 늘 켠 상태입니다. <code>F8</code> 다음 <code>m</code> 을 두 번 되풀이해 평소로 돌립니다. 또는 <code>Shift</code> 를 누른 채 끕니다.</td></tr><tr><td>&quot;이미 나눈 화면 안입니다&quot; 가 나온다</td><td>칸 안에서 <code>gosh -split</code> 을 또 쳤습니다. <code>F8</code> 다음 <code>Enter</code> 로 터미널을 더 엽니다.</td></tr><tr><td>&quot;찾은 작업이 없습니다&quot; 가 나온다</td><td><code>Shift+Tab</code> 을 눌러 다른 사람 것도 찾습니다. <code>GOSH_RECENT</code> 가 <code>off</code> 인지 봅니다.</td></tr></tbody></table>
 
 <h2>16. gosh -split 자주 묻는 질문 (FAQ)</h2>
 
@@ -140,4 +146,4 @@ gosh -split]]></ac:plain-text-body></ac:structured-macro>
 
 <h2>17. 아직 확인하지 않은 동작은 무엇인가요?</h2>
 
-<ul><li>실제 ETX 에서의 F8 키, 마우스 끌기, 휠</li><li>RHEL 8 GNOME Terminal 에서의 그리기와 복사</li><li>RHEL 8 의 tcsh 6.20 과 top</li></ul>
+<ul><li>실제 ETX 에서의 F8 키, 클릭으로 칸 옮기기, 마우스 끌기, 휠</li><li>RHEL 8 GNOME Terminal 에서의 그리기와 복사</li><li>RHEL 8 의 tcsh 6.20 과 top</li></ul>
