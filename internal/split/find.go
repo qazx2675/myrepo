@@ -313,7 +313,7 @@ func (a *App) mark(x, y, w int, t, q string, st vt.Style) {
 
 func (a *App) drawFind(now time.Time) (int, int, bool) {
 	f := &a.find
-	w, h := min(a.cols-4, 130), max(a.rows-6, 12)
+	w, h := min(a.cols-8, 130), max(a.rows-6, 12)
 	r := a.box("작업 찾기: 명령, 서버, 폴더, 출력값", w, h)
 	cx, cy := a.input1(r.X, r.Y-1, r.W, &a.f1, true)
 	x := r.X
@@ -422,7 +422,7 @@ func bold(s vt.Style) vt.Style { s.At |= vt.Bold; return s }
 
 func (a *App) drawView() {
 	f := &a.find
-	w, h := min(a.cols-4, 150), max(a.rows-4, 12)
+	w, h := min(a.cols-8, 150), max(a.rows-4, 12)
 	r := a.box("그때 나온 출력: "+f.viewOf.cmd, w, h)
 	a.fr.Text(r.X, r.Y-1, r.W, cutMid(stamp(f.viewOf.t, time.Now())+"  "+f.viewOf.host+":"+f.viewOf.dir, r.W), sBoxDim)
 	n := r.H - 2

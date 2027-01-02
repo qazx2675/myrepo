@@ -711,7 +711,7 @@ func (a *App) drawBox(now time.Time) (cx, cy int, hide bool) {
 		a.drawLays()
 	case "user":
 		ns := a.names()
-		r := a.box("누가 쓰고 있나요?", 72, 11+len(ns))
+		r := a.box("누가 쓰고 있나요?", 86, 11+len(ns))
 		f.Text(r.X, r.Y, r.W, "같은 "+a.who+" 계정이라도 작업 기록, 레이아웃을 이름마다 따로 보관합니다.", sBox)
 		f.Text(r.X, r.Y+1, r.W, "보기 편하게 나누는 것이고 비밀번호가 아닙니다: 서로의 파일은 볼 수 있습니다.", sBoxDim)
 		y := r.Y + 3
@@ -747,7 +747,7 @@ func (a *App) drawBox(now time.Time) (cx, cy int, hide bool) {
 // drawLays 는 배치 모양을 작은 그림으로 보여 준다.
 func (a *App) drawLays() {
 	l := a.allLays()
-	const tw, th = 26, 7
+	const tw, th = 26, 8
 	w := min(a.cols-2, 4*tw+4)
 	per := max((w-4)/tw, 1)
 	rows := (len(l) + per - 1) / per
@@ -773,11 +773,13 @@ func (a *App) mini(l Layout, r Rect, st vt.Style) {
 	var rec func(t *Node, r Rect)
 	rec = func(t *Node, r Rect) {
 		if t.D != "" {
-			x, y := t.cut(r)
-			if t.D == "h" { // 테두리를 함께 쓴다
-				x.W++
+			x, y := r, r
+			if t.D == "h" {
+				x.W = int(float64(r.W)*t.R + 0.5)
+				y.X, y.W = r.X+x.W, r.W-x.W
 			} else {
-				x.H++
+				x.H = int(float64(r.H)*t.R + 0.5)
+				y.Y, y.H = r.Y+x.H, r.H-x.H
 			}
 			rec(t.A, x)
 			rec(t.B, y)
