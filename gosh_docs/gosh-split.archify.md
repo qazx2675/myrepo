@@ -6,7 +6,7 @@
 - vim, top, srv_handover 는 저절로 커졌다가, 끝나면 나눈 화면으로 돌아옵니다.
 - 창을 닫으면 안에서 돌던 작업도 끝납니다. 배치와 화면은 남습니다.
 
-@answer scope="gosh 1.35.7 · 화면은 시험값"
+@answer scope="gosh 1.35.8 · 화면은 시험값"
 @meta locale=ko
 
 ## 1. gosh -split 은 어떤 순서로 쓰나요? (빠른 시작) {#start span=12}
