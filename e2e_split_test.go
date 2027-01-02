@@ -3,6 +3,8 @@ package main
 // e2e_split_test.go — gosh -split 을 PTY 로 띄우고, 바깥 터미널 자리에 internal/vt 를 놓아 보이는 화면을 확인한다.
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +30,7 @@ type sterm struct {
 	data chan []byte
 	done chan struct{}
 	home string
+	all  []byte // 받은 것 그대로
 }
 
 func startSplit(t *testing.T, rows, cols int, home string, args ...string) *sterm {
@@ -102,6 +105,7 @@ func (p *sterm) pump(d time.Duration) {
 	for {
 		select {
 		case b := <-p.data:
+			p.all = append(p.all, b...)
 			p.scr.Write(b)
 		case <-end:
 			return
@@ -617,6 +621,117 @@ func TestE2ESplitSelectScroll(t *testing.T) {
 	p.mouse(0, 28, 0, "m")
 	p.has("복사했습니다")
 	p.hasNot("복사했습니다")
+}
+
+// "cat 파일" 뒤를 끌어 두고, 엔터를 치고, 출력 끝에서 Shift+누르기: 밀려난 출력까지 모두 골라진다.
+// 터미널(VTE)은 Shift 를 누른 누르기를 알려 주지 않으므로, Shift 를 누른 채 멈춘 자리(39)로 안다.
+func TestE2ESplitExtend(t *testing.T) {
+	buildHome(t)
+	x, err := exec.LookPath("Xvfb")
+	if err != nil {
+		t.Skip("Xvfb 없음")
+	}
+	t.Parallel()
+	const disp = ":94"
+	xs := exec.Command(x, disp, "-screen", "0", "200x200x24", "-nolisten", "tcp")
+	if err := xs.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { xs.Process.Kill(); xs.Wait() }()
+	other := &xclip.Clip{Display: disp}
+	defer other.Close()
+	for i := 0; i < 60 && other.Set("처음") != nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	home := t.TempDir()
+	p := startSplit(t, 42, 189, home, "DISPLAY="+disp)
+	var want []string
+	for i := 1; i <= 70; i++ {
+		want = append(want, fmt.Sprintf("%d 번째 줄 %s", i, strings.Repeat("긴", i)))
+	}
+	os.WriteFile(filepath.Join(home, "f.txt"), []byte(strings.Join(want, "\n")+"\n"), 0o644)
+	p.ready(4)
+	p.send("cat ~/f.txt")
+	p.inPane(1, "cat ~/f.txt")
+	if p.scr.Mouse != 1002 {
+		t.Errorf("끌기 전 마우스 %d", p.scr.Mouse)
+	}
+	row := strings.Split(strings.Split(p.text(), "\n")[1], "│")[1]
+	end := 28 + len(row[:strings.Index(row, "f.txt")]) + 5 // 명령 바로 뒤의 빈칸
+	p.dragTo(end, 1, end+6, 1)
+	p.pump(100 * time.Millisecond)
+	if p.scr.Mouse != 1003 {
+		t.Errorf("끌어 둔 뒤 마우스 %d", p.scr.Mouse)
+	}
+	p.send("\r")
+	p.inPane(1, "70 번째 줄")
+	p.pump(700 * time.Millisecond)
+	y := 0
+	for i, l := range strings.Split(p.text(), "\n") {
+		if c := strings.Split(l, "│"); len(c) == 3 && strings.Contains(c[1], "긴") && i < 20 {
+			y = i // 출력의 마지막 줄
+		}
+	}
+	check := func(what, want string) {
+		t.Helper()
+		var s string
+		for i := 0; i < 15; i++ {
+			p.pump(100 * time.Millisecond)
+			if s, _ = other.Get(false); s == want {
+				return
+			}
+		}
+		i := 0
+		for i < len(s) && i < len(want) && s[i] == want[i] {
+			i++
+		}
+		t.Errorf("%s: %d 바이트(바란 것 %d), %d 부터 다름: %.60q", what, len(s), len(want), i, s[i:])
+	}
+	all := strings.Join(want, "\n")
+	p.mouse(35, 60, 10, "M")
+	p.mouse(39, 100, y-1, "M")
+	p.mouse(39, 106, y, "M")
+	check("Shift 를 누른 채 끝에서 멈춤", all)
+	// 잘못 눌렀으면 다른 자리에서 다시
+	p.mouse(39, 106, y-2, "M")
+	check("한 줄 위에서 다시", strings.Join(want[:69], "\n"))
+	// Ctrl+누르기는 터미널이 그대로 알려 준다
+	p.mouse(16, 106, y, "M")
+	p.mouse(16, 106, y, "m")
+	check("Ctrl+누르기", all)
+	p.mouse(2, 106, y-2, "M")
+	p.mouse(2, 106, y-2, "m")
+	p.has("여기까지 고르기")
+	p.send("s")
+	check("오른쪽 단추 메뉴", strings.Join(want[:69], "\n"))
+	// 대문자를 치다가 마우스가 흔들린 것은 누른 것이 아니다
+	other.Set("그대로")
+	p.send("A")
+	p.mouse(39, 60, 5, "M")
+	p.send("B")
+	p.pump(400 * time.Millisecond)
+	check("글자를 치는 동안", "그대로")
+	// 그냥 누르면 풀린다
+	p.click(60, 5)
+	p.pump(100 * time.Millisecond)
+	if p.scr.Mouse != 1002 {
+		t.Errorf("푼 뒤 마우스 %d", p.scr.Mouse)
+	}
+}
+
+// 화면에는 터미널이 모르는 제어열을 쓰지 않는다 (RHEL 8 의 GNOME Terminal 은 OSC 52 를 글자로 찍는다).
+func TestE2ESplitNoOSC52(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
+	p.ready(4)
+	p.send("echo on''e\r")
+	p.inPane(1, "one")
+	p.dragTo(28, 2, 30, 2)
+	p.has("복사했습니다")
+	if bytes.Contains(p.all, []byte("\x1b]52")) {
+		t.Error("OSC 52 를 보냄")
+	}
 }
 
 // 출력이 쏟아지는 동안 끌어도 누른 순간에 보이던 글을 그대로 고른다.

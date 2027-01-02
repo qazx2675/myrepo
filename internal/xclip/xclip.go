@@ -39,6 +39,7 @@ var (
 // Clip 은 X 서버와의 접속이다. 처음 쓸 때 접속한다.
 type Clip struct {
 	Display string
+	Auth    []string // 더 볼 열쇠 파일
 
 	use sync.Mutex // Set·Get·Save 는 한 번에 하나씩
 
@@ -97,7 +98,7 @@ func (x *Clip) open() error {
 		return err
 	}
 	var root, base uint32
-	keys := append(cookies(host, num), nil)
+	keys := append(cookies(host, num, x.Auth), nil)
 	for i, k := range keys {
 		if root, base, err = hello(c, k); err == nil {
 			break
@@ -197,19 +198,22 @@ func hello(c net.Conn, key []byte) (root, base uint32, err error) {
 }
 
 // cookies 는 Xauthority 에서 이 화면에 쓸 만한 열쇠를 고른다. 이 컴퓨터 이름의 것을 먼저 쓴다.
-func cookies(host, num string) [][]byte {
+func cookies(host, num string, more []string) [][]byte {
 	f := os.Getenv("XAUTHORITY")
 	if f == "" {
 		f = filepath.Join(os.Getenv("HOME"), ".Xauthority")
 	}
-	b, _ := os.ReadFile(f)
+	l := append([]string{f}, more...)
 	if host == "" {
 		// Wayland 의 GNOME 은 열쇠를 여기에 둔다. XAUTHORITY 를 잃은 셸에서도 복사가 되게 한다
-		l, _ := filepath.Glob(filepath.Join("/run/user", strconv.Itoa(os.Getuid()), ".mutter-Xwaylandauth.*"))
-		for _, p := range l {
-			if t, err := os.ReadFile(p); err == nil && p != f {
-				b = append(b, t...)
-			}
+		g, _ := filepath.Glob(filepath.Join("/run/user", strconv.Itoa(os.Getuid()), ".mutter-Xwaylandauth.*"))
+		l = append(l, g...)
+	}
+	var b []byte
+	for i, p := range l {
+		if i == 0 || p != f {
+			t, _ := os.ReadFile(p)
+			b = append(b, t...)
 		}
 	}
 	me, _ := os.Hostname()

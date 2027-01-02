@@ -30,6 +30,7 @@ func (a *App) focus(n int) {
 	}
 	if n != a.cn {
 		a.pickClear()
+		a.ch = nil
 		a.zoom = false
 	}
 	a.cn = n

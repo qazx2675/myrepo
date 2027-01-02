@@ -103,6 +103,8 @@ type Screen struct {
 	Bell       bool
 	Printed    int  // 원래 화면에 쓴 글자가 있을 때마다 늘어난다
 	Cleared    bool // 화면을 통째로 지웠다 (top 알아보기)
+	Gone       int  // 위로 밀려난 화면 줄의 수. 화면 y 번째 줄의 번호는 Gone+y 다
+	Wiped      int  // 이 번호보다 앞의 줄은 clear 로 지워졌다
 
 	Reply  func(string) // 프로그램에 보낼 대답
 	Signal func(string) // OSC 7717 내용
@@ -839,7 +841,7 @@ func (s *Screen) ed(n, x int) {
 		if !s.alt {
 			s.base += len(s.hist)
 			s.hist, s.bytes, s.join = nil, 0, false
-			s.dirty = true
+			s.Wiped, s.dirty = s.Gone, true
 		}
 	}
 }
@@ -1071,7 +1073,17 @@ func (s *Screen) enc(r *row) string {
 }
 
 func (s *Screen) push(r *row) {
+	s.Gone++
 	l := s.enc(r)
+	if r.wrap { // 탭 뒤에서 접힌 줄: 빈칸도 채워야 다시 접을 때 같은 자리에서 접힌다
+		n := len(r.c)
+		for n > 0 && r.c[n-1].r == 0 {
+			n--
+		}
+		if k := len(r.c) - 1 - n; k > 0 {
+			l += strings.Repeat(" ", k)
+		}
+	}
 	if n := len(s.hist); s.join && n > 0 && len(s.hist[n-1])+len(l) < maxJoin {
 		s.hist[n-1] += l
 	} else {
@@ -1169,22 +1181,27 @@ func (s *Screen) Back(n int) [][]Cell {
 func (s *Screen) back(n int) ([][]Cell, []bool) {
 	var rev [][]Cell
 	var wrap []bool
-	for i := len(s.hist) - 1; i >= 0 && len(rev) < n; i-- {
-		l := s.hist[i]
-		t := New(len(l)/s.cols+2, s.cols)
-		t.ext = s.ext
-		t.Write([]byte(l))
-		s.ext = t.ext
-		for y := t.y; y >= 0 && len(rev) < n; y-- {
-			rev = append(rev, t.g[y].c)
-			wrap = append(wrap, t.g[y].wrap || y == t.y && s.join && i == len(s.hist)-1)
-		}
-	}
+	s.Above(n, func(c []Cell, w bool) { rev, wrap = append(rev, c), append(wrap, w) })
 	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
 		rev[i], rev[j] = rev[j], rev[i]
 		wrap[i], wrap[j] = wrap[j], wrap[i]
 	}
 	return rev, wrap
+}
+
+// Above 는 밀려난 줄을 아래에서 위로 n 줄까지 하나씩 넘겨준다 (길어도 한꺼번에 기억하지 않는다).
+func (s *Screen) Above(n int, f func(c []Cell, wrap bool)) {
+	for i := len(s.hist) - 1; i >= 0 && n > 0; i-- {
+		l := s.hist[i]
+		t := New(len(l)/s.cols+2, s.cols)
+		t.ext = s.ext
+		t.Write([]byte(l))
+		s.ext = t.ext
+		for y := t.y; y >= 0 && n > 0; y-- {
+			f(t.g[y].c, t.g[y].wrap || y == t.y && s.join && i == len(s.hist)-1)
+			n--
+		}
+	}
 }
 
 // Row 는 화면 y 번째 줄의 칸과, 다음 줄로 이어지는지이다.
@@ -1396,19 +1413,6 @@ func (s *Screen) View(up int) (lines [][]Cell, wrap []bool) {
 	return lines, wrap
 }
 
-// Same 은 화면 y 번째 줄이 c 와 같은지이다.
-func (s *Screen) Same(y int, c []Cell) bool {
-	if y < 0 || y >= len(s.g) || len(s.g[y].c) != len(c) {
-		return false
-	}
-	for i, v := range s.g[y].c {
-		if v != c[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // Text 는 칸들의 글자다. 뒤쪽 빈칸도 그대로 둔다.
 func (s *Screen) Text(c []Cell) string {
 	var b strings.Builder
@@ -1424,6 +1428,14 @@ func (s *Screen) Text(c []Cell) string {
 		}
 	}
 	return b.String()
+}
+
+// Short 는 두 칸 글자가 들어가지 못해 비워 둔 채 접힌 줄에서 그 빈칸을 뺀다.
+func Short(c []Cell, wrap bool) []Cell {
+	if n := len(c); wrap && n > 0 && c[n-1].r == 0 {
+		return c[:n-1]
+	}
+	return c
 }
 
 // Wide 는 x 가 두 칸 글자의 오른쪽 칸인지이다.

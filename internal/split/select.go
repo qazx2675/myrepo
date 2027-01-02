@@ -1,7 +1,6 @@
 package split
 
 import (
-	"encoding/base64"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +20,7 @@ type picked struct {
 	up     int // lines 에서 지난 출력의 줄 수
 	top    int // 칸 맨 위에 보이는 줄
 	pushed int
+	gone   int
 	ax, ay int // 누른 자리
 	bx, by int // 지금 자리
 	unit   int // 1 글자 · 2 단어 · 3 줄
@@ -87,6 +87,7 @@ func (a *App) paneAt(x, y int) int {
 func (a *App) pickStart(x, y int) {
 	p, r := a.cur(), a.rects[a.cn]
 	a.pickClear()
+	a.ch = nil
 	if p == nil || y <= r.Y {
 		return
 	}
@@ -97,7 +98,7 @@ func (a *App) pickStart(x, y int) {
 		a.clicks = 1
 	}
 	a.clickAt, a.clickX, a.clickY = now, x, y
-	s := &picked{p: p, pushed: p.scr.Pushed(), unit: a.clicks, hold: true, rows: p.rows, cols: p.col}
+	s := &picked{p: p, pushed: p.scr.Pushed(), gone: p.scr.Gone, unit: a.clicks, hold: true, rows: p.rows, cols: p.col}
 	up := p.scroll
 	if p.running {
 		up += pickStep // 출력이 이어지면 끄는 동안 더 읽을 수 없어 미리 읽어 둔다
@@ -160,16 +161,11 @@ func (a *App) pickTick(now time.Time) {
 	s.on, a.dirty = true, true
 }
 
-// pickEnd 는 단추를 놓은 것이다: 고른 것이 있으면 복사한다.
+// pickEnd 는 단추를 놓은 것이다: 고른 것이 있으면 복사하고, 자리는 기억해 둔다.
 func (a *App) pickEnd() {
 	s := a.mk
-	s.hold, s.out, a.dirty = false, 0, true
-	t := ""
-	if s.on {
-		t = s.text()
-	}
-	if strings.TrimSpace(t) == "" {
-		a.mk = nil
+	a.mk, a.dirty = nil, true
+	if !s.on {
 		return
 	}
 	// 끄는 동안 굴렸으면 보던 자리에 그대로 둔다
@@ -177,7 +173,15 @@ func (a *App) pickEnd() {
 		s.p.scroll += s.p.scr.Pushed() - s.pushed
 	}
 	s.p.pushed = s.p.scr.Pushed()
-	a.copy(t)
+	ax, ay, bx, by := s.span()
+	n := s.gone - s.up // lines 의 첫 줄 번호
+	a.ch = &chosen{p: s.p, rows: s.rows, cols: s.cols, alt: s.p.scr.Alt(), unit: s.unit}
+	a.ch.ax, a.ch.ay, a.ch.bx, a.ch.by = ax, ay+n, bx, by+n
+	a.ch.base = [4]int{ax, ay + n, bx, by + n}
+	a.ch.keep()
+	if t := s.text(); strings.TrimSpace(t) != "" {
+		a.copy(t)
+	}
 }
 
 func (a *App) pickClear() {
@@ -186,24 +190,183 @@ func (a *App) pickClear() {
 	}
 }
 
-// pickCheck 는 고른 자리의 글이 바뀌었으면 표시를 지운다.
+// pickCheck 는 고른 자리를 더 쓸 수 없으면 버린다.
 func (a *App) pickCheck() {
-	s := a.mk
-	if s == nil {
-		return
-	}
-	if a.panes[s.p.n] != s.p || s.p.rows != s.rows || s.p.col != s.cols || a.big() || !s.hold && s.p.scr.Pushed() != s.pushed {
+	if s := a.mk; s != nil && (a.panes[s.p.n] != s.p || s.p.rows != s.rows || s.p.col != s.cols || a.big()) {
 		a.mk = nil
+	}
+	h := a.ch
+	if h == nil {
 		return
 	}
-	if s.hold {
+	if a.panes[h.p.n] != h.p || h.p.rows != h.rows || h.p.col != h.cols || h.by < h.p.scr.Wiped || a.big() {
+		a.ch, a.shiftAt = nil, time.Time{}
 		return
 	}
-	_, ay, _, by := s.span()
-	for y := max(ay, s.up); y <= by && y < len(s.lines); y++ {
-		if !s.p.scr.Same(y-s.up, s.lines[y]) {
-			a.mk = nil
-			return
+	if h.on && h.alt == h.p.scr.Alt() {
+		h.on = h.same()
+	}
+}
+
+// ---------------- 고른 자리를 늘리기 (Shift+누르기) ----------------
+
+// chosen 은 다 고른 자리다. 줄 번호는 화면이 밀려도 그대로다 (vt.Screen.Gone).
+type chosen struct {
+	p              *pane
+	rows, cols     int
+	alt            bool
+	unit           int
+	on             bool // 표시할지. 고른 글이 바뀌면 끄지만, 자리는 늘리기의 시작으로 남는다
+	ax, ay, bx, by int
+	base           [4]int // 처음 끈 자리: 늘릴 때마다 여기에서 다시 잰다
+	was            map[int]string
+}
+
+const shiftRest = 150 * time.Millisecond
+
+func (h *chosen) row(y, w int) (from, to int) {
+	if y < h.ay || y > h.by {
+		return 0, 0
+	}
+	from, to = 0, w
+	if y == h.ay {
+		from = min(h.ax, w)
+	}
+	if y == h.by {
+		to = min(h.bx+1, w)
+	}
+	return min(from, to), to
+}
+
+// keep 은 화면에 있는 고른 글을 적어 둔다.
+func (h *chosen) keep() {
+	h.on, h.was = true, map[int]string{}
+	g := h.p.scr.Gone
+	for y := max(h.ay, g); y <= h.by && y-g < h.rows; y++ {
+		h.was[y] = h.at(y - g)
+	}
+}
+
+func (h *chosen) at(row int) string {
+	c, _ := h.p.scr.Row(row)
+	f, t := h.row(row+h.p.scr.Gone, len(c))
+	return h.p.scr.Text(c[f:t])
+}
+
+func (h *chosen) same() bool {
+	g := h.p.scr.Gone
+	for y, t := range h.was {
+		if y < g {
+			delete(h.was, y) // 밀려난 줄은 더 바뀌지 않는다
+		} else if h.at(y-g) != t {
+			return false
+		}
+	}
+	return true
+}
+
+// text 는 고른 글이다. cut 은 앞부분이 기억에서 이미 버려졌는지이다.
+func (h *chosen) text() (t string, cut bool) {
+	var rev []string // 아래 줄부터
+	s, y := h.p.scr, 0
+	line := func(c []vt.Cell, wrap bool) {
+		c = vt.Short(c, wrap)
+		f, e := h.row(y, len(c))
+		if vt.Wide(c, f) {
+			f--
+		}
+		if vt.Wide(c, e) {
+			e++
+		}
+		l, end := s.Text(c[f:e]), "\n"
+		if wrap && e == len(c) {
+			end = ""
+		} else if e == len(c) || strings.TrimRight(s.Text(c[e:]), " ") == "" {
+			l = strings.TrimRight(l, " ")
+		}
+		if y == h.by {
+			end = ""
+		}
+		rev = append(rev, l+end)
+	}
+	for y = min(h.by, s.Gone+h.rows-1); y >= max(h.ay, s.Gone); y-- {
+		c, w := s.Row(y - s.Gone)
+		line(c, w)
+	}
+	if h.ay < s.Gone && !h.alt {
+		y = s.Gone - 1
+		s.Above(s.Gone-h.ay, func(c []vt.Cell, w bool) {
+			if y <= h.by {
+				line(c, w)
+			}
+			y--
+		})
+		cut = y >= h.ay
+	}
+	var b strings.Builder
+	for i := len(rev) - 1; i >= 0; i-- {
+		b.WriteString(rev[i])
+	}
+	return strings.Trim(b.String(), "\n"), cut // 명령 뒤의 빈칸부터 골랐으면 첫 줄은 빈 줄이다
+}
+
+// extend 는 처음 끈 자리부터 x, y 까지 고르고 복사한다. 늘릴 것이 없으면 false.
+func (a *App) extend(x, y int) bool {
+	h, r := a.ch, a.rects[a.cn]
+	if h == nil || h.p != a.cur() || h.alt != h.p.scr.Alt() || a.paneAt(x, y) != a.cn || y <= r.Y {
+		return false
+	}
+	a.shiftAt = time.Time{}
+	px, py := clamp(x-r.X, 0, h.cols-1), h.p.scr.Gone-h.p.scroll+min(y-r.Y-1, h.rows-1)
+	h.ax, h.ay, h.bx, h.by = h.base[0], h.base[1], h.base[2], h.base[3]
+	switch {
+	case py > h.by || py == h.by && px > h.bx:
+		if h.bx, h.by = px, py; h.unit == 3 {
+			h.bx = h.cols - 1
+		}
+	case py < h.ay || py == h.ay && px < h.ax:
+		if h.ax, h.ay = px, py; h.unit == 3 {
+			h.ax = 0
+		}
+	}
+	h.keep()
+	a.dirty = true
+	t, cut := h.text()
+	if strings.TrimSpace(t) == "" {
+		return true
+	}
+	a.copy(t)
+	if cut {
+		a.say("복사했습니다. 너무 길어 앞부분은 빠졌습니다 (한 칸이 기억하는 줄은 5000줄)", 5*time.Second)
+	}
+	return true
+}
+
+// hover 는 단추를 누르지 않은 움직임이다.
+// VTE(GNOME Terminal)는 Shift 를 누른 누르기를 안에 알려 주지 않고 움직임만 알려 준다.
+// 그래서 Shift 를 누른 채 멈춘 자리를 누른 자리로 본다.
+func (a *App) hover(m mouseEv) bool {
+	if a.ch == nil || a.ui != "" || a.inner() {
+		return false
+	}
+	now := time.Now()
+	shift := m.b&(4|8|16) == 4 && now.Sub(a.typedAt) > 700*time.Millisecond // 대문자를 치다 흔들린 것은 뺀다
+	moved := m.x != a.hovX || m.y != a.hovY
+	switch {
+	case !shift:
+		a.shiftAt = time.Time{}
+	case moved || !a.hovShift:
+		a.shiftAt = now
+	}
+	a.hovX, a.hovY, a.hovShift = m.x, m.y, shift
+	return true
+}
+
+func (a *App) hoverTick(now time.Time) {
+	if !a.shiftAt.IsZero() && now.Sub(a.shiftAt) >= shiftRest {
+		a.shiftAt = time.Time{}
+		if a.ch != nil && a.ui == "" {
+			a.extend(a.hovX, a.hovY)
 		}
 	}
 }
@@ -270,14 +433,6 @@ func (s *picked) span() (ax, ay, bx, by int) {
 	return
 }
 
-// lenUp 은 lines 에서 화면 첫 줄의 번호다.
-func (s *picked) lenUp() int {
-	if s == nil {
-		return 0
-	}
-	return s.up
-}
-
 // row 는 y 번째 줄에서 고른 부분 [a, b) 다.
 func (s *picked) row(y int) (from, to int) {
 	if !s.on {
@@ -303,11 +458,11 @@ func (s *picked) text() string {
 	_, ay, _, by := s.span()
 	for y := ay; y <= by; y++ {
 		f, t := s.row(y)
-		l := s.p.scr.Text(s.lines[y][f:t])
-		if s.wrap[y] && t == len(s.lines[y]) {
-			b.WriteString(l)
+		if c := vt.Short(s.lines[y], s.wrap[y]); s.wrap[y] && t >= len(c) {
+			b.WriteString(s.p.scr.Text(c[min(f, len(c)):]))
 			continue
 		}
+		l := s.p.scr.Text(s.lines[y][f:t])
 		if t == len(s.lines[y]) || strings.TrimRight(s.p.scr.Text(s.lines[y][t:]), " ") == "" {
 			l = strings.TrimRight(l, " ") // 줄 끝의 빈칸은 쓴 글이 아니다
 		}
@@ -328,17 +483,14 @@ func (a *App) copy(t string) {
 		say += " (" + itoa(n) + "줄)"
 	}
 	if a.clip == nil {
-		a.say(say+". DISPLAY 가 없어 이 창 안에서만 붙습니다. 밖으로는 Shift 를 누른 채 끕니다", 4*time.Second)
-		if len(t) < 70<<10 { // 이 방법을 아는 터미널이면 밖에도 들어간다 (GNOME Terminal 은 모른다)
-			a.osc = []byte("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(t)) + "\x07")
-		}
+		a.say(say+". DISPLAY 가 없어 이 창 안에서만 붙습니다. 밖으로는 "+a.keyName+" 을 두 번 눌러 크게 본 뒤 끕니다", 5*time.Second)
 		return
 	}
-	a.say(say, 1500*time.Millisecond)
+	a.say(say+" · 더 고르기: Shift 를 누른 채 끝으로 가서 누르기", 2500*time.Millisecond)
 	go func() {
 		if err := a.clip.Set(t); err != nil {
 			a.do(func() {
-				a.say("밖으로는 복사하지 못했습니다: "+err.Error()+". 이 창 안에서만 붙습니다. 밖으로는 Shift 를 누른 채 끕니다", 5*time.Second)
+				a.say("밖으로는 복사하지 못했습니다: "+err.Error()+". 이 창 안에서만 붙습니다. 밖으로는 "+a.keyName+" 을 두 번 눌러 크게 본 뒤 끕니다", 5*time.Second)
 			})
 		}
 	}()
@@ -381,7 +533,6 @@ func (a *App) paste(p *pane, t string) {
 	if p.scr.Bracket {
 		t = "\x1b[200~" + t + "\x1b[201~"
 	}
-	a.pickClear()
 	p.scroll, p.last, a.dirty = 0, time.Now(), true
 	p.write([]byte(t))
 }
@@ -392,9 +543,12 @@ func (a *App) popKey(k string) {
 	a.ui, a.dirty = "", true
 	switch k {
 	case "c", "ㅊ":
-		if a.mk != nil && a.mk.on {
-			a.copy(a.mk.text())
+		if a.ch != nil && a.ch.on {
+			t, _ := a.ch.text()
+			a.copy(t)
 		}
+	case "s", "ㄴ":
+		a.extend(a.popX, a.popY)
 	case "p", "ㅔ", "v", "ㅍ":
 		a.pasteFrom(false)
 	case "z", "ㅋ":
@@ -406,11 +560,14 @@ func (a *App) popKey(k string) {
 func (a *App) drawPop() {
 	a.popHit = len(a.hits)
 	items := [][2]string{{"c", "복사"}, {"p", "붙여넣기"}, {"z", "이 칸을 크게"}}
+	if a.ch != nil {
+		items = append([][2]string{{"s", "여기까지 고르기"}}, items...)
+	}
 	const w = 24
 	x, y := clamp(a.popX, 0, max(a.cols-w, 0)), clamp(a.popY, 0, max(a.rows-len(items)-1, 0))
 	for i, it := range items {
 		st := sBox
-		if it[0] == "c" && (a.mk == nil || !a.mk.on) {
+		if it[0] == "c" && (a.ch == nil || !a.ch.on) {
 			st.FG = cGray
 		}
 		a.fr.Fill(x, y+i, w, st)

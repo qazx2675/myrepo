@@ -119,7 +119,10 @@ func (a *App) toPane(b []byte) {
 	if len(b) == 0 || p == nil {
 		return
 	}
-	a.pickClear()
+	a.shiftAt = time.Time{}
+	if b[0] >= ' ' {
+		a.typedAt = time.Now()
+	}
 	if len(b) >= 6 && arrowOnly(b) && !p.full && !p.scr.Alt() && !p.scr.AppCursor {
 		// 휠: 방향키가 여러 개 한꺼번에 왔다 → 명령 기록이 아니라 지난 출력을 올려 본다
 		d := len(b) / 3
@@ -218,6 +221,9 @@ func (a *App) mouse(m mouseEv) {
 		a.wheel(m, btn)
 		return
 	}
+	if move && btn == 3 && a.hover(m) {
+		return
+	}
 	if move || m.up {
 		if a.ui == "" && (a.passed || move && btn == 3 && a.inner()) {
 			a.forward(p, m)
@@ -282,6 +288,9 @@ func (a *App) mouse(m mouseEv) {
 	}
 	switch btn {
 	case 0:
+		if m.b&(4|16) != 0 && a.extend(m.x, m.y) { // Shift 는 터미널이 먼저 쓰기도 한다 (hover)
+			return
+		}
 		a.pickStart(m.x, m.y)
 	case 1:
 		a.pasteFrom(true)
@@ -524,6 +533,9 @@ func (a *App) mirror(b []byte, x, y int, hide bool) []byte {
 	}
 	if a.ui != "" || a.live() {
 		w.mouse = max(w.mouse, 1002)
+		if a.ch != nil && a.ui == "" {
+			w.mouse = 1003 // 고른 것이 있는 동안만: Shift 를 누른 채 멈춘 자리를 안다
+		}
 	}
 	set := func(was, is bool, n string) {
 		if was != is {

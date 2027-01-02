@@ -117,11 +117,9 @@ func (a *App) draw(now time.Time) {
 			b = append(b, "\x1b[?25h"...)
 		}
 	}
-	if n == 0 && a.modes == was && len(a.osc) == 0 {
+	if n == 0 && a.modes == was {
 		return // 바뀐 것이 없다
 	}
-	b = append(b, a.osc...)
-	a.osc = nil
 	a.writing = true
 	a.outc <- b
 }
@@ -141,12 +139,11 @@ func (a *App) body(p *pane, r Rect, now time.Time) (cx, cy int, hide bool) {
 		}
 		return 0, 0, true
 	}
-	mark := func(i int, c []vt.Cell) []vt.Cell {
-		if s == nil || i < 0 || i >= len(s.lines) {
-			return c
-		}
-		if f, t := s.row(i); f < t {
-			return vt.Mark(c, f, t)
+	mark := func(y int, c []vt.Cell) []vt.Cell {
+		if h := a.ch; h != nil && h.p == p && h.on && h.alt == p.scr.Alt() {
+			if f, t := h.row(y, len(c)); f < t {
+				return vt.Mark(c, f, t)
+			}
 		}
 		return c
 	}
@@ -164,14 +161,14 @@ func (a *App) body(p *pane, r Rect, now time.Time) (cx, cy int, hide bool) {
 	for i := 0; i < r.H; i++ {
 		j := i + skip
 		if j < len(back) {
-			a.fr.Cells(r.X, r.Y+i, r.W, mark(j-p.scroll+s.lenUp(), back[j]), p.scr)
+			a.fr.Cells(r.X, r.Y+i, r.W, mark(p.scr.Gone-len(back)+j, back[j]), p.scr)
 			continue
 		}
 		if j -= len(back); j >= rows {
 			break
 		}
 		c, wrap := p.scr.Row(j)
-		a.fr.Cells(r.X, r.Y+i, r.W, mark(j+s.lenUp(), c), p.scr)
+		a.fr.Cells(r.X, r.Y+i, r.W, mark(p.scr.Gone+j, c), p.scr)
 		if wrap && r.X == 0 && r.W == a.cols && cols == a.cols && i+1 < r.H {
 			a.fr.Wrap(r.Y + i)
 		}

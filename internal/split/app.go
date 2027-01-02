@@ -78,7 +78,12 @@ type App struct {
 	passed    bool        // 누른 것을 안의 프로그램에 넘겼다 (놓는 것도 넘긴다)
 	clip      *xclip.Clip // X 의 복사 자리. DISPLAY 가 없으면 nil
 	kept      string      // 마지막으로 복사한 글
-	osc       []byte      // 다음 그리기에 함께 보낼 제어열
+	ch        *chosen     // 고른 자리. 엔터를 치고 출력이 이어져도 남는다
+	hovX      int         // 고른 뒤의 마우스 자리
+	hovY      int
+	hovShift  bool
+	typedAt   time.Time // 지금 칸에 글자를 친 때
+	shiftAt   time.Time // Shift 를 누른 채 이 자리에 멈춘 때
 	popX      int
 	popY      int
 	popHit    int
@@ -147,8 +152,8 @@ func Run(cfg Config) (code int, err error) {
 		}
 	}
 	a.disp = recent.Screen()
-	if d := os.Getenv("DISPLAY"); d != "" {
-		a.clip = &xclip.Clip{Display: d}
+	if d, auth := display(); d != "" {
+		a.clip = &xclip.Clip{Display: d, Auth: auth}
 	}
 	a.split, a.keyName = splitKey(os.Getenv("GOSH_SPLIT_KEY"))
 	if a.tty, err = os.OpenFile("/dev/tty", os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0); err != nil {
@@ -550,6 +555,9 @@ func (a *App) next(now time.Time) time.Duration {
 	if a.mk != nil && a.mk.hold && a.mk.out != 0 {
 		at(a.mk.at)
 	}
+	if !a.shiftAt.IsZero() {
+		at(a.shiftAt.Add(shiftRest))
+	}
 	if d < 0 {
 		d = 0
 	}
@@ -611,6 +619,7 @@ func (a *App) tick(now time.Time) {
 	a.look(now)
 	a.findTick(now)
 	a.pickTick(now)
+	a.hoverTick(now)
 	if a.dirty && !a.writing && now.Sub(a.drawAt) >= a.gap(now) {
 		a.draw(now)
 	}
