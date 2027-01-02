@@ -36,6 +36,16 @@ type sterm struct {
 func startSplit(t *testing.T, rows, cols int, home string, args ...string) *sterm {
 	t.Helper()
 	bin := buildHome(t)
+	var env []string
+	for len(args) > 0 && strings.HasPrefix(args[0], "DISPLAY=") {
+		env, args = append(env, args[0]), args[1:]
+	}
+	return startTerm(t, rows, cols, home, env, filepath.Join(bin, "bin", "gosh"), append([]string{"-split"}, args...)...)
+}
+
+// startTerm 은 rows×cols 터미널에서 name 을 띄운다.
+func startTerm(t *testing.T, rows, cols int, home string, env []string, name string, args ...string) *sterm {
+	t.Helper()
 	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -50,11 +60,7 @@ func startSplit(t *testing.T, rows, cols int, home string, args ...string) *ster
 	if home == "" {
 		home = t.TempDir()
 	}
-	var env []string
-	for len(args) > 0 && strings.HasPrefix(args[0], "DISPLAY=") {
-		env, args = append(env, args[0]), args[1:]
-	}
-	cmd := exec.Command(filepath.Join(bin, "bin", "gosh"), append([]string{"-split"}, args...)...)
+	cmd := exec.Command(name, args...)
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "SHELL=/bin/tcsh", "TERM=xterm-256color", "PATH=" + os.Getenv("PATH"),
 		"GOSH_SHELL=" + mustLook("tcsh"), "GOSH_HISTORY=" + filepath.Join(home, "hist"), "LANG=C.UTF-8", "USER=tester"}
@@ -293,6 +299,73 @@ func TestE2ESplitAutoBig(t *testing.T) {
 	p.hasNot("이 창의 터미널")
 	p.send("\x1b:q!\r")
 	p.has("이 창의 터미널")
+}
+
+// 나눈 화면은 vim 이 켜진 바로 뒤에 칸을 키운다. 작은 크기를 보고 열지 않은 치트시트도 그때 열려야 한다.
+func TestE2EVimGrow(t *testing.T) {
+	home := buildHome(t)
+	t.Parallel()
+	vim, err := exec.LookPath("vim")
+	if err != nil {
+		t.Skip("vim 없음")
+	}
+	const sheet = "gosh Vim 치트시트"
+	pane, off := "GOSH_SPLIT_PANE=1", "GOSH_CHEAT_AUTO=off"
+	for _, c := range []struct {
+		name string
+		env  []string
+		args string
+		cols int // 켤 때의 폭
+		keys string
+		wait time.Duration // 켠 뒤 커질 때까지
+		want bool
+	}{
+		{"나눈 화면", []string{pane}, "a", 79, "", 0, true},
+		{"나눈 화면에서 ssh", []string{"SSH_CONNECTION=1"}, "a", 79, "", 0, true},
+		{"vim -O", []string{pane}, "-O a b", 79, "", 0, true},
+		{"평소 gosh", nil, "a", 79, "", 0, false},
+		{"켠 지 오래", []string{pane}, "a", 79, "", 2200 * time.Millisecond, false},
+		{"자동끔", []string{pane, off}, "a", 79, "", 0, false},
+		{"vimdiff", []string{pane}, "-d a b", 79, "", 0, false},
+		{"닫은 치트시트", []string{pane}, "a", 95, "\x1b[17~", 0, false},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := t.TempDir()
+			for _, f := range []string{"a", "b"} {
+				os.WriteFile(filepath.Join(d, f), []byte(strings.Repeat("내용 "+f+"\n", 60)), 0o644)
+			}
+			p := startTerm(t, 20, c.cols, d, append(c.env, "GOSH_HOME="+home), vim,
+				append([]string{"-n", "-u", filepath.Join(home, "etc", "vimrc")}, strings.Fields(c.args)...)...)
+			p.has("내용 a")
+			if c.keys != "" {
+				p.has(sheet)
+				p.send(c.keys)
+				p.hasNot(sheet)
+			}
+			p.pump(100*time.Millisecond + c.wait)
+			p.scr.Resize(40, 189, false)
+			unix.IoctlSetWinsize(int(p.m.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 40, Col: 189})
+			p.pump(600 * time.Millisecond)
+			if c.want {
+				p.has(sheet)
+			} else {
+				p.hasNot(sheet)
+			}
+		})
+	}
+}
+
+// vim 9 는 켜지는 사이에 온 크기 변경을 놓쳐 왼쪽 위에 작게 남는 일이 있다. 커진 뒤에 한 번 더 알린다.
+func TestE2ESplitNudge(t *testing.T) {
+	buildHome(t)
+	t.Parallel()
+	p := startSplit(t, 42, 189, "")
+	p.ready(4)
+	os.WriteFile(filepath.Join(p.home, "w.sh"), []byte("trap 'n=$((n+1)); echo 알림-$n' WINCH\nprintf '\\033[?1049h'\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.1; done\necho 모두-$n-끝\nsleep 9\n"), 0o644)
+	p.send("sh w.sh\r")
+	p.has("모두-2-끝")
 }
 
 func TestE2ESplitOpenClose(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"gosh/internal/width"
@@ -66,6 +67,23 @@ func (s *Session) regionSeq() string {
 // 맨 위 첫 칸에서 \e[J 를 받으면 화면을 스크롤백으로 넘기는 터미널(tmux)이 있어, 그 줄은 \e[K 로 지우고 한 칸 옆에서 지운다.
 const eraseBelow = "\x1b7\x1b[0m\x1b[K\x1b[C\x1b[J\x1b8"
 
+// 나눈 화면은 전체 화면 프로그램이 켜지는 바로 그때 칸을 키운다. 켜지는 중인 vim 9 는 그 SIGWINCH 를 가끔 놓쳐
+// 왼쪽 위에 작게 그려진 채 남는다. 그래서 켠 지 얼마 안 된 프로그램에는 잠시 뒤 한 번 더 알린다.
+const (
+	nudgeFor  = 2 * time.Second
+	nudgeWait = 300 * time.Millisecond
+)
+
+func (s *Session) nudge(now time.Time) {
+	if s.nudgeAt.IsZero() || now.Before(s.nudgeAt) {
+		return
+	}
+	s.nudgeAt = time.Time{}
+	if pg := foreground(s.ptmFd); s.alt && pg > 1 && pg != s.shellPid {
+		syscall.Kill(-pg, syscall.SIGWINCH)
+	}
+}
+
 // resize 는 SIGWINCH 를 받으면 새 크기에 맞춰 상태창과 프롬프트를 다시 놓는다.
 func (s *Session) resize() {
 	rows, cols, err := getWinsize(s.ttyFd)
@@ -87,6 +105,9 @@ func (s *Session) resize() {
 		s.lkN = len(s.lkLines)
 	}
 	setWinsize(s.ptmFd, s.childRows(), cols) // 하위 셸의 SIGWINCH 는 커널이 보낸다
+	if s.sp.on && s.alt && time.Since(s.altAt) < nudgeFor {
+		s.nudgeAt = time.Now().Add(nudgeWait)
+	}
 	s.settleAt = time.Now().Add(resizeSettle)
 	switch {
 	case s.alt:

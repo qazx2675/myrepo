@@ -469,17 +469,50 @@ function! s:AutoCheat()
   endif
   call GoshCheat()
 endfunction
-" gosh -split 은 vim 이 켜지는 순간 칸을 크게 바꾼다. vim 은 작은 칸 크기로 이미 창을 나눴으므로 한 번 고르게 맞춘다.
-" 켠 지 2초가 지난 뒤의 크기 변화는 그대로 둔다 (손으로 맞춘 창 크기를 지킨다).
-if !empty($GOSH_SPLIT_PANE) && has('reltime')
-  let s:started = reltime()
-  let s:start_size = [&columns, &lines]
+" gosh -split 은 vim 이 켜지는 순간 칸을 크게 바꾼다. vim 이 작은 칸 크기를 보고 나눈 창과 치트시트를, 켠 지 2초 안에
+" 커지면 처음부터 그 크기였던 것처럼 다시 맞춘다. 나눈 화면에서 ssh 로 들어간 서버의 vim 도 같아서 ssh 에서도 한다.
+" 2초가 지난 뒤의 크기 변화는 그대로 둔다 (손으로 맞춘 창 크기와 닫은 치트시트를 지킨다).
+if (!empty($GOSH_SPLIT_PANE) || !empty($SSH_CONNECTION)) && has('reltime')
+  let s:fit_size = [&columns, &lines] " 창과 치트시트를 맞춘 크기
   augroup gosh_split_even
     autocmd!
-    autocmd VimEnter * if s:start_size != [&columns, &lines] | wincmd = | endif
-    autocmd VimResized * if reltimefloat(reltime(s:started)) < 2 | wincmd = | endif
+    autocmd VimEnter * call s:GrowStart()
+    autocmd VimResized * nested call s:Grown()
   augroup END
 endif
+
+function! s:GrowStart()
+  let s:started = reltime()
+  if s:fit_size != [&columns, &lines]
+    let s:fit_size = [&columns, &lines]
+    wincmd =
+  endif
+  " 명령 줄을 치는 중이라 미룬 것도 2초 안에 다시 본다
+  if has('timers')
+    call timer_start(100, function('s:Grown'), {'repeat': 20})
+  endif
+endfunction
+
+function! s:Grown(...)
+  if !exists('s:started') || reltimefloat(reltime(s:started)) >= 2 || s:fit_size == [&columns, &lines]
+    return
+  endif
+  if index(['n', 'i'], mode(1)) < 0 " 명령 줄, 선택, 명령을 치는 중에는 창을 건드리지 않고 다음에 다시 본다
+    return
+  endif
+  let s:fit_size = [&columns, &lines]
+  let open = exists('s:popid') || bufwinnr('__gosh_cheat__') > 0
+  if open && winnr('$') > 1
+    call s:CloseCheat()
+    wincmd =
+    call GoshCheat()
+    return
+  endif
+  wincmd =
+  if !open && !s:cheat_used
+    call s:AutoCheat()
+  endif
+endfunction
 
 augroup gosh_cheat_auto
   autocmd!
@@ -508,7 +541,9 @@ function! GoshCheatMove()
   call GoshCheat()
 endfunction
 
+let s:cheat_used = 0 " 치트시트를 한 번이라도 열었다 (닫았으면 저절로 다시 열지 않는다)
 function! GoshCheat()
+  let s:cheat_used = 1
   let lines = &diff ? s:diff_lines : s:main_lines
   " 이미 열려 있으면 닫는다 (토글)
   if exists('s:popid')

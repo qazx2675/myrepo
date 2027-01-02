@@ -170,6 +170,8 @@ type Session struct {
 	lastOut   time.Time
 	here      Here
 	title     string // 안의 프로그램이 마지막으로 정한 창 제목 (제어열 그대로)
+	altAt     time.Time // 전체 화면 프로그램이 켜진 때
+	nudgeAt   time.Time // 크기 변경을 한 번 더 알릴 시각 (나눈 화면)
 	sizeHeld  bool // 글자 중간에 온 크기 변경: 글자가 끝나면 맞춘다
 
 	keys     keyParser
@@ -736,6 +738,9 @@ func (s *Session) nextDeadline() time.Time {
 	if !s.settleAt.IsZero() {
 		set(s.settleAt)
 	}
+	if !s.nudgeAt.IsZero() {
+		set(s.nudgeAt)
+	}
 	if s.here.On() {
 		if t := s.here.At(); s.between() {
 			set(t)
@@ -774,6 +779,7 @@ func (s *Session) onTimer() {
 	s.watchTimer()
 	s.saveTimer()
 	s.hereTick()
+	s.nudge(now)
 	if !s.up.markAt.IsZero() && !now.Before(s.up.markAt) {
 		s.upMark()
 	}
@@ -1073,6 +1079,9 @@ func (s *Session) onCSI(seq []byte, params string, priv byte, final byte) []byte
 			}
 			if n == 1049 || n == 1047 || n == 47 {
 				was := s.alt
+				if final == 'h' && !s.alt {
+					s.altAt = time.Now()
+				}
 				s.alt = final == 'h'
 				if s.alt != was {
 					s.hlFlushHold()
